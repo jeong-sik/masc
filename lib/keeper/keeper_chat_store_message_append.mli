@@ -116,6 +116,11 @@ val append_assistant_message :
   unit ->
   unit
 
+val project_user_input :
+  base_dir:string -> keeper_name:string ->
+  content:string -> attachments:attachment list ->
+  string * attachment list
+
 val append_user_message :
   base_dir:string ->
   keeper_name:string ->

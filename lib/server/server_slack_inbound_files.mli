@@ -29,6 +29,9 @@ type failure =
       (** A HEIC or HEIF picture whose [files.info] named no thumbnail, or
           whose thumbnail's bytes are no image. *)
   | Download_failed of string  (** What the request answered. *)
+  | Size_mismatch
+      (** A positive original file size disagreed with the download or
+          with [files.info]. The original size never describes a preview. *)
   | Deadline_exceeded
       (** The message's files share one request timeout; it ran out. *)
   | Login_page

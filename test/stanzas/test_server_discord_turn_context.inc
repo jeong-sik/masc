@@ -3,10 +3,12 @@
  (modules test_server_discord_turn_context)
  (libraries
   alcotest
+  astring
   eio
   eio_main
   fs_compat
   masc
+  masc.attachment_store
   masc.config
   masc.gate
   masc.keeper_chat_delivery_identity

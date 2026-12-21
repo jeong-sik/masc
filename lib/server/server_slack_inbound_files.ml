@@ -9,6 +9,7 @@ type failure =
   | Unreadable_format
   | No_preview_image
   | Download_failed of string
+  | Size_mismatch
   | Deadline_exceeded
   | Login_page
   | Over_message_budget of { size : int option; left : int }
@@ -23,6 +24,7 @@ let reason = function
   | Unreadable_format -> "not an image, document, text, sound or video file the turn reads"
   | No_preview_image -> "a HEIC/HEIF picture, and Slack gave no preview image of it the model reads"
   | Download_failed _ -> "the file could not be downloaded"
+  | Size_mismatch -> "the file size did not match Slack's metadata"
   | Deadline_exceeded -> "the turn's download time ran out"
   | Over_message_budget { size = Some size; left } ->
     Printf.sprintf "%d bytes; the message's limit for this kind of file has %d left" size left
@@ -116,9 +118,18 @@ let with_details ~token ~describe (file : Payload.slack_file) =
   match file.url, reading_of_declared file.mimetype with
   | Some _, (Original _ | Slack_preview | Skip) | None, (Slack_preview | Skip) -> Ok file
   | None, Original _ ->
-    describe ~token ~file_id:file.file_id
-    |> Result.map (fun described ->
-      { (slack_file_of_object described) with file_id = file.file_id })
+    let open Result.Syntax in
+    let* described = describe ~token ~file_id:file.file_id in
+    let details = slack_file_of_object described in
+    let* size =
+      match file.size, details.size with
+      | Some a, Some b when a > 0 && b > 0 && a <> b -> Error Size_mismatch
+      | Some a, _ when a > 0 -> Ok file.size
+      | Some _, _ | None, _ -> Ok details.size
+    in
+    let name = match file.name with Some _ as name -> name | None -> details.name in
+    let mimetype = match details.mimetype with Some _ as mime -> mime | None -> file.mimetype in
+    Ok { details with size; name; mimetype }
 ;;
 
 (* Every file of a message shares one deadline, and one video may take all
@@ -138,6 +149,12 @@ let resolve ~token ~describe ~download ~store ~created_by (files : Payload.slack
   | Error detail ->
     { files = []; failures = List.map (fun file -> file, Token_unavailable detail) files }
   | Ok token ->
+    let describe ~token ~file_id =
+      match describe ~token ~file_id with
+      | Ok (answer : Slack_file_object.t) when not (String.equal answer.if_id file_id) ->
+        Error (Details_unavailable "files.info returned a different file")
+      | (Ok _ | Error _) as answer -> answer
+    in
     let collect_file budget (file : Payload.slack_file) =
       let fail error = Error error in
       (* Downloads [url], whose size Slack may have given, within what the
@@ -155,17 +172,25 @@ let resolve ~token ~describe ~download ~store ~created_by (files : Payload.slack
              when is_web_page content_type ->
              fail Login_page
            | Ok ({ bytes; _ } : Slack_rest_client.downloaded_file) ->
-             (match readable_bytes budget bytes with
-              | Error failure -> fail failure
-              | Ok held -> store held bytes))
+             (match size with
+              | Some expected when expected > 0 && expected <> String.length bytes ->
+                fail Size_mismatch
+              | Some _ | None ->
+                Result.bind (readable_bytes budget bytes) (fun held -> store held bytes)))
       in
       let keep ?declared_mime ?filename held bytes =
         match
-          File.store ~store ~created_by ~max_bytes:(File.left_for budget held)
+          File.store ~store ~held ~created_by ~max_bytes:(File.left_for budget held)
             ?declared_mime ?filename bytes
         with
         | Error error -> fail (Not_stored (Attachment_store.put_error_to_string error))
-        | Ok meta -> Ok (Keeper_chat_attachment.of_meta ~name:file.name meta)
+        | Ok meta ->
+          let name =
+            match file.name with
+            | Some name when String.trim name <> "" -> name
+            | Some _ | None -> file.file_id
+          in
+          Ok (Keeper_chat_attachment.of_meta ~name:(Some name) meta)
       in
       (match reading_of_declared file.mimetype with
        | Skip -> fail Unreadable_format
@@ -219,7 +244,7 @@ let log_failure ~keeper_name ((file : Payload.slack_file), failure) =
     | Token_unavailable detail | Details_unavailable detail | Download_failed detail
     | Not_stored detail -> ": " ^ Observability_redact.redact_text detail
     | Not_a_slack_turn | No_download_url | Unreadable_format | No_preview_image
-    | Deadline_exceeded | Login_page | Over_message_budget _ | Same_bytes_as _ -> ""
+    | Size_mismatch | Deadline_exceeded | Login_page | Over_message_budget _ | Same_bytes_as _ -> ""
   in
   Log.Server.warn "slack inbound file not read (keeper=%s file=%s mimetype=%s): %s" keeper_name
     file.file_id

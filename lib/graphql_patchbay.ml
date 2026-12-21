@@ -2476,7 +2476,7 @@ let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
         Config_dir_resolver.keeper_toml_path_for_base_path ~base_path
           valid_keeper_name
       in
-      let profile_check () =
+      let profile_file () =
         match Unix.lstat keeper_path with
         | exception Unix.Unix_error (code, _, _) ->
             if code = Unix.ENOENT then Error `Not_found
@@ -2492,6 +2492,17 @@ let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
                   (Printf.sprintf "keeper profile '%s' is not a regular file"
                      valid_keeper_name))
             else Ok ()
+      in
+      let profile_check () =
+        match
+          Keeper_access.operator_edits_definition ~keeper:valid_keeper_name
+        with
+        | Error refusal ->
+            Error
+              (`Validation
+                (Keeper_access.definition_refusal_to_string
+                   ~keeper:valid_keeper_name refusal))
+        | Ok () -> profile_file ()
       in
       let group_edit () =
         match group_id with

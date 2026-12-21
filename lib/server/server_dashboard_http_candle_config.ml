@@ -871,14 +871,17 @@ let compute_unified_diff ~before_label ~after_label ~before ~after =
 ;;
 
 
+let projection_error_result = function
+  | Config_schema_projection.Refused msg -> error_result Env.Unauthorized msg
+  | Config_schema_projection.Not_found msg -> error_result Env.Not_found msg
+  | Config_schema_projection.Validation_failed msg -> error_result Env.Validation_failed msg
+  | Config_schema_projection.Store_unavailable msg -> error_result Env.Store_unavailable msg
+;;
+
 let config_schema_json ?(now = Time_compat.now ()) ~base_path ~target () =
   match Config_schema_projection.read ~base_path ~target () with
   | Ok data -> Ok (Env.ok ~now (Config_schema_projection.schema_data_to_json data))
-  | Error (Config_schema_projection.Not_found msg) -> error_result Env.Not_found msg
-  | Error (Config_schema_projection.Validation_failed msg) ->
-    error_result Env.Validation_failed msg
-  | Error (Config_schema_projection.Store_unavailable msg) ->
-    error_result Env.Store_unavailable msg
+  | Error error -> projection_error_result error
 ;;
 
 (* Patch parsing and application *)
@@ -1724,8 +1727,18 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
       in
       Ok (target, create_name_opt, expected_sha256, dry_run, ops)
     in
-    (match parsed with
-     | Error (field, msg) -> error_result ~field Env.Validation_failed msg
+    (* A preview answers with the lines around the change, so a definition
+       this editor does not open is refused before the file is read. *)
+    let opened =
+      match parsed with
+      | Error (field, msg) -> error_result ~field Env.Validation_failed msg
+      | Ok ((target, _, _, _, _) as request) ->
+        (match Config_schema_projection.open_target target with
+         | Ok () -> Ok request
+         | Error error -> projection_error_result error)
+    in
+    (match opened with
+     | Error refusal -> Error refusal
      | Ok (target, create_name_opt, expected_sha256, dry_run, ops) ->
        let create_name = Option.value ~default:"new-keeper" create_name_opt in
        let target_path, target_label, expected_keeper_name =

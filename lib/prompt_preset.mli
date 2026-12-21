@@ -34,7 +34,9 @@ type snapshot =
   ; description : string
   ; created_at : string
   ; prompt_overrides : Prompt_override_persistence.entry list
-  ; instructions : (string * string) list  (** keeper TOML file name, instructions *)
+  ; instructions : (string * string) list
+      (** keeper TOML file name, instructions. {!capture} takes the operator's
+          Keepers only; a preset saved earlier or by hand may name others. *)
   ; assignments : (string * string) list  (** keeper name, runtime id *)
   ; lanes : lane list
   ; default_revisions : (string * string) list option
@@ -108,9 +110,13 @@ val is_valid_name : string -> bool
 
 val capture :
   base_path:string -> name:string -> description:string -> (snapshot, string) result
-(** The live state as a snapshot. Fails when the name is invalid or the
-    runtime.toml under [base_path] does not parse. A keeper TOML that does not
-    load, or declares no instructions, contributes no entry. *)
+(** The live state as a snapshot. Fails when the name is invalid, the
+    runtime.toml under [base_path] does not parse, or the authorization
+    records cannot say whose Keepers these are. A keeper TOML that does not
+    load, or declares no instructions, contributes no entry. Neither does one
+    of a Keeper the log does not name the operator's: everyone who reads the
+    workspace state reads a preset, and a person's instructions are private
+    to them ({!Keeper_access.check}). *)
 
 val save : base_path:string -> snapshot -> (unit, string) result
 (** Writes the preset directory, replacing a preset of the same name. *)
@@ -154,7 +160,10 @@ val restore : base_path:string -> string -> (restore_report, string) result
     Keeper instructions and exact-output lanes are written only for the
     keepers and lanes a preset holds, so a keeper that had no instructions
     keeps what the latest restore gave it, and a lane that restore added
-    stays. The autosave then holds the state the undo replaced.
+    stays. The autosave then holds the state the undo replaced. An entry for a
+    Keeper {!capture} leaves out is skipped with the reason. So is one whose
+    definition does not load, or whose instructions changed after the autosave
+    was taken: a restore writes over no instructions the autosave lacks.
     Lock admission, loading and the autosave can fail the whole call; each surface
     reports what it applied and what it skipped. An override that no
     longer renders under the prompt's current contract is skipped with that
@@ -241,7 +250,8 @@ val same_settings : snapshot -> snapshot -> bool
     the saved snapshot contains unrecorded settings. Snapshot metadata is ignored. *)
 val source_directory : base_path:string -> snapshot -> string
 val matches_saved_settings : base_path:string -> snapshot -> (bool, string) result
-(** Compare fresh durable override, Keeper TOML and runtime files. An unreadable
+(** Compare fresh durable override, Keeper TOML and runtime files, over the
+    Keepers {!capture} takes. An unreadable
     input makes the comparison unavailable. Does not change the live registry. *)
 
 val presets_dirname : string

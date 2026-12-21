@@ -18,6 +18,7 @@ export interface WorldConfigExportResponse {
   readonly ok: boolean
   readonly scope?: string
   readonly bundle?: unknown
+  readonly persons_keepers?: readonly string[]
   readonly lock_warnings?: readonly unknown[]
   readonly error?: string
 }

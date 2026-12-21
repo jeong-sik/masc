@@ -4,6 +4,12 @@ A saved preset groups prompt overrides, Keeper instructions, Runtime assignments
 and exact-output lane declarations. It does not replace the managed default
 prompt files. Presets live under `<base-path>/.masc/presets/<name>/`.
 
+The Keeper instructions are those of the operator's registered Keepers. Everyone
+who can read the workspace state can read a preset, so a preset does not hold
+the instructions of a Keeper a person made: a save leaves them out, and a
+restore skips a saved entry that names one. A definition that is not registered
+yet is treated the same way.
+
 ## Dashboard
 
 Open **Settings → Prompts**. **Saved prompt settings** lists actual saved

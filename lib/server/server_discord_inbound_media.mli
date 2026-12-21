@@ -27,7 +27,8 @@ val load :
   loaded
 (** Recover the exact attachment IDs that are still visible on the recorded
     Discord message under its current Keeper binding. Each success is a durable attachment
-    reference. Failures carry an ID and public reason suitable for the turn. *)
+    reference. A component with no reported size is downloaded within the
+    remaining budget. Failures carry an ID and public reason for the turn. *)
 
 module For_testing : sig
   val resolve :

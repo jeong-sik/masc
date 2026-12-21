@@ -1302,12 +1302,22 @@ let test_complete_sync_latency_uses_injected_clock () =
   | Exit -> ()
 ;;
 
-let test_latency_counter_clamps_negative_injected_clock () =
+let test_latency_counter_validates_injected_clock () =
   let clock = Eio_mock.Clock.make () in
   Eio_mock.Clock.set_time clock 10.0;
   let counter = Complete_common.start_latency_counter ~clock () in
   Eio_mock.Clock.set_time clock 9.0;
-  check (option int) "latency clamped" (Some 0) (Complete_common.latency_ms_int counter)
+  let sample () = Complete_common.latency_ms_int counter in
+  check (option int) "clock moved backwards" None (sample ());
+  Eio_mock.Clock.set_time clock 10.;
+  check (option int) "same tick" (Some 0) (sample ());
+  Eio_mock.Clock.set_time clock 11.;
+  check (option int) "valid again" (Some 1000) (sample ());
+  Eio_mock.Clock.set_time clock (float_of_int max_int);
+  check (option int) "unrepresentable milliseconds" None (sample ());
+  Eio_mock.Clock.set_time clock Float.max_float;
+  check (option (float 0.)) "overflow in milliseconds" None
+    (Complete_common.latency_ms_float counter)
 ;;
 
 (* ── complete with cache ─────────────────────────────── *)
@@ -3962,6 +3972,81 @@ let test_complete_stream_metrics route () =
     | Error _ -> fail "expected Ok"
   with
   | Exit -> ()
+;;
+
+let test_stream_clock_discontinuity scenario () =
+  Eio_main.run
+  @@ fun env ->
+  try
+    Eio.Switch.run
+    @@ fun sw ->
+    let clock = Eio_mock.Clock.make () in
+    let tick time = Eio_mock.Clock.set_time clock time in
+    tick 10.;
+    let body = anthropic_sse_response "first" in
+    let body =
+      match scenario with
+      | `Missing_first ->
+        let next =
+          "event: content_block_delta\n"
+          ^ {|data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"second"}}|}
+          ^ "\n\n"
+        in
+        String.split_on_char '\n' body
+        |> List.map (function "event: content_block_stop" as stop -> next ^ stop | line -> line)
+        |> String.concat "\n"
+      | `Backwards | `Recovery -> body
+    in
+    let on_request () = tick (match scenario with `Missing_first -> 9. | _ -> 12.) in
+    let url = start_sse_server ~sw ~net:env#net ~on_request body in
+    let samples = ref [] and summary = ref None in
+    let metrics : Metrics.t =
+      { Metrics.noop with
+        on_streaming_chunk = (fun ~provider:_ ~model_id:_ ~chunk_index ~inter_chunk_ms ->
+          samples := (chunk_index, inter_chunk_ms) :: !samples) }
+    in
+    let on_event = function
+      | Types.Connected -> ()
+      | event ->
+        (match scenario, event with
+         | `Recovery, Types.MessageStart _ -> tick 11.
+         | `Recovery, Types.ContentBlockStart _ -> tick 11.5
+         | `Backwards, _ -> tick (10. +. ((Eio.Time.now clock -. 10.) /. 2.))
+         | `Missing_first, Types.ContentBlockDelta _ -> tick 11.
+         | _ -> ())
+    in
+    let on_telemetry = function
+      | Telemetry_event.Streaming_summary
+          { chunk_count; ttft_ms; prefill_ms; inter_chunk_ms_p50; inter_chunk_ms_p95
+          ; inter_chunk_ms_max; _ } ->
+        summary := Some (chunk_count, ttft_ms, prefill_ms, inter_chunk_ms_p50,
+          inter_chunk_ms_p95, inter_chunk_ms_max)
+      | _ -> ()
+    in
+    let outcome =
+      Complete.complete_stream ~sw ~net:env#net ~clock ~config:(make_config url)
+        ~messages ~metrics ~on_telemetry ~on_event ()
+    in
+    let response = match outcome.result with Ok value -> value | Error _ -> fail "stream failed" in
+    let count, ttft, prefill, p50, p95, maximum = Option.get !summary in
+    let interval = option (float 0.) in
+    (match scenario with
+     | `Backwards ->
+       check bool "multiple events" true (count > 1);
+       check int "no valid gaps" 0 (List.length !samples);
+       check (triple interval interval interval) "no quantiles"
+         (None, None, None) (p50, p95, maximum)
+     | `Recovery ->
+       check (list (pair int (float 0.))) "gaps resume at the next valid interval"
+         (List.init (count - 2) (fun i -> i + 2, if i = 0 then 500. else 0.))
+         (List.rev !samples);
+       check interval "maximum valid gap" (Some 500.) maximum
+     | `Missing_first ->
+       check string "both deltas" "firstsecond" (Types.text_of_response response);
+       check interval "first token unavailable" None ttft;
+       check interval "prefill unavailable" None prefill);
+    Eio.Switch.fail sw Exit
+  with Exit -> ()
 ;;
 
 let test_complete_stream_unknown_latency_stays_unknown () =
@@ -6952,9 +7037,9 @@ let () =
             `Quick
             test_complete_sync_latency_uses_injected_clock
         ; test_case
-            "latency clamps negative injected clock"
+            "latency validates injected clock"
             `Quick
-            test_latency_counter_clamps_negative_injected_clock
+            test_latency_counter_validates_injected_clock
         ; test_case "trace context headers" `Quick test_complete_trace_context_headers
         ; test_case "non-retryable" `Quick test_complete_non_retryable
         ; test_case
@@ -7158,6 +7243,9 @@ let () =
             "Responses opening frame keeps the first-event budget"
             `Quick
             test_complete_stream_responses_prelude_keeps_first_event_budget
+        ; test_case "backwards gaps" `Quick (test_stream_clock_discontinuity `Backwards)
+        ; test_case "gap recovery" `Quick (test_stream_clock_discontinuity `Recovery)
+        ; test_case "first token with no clock" `Quick (test_stream_clock_discontinuity `Missing_first)
         ; test_case "direct streaming metrics" `Quick (test_complete_stream_metrics `Direct)
         ; test_case "injected streaming metrics" `Quick (test_complete_stream_metrics `Injected)
         ; test_case "forwarded streaming metrics" `Quick (test_complete_stream_metrics `Forwarded)

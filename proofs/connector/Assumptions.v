@@ -14,3 +14,8 @@ Print Assumptions no_partial_multi.
 Print Assumptions buttons_exact.
 Print Assumptions record_exact.
 Print Assumptions guest_cannot_answer.
+Print Assumptions coalesce_only_preview.
+Print Assumptions honor_backoff.
+Print Assumptions settle_immediately.
+Print Assumptions retirement_required.
+Print Assumptions retirement_not_dropped.

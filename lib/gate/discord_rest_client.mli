@@ -634,6 +634,15 @@ val build_voice_message_request :
     [1 lsl 13] and one attachment [{id = 0; filename; duration_secs;
     waveform}], then [files[0]] as [audio/ogg]. *)
 
+val with_retry_after :
+  request_id:string ->
+  status:int ->
+  headers:(string * string) list ->
+  ('a, error) result ->
+  ('a, error) result
+(** Interpret a 429's HTTP Retry-After even when its body is empty. If the
+    JSON retry_after also exists, wait through both deadlines. *)
+
 val parse_response :
   ?request_id:string ->
   status:int ->

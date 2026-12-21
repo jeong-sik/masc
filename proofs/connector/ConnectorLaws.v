@@ -108,3 +108,44 @@ Proof. destruct a as [[]|[]], m, s; simpl; intuition discriminate. Qed.
 Theorem guest_cannot_answer m s :
   answer (SlackActor Code_guest) m s = WrongActor.
 Proof. reflexivity. Qed.
+
+(** A delta is replaceable. Erasing text from a retired attempt and
+    settling the final message are obligations. A platform's Retry-After
+    is independent of our local batching interval. *)
+Inductive write_intent := Preview | Retire | Settle.
+Inductive pacing := Write_now | Coalesce | Wait_then_write.
+
+Definition pace (intent : write_intent) (limited cooling : bool) : pacing :=
+  match intent with
+  | Preview => if limited then Coalesce
+               else if cooling then Coalesce else Write_now
+  | Retire => if limited then Wait_then_write
+              else if cooling then Wait_then_write else Write_now
+  | Settle => if limited then Wait_then_write else Write_now
+  end.
+
+Theorem coalesce_only_preview : forall intent limited cooling,
+  pace intent limited cooling = Coalesce -> intent = Preview.
+Proof. destruct intent, limited, cooling; simpl; congruence. Qed.
+
+Theorem honor_backoff : forall intent cooling,
+  pace intent true cooling <> Write_now.
+Proof. destruct intent, cooling; discriminate. Qed.
+
+Theorem settle_immediately : forall cooling, pace Settle false cooling = Write_now.
+Proof. reflexivity. Qed.
+
+(** The previous preview, including its title and arguments, is never a
+    fallback when an attempt has been retired. If the provider has a
+    draft, overwrite even when the remaining trail is empty. *)
+Inductive refresh := No_change | Replace_trail | Clear_text.
+Definition retire (visible trail : bool) : refresh :=
+  if visible then (if trail then Replace_trail else Clear_text) else No_change.
+
+Theorem retirement_required : forall trail,
+  retire true trail <> No_change.
+Proof. destruct trail; discriminate. Qed.
+
+Theorem retirement_not_dropped : forall trail limited cooling,
+  retire true trail <> No_change /\ pace Retire limited cooling <> Coalesce.
+Proof. destruct trail, limited, cooling; split; discriminate. Qed.

@@ -49,11 +49,7 @@ let effect_disposition error =
 let slack_message_limit = 4000
 let slack_max_blocks = 50
 
-(* Minimum seconds between live [chat.appendStream] markdown flushes.
-   Slack Tier 4 allows ~100 calls/min per channel with ~1 req/s burst
-   guidance; pacing live text appends at 1.0s coalesces token bursts cleanly
-   without heuristic character-count thresholds. *)
-let min_stream_append_interval_s = 1.0
+module Pacing = Keeper_chat_reply_draft.Pacing
 
 let redact content = Observability_redact.redact_text content
 
@@ -79,20 +75,6 @@ let without_trailing_space content =
     else i + 1
   in
   String.sub content 0 (trim_end (String.length content - 1))
-
-(* Flush only up to the last completed word (terminated by ASCII whitespace),
-   with trailing whitespace trimmed. This prevents splitting secrets or
-   [<@U...>] / [<!...>] mentions across live chunks and prevents trailing
-   whitespace from diverging from a trimmed [Reply_details.reply]. *)
-let flushable_prefix content =
-  let len = String.length content in
-  let rec last_space i =
-    if i < 0 then -1
-    else if is_ascii_space content.[i] then i
-    else last_space (i - 1)
-  in
-  let space_idx = last_space (len - 1) in
-  if space_idx < 0 then "" else without_trailing_space (String.sub content 0 space_idx)
 
 let split_at_codepoint s ~limit =
   let len = String.length s in
@@ -1307,14 +1289,37 @@ let adapter_loop_with_transport
     ?approval_context
     ?set_activity_status
     ?(session_closed = fun () -> false)
-    (* NDT-OK: wall time only paces live [chat.appendStream] coalescing;
-       tests inject [now]. *)
-    ?(now = Unix.gettimeofday)
+    ?now
     ?base_path
     ?upload_file
     ?base_url
     ?(on_visible_reply = fun ~answer:_ _ -> ()) ?(on_send_result = fun _ -> ()) () =
-  let tool_trail = ref (Keeper_chat_tool_trail.create ()) in
+  let pacing = Pacing.create ?now () in
+  (* NDT-OK: durable approval timestamps are wall time. Only the pacing
+     clock above governs the preview schedule. Tests can inject both. *)
+  let now = Option.value now ~default:Unix.gettimeofday in
+  (* Every append shares Slack's pause, including task and plan updates.
+     chat.stopStream and chat.delete have independent method budgets. *)
+  let stream_transport =
+    Option.map (fun transport ->
+        let append_stream ~ts ~chunks =
+          let remaining = Pacing.remaining pacing in
+          if remaining > 0. then
+            Error (Slack_chat_stream.Rate_limited { retry_after_sec = Some remaining })
+          else
+            match transport.append_stream ~ts ~chunks with
+            | Error (Slack_chat_stream.Rate_limited { retry_after_sec = Some seconds }) as e ->
+              Pacing.defer pacing ~seconds;
+              e
+            | (Ok () | Error (Rate_limited { retry_after_sec = None }
+                              | Not_in_streaming_state | Stopped_by_user
+                              | Streaming_mode_mismatch | Rejected _
+                              | Server_error _ | Transport _)) as result -> result
+        in
+        { transport with append_stream })
+      stream_transport
+  in
+  let tool_trail = ref (Keeper_chat_tool_trail.for_channel ()) in
   let cards = ref (Keeper_chat_slack_cards.create ()) in
   let initial_stream =
     match stream_transport with
@@ -1336,7 +1341,6 @@ let adapter_loop_with_transport
   (* The cards whose latest state Slack has not taken, because the append
      that carried it failed. The next call on their message carries them. *)
   let unsent = ref [] in
-  let last_text_flush_time = ref None in
   let draft = ref Keeper_chat_reply_draft.empty in
   (* The turn Reply_details names: the feedback buttons rate it. *)
   let answer_turn = ref None in
@@ -1627,7 +1631,7 @@ let adapter_loop_with_transport
      channel. Keeps the session [processing] and remembers any cards that were
      on the deleted stream so the replacement stream carries them on. *)
   let discard_stream_for_replacement () =
-    last_text_flush_time := None;
+    Pacing.restart pacing;
     match stream_transport, !stream with
     | Some transport, Open { ts; card_ids; _ } ->
       remember_recarry card_ids;
@@ -1861,15 +1865,17 @@ let adapter_loop_with_transport
              mark_unsent shown;
              stream := Open { st with card_ids = card_ids @ added })
   in
-  (* Stream completed words of the open provider response live via
-     [chat.startStream] / [chat.appendStream], coalesced by
-     [min_stream_append_interval_s]. *)
+  (* Check the budget before rendering the growing draft, resolving
+     mentions or parsing chart fences. The final write has its own path. *)
   let flush_live_text ~response () =
-    match stream_transport with
-    | None -> ()
-    | Some transport ->
-      let preview = Keeper_chat_reply_draft.preview !draft in
-      let flushable = flushable_prefix preview in
+    match stream_transport, !stream with
+    | None, _ | Some _, (Unavailable | Finished | Stopped_by_user _
+                          | Open { text_state = Text_uncertain; _ }) -> ()
+    | Some transport, (Not_started | Open { text_state = No_text | Streaming_text _; _ }) ->
+      match Pacing.plan pacing Preview with
+      | Merge | Wait _ -> ()
+      | Send ->
+      let flushable = without_trailing_space (Keeper_chat_reply_draft.stable_preview !draft) in
       if String.equal flushable "" then ()
       else
         let () = refresh_mentionable_if_idle () in
@@ -1888,13 +1894,6 @@ let adapter_loop_with_transport
               > Slack_limits.markdown_text_chars
         then ()
         else
-          let cadence_ready =
-            match !last_text_flush_time with
-            | None -> true
-            | Some last_t -> now () -. last_t >= min_stream_append_interval_s
-          in
-          if not cadence_ready then ()
-          else
             match !stream with
             | Unavailable | Finished | Stopped_by_user _ -> ()
             | Not_started ->
@@ -1920,7 +1919,7 @@ let adapter_loop_with_transport
                | Ok ts ->
                  recarry_card_ids := [];
                  mark_sent recarried;
-                 last_text_flush_time := Some (now ());
+                 Pacing.sent pacing;
                  stream :=
                    Open
                      { ts
@@ -1954,7 +1953,7 @@ let adapter_loop_with_transport
                  in
                  (match transport.append_stream ~ts:st.ts ~chunks with
                   | Ok () ->
-                    last_text_flush_time := Some (now ());
+                    Pacing.sent pacing;
                     stream :=
                       Open
                         { st with
@@ -1991,7 +1990,7 @@ let adapter_loop_with_transport
                     (match transport.start_stream ~chunks:start_chunks with
                      | Ok ts ->
                        mark_sent carried;
-                       last_text_flush_time := Some (now ());
+                       Pacing.sent pacing;
                        stream :=
                          Open
                            { ts
@@ -2009,12 +2008,12 @@ let adapter_loop_with_transport
                        | Slack_chat_stream.Rejected _
                        | Slack_chat_stream.Streaming_mode_mismatch ) as error) ->
                     stream_failed ~call:"chat.appendStream" error;
-                    last_text_flush_time := Some (now ())
+                    Pacing.sent pacing
                   | Error
                       (( Slack_chat_stream.Server_error _
                        | Slack_chat_stream.Transport _ ) as error) ->
                     stream_failed ~call:"chat.appendStream" error;
-                    last_text_flush_time := Some (now ());
+                    Pacing.sent pacing;
                     stream := Open { st with text_state = Text_uncertain })
                | Streaming_text { response = streamed_response; wire = streamed_wire } ->
                  if not (same_text_response streamed_response response) then ()
@@ -2032,7 +2031,7 @@ let adapter_loop_with_transport
                         ~chunks:[ Slack_chat_stream.Markdown_text delta ]
                     with
                     | Ok () ->
-                      last_text_flush_time := Some (now ());
+                      Pacing.sent pacing;
                       stream :=
                         Open
                           { st with
@@ -2050,7 +2049,7 @@ let adapter_loop_with_transport
                     | Error Slack_chat_stream.Not_in_streaming_state ->
                       remember_recarry st.card_ids;
                       stream := Not_started;
-                      last_text_flush_time := None;
+                      Pacing.restart pacing;
                       (match transport.delete_stream ~ts:st.ts with
                        | Ok () -> ()
                        | Error error ->
@@ -2062,12 +2061,12 @@ let adapter_loop_with_transport
                          | Slack_chat_stream.Rejected _
                          | Slack_chat_stream.Streaming_mode_mismatch ) as error) ->
                       stream_failed ~call:"chat.appendStream" error;
-                      last_text_flush_time := Some (now ())
+                      Pacing.sent pacing
                     | Error
                         (( Slack_chat_stream.Server_error _
                          | Slack_chat_stream.Transport _ ) as error) ->
                       stream_failed ~call:"chat.appendStream" error;
-                      last_text_flush_time := Some (now ());
+                      Pacing.sent pacing;
                       stream := Open { st with text_state = Text_uncertain }))
   in
   let current_stream () =
@@ -2082,7 +2081,7 @@ let adapter_loop_with_transport
      failure is logged; the first settles the run. *)
   let discard_streams () =
     recarry_card_ids := [];
-    last_text_flush_time := None;
+    Pacing.restart pacing;
     match stream_transport with
     | None -> Ok ()
     | Some transport ->
@@ -2620,11 +2619,11 @@ let adapter_loop_with_transport
         stream := initial_stream;
         unsent := [];
         recarry_card_ids := [];
-        last_text_flush_time := None;
+        Pacing.restart pacing;
         settled_by_effect := false;
         update_activity Session_processing;
         (* A new run's work is its own. *)
-        tool_trail := Keeper_chat_tool_trail.create ();
+        tool_trail := Keeper_chat_tool_trail.for_channel ();
         cards := Keeper_chat_slack_cards.create ();
         draft := Keeper_chat_reply_draft.empty;
         answer_turn := None;
@@ -2640,7 +2639,7 @@ let adapter_loop_with_transport
          | Some Session_suspended -> update_activity Session_processing
          | Some (Session_processing | Session_active | Session_closed) | None -> ());
         settled_by_effect := false;
-        last_text_flush_time := None;
+        Pacing.restart pacing;
         ownership := Keeper_chat_response_ownership.retire_attempt !ownership;
         draft := Keeper_chat_reply_draft.attempt_restarted !draft;
         acc_blocks := [];
@@ -2952,7 +2951,7 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
                 ~channel_id:channel ~thread_ts ~recipient ?task_display_mode ~chunks ())
         ; append_stream =
             (fun ~ts ~chunks ->
-              Slack_chat_stream.append ~clock ~wait:Slack_chat_stream.Wait_once
+              Slack_chat_stream.append ~clock ~wait:Slack_chat_stream.Return_at_once
                 ~token ~channel_id:channel ~ts ~chunks ())
         ; stop_stream =
             (fun ~wait ~ts ~chunks ~blocks ~session_status ->

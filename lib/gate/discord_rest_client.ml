@@ -1,6 +1,6 @@
 (* Discord REST send_message.
 
-   Thin wrapper over Masc_http_client.post_sync. Splits into pure
+   Thin wrapper over Masc_http_client.request. Splits into pure
    build_request and parse_response helpers so the wire-format
    contract can be unit-tested without a network round trip. *)
 
@@ -394,7 +394,7 @@ let error_of_non2xx ~request_id ~status ~body =
           (match Gate_rest_json.to_yojson json with
            | `Assoc fields ->
              (match List.assoc_opt "retry_after" fields with
-              | Some (`Float seconds) when seconds >= 0.0 -> Some seconds
+              | Some (`Float seconds) when Float.is_finite seconds && seconds >= 0.0 -> Some seconds
               | Some (`Int seconds) when seconds >= 0 -> Some (float_of_int seconds)
               | _ -> None)
            | _ -> None)
@@ -457,6 +457,41 @@ let parse_empty_response ?request_id ~status ~body () =
   if status >= 200 && status < 300 then Ok ()
   else Error (error_of_non2xx ~request_id ~status ~body)
 
+let with_retry_after ~request_id ~status ~headers result =
+  if status <> http_too_many_requests then result
+  else
+    let header =
+      List.find_map
+        (fun (name, value) ->
+          if String.equal (String.lowercase_ascii name) "retry-after" then
+            match float_of_string_opt (String.trim value) with
+            | Some s when Float.is_finite s && s >= 0. -> Some s
+            | None | Some _ -> None
+          else None)
+        headers
+    in
+    match header, result with
+    | None, _ | Some _, Ok _ -> result
+    | Some seconds, Error error ->
+      let retry_after_sec =
+        match error with
+        | Rate_limited { retry_after_sec; _ } -> max seconds retry_after_sec
+        | Network _ | Http_status _ | Discord_api _ | Other _ -> seconds
+      in
+      Error (Rate_limited { request_id; retry_after_sec })
+;;
+
+let request ?clock ?max_body_bytes ?timeout_sec ~method_ ~url ~headers ?body
+    ~request_id parse =
+  match
+    Masc_http_client.request ?clock ?max_body_bytes ?timeout_sec ~method_ ~url ~headers ?body ()
+  with
+  | Error failure -> Error (Network (Masc_http_client.failure_to_string failure))
+  | Ok { status; body; headers } ->
+    parse ?request_id:(Some request_id) ~status ~body ()
+    |> with_retry_after ~request_id ~status ~headers
+;;
+
 let question_fields ~reply_to_message_id fields =
   ("allowed_mentions", allowed_mentions_json ~is_reply:(Option.is_some reply_to_message_id) [])
   :: add_message_reference reply_to_message_id fields
@@ -478,9 +513,8 @@ let post_question ?clock ~token ~channel_id ?reply_to_message_id question =
        @ Discord_question.fields question) |> fun fields -> Yojson.Safe.to_string (`Assoc fields) in
     (* Reuse the same nonce if Discord requests a rate-limit retry. *)
     with_rate_limit_wait ?clock (fun () ->
-      match Masc_http_client.post_sync ?clock ~url ~headers ~body () with
-      | Error msg -> Error (Network msg)
-      | Ok (status, body) -> parse_response ~request_id:(next_request_id "question") ~status ~body ())
+      request ?clock ~url ~headers ~body ~method_:`POST
+        ~request_id:(next_request_id "question") parse_response)
 ;;
 
 let settle_question ~clock ~token ~channel_id ~message_id ~body ~notice =
@@ -493,9 +527,8 @@ let settle_question ~clock ~token ~channel_id ~message_id ~body ~notice =
     let fields = question_fields ~reply_to_message_id:None (Discord_question.settled ~body ~notice) in
     let body = Yojson.Safe.to_string (`Assoc fields) in
     with_rate_limit_wait ~clock (fun () ->
-      match Masc_http_client.patch_sync ~clock ~url ~headers ~body () with
-      | Error msg -> Error (Network msg)
-      | Ok (status, body) -> parse_empty_response ~request_id:(next_request_id "settle") ~status ~body ())
+      request ~clock ~url ~headers ~body ~method_:`PATCH
+        ~request_id:(next_request_id "settle") parse_empty_response)
 ;;
 
 let send_message ?clock ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
@@ -514,35 +547,20 @@ let send_message ?clock ?(timeout_sec = Masc_http_client.default_request_timeout
     (match decode_mentions [] allowed_user_mentions with
      | Error _ as error -> error
      | Ok allowed_user_mentions ->
-    match reply_to_message_id with
-     | Some value ->
-       (match snowflake_of_string value with
-        | Error message -> Error (Network message)
-        | Ok reply_to_message_id ->
-          let (url, headers, body) =
-            build_request ~token ~channel_id ~content ~reply_to_message_id
-              ~allowed_user_mentions ?nonce ()
-          in
-          (match
-             Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body
-               ()
-           with
-           | Error msg -> Error (Network msg)
-           | Ok (status, body) ->
-             parse_response ~request_id:(next_request_id "send") ~status ~body
-               ()))
-     | None ->
-       let (url, headers, body) =
-          build_request ~token ~channel_id ~content ~allowed_user_mentions
-            ?nonce ()
+       let reply =
+         match reply_to_message_id with
+         | None -> Ok None
+         | Some value -> Result.map Option.some (snowflake_of_string value)
        in
-       (match
-          Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body ()
-        with
-        | Error msg -> Error (Network msg)
-        | Ok (status, body) ->
-            parse_response ~request_id:(next_request_id "send") ~status ~body
-            ()))
+       match reply with
+       | Error detail -> Error (Network detail)
+       | Ok reply_to_message_id ->
+         let url, headers, body =
+           build_request ~token ~channel_id ~content ?reply_to_message_id
+             ~allowed_user_mentions ?nonce ()
+         in
+         request ?clock ~timeout_sec ~method_:`POST ~url ~headers ~body
+           ~request_id:(next_request_id "send") parse_response)
 
 (* Byte length of the UTF-8 sequence whose lead byte is [c]. An invalid
    lead byte counts as 1 so iteration always makes progress. *)
@@ -592,7 +610,9 @@ let build_edit_request ~token ~channel_id ~message_id ~content () =
   in
   let truncated = truncate_to_limit content in
   let body =
-    Yojson.Safe.to_string (`Assoc [ "content", `String truncated ])
+    Yojson.Safe.to_string (`Assoc
+      [ "content", `String truncated
+      ; "allowed_mentions", allowed_mentions_json ~is_reply:false [] ])
   in
   (url, headers, body)
 
@@ -604,10 +624,8 @@ let edit_message ?clock ?(timeout_sec = Masc_http_client.default_request_timeout
     let (url, headers, body) =
       build_edit_request ~token ~channel_id ~message_id ~content ()
     in
-    match Masc_http_client.patch_sync ?clock ~timeout_sec ~url ~headers ~body () with
-    | Error msg -> Error (Network msg)
-    | Ok (status, body) ->
-      parse_empty_response ~request_id:(next_request_id "edit") ~status ~body ()
+    request ?clock ~timeout_sec ~url ~headers ~body ~method_:`PATCH
+      ~request_id:(next_request_id "edit") parse_empty_response
 
 let build_delete_request ~token ~channel_id ~message_id () =
   let url =
@@ -623,10 +641,8 @@ let delete_message ?clock ?(timeout_sec = Masc_http_client.default_request_timeo
   | Error message, _ | _, Error message -> Error (Network message)
   | Ok channel_id, Ok message_id ->
     let (url, headers) = build_delete_request ~token ~channel_id ~message_id () in
-    match Masc_http_client.delete_sync ?clock ~timeout_sec ~url ~headers () with
-    | Error msg -> Error (Network msg)
-    | Ok (status, body) ->
-      parse_empty_response ~request_id:(next_request_id "delete") ~status ~body ()
+    request ?clock ~timeout_sec ~url ~headers ~method_:`DELETE
+      ~request_id:(next_request_id "delete") parse_empty_response
 
 let trigger_typing ?clock ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~token ~channel_id () =
@@ -634,20 +650,16 @@ let trigger_typing ?clock ?(timeout_sec = Masc_http_client.default_request_timeo
   | Error message -> Error (Network message)
   | Ok channel_id ->
     let url, headers, body = build_typing_request ~token ~channel_id () in
-    match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
-    | Error msg -> Error (Network msg)
-    | Ok (status, body) ->
-      parse_empty_response ~request_id:(next_request_id "typing") ~status ~body ()
+    request ?clock ~timeout_sec ~url ~headers ~body ~method_:`POST
+      ~request_id:(next_request_id "typing") parse_empty_response
 
 let create_reaction ?clock ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~token ~channel_id ~message_id ~emoji () =
   let url, headers, body =
     build_create_reaction_request ~token ~channel_id ~message_id ~emoji ()
   in
-  match Masc_http_client.put_sync ?clock ~timeout_sec ~url ~headers ~body () with
-  | Error msg -> Error (Network msg)
-  | Ok (status, body) ->
-    parse_empty_response ~request_id:(next_request_id "reaction") ~status ~body ()
+  request ?clock ~timeout_sec ~url ~headers ~body ~method_:`PUT
+    ~request_id:(next_request_id "reaction") parse_empty_response
 
 let build_start_thread_request ~token ~channel_id ~message_id ~name () =
   let url =
@@ -690,16 +702,13 @@ let start_thread_from_message ?clock
   let url, headers, body =
     build_start_thread_request ~token ~channel_id ~message_id ~name ()
   in
-  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
-  | Error msg -> Error (Network msg)
-  | Ok (status, body) ->
-    parse_thread_response ~request_id:(next_request_id "thread") ~status ~body ()
+  request ?clock ~timeout_sec ~url ~headers ~body ~method_:`POST
+    ~request_id:(next_request_id "thread") parse_thread_response
 
 let get_json ?clock ?max_body_bytes ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~request_id ~url ~headers () =
-  match Masc_http_client.get_sync ?clock ?max_body_bytes ~timeout_sec ~url ~headers () with
-  | Error msg -> Error (Network msg)
-  | Ok (status, body) -> parse_json_response ~request_id ~status ~body ()
+  request ?clock ?max_body_bytes ~timeout_sec ~url ~headers ~method_:`GET
+    ~request_id parse_json_response
 
 let get_current_user ?clock ?timeout_sec ~token () =
   get_json ?clock ?timeout_sec ~request_id:(next_request_id "current-user")
@@ -902,10 +911,8 @@ let send_embed_message ?clock
   let url, headers, body =
     build_embed_request ~token ~channel_id ~content ?reply_to_message_id ?embeds ()
   in
-  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
-  | Error msg -> Error (Network msg)
-  | Ok (status, body) ->
-    parse_response ~request_id:(next_request_id "embed") ~status ~body ()
+  request ?clock ~timeout_sec ~url ~headers ~body ~method_:`POST
+    ~request_id:(next_request_id "embed") parse_response
 
 (* ── File upload ────────────────────────────────────────────────── *)
 
@@ -1112,10 +1119,8 @@ let rec encode_with_fresh_boundary build =
   | Ok encoded -> encoded
 
 let post_multipart ?clock ~timeout_sec ~request_kind (url, headers, body) =
-  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
-  | Error msg -> Error (Network msg)
-  | Ok (status, body) ->
-    parse_response ~request_id:(next_request_id request_kind) ~status ~body ()
+  request ?clock ~timeout_sec ~url ~headers ~body ~method_:`POST
+    ~request_id:(next_request_id request_kind) parse_response
 
 let parse_rest_snowflake id =
   snowflake_of_string id |> Result.map_error (fun message -> Network message)

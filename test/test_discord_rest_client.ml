@@ -314,6 +314,24 @@ let test_build_edit_request_authorization_uses_bot_scheme () =
   check string "Content-Type header" "application/json"
     (header_value headers "Content-Type")
 
+let test_retry_after_header () =
+  let delay ~status value body =
+    let request_id = "request" in
+    match R.parse_response ~request_id ~status ~body ()
+          |> R.with_retry_after ~request_id ~status ~headers:["ReTrY-AfTeR", value] with
+    | Error (R.Rate_limited { retry_after_sec; _ }) -> Some retry_after_sec
+    | Error _ | Ok _ -> None
+  in
+  let check = check (option (float 0.0001)) in
+  check "header with no body" (Some 2.) (delay ~status:429 "2" "");
+  check "longer body delay" (Some 2.25)
+    (delay ~status:429 "2" {|{"retry_after":2.25}|});
+  check "longer header delay" (Some 3.)
+    (delay ~status:429 "3" {|{"retry_after":2}|});
+  check "ignore invalid time" None (delay ~status:429 "nan" "");
+  check "unrelated HTTP error" None (delay ~status:503 "3" "")
+;;
+
 let test_build_edit_request_body_is_content_object () =
   let _, _, body =
     R.build_edit_request ~token:"t" ~channel_id:(sf "1")
@@ -321,7 +339,8 @@ let test_build_edit_request_body_is_content_object () =
   in
   let json = Yojson.Safe.from_string body in
   match json with
-  | `Assoc [ ("content", `String "updated text") ] -> ()
+  | `Assoc [ ("content", `String "updated text")
+           ; ("allowed_mentions", `Assoc [ ("parse", `List []) ]) ] -> ()
   | _ ->
       failf
         "body shape wrong: %s"
@@ -334,11 +353,8 @@ let test_build_edit_request_content_truncated_at_limit () =
       ~message_id:(sf "2") ~content:long_content ()
   in
   let json = Yojson.Safe.from_string body in
-  match json with
-  | `Assoc [ ("content", `String truncated) ] ->
-      check int "truncated length" 2000 (String.length truncated)
-  | _ ->
-      failf "body shape wrong: %s" (Yojson.Safe.to_string json)
+  let truncated = Yojson.Safe.Util.(json |> member "content" |> to_string) in
+  check int "truncated length" R.message_content_limit (String.length truncated)
 
 let test_build_edit_request_short_content_not_truncated () =
   let short_content = "hello" in
@@ -347,10 +363,8 @@ let test_build_edit_request_short_content_not_truncated () =
       ~message_id:(sf "2") ~content:short_content ()
   in
   let json = Yojson.Safe.from_string body in
-  match json with
-  | `Assoc [ ("content", `String "hello") ] -> ()
-  | _ ->
-      failf "body shape wrong: %s" (Yojson.Safe.to_string json)
+  check string "short text survives" short_content
+    Yojson.Safe.Util.(json |> member "content" |> to_string)
 
 (* ---------------------------------------------------------------- *)
 (* parse_response                                                   *)
@@ -982,6 +996,7 @@ let () =
     ; ( "send outcomes"
       , [ test_case "429 carries retry_after" `Quick test_429_carries_discords_wait
         ; test_case "only a 4xx is a refusal" `Quick test_only_a_4xx_is_a_refusal
+        ; test_case "header and body rate-limit deadlines" `Quick test_retry_after_header
         ; test_case "a rate-limited request is sent once more" `Quick
             test_rate_limited_request_is_sent_once_more
         ] )

@@ -57,3 +57,22 @@ type verdict =
 val may_answer : source -> bool
 
 val answer : source -> bool -> bool -> verdict
+
+type write_intent =
+| Preview
+| Retire
+| Settle
+
+type pacing =
+| Write_now
+| Coalesce
+| Wait_then_write
+
+val pace : write_intent -> bool -> bool -> pacing
+
+type refresh =
+| No_change
+| Replace_trail
+| Clear_text
+
+val retire : bool -> bool -> refresh

@@ -110,3 +110,35 @@ let answer actor same_message valid_selection =
        then if valid_selection then Record else WrongSelection
        else WrongMessage
   else WrongActor
+
+type write_intent =
+| Preview
+| Retire
+| Settle
+
+type pacing =
+| Write_now
+| Coalesce
+| Wait_then_write
+
+(** val pace : write_intent -> bool -> bool -> pacing **)
+
+let pace intent limited cooling =
+  match intent with
+  | Preview ->
+    if limited then Coalesce else if cooling then Coalesce else Write_now
+  | Retire ->
+    if limited
+    then Wait_then_write
+    else if cooling then Wait_then_write else Write_now
+  | Settle -> if limited then Wait_then_write else Write_now
+
+type refresh =
+| No_change
+| Replace_trail
+| Clear_text
+
+(** val retire : bool -> bool -> refresh **)
+
+let retire visible trail =
+  if visible then if trail then Replace_trail else Clear_text else No_change

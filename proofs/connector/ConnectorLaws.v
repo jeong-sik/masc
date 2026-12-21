@@ -119,9 +119,7 @@ Definition pace (intent : write_intent) (limited cooling : bool) : pacing :=
   match intent with
   | Preview => if limited then Coalesce
                else if cooling then Coalesce else Write_now
-  | Retire => if limited then Wait_then_write
-              else if cooling then Wait_then_write else Write_now
-  | Settle => if limited then Wait_then_write else Write_now
+  | Retire | Settle => if limited then Wait_then_write else Write_now
   end.
 
 Theorem coalesce_only_preview : forall intent limited cooling,
@@ -132,8 +130,9 @@ Theorem honor_backoff : forall intent cooling,
   pace intent true cooling <> Write_now.
 Proof. destruct intent, cooling; discriminate. Qed.
 
-Theorem settle_immediately : forall cooling, pace Settle false cooling = Write_now.
-Proof. reflexivity. Qed.
+Theorem required_writes_skip_batching : forall cooling,
+  pace Settle false cooling = Write_now /\ pace Retire false cooling = Write_now.
+Proof. split; reflexivity. Qed.
 
 (** The previous preview, including its title and arguments, is never a
     fallback when an attempt has been retired. If the provider has a

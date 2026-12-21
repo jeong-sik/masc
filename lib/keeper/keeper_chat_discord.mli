@@ -8,7 +8,8 @@
     text leaves the draft. At [Run_finished] the draft becomes the answer
     Reply_details names, or is deleted when the turn left no answer here.
     Live edits use [transport.connector_preview_interval_sec] and respect
-    Discord's Retry-After. Terminal writes skip the local interval. Draft
+    Discord's Retry-After. Rich messages and terminal writes share the
+    provider pause with previews and skip the local interval. Draft
     content holds back the current trailing non-whitespace segment
     until a delimiter arrives, so partial secret-like tokens are not published
     before the redactor can see the complete token.
@@ -40,9 +41,9 @@ val adapter_loop :
     - [Text_delta]: extends or replaces the preview. The first preview text
       a reader can see creates the draft with a POST; later changes PATCH it.
     - [Tool_call_start], [Native_tool_start]: the open response's text leaves
-      the draft. When Discord holds that text, the edit waits out the rest of
-      the edit interval rather than being skipped. Tool argument events
-      update the trail rows.
+      the draft. When Discord may hold that text, including after an
+      ambiguous edit, only a provider pause can delay removal. Tool
+      admission may rename a row. Argument events stay off the channel.
     - [Agent_core_runtime_attempt_started]: the interrupted attempt's text
       leaves the draft by the same rule.
     - [Reply_details]: settles what the run delivers, through
@@ -140,7 +141,7 @@ module For_testing : sig
       exercising the real event-loop state machine. [show_activity] represents
       one native typing refresh; its failure is observational and never settles
       [on_send_result]. [now] and [sleep] make edit pacing deterministic;
-      [sleep] defaults to the clock's, and without either an edit that must
-      happen goes out at once. [fresh_nonce] makes the per-reply
+      [sleep] defaults to the clock's. Without either, a required write
+      during a provider pause returns the refusal. [fresh_nonce] makes the per-reply
       create-message nonce deterministic. *)
 end

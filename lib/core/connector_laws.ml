@@ -127,10 +127,7 @@ let pace intent limited cooling =
   match intent with
   | Preview ->
     if limited then Coalesce else if cooling then Coalesce else Write_now
-  | Retire ->
-    if limited
-    then Wait_then_write
-    else if cooling then Wait_then_write else Write_now
+  | Retire -> if limited then Wait_then_write else Write_now
   | Settle -> if limited then Wait_then_write else Write_now
 
 type refresh =

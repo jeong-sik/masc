@@ -9,9 +9,9 @@
     ({!Keeper_chat_run_signal.visible_text}). {!Keeper_chat_discord} streams,
     so it also needs a live preview; this module keeps the preview and,
     through {!Keeper_chat_blocks.connector_projection}, the answer or status
-    a streaming connector leaves. {!Keeper_chat_slack} shows tool cards while
-    the run is live and only the answer it leaves: a Slack stream only
-    appends, so narration it showed could not be taken back.
+    a streaming connector leaves. {!Keeper_chat_slack} streams text and
+    tool cards. Slack streams only append, so the adapter stops and deletes
+    a stream holding retired text and carries its cards to the next one.
 
     The preview is the text of the provider response that is still open.
     Text of a new response replaces it. A tool call start means the open

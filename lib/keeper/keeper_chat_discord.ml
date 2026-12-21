@@ -270,7 +270,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
       Pacing.defer pacing ~seconds:retry_after_sec
     | Network _ | Http_status _ | Discord_api _ | Other _ -> ()
   in
-  (* A terminal write must either wait for the provider or return the
+  (* A required write must either wait for the provider or return the
      refusal. It cannot bypass a long Retry-After or block without bound. *)
   let after_pause seconds request =
     match !limited, wait with
@@ -283,10 +283,17 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
       request ()
     | None, None -> request ()
   in
+  (* Drafts, embeds and audio use the same create-message route. Only a
+     request that reached the transport can establish a new deadline. *)
   let after_backoff request =
+    let write () =
+      let result = request () in
+      Result.iter_error remember_limit result;
+      result
+    in
     match Pacing.plan pacing Settle with
-    | Wait seconds -> after_pause seconds request
-    | Send | Merge -> limited := None; request ()
+    | Wait seconds -> after_pause seconds write
+    | Send | Merge -> limited := None; write ()
   in
   let finally_write request =
     after_backoff (fun () -> Discord_rest_client.with_rate_limit_wait ?clock request)
@@ -307,7 +314,8 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         (Format.asprintf "%a" Discord_rest_client.pp_error error)
   in
   let send_rich_embed embed =
-    send_embed ~reply_to_message_id embed |> note_rich_delivery
+    finally_write (fun () -> send_embed ~reply_to_message_id embed)
+    |> note_rich_delivery
   in
   let tool_trail = ref (Keeper_chat_tool_trail.for_channel ()) in
   let activity_error_logged = ref false in
@@ -324,8 +332,8 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
                (Format.asprintf "%a" Discord_rest_client.pp_error err)
          | Error _ -> ())
   in
-  (* [held_narration]: what Discord holds for the draft includes preview
-     text, so a tool call start has narration to take out. *)
+  (* [held_narration] includes text a timed-out PATCH may have published.
+     Only a confirmed write makes [last_edited_text] known again. *)
   let rec loop ~draft ~message ~nonce ~last_edited_text
       ~held_narration ~ownership =
     let continue ?(draft = draft) ?(message = message)
@@ -342,7 +350,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
       let delay =
         match Pacing.plan pacing intent with
         | Merge -> None
-        | Send -> Some 0.
+        | Send -> limited := None; Some 0.
         | Wait seconds -> Some seconds
       in
       match delay with
@@ -359,7 +367,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         let created mid =
           Pacing.sent pacing;
           continue ~ownership ~draft ~message:(Created mid)
-            ~last_edited_text:content ~held_narration:visible ()
+            ~last_edited_text:(Some content) ~held_narration:visible ()
         in
         let post_failed error ~next =
           remember_limit error;
@@ -369,7 +377,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
              the same nonce and cap speculative retries at one. *)
           let message =
             match error with
-            | Rate_limited _ -> message
+            | Rate_limited _ -> Pacing.sent pacing; message
             | Network _ | Http_status _ | Discord_api _ | Other _ -> Unanswered next
           in
           continue ~ownership ~draft ~message ()
@@ -396,26 +404,34 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
                 continue ~ownership ~draft ~message:(Created mid) ~held_narration:true ()))
         | Unanswered Retry_spent -> continue ~ownership ~draft ()
         | Created mid ->
-          if String.length content = 0 || String.equal content last_edited_text then
+          if String.length content = 0 || last_edited_text = Some content then
             continue ~ownership ~draft ()
           else
             let edit () =
               let send () = edit_message ~message_id:mid ~content in
-              if wait_for_turn then Discord_rest_client.with_rate_limit_wait ?clock send
-              else send ()
+              let result =
+                if wait_for_turn then Discord_rest_client.with_rate_limit_wait ?clock send
+                else send ()
+              in
+              Result.iter_error (fun error ->
+                remember_limit error;
+                Pacing.sent pacing) result;
+              result
             in
             let result =
               if seconds > 0. then after_pause seconds edit
-              else (limited := None; edit ())
+              else edit ()
             in
             match result with
             | Ok () -> created mid
             | Error error ->
-              remember_limit error;
-              Pacing.sent pacing;
               Log.Keeper.warn "keeper_chat_discord: streaming PATCH failed (msg=%s): %s"
                 mid (Format.asprintf "%a" Discord_rest_client.pp_error error);
-              continue ~ownership ~draft ()
+              if Discord_rest_client.rejected_before_effect error then
+                continue ~ownership ~draft ()
+              else
+                continue ~ownership ~draft ~last_edited_text:None
+                  ~held_narration:(held_narration || visible) ()
     in
     match Keeper_chat_events.subscribe events with
     | Keeper_chat_events.Closed ->
@@ -579,7 +595,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
            with the previous run's reply. *)
         tool_trail := Keeper_chat_tool_trail.for_channel ();
         loop ~draft:Keeper_chat_reply_draft.empty ~message:Not_requested
-          ~nonce:(fresh_nonce ()) ~last_edited_text:""
+          ~nonce:(fresh_nonce ()) ~last_edited_text:None
           ~held_narration:false
           ~ownership:(Keeper_chat_response_ownership.create ())
     | Agent_core_runtime_attempt_started _ ->
@@ -632,9 +648,8 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     | Tool_call_start _ | Native_tool_start _ ->
         refresh_activity ();
         (* The open response turned into a tool call: its text was narration
-           and leaves the draft now, not after the tool has run. When Discord
-           holds narration, that edit waits out the interval instead of being
-           skipped. Without a tool trail we use a neutral progress notice. *)
+           and leaves the draft now, subject only to Discord's Retry-After.
+           Without a tool trail we use a neutral progress notice. *)
         show ~wait_for_turn:held_narration ~ownership
           ~draft:(Keeper_chat_reply_draft.tool_call_started draft) ()
     | Tool_call_admitted _ ->
@@ -679,7 +694,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
   in
   let run () =
     loop ~draft:Keeper_chat_reply_draft.empty ~message:Not_requested
-      ~nonce:(fresh_nonce ()) ~last_edited_text:""
+      ~nonce:(fresh_nonce ()) ~last_edited_text:None
       ~held_narration:false
       ~ownership:(Keeper_chat_response_ownership.create ())
   in

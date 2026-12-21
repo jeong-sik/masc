@@ -4,4 +4,8 @@
  (name masc_runtime_verification_contract)
  (public_name masc.runtime_verification_contract)
  (wrapped false)
- (preprocess (per_module ((pps ppx_enumerate) runtime_verification_contract))))
+ (libraries yojson)
+ (preprocess
+  (per_module
+   ((pps ppx_enumerate) runtime_verification_contract)
+   ((pps ppx_deriving_yojson) runtime_verification_wire))))

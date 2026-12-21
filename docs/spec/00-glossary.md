@@ -4168,3 +4168,22 @@ status: reference
   is CLI-only`·`JEV unavailable: Board lane is not ready`는 JEV 모델 자체의 상태가
   아니라 그 lane이 JEV를 쓸 수 있는지의 구성 상태다. decode는 `state` 값 `off`·
   `configured`(+`model`)·`cli_only`·`lane_unavailable`을 받는다.
+
+## Mega-Corporation Decision Farm
+
+**Candle Corporate Exchange**
+: 추론 원가 관측 원장과 분리된 Zarith 복식부기 법인 자본·주식 거래소.
+  법인 설립, 에스크로 지정가 주문, 배당, 의결 정족수 검사를 제공한다.
+  → [Candle_exchange](../../lib/candle_exchange/candle_exchange.mli) ·
+  [Candle_exchange_mcp](../../lib/candle_exchange_mcp/candle_exchange_mcp.mli)
+
+**RBAC Projection**
+: 요청자 역할과 법인 범위에 따라 거래소 스냅샷의 잔고, 대기열,
+  감사 기록, SSH 주소를 직렬화하기 전에 선택하는 계층.
+  → [Rbac_projection](../../lib/rbac_projection/rbac_projection.mli)
+
+**World Pack & Dry-Wit Catalog**
+: 선별한 세계관 자료를 SHA-256 매니페스트와 함께 내보내는 형식.
+  HTTP Import는 번들 무결성을 검증하고 확인 응답을 반환한다.
+  `dry_wit_catalog.toml`은 World Pack에 포함할 수 있는 외부 문구 카탈로그다.
+  → [World_pack](../../lib/world_pack/world_pack.mli)

@@ -182,9 +182,13 @@
       </not_board>
     </board>
 
-    <candle note="Candle 은 Goal 완료에 대한 keeper 의 보상 화폐다.">
-      <rule>원장(candle-ledger.jsonl)에는 사실만 덧붙인다. 잔액은 원장을 읽어 계산한 값이다.</rule>
-      <rule>잔액은 시간이 지나면 지수적으로 줄어든다. 반감기는 설정이 정한다.</rule>
+    <candle note="Candle 은 Goal 완료 보상 화폐이자 법인 자본·지분 경제(masc.candle_exchange)의 결제 단위다.">
+      <rule>물리적 추론 원가 관측 원장(토큰·지연·USD 환산)과 Candle 자본·주식 원장을 분리한다.
+            Candle 잔액과 주가는 Keeper 의 기본 생존 턴과 안전 도구 호출을 차단할 수 없다.</rule>
+      <rule>원장(candle-ledger.jsonl)에는 사실만 덧붙인다. 잔액은 원장을 읽어 계산한 값이다.
+            법인 거래소의 Zarith 분개는 차변 합 = 대변 합의 정수 보존식을 만족한다.</rule>
+      <rule>잔액은 시간이 지나면 지수적으로 줄어든다. 반감기는 설정이 정한다.
+            화폐 가치 감쇠로 Task·Goal·Board·큐 상태를 만료시키지 않는다.</rule>
     </candle>
 
     <!-- 도메인 전반 불변식 -->

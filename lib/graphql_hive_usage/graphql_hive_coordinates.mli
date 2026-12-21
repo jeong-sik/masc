@@ -63,7 +63,13 @@ type variables
 val variables : (string * Yojson.Safe.t) list -> variables
 (** The request's raw variables, before coercion. A variable is set when its
     value is not [null]; [false], [0] and [""] set it. When a name repeats,
-    the last binding counts, as with [JSON.parse]. *)
+    the last binding counts, as with [JSON.parse].
+
+    Only names the request binds are set. Here masc differs from the
+    reference, which reads [variables[name]]
+    ([esm/client/collect-schema-coordinates.js:32]) and so also finds
+    [Object.prototype] members: there an unbound [$constructor], [$toString]
+    or [$__proto__] counts as set. *)
 
 type error =
   | No_parent_type of string
@@ -86,4 +92,12 @@ val collect : schema -> variables -> Graphql_parser.document -> (string list, er
 (** The coordinates, sorted, each once. [Error] comes at the places where
     Hive's collector throws. A document masc validated against the same
     schema reaches none of them: each needs an unknown name, a field under a
-    leaf type, or an object literal where no input object is. *)
+    leaf type, or an object literal where no input object is.
+
+    Introspection types come from [schema] like any other. masc's server
+    (graphql 0.14) reports none, so [Graphql_schema_meta.coordinate_schema]
+    gives its built-in ones, where [__DirectiveLocation] has the 8 executable
+    locations. A graphql-js server has 19, so a field of that type yields
+    fewer [__DirectiveLocation.*] coordinates here than Hive's collector
+    would. The published SDL holds no [__*] type, so no schema check reads
+    these coordinates. *)

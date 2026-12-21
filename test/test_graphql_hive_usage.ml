@@ -132,6 +132,11 @@ let suite file =
          (fun document -> Alcotest.test_case document.name `Quick (check_document schema document))
          documents )
 
+let parse text =
+  match Graphql_parser.parse text with
+  | Ok document -> document
+  | Error message -> Alcotest.fail message
+
 (* The reference reads variables that JSON.parse built, where a repeated key
    keeps its last value. The fixtures are JSON objects and cannot repeat a
    key, so this case is written here. *)
@@ -145,11 +150,7 @@ let repeated_variable () =
                 arguments = [ { input_name = "id"; input_type = Named "ID" } ];
                 field_type = Named "ID" } ] ) ]
   in
-  let document =
-    match Graphql_parser.parse "query N($id: ID) { node(id: $id) }" with
-    | Ok document -> document
-    | Error message -> Alcotest.fail message
-  in
+  let document = parse "query N($id: ID) { node(id: $id) }" in
   let set bindings =
     match
       Graphql_hive_coordinates.collect schema (Graphql_hive_coordinates.variables bindings) document
@@ -160,9 +161,75 @@ let repeated_variable () =
   Alcotest.(check bool) "null last" false (set [ ("id", `String "a"); ("id", `Null) ]);
   Alcotest.(check bool) "value last" true (set [ ("id", `Null); ("id", `String "a") ])
 
+(* lodash.sortby 4.7.0 puts a node with no name after the named ones of its
+   kind. A document Graphql_schema_meta accepts never mixes an anonymous
+   operation with named ones, so no fixture has this order. *)
+let unnamed_operation_sorts_last () =
+  Alcotest.(check string) "normalized" "query A{ping}query B{ping}{status}"
+    (Graphql_hive_normalize.document (parse "query B{ping}{status}query A{ping}"))
+
+(* The masc server runs graphql 0.14, whose __schema.types has no [__*]
+   type, so Graphql_schema_meta adds its own. That path, not the fixtures'
+   graphql-js meta types, is the one production takes. *)
+let built_in_introspection_types () =
+  let introspection : Yojson.Basic.t =
+    `Assoc
+      [ ( "data",
+          `Assoc
+            [ ( "__schema",
+                `Assoc
+                  [ ("queryType", `Assoc [ ("name", `String "Query") ]);
+                    ( "types",
+                      `List
+                        [ `Assoc
+                            [ ("kind", `String "OBJECT");
+                              ("name", `String "Query");
+                              ( "fields",
+                                `List
+                                  [ `Assoc
+                                      [ ("name", `String "ping");
+                                        ("args", `List []);
+                                        ( "type",
+                                          `Assoc
+                                            [ ("kind", `String "SCALAR");
+                                              ("name", `String "Boolean") ] ) ] ] ) ] ] ) ] ) ] ) ]
+  in
+  let schema =
+    Masc.Graphql_schema_meta.of_introspection_response introspection
+    |> Masc.Graphql_schema_meta.coordinate_schema
+  in
+  let actual =
+    match
+      Graphql_hive_coordinates.collect schema
+        (Graphql_hive_coordinates.variables [])
+        (parse "{ __schema { directives { locations } } }")
+    with
+    | Ok coordinates -> coordinates
+    | Error error -> Alcotest.fail (Graphql_hive_coordinates.error_to_string error)
+  in
+  Alcotest.(check (list string)) "coordinates"
+    [ "Query.__schema";
+      "__Directive.locations";
+      "__DirectiveLocation.FIELD";
+      "__DirectiveLocation.FRAGMENT_DEFINITION";
+      "__DirectiveLocation.FRAGMENT_SPREAD";
+      "__DirectiveLocation.INLINE_FRAGMENT";
+      "__DirectiveLocation.MUTATION";
+      "__DirectiveLocation.QUERY";
+      "__DirectiveLocation.SUBSCRIPTION";
+      "__DirectiveLocation.VARIABLE_DEFINITION";
+      "__Schema.directives" ]
+    actual
+
 let () =
   Alcotest.run "graphql_hive_usage"
     [ suite "synthetic.json";
       suite "dashboard.json";
       ( "variables",
-        [ Alcotest.test_case "a repeated name keeps its last value" `Quick repeated_variable ] ) ]
+        [ Alcotest.test_case "a repeated name keeps its last value" `Quick repeated_variable ] );
+      ( "normalize",
+        [ Alcotest.test_case "an unnamed operation sorts after named ones" `Quick
+            unnamed_operation_sorts_last ] );
+      ( "introspection",
+        [ Alcotest.test_case "built-in meta types, as production has them" `Quick
+            built_in_introspection_types ] ) ]

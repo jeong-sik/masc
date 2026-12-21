@@ -673,7 +673,7 @@ let unix_stage ~runtime ~budget ~env ~cwd ~input = function
     { Unix_process_capture.program; arguments; env = default_env env; cwd; input }
 ;;
 
-let run_unix_stages ~budget ~capture_stderr ~first ~rest =
+let run_unix_stages ~timeout_stderr ~budget ~capture_stderr ~first ~rest =
   let deadline = Option.map (fun budget -> budget.deadline) budget in
   let module Capture = Unix_process_capture in
   let argv = first.Capture.program :: first.arguments in
@@ -714,7 +714,7 @@ let run_unix_stages ~budget ~capture_stderr ~first ~rest =
       Ok (Deadline_expired origin, stdout, stderr)
 ;;
 
-let expired_before_launch argv ~timeout_sec =
+let expired_before_launch ~timeout_stderr argv ~timeout_sec =
   let label = String.concat " " (List.map Filename.quote argv) in
   note_explicit_timeout argv ~timeout_sec ~origin:Timeout_origin.Spawn ~label;
   Deadline_expired Timeout_origin.Spawn, Untruncated_stdout "",
@@ -723,10 +723,10 @@ let expired_before_launch argv ~timeout_sec =
 
 let run_unix_argv ~runtime ~budget ~capture_stderr ?env ?cwd ?stdin_content argv =
   match unix_stage ~runtime ~budget ~env ~cwd ~input:stdin_content argv with
-  | Ok first -> run_unix_stages ~budget ~capture_stderr ~first ~rest:[]
+  | Ok first -> run_unix_stages ~timeout_stderr ~budget ~capture_stderr ~first ~rest:[]
   | Error _ as refusal -> refusal
   | exception Explicit_process_timeout timeout_sec ->
-    Ok (expired_before_launch argv ~timeout_sec)
+    Ok (expired_before_launch ~timeout_stderr argv ~timeout_sec)
 ;;
 
 let argv_error_output ~phase_ref ~label exn =
@@ -1168,8 +1168,13 @@ let run_argv_with_redirects ?timeout_sec ?env ?cwd ~stdin ~stdout ~stderr argv =
   |> Result.map with_status
 ;;
 
-let run_pipeline_observed ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk
+let run_pipeline_observed ?timeout_sec ?(report_silent_timeout = true)
+    ?on_stdout_chunk ?on_stderr_chunk
     ~(first : pipeline_stage) rest : (completion * string * string, string) result =
+  let timeout_stderr =
+    if report_silent_timeout then timeout_stderr
+    else fun ~label:_ ~timeout_sec:_ ~stdout:_ ~stderr -> stderr
+  in
   let stages = first :: rest in
   let timeout_sec = validate_timeout_sec timeout_sec in
   with_runtime @@ fun runtime ->
@@ -1181,7 +1186,7 @@ let run_pipeline_observed ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk
         | Ok stage -> continue stage
         | Error _ as refusal -> Ok (observed_tuple argv refusal |> split_preview)
         | exception Explicit_process_timeout timeout_sec ->
-          Ok (expired_before_launch first.argv ~timeout_sec |> split_preview)
+          Ok (expired_before_launch ~timeout_stderr first.argv ~timeout_sec |> split_preview)
       in
       match stdin, stdout, stderr with
       | Plumbed, Captured, Captured -> next None
@@ -1192,7 +1197,7 @@ let run_pipeline_observed ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk
     let run initial =
       let rec prepare_rest acc = function
         | [] ->
-          let outcome = run_unix_stages ~budget ~capture_stderr:true ~first:initial
+          let outcome = run_unix_stages ~timeout_stderr ~budget ~capture_stderr:true ~first:initial
             ~rest:(List.rev acc) in
           Ok (observed_tuple first.argv outcome |> split_preview)
         | stage :: remaining ->

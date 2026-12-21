@@ -624,7 +624,61 @@ let test_child_negative_answer () =
   assert (result.status = Exec_dispatch.Target_status (Unix.WEXITED 0));
   assert (result.stdout = "abc" && result.stderr = "abac")
 
+(* A substitution never forwards stdout to the caller. When the runner
+   captured a prefix of stdout and no stderr, only the completion can
+   explain why the parent did not run. *)
+let test_partial_substitution_diagnostic () =
+  let open Masc_exec in
+  let open Shell_ir in
+  let check failure =
+    let submitted = ref [] in
+    let runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~argv ~env:_ ~cwd:_ =
+      submitted := argv :: !submitted;
+      match argv with
+      | [ "earlier" ] ->
+        Sandbox_target.Ran
+          { status = Unix.WEXITED 124; stdout = ""; stderr = "earlier\n"; output_files = None }
+      | [ "partial" ] ->
+        Sandbox_target.Transport_failed
+          { failure; reason = "fixture"; stdout = "discarded"; stderr = ""; output_files = None }
+      | _ -> fail "interrupted substitution submitted its parent" in
+    let sandbox = Sandbox_target.docker ~image:"fixture" ~runner () in
+    let stage name = Simple (simple ~sandbox name []) in
+    let run ?(sandbox = sandbox) args =
+      let chunks = Buffer.create 16 in
+      let on_output_chunk = function
+        | `Stderr bytes -> Buffer.add_string chunks bytes
+        | `Stdout _ -> fail "substitution stdout escaped" in
+      let result = Exec_dispatch.dispatch_observed ~on_output_chunk
+          (Simple { (simple ~sandbox "parent" []) with args }) in
+      assert (result.status = Exec_dispatch.Transport_failure failure);
+      assert (result.stdout = "" && result.stderr <> "");
+      assert (Buffer.contents chunks = result.stderr);
+      result.stderr in
+    let one = run [Subst (stage "partial")] in
+    let earlier = stage "earlier" and partial = stage "partial" in
+    List.iter (fun stdout ->
+      let pipeline_runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~stages:_ =
+        Sandbox_target.Transport_failed
+          { failure; reason = "fixture"; stdout; stderr = "earlier\n"; output_files = None }
+      in
+      let streaming = Sandbox_target.docker ~image:"fixture" ~runner ~pipeline_runner () in
+      let combined = run ~sandbox:streaming [Subst (Pipeline [earlier; partial])] in
+      assert (combined = "earlier\n" ^ one))
+      [""; "hidden"];
+    List.iter (fun args ->
+      submitted := [];
+      let diagnostics = run args in
+      assert (diagnostics = "earlier\n" ^ one);
+      assert (List.rev !submitted = [["earlier"]; ["partial"]]))
+      [[Subst earlier; Subst partial];
+       [Subst (Sequence {head = earlier; tail = [Seq, partial]})];
+       [Subst (Pipeline [earlier; partial])]]
+  in
+  List.iter check Sandbox_target.[Runner_deadline Timeout_origin.Command; Payload_timed_out; Lane_unavailable]
+
 let () =
+  test_partial_substitution_diagnostic ();
   test_interrupted_dispatch ();
   test_child_negative_answer ();
   test_runner_deadline_follows_output_redirects_with_or_without_input ();

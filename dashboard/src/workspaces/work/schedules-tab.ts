@@ -406,6 +406,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
           ariaLabel="예약 자동화 목록"
           keyboardNavigation=${true}
           getItemKey=${scheduleKey}
+          selectedKey=${selectedSchedule ? scheduleKey(selectedSchedule) : null}
           empty=${schedulesCurrent
             ? html`<div className="wk-detail-pad"><span className="dtable-absent">${normalizedSearch !== '' && rows.length > 0 && filteredRows.length === 0
                 ? '검색 조건에 맞는 예약이 없습니다.'

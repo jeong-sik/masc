@@ -1001,6 +1001,7 @@ export function TasksTab(props: TasksTabProps) {
           ariaLabel="Task 목록"
           keyboardNavigation=${true}
           getItemKey=${(t: TaskItem) => t.id}
+          selectedKey=${selectedTaskKey}
           empty=${tasksCurrent
             ? html`
                 <div className="wk-detail-pad">

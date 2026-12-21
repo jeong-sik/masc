@@ -1091,6 +1091,7 @@ export function GoalsTab(props: GoalsTabProps) {
               ariaLabel="목표 목록"
               keyboardNavigation=${true}
               getItemKey=${(g: GoalItem) => g.id}
+              selectedKey=${selectedGoal?.id ?? null}
               empty=${goalsCurrent && html`<div className="wk-detail-pad"><span className="dtable-absent">${goals.length > 0
                 // Goals were read and the filter or search left none: say so,
                 // so an empty list is not read as no Goals at all.

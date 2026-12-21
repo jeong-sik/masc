@@ -385,9 +385,9 @@ describe('work search and keyboard UX', () => {
     dispatchWindowKey({ key: 'Home' })
     await waitFor(() => expect(selectedTitle()).toContain('deploy_prod'))
 
-    // Switch to 24h Decisions and verify search filters DataTable rows
+    // Switch to 24시간 결정 and verify search filters DataTable rows
     const auditChip = [...view.container.querySelectorAll<HTMLButtonElement>('.wk-chip')]
-      .find((btn) => btn.textContent?.includes('24h Decisions'))!
+      .find((btn) => btn.textContent?.includes('24시간 결정'))!
     fireEvent.click(auditChip)
     await waitFor(() => expect(view.container.querySelectorAll('tbody tr')).toHaveLength(2))
 

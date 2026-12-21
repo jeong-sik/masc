@@ -141,7 +141,7 @@
   min-height: var(--btn-h);
   min-width: 0;
   padding: var(--sp-1) var(--sp-3);
-  border-radius: var(--radius-sm);
+  border-radius: var(--field-radius);
   border: 1px solid var(--input-border);
   background: var(--input-bg);
   color: var(--input-fg);

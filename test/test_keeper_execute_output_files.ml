@@ -148,27 +148,29 @@ let blob_bytes ~base_path field fields =
      | Ok None -> Alcotest.failf "%s names a blob the store does not hold" field
      | Error error -> Alcotest.fail (Tool_blob_store.fetch_error_to_string error))
 
-let test_redirected_stream_is_not_published_twice () =
+let redirect_stdout ~destination files =
   let module E = Masc_exec in
+  let target = E.Redirect_scope.on_this_host (E.Path_scope.of_raw destination) destination in
+  let runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~argv:_ ~env:_ ~cwd:_ =
+    E.Sandbox_target.Ran
+      { status = Unix.WEXITED 17; output_files = Some files
+      ; stdout = "stdout preview"; stderr = "stderr preview" }
+  in
+  let result = E.Exec_dispatch.dispatch_simple
+      { bin = Result.get_ok (E.Exec_program.of_string "cat"); args = []; env = []; cwd = None
+      ; sandbox = E.Sandbox_target.docker ~image:"fixture" ~runner ()
+      ; redirects = [E.Redirect_scope.File {fd=1; target; mode=Write}] }
+  in
+  Alcotest.(check bool) "program status survives redirect" true
+    (result.status = Unix.WEXITED 17);
+  match result.output_files with
+  | Some files -> files
+  | None -> Alcotest.fail "lost the stderr source"
+
+let test_redirected_stream_is_not_published_twice () =
   with_process_output (fun ~base_path ~redaction ~stdout_path ~stderr_path files ->
     let destination = Filename.concat base_path "redirected" in
-    let target = E.Redirect_scope.on_this_host (E.Path_scope.of_raw destination) destination in
-    let runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~argv:_ ~env:_ ~cwd:_ =
-      E.Sandbox_target.Ran
-        { status = Unix.WEXITED 17; output_files = Some files
-        ; stdout = "stdout preview"; stderr = "stderr preview" }
-    in
-    let result = E.Exec_dispatch.dispatch_simple
-        { bin = Result.get_ok (E.Exec_program.of_string "cat"); args = []; env = []; cwd = None
-        ; sandbox = E.Sandbox_target.docker ~image:"fixture" ~runner ()
-        ; redirects = [E.Redirect_scope.File {fd=1; target; mode=Write}] }
-    in
-    Alcotest.(check bool) "program status survives redirect" true
-      (result.status = Unix.WEXITED 17);
-    let files = match result.output_files with
-      | Some files -> files
-      | None -> Alcotest.fail "lost the stderr source"
-    in
+    let files = redirect_stdout ~destination files in
     let publish placement =
       match Publish.publish ~placement ~base_path ~redaction files with
       | Ok publication -> publication
@@ -358,7 +360,48 @@ let test_capture_limits_preserve_only_complete_streams () =
       | Capture.Complete_file _ | Capture.Redirected_file _ | Capture.Incomplete_file _ ->
         Alcotest.fail "over-limit stream was reported as complete or merely incomplete"))
 
+(* Neither the child streams nor the fixture configuration exceed one
+   KiB. The redaction or concatenation alone takes a file over the limit. *)
+let publication_limit_probe which =
+  let check ~base_path ~redaction ~stdout_path ~stderr_path files =
+    let files =
+      if which = "redaction" then
+        redirect_stdout ~destination:(Filename.concat base_path "delivered") files
+      else files
+    in
+    match Publish.publish ~placement:(Publish.Inline_when_at_most default_ceiling)
+            ~base_path ~redaction files with
+    | Error (Publish.Persistence_failed _) ->
+      if not (Sys.file_exists stdout_path && Sys.file_exists stderr_path) then
+        failwith "failed publication released the original streams"
+    | Error _ | Ok _ -> failwith "expected the temporary file write to fail"
+  in
+  if which = "redaction" then
+    let secret = "fixture8" in
+    let stderr = String.concat "" (List.init 100 (fun _ -> secret ^ "\n")) in
+    with_process_output ~secret ~stderr check
+  else
+    with_process_output ~stdout:(String.make 600 'a') ~stderr:(String.make 600 'b') check
+
+let test_publication_respects_inherited_limit which () =
+  let argv = [| "bash"; "-c"
+              ; {|set +o posix && builtin ulimit -c 0 && builtin ulimit -S -f 1 && exec "$1" --publication-size-probe "$2"|}
+              ; "probe"; Unix.realpath Sys.executable_name; which |] in
+  let output = Unix.openfile Filename.null [Unix.O_WRONLY; Unix.O_CLOEXEC] 0 in
+  let pid = Fun.protect ~finally:(fun () -> Unix.close output)
+    (fun () -> Unix.create_process "/bin/bash" argv Unix.stdin output output) in
+  let rec wait () =
+    try snd (Unix.waitpid [] pid)
+    with Unix.Unix_error (Unix.EINTR, _, _) -> wait ()
+  in
+  let status = wait () in
+  Alcotest.(check bool) (which ^ " reports an ordinary persistence error, "
+    ^ Process_exit_text.label status) true (status = Unix.WEXITED 0)
+
 let () =
+  (match Sys.argv with
+   | [|_; "--publication-size-probe"; which|] -> publication_limit_probe which; exit 0
+   | _ -> ());
   Alcotest.run "Keeper Execute output publication"
     [ "actual child output",
       [ Alcotest.test_case "stale EOF source cannot become complete output" `Quick
@@ -367,6 +410,10 @@ let () =
           test_publication_retains_sources_until_release
       ; Alcotest.test_case "redirected bytes stay out of inline and stored output" `Quick
           test_redirected_stream_is_not_published_twice
+      ; Alcotest.test_case "redaction respects the inherited file limit" `Quick
+          (test_publication_respects_inherited_limit "redaction")
+      ; Alcotest.test_case "combined output respects the inherited file limit" `Quick
+          (test_publication_respects_inherited_limit "combined")
       ; Alcotest.test_case "the same files publish again as stored" `Quick
           test_the_same_files_publish_again_as_stored
       ; Alcotest.test_case "worker publication preserves captured secret values" `Quick

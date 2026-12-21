@@ -81,11 +81,20 @@ let publish ~placement ~base_path ~redaction (files : Process_output_capture.fil
   run (fun () ->
     let redaction = Keeper_secret_redaction.copy_for_current_domain redaction in
     let temporary_files = ref [] in
-    let temporary_file () =
-      let path = Filename.temp_file ~temp_dir:(Filename.dirname stdout_path)
-          "redacted-" ".output" in
+    (* Redaction may expand a stream. Even if both sources fit their
+       separate limits, the combined output may not. Check the actual
+       destination offset before every write, including the final flush. *)
+    let temporary_file produce =
+      let path, channel =
+        Filename.open_temp_file ~temp_dir:(Filename.dirname stdout_path)
+          "redacted-" ".output"
+      in
       temporary_files := path :: !temporary_files;
-      path
+      Fun.protect ~finally:(fun () -> close_out_noerr channel) (fun () ->
+        let fd = Unix.descr_of_out_channel channel in
+        produce (Fresh_file_write.write_string fd);
+        close_out channel;
+        path)
     in
     let cleanup paths =
       List.iter
@@ -101,24 +110,22 @@ let publish ~placement ~base_path ~redaction (files : Process_output_capture.fil
     Fun.protect ~finally:(fun () -> cleanup !temporary_files) (fun () ->
       try
         let redact_file path expected_bytes =
-          let destination = temporary_file () in
-          (* A redirected file is still owned until release. Its private
-             bytes have already gone to the destination the command named. *)
+          temporary_file @@ fun write ->
+          (* Redirected bytes already went to the command's destination.
+             The caller still owns the private source until release. *)
           Option.iter (fun expected_bytes ->
             let state = Keeper_secret_redaction.create_stream_state redaction in
-            Out_channel.with_open_bin destination (fun channel ->
-              copy_chunks ~expected_bytes path (fun chunk ->
-                output_string channel (Keeper_secret_redaction.redact_stream_chunk state chunk));
-              output_string channel (Keeper_secret_redaction.redact_stream_finish state)))
-            expected_bytes;
-          destination
+            copy_chunks ~expected_bytes path (fun chunk ->
+              write (Keeper_secret_redaction.redact_stream_chunk state chunk));
+            write (Keeper_secret_redaction.redact_stream_finish state))
+            expected_bytes
         in
         let stdout = redact_file stdout_path stdout_bytes in
         let stderr = redact_file stderr_path stderr_bytes in
-        let combined = temporary_file () in
-        Out_channel.with_open_bin combined (fun channel ->
-          copy_chunks stdout (output_string channel);
-          copy_chunks stderr (output_string channel));
+        let combined = temporary_file (fun write ->
+          copy_chunks stdout write;
+          copy_chunks stderr write)
+        in
         let total_bytes = (Unix.stat combined).st_size in
         (* A process writes bytes, whereas a JSON string carries Unicode.
            Preserve malformed text/binary output in the same durable artifacts

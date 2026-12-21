@@ -102,17 +102,11 @@ type login_target = {
 
 let login_declaration (row : Runtime_wizard_inventory.integration) =
   let* _protocol = text row.protocol in
-  let* selected_choice = match row.choice with
+  let* client =
+    match Option.bind row.choice Runtime_setup_login_client.of_choice with
     | None -> Error Unsupported_connection
-    | Some choice -> Ok choice in
-  let* client = match selected_choice with
-    | Runtime_setup_spec.Codex -> Ok Runtime_setup_login_client.Codex
-    | Claude_code -> Ok Runtime_setup_login_client.Claude
-    | Mistral_vibe -> Ok Runtime_setup_login_client.Mistral_vibe
-    | Kimi_acp -> Ok Runtime_setup_login_client.Kimi_code
-    | Antigravity_acp -> Ok Runtime_setup_login_client.Antigravity_acp
-    | Ollama | Llama_cpp | Vllm | Openai_compatible | Messages
-    | Gemini | Vertex_gemini -> Error Unsupported_connection in
+    | Some client -> Ok client
+  in
   let+ command = text row.command in
   client, command
 
@@ -133,17 +127,12 @@ let login_declaration_of_config config ~integration_id =
    Codex or Claude Code row no provider of runtime.toml declares, first in
    the inventory's order. *)
 let client_row_of_config config (native : Runtime_setup_login_client.native) =
+  let client = match native with
+    | Runtime_setup_login_client.Codex_home -> Runtime_setup_login_client.Codex
+    | Claude_home -> Claude in
   let logs_in_to_a_new_home (row : Runtime_wizard_inventory.integration) =
-    match row.origin with
-    | Runtime_wizard_inventory.Runtime_config -> false
-    | Runtime_wizard_inventory.(Agent_core_catalog | Masc_integration) ->
-      (match login_declaration row, native with
-       | Ok (Runtime_setup_login_client.Codex, (_ : string)), Runtime_setup_login_client.Codex_home
-       | Ok (Runtime_setup_login_client.Claude, (_ : string)), Runtime_setup_login_client.Claude_home ->
-         true
-       | Ok ((Runtime_setup_login_client.Codex | Claude | Mistral_vibe | Kimi_code | Antigravity_acp),
-             (_ : string)), (Runtime_setup_login_client.Codex_home | Claude_home)
-       | Error (_ : error), (Runtime_setup_login_client.Codex_home | Claude_home) -> false)
+    row.host_login = Add_account
+    && Option.bind row.choice Runtime_setup_login_client.of_choice = Some client
   in
   Runtime_wizard_inventory.integrations ~include_credential_references:false config
   |> List.find_opt logs_in_to_a_new_home

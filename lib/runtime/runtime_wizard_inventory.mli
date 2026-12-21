@@ -32,6 +32,8 @@ type integration_origin = Runtime_config | Agent_core_catalog | Masc_integration
 
 type credential_kind = Credential_env | Credential_file | Credential_inline | Credential_none
 
+type host_login = Add_account | Sign_in | Unavailable [@@deriving enumerate]
+
 (** One row of [integrations] in {!to_json}. [enabled] and [credential_kind] are
     declared only for a provider in [Runtime_config]; the catalog prototypes and
     named integrations carry neither. [api_key_writable] is
@@ -46,6 +48,7 @@ type integration =
   ; choice : Runtime_setup_spec.choice option
   ; command : string option
   ; official_login : bool
+  ; host_login : host_login
   ; origin : integration_origin
   ; configured_runtime_ids : string list
   ; setup_support : setup_support

@@ -44,6 +44,34 @@ let account_home ~runtime_root ~account_id ~client =
 
 type account = New_home | Declared_home of string | Host_store
 
+let of_choice choice : client option =
+  match Runtime_setup_spec.official_client choice with
+  | Some Codex -> Some Codex
+  | Some Claude -> Some Claude
+  | Some Mistral_vibe -> Some Mistral_vibe
+  | Some Kimi_code -> Some Kimi_code
+  | Some Antigravity -> Some Antigravity_acp
+  | Some (Muse_code | Grok_build) | None -> None
+
+type operator_refusal = Inherited_home | Unsupported_connection
+
+let operator_account ~declared client =
+  let allowed (provider : Runtime_schema.provider) =
+    match Runtime_setup_spec.choice_of_provider provider with
+    | Some choice ->
+      of_choice choice = Some client
+      && Runtime_setup_spec.supports_official_login ~credentials:provider.credentials choice
+    | None -> false
+  in
+  match declared, client with
+  | Some provider, _ when not (allowed provider) -> Error Unsupported_connection
+  | Some { Runtime_schema.account_home = Some home; _ }, (Claude | Codex) ->
+    Ok (Declared_home home)
+  | Some { Runtime_schema.account_home = None; _ }, (Claude | Codex) ->
+    Error Inherited_home
+  | None, (Claude | Codex) -> Ok New_home
+  | (None | Some _), (Mistral_vibe | Kimi_code | Antigravity_acp) -> Ok Host_store
+
 (* Claude's keychain service hashes this spelling. Never canonicalize the
    returned identity, even when validating its physical owner. *)
 let declared_home account_home =

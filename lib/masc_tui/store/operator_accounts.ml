@@ -35,48 +35,34 @@ let selected (m : Model.t) =
         (accounts m)
   | Some (Account_store.Own_account _) | None -> None
 
-type key_target =
-  | Key_for_provider of string
-  | Key_by_login
-  | Key_without_provider
-
-let key_target (acct : Wire_runtime.account_usage) =
-  match acct.credential_source with
-  | Wire_runtime.Source_official_client_home _ -> Key_by_login
-  | Wire_runtime.Source_env _ | Wire_runtime.Source_file _
-  | Wire_runtime.Source_provider_row _ -> (
-      match acct.providers with
-      | (provider : Wire_runtime.usage_provider_ref) :: _ ->
-          Key_for_provider provider.id
-      | [] -> Key_without_provider)
+type credential_actions = {
+  key_provider : string option;
+  login_integration : string option;
+}
 
 let shares_runtime (acct : Wire_runtime.account_usage) runtime_ids =
   List.exists (fun id -> List.mem id acct.runtime_ids) runtime_ids
 
-type login_target =
-  | Login_integration of string
-  | Login_by_key
-  | Login_inventory_not_loaded
-  | Login_without_integration
-
-let login_target ~(inventory : Wire_runtime.setup_inventory option)
+let credential_actions ~(inventory : Wire_runtime.setup_inventory option)
     (acct : Wire_runtime.account_usage) =
-  match acct.credential_source with
-  | Wire_runtime.Source_env _ | Wire_runtime.Source_file _
-  | Wire_runtime.Source_provider_row _ ->
-      Login_by_key
-  | Wire_runtime.Source_official_client_home _ -> (
-      match inventory with
-      | None -> Login_inventory_not_loaded
-      | Some inventory -> (
-          match
-            List.find_opt
-              (fun (it : Wire_runtime.setup_integration) ->
-                shares_runtime acct it.configured_runtime_ids)
-              inventory.integrations
-          with
-          | Some it -> Login_integration it.id
-          | None -> Login_without_integration))
+  Option.map (fun (inventory : Wire_runtime.setup_inventory) ->
+    let key_provider =
+      List.find_map (fun (provider : Wire_runtime.usage_provider_ref) ->
+        if List.exists (fun (row : Wire_runtime.setup_integration) ->
+             row.api_key_writable && String.equal provider.id row.id
+             && (acct.runtime_ids = [] || shares_runtime acct row.configured_runtime_ids))
+             inventory.integrations
+        then Some provider.id else None)
+        acct.providers
+    in
+    let login_integration =
+      List.find_map (fun (row : Wire_runtime.setup_integration) ->
+        if row.host_login = SIGN_IN && shares_runtime acct row.configured_runtime_ids
+        then Some row.id else None)
+        inventory.integrations
+    in
+    { key_provider; login_integration })
+    inventory
 
 type removal_target =
   | Remove_provider of string

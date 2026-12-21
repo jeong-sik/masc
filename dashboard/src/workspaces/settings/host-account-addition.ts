@@ -12,10 +12,6 @@ import { pushShellToast } from '../../shell/shell-state'
 import type { SetupIntegration } from '../runtime/types'
 import { ADDITION_OUTCOME_UNCERTAIN, toggled, type AccountAddition, type AccountModels } from './host-account-models'
 
-/** The protocols of a client that keeps its sign-in in an account home. */
-const ACCOUNT_HOME_PROTOCOLS: ReadonlySet<string> = new Set(['claude-code', 'codex-app-server'])
-const CLI_LOGIN_PROTOCOLS: ReadonlySet<string> = new Set(['codex-app-server', 'claude-code', 'acp'])
-
 const CATALOG_PROVIDER_LABELS: Readonly<Record<string, string>> = {
   openai: 'OpenAI',
   claude: 'Anthropic',
@@ -50,12 +46,11 @@ const PREFERRED_HTTP_PROVIDER_ORDER: readonly string[] = [
 /** A client row of the inventory that no provider declares: its login makes
  *  a new Codex or Claude Code account, which the operator then adds. */
 export function addsAccount(row: SetupIntegration): boolean {
-  return row.origin === 'masc_integration'
-    && typeof row.protocol === 'string' && ACCOUNT_HOME_PROTOCOLS.has(row.protocol)
+  return row.host_login === 'ADD_ACCOUNT'
 }
 
 export function takesCliLogin(row: SetupIntegration): boolean {
-  return typeof row.protocol === 'string' && CLI_LOGIN_PROTOCOLS.has(row.protocol)
+  return addsAccount(row) || row.host_login === 'SIGN_IN'
 }
 
 export function addsHttpKeyProvider(row: SetupIntegration): boolean {

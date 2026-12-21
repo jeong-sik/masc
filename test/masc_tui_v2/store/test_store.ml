@@ -29361,6 +29361,8 @@ let test_keeper_runtime_account_email () =
       setup_support = "existing_binding";
       enabled = true;
       credential_kind = Some "none";
+      host_login = SIGN_IN;
+      api_key_writable = false;
       configured_runtime_ids = runtime_ids;
     }
   in

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<f228f933e6e33b3c8775db5c9d6f1e3c>>
+ * @generated SignedSource<<895957b68491fcceafadd051194e0af3>>
  * @lightSyntaxTransform
  */
 
@@ -10,6 +10,7 @@
 import { ConcreteRequest } from 'relay-runtime';
 export type SetupAccountUnreadCause = "ENVIRONMENT_CREDENTIAL" | "INVALID_EMAIL" | "NOT_REPORTED" | "SOURCE_UNAVAILABLE" | "SOURCE_UNRECOGNIZED" | "%future added value";
 export type SetupCredentialKind = "ENV" | "FILE" | "INLINE" | "NONE" | "%future added value";
+export type SetupHostLogin = "ADD_ACCOUNT" | "SIGN_IN" | "UNAVAILABLE" | "%future added value";
 export type SetupIntegrationOrigin = "AGENT_CORE_CATALOG" | "MASC_INTEGRATION" | "RUNTIME_CONFIG" | "%future added value";
 export type SetupSupport = "EXISTING_BINDING" | "NEW_CONNECTION" | "UNSUPPORTED" | "%future added value";
 export type SetupInventoryReadQuery$variables = Record<PropertyKey, never>;
@@ -37,6 +38,7 @@ export type SetupInventoryReadQuery$data = {
       readonly credentialKind: SetupCredentialKind | null | undefined;
       readonly displayName: string;
       readonly enabled: boolean | null | undefined;
+      readonly hostLogin: SetupHostLogin;
       readonly httpCatalogModelsAvailable: boolean;
       readonly integrationId: string;
       readonly origin: SetupIntegrationOrigin;
@@ -122,6 +124,13 @@ var v0 = [
             "args": null,
             "kind": "ScalarField",
             "name": "credentialKind",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "hostLogin",
             "storageKey": null
           },
           {
@@ -241,16 +250,16 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "57b60726d95433c561cc10ac8458c046",
+    "cacheID": "1193091792952418b3f549eb9f016bd1",
     "id": null,
     "metadata": {},
     "name": "SetupInventoryReadQuery",
     "operationKind": "query",
-    "text": "query SetupInventoryReadQuery {\n  setupInventory {\n    defaultRuntimeId\n    integrations {\n      integrationId: id\n      displayName\n      protocol\n      origin\n      setupSupport\n      enabled\n      credentialKind\n      configuredRuntimeIds\n      apiKeyWritable\n      httpCatalogModelsAvailable\n    }\n    accountEmails {\n      integrationId\n      account {\n        __typename\n        ... on SetupAccountRead {\n          email\n          plan\n        }\n        ... on SetupAccountNotRead {\n          cause\n        }\n      }\n    }\n  }\n}\n"
+    "text": "query SetupInventoryReadQuery {\n  setupInventory {\n    defaultRuntimeId\n    integrations {\n      integrationId: id\n      displayName\n      protocol\n      origin\n      setupSupport\n      enabled\n      credentialKind\n      hostLogin\n      configuredRuntimeIds\n      apiKeyWritable\n      httpCatalogModelsAvailable\n    }\n    accountEmails {\n      integrationId\n      account {\n        __typename\n        ... on SetupAccountRead {\n          email\n          plan\n        }\n        ... on SetupAccountNotRead {\n          cause\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "7b936d498b781506792302e577334979";
+(node as any).hash = "51f214d25ffe48acf712e78c0af36fb1";
 
 export default node;

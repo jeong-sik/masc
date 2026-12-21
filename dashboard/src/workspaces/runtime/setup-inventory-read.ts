@@ -48,6 +48,7 @@ const setupInventoryReadQuery = graphql`
         setupSupport
         enabled
         credentialKind
+        hostLogin
         configuredRuntimeIds
         apiKeyWritable
         httpCatalogModelsAvailable
@@ -188,6 +189,9 @@ function mapSetupInventoryData(
     if (!Array.isArray(row.configuredRuntimeIds)) {
       return err(setupInventoryDecodeError(`configuredRuntimeIds 가 배열이 아닙니다 (${row.integrationId}).`))
     }
+    if (typeof row.hostLogin !== 'string') {
+      return err(setupInventoryDecodeError(`hostLogin 이 누락되었습니다 (${row.integrationId}).`))
+    }
     if (typeof row.apiKeyWritable !== 'boolean') {
       return err(setupInventoryDecodeError(`apiKeyWritable 이 참·거짓이 아닙니다 (${row.integrationId}).`))
     }
@@ -202,6 +206,7 @@ function mapSetupInventoryData(
       setup_support,
       ...(row.enabled !== null && row.enabled !== undefined ? { enabled: row.enabled } : {}),
       credential_kind,
+      host_login: row.hostLogin,
       configured_runtime_ids: [...row.configuredRuntimeIds],
       api_key_writable: row.apiKeyWritable,
       http_catalog_models_available: row.httpCatalogModelsAvailable,

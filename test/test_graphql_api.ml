@@ -2407,6 +2407,43 @@ streaming = true
 [claude_code."claude-sonnet-5"]
 |}
 
+let test_setup_inventory_login_choices () =
+  with_workspace @@ fun ~base_path ~config ->
+  let config_path = Masc.Server_runtime_setup_actions.config_path ~base_path in
+  mkdir_p (Filename.dirname config_path);
+  write_raw config_path
+    {|[providers.private]
+protocol = "acp"
+driver = "antigravity"
+command = "agy"
+[providers.private.credentials]
+type = "file"
+path = "/fixture/selected/credential"
+[providers.direct]
+protocol = "acp"
+driver = "antigravity"
+command = "agy"
+[providers.claude-code]
+protocol = "claude-code"
+command = "claude"
+[providers.named]
+protocol = "claude-code"
+command = "claude"
+account-home = "/fixture/named/account"
+|};
+  let query = {|{ setupInventory { integrations { id hostLogin } } }|} in
+  let open Yojson.Safe.Util in
+  let data = exec_ok ~config query in
+  Alcotest.(check bool) "host login choices are readable" true (member "errors" data = `Null);
+  let rows = data |> member "data" |> member "setupInventory" |> member "integrations" |> to_list in
+  let action id =
+    List.find (fun row -> member "id" row = `String id) rows |> member "hostLogin" |> to_string in
+  Alcotest.(check string) "private store" "UNAVAILABLE" (action "private");
+  Alcotest.(check string) "host store" "SIGN_IN" (action "direct");
+  Alcotest.(check string) "inherited home" "UNAVAILABLE" (action "claude-code");
+  Alcotest.(check string) "declared home" "SIGN_IN" (action "named");
+  Alcotest.(check string) "official launcher" "ADD_ACCOUNT" (action "codex")
+
 let test_person_integrations_query () =
   with_workspace @@ fun ~base_path ~config ->
   let config_path = Masc.Server_runtime_setup_actions.config_path ~base_path in
@@ -12700,6 +12737,10 @@ let () =
     ; ( "modelsMetrics"
       , [ test_case "hands the Models view's rows over typed under their lane labels, passes the window and bucket through and fails closed without a reader"
             `Quick test_models_metrics_query
+        ] )
+    ; ( "setupInventory"
+      , [ test_case "host sign-in uses the credential location and account home"
+            `Quick test_setup_inventory_login_choices
         ] )
     ; ( "personIntegrations"
       , [ test_case "answers a member and refuses a Player and a service"

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { accountUnreadCauseLabel } from '../runtime/quota-rest-groups'
 import { ACCOUNT_UNREAD_CAUSES, type SetupAccountEmail, type SetupIntegration, type SetupIntegrationOrigin } from '../runtime/types'
+import { addsAccount, takesCliLogin } from './host-account-addition'
 import { accountLine, HostProviderRows } from './host-provider-rows'
 
 describe('accountLine', () => {
@@ -42,6 +43,7 @@ const provider = (
   display_name: id.toUpperCase(),
   protocol: 'openai-compatible-http',
   origin,
+  host_login: 'UNAVAILABLE',
   setup_support: origin === 'runtime_config' ? 'existing_binding' : 'new_connection',
   credential_kind: origin === 'runtime_config' ? 'env' : null,
   configured_runtime_ids: origin === 'runtime_config' ? ['a.one', 'a.two'] : [],
@@ -53,12 +55,23 @@ const provider = (
   ...extra,
 })
 
+it('uses the host action when the same protocol has different account stores', () => {
+  const row = provider('private', 'runtime_config', { protocol: 'acp', api_key_writable: false })
+  expect(takesCliLogin(row)).toBe(false)
+  expect(takesCliLogin({ ...row, host_login: 'SIGN_IN' })).toBe(true)
+  expect(addsAccount({ ...row, host_login: 'SIGN_IN' })).toBe(false)
+  expect(takesCliLogin({ ...row, host_login: '%future added value' })).toBe(false)
+  const launcher = provider('client.codex', 'masc_integration', { host_login: 'ADD_ACCOUNT', protocol: null })
+  expect(addsAccount(launcher)).toBe(true)
+  expect(takesCliLogin(launcher)).toBe(true)
+})
+
 const ROWS: readonly SetupIntegration[] = [
   provider('zai', 'runtime_config'),
   provider('ollama', 'runtime_config', { enabled: false }),
-  provider('idle', 'runtime_config', { configured_runtime_ids: [], protocol: 'claude-code', api_key_writable: false }),
+  provider('idle', 'runtime_config', { configured_runtime_ids: [], protocol: 'claude-code', host_login: 'SIGN_IN', api_key_writable: false }),
   provider('mistral', 'agent_core_catalog'),
-  provider('codex', 'masc_integration', { protocol: 'codex-app-server', api_key_writable: false }),
+  provider('codex', 'masc_integration', { protocol: 'codex-app-server', host_login: 'ADD_ACCOUNT', api_key_writable: false }),
 ]
 
 const ACCOUNTS: ReadonlyMap<string, SetupAccountEmail> = new Map([

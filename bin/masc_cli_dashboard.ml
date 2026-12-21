@@ -27,7 +27,7 @@ let code_of_body body =
 
 (* No Origin header: the route takes a request without one, and a server with
    a public base URL would count this loopback origin as another origin. *)
-let request_link ~clock ~origin ~base_path =
+let request_link ~clock ~origin ~base_path ~page =
   let open Result.Syntax in
   let* key =
     Authz_local_operator.read_key ~base_path
@@ -49,7 +49,7 @@ let request_link ~clock ~origin ~base_path =
   match response.Masc_http_client.status with
   | 200 ->
     let* code = code_of_body response.body in
-    Ok (origin ^ Login_routes.local_link_page_path ^ "#" ^ code)
+    Ok (origin ^ Dashboard_page.link_path page ~code)
   | status ->
     let reason = link_failure ~base_path status in
     Error
@@ -114,11 +114,11 @@ let open_in_browser path =
           wait 0.0)
 ;;
 
-let run ~base_path ~port =
+let run ~base_path ~port ~page =
   match
     Result.bind (Masc_cli_owner_upgrade.confirmed_origin ~base_path ~port) (fun origin ->
       Masc_cli_owner_upgrade.with_http (fun (_ : Eio.Switch.t) clock ->
-        request_link ~clock ~origin ~base_path))
+        request_link ~clock ~origin ~base_path ~page))
   with
   | Error reason ->
     Printf.eprintf "masc dashboard: %s\n%!" reason;

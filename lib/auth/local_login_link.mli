@@ -4,7 +4,8 @@
     sign-in-after-rbac 3.1).
 
     A terminal that holds [local-operator.key] turns it into a code through
-    [POST /api/v1/auth/local-login-links], and opens [/auth/local#<code>].
+    [POST /api/v1/auth/local-login-links], and opens
+    [/auth/local?page=<page>#<code>] ({!Dashboard_page.link_path}).
     The page sends the code to [POST /api/v1/auth/local-login], which takes it
     out of the table and signs the browser in. A code is good once, and for
     {!lifetime_ms} after it was issued.

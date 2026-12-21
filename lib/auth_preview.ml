@@ -410,13 +410,12 @@ let home_page ?return_to ?(cookie_transport = Authz_browser_request.Https_secure
     ()
 ;;
 
-(* [/auth/local#<code>]: the page of the link that [masc dashboard] opens
-   (RFC sign-in-after-rbac 3.1). The code stays in the fragment, which the
-   browser does not send, and leaves the address before the page sends it to
-   the sign-in. A signed-in browser goes on to the dashboard. *)
-let dashboard_path = "/dashboard"
-
-let local_link_script =
+(* [/auth/local?page=<page>#<code>]: the page of the link that
+   [masc dashboard] opens (RFC sign-in-after-rbac 3.1). The code stays in the
+   fragment, which the browser does not send, and leaves the address before
+   the page sends it to the sign-in. A signed-in browser goes on to the
+   dashboard page the link names. *)
+let local_link_script page =
   Printf.sprintf
     {|const code = location.hash.slice(1);
 history.replaceState(null, "", location.pathname);
@@ -438,7 +437,7 @@ if (code === "") {
     if (answer.status === 200) {
       fetch("/auth/session").then((session) => {
         if (session.status === 200) {
-          location.replace("%s");
+          location.replace(%s);
         } else {
           fail("로그인은 됐지만 브라우저가 로그인 쿠키를 저장하지 않았어요. Safari 는 http 주소에서 이 쿠키를 버려요. 링크를 Chrome 이나 Firefox 로 열고 " + rerun);
         }
@@ -455,10 +454,15 @@ if (code === "") {
   }, () => fail("서버에 닿지 못했어요. 서버가 켜져 있는지 확인하고 " + rerun));
 }|}
     Login_routes.local_login_path
-    dashboard_path
+    (Yojson.Safe.to_string (`String (Dashboard_page.path page)))
 ;;
 
-let local_link_page ?(cookie_transport = Authz_browser_request.Https_secure_cookies) ~nonce () =
+let local_link_page
+      ?(cookie_transport = Authz_browser_request.Https_secure_cookies)
+      ~page:destination
+      ~nonce
+      ()
+  =
   page
     ~nonce
     ~title:"MASC 로그인"
@@ -475,8 +479,33 @@ let local_link_page ?(cookie_transport = Authz_browser_request.Https_secure_cook
             ; "<p id=\"again\" class=\"hint center\" hidden><a href=\"/\">로그인 화면으로</a></p>"
             ; "</div>"
             ]))
-    ~script:local_link_script
+    ~script:(local_link_script destination)
     ()
+;;
+
+(* The code is single-use and short-lived, but it is a credential: it leaves
+   the address here too, so the history keeps no copy. *)
+let unknown_dashboard_page ~nonce () =
+  { (page
+       ~nonce
+       ~title:"MASC 로그인"
+       ~body:
+         (String.concat
+            "\n"
+            [ "<div class=\"narrow\">"
+            ; "<div class=\"card\">"
+            ; "<h1>이 서버가 모르는 화면을 가리키는 링크예요</h1>"
+            ; "<p role=\"status\">masc 를 새로 설치했다면 서버를 다시 시작한 뒤, \
+               터미널에서 masc dashboard 를 다시 실행해 주세요.</p>"
+            ; "</div>"
+            ; "<p class=\"hint center\"><a href=\"/\">로그인 화면으로</a></p>"
+            ; "</div>"
+            ])
+       ~script:{|history.replaceState(null, "", location.pathname);|}
+       ())
+    with
+    R.status = R.Bad_request_400
+  }
 ;;
 
 let principal_json = function

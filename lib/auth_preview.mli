@@ -74,16 +74,23 @@ val home_page
     [masc dashboard] opens with a one-time code in the fragment. Its script
     takes the code out of the address and sends it as [{"link": ...}] to
     [POST /api/v1/auth/local-login]. On a 200 it reads [/auth/session] and
-    goes on to [/dashboard] when the browser kept the cookie; a browser that
-    dropped it (Safari over plain http) is told to open the link in another.
+    goes on to {!Dashboard_page.path} of [page] when the browser kept the
+    cookie; a browser that dropped it (Safari over plain http) is told to open
+    the link in another.
     Any other answer leaves the page saying what to do, which for a used or
     expired code is to run [masc dashboard] again. [cookie_transport] adds
     the note on [Secure] cookies over plain http, as on the other pages. *)
 val local_link_page
   :  ?cookie_transport:Authz_browser_request.cookie_transport_status
+  -> page:Dashboard_page.t
   -> nonce:Csp_nonce.t
   -> unit
   -> Login_routes.answer
+
+(** The 400 of [GET /auth/local] when its [page] query names no
+    {!Dashboard_page.t}: the page says to run [masc dashboard] again, sends
+    no code, and takes the code out of the address. *)
+val unknown_dashboard_page : nonce:Csp_nonce.t -> unit -> Login_routes.answer
 
 (** [GET /api/v1/auth/whoami], judged as [Read_auth] by {!Auth_gate.decide}
     on a snapshot the zone could be trusted for ({!Authz_zone.read}), as

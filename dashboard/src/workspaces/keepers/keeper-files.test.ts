@@ -95,8 +95,8 @@ describe('failure texts', () => {
   })
 
   it('says what a file read was refused for', () => {
-    expect(fileFailureText(error({ kind: 'validation', status: 413 }))).toBe('파일이 읽기 한도보다 커요.')
-    expect(fileFailureText(error({ kind: 'validation', status: 400 }))).toBe('경로가 올바르지 않아요.')
+    expect(fileFailureText(error({ kind: 'validation', status: 413 }))).toBe('파일이 읽기 한도보다 큽니다.')
+    expect(fileFailureText(error({ kind: 'validation', status: 400 }))).toBe('경로가 올바르지 않습니다.')
   })
 
   it('numbers lines as the code block does', () => {
@@ -242,7 +242,7 @@ describe('KeeperFilesTab', () => {
       await waitFor(() => expect(view.getByTestId('files-open-path').textContent).toBe(path))
     }
     await waitFor(() => expect(view.getByTestId('files-code')).toBeTruthy())
-    expect(view.getByTestId('files-outline-no-server').textContent).toBe('.txt 파일은 언어 서버가 없어요.')
+    expect(view.getByTestId('files-outline-no-server').textContent).toBe('.txt 파일은 언어 서버가 없습니다.')
     expect(view.queryByTestId('files-outline-ask')).toBeNull()
     fireEvent.click(view.container.querySelector('[data-row="0"] .rich-code-line')!)
     await waitFor(() => expect(view.getByTestId('files-no-language-server')).toBeTruthy())

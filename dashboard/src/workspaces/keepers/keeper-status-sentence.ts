@@ -83,8 +83,8 @@ const REQUIREMENT_ORDER: readonly KeeperPreparationRequirement[] = [
 ]
 
 const READ_ERROR_STEP = `아래 ${DEBUG_FOLD_LABEL}에서 최근 오류를 읽어 주세요.`
-const PAUSED_SAYS = '일시정지돼 있어요.'
-const STATE_UNREAD_SAYS = '지금 상태를 읽지 못했어요.'
+const PAUSED_SAYS = '일시정지돼 있습니다.'
+const STATE_UNREAD_SAYS = '지금 상태를 읽지 못했습니다.'
 
 function oneOf<T extends string>(words: readonly T[], raw: string | null | undefined): T | null {
   if (raw == null) return null
@@ -131,23 +131,23 @@ function requirementStep(requirement: KeeperPreparationRequirement): string {
 function notStarted(declaration: KeeperDeclaration, button: KeeperRestartButton): KeeperStatusSentence {
   const blocking = REQUIREMENT_ORDER.find((requirement) => declaration.requirements.includes(requirement))
   return blocking === undefined
-    ? sentence('warn', '설정에만 있고 아직 한 번도 켜지 않았어요.', firstBootStep(button))
-    : sentence('warn', '설정에만 있고 아직 켤 준비가 안 됐어요.', requirementStep(blocking))
+    ? sentence('warn', '설정에만 있고 아직 한 번도 켜지 않았습니다.', firstBootStep(button))
+    : sentence('warn', '설정에만 있고 아직 켤 준비가 안 됐습니다.', requirementStep(blocking))
 }
 
 function actionRequired(reason: ActionReason | null): KeeperStatusSentence {
-  if (reason === null) return sentence('bad', '사람이 처리해야 하는 실패가 있어요.', READ_ERROR_STEP)
+  if (reason === null) return sentence('bad', '사람이 처리해야 하는 실패가 있습니다.', READ_ERROR_STEP)
   switch (reason) {
     case 'config_invalid':
-      return sentence('bad', 'Keeper 설정이 잘못돼서 턴을 시작하지 못했어요.', 'Keeper 설정을 고쳐 주세요.')
+      return sentence('bad', 'Keeper 설정이 잘못돼서 턴을 시작하지 못했습니다.', 'Keeper 설정을 고쳐 주세요.')
     case 'authorization_refused':
-      return sentence('bad', '모델 제공자가 권한을 이유로 요청을 거절했어요.', '다른 런타임으로 바꿔 주세요.')
+      return sentence('bad', '모델 제공자가 권한을 이유로 요청을 거절했습니다.', '다른 런타임으로 바꿔 주세요.')
     case 'transcript_corruption':
-      return sentence('bad', '대화 기록이 깨져서 다음 턴도 같은 곳에서 실패해요.', '저장된 대화 기록 체크포인트를 지워 주세요.')
+      return sentence('bad', '대화 기록이 깨져서 다음 턴도 같은 곳에서 실패합니다.', '저장된 대화 기록 체크포인트를 지워 주세요.')
     case 'official_client_recovery_required':
-      return sentence('bad', '공식 클라이언트 세션이 복구를 기다리고 있어요.', '그 세션의 복구를 끝내 주세요.')
+      return sentence('bad', '공식 클라이언트 세션이 복구를 기다리고 있습니다.', '그 세션의 복구를 끝내 주세요.')
     case 'official_client_session_refused':
-      return sentence('bad', '공식 클라이언트 세션이 바뀌어서 이어 하던 작업을 계속할 수 없어요.', '그 작업을 어떻게 할지 정해 주세요.')
+      return sentence('bad', '공식 클라이언트 세션이 바뀌어서 이어 하던 작업을 계속할 수 없습니다.', '그 작업을 어떻게 할지 정해 주세요.')
   }
 }
 
@@ -161,7 +161,7 @@ function receiptFault(
     case 'operator_action_required':
       return actionRequired(oneOf(ACTION_REASONS, reasonRaw))
     case 'effect_review_required':
-      return sentence('bad', '마지막 턴이 바깥에 무엇을 바꿨는지 알 수 없어요.', '마지막 턴이 한 일을 직접 확인해 주세요.')
+      return sentence('bad', '마지막 턴이 바깥에 무엇을 바꿨는지 알 수 없습니다.', '마지막 턴이 한 일을 직접 확인해 주세요.')
     case 'pass':
     case 'fail_open_next_runtime':
     case 'retry_later':
@@ -175,28 +175,28 @@ function receiptFault(
 
 function resting(releaseAt: string | null): KeeperStatusSentence {
   return releaseAt === null
-    ? sentence('warn', '쓸 수 있는 런타임이 모두 쉬고 있고, 언제 풀릴지는 알 수 없어요.')
-    : sentence('warn', `쓸 수 있는 런타임이 모두 쉬어서 ${formatDueAt(releaseAt)}까지 일을 못 받아요.`)
+    ? sentence('warn', '쓸 수 있는 런타임이 모두 쉬고 있고, 언제 풀릴지는 알 수 없습니다.')
+    : sentence('warn', `쓸 수 있는 런타임이 모두 쉬어서 ${formatDueAt(releaseAt)}까지 일을 못 받습니다.`)
 }
 
 function ready(reading: KeeperStatusReading, health: 'healthy' | 'idle'): KeeperStatusSentence {
-  if (reading.keeper.active_turn !== null) return sentence('ok', '일하는 중이에요.')
+  if (reading.keeper.active_turn !== null) return sentence('ok', '일하는 중입니다.')
   switch (reading.turnStatus) {
     case 'loading':
-      return sentence('pending', '지금 일하는지 확인하는 중이에요.')
+      return sentence('pending', '지금 일하는지 확인하는 중입니다.')
     case 'failed':
     case 'absent':
     case 'unreported':
-      return sentence('unknown', '켜져 있지만 지금 일하는지는 읽지 못했어요.')
+      return sentence('unknown', '켜져 있지만 지금 일하는지는 읽지 못했습니다.')
     case 'value':
     case undefined: {
       const waiting = reading.keeper.waiting_summary
       if (waiting && 'diagnostics' in waiting && (waiting.diagnostics?.runtime_quota_spent ?? 0) > 0) {
-        return sentence('warn', '켜져 있지만 배정된 경로의 모델을 지금 사용할 수 없어요.')
+        return sentence('warn', '켜져 있지만 배정된 경로의 모델을 지금 사용할 수 없습니다.')
       }
       return health === 'idle'
-        ? sentence('ok', '켜져 있고, 아직 한 번도 일하지 않았어요.')
-        : sentence('ok', '켜져 있고 다음 일을 기다려요.')
+        ? sentence('ok', '켜져 있고, 아직 한 번도 일하지 않았습니다.')
+        : sentence('ok', '켜져 있고 다음 일을 기다립니다.')
     }
   }
 }
@@ -210,16 +210,16 @@ function running(reading: KeeperStatusReading): KeeperStatusSentence {
   if (fault !== null) return fault
   const health: KeeperHealth | null = parseKeeperHealth(keeper.health)
   if (health === 'failing' || keeper.runtime_blocker_summary !== null) {
-    return sentence('bad', '최근 턴이 실패하고 있어요.', READ_ERROR_STEP)
+    return sentence('bad', '최근 턴이 실패하고 있습니다.', READ_ERROR_STEP)
   }
   if (keeper.runtime_path_rest?.status === 'resting') return resting(keeper.runtime_path_rest.release_at)
-  if (disposition === 'unknown') return sentence('unknown', '마지막 턴이 어떻게 끝났는지 알 수 없어요.')
+  if (disposition === 'unknown') return sentence('unknown', '마지막 턴이 어떻게 끝났는지 알 수 없습니다.')
   if (health === null) return sentence('unknown', STATE_UNREAD_SAYS)
   switch (health) {
     // A running phase never reads offline on the server; the two reads disagree.
     case 'offline': return sentence('unknown', STATE_UNREAD_SAYS)
     // The server could not read the Keeper's health itself (KH_unknown).
-    case 'unknown': return sentence('unknown', '서버도 지금 상태를 알지 못해요.')
+    case 'unknown': return sentence('unknown', '서버도 지금 상태를 알지 못합니다.')
     case 'healthy':
     case 'idle':
       return ready(reading, health)
@@ -230,7 +230,7 @@ export function keeperStatusSentence(reading: KeeperStatusReading): KeeperStatus
   const { keeper } = reading
   // A config file that does not read stops the Keeper whatever its phase says.
   if (keeper.directory_issue !== null) {
-    return sentence('bad', 'Keeper 설정 파일을 읽지 못해서 일을 할 수 없어요.', 'Keeper 설정 파일을 고쳐 주세요.')
+    return sentence('bad', 'Keeper 설정 파일을 읽지 못해서 일을 할 수 없습니다.', 'Keeper 설정 파일을 고쳐 주세요.')
   }
   if (keeper.declaration) return notStarted(keeper.declaration, reading.restartButton)
   const phase: Phase | null = oneOf(PHASES, keeper.phase)
@@ -238,13 +238,13 @@ export function keeperStatusSentence(reading: KeeperStatusReading): KeeperStatus
   switch (phase) {
     case 'offline':
     case 'stopped':
-      return sentence('warn', '꺼져 있어요.', restartStep(reading.restartButton))
+      return sentence('warn', '꺼져 있습니다.', restartStep(reading.restartButton))
     case 'crashed':
-      return sentence('bad', '오류로 멈췄어요.', restartStep(reading.restartButton))
+      return sentence('bad', '오류로 멈췄습니다.', restartStep(reading.restartButton))
     case 'draining':
-      return sentence('pending', '하던 일을 마치고 멈추는 중이에요.')
+      return sentence('pending', '하던 일을 마치고 멈추는 중입니다.')
     case 'restarting':
-      return sentence('pending', '다시 켜지는 중이에요.')
+      return sentence('pending', '다시 켜지는 중입니다.')
     case 'paused':
       return sentence('warn', PAUSED_SAYS, restartStep(reading.restartButton))
     case 'running':

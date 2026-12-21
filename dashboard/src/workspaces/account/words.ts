@@ -74,10 +74,10 @@ export const CAUSE_WORDS: Readonly<Record<RevokeAdminCause, string>> = Object.fr
 const UNKNOWN_CHANGE_WORDS = '알 수 없는 변경'
 
 const MODE_WORDS: Readonly<Record<ChangeMode, string>> = Object.freeze({
-  fresh_bootstrap: '계정 기능을 처음 설정했어요',
-  off: '계정 기능을 껐어요',
-  reactivate: '계정 기능을 다시 켰어요',
-  unrecognised: '계정 기능의 모드를 알 수 없는 값으로 바꿨어요',
+  fresh_bootstrap: '계정 기능을 처음 설정했습니다',
+  off: '계정 기능을 껐습니다',
+  reactivate: '계정 기능을 다시 켰습니다',
+  unrecognised: '계정 기능의 모드를 알 수 없는 값으로 바꿨습니다',
 })
 
 function causeWords(cause: ChangeCause): string {
@@ -86,9 +86,9 @@ function causeWords(cause: ChangeCause): string {
 
 function joinedWords(through: ChangeThrough): string {
   switch (through.kind) {
-    case 'invite': return '초대로 가입했어요'
-    case 'registration': return '허용 목록으로 가입했어요'
-    case 'unrecognised': return '알 수 없는 경로로 가입했어요'
+    case 'invite': return '초대로 가입했습니다'
+    case 'registration': return '허용 목록으로 가입했습니다'
+    case 'unrecognised': return '알 수 없는 경로로 가입했습니다'
   }
 }
 
@@ -121,24 +121,24 @@ export function formatChangeTime(ms: number): string {
 export function changeWords(change: AccessChange): string {
   switch (change.kind) {
     case 'mode_changed': return MODE_WORDS[change.mode]
-    case 'invite_issued': return `${ROLE_WORDS[change.role]} 초대를 만들었어요 (만료 ${formatChangeTime(change.expiresAtMs)})`
-    case 'invite_revoked': return '초대를 해지했어요'
+    case 'invite_issued': return `${ROLE_WORDS[change.role]} 초대를 만들었습니다 (만료 ${formatChangeTime(change.expiresAtMs)})`
+    case 'invite_revoked': return '초대를 해지했습니다'
     case 'person_joined': return `${joinedWords(change.through)} (${formatIdentity(change.identity)})`
-    case 'admin_granted': return '관리자로 올렸어요'
-    case 'admin_revoked': return `관리자에서 내렸어요 (${causeWords(change.cause)})`
-    case 'person_disabled': return '비활성화했어요'
-    case 'person_enabled': return '다시 켰어요'
-    case 'person_deleted': return `삭제했어요 (${formatIdentity(change.identity)})`
-    case 'allowlist_registered': return `허용 목록에 등록했어요 (${formatIdentity(change.identity)})`
-    case 'allowlist_removed': return '허용 목록에서 제거했어요'
-    case 'permission_set_created': return '권한 묶음을 만들었어요'
-    case 'permission_set_revised': return '권한 묶음을 고쳤어요'
-    case 'permission_set_deleted': return '권한 묶음을 지웠어요'
-    case 'permission_set_attached': return '구성원에게 권한 묶음을 붙였어요'
-    case 'permission_set_detached': return '구성원에게서 권한 묶음을 뗐어요'
-    case 'permission_revoked': return change.subject.kind === 'unrecognised' ? '권한을 회수했어요 (알 수 없는 대상)' : '권한을 회수했어요'
-    case 'block_cancelled': return change.subject.kind === 'unrecognised' ? '중단된 회수로 막힌 대상을 풀었어요 (알 수 없는 대상)' : '중단된 회수로 막힌 대상을 풀었어요'
-    case 'recovery_recorded': return '로컬 복구를 기록했어요'
+    case 'admin_granted': return '관리자로 올렸습니다'
+    case 'admin_revoked': return `관리자에서 내렸습니다 (${causeWords(change.cause)})`
+    case 'person_disabled': return '비활성화했습니다'
+    case 'person_enabled': return '다시 켰습니다'
+    case 'person_deleted': return `삭제했습니다 (${formatIdentity(change.identity)})`
+    case 'allowlist_registered': return `허용 목록에 등록했습니다 (${formatIdentity(change.identity)})`
+    case 'allowlist_removed': return '허용 목록에서 제거했습니다'
+    case 'permission_set_created': return '권한 묶음을 만들었습니다'
+    case 'permission_set_revised': return '권한 묶음을 고쳤습니다'
+    case 'permission_set_deleted': return '권한 묶음을 지웠습니다'
+    case 'permission_set_attached': return '구성원에게 권한 묶음을 붙였습니다'
+    case 'permission_set_detached': return '구성원에게서 권한 묶음을 뗐습니다'
+    case 'permission_revoked': return change.subject.kind === 'unrecognised' ? '권한을 회수했습니다 (알 수 없는 대상)' : '권한을 회수했습니다'
+    case 'block_cancelled': return change.subject.kind === 'unrecognised' ? '중단된 회수로 막힌 대상을 풀었습니다 (알 수 없는 대상)' : '중단된 회수로 막힌 대상을 풀었습니다'
+    case 'recovery_recorded': return '로컬 복구를 기록했습니다'
     case 'unrecognised': return UNKNOWN_CHANGE_WORDS
   }
 }

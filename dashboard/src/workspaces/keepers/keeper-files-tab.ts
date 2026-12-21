@@ -107,7 +107,7 @@ function TreeLevel(props: {
     case 'unreported':
       return html`
         <p className="kp-files-note">
-          ${observed.reason ?? '아직 읽지 않았어요.'}
+          ${observed.reason ?? '아직 읽지 않았습니다.'}
           <button type="button" className="rich-code-btn" onClick=${retry}>읽기</button>
         </p>
       `
@@ -120,7 +120,7 @@ function TreeLevel(props: {
       `
     case 'value':
       if (observed.data.length === 0) {
-        return html`<p className="kp-files-note" data-testid="files-tree-empty">${props.depth === 0 ? '파일이 없어요.' : '비어 있어요.'}</p>`
+        return html`<p className="kp-files-note" data-testid="files-tree-empty">${props.depth === 0 ? '파일이 없습니다.' : '비어 있습니다.'}</p>`
       }
       return html`
         <ul className="kp-files-tree" role=${props.depth === 0 ? 'tree' : 'group'}>
@@ -160,7 +160,7 @@ function AnswerPanel(props: {
       return html`<p className="kp-files-note" role="status">언어 서버에 묻는 중…</p>`
     case 'absent':
     case 'unreported':
-      return html`<p className="kp-files-note">${observed.reason ?? '답이 없어요.'}</p>`
+      return html`<p className="kp-files-note">${observed.reason ?? '답이 없습니다.'}</p>`
     case 'failed':
       return html`
         <div className="kp-files-note" role="alert" data-testid="files-answer-failed">
@@ -172,11 +172,11 @@ function AnswerPanel(props: {
       const answer = observed.data
       if (answer.kind === 'hover') {
         return answer.text === null
-          ? html`<p className="kp-files-note" data-testid="files-answer-empty">이 자리에 대해 언어 서버가 할 말이 없어요.</p>`
+          ? html`<p className="kp-files-note" data-testid="files-answer-empty">이 자리에 대해 언어 서버가 할 말이 없습니다.</p>`
           : html`<pre className="kp-files-hover mono" data-testid="files-answer-hover">${answer.text}</pre>`
       }
       if (answer.locations.length === 0) {
-        return html`<p className="kp-files-note" data-testid="files-answer-empty">찾은 곳이 없어요.</p>`
+        return html`<p className="kp-files-note" data-testid="files-answer-empty">찾은 곳이 없습니다.</p>`
       }
       return html`
         <ol className="kp-files-locations mono" data-testid="files-answer-locations">
@@ -245,7 +245,7 @@ function SharedStorageLevel(props: {
     case 'unreported':
       return html`
         <p className="kp-files-note kp-shared-note">
-          ${observed.reason ?? '목록을 아직 읽지 않았어요.'}
+          ${observed.reason ?? '목록을 아직 읽지 않았습니다.'}
           <button type="button" className="rich-code-btn" onClick=${retry}>읽기</button>
         </p>
       `
@@ -261,7 +261,7 @@ function SharedStorageLevel(props: {
       if (directories.length === 0 && files.length === 0) {
         return html`
           <p className="kp-files-note kp-shared-note" data-testid="shared-tree-empty">
-            ${unavailable.length > 0 ? `읽을 수 없는 항목 ${unavailable.length}개` : '비어 있어요.'}
+            ${unavailable.length > 0 ? `읽을 수 없는 항목 ${unavailable.length}개` : '비어 있습니다.'}
           </p>
         `
       }
@@ -541,7 +541,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
                   <span className="kp-pill">공유 스토리지</span>
                 </header>
                 <div className="kp-files-note" role="alert" data-testid="files-shared-revoked">
-                  이 공유 스토리지의 접근 권한이 회수되었거나 확인되지 않아요.
+                  이 공유 스토리지의 접근 권한이 회수되었거나 확인되지 않습니다.
                 </div>
               `
           : openShared !== null && sharedFile !== null
@@ -563,7 +563,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
                 `}
                 ${(sharedFile.kind === 'absent' || sharedFile.kind === 'unreported') && html`
                   <div className="kp-files-note" role="status">
-                    <span>${sharedFile.reason ?? '읽지 못했어요.'}</span>
+                    <span>${sharedFile.reason ?? '읽지 못했습니다.'}</span>
                     <button
                       type="button"
                       className="rich-code-btn"
@@ -574,7 +574,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
                 ${sharedFile.kind === 'value' && (sharedFile.data.binary || sharedFile.data.content == null
                   ? html`
                       <div className="kp-files-note kp-shared-binary" data-testid="files-shared-binary">
-                        <span>바이너리 파일은 인라인 미리보기를 지원하지 않아요.</span>
+                        <span>바이너리 파일은 인라인 미리보기를 지원하지 않습니다.</span>
                         <span className="mono">${formatByteSize(sharedFile.data.bytes)} · sha256 ${sharedFile.data.sha256.slice(0, 12)}</span>
                       </div>
                     `
@@ -607,7 +607,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
                   <button type="button" className="rich-code-btn" onClick=${() => void loadFile(keeperName, openPath!, 'manual')}>다시</button>
                 </div>
               `}
-              ${file.kind === 'unreported' && html`<p className="kp-files-note">${file.reason ?? '읽지 못했어요.'}</p>`}
+              ${file.kind === 'unreported' && html`<p className="kp-files-note">${file.reason ?? '읽지 못했습니다.'}</p>`}
               ${file.kind === 'value' && html`
                 <div className="kp-files-code" onClick=${onCodeClick} data-testid="files-code">
                   <${HighlightedCodeBlock}
@@ -622,7 +622,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
                   <div className="kp-files-ask" data-testid="files-ask">
                     <span className="kp-files-ask-line mono">${cursorLine}줄</span>
                     ${names.length === 0
-                      ? html`<span className="kp-files-note">이 줄에는 물을 이름이 없어요.</span>`
+                      ? html`<span className="kp-files-note">이 줄에는 물을 이름이 없습니다.</span>`
                       : names.map((name) => html`
                           <button
                             key=${name.name}
@@ -633,7 +633,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
                           >${name.name}</button>
                         `)}
                     ${!isOperator
-                      ? html`<span className="kp-files-note">이름 묻기는 운영자 세션에서만 할 수 있어요.</span>`
+                      ? html`<span className="kp-files-note">이름 묻기는 운영자 세션에서만 할 수 있습니다.</span>`
                       : !covered
                         ? html`<span className="kp-files-note" data-testid="files-no-language-server">${noLanguageServerText(openPath!)}</span>`
                         : QUESTIONS.map(({ question, label }) => html`
@@ -663,11 +663,11 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
 
       <section className="kp-files-pane kp-files-outline-pane kp-outline" aria-label="파일 개요">
         ${openTarget === null || (openTarget.kind === 'shared' && !isOperator)
-          ? html`<p className="kp-outline-note">파일을 열면 개요가 보여요.</p>`
+          ? html`<p className="kp-outline-note">파일을 열면 개요가 보입니다.</p>`
           : openShared !== null
-            ? html`<p className="kp-outline-note" data-testid="files-outline-shared">공유 스토리지 파일은 언어 서버 개요를 쓰지 않아요.</p>`
+            ? html`<p className="kp-outline-note" data-testid="files-outline-shared">공유 스토리지 파일은 언어 서버 개요를 쓰지 않습니다.</p>`
             : !isOperator
-              ? html`<p className="kp-outline-note" data-testid="files-outline-operator-only">개요는 운영자 세션에서만 볼 수 있어요.</p>`
+              ? html`<p className="kp-outline-note" data-testid="files-outline-operator-only">개요는 운영자 세션에서만 볼 수 있습니다.</p>`
               : !covered
                 ? html`<p className="kp-outline-note" data-testid="files-outline-no-server">${noLanguageServerText(openPath!)}</p>`
                 : outlineAskedFor !== openPath

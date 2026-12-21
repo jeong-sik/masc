@@ -77,7 +77,7 @@ describe('outlineFailureText', () => {
     ({ kind, status: null, code: null, message, retryable: false })
 
   it('tells another session the outline is the operator’s', () => {
-    expect(outlineFailureText(error('forbidden', 'Forbidden'))).toBe('개요는 운영자 세션에서만 볼 수 있어요.')
+    expect(outlineFailureText(error('forbidden', 'Forbidden'))).toBe('개요는 운영자 세션에서만 볼 수 있습니다.')
     expect(outlineFailureText(error('server', "the Keeper's sandbox is not reachable"))).toBe("the Keeper's sandbox is not reachable")
   })
 })
@@ -151,7 +151,7 @@ describe('KeeperSourcePayload', () => {
     answer(200, { ok: true, data: { question: 'symbols', symbols: [] } })
     const { getByTestId } = render(html`<${KeeperSourcePayload} keeper="ocaml-dev" payload=${readPayload(1)} offerOutline=${true} />`)
     fireEvent.click(getByTestId('code-outline-toggle'))
-    await waitFor(() => expect(getByTestId('code-outline-empty').textContent).toBe('심볼이 없어요.'))
+    await waitFor(() => expect(getByTestId('code-outline-empty').textContent).toBe('심볼이 없습니다.'))
   })
 
   it('says a refused outline is the operator’s', async () => {

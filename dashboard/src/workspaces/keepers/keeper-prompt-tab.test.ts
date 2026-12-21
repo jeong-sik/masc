@@ -424,7 +424,7 @@ describe('Keeper → Prompt Time-Machine', () => {
     resourceCache.clearAll()
     serve({ capture7: () => jsonResponse(capture7({ blocks: [{ id: 'unknown_block', bytes: 1, text: 'x' }] })) })
     mount()
-    await vi.waitFor(() => expect(container.querySelector('.ap-error[role="alert"]')?.textContent).toContain('프롬프트를 읽지 못했어요'))
+    await vi.waitFor(() => expect(container.querySelector('.ap-error[role="alert"]')?.textContent).toContain('프롬프트를 읽지 못했습니다'))
     expect(container.querySelector('[data-testid="keeper-prompt-block"]')).toBeNull()
   })
 
@@ -445,7 +445,7 @@ describe('Keeper → Prompt Time-Machine', () => {
     mount()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-not-captured"]')).not.toBeNull())
     const text = textOf('keeper-prompt-not-captured').trim()
-    expect(text).toBe('아직 조립한 턴이 없거나 실행 중인 서버 빌드가 /prompt-captures 경로를 지원하지 않아요.')
+    expect(text).toBe('아직 조립한 턴이 없거나 실행 중인 서버 빌드가 /prompt-captures 경로를 지원하지 않습니다.')
     expect(text).not.toContain(': not found')
   })
 
@@ -514,7 +514,7 @@ describe('Keeper → Prompt Time-Machine', () => {
 
     mount()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-turns-error"]')).not.toBeNull())
-    expect(textOf('keeper-prompt-turns-error')).toContain('턴 기록(/turn-records)을 읽지 못했어요')
+    expect(textOf('keeper-prompt-turns-error')).toContain('턴 기록(/turn-records)을 읽지 못했습니다')
     expect(textOf('keeper-prompt-turns-error')).toContain('turn store crashed')
     expect(container.querySelector('[data-testid="keeper-prompt-not-captured"]')).toBeNull()
   })

@@ -88,12 +88,12 @@ describe('Account → Activity Log tab', () => {
     const first = container.querySelector('[data-change-seq="30"]')!
     expect(first.textContent).toContain(formatChangeTime(1_790_000_000_000 - 30 * 60_000))
     expect(first.textContent).toContain('사용자')
-    expect(first.textContent).toContain('비활성화했어요')
+    expect(first.textContent).toContain('비활성화했습니다')
     expect(first.textContent).toContain('구성원')
     expect(first.querySelector('code')?.getAttribute('title')).toBe('u-author-0001')
     const second = container.querySelector('[data-change-seq="29"]')!
     expect(second.textContent).toContain('운영자(로컬)')
-    expect(second.textContent).toContain('관리자로 올렸어요')
+    expect(second.textContent).toContain('관리자로 올렸습니다')
     expect(container.querySelector('[data-change-seq="28"]')!.textContent).toContain('시스템(주기 작업)')
 
     expect(container.querySelector('[data-testid="account-changes-head"]')?.textContent).toBe('기록 머리 #30 · a1b2c3d4')
@@ -265,7 +265,7 @@ describe('Account → Activity Log tab', () => {
     expect(unknownChange.getAttribute('data-change-kind')).toBe('unrecognised')
     expect(unknownChange.textContent).toContain('알 수 없는 변경')
     expect(unknownChange.textContent).toContain('알 수 없는 작성자')
-    expect(container.querySelector('[data-change-seq="11"]')!.textContent).toContain('권한을 회수했어요 (알 수 없는 대상)')
+    expect(container.querySelector('[data-change-seq="11"]')!.textContent).toContain('권한을 회수했습니다 (알 수 없는 대상)')
   })
 
   it('aborts the read in flight when the tab goes away', async () => {

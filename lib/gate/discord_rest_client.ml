@@ -1011,7 +1011,7 @@ let parse_media_type value =
 
 (* Attachment Request Structure: description is the file's alt text, "max
    1024 characters". *)
-let upload_description_limit = 1024
+let upload_description_limit = Discord_components.description_limit
 
 let parse_upload_description = function
   | None -> Ok None
@@ -1068,7 +1068,7 @@ let fresh_boundary () =
 
 type upload_build_error = Boundary_in_payload
 
-let upload_payload_json ~content ~reply_to_message_id ~allowed_user_mentions
+let post_payload_json ~message_fields ~reply_to_message_id ~allowed_user_mentions
     ~nonce files =
   let attachment_json index file =
     `Assoc
@@ -1079,16 +1079,13 @@ let upload_payload_json ~content ~reply_to_message_id ~allowed_user_mentions
        | Some description -> [ "description", `String description ])
   in
   let fields =
-    [ ( "allowed_mentions"
-      , allowed_mentions_json ~is_reply:(Option.is_some reply_to_message_id)
-          allowed_user_mentions )
-    ; "attachments", `List (List.mapi attachment_json files)
-    ]
-  in
-  let fields =
-    match content with
-    | None -> fields
-    | Some content -> ("content", `String content) :: fields
+    message_fields @
+    (("allowed_mentions",
+       allowed_mentions_json ~is_reply:(Option.is_some reply_to_message_id)
+         allowed_user_mentions) ::
+     (match files with
+      | [] -> []
+      | _ :: _ -> [ "attachments", `List (List.mapi attachment_json files) ]))
   in
   let fields =
     match nonce with
@@ -1156,7 +1153,11 @@ let build_upload_request ~token ~channel_id ~boundary ?content
     ~files:(first, rest) () =
   let files = first :: rest in
   let payload =
-    upload_payload_json ~content ~reply_to_message_id ~allowed_user_mentions
+    let message_fields = match content with
+      | None -> []
+      | Some content -> [ "content", `String content ]
+    in
+    post_payload_json ~message_fields ~reply_to_message_id ~allowed_user_mentions
       ~nonce files
   in
   multipart_message_request ~token ~channel_id ~boundary ~payload files
@@ -1171,6 +1172,55 @@ let rec encode_with_fresh_boundary build =
 let post_multipart ?clock ~timeout_sec ~request_kind (url, headers, body) =
   request ?clock ~timeout_sec ~url ~headers ~body ~method_:`POST
     ~request_id:(next_request_id request_kind) parse_response
+
+type document =
+  { destination : snowflake
+  ; payload : string
+  ; files : upload list }
+
+let prepare_document ~channel_id ?reply_to_message_id ~uploads presentation =
+  let open Result.Syntax in
+  let* destination = snowflake_of_string channel_id in
+  let* reply_to_message_id = match reply_to_message_id with
+    | None -> Ok None
+    | Some id -> Result.map Option.some (snowflake_of_string id)
+  in
+  let* allowed_user_mentions =
+    List.fold_right (fun user result ->
+      let* id = snowflake_of_string user in
+      let* rest = result in
+      Ok (id :: rest)) (Discord_document.mention_user_ids presentation) (Ok [])
+  in
+  let* () = if List.compare_length_with uploads max_files_per_message > 0
+    then Error "too many attachments for one Discord message" else Ok () in
+  let* message_fields = Discord_document.fields presentation
+    ~uploads:(List.map (fun (id, file) ->
+      id, upload_filename file, upload_media_type file) uploads)
+  in
+  let files = List.map snd uploads in
+  let payload = post_payload_json ~message_fields ~reply_to_message_id
+    ~allowed_user_mentions ~nonce:(Some (fresh_nonce ())) files in
+  Ok { destination; payload; files }
+;;
+
+let build_document_request ~token ~boundary { destination; payload; files } =
+  match files with
+  | [] ->
+    let url = Printf.sprintf "%s/channels/%s/messages" api_base
+      (snowflake_to_string destination) in
+    Ok (url, ("Content-Type", "application/json") :: auth_headers ~token, payload)
+  | _ :: _ ->
+    multipart_message_request ~token ~channel_id:destination ~boundary ~payload files
+;;
+
+let post_document ~authorize ?clock ~token document =
+  let url, headers, body = encode_with_fresh_boundary (fun boundary ->
+    build_document_request ~token ~boundary document) in
+  with_rate_limit_wait ~authorize ?clock (fun () ->
+    let clock = match document.files with [] -> clock | _ :: _ -> None in
+    request ?clock ~url ~headers ~body ~method_:`POST
+      ~request_id:(next_request_id "document") parse_response)
+;;
 
 let parse_rest_snowflake id =
   snowflake_of_string id |> Result.map_error (fun message -> Network message)

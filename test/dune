@@ -2825,6 +2825,8 @@
 
 (include stanzas/test_gate_surface.inc)
 
+(include stanzas/test_discord_document.inc)
+
 (include stanzas/test_discord_gateway_state.inc)
 
 (include stanzas/test_slack_gateway_state.inc)

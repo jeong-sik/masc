@@ -2641,7 +2641,7 @@ let run_without_lifecycle
       ~retained_results
       ~required_native_posture
       ~runtime_id
-      ~host:_
+      ~host
       ~configured_reasoning_effort
       ~keeper_name
       ~keeper_turn_id
@@ -2681,6 +2681,15 @@ let run_without_lifecycle
       ~(config : Runtime_execution.acp_client)
   : (Runtime_agent.run_result, Agent_core.Error.t) result
   =
+  (* Each local fit and provider overflow retry comes back through here.
+     Recheck the original binding before touching its session or starting
+     a child. A refusal after a sent prompt cannot undo that dispatch. *)
+  let* () =
+    Runtime_account_access.recheck_host host (Acp_client config.driver)
+    |> Result.map_error Keeper_turn_account.account_refused
+    |> Keeper_official_client_attempt.before_input
+         ~input_started:!input_started ~on_input_never_sent
+  in
   let native_client = Keeper_native_posture.acp config in
   let runtime_label = Keeper_native_posture.label native_client in
   let profile = Acp.profile_of_driver config.driver in

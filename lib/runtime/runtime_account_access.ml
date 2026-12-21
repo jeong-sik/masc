@@ -124,7 +124,7 @@ type host_client =
   | Systemone_cloud
   | Voice_endpoint
 
-type host_account = Shared_by_host
+type host_account = Shared_by_host of host_caller
 
 let host_client_name = function
   | Acp_client driver -> "ACP (" ^ Runtime_acp_client.driver_to_string driver ^ ")"
@@ -1014,19 +1014,26 @@ let host_root publication caller =
 ;;
 
 let host_access_for request =
-  match host_root (Atomic.get state) (host_caller request) with
-  | Ok _ -> Ok Shared_by_host
+  let caller = host_caller request in
+  match host_root (Atomic.get state) caller with
+  | Ok _ -> Ok (Shared_by_host caller)
   | Error (Unavailable reason) -> Error reason
   | Error (Denied _) -> Error Host_not_shared
 ;;
 
-let authorize_host caller client =
+let check_host caller client =
   match host_root (Atomic.get state) caller with
-  | Ok _ -> Ok Shared_by_host
+  | Ok _ -> Ok ()
   | Error (Unavailable Host_unpublished) -> Error Not_published
   | Error (Unavailable Host_not_shared) -> Error (Host_account client)
   | Error (Denied reason) -> Error reason
 ;;
+
+let authorize_host caller client =
+  check_host caller client |> Result.map (fun () -> Shared_by_host caller)
+;;
+
+let recheck_host (Shared_by_host caller) client = check_host caller client
 
 let authorize_host_for request client = authorize_host (host_caller request) client
 let keeper_tool_request ~keeper_name = Operator_keeper_turn { keeper_name; runtime_id = None }
@@ -1186,7 +1193,7 @@ let authorize_person_api ~provider_account_id request =
 
 let authorize_api_for request = function
   | Host_api config ->
-    authorize_host_for request Api_provider |> Result.map (fun Shared_by_host -> config)
+    authorize_host_for request Api_provider |> Result.map (fun (Shared_by_host _) -> config)
   | Person_api { provider_account_id; template_config } ->
     authorize_person_api ~provider_account_id request
     |> Result.map (inject_person_api_key template_config)

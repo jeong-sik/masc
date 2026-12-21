@@ -117,8 +117,8 @@ type host_client =
       (** A voice endpoint whose adapter names a key variable, such as
           ElevenLabs (plan D4d). An endpoint that names none needs no key. *)
 
-(** A start of a host client that the published access allows. Only
-    {!authorize_host_for} and {!authorize_host_without_request} make one. *)
+(** A start of a host client that the published access allows. Carries
+    the original caller and, for an Operator Keeper, its runtime binding. *)
 type host_account
 
 (** The access of a process. *)
@@ -477,6 +477,11 @@ val keeper_tool_request : keeper_name:string -> request
     {!Host_account}, because it cannot tell the operator from a person. A
     caller that knows who asks uses {!authorize_host_for}. *)
 val authorize_host_without_request : host_client -> (host_account, refusal) result
+
+(** Recheck the admitted caller against current ownership before another
+    attempt, including retries of the same client. The caller cannot replace
+    the original principal by supplying a different request. *)
+val recheck_host : host_account -> host_client -> (unit, refusal) result
 
 (** {1 API providers}
 

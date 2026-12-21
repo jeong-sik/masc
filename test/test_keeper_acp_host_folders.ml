@@ -200,7 +200,7 @@ let expect_answer (outcome : Keeper_official_client_attempt.outcome) =
   | Error error -> failf "the turn failed: %s" (Agent_core.Error.to_string error)
 ;;
 
-let run_turn ?(scenario = "answer") ?(check_attempt = expect_answer)
+let run_turn ?(scenario = "answer") ?(check_attempt = expect_answer) ?host
       ?input_source ?on_guidance_prepared ?hooks ?on_memory_capacity_refusal ?fork_history
       ?(on_transmitted_model_input=ignore)
       ?(tools = []) ?on_official_client_tool_boundary
@@ -219,6 +219,10 @@ let run_turn ?(scenario = "answer") ?(check_attempt = expect_answer)
     }
   in
   let runtime_id = "host-folders.agy" in
+  let host = match host with
+    | Some host -> host
+    | None -> Masc_test_deps.host_account (Runtime_account_access.Acp_client config.driver)
+  in
   let turn () =
     let outcome =
       Keeper_acp_runtime.run
@@ -232,9 +236,7 @@ let run_turn ?(scenario = "answer") ?(check_attempt = expect_answer)
                 ~max_context_tokens:400_000))
         ~read_retained_media:None
         ~outbox_viewer:Keeper_client_tool_outbox.Unowned_only
-        ~host:
-          (Masc_test_deps.host_account
-             (Runtime_account_access.Acp_client Runtime_acp_client.Antigravity))
+        ~host
         ~configured_reasoning_effort:None
         ~input_source:(Option.value input_source
            ~default:(Keeper_request_source.Keeper_history { trace_id = keeper_name }))
@@ -597,6 +599,58 @@ let test_capacity host_switch ~sessionless request () =
       check (list string) "what the host actually received" wire sent))
 ;;
 
+(* A session may need to shrink its input after the host was admitted.
+   The runtime can acquire a personal owner between the two starts. *)
+let test_host_recheck host_switch ~before_first () =
+  let module Accounts = Runtime_account_access in
+  let keeper_name = "owner-" ^ host_switch_name host_switch in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    Eio_main.run (fun env ->
+      Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[keeper_name] @@ fun fixture ->
+      let open Authz_types in
+      let runtime_id = "host-folders.agy" in
+      let request = Accounts.Operator_keeper_turn {keeper_name; runtime_id = Some runtime_id} in
+      let host = Accounts.authorize_host_for request (Accounts.Acp_client Runtime_acp_client.Antigravity)
+                 |> Result.get_ok in
+      let assign_person () =
+        let zone = fixture.zone and user_id = fixture.worker_user_id in
+        let provider_account_id = Provider_account_id.of_string "fixture-account" |> Result.get_ok in
+        (match Authz_provider_account.link zone ~user_id ~provider_account_id
+                 ~integration_id:(Integration_id.of_string "claude_code" |> Result.get_ok) with
+         | Ok () -> ()
+         | Error err -> fail (Authz_provider_account.error_to_string err));
+        match Authz_runtime.make zone ~user_id ~provider_account_id
+                ~runtime_id:(Runtime_id.of_string runtime_id |> Result.get_ok)
+                ~self_effects:Effect.(Set.of_list [Read_state; Invoke_model; Use_tool])
+                ~draw:(fun () -> "grant-fixture-acp") with
+        | Ok _ -> ()
+        | Error err -> fail (Authz_runtime.error_detail err)
+      in
+      if before_first then assign_person ();
+      let on_memory_capacity_refusal ~refusal =
+        check bool "provider refused the first prompt" true (Keeper_context_overflow.is_size_refusal refusal);
+        if not before_first then assign_person ();
+        Ok Keeper_memory_delivery_reprojection.Reprojected
+      in
+      let check_attempt (outcome : Keeper_official_client_attempt.outcome) =
+        let writes =
+          if Sys.file_exists (cwd_marker ^ ".events") then List.length (events cwd_marker) else 0
+        in
+        check int "no prompt on a reassigned runtime" (if before_first then 0 else 1) writes;
+        (match outcome.result with
+         | Error error when Keeper_account_refusal.of_core_error error
+             = Some Keeper_account_refusal.Operator_turn_refused -> ()
+         | _ -> fail "the attempt did not retain the operator's refusal");
+        let dispatch = Keeper_official_client_attempt.dispatch_evidence outcome ~finalized:outcome.result in
+        check bool "do not erase a previous dispatch" true
+          (dispatch = if before_first then Keeper_attempt_dispatch.Rejected_before_dispatch
+                      else Keeper_attempt_dispatch.Dispatched)
+      in
+      ignore (run_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock:false
+        ~posture:Runtime_native_tools.Native_none ~scenario:"capacity" ~host
+        ~on_memory_capacity_refusal ~check_attempt host_switch)))
+;;
+
 let test_recovered_session host_switch () =
   let keeper_name = "recover-" ^ host_switch_name host_switch in
   with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
@@ -702,6 +756,10 @@ let () =
                 (test_capacity host_switch ~sessionless:false Local_limit)
             ; test_case "sessionless local limit never sends" `Quick
                 (test_capacity host_switch ~sessionless:true Local_limit)
+            ; test_case "operator runtime changes before the first ACP send" `Quick
+                (test_host_recheck host_switch ~before_first:true)
+            ; test_case "operator runtime changes after capacity refusal" `Quick
+                (test_host_recheck host_switch ~before_first:false)
             ; test_case "fresh prompt replaces resume and load errors" `Quick
                 (test_recovered_session host_switch)
             ] ))

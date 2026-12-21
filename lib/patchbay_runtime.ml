@@ -1673,23 +1673,21 @@ type subject_owner =
 (* The patches a routing pass reads. [unread] names each patch folder or file
    that could not be read. It is not an empty rack: any cable may be in it.
    A file that was read and refused has a definite meaning and is not in
-   [unread] but in [set_aside], with why. A pass whose source keeps its event
-   routes nothing while a patch is unread ([kept_pass]). *)
+   [unread]. A pass whose source keeps its event routes nothing while a patch
+   is unread ([kept_pass]). *)
 type patches_read = {
   enabled : Patchbay_toml.patch_doc list;
   unread : string list;
-  set_aside : string list;
 }
 
 let read_patches ~config_root =
   let scan = Patchbay_toml.scan_dir ~config_root in
-  let unread, set_aside =
-    List.partition_map
+  let unread =
+    List.filter_map
       (fun (row : Patchbay_toml.refused_patch) ->
-        let said = row.id_or_file ^ ": " ^ row.detail in
         match row.reason with
         | Patchbay_toml.Refused_dir_error | Patchbay_toml.Refused_io_error ->
-            Either.Left said
+            Some (row.id_or_file ^ ": " ^ row.detail)
         | Patchbay_toml.Refused_invalid_filename
         | Patchbay_toml.Refused_not_regular_file
         | Patchbay_toml.Refused_invalid_toml
@@ -1697,7 +1695,7 @@ let read_patches ~config_root =
         | Patchbay_toml.Refused_invalid_graph
         | Patchbay_toml.Refused_walk_law
         | Patchbay_toml.Refused_duplicate_id ->
-            Either.Right said)
+            None)
       scan.refused_patches
   in
   {
@@ -1706,7 +1704,6 @@ let read_patches ~config_root =
         (fun (p : Patchbay_toml.patch_doc) -> p.enabled)
         scan.active_patches;
     unread;
-    set_aside;
   }
 
 let patches_unread_detail unread =
@@ -1935,7 +1932,7 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
     ?outcome ?(via = Every_cable) ~subject_owner
     (envelope : Patchbay_signal.trigger_envelope) : pass =
   let config_root = config_root_of config in
-  let { enabled = enabled_patches; unread = patches_unread; set_aside = _ }, step =
+  let { enabled = enabled_patches; unread = patches_unread }, step =
     match via with
     | Every_cable -> (read_patches ~config_root, Patchbay_engine.step_trigger)
     | Walk_cables { patches; patch_id; cable_ids } ->
@@ -2061,46 +2058,6 @@ and walk_exits ~config : Patchbay_walk_host.exits =
                  cable_ids)
       in
       Ok { patch; send }
-
-type guest_walk = {
-  patch_id : string;
-  walk : Patchbay_walks.walk;
-  reviewer : Patchbay_walks.reviewer;
-}
-
-let guest_walk ~config ~keeper =
-  let { enabled; unread; set_aside } =
-    read_patches ~config_root:(config_root_of config)
-  in
-  match unread with
-  | _ :: _ -> Error (patches_unread_detail unread)
-  | [] -> (
-      match
-        List.find_map
-          (fun (patch : Patchbay_toml.patch_doc) ->
-            Patchbay_walks.guest_walk ~keeper patch.walks patch.cables
-            |> Option.map (fun walk -> (patch, walk)))
-          enabled
-      with
-      | None ->
-          (* One of these may have named the walk that answers the guest, and
-             nothing the guest is sent tells the operator it was set aside. *)
-          (match set_aside with
-          | [] -> ()
-          | _ :: _ ->
-              Log.Keeper.warn ~keeper_name:keeper
-                "no patch answers the Slack guests of keeper=%s, and these \
-                 patches are set aside: %s"
-                keeper
-                (String.concat "; " set_aside));
-          Ok None
-      | Some (patch, walk) -> (
-          match Patchbay_walks.reviewer patch.walks walk with
-          | Ok reviewer -> Ok (Some { patch_id = patch.id; walk; reviewer })
-          | Error reviewer ->
-              Error
-                (Printf.sprintf "patch '%s' declares no reviewer %s" patch.id
-                   (Patchbay_first_class.slug_to_string reviewer))))
 
 let route_trigger ~config ?now ?goal_links ~subject_owner envelope =
   List.map fst (route ~config ?now ?goal_links ~subject_owner envelope)

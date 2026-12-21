@@ -259,10 +259,14 @@ let equal_guest_keeper (a : guest_keeper) (b : guest_keeper) =
   String.equal a.guests_of b.guests_of
 
 (* A reviewer is a walk of the same patch, as every walk address resolves
-   only in the patch that declares it. *)
-let law_decl ~is_operator_keeper ~patch_id walk : law_walk Laws.walk_decl =
+   only in the patch that declares it. The walk's Keeper is named as the laws
+   name the Keeper of a guest path, so a reviewer of guest answers is checked
+   against the guests' Keeper. *)
+let law_decl ~is_operator_keeper ~patch_id walk :
+    (law_walk, guest_keeper) Laws.walk_decl =
   {
     Laws.wd_id = (patch_id, walk.id);
+    wd_keeper = { guests_of = walk.keeper; patch_id };
     wd_host_is_operator = is_operator_keeper walk.keeper;
     wd_tools = walk.tools;
     wd_memory = walk.memory;
@@ -348,25 +352,15 @@ let leaves_walk_hosted_by ~walks ~keeper
   | Laws.From_walk ((_, walk_id), (_ : Laws.walk_out)) ->
       hosted_by ~walks ~keeper walk_id
   | Laws.From_guest_message (_ : guest_keeper) -> false
+  | Laws.From_guest_answer ((_ : guest_keeper), (_ : law_walk option)) -> false
   | Laws.From_other -> false
-
-(* A guest is answered in the voice of the Keeper they wrote to. A guest
-   message into a walk another Keeper hosts is therefore read as a cable that
-   runs no walk, which the laws refuse. *)
-let guest_may_run ~walks ~walk_id (source : (law_walk, guest_keeper) Laws.cable_source) =
-  match source with
-  | Laws.From_guest_message { guests_of = keeper; patch_id = (_ : string) } ->
-      hosted_by ~walks ~keeper walk_id
-  | Laws.From_walk ((_ : law_walk), (_ : Laws.walk_out)) | Laws.From_other -> true
 
 let law_target ~patch_id ~walks ~source (jack : FC.in_jack) :
     (law_walk, guest_keeper) Laws.cable_target =
   match jack.target with
   | FC.Mod_walk walk_id -> (
       match jack.port with
-      | FC.In_walk_run ->
-          if guest_may_run ~walks ~walk_id source then Laws.To_walk_run (patch_id, walk_id)
-          else Laws.To_other
+      | FC.In_walk_run -> Laws.To_walk_run (patch_id, walk_id)
       | FC.In_keeper_inbox | FC.In_group_dispatch_one | FC.In_group_route_owner
       | FC.In_group_broadcast | FC.In_group_quorum _ | FC.In_fusion_deliberate
       | FC.In_addon_refresh | FC.In_addon_act _ | FC.In_utility_trigger
@@ -434,16 +428,16 @@ let refused : refusal -> refused = function
   | Laws.Reviewer_has_review w
   | Laws.Reviewer_sends_outside w
   | Laws.Reviewer_wired w
-  | Laws.Unknown_walk w
-  | Laws.Guest_walk_unreviewed w
-  | Laws.Guest_walk_other_input w
-  | Laws.Guest_answer_twice w
-  | Laws.Guest_walk_unanswered w
-  | Laws.Guest_answer_elsewhere w ->
+  | Laws.Unknown_walk w ->
       Refused_walk w
-  | Laws.Guest_message_not_to_walk guest
+  | Laws.Guest_message_elsewhere guest
+  | Laws.Guest_turn_other_input guest
+  | Laws.Guest_answer_elsewhere guest
+  | Laws.Guest_reply_other_input guest
+  | Laws.Guest_reviewer_elsewhere guest
   | Laws.Guest_message_twice guest
-  | Laws.Reply_not_from_guest_walk guest ->
+  | Laws.Guest_answer_twice guest
+  | Laws.Guest_path_unpaired guest ->
       Refused_guest_cable guest
 
 let refused_patch refusal =
@@ -479,55 +473,42 @@ let refusal_to_string (refusal : refusal) =
       Printf.sprintf "%s is named as a reviewer and names a reviewer of its own" walk
   | Laws.Reviewer_sends_outside _ ->
       Printf.sprintf
-        "%s reviews another walk and holds a tool that sends text outside masc"
+        "%s is named as a reviewer and holds a tool that sends text outside masc"
         walk
   | Laws.Reviewer_wired _ ->
-      Printf.sprintf "%s reviews another walk, and a cable plugs into its jacks" walk
+      Printf.sprintf "%s is named as a reviewer, and a cable plugs into its jacks" walk
   | Laws.Unknown_walk _ ->
       Printf.sprintf "a cable names %s, which the patch does not declare" walk
-  | Laws.Guest_walk_unreviewed _ ->
-      Printf.sprintf "%s answers Slack guests and names no reviewer" walk
-  | Laws.Guest_walk_other_input _ ->
+  | Laws.Guest_message_elsewhere _ ->
       Printf.sprintf
-        "%s answers Slack guests, and another cable plugs into its in.run" walk
-  | Laws.Guest_answer_twice _ ->
-      Printf.sprintf "%s answers Slack guests on more than one cable" walk
-  | Laws.Guest_walk_unanswered _ ->
+        "%s: out.guest_message goes only to the same Keeper's in.guest_turn" walk
+  | Laws.Guest_turn_other_input _ ->
       Printf.sprintf
-        "%s answers Slack guests, and no cable takes its out.answered to the \
-         Keeper's in.guest_reply"
-        walk
+        "%s: in.guest_turn takes only the same Keeper's out.guest_message" walk
   | Laws.Guest_answer_elsewhere _ ->
       Printf.sprintf
-        "%s answers Slack guests, and its out.answered goes somewhere other than \
-         its guest's reply jack"
-        walk
-  | Laws.Guest_message_not_to_walk { guests_of = keeper; _ } ->
+        "%s: out.guest_answer goes only to the same Keeper's in.guest_reply" walk
+  | Laws.Guest_reply_other_input _ ->
       Printf.sprintf
-        "%s: out.guest_message goes only to the in.run of a walk this patch \
-         declares with keeper = \"%s\""
-        walk keeper
+        "%s: in.guest_reply takes only the same Keeper's out.guest_answer, \
+         never a walk's answer"
+        walk
+  | Laws.Guest_reviewer_elsewhere _ ->
+      Printf.sprintf
+        "%s: the walk that reviews guest answers must borrow the guests' Keeper"
+        walk
   | Laws.Guest_message_twice _ ->
       Printf.sprintf
         "%s: out.guest_message already starts a cable in an enabled patch, and \
-         one Keeper's guests are answered by one walk"
+         one guest message opens one turn"
         walk
-  | Laws.Reply_not_from_guest_walk _ ->
+  | Laws.Guest_answer_twice _ ->
       Printf.sprintf
-        "%s: in.guest_reply takes only the out.answered of the walk that this \
-         Keeper's out.guest_message runs"
+        "%s: out.guest_answer already starts a cable in an enabled patch, and \
+         one answer reaches a guest once"
         walk
-
-let guest_walk ~keeper walks (cables : Patchbay_signal.cable list) =
-  List.find_map
-    (fun (cable : Patchbay_signal.cable) ->
-      if
-        FC.equal_out_port cable.from_jack.port FC.Out_guest_message
-        && FC.equal_module_addr cable.from_jack.owner (FC.Mod_keeper keeper)
-      then
-        List.find_opt
-          (fun walk ->
-            FC.equal_module_addr cable.to_jack.target (FC.Mod_walk walk.id))
-          walks
-      else None)
-    cables
+  | Laws.Guest_path_unpaired _ ->
+      Printf.sprintf
+        "%s: a guest path needs both cables, out.guest_message to in.guest_turn \
+         and out.guest_answer to in.guest_reply"
+        walk

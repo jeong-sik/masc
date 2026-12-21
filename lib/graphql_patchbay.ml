@@ -497,14 +497,14 @@ type walk_law =
   | Law_reviewer_sends_outside
   | Law_reviewer_wired
   | Law_unknown_walk
-  | Law_guest_message_not_to_walk
-  | Law_guest_message_twice
-  | Law_guest_walk_unreviewed
-  | Law_guest_walk_other_input
-  | Law_guest_answer_twice
-  | Law_guest_walk_unanswered
+  | Law_guest_message_elsewhere
+  | Law_guest_turn_other_input
   | Law_guest_answer_elsewhere
-  | Law_reply_not_from_guest_walk
+  | Law_guest_reply_other_input
+  | Law_guest_reviewer_elsewhere
+  | Law_guest_message_twice
+  | Law_guest_answer_twice
+  | Law_guest_path_unpaired
 [@@deriving enumerate]
 
 let walk_law_of_refusal : Patchbay_walks.refusal -> walk_law = function
@@ -517,14 +517,14 @@ let walk_law_of_refusal : Patchbay_walks.refusal -> walk_law = function
   | Patch_walk_laws.Reviewer_sends_outside _ -> Law_reviewer_sends_outside
   | Patch_walk_laws.Reviewer_wired _ -> Law_reviewer_wired
   | Patch_walk_laws.Unknown_walk _ -> Law_unknown_walk
-  | Patch_walk_laws.Guest_message_not_to_walk _ -> Law_guest_message_not_to_walk
-  | Patch_walk_laws.Guest_message_twice _ -> Law_guest_message_twice
-  | Patch_walk_laws.Guest_walk_unreviewed _ -> Law_guest_walk_unreviewed
-  | Patch_walk_laws.Guest_walk_other_input _ -> Law_guest_walk_other_input
-  | Patch_walk_laws.Guest_answer_twice _ -> Law_guest_answer_twice
-  | Patch_walk_laws.Guest_walk_unanswered _ -> Law_guest_walk_unanswered
+  | Patch_walk_laws.Guest_message_elsewhere _ -> Law_guest_message_elsewhere
+  | Patch_walk_laws.Guest_turn_other_input _ -> Law_guest_turn_other_input
   | Patch_walk_laws.Guest_answer_elsewhere _ -> Law_guest_answer_elsewhere
-  | Patch_walk_laws.Reply_not_from_guest_walk _ -> Law_reply_not_from_guest_walk
+  | Patch_walk_laws.Guest_reply_other_input _ -> Law_guest_reply_other_input
+  | Patch_walk_laws.Guest_reviewer_elsewhere _ -> Law_guest_reviewer_elsewhere
+  | Patch_walk_laws.Guest_message_twice _ -> Law_guest_message_twice
+  | Patch_walk_laws.Guest_answer_twice _ -> Law_guest_answer_twice
+  | Patch_walk_laws.Guest_path_unpaired _ -> Law_guest_path_unpaired
 
 let walk_law_name = function
   | Law_duplicate_walk -> "DUPLICATE_WALK"
@@ -536,14 +536,14 @@ let walk_law_name = function
   | Law_reviewer_sends_outside -> "REVIEWER_SENDS_OUTSIDE"
   | Law_reviewer_wired -> "REVIEWER_WIRED"
   | Law_unknown_walk -> "UNKNOWN_WALK"
-  | Law_guest_message_not_to_walk -> "GUEST_MESSAGE_NOT_TO_WALK"
-  | Law_guest_message_twice -> "GUEST_MESSAGE_TWICE"
-  | Law_guest_walk_unreviewed -> "GUEST_WALK_UNREVIEWED"
-  | Law_guest_walk_other_input -> "GUEST_WALK_OTHER_INPUT"
-  | Law_guest_answer_twice -> "GUEST_ANSWER_TWICE"
-  | Law_guest_walk_unanswered -> "GUEST_WALK_UNANSWERED"
+  | Law_guest_message_elsewhere -> "GUEST_MESSAGE_ELSEWHERE"
+  | Law_guest_turn_other_input -> "GUEST_TURN_OTHER_INPUT"
   | Law_guest_answer_elsewhere -> "GUEST_ANSWER_ELSEWHERE"
-  | Law_reply_not_from_guest_walk -> "REPLY_NOT_FROM_GUEST_WALK"
+  | Law_guest_reply_other_input -> "GUEST_REPLY_OTHER_INPUT"
+  | Law_guest_reviewer_elsewhere -> "GUEST_REVIEWER_ELSEWHERE"
+  | Law_guest_message_twice -> "GUEST_MESSAGE_TWICE"
+  | Law_guest_answer_twice -> "GUEST_ANSWER_TWICE"
+  | Law_guest_path_unpaired -> "GUEST_PATH_UNPAIRED"
 
 (* One refusal as a client reads it: the law, and the walk or the Keeper it
    is about. A refusal names one of the two. *)

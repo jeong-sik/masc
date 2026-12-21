@@ -3,15 +3,17 @@
 
     Rocq checks every definition and theorem in this file and extracts the
     executable core to [lib/patch_walk_laws/patch_walk_laws.{ml,mli}]. The
-    design is [docs/rfc/RFC-a-patch-cable-runs-a-named-keeper-walk.md].
+    design is [docs/rfc/RFC-a-patch-cable-runs-a-named-keeper-walk.md], and
+    for the guest jacks
+    [docs/rfc/RFC-a-slack-guest-turn-passes-through-patchbay-jacks.md].
 
     The file has seven parts.
     - Tools: the closed sum of lookup tools a walk may hold.
     - Wiring: the check a patch save runs over every walk and cable of the
       enabled patches, what a passing check guarantees, and the tools each
       stage of a run holds.
-    - Outcome: what a walk run and its review decide, and which output jack
-      carries what.
+    - Outcome: what a walk run and its review decide, which output jack
+      carries what, and what the review of a guest answer lets through.
     - Receipt: when a walk runs, settles and emits for one event, and which
       recipients an answer is sent to again.
     - Runtime: which runtime client a walk may run on, for
@@ -33,24 +35,25 @@
       cable from a walk into the inbox of the walk's own Keeper is
       [To_host_inbox]; another Keeper's inbox and every group, Add-on,
       utility, Switch, Gate, Fusion, webhook and connector jack is
-      [To_other]. A guest cable into the walk of a Keeper other than the
-      guest's is read as [To_other] too, so that the walk which answers a
-      guest is the guest's own Keeper's rests on that reading. Walk references
-      carry their patch, because a walk address resolves only in the patch
-      that declares it.
-    - [check] and [stage_tools] take the caller's equality on walk and
-      Keeper names; it must decide equality. A caller may carry more beside a
-      Keeper's name, such as whose cable it is, as long as its equality is
-      that of the names: no rule reads the rest.
-    - Which walk answers a guest message: the guest inbox reads the two guest
-      cables itself for each message, and the engine routes nothing for them.
+      [To_other]. Walk references carry their patch, because a walk address
+      resolves only in the patch that declares it.
+    - [check] takes the caller's equality on walk and Keeper names, and
+      [stage_tools] and [review_tools] the one on walk names; each must
+      decide equality. A caller
+      may carry more beside a Keeper's name, such as whose cable it is, as
+      long as its equality is that of the names: no rule reads the rest.
+    - Following the guest cables: for each guest message and each answer to
+      a guest, the host reads the enabled patches and follows the one path
+      these laws leave. The engine routes nothing for them. A condition or a
+      gate on a guest cable is refused by the save check outside these laws,
+      as conditions are not part of the cables here.
     - The loop check and the operator authority a patch write needs; both
       stay in the patch store.
     - Whether each [walk_tool] value reads nothing private and needs no
       Keeper identity.
-    - What a guest walk reads: the guest's conversation, the event record and
-      the digest fixed at take time are assembled in OCaml. The order of one
-      guest conversation's messages is kept by the guest inbox.
+    - What the reviewer of a guest answer reads: the guest's message and the
+      answer, assembled in OCaml. The order of one guest conversation's
+      messages is kept by the Keeper's chat queue.
     - The review run itself: which event, recipient and draft revision a
       [Pass] answers, and what the reviewer model decides.
     - OCaml code can build any [outcome] value. The consumer keeps
@@ -62,8 +65,8 @@
       read followed by a run. The answer store is written before the receipt
       settles and again on a rerun; the receipt, not the store, settles at
       most once. Also
-      [stored_complete], a recipient's [allowed] (the wiring revision and
-      the guest grant), the recipients' stored statuses a [Step_emit]
+      [stored_complete], a recipient's [allowed] (the wiring revision),
+      the recipients' stored statuses a [Step_emit]
       carries, the output event id derived from the receipt key,
       the policy hash that makes a changed declaration run under its new
       policy, and each recipient's own duplicate suppression.
@@ -298,21 +301,24 @@ Inductive memory_mode :=
 | Memory_none
 | Memory_digest.
 
-(** A walk as the save check reads it. [wd_host_is_operator] says the named
-    Keeper is a registered operator Keeper; the caller resolves it. *)
-Record walk_decl (W : Type) := {
+(** A walk as the save check reads it. [wd_keeper] is the Keeper the walk
+    runs on, and [wd_host_is_operator] says that Keeper is a registered
+    operator Keeper; the caller resolves it. *)
+Record walk_decl (W A : Type) := {
   wd_id : W;
+  wd_keeper : A;
   wd_host_is_operator : bool;
   wd_tools : list walk_tool;
   wd_memory : memory_mode;
   wd_review : option W
 }.
-Arguments Build_walk_decl {W}.
-Arguments wd_id {W}.
-Arguments wd_host_is_operator {W}.
-Arguments wd_tools {W}.
-Arguments wd_memory {W}.
-Arguments wd_review {W}.
+Arguments Build_walk_decl {W A}.
+Arguments wd_id {W A}.
+Arguments wd_keeper {W A}.
+Arguments wd_host_is_operator {W A}.
+Arguments wd_tools {W A}.
+Arguments wd_memory {W A}.
+Arguments wd_review {W A}.
 
 (** A walk makes three events and nothing else. *)
 Inductive walk_out :=
@@ -348,28 +354,38 @@ Qed.
 End Bucket.
 End Fanout.
 
-(** Where a cable starts. [W] names a walk with its patch, [A] a
-    Keeper that Slack guests write to.
+(** Where a cable starts. [W] names a walk with its patch, [A] a Keeper.
+    [From_guest_message a] is the jack the host fires once for each guest
+    message in Keeper [a]'s chat queue. [From_guest_answer a r] is the jack
+    the host fires once for each answer [a]'s turn gives to a guest
+    conversation, with the walk [r] that reviews it when the cable names
+    one. Only this cable takes a review, so no other cable has room for one.
     [From_other] is every other out jack. *)
 Inductive cable_source (W A : Type) :=
 | From_walk (w : W) (p : walk_out)
 | From_guest_message (keeper : A)
+| From_guest_answer (keeper : A) (review : option W)
 | From_other.
 Arguments From_walk {W A}.
 Arguments From_guest_message {W A}.
+Arguments From_guest_answer {W A}.
 Arguments From_other {W A}.
 
-(** Where a cable ends. [To_host_inbox] is the inbox of the Keeper that hosts
-    the walk the cable leaves. [To_other] is every other in jack: another
-    Keeper's inbox, group, Add-on and utility jacks, Switch, Gate, Fusion,
-    webhooks and other connectors. A Switch or a Gate passes its event on,
-    so [To_other] may lead anywhere. *)
+(** Where a cable ends. [To_guest_turn a] makes a guest message the input
+    of Keeper [a]'s guest turn, and [To_guest_reply a] posts an answer to
+    [a]'s guest conversation. [To_host_inbox] is the inbox of the Keeper
+    that hosts the walk the cable leaves. [To_other] is every other in
+    jack: another Keeper's inbox, group, Add-on and utility jacks, Switch,
+    Gate, Fusion, webhooks and other connectors. A Switch or a Gate passes
+    its event on, so [To_other] may lead anywhere. *)
 Inductive cable_target (W A : Type) :=
 | To_walk_run (w : W)
+| To_guest_turn (keeper : A)
 | To_guest_reply (keeper : A)
 | To_host_inbox
 | To_other.
 Arguments To_walk_run {W A}.
+Arguments To_guest_turn {W A}.
 Arguments To_guest_reply {W A}.
 Arguments To_host_inbox {W A}.
 Arguments To_other {W A}.
@@ -394,14 +410,14 @@ Inductive refusal (W A : Type) :=
 | Reviewer_sends_outside (w : W)
 | Reviewer_wired (w : W)
 | Unknown_walk (w : W)
-| Guest_message_not_to_walk (keeper : A)
+| Guest_message_elsewhere (keeper : A)
+| Guest_turn_other_input (keeper : A)
+| Guest_answer_elsewhere (keeper : A)
+| Guest_reply_other_input (keeper : A)
+| Guest_reviewer_elsewhere (keeper : A)
 | Guest_message_twice (keeper : A)
-| Guest_walk_unreviewed (w : W)
-| Guest_walk_other_input (w : W)
-| Guest_answer_twice (w : W)
-| Guest_walk_unanswered (w : W)
-| Guest_answer_elsewhere (w : W)
-| Reply_not_from_guest_walk (keeper : A).
+| Guest_answer_twice (keeper : A)
+| Guest_path_unpaired (keeper : A).
 Arguments Duplicate_walk {W A}.
 Arguments Host_not_operator {W A}.
 Arguments Digest_sends_outside {W A}.
@@ -411,14 +427,14 @@ Arguments Reviewer_has_review {W A}.
 Arguments Reviewer_sends_outside {W A}.
 Arguments Reviewer_wired {W A}.
 Arguments Unknown_walk {W A}.
-Arguments Guest_message_not_to_walk {W A}.
-Arguments Guest_message_twice {W A}.
-Arguments Guest_walk_unreviewed {W A}.
-Arguments Guest_walk_other_input {W A}.
-Arguments Guest_answer_twice {W A}.
-Arguments Guest_walk_unanswered {W A}.
+Arguments Guest_message_elsewhere {W A}.
+Arguments Guest_turn_other_input {W A}.
 Arguments Guest_answer_elsewhere {W A}.
-Arguments Reply_not_from_guest_walk {W A}.
+Arguments Guest_reply_other_input {W A}.
+Arguments Guest_reviewer_elsewhere {W A}.
+Arguments Guest_message_twice {W A}.
+Arguments Guest_answer_twice {W A}.
+Arguments Guest_path_unpaired {W A}.
 
 (** The rules of the save check. The check runs every rule; the bug part
     switches one off at a time. *)
@@ -429,14 +445,15 @@ Inductive wiring_rule :=
 | Rule_digest_answer
 | Rule_review_target
 | Rule_reviewer
-| Rule_guest_reviewed
-| Rule_guest_one_input
-| Rule_guest_one_answer
 | Rule_endpoint
-| Rule_guest_target
-| Rule_answer
-| Rule_reply
-| Rule_unique_guest_keepers.
+| Rule_guest_message_target
+| Rule_guest_turn_input
+| Rule_guest_answer_target
+| Rule_guest_reply_input
+| Rule_guest_reviewer
+| Rule_one_guest_message
+| Rule_one_guest_answer
+| Rule_guest_pair.
 
 Definition all_rules : wiring_rule -> bool := fun _ => true.
 
@@ -445,22 +462,37 @@ Section Wiring.
   Hypothesis W_eqb_eq : forall x y, W_eqb x y = true <-> x = y.
   Hypothesis A_eqb_eq : forall x y, A_eqb x y = true <-> x = y.
 
-  Definition declares (ws : list (walk_decl W)) (w : W) : bool :=
+  Definition declares (ws : list (walk_decl W A)) (w : W) : bool :=
     existsb (fun d => W_eqb (wd_id d) w) ws.
 
-  Fixpoint find_walk (ws : list (walk_decl W)) (w : W) : option (walk_decl W) :=
+  Fixpoint find_walk (ws : list (walk_decl W A)) (w : W) : option (walk_decl W A) :=
     match ws with
     | [] => None
     | d :: ws' => if W_eqb (wd_id d) w then Some d else find_walk ws' w
     end.
 
-  Definition reviews (w : W) (d : walk_decl W) : bool :=
+  Definition reviews (w : W) (d : walk_decl W A) : bool :=
     match wd_review d with
     | Some r => W_eqb r w
     | None => false
     end.
 
-  Definition is_digest (d : walk_decl W) : bool :=
+  (** The walk an answer cable names as its reviewer. *)
+  Definition cable_review (c : cable W A) : option W :=
+    match cable_from c with
+    | From_guest_answer _ r => r
+    | From_walk _ _ => None
+    | From_guest_message _ => None
+    | From_other => None
+    end.
+
+  Definition cable_reviews (w : W) (c : cable W A) : bool :=
+    match cable_review c with
+    | Some r => W_eqb r w
+    | None => false
+    end.
+
+  Definition is_digest (d : walk_decl W A) : bool :=
     match wd_memory d with
     | Memory_digest => true
     | Memory_none => false
@@ -469,6 +501,7 @@ Section Wiring.
   Definition plugs_run (w : W) (c : cable W A) : bool :=
     match cable_to c with
     | To_walk_run x => W_eqb x w
+    | To_guest_turn _ => false
     | To_guest_reply _ => false
     | To_host_inbox => false
     | To_other => false
@@ -478,6 +511,7 @@ Section Wiring.
     match cable_from c with
     | From_walk x _ => W_eqb x w
     | From_guest_message _ => false
+    | From_guest_answer _ _ => false
     | From_other => false
     end.
 
@@ -487,76 +521,89 @@ Section Wiring.
     | From_walk _ Walk_blocked => false
     | From_walk _ Walk_failed => false
     | From_guest_message _ => false
+    | From_guest_answer _ _ => false
     | From_other => false
     end.
 
-  (** A digest walk's answer may end here: the inbox of its own Keeper,
-      whose ordinary turn already holds that whole memory, or a guest reply
-      jack, which the guest wiring rules close further. *)
+  (** A digest walk's answer may end only in the inbox of its own Keeper,
+      whose ordinary turn already holds that whole memory. *)
   Definition answer_stays (c : cable W A) : bool :=
     match cable_to c with
     | To_walk_run _ => false
-    | To_guest_reply _ => true
+    | To_guest_turn _ => false
+    | To_guest_reply _ => false
     | To_host_inbox => true
     | To_other => false
     end.
 
-  (** [c] carries the messages of Keeper [a]'s guests into walk [w]. *)
-  Definition guest_input (a : A) (w : W) (c : cable W A) : bool :=
+  (** The Keeper whose guest messages a cable carries. *)
+  Definition message_keeper (c : cable W A) : option A :=
     match cable_from c with
-    | From_guest_message a' =>
-        match cable_to c with
-        | To_walk_run w' => A_eqb a' a && W_eqb w' w
-        | To_guest_reply _ => false
-        | To_host_inbox => false
-        | To_other => false
-        end
-    | From_walk _ _ => false
-    | From_other => false
+    | From_guest_message a => Some a
+    | From_walk _ _ => None
+    | From_guest_answer _ _ => None
+    | From_other => None
     end.
 
-  (** Some Keeper's guest messages reach walk [w]. *)
-  Definition is_guest_walk (cs : list (cable W A)) (w : W) : bool :=
-    existsb
+  (** The Keeper whose answers to a guest a cable carries. *)
+  Definition answer_keeper (c : cable W A) : option A :=
+    match cable_from c with
+    | From_guest_answer a _ => Some a
+    | From_walk _ _ => None
+    | From_guest_message _ => None
+    | From_other => None
+    end.
+
+  (** The Keepers [key] reads off the cables, one entry per cable. *)
+  Definition keepers (key : cable W A -> option A) (cs : list (cable W A)) : list A :=
+    flat_map
       (fun c =>
-         match cable_from c with
-         | From_guest_message _ => plugs_run w c
-         | From_walk _ _ => false
-         | From_other => false
+         match key c with
+         | Some a => [a]
+         | None => []
          end)
       cs.
 
-  Definition host_rule (d : walk_decl W) : list (refusal W A) :=
+  Definition keyed (key : cable W A -> option A) (a : A) (c : cable W A) : bool :=
+    match key c with
+    | Some a' => A_eqb a' a
+    | None => false
+    end.
+
+  Definition holds (ks : list A) (a : A) : bool := existsb (A_eqb a) ks.
+
+  Definition host_rule (d : walk_decl W A) : list (refusal W A) :=
     if wd_host_is_operator d then [] else [Host_not_operator (wd_id d)].
 
   (** A digest's facts must not ride a search query out of masc: not from the
       walk itself, and not from the jacks its answer reaches. The answer goes
-      only to its own Keeper's inbox or a guest reply jack, so no Switch,
-      Gate, Fusion, webhook or other Keeper carries it on. A digest walk's
-      blocked and failed events carry closed codes only and may go anywhere;
-      which of them fires, and the block reason, is an accepted channel of a
-      few bits. *)
-  Definition digest_tools_rule (d : walk_decl W) : list (refusal W A) :=
+      only to its own Keeper's inbox, so no Switch, Gate, Fusion, webhook,
+      other Keeper or guest carries it on. A digest walk's blocked and
+      failed events carry closed codes only and may go anywhere; which of
+      them fires, and the block reason, is an accepted channel of a few
+      bits. *)
+  Definition digest_tools_rule (d : walk_decl W A) : list (refusal W A) :=
     if is_digest d && existsb sends_outside (wd_tools d)
     then [Digest_sends_outside (wd_id d)] else [].
 
-  Definition digest_answer_rule (cs : list (cable W A)) (d : walk_decl W) : list (refusal W A) :=
+  Definition digest_answer_rule (cs : list (cable W A)) (d : walk_decl W A)
+      : list (refusal W A) :=
     if is_digest d && existsb (fun c => answers_from (wd_id d) c && negb (answer_stays c)) cs
     then [Digest_answer_elsewhere (wd_id d)] else [].
 
-  Definition review_target_rule (ws : list (walk_decl W)) (d : walk_decl W)
+  Definition review_target_rule (ws : list (walk_decl W A)) (d : walk_decl W A)
       : list (refusal W A) :=
     match wd_review d with
     | Some r => if declares ws r then [] else [Review_missing (wd_id d)]
     | None => []
     end.
 
-  (** A reviewer runs only as a step of the walks it reviews: no cable
-      touches its jacks. It reads their drafts, blocked ones too, so it sends
-      nothing outside. *)
-  Definition reviewer_rule (ws : list (walk_decl W)) (cs : list (cable W A))
-      (d : walk_decl W) : list (refusal W A) :=
-    if existsb (reviews (wd_id d)) ws then
+  (** A reviewer runs only as a step of the walks and the answer cables it
+      reviews: no cable touches its jacks. It reads their drafts, blocked
+      ones too, so it sends nothing outside. *)
+  Definition reviewer_rule (ws : list (walk_decl W A)) (cs : list (cable W A))
+      (d : walk_decl W A) : list (refusal W A) :=
+    if existsb (reviews (wd_id d)) ws || existsb (cable_reviews (wd_id d)) cs then
       (match wd_review d with
        | Some _ => [Reviewer_has_review (wd_id d)]
        | None => []
@@ -566,158 +613,177 @@ Section Wiring.
           then [Reviewer_wired (wd_id d)] else [])
     else [].
 
-  Definition guest_reviewed_rule (cs : list (cable W A)) (d : walk_decl W)
-      : list (refusal W A) :=
-    if is_guest_walk cs (wd_id d) then
-      match wd_review d with
-      | Some _ => []
-      | None => [Guest_walk_unreviewed (wd_id d)]
-      end
-    else [].
-
-  (** A guest walk's one input is the guest cable. *)
-  Definition guest_one_input_rule (cs : list (cable W A)) (d : walk_decl W)
-      : list (refusal W A) :=
-    if is_guest_walk cs (wd_id d) && two_or_more (plugs_run (wd_id d)) false cs
-    then [Guest_walk_other_input (wd_id d)] else [].
-
-  (** A guest walk's answer leaves on one cable: on two a guest would be
-      answered twice, and on none the walk would run and no guest would hear
-      it. *)
-  Definition guest_one_answer_rule (cs : list (cable W A)) (d : walk_decl W)
-      : list (refusal W A) :=
-    if is_guest_walk cs (wd_id d) then
-      (if two_or_more (answers_from (wd_id d)) false cs
-       then [Guest_answer_twice (wd_id d)] else [])
-      ++ (if existsb (answers_from (wd_id d)) cs
-          then [] else [Guest_walk_unanswered (wd_id d)])
-    else [].
-
-  Definition endpoint_rule (ws : list (walk_decl W)) (c : cable W A) : list (refusal W A) :=
+  Definition endpoint_rule (ws : list (walk_decl W A)) (c : cable W A) : list (refusal W A) :=
     (match cable_from c with
      | From_walk w _ => if declares ws w then [] else [Unknown_walk w]
+     | From_guest_answer _ (Some r) => if declares ws r then [] else [Unknown_walk r]
+     | From_guest_answer _ None => []
      | From_guest_message _ => []
      | From_other => []
      end)
     ++ (match cable_to c with
         | To_walk_run w => if declares ws w then [] else [Unknown_walk w]
+        | To_guest_turn _ => []
         | To_guest_reply _ => []
         | To_host_inbox => []
         | To_other => []
         end).
 
-  (** Guest messages go to a walk's run jack and nowhere else: a Keeper's
-      inbox would open an ordinary turn on them. *)
-  Definition guest_target_rule (c : cable W A) : list (refusal W A) :=
+  (** Keeper [a]'s guest messages go to [a]'s own guest turn and nowhere
+      else: another Keeper's turn would talk to a guest it holds no grant
+      for, and a walk, an inbox or any other jack would carry the message
+      out of a guest turn. *)
+  Definition guest_message_target_rule (c : cable W A) : list (refusal W A) :=
     match cable_from c with
     | From_guest_message a =>
         match cable_to c with
-        | To_walk_run _ => []
-        | To_guest_reply _ => [Guest_message_not_to_walk a]
-        | To_host_inbox => [Guest_message_not_to_walk a]
-        | To_other => [Guest_message_not_to_walk a]
+        | To_guest_turn a' => if A_eqb a' a then [] else [Guest_message_elsewhere a]
+        | To_walk_run _ => [Guest_message_elsewhere a]
+        | To_guest_reply _ => [Guest_message_elsewhere a]
+        | To_host_inbox => [Guest_message_elsewhere a]
+        | To_other => [Guest_message_elsewhere a]
         end
     | From_walk _ _ => []
+    | From_guest_answer _ _ => []
     | From_other => []
     end.
 
-  (** A guest walk's answer goes to the reply jack of the Keeper whose
-      guests it hears. *)
-  Definition answer_rule (cs : list (cable W A)) (c : cable W A) : list (refusal W A) :=
-    match cable_from c with
-    | From_walk w Walk_answered =>
-        if is_guest_walk cs w then
-          match cable_to c with
-          | To_guest_reply a =>
-              if existsb (guest_input a w) cs then [] else [Guest_answer_elsewhere w]
-          | To_walk_run _ => [Guest_answer_elsewhere w]
-          | To_host_inbox => [Guest_answer_elsewhere w]
-          | To_other => [Guest_answer_elsewhere w]
-          end
-        else []
-    | From_walk _ Walk_blocked => []
-    | From_walk _ Walk_failed => []
-    | From_guest_message _ => []
-    | From_other => []
-    end.
-
-  (** A reply jack hears only the answer of the walk its own Keeper's guests
-      reach. *)
-  Definition reply_rule (cs : list (cable W A)) (c : cable W A) : list (refusal W A) :=
+  (** A guest turn hears only its own Keeper's guest messages: any other
+      event would become a guest turn's input. *)
+  Definition guest_turn_input_rule (c : cable W A) : list (refusal W A) :=
     match cable_to c with
-    | To_guest_reply a =>
+    | To_guest_turn a =>
         match cable_from c with
-        | From_walk w Walk_answered =>
-            if existsb (guest_input a w) cs then [] else [Reply_not_from_guest_walk a]
-        | From_walk _ Walk_blocked => [Reply_not_from_guest_walk a]
-        | From_walk _ Walk_failed => [Reply_not_from_guest_walk a]
-        | From_guest_message _ => [Reply_not_from_guest_walk a]
-        | From_other => [Reply_not_from_guest_walk a]
+        | From_guest_message a' => if A_eqb a' a then [] else [Guest_turn_other_input a]
+        | From_walk _ _ => [Guest_turn_other_input a]
+        | From_guest_answer _ _ => [Guest_turn_other_input a]
+        | From_other => [Guest_turn_other_input a]
         end
     | To_walk_run _ => []
+    | To_guest_reply _ => []
     | To_host_inbox => []
     | To_other => []
     end.
 
-  Definition guest_keepers (cs : list (cable W A)) : list A :=
-    flat_map
-      (fun c =>
-         match cable_from c with
-         | From_guest_message a => [a]
-         | From_walk _ _ => []
-         | From_other => []
-         end)
-      cs.
+  (** Keeper [a]'s answers to a guest go to [a]'s own guest reply jack and
+      nowhere else. *)
+  Definition guest_answer_target_rule (c : cable W A) : list (refusal W A) :=
+    match cable_from c with
+    | From_guest_answer a _ =>
+        match cable_to c with
+        | To_guest_reply a' => if A_eqb a' a then [] else [Guest_answer_elsewhere a]
+        | To_walk_run _ => [Guest_answer_elsewhere a]
+        | To_guest_turn _ => [Guest_answer_elsewhere a]
+        | To_host_inbox => [Guest_answer_elsewhere a]
+        | To_other => [Guest_answer_elsewhere a]
+        end
+    | From_walk _ _ => []
+    | From_guest_message _ => []
+    | From_other => []
+    end.
+
+  (** A guest reply jack hears only its own Keeper's answer jack: no walk's
+      answer and no other event reaches a guest. *)
+  Definition guest_reply_input_rule (c : cable W A) : list (refusal W A) :=
+    match cable_to c with
+    | To_guest_reply a =>
+        match cable_from c with
+        | From_guest_answer a' _ => if A_eqb a' a then [] else [Guest_reply_other_input a]
+        | From_walk _ _ => [Guest_reply_other_input a]
+        | From_guest_message _ => [Guest_reply_other_input a]
+        | From_other => [Guest_reply_other_input a]
+        end
+    | To_walk_run _ => []
+    | To_guest_turn _ => []
+    | To_host_inbox => []
+    | To_other => []
+    end.
+
+  (** The walk that reviews Keeper [a]'s answers runs on [a], so no other
+      Keeper's runtime reads an answer meant for [a]'s guest. An undeclared
+      reviewer is [Unknown_walk]. *)
+  Definition guest_reviewer_rule (ws : list (walk_decl W A)) (c : cable W A)
+      : list (refusal W A) :=
+    match cable_from c with
+    | From_guest_answer a (Some r) =>
+        match find_walk ws r with
+        | Some rd => if A_eqb (wd_keeper rd) a then [] else [Guest_reviewer_elsewhere a]
+        | None => []
+        end
+    | From_guest_answer _ None => []
+    | From_walk _ _ => []
+    | From_guest_message _ => []
+    | From_other => []
+    end.
+
+  (** A Keeper that hears guests answers them, and a Keeper that answers
+      guests hears them: with one half alone a guest would get no answer,
+      or an answer would wait for a message that never comes. *)
+  Definition guest_pair_rule (cs : list (cable W A)) : list (refusal W A) :=
+    map Guest_path_unpaired
+      (filter (fun a => negb (holds (keepers answer_keeper cs) a)) (keepers message_keeper cs)
+       ++ filter (fun a => negb (holds (keepers message_keeper cs) a))
+            (keepers answer_keeper cs)).
 
   Definition gate (on : wiring_rule -> bool) (r : wiring_rule) (rs : list (refusal W A))
       : list (refusal W A) :=
     if on r then rs else [].
 
-  Definition walk_refusals_with (on : wiring_rule -> bool) (ws : list (walk_decl W))
-      (cs : list (cable W A)) (d : walk_decl W) : list (refusal W A) :=
+  Definition walk_refusals_with (on : wiring_rule -> bool) (ws : list (walk_decl W A))
+      (cs : list (cable W A)) (d : walk_decl W A) : list (refusal W A) :=
     gate on Rule_host (host_rule d)
     ++ gate on Rule_digest_tools (digest_tools_rule d)
     ++ gate on Rule_digest_answer (digest_answer_rule cs d)
     ++ gate on Rule_review_target (review_target_rule ws d)
-    ++ gate on Rule_reviewer (reviewer_rule ws cs d)
-    ++ gate on Rule_guest_reviewed (guest_reviewed_rule cs d)
-    ++ gate on Rule_guest_one_input (guest_one_input_rule cs d)
-    ++ gate on Rule_guest_one_answer (guest_one_answer_rule cs d).
+    ++ gate on Rule_reviewer (reviewer_rule ws cs d).
 
-  Definition cable_refusals_with (on : wiring_rule -> bool) (ws : list (walk_decl W))
-      (cs : list (cable W A)) (c : cable W A) : list (refusal W A) :=
+  Definition cable_refusals_with (on : wiring_rule -> bool) (ws : list (walk_decl W A))
+      (c : cable W A) : list (refusal W A) :=
     gate on Rule_endpoint (endpoint_rule ws c)
-    ++ gate on Rule_guest_target (guest_target_rule c)
-    ++ gate on Rule_answer (answer_rule cs c)
-    ++ gate on Rule_reply (reply_rule cs c).
+    ++ gate on Rule_guest_message_target (guest_message_target_rule c)
+    ++ gate on Rule_guest_turn_input (guest_turn_input_rule c)
+    ++ gate on Rule_guest_answer_target (guest_answer_target_rule c)
+    ++ gate on Rule_guest_reply_input (guest_reply_input_rule c)
+    ++ gate on Rule_guest_reviewer (guest_reviewer_rule ws c).
 
-  Definition check_with (on : wiring_rule -> bool) (ws : list (walk_decl W))
+  Definition check_with (on : wiring_rule -> bool) (ws : list (walk_decl W A))
       (cs : list (cable W A)) : list (refusal W A) :=
     gate on Rule_unique_walks (map Duplicate_walk (repeated W_eqb [] (map wd_id ws)))
     ++ flat_map (walk_refusals_with on ws cs) ws
-    ++ flat_map (cable_refusals_with on ws cs) cs
-    ++ gate on Rule_unique_guest_keepers (map Guest_message_twice (repeated A_eqb [] (guest_keepers cs))).
+    ++ flat_map (cable_refusals_with on ws) cs
+    ++ gate on Rule_one_guest_message
+         (map Guest_message_twice (repeated A_eqb [] (keepers message_keeper cs)))
+    ++ gate on Rule_one_guest_answer
+         (map Guest_answer_twice (repeated A_eqb [] (keepers answer_keeper cs)))
+    ++ gate on Rule_guest_pair (guest_pair_rule cs).
 
   (** Every refusal of the walks and cables of the enabled patches, in a
       fixed order. A save goes through only when this is empty. *)
-  Definition check (ws : list (walk_decl W)) (cs : list (cable W A)) : list (refusal W A) :=
+  Definition check (ws : list (walk_decl W A)) (cs : list (cable W A)) : list (refusal W A) :=
     check_with all_rules ws cs.
 
+  (** The tools a review by the walk [r] holds: the verdict tool first and
+      then the reviewer's own lookups. [None] when no walk carries the id.
+      The review stage of a walk and the review of a guest answer both hold
+      these. *)
+  Definition review_tools (ws : list (walk_decl W A)) (r : W)
+      : option (list offered_tool) :=
+    match find_walk ws r with
+    | Some rd => Some (Offer_verdict :: map Offer_lookup (run_tools (wd_tools rd)))
+    | None => None
+    end.
+
   (** The tools each stage of a walk's run holds. The walk stage holds the
-      walk's own lookups. The review stage holds the verdict tool first and
-      then the lookups of the reviewer the walk itself names. A walk without
-      a review has no review stage. *)
-  Definition stage_tools (ws : list (walk_decl W)) (d : walk_decl W) (s : stage)
+      walk's own lookups. The review stage holds the tools of the review by
+      the reviewer the walk itself names. A walk without a review has no
+      review stage. *)
+  Definition stage_tools (ws : list (walk_decl W A)) (d : walk_decl W A) (s : stage)
       : option (list offered_tool) :=
     match s with
     | Stage_walk => Some (map Offer_lookup (run_tools (wd_tools d)))
     | Stage_review =>
         match wd_review d with
-        | Some r =>
-            match find_walk ws r with
-            | Some rd => Some (Offer_verdict :: map Offer_lookup (run_tools (wd_tools rd)))
-            | None => None
-            end
+        | Some r => review_tools ws r
         | None => None
         end
     end.
@@ -753,7 +819,7 @@ Section Wiring.
 
   Lemma plugs_run_iff : forall w c, plugs_run w c = true <-> cable_to c = To_walk_run w.
   Proof.
-    intros w c. unfold plugs_run. destruct (cable_to c) as [x | b | |]; split; intros H;
+    intros w c. unfold plugs_run. destruct (cable_to c) as [x | b | b | |]; split; intros H;
       try discriminate.
     - apply W_eqb_eq in H. subst. reflexivity.
     - injection H as H. subst. apply W_eqb_eq. reflexivity.
@@ -761,7 +827,7 @@ Section Wiring.
 
   Lemma from_walk_iff : forall w c, from_walk w c = true <-> exists p, cable_from c = From_walk w p.
   Proof.
-    intros w c. unfold from_walk. destruct (cable_from c) as [x p | a |]; split; intros H;
+    intros w c. unfold from_walk. destruct (cable_from c) as [x p | a | a r |]; split; intros H;
       try discriminate; try (destruct H; discriminate).
     - apply W_eqb_eq in H. subst. exists p. reflexivity.
     - destruct H as [p' Hp]. injection Hp as Hx Hp. subst. apply W_eqb_eq. reflexivity.
@@ -770,71 +836,118 @@ Section Wiring.
   Lemma answers_from_iff : forall w c,
       answers_from w c = true <-> cable_from c = From_walk w Walk_answered.
   Proof.
-    intros w c. unfold answers_from. destruct (cable_from c) as [x [| |] | a |]; split; intros H;
-      try discriminate.
+    intros w c. unfold answers_from.
+    destruct (cable_from c) as [x [| |] | a | a r |]; split; intros H; try discriminate.
     - apply W_eqb_eq in H. subst. reflexivity.
     - injection H as H. subst. apply W_eqb_eq. reflexivity.
   Qed.
 
-  Lemma guest_input_iff : forall a w c, guest_input a w c = true <->
-      cable_from c = From_guest_message a /\ cable_to c = To_walk_run w.
+  Lemma message_keeper_iff : forall c a,
+      message_keeper c = Some a <-> cable_from c = From_guest_message a.
   Proof.
-    intros a w c. unfold guest_input.
-    destruct (cable_from c) as [x p | a' |]; destruct (cable_to c) as [y | b | |];
-      split; intros H; try discriminate; try (destruct H; discriminate).
-    - apply andb_true_iff in H. destruct H as [Ha Hw].
-      apply A_eqb_eq in Ha. apply W_eqb_eq in Hw. subst. split; reflexivity.
-    - destruct H as [Ha Hw]. injection Ha as Ha. injection Hw as Hw. subst.
-      apply andb_true_iff. split; [apply A_eqb_eq | apply W_eqb_eq]; reflexivity.
+    intros c a. unfold message_keeper.
+    destruct (cable_from c) as [w p | b | b r |]; split; intros H;
+      try discriminate H; injection H as H; subst; reflexivity.
   Qed.
 
-  Lemma is_guest_walk_iff : forall cs w, is_guest_walk cs w = true <->
-      exists c a, In c cs /\ cable_from c = From_guest_message a /\ cable_to c = To_walk_run w.
+  Lemma answer_keeper_iff : forall c a,
+      answer_keeper c = Some a <-> exists r, cable_from c = From_guest_answer a r.
   Proof.
-    intros cs w. unfold is_guest_walk. rewrite existsb_exists. split.
-    - intros [c [Hc H]]. revert H. destruct (cable_from c) as [x p | a |] eqn:Ef; intros H;
-        try discriminate.
-      apply plugs_run_iff in H. exists c, a. repeat split; assumption.
-    - intros [c [a [Hc [Hf Ht]]]]. exists c. split; [exact Hc|].
-      rewrite Hf. apply plugs_run_iff. exact Ht.
+    intros c a. unfold answer_keeper. split.
+    - destruct (cable_from c) as [w p | b | b r |]; intros H; try discriminate H.
+      injection H as H. subst. exists r. reflexivity.
+    - intros [r H]. rewrite H. reflexivity.
+  Qed.
+
+  Lemma in_keepers : forall key cs a,
+      In a (keepers key cs) <-> exists c, In c cs /\ key c = Some a.
+  Proof.
+    intros key cs a. unfold keepers. rewrite in_flat_map. split.
+    - intros [c [Hc Hk]]. exists c. split; [exact Hc|].
+      destruct (key c) as [a'|]; [destruct Hk as [<- | []]; reflexivity | destruct Hk].
+    - intros [c [Hc Hk]]. exists c. split; [exact Hc|]. rewrite Hk. left. reflexivity.
+  Qed.
+
+  Lemma keyed_iff : forall key a c, keyed key a c = true <-> key c = Some a.
+  Proof.
+    intros key a c. unfold keyed.
+    destruct (key c) as [a'|]; split; intros H; try discriminate H.
+    - apply A_eqb_eq in H. subst. reflexivity.
+    - injection H as H. subst. apply A_eqb_eq. reflexivity.
+  Qed.
+
+  Lemma keepers_cons : forall key c cs,
+      keepers key (c :: cs)
+      = (match key c with Some a => [a] | None => [] end) ++ keepers key cs.
+  Proof. reflexivity. Qed.
+
+  (** A Keeper that occurs once among the keys has one cable. *)
+  Lemma keyed_once : forall key a cs, NoDup (keepers key cs) ->
+      length (filter (keyed key a) cs) <= 1.
+  Proof.
+    intros key a cs. induction cs as [|c cs IH]; intros Hnd; [simpl; lia|].
+    rewrite keepers_cons in Hnd. cbn [filter].
+    destruct (keyed key a c) eqn:Ekc.
+    - apply keyed_iff in Ekc. rewrite Ekc in Hnd. cbn [app] in Hnd.
+      apply NoDup_cons_iff in Hnd as [Hout _].
+      assert (filter (keyed key a) cs = []) as Hnil.
+      { destruct (filter (keyed key a) cs) as [|x xs] eqn:Ef; [reflexivity|].
+        exfalso. assert (In x (filter (keyed key a) cs)) as Hx by (rewrite Ef; left; reflexivity).
+        apply filter_In in Hx as [Hx Hk]. apply keyed_iff in Hk.
+        apply Hout. apply in_keepers. exists x. split; assumption. }
+      rewrite Hnil. simpl. lia.
+    - apply IH. destruct (key c) as [a'|]; cbn [app] in Hnd;
+        [apply NoDup_cons_iff in Hnd as [_ Hnd] | idtac]; exact Hnd.
+  Qed.
+
+  Lemma filter_nil_holds : forall ks ms a,
+      filter (fun x => negb (holds ks x)) ms = [] -> In a ms -> In a ks.
+  Proof.
+    intros ks ms a H Ha. destruct (holds ks a) eqn:E.
+    - unfold holds in E. apply existsb_exists in E. destruct E as [x [Hx Hax]].
+      apply A_eqb_eq in Hax. subst. exact Hx.
+    - exfalso. assert (In a (filter (fun x => negb (holds ks x)) ms)) as Hin.
+      { apply filter_In. split; [exact Ha | rewrite E; reflexivity]. }
+      rewrite H in Hin. exact Hin.
   Qed.
 
   Lemma check_parts : forall ws cs, check ws cs = [] ->
       repeated W_eqb [] (map wd_id ws) = []
       /\ (forall d, In d ws -> walk_refusals_with all_rules ws cs d = [])
-      /\ (forall c, In c cs -> cable_refusals_with all_rules ws cs c = [])
-      /\ repeated A_eqb [] (guest_keepers cs) = [].
+      /\ (forall c, In c cs -> cable_refusals_with all_rules ws c = [])
+      /\ repeated A_eqb [] (keepers message_keeper cs) = []
+      /\ repeated A_eqb [] (keepers answer_keeper cs) = []
+      /\ guest_pair_rule cs = [].
   Proof.
     intros ws cs H. unfold check, check_with in H. rewrite !gate_all in H.
     apply app_eq_nil in H as [H1 H]. apply app_eq_nil in H as [H2 H].
-    apply app_eq_nil in H as [H3 H4].
-    apply map_eq_nil in H1. apply map_eq_nil in H4.
-    split; [exact H1|]. split; [|split; [|exact H4]].
-    - intros d Hd. exact (flat_map_nil _ _ H2 d Hd).
-    - intros c Hc. exact (flat_map_nil _ _ H3 c Hc).
+    apply app_eq_nil in H as [H3 H]. apply app_eq_nil in H as [H4 H].
+    apply app_eq_nil in H as [H5 H6].
+    apply map_eq_nil in H1. apply map_eq_nil in H4. apply map_eq_nil in H5.
+    split; [exact H1|]. split; [intros d Hd; exact (flat_map_nil _ _ H2 d Hd)|].
+    split; [intros c Hc; exact (flat_map_nil _ _ H3 c Hc)|].
+    split; [exact H4|]. split; [exact H5 | exact H6].
   Qed.
 
   Lemma walk_refusals_parts : forall ws cs d, walk_refusals_with all_rules ws cs d = [] ->
       host_rule d = [] /\ digest_tools_rule d = [] /\ digest_answer_rule cs d = []
-      /\ review_target_rule ws d = [] /\ reviewer_rule ws cs d = []
-      /\ guest_reviewed_rule cs d = [] /\ guest_one_input_rule cs d = []
-      /\ guest_one_answer_rule cs d = [].
+      /\ review_target_rule ws d = [] /\ reviewer_rule ws cs d = [].
   Proof.
     intros ws cs d H. unfold walk_refusals_with in H. rewrite !gate_all in H.
     apply app_eq_nil in H as [H1 H]. apply app_eq_nil in H as [H2 H].
-    apply app_eq_nil in H as [H3 H]. apply app_eq_nil in H as [H4 H].
-    apply app_eq_nil in H as [H5 H]. apply app_eq_nil in H as [H6 H].
-    apply app_eq_nil in H as [H7 H8].
+    apply app_eq_nil in H as [H3 H]. apply app_eq_nil in H as [H4 H5].
     repeat split; assumption.
   Qed.
 
-  Lemma cable_refusals_parts : forall ws cs c, cable_refusals_with all_rules ws cs c = [] ->
-      endpoint_rule ws c = [] /\ guest_target_rule c = [] /\ answer_rule cs c = []
-      /\ reply_rule cs c = [].
+  Lemma cable_refusals_parts : forall ws c, cable_refusals_with all_rules ws c = [] ->
+      endpoint_rule ws c = [] /\ guest_message_target_rule c = []
+      /\ guest_turn_input_rule c = [] /\ guest_answer_target_rule c = []
+      /\ guest_reply_input_rule c = [] /\ guest_reviewer_rule ws c = [].
   Proof.
-    intros ws cs c H. unfold cable_refusals_with in H. rewrite !gate_all in H.
+    intros ws c H. unfold cable_refusals_with in H. rewrite !gate_all in H.
     apply app_eq_nil in H as [H1 H]. apply app_eq_nil in H as [H2 H].
-    apply app_eq_nil in H as [H3 H4].
+    apply app_eq_nil in H as [H3 H]. apply app_eq_nil in H as [H4 H].
+    apply app_eq_nil in H as [H5 H6].
     repeat split; assumption.
   Qed.
 
@@ -870,7 +983,7 @@ Section Wiring.
   Qed.
 
   Lemma reviewer_rule_nil : forall ws cs d, reviewer_rule ws cs d = [] ->
-      existsb (reviews (wd_id d)) ws = true ->
+      existsb (reviews (wd_id d)) ws || existsb (cable_reviews (wd_id d)) cs = true ->
       wd_review d = None
       /\ existsb sends_outside (wd_tools d) = false
       /\ existsb (fun c => plugs_run (wd_id d) c || from_walk (wd_id d) c) cs = false.
@@ -883,85 +996,65 @@ Section Wiring.
     - exact (if_nil _ _ H3).
   Qed.
 
-  Lemma guest_reviewed_rule_nil : forall cs d, guest_reviewed_rule cs d = [] ->
-      is_guest_walk cs (wd_id d) = true -> exists r, wd_review d = Some r.
-  Proof.
-    intros cs d H Hg. unfold guest_reviewed_rule in H. rewrite Hg in H. revert H.
-    destruct (wd_review d) as [r|]; intros H; [exists r; reflexivity | discriminate].
-  Qed.
-
-  Lemma guest_one_input_rule_nil : forall cs d, guest_one_input_rule cs d = [] ->
-      is_guest_walk cs (wd_id d) = true -> two_or_more (plugs_run (wd_id d)) false cs = false.
-  Proof.
-    intros cs d H Hg. unfold guest_one_input_rule in H. apply if_nil in H.
-    rewrite Hg in H. exact H.
-  Qed.
-
-  Lemma guest_one_answer_rule_nil : forall cs d, guest_one_answer_rule cs d = [] ->
-      is_guest_walk cs (wd_id d) = true ->
-      two_or_more (answers_from (wd_id d)) false cs = false
-      /\ existsb (answers_from (wd_id d)) cs = true.
-  Proof.
-    intros cs d H Hg. unfold guest_one_answer_rule in H. rewrite Hg in H.
-    apply app_eq_nil in H as [H1 H2]. split; [exact (if_nil _ _ H1)|]. revert H2.
-    destruct (existsb (answers_from (wd_id d)) cs); intros H2; [reflexivity | discriminate].
-  Qed.
-
   Lemma endpoint_rule_nil : forall ws c, endpoint_rule ws c = [] ->
       (forall w p, cable_from c = From_walk w p -> declares ws w = true)
+      /\ (forall a r, cable_from c = From_guest_answer a (Some r) -> declares ws r = true)
       /\ (forall w, cable_to c = To_walk_run w -> declares ws w = true).
   Proof.
-    intros ws c H. unfold endpoint_rule in H. apply app_eq_nil in H as [H1 H2]. split.
+    intros ws c H. unfold endpoint_rule in H. apply app_eq_nil in H as [H1 H2].
+    split; [|split].
     - intros w p Hf. rewrite Hf in H1. simpl in H1. revert H1.
       destruct (declares ws w); intros H1; [reflexivity | discriminate].
+    - intros a r Hf. rewrite Hf in H1. simpl in H1. revert H1.
+      destruct (declares ws r); intros H1; [reflexivity | discriminate].
     - intros w Ht. rewrite Ht in H2. simpl in H2. revert H2.
       destruct (declares ws w); intros H2; [reflexivity | discriminate].
   Qed.
 
-  Lemma guest_target_rule_nil : forall c a, guest_target_rule c = [] ->
-      cable_from c = From_guest_message a -> exists w, cable_to c = To_walk_run w.
+  Lemma guest_message_target_rule_nil : forall c a, guest_message_target_rule c = [] ->
+      cable_from c = From_guest_message a -> cable_to c = To_guest_turn a.
   Proof.
-    intros c a H Hf. unfold guest_target_rule in H. rewrite Hf in H. simpl in H. revert H.
-    destruct (cable_to c) as [w | b | |]; intros H;
-      [exists w; reflexivity | discriminate | discriminate | discriminate].
+    intros c a H Hf. unfold guest_message_target_rule in H. rewrite Hf in H. cbn in H.
+    revert H. destruct (cable_to c) as [w | a' | a' | |]; intros H; try discriminate H.
+    revert H. destruct (A_eqb a' a) eqn:E; intros H; [|discriminate H].
+    apply A_eqb_eq in E. subst. reflexivity.
   Qed.
 
-  Lemma answer_rule_nil : forall cs c w, answer_rule cs c = [] ->
-      cable_from c = From_walk w Walk_answered -> is_guest_walk cs w = true ->
-      exists a, cable_to c = To_guest_reply a /\ existsb (guest_input a w) cs = true.
+  Lemma guest_turn_input_rule_nil : forall c a, guest_turn_input_rule c = [] ->
+      cable_to c = To_guest_turn a -> cable_from c = From_guest_message a.
   Proof.
-    intros cs c w H Hf Hg. unfold answer_rule in H. rewrite Hf in H. simpl in H.
-    rewrite Hg in H. revert H.
-    destruct (cable_to c) as [x | a | |]; intros H; try discriminate.
-    exists a. split; [reflexivity|]. revert H.
-    destruct (existsb (guest_input a w) cs); intros H; [reflexivity | discriminate].
+    intros c a H Ht. unfold guest_turn_input_rule in H. rewrite Ht in H. cbn in H.
+    revert H. destruct (cable_from c) as [w p | a' | a' r |]; intros H; try discriminate H.
+    revert H. destruct (A_eqb a' a) eqn:E; intros H; [|discriminate H].
+    apply A_eqb_eq in E. subst. reflexivity.
   Qed.
 
-  Lemma reply_rule_nil : forall cs c a, reply_rule cs c = [] ->
-      cable_to c = To_guest_reply a ->
-      exists w, cable_from c = From_walk w Walk_answered /\ existsb (guest_input a w) cs = true.
+  Lemma guest_answer_target_rule_nil : forall c a r, guest_answer_target_rule c = [] ->
+      cable_from c = From_guest_answer a r -> cable_to c = To_guest_reply a.
   Proof.
-    intros cs c a H Ht. unfold reply_rule in H. rewrite Ht in H. simpl in H. revert H.
-    destruct (cable_from c) as [w [| |] | b |]; intros H; try discriminate.
-    exists w. split; [reflexivity|]. revert H.
-    destruct (existsb (guest_input a w) cs); intros H; [reflexivity | discriminate].
+    intros c a r H Hf. unfold guest_answer_target_rule in H. rewrite Hf in H. cbn in H.
+    revert H. destruct (cable_to c) as [w | a' | a' | |]; intros H; try discriminate H.
+    revert H. destruct (A_eqb a' a) eqn:E; intros H; [|discriminate H].
+    apply A_eqb_eq in E. subst. reflexivity.
   Qed.
 
-  (** The guest walk a guest cable reaches. *)
-  Lemma guest_cable_walk : forall ws cs g a w,
-      check ws cs = [] -> In g cs -> cable_from g = From_guest_message a ->
-      cable_to g = To_walk_run w ->
-      exists d, In d ws /\ wd_id d = w /\ is_guest_walk cs (wd_id d) = true
-                /\ walk_refusals_with all_rules ws cs d = [].
+  Lemma guest_reply_input_rule_nil : forall c a, guest_reply_input_rule c = [] ->
+      cable_to c = To_guest_reply a -> exists r, cable_from c = From_guest_answer a r.
   Proof.
-    intros ws cs g a w H Hg Hgf Hgt.
-    destruct (check_parts ws cs H) as [_ [Hw [Hcab _]]].
-    destruct (cable_refusals_parts ws cs g (Hcab g Hg)) as [He _].
-    destruct (endpoint_rule_nil ws g He) as [_ Hto].
-    pose proof (Hto w Hgt) as Hdec. apply declares_iff in Hdec.
-    destruct Hdec as [d [Hd Hid]].
-    exists d. split; [exact Hd|]. split; [exact Hid|]. split; [|exact (Hw d Hd)].
-    apply is_guest_walk_iff. exists g, a. rewrite Hid. repeat split; assumption.
+    intros c a H Ht. unfold guest_reply_input_rule in H. rewrite Ht in H. cbn in H.
+    revert H. destruct (cable_from c) as [w p | a' | a' r |]; intros H; try discriminate H.
+    revert H. destruct (A_eqb a' a) eqn:E; intros H; [|discriminate H].
+    apply A_eqb_eq in E. subst. exists r. reflexivity.
+  Qed.
+
+  Lemma guest_reviewer_rule_nil : forall ws c a r rd, guest_reviewer_rule ws c = [] ->
+      cable_from c = From_guest_answer a (Some r) -> find_walk ws r = Some rd ->
+      wd_keeper rd = a.
+  Proof.
+    intros ws c a r rd H Hf Hfind. unfold guest_reviewer_rule in H. rewrite Hf in H.
+    cbn in H. rewrite Hfind in H. cbn in H. revert H.
+    destruct (A_eqb (wd_keeper rd) a) eqn:E; intros H; [|discriminate H].
+    apply A_eqb_eq. exact E.
   Qed.
 
   (** ** What a passing check guarantees *)
@@ -990,17 +1083,15 @@ Section Wiring.
     exact (digest_tools_rule_nil d Hg Hm t Ht).
   Qed.
 
-  Theorem checked_digest_answers_go_only_to_their_keeper_or_a_reply : forall ws cs d c,
+  Theorem checked_digest_answers_go_only_to_their_keeper : forall ws cs d c,
       check ws cs = [] -> In d ws -> wd_memory d = Memory_digest -> In c cs ->
-      cable_from c = From_walk (wd_id d) Walk_answered ->
-      cable_to c = To_host_inbox \/ exists a, cable_to c = To_guest_reply a.
+      cable_from c = From_walk (wd_id d) Walk_answered -> cable_to c = To_host_inbox.
   Proof.
     intros ws cs d c H Hd Hm Hc Hf. destruct (check_parts ws cs H) as [_ [Hw _]].
     destruct (walk_refusals_parts ws cs d (Hw d Hd)) as [_ [_ [Hans _]]].
     pose proof (digest_answer_rule_nil cs d Hans Hm c Hc (proj2 (answers_from_iff _ _) Hf)) as Hs.
-    unfold answer_stays in Hs. destruct (cable_to c) as [w | a | |]; try discriminate Hs.
-    - right. exists a. reflexivity.
-    - left. reflexivity.
+    unfold answer_stays in Hs. destruct (cable_to c) as [w | a | a | |];
+      try discriminate Hs; reflexivity.
   Qed.
 
   Theorem checked_reviews_name_walks : forall ws cs d r,
@@ -1012,18 +1103,17 @@ Section Wiring.
     apply declares_iff. exact (review_target_rule_nil ws d r Ht Hr).
   Qed.
 
-  Theorem checked_reviewers_are_closed : forall ws cs d rd,
-      check ws cs = [] -> In d ws -> In rd ws -> wd_review d = Some (wd_id rd) ->
+  (** What every reviewer keeps, whether a walk or an answer cable names
+      it. *)
+  Lemma checked_reviewer_closed : forall ws cs rd, check ws cs = [] -> In rd ws ->
+      existsb (reviews (wd_id rd)) ws || existsb (cable_reviews (wd_id rd)) cs = true ->
       wd_review rd = None
       /\ (forall t, In t (wd_tools rd) -> sends_outside t = false)
       /\ (forall c, In c cs ->
             cable_to c <> To_walk_run (wd_id rd) /\ forall p, cable_from c <> From_walk (wd_id rd) p).
   Proof.
-    intros ws cs d rd H Hd Hrd Hr. destruct (check_parts ws cs H) as [_ [Hw _]].
-    destruct (walk_refusals_parts ws cs rd (Hw rd Hrd)) as [_ [_ [_ [_ [Hv _]]]]].
-    assert (existsb (reviews (wd_id rd)) ws = true) as Hrev.
-    { apply existsb_exists. exists d. split; [exact Hd|].
-      unfold reviews. rewrite Hr. apply W_eqb_eq. reflexivity. }
+    intros ws cs rd H Hrd Hrev. destruct (check_parts ws cs H) as [_ [Hw _]].
+    destruct (walk_refusals_parts ws cs rd (Hw rd Hrd)) as [_ [_ [_ [_ Hv]]]].
     destruct (reviewer_rule_nil ws cs rd Hv Hrev) as [Hn [Ho Hp]].
     split; [exact Hn|]. split.
     - intros t Ht. exact (existsb_false _ _ _ Ho Ht).
@@ -1035,85 +1125,113 @@ Section Wiring.
         congruence.
   Qed.
 
-  Theorem checked_guest_messages_reach_reviewed_walks : forall ws cs c a,
-      check ws cs = [] -> In c cs -> cable_from c = From_guest_message a ->
-      exists d r, In d ws /\ cable_to c = To_walk_run (wd_id d) /\ wd_review d = Some r.
+  Theorem checked_reviewers_are_closed : forall ws cs d rd,
+      check ws cs = [] -> In d ws -> In rd ws -> wd_review d = Some (wd_id rd) ->
+      wd_review rd = None
+      /\ (forall t, In t (wd_tools rd) -> sends_outside t = false)
+      /\ (forall c, In c cs ->
+            cable_to c <> To_walk_run (wd_id rd) /\ forall p, cable_from c <> From_walk (wd_id rd) p).
   Proof.
-    intros ws cs c a H Hc Hf. destruct (check_parts ws cs H) as [_ [_ [Hcab _]]].
-    destruct (cable_refusals_parts ws cs c (Hcab c Hc)) as [_ [Hg _]].
-    destruct (guest_target_rule_nil c a Hg Hf) as [w Ht].
-    destruct (guest_cable_walk ws cs c a w H Hc Hf Ht) as [d [Hd [Hid [Hgw Hwr]]]].
-    destruct (walk_refusals_parts ws cs d Hwr) as [_ [_ [_ [_ [_ [Hgr _]]]]]].
-    destruct (guest_reviewed_rule_nil cs d Hgr Hgw) as [r Hr].
-    exists d, r. rewrite Hid. repeat split; assumption.
+    intros ws cs d rd H Hd Hrd Hr. apply (checked_reviewer_closed ws cs rd H Hrd).
+    apply orb_true_iff. left. apply existsb_exists. exists d. split; [exact Hd|].
+    unfold reviews. rewrite Hr. apply W_eqb_eq. reflexivity.
   Qed.
 
-  Theorem checked_guest_keepers_are_unique : forall ws cs, check ws cs = [] ->
-      NoDup (guest_keepers cs).
+  (** Keeper [a]'s guest messages leave on one cable at most, and that cable
+      ends in [a]'s own guest turn. [a]'s guest turn hears nothing else. So
+      one guest message becomes the input of [a]'s guest turn at most
+      once. *)
+  Theorem checked_guest_messages_reach_their_turn_once : forall ws cs a,
+      check ws cs = [] ->
+      length (filter (keyed message_keeper a) cs) <= 1
+      /\ (forall c, In c cs -> cable_from c = From_guest_message a -> cable_to c = To_guest_turn a)
+      /\ (forall c, In c cs -> cable_to c = To_guest_turn a -> cable_from c = From_guest_message a).
   Proof.
-    intros ws cs H. destruct (check_parts ws cs H) as [_ [_ [_ H4]]].
-    exact (proj1 (repeated_nil A_eqb A_eqb_eq _ [] H4)).
+    intros ws cs a H. destruct (check_parts ws cs H) as [_ [_ [Hcab [Hm _]]]].
+    split; [|split].
+    - apply keyed_once. exact (proj1 (repeated_nil A_eqb A_eqb_eq _ [] Hm)).
+    - intros c Hc Hf. destruct (cable_refusals_parts ws c (Hcab c Hc)) as [_ [Ht _]].
+      exact (guest_message_target_rule_nil c a Ht Hf).
+    - intros c Hc Ht. destruct (cable_refusals_parts ws c (Hcab c Hc)) as [_ [_ [Hi _]]].
+      exact (guest_turn_input_rule_nil c a Hi Ht).
   Qed.
 
-  Theorem checked_guest_walks_have_one_input : forall ws cs g a w,
-      check ws cs = [] -> In g cs -> cable_from g = From_guest_message a ->
-      cable_to g = To_walk_run w -> filter (plugs_run w) cs = [g].
+  (** Keeper [a]'s answers to a guest leave on one cable at most, and that
+      cable ends in [a]'s own guest reply jack, which hears nothing else. So
+      one answer reaches [a]'s guest conversation at most once, and no
+      walk's answer or other event reaches it. *)
+  Theorem checked_guest_answers_reach_their_reply_once : forall ws cs a,
+      check ws cs = [] ->
+      length (filter (keyed answer_keeper a) cs) <= 1
+      /\ (forall c r, In c cs -> cable_from c = From_guest_answer a r ->
+                      cable_to c = To_guest_reply a)
+      /\ (forall c, In c cs -> cable_to c = To_guest_reply a ->
+                    exists r, cable_from c = From_guest_answer a r).
   Proof.
-    intros ws cs g a w H Hg Hgf Hgt.
-    destruct (guest_cable_walk ws cs g a w H Hg Hgf Hgt) as [d [_ [Hid [Hgw Hwr]]]].
-    destruct (walk_refusals_parts ws cs d Hwr) as [_ [_ [_ [_ [_ [_ [Hone _]]]]]]].
-    pose proof (guest_one_input_rule_nil cs d Hone Hgw) as Htwo. rewrite Hid in Htwo.
-    apply (filter_is_one _ _ g (two_or_more_length _ _ Htwo) Hg).
-    apply plugs_run_iff. exact Hgt.
+    intros ws cs a H. destruct (check_parts ws cs H) as [_ [_ [Hcab [_ [Ha _]]]]].
+    split; [|split].
+    - apply keyed_once. exact (proj1 (repeated_nil A_eqb A_eqb_eq _ [] Ha)).
+    - intros c r Hc Hf. destruct (cable_refusals_parts ws c (Hcab c Hc)) as [_ [_ [_ [Ht _]]]].
+      exact (guest_answer_target_rule_nil c a r Ht Hf).
+    - intros c Hc Ht.
+      destruct (cable_refusals_parts ws c (Hcab c Hc)) as [_ [_ [_ [_ [Hi _]]]]].
+      exact (guest_reply_input_rule_nil c a Hi Ht).
   Qed.
 
-  Theorem checked_guest_walks_answer_on_one_cable : forall ws cs g a w,
-      check ws cs = [] -> In g cs -> cable_from g = From_guest_message a ->
-      cable_to g = To_walk_run w -> length (filter (answers_from w) cs) = 1.
+  Theorem checked_guest_paths_come_in_pairs : forall ws cs a, check ws cs = [] ->
+      (exists c, In c cs /\ cable_from c = From_guest_message a)
+      <-> (exists c r, In c cs /\ cable_from c = From_guest_answer a r).
   Proof.
-    intros ws cs g a w H Hg Hgf Hgt.
-    destruct (guest_cable_walk ws cs g a w H Hg Hgf Hgt) as [d [_ [Hid [Hgw Hwr]]]].
-    destruct (walk_refusals_parts ws cs d Hwr) as [_ [_ [_ [_ [_ [_ [_ Hans]]]]]]].
-    destruct (guest_one_answer_rule_nil cs d Hans Hgw) as [Htwo Hone].
-    rewrite Hid in Htwo, Hone.
-    pose proof (two_or_more_length _ _ Htwo) as Hle.
-    apply existsb_exists in Hone. destruct Hone as [c [Hc Hans']].
-    assert (In c (filter (answers_from w) cs)) as Hin by (apply filter_In; split; assumption).
-    destruct (filter (answers_from w) cs) as [|x xs]; [destruct Hin | simpl in *; lia].
+    intros ws cs a H. destruct (check_parts ws cs H) as [_ [_ [_ [_ [_ Hp]]]]].
+    unfold guest_pair_rule in Hp. apply map_eq_nil in Hp. apply app_eq_nil in Hp as [Hl Hr].
+    split.
+    - intros [c [Hc Hf]].
+      assert (In a (keepers message_keeper cs)) as Hm.
+      { apply in_keepers. exists c. split; [exact Hc | apply message_keeper_iff; exact Hf]. }
+      pose proof (filter_nil_holds _ _ a Hl Hm) as Ha. apply in_keepers in Ha.
+      destruct Ha as [c' [Hc' Hk]]. apply answer_keeper_iff in Hk. destruct Hk as [r Hk].
+      exists c', r. split; assumption.
+    - intros [c [r [Hc Hf]]].
+      assert (In a (keepers answer_keeper cs)) as Ha.
+      { apply in_keepers. exists c. split; [exact Hc|].
+        apply answer_keeper_iff. exists r. exact Hf. }
+      pose proof (filter_nil_holds _ _ a Hr Ha) as Hm. apply in_keepers in Hm.
+      destruct Hm as [c' [Hc' Hk]]. apply message_keeper_iff in Hk.
+      exists c'. split; assumption.
   Qed.
 
-  Theorem checked_guest_answers_reach_their_reply : forall ws cs g a w c,
-      check ws cs = [] -> In g cs -> cable_from g = From_guest_message a ->
-      cable_to g = To_walk_run w -> In c cs -> cable_from c = From_walk w Walk_answered ->
-      cable_to c = To_guest_reply a.
+  (** The walk that reviews a guest answer is a declared walk of the guest's
+      own Keeper, which is an operator Keeper. It is a closed reviewer, and
+      its review stage holds the verdict tool and lookups that send nothing
+      outside. So a reviewed guest path runs only on an operator Keeper. *)
+  Theorem checked_guest_reviewers_are_closed_walks_of_the_keeper : forall ws cs c a r,
+      check ws cs = [] -> In c cs -> cable_from c = From_guest_answer a (Some r) ->
+      exists rd, find_walk ws r = Some rd /\ In rd ws /\ wd_id rd = r
+        /\ wd_keeper rd = a /\ wd_host_is_operator rd = true /\ wd_review rd = None
+        /\ (forall c', In c' cs ->
+              cable_to c' <> To_walk_run r /\ forall p, cable_from c' <> From_walk r p)
+        /\ review_tools ws r
+           = Some (Offer_verdict :: map Offer_lookup (run_tools (wd_tools rd)))
+        /\ (forall t, In t (wd_tools rd) -> sends_outside t = false).
   Proof.
-    intros ws cs g a w c H Hg Hgf Hgt Hc Hcf.
+    intros ws cs c a r H Hc Hf.
     destruct (check_parts ws cs H) as [_ [_ [Hcab _]]].
-    destruct (cable_refusals_parts ws cs c (Hcab c Hc)) as [_ [_ [Ha _]]].
-    assert (is_guest_walk cs w = true) as Hgw.
-    { apply is_guest_walk_iff. exists g, a. repeat split; assumption. }
-    destruct (answer_rule_nil cs c w Ha Hcf Hgw) as [a' [Hct Hex]].
-    apply existsb_exists in Hex. destruct Hex as [g' [Hg' Hin]].
-    apply guest_input_iff in Hin. destruct Hin as [Hg'f Hg't].
-    pose proof (checked_guest_walks_have_one_input ws cs g a w H Hg Hgf Hgt) as Hone.
-    assert (In g' (filter (plugs_run w) cs)) as Hin'.
-    { apply filter_In. split; [exact Hg' | apply plugs_run_iff; exact Hg't]. }
-    rewrite Hone in Hin'. destruct Hin' as [Heq | []]. subst g'.
-    rewrite Hgf in Hg'f. injection Hg'f as Ha'. subst a'. exact Hct.
-  Qed.
-
-  Theorem checked_replies_come_from_guest_walks : forall ws cs c a,
-      check ws cs = [] -> In c cs -> cable_to c = To_guest_reply a ->
-      exists w g, cable_from c = From_walk w Walk_answered /\ In g cs
-                  /\ cable_from g = From_guest_message a /\ cable_to g = To_walk_run w.
-  Proof.
-    intros ws cs c a H Hc Hct.
-    destruct (check_parts ws cs H) as [_ [_ [Hcab _]]].
-    destruct (cable_refusals_parts ws cs c (Hcab c Hc)) as [_ [_ [_ Hr]]].
-    destruct (reply_rule_nil cs c a Hr Hct) as [w [Hcf Hex]].
-    apply existsb_exists in Hex. destruct Hex as [g [Hg Hin]].
-    apply guest_input_iff in Hin. destruct Hin as [Hgf Hgt].
-    exists w, g. repeat split; assumption.
+    destruct (cable_refusals_parts ws c (Hcab c Hc)) as [He [_ [_ [_ [_ Hrv]]]]].
+    destruct (endpoint_rule_nil ws c He) as [_ [Hdec _]].
+    destruct (find_walk_declared ws r (Hdec a r Hf)) as [rd Hfind].
+    destruct (find_walk_some ws r rd Hfind) as [Hin Hid].
+    assert (existsb (reviews (wd_id rd)) ws || existsb (cable_reviews (wd_id rd)) cs = true)
+      as Hrev.
+    { apply orb_true_iff. right. apply existsb_exists. exists c. split; [exact Hc|].
+      unfold cable_reviews, cable_review. rewrite Hf. cbn. apply W_eqb_eq.
+      symmetry. exact Hid. }
+    destruct (checked_reviewer_closed ws cs rd H Hin Hrev) as [Hn [Ho Hp]].
+    exists rd. split; [exact Hfind|]. split; [exact Hin|]. split; [exact Hid|].
+    split; [exact (guest_reviewer_rule_nil ws c a r rd Hrv Hf Hfind)|].
+    split; [exact (checked_walks_run_on_operator_keepers ws cs rd H Hin)|].
+    split; [exact Hn|].
+    split; [rewrite <- Hid; exact Hp|].
+    split; [unfold review_tools; rewrite Hfind; reflexivity | exact Ho].
   Qed.
 
   Theorem checked_walk_ends_are_declared : forall ws cs c, check ws cs = [] -> In c cs ->
@@ -1121,8 +1239,8 @@ Section Wiring.
       /\ (forall w, cable_to c = To_walk_run w -> exists d, In d ws /\ wd_id d = w).
   Proof.
     intros ws cs c H Hc. destruct (check_parts ws cs H) as [_ [_ [Hcab _]]].
-    destruct (cable_refusals_parts ws cs c (Hcab c Hc)) as [He _].
-    destruct (endpoint_rule_nil ws c He) as [Hf Ht]. split.
+    destruct (cable_refusals_parts ws c (Hcab c Hc)) as [He _].
+    destruct (endpoint_rule_nil ws c He) as [Hf [_ Ht]]. split.
     - intros w p Hw. apply declares_iff. exact (Hf w p Hw).
     - intros w Hw. apply declares_iff. exact (Ht w Hw).
   Qed.
@@ -1145,12 +1263,19 @@ Section Wiring.
   Proof.
     intros ws d ts H. cbn [stage_tools] in H. revert H.
     destruct (wd_review d) as [r|] eqn:Er; intros H; [|discriminate H].
-    revert H. destruct (find_walk ws r) as [rd|] eqn:Ef; intros H; [|discriminate H].
+    revert H. unfold review_tools.
+    destruct (find_walk ws r) as [rd|] eqn:Ef; intros H; [|discriminate H].
     injection H as H. destruct (find_walk_some ws r rd Ef) as [Hin Hid].
     exists rd. split; [exact Hin|]. split.
     - rewrite Hid. reflexivity.
     - symmetry. exact H.
   Qed.
+
+  (** A walk's review stage holds what a review by its reviewer holds, the
+      same tools a guest answer's review by that walk holds. *)
+  Theorem review_stage_is_the_review_by_the_named_reviewer : forall ws d r,
+      wd_review d = Some r -> stage_tools ws d Stage_review = review_tools ws r.
+  Proof. intros ws d r H. cbn [stage_tools]. rewrite H. reflexivity. Qed.
 
   Theorem checked_reviewed_walks_have_a_review_stage : forall ws cs d r,
       check ws cs = [] -> In d ws -> wd_review d = Some r ->
@@ -1161,7 +1286,7 @@ Section Wiring.
     pose proof (review_target_rule_nil ws d r Ht Hr) as Hdec.
     destruct (find_walk_declared ws r Hdec) as [rd Hf].
     exists (Offer_verdict :: map Offer_lookup (run_tools (wd_tools rd))).
-    cbn [stage_tools]. rewrite Hr, Hf. reflexivity.
+    cbn [stage_tools]. rewrite Hr. unfold review_tools. rewrite Hf. reflexivity.
   Qed.
 
   Theorem checked_review_stages_send_nothing_outside : forall ws cs d ts t,
@@ -1215,8 +1340,8 @@ Inductive review_end :=
 | Review_refused
 | Review_crashed.
 
-(** What one event's walk decided. A guest reply jack takes only
-    [Answered_reviewed], and only [after_review] makes it. *)
+(** What one event's walk, or the review of one guest answer, decided.
+    Only [after_review] makes [Answered_reviewed]. *)
 Inductive outcome (D : Type) :=
 | Answered (d : D)
 | Answered_reviewed (d : D)
@@ -1235,7 +1360,7 @@ Inductive walk_step (D : Type) :=
 Arguments Decided {D}.
 Arguments Needs_review {D}.
 
-Definition after_walk {W D : Type} (decl : walk_decl W) (e : walk_end D) : walk_step D :=
+Definition after_walk {W A D : Type} (decl : walk_decl W A) (e : walk_end D) : walk_step D :=
   match e with
   | Walk_answer d =>
       match wd_review decl with
@@ -1266,14 +1391,14 @@ Definition after_review {D : Type} (d : D) (r : review_end) : outcome D :=
 (** The two stages put together, with [review] standing for the reviewer's
     run on a draft. [review_step] is [after_review]; the bug part puts wrong
     versions in its place. *)
-Definition decide_with {W D : Type} (review_step : D -> review_end -> outcome D)
-    (decl : walk_decl W) (e : walk_end D) (review : D -> review_end) : outcome D :=
+Definition decide_with {W A D : Type} (review_step : D -> review_end -> outcome D)
+    (decl : walk_decl W A) (e : walk_end D) (review : D -> review_end) : outcome D :=
   match after_walk decl e with
   | Decided o => o
   | Needs_review d => review_step d (review d)
   end.
 
-Definition decide_outcome {W D : Type} (decl : walk_decl W) (e : walk_end D)
+Definition decide_outcome {W A D : Type} (decl : walk_decl W A) (e : walk_end D)
     (review : D -> review_end) : outcome D :=
   decide_with after_review decl e review.
 
@@ -1293,22 +1418,26 @@ Definition outcome_draft {D : Type} (o : outcome D) : option D :=
   | Failed _ => None
   end.
 
-Definition reply_accepts {D : Type} (o : outcome D) : bool :=
-  match o with
-  | Answered _ => false
-  | Answered_reviewed _ => true
-  | Blocked _ => false
-  | Failed _ => false
+(** What a guest answer [d] becomes between the answer jack and the guest
+    reply jack. A cable without a review sends it as the turn wrote it. A
+    cable that names a reviewer sends it only as [after_review] decides on
+    the reviewer's run, which [review] stands for. A [Blocked] or [Failed]
+    outcome sends nothing. *)
+Definition guest_answer_outcome {W D : Type} (reviewer : option W) (d : D)
+    (review : D -> review_end) : outcome D :=
+  match reviewer with
+  | Some _ => after_review d (review d)
+  | None => Answered d
   end.
 
-Lemma decide_outcome_cases : forall (W D : Type) (decl : walk_decl W) (e : walk_end D) review o,
+Lemma decide_outcome_cases : forall (W A D : Type) (decl : walk_decl W A) (e : walk_end D) review o,
     decide_outcome decl e review = o ->
     (exists d, e = Walk_answer d /\ wd_review decl = None /\ o = Answered d)
     \/ (exists d r, e = Walk_answer d /\ wd_review decl = Some r /\ o = after_review d (review d))
     \/ (e = Walk_refused /\ o = Failed Runtime_refused)
     \/ (e = Walk_crashed /\ o = Failed Walk_error).
 Proof.
-  intros W D decl e review o H. unfold decide_outcome, decide_with, after_walk in H.
+  intros W A D decl e review o H. unfold decide_outcome, decide_with, after_walk in H.
   destruct e as [d | |].
   - revert H. destruct (wd_review decl) as [r|] eqn:Er; intros H; cbn in H.
     + right; left. exists d, r. split; [reflexivity|]. split; [reflexivity | symmetry; exact H].
@@ -1347,12 +1476,12 @@ Proof.
 Qed.
 
 Theorem reviewed_answer_needs_one_pass :
-  forall (W D : Type) (decl : walk_decl W) e review (d : D),
+  forall (W A D : Type) (decl : walk_decl W A) e review (d : D),
     decide_outcome decl e review = Answered_reviewed d <->
     (exists r, wd_review decl = Some r) /\ e = Walk_answer d /\ review d = Review_verdicts [Pass].
 Proof.
-  intros W D decl e review d. split.
-  - intros H. destruct (decide_outcome_cases W D decl e review _ H)
+  intros W A D decl e review d. split.
+  - intros H. destruct (decide_outcome_cases W A D decl e review _ H)
       as [[d0 [He [Hr Ho]]] | [[d0 [r [He [Hr Ho]]]] | [[He Ho] | [He Ho]]]];
       try discriminate Ho.
     symmetry in Ho. apply after_review_pass in Ho. destruct Ho as [Hd Hv]. subst d0.
@@ -1362,13 +1491,13 @@ Proof.
 Qed.
 
 Theorem blocked_needs_one_block :
-  forall (W D : Type) (decl : walk_decl W) (e : walk_end D) review b,
+  forall (W A D : Type) (decl : walk_decl W A) (e : walk_end D) review b,
     decide_outcome decl e review = Blocked b <->
     exists d r, wd_review decl = Some r /\ e = Walk_answer d
                 /\ review d = Review_verdicts [Block b].
 Proof.
-  intros W D decl e review b. split.
-  - intros H. destruct (decide_outcome_cases W D decl e review _ H)
+  intros W A D decl e review b. split.
+  - intros H. destruct (decide_outcome_cases W A D decl e review _ H)
       as [[d0 [He [Hr Ho]]] | [[d0 [r [He [Hr Ho]]]] | [[He Ho] | [He Ho]]]];
       try discriminate Ho.
     symmetry in Ho. apply after_review_block in Ho.
@@ -1378,11 +1507,11 @@ Proof.
 Qed.
 
 Theorem plain_answers_come_only_from_unreviewed_walks :
-  forall (W D : Type) (decl : walk_decl W) e review (d : D),
+  forall (W A D : Type) (decl : walk_decl W A) e review (d : D),
     decide_outcome decl e review = Answered d <-> wd_review decl = None /\ e = Walk_answer d.
 Proof.
-  intros W D decl e review d. split.
-  - intros H. destruct (decide_outcome_cases W D decl e review _ H)
+  intros W A D decl e review d. split.
+  - intros H. destruct (decide_outcome_cases W A D decl e review _ H)
       as [[d0 [He [Hr Ho]]] | [[d0 [r [He [Hr Ho]]]] | [[He Ho] | [He Ho]]]];
       try discriminate Ho.
     + injection Ho as Ho. subst. split; [exact Hr | reflexivity].
@@ -1402,20 +1531,44 @@ Proof.
     first [ discriminate H | discriminate | reflexivity | (exfalso; apply H; reflexivity) ].
 Qed.
 
-Theorem reply_takes_only_reviewed_answers : forall (D : Type) (o : outcome D),
-    reply_accepts o = true <-> exists d, o = Answered_reviewed d.
+(** What reaches a guest is what the turn wrote: a review passes or stops
+    an answer and never rewrites it. *)
+Theorem guest_answers_go_as_the_turn_wrote_them :
+  forall (W D : Type) (reviewer : option W) (d d' : D) review,
+    outcome_draft (guest_answer_outcome reviewer d review) = Some d' -> d' = d.
 Proof.
-  intros D [d | d | b | f]; simpl; split; intros H;
-    first [ discriminate H
-          | (destruct H; discriminate)
-          | (exists d; reflexivity)
-          | reflexivity ].
+  intros W D reviewer d d' review H. unfold guest_answer_outcome in H.
+  destruct reviewer as [r|]; cbv beta iota in H.
+  - destruct (after_review d (review d)) as [x | x | b | f] eqn:E; cbn in H;
+      try discriminate H.
+    + exfalso. exact (after_review_not_plain D d x (review d) E).
+    + injection H as H. subst d'. apply after_review_pass in E. exact (proj1 E).
+  - cbn in H. injection H as H. symmetry. exact H.
 Qed.
+
+(** On a reviewed guest path an answer goes only after exactly one
+    [Pass]. *)
+Theorem reviewed_guest_answers_need_one_pass :
+  forall (W D : Type) (r : W) (d d' : D) review,
+    outcome_draft (guest_answer_outcome (Some r) d review) = Some d' ->
+    review d = Review_verdicts [Pass].
+Proof.
+  intros W D r d d' review H. unfold guest_answer_outcome in H. cbv beta iota in H.
+  destruct (after_review d (review d)) as [x | x | b | f] eqn:E; cbn in H;
+    try discriminate H.
+  - exfalso. exact (after_review_not_plain D d x (review d) E).
+  - apply after_review_pass in E. exact (proj2 E).
+Qed.
+
+Theorem unreviewed_guest_answers_go_unchanged :
+  forall (W D : Type) (d : D) review,
+    guest_answer_outcome (None : option W) d review = Answered d.
+Proof. reflexivity. Qed.
 
 (** * Receipt *)
 
 (** Recipients are fixed when the receipt settles. A recipient taken out of
-    the wiring, or a guest whose grant was revoked, is no longer allowed. *)
+    the wiring is no longer allowed. *)
 Inductive recipient_status :=
 | Recipient_pending
 | Recipient_accepted
@@ -2084,30 +2237,41 @@ Proof. decide equality. Defined.
 Definition all_but (x r : wiring_rule) : bool :=
   if wiring_rule_eq_dec x r then false else true.
 
-Definition plain_walk (id : nat) (tools : list walk_tool) : walk_decl nat :=
-  {| wd_id := id; wd_host_is_operator := true; wd_tools := tools;
+Definition plain_walk (id : nat) (tools : list walk_tool) : walk_decl nat nat :=
+  {| wd_id := id; wd_keeper := 0; wd_host_is_operator := true; wd_tools := tools;
      wd_memory := Memory_none; wd_review := None |}.
 
-Definition guest_walk : walk_decl nat :=
-  {| wd_id := 0; wd_host_is_operator := true; wd_tools := [];
-     wd_memory := Memory_digest; wd_review := Some 1 |}.
+(** Walk 0, which walk 1 reviews. *)
+Definition reviewed_walk : walk_decl nat nat :=
+  {| wd_id := 0; wd_keeper := 0; wd_host_is_operator := true; wd_tools := [];
+     wd_memory := Memory_none; wd_review := Some 1 |}.
 
-Definition quiet_reviewer : walk_decl nat :=
-  {| wd_id := 1; wd_host_is_operator := true; wd_tools := [];
+(** Walk 1 on Keeper 0: no review of its own, no tool and no cable. *)
+Definition quiet_reviewer : walk_decl nat nat :=
+  {| wd_id := 1; wd_keeper := 0; wd_host_is_operator := true; wd_tools := [];
      wd_memory := Memory_digest; wd_review := None |}.
 
-Definition guest_in : cable nat nat :=
-  {| cable_from := From_guest_message 0; cable_to := To_walk_run 0 |}.
+(** Keeper 0's two guest jacks joined straight, as the template of the guest
+    jack RFC 3.9 does. *)
+Definition message_in : cable nat nat :=
+  {| cable_from := From_guest_message 0; cable_to := To_guest_turn 0 |}.
 
-Definition guest_out : cable nat nat :=
-  {| cable_from := From_walk 0 Walk_answered; cable_to := To_guest_reply 0 |}.
+Definition answer_out : cable nat nat :=
+  {| cable_from := From_guest_answer 0 None; cable_to := To_guest_reply 0 |}.
 
-(** The two walks of RFC 3.1, wired to a Keeper's guests as RFC 3.9 says. *)
-Theorem the_rfc_example_patch_is_accepted :
-  check Nat.eqb Nat.eqb [guest_walk; quiet_reviewer] [guest_in; guest_out] = [].
+(** Keeper 0's answers, reviewed by walk 1. *)
+Definition reviewed_answer_out : cable nat nat :=
+  {| cable_from := From_guest_answer 0 (Some 1); cable_to := To_guest_reply 0 |}.
+
+Theorem the_guest_path_template_is_accepted :
+  check Nat.eqb Nat.eqb [] [message_in; answer_out] = [].
 Proof. vm_compute. reflexivity. Qed.
 
-Definition twin_walks : list (walk_decl nat) := [plain_walk 0 []; plain_walk 0 [Web_search]].
+Theorem the_reviewed_guest_path_is_accepted :
+  check Nat.eqb Nat.eqb [quiet_reviewer] [message_in; reviewed_answer_out] = [].
+Proof. vm_compute. reflexivity. Qed.
+
+Definition twin_walks : list (walk_decl nat nat) := [plain_walk 0 []; plain_walk 0 [Web_search]].
 
 Theorem bug_dropping_the_unique_walks_rule_lets_two_walks_share_an_address :
   check_with Nat.eqb Nat.eqb (all_but Rule_unique_walks) twin_walks [] = []
@@ -2119,8 +2283,8 @@ Proof.
   apply Hx. left. reflexivity.
 Qed.
 
-Definition person_keeper_walk : walk_decl nat :=
-  {| wd_id := 0; wd_host_is_operator := false; wd_tools := [];
+Definition person_keeper_walk : walk_decl nat nat :=
+  {| wd_id := 0; wd_keeper := 0; wd_host_is_operator := false; wd_tools := [];
      wd_memory := Memory_none; wd_review := None |}.
 
 Theorem bug_dropping_the_host_rule_runs_a_walk_on_a_person_keeper :
@@ -2131,8 +2295,8 @@ Proof.
   split; [vm_compute; reflexivity|]. split; [vm_compute; discriminate|]. reflexivity.
 Qed.
 
-Definition digest_search_walks : list (walk_decl nat) :=
-  [ {| wd_id := 0; wd_host_is_operator := true; wd_tools := [Web_search];
+Definition digest_search_walks : list (walk_decl nat nat) :=
+  [ {| wd_id := 0; wd_keeper := 0; wd_host_is_operator := true; wd_tools := [Web_search];
        wd_memory := Memory_digest; wd_review := None |} ].
 
 Theorem bug_dropping_the_digest_tools_rule_lets_search_carry_memory :
@@ -2146,8 +2310,8 @@ Proof.
   repeat split; simpl; auto.
 Qed.
 
-Definition digest_walk : walk_decl nat :=
-  {| wd_id := 0; wd_host_is_operator := true; wd_tools := [];
+Definition digest_walk : walk_decl nat nat :=
+  {| wd_id := 0; wd_keeper := 0; wd_host_is_operator := true; wd_tools := [];
      wd_memory := Memory_digest; wd_review := None |}.
 
 (** The digest walk's answer goes into a Switch. The second cable only shows
@@ -2166,16 +2330,14 @@ Theorem bug_dropping_the_digest_answer_rule_lets_a_digest_answer_into_a_switch :
        [digest_to_switch; switch_to_search] <> []
   /\ wd_memory digest_walk = Memory_digest
   /\ cable_from digest_to_switch = From_walk (wd_id digest_walk) Walk_answered
-  /\ cable_to digest_to_switch <> To_host_inbox
-  /\ (forall a : nat, cable_to digest_to_switch <> To_guest_reply a).
+  /\ cable_to digest_to_switch <> To_host_inbox.
 Proof.
   split; [vm_compute; reflexivity|]. split; [vm_compute; discriminate|].
-  split; [reflexivity|]. split; [reflexivity|]. split; [discriminate|].
-  intros a H. discriminate H.
+  split; [reflexivity|]. split; [reflexivity | discriminate].
 Qed.
 
-Definition dangling_review_walk : walk_decl nat :=
-  {| wd_id := 0; wd_host_is_operator := true; wd_tools := [];
+Definition dangling_review_walk : walk_decl nat nat :=
+  {| wd_id := 0; wd_keeper := 0; wd_host_is_operator := true; wd_tools := [];
      wd_memory := Memory_none; wd_review := Some 9 |}.
 
 Theorem bug_dropping_the_review_target_rule_leaves_a_review_without_a_stage :
@@ -2188,155 +2350,144 @@ Proof.
   split; reflexivity.
 Qed.
 
-Definition search_reviewer : walk_decl nat :=
-  {| wd_id := 1; wd_host_is_operator := true; wd_tools := [Web_search];
+Definition search_reviewer : walk_decl nat nat :=
+  {| wd_id := 1; wd_keeper := 0; wd_host_is_operator := true; wd_tools := [Web_search];
      wd_memory := Memory_none; wd_review := None |}.
 
 Theorem bug_dropping_the_reviewer_rule_lets_a_reviewer_search :
-  check_with Nat.eqb Nat.eqb (all_but Rule_reviewer)
-    [guest_walk; search_reviewer] [guest_in; guest_out] = []
-  /\ check Nat.eqb Nat.eqb [guest_walk; search_reviewer] [guest_in; guest_out] <> []
-  /\ wd_review guest_walk = Some (wd_id search_reviewer)
+  check_with Nat.eqb Nat.eqb (all_but Rule_reviewer) [reviewed_walk; search_reviewer] [] = []
+  /\ check Nat.eqb Nat.eqb [reviewed_walk; search_reviewer] [] <> []
+  /\ wd_review reviewed_walk = Some (wd_id search_reviewer)
   /\ In Web_search (wd_tools search_reviewer) /\ sends_outside Web_search = true.
 Proof.
   split; [vm_compute; reflexivity|]. split; [vm_compute; discriminate|].
   split; [reflexivity|]. split; [left; reflexivity | reflexivity].
 Qed.
 
-Definition unreviewed_guest_walk : walk_decl nat :=
-  {| wd_id := 0; wd_host_is_operator := true; wd_tools := [];
-     wd_memory := Memory_digest; wd_review := None |}.
-
-Theorem bug_dropping_the_guest_review_rule_answers_guests_unreviewed :
-  check_with Nat.eqb Nat.eqb (all_but Rule_guest_reviewed)
-    [unreviewed_guest_walk] [guest_in; guest_out] = []
-  /\ check Nat.eqb Nat.eqb [unreviewed_guest_walk] [guest_in; guest_out] <> []
-  /\ cable_from guest_in = From_guest_message 0
-  /\ cable_to guest_in = To_walk_run (wd_id unreviewed_guest_walk)
-  /\ wd_review unreviewed_guest_walk = None.
+(** The same rule holds a walk that an answer cable names. *)
+Theorem bug_dropping_the_reviewer_rule_lets_a_guest_answer_reviewer_search :
+  check_with Nat.eqb Nat.eqb (all_but Rule_reviewer)
+    [search_reviewer] [message_in; reviewed_answer_out] = []
+  /\ check Nat.eqb Nat.eqb [search_reviewer] [message_in; reviewed_answer_out] <> []
+  /\ review_tools Nat.eqb [search_reviewer] 1
+     = Some [Offer_verdict; Offer_lookup Web_search]
+  /\ sends_outside Web_search = true.
 Proof.
   split; [vm_compute; reflexivity|]. split; [vm_compute; discriminate|].
-  split; [reflexivity|]. split; reflexivity.
+  split; reflexivity.
 Qed.
 
-Definition other_in : cable nat nat :=
-  {| cable_from := From_other; cable_to := To_walk_run 0 |}.
+(** The answer cable names walk 1, which no patch declares: the answer
+    would wait for a review that has no stage. *)
+Theorem bug_dropping_the_endpoint_rule_reviews_guest_answers_with_an_undeclared_walk :
+  check_with Nat.eqb Nat.eqb (all_but Rule_endpoint) [] [message_in; reviewed_answer_out] = []
+  /\ check Nat.eqb Nat.eqb [] [message_in; reviewed_answer_out] <> []
+  /\ review_tools Nat.eqb ([] : list (walk_decl nat nat)) 1 = None.
+Proof.
+  split; [vm_compute; reflexivity|]. split; [vm_compute; discriminate|]. reflexivity.
+Qed.
 
-Theorem bug_dropping_the_one_input_rule_answers_events_without_a_guest :
-  check_with Nat.eqb Nat.eqb (all_but Rule_guest_one_input)
-    [guest_walk; quiet_reviewer] [guest_in; other_in; guest_out] = []
-  /\ check Nat.eqb Nat.eqb [guest_walk; quiet_reviewer] [guest_in; other_in; guest_out] <> []
-  /\ length (filter (plugs_run Nat.eqb 0) [guest_in; other_in; guest_out]) = 2.
+(** Keeper 0's guest messages go to another jack, such as another Keeper's
+    inbox. *)
+Definition message_elsewhere : cable nat nat :=
+  {| cable_from := From_guest_message 0; cable_to := To_other |}.
+
+Theorem bug_dropping_the_message_target_rule_lets_a_guest_message_leave_the_guest_turn :
+  check_with Nat.eqb Nat.eqb (all_but Rule_guest_message_target)
+    [] [message_elsewhere; answer_out] = []
+  /\ check Nat.eqb Nat.eqb [] [message_elsewhere; answer_out] <> []
+  /\ cable_from message_elsewhere = From_guest_message 0
+  /\ cable_to message_elsewhere <> To_guest_turn 0.
+Proof.
+  split; [vm_compute; reflexivity|]. split; [vm_compute; discriminate|].
+  split; [reflexivity | discriminate].
+Qed.
+
+Definition other_to_turn : cable nat nat :=
+  {| cable_from := From_other; cable_to := To_guest_turn 0 |}.
+
+Theorem bug_dropping_the_turn_input_rule_makes_another_event_a_guest_turn :
+  check_with Nat.eqb Nat.eqb (all_but Rule_guest_turn_input)
+    [] [message_in; other_to_turn; answer_out] = []
+  /\ check Nat.eqb Nat.eqb [] [message_in; other_to_turn; answer_out] <> []
+  /\ cable_to other_to_turn = To_guest_turn 0
+  /\ cable_from other_to_turn <> From_guest_message 0.
+Proof.
+  split; [vm_compute; reflexivity|]. split; [vm_compute; discriminate|].
+  split; [reflexivity | discriminate].
+Qed.
+
+Definition answer_elsewhere : cable nat nat :=
+  {| cable_from := From_guest_answer 0 None; cable_to := To_other |}.
+
+Theorem bug_dropping_the_answer_target_rule_lets_a_guest_answer_reach_another_jack :
+  check_with Nat.eqb Nat.eqb (all_but Rule_guest_answer_target)
+    [] [message_in; answer_elsewhere] = []
+  /\ check Nat.eqb Nat.eqb [] [message_in; answer_elsewhere] <> []
+  /\ cable_from answer_elsewhere = From_guest_answer 0 None
+  /\ cable_to answer_elsewhere <> To_guest_reply 0.
+Proof.
+  split; [vm_compute; reflexivity|]. split; [vm_compute; discriminate|].
+  split; [reflexivity | discriminate].
+Qed.
+
+(** Walk 2's answer goes to Keeper 0's guest reply jack. *)
+Definition walk_to_reply : cable nat nat :=
+  {| cable_from := From_walk 2 Walk_answered; cable_to := To_guest_reply 0 |}.
+
+Theorem bug_dropping_the_reply_input_rule_sends_a_guest_a_walk_answer :
+  check_with Nat.eqb Nat.eqb (all_but Rule_guest_reply_input)
+    [plain_walk 2 []] [message_in; answer_out; walk_to_reply] = []
+  /\ check Nat.eqb Nat.eqb [plain_walk 2 []] [message_in; answer_out; walk_to_reply] <> []
+  /\ cable_to walk_to_reply = To_guest_reply 0
+  /\ forall r, cable_from walk_to_reply <> From_guest_answer 0 r.
+Proof.
+  split; [vm_compute; reflexivity|]. split; [vm_compute; discriminate|].
+  split; [reflexivity|]. intros r H. discriminate H.
+Qed.
+
+(** Walk 1 runs on Keeper 5. *)
+Definition other_keeper_reviewer : walk_decl nat nat :=
+  {| wd_id := 1; wd_keeper := 5; wd_host_is_operator := true; wd_tools := [];
+     wd_memory := Memory_none; wd_review := None |}.
+
+Theorem bug_dropping_the_guest_reviewer_rule_lets_another_keeper_read_a_guest_answer :
+  check_with Nat.eqb Nat.eqb (all_but Rule_guest_reviewer)
+    [other_keeper_reviewer] [message_in; reviewed_answer_out] = []
+  /\ check Nat.eqb Nat.eqb [other_keeper_reviewer] [message_in; reviewed_answer_out] <> []
+  /\ wd_keeper other_keeper_reviewer <> 0.
+Proof.
+  split; [vm_compute; reflexivity|]. split; [vm_compute; discriminate|].
+  cbn. discriminate.
+Qed.
+
+Theorem bug_dropping_the_one_message_rule_makes_one_guest_message_two_inputs :
+  check_with Nat.eqb Nat.eqb (all_but Rule_one_guest_message)
+    [] [message_in; message_in; answer_out] = []
+  /\ check Nat.eqb Nat.eqb [] [message_in; message_in; answer_out] <> []
+  /\ length (filter (keyed Nat.eqb message_keeper 0) [message_in; message_in; answer_out]) = 2.
 Proof.
   split; [vm_compute; reflexivity|]. split; [vm_compute; discriminate|].
   reflexivity.
 Qed.
 
 Theorem bug_dropping_the_one_answer_rule_answers_a_guest_twice :
-  check_with Nat.eqb Nat.eqb (all_but Rule_guest_one_answer)
-    [guest_walk; quiet_reviewer] [guest_in; guest_out; guest_out] = []
-  /\ check Nat.eqb Nat.eqb [guest_walk; quiet_reviewer] [guest_in; guest_out; guest_out] <> []
-  /\ length (filter (answers_from Nat.eqb 0) [guest_in; guest_out; guest_out]) = 2.
+  check_with Nat.eqb Nat.eqb (all_but Rule_one_guest_answer)
+    [] [message_in; answer_out; answer_out] = []
+  /\ check Nat.eqb Nat.eqb [] [message_in; answer_out; answer_out] <> []
+  /\ length (filter (keyed Nat.eqb answer_keeper 0) [message_in; answer_out; answer_out]) = 2.
 Proof.
   split; [vm_compute; reflexivity|]. split; [vm_compute; discriminate|].
   reflexivity.
 Qed.
 
-(** The same rule refuses a guest walk whose answer has no cable. *)
-Theorem bug_dropping_the_one_answer_rule_leaves_a_guest_unanswered :
-  check_with Nat.eqb Nat.eqb (all_but Rule_guest_one_answer)
-    [guest_walk; quiet_reviewer] [guest_in] = []
-  /\ check Nat.eqb Nat.eqb [guest_walk; quiet_reviewer] [guest_in] <> []
-  /\ filter (answers_from Nat.eqb 0) [guest_in] = [].
+Theorem bug_dropping_the_pair_rule_hears_a_guest_it_never_answers :
+  check_with Nat.eqb Nat.eqb (all_but Rule_guest_pair) [] [message_in] = []
+  /\ check Nat.eqb Nat.eqb [] [message_in] <> []
+  /\ ~ (exists c r, In c [message_in] /\ cable_from c = From_guest_answer 0 r).
 Proof.
   split; [vm_compute; reflexivity|]. split; [vm_compute; discriminate|].
-  reflexivity.
-Qed.
-
-(** The guest message goes to walk 5, which no patch declares. *)
-Definition guest_to_undeclared : cable nat nat :=
-  {| cable_from := From_guest_message 0; cable_to := To_walk_run 5 |}.
-
-Definition undeclared_answer : cable nat nat :=
-  {| cable_from := From_walk 5 Walk_answered; cable_to := To_guest_reply 0 |}.
-
-Theorem bug_dropping_the_endpoint_rule_answers_guests_from_an_undeclared_walk :
-  check_with Nat.eqb Nat.eqb (all_but Rule_endpoint)
-    [guest_walk; quiet_reviewer] [guest_to_undeclared; undeclared_answer] = []
-  /\ check Nat.eqb Nat.eqb [guest_walk; quiet_reviewer] [guest_to_undeclared; undeclared_answer] <> []
-  /\ cable_from guest_to_undeclared = From_guest_message 0
-  /\ ~ (exists d r, In d [guest_walk; quiet_reviewer]
-                    /\ cable_to guest_to_undeclared = To_walk_run (wd_id d)
-                    /\ wd_review d = Some r).
-Proof.
-  split; [vm_compute; reflexivity|]. split; [vm_compute; discriminate|].
-  split; [reflexivity|].
-  intros [d [r [Hd [Ht _]]]]. destruct Hd as [<- | [<- | []]]; cbn in Ht; discriminate Ht.
-Qed.
-
-Definition guest_to_inbox : cable nat nat :=
-  {| cable_from := From_guest_message 0; cable_to := To_host_inbox |}.
-
-Theorem bug_dropping_the_guest_target_rule_opens_an_ordinary_turn :
-  check_with Nat.eqb Nat.eqb (all_but Rule_guest_target) [] [guest_to_inbox] = []
-  /\ check Nat.eqb Nat.eqb [] [guest_to_inbox] <> []
-  /\ cable_from guest_to_inbox = From_guest_message 0
-  /\ forall w : nat, cable_to guest_to_inbox <> To_walk_run w.
-Proof.
-  split; [vm_compute; reflexivity|]. split; [vm_compute; discriminate|].
-  split; [reflexivity|]. intros w H. discriminate H.
-Qed.
-
-Definition answer_to_inbox : cable nat nat :=
-  {| cable_from := From_walk 0 Walk_answered; cable_to := To_host_inbox |}.
-
-Theorem bug_dropping_the_answer_rule_lets_a_guest_answer_reach_an_inbox :
-  check_with Nat.eqb Nat.eqb (all_but Rule_answer)
-    [guest_walk; quiet_reviewer] [guest_in; answer_to_inbox] = []
-  /\ check Nat.eqb Nat.eqb [guest_walk; quiet_reviewer] [guest_in; answer_to_inbox] <> []
-  /\ cable_from answer_to_inbox = From_walk 0 Walk_answered
-  /\ cable_to answer_to_inbox <> To_guest_reply 0.
-Proof.
-  split; [vm_compute; reflexivity|]. split; [vm_compute; discriminate|].
-  split; [reflexivity | discriminate].
-Qed.
-
-Definition reply_from_other : cable nat nat :=
-  {| cable_from := From_other; cable_to := To_guest_reply 0 |}.
-
-Theorem bug_dropping_the_reply_rule_sends_a_guest_unreviewed_text :
-  check_with Nat.eqb Nat.eqb (all_but Rule_reply) [] [reply_from_other] = []
-  /\ check Nat.eqb Nat.eqb [] [reply_from_other] <> []
-  /\ forall (w : nat) p, cable_from reply_from_other <> From_walk w p.
-Proof.
-  split; [vm_compute; reflexivity|]. split; [vm_compute; discriminate|].
-  intros w p H. discriminate H.
-Qed.
-
-(** A second guest walk hears the same Keeper's guests. *)
-Definition second_guest_walk : walk_decl nat :=
-  {| wd_id := 2; wd_host_is_operator := true; wd_tools := [];
-     wd_memory := Memory_digest; wd_review := Some 1 |}.
-
-Definition guest_in_2 : cable nat nat :=
-  {| cable_from := From_guest_message 0; cable_to := To_walk_run 2 |}.
-
-Definition guest_out_2 : cable nat nat :=
-  {| cable_from := From_walk 2 Walk_answered; cable_to := To_guest_reply 0 |}.
-
-Theorem bug_dropping_the_unique_guest_keepers_rule_answers_one_message_twice :
-  check_with Nat.eqb Nat.eqb (all_but Rule_unique_guest_keepers)
-    [guest_walk; quiet_reviewer; second_guest_walk]
-    [guest_in; guest_out; guest_in_2; guest_out_2] = []
-  /\ check Nat.eqb Nat.eqb [guest_walk; quiet_reviewer; second_guest_walk]
-       [guest_in; guest_out; guest_in_2; guest_out_2] <> []
-  /\ ~ NoDup (guest_keepers [guest_in; guest_out; guest_in_2; guest_out_2])
-  /\ cable_to guest_out = cable_to guest_out_2.
-Proof.
-  split; [vm_compute; reflexivity|]. split; [vm_compute; discriminate|].
-  split; [|reflexivity].
-  cbn. intros Hn. apply NoDup_cons_iff in Hn. destruct Hn as [Hx _].
-  apply Hx. left. reflexivity.
+  intros [c [r [Hc Hf]]]. destruct Hc as [<- | []]. discriminate Hf.
 Qed.
 
 (** No rule is redundant: for each, a patch that it alone refuses. *)
@@ -2358,22 +2509,28 @@ Proof.
     eexists. eexists. split; [exact H1 | exact H2].
   - destruct bug_dropping_the_reviewer_rule_lets_a_reviewer_search as [H1 [H2 _]].
     eexists. eexists. split; [exact H1 | exact H2].
-  - destruct bug_dropping_the_guest_review_rule_answers_guests_unreviewed as [H1 [H2 _]].
+  - destruct bug_dropping_the_endpoint_rule_reviews_guest_answers_with_an_undeclared_walk
+      as [H1 [H2 _]].
     eexists. eexists. split; [exact H1 | exact H2].
-  - destruct bug_dropping_the_one_input_rule_answers_events_without_a_guest as [H1 [H2 _]].
+  - destruct bug_dropping_the_message_target_rule_lets_a_guest_message_leave_the_guest_turn
+      as [H1 [H2 _]].
+    eexists. eexists. split; [exact H1 | exact H2].
+  - destruct bug_dropping_the_turn_input_rule_makes_another_event_a_guest_turn as [H1 [H2 _]].
+    eexists. eexists. split; [exact H1 | exact H2].
+  - destruct bug_dropping_the_answer_target_rule_lets_a_guest_answer_reach_another_jack
+      as [H1 [H2 _]].
+    eexists. eexists. split; [exact H1 | exact H2].
+  - destruct bug_dropping_the_reply_input_rule_sends_a_guest_a_walk_answer as [H1 [H2 _]].
+    eexists. eexists. split; [exact H1 | exact H2].
+  - destruct bug_dropping_the_guest_reviewer_rule_lets_another_keeper_read_a_guest_answer
+      as [H1 [H2 _]].
+    eexists. eexists. split; [exact H1 | exact H2].
+  - destruct bug_dropping_the_one_message_rule_makes_one_guest_message_two_inputs
+      as [H1 [H2 _]].
     eexists. eexists. split; [exact H1 | exact H2].
   - destruct bug_dropping_the_one_answer_rule_answers_a_guest_twice as [H1 [H2 _]].
     eexists. eexists. split; [exact H1 | exact H2].
-  - destruct bug_dropping_the_endpoint_rule_answers_guests_from_an_undeclared_walk
-      as [H1 [H2 _]].
-    eexists. eexists. split; [exact H1 | exact H2].
-  - destruct bug_dropping_the_guest_target_rule_opens_an_ordinary_turn as [H1 [H2 _]].
-    eexists. eexists. split; [exact H1 | exact H2].
-  - destruct bug_dropping_the_answer_rule_lets_a_guest_answer_reach_an_inbox as [H1 [H2 _]].
-    eexists. eexists. split; [exact H1 | exact H2].
-  - destruct bug_dropping_the_reply_rule_sends_a_guest_unreviewed_text as [H1 [H2 _]].
-    eexists. eexists. split; [exact H1 | exact H2].
-  - destruct bug_dropping_the_unique_guest_keepers_rule_answers_one_message_twice as [H1 [H2 _]].
+  - destruct bug_dropping_the_pair_rule_hears_a_guest_it_never_answers as [H1 [H2 _]].
     eexists. eexists. split; [exact H1 | exact H2].
 Qed.
 
@@ -2386,12 +2543,12 @@ Definition after_review_no_verdict_passes {D : Type} (d : D) (r : review_end) : 
   end.
 
 Theorem bug_a_missing_verdict_sends_the_draft :
-  ~ (forall (decl : walk_decl nat) (e : walk_end nat) review d,
+  ~ (forall (decl : walk_decl nat nat) (e : walk_end nat) review d,
        decide_with after_review_no_verdict_passes decl e review = Answered_reviewed d ->
        review d = Review_verdicts [Pass]).
 Proof.
   intros H.
-  pose proof (H guest_walk (Walk_answer 7) (fun _ => Review_verdicts []) 7 eq_refl) as Hv.
+  pose proof (H reviewed_walk (Walk_answer 7) (fun _ => Review_verdicts []) 7 eq_refl) as Hv.
   discriminate Hv.
 Qed.
 
@@ -2406,28 +2563,28 @@ Definition after_review_block_sends_draft {D : Type} (d : D) (r : review_end) : 
   end.
 
 Theorem bug_a_blocked_draft_is_sent :
-  ~ (forall (decl : walk_decl nat) (e : walk_end nat) review d,
+  ~ (forall (decl : walk_decl nat nat) (e : walk_end nat) review d,
        decide_with after_review_block_sends_draft decl e review = Answered_reviewed d ->
        review d = Review_verdicts [Pass]).
 Proof.
   intros H.
-  pose proof (H guest_walk (Walk_answer 7) (fun _ => Review_verdicts [Block Secret]) 7 eq_refl)
+  pose proof (H reviewed_walk (Walk_answer 7) (fun _ => Review_verdicts [Block Secret]) 7 eq_refl)
     as Hv.
   discriminate Hv.
 Qed.
 
-Definition reply_accepts_any_answer {D : Type} (o : outcome D) : bool :=
-  match o with
-  | Answered _ => true
-  | Answered_reviewed _ => true
-  | Blocked _ => false
-  | Failed _ => false
-  end.
+Definition guest_answer_skipping_review {W D : Type} (reviewer : option W) (d : D)
+    (review : D -> review_end) : outcome D :=
+  Answered d.
 
-Theorem bug_an_unreviewed_answer_reaches_a_guest :
-  ~ (forall o : outcome nat, reply_accepts_any_answer o = true -> exists d, o = Answered_reviewed d).
+Theorem bug_a_guest_answer_that_skips_its_review_sends_a_blocked_answer :
+  ~ (forall (r d d' : nat) review,
+       outcome_draft (guest_answer_skipping_review (Some r) d review) = Some d' ->
+       review d = Review_verdicts [Pass]).
 Proof.
-  intros H. destruct (H (Answered 7) eq_refl) as [d Hd]. discriminate Hd.
+  intros H.
+  pose proof (H 1 7 7 (fun _ => Review_verdicts [Block Secret]) eq_refl) as Hv.
+  discriminate Hv.
 Qed.
 
 Definition decide_send_to_every_allowed (s : recipient_status) (allowed : bool)

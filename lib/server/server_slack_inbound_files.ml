@@ -110,11 +110,9 @@ let readable_bytes budget bytes =
     if length > left then Error (Over_message_budget { size = Some length; left }) else Ok held
 ;;
 
-(* An event in a Slack Connect channel names a file by its ID only, and Slack
-   says to ask [files.info] for the rest. A file with a URL, or of a type the
-   turn does not read, is not asked about. *)
-(* A HEIC picture is read through [files.info] anyway, for its preview, so
-   only an original asks for the details here. *)
+(* A new operation contains no private URL. Resolve the original file by ID
+   at turn time. A legacy operation may still have a URL. HEIC always needs
+   the preview metadata and goes through its own [files.info] call below. *)
 let with_details ~token ~describe (file : Payload.slack_file) =
   match file.url, reading_of_declared file.mimetype with
   | Some _, (Original _ | Slack_preview | Skip) | None, (Slack_preview | Skip) -> Ok file

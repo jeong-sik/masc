@@ -88,10 +88,20 @@ val duplicate_bot_token_owner :
 (** The Keeper, other than [except_keeper], whose started app holds
     [bot_token] in memory. Never returns or logs any token value. *)
 
+val verify_file_bot :
+  keeper_name:string ->
+  bot_token:string ->
+  identify:(bot_token:string -> on_scopes:(string list option -> unit) ->
+            (Slack_app.bot_identity, Slack_app.slack_call_error) result) ->
+  (Slack_app.bot_identity, Slack_app.slack_call_error) result option
+(** Record scopes during identification and reserve the checked app ID
+    before starting its socket. Return [None] if this file's verifying slot
+    is no longer current. Only a matching hello can open the app. *)
+
 val app_claimant : except_keeper:string -> app_id:string -> string option
-(** Before saving, check verified registrations, including a saved bot
-    waiting for its first hello and conflicts retained after closure.
-    A configuration may rotate its own token. *)
+(** Before saving, check every identified bot, including file-backed apps
+    waiting for hello and closed apps. A claim lasts until replacement or
+    removal. A configuration may rotate its own token. *)
 
 val discovery_pending : unit -> bool
 (** [true] while the Slack connector is enabled, {!begin_keeper_app_load}

@@ -70,16 +70,22 @@ type actor = {
 }
 
 type attachment = private {
+  file_id : string option;
+      (** An opaque service ID eligible for lookup, when supplied on the
+          original message. Older rows and display-only files have none. *)
   name : string option;  (** [None] when the service gave the file no name. *)
   media_type : string option;
   bytes : int option;
 }
 (** A file that came with the message, as the gateway saw it. Its bytes and
-    address are not kept here. Made only by {!attachment}. *)
+    download address are not kept here. *)
 
 val attachment : name:string option -> media_type:string option -> bytes:int option -> attachment
 (** A size below zero is not a size: it is kept as unknown, so every stored
     file reads back. *)
+
+val with_file_id : string -> attachment -> attachment
+(** Preserve the ID of the original file across a gateway retry. *)
 
 type item = {
   event_id : string;

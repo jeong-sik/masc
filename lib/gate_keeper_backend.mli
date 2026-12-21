@@ -14,7 +14,6 @@
 
 type mention_source =
   | Message_body
-  | Authored_text of string
   | Recorded_mentions of Keeper_identity.Keeper_id.t list
 
 type connector_delivery =
@@ -24,9 +23,9 @@ type connector_delivery =
   ; external_message_id : string option
   ; workspace_id : string option
   ; mention_source : mention_source
-    (** Use [Message_body] only for a plain message. Supply [Authored_text]
-        before adding display content (including the empty string) or
-        [Recorded_mentions] when replaying a durable first observation. *)
+    (** Use [Message_body] only for a plain message. Both rich gateways
+        use [Recorded_mentions] from their original admission, including
+        an explicitly empty set. *)
   ; attachments : Keeper_chat_operation_payload.connector_attachment list
   ; fork_candidate : Keeper_fork_dialogue.address option
   }

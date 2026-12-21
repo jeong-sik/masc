@@ -1657,7 +1657,7 @@ let test_only_authored_mentions_survive_enrichment_and_retry () =
   let dispatch_for_delivery (d : Gate_keeper_backend.connector_delivery) =
     (match d.mention_source with
      | Recorded_mentions ids -> captures := names ids :: !captures
-     | Authored_text _ | Message_body -> fail "Slack must reuse the original mention decision");
+     | Message_body -> fail "Slack must reuse the original mention decision");
     dispatch
   in
   let trigger = G.For_testing.submit_event ~context_cache:(fresh_context_cache ())

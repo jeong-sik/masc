@@ -58,9 +58,6 @@ let default_config () = {
   node_id = generate_node_id ();
 }
 
-(** Acquire exclusive file lock using Unix.lockf.
-    Returns true if lock acquired, false if would block. *)
-(** Release file lock *)
 (* ============================================ *)
 (* In-Memory Pub/Sub (shared by Memory + FS)    *)
 (* ============================================ *)

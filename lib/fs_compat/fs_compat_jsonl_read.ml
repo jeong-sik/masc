@@ -64,8 +64,7 @@ let parse_jsonl_lines ~(source : string) (lines : string list) : Yojson.Safe.t l
 (** Load JSONL file, returning parsed values and count of malformed lines.
     Delegates to [parse_jsonl_lines] for the actual parsing.
     Serializes descriptor open/read/close through the per-path append mutex
-    so an in-process reader cannot close an fd on the same inode while a
-    durable writer holds a POSIX [lockf] record lock. *)
+    so a reader never samples an in-process append before rollback finishes. *)
 let read_file_under_append_mutex (path : string) : string option =
   let read () =
     with_append_path_mutex path (fun () ->
@@ -236,9 +235,8 @@ let read_chunk_under_append_mutex ~expected ~label ~path ~key_ref ~from ~clamp_b
 ;;
 
 (* Bounded byte slice of a file. Clamps to the current size; a missing
-   file or an empty clamped range returns "". Serialized under the per-path
-   append mutex so closing the read fd never drops an in-process writer's
-   POSIX record lock. *)
+   file or an empty clamped range returns "". Serialize the read with in-process
+   appends to observe their committed bytes. *)
 let slice ~expected ~path ~from ~len =
   match
     read_chunk_under_append_mutex ~expected ~label:"fs-compat-read-slice"
@@ -403,7 +401,7 @@ let count_complete_lines_snapshot path =
     Reads bounded chunks under the per-path append mutex (on a systhread
     when Eio is active) and releases both descriptor and mutex before
     invoking [f], preserving O(1) memory, non-blocking Eio scheduling,
-    and POSIX [lockf] safety for concurrent in-process writers.
+    and per-path serialization with writers.
 
     [line_no] is 1-based and skips blank lines so it tracks the
     {b printed} JSONL row number rather than the raw byte stream
@@ -504,26 +502,11 @@ let fold_jsonl_lines ~init ~f path =
 (* [append_jsonl] shares the same path mutex and cached writer with
    [append_lines]. The mutex spans the complete write even for large
    records. These appends do not fsync. *)
-(* RFC-0162 §3.4: per-path fd cache (single fd per path, cross-domain
-   serialized by [append_path_mutex_registry]).
-
-   Production evidence (RFC-0162 §1.3) on the open/close *churn*
-   axis: 22,440 tool calls × fresh open+close per record was
-   shifting host kernel filp_cachep slab pressure and contributing
-   to the EMFILE/ENFILE trace.
-
-   Design choice — Per-path (not per-domain) cache:
-   - A single descriptor per path eliminates the cross-domain
-     write interleave window that an early RFC draft's per-domain
-     design opened up (POSIX O_APPEND+write atomicity is only
-     guaranteed up to PIPE_BUF, ~4 KB, and tool-call records
-     routinely exceed that).
-   - The existing [append_path_mutex_registry] already holds a
-     cross-domain [Stdlib.Mutex] per path. Wrapping the write
-     inside it keeps any two records from interleaving.
-   - The cache lookup uses a separate, microsecond-scoped mutex
-     ([mu] in [Fd_cache]), released before the write, so two appends
-     to *different* paths never wait on each other's writes. *)
+(* RFC-0162 §1.3 traces descriptor pressure to opening and closing a
+   writer per record. The per-path cache follows §3.4.
+   [Storage_lock_path.Append] holds one cross-context mutex through the
+   complete write, including partial writes, on that path. [Fd_cache]
+   releases its separate registry mutex before writing. *)
 let invalidate_cached_writer path =
   with_append_path_mutex path (fun () -> evict_inactive_cached_writer_for_path path)
 ;;

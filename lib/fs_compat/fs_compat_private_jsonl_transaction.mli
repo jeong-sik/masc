@@ -273,9 +273,8 @@ type private_jsonl_stale_lock_cleanup =
 
 (** Remove a private JSONL stable sibling lock ([<data_path>.lock]) only when
     [target_absent ()] holds, the in-process canonical [data_path] mutex is
-    uncontended (preventing same-process POSIX [lockf] release across active
-    transactions), a non-blocking [F_TLOCK] on the verified unique regular file
-    proves no other process holds it, and [target_absent ()] + inode identity
+    uncontended, a non-blocking exclusive lock on the verified unique regular
+    file proves no other holder owns it, and [target_absent ()] + inode identity
     still hold immediately before [Unix.unlink]. *)
 val unlink_private_jsonl_stable_lock_if_unheld :
   data_path:string ->

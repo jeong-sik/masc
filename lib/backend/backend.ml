@@ -183,22 +183,14 @@ module FileSystem = struct
     Systhread_host.run ~label:"backend-blocking-io" f
 
   let release_sidecar_lock_fd lock_fd =
-    (try Unix.lockf lock_fd Unix.F_ULOCK 0 with Unix.Unix_error _ -> ());
+    (try Storage_file_lock.unlock lock_fd with Unix.Unix_error _ -> ());
     (try Unix.close lock_fd with Unix.Unix_error _ -> ())
 
-  (* Acquire a non-blocking [F_TLOCK] on the [.lock] sidecar without dispatching
+  (* Acquire a non-blocking exclusive lock on the [.lock] sidecar without dispatching
      to [Systhread_host.run] while holding the in-process mutex (avoiding
      systhread-pool starvation). Contention waits cooperatively via Eio clock. *)
   let acquire_sidecar_lock_fd ?clock ~lock_path ~open_flags () =
     let max_attempts = 100 in
-    let rec try_tlock fd =
-      try
-        Unix.lockf fd Unix.F_TLOCK 0;
-        true
-      with
-      | Unix.Unix_error (Unix.EINTR, _, _) -> try_tlock fd
-      | Unix.Unix_error ((Unix.EAGAIN | Unix.EACCES), _, _) -> false
-    in
     let rec acquire_loop fd started_at attempts_left =
       if attempts_left <= 0 then (
         let elapsed_s = max 0.0 (Time_compat.now () -. started_at) in
@@ -214,7 +206,7 @@ module FileSystem = struct
         raise
           (File_lock_eio.Flock_timeout
              { caller = "backend_eio"; path = lock_path; attempts = max_attempts }))
-      else if try_tlock fd then (
+      else if Storage_file_lock.try_lock fd Exclusive then (
         Eio.Fiber.check ();
         let elapsed_s = max 0.0 (Time_compat.now () -. started_at) in
         (try
@@ -327,10 +319,8 @@ module FileSystem = struct
     let stat = Eio.Path.stat ~follow:false path in
     stat.kind = `Regular_file && stat.nlink = 1L
 
-  (* A legacy payload can have the name used by a sidecar. Opening and
-     closing a busy lock file could release our process's fcntl lock. Take
-     both possible mutex names in each registry, without waiting on a
-     caller that may itself already own the target. *)
+  (* A legacy payload can share the name of a coordination file. Never
+     expose it while a local owner is using either of the two identities. *)
   let read_sidecar path read =
     match Eio.Path.native path with
     | None -> Error (IOError "cannot establish sidecar ownership")
@@ -802,7 +792,7 @@ module FileSystem = struct
       Returns [Ok new_content] on success.
 
       This is safe for multiple processes accessing the same file.
-      Uses F_TLOCK (try lock) to avoid blocking Eio's event loop.
+      Uses non-blocking descriptor locks to avoid blocking Eio's event loop.
   *)
   let atomic_update t key ~f =
     let* path = key_to_path ~access:Atomic_update t key in

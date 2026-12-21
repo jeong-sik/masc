@@ -303,9 +303,11 @@ type owned_relative_path
     held root is canonical ([owned_inventory_root_path]), so an absolute path
     spelled from the requested root would not compare equal to it when an
     ancestor is a symbolic link (macOS [/var] is [/private/var]). *)
+
 val owned_relative_path : string list -> (owned_relative_path, string) result
 (** Refuses an empty list and a component that is empty, ["."], [".."] or
     contains a directory separator. *)
+
 val owned_relative_path_to_string : owned_relative_path -> string
 
 val owned_inventory_entry_kind
@@ -375,10 +377,12 @@ val open_owned_reader :
     the held parent capability before leaf access and after opening. A newly
     owned duplicate is registered with [sw] before cancellation can escape;
     this does not extend any borrowed inventory descriptor's lifetime. *)
+
 val owned_reader_stat : owned_reader -> Eio.File.Stat.t
 val owned_reader_pread : owned_reader -> offset:int64 -> length:int -> string
 (** Positioned reads of the held descriptor. May return fewer bytes at EOF;
     I/O/closed-resource errors raise, as for Eio.File. [sw] must cover use. *)
+
 val sync_owned_reader :
   parent:Eio.Fs.dir_ty Eio.Path.t -> leaf:string -> owned_reader ->
   (unit, owned_regular_file_read_error) result
@@ -387,6 +391,7 @@ val sync_owned_reader :
     parent, then revalidate both attachments/snapshots. No creation, overwrite,
     repair or retry. The bounded entered sync is cancellation protected; the
     original cancellation is checked after cleanup. *)
+
 module Owned_reader_for_testing : sig
   type sync_stage = Sync_file | Sync_parent
   val sync_owned_reader :
@@ -1148,15 +1153,18 @@ val create_file_error_target_effect
 (** [None] means no target-effect evidence was received. Preparation errors do
     not establish the destination's state. Original publication results remain
     available through lane-release and subsequent path-boundary failures. *)
+
 val create_file_error_to_string : create_file_error -> string
 
 type create_file_cancellation
 val create_file_cancellation : exn -> create_file_cancellation option
 (** Structural cancellation evidence retaining the original exception, including
     nested publication/recovery/cleanup failures. This does not consume it. *)
+
 val create_file_cancellation_effect
   : create_file_cancellation -> capability_write_target_effect option
 (** [None] is unobserved, never proof of an unchanged destination. *)
+
 val create_file_cancellation_to_string : create_file_cancellation -> string
 
 (** Path boundary for standalone file exports. The existing destination parent
@@ -2028,7 +2036,7 @@ type private_jsonl_stale_lock_cleanup =
 
 (** Remove a private JSONL stable sibling lock ([<data_path>.lock]) only when
     [target_absent ()] holds, the in-process canonical [data_path] mutex is
-    uncontended, non-blocking [F_TLOCK] confirms no other process holds it, and
+    uncontended, a non-blocking exclusive lock confirms there is no other holder, and
     [target_absent ()] plus unique regular-file identity hold before unlink. *)
 val unlink_private_jsonl_stable_lock_if_unheld :
   data_path:string ->
@@ -2726,7 +2734,7 @@ val append_jsonl : string -> Yojson.Safe.t -> unit
 val append_jsonl_rows : string -> string -> unit
 
 val append_jsonl_rows_locked : string -> string -> unit
-(** Append to a regular file while holding its POSIX write lock over the
+(** Append to a regular file while holding a descriptor-owned write lock over the
     entire file, including tail observation and rollback after a failed write.
     Its dedicated descriptor is closed before releasing the per-path mutex. *)
 

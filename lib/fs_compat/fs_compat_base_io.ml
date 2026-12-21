@@ -180,7 +180,7 @@ let save_file_unix (path : string) (content : string) : unit =
   write_all_and_close fd content
 ;;
 
-(* per-path Stdlib.Mutex registry; each append writes through the
+(* Per-path Cross_context_mutex registry. Ordinary appends use the
    path's cached [Fd_cache] descriptor.
 
    Background: prior [Append_fd_cache] LRU cached an [out_channel]
@@ -283,9 +283,8 @@ let append_lines_unix = append_lines_unix_with_io ~io:Fd_append_whole.unix_io
 let append_lines_unix_with_io_for_testing = append_lines_unix_with_io
 
 let append_lines_locked_unix ~write path lines =
-  (* A POSIX lock belongs to the process. An idle cached writer for this
-     inode could be evicted by another path and silently release a reader's
-     lock. No descriptor for this append outlives its canonical path mutex. *)
+  (* No reference to this append's lock descriptor may outlive the
+     operation. Do not publish it to the writer cache. *)
   let with_writer path operation =
     match Fd_append_whole.open_target path with
     | exception Unix.Unix_error (errno,_,_) -> Error errno
@@ -301,22 +300,16 @@ let append_lines_locked_unix ~write path lines =
             let backtrace = Printexc.get_raw_backtrace () in
             (try Unix.close fd with Unix.Unix_error _ -> ());
             Printexc.raise_with_backtrace exn backtrace in
-  let rec lock_from_start fd command =
-    try
-      ignore (Unix.lseek fd 0 Unix.SEEK_SET);
-      Unix.lockf fd command 0
-    with
-    | Unix.Unix_error (Unix.EINTR,_,_) -> lock_from_start fd command
+  let run_lock op =
+    try op () with
     | Unix.Unix_error (errno,fn,_) ->
         raise (Append_io_error {errno=Some errno;detail=fn ^ " " ^ path ^ ": " ^ Unix.error_message errno}) in
   let append ~io target content = match target with
     | Fd_append_whole.Stream _ ->
         raise (Append_io_error {errno=Some Unix.EINVAL;detail="locked JSONL append requires a regular file: " ^ path})
     | Fd_append_whole.Regular_file fd ->
-        (* POSIX lockf measures its range from the descriptor's current
-           position, which the completed append or rollback changed. *)
-        lock_from_start fd Unix.F_LOCK;
-        Fun.protect ~finally:(fun () -> lock_from_start fd Unix.F_ULOCK)
+        run_lock (fun () -> Storage_file_lock.lock fd Exclusive);
+        Fun.protect ~finally:(fun () -> run_lock (fun () -> Storage_file_lock.unlock fd))
           (fun () -> Fd_append_whole.run ~io target content) in
   let io = {Fd_append_whole.unix_io with write} in
   append_lines_unix_with ~with_writer ~append ~io path lines

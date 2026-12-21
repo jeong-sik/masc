@@ -149,12 +149,12 @@ let encode_bundle_json (b : world_bundle) : string =
 let req_str fields k =
   match List.assoc_opt k fields with
   | Some (`String s) -> Ok s
-  | _ -> Error (Printf.sprintf "field %S must be a string" k)
+  | Some _ | None -> Error (Printf.sprintf "field %S must be a string" k)
 
 let req_int fields k =
   match List.assoc_opt k fields with
   | Some (`Int n) -> Ok n
-  | _ -> Error (Printf.sprintf "field %S must be an integer" k)
+  | Some _ | None -> Error (Printf.sprintf "field %S must be an integer" k)
 
 let decode_asset = function
   | `Assoc fields ->
@@ -194,7 +194,7 @@ let import_bundle_json raw_json =
         let* raw_list =
           match List.assoc_opt "assets" fields with
           | Some (`List xs) -> Ok xs
-          | _ -> Error "field \"assets\" must be a list"
+          | Some _ | None -> Error "field \"assets\" must be a list"
         in
         let rec parse_all acc = function
           | [] -> Ok (List.rev acc)
@@ -319,47 +319,86 @@ type wit_entry = {
 
 type wit_catalog = wit_entry String_map.t
 
+let extract_non_empty_toml_string fields field_name =
+  match List.assoc_opt field_name fields with
+  | Some (Otoml.TomlString s) when String.length (String.trim s) > 0 ->
+      Some (String.trim s)
+  | None
+  | Some
+      ( Otoml.TomlString _
+      | Otoml.TomlInteger _
+      | Otoml.TomlFloat _
+      | Otoml.TomlBoolean _
+      | Otoml.TomlOffsetDateTime _
+      | Otoml.TomlLocalDateTime _
+      | Otoml.TomlLocalDate _
+      | Otoml.TomlLocalTime _
+      | Otoml.TomlArray _
+      | Otoml.TomlTable _
+      | Otoml.TomlInlineTable _
+      | Otoml.TomlTableArray _ ) ->
+      None
+
 let parse_wit_catalog_toml raw_toml =
   match Otoml.Parser.from_string_result raw_toml with
   | Error msg -> Error ("wit_catalog TOML parse error: " ^ msg)
-  | Ok root ->
-      (match root with
-       | Otoml.TomlTable fields ->
-           (match List.assoc_opt "entries" fields with
-            | Some (Otoml.TomlTable entry_tables)
-            | Some (Otoml.TomlInlineTable entry_tables) ->
-                let rec collect acc = function
-                  | [] -> Ok acc
-                  | (key, Otoml.TomlTable kv) :: rest
-                  | (key, Otoml.TomlInlineTable kv) :: rest ->
-                      (match
-                         (List.assoc_opt "ko" kv, List.assoc_opt "en" kv)
-                       with
-                       | Some (Otoml.TomlString ko), Some (Otoml.TomlString en)
-                         when String.length (String.trim ko) > 0
-                              && String.length (String.trim en) > 0 ->
-                           let entry =
-                             {
-                               key;
-                               ko = String.trim ko;
-                               en = String.trim en;
-                             }
-                           in
-                           collect (String_map.add key entry acc) rest
-                       | _ ->
-                           Error
-                             (Printf.sprintf
-                                "entries.%s must define non-empty ko and en strings"
-                                key))
-                  | (key, _) :: _ ->
+  | Ok (Otoml.TomlTable fields | Otoml.TomlInlineTable fields) ->
+      (match List.assoc_opt "entries" fields with
+       | Some (Otoml.TomlTable entry_tables | Otoml.TomlInlineTable entry_tables) ->
+           let rec collect acc = function
+             | [] -> Ok acc
+             | (key, (Otoml.TomlTable kv | Otoml.TomlInlineTable kv)) :: rest ->
+                 (match
+                    ( extract_non_empty_toml_string kv "ko",
+                      extract_non_empty_toml_string kv "en" )
+                  with
+                  | Some ko, Some en ->
+                      collect (String_map.add key { key; ko; en } acc) rest
+                  | None, (Some _ | None) | Some _, None ->
                       Error
                         (Printf.sprintf
-                           "entries.%s must be a TOML table"
-                           key)
-                in
-                collect String_map.empty entry_tables
-            | _ -> Error "wit_catalog must contain an [entries] table")
-       | _ -> Error "wit_catalog root must be a TOML table")
+                           "entries.%s must define non-empty ko and en strings"
+                           key))
+             | ( key,
+                 ( Otoml.TomlString _
+                 | Otoml.TomlInteger _
+                 | Otoml.TomlFloat _
+                 | Otoml.TomlBoolean _
+                 | Otoml.TomlOffsetDateTime _
+                 | Otoml.TomlLocalDateTime _
+                 | Otoml.TomlLocalDate _
+                 | Otoml.TomlLocalTime _
+                 | Otoml.TomlArray _
+                 | Otoml.TomlTableArray _ ) )
+               :: _ ->
+                 Error (Printf.sprintf "entries.%s must be a TOML table" key)
+           in
+           collect String_map.empty entry_tables
+       | None
+       | Some
+           ( Otoml.TomlString _
+           | Otoml.TomlInteger _
+           | Otoml.TomlFloat _
+           | Otoml.TomlBoolean _
+           | Otoml.TomlOffsetDateTime _
+           | Otoml.TomlLocalDateTime _
+           | Otoml.TomlLocalDate _
+           | Otoml.TomlLocalTime _
+           | Otoml.TomlArray _
+           | Otoml.TomlTableArray _ ) ->
+           Error "wit_catalog must contain an [entries] table")
+  | Ok
+      ( Otoml.TomlString _
+      | Otoml.TomlInteger _
+      | Otoml.TomlFloat _
+      | Otoml.TomlBoolean _
+      | Otoml.TomlOffsetDateTime _
+      | Otoml.TomlLocalDateTime _
+      | Otoml.TomlLocalDate _
+      | Otoml.TomlLocalTime _
+      | Otoml.TomlArray _
+      | Otoml.TomlTableArray _ ) ->
+      Error "wit_catalog root must be a TOML table"
 
 let lookup_wit (cat : wit_catalog) ~locale ~key =
   match String_map.find_opt key cat with

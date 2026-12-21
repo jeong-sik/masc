@@ -1055,6 +1055,7 @@ describe('ArtifactsTab external sharing', () => {
     })
     expect(view.queryByTestId('artifact-share-badge')).not.toBeNull()
     expect(view.container.textContent).toContain('revision 1') // the reader still reads the revision they opened
+    expect(view.container.querySelector('.kn-detail-pad .kn-section-head .kn-row-meta')?.textContent).toContain('rev 1')
   })
 
   it('shows what the server holds when the reader opens another revision while the change is on its way', async () => {

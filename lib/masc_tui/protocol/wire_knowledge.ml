@@ -1907,7 +1907,7 @@ let decode_artifacts_list_read json =
   match root.Published_artifacts_graphql_t.published_artifacts with
   | Published_artifacts_graphql_t.PublishedArtifactsListing listing ->
       let* rows =
-        decode_list "publishedArtifacts.artifacts"
+        decode_list "publishedArtifacts.publishedArtifacts"
           decode_gql_artifacts_list_item listing.artifacts
       in
       Ok (Artifact_loaded rows)

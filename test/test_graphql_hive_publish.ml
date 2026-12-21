@@ -199,7 +199,22 @@ let oversized_answer_stops () =
    | Some other -> Alcotest.failf "too large: %s" (P.status_to_string other)
    | None -> Alcotest.fail "too large: no status");
   check_wait "same record stays stopped" retry (P.tick p);
-  Alcotest.(check int) "one request" 1 (requests h)
+  Alcotest.(check int) "one request" 1 (requests h);
+  let h = harness () in
+  let p = publisher h in
+  Queue.add
+    (Error
+       (Masc_http_client.Request_failed
+          (Masc_http_client.Pool.Body_limit_exceeded
+             { status = 503; limit = W.max_answer_bytes })))
+    h.answers;
+  check_wait "oversized 503 waits a period" retry (P.tick p);
+  (match P.status p with
+   | Some (P.Retrying { reason = W.Server_error 503; _ }) -> ()
+   | Some other -> Alcotest.failf "oversized 503: %s" (P.status_to_string other)
+   | None -> Alcotest.fail "oversized 503: no status");
+  Queue.add (response 200 success_body) h.answers;
+  check_finished "the retry publishes" (P.tick p)
 ;;
 
 (* After a stop, a record that no longer reads is the news: it replaces the
@@ -274,6 +289,15 @@ let log_text_is_bounded () =
     W.stop_reason_to_string (W.Errors_in_body (List.init 15 (fun _ -> long)))
   in
   Alcotest.(check bool) "names the rest" true (contains ~sub:"(+5 more)" text);
+  let bound = W.max_logged_message_bytes + 64 in
+  List.iter
+    (fun (label, text) ->
+       Alcotest.(check bool) (label ^ " is bounded") true (String.length text < bound))
+    [ "unknown typename", W.stop_reason_to_string (W.Unknown_typename long)
+    ; "missing service", W.stop_reason_to_string (W.Rejected (W.Missing_service_error long))
+    ; "GitHub error", W.stop_reason_to_string (W.Rejected (W.Git_hub_error long))
+    ; "busy reason", W.retry_reason_to_string (W.Publish_busy long)
+    ];
   Alcotest.(check bool) "bounded" true
     (String.length text
      < (W.max_logged_messages * (W.max_logged_message_bytes + 2)) + 100)

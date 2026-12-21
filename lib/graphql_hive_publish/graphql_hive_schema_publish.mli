@@ -94,7 +94,9 @@ type stop_reason =
   | Answer_too_large of
       { status : int
       ; limit : int
-      }  (** over {!max_answer_bytes}; the same request gets the same answer *)
+      }
+      (** over {!max_answer_bytes} with a 200 or a stopping status; the same
+          request gets the same answer. A 429 or 5xx over it retries. *)
   | Not_sent of Masc_http_client.Pool.invalid_request
       (** the pool refused to build the request *)
 
@@ -121,7 +123,10 @@ val step :
 val retry_reason_to_string : retry_reason -> string
 val stop_reason_to_string : stop_reason -> string
 (** For the log: at most {!max_logged_messages} GraphQL messages, each cut to
-    {!max_logged_message_bytes}, then how many were left out. *)
+    {!max_logged_message_bytes}, then how many were left out. Every other
+    text Hive wrote (a result's message, a [__typename], a busy reason) is
+    cut to the same bound; so is the busy reason in
+    {!retry_reason_to_string}. *)
 
 val max_logged_messages : int
 val max_logged_message_bytes : int

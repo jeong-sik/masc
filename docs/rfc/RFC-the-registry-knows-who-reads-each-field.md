@@ -140,13 +140,13 @@ cdn_missing_entries = 1024
 - **같으면 건너뛴다.** 마지막으로 올린 target 과 SDL digest 의 짝을 `<base-path>/.masc` 아래 기록에 남긴다. 짝이 같으면 부르지 않고, 이미 올린 것으로 본다. target 을 바꾸면 짝이 달라서 다시 올린다.
 - **깨는 변경.** 이 서버는 이미 그 스키마로 돈다. 그래서 깨는 변경이 있어도 받아들이게 올린다. input 의 `experimental_acceptBreakingChanges` 는 CLI 0.70.2 에서 deprecated 다. 대신하는 필드는 없다. 「새로 만든 프로젝트에는 기본으로 켜져 있다」고 적혀 있다(`gql/graphql.d.ts:149-152`). 0단계가 새로 만드는 프로젝트에는 이 필드가 없어도 된다. 그 전에 만든 프로젝트를 위해 보낸다. CLI 도 아직 보낸다.
 - **실패.** 실패의 종류와 시각, 멈춘 응답은 메모리에만 둔다. 디스크에는 쓰지 않는다. 재시작하면 어차피 다시 올린다. 서버는 계속 돈다. 병합된 이 RFC 는 「기록에 남기고 Dashboard 의 Hive 상태에 보인다」였다. 1b 가 그것을 메모리로 바꾼다.
-- **상태.** 1c 가 운영자용 Hive 상태 읽기를 만든다. 그 전까지 아래의 상태(멈춘 까닭, 다시 올리기, 토큰 기다림, 유효하지 않다는 판정, 찍힌 커밋 없음)는 서버 로그에만 남는다. 상태가 바뀔 때마다 한 줄이다. GraphQL 오류 문구는 로그에 열 개까지, 하나에 240바이트까지 적는다.
   - 네트워크 오류, timeout, 5xx 는 `publish_retry_seconds` 주기로 다시 올린다.
   - 429 는 응답의 `Retry-After` 초가 양수면 그때까지 기다린다. 없거나 0·음수·날짜 꼴이면 다음 주기까지 기다린다.
-  - 응답 본문은 256 KiB 까지 받는다. 넘으면 멈춘다. 같은 요청은 같은 답을 받는다.
+  - 응답 본문은 256 KiB 까지 받는다. 429·5xx 는 본문 크기와 상관없이 위처럼 다시 올린다. 그 밖의 응답이 이 크기를 넘으면 멈춘다. 같은 요청은 같은 답을 받는다.
   - 401·403 은 토큰 문제, 400·404 는 target 이나 API 꼴 문제다. 목록에 없는 응답도 같다. 멈추고 그 응답을 메모리의 상태에 둔다. 주기마다 `hive_registry` 기록의 snapshot 을 보고, 바뀌었으면 다시 올린다. 바뀐 기록을 읽을 수 없으면(예: 권한 0644) 그 까닭이 멈춘 까닭을 대신하고, 다음에 읽히는 기록으로 다시 올린다. target 을 고치면 재시작한다. 1Password 출처는 1Password 쪽 값만 바뀌면 기록이 그대로라서(비밀값 RFC 의 「정해진 때에만 읽는다」) 재시작해야 다시 읽는다.
   - 200 이어도 결과가 오류일 수 있다(GraphQL 응답의 `errors`, mutation 의 오류 결과). 결과는 닫힌 variant 로 읽고, 성공이 아니면 위처럼 멈춘다. 모르는 결과도 멈춤이다. target 과 SDL digest 의 짝은 성공 결과를 받았을 때만 쓴다.
   - 성공 결과의 `valid` 가 거짓이어도 Hive 는 그 버전을 저장했다. 짝을 쓰고, Hive 상태에 「Hive 가 유효하지 않다고 봤다」를 보인다. 같은 SDL 은 같은 답을 받으니 다시 올리지 않는다.
+- **상태.** 보이는 것은 멈춘 까닭, 다시 올리기와 그 까닭, 토큰 기다림, 「Hive 가 유효하지 않다고 봤다」, 찍힌 커밋 없음이다. 1c 가 운영자용 Hive 상태 읽기를 만들기 전까지는 서버 로그에만 보인다. 상태가 바뀔 때마다 한 줄이다. Hive 가 준 문구는 로그에 하나에 240바이트까지, GraphQL 오류는 열 개까지 적는다.
 - **어떻게.** Hive Console GraphQL API(`registry_url`)의 `schemaPublish` mutation 이다. 요청은 `POST` JSON 과 `Authorization: Bearer <hive_registry>` 다. input 은 `target: {byId}`, `author`, `commit`, `schema: {sdl}`, `supportsRetry`, `experimental_acceptBreakingChanges` 다. 결과 union 은 일곱이다: `SchemaPublishSuccess`, `SchemaPublishError`, `SchemaPublishMissingServiceError`, `SchemaPublishMissingUrlError`, `SchemaPublishRetry`, `GitHubSchemaPublishSuccess`, `GitHubSchemaPublishError`. `SchemaPublishRetry` 는 레지스트리의 publish 잠금이 바쁘다는 뜻이라 다시 올린다. 성공이 아닌 나머지는 멈춘다. 레지스트리는 틀린 토큰을 401 이 아니라 200 의 `errors` 로도 답한다. app deployment 도 같은 API 의 mutation 이다(`CreateAppDeployment`, `AddDocumentsToAppDeployment`, `ActivateAppDeployment`, `RetireAppDeployment`). 그래서 서버가 Hive CLI 를 부를 일이 없다.
 
 ### 3.3 2층: PR 이 스키마를 견준다

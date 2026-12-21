@@ -232,11 +232,33 @@ let step_of_result ~retry_seconds = function
     | Git_hub_error _) as rejected -> Stop (Rejected rejected)
 ;;
 
+(* The status decides first: 429 and 5xx retry whatever their body holds,
+   a 200 is read, every other status stops. *)
+type status_class =
+  | Answered
+  | Too_many_requests
+  | Server_failed
+  | Refused
+
+let classify status =
+  if status = http_ok
+  then Answered
+  else if status = http_too_many_requests
+  then Too_many_requests
+  else if status >= server_error_first && status <= server_error_last
+  then Server_failed
+  else Refused
+;;
+
 let step ~retry_seconds = function
   | Error
       (Masc_http_client.Request_failed
          (Masc_http_client.Pool.Body_limit_exceeded { status; limit })) ->
-    Stop (Answer_too_large { status; limit })
+    (match classify status with
+     (* The pool keeps no headers past the limit, so a 429 waits a period. *)
+     | Too_many_requests -> Retry_after { seconds = retry_seconds; reason = Rate_limited }
+     | Server_failed -> Retry_after { seconds = retry_seconds; reason = Server_error status }
+     | Answered | Refused -> Stop (Answer_too_large { status; limit }))
   | Error (Masc_http_client.Request_failed (Masc_http_client.Pool.Invalid_request invalid)) ->
     Stop (Not_sent invalid)
   | Error
@@ -247,40 +269,40 @@ let step ~retry_seconds = function
            | Masc_http_client.Pool.Exchange_failed _ ) ) as failure) ->
     Retry_after { seconds = retry_seconds; reason = No_response failure }
   | Ok (response : Masc_http_client.response) ->
-    if response.status = http_ok
-    then (
-      match read_body response.body with
-      | Result result -> step_of_result ~retry_seconds result
-      | Graphql_errors messages -> Stop (Errors_in_body messages)
-      | Unknown_result typename -> Stop (Unknown_typename typename)
-      | Unreadable -> Stop Unreadable_body)
-    else if response.status = http_too_many_requests
-    then (
-      let seconds =
-        Option.value (retry_after_seconds response.headers) ~default:retry_seconds
-      in
-      Retry_after { seconds; reason = Rate_limited })
-    else if response.status >= server_error_first && response.status <= server_error_last
-    then Retry_after { seconds = retry_seconds; reason = Server_error response.status }
-    else
-      Stop
-        (Refused_status
-           { status = response.status; messages = messages_of_body response.body })
+    (match classify response.status with
+     | Answered ->
+       (match read_body response.body with
+        | Result result -> step_of_result ~retry_seconds result
+        | Graphql_errors messages -> Stop (Errors_in_body messages)
+        | Unknown_result typename -> Stop (Unknown_typename typename)
+        | Unreadable -> Stop Unreadable_body)
+     | Too_many_requests ->
+       let seconds =
+         Option.value (retry_after_seconds response.headers) ~default:retry_seconds
+       in
+       Retry_after { seconds; reason = Rate_limited }
+     | Server_failed -> Retry_after { seconds = retry_seconds; reason = Server_error response.status }
+     | Refused ->
+       Stop
+         (Refused_status
+            { status = response.status; messages = messages_of_body response.body }))
+;;
+
+(* Every text Hive wrote is cut to the same bound before it is logged. *)
+let cut message =
+  String_util.to_string
+    (String_util.utf8_safe ~max_bytes:max_logged_message_bytes ~suffix:"..." message)
 ;;
 
 let retry_reason_to_string = function
   | No_response failure -> "no response: " ^ Masc_http_client.failure_to_string failure
   | Server_error status -> Printf.sprintf "HTTP %d" status
   | Rate_limited -> "HTTP 429"
-  | Publish_busy reason -> "registry busy: " ^ reason
+  | Publish_busy reason -> "registry busy: " ^ cut reason
 ;;
 
 let join messages =
   let shown = List.filteri (fun i _ -> i < max_logged_messages) messages in
-  let cut message =
-    String_util.to_string
-      (String_util.utf8_safe ~max_bytes:max_logged_message_bytes ~suffix:"..." message)
-  in
   let left_out = List.length messages - List.length shown in
   String.concat "; " (List.map cut shown)
   ^ if left_out > 0 then Printf.sprintf " (+%d more)" left_out else ""
@@ -291,11 +313,11 @@ let result_to_string = function
     Printf.sprintf "SchemaPublishSuccess (initial=%b, valid=%b)" initial valid
   | Error_result { valid; messages; _ } ->
     Printf.sprintf "SchemaPublishError (valid=%b): %s" valid (join messages)
-  | Missing_service_error m -> "SchemaPublishMissingServiceError: " ^ m
-  | Missing_url_error m -> "SchemaPublishMissingUrlError: " ^ m
-  | Retry r -> "SchemaPublishRetry: " ^ r
-  | Git_hub_success m -> "GitHubSchemaPublishSuccess: " ^ m
-  | Git_hub_error m -> "GitHubSchemaPublishError: " ^ m
+  | Missing_service_error m -> "SchemaPublishMissingServiceError: " ^ cut m
+  | Missing_url_error m -> "SchemaPublishMissingUrlError: " ^ cut m
+  | Retry r -> "SchemaPublishRetry: " ^ cut r
+  | Git_hub_success m -> "GitHubSchemaPublishSuccess: " ^ cut m
+  | Git_hub_error m -> "GitHubSchemaPublishError: " ^ cut m
 ;;
 
 let stop_reason_to_string = function
@@ -303,7 +325,7 @@ let stop_reason_to_string = function
   | Refused_status { status; messages } -> Printf.sprintf "HTTP %d: %s" status (join messages)
   | Errors_in_body messages -> "GraphQL errors: " ^ join messages
   | Rejected result -> result_to_string result
-  | Unknown_typename typename -> "unknown result " ^ typename
+  | Unknown_typename typename -> "unknown result " ^ cut typename
   | Unreadable_body -> "unreadable 200 body"
   | Answer_too_large { status; limit } ->
     Printf.sprintf "HTTP %d answer over %d bytes" status limit

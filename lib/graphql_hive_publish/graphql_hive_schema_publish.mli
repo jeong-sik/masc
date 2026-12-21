@@ -18,6 +18,11 @@
 
     The URL and the request timeout come from [[graphql_hive]]. *)
 
+val max_answer_bytes : int
+(** 256 KiB, the receive limit for {!Masc_http_client.request}. The answer
+    names a type, two flags, a link and error messages; a longer one stops
+    the publish ({!Answer_too_large}). *)
+
 type input =
   { target : Graphql_hive_settings.Target.t
   ; sdl : string
@@ -27,8 +32,12 @@ type input =
 
 val request_body : input -> string
 (** The JSON body: the mutation and its [input]. Breaking changes are
-    accepted ([experimental_acceptBreakingChanges]): the server already runs
-    this schema. *)
+    accepted: the server already runs this schema.
+    [experimental_acceptBreakingChanges] is [@deprecated] in CLI 0.70.2
+    ([gql/graphql.d.ts:149-152]): "Enabled by default for newly created
+    projects", so a project made in stage 0 accepts them without it. The
+    field is still sent for a project made before that default; the CLI
+    sends it too. *)
 
 val request_headers : token:string -> (string * string) list
 
@@ -64,7 +73,9 @@ type body =
 val read_body : string -> body
 
 type retry_reason =
-  | No_response of Masc_http_client.failure  (** network error or timeout *)
+  | No_response of Masc_http_client.failure
+      (** no pool on this domain, a connect failure, a timeout or a broken
+          exchange *)
   | Server_error of int  (** 5xx *)
   | Rate_limited  (** 429 *)
   | Publish_busy of string  (** {!Retry} *)
@@ -80,6 +91,12 @@ type stop_reason =
   | Rejected of result  (** a member of the union other than [Success], [Retry] *)
   | Unknown_typename of string
   | Unreadable_body
+  | Answer_too_large of
+      { status : int
+      ; limit : int
+      }  (** over {!max_answer_bytes}; the same request gets the same answer *)
+  | Not_sent of Masc_http_client.Pool.invalid_request
+      (** the pool refused to build the request *)
 
 type step =
   | Published of
@@ -97,9 +114,14 @@ val step :
   retry_seconds:float ->
   (Masc_http_client.response, Masc_http_client.failure) Stdlib.result ->
   step
-(** What one answer means. A 429 waits for its [Retry-After] in whole
-    seconds, or [retry_seconds] without one; every other retry waits
-    [retry_seconds]. *)
+(** What one answer means. A 429 waits for a positive [Retry-After] in whole
+    seconds; with none, [0], a negative or an HTTP-date it waits
+    [retry_seconds], as every other retry does. *)
 
 val retry_reason_to_string : retry_reason -> string
 val stop_reason_to_string : stop_reason -> string
+(** For the log: at most {!max_logged_messages} GraphQL messages, each cut to
+    {!max_logged_message_bytes}, then how many were left out. *)
+
+val max_logged_messages : int
+val max_logged_message_bytes : int

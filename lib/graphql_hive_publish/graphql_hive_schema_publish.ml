@@ -1,3 +1,9 @@
+let max_answer_bytes = 256 * 1024
+
+(* The log bound of Exec_policy.truncate_for_log (240 bytes) per message,
+   and ten messages: a schema with many errors still logs one short line. *)
+let max_logged_message_bytes = 240
+let max_logged_messages = 10
 let http_ok = 200
 let http_too_many_requests = 429
 let server_error_first = 500
@@ -180,6 +186,11 @@ type stop_reason =
   | Rejected of result
   | Unknown_typename of string
   | Unreadable_body
+  | Answer_too_large of
+      { status : int
+      ; limit : int
+      }
+  | Not_sent of Masc_http_client.Pool.invalid_request
 
 type step =
   | Published of
@@ -193,15 +204,16 @@ type step =
       }
   | Stop of stop_reason
 
-(* Whole seconds only. An HTTP-date is not read, so the wait falls back to
-   the publish period, which RFC §3.2 names for a 429 that gives no time. *)
+(* Positive whole seconds only. [0] would resend at once, and an HTTP-date
+   is not read; both fall back to the publish period, which RFC §3.2 names
+   for a 429 that gives no time. *)
 let retry_after_seconds headers =
   List.find_map
     (fun (name, value) ->
        if String.equal (String.lowercase_ascii name) "retry-after"
        then (
          match int_of_string_opt (String.trim value) with
-         | Some seconds when seconds >= 0 -> Some (float_of_int seconds)
+         | Some seconds when seconds > 0 -> Some (float_of_int seconds)
          | Some _ | None -> None)
        else None)
     headers
@@ -221,7 +233,19 @@ let step_of_result ~retry_seconds = function
 ;;
 
 let step ~retry_seconds = function
-  | Error failure -> Retry_after { seconds = retry_seconds; reason = No_response failure }
+  | Error
+      (Masc_http_client.Request_failed
+         (Masc_http_client.Pool.Body_limit_exceeded { status; limit })) ->
+    Stop (Answer_too_large { status; limit })
+  | Error (Masc_http_client.Request_failed (Masc_http_client.Pool.Invalid_request invalid)) ->
+    Stop (Not_sent invalid)
+  | Error
+      (( Masc_http_client.Pool_unavailable
+       | Masc_http_client.Request_failed
+           ( Masc_http_client.Pool.Connect_failed _ | Masc_http_client.Pool.Connect_held_back _
+           | Masc_http_client.Pool.Timed_out _ | Masc_http_client.Pool.Idle_timed_out _
+           | Masc_http_client.Pool.Exchange_failed _ ) ) as failure) ->
+    Retry_after { seconds = retry_seconds; reason = No_response failure }
   | Ok (response : Masc_http_client.response) ->
     if response.status = http_ok
     then (
@@ -251,7 +275,16 @@ let retry_reason_to_string = function
   | Publish_busy reason -> "registry busy: " ^ reason
 ;;
 
-let join messages = String.concat "; " messages
+let join messages =
+  let shown = List.filteri (fun i _ -> i < max_logged_messages) messages in
+  let cut message =
+    String_util.to_string
+      (String_util.utf8_safe ~max_bytes:max_logged_message_bytes ~suffix:"..." message)
+  in
+  let left_out = List.length messages - List.length shown in
+  String.concat "; " (List.map cut shown)
+  ^ if left_out > 0 then Printf.sprintf " (+%d more)" left_out else ""
+;;
 
 let result_to_string = function
   | Success { initial; valid; _ } ->
@@ -272,4 +305,10 @@ let stop_reason_to_string = function
   | Rejected result -> result_to_string result
   | Unknown_typename typename -> "unknown result " ^ typename
   | Unreadable_body -> "unreadable 200 body"
+  | Answer_too_large { status; limit } ->
+    Printf.sprintf "HTTP %d answer over %d bytes" status limit
+  | Not_sent (Masc_http_client.Pool.Negative_body_limit limit) ->
+    Printf.sprintf "request not sent: negative body limit %d" limit
+  | Not_sent Masc_http_client.Pool.No_resolved_addresses ->
+    "request not sent: no resolved addresses"
 ;;

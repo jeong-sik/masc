@@ -196,7 +196,14 @@ let tick t =
     (match t.read_token () with
      | Token { value; stamp } when not (t.same_stamp held stamp) ->
        attempt t ~token:value ~stamp
-     | Token _ | No_token _ -> Wait t.retry_seconds)
+     | Token _ -> Wait t.retry_seconds
+     | No_token reason ->
+       (* The operator changed the record and it does not read now: that
+          is the news, not the old stop. The next readable record
+          publishes. *)
+       t.phase <- Pending;
+       t.status <- Some (Waiting_for_token { at = t.now (); reason });
+       Wait t.retry_seconds)
 ;;
 
 let status t = t.status

@@ -36,6 +36,7 @@ type harness =
   ; sent : (string * string) list list ref  (** headers of each request *)
   ; bodies : string list ref
   ; stamp : int ref  (** the hive_registry record the next read sees *)
+  ; refused : string option ref  (** [Some reason]: the record does not read *)
   }
 
 let harness () =
@@ -45,6 +46,7 @@ let harness () =
   ; sent = ref []
   ; bodies = ref []
   ; stamp = ref 1
+  ; refused = ref None
   }
 ;;
 
@@ -56,7 +58,10 @@ let publisher ?(target = target_text) h =
     ~sdl
     ~commit:"abc123/clean"
     ~author:"masc test"
-    ~read_token:(fun () -> P.Token { value = token; stamp = !(h.stamp) })
+    ~read_token:(fun () ->
+      match !(h.refused) with
+      | Some reason -> P.No_token reason
+      | None -> P.Token { value = token; stamp = !(h.stamp) })
     ~same_stamp:Int.equal
     ~post:(fun ~headers ~body ->
       h.sent := headers :: !(h.sent);
@@ -65,6 +70,12 @@ let publisher ?(target = target_text) h =
       | Some answer -> answer
       | None -> Alcotest.fail "a request with no scripted answer")
     ~now:(fun () -> 0.0)
+;;
+
+let contains ~sub text =
+  let n = String.length sub in
+  let rec at i = i + n <= String.length text && (String.sub text i n = sub || at (i + 1)) in
+  at 0
 ;;
 
 let requests h = List.length !(h.sent)
@@ -161,7 +172,111 @@ let busy_and_rate_limit_retry () =
   check_wait "busy registry waits a period" retry (P.tick p);
   Queue.add (Error Masc_http_client.Pool_unavailable) h.answers;
   check_wait "no response waits a period" retry (P.tick p);
-  Alcotest.(check int) "three requests" 3 (requests h)
+  (match P.status p with
+   | Some (P.Retrying { reason = W.No_response Masc_http_client.Pool_unavailable; _ }) -> ()
+   | Some other -> Alcotest.failf "no response: %s" (P.status_to_string other)
+   | None -> Alcotest.fail "no response: no status");
+  Alcotest.(check bool) "retrying text has no token" false (contains ~sub:token (status_text p));
+  Queue.add (response ~headers:[ "Retry-After", "0" ] 429 "") h.answers;
+  check_wait "Retry-After 0 waits a period" retry (P.tick p);
+  Queue.add (response ~headers:[ "Retry-After", "-3" ] 429 "") h.answers;
+  check_wait "negative Retry-After waits a period" retry (P.tick p);
+  Alcotest.(check int) "five requests" 5 (requests h)
+;;
+
+let oversized_answer_stops () =
+  let h = harness () in
+  let p = publisher h in
+  Queue.add
+    (Error
+       (Masc_http_client.Request_failed
+          (Masc_http_client.Pool.Body_limit_exceeded
+             { status = 200; limit = W.max_answer_bytes })))
+    h.answers;
+  check_wait "too large waits a period" retry (P.tick p);
+  (match P.status p with
+   | Some (P.Stopped { reason = W.Answer_too_large _; _ }) -> ()
+   | Some other -> Alcotest.failf "too large: %s" (P.status_to_string other)
+   | None -> Alcotest.fail "too large: no status");
+  check_wait "same record stays stopped" retry (P.tick p);
+  Alcotest.(check int) "one request" 1 (requests h)
+;;
+
+(* After a stop, a record that no longer reads is the news: it replaces the
+   stop, and the next readable record publishes even with the old stamp. *)
+let refused_record_replaces_the_stop () =
+  let h = harness () in
+  let p = publisher h in
+  Queue.add (response 401 "") h.answers;
+  check_wait "401" retry (P.tick p);
+  check_stopped "401" p;
+  h.refused := Some "hive_registry is readable by others (0644)";
+  check_wait "refused record waits" retry (P.tick p);
+  (match P.status p with
+   | Some (P.Waiting_for_token { reason; _ }) ->
+     Alcotest.(check string) "the record's reason" "hive_registry is readable by others (0644)" reason
+   | Some other -> Alcotest.failf "refused record: %s" (P.status_to_string other)
+   | None -> Alcotest.fail "refused record: no status");
+  Alcotest.(check bool) "waiting text has no token" false (contains ~sub:token (status_text p));
+  h.refused := None;
+  Queue.add (response 200 success_body) h.answers;
+  check_finished "readable again publishes" (P.tick p);
+  Alcotest.(check int) "two requests" 2 (requests h)
+;;
+
+(* [run] reports each new status once: three waits for the same missing
+   record are one line, then the publish is another. *)
+let run_reports_each_change_once () =
+  let h = harness () in
+  let p = publisher h in
+  h.refused := Some "hive_registry is not configured";
+  let seen = ref [] in
+  let sleeps = ref 0 in
+  let sleep _ =
+    incr sleeps;
+    if !sleeps = 3
+    then (
+      h.refused := None;
+      Queue.add (response 200 success_body) h.answers)
+  in
+  P.run ~sleep ~on_status:(fun status -> seen := status :: !seen) p;
+  Alcotest.(check int) "slept three periods" 3 !sleeps;
+  Alcotest.(check (list string)) "one line per change"
+    [ "waiting"; "published" ]
+    (List.rev_map
+       (function
+         | P.Waiting_for_token _ -> "waiting"
+         | P.Published _ -> "published"
+         | P.Skipped _ -> "skipped"
+         | P.Retrying _ -> "retrying"
+         | P.Stopped _ -> "stopped")
+       !seen)
+;;
+
+let body_carries_the_input () =
+  let h = harness () in
+  let p = publisher h in
+  Queue.add (response 200 success_body) h.answers;
+  check_finished "publish" (P.tick p);
+  let json = Yojson.Safe.from_string (List.hd !(h.bodies)) in
+  let input = Yojson.Safe.Util.(json |> member "variables" |> member "input") in
+  let get path = List.fold_left (fun j k -> Yojson.Safe.Util.member k j) input path in
+  Alcotest.(check bool) "accepts breaking changes" true
+    (get [ "experimental_acceptBreakingChanges" ] = `Bool true);
+  Alcotest.(check bool) "supports retry" true (get [ "supportsRetry" ] = `Bool true);
+  Alcotest.(check bool) "schema.sdl" true (get [ "schema"; "sdl" ] = `String sdl);
+  Alcotest.(check bool) "target.byId" true (get [ "target"; "byId" ] = `String target_text)
+;;
+
+let log_text_is_bounded () =
+  let long = String.make 1000 'x' in
+  let text =
+    W.stop_reason_to_string (W.Errors_in_body (List.init 15 (fun _ -> long)))
+  in
+  Alcotest.(check bool) "names the rest" true (contains ~sub:"(+5 more)" text);
+  Alcotest.(check bool) "bounded" true
+    (String.length text
+     < (W.max_logged_messages * (W.max_logged_message_bytes + 2)) + 100)
 ;;
 
 let unknown_answers_stop () =
@@ -208,12 +323,6 @@ let same_schema_skips () =
   Alcotest.(check int) "published to the new target" 2 (requests h)
 ;;
 
-let contains ~sub text =
-  let n = String.length sub in
-  let rec at i = i + n <= String.length text && (String.sub text i n = sub || at (i + 1)) in
-  at 0
-;;
-
 (* Hive stored the version but judged it invalid: the pair is written, as
    the same SDL gets the same answer, and the status says so. *)
 let invalid_success_writes_the_pair () =
@@ -255,6 +364,12 @@ let () =
         ; Alcotest.test_case "GraphQL errors in a 200 stop" `Quick graphql_errors_in_200_stop
         ; Alcotest.test_case "5xx retries" `Quick server_error_retries
         ; Alcotest.test_case "429, busy, no response retry" `Quick busy_and_rate_limit_retry
+        ; Alcotest.test_case "oversized answer stops" `Quick oversized_answer_stops
+        ; Alcotest.test_case "refused record replaces the stop" `Quick
+            refused_record_replaces_the_stop
+        ; Alcotest.test_case "run reports each change once" `Quick run_reports_each_change_once
+        ; Alcotest.test_case "body carries the input" `Quick body_carries_the_input
+        ; Alcotest.test_case "log text is bounded" `Quick log_text_is_bounded
         ; Alcotest.test_case "unknown answers stop" `Quick unknown_answers_stop
         ; Alcotest.test_case "same schema skips" `Quick same_schema_skips
         ; Alcotest.test_case "invalid success writes the pair" `Quick

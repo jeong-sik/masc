@@ -448,6 +448,7 @@ let start_graphql_hive_publish ~sw ~clock ~base_path =
          Masc_http_client.request
            ~clock
            ~timeout_sec:(float_of_int timeout_seconds)
+           ~max_body_bytes:Graphql_hive_schema_publish.max_answer_bytes
            ~method_:`POST
            ~url:(Graphql_hive_settings.Http_url.to_string registry_url)
            ~headers

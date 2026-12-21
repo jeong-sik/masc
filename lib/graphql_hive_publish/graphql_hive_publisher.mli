@@ -10,7 +10,9 @@
       again ({!Graphql_hive_schema_publish.step}).
     - {b Stop.} Any other answer stops. Every period the [hive_registry]
       record is read again; publishing resumes when the record is not the
-      one the stopped attempt used.
+      one the stopped attempt used. A record that no longer reads replaces
+      the stop with {!Waiting_for_token}, and the next readable one
+      publishes.
     - The token is never logged and never put in a status. *)
 
 (** One read of the [hive_registry] record. ['stamp] tells one record from

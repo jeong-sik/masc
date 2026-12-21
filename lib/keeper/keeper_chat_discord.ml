@@ -35,11 +35,6 @@ let send_message ?clock ~token ~channel_id ?reply_to_message_id ~content () =
   in
   send content
 
-(* Truncate to Discord message limit for PATCH edits, with redaction.
-   Cuts on a codepoint boundary so the PATCH body stays valid UTF-8. *)
-let truncate content =
-  Discord_rest_client.truncate_to_limit (Observability_redact.redact_text content)
-
 let redacted_http_url_opt url =
   Keeper_chat_blocks.redacted_http_url_opt
     ~on_drop:(fun reason ->
@@ -51,7 +46,8 @@ let redacted_http_url_opt url =
 let stable_stream_prefix = Keeper_chat_reply_draft.stable_prefix
 
 let streaming_patch_content content =
-  content |> stable_stream_prefix |> truncate
+  content |> stable_stream_prefix |> Observability_redact.redact_text
+  |> Discord_rest_client.truncate_to_limit
 
 (* The tool trail block rides whole on the reply, and the text gives way to
    it: a live draft cuts its text short, and a final reply splits only its
@@ -80,7 +76,9 @@ let live_content ~preview ~trail =
   let preview = Keeper_chat_discord_visuals.preview (stable_stream_prefix preview) in
   live_stable ~preview ~trail
 
-let final_messages ~text ~trail =
+(* A trail carried separately is supplementary. Losing it should surface
+   in diagnostics without retracting a receipt for the entire answer. *)
+let final_parts ~text ~trail =
   let rec chunks acc rest =
     if String.equal rest "" then List.rev acc
     else
@@ -91,16 +89,20 @@ let final_messages ~text ~trail =
   in
   let text_chunks = chunks [] (Observability_redact.redact_text text) in
   match trail with
-  | None -> text_chunks
+  | None -> text_chunks, None
   | Some block ->
       let block = Observability_redact.redact_text block in
       (match List.rev text_chunks with
-       | [] -> [ block ]
+       | [] -> [], Some block
        | last :: earlier ->
            let joined = last ^ "\n" ^ block in
            if String_util.utf8_length joined <= content_limit
-           then List.rev (joined :: earlier)
-           else List.rev (block :: last :: earlier))
+           then List.rev (joined :: earlier), None
+           else text_chunks, Some block)
+
+let final_messages ~text ~trail =
+  let text, activity = final_parts ~text ~trail in
+  text @ Option.to_list activity
 
 let edit_message ?clock ~token ~channel_id ~message_id ~content () =
   match Discord_rest_client.edit_message
@@ -187,8 +189,8 @@ let rich_embeds_of_text text =
    created, and a repeat after it creates a second message. A long tool call
    between a failed POST and the next request can outlast the window. *)
 type create_retry =
-  | Retry_available
-  | Retry_spent
+  | Retry_available of string
+  | Retry_spent of string * string
 
 type reply_message =
   | Not_requested
@@ -198,6 +200,11 @@ type reply_message =
        landed, holding the text that request carried. *)
   | Created of string
     (* Discord answered with this message id. *)
+
+let attempted_content retry content =
+  match retry with
+  | Retry_available first -> String.equal first content
+  | Retry_spent (first, second) -> String.equal first content || String.equal second content
 
 let combine_delivery_results primary overflow =
   match primary with
@@ -260,6 +267,59 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
   let send_reply ~content =
     after_backoff (fun () -> send_message ~reply_to_message_id ~content)
   in
+  let receipt = ref Connector_laws.No_receipt in
+  let record outcome = receipt := Connector_laws.record_part !receipt outcome in
+  let observe ?(may_exist = false) result =
+    record (match result with
+      | Ok () -> Connector_laws.Committed
+      | Error error when not may_exist && Rest.rejected_before_effect error -> No_evidence
+      | Error _ -> Uncertain);
+    result
+  in
+  let finish_receipt ~answer =
+    match !receipt with
+    | No_receipt -> ()
+    | Reply_complete -> on_visible_reply ~answer (Ok ())
+    | Reply_failed failure -> on_visible_reply ~answer:None (Error failure)
+  in
+  let deliver ~message ~nonce ~last_edited_text ~text ~trail =
+    let body, activity = final_parts ~text ~trail in
+    let head content =
+      let patch mid =
+        finally_write (fun () -> edit_message ~message_id:mid ~content)
+      in
+      match message with
+      | Not_requested -> observe (send_reply ~content)
+      | Created mid ->
+        (* A refused PATCH cannot disprove a surviving identical draft.
+           After a lost PATCH acknowledgement the current draft is unknown. *)
+        let may_exist = match last_edited_text with
+          | Some draft -> String.equal draft content
+          | None -> true
+        in
+        observe ~may_exist (patch mid)
+      | Unanswered retry ->
+        (* The nonce can return a shorter draft or a new message containing
+           the full text. Only a successful PATCH confirms the head. *)
+        match finally_write (fun () -> post_reply ~nonce ~content) with
+        | Ok mid -> observe ~may_exist:true (patch mid)
+        | Error error ->
+          Log.Keeper.warn "keeper_chat_discord: final POST failed: %s"
+            (Format.asprintf "%a" Rest.pp_error error);
+          observe ~may_exist:(attempted_content retry content) (Error error)
+    in
+    let rec send_rest = function
+      | [] ->
+        (match activity with
+         | Some content -> send_reply ~content
+         | None -> Ok ())
+      | content :: rest ->
+        Result.bind (observe (send_reply ~content)) (fun () -> send_rest rest)
+    in
+    match body with
+    | [] -> Ok ()
+    | first :: rest -> Result.bind (head first) (fun () -> send_rest rest)
+  in
   let fresh_payload () = Rich.create ?destination ?base_url () in
   let payload = ref (fresh_payload ()) in
   let media_disposition = ref Reply_media.Omit_media in
@@ -267,30 +327,36 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     payload := fresh_payload ();
     media_disposition := Reply_media.Omit_media
   in
-  let flush_payload () =
-    let write = function
-      | Rich.Embed embed -> finally_write (fun () -> send_embed ~reply_to_message_id embed)
-      | Refused error -> Error error
+  let flush_payload ~media_only =
+    let write item =
+      let required = match item with
+        | Rich.Upload (Table_in_upload, _, _) -> true
+        | Upload (Complete_text, _, _) | Embed _ | Refused _ -> media_only
+      in
+      let send request =
+        let result = finally_write request in
+        if required then observe result else result
+      in
+      let refuse error =
+        if required then record Connector_laws.No_evidence;
+        Error error
+      in
+      match item with
+      | Rich.Embed embed -> send (fun () -> send_embed ~reply_to_message_id embed)
+      | Refused error -> refuse error
       | Upload (_, first, rest) ->
-        (match send_files with
-         | Some post ->
-           finally_write (fun () -> post ~reply_to_message_id ~files:(first, rest))
-         | None -> Error (Discord_rest_client.Other
-             { request_id = "discord-reply-media"; reason = "upload transport unavailable"; body_bytes = 0 }))
+        match send_files with
+        | Some post -> send (fun () -> post ~reply_to_message_id ~files:(first, rest))
+        | None -> refuse (Rest.Other
+            { request_id = "discord-reply-media"; reason = "upload transport unavailable"; body_bytes = 0 })
     in
-    let writes = Rich.finish !payload in
-    let result, body = List.fold_left (fun (first, body) item ->
+    Rich.finish !payload
+    |> List.fold_left (fun first item ->
       let outcome = write item in
       Result.iter_error (fun error ->
         Log.Keeper.warn "keeper_chat_discord: rich delivery failed: %s"
-          (Format.asprintf "%a" Discord_rest_client.pp_error error)) outcome;
-      let body = match item with
-        | Rich.Upload (Table_in_upload, _, _) -> combine_delivery_results body outcome
-        | Upload (Complete_text, _, _) | Embed _ | Refused _ -> body
-      in
-      combine_delivery_results first outcome, body) (Ok (), Ok ()) writes
-    in
-    writes <> [], result, body
+          (Format.asprintf "%a" Rest.pp_error error)) outcome;
+      combine_delivery_results first outcome) (Ok ())
   in
   let tool_trail = ref (Keeper_chat_tool_trail.for_channel ()) in
   let activity_error_logged = ref false in
@@ -349,25 +415,24 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
           remember_limit error;
           Log.Keeper.warn "keeper_chat_discord: streaming POST failed: %s"
             (Format.asprintf "%a" Discord_rest_client.pp_error error);
-          (* A definite 429 creates nothing. For an uncertain send, keep
+          (* A definite rejection creates nothing. For an uncertain send, keep
              the same nonce and cap speculative retries at one. *)
           let message =
-            match error with
-            | Rate_limited _ -> Pacing.sent pacing; message
-            | Network _ | Http_status _ | Discord_api _ | Other _ -> Unanswered next
+            if Rest.rejected_before_effect error then (Pacing.sent pacing; message)
+            else Unanswered next
           in
           continue ~ownership ~draft ~message ()
         in
         match message with
-        | (Not_requested | Unanswered (Retry_available | Retry_spent)) when not visible ->
+        | (Not_requested | Unanswered _) when not visible ->
           continue ~ownership ~draft ()
         | Not_requested ->
           (match post_reply ~nonce ~content with
            | Ok mid -> created mid
-           | Error err -> post_failed err ~next:Retry_available)
-        | Unanswered Retry_available ->
+           | Error err -> post_failed err ~next:(Retry_available content))
+        | Unanswered (Retry_available first) ->
           (match post_reply ~nonce ~content with
-           | Error err -> post_failed err ~next:Retry_spent
+           | Error err -> post_failed err ~next:(Retry_spent (first, content))
            | Ok mid ->
              (* A nonce can return the previously landed, shorter draft. *)
              (match edit_message ~message_id:mid ~content with
@@ -378,7 +443,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
                 Log.Keeper.warn "keeper_chat_discord: retried POST PATCH failed: %s"
                   (Format.asprintf "%a" Discord_rest_client.pp_error error);
                 continue ~ownership ~draft ~message:(Created mid) ~held_narration:true ()))
-        | Unanswered Retry_spent -> continue ~ownership ~draft ()
+        | Unanswered (Retry_spent _) -> continue ~ownership ~draft ()
         | Created mid ->
           if String.length content = 0 || last_edited_text = Some content then
             continue ~ownership ~draft ()
@@ -426,7 +491,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
                      failed (msg=%s): %s"
                     mid
                     (Format.asprintf "%a" Discord_rest_client.pp_error err))
-         | Not_requested | Unanswered (Retry_available | Retry_spent) -> ());
+         | Not_requested | Unanswered _ -> ());
         on_send_result
           (Error
              (Discord_rest_client.Other
@@ -456,95 +521,37 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         continue ()
     | Run_finished { run_id = _ } ->
         let trail = Keeper_chat_tool_trail.fenced !tool_trail in
-        let delivered_messages text = final_messages ~text ~trail in
-        let deliver messages =
-          let rec send_rest = function
-            | [] -> Ok ()
-            | content :: rest ->
-                Result.bind (send_reply ~content) (fun () -> send_rest rest)
-          in
-          match message, messages with
-          | _, [] -> Ok ()
-          | Not_requested, all ->
-              (* No request of this reply was sent, so Discord holds nothing
-                 a nonce could return in place of this message. *)
-              send_rest all
-          | Unanswered (Retry_available | Retry_spent), head :: rest ->
-              (* An earlier POST of this reply may have landed. Asking again
-                 with the reply's nonce returns that message while Discord's
-                 window lasts, and the PATCH writes the complete text over the
-                 partial text it may hold. Past the window Discord creates a
-                 second message. *)
-              let head_result =
-                match finally_write (fun () -> post_reply ~nonce ~content:head) with
-                | Ok mid ->
-                    finally_write (fun () -> edit_message ~message_id:mid ~content:head)
-                | Error err ->
-                    Log.Keeper.warn
-                      "keeper_chat_discord: final POST failed: %s"
-                      (Format.asprintf "%a" Discord_rest_client.pp_error err);
-                    Error err
-              in
-              Result.bind head_result (fun () -> send_rest rest)
-          | Created mid, head :: rest ->
-              (* Bound first: OCaml evaluates arguments right to left, and
-                 the rest must not reach the channel before its head. *)
-              let head_result =
-                finally_write (fun () -> edit_message ~message_id:mid ~content:head)
-              in
-              Result.bind head_result (fun () -> send_rest rest)
-        in
-        let text_result, reply_text, visible =
+        let deliver text = deliver ~message ~nonce ~last_edited_text ~text ~trail in
+        let text_result, reply_text, media_only =
           match Keeper_chat_reply_draft.final draft with
           | Some (Keeper_chat_blocks.Connector_text text) ->
-              let content =
-                match !media_disposition with
-                | Reply_media.Omit_media -> text
-                | Include_media -> Rich.project !payload text
-              in
-              deliver (delivered_messages content), Some text, true
+            let content = match !media_disposition with
+              | Reply_media.Omit_media -> text
+              | Include_media -> Rich.project !payload text
+            in
+            deliver content, Some text, false
           | Some (Keeper_chat_blocks.Connector_status { kind }) ->
-              deliver
-                (delivered_messages
-                   (Keeper_chat_blocks.status_kind_connector_text kind)),
-              None, true
+            deliver (Keeper_chat_blocks.status_kind_connector_text kind), None, false
           | Some Keeper_chat_blocks.Connector_no_visible_reply | None ->
-              (* The turn left no answer in this channel: an external effect
-                 delivered it elsewhere, the Keeper chose silence, or the run
-                 ended without one. A draft holding narration goes away. A
-                 POST that failed without an id may still have landed; it is
-                 left as it is rather than asked for again, since a nonce
-                 past Discord's window would create a message only to delete
-                 it. *)
-              let cleanup =
-                match message with
-                | Created mid -> finally_write (fun () -> delete_message ~message_id:mid)
-                | Not_requested | Unanswered (Retry_available | Retry_spent) ->
-                    Ok ()
-              in
-              cleanup, None, false
+            (* Cleanup is operator evidence only. Never reissue a lost
+               preview just to delete it after the nonce may have expired. *)
+            let cleanup = match message with
+              | Created mid -> finally_write (fun () -> delete_message ~message_id:mid)
+              | Not_requested | Unanswered _ -> Ok ()
+            in
+            cleanup, None, true
         in
-        (* No rich write escapes a retired attempt. Materialize derived
-           blocks only once, after the final answer reached Discord. *)
-        let sent_rich, rich_delivery, table_delivery =
+        let rich_delivery =
           match !media_disposition with
-          | Reply_media.Omit_media -> false, Ok (), Ok ()
-          | Include_media when visible && Result.is_error text_result -> false, Ok (), Ok ()
+          | Reply_media.Omit_media -> Ok ()
+          | Include_media when not media_only && !receipt <> Reply_complete -> Ok ()
           | Include_media ->
             Option.iter (fun text ->
               List.iter (Rich.embed !payload) (rich_embeds_of_text text)) reply_text;
-            flush_payload ()
+            flush_payload ~media_only
         in
-        let final_result = combine_delivery_results text_result rich_delivery in
-        on_send_result final_result;
-        let answer_result = combine_delivery_results text_result table_delivery in
-        let answer =
-          match answer_result with
-          | Ok () -> Keeper_chat_reply_draft.answer_turn draft
-          | Error _ -> None
-        in
-        if visible then on_visible_reply ~answer answer_result
-        else if sent_rich then on_visible_reply ~answer:None rich_delivery;
+        on_send_result (combine_delivery_results text_result rich_delivery);
+        finish_receipt ~answer:(Keeper_chat_reply_draft.answer_turn draft);
         Keeper_chat_events.reader_gone events
     | External_effect_completed _ ->
         (* Reply_details names what the run delivers. A settled effect left
@@ -552,22 +559,10 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
            leaves its status here. *)
         continue ()
     | Event_error { issue; _ } ->
-        let content = Keeper_chat_run_signal.failure_notice issue in
-        let result =
-          match message with
-          | Created mid ->
-              (* The draft becomes the error notice, so narration does not
-                 stay above it. *)
-              finally_write (fun () ->
-                edit_message ~message_id:mid ~content:(truncate content))
-          | Not_requested -> send_reply ~content
-          | Unanswered (Retry_available | Retry_spent) ->
-              Result.bind
-                (finally_write (fun () -> post_reply ~nonce ~content))
-                (fun mid -> finally_write (fun () -> edit_message ~message_id:mid ~content))
-        in
+        let text = Keeper_chat_run_signal.failure_notice issue in
+        let result = deliver ~message ~nonce ~last_edited_text ~text ~trail:None in
         on_send_result result;
-        on_visible_reply ~answer:None result;
+        finish_receipt ~answer:None;
         Keeper_chat_events.reader_gone events
     | Run_started { run_id = _; thread_id = _ } ->
         Pacing.restart pacing;

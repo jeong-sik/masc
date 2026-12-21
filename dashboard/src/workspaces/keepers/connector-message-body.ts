@@ -18,10 +18,10 @@ interface Column extends DataTableColumn<Row> {
 
 function column(
   id: number, header: string, numeric: boolean, accessor: Column['accessor'],
-  muted?: (row: Row) => boolean | undefined,
+  muted?: (row: Row) => boolean | undefined, headerMuted = false,
 ): Column {
   return {
-    id: String(id), header, sortable: true, numeric, accessor,
+    id: String(id), header, headerMuted, sortable: true, numeric, accessor,
     cell: row => html`<bdi className=${muted?.(row) ? 'ct-cell-muted' : undefined}>${accessor(row)}</bdi>`,
     ...(numeric && { sortUndefined: 'last', sortValue: (row: Row) => {
       const value = accessor(row)
@@ -39,8 +39,8 @@ function tableData(block: ChatChartBlock | ReceiptTable) {
     : block.series.reduce((n, series) => Math.max(n, series.values.length), 0)
   const rows = Array.from({ length: count }, (_, index) => ({ index }))
   const columns = block.t === 'table'
-    ? block.head.map((header, i) => column(i, header, count > 0 && block.rows.every(row => row[i]?.numeric),
-        row => block.rows[row.index]?.[i]?.value, row => block.rows[row.index]?.[i]?.muted))
+    ? block.head.map((header, i) => column(i, header.value, count > 0 && block.rows.every(row => row[i]?.numeric),
+        row => block.rows[row.index]?.[i]?.value, row => block.rows[row.index]?.[i]?.muted, header.muted))
     : [
         column(0, block.xLabel || '항목', false, row => block.labels?.[row.index] ?? `#${row.index + 1}`),
         ...block.series.map((s, i) => column(i + 1, s.label, true, row => s.values[row.index])),

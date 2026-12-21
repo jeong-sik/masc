@@ -108,7 +108,7 @@ describe('Connector message documents', () => {
     const blocks = [
       { t: 'ul', items: ['첫째 항목', '&lt;img src=invalid&gt;'] },
       { t: 'callout', severity: 'warn', text: '일부 누락 &amp; 보류' },
-      { t: 'table', head: ['상태'], rows: [[{ v: '집계 중', muted: true }]] },
+      { t: 'table', head: [{ v: '상태', muted: true }], rows: [[{ v: '집계 중', muted: true }]] },
       { t: 'callout', severity: 'unknown', text: 'unknown tone' },
       { t: 'ul', items: ['malformed', null] },
     ]
@@ -121,6 +121,7 @@ describe('Connector message documents', () => {
     expect(page.queryByRole('img')).toBeNull()
     expect(page.getByRole('note').textContent).toContain('일부 누락 & 보류')
     expect(page.getByRole('note').getAttribute('data-tone')).toBe('warn')
+    expect(page.getByRole('columnheader').getAttribute('data-muted')).toBe('true')
     expect(page.getByText('집계 중').classList.contains('ct-cell-muted')).toBe(true)
     expect(page.queryByText('unknown tone')).toBeNull()
   })

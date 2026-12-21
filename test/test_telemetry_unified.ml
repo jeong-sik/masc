@@ -2017,6 +2017,181 @@ let test_trajectory_cache_prunes_deleted_rows_and_writes_0600 () =
   Alcotest.(check int) "live file recomputed after legacy miss" 1
     count_after_legacy
 
+let trajectory_cache_rows_by_path cache_file =
+  match Yojson.Safe.from_file cache_file with
+  | `Assoc fields ->
+    (match List.assoc_opt "rows" fields with
+     | Some (`List rows) ->
+       List.map
+         (function
+           | `Assoc row ->
+             let path =
+               match List.assoc_opt "path" row with
+               | Some (`String p) -> p
+               | _ -> Alcotest.fail "expected string path field"
+             in
+             path, row
+           | _ -> Alcotest.fail "expected row object")
+         rows
+     | _ -> Alcotest.fail "expected rows list")
+  | _ -> Alcotest.fail "expected versioned trajectory cache object"
+
+let test_save_trajectory_cache_merges_untouched_disk_rows_and_prunes_deleted () =
+  Telemetry_unified.For_testing.reset_trajectory_summary_cache_for_testing ();
+  let dir_disk = tmpdir "telem_traj_merge_disk" in
+  let dir_mem = tmpdir "telem_traj_merge_mem" in
+  let root_disk = masc_root dir_disk in
+  let root_mem = masc_root dir_mem in
+  let bob_dir = Filename.concat root_disk "trajectories/bob" in
+  let charlie_dir = Filename.concat root_disk "trajectories/charlie" in
+  let alice_dir = Filename.concat root_mem "trajectories/alice" in
+  Fs_compat.mkdir_p bob_dir;
+  Fs_compat.mkdir_p charlie_dir;
+  Fs_compat.mkdir_p alice_dir;
+  let bob_trace = Filename.concat bob_dir "trace-bob.jsonl" in
+  let charlie_trace = Filename.concat charlie_dir "trace-charlie.jsonl" in
+  let alice_trace = Filename.concat alice_dir "trace-alice.jsonl" in
+  Fs_compat.append_lines bob_trace (trajectory_row ~ts:100.0 ~tool_name:"tool_bob");
+  Fs_compat.append_lines charlie_trace (trajectory_row ~ts:150.0 ~tool_name:"tool_charlie");
+  Fs_compat.append_lines alice_trace (trajectory_row ~ts:200.0 ~tool_name:"tool_alice_1");
+  let cache_file = Filename.concat dir_disk "trajectory-cache.json" in
+  let warm_disk, _ =
+    Telemetry_unified.For_testing.trajectory_tool_call_summary_stats
+      ~masc_root:root_disk
+  in
+  Alcotest.(check int) "warm disk keepers count" 2 warm_disk;
+  (match Telemetry_unified.save_trajectory_summary_cache ~path:cache_file with
+   | Ok () -> ()
+   | Error detail -> Alcotest.failf "initial save failed: %s" detail);
+  (* Also seed a stale disk row for alice so we confirm memory wins on overlap. *)
+  let alice_st = Unix.stat alice_trace in
+  let seeded_json =
+    match Yojson.Safe.from_file cache_file with
+    | `Assoc fields ->
+      let rows =
+        match List.assoc_opt "rows" fields with
+        | Some (`List rows) -> rows
+        | _ -> Alcotest.fail "expected rows list"
+      in
+      let stale_alice =
+        `Assoc
+          [ "path", `String alice_trace
+          ; "dev", `Int alice_st.Unix.st_dev
+          ; "ino", `Int alice_st.Unix.st_ino
+          ; "boundary", `Int alice_st.Unix.st_size
+          ; "tool_calls", `Int 99
+          ; "latest_ts", `Float 199.0
+          ]
+      in
+      `Assoc
+        (List.map
+           (fun (k, v) -> if String.equal k "rows" then k, `List (stale_alice :: rows) else k, v)
+           fields)
+    | _ -> Alcotest.fail "expected versioned trajectory cache object"
+  in
+  Fs_compat.save_file cache_file (Yojson.Safe.to_string seeded_json);
+  Sys.remove charlie_trace;
+  Telemetry_unified.For_testing.reset_trajectory_summary_cache_for_testing ();
+  let warm_mem, _ =
+    Telemetry_unified.For_testing.trajectory_tool_call_summary_stats
+      ~masc_root:root_mem
+  in
+  Alcotest.(check int) "warm memory keeper count" 1 warm_mem;
+  (match Telemetry_unified.save_trajectory_summary_cache ~path:cache_file with
+   | Ok () -> ()
+   | Error detail -> Alcotest.failf "merged save failed: %s" detail);
+  let version, saved_paths = trajectory_cache_version_and_paths cache_file in
+  Alcotest.(check int) "cache version stays 2" 2 version;
+  Alcotest.(check (list string))
+    "untouched live disk row preserved, deleted row pruned, memory row included"
+    (List.sort String.compare [ alice_trace; bob_trace ])
+    (List.sort String.compare saved_paths);
+  let rows_by_path = trajectory_cache_rows_by_path cache_file in
+  let alice_row = List.assoc alice_trace rows_by_path in
+  let alice_calls =
+    match List.assoc_opt "tool_calls" alice_row with
+    | Some (`Int n) -> n
+    | _ -> Alcotest.fail "expected int tool_calls for alice"
+  in
+  Alcotest.(check int) "in-memory row wins over stale disk row" 1 alice_calls;
+  let has_finite_float row key =
+    match List.assoc_opt key row with
+    | Some (`Float f) -> Float.is_finite f
+    | Some (`Int _) -> true
+    | Some _ | None -> false
+  in
+  Alcotest.(check bool) "alice row persists mtime" true (has_finite_float alice_row "mtime");
+  Alcotest.(check bool) "alice row persists ctime" true (has_finite_float alice_row "ctime")
+
+let test_restored_trajectory_row_rescans_on_same_size_mtime_change () =
+  Telemetry_unified.For_testing.reset_trajectory_summary_cache_for_testing ();
+  let dir = tmpdir "telem_traj_mtime_rescan" in
+  let root = masc_root dir in
+  let keeper_dir = Filename.concat root "trajectories/alice" in
+  Fs_compat.mkdir_p keeper_dir;
+  let trace = Filename.concat keeper_dir "trace-1.jsonl" in
+  Fs_compat.append_lines trace (trajectory_row ~ts:100.0 ~tool_name:"tool_a");
+  let warm, _ =
+    Telemetry_unified.For_testing.trajectory_tool_call_summary_stats
+      ~masc_root:root
+  in
+  Alcotest.(check int) "warm count" 1 warm;
+  let cache_file = Filename.concat dir "trajectory-cache.json" in
+  (match Telemetry_unified.save_trajectory_summary_cache ~path:cache_file with
+   | Ok () -> ()
+   | Error detail -> Alcotest.failf "save failed: %s" detail);
+  (* Tamper the saved count so a stale restored hit would return 77 instead of 1. *)
+  let tampered_json =
+    match Yojson.Safe.from_file cache_file with
+    | `Assoc fields ->
+      `Assoc
+        (List.map
+           (fun (k, v) ->
+              if not (String.equal k "rows")
+              then k, v
+              else (
+                match v with
+                | `List rows ->
+                  k,
+                  `List
+                    (List.map
+                       (function
+                         | `Assoc row ->
+                           `Assoc
+                             (List.map
+                                (fun (rk, rv) ->
+                                   if String.equal rk "tool_calls" then rk, `Int 77 else rk, rv)
+                                row)
+                         | other -> other)
+                       rows)
+                | other -> k, other))
+           fields)
+    | _ -> Alcotest.fail "expected versioned trajectory cache object"
+  in
+  Fs_compat.save_file cache_file (Yojson.Safe.to_string tampered_json);
+  let st_before = Unix.stat trace in
+  let shifted = st_before.Unix.st_mtime +. 5.0 in
+  Unix.utimes trace shifted shifted;
+  let st_after = Unix.stat trace in
+  Alcotest.(check int) "same dev" st_before.Unix.st_dev st_after.Unix.st_dev;
+  Alcotest.(check int) "same ino" st_before.Unix.st_ino st_after.Unix.st_ino;
+  Alcotest.(check int) "exact same byte length" st_before.Unix.st_size st_after.Unix.st_size;
+  Alcotest.(check bool) "mtime changed" true
+    (not (Float.equal st_before.Unix.st_mtime st_after.Unix.st_mtime));
+  Telemetry_unified.For_testing.reset_trajectory_summary_cache_for_testing ();
+  (match Telemetry_unified.load_trajectory_summary_cache ~path:cache_file with
+   | Ok rows -> Alcotest.(check int) "restored row loaded" 1 rows
+   | Error detail -> Alcotest.failf "load failed: %s" detail);
+  let rescans_before = trajectory_rescan_metric () in
+  let after, latest =
+    Telemetry_unified.For_testing.trajectory_tool_call_summary_stats
+      ~masc_root:root
+  in
+  Alcotest.(check int) "same-size mtime change triggers rescan" 1 after;
+  Alcotest.(check (option (float 0.001))) "latest ts recomputed" (Some 100.0) latest;
+  Alcotest.(check bool) "rescan metric incremented" true
+    (trajectory_rescan_metric () >= rescans_before +. 1.0)
+
 (* ── Runner ──────────────────────────────────────── *)
 
 let test_summary_policy_deadline_and_failed_read_recovery () =
@@ -2160,6 +2335,14 @@ let () =
           Alcotest.test_case
             "trajectory cache prunes deleted rows and writes 0o600"
             `Quick test_trajectory_cache_prunes_deleted_rows_and_writes_0600;
+          Alcotest.test_case
+            "save trajectory cache merges untouched disk rows and prunes deleted"
+            `Quick
+            test_save_trajectory_cache_merges_untouched_disk_rows_and_prunes_deleted;
+          Alcotest.test_case
+            "restored trajectory row rescans on same-size mtime change"
+            `Quick
+            test_restored_trajectory_row_rescans_on_same_size_mtime_change;
           Alcotest.test_case "replay retention selected sources" `Quick
             test_replay_retention_lists_selected_sources;
         ] );

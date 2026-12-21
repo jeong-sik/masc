@@ -159,6 +159,15 @@ val decide_presser
 (** No access on a disconnected app or a changed installation. *)
 val installed_workspace : Authz_zone.trusted -> keeper:string -> string option
 
+val same_workspace
+  :  workspace:string
+  -> sender_team_id:string option
+  -> direct_messages_team_id:string option
+  -> team_id:string option
+  -> bool
+(** Require a known sender workspace and a matching route. When both
+    envelope and DM coordinates exist, both must agree with the installation. *)
+
 val may_post_reply
   :  Runtime_account_access.keeper_access_environment
   -> keeper:string

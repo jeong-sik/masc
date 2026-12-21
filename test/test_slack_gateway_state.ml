@@ -1282,7 +1282,7 @@ let test_the_apps_own_dm_reply_starts_nothing () =
    under every policy, naming its thread, when it was pressed and the
    workspace the wrapper names. The wire shape is the one the test app
    received (§6). *)
-let wire_stop =
+let stop_envelope user =
   `Assoc
     [ ("type", `String "events_api")
     ; ("envelope_id", `String "ESTOP")
@@ -1294,7 +1294,7 @@ let wire_stop =
             , `Assoc
                 [ ("type", `String "agent_session_stopped")
                 ; ("channel", `String "D1")
-                ; ("user", `String "U9")
+                ; ("user", user)
                 ; ("thread_ts", `String "1700000000.000700")
                 ; ("streaming_message_ts", `List [])
                 ; ("event_ts", `String "1700000010.000100")
@@ -1302,12 +1302,18 @@ let wire_stop =
           ] )
     ]
 
+let wire_stop = stop_envelope (`String "U9")
+
 let test_the_stop_button_reaches_the_host () =
+  (match S.parse_envelope ~bot_user_id:None (stop_envelope `Null) with
+   | Ok { S.event = Some (S.Ignored_event _); _ } -> ()
+   | Ok _ | Error _ -> fail "a stop without an actor must be acknowledged and ignored");
   (match S.parse_envelope ~bot_user_id:None wire_stop with
    | Ok
        { S.event =
-           Some (S.Agent_session_stopped { channel_id; thread_ts; event_ts; team_id })
+           Some (S.Agent_session_stopped { user_id; channel_id; thread_ts; event_ts; team_id })
        ; _ } ->
+     check string "who pressed stop" "U9" user_id;
      check string "the session's channel" "D1" channel_id;
      check string "the session's thread" "1700000000.000700" thread_ts;
      check string "when it was pressed" "1700000010.000100" event_ts;
@@ -1340,14 +1346,16 @@ let clicked_value rating =
       block |> member "elements" |> index 0 |> member button |> member "value"
       |> to_string)
 
-let wire_interactive ?(action_id = Slack_feedback.action_id) ~action_type ~value () =
+let wire_interactive ?(action_id = Slack_feedback.action_id)
+    ?(actor = `Assoc [ ("id", `String "U9"); ("team_id", `String "T0HOME") ])
+    ~action_type ~value () =
   `Assoc
     [ ("type", `String "interactive")
     ; ("envelope_id", `String "ECLICK")
     ; ( "payload"
       , `Assoc
           [ ("type", `String "block_actions")
-          ; ("user", `Assoc [ ("id", `String "U9"); ("team_id", `String "T0HOME") ])
+          ; ("user", actor)
           ; ("team", `Assoc [ ("id", `String "T1") ])
           ; ( "container"
             , `Assoc
@@ -1375,8 +1383,10 @@ let test_a_feedback_click_reaches_the_host () =
       (match S.parse_envelope ~bot_user_id:None wire with
        | Ok
            { S.event =
-               Some (S.Feedback_given { feedback; channel_id; message_ts; team_id })
+               Some (S.Feedback_given { feedback; user_id; user_team_id; channel_id; message_ts; team_id })
            ; _ } ->
+         check string "who rated" "U9" user_id;
+         check (option string) "the actor's own workspace" (Some "T0HOME") user_team_id;
          check string "the Keeper that answered" "sol" feedback.keeper_name;
          check string "the turn it answered" "trace-7#3"
            (Ids.Turn_ref.to_string feedback.turn);
@@ -1388,9 +1398,16 @@ let test_a_feedback_click_reaches_the_host () =
          check (option string) "the payload's workspace" (Some "T1") team_id
        | Ok _ -> fail "a feedback click decodes as feedback"
        | Error e -> failf "feedback parse error: %s" e);
-      check (list string) "a click reaches the host under any policy"
-        [ "emit_event" ] (step_wire ~policy:(S.User_only "UOWNER") wire))
+      check (list string) "feedback is acknowledged before the owner lookup"
+        [ "send_ack"; "emit_event" ] (step_wire ~policy:(S.User_only "UOWNER") wire))
     [ Slack_feedback.Good; Slack_feedback.Bad ];
+  List.iter (fun actor ->
+    check (list string) "no rating without an explicit actor and home team"
+      [ "send_ack"; "log" ]
+      (step_wire ~policy:S.All
+         (wire_interactive ~actor ~action_type:"feedback_buttons"
+            ~value:(clicked_value Slack_feedback.Good) ())))
+    [ `Null; `Assoc [ "id", `String "U9" ]; `Assoc [ "team_id", `String "T1" ] ];
   check (list string) "another block action is acknowledged only" [ "send_ack"; "log" ]
     (step_wire ~policy:S.All
        (wire_interactive ~action_type:"button" ~value:"anything" ()));

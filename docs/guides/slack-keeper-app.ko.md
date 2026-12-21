@@ -44,7 +44,7 @@ Keeper 설정에서 처음 Slack OAuth 인증을 마친 관리자가 그 앱의 
 | `app_mention`, `message.channels`, `message.groups`, `message.im` | 글을 받는다 |
 | `message.mpim` | 그룹 DM 의 글을 받는다. 채널처럼 앱을 부른 글과, Keeper 가 들어간 스레드의 글에 답한다 |
 | `reaction_added` | Keeper 가 쓴 글에 사람이 이모지를 달면 Keeper 가 그 글의 스레드에서 턴을 연다. `trigger_policy` 가 `mention_only` 이면 열지 않는다. 다른 글의 반응은 세기만 한다 |
-| `agent_session_stopped` | Slack 의 중지 버튼으로 진행 중인 턴을 멈춘다 |
+| `agent_session_stopped` | 주인이 같은 스레드에서 요청한 작업을 중지한다 |
 | `app_home_opened` | 메시지 탭을 열면 추천 질문을 보인다 |
 | `app_context_changed` | 사람이 보고 있는 채널을 Keeper 에게 알려 준다 |
 | `agent_session_title_changed` | 대화 제목이 바뀐 것을 받는다 |
@@ -306,13 +306,20 @@ Keeper 지시문은 두 walk 에 늘 들어간다. 손님을 받는 Keeper 의 �
 | DM, 멘션, 참여한 스레드의 답글 | Keeper 턴 | 해당 손님과의 대화 | 본인에게만 안내 |
 | 그 밖의 채널 글 | 관찰 | 무시 | 무시 |
 | 메시지 탭을 열 때 | 추천 질문 | 무시 | 무시 |
-| 운영 Keeper의 도구 승인 | 등록된 주인만 판단 | 거절 | 거절 |
+| 중지 버튼 | 같은 스레드에서 직접 요청한 작업만 중지 | 무시 | 무시 |
+| 답변의 좋은 점·아쉬운 점 버튼 | 운영 지표에 반영 | 무시 | 무시 |
+| 운영 Keeper의 질문에 답하기 | 등록된 선택지로 답변 | 거절 | 거절 |
+| 운영 Keeper의 도구 승인 | 주인과의 DM에서만 표시 | 거절 | 거절 |
 | 손님 코드 발급·폐기 및 허락 취소 | 대시보드에서 가능 | 거절 | 거절 |
 
 개인 Keeper의 도구 승인은 대시보드 또는 TUI에서 한다. 주인에게도 대시보드의 턴 권한과 Keeper 관리 권한이 필요하다.
 계정 관리가 꺼져 있거나 인증 기록을 확인할 수 없을 때 Slack에 턴 권한을 부여하지 않는다.
 손님이 코드를 받을 수 있을 때만 초대를 안내한다. 같은 워크스페이스에서는 등록된 Slack 주인을 멘션한다.
 손님 메시지를 처리할 때와 답을 보낼 때 처음 받은 허락의 ID를 확인한다. 허락을 취소한 뒤 새로 초대해도 예전 요청은 처리하지 않는다.
+
+[중지 이벤트](https://docs.slack.dev/reference/events/agent_session_stopped/)는 Slack이 기록한 시각을 기준으로 처리한다.
+연결이 끊겼다가 늦게 도착한 중지 신호로는 그 뒤에 보낸 메시지를 취소하지 않는다.
+이전 앱에서 보낸 클릭이나 작성자의 워크스페이스를 확인할 수 없는 과거 기록은 변경하지 않는다.
 
 ### 어떤 글이 턴이 되나 (`trigger_policy`)
 
@@ -325,7 +332,7 @@ Keeper 지시문은 두 walk 에 늘 들어간다. 손님을 받는 Keeper 의 �
 | `all` | 사람이 쓴 모든 글 | 모두 턴 | 턴 |
 | `user_only:<U…>` | 그 사람이 쓴 모든 글 | 그 사람의 글만 | 그 사람의 이모지만 턴 |
 
-- 턴이 되지 않은 채널 글은 Keeper 의 기록에 남고, Keeper 는 깨어나 그 글을 볼지 스스로 정한다(위 「그 밖의 채널 글」).
+- 주인의 글 중 턴이 되지 않은 채널 글은 관찰 기록으로 남는다. 손님과 그 밖의 사람의 글은 관찰 기록에 남지 않는다.
 - 이 표를 통과한 글도 「누가 대화할 수 있나」를 한 번 더 지난다.
 
 서버 쪽 설정과 상태 값은 [CONNECTOR-CONFIG-SCHEMA.md](../CONNECTOR-CONFIG-SCHEMA.md) 의 Slack 절에 있다.
@@ -370,4 +377,4 @@ masc 가 더는 읽지 않는 것이다.
 | 아무 반응이 없다 | 채널에 앱이 있는지, `trigger_policy`, 채널이면 멘션했는지 |
 | 손님에게 패치대로 답하지 않는다 | 패치베이의 「설정 오류」에 그 패치가 있는지, `enabled = true` 인지, 파일의 Keeper 이름이 맞는지 |
 | 손님에게 늘 「지금은 답할 수 없습니다.」 | 서버 로그의 `slack guest got no answer from the patch` 줄. 막은 까닭이나 실패 까닭이 적혀 있다 |
-| 도구 승인 버튼이 안 뜬다 | Operator Keeper 인지. Person Keeper 는 대시보드나 TUI 에서 승인한다 |
+| 도구 승인 버튼이 안 뜬다 | 운영 Keeper와 등록된 주인의 DM인지 확인한다. 채널과 개인 Keeper의 승인은 대시보드나 TUI에서 한다 |

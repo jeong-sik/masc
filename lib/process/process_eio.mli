@@ -566,7 +566,9 @@ val run_pipeline_observed :
   (completion * string * string, string) result
 (** Run [first] and the remaining stages. [Child_status] carries the
     rightmost failing status, or exit zero when all stages succeeded.
-    [Deadline_expired] concerns the pipeline as a whole. *)
+    [Deadline_expired] concerns the pipeline as a whole, including pipe
+    setup and any switch to Unix. [Timeout_origin.Spawn] lasts until
+    every stage has a process handle. *)
 
 val run_argv_pipeline_with_status_split :
   ?timeout_sec:float ->

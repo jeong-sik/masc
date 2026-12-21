@@ -45,27 +45,48 @@ let finish_execute_stream ~keeper_name ~stream_id ~task_id ~ended ~status =
 type command_observation =
   | Command_result_observed
   | Command_request_not_sent
+  | Command_refused of string  (* The shim's reason. *)
   | Command_effect_unknown
 
-(* A failed stage that never sent its request is pre-effect only when no
-   other stage in this dispatch might have run. A missing optional receipt
-   can coexist with a valid process trailer and is not a transport failure. *)
+(* How far the run got, by the shim's own receipt. A shim error alone does not
+   say: it also reports output the shim could not deliver after the program
+   ran. *)
+let program_never_started = function
+  | Exec_ssh_protocol.Refused
+  | Exec_ssh_protocol.Refused_socket
+  | Exec_ssh_protocol.Refused_write
+  | Exec_ssh_protocol.Setup_failed
+  | Exec_ssh_protocol.Exec_failed -> true
+  | Exec_ssh_protocol.Sandbox_applied
+  | Exec_ssh_protocol.Child_ack_unavailable -> false
+;;
+
+(* A failed stage whose request was not sent, or that the shim refused before
+   its program started, is pre-effect only when no other stage in this dispatch
+   might have run. A missing optional receipt can coexist with a valid process
+   trailer and is not a transport failure. *)
 let command_observation receipts =
-  let not_sent, unknown, other =
-    List.fold_left (fun (not_sent, unknown, other) -> function
+  let refusal, not_sent, unknown, other =
+    List.fold_left (fun (refusal, not_sent, unknown, other) -> function
       | Keeper_sandbox_remote.Execution_unavailable
-          (Request_not_sent | Request_withheld_at_deadline) -> true, unknown, other
-      | Execution_unavailable (Transport_unavailable _ | Shim_refused_without_receipt) ->
-        not_sent, true, other
+          (Request_not_sent | Request_withheld_at_deadline) -> refusal, true, unknown, other
+      | Execution_observed
+          ( { Exec_ssh_protocol.boundary; _ }
+          , { Exec_ssh_protocol.shim_error = Some reason; _ } )
+        when program_never_started boundary -> Some reason, not_sent, unknown, other
+      | Execution_unavailable (Transport_unavailable _ | Shim_refused_without_receipt)
       | Execution_observed (_, { Exec_ssh_protocol.shim_error = Some _; _ }) ->
-        not_sent, true, other
+        refusal, not_sent, true, other
       | Execution_unavailable (Peer_receipt_missing | Invalid_receipt _)
-      | Execution_observed _ -> not_sent, unknown, true)
-      (false, false, false) receipts
+      | Execution_observed _ -> refusal, not_sent, unknown, true)
+      (None, false, false, false) receipts
   in
-  if unknown || (not_sent && other) then Command_effect_unknown
-  else if not_sent then Command_request_not_sent
-  else Command_result_observed
+  if unknown || (other && (not_sent || Option.is_some refusal))
+  then Command_effect_unknown
+  else (
+    match refusal with
+    | Some reason -> Command_refused reason
+    | None -> if not_sent then Command_request_not_sent else Command_result_observed)
 ;;
 
 let answer_of_output output_text =
@@ -855,6 +876,7 @@ let handle_tool_execute_typed
                   let outcome = match command_observation receipts with
                     | Command_result_observed -> "observation_ended"
                     | Command_request_not_sent -> "request_not_sent"
+                    | Command_refused _ -> "refused"
                     | Command_effect_unknown -> "unknown"
                   in
                   finish outcome;
@@ -1228,13 +1250,16 @@ let handle_tool_execute_typed
             let observation = command_observation dispatch_receipts in
             let effect_disposition = match observation with
               | Command_result_observed -> Tool_result.Proven_post_effect
-              | Command_request_not_sent -> Tool_result.Proven_pre_effect
+              | Command_request_not_sent | Command_refused _ -> Tool_result.Proven_pre_effect
               | Command_effect_unknown -> Tool_result.Effect_outcome_unknown
             in
-            let transport_failure = match observation with
+            let dispatch_failure = match observation with
               | Command_result_observed -> None
               | Command_request_not_sent -> Some
                   "The execution request was not sent to the endpoint. No command effect was started by this request."
+              | Command_refused reason -> Some
+                  ("The endpoint refused to start the command, so nothing ran: "
+                   ^ redact_execute_text output_redaction reason)
               | Command_effect_unknown -> Some
                   "The endpoint did not provide a trustworthy command result. The remote effect may have happened; inspect its state before deciding whether to run it again."
             in
@@ -1242,6 +1267,7 @@ let handle_tool_execute_typed
               match observation with
               | Command_result_observed -> exit_report.Keeper_tool_execute_exit_report.status
               | Command_request_not_sent -> `Assoc [ "outcome", `String "request_not_sent" ]
+              | Command_refused _ -> `Assoc [ "outcome", `String "refused" ]
               | Command_effect_unknown -> `Assoc [ "outcome", `String "unknown" ]
             in
             Log.Keeper.info
@@ -1271,10 +1297,10 @@ let handle_tool_execute_typed
                  "execute output callback failed keeper=%s: %s"
                  meta.name
                  (Printexc.to_string exn));
-            let succeeded = Option.is_none transport_failure && exit_report.Keeper_tool_execute_exit_report.ok in
+            let succeeded = Option.is_none dispatch_failure && exit_report.Keeper_tool_execute_exit_report.ok in
             let timeout_fields = match observation with
               | Command_result_observed -> exit_report.Keeper_tool_execute_exit_report.timeout_fields
-              | Command_request_not_sent | Command_effect_unknown -> [] in
+              | Command_request_not_sent | Command_refused _ | Command_effect_unknown -> [] in
             (* The result this call answers with, for the output fields a
                publication chose. *)
             let answer_with (publication : Keeper_execute_output_files.publication)
@@ -1320,7 +1346,7 @@ let handle_tool_execute_typed
                    @ completeness_evidence
                    @ sandbox_extra_fields)
               in
-              match transport_failure with
+              match dispatch_failure with
               | Some message ->
                 Tool_result.make_err
                   ~tool_name:"tool_execute"
@@ -1418,6 +1444,8 @@ let handle_tool_execute_typed
                    "Execute ran, but its complete output could not be preserved. The exit status and captured preview are retained; do not repeat the command to recover its output."
                  | Command_request_not_sent ->
                    "The request was not sent, and its captured output could not be preserved. No command effect was started by this request."
+                 | Command_refused _ ->
+                   "The endpoint refused to start the command, and its captured output could not be preserved. Nothing ran."
                  | Command_effect_unknown ->
                    "The remote effect is unconfirmed and its captured output could not be preserved. Inspect its state before deciding whether to run the command again."
                in
@@ -1464,7 +1492,7 @@ let handle_tool_execute_typed
                  match observation with
                  | Command_result_observed ->
                    Tool_output.Inline_with_structured_diagnostic
-                 | Command_request_not_sent | Command_effect_unknown ->
+                 | Command_request_not_sent | Command_refused _ | Command_effect_unknown ->
                    Tool_output.Reference_only
                in
                authorized
@@ -1483,6 +1511,8 @@ let handle_tool_execute_typed
                         "Execute completed, but its result manifest could not be persisted."
                       | Command_request_not_sent ->
                         "The request was not sent and its result manifest could not be persisted. No command effect was started by this request."
+                      | Command_refused _ ->
+                        "The endpoint refused to start the command, and its result manifest could not be persisted. Nothing ran."
                       | Command_effect_unknown ->
                         "The remote effect is unconfirmed and its result manifest could not be persisted. Inspect its state before deciding whether to run the command again."
                     in

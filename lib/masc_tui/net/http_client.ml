@@ -275,6 +275,20 @@ let build_url ep ~path =
   let host = format_authority_host ep.host in
   Printf.sprintf "%s://%s:%d%s" ep.scheme host ep.port clean_path
 
+(* RFC the-registry-knows-who-reads-each-field §3.4: the server names the
+   client of each GraphQL operation it reports to Hive. The version is this
+   binary's source identity; without one only the name goes, and the server
+   then names no client. Other routes ignore both headers. *)
+let graphql_client_name = "masc-tui"
+
+let graphql_client_headers =
+  (Graphql_hive_usage_report.client_name_header, graphql_client_name)
+  ::
+  (match Source_identity.current with
+   | None -> []
+   | Some identity ->
+       [ (Graphql_hive_usage_report.client_version_header, Source_identity.to_string identity) ])
+
 let build_headers ?(extra = []) ?content_type ?(unsafe = false) ep =
   let has_header name lst =
     let target = String.lowercase_ascii name in
@@ -297,6 +311,7 @@ let build_headers ?(extra = []) ?content_type ?(unsafe = false) ep =
   in
   add_if_missing "Accept" (Some "application/json");
   add_if_missing "Content-Type" (nonblank_opt content_type);
+  List.iter (fun (name, value) -> add_if_missing name (Some value)) graphql_client_headers;
   add_if_missing expected_instance_header
     (nonblank_opt ep.guard.expected_instance);
   add_if_missing expected_workspace_header

@@ -2869,6 +2869,13 @@ let test_sse_hub_and_http_client () =
   Alcotest.(check (option string)) "sanitize instance header"
     (Some "srv-84bc6b04  Injected: bad")
     (List.assoc_opt Http_client.expected_instance_header headers);
+  (* RFC the-registry-knows-who-reads-each-field §3.4: every request names
+     the TUI; the version is the binary's source identity, or absent. *)
+  Alcotest.(check (option string)) "client name" (Some "masc-tui")
+    (List.assoc_opt "x-graphql-client-name" headers);
+  Alcotest.(check (option string)) "client version is the source identity"
+    (Option.map Source_identity.to_string Source_identity.current)
+    (List.assoc_opt "x-graphql-client-version" headers);
   (* 409 Conflict preserves observed_workspace_sha256 *)
   let body_409 =
     {|{

@@ -469,7 +469,7 @@ let finish_ambient_original ~base_dir ~app ~keeper_name ~conversation ~team_id ~
     ~speaker:{Keeper_chat_store.speaker_id=Some original_user;
       speaker_name=original.actor.display_name; speaker_authority=original.actor.authority} ()
     |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
-  let* () = Keeper_chat_store_message_append.confirm_user_append
+  let* () = Keeper_chat_store.confirm_user_append
       ~base_dir ~keeper_name ~delivery_key appended
     |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
   (* The row keeps the writer's workspace of the event in hand, so a later

@@ -5,7 +5,7 @@ module D = Masc.Keeper_chat_discord.For_testing
 let contains haystack needle =
   String_util.contains_substring haystack needle
 
-let run_adapter ?destination ?send_files ?base_url ?on_visible_reply ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
+let run_adapter ?authorize ?destination ?send_files ?base_url ?on_visible_reply ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
     ?(real_clock = false)
     ?(note_target = fun _ -> ()) ?(send_embed = fun ~reply_to_message_id:_ _ -> Ok ())
     ?(delete_message = fun ~message_id -> failf "unexpected delete of %s" message_id)
@@ -19,7 +19,7 @@ let run_adapter ?destination ?send_files ?base_url ?on_visible_reply ?show_activ
   (* The turn closes its bus when it returns; the adapter reads to that close. *)
   Masc.Keeper_chat_events.close stream;
   let outcomes = ref [] in
-  D.adapter_loop ?destination ?send_files ?base_url ?reply_to_message_id ~events:stream ~edit_message ~delete_message
+  D.adapter_loop ?authorize ?destination ?send_files ?base_url ?reply_to_message_id ~events:stream ~edit_message ~delete_message
     ~send_embed
     ~post_message:(fun ~reply_to_message_id ~nonce ~content ->
       note_target reply_to_message_id;
@@ -1197,6 +1197,45 @@ let test_uploads_resolve_at_the_keeper_boundary () =
 let limited_for retry_after_sec =
   Error (Discord_rest_client.Rate_limited { request_id = "limited"; retry_after_sec })
 
+let test_rebinding_retires_writes_after_a_wait () =
+  let image = Masc.Keeper_chat_events.Image_block
+      { url = "https://example.com/image.png"; caption = None } in
+  let live = ref true and receipts = ref [] and time = ref 0. in
+  let results =
+    run_adapter ~authorize:(fun () -> !live) ~now:(fun () -> !time)
+      ~sleep:(fun seconds -> time := !time +. seconds; live := false)
+      ~post_message:(fun ~nonce:_ ~content:_ -> limited_for 2.)
+      ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no posted draft")
+      ~send_embed:(fun ~reply_to_message_id:_ _ -> fail "embed reached the new binding")
+      ~send_message:(fun ~content:_ -> fail "text reached the new binding")
+      ~on_visible_reply:(fun ~answer:_ result -> receipts := result :: !receipts)
+      [ reply_started; reply_text "a "; image; reply_details "complete"; reply_finished ]
+  in
+  check bool "the withdrawal follows the wait" false !live;
+  check bool "no request reached the new channel" true
+    (results = [Error Discord_rest_client.Delivery_withdrawn]);
+  check bool "no part was delivered" true (!receipts = [Error Connector_laws.Nothing_visible])
+;;
+
+let test_rebinding_after_first_part_preserves_the_receipt () =
+  let live = ref true and receipts = ref [] in
+  let answer = String.make Discord_rest_client.message_content_limit 'a' ^ " tail" in
+  let results =
+    run_adapter ~authorize:(fun () -> !live)
+      ~post_message:(fun ~nonce:_ ~content:_ -> fail "no preview")
+      ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no patch")
+      ~send_message:(fun ~content:_ ->
+        if not !live then fail "a continuation escaped";
+        live := false; Ok ())
+      ~on_visible_reply:(fun ~answer:_ result -> receipts := result :: !receipts)
+      [ reply_started; reply_details answer; reply_finished ]
+  in
+  check bool "no follow-up after withdrawal" true
+    (results = [Error Discord_rest_client.Delivery_withdrawn]);
+  check bool "an earlier visible part cannot be retried" true
+    (!receipts = [Error Connector_laws.Possibly_visible])
+;;
+
 let test_draft_and_rich_messages_share_backoff () =
   let image = Masc.Keeper_chat_events.Image_block
       { url = "https://example.com/image.png"; caption = None } in
@@ -2100,6 +2139,10 @@ let () =
             test_refused_retirement_keeps_the_original_deadline
         ; test_case "a possibly applied PATCH needs retirement" `Quick
             test_ambiguous_patch_requires_retirement
+        ; test_case "rebind during a provider wait" `Quick
+            test_rebinding_retires_writes_after_a_wait
+        ; test_case "rebind after one reply part" `Quick
+            test_rebinding_after_first_part_preserves_the_receipt
         ; test_case "draft and rich message POSTs share backoff" `Quick
             test_draft_and_rich_messages_share_backoff
         ; test_case "zero delay POST still batches previews" `Quick

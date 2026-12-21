@@ -133,6 +133,20 @@ val resolve_keeper_for_recorded_channel_result :
     and gateway restarts, when the live thread registry may be empty. A
     conflicting live parent refuses the resolution. *)
 
+val current_installation : base_path:string -> token:string -> bool
+(** The recorded workspace is still active with this bot token. *)
+
+val current_recipient :
+  base_path:string -> keeper_name:string -> channel_id:string ->
+  parent_channel_id:string option -> guild_id:string option -> bool
+(** Resolve a recorded route again, including a thread's original parent.
+    A workspace change or an unreadable binding refuses this delivery. *)
+
+val current_post_target :
+  base_path:string -> keeper_name:string -> channel_id:string -> bool
+(** Resolve a new post by its exact channel, live parent and known guild,
+    with the same precedence as a received message. *)
+
 val bound_channels :
   keeper_name:string ->
   (string list, Channel_gate_binding_store.binding_store_error) result
@@ -284,12 +298,16 @@ type send_error =
 
 val pp_send_error : Format.formatter -> send_error -> unit
 
+(** Questions, sends, thread creation and reactions recheck the bot
+    token and [authorize] before each part and each retry after a 429. *)
 val send_question :
+  authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   channel_id:string -> ?reply_to_message_id:string -> Discord_question.t ->
   (string, send_error) result
 
 val send_message :
+  authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   channel_id:string ->
   content:string ->
@@ -315,6 +333,7 @@ val send_message :
     client uses the piaf-backed http pool). *)
 
 val send_files :
+  authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   channel_id:string ->
   content:string ->
@@ -347,6 +366,7 @@ type post_error =
 val pp_post_error : Format.formatter -> post_error -> unit
 
 val send_voice_message :
+  authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   channel_id:string ->
   content:string ->
@@ -368,6 +388,7 @@ type post_attachments =
 (** What a Keeper's Discord post carries besides its text. *)
 
 val start_thread :
+  authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   channel_id:Discord_rest_client.snowflake ->
   message_id:Discord_rest_client.snowflake ->
@@ -378,6 +399,7 @@ val start_thread :
     that channel and returns its id. *)
 
 val add_reaction :
+  authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   channel_id:Discord_rest_client.snowflake ->
   message_id:Discord_rest_client.snowflake ->

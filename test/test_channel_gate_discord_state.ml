@@ -98,6 +98,18 @@ let test_bot_token_accessor_trims_and_feeds_status_consumer () =
     check string "trimmed token has no missing-token error" ""
       (json |> U.member "error" |> U.to_string)))
 
+let test_rotated_transport_refuses_a_pending_send () =
+  with_temp_dir @@ fun dir ->
+  with_discord_paths dir @@ fun () ->
+  with_env "DISCORD_BOT_TOKEN" (Some "prior") @@ fun () ->
+  let current () = Discord_state.current_installation ~base_path:dir ~token:"prior" in
+  check bool "the original transport is current" true (current ());
+  let authorize () = Unix.putenv "DISCORD_BOT_TOKEN" "replacement"; true in
+  (match Discord_state.send_message ~authorize ~channel_id:"123" ~content:"held" () with
+   | Error (Discord_state.Rest_error Discord_rest_client.Delivery_withdrawn) -> ()
+   | Error _ | Ok _ -> fail "the token changed while checking the binding");
+  check bool "the old transport stays retired" false (current ())
+
 let test_status_json_reports_in_process_gateway_status () =
   with_temp_dir @@ fun dir ->
   with_discord_paths dir (fun () ->
@@ -673,6 +685,13 @@ let test_recorded_thread_without_registry () =
         ~parent_channel_id:(Some "recorded-parent") ~guild_id:None
       |> Result.map (Option.map (fun binding -> binding.Discord_state.keeper_name))
     in
+    let recipient ~base_path keeper_name =
+      Discord_state.current_recipient ~base_path ~keeper_name ~channel_id:thread
+        ~parent_channel_id:(Some "recorded-parent") ~guild_id:None in
+    check bool "archived thread retains its original parent" true
+      (recipient ~base_path:dir "parent-keeper");
+    check bool "a different workspace cannot write through this thread" false
+      (recipient ~base_path:(Filename.dirname dir) "parent-keeper");
     check (option string) "recorded parent survives an empty thread registry"
       (Some "parent-keeper") (Result.get_ok (current_keeper ()));
     check bool "bind exact thread" true
@@ -680,9 +699,17 @@ let test_recorded_thread_without_registry () =
         ~actor_name:"operator"));
     check (option string) "exact channel overrides the recorded parent"
       (Some "thread-keeper") (Result.get_ok (current_keeper ()));
+    check bool "a new exact binding retires the previous reply" false
+      (recipient ~base_path:dir "parent-keeper");
+    check bool "a fresh post uses the current recipient" true
+      (Discord_state.current_post_target ~base_path:dir ~channel_id:thread ~keeper_name:"thread-keeper");
+    check bool "a stale post cannot use the parent" false
+      (Discord_state.current_post_target ~base_path:dir ~channel_id:thread ~keeper_name:"parent-keeper");
     Discord_state.register_thread ~thread_id:thread ~parent_channel_id:"different-parent";
     Fun.protect ~finally:(fun () -> Discord_state.unregister_thread ~thread_id:thread)
       (fun () ->
+        check bool "a moved thread refuses a prior delivery, even for the same Keeper" false
+          (recipient ~base_path:dir "thread-keeper");
         check (option string) "conflicting live topology refuses the reply"
           None (Result.get_ok (current_keeper ())))))
 
@@ -1096,6 +1123,8 @@ let () =
             test_bot_token_accessor_unset_and_whitespace;
           test_case "bot token accessor trims for status consumer" `Quick
             test_bot_token_accessor_trims_and_feeds_status_consumer;
+          test_case "rotation during a binding read" `Quick
+            test_rotated_transport_refuses_a_pending_send;
           test_case "in-process gateway status" `Quick
             test_status_json_reports_in_process_gateway_status;
           test_case "surfaces binding store failure" `Quick

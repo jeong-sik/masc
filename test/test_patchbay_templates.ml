@@ -141,12 +141,15 @@ let test_every_template_reads () =
 
 (* Saving runs the checks a patch gets before it lands: id, name, authority,
    graph, walk laws and a canonical round trip. The saved file reads back as
-   the template. A walk is lent only by an operator Keeper (RFC
+   the template. A template is installed off, and a patch that is off skips
+   the graph checks and the walk laws, so each one is saved switched on, alone
+   in its folder. A walk is lent only by an operator Keeper (RFC
    a-patch-cable-runs-a-named-keeper-walk §3.1), so a template's Keeper seats
    stand for operator Keepers. *)
 let test_every_template_saves_as_a_patch () =
   List.iter
-    (fun (template : Patchbay_toml.patch_doc) ->
+    (fun (installed : Patchbay_toml.patch_doc) ->
+      let template = { installed with enabled = true } in
       with_temp_dir (fun config_root ->
           (match
              Patchbay_toml.save_atomic ~config_root

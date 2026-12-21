@@ -443,7 +443,7 @@ type history_message = {
   subtype : string option;   (** Present for message_changed, joins, … *)
   thread_ts : string option; (** Present when this is a thread reply. *)
   text : string;             (** Original wire text for codes and mentions. *)
-  figures : string list;     (** Native tables and charts as display Markdown. *)
+  figures : string list;     (** Display Markdown for native blocks and attachments. *)
 }
 
 type 'message messages_page = {

@@ -313,6 +313,15 @@ let append_assistant_message ~base_dir ~keeper_name ~(content : string)
        ?surface ?conversation_id ?audio ?blocks ?turn_ref ?stream_lifecycle ()
       : (string, string) result)
 
+let redact_user_input redaction ~content ~attachments =
+  Keeper_secret_redaction.redact_text redaction content,
+  List.map (redact_attachment redaction) attachments
+;;
+
+let project_user_input ~base_dir ~keeper_name ~content ~attachments =
+  redact_user_input (redaction_for ~base_dir ~keeper_name) ~content ~attachments
+;;
+
 (* Inbound user line recorded at delivery time, before (and
    independent of) any turn. A single user line — the assistant reply,
    if one ever comes, is appended separately by the reply path. *)
@@ -322,8 +331,7 @@ let append_user_message ~base_dir ~keeper_name ~(content : string)
   try
     ensure_dir_once ~base_dir;
     let redaction = redaction_for ~base_dir ~keeper_name in
-    let content = Keeper_secret_redaction.redact_text redaction content in
-    let attachments = List.map (redact_attachment redaction) attachments in
+    let content, attachments = redact_user_input redaction ~content ~attachments in
     let persisted_attachments = List.map (persisted_attachment ~redaction ~base_dir) attachments in
     let path = chat_path ~base_dir ~keeper_name in
     let ts = Time_compat.now () in
@@ -490,8 +498,7 @@ let append_user_message_once
   try
     ensure_dir_once ~base_dir;
     let redaction = redaction_for ~base_dir ~keeper_name in
-    let content = Keeper_secret_redaction.redact_text redaction content in
-    let attachments = List.map (redact_attachment redaction) attachments in
+    let content, attachments = redact_user_input redaction ~content ~attachments in
     let persisted_attachments = List.map (persisted_attachment ~redaction ~base_dir) attachments in
     let path = chat_path ~base_dir ~keeper_name in
     let ts = Time_compat.now () in

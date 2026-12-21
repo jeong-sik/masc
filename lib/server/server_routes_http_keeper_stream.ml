@@ -686,6 +686,11 @@ let operation_payload_error_to_string = function
   | Operation_input_invalid detail | Operation_media_store_unavailable detail -> detail
 ;;
 
+let operation_payload_failure = function
+  | Operation_input_invalid detail -> Keeper_chat_operation.Invalid_input, detail
+  | Operation_media_store_unavailable detail -> Keeper_chat_operation.Store_unavailable, detail
+;;
+
 let connector_input ~base_path ~clock ~keeper_name ~operation_id
       (source : Keeper_chat_operation_payload.decoded_source)
       (input : Keeper_chat_operation_payload.decoded_input) =
@@ -693,9 +698,15 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
   (* Each file gets the block its kind reads as: an image as an image, a
      document or text as a document, the way a dashboard upload arrives. *)
   let with_files ~message files =
-    { input with message;
-      user_blocks = Keeper_multimodal_input.normalize_user_blocks ~attachments:files input.user_blocks;
-      attachments = input.attachments @ files }
+    let user_blocks = Keeper_multimodal_input.normalize_user_blocks ~attachments:files [] in
+    (* A file-only message must supply the same caption before and after
+       the user-row writer records the fallback. *)
+    let message =
+      if String.trim message = ""
+      then Keeper_multimodal_input.fallback_message ~attachments:files user_blocks
+      else message
+    in
+    { input with message; user_blocks; attachments = files }
   in
   match source.connector_attachments with
   | [] -> Ok (input, false)
@@ -705,6 +716,7 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
     let delivery_key = Keeper_chat_delivery_identity.Operation request_id in
     let* row_id =
       Keeper_chat_store.accepted_user_row_id ~base_dir:base_path ~keeper_name ~delivery_key
+      |> Result.map_error (fun _ -> "The accepted connector message cannot be located")
     in
     (match row_id with
      | None ->
@@ -737,19 +749,29 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
        in
        let warnings = discord_warnings @ slack_warnings in
        let message = String.concat "\n" (input.message :: warnings) in
-       Ok (with_files ~message (discord_files @ slack.files), false)
+       let message, files =
+         Keeper_chat_store.project_user_input ~base_dir:base_path ~keeper_name
+           ~content:message ~attachments:(discord_files @ slack.files)
+       in
+       Ok (with_files ~message files, false)
      | Some row_id ->
        Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
          let* captures =
            Keeper_chat_store.load_captured_result ~base_dir:base_path ~keeper_name
              ~select:(fun row -> row.id = row_id)
-           |> Result.map_error Keeper_chat_store.strict_decode_error_to_string
+           |> Result.map_error (fun _ -> "The accepted connector message cannot be read")
          in
          let* row =
            match captures with
            | [ capture ] ->
              let row = Keeper_chat_store.captured_row_message capture in
-             if row.role = Keeper_chat_store.Role.User
+             let same_delivery =
+               Option.exists (fun (p : Keeper_chat_delivery_identity.delivery_provenance) ->
+                 Keeper_chat_delivery_identity.delivery_key_equal p.delivery_key delivery_key
+                 && Keeper_chat_delivery_identity.transcript_slot_equal p.transcript_slot Accepted_user)
+                 row.delivery_provenance
+             in
+             if same_delivery && row.role = Keeper_chat_store.Role.User
                 && row.external_message_id = source.external_message_id
                 && row.surface = Some source.surface then Ok row
              else Error "Accepted connector attachment row differs from the original message"
@@ -758,10 +780,8 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
          let blob_store = Tool_blob_store.create ~base_path in
          let att_store = Attachment_store.create ~base_path in
          let attachments = Option.value row.attachments ~default:[] in
-         let* () =
-           if List.length attachments <= List.length source.connector_attachments then Ok ()
-           else Error "Accepted file count exceeds the original operation"
-         in
+         let* () = Server_connector_file.validate_replay
+             ~admitted:source.connector_attachments attachments in
          let rec rehydrate acc = function
            | [] -> Ok (List.rev acc)
            | (file : Keeper_chat_store.attachment) :: rest ->
@@ -774,15 +794,6 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
                (* Before the attachment store, Discord images used their
                   platform ID plus a retained Tool_blob. No other type can
                   be satisfied from this legacy representation. *)
-               let* () =
-                 if file.att_type = Attachment_store.Image
-                    && List.exists (function
-                      | Keeper_chat_operation_payload.Discord_file { attachment_id; scope = Image_only } ->
-                        String.equal attachment_id file.id
-                      | Discord_file { scope = Supported_file; _ } | Slack_file _ -> false)
-                      source.connector_attachments
-                 then Ok () else Error "The Discord image was not admitted by the original operation"
-               in
                let* reference =
                  match Tool_output.decode_from_agent_core file.data with
                  | Tool_output.Decoded reference -> Ok reference
@@ -791,7 +802,7 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
                in
                let* bytes =
                  Tool_blob_store.fetch_bounded blob_store ~sha256:reference.sha256 ~max_bytes:reference.bytes
-                 |> Result.map_error Tool_blob_store.fetch_error_to_string
+                 |> Result.map_error (fun _ -> "The accepted Discord image cannot be read")
                in
                match bytes with
                | Some data -> rehydrate ({ file with data } :: acc) rest
@@ -830,6 +841,12 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
   let invalid result = Result.map_error (fun detail -> Operation_input_invalid detail) result in
   let* source = invalid (Keeper_chat_operation_payload.source_of_json source) in
   let* input = invalid (Keeper_chat_operation_payload.input_of_json input) in
+  let* () =
+    match source.connector_attachments, input.user_blocks, input.attachments with
+    | [], _, _ | _ :: _, [], [] -> Ok ()
+    | _ :: _, _, _ ->
+      Error (Operation_input_invalid "Connector files require a caption-only operation input")
+  in
   let* input, accepted_user_exists =
     match connector_source with
     | Some (base_path, clock) ->
@@ -3294,10 +3311,9 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
               ~source:operation.source
               ~input ()
           with
-          | Error (Operation_input_invalid detail) ->
-            failed Keeper_chat_operation.Invalid_input detail
-          | Error (Operation_media_store_unavailable detail) ->
-            failed Keeper_chat_operation.Store_unavailable detail
+          | Error error ->
+            let kind, detail = operation_payload_failure error in
+            failed kind detail
           | Ok operation_payload ->
             let payload = operation_payload.payload in
             let operation_id =
@@ -4345,9 +4361,12 @@ let handle_keeper_chat_stream ~sw ~clock ~principal ~pat_binding state request r
 (** Build routes for MCP server *)
 
 module For_testing = struct
-  let connector_turn_input ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input =
+  let build_connector_turn ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input =
     let open Result.Syntax in
-    let* input_marker = input_marker_of_operation ~base_path operation_id in
+    let* input_marker =
+      input_marker_of_operation ~base_path operation_id
+      |> Result.map_error (fun detail -> Operation_media_store_unavailable detail)
+    in
     operation_payload_of_json
       ~connector_source:(base_path, clock)
       ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
@@ -4358,6 +4377,16 @@ module For_testing = struct
       ~source
       ~input
       ()
+  ;;
+
+  let connector_turn_payload ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input =
+    build_connector_turn ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input
+    |> Result.map (fun built -> built.payload, built.source.user_row_origin)
+    |> Result.map_error operation_payload_failure
+  ;;
+
+  let connector_turn_input ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input =
+    build_connector_turn ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input
     |> Result.map (fun built ->
       ( Keeper_invocation_contract.direct_message_prompt built.payload.direct_message
       , built.passive_quote

@@ -672,22 +672,32 @@ let normalize_media_payload ~kind ~attachment_id ~declared_media_type data =
     in
     Ok (media_type, data)
 
+type input_error =
+  | Invalid_input of string
+  | Media_store_unavailable of Agent_core.History.media_error
+
+let input_error_to_string = function
+  | Invalid_input detail -> detail
+  | Media_store_unavailable _ -> "Attachment storage is unavailable"
+;;
+
+let reference_name value = if String.trim value = "" then None else Some value
+
 let load_from_attachment_store ?base_path ~kind (media : user_media_block)
-  : (Keeper_chat_store.attachment * Attachment_store.media_kind * string * string, string) result
+  : (Keeper_chat_store.attachment * Attachment_store.media_kind * string * string, input_error) result
   =
+  let unavailable detail =
+    Error (Media_store_unavailable (Agent_core.History.Store_failed { detail }))
+  in
   match Attachment_store.parse_id (String.trim media.attachment_id) with
   | Error _ ->
     Error
-      (Printf.sprintf
+      (Invalid_input (Printf.sprintf
          "missing attachment payload for %s user block %S"
-         kind media.attachment_id)
+         kind media.attachment_id))
   | Ok _ ->
     (match base_path with
-     | None ->
-       Error
-         (Printf.sprintf
-            "attachment store unavailable to resolve %s user block %S"
-            kind media.attachment_id)
+     | None -> unavailable "No attachment store configured"
      | Some bp ->
        let store = Attachment_store.create ~base_path:bp in
        let* meta =
@@ -695,39 +705,26 @@ let load_from_attachment_store ?base_path ~kind (media : user_media_block)
          | Ok (Some meta) ->
            ignore (Attachment_store.promote_to_durable store ~id:meta.id);
            Ok meta
-         | Ok None ->
-           Error
-             (Printf.sprintf
-                "attachment %S not found in attachment store"
-                media.attachment_id)
-         | Error err ->
-           Error
-             (Printf.sprintf
-                "failed to read attachment %S metadata: %s"
-                media.attachment_id
-                (Attachment_store.get_error_to_string err))
+         | Ok None -> unavailable "Attachment metadata missing"
+         | Error err -> unavailable (Attachment_store.get_error_to_string err)
        in
-       let att = Keeper_chat_attachment.of_meta ~name:(Some media.name) meta in
-       (* Never load or base64-inline raw 50MB video binaries into LLM provider prompts. *)
-       match meta.kind with
-       | Attachment_store.Video -> Ok (att, Attachment_store.Video, meta.mime_type, "")
-       | Attachment_store.Image | Attachment_store.Audio | Attachment_store.Document ->
-         let* bytes =
-           match Attachment_store.get_bytes_by_sha256 store ~sha256:meta.sha256 with
-           | Ok (Some raw) -> Ok raw
-           | Ok None ->
-             Error
-               (Printf.sprintf
-                  "attachment %S bytes missing from attachment store"
-                  media.attachment_id)
-           | Error err ->
-             Error
-               (Printf.sprintf
-                  "failed to read attachment %S bytes: %s"
-                  media.attachment_id
-                  (Attachment_store.get_error_to_string err))
-         in
-         Ok (att, meta.kind, meta.mime_type, Base64.encode_string bytes))
+       let att = Keeper_chat_attachment.of_meta ~name:(reference_name media.name) meta in
+       let payload =
+         match meta.kind with
+         | Attachment_store.Video ->
+           (* The range reader checks that the regular file exists and its
+              length matches the sidecar. No video bytes enter the prompt. *)
+           Attachment_store.get_byte_range store ~id:meta.id ~start:0 ~length:0
+         | Attachment_store.Image | Attachment_store.Audio | Attachment_store.Document ->
+           Attachment_store.get_bytes_by_sha256 store ~sha256:meta.sha256
+       in
+       match payload with
+       | Ok (Some raw) -> Ok (att, meta.kind, meta.mime_type, Base64.encode_string raw)
+       | Ok None ->
+         (match Agent_core.History.stored ~sha256:meta.sha256 ~bytes:meta.bytes with
+          | Ok stored -> Error (Media_store_unavailable (Agent_core.History.Missing_bytes stored))
+          | Error _ -> unavailable "Invalid attachment metadata")
+       | Error err -> unavailable (Attachment_store.get_error_to_string err))
 
 let is_attachment_url_ref data =
   String.starts_with ~prefix:Attachment_store.url_prefix (String.trim data)
@@ -740,16 +737,17 @@ let resolve_media_payload ?base_path ~attachments kind media =
         (fun (media_type, data) -> att, media_type, data)
         (normalize_media_payload ~kind ~attachment_id:media.attachment_id
            ~declared_media_type:declared att.data)
+      |> Result.map_error (fun detail -> Invalid_input detail)
   | Some _ | None ->
       let* att, att_kind, media_type, b64 =
         load_from_attachment_store ?base_path ~kind media
       in
       (match att_kind with
        | Attachment_store.Video ->
-         Error
+         Error (Invalid_input
            (Printf.sprintf
               "video attachment %S cannot be base64-inlined as %s payload; attach it as a generic attachment reference instead"
-              media.attachment_id kind)
+              media.attachment_id kind))
        | Attachment_store.Image | Attachment_store.Audio | Attachment_store.Document ->
          Ok (att, media_type, b64))
 
@@ -767,15 +765,10 @@ let hydrate_attachments ~base_path ~attachments blocks =
       (match Attachment_store.get_meta store ~id:(String.trim id) with
        | Ok (Some meta) ->
          ignore (Attachment_store.promote_to_durable store ~id:meta.id);
-         Ok (Some (Keeper_chat_attachment.of_meta ~name:(Some fallback_name) meta))
+         Ok (Some (Keeper_chat_attachment.of_meta ~name:(reference_name fallback_name) meta))
        | Ok None ->
          Error (Printf.sprintf "attachment %S not found in attachment store" id)
-       | Error err ->
-         Error
-           (Printf.sprintf
-              "failed to read attachment %S: %s"
-              id
-              (Attachment_store.get_error_to_string err)))
+       | Error _ -> Error "Attachment metadata cannot be read")
   in
   let rec hydrate_existing acc = function
     | [] -> Ok (List.rev acc)
@@ -891,18 +884,20 @@ let text_attachment_blocks
 
 let document_blocks ~att ~attachment_id ~media_type data =
   match document_projection_of_media_type media_type with
-  | Text_attachment format -> text_attachment_blocks ~att ~attachment_id ~format data
+  | Text_attachment format ->
+      text_attachment_blocks ~att ~attachment_id ~format data
+      |> Result.map_error (fun detail -> Invalid_input detail)
   | Preserve_document ->
       Ok
         [ Llm_provider.Types.document_block ~media_type
             ~source:(Llm_provider.Types.Base64 data)
         ]
   | Unsupported_document ->
-      Error
+      Error (Invalid_input
         (Printf.sprintf
            "document user block %S has media type %S, which no attachment \
             type names"
-           attachment_id media_type)
+           attachment_id media_type))
 
 let document_block_to_agent_core ?base_path ~attachments media =
   match resolve_media_payload ?base_path ~attachments "document" media with
@@ -969,17 +964,6 @@ let image_reference_to_agent_core (reference : user_image_reference) source =
     ~media_type:(Option.value reference.mime_type ~default:"application/octet-stream")
     ~source
 
-type input_error =
-  | Invalid_input of string
-  | Media_store_unavailable of Agent_core.History.media_error
-
-let input_error_to_string = function
-  | Invalid_input detail -> detail
-  | Media_store_unavailable error ->
-    "attachment could not be stored: "
-    ^ Agent_core.Error.to_string (Agent_core.Error.Media error)
-;;
-
 (* The blocks are checked and built in provider form first; their media then
    enter history in one step, so a payload that does not decode is the
    sender's error and a store that cannot keep the bytes is the store's. *)
@@ -1035,7 +1019,7 @@ let to_agent_core_blocks ?base_path ~media_store ~attachments blocks =
         | Error err -> Error err)
   in
   match loop [] blocks with
-  | Error detail -> Error (Invalid_input detail)
+  | Error _ as error -> error
   | Ok wire ->
     (match Agent_core.History.of_wire_blocks media_store wire with
      | Ok blocks -> Ok blocks

@@ -608,7 +608,7 @@ let build_files_info_request ~token ~file_id =
   in
   (url, headers, form_encode [ ("file", file_id) ])
 
-let parse_files_info_response ~status ~body =
+let parse_files_info_response ~file_id ~status ~body =
   if status < 200 || status >= 300 then Error (Http_status { code = status; body })
   else
     match parse_json_safe body with
@@ -620,13 +620,14 @@ let parse_files_info_response ~status ~body =
           | None -> Error (Other "ok=true but missing 'file'")
           | Some file ->
             (match Slack_file_object.decode (Gate_rest_json.to_yojson file) with
-             | Some file -> Ok file
+             | Some file when String.equal file.if_id file_id -> Ok file
+             | Some _ -> Error (Other "files.info returned a different file")
              | None -> Error (Other "ok=true but missing file.id")))
        | Some false | None -> Error (refusal_of_answer json))
 
 let files_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~file_id () =
   let (url, headers, body) = build_files_info_request ~token ~file_id in
-  call ?clock ~timeout_sec ~parse:parse_files_info_response (url, headers, body)
+  call ?clock ~timeout_sec ~parse:(parse_files_info_response ~file_id) (url, headers, body)
 
 let users_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~user_id
     () =

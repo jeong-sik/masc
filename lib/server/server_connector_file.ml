@@ -49,10 +49,12 @@ let kind_of_format format =
   | Audio_mpeg | Audio_wav | Audio_ogg | Audio_mp4 | Audio_webm
   | Video_mp4 | Video_webm | Video_quicktime -> Some (media_kind_of_mime format)
 
+let supported_kind value = Option.bind (Attachment_store.mime_of_string value) kind_of_format
+
 let expected = function
   | None -> Some Document
   | Some value when String.equal (media_type value) "application/octet-stream" -> Some Document
-  | Some value -> Option.bind (Attachment_store.mime_of_string value) kind_of_format
+  | Some value -> supported_kind value
 
 let observed bytes =
   match Attachment_store.sniff_mime bytes with
@@ -62,11 +64,19 @@ let observed bytes =
 (* Under the shared message deadline, serve text and still images first. *)
 let rank = function Image | Document -> 0 | Audio -> 1 | Video -> 2
 
-let store ~store ~created_by ~max_bytes ?declared_mime ?filename bytes =
+let store ~store ~held ~created_by ~max_bytes ?declared_mime ?filename bytes =
   Systhread_host.run ~label:__FUNCTION__ (fun () ->
-    Attachment_store.put ~max_bytes ?declared_mime ?filename
-      ~origin:Attachment_store.Connector_inbound ~created_by
-      ~retention:Attachment_store.Durable store ~bytes)
+    let open Result.Syntax in
+    let* meta =
+      Attachment_store.put ~max_bytes ?declared_mime ?filename
+        ~origin:Attachment_store.Connector_inbound ~created_by
+        ~retention:Attachment_store.Durable store ~bytes
+    in
+    (* Deduplication keeps the first sidecar, including opaque captures. *)
+    if meta.kind = held && meta.bytes = String.length bytes
+       && supported_kind meta.mime_type = Some held
+    then Ok meta
+    else Error (Attachment_store.Unsupported_or_unknown_format { declared_mime }))
 
 module Ids = Map.Make (String)
 
@@ -101,3 +111,34 @@ let collect ~budget ~kind ~read ~duplicate inputs =
       (Ids.empty, [], []) ordered
   in
   List.rev files, List.rev failures
+
+let validate_replay ~admitted files =
+  let module Payload = Keeper_chat_operation_payload in
+  let image_ids, unrestricted =
+    List.fold_left (fun (images, count) -> function
+      | Payload.Discord_file { attachment_id; scope = Image_only } ->
+        Ids.add attachment_id () images, count
+      | Discord_file { scope = Supported_file; _ } | Slack_file _ -> images, count + 1)
+      (Ids.empty, 0) admitted
+  in
+  let rec check seen remaining = function
+    | [] -> Ok ()
+    | (file : Keeper_chat_store.attachment) :: rest ->
+      let canonical = Result.is_ok (Attachment_store.parse_id file.id) in
+      if Ids.mem file.id seen then Error "An accepted attachment is repeated"
+      else if supported_kind file.mime_type <> Some file.att_type
+      then Error "The accepted attachment format is unavailable"
+      else if not canonical && (file.att_type <> Image || not (Ids.mem file.id image_ids))
+      then Error "The Discord image was not admitted by the original operation"
+      else
+        let seen = Ids.add file.id () seen in
+        match file.att_type with
+        | Image -> check seen remaining rest
+        | Audio | Video | Document ->
+          if remaining = 0 then Error "An image-only admission cannot cover another file type"
+          else check seen (remaining - 1) rest
+  in
+  if List.length files > List.length admitted
+  then Error "Accepted file count exceeds the original operation"
+  else check Ids.empty unrestricted files
+;;

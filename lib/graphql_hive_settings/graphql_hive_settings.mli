@@ -10,6 +10,7 @@
     usage_url = "https://app.graphql-hive.com/usage"
     usage_interval_seconds = 60
     usage_buffer_records = 50000
+    usage_buffer_bytes = 67108864
     usage_timeout_seconds = 10
     cdn_timeout_seconds = 5
     cdn_found_entries = 256
@@ -59,6 +60,7 @@ type key =
   | Usage_url
   | Usage_interval_seconds
   | Usage_buffer_records
+  | Usage_buffer_bytes
   | Usage_timeout_seconds
   | Cdn_timeout_seconds
   | Cdn_found_entries
@@ -100,6 +102,9 @@ type usage =
   { usage_url : Http_url.t
   ; interval_seconds : int
   ; buffer_records : int
+  ; buffer_bytes : int
+      (** Document bytes the buffer holds at most, each record counted with
+          its own document length. *)
   ; send_timeout_seconds : int
   }
 

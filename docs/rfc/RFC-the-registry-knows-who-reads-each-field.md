@@ -187,23 +187,25 @@ cdn_missing_entries = 1024
 
 `handle_query_http` 는 지금 헤더와 document id 를 모른다. 라우트가 그 둘을 인자로 넘긴다.
 
-**좌표.** `Graphql_schema_meta` 에 `schema_coordinates` 를 더한다. 참조 구현의 규칙은 다음과 같다.
+**좌표.** `lib/graphql_hive_usage/` 의 `Graphql_hive_coordinates.collect` 가 센다. 서버에 기대지 않는 라이브러리다. 스키마는 `Graphql_schema_meta.coordinate_schema` 로 한 번 받는다. 참조 구현의 규칙은 다음과 같다.
 
 - 필드는 `Parent.field` 다. 출력 타입이 enum 이면 그 enum 의 값이 모두 든다.
 - 인자는 `Parent.field.arg` 다. null 이 아닌 값이 왔으면 `Parent.field.arg!` 가 하나 더 든다.
 - input object 의 필드, literal 로 쓴 enum 값이 든다. 변수로 받은 입력 타입은 타입 전체가 든다.
+- 입력 자리에 쓴 `null` 도 그 타입 전체를 넣는다. 변수의 기본값은 문서에 쓴 값처럼 센다.
 - directive 인자는 들지 않는다.
+- 문서의 정의를 다 센다. 실행할 operation 만 세지 않는다.
 
 `!` 는 변수 값에 달렸다. 그래서 캐시 키는 문서, operation 이름, null 이 아닌 값을 받은 변수 이름의 집합이다. 같은 키를 다시 받으면 맵을 한 번 찾는다. 캐시는 문서 검증 캐시와 같은 상한을 둔다(개수 128, 문서 32,768바이트, `graphql_api.ml:71-72`). 상한을 넘는 문서는 캐시하지 않고 매번 센다.
 
-**정규화.** 정수·실수 literal 은 `0`, 문자열은 `""` 로 숨긴다. alias 를 지운다. 인자·선택·정의·변수 정의·directive 를 이름순으로 정렬하고 공백을 걷어낸다. literal 은 사용자 글일 수 있다(`wikiSearch(query: "…")`). 변수 값은 보내지 않는다. 출력은 `Graphql_parser.pp_document` 로 한다.
+**정규화.** 정수·실수 literal 은 `0`, 문자열은 `""` 로 숨긴다. alias 를 지운다. 인자·선택·정의·변수 정의를 정렬한다. directive 는 fragment spread·inline fragment·fragment 정의에서만 정렬한다. 필드와 operation 의 directive 는 순서를 둔다. literal 은 사용자 글일 수 있다(`wikiSearch(query: "…")`). 변수 값은 보내지 않는다. 출력은 `Graphql_hive_normalize.document` 가 graphql-js `print` 뒤 `stripIgnoredCharacters` 와 같은 글로 쓴다.
 
 **참조 구현과 대조한다.** 좌표와 정규화는 손으로 옮긴 규칙이라 틀리기 쉽다.
 
-- 시험 입력은 Dashboard 의 Relay 문서 149개와 일부러 만든 문서다. 일부러 만든 문서에는 fragment, union·interface 위의 inline fragment, alias, 변수, input object, enum, 리스트, `node(id:)` 가 든다.
+- 시험 입력은 Dashboard 의 Relay 문서 149개와 일부러 만든 문서 27개다. 일부러 만든 문서에는 fragment, union·interface 위의 inline fragment, alias, 변수, input object, enum, 리스트, `node(id:)` 가 든다.
 - 변수가 있는 문서는 변수 값과 짝으로 둔다. 같은 문서를 null 값, null 이 아닌 값, 값 없음으로 각각 넣어 `!` 좌표를 시험한다.
-- 고정한 `@graphql-hive/core` 판으로 이 입력의 좌표 집합과 정규화한 문서를 만들어 fixture 로 둔다.
-- OCaml 시험은 둘이 같은지 본다. 기대값을 다시 만드는 스크립트는 저장소에 둔다.
+- 고정한 `@graphql-hive/core` 판(0.24.0, graphql 16.15.0)으로 이 입력의 좌표 집합과 정규화한 문서를 만들어 fixture 로 둔다. fixture 는 그때의 스키마를 introspection 으로 같이 담는다. 그래서 `schema.graphql` 이나 Relay 문서가 바뀌어도 시험은 그대로다.
+- OCaml 시험은 둘이 같은지 본다(`test/test_graphql_hive_usage.ml`). 기대값을 다시 만드는 스크립트는 `scripts/graphql-hive-usage-reference/` 에 둔다. 시험은 Node 를 부르지 않는다.
 
 **모으기와 보내기.** 사용량은 제품 상태가 아니라 읽기의 관측이고, 2층 판정의 참고 신호다. 그래서 메모리에만 모은다. 디스크에 쌓지 않고, 관측 때문에 GraphQL 응답을 기다리게 하지 않는다.
 
@@ -316,6 +318,7 @@ cdn_missing_entries = 1024
 
 - 이 저장소 `5e43cab0f0c`: `schema.graphql`, `lib/graphql_api.ml`(`handle_query_http`, `handle_request_http`, `schema_meta`, `sdl`, 문서 검증 캐시 상한 71-72), `lib/graphql_schema_meta.mli`, `lib/server/server_routes_http_pages.ml`(`handle_get_graphql`, `handle_post_graphql`, `handle_graphql`), `lib/web_dashboard.ml`, `dashboard/src/core/relay-environment.ts`, `dashboard/package.json`, `dashboard/vite.config.ts`, `scripts/install-local-build.sh`, `scripts/install.sh`, `lib/masc_http_client/masc_http_client.mli`, `lib/keeper/keeper_secret_ref.mli`, `lib/config/env_config_secret_refs.mli`, `.github/workflows/pr-type-check.yml`, `test/test_graphql_api.ml`, `test/test_graphql_query_limits.ml`, `test/observer_notice_computed.ml`, `docs/constitution.xml`(`failure_keeps_evidence`, `budget_gate`, `string_matching`, `strict_parse_no_default`, `build_and_ci`, `env_var_sprawl`, `legacy_residue`)
 - `@graphql-hive/core` 0.24.0 의 `client/collect-schema-coordinates.js`, `normalize/operation.js`(`normalizeOperation`, `preprocessOperation`), `client/usage.js`(`createCollector`), `client/utils.js`(클라이언트 헤더)
+- graphql-js 16.15.0 의 `print`, `stripIgnoredCharacters`, `TypeInfo`
 - `@graphql-hive/cli` 0.70.2 의 `dist/commands/schema/publish.js`(mutation, input, 결과 처리), `dist/gql/graphql.d.ts`(`SchemaPublishInput`, `TargetReferenceInput`), `dist/helpers/graphql-request.js`(헤더, 레지스트리 오류 읽기), `dist/commands/app/*.js`(app deployment mutation)
 - Hive 문서: Hive Console GraphQL API(`…/docs/api-reference/graphql-api`), usage reports API(`the-guild.dev/graphql/hive/docs/api-reference/usage-reports`), CLI(`…/docs/api-reference/cli`), app deployments(`…/docs/schema-registry/app-deployments`), self-hosting(`…/docs/self-hosting/get-started`), 가격(`the-guild.dev/graphql/hive/pricing`)
 - Hive 콘솔: 조직 Access Token 만들기 화면의 권한 목록, target 설정의 Breaking Changes·Registry Tokens·CDN Tokens 화면

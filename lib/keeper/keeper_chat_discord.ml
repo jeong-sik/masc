@@ -77,7 +77,8 @@ let live_stable ~preview ~trail =
        | text -> text ^ "\n" ^ block)
 
 let live_content ~preview ~trail =
-  live_stable ~preview:(stable_stream_prefix preview) ~trail
+  let preview = Keeper_chat_discord_visuals.preview (stable_stream_prefix preview) in
+  live_stable ~preview ~trail
 
 let final_messages ~text ~trail =
   let rec chunks acc rest =
@@ -113,53 +114,31 @@ let edit_message ?clock ~token ~channel_id ~message_id ~content () =
         message_id err_str;
       Error err
 
-(* Truncate a string to [max_len], appending "…" when truncated.
-   Separate from [truncate] above which truncates to Discord message
-   limit with redaction. The kept prefix is at most [max_len - 1] bytes and
-   ends between UTF-8 characters: Discord answers 400 to a body that is not
-   valid UTF-8 ([Discord_rest_client.split_at_codepoint]), so a byte cut
-   inside a Hangul syllable lost the whole code or mermaid embed. *)
-let truncate_to ~max_len s =
-  if String.length s <= max_len then s
-  else String_util.utf8_prefix ~max_bytes:(max_len - 1) s ^ "…"
-
-(* ── Rich block delivery helpers ─────────────────────────────────── *)
-
+(* Reserve the closing fence in Discord's unit even for long non-ASCII
+   sources. Neither the language nor the source bypasses redaction. *)
 module Rich = Keeper_chat_discord_media
 module Reply_media = Keeper_chat_reply_media
+module Rest = Discord_rest_client
 
-let truncate_embed_desc s =
-  let max_len = 3900 in
-  truncate_to ~max_len s
+let fenced_embed ~title ~language ~color source =
+  let start = "```" ^ language ^ "\n" and stop = "\n```" in
+  let room = Rest.embed_description_limit - String_util.utf8_length start - String.length stop in
+  let body = Rest.fit_embed_text ~limit:room (Observability_redact.redact_text source) in
+  { Rest.title = Rest.fit_embed_text ~limit:Rest.embed_title_limit title
+  ; description = Some (start ^ body ^ stop)
+  ; url = None
+  ; color
+  ; image = None
+  ; fields = [] }
 
 let code_to_embed ~source ~caption =
-  let source =
-    Observability_redact.redact_text source |> truncate_to ~max_len:3800
-  in
-  let language = Option.value caption ~default:"code" in
-  let title =
-    Printf.sprintf "Code (%s)" (Observability_redact.redact_text language)
-    |> truncate_to ~max_len:200
-  in
-  let body = Printf.sprintf "```%s\n%s\n```" language source in
-  { Discord_rest_client.title = title
-    ; description = Some (truncate_embed_desc body)
-    ; url = None
-    ; color = Discord_rest_client.color_green
-    ; image = None
-    ; fields = []
-    }
+  let language = Option.value caption ~default:"code"
+    |> Observability_redact.redact_text
+    |> Rest.fit_embed_text ~limit:Rest.embed_title_limit in
+  fenced_embed ~title:("Code (" ^ language ^ ")") ~language ~color:Rest.color_green source
 
 let mermaid_to_embed ~source =
-  let source = Observability_redact.redact_text source |> truncate_to ~max_len:3800 in
-  let body = Printf.sprintf "```mermaid\n%s\n```" source in
-  { Discord_rest_client.title = "Mermaid Diagram"
-    ; description = Some (truncate_embed_desc body)
-    ; url = None
-    ; color = Discord_rest_client.color_blue
-    ; image = None
-    ; fields = []
-    }
+  fenced_embed ~title:"Mermaid Diagram" ~language:"mermaid" ~color:Rest.color_blue source
 
 let rich_embed_of_chat_block = function
   | Keeper_chat_blocks.Image { src; cap; mime_type = _ } ->
@@ -348,7 +327,8 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
       match delay with
       | None -> continue ~ownership ~draft ()
       | Some seconds ->
-        let preview = Keeper_chat_reply_draft.stable_preview draft in
+        let preview = Keeper_chat_reply_draft.stable_preview draft
+          |> Keeper_chat_discord_visuals.preview in
         let trail = Keeper_chat_tool_trail.fenced !tool_trail in
         let content =
           match Connector_laws.retire wait_for_turn (Option.is_some trail) with
@@ -513,7 +493,12 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         let text_result, reply_text, visible =
           match Keeper_chat_reply_draft.final draft with
           | Some (Keeper_chat_blocks.Connector_text text) ->
-              deliver (delivered_messages text), Some text, true
+              let content =
+                match !media_disposition with
+                | Reply_media.Omit_media -> text
+                | Include_media -> Rich.project !payload text
+              in
+              deliver (delivered_messages content), Some text, true
           | Some (Keeper_chat_blocks.Connector_status { kind }) ->
               deliver
                 (delivered_messages

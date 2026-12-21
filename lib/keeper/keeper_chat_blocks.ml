@@ -227,6 +227,32 @@ type chart_block = {
   y_max : float option;
 }
 
+let unlabelled index = Printf.sprintf "#%d" (index + 1)
+
+let chart_categories (chart : chart_block) =
+  match chart.labels with
+  | Some labels -> labels
+  | None ->
+    let count = List.fold_left (fun n (s : chart_series) ->
+      Int.max n (List.length s.values)) 0 chart.series in
+    List.init count unlabelled
+;;
+
+let pie_slices (chart : chart_block) =
+  let slices =
+    match chart.series with
+    | [ { values = (_ :: _ :: _) as values; _ } ] ->
+      let labels = Array.of_list (Option.value chart.labels ~default:[]) in
+      List.mapi (fun i value ->
+        (if i < Array.length labels then labels.(i) else unlabelled i), value) values
+    | series ->
+      List.map (fun (s : chart_series) ->
+        s.label, List.fold_left (fun sum point -> sum +. Float.max 0. point) 0. s.values)
+        series
+  in
+  List.filter (fun (_, value) -> value > 0.) slices
+;;
+
 type chat_block =
   | Text of text_block
   | Heading of text_block

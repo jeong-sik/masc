@@ -21,4 +21,8 @@ val embed : t -> Discord_rest_client.embed -> unit
 (** A text-derived image or link can only add a remote embed. It cannot
     authorize an upload of local bytes. *)
 
+val project : t -> string -> string
+(** Replace supported figures with their accessible message text and
+    queue their files in this attempt. Invoke once at settlement. *)
+
 val finish : t -> write list

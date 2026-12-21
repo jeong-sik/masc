@@ -11,10 +11,8 @@ type t
 (** A parsed connector response. No object in it repeats a key. *)
 
 val parse : context:string -> string -> (t, string) result
-(** Parse a response body. [Error] names the repeated key if any object in the
-    document has one. Otherwise this is {!Safe_ops.parse_json_safe}: it trims,
-    reads an empty body as an empty object, repairs UTF-8, and passes the
-    decoder's own message through on a parse failure. *)
+(** Parse a response body. Diagnostics distinguish malformed input from
+    repeated keys without including any response text or field names. *)
 
 val bool_field : string -> t -> bool option
 (** [None] when the field is absent or is not a boolean. *)

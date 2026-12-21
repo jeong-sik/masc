@@ -61,6 +61,7 @@ type keeper_toml_error_kind =
   | Parse_error
   | Profile_error
   | Invalid_name
+  | Invalid_file_name
   | Declaration_not_found of string
   | Unknown_deny_tool of string list
 
@@ -85,15 +86,16 @@ val load_keeper_toml :
 type keeper_toml_discovery =
   Keeper_types_profile_toml.keeper_toml_discovery =
   | Loaded of
-      { keeper_name : string
+      { keeper_name : Keeper_id.Keeper_name.t
       ; defaults : keeper_profile_defaults
       }
   | Invalid of
-      { keeper_name : string
+      { keeper_name : Keeper_id.Keeper_name.t
       ; error : keeper_toml_load_error
       }
+  | Not_a_keeper of { error : keeper_toml_load_error }
 
-val keeper_toml_discovery_name : keeper_toml_discovery -> string
+val keeper_toml_discovery_name : keeper_toml_discovery -> Keeper_id.Keeper_name.t option
 val discover_keepers_toml : string -> keeper_toml_discovery list
 val keeper_toml_path_opt_for_base_path :
   base_path:string -> string -> string option
@@ -145,7 +147,7 @@ module For_testing : sig
     after_read:(string -> unit) -> base_path:string -> keeper_profile_snapshot
 end
 
-val snapshot_configured_keeper_names : keeper_profile_snapshot -> string list
+val snapshot_configured_keeper_names : keeper_profile_snapshot -> Keeper_id.Keeper_name.t list
 val snapshot_declarations :
   keeper_profile_snapshot -> (string * (keeper_declaration, keeper_toml_load_error) result) list
 (** Each indexed identity once, including both refused names when a

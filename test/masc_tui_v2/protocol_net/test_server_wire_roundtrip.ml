@@ -2797,7 +2797,8 @@ let test_keepers_roster_roundtrip () =
       in
       let error_row_rest =
         Masc.Keeper_tool_surface_ops.keeper_list_error_row_json
-          ~persisted_meta:None ~runtime_class:"keeper" config "broken"
+          ~persisted_meta:None ~runtime_class:"keeper" config
+          (Result.get_ok (Keeper_id.Keeper_name.of_string "broken"))
           "keeper.toml: unknown field model_x"
       in
       let error_message =
@@ -2892,7 +2893,10 @@ let test_declared_keepers_roster_roundtrip () =
   let declared_row name requirements =
     let rest =
       Declared.to_json
-        { Declared.name; group = Declared.Group_declared (Some "ops"); requirements }
+        { Declared.name = Result.get_ok (Keeper_id.Keeper_name.of_string name)
+        ; group = Declared.Group_declared (Some "ops")
+        ; requirements
+        }
     in
     let reqs =
       Yojson.Safe.Util.(

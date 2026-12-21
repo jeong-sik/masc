@@ -721,7 +721,7 @@ let load_keeper_groups_snapshot (config : Workspace_utils.config) :
     Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path
   in
   let configured_keeper_names =
-    Keeper_types_profile.snapshot_configured_keeper_names snapshot
+    (Keeper_types_profile.snapshot_configured_keeper_names snapshot :> string list)
   in
   let groups =
     Keeper_types_profile.snapshot_keeper_groups snapshot

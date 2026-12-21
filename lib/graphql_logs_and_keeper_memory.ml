@@ -1845,7 +1845,9 @@ let rendered_source_bytes ~facts ~invalidations =
 let health_keeper_ids ~keepers_dir =
   let configured =
     Keeper_types_profile.discover_keepers_toml keepers_dir
-    |> List.map Keeper_types_profile.keeper_toml_discovery_name
+    |> List.filter_map (fun discovery ->
+      Option.map Keeper_id.Keeper_name.to_string
+        (Keeper_types_profile.keeper_toml_discovery_name discovery))
   in
   configured
   @ Keeper_memory_os_current.list_keeper_ids_for_keepers_dir ~keepers_dir

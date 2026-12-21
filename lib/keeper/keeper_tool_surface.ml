@@ -85,35 +85,37 @@ let cached_page cache ~bypassed ~key compute =
    says it has not started and what it still needs. A short roster row is a
    runtime reading (health, runtime_path_rest) that native clients decode
    field by field (keeper_chat_wire.atd keeper_roster_row); a declaration has
-   no runtime reading to put in it, so the short roster does not list it. *)
+   no runtime reading to put in it, so the short roster does not list it.
+
+   Every listed name is a Keeper name. Stored names are those of metadata
+   files named as Keepers ([Keeper_meta_store.persisted_keeper_names_result])
+   and a registry entry is registered from such metadata, so reading each as
+   a Keeper name drops none of them. A declaration is already named as one. *)
 let listed_names ~(config : Workspace.config) ~named ~with_declarations persisted_names =
   let registry_names =
     Keeper_registry.all ~base_path:config.base_path ()
     |> List.map (fun (entry : Keeper_registry.registry_entry) -> entry.name)
   in
   let runtime_names =
-    registry_names
-    @ persisted_names
-    |> List.map String.trim
-    |> List.filter (fun name -> not (String.equal name ""))
-    |> List.sort_uniq String.compare
+    registry_names @ persisted_names
+    |> List.filter_map (fun name -> Result.to_option (Keeper_id.Keeper_name.of_string name))
+    |> List.sort_uniq Keeper_id.Keeper_name.compare
   in
   let declarations =
     if with_declarations then
       Keeper_declared_roster.missing ~base_path:config.base_path
-        ~persisted_names:runtime_names
+        ~persisted_names:(runtime_names :> string list)
     else []
   in
   let listed =
     runtime_names
     @ List.map (fun (declaration : Keeper_declared_roster.t) -> declaration.name)
         declarations
-    |> List.sort_uniq String.compare
+    |> List.sort_uniq Keeper_id.Keeper_name.compare
   in
   let names = match named with
     | None -> listed
-    | Some named ->
-        List.filter (String.equal (Keeper_id.Keeper_name.to_string named)) listed
+    | Some named -> List.filter (Keeper_id.Keeper_name.equal named) listed
   in
   names, declarations
 
@@ -124,7 +126,8 @@ let whole_rows ~config ~declarations names =
     (fun name ->
        match
          List.find_opt
-           (fun (declaration : Keeper_declared_roster.t) -> String.equal declaration.name name)
+           (fun (declaration : Keeper_declared_roster.t) ->
+              Keeper_id.Keeper_name.equal declaration.name name)
            declarations
        with
        | Some declaration -> Some (Keeper_roster_row.Declared declaration)

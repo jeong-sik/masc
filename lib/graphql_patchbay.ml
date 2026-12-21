@@ -2140,7 +2140,7 @@ let load_snapshot ~(config : Workspace_utils.config)
     Keeper_types_profile.read_keeper_profile_snapshot ~base_path
   in
   let configured_keepers =
-    Keeper_types_profile.snapshot_configured_keeper_names keeper_snapshot
+    (Keeper_types_profile.snapshot_configured_keeper_names keeper_snapshot :> string list)
   in
   let members_by_group, unresolved_rev =
     List.fold_left
@@ -2750,8 +2750,9 @@ let dock_catalog ~(config : Workspace_utils.config) ~access ~visible ~installed 
           })
         (addon_port_views ~rings visible);
     keepers =
-      Keeper_types_profile.snapshot_configured_keeper_names
-        (Keeper_types_profile.read_keeper_profile_snapshot ~base_path);
+      (Keeper_types_profile.snapshot_configured_keeper_names
+         (Keeper_types_profile.read_keeper_profile_snapshot ~base_path)
+       :> string list);
     groups =
       List.filter_map
         (fun (group_id, read) ->
@@ -3033,7 +3034,7 @@ let keeper_references_for_group ~exact_slug ~base_path
     (gid : Patchbay_first_class.slug) =
   let target = Patchbay_first_class.slug_to_string gid in
   let snap = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
-  let names = Keeper_types_profile.snapshot_configured_keeper_names snap in
+  let names = (Keeper_types_profile.snapshot_configured_keeper_names snap :> string list) in
   let matches_group raw =
     if exact_slug then
       match Patchbay_first_class.validate_slug raw with

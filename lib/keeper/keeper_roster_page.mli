@@ -17,13 +17,13 @@ type window =
   }
 
 type t =
-  { names : string list
+  { names : Keeper_id.Keeper_name.t list
   ; total : int
   ; truncated : bool
   ; window : window option
   }
 
-val select : offset:offset option -> limit:int -> string list -> t
+val select : offset:offset option -> limit:int -> Keeper_id.Keeper_name.t list -> t
 (** The first page keeps its original shape when it fits. Continuations and
     truncated first pages carry a revision of the complete ordered census. *)
 

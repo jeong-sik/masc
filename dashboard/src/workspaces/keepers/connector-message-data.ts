@@ -28,7 +28,8 @@ export interface ReceiptDocument {
 }
 
 const label = (x: unknown) => typeof x === 'string' ? sanitizeConnectorLabel(x) ?? '' : ''
-const lines = (s: string) => s.split(/\r\n?|\n/).map(sanitizeConnectorText).join('\n')
+// Code indentation and TSV delimiters must survive display and copying.
+const lines = (s: string) => s.replace(/\r\n?/g, '\n').replace(/[^\t\n]+/g, sanitizeConnectorText)
 // Text blocks are escaped on the server. Undo only its single layer and
 // hand React a text node, never a fragment of HTML.
 const entities: Record<string, string> = {

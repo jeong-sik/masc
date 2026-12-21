@@ -4,56 +4,67 @@ import { html } from '../../lib/html'
 import { AttachmentGallery } from '../../components/attachments/attachment-gallery'
 import { StructuredChartView } from '../../components/common/structured-chart'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
+import { Clamped } from './connector-clamp'
 import { ConnectorCode } from './connector-prose'
-import type { ReceiptBlock, ReceiptCell, ReceiptTable } from './connector-message-data'
+import type { ReceiptBlock, ReceiptTable } from './connector-message-data'
 import type { ChatMessage } from './external-activity'
 import type { ChatChartBlock } from '../../types/core'
 import './connector-message-body.css'
 
-type Cells = readonly ReceiptCell[]
+type Row = { readonly index: number }
+interface Column extends DataTableColumn<Row> {
+  readonly accessor: (row: Row) => string | number | undefined
+}
 
-function Table({ block, title }: { block: ReceiptTable; title: string }) {
+function column(id: number, header: string, numeric: boolean, accessor: Column['accessor']): Column {
+  return {
+    id: String(id), header, sortable: true, numeric, accessor,
+    cell: row => html`<bdi>${accessor(row)}</bdi>`,
+    ...(numeric && { sortUndefined: 'last', sortValue: (row: Row) => {
+      const value = accessor(row)
+      if (typeof value !== 'string') return value
+      if (!value.trim()) return undefined
+      const n = Number(value)
+      return Number.isFinite(n) ? n : undefined
+    } }),
+  }
+}
+
+// A short series stays short. Only the table's visible rows need cells.
+function tableData(block: ChatChartBlock | ReceiptTable) {
+  const count = block.t === 'table' ? block.rows.length
+    : block.series.reduce((n, series) => Math.max(n, series.values.length), 0)
+  const rows = Array.from({ length: count }, (_, index) => ({ index }))
+  const columns = block.t === 'table'
+    ? block.head.map((header, i) => column(i, header, count > 0 && block.rows.every(row => row[i]?.numeric),
+        row => block.rows[row.index]?.[i]?.value))
+    : [
+        column(0, block.xLabel || '항목', false, row => block.labels?.[row.index] ?? `#${row.index + 1}`),
+        ...block.series.map((s, i) => column(i + 1, s.label, true, row => s.values[row.index])),
+      ]
+  return { rows, columns }
+}
+
+function Table({ block, title }: { block: ReceiptTable | ChatChartBlock; title: string }) {
   const [query, setQuery] = useState('')
-  const cols = useMemo(() => block.head.map((header, i): DataTableColumn<Cells> => {
-    const numeric = block.rows.length > 0 && block.rows.every(row => row[i]?.numeric)
-    return {
-      id: String(i), header, sortable: true, numeric, accessor: row => row[i]?.value,
-      cell: row => html`<bdi>${row[i]?.value}</bdi>`,
-      ...(numeric && { sortValue: (row: Cells) => {
-        const n = Number(row[i]?.value)
-        return Number.isFinite(n) ? n : undefined
-      } }),
-    }
-  }), [block])
+  const { rows, columns } = useMemo(() => tableData(block), [block])
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    return needle ? block.rows.filter(row => row.some(cell => cell.value.toLowerCase().includes(needle))) : block.rows
-  }, [block.rows, query])
+    return needle ? rows.filter(row => columns.some(col => String(col.accessor(row) ?? '').toLowerCase().includes(needle))) : rows
+  }, [rows, columns, query])
   return html`<section className="ct-data" aria-label=${title}>
     <div className="ct-data-tools">
-      <span aria-live="polite">${query.trim() && visible.length + ' / '}${block.rows.length}행 · ${block.head.length}열</span>
+      <span aria-live="polite">${query.trim() && visible.length + ' / '}${rows.length}행 · ${columns.length}열</span>
       <input type="search" aria-label=${title + '에서 찾기'} placeholder="표에서 찾기" value=${query}
         onInput=${(e: { currentTarget: HTMLInputElement }) => setQuery(e.currentTarget.value)} />
     </div>
-    <${DataTable} data=${visible} columns=${cols} caption=${title}
+    <${DataTable} data=${visible} columns=${columns} caption=${title}
       className="connector-grid" maxHeight="min(45dvh, 25rem)" emptyLabel="일치하는 행이 없습니다" />
   </section>`
 }
 
-function valuesOf(block: ChatChartBlock): ReceiptTable {
-  const columns = [block.xLabel || '항목', ...block.series.map(series => series.label)]
-  const n = block.series.reduce((count, s) => Math.max(count, s.values.length), 0)
-  return { t: 'table', head: columns, rows: Array.from({ length: n }, (_, i) => [
-    { value: block.labels?.[i] ?? `#${i + 1}`, numeric: false },
-    ...block.series.map(s => ({
-      value: s.values[i] === undefined ? '' : String(s.values[i]), numeric: s.values[i] !== undefined,
-    })),
-  ]) }
-}
-
 function Plot({ block }: { block: ChatChartBlock }) {
   const [table, setTable] = useState(false)
-  const data = useMemo(() => valuesOf(block), [block])
   const title = block.title || '차트'
   return html`<figure className="ct-plot" aria-label=${title}>
     <div className="ct-plot-tools" role="group" aria-label=${title + ' 표시'}>
@@ -64,7 +75,7 @@ function Plot({ block }: { block: ChatChartBlock }) {
         <${Table2} size=${14} aria-hidden="true" /> 원본 값
       </button>
     </div>
-    ${table ? html`<figcaption>${title}</figcaption><${Table} block=${data} title=${title + ' 원본 값'} />`
+    ${table ? html`<figcaption>${title}</figcaption><${Table} block=${block} title=${title + ' 원본 값'} />`
       : html`<${StructuredChartView} block=${block} />`}
   </figure>`
 }
@@ -108,6 +119,7 @@ export function MessageBody({ message, author, compact, open, toggle }: {
 }) {
   const target = useId()
   const visible = !compact || open
+  const preview = html`<bdi>${message.text}${message.truncated && '…'}</bdi>`
   const counts = [message.blocks?.some(b => b.t === 'chart') && '차트',
     message.blocks?.some(b => b.t === 'table') && '표', message.media?.length && '첨부']
     .filter(Boolean).join(' · ')
@@ -118,7 +130,11 @@ export function MessageBody({ message, author, compact, open, toggle }: {
         ${counts || '메시지'} ${open ? '접기' : '보기'}
       </button>`}
     </div>
-    ${!message.blocks?.length && message.text && html`<p dir="auto">${message.text}${message.truncated && '…'}</p>`}
+    ${message.text && (!visible
+      ? html`<${Clamped} as="p" className="ct-message">${preview}<//>`
+      : message.blocks?.length
+        ? html`<details><summary>메시지 미리보기</summary><p>${preview}</p></details>`
+        : html`<p>${preview}</p>`)}
     <div id=${target} hidden=${!visible}>
       ${visible && message.blocks?.map((b, index) =>
         html`<${Display} key=${index} block=${b} />`)}

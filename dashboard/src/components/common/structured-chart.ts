@@ -421,7 +421,7 @@ export function StructuredChartView({ block, tickLabels }: {
           ? block.series.map((s, si) => {
               const color = seriesColor(s, si)
               return html`
-                <g key=${s.label}>
+                <g key=${si}>
                   ${s.values.map((v, vi) => {
                     if (v === null) return null
                     const groupLeft = padL + vi * groupWidth + groupWidth * 0.14

@@ -1990,6 +1990,9 @@ let test_native_none_fallback_helpers () =
        check bool "workspace without personal homes allows native reads" true
          (Result.is_ok (check_floor "fallback-unset"));
        Fs_compat.mkdir_p accounts_dir;
+       check bool "an empty .masc/accounts still allows native reads" true
+         (Result.is_ok (check_floor "fallback-unset"));
+       Fs_compat.save_file (Filename.concat accounts_dir "login") "";
        let check_policy keeper_name ~may_skip =
          match check_floor keeper_name with
          | Ok () -> failf "%s was admitted despite the workspace restriction" keeper_name

@@ -44,12 +44,18 @@ val person_runtime_root
     and makes nothing. *)
 val under_persons : base_path:string -> string -> bool
 
-(** Whether {!accounts_dir} of [base_path] is there: a login of a person made
-    it for the runtime roots of the persons, and only the operator removes
-    it. Whatever has that name counts, an empty directory, a link or a file,
-    so the answer needs no listing, which could end early on a read error and
-    look empty. [Ok false] only when the name is not there. [Error] when the
-    path to it could not be read. It reads one name and makes nothing. *)
+(** Whether a person left anything under {!accounts_dir} of [base_path]: a
+    name that is not a directory, at any depth, such as a login of a client or
+    a key file. A link counts and is not followed; so does a file or a link
+    with the name of {!accounts_dir} itself. Directories alone hold nothing a
+    CLI could read: a person whose last key or login was removed leaves their
+    runtime root and its folders empty, and those do not count. [Ok false]
+    when the name is not there or holds only directories. A name listed and
+    gone before it is opened counts, so a key renamed into place during the
+    walk is not missed. [Error] when any listing or open fails: the listing
+    reports a failed read instead of ending there, so a listing cut short is
+    never read as empty. No link is followed on the way down. It reads and
+    makes nothing. *)
 val persons_remain : base_path:string -> (bool, Unix.error) result
 
 (** The home of [account_id] of [client] under [runtime_root], spelled from the

@@ -72,12 +72,41 @@ let under_persons ~base_path home =
     (spellings persons)
 ;;
 
+(* Whether [directory] holds, at any depth, a name that does not open as a
+   directory without following a link: a file, a link, or a name that went
+   away between the listing and the open. The last counts too, so a key
+   renamed into place while the walk reads its folder is not missed. The
+   listing and every open raise on a read error, so a listing cut short is
+   never read as empty. *)
+let rec holds_a_file directory =
+  List.exists
+    (fun name ->
+      match Fs_compat.Retention_directory.with_child directory name holds_a_file with
+      | Some held -> held
+      | None -> true)
+    (Fs_compat.Retention_directory.names directory)
+;;
+
 let persons_remain ~base_path =
-  let persons = Filename.concat (Common.masc_dir_from_base_path ~base_path) accounts_dir in
-  match Unix.lstat persons with
-  | (_ : Unix.stats) -> Ok true
+  let masc_dir = Common.masc_dir_from_base_path ~base_path in
+  match Unix.lstat (Filename.concat masc_dir accounts_dir) with
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
   | exception Unix.Unix_error (error, _, _) -> Error error
+  | { Unix.st_kind =
+        Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK
+    ; _
+    } -> Ok true
+  | { Unix.st_kind = Unix.S_DIR; _ } ->
+    (* The walk opens each part of the path without following a link, so it
+       starts from the real path of the directory of MASC. *)
+    (match
+       Fs_compat.Retention_directory.with_root
+         (Filename.concat (Unix.realpath masc_dir) accounts_dir)
+         holds_a_file
+     with
+     | Some held -> Ok held
+     | None -> Ok false
+     | exception Unix.Unix_error (error, _, _) -> Error error)
 ;;
 
 (* The real path of a runtime root: every path under it is spelled from this

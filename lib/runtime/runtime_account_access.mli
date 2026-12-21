@@ -571,7 +571,9 @@ val api_admission_snapshot : api_sealed -> Llm_provider.Slot_scheduler.snapshot 
     An official CLI runs as the server user. Its built-in tools can read
     other people's login files. After publication every caller can request
     a client without native tools. Read and full access require a host grant
-    and a workspace without personal runtime roots. The layout is read on
+    and a workspace where no person left a file under [.masc/accounts]:
+    folders left empty, as a removed key leaves them, do not count. The
+    layout is read on
     each check. The client starts after the check, so a later change is
     observed at the next check. Account-only operations such as a login
     check or model listing use no native tools. *)
@@ -581,13 +583,13 @@ type native_refusal =
   | Native_tools_reach_other_homes of Runtime_native_tools.posture
       (** The caller has no host grant for native tools. *)
   | Native_tools_reach_person_homes of Runtime_native_tools.posture
-      (** A host request in a workspace with personal runtime roots
-          ({!Runtime_account_home_layout.persons_remain}). *)
+      (** A host request in a workspace where persons left files under
+          [.masc/accounts] ({!Runtime_account_home_layout.persons_remain}). *)
   | Person_homes_unread of
       { posture : Runtime_native_tools.posture
       ; unread : Unix.error
       }
-      (** The host could not determine whether personal roots remain. *)
+      (** The host could not determine whether such files remain. *)
 
 val native_refusal_to_string : native_refusal -> string
 
@@ -624,7 +626,7 @@ val authorize_native_for_keeper
 
 (** What the operator of a single-user workspace is told before any turn
     runs, from the answer of {!Runtime_account_home_layout.persons_remain}:
-    [None] when no runtime root of a person remains, and otherwise that
+    [None] when no file a person left remains, and otherwise that
     {!authorize_native} refuses the model turns with native tools, and what
     opens them again. [masc doctor] and the boot of the single-user server
     say it, so the state is known before a Keeper turn is refused. It reads

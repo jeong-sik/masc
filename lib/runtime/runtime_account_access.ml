@@ -1241,8 +1241,8 @@ let isolated_client_guidance =
 
 let person_homes_present =
   Printf.sprintf
-    "Native tools are unavailable while %s exists. A client running as the server user could \
-     read personal logins there. %s"
+    "Native tools are unavailable while personal logins or keys remain under %s. A client \
+     running as the server user could read them. Empty folders there do not count. %s"
     person_homes_path isolated_client_guidance
 ;;
 

@@ -318,13 +318,27 @@ let test_published_once () =
          | () -> ()
          | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ());
         Unix.mkdir persons 0o700;
-        native "the directory of the persons, emptied" `Homes_remain;
+        native "the directory of the persons, empty" `Allowed;
         Unix.mkdir person_root 0o700;
-        native "a runtime root of a person" `Homes_remain;
+        native "an empty runtime root of a person" `Allowed;
+        (* A person who removed their last key leaves its folders empty: they
+           hold nothing a CLI could read. *)
+        let keys = Filename.concat person_root Layout.api_keys_dir in
+        Unix.mkdir keys 0o700;
+        native "the empty folder of the keys a person removed" `Allowed;
+        let key = Filename.concat keys "1" in
+        Out_channel.with_open_bin key (fun (_ : Out_channel.t) -> ());
+        native "a key file of a person" `Homes_remain;
         (* The other decisions of a single user do not change with it. *)
         allowed_but_native ();
+        Sys.remove key;
+        let link = Filename.concat person_root "login" in
+        Unix.symlink "nowhere" link;
+        native "a link under a runtime root, not followed" `Homes_remain;
+        Sys.remove link;
+        Unix.rmdir keys;
         Unix.rmdir person_root;
-        native "the root removed and the directory left" `Homes_remain;
+        native "the root removed and the directory left" `Allowed;
         Unix.rmdir persons;
         native "the directory removed" `Allowed;
         Out_channel.with_open_bin persons (fun (_ : Out_channel.t) -> ());

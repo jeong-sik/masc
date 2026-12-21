@@ -21,13 +21,13 @@ type check_id =
           ({!Authz_boot_mode.refusal_to_string}): no server boots there, so
           nothing a server runs on is read. *)
   | Person_account_homes
-      (** A workspace keeps [.masc/accounts], the runtime roots of persons
+      (** A workspace keeps files that persons left under [.masc/accounts]
           ({!Runtime_account_home_layout.persons_remain}). The check is there
           only then: [Needs_setup] with the sentence of
           {!Runtime_account_access.person_homes_notice}, which names the
           model turns the server refuses and what opens them again, or
           [Needs_verification] when the directory could not be read. A
-          workspace without the directory has no such check. *)
+          workspace without such files has no such check. *)
 
 (** Whether an [Invalid] check keeps the workspace's existing history from opening.
     [Required_to_open]: the workspace, a loadable runtime.toml, Keeper

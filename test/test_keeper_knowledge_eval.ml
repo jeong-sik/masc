@@ -4,6 +4,7 @@
 
 open Keeper_knowledge_json
 open Keeper_knowledge_contract
+open Keeper_knowledge_case
 
 let contract_path = "../benchmarks/keeper_knowledge/contract.json"
 

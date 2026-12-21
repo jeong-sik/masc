@@ -5,7 +5,11 @@
 (library
  (name keeper_knowledge_lib)
  (wrapped false)
- (modules keeper_knowledge_json keeper_knowledge_contract keeper_knowledge_score)
+ (modules
+  keeper_knowledge_json
+  keeper_knowledge_contract
+  keeper_knowledge_case
+  keeper_knowledge_score)
  (libraries yojson digestif))
 
 (executable

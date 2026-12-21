@@ -9,6 +9,7 @@
 
 open Keeper_knowledge_json
 open Keeper_knowledge_contract
+open Keeper_knowledge_case
 
 let score_schema = "keeper_knowledge_eval.score.v1"
 

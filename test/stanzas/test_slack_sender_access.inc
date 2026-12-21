@@ -20,6 +20,7 @@
   masc.keeper_runtime
   masc.masc_types
   masc.outside_text_laws
+  masc.server
   slack_id_token_fixture
   ptime
   yojson))

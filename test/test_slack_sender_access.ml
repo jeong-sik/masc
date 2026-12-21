@@ -498,7 +498,9 @@ let an_operator_keeper_s_turn_reads_its_writer () =
    and route agree ({!Keeper_chat_operation_batch}). A guest's two replies
    in one thread are one turn, each judged a guest's at the turn start; the
    owner's reply between them and the guest's after it are turns of their
-   own (RFC a-slack-guest-speaks-in-the-keepers-chat-queue §3.4). *)
+   own (RFC a-slack-guest-speaks-in-the-keepers-chat-queue §3.4). A guest's
+   message shows its turn as the owner's does: ⏳ while it runs, then ✅,
+   or ❌ when its answer could not be posted (§6 tests 1 and 8). *)
 let a_guest_s_messages_share_a_turn_and_the_owner_s_do_not () =
   with_installation (fun t ->
     grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0STRANGER");
@@ -556,28 +558,70 @@ let a_guest_s_messages_share_a_turn_and_the_owner_s_do_not () =
          | Slack_turn_admission_laws.Links_off | Slack_turn_admission_laws.No_environment
          | Slack_turn_admission_laws.Not_slack -> "refused")
     in
-    let next_turn () =
+    let mark_label = function
+      | Server_slack_turn_reactions.Received -> "received"
+      | Server_slack_turn_reactions.Working -> "working"
+      | Server_slack_turn_reactions.Answered -> "answered"
+      | Server_slack_turn_reactions.Failed -> "failed"
+      | Server_slack_turn_reactions.Stopped -> "stopped"
+    in
+    (* The message a member's reactions go on. *)
+    let marked (member : Keeper_chat_operation.t) =
+      match Server_slack_turn_reactions.target_of_source member.source with
+      | Some { Server_slack_turn_reactions.channel_id; message_ts } -> channel_id ^ "/" ^ message_ts
+      | None -> "no message"
+    in
+    let marks members =
+      List.map
+        (fun ((_ : Keeper_chat_operation.t), mark) -> mark_label mark)
+        (Server_slack_turn_reactions.marks_of_batch members)
+    in
+    (* One turn: each member's id, writer at the turn start and marked
+       message, then each member's mark while it runs and after [settle]
+       ends it. *)
+    let next_turn settle =
       match ok "claim" (Store.claim_next ~batch:Keeper_chat_operation_batch.select store ~now:2.0) with
       | None -> fail "no turn waits"
       | Some head ->
-        let members = ok "members" (Store.batch_operations store ~operation_id:head.operation_id) in
-        let (_ : Keeper_chat_operation.t) =
-          ok "settle"
-            (Store.succeed_running store ~now:2.5 ~operation_id:head.operation_id ~outcome_ref:"answered")
-        in
-        List.map
-          (fun (member : Keeper_chat_operation.t) ->
-            Keeper_chat_operation.Operation_id.to_string member.operation_id ^ " " ^ judged member)
-          members
+        let members () = ok "members" (Store.batch_operations store ~operation_id:head.operation_id) in
+        let running = members () in
+        let (_ : Keeper_chat_operation.t) = ok "settle" (settle head.operation_id) in
+        ( List.map
+            (fun (member : Keeper_chat_operation.t) ->
+              String.concat " "
+                [ Keeper_chat_operation.Operation_id.to_string member.operation_id
+                ; judged member
+                ; marked member
+                ])
+            running
+        , marks running
+        , marks (members ()) )
     in
+    let answered operation_id =
+      Store.succeed_running store ~now:2.5 ~operation_id ~outcome_ref:"answered"
+    in
+    let not_posted operation_id =
+      Store.fail_running store ~now:2.5 ~operation_id ~kind:Keeper_chat_operation.Delivery_failed
+        ~detail:"the answer was not posted" ~outcome_ref:None
+    in
+    let turn = triple (list string) (list string) (list string) in
     submit "U0STRANGER" "1710000000.000101";
     submit "U0STRANGER" "1710000000.000102";
     submit "U0ADMIN1" "1710000000.000103";
     submit "U0STRANGER" "1710000000.000104";
-    check (list string) "the guest's two replies"
-      [ "1710000000.000101 guest"; "1710000000.000102 guest" ] (next_turn ());
-    check (list string) "the owner's" [ "1710000000.000103 allowed" ] (next_turn ());
-    check (list string) "the guest's after it" [ "1710000000.000104 guest" ] (next_turn ()))
+    check turn "the guest's two replies"
+      ( [ "1710000000.000101 guest D0WORKER/1710000000.000101"
+        ; "1710000000.000102 guest D0WORKER/1710000000.000102"
+        ]
+      , [ "working"; "working" ]
+      , [ "answered"; "answered" ] )
+      (next_turn answered);
+    check turn "the owner's"
+      ([ "1710000000.000103 allowed D0WORKER/1710000000.000103" ], [ "working" ], [ "answered" ])
+      (next_turn answered);
+    check turn "the guest's after it, whose answer was not posted"
+      ([ "1710000000.000104 guest D0WORKER/1710000000.000104" ], [ "working" ], [ "failed" ])
+      (next_turn not_posted))
 ;;
 
 (* An Operator Keeper that cannot read the zone does not know whether the

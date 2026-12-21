@@ -140,8 +140,7 @@ let capture_selection store ~days files =
   if matches 0 (List.concat after)
   then Ok { base_dir; days; directories }
   else
-    (* The listing itself worked; the files moved under the read. That is the
-       [Read_file] error a caller reads again on, not a store it cannot list. *)
+    (* The listing succeeded. A changed membership requires a fresh selection. *)
     Error
       (Dated_jsonl.Io_error
          { operation = Dated_jsonl.Check_selection

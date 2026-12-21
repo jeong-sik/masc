@@ -6,6 +6,7 @@
  (wrapped false)
  (flags :standard -open Masc -w +33)
  (libraries
+  masc.sample_rank
   masc.sse_wire
   masc.shared_types
   masc.lockfree_atomic

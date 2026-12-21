@@ -248,8 +248,9 @@ val parse_error_detail : parse_error -> string
 val parse_error_is_schema_violation : parse_error -> bool
 val average_opt : float array -> float option
 val median_and_p95 : float array -> float option * float option
-(** Interpolated p50 and p95 of nonnegative readings in any order, [None] of
-    an empty array. *)
+(** Interpolated p50 and p95 of nonnegative readings in any order.
+    An empty array gives [None] for each percentile. *)
+
 val count_if : ('a -> bool) -> 'a list -> int
 val take : int -> 'a list -> 'a list
 val sum_int_opt : int list -> int option

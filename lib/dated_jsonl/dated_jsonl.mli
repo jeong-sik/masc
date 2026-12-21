@@ -550,10 +550,8 @@ val check_append_cursor : append_cursor -> (unit, read_error) result
 (** Reinspect the paths behind a completed read before publishing a group
     of file cursors. A later append is compatible. Replacement, shrinkage,
     a same-size edit or an inspection failure invalidates the observation.
-    No rows are decoded or replayed. A file that changed is a [Read_file]
-    error, as it is when the change is met while reading, so a caller that
-    reads again on one reads again on the other. [Inspect] is left to a path
-    that could not be inspected. *)
+    No rows are decoded or replayed. A changed selection is reported as
+    [Check_selection]. [Inspect] is reserved for inspection failures. *)
 
 type 'a appended_read =
   | Appended of 'a * append_cursor

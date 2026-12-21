@@ -2527,11 +2527,6 @@ let append_cursor_unchanged cursor =
     cursor
 ;;
 
-let appended_read_changed path =
-  Io_error { operation = Read_file; path;
-             detail = "dated files changed during incremental read" }
-;;
-
 let rec check_append_cursor = function
   | [] -> Ok ()
   | (path, captured, _) :: rest ->

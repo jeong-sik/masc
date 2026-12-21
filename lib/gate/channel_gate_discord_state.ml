@@ -716,6 +716,14 @@ let no_chunk_error () =
        ; body_bytes = 0
        })
 
+let send_question ?clock ~channel_id ?reply_to_message_id question =
+  match bot_token_opt () with
+  | None -> Error Missing_token
+  | Some token ->
+    Discord_rest_client.post_question ?clock ~token ~channel_id ?reply_to_message_id question
+    |> Result.map_error (fun error -> Rest_error error)
+;;
+
 let send_message ?clock ~channel_id ~content ?reply_to_message_id
     ?(mention_user_ids = []) ?(on_posted = ignore) () =
   match bot_token_opt () with

@@ -21,6 +21,8 @@
   connector_self_mention
   connector_trigger_params
   discord_api_version
+  discord_question
+  discord_interaction
   discord_observability
   gate_connector_announce
   gate_connector_binding_request

@@ -48,9 +48,9 @@ val ask_id_field : string
 
 val discord_ask_post_gate_input :
   ask_id:string -> channel_id:string -> content:string ->
-  ?reply_to_message_id:string -> unit -> Yojson.Safe.t
+  ?reply_to_message_id:string -> ?question:Discord_question.t -> unit -> Yojson.Safe.t
 (** The approved input of a question post: a Discord post with no mention and
-    no file, and the [ask_id] of the question it shows. *)
+    no file, the [ask_id] and any host-projected Components V2 controls. *)
 
 val connector_post_replay_of_gate_input :
   Yojson.Safe.t -> (connector_post_replay, string) result

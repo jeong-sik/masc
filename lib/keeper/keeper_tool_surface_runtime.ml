@@ -1097,8 +1097,36 @@ module Make (Gate : GATE) = struct
        | Some (_, Keeper_ask.Withdrawn_because _) ->
          Error (Printf.sprintf "question %s was withdrawn before its post was approved; nothing was posted" ask_id))
 
-  let question_still_open ~base_path ~keeper_name ~ask_id =
-    open_question ~base_path ~keeper_name ~ask_id |> Result.map ignore
+  let discord_question_valid ~base_path ~keeper_name ~ask_id ~channel_id ~reply_to_message_id ~input =
+    let open Result.Syntax in
+    let* ask = open_question ~base_path ~keeper_name ~ask_id in
+    let* () =
+      match ask.continuation with
+      | Discord route when String.equal route.channel_id channel_id
+                           && route.reply_to_message_id = reply_to_message_id ->
+        (match Channel_gate_discord_state.resolve_keeper_for_recorded_channel_result
+                 ~channel_id ~parent_channel_id:route.parent_channel_id ~guild_id:route.guild_id with
+         | Ok (Some binding) when String.equal binding.keeper_name keeper_name -> Ok ()
+         | Ok (Some _ | None) | Error _ -> Error "the Discord question channel is no longer bound")
+      | Discord _ | Dashboard _ | Slack _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
+        Error "the approved question belongs to a different Discord conversation"
+    in
+    let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
+    (* Preserve an existing dashboard-only approval. Never add a component
+       that was absent from the reviewed request. *)
+    let question =
+      if Option.is_some (Connector_choice.Wire.items "components" input)
+      then Keeper_ask_discord_message.interactive ~redaction ask
+      else None
+    in
+    let content = match question with
+      | Some q -> Discord_question.body q
+      | None -> Keeper_secret_redaction.redact_text redaction (Keeper_ask_prompt.fallback ask)
+    in
+    let expected = Keeper_connector_post_replay.discord_ask_post_gate_input
+      ~ask_id ~channel_id ~content ?reply_to_message_id ?question () in
+    if Yojson.Safe.equal input expected then Ok (Option.map (fun q -> ask_id, q) question)
+    else Error "the Discord question content or controls no longer match the approval"
 
   (* Dashboard text still reveals the question. Only a current owner can
      receive it, even when native controls cannot represent the question or
@@ -1248,7 +1276,7 @@ module Make (Gate : GATE) = struct
           ~class_:Tool_result.Workflow_rejection
           ~effect_disposition:Tool_result.Proven_pre_effect
           (Keeper_surface_post.error_json detail)
-      | Ok () ->
+      | Ok question ->
       (* Read after approval: the bytes sent are the bytes stored now. A
          missing or unreadable file, or audio that does not transcode, stops
          the post before anything is sent. *)
@@ -1288,20 +1316,24 @@ module Make (Gate : GATE) = struct
       let send_result =
         sending ~stopped:(fun () -> ignore (record_unfinished () : (unit, string) result))
         @@ fun () ->
-        match discord_send, attachments with
-        | Some send, _ ->
+        match discord_send, attachments, question with
+        | Some send, _, _ ->
           send ~channel_id ~content ~reply_to_message_id ~mention_user_ids ~attachments ~on_posted
-        | None, None ->
+        | None, None, Some (_, question) ->
+          Channel_gate_discord_state.send_question ?clock:(Eio_context.get_clock_opt ())
+            ~channel_id ?reply_to_message_id question
+          |> Result.map_error (fun error -> Channel_gate_discord_state.Send_failed error)
+        | None, None, None ->
           Channel_gate_discord_state.send_message
             ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
             ?reply_to_message_id ~mention_user_ids ~on_posted ()
           |> Result.map_error (fun error -> Channel_gate_discord_state.Send_failed error)
-        | None, Some (Channel_gate_discord_state.Uploads (first, rest)) ->
+        | None, Some (Channel_gate_discord_state.Uploads (first, rest)), _ ->
           Channel_gate_discord_state.send_files
             ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
             ?reply_to_message_id ~mention_user_ids ~on_posted ~files:(first, rest) ()
           |> Result.map_error (fun error -> Channel_gate_discord_state.Send_failed error)
-        | None, Some (Channel_gate_discord_state.Voice clip) ->
+        | None, Some (Channel_gate_discord_state.Voice clip), _ ->
           Channel_gate_discord_state.send_voice_message
             ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
             ?reply_to_message_id ~mention_user_ids ~on_posted ~clip ()
@@ -1356,6 +1388,14 @@ module Make (Gate : GATE) = struct
          in
          (match
             record_sent ~observe Confirmed (fun () ->
+              let open Result.Syntax in
+              let* () =
+                match question with
+                | Some (ask_id, _) ->
+                  Keeper_ask_store.remember_delivery ~base_path:config.Workspace.base_path
+                    ~keeper_name:meta.name ~ask_id ~message_id
+                | None -> Ok ()
+              in
               record_posted_text ?blocks:(Keeper_chat_blocks.with_sent_files content sent) content)
           with
           | Error detail ->
@@ -1413,7 +1453,7 @@ module Make (Gate : GATE) = struct
              | Ok () -> succeed connector ())
     | Replay_discord_post
         { input; channel_id; content; mention_user_ids; files; reply_to_message_id } ->
-      discord_post ~still_wanted:(fun () -> Ok ()) ~input ~channel_id ~content ~mention_user_ids
+      discord_post ~still_wanted:(fun () -> Ok None) ~input ~channel_id ~content ~mention_user_ids
         ~files ~reply_to_message_id
     (* A question post goes out as a Keeper's Discord post does, with no one
        named and no file, and only while the question is still open: the
@@ -1423,8 +1463,8 @@ module Make (Gate : GATE) = struct
         { input; ask_id; channel_id; content; reply_to_message_id } ->
       discord_post
         ~still_wanted:(fun () ->
-          question_still_open ~base_path:config.Workspace.base_path
-            ~keeper_name:meta.name ~ask_id)
+          discord_question_valid ~base_path:config.Workspace.base_path
+            ~keeper_name:meta.name ~ask_id ~channel_id ~reply_to_message_id ~input)
         ~input ~channel_id ~content ~mention_user_ids:[]
         ~files:Keeper_surface_post.Text_only ~reply_to_message_id
     | Replay_slack_post
@@ -2914,15 +2954,18 @@ module Make (Gate : GATE) = struct
             (Keeper_surface_post.error_json message)
         | Ok () ->
         let replay =
-          match ask_id with
-          | Some ask_id ->
+          match ask with
+          | Some ask ->
+            let ask_id = ask.Keeper_ask.ask_id in
+            let question = Keeper_ask_discord_message.interactive ~redaction ask in
+            let content = match question with None -> safe_content | Some q -> Discord_question.body q in
             Replay_discord_ask_post
               { input =
                   Keeper_connector_post_replay.discord_ask_post_gate_input ~ask_id
-                    ~channel_id ~content:safe_content ?reply_to_message_id ()
+                    ~channel_id ~content ?reply_to_message_id ?question ()
               ; ask_id
               ; channel_id
-              ; content = safe_content
+              ; content
               ; reply_to_message_id
               }
           | None ->

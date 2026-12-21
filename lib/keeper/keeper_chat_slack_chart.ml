@@ -9,24 +9,8 @@ let max_series = 12
 let max_points = 20
 let max_pie_segments = 12
 
-(* A message takes two; Slack refuses a third with [invalid_blocks]
-   (RFC a-keeper-answers-slack-with-rich-blocks-and-files §6). *)
-let charts_per_message = 2
-
-(* Slack does not say which unit its limits count. A character past the
-   Basic Multilingual Plane, such as most emoji, is one code point and two
-   UTF-16 units, so counting UTF-16 units keeps a name within the limit
-   under either reading. A refused chart would fail the whole answer. *)
-let utf_16_units text =
-  let rec walk pos count =
-    if pos >= String.length text then count
-    else
-      let decoded = String.get_utf_8_uchar text pos in
-      let units = if Uchar.to_int (Uchar.utf_decode_uchar decoded) > 0xFFFF then 2 else 1 in
-      walk (pos + Int.max 1 (Uchar.utf_decode_length decoded)) (count + units)
-  in
-  walk 0 0
-;;
+let utf_16_units = Slack_limits.utf_16_units
+let charts_per_message = Slack_limits.charts_per_message
 
 let ( let* ) = Result.bind
 
@@ -175,10 +159,9 @@ let note reason = Printf.sprintf "\n\n_Slack did not draw this chart: %s._" reas
 (* https://docs.slack.dev/reference/block-kit/blocks/data-table-block/
    The text budget applies across all tables in a message. Keep numeric
    strings as supplied. A pipe table has no author-provided numeric type. *)
-let table_chars = 20_000
-let max_columns = 20
-let max_body_rows = 200
-let max_page_size = 100
+let table_chars = Slack_limits.data_table_chars
+let max_columns = Slack_limits.max_columns
+let max_body_rows = Slack_limits.data_table_rows - 1
 
 let row_chars =
   List.fold_left (fun count cell -> count + utf_16_units (Blocks.table_cell_text cell)) 0
@@ -220,7 +203,7 @@ let data_table (table : Blocks.table_block) =
   let caption = List.map Blocks.table_cell_text table.head |> String.concat " · " in
   `Assoc [ "type", `String "data_table"
          ; "caption", `String caption
-         ; "page_size", `Int (min max_page_size (List.length table.rows))
+         ; "page_size", `Int (min Slack_limits.data_table_page_size (List.length table.rows))
          ; "rows", `List (List.map (fun row -> `List (List.map cell row)) (table.head :: table.rows)) ]
 ;;
 

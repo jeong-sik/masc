@@ -23,7 +23,9 @@ let get_text item =
 let public_link raw =
   let uri = Uri.of_string raw in
   match Uri.scheme uri, Uri.host uri, Uri.userinfo uri with
-  | Some ("https" | "http"), Some host, None when host <> "" -> Some raw
+  | Some ("https" | "http"), Some host, None
+    when host <> "" && not (String.exists (function
+      | '<' | '>' | '\\' | '\127' -> true | c -> c <= ' ') raw) -> Some raw
   | _ -> None
 
 let visible_link item =
@@ -33,33 +35,90 @@ let visible_link item =
   | Some url, None -> Some url
   | None, label -> label
 
+let code_span text =
+  (* CommonMark requires a delimiter longer than any run in the content. *)
+  let run, _ = String.fold_left (fun (longest, run) -> function
+    | '`' -> let next = run + 1 in max longest next, next
+    | _ -> longest, 0) (0, 0) text in
+  let fence = String.make (run + 1) '`' in
+  let pad = if String.starts_with ~prefix:"`" text || String.ends_with ~suffix:"`" text
+               || (String.starts_with ~prefix:" " text && String.ends_with ~suffix:" " text
+                   && String.trim text <> "") then " " else "" in
+  fence ^ pad ^ text ^ pad ^ fence
+
+let style item text =
+  match field "style" item with
+  | None -> text
+  | Some style ->
+    let has key = field key style = Some (`Bool true) in
+    let wrap key marker s = if has key then marker ^ s ^ marker else s in
+    (if has "code" then code_span text else text)
+    |> wrap "bold" "**" |> wrap "italic" "*" |> wrap "strike" "~~"
+
+let date item =
+  match string "fallback" item, field "timestamp" item with
+  | Some fallback, _ -> Some fallback
+  | None, Some (`Int timestamp) ->
+    Time_codec.rfc3339_of_unix_checked (float_of_int timestamp) |> Result.to_option
+  | None, (None | Some _) -> None
+
 let inline item =
+  let prefixed prefix key = Option.map (( ^ ) prefix) (string key item) in
   match string "type" item with
-  | Some "text" -> get_text item
   | Some "link" -> visible_link item
   | Some "emoji" -> Option.map (fun name -> ":" ^ name ^ ":") (string "name" item)
-  | Some "user" -> Option.map (fun id -> "@" ^ id) (string "user_id" item)
-  | Some "channel" -> Option.map (fun id -> "#" ^ id) (string "channel_id" item)
-  | Some "usergroup" -> Option.map (fun id -> "@" ^ id) (string "usergroup_id" item)
-  | Some "date" -> string "fallback" item
+  | Some ("user" | "canvas_user_mention") -> prefixed "@" "user_id"
+  | Some "channel" -> prefixed "#" "channel_id"
+  | Some "usergroup" -> prefixed "@" "usergroup_id"
+  | Some "team" -> prefixed "@" "team_id"
+  | Some "broadcast" -> prefixed "@" "range"
+  | Some "color" -> string "value" item
+  | Some "date" -> date item
+  | Some "canvas" ->
+    (match string "label" item with Some _ as label -> label | None -> get_text item)
+  | Some "salesforce_data_field" when field "salesforce_include_field_label" item = Some (`Bool true) ->
+    string "salesforce_field_label" item
+  | Some ("text" | "tag" | "attachment_mention" | "citation" | "file" | "list_record"
+          | "message_mention" | "work_object_mention" | "workflow_mention") ->
+    (* A mention can carry app and workflow IDs and execution URLs. The
+       displayed label is sufficient, and never becomes a wire mention. *)
+    get_text item
   | Some _ | None -> None
 
-let section item = list "elements" item |> List.filter_map inline |> String.concat ""
+let section ~styled item =
+  list "elements" item |> List.filter_map (fun item ->
+    if styled then Option.map (style item) (inline item) else inline item)
+  |> String.concat ""
 
-let rich_text item =
-  let row part =
+let prefix_lines prefix text =
+  String.split_on_char '\n' text |> List.map (( ^ ) prefix) |> String.concat "\n"
+
+let nonnegative key item =
+  match field key item with Some (`Int n) when n >= 0 -> n | Some _ | None -> 0
+
+let rich_text ?(styled = true) item =
+  let row index part =
     match string "type" part with
     | Some "rich_text_list" ->
       let ordered = string "style" part = Some "ordered" in
+      let offset = nonnegative "offset" part in
+      (* Indentation describes the list's parents. It cannot have more
+         parents than preceding elements, regardless of an input integer. *)
+      let depth = min index (nonnegative "indent" part) in
+      let indent = String.make (2 * depth) ' ' in
       list "elements" part |> List.mapi (fun i item ->
-        (if ordered then string_of_int (i+1) ^ ". " else "- ") ^ section item)
+        let marker = if ordered then
+            Int64.(to_string (add (of_int offset) (of_int (i+1)))) ^ ". "
+          else "- " in
+        indent ^ marker ^ section ~styled item)
       |> String.concat "\n" |> nonempty
-    | Some "rich_text_quote" -> Some ("> " ^ section part)
-    | Some "rich_text_preformatted" -> Some ("    " ^ section part)
-    | Some "rich_text_section" -> nonempty (section part)
+    | Some "rich_text_quote" -> nonempty (section ~styled part) |> Option.map (prefix_lines "> ")
+    | Some "rich_text_preformatted" ->
+      nonempty (section ~styled:false part) |> Option.map (prefix_lines "    ")
+    | Some "rich_text_section" -> nonempty (section ~styled part)
     | Some _ | None -> None
   in
-  list "elements" item |> List.filter_map row |> String.concat "\n"
+  list "elements" item |> List.mapi row |> List.filter_map Fun.id |> String.concat "\n"
 
 let map_all f xs =
   let rec loop rev = function
@@ -119,7 +178,7 @@ let chart item =
 let cell item =
   match string "type" item with
   | Some ("raw_text" | "raw_number") -> get_text item
-  | Some "rich_text" -> Some (rich_text item)
+  | Some "rich_text" -> Some (rich_text ~styled:false item)
   | Some "action_cell" ->
     Option.map (fun action -> Option.value (get_text action) ~default:"") (field "element" item)
   | Some _ | None -> None
@@ -147,32 +206,93 @@ let image item =
   | None -> nonempty alt
   | Some url -> Some (Printf.sprintf "![%s](<%s>)" (Connector_markdown.escape_cell alt) url)
 
-let basic item =
+type projection = Posted | Received
+
+let basic projection item =
   match string "type" item with
   | Some "image" -> image item
-  | Some "button" -> visible_link item
+  | Some "button" -> (match projection with Posted -> visible_link item | Received -> None)
   | Some ("mrkdwn" | "plain_text" | "markdown" | "header") -> get_text item
   | Some "rich_text" -> nonempty (rich_text item)
   | Some _ | None -> None
 
-let card item =
-  let field_text key = Option.bind (field key item) get_text in
-  List.filter_map field_text ["title";"subtitle";"body"]
-  @ List.filter_map basic (list "actions" item)
+let optional project key item = Option.bind (field key item) project |> Option.to_list
+
+let card projection item =
+  optional image "hero_image" item
+  @ List.concat_map (fun key -> optional get_text key item) ["title"; "subtitle"; "body"; "subtext"]
+  @ List.filter_map (basic projection) (list "actions" item)
+
+let video item =
+  (* Only the title links to the watch page. Slack's video_url embeds an
+     iframe and is neither a public link nor a media download. *)
+  let title = Option.bind (field "title" item) get_text in
+  let title =
+    match title, Option.bind (string "title_url" item) public_link with
+    | Some title, Some url -> Some (title ^ " (" ^ url ^ ")")
+    | Some _ as title, None -> title
+    | None, _ -> string "alt_text" item
+  in
+  Option.to_list title @ optional get_text "description" item
+
+let task item =
+  let title =
+    if field "hide_title" item = Some (`Bool true) then None else string "title" item in
+  let status =
+    match string "status" item with
+    | Some ("in_progress" | "complete" | "error" as status) -> Some status
+    | Some _ | None -> None in
+  let heading = List.filter_map Fun.id [title; status] |> String.concat " · " in
+  Option.to_list (nonempty heading)
+  @ optional (basic Received) "details" item
+  @ optional (basic Received) "output" item
+
+let leaf projection item =
+  let element = basic projection in
+  match string "type" item with
+  | Some ("data_table" | "table" | "data_visualization") -> Option.to_list (figure item)
+  | Some "card" -> card projection item
+  | Some "carousel" -> List.concat_map (card projection) (list "elements" item)
+  | Some "video" -> video item
+  | Some "task_card" -> task item
+  | Some "plan" ->
+    Option.to_list (string "title" item) @ List.concat_map task (list "tasks" item)
+  | Some "section" ->
+    Option.to_list (get_text item) @ List.filter_map get_text (list "fields" item)
+    @ optional element "accessory" item
+  | Some "image" -> optional get_text "title" item @ Option.to_list (image item)
+  | Some ("actions" | "context_actions") ->
+    (match projection with
+     | Received -> []
+     | Posted -> List.filter_map element (list "elements" item))
+  | Some "context" -> List.filter_map element (list "elements" item)
+  | Some _ | None -> Option.to_list (element item)
+
+let rec parts projection (node : Slack_block_structure.t) =
+  match node with
+  | Leaf item -> leaf projection item
+  | Layout { label; children } ->
+    Option.to_list label @ List.concat_map (parts projection) children
+  | Container { title; subtitle; children } ->
+    Option.to_list (basic projection title)
+    @ Option.to_list (Option.bind subtitle (basic projection))
+    @ List.concat_map (parts projection) children
 
 let document blocks =
-  let parts item =
-    match string "type" item with
-    | Some ("data_table" | "table" | "data_visualization") -> Option.to_list (figure item)
-    | Some "card" -> card item
-    | Some "carousel" -> List.concat_map card (list "elements" item)
-    | Some "section" ->
-      Option.to_list (get_text item) @ List.filter_map get_text (list "fields" item)
-      @ Option.to_list (Option.bind (field "accessory" item) basic)
-    | Some ("actions" | "context" | "context_actions") -> List.filter_map basic (list "elements" item)
-    | Some _ | None -> Option.to_list (basic item)
-  in
-  List.concat_map parts blocks |> List.filter (fun text -> String.trim text <> "")
-  |> String.concat "\n\n"
+  Slack_block_structure.read blocks |> List.concat_map (parts Posted)
+  |> List.filter_map nonempty |> String.concat "\n\n"
 
-let figures item = List.filter_map figure (list "blocks" item)
+let figures item =
+  (* Slack synthesizes a top-level rich_text copy for a person's text.
+     Keep that wire text for the sender gate and mention resolver. Nested
+     rich text belongs to its document, even when a fallback is present. *)
+  let authored = Option.bind (string "text" item) nonempty in
+  let supplementary (block : Slack_block_structure.t) =
+    match block with
+    | Leaf item when Option.is_some authored && string "type" item = Some "rich_text" -> []
+    | Leaf _ | Layout _ | Container _ -> parts Received block in
+  let attachments = list "attachments" item |> List.concat_map (fun attachment ->
+    list "blocks" attachment |> Slack_block_structure.read |> List.concat_map (parts Received)) in
+  let body = list "blocks" item |> Slack_block_structure.read |> List.concat_map supplementary in
+  body @ attachments |> List.filter_map nonempty
+  |> List.filter (fun part -> Some part <> authored)

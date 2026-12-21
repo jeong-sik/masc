@@ -58,5 +58,72 @@ Module Guest.
     Proof.
       rewrite opening. apply (@T.grant_holds_only_for_what_it_saw P S p_eqb peq s_eqb seq).
     Qed.
+
+    Section Effects.
+      Context {K : Type}.
+      Variable p_eqb : P -> P -> bool.
+      Variable k_eqb : K -> K -> bool.
+      Variable fact : S -> S -> T.account_fact P.
+      Let resumed := T.principal_of (T.Resumed (T.principal_of sp)).
+
+      (** If the rules cannot be read, no recorded writer is omitted on
+          this turn. An explicitly empty record remains different from an
+          unavailable one. An answer in this chat is not outward. *)
+      Theorem unread_decision (k : K) (record : T.record_state P S) e :
+        T.decide p_eqb k_eqb k T.Rules_unread record fact resumed e =
+          if T.outward e then
+            match record with T.Recorded nil => T.Run | _ => T.Ask end
+          else T.Run.
+      Proof.
+        unfold T.decide. destruct (T.outward e); [|reflexivity].
+        destruct record as [[|head rest]|]; try reflexivity.
+        cbn [T.standings].
+        destruct (T.standing_of p_eqb fact resumed head) eqn:H; [reflexivity|].
+        exfalso. exact (resumed_writer_visible p_eqb fact head H).
+      Qed.
+
+      (** The grant can change between opening and the effect. This
+          theorem needs the current lookup as well as the opening verdict. *)
+      Theorem matching_rule
+        (keq : forall a b, k_eqb a b = true <-> a = b)
+        k rules ids e row team user :
+        In (T.Slack_account (Some team) user) ids ->
+        fact team user = T.Admitted_guest ->
+        In row rules -> T.rule_keeper row = k ->
+        In T.Guest (T.rule_writers row) ->
+        In e (T.rule_ask row) -> T.outward e = true ->
+        T.decide p_eqb k_eqb k (T.Rules_read rules) (T.Recorded ids)
+          fact resumed e = T.Ask.
+      Proof.
+        intros recorded guest member owner writer effect outward.
+        apply (@T.rule_is_enforced P S K p_eqb k_eqb keq
+                 k rules ids fact resumed e row T.Guest member owner writer);
+          [|exact effect|exact outward].
+        apply T.standings_In.
+        exists (T.Slack_account (Some team) user). split; [exact recorded|].
+        unfold resumed. rewrite opening. cbn [T.principal_of T.standing_of T.same_as].
+        rewrite guest. reflexivity.
+      Qed.
+
+      (** A Slack button carries a team even when its writer's original
+          thread entry did not. The writer cannot approve this request
+          under either recording, even if now linked to an operator. *)
+      Theorem writer_cannot_approve
+        (s_eqb : S -> S -> bool)
+        (peq : forall a b, p_eqb a b = true <-> a = b)
+        (seq : forall a b, s_eqb a b = true <-> a = b)
+        is_operator linked_users ids team user :
+        In (T.Slack_account (Some team) user) ids \/
+        In (T.Slack_account None user) ids ->
+        T.answer_accepted p_eqb s_eqb is_operator fact linked_users resumed
+          (T.Recorded ids) (T.Slack_account (Some team) user) = false.
+      Proof.
+        intros [recorded|recorded].
+        - apply (@T.a_recorded_writer_cannot_answer P S p_eqb peq s_eqb seq);
+            [exact recorded | apply resumed_writer_visible].
+        - apply (@T.a_teamless_writer_cannot_answer P S p_eqb s_eqb seq);
+            [exact recorded | apply resumed_writer_visible].
+      Qed.
+    End Effects.
   End Turn.
 End Guest.

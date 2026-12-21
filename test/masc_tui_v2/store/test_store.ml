@@ -29813,6 +29813,31 @@ let test_runtime_usability_partition_and_currency_summary () =
   Alcotest.(check (list string)) "multi-currency credit totals (USD first, RMB->CNY; excludes kimi booster)"
     [ "$42.50"; "CNY 50.00" ]
     (Runtime_store.summarize_credit_balances_by_currency ~now_unix rt);
+  (* A credit plan read before its period ended: the $12.00 left of the
+     included credit went with the period, the purchased $5.00 did not. *)
+  let included_of_last_period =
+    {
+      (win
+         (Wire_runtime.Util_credit_balance
+            { currency = "USD"; total = Some 20.0; remaining = 12.0 }))
+      with
+      resets_at_unix = Some (now_unix -. 60.0);
+      observed_at_unix = now_unix -. 600.0;
+    }
+  in
+  let purchased =
+    win ~role:Wire_runtime.Role_counts_other_use
+      (Wire_runtime.Util_credit_balance
+         { currency = "USD"; total = None; remaining = 5.0 })
+  in
+  Alcotest.(check (list string)) "credit totals leave out a window past its reset"
+    [ "$5.00" ]
+    (Runtime_store.account_credit_balances_summary ~now_unix
+       (mk_acc ~id:"ollama_cloud_refilled"
+          ~cred:(Some Wire_runtime.Credential_configured)
+          ~state:
+            (Wire_runtime.Account_reported [ included_of_last_period; purchased ])
+          ()));
   Alcotest.(check int) "visible_credit_accounts collapsed = 8" 8
     (List.length (Runtime_store.visible_credit_accounts ~now_unix rt));
   (* selected_credit_account returns None on toggle row (idx 8) and right account on row 9 when expanded *)

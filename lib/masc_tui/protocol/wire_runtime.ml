@@ -278,8 +278,11 @@ let has_active_plan_window ~is_elapsed windows =
           match w.utilization with
           | Util_fraction f -> is_elapsed w || (Float.is_finite f && f < 1.0)
           | Util_percent p -> is_elapsed w || p < 100
-          | Util_credit_unlimited | Util_credit_overage _
-          | Util_credit_balance _ | Util_usd _ | Util_credit_retracted ->
+          (* A credit plan's included credit carries its period's reset. Past
+             it the plan is refilled, whatever the last reading said. *)
+          | Util_credit_balance _ -> is_elapsed w
+          | Util_credit_unlimited | Util_credit_overage _ | Util_usd _
+          | Util_credit_retracted ->
               false))
     windows
 

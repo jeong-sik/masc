@@ -235,6 +235,9 @@ val classify_account_cost_state :
       or when no active plan window remains, otherwise [Subscription_zero].
     - All-zero credit balances with no active subscription map to
       [Exhausted_zero] (["$0 Exhausted"]).
+    - An included-credit window past its reset counts as an active plan: the
+      period it was read in is over, so its reading is neither an amount nor a
+      spent balance.
     - Unspent [Util_usd] maps to [Amount used]; subscription windows map to
       [Subscription_zero] (["$0 Sub"]).
     - [Account_not_reported_since_start] / [Account_reported_no_windows] /

@@ -12,6 +12,7 @@
  */
 
 import type { RequestParameters, Variables } from 'relay-runtime'
+import documentTexts from '../__generated__/persisted-documents.json'
 import { err, ok, type Result } from '../lib/result'
 import { GRAPHQL_CLIENT_NAME } from './graphql-client'
 
@@ -55,20 +56,18 @@ export function graphqlDocument(
   }
 }
 
-// A build replaces import.meta.env.DEV with false, so the import below is
-// dead code there and the bundle carries no document text.
-const loadTexts = import.meta.env.DEV
-  ? () => import('../__generated__/persisted-documents.json').then(module => module.default)
-  : null
-let texts: Promise<Readonly<Record<string, string>>> | null = null
-
-export async function documentSource(): Promise<Result<DocumentSource, string>> {
-  const bundleHash = __MASC_DASHBOARD_BUNDLE_HASH__
-  if (bundleHash !== null) return ok({ kind: 'bundle', bundleHash })
-  if (loadTexts === null) return err('This Dashboard build has no bundle hash.')
-  texts ??= loadTexts()
-  return ok({ kind: 'texts', texts: await texts })
-}
+/**
+ * Where this Dashboard's documents come from. It is known before the first
+ * request, so a request goes out as soon as Relay asks for it, as a screen
+ * that preloads its query before it mounts expects. A build replaces
+ * import.meta.env.DEV with false, so it leaves the texts out of the bundle.
+ */
+export const DOCUMENT_SOURCE: Result<DocumentSource, string> =
+  __MASC_DASHBOARD_BUNDLE_HASH__ !== null
+    ? ok({ kind: 'bundle', bundleHash: __MASC_DASHBOARD_BUNDLE_HASH__ })
+    : import.meta.env.DEV
+      ? ok({ kind: 'texts', texts: documentTexts })
+      : err('This Dashboard build has no bundle hash.')
 
 /**
  * Strips `#` line comments and collapses non-semantic whitespace outside both

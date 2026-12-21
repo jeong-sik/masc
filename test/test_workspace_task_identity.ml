@@ -330,27 +330,47 @@ let test_verdict_preserves_readable_copies () =
       Fs_compat.load_file (Workspace_backlog.backlog_path config),
       Fs_compat.load_file (Workspace_backlog.backlog_recovery_path config)
     in
-    let pending : D.pending_completion_approval =
-      { task_id; producer = owner; verification_id = "old"; authority; committed_at = now }
-    in
-    List.iter (fun (assignee, verification_id, pending_completion_approvals) ->
+    let verdicts = [D.Verdict_approved; D.Verdict_rejected { reason = "revise"; flaws = None }] in
+    (* Every case starts from the fresh workspace's backlog: a blank row leaves it unreadable. *)
+    let base = read_backlog config in
+    let write ~assignee ~verification_id pending_completion_approvals =
       let task = make_task ~id:task_id
           ~status:(D.AwaitingVerification {assignee; started_at = now; submitted_at = now;
                                             verification_id}) in
-      Workspace_backlog.write_backlog config
-        { (read_backlog config) with tasks = [task]; pending_completion_approvals };
-      let snapshot = read_backlog config in
+      Workspace_backlog.write_backlog config { base with tasks = [task]; pending_completion_approvals }
+    in
+    (* A row whose assignee or verification id is blank is refused when the backlog is read, so the
+       verdict stops at the read and neither copy changes. *)
+    List.iter (fun (assignee, verification_id) ->
+      write ~assignee ~verification_id [];
       let before = files () in
+      Alcotest.(check bool) "blank status field refused on read" true
+        (Result.is_error (Workspace_backlog.read_backlog_r config));
       List.iter (fun verdict ->
         let result =
           Workspace_task.commit_verdict_r config ~task_id ~authority ~verification_id ~verdict () in
         Alcotest.(check bool) "primary and recovery retained" true (before = files ());
-        (match result with
-         | Error (D.Task (D.Task_error.InvalidState _)) -> ()
-         | _ -> Alcotest.fail "unsafe delivery was not rejected");
-        Alcotest.(check bool) "backlog remains readable" true (read_backlog config = snapshot))
-        [D.Verdict_approved; D.Verdict_rejected { reason = "revise"; flaws = None }])
-      ["", "v", []; "  ", "v", []; owner, "", []; owner, " ", []; owner, "v", [pending]])
+        match result with
+        | Error (D.System (D.System_error.IoError _)) -> ()
+        | _ -> Alcotest.fail "a verdict on an unreadable row was not refused at the read")
+        verdicts)
+      ["", "v"; "  ", "v"; owner, ""; owner, " "];
+    (* A row that reads cleanly but already has a pending approval is refused by the verdict. *)
+    let pending : D.pending_completion_approval =
+      { task_id; producer = owner; verification_id = "old"; authority; committed_at = now }
+    in
+    write ~assignee:owner ~verification_id:"v" [pending];
+    let snapshot = read_backlog config in
+    let before = files () in
+    List.iter (fun verdict ->
+      let result =
+        Workspace_task.commit_verdict_r config ~task_id ~authority ~verification_id:"v" ~verdict () in
+      Alcotest.(check bool) "primary and recovery retained" true (before = files ());
+      (match result with
+       | Error (D.Task (D.Task_error.InvalidState _)) -> ()
+       | _ -> Alcotest.fail "unsafe delivery was not rejected");
+      Alcotest.(check bool) "backlog remains readable" true (read_backlog config = snapshot))
+      verdicts)
 ;;
 
 let test_rejection_reconciles_agent_file () =

@@ -148,7 +148,7 @@ module Pool = Runtime_schema.Antigravity_pool
 let parse_binding_fields ~(table_key : string option) (provider_id : string) (model_id : string) (tbl : Otoml.t)
   : (Runtime_schema.binding list, parse_error list) result
   =
-  let path = Printf.sprintf "%s.%s" provider_id model_id in
+  let path = Runtime_binding_key.make ~provider_id ~model_id in
   (* The keys a binding declares are the keys this function reads: every read
      below goes through these two readers, which note the key. Anything else
      under [<provider>.<model>] is refused, a nested table included -- a
@@ -477,7 +477,7 @@ let parse_provider_table (provider_id : string) (tbl : Otoml.t)
     partition_results
       (List.map
          (fun (model_id, sub) ->
-            let path = Printf.sprintf "%s.%s" provider_id model_id in
+            let path = Runtime_binding_key.make ~provider_id ~model_id in
             if is_toml_table sub
             then parse_binding_fields ~table_key:(Some model_id) provider_id model_id sub
             else
@@ -499,7 +499,7 @@ let parse_provider_table (provider_id : string) (tbl : Otoml.t)
       | (b : Runtime_schema.binding) :: rest ->
         if List.mem b.model_id seen
         then
-          let path = Printf.sprintf "%s.%s" b.provider_id b.model_id in
+          let path = Runtime_schema.binding_key b in
           check_unique
             seen
             ({ path

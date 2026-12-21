@@ -11,7 +11,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   function
   | Cmd.Get_health -> Rbac.Always_public
   | Cmd.Get_auth_whoami -> Rbac.Identity_probe
-  | Cmd.Get_auth_provider_accounts | Cmd.Get_auth_integrations ->
+  | Cmd.Get_auth_provider_accounts _ | Cmd.Get_auth_integrations _ ->
       Rbac.Manage_own_provider
   | Cmd.Get_setup_login_status { owner; _ } -> setup_login_access owner
   | Cmd.Get_setup_inventory -> Rbac.Admin_only

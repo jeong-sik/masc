@@ -157,6 +157,7 @@
   masc.voice_config
   masc.voice_runtime_overlay
   masc.runtime
+  masc.runtime_verification_contract
   masc.runtime_concurrency_laws
   masc.runtime_toml_namespace
   masc.graphql_hive_settings

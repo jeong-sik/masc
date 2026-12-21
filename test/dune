@@ -3575,6 +3575,12 @@
  (libraries masc_test_deps masc_tui_protocol yojson))
 
 (test
+ (name test_runtime_verification_account)
+ (modules test_runtime_verification_account)
+ (deps (source_tree %{workspace_root}/config/prompts))
+ (libraries alcotest masc.runtime masc_tui_protocol yojson))
+
+(test
  (name test_tui_graphql_provider_accounts)
  (modules test_tui_graphql_provider_accounts)
  (libraries masc_test_deps masc_tui_protocol yojson))

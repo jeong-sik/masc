@@ -141,55 +141,13 @@ val decode_person_integrations_snapshot :
 
 (** {1 Provider Account Verification ([POST /api/v1/setup/accounts/verify])} *)
 
-type verification_status =
-  | Verify_verified
-  | Verify_failed
-  | Verify_unavailable
-
-val verification_status_to_string : verification_status -> string
-
-type verification_checks = {
-  response : bool;
-  tool_called : bool;
-  tool_roundtrip : bool;
-}
-
-type verification_failure = {
-  code : string;
-  message : string;
-  detail : string option;
-}
-
-type verification_result = {
-  schema : string;
-  runtime_id : string;
-  model : string option;
-  observed_model : string option;
-  status : verification_status;
-  checks : verification_checks;
-  failure : verification_failure option;
-}
-
-type runtime_record_outcome =
-  | Runtime_made
-  | Runtime_existing
-
-val runtime_record_outcome_to_string : runtime_record_outcome -> string
-
-type verified_runtime = {
-  runtime_id : string;
-  record : runtime_record_outcome;
-}
-
-type account_verify_response = {
-  verification : verification_result;
-  runtime : verified_runtime option;
-}
+module Verification = Runtime_verification_account
+type account_verify_response = Verification.t
 
 val encode_account_verify :
   provider_account_id:string -> model:string -> Yojson.Safe.t
 val decode_account_verify_response :
-  Yojson.Safe.t -> (account_verify_response, string) result
+  provider_account_id:string -> model:string -> Yojson.Safe.t -> (account_verify_response, string) result
 
 (** {1 Key Account Registration, Rotation & Removal ([/api/v1/setup/accounts/key*])} *)
 
@@ -212,6 +170,6 @@ val encode_login_cancel : unit -> Yojson.Safe.t
 val decode_key_register_response :
   Yojson.Safe.t -> (key_register_response, string) result
 val decode_key_replace_response :
-  Yojson.Safe.t -> (key_replace_response, string) result
+  provider_account_id:string -> Yojson.Safe.t -> (key_replace_response, string) result
 val decode_key_remove_response :
-  Yojson.Safe.t -> (key_remove_response, string) result
+  provider_account_id:string -> Yojson.Safe.t -> (key_remove_response, string) result

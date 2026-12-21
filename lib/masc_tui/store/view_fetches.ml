@@ -635,10 +635,10 @@ let fetches_for_overlay ~force (m : Model.t) =
           []
           |> add_if
                (needs_fetch ~force m.account.provider_accounts)
-               Cmd.Get_auth_provider_accounts
+               (Cmd.provider_accounts_read m.account)
           |> add_if
                (needs_fetch ~force m.account.integrations)
-               Cmd.Get_auth_integrations
+               (Cmd.integrations_read m.account)
         else []
       in
       (* An admin also sees the operator accounts, the Keepers on them
@@ -1385,7 +1385,7 @@ let fetches_for_workspace ~force (m : Model.t) =
           if
             may_read_own_providers ~force m
             && needs_fetch ~force m.account.provider_accounts
-          then [ Cmd.Get_auth_provider_accounts ]
+          then [ (Cmd.provider_accounts_read m.account) ]
           else []
         in
         let conv_req =
@@ -2000,7 +2000,7 @@ let provider_accounts_fetch (m : Model.t) =
   if
     may_read_own_providers ~force:false m
     && needs_fetch ~force:false m.account.provider_accounts
-  then [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_provider_accounts } ]
+  then [ Cmd.Http_get { epoch = m.epoch; req = (Cmd.provider_accounts_read m.account) } ]
   else []
 
 (* The keeper's Chat transcript is on screen on the Keepers workspace Chat tab

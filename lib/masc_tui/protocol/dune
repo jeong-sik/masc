@@ -3,7 +3,7 @@
 (library
  (name masc_tui_protocol)
  (wrapped true)
- (libraries (re_export masc.rocq_registry) masc.time_codec masc.shared_types masc.keeper_portrait masc.mcp_transport_protocol masc_tui_core masc_tui_term masc.agent_core.digest masc.keeper_chat_delivery_identity masc.keeper_chat_operations masc.json_field masc.masc_types masc.masc_schedule_contract masc.media_format masc.sse_event masc.sse_wire otoml yojson atdgen-runtime))
+ (libraries (re_export masc.rocq_registry) (re_export masc.runtime_verification_contract) masc.time_codec masc.shared_types masc.keeper_portrait masc.mcp_transport_protocol masc_tui_core masc_tui_term masc.agent_core.digest masc.keeper_chat_delivery_identity masc.keeper_chat_operations masc.json_field masc.masc_types masc.masc_schedule_contract masc.media_format masc.sse_event masc.sse_wire otoml yojson atdgen-runtime))
 
 (rule
  (targets planning_graphql_t.ml planning_graphql_t.mli)

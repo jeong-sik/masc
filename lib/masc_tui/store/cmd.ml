@@ -4,8 +4,8 @@ open Masc_tui_protocol
 type get_request =
   | Get_health
   | Get_auth_whoami
-  | Get_auth_provider_accounts
-  | Get_auth_integrations
+  | Get_auth_provider_accounts of int
+  | Get_auth_integrations of int
   | Get_auth_keepers
   | Get_auth_keeper_conversation of {
       keeper_id : string;
@@ -295,10 +295,7 @@ type post_request =
       integration_id : string;
       key : string;
     }
-  | Post_setup_account_verify of {
-      provider_account_id : string;
-      model : string;
-    }
+  | Post_setup_account_verify of Account_store.verification_request
   | Post_setup_account_removal_preview of {
       request_id : int;
       scope_id : string;  (** the operator account the preview is for *)
@@ -774,11 +771,17 @@ type t =
   | Restart_tui
   | Quit of Exit_reason.t
 
+let provider_accounts_read (account : Account_store.t) =
+  Get_auth_provider_accounts (account.provider_accounts_generation + 1)
+
+let integrations_read (account : Account_store.t) =
+  Get_auth_integrations (account.integrations_generation + 1)
+
 let get_request_path = function
   | Get_health -> Wire_common.health_path
   | Get_auth_whoami -> Wire_common.auth_whoami_path
-  | Get_auth_provider_accounts -> Wire_account.auth_provider_accounts_path
-  | Get_auth_integrations -> Wire_account.auth_integrations_path
+  | Get_auth_provider_accounts _ -> Wire_account.auth_provider_accounts_path
+  | Get_auth_integrations _ -> Wire_account.auth_integrations_path
   | Get_auth_keepers -> Wire_personal_keepers.keepers_list_path
   | Get_auth_keeper_conversation { keeper_id; conversation_id } ->
       Wire_personal_keepers.conversation_read_path ~keeper_id ?conversation_id ()
@@ -1259,8 +1262,8 @@ let post_request_body = function
         ~secret:key ~source_revision ?expected_scope_id ()
   | Post_ma_setup_account_key { integration_id; key } ->
       Wire_account.encode_key_register ~integration_id ~key
-  | Post_setup_account_verify { provider_account_id; model } ->
-      Wire_account.encode_account_verify ~provider_account_id ~model
+  | Post_setup_account_verify { subject; model; _ } ->
+      Wire_account.encode_account_verify ~provider_account_id:subject.provider_account_id ~model
   | Post_setup_account_removal_preview { integration_id; _ } ->
       Wire_runtime.encode_account_removal_preview ~integration_id
   | Post_setup_account_remove { integration_id; revision; _ } ->
@@ -1583,8 +1586,8 @@ let timeout_sec_for_get : get_request -> float = function
   (* Standard tier: lightweight state reads and single-entity lookups *)
   | Get_health
   | Get_auth_whoami
-  | Get_auth_provider_accounts
-  | Get_auth_integrations
+  | Get_auth_provider_accounts _
+  | Get_auth_integrations _
   | Get_auth_keepers
   | Get_auth_keeper_conversation _
   | Get_keeper_turns

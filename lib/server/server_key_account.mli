@@ -30,7 +30,7 @@ val entry_prefix : string
     key account of the person from this server
     ({!Server_key_account_purge.remove}).
 
-    - 200 [{"provider_account_id":...,"removed":true}]: the folder of its
+    - 200 [{"provider_account_id":...}]: the folder of its
       keys and its home are gone. The key stays valid at the vendor.
     - 404: no account of the person has this id, or its removal went
       through. An account of another person answers the same.

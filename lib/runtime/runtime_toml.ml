@@ -588,7 +588,7 @@ let validate_ollama_only_binding_fields
             | Runtime_schema.Codex_app_server_runtime
             | Runtime_schema.Claude_code_runtime
             | Runtime_schema.Acp_runtime ) as api_format) ->
-         let path = binding.provider_id ^ "." ^ binding.model_id in
+         let path = Runtime_schema.binding_key binding in
          let refuse key =
            error
              (path ^ "." ^ key)

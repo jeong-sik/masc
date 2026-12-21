@@ -46,14 +46,24 @@ type removal_phase =
 
 type operator_removal = { removal_scope_id : string; removal_phase : removal_phase }
 
+type verification_request = private {
+  subject : Wire_account.provider_account;
+  model : string;
+  request_id : int;
+}
+
+type verification
+
 type t = {
   token_source : token_source;
   token_editor : token_editor;
   clear_token_armed : bool;
+  provider_accounts_generation : int;
   provider_accounts : Wire_account.provider_accounts_snapshot Observed.t;
+  integrations_generation : int;
   integrations : Wire_account.person_integrations_snapshot Observed.t;
   own_provider_forbidden : string option;
-  last_verification : (string * Wire_account.account_verify_response) option;
+  verification : verification;
   cursor : cursor option;
       (** [None] is the first visible row. A row that is gone from the list
           also reads as the first visible row. *)
@@ -95,8 +105,27 @@ val apply_integrations :
 
 val mark_own_provider_forbidden : at:Clock.Mono.t -> reason:string -> t -> t
 
-val apply_verification :
-  provider_account_id:string -> Wire_account.account_verify_response -> t -> t
+val begin_verification :
+  provider_account_id:string -> integration_id:string -> model:string ->
+  t -> (verification_request * t) option
+(** Start only for the account on which the form opened. The request
+    generation stays local and travels back with the HTTP reply. *)
+
+type verification_effect = Present | Refresh | Ignore
+
+val finish_verification :
+  verification_request -> Wire_account.account_verify_response option ->
+  t -> t * verification_effect
+(** Consume an outstanding check once. Only the most recent may change
+    the notice. An older check that made a Runtime still needs a read. *)
+
+val dismiss_verification : provider_account_id:string -> t -> t
+(** A key change has started. Hide the result but remember pending checks
+    until the server decides which call took the lock. *)
+
+val invalidate_verification : provider_account_id:string -> t -> t
+val last_verification :
+  t -> (string * Wire_account.account_verify_response) option
 
 val purge_own_provider_data : t -> t
 (** Drop cached MA own-provider snapshots, verification receipts, and forbidden

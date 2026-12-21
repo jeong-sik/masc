@@ -1411,6 +1411,8 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
      them under single-flight dedup. *)
   | Cmd.Get_chat_queue _ | Cmd.Get_chat_status _ ->
       None, Key_read (epoch, path, requested_at)
+  | Cmd.Get_auth_provider_accounts generation | Cmd.Get_auth_integrations generation ->
+      scoped (Printf.sprintf "#account-read=%d" generation)
   | Cmd.Get_shop_receipts { generation; _ } -> scoped (Printf.sprintf "#receipts=%d" generation)
   | Cmd.Get_memory_scene request | Cmd.Get_memory_scene_image (request, _) ->
       scoped (Printf.sprintf "#scene=%d" request.generation)
@@ -1449,8 +1451,6 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
       Some base, snapshot_key
   | Cmd.Get_health
   | Cmd.Get_auth_whoami
-  | Cmd.Get_auth_provider_accounts
-  | Cmd.Get_auth_integrations
   | Cmd.Get_auth_keepers
   | Cmd.Get_auth_keeper_conversation _
   | Cmd.Get_dashboard_shell
@@ -1672,17 +1672,17 @@ let rec execute_get t ~epoch req =
             in
             let reply = Msg.Reply_auth_whoami final_result in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_auth_provider_accounts ->
+        | Cmd.Get_auth_provider_accounts generation ->
             let reply =
               Msg.Reply_auth_provider_accounts
-                (fetch_and_decode_get t ~path
+                (generation, fetch_and_decode_get t ~path
                    ~decode:Wire_account.decode_provider_accounts_snapshot)
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_auth_integrations ->
+        | Cmd.Get_auth_integrations generation ->
             let reply =
               Msg.Reply_auth_integrations
-                (fetch_and_decode_get t ~path
+                (generation, fetch_and_decode_get t ~path
                    ~decode:Wire_account.decode_person_integrations_snapshot)
             in
             Msg.Http_reply { epoch; reply }
@@ -3326,13 +3326,15 @@ let execute_post t ~epoch req =
             Some
               (Msg.Reply_ma_setup_account_key_register
                  { integration_id; result })
-        | Cmd.Post_setup_account_verify { provider_account_id; _ } ->
+        | Cmd.Post_setup_account_verify request ->
+            let provider_account_id = request.subject.provider_account_id in
+            let model = request.model in
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_account.decode_account_verify_response
+                ~decode:(Wire_account.decode_account_verify_response ~provider_account_id ~model)
             in
             Some
-              (Msg.Reply_setup_account_verify { provider_account_id; result })
+              (Msg.Reply_setup_account_verify { request; result })
         | Cmd.Post_setup_login_cancel { owner; login_id } ->
             let result = post_ack t ~path ~body in
             Some (Msg.Reply_setup_login_cancel { owner; login_id; result })
@@ -4191,7 +4193,7 @@ let execute_put t ~epoch req =
               | Error err -> Error (msg_error_of_http err)
               | Ok raw ->
                   decode_raw_json t
-                    ~decode:Wire_account.decode_key_replace_response raw
+                    ~decode:(Wire_account.decode_key_replace_response ~provider_account_id) raw
             with
             | r -> r
             | exception (Eio.Cancel.Cancelled _ as ex) -> raise ex
@@ -4254,7 +4256,7 @@ let execute_delete t ~epoch req =
               | Error err -> Error (msg_error_of_http err)
               | Ok raw ->
                   decode_raw_json t
-                    ~decode:Wire_account.decode_key_remove_response raw
+                    ~decode:(Wire_account.decode_key_remove_response ~provider_account_id) raw
             with
             | r -> r
             | exception (Eio.Cancel.Cancelled _ as ex) -> raise ex

@@ -410,46 +410,41 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
               next_line ()
           | Some _ | None -> ());
           (* Last verification result if present *)
-          (match model.account.last_verification with
+          (match Account_store.last_verification model.account with
           | Some (acc_id, resp) when line_ok () ->
-              let v = resp.verification in
-              let st =
-                match v.status with
-                | Wire_account.Verify_verified -> ok_st
-                | Wire_account.Verify_failed | Wire_account.Verify_unavailable ->
-                    warn_st
+              let module Check = Wire_account.Verification in
+              let clean text =
+                Chat_transcript.scrub_secrets_in_text text |> Text_util.sanitize_single_line in
+              let st, detail =
+                match resp.outcome with
+                | Check.Recorded record ->
+                    ok_st, Printf.sprintf "%s (%s)"
+                      (clean resp.runtime_id) (Check.recorded_name record)
+                | Check.Refused { code; message } ->
+                    warn_st, Printf.sprintf "%s · %s" (Check.code_name code) (clean message)
               in
               let mark ok lbl = (if ok then "✓" else "✗") ^ lbl in
               let checks =
                 String.concat " "
                   [
-                    mark v.checks.response
+                    mark resp.response
                       (Say.resolve lang (Say.make ~ko:"응답" ~en:"resp"));
-                    mark v.checks.tool_called
+                    mark resp.tool_called
                       (Say.resolve lang (Say.make ~ko:"도구" ~en:"tool"));
-                    mark v.checks.tool_roundtrip
+                    mark resp.tool_roundtrip
                       (Say.resolve lang (Say.make ~ko:"왕복" ~en:"rt"));
                   ]
               in
-              let tail =
-                match v.failure with
-                | Some f ->
-                    let clean_msg =
-                      Chat_transcript.scrub_secrets_in_text f.message
-                      |> Text_util.sanitize_single_line
-                    in
-                    Printf.sprintf " · %s: %s" f.code clean_msg
-                | None -> (
-                    match resp.runtime with
-                    | Some rt ->
-                        Printf.sprintf " · runtime=%s(%s)" rt.runtime_id
-                          (Wire_account.runtime_record_outcome_to_string rt.record)
-                    | None -> "")
+              let model_id =
+                match resp.observed_model with
+                | Some observed when not (String.equal observed resp.selected_model) ->
+                    clean resp.selected_model ^ " → " ^ clean observed
+                | None | Some _ -> clean resp.selected_model
               in
               let line =
-                Printf.sprintf "Last verify (%s): %s [%s]%s" acc_id
-                  (Wire_account.verification_status_to_string v.status)
-                  checks tail
+                Printf.sprintf "%s · %s · %s [%s] · %s · %s"
+                  (Say.resolve lang (Say.make ~ko:"최근 검증" ~en:"Last check"))
+                  (clean acc_id) (Check.status_name resp) checks model_id detail
               in
               ignore
                 (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y ~style:st

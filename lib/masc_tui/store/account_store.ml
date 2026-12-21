@@ -36,14 +36,34 @@ type removal_phase =
 
 type operator_removal = { removal_scope_id : string; removal_phase : removal_phase }
 
+type verification_request = {
+  subject : Wire_account.provider_account;
+  model : string;
+  request_id : int;
+}
+
+module Pending = Map.Make (Int)
+
+type verification =
+  { latest : int
+  ; pending : verification_request Pending.t
+  ; displayed : (Wire_account.provider_account * Wire_account.account_verify_response) option
+  }
+
+type verification_effect = Present | Refresh | Ignore
+
+let no_verification latest = { latest; pending = Pending.empty; displayed = None }
+
 type t = {
   token_source : token_source;
   token_editor : token_editor;
   clear_token_armed : bool;
+  provider_accounts_generation : int;
   provider_accounts : Wire_account.provider_accounts_snapshot Observed.t;
+  integrations_generation : int;
   integrations : Wire_account.person_integrations_snapshot Observed.t;
   own_provider_forbidden : string option;
-  last_verification : (string * Wire_account.account_verify_response) option;
+  verification : verification;
   cursor : cursor option;
   scroll_offset : int;
   operator_removal_sequence : int;
@@ -55,10 +75,12 @@ let empty =
     token_source = Token_startup_default;
     token_editor = empty_token_editor;
     clear_token_armed = false;
+    provider_accounts_generation = 0;
     provider_accounts = Observed.unreported;
+    integrations_generation = 0;
     integrations = Observed.unreported;
     own_provider_forbidden = None;
-    last_verification = None;
+    verification = no_verification 0;
     cursor = None;
     scroll_offset = 0;
     operator_removal_sequence = 0;
@@ -189,13 +211,76 @@ let integrations_list t =
   | Some snap -> snap.integrations
   | None -> []
 
+let begin_verification ~provider_account_id ~integration_id ~model t =
+  let eligible (account : Wire_account.provider_account) =
+    String.equal account.provider_account_id provider_account_id
+    && String.equal account.integration_id integration_id
+    && Option.is_none account.blocked
+  in
+  List.find_opt eligible (accounts_list t)
+  |> Option.map (fun subject ->
+         let request_id = t.verification.latest + 1 in
+         let request = { subject; model; request_id } in
+         let pending = Pending.add request_id request t.verification.pending in
+         request, { t with verification = { latest = request_id; pending; displayed = None } })
+
+let finish_verification request receipt t =
+  let checks = t.verification in
+  match Pending.find_opt request.request_id checks.pending with
+  | Some current when current = request ->
+      let pending = Pending.remove request.request_id checks.pending in
+      let displayed, decision =
+        if request.request_id = checks.latest then
+          Option.map (fun answer -> request.subject, answer) receipt, Present
+        else
+          let module V = Wire_account.Verification in
+          let decision = match receipt with
+            | Some { V.outcome = V.Recorded Made; _ } -> Refresh
+            | Some { V.outcome = V.Recorded Existing | V.Refused _; _ } | None -> Ignore
+          in
+          checks.displayed, decision
+      in
+      { t with verification = { checks with pending; displayed } }, decision
+  | Some _ | None -> t, Ignore
+
+let last_verification t =
+  Option.map (fun ((subject : Wire_account.provider_account), answer) ->
+      subject.provider_account_id, answer) t.verification.displayed
+
+let keep_verification ~keep_pending keep t =
+  let checks = t.verification in
+  let displayed = match checks.displayed with
+    | Some (subject, _) when not (keep subject) -> None
+    | value -> value
+  in
+  let pending =
+    if keep_pending then checks.pending
+    else Pending.filter (fun _ request -> keep request.subject) checks.pending
+  in
+  let latest = match Pending.find_opt checks.latest pending with
+    | Some request when not (keep request.subject) -> checks.latest + 1
+    | Some _ | None -> checks.latest
+  in
+  { t with verification = { latest; pending; displayed } }
+
+let other_than provider_account_id (subject : Wire_account.provider_account) =
+  not (String.equal subject.provider_account_id provider_account_id)
+
+let dismiss_verification ~provider_account_id =
+  keep_verification ~keep_pending:true (other_than provider_account_id)
+
+let invalidate_verification ~provider_account_id =
+  keep_verification ~keep_pending:false (other_than provider_account_id)
+
 let apply_provider_accounts ~observed_at (snap : Wire_account.provider_accounts_snapshot) t =
-  {
-    t with
-    provider_accounts =
-      Observed.settle (Observed.answer ~observed_at snap) t.provider_accounts;
-    own_provider_forbidden = None;
-  }
+  let t =
+    { t with
+      provider_accounts =
+        Observed.settle (Observed.answer ~observed_at snap) t.provider_accounts;
+      own_provider_forbidden = None }
+  in
+  (* A provider id can survive an integration, method or key state change. *)
+  keep_verification ~keep_pending:false (fun subject -> List.mem subject (accounts_list t)) t
 
 let apply_integrations ~observed_at (snap : Wire_account.person_integrations_snapshot) t =
   {
@@ -204,7 +289,14 @@ let apply_integrations ~observed_at (snap : Wire_account.person_integrations_sna
     own_provider_forbidden = None;
   }
 
+let end_provider_access t =
+  { t with
+    provider_accounts_generation = t.provider_accounts_generation + 1;
+    integrations_generation = t.integrations_generation + 1;
+    verification = no_verification t.verification.latest }
+
 let mark_own_provider_forbidden ~at ~reason t =
+  let t = end_provider_access t in
   {
     t with
     provider_accounts = Observed.failed ~reason ~retryable:false ~at;
@@ -212,16 +304,13 @@ let mark_own_provider_forbidden ~at ~reason t =
     own_provider_forbidden = Some reason;
   }
 
-let apply_verification ~provider_account_id resp t =
-  { t with last_verification = Some (provider_account_id, resp) }
-
 let purge_own_provider_data t =
+  let t = end_provider_access t in
   {
     t with
     provider_accounts = Observed.unreported;
     integrations = Observed.unreported;
     own_provider_forbidden = None;
-    last_verification = None;
     cursor = None;
     scroll_offset = 0;
     operator_removal = None;

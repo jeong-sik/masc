@@ -591,7 +591,7 @@ module Resource =
                (observe m) calls Slots.Empty)
       else m
     in
-    build_indexed_group (conflict local) (publish local) (request local) calls
+    build_indexed_group (conflict m) (publish local) (request local) calls
 
   (** val group :
       ('a1, 'a2) model -> ('a3 * 'a1 list) list -> ('a3, 'a1) scoped_group **)

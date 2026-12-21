@@ -53,7 +53,7 @@ Print Assumptions Composition.executable_response_uses_batch_plan.
 Print Assumptions Resource.keys_cover_conflicts.
 Print Assumptions Resource.read_pair.
 Print Assumptions Resource.read_nodes_exact.
-Print Assumptions scoped_group_ext.
+Print Assumptions indexed_group_on.
 Print Assumptions Resource.observed_visible.
 Print Assumptions Resource.visible_match.
 Print Assumptions Resource.indexed_exact.

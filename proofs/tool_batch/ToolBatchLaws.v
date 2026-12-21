@@ -782,8 +782,11 @@ Section Indexed.
   Variable conflict : R -> R -> bool.
   Variables publish request : R -> list nat.
 
-  Definition covered := forall left right, conflict left right = true ->
+  Definition covered_on (allowed : R -> Prop) :=
+    forall left right, allowed left -> allowed right -> conflict left right = true ->
     exists key, In key (publish left) /\ In key (request right).
+
+  Definition covered := covered_on (fun _ => True).
 
   Definition keys_of (keys : R -> list nat) (scopes : list R) :=
     match scopes with
@@ -824,13 +827,16 @@ Section Indexed.
     {| nodes := planned; batch_sizes := compute_batch_sizes planned |}.
 
   Lemma candidate_retained :
-    covered -> forall x scopes, scopes_conflict conflict (node_scopes x) scopes = true ->
+    forall allowed, covered_on allowed -> forall x scopes,
+      Forall allowed (node_scopes x) -> Forall allowed scopes ->
+      scopes_conflict conflict (node_scopes x) scopes = true ->
       existsb (Posting.carries (posted x)) (keys_of request scopes) = true.
   Proof.
-    intros Hcover x scopes H. rewrite scopes_conflict_exact in H.
+    intros allowed Hcover x scopes Hnode Hscopes H.
+    rewrite Forall_forall in Hnode, Hscopes. rewrite scopes_conflict_exact in H.
     apply existsb_exists in H as [left [Hin H]].
     apply existsb_exists in H as [right [Hright H]].
-    destruct (Hcover left right H) as [key [Hout Hwant]].
+    destruct (Hcover left right (Hnode _ Hin) (Hscopes _ Hright) H) as [key [Hout Hwant]].
     apply existsb_exists. exists key. split.
     - rewrite keys_of_spec. apply in_flat_map. exists right. auto.
     - unfold Posting.carries. apply existsb_exists. exists key. split.
@@ -839,37 +845,43 @@ Section Indexed.
   Qed.
 
   Lemma collect_candidates :
-    covered -> forall prior table scopes seed, Posting.ordered prior ->
+    forall allowed, covered_on allowed -> forall prior table scopes seed,
+      Forall (fun x => Forall allowed (node_scopes x)) prior -> Forall allowed scopes ->
+      Posting.ordered prior ->
       Posting.valid posted prior table ->
       fold_left (collect_edge conflict scopes) (candidates scopes table) seed =
       fold_left (collect_edge conflict scopes) prior seed.
   Proof.
-    intros Hcover prior table scopes seed Horder Hvalid.
+    intros allowed Hcover prior table scopes seed Hprior Hscopes Horder Hvalid.
     assert (Hquery : candidates scopes table = Posting.gather (keys_of request scopes) table).
     { destruct table; [|reflexivity]. unfold candidates.
       symmetry. apply Posting.gather_empty. }
     rewrite Hquery, (Posting.gather_exact _ _ _ _ Horder Hvalid).
     clear Hvalid Horder. revert seed.
-    induction prior as [|x rest IH]; intros seed; [reflexivity|].
+    induction Hprior as [|x rest Hx _ IH]; intros seed; [reflexivity|].
     cbn [filter]. destruct (existsb _ _) eqn:Hit.
     - apply IH.
     - cbn [fold_left]. rewrite IH. f_equal. unfold collect_edge.
       destruct (scopes_conflict conflict (node_scopes x) scopes) eqn:Hconflict; [|reflexivity].
-      rewrite (candidate_retained Hcover _ _ Hconflict) in Hit. discriminate.
+      rewrite (candidate_retained allowed Hcover _ _ Hx Hscopes Hconflict) in Hit. discriminate.
   Qed.
 
   Theorem build_indexed_exact :
-    covered -> forall calls next visited table,
+    forall allowed, covered_on allowed -> forall calls next visited table,
+      Forall (fun c => Forall allowed (snd c)) calls ->
+      Forall (fun x => Forall allowed (node_scopes x)) visited ->
       Posting.ordered visited ->
       Forall (fun x => local_index x < next) visited ->
       Posting.valid posted visited table ->
       build_indexed next visited table calls = build_nodes_rev conflict next visited calls.
   Proof.
-    intros Hcover calls. induction calls as [|current rest IH];
-      intros next visited table Horder Hbefore Hvalid; [reflexivity|].
+    intros allowed Hcover calls. induction calls as [|current rest IH];
+      intros next visited table Hcalls Hvisited Horder Hbefore Hvalid; [reflexivity|].
+    inversion Hcalls as [|? ? Hcurrent Hrest]; subst.
     assert (Hnode : make_node_rev conflict next current (candidates (snd current) table) =
                     make_node_rev conflict next current visited).
-    { unfold make_node_rev. rewrite !collect_edges_fold, (collect_candidates Hcover _ _ _ _ Horder Hvalid). reflexivity. }
+    { unfold make_node_rev. rewrite !collect_edges_fold,
+        (collect_candidates allowed Hcover _ _ _ _ Hvisited Hcurrent Horder Hvalid). reflexivity. }
     cbn [build_indexed build_nodes_rev]. rewrite Hnode.
     assert (Hindex : local_index (make_node_rev conflict next current visited) = next).
     { unfold make_node_rev. destruct (collect_edges _ _ _ _ _). reflexivity. }
@@ -877,53 +889,32 @@ Section Indexed.
     assert (Hnew : Forall (Posting.newer x) visited).
     { unfold Posting.newer. rewrite Hindex. assumption. }
     destruct rest as [|head tail]; [reflexivity|]. apply IH.
+    - exact Hrest.
+    - constructor; [|assumption]. unfold x, make_node_rev.
+      destruct (collect_edges _ _ _ _ _). exact Hcurrent.
     - constructor; assumption.
     - constructor; [lia|]. rewrite Forall_forall in *. intros y Hin. specialize (Hbefore y Hin). lia.
     - apply Posting.record_valid; assumption.
   Qed.
 
+  Theorem indexed_group_on :
+    forall allowed, covered_on allowed -> forall calls,
+    Forall (fun c => Forall allowed (snd c)) calls ->
+    build_indexed_group calls = build_scoped_group conflict calls.
+  Proof.
+    intros allowed Hcover calls Hcalls. unfold build_indexed_group, build_scoped_group.
+    rewrite (build_indexed_exact allowed Hcover) by (try assumption; constructor).
+    reflexivity.
+  Qed.
+
   Theorem indexed_group_exact :
     covered -> forall calls, build_indexed_group calls = build_scoped_group conflict calls.
   Proof.
-    intros Hcover calls. unfold build_indexed_group, build_scoped_group.
-    rewrite (build_indexed_exact Hcover); try constructor; reflexivity.
+    intros Hcover calls. apply (indexed_group_on (fun _ => True)).
+    - exact Hcover.
+    - apply Forall_forall. intros c _. apply Forall_forall. auto.
   Qed.
 End Indexed.
-
-(** The planner observes the conflict rule only on the declared claims of
-    this group. Index projections can discard identities outside it. *)
-Lemma scoped_group_ext :
-  forall A R (allowed : R -> Prop) (f g : R -> R -> bool) (calls : list (A * list R)),
-    (forall x y, allowed x -> allowed y -> f x y = g x y) ->
-    (forall call, In call calls -> Forall allowed (snd call)) ->
-    build_scoped_group f calls = build_scoped_group g calls.
-Proof.
-  intros A R allowed f g calls Hagree Hcalls.
-  assert (Hscopes : forall xs ys, Forall allowed xs -> Forall allowed ys ->
-     scopes_conflict f xs ys = scopes_conflict g xs ys).
-  { intros xs ys Hxs Hys. rewrite Forall_forall in Hxs, Hys.
-    rewrite !scopes_conflict_exact. apply eq_true_iff_eq.
-    rewrite !existsb_exists. split; intros [x [Hx H]]; apply existsb_exists in H as [y [Hy H]];
-      exists x; split; try assumption; apply existsb_exists; exists y; split; try assumption.
-    - rewrite <- Hagree by auto. assumption.
-    - rewrite Hagree by auto. assumption. }
-  assert (Hnodes : forall next visited,
-    Forall (fun x => Forall allowed (node_scopes x)) visited ->
-    build_nodes_rev f next visited calls = build_nodes_rev g next visited calls).
-  { induction calls as [|call rest IH]; intros next visited Hvisited; [reflexivity|].
-    assert (Hcall : Forall allowed (snd call)) by (apply Hcalls; left; reflexivity).
-    assert (Hcollect : forall edges wave,
-      collect_edges f (snd call) visited edges wave = collect_edges g (snd call) visited edges wave).
-    { induction Hvisited as [|x xs Hx _ Htail]; intros edges wave; [reflexivity|].
-      cbn [collect_edges]. rewrite Hscopes by assumption.
-      destruct (scopes_conflict g (node_scopes x) (snd call)); apply Htail. }
-    assert (Hnode : make_node_rev f next call visited = make_node_rev g next call visited).
-    { unfold make_node_rev. rewrite Hcollect. reflexivity. }
-    cbn [build_nodes_rev]. rewrite Hnode. apply IH.
-    - intros item Hin. apply Hcalls. right. assumption.
-    - constructor; [|assumption]. unfold make_node_rev. destruct (collect_edges _ _ _ _ _). assumption. }
-  unfold build_scoped_group. rewrite Hnodes by constructor. reflexivity.
-Qed.
 
 (** A parent write blocks its descendants, a child write blocks a reader
     of that parent, and merely sharing ancestry never blocks siblings.
@@ -1015,7 +1006,7 @@ Module Resource.
 
     Theorem keys_cover_conflicts : sound_identity -> covered conflict publish request.
     Proof.
-      intros H left right. unfold conflict, claims_conflict.
+      intros H left right _ _. unfold conflict, claims_conflict.
       destruct (writes m left || writes m right) eqn:Hw; [|discriminate].
       destruct (same m (occupied m left) (occupied m right)) eqn:Heq.
       - intros _. exists (slot m (access_of left) Occupant (occupied m left)). split.
@@ -1162,7 +1153,9 @@ Module Resource.
       let local :=
         if has_ancestors calls then restricted (fold_left observe calls Slots.Empty)
         else m in
-      build_indexed_group (conflict local) (publish local) (request local) calls.
+      (* Narrow only the search keys. A candidate can match the first
+         ancestor, so keep the unfiltered, short-circuiting comparison. *)
+      build_indexed_group (conflict m) (publish local) (request local) calls.
 
     Theorem indexed_exact : sound_identity m -> forall A (calls : list (A * list R)),
       indexed calls = build_scoped_group (conflict m) calls.
@@ -1170,12 +1163,13 @@ Module Resource.
       intros H A calls. unfold indexed. destruct (has_ancestors calls).
       2: { apply indexed_group_exact. apply keys_cover_conflicts. exact H. }
       set (seen := fold_left observe calls Slots.Empty).
-      rewrite indexed_group_exact by (apply keys_cover_conflicts; exact H).
-      apply (scoped_group_ext _ _ (fun x => visible seen (occupied m x) = true)).
-      - intros x y Hx Hy. unfold conflict, claims_conflict.
+      apply (@indexed_group_on A R _ _ _ (fun x => visible seen (occupied m x) = true)).
+      - intros x y Hx Hy Hconflict.
+        apply (keys_cover_conflicts (restricted seen) H x y Logic.I Logic.I).
+        unfold conflict, claims_conflict in *.
         cbn [restricted writes occupied ancestors same].
-        rewrite (visible_match H seen _ _ Hx), (visible_match H seen _ _ Hy). reflexivity.
-      - intros call Hin. apply Forall_forall. intros x Hx.
+        rewrite (visible_match H seen _ _ Hx), (visible_match H seen _ _ Hy). assumption.
+      - apply Forall_forall. intros call Hin. apply Forall_forall. intros x Hx.
         apply observed_visible. left. exists call. auto.
     Qed.
 

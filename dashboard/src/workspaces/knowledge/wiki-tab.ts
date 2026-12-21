@@ -76,7 +76,6 @@ import {
 } from './types'
 import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
-import { scrollVlistIndexIntoView } from '../../lib/vlist-scroll'
 
 const KBD_INTERACTIVE_ENTER_SELECTOR =
   'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'
@@ -293,7 +292,6 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
   const kbdCursorRef = useRef<number | null>(null)
   kbdCursorRef.current = kbdCursorIndex
   const displayedPagesRef = useRef<readonly WikiPageListNode[]>([])
-  const wikiMasterRef = useRef<HTMLDivElement>(null)
   const filterBarRef = useRef<HTMLDivElement>(null)
   const wikiListRef = useRef<VirtualListHandle | null>(null)
   useShortcutSearchTarget(filterBarRef)
@@ -775,7 +773,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
             : Math.max(0, Math.min(items.length - 1, currentIdx + action))
       event.preventDefault()
       setKbdCursorIndex(nextIdx)
-      scrollVlistIndexIntoView(wikiMasterRef.current?.querySelector<HTMLElement>('.vlist'), nextIdx, items.length, 76, 480)
+      wikiListRef.current?.scrollToIndex(nextIdx)
       wikiListRef.current?.focusIndex(nextIdx)
     }
     window.addEventListener('keydown', onKeyDown)
@@ -810,7 +808,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
   // A new page has no row yet: on a phone its + carries the unsaved dot.
   const newPageWaits = mobile && newPageDraft !== null
   const masterPane = html`
-    <div ref=${wikiMasterRef} className="kn-pane-col">
+    <div className="kn-pane-col">
       <div className="kn-pane-head kn-wiki-head">
         <select className="ap-select" aria-label="Wiki 보기" value=${leftView}
           onChange=${(event: SyntheticEvent) => setLeftView((event.currentTarget as HTMLSelectElement).value as WikiLeftView)}>

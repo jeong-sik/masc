@@ -212,6 +212,8 @@ export function useVirtualList<TScrollElement extends Element = HTMLDivElement>(
 export interface VirtualListHandle {
   /** Mounts `index` via `rangeExtractor` if offscreen, scrolls it into view, and focuses its row button. */
   readonly focusIndex: (index: number) => void
+  /** Scrolls `index` into view via the underlying virtualizer without stealing focus. */
+  readonly scrollToIndex: (index: number, options?: ScrollToOptions) => void
 }
 
 export interface VirtualListProps<T> {
@@ -226,7 +228,7 @@ export interface VirtualListProps<T> {
   readonly ariaLabel?: string
   /** Items render one enabled button directly inside each row. */
   readonly keyboardNavigation?: boolean
-  /** Imperative handle for moving keyboard focus into the list through `rangeExtractor` and `focusMove`. */
+  /** Imperative handle for moving keyboard focus (`focusMove`) or scrolling an index into view (`scrollToIndex`) via the TanStack virtualizer. */
   readonly navRef?: RefObject<VirtualListHandle | null>
   /** External selection key; mounts the selected row via `rangeExtractor` and scrolls it into view when this key changes. */
   readonly selectedKey?: string | number | null
@@ -364,7 +366,12 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
       const clamped = Math.max(0, Math.min(props.items.length - 1, Math.trunc(index)))
       setFocusMove({ from: null, index: clamped, key: getItemKey(clamped) })
     },
-  }), [props.keyboardNavigation, props.items.length, getItemKey])
+    scrollToIndex(index: number, options?: ScrollToOptions) {
+      if (props.items.length === 0) return
+      const clamped = Math.max(0, Math.min(props.items.length - 1, Math.trunc(index)))
+      scrollToIndex(clamped, options ?? { align: 'auto' })
+    },
+  }), [props.keyboardNavigation, props.items.length, getItemKey, scrollToIndex])
 
   // Turning scrollParent on or off (a phone turned on its side) moves the
   // scroll to the other element. The virtualizer carries its last offset over

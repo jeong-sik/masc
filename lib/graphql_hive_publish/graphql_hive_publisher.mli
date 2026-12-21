@@ -84,8 +84,13 @@ val tick : 'stamp t -> tick
 val status : 'stamp t -> status option
 (** [None] before the first {!tick}. *)
 
-val run : sleep:(float -> unit) -> 'stamp t -> unit
-(** {!tick} until [Finished], sleeping between. *)
+val run : sleep:(float -> unit) -> on_status:(status -> unit) -> 'stamp t -> unit
+(** {!tick} until [Finished], sleeping between. [on_status] sees each new
+    status once; a stopped publisher that keeps its status calls it no
+    more. *)
+
+val dirname : string
+(** ["graphql-hive"]: the folder under [<base-path>/.masc] for the pair. *)
 
 val pair_file_name : string
 (** ["schema-publish.json"], under the Hive folder the caller picks. *)

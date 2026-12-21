@@ -84,6 +84,7 @@ type tick =
   | Finished
 
 let pair_file_name = "schema-publish.json"
+let dirname = "graphql-hive"
 let sdl_sha256 sdl = Digestif.SHA256.(to_hex (digest_string sdl))
 
 let pair_to_json { target; sdl_sha256 } =
@@ -185,7 +186,11 @@ let tick t =
     (match t.read_token () with
      | Token { value; stamp } -> attempt t ~token:value ~stamp
      | No_token reason ->
-       t.status <- Some (Waiting_for_token { at = t.now (); reason });
+       (* [at] is when the wait began; the same reason keeps it. *)
+       (match t.status with
+        | Some (Waiting_for_token { reason = held; _ }) when String.equal held reason -> ()
+        | Some (Waiting_for_token _ | Skipped _ | Published _ | Retrying _ | Stopped _) | None ->
+          t.status <- Some (Waiting_for_token { at = t.now (); reason }));
        Wait t.retry_seconds)
   | Stopped_on held ->
     (match t.read_token () with
@@ -196,10 +201,24 @@ let tick t =
 
 let status t = t.status
 
-let rec run ~sleep t =
-  match tick t with
-  | Finished -> ()
-  | Wait seconds ->
-    sleep seconds;
-    run ~sleep t
+(* [seen] is the status [on_status] saw last, compared by identity: a tick
+   that keeps the status keeps the same value. It starts at [None], so a
+   skip found by {!create} is reported too. *)
+let run ~sleep ~on_status t =
+  let rec go seen =
+    let next = tick t in
+    let seen =
+      match t.status with
+      | Some status when not (Option.equal ( == ) seen (Some status)) ->
+        on_status status;
+        Some status
+      | Some _ | None -> seen
+    in
+    match next with
+    | Finished -> ()
+    | Wait seconds ->
+      sleep seconds;
+      go seen
+  in
+  go None
 ;;

@@ -349,6 +349,74 @@ let test_dashboard_tools_warming_ready_and_standalone () =
               "backend_tool_name", `String "two"]];
      [`Assoc ["name", `String "Read"]]]
 
+let test_catalog_publication_changes () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let query =
+    {|{ dashboardTools { ... on DashboardToolsReady {
+         generatedAt totalCalls volumeGcSummary keeperCleanupSummary
+         tools { name boundary backendToolName usage { callCount } }
+       } } }|}
+  in
+  let inventory owner =
+    `Assoc ["tools", `List [`Assoc ["name", `String "Read"; "backend_tool_name", `String owner]]]
+  in
+  let report n =
+    Fun.protect ~finally:Tool_metrics.clear (fun () ->
+      let add record =
+        for _ = 1 to n do
+          record { Tool_metrics.tool_name = "observed"; duration_ms = 42.; disposition = Completed }
+        done;
+        Ok ()
+      in
+      Result.get_ok (Tool_metrics.replace_samples add);
+      Tool_unified.summary_report ())
+  in
+  let first = inventory "observed" and one = report 1 and two = report 2 in
+  let publish stamp inv usage =
+    `Assoc ["generated_at", `String stamp; "tool_inventory", inv; "tool_usage", usage;
+            "keeper_cleanup", `Assoc ["status", `String ("keeper-" ^ stamp)];
+            "sandbox_volume_gc_report", `Assoc ["outcome", `String ("volume-" ^ stamp)]]
+  in
+  let current = ref (publish "initial" first one) and exported = ref [] in
+  let read () = exec_ok ~config query in
+  let check stamp calls count boundary =
+    let response = read () in
+    Alcotest.(check int) "no errors" 0 (List.length (error_list response));
+    let view = response |> member "data" |> member "dashboardTools" in
+    let row = view |> member "tools" |> to_list |> List.hd in
+    let text label expected root =
+      Alcotest.(check string) label expected (root |> member label |> to_string)
+    in
+    text "generatedAt" stamp view;
+    text "volumeGcSummary" ("volume-" ^ stamp) view;
+    text "keeperCleanupSummary" ("keeper-" ^ stamp) view;
+    text "boundary" boundary row;
+    Alcotest.(check int) "total" calls (view |> member "totalCalls" |> to_int);
+    Alcotest.(check (option int)) "resolved by this inventory and observation" count
+      (match row |> member "usage" with
+       | `Null -> None
+       | found -> Some (found |> member "callCount" |> to_int))
+  in
+  let module Test = Graphql_runtime_tools_usage.For_testing in
+  Test.with_published_tools_reader (Some (fun _ -> Some !current)) @@ fun () ->
+  Test.with_lane_addon_exported_tools_reader (Some (fun _ -> !exported)) @@ fun () ->
+  check "initial" 1 (Some 1) "INTERNAL_CORE";
+  exported := ["Read"];
+  check "initial" 1 (Some 1) "LANE_ADDON_EXPORT";
+  current := publish "metadata" first one;
+  exported := [];
+  check "metadata" 1 (Some 1) "INTERNAL_CORE";
+  current := publish "usage" first two;
+  check "usage" 2 (Some 2) "INTERNAL_CORE";
+  current := publish "inventory" (inventory "absent") two;
+  check "inventory" 2 None "INTERNAL_CORE";
+  current := publish "broken" first (`Assoc []);
+  Alcotest.(check bool) "invalid metrics cannot reuse a successful decode" true
+    (error_list (read ()) <> []);
+  current := publish "recovered" first two;
+  check "recovered" 2 (Some 2) "INTERNAL_CORE"
+
 (* 3. providerUsageHistory standalone journal fold (all 6 units + retracted +
       reported_no_windows) and server-hook Unavailable projection. *)
 let test_provider_usage_history_journal_and_unavailable () =
@@ -630,6 +698,8 @@ let () =
     ; ( "dashboardTools"
       , [ test_case "warming snapshot, ready snapshot, and standalone catalog"
             `Quick test_dashboard_tools_warming_ready_and_standalone
+        ; test_case "reuse the inventory while rejoining live usage and add-on boundaries"
+            `Quick test_catalog_publication_changes
         ; test_case "same-operation aliases and fresh next operation"
             `Quick test_request_aliases
         ] )

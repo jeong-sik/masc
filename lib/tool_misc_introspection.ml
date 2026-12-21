@@ -32,9 +32,16 @@ let entries, surface_summary =
   List.map prepare rows, summary
 ;;
 
-let tool_inventory_json inventory =
-  let row (name, fields) =
-    let doc_refs, prompt_hints = Tool_help_registry.references name in
+(* The registry holds executable handlers. A previous inventory must not
+   prolong their lifetime. Concurrent misses can construct the same value
+   independently without serializing rendering under a lock. *)
+type links = (string list * string list) list
+let last_inventory :
+    (Tool_dispatch.Snapshot.t, links * Yojson.Safe.t) Ephemeron.K1.t option Atomic.t =
+  Atomic.make None
+
+let build_inventory inventory links =
+  let row (name, fields) (doc_refs, prompt_hints) =
     let registered = Option.is_some (Tool_dispatch.Snapshot.lookup_tag inventory name) in
     `Assoc
       (("dispatch_registered", `Bool registered)
@@ -44,14 +51,26 @@ let tool_inventory_json inventory =
   in
   `Assoc
     [ "count", `Int (List.length entries)
-    ; "tools", `List (List.map row entries)
+    ; "tools", `List (List.map2 row entries links)
     ; "surface_summary", surface_summary ]
+;;
+
+let tool_inventory_json inventory =
+  let links = List.map (fun (name, _) -> Tool_help_registry.references name) entries in
+  let prior = Atomic.get last_inventory in
+  match Option.bind prior (fun e -> Ephemeron.K1.query e inventory) with
+  | Some (previous, json) when previous = links -> json
+  | None | Some _ ->
+      let json = build_inventory inventory links in
+      ignore (Atomic.compare_and_set last_inventory prior
+        (Some (Ephemeron.K1.make inventory (links, json))));
+      json
 ;;
 
 let dashboard_tools ~public_names =
   let inventory = Tool_dispatch.Snapshot.current () in
   let tools = tool_inventory_json inventory in
-  let usage = Tool_unified.summary_report ~inventory ~public_names () in
+  let usage = Tool_unified.read ~inventory ~public_names () in
   tools, usage
 ;;
 

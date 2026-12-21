@@ -208,18 +208,22 @@ let summary_of_envelope_obj body keys =
   find keys
 
 let distinct_keys context key rows =
-  let rec loop seen = function
+  let seen = Hashtbl.create (List.length rows) in
+  let rec loop = function
     | [] -> Ok ()
     | row :: rest ->
       let name = key row in
-      if Set_util.StringSet.mem name seen then Error ("duplicate " ^ context)
-      else loop (Set_util.StringSet.add name seen) rest
+      if Hashtbl.mem seen name then Error ("duplicate " ^ context)
+      else (Hashtbl.add seen name (); loop rest)
   in
-  loop Set_util.StringSet.empty rows
+  loop rows
 
 let unique_object context = function
   | `Assoc fields -> distinct_keys context fst fields
   | _ -> Error (context ^ " must be an object")
+
+let backend_usage report backend =
+  Tool_unified.lookup report backend |> Option.map Tool_unified.measurement
 
 let decode_inventory_entry report json =
   let* () = unique_object "tool inventory entry" json in
@@ -227,9 +231,7 @@ let decode_inventory_entry report json =
   let* ti_backend_tool_name =
     Json_decode_fields.required_nonempty_string_field json "backend_tool_name"
   in
-  let ti_usage =
-    Tool_unified.lookup report ti_backend_tool_name |> Option.map Tool_unified.measurement
-  in
+  let ti_usage = backend_usage report ti_backend_tool_name in
   let ti_description = Option.value ~default:"" (opt_string "description" json) in
   let ti_registered_schema =
     Option.value ~default:true (opt_bool "registered_schema" json)
@@ -314,11 +316,52 @@ let effective_keeper_surface_of_outcome = function
         ; eks_lane_addon_conflicts
         }
 
-let decode_dashboard_tools_json ~effective_keeper_surface json =
+(* Current server reads always produce a new usage report. Only the
+   inventory can be shared across publications. The new root still owns
+   its summaries and every row must be joined to the new measurements. *)
+let previous_inventory previous inventory =
+  match previous with
+  | Some (json, Ok (Tools_ready view))
+    when Json_decode_fields.member "tool_inventory" json == inventory ->
+      Some view.dt_tools
+  | Some (_, (Ok (Tools_ready _ | Tools_warming _) | Error _)) | None -> None
+
+let ready_tools ~previous ~generated_at ~volume_gc ~keeper_cleanup inv (usage : Tool_unified.t) =
+  let* () =
+    if List.for_all (fun n -> n <= Int32.to_int Int32.max_int)
+         [usage.total_calls; usage.registered_count; usage.distribution.total;
+          usage.distribution.public]
+    then Ok ()
+    else Error "tool usage exceeds the GraphQL Int range"
+  in
+  let* dt_tools =
+    match previous_inventory previous inv with
+    | Some entries ->
+        Ok (List.map (fun entry ->
+          {entry with ti_usage = backend_usage usage entry.ti_backend_tool_name}) entries)
+    | None ->
+        let open Json_decode_fields in
+        let* () = unique_object "tool inventory" inv in
+        let* tools = required_list_field inv "tools" in
+        let* entries = decode_list "tools" (decode_inventory_entry usage) tools in
+        let* () = distinct_keys "tool name" (fun entry -> entry.ti_name) entries in
+        Ok entries
+  in
+  Ok (Tools_ready
+    { dt_generated_at = generated_at
+    ; dt_usage = usage
+    ; dt_tools
+    ; dt_effective_keeper_surface = None
+    ; dt_volume_gc_summary = volume_gc
+    ; dt_keeper_cleanup_summary = keeper_cleanup
+    })
+
+let decode_dashboard_tools_json ~previous json =
   let* () = unique_object "tools snapshot" json in
   let generated_at =
-    Option.value ~default:(Masc_domain.now_iso ())
-      (opt_nonblank_string "generated_at" json)
+    match opt_nonblank_string "generated_at" json with
+    | Some value -> value
+    | None -> Masc_domain.now_iso ()
   in
   let is_warming = Option.value ~default:false (opt_bool "is_warming" json) in
   if is_warming then
@@ -328,24 +371,13 @@ let decode_dashboard_tools_json ~effective_keeper_surface json =
     Ok (Tools_warming
       { dtw_generated_at = generated_at
       ; dtw_stale_reason = stale_reason
-      ; dtw_effective_keeper_surface = effective_keeper_surface
+      ; dtw_effective_keeper_surface = None
       })
   else
     let open Json_decode_fields in
     let* usage = required_object_field json "tool_usage" in
     let* dt_usage = Tool_unified.of_json usage in
-    let* () =
-      if List.for_all (fun n -> n <= Int32.to_int Int32.max_int)
-           [dt_usage.total_calls; dt_usage.registered_count; dt_usage.distribution.total;
-            dt_usage.distribution.public]
-      then Ok ()
-      else Error "tool usage exceeds the GraphQL Int range"
-    in
     let* inv = required_object_field json "tool_inventory" in
-    let* () = unique_object "tool inventory" inv in
-    let* tools = required_list_field inv "tools" in
-    let* dt_tools = decode_list "tools" (decode_inventory_entry dt_usage) tools in
-    let* () = distinct_keys "tool name" (fun entry -> entry.ti_name) dt_tools in
     let dt_volume_gc_summary =
       summary_of_envelope_obj json
         [ "sandbox_volume_gc_report"; "volume_gc_periodic" ]
@@ -353,14 +385,8 @@ let decode_dashboard_tools_json ~effective_keeper_surface json =
     let dt_keeper_cleanup_summary =
       summary_of_envelope_obj json [ "keeper_cleanup"; "keeper_cleanup_status" ]
     in
-    Ok (Tools_ready
-      { dt_generated_at = generated_at
-      ; dt_usage
-      ; dt_tools
-      ; dt_effective_keeper_surface = effective_keeper_surface
-      ; dt_volume_gc_summary
-      ; dt_keeper_cleanup_summary
-      })
+    ready_tools ~previous ~generated_at ~volume_gc:dt_volume_gc_summary
+      ~keeper_cleanup:dt_keeper_cleanup_summary inv dt_usage
 
 type catalog_read = (dashboard_tools_result, string) result
 
@@ -370,25 +396,21 @@ let tools_decode_memo : (Yojson.Safe.t * catalog_read) option Atomic.t =
   Atomic.make None
 
 let decode_published_tools_memoized json =
-  match Atomic.get tools_decode_memo with
+  let previous = Atomic.get tools_decode_memo in
+  match previous with
   | Some (prev_json, prev_result) when prev_json == json -> prev_result
   | Some _ | None ->
-      let decoded =
-        decode_dashboard_tools_json ~effective_keeper_surface:None json
-      in
+      let decoded = decode_dashboard_tools_json ~previous json in
       Atomic.set tools_decode_memo (Some (json, decoded));
       decoded
 
-let compute_standalone_tools_json () =
+let standalone_tools () =
   let inventory, usage =
     Tool_misc_introspection.dashboard_tools
       ~public_names:Keeper_tool_descriptor_resolution.public_names_for_internal
   in
-  `Assoc
-    [ ("generated_at", `String (Masc_domain.now_iso ()))
-    ; ("tool_inventory", inventory)
-    ; ("tool_usage", usage)
-    ]
+  ready_tools ~previous:None ~generated_at:(Masc_domain.now_iso ())
+    ~volume_gc:None ~keeper_cleanup:None inventory usage
 
 (* ------------------------------------------------------------------------- *)
 (* Provider usage history views, standalone incremental reader, & decoder    *)
@@ -695,9 +717,7 @@ let create_request config =
        | Some json -> decode_published_tools_memoized json
        | None ->
            Domain_pool_ref.submit_io_or_inline
-             ~name:"Graphql_runtime_tools_usage.dashboardTools" (fun () ->
-               compute_standalone_tools_json ()
-               |> decode_dashboard_tools_json ~effective_keeper_surface:None))
+             ~name:"Graphql_runtime_tools_usage.dashboardTools" standalone_tools)
   in
   let surface keeper_name =
     Domain_pool_ref.submit_io_or_inline

@@ -1346,6 +1346,11 @@ let durable_state_discovery keeper_names issues =
   { keeper_names; read_error; issues }
 ;;
 
+(* One listing asks the disk about every entry of the keepers directory and
+   about three files of every Keeper: about 390 [lstat] calls for 201 entries
+   and 61 Keepers (2026-12-22). They go as one blocking job. Asked one by one
+   from a fiber, each was its own trip to a system thread and back, and the
+   dashboard, health and recovery loops all take this listing. *)
 let discover_keeper_names_with_durable_state ~base_path =
   let unavailable detail =
     durable_state_discovery [] [ Discovery_unavailable { directory_entry = None; detail } ]
@@ -1367,44 +1372,51 @@ let discover_keeper_names_with_durable_state ~base_path =
             (Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK)) -> Ok Fs_compat.Other
     | Ok Fs_compat.Exact_unknown -> Error ("could not inspect event queue directory: " ^ path)
   in
+  let holds_durable_state keeper_dir =
+    Result.bind (directory_kind keeper_dir) (function
+      | Fs_compat.Missing | Fs_compat.Other -> Ok false
+      | Fs_compat.Directory ->
+        durable_paths_exist
+          (Filename.concat keeper_dir snapshot_filename)
+          (Filename.concat keeper_dir transition_wal_filename))
+  in
+  let discover_entry ~keepers_dir (names, issues) name =
+    match holds_durable_state (Filename.concat keepers_dir name) with
+    | Error detail ->
+      names, Discovery_unavailable { directory_entry = Some name; detail } :: issues
+    | Ok false -> names, issues
+    | Ok true ->
+      (match Keeper_id.Keeper_name.of_string name with
+       | Ok keeper_name -> Keeper_id.Keeper_name.to_string keeper_name :: names, issues
+       | Error detail ->
+         names, Invalid_keeper_directory { directory_entry = name; detail } :: issues)
+  in
+  let discover ~keepers_dir ~check =
+    match directory_kind keepers_dir with
+    | Error error -> unavailable error
+    | Ok Fs_compat.Missing -> durable_state_discovery [] []
+    | Ok Fs_compat.Other ->
+      unavailable ("keepers runtime path is not a directory: " ^ keepers_dir)
+    | Ok Fs_compat.Directory ->
+      let entries = Sys.readdir keepers_dir in
+      Array.sort String.compare entries;
+      let names, issues =
+        Array.fold_left
+          (fun found name ->
+             check ();
+             discover_entry ~keepers_dir found name)
+          ([], [])
+          entries
+      in
+      durable_state_discovery (List.sort_uniq String.compare names) (List.rev issues)
+  in
   match Owner_lock.canonical_base_path base_path with
   | Error error -> unavailable (owner_error_to_string error)
   | Ok base_path ->
     let keepers_dir = Common.keepers_runtime_dir_of_base ~base_path in
     (try
-       match directory_kind keepers_dir with
-       | Error error -> unavailable error
-       | Ok Fs_compat.Missing -> durable_state_discovery [] []
-       | Ok Fs_compat.Other ->
-         unavailable ("keepers runtime path is not a directory: " ^ keepers_dir)
-       | Ok Fs_compat.Directory ->
-         let entries = Sys.readdir keepers_dir in
-         Array.sort String.compare entries;
-         let names, errors =
-           entries
-           |> Array.fold_left
-                (fun (names, errors) name ->
-                   let keeper_dir = Filename.concat keepers_dir name in
-                   let primary = Filename.concat keeper_dir snapshot_filename in
-                   let wal = Filename.concat keeper_dir transition_wal_filename in
-                   let observed =
-                     Result.bind (directory_kind keeper_dir) (function
-                       | Fs_compat.Missing | Fs_compat.Other -> Ok false
-                       | Fs_compat.Directory -> durable_paths_exist primary wal)
-                   in
-                   match observed with
-                   | Error detail ->
-                     names, Discovery_unavailable { directory_entry = Some name; detail } :: errors
-                   | Ok false -> names, errors
-                   | Ok true ->
-                     match Keeper_id.Keeper_name.of_string name with
-                     | Ok keeper_name ->
-                       Keeper_id.Keeper_name.to_string keeper_name :: names, errors
-                     | Error detail ->
-                       names, Invalid_keeper_directory { directory_entry = name; detail } :: errors)
-                ([], [])
-         in
-         durable_state_discovery (List.sort_uniq String.compare names) (List.rev errors)
+       Eio_guard.run_in_systhread_with_cancel_check ~label:__FUNCTION__
+         (discover ~keepers_dir)
      with
      | Eio.Cancel.Cancelled _ as exn -> raise exn
      | exn ->

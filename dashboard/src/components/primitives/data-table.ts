@@ -13,6 +13,7 @@ import { html } from '../../lib/html'
 import {
   type ReactNode,
   useCallback,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -75,6 +76,7 @@ export interface DataTableProps<T> {
   readonly getRowId?: (row: T, index: number) => string
   readonly selectedRowId?: string | null
   readonly onRowClick?: (row: T) => void
+  readonly onSortedRowsChange?: (rows: readonly T[]) => void
   readonly estimateRowHeight?: number
   readonly virtualizeThreshold?: number
   readonly maxHeight?: number | string
@@ -224,6 +226,27 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const rows = table.getRowModel().rows
   const shouldVirtualize = rows.length > threshold
   const sized = props.columns.some((col) => col.width !== undefined)
+
+  const sortedOriginals = useMemo(() => rows.map((r) => r.original), [rows])
+  const onSortedRowsChange = props.onSortedRowsChange
+  useLayoutEffect(() => {
+    onSortedRowsChange?.(sortedOriginals)
+  }, [onSortedRowsChange, sortedOriginals])
+
+  useLayoutEffect(() => {
+    if (!shouldVirtualize || props.selectedRowId == null) return
+    const el = scrollRef.current
+    if (!el) return
+    const idx = rows.findIndex((r) => r.id === props.selectedRowId)
+    if (idx < 0) return
+    const estTop = idx * rowHeight
+    const estBottom = estTop + rowHeight
+    if (estTop < el.scrollTop) {
+      el.scrollTop = estTop
+    } else if (estBottom > el.scrollTop + el.clientHeight) {
+      el.scrollTop = estBottom - el.clientHeight
+    }
+  }, [shouldVirtualize, props.selectedRowId, rows, rowHeight])
 
   // A measured height belongs to a row, not to a position: after a sort or a
   // filter the row at an index is another row.

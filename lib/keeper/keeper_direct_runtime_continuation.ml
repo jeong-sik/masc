@@ -114,23 +114,23 @@ let rec retry_wait ~keeper_name ~dispatch_snapshot ~lane ~now ~observed =
           ~boundary:Keeper_runtime_failure_route.Agent_core_execution
           lane.Keeper_turn_driver.failure
       with
-      | Keeper_runtime_failure_route.Wait_for_stated_release { release_at; waiting_on = _ }
+      | Keeper_runtime_failure_route.Wait_for_stated_release { release_at; waiting_on }
         when Float.compare now release_at < 0 ->
-        Some release_at
+        Some (waiting_on, release_at)
       | Keeper_runtime_failure_route.Wait_for_stated_release _
       | Keeper_runtime_failure_route.Retry_after_observed _
       | Keeper_runtime_failure_route.Rotate_now _
       | Keeper_runtime_failure_route.Exhausted_visible_alive _ -> None
   in
   match stated_walk_release with
-  | Some release_at when Option.exists (fun saved -> Float.compare saved release_at > 0)
+  | Some (_, release_at) when Option.exists (fun saved -> Float.compare saved release_at > 0)
                            retry.not_before ->
     (* The checkpoint also carries a later deadline than this walk.
        A change to the walk alone cannot retire that deadline. *)
     Ok Keeper_owner.Keep_retry_wait
-  | Some release_at ->
-    let revised =
-      Runtime_candidate_standing.earlier_model_release ~now ~release_at lane.model_waits
+  | Some (waiting_on, release_at) ->
+    let _, revised =
+      Runtime_candidate_standing.earlier_model_release ~now ~waiting_on ~release_at lane.model_waits
     in
     if Float.compare revised now <= 0 then update_wait ~not_before:None
     else if Option.equal Float.equal retry.not_before (Some revised) then Ok Keeper_owner.Keep_retry_wait

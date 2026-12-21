@@ -101,20 +101,21 @@ type 'a exact_order =
   }
 
 type model_wait =
-  { scope : Window.scope
+  { runtime_id : string
+  ; scope : Window.scope
   ; candidate : Backpressure.candidate
   ; independent : float option
   }
 
-let checked_model ~now ~scope ~candidate =
+let checked_model ~now ~runtime_id ~scope ~candidate =
   match Backpressure.antigravity_pool candidate with
   | None -> None
   | Some _ ->
     let account = Window.standing_at ~now ~scope in
     let independent = L.Exact.stated lt now account (read_cell ~now (Some candidate)) in
-    Some { scope; candidate; independent }
+    Some { runtime_id; scope; candidate; independent }
 
-let classify_wait ~now ~scope ~pressure ~account rest cell =
+let classify_wait ~runtime_id ~now ~scope ~pressure ~account rest cell =
   match L.Exact.stated lt now rest cell with
   | None -> None
   | Some until ->
@@ -124,13 +125,13 @@ let classify_wait ~now ~scope ~pressure ~account rest cell =
         let independent = L.Exact.stated lt now account cell in
         if Option.equal Float.equal independent (Some until)
         then None
-        else Some { scope; candidate; independent }
+        else Some { runtime_id; scope; candidate; independent }
       | (None | Some _), (None | Some _) -> None
     in
     Some (until, model_wait)
 
-let stated_wait ~now =
-  with_reading Admission classify_wait ~now
+let stated_wait ~now ~runtime_id =
+  with_reading Admission (classify_wait ~runtime_id) ~now
 
 let stated_until ~now =
   with_inputs Admission (L.Exact.stated lt) ~now
@@ -144,15 +145,16 @@ let model_release ~now ({ independent; _ } as watch) =
 
 let model_ready ~now watch = Option.is_none (model_release ~now watch)
 
-let earlier_model_release ~now ~release_at waits =
-  let earlier deadline watch =
-    if not (lt now deadline) then deadline
+let earlier_model_release ~now ~waiting_on ~release_at waits =
+  let earlier ((_, deadline) as first) watch =
+    if not (lt now deadline) then first
     else
       match model_release ~now watch with
-      | None -> now
-      | Some until -> Float.min deadline until
+      | None -> watch.runtime_id, now
+      | Some until when lt until deadline -> watch.runtime_id, until
+      | Some _ -> first
   in
-  List.fold_left earlier release_at waits
+  List.fold_left earlier (waiting_on, release_at) waits
 
 type 'a exact_split =
   { ready : 'a list

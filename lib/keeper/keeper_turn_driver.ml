@@ -781,7 +781,9 @@ let next_dispatch_after_failure ?model_waits ?keeper_name ?failure_release_at ~s
       | None, Some (lane : deferred_runtime_lane) -> lane.model_waits
       | None, None -> []
     in
-    let release_at = Runtime_candidate_standing.earlier_model_release ~now ~release_at waits in
+    let waiting_on, release_at =
+      Runtime_candidate_standing.earlier_model_release ~now ~waiting_on ~release_at waits
+    in
     if Float.compare now release_at < 0 then
       Some (Wait_until { release_at; waiting_on; basis = Stated_walk_wait waits })
     else
@@ -1192,7 +1194,7 @@ let attempt_runtime_candidates
     List.partition_map
       (fun candidate ->
          match
-           Runtime_candidate_standing.stated_wait
+           Runtime_candidate_standing.stated_wait ~runtime_id:(runtime_id_of candidate)
              ~now ~quota_scope_of ~candidate_backpressure_of candidate
          with
          | None -> Either.Left candidate
@@ -1203,10 +1205,10 @@ let attempt_runtime_candidates
     { Keeper_runtime_walk_evidence.runtime_id = runtime_id_of candidate; until }
   in
   let model_waits checked_rev waiting =
+    let held = List.filter_map (fun (_, (_, watch)) -> watch) waiting in
     List.fold_left
-      (fun acc (_, (_, watch)) -> match watch with None -> acc | Some w -> w :: acc)
-      (List.filter_map snd checked_rev)
-      waiting
+      (fun acc (_, watch) -> match watch with None -> acc | Some w -> w :: acc)
+      held checked_rev
   in
   (* The checked paths precede the uncalled suffix. On equal dates the
      standing law retains the first path. Keep both lists with that choice
@@ -1790,7 +1792,8 @@ let attempt_runtime_candidates
            let model =
              match attempt_quota_scope, attempt_candidate_backpressure with
              | Some scope, Some candidate ->
-               Runtime_candidate_standing.checked_model ~now:observed_at ~scope ~candidate
+               Runtime_candidate_standing.checked_model ~now:observed_at
+                 ~runtime_id:attempt_runtime_id ~scope ~candidate
              | None, _ | Some _, None -> None
            in
            ({ Keeper_runtime_walk_evidence.runtime_id = attempt_runtime_id; until }, model)

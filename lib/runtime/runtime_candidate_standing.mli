@@ -59,14 +59,14 @@ type model_wait
     It can be checked again when a newer report replaces the pool reading. *)
 
 val checked_model :
-  now:float ->
+  now:float -> runtime_id:string ->
   scope:Runtime_quota_window.scope ->
   candidate:Runtime_candidate_backpressure.candidate ->
   model_wait option
 (** Capture the path that learned its model wait during preflight. *)
 
 val stated_wait :
-  now:float ->
+  now:float -> runtime_id:string ->
   quota_scope_of:('a -> Runtime_quota_window.scope option) ->
   candidate_backpressure_of:('a -> Runtime_candidate_backpressure.candidate option) ->
   'a -> (float * model_wait option) option
@@ -77,10 +77,11 @@ val model_ready : now:float -> model_wait -> bool
 (** Has this held path lost all its provider-stated waits? *)
 
 val earlier_model_release :
-  now:float -> release_at:float -> model_wait list -> float
+  now:float -> waiting_on:string -> release_at:float -> model_wait list -> string * float
 (** A narrowed walk can wake earlier only on a path it actually held.
     No report can shorten an independent provider deadline on the path.
-    A release at or before [now] means the walk can reconsider now. *)
+    The result names the runtime and its time together. Equal earlier
+    releases keep walk order. At or before [now] the walk can reconsider. *)
 
 val stated_until :
   now:float ->

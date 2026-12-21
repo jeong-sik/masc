@@ -2963,6 +2963,21 @@ pool-wait = "pool_lane"
     (match retry ~now ~observed with Ok Keeper_owner.Keep_retry_wait -> true | _ -> false);
   let earlier = now +. 60. in
   record other (now +. 1.) (Some earlier);
+  let decision at =
+    Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only
+      ~now:at ~assignment_id ~route:(Failure.failure_route err) (Some lane)
+  in
+  let expect_owner id =
+    match decision (now +. 2.) with
+    | Some (Driver.Wait_until { waiting_on; release_at; _ }) ->
+      check (float 0.) "the new reset" earlier release_at;
+      check string "name the candidate that owns the earlier reset" id waiting_on
+    | Some (Driver.Dispatch_now _) | None -> fail "the models still wait"
+  in
+  expect_owner other;
+  record current (now +. 1.) (Some earlier);
+  expect_owner (if preflight then other else current);
+  record current (now +. 2.) (Some first);
   let replacement, next =
     match retry ~now:(now +. 2.) ~observed with
     | Ok (Keeper_owner.Update_retry_wait { replacement; next_wait }) -> replacement, next_wait
@@ -2983,6 +2998,10 @@ pool-wait = "pool_lane"
       | Ok Keep_retry_wait | Error _ -> fail "the earlier host release was lost")
   in
   check bool "wake the heartbeat on recovery" true (interrupt ~now:release);
+  (match decision release with
+   | Some (Driver.Dispatch_now { runtime_id }) ->
+     check string "dispatch the released path" other runtime_id
+   | Some (Driver.Wait_until _) | None -> fail "the second model is serving");
   match next ~now:release ~observed:observed_retry with
   | Ok (Keeper_owner.Update_retry_wait { replacement = ready; _ }) ->
     check (option (float 0.)) "release direct operation" None ready.not_before;

@@ -53,6 +53,7 @@ type resting_order = {
 type corporation = {
   corp_id : string;
   charter_digest : string;
+  quorum_bps : int;
   total_shares : Z.t;
   last_price_milli : Z.t option;
   cumulative_volume_shares : Z.t;
@@ -102,6 +103,7 @@ val credit_corp_treasury :
 val incorporate :
   corp_id:string ->
   charter_digest:string ->
+  ?quorum_bps:int ->
   founder_allocations:(string * Z.t) list ->
   seed_capital_from:(string * Z.t) list ->
   t ->
@@ -137,6 +139,7 @@ val wallet_balance_milli : keeper_id:string -> t -> Z.t
 val treasury_balance_milli : corp_id:string -> t -> (Z.t, error) result
 val share_balance : corp_id:string -> holder_id:string -> t -> Z.t
 val get_corporation : corp_id:string -> t -> (corporation, error) result
+val wallet_escrowed_milli : keeper_id:string -> t -> Z.t
 val resting_orders_for : corp_id:string -> t -> resting_order list
 val journal_entries : t -> journal_entry list
 val verify_trial_balance : t -> (Z.t, error) result

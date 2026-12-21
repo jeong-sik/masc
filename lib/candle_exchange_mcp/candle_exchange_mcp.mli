@@ -3,6 +3,8 @@
 
 val tool_names : string list
 
+(** Callers must authorize the actor and order ownership before dispatch.
+    Governance checks without [quorum_bps] use the incorporation threshold. *)
 val dispatch_tool :
   Candle_exchange.t ->
   tool_name:string ->

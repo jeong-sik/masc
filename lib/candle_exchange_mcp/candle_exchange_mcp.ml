@@ -92,6 +92,7 @@ let dispatch_tool ex ~tool_name ~args =
              ex)
       in
       let avail = Candle_exchange.wallet_balance_milli ~keeper_id:actor_id ex' in
+      let escrow = Candle_exchange.wallet_escrowed_milli ~keeper_id:actor_id ex' in
       Ok
         ( ex',
           `Assoc
@@ -99,7 +100,7 @@ let dispatch_tool ex ~tool_name ~args =
               ("ok", `Bool true);
               ("actor_id", `String actor_id);
               ("available_mc", `String (Z.to_string avail));
-              ("escrowed_mc", `String "0");
+              ("escrowed_mc", `String (Z.to_string escrow));
             ] )
   | "masc_corp_incorporate" ->
       let* symbol = req_string fields "symbol" in
@@ -115,6 +116,7 @@ let dispatch_tool ex ~tool_name ~args =
             (Candle_exchange.incorporate
                ~corp_id:symbol
                ~charter_digest:("charter:" ^ symbol)
+               ~quorum_bps
                ~founder_allocations:[ (founder_id, authorized_shares) ]
                ~seed_capital_from:[ (founder_id, initial_capital_mc) ]
                ex)
@@ -210,7 +212,8 @@ let dispatch_tool ex ~tool_name ~args =
   | "masc_corp_governance_check" ->
       let* symbol = req_string fields "symbol" in
       let* yes_votes_by_holder = parse_votes fields in
-      let* quorum_bps = opt_int fields "quorum_bps" ~default:5_000 in
+      let* corp = map_ex_err (Candle_exchange.get_corporation ~corp_id:symbol ex) in
+      let* quorum_bps = opt_int fields "quorum_bps" ~default:corp.quorum_bps in
       let* passed, achieved_bps =
         map_ex_err
           (Candle_exchange.check_governance_quorum

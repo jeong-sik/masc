@@ -65,6 +65,7 @@ type resting_order = {
 type corporation = {
   corp_id : string;
   charter_digest : string;
+  quorum_bps : int;
   total_shares : Z.t;
   last_price_milli : Z.t option;
   cumulative_volume_shares : Z.t;
@@ -277,13 +278,16 @@ let remove_shares ~corp_id ~holder_id delta cap_table =
 let incorporate
       ~corp_id
       ~charter_digest
+      ?(quorum_bps = 5_000)
       ~founder_allocations
       ~seed_capital_from
       state
   =
   let* () = check_non_empty "corp_id" corp_id in
   let* () = check_non_empty "charter_digest" charter_digest in
-  if String_map.mem corp_id state.corps
+  if quorum_bps < 1 || quorum_bps > 10_000
+  then Error (Invalid_quorum_bps quorum_bps)
+  else if String_map.mem corp_id state.corps
   then Error (Duplicate_corporation corp_id)
   else (
     let* cap_table, total_shares =
@@ -300,6 +304,7 @@ let incorporate
     let meta =
       { corp_id
       ; charter_digest
+      ; quorum_bps
       ; total_shares
       ; last_price_milli = None
       ; cumulative_volume_shares = Z.zero
@@ -797,6 +802,18 @@ let share_balance ~corp_id ~holder_id state =
 let get_corporation ~corp_id state =
   let* book = get_corp_book corp_id state in
   Ok book.meta
+;;
+
+let wallet_escrowed_milli ~keeper_id state =
+  String_map.fold
+    (fun _ book total ->
+      List.fold_left
+        (fun total order ->
+          if String.equal order.trader_id keeper_id then
+            Z.add total order.escrowed_milli
+          else total)
+        total book.orders)
+    state.corps Z.zero
 ;;
 
 let resting_orders_for ~corp_id state =

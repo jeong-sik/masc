@@ -217,6 +217,36 @@ let write_file path contents =
     (fun () -> output_string channel contents)
 ;;
 
+let test_first_admission_returns_the_decoded_original () =
+  with_temp_base "original-decoded-" @@ fun base_path ->
+  let slack thread_ts =
+    A.Slack { team_id = Some "T1"; channel_id = "C1"; channel_name = None; thread_ts }
+  in
+  let surface = slack (Some " ") in
+  let incoming =
+    item ~dedupe_key:"slack:C1:123.456"
+      ~conversation:(conversation ~surface "slack:C1")
+      ~external_message:(external_message ~surface "123.456") ()
+  in
+  let incoming =
+    { incoming with source_label = "slack"; actor = { incoming.actor with display_name = Some "" } }
+  in
+  let first =
+    match A.record_original ~base_path incoming with
+    | Ok (`Recorded original) -> original
+    | Ok (`Duplicate _) -> Alcotest.fail "first event was already present"
+    | Error detail -> Alcotest.fail detail
+  in
+  Alcotest.(check (option string)) "blank display name" None first.actor.display_name;
+  Alcotest.(check bool) "no blank thread on first delivery" true
+    (first.conversation.surface = slack None);
+  Alcotest.(check bool) "confirmation returns the first delivery" true
+    (A.confirm_original ~base_path ~keeper_name:incoming.keeper_name ~event_id:incoming.event_id
+     = Ok (Some first));
+  Alcotest.(check bool) "duplicate returns the first delivery" true
+    (A.record_original ~base_path incoming = Ok (`Duplicate first))
+;;
+
 let test_original_admission_across_the_tail () =
   with_temp_base "original-admission-" @@ fun base_path ->
   let first = item ~preview:"first @alpha" () in
@@ -690,6 +720,8 @@ let () =
       );
       ( "store",
         [
+          Alcotest.test_case "first delivery returns the decoded original" `Quick
+            test_first_admission_returns_the_decoded_original;
           Alcotest.test_case "replay beyond the tail" `Quick test_original_admission_across_the_tail;
           Alcotest.test_case "validate cached offsets against current bytes" `Quick
             test_original_index_requires_the_actual_bytes;

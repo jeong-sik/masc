@@ -855,7 +855,14 @@ let admit_with_clock ~search ~now ~base_path item =
       ~when_missing:(fun () ->
         let item = { item with received_at = now () } in
         let row = Yojson.Safe.to_string (event_to_json (Recorded item)) ^ "\n" in
-        Fs_compat.Append_confirmed (row, `Added item))
+        match search with
+        | Recent -> Fs_compat.Append_confirmed (row, `Added item)
+        | Entire ->
+          (* The first delivery must see the same optional fields and
+             admission time as a reader of the persisted bytes. *)
+          (match event_of_json (Yojson.Safe.from_string row) with
+           | Ok (Recorded original) -> Fs_compat.Append_confirmed (row, `Added original)
+           | Error detail -> Fs_compat.Refuse_update (`Error detail)))
   | Error detail -> `Error detail
 ;;
 
@@ -940,8 +947,8 @@ let observe ~search ?slack_activity_team_id ?activity_text ?authored_text ~base_
       | None -> ignore in
     let result = admit_with_clock ~search ~now:Time_compat.now ~base_path item in
     (match result with
-     | `Added _ ->
-         notify (match item.urgency with Ambient -> Ambient | Direct_message | Mention | System -> Message)
+     | `Added original ->
+         notify (match original.urgency with Ambient -> Ambient | Direct_message | Mention | System -> Message)
      | `Duplicate _ | `Error _ -> ());
     result
 ;;

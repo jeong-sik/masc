@@ -138,13 +138,15 @@ let test_append_persists_mentions () =
       | other ->
           failf "expected 3 lane lines, got %d" (List.length other))
 
+let connector_key event =
+  match Keeper_chat_delivery_identity.Request_id.of_string event with
+  | Ok id -> Keeper_chat_delivery_identity.Connector_message id
+  | Error detail -> fail detail
+
 let test_durable_connector_row () =
   with_base "connector-replay" (fun base_dir ->
     let keeper_name = "alice" in
-    let id = match Keeper_chat_delivery_identity.Request_id.of_string "event" with
-      | Ok value -> value
-      | Error detail -> fail detail in
-    let delivery_key = Keeper_chat_delivery_identity.Connector_message id in
+    let delivery_key = connector_key "event" in
     let append () =
       match Store.append_user_message_once ~base_dir ~keeper_name ~delivery_key
               ~content:"a table cell @alice" ~mention_policy:Supplied_mentions
@@ -152,8 +154,7 @@ let test_durable_connector_row () =
       | Ok value -> value
       | Error detail -> fail detail
     in
-    let confirm = Masc.Keeper_chat_store_message_append.confirm_user_append
-        ~base_dir ~keeper_name ~delivery_key in
+    let confirm = Store.confirm_user_append ~base_dir ~keeper_name ~delivery_key in
     let first = append () in
     let repeat = append () in
     check bool "one accepted row" true
@@ -166,6 +167,40 @@ let test_durable_connector_row () =
     match Store.load ~base_dir ~keeper_name with
     | [row] -> check ids "only admitted original addresses" ["bob"] (message_mentions row)
     | _ -> fail "expected a single transcript row")
+
+let test_connector_confirmation_checks_the_user_row () =
+  with_base "connector-row" (fun base_dir ->
+    let keeper_name = "alice" in
+    let delivery_key = connector_key "event" in
+    let append () =
+      match Store.append_user_message_once ~base_dir ~keeper_name ~delivery_key
+              ~content:"original" () with
+      | Ok value -> value
+      | Error detail -> fail detail
+    in
+    ignore (append ());
+    let receipt = match append () with
+      | Store.Already_present _ as receipt -> receipt
+      | Appended _ -> fail "replay appended another row"
+    in
+    let path = Store.chat_path ~base_dir ~keeper_name in
+    let fields = Fs_compat.load_file path |> Yojson.Safe.from_string |> Yojson.Safe.Util.to_assoc in
+    let missing = List.remove_assoc "content" fields in
+    let other =
+      ("delivery_key", Keeper_chat_delivery_identity.delivery_key_to_yojson (connector_key "other"))
+      :: List.remove_assoc "delivery_key" fields
+    in
+    let refuse label rows =
+      let row fields = Yojson.Safe.to_string (`Assoc fields) ^ "\n" in
+      let contents = String.concat "" (List.map row rows) in
+      Fs_compat.save_file path contents;
+      check bool label true
+        (Result.is_error (Store.confirm_user_append ~base_dir ~keeper_name ~delivery_key receipt));
+      check string "refusal leaves evidence intact" contents (Fs_compat.load_file path)
+    in
+    refuse "missing content" [missing];
+    refuse "two user rows share an ID across deliveries" [fields; other];
+    refuse "only another delivery has a readable row with this ID" [missing; other])
 
 let test_extra_mentions_merge () =
   with_base "lane-mentions-extra" (fun base ->
@@ -192,6 +227,8 @@ let () =
       ( "store_roundtrip",
         [
           test_case "durable connector receipt" `Quick test_durable_connector_row;
+          test_case "connector receipt requires its own unique user row" `Quick
+            test_connector_confirmation_checks_the_user_row;
           test_case "append persists mentions" `Quick
             test_append_persists_mentions;
           test_case "extra mentions merge" `Quick test_extra_mentions_merge;

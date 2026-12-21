@@ -269,59 +269,8 @@ let is_secret_key raw_key =
   Secret_patterns.is_sensitive_config_key leaf
 ;;
 
-let url_query_secret_re =
-  let secret_param =
-    Re.alt
-      [ Re.str "api_key"
-      ; Re.str "api-key"
-      ; Re.str "apikey"
-      ; Re.str "access_key"
-      ; Re.str "access-key"
-      ; Re.str "access_token"
-      ; Re.str "access-token"
-      ; Re.str "auth_token"
-      ; Re.str "auth-token"
-      ; Re.str "refresh_token"
-      ; Re.str "refresh-token"
-      ; Re.str "id_token"
-      ; Re.str "id-token"
-      ; Re.str "session_token"
-      ; Re.str "session-token"
-      ; Re.str "session_id"
-      ; Re.str "session-id"
-      ; Re.str "bearer_token"
-      ; Re.str "bearer-token"
-      ; Re.str "signature"
-      ; Re.str "password"
-      ; Re.str "passwd"
-      ; Re.str "secret"
-      ; Re.str "session"
-      ; Re.str "token"
-      ; Re.str "auth"
-      ; Re.str "hmac"
-      ; Re.str "sig"
-      ; Re.str "key"
-      ]
-  in
-  Re.compile
-    (Re.seq
-       [ Re.group (Re.seq [ Re.set "?&"; Re.no_case secret_param; Re.char '=' ])
-       ; Re.rep1 (Re.compl [ Re.set "&# \t\r\n\"'" ])
-       ])
-;;
-
-let redact_url_query_secrets (text : string) : string =
-  if not (String.contains text '?') && not (String.contains text '&')
-  then text
-  else
-    Re.replace
-      url_query_secret_re
-      ~f:(fun g -> Re.Group.get g 1 ^ "[REDACTED]")
-      text
-;;
-
 let redact_value_secrets (text : string) : string =
-  text |> Secret_patterns.redact_text |> redact_url_query_secrets
+  text |> Secret_patterns.redact_text |> Secret_patterns.redact_url_query_secrets
 ;;
 
 let parse_target ~target ~keeper =
@@ -477,24 +426,13 @@ let toml_value_to_field_value ~secret = function
   | Keeper_toml_loader.Toml_local_time _ -> Val_string "<structured>"
 ;;
 
-let is_unset_effective_display (s : string) : bool =
-  let trimmed = String.trim s in
-  String.equal trimmed ""
-  || String.equal trimmed Registry.provider_default_display
-  ||
-  match String.lowercase_ascii trimmed with
-  | "(none)" | "none" | "(unset)" | "unset" | "<none>" | "<unset>" -> true
-  | lower ->
-    String.starts_with ~prefix:"unset " lower
-    || String.starts_with ~prefix:"unset(" lower
-;;
-
-(* A registry display read as its row's kind. Text that reads as unset is no
-   value; text a boolean or numeric row cannot read is an [Error] carrying it. *)
+(* A registry display read as its row's kind. Canonical unset markers
+   declared by [Keeper_runtime_setting_registry] map to [Val_null]; text a
+   boolean or numeric row cannot read is an [Error] carrying it. *)
 let typed_display (row : Registry.setting) (raw : string) : (field_value, string) result =
   let eff = redact_value_secrets raw in
   let trimmed = String.trim eff in
-  if is_unset_effective_display trimmed
+  if Registry.is_unset_display trimmed
   then Ok Val_null
   else (
     match row.value_kind with
@@ -524,15 +462,78 @@ let registry_default_value (row : Registry.setting) : (field_value, string) resu
   typed_display row (Registry.default_display row)
 ;;
 
-let is_routing_failover_key (full_key : string) : bool =
-  String.starts_with ~prefix:"runtime." full_key
-  || String.starts_with ~prefix:"routing." full_key
-  || String.starts_with ~prefix:"assignment." full_key
-  || String.starts_with ~prefix:"assignments." full_key
-  || String.starts_with ~prefix:"cascade." full_key
-  || String.starts_with ~prefix:"cascades." full_key
-  || String.starts_with ~prefix:"failover." full_key
-  || String.starts_with ~prefix:"fusion." full_key
+(* Exhaustive mapping over every declared top-level table in [runtime.toml].
+   Provider binding tables ([<provider_id>.<model_id>]) are not namespace
+   entries and fall through to [Cat_runtime_providers]. *)
+let category_of_runtime_namespace : Runtime_toml_namespace.t -> config_category = function
+  | Runtime_toml_namespace.Runtime
+  | Runtime_toml_namespace.Fusion -> Cat_routing_failover
+  | Runtime_toml_namespace.Providers
+  | Runtime_toml_namespace.Models
+  | Runtime_toml_namespace.Media_readers
+  | Runtime_toml_namespace.Model_sets
+  | Runtime_toml_namespace.Official_clients -> Cat_runtime_providers
+  | Runtime_toml_namespace.Exec
+  | Runtime_toml_namespace.Egress
+  | Runtime_toml_namespace.Lsp
+  | Runtime_toml_namespace.Machines
+  | Runtime_toml_namespace.Transport
+  | Runtime_toml_namespace.Sandbox
+  | Runtime_toml_namespace.Lane_addons
+  | Runtime_toml_namespace.Session
+  | Runtime_toml_namespace.Host_pressure -> Cat_sandbox_infra
+  | Runtime_toml_namespace.Voice
+  | Runtime_toml_namespace.Voice_bridge
+  | Runtime_toml_namespace.Slack
+  | Runtime_toml_namespace.Slack_guests
+  | Runtime_toml_namespace.Slack_socket
+  | Runtime_toml_namespace.Slack_files
+  | Runtime_toml_namespace.Slack_events
+  | Runtime_toml_namespace.Slack_caches
+  | Runtime_toml_namespace.Discord
+  | Runtime_toml_namespace.Telegram
+  | Runtime_toml_namespace.Imessage
+  | Runtime_toml_namespace.Browser
+  | Runtime_toml_namespace.Vision
+  | Runtime_toml_namespace.Generated_media
+  | Runtime_toml_namespace.Peer_artifact
+  | Runtime_toml_namespace.Attachments -> Cat_economy_connectors
+  | Runtime_toml_namespace.Typesafeai
+  | Runtime_toml_namespace.Skills
+  | Runtime_toml_namespace.Repositories
+  | Runtime_toml_namespace.Memory_os
+  | Runtime_toml_namespace.Wiki_contents
+  | Runtime_toml_namespace.Web_search
+  | Runtime_toml_namespace.Board -> Cat_memory_knowledge
+  | Runtime_toml_namespace.Keeper_readers
+  | Runtime_toml_namespace.Keeper_settings
+  | Runtime_toml_namespace.Bootstrap
+  | Runtime_toml_namespace.Reactive
+  | Runtime_toml_namespace.Autonomous
+  | Runtime_toml_namespace.Heartbeat
+  | Runtime_toml_namespace.Turn
+  | Runtime_toml_namespace.Patch_walks -> Cat_keepers_autonomy
+  | Runtime_toml_namespace.Tui
+  | Runtime_toml_namespace.Wire_capture
+  | Runtime_toml_namespace.Debug
+  | Runtime_toml_namespace.Supervisor
+  | Runtime_toml_namespace.Metrics
+  | Runtime_toml_namespace.Maintenance
+  | Runtime_toml_namespace.Operator
+  | Runtime_toml_namespace.Otel
+  | Runtime_toml_namespace.Dashboard
+  | Runtime_toml_namespace.Shutdown
+  | Runtime_toml_namespace.Process_memory_log
+  | Runtime_toml_namespace.Graphql_hive -> Cat_observability_ops
+;;
+
+let category_of_runtime_key (full_key : string) : config_category =
+  match split_dotted_key_segments full_key with
+  | first :: _ ->
+    (match Runtime_toml_namespace.of_key (strip_toml_quotes first) with
+     | Some ns -> category_of_runtime_namespace ns
+     | None -> Cat_runtime_providers)
+  | [] -> Cat_runtime_providers
 ;;
 
 let is_restart_only_section_segment seg_norm =
@@ -1343,36 +1344,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                   in
                   if fits then Some (Runtime_number_key.kind number) else None)
               in
-              let cat =
-                if is_routing_failover_key full_key
-                then Cat_routing_failover
-                else if String.starts_with ~prefix:"exec.ssh" full_key
-                        || String.starts_with ~prefix:"sandbox" full_key
-                then Cat_sandbox_infra
-                else if String.starts_with ~prefix:"voice" full_key
-                        || String.starts_with ~prefix:"slack." full_key
-                        || String.starts_with ~prefix:"discord." full_key
-                        || String.starts_with ~prefix:"telegram." full_key
-                        || String.starts_with ~prefix:"imessage." full_key
-                        || String.starts_with ~prefix:"browser." full_key
-                then Cat_economy_connectors
-                else if String.starts_with ~prefix:"memory" full_key
-                        || String.starts_with ~prefix:"candle" full_key
-                        || String.starts_with ~prefix:"board" full_key
-                        || String.starts_with ~prefix:"typesafeai." full_key
-                        || String.starts_with ~prefix:"web_search." full_key
-                        || String.starts_with ~prefix:"skills." full_key
-                        || String.starts_with ~prefix:"repositories." full_key
-                then Cat_memory_knowledge
-                else if String.starts_with ~prefix:"turn." full_key
-                then Cat_keepers_autonomy
-                else if String.starts_with ~prefix:"tui." full_key
-                        || String.starts_with ~prefix:"wire_capture." full_key
-                        || String.starts_with ~prefix:"otel" full_key
-                        || String.starts_with ~prefix:"metrics" full_key
-                then Cat_observability_ops
-                else Cat_runtime_providers
-              in
+              let cat = category_of_runtime_key full_key in
               let is_cache_retention =
                 String.equal (String.lowercase_ascii (strip_toml_quotes key)) "cache-retention"
               in

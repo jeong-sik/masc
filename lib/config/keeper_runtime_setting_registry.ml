@@ -108,22 +108,31 @@ let display_file_float value =
   find 6
 ;;
 
+let unset_display = "(none)"
+
 let display_string_option = function
   | Some value -> value
-  | None -> "(none)"
+  | None -> unset_display
 ;;
 
-let display_float_option = Option.fold ~none:"(none)" ~some:display_file_float
+let display_float_option = Option.fold ~none:unset_display ~some:display_file_float
 
 (* An unset thinking request leaves the selected runtime's provider default in
    place; the row's advertised default and its effective value say so alike. *)
 let provider_default_display = "unset (provider default)"
 
+let is_unset_display (raw : string) : bool =
+  let trimmed = String.trim raw in
+  String.equal trimmed ""
+  || String.equal trimmed unset_display
+  || String.equal trimmed provider_default_display
+;;
+
 (* The web-search chain admits a provider on the same test, a non-blank
    value. *)
 let display_credential_presence = function
   | Some value when String.trim value <> "" -> "(set)"
-  | Some _ | None -> "(none)"
+  | Some _ | None -> unset_display
 ;;
 
 let row
@@ -234,7 +243,7 @@ let web_search_address_setting provider =
     ~env_name:(Web_search_provider.address_env_name provider)
     ~exposure:(Toml_only (Web_search_provider.address_key provider))
     ~value_kind:String
-    ~default:"(none)"
+    ~default:unset_display
     ~consumers:[ "Tool_misc_web_search" ]
     ~category:Web_search
     (Printf.sprintf
@@ -829,7 +838,7 @@ let all =
       ~env_name:Env_config_keeper.KeeperKeepalive.body_timeout_env_key
       ~exposure:(Toml_and_env Env_config_keeper.KeeperKeepalive.body_timeout_toml_key)
       ~value_kind:(Float Number_unit.Seconds)
-      ~default:"(none)"
+      ~default:unset_display
       ~consumers:[ "Keeper_runtime_resolved"; "Runtime_agent_context sync body reader" ]
       ~category:Turn
       "Non-streaming provider response-body deadline"
@@ -1245,7 +1254,7 @@ let all =
       ~env_name:"MASC_TLS_CERT_FILE"
       ~exposure:(Toml_and_env "transport.tls_cert_file")
       ~value_kind:String
-      ~default:"(none)"
+      ~default:unset_display
       ~consumers:["Server_tls_material"]
       ~category:Transport
       "PEM certificate chain for the HTTPS listener; unset, a self-signed pair under <base-path>/.masc/tls is used"
@@ -1256,7 +1265,7 @@ let all =
       ~env_name:"MASC_TLS_KEY_FILE"
       ~exposure:(Toml_and_env "transport.tls_key_file")
       ~value_kind:String
-      ~default:"(none)"
+      ~default:unset_display
       ~consumers:["Server_tls_material"]
       ~category:Transport
       "PEM private key for MASC_TLS_CERT_FILE; set both or neither"
@@ -2009,7 +2018,7 @@ let all =
       ~env_name:Env_config_secret_refs.op_store_name
       ~exposure:(Toml_only Env_config_secret_refs.op_toml_key)
       ~value_kind:String
-      ~default:"(none)"
+      ~default:unset_display
       ~consumers:[ "Keeper_secret_ref" ]
       ~category:Sandbox
       "The op executable that reads the 1Password references in Keeper secret scopes"
@@ -2018,7 +2027,7 @@ let all =
       ~env_name:Env_config_secret_refs.token_file_store_name
       ~exposure:(Toml_only Env_config_secret_refs.token_file_toml_key)
       ~value_kind:String
-      ~default:"(none)"
+      ~default:unset_display
       ~consumers:[ "Keeper_secret_ref" ]
       ~category:Sandbox
       "File holding the 1Password service account token given to op alone"
@@ -2046,7 +2055,7 @@ let all =
       ~env_name:"MASC_WEB_SEARCH_PROVIDER"
       ~exposure:(Toml_only "web_search.provider")
       ~value_kind:String
-      ~default:"(none)"
+      ~default:unset_display
       ~consumers:[ "Env_config_runtime.Inference"; "Tool_misc_web_search" ]
       ~category:Web_search
       "Web-search provider override"
@@ -2059,7 +2068,7 @@ let all =
       ~env_name:"MASC_WEB_SEARCH_PROVIDER_ORDER"
       ~exposure:(Toml_only "web_search.provider_order")
       ~value_kind:String
-      ~default:"(none)"
+      ~default:unset_display
       ~consumers:[ "Env_config_runtime.Inference"; "Tool_misc_web_search" ]
       ~category:Web_search
       "Web-search provider fallback order"
@@ -2068,7 +2077,7 @@ let all =
       ~env_name:"MASC_WEB_SEARCH_FALLBACKS"
       ~exposure:(Toml_only "web_search.fallbacks")
       ~value_kind:String
-      ~default:"(none)"
+      ~default:unset_display
       ~consumers:[ "Env_config_runtime.Inference"; "Tool_misc_web_search" ]
       ~category:Web_search
       "Web-search fallback provider list"
@@ -2082,7 +2091,7 @@ let all =
       ~env_name:"BRAVE_SEARCH_API_KEY"
       ~exposure:Env_only
       ~value_kind:String
-      ~default:"(none)"
+      ~default:unset_display
       ~consumers:[ "Tool_misc_web_search" ]
       ~category:Web_search
       "Brave Search API key (admits the brave and brave_llm_context providers)"
@@ -2091,7 +2100,7 @@ let all =
       ~env_name:"TAVILY_API_KEY"
       ~exposure:Env_only
       ~value_kind:String
-      ~default:"(none)"
+      ~default:unset_display
       ~consumers:[ "Tool_misc_web_search" ]
       ~category:Web_search
       "Tavily API key (admits the tavily provider)"
@@ -2100,7 +2109,7 @@ let all =
       ~env_name:"EXA_API_KEY"
       ~exposure:Env_only
       ~value_kind:String
-      ~default:"(none)"
+      ~default:unset_display
       ~consumers:[ "Tool_misc_web_search" ]
       ~category:Web_search
       "Exa API key (admits the exa provider)"
@@ -2109,7 +2118,7 @@ let all =
       ~env_name:"OLLAMA_API_KEY"
       ~exposure:Env_only
       ~value_kind:String
-      ~default:"(none)"
+      ~default:unset_display
       ~consumers:[ "Tool_misc_web_search" ]
       ~category:Web_search
       "Ollama account API key (admits the ollama provider)"
@@ -2118,7 +2127,7 @@ let all =
       ~env_name:"ZAI_API_KEY"
       ~exposure:Env_only
       ~value_kind:String
-      ~default:"(none)"
+      ~default:unset_display
       ~consumers:[ "Tool_misc_web_search" ]
       ~category:Web_search
       "z.ai GLM Coding Plan key (the zai provider reads it when named in provider, provider_order or fallbacks; the glm-coding model provider reads the same variable)"
@@ -2163,7 +2172,7 @@ let all =
           (fun (_ : string option) -> ())
           (Env_config_runtime.Otel.endpoint_configured text))
       ~effective:
-        (Reader (fun () -> Option.value (Env_config_runtime.Otel.endpoint ()) ~default:"(none)"))
+        (Reader (fun () -> Option.value (Env_config_runtime.Otel.endpoint ()) ~default:unset_display))
       ~env_name:Env_config_runtime.Otel.endpoint_env
       ~toml_key:Env_config_runtime.Otel.endpoint_toml_key
       ~value_kind:String

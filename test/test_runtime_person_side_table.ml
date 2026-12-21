@@ -273,12 +273,29 @@ let test_person_side_table () =
               "host get_runtime_by_id finds the operator runtime"
               true
               (Option.is_some (Runtime.get_runtime_by_id "operator_cli.first"));
+            (* A personal account home is created on first use and can
+               yield across publication. Neither version has a cached row. *)
+            let first_route = Runtime.Routing.capture () in
+            (match Runtime.init_default_strict ~config_path:toml_path with
+             | Ok () -> ()
+             | Error msg -> Alcotest.failf "initial concurrent reload failed: %s" msg);
+            let delayed =
+              Option.get (Runtime.Routing.get_runtime_by_id first_route runtime_id_str)
+            in
+            Runtime_candidate_backpressure.note_rate_limit
+              ~candidate:delayed.candidate_backpressure ~retry_after:(Some 42.0);
             let rt1 =
               match Runtime.get_runtime_by_id runtime_id_str with
               | Some rt -> rt
               | None -> Alcotest.fail "person runtime not resolved by get_runtime_by_id"
             in
             Alcotest.(check string) "person runtime id" runtime_id_str rt1.Runtime_instance.id;
+            Alcotest.(check bool) "first materialization across a reload shares the observation"
+              true (rt1.candidate_backpressure == delayed.candidate_backpressure);
+            Alcotest.(check bool) "first delayed rate limit reaches the current candidate"
+              true (Option.is_some
+                (Runtime_candidate_backpressure.candidate_backpressure
+                  ~now:(Float.of_int start_ms /. 1000.) ~candidate:rt1.candidate_backpressure));
             Alcotest.(check bool)
               "execution marks person account"
               true

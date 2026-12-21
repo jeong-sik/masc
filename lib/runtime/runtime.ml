@@ -835,10 +835,10 @@ type loaded_state =
   ; source_config : Runtime_schema.config option
   ; source_config_version : int
   ; person_bindings : person_runtime_entry Person_bindings.t Atomic.t
-    (* The latest binding for each personal account and runtime. A new
-       publication shares the persistent map, never the cell updating it.
-       A previous version can donate an observation only on an exact
-       binding match after materialization. *)
+    (* At most one published binding per personal account and runtime.
+       Consecutive configurations share this index so even a first
+       materialization finishing across reload can share its observation.
+       Only an exact binding match can donate one. *)
   ; startup_degradation : startup_degradation option
   ; exact_slots : exact_slot_degradation
         (* Exact slots this file declares on a provider without
@@ -1002,13 +1002,18 @@ let rec publish_person_runtime (state : loaded_state) key ~integration_id built 
         preserve_candidate [old.runtime] built
       | Some _ | None -> built
     in
-    let entry = { integration_id; version = state.source_config_version; runtime } in
-    let updated = Person_bindings.add key entry entries in
-    if Atomic.compare_and_set state.person_bindings entries updated then runtime
-    else publish_person_runtime state key ~integration_id built
+    (* A still-live older turn may use its own declaration. It must not
+       replace a newer materialization in the shared index. *)
+    (match previous with
+     | Some newer when newer.version > state.source_config_version -> runtime
+     | Some _ | None ->
+       let entry = { integration_id; version = state.source_config_version; runtime } in
+       let updated = Person_bindings.add key entry entries in
+       if Atomic.compare_and_set state.person_bindings entries updated then runtime
+       else publish_person_runtime state key ~integration_id built)
 ;;
 
-let lookup_person_runtime_in_trusted ~base_path (state : loaded_state) (trusted : Authz_zone.trusted) (id : string)
+let lookup_person_runtime_in_trusted ?retained ~base_path (state : loaded_state) (trusted : Authz_zone.trusted) (id : string)
   : t option
   =
   match state.source_config, Authz_types.Runtime_id.of_string id with
@@ -1052,9 +1057,14 @@ let lookup_person_runtime_in_trusted ~base_path (state : loaded_state) (trusted 
           | None -> None
           | Some plan ->
             let key = rt_rec.provider_account_id, rt_id in
-            let cached =
-              Person_bindings.find_opt key (Atomic.get state.person_bindings)
+            let from entries =
+              Person_bindings.find_opt key entries
               |> current_person_runtime state ~integration_id
+            in
+            let cached =
+              match Option.bind retained from with
+              | Some _ as materialized -> materialized
+              | None -> from (Atomic.get state.person_bindings)
             in
             match cached with
             | Some rt -> Some rt
@@ -1134,7 +1144,10 @@ let set_loaded
     ; config_path = Some config_path
     ; source_config = Some loaded.source_config
     ; source_config_version
-    ; person_bindings = Atomic.make (Atomic.get previous.person_bindings)
+    ; person_bindings =
+        (match previous.source_config with
+         | Some _ -> previous.person_bindings
+         | None -> Atomic.make Person_bindings.empty)
     ; startup_degradation
     ; exact_slots =
         exact_slot_degradation_of
@@ -1835,7 +1848,7 @@ let lsp_servers () : Lsp_process_manager.language -> string * string list =
    unknown id returns [None] so the driver fails fast (no silent substitution).
    In multi-account mode, reads the person side-table rather
    than operator runtime tables. *)
-let get_runtime_by_id_in (state : loaded_state) (id : string) : t option =
+let get_runtime_by_id_in ?retained (state : loaded_state) (id : string) : t option =
   match Runtime_account_access.current () with
   | Some (Runtime_account_access.Multi_account { zone; base_path; now = _ }) ->
     (match Authz_zone.read zone with
@@ -1843,7 +1856,7 @@ let get_runtime_by_id_in (state : loaded_state) (id : string) : t option =
      | Ok trusted ->
        let authz = (trusted :> Authz_zone.snapshot).Authz_zone.state in
        if is_registered_person_runtime authz id
-       then lookup_person_runtime_in_trusted ~base_path state trusted id
+       then lookup_person_runtime_in_trusted ?retained ~base_path state trusted id
        else Index.find state.runtimes id)
   | Some (Runtime_account_access.Host_tool _) | None ->
     Index.find state.runtimes id
@@ -1885,7 +1898,7 @@ let resolve_host_assignment (state : loaded_state) (assigned_id : string) =
    In multi-account mode, IDs registered in Authz_runtime_state resolve ONLY via
    the person side-table (never falling back to host lanes); non-person IDs
    resolve via host lanes/runtimes. *)
-let resolve_assignment_in (state : loaded_state) (assigned_id : string) =
+let resolve_assignment_in ?retained (state : loaded_state) (assigned_id : string) =
   match Runtime_account_access.current () with
   | Some (Runtime_account_access.Multi_account { zone; base_path; now = _ }) ->
     (match Authz_zone.read zone with
@@ -1894,7 +1907,7 @@ let resolve_assignment_in (state : loaded_state) (assigned_id : string) =
        let authz = (trusted :> Authz_zone.snapshot).Authz_zone.state in
        if is_registered_person_runtime authz assigned_id
        then
-         (match lookup_person_runtime_in_trusted ~base_path state trusted assigned_id with
+         (match lookup_person_runtime_in_trusted ?retained ~base_path state trusted assigned_id with
           | Some runtime -> `Lane (Runtime_lane.make ~id:runtime.id [ runtime.id ])
           | None -> `Missing)
        else resolve_host_assignment state assigned_id)
@@ -1907,10 +1920,18 @@ let resolve_assignment (assigned_id : string) =
 ;;
 
 module Routing = struct
-  type snapshot = loaded_state
-  let capture = runtime_state
-  let resolve_assignment = resolve_assignment_in
-  let get_runtime_by_id = get_runtime_by_id_in
+  type snapshot =
+    { state : loaded_state
+    ; retained : person_runtime_entry Person_bindings.t
+    }
+
+  let capture () =
+    let state = runtime_state () in
+    { state; retained = Atomic.get state.person_bindings }
+  ;;
+
+  let resolve_assignment { state; retained } = resolve_assignment_in ~retained state
+  let get_runtime_by_id { state; retained } = get_runtime_by_id_in ~retained state
 end
 
 let resolve_assignment_for_keeper ~keeper_name (assigned_id : string) =

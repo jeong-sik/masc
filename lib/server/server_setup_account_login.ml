@@ -449,8 +449,6 @@ let control ~owner ~base_path ~body request reqd =
 
 (* ---- a person's account, called once (plan D1-6a), and its Runtime (plan D1) ---- *)
 
-let verification_timeout_s = 120.0
-
 let verify_members = [ "provider_account_id"; "model" ]
 
 (* Exactly the two members, in either order. A repeated member leaves the
@@ -717,7 +715,7 @@ let call ~env ~person prepared =
     Ok (Eio.Switch.run (fun sw ->
       Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree private_dir);
       Runtime_verification.verify_as_command ~env ~sw ~private_dir
-        ~timeout_s:verification_timeout_s
+        ~timeout_s:Runtime_verification_contract.default_timeout_s
         ~account_request:(Runtime_account_access.Own_account
           { user_id = person.user_id; provider_account_id = prepared.provider_account_id })
         prepared.runtime))

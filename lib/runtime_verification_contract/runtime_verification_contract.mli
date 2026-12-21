@@ -4,6 +4,10 @@
 
 val schema : string
 
+val default_timeout_s : float
+(** Default exchange deadline for the CLI, setup and account verification.
+    A CLI caller can supply its own deadline. *)
+
 type code =
   | Missing_credential
   | Invalid_credential

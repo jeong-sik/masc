@@ -45,6 +45,7 @@
   masc.server
   masc.config
   masc.runtime
+  masc.runtime_verification_contract
   masc.tool_types
   masc.config_dir_resolver
   masc.embedded_config

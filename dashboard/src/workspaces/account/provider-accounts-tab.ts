@@ -111,17 +111,15 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
     const startEpoch = currentSessionEpoch()
     setBusy(`verify:${acctId}`)
     setBanner(null)
-    // Wire shape: lib/server/server_setup_account_login.ml requires
-    // { provider_account_id, model } and answers HTTP 200 with
-    // { verification: { schema, status, failure, ... }, runtime: ... | null }.
+    const request = { provider_account_id: acctId, model }
     const res = await apiMutate<Checked>(
       'POST',
       checkPath,
-      { provider_account_id: acctId, model },
+      request,
       {
         timeoutMs: checkDeadlineMs,
         decode: (raw) => {
-          const checked = readChecked(raw)
+          const checked = readChecked(raw, request)
           if (checked === null) throw new Error('서버 검증 응답 형식을 읽지 못했습니다.')
           return checked
         },
@@ -154,7 +152,10 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
       return
     }
     setBanner(null)
-    pushShellToast(`${account}이 ${model} 모델 응답을 확인했습니다.`, 'success')
+    const identity = checked.selectedModel === checked.observedModel
+      ? checked.observedModel
+      : `${checked.selectedModel} → ${checked.observedModel}`
+    pushShellToast(`${account}에서 ${identity} 모델의 응답과 도구 결과 수신을 확인했습니다.`, 'success')
     void loadProviderAccounts('manual')
   }
 

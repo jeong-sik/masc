@@ -1,0 +1,341 @@
+{
+  "schema": "masc.runtime_verification.v1",
+  "path": "/api/v1/setup/accounts/verify",
+  "waitMs": 150000,
+  "bindingSeparator": ".",
+  "records": { "made": true, "existing": false },
+  "success": {
+    "status": "verified",
+    "evidence": [
+      {
+        "response": true,
+        "identified": true,
+        "tool_called": true,
+        "tool_roundtrip": true
+      }
+    ]
+  },
+  "failures": {
+    "missing_credential": {
+      "status": "unavailable",
+      "evidence": [
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": false,
+          "tool_roundtrip": false
+        }
+      ]
+    },
+    "invalid_credential": {
+      "status": "unavailable",
+      "evidence": [
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": false,
+          "tool_roundtrip": false
+        }
+      ]
+    },
+    "unsupported_runtime": {
+      "status": "unavailable",
+      "evidence": [
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": false,
+          "tool_roundtrip": false
+        }
+      ]
+    },
+    "tools_not_declared": {
+      "status": "unavailable",
+      "evidence": [
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": false,
+          "tool_roundtrip": false
+        }
+      ]
+    },
+    "invalid_configuration": {
+      "status": "unavailable",
+      "evidence": [
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": false,
+          "tool_roundtrip": false
+        },
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": true,
+          "tool_roundtrip": false
+        }
+      ]
+    },
+    "client_not_authenticated": {
+      "status": "unavailable",
+      "evidence": [
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": false,
+          "tool_roundtrip": false
+        },
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": true,
+          "tool_roundtrip": false
+        }
+      ]
+    },
+    "client_not_started": {
+      "status": "unavailable",
+      "evidence": [
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": false,
+          "tool_roundtrip": false
+        }
+      ]
+    },
+    "account_not_authorized": {
+      "status": "unavailable",
+      "evidence": [
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": false,
+          "tool_roundtrip": false
+        }
+      ]
+    },
+    "rate_limited": {
+      "status": "failed",
+      "evidence": [
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": false,
+          "tool_roundtrip": false
+        },
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": true,
+          "tool_roundtrip": false
+        }
+      ]
+    },
+    "quota_exhausted": {
+      "status": "failed",
+      "evidence": [
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": false,
+          "tool_roundtrip": false
+        },
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": true,
+          "tool_roundtrip": false
+        }
+      ]
+    },
+    "provider_overloaded": {
+      "status": "failed",
+      "evidence": [
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": false,
+          "tool_roundtrip": false
+        },
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": true,
+          "tool_roundtrip": false
+        }
+      ]
+    },
+    "provider_auth_refused": {
+      "status": "failed",
+      "evidence": [
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": false,
+          "tool_roundtrip": false
+        },
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": true,
+          "tool_roundtrip": false
+        }
+      ]
+    },
+    "key_refused": {
+      "status": "failed",
+      "evidence": [
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": false,
+          "tool_roundtrip": false
+        },
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": true,
+          "tool_roundtrip": false
+        }
+      ]
+    },
+    "provider_unreachable": {
+      "status": "failed",
+      "evidence": [
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": false,
+          "tool_roundtrip": false
+        },
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": true,
+          "tool_roundtrip": false
+        }
+      ]
+    },
+    "model_not_found": {
+      "status": "failed",
+      "evidence": [
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": false,
+          "tool_roundtrip": false
+        },
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": true,
+          "tool_roundtrip": false
+        }
+      ]
+    },
+    "provider_rejected": {
+      "status": "failed",
+      "evidence": [
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": false,
+          "tool_roundtrip": false
+        },
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": true,
+          "tool_roundtrip": false
+        }
+      ]
+    },
+    "timed_out": {
+      "status": "failed",
+      "evidence": [
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": false,
+          "tool_roundtrip": false
+        },
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": true,
+          "tool_roundtrip": false
+        }
+      ]
+    },
+    "tool_not_called": {
+      "status": "failed",
+      "evidence": [
+        {
+          "response": true,
+          "identified": true,
+          "tool_called": false,
+          "tool_roundtrip": false
+        }
+      ]
+    },
+    "tool_result_not_consumed": {
+      "status": "failed",
+      "evidence": [
+        {
+          "response": true,
+          "identified": true,
+          "tool_called": true,
+          "tool_roundtrip": false
+        }
+      ]
+    },
+    "empty_response": {
+      "status": "failed",
+      "evidence": [
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": false,
+          "tool_roundtrip": false
+        },
+        {
+          "response": false,
+          "identified": false,
+          "tool_called": true,
+          "tool_roundtrip": false
+        },
+        {
+          "response": false,
+          "identified": true,
+          "tool_called": false,
+          "tool_roundtrip": false
+        },
+        {
+          "response": false,
+          "identified": true,
+          "tool_called": true,
+          "tool_roundtrip": false
+        }
+      ]
+    },
+    "model_unreported": {
+      "status": "failed",
+      "evidence": [
+        {
+          "response": true,
+          "identified": false,
+          "tool_called": false,
+          "tool_roundtrip": false
+        },
+        {
+          "response": true,
+          "identified": false,
+          "tool_called": true,
+          "tool_roundtrip": false
+        }
+      ]
+    }
+  }
+}

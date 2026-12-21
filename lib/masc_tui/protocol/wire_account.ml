@@ -5,7 +5,7 @@ let ( let* ) = Result.bind
 
 let auth_provider_accounts_path = Provider_accounts_graphql_query.get_path
 let auth_integrations_path = Person_integrations_graphql_query.get_path
-let setup_accounts_verify_path = "/api/v1/setup/accounts/verify"
+let setup_accounts_verify_path = Runtime_verification_account.path
 let setup_accounts_key_path = "/api/v1/setup/accounts/key"
 
 let setup_accounts_key_entry_path ~provider_account_id =

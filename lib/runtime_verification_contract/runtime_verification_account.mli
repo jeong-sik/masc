@@ -18,6 +18,10 @@ type t = private
   ; outcome : outcome
   }
 
+val path : string
+val reply_timeout_s : float
+(** Transport wait including client startup and teardown around the exchange. *)
+
 val all_of_recorded : recorded list
 val recorded_name : recorded -> string
 val status_name : t -> string

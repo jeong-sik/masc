@@ -3,7 +3,9 @@ import { chordVoicing } from './sequencer-project.mjs'
 import { Chord, Note } from 'tonal'
 
 const integer = (value, maximum, name) => {
-  if (!Number.isSafeInteger(value) || value < 0 || value > maximum) throw new Error(`Invalid UMP ${name}`)
+  if (!Number.isSafeInteger(maximum) || !Number.isSafeInteger(value) || value < 0 || value > maximum) {
+    throw new Error(`Invalid UMP ${name}`)
+  }
   return value
 }
 const fields = (value, allowed) => value && typeof value === 'object' && !Array.isArray(value)
@@ -25,7 +27,9 @@ const CLOCK_SPECS = Object.freeze({
   3: { kind: 'dctpq', status: 3, max: 0xffff, reservedMask: 0x0f0f0000 },
   4: { kind: 'delta-clock', status: 4, max: 0xfffff, reservedMask: 0x0f000000 },
 })
-const CLOCK_BY_KIND = Object.freeze(Object.fromEntries(Object.values(CLOCK_SPECS).map(spec => [spec.kind, spec])))
+const CLOCK_BY_KIND = Object.freeze(
+  Object.assign(Object.create(null), Object.fromEntries(Object.values(CLOCK_SPECS).map(spec => [spec.kind, spec]))),
+)
 
 export function umpClockInfo(words) {
   if (!Array.isArray(words) || words.length !== 1) return undefined
@@ -35,6 +39,11 @@ export function umpClockInfo(words) {
   if (!spec) return undefined
   return { kind: spec.kind, status: spec.status, value: word & spec.max, max: spec.max,
     valid: (word & spec.reservedMask) === 0 }
+}
+export function umpClockMax(kind) {
+  const spec = CLOCK_BY_KIND[kind]
+  if (!spec) throw new Error(`Unknown embedded clock utility kind: ${kind}`)
+  return spec.max
 }
 export function makeUmpClockWord(kind, value) {
   const spec = CLOCK_BY_KIND[kind]

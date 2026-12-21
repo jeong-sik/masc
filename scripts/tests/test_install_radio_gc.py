@@ -311,6 +311,140 @@ class ReleaseGcTests(unittest.TestCase):
         self.assertTrue((pub_releases / _digest(53)).is_dir())
         self.assertTrue((pub_releases / _digest(54)).is_dir())
 
+    def test_render_manifest_preserves_subtable_id_and_command(self):
+        import tomllib
+
+        sample = (
+            'id = "radio"\n'
+            'command = ["python3", "worker.py"]\n\n'
+            "[outputs.main]\n"
+            'id = "keep-subtable-id"\n'
+            'command = ["keep-subtable-cmd"]\n'
+        )
+        rendered = installer._render_manifest(
+            source=sample,
+            installation="radio-custom",
+            python_bin="/usr/bin/python3",
+            base_path=Path("/tmp/base"),
+            masc_port=8935,
+            data_dir=None,
+            music_dir=None,
+            media_dir=None,
+            web_port=None,
+            local_port=None,
+            origin=None,
+            ffmpeg=None,
+            elevenlabs_key_file=None,
+            runtime_tts=False,
+            voice_python=None,
+            voice_model_dir=None,
+            apple_music_token_file=None,
+            spotify_toml=None,
+            spotify_soloist=None,
+            image_gen=None,
+            video_gen=None,
+            music_gen=None,
+            agent_clients=None,
+            local_audio=False,
+            local_channel=None,
+            no_youtube=False,
+            extra_outputs="",
+        )
+        parsed = tomllib.loads(rendered)
+        self.assertEqual(parsed["id"], "radio-custom")
+        self.assertEqual(parsed["command"][0], "/usr/bin/python3")
+        self.assertEqual(parsed["outputs"]["main"]["id"], "keep-subtable-id")
+        self.assertEqual(parsed["outputs"]["main"]["command"], ["keep-subtable-cmd"])
+
+    def test_render_manifest_handles_multiline_strings_arrays_and_quoted_keys(self):
+        import tomllib
+
+        sample = (
+            'note = """\n'
+            "[not-a-table]\n"
+            'id = "inside-basic-multiline"\n'
+            '"""\n'
+            "literal = '''\n"
+            "[also-not-a-table]\n"
+            'command = ["inside-literal"]\n'
+            "'''\n"
+            '"id" = "radio"\n'
+            "'command' = [\n"
+            '  "python3",\n'
+            '  "worker.py",\n'
+            "]\n\n"
+            "[outputs.main]\n"
+            'id = "keep-subtable-id"\n'
+        )
+        rendered = installer._render_manifest(
+            source=sample,
+            installation="radio",
+            python_bin="/usr/bin/python3",
+            base_path=Path("/tmp/base"),
+            masc_port=8935,
+            data_dir=None,
+            music_dir=None,
+            media_dir=None,
+            web_port=None,
+            local_port=None,
+            origin=None,
+            ffmpeg=None,
+            elevenlabs_key_file=None,
+            runtime_tts=False,
+            voice_python=None,
+            voice_model_dir=None,
+            apple_music_token_file=None,
+            spotify_toml=None,
+            spotify_soloist=None,
+            image_gen=None,
+            video_gen=None,
+            music_gen=None,
+            agent_clients=None,
+            local_audio=False,
+            local_channel=None,
+            no_youtube=False,
+            extra_outputs="",
+        )
+        parsed = tomllib.loads(rendered)
+        self.assertEqual(parsed["id"], "radio")
+        self.assertEqual(parsed["command"][0], "/usr/bin/python3")
+        self.assertIn('id = "inside-basic-multiline"', parsed["note"])
+        self.assertIn('command = ["inside-literal"]', parsed["literal"])
+        self.assertEqual(parsed["outputs"]["main"]["id"], "keep-subtable-id")
+
+    def test_render_manifest_rejects_missing_root_id(self):
+        sample = 'command = ["python3", "worker.py"]\n[outputs.main]\nid = "only-subtable"\n'
+        with self.assertRaises(ValueError):
+            installer._render_manifest(
+                source=sample,
+                installation="radio",
+                python_bin="/usr/bin/python3",
+                base_path=Path("/tmp/base"),
+                masc_port=8935,
+                data_dir=None,
+                music_dir=None,
+                media_dir=None,
+                web_port=None,
+                local_port=None,
+                origin=None,
+                ffmpeg=None,
+                elevenlabs_key_file=None,
+                runtime_tts=False,
+                voice_python=None,
+                voice_model_dir=None,
+                apple_music_token_file=None,
+                spotify_toml=None,
+                spotify_soloist=None,
+                image_gen=None,
+                video_gen=None,
+                music_gen=None,
+                agent_clients=None,
+                local_audio=False,
+                local_channel=None,
+                no_youtube=False,
+                extra_outputs="",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

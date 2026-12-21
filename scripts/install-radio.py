@@ -1003,15 +1003,183 @@ def _render_manifest(
     if no_youtube:
         cmd.append("--no-youtube")
 
-    lines = []
-    for line in source.splitlines():
-        if line.startswith("id = "):
-            lines.append(f"id = {_quote(installation)}")
-        elif line.startswith("command = "):
-            lines.append("command = " + json.dumps(cmd, ensure_ascii=False))
+    # Update only root-table `id` and `command` declarations (never inside
+    # multiline strings, arrays, or `[table]` / `[[array-of-tables]]` sections)
+    # and verify full TOML round-trip parity for all untouched root keys.
+    original = tomllib.loads(source)
+    rewritten = _rewrite_root_toml_keys(
+        source,
+        {
+            "id": _quote(installation),
+            "command": json.dumps(cmd, ensure_ascii=False),
+        },
+    )
+    verified_base = tomllib.loads(rewritten)
+    if verified_base.get("id") != installation or verified_base.get("command") != cmd:
+        raise ValueError("rendered lane.toml failed root id/command round-trip verification")
+    for key, val in original.items():
+        if key in ("id", "command"):
+            continue
+        if verified_base.get(key) != val:
+            raise ValueError(f"rendered lane.toml unexpectedly altered root key {key!r}")
+    if not rewritten.endswith("\n"):
+        rewritten += "\n"
+    rendered = rewritten + extra_outputs
+    verified = tomllib.loads(rendered)
+    if verified.get("id") != installation or verified.get("command") != cmd:
+        raise ValueError("rendered lane.toml failed final round-trip verification")
+    return rendered
+
+
+def _scan_toml_string(src: str, pos: int) -> int:
+    """Return index immediately after a TOML string literal starting at `pos`."""
+    n = len(src)
+    if src.startswith('"""', pos):
+        i = pos + 3
+        while i < n:
+            if src[i] == "\\":
+                i += 2
+                continue
+            if src.startswith('"""', i):
+                # Consume up to 2 extra quotes belonging to the string tail (TOML spec).
+                end = i + 3
+                while end < n and end - (i + 3) < 2 and src[end] == '"':
+                    end += 1
+                return end
+            i += 1
+        raise ValueError("unterminated TOML multiline basic string")
+    if src.startswith("'''", pos):
+        found = src.find("'''", pos + 3)
+        if found == -1:
+            raise ValueError("unterminated TOML multiline literal string")
+        close_end = found + 3
+        end = close_end
+        while end < n and end - close_end < 2 and src[end] == "'":
+            end += 1
+        return end
+    quote = src[pos]
+    i = pos + 1
+    while i < n:
+        ch = src[i]
+        if ch == "\\" and quote == '"':
+            i += 2
+            continue
+        if ch == quote:
+            return i + 1
+        if ch in "\r\n":
+            raise ValueError("unterminated TOML single-line string")
+        i += 1
+    raise ValueError("unterminated TOML string")
+
+
+def _scan_toml_value_end(src: str, pos: int) -> int:
+    """Return index at the end of a TOML value expression (before newline/EOF)."""
+    n = len(src)
+    i = pos
+    bracket_depth = 0
+    brace_depth = 0
+    while i < n:
+        ch = src[i]
+        if ch in ('"', "'"):
+            i = _scan_toml_string(src, i)
+            continue
+        if ch == "#":
+            while i < n and src[i] not in "\r\n":
+                i += 1
+            if bracket_depth == 0 and brace_depth == 0:
+                return i
+            continue
+        if ch == "[":
+            bracket_depth += 1
+        elif ch == "]":
+            bracket_depth = max(0, bracket_depth - 1)
+        elif ch == "{":
+            brace_depth += 1
+        elif ch == "}":
+            brace_depth = max(0, brace_depth - 1)
+        elif ch in "\r\n" and bracket_depth == 0 and brace_depth == 0:
+            return i
+        i += 1
+    return i
+
+
+def _rewrite_root_toml_keys(source: str, replacements: dict[str, str]) -> str:
+    """Replace top-level TOML keys strictly in the root table, preserving everything else."""
+    n = len(source)
+    i = 0
+    out: list[str] = []
+    replaced: set[str] = set()
+    while i < n:
+        line_start = i
+        while i < n and source[i] in " \t":
+            i += 1
+        if i >= n:
+            out.append(source[line_start:i])
+            break
+        ch = source[i]
+        if ch in "\r\n":
+            i += 1
+            out.append(source[line_start:i])
+            continue
+        if ch == "#":
+            while i < n and source[i] not in "\r\n":
+                i += 1
+            if i < n and source[i] == "\r":
+                i += 1
+            if i < n and source[i] == "\n":
+                i += 1
+            out.append(source[line_start:i])
+            continue
+        if ch == "[":
+            # First table / array-of-tables header ends the root table.
+            out.append(source[line_start:])
+            break
+
+        # Parse a root-table key (bare or quoted; ignore dotted keys by checking `=`).
+        key_start = i
+        if ch in ('"', "'"):
+            key_end = _scan_toml_string(source, i)
+            key_name = tomllib.loads(f"{source[key_start:key_end]} = 0")
+            key_str = next(iter(key_name))
+            i = key_end
         else:
-            lines.append(line)
-    return "\n".join(lines) + "\n" + extra_outputs
+            while i < n and (source[i].isalnum() or source[i] in "_-"):
+                i += 1
+            key_str = source[key_start:i]
+
+        while i < n and source[i] in " \t":
+            i += 1
+        if i >= n or source[i] != "=":
+            # Dotted key or non-target syntax: skip the whole statement verbatim.
+            stmt_end = _scan_toml_value_end(source, i)
+            if stmt_end < n and source[stmt_end] == "\r":
+                stmt_end += 1
+            if stmt_end < n and source[stmt_end] == "\n":
+                stmt_end += 1
+            out.append(source[line_start:stmt_end])
+            i = stmt_end
+            continue
+
+        i += 1
+        while i < n and source[i] in " \t":
+            i += 1
+        val_end = _scan_toml_value_end(source, i)
+        nl_start = val_end
+        if val_end < n and source[val_end] == "\r":
+            val_end += 1
+        if val_end < n and source[val_end] == "\n":
+            val_end += 1
+        if key_str in replacements and key_str not in replaced:
+            out.append(f"{key_str} = {replacements[key_str]}{source[nl_start:val_end]}")
+            replaced.add(key_str)
+        else:
+            out.append(source[line_start:val_end])
+        i = val_end
+
+    missing = sorted(set(replacements) - replaced)
+    if missing:
+        raise ValueError(f"lane.toml missing root key(s): {', '.join(missing)}")
+    return "".join(out)
 
 
 def _resolve_config_dir(workspace: Path, explicit: Path | None) -> Path:

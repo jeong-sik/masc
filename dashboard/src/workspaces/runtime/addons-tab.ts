@@ -188,6 +188,7 @@ const SUBSCRIPTIONS_CACHE_KEY = 'runtime:lane-subscriptions'
 const LANE_ADDON_ASKS_KEY = 'runtime:lane-addons-asks'
 
 interface CreateDeclarationDraft {
+  readonly edited: boolean
   readonly id: string
   readonly fileName: string
   readonly runId: string
@@ -761,10 +762,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
   useLayoutEffect(() => {
     launchContext.current++
   }, [epoch, props.entityId, linkRequest, showPast, selectedModuleId, selectedId, selectedModule?.id,
-    attachedSelectId, createdSelectSourcePath, preview, attachRunId, bindingText, creating, rackError])
+    attachedSelectId, createdSelectSourcePath, catalog, preview, attachRunId, bindingText, creating, rackError])
 
   const handlePreviewManifest = async (entry: CatalogPackage) => {
     if (!hasAddonMemberAccess()) return
+    launchContext.current++
     const manifestPath = entry.manifest_path
     previewAbortRef.current?.abort()
     verifiedPreview.current = null
@@ -1001,6 +1003,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   // A catalog or preview still on its way must not reopen what was closed.
   const closeCatalog = () => {
+    launchContext.current++
     catalogAbortRef.current?.abort()
     previewAbortRef.current?.abort()
     verifiedPreview.current = null
@@ -1023,7 +1026,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
       | { readonly kind: 'carried'; readonly packageName?: CarriedPackageName }
       | { readonly kind: 'manifest_path'; readonly baseId: string; readonly manifestPath: string; readonly runId?: string },
   ) => {
-    if (!hasAdminAddonAccess() || createBusy) return
+    if (!hasAdminAddonAccess() || createBusy || createInFlightRef.current) return
+    if (createDraft?.edited && !window.confirm('작성 중인 등록 설정을 버리고 다른 설정을 열까요?')) {
+      showPackagePanel(formHeading.current)
+      return
+    }
     const runId = (options.kind === 'manifest_path' ? options.runId : undefined)?.trim() || selectedModule?.runId || 'default'
     const carriedPackage = options.kind === 'carried' ? (options.packageName ?? CARRIED_PACKAGES[0]) : CARRIED_PACKAGES[0]
     const source: DeclarationPackageRef = options.kind === 'manifest_path'
@@ -1036,6 +1043,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       : (CARRIED_PACKAGES.find((pkg) => pkg === options.baseId) ?? CARRIED_PACKAGES[0])
     setCreateError(null)
     setCreateDraft({
+      edited: false,
       id,
       fileName: declarationFileNameOf(id),
       runId,
@@ -1054,7 +1062,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     setCreateError(null)
     setCreateDraft((prev) => {
       if (prev === null) return null
-      const next = updater(prev)
+      const next = { ...updater(prev), edited: true }
       if (next.tomlEditedByHand) return next
       return {
         ...next,
@@ -1091,6 +1099,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     if (!hasAdminAddonAccess() || createInFlightRef.current || createDraft === null || createBlockedReason !== null) return
     const fileName = createDraft.fileName.trim()
     const sourceText = createDraft.sourceText
+    const context = launchContext.current
     const startEpoch = currentSessionEpoch()
     const reqId = createReqIdRef.current + 1
     createReqIdRef.current = reqId
@@ -1115,9 +1124,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
         ? `${receipt.document.fileName} 선언 생성됨`
         : `${receipt.document.fileName} 선언 생성됨 (디스크 확인 보류: ${receipt.unconfirmed})`
       pushShellToast(toastText, 'success')
-      setBanner(null)
       setCreateError(null)
       setCreateDraft(null)
+      if (context !== launchContext.current) {
+        void loadAddons('manual')
+        return
+      }
+      setBanner(null)
       closeCatalog()
       setShowPast(false)
       setSelectedModuleId(null)
@@ -1632,7 +1645,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 onInput=${(e: SyntheticEvent) => {
                   const fileName = (e.currentTarget as HTMLInputElement).value
                   setCreateError(null)
-                  setCreateDraft((prev) => (prev === null ? null : { ...prev, fileName, fileNameEditedByHand: true }))
+                  setCreateDraft((prev) => (prev === null ? null : { ...prev, edited: true, fileName, fileNameEditedByHand: true }))
                 }}
                 style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
               />
@@ -1672,7 +1685,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               onInput=${(e: SyntheticEvent) => {
                 const sourceText = (e.currentTarget as HTMLTextAreaElement).value
                 setCreateError(null)
-                setCreateDraft((prev) => (prev === null ? null : { ...prev, sourceText, tomlEditedByHand: true }))
+                setCreateDraft((prev) => (prev === null ? null : { ...prev, edited: true, sourceText, tomlEditedByHand: true }))
               }}
               style=${{ padding: 'var(--sp-2)', fontSize: 'var(--fs-11)', background: 'var(--bg-0)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)' }}
             />

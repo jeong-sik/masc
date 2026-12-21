@@ -33,8 +33,11 @@ type post_row = {
   pr_current_vote : Board.vote_direction option;
   pr_reactions : Board.reaction_summary list;
   pr_attachments : Attachment_store.meta list;
-  pr_chain_root : string option;
-  pr_chain_depth : int;
+  pr_chain : (string * int) option Lazy.t;
+      (** The post's succession chain root and its depth from that root, from
+          [read_succession_chains] for the reader. [None] when the post is in
+          no chain. Lazy: a single post reads the chains only when a chain
+          field is selected. *)
 }
 
 type comment_row = {
@@ -702,11 +705,15 @@ let make_fields ~authorize =
         ; Schema.field "successionChainRootId"
             ~typ:Schema.string
             ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_chain_root)
+            ~resolve:(fun _ (r : post_row) ->
+              Option.map fst (Lazy.force r.pr_chain))
         ; Schema.field "chainDepth"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_chain_depth)
+            ~resolve:(fun _ (r : post_row) ->
+              match Lazy.force r.pr_chain with
+              | Some (_, depth) -> depth
+              | None -> 0)
         ]
   in
   let comment_typ =
@@ -1207,8 +1214,16 @@ let make_fields ~authorize =
                                      resolve_attachments
                                        ~base_path:auth.base_path
                                        post.attachment_ids;
-                                   pr_chain_root = None;
-                                   pr_chain_depth = 0;
+                                   pr_chain =
+                                     lazy
+                                       (Domain_pool_ref.submit_io_or_inline
+                                          ~name:"Graphql_board.boardPost.chain"
+                                          (fun () ->
+                                            Hashtbl.find_opt
+                                              (snd
+                                                 (read_succession_chains
+                                                    ~reader:auth.reader))
+                                              canonical_post_id));
                                  }
                                in
                                let make_comment_row (c : Board.comment) =
@@ -1413,11 +1428,6 @@ let make_fields ~authorize =
                           | Some rows -> rows
                           | None -> []
                         in
-                        let chain_root, chain_depth =
-                          match Hashtbl.find_opt chains post_id with
-                          | Some (root_id, depth) -> (Some root_id, depth)
-                          | None -> (None, 0)
-                        in
                         {
                           pr_post = p;
                           pr_author_karma = get_karma author_name;
@@ -1426,8 +1436,8 @@ let make_fields ~authorize =
                           pr_attachments =
                             resolve_attachments ~base_path:auth.base_path
                               p.attachment_ids;
-                          pr_chain_root = chain_root;
-                          pr_chain_depth = chain_depth;
+                          pr_chain =
+                            Lazy.from_val (Hashtbl.find_opt chains post_id);
                         })
                       paged
                   in

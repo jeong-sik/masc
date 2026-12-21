@@ -558,6 +558,31 @@ let test_board_posts_filters_chains_and_direct_privacy () =
     "successionChainRootId points to root" p_root
     (next_row |> member "successionChainRootId" |> to_string);
   Alcotest.(check int) "chainDepth 1" 1 (next_row |> member "chainDepth" |> to_int);
+  (* The single read gives each chain post the position the list gives it
+     (RFC every-entity-is-a-node §3.2 row 1). *)
+  let chain_position json =
+    ( json |> member "successionChainRootId" |> to_string_option,
+      json |> member "chainDepth" |> to_int )
+  in
+  List.iter
+    (fun post_id ->
+      let list_row =
+        List.find
+          (fun p -> String.equal (p |> member "postId" |> to_string) post_id)
+          (page |> member "posts" |> to_list)
+      in
+      let single =
+        exec_ok ~config ~caller:worker ~board_reader:charlie_reader
+          (Printf.sprintf
+             {|{ boardPost(id: %S) { ... on BoardPostFound { post { successionChainRootId chainDepth } } } }|}
+             post_id)
+      in
+      Alcotest.(check (pair (option string) int))
+        (post_id ^ ": boardPost gives the list's chain position")
+        (chain_position list_row)
+        (chain_position
+           (single |> member "data" |> member "boardPost" |> member "post")))
+    [ p_root; p_next ];
 
   (* 2. Addressed recipient sees the Direct post in boardPosts *)
   let bob_reader =
@@ -621,6 +646,66 @@ let test_board_posts_filters_chains_and_direct_privacy () =
     "conflicting subBoard + hearth returns error" true
     (List.length (conflict_resp |> member "errors" |> to_list) >= 1)
 
+(* A chain through a Direct post the reader cannot see: the reader's chains
+   stop at the hidden post, and boardPost and boardPosts give each visible
+   post the same position (RFC every-entity-is-a-node §3.2 row 1). *)
+let test_board_post_chain_matches_the_list_for_the_reader () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let first = create_post ~author:"alice" ~title:"Plan v1" "first" in
+  let hidden =
+    create_post ~author:"alice" ~visibility:Board.Direct ~title:"Plan v2"
+      "only for @bob"
+  in
+  let last = create_post ~author:"alice" ~title:"Plan v3" "last" in
+  List.iter
+    (fun (post_id, successor) ->
+      match
+        Board_dispatch.set_closed ~post_id ~closed_by:"alice"
+          ~successor:(Board.Successor successor) ~summary:"continued" ()
+      with
+      | Ok () -> ()
+      | Error err -> Alcotest.fail (Board.show_board_error err))
+    [ (first, hidden); (hidden, last) ];
+  let charlie =
+    Board_access.Workspace_member { actor_id = "charlie"; owned_keeper_ids = [] }
+  in
+  let chain_position json =
+    ( json |> member "successionChainRootId" |> to_string_option,
+      json |> member "chainDepth" |> to_int )
+  in
+  let list_rows =
+    exec_ok ~config ~caller:worker ~board_reader:charlie
+      {|{ boardPosts(sortBy: RECENT) { posts { postId successionChainRootId chainDepth } } }|}
+    |> member "data" |> member "boardPosts" |> member "posts" |> to_list
+  in
+  Alcotest.(check bool) "the reader does not see the Direct post" false
+    (List.exists
+       (fun row -> String.equal (row |> member "postId" |> to_string) hidden)
+       list_rows);
+  List.iter
+    (fun (post_id, expected) ->
+      let list_row =
+        List.find
+          (fun row -> String.equal (row |> member "postId" |> to_string) post_id)
+          list_rows
+      in
+      let single =
+        exec_ok ~config ~caller:worker ~board_reader:charlie
+          (Printf.sprintf
+             {|{ boardPost(id: %S) { ... on BoardPostFound { post { successionChainRootId chainDepth } } } }|}
+             post_id)
+        |> member "data" |> member "boardPost" |> member "post"
+      in
+      Alcotest.(check (pair (option string) int))
+        (post_id ^ ": the list's position for this reader") expected
+        (chain_position list_row);
+      Alcotest.(check (pair (option string) int))
+        (post_id ^ ": boardPost gives the same position") expected
+        (chain_position single))
+    [ (first, (Some first, 0)); (last, (None, 0)) ]
+
 let () =
   Alcotest.run "graphql_board"
     [ ( "schema_and_auth"
@@ -636,5 +721,7 @@ let () =
             `Quick test_board_post_detail_and_direct_privacy
         ; Alcotest.test_case "Query.boardPosts filters, subBoard, chains, and Direct privacy"
             `Quick test_board_posts_filters_chains_and_direct_privacy
+        ; Alcotest.test_case "boardPost and boardPosts agree on a chain the reader sees in part"
+            `Quick test_board_post_chain_matches_the_list_for_the_reader
         ] )
     ]

@@ -19,8 +19,9 @@ let some = function
 
 let record id =
   some
-    (Report.record ~request_operation_name:None ~document ~coordinates:[ "Query.ping" ]
-       ~timestamp_ms:id ~duration_ns:1000 ~errors_total:0 ~client:None)
+    (Option.map
+       (fun entry -> Report.record entry ~timestamp_ms:id ~duration_ns:1000 ~errors_total:0 ~client:None)
+       (Report.entry ~request_operation_name:None ~document ~coordinates:[ "Query.ping" ]))
 ;;
 
 let ids_of_body body =
@@ -305,9 +306,10 @@ let test_batch_stays_under_the_report_limit () =
   let hive, reporter = make () in
   let big id =
     some
-      (Report.record ~request_operation_name:None ~document
-         ~coordinates:(List.init 100 (fun i -> Printf.sprintf "Query.f%d_%s" i (String.make 10_000 'x')))
-         ~timestamp_ms:id ~duration_ns:1 ~errors_total:0 ~client:None)
+      (Option.map
+         (fun entry -> Report.record entry ~timestamp_ms:id ~duration_ns:1 ~errors_total:0 ~client:None)
+         (Report.entry ~request_operation_name:None ~document
+            ~coordinates:(List.init 100 (fun i -> Printf.sprintf "Query.f%d_%s" i (String.make 10_000 'x')))))
   in
   List.iter (fun id -> R.add reporter (big id)) (range 1 20);
   R.tick reporter;
@@ -321,12 +323,133 @@ let test_batch_stays_under_the_report_limit () =
   | sent -> Alcotest.failf "%d requests" (List.length sent)
 ;;
 
+
+module S = Graphql_hive_settings
+
+let settings_text ?(drop = "") () =
+  let lines =
+    [ "registry_url", {|"https://api.graphql-hive.com/graphql"|}
+    ; "publish_retry_seconds", "300"
+    ; "publish_timeout_seconds", "55"
+    ; "usage_url", {|"https://app.graphql-hive.com/usage/"|}
+    ; "usage_interval_seconds", "60"
+    ; "usage_buffer_records", "50000"
+    ; "usage_timeout_seconds", "10"
+    ; "cdn_timeout_seconds", "5"
+    ; "cdn_found_entries", "256"
+    ; "cdn_missing_entries", "1024"
+    ]
+  in
+  "[graphql_hive]\ntarget = \"0b6c0a4e-8f0e-4f7a-9d1c-3e2b1a0f9c8d\"\n"
+  ^ String.concat ""
+      (List.filter_map
+         (fun (k, v) -> if String.equal k drop then None else Some (k ^ " = " ^ v ^ "\n"))
+         lines)
+;;
+
+(* No Hive section, a refused one, or one layer 3 key missing or 0: no
+   buffer. The publish layer stays on when only a layer 3 key is missing. *)
+let test_enabled () =
+  let enabled text = R.enabled (Some (S.of_text text)) in
+  Alcotest.(check bool) "settings not read" true (Option.is_none (R.enabled None));
+  Alcotest.(check bool) "no section" true (Option.is_none (enabled ""));
+  Alcotest.(check bool) "no target" true
+    (Option.is_none (enabled "[graphql_hive]\nusage_interval_seconds = 60\n"));
+  List.iter
+    (fun key ->
+       Alcotest.(check bool) (key ^ " missing: off") true
+         (Option.is_none (enabled (settings_text ~drop:key ())));
+       match S.of_text (settings_text ~drop:key ()) with
+       | S.Configured { publish = S.On _; _ } -> ()
+       | S.Configured { publish = S.Off _; _ } | S.Absent | S.Refused _ ->
+         Alcotest.failf "%s missing turned off more than layer 3" key)
+    [ "usage_url"; "usage_interval_seconds"; "usage_buffer_records"; "usage_timeout_seconds" ];
+  let zero =
+    Str.global_replace (Str.regexp_string "usage_buffer_records = 50000") "usage_buffer_records = 0"
+      (settings_text ())
+  in
+  Alcotest.(check bool) "buffer 0: off" true (Option.is_none (enabled zero));
+  match enabled (settings_text ()) with
+  | Some { R.endpoint; usage } ->
+    Alcotest.(check string) "one slash before the target"
+      "https://app.graphql-hive.com/usage/0b6c0a4e-8f0e-4f7a-9d1c-3e2b1a0f9c8d" endpoint;
+    Alcotest.(check int) "buffer size" 50000 usage.buffer_records
+  | None -> Alcotest.fail "all keys: on"
+;;
+
+let test_entry_cache () =
+  let schema =
+    Graphql_hive_coordinates.schema ~query:(Some "Query") ~mutation:None ~subscription:None
+      [ ( "Query"
+        , Graphql_hive_coordinates.Object
+            [ { Graphql_hive_coordinates.field_name = "ping"
+              ; arguments =
+                  [ { Graphql_hive_coordinates.input_name = "text"
+                    ; input_type = Graphql_hive_coordinates.Named "String"
+                    }
+                  ]
+              ; field_type = Graphql_hive_coordinates.Named "String"
+              }
+            ] )
+      ; "String", Graphql_hive_coordinates.Scalar
+      ]
+  in
+  let cache = Graphql_hive_usage_entries.create ~max_entries:2 ~max_query_bytes:64 schema in
+  let ask ?(variables = []) query =
+    match Graphql_parser.parse query with
+    | Error message -> Alcotest.fail message
+    | Ok document ->
+      Graphql_hive_usage_entries.entry cache ~query ~operation_name:None ~variables document
+  in
+  let fields result =
+    match result with
+    | Ok entry ->
+      (match Yojson.Safe.from_string (Report.body [ Report.record entry ~timestamp_ms:1 ~duration_ns:1 ~errors_total:0 ~client:None ]) with
+       | `Assoc f ->
+         (match List.assoc "map" f with
+          | `Assoc [ (_, `Assoc e) ] -> Yojson.Safe.Util.(convert_each to_string (List.assoc "fields" e))
+          | _ -> Alcotest.fail "one entry")
+       | _ -> Alcotest.fail "body")
+    | Error problem -> Alcotest.fail (Graphql_hive_usage_entries.problem_to_string problem)
+  in
+  let q = "query Q($t: String) { ping(text: $t) }" in
+  let unset = fields (ask q) in
+  Alcotest.(check int) "kept" 1 (Graphql_hive_usage_entries.cached cache);
+  Alcotest.(check (list string)) "same key, same entry" unset (fields (ask q));
+  Alcotest.(check int) "still one" 1 (Graphql_hive_usage_entries.cached cache);
+  let set = fields (ask ~variables:[ "t", `String "x" ] q) in
+  Alcotest.(check bool) "a set variable is another key" true (List.mem "Query.ping.text!" set);
+  Alcotest.(check bool) "unset has no !" false (List.mem "Query.ping.text!" unset);
+  ignore (ask "{ ping }");
+  Alcotest.(check int) "bounded" 2 (Graphql_hive_usage_entries.cached cache);
+  let long = "{ ping " ^ String.make 64 ' ' ^ "}" in
+  ignore (fields (ask long));
+  Alcotest.(check int) "a long query is not kept" 2 (Graphql_hive_usage_entries.cached cache)
+;;
+
+(* The request path only calls [add]. While a send is out, [add] on a full
+   buffer returns at once and drops the oldest. *)
+let test_add_does_not_wait_on_a_send () =
+  let hive, reporter = make ~capacity:2 () in
+  add_ids reporter [ 1; 2 ];
+  let added_during_send = ref 0 in
+  hive.during <-
+    (fun () ->
+      add_ids reporter (range 3 6);
+      added_during_send := R.buffered reporter);
+  R.tick reporter;
+  Alcotest.(check int) "batch out, buffer full" 4 !added_during_send;
+  Alcotest.(check int) "dropped as buffer full" 2 (R.counts reporter).buffer_full
+;;
+
 let test_report_shape () =
   let other =
     some
-      (Report.record ~request_operation_name:None ~document
-         ~coordinates:[ "Query.ping"; "Query.x" ] ~timestamp_ms:3 ~duration_ns:5 ~errors_total:2
-         ~client:(Some { Report.name = "masc-dashboard"; version = "abc" }))
+      (Option.map
+         (fun entry ->
+           Report.record entry ~timestamp_ms:3 ~duration_ns:5 ~errors_total:2
+             ~client:(Some { Report.name = "masc-dashboard"; version = "abc" }))
+         (Report.entry ~request_operation_name:None ~document ~coordinates:[ "Query.ping"; "Query.x" ]))
   in
   let body = Report.body [ record 1; record 2; other ] in
   let json = Yojson.Safe.from_string body in
@@ -359,19 +482,20 @@ let test_report_shape () =
   in
   let make_unnamed name =
     some
-      (Report.record ~request_operation_name:name ~document:unnamed ~coordinates:[ "Query.ping" ]
-         ~timestamp_ms:1 ~duration_ns:1 ~errors_total:0 ~client:None)
+      (Option.map
+         (fun entry -> Report.record entry ~timestamp_ms:1 ~duration_ns:1 ~errors_total:0 ~client:None)
+         (Report.entry ~request_operation_name:name ~document:unnamed ~coordinates:[ "Query.ping" ]))
   in
   Alcotest.(check bool) "no coordinates, no record" true
     (Option.is_none
-       (Report.record ~request_operation_name:None ~document ~coordinates:[] ~timestamp_ms:1
-          ~duration_ns:1 ~errors_total:0 ~client:None));
+       (Report.entry ~request_operation_name:None ~document ~coordinates:[]));
   Alcotest.(check string) "document name" "Q" (entry_name (record 1));
   Alcotest.(check string) "anonymous" "anonymous" (entry_name (make_unnamed None));
   let many_errors =
     some
-      (Report.record ~request_operation_name:None ~document ~coordinates:[ "Query.ping" ]
-         ~timestamp_ms:1 ~duration_ns:1 ~errors_total:70_000 ~client:None)
+      (Option.map
+         (fun entry -> Report.record entry ~timestamp_ms:1 ~duration_ns:1 ~errors_total:70_000 ~client:None)
+         (Report.entry ~request_operation_name:None ~document ~coordinates:[ "Query.ping" ]))
   in
   (match Yojson.Safe.from_string (Report.body [ many_errors ]) |> member "operations" with
    | `List [ op ] ->
@@ -387,9 +511,10 @@ let test_report_shape () =
   in
   let with_bang =
     some
-      (Report.record ~request_operation_name:None ~document
-         ~coordinates:[ "Query.ping!"; "Query.ping" ] ~timestamp_ms:4 ~duration_ns:1 ~errors_total:0
-         ~client:None)
+      (Option.map
+         (fun entry -> Report.record entry ~timestamp_ms:4 ~duration_ns:1 ~errors_total:0 ~client:None)
+         (Report.entry ~request_operation_name:None ~document
+            ~coordinates:[ "Query.ping!"; "Query.ping" ]))
   in
   (match keys [ record 1; with_bang ] with
    | [ a; b ] ->
@@ -424,6 +549,13 @@ let () =
         ; Alcotest.test_case "a batch stays under the report limit" `Quick
             test_batch_stays_under_the_report_limit
         ] )
-    ; "report", [ Alcotest.test_case "body shape" `Quick test_report_shape ]
+    ; ( "report"
+      , [ Alcotest.test_case "body shape" `Quick test_report_shape
+        ; Alcotest.test_case "entries are kept by request shape" `Quick test_entry_cache
+        ] )
+    ; ( "start"
+      , [ Alcotest.test_case "layer 3 needs every key" `Quick test_enabled
+        ; Alcotest.test_case "add does not wait on a send" `Quick test_add_does_not_wait_on_a_send
+        ] )
     ]
 ;;

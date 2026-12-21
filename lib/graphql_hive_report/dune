@@ -9,4 +9,8 @@
  (wrapped false)
  (flags
   (:standard -w +4))
- (libraries masc.http_client masc.graphql_hive_publish masc.graphql_hive_usage))
+ (libraries
+  masc.http_client
+  masc.graphql_hive_settings
+  masc.graphql_hive_publish
+  masc.graphql_hive_usage))

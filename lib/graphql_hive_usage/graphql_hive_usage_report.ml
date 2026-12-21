@@ -4,14 +4,14 @@ type client =
   }
 
 type entry =
-  { operation : string
+  { key : string
+  ; operation : string
   ; operation_name : string
   ; fields : string list
   }
 
 type record =
-  { map_key : string
-  ; entry : entry
+  { entry : entry
   ; timestamp_ms : int
   ; duration_ns : int
   ; errors_total : int
@@ -34,12 +34,11 @@ let first_operation_name (document : Graphql_parser.document) =
 (* The normalized text, names and coordinates hold no newline, so joining
    them with one keeps distinct entries distinct. SHA-1 hex, the form of the
    reference key. *)
-let map_key entry =
-  Digestif.SHA1.(
-    to_hex (digest_string (String.concat "\n" (entry.operation :: entry.operation_name :: entry.fields))))
+let map_key ~operation ~operation_name ~fields =
+  Digestif.SHA1.(to_hex (digest_string (String.concat "\n" (operation :: operation_name :: fields))))
 ;;
 
-let record ~request_operation_name ~document ~coordinates ~timestamp_ms ~duration_ns ~errors_total ~client =
+let entry ~request_operation_name ~document ~coordinates =
   let operation_name =
     match request_operation_name with
     | Some name -> name
@@ -48,8 +47,12 @@ let record ~request_operation_name ~document ~coordinates ~timestamp_ms ~duratio
   match List.sort_uniq String.compare coordinates with
   | [] -> None
   | fields ->
-    let entry = { operation = Graphql_hive_normalize.document document; operation_name; fields } in
-    Some { map_key = map_key entry; entry; timestamp_ms; duration_ns; errors_total; client }
+    let operation = Graphql_hive_normalize.document document in
+    Some { key = map_key ~operation ~operation_name ~fields; operation; operation_name; fields }
+;;
+
+let record entry ~timestamp_ms ~duration_ns ~errors_total ~client =
+  { entry; timestamp_ms; duration_ns; errors_total; client }
 ;;
 
 let timestamp_ms record = record.timestamp_ms
@@ -71,7 +74,7 @@ let client_json { name; version } : Yojson.Safe.t =
 
 let operation_json record : Yojson.Safe.t =
   `Assoc
-    ([ "operationMapKey", `String record.map_key
+    ([ "operationMapKey", `String record.entry.key
      ; "timestamp", `Int record.timestamp_ms
      ; ( "execution"
        , `Assoc
@@ -91,7 +94,7 @@ let separator_bytes = 8
 let record_bytes record =
   String.length (Yojson.Safe.to_string (operation_json record))
   + String.length (Yojson.Safe.to_string (entry_json record.entry))
-  + String.length record.map_key
+  + String.length record.entry.key
   + separator_bytes
 ;;
 
@@ -103,9 +106,10 @@ let body records =
   let _seen, map =
     List.fold_left
       (fun (seen, map) record ->
-         if String_set.mem record.map_key seen
+         let key = record.entry.key in
+         if String_set.mem key seen
          then seen, map
-         else String_set.add record.map_key seen, (record.map_key, entry_json record.entry) :: map)
+         else String_set.add key seen, (key, entry_json record.entry) :: map)
       (String_set.empty, [])
       records
   in

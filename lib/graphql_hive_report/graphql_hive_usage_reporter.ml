@@ -1,5 +1,31 @@
 module Report = Graphql_hive_usage_report
 
+module Settings = Graphql_hive_settings
+
+type settings =
+  { endpoint : string
+  ; usage : Settings.usage
+  }
+
+let endpoint usage_url target =
+  let base = Settings.Http_url.to_string usage_url in
+  let base =
+    if String.ends_with ~suffix:"/" base then String.sub base 0 (String.length base - 1) else base
+  in
+  base ^ "/" ^ Settings.Target.to_string target
+;;
+
+let enabled = function
+  | None
+  | Some Settings.Absent
+  | Some (Settings.Refused _)
+  | Some (Settings.Configured { usage = Settings.Off _; _ }) -> None
+  | Some (Settings.Configured { target; usage = Settings.On usage; _ }) ->
+    Some { endpoint = endpoint usage.usage_url target; usage }
+;;
+
+let max_answer_bytes = 64 * 1024
+
 type stop =
   | Refused of
       { status : int

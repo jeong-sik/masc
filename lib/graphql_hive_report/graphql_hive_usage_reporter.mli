@@ -20,6 +20,19 @@
       [hive_usage] record is read; another record resumes.
     - The token is never logged and never put in a status. *)
 
+type settings =
+  { endpoint : string  (** [usage_url], a slash, the target *)
+  ; usage : Graphql_hive_settings.usage
+  }
+
+val enabled : Graphql_hive_settings.t option -> settings option
+(** [Some] only when the target and every layer 3 key read. Otherwise no
+    buffer exists; {!Graphql_hive_settings.problems} already names the key. *)
+
+val max_answer_bytes : int
+(** The most of Hive's answer body read: a 200 is a few counts, a 400 a list
+    of schema errors. *)
+
 type stop =
   | Refused of
       { status : int

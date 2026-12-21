@@ -62,6 +62,7 @@ function snapshotOf(patches: readonly PatchbayPatch[]): PatchbaySnapshot {
     unresolvedKeepers: [],
     patches,
     refusedPatches: [],
+    shutGuestPaths: [],
     templates: [],
     refusedTemplates: [],
     availableTools: [],

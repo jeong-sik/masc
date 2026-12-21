@@ -163,6 +163,17 @@ export interface PatchbayRefusedFile {
   readonly detail: string | null
 }
 
+/** Why a guest's message opens no turn of a Keeper, by the patches as they stand now. */
+export type PatchbayShutGuestPathReason = 'NOT_WIRED' | 'TURNED_OFF' | 'NOT_VOUCHED'
+
+/** A Keeper that has Slack guests and answers none of them now. The server lists it to whoever may change its guests. */
+export interface PatchbayShutGuestPath {
+  readonly keeperName: string
+  readonly reason: PatchbayShutGuestPathReason
+  /** The patch that wires the path; null when none does. */
+  readonly patchId: string | null
+}
+
 export interface PatchbayUnresolvedKeeper {
   readonly keeperName: string
   readonly groupRef: string
@@ -440,6 +451,7 @@ export interface PatchbaySnapshot {
   readonly unresolvedKeepers: readonly PatchbayUnresolvedKeeper[]
   readonly patches: readonly PatchbayPatch[]
   readonly refusedPatches: readonly PatchbayRefusedFile[]
+  readonly shutGuestPaths: readonly PatchbayShutGuestPath[]
   /** The templates the server ships. */
   readonly templates: readonly PatchbayTemplate[]
   /** Template files the server could not read. */

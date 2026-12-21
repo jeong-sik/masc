@@ -187,6 +187,7 @@ import {
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
 import { defaultRackMode, onShelf, rackScopeOf, unusedOnShelf, type RackMode } from './patchbay-rack-scope'
 import { refusedReasonLabel } from './patchbay-refused-reason'
+import { shutGuestPathWords } from './patchbay-shut-guest-path'
 import { isReviewer, onlyReviews, WALK_CARD_TEXT, WalkCard } from './patchbay-walk-card'
 import { WalkCreateForm, WalkForm, type WalkChange } from './patchbay-walk-form'
 import { walkLawText, walkRefusalsMessage, type WalkLaw, type WalkRefusal } from './patchbay-walk-law'
@@ -4281,6 +4282,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     (snapshot?.passageReadError ? 1 : 0)
     + (snapshot?.refusedGroups.length ?? 0)
     + (snapshot?.refusedPatches.length ?? 0)
+    + (snapshot?.shutGuestPaths.length ?? 0)
     + (snapshot?.refusedTemplates.length ?? 0)
     + (snapshot?.unresolvedKeepers.length ?? 0)
 
@@ -6159,6 +6161,15 @@ export function PatchbayRack(input: PatchbayRackProps) {
                       ${snapshot?.refusedPatches.map((f) => renderRefusedFile('patch', f))}
                       ${snapshot?.refusedTemplates.map((f) => renderRefusedFile('template', f))}
                       ${snapshot?.refusedGroups.map((f) => renderRefusedFile('group', f))}
+                      ${snapshot?.shutGuestPaths.map((path) => {
+                        const { state, remedy } = shutGuestPathWords(path)
+                        return html`
+                          <div key=${`gp-${path.keeperName}`} data-testid=${`pb-fault-guest-path-${path.keeperName}`}>
+                            ${path.keeperName} · ${state}
+                            <span className="pb-fault-detail">${remedy}</span>
+                          </div>
+                        `
+                      })}
                       ${snapshot?.unresolvedKeepers.map((u) => html`
                         <div key=${`uk-${u.keeperName}`} title=${u.detail ?? u.groupRef}>${u.keeperName} · ${u.status}</div>
                       `)}

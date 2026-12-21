@@ -50,6 +50,9 @@ val grants_of_keeper
   -> Authz_types.Engine_name.t
   -> (Authz_types.Slack_guest_grant_id.t * grant) list
 
+(** The Keepers with a live grant, each once, in the order of their names. *)
+val keepers : t -> Authz_types.Engine_name.t list
+
 (** Ends every live grant of a Keeper, when the Keeper is gone from the
     state: when its owner is deleted. No revocation record is written: a
     deleted principal writes nothing, and nobody may grant on that Keeper

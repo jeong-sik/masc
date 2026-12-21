@@ -2194,6 +2194,43 @@ let guest_path_shut ~keeper_name patches =
   | Ok (patch, (_ : Patchbay_signal.cable), withheld) ->
       Option.map (not_vouched patch) withheld
 
+let changes_guest_paths = function
+  (* A held person acts for no patch, and the publication does not name who is
+     held. *)
+  | Authz_zone.Held -> true
+  | Authz_zone.Recorded kind -> (
+      let module K = Authz_record.Kind in
+      match kind with
+      (* The guests themselves. *)
+      | K.Slack_guest -> true
+      (* Whether the owner of a patch acts. A cancel lifts a hold, and so does
+         the end of an Admin assignment that is written again after its first
+         try was given up. A deletion ends the guests of the person's Keepers
+         too. *)
+      | K.Principal | K.Revocation_cancel | K.Admin_assignment -> true
+      (* A Keeper is on record before its first guest, and keeps its owner. *)
+      | K.Keeper | K.Operator_keeper -> false
+      (* A person who joins owns no patch yet. *)
+      | K.Admission -> false
+      (* Who may read the list, not what it holds. *)
+      | K.Invite | K.Registration | K.Session | K.Pat | K.Permission_set
+      | K.Permission_set_attachment ->
+          false
+      (* Accounts and Runtimes, and the Slack accounts of people. *)
+      | K.Provider_account | K.Purge | K.Runtime | K.Runtime_grant
+      | K.Permission_revocation | K.Slack_link
+      | K.Internal_service_credential | K.Player_credential ->
+          false
+      (* No zone of a serving server publishes these
+         ({!Provider_accounts_view.changes_the_list}). *)
+      | K.Mode_event | K.Delegate_policy | K.Trigger_evidence
+      | K.Lease_terminal_evidence | K.Preauthorized_expiry | K.Local_recovery ->
+          false)
+
+let subscribe_guest_paths_changed changed =
+  Authz_zone.subscribe (fun publication ->
+      if changes_guest_paths publication then changed ())
+
 let follow_guest_message ~(config : Workspace.config) ~keeper_name ~arrived =
   match
     guest_path ~keeper_name

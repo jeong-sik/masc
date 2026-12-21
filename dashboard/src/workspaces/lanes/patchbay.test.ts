@@ -235,6 +235,7 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
     unresolvedKeepers: [],
     patches: [{ ...patch, toml: renderPatchToml(patch) }],
     refusedPatches: [],
+    shutGuestPaths: [],
     templates: shippedPresetTemplates,
     refusedTemplates: [],
     availableTools: [
@@ -7868,6 +7869,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                 },
               ],
               refusedPatches: [{ idOrFile: 'bad.toml', reason: 'invalid_toml', detail: 'line 1' }],
+              shutGuestPaths: [{ keeperName: 'b-1', reason: 'TURNED_OFF', patchId: 'b-1-guests' }],
               templates: [
                 {
                   templateId: 'make-and-review',
@@ -8061,6 +8063,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
       summary: '일꾼이 만든 것을 조정자가 검수합니다.',
       outputBinding: 'chosen_installation',
     })
+    expect(res.value.shutGuestPaths).toEqual([{ keeperName: 'b-1', reason: 'TURNED_OFF', patchId: 'b-1-guests' }])
     expect(res.value.refusedTemplates).toEqual([{ idOrFile: 'broken.toml', reason: 'invalid_toml', detail: null }])
     expect(res.value.aiCoverAvailable).toBe(true)
     expect(res.value.walkVocabulary).toEqual({ tools: ['masc_web_search'], memories: ['none', 'digest'], hostKeepers: ['b-1'] })

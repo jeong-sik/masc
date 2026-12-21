@@ -86,6 +86,7 @@ import type {
   PatchbayPatch,
   PatchbayRackLayout,
   PatchbayRefusedFile,
+  PatchbayShutGuestPathReason,
   PatchbaySnapshot,
   PatchbayTemplateCard,
   PatchbayTemplateCategory,
@@ -455,6 +456,11 @@ const patchbayRelayQuery = graphql`
         reason
         detail
       }
+      shutGuestPaths {
+        keeperName
+        reason
+        patchId
+      }
       templates {
         templateId
         patch {
@@ -750,6 +756,13 @@ function mapUnresolvedStatus(raw: string): PatchbayUnresolvedStatus {
     return raw
   }
   throw new Error(`Unknown PatchbayUnresolvedStatus: ${raw}`)
+}
+
+function mapShutGuestPathReason(raw: string): PatchbayShutGuestPathReason {
+  if (raw === 'NOT_WIRED' || raw === 'TURNED_OFF' || raw === 'NOT_VOUCHED') {
+    return raw
+  }
+  throw new Error(`Unknown PatchbayShutGuestPathReason: ${raw}`)
 }
 
 function mapUtilityKind(raw: string): PatchbayUtilityKind {
@@ -1135,6 +1148,11 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
     unresolvedKeepers,
     patches,
     refusedPatches: data.refusedPatches.map(mapRefused),
+    shutGuestPaths: data.shutGuestPaths.map((path) => ({
+      keeperName: path.keeperName,
+      reason: mapShutGuestPathReason(path.reason),
+      patchId: path.patchId ?? null,
+    })),
     templates: data.templates.map((template) => ({
       templateId: template.templateId,
       patch: mapPatch(readInlineData<PatchbayRelayPatch_patch$key>(patchbayPatchFragment, template.patch)),

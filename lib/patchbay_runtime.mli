@@ -345,21 +345,31 @@ val on_keeper_idle :
 (** Why no turn of the Keeper opens on a guest's message. *)
 type guest_path_shut =
   | Guest_path_not_wired
-      (** No patch wires [keeper:<k>.out.guest_message]. A patch file that was
-          not read or was refused wires nothing. *)
+      (** No patch wires a guest jack of the Keeper. A patch file that was not
+          read or was refused wires nothing. *)
   | Guest_path_off of { patch_id : string }
-      (** The patch that wires it is off. *)
+      (** Only patches that are off wire one, this one first. *)
   | Guest_path_not_vouched of {
       patch_id : string;
       reason : Patchbay_passage.not_delivered;
     }
-      (** The patch that wires it does not vouch for the Keeper now
+      (** The patch that carries the message does not vouch for the Keeper now
           ({!Patchbay_toml.admission}). *)
 
 val guest_path_shut :
   keeper_name:string -> Patchbay_toml.patch_doc list -> guest_path_shut option
 (** [None] when a guest's message opens the Keeper's turn, by the
     [active_patches] of a scan and the accounts as they stand now. *)
+
+val subscribe_guest_paths_changed : (unit -> unit) -> unit -> unit
+(** [subscribe_guest_paths_changed changed] calls [changed] after each state of
+    the accounts that can move which Keepers have Slack guests, or what
+    {!guest_path_shut} answers for one: a guest let in or out, or a person
+    disabled, enabled, deleted, held or no longer held. A change of the patches
+    is announced by its save. It returns the removal of the subscription.
+
+    [changed] runs on the writer, under the zone's lock, so it must not block
+    or suspend ({!Authz_zone.subscribe}). *)
 
 val follow_guest_message :
   config:Workspace.config ->

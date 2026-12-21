@@ -461,6 +461,17 @@ let confirm_accepted_user_row ~base_dir ~keeper_name ~delivery_key =
   | Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
 ;;
 
+let confirm_user_append ~base_dir ~keeper_name ~delivery_key = function
+  | Appended _ -> Ok ()
+  | Already_present { row_id } ->
+    let open Result.Syntax in
+    let* observed = confirm_accepted_user_row ~base_dir ~keeper_name ~delivery_key in
+    (match observed with
+     | Some id when String.equal id row_id -> Ok ()
+     | Some _ -> Error "accepted connector row changed before confirmation"
+     | None -> Error "accepted connector row disappeared before confirmation")
+;;
+
 let append_user_message_once
       ~base_dir
       ~keeper_name

@@ -2,6 +2,30 @@
 // origins and source frame counts never pass through Number. Only derived
 // display/scheduling seconds cross that boundary.
 import { binary } from './exact-time.mjs'
+import { validateRenderClock } from './render-midi-clock.mjs'
+
+export function practiceUnsigned(value, maximum = 0xffffffffffffffffn) {
+  if (typeof value !== 'string' || !/^(0|[1-9][0-9]*)$/.test(value) || BigInt(value) > maximum) throw new Error('Invalid practice host/frame/packet counter')
+  return BigInt(value)
+}
+export function validatePracticeMetadata(value) {
+  validateRenderClock(value?.renderClock)
+  const input = value.input
+  if (input?.kind !== 'midi-input' || input.schemaVersion !== 1 || input.protocol !== 2
+      || typeof input.source?.id !== 'string' || !Number.isInteger(Number(input.source.id))
+      || String(Number(input.source.id)) !== input.source.id || Number(input.source.id) < -2147483648 || Number(input.source.id) > 2147483647
+      || typeof input.source.name !== 'string') throw new Error('Invalid practice MIDI source')
+  const clock = input.clock, output = value.renderClock.clock
+  if (clock?.kind !== 'mach-host-time' || ![clock.numer, clock.denom].every(n => Number.isInteger(n) && n > 0 && n <= 0xffffffff)
+      || BigInt(clock.numer) * BigInt(output.denom) !== BigInt(output.numer) * BigInt(clock.denom)) throw new Error('Practice host timebases disagree')
+  const count = practiceUnsigned(value.packets), frames = practiceUnsigned(value.renderedFrames)
+  if (frames < practiceUnsigned(value.renderClock.anchor.frame)) throw new Error('Practice render total precedes its anchor')
+  if (!value.midiTime || Object.keys(value.midiTime).length !== 2) throw new Error('Invalid practice MIDI bounds')
+  const { first, last } = value.midiTime
+  if ((first === null) !== (last === null) || (count > 0n) !== (first !== null)
+      || first !== null && practiceUnsigned(first) > practiceUnsigned(last)) throw new Error('Practice packet count disagrees with its time bounds')
+  return value
+}
 
 const uint64Max = 0xffffffffffffffffn
 function unsigned(value, name, maximum) {
@@ -23,10 +47,30 @@ function seconds(numerator, denominator) {
   if (!Number.isFinite(value)) throw new Error('Captured source time is not representable')
   return value
 }
-function clockOf(manifest) {
+function clockOf(assetOrManifest) {
+  if (assetOrManifest?.kind === 'practice') {
+    const { numer, denom } = assetOrManifest.metadata.input.clock
+    const sampleRate = assetOrManifest.metadata.renderClock.sampleRate
+    if (![numer, denom, sampleRate].every(value => Number.isSafeInteger(value) && value > 0)) {
+      throw new Error('Invalid practice timebase or sample rate')
+    }
+    return { numer: BigInt(numer), denom: BigInt(denom), rate: BigInt(sampleRate) }
+  }
+  const manifest = assetOrManifest?.manifest ?? assetOrManifest
   const { numer, denom } = manifest.clock
   if (![numer, denom, manifest.sampleRate].every(value => Number.isSafeInteger(value) && value > 0)) throw new Error('Invalid captured timebase or sample rate')
   return { numer: BigInt(numer), denom: BigInt(denom), rate: BigInt(manifest.sampleRate) }
+}
+function practiceBaseOrigin(asset) {
+  const meta = validatePracticeMetadata(asset.metadata)
+  const anchor = practiceUnsigned(meta.renderClock.anchor.hostTime)
+  const first = meta.midiTime.first === null ? anchor : practiceUnsigned(meta.midiTime.first)
+  return first < anchor ? first : anchor
+}
+function sourceOriginOf(asset) {
+  return asset?.kind === 'practice'
+    ? practiceBaseOrigin(asset)
+    : BigInt(captureRange({ ...asset, ump: undefined }).origin)
 }
 // Terminal seconds enter as decimal rationals. Quantize once at the native
 // host-clock boundary: nearest whole tick, exact half ties away from zero.
@@ -38,7 +82,7 @@ function decimalInput(text, unit) {
   return [match[1] === '-' ? -value : value, divisor]
 }
 function sourceTicks(asset, value, divisor) {
-  const clock = clockOf(asset.manifest), negative = value < 0n
+  const clock = clockOf(asset), negative = value < 0n
   const numerator = (negative ? -value : value) * 1_000_000_000n * clock.denom, denominator = divisor * clock.numer
   const ticks = numerator / denominator + (2n * (numerator % denominator) >= denominator ? 1n : 0n)
   return negative ? -ticks : ticks
@@ -65,11 +109,11 @@ export function captureHostAtBeats(asset, text, tempo) {
   return hostAtTicks(asset, captureBeatsToTicks(asset, text, tempo))
 }
 function hostAtTicks(asset, ticks) {
-  const origin = BigInt(captureRange({ ...asset, ump: undefined }).origin)
+  const origin = sourceOriginOf(asset)
   return String(unsigned(String(origin + ticks), 'authored MIDI time', uint64Max))
 }
 export function captureSecondsAtHost(asset, hostTime) {
-  const origin = BigInt(captureRange({ ...asset, ump: undefined }).origin), clock = clockOf(asset.manifest)
+  const origin = sourceOriginOf(asset), clock = clockOf(asset)
   return seconds((unsigned(hostTime, 'event host time', uint64Max) - origin) * clock.numer, 1_000_000_000n * clock.denom)
 }
 export function captureRange(asset) {
@@ -102,6 +146,11 @@ export function captureRange(asset) {
   let after = origin + extent
   for (const edit of asset.ump?.timing ?? []) {
     const tick = unsigned(edit.hostTime, 'authored MIDI time', uint64Max)
+    if (tick < origin) origin = tick
+    if (tick + 1n > after) after = tick + 1n
+  }
+  for (const entry of asset.ump?.inserted ?? []) {
+    const tick = unsigned(entry.hostTime, 'authored MIDI time', uint64Max)
     if (tick < origin) origin = tick
     if (tick + 1n > after) after = tick + 1n
   }

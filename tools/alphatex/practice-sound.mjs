@@ -22,6 +22,10 @@ export async function preparePracticeSound(project, asset, { sourceRoot, directo
   const bytes = await readFile(join(snapshot.directory, 'context.json'), { signal })
   if (createHash('sha256').update(bytes).digest('hex') !== asset.parts.context.sha256) throw new Error('Practice instrument context changed')
   const context = JSON.parse(bytes.toString('utf8')), packets = [], digest = createHash('sha256')
+  if (asset.ump) {
+    const rawOriginal = await readFile(join(snapshot.directory, 'original-events.jsonl'), { signal })
+    if (createHash('sha256').update(rawOriginal).digest('hex') !== asset.parts.events.sha256) throw new Error('Practice instrument events changed')
+  }
   const input = createReadStream(join(snapshot.directory, 'events.jsonl'), { signal })
   input.on('data', chunk => digest.update(chunk))
   const lines = createInterface({ input, crlfDelay: Infinity })
@@ -31,7 +35,7 @@ export async function preparePracticeSound(project, asset, { sourceRoot, directo
   finally { lines.close(); input.destroy() }
   if (failure) throw failure
   signal?.throwIfAborted()
-  if (digest.digest('hex') !== asset.parts.events.sha256) throw new Error('Practice instrument events changed')
+  if (!asset.ump && digest.digest('hex') !== asset.parts.events.sha256) throw new Error('Practice instrument events changed')
   packets.sort((a, b) => BigInt(a.hostTime) < BigInt(b.hostTime) ? -1 : BigInt(a.hostTime) > BigInt(b.hostTime) ? 1 : 0)
   const range = practiceRange(asset), rate = asset.metadata.renderClock.sampleRate
   const n = BigInt(asset.metadata.renderClock.clock.numer) * BigInt(rate), d = BigInt(asset.metadata.renderClock.clock.denom) * 1_000_000_000n

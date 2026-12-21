@@ -1,7 +1,7 @@
 # Native captured UMP experiments
 
-In an arrangement, `:edit-ump [ASSET]` opens a captured performance's MIDI2
-notes, recorded per-note expression and event times. This edits a separate overlay on the
+In an arrangement, `:edit-ump [ASSET]` opens a captured or raw practice performance's MIDI2
+notes, recorded per-note expression, embedded clock utilities and event times. This edits a separate overlay on the
 verified original packets. It does not convert notes, velocities or clocks into MIDI1/960 PPQ. Original WAV, UMP,
 packet boundaries, source/group/channel identities and timestamp-origin flags
 remain stored under their original hashes.
@@ -240,15 +240,27 @@ an archival/native-take export; importing its edited session as a take treats
 those edited packets as a new source, rather than reconstructing editor history.
 The saved arrangement is the portable editable document. The captured viewer's
 separate MIDI2 Clip export still declares its 1000 PPQ quantization.
-Without time edits the session manifest remains the original bytes; with time
-edits it describes the derived packet count/span. `ump-source.json` retains the
-original manifest hash and clock, alongside the exact overlay.
+Without time edits the session manifest remains the original bytes; with time,
+removal or insertion edits it describes the derived packet count/span. `ump-source.json` retains the
+original manifest hash and clock, alongside the exact overlay. For raw practice takes,
+`:export` writes a private `0o400` bundle (`take.json`, `context.json`, `armed.json`,
+`events.jsonl`, `original-events.jsonl` and `ump-source.json` with `kind: "practice-ump-variant"`
+and `derivedEventsSha256`) while keeping original `.practice` parts untouched. Attribute 3 pitch
+overrides and per-note messages on practice variants travel over external MIDI2 `:midi-source`
+bindings (and Pitch7.9 is evaluated by `:practice-evaluate`); internal VST/SoundFont synthesis and
+`:practice-midi` use the MIDI1 monitor projection and refuse Attribute 3 / per-note messages.
 
-This native editor does not yet add automatic voice pairing or grouped
-controller-following edits, message insertion/removal, raw practice-take editing or MIDI2 Clip import. These remain
-part of the sequencer objective tracked by #44748. Focused source/worker/controller
-and native-protocol checks do not establish installed Ghostty or physical-device
-behavior.
+The editor supports automatic MIDI2 voice pairing and controller-following edits
+(`:select-voice`, `:voice-shift-*`, `:voice-at-*`, `:voice-duration-*`, `:voice-stretch`, `:remove-voice`),
+which also verify post-edit pairing on that `(source, group, channel, index)` key and refuse edits that
+would overlap another voice or alter voice membership. It also supports
+native message insertion and removal (`:insert-ump*`, `:insert-note-*`, `:insert-expression-*`, `:remove-event`),
+raw practice-take editing (preserving private `0o400` original `.practice` parts), and an embedded
+Type-0 JR/DCTPQ/delta-clock utility editor (`:clocks`, `:clock-value`, `:jr-clock`, `:jr-timestamp`, `:dctpq`,
+`:delta-clock`, `:reset-clock`, `:insert-clock`, `:strip-clocks`).
+Standalone MIDI2 Clip import, editing and playback live in [MIDI-CLIP.md](MIDI-CLIP.md).
+Focused source/worker/controller and native-protocol checks do not establish physical USB MIDI2
+device or visible Ghostty screen behavior; those checks remain open in #55266.
 
 On macOS, run `node tools/alphatex/native/test-edited-ump-wire.mjs` from the
 repository root to check edited capture packets through the actual Worker and
@@ -266,13 +278,18 @@ as actual received words. This does not measure receive-callback timing accuracy
 
 Protocol: [MMA/AMEI UMP 1.1.2](https://amei-music.github.io/midi2.0-docs/amei-pdf/M2-104-UM_v1-1-2_UMP_and_MIDI_2-0_Protocol_Specification.pdf),
 §7.4.2–7.4.4, §7.4.12, §7.4.14–7.4.15.3 and Appendix C. Attribute 3 makes Note
-Number an index; absolute pitch overrides previous tuning for that attack only. The persisted
-`ump` overlay has schemaVersion 1, original `midiSha256` and unique note edits
+Number an index; absolute pitch overrides previous tuning for that attack only. The persisted `ump` overlay has schemaVersion 1, original `midiSha256` (the `midi` part hash for
+capture takes or the `events` part hash for raw practice takes) and unique note edits
 with original `packet`/`word` plus optional unsigned 16-bit `pitch`/`velocity`.
 Optional `expressions` edits use the same original identity with one unsigned
-32-bit `value`; duplicate or cross-kind identities are refused.
+32-bit `value`; optional `clocks` edits target Type-0 JR/DCTPQ/delta-clock utilities
+with their protocol-bounded integer `value`; duplicate or cross-kind identities are refused.
 Optional `timing` edits have original `packet`/`word` and exact decimal
-`hostTime`. An event may have both a time edit and a note/value edit; duplicate
+`hostTime`. Optional `removed` lists `{ packet, word }` identities excluded from the derived
+stream without shifting original packet/word addresses (removed identities cannot carry other edits).
+Optional `inserted` lists `{ id: "ins-N", hostTime, source, words }` single-message native UMP
+entries emitted with `timestampOrigin: "inserted"` and omitting `recordedHostTime` and `recordedTimestampOrigin`.
+An event may have both a time edit and a note/value edit; duplicate
 time identities are refused separately.
 
 
@@ -316,5 +333,9 @@ members' original timestamps in one revision, retaining other timing, pitch,
 velocity and expression edits. Original words, source routes, equal-time order,
 WAV and recorded provenance remain unchanged. Audition, returned arrangement
 variants, portable save/reopen and native export use the existing timing overlay.
-This is event-group retiming, not automatic musical ownership, live clock sync,
-audio time stretching, native event insertion/deletion or MIDI2 Clip import.
+This is explicit event-group retiming. For unambiguous MIDI2 NoteOn/NoteOff pairs and
+per-note followers, use `:select-voice` / `:voice-*` / `:remove-voice`; for native message
+insertion/removal, use `:insert-*` / `:remove-event`; for embedded JR/DCTPQ/delta clocks,
+use `:clocks` / `:clock-value` / `:jr-clock` / `:jr-timestamp` / `:dctpq` / `:delta-clock` /
+`:insert-clock` / `:strip-clocks`. Standalone MIDI2 Clip import is documented in
+[MIDI-CLIP.md](MIDI-CLIP.md). Live clock sync and audio time stretching remain out of scope.

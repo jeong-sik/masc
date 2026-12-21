@@ -1,30 +1,10 @@
-import { validateRenderClock } from './render-midi-clock.mjs'
+import { practiceUnsigned, validatePracticeMetadata } from './capture-time.mjs'
 import { exactSeconds } from './exact-time.mjs'
 import { validateSound } from './project-sound.mjs'
+import { validateUmpEdits } from './ump-source.mjs'
 
 export const practicePartNames = Object.freeze({ receipt: 'take.json', context: 'context.json', arm: 'armed.json', events: 'events.jsonl' })
-export function practiceUnsigned(value, maximum = 0xffffffffffffffffn) {
-  if (typeof value !== 'string' || !/^(0|[1-9][0-9]*)$/.test(value) || BigInt(value) > maximum) throw new Error('Invalid practice host/frame/packet counter')
-  return BigInt(value)
-}
-export function validatePracticeMetadata(value) {
-  validateRenderClock(value?.renderClock)
-  const input = value.input
-  if (input?.kind !== 'midi-input' || input.schemaVersion !== 1 || input.protocol !== 2
-      || typeof input.source?.id !== 'string' || !Number.isInteger(Number(input.source.id))
-      || String(Number(input.source.id)) !== input.source.id || Number(input.source.id) < -2147483648 || Number(input.source.id) > 2147483647
-      || typeof input.source.name !== 'string') throw new Error('Invalid practice MIDI source')
-  const clock = input.clock, output = value.renderClock.clock
-  if (clock?.kind !== 'mach-host-time' || ![clock.numer, clock.denom].every(n => Number.isInteger(n) && n > 0 && n <= 0xffffffff)
-      || BigInt(clock.numer) * BigInt(output.denom) !== BigInt(output.numer) * BigInt(clock.denom)) throw new Error('Practice host timebases disagree')
-  const count = practiceUnsigned(value.packets), frames = practiceUnsigned(value.renderedFrames)
-  if (frames < practiceUnsigned(value.renderClock.anchor.frame)) throw new Error('Practice render total precedes its anchor')
-  if (!value.midiTime || Object.keys(value.midiTime).length !== 2) throw new Error('Invalid practice MIDI bounds')
-  const { first, last } = value.midiTime
-  if ((first === null) !== (last === null) || (count > 0n) !== (first !== null)
-      || first !== null && practiceUnsigned(first) > practiceUnsigned(last)) throw new Error('Practice packet count disagrees with its time bounds')
-  return value
-}
+export { practiceUnsigned, validatePracticeMetadata }
 export function practiceRange(asset) {
   const meta = validatePracticeMetadata(asset.metadata), render = meta.renderClock
   const anchor = practiceUnsigned(render.anchor.hostTime), first = meta.midiTime.first === null ? anchor : practiceUnsigned(meta.midiTime.first)
@@ -32,7 +12,18 @@ export function practiceRange(asset) {
   const n = frames * 1_000_000_000n * BigInt(render.clock.denom), d = BigInt(render.sampleRate) * BigInt(render.clock.numer)
   const renderEnd = anchor + (n + d - 1n) / d
   const midiEnd = meta.midiTime.last === null ? anchor : practiceUnsigned(meta.midiTime.last) + 1n
-  return { origin: String(origin), extent: String((renderEnd > midiEnd ? renderEnd : midiEnd) - origin) }
+  let originBound = origin, after = renderEnd > midiEnd ? renderEnd : midiEnd
+  for (const edit of asset.ump?.timing ?? []) {
+    const tick = practiceUnsigned(edit.hostTime)
+    if (tick < originBound) originBound = tick
+    if (tick + 1n > after) after = tick + 1n
+  }
+  for (const entry of asset.ump?.inserted ?? []) {
+    const tick = practiceUnsigned(entry.hostTime)
+    if (tick < originBound) originBound = tick
+    if (tick + 1n > after) after = tick + 1n
+  }
+  return { origin: String(originBound), extent: String(after - originBound) }
 }
 export function practiceRegionTime(asset, { offset, extent, sourceDivisor }) {
   const range = practiceRange(asset), clock = asset.metadata.renderClock.clock
@@ -62,5 +53,13 @@ export function validatePracticeSource(asset) {
   }
   practiceRange(asset)
   if (asset.metadata.packets === '0') throw new Error('Practice source contains no MIDI packets to arrange')
+  if (asset.ump !== undefined) {
+    validateUmpEdits(asset.ump, asset.parts.events.sha256)
+    for (const entry of asset.ump.inserted ?? []) {
+      if (entry.source !== asset.metadata.input.source.id) {
+        throw new Error('Inserted practice UMP message must keep the recorded input source ID')
+      }
+    }
+  }
   return asset
 }

@@ -36,6 +36,12 @@ export function validateCapturedSourceParts(asset) {
   }
   validateCaptureManifest(asset.manifest)
   validateUmpEdits(asset.ump, asset.parts.midi.sha256)
+  if (asset.ump?.inserted?.length) {
+    const allowed = new Set(asset.manifest.midiSources.map(source => source.id))
+    for (const entry of asset.ump.inserted) {
+      if (!allowed.has(entry.source)) throw new Error('Inserted UMP message names an unknown capture source')
+    }
+  }
   if (asset.recording?.correction !== undefined) recordingCorrectionCapture(asset.recording.correction, asset.manifest)
   return asset
 }

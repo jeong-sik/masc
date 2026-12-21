@@ -1,10 +1,13 @@
 # MIDI/audio region arrangements
 
-`:edit-ump [ASSET]` opens a captured take for native MIDI2 absolute-pitch,
-16-bit velocity and exact-onset voicing experiments. Original UMP indices,
-expression and clocks remain intact. Return an independent overlay asset,
-audition through the same native source preparation, and save/reopen or export
-its original/edited packets. See [the native UMP workflow](UMP-SOURCE.md).
+`:edit-ump [ASSET]` opens a captured or raw practice take for native MIDI2 absolute-pitch,
+16-bit velocity, exact-onset voicing, automatic voice pairing, message insertion/removal,
+and embedded JR/delta-clock editing. Original UMP indices, expression and clocks remain intact.
+Return an independent overlay asset, audition through the same native source preparation,
+and save/reopen or export its original/edited packets. (On raw practice takes, Attribute 3 pitch
+overrides and per-note messages play over external MIDI2 `:midi-source` bindings and are scored
+by `:practice-evaluate`; internal SoundFont/VST playback and `:practice-midi` use key-index notes only.)
+See [the native UMP workflow](UMP-SOURCE.md).
 
 The terminal arrangement editor opens with `masc-alphatex --arrange`, the score
 view's `a` key, or `--project song.json` for a saved arrangement. It arranges

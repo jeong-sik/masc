@@ -130,18 +130,18 @@ function WorkshopSession(props: Props) {
   }
 
   function receiptText() {
-    if (conflict) return '작업 번호는 같지만 질문이나 제출 범위를 확인할 수 없어요. 기존 요청을 먼저 확인해 주세요.'
+    if (conflict) return '작업 번호는 같지만 질문이나 제출 범위를 확인할 수 없습니다. 기존 요청을 먼저 확인해 주세요.'
     switch (receipt?.state) {
-      case 'sending': return '접수 결과를 기다리고 있어요.'
-      case 'queued': return '서버가 요청을 받았어요. 플러그인이 처리할 차례를 기다려요.'
-      case 'running': return '플러그인이 요청을 확인하고 있어요. 아직 제작 시작은 확인되지 않았어요.'
-      case 'unverified': return '접수 응답을 확인하지 못했어요. 같은 요청을 다시 보내지 않고 결과만 조회할 수 있어요.'
-      case 'unknown': return ended ? null : '접수 결과가 불분명해요. 담당자가 작업 번호를 확인할 때까지 같은 질문을 다시 의뢰하지 마세요.'
+      case 'sending': return '접수 결과를 기다리고 있습니다.'
+      case 'queued': return '서버가 요청을 받았습니다. 플러그인이 처리할 차례를 기다립니다.'
+      case 'running': return '플러그인이 요청을 확인하고 있습니다. 아직 제작 시작은 확인되지 않았습니다.'
+      case 'unverified': return '접수 응답을 확인하지 못했습니다. 같은 요청을 다시 보내지 않고 결과만 조회할 수 있습니다.'
+      case 'unknown': return ended ? null : '접수 결과가 불분명합니다. 담당자가 작업 번호를 확인할 때까지 같은 질문을 다시 의뢰하지 마세요.'
       case 'rejected': return receipt.reason
       case 'confirmed': {
-        if (receipt.reused) return '같은 질문의 기존 작업을 찾았어요. 새로 의뢰하지 않았어요.'
+        if (receipt.reused) return '같은 질문의 기존 작업을 찾았습니다. 새로 의뢰하지 않았습니다.'
         if (progress) return null
-        return receipt.ended ? '작업이 종료됐어요. 자세한 결과를 확인해 주세요.' : '작업이 등록됐어요. 진행 기록을 기다리고 있어요.'
+        return receipt.ended ? '작업이 종료되었습니다. 자세한 결과를 확인해 주세요.' : '작업이 등록되었습니다. 진행 기록을 기다리고 있습니다.'
       }
       case undefined: return null
     }
@@ -170,7 +170,7 @@ function WorkshopSession(props: Props) {
           </button>
         </div>
         ${props.unavailable && html`<p className="lw-warning" role="status">${props.unavailable}</p>`}
-        ${stale && (browsing || related.length > 0) && html`<p role="status" className="lw-warning">최근 문서를 모두 확인하지 못했어요. 이전 목록을 표시합니다.</p>`}
+        ${stale && (browsing || related.length > 0) && html`<p role="status" className="lw-warning">최근 문서를 모두 확인하지 못했습니다. 이전 목록을 표시합니다.</p>`}
         ${browsing ? html`<${LibraryPanel} library=${library} query=${query} change=${setQuery}
           refresh=${props.refresh} draft=${enabled && editing ? begin : null} />`
         : history && !attempt ? html`
@@ -179,7 +179,7 @@ function WorkshopSession(props: Props) {
             <button type="button" className="btn-ghost" onClick=${props.refresh}>다시 읽기</button>
           </div>
           <p>${runs.length ? `진행·확인 대기 ${pending}건 · 종료 ${runs.length - pending}건`
-            : '지금 표시할 작업이 없어요. 새로 만들기에서 질문을 작성하세요.'}</p>
+            : '지금 표시할 작업이 없습니다. 새로 만들기에서 질문을 작성하세요.'}</p>
         ` : editing ? html`
           <form onSubmit=${(e: FormEvent) => { e.preventDefault(); if (canReview) setReviewing(true) }}>
             <h2><label htmlFor=${inputId}>${offer.title}</label></h2>
@@ -208,18 +208,18 @@ function WorkshopSession(props: Props) {
               </div>`}
               <div className="lw-row">
                 <small id=${`${inputId}-hint`}>${count > offer.max
-                  ? `${count - offer.max}자를 줄여 주세요.` : '다음 화면에서 비용과 제출 범위를 확인해요.'}</small>
+                  ? `${count - offer.max}자를 줄여 주세요.` : '다음 화면에서 비용과 제출 범위를 확인합니다.'}</small>
                 <button type="submit" className="btn-primary" disabled=${!canReview}>의뢰 내용 확인 →</button>
               </div>
             </div>
           </form>
         ` : !attempt ? html`
           <section className="lw-confirm" aria-label="의뢰 확인">
-            <h2 ref=${confirm} tabIndex=${-1}>이 질문으로 시작할까요?</h2>
+            <h2 ref=${confirm} tabIndex=${-1}>이 질문으로 시작하시겠습니까?</h2>
             <b className="lw-topic">${draft.trim()}</b>
             <div className="lw-scope"><strong>모델 비용</strong><p>${costNote}</p>
               <strong>제출과 공개</strong><p>${submissionNote(offer.scope)}</p>
-              <strong>결과 받기</strong><p>이 작업실에서 확인해요. Discord로는 보내지 않아요.</p>
+              <strong>결과 받기</strong><p>이 작업실에서 확인합니다. Discord로는 보내지 않습니다.</p>
             </div>
             <div className="lw-row">
               <button type="button" className="btn-ghost" onClick=${() => edit(false)}>돌아가서 수정</button>

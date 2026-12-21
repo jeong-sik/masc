@@ -312,7 +312,7 @@ function TokensBody(props: {
       </div>
       ${hours.kind === 'hours'
         ? html`<${HourChart} hours=${hours.hours} bucketMinutes=${hours.bucketMinutes} />`
-        : html`<p className="qo-note">이 서버는 시간당 기록을 보내지 않아요.</p>`}
+        : html`<p className="qo-note">이 서버는 시간당 기록을 보내지 않습니다.</p>`}
       ${hours.kind === 'hours' && table && html`
         <${DataTable}
           caption="시간당 토큰"

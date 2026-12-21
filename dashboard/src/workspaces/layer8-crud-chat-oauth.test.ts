@@ -315,8 +315,8 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
     input.form!.querySelector<HTMLButtonElement>('button[type=submit]')!.click()
     await vi.waitFor(() => expect(requests).toEqual([configured]))
     await vi.waitFor(() => expect(container.textContent).toContain(refusal
-      ? 'runtime.toml 변경이 거절됐어요.'
-      : 'runtime.toml의 저장 여부를 확인하지 못했어요.'))
+      ? 'runtime.toml 변경이 거절되었습니다.'
+      : 'runtime.toml의 저장 여부를 확인하지 못했습니다.'))
     expect(requests).toEqual([configured])
     expect(runtimeTomlSourceGeneration.peek()).toBe(generation + (refusal ? 0 : 1))
   })
@@ -515,8 +515,8 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
     await vi.waitFor(() => {
       expect(runtimeTomlSourceGeneration.peek()).toBe(sourceGenerationBefore + 2)
       const warning = container.querySelector('[role="status"]')?.textContent
-      expect(warning).toContain('디스크 기록을 확인하지 못했어요')
-      expect(warning).toContain('Exact Output 레인은 서버를 다시 시작해야 적용돼요')
+      expect(warning).toContain('디스크 기록을 확인하지 못했습니다')
+      expect(warning).toContain('Exact Output 레인은 서버를 다시 시작해야 적용됩니다')
     })
   })
 
@@ -714,7 +714,7 @@ candidates = ["safe.model"]
       expected_source_revision: source.source_revision,
     }]))
 
-    await vi.waitFor(() => expect(container.textContent).toContain('저장 여부를 확인하지 못했어요'))
+    await vi.waitFor(() => expect(container.textContent).toContain('저장 여부를 확인하지 못했습니다'))
     expect(saves).toHaveLength(1)
     readUnavailable = true
     button('강제 프로브').click()
@@ -840,7 +840,7 @@ candidates = ["safe.model"]
       })
       expect(saves).toEqual([])
       expect(container.querySelector('[data-testid="lane-cas-conflict"]')?.textContent)
-        .toContain('다른 저장 요청이 원본에 영향을 줄 수 있어요')
+        .toContain('다른 저장 요청이 원본에 영향을 줄 수 있습니다')
 
       preview.click()
       await vi.waitFor(() => expect(previews).toHaveLength(2))
@@ -930,7 +930,7 @@ candidates = ["safe.model"]
         keeper_name: 'fixture-keeper', runtime_id: null,
         expected_assignment_revision: { state: 'runtime_config_present', source_revision, assignment: { state: 'missing' } },
       }])
-      expect(shellToasts.peek().at(-1)).toMatchObject({ tone: 'info', message: '이미 요청한 값으로 배정되어 있어요.' })
+      expect(shellToasts.peek().at(-1)).toMatchObject({ tone: 'info', message: '이미 요청한 값으로 배정되어 있습니다.' })
       expect(shellToasts.peek().at(-1)?.id).not.toBe(priorToast)
     })
     expect(runtimeTomlSourceGeneration.peek()).toBe(generation)

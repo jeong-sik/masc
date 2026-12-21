@@ -140,7 +140,7 @@ export function KeeperWaitingStrip(props: {
         ${summary && html`<span className="kp-pill" data-tone=${pending ? 'warn' : 'idle'}>${summary}</span>`}
         ${total === 0 && html`<span className="kp-pill">대기 목록</span>`}
         ${inventory.oldest_age_seconds !== null && html`
-          <span className="kp-pill" title="실제로 기다리는 항목 중 가장 오래된 것의 나이예요. 시각이 안 된 예약은 세지 않아요.">
+          <span className="kp-pill" title="실제로 기다리는 항목 중 가장 오래된 것의 나이입니다. 시각이 안 된 예약은 세지 않습니다.">
             가장 오래 ${formatElapsedCompact(inventory.oldest_age_seconds)}
           </span>
         `}

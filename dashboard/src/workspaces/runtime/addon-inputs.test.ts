@@ -354,7 +354,7 @@ describe('AddonInputsSection (non-lane_output editing & removal)', () => {
     // Cross-kind id held by msx_capture stays blocked
     fireEvent.input(idInput(), { target: { value: 'screen' } })
     expect(submit().disabled).toBe(true)
-    expect(submit().title).toBe('그 id 는 다른 종류의 입력이 쓰고 있어요.')
+    expect(submit().title).toBe('그 id 는 다른 종류의 입력이 쓰고 있습니다.')
 
     fireEvent.input(idInput(), { target: { value: 'snap-1' } })
     expect(submit().textContent?.trim()).toBe('소스 추가')
@@ -591,7 +591,7 @@ describe('AddonRecordsSection (DOM)', () => {
     fireEvent.input(pathsArea, { target: { value: 'lib/\ndocs/' } })
     fireEvent.input(idInput, { target: { value: 'notes' } })
     expect(submit().disabled).toBe(true)
-    expect(submit().title).toBe('그 id 는 다른 종류의 기록 권한이 쓰고 있어요.')
+    expect(submit().title).toBe('그 id 는 다른 종류의 기록 권한이 쓰고 있습니다.')
 
     fireEvent.input(idInput, { target: { value: 'code' } })
     expect(submit().disabled).toBe(false)
@@ -821,7 +821,7 @@ describe('AddonDeclarationCard (binding.records CAS & runId independence)', () =
     // Non-422 refusal shows error notice without opening raw TOML editor.
     mode = 'bad_request'
     await act(async () => { powerBtn().click() })
-    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('enabled 를 바꾸지 못했어요'))
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('enabled 를 바꾸지 못했습니다'))
     expect(container.querySelector('textarea[aria-label="선언 TOML"]')).toBeNull()
     expect(editCalls.at(-1)).toEqual({ kind: 'set_enabled', enabled: false })
     expect(saveCalls).toHaveLength(0)
@@ -831,7 +831,7 @@ describe('AddonDeclarationCard (binding.records CAS & runId independence)', () =
     fireEvent.input(runInput(), { target: { value: 'study' } })
     await act(async () => { moveBtn().click() })
     await vi.waitFor(() => expect(container.querySelector('textarea[aria-label="선언 TOML"]')).not.toBeNull())
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('run_id 를 대신 바꾸지 못했어요')
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('run_id 를 대신 바꾸지 못했습니다')
     expect(runInput().value).toBe('study')
     expect(editCalls.at(-1)).toEqual({ kind: 'set_run_id', run_id: 'study' })
     expect(saveCalls).toHaveLength(0)

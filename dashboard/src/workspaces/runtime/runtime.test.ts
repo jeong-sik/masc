@@ -1035,7 +1035,7 @@ describe('workspaces/runtime', () => {
     const claudeRow = container.querySelector('[data-testid="qo-runtime-claude_sub.sonnet"]')!
     expect(claudeRow.textContent).toContain('턴 35')
     expect(claudeRow.textContent).toContain('오류 3')
-    expect(container.querySelector('[data-testid="qo-tokens"]')!.textContent).toContain('이 서버는 시간당 기록을 보내지 않아요')
+    expect(container.querySelector('[data-testid="qo-tokens"]')!.textContent).toContain('이 서버는 시간당 기록을 보내지 않습니다')
   })
 
   it('shows Quotas to an Admin as three tabs and moves between them by path', async () => {
@@ -3081,7 +3081,7 @@ describe('workspaces/runtime', () => {
       await act(() => button('저장').click())
       await vi.waitFor(() => expect(saves).toHaveLength(1))
       await vi.waitFor(() => expect(card().querySelector('textarea')).toBeNull())
-      expect(card().textContent).toContain('저장했어요')
+      expect(card().textContent).toContain('저장했습니다')
     } finally { restore() }
   })
 
@@ -3647,7 +3647,7 @@ describe('workspaces/runtime', () => {
     // once reloaded, 빼기 is offered on the file-backed entry while wire-join overwrite stays blocked.
     writeElsewhere([{ source_id: 'scores', kind: 'msx_capture' }])
     await act(() => removes()[0]!.click())
-    await vi.waitFor(() => expect(alert()).toContain('파일이 그사이 바뀌어서 입력 scores 를 고치지 않았어요'))
+    await vi.waitFor(() => expect(alert()).toContain('파일이 그사이 바뀌어서 입력 scores 를 고치지 않았습니다'))
     expect(edits).toEqual([])
     expect(saves).toEqual([])
     // What is shown is the file as it is now.
@@ -3677,7 +3677,7 @@ describe('workspaces/runtime', () => {
     }
     await choose('producer / runs')
     await act(() => joinButton().click())
-    await vi.waitFor(() => expect(alert()).toContain('파일이 그사이 바뀌어서 저장하지 않았어요'))
+    await vi.waitFor(() => expect(alert()).toContain('파일이 그사이 바뀌어서 저장하지 않았습니다'))
     expect(edits).toHaveLength(1)
     expect(saves).toHaveLength(1)
     await vi.waitFor(() => expect(rows()).toEqual(['screen:file_only']))
@@ -3757,7 +3757,7 @@ describe('workspaces/runtime', () => {
     await choose('producer · 출력 전체')
     await typeId('scores')
     await act(() => joinButton().click())
-    await vi.waitFor(() => expect(alert()).toContain('입력을 고치지 못했어요'))
+    await vi.waitFor(() => expect(alert()).toContain('입력을 고치지 못했습니다'))
     expect(saves).toEqual([])
     expect(idField().value).toBe('scores')
     expect(joinButton().textContent?.trim()).toBe('선 옮기기')
@@ -3873,7 +3873,7 @@ describe('workspaces/runtime', () => {
     await choose('producer / runs')
     await typeId('screen')
     expect(joinButton().disabled).toBe(true)
-    expect(joinButton().title).toBe('그 id 는 다른 종류의 입력이 쓰고 있어요.')
+    expect(joinButton().title).toBe('그 id 는 다른 종류의 입력이 쓰고 있습니다.')
   })
 
   it('gives the declaration card to an admin session only', async () => {

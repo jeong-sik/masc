@@ -448,7 +448,7 @@ function ProvenancePill(): ReactElement {
         </span>
         <span className=${`ap-prov-label${quiet ? ' sr-only' : ''}`}>${resolved}</span>
         ${buildInfo.mismatched && html`
-          <span className="ap-prov-drift-dot" title="서버와 대시보드 번들이 다른 소스에서 나왔어요" aria-hidden="true">•</span>
+          <span className="ap-prov-drift-dot" title="서버와 대시보드 번들이 다른 소스에서 나왔습니다" aria-hidden="true">•</span>
         `}
       </button>
 
@@ -466,7 +466,7 @@ function ProvenancePill(): ReactElement {
           </dl>
           ${buildInfo.mismatched && html`
             <div className="ap-prov-mismatch" role="status">
-              서버와 대시보드 번들이 다른 소스에서 나왔어요. 새로고침해도 같으면 scripts/install-local-build.sh 로 둘을 같은 커밋에서 다시 설치하세요.
+              서버와 대시보드 번들이 다른 소스에서 나왔습니다. 새로고침해도 같으면 scripts/install-local-build.sh 로 둘을 같은 커밋에서 다시 설치하세요.
             </div>
           `}
           <div className="ap-prov-actions">

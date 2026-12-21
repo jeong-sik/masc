@@ -135,7 +135,7 @@ function WorldCaptureReadout({ keeper, turnRef, replyId, source }: ReplyLocation
       return html`<p className="kpt-formation-note" role="status">월드 메모리 기록을 확인하는 중…</p>`
     case 'unavailable':
       return html`
-        <p className="kpt-formation-note" role="status">답변 당시 기록을 확인할 수 없어요.</p>
+        <p className="kpt-formation-note" role="status">답변 당시 기록을 확인할 수 없습니다.</p>
         ${read.retryable && html`<button type="button" className="btn-ghost kpt-formation-trigger" onClick=${() => {
           setRead({ kind: 'loading' })
           setAttempt(value => value + 1)

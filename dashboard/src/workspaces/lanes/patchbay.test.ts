@@ -5955,7 +5955,7 @@ describe('PatchbayRack DOM integration', () => {
       fireEvent.click(socket, { shiftKey: true })
     })
     expect(shellToasts.peek().filter((t) => t.id > toastMark).map((t) => t.message))
-      .toEqual(['이 잭은 지금 울릴 수 없어요. 통과 미리보기도 없어요.'])
+      .toEqual(['이 잭은 지금 울릴 수 없어요. 통과 미리보기도 없습니다.'])
     expect(container.querySelector('[data-testid="patchbay-cable-b1-submits-to-r1"]')?.getAttribute('data-pulsing')).not.toBe('true')
     expect(socket.getAttribute('title')).not.toContain('통과 미리보기')
   })

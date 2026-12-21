@@ -1515,7 +1515,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           ...m,
           streamNotices: appendStreamNotice(m.streamNotices, {
             kind: 'checkpoint',
-            text: message ?? '턴이 체크포인트에서 멈췄고 이어서 진행해요.',
+            text: message ?? '턴이 체크포인트에서 멈췄고 이어서 진행합니다.',
           }),
         }), 'Streaming')
       },
@@ -2712,7 +2712,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
         setBtw((cur) => ({
           ...cur,
           status: 'error',
-          error: '작업이 끝나기 전에 스트림 연결이 끊어졌어요.',
+          error: '작업이 끝나기 전에 스트림 연결이 끊어졌습니다.',
         }))
       } else {
         const rec = await recoverCutReplyFromJournal(targetKeeper, operationId, { ownership: keeper.ownership })
@@ -2724,7 +2724,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
             reply: rec.value.text || cur.reply,
             error: rec.value.state === 'Succeeded' ? null
               : rec.value.failureDetail ?? acceptedReplyState(rec.value.state).detail
-                ?? '작업이 끝나기 전에 스트림 연결이 끊어졌어요.',
+                ?? '작업이 끝나기 전에 스트림 연결이 끊어졌습니다.',
           }))
         } else if (rec.error.kind !== 'aborted' && rec.error.kind !== 'epoch_stale') {
           setBtw((cur) => ({
@@ -4611,7 +4611,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
         <${ErrorBoundary} label="답변의 근거" fallback=${() => html`
           <aside className="kp-companion">
             <div className="kp-companion-head">
-              <span role="alert">답변의 근거를 불러오지 못했어요.</span>
+              <span role="alert">답변의 근거를 불러오지 못했습니다.</span>
               <button type="button" className="btn-ghost" onClick=${closeReplyEvidence}>닫기</button>
             </div>
           </aside>

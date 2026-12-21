@@ -102,9 +102,9 @@ const wrongInstallation: Notice = { tone: 'err', text: '선택한 설치의 파�
 
 function savedText(receipt: DeclarationReceipt): string {
   const written = receipt.state === 'unchanged'
-    ? '파일이 이미 같은 내용이에요.'
-    : '저장했어요. 서버가 설정을 다시 읽으면 반영돼요.'
-  return receipt.unconfirmed === null ? written : `${written} 디스크에 남았는지는 확인하지 못했어요: ${receipt.unconfirmed}`
+    ? '파일이 이미 같은 내용입니다.'
+    : '저장했습니다. 서버가 설정을 다시 읽으면 반영됩니다.'
+  return receipt.unconfirmed === null ? written : `${written} 디스크에 남았는지는 확인하지 못했습니다: ${receipt.unconfirmed}`
 }
 
 function WiringOptions({ guided, children }: { readonly guided: boolean; readonly children: ReactNode }) {
@@ -113,7 +113,7 @@ function WiringOptions({ guided, children }: { readonly guided: boolean; readonl
     <details className="lw-advanced">
       <summary>고급 연결 · 실행 그룹과 입력 변경</summary>
       <div className="lw-stack">
-        <small>같은 그룹에 속한 플러그인은 허용된 결과를 주고받을 수 있어요. 그룹을 옮기면 기존 연결이나 구독이 끊길 수 있습니다.</small>
+        <small>같은 그룹에 속한 플러그인은 허용된 결과를 주고받을 수 있습니다. 그룹을 옮기면 기존 연결이나 구독이 끊길 수 있습니다.</small>
         ${children}
       </div>
     </details>
@@ -237,7 +237,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
    */
   const save = async (
     from: DeclarationDocument, sourceText: string,
-    afterConflict = ' 파일이 그사이 바뀌었어요. 다시 읽으면 여기서 고친 글은 사라져요.',
+    afterConflict = ' 파일이 그사이 바뀌었습니다. 다시 읽으면 여기서 고친 글은 사라집니다.',
   ): Promise<boolean> => {
     const startEpoch = currentSessionEpoch()
     const res = await apiMutate<DeclarationReceipt>('POST', DECLARATION_PATH, {
@@ -290,10 +290,10 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       if (edited.error.stale) return
       if (edited.error.uneditableForm) {
         show(document)
-        setNotice({ tone: 'err', text: `enabled 를 대신 바꾸지 못했어요(${edited.error.message}). 아래 글에서 직접 고쳐 주세요.` })
+        setNotice({ tone: 'err', text: `enabled 를 대신 바꾸지 못했습니다(${edited.error.message}). 아래 글에서 직접 고쳐 주세요.` })
         return
       }
-      setNotice({ tone: 'err', text: `enabled 를 바꾸지 못했어요: ${edited.error.message}` })
+      setNotice({ tone: 'err', text: `enabled 를 바꾸지 못했습니다: ${edited.error.message}` })
       return
     }
     await save(document, edited.value)
@@ -309,10 +309,10 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       if (edited.error.stale) return
       if (edited.error.uneditableForm) {
         show(document)
-        setNotice({ tone: 'err', text: `run_id 를 대신 바꾸지 못했어요(${edited.error.message}). 아래 글에서 직접 고쳐 주세요.` })
+        setNotice({ tone: 'err', text: `run_id 를 대신 바꾸지 못했습니다(${edited.error.message}). 아래 글에서 직접 고쳐 주세요.` })
         return
       }
-      setNotice({ tone: 'err', text: `run_id 를 바꾸지 못했어요: ${edited.error.message}` })
+      setNotice({ tone: 'err', text: `run_id 를 바꾸지 못했습니다: ${edited.error.message}` })
       return
     }
     // A move the server refused keeps the name, to be sent again.
@@ -324,7 +324,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const inputRows = seen === null ? null : fileBinding === null ? null : inputRowsOf(fileBinding, props.inputs.workerBinding)
   const recordRows = seen === null || fileBinding === null ? null : recordRowsOf(fileBinding, props.inputs.workerBinding)
   const inputCandidates = declaredRun === null ? [] : props.inputs.candidatesOf(declaredRun)
-  const inputsLocked = busy ? '요청을 처리하는 중이에요.' : dirty ? '고친 글을 먼저 저장하거나 닫아 주세요.' : null
+  const inputsLocked = busy ? '요청을 처리하는 중입니다.' : dirty ? '고친 글을 먼저 저장하거나 닫아 주세요.' : null
 
   /**
    * Like the switch, an input change reads the file as it is now. The server changes the one entry in that text
@@ -344,7 +344,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       const recordChange = isRecordChange(change)
       const subject = recordChange ? '기록 권한' : '입력'
       if (document.binding === null) {
-        setNotice({ tone: 'err', text: `서버가 지금 파일을 읽지 못해서 ${subject}을 고치지 않았어요. 「열기」로 글을 고쳐 주세요.` })
+        setNotice({ tone: 'err', text: `서버가 지금 파일을 읽지 못해서 ${subject}을 고치지 않았습니다. 「열기」로 글을 고쳐 주세요.` })
         return
       }
       const entryMoved = (change.kind === 'replace_source' || change.kind === 'remove_source')
@@ -356,7 +356,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       // Record grants and non-lane_output sources are not scoped to the run's live output candidates.
       const runMoved = isLaneOutputChange(change) && document.runId !== shownRun
       if (entryMoved || runMoved) {
-        setNotice({ tone: 'err', text: `파일이 그사이 바뀌어서 ${subject} ${change.sourceId} 를 고치지 않았어요. 바뀐 내용을 확인하고 다시 눌러 주세요.` })
+        setNotice({ tone: 'err', text: `파일이 그사이 바뀌어서 ${subject} ${change.sourceId} 를 고치지 않았습니다. 바뀐 내용을 확인하고 다시 눌러 주세요.` })
         return
       }
       const edited = await requestEditedText(document.sourceText, change)
@@ -364,19 +364,19 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
         if (edited.error.stale) return
         if (edited.error.uneditableForm) {
           show(document)
-          setNotice({ tone: 'err', text: `이 선언의 ${subject}은 여기서 대신 고치지 못해요(${edited.error.message}). 아래 글에서 직접 고쳐 주세요.` })
+          setNotice({ tone: 'err', text: `이 선언의 ${subject}은 여기서 대신 고치지 못합니다(${edited.error.message}). 아래 글에서 직접 고쳐 주세요.` })
           return
         }
-        setNotice({ tone: 'err', text: `${subject}을 고치지 못했어요: ${edited.error.message}` })
+        setNotice({ tone: 'err', text: `${subject}을 고치지 못했습니다: ${edited.error.message}` })
         return
       }
-      saved = await save(document, edited.value, ' 파일이 그사이 바뀌어서 저장하지 않았어요.')
+      saved = await save(document, edited.value, ' 파일이 그사이 바뀌어서 저장하지 않았습니다.')
       if (saved) return
       // The save was refused: what is shown is read again, and the change is not sent a second time.
       const now = await fetchDocument('refresh')
       if (now !== null) follow(now)
       // What the server said of the save stays; that the file could not be read again is added to it.
-      else setNotice((held) => ({ tone: 'err', text: `${held === null ? '저장하지 않았어요.' : held.text} 파일을 다시 읽지도 못했어요. 새로고침한 뒤 다시 해 주세요.` }))
+      else setNotice((held) => ({ tone: 'err', text: `${held === null ? '저장하지 않았습니다.' : held.text} 파일을 다시 읽지도 못했습니다. 새로고침한 뒤 다시 해 주세요.` }))
     })
     return saved
   }
@@ -457,13 +457,13 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
         if (edited.error.stale) return
         if (edited.error.uneditableForm) {
           show(document)
-          setNotice({ tone: 'err', text: `이 선언은 여기서 대신 고치지 못해요(${edited.error.message}). 아래 TOML에서 직접 고쳐 주세요.` })
+          setNotice({ tone: 'err', text: `이 선언은 여기서 대신 고치지 못합니다(${edited.error.message}). 아래 TOML에서 직접 고쳐 주세요.` })
           return
         }
-        setNotice({ tone: 'err', text: `선언을 고치지 못했어요: ${edited.error.message}` })
+        setNotice({ tone: 'err', text: `선언을 고치지 못했습니다: ${edited.error.message}` })
         return
       }
-      saved = await save(document, edited.value, ' 파일이 그사이 바뀌어서 저장하지 않았어요.')
+      saved = await save(document, edited.value, ' 파일이 그사이 바뀌어서 저장하지 않았습니다.')
       if (!saved) {
         const now = await fetchDocument('refresh')
         if (now !== null) follow(now)
@@ -499,7 +499,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       `}
       ${awaitsServer && html`
         <div className="dtable-absent" data-testid="addon-declaration-awaits-server">
-          파일은 ${enabledNow ? '켜짐' : '꺼짐'}이고, 서버는 아직 ${props.enabled ? '켜짐' : '꺼짐'}으로 알고 있어요. 서버가 설정을 다시 읽으면 바뀌어요.
+          파일은 ${enabledNow ? '켜짐' : '꺼짐'}이고, 서버는 아직 ${props.enabled ? '켜짐' : '꺼짐'}으로 알고 있습니다. 서버가 설정을 다시 읽으면 바뀝니다.
         </div>
       `}
       ${!open && seen && showWebhooks && html`
@@ -534,7 +534,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       <div className="rack-declaration-run" data-testid="addon-declaration-run">
         <span>현재 그룹 <span className="mono">${runNow ?? '기록 없음'}</span></span>
         ${runNow !== null && props.run.applied !== null && runNow !== props.run.applied && html`
-          <span data-testid="addon-declaration-run-awaits-server">· 서버는 아직 <span className="mono">${props.run.applied}</span> 묶음으로 알고 있어요</span>
+          <span data-testid="addon-declaration-run-awaits-server">· 서버는 아직 <span className="mono">${props.run.applied}</span> 묶음으로 알고 있습니다</span>
         `}
         <span className="rack-declaration-run-move">
           <input type="text" list=${runListId} value=${runTarget} placeholder="옮길 묶음 이름" aria-label="옮길 묶음" disabled=${busy}

@@ -32,8 +32,8 @@ export interface CreateKeeperModalProps {
 // is changed later in the Keeper's Config tab.
 const RUNTIME_FIELD_KEY = 'runtime.assignments.runtime'
 const RUNTIME_LABEL = '런타임'
-const RUNTIME_NOT_OFFERED = '여기서는 런타임을 고를 수 없어요. 만든 뒤 Config 탭에서 골라 주세요.'
-const LATER_IN_CONFIG = '나머지 설정은 만든 뒤 Config 탭에서 바꿀 수 있어요.'
+const RUNTIME_NOT_OFFERED = '여기서는 런타임을 고를 수 없습니다. 만든 뒤 Config 탭에서 골라 주세요.'
+const LATER_IN_CONFIG = '나머지 설정은 만든 뒤 Config 탭에서 바꿀 수 있습니다.'
 const DIALOG_TITLE = '새 Keeper 만들기'
 
 function renderRuntimeEditor(
@@ -252,7 +252,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
           </label>
 
           ${loading
-            ? html`<div className="kp-empty" role="status">런타임 목록을 불러오는 중이에요…</div>`
+            ? html`<div className="kp-empty" role="status">런타임 목록을 불러오는 중입니다…</div>`
             : schema && html`
                 <div>
                   <div className="kp-field-row">

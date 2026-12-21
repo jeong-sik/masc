@@ -76,20 +76,20 @@ export function LibraryPanel({ library, query, change, draft, refresh }: Library
   return html`
     <section className="lw-library" aria-label="문서 찾아보기">
       <div className="lw-row">
-        <h2>먼저 찾아볼까요?</h2>
+        <h2>먼저 찾아보시겠습니까?</h2>
         ${library && html`<small>공개 ${library.published} · 작성 예정 ${library.items.length - library.published}</small>`}
       </div>
       <input type="search" className="ap-input" placeholder="예: 기어, Gear" value=${query}
         aria-label="문서 제목이나 영문 이름 검색"
         onInput=${(e: SyntheticEvent<HTMLInputElement>) => change(e.currentTarget.value)} />
       ${!library ? html`<div className="lw-row" role="status">
-        <p>문서 목록을 읽지 못했어요. 검색어는 그대로 두었어요.</p>
+        <p>문서 목록을 읽지 못했습니다. 검색어는 그대로 두었습니다.</p>
         <button type="button" className="btn-ghost" onClick=${refresh}>목록 다시 읽기</button>
       </div>` : html`
       <div className="lw-row"><span role="status">${query.trim() ? `검색 결과 ${results.length}개` : '전체 목록'}</span>
         <small>${formatTimestampKo(library.observedAt)} 기준</small>
       </div>
-      ${!results.length && html`<p>일치하는 제목이 없어요. 짧은 단어로 다시 찾아보세요.</p>`}
+      ${!results.length && html`<p>일치하는 제목이 없습니다. 짧은 단어로 다시 찾아보세요.</p>`}
       ${results.length > 0 && html`
         <ul className="lw-library-list">
           ${results.map(item => html`
@@ -104,7 +104,7 @@ export function LibraryPanel({ library, query, change, draft, refresh }: Library
             </li>`)}
         </ul>`}
       <div className="lw-row">
-        <small>공개 문서는 ${library.hostname}에서 열려요.</small>
+        <small>공개 문서는 ${library.hostname}에서 열립니다.</small>
         ${query.trim() && draft && html`<button type="button" className="btn-ghost"
           onClick=${() => draft(query.trim())}>검색어로 질문 쓰기</button>`}
       </div>

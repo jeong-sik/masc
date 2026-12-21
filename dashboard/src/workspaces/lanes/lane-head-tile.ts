@@ -236,7 +236,7 @@ export function LaneHeadPopover(props: LaneHeadPopoverProps) {
       <div className="lh-pop-section">
         <span className="lh-pop-label">종류</span>
         <p className="lh-pop-note" data-testid=${`${props.testId}-arch-note`}>
-          종류는 표시·분류용이에요. 신호 흐름은 바뀌지 않아요.
+          종류는 표시·분류용입니다. 신호 흐름은 바뀌지 않습니다.
         </p>
         <div className="lh-arch-grid">
           <button

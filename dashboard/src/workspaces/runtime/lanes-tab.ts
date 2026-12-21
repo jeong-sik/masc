@@ -349,12 +349,12 @@ type ConfigWriteReceipt = Awaited<ReturnType<typeof patchRuntimeAssignment>>
 function configCommitWarnings(receipt: CommittedRuntimeTomlConfig, kind: ConfigWriteKind): string[] {
   const { commit, application } = receipt
   const warnings = commit.warnings.map(warning => warning.detail)
-  if (commit.durability === 'unconfirmed') warnings.push(`디스크 기록을 확인하지 못했어요: ${commit.durability_detail}`)
-  if (application.routing.requires_restart) warnings.push('라우팅 변경은 서버를 다시 시작해야 적용돼요.')
+  if (commit.durability === 'unconfirmed') warnings.push(`디스크 기록을 확인하지 못했습니다: ${commit.durability_detail}`)
+  if (application.routing.requires_restart) warnings.push('라우팅 변경은 서버를 다시 시작해야 적용됩니다.')
   if (kind === 'lane-apply') {
     const registry = application.exact_output_registry
-    if (registry.status === 'unpublished') warnings.push('Exact Output 레인은 서버를 다시 시작해야 적용돼요.')
-    if (registry.status === 'kept') warnings.push(`Exact Output 레인은 이전 설정으로 실행돼요: ${registry.reason}`)
+    if (registry.status === 'unpublished') warnings.push('Exact Output 레인은 서버를 다시 시작해야 적용됩니다.')
+    if (registry.status === 'kept') warnings.push(`Exact Output 레인은 이전 설정으로 실행됩니다: ${registry.reason}`)
   }
   return warnings
 }
@@ -733,7 +733,7 @@ export function LanesTab(props: WorkspaceViewProps) {
     const wasEditing = laneEditActiveRef.current
     loadFailover(false, 'manual')
     if (wasEditing) {
-      setLaneCasConflict('다른 저장 요청이 원본에 영향을 줄 수 있어요. 새 원본에서 미리보기를 다시 확인하세요.')
+      setLaneCasConflict('다른 저장 요청이 원본에 영향을 줄 수 있습니다. 새 원본에서 미리보기를 다시 확인하세요.')
     }
   }, [sourceGeneration, mode, canAdminLocalConfig])
 
@@ -1138,13 +1138,13 @@ export function LanesTab(props: WorkspaceViewProps) {
           if (boundToScreen()) observedSourceGeneration.current = runtimeTomlSourceGeneration.peek()
         },
         beforeDispatch: () => {
-          if (!boundToScreen()) throw new Error('설정을 열었던 세션이 바뀌었어요.')
+          if (!boundToScreen()) throw new Error('설정을 열었던 세션이 바뀌었습니다.')
           dispatched = true
         },
       })
       if (!boundToScreen()) return
       if ('applied' in receipt) {
-        pushShellToast('이미 요청한 값으로 배정되어 있어요.', 'info')
+        pushShellToast('이미 요청한 값으로 배정되어 있습니다.', 'info')
         loadFailover(false, 'manual')
         return
       }
@@ -1164,17 +1164,17 @@ export function LanesTab(props: WorkspaceViewProps) {
         observedSourceGeneration.current = runtimeTomlSourceGeneration.peek()
       }
       if (!boundToScreen()) return
-      const detail = error instanceof Error ? error.message : '응답을 확인하지 못했어요.'
+      const detail = error instanceof Error ? error.message : '응답을 확인하지 못했습니다.'
       if (error instanceof RuntimeTomlRevisionConflict) {
         setLaneCasConflict(detail)
       } else if (!dispatched || refusal) {
-        setBanner({ kind: 'err', text: `runtime.toml 변경이 거절됐어요. ${detail}` })
+        setBanner({ kind: 'err', text: `runtime.toml 변경이 거절되었습니다. ${detail}` })
         if (kind === 'api-concurrency' && error instanceof ApiRequestError && error.status === 409) {
           setConcurrencyDraft(null)
           loadFailover(false, 'manual')
         }
       } else {
-        setBanner({ kind: 'err', text: `runtime.toml의 저장 여부를 확인하지 못했어요. 현재 설정을 다시 읽어요. ${detail}` })
+        setBanner({ kind: 'err', text: `runtime.toml의 저장 여부를 확인하지 못했습니다. 현재 설정을 다시 읽습니다. ${detail}` })
         loadFailover(false, 'manual')
       }
     } finally {
@@ -1191,11 +1191,11 @@ export function LanesTab(props: WorkspaceViewProps) {
         ...options,
         expectedSourcePath: preview.source.sourcePath,
         beforeDispatch: () => {
-          if (!isCurrentLaneSource(preview.source)) throw new Error('미리보기의 원본이 바뀌었어요.')
+          if (!isCurrentLaneSource(preview.source)) throw new Error('미리보기의 원본이 바뀌었습니다.')
           options.beforeDispatch?.()
         },
       },
-    ), `레인 변경(${preview.label})이 runtime.toml에 저장됐어요.`, () => {
+    ), `레인 변경(${preview.label})이 runtime.toml에 저장되었습니다.`, () => {
       discardLanePreview()
       setLaneEditor(null)
       setLaneDeleteConfirm(null)
@@ -1208,7 +1208,7 @@ export function LanesTab(props: WorkspaceViewProps) {
     const targetRoute = defaultRouteInput.trim()
     if (!targetRoute) return
     await runConfigWrite('routing', (options) => patchRuntimeRouting('default', targetRoute, options),
-      `기본 라우트 ${targetRoute}를 runtime.toml에 저장했어요.`)
+      `기본 라우트 ${targetRoute}를 runtime.toml에 저장했습니다.`)
   }
 
   const handleSaveSpareLane = async (ev: SyntheticEvent) => {
@@ -1232,11 +1232,11 @@ export function LanesTab(props: WorkspaceViewProps) {
       draft.runtimeId, limit, draft.source.sourceRevision, {
         ...options,
         beforeDispatch: () => {
-          if (!isCurrentLaneSource(draft.source)) throw new Error('런타임 설정이 바뀌었어요. 모델을 다시 선택하세요.')
+          if (!isCurrentLaneSource(draft.source)) throw new Error('런타임 설정이 바뀌었습니다. 모델을 다시 선택하세요.')
           options.beforeDispatch?.()
         },
       },
-    ), `제공자 계정의 동시 실행 한도를 ${limit}으로 저장했어요.`, () => {
+    ), `제공자 계정의 동시 실행 한도를 ${limit}으로 저장했습니다.`, () => {
       setConcurrencyDraft(null)
     })
   }
@@ -1259,7 +1259,7 @@ export function LanesTab(props: WorkspaceViewProps) {
       : { state: 'runtime_config_missing' }
     await runConfigWrite('assignment', (options) =>
       patchRuntimeAssignment(targetKeeper, targetRuntime || null, expected, options),
-    `${targetKeeper}의 런타임 배정을 runtime.toml에 저장했어요.`)
+    `${targetKeeper}의 런타임 배정을 runtime.toml에 저장했습니다.`)
   }
 
   const handleInspectExactRun = async (row: LaneRunSummary) => {
@@ -1703,9 +1703,9 @@ export function LanesTab(props: WorkspaceViewProps) {
                           `)}
                         </select>
                       </label>
-                      <span>같은 제공자 계정의 API 런타임이 이 한도를 공유해요.</span>
+                      <span>같은 제공자 계정의 API 런타임이 이 한도를 공유합니다.</span>
                       ${concurrencyDraft && !isCurrentLaneSource(concurrencyDraft.source) && html`
-                        <span role="status">설정이 바뀌었어요. 취소한 다음 런타임을 다시 선택하세요.</span>
+                        <span role="status">설정이 바뀌었습니다. 취소한 다음 런타임을 다시 선택하세요.</span>
                       `}
                       <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
                         <input type="number" min="1" step="1" required aria-label="동시 실행 한도"
@@ -2133,7 +2133,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                       }}
                     >
                       <span style=${{ fontSize: 'var(--fs-12)', color: 'var(--err-fg)' }}>
-                        <strong>${laneDeleteConfirm.id}</strong> (${laneDeleteConfirm.kind}) 레인을 <code>runtime.toml</code>에서 삭제할까요?
+                        <strong>${laneDeleteConfirm.id}</strong> (${laneDeleteConfirm.kind}) 레인을 <code>runtime.toml</code>에서 삭제하시겠습니까?
                       </span>
                       <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
                         <button type="button" className="btn-ghost" onClick=${() => setLaneDeleteConfirm(null)}>취소</button>
@@ -2236,7 +2236,7 @@ export function LanesTab(props: WorkspaceViewProps) {
               <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
                 ${probeObs.kind === 'value'
                   ? probeRefreshLabel(probeObs.data.refresh_state)
-                  : probeObs.kind === 'loading' && canReadMember ? '확인하는 중이에요' : null}
+                  : probeObs.kind === 'loading' && canReadMember ? '확인하는 중입니다' : null}
               </span>
             </div>
 

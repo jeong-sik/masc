@@ -147,7 +147,7 @@ export function KeeperGroupSettings(props: KeeperGroupSettingsProps) {
           ? html`<span className="kp-roster-sub">그룹 설정을 불러오는 중…</span>`
           : html`
             <span className="kp-pill" data-tone="bad" role="status" data-testid="kgb-settings-error">
-              그룹 설정을 읽지 못했어요: ${load.message}
+              그룹 설정을 읽지 못했습니다: ${load.message}
             </span>
             <button type="button" className="btn-ghost btn-compact" onClick=${() => reload()}>다시 읽기</button>
           `}
@@ -185,7 +185,7 @@ export function KeeperGroupSettings(props: KeeperGroupSettingsProps) {
           setStatus({
             tone: 'err',
             text: res.error.kind === 'conflict_cas'
-              ? '다른 곳에서 이 그룹 파일이 바뀌었어요. 다시 읽은 뒤 덮어쓰세요.'
+              ? '다른 곳에서 이 그룹 파일이 바뀌었습니다. 다시 읽은 뒤 덮어쓰세요.'
               : `저장 실패: ${res.error.message}`,
           })
           return
@@ -228,7 +228,7 @@ export function KeeperGroupSettings(props: KeeperGroupSettingsProps) {
       `)}
       ${readOnly && html`
         <span className="kp-pill" data-tone="warn" role="status" data-testid="kgb-settings-readonly">
-          이 그룹 파일은 <code>[group]</code> 머리글 없이 쓰여 있어 여기서 고칠 수 없어요. 파일을 <code>[group]</code> 머리글 형태로 바꿔 주세요.
+          이 그룹 파일은 <code>[group]</code> 머리글 없이 쓰여 있어 여기서 고칠 수 없습니다. 파일을 <code>[group]</code> 머리글 형태로 바꿔 주세요.
         </span>
       `}
       <div className="kgb-settings-actions">

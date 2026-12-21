@@ -72,18 +72,18 @@ function Connections({ target, epoch }: { readonly target: Target; readonly epoc
   return html`
     <div className="lane-setup-links">
       <div className="lw-row">
-        <b>누가 다음 작업을 받나요?</b>
+        <b>누가 다음 작업을 받습니까?</b>
         <button className="btn-ghost" type="button" onClick=${() => void inspect()} disabled=${state.kind === 'loading'}>
           ${state.kind === 'idle' ? '연결 확인' : state.kind === 'loading' ? '확인 중…' : '다시 확인'}
         </button>
       </div>
-      <p>Patchbay에서 플러그인이 보내는 신호와 담당자를 연결해요. 연결을 확인해도 작업이 실행되지는 않아요.</p>
+      <p>Patchbay에서 플러그인이 보내는 신호와 담당자를 연결합니다. 연결을 확인해도 작업이 실행되지는 않습니다.</p>
       <div role="status">
-        ${state.kind === 'failed' && html`<p className="lane-setup-warn">연결 정보를 읽지 못했어요. 권한과 접속 상태를 확인하세요.</p>`}
+        ${state.kind === 'failed' && html`<p className="lane-setup-warn">연결 정보를 읽지 못했습니다. 권한과 접속 상태를 확인하세요.</p>`}
         ${state.kind === 'read' && html`
-          ${state.data.incomplete && html`<p className="lane-setup-warn">일부 설정을 읽을 수 없어 확인된 연결만 표시해요.</p>`}
-          <small>${formatTimestampKo(state.readAt)} 조회 · 직접 연결된 그룹의 상태예요. 실제 전달 여부는 작업 기록에서 확인하세요.</small>
-          ${!state.data.matches.length && !state.data.incomplete && html`<p>이 설치에 연결된 패치를 찾지 못했어요.
+          ${state.data.incomplete && html`<p className="lane-setup-warn">일부 설정을 읽을 수 없어 확인된 연결만 표시합니다.</p>`}
+          <small>${formatTimestampKo(state.readAt)} 조회 · 직접 연결된 그룹의 상태입니다. 실제 전달 여부는 작업 기록에서 확인하세요.</small>
+          ${!state.data.matches.length && !state.data.incomplete && html`<p>이 설치에 연결된 패치를 찾지 못했습니다.
             ${writable ? '작업을 자동으로 넘기려면 Patchbay를 열어 연결하세요.' : '관리자에게 연결을 요청하세요.'}</p>`}
           <ul>
             ${state.data.matches.map(patch => html`
@@ -94,9 +94,9 @@ function Connections({ target, epoch }: { readonly target: Target; readonly epoc
                 </div>
                 <p>${patch.enabled ? `받는 연결 ${patch.incoming}개 · 보내는 연결 ${patch.outgoing}개`
                   : !writable || (patch.operatorOnly && !canAccessAdmin(session))
-                    ? '이 패치가 꺼져 있어요. 관리자에게 활성화를 요청하세요.'
-                    : '지금은 이 패치로 전달되지 않아요. 패치 활성화 스위치를 켜고 저장하세요.'}</p>
-                ${patch.silent > 0 && html`<p className="lane-setup-warn">신호를 만들 수 없는 연결이 ${patch.silent}개 있어요.</p>`}
+                    ? '이 패치가 꺼져 있습니다. 관리자에게 활성화를 요청하세요.'
+                    : '지금은 이 패치로 전달되지 않습니다. 패치 활성화 스위치를 켜고 저장하세요.'}</p>
+                ${patch.silent > 0 && html`<p className="lane-setup-warn">신호를 만들 수 없는 연결이 ${patch.silent}개 있습니다.</p>`}
                 ${patch.receivers.map((receiver, i) => html`
                   <div key=${i} className="lw-row">
                     <span>${receiver.name}</span>
@@ -123,13 +123,13 @@ interface Props {
   readonly workshop: boolean
 }
 function statusOf(module: RackModule) {
-  if (module.enabled === false) return '사용 설정이 꺼져 있어요.'
-  if (module.workerHidden) return '실행 정보에 접근할 권한이 없어요.'
-  if (module.application === 'starting') return '플러그인이 시작되는 중이에요.'
-  if (module.application === 'cleaning') return '이전 실행을 정리하는 중이에요.'
-  if (module.lamp === 'trouble' || module.application === 'failed') return '플러그인 실행에 문제가 있어요. 상세 정보에서 원인을 확인하세요.'
-  if (module.instance && isServingWorker(module.instance)) return '플러그인이 실행 중이에요.'
-  return '실행 중인 플러그인을 확인할 수 없어요.'
+  if (module.enabled === false) return '사용 설정이 꺼져 있습니다.'
+  if (module.workerHidden) return '실행 정보에 접근할 권한이 없습니다.'
+  if (module.application === 'starting') return '플러그인이 시작되는 중입니다.'
+  if (module.application === 'cleaning') return '이전 실행을 정리하는 중입니다.'
+  if (module.lamp === 'trouble' || module.application === 'failed') return '플러그인 실행에 문제가 있습니다. 상세 정보에서 원인을 확인하세요.'
+  if (module.instance && isServingWorker(module.instance)) return '플러그인이 실행 중입니다.'
+  return '실행 중인 플러그인을 확인할 수 없습니다.'
 }
 
 export function AddonSetup({ module, epoch, admin, settings, workshop }: Props) {
@@ -144,7 +144,7 @@ export function AddonSetup({ module, epoch, admin, settings, workshop }: Props) 
             : admin && module.declared && html`<a href=${`#${addonSettingsPath(installationId)}`}>사용 설정 열기 →</a>`)}
         </div>
         <p>${statusOf(module)}</p>
-        ${module.declared && html`<small>${admin ? '켜기와 끄기는 서버가 저장된 설정을 다시 읽은 뒤 반영돼요.' : '사용 설정은 관리자가 변경할 수 있어요.'}</small>`}
+        ${module.declared && html`<small>${admin ? '켜기와 끄기는 서버가 저장된 설정을 다시 읽은 뒤 반영됩니다.' : '사용 설정은 관리자가 변경할 수 있습니다.'}</small>`}
       </div>
       ${installationId && runId
         ? html`<${Connections} key=${JSON.stringify([epoch, runId, installationId, module.instance?.incarnation,
@@ -152,12 +152,12 @@ export function AddonSetup({ module, epoch, admin, settings, workshop }: Props) 
             target=${{ installationId, runId }} epoch=${epoch} />`
         : html`<p>자동 연결을 확인하려면 플러그인의 설치와 실행 묶음을 먼저 확인하세요.</p>`}
       <details>
-        <summary>Lane, 플러그인, Patchbay가 뭔가요?</summary>
+        <summary>Lane, 플러그인, Patchbay란 무엇입니까?</summary>
         <dl>
-          <dt>Lane</dt><dd>함께 일할 도구와 담당자를 모은 작업 공간이에요.</dd>
-          <dt>플러그인</dt><dd>질문을 받거나 결과를 만드는 기능이에요. Add-on이라고도 불러요.</dd>
-          <dt>Patchbay</dt><dd>어떤 일이 생겼을 때 다음 작업을 누구에게 넘길지 정하는 곳이에요.</dd>
-          <dt>Keeper</dt><dd>넘겨받은 작업을 수행하는 담당자예요. 실행 중이어도 아직 내 요청을 받지 않았을 수 있어요.</dd>
+          <dt>Lane</dt><dd>함께 일할 도구와 담당자를 모은 작업 공간입니다.</dd>
+          <dt>플러그인</dt><dd>질문을 받거나 결과를 만드는 기능입니다. Add-on이라고도 부릅니다.</dd>
+          <dt>Patchbay</dt><dd>어떤 일이 생겼을 때 다음 작업을 누구에게 넘길지 정하는 곳입니다.</dd>
+          <dt>Keeper</dt><dd>넘겨받은 작업을 수행하는 담당자입니다. 실행 중이어도 아직 내 요청을 받지 않았을 수 있습니다.</dd>
         </dl>
       </details>
     </section>

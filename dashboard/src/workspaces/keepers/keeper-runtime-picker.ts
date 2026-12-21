@@ -184,11 +184,11 @@ export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
             onInput=${(e: SyntheticEvent) => setQuery((e.currentTarget as HTMLInputElement).value)}
           />
           <div className="kp-rtpick-sub" id=${`${panelId}-hint`}>
-            ${!searching && others > 0 && `응답이 확인되지 않은 레인·런타임 ${others}개는 이름으로 찾으면 나와요 · `}↑↓ 이동 · Enter 선택 · Esc 닫기
+            ${!searching && others > 0 && `응답이 확인되지 않은 레인·런타임 ${others}개는 이름으로 찾으면 나옵니다 · `}↑↓ 이동 · Enter 선택 · Esc 닫기
           </div>
           <div role="status" className=${nothingListed ? 'kp-rtpick-sub' : 'sr-only'}>
             ${nothingListed
-              ? searching ? '찾는 이름이 없어요.' : '응답이 확인된 레인·런타임이 없어요.'
+              ? searching ? '찾는 이름이 없습니다.' : '응답이 확인된 레인·런타임이 없습니다.'
               : [`레인 ${view.lanes.length}개`, `런타임 ${view.runtimes.length}개`, ...groups.map((group) => `${readinessLabel(group.readiness)} ${group.choices.length}개`)].join(' · ')}
           </div>
           <div className="kp-rtpick-scroll" role="toolbar" aria-orientation="vertical" aria-label="런타임 검색 결과">

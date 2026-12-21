@@ -77,7 +77,7 @@ function SourceTranscript({ keeper, turnRef, onClose }: {
       ${record === null
         ? html`<p className="kpt-formation-note" role="status">대화를 불러오는 중…</p>`
         : (record === 'failed' || !record.found
-          ? html`<p className="kpt-formation-note" role="status">이 대화를 열 수 없어요.</p>`
+          ? html`<p className="kpt-formation-note" role="status">이 대화를 열 수 없습니다.</p>`
           : [...record.user, ...record.assistant].sort((a, b) => a.ts - b.ts).map((line, index) => html`
             <div key=${index} className="kpt-world-source-turn">
               <span>${TRANSCRIPT_ROLE[line.role]}</span>
@@ -124,7 +124,7 @@ function SourceDetails({ endpoint, turnRef, replyId, index, fact, eventSeq, keep
 
   if (read.state === 'loading') return html`<p className="kpt-formation-note" role="status">승격 근거를 불러오는 중…</p>`
   if (read.state === 'failed') return html`
-    <p className="kpt-formation-note" role="status">승격 근거를 열 수 없어요.</p>
+    <p className="kpt-formation-note" role="status">승격 근거를 열 수 없습니다.</p>
     ${read.retryable && html`<button type="button" className="btn-ghost kpt-formation-trigger" onClick=${() => {
       setRead({ state: 'loading' })
       setAttempt(value => value + 1)

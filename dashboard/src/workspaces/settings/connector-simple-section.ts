@@ -147,11 +147,11 @@ function renderSetupGuide(
     case 'telegram':
       return html`
         <p className="conn-desc">
-          Telegram의 <code>@BotFather</code>에서 발급한 봇 토큰을 등록하면 서버를 재시작하지 않고 1:1·그룹 대화방을 Keeper와 바로 연결할 수 있어요.
+          Telegram의 <code>@BotFather</code>에서 발급한 봇 토큰을 등록하면 서버를 재시작하지 않고 1:1·그룹 대화방을 Keeper와 바로 연결할 수 있습니다.
         </p>
         <details className="ap-disclosure" data-testid="simple-setup-guide">
           <summary className="ap-disclosure-trigger">
-            <span>처음 연결하시나요? @BotFather 봇 토큰 발급 2단계 가이드</span>
+            <span>처음 연결하십니까? @BotFather 봇 토큰 발급 2단계 가이드</span>
             <span className="conn-muted" aria-hidden="true">펼치기 ▾</span>
           </summary>
           <div className="ap-disclosure-body">
@@ -212,7 +212,7 @@ function renderSetupGuide(
     case 'generic':
       return html`
         <p className="conn-desc">
-          ${displayName} 대화방을 Keeper와 연결해 채팅방에서 바로 대화할 수 있어요.
+          ${displayName} 대화방을 Keeper와 연결해 채팅방에서 바로 대화할 수 있습니다.
         </p>
         <details className="ap-disclosure" data-testid="simple-setup-guide">
           <summary className="ap-disclosure-trigger">

@@ -180,19 +180,19 @@ export function visibilityNarrowingNotice(
         case 'shared':
           return null
         case 'operator':
-          return '이 출력을 이으면 읽기 범위가 shared 에서 operator 로 좁아져 Keeper·일반 구성원에게 행과 도구가 숨겨지며, 선언에 operator_authority = true 가 필요해요.'
+          return '이 출력을 이으면 읽기 범위가 shared 에서 operator 로 좁아져 Keeper·일반 구성원에게 행과 도구가 숨겨지며, 선언에 operator_authority = true 가 필요합니다.'
         case 'keeper':
-          return `이 출력을 이으면 읽기 범위가 shared 에서 Keeper ${producer.keeper} 전용으로 좁아지며, ${producer.keeper} 의 fusion_run 을 직접 읽지 않는 선언에는 operator_authority = true 가 필요해요.`
+          return `이 출력을 이으면 읽기 범위가 shared 에서 Keeper ${producer.keeper} 전용으로 좁아지며, ${producer.keeper} 의 fusion_run 을 직접 읽지 않는 선언에는 operator_authority = true 가 필요합니다.`
       }
     case 'keeper':
       switch (producer.kind) {
         case 'shared':
           return null
         case 'operator':
-          return `이 출력을 이으면 읽기 범위가 Keeper ${consumerVisibility.keeper} 전용에서 operator 로 좁아져 Keeper·일반 구성원에게 행과 도구가 숨겨지며, 선언에 operator_authority = true 가 필요해요.`
+          return `이 출력을 이으면 읽기 범위가 Keeper ${consumerVisibility.keeper} 전용에서 operator 로 좁아져 Keeper·일반 구성원에게 행과 도구가 숨겨지며, 선언에 operator_authority = true 가 필요합니다.`
         case 'keeper':
           if (producer.keeper === consumerVisibility.keeper) return null
-          return `이 출력을 이으면 다른 Keeper(${producer.keeper})의 출력을 함께 읽어 읽기 범위가 Keeper ${consumerVisibility.keeper} 전용에서 operator 로 좁아지며, 선언에 operator_authority = true 가 필요해요.`
+          return `이 출력을 이으면 다른 Keeper(${producer.keeper})의 출력을 함께 읽어 읽기 범위가 Keeper ${consumerVisibility.keeper} 전용에서 operator 로 좁아지며, 선언에 operator_authority = true 가 필요합니다.`
       }
   }
 }
@@ -344,9 +344,9 @@ export function isValidRecordPath(path: string): boolean {
 export function parseRecordPaths(raw: string): Result<readonly string[], string> {
   const paths = raw.split(/[\r\n,]+/).map((part) => part.trim()).filter((part) => part !== '')
   if (paths.length === 0) return err('저장소 경로를 하나 이상 적어 주세요.')
-  if (new Set(paths).size !== paths.length) return err('같은 경로를 두 번 적을 수 없어요.')
+  if (new Set(paths).size !== paths.length) return err('같은 경로를 두 번 적을 수 없습니다.')
   const invalid = paths.find((path) => !isValidRecordPath(path))
-  if (invalid !== undefined) return err(`저장소 안의 상대 경로만 적을 수 있어요: ${invalid}`)
+  if (invalid !== undefined) return err(`저장소 안의 상대 경로만 적을 수 있습니다: ${invalid}`)
   return ok(paths)
 }
 

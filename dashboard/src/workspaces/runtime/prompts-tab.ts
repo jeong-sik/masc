@@ -382,7 +382,7 @@ export function PromptsTab(_props: WorkspaceViewProps) {
     // A refusal changed nothing; any other answer may have changed the text.
     const read = failure === 'refused' ? null : await reread()
     if (epoch !== sessionEpoch.peek()) return false
-    const readNote = read === null ? '' : read.kind === 'value' ? ' 목록을 다시 읽었어요.' : ' 목록도 다시 읽지 못했어요.'
+    const readNote = read === null ? '' : read.kind === 'value' ? ' 목록을 다시 읽었습니다.' : ' 목록도 다시 읽지 못했습니다.'
     if (res.ok) {
       finishPromptWrite(epoch, key, undefined, request.action === 'set')
       pushShellToast(`${appliedToast(request, res.value)}${read?.kind === 'value' ? '' : readNote}`, 'success')
@@ -400,7 +400,7 @@ export function PromptsTab(_props: WorkspaceViewProps) {
     })()
     finishPromptWrite(epoch, key, end, end === undefined && request.action === 'set')
     if (end === undefined) {
-      pushShellToast(`${key}: 서버가 요청을 받았지만 답을 읽지 못했어요 (${res.error.message}).${readNote}`, 'warning')
+      pushShellToast(`${key}: 서버가 요청을 받았지만 답을 읽지 못했습니다 (${res.error.message}).${readNote}`, 'warning')
       return true
     }
     pushShellToast(`${key}: ${writeEndText(end)}${readNote}`, end.kind === 'refused' ? 'error' : 'warning')
@@ -452,7 +452,7 @@ export function PromptsTab(_props: WorkspaceViewProps) {
           주의 · 이슈 (${attentionCount})
         </button>
       </div>
-      ${catalogObs.kind === 'failed' && html`<div role="alert" className="ap-error">프롬프트 목록을 읽지 못했어요: ${catalogObs.error.message}</div>`}
+      ${catalogObs.kind === 'failed' && html`<div role="alert" className="ap-error">프롬프트 목록을 읽지 못했습니다: ${catalogObs.error.message}</div>`}
       ${catalog !== null && catalog.held_back.length > 0 && html`
         <div role="alert" className="ap-error" data-testid="prompts-held-back">
           <div>저장했지만 서버가 쓰지 않는 override ${catalog.held_back.length}건</div>
@@ -470,9 +470,9 @@ export function PromptsTab(_props: WorkspaceViewProps) {
       `}
       <div ref=${listRef} role="list" aria-label="프롬프트 목록" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', overflowY: 'auto', minHeight: 0 }}>
         ${catalog === null
-          ? html`<div className="dtable-absent">${catalogObs.kind === 'loading' ? '프롬프트 불러오는 중…' : '프롬프트 목록이 없어요.'}</div>`
+          ? html`<div className="dtable-absent">${catalogObs.kind === 'loading' ? '프롬프트 불러오는 중…' : '프롬프트 목록이 없습니다.'}</div>`
           : rows.length === 0
-            ? html`<div className="dtable-absent">조건에 맞는 프롬프트가 없어요.</div>`
+            ? html`<div className="dtable-absent">조건에 맞는 프롬프트가 없습니다.</div>`
             : rows.map((p, index) => html`
               <div key=${p.key} role="listitem">
                 <button
@@ -554,7 +554,7 @@ export function PromptsTab(_props: WorkspaceViewProps) {
       </header>
       ${!canEdit && html`
         <div className="wka-card" role="status" data-testid="prompts-admin-locked" style=${{ flexShrink: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
-          프롬프트와 프리셋은 읽을 수만 있어요. override 저장·지우기와 프리셋 저장·복원·삭제는 관리자 세션에서 할 수 있어요.
+          프롬프트와 프리셋은 읽을 수만 있습니다. override 저장·지우기와 프리셋 저장·복원·삭제는 관리자 세션에서 할 수 있습니다.
         </div>
       `}
       <${PresetFeedback} />
@@ -572,7 +572,7 @@ export function PromptsTab(_props: WorkspaceViewProps) {
               detail=${detail}
               hasSelection=${selected !== null}
               selectionKey=${selectedKey}
-              emptyDetail=${html`<div className="wka-card dtable-absent">목록에서 프롬프트를 고르면 지금 쓰는 텍스트와 편집기가 열려요.</div>`}
+              emptyDetail=${html`<div className="wka-card dtable-absent">목록에서 프롬프트를 고르면 지금 쓰는 텍스트와 편집기가 열립니다.</div>`}
             />`}
       </div>
     </div>

@@ -124,7 +124,7 @@ export function useQuestionRequest(target: QuestionTarget) {
     if (!outcome.ok) {
       const denied = ['unauthorized', 'forbidden', 'csrf_rejected', 'validation'].includes(outcome.error.kind)
       put({ request, receipt: denied
-        ? { state: 'rejected', reason: '요청을 접수할 수 없어요. 권한과 현재 플러그인 설정을 확인해 주세요.' }
+        ? { state: 'rejected', reason: '요청을 접수할 수 없습니다. 권한과 현재 플러그인 설정을 확인해 주세요.' }
         : { state: 'unverified' } })
       return
     }

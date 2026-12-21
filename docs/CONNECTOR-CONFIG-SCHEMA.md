@@ -775,10 +775,10 @@ conflicting coordinates cannot borrow another conversation's content.
 Media is exposed only through verified references. Stored action payloads
 are never rendered as live controls.
 
-#### File delivery on a Keeper reply
+#### File delivery on replies and approved posts
 
-A Slack or Discord reply can include `uploads`, an ordered list of file
-groups. The reader must have access to the activity, even if that row has
+Slack and Discord replies, approved file posts and Discord operator replies
+can include `uploads`, an ordered list of file groups. The reader must have access to the activity, even if that row has
 no answer text. Older receipts omit the field. Absence carries no count
 or conclusion about delivery. The following Slack example shows two files
 that arrived and one supplementary file awaiting confirmation.
@@ -802,6 +802,13 @@ not return usable IDs. `not_sent` means that no request shared this group.
 Check `unconfirmed` groups at the destination before resending anything.
 Opening the details displays IDs as text and performs no provider request.
 Pruning the original activity removes the file receipts in the same operation.
+
+For an approved post, a successful text prefix says nothing about the
+multipart request that follows. Only the file-bearing request supplies
+the upload result. This also applies to Discord voice clips. The count
+includes all files sent, even when a spoiler hides a file on the timeline.
+The receipt carries only the Discord message ID. A replay of an operator
+reply reuses the recorded result without fetching or publishing the files again.
 
 ### Reading a long Slack or Discord message
 

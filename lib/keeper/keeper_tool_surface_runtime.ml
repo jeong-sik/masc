@@ -1222,11 +1222,11 @@ module Make (Gate : GATE) = struct
     in
     (* [row] is the conversation row a send wrote: the timeline reads the post
        from there. *)
-    let post channel =
+    let post ?(uploads = fun () -> []) channel =
       let observe = External_activity_capture.chat
           ~base_path:config.Workspace.base_path ~keeper:meta.name channel in
       fun ?row outcome ->
-        observe
+        observe ~uploads:(uploads ())
           ?source:(Option.map (fun message_id -> External_activity.Posted_message { message_id }) row)
           (External_activity.Post outcome)
     in
@@ -1320,8 +1320,10 @@ module Make (Gate : GATE) = struct
         ~input
         ~call_summary:(connector_post_call_summary replay)
       @@ fun () ->
-      let observe =
-        post (External_activity_capture.post_channel `Discord ~channel_id continuation_channel) in
+      let planned = Keeper_post_uploads.discord_ids files in
+      let uploads = ref (Connector_upload.before_post Discord ~files:planned) in
+      let observe = post ~uploads:(fun () -> !uploads)
+          (External_activity_capture.post_channel `Discord ~channel_id continuation_channel) in
       match still_wanted () with
       | Error detail ->
         observe Not_sent;
@@ -1340,6 +1342,20 @@ module Make (Gate : GATE) = struct
         fail Keeper_surface_post.discord_label
           ~effect_disposition:Tool_result.Proven_pre_effect detail
       | Ok delivery ->
+      (* A multipart request is the final part. A confirmed text prefix
+         cannot confirm the files. Count the approved request, including
+         spoilers, without storing the hidden attachment identifiers. *)
+      let report =
+        let required = true in
+        match delivery with
+        | Presentation _ ->
+          Connector_upload.discord_reports ~required ~files:planned
+        | Ordinary (_, attachments) ->
+          let files = Option.fold ~none:[] ~some:Keeper_discord_post_files.sent_files attachments in
+          Connector_upload.discord_reports ~required ~files
+      in
+      let on_file_post status = uploads := report status in
+      on_file_post Connector_laws.Unshared;
       (* The text in the channel goes into the Keeper's conversation, with the
          files when the whole message went out. *)
       let record_posted_text ?blocks content =
@@ -1381,13 +1397,28 @@ module Make (Gate : GATE) = struct
         let module Channel = Channel_gate_discord_state in
         let clock = Eio_context.get_clock_opt () in
         let single result = Result.map_error (fun e -> Channel.Send_failed e) result in
+        let send_direct post =
+          on_file_post Connector_laws.Share_unknown;
+          let result = post () in
+          let status =
+            match result with
+            | Ok id -> Connector_laws.Shared id
+            | Error (Channel.Send_failed reason | Voice_failed_after_text { error = reason; _ }) ->
+              match reason with
+              | Missing_token -> Connector_laws.Unshared
+              | Rest_error e | Partially_posted { error = e; _ } -> Discord_rest_client.post_status (Error e)
+          in
+          on_file_post status;
+          result
+        in
         match delivery, discord_send with
         | Presentation (request, _), _ ->
-          single (match discord_document_send with
-            | Some send -> send request
-            | None -> Channel.send_document ~authorize ?clock request)
+          (match discord_document_send with
+           | Some send -> send_direct (fun () -> single (send request))
+           | None -> single (Channel.send_document ~on_file_post ~authorize ?clock request))
         | Ordinary (content, attachments), Some send ->
-          send ~channel_id ~content ~reply_to_message_id ~mention_user_ids ~attachments ~on_posted
+          send_direct (fun () ->
+            send ~channel_id ~content ~reply_to_message_id ~mention_user_ids ~attachments ~on_posted)
         | Ordinary (content, None), None ->
           single (match question with
             | Some (_, question) ->
@@ -1396,10 +1427,10 @@ module Make (Gate : GATE) = struct
               Channel.send_message ~authorize ?clock ~channel_id ~content
                 ?reply_to_message_id ~mention_user_ids ~on_posted ())
         | Ordinary (content, Some (Channel.Uploads (first, rest))), None ->
-          Channel.send_files ~authorize ?clock ~channel_id ~content
+          Channel.send_files ~on_file_post ~authorize ?clock ~channel_id ~content
             ?reply_to_message_id ~mention_user_ids ~on_posted ~files:(first, rest) () |> single
         | Ordinary (content, Some (Channel.Voice clip)), None ->
-          Channel.send_voice_message ~authorize ?clock ~channel_id ~content
+          Channel.send_voice_message ~on_file_post ~authorize ?clock ~channel_id ~content
             ?reply_to_message_id ~mention_user_ids ~on_posted ~clip ()
       in
       (match send_result with
@@ -1445,7 +1476,7 @@ module Make (Gate : GATE) = struct
          let attachment_ids, uploads = match delivery with
            | Presentation (_, visible) -> List.split visible
            | Ordinary (_, attachments) ->
-             Keeper_post_uploads.discord_ids files,
+             planned,
              Option.fold ~none:[] ~some:Keeper_discord_post_files.sent_files attachments
          in
          let sent =
@@ -1540,8 +1571,10 @@ module Make (Gate : GATE) = struct
         ~input
         ~call_summary:(connector_post_call_summary replay)
       @@ fun () ->
-      let observe =
-        post (External_activity_capture.post_channel `Slack ~channel_id continuation_channel) in
+      let planned = Keeper_post_uploads.slack_ids files in
+      let uploads = ref (Connector_upload.before_post Slack ~files:planned) in
+      let observe = post ~uploads:(fun () -> !uploads)
+          (External_activity_capture.post_channel `Slack ~channel_id continuation_channel) in
       (* Re-validate the Slack target after approval: a Keeper whose own app
          closed, or whose app file went away, while approval waited does not
          post, and the token is the Keeper's own app's. *)
@@ -1591,26 +1624,41 @@ module Make (Gate : GATE) = struct
                  in
                  question_open && authorize_slack_tool ~keeper:meta.name ~token ~continuation_channel ()
                in
-               let cancelled = ref (match prepared_files, slack_files_send with
-                 | _ :: _, None -> External_activity.Not_sent
-                 | [], _ | _ :: _, Some _ -> Unconfirmed)
+               let flight = ref false in
+               let on_post = function
+                 | Slack_rest_client.In_flight -> flight := true
+                 | Rejected_429 -> flight := false
+               in
+               let set_upload status =
+                 match prepared_files with
+                 | [] -> ()
+                 | first :: rest -> uploads := [status (first, rest)]
+               in
+               let mark_unfinished () =
+                 set_upload (fun files ->
+                   Connector_upload.interrupted Slack ~required:true ~files ~in_flight:!flight)
+               in
+               let stopped () =
+                 mark_unfinished ();
+                 observe (if !flight then Unconfirmed else Not_sent)
                in
                let send_result =
-                 sending ~stopped:(fun () -> observe !cancelled) @@ fun () ->
+                 sending ~stopped @@ fun () ->
                  match prepared_files with
                  | [] ->
                    (match slack_send, question_token with
                     | Some send, _ ->
+                      on_post Slack_rest_client.In_flight;
                       Ok (send ~thread_ts ~channel:channel_id ~content ~blocks ~mention_user_ids)
                     | None, Some token ->
-                      Ok (Keeper_chat_slack.post_message_with_blocks_ts ~authorize:(authorize token)
+                      Ok (Keeper_chat_slack.post_message_with_blocks_ts ~on_post ~authorize:(authorize token)
                             ?clock:(Eio_context.get_clock_opt ()) ?thread_ts ~token
                             ~channel:channel_id ~content ~blocks ()
                           |> Result.map Option.some)
                     | None, None ->
                       Result.map
                         (fun token ->
-                           Keeper_chat_slack.send_message_with_blocks ~authorize:(authorize token)
+                           Keeper_chat_slack.send_message_with_blocks ~on_post ~authorize:(authorize token)
                              ?clock:(Eio_context.get_clock_opt ())
                              ?thread_ts
                              ~allow_subteam:true
@@ -1632,24 +1680,27 @@ module Make (Gate : GATE) = struct
                          (Keeper_chat_slack.file_comment_text ~mention_user_ids
                             content)
                    in
+                   let settle result =
+                     set_upload (fun files -> Connector_upload.slack ~required:true ~files result);
+                     match result with
+                     | Error (Slack_rest_client.Staging_failed error) ->
+                       Error (Keeper_chat_slack.keeper_reason error)
+                     | Error (Sharing_failed error) -> Ok (Error error)
+                     | Ok ids -> Ok (Ok (List.nth_opt ids 0))
+                   in
                    (match slack_files_send with
                     | Some send ->
-                      Ok
-                        (send ~channel_id ~thread_ts ~message
-                           ~files:prepared_files
-                         |> Result.map (fun ids -> List.nth_opt ids 0))
+                      on_post Slack_rest_client.In_flight;
+                      send ~channel_id ~thread_ts ~message ~files:prepared_files
+                      |> Result.map_error (fun error -> Slack_rest_client.Sharing_failed error)
+                      |> settle
                     | None ->
                       Result.bind (validated_token ()) (fun token ->
-                        match Slack_rest_client.upload_files ~authorize:(authorize token)
-                                ~on_sharing:(function
-                                  | Slack_rest_client.In_flight -> cancelled := Unconfirmed
-                                  | Rejected_429 -> cancelled := Not_sent)
-                                ?clock:(Eio_context.get_clock_opt ())
-                                ~timeout_sec:(Env_config_slack.upload_timeout_sec ())
-                                ~token ~channel_id ?thread_ts ~message ~files:prepared_files () with
-                        | Error (Staging_failed error) -> Error (Keeper_chat_slack.keeper_reason error)
-                        | Error (Sharing_failed error) -> Ok (Error error)
-                        | Ok ids -> Ok (Ok (List.nth_opt ids 0))))
+                        Slack_rest_client.upload_files ~authorize:(authorize token)
+                          ~on_sharing:on_post ?clock:(Eio_context.get_clock_opt ())
+                          ~timeout_sec:(Env_config_slack.upload_timeout_sec ())
+                          ~token ~channel_id ?thread_ts ~message ~files:prepared_files ()
+                        |> settle))
                in
                (match send_result with
                 | Error detail ->
@@ -1692,7 +1743,7 @@ module Make (Gate : GATE) = struct
                            ()
                        in
                        let stored_blocks =
-                         let attachment_ids = Keeper_post_uploads.slack_ids files in
+                         let attachment_ids = planned in
                          match Keeper_chat_slack.posted_document blocks, sent with
                          | "", _ -> Keeper_chat_blocks.with_sent_files ~attachment_ids content sent
                          | document, [] -> Some (Keeper_chat_blocks.parse_text_to_blocks document)

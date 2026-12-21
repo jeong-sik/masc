@@ -32,15 +32,23 @@ let slack ~required ~files:(_, rest) result =
   in
   { provider = Slack; required; count; status }
 
-let discord ~required ~files:(_, rest) result =
-  let count = 1 + List.length rest in
+let discord_group ~required ~count outcome =
   let status =
-    match result with
-    | Ok id -> Laws.Shared (checked_references Discord ~count [id])
-    | Error error when Discord_rest_client.rejected_before_effect error -> Laws.Unshared
-    | Error _ -> Laws.Share_unknown
+    match outcome with
+    | Laws.Shared id -> Laws.Shared (checked_references Discord ~count [id])
+    | Unshared -> Laws.Unshared
+    | Share_unknown -> Laws.Share_unknown
   in
   { provider = Discord; required; count; status }
+
+let discord ~required ~files:(_, rest) result =
+  discord_group ~required ~count:(1 + List.length rest)
+    (Discord_rest_client.post_status result)
+
+let discord_reports ~required ~files status =
+  match files with
+  | [] -> []
+  | _ :: rest -> [discord_group ~required ~count:(1 + List.length rest) status]
 
 let refused provider ~required =
   { provider; required; count = 1; status = Laws.Unshared }
@@ -50,4 +58,10 @@ let interrupted provider ~required ~files:(_, rest) ~in_flight =
   ; status = Laws.interrupted_upload in_flight }
 
 let record prior t = Laws.record_upload t.required prior t.status
+let before_post provider ~files =
+  match files with
+  | [] -> []
+  | first :: rest ->
+    [interrupted provider ~required:true ~files:(first, rest) ~in_flight:false]
+
 let record_visibility prior t = Laws.record_upload_visibility prior t.status

@@ -62,10 +62,6 @@ val keepers_runtime_dirname : string
 (** OUTPUT root segment for server-written keeper runtime state. Single literal
     behind both keeper-dir SSOT functions; the input/output relocation flips it. *)
 
-val default_keepers_dirname : string
-(** Config-tree directory holding the roster a fresh workspace starts with.
-    Distinct from {!keepers_runtime_dirname}, which is where it lands. *)
-
 val workspace_connection_file : string
 (** ["connection.toml"]: a workspace's desired HTTP port under its config root,
     and the name of the copy shipped in the embedded [config/] tree. masc reads
@@ -100,32 +96,20 @@ val identity_overrides_dirname : string
 
 val seeds_into_fresh_config_root : string -> bool
 (** Whether a distribution config asset may be written into a fresh runtime
-    config root {b verbatim}. Takes an asset path relative to the embedded
+    config root. Takes an asset path relative to the embedded
     [config/] tree ([runtime.toml], [prompts/keeper.md]) or a bare top-level
     entry name, so the filesystem seed and the embedded seed answer from one
     place.
 
-    [false] for keeper manifests — the roster is declared per workspace, and the
-    shipped examples autoboot into a sandbox the host may not have — for
-    {!default_keepers_dirname}, which seeds under a different name and so is
-    routed through {!fresh_config_root_keeper_seed_target}, for [dune], a
-    build input rather than runtime config, for [keeper.env], the retired
+    [false] for keeper manifests — the roster is declared per workspace, and a
+    fresh workspace starts with none — for [dune], a build input rather than
+    runtime config, for [keeper.env], the retired
     deploy-time credential file, which must never seed fresh roots, for
     {!identity_dirname} and {!identity_client_setup_dirname}, which are owned
     and converged by [Managed_asset_sync] on server boot rather than seeded
     without a manifest, and for the top-level {!workspace_connection_file} and
     {!patch_templates_dirname} and {!slack_templates_dirname}, which are read
     from the binary in place. *)
-
-val fresh_config_root_keeper_seed_target : string -> string option
-(** Where a {!default_keepers_dirname} asset lands in a fresh config root:
-    [keepers-default/x.toml] becomes [Some "keepers/x.toml"]. [None] for every
-    other path, including a non-[.toml] file in that directory.
-
-    A fresh workspace gets exactly what this directory holds. It carries no
-    autoboot, so it cannot repeat the 2026-09-05 failure the exclusion above
-    was written for, and both seed paths route through here so the filesystem
-    and embedded roots agree on the roster. *)
 
 val keepers_runtime_dir_of_base : base_path:string -> string
 (** [<base_path>/.masc/keepers] for callers holding only a [base_path].

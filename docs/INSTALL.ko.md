@@ -58,7 +58,7 @@ Apple Silicon Mac에서 릴리스를 받아 첫 Keeper 대화를 확인하는 �
 |---|---|---|
 | N | `curl`로 설치기를 받아 Bash로 실행합니다. 터미널에서는 새 작업 공간으로 `~/MASC`를 제안합니다. 실행 파일은 기본 `~/.local/bin`, 설정과 데이터는 선택한 경로의 `.masc`에 둡니다. Rosetta 셸에서도 Apple Silicon 자산을 선택합니다. | 네트워크, 쓰기 권한, Apple Silicon 및 macOS 15 이상 조건. |
 | N+1 | 릴리스 태그와 `SHA256SUMS`를 읽고 번들 런타임 압축 파일의 해시를 검증합니다. 이후 설치에는 번들 Python을 씁니다. | 체크섬 누락·불일치, 압축 해제 실패, Python 기동 실패. Homebrew, Xcode 명령줄 도구, 시스템 Python, opam, OCaml, Node.js는 필요하지 않습니다. |
-| N+2 | 서버·TUI·보조 실행 파일·대시보드를 검증해 배치합니다. 작업 공간을 사전점검하고 기본 설정과 수동 시작 Keeper `imp`를 준비합니다. `masc --version`을 확인한 뒤 설치를 확정합니다. | 필수 배포 파일 누락, 기존 상태를 읽을 수 없음, 설정 쓰기 또는 실행 파일 검사 실패. |
+| N+2 | 서버·TUI·보조 실행 파일·대시보드를 검증해 배치합니다. 작업 공간을 사전점검하고 기본 설정을 준비합니다. `masc --version`을 확인한 뒤 설치를 확정합니다. | 필수 배포 파일 누락, 기존 상태를 읽을 수 없음, 설정 쓰기 또는 실행 파일 검사 실패. |
 | N+3 | `masc setup`에서 모델을 고르고 응답과 도구 호출을 확인합니다. 지원하는 CLI 로그인, API 사용 권한, 접속 가능한 로컬 모델 서버 중 하나가 필요합니다. | 인증, 사용량 한도, 서버 연결이나 도구 호출 실패. 설정을 보류해도 설치한 파일은 남습니다. |
 | N+4 | 샌드박스 서비스를 확인하고 이미지를 준비합니다. 작업 공간 서버를 시작하거나 연결한 뒤 로컬 운영자 인증을 준비하고, 모델 설정을 적용합니다. 서버를 띄워 둔 채 대시보드를 패치베이로 엽니다. | Docker 엔진 미기동, Apple Container 준비 조건 미충족, 이미지 빌드 실패, 포트 충돌. |
 | N+5 | 패치베이에서 첫 Keeper를 만듭니다. 그 Keeper 채팅에서 첫 답변과 `pwd`·`ls` 결과를 보고, 생성한 Board 글과 Task를 작업 공간 화면에서 찾아봅니다. | 도구 호출이 거부되거나 승인을 기다리면 요청이 멈출 수 있습니다. 완료 검증, 대체 모델 전환, 재시작 뒤 대화 연속성은 각각 해당 동작으로 확인합니다. |
@@ -259,9 +259,9 @@ exact-output target 을 하나씩 만들어 줍니다. 교체 파일을 쓰면 �
 소스 트리의 `packages/agent_core/models.toml` 에는 그 행이 없습니다 — provider 와 model 쪽만 담은 파일이라,
 그대로 복사해서 쓰면 교체 파일로는 모자랍니다.
 
-**설치된 바이너리**는 `activation_mode = "manual"`인 `imp` 하나와 내장 스킬(`browser-lanes` 포함)을 준비합니다.
-`imp`의 기본 sandbox는 Docker이며, 모델과 실행 환경을 준비한 뒤 직접 시작합니다.
-설치기는 설정을 바이너리에서 가져옵니다. 지침은 시작점이라 그대로 고쳐 쓰면 됩니다. 모델 가중치, 모델 CLI, API 키, Docker,
+**설치된 바이너리**는 내장 스킬(`browser-lanes` 포함)을 준비하고 Keeper는 만들지 않습니다.
+모델과 실행 환경을 준비한 뒤 패치베이에서 첫 Keeper를 만듭니다.
+설치기는 설정을 바이너리에서 가져옵니다. 모델 가중치, 모델 CLI, API 키, Docker,
 Apple Container, SSH 서버, 브라우저/확장, Slack/Discord 계정, 자동 시작 서비스는
 설치하지 않습니다. 사용 가능한 실행 환경 탐지는 설치나 인증을 대신하지 않습니다.
 
@@ -584,12 +584,12 @@ Keeper의 `sandbox_image`로 지정합니다.
 
 ## 초기 프롬프트·skills·Keeper
 
-기본 설치는 **자동 시작하지 않는 Keeper `imp` 1명**과 내장 스킬
+기본 설치는 **Keeper 없이** 내장 스킬
 `browser-lanes`,
 `diagram-in-chat`, `evidence-review`, `frontend-change`, `html-artifact-design`,
 `lane-addon-author`, `observe-act-verify`, `root-cause-first`, `skill-authoring`,
 `slack-keeper`, `verify-before-claiming-done`을 준비합니다.
-모델과 샌드박스를 설정한 뒤 Keeper를 시작하세요.
+모델과 샌드박스를 설정한 뒤 패치베이에서 첫 Keeper를 만드세요.
 
 Task와 Goal 검증 에이전트도 `keeper_skill`을 통해 작업 공간에 공개된 지침 Skill을
 읽을 수 있습니다. 기본 제공되는 `evidence-review`는 계약, 실행 로그, 리비전을

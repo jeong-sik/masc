@@ -37,16 +37,16 @@ let request_authority_exn request =
     fail "expected valid authority"
 ;;
 
-let has_repo_keeper_config root =
-  let keepers_dir = Filename.concat root "config/keepers-default" in
-  Sys.file_exists keepers_dir && Sys.is_directory keepers_dir
+let has_repo_presets root =
+  let presets_dir = Filename.concat root "presets" in
+  Sys.file_exists presets_dir && Sys.is_directory presets_dir
 
 let repo_root () =
   match Sys.getenv_opt "DUNE_SOURCEROOT" with
-  | Some root when has_repo_keeper_config root -> root
+  | Some root when has_repo_presets root -> root
   | _ ->
     let rec ascend path =
-      if has_repo_keeper_config path then path
+      if has_repo_presets path then path
       else
         let parent = Filename.dirname path in
         if String.equal parent path then Sys.getcwd () else ascend parent
@@ -1147,7 +1147,7 @@ let read_text_file path =
    The check runs the real loader rather than matching field spellings, so the
    whole field domain is covered rather than one key at a time.
 
-   Both counts are asserted before the walk. A path typo would otherwise iterate
+   The count is asserted before the walk. A path typo would otherwise iterate
    an empty list and pass forever. *)
 let test_shipped_keeper_profiles_load () =
   let repo = repo_root () in
@@ -1173,12 +1173,6 @@ let test_shipped_keeper_profiles_load () =
              (Filename.concat presets_dir (Filename.concat preset "keepers")))
     else []
   in
-  (* The roster a fresh workspace is seeded with. It reaches an operator who
-     has authored nothing, so it is the one set where an unloadable profile is
-     met before there is anything to compare it against. *)
-  let default_roster_files = toml_files (Filename.concat repo "config/keepers-default") in
-  check bool "config/keepers-default holds the fresh-install roster" true
-    (default_roster_files <> []);
   check bool "presets hold keeper TOMLs" true (preset_files <> []);
   List.iter
     (fun path ->
@@ -1189,38 +1183,7 @@ let test_shipped_keeper_profiles_load () =
         (match KTP.profile_defaults_of_toml doc with
          | Ok _ -> ()
          | Error detail -> fail (path ^ ": " ^ detail)))
-    (default_roster_files @ preset_files)
-
-(* The fresh-install roster reaches a host with no model and no sandbox: that
-   is the state a fresh install is in. A Keeper that autoboots there fails on
-   first start, which is what excluding [config/keepers] from the seed was
-   written for after 2026-09-05. Shipping one Keeper is only safe while it
-   waits to be started. *)
-let test_default_roster_does_not_autoboot () =
-  let repo = repo_root () in
-  let dir = Filename.concat repo "config/keepers-default" in
-  let files =
-    Sys.readdir dir
-    |> Array.to_list
-    |> List.filter (fun file -> Filename.check_suffix file ".toml")
-    |> List.sort String.compare
-  in
-  check bool "fresh-install roster is non-empty" true (files <> []);
-  List.iter
-    (fun file ->
-      let path = Filename.concat dir file in
-      match TL.parse_toml (read_text_file path) with
-      | Error error -> fail (path ^ ": " ^ error)
-      | Ok doc ->
-        (match KTP.profile_defaults_of_toml doc with
-         | Error detail -> fail (path ^ ": " ^ detail)
-         | Ok defaults ->
-           check
-             (option bool)
-             (file ^ " autoboot_enabled")
-             (Some false)
-             (Option.map Masc.Keeper_activation_mode.restore_owner defaults.KTP.activation_mode)))
-    files
+    preset_files
 
 let with_temp_dir prefix f =
   let dir = Filename.temp_file prefix "" in
@@ -2587,7 +2550,5 @@ let () =
             test_profile_defaults_materializable_for_name_uses_base_path;
           test_case "every shipped keeper TOML loads" `Quick
             test_shipped_keeper_profiles_load;
-          test_case "fresh-install roster does not autoboot" `Quick
-            test_default_roster_does_not_autoboot;
         ] );
     ]

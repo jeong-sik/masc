@@ -151,27 +151,19 @@ for f in runtime.toml; do
   [ -f "$base/.masc/config/$f" ] || {
     echo "install-smoke: installer seeded no $f" >&2; exit 1; }
 done
-# A fresh workspace ships one Keeper, but must not start it before the
-# operator configures a model and sandbox. Parse the installed manifest so
-# an absent, misplaced, or non-boolean opt-out cannot pass this check.
-python3 - "$base/.masc/config/keepers" <<'PY_ROSTER'
-from pathlib import Path
-import sys
-import tomllib
-
-roster = Path(sys.argv[1])
-if sorted(path.name for path in roster.iterdir()) != ["imp.toml"]:
-    raise SystemExit("install-smoke: expected exactly the first Keeper manifest imp.toml")
-with (roster / "imp.toml").open("rb") as source:
-    manifest = tomllib.load(source)
-if manifest.get("keeper", {}).get("activation_mode") != "manual":
-    raise SystemExit("install-smoke: first Keeper must wait for manual start (activation_mode must be manual)")
-PY_ROSTER
+# A fresh workspace declares no Keeper: the first one is made on the Patchbay.
+roster="$base/.masc/config/keepers"
+[ -d "$roster" ] || {
+  echo "install-smoke: installer made no Keeper roster directory" >&2; exit 1; }
+if [ -n "$(ls -A "$roster")" ]; then
+  echo "install-smoke: a fresh workspace must declare no Keeper, found: $(ls -A "$roster" | tr '\n' ' ')" >&2
+  exit 1
+fi
 for f in SKILL.md references/connection.md references/advanced.md references/verification.md; do
   [ -f "$base/.masc/skills/browser-lanes/$f" ] || {
     echo "install-smoke: missing builtin browser Skill file $f" >&2; exit 1; }
 done
-echo "install-smoke: installer seeded config and builtin Skills, and one Keeper waiting for manual start"
+echo "install-smoke: installer seeded config and builtin Skills, and no Keeper"
 
 # Built-in skill packages come from the verified binary, not a source checkout.
 for file in SKILL.md references/advanced.md references/connection.md references/verification.md; do

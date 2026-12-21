@@ -81,6 +81,11 @@ class OwnerWithoutModel(unittest.TestCase):
                        'MASC_CONFIG_BOOTSTRAP': 'skip', 'MASC_KEEPER_AUTONOMOUS_ENABLED': 'false'}
                 subprocess.run([BINARY, 'init', '--base-path', str(base)], env=env, check=True,
                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
+                # A fresh workspace declares no Keeper, so the boot below names
+                # one the operator declared, as the Patchbay would.
+                (base / '.masc/config/keepers/first.toml').write_text(
+                    '[keeper]\nactivation_mode = "manual"\nsandbox_profile = "docker"\n'
+                    'sandbox_image = "base"\ninstructions = "Answer the operator."\n')
                 runtime = base / '.masc/config/runtime.toml'
                 seed_without_lanes = runtime_without_exact_output_lanes(runtime.read_text())
                 if contents == 'seed_without_lanes': contents = seed_without_lanes
@@ -131,13 +136,13 @@ class OwnerWithoutModel(unittest.TestCase):
                         status, _ = get('/api/v1/runtime/config/raw', session_get)
                         self.assertEqual(status, 404 if contents is None else 200)
                         if reason:
-                            request = Request(url + '/api/v1/keepers/imp/boot', data=b'{}',
+                            request = Request(url + '/api/v1/keepers/first/boot', data=b'{}',
                                               headers=session_post)
                             with self.assertRaises(HTTPError) as rejected:
                                 urlopen(request, timeout=5)
                             self.assertEqual(rejected.exception.code, 503)
                             self.assertIn('setup required', rejected.exception.read().decode())
-                        self.assertFalse((base / '.masc/keepers/imp.json').exists())
+                        self.assertFalse((base / '.masc/keepers/first.json').exists())
                         self.assertEqual(runtime.read_text() if runtime.exists() else None, contents)
                         with self.assertRaises(HTTPError) as rejected:
                             urlopen(Request(url + '/api/v1/runtime/setup/resume', data=b'{}'), timeout=5)

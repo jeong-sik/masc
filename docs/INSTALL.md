@@ -60,7 +60,7 @@ On an Apple Silicon Mac, follow the release from download to the first Keeper tu
 |---|---|---|
 | N | Download the installer with `curl` and run it with Bash. A terminal install suggests `~/MASC` for a new workspace. Executables go in `~/.local/bin` by default, and workspace state goes in the selected directory's `.masc`. A Rosetta shell still selects the Apple Silicon asset. | Network access, write permissions, or a Mac outside the Apple Silicon and macOS 15 minimum. |
 | N+1 | Resolve the release tag, read `SHA256SUMS`, and verify the bundled runtime archive. Run the bundled Python for the rest of the install. | Missing or mismatched checksums, archive extraction, or Python startup. This path needs no Homebrew, Xcode command-line tools, system Python, opam, OCaml, or Node.js. |
-| N+2 | Verify and stage the server, TUI, companion executables, and dashboard. Check the workspace, seed configuration and the manual-start Keeper `imp`, then check `masc --version` and commit the installation. | Missing release assets, unreadable existing state, or a failed configuration write or executable check. |
+| N+2 | Verify and stage the server, TUI, companion executables, and dashboard. Check the workspace and seed configuration, then check `masc --version` and commit the installation. | Missing release assets, unreadable existing state, or a failed configuration write or executable check. |
 | N+3 | In `masc setup`, select a model connection and check its response and tool call. Use a supported CLI login, API access, or a reachable local model server. | Authentication, usage limits, or a connection or tool-call failure. Choosing to finish later keeps the installed files. |
 | N+4 | Check the sandbox service and prepare its image. Start or connect to the workspace server, establish local operator access, apply the model settings, leave the server running, and open the dashboard on the Patchbay. | A stopped Docker engine, Apple Container requirements, a failed image build, or an occupied port. |
 | N+5 | Create the first Keeper on the Patchbay. In its chat, confirm a reply, the output of `pwd` and `ls`, and a Board post and Task that you can find in the workspace. | A rejected tool call or a pending approval can hold up the first request. Check completion verification, model fallback, and continuity after a restart through their own workflows. |
@@ -278,10 +278,10 @@ slot any lane names. `packages/agent_core/models.toml` in the source tree has
 none -- it is the provider and model half of the catalog -- so a copy of it is
 not a working replacement on its own.
 
-The **installed binary** provisions one `imp` with `activation_mode = "manual"` and the
-built-in skills (including `browser-lanes`). That `imp` defaults to the Docker sandbox and is
-started by hand once a model and an execution environment are ready. The
-installer takes its configuration from the binary. The instructions are a starting point; edit them directly. Model weights,
+The **installed binary** provisions the built-in skills (including `browser-lanes`)
+and no Keeper: create the first one on the Patchbay once a model and an
+execution environment are ready. The installer takes its configuration from the
+binary. Model weights,
 model CLIs, API keys, Docker, Apple Container, SSH servers,
 browsers/extensions, Slack/Discord accounts, and autostart services are not
 installed. Detecting which execution environments are available does not
@@ -634,12 +634,12 @@ image for MASC development, not part of a regular install.
 
 ## Initial prompts, skills, and Keepers
 
-The default installation prepares **one Keeper, `imp`, that does not start on its own** and the
-built-in skills `browser-lanes`,
+The default installation prepares **no Keeper** and the built-in skills
+`browser-lanes`,
 `diagram-in-chat`, `evidence-review`, `frontend-change`, `html-artifact-design`,
 `lane-addon-author`, `observe-act-verify`, `root-cause-first`, `skill-authoring`,
 `slack-keeper`, and `verify-before-claiming-done`.
-Configure a model and a sandbox, then start the Keeper.
+Configure a model and a sandbox, then create the first Keeper on the Patchbay.
 
 Task and Goal verification agents can also read the instruction Skills
 published in the workspace through `keeper_skill`. The default

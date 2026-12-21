@@ -50,6 +50,50 @@ Proof.
     destruct before; try discriminate closed; inversion move; reflexivity.
 Qed.
 
+(** Apply [writes_open] across an entire answer with one source snapshot.
+    A closed source allows retraction. Any active item still bound to it
+    after the answer must already have been present unchanged. *)
+Definition no_new_active (read : nat -> K.source_state) : Prop :=
+  forall cap q s ops item,
+    K.inv s -> K.kbind item = K.Until_ends source -> K.is_active item = true ->
+    ~ In item (K.items s) ->
+    ~ In item (K.items (fst (K.commit_answer cap read q s ops))).
+
+Lemma sequence_keeps_out cap read q s ops final item :
+  K.applies_all K.strict cap read q s ops final ->
+  K.source_open read (K.kbind item) = false ->
+  K.is_active item = true ->
+  K.inv s -> ~ In item (K.items s) -> ~ In item (K.items final).
+Proof.
+  intros applied closed active.
+  induction applied as [s|s op s1 tail last step _ IH]; intros valid absent.
+  - exact absent.
+  - apply IH; [exact (K.apply_preserves cap read q s op s1 valid step)|].
+    intro present.
+    pose proof (K.writes_open cap read q s op s1 item valid step present absent active) as H.
+    congruence.
+Qed.
+
+Theorem closed_answer read :
+  read source <> K.Open -> no_new_active read.
+Proof.
+  intros closed cap q s ops item valid bound active absent.
+  unfold K.commit_answer.
+  destruct (K.run K.strict cap read q 0 s ops) as [final refusals] eqn:H.
+  destruct refusals; [|exact absent].
+  pose proof (K.run_no_refusal K.strict cap read q ops 0 s) as A.
+  rewrite H in A. specialize (A eq_refl).
+  eapply (sequence_keeps_out cap read q s ops final item A); try eassumption.
+  unfold K.source_open. rewrite bound. destruct (read source); congruence.
+Qed.
+
+Theorem goal_answer p :
+  G.accepts_task p = false -> no_new_active (goal p).
+Proof.
+  intro closed. apply closed_answer. unfold goal.
+  rewrite reads_source, closed. discriminate.
+Qed.
+
 Section Task.
 Context {actor task_id timestamp verification text : Type}.
 Local Abbreviation status := (T.status actor timestamp verification text).
@@ -99,5 +143,43 @@ Proof.
   rewrite reads_source. apply task_ended_iff.
   destruct st; cbn in accepted; inversion accepted; exact I.
 Qed.
+
+Theorem approved_answer authority eqb id expected st now notes result :
+  @T.decide_verdict actor task_id timestamp verification text
+    authority eqb T.Verdict_approved id expected st now notes = T.Ok_out result ->
+  no_new_active (at_source (task_state (T.new_status (T.vd_decision result)))).
+Proof.
+  intro H. apply closed_answer. rewrite reads_source.
+  destruct st as [|a t|a t|a start sub actual|a t n|a t r]; cbn in H; try discriminate.
+  destruct (eqb expected actual), authority; inversion H; discriminate.
+Qed.
+
+Theorem cancelled_answer who st now reason decision :
+  @T.decide_operator_cancel actor task_id timestamp verification text
+    who st now reason = T.Ok_out decision ->
+  no_new_active (at_source (task_state (T.new_status decision))).
+Proof.
+  intro H. apply closed_answer. rewrite reads_source.
+  destruct st; cbn in H; inversion H; discriminate.
+Qed.
+
+(** The ordinary cancellation path has an ownership check separate from
+    the operator decision. The conclusion requires an accepted cancellation. *)
+Theorem agent_cancel fresh same who id st now reason decision item c s ranked room :
+  @T.decide actor task_id timestamp verification text
+    fresh same who id st T.Cancel now reason = T.Ok_out decision ->
+  K.kbind item = K.Until_ends source ->
+  let read := at_source (task_state (T.new_status decision)) in
+  ~ In item (K.recall read c s ranked room) /\ no_new_active read.
+Proof.
+  intros accepted bound.
+  assert (ended : task_state (T.new_status decision) = K.Ended).
+  { destruct st as [|a t|a t|a start sub actual|a t n|a t r];
+      cbn in accepted; try destruct (same a); inversion accepted; reflexivity. }
+  rewrite ended. split.
+  - eapply K.recall_skips_ended; [exact bound | apply reads_source].
+  - apply closed_answer. rewrite reads_source. discriminate.
+Qed.
+
 End Task.
 End Read.

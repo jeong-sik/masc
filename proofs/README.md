@@ -333,7 +333,14 @@ The extraction stays beside the suite until a caller exists.
 the decisions that complete, return or cancel a Task and reopen a Goal.
 It assumes the host uses the resulting state for the right source. A
 reopened Goal still needs an active item, an admitted audience and enough
-room for its bound items. The following inputs come from the host.
+room for its bound items.
+
+The same source read governs a whole answer. `closed_answer` lifts the
+single-operation write rule through every committed operation. If the
+source ended or cannot be read, every active item bound to it after the
+answer already existed unchanged before it. This permits retraction.
+The statement assumes the same source snapshot throughout the answer.
+The following inputs come from the host.
 
 - `src` reports what the store that owns each source says now. A Task in
   Done or Cancelled, a Goal in Completed or Dropped, and a deleted source

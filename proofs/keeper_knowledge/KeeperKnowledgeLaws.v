@@ -289,9 +289,9 @@ Definition domain (q : question) (l : list item) : list nat :=
 Definition within (dom : list nat) (s : scope) : bool :=
   forallb (fun a => scope_eqb s (Actor a)) dom.
 
-(** An item the model may change. [needs_open] is true for operations that
-    keep the item's knowledge; retracting or replacing an item is allowed
-    whatever its source reads. *)
+(** Confirm, Revise and every target of Merge require an open source.
+    Only Retract skips that check. Its target must still be shown, active
+    and within the scope of the question. *)
 Definition target
     (g : guards) (needs_open : bool) (src : nat -> source_state) (q : question)
     (l : list item) (x : nat)
@@ -1629,8 +1629,8 @@ Definition writes_need_open (g : guards) : Prop :=
     In i (items s') -> ~ In i (items s) -> is_active i = true ->
     source_open src (kbind i) = true.
 
-(** Knowledge that is new or kept after a write is bound to a source that
-    is open now. Retracting or replacing an item needs no open source. *)
+(** Every new or changed active record has an open source. An unchanged
+    active record can outlive its source and cease to be in effect. *)
 Theorem writes_open : writes_need_open strict.
 Proof.
   intros cap src q s o s' i [_ [Hnd _]] A Hi Hn Ha.

@@ -16,6 +16,12 @@ type client =
   ; version : string
   }
 
+val client_name_header : string
+(** [x-graphql-client-name]: the name header masc's own clients send. *)
+
+val client_version_header : string
+(** [x-graphql-client-version] *)
+
 val client_name_headers : string list
 (** [x-graphql-client-name], then [graphql-client-name] ([usage.js:416]). *)
 

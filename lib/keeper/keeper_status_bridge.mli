@@ -118,6 +118,30 @@ type approval_queue_attention =
   | Approval_queue_ready of int
   | Approval_queue_unavailable of Keeper_approval_queue_result.storage_error
 
+val effective_fault_surface :
+  Workspace_utils.config ->
+  keeper_meta ->
+  ?registry_entry:Keeper_registry.registry_entry option ->
+  runtime_blocker_surface option ->
+  runtime_blocker_surface option
+(** Promotes a [Running] Keeper's [turn_failure_streak] to the fault surface
+    when [runtime_blocker] is [None] or owned by nobody ([Owner_nobody]).
+    Shared by {!attention_of_surface} and the roster row projection. *)
+
+val attention_of_surface_reading :
+  disposition:
+    (Keeper_execution_receipt.operator_disposition_kind
+    * Keeper_execution_receipt.operator_disposition_reason)
+    option ->
+  keepalive_running:bool ->
+  meta:keeper_meta ->
+  runtime_blocker_surface option ->
+  approval_queue_attention ->
+  Keeper_attention_reason.t option
+(** Pure attention verdict derived from {!Keeper_status_bridge_blocker.attention_of_blocker},
+    so [needs_attention] and the row's [attention.state] share one source of
+    truth for active Keepers. *)
+
 val attention_of_surface :
   Workspace_utils.config ->
   keeper_meta ->

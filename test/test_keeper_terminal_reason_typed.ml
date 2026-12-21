@@ -223,6 +223,20 @@ let corpus : (string * Tr.t) list =
   ; ( "api_error_rate_limited"
     , api (Agent_core.Retry.RateLimited { message = "quota"; retry_after = None }) )
   ; "api_error_overloaded", api (Agent_core.Retry.Overloaded { message = "busy" })
+  ; ( "api_error_invalid_request"
+    , api
+        (Agent_core.Retry.InvalidRequest
+           { message = "bad request"; reason = Agent_core.Retry.Unknown_invalid_request }) )
+  ; ( "api_error_payment_required"
+    , api
+        (Agent_core.Retry.PaymentRequired
+           { status = 402; retry_after = None; message = "insufficient balance" }) )
+  ; "api_error_not_found", api (Agent_core.Retry.NotFound { message = "missing model" })
+  ; ( "provider_error_invalid_request"
+    , provider
+        (Llm_provider.Error.InvalidRequest { provider = "glm"; reason = "bad request" }) )
+  ; ( "provider_error_not_found"
+    , provider (Llm_provider.Error.NotFound { provider = "glm"; detail = "missing model" }) )
   ; ( "api_error_server:502"
     , api (Agent_core.Retry.ServerError { status = 502; message = "" }) )
   ; "api_error_timeout", api (Agent_core.Retry.Timeout { message = "60s"; phase = None })
@@ -366,6 +380,15 @@ let frozen_is_transient_provider_runtime_failure terminal_reason =
   || String.equal terminal_reason "provider_error_connect_failed:timeout"
 ;;
 
+let frozen_is_request_rejected_provider_failure = function
+  | "api_error_invalid_request"
+  | "api_error_payment_required"
+  | "api_error_not_found"
+  | "provider_error_invalid_request"
+  | "provider_error_not_found" -> true
+  | _ -> false
+;;
+
 (* Two predicates in the oracle, matching the two production classes. Every
    spelling in either set reaches [Disp_operator_action_required]; the reason
    is what tells them apart. *)
@@ -436,6 +459,10 @@ let frozen_operator_disposition (receipt : R.t)
     provider_runtime_failure
     && frozen_is_transient_provider_runtime_failure terminal_reason
   then R.Disp_retry_later, R.Reason_transient_runtime_retry
+  else if
+    provider_runtime_failure
+    && frozen_is_request_rejected_provider_failure terminal_reason
+  then R.Disp_operator_action_required, R.Reason_provider_runtime_error
   else if provider_runtime_failure
   then R.Disp_retry_later, R.Reason_provider_runtime_error
   else if
@@ -1199,6 +1226,7 @@ let () =
 let class_label = function
   | Tr.Provider_runtime_failure Tr.Transient -> "transient provider failure"
   | Tr.Provider_runtime_failure Tr.Persistent -> "persistent provider failure"
+  | Tr.Provider_runtime_failure Tr.Request_rejected -> "rejected provider request"
   | Tr.Runtime_exhausted -> "runtime exhausted"
   | Tr.Config_invalid -> "config invalid"
   | Tr.Authorization_refused -> "authorization refused"
@@ -1304,6 +1332,50 @@ let () =
   check
     "terminal provider rejection retry-later does not page the operator"
     (not (R.needs_operator_broadcast (fst got)))
+;;
+
+(* #59904: an HTTP 400 request rejection without a fallback lane cannot succeed
+   by retrying the same runtime, so it requires operator action and keeps the
+   Keeper blocked on Pulse instead of retrying silently. When another lane is
+   scheduled, the fallback disposition still wins. *)
+let () =
+  let code = "api_error_invalid_request" in
+  check_class code "rejected provider request";
+  let err = failure_of code in
+  let receipt =
+    { base_receipt with
+      terminal_reason = Tr.Failed err
+    ; error_kind = Some (R.error_kind_of_string "api")
+    ; outcome = `Error
+    ; runtime_outcome = R.Runtime_failed
+    }
+  in
+  let got = R.operator_disposition receipt in
+  let want = R.Disp_operator_action_required, R.Reason_provider_runtime_error in
+  check
+    (Printf.sprintf
+       "invalid request disposition want=%s got=%s"
+       (disp_pair_to_string want)
+       (disp_pair_to_string got))
+    (got = want);
+  check
+    "invalid request without fallback pages the operator"
+    (R.needs_operator_broadcast (fst got));
+  let blocker =
+    { Blocker.blocker_class = Blocker.Blocked_by_provider_runtime_error
+    ; summary = lazy "400 invalid_request"
+    ; signature = None
+    }
+  in
+  check
+    "invalid request keeps attention blocked"
+    (match Blocker.attention_of_blocker ~disposition:(Some got) ~wakes_on_its_own:true (Some blocker) with
+     | Blocker.Attention_blocked _ -> true
+     | Blocker.Attention_clear | Blocker.Attention_retrying -> false);
+  let deferred = { receipt with degraded_retry_deferred = Some deferred_lane } in
+  check
+    "invalid request with degraded retry defers to next runtime"
+    (R.operator_disposition deferred = (R.Disp_fail_open_next_runtime, R.Reason_degraded_retry))
 ;;
 
 let () =

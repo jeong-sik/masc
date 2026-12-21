@@ -729,10 +729,14 @@ let collect_raw_observations ~read_pending ~read_approval_audit
   let pending_approval_projection = read_pending ~keeper_name:meta.name in
   let runtime_blocker = Keeper_status_bridge.runtime_blocker_observation_opt config meta in
   let attention =
-    Keeper_status_bridge.attention_of_surface
-      config
-      meta
-      (blocker_surface runtime_blocker)
+    Keeper_status_bridge.attention_of_surface_reading
+      ~disposition:(Option.bind latest_receipt receipt_operator_disposition)
+      ~keepalive_running:(Keeper_status_bridge.runtime_keepalive_running config meta)
+      ~meta
+      (Keeper_status_bridge.effective_fault_surface
+         config
+         meta
+         (blocker_surface runtime_blocker))
       (approval_queue_attention_of_projection
          ~base_path:config.base_path
          pending_approval_projection)

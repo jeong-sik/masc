@@ -341,7 +341,9 @@ let operator_disposition (receipt : t)
          | Keeper_terminal_reason.Transient ->
            Disp_retry_later, Reason_transient_runtime_retry
          | Keeper_terminal_reason.Persistent ->
-           Disp_retry_later, Reason_provider_runtime_error)
+           Disp_retry_later, Reason_provider_runtime_error
+         | Keeper_terminal_reason.Request_rejected ->
+           Disp_operator_action_required, Reason_provider_runtime_error)
      | Keeper_terminal_reason.Internal_error ->
        (* A degraded-retry lane on the receipt gets the kind [by_outcome] and
           the provider arm above give it; the reason stays

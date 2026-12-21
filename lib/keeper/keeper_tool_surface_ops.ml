@@ -560,37 +560,12 @@ let keeper_row_json ~request ~runtime_class config name =
          touching it. Health still reads failing from the streak then, so
          the streak is the fault the row's verdict reads whenever the
          blocker left is none or one nobody ends. *)
-      let streak_fault =
-        match registry_entry with
-        | Some
-            { Keeper_registry.phase = Running
-            ; turn_failure_streak = Some { count; since = _ }
-            ; _
-            } ->
-          Keeper_status_bridge_blocker.runtime_blocker_surface_of_failure_reason
-            ~latest_receipt:(fun () ->
-              Keeper_execution_receipt.read_latest_receipt config meta.name)
-            (Keeper_registry.Turn_consecutive_failures count)
-        | Some
-            { Keeper_registry.phase =
-                Offline | Draining | Paused | Stopped | Crashed | Restarting
-            ; turn_failure_streak = Some _ | None
-            ; _
-            }
-        | Some { Keeper_registry.phase = Running; turn_failure_streak = None; _ }
-        | None -> None
-      in
       let fault =
-        match runtime_blocker with
-        | Some { Keeper_status_bridge.blocker_class; _ } ->
-          (match Keeper_status_bridge_blocker.owner_of_class blocker_class with
-           | Keeper_status_bridge_blocker.Owner_next_attempt
-           | Keeper_status_bridge_blocker.Owner_person -> runtime_blocker
-           | Keeper_status_bridge_blocker.Owner_nobody ->
-             (match streak_fault with
-              | Some _ -> streak_fault
-              | None -> runtime_blocker))
-        | None -> streak_fault
+        Keeper_status_bridge.effective_fault_surface
+          config
+          meta
+          ~registry_entry
+          runtime_blocker
       in
       let attention =
         Keeper_status_bridge_blocker.attention_of_blocker

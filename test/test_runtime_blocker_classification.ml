@@ -351,6 +351,66 @@ let test_a_still_keeper_is_not_retrying () =
        (Some (surface KSB.Blocked_by_turn_configuration_error)))
 ;;
 
+let test_surface_and_blocker_attention_agree_on_active_keepers () =
+  let meta =
+    match
+      Masc_test_deps.meta_of_json_fixture
+        (`Assoc
+            [ "name", `String "pulse-ssot"
+            ; "trace_id", `String "trace-pulse-ssot"
+            ])
+    with
+    | Ok meta -> { meta with paused = false }
+    | Error err -> failf "meta_of_json_fixture failed: %s" err
+  in
+  let dispositions =
+    [ None
+    ; Some (Rcpt.Disp_retry_later, Rcpt.Reason_provider_runtime_error)
+    ; Some (Rcpt.Disp_fail_open_next_runtime, Rcpt.Reason_degraded_retry)
+    ; Some (Rcpt.Disp_fail_open_next_runtime, Rcpt.Reason_runtime_exhausted)
+    ; Some (Rcpt.Disp_operator_action_required, Rcpt.Reason_provider_runtime_error)
+    ; Some (Rcpt.Disp_effect_review_required, Rcpt.Reason_provider_attempt_effect_fenced)
+    ; Some (Rcpt.Disp_unknown, Rcpt.Reason_unmapped_runtime_state)
+    ]
+  in
+  let blockers =
+    None :: List.map (fun c -> Some (surface c)) KSB.all_of_runtime_blocker_class
+  in
+  List.iter
+    (fun disposition ->
+       List.iter
+         (fun blocker ->
+            let surface_attention =
+              Masc.Keeper_status_bridge.attention_of_surface_reading
+                ~disposition
+                ~keepalive_running:true
+                ~meta
+                blocker
+                (Masc.Keeper_status_bridge.Approval_queue_ready 0)
+            in
+            let blocker_blocked =
+              match KSB.attention_of_blocker ~disposition ~wakes_on_its_own:true blocker with
+              | KSB.Attention_blocked _ -> true
+              | KSB.Attention_clear | KSB.Attention_retrying -> false
+            in
+            let label =
+              Printf.sprintf
+                "blocker=%s disp=%s"
+                (match blocker with
+                 | None -> "none"
+                 | Some s -> KSB.runtime_blocker_class_to_string s.blocker_class)
+                (match disposition with
+                 | None -> "none"
+                 | Some (k, r) ->
+                   Rcpt.operator_disposition_kind_to_string k
+                   ^ "/"
+                   ^ Rcpt.operator_disposition_reason_to_string r)
+            in
+            check bool label blocker_blocked (Option.is_some surface_attention))
+         blockers)
+    dispositions
+;;
+
 (* ── Runner ────────────────────────────────────────────────────── *)
 
 let () =
@@ -385,6 +445,8 @@ let () =
             test_the_receipt_keeps_a_retryable_fault_red
         ; test_case "a still Keeper is not retrying" `Quick
             test_a_still_keeper_is_not_retrying
+        ; test_case "surface and blocker attention agree on active Keepers" `Quick
+            test_surface_and_blocker_attention_agree_on_active_keepers
         ] )
     ; ( "dashboard_labels"
       , [ test_case "the dashboard fixture holds every class" `Quick

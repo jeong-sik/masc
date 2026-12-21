@@ -79,7 +79,7 @@ Definition resume_walk running events saved :=
   end.
 
 (** The host does not start the requested next walk ahead of this action.
-    An ordinary walk first publishes its final view. A sampling walk has
+    An ordinary walk tries its final publication first. A sampling walk has
     no such read between its end and this decision. *)
 Theorem first_queued_dispatch running events saved later :
   (exists again dirty, running = H.Walking again dirty \/ running = H.Batching again) ->

@@ -136,6 +136,7 @@ let reply_of_referenced ~recall ~referenced ~message_id ~bot_user_id ~keeper_nam
                     ~recall
                     (Discord_gateway_state.resolved_mentions_of_message referenced))
                raw_content
+             |> (fun content -> Discord_message_body.append ~content (Discord_message_body.read referenced))
          ; attachment_names = attachment_names referenced
          })
 ;;

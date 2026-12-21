@@ -152,6 +152,7 @@ type dispatched_event =
             files" look the same here. MASC asks for that intent in
             [default_intents], which is what makes this field mean what it
             says. *)
+      ; rich_content : Discord_message_body.t
       ; raw_content : string
         (** The message text as Discord sent it, mentions still
             [<@snowflake>]. {!render_content} names them once the channel

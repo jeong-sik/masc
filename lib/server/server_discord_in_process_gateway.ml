@@ -822,6 +822,7 @@ let accept_message_create
       ~base_dir
       ~(author_id : string) ~(author_name : string option)
       ~guild_nickname
+      ~rich_content
       ~(raw_content : string)
       ~(resolved_mentions : Discord_gateway_state.resolved_mention list)
       ~(bot_user_id : string option)
@@ -841,7 +842,7 @@ let accept_message_create
       else []
     in
     let render = render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions in
-    let text = render raw_content in
+    let text = Discord_message_body.append ~content:(render raw_content) rich_content in
     let content =
       Discord_gateway_state.content_with_attachments ~content:text ~attachments
     in
@@ -958,7 +959,8 @@ let accept_message_create
                     ~reply_channel:message_reference_channel_id
                     ~reply_message:message_reference_message_id
                     ~reply_author:referenced_message_author_id
-                    ~has_attachments:(attachments <> []) ~render raw_content with
+                    ~has_attachments:(attachments <> [] || not (Discord_message_body.is_empty rich_content))
+                    ~render raw_content with
             | Ordinary -> ordinary ()
             | Ignore -> None
             | Notice content -> local content (Model_menu.notice_posted menu)
@@ -1086,13 +1088,14 @@ type unmentioned_message =
 (* [Error] names why the message cannot be recorded at all. *)
 let read_unmentioned_message ~(resolution : State.keeper_binding_resolution)
       ~channel_name_of ~base_dir ~channel_id ~guild_id ~author_name
-      ~guild_nickname ~raw_content ~resolved_mentions ~bot_user_id ~attachments =
+      ~guild_nickname ~rich_content ~raw_content ~resolved_mentions ~bot_user_id ~attachments =
     let keeper_name = resolution.State.keeper_name in
     (* A photo with no caption is a message. Trimming the text alone read it
        as empty and dropped it, so a file posted without words never reached
        the Keeper at all. *)
     let text =
-      render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions raw_content
+      let content = render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions raw_content in
+      Discord_message_body.append ~content rich_content
     in
     let content = Discord_gateway_state.content_with_attachments ~content:text ~attachments in
     if String.equal (String.trim content) "" then
@@ -1129,6 +1132,7 @@ let handle_ambient ~(resolution : State.keeper_binding_resolution) ~base_dir
       ~(author_id : string) ~(author_name : string option)
       ~guild_nickname
       ~author_is_user_message
+      ~rich_content
       ~(raw_content : string)
       ~(resolved_mentions : Discord_gateway_state.resolved_mention list)
       ~(bot_user_id : string option)
@@ -1136,7 +1140,7 @@ let handle_ambient ~(resolution : State.keeper_binding_resolution) ~base_dir
     let keeper_name = resolution.State.keeper_name in
     match
       read_unmentioned_message ~resolution ~channel_name_of:resolve_channel_name
-        ~base_dir ~channel_id ~guild_id ~author_name ~guild_nickname ~raw_content
+        ~base_dir ~channel_id ~guild_id ~author_name ~guild_nickname ~rich_content ~raw_content
         ~resolved_mentions ~bot_user_id ~attachments
     with
     | Error outcome -> Discord_observability.record_ambient outcome
@@ -1196,11 +1200,11 @@ let handle_ambient ~(resolution : State.keeper_binding_resolution) ~base_dir
 let retain_passive ~(resolution : State.keeper_binding_resolution) ~base_dir
       ~current_owner
       ~channel_id ~guild_id ~message_id ~author_id ~author_name ~guild_nickname
-      ~author_is_user_message ~raw_content ~resolved_mentions ~bot_user_id ~attachments =
+      ~author_is_user_message ~rich_content ~raw_content ~resolved_mentions ~bot_user_id ~attachments =
     let keeper_name = resolution.State.keeper_name in
     match
       read_unmentioned_message ~resolution ~channel_name_of:recall_channel_name
-        ~base_dir ~channel_id ~guild_id ~author_name ~guild_nickname ~raw_content
+        ~base_dir ~channel_id ~guild_id ~author_name ~guild_nickname ~rich_content ~raw_content
         ~resolved_mentions ~bot_user_id ~attachments
     with
     | Error outcome ->
@@ -1298,6 +1302,7 @@ let submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owne
       ; author_id
       ; author_name
       ; guild_nickname
+      ; rich_content
       ; raw_content
       ; resolved_mentions
       ; bot_user_id
@@ -1344,7 +1349,7 @@ let submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owne
          match
            accept_message_create ~resolution ~dispatch_for_delivery ~models ~channel_id
              ~message_id ~author_id ~guild_id ~base_dir ~author_name
-             ~guild_nickname ~raw_content ~resolved_mentions ~bot_user_id
+             ~guild_nickname ~rich_content ~raw_content ~resolved_mentions ~bot_user_id
              ~attachments ~mentions_bot ~explicit_mentions_bot
              ~author_is_user_message ~message_reference_channel_id
              ~message_reference_message_id ~referenced_message_author_id ()
@@ -1375,7 +1380,7 @@ let submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owne
            (match
               retain_passive ~resolution ~base_dir ~current_owner ~channel_id ~guild_id
                 ~message_id ~author_id ~author_name ~guild_nickname ~author_is_user_message
-                ~raw_content ~resolved_mentions ~bot_user_id ~attachments
+                ~rich_content ~raw_content ~resolved_mentions ~bot_user_id ~attachments
             with
             | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
             | exception exn ->
@@ -1398,7 +1403,7 @@ let submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owne
              (fun () ->
                 handle_ambient ~resolution ~base_dir ~channel_id ~guild_id
                   ~message_id ~author_id ~author_name ~guild_nickname
-                  ~raw_content ~resolved_mentions ~bot_user_id ~attachments
+                  ~rich_content ~raw_content ~resolved_mentions ~bot_user_id ~attachments
                   ~author_is_user_message ())))
   | Gw.Reaction_add
       { channel_id

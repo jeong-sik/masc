@@ -102,6 +102,7 @@ type dispatched_event =
       ; author_name : string option
       ; guild_nickname : string option
       ; attachments : inbound_attachment list
+      ; rich_content : Discord_message_body.t
       ; raw_content : string
             (* The message text as Discord sent it. Mentions stay
                [<@snowflake>] here; [render_content] names them once the
@@ -746,6 +747,7 @@ let decode_message_create ~bot_user_id ~payload =
         (Message_create
            { channel_id
            ; attachments = decode_inbound_attachments payload
+           ; rich_content = Discord_message_body.read payload
            ; message_id
            ; guild_id
            ; author_id

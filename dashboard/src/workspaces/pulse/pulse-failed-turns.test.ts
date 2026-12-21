@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
@@ -11,6 +11,8 @@ import {
   causeCounts,
   causeLabel,
   failedTurnClock,
+  failedTurnRunKeys,
+  failedTurnRuns,
   failedTurnsNotes,
   mapFailedTurns,
   PulseFailedTurnsPanel,
@@ -117,6 +119,66 @@ describe('pulse/pulse-failed-turns', () => {
     expect(JSON.parse(url.searchParams.get('variables') ?? '{}')).toEqual({ keepers: ['alpha', 'beta'] })
     // A row without a trace id or turn number has nothing to open.
     expect(view.container.querySelectorAll('.pulse-failed-turn-head')).toHaveLength(2)
+  })
+
+  it('counts a Keeper failing the same way once, across another Keeper in between', () => {
+    const turn = (keeper: string, at: number, over: object = {}) => ({
+      keeper, at: WINDOW_START + at, traceId: `${keeper}-${at}`, turnId: 1, cause: 'CONFIG_INVALID',
+      executedRuntimeId: 'rt-a', error: 'no such model', ...over,
+    })
+    const { turns } = mapFailedTurns({
+      ...answer,
+      turns: [
+        turn('alpha', 600), turn('beta', 500), turn('alpha', 400),
+        turn('alpha', 300, { cause: 'NETWORK', error: 'reset' }),
+        turn('alpha', 200), turn('alpha', 100, { executedRuntimeId: 'rt-b' }),
+      ],
+    })
+    // The same failure on the other side of a different one is a run of its own:
+    // the Keeper got past it, and it came back.
+    expect(failedTurnRuns(turns).map((run) => run.map((t) => `${t.keeper} ${t.at - WINDOW_START}`))).toEqual([
+      ['alpha 600', 'alpha 400'],
+      ['beta 500'],
+      ['alpha 300'],
+      ['alpha 200'],
+      ['alpha 100'],
+    ])
+    expect(failedTurnRuns([])).toEqual([])
+    // An hour later: a newer turn on top, the oldest one out of the window.
+    // The entries keep their names, so what is open stays open.
+    const keys = failedTurnRunKeys(failedTurnRuns(turns))
+    expect(new Set(keys).size).toBe(5)
+    const later = mapFailedTurns({ ...answer, turns: [turn('alpha', 700), ...turns.slice(0, 5)] }).turns
+    expect(failedTurnRunKeys(failedTurnRuns(later))).toEqual(keys.slice(0, 4))
+  })
+
+  it('draws a repeated failure as one entry that opens into its turns', async () => {
+    const repeated = [900, 600, 300].map((at, i) => ({
+      keeper: 'alpha', at: WINDOW_START + at, traceId: 't1', turnId: 9 - i, cause: 'CONFIG_INVALID',
+      executedRuntimeId: 'rt-a', error: 'no such model',
+    }))
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => jsonResponse({
+      data: { keeperFailedTurns: { ...answer, turns: [...repeated, answer.turns[1]] } },
+    })))
+    const view = render(html`<${PulseFailedTurnsPanel} keepers=${['alpha']} id="panel" />`)
+    await waitFor(() => {
+      expect(view.container.querySelectorAll('[data-testid="pulse-failed-turn"]')).toHaveLength(2)
+    })
+    // The cause line still counts turns, not entries.
+    expect(view.container.querySelector('[data-testid="pulse-failed-turns-causes"]')?.textContent?.trim())
+      .toBe('설정 오류 3 · 권한 거절 1')
+    const counts = view.container.querySelectorAll('[data-testid="pulse-failed-turn-count"]')
+    expect(counts).toHaveLength(1)
+    expect(counts[0]?.textContent).toContain('같은 실패 3번')
+    const entry = view.container.querySelector<HTMLButtonElement>('.pulse-failed-turn-head')
+    if (entry === null) throw new Error('the repeated failure has no button')
+    expect(entry.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(entry)
+    expect(entry.getAttribute('aria-expanded')).toBe('true')
+    const turns = view.container.querySelectorAll('[data-testid="pulse-failed-turn-repeat"]')
+    expect([...turns].map((t) => t.textContent?.match(/턴 \d+/)?.[0])).toEqual(['턴 9', '턴 8', '턴 7'])
+    fireEvent.click(entry)
+    expect(view.container.querySelectorAll('[data-testid="pulse-failed-turn-repeat"]')).toHaveLength(0)
   })
 
   it('fails the read with the field named instead of drawing a wrong-shaped answer', async () => {

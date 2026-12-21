@@ -68,6 +68,18 @@
   white-space: nowrap;
 }
 
+/* How often the same failure came, beside its cause. */
+.pulse-failed-turn-count {
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+
+/* The turns of a repeated failure, set in under the line that counts them. */
+.pulse-failed-turn-repeats {
+  padding-left: var(--sp-3);
+  border-left: 1px solid var(--line-1);
+}
+
 /* A runtime id or a Keeper name (up to 128 characters) can be wider than a
    phone's row; it is cut, not the row. */
 .pulse-failed-turn-keeper,

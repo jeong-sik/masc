@@ -4,10 +4,11 @@
 // window (GraphQL Query.keeperFailedTurns), with the live Pulse failure count
 // of the same moment to hold the rows against. The panel reads only when it
 // is opened, and again on the Keeper notices the chip follows; the Pulse
-// page's first reads stay as they are. A row opens that turn's runtime trace
-// in place.
+// page's first reads stay as they are. A Keeper's failure that repeats is one
+// entry with its count, and opens into its turns. A turn opens its runtime
+// trace in place.
 
-import { Suspense, useEffect, useState } from 'react'
+import { Suspense, useEffect, useState, type ReactNode } from 'react'
 import { RelayEnvironmentProvider, usePreloadedQuery, type PreloadedQuery } from 'react-relay'
 import { graphql } from 'relay-runtime'
 import { html } from '../../lib/html'
@@ -229,37 +230,152 @@ export function failedTurnsNotes(reading: FailedTurnsReading, now: Date): readon
   return notes
 }
 
-/** A row with a trace is named by it, so a newer row on top keeps an open trace open. */
-function rowKey(turn: FailedTurn, index: number): string {
-  return turn.traceId !== null && turn.turnId !== null
-    ? `trace:${turn.traceId}:${turn.turnId}`
-    : `row:${turn.keeper}:${turn.at}:${index}`
+/** One Keeper's failures in the list that ended the same way, newest first. */
+export type FailedTurnRun = readonly [FailedTurn, ...FailedTurn[]]
+
+function sameFailure(a: FailedTurn, b: FailedTurn): boolean {
+  return a.cause === b.cause && a.executedRuntimeId === b.executedRuntimeId && a.error === b.error
 }
 
-function FailedTurnRow(props: { readonly turn: FailedTurn; readonly epoch: number; readonly now: Date }) {
-  const { turn, epoch, now } = props
-  const [open, setOpen] = useState(false)
-  const traceable = turn.traceId !== null && turn.turnId !== null
-  const head = html`
-    <span className="pulse-failed-turn-time">${failedTurnClock(turn.at, now)}</span>
-    <span className="pulse-failed-turn-keeper">${turn.keeper}</span>
-    <span className="pulse-pill" data-tone="bad">${causeLabel(turn.cause)}</span>
-    ${turn.executedRuntimeId !== null && html`<span className="pulse-failed-turn-runtime">${turn.executedRuntimeId}</span>`}
-    ${turn.error !== null && html`<span className="pulse-failed-turn-error" title=${turn.error}>${turn.error}</span>`}
+/**
+ * A Keeper whose setting is broken fails the same way on every turn. Its
+ * failures with one cause, runtime and error are one entry, at the newest
+ * one's place, until that Keeper fails another way. Another Keeper's failure
+ * in between does not split them.
+ */
+export function failedTurnRuns(turns: readonly FailedTurn[]): readonly FailedTurnRun[] {
+  const runs: [FailedTurn, ...FailedTurn[]][] = []
+  const latestRun = new Map<string, [FailedTurn, ...FailedTurn[]]>()
+  for (const turn of turns) {
+    const run = latestRun.get(turn.keeper)
+    if (run !== undefined && sameFailure(run[0], turn)) {
+      run.push(turn)
+      continue
+    }
+    const started: [FailedTurn, ...FailedTurn[]] = [turn]
+    latestRun.set(turn.keeper, started)
+    runs.push(started)
+  }
+  return runs
+}
+
+/** A turn is named by its trace, or by its Keeper and when it ended. */
+function turnKey(turn: FailedTurn): string {
+  return turn.traceId !== null && turn.turnId !== null
+    ? `trace:${turn.traceId}:${turn.turnId}`
+    : `row:${turn.keeper}:${turn.at}`
+}
+
+/**
+ * An entry is named by its failure and by which of that Keeper's runs of it
+ * this is, counted from the oldest. A failure that lasts all day gains a turn
+ * at one end and loses one to the window at the other, so naming the entry by
+ * one of its turns would close it while it is read.
+ */
+export function failedTurnRunKeys(runs: readonly FailedTurnRun[]): readonly string[] {
+  const seen = new Map<string, number>()
+  const oldestFirst = [...runs].reverse().map(([turn]) => {
+    const failure = JSON.stringify([turn.keeper, turn.cause, turn.executedRuntimeId, turn.error])
+    const nth = seen.get(failure) ?? 0
+    seen.set(failure, nth + 1)
+    return `${failure}:${nth}`
+  })
+  return oldestFirst.reverse()
+}
+
+interface TurnTraceProps {
+  readonly turn: FailedTurn
+  readonly epoch: number
+  readonly open: boolean
+  readonly onToggle: () => void
+  readonly head: ReactNode
+}
+
+/** A turn's line, and its runtime trace under it while open. */
+function TurnTrace(props: TurnTraceProps) {
+  const { turn, epoch, open, onToggle, head } = props
+  if (turn.traceId === null || turn.turnId === null) return head
+  return html`
+    <button
+      type="button"
+      className="pulse-failed-turn-head"
+      aria-expanded=${open ? 'true' : 'false'}
+      onClick=${onToggle}
+    >${head}</button>
+    ${open && html`
+      <div className="pulse-failed-turn-trace">
+        <${KeeperRuntimeTrace} keeper=${turn.keeper} trace=${turn.traceId} turn=${turn.turnId} epoch=${epoch} />
+      </div>
+    `}
   `
-  if (!traceable) return html`<li className="pulse-failed-turn" data-testid="pulse-failed-turn">${head}</li>`
+}
+
+function FailedTurnEntry(props: { readonly run: FailedTurnRun; readonly epoch: number; readonly now: Date }) {
+  const { run, epoch, now } = props
+  const [expanded, setExpanded] = useState(false)
+  const [openTraces, setOpenTraces] = useState<ReadonlySet<string>>(new Set())
+  const toggleTrace = (key: string) => setOpenTraces((was) => {
+    const next = new Set(was)
+    if (!next.delete(key)) next.add(key)
+    return next
+  })
+  const latest = run[0]
+  const oldest = run.at(-1) ?? latest
+  const repeated = run.length > 1
+  const head = html`
+    <span className="pulse-failed-turn-time">${failedTurnClock(latest.at, now)}</span>
+    <span className="pulse-failed-turn-keeper">${latest.keeper}</span>
+    <span className="pulse-pill" data-tone="bad">${causeLabel(latest.cause)}</span>
+    ${repeated && html`
+      <span className="pulse-failed-turn-count" data-testid="pulse-failed-turn-count">
+        같은 실패 ${run.length}번 · ${failedTurnClock(oldest.at, now)}부터
+      </span>
+    `}
+    ${latest.executedRuntimeId !== null && html`<span className="pulse-failed-turn-runtime">${latest.executedRuntimeId}</span>`}
+    ${latest.error !== null && html`<span className="pulse-failed-turn-error" title=${latest.error}>${latest.error}</span>`}
+  `
+  if (!repeated) {
+    const key = turnKey(latest)
+    return html`
+      <li className="pulse-failed-turn" data-testid="pulse-failed-turn">
+        <${TurnTrace} turn=${latest} epoch=${epoch} open=${openTraces.has(key)} onToggle=${() => toggleTrace(key)} head=${head} />
+      </li>
+    `
+  }
+  // A trace opened while its turn was the only one stays open when the same
+  // failure comes again, so the entry shows its turns.
+  const shown = expanded || run.some((turn) => openTraces.has(turnKey(turn)))
   return html`
     <li className="pulse-failed-turn" data-testid="pulse-failed-turn">
       <button
         type="button"
         className="pulse-failed-turn-head"
-        aria-expanded=${open ? 'true' : 'false'}
-        onClick=${() => setOpen((was) => !was)}
+        aria-expanded=${shown ? 'true' : 'false'}
+        onClick=${() => {
+          setExpanded(!shown)
+          if (shown) setOpenTraces(new Set())
+        }}
       >${head}</button>
-      ${open && turn.traceId !== null && turn.turnId !== null && html`
-        <div className="pulse-failed-turn-trace">
-          <${KeeperRuntimeTrace} keeper=${turn.keeper} trace=${turn.traceId} turn=${turn.turnId} epoch=${epoch} />
-        </div>
+      ${shown && html`
+        <ul className="pulse-failed-turns-list pulse-failed-turn-repeats">
+          ${run.map((turn) => {
+            const key = turnKey(turn)
+            return html`
+              <li key=${key} className="pulse-failed-turn" data-testid="pulse-failed-turn-repeat">
+                <${TurnTrace}
+                  turn=${turn}
+                  epoch=${epoch}
+                  open=${openTraces.has(key)}
+                  onToggle=${() => toggleTrace(key)}
+                  head=${html`
+                    <span className="pulse-failed-turn-time">${failedTurnClock(turn.at, now)}</span>
+                    <span className="pulse-failed-turn-runtime">${turn.turnId === null ? '추적 기록 없음' : `턴 ${turn.turnId}`}</span>
+                  `}
+                />
+              </li>
+            `
+          })}
+        </ul>
       `}
     </li>
   `
@@ -275,6 +391,8 @@ function FailedTurnsBody(props: {
   const now = new Date()
   const notes = failedTurnsNotes(reading, now)
   const counts = causeCounts(reading.turns)
+  const runs = failedTurnRuns(reading.turns)
+  const runKeys = failedTurnRunKeys(runs)
   return html`
     ${props.refreshError !== null && html`
       <div className="ap-error" role="status">새로고침 실패: ${props.refreshError}</div>
@@ -287,8 +405,8 @@ function FailedTurnsBody(props: {
     ${notes.map((note) => html`<div className="pulse-empty" key=${note} data-testid="pulse-failed-turns-note">${note}</div>`)}
     ${reading.turns.length > 0 && html`
       <ul className="pulse-failed-turns-list">
-        ${reading.turns.map((turn, i) => html`
-          <${FailedTurnRow} key=${rowKey(turn, i)} turn=${turn} epoch=${epoch} now=${now} />
+        ${runs.map((run, i) => html`
+          <${FailedTurnEntry} key=${runKeys[i]} run=${run} epoch=${epoch} now=${now} />
         `)}
       </ul>
     `}

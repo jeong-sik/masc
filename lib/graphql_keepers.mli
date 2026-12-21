@@ -17,9 +17,10 @@ type 'ctx roster_page_typ
 (** The [KeeperRosterPage] type and the roster types under it. *)
 
 val make_roster_page_typ : unit -> 'ctx roster_page_typ
-(** Builds the roster types. Call it once, inside the entity graph's
-    [Schema.fix] (RFC every-entity-is-a-node §3.1 point 3), so the Node types
-    a later layer adds can point at Keeper types and back. *)
+(** Builds the roster types. The entity graph's [Schema.fix] calls it once
+    (RFC every-entity-is-a-node §3.1 point 3). It takes no [recurse] and no
+    Node accessors yet: layer 2 gives it both when Keeper becomes a Node and
+    its first edges need them. *)
 
 val make_fields :
   roster_page_typ:'ctx roster_page_typ ->

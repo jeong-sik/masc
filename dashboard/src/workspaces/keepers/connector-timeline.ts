@@ -32,18 +32,9 @@ import './connector-timeline-message.css'
 import './connector-timeline-phone.css'
 import './connector-timeline-ux.css'
 
-function isPlainTimelineKeyCode(event: KeyboardEvent, code: string): boolean {
-  return !event.defaultPrevented
-    && !isImeComposing(event)
-    && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
-    && !isEditableTarget(event.target)
-    && !document.querySelector('[role="dialog"][aria-modal="true"]')
-    && event.code === code
-}
-
 function isInteractiveControl(target: EventTarget | null): boolean {
   return target instanceof Element
-    && Boolean(target.closest('button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'))
+    && Boolean(target.closest('audio, video, button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"], [role="slider"]'))
 }
 
 const flowIcons = {
@@ -415,7 +406,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isImeComposing(event)) return
-      if (isEditableTarget(event.target)) return
+      if (isEditableTarget(event.target) || isInteractiveControl(event.target)) return
       if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
 
       // Alt+ArrowUp / Alt+ArrowDown jumps between sticky day headers.
@@ -434,7 +425,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         return
       }
 
-      if (isPlainTimelineKeyCode(event, 'KeyF')) {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+      if (event.code === 'KeyF') {
         event.preventDefault()
         setFocused(!focused)
         close()
@@ -443,7 +435,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
 
       if (navCount === 0) return
 
-      if (isPlainTimelineKeyCode(event, 'KeyJ') || isPlainTimelineKeyCode(event, 'ArrowDown')) {
+      if (event.code === 'KeyJ' || event.code === 'ArrowDown') {
         event.preventDefault()
         const nextIdx = Math.min(navCount - 1, cursorIndex + 1)
         setCursorIndex(nextIdx)
@@ -453,19 +445,19 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         return
       }
 
-      if (isPlainTimelineKeyCode(event, 'KeyK') || isPlainTimelineKeyCode(event, 'ArrowUp')) {
+      if (event.code === 'KeyK' || event.code === 'ArrowUp') {
         event.preventDefault()
         setCursorIndex((prev) => (prev <= 0 ? 0 : prev - 1))
         return
       }
 
-      if (isPlainTimelineKeyCode(event, 'Home')) {
+      if (event.code === 'Home') {
         event.preventDefault()
         setCursorIndex(0)
         return
       }
 
-      if (isPlainTimelineKeyCode(event, 'End')) {
+      if (event.code === 'End') {
         event.preventDefault()
         const endIdx = navCount - 1
         setCursorIndex(endIdx)
@@ -473,10 +465,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         return
       }
 
-      if ((event.key === ' ' || event.key === 'Enter')
-        && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
-        && cursorIndex >= 0 && cursorIndex < navCount
-        && !isInteractiveControl(event.target)) {
+      if ((event.key === ' ' || event.key === 'Enter') && cursorIndex >= 0 && cursorIndex < navCount) {
         event.preventDefault()
         if (mode === 'stream' && items) {
           const entryItem = items[cursorIndex]

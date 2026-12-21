@@ -84,19 +84,19 @@
 }
 .ct-plot-tools button[aria-pressed="true"] { background: var(--bg-2); color: var(--ct-ink); font-weight: 600; }
 .ct-view .ct-conversation { border-top: 1px solid var(--ct-rule); }
-.ct-conversation-toggle { margin-inline-start: 5.8rem; padding: var(--sp-1) 0 var(--sp-3); }
+.ct-conversation-toggle { flex-wrap: wrap; margin-inline-start: 5.8rem; padding: var(--sp-1) 0 var(--sp-3); }
 .ct-conversation-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 .ct-conversation-history {
   margin: 0 0 var(--sp-3) var(--sp-2);
   border-inline-start: 2px solid var(--ct-rule);
   padding-inline-start: var(--sp-2);
 }
-.ct-document :is(button, a, input):focus-visible, .ct-conversation-toggle:focus-visible {
+.ct-document :is(button, a, input, summary):focus-visible, .ct-conversation-toggle:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 .ct-record-files { grid-column: 2; min-width: 0; font-size: var(--fs-13); }
-.ct-record-files summary { color: var(--ct-muted); padding-bottom: var(--sp-2); cursor: pointer; }
+.ct-record-files summary, .ct-document summary { color: var(--ct-muted); padding-bottom: var(--sp-2); cursor: pointer; }
 .ct-cell :is(.ct-document, .ct-record-files),
 .ap-shell[data-mobile="true"] :is(.ct-document, .ct-record-files) { grid-column: 1 / -1; }
 .ap-shell[data-mobile="true"] :is(.ct-conversation-toggle, .ct-document button, .ct-data-tools input) { min-height: 44px; }

@@ -8,7 +8,8 @@ originating continuation and its current Keeper binding; they cannot select \
 a foreign conversation. iMessage follows the configured reply mode. Telegram \
 and iMessage deliver plain text. Standard Markdown is \
 rendered natively by Discord and by Slack's Block Kit markdown block. To \
-create a real highlighted user mention, pass stable participant-roster ids \
+create a real highlighted user mention, pass stable participant ids (on \
+Slack, also the channel's members) \
 in mention_user_ids; never guess ids from display names. A Slack post may \
 reply inside an existing thread (thread_ts), carry Block Kit blocks, or upload \
 files (attachment_ids), and a Discord post may carry files (attachment_ids) or \
@@ -65,7 +66,7 @@ items = { type = "string" }
 max_items = 100
 description = """
 Stable ids from keeper_surface_read participants or ambient context to visibly mention. \
-Slack accepts U.../W... channel participant user ids and S... Slack user-group ids \
+Slack accepts U.../W... user ids of the channel's participants or members and S... Slack user-group ids \
 (formatted as <!subteam^S...> in a mrkdwn mention block and notification fallback text); \
 Discord requires decimal user snowflakes. Never \
 guess an id from a display name; plain @name text is not an API mention."""
@@ -96,7 +97,7 @@ description = """
 Slack Block Kit blocks (at most 50, each a block object with a \"type\" \
 member). Slack surface only. When omitted, content renders as one markdown \
 block. Rendering mentions inside custom blocks is the author's \
-responsibility; mention_user_ids are still roster-validated. Without \
+responsibility; mention_user_ids are still checked. Without \
 attachment_ids, content stays the notification fallback text. With \
 attachment_ids the blocks and the files are one message, which has no \
 fallback text: mention_user_ids and content go first as their own blocks, \

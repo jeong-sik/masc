@@ -789,8 +789,8 @@ let test_slack_mentions_require_stable_ids () =
       (`Assoc [ "mention_user_ids", `List [ `String "Vincent" ] ])
   with
   | Error message ->
-    check bool "error points to participant ids" true
-      (Astring.String.is_infix ~affix:"participant roster" message)
+    check bool "error points to participant and member ids" true
+      (Astring.String.is_infix ~affix:"participants or members" message)
   | Ok _ -> fail "Slack display name became a mention id"
 
 let test_discord_mentions_reject_broad_or_named_targets () =
@@ -958,6 +958,104 @@ let test_mentions_require_exact_resolved_target_roster () =
   with
   | Error _ -> ()
   | Ok () -> fail "participant from another Slack channel was mentionable"
+
+let slack_target =
+  SP.To_slack { channel_id = "C-current"; thread_ts = None; blocks = None }
+
+let slack_speaker id =
+  roster_message
+    ~surface:
+      (Masc.Surface_ref.Slack
+         { team_id = None; channel_id = "C-current"; channel_name = None; thread_ts = None })
+    ~speaker_id:id
+
+(* The roster comes first; the channel's members are asked only about the
+   ids it lacks, and their answer or failure decides the rest. *)
+let test_slack_mentions_fall_back_to_channel_members () =
+  let asked = ref [] in
+  let members answer wanted =
+    asked := wanted :: !asked;
+    answer
+  in
+  check (result unit string) "a roster id asks no one" (Ok ())
+    (SP.validate_user_mentions_against_roster
+       ~slack_channel_members:(members (Error "not asked"))
+       ~target:slack_target ~messages:[ slack_speaker "USPOKE" ] [ "USPOKE" ]);
+  check (list (list string)) "members not read" [] !asked;
+  check (result unit string) "a silent member is mentionable" (Ok ())
+    (SP.validate_user_mentions_against_roster
+       ~slack_channel_members:(members (Ok [ "USILENT" ]))
+       ~target:slack_target ~messages:[ slack_speaker "USPOKE" ]
+       [ "USPOKE"; "USILENT" ]);
+  check (list (list string)) "only the unlisted id is asked about" [ [ "USILENT" ] ] !asked;
+  (match
+     SP.validate_user_mentions_against_roster
+       ~slack_channel_members:(members (Ok [ "USILENT" ]))
+       ~target:slack_target ~messages:[] [ "USILENT"; "UOUTSIDE" ]
+   with
+   | Error message ->
+     check bool "the outsider is named" true
+       (Astring.String.is_infix ~affix:"UOUTSIDE" message);
+     check bool "the member is not" false
+       (Astring.String.is_infix ~affix:"USILENT" message)
+   | Ok () -> fail "an id outside the channel was mentionable");
+  (match
+     SP.validate_user_mentions_against_roster
+       ~slack_channel_members:(members (Error "missing_scope"))
+       ~target:slack_target ~messages:[] [ "USILENT" ]
+   with
+   | Error message ->
+     check bool "Slack's reason ends the rejection" true
+       (Astring.String.is_infix ~affix:"missing_scope" message)
+   | Ok () -> fail "a failed members read admitted the mention");
+  asked := [];
+  (match
+     SP.validate_user_mentions_against_roster
+       ~slack_channel_members:(members (Ok [ "1234567890" ]))
+       ~target:(SP.To_discord { channel_id = "D-current" })
+       ~messages:[] [ "1234567890" ]
+   with
+   | Error _ -> check (list (list string)) "Discord asks no Slack members" [] !asked
+   | Ok () -> fail "Slack members admitted a Discord mention")
+
+let members_page ?next_cursor members : Slack_rest_client.conversations_members_ok =
+  { members; next_cursor }
+
+let test_channel_members_reads_until_every_id_is_seen () =
+  let module M = Masc.Keeper_slack_channel_members in
+  let cursors = ref [] in
+  let pages ~cursor =
+    cursors := cursor :: !cursors;
+    match cursor with
+    | None -> Ok (members_page ~next_cursor:"p2" [ "UA"; "UB" ])
+    | Some "p2" -> Ok (members_page ~next_cursor:"p3" [ "UC" ])
+    | Some other -> failf "read past the last wanted id, cursor %s" other
+  in
+  check (result (list string) reject) "found across two pages"
+    (Ok [ "UA"; "UC" ]) (M.among ~fetch_page:pages [ "UC"; "UA" ]);
+  check (list (option string)) "stopped once both were seen" [ Some "p2"; None ] !cursors;
+  cursors := [];
+  check (result (list string) reject) "nothing wanted, nothing read" (Ok [])
+    (M.among ~fetch_page:pages []);
+  check (list (option string)) "no page" [] !cursors;
+  let last_page ~cursor:_ = Ok (members_page [ "UA" ]) in
+  check (result (list string) reject) "the last page ends the read" (Ok [ "UA" ])
+    (M.among ~fetch_page:last_page [ "UA"; "UZ" ]);
+  let second_page_fails ~cursor =
+    match cursor with
+    | None -> Ok (members_page ~next_cursor:"p2" [ "UA" ])
+    | Some _ -> Error (Slack_rest_client.Other "the members read time ran out")
+  in
+  (match M.among ~fetch_page:second_page_fails [ "UA"; "UB" ] with
+   | Error (Slack_rest_client.Other _) -> ()
+   | Error other -> failf "unexpected error: %a" Slack_rest_client.pp_error other
+   | Ok found -> failf "a read cut short answered %s" (String.concat "," found));
+  let refused ~cursor:_ = Error (Slack_rest_client.refusal_of_code "not_in_channel") in
+  match M.among ~fetch_page:refused [ "UA" ] with
+  | Error (Slack_rest_client.Slack_api { error; _ }) ->
+    check string "Slack's code" "not_in_channel" error
+  | Error other -> failf "unexpected error: %a" Slack_rest_client.pp_error other
+  | Ok _ -> fail "a refused page answered members"
 
 let test_an_answer_may_mention_its_threads_people_and_the_asker () =
   let in_thread ~channel_id ~thread_ts speaker_id =
@@ -2996,6 +3094,10 @@ let () =
             test_mentions_require_exact_resolved_target_roster
         ; test_case "an answer may mention its channel's people, subteams, and the asker" `Quick
             test_an_answer_may_mention_its_threads_people_and_the_asker
+        ; test_case "Slack falls back to the channel's members" `Quick
+            test_slack_mentions_fall_back_to_channel_members
+        ; test_case "channel members read until every id is seen" `Quick
+            test_channel_members_reads_until_every_id_is_seen
         ] );
       ( "thread and blocks args",
         [

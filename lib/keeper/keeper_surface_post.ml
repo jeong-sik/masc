@@ -119,7 +119,7 @@ let user_mentions_of_args ~surface args =
          | Some value ->
            Error
              (Printf.sprintf
-                "Slack mention_user_ids must be stable U.../W... user ids from the participant roster or S... user-group ids; invalid id %S"
+                "Slack mention_user_ids must be stable U.../W... user ids of the channel's participants or members, or S... user-group ids; invalid id %S"
                 value))
       | Keeper_continuation_channel.Kind_discord ->
         (match List.find_opt (fun value -> not (valid_discord_user_id value)) values with
@@ -482,7 +482,7 @@ let slack_mentionable ?(additional_user_ids = []) ~channel_id ~thread_ts ~asker 
   |> Roster_set.elements
 
 let validate_user_mentions_against_roster
-    ?(additional_user_ids = []) ~target ~messages mention_user_ids =
+    ?(additional_user_ids = []) ?slack_channel_members ~target ~messages mention_user_ids =
   if mention_user_ids = [] then Ok ()
   else
     let base = roster ~target messages in
@@ -494,14 +494,29 @@ let validate_user_mentions_against_roster
       | To_native _ | To_dashboard | To_discord _ ->
         fun id -> Roster_set.mem id base
     in
-    let missing = List.filter (fun id -> not (is_allowed id)) mention_user_ids in
-    match missing with
-    | [] -> Ok ()
-    | _ ->
+    let reject ?(reason = "") ids =
       Error
         (Printf.sprintf
-           "mention_user_ids are not in the current participant roster for the resolved target: %s"
-           (String.concat ", " missing))
+           "mention_user_ids are not in the current participant roster for the resolved target: %s%s"
+           (String.concat ", " ids) reason)
+    in
+    match List.filter (fun id -> not (is_allowed id)) mention_user_ids with
+    | [] -> Ok ()
+    | _ :: _ as missing ->
+      (* A member of the Slack channel who has not spoken where the Keeper
+         saw it is still someone the post reaches, so the channel's members
+         are asked about only the ids the roster lacks. *)
+      (match target, slack_channel_members with
+       | To_slack _, Some members_among ->
+         (match members_among missing with
+          | Ok members ->
+            (match List.filter (fun id -> not (List.mem id members)) missing with
+             | [] -> Ok ()
+             | _ :: _ as outside -> reject ~reason:" (nor members of the channel)" outside)
+          | Error reason ->
+            reject ~reason:("; the channel's members could not be read: " ^ reason) missing)
+       | To_slack _, None
+       | (To_native _ | To_dashboard | To_discord _), (Some _ | None) -> reject missing)
 
 type delivery_target =
   | Delivered_to_native of Keeper_native_origin_reply.t

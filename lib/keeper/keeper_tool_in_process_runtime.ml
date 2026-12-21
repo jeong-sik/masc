@@ -3348,22 +3348,57 @@ let surface_post_with_outcome
             ~base_dir:config.Workspace.base_path
             ~keeper_name:meta.name
         in
-        let additional_user_ids =
+        let additional_user_ids, slack_channel_members =
           match target with
           | Keeper_surface_post.To_slack { channel_id; _ } ->
-            Keeper_external_attention.slack_attention_user_ids ~channel_id
-              (Keeper_external_attention.load_recent_events
-                 ~base_path:config.Workspace.base_path ~keeper_name:meta.name)
-            @ Keeper_surface_post.observed_slack_channel_users
-                ~keeper_name:meta.name ~channel_id
+            (* Members are read with the Keeper's own app's token, the one
+               the post goes out with. All pages share one Slack call's time
+               limit, so a large channel adds at most that much to the post;
+               a read that runs out rejects the ids it has not found. *)
+            let members_among wanted =
+              match Slack_apps.bot_token_for ~keeper_name:meta.name with
+              | Error token_error ->
+                Error ("no Slack bot token: " ^ Slack_app.token_error_to_string token_error)
+              | Ok token ->
+                let clock = Eio_context.get_clock_opt () in
+                let deadline =
+                  Option.map
+                    (fun clock ->
+                       clock, Eio.Time.now clock +. Slack_rest_client.default_http_timeout_sec)
+                    clock
+                in
+                Keeper_slack_channel_members.among wanted ~fetch_page:(fun ~cursor ->
+                  let time_left =
+                    Option.map (fun (clock, deadline) -> deadline -. Eio.Time.now clock) deadline
+                  in
+                  match time_left with
+                  | Some left when left <= 0. ->
+                    Error (Slack_rest_client.Other "the members read time ran out")
+                  | Some _ | None ->
+                    Slack_rest_client.conversations_members ?clock ?timeout_sec:time_left
+                      ~token ~channel_id ~cursor ())
+                |> Result.map_error (fun error ->
+                  let reason = Format.asprintf "%a" Slack_rest_client.pp_error error in
+                  Log.Keeper.warn ~keeper_name:meta.name
+                    "keeper_surface_post: members of channel=%s not read: %s"
+                    channel_id reason;
+                  reason)
+            in
+            ( Keeper_external_attention.slack_attention_user_ids ~channel_id
+                (Keeper_external_attention.load_recent_events
+                   ~base_path:config.Workspace.base_path ~keeper_name:meta.name)
+              @ Keeper_surface_post.observed_slack_channel_users
+                  ~keeper_name:meta.name ~channel_id
+            , Some members_among )
           | Keeper_surface_post.To_native _
           | Keeper_surface_post.To_dashboard
           | Keeper_surface_post.To_discord _ ->
-            []
+            [], None
         in
         (match
            Keeper_surface_post.validate_user_mentions_against_roster
-             ~additional_user_ids ~target ~messages mention_user_ids
+             ~additional_user_ids ?slack_channel_members ~target ~messages
+             mention_user_ids
          with
          | Error message ->
            fail

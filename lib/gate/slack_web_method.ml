@@ -14,6 +14,7 @@ type t =
   | Chat_update
   | Conversations_history
   | Conversations_info
+  | Conversations_members
   | Conversations_replies
   | Emoji_list
   | Files_complete_upload_external
@@ -40,6 +41,7 @@ let name = function
   | Chat_update -> "chat.update"
   | Conversations_history -> "conversations.history"
   | Conversations_info -> "conversations.info"
+  | Conversations_members -> "conversations.members"
   | Conversations_replies -> "conversations.replies"
   | Emoji_list -> "emoji.list"
   | Files_complete_upload_external -> "files.completeUploadExternal"

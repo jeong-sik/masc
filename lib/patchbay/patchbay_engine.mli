@@ -67,6 +67,13 @@ type gate_reading = Patchbay_loop_laws.Cable.gate =
   | Gate_unread
       (** A record the condition asks about could not be read. *)
 
+(** Why a patch's row did not reach a Keeper: the admission law
+    ({!Patchbay_loop_laws.Recipients.admission}) waits for a reading or
+    withholds it for a reason. *)
+type held =
+  | Awaits_reading  (** The Keeper's or the patch owner's record was not read. *)
+  | Withheld of Patchbay_loop_laws.Recipients.withhold
+
 (** Every effect names its cable three ways: [patch_id], [cable_id] and
     [ends], the two jacks the cable joined when it carried the event. An id
     alone does not say which cable it was: an end can be moved under the same
@@ -107,6 +114,7 @@ type dispatched_effect =
       ends : Patchbay_signal.cable_ends;
       wake : Patchbay_first_class.wake_mode;
       envelope : Patchbay_signal.trigger_envelope;
+      held : held;
     }
   | Withheld_goal_links_unread of {
       (** The event rang the cable, the cable's filter asks for a Goal
@@ -332,7 +340,8 @@ val step_trigger :
     an owner; absent, every owner is [Inactive]. {!Patchbay_loop_laws.Recipients.admission} decides from these
     and the patch's authority whether the patch's row reaches the Keeper.
     A cable of a patch that is not admitted into that Keeper's inbox
-    answers [Withheld_from_keeper] and delivers nothing. In a group such a
+    answers [Withheld_from_keeper], with the verdict's reason in [held], and
+    delivers nothing. In a group such a
     Keeper is no member for that patch. [dispatch_one] chooses among the
     others, and names the one it would have chosen when none of the others
     can take the event.

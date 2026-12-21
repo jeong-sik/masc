@@ -623,6 +623,31 @@ let engine_keeper_admission_in publication engine_name =
 
 let engine_keeper_admission engine_name = engine_keeper_admission_in (Atomic.get state) engine_name
 
+type patch_owner_standing =
+  | Patch_owner_active
+  | Patch_owner_inactive
+  | Patch_owner_unread
+
+(* A server that does not run people's Keepers has no active person: waiting
+   there would wait for a publication that never comes. *)
+let patch_owner_standing_in publication owner =
+  match publication with
+  | Unpublished | Published (Host_tool _) | Test_operator _ -> Patch_owner_inactive
+  | Published (Multi_account { zone; base_path = _; now = _ }) ->
+    (match Authz_types.User_id.of_string owner with
+     | Error (_ : Authz_id.error) -> Patch_owner_inactive
+     | Ok user_id ->
+       (match Authz_zone.read zone with
+        | Error (_ : Authz_zone.uncertain) -> Patch_owner_unread
+        | Ok trusted ->
+          let authz_state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+          if principal_active_and_unheld authz_state user_id
+          then Patch_owner_active
+          else Patch_owner_inactive))
+;;
+
+let patch_owner_standing owner = patch_owner_standing_in (Atomic.get state) owner
+
 let active_authz_keeper_names () =
   match Atomic.get state with
   | Unpublished | Published (Host_tool _) | Test_operator _ -> []

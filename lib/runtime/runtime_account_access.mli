@@ -434,6 +434,19 @@ val engine_keeper_admission : string -> engine_keeper_admission
     [Registered_operator_keeper]; unpublished and [Host_tool] processes fail
     closed with [Unregistered_keeper]. *)
 
+(** Whether the person a patch names as its owner may still send rows. *)
+type patch_owner_standing =
+  | Patch_owner_active  (** An active person whose revocation is not pending. *)
+  | Patch_owner_inactive
+      (** No such person, a disabled or held one, text that is no user id, or a
+          server that does not run people's Keepers. *)
+  | Patch_owner_unread  (** The authorization zone could not be read. *)
+
+val patch_owner_standing : string -> patch_owner_standing
+(** Reads the owner text of a patch against the published access, one zone
+    read per call. In [Multi_account] mode only; any other publication
+    answers [Patch_owner_inactive]. *)
+
 val active_authz_keeper_names : unit -> string list
 (** Engine names of Keepers registered in [Authz_keeper_state] that are
     currently admissible: active person keepers plus registered Operator

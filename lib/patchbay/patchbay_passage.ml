@@ -16,6 +16,8 @@ type receiver =
 type not_delivered =
   | Keeper_absent
   | Operator_patch_required
+  | Owner_mismatch
+  | Patch_owner_inactive
   | Addon_not_live
   | Addon_ambiguous
   | Goal_links_unread
@@ -155,6 +157,8 @@ let receiver_of_yojson ~ctx j =
 let not_delivered_to_string = function
   | Keeper_absent -> "keeper_absent"
   | Operator_patch_required -> "operator_patch_required"
+  | Owner_mismatch -> "owner_mismatch"
+  | Patch_owner_inactive -> "patch_owner_inactive"
   | Addon_not_live -> "addon_not_live"
   | Addon_ambiguous -> "addon_ambiguous"
   | Goal_links_unread -> "goal_links_unread"
@@ -289,17 +293,19 @@ let undelivered_rank = function
   | Receiver_refused -> 0
   | Withheld Keeper_absent -> 1
   | Withheld Operator_patch_required -> 2
-  | Withheld Addon_not_live -> 3
-  | Withheld Addon_ambiguous -> 4
-  | Withheld Goal_links_unread -> 5
-  | Withheld No_group_member -> 6
-  | Withheld Self_running_loop -> 7
-  | Withheld No_pointer -> 8
-  | Withheld Group_members_unread -> 9
-  | Withheld Keeper_owner_unread -> 10
-  | Withheld Quorum_short -> 11
-  | Withheld Gate_unread -> 12
-  | Withheld Gate_shut -> 13
+  | Withheld Owner_mismatch -> 3
+  | Withheld Patch_owner_inactive -> 4
+  | Withheld Addon_not_live -> 5
+  | Withheld Addon_ambiguous -> 6
+  | Withheld Goal_links_unread -> 7
+  | Withheld No_group_member -> 8
+  | Withheld Self_running_loop -> 9
+  | Withheld No_pointer -> 10
+  | Withheld Group_members_unread -> 11
+  | Withheld Keeper_owner_unread -> 12
+  | Withheld Quorum_short -> 13
+  | Withheld Gate_unread -> 14
+  | Withheld Gate_shut -> 15
 
 let equal_undelivered a b =
   Int.equal (undelivered_rank a) (undelivered_rank b)

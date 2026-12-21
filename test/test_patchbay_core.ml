@@ -3295,12 +3295,12 @@ exclude_actor = false
       };
     ]
   in
-  let route patch =
+  let route ?(pat = Patchbay_loop_laws.Recipients.Person "pat-owner") patch =
     Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches:[ patch ]
       ~rosters
       ~owner_of_subject:(fun ~subject_key:_ -> None)
       ~receiver:(fun name ->
-          if String.equal name "pat" then Patchbay_loop_laws.Recipients.Person "pat-owner"
+          if String.equal name "pat" then pat
           else Patchbay_loop_laws.Recipients.Open)
       env
   in
@@ -3312,6 +3312,22 @@ exclude_actor = false
         | _ -> None)
       effects
   in
+  let held effects =
+    List.filter_map
+      (function
+        | Patchbay_engine.Withheld_from_keeper { held; _ } ->
+            Some
+              (match held with
+               | Patchbay_engine.Awaits_reading -> "awaits a reading"
+               | Patchbay_engine.Withheld Patchbay_loop_laws.Recipients.Operator_patch_required ->
+                   "operator patch required"
+               | Patchbay_engine.Withheld Patchbay_loop_laws.Recipients.Owner_mismatch ->
+                   "owner mismatch"
+               | Patchbay_engine.Withheld Patchbay_loop_laws.Recipients.Patch_owner_inactive ->
+                   "owner inactive")
+        | _ -> None)
+      effects
+  in
   let open_fx = route (patch ~id:"open" ~authority:false) in
   Alcotest.(check (list string))
     "a patch without the authority wakes only the others" [ "rob" ]
@@ -3320,6 +3336,14 @@ exclude_actor = false
     "and names the Keeper it left out, once per cable"
     [ ("pat", "to-inbox"); ("pat", "to-group") ]
     (withheld open_fx);
+  Alcotest.(check (list string))
+    "and says the Keeper needs an operator patch"
+    [ "operator patch required"; "operator patch required" ]
+    (held open_fx);
+  Alcotest.(check (list string))
+    "a Keeper whose owner was not read waits for the reading"
+    [ "awaits a reading"; "awaits a reading" ]
+    (held (route ~pat:Patchbay_loop_laws.Recipients.Unread (patch ~id:"open" ~authority:false)));
   let vouched_fx = route (patch ~id:"vouched" ~authority:true) in
   Alcotest.(check (list (pair string bool)))
     "an operator patch delivers to it and marks the wake"

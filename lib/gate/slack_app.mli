@@ -30,6 +30,7 @@ val slack_api_error_of_string : string -> slack_api_error
     here. *)
 
 type slack_call_error =
+  | Call_withdrawn (** The caller lost permission before sending. *)
   | Network of string
   | Rate_limited  (** HTTP 429 *)
   | Server_error of int  (** HTTP 5xx *)

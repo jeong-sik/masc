@@ -280,3 +280,22 @@ let reply_plan outcome text =
   | Terminal_effect_settled -> (No_body, Omit_media)
   | Awaiting_gate_approval -> (Show_approval, Omit_media)
   | No_visible_reply -> (No_body, Include_media)
+
+type delivery =
+| Ordinary_answer
+| Isolated_answer of bool
+| Approval_prompt of bool * bool
+
+(** val permit_delivery : role -> bool -> delivery -> bool **)
+
+let permit_delivery who current_app what =
+  if current_app
+  then (match what with
+        | Ordinary_answer ->
+          (match route_for who Conversation with
+           | Owner_turn -> true
+           | Isolated_reply -> false
+           | Decline -> false)
+        | Isolated_answer fresh -> resume_guest who fresh
+        | Approval_prompt (op, dm) -> show_approval who op dm)
+  else false

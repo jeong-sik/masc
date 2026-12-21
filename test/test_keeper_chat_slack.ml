@@ -735,7 +735,7 @@ let test_slack_refusal_carries_slack_reason () =
    | Masc.Keeper_chat_slack.Slack_api { error; messages; outcome = _ } ->
      check string "code" "invalid_blocks" error;
      check (list string) "Slack's sentences" [ sentence ] messages
-   | Masc.Keeper_chat_slack.Network _ | Http_status _ | Other _ ->
+   | Masc.Keeper_chat_slack.Delivery_withdrawn | Network _ | Http_status _ | Other _ ->
      fail "a Slack refusal is Slack_api");
   check bool "the Keeper reads Slack's sentence" true
     (List.mem sentence
@@ -745,7 +745,7 @@ let test_slack_refusal_carries_slack_reason () =
   match refusal {|{"ok":false,"error":"invalid_blocks"}|} with
   | Masc.Keeper_chat_slack.Slack_api { messages; _ } ->
     check (list string) "no sentences" [] messages
-  | Masc.Keeper_chat_slack.Network _ | Http_status _ | Other _ ->
+  | Masc.Keeper_chat_slack.Delivery_withdrawn | Network _ | Http_status _ | Other _ ->
     fail "a Slack refusal is Slack_api"
 
 (* #57193 and RFC a-slack-app-is-one-keepers-agent §3.4: the channel keeps
@@ -3021,7 +3021,7 @@ let test_approval_rate_limit_releases_prompt_without_retry () =
               incr attempts;
               Ok { status = 429; headers = [ "Retry-After", "1" ]; body = "" }) with
     | Ok response -> Error (Rest.Http_status { code = response.status; body = response.body })
-    | Error detail -> fail detail
+    | Error error -> fail (Format.asprintf "%a" Rest.pp_error error)
   in
   let registered () =
     Option.is_some (Slack_tool_approval.find_prompt ~now:1000. ~approval_id)

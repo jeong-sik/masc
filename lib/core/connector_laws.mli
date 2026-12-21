@@ -143,3 +143,10 @@ type 'a reply_body =
 
 val reply_plan :
   turn_outcome -> 'a1 option -> 'a1 reply_body * media_disposition
+
+type delivery =
+| Ordinary_answer
+| Isolated_answer of bool
+| Approval_prompt of bool * bool
+
+val permit_delivery : role -> bool -> delivery -> bool

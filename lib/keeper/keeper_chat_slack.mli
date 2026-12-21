@@ -28,6 +28,7 @@ type session_status = Slack_chat_stream.session_status =
   | Session_closed
 
 type error = Slack_rest_client.error =
+  | Delivery_withdrawn
   | Network of Masc_http_client.failure
   | Http_status of { code : int; body : string }
   | Slack_api of
@@ -62,6 +63,7 @@ val effect_disposition : error -> Tool_result.failure_effect_disposition
     {!Tool_result.Effect_outcome_unknown}. *)
 
 val post_message_with_blocks_ts :
+  ?authorize:(unit -> bool) ->
   ?wait:Slack_rest_client.rate_limit_wait ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float -> ?thread_ts:string -> token:string -> channel:string ->
@@ -71,6 +73,7 @@ val post_message_with_blocks_ts :
     so a rate limit cannot replay the request after authorization changes. *)
 
 val send_message_with_blocks :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   ?thread_ts:string ->
@@ -171,6 +174,7 @@ type outgoing_reply =
   }
 
 val adapter_loop :
+  authorize:(unit -> bool) ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   token:string ->
   channel:string ->
@@ -189,7 +193,9 @@ val adapter_loop :
   ?on_send_result:((unit, error) result -> unit) ->
   unit ->
   unit
-(** [adapter_loop ~token ~channel ~events ?base_url ?on_send_result ()]
+(** [authorize] rechecks the live owner and the Keeper app before
+    every write, including rate-limit retries and each file upload step.
+    [adapter_loop ~token ~channel ~events ?base_url ?on_send_result ()]
     blocks on the event stream until [Run_finished] or [Error].
 
     With [thread_ts] and [recipient] the reply streams text and task cards.

@@ -16,7 +16,7 @@ end
 
 (** [runtime_path_rest]: whether the Keeper's next dispatch waits on a
     resting runtime path. [release_at] is [None] only when the walk's release
-    time was not a finite number. *)
+    time was not a finite number; the JSON then leaves [release_at] out. *)
 type path_rest =
   | Path_serving of { runtime_id : string }
   | Path_resting of {

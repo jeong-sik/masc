@@ -1494,7 +1494,10 @@ let matches_saved_settings ~base_path snapshot =
         |> List.fold_left (fun result (path, discovery) ->
           let* instructions = result in
           match discovery with
-          | Keeper_types_profile.Invalid { error; _ } | Keeper_types_profile.Not_a_keeper { error } ->
+          | Keeper_types_profile.Not_a_keeper _ ->
+              (* Not a Keeper, so not a setting: capture skips it too. *)
+              Ok instructions
+          | Keeper_types_profile.Invalid { error; _ } ->
               Error (path ^ ": " ^ Keeper_types_profile.keeper_toml_load_error_to_string error)
           | Keeper_types_profile.Loaded { defaults; _ } ->
               let entry = Option.map (fun text ->

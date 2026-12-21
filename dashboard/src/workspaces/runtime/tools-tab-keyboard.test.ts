@@ -1,0 +1,440 @@
+// @vitest-environment jsdom
+
+import { html } from '../../lib/html'
+import { act, fireEvent, render, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  authSession,
+  releaseAllViewStreams,
+  resetAuthStateForTests,
+  resetObserverStateForTests,
+  resetTimeWindowForTests,
+  resourceCache,
+} from '../../core'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { toolSeriesGqlBody } from '../../test-support/tool-series-graphql'
+import { RoutedScreen } from '../../test-support/routed-screen'
+import { ToolsTab } from './tools-tab'
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+function isGraphqlOp(url: string, opName: string): boolean {
+  return url.includes('/graphql') && url.includes(opName)
+}
+
+const TOOL_FIXTURES = [
+  {
+    name: 'beta_tool',
+    backendToolName: 'backend_beta',
+    description: 'Beta description',
+    domain: 'core',
+    family: 'ops',
+    boundary: 'INTERNAL_CORE',
+    usage: { callCount: 50, deferredCount: 0, failureCount: 1, durationObservedCount: 50, p95Ms: 25 },
+  },
+  {
+    name: 'alpha_tool',
+    backendToolName: 'backend_alpha',
+    description: 'Alpha description',
+    domain: 'mcp',
+    family: 'ext',
+    boundary: 'PUBLIC_MCP',
+    usage: { callCount: 10, deferredCount: 0, failureCount: 0, durationObservedCount: 10, p95Ms: 12 },
+  },
+  {
+    name: 'gamma_tool',
+    backendToolName: 'backend_gamma',
+    description: 'Gamma description',
+    domain: 'mcp',
+    family: 'ext',
+    boundary: 'PUBLIC_MCP',
+    usage: { callCount: 100, deferredCount: 0, failureCount: 5, durationObservedCount: 100, p95Ms: 80 },
+  },
+] as const
+
+const SKILL_FIXTURES = [
+  { sourceId: 'local', packageId: 'core', name: 'alpha-skill', contentRevision: 'r1', bodyBytes: 12 },
+  { sourceId: 'local', packageId: 'core', name: 'beta-skill', contentRevision: 'r2', bodyBytes: 24 },
+  { sourceId: 'local', packageId: 'core', name: 'gamma-skill', contentRevision: 'r3', bodyBytes: 36 },
+] as const
+
+function installFetchMock(opts?: {
+  onSkillRead?: (name: string) => void
+}) {
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) {
+      return jsonResponse(toolSeriesGqlBody(url))
+    }
+    if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) {
+      return jsonResponse({
+        data: {
+          dashboardTools: {
+            __typename: 'DashboardToolsReady',
+            tools: TOOL_FIXTURES,
+          },
+        },
+      })
+    }
+    if (isGraphqlOp(url, 'ToolsTabSkillsQuery')) {
+      return jsonResponse({
+        data: {
+          skills: {
+            __typename: 'SkillCatalogReady',
+            snapshotRevision: 'rev-1',
+            surfaces: SKILL_FIXTURES.map((s) => ({
+              __typename: 'SkillInstructionSurface',
+              reference: {
+                identity: {
+                  sourceId: s.sourceId,
+                  packageId: s.packageId,
+                  name: s.name,
+                },
+                contentRevision: s.contentRevision,
+              },
+              bodyBytes: s.bodyBytes,
+            })),
+            rejections: [],
+          },
+        },
+      })
+    }
+    if (url.includes('/api/v1/skills/editor/read')) {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {}
+      const name = String(body?.reference?.identity?.name ?? '')
+      opts?.onSkillRead?.(name)
+      return jsonResponse({ source_text: `# ${name}`, access: 'read_write' })
+    }
+    return jsonResponse({})
+  }) as typeof fetch
+}
+
+function dispatchWindowKey(
+  key: string,
+  opts: KeyboardEventInit & { target?: EventTarget | null } = {},
+) {
+  const { target = document.body, ...init } = opts
+  const event = new KeyboardEvent('keydown', {
+    key,
+    bubbles: true,
+    cancelable: true,
+    ...init,
+  })
+  act(() => {
+    target?.dispatchEvent(event)
+  })
+  return event
+}
+
+function selectedRowName(container: HTMLElement): string | null {
+  const row = container.querySelector<HTMLTableRowElement>('tbody tr[data-selected="true"]')
+  if (!row) return null
+  return row.querySelector('td')?.textContent?.trim() ?? null
+}
+
+describe('ToolsTab keyboard & filter UX', () => {
+  let container: HTMLDivElement
+  let originalFetch: typeof globalThis.fetch
+  let originalScrollIntoView: typeof HTMLElement.prototype.scrollIntoView | undefined
+
+  beforeEach(() => {
+    originalFetch = globalThis.fetch
+    originalScrollIntoView = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = vi.fn()
+    if (typeof (globalThis as Record<string, unknown>).Path2D === 'undefined') {
+      class StubPath2D {
+        moveTo() {}
+        lineTo() {}
+        rect() {}
+        arc() {}
+        closePath() {}
+        addPath() {}
+      }
+      ;(globalThis as Record<string, unknown>).Path2D = StubPath2D
+    }
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({
+      save: () => {},
+      restore: () => {},
+      scale: () => {},
+      clearRect: () => {},
+      fillRect: () => {},
+      strokeRect: () => {},
+      beginPath: () => {},
+      closePath: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      rect: () => {},
+      arc: () => {},
+      clip: () => {},
+      fill: () => {},
+      stroke: () => {},
+      setLineDash: () => {},
+      translate: () => {},
+      rotate: () => {},
+      fillText: () => {},
+      strokeText: () => {},
+      measureText: (t: string) => ({ width: t.length * 7 }),
+      createLinearGradient: () => ({ addColorStop: () => {} }),
+      drawImage: () => {},
+      font: '11px monospace',
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineJoin: 'round',
+      lineCap: 'butt',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      globalAlpha: 1,
+    }) as unknown as CanvasRenderingContext2D)
+    resetAuthStateForTests()
+    resetRelayEnvironmentForTest()
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    resetObserverStateForTests()
+    resetTimeWindowForTests('24h')
+    releaseAllViewStreams()
+    resourceCache.clearAll()
+    container = document.createElement('div')
+    document.body.appendChild(container)
+  })
+
+  afterEach(() => {
+    render(null, { container })
+    container.remove()
+    releaseAllViewStreams()
+    resourceCache.clearAll()
+    resetRelayEnvironmentForTest()
+    globalThis.fetch = originalFetch
+    if (originalScrollIntoView) {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView
+    } else {
+      delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView
+    }
+    vi.restoreAllMocks()
+  })
+
+  it('supports 3-step Escape (clear query -> reset boundary -> blur), ignores IME composition, and shows live match count when filtered', async () => {
+    installFetchMock()
+    render(
+      html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    await waitFor(() => {
+      expect(container.textContent).toContain('alpha_tool')
+      expect(container.textContent).toContain('beta_tool')
+      expect(container.textContent).toContain('gamma_tool')
+    })
+
+    const searchInput = container.querySelector<HTMLInputElement>('input[aria-label="도구 검색"]')!
+    const publicMcpBtn = container.querySelector<HTMLButtonElement>('[data-testid="tool-boundary-filter-PUBLIC_MCP"]')!
+    const allBtn = container.querySelector<HTMLButtonElement>('[data-testid="tool-boundary-filter-ALL"]')!
+
+    expect(container.querySelector('[data-testid="tools-catalog-match-count"]')).toBeNull()
+
+    // Filter by boundary -> live count appears
+    fireEvent.click(publicMcpBtn)
+    const countBadge = container.querySelector('[data-testid="tools-catalog-match-count"]')
+    expect(countBadge).not.toBeNull()
+    expect(countBadge?.getAttribute('role')).toBe('status')
+    expect(countBadge?.getAttribute('aria-live')).toBe('polite')
+    expect(countBadge?.textContent?.trim()).toBe('2 / 3')
+    expect(publicMcpBtn.getAttribute('aria-pressed')).toBe('true')
+
+    // Type search query -> live count narrows to 1 / 3
+    searchInput.focus()
+    fireEvent.input(searchInput, { target: { value: 'alpha' } })
+    expect(searchInput.value).toBe('alpha')
+    expect(container.querySelector('[data-testid="tools-catalog-match-count"]')?.textContent?.trim()).toBe('1 / 3')
+
+    // IME composing Escape must be ignored (both isComposing and legacy keyCode 229)
+    fireEvent.keyDown(searchInput, { key: 'Escape', isComposing: true })
+    expect(searchInput.value).toBe('alpha')
+    fireEvent.keyDown(searchInput, { key: 'Escape', keyCode: 229 })
+    expect(searchInput.value).toBe('alpha')
+
+    // 1st Escape: clear search query only, keep boundary filter and focus
+    fireEvent.keyDown(searchInput, { key: 'Escape' })
+    expect(searchInput.value).toBe('')
+    expect(publicMcpBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(container.querySelector('[data-testid="tools-catalog-match-count"]')?.textContent?.trim()).toBe('2 / 3')
+    expect(document.activeElement).toBe(searchInput)
+
+    // 2nd Escape: reset boundary filter to ALL, hide live count, keep focus
+    fireEvent.keyDown(searchInput, { key: 'Escape' })
+    expect(allBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(publicMcpBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(container.querySelector('[data-testid="tools-catalog-match-count"]')).toBeNull()
+    expect(document.activeElement).toBe(searchInput)
+
+    // 3rd Escape: blur input
+    fireEvent.keyDown(searchInput, { key: 'Escape' })
+    expect(document.activeElement).not.toBe(searchInput)
+  })
+
+  it('navigates DataTable in sorted order with j/k/Home/End/Arrow keys, guards IME/modal/widgets, and opens inspector on Enter', async () => {
+    installFetchMock()
+    const onInspect = vi.fn()
+    render(
+      html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${onInspect} />`,
+      { container },
+    )
+    await waitFor(() => {
+      expect(container.textContent).toContain('gamma_tool')
+    })
+
+    // Sort by 호출 수: numeric sort may open asc or desc; verify strict order and reversal
+    const sortedNames = () => Array.from(container.querySelectorAll('tbody tr'))
+      .map((tr) => tr.querySelector('td')?.textContent?.trim() ?? '')
+    const callsHeaderBtn = Array.from(container.querySelectorAll('th button.dtable-sort-btn'))
+      .find((b) => b.textContent?.includes('호출 수')) as HTMLButtonElement
+    fireEvent.click(callsHeaderBtn)
+    await waitFor(() => {
+      const order = sortedNames()
+      expect([
+        ['alpha_tool', 'beta_tool', 'gamma_tool'],
+        ['gamma_tool', 'beta_tool', 'alpha_tool'],
+      ]).toContainEqual(order)
+    })
+    const order1 = sortedNames()
+
+    // Reverse sort to prove sortedToolRowsRef updates and persists across selection re-renders
+    fireEvent.click(callsHeaderBtn)
+    await waitFor(() => {
+      expect(sortedNames()).toEqual([...order1].reverse())
+    })
+    const activeOrder = sortedNames()
+
+    // IME composing KeyJ / keyCode 229 must be ignored
+    dispatchWindowKey('j', { code: 'KeyJ', isComposing: true })
+    expect(selectedRowName(container)).toBeNull()
+    dispatchWindowKey('j', { code: 'KeyJ', keyCode: 229 })
+    expect(selectedRowName(container)).toBeNull()
+
+    // Korean 2-beolsik KeyJ (isComposing: false) selects row 0
+    dispatchWindowKey('ㅓ', { code: 'KeyJ', isComposing: false })
+    expect(selectedRowName(container)).toBe(activeOrder[0])
+
+    // Re-render from selection must NOT reset sorted order: next j moves to activeOrder[1]
+    dispatchWindowKey('j', { code: 'KeyJ' })
+    expect(selectedRowName(container)).toBe(activeOrder[1])
+
+    // End jumps to last row, k steps up, Home jumps to first row
+    dispatchWindowKey('End')
+    expect(selectedRowName(container)).toBe(activeOrder[2])
+    dispatchWindowKey('k', { code: 'KeyK' })
+    expect(selectedRowName(container)).toBe(activeOrder[1])
+    dispatchWindowKey('Home')
+    expect(selectedRowName(container)).toBe(activeOrder[0])
+
+    // ArrowDown inside .vlist is ignored
+    const vlist = document.createElement('div')
+    vlist.className = 'vlist'
+    container.appendChild(vlist)
+    dispatchWindowKey('ArrowDown', { target: vlist })
+    expect(selectedRowName(container)).toBe(activeOrder[0])
+    vlist.remove()
+
+    // Tablist target and open modal dialog suppress shortcuts
+    const tabBtn = container.querySelector('[role="tablist"] button')!
+    dispatchWindowKey('j', { code: 'KeyJ', target: tabBtn })
+    expect(selectedRowName(container)).toBe(activeOrder[0])
+
+    const modal = document.createElement('div')
+    modal.setAttribute('role', 'dialog')
+    modal.setAttribute('aria-modal', 'true')
+    document.body.appendChild(modal)
+    dispatchWindowKey('j', { code: 'KeyJ' })
+    expect(selectedRowName(container)).toBe(activeOrder[0])
+    modal.remove()
+
+    // ArrowDown moves to activeOrder[1], ArrowUp moves back to activeOrder[0]
+    dispatchWindowKey('ArrowDown')
+    expect(selectedRowName(container)).toBe(activeOrder[1])
+    dispatchWindowKey('ArrowUp')
+    expect(selectedRowName(container)).toBe(activeOrder[0])
+
+    // Enter on interactive <summary> must NOT open tool inspector
+    const summary = container.querySelector('summary')!
+    dispatchWindowKey('Enter', { target: summary })
+    expect(onInspect).not.toHaveBeenCalled()
+
+    // Enter on body opens tool inspector drawer for activeOrder[0]
+    dispatchWindowKey('Enter')
+    expect(onInspect).toHaveBeenCalledTimes(1)
+    const payload = onInspect.mock.calls[0]![0]
+    expect(payload.title).toBe('도구 관측과 설명')
+    expect(payload.kind).toBe('tool-description')
+    const drawer = document.createElement('div')
+    render(payload.render(), { container: drawer })
+    expect(drawer.textContent).toContain(activeOrder[0]!)
+  })
+
+  it('navigates Skills list with j/k/Home/End/Arrow keys and ignores keystrokes inside textarea editor', async () => {
+    const readSkills: string[] = []
+    installFetchMock({
+      onSkillRead: (name) => readSkills.push(name),
+    })
+
+    render(
+      html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    const skillsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find((b) => b.textContent?.includes('Skills (SKILL.md)'))!
+    fireEvent.click(skillsTab)
+
+    await waitFor(() => {
+      expect(container.querySelectorAll('button[data-skill-key]')).toHaveLength(3)
+    })
+
+    const scrollSpy = HTMLElement.prototype.scrollIntoView as ReturnType<typeof vi.fn>
+    scrollSpy.mockClear()
+
+    // j -> alpha-skill
+    dispatchWindowKey('j', { code: 'KeyJ' })
+    await waitFor(() => expect(readSkills).toEqual(['alpha-skill']))
+    expect(scrollSpy).toHaveBeenCalledWith({ block: 'nearest' })
+
+    // j -> beta-skill
+    dispatchWindowKey('j', { code: 'KeyJ' })
+    await waitFor(() => expect(readSkills).toEqual(['alpha-skill', 'beta-skill']))
+
+    // End -> gamma-skill
+    dispatchWindowKey('End')
+    await waitFor(() => expect(readSkills).toEqual(['alpha-skill', 'beta-skill', 'gamma-skill']))
+
+    // k -> beta-skill
+    dispatchWindowKey('k', { code: 'KeyK' })
+    await waitFor(() => expect(readSkills).toEqual(['alpha-skill', 'beta-skill', 'gamma-skill', 'beta-skill']))
+
+    // Home -> alpha-skill
+    dispatchWindowKey('Home')
+    await waitFor(() => expect(readSkills).toEqual(['alpha-skill', 'beta-skill', 'gamma-skill', 'beta-skill', 'alpha-skill']))
+
+    // Switch SKILL.md viewer to raw textarea editor
+    const rawBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((b) => b.textContent?.trim() === '원문')!
+    fireEvent.click(rawBtn)
+    const textarea = await waitFor(() => {
+      const el = container.querySelector('textarea')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    textarea.focus()
+
+    // Typing / navigation keys inside textarea must NOT hijack skill selection
+    const readsBeforeTyping = readSkills.length
+    dispatchWindowKey('j', { code: 'KeyJ', target: textarea })
+    dispatchWindowKey('k', { code: 'KeyK', target: textarea })
+    dispatchWindowKey('ArrowDown', { target: textarea })
+    dispatchWindowKey('ArrowUp', { target: textarea })
+    dispatchWindowKey('Home', { target: textarea })
+    dispatchWindowKey('End', { target: textarea })
+    expect(readSkills).toHaveLength(readsBeforeTyping)
+  })
+})

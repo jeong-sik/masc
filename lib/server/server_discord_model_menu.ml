@@ -32,10 +32,11 @@ type t =
   ; lock : Mutex.t
   ; mutable pending : prompt list
   ; mutable seen : (string * float) list
+  ; mutable posted_ids : string list
   }
 
 let create ~now ~capture ~available =
-  { now; capture; available; lock = Mutex.create (); pending = []; seen = [] }
+  { now; capture; available; lock = Mutex.create (); pending = []; seen = []; posted_ids = [] }
 
 (* Keep at most one draft per speaker and binding. Bound retained Discord
    text even when nobody ever replies. This cache never contains credentials,
@@ -67,12 +68,36 @@ let word text =
 
 (* A closed command grammar. Ordinary questions, quoted commands and bare
    numbers never acquire control meaning from a past conversation. *)
+type command = Ask of string | Select of string | Other
+
 let command ~bot text =
   let first, tail = word text in
-  if Option.exists (fun bot ->
-      String.equal first ("<@" ^ bot ^ ">") || String.equal first ("<@!" ^ bot ^ ">")) bot
-  then word tail
-  else first, tail
+  let name, args =
+    if Option.exists (fun bot ->
+        String.equal first ("<@" ^ bot ^ ">") || String.equal first ("<@!" ^ bot ^ ">")) bot
+    then word tail
+    else first, tail
+  in
+  match name with
+  | "/모델" | "/model" -> Ask args
+  | "/선택" | "/choose" -> Select args
+  | _ -> Other
+;;
+
+(* A reply to a menu cannot turn into a paid question when the menu is
+   consumed or the reference's author is missing. Discord message ids are
+   global. Keep just recent receipt ids, without drafts, beyond expiry. *)
+let menu_reply t = function
+  | None -> false
+  | Some id ->
+    under_lock t (fun _ ->
+      List.mem id t.posted_ids || List.exists (fun p -> p.sent = Some id) t.pending)
+;;
+
+let reserved t ~bot ~reply_message text =
+  match command ~bot text with
+  | Ask _ | Select _ -> true
+  | Other -> menu_reply t reply_message
 ;;
 
 let menu_text ~question candidates =
@@ -125,7 +150,10 @@ let ask t origin question =
         t.pending <- prompt :: List.take (cache_capacity - 1) others;
         let posted id =
           under_lock t (fun _ ->
-            if id <> "" && Option.is_none prompt.sent then prompt.sent <- Some id)
+            if id <> "" && Option.is_none prompt.sent then begin
+              prompt.sent <- Some id;
+              t.posted_ids <- id :: List.take (cache_capacity - 1) t.posted_ids
+            end)
         in
         Menu { content; posted })
 ;;
@@ -149,10 +177,10 @@ let answer t origin reply_message args render =
     | ("취소" | "cancel"), "" -> consume prompt (Notice "취소했어요. 모델에 질문을 보내지 않았어요.")
     | _ ->
       let numbers = match prompt.options with
-        | [_] -> []
-        | _ -> List.mapi (fun i c -> string_of_int (i + 2), Some c) prompt.options
+        | [only] -> [ "1", Some only ]
+        | _ -> ("1", None) :: List.mapi (fun i c -> string_of_int (i + 2), Some c) prompt.options
       in
-      match List.assoc_opt key (("1", None) :: numbers) with
+      match List.assoc_opt key numbers with
       | None -> invalid
       | Some _ when String.equal prompt.question "" && String.equal extra "" ->
         Notice "번호 뒤에 질문도 적어 주세요. 예를 들어 `/선택 1 달은 왜 한쪽만 보일까?`"
@@ -169,7 +197,6 @@ let answer t origin reply_message args render =
 
 let handle t ~origin ~author_is_user_message ~message_id ~reply_channel ~reply_author ~reply_message
     ~has_attachments ~render text =
-  let name, args = command ~bot:origin.bot text in
   let duplicate () =
     under_lock t (fun now ->
       if List.mem_assoc message_id t.seen then true
@@ -178,18 +205,16 @@ let handle t ~origin ~author_is_user_message ~message_id ~reply_channel ~reply_a
         false
       end)
   in
-  match name with
-  | ("/모델" | "/model" | "/선택" | "/choose")
+  match command ~bot:origin.bot text with
+  | Other when menu_reply t reply_message -> invalid
+  | Other -> Ordinary
+  | (Ask _ | Select _)
     when not author_is_user_message || Option.is_none origin.bot || duplicate () -> Ignore
-  | ("/모델" | "/model" | "/선택" | "/choose") when has_attachments -> text_only
-  | "/모델" | "/model" -> ask t origin (if args = "" then "" else render args)
-  | "/선택" | "/choose" ->
+  | (Ask _ | Select _) when has_attachments -> text_only
+  | Ask args -> ask t origin (if args = "" then "" else render args)
+  | Select args ->
     (match reply_message with
      | Some id when reply_author = origin.bot && reply_channel = Some origin.channel ->
        answer t origin id args render
      | None | Some _ -> stale)
-  | _ when reply_channel = Some origin.channel && reply_author = origin.bot
-           && Option.is_some reply_message && under_lock t (fun _ ->
-                List.exists (fun p -> p.sent = reply_message) t.pending) -> invalid
-  | _ -> Ordinary
 ;;

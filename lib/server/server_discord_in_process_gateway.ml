@@ -1346,6 +1346,12 @@ let submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owne
              (* DET-OK: override-vs-admitted delivery, both from one typed
                 admission — deterministic, not an unknown-input default. *)
              (Option.value deliver ~default:accepted_delivery))
+       else if Option.exists (fun { menu; _ } ->
+           Model_menu.reserved menu ~bot:bot_user_id
+             ~reply_message:message_reference_message_id raw_content) models then
+         (* A non-triggering control never wakes a Keeper or enters its
+            passive inbox. Choosing still requires the binding's trigger. *)
+         Discord_observability.record_ambient Discord_observability.Ambient_ignored_by_binding
        else (
          match resolution.stance.Channel_gate_discord_binding.unmentioned with
          | Channel_gate_discord_binding.Ignore ->

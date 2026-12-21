@@ -58,14 +58,21 @@ let prioritize ~name_of ~keeper_name choice lane =
 (* A connector receives model names, never the configured target ID or the
    account's display name. Decline to render endpoints, mentions or markup. *)
 let displayable model =
-  String.length model > 0 &&
-  String.for_all (function
-    | '0' .. '9' | 'a' .. 'z' | 'A' .. 'Z' | '-' | '_' | '.' | '/' -> true
-    | _ -> false) model
+  let part s =
+    s <> "" && Char.Ascii.is_alphanum s.[0] &&
+    String.for_all (function
+      | '0' .. '9' | 'a' .. 'z' | 'A' .. 'Z' | '-' | '_' | '.' -> true
+      | _ -> false) s
+  in
+  match String.split_on_char ':' model with
+  | [name] -> List.for_all part (String.split_on_char '/' name)
+  | [name; tag] -> part tag && List.for_all part (String.split_on_char '/' name)
+  | [] | _ :: _ -> false
 ;;
 
 let name_of id =
-  match Runtime.get_runtime_by_id id with
+  (* Never look up a person-owned runtime on behalf of a shared channel. *)
+  match List.find_opt (fun (rt : Runtime_instance.t) -> String.equal rt.id id) (Runtime.get_runtimes ()) with
   | Some rt when displayable rt.model.api_name -> Some rt.model.api_name
   | Some _ | None -> None
 ;;
@@ -106,6 +113,7 @@ let for_request ~keeper_name choice lane =
 ;;
 
 module For_testing = struct
+  let displayable = displayable
   let options = options
   let prioritize = prioritize
 end

@@ -25,6 +25,7 @@ val for_request :
     or for a changed route is a local refusal. *)
 
 module For_testing : sig
+  val displayable : string -> bool
   val options :
     name_of:(string -> string option) -> keeper_name:string -> Runtime_lane.t -> t list
   val prioritize :

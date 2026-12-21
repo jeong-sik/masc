@@ -36,6 +36,8 @@ let capture ~base_path ~redact = function
         | Error detail -> Error (Store.get_error_to_string detail)
         | Ok None -> Error ("missing attachment " ^ id)
         | Ok (Some meta) when meta.bytes <= 0 -> Error ("empty attachment " ^ id)
+        | Ok (Some meta) when not (Store.is_canonical_mime meta.mime_type) ->
+          Error ("invalid stored MIME type for attachment " ^ id)
         | Ok (Some meta) ->
           let filename =
             match Option.bind meta.filename (fun name -> Store.sanitize_filename (redact name)) with
@@ -69,7 +71,7 @@ let decode ~ids fields =
          ; "mime_type", `String mime_type ]
          when String.equal id saved_id && bytes > 0
               && Store.sanitize_filename filename = Some filename
-              && Option.is_some (Store.mime_of_string mime_type) ->
+              && Store.is_canonical_mime mime_type ->
          collect ({ id; filename; mime_type; bytes } :: acc) ids items
        | _ -> error)
     | _ -> error
@@ -90,4 +92,23 @@ let filename plan ~index (meta : Store.meta) =
       | Some entry when String.equal meta.id entry.id && meta.bytes = entry.bytes
                         && String.equal meta.mime_type entry.mime_type -> Ok entry.filename
       | Some _ | None -> Error "attachment attributes changed after approval"
+;;
+
+type upload = { filename : string; mime_type : string; bytes : string }
+
+let load plan ~index store ~id =
+  let open Result.Syntax in
+  let require = function
+    | Error detail ->
+      Error (Printf.sprintf "attachment %s: %s" id (Store.get_error_to_string detail))
+    | Ok None -> Error (Printf.sprintf "attachment %s is not in the attachment store" id)
+    | Ok (Some value) -> Ok value
+  in
+  let* meta = require (Store.get_meta store ~id) in
+  let* filename = filename plan ~index meta in
+  let* bytes = require (Store.get_bytes store ~id) in
+  if String.length bytes <> meta.bytes then
+    Error (Printf.sprintf "attachment %s length differs from its metadata" id)
+  else if meta.bytes = 0 then Error (Printf.sprintf "attachment %s is empty" id)
+  else Ok { filename; mime_type = meta.mime_type; bytes }
 ;;

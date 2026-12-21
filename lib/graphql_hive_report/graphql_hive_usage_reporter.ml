@@ -92,6 +92,7 @@ type running =
   | Not_started
   | Token_unread of string
   | Started of (unit -> status)
+  | Ended of Graphql_hive_fiber.ended
 
 let current_running : running Atomic.t = Atomic.make Not_started
 let install_running running = Atomic.set current_running running

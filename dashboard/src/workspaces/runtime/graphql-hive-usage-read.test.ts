@@ -75,6 +75,8 @@ describe('graphql-hive-usage-read', () => {
       .toEqual({ ok: true, value: { kind: 'off', reason: 'not_started' } })
     expect(mapGraphqlHiveUsage({ __typename: 'GraphqlHiveUsageTokenUnread', detail: 'locked' }))
       .toEqual({ ok: true, value: { kind: 'token_unread', detail: 'locked' } })
+    expect(mapGraphqlHiveUsage({ __typename: 'GraphqlHiveUsageEnded', at: 5, detail: 'Failure("usage")' }))
+      .toEqual({ ok: true, value: { kind: 'ended', at: 5, detail: 'Failure("usage")' } })
 
     const unknown = [
       { __typename: '%other' },
@@ -96,6 +98,16 @@ describe('graphqlHiveUsageLines', () => {
         failed: true,
         detail: 'hive_usage is not configured in the store',
       })
+  })
+
+  it('says the sending fiber ended, when, and with what', () => {
+    expect(graphqlHiveUsageLines({ kind: 'ended', at: 1_700_000_000, detail: 'Failure("usage")' })).toEqual({
+      headline: '멈춤 · 오류로 끝남 · 재시작해야 다시 보냄',
+      failed: true,
+      facts: [{ label: '시각', value: '11-14 22:13:20' }],
+      detail: 'Failure("usage")',
+      lastFailure: null,
+    })
   })
 
   it('shows what a waiting buffer waits for and counts a stop as failed', () => {

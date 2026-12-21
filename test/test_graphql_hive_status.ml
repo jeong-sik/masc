@@ -32,13 +32,15 @@ let query =
       ... on GraphqlHivePublishSkipped { sdlSha256 }
       ... on GraphqlHivePublishPublished { at initial valid link pairWriteError }
       ... on GraphqlHivePublishRetrying { at retryReason httpStatus nextInSeconds detail }
-      ... on GraphqlHivePublishStopped { at stopReason httpStatus detail } }
+      ... on GraphqlHivePublishStopped { at stopReason httpStatus detail }
+      ... on GraphqlHivePublishEnded { at detail } }
     usage { __typename
       ... on GraphqlHiveUsageOff { offReason }
       ... on GraphqlHiveUsageTokenUnread { detail }
       ... on GraphqlHiveUsageRunning { startedAt mode waitingReason sent bufferFull hiveRejected
         resultUnknown buffered oldestUnsentAt lastSuccessAt
-        lastFailure { at failureReason httpStatus detail } } } } }|}
+        lastFailure { at failureReason httpStatus detail } }
+      ... on GraphqlHiveUsageEnded { at detail } } } }|}
 ;;
 
 let exec ~config ~caller =
@@ -325,6 +327,33 @@ let test_every_usage_member () =
     ]
 ;;
 
+(* A layer's fiber that raises reads as its ended member, with the time and
+   the exception, through the helper the server runs both fibers in. *)
+let test_a_fiber_that_raises_reads_ended () =
+  with_workspace
+  @@ fun ~config ->
+  Graphql_hive_settings.install (Graphql_hive_settings.of_text with_usage);
+  P.install_running (P.Started (fun () -> None));
+  R.install_running (R.Started (fun () -> running ()));
+  Graphql_hive_fiber.run
+    ~now:(fun () -> 4.)
+    ~on_end:(fun ended -> P.install_running (P.Ended ended))
+    (fun () -> failwith "publish");
+  Graphql_hive_fiber.run
+    ~now:(fun () -> 5.)
+    ~on_end:(fun ended -> R.install_running (R.Ended ended))
+    (fun () -> failwith "usage");
+  let json = read ~config in
+  let p = publish json in
+  Alcotest.(check string) "publish ended" "GraphqlHivePublishEnded" (str "__typename" p);
+  Alcotest.(check (option (float 0.))) "publish at" (Some 4.) (float_opt "at" p);
+  Alcotest.(check string) "publish detail" {|Failure("publish")|} (str "detail" p);
+  let u = usage json in
+  Alcotest.(check string) "usage ended" "GraphqlHiveUsageEnded" (str "__typename" u);
+  Alcotest.(check (option (float 0.))) "usage at" (Some 5.) (float_opt "at" u);
+  Alcotest.(check string) "usage detail" {|Failure("usage")|} (str "detail" u)
+;;
+
 let () =
   Alcotest.run
     "graphql_hive_status"
@@ -334,6 +363,8 @@ let () =
         ; Alcotest.test_case "every off reason" `Quick test_every_off_reason
         ; Alcotest.test_case "every publish member" `Quick test_every_publish_member
         ; Alcotest.test_case "every usage member" `Quick test_every_usage_member
+        ; Alcotest.test_case "a fiber that raises reads ended" `Quick
+            test_a_fiber_that_raises_reads_ended
         ] )
     ]
 ;;

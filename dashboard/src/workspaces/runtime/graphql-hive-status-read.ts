@@ -85,6 +85,10 @@ const graphqlHiveStatusReadQuery = graphql`
           httpStatus
           detail
         }
+        ... on GraphqlHivePublishEnded {
+          at
+          detail
+        }
       }
       usage {
         __typename
@@ -111,6 +115,10 @@ const graphqlHiveStatusReadQuery = graphql`
             httpStatus
             detail
           }
+        }
+        ... on GraphqlHiveUsageEnded {
+          at
+          detail
         }
       }
     }

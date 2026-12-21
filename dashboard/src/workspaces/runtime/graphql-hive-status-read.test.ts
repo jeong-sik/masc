@@ -6,7 +6,7 @@ import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { runtimeAccountsForbiddenGqlBody } from '../../test-support/runtime-accounts-graphql'
-import { GraphqlHiveStatusCard } from './graphql-hive-status-card'
+import { GraphqlHiveStatusCard, graphqlHivePublishLines } from './graphql-hive-status-card'
 import {
   loadGraphqlHiveStatus,
   mapGraphqlHiveStatusData,
@@ -160,6 +160,16 @@ describe('graphql-hive-status-read (Query.graphqlHiveStatus via Relay)', () => {
       usage: USAGE_OFF,
     })
     expect(unknownSettings.ok).toBe(false)
+
+    const ended = mapGraphqlHiveStatusData({
+      ...base,
+      publish: { __typename: 'GraphqlHivePublishEnded', at: 4, detail: 'Failure("publish")' },
+    })
+    expect(ended.ok && ended.value.publish).toEqual({ kind: 'ended', at: 4, detail: 'Failure("publish")' })
+    expect(graphqlHivePublishLines({ kind: 'ended', at: 1_700_000_000, detail: 'x' })).toMatchObject({
+      headline: '멈춤 · 오류로 끝남 · 재시작해야 다시 등록',
+      failed: true,
+    })
 
     // The usage decoder's own refusals are graphql-hive-usage-read.test.ts.
     const unknownUsage = mapGraphqlHiveStatusData({

@@ -383,6 +383,28 @@ let token_stays_in_the_header () =
   Alcotest.(check bool) "status has no token" false (contains ~sub:token (status_text p))
 ;;
 
+(* The fiber helper both layers run in: an exception is an end with its time
+   and text; a cancellation goes on as it came; a return is no end. *)
+let fiber_end_is_reported () =
+  let ends = ref [] in
+  let run body =
+    Graphql_hive_fiber.run ~now:(fun () -> 7.) ~on_end:(fun ended -> ends := ended :: !ends) body
+  in
+  run (fun () -> failwith "boom");
+  (match !ends with
+   | [ { Graphql_hive_fiber.at; error } ] ->
+     Alcotest.(check (float 0.)) "at" 7. at;
+     Alcotest.(check string) "error" {|Failure("boom")|} error
+   | _ -> Alcotest.fail "one end");
+  ends := [];
+  run ignore;
+  Alcotest.(check int) "a return is no end" 0 (List.length !ends);
+  (match run (fun () -> raise (Eio.Cancel.Cancelled Exit)) with
+   | () -> Alcotest.fail "the cancellation goes on"
+   | exception Eio.Cancel.Cancelled Exit -> ());
+  Alcotest.(check int) "a cancellation is no end" 0 (List.length !ends)
+;;
+
 let () =
   Alcotest.run
     "graphql_hive_publish"
@@ -403,6 +425,7 @@ let () =
         ; Alcotest.test_case "invalid success writes the pair" `Quick
             invalid_success_writes_the_pair
         ; Alcotest.test_case "token only in the header" `Quick token_stays_in_the_header
+        ; Alcotest.test_case "a fiber's end is reported" `Quick fiber_end_is_reported
         ] )
     ]
 ;;

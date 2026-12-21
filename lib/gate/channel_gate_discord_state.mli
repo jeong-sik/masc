@@ -308,7 +308,7 @@ val pp_send_error : Format.formatter -> send_error -> unit
     token and [authorize] before each part and each retry after a 429. *)
 val send_question :
   authorize:(unit -> bool) ->
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   channel_id:string -> ?reply_to_message_id:string -> Discord_question.t ->
   (string, send_error) result
 

@@ -520,12 +520,12 @@ let test_invalid_questions_are_refused_locally () =
     | Some question -> question
     | None -> fail "invalid question fixture"
   in
-  expect_local_refusal "post question"
-    (R.post_question ~authorize ~token ~channel_id ~reply_to_message_id:"0" question);
   Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  expect_local_refusal "post question"
+    (R.post_question ~authorize ~clock ~token ~channel_id ~reply_to_message_id:"0" question);
   expect_local_refusal "settle question"
-    (R.settle_question ~authorize ~clock:(Eio.Stdenv.clock env) ~token ~channel_id
-       ~message_id:"01" ~body ~notice:"Answered")
+    (R.settle_question ~authorize ~clock ~token ~channel_id ~message_id:"01" ~body ~notice:"Answered")
 
 let test_rate_limited_request_is_sent_once_more () =
   Eio_main.run @@ fun env ->

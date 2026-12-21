@@ -1413,12 +1413,11 @@ module Make (Gate : GATE) = struct
           | Replay_slack_post _ | Replay_native_post _ -> (fun () -> false)
         in
         let module Channel = Channel_gate_discord_state in
-        let clock = Eio_context.get_clock_opt () in
         let single result = Result.map_error (fun e -> Channel.Send_failed e) result in
-        (* An upload may have a caption. Check the clock before the first
-           write so an unavailable runtime cannot leave only the caption. *)
+        (* Check the clock before the first write, including any caption
+           preceding an upload or plain text for a dashboard-only question. *)
         let timed send =
-          match clock with
+          match Eio_context.get_clock_opt () with
           | Some clock -> send clock
           | None ->
             let reason = Discord_rest_client.Request_refused "Discord request clock unavailable" in
@@ -1435,11 +1434,12 @@ module Make (Gate : GATE) = struct
           send ~channel_id ~content ~reply_to_message_id ~mention_user_ids ~attachments
             ~on_posted ~on_file_post
         | Ordinary (content, None), None ->
-          single (match question with
+          timed (fun clock ->
+            single @@ match question with
             | Some (_, question) ->
-              Channel.send_question ~authorize ?clock ~channel_id ?reply_to_message_id question
+              Channel.send_question ~authorize ~clock ~channel_id ?reply_to_message_id question
             | None ->
-              Channel.send_message ~authorize ?clock ~channel_id ~content
+              Channel.send_message ~authorize ~clock ~channel_id ~content
                 ?reply_to_message_id ~mention_user_ids ~on_posted ())
         | Ordinary (content, Some (Channel.Uploads (first, rest))), None ->
           timed (fun clock ->

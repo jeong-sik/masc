@@ -730,11 +730,12 @@ let no_chunk_error () =
   Rest_error
     (Discord_rest_client.Request_refused "Discord message chunker produced no output")
 
-let send_question ~authorize ?clock ~channel_id ?reply_to_message_id question =
+let send_question ~authorize ~clock ~channel_id ?reply_to_message_id question =
   match bot_token_opt () with
   | None -> Error Missing_token
   | Some token ->
-    Discord_rest_client.post_question ~authorize:(check_post token authorize) ?clock ~token ~channel_id ?reply_to_message_id question
+    Discord_rest_client.post_question ~authorize:(check_post token authorize)
+      ~clock ~token ~channel_id ?reply_to_message_id question
     |> Result.map_error (fun error -> Rest_error error)
 ;;
 

@@ -34,9 +34,9 @@ process_table() {
 # Every process on the runner, longest-lived first, with the elapsed time as
 # seconds so rows can be compared. The tree under dune follows parent links,
 # so a process whose parent between it and dune has already exited is not in
-# it, and the trace counts only processes that finished: in runs 49397562027
-# and 49402938740 (2026-12-14) neither named what outlived the shard. `--sort`
-# is procps; the deadline path runs on the Linux runner.
+# it: in runs 49397562027 and 49402938740 (2026-12-14) it did not name what
+# outlived the shard. `--sort` is procps; the deadline path runs on the Linux
+# runner.
 full_process_table() {
   ps -eo pid=,ppid=,etimes=,args= --sort=-etimes
 }
@@ -526,9 +526,9 @@ shard_count="${SUITE_SHARD_COUNT:-1}"
 shard_index="${SUITE_SHARD_INDEX:-}"
 all_aliases=""
 overall_rc=0
-# One line per shard this invocation ran, printed again at the end: in run
-# 49402938740 (2026-12-14) only the timing artifact said that shard 2/8 took
-# 4669s of the 5400s run-wide budget and shards 3-7 never started.
+# One line per shard this invocation ran, printed again at the end. In run
+# 49402938740 (2026-12-14) shard 2/8 took 4669s of the 5400s run-wide budget
+# and shards 3-7 never started; these lines say so in the log.
 shard_results=""
 # run_suite_under_deadline restarts `started` for each build, so the total below
 # needs its own clock: a sharded run is several builds.

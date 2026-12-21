@@ -307,7 +307,7 @@ let measure ~env setting candidate =
     }
 ;;
 
-let pinned_codex_version = "0.179.0"
+let pinned_codex_version = Codex_asks_first_cli_version.pinned
 
 let pinned_codex () =
   match Runtime_official_cli_install.executable Runtime_official_cli_install.Codex with

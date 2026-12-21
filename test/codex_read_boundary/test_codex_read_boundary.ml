@@ -5,8 +5,8 @@
    call, and the next model request carries what the tool gave back.
 
    The executable is the `codex` MASC itself would start
-   ([Codex_asks_first_measure.pinned_codex]). Without one that prints
-   codex-cli 0.179.0 the cases are skipped, with the reason on stderr; a
+   ([Codex_asks_first_measure.pinned_codex]). Without one that prints the
+   pinned version the cases are skipped, with the reason on stderr; a
    targeted run of the test workflow installs that version. No model is
    called and no login is read. *)
 open Alcotest

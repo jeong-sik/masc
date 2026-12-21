@@ -41,9 +41,10 @@ val measure :
 
 val pinned_codex_version : string
 (** The codex-cli version the suites' records were read from: the catalog
-    model names and the global names of [exec]. The test workflow's step
-    "Install the Codex CLI for the real-Codex measurements" installs
-    [@openai/codex] at this version. *)
+    model names and the global names of [exec]. It is read from
+    [codex-cli-version] beside this file, the file whose version the test
+    workflow's step "Install the Codex CLI for the real-Codex measurements"
+    installs. *)
 
 val pinned_codex : unit -> (string, string) result
 (** The [codex] MASC itself would start

@@ -4,7 +4,7 @@
    [exec] and refuse one that declares a tool search.
 
    The executable is the `codex` MASC itself would start
-   ([Measure.pinned_codex]). Without one that prints codex-cli 0.179.0 the
+   ([Measure.pinned_codex]). Without one that prints the pinned version the
    cases are skipped, with the reason on stderr; a targeted run of the test
    workflow installs that version. No model is called and no login of the
    machine is read: the provider is a stand-in on loopback, and the one login

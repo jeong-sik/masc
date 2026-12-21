@@ -8,7 +8,9 @@ module S = Graphql_hive_settings
 let target = "0b6c0a4e-8f0e-4f7a-9d1c-3e2b1a0f9c8d"
 
 let valid_keys =
-  [ S.Publish_retry_seconds, "300"
+  [ S.Registry_url, {|"https://api.graphql-hive.com/graphql"|}
+  ; S.Publish_retry_seconds, "300"
+  ; S.Publish_timeout_seconds, "55"
   ; S.Usage_interval_seconds, "60"
   ; S.Usage_buffer_records, "50000"
   ; S.Usage_timeout_seconds, "10"
@@ -69,7 +71,9 @@ let test_all_valid () =
     | S.Off _ as off -> Alcotest.failf "feature off: %s" (String.concat ", " (off_keys off))
   in
   let p = on c.publish and u = on c.usage and l = on c.cdn_lookup in
-  Alcotest.(check int) "retry" 300 p.retry_seconds;
+  Alcotest.(check string) "registry url" "https://api.graphql-hive.com/graphql"
+    (S.Http_url.to_string p.registry_url);
+  Alcotest.(check (list int)) "publish" [ 300; 55 ] [ p.retry_seconds; p.timeout_seconds ];
   Alcotest.(check (list int)) "usage" [ 60; 50000; 10 ]
     [ u.interval_seconds; u.buffer_records; u.send_timeout_seconds ];
   Alcotest.(check (list int)) "cdn lookup" [ 5; 256; 1024 ]
@@ -109,7 +113,8 @@ let test_target_refusals () =
    off, it names that key, and the other two stay on. *)
 let test_one_bad_key_turns_off_its_feature_alone () =
   let owner (c : S.configured) = function
-    | S.Publish_retry_seconds -> off_keys c.publish, [ is_on c.usage; is_on c.cdn_lookup ]
+    | S.Registry_url | S.Publish_retry_seconds | S.Publish_timeout_seconds ->
+      off_keys c.publish, [ is_on c.usage; is_on c.cdn_lookup ]
     | S.Usage_interval_seconds | S.Usage_buffer_records | S.Usage_timeout_seconds ->
       off_keys c.usage, [ is_on c.publish; is_on c.cdn_lookup ]
     | S.Cdn_timeout_seconds | S.Cdn_found_entries | S.Cdn_missing_entries ->
@@ -155,6 +160,22 @@ let test_ignored_key_is_listed () =
   Alcotest.(check bool) "features unchanged" true (is_on c.usage)
 ;;
 
+(* A string that is not an http or https URL with a host turns the publish
+   off and names registry_url. *)
+let test_registry_url_shape () =
+  List.iter
+    (fun bad ->
+       let lines =
+         List.map
+           (fun (k, v) -> if String.equal k "registry_url" then k, bad else k, v)
+           valid_lines
+       in
+       let c = configured (section lines) in
+       Alcotest.(check (list string)) (bad ^ ": names the key") [ "registry_url" ]
+         (off_keys c.publish))
+    [ {|"api.graphql-hive.com/graphql"|}; {|"ftp://api.graphql-hive.com/graphql"|}; {|"https://"|} ]
+;;
+
 let test_current_until_installed () =
   Alcotest.(check bool) "nothing before the server reads it" true (S.current () = None);
   S.install S.Absent;
@@ -171,6 +192,7 @@ let () =
         ; Alcotest.test_case "one bad key turns off its feature alone" `Quick
             test_one_bad_key_turns_off_its_feature_alone
         ; Alcotest.test_case "every refused key is named" `Quick test_every_refused_key_is_named
+        ; Alcotest.test_case "registry_url must be an http URL" `Quick test_registry_url_shape
         ; Alcotest.test_case "an unknown key is listed" `Quick test_ignored_key_is_listed
         ] )
     ; "state", [ Alcotest.test_case "read once at start" `Quick test_current_until_installed ]

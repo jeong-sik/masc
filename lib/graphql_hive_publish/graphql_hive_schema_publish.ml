@@ -1,5 +1,3 @@
-let endpoint = "https://api.graphql-hive.com/graphql"
-let request_timeout_seconds = 55.0
 let http_ok = 200
 let http_too_many_requests = 429
 let server_error_first = 500

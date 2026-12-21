@@ -3,7 +3,8 @@
 
     Read on 2026-12-21:
     - Hive Console GraphQL API, https://the-guild.dev/graphql/hive/docs/api-reference/graphql-api :
-      endpoint [https://api.graphql-hive.com/graphql], [POST] with a JSON
+      endpoint [https://api.graphql-hive.com/graphql] (the example value of
+      [graphql_hive.registry_url]), [POST] with a JSON
       body, [Authorization: Bearer <access token>], [Accept:
       application/graphql-response+json] recommended.
     - [@graphql-hive/cli] 0.70.2 on npm, [dist/commands/schema/publish.js]
@@ -11,14 +12,11 @@
       ([target: {byId}], [author], [commit], [schema: {sdl}],
       [supportsRetry]) and the seven members of the result union read
       below. [dist/helpers/graphql-request.js]: the registry also reports
-      a bad token as a GraphQL [errors] entry, not only as an HTTP status. *)
+      a bad token as a GraphQL [errors] entry, not only as an HTTP status.
+      The CLI waits 55 s for an answer under a 60 s gateway timeout; the
+      example [graphql_hive.publish_timeout_seconds] follows it.
 
-val endpoint : string
-(** The registry endpoint of Hive Cloud. *)
-
-val request_timeout_seconds : float
-(** 55 s: the CLI's request window, under the 60 s gateway timeout its
-    source names. A longer wait cannot get an answer. *)
+    The URL and the request timeout come from [[graphql_hive]]. *)
 
 type input =
   { target : Graphql_hive_settings.Target.t

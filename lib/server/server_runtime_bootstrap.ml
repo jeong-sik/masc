@@ -436,7 +436,10 @@ let start_graphql_hive_publish ~sw ~clock ~base_path =
   | Some (Graphql_hive_settings.Configured { publish = Graphql_hive_settings.Off _; _ }) -> ()
   | Some
       (Graphql_hive_settings.Configured
-        { target; publish = Graphql_hive_settings.On { retry_seconds }; _ }) ->
+        { target
+        ; publish = Graphql_hive_settings.On { registry_url; retry_seconds; timeout_seconds }
+        ; _
+        }) ->
     (match Build_identity.embedded_commit with
      | None ->
        Log.Server.warn "graphql_hive: schema publish off: the server binary has no stamped commit"
@@ -444,9 +447,9 @@ let start_graphql_hive_publish ~sw ~clock ~base_path =
        let post ~headers ~body =
          Masc_http_client.request
            ~clock
-           ~timeout_sec:Graphql_hive_schema_publish.request_timeout_seconds
+           ~timeout_sec:(float_of_int timeout_seconds)
            ~method_:`POST
-           ~url:Graphql_hive_schema_publish.endpoint
+           ~url:(Graphql_hive_settings.Http_url.to_string registry_url)
            ~headers
            ~body
            ()

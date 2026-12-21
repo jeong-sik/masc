@@ -23,7 +23,7 @@ masc 는 옛 필드를 남기지 않고 지운다(헌법 `legacy_residue`). 그�
 
 1. **서버가 자기 스키마를 올린다.** 준비를 마친 서버가 자기가 내는 SDL 을 publish 한다. 레지스트리의 최신 버전이 곧 지금 도는 서버의 스키마다.
 2. **PR 이 스키마를 견준다.** `schema.graphql` 을 바꾼 PR 에서 `hive schema:check` 가 돈다. 1 의 최신 버전, 3 의 사용량, 4 의 app deployment 와 견준다.
-3. **서버가 사용량을 보낸다.** 실행한 operation 과 그 operation 이 닿은 필드 좌표를 디스크에 쌓고 usage API 로 보낸다. 좌표는 서버가 이미 가진 스키마 색인(`Graphql_schema_meta`)으로 센다.
+3. **서버가 사용량을 보낸다.** 실행한 operation 과 그 operation 이 닿은 필드 좌표를 메모리에 모아 usage API 로 보낸다. 좌표는 서버가 이미 가진 스키마 색인(`Graphql_schema_meta`)으로 센다.
 4. **Dashboard 는 문서 대신 id 를 보낸다.** Relay 가 persisted document 를 만든다. 서버가 자기가 내는 Dashboard 묶음의 문서를 Hive app deployment 로 올린다. 그래서 2 가 운영 Dashboard 가 실제로 보내는 문서와 견준다.
 
 Hive 비밀값은 넷이다(토큰 셋, CDN 접근 키). 각 값은 그 값을 읽는 쪽에만 둔다(비밀값 RFC).
@@ -76,7 +76,6 @@ target 은 운영자의 `runtime.toml` 에 적는다. 저장소에는 적지 않
 ```toml
 [graphql_hive]
 target = "<organization>/<project>/<target>"   # 또는 target UUID
-retention_days = 7   # 요금제의 사용량 보관 기간. 3층이 쓴다
 ```
 
 비밀값은 `runtime.toml` 에 적지 않는다.
@@ -120,9 +119,9 @@ retention_days = 7   # 요금제의 사용량 보관 기간. 3층이 쓴다
 - **기준.** 비교 대상은 지금 도는 서버가 올린 스키마다. 병합됐지만 아직 깔리지 않은 다른 PR 의 변경은 이 PR 의 결과에 섞여 나온다. 리뷰어는 그 부분을 이 PR 의 것으로 읽지 않는다.
 - **사용량의 한계.** 깨는 변경 판정은 target 의 조건부 깨는 변경 설정을 따른다(0단계에서 정한다). 사용량을 볼 target 은 운영 target 이고, 기간은 보관 기간(Hobby 7일, Pro 90일) 안이다.
   - 3층이 들어간 뒤 보관 기간이 지나기 전에는 창이 다 차지 않는다.
-  - 사용량이 없는 필드는 그 창에서 아무도 안 읽은 것으로 판정된다. 사용량을 잃은 구간(§3.4)과 겹치면 이 판정은 근거가 못 된다.
+  - 사용량이 없는 필드는 그 창에서 아무도 안 읽은 것으로 판정된다. 서버가 버리거나 잃은 사용량(§3.4)이 있으면 이 판정은 그만큼 약하다.
   - job 은 GitHub runner 에서 돌아 운영 서버에 닿지 못한다. 그래서 job 은 Hive 가 아는 것(검사 결과와 그 기간)만 적는다.
-  - 잃은 구간은 리뷰어가 Dashboard 의 Hive 상태에서 읽고, 그 PR 의 판정에 함께 적는다.
+  - 버린 수와 모으기 시작 시각은 리뷰어가 Dashboard 의 Hive 상태에서 읽고, 그 PR 의 판정에 함께 적는다.
 - **fork PR.** 검사 토큰을 읽지 못한다. job 조건(PR 의 head 저장소가 이 저장소인가)이 거짓이라 job 결과가 `skipped` 로 보인다.
 
 ### 3.4 3층: 서버가 사용량을 보낸다
@@ -166,40 +165,21 @@ retention_days = 7   # 요금제의 사용량 보관 기간. 3층이 쓴다
 - 고정한 `@graphql-hive/core` 판으로 이 입력의 좌표 집합과 정규화한 문서를 만들어 fixture 로 둔다.
 - OCaml 시험은 둘이 같은지 본다. 기대값을 다시 만드는 스크립트는 저장소에 둔다.
 
-**쌓기와 보내기.** 사용량을 잃으면 Hive 는 「안 읽힌다」로 본다. 그래서 2층이 틀린 근거를 준다. 헌법 `failure_keeps_evidence` 대로 보내지 못한 기록을 소비하지 않는다. 시간이 지났다는 것도 기록을 지울 근거가 아니다(헌법 `expiry`).
+**모으기와 보내기.** 사용량은 제품 상태가 아니라 읽기의 관측이고, 2층 판정의 참고 신호다. 그래서 메모리에만 모은다. 디스크에 쌓지 않고, 관측 때문에 GraphQL 응답을 기다리게 하지 않는다. 버리는 경우는 셋(버퍼가 참, Hive 가 거절함, 종료 때 남음)이고 모두 센다. 프로세스가 죽으면 버퍼에 있던 기록과 수를 잃는다.
 
-사용량은 제품 상태가 아니라 읽기의 관측이다. 그래서 실패한 쓰기 때문에 GraphQL 응답을 멈추지 않는다. 기록을 남길 수 없을 때는 잃은 구간을 남긴다. 2층 판정은 그 구간과 겹치는 창을 근거로 쓰지 않는다.
-
-- **켜기.** `[graphql_hive]` 와 `hive_usage` 기록이 둘 다 있고 `retention_days` 가 맞을 때만 모은다. 아니면 큐도 파일도 만들지 않는다. Hive 를 쓰지 않는 설치에는 `graphql-usage/` 가 생기지 않는다.
-- **보관 기간.** `[graphql_hive]` 의 `retention_days` 다. 요금제마다 다르다(Hobby 7일, Pro 90일). 양의 정수여야 하고 기본값을 두지 않는다. 없거나 틀리면 3층만 꺼지고 Hive 상태에 설정 오류로 보인다. 1층과 4층은 그대로 돈다.
-- **크기 상한.** `graphql-usage/` 는 Keeper 상태와 같은 `<base-path>/.masc` 아래에 있다. 사용량 기록이 디스크를 채우면 Keeper 가 턴을 못 돈다. 그래서 `graphql-usage/` 전체(쓰기용 파일, `expired/`, `rejected/`)에 `[graphql_hive]` 의 바이트 상한을 둔다. 헌법 `budget_gate` 가 금지에서 뺀 자원 경계다.
-  - 상한에 닿으면 새 기록은 쓰지 않고 센다. 구간의 종류는 `spool_full` 이다. 아무것도 지우지 않는다.
-  - 상한은 커서 앞의 파일이 지워지거나 운영자가 `expired/`·`rejected/` 를 지우면 풀린다.
-- **쌓기.** 응답을 정한 뒤 기록을 상한이 있는 메모리 큐에 넣는다. 쓰기 fiber 가 큐에서 꺼내 `<base-path>/.masc/graphql-usage/` 의 날짜별 append-only 파일에 순서대로 덧붙인다.
-  - 쓰기가 느려 큐가 차면, 자리가 날 때까지 응답 fiber 가 기다린다.
-  - 쓰기가 실패하면(디스크 가득 참, 권한) 쓰기 fiber 는 큐를 계속 비우며 잃은 기록을 센다. 그래서 응답은 실패한 쓰기를 기다리지 않는다. 구간의 종류는 `write_failed` 다.
-- **구간 기록.** 잃는 동안 구간은 메모리에 열려 있고(종류, 시작, 잃은 수), Hive 상태에 보인다. 잃은 수는 `Known n` 이거나 `Unknown` 이다.
-  - `graphql-usage/gaps` 에 쓰는 것은 쓰기 fiber 하나다. 보내기 fiber 는 구간을 전용 통로로 넘기고, 쓰기 fiber 가 durable 하게 썼다고 답한 뒤에 다음 일을 한다.
-  - 잃기를 멈추면, 닫는 구간 줄을 먼저 durable 하게 쓰고 나서 기록 쓰기를 잇는다. 그래서 회복 뒤의 기록 줄이 닫는 구간 줄보다 먼저 남지 않는다.
-  - 정상 종료 때 열린 구간이 있으면 그 시각으로 닫아 적는다.
-- **비정상 종료.** 시작할 때, 두 fiber 를 띄우기 전에 「도는 중」 표시 파일에 이번 실행의 시작 시각을 적는다. 정상 종료 때 큐를 다 쓰고 열린 구간을 적은 뒤 지운다. 구간을 적지 못하면 표시 파일을 지우지 않는다.
-  - 시작할 때 표시 파일이 남아 있으면 지난번은 비정상 종료다. 구간(종류 `abnormal_exit`, 잃은 수 `Unknown`)을 적는다. 시작은 쓰기용 파일의 마지막 온전한 줄의 시각과 표시 파일의 시작 시각 가운데 늦은 쪽이고, 끝은 이번 시작 시각이다. 쓰기 실패가 며칠 이어지다 죽었다면 그 며칠이 구간에 든다.
-  - 쓰기용 파일이나 `gaps` 의 마지막 줄이 잘려 있으면 파일을 마지막 줄바꿈까지 잘라 낸다. 그 줄은 이 구간에 든다. 그다음 쓰는 줄이 잘린 줄에 붙지 않는다.
-- **보내기.** 보내기 fiber 가 파일을 읽어 묶음으로 보낸다. 커서는 「여기까지 보냈다」는 위치다. 커서 앞은 보낸 기록, 커서 뒤는 아직 안 보낸 기록이다. 커서를 옮기는 것은 보내기 fiber 하나뿐이다. 커서가 어떤 까닭으로 넘어가든, 커서 앞에만 있는 파일은 지운다.
-  - 주기마다 먼저 만료 기록을 옮긴다. 기록은 시간 순서로 덧붙으니, 보관 기간이 지난 기록은 커서 바로 뒤에 모여 있다. 처음으로 기간 안인 기록 앞까지를 `expired/` 로 복사하고, 구간(종류 `expired`)을 적은 뒤 커서를 넘긴다. 보내도 판정에 쓰이지 않고 월 한도만 쓰기 때문이다.
-  - 보내기가 멈춰 있어도(아래 401·403·404·400·429) 주기는 돌고 만료 옮기기만 한다. 한 주기는 보내기 timeout 보다 길지 않다.
-  - 묶음은 Hive 의 한도(15 MB)보다 작게 자른다.
-  - 200 을 받으면 커서를 그 묶음 끝으로 durable 하게 옮긴다. 재시작하면 커서부터 이어 보낸다.
-  - 네트워크 오류, timeout, 5xx 는 다음 주기에 같은 묶음을 다시 보낸다.
-  - 401·403·404 는 멈춘다. 주기마다 `hive_usage` 기록과 `[graphql_hive]` 의 snapshot 을 보고, 바뀌었으면 다시 보낸다.
+- **켜기.** `[graphql_hive]` 와 `hive_usage` 기록이 둘 다 있을 때만 모은다. 없으면 버퍼를 만들지 않는다.
+- **모으기.** 응답을 정한 뒤 기록을 상한이 있는 메모리 버퍼에 넣는다. 기다리지 않는다. 버퍼가 차면 가장 오래된 기록을 버리고 「버퍼 참」 수에 센다. 오래된 기록부터 버려서, 보내기가 오래 멈춰도 다시 보낼 때는 최근 기록이 남아 있다.
+- **보내기.** 보내기 fiber 가 주기마다 오래된 기록부터 묶어 보낸다. 묶음은 Hive 의 한도(15 MB)보다 작게 자른다.
+  - 200 을 받으면 그 묶음을 버퍼에서 뺀다.
+  - 네트워크 오류, timeout, 5xx 는 버퍼에 두고 다음 주기에 다시 보낸다.
+  - 401·403·404 는 멈춘다. 주기마다 `hive_usage` 기록과 `[graphql_hive]` 의 snapshot 을 보고, 바뀌었으면 다시 보낸다. 그동안 버퍼가 차면 위처럼 센다.
   - 429 는 한도를 넘었다는 뜻이다. Hive 가 알려 주는 때까지 보내지 않는다. 그때를 어디서 읽는지는 3b 가 Hive 문서로 확인한다.
-  - 413 이면 묶음을 반으로 나눠 다시 보낸다. 기록 하나만 남았는데도 413 이면 그 기록을 `rejected/` 로 복사하고, 구간(종류 `rejected`)을 적은 뒤 커서를 넘긴다.
-  - 400 은 먼저 401·403 처럼 멈춘다. 1층에서처럼 target 이나 주소 꼴이 틀려도 400 이 오기 때문이다. 3b 가 Hive 의 400 응답에 원인을 적는 typed 필드가 있는지 문서와 실측으로 확인한다.
-    - 있으면 그 필드를 닫힌 variant 로 decode 한다. 「묶음 내용이 틀렸다」일 때만 묶음과 응답을 `rejected/` 로 복사하고, 구간(종류 `rejected`)을 적은 뒤 커서를 넘긴다. 모르는 값은 멈춤이다. 메시지 문자열로 가리지 않는다(헌법 `string_matching`, `strict_parse_no_default`).
-    - 없으면 400 은 늘 멈춤이고, 응답과 함께 Hive 상태에 보인다. 이때 묶음 하나를 넘기는 운영자 명령을 3b 가 더한다.
-- **상태.** Dashboard 의 GraphQL 로 읽는다. 마지막 성공, 마지막 실패, 커서 뒤에 남은 수와 크기, `rejected/`·`expired/` 의 크기, 상한까지 남은 바이트, 열린 구간과 닫힌 구간 기록이다. `rejected/`·`expired/` 를 지우는 것은 운영자가 정한다.
-- **크기.** 3b 는 한 주 동안 재서 하루에 쌓이는 크기를 PR 에 적는다. 그 값으로 상한의 기본값을 정한다. 보내기가 멈추지 않으면 디스크 몫은 대략 하루 크기 × `retention_days` 다. 멈추면 상한에 닿을 때까지 `expired/` 가 날마다 하루 크기만큼 는다.
-- 주기, 큐 크기, 보내기 timeout, 크기 상한, 보관 기간은 `[graphql_hive]` 에 둔다.
+  - 413 이면 묶음을 반으로 나눠 다시 보낸다. 기록 하나만 남았는데도 413 이면 그 기록을 버린다.
+  - 400 이면 그 묶음을 버린다. 원인을 응답 글로 가르지 않는다(헌법 `string_matching`). target 이 틀려서 오는 400 이라면 묶음마다 거절되니, 멈췄을 때와 잃는 양이 같다.
+  - 413·400 으로 버린 기록은 「거절」 수에 세고, 마지막 응답을 상태에 둔다.
+- **정상 종료.** 한 번 보내 보고, timeout 안에 못 보낸 기록은 「종료 때 남음」 수에 센다.
+- **상태.** Dashboard 의 GraphQL 로 읽는다. 모으기 시작 시각, 보낸 수, 버린 수(종류별), 마지막 성공, 마지막 실패와 그 응답, 멈춘 까닭이다. 수는 재시작하면 0 부터 센다. 시작 시각을 같이 보여서, 리뷰어가 그 앞은 모른다는 것을 안다.
+- 주기, 버퍼 크기, 보내기 timeout 은 `[graphql_hive]` 에 둔다. 버퍼 크기는 3b 가 잰 하루 operation 수로 기본값을 정한다.
 - usage API 의 주소 꼴(target 을 경로에 싣는지)과 `X-Usage-API-Version` 값은 3b 에서 Hive API 문서로 확인한다. 2026-12-21 에 읽은 문서에 주소 꼴이 둘 나온다.
 
 **Dashboard 와 TUI.** 요청 헤더로 이름과 버전을 보낸다. 버전은 source identity 다. Dashboard 는 지금 자기 identity 를 모른다(§1). 그래서 3b 가 빌드를 시작할 때 읽은 identity 를 JS 코드에 넣는다. 빌드 중에 source 가 바뀌면 빌드 표시 파일은 `null` 을 적지만 JS 값은 그대로 남는다(`dashboard/vite.config.ts:164-168`). 그래서 이 값은 헤더와 CDN 버전에만 쓰고, 묶음 안 문서 찾기에는 쓰지 않는다(§3.5). 값이 없으면 버전 헤더를 보내지 않는다.
@@ -246,7 +226,7 @@ retention_days = 7   # 요금제의 사용량 보관 기간. 3층이 쓴다
 
 - **Hive Gateway 를 masc 앞에 둔다(proxy 모드).** 사용량 보고와 persisted document 를 공식 코드로 얻는다. OCaml 코드가 거의 없다. 대신 운영자가 Node 프로세스 하나를 더 깔고 살려 둬야 한다. 릴리스 설치에는 Node 가 없다. Dashboard 요청마다 한 단계를 더 지난다. 로그인 쿠키, 응답 캐시, ETag, 압축을 gateway 가 그대로 넘기는지 따로 확인해야 한다.
 - **설치 스크립트나 CLI 가 publish 한다.** 공식 CLI 를 쓰고 서버에 레지스트리 토큰이 없다. 대신 체크아웃 설치만 할 수 있고, 재시작 전까지 레지스트리가 운영보다 앞선다(§3.2).
-- **사용량을 메모리에만 두고 버린다.** 디스크 쓰기가 없다. 대신 버린 구간에서 Hive 가 「안 읽힌다」고 말하고, 2층이 그 말을 근거로 내놓는다.
+- **사용량을 디스크에 쌓아 잃지 않는다.** 재시작과 긴 Hive 장애를 넘어 기록이 남는다. 대신 쓰기 실패, 크기 상한, 비정상 종료 감지, 보낸 위치(커서), 보관 기간이 지난 기록을 모두 다뤄야 하고, 그 순서가 크래시마다 맞아야 한다. 그 파일은 Keeper 상태와 같은 디스크를 쓴다. 2층 판정은 참고 신호라서 그만한 값이 없다.
 - **스키마만 올리고 사용량은 보내지 않는다.** 서버 코드가 적다. 대신 2층의 판정이 「깨는 변경이 있다」에서 멈춘다. masc 는 hard cut 이 잦아서, 사용량 없는 판정은 매번 깨는 변경이라고만 말한다.
 - **브라우저가 사용량을 보낸다.** 서버 코드가 적다. 대신 TUI 가 빠지고, 사용량 토큰이 브라우저에 실린다.
 - **Hive 를 이 장비에 띄운다(self-host).** 사용량이 밖으로 나가지 않는다. 대신 Postgres, ClickHouse, Redis, Redpanda, MinIO 와 Hive 서비스 일곱을 늘 띄워야 한다. 운영자가 2026-12-21 에 Cloud 를 골랐다.
@@ -261,7 +241,7 @@ retention_days = 7   # 요금제의 사용량 보관 기간. 3층이 쓴다
 | 1b | 공개 API 확인, 서버의 publish 와 다시 올리기, Hive 상태 읽기 | 1a | 운영 재시작 뒤 Hive 최신 버전의 SDL 이 그 서버의 `Graphql_api.sdl ()` 과 같다. 401 뒤 기록을 바꾸면 다시 올린다 |
 | 2 | `graphql-schema-check` job 과 헌법 문단 | 0, 1b | 필드 하나를 지운 시험 가지에서 job 이 돌고, Hive 가 그 삭제를 변경 목록에 적는다. 사용량으로 깨는 변경을 판정하는지는 3b 뒤에 Dashboard 가 읽는 필드로 다시 확인한다 |
 | 3a | `schema_coordinates`, 정규화, 참조 구현 대조 시험 | | 대조 fixture 전부에서 좌표 집합과 정규화한 문서가 같다 |
-| 3b | 켜기 조건, 쌓기·보내기·커서·`rejected/`·`expired/`·구간 기록, 상태 읽기, 라우트의 헤더 넘기기, Dashboard JS 에 source identity 넣기, Dashboard·TUI 헤더 | 1a, 3a | 운영 Hive 화면에 operation 이 클라이언트별로 보인다. 정상 재시작 앞뒤로 빠진 기록이 없다. 쓰기 실패·크기 상한·비정상 종료가 각각 구간 기록으로 남고 응답이 멈추지 않는 시험. 회복 뒤 닫는 구간 줄이 다음 기록 줄보다 먼저 남는 시험. 쓰기 실패 중에 죽으면 비정상 종료 구간이 그 실패의 시작을 덮는 시험. 보내기가 멈춘 동안에도 만료 기록이 구간을 적은 뒤 커서를 넘어 `expired/` 로 가는 시험. 구간을 연 채 정상 종료하면 구간이 적히는 시험. `retention_days` 가 없거나 0 이면 3층만 꺼지는 시험. Hive 설정이 없는 설치에 `graphql-usage/` 가 생기지 않는 시험. 일주일 operation 수와 하루에 쌓이는 크기를 적는다 |
+| 3b | 켜기 조건, 메모리 버퍼와 보내기, 상태 읽기, 라우트의 헤더 넘기기, Dashboard JS 에 source identity 넣기, Dashboard·TUI 헤더 | 1a, 3a | 운영 Hive 화면에 operation 이 클라이언트별로 보인다. 버퍼가 차면 가장 오래된 기록을 버리고 세며 응답이 기다리지 않는 시험. 401 동안 멈추고 기록을 바꾸면 다시 보내는 시험. 413 나누기와 400 버리기가 「거절」 수에 드는 시험. 정상 종료 때 한 번 보내고 남은 수를 세는 시험. Hive 설정이 없는 설치에 버퍼가 없는 시험. 일주일 동안 하루 operation 수와 버린 수를 적는다 |
 | 4a | `persistConfig`, 해시 파일을 묶음에 싣기, Dashboard `documentId`, dev 전문 길, 라우트의 id 받기, 묶음 해시 파일 찾기, 전문을 읽던 시험과 dune 의존 옮기기 | 3a, 3b | `relay:check`. 아는 id 실행 시험, 모르는 id 오류 시험, `query` 와 `documentId` 를 함께 보내면 400. 3a 대조 시험, query 한도 시험, `observer_notice_computed` 가 해시 파일로 돈다. `pnpm dev` 로 새 문서를 실행한다 |
 | 4b | 서버의 app deployment 올리기, CDN 찾기(해시 대조·상한·「없음」 캐시·동시 요청 한 번), 사용량의 `persistedDocumentHash` | 1b, 3b, 4a | Hive 화면에 app deployment 와 그 문서의 사용량이 보인다. 해시가 다른 CDN 문서를 거절하는 시험. CDN 실패를 「없음」으로 기억하지 않는 시험 |
 
@@ -279,7 +259,7 @@ retention_days = 7   # 요금제의 사용량 보관 기간. 3층이 쓴다
 
 2026-12-21 확인.
 
-- 이 저장소 `5e43cab0f0c`: `schema.graphql`, `lib/graphql_api.ml`(`handle_query_http`, `handle_request_http`, `schema_meta`, `sdl`, 문서 검증 캐시 상한 71-72), `lib/graphql_schema_meta.mli`, `lib/server/server_routes_http_pages.ml`(`handle_get_graphql`, `handle_post_graphql`, `handle_graphql`), `lib/web_dashboard.ml`, `dashboard/src/core/relay-environment.ts`, `dashboard/package.json`, `dashboard/vite.config.ts`, `scripts/install-local-build.sh`, `scripts/install.sh`, `lib/masc_http_client/masc_http_client.mli`, `lib/keeper/keeper_secret_ref.mli`, `lib/config/env_config_secret_refs.mli`, `.github/workflows/pr-type-check.yml`, `test/test_graphql_api.ml`, `test/test_graphql_query_limits.ml`, `test/observer_notice_computed.ml`, `docs/constitution.xml`(`failure_keeps_evidence`, `expiry`, `build_and_ci`, `env_var_sprawl`, `legacy_residue`)
+- 이 저장소 `5e43cab0f0c`: `schema.graphql`, `lib/graphql_api.ml`(`handle_query_http`, `handle_request_http`, `schema_meta`, `sdl`, 문서 검증 캐시 상한 71-72), `lib/graphql_schema_meta.mli`, `lib/server/server_routes_http_pages.ml`(`handle_get_graphql`, `handle_post_graphql`, `handle_graphql`), `lib/web_dashboard.ml`, `dashboard/src/core/relay-environment.ts`, `dashboard/package.json`, `dashboard/vite.config.ts`, `scripts/install-local-build.sh`, `scripts/install.sh`, `lib/masc_http_client/masc_http_client.mli`, `lib/keeper/keeper_secret_ref.mli`, `lib/config/env_config_secret_refs.mli`, `.github/workflows/pr-type-check.yml`, `test/test_graphql_api.ml`, `test/test_graphql_query_limits.ml`, `test/observer_notice_computed.ml`, `docs/constitution.xml`(`string_matching`, `build_and_ci`, `env_var_sprawl`, `legacy_residue`)
 - `@graphql-hive/core` 0.24.0 의 `client/collect-schema-coordinates.js`, `normalize/operation.js`(`normalizeOperation`, `preprocessOperation`), `client/usage.js`(`createCollector`), `client/utils.js`(클라이언트 헤더)
 - Hive 문서: usage reports API(`the-guild.dev/graphql/hive/docs/api-reference/usage-reports`), CLI(`…/docs/api-reference/cli`), app deployments(`…/docs/schema-registry/app-deployments`), self-hosting(`…/docs/self-hosting/get-started`), 가격(`the-guild.dev/graphql/hive/pricing`)
 - Hive 콘솔: 조직 Access Token 만들기 화면의 권한 목록, target 설정의 Breaking Changes·Registry Tokens·CDN Tokens 화면

@@ -534,8 +534,10 @@ let contains ~sub text =
   let rec go i = i + n <= String.length text && (String.sub text i n = sub || go (i + 1)) in
   go 0
 
-(* A path whose release time is not finite still rests; the row says it
-   does not know when it releases. *)
+(* A path whose release time is not finite still rests. Before typed rows
+   REST and MCP wrote ["release_at":Infinity], which no JSON parser reads,
+   and GraphQL answered [releaseAt: null]. The row now leaves the time out,
+   as native clients read [release_at] as an optional field. *)
 let test_infinite_release_time () =
   let rest =
     Keeper_roster_row.walk_rest_to_json
@@ -548,7 +550,14 @@ let test_infinite_release_time () =
   let open Yojson.Safe.Util in
   check string "still resting" Keeper_turn_driver.walk_rest_resting_wire
     (rest |> member "status" |> to_string);
-  check bool "release time unknown" true (member "release_at" rest = `Null)
+  check bool "release time left out" false
+    (List.mem_assoc "release_at" (to_assoc rest));
+  check string "basis kept" "bounded_by_masc" (rest |> member "release_basis" |> to_string);
+  let native =
+    Keeper_chat_wire.Keeper_chat_wire_j.keeper_roster_path_rest_of_string
+      (Yojson.Safe.to_string rest)
+  in
+  check (option (float 0.)) "native client reads no release time" None native.release_at
 
 (* [beta]'s pulse knows turns since NaN. Before typed rows REST and MCP wrote
    ["known_since":NaN], which no JSON parser reads, and GraphQL answered

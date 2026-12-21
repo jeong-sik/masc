@@ -489,7 +489,8 @@ type keeper_turn_failed = {
 }
 
 (* Serving paths write only status and runtime_id. Resting paths also
-   write a release time and its basis. *)
+   write the release basis, and the release time when it is a finite
+   number. *)
 type keeper_roster_path_rest = {
   status : string;
   runtime_id : string;

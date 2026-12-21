@@ -41,6 +41,9 @@ type tool =
   | Keeper_conversation_new
   | Keeper_conversation
   | Keeper_conversation_delete
+  | Patches
+  | Patch_save
+  | Patch_delete
 
 let tools =
   [ Whoami
@@ -53,6 +56,9 @@ let tools =
   ; Keeper_conversation_new
   ; Keeper_conversation
   ; Keeper_conversation_delete
+  ; Patches
+  ; Patch_save
+  ; Patch_delete
   ]
 ;;
 
@@ -67,6 +73,9 @@ let name_of = function
   | Keeper_conversation_new -> "masc_my_keeper_conversation_new"
   | Keeper_conversation -> "masc_my_keeper_conversation"
   | Keeper_conversation_delete -> "masc_my_keeper_conversation_delete"
+  | Patches -> "masc_my_patches"
+  | Patch_save -> "masc_my_patch_save"
+  | Patch_delete -> "masc_my_patch_delete"
 ;;
 
 (* Decoded when the module starts, as every tool definition the binary
@@ -83,6 +92,9 @@ let definition_of =
   let keeper_conversation_new = load Keeper_conversation_new in
   let keeper_conversation = load Keeper_conversation in
   let keeper_conversation_delete = load Keeper_conversation_delete in
+  let patches = load Patches in
+  let patch_save = load Patch_save in
+  let patch_delete = load Patch_delete in
   function
   | Whoami -> whoami
   | Runtimes -> runtimes
@@ -94,6 +106,9 @@ let definition_of =
   | Keeper_conversation_new -> keeper_conversation_new
   | Keeper_conversation -> keeper_conversation
   | Keeper_conversation_delete -> keeper_conversation_delete
+  | Patches -> patches
+  | Patch_save -> patch_save
+  | Patch_delete -> patch_delete
 ;;
 
 let definitions = List.map (fun tool -> tool, definition_of tool) tools
@@ -168,6 +183,15 @@ let with_string name arguments f =
   match List.assoc_opt name (fields_of arguments) with
   | Some (`String value) -> f value
   | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) | None -> not_a_string name
+;;
+
+(* The flag [name], false when the arguments leave it out. *)
+let with_flag name arguments f =
+  match List.assoc_opt name (fields_of arguments) with
+  | None -> f false
+  | Some (`Bool value) -> f value
+  | Some (`Null | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) ->
+    R.json R.Bad_request_400 [ "error", `String (Printf.sprintf "The argument %s must be a boolean." name) ]
 ;;
 
 (* The query that the read of a conversation takes: the Keeper, and the
@@ -273,6 +297,18 @@ let run installation caller tool ~arguments =
              ~person:{ Server_setup_account_login.zone = installation.zone; user_id; namespace }
              ~base_path:installation.base_path
              ~conversation_id))
+  | Patches ->
+    judged Auth_preview.patch_reader caller (Server_person_patches.list ~base_path:installation.base_path)
+  | Patch_save ->
+    judged Auth_preview.patch_writer caller (fun who ->
+      with_string "patch_id" arguments (fun patch_id ->
+        with_string "toml" arguments (fun toml ->
+          with_flag "create_only" arguments (fun create_only ->
+            Server_person_patches.save ~base_path:installation.base_path who ~patch_id ~toml ~create_only))))
+  | Patch_delete ->
+    judged Auth_preview.patch_writer caller (fun who ->
+      with_string "patch_id" arguments (fun patch_id ->
+        Server_person_patches.delete ~base_path:installation.base_path who ~patch_id))
 ;;
 
 let succeeded = function

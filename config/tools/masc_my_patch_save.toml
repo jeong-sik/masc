@@ -1,0 +1,38 @@
+name = "masc_my_patch_save"
+domain = "keepers"
+title = "Save My Patch"
+description = """
+Save a Patchbay patch. A new patch you save is yours: its cables wake \
+your own Keepers and the Keepers no person owns, not another person's. \
+Saving over a patch keeps whose it is. You may save over your own \
+patches and the shared ones; only its owner saves over a person's patch, \
+and only the operator over the operator's. The answer is JSON: patch, \
+the stored patch as masc_my_patches lists it. A refused save is an error \
+with the reason, such as a jack the patch grammar does not know or a \
+module only the operator may place."""
+defer_loading = true
+
+[[params]]
+name = "patch_id"
+type = "string"
+required = true
+min_length = 1
+description = """
+The id of the patch: lower-case letters and digits, with single hyphens \
+between them."""
+
+[[params]]
+name = "toml"
+type = "string"
+required = true
+min_length = 1
+description = """
+The whole patch document, as masc_my_patches gives it in toml."""
+
+[[params]]
+name = "create_only"
+type = "boolean"
+default = false
+description = """
+True for a patch that was never saved: the save is refused when a patch \
+with this id is already stored. False replaces the stored patch."""

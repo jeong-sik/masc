@@ -636,6 +636,21 @@ let keeper_owner trusted ~now_ms request =
     request
 ;;
 
+(* The caller the gate lets through when it holds [permission], as GraphQL
+   judges its patch fields: [Query.patchbay] by [CanReadState],
+   [Mutation.savePatch] and [Mutation.deletePatch] by [CanBroadcast]. *)
+let holder permission trusted ~now_ms request =
+  match Auth_gate.decide trusted ~now_ms (Route_access.Permission permission) request with
+  | Error reason -> Error (refused reason)
+  | Ok (Auth_gate.Authenticated who) -> Ok who
+  | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) ->
+    (* [Permission] needs a credential, so [decide] answers neither. *)
+    Error (refused Auth_gate.Credential_required)
+;;
+
+let patch_reader trusted ~now_ms request = holder Masc_domain.CanReadState trusted ~now_ms request
+let patch_writer trusted ~now_ms request = holder Masc_domain.CanBroadcast trusted ~now_ms request
+
 type turn_caller =
   { person : person
   ; pat : Pat_binding.t

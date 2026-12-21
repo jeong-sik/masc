@@ -61,7 +61,14 @@
       [DELETE /api/v1/auth/keepers/conversation/<id>], [Manage_own_keeper]
       with the namespace of the person ({!Auth_preview.keeper_turn_caller}).
       It starts no turn, so the scope of a PAT needs no more than that
-      effect. [conversation_id] is the id the path ends in. *)
+      effect. [conversation_id] is the id the path ends in.
+    - [masc_my_patches], [masc_my_patch_save], [masc_my_patch_delete]: no
+      route; GraphQL's [Query.patchbay], [Mutation.savePatch] and
+      [Mutation.deletePatch] judge the same way. The caller must hold
+      [CanReadState] to read ({!Auth_preview.patch_reader}) and
+      [CanBroadcast] to save or delete ({!Auth_preview.patch_writer}): a PAT
+      needs [read_state] and [use_tool]. {!Server_person_patches} answers,
+      and a save or a deletion goes through {!Patchbay_patch_store}. *)
 
 (** [/mcp]. *)
 val path : string

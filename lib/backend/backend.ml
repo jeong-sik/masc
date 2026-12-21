@@ -627,15 +627,12 @@ module FileSystem = struct
       path as written. That lock is a process-wide mutex keyed by the path
       string, then an fcntl lock on the file. Two backend values that reach
       one directory through a link, [..] or another spelling therefore name
-      one fence path, take one mutex, and never hold two fcntl locks on one
-      file from this process. That matters because fcntl locks belong to the
-      process: closing either of two descriptors on the same file drops the
-      lock the other still relies on.
+      one fence path and take one mutex. The descriptor owns the OS lock.
+      Opening and closing another descriptor cannot release that lock. The
+      kernel releases it on the last close, including after a holder exits.
 
-      The operating system releases the fcntl lock when a process dies, so a
-      crashed holder does not wedge the fence. A lease's TTL still decides
-      when an idle lease may be taken over; the fence only makes each
-      decision and the write that follows it one indivisible step. *)
+      A lease's TTL still decides when an idle lease may be taken over.
+      The fence keeps the decision and its write together. *)
 
   (* The directory this backend stores under, resolved by the filesystem:
      [realpath] of the base directory. Two backend values created for a link

@@ -387,6 +387,11 @@ let test_shared_range_and_copies () =
   open_record @@ fun b ->
   ignore (Unix.lseek a 3 Unix.SEEK_SET);
   Lock.lock a Shared;
+  (* [a] was at offset three. A lock relative to that position would
+     wrongly allow another writer to take byte zero. *)
+  (match Unix.lockf b Unix.F_TLOCK 1 with
+   | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EACCES), _, _) -> ()
+   | () -> fail "byte zero was unlocked");
   check bool "readers coexist" true (Lock.try_lock b Shared);
   Lock.unlock b;
   check bool "reader excludes a second writer" false (Lock.try_lock b Exclusive);

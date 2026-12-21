@@ -127,6 +127,8 @@ import {
   parseFilterExpr,
   cableDelivery,
   carriesGuest,
+  isGuestInPort,
+  isGuestOutPort,
   parseInJack,
   parseOutJack,
   parseSwitchBranches,
@@ -241,7 +243,7 @@ import {
   formatPartialAppliedSuffix,
   formatSlugTitle,
   GROUP_DEFAULT_OUT_PORTS,
-  GUEST_MESSAGE_PORT,
+  GUEST_OUT_PORTS,
   hasGroupInput,
   hasNewPatchInput,
   hideGroupForm,
@@ -1549,21 +1551,23 @@ export function PatchbayRack(input: PatchbayRackProps) {
     return { topAddons: top, botAddons: bot }
   }, [allAddons, cables, activePreset, armedOutJack])
 
-  // The Keepers a cable of the patch plugs a guest jack of, and, while an operator edits, the Keepers a walk of
-  // the patch borrows: the server takes a Keeper's guest message only into a walk the patch declares with that
-  // Keeper. The server offers the jacks on every Keeper; listing them on each would put a socket no patch but a
-  // guest patch uses beside every Keeper's 받은함.
+  // The Keepers that list their guest path's in jacks: those a cable of the patch plugs a guest jack of, and the
+  // Keeper whose guest out jack is armed. A guest path runs from a Keeper back to the same Keeper (RFC
+  // a-slack-guest-turn-passes-through-patchbay-jacks §3.1), so its in jacks are of use only beside that Keeper's own
+  // guest jack. The server offers them on every Keeper; listing them on each would put two sockets no patch but a
+  // guest path uses beside every Keeper's 받은함.
   const guestKeeperNames = useMemo(() => {
     const names = new Set<string>()
-    if (walkVocabulary !== null) for (const walk of walks) names.add(walk.keeper)
+    const armed = armedOutJack === null ? null : parseOutJack(armedOutJack)
+    if (armed !== null && armed.owner.kind === 'keeper' && isGuestOutPort(armed.port)) names.add(armed.owner.name)
     for (const cable of cables) {
       const from = parseOutJack(cable.fromJack)
-      if (from?.port.kind === 'guest_message' && from.owner.kind === 'keeper') names.add(from.owner.name)
+      if (from !== null && from.owner.kind === 'keeper' && isGuestOutPort(from.port)) names.add(from.owner.name)
       const to = parseInJack(cable.toJack)
-      if (to?.port.kind === 'guest_reply' && to.target.kind === 'keeper') names.add(to.target.name)
+      if (to !== null && to.target.kind === 'keeper' && isGuestInPort(to.port)) names.add(to.target.name)
     }
     return names
-  }, [cables, walks, walkVocabulary])
+  }, [cables, armedOutJack])
 
   // Every Keeper a cable can reach by name: group members, the workspace's Keepers and those the cables name.
   const directKeepers = useMemo(() => {
@@ -3852,7 +3856,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setOpenKeeperKey((open) => (open === key ? null : key))
   }
   /** The cables of the patch on the rack that wake a module (a member's group, or a Keeper in no group), for a
-   *  Keeper's status card. A walk's answer to the Keeper's guest ends at the Keeper's jack and wakes no one. */
+   *  Keeper's status card. The host takes a guest's message to the guest turn and the answer to the guest, so
+   *  neither cable of a guest path wakes the Keeper through its inbox. */
   const inboundCables = (moduleKey: string): InboundCables =>
     draft === null
       ? { kind: 'no_patch' }
@@ -4191,9 +4196,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
     const openDirectKeeper = wiredShelfKeepers.find((k) => directCardKey(k.name) === openKeeperKey)
     const allIn = shelfKeepers.flatMap((k) => {
       const inbox = inPort(keeperKey(k.name), 'inbox', k.name, 'orange')
-      return guestKeeperNames.has(k.name)
-        ? [inbox, { ...inPort(keeperKey(k.name), 'guest_reply', shortPortLabel('guest_reply'), 'orange'), owner: k.name }]
-        : [inbox]
+      const guestIn = (port: 'guest_turn' | 'guest_reply') =>
+        ({ ...inPort(keeperKey(k.name), port, shortPortLabel(port), 'orange'), owner: k.name })
+      return guestKeeperNames.has(k.name) ? [inbox, guestIn('guest_turn'), guestIn('guest_reply')] : [inbox]
     })
     const startsChecks = new Set(groups.filter((g) => g.checks.length > 0).flatMap((g) => g.members.map((m) => m.name)))
     const allOut: BayPort[] = []
@@ -4202,7 +4207,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
       const offeredOut = [
         ...KEEPER_DEFAULT_OUT_PORTS,
         ...(startsChecks.has(k.name) ? CHECK_OUT_PORTS : []),
-        ...(guestKeeperNames.has(k.name) ? [GUEST_MESSAGE_PORT] : []),
+        // Only an operator wires a guest path. An unplugged one folds away with the other out jacks.
+        ...(walkVocabulary !== null ? GUEST_OUT_PORTS : []),
       ]
       for (const port of mergeUnique(offeredOut, wiredOutPortsFor(key, cables))) {
         allOut.push({ ...outPort(key, port, shortPortLabel(port), 'orange'), owner: k.name })

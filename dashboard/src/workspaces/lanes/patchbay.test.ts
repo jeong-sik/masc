@@ -688,6 +688,29 @@ describe('patchbay-model', () => {
     expect(renderPatchToml({ ...patch, walks: [] })).not.toContain('[[walks]]')
   })
 
+  // As `Patchbay_toml.render`: an answer cable saved without its reviewer would send answers unreviewed.
+  it('writes back the reviewer a guest answer cable names', () => {
+    const answer = {
+      id: 'guest-out', fromJack: 'keeper:imp.out.guest_answer', toJack: 'keeper:imp.in.guest_reply',
+      wake: 'NOW' as const, whenFilter: 'any', excludeActor: false, gate: null,
+    }
+    const patch: PatchbayPatch = {
+      id: 'guests', name: 'Guests', description: '', enabled: false, operatorAuthority: true, toml: '',
+      utilities: [], walks: [], cables: [{ ...answer, review: 'check' }],
+    }
+    expect(renderPatchToml(patch)).toContain([
+      'from = "keeper:imp.out.guest_answer"',
+      'to = "keeper:imp.in.guest_reply"',
+      'wake = "now"',
+      'when = "any"',
+      'exclude_actor = false',
+      'review = "check"',
+    ].join('\n'))
+    for (const unreviewed of [answer, { ...answer, review: null }]) {
+      expect(renderPatchToml({ ...patch, cables: [unreviewed] })).not.toContain('review =')
+    }
+  })
+
   it('derives concise plain-Korean flow summary chips collapsing 1-to-1 GATE passthroughs', () => {
     const snap = makeFixtureSnapshot()
     const patch = snap.patches[0]!
@@ -1020,7 +1043,7 @@ describe('PatchbayRack DOM integration', () => {
 
   const guestCable = (id: string, fromJack: string, toJack: string) =>
     ({ id, fromJack, toJack, wake: 'NOW' as const, whenFilter: 'any', excludeActor: false, gate: null })
-  // The guide's guest patch: a walk answers the guests of `imp`, and a second walk reviews its answers.
+  // A patch of `imp`: its guest path, a walk its Tasks run, and a second walk that reviews the walk's answers.
   // What the server says a walk may hold, to an operator: one tool, the two memory modes, and `imp` to borrow.
   const guestVocabulary = { tools: ['masc_web_search'], memories: ['none', 'digest'], hostKeepers: ['imp'] }
   const mountGuestPatch = async (
@@ -1044,16 +1067,21 @@ describe('PatchbayRack DOM integration', () => {
         { id: 'imp-guest-check', keeper: 'imp', tools: [], memory: 'digest', review: null, instructions: '' },
       ],
       cables: [
-        guestCable('guest-in', 'keeper:imp.out.guest_message', 'walk:imp-guest.in.run'),
-        guestCable('guest-out', 'walk:imp-guest.out.answered', 'keeper:imp.in.guest_reply'),
+        guestCable('walk-in', 'keeper:imp.out.task_created', 'walk:imp-guest.in.run'),
+        guestCable('guest-in', 'keeper:imp.out.guest_message', 'keeper:imp.in.guest_turn'),
+        guestCable('guest-out', 'keeper:imp.out.guest_answer', 'keeper:imp.in.guest_reply'),
       ],
       ...over,
     }
     const snapshot = {
       ...base,
       patches: [{ ...patch, toml: renderPatchToml(patch) }],
-      // The server offers the guest jack on every Keeper, with or without guests.
-      outJacks: [...base.outJacks, ...['imp', 'b-1'].map((name) => ({ jack: `keeper:${name}.out.guest_message`, produced: true }))],
+      // The server offers the guest jacks on every Keeper, with or without guests.
+      outJacks: [
+        ...base.outJacks,
+        ...['imp', 'b-1'].flatMap((name) =>
+          ['guest_message', 'guest_answer'].map((port) => ({ jack: `keeper:${name}.out.${port}`, produced: true }))),
+      ],
       ...as.snapshot,
     }
     const mock = makeMockTransport(as.saved ?? [])
@@ -1064,10 +1092,10 @@ describe('PatchbayRack DOM integration', () => {
     return within(container)
   }
 
-  it('draws the walk that answers a Keeper\'s Slack guests, its reviewer inside its card, and both guest cables', async () => {
+  it('draws a Keeper\'s guest path, and the walk its Tasks run with its reviewer inside its card', async () => {
     const rack = await mountGuestPatch()
 
-    // 보기 draws what the cables name: the walk, and the one Keeper whose guests it answers.
+    // 보기 draws what the cables name: the walk, and the one Keeper whose Tasks run it.
     const walk = within(within(rack.getByTestId('pb-zone-walks')).getByTestId('pb-mod-walk:imp-guest'))
     for (const jack of ['walk:imp-guest.in.run', 'walk:imp-guest.out.answered', 'walk:imp-guest.out.blocked', 'walk:imp-guest.out.failed']) {
       expect(walk.getByTestId(`pb-jack-${jack}`)).toBeTruthy()
@@ -1077,21 +1105,27 @@ describe('PatchbayRack DOM integration', () => {
     expect(within(walk.getByTestId('pb-walk-card-reviewer-imp-guest')).getByTestId('pb-walk-card-memory-warning-imp-guest-check')).toBeTruthy()
 
     const keepers = within(rack.getByTestId('pb-mod-keepers'))
-    expect(keepers.getByTestId('pb-jack-keeper:imp.out.guest_message').dataset.wired).toBe('true')
-    expect(keepers.getByTestId('pb-jack-keeper:imp.in.guest_reply').dataset.wired).toBe('true')
+    for (const jack of ['out.guest_message', 'in.guest_turn', 'out.guest_answer', 'in.guest_reply']) {
+      expect(keepers.getByTestId(`pb-jack-keeper:imp.${jack}`).dataset.wired).toBe('true')
+    }
+    expect(keepers.getByTestId('pb-jack-keeper:imp.in.guest_turn').getAttribute('aria-label')).toBe('받음 imp 손님 턴')
     expect(keepers.getByTestId('pb-jack-keeper:imp.in.guest_reply').getAttribute('aria-label')).toBe('받음 imp 손님에게 답장')
 
     expect(rack.getByTestId('patchbay-cable-guest-in')).toBeTruthy()
     expect(rack.getByTestId('patchbay-cable-guest-out')).toBeTruthy()
 
-    // The answer to the guest ends at the Keeper's jack and wakes no one, so the Keeper's card lists no signal.
+    // The host takes a guest's message to the guest turn and the answer to the guest: neither wakes the Keeper
+    // through its inbox, so the Keeper's card lists no signal.
     await act(async () => { fireEvent.click(rack.getByTestId('pb-direct-keeper-imp')) })
     expect(rack.getByTestId('pb-keeper-card-imp').textContent).toContain(KEEPER_CARD_TEXT.noInbound)
     await act(async () => { fireEvent.click(rack.getByTestId('pb-direct-keeper-imp')) })
 
-    // 편집 lists a guest jack only on a Keeper a cable of the patch plugs one of.
+    // 편집 lists a guest path's in jacks only on a Keeper a cable of the patch plugs a guest jack of. Another
+    // Keeper's guest out jacks fold away with its other unplugged out jacks.
     await startEditing(container)
+    expect(rack.getByTestId('pb-jack-keeper:imp.in.guest_turn')).toBeTruthy()
     expect(rack.getByTestId('pb-jack-keeper:imp.in.guest_reply')).toBeTruthy()
+    expect(rack.queryByTestId('pb-jack-keeper:b-1.in.guest_turn')).toBeNull()
     expect(rack.queryByTestId('pb-jack-keeper:b-1.in.guest_reply')).toBeNull()
     expect(rack.queryByTestId('pb-jack-keeper:b-1.out.guest_message')).toBeNull()
 
@@ -1111,8 +1145,8 @@ describe('PatchbayRack DOM integration', () => {
     const rack = await mountGuestPatch({
       enabled: false,
       cables: [
-        guestCable('guest-in', 'keeper:imp.out.guest_message', 'walk:imp-guest.in.run'),
-        guestCable('check-out', 'walk:imp-guest-check.out.answered', 'keeper:imp.in.guest_reply'),
+        guestCable('walk-in', 'keeper:imp.out.task_created', 'walk:imp-guest.in.run'),
+        guestCable('check-out', 'walk:imp-guest-check.out.answered', 'keeper:imp.in.inbox'),
       ],
     })
 
@@ -1123,7 +1157,7 @@ describe('PatchbayRack DOM integration', () => {
     expect(within(rack.getByTestId('pb-mod-walk:imp-guest')).getByTestId('pb-walk-card-reviewer-imp-guest')).toBeTruthy()
   })
 
-  it('lets an operator start a walk, write what it declares, plug its guest cables and save the patch', async () => {
+  it('lets an operator start a walk, write what it declares, plug its cables and a guest path, and save the patch', async () => {
     const saved: Array<{ id: string; toml: string }> = []
     const rack = await mountGuestPatch(
       { operatorAuthority: false, walks: [], cables: [] },
@@ -1178,13 +1212,20 @@ describe('PatchbayRack DOM integration', () => {
     expect(rack.getByTestId('pb-walk-form-imp-guest-check')).toBeTruthy()
     expect(rack.queryByTestId('pb-jack-walk:imp-guest-check.in.run')).toBeNull()
 
-    // The Keeper the walk borrows has its guest jacks, though no cable plugs one yet; another Keeper has none.
-    // A jack no cable plugs is folded away with the Keepers' other out jacks.
+    // The end of a Keeper's turn runs the walk, and its answer wakes the Keeper.
     await act(async () => { fireEvent.click(rack.getByTestId('pb-expand-keepers')) })
-    expect(rack.queryByTestId('pb-jack-keeper:b-1.out.guest_message')).toBeNull()
-    expect(rack.queryByTestId('pb-jack-keeper:b-1.in.guest_reply')).toBeNull()
-    await plug('keeper:imp.out.guest_message', 'walk:imp-guest.in.run')
-    await plug('walk:imp-guest.out.answered', 'keeper:imp.in.guest_reply')
+    await plug('keeper:imp.out.turn_closed', 'walk:imp-guest.in.run')
+    await plug('walk:imp-guest.out.answered', 'keeper:imp.in.inbox')
+
+    // Every Keeper offers an operator its guest out jacks, folded away with its other unplugged out jacks. Its
+    // guest path's in jacks are listed once one of its guest out jacks is armed, and on no other Keeper.
+    expect(rack.getByTestId('pb-jack-keeper:b-1.out.guest_message')).toBeTruthy()
+    expect(rack.queryByTestId('pb-jack-keeper:imp.in.guest_turn')).toBeNull()
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-jack-keeper:imp.out.guest_message')) })
+    expect(rack.getByTestId('pb-jack-keeper:imp.in.guest_turn')).toBeTruthy()
+    expect(rack.queryByTestId('pb-jack-keeper:b-1.in.guest_turn')).toBeNull()
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-jack-keeper:imp.in.guest_turn')) })
+    await plug('keeper:imp.out.guest_answer', 'keeper:imp.in.guest_reply')
 
     await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
     expect(saved).toHaveLength(1)
@@ -1200,10 +1241,14 @@ describe('PatchbayRack DOM integration', () => {
       'instructions = "Answer briefly.\\nName no one."',
     ].join('\n'))
     expect(toml).toContain(['[[walks]]', 'id = "imp-guest-check"', 'keeper = "imp"', 'tools = []', 'memory = "digest"', 'instructions = ""'].join('\n'))
-    expect(toml).toContain('from = "keeper:imp.out.guest_message"')
-    expect(toml).toContain('to = "walk:imp-guest.in.run"')
-    expect(toml).toContain('from = "walk:imp-guest.out.answered"')
-    expect(toml).toContain('to = "keeper:imp.in.guest_reply"')
+    for (const [from, to] of [
+      ['keeper:imp.out.turn_closed', 'walk:imp-guest.in.run'],
+      ['walk:imp-guest.out.answered', 'keeper:imp.in.inbox'],
+      ['keeper:imp.out.guest_message', 'keeper:imp.in.guest_turn'],
+      ['keeper:imp.out.guest_answer', 'keeper:imp.in.guest_reply'],
+    ]) {
+      expect(toml).toContain(`from = "${from}"\nto = "${to}"`)
+    }
   })
 
   it('says in Korean which walk laws refused a save, on the walk each is about, until the draft changes', async () => {
@@ -1263,12 +1308,15 @@ describe('PatchbayRack DOM integration', () => {
     expect(rack.queryByTestId('pb-mod-walk:imp-guest')).toBeNull()
     // With no walk left, the shelf shows the empty walk slot.
     expect(within(rack.getByTestId('pb-zone-walks')).getByTestId('pb-walk-blank').textContent).toContain('비어 있음')
-    expect(rack.queryByTestId('patchbay-cable-guest-in')).toBeNull()
-    expect(rack.queryByTestId('patchbay-cable-guest-out')).toBeNull()
+    expect(rack.queryByTestId('patchbay-cable-walk-in')).toBeNull()
+    // The guest path names no walk, so it stays.
+    expect(rack.getByTestId('patchbay-cable-guest-in')).toBeTruthy()
+    expect(rack.getByTestId('patchbay-cable-guest-out')).toBeTruthy()
 
     await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
     expect(saved[0]!.toml).not.toContain('[[walks]]')
-    expect(saved[0]!.toml).not.toContain('guest_message')
+    expect(saved[0]!.toml).not.toContain('walk:imp-guest')
+    expect(saved[0]!.toml).toContain('from = "keeper:imp.out.guest_message"')
   })
 
   it('shows an operator the empty walk slot of a patch with no walk and starts a walk from it', async () => {

@@ -301,8 +301,10 @@ describe('PatchbayStageView', () => {
 
   it('shows on a walk\'s card what it declares and names its ports and a Keeper\'s guest ports in words', async () => {
     const cables = [
-      cable('guest-in', 'keeper:imp.out.guest_message', 'walk:imp-guest.in.run'),
-      cable('guest-out', 'walk:imp-guest.out.answered', 'keeper:imp.in.guest_reply'),
+      cable('task-in', 'keeper:imp.out.task_created', 'walk:imp-guest.in.run'),
+      cable('task-out', 'walk:imp-guest.out.answered', 'keeper:imp.in.inbox'),
+      cable('guest-in', 'keeper:imp.out.guest_message', 'keeper:imp.in.guest_turn'),
+      { ...cable('guest-out', 'keeper:imp.out.guest_answer', 'keeper:imp.in.guest_reply'), review: 'imp-guest-check' },
     ]
     const layout: PatchbayRackLayout = {
       bays: [
@@ -310,8 +312,10 @@ describe('PatchbayStageView', () => {
         { index: 1, bayId: 'stage-2', title: '2단', pinned: false, modules: [{ address: 'walk:imp-guest', kind: 'WALK', slotIndex: 0 }] },
       ],
       cables: [
-        { cableId: 'guest-in', geometry: 'FORWARD', fromBay: 0, fromSlot: 0, toBay: 1, toSlot: 0 },
-        { cableId: 'guest-out', geometry: 'FEEDBACK', fromBay: 1, fromSlot: 0, toBay: 0, toSlot: 0 },
+        { cableId: 'task-in', geometry: 'FORWARD', fromBay: 0, fromSlot: 0, toBay: 1, toSlot: 0 },
+        { cableId: 'task-out', geometry: 'FEEDBACK', fromBay: 1, fromSlot: 0, toBay: 0, toSlot: 0 },
+        { cableId: 'guest-in', geometry: 'INTRA_BAY', fromBay: 0, fromSlot: 0, toBay: 0, toSlot: 0 },
+        { cableId: 'guest-out', geometry: 'INTRA_BAY', fromBay: 0, fromSlot: 0, toBay: 0, toSlot: 0 },
       ],
     }
     const patch: PatchbayPatch = {
@@ -333,6 +337,8 @@ describe('PatchbayStageView', () => {
     const keeper = within(q('pb-stage-card-keeper:imp') as HTMLElement)
     expect(keeper.queryByTestId('pb-walk-card-imp-guest')).toBeNull()
     expect(keeper.getByTestId('pb-stage-jack-keeper:imp.out.guest_message').textContent?.trim()).toBe('손님 메시지')
+    expect(keeper.getByTestId('pb-stage-jack-keeper:imp.in.guest_turn').textContent?.trim()).toBe('손님 턴')
+    expect(keeper.getByTestId('pb-stage-jack-keeper:imp.out.guest_answer').textContent?.trim()).toBe('손님 답')
     expect(keeper.getByTestId('pb-stage-jack-keeper:imp.in.guest_reply').textContent?.trim()).toBe('손님에게 답장')
   })
   it('draws a patch the reader has not edited from the layout it came with', async () => {

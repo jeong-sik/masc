@@ -238,6 +238,41 @@ let both_events_of_a_mention_name_one_conversation () =
        (rig.guest_rows ()))
 ;;
 
+(* The gate and the turn judge one place (RFC
+   a-slack-guest-speaks-in-the-keepers-chat-queue §3.1): a channel is named
+   by the gateway's team, which the message's continuation carries. In a
+   Slack Connect channel the event names another workspace; a grant of the
+   channel in the gateway's team admits its writer at the gate, and the turn
+   start reads the same guest from the continuation. *)
+let the_gate_and_the_turn_judge_one_channel () =
+  Rig.with_rig @@ fun rig ->
+  let (_ : string) =
+    Rig.grant_guest ~draw:"grant-channel" rig
+      (channel_subject ~team:Rig.host_team ~channel_id:Rig.channel)
+  in
+  let stranger = "U0STRANGER" in
+  let ts = "1710000000.001101" in
+  check string "the gate, an event naming another workspace" "durable"
+    (Rig.receipt_label
+       (rig.submit
+          (Rig.message ~thread_ts:None ~team_id:(Some "T0CONNECT") ~user_id:stranger ~ts ())));
+  let route =
+    match
+      Keeper_continuation_channel.slack ~sender_team_id:(Some Rig.team)
+        ~team_id:(Some Rig.host_team) ~channel_id:Rig.channel ~thread_ts:(Some ts)
+        ~user_id:stranger
+    with
+    | Ok route -> route
+    | Error detail -> fail detail
+  in
+  check bool "the turn start" true
+    (match Keeper_turn_principal.chat_writer ~keeper_name:Rig.keeper (Some route) with
+     | Slack_turn_admission_laws.Guest -> true
+     | Slack_turn_admission_laws.Allowed _ | Slack_turn_admission_laws.Refused
+     | Slack_turn_admission_laws.Zone_unreadable | Slack_turn_admission_laws.Links_off
+     | Slack_turn_admission_laws.No_environment | Slack_turn_admission_laws.Not_slack -> false)
+;;
+
 (* A grant of a channel lets anyone writing in it in, through the gateway,
    and names no direct message, nor the app's Messages tab, even of the
    same id. *)
@@ -418,6 +453,7 @@ let cases =
   ; test_case "written once" `Quick a_guest_s_message_is_written_once
   ; test_case "one conversation per mention" `Quick both_events_of_a_mention_name_one_conversation
   ; test_case "a channel grant" `Quick a_channel_grant_admits_its_channel_and_no_direct_message
+  ; test_case "the gate and the turn" `Quick the_gate_and_the_turn_judge_one_channel
   ; test_case "a thread the guest called" `Quick a_thread_a_guest_called_is_joined
   ; test_case "everyone else in that thread" `Quick a_guest_called_thread_is_ambient_for_everyone_else
   ; test_case "an inbox that does not load" `Quick an_inbox_that_does_not_load_holds_back_only_guests

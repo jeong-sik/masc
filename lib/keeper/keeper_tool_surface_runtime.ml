@@ -2249,14 +2249,13 @@ module Make (Gate : GATE) = struct
                   (Keeper_tool_shared_runtime.error_json refusal))))
   ;;
 
-  (* Whether Slack applied a reaction that answered with an error. Slack says
-     only fatal_error and internal_error may leave a call partly applied; a
-     failed transport proves nothing either way. *)
+  (* Both reactions and session controls carry the REST client's evidence
+     when the transport fails, including a veto before a send or a retry. *)
   let slack_reaction_disposition = function
     | Slack_rest_client.Rate_limited _ | Slack_rest_client.Rejected _ ->
       Tool_result.Proven_pre_effect
-    | Slack_rest_client.Server_error _ | Slack_rest_client.Transport _ ->
-      Tool_result.Effect_outcome_unknown
+    | Slack_rest_client.Server_error _ -> Tool_result.Effect_outcome_unknown
+    | Slack_rest_client.Transport error -> Keeper_chat_slack.effect_disposition error
   ;;
 
   (* Whether Discord applied a request that answered with an error. A reaction
@@ -2531,9 +2530,8 @@ module Make (Gate : GATE) = struct
     | Slack_chat_stream.Rate_limited _
     | Slack_chat_stream.Rejected _ ->
       Tool_result.Proven_pre_effect
-    | Slack_chat_stream.Server_error _
-    | Slack_chat_stream.Transport _ ->
-      Tool_result.Effect_outcome_unknown
+    | Slack_chat_stream.Server_error _ -> Tool_result.Effect_outcome_unknown
+    | Slack_chat_stream.Transport error -> Keeper_chat_slack.effect_disposition error
   ;;
 
   let slack_session_thread_ts ?continuation_channel ~channel_id requested =

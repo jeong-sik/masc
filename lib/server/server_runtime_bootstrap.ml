@@ -481,15 +481,17 @@ let start_graphql_hive_publish ~sw ~clock ~base_path =
        Graphql_hive_publisher.install_running
          (Graphql_hive_publisher.Started (fun () -> Graphql_hive_publisher.status publisher));
        Eio.Fiber.fork_daemon ~sw (fun () ->
-         (try
-            Graphql_hive_publisher.run
-              ~sleep:(Eio.Time.sleep clock)
-              ~on_status:log_hive_publish_status
-              publisher
-          with
-          | Eio.Cancel.Cancelled _ as e -> raise e
-          | exn ->
-            Log.Server.error "graphql_hive: schema publish fiber failed: %s" (Printexc.to_string exn));
+         Graphql_hive_fiber.run
+           ~now:(fun () -> Eio.Time.now clock)
+           ~on_end:(fun ended ->
+             Graphql_hive_publisher.install_running (Graphql_hive_publisher.Ended ended);
+             Log.Server.error "graphql_hive: schema publish fiber failed: %s"
+               ended.Graphql_hive_fiber.error)
+           (fun () ->
+             Graphql_hive_publisher.run
+               ~sleep:(Eio.Time.sleep clock)
+               ~on_status:log_hive_publish_status
+               publisher);
          `Stop_daemon))
 ;;
 
@@ -517,7 +519,8 @@ let log_hive_usage_mode mode =
    batch every interval. Otherwise no buffer exists. When the switch is
    cancelled the fiber sends once more, within usage_timeout_seconds in all,
    unless stopped or after a 429, and logs how many records were not sent.
-   However the fiber ends, the sink goes with it. *)
+   However the fiber ends, the sink goes with it; if an exception ends it,
+   the status read shows that end. *)
 let start_graphql_hive_usage ~sw ~clock ~base_path =
   match Graphql_hive_usage_reporter.enabled (Graphql_hive_settings.current ()) with
   | None -> ()
@@ -571,25 +574,29 @@ let start_graphql_hive_usage ~sw ~clock ~base_path =
          send_every_interval ()
        in
        Eio.Fiber.fork_daemon ~sw (fun () ->
-         (try send_every_interval () with
-          | Eio.Cancel.Cancelled _ as cancelled ->
-            Graphql_api.remove_usage_sink ();
-            Eio.Cancel.protect (fun () ->
-              match
-                Eio.Time.with_timeout clock timeout (fun () ->
-                  Ok (Graphql_hive_usage_reporter.shutdown reporter))
-              with
-              | Ok left -> Log.Server.info "graphql_hive: usage: %d records not sent at shutdown" left
-              | Error `Timeout ->
-                Log.Server.warn
-                  "graphql_hive: usage: the shutdown send ran out of time; %d records not sent"
-                  (Graphql_hive_usage_reporter.buffered reporter));
-            raise cancelled
-          | exn ->
-            Graphql_api.remove_usage_sink ();
-            Log.Server.error
-              "graphql_hive: usage reporting ended, requests no longer queue usage: %s"
-              (Printexc.to_string exn));
+         Graphql_hive_fiber.run
+           ~now:(fun () -> Eio.Time.now clock)
+           ~on_end:(fun ended ->
+             Graphql_api.remove_usage_sink ();
+             Graphql_hive_usage_reporter.install_running (Graphql_hive_usage_reporter.Ended ended);
+             Log.Server.error
+               "graphql_hive: usage reporting ended, requests no longer queue usage: %s"
+               ended.Graphql_hive_fiber.error)
+           (fun () ->
+             try send_every_interval () with
+             | Eio.Cancel.Cancelled _ as cancelled ->
+               Graphql_api.remove_usage_sink ();
+               Eio.Cancel.protect (fun () ->
+                 match
+                   Eio.Time.with_timeout clock timeout (fun () ->
+                     Ok (Graphql_hive_usage_reporter.shutdown reporter))
+                 with
+                 | Ok left -> Log.Server.info "graphql_hive: usage: %d records not sent at shutdown" left
+                 | Error `Timeout ->
+                   Log.Server.warn
+                     "graphql_hive: usage: the shutdown send ran out of time; %d records not sent"
+                     (Graphql_hive_usage_reporter.buffered reporter));
+               raise cancelled);
          `Stop_daemon))
 ;;
 

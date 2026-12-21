@@ -112,6 +112,13 @@ export function graphqlHivePublishLines(publish: GraphqlHivePublish): GraphqlHiv
         facts: [...httpFact(publish.httpStatus), { label: '시각', value: formatUnixTime(publish.at) }],
         detail: publish.detail,
       }
+    case 'ended':
+      return {
+        headline: '멈춤 · 오류로 끝남 · 재시작해야 다시 등록',
+        failed: true,
+        facts: [{ label: '시각', value: formatUnixTime(publish.at) }],
+        detail: publish.detail,
+      }
   }
 }
 

@@ -46,6 +46,8 @@ export type GraphqlHivePublish =
       readonly httpStatus: number | null
       readonly detail: string
     }
+  /** The publish fiber died by an exception; nothing publishes until a restart. */
+  | { readonly kind: 'ended'; readonly at: number; readonly detail: string }
 
 type RelayPublish = GraphqlHiveStatusReadQuery$data['graphqlHiveStatus']['publish']
 type RelayOff = Extract<RelayPublish, { readonly __typename: 'GraphqlHivePublishOff' }>
@@ -138,6 +140,8 @@ export function mapGraphqlHivePublish(raw: RelayPublish): Result<GraphqlHivePubl
       if (reason === null) return err(`unknown stopReason ${raw.stopReason}`)
       return ok({ kind: 'stopped', at: raw.at, reason, httpStatus: raw.httpStatus ?? null, detail: raw.detail })
     }
+    case 'GraphqlHivePublishEnded':
+      return ok({ kind: 'ended', at: raw.at, detail: raw.detail })
     case '%other':
       return err('unknown publish member')
   }

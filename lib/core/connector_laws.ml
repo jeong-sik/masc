@@ -629,3 +629,9 @@ let interrupted_upload = function
 
 let record_upload required prior report =
   if required then record_part prior (upload_effect report) else prior
+
+(** val record_upload_visibility :
+    effect_evidence -> 'a1 upload_status -> effect_evidence **)
+
+let record_upload_visibility prior report =
+  combine_effect prior (upload_effect report)

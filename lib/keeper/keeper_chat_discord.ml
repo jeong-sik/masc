@@ -15,17 +15,15 @@ let pp_error = Discord_rest_client.pp_error
 
 (* ── Text chunking helpers ────────────────────────────────────────── *)
 
-let send_message ~authorize ?clock ~token ~channel_id ?reply_to_message_id ~content () =
+let send_text_chunks ~post ~content =
   let content = Observability_redact.redact_text content in
   let limit = Discord_rest_client.message_content_limit in
   let rec send chunks =
     match chunks () with
     | Seq.Nil -> Ok ()
     | Seq.Cons (chunk, remaining) ->
-      match Discord_rest_client.with_rate_limit_wait ~authorize ?clock (fun () ->
-        Discord_rest_client.send_message ?clock ~token ~channel_id
-          ?reply_to_message_id ~content:chunk ()) with
-      | Ok _ -> send remaining
+      match post ~content:chunk with
+      | Ok () -> send remaining
       | Error err ->
           Log.Keeper.warn "keeper_chat_discord: send_message failed: %s"
             (Format.asprintf "%a" Discord_rest_client.pp_error err);
@@ -219,10 +217,19 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
   (* Each closure checks at invocation, including after a provider wait.
      Keep prior receipts intact if authorization changes between parts. *)
   let attempt send = Rest.if_authorized ~authorize send in
+  let tracked_attempt in_flight request =
+    attempt (fun () ->
+      (* No request is in flight during the 429 wait or reauthorization. *)
+      in_flight := true;
+      let outcome = request () in
+      in_flight := false;
+      outcome)
+  in
+  let text_in_flight = ref false in
   let post_message ~reply_to_message_id ~nonce ~content =
-    attempt (fun () -> post_message ~reply_to_message_id ~nonce ~content) in
+    tracked_attempt text_in_flight (fun () -> post_message ~reply_to_message_id ~nonce ~content) in
   let edit_message ~message_id ~content =
-    attempt (fun () -> edit_message ~message_id ~content) in
+    tracked_attempt text_in_flight (fun () -> edit_message ~message_id ~content) in
   let delete_message ~message_id = attempt (fun () -> delete_message ~message_id) in
   let pacing = Pacing.create ?now () in
   let limited = ref None in
@@ -269,7 +276,9 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
   in
   let post_reply = post_message ~reply_to_message_id in
   let send_reply ~content =
-    after_backoff (fun () -> attempt (fun () -> send_message ~reply_to_message_id ~content))
+    send_text_chunks ~content ~post:(fun ~content ->
+      finally_write (fun () ->
+        tracked_attempt text_in_flight (fun () -> send_message ~reply_to_message_id ~content)))
   in
   let receipt = ref Connector_laws.No_receipt in
   let record outcome = receipt := Connector_laws.record_part !receipt outcome in
@@ -289,28 +298,38 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
   let deliver ~message ~nonce ~selected ~text ~trail =
     let body, activity = final_parts ~text ~trail in
     let from_selected response = Some response = selected in
+    let required ~may_exist request =
+      match request () with
+      | result -> result
+      | exception (Eio.Cancel.Cancelled _ as exn) ->
+        record (if !text_in_flight || may_exist then Connector_laws.Uncertain else No_evidence);
+        raise exn
+    in
+    let send_part content =
+      observe (required ~may_exist:false (fun () -> send_reply ~content))
+    in
     let head content =
-      let patch mid =
-        finally_write (fun () -> edit_message ~message_id:mid ~content)
+      let patch ~may_exist mid =
+        observe ~may_exist (required ~may_exist (fun () ->
+          finally_write (fun () -> edit_message ~message_id:mid ~content)))
       in
       match message with
-      | Not_requested | Preview_refused -> observe (send_reply ~content)
+      | Not_requested | Preview_refused -> send_part content
       | Created { id; held_response; _ } ->
-        observe ~may_exist:(Option.fold ~none:false ~some:from_selected held_response)
-          (patch id)
+        patch ~may_exist:(Option.fold ~none:false ~some:from_selected held_response) id
       | Unanswered retry ->
         (* The nonce can return a shorter draft or a new message containing
            the full text. Only a successful PATCH confirms the head. *)
-        match finally_write (fun () -> post_reply ~nonce ~content) with
-        | Ok mid -> observe ~may_exist:true (patch mid)
+        let may_exist = match retry with
+          | Retry_available first -> from_selected first
+          | Retry_spent (first, second) ->
+            from_selected first || Option.fold ~none:false ~some:from_selected second
+        in
+        match required ~may_exist (fun () -> finally_write (fun () -> post_reply ~nonce ~content)) with
+        | Ok mid -> patch ~may_exist:true mid
         | Error error ->
           Log.Keeper.warn "keeper_chat_discord: final POST failed: %s"
             (Format.asprintf "%a" Rest.pp_error error);
-          let may_exist = match retry with
-            | Retry_available first -> from_selected first
-            | Retry_spent (first, second) ->
-              from_selected first || Option.fold ~none:false ~some:from_selected second
-          in
           observe ~may_exist (Error error)
     in
     let rec send_rest = function
@@ -319,7 +338,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
          | Some content -> send_reply ~content
          | None -> Ok ())
       | content :: rest ->
-        Result.bind (observe (send_reply ~content)) (fun () -> send_rest rest)
+        Result.bind (send_part content) (fun () -> send_rest rest)
     in
     match body with
     | [] -> Ok ()
@@ -328,7 +347,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
   let fresh_payload () = Rich.create ?destination ?base_url () in
   let payload = ref (fresh_payload ()) in
   let reset_payload () = payload := fresh_payload () in
-  let flush_payload ~answer ~media_only =
+  let settle_payload ~answer ~media_only disposition =
     let module Upload = Connector_upload in
     let required = function
       | Rich.Upload (Table_in_upload, _, _) | Refused (Table_in_upload, _) -> true
@@ -347,16 +366,10 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
       | Upload (_, first, rest) ->
         report (Upload.interrupted Discord ~required ~files:(first, rest) ~in_flight)
     in
+    let unsent = List.iter (interrupted ~in_flight:false) in
     let write in_flight item =
       let required = required item in
-      let send request =
-        finally_write (fun () -> attempt (fun () ->
-          (* No request is in flight during the 429 wait or reauthorization. *)
-          in_flight := true;
-          let outcome = request () in
-          in_flight := false;
-          outcome))
-      in
+      let send request = finally_write (fun () -> tracked_attempt in_flight request) in
       match item with
       | Rich.Embed embed ->
         let result = send (fun () -> send_embed ~reply_to_message_id embed) in
@@ -391,11 +404,14 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
           let backtrace = Printexc.get_raw_backtrace () in
           Eio.Cancel.protect (fun () ->
             interrupted ~in_flight:!in_flight item;
-            List.iter (interrupted ~in_flight:false) rest;
+            unsent rest;
             finish_receipt ~answer);
           Printexc.raise_with_backtrace exn backtrace
     in
-    dispatch (Ok ()) (Rich.finish !payload ~reply_to_message_id)
+    let writes = Rich.finish !payload ~reply_to_message_id in
+    match disposition with
+    | `Send -> dispatch (Ok ()) writes
+    | `Withhold -> unsent writes; Ok ()
   in
   let tool_trail = ref (Keeper_chat_tool_trail.for_channel ()) in
   let activity_error_logged = ref false in
@@ -572,9 +588,18 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
     | Run_finished { run_id = _ } ->
         let delivery = Keeper_chat_reply_draft.delivery draft in
         let trail = Keeper_chat_tool_trail.fenced !tool_trail in
+        let settle_payload = settle_payload ~answer:delivery.answer_turn in
         let deliver text =
-          deliver ~message ~nonce ~selected:delivery.selected_response
-            ~text ~trail
+          match deliver ~message ~nonce ~selected:delivery.selected_response ~text ~trail with
+          | result -> result
+          | exception (Eio.Cancel.Cancelled _ as exn) ->
+            let backtrace = Printexc.get_raw_backtrace () in
+            Eio.Cancel.protect (fun () ->
+              (match delivery.media with
+               | Connector_laws.Omit_media -> ()
+               | Include_media -> ignore (settle_payload ~media_only:false `Withhold));
+              finish_receipt ~answer:delivery.answer_turn);
+            Printexc.raise_with_backtrace exn backtrace
         in
         let text_result, reply_text, media_only =
           match delivery.projection with
@@ -598,11 +623,12 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
         let rich_delivery =
           match delivery.media with
           | Connector_laws.Omit_media -> Ok ()
-          | Include_media when not media_only && !receipt <> Reply_complete -> Ok ()
+          | Include_media when not media_only && !receipt <> Reply_complete ->
+            settle_payload ~media_only `Withhold
           | Include_media ->
             Option.iter (fun text ->
               List.iter (Rich.embed !payload) (rich_embeds_of_text text)) reply_text;
-            flush_payload ~answer:delivery.answer_turn ~media_only
+            settle_payload ~media_only `Send
         in
         on_send_result (combine_delivery_results text_result rich_delivery);
         finish_receipt ~answer:delivery.answer_turn;
@@ -748,7 +774,8 @@ let adapter_loop ~clock ~token ~channel_id ~parent_channel_id ~guild_id ~base_pa
     ~delete_message:(fun ~message_id ->
       Discord_rest_client.delete_message ~clock ~token ~channel_id ~message_id ())
     ~send_message:(fun ~reply_to_message_id ~content ->
-      send_message ~authorize ~clock ~token ~channel_id ?reply_to_message_id ~content ())
+      Rest.send_message ~clock ~token ~channel_id ?reply_to_message_id ~content ()
+      |> Result.map ignore)
     ~send_embed:(fun ~reply_to_message_id embed ->
       Discord_rest_client.send_embed_message ~clock ~token ~channel_id ~content:""
         ?reply_to_message_id ~embeds:[embed] ()

@@ -7,6 +7,7 @@ type connector_delivery =
   ; conversation_id : string option
   ; external_message_id : string option
   ; workspace_id : string option
+  ; authored_content : string option
   ; attachments : Keeper_chat_operation_payload.connector_attachment list
   ; fork_candidate : Keeper_fork_dialogue.address option
   }
@@ -393,7 +394,15 @@ let accept_connector_source ~model_choice ~delivery ~clock:_ ~config ~channel ~c
      | Error detail ->
        Gate_protocol.Keeper_error_result (redact_text detail)
      | Ok operation_id ->
-       let extra_mentions = extra_mentions_for_metadata ~keeper_name metadata in
+       let extra_mentions =
+         let extra_mentions = extra_mentions_for_metadata ~keeper_name metadata in
+         match Keeper_chat_operation_payload.mention_policy delivery.surface with
+         | Keeper_chat_store.Supplied_mentions ->
+           let authored = Option.value delivery.authored_content ~default:content in
+           Keeper_chat_store_turn_append.user_line_mentions ~extra_mentions (redact_text authored)
+         | Parse_mentions -> extra_mentions
+         | Passive_context -> []
+       in
        let submitted_by =
          agent_name_for_channel_actor
            ~channel
@@ -541,6 +550,7 @@ let dispatch ~clock ~config ~channel
       ~delivery:
         { continuation_channel
         ; fork_candidate = None
+        ; authored_content = None
         ; surface
         ; conversation_id
         ; external_message_id

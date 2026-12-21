@@ -25,8 +25,8 @@ val load :
   keeper_name:string ->
   Keeper_chat_operation_payload.decoded_source ->
   loaded
-(** Recover the exact attachment IDs from the recorded Discord message under
-    its current Keeper binding. Each success is a durable attachment
+(** Recover the exact attachment IDs that are still visible on the recorded
+    Discord message under its current Keeper binding. Each success is a durable attachment
     reference. Failures carry an ID and public reason suitable for the turn. *)
 
 module For_testing : sig

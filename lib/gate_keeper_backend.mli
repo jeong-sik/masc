@@ -18,6 +18,11 @@ type connector_delivery =
   ; conversation_id : string option
   ; external_message_id : string option
   ; workspace_id : string option
+  ; authored_content : string option
+    (** [Some text] supplies the author's rendered words before display-only
+        additions. The Gate records mentions from the redacted words, even
+        when [text] is empty. [None] means the complete message can be
+        parsed for mentions. See {!Keeper_chat_operation_payload.mention_policy}. *)
   ; attachments : Keeper_chat_operation_payload.connector_attachment list
   ; fork_candidate : Keeper_fork_dialogue.address option
   }

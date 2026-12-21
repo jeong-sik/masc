@@ -6996,6 +6996,7 @@ let test_connector_submit_uses_owner_operation_idempotency () =
        let delivery : Gate_keeper_backend.connector_delivery =
          { continuation_channel = continuation
          ; fork_candidate = None
+         ; authored_content = Some "hello @teammate"
          ; surface =
              Surface_ref.Discord
                { guild_id = Some "guild-1"
@@ -7010,7 +7011,7 @@ let test_connector_submit_uses_owner_operation_idempotency () =
          ; workspace_id = Some "guild-1"
          }
        in
-       let submit content =
+       let submit ?(delivery = delivery) ?(key = "discord-msg-message-1") content =
          Gate_keeper_backend.accept_connector
            ~delivery
            ~clock
@@ -7020,8 +7021,8 @@ let test_connector_submit_uses_owner_operation_idempotency () =
            ~channel_user_name:"User One"
            ~channel_workspace_id:"guild-1"
            ~keeper_name:meta.name
-           ~idempotency_key:"discord-msg-message-1"
-           ~metadata:[]
+           ~idempotency_key:key
+           ~metadata:[ "mentions_bound_keeper", "true" ]
            ~content
        in
        let accepted_request_id = function
@@ -7030,24 +7031,54 @@ let test_connector_submit_uses_owner_operation_idempotency () =
          | Keeper_error_result detail -> fail detail
          | Unavailable_result -> fail "owner unexpectedly unavailable"
        in
+       let display = "hello @teammate\n\n@caption" in
        check string
          "connector request id is operation id"
          "discord-msg-message-1"
-         (accepted_request_id (submit "hello"));
+         (accepted_request_id (submit display));
        check string
          "same connector retry deduplicates"
          "discord-msg-message-1"
-         (accepted_request_id (submit "hello"));
+         (accepted_request_id (submit display));
        (match submit "different" with
         | Gate_protocol.Keeper_error_result _ -> ()
         | Reply _ | Unavailable_result -> fail "different payload reused operation id");
-       let id = operation_id "discord-msg-message-1" in
-       match Owner_registry.exact_operation ~base_path ~keeper_name:meta.name id with
-       | Ok (Some operation) ->
-         check bool "connector operation remains queued" true
-           (match operation.state with Chat_operation.Queued -> true | _ -> false)
-       | Ok None -> fail "connector operation disappeared"
-       | Error error -> fail (Owner_registry.command_error_to_string error))
+       let module Payload = Keeper_chat_operation_payload in
+       let queued_source key =
+         match Owner_registry.exact_operation ~base_path ~keeper_name:meta.name (operation_id key) with
+         | Ok (Some operation) ->
+           check bool "connector operation remains queued" true
+             (match operation.state with Chat_operation.Queued -> true | _ -> false);
+           (match Payload.source_of_json operation.source with
+            | Error detail -> fail detail
+            | Ok source -> source)
+         | Ok None -> fail "connector operation disappeared"
+         | Error error -> fail (Owner_registry.command_error_to_string error)
+       in
+       let key = "discord-msg-message-1" in
+       let source = queued_source key in
+       let names = List.map Keeper_identity.Keeper_id.to_string in
+       let expected = [ "connector-owner"; "teammate" ] in
+       check (list string) "queue carries authored and structured mentions" expected
+         (names source.extra_mentions);
+       let module Identity = Keeper_chat_delivery_identity in
+       let request = Identity.Request_id.of_string key |> Result.get_ok in
+       (match Keeper_chat_store.append_user_message_once ~base_dir:base_path ~keeper_name:meta.name
+                ~delivery_key:(Identity.Operation request) ~surface:source.surface ~content:display
+                ~mention_policy:(Payload.mention_policy source.surface) ~extra_mentions:source.extra_mentions () with
+        | Error detail -> fail detail
+        | Ok _ -> ());
+       (match Keeper_chat_store.load ~base_dir:base_path ~keeper_name:meta.name with
+        | [stored] ->
+          check string "queued rich content stays intact" display stored.content;
+          check (list string) "reading the row adds no caption mention" expected (names stored.mentions)
+        | _ -> fail "expected one persisted Discord message");
+       let key = "discord-msg-message-2" in
+       let delivery = { delivery with authored_content = None; external_message_id = Some "message-2" } in
+       check string "plain connector delivery accepted" key
+         (accepted_request_id (submit ~delivery ~key "hello @colleague"));
+       check (list string) "plain content still contributes mentions when no enrichment was provided"
+         [ "colleague"; "connector-owner" ] (names (queued_source key).extra_mentions))
 ;;
 
 let test_gate_dispatch_accepts_external_speaker_as_durable_operation () =

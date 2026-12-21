@@ -9,8 +9,13 @@
 type t
 val empty : t
 val is_empty : t -> bool
-val read : Yojson.Safe.t -> t
 val append : content:string -> t -> string
+
+val read : Yojson.Safe.t -> t * Yojson.Safe.t list
+(** Read the display text and the visible attachment objects together.
+    A Components V2 upload is visible only through a non-spoiler component.
+    Keep the attachment objects at the wire boundary. Only [t] is safe to
+    forward as rich content, since the wire objects include signed URLs. *)
 
 (** Message component fields shared with {!Discord_question}. *)
 val components_v2 : int

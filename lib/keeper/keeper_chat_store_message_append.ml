@@ -326,12 +326,17 @@ let project_user_input ~base_dir ~keeper_name ~content ~attachments =
    independent of) any turn. A single user line — the assistant reply,
    if one ever comes, is appended separately by the reply path. *)
 let append_user_message ~base_dir ~keeper_name ~(content : string)
-    ?(attachments = []) ?surface ?conversation_id ?external_message_id ?speaker
+    ?authored_content ?(attachments = []) ?surface ?conversation_id ?external_message_id ?speaker
     ?(extra_mentions = []) () =
   try
     ensure_dir_once ~base_dir;
     let redaction = redaction_for ~base_dir ~keeper_name in
     let content, attachments = redact_user_input redaction ~content ~attachments in
+    let authored =
+      match authored_content with
+      | None -> content
+      | Some text -> Keeper_secret_redaction.redact_text redaction text
+    in
     let persisted_attachments = List.map (persisted_attachment ~redaction ~base_dir) attachments in
     let path = chat_path ~base_dir ~keeper_name in
     let ts = Time_compat.now () in
@@ -339,7 +344,7 @@ let append_user_message ~base_dir ~keeper_name ~(content : string)
       encode_line ~role:Role.User ~content ~ts ?surface ?conversation_id
         ~attachments:persisted_attachments
         ?external_message_id ?speaker
-        ~mentions:(user_line_mentions ~extra_mentions content) ()
+        ~mentions:(user_line_mentions ~extra_mentions authored) ()
     in
     append_chat_payload_durable path (line ^ "\n");
     announce_appended ~base_dir ~keeper_name ?surface ()
@@ -354,7 +359,7 @@ let append_user_message ~base_dir ~keeper_name ~(content : string)
          exn
         : string)
 
-type mention_policy = Parse_mentions | Passive_context
+type mention_policy = Parse_mentions | Supplied_mentions | Passive_context
 
 let accepted_user_row_id ~base_dir ~keeper_name ~delivery_key =
   let provenance =
@@ -523,8 +528,10 @@ let append_user_message_once
         ?dashboard_sender
         ?speaker
         ~mentions:(match disposition, mention_policy with
-          | (Passive_row | Fork_exchange | Reaction_row _), (Parse_mentions | Passive_context) -> []
+          | (Passive_row | Fork_exchange | Reaction_row _),
+            (Parse_mentions | Supplied_mentions | Passive_context) -> []
           | Conversation, Passive_context -> []
+          | Conversation, Supplied_mentions -> extra_mentions
           | Conversation, Parse_mentions -> user_line_mentions ~extra_mentions content)
         ~provenance
         ~disposition

@@ -4,10 +4,8 @@ open Keeper_chat_store_redaction
 open Keeper_chat_store_row_codec
 open Keeper_chat_store_append_primitives
 
-(* The append IS the parse boundary.  Mentions are
-   derived from the content that is actually persisted (post-redaction),
-   so an offline re-parse of the stored line reproduces the field;
-   connectors with structured mention data add [extra_mentions]. *)
+(* Parse only redacted authored text. A connector that enriches the displayed
+   message can compute this set before queueing and supply it at append. *)
 let user_line_mentions ~extra_mentions content =
   Keeper_lane_mentions.mention_ids_of_content content @ extra_mentions
   |> List.sort_uniq Keeper_identity.Keeper_id.compare

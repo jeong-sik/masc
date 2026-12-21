@@ -337,8 +337,10 @@ rest on facts the extracted functions cannot check:
 - The question builder marks each evidence unit with the one actor it was
   private to, or none, and lists each row once. A question holds one
   actor's private material at most: `writes_within_question` says a write
-  from such a question is scoped to that actor, and a question with two
-  actors' material writes nothing. The writer copies each mark onto the
+  from such a question is scoped to that actor, `shared_turn_unchanged`
+  says the answer changes nothing a turn heard by anyone else receives,
+  and `two_actors_write_nothing` says a question with two actors'
+  material writes nothing. The writer copies each mark onto the
   item's evidence, so the stored item carries its own privacy and the
   reader asks nothing else.
 - `heard_by` is `Alone_with a` only when `a` is the one person who can see
@@ -358,6 +360,8 @@ rest on facts the extracted functions cannot check:
 - The question builder decides what goes into `shown` and `units`.
   `only_shown_changes` and `evidence_from_question` say the writer uses
   nothing outside them, not that the model was shown enough.
+- A question's units are every row after the read position up to `upto`.
+  Nothing in the writer checks that a question skipped no row.
 - Callers pass nonnegative integers; nothing in the extraction checks it.
   `apply_op`, `run` and `resolve` skip the strict checks when called
   directly, so callers use `commit_answer`, `recall`, `valid` and
@@ -367,6 +371,10 @@ Each writer check is needed. `shown_guard_needed`, `evidence_guard_needed`,
 `active_guard_needed`, `source_guard_needed`, `privacy_guard_needed` and
 `capacity_guard_needed` each turn one check off and break a theorem the
 strict writer keeps.
+
+Only `Retract` ignores the state of an item's source. `Merge` needs every
+item it replaces to have an open source (`merge_targets_open`), so a merge
+cannot carry knowledge past the end of its source.
 
 Capacity is not part of `valid`, so lowering a capacity never stops a store
 from opening. `core_step` says no step grows a core past both its capacity

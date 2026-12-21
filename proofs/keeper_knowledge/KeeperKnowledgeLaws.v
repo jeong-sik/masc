@@ -320,7 +320,7 @@ Fixpoint gather
   match xs with
   | [] => Gathered []
   | x :: r =>
-    match target g false src q l x with
+    match target g true src q l x with
     | Unusable why => Stopped why
     | Found i =>
       match gather g src q l r with
@@ -1047,7 +1047,7 @@ Lemma gather_found :
 Proof.
   intros src q l xs. induction xs as [|x r IH]; simpl; intros found H i Hi.
   - injection H as H. subst found. contradiction.
-  - destruct (target strict false src q l x) as [j|why] eqn:T; [|discriminate].
+  - destruct (target strict true src q l x) as [j|why] eqn:T; [|discriminate].
     destruct (gather strict src q l r) as [rest|why] eqn:G; [|discriminate].
     injection H as H. subst found.
     destruct Hi as [Hi|Hi].
@@ -1064,7 +1064,7 @@ Lemma gather_covers :
 Proof.
   intros src q l xs. induction xs as [|x r IH]; simpl; intros found H y Hy.
   - contradiction.
-  - destruct (target strict false src q l x) as [j|why] eqn:T; [|discriminate].
+  - destruct (target strict true src q l x) as [j|why] eqn:T; [|discriminate].
     destruct (gather strict src q l r) as [rest|why] eqn:G; [|discriminate].
     injection H as H. subst found.
     destruct Hy as [Hy|Hy].
@@ -1141,13 +1141,28 @@ Lemma gather_private :
 Proof.
   intros src q l xs. induction xs as [|x r IH]; simpl; intros found H i Hi.
   - injection H as H. subst found. contradiction.
-  - destruct (target strict false src q l x) as [j|why] eqn:T; [|discriminate].
+  - destruct (target strict true src q l x) as [j|why] eqn:T; [|discriminate].
     destruct (gather strict src q l r) as [rest|why] eqn:G; [|discriminate].
     injection H as H. subst found.
     destruct Hi as [Hi|Hi].
-    + subst i. destruct (target_private false src q l x j T) as [F D].
+    + subst i. destruct (target_private true src q l x j T) as [F D].
       apply target_found in T. destruct T as [Hs [_ [Hk _]]].
       rewrite Hk. exact (conj Hs (conj F D)).
+    + exact (IH rest eq_refl i Hi).
+Qed.
+
+Lemma gather_open :
+  forall src q l xs found,
+    gather strict src q l xs = Gathered found ->
+    forall i, In i found -> source_open src (kbind i) = true.
+Proof.
+  intros src q l xs. induction xs as [|x r IH]; simpl; intros found H i Hi.
+  - injection H as H. subst found. contradiction.
+  - destruct (target strict true src q l x) as [j|why] eqn:T; [|discriminate].
+    destruct (gather strict src q l r) as [rest|why] eqn:G; [|discriminate].
+    injection H as H. subst found.
+    destruct Hi as [Hi|Hi].
+    + subst i. apply target_found in T. destruct T as [_ [_ [_ [_ Ho]]]]. exact (Ho eq_refl).
     + exact (IH rest eq_refl i Hi).
 Qed.
 
@@ -1859,6 +1874,53 @@ Proof.
   intros s i [_ [_ [Hsucc _]]] F.
   pose proof (follows_ids (items s) Hsucc i i F). lia.
 Qed.
+(** * Merges and two-person questions *)
+
+(** Every item a [Merge] replaces had an open source. A merge cannot carry
+    knowledge past the end of its source; only [Retract] ignores the
+    source. *)
+Theorem merge_targets_open :
+  forall cap src q s xs k sc b n ev s',
+    inv s -> apply_op strict cap src q s (Merge xs k sc b n ev) = Committed s' ->
+    forall i, In i (items s) -> In (kid i) xs -> source_open src (kbind i) = true.
+Proof.
+  intros cap src q s xs k sc b n ev s' [_ [Hnd _]] A i Hi Hx.
+  destruct (committed_plan strict cap src q s _ s' A) as [fresh [P _]].
+  unfold plan_op in P.
+  destruct (gather strict src q (items s) xs) as [found|r] eqn:G; [|discriminate].
+  destruct (gather_covers src q (items s) xs found G (kid i) Hx) as [_ [t [Ht Hk]]].
+  destruct (gather_found src q (items s) xs found G t Ht) as [Htl _].
+  assert (t = i) by exact (same_id (items s) t i (kid i) Hnd Htl Hi Hk eq_refl). subst t.
+  exact (gather_open src q (items s) xs found G i Ht).
+Qed.
+
+(** A question that holds two actors' private material writes nothing: no
+    scope fits both. The builder keeps them in separate questions. *)
+Theorem two_actors_write_nothing :
+  forall cap src q s o a b,
+    a <> b -> In a (domain q (items s)) -> In b (domain q (items s)) ->
+    exists r, apply_op strict cap src q s o = Rejected r.
+Proof.
+  intros cap src q s o a b Hab Ha Hb.
+  assert (W : forall sc, within (domain q (items s)) sc = false).
+  { intro sc. destruct (within (domain q (items s)) sc) eqn:D; [|reflexivity].
+    pose proof (within_spec _ sc a D Ha) as Ea. pose proof (within_spec _ sc b D Hb) as Eb.
+    rewrite Ea in Eb. injection Eb as E. contradiction. }
+  assert (T : forall needs x, exists r, target strict needs src q (items s) x = Unusable r).
+  { intros needs x.
+    destruct (target strict needs src q (items s) x) as [i|r] eqn:Tg; [|exists r; reflexivity].
+    destruct (target_private needs src q (items s) x i Tg) as [_ D]. rewrite W in D. discriminate. }
+  unfold apply_op.
+  destruct o as [k sc bd n ev | x ev | x n ev | xs k sc bd n ev | x]; unfold plan_op.
+  - destruct (cite strict q ev) as [es|r]; [|exists r; reflexivity].
+    simpl. rewrite W. exists Wider_than_question. reflexivity.
+  - destruct (T true x) as [r E]. rewrite E. exists r. reflexivity.
+  - destruct (T true x) as [r E]. rewrite E. exists r. reflexivity.
+  - destruct (gather strict src q (items s) xs) as [found|r]; [|exists r; reflexivity].
+    destruct (cite strict q ev) as [es|r]; [|exists r; reflexivity].
+    simpl. rewrite W. exists Wider_than_question. reflexivity.
+  - destruct (T false x) as [r E]. rewrite E. exists r. reflexivity.
+Qed.
 
 (** * Theorems: what a turn receives *)
 
@@ -2056,6 +2118,206 @@ Proof.
     by (intros y Hy; cbv beta; rewrite (proj1 (proj2 (H y Hy))); apply andb_false_r).
   rewrite lookup_app by (intros y Hy; exact (proj2 (proj2 (H y Hy)))).
   rewrite !app_nil_r. reflexivity.
+Qed.
+(** * What one person said alone stays out of other turns *)
+
+(** [outside a x]: [x] is not scoped to [a]. *)
+Definition outside (a : nat) (x : item) : bool := negb (scope_eqb (kscope x) (Actor a)).
+
+Lemma outside_actor : forall a i, kscope i = Actor a -> outside a i = false.
+Proof. intros a i H. unfold outside. rewrite H. simpl. rewrite Nat.eqb_refl. reflexivity. Qed.
+
+Lemma filter_new : forall a i, kscope i = Actor a -> filter (outside a) [i] = [].
+Proof. intros a i H. cbn [filter]. rewrite (outside_actor a i H). reflexivity. Qed.
+
+Lemma filter_update : forall a xs f l,
+  (forall i, kscope (f i) = kscope i) ->
+  (forall i, In i l -> existsb (Nat.eqb (kid i)) xs = true -> kscope i = Actor a) ->
+  filter (outside a) (update_ids xs f l) = filter (outside a) l.
+Proof.
+  intros a xs f l Hf H. unfold update_ids. induction l as [|x r IH]; [reflexivity|].
+  assert (IH' : filter (outside a)
+                  (map (fun i => if existsb (Nat.eqb (kid i)) xs then f i else i) r)
+                = filter (outside a) r)
+    by (apply IH; intros i Hi; apply H; right; exact Hi).
+  cbn [map filter].
+  destruct (existsb (Nat.eqb (kid x)) xs) eqn:E.
+  - assert (S : kscope x = Actor a) by (apply H; [left; reflexivity | exact E]).
+    assert (S' : kscope (f x) = Actor a) by (rewrite Hf; exact S).
+    rewrite (outside_actor a x S), (outside_actor a (f x) S'). exact IH'.
+  - destruct (outside a x); [f_equal|]; exact IH'.
+Qed.
+
+Lemma step_outside : forall cap src q s o s' e a,
+  inv s -> In e (units q) -> private_to e = Some a ->
+  apply_op strict cap src q s o = Committed s' ->
+  filter (outside a) (items s') = filter (outside a) (items s).
+Proof.
+  intros cap src q s o s' e a [_ [Hnd _]] He Hp A.
+  destruct (committed_plan strict cap src q s o s' A) as [fresh [P _]].
+  assert (W : forall sc, within (domain q (items s)) sc = true -> sc = Actor a)
+    by (intros sc D; exact (within_spec _ sc a D (private_unit_in_domain q (items s) e a He Hp))).
+  assert (T : forall needs x t, target strict needs src q (items s) x = Found t ->
+            forall i, In i (items s) -> existsb (Nat.eqb (kid i)) [x] = true -> kscope i = Actor a).
+  { intros needs x t Tg i Hi E. apply single_named in E.
+    destruct (target_private needs src q (items s) x t Tg) as [F D].
+    apply find_item_some in F. destruct F as [Ht Hk].
+    assert (i = t) by (apply (same_id (items s) i t x); assumption). subst t. apply W. exact D. }
+  destruct o as [k sc b n ev | x ev | x n ev | xs k sc b n ev | x]; unfold plan_op in P.
+  - destruct (cite strict q ev) as [es|r]; [|discriminate].
+    destruct (within (domain q (items s)) sc) eqn:D; simpl in P; [|discriminate].
+    destruct (binding_closed src b); simpl in P; [discriminate|].
+    injection P as Hf Hl. rewrite <- Hl. rewrite filter_app.
+    rewrite (filter_new a (mk_item (next_id s) k sc b n es Active) (W sc D)).
+    apply app_nil_r.
+  - destruct (target strict true src q (items s) x) as [t|r] eqn:Tg; [|discriminate].
+    destruct (cite strict q ev) as [es|r]; [|discriminate].
+    simpl in P. injection P as Hf Hl. rewrite <- Hl.
+    apply filter_update; [intro i; reflexivity|]. exact (T true x t Tg).
+  - destruct (target strict true src q (items s) x) as [t|r] eqn:Tg; [|discriminate].
+    destruct (cite strict q ev) as [es|r]; [|discriminate].
+    simpl in P. injection P as Hf Hl. rewrite <- Hl.
+    apply filter_update; [intro i; reflexivity|]. exact (T true x t Tg).
+  - destruct (gather strict src q (items s) xs) as [found|r] eqn:G; [|discriminate].
+    destruct (cite strict q ev) as [es|r]; [|discriminate].
+    destruct (within (domain q (items s)) sc) eqn:D; simpl in P; [|discriminate].
+    destruct (binding_closed src b); simpl in P; [discriminate|].
+    injection P as Hf Hl. rewrite <- Hl. rewrite filter_app.
+    rewrite (filter_new a (mk_item (next_id s) k sc b n (concat (map kevidence found) ++ es) Active) (W sc D)).
+    rewrite app_nil_r. apply filter_update; [intro i; reflexivity|].
+    intros i Hi E. apply existsb_exists in E. destruct E as [y [Hy Hyi]]. apply Nat.eqb_eq in Hyi.
+    destruct (gather_covers src q (items s) xs found G y Hy) as [_ [t [Ht Hkt]]].
+    destruct (gather_private src q (items s) xs found G t Ht) as [_ [Ft Dt]].
+    apply find_item_some in Ft. destruct Ft as [Htl _].
+    assert (i = t) by exact (same_id (items s) i t y Hnd Hi Htl Hyi Hkt). subst t.
+    apply W. exact Dt.
+  - destruct (target strict false src q (items s) x) as [t|r] eqn:Tg; [|discriminate].
+    simpl in P. injection P as Hf Hl. rewrite <- Hl.
+    apply filter_update; [intro i; reflexivity|]. exact (T false x t Tg).
+Qed.
+
+Lemma run_outside : forall cap src q ops n s e a,
+  inv s -> In e (units q) -> private_to e = Some a ->
+  filter (outside a) (items (fst (run strict cap src q n s ops))) = filter (outside a) (items s).
+Proof.
+  intros cap src q ops. induction ops as [|o rest IH]; intros n s e a H He Hp; simpl.
+  - reflexivity.
+  - destruct (apply_op strict cap src q s o) as [s1|why] eqn:A.
+    + rewrite (IH (S n) s1 e a (apply_preserves cap src q s o s1 H A) He Hp).
+      exact (step_outside cap src q s o s1 e a H He Hp A).
+    + destruct (run strict cap src q (S n) s rest) as [s2 whys] eqn:R. simpl.
+      specialize (IH (S n) s e a H He Hp). rewrite R in IH. exact IH.
+Qed.
+
+Lemma answer_outside : forall cap src q s ops s' whys e a,
+  inv s -> In e (units q) -> private_to e = Some a ->
+  commit_answer cap src q s ops = (s', whys) ->
+  filter (outside a) (items s') = filter (outside a) (items s).
+Proof.
+  intros cap src q s ops s' whys e a H He Hp C. unfold commit_answer in C.
+  pose proof (run_outside cap src q ops 0 s e a H He Hp) as R.
+  destruct (run strict cap src q 0 s ops) as [s1 w] eqn:E. simpl in R.
+  destruct w as [|r rest]; injection C as Hs Hw; subst s'; [exact R | reflexivity].
+Qed.
+
+Lemma filter_outside : forall a (p : item -> bool) l,
+  (forall y, p y = true -> outside a y = true) -> filter p l = filter p (filter (outside a) l).
+Proof.
+  intros a p l H. induction l as [|x r IH]; [reflexivity|].
+  cbn [filter]. destruct (outside a x) eqn:O.
+  - cbn [filter]. destruct (p x); [f_equal|]; exact IH.
+  - destruct (p x) eqn:P; [rewrite (H x P) in O; discriminate|]. exact IH.
+Qed.
+
+Lemma find_item_unique : forall l x i, NoDup (map kid l) -> In i l -> kid i = x -> find_item x l = Some i.
+Proof.
+  intros l x i Hnd Hi Hk. destruct (find_item x l) as [j|] eqn:F.
+  - apply find_item_some in F. destruct F as [Hj Hjk]. f_equal. apply (same_id l j i x); assumption.
+  - exfalso. unfold find_item in F. pose proof (find_none _ _ F i Hi) as N. cbv beta in N.
+    rewrite Hk, Nat.eqb_refl in N. discriminate.
+Qed.
+
+Lemma find_item_none_all : forall l x, find_item x l = None -> forall y, In y l -> kid y <> x.
+Proof.
+  intros l x F y Hy E. unfold find_item in F. pose proof (find_none _ _ F y Hy) as N. cbv beta in N.
+  rewrite E, Nat.eqb_refl in N. discriminate.
+Qed.
+
+Lemma pick_eq : forall a (p : item -> bool) l x, NoDup (map kid l) ->
+  (forall y, p y = true -> outside a y = true) ->
+  filter p (match find_item x l with Some i => [i] | None => [] end)
+  = filter p (match find_item x (filter (outside a) l) with Some i => [i] | None => [] end).
+Proof.
+  intros a p l x Hnd H. destruct (find_item x l) as [i|] eqn:F.
+  - apply find_item_some in F. destruct F as [Hi Hk].
+    destruct (outside a i) eqn:O.
+    + rewrite (find_item_unique (filter (outside a) l) x i); [reflexivity| |apply filter_In; split; assumption|exact Hk].
+      apply nodup_map_filter. exact Hnd.
+    + assert (Pi : p i = false) by (destruct (p i) eqn:E; [rewrite (H i E) in O; discriminate | reflexivity]).
+      cbn [filter]. rewrite Pi.
+      destruct (find_item x (filter (outside a) l)) as [j|] eqn:G; [|reflexivity].
+      apply find_item_some in G. destruct G as [Hj Hjk]. apply filter_In in Hj. destruct Hj as [Hj Oj].
+      assert (j = i) by (apply (same_id l j i x); assumption). subst j. rewrite O in Oj. discriminate.
+  - destruct (find_item x (filter (outside a) l)) as [j|] eqn:G; [|reflexivity].
+    apply find_item_some in G. destruct G as [Hj Hjk]. apply filter_In in Hj. destruct Hj as [Hj _].
+    exfalso. exact (find_item_none_all l x F j Hj Hjk).
+Qed.
+
+Lemma lookup_outside : forall a (p : item -> bool) ranked l, NoDup (map kid l) ->
+  (forall y, p y = true -> outside a y = true) ->
+  filter p (lookup ranked l) = filter p (lookup ranked (filter (outside a) l)).
+Proof.
+  intros a p ranked l Hnd H. unfold lookup. generalize (first_seen [] ranked) as xs.
+  induction xs as [|x r IH]; [reflexivity|]. cbn [flat_map]. rewrite !filter_app, IH.
+  f_equal. apply pick_eq; assumption.
+Qed.
+
+(** An answer to a question that holds one unit private to [a] changes
+    nothing that any turn not heard by [a] alone receives. *)
+Theorem answer_noninterference :
+  forall cap src q s ops s' whys e a c ranked room,
+    inv s -> In e (units q) -> private_to e = Some a ->
+    commit_answer cap src q s ops = (s', whys) ->
+    (forall x, admits c (kscope x) = true -> outside a x = true) ->
+    recall src c s' ranked room = recall src c s ranked room.
+Proof.
+  intros cap src q s ops s' whys e a c ranked room H He Hp C Hc.
+  assert (I' : inv s') by (pose proof (answer_preserves cap src q s ops H) as P; rewrite C in P; exact P).
+  pose proof (answer_outside cap src q s ops s' whys e a H He Hp C) as F.
+  destruct H as [_ [Hnd _]]. destruct I' as [_ [Hnd' _]].
+  assert (Pc : forall y, core_item src c y = true -> outside a y = true).
+  { intros y Y. apply Hc. unfold core_item in Y. apply andb_true_iff in Y. exact (proj2 Y). }
+  assert (Pb : forall y, (other_item src c y && bound_here c y) = true -> outside a y = true).
+  { intros y Y. apply Hc. apply andb_true_iff in Y. destruct Y as [Y _]. unfold other_item in Y.
+    apply andb_true_iff in Y. destruct Y as [Y _]. apply andb_true_iff in Y. exact (proj2 Y). }
+  assert (Pn : forall y, (other_item src c y && negb (bound_here c y)) = true -> outside a y = true).
+  { intros y Y. apply Hc. apply andb_true_iff in Y. destruct Y as [Y _]. unfold other_item in Y.
+    apply andb_true_iff in Y. destruct Y as [Y _]. apply andb_true_iff in Y. exact (proj2 Y). }
+  unfold recall.
+  rewrite (filter_outside a (core_item src c) (items s') Pc).
+  rewrite (filter_outside a (core_item src c) (items s) Pc).
+  rewrite (filter_outside a (fun x => other_item src c x && bound_here c x) (items s') Pb).
+  rewrite (filter_outside a (fun x => other_item src c x && bound_here c x) (items s) Pb).
+  rewrite (lookup_outside a (fun x => other_item src c x && negb (bound_here c x)) ranked (items s') Hnd' Pn).
+  rewrite (lookup_outside a (fun x => other_item src c x && negb (bound_here c x)) ranked (items s) Hnd Pn).
+  rewrite F. reflexivity.
+Qed.
+
+(** A turn that is shared, or heard by someone other than [a] alone,
+    receives the same items before and after such an answer. *)
+Theorem shared_turn_unchanged :
+  forall cap src q s ops s' whys e a c ranked room,
+    inv s -> In e (units q) -> private_to e = Some a ->
+    commit_answer cap src q s ops = (s', whys) ->
+    (heard_by c = Shared \/ exists b, heard_by c = Alone_with b /\ b <> a) ->
+    recall src c s' ranked room = recall src c s ranked room.
+Proof.
+  intros cap src q s ops s' whys e a c ranked room H He Hp C Hw.
+  apply (answer_noninterference cap src q s ops s' whys e a c ranked room H He Hp C).
+  intros x Ad. unfold outside. unfold admits in Ad.
+  destruct (kscope x) as [|z]; [reflexivity|].
+  destruct Hw as [Hw|[b [Hw Hb]]]; rewrite Hw in Ad; [discriminate|].
+  apply Nat.eqb_eq in Ad. subst z. simpl. apply negb_true_iff. apply Nat.eqb_neq. exact Hb.
 Qed.
 
 (** * Each guard is needed *)

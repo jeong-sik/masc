@@ -21,6 +21,8 @@ Print Assumptions core_step.
 Print Assumptions answer_core_kept.
 Print Assumptions retract_not_full.
 Print Assumptions no_cycle.
+Print Assumptions merge_targets_open.
+Print Assumptions two_actors_write_nothing.
 Print Assumptions recall_admits.
 Print Assumptions actor_items_stay_private.
 Print Assumptions recall_core.
@@ -30,3 +32,5 @@ Print Assumptions recall_no_repeat.
 Print Assumptions recall_skips_ended.
 Print Assumptions reopen_restores.
 Print Assumptions recall_ignores_unrelated.
+Print Assumptions answer_noninterference.
+Print Assumptions shared_turn_unchanged.

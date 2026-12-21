@@ -297,7 +297,7 @@ let target g needs_open src q l x =
 let rec gather g src q l = function
 | [] -> Gathered []
 | x :: r ->
-  (match target g false src q l x with
+  (match target g true src q l x with
    | Found i ->
      (match gather g src q l r with
       | Gathered found -> Gathered (i :: found)

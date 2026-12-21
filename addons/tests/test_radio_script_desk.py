@@ -9707,8 +9707,17 @@ frequency = "FM 98.7"
         self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
         await self.review(EDITOR, **answer, decision="revise", feedback="왜 그랬어요?")
         await self.call("guest-c", "radio_script_revise", **answer, text="야근한 날이었어요.", consent=True)
-        self.assertEqual((await self.next_daily_item())["audio_file"], "station-theme.mp3")
+        shadow = ClockShadow(Decider("unused"), self.root / "state")
+        self.air.shadow = shadow
+        with patch.object(shadow.decider, "ask", new_callable=AsyncMock, return_value=Action.SILENCE):
+            self.assertEqual((await self.next_daily_item())["audio_file"], "station-theme.mp3")
+            await shadow.settled()
         self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
+        observations = [json.loads(raw) for raw in shadow.path.read_bytes().splitlines()]
+        pair, = (row for row in observations if "model" in row and row["channel"] == "main")
+        self.assertNotEqual(pair["bound"], Deadline.ANSWER_WINDOW.value)
+        self.assertFalse(pair.get("asked_ahead", False))
+        self.assertGreaterEqual(pair["world"]["left"], pair["world"]["song"])
 
     async def test_review_window_does_not_wait_on_a_failed_editor_delivery(self):
         ask = await self.review_invitation()

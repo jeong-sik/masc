@@ -24,7 +24,7 @@ def offers(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float, key
             return
         probe = air.reserve.probe_panel(question, remaining, view)
     if (question and not reading and not reel.suspended
-            and not air.listener_has_priority(ch, now, for_fill=True)):
+            and not air.listener_has_priority(ch, now, for_fill=True, view=view)):
         if booked := air.reserve.panel_booking(air, ch, now, remaining, probe=probe):
             yield booked
             return

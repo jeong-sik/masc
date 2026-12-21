@@ -3749,15 +3749,16 @@ class RadioStore:
         )
         return {row["track_id"] for row in rows}
 
-    def has_pending_listener_request(self, channel: str, *, since: float | None = None) -> bool:
-        """A queued answer keeps its place even for an earlier request."""
+    def has_pending_listener_request(self, channel: str, *, since: float | None = None,
+                                     excluding: Sequence[str] = ()) -> bool:
+        """Only a surviving queued answer extends an earlier request's priority."""
+        where, args = self._queued(channel, excluding)
         return self.db.execute(
-            """SELECT 1 FROM listener_requests r WHERE r.channel=? AND r.status=?
+            f"""SELECT 1 FROM listener_requests r WHERE r.channel=? AND r.status=?
                  AND (? IS NULL OR r.created_at>=? OR EXISTS (
-                     SELECT 1 FROM segments s WHERE s.id=r.reply_segment_id
-                       AND s.channel=r.channel AND s.status='queued'))
+                     SELECT 1 FROM segments s {where} AND s.id=r.reply_segment_id))
                  LIMIT 1""",
-            (channel, RequestStatus.PENDING.value, since, since),
+            (channel, RequestStatus.PENDING.value, since, since, *args),
         ).fetchone() is not None
 
     # Older workers linked requests only at playout. Index the active

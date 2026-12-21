@@ -2,6 +2,7 @@
     line per theorem below: none of them may depend on any axiom. *)
 
 From MascKeeperKnowledge Require Import KeeperKnowledgeLaws.
+From MascKeeperKnowledge Require Composition.
 
 Print Assumptions apply_preserves.
 Print Assumptions empty_inv.
@@ -34,3 +35,8 @@ Print Assumptions reopen_restores.
 Print Assumptions recall_ignores_unrelated.
 Print Assumptions answer_noninterference.
 Print Assumptions shared_turn_unchanged.
+
+Print Assumptions Composition.goal_in_effect.
+Print Assumptions Composition.goal_reopened.
+Print Assumptions Composition.task_verdict.
+Print Assumptions Composition.operator_cancel.

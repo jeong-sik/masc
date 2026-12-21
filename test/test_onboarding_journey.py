@@ -304,7 +304,7 @@ class Journey(StepByStep):
     def test_group_session_owner_pause_never_prepares_or_reselects_models(self):
         with patch.object(SETUP, 'select_setup_server', return_value=None) as owner, \
                 patch.object(SETUP, 'select_sandbox') as sandbox, patch.object(SETUP, 'wizard') as models:
-            self.assertEqual(SETUP.sandbox_journey('/owned/masc', '/saved', 9123, refresh_owner=True), 1)
+            self.assertEqual(SETUP.sandbox_journey('/owned/masc', '/saved', 9123, timeout=10, refresh_owner=True), 1)
         owner.assert_called_once_with('/owned/masc', '/saved', 9123, require_new_owner=True)
         sandbox.assert_not_called()
         models.assert_not_called()
@@ -316,7 +316,7 @@ class Journey(StepByStep):
                 patch.object(SETUP, 'open_workspace') as opened, \
                 patch.object(SETUP.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as run, \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
-            self.assertEqual(SETUP.sandbox_journey('/owned/masc', '/saved workspace', 9123), 0)
+            self.assertEqual(SETUP.sandbox_journey('/owned/masc', '/saved workspace', 9123, timeout=10), 0)
         models.assert_not_called()
         workspace.assert_not_called()
         sandbox.assert_called_once_with('/owned/masc', '/saved workspace', port=9123)
@@ -330,15 +330,33 @@ class Journey(StepByStep):
         self.assertIn('4 · Open the Patchbay', printed.getvalue())
 
     def test_a_failed_setup_offers_a_retry_and_opens_nothing(self):
-        codes = iter((1, SETUP.SETUP_MODEL_FAILED))
+        codes = iter((1, 1))
         with patch.object(SETUP, 'select_sandbox', return_value=['--sandbox-profile', 'docker']), \
                 patch.object(SETUP, 'pick', side_effect=[[0], [1]]) as pick, \
+                patch.object(SETUP, 'connect_model') as models, \
                 patch.object(SETUP.subprocess, 'run',
                              side_effect=lambda *_, **__: subprocess.CompletedProcess([], next(codes))) as run, \
-                contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(SETUP.sandbox_journey('/owned/masc', '/saved', 9123), SETUP.SETUP_MODEL_FAILED)
+                contextlib.redirect_stderr(io.StringIO()) as printed:
+            self.assertEqual(SETUP.sandbox_journey('/owned/masc', '/saved', 9123, timeout=10), 1)
         self.assertEqual([call.args[0][1] for call in run.call_args_list], ['setup', 'setup'])
         self.assertEqual(pick.call_args.args[1], ['Retry setup', 'Finish later'])
+        models.assert_not_called()
+        self.assertNotIn('4 · Open the Patchbay', printed.getvalue())
+
+    def test_a_failed_model_check_at_the_sandbox_step_goes_back_to_the_model(self):
+        # The sandbox step of an earlier session (--sandbox-step) never checked
+        # the model itself, so setup's own check is the first one.
+        with patch.object(SETUP, 'select_sandbox', return_value=['--sandbox-profile', 'docker']), \
+                patch.object(SETUP, 'pick') as pick, \
+                patch.object(SETUP, 'connect_model', return_value=0) as models, \
+                patch.object(SETUP.subprocess, 'run',
+                             return_value=subprocess.CompletedProcess([], SETUP.SETUP_MODEL_FAILED)) as run, \
+                contextlib.redirect_stderr(io.StringIO()) as printed:
+            self.assertEqual(SETUP.sandbox_journey('/owned/masc', '/saved', 9123, timeout=10), 0)
+        self.assertEqual([call.args[0][1] for call in run.call_args_list], ['setup'])
+        models.assert_called_once_with('/owned/masc', '/saved', 9123, 10)
+        pick.assert_not_called()
+        self.assertIn('did not pass the check', printed.getvalue())
 
     def test_finished_group_session_exits_old_parent_without_repreparation(self):
         result = subprocess.CompletedProcess([], 0, json.dumps(dict(
@@ -1028,14 +1046,14 @@ class Journey(StepByStep):
         with patch.object(SETUP, 'onboarding_status', return_value=refused) as doctor, \
                 patch.object(SETUP, 'sandbox_journey') as sandbox, \
                 contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(SETUP.sandbox_step('/bin/masc', '/broken', 19400), 1)
+            self.assertEqual(SETUP.sandbox_step('/bin/masc', '/broken', 19400, 10), 1)
         doctor.assert_called_once_with('/bin/masc', '/broken')
         sandbox.assert_not_called()
         with patch.object(SETUP, 'onboarding_status', return_value=observation('/saved')) as doctor, \
                 patch.object(SETUP, 'sandbox_journey', return_value=7) as sandbox:
-            self.assertEqual(SETUP.sandbox_step('/bin/masc', '/saved', 9123), 7)
+            self.assertEqual(SETUP.sandbox_step('/bin/masc', '/saved', 9123, 10), 7)
         doctor.assert_called_once_with('/bin/masc', '/saved')
-        sandbox.assert_called_once_with('/bin/masc', '/saved', 9123, refresh_owner=True)
+        sandbox.assert_called_once_with('/bin/masc', '/saved', 9123, timeout=10, refresh_owner=True)
 
     REFUSED_CONFIG = ('Multi_account needs a config.json that decodes: '
                       'auth_config_of_yojson: unknown field "enabled" (google, github, slack)')
@@ -1434,7 +1452,7 @@ class VerifyThenPatchbay(unittest.TestCase):
         self.assertIn('2 · Connect a model', walked['printed'])
         # A model that passes on the screens goes on to the sandbox.
         walked = self.walk([SETUP.SETUP_MODEL_FAILED], readiness='verified')
-        walked['sandbox'].assert_called_once_with('/bin/masc', '/workspace', 8945, quick_backend=None)
+        walked['sandbox'].assert_called_once_with('/bin/masc', '/workspace', 8945, timeout=10, quick_backend=None)
 
     def test_any_other_failure_offers_a_retry(self):
         walked = self.walk([1, 0, 0], picks=[0])
@@ -1872,7 +1890,7 @@ class QuickSetup(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual([call.args[0] for call in picker.call_args_list], ['Quick setup'])
         models.assert_called_once_with('/bin/masc', '/workspace', 10, quick_model='claude-sonnet-5')
-        sandbox.assert_called_once_with('/bin/masc', '/workspace', 8945, quick_backend='apple_container')
+        sandbox.assert_called_once_with('/bin/masc', '/workspace', 8945, timeout=10, quick_backend='apple_container')
         self.assertIn('Claude Code / claude-sonnet-5', errors)
         self.assertNotIn('Voice', errors)
         self.assertIn('Patchbay', errors)
@@ -1883,7 +1901,7 @@ class QuickSetup(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual([call.args[0] for call in picker.call_args_list], ['Quick setup', '1 \u00b7 Your workspace'])
         models.assert_called_once_with('/bin/masc', '/workspace', 10, quick_model=None)
-        sandbox.assert_called_once_with('/bin/masc', '/workspace', 8945, quick_backend=None)
+        sandbox.assert_called_once_with('/bin/masc', '/workspace', 8945, timeout=10, quick_backend=None)
 
     def test_finishing_later_from_the_plan_writes_nothing(self):
         plan = dict(model='claude-sonnet-5', sandbox=None, sandbox_ready=False)
@@ -1994,7 +2012,7 @@ class QuickSetup(unittest.TestCase):
         with patch.object(SETUP, 'quick_sandbox', return_value=None), \
                 patch.object(SETUP, 'select_sandbox', return_value=None) as screen, \
                 contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(SETUP.sandbox_journey('/bin/masc', '/workspace', 8945, quick_backend='apple_container'), 0)
+            self.assertEqual(SETUP.sandbox_journey('/bin/masc', '/workspace', 8945, timeout=10, quick_backend='apple_container'), 0)
         screen.assert_called_once_with('/bin/masc', '/workspace', port=8945)
 
 

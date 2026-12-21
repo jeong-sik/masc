@@ -2380,7 +2380,14 @@ def connect_model(binary, base, port, timeout, quick_model=None, quick_backend=N
     if configured.get('readiness') not in ('verified', 'usage_limited', 'partly_checked'):
         print('Your workspace is saved. Run masc to continue from here.', file=sys.stderr)
         return 0
-    return sandbox_journey(binary, base, port, quick_backend=quick_backend)
+    return sandbox_journey(binary, base, port, timeout=timeout, quick_backend=quick_backend)
+
+
+def back_to_the_model_step(binary, base, port, timeout):
+    """Step 2 again in the same workspace, once setup exited SETUP_MODEL_FAILED."""
+    print('The saved model did not pass the check. Choose a model connection for this workspace.',
+          file=sys.stderr)
+    return connect_model(binary, base, port, timeout)
 
 
 def verify_then_patchbay(binary, base, port, timeout):
@@ -2397,22 +2404,20 @@ def verify_then_patchbay(binary, base, port, timeout):
         if code == 0:
             return open_patchbay(binary, base, port)
         if code == SETUP_MODEL_FAILED:
-            print('The saved model did not pass the check. Choose a model connection for this workspace.',
-                  file=sys.stderr)
-            return connect_model(binary, base, port, timeout)
+            return back_to_the_model_step(binary, base, port, timeout)
         if not retry_setup():
             return code
 
 
-def sandbox_step(binary, base, port):
+def sandbox_step(binary, base, port, timeout):
     """The sandbox step of a journey that began in an earlier session."""
     ended = workspace_refused_at(binary, base, port)
     if ended is not None:
         return ended
-    return sandbox_journey(binary, base, port, refresh_owner=True)
+    return sandbox_journey(binary, base, port, timeout=timeout, refresh_owner=True)
 
 
-def sandbox_journey(binary, base, port, refresh_owner=False, quick_backend=None):
+def sandbox_journey(binary, base, port, *, timeout, refresh_owner=False, quick_backend=None):
     if port is None:
         port = workspace_port(binary, base)
     if refresh_owner:
@@ -2429,13 +2434,18 @@ def sandbox_journey(binary, base, port, refresh_owner=False, quick_backend=None)
     if sandbox_args is None:
         sandbox_args = select_sandbox(binary, base, port=port)
     if sandbox_args is None:
-        print('Your model connection is saved. Run masc setup to prepare the sandbox later.', file=sys.stderr)
+        print('Your model connection is saved. Run masc to open the Patchbay; masc sandbox-catalog '
+              'lists the masc setup flags that prepare a sandbox.', file=sys.stderr)
         return 0
-    print('\n4 · Open the Patchbay', file=sys.stderr)
     while True:
         code = native_setup(binary, base, port, sandbox_args)
         if code == 0:
+            print('\n4 · Open the Patchbay', file=sys.stderr)
             return open_patchbay(binary, base, port)
+        if code == SETUP_MODEL_FAILED:
+            # A session that began earlier (--sandbox-step) never checked the
+            # model itself; a sign-in may have expired since.
+            return back_to_the_model_step(binary, base, port, timeout)
         if not retry_setup():
             return code
 
@@ -2466,7 +2476,7 @@ def main():
         if not math.isfinite(args.discovery_timeout) or args.discovery_timeout <= 0:
             raise SetupError('discovery timeout must be positive')
         if args.sandbox_step:
-            raise SystemExit(sandbox_step(args.binary, args.base_path, args.port))
+            raise SystemExit(sandbox_step(args.binary, args.base_path, args.port, args.discovery_timeout))
         if args.journey:
             raise SystemExit(journey(args.binary, args.base_path, args.port, args.discovery_timeout, args.resume))
         if args.workspace_check:

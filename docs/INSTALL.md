@@ -212,8 +212,8 @@ checksum stops the install.
 
 `--no-wizard` skips model selection. `--provider <id>` selects a configured
 provider for automation. The interactive wizard lets you select several
-connections and models, then choose which imp should try first and the fallback
-order. It stores environment variable names for API credentials, never their values.
+connections and models, then choose the workspace's default connection and the
+fallback order. It stores environment variable names for API credentials, never their values.
 
 ## First-install wizard
 
@@ -413,14 +413,12 @@ already signed in. Other ways in, and the errors people meet, are in
 
 ### Talking to `imp` by voice (macOS)
 
-The setup journey offers **3 · Give imp a voice (optional)** between the model
-connection and the sandbox. **Skip voice setup** goes straight to the sandbox
-step. **Choose a local voice** loads the system voices. Speaking uses `say`,
-which every Mac has. Hearing is a separate choice and needs `whisper-cli`, a
-1.6GB model file, and `sox` for the microphone. Setup offers all three.
+Setup does not ask about voice. Speaking uses `say`, which every Mac has.
+Hearing is a separate choice and needs `whisper-cli`, a 1.6GB model file, and
+`sox` for the microphone.
 
-Outside the journey, choose the voice from the list `say` prints. A name that
-is not in that list is refused and nothing is written:
+Choose the voice from the list `say` prints. A name that is not in that list is
+refused and nothing is written:
 
 ```bash
 masc voice-local-setup --base-path "$HOME/masc-workspace" --list-voices
@@ -454,20 +452,17 @@ start, and the TUI does not play it. Nothing plays on this computer while
 
 For an MCP-only server, use `masc start --base-path "$HOME/masc-workspace"` and follow the [client setup](../README.md#mcp-client-setup).
 
-### Giving `imp` a browser and a GitHub login
+### Giving a Keeper a browser and a GitHub login
 
-After the sandbox, the setup journey asks **5 · Give imp tools (optional)**. It is
-one checklist. The GitHub and Web search rows start marked; the ego lite
-row, the z.ai row and the SearXNG row do not.
-Nothing is installed or written until you confirm it. Unmark every row to continue without any of them (on a terminal
-that shows numbers, type `0`).
+Setup does not ask about these tools. Each one is its own command, listed
+below; run it after setup, once a Keeper needs the tool.
 
-- **GitHub.** Once `masc setup` creates `imp`, approve a one-time code or choose
-  **Use a login from gh**. That choice checks the existing login and shows the
-  account, the token's scopes and where it is stored before asking you to share
-  it. `imp` then pushes and opens pull requests as that account. Revoking or
-  refreshing the copied token on this computer disconnects `imp`.
-- **Web search.** Runs `masc web-search-setup --base-path <workspace>`, which
+- **GitHub.** `masc keeper-github login --keeper <name>` shows a one-time code
+  to approve. `masc keeper-github set-token --keeper <name>` reads a token from
+  standard input, such as the output of `gh auth token`. The Keeper then pushes
+  and opens pull requests as that account. Revoking or refreshing the copied
+  token on this computer disconnects the Keeper.
+- **Web search.** `masc web-search-setup --base-path <workspace>`
   writes nothing. It prints each provider's state, the search order a call would
   use now, and the variable to export for a provider that has no key. A key is
   never created or stored: the server reads it from its own environment. The
@@ -475,61 +470,51 @@ that shows numbers, type `0`).
   that is already running keeps the one it has. After exporting a key where the
   server starts, run the command again. `masc web-search-setup --searxng-url
   <url>` is a different run: it writes `[web_search]` into `runtime.toml`.
-  The next two rows are those writes, offered as choices.
-- **z.ai web search (not marked).** Shown only when `ZAI_API_KEY` is set where the
-  setup runs. The GLM models read the same variable. Confirming it runs
-  `masc web-search-setup --provider zai`, which sets `web_search.provider = "zai"`
+  The next two entries are such writes.
+- **z.ai web search.** The server reads `ZAI_API_KEY` from its environment, and
+  the GLM models read the same variable.
+  `masc web-search-setup --provider zai` sets `web_search.provider = "zai"`
   and replaces a provider set there. z.ai is then tried first and the other
   providers follow in their usual order. If `web_search.provider_order` is set,
   it decides the order and the choice changes nothing. Each search spends the
   search allowance of that GLM Coding Plan. The key is not stored: the server
   reads it from its environment.
-- **SearXNG (not marked).** Choose **Use an HTTP(S) URL** to save the base URL
-  of an instance that serves JSON searches. Press Enter with an empty field
-  to check the saved address. Setup verifies the endpoint with an HTTP search.
-  SearXNG uses no API key.
-
-  Choose **Start a local Docker instance** when you want setup to provision
-  one. Setup uses the workspace's saved address or proposes
-  `http://127.0.0.1:8888` if the key is unset. It verifies the JSON endpoint
-  after startup. See the
-  [local Docker actions](ENV-CONTRACT.md#4-websearch-provider-selection-boot_static-seed-request-time-read)
-  for supported addresses and container behavior.
+- **SearXNG.** `masc web-search-setup --searxng-url <url>` saves the base URL
+  of an instance that serves JSON searches, and `--check-searxng` checks the
+  saved address with an HTTP search. SearXNG uses no API key. To start a local
+  instance in Docker, see the paragraph after the commands and the
+  [local Docker actions](ENV-CONTRACT.md#4-websearch-provider-selection-boot_static-seed-request-time-read).
 
   With its address saved, SearXNG is tried before the providers that need a
   key, and behind a provider named in `web_search.provider`. An explicit
   `web_search.provider_order` outranks both.
 
-- **ego lite (not marked).** Selecting this row runs
-  `masc browser-lane-setup --mode ego`. It uses the browser saved in
-  `[browser.live.ego]` or discovers `ego-browser` for a new connection. If
-  setup cannot connect, you can choose **Install or update ego lite**.
-  Setup writes the browser and no Space. Declare the Space the browser Add-on
+- **ego lite.** `masc browser-lane-setup --mode ego` uses the browser saved in
+  `[browser.live.ego]` or discovers `ego-browser` for a new connection.
+  It writes the browser and no Space. Declare the Space the browser Add-on
   serves as the `[browser.live.ego.space]` table in `runtime.toml`, with the
   Profile it lives in (`name` and `profile`), or `agent_space_id` for an existing
   agent Space, or `operator_space_id` for a Space you made, which the Keeper claims
-  when asked. The Add-on does not start until one is declared. `imp` sees only the
+  when asked. The Add-on does not start until one is declared. The Keeper sees only the
   tabs in that space, and clicks and types only on the pages it opened there.
-  Those pages share the cookies of your ego lite profile, so `imp` reads and
+  Those pages share the cookies of your ego lite profile, so the Keeper reads and
   acts as you on the sites you are logged in to. The server reads the table when it starts, so a server that is
-  already running needs a restart, and the journey says so.
-
-Quick setup shows the optional tools and their commands for later.
+  already running needs a restart, and the command says so.
 
 ```bash
-# ego lite row: a task space in your ego lite
+# ego lite: a task space in your ego lite
 masc browser-lane-setup --mode ego --base-path "$HOME/masc-workspace"
-# Web search row: which providers have a key (writes nothing)
+# Web search: which providers have a key (writes nothing)
 masc web-search-setup --base-path "$HOME/masc-workspace"
-# z.ai row: z.ai is tried first for web search (reads ZAI_API_KEY from the server's environment)
+# z.ai: z.ai is tried first for web search (reads ZAI_API_KEY from the server's environment)
 masc web-search-setup --provider zai --base-path "$HOME/masc-workspace"
 # Connect and check an existing SearXNG endpoint
 masc web-search-setup --searxng-url https://search.example.com --base-path "$HOME/masc-workspace"
 masc web-search-setup --check-searxng --base-path "$HOME/masc-workspace"
-# GitHub row: share a chosen gh login with imp (token on standard input)
-gh auth token | masc keeper-github set-token --keeper imp --base-path "$HOME/masc-workspace"
-# GitHub row: a one-time code you approve
-masc keeper-github login --keeper imp --base-path "$HOME/masc-workspace"
+# GitHub: share a gh login with a Keeper (token on standard input)
+gh auth token | masc keeper-github set-token --keeper <name> --base-path "$HOME/masc-workspace"
+# GitHub: a one-time code you approve
+masc keeper-github login --keeper <name> --base-path "$HOME/masc-workspace"
 ```
 
 Pass the workspace server's `--port` to `web-search-setup` if you selected a

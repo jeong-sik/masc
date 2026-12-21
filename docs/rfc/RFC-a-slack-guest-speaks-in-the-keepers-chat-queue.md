@@ -274,7 +274,7 @@ type person =
 - 손님 턴은 Keeper 의 도구를 다 쓴다. 손님 walk 는 도구가 없었다.
   - 운영 Keeper 는 masc 도구와 선언한 내장 도구 등급을 쓴다. `Native_full`(Yolo) Keeper 의 내장 도구는 승인 게이트를 거치지 않는다(`runtime_claude_code.mli:62-66`). 그런 Keeper 의 손님은 호스트에서 내장 도구로 일을 시킬 수 있다.
   - 채널 허락은 그 채널에 글을 쓰는 사람 모두를 손님으로 만든다. 사람 허락보다 넓다.
-  - 개인 Keeper 의 손님 턴은 주인 Slack 턴과 같은 도구를 쓴다.
+  - 개인 Keeper 의 손님 턴은 내장 도구를 주인 Slack 턴과 같이 쓰고, MASC 도구는 받지 않는다. 주인의 턴이 받는 보드 읽기 도구 셋은 턴을 시킨 요청의 범위에 `read_state` 가 있을 때만 준다(RFC `a-persons-keeper-runs-on-the-engine` §3.8). 손님의 요청에는 범위가 없다.
   - 운영 Keeper 의 위임·배포 승인처럼 안내문으로만 지키던 규칙도 손님 턴에서는 Patchbay 규칙이 막는다(§4). 프롬프트에 손님 규칙을 더하지 않는다.
 - 운영 Keeper 의 손님 턴은 운영 턴이라 Keeper 기억을 읽고(`keeper_agent_run.ml:991-992`), 막히면 예비 lane 으로 넘친다(`keeper_turn_driver.ml:364-368`).
 - 손님이 올린 파일도 도구가 있는 턴에 들어간다.

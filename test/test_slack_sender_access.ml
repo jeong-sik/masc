@@ -408,11 +408,13 @@ let turn_owner ?route keeper =
   with
   | Ok (Keeper_turn_driver.Person_keeper_turn { owner; _ }) ->
     "person " ^ Authz_types.User_id.to_string owner
+  | Ok (Keeper_turn_driver.Person_keeper_guest_turn { owner; _ }) ->
+    "guest of " ^ Authz_types.User_id.to_string owner
   | Ok (Keeper_turn_driver.Fleet_keeper_turn _) -> "fleet"
   | Ok (Keeper_turn_driver.Fork_walk _) -> "fork"
   | Ok (Keeper_turn_driver.Patch_walk _) -> "patch walk"
   | Ok Keeper_turn_driver.One_shot_walk -> "one-shot"
-  | Ok (Keeper_turn_driver.Guest_walk (Person_host _ | Operator_host _)) -> "guest"
+  | Ok (Keeper_turn_driver.Guest_walk (Person_host _ | Operator_host _)) -> "guest walk"
   | Error (_ : Agent_core.Error.t) -> "refused"
 ;;
 
@@ -448,14 +450,24 @@ let an_unlink_while_the_message_waits_stops_the_turn () =
     check string "unlinked before it started" "refused" (turn_owner ~route person_keeper))
 ;;
 
-(* A person Keeper does not take a guest's turn yet: a queued message of an
-   account that is now its guest starts no turn. *)
-let a_guest_s_message_starts_no_turn () =
+(* A person Keeper's guest opens a turn of that Keeper, which asks for its
+   accounts as the owner's guest; a grant revoked while the message waits
+   opens none (RFC a-slack-guest-speaks-in-the-keepers-chat-queue §3.4). *)
+let a_guest_s_message_is_a_guest_turn_of_the_owner_s_keeper () =
   with_installation (fun t ->
     grant t ~author:t.worker_user_id ~keeper:person_keeper (person_subject "U0STRANGER");
     check string "the gate sees a guest" "guest"
       (code (decide t ~place:A.Direct_message ~keeper:person_keeper "U0STRANGER"));
-    check string "the turn" "refused" (turn_owner ~route:(dm_route "U0STRANGER") person_keeper))
+    check string "the turn" ("guest of " ^ Authz_types.User_id.to_string t.worker_user_id)
+      (turn_owner ~route:(dm_route "U0STRANGER") person_keeper);
+    (match
+       Authz_slack_guest.revoke t.zone ~author:t.worker_user_id
+         (get (Authz_types.Slack_guest_grant_id.of_string ("grant-" ^ person_keeper)))
+     with
+     | Ok () -> ()
+     | Error error -> failf "the revoke was refused: %s" (Authz_slack_guest.error_to_string error));
+    check string "the grant revoked before the turn" "refused"
+      (turn_owner ~route:(dm_route "U0STRANGER") person_keeper))
 ;;
 
 (* An Operator Keeper reads its writer too (RFC
@@ -859,6 +871,13 @@ let the_speaker_decides_the_principal () =
       }
   in
   let fleet = Keeper_turn_driver.Fleet_keeper_turn { keeper_name = operator_keeper } in
+  let guest_turn =
+    Keeper_turn_driver.Person_keeper_guest_turn
+      { owner
+      ; keeper_id = get (Authz_types.Keeper_id.of_string "keeper-w")
+      ; engine_name = person_keeper
+      }
+  in
   let never () = fail "asked for what this speaker does not need" in
   let principal ?dashboard_sender ?(accounts_off = never) ?(channel_person = never) walk_owner
       input_speaker =
@@ -885,6 +904,12 @@ let the_speaker_decides_the_principal () =
       check string (label ^ ": another Keeper") "nobody" (principal walk_owner other_keeper);
       check string (label ^ ": an agent session") "nobody" (principal walk_owner agent))
     [ "a person's Keeper", own_keeper; "an Operator Keeper", fleet ];
+  (* A guest's turn of a person's Keeper acts for nobody, the owner
+     included: the guest is no person it may act for. *)
+  List.iter
+    (fun (label, input_speaker) ->
+      check string ("a guest's turn: " ^ label) "nobody" (principal guest_turn input_speaker))
+    [ "the guest", guest_speaker "U0GUEST1"; "a resume", resume ];
   check string "the console of an install without accounts" "operator"
     (principal ~accounts_off:(fun () -> true) fleet dashboard);
   check string "a dashboard person the route does not name" "nobody"
@@ -954,7 +979,13 @@ let a_slack_turn_works_for_the_linked_person () =
     check string "the stranger, now a guest" "nobody"
       (slack_turn ~input_speaker:guest_speaker "U0STRANGER" operator_keeper);
     check string "the owner, their Keeper" (person t.worker_user_id)
-      (slack_turn "U0MEMBER1" person_keeper))
+      (slack_turn "U0MEMBER1" person_keeper);
+    grant t ~author:t.worker_user_id ~keeper:person_keeper (person_subject "U0STRANGER");
+    check string "the stranger, a guest of the owner's Keeper" "nobody"
+      (slack_turn ~input_speaker:guest_speaker "U0STRANGER" person_keeper);
+    check string "a resume of the guest's message" "nobody"
+      (turn_principal ~resumes:(guest_speaker "U0STRANGER") ~route:(dm_route "U0STRANGER")
+         ~input_speaker:(guest_speaker "U0STRANGER") person_keeper))
 ;;
 
 (* The console works for the operator only while the installation runs
@@ -1084,7 +1115,7 @@ let () =
       , [ test_case "the owner's DM" `Quick the_owner_s_slack_message_starts_their_keeper_s_turn
         ; test_case "anyone else" `Quick an_account_that_is_not_the_owner_starts_no_turn
         ; test_case "unlinked while queued" `Quick an_unlink_while_the_message_waits_stops_the_turn
-        ; test_case "a guest" `Quick a_guest_s_message_starts_no_turn
+        ; test_case "a guest" `Quick a_guest_s_message_is_a_guest_turn_of_the_owner_s_keeper
         ; test_case "an Operator Keeper" `Quick an_operator_keeper_s_turn_reads_its_writer
         ; test_case "an unreadable zone" `Quick an_operator_keeper_refuses_a_turn_it_cannot_place
         ; test_case "another connector" `Quick

@@ -260,6 +260,16 @@ type person_turn =
   ; pat : Authz_types.Pat_binding.t
   }
 
+(* A person's Keeper turn that a Slack guest of its owner opened (RFC
+   a-slack-guest-speaks-in-the-keepers-chat-queue §3.4). It is that Keeper's
+   turn in every way but three: it asks for its accounts as the guest's turn,
+   a reading it makes asks the same way, and its principal is nobody. *)
+type person_guest_turn =
+  { owner : Authz_types.User_id.t
+  ; keeper_id : Authz_types.Keeper_id.t
+  ; engine_name : string
+  }
+
 (* The Keeper a guest walk borrows its persona and its Runtime from. The walk
    asks for its accounts as this Keeper, never by the throwaway name the
    walk runs under. *)
@@ -285,6 +295,7 @@ type patch_walk_owner =
 type walk_owner =
   | Fleet_keeper_turn of fleet_turn
   | Person_keeper_turn of person_turn
+  | Person_keeper_guest_turn of person_guest_turn
   | Fork_walk of fork_owner
   | Patch_walk of patch_walk_owner
   | Guest_walk of guest_host
@@ -307,7 +318,8 @@ type walk_start = Runtime_candidate_standing.walk_start =
 let fresh_walk_of = function
   | Fleet_keeper_turn { keeper_name } ->
     Fresh_walk_by (Runtime_candidate_backpressure.keeper_recorder ~keeper_name)
-  | Person_keeper_turn { engine_name; _ } ->
+  | Person_keeper_turn { engine_name; _ }
+  | Person_keeper_guest_turn { engine_name; owner = _; keeper_id = _ } ->
     Fresh_walk_by (Runtime_candidate_backpressure.keeper_recorder ~keeper_name:engine_name)
   (* A guest walk is no cycle of its host Keeper: it records no failed
      attempt, so no mark of its own waits for it to come back. *)
@@ -321,7 +333,8 @@ let keeper_name_of_walk_start = function
 
 let keeper_name_of_walk_owner = function
   | Fleet_keeper_turn { keeper_name } -> Some keeper_name
-  | Person_keeper_turn { engine_name; _ } -> Some engine_name
+  | Person_keeper_turn { engine_name; _ }
+  | Person_keeper_guest_turn { engine_name; owner = _; keeper_id = _ } -> Some engine_name
   | Guest_walk (Person_host { engine_name; owner = _; keeper_id = _ }) -> Some engine_name
   | Fork_walk { keeper_name } | Guest_walk (Operator_host { keeper_name }) -> Some keeper_name
   | Patch_walk { host; patch_id = _; walk_id = _ } -> Some host
@@ -344,6 +357,9 @@ let delivers_masc_tools walk_owner masc_tools =
          Authz_types.Effect.Read_state
          stored_scope.Authz_types.Authorization_scope.allowed_effects
      | Keeper_masc_tools.Full | Keeper_masc_tools.No_tools -> false)
+  (* A guest brings no scope that could hold [read_state], so the owner's
+     Board is not read for them. *)
+  | Person_keeper_guest_turn _ -> false
   (* A patch walk's tools are the closures [run_patch_walk] builds from its
      walk's declaration, the only way a [Patch_walk] owner is made. *)
   | Fleet_keeper_turn _ | Patch_walk _ | One_shot_walk -> Keeper_masc_tools.any masc_tools
@@ -358,8 +374,9 @@ let account_request walk_owner ~runtime_id =
   | Person_keeper_turn { owner; keeper_id; channel; stored_scope; pat; engine_name = _ } ->
     Runtime_account_access.Keeper_turn
       { owner; keeper_id; channel; stored_scope; pat; runtime_id }
+  | Person_keeper_guest_turn { owner; keeper_id; engine_name = _ }
   | Guest_walk (Person_host { owner; keeper_id; engine_name = _ }) ->
-    Runtime_account_access.Guest_walk { owner; keeper_id; runtime_id }
+    Runtime_account_access.Guest_turn { owner; keeper_id; runtime_id }
   | Fork_walk { keeper_name } | Guest_walk (Operator_host { keeper_name }) ->
     Runtime_account_access.Operator_keeper_turn { keeper_name; runtime_id = Some runtime_id }
   (* A patch walk asks for its accounts as its host's turn would, never by
@@ -375,7 +392,8 @@ let with_walk_seat walk_owner ~runtime ~has_remaining_candidates ~on_busy f =
   match walk_owner with
   | Fork_walk _ ->
     Keeper_turn_account.with_account_seat ~has_remaining_candidates ~runtime ~on_busy f
-  | Fleet_keeper_turn _ | Person_keeper_turn _ | Patch_walk _ | Guest_walk _ | One_shot_walk -> f ()
+  | Fleet_keeper_turn _ | Person_keeper_turn _ | Person_keeper_guest_turn _ | Patch_walk _
+  | Guest_walk _ | One_shot_walk -> f ()
 
 (* Only an operator Keeper's own turn goes on into the spare lane. A person's
    Keeper runs only on its owner's runtimes, a fork walk, a patch walk and a
@@ -385,8 +403,8 @@ let with_walk_seat walk_owner ~runtime ~has_remaining_candidates ~on_busy f =
    (RFC a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told). *)
 let spill_of_walk_owner = function
   | Fleet_keeper_turn _ -> Runtime.Operator_keeper_spill
-  | Person_keeper_turn _ | Fork_walk _ | Patch_walk _ | Guest_walk (Person_host _ | Operator_host _)
-  | One_shot_walk ->
+  | Person_keeper_turn _ | Person_keeper_guest_turn _ | Fork_walk _ | Patch_walk _
+  | Guest_walk (Person_host _ | Operator_host _) | One_shot_walk ->
     Runtime.Own_assignment_only
 
 (* Why a walk reached a spare candidate, written in the one log line the walk
@@ -405,14 +423,16 @@ let spare_entry_to_string = function
 (* The request of a reading the walk makes on no Runtime, such as an
    attachment it transcribes: a Keeper's turn asks as that Keeper, a guest
    walk as its host, and a one-shot walk as the operator, as the walk itself
-   does. A guest walk of a person's Keeper names the walk's Runtime; the
-   access refuses it every client of the host, whichever Runtime it names. *)
+   does. A guest's turn of a person's Keeper, and a guest walk of one, names
+   the turn's Runtime; the access refuses it every client of the host,
+   whichever Runtime it names. *)
 let reading_account_request walk_owner ~keeper_name ~runtime_id =
   match walk_owner with
   | Fleet_keeper_turn _ | Person_keeper_turn _ ->
     Runtime_account_access.keeper_tool_request ~keeper_name
+  | Person_keeper_guest_turn { owner; keeper_id; engine_name = _ }
   | Guest_walk (Person_host { owner; keeper_id; engine_name = _ }) ->
-    Runtime_account_access.Guest_walk { owner; keeper_id; runtime_id }
+    Runtime_account_access.Guest_turn { owner; keeper_id; runtime_id }
   | Fork_walk { keeper_name = host_keeper_name }
   | Guest_walk (Operator_host { keeper_name = host_keeper_name })
   | Patch_walk { host = host_keeper_name; patch_id = _; walk_id = _ } ->
@@ -1391,7 +1411,8 @@ let attempt_runtime_candidates
                   ~candidate ~failure
                   ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name))
              attempt_candidate_backpressure
-         | Person_keeper_turn { engine_name; _ } ->
+         | Person_keeper_turn { engine_name; _ }
+         | Person_keeper_guest_turn { engine_name; owner = _; keeper_id = _ } ->
            Option.iter
              (fun candidate ->
                 Runtime_candidate_backpressure.note_failed_attempt_at ~noted_at:observed_at
@@ -2557,14 +2578,16 @@ let walk_input_pairing walk_owner (input_source : Keeper_request_source.t) =
   | Patch_walk _,
     Keeper_request_source.(Keeper_history _ | Sessionless (Fork_snapshot | Completion_review | Slack_guest)) ->
     refused "A patch walk takes only the event its cable plugged in"
-  | (Fleet_keeper_turn _ | Person_keeper_turn _ | One_shot_walk), Sessionless Slack_guest ->
+  | (Fleet_keeper_turn _ | Person_keeper_turn _ | Person_keeper_guest_turn _ | One_shot_walk),
+    Sessionless Slack_guest ->
     refused "Only a guest walk takes the Slack guest input"
-  | (Fleet_keeper_turn _ | Person_keeper_turn _ | One_shot_walk), Sessionless Fork_snapshot ->
+  | (Fleet_keeper_turn _ | Person_keeper_turn _ | Person_keeper_guest_turn _ | One_shot_walk),
+    Sessionless Fork_snapshot ->
     refused "Only a fork takes its private snapshot"
-  | (Fleet_keeper_turn _ | Person_keeper_turn _ | One_shot_walk),
+  | (Fleet_keeper_turn _ | Person_keeper_turn _ | Person_keeper_guest_turn _ | One_shot_walk),
     Keeper_request_source.(Sessionless Patch_walk) ->
     refused "Only a patch walk takes a patch walk's event"
-  | (Fleet_keeper_turn _ | Person_keeper_turn _ | One_shot_walk),
+  | (Fleet_keeper_turn _ | Person_keeper_turn _ | Person_keeper_guest_turn _ | One_shot_walk),
     (Keeper_history _ | Sessionless Completion_review) -> Ok ()
 ;;
 
@@ -2686,7 +2709,8 @@ let run_named
   let required_native_posture =
     match walk_owner with
     | Fork_walk _ | Patch_walk _ -> Some Runtime_native_tools.Native_none
-    | Fleet_keeper_turn _ | Person_keeper_turn _ | Guest_walk _ | One_shot_walk ->
+    | Fleet_keeper_turn _ | Person_keeper_turn _ | Person_keeper_guest_turn _ | Guest_walk _
+    | One_shot_walk ->
       required_native_posture
   in
   let masc_tools_enabled = delivers_masc_tools walk_owner masc_tools in
@@ -2772,7 +2796,7 @@ let run_named
         | Keeper_request_source.Sessionless sessionless -> Keeper_turn_driver_try_provider.Sessionless sessionless
         | Keeper_request_source.Keeper_history { trace_id } ->
           (match walk_owner with
-           | Person_keeper_turn _ | Fork_walk _ | Patch_walk _
+           | Person_keeper_turn _ | Person_keeper_guest_turn _ | Fork_walk _ | Patch_walk _
            | Guest_walk (Person_host _ | Operator_host _) ->
              Keeper_turn_driver_try_provider.Keeper_history
                { trace_id; continuity = No_read_end }

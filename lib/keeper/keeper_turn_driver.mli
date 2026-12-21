@@ -273,6 +273,18 @@ type person_turn =
   ; pat : Authz_types.Pat_binding.t
   }
 
+(** A person's Keeper turn that a Slack guest of its owner opened (RFC
+    a-slack-guest-speaks-in-the-keepers-chat-queue §3.4). It is that
+    Keeper's turn as {!Person_keeper_turn} is, but for three things: it asks
+    for its accounts as {!Runtime_account_access.Guest_turn}, which runs only
+    on the owner's own Runtime; a reading it makes on no Runtime asks the
+    same way; and its principal is nobody, whatever the guest's link. *)
+type person_guest_turn =
+  { owner : Authz_types.User_id.t
+  ; keeper_id : Authz_types.Keeper_id.t
+  ; engine_name : string
+  }
+
 (** The Keeper a guest walk borrows its persona and its Runtime from.
     [Person_host]: a person's Keeper, by its owner, its id and the engine
     name it runs as. [Operator_host]: a Keeper of the operator, by the name
@@ -303,7 +315,7 @@ type patch_walk_owner = private
     turn of [host]: like [One_shot_walk] it records no failed-attempt mark,
     while its 429 and 402 evidence is recorded as any walk's. It asks for its
     accounts as [host], never by the name the walk runs under: a person's
-    Keeper as {!Runtime_account_access.Guest_walk}, which runs only on the
+    Keeper as {!Runtime_account_access.Guest_turn}, which runs only on the
     owner's own Runtime, and an operator's Keeper as
     {!Runtime_account_access.Operator_keeper_turn}. It starts with no tools:
     {!run_named} empties both [tools] and [agent_core_tools] for it, so the
@@ -314,6 +326,7 @@ type patch_walk_owner = private
 type walk_owner =
   | Fleet_keeper_turn of fleet_turn
   | Person_keeper_turn of person_turn
+  | Person_keeper_guest_turn of person_guest_turn
   | Fork_walk of fork_owner
       (** A sessionless computation of a registered operator Keeper.
           The assignment and account belong to this Keeper. The request
@@ -339,7 +352,8 @@ val spill_of_walk_owner : walk_owner -> Runtime.spill
 val delivers_masc_tools : walk_owner -> Keeper_masc_tools.t -> bool
 (** Whether {!run_named} hands this walk the tools it was given, which were
     built for that set. A person's Keeper turn gets them only when the set is
-    [Board_reads] and the request's scope has [read_state]. *)
+    [Board_reads] and the request's scope has [read_state]. A turn that a
+    guest of its owner opened has no scope and gets none. *)
 
 val account_refused : Runtime_account_access.refusal -> Agent_core.Error.t
 (** Converts an account authorization refusal to the non-rotating driver error. *)

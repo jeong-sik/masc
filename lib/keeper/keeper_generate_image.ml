@@ -1035,7 +1035,7 @@ let postcard_target ~keeper ~candidates = function
           An image sibling or host fallback would spend on another binding. *)
        Option.map (fun target -> account, target) (private_image_target runtime)
      | Ok _ | Error _ -> None)
-  | Personal ((Runtime_account_access.Keeper_turn _ | Runtime_account_access.Guest_walk _
+  | Personal ((Runtime_account_access.Keeper_turn _ | Runtime_account_access.Guest_turn _
               | Runtime_account_access.Own_account _ | Runtime_account_access.Operator_call
               | Runtime_account_access.Operator_keeper_turn _), _) ->
     None

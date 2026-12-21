@@ -1443,6 +1443,17 @@ streaming = true
                     ~effects:(Effect_scope.only (Effect.Set.singleton Effect.Invoke_model))
                     Masc.Keeper_masc_tools.Board_reads
                 ];
+              Alcotest.(check (list bool))
+                "a guest's turn of her Keeper gets none of them"
+                [ false; false; false ]
+                (List.map
+                   (Driver.delivers_masc_tools
+                      (Driver.Person_keeper_guest_turn
+                         { owner = alice.user_id
+                         ; keeper_id = alice.keeper_id
+                         ; engine_name = alice.engine_name
+                         }))
+                   Masc.Keeper_masc_tools.[ Full; Board_reads; No_tools ]);
               Alcotest.(check bool) "a Keeper the log does not hold gets none" true
                 (masc_tools "unregistered-keeper" = Masc.Keeper_masc_tools.No_tools);
               let standing reading (person : person_fixture) =

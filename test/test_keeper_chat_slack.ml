@@ -2498,7 +2498,8 @@ let test_production_wiring_task_display_mode_initial_title_and_dm_derivation () 
 
 (* Of the files a tool call named, what the model made goes with the reply; a
    capture and the asker's own upload stay behind. *)
-let accept_files record files =
+let accept_files record ~on_sharing files =
+  on_sharing Slack_rest_client.In_flight;
   Ok (List.mapi (fun i (spec : Slack_rest_client.upload_file_spec) ->
     record spec;
     Printf.sprintf "F%d" (i + 1)) files)
@@ -2651,11 +2652,11 @@ let test_local_media_delivery () =
        let media = List.map (fun filename -> made (document ~filename filename)) names in
        let check_grouped ?fail_at ~expected events =
          let groups = ref [] and receipts = ref [] in
-         let upload_files files =
+         let upload_files ~on_sharing files =
            groups := List.map (fun (file : R.upload_file_spec) -> file.filename) files :: !groups;
            match fail_at with
            | Some (index, failure) when index = List.length !groups -> Error failure
-           | Some _ | None -> accept_files ignore files
+           | Some _ | None -> accept_files ignore ~on_sharing files
          in
          let _, results = run_with ~upload_files
              ~on_visible_reply:(fun ~answer:_ r -> receipts := r :: !receipts) events in
@@ -2683,7 +2684,37 @@ let test_local_media_delivery () =
                  ~expected:(Error Connector_laws.Nothing_visible) one_group : string list list);
        ignore (check_grouped ~fail_at:(1, R.Sharing_failed lost)
                  ~expected:(Error Connector_laws.Possibly_visible) one_group : string list list);
-       let no_upload _ = fail "unexpected upload" in
+       let cancel_at ~batch ~signals expected =
+         let receipts = ref [] and attempts = ref 0 in
+         let pending, mark = Eio.Promise.create () in
+         let upload_files ~on_sharing files =
+           incr attempts;
+           if !attempts < batch then accept_files ignore ~on_sharing files
+           else (
+             List.iter on_sharing signals;
+             Eio.Promise.resolve mark ();
+             Eio.Fiber.await_cancel ())
+         in
+         (match Eio.Switch.run (fun sw ->
+              Eio.Fiber.fork ~sw (fun () ->
+                ignore (run_with ~upload_files
+                  ~on_visible_reply:(fun ~answer r ->
+                    Eio.Fiber.check ();
+                    receipts := (answer, r) :: !receipts) grouped_events));
+              Eio.Promise.await pending;
+              Eio.Switch.fail sw Exit) with
+          | () -> fail "the interrupted turn returned"
+          | exception Exit -> ());
+         check int "no subsequent attempt" batch !attempts;
+         check bool "one protected receipt for the interrupted reply" true
+           (!receipts = [None, Error expected])
+       in
+       cancel_at ~batch:1 ~signals:[] Connector_laws.Nothing_visible;
+       cancel_at ~batch:1 ~signals:[In_flight] Connector_laws.Possibly_visible;
+       cancel_at ~batch:1 ~signals:[In_flight; Rejected_429] Connector_laws.Nothing_visible;
+       cancel_at ~batch:2 ~signals:[] Connector_laws.Possibly_visible;
+       cancel_at ~batch:2 ~signals:[In_flight; Rejected_429] Connector_laws.Possibly_visible;
+       let no_upload ~on_sharing:_ _ = fail "unexpected upload" in
        let base_url = "https://masc.example.com" in
        let uploads = ref [] in
        let local_url = Attachment_store.url_of_id meta.id in
@@ -2767,7 +2798,7 @@ let test_local_media_delivery () =
          let attempted = ref [] in
          let blocks, results =
            run_with ~base_url
-             ~upload_files:(fun files ->
+             ~upload_files:(fun ~on_sharing:_ files ->
                attempted := List.map (fun (file : Slack_rest_client.upload_file_spec) ->
                  file.filename) files :: !attempted;
                Error (Slack_rest_client.Sharing_failed failure))
@@ -2788,7 +2819,7 @@ let test_local_media_delivery () =
          [refusal; unanswered];
        let rel_fallback_blocks, rel_fallback_outcomes =
          run_with
-           ~upload_files:(fun _ ->
+           ~upload_files:(fun ~on_sharing:_ _ ->
              Error Slack_rest_client.(Sharing_failed (refusal_of_code "missing_scope")))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r2b"; thread_id = "t2b" }
            ; Masc.Keeper_chat_events.Image_block
@@ -2804,7 +2835,7 @@ let test_local_media_delivery () =
             rel_fallback_blocks);
        let _media_only_blocks, media_only_outcomes =
          run_with
-           ~upload_files:(fun _ ->
+           ~upload_files:(fun ~on_sharing:_ _ ->
              Error Slack_rest_client.(Sharing_failed (refusal_of_code "missing_scope")))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r2c"; thread_id = "t2c" }
            ; Masc.Keeper_chat_events.Attachment_emitted
@@ -2860,7 +2891,7 @@ let test_local_media_delivery () =
        let merged_titles = ref [] in
        let merged_blocks, merged_outcomes =
          run_with ~base_url:"https://masc.example.com"
-           ~upload_files:(fun files ->
+           ~upload_files:(fun ~on_sharing:_ files ->
              List.iter (fun (file : Slack_rest_client.upload_file_spec) ->
                merged_titles := file.title :: !merged_titles) files;
              Error Slack_rest_client.(Sharing_failed (refusal_of_code "missing_scope")))

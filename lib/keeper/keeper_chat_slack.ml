@@ -1110,7 +1110,20 @@ let adapter_loop_with_transport
   in
   let send_plain ~content = observe_post (send_plain ~content) in
   let send_blocks ~content ~blocks = observe_post (send_blocks ~content ~blocks) in
+  (* From the first upload until the visible receipt, remember what an
+     interruption of the current request would mean. A fresh reservation
+     and a rejected 429 cannot retract a previously shared batch. *)
+  let pending_upload = ref None in
+  let report_interrupted_upload () =
+    match !pending_upload with
+    | None -> ()
+    | Some part ->
+      let prior = Connector_laws.combine_effect !evidence part in
+      pending_upload := None;
+      on_visible_reply ~answer:None (Error (Connector_laws.failure_after prior))
+  in
   let on_visible_reply ~answer result =
+    pending_upload := None;
     on_visible_reply ~answer
       (Result.map_error (fun _ -> Connector_laws.failure_after !evidence) result)
   in
@@ -1262,7 +1275,15 @@ let adapter_loop_with_transport
       | Upload_batch (first, rest) ->
         match upload_files with
         | None -> Error (Slack_rest_client.Staging_failed (Other "upload transport unavailable"))
-        | Some share -> share (first :: rest)
+        | Some share ->
+          let on_sharing = function
+            | Slack_rest_client.In_flight -> pending_upload := Some Connector_laws.Uncertain
+            | Rejected_429 -> pending_upload := Some No_evidence
+          in
+          pending_upload := Some No_evidence;
+          let outcome = share ~on_sharing (first :: rest) in
+          pending_upload := Some No_evidence;
+          outcome
     in
     let record uploaded group =
       let result =
@@ -2371,6 +2392,13 @@ let adapter_loop_with_transport
             [], false
           | Include_media -> List.rev !acc_blocks, flush_pending_media ()
         in
+        (* A later answer request interrupted before returning its result
+           may also be visible. Cleanup by itself never shares a file. *)
+        (match !pending_upload, final.projection, event_blocks with
+         | None, _, _ | Some _, (Some Keeper_chat_blocks.Connector_no_visible_reply | None), [] -> ()
+         | Some _, (Some (Connector_text _ | Connector_status _)), _
+         | Some _, (Some Connector_no_visible_reply | None), _ :: _ ->
+           pending_upload := Some Uncertain);
         let result, visible =
           match final.projection with
           | Some (Keeper_chat_blocks.Connector_text reply) ->
@@ -2684,7 +2712,8 @@ let adapter_loop_with_transport
   | () -> ()
   | exception exn ->
     let backtrace = Printexc.get_raw_backtrace () in
-    Eio.Cancel.protect close_interrupted;
+    Eio.Cancel.protect (fun () ->
+      Fun.protect ~finally:close_interrupted report_interrupted_upload);
     Printexc.raise_with_backtrace exn backtrace
 
 let stream_recipient ~direct_messages_team_id ~team_id ~user_id =
@@ -2744,8 +2773,8 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
     match base_path with
     | None -> None
     | Some _ ->
-      Some (fun files ->
-        Slack_rest_client.upload_files ~authorize ~clock
+      Some (fun ~on_sharing files ->
+        Slack_rest_client.upload_files ~on_sharing ~authorize ~clock
           ~timeout_sec:(Env_config_slack.upload_timeout_sec ()) ~token
           ~channel_id:channel ?thread_ts ~files ())
   in

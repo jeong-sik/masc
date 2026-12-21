@@ -66,6 +66,20 @@ let lines = function
   | Error _ -> fail "expected a readable message"
 ;;
 
+let test_components_in_quoted_reply () =
+  let referenced = `Assoc
+      [ "id", `String target_id
+      ; "author", `Assoc [ "id", `String "500000000000000005" ]
+      ; "flags", `Int Discord_message_body.components_v2
+      ; "components", `List [
+          `Assoc [ "type", `Int 10; "content", `String "요약\n다음 줄" ];
+          `Assoc [ "type", `Int 2; "custom_id", `String "hidden" ] ] ]
+  in
+  let rendered = lines (read ~referenced ()) in
+  check (list string) "quote text display even without a content field"
+    [ "> 요약"; "> 다음 줄" ] (List.drop 1 rendered)
+;;
+
 let test_reply_is_quoted_line_by_line () =
   let rendered =
     lines
@@ -1263,7 +1277,8 @@ let () =
   run
     "discord turn context"
     [ ( "reply"
-      , [ test_case "quoted line by line" `Quick test_reply_is_quoted_line_by_line
+      , [ test_case "components in a quoted reply" `Quick test_components_in_quoted_reply
+        ; test_case "quoted line by line" `Quick test_reply_is_quoted_line_by_line
         ; test_case "quoted lines carry their writers" `Quick
             test_quoted_lines_carry_their_writers
         ; test_case "reply to the bot account" `Quick

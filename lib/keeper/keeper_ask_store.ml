@@ -12,6 +12,12 @@ let ensure_ask_dir ~base_path =
   let (_ : string) = Keeper_fs.ensure_dir (ask_dir base_path) in
   ()
 
+type admission_failure =
+  | Queue_unavailable of string
+  | Permission_denied
+  | Source_changed
+  | Cannot_verify
+
 type answer_failure =
   | Ask_not_found of { ask_id : string }
   | Already_answered of {
@@ -22,7 +28,7 @@ type answer_failure =
   | Already_withdrawn of { reason : string; withdrawn_at : float }
   | Rejected of Keeper_ask.invalid_answer list
   | Store_failed of string
-  | Admission_failed of string
+  | Admission_failed of admission_failure
   | Answer_recorded_unconfirmed of { detail : string }
 
 type read_error =
@@ -55,7 +61,10 @@ let answer_failure_to_string = function
   | Rejected errors ->
       String.concat "; " (List.map Keeper_ask.invalid_answer_to_string errors)
   | Store_failed detail -> "store failed: " ^ detail
-  | Admission_failed detail -> "answer admission failed; nothing recorded: " ^ detail
+  | Admission_failed (Queue_unavailable detail) -> "answer queue unavailable: " ^ detail
+  | Admission_failed Permission_denied -> "the responder does not have permission to answer"
+  | Admission_failed Source_changed -> "the original question message changed"
+  | Admission_failed Cannot_verify -> "the question or responder could not be verified"
   | Answer_recorded_unconfirmed { detail } ->
       "answer append committed but canonical answer could not be confirmed: " ^ detail
 

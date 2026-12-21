@@ -1976,7 +1976,7 @@ let respond_to_interaction ~clock ~token ~base_path interaction =
   | Unconfirmed -> Log.Discord.warn "Discord question acknowledgement unconfirmed"
   | Deferred submission ->
     let channel_id = submission.channel_id in
-    let binding =
+    let binding () =
       match Discord_interaction.parent_channel_id interaction with
       | Some _ as parent_channel_id ->
         State.resolve_keeper_for_recorded_channel_result ~channel_id ~parent_channel_id
@@ -1984,13 +1984,22 @@ let respond_to_interaction ~clock ~token ~base_path interaction =
       | None -> State.resolve_keeper_for_channel_result ~channel_id ~guild_id:submission.guild_id
     in
     let outcome =
-      match binding with
+      match binding () with
       | Error error ->
         log_binding_lookup_failure ~channel_id error;
         Answer.Retry
       | Ok None -> Answer.Not_this_message
-      | Ok (Some binding) ->
-        Answer.discord ~base_path ~keeper_name:binding.keeper_name ~now:(Eio.Time.now clock) submission
+      | Ok (Some current) ->
+        let keeper_name = current.keeper_name in
+        let bound () =
+          match binding () with
+          | Error error ->
+            log_binding_lookup_failure ~channel_id error;
+            Error ()
+          | Ok None -> Ok false
+          | Ok (Some active) -> Ok (String.equal active.keeper_name keeper_name)
+        in
+        Answer.discord ~base_path ~keeper_name ~bound ~now:(Eio.Time.now clock) submission
     in
     let notice = Answer.notice outcome in
     let notify () =

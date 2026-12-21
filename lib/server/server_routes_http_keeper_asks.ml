@@ -15,7 +15,10 @@ let ask_answer_failure_status = function
   | Keeper_ask_store.Ask_not_found _ -> `Not_found
   | Keeper_ask_store.Already_answered _ | Keeper_ask_store.Already_withdrawn _ -> `Conflict
   | Keeper_ask_store.Rejected _ -> `Bad_request
-  | Keeper_ask_store.Store_failed _ | Keeper_ask_store.Admission_failed _
+  | Keeper_ask_store.Admission_failed Permission_denied -> `Forbidden
+  | Keeper_ask_store.Admission_failed Source_changed -> `Conflict
+  | Keeper_ask_store.Admission_failed Cannot_verify -> `Service_unavailable
+  | Keeper_ask_store.Store_failed _ | Keeper_ask_store.Admission_failed (Queue_unavailable _)
   | Keeper_ask_store.Answer_recorded_unconfirmed _ -> `Internal_server_error
 
 let ask_already_answered_response ~ask_id ~answers ~answered_at =

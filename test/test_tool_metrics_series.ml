@@ -318,6 +318,33 @@ let test_long_calls_are_counted_per_bucket_and_per_tool () =
 (* The retained snapshot's p50 and p95 come from [Tool_metrics]. A series over
    the same calls has to report the same numbers, or the same tool reads
    differently on two panels. *)
+let test_extracted_tool_ranks () =
+  let open Tool_rank_laws in
+  let check_rank percentile divisor count =
+    let expected =
+      if count <= 0 then None
+      else
+        (* p = 1 - 1/divisor. Round the omitted tail downward on a tie.
+           Splitting the remainder also handles [max_int]. *)
+        let last = count - 1 in
+        let tail = last / divisor + Bool.to_int (last mod divisor > divisor / 2) in
+        Some (last - tail)
+    in
+    Alcotest.(check (option int)) "ascending rank" expected (rank percentile count)
+  in
+  List.iter (fun (p, divisor) ->
+    for residue = 0 to divisor do
+      check_rank p divisor residue;
+      check_rank p divisor (max_int - residue)
+    done)
+    [P50, 2; P95, 20; P99, 100];
+  let cut = max_int - 1 in
+  Alcotest.(check bool) "both positions precede the boundary" true
+    (route 0 (cut - 1) cut = Lower);
+  Alcotest.(check bool) "cut belongs to the upper half" true (route cut max_int cut = Upper);
+  Alcotest.(check bool) "one position on each side" true (route 0 cut cut = Split)
+;;
+
 let test_percentiles_match_tool_metrics () =
   let random = Random.State.make [| 0x5e51e5; 0x32009 |] in
   let durations = List.init 5_000 (fun _ -> Float.of_int (Random.State.int random 10_000)) in
@@ -1360,6 +1387,8 @@ let () =
             `Quick
             test_long_calls_are_counted_per_bucket_and_per_tool
         ; Alcotest.test_case "percentiles match Tool_metrics" `Quick test_percentiles_match_tool_metrics
+        ; Alcotest.test_case "extracted ranks and split at the integer boundary" `Quick
+            test_extracted_tool_ranks
         ; Alcotest.test_case "top tools are ordered by time spent" `Quick test_top_tools_are_ordered_by_time_spent
         ; Alcotest.test_case "names parse into closed types" `Quick test_names_parse_into_closed_types
         ; Alcotest.test_case

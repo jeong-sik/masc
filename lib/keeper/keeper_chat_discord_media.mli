@@ -1,5 +1,6 @@
-(** Rich payload of one selected attempt. Nothing is posted before
-    settlement, and the next attempt starts with an empty payload. *)
+(** Rich payload of one selected attempt. The adapter sends these writes
+    at [Run_finished] before reporting the delivery result. A new attempt
+    starts with an empty payload. *)
 type t
 
 type destination =
@@ -19,4 +20,5 @@ val audio : t -> token:string -> message_text:string -> unit
 val embed : t -> Discord_rest_client.embed -> unit
 (** A text-derived image or link can only add a remote embed. It cannot
     authorize an upload of local bytes. *)
+
 val finish : t -> write list

@@ -33,7 +33,11 @@ let add ~max_files batch incoming =
   let id = incoming.dedup_key in
   match By_id.find_opt id batch.entries with
   | Some item ->
-    let item = match item.title with Some _ -> item | None -> { item with title = incoming.title } in
+    let item =
+      match item.title with
+      | Some _ -> item
+      | None -> { item with title = incoming.title }
+    in
     Ok { batch with entries = By_id.add id item batch.entries }
   | None when By_id.cardinal batch.entries >= max_files -> Error File_count
   | None ->
@@ -231,7 +235,18 @@ let load_local_attachment ~base_path ~keeper_name ~title token =
                  ~id_or_sha256:meta.sha256
              with
              | Error error -> Error (Store_failed (Attachment_store.get_error_to_string error))
-             | Ok false -> Error Not_readable_by_keeper
+             | Ok false ->
+               (* A durable file can only have disappeared between reads.
+                  On an ephemeral file, distinguish a missing permission
+                  from a pin whose storage could not be read. *)
+               (match meta.retention with
+                | Attachment_store.Durable -> Error Not_stored
+                | Ephemeral _ ->
+                  match Attachment_store.check_ephemeral_pin store
+                          ~keeper:keeper_name ~sha256:meta.sha256 with
+                  | Error detail -> Error (Store_failed detail)
+                  | Ok false -> Error Not_readable_by_keeper
+                  | Ok true -> Error (Store_failed "attachment access changed during read"))
              | Ok true ->
                (match Attachment_store.get_bytes_by_sha256 store ~sha256:meta.sha256 with
                 | Error error ->
@@ -255,7 +270,7 @@ let load_local_attachment ~base_path ~keeper_name ~title token =
                          | None -> "")
                   in
                   Ok
-                    { dedup_key = "att:" ^ meta.sha256
+                    { dedup_key = meta.sha256
                     ; filename
                     ; title
                     ; content_type = meta.mime_type
@@ -284,7 +299,7 @@ let read_attachment ~base_path ~keeper_name ~title token =
 let reply_attachment ~batch ~base_path ~keeper_name ~title token =
   let existing =
     match Attachment_store.parse_id_or_sha256 (String.trim token) with
-    | Ok sha -> By_id.find_opt ("att:" ^ sha) batch.entries
+    | Ok sha -> By_id.find_opt sha batch.entries
     | Error _ -> None
   in
   match existing with
@@ -302,25 +317,24 @@ let load_local_audio_clip ~batch ~base_path ~keeper_name ~message_text token =
     | Ok _ -> reply_attachment ~batch ~base_path ~keeper_name ~title token
     | Error _ -> Unavailable "invalid voice clip reference"
   else
-    let dedup_key = "audio:" ^ token in
-    match By_id.find_opt dedup_key batch.entries with
-    | Some found -> Ready { found with title }
-    | None ->
-      let dir =
-        Filename.concat
-          (Common.masc_dir_from_base_path ~base_path)
-          Voice_bridge_core.audio_dirname
-      in
-      Systhread_host.run ~label:__FUNCTION__ (fun () ->
-        match Voice_bridge_core.find_clip ~dir ~token with
-        | None -> Unavailable "voice clip is no longer stored"
-        | Some (path, format) ->
-          match load_bounded_regular_file ~max_bytes:(Attachment_store.max_bytes ()) path with
-          | None -> Unavailable "failed to read voice clip within the local byte limit"
-          | Some bytes ->
-            Ready
-              { dedup_key
-              ; filename = Voice_bridge_core.clip_attachment_filename format
-              ; title
-              ; content_type = Voice_bridge_core.clip_content_type format
-              ; bytes })
+    let dir =
+      Filename.concat
+        (Common.masc_dir_from_base_path ~base_path)
+        Voice_bridge_core.audio_dirname
+    in
+    Systhread_host.run ~label:__FUNCTION__ (fun () ->
+      match Voice_bridge_core.find_clip ~dir ~token with
+      | None -> Unavailable "voice clip is no longer stored"
+      | Some (path, format) ->
+        match load_bounded_regular_file ~max_bytes:(Attachment_store.max_bytes ()) path with
+        | None -> Unavailable "failed to read voice clip within the local byte limit"
+        | Some bytes ->
+          (* The voice tool can also emit the same recording as an
+             attachment. Use the store's content identity for both forms. *)
+          let dedup_key = Agent_core_sha256.(to_hex (digest_string bytes)) in
+          Ready
+            { dedup_key
+            ; filename = Voice_bridge_core.clip_attachment_filename format
+            ; title
+            ; content_type = Voice_bridge_core.clip_content_type format
+            ; bytes })

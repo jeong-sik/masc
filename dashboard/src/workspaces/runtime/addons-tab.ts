@@ -387,7 +387,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const loadCatalog = async () => {
     if (!hasAddonMemberAccess()) return
-    catalogAbortRef.current?.abort()
+    closeCatalog()
     const ctrl = new AbortController()
     catalogAbortRef.current = ctrl
     const startEpoch = currentSessionEpoch()
@@ -763,8 +763,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }, [epoch, props.entityId, linkRequest, showPast, selectedModuleId, selectedId, selectedModule?.id,
     attachedSelectId, createdSelectSourcePath, preview, attachRunId, bindingText, creating, rackError])
 
-  const handlePreviewManifest = async (manifestPath: string) => {
+  const handlePreviewManifest = async (entry: CatalogPackage) => {
     if (!hasAddonMemberAccess()) return
+    const manifestPath = entry.manifest_path
     previewAbortRef.current?.abort()
     verifiedPreview.current = null
     setPreview(null)
@@ -779,7 +780,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
     )
     if (!mountedRef.current || !isEpochCurrent(startEpoch) || ctrl.signal.aborted) return
     setPreviewPending(false)
-    if (res.ok && res.value.manifest_path !== manifestPath) {
+    if (res.ok && (res.value.manifest_path !== manifestPath || res.value.package.id !== entry.id
+      || res.value.package.revision !== entry.revision)) {
       setBanner({ kind: 'err', text: '선택한 패키지와 미리보기가 다릅니다. 목록을 다시 확인하세요.' })
     } else if (res.ok) {
       verifiedPreview.current = res.value
@@ -814,6 +816,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     try {
       const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/attach', {
         manifest_path: manifestPath,
+        expected_package: { id: target.package.id, revision: target.package.revision },
         run_id: attachRunId.trim() || 'default',
         binding: parsed.binding,
       })
@@ -1197,7 +1200,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
             등록 설정
           </button>
         `}
-        <button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', whiteSpace: 'nowrap' }} onClick=${() => void handlePreviewManifest(entry.manifest_path)}>
+        <button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', whiteSpace: 'nowrap' }} onClick=${() => void handlePreviewManifest(entry)}>
           미리보기
         </button>
       </div>
@@ -1754,7 +1757,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                     <span style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>⚠ 이미지를 확인할 수 없음 · ${catalogImageIssue(entry)}</span>
                     <span className="mono" style=${{ color: 'var(--fg-2)', overflowWrap: 'anywhere' }}>${entry.manifest_path}</span>
                   </span>
-                  <button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', flexShrink: 0, whiteSpace: 'nowrap' }} onClick=${() => void handlePreviewManifest(entry.manifest_path)}>
+                  <button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', flexShrink: 0, whiteSpace: 'nowrap' }} onClick=${() => void handlePreviewManifest(entry)}>
                     미리보기
                   </button>
                 </div>

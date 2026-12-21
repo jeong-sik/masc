@@ -40,7 +40,7 @@ describe('decodePackagePreview', () => {
     const schema = { type: 'object', required: ['sources'] }
     expect(decodePackagePreview(preview(schema))).toEqual({
       manifest_path: manifestPath,
-      package: { title: 'Workspace curator', binding_schema: schema },
+      package: { id: 'workspace-curator', revision: '0.1.7', title: 'Workspace curator', binding_schema: schema },
       execution: { kind: 'container', imageIssue: null },
     })
   })

@@ -17,6 +17,8 @@ export const EMPTY_BINDING_TEXT = '{\n  "sources": []\n}'
 export interface PackagePreview {
   readonly manifest_path: string
   readonly package: {
+    readonly id: string
+    readonly revision: string
     readonly title: string
     /** `[interface] binding_schema`: an object schema, or null when the package gives none. */
     readonly binding_schema: Readonly<Record<string, unknown>> | null
@@ -41,6 +43,8 @@ export function decodePackagePreview(raw: unknown): PackagePreview {
   return {
     manifest_path: expectRequiredStringField(record, 'manifest_path', PREVIEW_CONTEXT),
     package: {
+      id: expectRequiredStringField(pkg, 'id', `${PREVIEW_CONTEXT} package`),
+      revision: expectRequiredStringField(pkg, 'revision', `${PREVIEW_CONTEXT} package`),
       title: expectRequiredStringField(pkg, 'title', `${PREVIEW_CONTEXT} package`),
       binding_schema: schema,
     },

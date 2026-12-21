@@ -2,6 +2,7 @@ import { bindArrangementPort } from './arrangement-port.mjs'
 import { arrangementPanel } from './arrangement-panel.mjs'
 import { barsSelection, selectionBar, selectionSpan, proposalAudition } from './proposal-audition.mjs'
 import { keeperAccessPanel } from './keeper-access.mjs'
+import { applySourceEdits, performanceMidi, validatePartRoutes } from '../studio-performance.mjs'
 import { pianoRoll, pitchName, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks, stepOccupancy, editOverlaps, tieTarget } from './piano-roll.mjs'
 
 const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
@@ -496,8 +497,9 @@ export function mountStudio(host, bridge) {
       .map((t) => t.id)
   }
   async function prepareMidi() {
-    const file = await bridge.command({ op: 'export', format: 'midi', ...body(), audibleTracks: audibleTrackIds() })
-    return bridge.readSmf(decode(file.data))
+    validatePartRoutes(draft.parts, draft.tracks)
+    const midi = applySourceEdits(song.kind, song.midi, sourceEdits())
+    return bridge.readSmf(await performanceMidi(song, midi, draft.parts, audibleTrackIds()))
   }
   function usePendingMidi() {
     const synth = transport,
@@ -702,7 +704,7 @@ export function mountStudio(host, bridge) {
       selected = notes.length
       notes.push(draft.parts.includes(t)
         ? { ...n, id: crypto.randomUUID() }
-        : { ...n, id: 'new:' + crypto.randomUUID(), port })
+        : { ...n, id: 'new:' + crypto.randomUUID(), channel: t.channel, port })
     })
     if (advance) placeEntry(n.tick + n.duration, n.pitch, n.velocity)
     else entry = null

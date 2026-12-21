@@ -399,6 +399,8 @@ function readVlq(data: Uint8Array, start: number, end: number): { value: number;
   return { value, next: pos }
 }
 
+const GENERAL_MIDI_VOLUME = 100
+
 /**
  * Parse a Standard MIDI File (SMF Format 0 or 1) binary buffer into an
  * `alphaTab.midi.MidiFile` ready for `AlphaSynth` playback plus metadata and
@@ -423,11 +425,13 @@ export function parseSmfBytes(
   midiFile.division = division
   const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midiFile)
   // AlphaSynth has no default instrument: a channel that plays before any
-  // Program Change renders NaN samples, so nothing is heard. General MIDI starts
-  // every channel at program 0. These go in first, so a file's own Program
-  // Change at the same tick follows them and wins.
+  // Program Change renders NaN samples, so nothing is heard. It also starts at
+  // full volume. General MIDI starts every channel at program 0 and volume 100.
+  // These go in first, so a file's own event at the same tick follows them and
+  // wins.
   for (let channel = 0; channel < 16; channel += 1) {
     handler.addProgramChange(0, 0, channel, 0)
+    handler.addControlChange(0, 0, channel, alphaTab.midi.ControllerType.VolumeCoarse, GENERAL_MIDI_VOLUME)
   }
 
   let pos = 8 + headerLen

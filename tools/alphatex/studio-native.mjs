@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readdir } from 'node:fs/promises'
 import { saveProject, projectMidi } from './sequencer-files.mjs'
 import { validateProject } from './sequencer-project.mjs'
-import { midiSourceInfo } from './midi-source.mjs'
+import { editMidiSourceMeters, editMidiSourceTempos, midiSourceFromEvents, midiSourceInfo } from './midi-source.mjs'
 import { applySourceEdits, describePerformance, normalizeParts, performanceMidi, validatePartRoutes } from './studio-performance.mjs'
 
 const nativeId = name => 'native-' + Buffer.from(name).toString('base64url')
@@ -26,8 +26,8 @@ const backingTrackId = /^(?:part:)*track-/u
 const partId = id => backingTrackId.test(id) ? 'part:' + id : id
 const trackId = id => id.startsWith('part:') && backingTrackId.test(id) ? id.slice('part:'.length) : id
 function draftParts(project) {
-  return project.tracks.map(({ id, name, channel, program, muted, solo, notes }) => ({
-    id: partId(id), name, channel, program, muted, solo,
+  return project.tracks.map(({ id, name, channel, program, level, pan, muted, solo, notes }) => ({
+    id: partId(id), name, channel, program, level, pan, muted, solo,
     notes: notes.map(({ id, pitch, start, duration, velocity }) => ({ id, pitch, tick: start, duration, velocity })),
   }))
 }
@@ -36,7 +36,7 @@ function phraseWithParts(project, parts) {
   const tracks = parts.map(part => {
     const base = project.tracks.find(track => partId(track.id) === part.id)
     return { ...base, id: base?.id ?? trackId(part.id), name: part.name, channel: part.channel,
-      program: part.program ?? base?.program ?? 0, level: base?.level ?? 100, pan: base?.pan ?? 64,
+      program: part.program ?? base?.program ?? 0, level: part.level ?? base?.level ?? 100, pan: part.pan ?? base?.pan ?? 64,
       solo: part.solo ?? base?.solo ?? false, muted: part.muted ?? base?.muted ?? false,
       notes: part.notes.map(({ id, pitch, tick, duration, velocity }) => ({ id: id ?? randomUUID(), pitch, start: tick, duration, velocity })) }
   })
@@ -44,6 +44,14 @@ function phraseWithParts(project, parts) {
   for (const track of tracks) for (const note of track.notes) length = Math.max(length, note.start + note.duration)
   return validateProject({ ...project, length, tracks })
 }
+// The clock a phrase plays on. Its parts hold the instruments and the notes.
+function phraseClock({ ppq, tempo, meter: [numerator, denominator], length }) {
+  const silence = midiSourceFromEvents([{ tick: length, kind: 'meta', type: 0x2f, data: [] }], { ppq })
+  const timed = editMidiSourceTempos(silence, [{ kind: 'insert', tick: 0, value: tempo }])
+  return editMidiSourceMeters(timed, [{ kind: 'insert', tick: 0, value: { numerator, denominator } }])
+}
+// A MIDI document can keep a whole SoundFont and a score that Studio does not play.
+function playedMidi({ sound: _sound, notation: _notation, ...source }) { return source }
 function boundedKind(doc) {
   if (doc.kind === undefined) { validateProject(doc); return 'phrase' }
   if (doc.kind === 'midi-source') {
@@ -90,7 +98,7 @@ export async function nativeCommand(root, request, { readOwned, fork, markSaveEf
     if (request.format === 'original' && source) return source
     if (request.format !== 'midi') throw new Error('Choose MIDI export')
     let data
-    if (kind === 'midi') data = await performanceMidi({ kind }, edited, parts, request.audibleTracks)
+    if (kind === 'midi') data = Buffer.from(await performanceMidi({ kind }, edited, parts, request.audibleTracks))
     else {
       const audible = request.audibleTracks && new Set(request.audibleTracks)
       const playback = audible ? { ...edited, tracks: edited.tracks.map(track => ({
@@ -102,7 +110,7 @@ export async function nativeCommand(root, request, { readOwned, fork, markSaveEf
     return { name: title.replace(/[\\/]/gu, '-') + ext, data: data.toString('base64') }
   }
   if (request.op === 'save-as') {
-    if (kind === 'midi') return fork(edited, parts)
+    if (kind === 'midi') return fork(playedMidi(edited), parts)
     if (typeof request.title !== 'string' || !request.title.trim()) throw new Error('Name the new project')
     const filename = 'phrase-' + randomUUID() + '.json'
     await saveProject(join(root, filename), { ...edited, title: request.title.trim() }, null, markSaveEffect)
@@ -122,5 +130,6 @@ export async function nativeCommand(root, request, { readOwned, fork, markSaveEf
     meters: [{ tick: 0, numerator: edited.meter[0], denominator: edited.meter[1] }], bars: [], tracks: [],
   }
   return { id: request.id, kind, title, revision: nextRevision, source,
+    midi: kind === 'midi' ? playedMidi(edited) : phraseClock(edited),
     parts: kind === 'phrase' ? draftParts(edited) : parts, ...projection }
 }

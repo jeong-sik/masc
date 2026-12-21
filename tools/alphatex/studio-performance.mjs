@@ -1,47 +1,37 @@
-import { importDawproject } from './dawproject.mjs'
-import * as alphaTab from '@coderline/alphatab'
-import { basename, extname } from 'node:path'
-import { editMidiSourceNotes, encodeMidiFile, exportMidiSource, importMidiSource, meterEvent, midiSourceFromEvents, midiSourceInfo, midiSourcePattern, tempoEvent } from './midi-source.mjs'
+// What a Studio project plays. The page makes its sound from these functions and
+// the host exports the same MIDI from them, so nothing here needs Node or a package.
+import { editMidiSourceNotes, encodeMidiFile, exportMidiSource, meterEvent, midiSourceInfo, midiSourcePattern, tempoEvent } from './midi-source.mjs'
 
 const endTrack = tick => ({ tick, kind: 'meta', type: 0x2f, data: [] })
 
-export function blankBacking() {
-  return exportMidiSource(midiSourceFromEvents([endTrack(0)], { ppq: 960 }))
-}
-
-export async function importBacking(name, original) {
-  const extension = extname(name).toLowerCase()
-  if (extension === '.dawproject') return importDawproject(name, original)
-  if (['.mid', '.midi', '.rmi', '.rmid'].includes(extension)) {
-    const source = importMidiSource(original)
-    const info = midiSourceInfo(source)
-    if (info.timing.kind !== 'ppq' || (info.format === 2 && info.patterns > 1)) {
-      throw new Error('Use the MIDI source editor for SMPTE timing or independent format-2 patterns')
+// Edits of different notes are one change to the document. An edit starts a new
+// round when it needs the result of an earlier one: it names the same note, or
+// ties notes an earlier edit may have moved.
+function editRounds(edits) {
+  const rounds = []
+  let round = null, named = new Set()
+  for (const edit of edits) {
+    const ids = [edit.id, edit.nextId].filter(id => id !== undefined)
+    if (!round || edit.kind === 'tie' || ids.some(id => named.has(id))) {
+      rounds.push(round = [])
+      named = new Set()
     }
-    return { kind: 'midi', title: basename(name, extension) || name, bytes: original }
+    round.push(edit)
+    for (const id of ids) named.add(id)
+    // The document names a note inserted without an ID, so a later edit of that
+    // note can only be read once this round is applied.
+    if (edit.kind === 'insert' && edit.id === undefined) round = null
   }
-  if (!['.gp', '.gp3', '.gp4', '.gp5', '.gpx'].includes(extension)) throw new Error('Choose a Guitar Pro, Standard MIDI or DAWproject file')
-  const settings = new alphaTab.Settings()
-  const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(original, settings)
-  const midi = new alphaTab.midi.MidiFile()
-  midi.format = alphaTab.midi.MidiFileFormat.MultiTrack
-  const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midi, true)
-  const generator = new alphaTab.midi.MidiFileGenerator(score, settings, handler)
-  generator.generate()
-  return { kind: 'gp', title: score.title || basename(name, extension), bytes: midi.toBinary(),
-    trackNames: score.tracks.map(track => track.name), bars: generator.tickLookup.masterBars.map(bar => ({
-      tick: bar.start, end: bar.end, index: bar.masterBar.index,
-    })) }
+  return rounds
 }
 
 export function applySourceEdits(kind, source, edits) {
   if (!Array.isArray(edits)) throw new Error('Source edits must be a list')
   if (!edits.length) return source
   if (!['midi', 'dawproject'].includes(kind)) throw new Error('Source edits require an editable MIDI track')
-  // Each edit observes the result of the previous edit, including IDs assigned
-  // to inserted notes. Only the final validated document is published.
-  return edits.reduce((draft, { tick, ...edit }) =>
-    editMidiSourceNotes(draft, [{ ...edit, start: tick }]), source)
+  // Only the final validated document is published.
+  return editRounds(edits).reduce((draft, round) =>
+    editMidiSourceNotes(draft, round.map(({ tick, ...edit }) => ({ ...edit, start: tick }))), source)
 }
 
 function number(value, name, min, max = Number.MAX_SAFE_INTEGER) {
@@ -53,20 +43,26 @@ function label(value, name) {
   return value
 }
 
+// A MIDI channel has one instrument, one volume (controller 7) and one pan
+// (controller 10), so a part that sets any of them needs the channel to itself.
+const channelSettings = { program: 'MIDI program', level: 'channel volume', pan: 'channel pan' }
+const volumeController = 7, panController = 10
+
 export function normalizeParts(parts) {
   if (!Array.isArray(parts)) throw new Error('Expected a list of MIDI parts')
   const ids = new Set()
   return parts.map(part => {
-    const { id, name, channel, notes, program } = part
+    const { id, name, channel, notes } = part
     label(id, 'part ID')
     if (ids.has(id) || id.startsWith('track-')) throw new Error('Choose a unique MIDI part ID')
     ids.add(id)
     label(name, 'part name')
     number(channel, 'MIDI channel', 0, 15)
-    if (program !== undefined) number(program, 'MIDI program', 0, 127)
+    const settings = Object.entries(channelSettings).filter(([field]) => part[field] !== undefined)
+      .map(([field, name]) => [field, number(part[field], name, 0, 127)])
     if (!Array.isArray(notes)) throw new Error('Expected MIDI part notes')
     for (const flag of ['muted', 'solo']) if (part[flag] !== undefined && typeof part[flag] !== 'boolean') throw new Error('Invalid MIDI track ' + flag)
-    return { id, name, channel, ...(part.muted === undefined ? {} : { muted: part.muted }), ...(part.solo === undefined ? {} : { solo: part.solo }), ...(program === undefined ? {} : { program }), notes: notes.map(note => {
+    return { id, name, channel, ...(part.muted === undefined ? {} : { muted: part.muted }), ...(part.solo === undefined ? {} : { solo: part.solo }), ...Object.fromEntries(settings), notes: notes.map(note => {
       const { tick, duration, pitch, velocity } = note
       number(tick, 'note tick', 0); number(duration, 'note duration', 1)
       number(tick + duration, 'note end', 1)
@@ -122,7 +118,7 @@ export function describePerformance(doc, source) {
 export function validatePartRoutes(parts, backingTracks) {
   const channels = new Map()
   const onChannel = channel => {
-    if (!channels.has(channel)) channels.set(channel, { programs: new Set(), source: false, keys: new Map() })
+    if (!channels.has(channel)) channels.set(channel, { settings: {}, source: false, keys: new Map() })
     return channels.get(channel)
   }
   const insert = (source, channel, note) => {
@@ -138,11 +134,12 @@ export function validatePartRoutes(parts, backingTracks) {
   }
   for (const part of parts) {
     const route = onChannel(part.channel)
-    if (part.program !== undefined) {
-      if (route.source || (route.programs.size && !route.programs.has(part.program))) {
-        throw new Error('Choose a free MIDI channel for a part with its own instrument')
+    for (const field of Object.keys(channelSettings)) {
+      if (part[field] === undefined) continue
+      if (route.source || (route.settings[field] ?? part[field]) !== part[field]) {
+        throw new Error('Choose a free MIDI channel for a part with its own instrument, volume or pan')
       }
-      route.programs.add(part.program)
+      route.settings[field] = part[field]
     }
     for (const note of part.notes) insert(false, part.channel, note)
   }
@@ -160,8 +157,11 @@ export function validatePartRoutes(parts, backingTracks) {
 }
 
 function partEvents(part) {
-  const events = [{ tick: 0, kind: 'meta', type: 3, data: [...Buffer.from(part.name)] }]
-  if (part.program !== undefined) events.push({ tick: 0, kind: 'channel', bytes: [0xc0 | part.channel, part.program] })
+  const events = [{ tick: 0, kind: 'meta', type: 3, data: [...new TextEncoder().encode(part.name)] }]
+  const setting = (...bytes) => events.push({ tick: 0, kind: 'channel', bytes })
+  if (part.program !== undefined) setting(0xc0 | part.channel, part.program)
+  if (part.level !== undefined) setting(0xb0 | part.channel, volumeController, part.level)
+  if (part.pan !== undefined) setting(0xb0 | part.channel, panController, part.pan)
   const notes = []
   for (const { tick, duration, pitch, velocity } of part.notes) {
     notes.push({ tick, kind: 'channel', bytes: [0x90 | part.channel, pitch, velocity] },
@@ -176,27 +176,27 @@ export async function performanceMidi(doc, source, parts, audibleTracks) {
   // Existing GP projects store score track names separately from their generated backing.mid.
   const fallbackTrackNames = doc.kind === 'gp' ? doc.trackNames : undefined
   if (audibleTracks === undefined) {
-    return Buffer.from(exportMidiSource(source, { fallbackTrackNames, additionalTracks: parts.filter(part => !part.muted).map(partEvents) }))
+    return exportMidiSource(source, { fallbackTrackNames, additionalTracks: parts.filter(part => !part.muted).map(partEvents) })
   }
-  if (audibleTracks !== undefined && (!Array.isArray(audibleTracks) || audibleTracks.some(id => typeof id !== 'string'))) {
+  if (!Array.isArray(audibleTracks) || audibleTracks.some(id => typeof id !== 'string')) {
     throw new Error('Expected a list of audible track IDs')
   }
-  const audible = audibleTracks === undefined ? null : new Set(audibleTracks)
-  const info = midiSourceInfo(source), performance = midiSourcePattern(source)
-  const tracks = info.tracks.map(() => []), silentNoteEvents = new Set()
+  const audible = new Set(audibleTracks), performance = midiSourcePattern(source)
+  // Every source track has at least its end marker.
+  const tracks = [], silentNoteEvents = new Set()
   // SMF1 permits key releases on a different track from their attacks.
   const soundingNoteEvents = new Set()
-  if (audible) for (const note of performance.notes) {
+  for (const note of performance.notes) {
     const target = audible.has(trackId(doc.kind, note.track, note.channel)) ? soundingNoteEvents : silentNoteEvents
     target.add(note.id); target.add(note.off)
   }
   for (const event of performance.events) {
     if (silentNoteEvents.has(event.id)) continue
-    if (audible && event.kind === 'channel' && !soundingNoteEvents.has(event.id)) {
+    if (event.kind === 'channel' && !soundingNoteEvents.has(event.id)) {
       const status = event.bytes[0] & 0xf0
       if ((status === 0x80 || status === 0x90) && !audible.has(trackId(doc.kind, event.track, event.bytes[0] & 15))) continue
     }
-    tracks[event.track].push(event)
+    ;(tracks[event.track] ??= []).push(event)
   }
   // Muting changes what sounds, not where the arrangement or its loop ends.
   // Source tracks already carry their own EOT; retain added parts' silent tail
@@ -207,5 +207,5 @@ export async function performanceMidi(doc, source, parts, audibleTracks) {
     if (audible.has(part.id)) tracks.push(partEvents(part))
   }
   if (horizon > performance.ticks) tracks[0][tracks[0].length - 1] = endTrack(horizon)
-  return encodeMidiFile({ division: info.timing.ppq, tracks, fallbackTrackNames })
+  return encodeMidiFile({ division: performance.timing.ppq, tracks, fallbackTrackNames })
 }

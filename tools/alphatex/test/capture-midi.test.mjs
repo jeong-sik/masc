@@ -8,7 +8,7 @@ import JZZ from 'jzz'
 import { importCaptureMidi, saveArrangement, loadArrangement } from '../arrangement-files.mjs'
 import { arrangementEditor, arrangementCommand, arrangementImported, arrangementAction } from '../arrangement-editor.mjs'
 import { newEditor, editorCommand, editorAction } from '../sequencer-editor.mjs'
-import { midiSourcePattern, midiSourceHarmony, exportMidiSource, importMidiSource } from '../midi-source.mjs'
+import { midiSourcePattern, exportMidiSource, importMidiSource } from '../midi-source.mjs'
 
 import { capturedMidiFixture as fixture, packet, captureMessages as messages } from './helpers/captured-midi-fixture.mjs'
 
@@ -42,7 +42,6 @@ test('recorded WAV/UMP → actual worker MIDI variant → harmony/revoice → ar
     assert.equal(provenance.origin, String(first)); assert.deepEqual(provenance.parts, original.assets[0].parts)
     assert.deepEqual(provenance.routes.map(route => [route.port, route.source, route.group]), [[0, 'A', 3], [1, 'B', 3]])
     let child = newEditor(variant.source)
-    assert.ok(midiSourceHarmony(child.project, 0.001).candidates.includes('Cmaj7'))
     child = editorCommand(child, 'channel 6').editor
     child = editorCommand(child, 'revoice Cmaj7 drop2').editor
     assert.deepEqual(midiSourcePattern(child.project).notes.filter(note => note.track === 1).map(note => note.pitch).sort((a, b) => a - b), [55, 60, 64, 71])

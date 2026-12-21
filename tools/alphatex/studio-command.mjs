@@ -6,10 +6,10 @@ import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { checkedAudioEdit, fullAudioEdit, importStudioAudio, renderStudioAudio, zoomStudioAudio } from './studio-audio.mjs'
 import { importMidiSource } from './midi-source.mjs'
-import { auditionMidi } from './studio-audition-midi.mjs'
 import { nativeCommand, nativeEntries } from './studio-native.mjs'
 import { recordStudioDiagnostic } from './studio-diagnostics.mjs'
-import { applySourceEdits, blankBacking, describePerformance, importBacking, normalizeParts, performanceMidi, validatePartRoutes } from './studio-performance.mjs'
+import { blankBacking, importBacking } from './studio-import.mjs'
+import { applySourceEdits, describePerformance, normalizeParts, performanceMidi, validatePartRoutes } from './studio-performance.mjs'
 import { cubaseAudioFiles, cubaseProjectArrangement, importCubase } from './studio-cubase.mjs'
 import { clipKey, clipWaves, pickedWaves } from './studio-cubase-waves.mjs'
 import { cubaseTrackLevels } from './studio-cubase-levels.mjs'
@@ -192,7 +192,7 @@ async function createProject(root, request, fork = null, markSaveEffect) {
     ...(source.orders ? { orders: source.orders } : {}), ...(cubase ? { source: cubase.key } : {}) }))
   await publishProject(root, info, document, cubase ? { cubase }
     : { original, backingMidi: info.kind === 'midi' ? null : backing.bytes }, markSaveEffect)
-  return { id, title: info.title, kind: info.kind, revision: hash(document), parts,
+  return { id, title: info.title, kind: info.kind, revision: hash(document), parts, midi: source,
     source: original === null ? null : { name: sourceName, data: original.toString('base64') }, ...projection }
 }
 
@@ -326,12 +326,6 @@ async function audioCommand(root, state, request, markSaveEffect) {
 }
 
 export async function studioCommand(projectRoot, request) {
-  if (request?.auditionRange !== undefined) {
-    if (request.op !== 'export' || request.format !== 'midi') throw fault('invalid', 'An audition range requires MIDI export')
-    const file = await dispatch(projectRoot, request)
-    const bytes = await auditionMidi(Buffer.from(file.data, 'base64'), request.auditionRange)
-    return { ...file, data: bytes.toString('base64') }
-  }
   if (!['save', 'save-as', 'reimport'].includes(request?.op)) return dispatch(projectRoot, request)
   // A failed publication syscall or a lost receipt after publication can
   // leave the user's edit visible. Keep the boundary local to this invocation.
@@ -402,14 +396,14 @@ async function dispatch(projectRoot, request, markSaveEffect) {
   if (request.op === 'export') {
     if (request.format === 'original' && original !== null) return { name: info.sourceName, data: original.toString('base64') }
     if (request.format !== 'midi') throw fault('invalid', 'Choose an available export format')
-    const bytes = await performanceMidi(info, midi, parts, request.audibleTracks)
+    const bytes = Buffer.from(await performanceMidi(info, midi, parts, request.audibleTracks))
     const suffix = bytes.subarray(0, 4).toString('latin1') === 'RIFF' ? '.rmi' : '.mid'
     return { name: info.title.replace(/[\\/]/gu, '-') + suffix, data: bytes.toString('base64') }
   }
   const revision = request.op === 'save' ? await saveDraft(state.folder, state.revision,
     { parts, changes: midi.changes, insertions: midi.insertions, ...(midi.orders ? { orders: midi.orders } : {}),
       ...(state.cubaseSource ? { source: state.cubaseSource } : {}) }, markSaveEffect) : state.revision
-  return { id: info.id, title: info.title, kind: info.kind, revision, parts,
+  return { id: info.id, title: info.title, kind: info.kind, revision, parts, midi,
     source: original === null ? null : { name: info.sourceName, data: original.toString('base64') }, ...projection }
 }
 

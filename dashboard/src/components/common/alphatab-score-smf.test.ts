@@ -90,6 +90,12 @@ describe('parseSmfBytes playback', () => {
     expectAudible(render(smf(9, 38)))
   })
 
+  it('plays a channel at the General MIDI volume when the file names none', () => {
+    const unnamed = render(smf(0, 69))
+    expect(render(smf(0, 69, [0x00, 0xb0, 7, 100]))).toEqual(unnamed)
+    expect(render(smf(0, 69, [0x00, 0xb0, 7, 127]))).not.toEqual(unnamed)
+  })
+
   it('keeps the instrument the file names at the first tick', () => {
     const unnamed = render(smf(0, 69))
     const piano = render(smf(0, 69, [0x00, 0xc0, 0]))

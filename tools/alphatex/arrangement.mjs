@@ -1,7 +1,8 @@
 import { validateCapturedSource } from './captured-source.mjs'
 import { validatePracticeSource, practiceRegionTime } from './practice-source.mjs'
 import { captureRegionTime } from './capture-time.mjs'
-import { validateMidiSource, midiSourcePattern, tempoEvent } from './midi-source.mjs'
+import { midiSourcePattern, tempoEvent } from './midi-source.mjs'
+import { validateSourceDocument } from './midi-source-document.mjs'
 import { PPQ, validateProject } from './sequencer-project.mjs'
 import { validateCapturePlacement, validateClockOffset, capturePlacementStart, projectCapturedPlacement } from './capture-placement.mjs'
 import { validateCalibrationCapture } from './calibration-profile.mjs'
@@ -72,7 +73,7 @@ export function validateArrangementAsset(asset) {
   text(asset?.id, 'asset identity'); text(asset.name, 'asset name')
   switch (asset.kind) {
     case 'midi':
-      validateMidiSource(asset.source)
+      validateSourceDocument(asset.source)
       if (asset.phrase !== undefined) {
         if (asset.phrase?.kind !== undefined) throw new Error('Invalid editable phrase')
         validateProject(asset.phrase)

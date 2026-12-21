@@ -8,6 +8,7 @@ import { readScore } from '../engine.mjs'
 import { exportMidiSource, importMidiSource, midiSourceFromEvents, midiSourcePattern } from '../midi-source.mjs'
 import { newProject } from '../sequencer-project.mjs'
 import { studioCommand } from '../studio-command.mjs'
+import { applySourceEdits, performanceMidi } from '../studio-performance.mjs'
 
 async function setup(t) {
   const root = await mkdtemp(join(tmpdir(), 'masc-studio-test-'))
@@ -84,6 +85,56 @@ test('MIDI edits, stale save, historical save-as and independent source bytes', 
   assert.deepEqual(trackNames(perf), [[0, 0, 'Named source'], [1, 0, 'Lead']])
   assert.deepEqual(perf.notes.map(note => note.pitch).sort(), [60,68])
   assert.equal((await run({ op: 'export', id: work.id, format: 'original' })).data, data)
+})
+
+// Studio's page makes the sound itself from what `open` returned.
+const played = async (song, { parts = song.parts, edits = [], audibleTracks }) => midiSourcePattern(importMidiSource(
+  await performanceMidi(song, applySourceEdits(song.kind, song.midi, edits), parts, audibleTracks)))
+// How hard a key is let go is not heard.
+const sounding = performance => performance.events.filter(event => event.kind === 'channel' || [0x51, 0x58].includes(event.type))
+  .map(event => [event.tick, ...(event.bytes?.[0] >> 4 === 8 ? event.bytes.slice(0, 2) : event.bytes ?? event.data)])
+
+test('the page plays the unsaved edits, parts and mix that the host would export', async t => {
+  const { root, run } = await setup(t)
+  const { score } = readScore(String.raw`\tempo 90 \track "Guitar" :4 0.6 r r r \track "Bass" :4 3.3 r r r`)
+  const gp = Buffer.from(new alphaTab.exporter.Gp7Exporter().export(score)).toString('base64')
+  await writeFile(join(root, 'phrase.json'), JSON.stringify({ ...newProject(), tracks: [
+    { ...newProject().tracks[0], program: 33, level: 71, pan: 20, notes: [{ id: 'n', pitch: 40, start: 0, duration: 480, velocity: 90 }] },
+    { ...newProject().tracks[0], id: 'keys', channel: 3, level: 55, muted: true },
+  ] }))
+  const imported = await run({ op: 'import', name: 'test.mid', data: source().toString('base64') })
+  const songs = [
+    [await run({ op: 'import', name: 'band.gp', data: gp }), []],
+    [imported, [{ kind: 'insert', id: 'new:a', track: 0, channel: 0, tick: 300, duration: 60, pitch: 72, velocity: 42 },
+      { kind: 'change', id: imported.tracks[0].notes[0].id, pitch: 65 }]],
+    [await run({ op: 'open', id: 'native-' + Buffer.from('phrase.json').toString('base64url') }), []],
+  ]
+  for (const [song, edits] of songs) {
+    const parts = [...song.parts, { ...lead, level: 90, pan: 30 }]
+    for (const audibleTracks of [undefined, [lead.id], [...song.tracks, ...song.parts].slice(0, 1).map(track => track.id)]) {
+      const request = { op: 'export', format: 'midi', id: song.id, parts, edits, audibleTracks }
+      const host = midiSourcePattern(importMidiSource(Buffer.from((await run(request)).data, 'base64')))
+      const page = await played(song, request)
+      assert.deepEqual(sounding(page), sounding(host), song.kind + ' ' + audibleTracks)
+      assert.equal(page.ticks, host.ticks)
+      assert.ok(audibleTracks?.length !== 1 || page.notes.length)
+    }
+  }
+})
+
+test('edits of different notes are one change, so notes can trade places on one key', async t => {
+  const { run } = await setup(t)
+  // Moved alone, the longer note would cover the other one on its key.
+  const notes = [[0, 960, 100], [1440, 1680, 60]]
+  const data = Buffer.from(exportMidiSource(midiSourceFromEvents([...notes.flatMap(([start, end, velocity]) => [
+    { kind: 'channel', tick: start, bytes: [0x90, 60, velocity] }, { kind: 'channel', tick: end, bytes: [0x80, 60, 0] }]),
+  { kind: 'meta', tick: 1680, type: 0x2f, data: [] }], { ppq: 480 }))).toString('base64')
+  const song = await run({ op: 'import', name: 'trade.mid', data })
+  const [first, second] = song.tracks[0].notes
+  const saved = await run({ op: 'save', id: song.id, revision: song.revision, parts: [], edits: [
+    { kind: 'change', id: first.id, tick: 1440 }, { kind: 'change', id: second.id, tick: 0 },
+  ] })
+  assert.deepEqual(saved.tracks[0].notes.map(note => [note.tick, note.duration, note.velocity]), [[0, 240, 60], [1440, 960, 100]])
 })
 
 test('native phrases retain stored sound and edit through the common revisioned file', async t => {

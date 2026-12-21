@@ -18,8 +18,8 @@ async function library(t) {
 
 // The events of a backing MIDI track, as [tick, status, data1, data2] or
 // [tick, 'meta', type, data].
-function backingTracks(bytes) {
-  const tracks = []
+function backingTracks(data) {
+  const bytes = Buffer.from(data), tracks = []
   let at = 14
   while (at < bytes.length) {
     const length = bytes.readUInt32BE(at + 4), end = at + 8 + length, events = []

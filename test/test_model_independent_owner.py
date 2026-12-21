@@ -150,7 +150,7 @@ class OwnerWithoutModel(unittest.TestCase):
                         other_directory.mkdir()
                         before = get('/health', session_get)[1]['startup']['model_runtime']['status']
                         request = Request(resume_url,
-                                          data=json.dumps({'expected_imp_directory': str(other_directory)}).encode(),
+                                          data=json.dumps({'expected_config_directory': str(other_directory)}).encode(),
                                           headers=session_post)
                         with self.assertRaises(HTTPError) as rejected:
                             urlopen(request, timeout=5)
@@ -159,8 +159,8 @@ class OwnerWithoutModel(unittest.TestCase):
                         self.assertIn('a different configuration directory', detail)
                         self.assertNotIn(str(other_directory), detail)
                         self.assertEqual(get('/health', session_get)[1]['startup']['model_runtime']['status'], before)
-                        keeper_directory = (base / '.masc/config/keepers').resolve()
-                        attested_body = json.dumps({'expected_imp_directory': str(keeper_directory)}).encode()
+                        config_directory = (base / '.masc/config').resolve()
+                        attested_body = json.dumps({'expected_config_directory': str(config_directory)}).encode()
                         # Missing CSRF token on session POST must be refused 403.
                         no_csrf_headers = {'Cookie': f'__Host-masc_session={cookie_val}', 'Origin': url,
                                            'Content-Type': 'application/json'}
@@ -178,9 +178,9 @@ class OwnerWithoutModel(unittest.TestCase):
                             with urlopen(Request(resume_url, data=body, headers=session_post), timeout=10) as response:
                                 resumed = json.load(response)
                             if body == attested_body:
-                                self.assertIs(resumed['imp_directory_confirmed'], True)
+                                self.assertIs(resumed['config_directory_confirmed'], True)
                             else:
-                                self.assertNotIn('imp_directory_confirmed', resumed)
+                                self.assertNotIn('config_directory_confirmed', resumed)
                             self.assertFalse(resumed['exact_output_authority_available'])
                             self.assertEqual(resumed['model_setup']['status'], 'available')
                         self.assertIsNone(process.poll(), 'resume must preserve the running workspace owner')

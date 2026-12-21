@@ -1195,7 +1195,6 @@ val runtime_default_text : runtime_id:string -> string -> (string, string) resul
 
 val first_run_runtime_text :
   ?fallback_runtime_ids:string list ->
-  ?bind_imp:bool ->
   runtime_id:string ->
   string ->
   (string, string) result
@@ -1211,7 +1210,6 @@ val first_run_runtime_text :
 val set_first_run_runtime :
   ?runtime_config_path:string ->
   ?fallback_runtime_ids:string list ->
-  ?bind_imp:bool ->
   runtime_id:string ->
   unit ->
   (config_commit_receipt, string) result
@@ -1221,10 +1219,8 @@ val set_first_run_runtime :
     by [fallback_runtime_ids], in order. Exact-output lanes remain primary-only:
     HTTP runtimes use catalog slots; official clients use CLI slots. All candidates
     must be distinct, enabled, materialized runtime IDs. Keeper assignments are
-    preserved unless [bind_imp] explicitly selects this lane for imp (default false).
-    Other Keeper assignments are always preserved. Intended
-    for an explicit first-install setup action, since existing lane choices
-    are replaced. Validation failures leave the configuration unchanged. *)
+    preserved. Intended for an explicit first-install setup action, since
+    existing lane choices are replaced. Validation failures leave the configuration unchanged. *)
 
 val set_runtime_lane_candidates :
   ?runtime_config_path:string ->

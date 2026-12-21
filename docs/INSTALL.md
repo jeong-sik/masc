@@ -361,20 +361,24 @@ masc sandbox-catalog --backend apple_container  # inspect only Apple Container
 masc runtime-client-path --client claude-code   # where an official client runs from, as JSON
 ```
 
-Preparation uses the selected backend, validates it before saving the selection,
-and starts or connects to the server for this workspace. It creates a local
-operator credential and starts `imp`. Later, bare `masc` opens the workspace
-whenever any Keeper has saved history, imp or not, without repeating model
-selection; the UI observes its current server
+Preparation verifies the workspace's default model, checks the chosen sandbox
+on this computer and builds its `base` image, and starts or connects to the
+server for this workspace. It creates a local operator credential, leaves the
+server running, and opens the dashboard on the Patchbay, where you create the
+first Keeper. Later, bare `masc` opens the workspace whenever any Keeper has
+saved history, without repeating model selection; the UI observes its current server
 and execution state separately. A persisted history does not prove that the
 current account or sandbox is usable.
 
 For automation, supply the workspace and selections explicitly. For example:
 
 ```bash
-masc setup --base-path "$HOME/masc-workspace" --no-tui \
-  --sandbox-profile docker --network-mode inherit
+masc setup --base-path "$HOME/masc-workspace" --no-browser \
+  --sandbox-profile docker
 ```
+
+`--no-browser` prints the command that opens the Patchbay instead of opening it.
+Setup exits with 3 when the model check fails and 1 on any other failure.
 
 The prepared server stays running when you leave the setup journey. If another
 workspace occupies the port, choose a free one with `--port 8936`. Model choices

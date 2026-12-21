@@ -4143,7 +4143,7 @@ let set_runtime_spare ?runtime_config_path ~lane_id () =
    lane named after it, and the exact-output lanes, as {!set_first_run_runtime}
    documents. Kept apart from the write so a caller that saves through the
    running server (RFC-0482 §3.2) makes the same edit to the server's text. *)
-let first_run_runtime_text ?(fallback_runtime_ids = []) ?(bind_imp = false) ~runtime_id content =
+let first_run_runtime_text ?(fallback_runtime_ids = []) ~runtime_id content =
   let runtime_id = String.trim runtime_id in
   let candidate_ids = runtime_id :: List.map String.trim fallback_runtime_ids in
   if String.equal runtime_id "" || contains_newline runtime_id
@@ -4216,11 +4216,6 @@ let first_run_runtime_text ?(fallback_runtime_ids = []) ?(bind_imp = false) ~run
       Toml_line_editor.edit_table_multiline_array next
         ~path:(lane_table_path runtime_id) ~key:"candidates" ~values:candidate_ids
       |> closed_edit
-    in
-    let* next =
-      if bind_imp
-      then edit_runtime_assignment_text next ~keeper_name:"imp" ~runtime_id:(Some runtime_id)
-      else Ok next
     in
     (* [verifier_exact] dispatches each slot as a judge, so a slot it cannot
        judge through is written once and then refuses every completion
@@ -4303,12 +4298,12 @@ let first_run_runtime_text ?(fallback_runtime_ids = []) ?(bind_imp = false) ~run
     Ok next
 ;;
 
-let set_first_run_runtime ?runtime_config_path ?fallback_runtime_ids ?bind_imp ~runtime_id () =
+let set_first_run_runtime ?runtime_config_path ?fallback_runtime_ids ~runtime_id () =
   let* path = runtime_config_path_result ?runtime_config_path () in
   let* locked =
     with_runtime_config_write_lock path (fun () ->
       let* content = load_file_result path in
-      let* next = first_run_runtime_text ?fallback_runtime_ids ?bind_imp ~runtime_id content in
+      let* next = first_run_runtime_text ?fallback_runtime_ids ~runtime_id content in
       commit_runtime_config_text ~path next)
   in
   let* receipt = locked.value in

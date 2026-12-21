@@ -785,21 +785,16 @@ wizard-default = true
       (List.map (fun row -> row |> member "model" |> to_string) rows)
 ;;
 
-let test_assigned_lane_selects_initial_target () =
-  let select assignments lanes =
-    Verify.initial_runtime_id ~default_runtime_id:"default.model"
-      ~assignments ~lanes ~keeper_name:"imp"
+let test_default_lane_selects_initial_target () =
+  let select ?(default_runtime_id = "default.model") lanes =
+    Verify.initial_runtime_id ~default_runtime_id ~lanes
   in
-  check (option string) "unassigned uses default" (Some "default.model") (select [] []);
-  check (option string) "explicit named lane selects its first target"
+  check (option string) "a bare default is its own target" (Some "default.model") (select []);
+  check (option string) "a declared lane shadows the default runtime ID"
     (Some "chosen.model")
-    (select [ "imp", "conversation" ]
-       [ Runtime_lane.make ~id:"conversation" [ "chosen.model"; "fallback.model" ] ]);
-  check (option string) "declared lane shadows even the default runtime ID"
-    (Some "chosen.model")
-    (select [] [ Runtime_lane.make ~id:"default.model" [ "chosen.model" ] ]);
+    (select [ Runtime_lane.make ~id:"default.model" [ "chosen.model"; "fallback.model" ] ]);
   check (option string) "empty lane cannot claim a target" None
-    (select [ "imp", "empty" ] [ Runtime_lane.make ~id:"empty" [] ])
+    (select ~default_runtime_id:"empty" [ Runtime_lane.make ~id:"empty" [] ])
 ;;
 
 (* Both entry points spawn the real transport runner. The child captures the
@@ -1559,7 +1554,7 @@ let () =
             `Quick test_claude_verification_names_a_refused_key
         ; test_case "a spent Claude Code window is a quota, a 429 alone a throttle" `Quick
             test_claude_verification_tells_a_spent_window_from_a_throttle
-        ; test_case "assigned lane selects initial target" `Quick test_assigned_lane_selects_initial_target
+        ; test_case "default lane selects initial target" `Quick test_default_lane_selects_initial_target
         ; test_case "actual tool-result roundtrip" `Quick test_roundtrip
         ; test_case "no tool cannot claim ready" `Quick test_no_tool_cannot_claim_success
         ; test_case "tool result must be consumed" `Quick test_result_must_be_consumed

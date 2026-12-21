@@ -1,5 +1,7 @@
-(** Local first-run orchestration. The existing init, image builder, login and
-    Keeper up handlers remain the owners of their respective state changes. *)
+(** Local first-run orchestration. The existing init, image builder, login,
+    model resume and dashboard handlers remain the owners of their respective
+    state changes. Setup creates no Keeper: it ends on the Patchbay, where the
+    operator creates the first one. *)
 exception Setup_error of string
 
 let fail message = raise (Setup_error message)
@@ -174,18 +176,6 @@ let rec wait_for_child pid =
   try snd (Unix.waitpid [] pid) with
   | Unix.Unix_error (Unix.EINTR, _, _) -> wait_for_child pid
 
-(* A descendant that replaces the terminal: give it the terminal's three
-   standard descriptors and wait for it. *)
-let run_process argv =
-  match argv with
-  | [] -> invalid_arg "setup process needs argv"
-  | program :: _ ->
-    let pid = Unix.create_process program (Array.of_list argv)
-        Unix.stdin Unix.stdout Unix.stderr in
-    match wait_for_child pid with
-    | Unix.WEXITED code -> code
-    | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> 1
-
 let require_ok label action =
   if action () <> 0 then fail (label ^ " failed; fix the diagnostic above and run setup again.")
 
@@ -249,7 +239,7 @@ let prepare_server ~base_path ~port ~owned =
              | Ok Upgrade.Replacement_can_start ->
                (* Setup binds the loopback peer whatever [transport] host
                   says: every step after this one (sign-in, model resume,
-                  the imp start) dials 127.0.0.1. *)
+                  the dashboard link) dials 127.0.0.1. *)
                (match Masc_server_lifecycle.start
                         ~masc_bin:Sys.executable_name ~flags:[] ~base_path
                         ~host:Host_address.loopback_peer ~port
@@ -370,8 +360,58 @@ let confirm_or_fail server =
     fail (Upgrade.departure_sentence server departure
           ^ " Nothing more was sent to it; run setup again.")
 
-let run_with_selection ~network_mode ~base_path ~port ~initialize ~prepare_image ~validate_runtime ~login ~resume_models
-    ~start_keeper ~open_tui ~sandbox_profile ~microvm_backend =
+(* Exit status of a native setup whose model check failed; the reason is
+   already on stderr. The setup wizard goes back to its model step on it, and
+   on any other failure shows the reason. *)
+let model_check_failed_exit = 3
+
+exception Model_check_failed
+
+(* Over SSH the sign-in link opens only in a browser on this computer, so the
+   operator forwards the port from their own computer first. The address is
+   the one the session arrived on, the third field of [SSH_CONNECTION]. *)
+let ssh_forward_line ~port =
+  match Sys.getenv_opt "SSH_CONNECTION" with
+  | None -> None
+  | Some connection ->
+    let host =
+      match String.split_on_char ' ' (String.trim connection) with
+      | [ (_ : string); (_ : string); server; (_ : string) ] -> server
+      | _ -> Unix.gethostname ()
+    in
+    let user = match Sys.getenv_opt "USER" with
+      | Some user when user <> "" -> user ^ "@"
+      | Some _ | None -> "" in
+    Some (Printf.sprintf
+      "Over SSH, forward the port from your own computer first: ssh -N -L %d:%s:%d %s%s"
+      port Host_address.loopback_peer port user host)
+
+let prepare_sandbox ~config_root ~prepare_image sandbox =
+  let module Sandbox = Masc.Sandbox_readiness in
+  match sandbox with
+  | None ->
+    print_endline "Sandbox: skipped. Each Keeper names its sandbox when it is created; \
+                   masc sandbox-catalog shows what this computer offers."
+  | Some Sandbox.Remote_ssh ->
+    print_endline "Sandbox: remote SSH. The server verifies each Keeper's endpoint when it boots; \
+                   no image is built here."
+  | Some backend ->
+    let host = Sandbox.detect_host ~run:Sandbox.system_runner in
+    let readiness = Sandbox.probe ~host ~run:Sandbox.system_runner
+        ~require_rootless:(Env_config_sandbox.Hardening.require_rootless ())
+        ~require_userns:(Env_config_sandbox.Hardening.require_userns ()) backend in
+    (match readiness.state with
+     | Sandbox.Service_ready ->
+       print_endline (ok_line (Printf.sprintf "Sandbox: %s — %s" (Sandbox.backend_id backend)
+                                 (Sandbox.state_message readiness.state)));
+       require_ok "Sandbox image preparation" (fun () -> prepare_image ~backend ~config_root)
+     | (Sandbox.Missing_prerequisite _ | Sandbox.Unsupported_host _
+       | Sandbox.Unsupported_capability _ | Sandbox.Probe_failed _
+       | Sandbox.Needs_configuration _) as state ->
+       fail (Sandbox.backend_id backend ^ ": " ^ Sandbox.state_message state))
+
+let run_with_selection ~base_path ~port ~initialize ~prepare_image ~validate_runtime ~login
+    ~resume_models ~open_patchbay ~open_browser ~sandbox =
   let owned = ref None in
   Fun.protect
     ~finally:(fun () ->
@@ -380,91 +420,42 @@ let run_with_selection ~network_mode ~base_path ~port ~initialize ~prepare_image
       | Some server -> Masc_server_lifecycle.stop server ~grace_sec:5.0)
     (fun () ->
       try
-        if not (Unix.isatty Unix.stdin) && open_tui then
-          fail "Interactive setup needs a terminal. Use --no-tui to prepare imp without opening the terminal UI.";
         require_valid_workspace_config base_path;
         require_compatible_workspace base_path;
         require_ok "Workspace initialization" initialize;
         let base_path = Unix.realpath base_path in
-        print_endline (start_line (Printf.sprintf "Preparing imp in %s" base_path));
-        let module Sandbox = Masc.Sandbox_readiness in
-        (* The workspace's own config root: it is the root setup initialized
-           and the one a server setup starts reads ([prepare_server]). imp's declaration
-           and the image catalog ([prepare_image]) are both read and written
-           there. A server that was already running confirms it reads imp
-           from the same directory before the selection is committed
-           ([expected_imp_directory]). *)
+        print_endline (start_line (Printf.sprintf "Preparing %s" base_path));
+        (* The workspace's own config root: the one setup initialized, the
+           one whose runtime.toml the model check reads, and the one the
+           image catalog is written under. The server must read the same root
+           before it resumes the model settings ([resume_models]). *)
         let config_root =
           Config_dir_resolver.base_path_config_root ~cwd:(Sys.getcwd ()) base_path
         in
-        let path = Config_dir_resolver.keeper_toml_path_in_config_root ~config_root "imp" in
-        let original = In_channel.with_open_text path In_channel.input_all in
-        let host = Sandbox.detect_host ~run:Sandbox.system_runner in
-        (* imp.toml is checked before the model is called: a keeper file the
-           server will refuse (for example a microvm keeper naming no
-           sandbox_image) fails here in milliseconds, not after a model
-           round trip that cannot change the outcome. *)
-        let selection = match Sandbox.selection_of_contents ~path ~contents:original
-          ~profile:sandbox_profile ~microvm_backend ~network_mode with
-          | Ok selection -> selection | Error reason -> fail reason in
-        let staged = match sandbox_profile, microvm_backend, network_mode with
-          | None, None, None -> original
-          | _ -> (match Sandbox.stage_contents ~path ~contents:original selection with
-            | Ok staged -> staged | Error reason -> fail reason) in
-        require_ok "Model validation" validate_runtime;
-        let readiness = Sandbox.probe ~host ~run:Sandbox.system_runner
-          ~require_rootless:(Env_config_sandbox.Hardening.require_rootless ())
-          ~require_userns:(Env_config_sandbox.Hardening.require_userns ()) selection.backend in
-        (match readiness.state with
-         | Sandbox.Service_ready ->
-           print_endline (ok_line (Printf.sprintf "Sandbox: %s — %s" (Sandbox.backend_id selection.backend)
-             (Sandbox.state_message readiness.state)))
-         | Sandbox.Needs_configuration _ when selection.backend = Sandbox.Remote_ssh
-             && String.equal original staged ->
-           print_endline "Remote SSH endpoint execution is verified by the server; no local guest readiness is claimed."
-         | (Sandbox.Missing_prerequisite _ | Sandbox.Unsupported_host _ | Sandbox.Unsupported_capability _ | Sandbox.Probe_failed _ | Needs_configuration _) as state -> fail (Sandbox.state_message state));
-        (match selection.backend with
-         | Sandbox.Remote_ssh -> ()
-         | Sandbox.Docker | Sandbox.Apple_container | Sandbox.Nerdctl_kata | Sandbox.Microsandbox -> require_ok "Sandbox image preparation" (fun () -> prepare_image ~selection ~config_root));
+        if validate_runtime () <> 0 then raise Model_check_failed;
+        prepare_sandbox ~config_root ~prepare_image sandbox;
         let server = prepare_server ~base_path ~port ~owned in
         confirm_or_fail server;
         require_ok "Local operator sign-in" login;
-        let expected_imp_directory =
-          if Option.is_none !owned then Some (Filename.dirname path) else None
-        in
-        require_ok "Activating saved model settings" (fun () -> resume_models ~expected_imp_directory);
+        require_ok "Activating saved model settings"
+          (fun () -> resume_models ~expected_config_directory:config_root);
         confirm_or_fail server;
-        require_ok "Sandbox selection commit"
-          (fun () -> match Sandbox.commit_staged ~path ~original ~staged with
-            | Ok () -> 0 | Error reason -> prerr_endline reason; 1);
-        confirm_or_fail server;
-        require_ok "Starting imp" start_keeper;
-        Printf.printf "\n%s\n\
-          Keepers: select imp, open its chat, and say hello. Then ask it to create a Board post\n\
-          and a Task, list its sandbox directory, and fetch https://example.com.\n\
-          If a tool asks permission, answer in the chat.\n%!"
-          (ok_line "imp is started. Send your first message to begin the conversation.");
-        if open_tui then (
-          let is_executable path =
-            try Unix.access path [Unix.X_OK]; true
-            with Unix.Unix_error _ -> false
-          in
-          match Masc_front_door.decide ~interactive:true ~host:Host_address.loopback_peer
-            ~default_host:Host_address.loopback_peer ~deployment_flags_present:false ~port
-            ~base_path:(Some base_path) ~executable_name:Sys.argv.(0)
-            ~path_env:(Sys.getenv_opt "PATH") ~is_executable with
-          | Masc_front_door.Open_tui { argv; _ } ->
-            require_ok "Terminal UI" (fun () -> run_process argv)
-          | Masc_front_door.Serve ->
-            fail "masc-tui is missing beside masc and from PATH. Add the installation prefix to PATH and rerun setup.")
-        else (
-          (* Explicit headless setup keeps its server running for the caller. *)
-          owned := None;
-          Printf.printf "Server remains on %s. Open masc --base-path %s --port %d\n%!"
-            (Host_address.loopback_origin ~port)
-            (Filename.quote base_path) port);
+        (* The server stays for the dashboard; masc stop ends it. *)
+        owned := None;
+        print_endline (ok_line (Printf.sprintf
+          "Setup is done. The workspace server stays on %s; masc stop --base-path %s ends it."
+          (Host_address.loopback_origin ~port) (Filename.quote base_path)));
+        print_endline "Next, create your first Keeper on the Patchbay.";
+        Option.iter print_endline (ssh_forward_line ~port);
+        if open_browser then require_ok "Opening the Patchbay" open_patchbay
+        else
+          Printf.printf "Open it with: masc dashboard --page patchbay --base-path %s --port %d\n%!"
+            (Filename.quote base_path) port;
         0
       with
+      | Model_check_failed ->
+        Log.Misc.error "setup: the model check failed; choose another connection and run setup again";
+        model_check_failed_exit
       | Setup_error message -> Log.Misc.error "setup: %s" message; 1
       | Unix.Unix_error (error, operation, path) ->
         Log.Misc.error "setup: %s %s: %s" operation path (Unix.error_message error); 1)

@@ -6,7 +6,7 @@ let bounded_cause text =
   if String.length text <= bounded_cause_max_bytes then text
   else String_util.utf8_prefix ~max_bytes:bounded_cause_max_bytes text ^ "..."
 
-let response ~expected_imp_directory ~status body =
+let response ~expected_config_directory ~status body =
   let decoded = try Some (Yojson.Safe.from_string body) with Yojson.Json_error _ -> None in
   let one key fields = match List.filter (fun (name, _) -> name = key) fields with
     | [(_, value)] -> Some value | _ -> None in
@@ -25,9 +25,9 @@ let response ~expected_imp_directory ~status body =
        (match one "exact_output_authority_available" fields, one "model_setup" fields with
         | Some (`Bool exact_output_available), Some (`Assoc setup)
             when one "status" setup = Some (`String "available") ->
-          if Option.is_some expected_imp_directory
-             && one "imp_directory_confirmed" fields <> Some (`Bool true)
-          then Refused "The running server did not confirm imp's configuration directory. Restart this workspace from setup before applying the sandbox selection."
+          if Option.is_some expected_config_directory
+             && one "config_directory_confirmed" fields <> Some (`Bool true)
+          then Refused "The running server did not confirm it reads the configuration directory setup prepared. Stop it with masc stop and run setup again."
           else Resumed {exact_output_available}
         | _ -> Refused "The server did not confirm that model setup resumed. Retry setup.")
      | _ -> Refused "The server returned an unreadable model setup result.")
@@ -41,7 +41,7 @@ module Upgrade = Server_upgrade_preparation
    kernel names as lease owner of [base_path] and announcer of [port], asked
    again right before the POST. The port is read without credentials only for
    [/health/ready]. *)
-let resume ~expected_imp_directory ~clock ~base_path ~port =
+let resume ~expected_config_directory ~clock ~base_path ~port =
   let refused_with tail sentence = Refused (sentence ^ tail) in
   let not_sent = " The saved model settings were not sent." in
   let root = (Host_config.host ()).base_path_lease_root in
@@ -74,10 +74,10 @@ let resume ~expected_imp_directory ~clock ~base_path ~port =
               | Error departure ->
                 refused_with not_sent (Upgrade.departure_sentence server departure)
               | Ok () ->
-                let body = match expected_imp_directory with
+                let body = match expected_config_directory with
                   | None -> "{}"
                   | Some directory -> Yojson.Safe.to_string
-                      (`Assoc ["expected_imp_directory", `String directory])
+                      (`Assoc ["expected_config_directory", `String directory])
                 in
                 let post_resume cookie =
                   let headers = Masc_cli_owner_upgrade.session_headers ~origin cookie in
@@ -94,7 +94,7 @@ let resume ~expected_imp_directory ~clock ~base_path ~port =
                      refused_with not_sent (Upgrade.departure_sentence server departure)
                    | Ok () ->
                      (match Masc_cli_owner_upgrade.refresh_local_operator_session ~clock ~origin ~base_path with
-                      | Error _ -> response ~expected_imp_directory ~status:401 first_body
+                      | Error _ -> response ~expected_config_directory ~status:401 first_body
                       | Ok refreshed ->
                         (match Upgrade.confirm server with
                          | Error departure ->
@@ -103,8 +103,8 @@ let resume ~expected_imp_directory ~clock ~base_path ~port =
                            (match post_resume refreshed with
                             | Error _ ->
                               Refused "The workspace server did not confirm model activation. Check its status before retrying."
-                            | Ok (status, retry_body) -> response ~expected_imp_directory ~status retry_body))))
-                | Ok (status, response_body) -> response ~expected_imp_directory ~status response_body)))
+                            | Ok (status, retry_body) -> response ~expected_config_directory ~status retry_body))))
+                | Ok (status, response_body) -> response ~expected_config_directory ~status response_body)))
      | Ok ((_ : int), (_ : string)) ->
        Refused "The workspace server is not ready. Retry when workspace preparation finishes."
      | Error (_ : string) ->
@@ -114,7 +114,7 @@ let resume ~expected_imp_directory ~clock ~base_path ~port =
   | Ok ((Upgrade.Server_elsewhere _ | Upgrade.Owner_unannounced _) as owner) ->
     refused_with not_sent (Upgrade.owner_sentence ~lease_dir ~base_path ~port owner)
 
-let run ~expected_imp_directory ~base_path ~port =
+let run ~expected_config_directory ~base_path ~port =
   try
     let base_path = Unix.realpath base_path in
     let outcome = Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
@@ -123,7 +123,7 @@ let run ~expected_imp_directory ~base_path ~port =
       Eio_context.set_net (Eio.Stdenv.net env);
       Eio_context.set_clock (Eio.Stdenv.clock env);
       Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
-        resume ~expected_imp_directory ~clock:(Eio.Stdenv.clock env) ~base_path ~port))) in
+        resume ~expected_config_directory ~clock:(Eio.Stdenv.clock env) ~base_path ~port))) in
     match outcome with
     | Resumed {exact_output_available} ->
       print_endline "The running workspace has loaded your saved model settings.";

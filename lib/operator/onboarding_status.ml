@@ -1,5 +1,5 @@
 type action = Choose_workspace | Initialize_workspace | Configure_models
-  | Configure_sandbox | Start_imp | Inspect_configuration
+  | Configure_sandbox | Create_first_keeper | Inspect_configuration
 
 type condition = Satisfied | Needs_setup | Needs_verification | Invalid
 
@@ -7,7 +7,6 @@ type check_id =
   | Workspace
   | Runtime_configuration
   | Model_connection
-  | Keeper_declaration
   | Sandbox
   | Keeper_persistence
   | Auth_config_refused
@@ -15,7 +14,7 @@ type check_id =
 
 type role = Required_to_open | Advisory
 
-type opening = Open_existing_history | Needs_journey | Refused_by_boot
+type opening = Open_existing_history | Verify_then_patchbay | Needs_journey | Refused_by_boot
 
 type check =
   { id : check_id
@@ -36,7 +35,7 @@ let action_name = function
   | Initialize_workspace -> "initialize_workspace"
   | Configure_models -> "configure_models"
   | Configure_sandbox -> "configure_sandbox"
-  | Start_imp -> "start_imp"
+  | Create_first_keeper -> "create_first_keeper"
   | Inspect_configuration -> "inspect_configuration"
 
 let condition_name = function
@@ -49,7 +48,6 @@ let check_id_name = function
   | Workspace -> "workspace"
   | Runtime_configuration -> "runtime_configuration"
   | Model_connection -> "model_connection"
-  | Keeper_declaration -> "keeper_declaration"
   | Sandbox -> "sandbox"
   | Keeper_persistence -> "keeper_persistence"
   | Auth_config_refused -> "auth_config_refused"
@@ -58,7 +56,7 @@ let check_id_name = function
 let role = function
   | Workspace | Runtime_configuration | Keeper_persistence | Auth_config_refused ->
     Required_to_open
-  | Model_connection | Keeper_declaration | Sandbox | Person_account_homes -> Advisory
+  | Model_connection | Sandbox | Person_account_homes -> Advisory
 
 let role_name = function
   | Required_to_open -> "required_to_open"
@@ -66,6 +64,7 @@ let role_name = function
 
 let opening_name = function
   | Open_existing_history -> "open_existing_history"
+  | Verify_then_patchbay -> "verify_then_patchbay"
   | Needs_journey -> "needs_journey"
   | Refused_by_boot -> "refused_by_boot"
 
@@ -82,31 +81,30 @@ let model_checks config_path =
   else match Runtime.load_list ~config_path with
   | Error failure ->
     (* The reason reaches the operator now; the condition does not move yet.
-       Saving a selection does repair some of these — a stale imp assignment is
+       Saving a selection does repair some of these — a stale default is
        rewritten by runtime-default-set over the staged copy, measured — but the
-       branch alone does not say which: a reference failure covers both an
-       assignment the rewrite fixes and a lane reference it does not. Splitting
+       branch alone does not say which: a reference failure covers both a
+       reference the rewrite fixes and a lane reference it does not. Splitting
        Invalid from Needs_setup needs that measured per situation, not inferred
        from the constructor. *)
     None, None,
     [check Runtime_configuration Invalid
        (Runtime_config_error.to_operator_text ~config_path failure)
        [Inspect_configuration; Configure_models]]
-  | Ok (runtimes, default, assignments, _, lanes) ->
+  | Ok (runtimes, default, (_ : (string * string) list), _, lanes) ->
     let loaded = check Runtime_configuration Satisfied "runtime.toml loads." [Configure_models] in
-    let selected = Runtime_verification.initial_runtime_id
-      ~default_runtime_id:default.id ~assignments ~lanes ~keeper_name:"imp" in
+    let selected = Runtime_verification.initial_runtime_id ~default_runtime_id:default.id ~lanes in
     let runtime = Option.bind selected (fun id ->
       List.find_opt (fun (runtime : Runtime_instance.t) -> String.equal runtime.id id) runtimes) in
     match runtime with
     | None ->
-      (* A loaded list has validated every assignment, lane candidate and the
-         default against its runtimes, so imp always resolves here. Reaching
-         this means the list and its validation disagree, which is a runtime.toml
-         fault the server shares, not a fact about imp. *)
+      (* A loaded list has validated every lane candidate and the default
+         against its runtimes, so the default always resolves here. Reaching
+         this means the list and its validation disagree, which is a
+         runtime.toml fault the server shares. *)
       selected, None,
       [check Runtime_configuration Invalid
-         "runtime.toml loaded, but imp's runtime does not resolve against it."
+         "runtime.toml loaded, but its default runtime does not resolve against it."
          [Inspect_configuration; Configure_models]]
     | Some runtime when not (Runtime_tool_support.declares_tools runtime) ->
       selected, Some runtime.model.api_name,
@@ -115,7 +113,7 @@ let model_checks config_path =
     | Some runtime -> selected, Some runtime.model.api_name,
       [loaded; check Model_connection Needs_verification
          "A model is configured. Check its current sign-in, response and tool access."
-         [Configure_models; Start_imp]]
+         [Configure_models]]
 
 (* The workspace's Keeper history is readable exactly when the server's boot
    reconcile admits it: every metadata file passes the same
@@ -123,9 +121,7 @@ let model_checks config_path =
    that does not refuses the whole boot. Only a content rejection can be
    accepted for quarantine; I/O failures still need repair. Judging it any
    other way opens a TUI on a server that will not
-   start. imp is only the Keeper the setup journey creates; a workspace whose
-   Keepers were declared by hand never has it, and judging history by imp alone
-   sent that workspace back into setup on every bare `masc`. *)
+   start. *)
 let persistence_check base_path =
   let root = Common.masc_dir_from_base_path ~base_path in
   let dir = Filename.concat root Common.keepers_runtime_dirname in
@@ -145,7 +141,8 @@ let persistence_check base_path =
              Keeper_runtime_root_entry.Metadata)))) names in
     match names, refused with
     | [], _ -> check Keeper_persistence Needs_setup
-        "No Keeper has persisted history yet. Prepare imp before opening its conversation." [Start_imp]
+        "No Keeper has persisted history yet. Create the first one on the Patchbay: masc dashboard --page patchbay."
+        [Create_first_keeper]
     | _ :: _, _ :: _ -> check Keeper_persistence Invalid
         ("Keeper metadata this build cannot read: " ^ String.concat ", " refused
          ^ ". The server refuses to boot until the files are repaired; "
@@ -157,83 +154,60 @@ let persistence_check base_path =
          ^ ". This does not verify that any of them is running or that its model and sandbox are ready.")
         []
 
-(* What the doctor says of imp's declared sandbox backend, from the one answer
+(* What the doctor says of one probed backend, from the answer
    [Sandbox_readiness.probe] gave for it. The reason text is the probe's own,
    so a Mac whose Apple Container builder cannot start reads as that, and one
    whose builder starts but has no default kernel reads as that, instead of
    both reading as a service that merely answered.
 
    Service_ready is Needs_verification: the service answered, no guest was
-   booted. Probe_failed is Needs_setup, not Needs_verification: the probe did
-   ask and got no usable answer (a stopped service, a refused command, a reply
-   that is not the expected JSON), and a backend that cannot be used now is not
-   the same state as one nobody has asked. Reading it as Needs_verification
+   booted. Every other state is Needs_setup. Probe_failed among them: the probe
+   did ask and got no usable answer (a stopped service, a refused command, a
+   reply that is not the expected JSON), and reading it as Needs_verification
    would make a stopped daemon indistinguishable, by condition, from a healthy
-   one. Needs_configuration comes only from a backend the probe cannot observe
-   from here (remote SSH). It is reached after [Sandbox_readiness.boot_declaration]
-   accepted the selection, so the endpoint the probe's reason asks the operator
-   to choose is already declared. The probe's reason is not shown for it; the
-   doctor says what is left, which is that the server verifies the endpoint. *)
-let remote_endpoint_message =
-  "The declared endpoint is verified by the server; this check boots no guest and reaches no remote host."
-
+   one. *)
 let sandbox_check_of_entry (entry : Sandbox_readiness.entry) =
-  let backend_message sentence =
-    Sandbox_readiness.backend_id entry.Sandbox_readiness.backend ^ ": " ^ sentence in
-  let message = backend_message (Sandbox_readiness.state_message entry.Sandbox_readiness.state) in
+  let message =
+    Sandbox_readiness.backend_id entry.Sandbox_readiness.backend ^ ": "
+    ^ Sandbox_readiness.state_message entry.Sandbox_readiness.state in
   match entry.Sandbox_readiness.state with
   | Sandbox_readiness.Service_ready ->
-    check Sandbox Needs_verification message [Configure_sandbox; Start_imp]
-  | Sandbox_readiness.Needs_configuration _ ->
-    check Sandbox Needs_verification (backend_message remote_endpoint_message)
-      [Configure_sandbox; Start_imp]
-  | Sandbox_readiness.Missing_prerequisite _ ->
-    check Sandbox Needs_setup message [Configure_sandbox]
-  | Sandbox_readiness.Unsupported_host _ ->
-    check Sandbox Needs_setup message [Configure_sandbox]
-  | Sandbox_readiness.Unsupported_capability _ ->
-    check Sandbox Needs_setup message [Configure_sandbox]
+    check Sandbox Needs_verification message [Configure_sandbox]
+  | Sandbox_readiness.Needs_configuration _ | Sandbox_readiness.Missing_prerequisite _
+  | Sandbox_readiness.Unsupported_host _ | Sandbox_readiness.Unsupported_capability _
   | Sandbox_readiness.Probe_failed _ ->
     check Sandbox Needs_setup message [Configure_sandbox]
 
-(* A declaration that names no usable backend cannot be probed. The detail is
-   the declaration's own reason, so the operator sees which line to repair.
-   The backend is the one the server boots with: a microvm profile that names
-   none takes the host's runtime there, so it is probed here as well instead
-   of being reported as a choice the operator still owes. *)
-let sandbox_check ~run ~base_path =
-  match Sandbox_readiness.boot_declaration ~base_path with
-  | Error { Sandbox_readiness.kind = Declaration_unreadable; detail } ->
-    check Sandbox Needs_setup detail [Inspect_configuration; Configure_sandbox]
-  | Error { Sandbox_readiness.kind = Declaration_invalid; detail } ->
-    check Sandbox Needs_setup detail [Configure_sandbox]
-  | Ok None ->
-    check Sandbox Needs_setup "Choose imp's isolated workspace." [Configure_sandbox]
-  | Ok (Some selection) ->
-    let host = Sandbox_readiness.detect_host ~run in
-    sandbox_check_of_entry
-      (Sandbox_readiness.probe ~host ~run
-         ~require_rootless:(Env_config_sandbox.Hardening.require_rootless ())
-         ~require_userns:(Env_config_sandbox.Hardening.require_userns ())
-         selection.Sandbox_readiness.backend)
-
-let keeper_checks ~run base_path =
-  let path = Sandbox_readiness.imp_declaration_path ~base_path in
-  if not (Sys.file_exists path) then
-    [check Keeper_declaration Needs_setup "Your first Keeper, imp, has not been created."
-       [Initialize_workspace];
-     check Sandbox Needs_setup "Choose imp's isolated workspace." [Configure_sandbox]]
-  else match Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
-               ~base_path "imp" with
-  | Error _ ->
-    [check Keeper_declaration Invalid "imp's declaration needs configuration repair."
-       [Inspect_configuration];
-     check Sandbox Needs_setup "Resolve imp's declaration before preparing its sandbox."
-       [Inspect_configuration; Configure_sandbox]]
-  | Ok _ ->
-    [check Keeper_declaration Satisfied "imp is declared. Its running state is observed separately."
-       [Start_imp];
-     sandbox_check ~run ~base_path]
+(* This computer's sandbox, as advice for the first Keeper's: the backends the
+   host prepares a Keeper's sandbox on ([Sandbox_readiness.host_candidates]),
+   probed in order until one answers ready. No Keeper file is read; each
+   Keeper names its own sandbox when it is created. Where none is ready, the
+   reason is the preferred backend's. *)
+let sandbox_check ~run =
+  let host = Sandbox_readiness.detect_host ~run in
+  let probe =
+    Sandbox_readiness.probe ~host ~run
+      ~require_rootless:(Env_config_sandbox.Hardening.require_rootless ())
+      ~require_userns:(Env_config_sandbox.Hardening.require_userns ())
+  in
+  let ready (entry : Sandbox_readiness.entry) =
+    match entry.Sandbox_readiness.state with
+    | Sandbox_readiness.Service_ready -> true
+    | Sandbox_readiness.Missing_prerequisite _ | Sandbox_readiness.Unsupported_host _
+    | Sandbox_readiness.Unsupported_capability _ | Sandbox_readiness.Probe_failed _
+    | Sandbox_readiness.Needs_configuration _ -> false
+  in
+  match Sandbox_readiness.host_candidates host with
+  | [] -> check Sandbox Needs_setup Sandbox_readiness.unsupported_host_reason [Configure_sandbox]
+  | preferred :: others ->
+    let first = probe preferred in
+    if ready first then sandbox_check_of_entry first
+    else
+      match List.find_map (fun backend ->
+          let entry = probe backend in
+          if ready entry then Some entry else None) others with
+      | Some entry -> sandbox_check_of_entry entry
+      | None -> sandbox_check_of_entry first
 
 (* A workspace that had accounts and was turned off keeps the logins of its
    persons until the operator removes them, and the single-user server refuses
@@ -251,7 +225,7 @@ let inspect ~run ~base_path =
   | None ->
     { base_path = None; selected_runtime = None; selected_model = None;
       checks = [check Workspace Needs_setup
-        "Welcome. Choose a workspace for you and imp." [Choose_workspace]] }
+        "Welcome. Choose a workspace." [Choose_workspace]] }
   | Some raw ->
     let base_path = Env_config.normalize_masc_base_path_input raw in
     let root = Filename.concat base_path Common.masc_dirname in
@@ -276,14 +250,16 @@ let inspect ~run ~base_path =
       let selected_runtime, selected_model, models = model_checks config_path in
       { base_path = Some base_path; selected_runtime; selected_model;
         checks = workspace_found
-          :: (models @ keeper_checks ~run base_path @ [persistence_check base_path]
+          :: (models @ [sandbox_check ~run; persistence_check base_path]
               @ person_homes_checks base_path) }
 
 let optional_string = function None -> `Null | Some value -> `String value
 
-(* Opening existing history is decided here, once, from typed checks. The
-   setup journey reads this answer instead of re-deriving it from the wire
-   condition strings, which cannot tell a surface imp needs from one it does not. *)
+(* Opening is decided here, once, from typed checks. The setup journey reads
+   this answer instead of re-deriving it from the wire condition strings.
+   A workspace that opens and has no Keeper history yet goes to the Patchbay
+   once its saved model passes a check the journey runs: that check is a
+   thing to do, not a fact this read-only document holds. *)
 let opening t =
   let satisfied id =
     List.exists (fun c -> c.id = id && c.condition = Satisfied) t.checks
@@ -298,10 +274,11 @@ let opening t =
   | None -> Needs_journey
   | Some _ when List.exists (fun c -> c.id = Auth_config_refused) t.checks -> Refused_by_boot
   | Some _ ->
-    if satisfied Workspace && satisfied Runtime_configuration && satisfied Keeper_persistence
-       && not (List.exists holds_closed t.checks)
-    then Open_existing_history
-    else Needs_journey
+    if not (satisfied Workspace && satisfied Runtime_configuration)
+       || List.exists holds_closed t.checks
+    then Needs_journey
+    else if satisfied Keeper_persistence then Open_existing_history
+    else Verify_then_patchbay
 
 let to_json t =
   `Assoc ["schema", `String "masc.onboarding_status.v1";
@@ -319,7 +296,7 @@ let to_json t =
 let heading t =
   match opening t with
   | Refused_by_boot -> "MASC — a workspace whose config.json no boot accepts"
-  | Open_existing_history | Needs_journey -> "MASC — you and imp"
+  | Open_existing_history | Verify_then_patchbay | Needs_journey -> "MASC"
 
 let to_text t =
   String.concat "\n"

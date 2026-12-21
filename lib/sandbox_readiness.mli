@@ -7,14 +7,7 @@ type state = Service_ready | Missing_prerequisite of string | Unsupported_host o
   | Unsupported_capability of string | Probe_failed of string | Needs_configuration of string
 type guest_verification = Not_run
 type entry = { backend : backend; state : state; guest_verification : guest_verification }
-type selection = { backend : backend; network_mode : Keeper_types_profile_sandbox.network_mode;
-                   remote_endpoint : string option }
 type command_error = Missing_command | Command_failed
-type declaration_fault = Declaration_invalid | Declaration_unreadable
-(** Why imp's declared sandbox could not be turned into a selection:
-    [Declaration_unreadable] carries the OS message from opening imp.toml,
-    [Declaration_invalid] carries the parse or selection reason. *)
-type configuration_error = { kind : declaration_fault; detail : string }
 type runner = string list -> (string, command_error) result
 val all : backend list
 val backend_id : backend -> string
@@ -46,42 +39,24 @@ val apple_container_needs_default_kernel : run:runner -> bool
 val kernel_missing_reason : string
 (** The missing-prerequisite reason [probe] reports for that state; published
     so the readiness answer and the offered action name the same piece. *)
+val unsupported_host_reason : string
+(** Why a host is [Unsupported]: which hosts MASC prepares sandboxes on. *)
 val apple_container_service : host:host -> run:runner -> state
 (** Whether Apple Container answers commands on this host: the host is Apple
     Silicon with macOS 26 or newer, and the service answers its inventory
     ([container list -a]). [probe] asks this first and then asks about the
     image builder; a command that builds nothing needs only this answer. *)
 val probe : host:host -> run:runner -> require_rootless:bool -> require_userns:bool -> backend -> entry
-val recommend : host:host -> configured:backend option -> entry list -> backend option
-val catalog_json : host:host -> configured:backend option -> entry list -> Yojson.Safe.t
-val imp_declaration_path : base_path:string -> string
-(** Resolve imp's declaration through the workspace's active config directory. *)
-val declaration : base_path:string -> (selection option, configuration_error) result
-(** Read imp's declared sandbox from the workspace. [Ok None] means that no
-    imp declaration exists. No request overrides and no host default: a
-    microvm profile without a named backend is invalid. *)
-val boot_declaration : base_path:string -> (selection option, configuration_error) result
-(** The sandbox the server would boot imp with. Same file, same checks as
-    [declaration], except that a microvm profile without a named backend takes
-    the host's runtime the way boot does
-    ({!Keeper_meta_contract.microvm_backend_of_profile_defaults}); on a host
-    with none, it is invalid for the reason boot refuses with. For reporting
-    what boots, not for setup, which makes the operator name the backend. *)
-val configuration_error_json : configuration_error -> Yojson.Safe.t
-val inspect : run:runner -> base_path:string option -> backend:backend option -> Yojson.Safe.t
-(** Observe the declared sandbox and host services without changing either.
-    [backend = None] inspects every choice. [Some backend] probes that backend
-    and returns its candidate while still reporting the workspace declaration.
-    With no workspace or no imp declaration, both [configured_selection] and
-    [configuration_error] are null. An existing declaration that cannot be
-    read or selected is returned under [configuration_error] as
-    [configuration_error_json]. *)
+val of_microvm : Keeper_microvm_backend.t -> backend
+val host_candidates : host -> backend list
+(** The backends this host prepares a Keeper's sandbox on, in the order a
+    recommendation prefers them: Apple container then Docker on macOS 26 and
+    later, Docker on other macOS and Linux, none elsewhere. *)
+val recommend : host:host -> entry list -> backend option
+(** The first of {!host_candidates} whose entry is [Service_ready]. *)
+val catalog_json : host:host -> entry list -> Yojson.Safe.t
+val inspect : run:runner -> backend:backend option -> Yojson.Safe.t
+(** Observe this computer's sandbox services without changing them.
+    [backend = None] inspects every choice; [Some backend] probes that one. *)
 val state_message : state -> string
 val system_runner : runner
-val selection_of_contents : path:string -> contents:string ->
-  profile:Keeper_sandbox_config.sandbox_profile option ->
-  microvm_backend:Keeper_microvm_backend.t option ->
-  network_mode:Keeper_types_profile_sandbox.network_mode option -> (selection, string) result
-val stage_contents : path:string -> contents:string -> selection -> (string, string) result
-val commit_staged : path:string -> original:string -> staged:string -> (unit, string) result
-(** Commit under the keeper manifest lock only if captured bytes still match. *)

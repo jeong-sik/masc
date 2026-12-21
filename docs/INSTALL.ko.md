@@ -336,18 +336,22 @@ masc sandbox-catalog --backend apple_container  # Apple Container만 확인
 masc runtime-client-path --client claude-code   # 공식 클라이언트를 어디서 실행할지 JSON으로 확인
 ```
 
-준비 단계는 선택한 백엔드를 사용하고, 선택을 저장하기 전에 검증한 뒤 이 작업
-공간의 서버를 시작하거나 연결합니다. 로컬 운영자 자격증명을 만들고 `imp`를
-시작합니다. 이후 `masc`만 실행하면(`imp`나 다른 Keeper에 저장된 대화 기록이 있을 때)
-모델 선택을 반복하지 않고 바로 저장된 대화를 엽니다. UI는 현재 서버·실행 상태를
+준비 단계는 작업 공간의 기본 모델을 확인하고, 고른 샌드박스를 이 컴퓨터에서 쓸 수
+있는지 본 뒤 `base` 이미지를 만듭니다. 그다음 이 작업 공간의 서버를 시작하거나
+연결합니다. 로컬 운영자 자격증명을 만들고, 서버를 띄워 둔 채 대시보드를 패치베이로
+엽니다. 첫 Keeper는 패치베이에서 만듭니다. 이후 `masc`만 실행하면(Keeper에 저장된
+대화 기록이 있을 때) 모델 선택을 반복하지 않고 바로 저장된 대화를 엽니다. UI는 현재 서버·실행 상태를
 별도로 관찰합니다. 기록이 남아 있다고 해서 현재 계정이나 샌드박스를 쓸 수 있다는 뜻은 아닙니다.
 
 자동화에서는 작업 공간과 선택을 명시적으로 지정합니다. 예를 들어:
 
 ```bash
-masc setup --base-path "$HOME/masc-workspace" --no-tui \
-  --sandbox-profile docker --network-mode inherit
+masc setup --base-path "$HOME/masc-workspace" --no-browser \
+  --sandbox-profile docker
 ```
+
+`--no-browser`를 주면 패치베이를 열지 않고 여는 명령을 출력합니다.
+모델 확인이 실패하면 3으로, 그 밖의 실패는 1로 끝납니다.
 
 setup 여정을 나가도 준비된 서버는 계속 실행됩니다. 다른 작업 공간이 포트를 쓰고
 있으면 `--port 8936`처럼 빈 포트를 지정하세요. 모델 선택은 현재 마법사 세션 안에서

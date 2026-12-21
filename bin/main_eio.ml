@@ -1499,12 +1499,11 @@ let runtime_default_id =
   let doc = "Concrete runtime id to write into [runtime].default" in
   Arg.(required & pos 0 (some string) None & info [] ~docv:"RUNTIME_ID" ~doc)
 
-let runtime_default_set_cmd_exit base_path port runtime_id setup_lanes fallback_runtime_ids bind_imp =
+let runtime_default_set_cmd_exit base_path port runtime_id setup_lanes fallback_runtime_ids =
   let fail msg = Printf.eprintf "runtime-default-set failed: %s\n" msg; 1 in
   let runtime_config_path = runtime_config_path_for_base_path base_path in
   match
     if setup_lanes then Ok ()
-    else if bind_imp then Error "--setup-imp requires --setup-lanes"
     else if fallback_runtime_ids <> [] then Error "--fallback-runtime requires --setup-lanes"
     else Ok ()
   with
@@ -1523,7 +1522,7 @@ let runtime_default_set_cmd_exit base_path port runtime_id setup_lanes fallback_
     let result =
       try
         if setup_lanes then
-          Runtime.set_first_run_runtime ~runtime_config_path ~fallback_runtime_ids ~bind_imp ~runtime_id ()
+          Runtime.set_first_run_runtime ~runtime_config_path ~fallback_runtime_ids ~runtime_id ()
         else Runtime.set_runtime_default ~runtime_config_path ~runtime_id ()
       with Env_config_core.Config_error message -> Error message
     in
@@ -1551,7 +1550,7 @@ let runtime_default_set_cmd_exit base_path port runtime_id setup_lanes fallback_
           let edit text =
             try
               if setup_lanes then
-                Runtime.first_run_runtime_text ~fallback_runtime_ids ~bind_imp ~runtime_id text
+                Runtime.first_run_runtime_text ~fallback_runtime_ids ~runtime_id text
               else Runtime.runtime_default_text ~runtime_id text
             with Env_config_core.Config_error message -> Error message
           in
@@ -1582,9 +1581,7 @@ let runtime_default_set_cmd =
     ~doc:"Use this primary runtime for the default and internal model lanes; persist selected fallbacks in its declared lane.") in
   let fallback_runtime_ids = Arg.(value & opt_all string [] & info ["fallback-runtime"]
     ~docv:"RUNTIME_ID" ~doc:"Append an enabled runtime to the primary lane in option order. Requires --setup-lanes; internal exact-output lanes stay primary-only.") in
-  let bind_imp = Arg.(value & flag & info ["setup-imp"]
-    ~doc:"Explicitly select this primary lane for imp, preserving other Keeper assignments. Requires --setup-lanes.") in
-  Cmd.v info Term.(const runtime_default_set_cmd_exit $ base_path $ port $ runtime_default_id $ setup_lanes $ fallback_runtime_ids $ bind_imp)
+  Cmd.v info Term.(const runtime_default_set_cmd_exit $ base_path $ port $ runtime_default_id $ setup_lanes $ fallback_runtime_ids)
 
 let runtime_wizard_field ~field value =
   if String.exists (Char.equal '\000') value
@@ -2655,31 +2652,22 @@ let keeper_create_declaration_from_editor () =
    Authentication uses the workspace's loopback local-operator Admin session
    under [<base_path>/.masc/auth/local-operator.{session,key}] and fails closed
    when [--host] is non-loopback or no local-operator credential is available. *)
-let keeper_lifecycle_post ~action ~base_path ~host ~port ~keeper_name
-      ~declaration =
+let keeper_up_post ~base_path ~host ~port ~keeper_name ~declaration =
   match Masc_cli_keeper_create.target_origin ~host ~port with
   | Error message ->
     prerr_endline message;
     2
   | Ok origin ->
     let url =
-      Printf.sprintf
-        "%s/api/v1/keepers/%s/%s"
-        origin
-        (Uri.pct_encode keeper_name)
-        (match action with `Up -> "up" | `Boot -> "boot")
+      Printf.sprintf "%s/api/v1/keepers/%s/up" origin (Uri.pct_encode keeper_name)
     in
     let body = Yojson.Safe.to_string declaration in
-    (* The wait below has no fixed end, so say what it is waiting for. Setup
-       draws its own progress for the boot and gets no extra line. *)
-    (match action with
-     | `Up ->
-       prerr_endline
-         (Printf.sprintf
-            "Waiting for the server to start %s. A remote_ssh keeper waits \
-             while the server checks its endpoint."
-            keeper_name)
-     | `Boot -> ());
+    (* The wait below has no fixed end, so say what it is waiting for. *)
+    prerr_endline
+      (Printf.sprintf
+         "Waiting for the server to start %s. A remote_ssh keeper waits \
+          while the server checks its endpoint."
+         keeper_name);
     let outcome =
       Eio_main.run (fun env ->
         Eio.Switch.run (fun sw ->
@@ -2687,7 +2675,7 @@ let keeper_lifecycle_post ~action ~base_path ~host ~port ~keeper_name
           Eio_context.set_switch sw;
           Eio_context.set_net (Eio.Stdenv.net env);
           Eio_context.set_clock (Eio.Stdenv.clock env);
-          (* The server answers an up or a boot only when the work ends: once
+          (* The server answers an up only when the work ends: once
              the keepalive lane is running, after the sandbox preflight. A
              remote_ssh preflight alone runs one ssh command per check, each
              under the endpoint's own timeout, and took 13s against a live
@@ -2721,22 +2709,7 @@ let keeper_lifecycle_post ~action ~base_path ~host ~port ~keeper_name
                | Ok (status, response_body) ->
                  Masc_cli_keeper_create.outcome_of_response ~status ~body:response_body))))
     in
-    let text, code =
-      match action, outcome with
-      | `Boot, (Masc_cli_keeper_create.Created _ | Masc_cli_keeper_create.Reconfigured _) -> "imp is running.", 0
-      | ( `Up
-        , ( Masc_cli_keeper_create.Created _
-          | Masc_cli_keeper_create.Reconfigured _
-          | Masc_cli_keeper_create.Revision_conflict
-          | Masc_cli_keeper_create.Unauthorized _
-          | Masc_cli_keeper_create.Refused _
-          | Masc_cli_keeper_create.Unreachable _ ) )
-      | ( `Boot
-        , ( Masc_cli_keeper_create.Revision_conflict
-          | Masc_cli_keeper_create.Unauthorized _
-          | Masc_cli_keeper_create.Refused _
-          | Masc_cli_keeper_create.Unreachable _ ) ) -> Masc_cli_keeper_create.render outcome
-    in
+    let text, code = Masc_cli_keeper_create.render outcome in
     if code = 0 then print_endline text else prerr_endline text;
     code
 
@@ -2764,8 +2737,7 @@ let keeper_create_cmd_exit base_path host port flags_result edit =
       prerr_endline "Nothing was created.";
       2)
     else
-      keeper_lifecycle_post ~action:`Up ~base_path ~host ~port ~keeper_name
-        ~declaration
+      keeper_up_post ~base_path ~host ~port ~keeper_name ~declaration
 
 let keeper_create_cmd =
   let doc = "Create a keeper from the command line." in
@@ -3186,18 +3158,17 @@ let setup_validate_runtime base_path =
   | Error message ->
     prerr_endline (Server_runtime_bootstrap.config_load_failure_diagnostic ~detail:message);
     1
-  | Ok (runtimes, default, assignments, _, lanes) ->
+  | Ok (runtimes, default, (_ : (string * string) list), _, lanes) ->
     let selected =
       Option.bind
-        (Runtime_verification.initial_runtime_id ~default_runtime_id:default.id
-          ~assignments ~lanes ~keeper_name:"imp")
+        (Runtime_verification.initial_runtime_id ~default_runtime_id:default.id ~lanes)
         (fun id -> List.find_opt (fun (runtime : Runtime_instance.t) -> String.equal runtime.id id) runtimes) in
     match selected with
-    | None -> prerr_endline "imp's assigned runtime is unavailable. Choose a model in the installation wizard."; 1
+    | None -> prerr_endline "The workspace's default runtime is unavailable. Choose a model in the installation wizard."; 1
     | Some runtime ->
       Printf.printf "Model connection: %s / %s\n%!" runtime.provider.display_name runtime.model.api_name;
       if not (Runtime_tool_support.declares_tools runtime) then (
-        prerr_endline "This model has tool calling disabled. Select a tool-capable model in the installation wizard before starting imp."; 1)
+        prerr_endline "This model has tool calling disabled. Select a tool-capable model in the installation wizard before creating a Keeper."; 1)
       else
         match verify_runtime_execution ~base_path runtime runtime_verification_timeout_s with
         | Error reasons ->
@@ -3244,26 +3215,23 @@ let ensure_local_operator_login ~base_path ~port =
   Masc_cli_owner_upgrade.with_http (fun _sw clock ->
     Masc_cli_owner_upgrade.ensure_local_operator_login ~clock ~base_path ~port)
 
-let setup_cmd_exit base_path port no_tui sandbox_profile microvm_backend network_mode =
+let setup_cmd_exit base_path port ~open_browser sandbox =
   let base_path = Env_config.normalize_masc_base_path_input base_path in
-  Masc_cli_setup.run_with_selection ~network_mode ~base_path ~port ~open_tui:(not no_tui)
-    ~sandbox_profile ~microvm_backend
+  Masc_cli_setup.run_with_selection ~base_path ~port ~open_browser ~sandbox
     (* A person running setup on a terminal makes the workspace the default for
-       later commands; a scripted `setup --no-tui` does not change the machine's
+       later commands; a scripted setup does not change the machine's
        default. *)
     ~initialize:(fun () ->
       Masc_cli_init.init_for_setup ~base_path ~record_default:(stdio_is_a_terminal ()))
     ~validate_runtime:(fun () -> setup_validate_runtime base_path)
-    ~prepare_image:(fun ~selection ~config_root ->
-      let runtime = Masc.Sandbox_readiness.microvm_backend selection.Masc.Sandbox_readiness.backend in
-      Masc_cli_sandbox_image.sandbox_image_ensure_exit ~config_root runtime)
+    ~prepare_image:(fun ~backend ~config_root ->
+      Masc_cli_sandbox_image.sandbox_image_ensure_exit ~config_root
+        (Masc.Sandbox_readiness.microvm_backend backend))
     ~login:(fun () -> ensure_local_operator_login ~base_path ~port)
-    ~resume_models:(fun ~expected_imp_directory ->
-      Masc_cli_model_resume.run ~expected_imp_directory ~base_path ~port)
-    ~start_keeper:(fun () ->
-      keeper_lifecycle_post ~action:`Boot ~base_path ~host:Host_address.loopback_peer ~port
-        ~keeper_name:"imp"
-        ~declaration:(`Assoc ["name", `String "imp"]))
+    ~resume_models:(fun ~expected_config_directory ->
+      Masc_cli_model_resume.run ~expected_config_directory:(Some expected_config_directory)
+        ~base_path ~port)
+    ~open_patchbay:(fun () -> Masc_cli_dashboard.run ~base_path ~port ~page:Dashboard_page.Patchbay)
 
 let setup_preflight_cmd =
   let info = Cmd.info "setup-preflight"
@@ -3272,7 +3240,7 @@ let setup_preflight_cmd =
 
 let runtime_resume_cmd =
   let run base_path port =
-    Masc_cli_model_resume.run ~expected_imp_directory:None ~base_path ~port in
+    Masc_cli_model_resume.run ~expected_config_directory:None ~base_path ~port in
   Cmd.v (Cmd.info "runtime-resume" ~doc:"Apply saved model settings to this running workspace after sign-in.")
     Term.(const run $ base_path $ port)
 
@@ -3332,15 +3300,11 @@ let sandbox_catalog_cmd =
     Arg.(value & opt (some (enum choices)) None
       & info ["backend"] ~docv:"BACKEND" ~doc:"Inspect only this sandbox backend.")
   in
-  let inspect requested backend =
-    (* The setup journey reads this catalog for the workspace doctor offered;
-       both answer in Workspace_root's order. *)
-    let base_path = selected_base_path requested in
-    print_endline (Yojson.Safe.to_string
-      (Readiness.inspect ~run:Readiness.system_runner ~base_path ~backend));
+  let inspect backend =
+    print_endline (Yojson.Safe.to_string (Readiness.inspect ~run:Readiness.system_runner ~backend));
     0 in
-  Cmd.v (Cmd.info "sandbox-catalog" ~doc:"Inspect sandbox choices and host prerequisites without changing settings.")
-    Term.(const inspect $ run_base_path $ backend)
+  Cmd.v (Cmd.info "sandbox-catalog" ~doc:"Inspect this computer's sandbox choices and prerequisites without changing settings.")
+    Term.(const inspect $ backend)
 
 let dashboard_cmd =
   let doc = "Open this computer's dashboard in a browser, signed in as the local operator." in
@@ -3378,50 +3342,52 @@ let doctor_cmd =
        claim that authentication, model calls or sandbox execution passed. *)
     0
   in
-  Cmd.v (Cmd.info "doctor" ~doc:"Show workspace and imp preparation without starting models or changing files.")
+  Cmd.v (Cmd.info "doctor" ~doc:"Show workspace, model and sandbox preparation without starting models or changing files.")
     Term.(const inspect $ run_base_path $ json)
 
 (* cmdliner cannot fail a flag on the value of another flag, so the pairing
    rule (a backend only means something under microvm) is checked here and
    reported as a usage error rather than being silently ignored. *)
+(* The sandbox backend setup checks and builds the base image for, from its
+   two flags. A microvm profile names its backend: setup does not choose one
+   on the operator's behalf, and the catalog rows' setup_args name it. *)
 let setup_sandbox_selection sandbox_profile microvm_backend =
+  let module Sandbox = Masc.Sandbox_readiness in
+  let microvm_backends = String.concat ", " Keeper_microvm_backend.valid_strings in
+  let no_backend_flag = "--microvm-backend requires --sandbox-profile microvm" in
   match sandbox_profile, microvm_backend with
-  | None, Some _ ->
-    `Error
-      (false,
-       "--microvm-backend requires --sandbox-profile microvm")
+  | None, None -> `Ok None
+  | None, Some _ -> `Error (false, no_backend_flag)
   | Some profile, backend ->
-    (match Keeper_sandbox_config.sandbox_profile_of_string profile with
-     | None ->
+    (match Keeper_sandbox_config.sandbox_profile_of_string profile, backend with
+     | None, (None | Some _) ->
        `Error
          (false,
           Printf.sprintf "--sandbox-profile takes one of: %s"
             (String.concat ", " Keeper_sandbox_config.valid_sandbox_profile_strings))
-     | Some Keeper_sandbox_config.Micro_vm ->
-       (match backend with
-        | None -> `Ok (Some Keeper_sandbox_config.Micro_vm, None)
-        | Some raw ->
-          (match Keeper_microvm_backend.of_string raw with
-           | None ->
-             `Error
-               (false,
-                Printf.sprintf "--microvm-backend takes one of: %s"
-                  (String.concat ", " Keeper_microvm_backend.valid_strings))
-           | Some backend -> `Ok (Some Keeper_sandbox_config.Micro_vm, Some backend)))
-     | Some ((Keeper_sandbox_config.Docker | Keeper_sandbox_config.Remote_ssh) as profile) ->
-       (match backend with
-        | None -> `Ok (Some profile, None)
-        | Some _ ->
-          `Error (false, "--microvm-backend requires --sandbox-profile microvm")))
-  | None, None -> `Ok (None, None)
+     | Some Keeper_sandbox_config.Micro_vm, None ->
+       `Error
+         (false,
+          Printf.sprintf "--sandbox-profile microvm needs --microvm-backend: %s" microvm_backends)
+     | Some Keeper_sandbox_config.Micro_vm, Some raw ->
+       (match Keeper_microvm_backend.of_string raw with
+        | None ->
+          `Error (false, Printf.sprintf "--microvm-backend takes one of: %s" microvm_backends)
+        | Some backend -> `Ok (Some (Sandbox.of_microvm backend)))
+     | Some Keeper_sandbox_config.Docker, None -> `Ok (Some Sandbox.Docker)
+     | Some Keeper_sandbox_config.Remote_ssh, None -> `Ok (Some Sandbox.Remote_ssh)
+     | Some (Keeper_sandbox_config.Docker | Keeper_sandbox_config.Remote_ssh), Some _ ->
+       `Error (false, no_backend_flag))
 
 let setup_cmd =
-  let no_tui = Arg.(value & flag & info ["no-tui"]
-    ~doc:"Prepare imp and leave the server running without opening the terminal UI.") in
+  let no_browser = Arg.(value & flag & info ["no-browser"]
+    ~doc:"Leave the browser closed at the end and print the command that opens the Patchbay.") in
   let sandbox_profile =
     let doc =
       Printf.sprintf
-        "Sandbox imp runs its turns on (%s). Recorded in imp's keeper TOML, and          setup checks what that profile needs on this host. Omitted, setup uses          the profile imp already declares."
+        "Sandbox to check on this computer and build the base image for (%s). No Keeper \
+         file is written: each Keeper names its sandbox when it is created. Omitted, \
+         setup skips the sandbox."
         (String.concat ", " Keeper_sandbox_config.valid_sandbox_profile_strings)
     in
     Arg.(value & opt (some string) None & info [ "sandbox-profile" ] ~docv:"PROFILE" ~doc)
@@ -3429,26 +3395,16 @@ let setup_cmd =
   let microvm_backend =
     let doc =
       Printf.sprintf
-        "MicroVM runtime (%s), valid only with --sandbox-profile microvm."
+        "MicroVM runtime (%s), required with --sandbox-profile microvm."
         (String.concat ", " Keeper_microvm_backend.valid_strings)
     in
     Arg.(value & opt (some string) None & info [ "microvm-backend" ] ~docv:"BACKEND" ~doc)
   in
-  let network_mode = Arg.(value & opt (some string) None & info ["network-mode"]
-    ~doc:"Sandbox network mode: inherit, none, or policy where supported.") in
-  let run base_path requested_port no_tui sandbox_profile microvm_backend network_mode =
-    let network = match network_mode with
-      | None -> Ok None
-      | Some value -> (match Keeper_types_profile_sandbox.network_mode_of_string value with
-        | Some mode -> Ok (Some mode)
-        | None -> Error "Unknown sandbox network mode. Use masc sandbox-catalog to see supported choices.") in
-    match network with
-    | Error message -> `Error (false, message)
-    | Ok network_mode ->
+  let run base_path requested_port no_browser sandbox_profile microvm_backend =
     match setup_sandbox_selection sandbox_profile microvm_backend with
     | `Error _ as error -> error
-    | `Ok (profile, backend) ->
-      if not no_tui && profile = None && backend = None && network_mode = None && stdio_is_a_terminal () then
+    | `Ok sandbox ->
+      if not no_browser && Option.is_none sandbox && stdio_is_a_terminal () then
         `Ok (Masc_cli_onboarding.run ~base_path ~port:requested_port ~resume:false ~sandbox_step:false)
       else
         match Workspace_root.resolve_current ~flag:base_path with
@@ -3456,7 +3412,9 @@ let setup_cmd =
           publish_workspace_root workspace;
           let path = workspace.Workspace_root.root in
           (match resolve_connection_port (Some path) requested_port with
-           | Ok port -> `Ok (setup_cmd_exit path (Workspace_connection.to_int port) no_tui profile backend network_mode)
+           | Ok port ->
+             `Ok (setup_cmd_exit path (Workspace_connection.to_int port)
+                    ~open_browser:(not no_browser) sandbox)
            | Error error -> `Error (false, Workspace_connection.error_message error))
         | Error error ->
           `Error (false, Workspace_root.error_message error
@@ -3464,8 +3422,8 @@ let setup_cmd =
   in
   Cmd.v
     (Cmd.info "setup"
-       ~doc:"Prepare imp's sandbox, start imp, and open its workspace.")
-    Term.(ret (const run $ run_base_path $ port_argument $ no_tui $ sandbox_profile $ microvm_backend $ network_mode))
+       ~doc:"Verify the workspace's model, prepare a sandbox image when asked, and open the Patchbay.")
+    Term.(ret (const run $ run_base_path $ port_argument $ no_browser $ sandbox_profile $ microvm_backend))
 
 let setup_gc () = Minor_heap.apply Minor_heap.Tuned
 

@@ -5,11 +5,7 @@ type state = Service_ready | Missing_prerequisite of string | Unsupported_host o
   | Unsupported_capability of string | Probe_failed of string | Needs_configuration of string
 type guest_verification = Not_run
 type entry = { backend : backend; state : state; guest_verification : guest_verification }
-type selection = { backend : backend; network_mode : Keeper_types_profile_sandbox.network_mode;
-                   remote_endpoint : string option }
 type command_error = Missing_command | Command_failed
-type declaration_fault = Declaration_invalid | Declaration_unreadable
-type configuration_error = { kind : declaration_fault; detail : string }
 type runner = string list -> (string, command_error) result
 let all = [Docker; Apple_container; Nerdctl_kata; Microsandbox; Remote_ssh]
 let backend_id = function Docker -> "docker" | Apple_container -> "apple_container"
@@ -196,16 +192,13 @@ let probe ~host ~run ~require_rootless ~require_userns backend =
            | _ -> Probe_failed "Docker returned invalid SecurityOptions")
         | _ -> Probe_failed "Docker did not report a Linux engine"))
   in {backend; state; guest_verification=Not_run}
-let recommend ~host ~configured entries =
+let host_candidates = function
+  | Macos {major} when major >= 26 -> [Apple_container; Docker]
+  | Macos _ | Linux (Arm64) | Linux (X64) -> [Docker]
+  | Unsupported -> []
+let recommend ~host entries =
   let ready backend = List.exists (fun (row : entry) -> row.backend = backend && row.state = Service_ready) entries in
-  match configured with
-  | Some backend when ready backend -> Some backend
-  | _ ->
-    let candidates = match host with
-      | Macos {major} when major >= 26 -> [Apple_container; Docker]
-      | Macos _ | Linux (Arm64) | Linux (X64) -> [Docker]
-      | Unsupported -> [] in
-    List.find_opt ready candidates
+  List.find_opt ready (host_candidates host)
 let state_id = function Service_ready -> "service_ready" | Missing_prerequisite _ -> "missing_prerequisite"
   | Unsupported_host _ -> "unsupported_host" | Unsupported_capability _ -> "unsupported_capability"
   | Probe_failed _ -> "probe_failed" | Needs_configuration _ -> "needs_configuration"
@@ -214,8 +207,8 @@ let network_modes = function
   | Apple_container -> [Keeper_types_profile_sandbox.Network_none; Network_inherit; Network_policy]
   | Microsandbox -> []
   | Remote_ssh -> [Keeper_types_profile_sandbox.Network_inherit]
-let catalog_json ~host ~configured entries =
-  let recommended = recommend ~host ~configured entries in
+let catalog_json ~host entries =
+  let recommended = recommend ~host entries in
   `Assoc ["schema", `String "masc.sandbox_readiness.v1";
     "recommended", (match recommended with None -> `Null | Some b -> `String (backend_id b));
     "candidates", `List (List.map (fun (row : entry) -> `Assoc [
@@ -227,136 +220,15 @@ let catalog_json ~host ~configured entries =
         "execution_boundary", `String (match row.backend with Docker -> "container" | Apple_container | Nerdctl_kata | Microsandbox -> "virtual_machine" | Remote_ssh -> "remote_account");
         "network_modes", `List (List.map (fun mode -> `String (Keeper_types_profile_sandbox.network_mode_to_string mode)) (network_modes row.backend));
         "workspace_storage", `String (match row.backend with Docker -> "host_mount" | Apple_container | Nerdctl_kata | Microsandbox -> "guest_volume" | Remote_ssh -> "remote_directory")];
-      "configured", `Bool (configured = Some row.backend);
       "setup_args", `List (List.map (fun value -> `String value)
         (["--sandbox-profile"; Keeper_sandbox_config.sandbox_profile_to_string (profile row.backend)]
          @ match microvm_backend row.backend with None -> []
            | Some backend -> ["--microvm-backend"; Keeper_microvm_backend.to_string backend]));
       "recommended", `Bool (recommended = Some row.backend);
       "advanced", `Bool (List.mem row.backend [Nerdctl_kata; Microsandbox; Remote_ssh])]) entries)]
-(* Where a microvm declaration names no backend. [Refuse_unnamed] is the setup
-   wizard's rule: the operator chooses and the written TOML shows the choice.
-   [Resolve_like_boot] is the server's: the keeper takes the host's runtime
-   through the same function boot reads, and where the host has none the boot
-   refuses, so this does too. *)
-type unnamed_backend = Refuse_unnamed | Resolve_like_boot
-let select ~unnamed_backend ~path ~contents ~profile:requested ~microvm_backend:requested_backend ~network_mode:requested_network =
-  let open Result.Syntax in
-  let* defaults = Keeper_types_profile.materialization_defaults_of_content ~path contents
-    |> Result.map_error Keeper_types_profile.keeper_toml_load_error_to_string in
-  let* chosen_profile = match requested, defaults.sandbox_profile with
-    | Some p, _ -> Ok p
-    | None, Some p -> Ok p
-    | None, None -> Error "No sandbox profile is configured" in
-  let* backend = match chosen_profile with
-    | Keeper_sandbox_config.Docker -> Ok Docker
-    | Remote_ssh -> Ok Remote_ssh
-    | Micro_vm -> (match requested_backend, defaults.microvm_backend with
-      | Some b, _ -> Ok (of_microvm b)
-      | None, Some b -> Ok (of_microvm b)
-      | None, None -> (match unnamed_backend with
-        | Refuse_unnamed ->
-          Error "Choose a microVM backend explicitly; no host default is written on your behalf"
-        | Resolve_like_boot ->
-          (match Keeper_meta_contract.microvm_backend_of_profile_defaults defaults with
-           | Some b -> Ok (of_microvm b)
-           | None -> Error ("microvm_backend_unresolved: sandbox_profile \"microvm\" has no runtime on this host. Set microvm_backend to one of: "
-               ^ String.concat ", " Keeper_microvm_backend.valid_strings
-               ^ ", or declare a sandbox_profile this host can serve")))) in
-  (* #37523: the image, like the backend above, is named by the operator; the
-     wizard does not write one on their behalf. Same rule as boot. *)
-  let* () = match Keeper_meta_contract.missing_required_sandbox_image_error
-      ~keeper_name:"imp" chosen_profile defaults with
-    | None -> Ok () | Some reason -> Error reason in
-  let network_mode = match requested_network, defaults.network_mode with
-    | Some mode, _ | None, Some mode -> mode
-    | None, None -> Keeper_types_profile_sandbox.default_network_mode_for_profile chosen_profile in
-  let* () = match Keeper_types_profile_sandbox.network_mode_rejection chosen_profile network_mode with
-    | None -> Ok () | Some reason -> Error reason in
-  let* () = if backend <> Microsandbox && not (List.mem network_mode (network_modes backend)) then
-    Error (backend_id backend ^ " does not implement the selected network mode") else Ok () in
-  let remote_endpoint = if backend = Remote_ssh then defaults.remote_endpoint else None in
-  let* () = if backend = Remote_ssh && remote_endpoint = None then Error "Choose a configured SSH endpoint first" else Ok () in
-  Ok {backend; network_mode; remote_endpoint}
-let declaration_fault_id = function
-  | Declaration_invalid -> "declaration_invalid" | Declaration_unreadable -> "declaration_unreadable"
-let configuration_error_json {kind; detail} =
-  `Assoc ["kind", `String (declaration_fault_id kind); "detail", `String detail]
-let selection_of_contents = select ~unnamed_backend:Refuse_unnamed
-let imp_declaration_path ~base_path =
-  Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "imp"
-let read_declaration ~unnamed_backend ~base_path =
-  let path = imp_declaration_path ~base_path in
-  let unreadable detail = Error {kind=Declaration_unreadable; detail} in
-  match Fs_compat.load_file_opt path with
-  | Some contents ->
-    select ~unnamed_backend ~path ~contents ~profile:None ~microvm_backend:None ~network_mode:None
-    |> Result.map Option.some
-    |> Result.map_error (fun detail -> {kind=Declaration_invalid; detail})
-  | None ->
-    (* An open can report ENOENT for an existing dangling symlink. Only a
-       missing directory entry is an absent declaration. If it appeared after
-       the open, report the failed observation rather than hiding the race. *)
-    (match Unix.lstat path with
-     | _ -> unreadable (Printf.sprintf "%s: %s" path (Unix.error_message Unix.ENOENT))
-     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
-     | exception Unix.Unix_error (error, _, _) ->
-       unreadable (Printf.sprintf "%s: %s" path (Unix.error_message error)))
-  | exception Sys_error detail -> unreadable detail
-let declaration = read_declaration ~unnamed_backend:Refuse_unnamed
-let boot_declaration = read_declaration ~unnamed_backend:Resolve_like_boot
-let inspect ~run ~base_path ~backend =
+let inspect ~run ~backend =
   let host = detect_host ~run in
-  let declared = match base_path with
-    | Some base_path -> declaration ~base_path
-    | None -> Ok None in
-  let configured_selection = match declared with
-    | Ok selection -> selection | Error _ -> None in
   let backends = match backend with None -> all | Some backend -> [backend] in
-  let entries = List.map (probe ~host ~run
+  catalog_json ~host (List.map (probe ~host ~run
     ~require_rootless:(Env_config_sandbox.Hardening.require_rootless ())
-    ~require_userns:(Env_config_sandbox.Hardening.require_userns ())) backends in
-  let configured = Option.map (fun (selection : selection) -> selection.backend) configured_selection in
-  match catalog_json ~host ~configured entries with
-  | `Assoc fields -> `Assoc (("configured_selection", (match configured_selection with
-      | None -> `Null
-      | Some selection -> `Assoc ["backend", `String (backend_id selection.backend);
-          "network_mode", `String (Keeper_types_profile_sandbox.network_mode_to_string selection.network_mode)]))
-      :: ("configuration_error", (match declared with
-      | Error error -> configuration_error_json error | Ok _ -> `Null)) :: fields)
-  | json -> json
-
-let stage_contents ~path ~contents selection =
-  let ( let* ) = Result.bind in
-  let edit contents key value =
-    Toml_line_editor.edit_table_scalar contents ~path:"keeper" ~key ~value
-    |> Result.map_error Toml_line_editor.refusal_message
-  in
-  let* next = edit contents "sandbox_profile" (Some (Keeper_sandbox_config.sandbox_profile_to_string (profile selection.backend))) in
-  let* next = edit next "microvm_backend" (Option.map Keeper_microvm_backend.to_string (microvm_backend selection.backend)) in
-  let* next = edit next "network_mode" (Some (Keeper_types_profile_sandbox.network_mode_to_string selection.network_mode)) in
-  let* next = edit next "remote_endpoint" selection.remote_endpoint in
-  Keeper_types_profile.materialization_defaults_of_content ~path next
-  |> Result.map (fun _ -> next)
-  |> Result.map_error Keeper_types_profile.keeper_toml_load_error_to_string
-
-let commit_staged ~path ~original ~staged =
-  let commit () =
-    try
-      if (Unix.lstat path).Unix.st_kind <> Unix.S_REG then
-        Error "Sandbox manifest must be a regular file"
-      else
-      let current = In_channel.with_open_text path In_channel.input_all in
-      if not (String.equal current original) then
-        Error "imp configuration changed during setup; refresh the selection and retry"
-      else if String.equal original staged then Ok ()
-      else Fs_compat.save_file_atomic_strict path staged
-    with
-    | Sys_error reason -> Error reason
-    | Unix.Unix_error (error, _, _) -> Error (Unix.error_message error) in
-  match File_lock_eio.with_durable_lock_observed ~lock_path:(path ^ ".lock") commit with
-  | File_lock_eio.Lock_not_acquired error -> Error (File_lock_eio.durable_lock_error_to_string error)
-  | File_lock_eio.Body_completed {value=Error reason; _} -> Error reason
-  | File_lock_eio.Body_completed {value=Ok (); release_error=None} -> Ok ()
-  | File_lock_eio.Body_completed {value=Ok (); release_error=Some error} ->
-    Error ("Selection was written, but releasing its lock failed: " ^ File_lock_eio.durable_lock_error_to_string error)
+    ~require_userns:(Env_config_sandbox.Hardening.require_userns ())) backends)

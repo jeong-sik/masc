@@ -732,9 +732,8 @@ let check_author ~author_id ~author_is_user_message ((original, _) as admission)
   else Error "Discord message author classification changed during redelivery"
 ;;
 
-(* What the timeline lists for the message's files: never their address.
-   The gateway reads a size Discord left out as 0, and its file lines show 0
-   as no size, so 0 is an unknown size here too. *)
+(* The timeline keeps file metadata without the signed URL. An unknown
+   byte count stays [None] from gateway decoding through persistence. *)
 let attention_attachments ~author_is_user_message attachments =
   List.map
     (fun (attachment : Discord_gateway_state.inbound_attachment) ->

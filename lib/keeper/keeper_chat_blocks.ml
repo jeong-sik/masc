@@ -284,6 +284,27 @@ let escape_html raw =
   |> String.concat "&#39;"
 ;;
 
+let redact_escaped_text ~redact html =
+  let stored = redact html in
+  if not (String.contains stored '&') then stored
+  else
+    (* Reverse [escape_html] in order, ampersand last: [&amp;lt;] is
+       the literal text [&lt;] on the timeline. Never parse tags. *)
+    let text =
+      let open String_util in
+      stored
+      |> replace_substring ~needle:"&#39;" ~by:"'"
+      |> replace_substring ~needle:"&quot;" ~by:"\""
+      |> replace_substring ~needle:"&gt;" ~by:">"
+      |> replace_substring ~needle:"&lt;" ~by:"<"
+      |> replace_substring ~needle:"&amp;" ~by:"&"
+    in
+    if String.equal text stored then stored
+    else
+      let masked = redact text in
+      if String.equal text masked then stored else escape_html masked
+;;
+
 let image_extensions = [ "png"; "jpg"; "jpeg"; "gif"; "webp"; "svg" ];;
 
 let path_extension pathname =

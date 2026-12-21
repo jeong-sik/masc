@@ -47,6 +47,7 @@ const TABLE_FEATURES = tableFeatures({
 export interface DataTableColumn<T> {
   readonly id: string
   readonly header: string
+  readonly headerMuted?: boolean
   readonly accessor?: (row: T) => unknown
   readonly cell?: (row: T) => ReactNode
   readonly observed?: (row: T) => Observed<unknown>
@@ -311,6 +312,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
                       key=${header.id}
                       scope="col"
                       className=${meta?.numeric ? 'is-num' : ''}
+                      data-muted=${meta?.headerMuted || undefined}
                       aria-sort=${ariaSort}
                       title=${sized ? meta?.header : undefined}
                     >

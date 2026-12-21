@@ -1287,12 +1287,20 @@ let test_labels_use_the_policy_at_settlement () =
   with_saved_media @@ fun ~base_path ~store:_ ~save ->
   let value = "pearl-fixture" and keeper_name = "atlas" in
   let id = save Model_generated ("late-" ^ value ^ ".txt") "text/plain" "report" in
+  let sha = Attachment_store.parse_id id |> Result.get_ok in
+  let unavailable t token = M.collect t ~token (Unavailable "missing") in
+  let pending = unavailable (unavailable M.empty sha) id in
+  check (list string) "one unavailable file before recovery" ["missing"] (M.refusals pending);
+  let excluded = M.collect pending ~token:sha Excluded in
+  check (list string) "no refusal after policy exclusion" [] (M.refusals excluded);
   let batch =
-    match M.reply_attachment ~batch:M.empty ~base_path ~keeper_name
-            ~title:(Some ("caption " ^ value)) id with
-    | M.Ready file -> M.add M.empty file |> Result.get_ok
-    | Excluded | Unavailable _ -> fail "the model-generated file should be admitted"
+    let resolved = M.reply_attachment ~batch:pending ~base_path ~keeper_name
+        ~title:(Some ("caption " ^ value)) id in
+    M.collect pending ~token:id resolved
   in
+  check (list string) "a successful lookup supersedes the earlier refusal" [] (M.refusals batch);
+  check (list string) "a later missing alias does not duplicate a ready file"
+    [] (M.refusals (unavailable batch sha));
   check (result unit string) "masking changed while the stream was open" (Ok ())
     (Keeper_secret_projection.set_env_entry ~base_path ~keeper_name
        ~scope:Keeper_secret ~name:"REPORT_CODE" ~value);
@@ -1403,10 +1411,10 @@ let test_uploads_resolve_at_the_keeper_boundary () =
       { index = 0; media_type = "image/png"; media_ref = local_url
       ; source_type = Agent_core.Types.Base64_kind
       ; response = {response_generation = 0; response_scope = 0} } in
-  let no_upload ?on_visible_reply ~expected events =
+  let no_upload ?on_visible_reply ?on_upload ~expected events =
     let texts = ref [] in
     let results =
-      run_adapter ~destination:{ base_path; keeper_name = "atlas" } ~base_url ?on_visible_reply
+      run_adapter ~destination:{ base_path; keeper_name = "atlas" } ~base_url ?on_visible_reply ?on_upload
         ~post_message:(fun ~nonce:_ ~content:_ -> fail "unexpected draft")
         ~edit_message:(fun ~message_id:_ ~content:_ -> fail "unexpected edit")
         ~send_message:(fun ~content -> texts := content :: !texts; Ok ())
@@ -1444,6 +1452,14 @@ let test_uploads_resolve_at_the_keeper_boundary () =
   let missing_voice = E.Audio_block
       { token = Voice_bridge_core.fresh_audio_token (); mime = "audio/mpeg"
       ; message_text = "not stored"; duration_sec = None } in
+  let groups = ref [] in
+  let on_upload (report : Masc.Connector_upload.t) =
+    groups := (report.required, report.count, report.status) :: !groups in
+  let image_block = E.Image_block { url = base_url ^ local_url; caption = None } in
+  ignore (no_upload ~on_upload ~expected:[]
+    [attach Attachment_tool image; delta; image_block; missing_voice; missing_voice; media_only]);
+  check bool "two missing files despite five events" true
+    (!groups = [true, 1, Connector_laws.Unshared; true, 1, Unshared]);
   List.iter (fun event ->
     List.iter (fun (details, expected, body) ->
       let receipts = ref [] in

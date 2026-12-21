@@ -40,19 +40,15 @@ val measure :
     not judged at all. *)
 
 val pinned_codex_version : string
-(** The codex-cli version the suites' records were read from, the one the
-    test workflow installs. *)
+(** The codex-cli version the suites' records were read from: the catalog
+    model names and the global names of [exec]. The test workflow's step
+    "Install the Codex CLI for the real-Codex measurements" installs
+    [@openai/codex] at this version. *)
 
+val pinned_codex : unit -> (string, string) result
 (** The [codex] MASC itself would start
-    ([Runtime_official_cli_install.executable]: the first one on PATH). *)
-type codex_on_path =
-  | Pinned of string
-  (** codex-cli {!pinned_codex_version}, by its path. *)
-  | Skip of string
-  (** Nothing to measure here, and why: no [codex] on PATH, or one that
-      prints another version. A suite skips its cases. *)
-  | Broken of string
-  (** A [codex] whose [--version] did not start or did not exit 0. A suite
-      fails its cases. *)
-
-val codex_on_path : unit -> codex_on_path
+    ([Runtime_official_cli_install.executable]: the first one on PATH, else
+    the vendor installer's directory), by its path, when its [--version]
+    prints [codex-cli] {!pinned_codex_version}. [Error] says why there is
+    nothing to measure: no [codex], a [--version] that did not run or did not
+    exit 0, or another version. A suite skips its cases then. *)

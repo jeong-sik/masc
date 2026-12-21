@@ -124,7 +124,9 @@ jobs:
       # The Codex suites run a real Codex CLI against a stand-in model
       # provider on the loopback address, so no login and no model call leave
       # the runner. Each starts the `codex` on PATH and skips its cases when
-      # there is none or it is not the pinned version.
+      # there is none or it is not the pinned version
+      # (Codex_asks_first_measure.pinned_codex_version, kept equal to
+      # CODEX_CLI_PACKAGE below).
       # The package has no install script, and its only dependencies are the
       # per-platform binaries pinned to the same version. Under MASC's
       # permissions profiles Codex loads AGENTS.md through its Linux sandbox,

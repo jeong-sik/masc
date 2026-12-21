@@ -309,29 +309,25 @@ let measure ~env setting candidate =
 
 let pinned_codex_version = "0.179.0"
 
-type codex_on_path =
-  | Pinned of string
-  | Skip of string
-  | Broken of string
-
-let codex_on_path () =
+let pinned_codex () =
   match Runtime_official_cli_install.executable Runtime_official_cli_install.Codex with
-  | None -> Skip "no codex on PATH"
+  | None -> Error "no codex on PATH or in the installer's directory"
   | Some path ->
+    let expected = "codex-cli " ^ pinned_codex_version in
     (match Unix.open_process_args_in path [| path; "--version" |] with
      | exception Unix.Unix_error (error, _, _) ->
-       Broken (Printf.sprintf "%s --version did not start: %s" path (Unix.error_message error))
+       Error
+         (Printf.sprintf "%s --version did not start (%s); expected %S" path
+            (Unix.error_message error) expected)
      | channel ->
        let printed = String.trim (In_channel.input_all channel) in
        (match Unix.close_process_in channel with
-        | Unix.WEXITED 0 when String.equal printed ("codex-cli " ^ pinned_codex_version) ->
-          Pinned path
-        | Unix.WEXITED 0 ->
-          Skip
-            (Printf.sprintf "%s prints %S; the suites record codex-cli %s" path printed
-               pinned_codex_version)
+        | Unix.WEXITED 0 when String.equal printed expected -> Ok path
+        | Unix.WEXITED 0 -> Error (Printf.sprintf "%s prints %S; expected %S" path printed expected)
         | Unix.WEXITED code ->
-          Broken (Printf.sprintf "%s --version exited %d: %s" path code printed)
+          Error (Printf.sprintf "%s --version exited %d; expected %S" path code expected)
         | Unix.WSIGNALED signal | Unix.WSTOPPED signal ->
-          Broken (Printf.sprintf "%s --version stopped by signal %d" path signal)))
+          Error
+            (Printf.sprintf "%s --version stopped by signal %d; expected %S" path signal
+               expected)))
 ;;

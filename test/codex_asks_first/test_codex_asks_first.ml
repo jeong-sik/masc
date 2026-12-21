@@ -4,12 +4,11 @@
    [exec] and refuse one that declares a tool search.
 
    The executable is the `codex` MASC itself would start
-   ([Measure.codex_on_path]: the first one on PATH). Without one, or with one
-   that is not codex-cli 0.179.0, the cases are skipped; a targeted run of the
-   test workflow installs that version. An executable that cannot be started
-   fails the case. No model is called and no login of the machine is read:
-   the provider is a stand-in on loopback, and the one login a run uses is
-   made up there.
+   ([Measure.pinned_codex]). Without one that prints codex-cli 0.179.0 the
+   cases are skipped, with the reason on stderr; a targeted run of the test
+   workflow installs that version. No model is called and no login of the
+   machine is read: the provider is a stand-in on loopback, and the one login
+   a run uses is made up there.
 
    The model names are the catalog names of codex-cli 0.179.0, the version
    the test workflow installs for this suite. *)
@@ -73,10 +72,9 @@ let probe_program () =
 ;;
 
 let judged model =
-  match Measure.codex_on_path () with
-  | Measure.Skip why -> prerr_endline why; skip ()
-  | Measure.Broken why -> fail why
-  | Measure.Pinned cli_path ->
+  match Measure.pinned_codex () with
+  | Error why -> prerr_endline why; skip ()
+  | Ok cli_path ->
     with_directory (fun directory ->
       let setting : Measure.setting =
         { probe_program = probe_program ()

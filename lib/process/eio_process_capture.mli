@@ -69,7 +69,7 @@ type pipe =
   Eio_unix.Process.mgr_ty Eio.Resource.t ->
   [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Resource.t
   * [ Eio.Flow.sink_ty | Eio.Resource.close_ty ] Eio.Resource.t
-(** Allocator for the command's initial output pipes, called before
+(** Allocator for the command's initial pipes, called before
     requesting a child. Defaults to [Eio.Process.pipe]. *)
 
 val spawn_and_drain_stdout :
@@ -91,7 +91,7 @@ val spawn_and_drain_both :
     same EOF/capture/cleanup path as ordinary execution. Await follows EOF. *)
 
 val spawn_and_drain_both_with_stdin_held_open :
-  ?phase_ref:Timeout_origin.t ref -> sw:Eio.Switch.t ->
+  ?pipe:pipe -> ?phase_ref:Timeout_origin.t ref -> sw:Eio.Switch.t ->
   Eio_unix.Process.mgr_ty Eio.Resource.t -> cwd:Eio.Fs.dir_ty Eio.Path.t ->
   ?env:string array -> stdin_content:string ->
   clock:float Eio.Time.clock_ty Eio.Resource.t -> string list ->

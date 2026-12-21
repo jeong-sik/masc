@@ -232,22 +232,16 @@ let should_retry_unix_fallback = function
    establish that submitting the same command again would be safe. *)
 exception Initial_pipe_unavailable of exn
 
-let initial_pipe ~sw pm =
-  match Eio.Process.pipe ~sw pm with
-  | ends -> ends
-  | exception exn when should_retry_unix_fallback exn ->
-    raise (Initial_pipe_unavailable exn)
-;;
-
 let pipe_for_policy budget policy : Eio_process_capture.pipe =
-  let pipe = match policy with
-    | Allow_unix_fallback -> initial_pipe
-    | Eio_only -> Eio.Process.pipe
-  in
   fun ~sw pm ->
-    let ends = pipe ~sw pm in
     check_budget budget;
-    ends
+    match Eio.Process.pipe ~sw pm with
+    | ends -> check_budget budget; ends
+    | exception exn when should_retry_unix_fallback exn ->
+      check_budget budget;
+      match policy with
+      | Allow_unix_fallback -> raise (Initial_pipe_unavailable exn)
+      | Eio_only -> raise exn
 ;;
 
 let log_pipe_fallback ~label exn =
@@ -583,18 +577,25 @@ let with_stdio ?context ?env ?cwd ~on_stderr_chunk ~on_stdout_tail argv callback
 
 let empty_argv_exn = Invalid_argument "Process_eio: argv is empty"
 
-let fallback_cwd ~runtime cwd =
+let fallback_cwd ~runtime ~budget cwd =
   match runtime with
   | None -> Ok cwd
   | Some runtime ->
+    (* Resolving an Eio directory is still cancellable preparation. The
+       remaining deadline follows it into the synchronous Unix runner. *)
+    with_explicit_timeout_exn runtime.clock budget @@ fun () ->
     let path = effective_cwd runtime.cwd_default cwd in
-    match Eio.Path.with_open_dir path (fun _ -> Eio.Path.native_exn path) with
-    | native -> Ok (Some native)
-    | exception (Eio.Io (error, _) as exn) ->
-      Error
-        ( Cwd_unavailable
-            { cwd = Format.asprintf "%a" Eio.Path.pp path; error = Eio_cwd_error error }
-        , exn )
+    let resolved =
+      match Eio.Path.with_open_dir path (fun _ -> Eio.Path.native_exn path) with
+      | native -> Ok (Some native)
+      | exception (Eio.Io (error, _) as exn) ->
+        Error
+          ( Cwd_unavailable
+              { cwd = Format.asprintf "%a" Eio.Path.pp path; error = Eio_cwd_error error }
+          , exn )
+    in
+    check_budget budget;
+    resolved
 ;;
 
 let output_for_status = Process_eio_stderr.output_for_status
@@ -603,9 +604,14 @@ let reason_of_exn_for_output = Process_eio_stderr.reason_of_exn_for_output
 
 (* A deadline is reported separately from the streams. Keep the diagnostic
    for a silent run, without replacing any captured bytes. *)
+let timeout_text ~label ~timeout_sec ~partial_stdout =
+  process_error_output ~label ~partial_stdout
+    ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec) ()
+;;
+
 let timeout_stderr ~label ~timeout_sec ~stdout ~stderr =
   if stdout = "" && stderr = "" then
-    process_error_output ~label ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec) ()
+    timeout_text ~label ~timeout_sec ~partial_stdout:""
   else stderr
 ;;
 
@@ -659,11 +665,11 @@ let pipeline_status statuses =
 
 (* Translate once at the runner boundary. File redirects require Eio.
    A literal, including an empty one, always overrides the preceding pipe. *)
-let unix_stage ~runtime ~env ~cwd ~input = function
+let unix_stage ~runtime ~budget ~env ~cwd ~input = function
   | [] -> Error (Empty_argv, empty_argv_exn)
   | program :: arguments ->
     let open Result.Syntax in
-    let+ cwd = fallback_cwd ~runtime cwd in
+    let+ cwd = fallback_cwd ~runtime ~budget cwd in
     { Unix_process_capture.program; arguments; env = default_env env; cwd; input }
 ;;
 
@@ -708,10 +714,19 @@ let run_unix_stages ~budget ~capture_stderr ~first ~rest =
       Ok (Deadline_expired origin, stdout, stderr)
 ;;
 
+let expired_before_launch argv ~timeout_sec =
+  let label = String.concat " " (List.map Filename.quote argv) in
+  note_explicit_timeout argv ~timeout_sec ~origin:Timeout_origin.Spawn ~label;
+  Deadline_expired Timeout_origin.Spawn, Untruncated_stdout "",
+  timeout_stderr ~label ~timeout_sec ~stdout:"" ~stderr:""
+;;
+
 let run_unix_argv ~runtime ~budget ~capture_stderr ?env ?cwd ?stdin_content argv =
-  let open Result.Syntax in
-  let* first = unix_stage ~runtime ~env ~cwd ~input:stdin_content argv in
-  run_unix_stages ~budget ~capture_stderr ~first ~rest:[]
+  match unix_stage ~runtime ~budget ~env ~cwd ~input:stdin_content argv with
+  | Ok first -> run_unix_stages ~budget ~capture_stderr ~first ~rest:[]
+  | Error _ as refusal -> refusal
+  | exception Explicit_process_timeout timeout_sec ->
+    Ok (expired_before_launch argv ~timeout_sec)
 ;;
 
 let argv_error_output ~phase_ref ~label exn =
@@ -750,11 +765,17 @@ let run_stdout ?timeout_sec ?env ?stdin_content argv =
   with_runtime @@ fun runtime ->
   let budget = start_budget timeout_sec in
   let fallback () =
-    match run_unix_argv ~runtime ~budget ~capture_stderr:false ?env ?stdin_content argv with
-    | Ok (completion, stdout, stderr) ->
+    let result = run_unix_argv ~runtime ~budget ~capture_stderr:false ?env ?stdin_content argv in
+    match result, budget with
+    | Ok (Deadline_expired _, stdout, _), Some { seconds; _ } ->
+      let label = String.concat " " (List.map Filename.quote argv) in
+      timeout_text ~label ~timeout_sec:seconds
+        ~partial_stdout:(stdout_preview stdout)
+    | Ok (((Child_status _ | Runner_failed) as completion), stdout, stderr), _
+    | Ok ((Deadline_expired _ as completion), stdout, stderr), None ->
       output_for_status ~status:(status_of_completion completion)
         ~stdout:(stdout_preview stdout) ~stderr
-    | Error (refusal, exn) ->
+    | Error (refusal, exn), _ ->
       let label = String.concat " " (List.map Filename.quote argv) in
       log_argv_error ~label exn;
       refusal_output ~label (refusal, exn)
@@ -777,8 +798,7 @@ let run_stdout ?timeout_sec ?env ?stdin_content argv =
     with
     | Explicit_process_timeout timeout_sec ->
       note_explicit_timeout argv ~timeout_sec ~origin:!phase_ref ~label;
-      process_error_output ~label ~partial_stdout:(Exec_buffer.render buf)
-        ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec) ()
+      timeout_text ~label ~timeout_sec ~partial_stdout:(Exec_buffer.render buf)
     | Eio.Cancel.Cancelled _ as exn -> raise exn
     | Initial_pipe_unavailable cause ->
       log_pipe_fallback ~label cause;
@@ -964,9 +984,10 @@ let run_argv_with_stdin_held_open_and_status_split
       try
         Eio.Switch.run (fun sw ->
           let unix_status =
-            with_explicit_timeout_exn clk (start_budget timeout_sec) (fun () ->
+            let budget = start_budget timeout_sec in
+            with_explicit_timeout_exn clk budget (fun () ->
               Eio_process_capture.spawn_and_drain_both_with_stdin_held_open
-                ~phase_ref ~sw pm ~cwd:effective_cwd ?env ~stdin_content
+                ~pipe:(pipe_for_policy budget Eio_only) ~phase_ref ~sw pm ~cwd:effective_cwd ?env ~stdin_content
                 ~clock:clk argv ?on_stdout_chunk ?on_stderr_chunk stdout_buf
                 stderr_buf)
           in
@@ -1007,7 +1028,8 @@ let run_argv_with_stdin_and_status
 (* A file redirect is opened before the spawn, the way a shell does it, so a
    path that cannot be opened stops the command instead of letting it run with
    the stream attached somewhere else. *)
-let open_sink ~sw ~fs ~path ~append =
+let open_sink ~sw ~budget ~fs ~path ~append =
+  check_budget budget;
   try
     Ok
       (if append
@@ -1018,7 +1040,8 @@ let open_sink ~sw ~fs ~path ~append =
   | Sys_error message -> Error (Printf.sprintf "cannot open %s for writing: %s" path message)
 ;;
 
-let open_source ~sw ~fs path =
+let open_source ~sw ~budget ~fs path =
+  check_budget budget;
   try Ok (Eio.Path.open_in ~sw Eio.Path.(fs / path)) with
   | Eio.Io _ as exn -> Error (Printf.sprintf "cannot open %s for reading: %s" path (Printexc.to_string exn))
   | Sys_error message -> Error (Printf.sprintf "cannot open %s for reading: %s" path message)
@@ -1036,10 +1059,9 @@ type output_plumbing = {
 }
 
 let output_plumbing ~sw ~fs ~budget pm destination =
-  check_budget budget;
   match destination with
   | Captured ->
-    let reader, writer = Eio.Process.pipe ~sw pm in
+    let reader, writer = pipe_for_policy budget Eio_only ~sw pm in
     Ok
       { child_flow = (writer :> closable_sink)
       ; reader = Some (reader :> closable_source)
@@ -1047,7 +1069,7 @@ let output_plumbing ~sw ~fs ~budget pm destination =
   | Written_to { path; append } ->
     Result.map
       (fun sink -> { child_flow = (sink :> closable_sink); reader = None })
-      (open_sink ~sw ~fs ~path ~append)
+      (open_sink ~sw ~budget ~fs ~path ~append)
 ;;
 
 let drain_output output buffer () =
@@ -1078,7 +1100,7 @@ let run_argv_with_redirects_observed ?timeout_sec ?env ?cwd ~stdin ~stdout ~stde
              | Read_from { path } ->
                Result.map
                  (fun source -> Some (source :> Eio.Flow.source_ty Eio.Resource.t))
-                 (open_source ~sw ~fs path)
+                 (open_source ~sw ~budget ~fs path)
            in
            let* out = output_plumbing ~sw ~fs ~budget pm stdout in
            let* err = output_plumbing ~sw ~fs ~budget pm stderr in
@@ -1142,27 +1164,33 @@ let run_pipeline_observed ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk
   with_runtime @@ fun runtime ->
   let budget = start_budget timeout_sec in
   let without_eio () =
-    let rec prepare acc = function
-      | [] ->
-        (match List.rev acc with
-         | [] -> Error "a pipeline requires a first stage"
-         | first :: rest ->
-           let result = run_unix_stages ~budget ~capture_stderr:true ~first ~rest in
-           Ok (observed_tuple (first.program :: first.arguments) result |> split_preview))
-      | { argv; env; cwd; stdin; stdout; stderr } :: remaining ->
-        let next input =
-          match unix_stage ~runtime ~env ~cwd ~input argv with
-          | Ok stage -> prepare (stage :: acc) remaining
-          | Error _ as refusal -> Ok (observed_tuple argv refusal |> split_preview)
-        in
-        match stdin, stdout, stderr with
-        | Plumbed, Captured, Captured -> next None
-        | From_string data, Captured, Captured -> next (Some data)
-        | Read_from _, _, _ | _, Written_to _, _ | _, _, Written_to _ ->
-          Error "a pipeline stage names a file, which needs the Eio runtime"
+    let prepare { argv; env; cwd; stdin; stdout; stderr } continue =
+      let next input =
+        match unix_stage ~runtime ~budget ~env ~cwd ~input argv with
+        | Ok stage -> continue stage
+        | Error _ as refusal -> Ok (observed_tuple argv refusal |> split_preview)
+        | exception Explicit_process_timeout timeout_sec ->
+          Ok (expired_before_launch first.argv ~timeout_sec |> split_preview)
+      in
+      match stdin, stdout, stderr with
+      | Plumbed, Captured, Captured -> next None
+      | From_string data, Captured, Captured -> next (Some data)
+      | Read_from _, _, _ | _, Written_to _, _ | _, _, Written_to _ ->
+        Error "a pipeline stage names a file, which needs the Eio runtime"
+    in
+    let run initial =
+      let rec prepare_rest acc = function
+        | [] ->
+          let outcome = run_unix_stages ~budget ~capture_stderr:true ~first:initial
+            ~rest:(List.rev acc) in
+          Ok (observed_tuple first.argv outcome |> split_preview)
+        | stage :: remaining ->
+          prepare stage (fun next -> prepare_rest (next :: acc) remaining)
+      in
+      prepare_rest [] rest
     in
     let open Result.Syntax in
-    let+ ((_, stdout, stderr) as result) = prepare [] stages in
+    let+ ((_, stdout, stderr) as result) = prepare first run in
     notify_buffered on_stdout_chunk stdout;
     notify_buffered on_stderr_chunk stderr;
     result
@@ -1211,7 +1239,7 @@ let run_pipeline_observed ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk
            let sink_flow ~fallback = function
              | Captured -> (fallback :> closable_sink)
              | Written_to { path; append } ->
-               (match open_sink ~sw ~fs:default_cwd ~path ~append with
+               (match open_sink ~sw ~budget ~fs:default_cwd ~path ~append with
                 | Ok sink ->
                   let sink = (sink :> closable_sink) in
                   opened_files := sink :: !opened_files;
@@ -1225,7 +1253,7 @@ let run_pipeline_observed ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk
                  (Eio.Flow.string_source content
                   :> Eio.Flow.source_ty Eio.Resource.t)
              | Read_from { path } ->
-               (match open_source ~sw ~fs:default_cwd path with
+               (match open_source ~sw ~budget ~fs:default_cwd path with
                 | Ok source ->
                   Some (source :> Eio.Flow.source_ty Eio.Resource.t)
                 | Error message -> raise (Pipeline_redirect_failed message))
@@ -1313,7 +1341,12 @@ let run_pipeline_observed ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk
            first.argv
            ~timeout_sec ~origin:!phase_ref ~label;
          let stdout = Exec_buffer.render stdout_buf in
-         let stderr = timeout_stderr ~label ~timeout_sec ~stdout ~stderr:(stderr_contents ()) in
+         let stderr =
+           if List.exists (fun stage ->
+             match stage.stderr with Captured -> true | Written_to _ -> false) stages
+           then timeout_stderr ~label ~timeout_sec ~stdout ~stderr:(stderr_contents ())
+           else ""
+         in
          Ok (Deadline_expired !phase_ref, stdout, stderr)
      | Eio.Cancel.Cancelled _ as exn -> raise exn
      | Initial_pipe_unavailable cause ->

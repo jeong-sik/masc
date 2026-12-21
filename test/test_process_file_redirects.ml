@@ -136,19 +136,42 @@ let test_deadline_keeps_captured_streams () =
   | Error message -> Alcotest.fail message
 ;;
 
+let test_expired_setup_cannot_truncate () =
+  with_runtime @@ fun () ->
+  let target = path "existing.txt" in
+  Fun.protect ~finally:(fun () -> remove_if_present target) @@ fun () ->
+  write_file target "prior content";
+  let stage = Process_eio.plumbed_stage ~argv:[ "/bin/echo"; "late" ] ~env:None ~cwd:None in
+  let first = { stage with stdout = Process_eio.Written_to { path = target; append = false } } in
+  let timeout_sec = 0.1 in
+  Exec_tap.enable ~writer:(fun _ -> Unix.sleepf timeout_sec);
+  Fun.protect ~finally:Exec_tap.disable @@ fun () ->
+  match Process_eio.run_pipeline_observed ~timeout_sec ~first [] with
+  | Ok (Deadline_expired Spawn, _, _) ->
+    Alcotest.(check string) "expired setup does not open the output" "prior content" (read_file target)
+  | Ok _ -> Alcotest.fail "expected the setup deadline"
+  | Error message -> Alcotest.fail message
+;;
+
 let test_deadline_keeps_redirects_in_files () =
   with_runtime @@ fun () ->
   let target = path "deadline.txt" in
   Fun.protect ~finally:(fun () -> remove_if_present target) @@ fun () ->
   let argv = [ "/bin/sh"; "-c"; "printf diagnostic >&2; exec sleep 5" ] in
-  match Process_eio.run_argv_with_redirects_observed ~timeout_sec:0.5
-      ~stdin:Plumbed ~stdout:Captured ~stderr:(Written_to { path = target; append = false }) argv with
-  | Ok (Deadline_expired Command, stdout, stderr) ->
-    Alcotest.(check string) "no stdout" "" stdout;
-    Alcotest.(check string) "the file owns stderr" "" stderr;
-    Alcotest.(check string) "partial stderr" "diagnostic" (read_file target)
-  | Ok _ -> Alcotest.fail "expected the command deadline"
-  | Error message -> Alcotest.fail message
+  let stderr = Process_eio.Written_to { path = target; append = false } in
+  let check_file = function
+    | Ok (Process_eio.Deadline_expired Command, stdout, stderr) ->
+      Alcotest.(check string) "no stdout" "" stdout;
+      Alcotest.(check string) "the file owns stderr" "" stderr;
+      Alcotest.(check string) "partial stderr" "diagnostic" (read_file target)
+    | Ok _ -> Alcotest.fail "expected the command deadline"
+    | Error message -> Alcotest.fail message
+  in
+  check_file (Process_eio.run_argv_with_redirects_observed ~timeout_sec:0.5
+    ~stdin:Plumbed ~stdout:Captured ~stderr argv);
+  remove_if_present target;
+  let stage = Process_eio.plumbed_stage ~argv ~env:None ~cwd:None in
+  check_file (Process_eio.run_pipeline_observed ~timeout_sec:0.5 ~first:{ stage with stderr } [])
 ;;
 
 let () =
@@ -175,6 +198,7 @@ let () =
             `Quick
             test_unopenable_target_is_an_error_not_an_exit_status
         ; Alcotest.test_case "deadline retains both previews" `Quick test_deadline_keeps_captured_streams
+        ; Alcotest.test_case "expired setup cannot truncate" `Quick test_expired_setup_cannot_truncate
         ; Alcotest.test_case "deadline leaves file output in the file" `Quick test_deadline_keeps_redirects_in_files
         ] )
     ]

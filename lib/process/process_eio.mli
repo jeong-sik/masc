@@ -88,18 +88,16 @@ val child_exit_grace_seconds : float
     the wait for the exit status is bounded by the same number, and only
     happens while the owning switch is still on; a switch that was cancelled
     during the grace gets no wait, its release hook reaps the child. Every
-    explicit await in this helper is bounded by this grace; a pipeline
-    requests cleanup for its stages in order. *)
+    explicit await in this helper is bounded by this grace. A pipeline
+    requests cleanup for all launched stages concurrently. *)
 
 (** {1 Observability hook (#9632)} *)
 
 (** Origin at which a [run_argv*] timeout budget was exhausted.
 
-    - [Timeout_origin.Spawn] — timeout fired before [Eio.Process.spawn] returned, i.e.
-      process creation itself stalled (docker daemon backpressure, container
-      cold start during [docker run]).
-    - [Timeout_origin.Command] — timeout fired after the child was created and while
-      draining pipes or awaiting exit; the normal “command was slow” case. *)
+    - [Timeout_origin.Spawn] covers preparation and launch, through
+      obtaining the last process handle for a pipeline.
+    - [Timeout_origin.Command] covers draining pipes and awaiting exit. *)
 
 val process_timeout_observer_fn :
   (program:string -> timeout_sec:float -> origin:Timeout_origin.t -> unit) Atomic.t

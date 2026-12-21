@@ -430,6 +430,7 @@ let spawn_and_drain_both ?(pipe = Eio.Process.pipe) ?phase_ref ?output_capture ~
     [stdin_w] on cancellation, which preserves the same deterministic child
     reap path as the other spawn helpers. *)
 let spawn_and_drain_both_with_stdin_held_open
+    ?(pipe = Eio.Process.pipe)
     ?phase_ref
     ~sw
     pm
@@ -443,9 +444,9 @@ let spawn_and_drain_both_with_stdin_held_open
     stdout_buf
     stderr_buf
   =
-  let stdin_r, stdin_w = Eio.Process.pipe ~sw pm in
-  let stdout_r, stdout_w = Eio.Process.pipe ~sw pm in
-  let stderr_r, stderr_w = Eio.Process.pipe ~sw pm in
+  let stdin_r, stdin_w = pipe ~sw pm in
+  let stdout_r, stdout_w = pipe ~sw pm in
+  let stderr_r, stderr_w = pipe ~sw pm in
   let proc =
     Eio.Process.spawn ~sw
       (Posix_spawn_process_mgr.foreground_mgr ~clock ~grace_seconds:child_exit_grace_seconds) ~cwd ?env ~stdin:stdin_r ~stdout:stdout_w

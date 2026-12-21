@@ -22,12 +22,6 @@ on:
         default: '600'
   workflow_call:
     inputs:
-      candidate_sha:
-        type: string
-        default: ''
-      candidate_verification:
-        type: boolean
-        default: false
       suite:
         type: string
         default: ""
@@ -93,8 +87,6 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.candidate_sha || github.sha }}
 
       - name: Detect sandbox requirement for minimal suites
         id: minimal_sandbox
@@ -103,13 +95,7 @@ jobs:
           TARGET_SUITES: ${{ inputs.suite }}
         run: |
           set -euo pipefail
-          # Leader CI can test a candidate older than this workflow. Run the
-          # workflow's detector against the candidate's suite declarations.
-          if ! git cat-file -e "${GITHUB_WORKFLOW_SHA}^{commit}" 2>/dev/null; then
-            git fetch --no-tags --depth=1 origin "${GITHUB_WORKFLOW_SHA}"
-          fi
-          needs_sandbox="$(git show "${GITHUB_WORKFLOW_SHA}:scripts/ci/targeted_suites.py" \
-            | python3 - needs-sandbox --repo-root . --suites="${TARGET_SUITES}")"
+          needs_sandbox="$(python3 scripts/ci/targeted_suites.py needs-sandbox --repo-root . --suites="${TARGET_SUITES}")"
           echo "needs_sandbox=${needs_sandbox}" >> "${GITHUB_OUTPUT}"
           echo "[minimal] needs_sandbox=${needs_sandbox}"
 
@@ -439,7 +425,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-suite-log
-          overwrite: ${{ inputs.candidate_verification == true }}
           path: ${{ runner.temp }}/test-suite.log
           if-no-files-found: warn
           retention-days: 14
@@ -454,7 +439,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-suite-disk-evidence
-          overwrite: ${{ inputs.candidate_verification == true }}
           path: ${{ runner.temp }}/test-suite-disk-evidence.log
           # warn, not ignore: a missing file is a fact about the run, and the
           # step runs on every outcome. ignore would leave "the watcher never
@@ -474,7 +458,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-suite-timing
-          overwrite: ${{ inputs.candidate_verification == true }}
           path: ${{ runner.temp }}/test-suite-timing.json
           if-no-files-found: ignore
           retention-days: 14
@@ -501,7 +484,7 @@ jobs:
         if: always() && inputs.minimal == false
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: keeper-creative-proof-${{ inputs.candidate_sha || github.sha }}
+          name: keeper-creative-proof-${{ github.sha }}
           path: |
             ${{ runner.temp }}/keeper-creative-proof
             ${{ runner.temp }}/keeper-creative-image-id.txt
@@ -512,7 +495,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: suite-runner-log
-          overwrite: ${{ inputs.candidate_verification == true }}
           path: ${{ runner.temp }}/ci-run-tests.log
           if-no-files-found: warn
           retention-days: 14

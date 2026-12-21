@@ -87,11 +87,7 @@ required jobs for that exact head. Record the run and review scope separately; a
 native approval by itself proves neither. Source review, CI, merge, deployment
 and observed runtime behavior are distinct evidence.
 
-`queue-ledger.sh` reports review readiness and stack scope. The approved-candidate
-preparation path combines explicitly selected heads without dispatching CI; it
-still requires current reviews and scope checks. Missing Git objects are fetched
-from the named repository. On a failed candidate publication, its incomplete
-receipt and only a candidate ref still pointing to its own commit are removed.
+`queue-ledger.sh` reports review readiness and stack scope.
 
 Offline unit tests cover `approval-auto-merge.py`, `approval-merge-sweep.py`,
 `linked-issues.py`, and `github-reviews.py` with fake

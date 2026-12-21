@@ -1,4 +1,4 @@
-# Source review and leader-selected CI
+# Source review and CI
 
 The operator's policy in `docs/constitution.xml` owns this workflow. Work proceeds
 in stacked PRs: each later PR targets the preceding branch. Native Stack metadata
@@ -64,23 +64,8 @@ A dispatch from any branch other than main is a proof run: it exercises the
 whole pipeline but writes no commit status, so only the workflow file on main
 can mint that commit status.
 
-For an explicitly selected
-approved combination, use [the selection commands](../scripts/review/APPROVED-CI-SELECTION.md)
-to prepare the candidate and receipt. Dispatch `leader-ci.yml` from main with the
-exact candidate SHA, receipt and chosen scopes. Main's verifier rechecks source
-approvals and reconstructs that candidate before build or test jobs begin.
-Preparation and runner rechecks read current GitHub review states through
-`github-reviews.py`, require an accepted approval on each selected head and
-reject outstanding formal change requests. They also recheck the selected PR
-identities and candidate. GitHub review records alone do not prove the reviewed
-session's independence or the base and complete diff actually inspected. Review
-the actual change and any outstanding comments. This read-only
-review lookup does not consult the selected run's own CI pin, so a pending or
-failed pin cannot prevent verification or an explicitly requested retry. It cannot
-publish approval or admit a release. A pending or failed selected run remains
-visible as its actual status when considering integration.
-Ordinary compile builds only `lib/masc.cmxa` for the stack bottom. Ordinary behavior
-verification requires explicit suites. Prefer short, lightweight checks; about
+Ordinary behavior verification requires explicit suites.
+Prefer short, lightweight checks; about
 two minutes is an example of their size, not a fixed cap, job timeout or pass/fail
 boundary. Existing stalled-job and runner hang guards are separate resource
 safeguards. Incomplete or skipped coverage is never a successful build or test
@@ -120,10 +105,10 @@ scenario is `detail-ownership`; `workspace-files` packages its matching server
 and checks Git file discovery, workspace ownership and file confidentiality.
 See [native TUI proof](guides/NATIVE-TUI-PROOF.md) for the exact targets and
 receipt scope. It has no PR, push or scheduled trigger. Request it deliberately
-when that coverage is needed; it is separate from leader-selected candidate
-verification and does not grant merge permission.
+when that coverage is needed; it does not grant merge permission.
 
-`ci.yml` and `test.yml` are reusable components.
+`test.yml` runs on explicit dispatch and as the optional `targeted-ocaml` job of
+`pr-type-check.yml`, which passes the suites a pull request's changes select.
 
 Full type checking, release
 profile, dashboard, behavioral suites and distribution/installation
@@ -256,10 +241,8 @@ Prefer short, focused checks: the constitution's "about two minutes"
 describes their intended scale, not a timeout or a pass/fail threshold.
 Only an actual successful completion is build evidence.
 
-A combined candidate receipt names that candidate and selected coverage. It does
-not become an individual PR's check, an independent source approval or merge
-permission. A source review does not establish a CI result; Release admission
-still requires its current-head full verification evidence.
+A source review does not establish a CI result; Release admission still
+requires its current-head full verification evidence.
 
 CI catches concrete functional, compilation, schema, credential or resource
 failures. Bulk source-style lints, prose rules, byte inventories, historical counts

@@ -2718,6 +2718,7 @@ type Keeper implements Node {
   name: String!
   keeperId: String
   observation: KeeperRosterRow!
+  activeTurn: KeeperTurnEntry
 }
 
 type KeeperActiveTurn {
@@ -4292,7 +4293,7 @@ enum KeeperTurnActivity {
   FAILED
 }
 
-union KeeperTurnEntry = KeeperTurnReady | KeeperTurnUnavailable
+union KeeperTurnEntry = KeeperTurnReady | KeeperTurnRefused | KeeperTurnUnavailable
 
 enum KeeperTurnFailureCause {
   AUTHORIZATION_REFUSED
@@ -4425,6 +4426,10 @@ type KeeperTurnRecords {
   keeper: String!
   skippedRows: Int!
   rows: [KeeperTurnRecordRow!]!
+}
+
+type KeeperTurnRefused {
+  keeperName: String!
 }
 
 enum KeeperTurnResponseChannel {

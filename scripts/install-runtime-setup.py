@@ -1445,7 +1445,7 @@ def source_models(binary, source, timeout, refresh=False, base_path=None):
         if model['id'] in curated_ids:
             continue
         if is_acp(choice):
-            existing_rows = [row for row in declared_rows if row['model'] == model['api_name']
+            existing_rows = [row for row in declared_rows if row.get('wire_model', row['model']) == model['api_name']
                              and row['max_context'] == model['context']]
         else:
             existing_rows = [row for row in declared_rows if row['model'] == model['id']]

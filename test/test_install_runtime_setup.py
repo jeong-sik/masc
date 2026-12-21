@@ -2414,7 +2414,7 @@ class AcpAndGeminiWizardFlows(unittest.TestCase):
                 self.assertNotIn('account_home', prepared)
 
     def test_acp_matches_only_the_selected_window_in_the_current_account(self):
-        existing = dict(id='mine.short', model='wire', tools=True, max_context=42)
+        existing = dict(id='mine.short', model=' wire ', wire_model='wire', tools=True, max_context=42)
         source = dict(choice='antigravity_acp', command='agy', rows=[existing])
         declared = [dict(id='shipped.' + str(size), api_name='wire', context=size,
                          supports_tools=True, supports_streaming=False, supports_image_input=False,

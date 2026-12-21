@@ -9,6 +9,9 @@ val filter_map :
 (** Enabled, resolved bindings in declaration order. The context and setup
     choice have the same owner for inventory and installed model suggestions. *)
 
+val acp_wire_model : Runtime_schema.model_spec -> string option
+(** The runtime's explicit model selection, absent for the client's default. *)
+
 val acp_model_rows :
   client:Runtime_official_cli_install.client -> Runtime_schema.config -> Yojson.Safe.t
 

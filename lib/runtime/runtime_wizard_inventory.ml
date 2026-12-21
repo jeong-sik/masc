@@ -416,6 +416,13 @@ let to_json ?(include_credential_references=false) (config : Runtime_schema.conf
           | Runtime_schema.Cli command -> [ "command", `String command ]
           | Runtime_schema.Http endpoint -> endpoint_fields endpoint
         in
+        let wire =
+          if provider.api_format = Runtime_schema.Acp_runtime then
+            [ "wire_model",
+              (match Runtime_setup_bindings.acp_wire_model model with
+               | None -> `Null | Some name -> `String name) ]
+          else []
+        in
         let credential = credential_fields ~include_credential_references provider.credentials in
         let official_login, _ = login_options ~declared:(Some provider) choice in
         Some
@@ -438,6 +445,7 @@ let to_json ?(include_credential_references=false) (config : Runtime_schema.conf
                ; "tools", `Bool model.tools_support
                ; "streaming", `Bool model.streaming
                ]
+               @ wire
                @ transport
                @ account_fields ~include_credential_references provider.account_home
                @ http_fields provider

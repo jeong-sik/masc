@@ -62,6 +62,7 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 | `.masc-timeline` / `.masc-step` | 세로 연결 점·레일 타임라인 | `data-tone="ok\|warn\|err\|info"` |
 | `.masc-kv` | 2열 키-값 명세표 (`<dl>`) | `<dt>` 라벨 + `<dd>` 값 |
 | `.masc-diagram` | 인라인 `<svg viewBox>` 전용 프레임 | 가로 스크롤 안전·중앙 정렬 |
+| `.masc-code-block` | 제목 표시줄이 있는 코드·증명 블록 | `.masc-code-head` + `.masc-code-lang` + `<pre><code>` |
 | `<div role="region">` | 넓은 표를 감싸는 가로 스크롤 칸. 안의 셀은 단어를 중간에서 자르지 않는다 | `<div role="region" tabindex="0" aria-label="…"><table>…</table></div>` |
 
 ### 원본만 쓰이는 곳 대비 & 옵트아웃
@@ -84,7 +85,7 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 </style>
 ```
 
-## 3. 표현 대상별 시각 구조 선택표 (7가지 아키타입)
+## 3. 표현 대상별 시각 구조 선택표 (8가지 아키타입)
 
 | # | 표현 대상 | 기본 시각 구조 | 핵심 요소 |
 |---|---|---|---|
@@ -95,6 +96,61 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 | 5 | **정량 추이·분포·비율 차트** | `<figure data-masc-chart="column\|bar\|line\|pie">` | 대시보드 프리뷰·다운로드의 자동 SVG 합성 + 원본 데이터 `<details>` (Word/HWPX 내보내기는 Markdown 초안 전용) |
 | 6 | **감사·검증·규격 적합성 보고** | 상단 통과율 `.masc-bar` + 판정 테이블 | `PASS`/`WARN`/`FAIL` `.masc-badge`, 실패 항목만 `<details open>`으로 원인 노출 |
 | 7 | **다섹션 탐색형 문서 (No-JS)** | 순수 CSS `:checked` 라디오 탭 + `<details>/<summary>` 아코디언 | `<input type="radio">` + `:checked ~ .panel` 탭 전환 + `<details>/<summary>` 드릴다운 (`<a href="#...">` 앵커 링크는 `srcdoc` iframe이 부모 대시보드 URL로 이동해 프리뷰를 비우므로 사용 금지) |
+| 8 | **형식 증명·이항 관계·상태 머신(FSM)·기술 강의** | `.masc-code-block` + `.masc-diagram` + 성질/전이 `<table>` | `<html lang="ko" data-masc-foundation="on">` 선언, `<pre><code class="language-...">`와 인라인 `<code>`, 짝지은 성질·상태 전이 `<table>`, 테마 안전 인라인 `<svg viewBox>` 또는 `<figure data-masc-chart="...">` |
+
+### SVG 텍스트 가독성 규칙 (다크/라이트 공용)
+
+- 문서 루트에는 `<html lang="ko" data-masc-foundation="on">`을 선언해 다크/라이트 OKLCH 토큰 브리지를 활성화한다.
+- `<svg>`에 `fill`을 지정하지 않은 채 `<text>`의 `fill`도 생략하지 않는다. 모든 `<text>`/`<tspan>`에 `fill="var(--fg-1)"`(보조 라벨은 `fill="var(--fg-2)"` 또는 `fill="var(--fg-3)"`)를 명시한다.
+- 루트 `<svg fill="none">`을 두어 내부 `<text>`가 투명하게 사라지게 하지 않는다. 윤곽선만 필요한 도형에는 각 `<circle>`/`<path>`/`<rect>`에 `fill="none"`을 준다.
+- 다크·투명 표면 위에 `#000`/`#111`/`#222`/`#333`/`black` 같은 어두운 고정 색을 쓰지 않는다. 밝은 배경판 `<rect fill="#ffffff">` 위가 아닌 한 항상 `currentColor` 또는 `var(--fg-*)`를 사용한다.
+
+### 아키타입 #8 최소 예시 (형식 증명 · FSM · 성질 표)
+
+```html
+<!DOCTYPE html>
+<html lang="ko" data-masc-foundation="on">
+<head><meta charset="utf-8"><title>이항 관계와 상태 전이</title></head>
+<body>
+  <main class="masc-doc">
+    <section class="masc-section">
+      <h2>정의와 증명 스케치</h2>
+      <p>이항 관계 <code>leR</code>는 반사성·추이성을 만족하는 전이 닫힘이다.</p>
+      <div class="masc-code-block">
+        <div class="masc-code-head">
+          <span>Rocq 예시</span>
+          <span class="masc-code-lang">rocq</span>
+        </div>
+        <pre><code class="language-rocq">Theorem leR_refl : forall n : nat, leR n n.
+Proof. intros n. constructor. Qed.</code></pre>
+      </div>
+    </section>
+    <section class="masc-section">
+      <h2>상태 전이 도해</h2>
+      <div class="masc-diagram">
+        <svg viewBox="0 0 420 96" role="img" aria-label="짝수와 홀수 상태 전이">
+          <circle cx="110" cy="48" r="30" fill="none" stroke="var(--brass-1)" stroke-width="2"/>
+          <text x="110" y="53" text-anchor="middle" fill="var(--fg-1)" font-size="13">짝수 (Even)</text>
+          <circle cx="310" cy="48" r="30" fill="none" stroke="var(--info)" stroke-width="2"/>
+          <text x="310" y="53" text-anchor="middle" fill="var(--fg-1)" font-size="13">홀수 (Odd)</text>
+          <line x1="142" y1="42" x2="278" y2="42" stroke="var(--fg-2)" stroke-width="1.5"/>
+          <text x="210" y="34" text-anchor="middle" fill="var(--fg-2)" font-size="11">succ (+1)</text>
+        </svg>
+      </div>
+      <div role="region" tabindex="0" aria-label="성질 및 전이 요약">
+        <table>
+          <thead><tr><th>항목</th><th>입력 상태</th><th>전이</th><th>성질</th></tr></thead>
+          <tbody>
+            <tr><td><code>S_even</code></td><td><code>Even n</code></td><td><code>Odd (S n)</code></td><td>홀짝 교대</td></tr>
+            <tr><td><code>leR_refl</code></td><td><code>n : nat</code></td><td><code>leR n n</code></td><td>반사성</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
+```
 
 ## 4. `data-masc-chart` 표 규격 (대시보드 프리뷰·다운로드)
 
@@ -207,6 +263,7 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 ## 6. 안티패턴 체크리스트
 
 - **배경 또는 글자색 한쪽만 고정 hex/rgb 지정(`background: #fff`만 지정 또는 `color: #333`만 지정)**: 반대쪽 색이 테마 기본값과 충돌해 읽히지 않는다. 항상 MASC 시맨틱 토큰(`var(--bg-*)`, `var(--fg-*)`)을 쓰거나 배경과 전경을 반드시 쌍으로 함께 지정한다.
+- **SVG `<text>`에 `fill` 생략 또는 다크 표면 위 `#000`/`#111`/`#222`/`#333`/`black` 고정색, 루트 `<svg fill="none">`**: 다크모드에서 라벨이 사라진다. `<html lang="ko" data-masc-foundation="on">`을 선언하고 `<text fill="var(--fg-1)">`·`<circle fill="none">`처럼 도형과 글자의 `fill`을 분리한다.
 - **`<canvas>` + `<script>` 차트 라이브러리(Chart.js/D3 CDN)**: 샌드박스에서 실행되지 않아 빈 영역만 나온다. `data-masc-chart` 또는 인라인 `<svg viewBox>`를 쓴다.
 - **고정 폭 픽셀 레이아웃(`width: 1200px`)**: 분할 패널에서 가로 스크롤이 생긴다. `.masc-doc`와 `.masc-grid`/`.masc-split`을 쓴다.
 - **열이 많거나 셀에 긴 식별자가 든 넓은 표를 그냥 두기**: 860px 칸에 맞추느라 열이 줄어 `APPROVED`가 `APPR/OVED`처럼 잘린다. `<div role="region" tabindex="0">`로 감싸면 단어를 통째로 두고 그 칸만 옆으로 스크롤한다.

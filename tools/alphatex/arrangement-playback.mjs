@@ -353,7 +353,10 @@ export async function prepareArrangementCaptureRegions(project, { sourceRoot, di
     for (const clip of schedule) if (['capture', 'practice'].includes(byID.get(clip.asset).kind) && clip.component !== 'audio') {
       if (sources.some(source => source.id === clip.asset && source.timeline.packets.length > 0)
           && laneGain(project.lanes.find(lane => lane.id === clip.lane)) !== 1) {
-        throw new Error('Lane gain applies to audio, SoundFont and VST playback; set lane gain to 1 for external wire UMP outputs; use :split-take to adjust captured audio gain separately')
+        const asset = byID.get(clip.asset)
+        const hint = asset.kind === 'capture' && clip.component === undefined && BigInt(asset.manifest.audioFrames) > 0n
+          ? '; use :split-take to adjust captured audio gain separately' : ''
+        throw new Error(`Lane gain applies to audio, SoundFont and VST playback; set lane gain to 1 for external wire UMP outputs${hint}`)
       }
       notes.push({ id: clip.id, source: clip.asset, startSeconds: clip.startSeconds, offset: clip.offset, extent: clip.extent, repeatCount: clip.repeat, ...(clip.component ? { component: clip.component } : {}),
       ...(clip.sourceDivisor === undefined ? {} : { sourceDivisor: clip.sourceDivisor }),

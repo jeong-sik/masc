@@ -75,6 +75,23 @@ await render('lane-gain-scaling', plan([a], [{ ...region('half', 0, 2, 4), gain:
   assert.equal(sample(2), -0.25)
   assert.equal(sample(3), 0.0625)
 })
+await render('lane-gain-boost-and-routed', {
+  schemaVersion: 4, kind: 'capture-audio-arrangement', duration: 4 / 44100, assets: [a],
+  regions: [{
+    ...region('boost-routed', 0, 2, 4),
+    gain: 2,
+    component: 'audio',
+    audioChannel: { input: 1, output: 2 },
+    captureClock: { origin: '0', offset: '2', extent: '4', numer: 1000000000, denom: 44100, firstAudioHostTime: '0' },
+  }],
+}, ({ receipt, sample }) => {
+  assert.equal(receipt.channels, 2)
+  assert.equal(sample(0, 0), 0)
+  assert.equal(sample(0, 1), 1)
+  assert.equal(sample(1, 1), -0.5)
+  assert.equal(sample(2, 1), -1)
+  assert.equal(sample(3, 1), 0.25)
+})
 const refused = spawnSync(executable, ['render', '--file', overlap.file, '--output', overlap.output], { encoding: 'utf8' })
 assert.notEqual(refused.status, 0); assert.deepEqual(await readFile(overlap.output), overlap.bytes)
 // Actual immutable document -> verified source snapshot -> native renderer ->

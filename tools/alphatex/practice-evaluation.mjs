@@ -2,18 +2,18 @@ import { isDeepStrictEqual } from 'node:util'
 import { gcd, fraction } from './exact-time.mjs'
 import { phraseBacking } from './phrase-backing.mjs'
 import { practicePasses } from './practice-passes.mjs'
+import { practiceRange } from './practice-source.mjs'
 import { nominalMidiFrame } from './render-midi-clock.mjs'
 import { validateProject } from './sequencer-project.mjs'
 import { unpackMidi } from './session-data.mjs'
 import { umpAttackFields } from './ump-source.mjs'
-
-const MAX_FULL_EVALUATION_PASSES = 10000n
 
 const reduce = (n, d) => {
   if (d < 0n) { n = -n; d = -d }
   const g = gcd(n, d)
   return [n / g, d / g]
 }
+const add = ([a, b], [c, d]) => reduce(a * d + c * b, b * d)
 const sub = ([a, b], [c, d]) => reduce(a * d - c * b, b * d)
 const cmp = ([a, b], [c, d]) => a * d < c * b ? -1 : a * d > c * b ? 1 : 0
 const absR = ([n, d]) => [n < 0n ? -n : n, d]
@@ -43,7 +43,7 @@ export function parseEvaluationWindowBeats(text = '1/2') {
   return fraction(n, d)
 }
 
-function summarizeTiming(paired, msPerTick) {
+function summarizeTiming(paired) {
   if (!paired.length) {
     return { sampleCount: 0, meanSignedOnsetMs: null, meanAbsOnsetMs: null, maxAbsOnsetMs: null }
   }
@@ -63,12 +63,17 @@ function summarizeTiming(paired, msPerTick) {
 }
 
 function decodePlayedNotes(asset, packets, tickOfHost, endTick) {
+  const expectedSource = asset.metadata.input.source.id
   const ordered = packets.map((packet, index) => ({ packet, index })).sort((a, b) => {
     const ta = BigInt(a.packet.hostTime), tb = BigInt(b.packet.hostTime)
     return ta < tb ? -1 : ta > tb ? 1 : a.index - b.index
   })
   const held = new Map(), played = []
+  let ordinal = 0
   for (const { packet } of ordered) {
+    if (packet.source !== expectedSource) {
+      throw new Error('Practice evaluation packet does not match the recorded input source')
+    }
     const messages = unpackMidi(packet)
     const at = tickOfHost(packet.hostTime)
     let word = 0
@@ -86,25 +91,32 @@ function decodePlayedNotes(asset, packets, tickOfHost, endTick) {
           if (fields.basis === 'opaque-attribute') {
             throw new Error('Practice evaluation cannot interpret opaque MIDI2 note attributes')
           }
+          if (fields.attribute === 0 && (words[1] & 0xffff) !== 0) {
+            throw new Error('Invalid MIDI2 no-attribute note data in practice take')
+          }
           if (held.has(key)) throw new Error('Ambiguous overlapping practice notes on one key/index')
           held.set(key, { source: packet.source, group, channel, index, pitch7_9: fields.pitch,
-            velocity: fields.velocity, onset: at, onsetHostTime: packet.hostTime })
+            velocity: fields.velocity, onset: at, onsetHostTime: packet.hostTime, ordinal: ordinal++ })
         } else if (status === 8) {
+          if ((words[0] >>> 8 & 255) > 127) throw new Error('Invalid MIDI2 NoteOff index in practice take')
           const active = held.get(key)
           if (active) {
             held.delete(key)
             played.push({ ...active, offset: cmp(at, active.onset) < 0 ? active.onset : at, unclosed: false })
           }
         }
-      } else if (status === 9 && message[3] > 0) {
-        if (held.has(key)) throw new Error('Ambiguous overlapping practice notes on one key/index')
-        held.set(key, { source: packet.source, group, channel, index, pitch7_9: index * 512,
-          velocity: message[3], onset: at, onsetHostTime: packet.hostTime })
-      } else if (status === 8 || status === 9 && message[3] === 0) {
-        const active = held.get(key)
-        if (active) {
-          held.delete(key)
-          played.push({ ...active, offset: cmp(at, active.onset) < 0 ? active.onset : at, unclosed: false })
+      } else if (status === 9 || status === 8) {
+        if (index > 127 || message[3] > 127) throw new Error('Invalid MIDI1 note data in practice take')
+        if (status === 9 && message[3] > 0) {
+          if (held.has(key)) throw new Error('Ambiguous overlapping practice notes on one key/index')
+          held.set(key, { source: packet.source, group, channel, index, pitch7_9: index * 512,
+            velocity: message[3], onset: at, onsetHostTime: packet.hostTime, ordinal: ordinal++ })
+        } else {
+          const active = held.get(key)
+          if (active) {
+            held.delete(key)
+            played.push({ ...active, offset: cmp(at, active.onset) < 0 ? active.onset : at, unclosed: false })
+          }
         }
       }
     }
@@ -112,11 +124,12 @@ function decodePlayedNotes(asset, packets, tickOfHost, endTick) {
   for (const active of held.values()) {
     played.push({ ...active, offset: cmp(endTick, active.onset) < 0 ? active.onset : endTick, unclosed: true })
   }
-  return played.sort((a, b) => cmp(a.onset, b.onset) || a.pitch7_9 - b.pitch7_9)
+  return played.sort((a, b) => cmp(a.onset, b.onset) || a.pitch7_9 - b.pitch7_9 || a.ordinal - b.ordinal)
 }
 
 export function evaluatePracticeTake(asset, context, packets, { pass, windowBeats = '1/2' } = {}) {
   const window = parseEvaluationWindowBeats(windowBeats)
+  const normalizedWindowBeats = windowBeats.trim()
   if (context?.schemaVersion !== 1 || context.kind !== 'practice-take-context') {
     throw new Error('Choose a valid practice take context')
   }
@@ -154,30 +167,33 @@ export function evaluatePracticeTake(asset, context, packets, { pass, windowBeat
   const msPerTick = 60_000 / (context.backing.tempo * context.backing.ppq)
   const tickOfFrame = ({ numerator, denominator }) => reduce(BigInt(numerator) * ppq * tempo, BigInt(denominator) * 60n * rate)
   const tickOfHost = hostTime => tickOfFrame(nominalMidiFrame(hostTime, meta.input.clock, render))
+  const originFrame = nominalMidiFrame(practiceRange({ ...asset, ump: undefined }).origin, meta.input.clock, render)
+  const startTick = BigInt(originFrame.numerator) > 0n ? tickOfFrame(originFrame) : [0n, 1n]
   const endTick = tickOfFrame({ numerator: String(meta.renderedFrames), denominator: '1' })
   const windowTicks = reduce(BigInt(window.numerator) * ppq, BigInt(window.denominator))
 
-  const played = decodePlayedNotes(asset, packets, tickOfHost, endTick)
+  const allPlayed = decodePlayedNotes(asset, packets, tickOfHost, endTick)
 
   const clampCycle = cycle => cycle < firstCycle ? firstCycle : cycle > lastCycle ? lastCycle : cycle
   const targetCycle = pass === undefined ? null : BigInt(pass) - 1n
-  const cycles = new Set()
+  let played, orderedCycles
   if (targetCycle === null) {
-    if (lastCycle - firstCycle >= MAX_FULL_EVALUATION_PASSES) {
-      throw new Error('Practice take spans too many passes for full evaluation; select a specific pass number')
-    }
-    for (let cycle = firstCycle; cycle <= lastCycle; cycle++) cycles.add(cycle)
+    orderedCycles = []
+    for (let cycle = firstCycle; cycle <= lastCycle; cycle++) orderedCycles.push(cycle)
+    played = allPlayed
   } else {
-    cycles.add(targetCycle)
-    for (const note of played) {
-      const base = floorDiv(note.onset[0], note.onset[1] * ticksPerPass)
-      for (const delta of [-1n, 0n, 1n]) {
-        const candidate = base + delta
-        if (candidate >= firstCycle && candidate <= lastCycle) cycles.add(candidate)
-      }
-    }
+    const winN = windowTicks[0], winD = windowTicks[1]
+    const passDenom = winD * ticksPerPass
+    const marginCycles = (winN + passDenom - 1n) / passDenom + 1n
+    const lowCycle = targetCycle - marginCycles < firstCycle ? firstCycle : targetCycle - marginCycles
+    const highCycle = targetCycle + marginCycles > lastCycle ? lastCycle : targetCycle + marginCycles
+    orderedCycles = []
+    for (let cycle = lowCycle; cycle <= highCycle; cycle++) orderedCycles.push(cycle)
+    const doubleWindow = reduce(2n * winN, winD)
+    const lowTick = sub([targetCycle * ticksPerPass, 1n], doubleWindow)
+    const highTick = add([(targetCycle + 1n) * ticksPerPass, 1n], doubleWindow)
+    played = allPlayed.filter(note => cmp(note.onset, lowTick) >= 0 && cmp(note.onset, highTick) <= 0)
   }
-  const orderedCycles = [...cycles].sort((a, b) => a < b ? -1 : a > b ? 1 : 0)
 
   const expected = []
   for (const cycle of orderedCycles) {
@@ -191,12 +207,19 @@ export function evaluatePracticeTake(asset, context, packets, { pass, windowBeat
     }
   }
 
+  // Both `expected` and `played` are sorted by onset, so a sliding left pointer
+  // inspects only played notes within [entry.absOnset - windowTicks, +windowTicks].
   const samePitch = [], wrongPitch = []
+  let left = 0
   for (const [eIndex, entry] of expected.entries()) {
-    for (const [pIndex, note] of played.entries()) {
+    const low = sub(entry.absOnset, windowTicks)
+    const high = add(entry.absOnset, windowTicks)
+    while (left < played.length && cmp(played[left].onset, low) < 0) left++
+    for (let pIndex = left; pIndex < played.length; pIndex++) {
+      const note = played[pIndex]
+      if (cmp(note.onset, high) > 0) break
       const delta = sub(note.onset, entry.absOnset)
       const distance = absR(delta)
-      if (cmp(distance, windowTicks) > 0) continue
       const candidate = { eIndex, pIndex, delta, distance, refOnset: entry.absOnset, playedOnset: note.onset }
       if (Math.floor((note.pitch7_9 + 256) / 512) === entry.ref.pitch) samePitch.push(candidate)
       else wrongPitch.push(candidate)
@@ -232,13 +255,15 @@ export function evaluatePracticeTake(asset, context, packets, { pass, windowBeat
     if (targetCycle !== null && entry.cycle !== targetCycle) continue
     const group = bucket(entry.cycle), match = matchedExpected.get(eIndex)
     if (!match) {
+      const inRenderedWindow = cmp(entry.absOnset, startTick) >= 0 && cmp(entry.absOnset, endTick) < 0
       group.notes.push({
-        status: 'missed',
+        status: inRenderedWindow ? 'missed' : 'unreached',
         pitchMatch: null,
         referenceId: entry.ref.id,
         expectedPitch: entry.ref.pitch,
         expectedTick: entry.ref.startTick,
         expectedDurationTicks: entry.ref.durationTicks,
+        sortTick: [BigInt(entry.ref.startTick), 1n],
       })
       continue
     }
@@ -266,6 +291,7 @@ export function evaluatePracticeTake(asset, context, packets, { pass, windowBeat
       onsetDeltaMs,
       durationDeltaTicks: toRational(durationDelta),
       ...(note.unclosed ? { unclosed: true } : {}),
+      sortTick: [BigInt(entry.ref.startTick), 1n],
     }
     group.notes.push(row)
     group.paired.push(row)
@@ -286,26 +312,32 @@ export function evaluatePracticeTake(asset, context, packets, { pass, windowBeat
       tickInPass: toRational(localTick),
       durationTicks: toRational(sub(note.offset, note.onset)),
       ...(note.unclosed ? { unclosed: true } : {}),
+      sortTick: localTick,
     })
   }
 
   const countRows = notes => ({
-    expected: notes.filter(note => note.status !== 'extra').length,
+    expected: notes.filter(note => note.status !== 'extra' && note.status !== 'unreached').length,
     matched: notes.filter(note => note.status === 'matched').length,
     exactPitch: notes.filter(note => note.pitchMatch === 'exact').length,
     intonationOffset: notes.filter(note => note.pitchMatch === 'intonation-offset').length,
     wrongPitch: notes.filter(note => note.status === 'wrong-pitch').length,
     missed: notes.filter(note => note.status === 'missed').length,
+    unreached: notes.filter(note => note.status === 'unreached').length,
     extra: notes.filter(note => note.status === 'extra').length,
   })
 
   const passes = outputCycles.map(cycle => {
     const group = byCycle.get(String(cycle))
+    group.notes.sort((a, b) => cmp(a.sortTick, b.sortTick)
+      || (a.status === 'extra' ? 1 : 0) - (b.status === 'extra' ? 1 : 0))
+    const notes = group.notes.map(({ sortTick, ...rest }) => rest)
     return {
       pass: String(cycle + 1n),
-      counts: countRows(group.notes),
-      timing: summarizeTiming(group.paired, msPerTick),
-      notes: group.notes,
+      full: practicePasses(asset, context.backing, String(cycle + 1n)).full,
+      counts: countRows(notes),
+      timing: summarizeTiming(group.paired),
+      notes,
     }
   })
 
@@ -317,9 +349,9 @@ export function evaluatePracticeTake(asset, context, packets, { pass, windowBeat
     tempo: context.backing.tempo,
     ppq: context.backing.ppq,
     ticksPerPass: context.backing.ticks,
-    windowBeats: String(windowBeats),
+    windowBeats: normalizedWindowBeats,
     counts: countRows(allNotes),
-    timing: summarizeTiming(allPaired, msPerTick),
+    timing: summarizeTiming(allPaired),
     passes,
   }
 }

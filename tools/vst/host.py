@@ -573,7 +573,11 @@ def mix(request):
             if audio.samplerate != sample_rate or audio.num_channels != 2 or audio.frames != part.get("frames"):
                 raise ValueError("rendered instance PCM clock differs from its receipt")
             raw_gain = part.get("gain", 1.0)
-            if isinstance(raw_gain, bool) or not isinstance(raw_gain, (int, float)) or not math.isfinite(raw_gain) or not 0.0 <= raw_gain <= 4.0:
+            try:
+                gain_valid = not isinstance(raw_gain, bool) and isinstance(raw_gain, (int, float)) and math.isfinite(raw_gain) and 0.0 <= raw_gain <= 4.0
+            except OverflowError:
+                gain_valid = False
+            if not gain_valid:
                 raise ValueError("invalid rendered instance gain")
             sources.append((audio, part["frame_origin"], float(raw_gain)))
         stage_fd, stage_name = tempfile.mkstemp(prefix=".vst-mix-", suffix=".wav", dir=output_path.parent)

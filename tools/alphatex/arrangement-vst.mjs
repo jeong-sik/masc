@@ -184,7 +184,7 @@ export async function prepareArrangementVst(project, { directory, signal, execut
     const mixed = await wait(run({ operation: 'mix', parts: rendered, output_path: audioPath, sample_rate: sampleRate, frames }))
     if (mixed.output_path !== audioPath || mixed.sample_rate !== sampleRate || mixed.frames !== frames
         || mixed.instances !== rendered.length || !Number.isFinite(mixed.peak) || mixed.peak < 0) throw new Error('VST mix receipt differs from its admitted PCM clock')
-    if (mixed.peak === 0 && rendered.some(part => (part.gain ?? 1) > 0 && part.peak > 0)) {
+    if (mixed.peak === 0 && rendered.some(part => (part.gain ?? 1) > 0)) {
       throw new Error('Selected VST instruments produced silence; check their presets, sample libraries, and licenses')
     }
     const metadata = await readWaveMetadata(audioPath, { channels: 2, sampleRate, frames }, { signal })

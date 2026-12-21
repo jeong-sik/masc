@@ -9,7 +9,9 @@ import { once } from 'node:events'
 import { newArrangement, editArrangement, laneGain, parseLaneGain } from '../arrangement.mjs'
 import { arrangementEditor, arrangementCommand, arrangementImported } from '../arrangement-editor.mjs'
 import { importArrangementWave, importArrangementCapture, saveArrangement, loadArrangement } from '../arrangement-files.mjs'
-import { prepareArrangementWave, prepareArrangementMidi, prepareArrangementAudio, prepareArrangementCaptureRegions } from '../arrangement-playback.mjs'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { prepareArrangementWave, prepareArrangementMidi, prepareArrangementAudio, prepareArrangementMixed, prepareArrangementCaptureRegions } from '../arrangement-playback.mjs'
 import { prepareSoundSources } from '../arrangement-sound.mjs'
 import { prepareArrangementVst } from '../arrangement-vst.mjs'
 import { importMidiSource, midiSourcePattern } from '../midi-source.mjs'
@@ -94,7 +96,6 @@ test('external wire MIDI/UMP refuses non-unity lane gain while split audio and l
     const run = job => {
       if (job.operation === 'render') {
         return { cancel() {}, promise: (async () => {
-          const bytes = wave(job.frames ?? 44100, 44100, 2, 1000)
           // Compute exact expected frame count matching arrangement-vst pcmFrame
           const first = Math.floor(job.origin_seconds * 44100)
           const total = Math.ceil((job.origin_seconds + job.timeline_duration + job.tail_seconds) * 44100) - first
@@ -144,7 +145,68 @@ writeFileSync(join(out, 'manifest.json'), JSON.stringify(manifest))
     await prepareArrangementVst(zeroGain, { directory: root, executable: midiTransport, run })
     assert.equal(mixedParts[0].gain, 0)
 
-    // Captured paired UMP refuses non-unity gain; split audio honors gain.
+    // Unity-gain silent VST mix MUST still fail rather than silently admitting zero PCM.
+    const unityProject = editArrangement(project, { kind: 'lane-gain', id: 'lane-1', gain: 1 })
+    const silentRun = job => {
+      if (job.operation === 'render') {
+        return { cancel() {}, promise: (async () => {
+          const first = Math.floor(job.origin_seconds * 44100)
+          const total = Math.ceil((job.origin_seconds + job.timeline_duration + job.tail_seconds) * 44100) - first
+          const out = wave(total, 44100, 2, 0)
+          await writeFile(job.output_path, out, { flag: 'wx' })
+          return { output_path: job.output_path, sample_rate: 44100, frame_origin: first, frames: total,
+            timeline_sha256: job.timeline_sha256, timeline_event_count: job.timeline_event_count,
+            preset_sha256: vstSound.preset.sha256, instrument: vstSound.instrument,
+            peak: 0, wav_sha256: hash(out) }
+        })() }
+      }
+      return { cancel() {}, promise: (async () => {
+        const out = wave(job.frames, 44100, 2, 0)
+        await writeFile(job.output_path, out, { flag: 'wx' })
+        return { output_path: job.output_path, sample_rate: 44100, frames: job.frames, instances: job.parts.length, peak: 0, wav_sha256: hash(out) }
+      })() }
+    }
+    await assert.rejects(prepareArrangementVst(unityProject, { directory: root, executable: midiTransport, run: silentRun }), /produced silence/)
+
+    // prepareArrangementMixed: refuses non-unity MIDI lane gain, keeps WAV lane gain when MIDI is unity.
+    const wavInput = join(root, 'mixed-backing.wav')
+    await writeFile(wavInput, wave(4800, 48000, 1, 4096))
+    const withWav = await importArrangementWave(unityProject, wavInput, { projectPath: join(root, 'mixed.json') })
+    let mixedProj = editArrangement(withWav.project, { kind: 'lane-add', sourceKind: 'wave', name: 'Backing' })
+    mixedProj = editArrangement(mixedProj, { kind: 'region-add', name: 'Wav', asset: withWav.asset, lane: 'lane-2', position: 0, offset: 0, extent: 4800, repeat: 1 })
+    mixedProj = editArrangement(mixedProj, { kind: 'lane-gain', id: 'lane-2', gain: 0.5 })
+    const mixedPrepared = await prepareArrangementMixed(mixedProj, { sourceRoot: root, directory: root, midiOutput: '1' })
+    assert.equal(JSON.parse(await readFile(mixedPrepared.path, 'utf8')).regions[0].gain, 0.5)
+    const badMixed = editArrangement(mixedProj, { kind: 'lane-gain', id: 'lane-1', gain: 0.5 })
+    await assert.rejects(prepareArrangementMixed(badMixed, { sourceRoot: root, directory: root, midiOutput: '1' }), /Lane gain/)
+
+    // Real tools/vst/host.py mix subprocess check (0.5x, 2.0x, and huge int overflow -> ValueError).
+    const hostPy = fileURLToPath(new URL('../../vst/host.py', import.meta.url))
+    const hasDeps = spawnSync('python3', ['-c', 'import numpy, pedalboard'], { encoding: 'utf8' }).status === 0
+    if (hasDeps) {
+      const partA = join(root, 'part-a.wav'), partB = join(root, 'part-b.wav'), mixedOut = join(root, 'host-mix.wav')
+      const bytesA = wave(16, 44100, 2, 4096), bytesB = wave(16, 44100, 2, 2048)
+      await writeFile(partA, bytesA); await writeFile(partB, bytesB)
+      const mixReq = {
+        operation: 'mix', output_path: mixedOut, sample_rate: 44100, frames: 16,
+        parts: [
+          { output_path: partA, wav_sha256: hash(bytesA), frame_origin: 0, frames: 16, gain: 0.5 },
+          { output_path: partB, wav_sha256: hash(bytesB), frame_origin: 0, frames: 16, gain: 2.0 },
+        ],
+      }
+      const res = spawnSync('python3', [hostPy], { input: JSON.stringify(mixReq), encoding: 'utf8' })
+      assert.equal(res.status, 0, res.stderr)
+      const reply = JSON.parse(res.stdout)
+      assert.equal(reply.ok, true, reply.error)
+      assert.ok(Math.abs(reply.result.peak - (2048 + 4096) / 32768) < 1e-5)
+      const badReq = `{"operation":"mix","output_path":${JSON.stringify(join(root, 'bad-mix.wav'))},"sample_rate":44100,"frames":16,"parts":[{"output_path":${JSON.stringify(partA)},"wav_sha256":${JSON.stringify(hash(bytesA))},"frame_origin":0,"frames":16,"gain":${'9'.repeat(400)}}]}`
+      const badRes = spawnSync('python3', [hostPy], { input: badReq, encoding: 'utf8' })
+      const badReply = JSON.parse(badRes.stdout)
+      assert.equal(badReply.ok, false)
+      assert.match(badReply.error, /ValueError: invalid rendered instance gain/)
+    }
+
+    // Captured paired UMP refuses non-unity gain; split audio retains gain while new MIDI lane starts at unity.
     const capDir = join(root, 'capture'); await mkdir(capDir)
     const origin = '1000000000'
     const manifest = { schemaVersion: 1, state: 'recorded', failure: null,
@@ -164,11 +226,11 @@ writeFileSync(join(out, 'manifest.json'), JSON.stringify(manifest))
     let capProject = editArrangement(importedCap.project, { kind: 'lane-add', sourceKind: 'capture', name: 'Take' })
     capProject = editArrangement(capProject, { kind: 'region-add', name: 'Paired', asset: importedCap.asset, lane: 'lane-1', position: 0, offset: '0', extent: '2400000', repeat: 1 })
     capProject = editArrangement(capProject, { kind: 'lane-gain', id: 'lane-1', gain: 0.5 })
-    await assert.rejects(prepareArrangementCaptureRegions(capProject, { sourceRoot: root, directory: root, midiOutput: '42' }), /Lane gain/)
+    await assert.rejects(prepareArrangementCaptureRegions(capProject, { sourceRoot: root, directory: root, midiOutput: '42' }), /Lane gain.*split-take/)
 
     capProject = editArrangement(capProject, { kind: 'capture-split', id: 'region-1' })
-    assert.equal(capProject.lanes[1].gain, 0.5)
-    capProject = editArrangement(capProject, { kind: 'lane-gain', id: 'lane-2', gain: 1 })
+    assert.equal(capProject.lanes[0].gain, 0.5)
+    assert.equal('gain' in capProject.lanes[1], false)
     const audioOnly = await prepareArrangementAudio(capProject, { sourceRoot: root, directory: root })
     const audioPlan = JSON.parse(await readFile(audioOnly.path, 'utf8'))
     assert.equal(audioPlan.regions[0].gain, 0.5)

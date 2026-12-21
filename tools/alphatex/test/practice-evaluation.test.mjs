@@ -79,7 +79,7 @@ test('evaluatePracticeTake matches exact, intonation offset, early cross-boundar
   const asset = imported.project.assets[0]
   const evalResult = evaluatePracticeTake(asset, context, rows.map(row => row.packet), { windowBeats: '1/4' })
   assert.equal(evalResult.passes.length, 2)
-  assert.deepEqual(evalResult.counts, { expected: 4, matched: 3, exactPitch: 2, intonationOffset: 1, wrongPitch: 1, missed: 0, extra: 1 })
+  assert.deepEqual(evalResult.counts, { expected: 4, matched: 3, exactPitch: 2, intonationOffset: 1, wrongPitch: 1, missed: 0, unreached: 0, extra: 1 })
   assert.ok(Math.abs(evalResult.passes[0].notes[0].onsetDeltaMs - 10) < 1e-6)
   assert.equal(evalResult.passes[0].notes[1].pitchMatch, 'intonation-offset')
   assert.equal(evalResult.passes[0].notes[1].centsOffset, 25)
@@ -112,4 +112,47 @@ test('evaluatePracticeTake matches exact, intonation offset, early cross-boundar
   // Missing note case (remove Pass 2 n2 events)
   const withMissed = evaluatePracticeTake(asset, context, rows.slice(0, -2).map(row => row.packet), { windowBeats: '1/4' })
   assert.equal(withMissed.counts.missed, 1)
+
+  // Validation error for pass 0.
+  assert.throws(() => arrangementCommand(arrangementEditor(imported.project), 'practice-evaluate 0'), /positive/)
+
+  // Overlapping attacks and opaque MIDI2 note attributes fail closed.
+  const overlapPackets = [
+    { ...rows[0].packet, hostTime: String(anchor), words: midi2NoteOn(60 * 512, 60) },
+    { ...rows[0].packet, hostTime: String(anchor + ms(10)), words: midi2NoteOn(60 * 512, 60) },
+  ]
+  assert.throws(() => evaluatePracticeTake(asset, context, overlapPackets), /overlapping/)
+  const opaquePackets = [{ ...rows[0].packet, hostTime: String(anchor), words: [(0x40903c01) >>> 0, (0x80000000) >>> 0] }]
+  assert.throws(() => evaluatePracticeTake(asset, context, opaquePackets), /opaque/)
+
+  // Unclosed note is marked unclosed and clipped to renderedFrames.
+  const unclosedPackets = [{ ...rows[0].packet, hostTime: String(anchor), words: midi2NoteOn(60 * 512, 60) }]
+  const unclosedEval = evaluatePracticeTake(asset, context, unclosedPackets, { pass: '1', windowBeats: '1/4' })
+  assert.equal(unclosedEval.passes[0].notes[0].unclosed, true)
+
+  // Partial pass marks out-of-window reference notes as unreached rather than missed.
+  const partialAsset = structuredClone(asset)
+  partialAsset.metadata.renderedFrames = '57600' // 1200ms -> Pass 2 n2 @1500ms is unreached
+  const partialEval = evaluatePracticeTake(partialAsset, context, rows.slice(0, -2).map(row => row.packet), { pass: '2', windowBeats: '1/4' })
+  assert.equal(partialEval.passes[0].full, false)
+  assert.equal(partialEval.counts.unreached, 1)
+  assert.equal(partialEval.counts.missed, 0)
+  assert.equal(partialEval.counts.expected, 1)
+
+  // loop = false phrase context evaluates full project length.
+  const linearContext = { ...context, backing: phraseBacking(context.project, context.track, false) }
+  const linearAsset = structuredClone(asset)
+  linearAsset.metadata.renderedFrames = '384000' // 8s = full 16 beats @ 120 BPM
+  const linearEval = evaluatePracticeTake(linearAsset, linearContext, [{ ...rows[0].packet, hostTime: String(anchor + ms(500)), words: midi2NoteOn(60 * 512, 60) },
+    { ...rows[0].packet, hostTime: String(anchor + ms(700)), words: midi2NoteOff(60) }], { pass: '1', windowBeats: '1/4' })
+  assert.equal(linearEval.counts.matched, 1)
+
+  // Single-pass evaluation on a 2,000,000-pass take stays constant-time.
+  const hugeAsset = structuredClone(asset)
+  hugeAsset.metadata.renderedFrames = String(2000000n * 48000n)
+  const started = Date.now()
+  const hugeEval = evaluatePracticeTake(hugeAsset, context, rows.map(row => row.packet), { pass: '2', windowBeats: '1/4' })
+  assert.equal(hugeEval.passes[0].pass, '2')
+  assert.equal(hugeEval.counts.wrongPitch, 1)
+  assert.ok(Date.now() - started < 1000)
 }))

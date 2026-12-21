@@ -264,6 +264,7 @@ export function arrangementCommand(editor, line) {
       if (args.length === 1) {
         if (/^[1-9][0-9]*$/.test(args[0])) pass = args[0]
         else if (args[0] === 'all') pass = undefined
+        else if (/^(0|-[0-9]+|0[0-9]+)$/.test(args[0])) throw new Error('Choose a positive original practice pass number or all')
         else asset = args[0]
       } else if (args.length >= 2) {
         if (args[0] === 'all') pass = undefined

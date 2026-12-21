@@ -28,13 +28,6 @@ module FileSystem = struct
     config: config;
     fs: Eio.Fs.dir_ty Eio.Path.t;
     mutexes: Eio.Mutex.t array;
-    key_index: (string, unit) Hashtbl.t;
-    key_index_mu: Mutex.t;
-    (** Domain-safe mutex for [key_index].
-        Uses [Stdlib.Mutex] (not [Eio.Mutex]) so that
-        Executor_pool workers on non-Eio domains can safely
-        read/write the shared hashtable. *)
-    mutable key_index_promise: unit Eio.Promise.or_exn option;
     clock: float Eio.Time.clock_ty Eio.Resource.t option;
   }
 
@@ -118,37 +111,8 @@ module FileSystem = struct
       config;
       fs = path;
       mutexes = Array.init num_stripes (fun _ -> Eio.Mutex.create ());
-      key_index = Hashtbl.create 256;
-      key_index_mu = Mutex.create ();
-      key_index_promise = None;
       clock;
     }
-
-  (** {2 Domain-safe key_index helpers}
-
-      All access to [t.key_index] MUST go through these helpers so that
-      Executor_pool workers (which lack Eio context) can safely touch
-      the shared hashtable.  Uses [Stdlib.Mutex] + [Fun.protect]. *)
-
-  let ki_replace t k v =
-    Mutex.protect t.key_index_mu (fun () -> Hashtbl.replace t.key_index k v)
-
-  let ki_remove t k =
-    Mutex.protect t.key_index_mu (fun () -> Hashtbl.remove t.key_index k)
-
-  let ki_length t =
-    Mutex.protect t.key_index_mu (fun () -> Hashtbl.length t.key_index)
-
-  let ki_iter t f =
-    let entries =
-      Mutex.protect t.key_index_mu (fun () ->
-        Hashtbl.fold (fun k v acc -> (k, v) :: acc) t.key_index [])
-    in
-    List.iter (fun (k, v) -> f k v) entries
-
-  let ki_replace_bulk t entries =
-    Mutex.protect t.key_index_mu (fun () ->
-      List.iter (fun (k, v) -> Hashtbl.replace t.key_index k v) entries)
 
   (** {2 Key Validation} *)
 
@@ -459,7 +423,6 @@ module FileSystem = struct
       try
         _ensure_parent_dir ~log_errors:true path;
         let version = replace () in
-        ki_replace t key ();
         Ok version
       with
       | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -476,7 +439,6 @@ module FileSystem = struct
       let* path = key_to_path t key in
       try
         Eio.Path.unlink path;
-        ki_remove t key;
         Ok ()
       with
       | Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) ->
@@ -488,29 +450,6 @@ module FileSystem = struct
 
   (** List keys with prefix *)
 
-
-  let rec collect_keys_under ~requested_prefix ~logical_prefix path acc =
-    match Eio.Path.kind ~follow:true path with
-    | `Directory ->
-        Eio.Path.read_dir path
-        |> List.fold_left
-             (fun acc name ->
-               let child_prefix =
-                 if logical_prefix = "" then name else logical_prefix ^ ":" ^ name
-               in
-               collect_keys_under ~requested_prefix ~logical_prefix:child_prefix
-                 Eio.Path.(path / name) acc)
-             acc
-    | `Regular_file ->
-        if (not (is_atomic_tmp_key logical_prefix))
-           && (not (is_sidecar_lock_key logical_prefix))
-           && (requested_prefix = ""
-               || String.starts_with ~prefix:requested_prefix logical_prefix)
-        then
-          logical_prefix :: acc
-        else
-          acc
-    | _ -> acc
 
   let validate_prefix prefix =
     if prefix = "" then
@@ -526,156 +465,59 @@ module FileSystem = struct
       let* _ = validate_key key in
       Ok ()
 
-  let prefix_scan_root t ~prefix =
-    let* () = validate_prefix prefix in
-    let segments = String.split_on_char ':' prefix in
-    let complete_segments =
-      if prefix <> "" && String.ends_with ~suffix:":" prefix then
-        List.filter (fun segment -> segment <> "") segments
-      else
-        match List.rev segments with
-        | [] | [ _ ] -> []
-        | _partial :: parents_rev -> List.rev parents_rev
-    in
-    let path =
-      List.fold_left (fun path segment -> Eio.Path.(path / segment)) t.fs
-        complete_segments
-    in
-    let logical_prefix = String.concat ":" complete_segments in
-    Ok (path, logical_prefix)
+  (* The final partial segment selects children of the scan root. Do this
+     before inspecting each entry so an unrelated subtree costs no stats. *)
+  let prefix_scan_root t prefix =
+    match String.rindex_opt prefix ':' with
+    | None -> t.fs, "", prefix
+    | Some separator ->
+        let parent = String.sub prefix 0 separator in
+        let stem = String.sub prefix 0 (separator + 1) in
+        let last = String.sub prefix (separator + 1) (String.length prefix - separator - 1) in
+        let relative = String.map (function ':' -> '/' | c -> c) parent in
+        Eio.Path.(t.fs / relative), stem, last
 
-  let list_keys_by_prefix_scan t ~prefix =
-    let* scan_root, logical_prefix = prefix_scan_root t ~prefix in
+  let rec collect_keys ~stem ~last dir acc =
+    match Eio.Path.read_dir dir with
+    | exception Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) ->
+        (* A directory disappeared after [kind]. Keep its siblings. *)
+        acc
+    | names ->
+        List.fold_left
+          (fun acc name ->
+            if not (String.starts_with ~prefix:last name) then acc
+            else
+              let child = Eio.Path.(dir / name) in
+              match Eio.Path.kind ~follow:true child with
+              | `Directory -> collect_keys ~stem:(stem ^ name ^ ":") ~last:"" child acc
+              | `Regular_file ->
+                  if is_atomic_tmp_key name || is_sidecar_lock_key name then acc
+                  else (stem ^ name) :: acc
+              | _ -> acc)
+          acc names
+
+  (* Neither a partial scan nor a successful write tells us the complete
+     set of keys. Other handles and atomic updates may also change the store.
+     Both empty and nonempty prefixes use the current directory entries. *)
+  let list_keys t ~prefix =
+    let* () = validate_prefix prefix in
+    let root, stem, last = prefix_scan_root t prefix in
     try
-      let keys =
-        collect_keys_under ~requested_prefix:prefix ~logical_prefix
-          scan_root []
-      in
-      ki_replace_bulk t (List.map (fun key -> (key, ())) keys);
-      Ok (List.sort_uniq String.compare keys)
+      match Eio.Path.kind ~follow:true root with
+      | `Directory ->
+          Ok (List.sort_uniq String.compare (collect_keys ~stem ~last root []))
+      | _ -> Ok []
     with
-    | Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) -> Ok []
     | Eio.Cancel.Cancelled _ as e -> raise e
     | exn -> Error (IOError (Printexc.to_string exn))
 
-  (** Outcome of [ensure_key_index]. Callers that read the in-memory
-      index after [ensure_key_index] must distinguish [`Ready] from
-      [`Timed_out]/[`Failed _] — only [`Ready] guarantees the index
-      reflects on-disk state. *)
-  type ensure_index_outcome =
-    [ `Ready
-    | `Timed_out
-    | `Failed of string ]
-
-  (* How long a domain waits for another domain's population of the key
-     index before giving up on it. The value is the one this wait has
-     always had; no measurement of a population's duration is recorded. *)
-  let key_index_population_wait_s = 30.0
-
-  let ensure_key_index t : ensure_index_outcome =
-    (* Domain-safe check-and-populate.  Stdlib.Mutex serializes the
-       check of key_index length + key_index_promise so that two
-       Executor_pool domains cannot both start a population traverse.
-       The mutex is released BEFORE Eio.Promise.await (which needs Eio
-       fiber context and would deadlock under a held Stdlib.Mutex). *)
-    let action =
-      Mutex.protect t.key_index_mu (fun () ->
-        (* Direct Hashtbl access — already inside key_index_mu lock.
-           ki_length would deadlock (non-reentrant mutex). *)
-        if Hashtbl.length t.key_index > 0 then `Done
-        else match t.key_index_promise with
-          | Some p -> `Wait p
-          | None ->
-            let p, r = Eio.Promise.create () in
-            t.key_index_promise <- Some p;
-            `Populate r)
-    in
-    match action with
-    | `Done -> `Ready
-    | `Wait p ->
-      let result =
-        match t.clock with
-        | Some clock -> (
-            match
-              Watched_work.run
-                (fun () -> `Ok (Eio.Promise.await p))
-                ~watcher:(fun () ->
-                  Eio.Time.sleep clock key_index_population_wait_s;
-                  `Timeout)
-            with
-            | `Ok r -> `Outcome r
-            | `Timeout -> `Wait_timed_out)
-        | None -> `Outcome (Eio.Promise.await p)
-      in
-      (match result with
-       | `Outcome (Ok ()) -> `Ready
-       | `Outcome (Error (Eio.Cancel.Cancelled _ as exn)) -> raise exn
-       | `Outcome (Error exn) ->
-           let detail = Printexc.to_string exn in
-           Log.Backend.debug "key_index populate wait failed: %s" detail;
-           `Failed detail
-       | `Wait_timed_out ->
-           Log.Backend.warn
-             "key_index populate wait timed out after %gs"
-             key_index_population_wait_s;
-           `Timed_out)
-    | `Populate r ->
-      (try
-         let keys =
-           collect_keys_under ~requested_prefix:"" ~logical_prefix:"" t.fs []
-         in
-         ki_replace_bulk t (List.map (fun k -> (k, ())) keys);
-         let len = ki_length t in
-         if len > 0 then
-           Log.Backend.info "key_index populated: %d keys" len;
-         Eio.Promise.resolve_ok r ();
-         `Ready
-       with Eio.Cancel.Cancelled _ as e -> raise e | exn ->
-         Mutex.protect t.key_index_mu (fun () ->
-           t.key_index_promise <- None);
-         Eio.Promise.resolve_error r exn;
-         match exn with
-         | Eio.Cancel.Cancelled _ -> raise exn
-         | _ ->
-           let detail = Printexc.to_string exn in
-           Log.Backend.warn "key_index population failed: %s" detail;
-           `Failed detail)
-
-  (** Check if key exists (in-memory index first, filesystem fallback) *)
   let exists t key =
-    (* Verify the real filesystem even on index hits so raw rm_rf/reset
-       cannot leave stale positives in the in-memory key index. *)
     match key_to_path t key with
     | Error _ -> false
     | Ok path ->
-        (try
-           match Eio.Path.kind ~follow:true path with
-           | `Regular_file ->
-               ki_replace t key ();
-               true
-           | _ ->
-               ki_remove t key;
-               false
-         with Eio.Cancel.Cancelled _ as e -> raise e
-            | _ ->
-           ki_remove t key;
-           false)
-
-  let list_keys t ~prefix =
-    if prefix = "" then begin
-      match ensure_key_index t with
-      | `Ready ->
-        let result = ref [] in
-        ki_iter t (fun k () -> result := k :: !result);
-        Ok (List.sort_uniq String.compare !result)
-      | `Timed_out | `Failed _ ->
-        (* Fall through to a synchronous filesystem scan rather than
-           returning an empty/stale index view.  list_keys_by_prefix_scan
-           also primes the in-memory index via ki_replace_bulk, so the
-           next call avoids paying the scan cost again. *)
-        list_keys_by_prefix_scan t ~prefix:""
-    end else
-      list_keys_by_prefix_scan t ~prefix
+        (try Eio.Path.kind ~follow:true path = `Regular_file with
+         | Eio.Cancel.Cancelled _ as e -> raise e
+         | _ -> false)
 
   (** Set if not exists (atomic) *)
   let set_if_not_exists t key value =
@@ -702,7 +544,6 @@ module FileSystem = struct
           _ensure_parent_dir ~log_errors:true path;
           save_payload tmp_path value;
           Eio.Path.rename tmp_path path;
-          ki_replace t key ();
           Ok true
         with
         | Eio.Cancel.Cancelled _ as exn ->

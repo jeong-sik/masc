@@ -20,7 +20,7 @@ let run ~base_path ~declared ~host_packages =
   | Error error ->
     prerr_endline ("masc carried-addon-setup: " ^ Setup.error_message error);
     refused_exit
-  | Ok { Setup.reports; not_requested; unread } ->
+  | Ok { Setup.reports; not_requested; unread; pruned } ->
     List.iter (fun issue -> prerr_endline ("masc carried-addon-setup: " ^ Setup.unread_line issue)) unread;
     List.iter (fun id -> print_endline (Setup.not_requested_line id)) not_requested;
     List.iter (fun (report : Setup.report) ->
@@ -28,6 +28,7 @@ let run ~base_path ~declared ~host_packages =
         | Ok _ -> print_endline (Setup.report_line report)
         | Error _ -> prerr_endline (Setup.report_line report))
       reports;
+    List.iter (fun path -> print_endline (Setup.pruned_line path)) pruned;
     let refreshed = refresh_operator_addons ~base_path in
     Result.iter_error
       (fun message -> prerr_endline ("masc carried-addon-setup: " ^ message)) refreshed;

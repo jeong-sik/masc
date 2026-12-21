@@ -36,7 +36,19 @@ import urllib.request
 
 from audio_files import AudioStamp, read_voice_safe, stat_voice_safe
 from local_voice import synthesize_local
-from models import DialogueModel, LiveConfig, SpeechProfile, VoiceRoute, identity, read_private_file
+from models import (
+    DIALOGUE_FIRST_AUDIO_TIMEOUT_SECONDS,
+    FFMPEG_ENCODE_TIMEOUT_SECONDS,
+    LOCAL_TTS_TIMEOUT_SECONDS,
+    TTS_HTTP_TIMEOUT_SECONDS,
+    DialogueModel,
+    LiveConfig,
+    SpeechProfile,
+    StationConfig,
+    VoiceRoute,
+    identity,
+    read_private_file,
+)
 from spot_mix import (elevenlabs_spot_profile, handover_expression, infer_spot_kind, mix_spot_sync,
                       normalize_spot_mood, station_chime_expression)
 
@@ -46,10 +58,30 @@ VOICE_ID_RE = re.compile(r"[A-Za-z0-9]{10,48}")
 MAX_MP3_BYTES = 16 * 1024 * 1024
 ELEVENLABS_BASE = "https://api.elevenlabs.io/v1/text-to-speech"
 DEFAULT_ELEVENLABS_MODEL = "eleven_multilingual_v2"
-DIALOGUE_FIRST_AUDIO_TIMEOUT = 5.0
+DIALOGUE_FIRST_AUDIO_TIMEOUT = float(DIALOGUE_FIRST_AUDIO_TIMEOUT_SECONDS)
+TTS_HTTP_TIMEOUT = float(TTS_HTTP_TIMEOUT_SECONDS)
 # A live line must be ready while the segment before it still plays.
-SUPERTONIC_LIVE_TIMEOUT_SECONDS = 45.0
-SUPERTONIC_LIVE_ENCODE_TIMEOUT_SECONDS = 20.0
+SUPERTONIC_LIVE_TIMEOUT_SECONDS = float(LOCAL_TTS_TIMEOUT_SECONDS)
+SUPERTONIC_LIVE_ENCODE_TIMEOUT_SECONDS = float(FFMPEG_ENCODE_TIMEOUT_SECONDS)
+
+
+@dataclass(frozen=True)
+class VoiceTimeouts:
+    """Per-call timeout snapshot copied on the event loop from StationConfig."""
+
+    tts_http_timeout_seconds: float | None = None
+    dialogue_first_audio_timeout_seconds: float | None = None
+    ffmpeg_encode_timeout_seconds: float | None = None
+    local_tts_timeout_seconds: float | None = None
+
+    @classmethod
+    def from_station(cls, station: StationConfig) -> VoiceTimeouts:
+        return cls(
+            tts_http_timeout_seconds=float(station.tts_http_timeout_seconds),
+            dialogue_first_audio_timeout_seconds=float(station.dialogue_first_audio_timeout_seconds),
+            ffmpeg_encode_timeout_seconds=float(station.ffmpeg_encode_timeout_seconds),
+            local_tts_timeout_seconds=float(station.local_tts_timeout_seconds),
+        )
 SUPERTONIC_STYLES = ("F1", "M1", "F2", "M2")
 STDERR_TAIL_CHARS = 500
 
@@ -153,17 +185,26 @@ def _mp3_frame_duration(audio: bytes, *, fixed: bool = True) -> float:
     return seconds
 
 
-async def _turbo_dialogue(api_key: str, voice_id: str, words: str) -> bytes:
+async def _turbo_dialogue(
+    api_key: str,
+    voice_id: str,
+    words: str,
+    *,
+    http_timeout: float | None = None,
+    first_audio_timeout: float | None = None,
+) -> bytes:
     """One consented utterance per connection, with its own voice and end marker."""
     import aiohttp
 
+    overall_timeout = TTS_HTTP_TIMEOUT if http_timeout is None else http_timeout
+    first_timeout = DIALOGUE_FIRST_AUDIO_TIMEOUT if first_audio_timeout is None else first_audio_timeout
     url = ("wss://api.elevenlabs.io/v1/text-to-dialogue/stream-input"
            f"?model_id={DialogueModel.TURBO}&output_format=mp3_44100_128")
     audio = bytearray()
     try:
         async with (
-            asyncio.timeout(25),
-            asyncio.timeout(DIALOGUE_FIRST_AUDIO_TIMEOUT) as first_audio,
+            asyncio.timeout(overall_timeout),
+            asyncio.timeout(first_timeout) as first_audio,
             aiohttp.ClientSession() as client,
         ):
             async with client.ws_connect(url, headers={"xi-api-key": api_key}) as ws:
@@ -395,6 +436,8 @@ class VoiceSynthesizer:
         ffmpeg: str | None = None,
         ffprobe: str | None = None,
         bgm_dirs: tuple[Path, ...] = (),
+        config: LiveConfig | None = None,
+        timeouts: VoiceTimeouts | None = None,
     ):
         self.audio_dir = Path(audio_dir)
         self.voices_path = Path(voices_path) if voices_path else None
@@ -422,6 +465,8 @@ class VoiceSynthesizer:
         self.ffmpeg = ffmpeg or shutil.which("ffmpeg")
         self.ffprobe = ffprobe or shutil.which("ffprobe")
         self.bgm_dirs: tuple[Path, ...] = tuple(Path(d) for d in bgm_dirs if d)
+        self.config = config
+        self.timeouts = timeouts
         self.say_live_script = Path(__file__).resolve().parent / "say_live.py"
         self._cooldown_until: float = 0.0
         self._runtime_cooldown_until: float = 0.0
@@ -477,6 +522,7 @@ class VoiceSynthesizer:
         timing: SpeechTiming = SpeechTiming.NORMAL,
         spot_kind: str | None = None,
         spot_mood: str | None = None,
+        encode_timeout_seconds: float | None = None,
     ) -> bytes:
         """Pad speech for the transition, or master a full jingle and ducked BGM for spots."""
         strict = self.dialogue_model is not None and not spot_kind
@@ -516,7 +562,10 @@ class VoiceSynthesizer:
                         "-af", timing.value,
                         "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "128k", str(out),
                     ],
-                    capture_output=True, timeout=20, check=False,
+                    capture_output=True,
+                    timeout=(SUPERTONIC_LIVE_ENCODE_TIMEOUT_SECONDS
+                             if encode_timeout_seconds is None else encode_timeout_seconds),
+                    check=False,
                 )
                 if enc.returncode == 0 and out.is_file() and out.stat().st_size > 128:
                     return out.read_bytes()
@@ -592,12 +641,20 @@ class VoiceSynthesizer:
             return voices["cm"]
         return voices.get("default") or voices.get("station")
 
-    def _synth_local_sync(self, words: str, dest: Path, language: str, timing: SpeechTiming) -> bool:
+    def _synth_local_sync(
+        self,
+        words: str,
+        dest: Path,
+        language: str,
+        timing: SpeechTiming,
+        *,
+        encode_timeout_seconds: float | None = None,
+    ) -> bool:
         if not (self.ffmpeg and self.local_data_dir and self.route):
             return False
         try:
             wav = synthesize_local(self.local_data_dir, self.route, words, language)
-            mp3 = self._master_audio_bytes(wav, ".wav", timing=timing)
+            mp3 = self._master_audio_bytes(wav, ".wav", timing=timing, encode_timeout_seconds=encode_timeout_seconds)
             _mp3_frame_duration(mp3)
             _atomic_write_mp3(dest, mp3)
             return True
@@ -616,6 +673,7 @@ class VoiceSynthesizer:
         spot_kind: str | None = None,
         spot_mood: str | None = None,
         selected_id: str | None = None,
+        timeouts: VoiceTimeouts | None = None,
     ) -> bool:
         dialogue = None if spot_kind else self.dialogue_model
         if dialogue is not None and dialogue not in (DialogueModel.FLASH, DialogueModel.TURBO):
@@ -627,16 +685,28 @@ class VoiceSynthesizer:
         vid = selected_id if self.exclusive and not spot_kind else self._voice_id_for(speaker, spot_kind=spot_kind)
         if not api_key or not vid:
             return False
+        http_timeout = (timeouts.tts_http_timeout_seconds
+                        if timeouts and timeouts.tts_http_timeout_seconds is not None else TTS_HTTP_TIMEOUT)
+        first_audio_timeout = (timeouts.dialogue_first_audio_timeout_seconds
+                               if timeouts and timeouts.dialogue_first_audio_timeout_seconds is not None
+                               else DIALOGUE_FIRST_AUDIO_TIMEOUT)
+        encode_timeout = timeouts.ffmpeg_encode_timeout_seconds if timeouts else None
         if dialogue == DialogueModel.TURBO:
             try:
                 # The synchronous provider chain runs in a worker thread.
-                data = asyncio.run(_turbo_dialogue(api_key, vid, words))
+                data = asyncio.run(_turbo_dialogue(
+                    api_key, vid, words,
+                    http_timeout=http_timeout,
+                    first_audio_timeout=first_audio_timeout,
+                ))
             except (ImportError, OSError, ValueError) as exc:
                 self._cooldown_until = time.time() + _parse_retry_after(None)
                 LOG.warning("Dialogue synthesis unavailable (%s)", type(exc).__name__)
                 return False
             try:
-                mastered = self._master_audio_bytes(data, ".mp3", timing=timing)
+                mastered = self._master_audio_bytes(
+                    data, ".mp3", timing=timing, encode_timeout_seconds=encode_timeout,
+                )
                 _atomic_write_mp3(dest, mastered)
                 return True
             except (OSError, subprocess.SubprocessError, ValueError) as exc:
@@ -677,7 +747,7 @@ class VoiceSynthesizer:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=DIALOGUE_FIRST_AUDIO_TIMEOUT if flash else 25.0) as resp:
+            with urllib.request.urlopen(req, timeout=first_audio_timeout if flash else http_timeout) as resp:
                 if getattr(resp, "status", 200) != 200:
                     return False
                 data = resp.read(MAX_MP3_BYTES + 1)
@@ -705,6 +775,7 @@ class VoiceSynthesizer:
         try:
             mastered = self._master_audio_bytes(
                 data, ".mp3", timing=timing, spot_kind=spot_kind, spot_mood=spot_mood,
+                encode_timeout_seconds=encode_timeout,
             )
             _atomic_write_mp3(dest, mastered)
             return True
@@ -731,6 +802,7 @@ class VoiceSynthesizer:
         timing: SpeechTiming = SpeechTiming.NORMAL,
         spot_kind: str | None = None,
         spot_mood: str | None = None,
+        encode_timeout_seconds: float | None = None,
     ) -> bool:
         if not (self.runtime_tts and self.base_path):
             return False
@@ -753,14 +825,19 @@ class VoiceSynthesizer:
                 return False
             if self.dialogue_model is not None and not spot_kind:
                 _mp3_frame_duration(proc.stdout, fixed=False)
-            _atomic_write_mp3(
-                dest,
-                self._master_audio_bytes(proc.stdout, ".mp3", timing=timing, spot_kind=spot_kind, spot_mood=spot_mood),
-            )
-            return True
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
             LOG.warning("MASC runtime TTS failed: %s", exc)
             self._runtime_cooldown_until = time.time() + 60.0
+            return False
+        try:
+            mastered = self._master_audio_bytes(
+                proc.stdout, ".mp3", timing=timing, spot_kind=spot_kind, spot_mood=spot_mood,
+                encode_timeout_seconds=encode_timeout_seconds,
+            )
+            _atomic_write_mp3(dest, mastered)
+            return True
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            LOG.warning("MASC runtime TTS local mastering/write failed (%s): %s", type(exc).__name__, exc)
             return False
 
     def _synth_supertonic_sync(
@@ -773,13 +850,16 @@ class VoiceSynthesizer:
         timing: SpeechTiming = SpeechTiming.NORMAL,
         spot_kind: str | None = None,
         spot_mood: str | None = None,
-        timeout_seconds: float = SUPERTONIC_LIVE_TIMEOUT_SECONDS,
-        encode_timeout_seconds: float = SUPERTONIC_LIVE_ENCODE_TIMEOUT_SECONDS,
+        timeout_seconds: float | None = None,
+        encode_timeout_seconds: float | None = None,
     ) -> bool:
         if not (self.voice_python and self.voice_model_dir and self.voice_model_dir.exists() and self.ffmpeg):
             return False
         if not self.say_live_script.is_file():
             return False
+        local_timeout = SUPERTONIC_LIVE_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
+        encode_timeout = (SUPERTONIC_LIVE_ENCODE_TIMEOUT_SECONDS
+                          if encode_timeout_seconds is None else encode_timeout_seconds)
         lang = language[:2].lower() if language else "ko"
         if self.supertonic_voice and not spot_kind:
             style = self.supertonic_voice
@@ -798,7 +878,7 @@ class VoiceSynthesizer:
             cmd.extend(["--threads", "2"])
         try:
             proc = subprocess.run(
-                cmd, input=words.encode("utf-8"), capture_output=True, timeout=timeout_seconds, check=False
+                cmd, input=words.encode("utf-8"), capture_output=True, timeout=local_timeout, check=False
             )
             if proc.returncode != 0 or not proc.stdout:
                 LOG.warning("Supertonic %s exited %d: %s", style, proc.returncode, _stderr_tail(proc.stderr))
@@ -832,7 +912,7 @@ class VoiceSynthesizer:
                         "-af", timing.value,
                         "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "128k", str(mp3_tmp),
                     ],
-                    capture_output=True, timeout=encode_timeout_seconds, check=False,
+                    capture_output=True, timeout=encode_timeout, check=False,
                 )
                 if enc.returncode != 0 or not mp3_tmp.is_file():
                     LOG.warning("Supertonic encode exited %d: %s", enc.returncode, _stderr_tail(enc.stderr))
@@ -852,10 +932,13 @@ class VoiceSynthesizer:
         language: str | None = None,
         spot_kind: str | None = None,
         spot_mood: str | None = None,
+        encode_timeout_seconds: float | None = None,
     ) -> bool:
         say_bin = shutil.which("say", path=os.defpath)
         if not (say_bin and self.ffmpeg):
             return False
+        encode_timeout = (SUPERTONIC_LIVE_ENCODE_TIMEOUT_SECONDS
+                          if encode_timeout_seconds is None else encode_timeout_seconds)
         with tempfile.TemporaryDirectory(prefix="radio-say-", dir=self.audio_dir) as tmpdir:
             aiff_path = (Path(tmpdir) / "out.aiff").resolve()
             try:
@@ -903,7 +986,7 @@ class VoiceSynthesizer:
                         "-af", timing.value,
                         "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "128k", str(mp3_tmp),
                     ],
-                    capture_output=True, timeout=20, check=False,
+                    capture_output=True, timeout=encode_timeout, check=False,
                 )
                 if enc.returncode != 0 or not mp3_tmp.is_file():
                     return False
@@ -923,6 +1006,7 @@ class VoiceSynthesizer:
         timing: SpeechTiming = SpeechTiming.NORMAL,
         spot_kind: str | None = None,
         spot_mood: str | None = None,
+        timeouts: VoiceTimeouts | None = None,
     ) -> Iterator[tuple[str | None, float] | None]:
         """Yield control between providers so the owner can revalidate a spoken turn."""
         selected_id = None
@@ -959,21 +1043,37 @@ class VoiceSynthesizer:
             yield filename, _probe_mp3_duration(self.ffprobe, dest)
             return
         options = dict(timing=timing, spot_kind=resolved_kind, spot_mood=resolved_mood)
+        effective_timeouts = self.timeouts if timeouts is None else timeouts
+        encode_timeout = effective_timeouts.ffmpeg_encode_timeout_seconds if effective_timeouts else None
+        local_timeout = effective_timeouts.local_tts_timeout_seconds if effective_timeouts else None
 
         def elevenlabs():
-            return self._synth_elevenlabs_sync(speaker, words, dest, language, selected_id=selected_id, **options)
+            return self._synth_elevenlabs_sync(
+                speaker, words, dest, language, selected_id=selected_id, timeouts=effective_timeouts, **options,
+            )
 
         def runtime():
-            return self._synth_runtime_tts_sync(speaker, words, dest, **options)
+            return self._synth_runtime_tts_sync(
+                speaker, words, dest, encode_timeout_seconds=encode_timeout, **options,
+            )
 
         def supertonic():
-            return self._synth_supertonic_sync(speaker, words, dest, language, **options)
+            return self._synth_supertonic_sync(
+                speaker, words, dest, language,
+                timeout_seconds=local_timeout, encode_timeout_seconds=encode_timeout, **options,
+            )
 
         def system():
-            return self._synth_macos_say_sync(words, dest, language=language, **options)
+            return self._synth_macos_say_sync(
+                words, dest, language=language, encode_timeout_seconds=encode_timeout, **options,
+            )
 
         if self.route and self.route.version and not spot_kind:
-            backends = (lambda: self._synth_local_sync(words, dest, language, timing),)
+            backends = (
+                lambda: self._synth_local_sync(
+                    words, dest, language, timing, encode_timeout_seconds=encode_timeout,
+                ),
+            )
         elif self.exclusive and not spot_kind:
             backends = ({
                 DialogueModel.FLASH: elevenlabs,
@@ -993,10 +1093,19 @@ class VoiceSynthesizer:
     def _synthesize_sync(self, *args, **options) -> tuple[str | None, float]:
         return next(result for result in self._attempts(*args, **options) if result is not None)
 
-    async def _render(self, *args, eligible: Callable[[], bool] | None, **options) -> tuple[str | None, float]:
+    async def _render(
+        self,
+        *args,
+        eligible: Callable[[], bool] | None,
+        timeouts: VoiceTimeouts | None = None,
+        **options,
+    ) -> tuple[str | None, float]:
         loop = asyncio.get_running_loop()
+        if timeouts is None:
+            timeouts = (VoiceTimeouts.from_station(self.config.station)
+                        if self.config is not None else self.timeouts)
         cancelled = threading.Event()
-        attempts = self._attempts(*args, **options)
+        attempts = self._attempts(*args, timeouts=timeouts, **options)
 
         async def current():
             # SQLite and live configuration belong to the event loop.
@@ -1080,7 +1189,7 @@ class DialogueVoices:
             if key not in self.clients:
                 self.clients[key] = VoiceSynthesizer(
                     dialogue_model=route if explicit else route.model,
-                    local_data_dir=self.config.data_dir, **self.options,
+                    local_data_dir=self.config.data_dir, config=self.config, **self.options,
                 )
             routes.append(self.clients[key])
         return tuple(routes)

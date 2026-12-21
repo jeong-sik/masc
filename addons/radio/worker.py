@@ -30,7 +30,7 @@ if not (HERE / "protocol.py").is_file():
 
 import airplay
 import report_excerpt
-from air import HANDOVER_SECONDS, THREAD_HISTORY_TURNS, AirEngine, LocalPlayback
+from air import THREAD_HISTORY_TURNS, AirEngine, LocalPlayback
 from clock_decider import Decider
 from clock_shadow import ClockShadow
 from editorial import desk_binding, refresh_calendar
@@ -1615,7 +1615,7 @@ class RadioWorker:
             and actor and actor == active_host and exchange and exchange["host"] == actor
             and not exchange["answer_playing"] and not (count or open_asks or pending_callout)
             and channel_break["state"] in (BreakState.AT_MIC, BreakState.LISTENER_REQUEST)
-            and (not ch.shows or (show and slot_end - now > HANDOVER_SECONDS))
+            and (not ch.shows or (show and slot_end - now > st.handover_seconds))
             and not (self.air.stage_active_fn and self.air.stage_active_fn(ch.id, now))
             and self.air.scripts.can_offer_panel_intro(ch, actor, exchange, now)
         )
@@ -1807,7 +1807,7 @@ class RadioWorker:
             if preparation := self.air.panel_preparation(ch, active_host, now, slot_end):
                 focus["panel_preparation"] = preparation
         if (actor and active_host == actor and count and show and ch.enabled and not self.config.last_error
-                and slot_end - now > HANDOVER_SECONDS
+                and slot_end - now > st.handover_seconds
                 and not (self.air.stage_active_fn and self.air.stage_active_fn(ch.id, now))
                 and (answer := self._prepared_followup(ch, actor, now, focus))):
             channel_break["panel_followup"] = self._followup_call(ch, answer, revision, prepared=True)
@@ -4092,7 +4092,7 @@ async def run_station(args, sock):
             masc_port=args.masc_port,
             bgm_dirs=bgm_dirs,
         )
-        voice = VoiceSynthesizer(**voice_options)
+        voice = VoiceSynthesizer(**voice_options, config=config)
         dialogue_model = getattr(args, "dialogue_model", None)
         dialogue_voice = DialogueVoices(config, dialogue_model, **voice_options)
         dialogue_chime = None

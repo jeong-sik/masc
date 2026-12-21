@@ -57,6 +57,10 @@ type keeper_path_store =
   | Compaction_store
   | Ask_log
   | External_attention_log
+  | Chat_events_dir
+  | Turn_events_dir
+  | Host_exchange_dir
+  | Volume_repairs_dir
 
 type dashboard_purge_artifact =
   | Keeper_metrics_store_artifact
@@ -644,9 +648,10 @@ let dashboard_purge_artifact_plan ~keeper_name context =
     (* Stores keyed by the Keeper's name that sit outside the runtime
        directory. A same-name successor restores the tool counts at launch,
        sees the old asks as its own and is woken by their answers, reads the
-       old Memory history and compaction anchor, and reads the old attention
-       items. The digest and the search index are rebuilt, and hold the old
-       claims until then. *)
+       old Memory history and compaction anchor, reads the old attention
+       items, chat/turn event journals, host exchange files, and volume
+       repair receipts. The digest and the search index are rebuilt, and hold
+       the old claims until then. *)
   ; Keeper_path_store_artifact Tool_usage_file
   ; Keeper_path_store_artifact Memory_digest_file
   ; Keeper_path_store_artifact Memory_search_index
@@ -654,6 +659,10 @@ let dashboard_purge_artifact_plan ~keeper_name context =
   ; Keeper_path_store_artifact Compaction_store
   ; Keeper_path_store_artifact Ask_log
   ; Keeper_path_store_artifact External_attention_log
+  ; Keeper_path_store_artifact Chat_events_dir
+  ; Keeper_path_store_artifact Turn_events_dir
+  ; Keeper_path_store_artifact Host_exchange_dir
+  ; Keeper_path_store_artifact Volume_repairs_dir
     (* Turns read the tool approval stance by Keeper name. Left behind, a
        successor of a Keeper that ran without approval runs without it too. *)
   ; Keeper_tool_approval_artifact

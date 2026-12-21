@@ -327,6 +327,57 @@ let test_purge_cleans_config_keeper_sidecars_and_preserves_dotted_sibling () =
     (sibling_vision :: sibling_files)
 ;;
 
+let test_purge_cleans_residual_stores_and_unheld_jsonl_locks_preserving_sibling () =
+  with_base_path "purge-residual-stores-" @@ fun config base_path ->
+  let masc_dir = Common.masc_dir_from_base_path ~base_path in
+  let purged = "foo" in
+  let sibling = "foo.bar" in
+  let residual_dirs keeper_name =
+    let segment = Workspace_utils_backend_setup.sanitize_namespace_segment keeper_name in
+    [ Filename.concat
+        (Filename.concat masc_dir Masc.Keeper_chat_event_log.events_dirname)
+        segment
+    ; Filename.concat
+        (Filename.concat masc_dir Masc.Keeper_chat_event_log.turn_events_dirname)
+        segment
+    ; Filename.concat (Filename.concat masc_dir Masc.Keeper_host_exchange.dirname) keeper_name
+    ; Filename.dirname
+        (Masc.Keeper_volume_repair.receipt_path ~masc_dir ~keeper:keeper_name ~repair_id:"r1")
+    ]
+  in
+  let jsonl_targets keeper_name =
+    let chat = Masc.Keeper_chat_store.chat_path ~base_dir:base_path ~keeper_name in
+    let ask = Masc.Keeper_ask_store.log_path ~base_path ~keeper_name in
+    let attention = Masc.Keeper_external_attention.attention_path ~base_path ~keeper_name in
+    List.concat_map
+      (fun data_path -> [ data_path; Fs_compat.private_jsonl_lock_path data_path ])
+      [ chat; ask; attention ]
+  in
+  let purged_dirs = residual_dirs purged in
+  let sibling_dirs = residual_dirs sibling in
+  let purged_files = jsonl_targets purged in
+  let sibling_files = jsonl_targets sibling in
+  List.iter (fun dir -> write (Filename.concat dir "entry.json") "{}") purged_dirs;
+  List.iter (fun dir -> write (Filename.concat dir "entry.json") "{}") sibling_dirs;
+  List.iter (fun path -> write path "") purged_files;
+  List.iter (fun path -> write path "") sibling_files;
+  (match
+     Server_dashboard_http_delete_actions.For_testing.purge_keeper_artifacts
+       config
+       ~keeper_name:purged
+       ~remove_configuration:true
+       { Shutdown.requested_name = purged }
+   with
+   | Ok () -> ()
+   | Error detail -> failf "purge failed: %s" detail);
+  List.iter
+    (fun path -> check bool (path ^ " removed") false (Sys.file_exists path))
+    (purged_dirs @ purged_files);
+  List.iter
+    (fun path -> check bool (path ^ " preserved") true (Sys.file_exists path))
+    (sibling_dirs @ sibling_files)
+;;
+
 let test_configuration_removal_cleans_manifest_lock () =
   with_base_path "config-removal-lock-" @@ fun config base_path ->
   Eio.Switch.run @@ fun sw ->
@@ -691,6 +742,10 @@ let () =
             "cleans config/keepers sidecars and preserves dotted sibling"
             `Quick
             test_purge_cleans_config_keeper_sidecars_and_preserves_dotted_sibling
+        ; test_case
+            "cleans residual stores and unheld jsonl locks while preserving dotted sibling"
+            `Quick
+            test_purge_cleans_residual_stores_and_unheld_jsonl_locks_preserving_sibling
         ; test_case
             "configuration removal removes manifest lock on Removed"
             `Quick

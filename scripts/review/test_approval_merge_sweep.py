@@ -909,6 +909,20 @@ class Sweeping(unittest.TestCase):
         self.assertNotIn('release-freeze', errors.getvalue())
         self.assertNotIn('MASC_RELEASE_FREEZE', errors.getvalue())
 
+    def test_orphaned_native_stack_on_merged_parent_branch_is_never_selected_or_mapped(self):
+        """#60574: once parent #60540 merged and left its branch alive, the open
+        native stack [#60546, #60547] rooted there must not be selected or mapped."""
+        dead_base = 'rfc/slack-channel-names-and-scopes'
+        rows = [
+            row(60546, base=dead_base, headRefName='stack-a'),
+            row(60547, base='stack-a', headRefName='stack-b'),
+        ]
+        self.assertEqual(SWEEP.select(rows, lambda n: 900), [])
+        resolved = SWEEP.resolve_target_scope(rows, 60547, lambda n: 900)
+        self.assertEqual(resolved['status'], 'unmapped')
+        self.assertIn(dead_base, resolved['reason'])
+        self.assertIn('no open pull request', resolved['reason'])
+
 
 if __name__ == '__main__':
     unittest.main()

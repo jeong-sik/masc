@@ -563,10 +563,6 @@ let make_hooks
           ?request_stream
           ~finish_reason:(stop_reason_to_label response.stop_reason)
           ();
-        (* Inference latency histogram for telemetry export.
-           Missing telemetry stays a separate counter; zero/negative latency
-           increments the zero-latency counter and observes a 1ms floor so the
-           histogram still proves the hook ran. *)
         record_llm_inference_latency_metric ~telemetry:response.telemetry;
         record_response_content_quality_metric ~keeper_name:meta.name response;
         (* Capture each telemetry projection independently.  Anthropic and

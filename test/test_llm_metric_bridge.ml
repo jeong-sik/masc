@@ -680,6 +680,41 @@ let test_streaming_callbacks_emit_otel_events () =
     Alcotest.failf "expected two OTel streaming events, got %d"
       (List.length other)
 
+let test_after_turn_measures_only_observed_latency () =
+  let record = Masc.Keeper_hooks_agent_core_response_metrics.record_llm_inference_latency_metric in
+  let labels = [ "model", Keeper_hooks_agent_core_types.runtime_lane_label ] in
+  let read name = metric name ~labels in
+  let duration = Metrics.metric_llm_inference_duration in
+  let count = duration ^ "_count" in
+  let sum_before = read duration and count_before = read count in
+  let zero_before = read Metrics.metric_after_turn_telemetry_zero_latency in
+  let calls_before = read Metrics.metric_after_turn_hook in
+  let unavailable = Metrics.metric_after_turn_latency_unavailable in
+  let unavailable_before =
+    List.map (fun reason ->
+      let labels = ("reason", reason) :: labels in
+      labels, metric unavailable ~labels)
+      [ "no_telemetry"; "missing"; "negative" ]
+  in
+  let observe request_latency_ms =
+    let telemetry = { Agent_core.Types.default_inference_telemetry with request_latency_ms } in
+    record ~telemetry:(Some telemetry)
+  in
+  record ~telemetry:None;
+  observe None;
+  observe (Some (-1));
+  observe (Some 0);
+  observe (Some 125);
+  check_metric_delta "all hook calls" Metrics.metric_after_turn_hook
+    ~labels ~before:calls_before ~delta:5.;
+  List.iter (fun (labels, before) ->
+    check_metric_delta "unavailable duration" unavailable ~labels ~before ~delta:1.)
+    unavailable_before;
+  check_metric_delta "only measured durations" count ~labels ~before:count_before ~delta:2.;
+  check_metric_delta "no artificial latency" duration ~labels ~before:sum_before ~delta:0.125;
+  check_metric_delta "one measured zero" Metrics.metric_after_turn_telemetry_zero_latency
+    ~labels ~before:zero_before ~delta:1.
+
 let test_measured_zero_is_not_missing () =
   let model_id = Printf.sprintf "bridge-latency-zero-%d" (Unix.getpid ()) in
   let provider = "bridge-latency-provider" in
@@ -822,6 +857,8 @@ let () =
             test_error_records_genai_exception_span_signal;
           Alcotest.test_case "streaming callbacks emit OTel events" `Quick
             test_streaming_callbacks_emit_otel_events;
+          Alcotest.test_case "after turn latency evidence" `Quick
+            test_after_turn_measures_only_observed_latency;
           Alcotest.test_case "zero and unavailable durations" `Quick
             test_measured_zero_is_not_missing;
           Alcotest.test_case "negative request latency is diagnosed" `Quick

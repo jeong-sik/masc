@@ -216,34 +216,33 @@ let record_llm_tok_s_metrics
        Otel_metric_store.metric_llm_decode_tok_per_sec ~labels v
    | _ -> ())
 
-(** Emit the after-turn wall-clock latency histogram.  A zero/negative
-    [request_latency_ms] is still a telemetry quality problem, so the
-    zero-latency counter remains the alertable signal; the histogram receives
-    a 1ms floor to avoid "hook ran but latency count stayed zero" dashboards. *)
+(** Count every hook call. Only a measured duration enters the histogram.
+    A cached response can have telemetry without a new round trip. *)
 let record_llm_inference_latency_metric
     ~(telemetry : Agent_core.Types.inference_telemetry option)
   : unit =
-  let labels = [("model", runtime_lane_label)] in
+  let module Duration = Llm_provider.Metrics.Duration in
+  let labels = [ "model", runtime_lane_label ] in
+  let unavailable reason =
+    Otel_metric_store.inc_counter Otel_metric_store.metric_after_turn_latency_unavailable
+      ~labels:(("reason", reason) :: labels) ()
+  in
   Otel_metric_store.inc_counter Otel_metric_store.metric_after_turn_hook ~labels ();
   match telemetry with
-  | Some t ->
-    let observed_latency_ms =
-      match t.request_latency_ms with
-      | Some latency_ms when latency_ms > 0 -> latency_ms
-      | _ ->
-          Otel_metric_store.inc_counter
-            Otel_metric_store.metric_after_turn_telemetry_zero_latency
-            ~labels ();
-          1
-    in
-    Otel_metric_store.observe_histogram
-      Otel_metric_store.metric_llm_inference_duration
-      ~labels
-      (Float.of_int observed_latency_ms /. ms_per_second)
   | None ->
     Otel_metric_store.inc_counter
-      Otel_metric_store.metric_after_turn_telemetry_missing
-      ~labels ()
+      Otel_metric_store.metric_after_turn_telemetry_missing ~labels ();
+    unavailable "no_telemetry"
+  | Some { request_latency_ms = None; _ } -> unavailable "missing"
+  | Some { request_latency_ms = Some ms; _ } ->
+    (match Duration.of_ms (Float.of_int ms) with
+     | Error reason -> unavailable (Duration.error_label reason)
+     | Ok duration ->
+       if ms = 0 then
+         Otel_metric_store.inc_counter
+           Otel_metric_store.metric_after_turn_telemetry_zero_latency ~labels ();
+       Otel_metric_store.observe_histogram
+         Otel_metric_store.metric_llm_inference_duration ~labels (Duration.seconds duration))
 
 let wall_tokens_per_second
     ~(usage_missing : bool)

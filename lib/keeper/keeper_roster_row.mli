@@ -61,13 +61,22 @@ type ready = {
   context : Keeper_context_observation_projection.reading;
 }
 
+(** Why a listed Keeper has no readable row. [Meta_unreadable] carries the
+    reader's or the profile's error. [Stored_name_differs] carries the name
+    the stored metadata holds when it is not the name the Keeper was listed
+    under, the empty name included: that metadata is not this Keeper's
+    reading. *)
+type unreadable_cause =
+  | Meta_unreadable of string
+  | Stored_name_differs of string
+
 (** A listed Keeper whose effective metadata could not be read. [persisted]
     is the stored metadata when that part was readable. *)
 type unreadable = {
   runtime_class : string;
   name : string;
   keepalive_running : bool;
-  error : string;
+  cause : unreadable_cause;
   group : Keeper_declared_roster.group;
   persisted : Keeper_meta_contract.keeper_meta option;
 }
@@ -101,6 +110,10 @@ type page = {
 }
 
 val row_name : row -> string
+
+val unreadable_message : unreadable -> string
+(** The [effective_meta_error] message. A differing stored name reads
+    [stored meta names "X", listed as "Y"], both JSON-quoted. *)
 
 (** The [effective_meta_error] an unreadable row carries beside its message:
     always this terminal reason, severity and next action, and always an

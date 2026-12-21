@@ -1,7 +1,8 @@
 /**
  * The operator's read of GraphQL Hive (RFC the-registry-knows-who-reads-each-field
- * §3.2, stage 1c): the `[graphql_hive]` settings and layer 1, the schema
- * publish, from `Query.graphqlHiveStatus` via Relay GraphQL.
+ * §3.2 and §3.4, stages 1c and 3b): the `[graphql_hive]` settings, layer 1, the
+ * schema publish, and layer 3, the usage report (graphql-hive-usage-read.ts),
+ * from `Query.graphqlHiveStatus` via Relay GraphQL.
  *
  * Only an Admin reads it, as the operator accounts (operator-accounts-read.ts):
  * a session that is not Admin sends no request, and a `FORBIDDEN` denial to an
@@ -26,6 +27,7 @@ import {
   type Observed,
 } from '../../core/resource-cache'
 import { err, ok, type Result } from '../../lib/result'
+import { mapGraphqlHiveUsage, type GraphqlHiveUsage } from './graphql-hive-usage-read'
 
 export const GRAPHQL_HIVE_STATUS_KEY = 'runtime:graphql-hive-status'
 
@@ -80,6 +82,7 @@ export interface GraphqlHiveStatus {
   readonly target: string | null
   readonly settingsProblems: readonly string[]
   readonly publish: GraphqlHivePublish
+  readonly usage: GraphqlHiveUsage
 }
 
 const graphqlHiveStatusReadQuery = graphql`
@@ -119,6 +122,33 @@ const graphqlHiveStatusReadQuery = graphql`
           stopReason
           httpStatus
           detail
+        }
+      }
+      usage {
+        __typename
+        ... on GraphqlHiveUsageOff {
+          offReason
+        }
+        ... on GraphqlHiveUsageTokenUnread {
+          detail
+        }
+        ... on GraphqlHiveUsageRunning {
+          startedAt
+          mode
+          waitingReason
+          sent
+          bufferFull
+          hiveRejected
+          resultUnknown
+          buffered
+          oldestUnsentAt
+          lastSuccessAt
+          lastFailure {
+            at
+            failureReason
+            httpStatus
+            detail
+          }
         }
       }
     }
@@ -252,11 +282,14 @@ export function mapGraphqlHiveStatusData(raw: RelayStatus): Result<GraphqlHiveSt
   if (settings === null) return err(decodeError(`unknown settings ${raw.settings}`))
   const publish = mapPublish(raw.publish)
   if (!publish.ok) return publish
+  const usage = mapGraphqlHiveUsage(raw.usage)
+  if (!usage.ok) return err(decodeError(usage.error))
   return ok({
     settings,
     target: raw.target ?? null,
     settingsProblems: [...raw.settingsProblems],
     publish: publish.value,
+    usage: usage.value,
   })
 }
 

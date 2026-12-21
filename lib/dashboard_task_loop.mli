@@ -1,9 +1,9 @@
 (** How Tasks went round the submit–verdict loop over a window of time.
 
-    Everything here is measured from the task event log
-    ({!Workspace_task_loop_event}) each time it is asked for. Nothing is
-    stored, and the review registry, which keeps only its newest rows, is not
-    read. *)
+    The source is the Task event log ({!Workspace_task_loop_event}).
+    Readers can reuse its decoded rows and a projection over the same
+    event boundaries. The review registry keeps only the newest rows and
+    is not used for historical measurements. *)
 
 type durations =
   { samples : int  (** How many durations were measured. Never zero. *)
@@ -31,9 +31,8 @@ type t =
       (** From a submission to its verdict, for verdicts in the window. [None]
           when none was measured. *)
   ; verdicts_without_submission : int
-      (** Verdicts in the window whose submission the events read do not
-          hold: it is older than the first day read. They are counted above
-          and not timed. *)
+      (** Verdicts in the window with no pending submission in the events
+          read. They count as verdicts but have no measured duration. *)
   ; rejection_to_next_move : durations option
   ; rejection_to_resubmission : durations option
   ; after_rejection : after_rejection
@@ -44,14 +43,14 @@ val of_events
   -> window_end:float
   -> Workspace_task_loop_event.t list
   -> t
-(** The loop over [[window_start, window_end]]. Events are taken in the
-    order of their times; two recorded at the same instant keep the order
-    given, so a caller hands them over in the order they were written. A
-    verdict or a rejection counts when it was recorded inside the window.
+(** The loop over [[window_start, window_end]]. Events without finite
+    timestamps are ignored. A finite duration of zero is a measurement.
+    Events are taken in time order. Supply events at the same instant in
+    the order they were written. A verdict counts when it was recorded
+    inside the window.
     Events before [window_start] are read only to find the submission a
-    verdict in the window answers. Events after [window_end] are not read
-    at all, so a rejection the window ends with is unanswered whatever its
-    Task did later. *)
+    verdict in the window answers. Events after [window_end] cannot
+    answer a rejection in that window. *)
 
 val to_json : t -> Yojson.Safe.t
 

@@ -168,6 +168,47 @@ let test_events_outside_the_window () =
   Alcotest.(check int) "the rejection in the window is still unanswered" 1 loop.after_rejection.unanswered
 ;;
 
+let test_invalid_instants_do_not_consume_events () =
+  let loop =
+    window
+      [ submitted "orphan" Float.nan
+      ; submitted "prior" Float.neg_infinity
+      ; approved "prior" 1.
+      ; approved "orphan" 2.
+      ; submitted "zero" 2.
+      ; rejected "zero" 2.
+      ; submitted "zero" Float.infinity
+      ]
+  in
+  Alcotest.(check int) "neither invalid submission is a measurement"
+    2 loop.verdicts_without_submission;
+  Alcotest.check durations "only a real zero-second submission was answered"
+    (Some (1, 0., 0.)) (shown loop.submit_to_verdict);
+  Alcotest.(check int) "no finite response" 1 loop.after_rejection.unanswered
+;;
+
+let test_unsorted_input_keeps_both_closed_endpoints () =
+  let events =
+    [ rejected "end" 600.
+    ; submitted "end" 600.
+    ; rejected "start" 0.
+    ; submitted "start" 0.
+    ; submitted "end" 599.
+    ; approved "start" 600.
+    ; approved "end" 601.
+    ; submitted "start" (-1.)
+    ]
+  in
+  let loop = window events in
+  Alcotest.(check int) "first and last seconds included" 2 loop.rejected;
+  Alcotest.(check int) "future verdict excluded" 1 loop.approved;
+  Alcotest.(check int) "both resubmitted immediately" 2 loop.after_rejection.resubmitted;
+  Alcotest.check durations "resubmission follows a rejection at the same instant"
+    (Some (2, 0., 0.)) (shown loop.rejection_to_resubmission);
+  Alcotest.check durations "submissions paired with each verdict once"
+    (Some (3, minute, 600. *. minute)) (shown loop.submit_to_verdict)
+;;
+
 let test_events_are_taken_in_time_order () =
   let history = [ submitted "a" 0.0; rejected "a" 10.0; submitted "a" 40.0; approved "a" 45.0 ] in
   let forward = window history
@@ -287,11 +328,11 @@ let test_read_caches_settled_log_and_sees_appends_and_faults () =
   let base_path = Filename.temp_dir "masc-task-loop-cache-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let config = Masc.Workspace.default_config base_path in
-  let store =
-    Dated_jsonl.open_store
-      (Dated_jsonl.Store.at (Masc.Workspace.dated_store_root config) Dated_jsonl.Store.Root.Events)
+  let location =
+    Dated_jsonl.Store.at (Masc.Workspace.dated_store_root config) Dated_jsonl.Store.Root.Events
   in
-  let now = Unix.gettimeofday () in
+  let store = Dated_jsonl.open_store location in
+  let now = t0 in
   let t1 = now -. 120.0 in
   let t2 = now -. 60.0 in
   let t3 = now -. 10.0 in
@@ -328,24 +369,18 @@ let test_read_caches_settled_log_and_sees_appends_and_faults () =
   let r2 = read_ok ~window_start:(now -. 590.0) ~window_end:(now +. 70.0) in
   Alcotest.(check int) "warm hit keeps approved" 1 r2.L.loop.L.approved;
   Alcotest.(check (float 0.001)) "warm hit stamps requested window_end" (now +. 70.0) r2.L.loop.L.window_end;
+  let before = read_ok ~window_start:t1 ~window_end:(t2 -. 0.5) in
+  Alcotest.(check int) "end before verdict" 0 before.L.loop.approved;
+  let at_verdict = read_ok ~window_start:t2 ~window_end:t2 in
+  Alcotest.(check int) "verdict on both bounds" 1 at_verdict.L.loop.approved;
+  Alcotest.check durations "earlier submission still explains boundary verdict"
+    (Some (1, t2 -. t1, t2 -. t1)) (shown at_verdict.loop.submit_to_verdict);
+  let after = read_ok ~window_start:(t2 +. 0.5) ~window_end:t3 in
+  Alcotest.(check int) "start after verdict" 0 after.L.loop.approved;
   append_verdict "t-b" "rejected" t3;
   let r3 = read_ok ~window_start:(now -. 600.0) ~window_end:(now +. 60.0) in
   Alcotest.(check int) "appended rejection visible immediately" 1 r3.L.loop.L.rejected;
-  let utc_day_key ts =
-    let tm = Unix.gmtime ts in
-    Printf.sprintf "%04d-%02d-%02d"
-      (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
-  in
-  let month_path =
-    match
-      Dated_jsonl.range_day_file_paths_result store
-        ~since:(utc_day_key t1)
-        ~until:(utc_day_key t3)
-    with
-    | Ok (path :: _) -> Filename.dirname path
-    | Ok [] -> Alcotest.fail "expected at least one event day file"
-    | Error err -> Alcotest.fail (Dated_jsonl.read_error_to_string err)
-  in
+  let month_path = Filename.dirname (Dated_jsonl.Store.dated_path location ~ts:t1).path in
   let saved_month = month_path ^ ".saved" in
   Unix.rename month_path saved_month;
   Out_channel.with_open_bin month_path (fun _ -> ());
@@ -395,6 +430,8 @@ let () =
         ; case
             "a move after the window does not answer its rejection"
             test_a_move_after_the_window_does_not_answer_its_rejection
+        ; case "invalid instants never enter the loop" test_invalid_instants_do_not_consume_events
+        ; case "stable endpoints" test_unsorted_input_keeps_both_closed_endpoints
         ; case "events are taken in time order" test_events_are_taken_in_time_order
         ; case "the same instant keeps the order written" test_the_same_instant_keeps_the_order_written
         ; case "percentiles are by nearest rank" test_percentiles_are_by_nearest_rank

@@ -1058,7 +1058,7 @@ let test_operator_summary_and_waiting_inventory_ko () =
     ; pe_sentence = "Task legacy-1 was created."
     ; pe_operator_summary = None
     ; pe_outcome = None
-    ; pe_operator_authority = false
+    ; pe_receiver_admitted = false
     ; pe_cue = None
     }
   in

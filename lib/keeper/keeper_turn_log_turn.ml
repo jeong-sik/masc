@@ -181,7 +181,7 @@ let stimulus (queued : Keeper_event_queue.stimulus) : Turn_log.stimulus =
       ; pe_sentence = (_ : string)
       ; pe_operator_summary = (_ : string option)
       ; pe_outcome = (_ : string option)
-      ; pe_operator_authority = (_ : bool)
+      ; pe_receiver_admitted = (_ : bool)
       ; pe_cue = (_ : Keeper_event_queue.patchbay_cue option)
       }
     ->

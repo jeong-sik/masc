@@ -474,7 +474,7 @@ let test_patchbay_event_wire_and_identity () =
     ; pe_sentence = "Task task-1 was approved by owner."
     ; pe_operator_summary = Some "작업 task-1 검증 승인됨 (owner)."
     ; pe_outcome = Some "ship it"
-    ; pe_operator_authority = true
+    ; pe_receiver_admitted = true
     ; pe_cue = Some { cue_installation_id = "live"; cue_output_id = "return" }
     }
   in

@@ -622,7 +622,7 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
                      (Option.compare String.compare l.pe_outcome r.pe_outcome)
                      (fun () ->
                         compare_chain
-                          (Bool.compare l.pe_operator_authority r.pe_operator_authority)
+                          (Bool.compare l.pe_receiver_admitted r.pe_receiver_admitted)
                           (fun () ->
                              Option.compare
                                (fun (a : patchbay_cue) (b : patchbay_cue) ->

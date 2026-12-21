@@ -84,7 +84,7 @@ let admission () =
     let source = { (stimulus completion) with post_id = "patchbay:event"
       ; payload = Q.Patchbay_event
           { pe_event_id = "event"; pe_sentence = "question"; pe_operator_summary = None; pe_outcome = None
-          ; pe_operator_authority = false; pe_cue = None } } in
+          ; pe_receiver_admitted = false; pe_cue = None } } in
     let pending () =
       ok (Queue.load_state_result ~base_path ~keeper_name) |> State.pending_selections in
     let no_claim () = Alcotest.fail "claimed an already held event" in

@@ -470,7 +470,7 @@ let is_allowed_person_autonomous_stimulus = function
   (* The row carries authority when the patch that delivered it had it at
      this Keeper: an operator patch, or the Keeper owner's own patch. A row
      any other patch delivered opens no turn on a person's Runtime. *)
-  | Keeper_event_queue.Patchbay_event event -> event.pe_operator_authority
+  | Keeper_event_queue.Patchbay_event event -> event.pe_receiver_admitted
 ;;
 
 let refused_turn denial =

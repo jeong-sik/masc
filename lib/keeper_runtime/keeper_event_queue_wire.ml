@@ -364,7 +364,7 @@ let payload_to_yojson = function
       ; "event_id", `String event.pe_event_id
       ; "sentence", `String event.pe_sentence
       ; "outcome", option_json (fun value -> `String value) event.pe_outcome
-      ; "operator_authority", `Bool event.pe_operator_authority
+      ; "operator_authority", `Bool event.pe_receiver_admitted
       ; ( "cue"
         , option_json
             (fun cue ->
@@ -910,7 +910,7 @@ let payload_of_yojson json =
          ; pe_sentence = sentence
          ; pe_operator_summary = operator_summary
          ; pe_outcome = outcome
-         ; pe_operator_authority = operator_authority
+         ; pe_receiver_admitted = operator_authority
          ; pe_cue = cue
          })
   | value -> Error (Printf.sprintf "unknown stimulus payload kind: %s" value)

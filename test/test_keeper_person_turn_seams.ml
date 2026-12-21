@@ -754,7 +754,7 @@ let test_a2_2_person_turn_seams () =
               ; pe_sentence = "Task task-1 was submitted for verification by ana."
               ; pe_operator_summary = None
               ; pe_outcome = None
-              ; pe_operator_authority = operator_authority
+              ; pe_receiver_admitted = operator_authority
               ; pe_cue = None
               }
           in
@@ -1511,7 +1511,7 @@ streaming = true
               Alcotest.(check (list bool))
                 "alice's patch leaves one vouched row at her Keeper"
                 [ true ]
-                (List.map (fun (event : Eq.patchbay_event) -> event.pe_operator_authority) rows);
+                (List.map (fun (event : Eq.patchbay_event) -> event.pe_receiver_admitted) rows);
               List.iter
                 (fun event ->
                    check_walk
@@ -1561,7 +1561,7 @@ streaming = true
                 "alice's row still arrives; bob's patch is held as a disabled person's"
                 ([ true ], true)
                 ( List.map
-                    (fun (event : Eq.patchbay_event) -> event.pe_operator_authority)
+                    (fun (event : Eq.patchbay_event) -> event.pe_receiver_admitted)
                     (vouched_rows "ev-bob-disabled")
                 , bob_held_as Patchbay_passage.Patch_owner_inactive );
               Alcotest.(check bool)

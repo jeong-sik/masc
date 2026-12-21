@@ -841,7 +841,7 @@ let keeper_event_stimulus ~now ~wake ~operator_authority ~outcome
       pe_sentence = keeper_note_sentence (envelope_note envelope);
       pe_operator_summary = Some (operator_note_sentence_ko envelope);
       pe_outcome = outcome;
-      pe_operator_authority = operator_authority;
+      pe_receiver_admitted = operator_authority;
       pe_cue =
         Option.map
           (fun (cue_installation_id, cue_output_id) ->

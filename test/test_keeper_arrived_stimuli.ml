@@ -515,7 +515,7 @@ let test_a_steer_row_admitted_during_a_turn_is_shown () =
            ; pe_sentence = "The add-on live committed output return."
            ; pe_operator_summary = None
            ; pe_outcome = None
-           ; pe_operator_authority = false
+           ; pe_receiver_admitted = false
            ; pe_cue = cue
            })
     in

@@ -11,6 +11,17 @@ val length : t -> int
 val valid : float -> bool
 (** Zero is measured. Negative and nonfinite inputs are unavailable. *)
 
+type measurement = private float
+(** A finite, nonnegative reading validated once at ingestion. *)
+
+val zero : measurement
+
+val of_float : float -> measurement option
+(** [None] means that the value is negative or nonfinite. *)
+
+val add_measured : t -> measurement -> unit
+(** Reuse the same validated observation across several aggregations. *)
+
 val add : t -> float -> unit
 (** Record a valid measurement. Other inputs leave the population unchanged. *)
 

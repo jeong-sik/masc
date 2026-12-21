@@ -236,7 +236,7 @@ describe('defaultPatchbayTransport dock queries', () => {
           name: 'Draft',
           description: '',
           enabled: true,
-          operatorAuthority: false,
+          authority: { __typename: 'PatchbaySharedPatch' },
           archetype: null,
           cover: null,
           mounted: [],

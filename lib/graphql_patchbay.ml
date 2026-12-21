@@ -2780,9 +2780,30 @@ type dock_ground = {
   dock_installed : Patchbay_jack_rings.installed_addon list;
 }
 
-(* The editor's unsaved document as a patch, and the stored patches other
-   than the one it would replace. *)
-let draft_among_stored ~config_root (draft : Graphql_patchbay_dock.draft) :
+(* The draft with the authority a save of it by [caller] would store. The
+   screen writes no owner into its document, so the draft of an owned patch
+   parses as a shared one; settled against the stored patch it is the
+   owner's again. A draft the caller may not save, or a reader who saves
+   nothing ([None]), keeps the stored patch's authority. *)
+let settled_draft ~caller ~existing (draft : Patchbay_toml.patch_doc) =
+  let stored_authority () =
+    match existing with
+    | Some (stored : Patchbay_toml.patch_doc) ->
+        { draft with Patchbay_toml.authority = stored.authority }
+    | None -> draft
+  in
+  match caller with
+  | None -> stored_authority ()
+  | Some caller -> (
+      match Patchbay_toml.authorize_write ~caller ~existing ~candidate:draft with
+      | Ok (settled : Patchbay_toml.patch_doc) ->
+          { draft with Patchbay_toml.authority = settled.authority }
+      | Error (_ : Patchbay_toml.auth_error) -> stored_authority ())
+
+(* The editor's unsaved document as a patch, with the authority a save by
+   [caller] would store, and the stored patches other than the one it would
+   replace. *)
+let draft_among_stored ~config_root ~caller (draft : Graphql_patchbay_dock.draft) :
     (Patchbay_toml.patch_doc * Patchbay_toml.patch_doc list, string) result =
   match Patchbay_toml.validate_patch_id draft.patch_id with
   | Error reason -> Error reason
@@ -2791,12 +2812,17 @@ let draft_among_stored ~config_root (draft : Graphql_patchbay_dock.draft) :
       | Error err -> Error (Patchbay_toml.parse_error_to_string err)
       | Ok doc ->
           let stored, _ = scan_patches_dir ~config_root in
-          Ok
-            ( doc,
-              List.filter
-                (fun (peer : Patchbay_toml.patch_doc) ->
-                  not (String.equal peer.id id))
-                stored ))
+          let same, others =
+            List.partition
+              (fun (peer : Patchbay_toml.patch_doc) -> String.equal peer.id id)
+              stored
+          in
+          let existing =
+            match same with
+            | stored :: (_ : Patchbay_toml.patch_doc list) -> Some stored
+            | [] -> None
+          in
+          Ok (settled_draft ~caller ~existing doc, others))
 
 (* What a drop or a drag stands on: the draft as a patch, the stored patches
    other than it, and what the caller may bind. *)
@@ -2823,13 +2849,14 @@ let dock_ground ~(config : Workspace_utils.config)
           dock_catalog ~config ~access ~visible ~installed:dock_installed;
         dock_installed;
       })
-    (draft_among_stored ~config_root:(config_root_of config) draft)
+    (draft_among_stored ~config_root:(config_root_of config) ~caller:(Some caller)
+       draft)
 
 (* The draft as the screen draws a patch: its cards on their stages and its
    cables routed between them. Nothing is stored. *)
 let view_draft ~(config : Workspace_utils.config)
-    ~(access : Lane_addon_sources.access) (draft : Graphql_patchbay_dock.draft)
-    : (patch_view, string) result =
+    ~(access : Lane_addon_sources.access) ~caller
+    (draft : Graphql_patchbay_dock.draft) : (patch_view, string) result =
   let config_root = config_root_of config in
   Result.map
     (fun (doc, others) ->
@@ -2839,19 +2866,19 @@ let view_draft ~(config : Workspace_utils.config)
         ~passages:(load_passages ~config)
         ~loop_of:(loops_among ~config (doc :: others))
         doc)
-    (draft_among_stored ~config_root draft)
+    (draft_among_stored ~config_root ~caller draft)
 
 (* The draft with [occupant] in the seat [seat] names, drawn like
    {!view_draft} draws a draft. Both are module addresses. Nothing is
    stored. *)
 let reseat_draft ~(config : Workspace_utils.config)
-    ~(access : Lane_addon_sources.access) ~seat ~occupant
+    ~(access : Lane_addon_sources.access) ~caller ~seat ~occupant
     (draft : Graphql_patchbay_dock.draft) : (patch_view, string) result =
   let ( let* ) = Result.bind in
   let config_root = config_root_of config in
   let* seat = Patchbay_first_class.parse_module_addr seat in
   let* occupant = Patchbay_first_class.parse_module_addr occupant in
-  let* doc, others = draft_among_stored ~config_root draft in
+  let* doc, others = draft_among_stored ~config_root ~caller draft in
   let* reseated =
     Result.map_error Patchbay_reseat.refusal_to_string
       (Patchbay_reseat.reseat ~seat ~occupant doc)
@@ -5372,7 +5399,10 @@ let make_fields (type ctx)
         | Ok (config, access) ->
             Ok
               (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                   match view_draft ~config ~access { patch_id; toml } with
+                   match
+                     view_draft ~config ~access ~caller:(reader info.ctx)
+                       { patch_id; toml }
+                   with
                    | Ok patch -> draft_as_view patch
                    | Error reason -> draft_as_validation_failure reason)))
   in
@@ -5398,8 +5428,8 @@ let make_fields (type ctx)
             Ok
               (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                    match
-                     reseat_draft ~config ~access ~seat ~occupant
-                       { patch_id; toml }
+                     reseat_draft ~config ~access ~caller:(reader info.ctx)
+                       ~seat ~occupant { patch_id; toml }
                    with
                    | Ok patch -> draft_as_view patch
                    | Error reason -> draft_as_validation_failure reason)))

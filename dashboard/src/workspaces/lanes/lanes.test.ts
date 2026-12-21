@@ -746,7 +746,7 @@ function relayPatch(
     name,
     description: '',
     enabled: over.enabled ?? true,
-    operatorAuthority: false,
+    authority: { __typename: 'PatchbaySharedPatch' },
     archetype: over.archetype ?? null,
     cover: null,
     mounted: [],

@@ -7185,6 +7185,35 @@ let test_patchbay_save_and_delete_patch_authority () =
              save_mut
            |> gql_member "data" |> gql_member "savePatch");
        ]);
+  (* The editor sends its document without an owner line; the draft reads
+     with the authority a save by its reader would store. *)
+  let draft_by ?caller () =
+    exec_ok ~config ?caller
+      ~variables_json:
+        (`Assoc [ ("id", `String "worker-wire"); ("toml", `String normal_toml) ])
+      {|query($id: String!, $toml: String!) {
+          patchbayDraft(patchId: $id, toml: $toml) {
+            ... on PatchbayDraftView {
+              patch { authority { __typename editable ... on PatchbayOwnedPatch { mine } } }
+            }
+          }
+        }|}
+    |> gql_member "data" |> gql_member "patchbayDraft" |> gql_member "patch"
+    |> gql_member "authority"
+  in
+  List.iter
+    (fun (label, expected, read) ->
+      Alcotest.(check (pair string (pair bool bool))) label expected
+        ( gql_string (gql_member "__typename" read),
+          (gql_bool (gql_member "mine" read), gql_bool (gql_member "editable" read)) ))
+    [
+      ( "the owner's draft without an owner line is still theirs to edit",
+        ("PatchbayOwnedPatch", (true, true)), draft_by ~caller:worker () );
+      ( "another person's draft of it is the owner's and not theirs to edit",
+        ("PatchbayOwnedPatch", (false, false)), draft_by ~caller:other_person () );
+      ( "the operator's draft of it is the owner's and not theirs to edit",
+        ("PatchbayOwnedPatch", (false, false)), draft_by () );
+    ];
   let service =
     { worker with
       Auth_gate.principal =

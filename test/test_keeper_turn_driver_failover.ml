@@ -828,12 +828,9 @@ let test_only_an_operator_turn_spills () =
           ; stored_scope = Authz_types.Authorization_scope.all
           ; pat = Authz_types.Pat_binding.Not_pat
           }));
-  Alcotest.(check string) "a guest walk a person's Keeper hosts" "own_assignment_only"
+  Alcotest.(check string) "a guest's turn of a person's Keeper" "own_assignment_only"
     (spill_name
-       (Driver.Guest_walk
-          (Driver.Person_host { owner; keeper_id; engine_name = "person-keeper" })));
-  Alcotest.(check string) "a guest walk the operator Keeper hosts" "own_assignment_only"
-    (spill_name (Driver.Guest_walk (Driver.Operator_host { keeper_name = "failover-test" })));
+       (Driver.Person_keeper_guest_turn { owner; keeper_id; engine_name = "person-keeper" }));
   Alcotest.(check string) "a one-shot walk" "own_assignment_only"
     (spill_name Driver.One_shot_walk)
 

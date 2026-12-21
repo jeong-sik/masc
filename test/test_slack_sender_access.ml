@@ -414,7 +414,6 @@ let turn_owner ?route keeper =
   | Ok (Keeper_turn_driver.Fork_walk _) -> "fork"
   | Ok (Keeper_turn_driver.Patch_walk _) -> "patch walk"
   | Ok Keeper_turn_driver.One_shot_walk -> "one-shot"
-  | Ok (Keeper_turn_driver.Guest_walk (Person_host _ | Operator_host _)) -> "guest walk"
   | Error (_ : Agent_core.Error.t) -> "refused"
 ;;
 

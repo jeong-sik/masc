@@ -2597,61 +2597,38 @@ supports-tool-choice = true
             }
         in
         allowed "bob turn on alice delegated CLI runtime" bob_on_alice alice_account;
-        (* A guest's turn of a person's Keeper, and a guest walk of one,
-           borrows the Keeper and its Runtime. It runs on the owner's own
+        (* A guest's turn of a person's Keeper runs on the owner's own
            Runtime, and on one another person lent the owner it is refused:
            the grant serves the owner, not their guests. It starts no host
            client. *)
-        let guest_walk (who : person) ~keeper_id ~runtime =
+        let guest_turn (who : person) ~keeper_id ~runtime =
           Access.Guest_turn
             { owner = who.user_id; keeper_id; runtime_id = Runtime_id.to_string runtime }
         in
         let alice_guest =
-          guest_walk alice ~keeper_id:(get (Keeper_id.of_string alice.keeper)) ~runtime:alice.runtime
+          guest_turn alice ~keeper_id:(get (Keeper_id.of_string alice.keeper)) ~runtime:alice.runtime
         in
-        admitted "a guest walk on the owner's own Runtime" alice_guest;
-        allowed "a guest walk on the owner's own Runtime" alice_guest alice_account;
-        (* The walk names its host by the engine name it answers as. The owner
-           and the Keeper id come from the zone, not from the caller. *)
-        (match Masc.Keeper_slack_guest_walk_parts.person_host ~engine_name:"kp-alice" with
-         | Ok (Masc.Keeper_turn_driver.Person_host { owner; keeper_id; engine_name }) ->
-           Alcotest.(check bool)
-             "the host of kp-alice is alice's Keeper"
-             true
-             (User_id.equal owner alice.user_id
-              && Keeper_id.equal keeper_id (get (Keeper_id.of_string alice.keeper))
-              && String.equal engine_name "kp-alice")
-         | Ok (Masc.Keeper_turn_driver.Operator_host _) ->
-           Alcotest.fail "a person's Keeper was named as the operator's"
-         | Error refusal ->
-           Alcotest.failf "kp-alice has no host: %s" (Access.refusal_to_string refusal));
-        (* The same admission names a person's Keeper: its walk keeps to the
-           owner's assignment and takes no spare candidate. *)
+        admitted "a guest turn on the owner's own Runtime" alice_guest;
+        allowed "a guest turn on the owner's own Runtime" alice_guest alice_account;
+        (* A person's Keeper keeps to the owner's assignment and takes no
+           spare candidate. *)
         Alcotest.(check bool) "kp-alice walks its own assignment only" true
           (match Runtime.spill_of_keeper ~keeper_name:"kp-alice" with
            | Runtime.Own_assignment_only -> true
            | Runtime.Operator_keeper_spill -> false);
-        (match Masc.Keeper_slack_guest_walk_parts.person_host ~engine_name:"kp-nobody" with
-         | Error (Access.No_operator_keeper _) -> ()
-         | Error refusal ->
-           Alcotest.failf
-             "an unknown engine name refused for another reason: %s"
-             (Access.refusal_to_string refusal)
-         | Ok (_ : Masc.Keeper_turn_driver.guest_host) ->
-           Alcotest.fail "an unknown engine name got a host");
         let bob_guest_on_alice =
-          guest_walk bob ~keeper_id:delegated_keeper ~runtime:alice.runtime
+          guest_turn bob ~keeper_id:delegated_keeper ~runtime:alice.runtime
         in
         let lent = function
           | Access.Runtime_lent -> true
           | _ -> false
         in
-        not_admitted "a guest walk on a lent Runtime" bob_guest_on_alice lent;
-        refused "a guest walk on a lent Runtime" bob_guest_on_alice alice_account lent;
+        not_admitted "a guest turn on a lent Runtime" bob_guest_on_alice lent;
+        refused "a guest turn on a lent Runtime" bob_guest_on_alice alice_account lent;
         (* The same walk on a person seal of the lender's account: the seal
            a turn of bob's Keeper on this Runtime would run on. *)
         refused_sealed
-          "a guest walk on a lent Runtime, on a person seal"
+          "a guest turn on a lent Runtime, on a person seal"
           bob_guest_on_alice
           (Access.seal_person
              ~client:Account.Claude_code
@@ -2663,32 +2640,32 @@ supports-tool-choice = true
          | Error (Access.Host_account Access.Api_provider) -> ()
          | Error refusal ->
            Alcotest.failf
-             "a guest walk's host client refused for another reason: %s"
+             "a guest turn's host client refused for another reason: %s"
              (Access.refusal_to_string refusal)
-         | Ok (_ : Access.host_account) -> Alcotest.fail "a guest walk was given a host client");
+         | Ok (_ : Access.host_account) -> Alcotest.fail "a guest turn was given a host client");
         (match Access.host_access_for alice_guest with
          | Error Access.Host_not_shared -> ()
          | Error Access.Host_unpublished -> Alcotest.fail "the access was not published"
-         | Ok (_ : Access.host_account) -> Alcotest.fail "a guest walk was shared the host");
+         | Ok (_ : Access.host_account) -> Alcotest.fail "a guest turn was shared the host");
         (match Access.authorize_native_for alice_guest Runtime_native_tools.Native_read with
          | Error (Access.Native_tools_reach_other_homes Runtime_native_tools.Native_read) -> ()
          | Error refusal ->
            Alcotest.failf
-             "a guest walk's native read refused for another reason: %s"
+             "a guest turn's native read refused for another reason: %s"
              (Access.native_refusal_to_string refusal)
-         | Ok () -> Alcotest.fail "a guest walk was allowed native read");
+         | Ok () -> Alcotest.fail "a guest turn was allowed native read");
         (match Access.authorize_native_for alice_guest Runtime_native_tools.Native_full with
          | Error (Access.Native_tools_reach_other_homes Runtime_native_tools.Native_full) -> ()
          | Error refusal ->
            Alcotest.failf
-             "a guest walk's native full refused for another reason: %s"
+             "a guest turn's native full refused for another reason: %s"
              (Access.native_refusal_to_string refusal)
-         | Ok () -> Alcotest.fail "a guest walk was allowed native full");
+         | Ok () -> Alcotest.fail "a guest turn was allowed native full");
         (match Access.authorize_native_for alice_guest Runtime_native_tools.Native_none with
          | Ok () -> ()
          | Error refusal ->
            Alcotest.failf
-             "a guest walk without native tools was refused: %s"
+             "a guest turn without native tools was refused: %s"
              (Access.native_refusal_to_string refusal));
         (match
            Authz_runtime_grant.revoke zone ~user_id:alice.user_id ~grant_id:delegated_grant_cli
@@ -2741,11 +2718,11 @@ supports-tool-choice = true
            Alcotest.failf
              "bob turn on frank delegated API runtime refused: %s"
              (Access.refusal_to_string refusal));
-        (* A guest walk of the same Keeper on the same lent API Runtime gets
+        (* A guest turn of the same Keeper on the same lent API Runtime gets
            no key: the grant serves bob, not bob's guests. *)
         refuse_api
-          "bob guest walk on frank delegated API runtime"
-          (guest_walk bob ~keeper_id:delegated_keeper ~runtime:frank_key.runtime)
+          "bob guest turn on frank delegated API runtime"
+          (guest_turn bob ~keeper_id:delegated_keeper ~runtime:frank_key.runtime)
           person_sealed
           lent;
         (* Bytes another writer added to the log: the next commit finds the

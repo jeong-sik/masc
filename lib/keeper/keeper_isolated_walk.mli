@@ -2,13 +2,12 @@
     Each walk creates a new private base. An ACP host must exit before any
     of its folders can be removed. Roots have separate startup sweeps. *)
 type root =
-  | Slack_guests of { base_path : string; keeper_name : string }
   | Forks of { base_path : string }
   | Patch_walks of { base_path : string }
       (** [<masc_dir>/patchbay/walk-runs/<run id>]: one base per run of a
           patch walk, under the workspace, never under a Keeper's folder. *)
 
-type kind = Guest | Fork | Patch
+type kind = Fork | Patch
 
 type walk_base = private string
 type resolved_walk_base

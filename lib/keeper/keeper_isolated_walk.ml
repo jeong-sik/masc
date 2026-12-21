@@ -1,9 +1,8 @@
 type root =
-  | Slack_guests of { base_path : string; keeper_name : string }
   | Forks of { base_path : string }
   | Patch_walks of { base_path : string }
 
-type kind = Guest | Fork | Patch
+type kind = Fork | Patch
 
 type walk_base = string
 
@@ -11,40 +10,32 @@ let forks_dirname = "keeper-fork-walks"
 
 let walks_dir = function
   | Forks {base_path} ->
-    Ok (Filename.concat (Common.masc_dir_from_base_path ~base_path) forks_dirname)
+    Filename.concat (Common.masc_dir_from_base_path ~base_path) forks_dirname
   (* Under the Patchbay's own records, never under a Keeper's
      folder: a patch walk writes nothing its host Keeper keeps. *)
   | Patch_walks {base_path} ->
-    Ok (Filename.concat
-          (Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.patchbay_dirname)
-          "walk-runs")
-  | Slack_guests {base_path; keeper_name} ->
-    Keeper_id.Keeper_name.of_string keeper_name
-    |> Result.map (fun (_ : Keeper_id.Keeper_name.t) ->
-      Filename.concat
-        (Keeper_slack_guest_conversation.guests_dir ~base_path ~engine_name:keeper_name)
-        "walks")
+    Filename.concat
+      (Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.patchbay_dirname)
+      "walk-runs"
 ;;
 
 let valid_id root walk_id =
   match root with
-  | Slack_guests _ | Patch_walks _ -> Safe_identifier.is_portable_name walk_id
+  | Patch_walks _ -> Safe_identifier.is_portable_name walk_id
   | Forks _ ->
     String.length walk_id = 64
     && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) walk_id
 ;;
 
 let base root ~walk_id =
-  Result.bind (walks_dir root) (fun walks ->
-    if valid_id root walk_id
-    then Ok (Filename.concat walks walk_id)
-    else Error (Safe_identifier.portable_name_error ~field:"walk id"))
+  if valid_id root walk_id
+  then Ok (Filename.concat (walks_dir root) walk_id)
+  else Error (Safe_identifier.portable_name_error ~field:"walk id")
 ;;
 
 let throwaway_keeper_name kind walk_base =
   let hex = Agent_core_sha256.(digest_string walk_base |> to_hex) in
   match kind with
-  | Guest -> "slack-guest-" ^ String.sub hex 0 16
   | Patch -> "patch-walk-" ^ String.sub hex 0 16
   | Fork ->
     let prefix = "fork-" in
@@ -61,25 +52,25 @@ let is_directory_here path =
 ;;
 
 let leftover_walk_bases root =
-  Result.bind (walks_dir root) (fun walks ->
-    try
-      match Unix.lstat walks with
-      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
-      | st ->
-        if st.Unix.st_kind = Unix.S_DIR
-        then
-          Sys.readdir walks
-          |> Array.to_list
-          |> List.filter (valid_id root)
-          |> List.map (Filename.concat walks)
-          |> List.filter is_directory_here
-          |> List.sort String.compare
-          |> Result.ok
-        else Error (Printf.sprintf "%s is not a directory" walks)
-    with
-    | Sys_error detail -> Error detail
-    | Unix.Unix_error (error, _, path) ->
-      Error (Printf.sprintf "%s: %s" path (Unix.error_message error)))
+  let walks = walks_dir root in
+  try
+    match Unix.lstat walks with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
+    | st ->
+      if st.Unix.st_kind = Unix.S_DIR
+      then
+        Sys.readdir walks
+        |> Array.to_list
+        |> List.filter (valid_id root)
+        |> List.map (Filename.concat walks)
+        |> List.filter is_directory_here
+        |> List.sort String.compare
+        |> Result.ok
+      else Error (Printf.sprintf "%s is not a directory" walks)
+  with
+  | Sys_error detail -> Error detail
+  | Unix.Unix_error (error, _, path) ->
+    Error (Printf.sprintf "%s: %s" path (Unix.error_message error))
 ;;
 
 type removal_error =

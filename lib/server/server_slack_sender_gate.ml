@@ -93,23 +93,11 @@ let refused : type paths. path:paths path -> notice:(unit -> string) -> Gw.ignor
 
 let link_reason ~linked = if linked then Gw.Sender_not_allowed else Gw.Sender_not_linked
 
-(* A writer the Keeper answers neither by a link nor by a grant may become
-   its guest with a code, which writes a grant that names them: so may a
-   writer in a channel whose held grant names only the channel. Any other
-   refusal stands: a guest grant would not let a held unlink, a disabled
-   person or a person without the turn permission in
-   ({!Slack_sender_access}). Nor would a code help a writer to a Person
-   Keeper whose owner is disabled or held, since only that owner takes its
-   codes and the zone refuses them as the author, or a writer whose own
-   grant is held, which stays live, so a second is refused as granted. *)
+(* Only a personal code can admit a guest. No code overrides an account
+   restriction, a held personal grant or an inactive owner. *)
 let takes_guest_code = function
   | Access.Not_linked
-  | Access.Guest_refused
-      { linked = _
-      ; refusal =
-          ( Authz_slack_guest.Not_a_guest
-          | Authz_slack_guest.Channel_grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t) )
-      } -> true
+  | Access.Guest_refused { refusal = Authz_slack_guest.Not_a_guest; _ } -> true
   | Access.Guest_refused
       { linked = _
       ; refusal =
@@ -118,7 +106,7 @@ let takes_guest_code = function
           | Authz_slack_guest.Owner_revocation_pending (_ : Authz_types.User_id.t) )
       }
   | Access.Linked_and_allowed (_ : Authz_types.User_id.t)
-  | Access.Links_not_in_force
+  | Access.Test_operator
   | Access.Guest { grant = _; linked = _ }
   | Access.Linked_not_allowed (_ : Access.refusal)
   | Access.Zone_uncertain (_ : Authz_zone.uncertain)
@@ -134,29 +122,30 @@ let verdict
   =
   fun ~path ~asked decision ->
   let ask_for_a_code () = ask_notice (asked ()) in
-  match decision with
-  | Access.Linked_and_allowed (_ : Authz_types.User_id.t) | Access.Links_not_in_force -> Admitted
-  | Access.Guest { grant; linked } ->
-    (match path with
-     | Turn -> Guest_admitted grant
-     | Ambient | Home ->
-       (* Neither takes a guest: turned away as the link left them, told
-          nothing. *)
+  let surface = match path with Turn -> Connector_laws.Conversation | Ambient | Home -> Observation in
+  match Connector_laws.route_for (Access.role decision) surface, decision with
+  | Owner_turn, (Access.Linked_and_allowed _ | Access.Test_operator) -> Admitted
+  | (Isolated_reply | Decline), (Access.Linked_and_allowed _ | Access.Test_operator) ->
+    refused ~path ~notice:(fun () -> answers_only_the_allowed) Gw.Sender_unjudged
+  | route, Access.Guest { grant; linked } ->
+    (match path, route with
+     | Turn, Isolated_reply -> Guest_admitted grant
+     | Turn, (Owner_turn | Decline) | (Ambient | Home), (Owner_turn | Isolated_reply | Decline) ->
        refused ~path ~notice:ask_for_a_code (link_reason ~linked))
-  | Access.Not_linked -> refused ~path ~notice:ask_for_a_code Gw.Sender_not_linked
-  | Access.Guest_refused { linked; refusal = _ } ->
+  | (Owner_turn | Isolated_reply | Decline), Access.Not_linked -> refused ~path ~notice:ask_for_a_code Gw.Sender_not_linked
+  | (Owner_turn | Isolated_reply | Decline), Access.Guest_refused { linked; refusal = _ } ->
     (* Told to ask for a code only when one would let them in. *)
     let no_code () = if linked then not_allowed_notice else answers_only_the_allowed in
     let notice = if takes_guest_code decision then ask_for_a_code else no_code in
     refused ~path ~notice (link_reason ~linked)
-  | Access.Linked_not_allowed (_ : Access.refusal) ->
+  | (Owner_turn | Isolated_reply | Decline), Access.Linked_not_allowed (_ : Access.refusal) ->
     refused ~path ~notice:(fun () -> not_allowed_notice) Gw.Sender_not_allowed
-  | Access.Zone_uncertain uncertain ->
+  | (Owner_turn | Isolated_reply | Decline), Access.Zone_uncertain uncertain ->
     Turned_away
       { notice = None
       ; receipt = Error (Gw.Retryable_refusal (Authz_zone.uncertain_to_string uncertain))
       }
-  | Access.No_access_environment ->
+  | (Owner_turn | Isolated_reply | Decline), Access.No_access_environment ->
     Turned_away { notice = None; receipt = Ok (Gw.Intentionally_ignored Gw.Sender_unjudged) }
 ;;
 
@@ -185,7 +174,7 @@ let has_no_live_link = function
   | Access.Guest_refused { linked = false; refusal = _ }
   | Access.Guest { grant = _; linked = false } -> true
   | Access.Linked_and_allowed (_ : Authz_types.User_id.t)
-  | Access.Links_not_in_force
+  | Access.Test_operator
   | Access.Guest { grant = _; linked = true }
   | Access.Guest_refused { linked = true; refusal = _ }
   | Access.Linked_not_allowed (_ : Access.refusal)
@@ -273,7 +262,7 @@ let guest_by_code
   in
   let* engine_name = Result.to_option (Authz_types.Engine_name.of_string keeper_name) in
   let* team_id, slack_user_id = Access.account ~sender_team_id ~sender_user_id:user_id in
-  let* author =
+  let* author, owner_link =
     Slack_guest_codes.redeem
       Server_slack_guest_codes.store
       ~now:(Ptime_clock.now ())
@@ -286,7 +275,7 @@ let guest_by_code
         zone
         ~author
         ~engine_name
-        ~subject:(Authz_slack_guest_event.Person { team_id; slack_user_id })
+        ~subject:(Authz_slack_guest_event.By_code { owner_link; team_id; slack_user_id })
         ~draw:(fun () -> Random_id.hex ~bytes:record_id_bytes) )
 ;;
 
@@ -320,7 +309,7 @@ let judged
       event_id (Access.decision_code decision) detail
   in
   (match decision with
-   | Access.Linked_and_allowed (_ : Authz_types.User_id.t) | Access.Links_not_in_force -> ()
+   | Access.Linked_and_allowed (_ : Authz_types.User_id.t) | Access.Test_operator -> ()
    | Access.Guest { grant = _; linked = _ } ->
      (match path with
       | Turn -> ()
@@ -410,20 +399,20 @@ let gate
            guest_code_failed_notice
        in
        code_sent ~tell notice Gw.Guest_code_sent
+     | None when Option.fold ~none:false ~some:Slack_guest_codes.is_invitation text ->
+       (* A spent, wrong-Keeper or misplaced invitation is still a control
+          message. Do not write it to a model transcript or ambient history. *)
+       (match path with
+        | Turn -> code_sent ~tell guest_code_failed_notice Gw.Guest_code_sent
+        | Ambient | Home -> refused ~path ~notice:(fun () -> guest_code_failed_notice) Gw.Guest_code_sent)
      | None ->
        judged ~path ~tell ~environment ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place decision)
 ;;
 
-let presser_of_decision = function
-  | Access.Links_not_in_force -> Slack_tool_approval.Links_not_in_force
-  | Access.Linked_and_allowed (_ : Authz_types.User_id.t) -> Slack_tool_approval.Linked_and_allowed
-  | ( Access.Guest { grant = _; linked = _ }
-    | Access.Not_linked
-    | Access.Linked_not_allowed (_ : Access.refusal)
-    | Access.Guest_refused { linked = _; refusal = _ }
-    | Access.Zone_uncertain (_ : Authz_zone.uncertain)
-    | Access.No_access_environment ) as refused ->
-    Slack_tool_approval.Not_allowed (Access.decision_code refused)
+let presser_of_decision decision =
+  match Connector_laws.route_for (Access.role decision) Management with
+  | Owner_turn -> Slack_tool_approval.Linked_and_allowed
+  | Decline | Isolated_reply -> Slack_tool_approval.Not_allowed (Access.decision_code decision)
 ;;
 
 type presser_judgment =
@@ -450,7 +439,7 @@ let judge_presser ~keeper_name ~user_team_id ~user_id =
   | Access.Not_linked
   | Access.Linked_not_allowed (_ : Access.refusal)
   | Access.Guest_refused { linked = _; refusal = _ }
-  | Access.Links_not_in_force
+  | Access.Test_operator
   | Access.No_access_environment -> Ok { presser = presser_of_decision decision; operator_keeper }
 ;;
 
@@ -458,10 +447,6 @@ let approval_refusal_notice = function
   | Slack_tool_approval.Not_an_operator_keeper ->
     "Slack에서는 Operator Keeper의 도구 승인만 받습니다. 대시보드 또는 TUI에서 승인해 주세요."
   | Slack_tool_approval.Presser_not_allowed (_ : string) ->
-    "이 도구 승인 요청은 이 Keeper를 다룰 수 있는 masc 계정에 연결된 Slack 계정만 응답할 수 있습니다. 대시보드 또는 TUI에서 승인해 주세요."
-  | Slack_tool_approval.No_clicking_user
-  | Slack_tool_approval.No_user_only_operator
-  | Slack_tool_approval.Blank_user_only_operator
-  | Slack_tool_approval.Not_the_user_only_operator { clicking = _; operator_id = _ } ->
-    "이 도구 승인 요청은 설정된 운영자만 Slack에서 응답할 수 있습니다. 대시보드 또는 TUI에서 승인해 주세요."
+    "이 도구 승인 요청은 이 Keeper에 주인으로 등록한 Slack 계정만 응답할 수 있습니다. 대시보드 또는 TUI에서 승인해 주세요."
+  | Slack_tool_approval.No_clicking_user -> "Slack 사용자 정보를 확인할 수 없습니다."
 ;;

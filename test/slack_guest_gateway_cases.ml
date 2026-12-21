@@ -241,9 +241,9 @@ let both_events_of_a_mention_name_one_conversation () =
 (* A grant of a channel lets anyone writing in it in, through the gateway,
    and names no direct message, nor the app's Messages tab, even of the
    same id. *)
-let a_channel_grant_admits_its_channel_and_no_direct_message () =
+let channel_membership_never_admits () =
   Rig.with_rig @@ fun rig ->
-  let in_channel =
+  let (_ : string) =
     Rig.grant_guest ~draw:"grant-channel" rig
       (channel_subject ~team:Rig.host_team ~channel_id:Rig.channel)
   in
@@ -251,7 +251,7 @@ let a_channel_grant_admits_its_channel_and_no_direct_message () =
     Rig.grant_guest ~draw:"grant-dm" rig (channel_subject ~team:Rig.team ~channel_id:"D0GUEST")
   in
   let stranger = "U0STRANGER" in
-  check string "a mention in the channel" "durable"
+  check string "a mention in the channel" "sender_not_linked"
     (Rig.receipt_label (rig.submit (Rig.message ~thread_ts:None ~user_id:stranger ~ts:"1710000000.001001" ())));
   let to_app conversation ~ts =
     Rig.receipt_label
@@ -264,14 +264,8 @@ let a_channel_grant_admits_its_channel_and_no_direct_message () =
   check string "the Messages tab" "sender_not_linked"
     (to_app Gw.App_home_messages ~ts:"1710000000.001003");
   rig.drain ();
-  check (list string) "one row, by the channel's grant" [ in_channel ]
-    (List.map
-       (fun (row : Keeper_slack_guest_inbox_line.received) ->
-         Authz_types.Slack_guest_grant_id.to_string row.grant_id)
-       (rig.guest_rows ()));
-  check (list string) "both direct writers are told to ask for a guest code"
-    [ Rig.told ~by_direct_message:true Access.Not_linked; Rig.told ~by_direct_message:true Access.Not_linked ]
-    !(rig.ephemerals)
+  check int "no guest rows" 0 (List.length (rig.guest_rows ()));
+  check int "no owner turns" 0 !(rig.turns)
 ;;
 
 (* A guest calls the Keeper once: their reply in that thread, which
@@ -417,7 +411,7 @@ let cases =
   ; test_case "over the limit" `Quick a_guest_s_message_over_the_limit_is_not_written
   ; test_case "written once" `Quick a_guest_s_message_is_written_once
   ; test_case "one conversation per mention" `Quick both_events_of_a_mention_name_one_conversation
-  ; test_case "a channel grant" `Quick a_channel_grant_admits_its_channel_and_no_direct_message
+  ; test_case "a channel grant" `Quick channel_membership_never_admits
   ; test_case "a thread the guest called" `Quick a_thread_a_guest_called_is_joined
   ; test_case "everyone else in that thread" `Quick a_guest_called_thread_is_ambient_for_everyone_else
   ; test_case "an inbox that does not load" `Quick an_inbox_that_does_not_load_holds_back_only_guests

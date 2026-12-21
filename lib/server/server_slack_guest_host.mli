@@ -4,7 +4,7 @@
 
 (** The sender gate's judgment of the same writer at the same place, read
     now ({!Slack_sender_access.decide} under the access the process
-    published). What the gate admits on the turn path stays admitted; what
+    published). Only the exact original invitation still admits a guest. What
     it turns away is refused with the gate's own notice
     ({!Server_slack_sender_gate.verdict}). An uncertain zone, and a process
     that published no access, are {!Server_slack_guest_message.Undecided}:

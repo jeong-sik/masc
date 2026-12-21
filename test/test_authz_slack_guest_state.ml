@@ -86,6 +86,7 @@ let check_refused label ?(author = bob) t event expected =
 ;;
 
 let subject_name = function
+  | E.By_code { team_id; slack_user_id; _ }
   | E.Person { team_id; slack_user_id } ->
     Printf.sprintf "person %s/%s" (Slack_team_id.to_string team_id) (Slack_user_id.to_string slack_user_id)
   | E.Channel { team_id; channel_id } ->

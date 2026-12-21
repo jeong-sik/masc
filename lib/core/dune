@@ -21,6 +21,7 @@
   failure_effect
   cross_context_mutex
   fact_cell_laws
+  connector_laws
   fact_cell
   file_system_named
   eio_guard

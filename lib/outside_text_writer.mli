@@ -27,19 +27,9 @@ type facts
 val read_facts :
   Runtime_account_access.keeper_access_environment ->
   keeper:string ->
-  place:Slack_sender_access.place ->
   facts
-(** Reads the zone once. Without a snapshot every account fact is [Not_read]:
-    no access environment, a zone that could not be trusted, or an
-    installation that runs without accounts ([Test_operator_access], or a mode
-    of [Off] or [Not_bootstrapped]). [keeper] is the engine name whose guest
-    grants count. [place] is where the text read was written, not where the
-    turn came from: a grant of a channel admits the writers of that channel
-    only. *)
-
-val at_place : facts -> place:Slack_sender_access.place -> facts
-(** The same snapshot for text written in [place]. A read of rows from many
-    places reads the zone once and asks each row at its own place. *)
+(** One trusted snapshot for all rows of a page. Only a personal code
+    grant confers guest standing, independent of the channel. *)
 
 val account_fact :
   facts -> team:string -> user:string -> person Outside_text_laws.account_fact

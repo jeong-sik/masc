@@ -210,18 +210,21 @@ let json_of
 type slack_link_return =
   | Page
   | Dashboard
+  | Keeper of Authz_types.Engine_name.t
 
-let return_label = function
-  | Page -> page_label
-  | Dashboard -> dashboard_label
+let return_json = function
+  | Page -> `String page_label
+  | Dashboard -> `String dashboard_label
+  | Keeper name -> `Assoc [ "keeper", `String (Authz_types.Engine_name.to_string name) ]
 ;;
 
-let return_of_label label =
-  if String.equal label page_label
-  then Some Page
-  else if String.equal label dashboard_label
-  then Some Dashboard
-  else None
+let return_of_json (json : Yojson.Safe.t) =
+  match json with
+  | `String label when String.equal label page_label -> Some Page
+  | `String label when String.equal label dashboard_label -> Some Dashboard
+  | `Assoc [ "keeper", `String name ] ->
+    Option.map (fun engine -> Keeper engine) (Result.to_option (Authz_types.Engine_name.of_string name))
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _ -> None
 ;;
 
 (* What a Slack link carries back ([Slack_link.taken]). *)
@@ -240,7 +243,7 @@ let slack_link_json ~started_at_ms ~state (taken : slack_link_taken) : Yojson.Sa
     ; nonce_field, `String taken.nonce
     ; person_field, `String (Authz_types.User_id.to_string taken.person)
     ; session_field, `String (Authz_types.Session_id.to_string taken.session)
-    ; return_to_field, `String (return_label taken.return_to)
+    ; return_to_field, return_json taken.return_to
     ]
 ;;
 
@@ -321,7 +324,7 @@ let opened_of_json : Yojson.Safe.t -> opened option = function
       ; (nonce_name, `String nonce)
       ; (person_name, `String person)
       ; (session_name, `String session)
-      ; (return_to_name, `String return_to)
+      ; (return_to_name, return_to)
       ]
     when String.equal flow_name flow_field
          && String.equal label slack_link_label
@@ -333,7 +336,7 @@ let opened_of_json : Yojson.Safe.t -> opened option = function
          && String.equal return_to_name return_to_field ->
     let* person = Result.to_option (Authz_types.User_id.of_string person) in
     let* session = Result.to_option (Authz_types.Session_id.of_string session) in
-    let* return_to = return_of_label return_to in
+    let* return_to = return_of_json return_to in
     Some (Opened_slack_link { started_at_ms; state; taken = { nonce; person; session; return_to } })
   | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 ;;
@@ -450,6 +453,7 @@ module Slack_link = struct
   type return_to = slack_link_return =
     | Page
     | Dashboard
+    | Keeper of Authz_types.Engine_name.t
 
   type taken = slack_link_taken =
     { nonce : string

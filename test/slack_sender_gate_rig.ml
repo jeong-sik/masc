@@ -137,6 +137,7 @@ let with_rig f =
       | Ok (_ : Authz_types.Slack_link_id.t) -> ()
       | Error error -> failf "no link was written: %s" (Authz_slack_link.error_to_string error))
     [ fixture.admin_user_id, "U0ADMIN1"; fixture.worker_user_id, "U0MEMBER1" ];
+  ignore (F.register_slack_owner fixture ~keeper ~owner:fixture.admin_user_id ~team ~user:"U0ADMIN1");
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let clock = Eio.Stdenv.clock env in
   let base_dir = Env_config_core.base_path () in
@@ -231,15 +232,15 @@ let with_rig f =
     { fixture
     ; submit =
         G.For_testing.submit_event ~app:host_app ~context_cache ~team_id:host_team ~deliver:ignore
-          ~user_directory ~approval_trigger_policy:Gw.Mention_or_thread ~post_ephemeral ingress
+          ~user_directory ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; submit_other =
         G.For_testing.submit_event ~app:other_app ~context_cache ~team_id:host_team ~deliver:ignore
-          ~user_directory ~approval_trigger_policy:Gw.Mention_or_thread ~post_ephemeral ingress
+          ~user_directory ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; own_app =
         G.For_testing.submit_event ~app:own_app_gateway ~context_cache ~deliver:ignore ~user_directory
-          ~approval_trigger_policy:Gw.Mention_or_thread ~post_ephemeral ingress
+          ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; own_app_thread =
         G.For_testing.submit_thread_message ~app:own_app_gateway ~context_cache ~deliver:ignore ~user_directory
@@ -306,6 +307,13 @@ let message ?(channel_id = channel) ?(thread_ts = Some "1710000000.000001")
 
 (* An Admin lets [subject] talk to [keeper], by the grant [draw] names. *)
 let grant_guest ?(draw = "guest-grant-1") (rig : t) subject =
+  let subject =
+    match (subject : Authz_slack_guest_event.subject) with
+    | Person { team_id; slack_user_id } ->
+      let owner_link = Result.get_ok (Authz_types.Slack_link_id.of_string "link-u0admin1") in
+      Authz_slack_guest_event.By_code { team_id; slack_user_id; owner_link }
+    | (Channel _ | By_code _) as subject -> subject
+  in
   match
     Authz_slack_guest.grant rig.fixture.zone ~author:rig.fixture.admin_user_id
       ~engine_name:

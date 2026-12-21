@@ -121,6 +121,13 @@ let with_installation f =
     link t ~person:t.admin_user_id ~account:"U0ADMIN1";
     link t ~person:t.worker_user_id ~account:"U0MEMBER1";
     link t ~person:t.player_user_id ~account:"U0PLAYER1";
+    let register keeper person account =
+      ignore (get (Authz_slack_link.register_owner t.zone ~person
+        ~engine_name:(get (Authz_types.Engine_name.of_string keeper))
+        ~draw:(fun () -> "owner-link") (proof account)))
+    in
+    register operator_keeper t.admin_user_id "U0ADMIN1";
+    register person_keeper t.worker_user_id "U0MEMBER1";
     f t)
 ;;
 
@@ -188,9 +195,9 @@ let a_disabled_owner_does_not_talk () =
 let links_are_not_in_force_without_accounts () =
   with_installation (fun t ->
     turn_accounts_off t;
-    check string "accounts off" "links_not_in_force"
+    check string "accounts off" "no_access_environment"
       (code (decide t ~keeper:operator_keeper "U0STRANGER")));
-  check string "a test with operator access" "links_not_in_force"
+  check string "a test with operator access" "test_operator"
     (code
        (A.decide Runtime_account_access.Test_operator_access ~keeper:operator_keeper
           ~sender_team_id:(Some team) ~sender_user_id:"U0STRANGER" ~place:in_general));
@@ -205,6 +212,16 @@ let links_are_not_in_force_without_accounts () =
 let skip_for_superuser () = if Unix.geteuid () = 0 then skip ()
 
 let grant (t : F.t) ~author ~keeper subject =
+  let engine_name = get (Authz_types.Engine_name.of_string keeper) in
+  let subject =
+    match (subject : Authz_slack_guest_event.subject) with
+    | Person { team_id; slack_user_id } ->
+      let owner_link, _ =
+        Option.get (Authz_state.slack_owner (Authz_zone.snapshot t.zone).state engine_name)
+      in
+      Authz_slack_guest_event.By_code { owner_link; team_id; slack_user_id }
+    | (Channel _ | By_code _) as value -> value
+  in
   match
     Authz_slack_guest.grant t.zone ~author
       ~engine_name:(get (Authz_types.Engine_name.of_string keeper))
@@ -306,11 +323,11 @@ let only_two_refusals_fall_through_to_a_guest_grant () =
    direct message is no channel, and an event that names no workspace of the
    writer matches no grant. A tool approval button is judged by the link
    alone. *)
-let a_channel_grant_lets_its_writers_in () =
+let a_channel_does_not_admit_its_writers () =
   with_installation (fun t ->
     grant t ~author:t.admin_user_id ~keeper:operator_keeper general_subject;
     let stranger ?team_id ?place () = code (decide t ?team_id ?place ~keeper:operator_keeper "U0STRANGER") in
-    check string "in the channel" "guest" (stranger ());
+    check string "in the channel" "guest_refused_not_a_guest" (stranger ());
     check string "a direct message" "guest_refused_not_a_guest" (stranger ~place:A.Direct_message ());
     check string "the channel's workspace unknown" "guest_refused_not_a_guest"
       (stranger ~place:(A.Channel { team_id = None; channel_id = general }) ());
@@ -456,10 +473,20 @@ let a_guest_s_message_starts_no_turn () =
     check string "the turn" "refused" (turn_owner ~route:(dm_route "U0STRANGER") person_keeper))
 ;;
 
-let an_operator_keeper_s_turn_does_not_read_the_route () =
+let operator_slack_turn_rechecks_owner () =
   with_installation (fun t ->
-    ignore (t : F.t);
-    check string "the Admin's DM" "fleet" (turn_owner ~route:(dm_route "U0ADMIN1") operator_keeper))
+    let run () = turn_owner ~route:(dm_route "U0ADMIN1") operator_keeper in
+    check string "the registered owner" "fleet" (run ());
+    link t ~person:t.admin_user_id ~account:"U0ALSOADMIN";
+    check string "another linked account" "refused"
+      (turn_owner ~route:(dm_route "U0ALSOADMIN") operator_keeper);
+    ignore (get (Authz_slack_link.unlink t.zone ~person:t.admin_user_id
+      (get (Authz_types.Slack_link_id.of_string "link-u0admin1"))));
+    check string "owner disconnected while queued" "refused" (run ());
+    check bool "the first registration stays reserved" true
+      (Result.is_error (Authz_slack_link.register_owner t.zone ~person:t.admin_user_id
+        ~engine_name:(get (Authz_types.Engine_name.of_string operator_keeper))
+        ~draw:(fun () -> "another-link") (proof "U0ALSOADMIN"))))
 ;;
 
 (* ---- who wrote: Outside_text_writer on the same zone ---- *)
@@ -471,7 +498,7 @@ let slack account : W.identity = L.Slack_account (Some team, account)
 
 let writers (t : F.t) ?(environment = Runtime_account_access.Multi_account_zone t.zone) ~keeper
     principal identities =
-  let facts = W.read_facts environment ~keeper ~place:in_general in
+  let facts = W.read_facts environment ~keeper in
   List.map (fun identity -> W.writer_label (W.writer facts principal identity)) identities
 ;;
 
@@ -569,7 +596,6 @@ let a_link_that_may_not_act_is_a_stranger () =
       (writers t ~keeper:operator_keeper (L.Person t.player_user_id) [ slack "U0PLAYER1" ]);
     let facts =
       W.read_facts (Runtime_account_access.Multi_account_zone t.zone) ~keeper:operator_keeper
-        ~place:in_general
     in
     check bool "and the fact names them" true
       (names_person facts ~user:"U0PLAYER1" t.player_user_id));
@@ -583,7 +609,6 @@ let a_link_that_may_not_act_is_a_stranger () =
     in
     let facts =
       W.read_facts (Runtime_account_access.Multi_account_zone t.zone) ~keeper:person_keeper
-        ~place:in_general
     in
     check bool "a held unlink names its person" true
       (names_person facts ~user:"U0MEMBER1" t.worker_user_id);
@@ -657,7 +682,7 @@ let in_slack channel_id =
    person and the Keeper's own line name nobody a link could find. *)
 let a_stored_line_names_its_writer () =
   with_installation (fun t ->
-    grant t ~author:t.admin_user_id ~keeper:operator_keeper general_subject;
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0STRANGER");
     let slack ~id ?(channel = general) ?(sender = Some team) account =
       append_row t ~id ?sender_workspace_id:sender ~surface:(in_slack channel)
         ~speaker:(connector_speaker account) ()
@@ -697,7 +722,6 @@ let a_stored_line_names_its_writer () =
     in
     let facts =
       W.read_facts (Runtime_account_access.Multi_account_zone t.zone) ~keeper:operator_keeper
-        ~place:A.Direct_message
     in
     let writer (m : Keeper_chat_store.chat_message) =
       match Keeper_surface_read.row_writer ~facts ~principal:(L.Person t.admin_user_id) m with
@@ -706,7 +730,7 @@ let a_stored_line_names_its_writer () =
     in
     check (list string) "each line"
       [ "admin=principal"; "member=linked_person"; "guest-here=guest"
-      ; "guest-elsewhere=stranger"; "admin-no-workspace=unknown"; "admin-connect=stranger"
+      ; "guest-elsewhere=guest"; "admin-no-workspace=unknown"; "admin-connect=stranger"
       ; "discord=stranger"; "dashboard=unknown"; "dashboard-admin=principal"
       ; "dashboard-member=linked_person" ]
       (List.map writer rows);
@@ -995,7 +1019,7 @@ let () =
     ; ( "guest"
       , [ test_case "which refusals fall through" `Quick
             only_two_refusals_fall_through_to_a_guest_grant
-        ; test_case "a channel grant" `Quick a_channel_grant_lets_its_writers_in
+        ; test_case "a channel grant" `Quick a_channel_does_not_admit_its_writers
         ] )
     ; ( "keeper_access"
       , [ test_case "as their session" `Quick a_linked_person_is_judged_as_their_session ] )
@@ -1004,7 +1028,7 @@ let () =
         ; test_case "anyone else" `Quick an_account_that_is_not_the_owner_starts_no_turn
         ; test_case "unlinked while queued" `Quick an_unlink_while_the_message_waits_stops_the_turn
         ; test_case "a guest" `Quick a_guest_s_message_starts_no_turn
-        ; test_case "an Operator Keeper" `Quick an_operator_keeper_s_turn_does_not_read_the_route
+        ; test_case "an Operator Keeper" `Quick operator_slack_turn_rechecks_owner
         ] )
     ; ( "writer"
       , [ test_case "a mixed thread" `Quick a_mixed_thread_names_each_writer

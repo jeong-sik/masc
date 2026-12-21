@@ -1,0 +1,38 @@
+
+type binding =
+| Vacant
+| Same_account
+| Different_account
+
+type registration =
+| Bind
+| Refuse
+
+val register : bool -> binding -> registration
+
+type invitation =
+| No_code
+| Another_owner_link
+| Held
+| Current
+
+val guest_permitted : bool -> invitation -> bool
+
+type role =
+| Owner
+| Code_guest
+| Outside
+
+type surface =
+| Conversation
+| Observation
+| Management
+
+type route =
+| Owner_turn
+| Isolated_reply
+| Decline
+
+val route_for : role -> surface -> route
+
+val resume_guest : role -> bool -> bool

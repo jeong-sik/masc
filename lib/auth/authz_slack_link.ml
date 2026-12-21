@@ -55,6 +55,24 @@ let link zone ~person ~draw account =
   go attempts
 ;;
 
+let register_owner zone ~person ~engine_name ~draw identity =
+  let team_id = Oidc_slack.team_id identity in
+  let slack_user_id = Oidc_slack.slack_user_id identity in
+  (* A prior account link can be reused only by the same verified author.
+     The writer compares the current account and the first registration
+     under its lock, including if this snapshot was superseded. *)
+  let links = (Authz_zone.snapshot zone).state.slack_links in
+  let* link_id =
+    match Authz_slack_link_state.link_of_account links ~team_id ~slack_user_id with
+    | Some (id, _) -> Ok id
+    | None -> Result.map_error (fun e -> Id_not_drawn e) (Slack_link_id.of_string (draw ()))
+  in
+  let event =
+    Authz_slack_link_event.Registered { engine_name; link_id; user_id = person; team_id; slack_user_id }
+  in
+  Result.map (fun (_ : Authz_zone.committed) -> link_id) (commit zone ~person event)
+;;
+
 let unlink zone ~person link_id =
   Result.map
     (fun (_ : Authz_zone.committed) -> ())

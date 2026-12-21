@@ -23,6 +23,8 @@ let dashboard_path = "/dashboard#/account/slack"
 let return_path = function
   | T.Slack_link.Page -> page_path
   | T.Slack_link.Dashboard -> dashboard_path
+  | T.Slack_link.Keeper name ->
+    "/dashboard#/keepers/" ^ Uri.pct_encode (Authz_types.Engine_name.to_string name) ^ "/config?section=connections"
 ;;
 
 let html_type = "content-type", "text/html; charset=utf-8"
@@ -228,7 +230,7 @@ let page routes ~nonce =
            "\n"
            [ R.card
                [ "<h1>Slack 계정 연결</h1>"
-               ; "<p>Slack 계정을 내 계정에 연결하면, Slack에서 Keeper에게 말을 걸 때 내 계정으로 답해요.</p>"
+               ; "<p>Slack 계정을 내 계정에 연결합니다. Keeper 주인 인증은 해당 Keeper 설정에서 진행하세요.</p>"
                ; "<p id=\"none\" class=\"hint\">연결된 Slack 계정이 없어요.</p>"
                ; "<ul id=\"links\" class=\"notes\"></ul>"
                ; "<p><button id=\"connect\" type=\"button\" class=\"primary block\" hidden>Slack 계정 연결하기</button></p>"

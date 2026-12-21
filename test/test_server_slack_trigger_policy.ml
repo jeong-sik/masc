@@ -2423,8 +2423,16 @@ let unused_approval_dispatch _ =
       ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content:_ ->
     fail "tool approval clicks start no turn"
 
-let test_tool_approval_authorized_approve_and_deny () =
+let with_approval_owner f =
   with_slack_owners @@ fun env sw base ->
+  Masc_test_rbac_fixture.with_fixture ~operator_keepers:[ "luna"; "sol" ] @@ fun fixture ->
+  List.iter (fun keeper ->
+    ignore (Masc_test_rbac_fixture.register_slack_owner fixture ~keeper
+      ~owner:fixture.admin_user_id ~team:"T123" ~user:"U0OPERATOR")) [ "luna"; "sol" ];
+  f env sw base
+
+let test_tool_approval_authorized_approve_and_deny () =
+  with_approval_owner @@ fun env sw base ->
   let clock = Eio.Stdenv.clock env in
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let run_case decision expected_outcome expected_label approval_id =
@@ -2454,7 +2462,6 @@ let test_tool_approval_authorized_approve_and_deny () =
            G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
              ~deliver:(fun () -> fail "tool approval delivers no reply")
              ~approval_registry:registry ~approval_late_store:late
-             ~approval_trigger_policy:(Gw.User_only "U0OPERATOR")
              ~approval_operator_keeper_authorized:true
              ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
                edits := (channel_id, ts, text, blocks) :: !edits;
@@ -2472,7 +2479,7 @@ let test_tool_approval_authorized_approve_and_deny () =
                 ; keeper_name = "luna"
                 ; approval_id
                 ; decision
-                ; team_id = Some "T123"; user_team_id = None
+                ; team_id = Some "T123"; user_team_id = Some "T123"
                 })
          in
          expect_ingress (click ());
@@ -2506,7 +2513,7 @@ let test_tool_approval_authorized_approve_and_deny () =
     "거절됨" "ap-auth-deny"
 
 let test_tool_approval_bystander_refused_and_requester_still_settles () =
-  with_slack_owners @@ fun env sw base ->
+  with_approval_owner @@ fun env sw base ->
   let clock = Eio.Stdenv.clock env in
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let registry = Keeper_tool_approval_registry.create () in
@@ -2532,11 +2539,10 @@ let test_tool_approval_bystander_refused_and_requester_still_settles () =
   Fun.protect
     ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
     (fun () ->
-       let click ~policy ~operator_keeper_authorized ~user_id decision =
+       let click ~operator_keeper_authorized ~user_id decision =
          G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
            ~deliver:(fun () -> fail "tool approval delivers no reply")
            ~approval_registry:registry ~approval_late_store:late
-           ~approval_trigger_policy:policy
            ~approval_operator_keeper_authorized:operator_keeper_authorized
            ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
              edits := (channel_id, ts, text, blocks) :: !edits;
@@ -2554,26 +2560,26 @@ let test_tool_approval_bystander_refused_and_requester_still_settles () =
               ; keeper_name = "luna"
               ; approval_id
               ; decision
-              ; team_id = Some "T123"; user_team_id = None
+              ; team_id = Some "T123"; user_team_id = Some "T123"
               })
        in
        (* External requester under Mention_or_thread MUST NOT self-approve. *)
        (match
-          click ~policy:Gw.Mention_or_thread ~operator_keeper_authorized:true
+          click ~operator_keeper_authorized:true
             ~user_id:"U_REQ" Slack_tool_approval.Approve
         with
         | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
         | Ok _ | Error _ -> fail "external user self-approval must fail closed");
        (* Bystander under User_only MUST NOT settle. *)
        (match
-          click ~policy:(Gw.User_only "U0OPERATOR") ~operator_keeper_authorized:true
+          click ~operator_keeper_authorized:true
             ~user_id:"U_BYSTANDER" Slack_tool_approval.Approve
         with
         | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
         | Ok _ | Error _ -> fail "bystander click must be ignored");
-       (* Global User_only operator MUST NOT settle a Person Keeper. *)
+       (* Registered owner MUST NOT settle a Person Keeper. *)
        (match
-          click ~policy:(Gw.User_only "U0OPERATOR") ~operator_keeper_authorized:false
+          click ~operator_keeper_authorized:false
             ~user_id:"U0OPERATOR" Slack_tool_approval.Approve
         with
         | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
@@ -2585,9 +2591,9 @@ let test_tool_approval_bystander_refused_and_requester_still_settles () =
          (List.length !edits);
        check int "ephemeral refusal sent to each unauthorized clicker" 3
          (List.length !ephemerals);
-       (* Configured User_only operator on Operator Keeper settles the wait. *)
+       (* Registered owner on Operator Keeper settles the wait. *)
        expect_ingress
-         (click ~policy:(Gw.User_only "U0OPERATOR") ~operator_keeper_authorized:true
+         (click ~operator_keeper_authorized:true
             ~user_id:"U0OPERATOR" Slack_tool_approval.Approve);
        check bool "configured operator settles the wait" true
          (Eio.Promise.await outcome_p
@@ -2596,8 +2602,8 @@ let test_tool_approval_bystander_refused_and_requester_still_settles () =
        drain_keeper_lane ingress ~keeper_name:"luna";
        check int "chat.update ran once for authorized operator" 1 (List.length !edits))
 
-let test_tool_approval_user_only_and_fail_closed_unattributed () =
-  with_slack_owners @@ fun env sw base ->
+let test_tool_approval_uses_registered_owner () =
+  with_approval_owner @@ fun env sw base ->
   let clock = Eio.Stdenv.clock env in
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let registry = Keeper_tool_approval_registry.create () in
@@ -2625,11 +2631,10 @@ let test_tool_approval_user_only_and_fail_closed_unattributed () =
   Fun.protect
     ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
     (fun () ->
-       let click ~policy ?(operator_keeper_authorized = true) ~user_id () =
+       let click ?(operator_keeper_authorized = true) ~user_id () =
          G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
            ~deliver:(fun () -> fail "no reply")
            ~approval_registry:registry ~approval_late_store:late
-           ~approval_trigger_policy:policy
            ~approval_operator_keeper_authorized:operator_keeper_authorized
            ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
              edits := (channel_id, ts, text, blocks) :: !edits;
@@ -2647,20 +2652,20 @@ let test_tool_approval_user_only_and_fail_closed_unattributed () =
               ; keeper_name = "luna"
               ; approval_id
               ; decision = Slack_tool_approval.Approve
-              ; team_id = Some "T123"; user_team_id = None
+              ; team_id = Some "T123"; user_team_id = Some "T123"
               })
        in
-       (match click ~policy:Gw.Mention_or_thread ~user_id:"U_ANY" () with
+       (match click ~user_id:"UUNKNOWN" () with
         | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
         | Ok _ | Error _ -> fail "Mention_or_thread must fail closed");
-       (match click ~policy:Gw.All ~user_id:"U_ANY" () with
+       (match click ~user_id:"U_ANY" () with
         | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
         | Ok _ | Error _ -> fail "All must fail closed");
-       (match click ~policy:(Gw.User_only "U0OPERATOR") ~user_id:"U_OTHER" () with
+       (match click ~user_id:"U_OTHER" () with
         | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
         | Ok _ | Error _ -> fail "non-operator must fail under User_only");
        (match
-          click ~policy:(Gw.User_only "U0OPERATOR") ~operator_keeper_authorized:false
+          click ~operator_keeper_authorized:false
             ~user_id:"U0OPERATOR" ()
         with
         | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
@@ -2671,8 +2676,8 @@ let test_tool_approval_user_only_and_fail_closed_unattributed () =
        check int "no chat.update while unauthorized" 0 (List.length !edits);
        check int "ephemeral refusal sent for every unauthorized click" 4
          (List.length !ephemerals);
-       expect_ingress (click ~policy:(Gw.User_only "U0OPERATOR") ~user_id:"U0OPERATOR" ());
-       check bool "configured User_only operator settles the wait" true
+       expect_ingress (click ~user_id:"U0OPERATOR" ());
+       check bool "registered owner settles the wait" true
          (Eio.Promise.await outcome_p
           = Keeper_tool_approval_registry.Answered
               Keeper_tool_approval_registry.Approve);
@@ -2680,7 +2685,7 @@ let test_tool_approval_user_only_and_fail_closed_unattributed () =
        check int "chat.update ran once for operator" 1 (List.length !edits))
 
 let test_tool_approval_app_channel_keeper_and_spoof_guards () =
-  with_slack_owners @@ fun env sw base ->
+  with_approval_owner @@ fun env sw base ->
   let clock = Eio.Stdenv.clock env in
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let registry = Keeper_tool_approval_registry.create () in
@@ -2710,7 +2715,6 @@ let test_tool_approval_app_channel_keeper_and_spoof_guards () =
            ~approval_id ~user_id () =
          G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app ~deliver:(fun () -> fail "no reply")
            ~approval_registry:registry ~approval_late_store:late
-           ~approval_trigger_policy:(Gw.User_only "U0OPERATOR")
            ~approval_operator_keeper_authorized:true
            ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
              edits := (channel_id, ts, text, blocks) :: !edits;
@@ -2728,7 +2732,7 @@ let test_tool_approval_app_channel_keeper_and_spoof_guards () =
               ; keeper_name
               ; approval_id
               ; decision = Slack_tool_approval.Approve
-              ; team_id = Some "T123"; user_team_id = None
+              ; team_id = Some "T123"; user_team_id = Some "T123"
               })
        in
        (* A click naming sol from another channel -> rejected. *)
@@ -2784,7 +2788,7 @@ let test_tool_approval_app_channel_keeper_and_spoof_guards () =
        check int "chat.update ran once via the Keeper's app" 1 (List.length !edits))
 
 let test_tool_approval_late_answer_remembered () =
-  with_slack_owners @@ fun env sw base ->
+  with_approval_owner @@ fun env sw base ->
   let clock = Eio.Stdenv.clock env in
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let registry = Keeper_tool_approval_registry.create () in
@@ -2811,7 +2815,6 @@ let test_tool_approval_late_answer_remembered () =
          G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
            ~deliver:(fun () -> fail "no reply")
            ~approval_registry:registry ~approval_late_store:late
-           ~approval_trigger_policy:(Gw.User_only "U0OPERATOR")
            ~approval_operator_keeper_authorized:true
            ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
              edits := (channel_id, ts, text, blocks) :: !edits;
@@ -2828,7 +2831,7 @@ let test_tool_approval_late_answer_remembered () =
               ; keeper_name = "luna"
               ; approval_id
               ; decision = Slack_tool_approval.Approve
-              ; team_id = Some "T123"; user_team_id = None
+              ; team_id = Some "T123"; user_team_id = Some "T123"
               })
        in
        expect_ingress (send_click ());
@@ -2945,8 +2948,8 @@ let () =
             test_tool_approval_authorized_approve_and_deny
         ; test_case "unauthorized bystander in a channel cannot settle" `Quick
             test_tool_approval_bystander_refused_and_requester_still_settles
-        ; test_case "User_only operator and fail-closed unattributed approval" `Quick
-            test_tool_approval_user_only_and_fail_closed_unattributed
+        ; test_case "only the registered owner approves" `Quick
+            test_tool_approval_uses_registered_owner
         ; test_case "app, channel, keeper, and message_ts spoof guards" `Quick
             test_tool_approval_app_channel_keeper_and_spoof_guards
         ; test_case "late Slack click after timeout remembers once for retry" `Quick

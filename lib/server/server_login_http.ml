@@ -500,18 +500,12 @@ let slack_guest_routes login =
           ~scope:Keeper_access_scope.Private_mutate
           ~keeper:(Authz_types.Engine_name.to_string engine_name))
   ; codes = Server_slack_guest_codes.store
-  ; reach = Server_slack_guest_reach.of_keeper
   }
 ;;
 
 let list_slack_guests t request reqd =
   with_browser request reqd (fun browser ->
     respond reqd (Slack_guest_routes.list t browser ~query:(query_of request)))
-;;
-
-let grant_slack_guest t request reqd =
-  with_browser request reqd (fun browser ->
-    with_body reqd (fun body -> respond reqd (Slack_guest_routes.grant t browser ~body)))
 ;;
 
 let revoke_slack_guest t request reqd =
@@ -529,7 +523,6 @@ let slack_guest_code t request reqd =
 let add_slack_guest_routes t router =
   router
   |> Server_route.get access Slack_guest_routes.path (list_slack_guests t)
-  |> Server_route.post access Slack_guest_routes.path (grant_slack_guest t)
   |> Server_route.prefix_delete access Slack_guest_routes.entry_prefix (revoke_slack_guest t)
   |> Server_route.post access Slack_guest_routes.code_path (slack_guest_code t)
 ;;

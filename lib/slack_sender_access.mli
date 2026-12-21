@@ -2,7 +2,7 @@
    make that Keeper answer. A wrong answer runs a turn with the authority of
    a Keeper for someone masc does not know. *)
 
-(** Who a Keeper answers through a Slack app (user decision 2026-12-14): a
+(** Owner turns require the first Keeper-specific OAuth registration and a
     Slack account a live link names ({!Authz_slack_link.owner}), whose masc
     person may send the Keeper a turn as on the dashboard: the person holds
     the permission the dashboard's turn route needs
@@ -15,14 +15,9 @@
     The gateway reads the sender's workspace from the event; the workspace
     the app was installed in is not the sender's in a Slack Connect channel.
 
-    A Slack person the Keeper does not answer as a masc person may still be
-    its guest (RFC a-keeper-answers-its-slack-guests §3.1): the owner of the
-    Keeper let the person, or the channel they write in, talk to it
-    ({!Authz_slack_guest.admits}). Only an account no live link names, and a
-    linked person the Keeper refuses, are asked that. Every other refusal
-    stands: a held unlink, a disabled person or one whose revocation is held,
-    and a person the Admin left without the turn permission are not let in
-    through a guest grant.
+    An account with no owner authority needs a personal, redeemed
+    invitation. No public-channel membership can grant access. An inactive
+    principal, a held revocation or loss of turn permission remains a refusal.
 
     One judgment reads the zone once and judges the link, the Keeper and the
     guest grant on that one snapshot. *)
@@ -69,20 +64,23 @@ type decision =
       }
       (** Not linked, or linked to a person the Keeper refuses, and no guest
           grant lets the account in. *)
-  | Links_not_in_force
-      (** The installation does not run with accounts ([Off] or
-          [Not_bootstrapped]), or the process is a test with operator
-          access: the Keeper answers as it did before links. *)
+  | Test_operator
+      (** Only under the explicit test operator environment. Production
+          without an authoritative account snapshot cannot grant access. *)
   | Zone_uncertain of Authz_zone.uncertain
       (** No decision can rest on the zone now; the event is refused so that
           Slack sends it again. *)
   | No_access_environment
       (** The process published no access to judge with. *)
 
+(** Project the trusted decision to the role accepted by the extracted
+    connector policy. All refusal and unknown states have no authority. *)
+val role : decision -> Connector_laws.role
+
 (** A short code for a log line. It names no person and no text. *)
 val decision_code : decision -> string
 
-(** Where the event was written, for a grant of a channel. *)
+(** Where the app received the message. Only DMs can redeem codes. *)
 type place =
   | Direct_message
       (** A direct message with the app, or a message in the app's Messages
@@ -106,16 +104,8 @@ val account :
   sender_user_id:string ->
   (Authz_types.Slack_team_id.t * Authz_types.Slack_user_id.t) option
 
-(** The channel a grant of a channel names: [None] for a direct message, a
-    workspace that is [None] and ids outside Slack's alphabet. *)
-val granted_channel : place -> Authz_slack_guest.channel option
-
-(** [decide environment ~keeper ~sender_team_id ~sender_user_id ~place]
-    judges the sender of one Slack event for the Keeper of engine name
-    [keeper]. [sender_team_id] is the sender's own workspace as the event
-    names it: a grant of a person names it with the person's id. A grant of
-    a channel names [place]'s workspace and channel. A workspace that is
-    [None], or an id that is not Slack's, matches no grant. *)
+(** The writer's team and account determine admission. The place is
+    relevant only to registration and routing, never proof of identity. *)
 val decide
   :  Runtime_account_access.keeper_access_environment
   -> keeper:string
@@ -138,12 +128,7 @@ type givers =
           or the zone cannot be read now. The writer is then told to ask
           the Keeper's owner, unnamed. *)
 
-(** For the Keeper of engine name [keeper]: for each person who may grant
-    its guests ({!Authz_slack_guest.granters}), each account in the
-    workspace [team_id] that a live link lets act as them
-    ({!Authz_slack_link.owner}), in the order of those people. A mention
-    names an account of the workspace it is written in, so another
-    workspace's accounts are left out. *)
+(** Only the current owner account is mentioned, and only within its team. *)
 val guest_code_givers
   :  Runtime_account_access.keeper_access_environment
   -> keeper:string

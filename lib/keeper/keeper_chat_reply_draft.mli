@@ -52,6 +52,15 @@ val stable_preview : t -> string
 (** The same prefix from the live draft. A long open token is never
     concatenated or scanned again to find the previous delimiter. *)
 
+val preview_response : t -> Keeper_chat_events.text_response option
+(** Owner of the open preview. [None] after a tool call or attempt restart
+    until the next admitted text. *)
+
+val selected_response : t -> Keeper_chat_events.text_response option
+(** Owner of streamed text selected by {!final}. The terminal scope picks
+    the open provider response, including its generation. [None] for a
+    status, a silent turn or a reply with no matching stream. *)
+
 val final : t -> Keeper_chat_blocks.connector_projection option
 (** What the channel keeps when the run finishes.
 

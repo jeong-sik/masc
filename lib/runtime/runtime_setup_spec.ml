@@ -660,7 +660,7 @@ let matches_existing_selection spec (config:Runtime_schema.config) =
           (* An unspecified operator setting reuses the saved value rather
              than refusing the match, as the interface documents. *)
           && (spec.reasoning_effort=None
-              || Runtime_binding_effort.declared binding model = spec.reasoning_effort)
+              || Runtime_binding_effort.for_setup binding model = spec.reasoning_effort)
           && matches_image_input))
 let render_json value = `Assoc ["runtime_id",`String value.runtime_id;"runtime_toml",`String value.runtime_toml]
 

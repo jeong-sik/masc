@@ -91,7 +91,7 @@ let defaults_by_provider config =
       match provider.transport with
       | Cli _ -> None
       | Http endpoint ->
-        let effort = Runtime_binding_effort.declared binding model in
+        let effort = Runtime_binding_effort.for_setup binding model in
         Some (provider, endpoint, model.api_name, effort))
   |> Index.make ~key:(fun ((provider : Runtime_schema.provider), _, _, _) -> provider.id)
 ;;

@@ -448,7 +448,7 @@ max-context = 8192
 
 let test_catalog_effort_comes_from_matching_declarations () =
   let open Yojson.Safe.Util in
-  let effort ?(url="https://openrouter.ai/api/v1") declarations =
+  let effort ?(url="https://openrouter.ai/api/v1") ?(toggle="") declarations =
     let text = Printf.sprintf {|
 [providers.openrouter]
 protocol = "openai-compatible-http"
@@ -456,10 +456,11 @@ endpoint = "%s"
 [models.first]
 api-name = "deepseek/deepseek-v4-flash"
 reasoning-effort = "high"
+%s
 [models.second]
 api-name = "deepseek/deepseek-v4-flash"
 %s
-|} url declarations in
+|} url toggle declarations in
     let defaults = Runtime_toml.parse_string text |> Result.get_ok in
     let rows = Runtime_wizard_inventory.provider_model_rows ~defaults "openrouter" |> Result.get_ok in
     rows |> to_list |> List.find (fun row ->
@@ -469,6 +470,11 @@ api-name = "deepseek/deepseek-v4-flash"
   let check = Alcotest.(check (option string)) in
   check "no binding means no preferred effort" None (effort "");
   check "accepted override" (Some "low") (effort "[openrouter.first]\neffort = \"low\"");
+  check "disabled thinking cannot suggest high" None
+    (effort ~toggle:"thinking-support = false" "[openrouter.first]");
+  check "a conflicting alias cannot be discarded" None
+    (effort ~toggle:"thinking-support = false"
+       "[openrouter.second]\neffort = \"high\"\n[openrouter.first]");
   check "unsupported override" None (effort "[openrouter.first]\neffort = \"ultra\"");
   check "different endpoint" None (effort ~url:"https://other.invalid/v1" "[openrouter.first]");
   check "disabled row has no vote" (Some "high")
@@ -741,7 +747,18 @@ let test_explicit_no_effort_round_trip () =
   Alcotest.(check (option bool)) "does not request explicit thinking"
     (Some false) (Runtime_schema.thinking_request model);
   Alcotest.(check bool) "disable value is still present"
-    true (model.reasoning_effort = Some Llm_provider.Reasoning_effort.None_)
+    true (model.reasoning_effort = Some Llm_provider.Reasoning_effort.None_);
+  let high = parse_setup input in
+  let config = {config with bindings =
+    List.map (fun (b : Runtime_schema.binding) -> {b with effort=Some High}) config.bindings}
+  in
+  let matches model =
+    Runtime_setup_spec.matches_existing_selection high {config with models=[model]}
+  in
+  Alcotest.(check bool) "binding effort alone cannot override a disabled wire"
+    false (matches model);
+  Alcotest.(check bool) "an enabled request honors the same binding"
+    true (matches {model with thinking_support=Some true})
 ;;
 
 let test_named_catalog_selection_reaches_native_rendering () =

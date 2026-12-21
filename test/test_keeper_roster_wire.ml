@@ -1403,6 +1403,105 @@ let test_active_turn_is_read_live () =
   check string "after owners alpha is ready" "KeeperTurnReady"
     (typename_of_turn (List.assoc "alpha" after))
 
+(* [activeTurn] follows the owner, not the row. [delta]'s row is Unreadable,
+   yet its owner is installed and holds a turn, so it answers Ready with that
+   turn. [gamma] is declared and has no owner: Unavailable. [zeta]'s stored
+   metadata names [alpha]: zeta's owner is fenced, so zeta is Unavailable
+   under its own name, and alpha's owner, which holds a turn too, is never
+   read for it. The field's description says this rule. *)
+let test_active_turn_follows_the_owner () =
+  with_workspace ~seed:seed_node_cases @@ fun ~env:_ ~sw ~config ~fx ~instance ~router:_ ->
+  with_no_pending_confirms @@ fun () ->
+  let caller = Masc_test_deps.operator_caller () in
+  install_owners ~sw config;
+  let base_path = config.Workspace.base_path in
+  let release, allow_release = Eio.Promise.create () in
+  let hold_turn keeper_name =
+    let owner =
+      match Keeper_owner_registry.get ~base_path ~keeper_name with
+      | Ok owner -> owner
+      | Error error -> fail (Keeper_owner_registry.lookup_error_to_string error)
+    in
+    let entered, enter = Eio.Promise.create () in
+    Eio.Fiber.fork ~sw (fun () ->
+      match
+        Keeper_owner.run_maintenance_if_idle owner (fun () ->
+          Eio.Promise.resolve enter ();
+          Eio.Promise.await release)
+      with
+      | Ok (`Ran ()) -> ()
+      | Ok (`Busy _) -> fail (keeper_name ^ " owner was busy")
+      | Error error -> fail (Keeper_owner.error_to_string error));
+    Eio.Promise.await entered;
+    match Keeper_owner.turn_in_flight owner with
+    | Some turn ->
+        (Keeper_owner.chat_control_token owner,
+         Keeper_interrupt_token.to_string turn.interrupt_token)
+    | None -> fail (keeper_name ^ " holds no turn")
+  in
+  let delta_token, delta_turn = hold_turn "delta" in
+  let alpha_token, alpha_turn = hold_turn "alpha" in
+  Fun.protect ~finally:(fun () -> Eio.Promise.resolve allow_release ()) @@ fun () ->
+  let page =
+    graphql_json ~config ~fx ~instance ~caller
+      ("{ keepers(fresh: true) { members { name observation { __typename } activeTurn { "
+       ^ turn_selection ^ " } } } }")
+  in
+  check (list string) "no errors" [] (error_messages page);
+  let members = assoc_list "members" (data_member "keepers" page) in
+  let open Yojson.Safe.Util in
+  let member_named name = row_named members name in
+  let row_of name = member_named name |> member "observation" |> member "__typename" |> to_string in
+  let turn_of name = member_named name |> member "activeTurn" in
+  check string "delta's row is unreadable" "KeeperRosterUnreadable" (row_of "delta");
+  check string "delta's owner answers" "KeeperTurnReady" (typename_of_turn (turn_of "delta"));
+  check (option string) "with delta's chat control" (Some delta_token)
+    (turn_of "delta" |> member "chatControlToken" |> to_string_option);
+  check (option string) "and delta's turn" (Some delta_turn)
+    (turn_of "delta" |> member "turn" |> member "interruptToken" |> to_string_option);
+  check string "gamma is declared" "KeeperRosterDeclared" (row_of "gamma");
+  check string "gamma has no owner" "Keeper owner not found: gamma"
+    (turn_of "gamma" |> member "detail" |> to_string);
+  check string "zeta's row is unreadable" "KeeperRosterUnreadable" (row_of "zeta");
+  check string "zeta answers under its own name, without an owner"
+    (Yojson.Safe.to_string
+       (`Assoc
+         [ "keeperName", `String "zeta"
+         ; "detail", `String "Keeper owner unavailable: zeta"
+         ]))
+    (Yojson.Safe.to_string
+       (`Assoc
+         [ "keeperName", turn_of "zeta" |> member "keeperName"
+         ; "detail", turn_of "zeta" |> member "detail"
+         ]));
+  let zeta = Yojson.Safe.to_string (turn_of "zeta") in
+  List.iter
+    (fun (label, text) ->
+       check bool ("zeta does not carry alpha's " ^ label) false (mentions ~sub:text zeta))
+    [ "chat control", alpha_token; "turn", alpha_turn ];
+  check (option string) "alpha keeps its own turn" (Some alpha_turn)
+    (turn_of "alpha" |> member "turn" |> member "interruptToken" |> to_string_option);
+  List.iter
+    (fun name ->
+       let node =
+         graphql_json ~config ~fx ~instance ~caller
+           ~variables_json:(`Assoc [ "id", `String (keeper_id_of name) ])
+           node_turn_query
+       in
+       check string (name ^ " node answers as the page")
+         (Yojson.Safe.to_string (turn_of name))
+         (Yojson.Safe.to_string (data_member "node" node |> member "activeTurn")))
+    [ "delta"; "gamma"; "zeta" ];
+  let description =
+    graphql_json ~config ~fx ~instance ~caller
+      {|{ __type(name: "Keeper") { fields { name description } } }|}
+    |> data_member "__type" |> member "fields" |> to_list
+    |> List.find (fun field -> member "name" field = `String "activeTurn")
+    |> member "description" |> to_string
+  in
+  check bool "the description says the turn follows the owner" true
+    (mentions ~sub:"follows the Keeper's owner, not its roster row" description)
+
 let () =
   run "keeper_roster_wire"
     [ "wire", [ test_case "REST, MCP and GraphQL roster bytes" `Quick test_wire_bytes ]
@@ -1431,4 +1530,6 @@ let () =
       ; test_case "a refusal is a member, no judge or census is an error" `Quick
           test_active_turn_refusal_and_failures
       ; test_case "activeTurn is read for the request, not the cached page" `Quick
-          test_active_turn_is_read_live ] ]
+          test_active_turn_is_read_live
+      ; test_case "activeTurn follows the owner, not the row" `Quick
+          test_active_turn_follows_the_owner ] ]

@@ -1703,6 +1703,15 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
             ~args:Arg.[]
             ~resolve:(fun _ (k : keeper) -> inject_roster_row k.observation)
         ; Schema.io_field "activeTurn"
+            ~doc:
+              "This Keeper's turn, as Query.keeperTurns gives it. It follows \
+               the Keeper's owner, not its roster row: a Keeper whose owner is \
+               installed answers KeeperTurnReady even when its row is \
+               KeeperRosterUnreadable. KeeperTurnUnavailable means no owner \
+               answers for this name: none is installed, as for a Keeper only \
+               declared, or its stored metadata names another Keeper. \
+               KeeperTurnRefused means the caller may not read this Keeper's \
+               turns. A field error means the turn census could not be read."
             ~typ:turn_entry_union
             ~args:Arg.[]
             ~resolve:(fun _ (k : keeper) ->

@@ -620,6 +620,32 @@ class TimedNotices(test_radio_reserve.ReserveStation):
             self.assertTrue(self.observe().world.occurrence.paid)
         check.assert_not_called()
 
+    def test_overlapping_local_minutes_keep_the_station_window_independent_of_clip_order(self):
+        self.use(timed_minutes=[30, 59])
+        path = self.home / "station.toml"
+        path.write_text(path.read_text().replace("Asia/Seoul", "Australia/Lord_Howe"))
+        self.config.reload_strict()
+        now = datetime(2026, 10, 4, 2, 30, 5, tzinfo=self.config.station.tz())
+        self.now = now.timestamp()
+        self.reel()
+        self.campaign(minute=30)
+        self.add_clip(StationClip("A", "A", "station-spot-a.mp3", 9, None, Rotation("ad", minute=59)))
+        reel = self.air.breaks
+        self.assertEqual(len(list(reel.bookings("main", self.now, now.tzinfo,
+                                               self.config.station.timed_window_seconds))), 2)
+        for clips in [reel.short, list(reversed(reel.short))]:
+            self.air.breaks = StationBreaks(self.store.audio_dir, clips + reel.music)
+            reading = self.observe()
+            self.assertEqual(reading.world.occurrence.slot, now.replace(second=0).timestamp())
+            self.assertTrue(reading.world.occurrence.paid)
+        # A spot booked for the earlier minute can start inside the newer
+        # window. That start has served the station window as well.
+        play = self.store.enqueue_segment(kind=SegmentKind.SPOT, speaker="station", duration=9,
+                                          audio_file="station-spot-a.mp3", now=self.now)
+        earlier = now.replace(hour=1, minute=59, second=0).timestamp()
+        self.store.record_station_play(self.store.start_segment(play["id"], self.now), "ad", earlier, None)
+        self.assertEqual(self.observe().served, now.replace(second=0).timestamp())
+
     def test_individual_bookings_only_count_the_fitting_occurrence(self):
         self.use(timed_minutes=[])
         self.now = _kst_ts(23, 59) + 51

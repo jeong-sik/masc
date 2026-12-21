@@ -330,6 +330,66 @@ let test_settlement_is_announced () =
           (scope = `Operation { Sse_event.Types.keeper_name = keeper; operation_id })
       | heard -> failf "expected one announcement, heard %d" (List.length heard)))
 
+(* A delivered reply joins the answered conversation once, as the row the
+   Keeper's account posted and the operator wrote. A reply Discord refused
+   writes nothing there. *)
+let test_delivered_reply_joins_the_conversation () =
+  with_root (fun root ->
+    let operator =
+      match Authz_types.User_id.of_string "operator-1" with
+      | Ok id -> id
+      | Error error -> fail (Authz_id.error_to_string error)
+    in
+    let rows () =
+      match Keeper_chat_store.load_captured_result ~base_dir:root ~keeper_name:keeper
+              ~select:(fun _ -> true) with
+      | Ok rows -> List.map Keeper_chat_store.captured_row_message rows
+      | Error _ -> fail "the chat store did not return the rows"
+    in
+    let reply ~sw ~send json =
+      Reply.submit ~sw ~root ~base_path:root ~actor:"operator-1" ~operator
+        ~conversation_id:"discord:110" ~resolve_origin ~binding_allows:bound ~send json
+    in
+    let delivered ~channel_id:_ ~message_id:_ ~content:_ ~attachments:_ = Ok "330" in
+    Eio.Switch.run (fun sw ->
+      check string "admission" "sending" (reply ~sw ~send:delivered (payload "운영자 답") |> state 202));
+    Eio.Switch.run (fun sw ->
+      check string "replay" "delivered" (reply ~sw ~send:delivered (payload "운영자 답") |> state 200));
+    (match rows () with
+     | [ (row : Keeper_chat_store.chat_message) ] ->
+       check string "the reply's text" "운영자 답" row.content;
+       check bool "the Keeper's account posted it" true
+         (Keeper_chat_store.Role.equal row.role Keeper_chat_store.Role.Assistant);
+       check (option string) "the operator wrote it" (Some "operator-1")
+         (Option.map Authz_types.User_id.to_string row.dashboard_sender);
+       check bool "spoken as the Owner" true
+         Keeper_chat_store.(match row.speaker with
+          | Some { speaker_authority = Owner; _ } -> true
+          | Some { speaker_authority = External | Keeper | Agent_session; _ } | None -> false);
+       check (option string) "in the answered conversation" (Some "discord:110") row.conversation_id;
+       check bool "named by the reply's operation" true
+         (let reply_operation = operation_id in
+          Keeper_chat_delivery_identity.(match row.delivery_provenance with
+          | Some { delivery_key = Operator_reply id; transcript_slot = Terminal_result } ->
+            String.equal (Request_id.to_string id) reply_operation
+          | Some _ | None -> false));
+       check bool "it opens no turn" true (Option.is_none row.turn_ref)
+     | rows -> failf "expected the one reply row, found %d" (List.length rows));
+    let refused ~channel_id:_ ~message_id:_ ~content:_ ~attachments:_ =
+      Error (Discord_rest_client.Http_status { request_id = "refused"; code = 403; body_bytes = 0 })
+    in
+    let other =
+      `Assoc
+        [ text_field "operation_id" "discord-reply-refused"; text_field "keeper_name" keeper
+        ; text_field "chat_id" "original-row"; text_field "content" "거절될 답" ]
+    in
+    Eio.Switch.run (fun sw ->
+      check string "refused admission" "sending" (reply ~sw ~send:refused other |> state 202));
+    check string "Discord refused it" "refused"
+      (state 200 (Reply.status ~root ~actor:"operator-1"
+                    (`Assoc [ text_field "operation_id" "discord-reply-refused" ])));
+    check int "a refused reply writes no row" 1 (List.length (rows ())))
+
 let () =
   run "Discord operator reply"
     [ "delivery",
@@ -344,4 +404,6 @@ let () =
       ; test_case "persisted external row establishes route" `Quick test_stored_origin
       ; test_case "stopped switch rejects with 503" `Quick
           test_cancelled_switch_returns_503_without_stranding_sending
-      ; test_case "a settled reply is announced" `Quick test_settlement_is_announced ] ]
+      ; test_case "a settled reply is announced" `Quick test_settlement_is_announced
+      ; test_case "a delivered reply joins the conversation" `Quick
+          test_delivered_reply_joins_the_conversation ] ]

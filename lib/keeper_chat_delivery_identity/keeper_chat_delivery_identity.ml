@@ -44,6 +44,7 @@ type delivery_key =
   | Connector_message of Request_id.t
   | Approval_lifecycle of Request_id.t
   | Autonomous_turn of Ids.Turn_ref.t
+  | Operator_reply of Request_id.t
 
 type transcript_slot =
   | Accepted_user
@@ -158,6 +159,9 @@ let delivery_key_to_yojson = function
       ]
   | Autonomous_turn turn_ref ->
     `Assoc [ "kind", `String "autonomous_turn"; "turn_ref", Ids.Turn_ref.to_yojson turn_ref ]
+  | Operator_reply operation_id ->
+    `Assoc [ "kind", `String "operator_reply";
+      "operation_id", `String (Request_id.to_string operation_id) ]
 ;;
 
 let delivery_key_of_yojson = function
@@ -237,6 +241,12 @@ let delivery_key_of_yojson = function
        let* turn_ref = assoc_field "turn_ref" fields in
        let* turn_ref = Ids.Turn_ref.of_yojson turn_ref in
        Ok (Autonomous_turn turn_ref)
+     | "operator_reply" ->
+       let* () = validate_fields ~context:"operator reply delivery identity"
+         ~expected:[ "kind"; "operation_id" ] fields in
+       let* operation_id = string_field "operation_id" fields in
+       let* operation_id = Request_id.of_string operation_id in
+       Ok (Operator_reply operation_id)
      | _ -> Error (Printf.sprintf "unsupported delivery identity kind %S" kind))
   | _ -> Error "delivery identity must be an object"
 ;;
@@ -255,10 +265,13 @@ let delivery_key_equal left right =
   | Connector_message left, Connector_message right -> Request_id.equal left right
   | Approval_lifecycle left, Approval_lifecycle right -> Request_id.equal left right
   | Autonomous_turn left, Autonomous_turn right -> Ids.Turn_ref.equal left right
+  | Operator_reply left, Operator_reply right -> Request_id.equal left right
   | (Operation _ | Operation_checkpoint _ | Operation_native _ | Fusion_run _
-    | Workspace_message _ | Connector_message _ | Approval_lifecycle _ | Autonomous_turn _),
+    | Workspace_message _ | Connector_message _ | Approval_lifecycle _ | Autonomous_turn _
+    | Operator_reply _),
     (Operation _ | Operation_checkpoint _ | Operation_native _ | Fusion_run _
-    | Workspace_message _ | Connector_message _ | Approval_lifecycle _ | Autonomous_turn _) ->
+    | Workspace_message _ | Connector_message _ | Approval_lifecycle _ | Autonomous_turn _
+    | Operator_reply _) ->
     false
 ;;
 
@@ -270,14 +283,15 @@ let delivery_key_compare left right =
   let rank = function
     | Operation _ -> 0 | Operation_checkpoint _ -> 1 | Operation_native _ -> 2
     | Fusion_run _ -> 3 | Workspace_message _ -> 4 | Connector_message _ -> 5
-    | Approval_lifecycle _ -> 6 | Autonomous_turn _ -> 7
+    | Approval_lifecycle _ -> 6 | Autonomous_turn _ -> 7 | Operator_reply _ -> 8
   in
   match left, right with
   | Operation left, Operation right
   | Fusion_run left, Fusion_run right
   | Workspace_message left, Workspace_message right
   | Connector_message left, Connector_message right
-  | Approval_lifecycle left, Approval_lifecycle right ->
+  | Approval_lifecycle left, Approval_lifecycle right
+  | Operator_reply left, Operator_reply right ->
     String.compare (request left) (request right)
   | Operation_checkpoint left, Operation_checkpoint right ->
     Stdlib.compare
@@ -292,9 +306,11 @@ let delivery_key_compare left right =
       (Ids.Turn_ref.trace_id left, Ids.Turn_ref.absolute_turn left)
       (Ids.Turn_ref.trace_id right, Ids.Turn_ref.absolute_turn right)
   | (Operation _ | Operation_checkpoint _ | Operation_native _ | Fusion_run _
-    | Workspace_message _ | Connector_message _ | Approval_lifecycle _ | Autonomous_turn _),
+    | Workspace_message _ | Connector_message _ | Approval_lifecycle _ | Autonomous_turn _
+    | Operator_reply _),
     (Operation _ | Operation_checkpoint _ | Operation_native _ | Fusion_run _
-    | Workspace_message _ | Connector_message _ | Approval_lifecycle _ | Autonomous_turn _) ->
+    | Workspace_message _ | Connector_message _ | Approval_lifecycle _ | Autonomous_turn _
+    | Operator_reply _) ->
     Int.compare (rank left) (rank right)
 ;;
 

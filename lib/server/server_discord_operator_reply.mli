@@ -9,6 +9,14 @@
     answered Keeper may read. A file that cannot be sent answers 400 and
     records nothing. One reply creates one Discord message.
 
+    A delivered reply is written once into the answered Keeper's
+    conversation, beside the row it answers, as
+    {!Keeper_chat_store.append_operator_reply_once} writes it, with the person
+    the request's credential names as its writer. Its activity record is a
+    [reply] whose source is that row. The row is written after the send
+    returned; when writing it fails, the record has no source and the reply
+    was still delivered.
+
     When an accepted send ends, the workspace's observers get a
     [discord_reply] observation scoped to the Keeper and the operation. It
     carries no outcome or text; the admitting actor reads the receipt on it. *)
@@ -28,6 +36,7 @@ module For_testing : sig
 
   val submit :
     sw:Eio.Switch.t -> root:string -> base_path:string -> actor:string ->
+    ?operator:Authz_types.User_id.t -> ?conversation_id:string ->
     resolve_origin:(keeper_name:string -> chat_id:string ->
       (string * string * string option, string) result) ->
     binding_allows:(keeper_name:string -> channel_id:string -> bool) ->

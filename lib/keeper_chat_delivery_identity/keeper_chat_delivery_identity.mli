@@ -37,6 +37,11 @@ type delivery_key =
   | Autonomous_turn of Ids.Turn_ref.t
 (** Common tool rows belong to their actual autonomous turn. They never
     borrow the first approval's identity or invent a chat operation. *)
+  | Operator_reply of Request_id.t
+(** A reply an operator sent from the dashboard to a Keeper's Discord
+    conversation, named by the reply's operation ID. The Keeper's bot account
+    posted it, so the channel read it as the Keeper's; the operator wrote it.
+    It answers no Keeper operation and opens no turn. *)
 
 (** [Workspace_message] identifies one producer-minted workspace broadcast.
     It lets a mentioned Keeper append that exact broadcast to its durable

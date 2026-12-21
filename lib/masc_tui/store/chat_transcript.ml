@@ -2955,7 +2955,8 @@ let history_tool_groups ~tools_mode rows =
     | None, (None | Some {
         delivery_key =
           ( Operation _ | Operation_checkpoint _ | Operation_native _ | Fusion_run _
-          | Workspace_message _ | Connector_message _ | Approval_lifecycle _ );
+          | Workspace_message _ | Connector_message _ | Approval_lifecycle _
+          | Operator_reply _ );
         _;
       }) -> None
   in

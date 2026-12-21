@@ -75,6 +75,7 @@ let has_kind kind messages =
 type assistant_line =
   | Own_line
   | Fusion_conclusion
+  | Operator_reply of Outside_text_writer.identity
 
 type direct_line_role =
   | User of Outside_text_writer.identity
@@ -83,16 +84,20 @@ type direct_line_role =
 
 let direct_line_role_to_label = function
   | User (_ : Outside_text_writer.identity) -> "user"
-  | Assistant (Own_line | Fusion_conclusion) -> "assistant"
+  | Assistant (Own_line | Fusion_conclusion | Operator_reply _) -> "assistant"
   | Tool_call -> "tool_call"
 
-(* A Fusion run's judgement is the one assistant row the host writes into the
-   Keeper's lane (Fusion_sink); the others are the Keeper's own replies and
-   posts. *)
+(* A Fusion run's judgement is an assistant row the host writes into the
+   Keeper's lane (Fusion_sink). An operator's reply is one the Discord reply
+   route writes: the Keeper's account posted it and the operator wrote it, so
+   its writer is on its row as on a user line. The others are the Keeper's own
+   replies and posts. *)
 let assistant_line (m : Keeper_chat_store.chat_message) =
   match m.delivery_provenance with
   | Some { Keeper_chat_delivery_identity.delivery_key = Fusion_run (_ : Keeper_chat_delivery_identity.Request_id.t); transcript_slot = _ } ->
     Fusion_conclusion
+  | Some { Keeper_chat_delivery_identity.delivery_key = Operator_reply (_ : Keeper_chat_delivery_identity.Request_id.t); transcript_slot = _ } ->
+    Operator_reply (Keeper_surface_read.user_line_writer m)
   | Some
       { Keeper_chat_delivery_identity.delivery_key =
           ( Operation (_ : Keeper_chat_delivery_identity.Request_id.t)
@@ -136,6 +141,10 @@ let is_conversation_row (m : Keeper_chat_store.chat_message) : bool =
 ;;
 
 let default_recent_direct_limit = 8
+
+(* The speaker column of an operator's reply. The transcript intro in
+   config/prompts/keeper.md says what the mark means. *)
+let operator_reply_label = "operator"
 let recent_direct_content_max_len = 600
 
 let preview_text text =
@@ -161,7 +170,8 @@ let operation_request_id :
   | Workspace_message _
   | Connector_message _
   | Approval_lifecycle _
-  | Autonomous_turn _ -> None
+  | Autonomous_turn _
+  | Operator_reply _ -> None
 ;;
 
 let is_current_user_input current_input (m : Keeper_chat_store.chat_message) =
@@ -205,7 +215,14 @@ let recent_direct_conversation_of_messages
       | Keeper_chat_store.Role.Assistant ->
         (match m.audio with
          | Some _ -> None
-         | None -> Some { role = Assistant (assistant_line m); speaker_label = None; content })
+         | None ->
+           let role = assistant_line m in
+           let speaker_label =
+             match role with
+             | Operator_reply _ -> Some operator_reply_label
+             | Own_line | Fusion_conclusion -> None
+           in
+           Some { role = Assistant role; speaker_label; content })
       | Keeper_chat_store.Role.Tool ->
         (match m.tool_call_name with
          | None -> None
@@ -248,6 +265,8 @@ let writers lines =
       match line.role with
       | User writer -> Outside_text_laws.entry_writers (Outside_text_laws.Embedded [ writer ])
       | Assistant Fusion_conclusion -> Outside_text_laws.entry_writers (Outside_text_laws.Carried_row None)
+      | Assistant (Operator_reply writer) ->
+        Outside_text_laws.entry_writers (Outside_text_laws.Embedded [ writer ])
       | Assistant Own_line | Tool_call -> [])
     lines
 ;;

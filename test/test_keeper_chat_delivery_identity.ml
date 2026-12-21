@@ -227,7 +227,7 @@ let test_delivery_key_order_respects_identity () =
       let operation_id = request id in
       [ Identity.Operation operation_id; Identity.Fusion_run operation_id
       ; Identity.Workspace_message operation_id; Identity.Connector_message operation_id
-      ; Identity.Approval_lifecycle operation_id
+      ; Identity.Approval_lifecycle operation_id; Identity.Operator_reply operation_id
       ; Identity.Autonomous_turn (Ids.Turn_ref.make ~trace_id:id ~absolute_turn:1)
       ; Identity.Autonomous_turn (Ids.Turn_ref.make ~trace_id:id ~absolute_turn:2)
       ; Identity.Operation_native { operation_id; continuation_id = request "first" }

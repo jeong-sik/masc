@@ -388,7 +388,8 @@ let resolve ~base_path ~keeper_name ~client_operation_id ~message_id ~text =
             { delivery =
                 Accepted_for
                   ( Operation_checkpoint _ | Operation_native _ | Fusion_run _ | Workspace_message _
-                  | Connector_message _ | Approval_lifecycle _ | Autonomous_turn _ )
+                  | Connector_message _ | Approval_lifecycle _ | Autonomous_turn _
+                  | Operator_reply _ )
             ; _
             } -> Ok No_turn))
 ;;

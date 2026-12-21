@@ -420,7 +420,8 @@ let delivery_key_operation_id = function
   | Delivery.Workspace_message _
   | Delivery.Connector_message _
   | Delivery.Approval_lifecycle _
-  | Delivery.Autonomous_turn _ -> None
+  | Delivery.Autonomous_turn _
+  | Delivery.Operator_reply _ -> None
 ;;
 
 (* Tool rows belong to one turn execution: on a coalesced batch the execution

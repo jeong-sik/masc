@@ -707,7 +707,7 @@ let chat_messages () =
   let enrich () = External_activity_message.enrich_page ~base_path page in
   let shown text truncated =
     Some (`Assoc ["status", `String "shown"; "author", `String "Mina"; "author_id", `String "U";
-                  "text", `String text; "truncated", `Bool truncated]) in
+                  "text", `String text; "truncated", `Bool truncated; "writer", `String "sender"]) in
   let status value = Some (`Assoc ["status", `String value]) in
   let messages page = List.map (fun entry -> List.assoc_opt "message" (Yojson.Safe.Util.to_assoc entry)) (entries page) in
   let expected = [
@@ -784,7 +784,8 @@ let inbound_files () =
   let masked = `Assoc ["name", `String "[REDACTED].txt"; "media_type", `Null; "bytes", `Null] in
   let shown text files =
     `Assoc ["status", `String "shown"; "author", `String "Mina"; "author_id", `String "U";
-            "text", `String text; "truncated", `Bool false; "attachments", `List files] in
+            "text", `String text; "truncated", `Bool false; "writer", `String "sender";
+            "attachments", `List files] in
   check (list string) "the written text beside its files"
     (List.map Yojson.Safe.to_string
        [shown "" [masked]; shown "그냥 글" []; shown "" [file]; shown "사진이에요" [file]])
@@ -828,6 +829,18 @@ let outgoing_messages () =
       discord "악보와 그림이에요" in
   let on_slack = post slack "slack only" in
   let fork_answer = post discord "fork 가 방에 남긴 답" in
+  let operator_reply =
+    let operation_id = match Keeper_chat_delivery_identity.Request_id.of_string "reply-1" with
+      | Ok id -> id
+      | Error detail -> fail detail in
+    let operator = match Authz_types.User_id.of_string "mina" with
+      | Ok id -> id
+      | Error error -> fail (Authz_id.error_to_string error) in
+    match Keeper_chat_store.append_operator_reply_once ~base_dir:base_path ~keeper_name:"studio"
+            ~operation_id ~operator ~content:"운영자가 대신 쓴 답" ~surface:discord () with
+    | Ok (Appended { row_id }) -> row_id
+    | Ok (Already_present _) -> fail "the first operator reply was already there"
+    | Error detail -> fail detail in
   let add key at source interaction =
     A.observe ~base_path ~owner:keeper ~key ~at ~source
       (A.Chat { channel = Discord { guild_id = Some "G" }; room = None; interaction }) in
@@ -840,17 +853,20 @@ let outgoing_messages () =
   add "gone" 5. (A.Posted_message { message_id = "never-written" }) (Post Confirmed);
   (* A fork's reply has no turn and names the row its answer wrote. *)
   add "fork reply" 6. (A.Posted_message { message_id = fork_answer }) (Reply Confirmed);
+  (* An operator's Discord reply names the row the reply route wrote. *)
+  add "operator reply" 7. (A.Posted_message { message_id = operator_reply }) (Reply Confirmed);
   let page = read ~base_path ~readers:[keeper] None |> External_activity_message.enrich_page ~base_path in
   let status value = `Assoc ["status", `String value] in
-  let shown ?attachments text =
+  let shown ?(writer = "keeper") ?attachments text =
     `Assoc (["status", `String "shown"; "author", `Null; "author_id", `Null;
-             "text", `String text; "truncated", `Bool false]
+             "text", `String text; "truncated", `Bool false; "writer", `String writer]
             @ Option.fold ~none:[] ~some:(fun files -> ["attachments", `List files]) attachments) in
   let attachment name media_type bytes =
     `Assoc ["name", `String name; "media_type", `String media_type; "bytes", `Int bytes] in
   check (list string) "each outgoing row says what its own row says"
     (List.map Yojson.Safe.to_string
-       [ shown "fork 가 방에 남긴 답" ~attachments:[];
+       [ shown ~writer:"operator" "운영자가 대신 쓴 답" ~attachments:[];
+         shown "fork 가 방에 남긴 답" ~attachments:[];
          status "missing";
          status "withheld";
          shown "악보와 그림이에요"

@@ -209,7 +209,8 @@ let existing_approval_lifecycle_at_slot
                 | Workspace_message _
                 | Connector_message _
                 | Approval_lifecycle _
-                | Autonomous_turn _ )
+                | Autonomous_turn _
+                | Operator_reply _ )
             ; _
             } )
       , (None | Some _) ) -> None)

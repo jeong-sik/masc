@@ -53,6 +53,24 @@ val append_assistant_message_once :
   unit ->
   (append_once_result, string) result
 
+val append_operator_reply_once :
+  base_dir:string ->
+  keeper_name:string ->
+  operation_id:Keeper_chat_delivery_identity.Request_id.t ->
+  ?operator:Authz_types.User_id.t ->
+  content:string ->
+  surface:Surface_ref.t ->
+  ?conversation_id:string ->
+  ?blocks:chat_block list ->
+  unit ->
+  (append_once_result, string) result
+(** Append, once per [operation_id], the reply an operator wrote and sent to
+    a Keeper's channel on the Keeper's account: an assistant row whose speaker
+    is the [Owner] and whose delivery key is [Operator_reply]. [operator] is
+    the person who wrote it; a service credential names none. It carries no
+    turn, so it answers no pending line and opens no turn. A replay answers
+    with the row already there. *)
+
 val append_request_failure_once :
   base_dir:string -> keeper_name:string ->
   delivery_key:Keeper_chat_delivery_identity.delivery_key -> content:string ->

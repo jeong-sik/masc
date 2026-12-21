@@ -14,7 +14,10 @@ val enrich_page : base_path:string -> Yojson.Safe.t -> Yojson.Safe.t
       empty when the message had none, such as a lone attachment. It holds
       the line per file the gateway adds for the Keeper only for a message
       recorded before files were listed, which has no [attachments]. A reply or a
-      post has no author: the Keeper wrote it. A post and an inbound message
+      post has no author. [writer] is ["sender"] on an inbound row, whose
+      author names the sender, ["keeper"] on a reply or post the Keeper wrote,
+      and ["operator"] on a reply an operator wrote from the dashboard and sent
+      on the Keeper's account. A post and an inbound message
       add [attachments], the files sent as [{"name", "media_type", "bytes"}],
       each value [null] where the service gave none; a row without the field
       did not record its files.

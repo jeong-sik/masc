@@ -1119,3 +1119,15 @@ let blocks_of_yojson = function
     let blocks = List.filter_map block_of_yojson items in
     if blocks = [] then None else Some blocks
   | _ -> None
+
+let sent_file ~name ~mime_type ~size_bytes =
+  Attach
+    { name; dims = None; src = None; svg = None; ph = None; via = None;
+      size = None; data = None; mime_type = Some mime_type;
+      size_bytes = Some size_bytes; kind = None }
+
+let with_sent_files content = function
+  | [] -> None
+  | files ->
+    let text = if String.trim content = "" then [] else parse_text_to_blocks content in
+    Some (text @ files)

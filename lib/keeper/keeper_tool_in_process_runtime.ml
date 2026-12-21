@@ -1640,25 +1640,6 @@ let slack_files_prepare ~base_path = function
     in
     collect [] (first :: rest)
 
-(* A file a post sent, as its conversation row keeps it: the name, type and
-   size that went out, with no source, since no copy of the sent bytes is
-   kept. The activity timeline lists these beside the post's text. *)
-let sent_file_block ~name ~mime_type ~size_bytes =
-  Keeper_chat_blocks.Attach
-    { name; dims = None; src = None; svg = None; ph = None; via = None;
-      size = None; data = None; mime_type = Some mime_type;
-      size_bytes = Some size_bytes; kind = None }
-
-(* Supplying blocks replaces the row's default text projection, so a post
-   with files keeps its text blocks ahead of the files, as a reply does. *)
-let sent_file_blocks content = function
-  | [] -> None
-  | files ->
-    let text =
-      if String.trim content = "" then [] else Keeper_chat_blocks.parse_text_to_blocks content
-    in
-    Some (text @ files)
-
 (* Whether a question's approved post is still wanted. The question record is
    the authority: only an open question is posted, and a record that cannot be
    read, or that does not hold the question, posts nothing. *)
@@ -1884,14 +1865,14 @@ let replay_connector_post_with_senders
        let sent =
          Option.fold ~none:[] ~some:Keeper_discord_post_files.sent_files attachments
          |> List.map (fun upload ->
-           sent_file_block
+           Keeper_chat_blocks.sent_file
              ~name:(Discord_rest_client.upload_filename upload)
              ~mime_type:(Discord_rest_client.upload_media_type upload)
              ~size_bytes:(Discord_rest_client.upload_byte_size upload))
        in
        (match
           record_sent ~observe Confirmed (fun () ->
-            record_posted_text ?blocks:(sent_file_blocks content sent) content)
+            record_posted_text ?blocks:(Keeper_chat_blocks.with_sent_files content sent) content)
         with
         | Error detail ->
           fail_after_effect
@@ -2080,7 +2061,7 @@ let replay_connector_post_with_senders
               | Ok (Ok message_id) ->
                 let sent =
                   List.map (fun (file : Slack_rest_client.upload_file_spec) ->
-                    sent_file_block ~name:file.filename ~mime_type:file.content_type
+                    Keeper_chat_blocks.sent_file ~name:file.filename ~mime_type:file.content_type
                       ~size_bytes:(String.length file.bytes))
                     prepared_files
                 in
@@ -2102,7 +2083,7 @@ let replay_connector_post_with_senders
                        ~surface
                        ?conversation_id
                        ?turn_ref
-                       ?blocks:(sent_file_blocks content sent)
+                       ?blocks:(Keeper_chat_blocks.with_sent_files content sent)
                        ())
                  with
                  | Error detail ->

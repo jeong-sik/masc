@@ -1170,17 +1170,6 @@ module Make (Gate : GATE) = struct
          then Ok (Some token)
          else Error "the approved Slack question no longer matches its text or controls")
 
-  (* Tools invoked outside Slack are authorized by the external action gate.
-     For a Slack turn the originating owner's access must also still be live. *)
-  let authorize_slack_tool ~keeper ~token ~continuation_channel () =
-    match continuation_channel with
-    | Some (Keeper_continuation_channel.Slack _ as route) ->
-      Slack_sender_access.authorize_reply ~keeper ~token route ()
-    | None
-    | Some (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _) ->
-      Slack_apps.permits_delivery ~keeper_name:keeper ~token (fun ~app_workspace:_ -> true)
-  ;;
-
   type discord_delivery =
     | Ordinary of string * Channel_gate_discord_state.post_attachments option
     | Presentation of Discord_rest_client.document * (string * Discord_rest_client.upload) list
@@ -1639,7 +1628,8 @@ module Make (Gate : GATE) = struct
                      | Ok (Some live) -> String.equal live token
                      | Error _ | Ok None -> false
                  in
-                 question_open && authorize_slack_tool ~keeper:meta.name ~token ~continuation_channel ()
+                 question_open
+                 && Slack_sender_access.authorize_tool ~keeper:meta.name ~token continuation_channel ()
                in
                let flight = ref false in
                let on_post = function
@@ -2373,7 +2363,7 @@ module Make (Gate : GATE) = struct
           | Ok token ->
             (match
                Slack_rest_client.add_reaction
-                 ~authorize:(authorize_slack_tool ~keeper:meta.name ~token ~continuation_channel)
+                 ~authorize:(Slack_sender_access.authorize_tool ~keeper:meta.name ~token continuation_channel)
                  ?clock:(Eio_context.get_clock_opt ())
                  ~token
                  ~channel_id
@@ -2693,7 +2683,7 @@ module Make (Gate : GATE) = struct
            | Some send -> send
            | None ->
              default_slack_session_exec
-               ~authorize:(authorize_slack_tool ~keeper:meta.name ~token ~continuation_channel)
+               ~authorize:(Slack_sender_access.authorize_tool ~keeper:meta.name ~token continuation_channel)
          in
          let send () = exec ~token control in
          let result =

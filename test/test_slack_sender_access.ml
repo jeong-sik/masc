@@ -417,12 +417,25 @@ let dm_route ?(sender_team_id = Some team) account =
   | Error detail -> failf "the fixture route was refused: %s" detail
 ;;
 
+(* A channel message's route. The gateway leaves [sender_team_id] out of the
+   route of one that did not address the Keeper. *)
+let room_route ?sender_team_id ?(team_id = team) account =
+  get
+    (Keeper_continuation_channel.slack ~sender_team_id ~team_id:(Some team_id)
+       ~channel_id:"C0ROOM" ~thread_ts:None ~user_id:account)
+;;
+
 (* The owner check of a queued Slack message's turn, which carries no
-   dashboard person. *)
-let turn_owner ?route keeper =
+   dashboard person, or of the turn [woken_by] rows of the queue. *)
+let turn_owner ?route ?woken_by keeper =
+  let turn_kind, wake_reason =
+    match woken_by with
+    | None -> Turn_record.Direct, Keeper_registry.Chat_request
+    | Some rows -> Turn_record.Autonomous, Keeper_registry.Woken rows
+  in
   match
     Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:keeper
-      ~turn_kind:Turn_record.Direct ~wake_reason:(Some Keeper_registry.Chat_request)
+      ~turn_kind ~wake_reason:(Some wake_reason)
       ~person_caller:None ~continuation_channel:route
   with
   | Ok (Keeper_turn_driver.Person_keeper_turn { owner; _ }) ->
@@ -525,6 +538,67 @@ let operator_slack_turn_rechecks_owner () =
         ~engine_name:(get (Authz_types.Engine_name.of_string operator_keeper))
         ~installation_matches:(Fun.const true)
         ~draw:(fun () -> "another-link") (proof "U0ALSOADMIN"))))
+;;
+
+let unlink_admin (t : F.t) =
+  get
+    (Authz_slack_link.unlink t.zone ~person:t.admin_user_id
+       (get (Authz_types.Slack_link_id.of_string "link-u0admin1")))
+;;
+
+(* A refused autonomous turn would leave the row that woke it in the queue,
+   to be picked and refused again on every cycle. *)
+let a_wake_with_a_slack_route_opens_the_operator_keeper_s_turn () =
+  with_installation (fun t ->
+    let woken route =
+      turn_owner operator_keeper ~route
+        ~woken_by:[ Keeper_event_queue.Connector_attention { event_id = "event-1"; channel = route } ]
+    in
+    let unaddressed = room_route "U0ADMIN1" in
+    check string "a message that did not address the Keeper" "fleet" (woken unaddressed);
+    check string "no one speaks through its route" "refused"
+      (turn_owner ~route:unaddressed operator_keeper);
+    let asked = room_route ~sender_team_id:team "U0ADMIN1" in
+    check string "work the owner asked for" "fleet" (woken asked);
+    unlink_admin t;
+    check string "the owner left before it came due" "fleet" (woken asked))
+;;
+
+let a_slack_tool_checks_the_writer_the_route_names () =
+  with_installation (fun t ->
+    let token = "fixture-bot-token" in
+    let bot : Slack_app.bot_identity =
+      { bot_user_id = "U0BOT"; team_id = team; bot_app_id = "A0APP"; bot_name = None; team_name = None }
+    in
+    let previous = Env_config_slack.connector_state () in
+    Fun.protect
+      ~finally:(fun () ->
+        Slack_apps.set_keeper_apps ~folder_problems:[] [];
+        Env_config_slack.configure_connector previous)
+      (fun () ->
+        Env_config_slack.configure_connector Enabled;
+        Slack_apps.set_keeper_apps ~folder_problems:[]
+          [ operator_keeper, Slack_apps.Starting { bot_token = token } ];
+        get
+          (Slack_apps.claim_keeper_hello ~keeper_name:operator_keeper ~bot
+             ~app_id:(Some bot.bot_app_id));
+        let may ?(token = token) route = A.authorize_tool ~keeper:operator_keeper ~token route () in
+        let unaddressed = room_route "U0ADMIN1" in
+        check bool "the Keeper's own turn" true (may (Some unaddressed));
+        check bool "with a token the app no longer uses" false
+          (may ~token:"earlier-token" (Some unaddressed));
+        check bool "the message came through another installation" false
+          (may (Some (room_route ~team_id:"T0OTHER" "U0ADMIN1")));
+        check bool "a DM that names no writer" false
+          (may (Some (dm_route ~sender_team_id:None "U0ADMIN1")));
+        check bool "a turn that did not come from Slack" true (may None);
+        check bool "someone who is not the owner asked" false
+          (may (Some (room_route ~sender_team_id:team "U0STRANGER")));
+        let asked = room_route ~sender_team_id:team "U0ADMIN1" in
+        check bool "the owner asked" true (may (Some asked));
+        unlink_admin t;
+        check bool "the owner left before the post" false (may (Some asked));
+        check bool "the Keeper's own turn does not depend on them" true (may (Some unaddressed))))
 ;;
 
 (* ---- who wrote: Outside_text_writer on the same zone ---- *)
@@ -1112,6 +1186,9 @@ let () =
         ; test_case "a guest" `Quick a_guest_s_message_starts_no_turn
         ; test_case "private approval prompt" `Quick approvals_are_private_to_the_live_owner
         ; test_case "an Operator Keeper" `Quick operator_slack_turn_rechecks_owner
+        ; test_case "a wake with a Slack route" `Quick
+            a_wake_with_a_slack_route_opens_the_operator_keeper_s_turn
+        ; test_case "a Slack tool" `Quick a_slack_tool_checks_the_writer_the_route_names
         ] )
     ; ( "writer"
       , [ test_case "a mixed thread" `Quick a_mixed_thread_names_each_writer

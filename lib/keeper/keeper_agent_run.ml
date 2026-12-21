@@ -523,11 +523,21 @@ let resolve_turn_walk_owner
             (Runtime_account_access.No_operator_keeper keeper_name))
      | None ->
        let fleet = Keeper_turn_driver.Fleet_keeper_turn { keeper_name } in
-       (match continuation_channel with
-        | Some (Keeper_continuation_channel.Slack _) ->
+       (match turn_kind, continuation_channel with
+        | Turn_record.Direct, Some (Keeper_continuation_channel.Slack _) ->
           Result.map (fun _ -> fleet) (person_of_slack_route ~keeper_name continuation_channel)
-        | Some (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _)
-        | None -> Ok fleet))
+        (* An autonomous turn is the Keeper's own. Its route says where the
+           conversation is, not who asked: a message that does not address
+           the Keeper names no writer. Refusing the turn would also keep the
+           row that woke it, so every later cycle would pick it again. A
+           send checks its route when it leaves
+           ({!Slack_sender_access.authorize_tool}). *)
+        | Turn_record.Autonomous, Some (Keeper_continuation_channel.Slack _)
+        | ( (Turn_record.Direct | Turn_record.Autonomous)
+          , ( Some
+                ( Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _
+                | Unrouted _ )
+            | None ) ) -> Ok fleet))
   | Runtime_account_access.Owner_disabled _ ->
     Error
       (Keeper_turn_driver.account_refused

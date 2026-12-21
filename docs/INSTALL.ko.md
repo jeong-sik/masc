@@ -418,7 +418,7 @@ masc voice-verify --base-path "$HOME/masc-workspace" --agent <name> --audio utte
 `voice-verify`는 문장 하나를 합성하고 오디오 파일을 받아써서, 엔드포인트마다
 `answered`나 `refused`와 그 이유를 알려 줍니다.
 
-TUI에서 Keeper 채팅을 여세요(`4 키퍼` → Keeper 선택 → `Enter`, 또는 `Ctrl+G`).
+TUI에서 Keeper 채팅을 여세요(`4 키퍼` → Keeper 선택 → `Enter`. `Ctrl+G`는 Keeper를 바꿉니다).
 동적 단축키 도움말은 `?`로 확인할 수 있습니다.
 
 | 키 | 하는 일 |

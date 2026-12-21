@@ -453,7 +453,7 @@ masc voice-verify --base-path "$HOME/masc-workspace" --agent <name> --audio utte
 `voice-verify` synthesizes one sentence and transcribes the audio file, and says
 `answered` or `refused` with the reason for each endpoint.
 
-In the TUI, open the Keeper's chat (`4 Keepers` → select it → `Enter`, or `Ctrl+G`).
+In the TUI, open the Keeper's chat (`4 Keepers` → select it → `Enter`; `Ctrl+G` switches Keepers).
 Press `?` to view the dynamic keymap help:
 
 | Key | What it does |

@@ -246,6 +246,7 @@ describe('Connector message documents', () => {
     const toggle = page.getByRole('button', { name: /다른 메시지 1건.*첨부 확인 필요 1건/ })
     expect(page.queryByText('FILE1')).toBeNull()
     fireEvent.click(toggle)
+    expect(page.getByText('전송 미확인 · 첨부 미확인·누락')).toBeTruthy()
     const counts = page.getByText('첨부 13개 중 2개 확인', { selector: 'summary' })
     expect(counts.textContent).toContain('미확인 10개')
     expect(counts.textContent).toContain('미발신 1개')

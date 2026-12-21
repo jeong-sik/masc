@@ -6,7 +6,7 @@ import { apiGet } from '../../core/transport'
 import { html } from '../../lib/html'
 import { connectorTimelinePath, patchbayTriggersPath } from '../../routes/paths'
 import {
-  ACTIVITY_DETAIL_LABELS, activityPath, decodeLatest, providers, receiptActions, receiptStatus, type Receipt,
+  ACTIVITY_DETAIL_LABELS, activityPath, decodeLatest, providers, receiptActions, receiptDelivery, receiptStatus, type Receipt,
 } from '../keepers/external-activity'
 
 type Activity =
@@ -54,10 +54,9 @@ function detail(row: Receipt): string {
     return [reason || (row.state === 'received' || row.state === 'confirmed' ? '' : receiptStatus[row.state]),
       row.http !== null && 'HTTP ' + row.http, row.label].filter(Boolean).join(' · ')
   }
-  return [
-    row.state === 'confirmed' ? receiptActions[row.kind] : row.state === 'received' ? '' : receiptStatus[row.state],
-    row.keeper, row.tenantId,
-  ].filter(Boolean).join(' · ')
+  const { hasFileIssues, headline } = receiptDelivery(row)
+  const action = row.state === 'confirmed' && !hasFileIssues ? receiptActions[row.kind] : headline
+  return [row.state === 'received' ? '' : action, row.keeper, row.tenantId].filter(Boolean).join(' · ')
 }
 
 export function lastTraffic(entries: readonly Receipt[], id: Receipt['service']) {
@@ -68,7 +67,8 @@ export function lastTraffic(entries: readonly Receipt[], id: Receipt['service'])
     inbound: receipts.find(item => item.kind === 'message' || item.kind === 'webhook_in'),
     ambient: receipts.find(item => item.kind === 'ambient'),
     outbound: receipts.find(item => item.state === 'confirmed'),
-    issue: receipts.find(item => item.state === 'rejected' || item.state === 'not_sent' || item.state === 'unconfirmed'),
+    // The same row can confirm an answer and report a missing attachment.
+    issue: receipts.find(item => receiptDelivery(item).outcome !== 'succeeded'),
   }
 }
 
@@ -86,7 +86,8 @@ function RecordSlot({ slot, row, personal }: {
 }) {
   const { title, Icon } = slots[slot]
   const line = row ? detail(row) : ''
-  return html`<div className="conn-record" data-slot=${slot} data-empty=${!row}>
+  return html`<div className="conn-record" data-slot=${slot} data-empty=${!row}
+    data-file-issue=${row && receiptDelivery(row).hasFileIssues || undefined}>
     <dt><${Icon} size=${15} aria-hidden="true" />${title}</dt>
     <dd>${row
       ? html`<a href=${'#' + connectorTimelinePath({ kind: 'receipt', id: row.id }, personal)} title=${line} aria-label=${`${title} · ${line} · ${fullStamp.format(new Date(row.ts * 1000))} 활동 보기`}>

@@ -119,6 +119,11 @@
   white-space: nowrap;
 }
 
+.conn-record[data-file-issue] bdi {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .conn-check {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

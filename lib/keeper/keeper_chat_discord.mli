@@ -33,6 +33,8 @@ val adapter_loop :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   token:string ->
   channel_id:string ->
+  parent_channel_id:string option ->
+  guild_id:string option ->
   base_path:string ->
   keeper_name:string ->
   ?reply_to_message_id:string ->
@@ -74,6 +76,8 @@ val adapter_loop :
     answer text cannot authorize a local upload. Restarts, status-only
     turns and a terminal external post suppress pending rich messages.
 
+    Each write rechecks the workspace, current token and channel binding
+    against the recorded [guild_id] and [parent_channel_id].
     [reply_to_message_id] binds text, retries, overflow, rich blocks and
     error notices to the original message in the routed channel or thread.
 
@@ -134,6 +138,7 @@ module For_testing : sig
       are rendered into embeds for richer Discord delivery. *)
 
   val adapter_loop :
+    ?authorize:(unit -> bool) ->
     ?reply_to_message_id:string ->
     events:Keeper_chat_events.t ->
     post_message:

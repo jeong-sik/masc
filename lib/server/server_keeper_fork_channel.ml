@@ -91,9 +91,12 @@ let sender ~clock ~keeper ~continuation_channel (address : D.address) wire =
       |> Result.map_error slack_failure)
   | Discord { parent; _ } ->
     Ok (fun ~check ->
-      send_once ~check ~binding:(fun () -> check_discord_binding ~keeper ~parent address) (fun () ->
-        Discord.send_message ~clock ~channel_id ~content:wire ~reply_to_message_id:address.message ()
-        |> Result.map_error discord_failure))
+      let authorize () =
+        Result.is_ok (check ~binding:(fun () -> check_discord_binding ~keeper ~parent address))
+      in
+      Discord.send_message ~authorize ~clock ~channel_id ~content:wire
+        ~reply_to_message_id:address.message ()
+      |> Result.map_error discord_failure)
 ;;
 
 let observer ~base_path (row : Store.row) (d : D.t) =

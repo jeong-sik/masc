@@ -166,10 +166,6 @@ let load ~base_path ~clock ~keeper_name (source : Keeper_chat_operation_payload.
     (match Env_config_discord.bot_token_opt () with
      | None -> unavailable requested Discord_unconfigured
      | Some token ->
-       let same_workspace =
-         try String.equal (Unix.realpath base_path) (Unix.realpath (Env_config_core.base_path ()))
-         with Unix.Unix_error _ -> false
-       in
        let deadline = Eio.Time.now clock +. Masc_http_client.default_request_timeout_sec in
        let within_deadline run =
          let remaining = deadline -. Eio.Time.now clock in
@@ -195,11 +191,9 @@ let load ~base_path ~clock ~keeper_name (source : Keeper_chat_operation_payload.
          | Ok _ | Error _ -> Error Download_failed)
        in
        let is_bound () =
-         same_workspace
-         && match Channel_gate_discord_state.resolve_keeper_for_recorded_channel_result
-                    ~channel_id ~parent_channel_id ~guild_id with
-            | Ok (Some binding) -> String.equal binding.keeper_name keeper_name
-            | Ok None | Error _ -> false
+         Channel_gate_discord_state.current_recipient ~base_path ~keeper_name
+           ~channel_id ~parent_channel_id ~guild_id
+         && Channel_gate_discord_state.current_installation ~base_path ~token
        in
        resolve_impl ~store:(Attachment_store.create ~base_path) ~budget:(File.full_budget ())
          ~is_bound ~fetch_original ~fetch_bytes ~channel_id ~message_id ~author_id ~requested)

@@ -561,7 +561,7 @@ let complete_stream_http
          the final chunk. stream_acc (which only sees content/tool deltas)
          cannot capture either, so we trap them here and patch the
          finalised response below. *)
-          let provider = Provider_config.string_of_provider_kind config.kind in
+          let provider = Provider_registry.provider_name_of_config config in
           let model = config.model_id in
           let active_wire_format =
             match http_codec with
@@ -580,7 +580,7 @@ let complete_stream_http
               Metrics.deliver (fun () -> metrics.on_http_status ~provider ~model_id ~status)
           in
           let may_retry_status status =
-            (allow_cached_fallback && not (status >= 200 && status < 300))
+            (allow_cached_fallback && not (Http_client.is_success_status status))
             || (allow_auth_retry && status = 401)
           in
           let on_response_status status =

@@ -3881,7 +3881,7 @@ let test_clock_jump_fixture_fires_explicit_idle_timeout () =
   | Exit -> ()
 ;;
 
-let test_complete_stream_metrics () =
+let test_complete_stream_metrics route () =
   Eio_main.run
   @@ fun env ->
   try
@@ -3891,11 +3891,34 @@ let test_complete_stream_metrics () =
       start_sse_server ~sw ~net:env#net (anthropic_sse_response "streamed text")
     in
     let config = make_config url in
+    let transport =
+      match route with
+      | `Direct -> None
+      | `Injected -> Some (Complete.make_http_transport ~sw ~net:env#net ())
+      | `Forwarded ->
+        let http = Complete.make_http_transport ~sw ~net:env#net () in
+        (* The worker predates the caller's dispatch and fiber bindings. *)
+        let work, submit = Eio.Promise.create () in
+        let result = Eio.Fiber.fork_promise ~sw (fun () -> (Eio.Promise.await work) ()) in
+        Some { http with invoke_stream = (fun ?on_telemetry ~on_event request ->
+          Eio.Promise.resolve submit (fun () -> http.invoke_stream ?on_telemetry ~on_event request);
+          Eio.Promise.await_exn result) }
+    in
+    let previous = Metrics.get_global () in
+    let global = Metrics.Aggregating.create () in
+    Eio.Switch.on_release sw (fun () -> Metrics.set_global previous);
+    Metrics.set_global (Metrics.Aggregating.to_hooks global);
+    let counts = ref [] and statuses = ref [] in
+    let on_telemetry = function
+      | Telemetry_event.Streaming_summary { chunk_count; _ } -> counts := chunk_count :: !counts
+      | _ -> ()
+    in
     let first_chunks = ref [] in
     let inter_chunks = ref [] in
     let metrics : Metrics.t =
       { Metrics.noop with
-        on_streaming_first_chunk =
+        on_http_status = (fun ~provider:_ ~model_id:_ ~status -> statuses := status :: !statuses)
+      ; on_streaming_first_chunk =
           (fun ~provider ~model_id ~ttfrc_ms ->
             first_chunks := (provider, model_id, ttfrc_ms) :: !first_chunks)
       ; on_streaming_chunk =
@@ -3906,7 +3929,8 @@ let test_complete_stream_metrics () =
     in
     let on_event _evt = () in
     match
-      (Complete.complete_stream ~sw ~net:env#net ~config ~messages ~on_event ~metrics ()).Llm_provider.Completion_outcome.result
+      (Complete.complete_stream ~sw ~net:env#net ?transport ~config ~messages
+         ~on_event ~on_telemetry ~metrics ()).Llm_provider.Completion_outcome.result
     with
     | Ok _ ->
       check int "first chunk count" 1 (List.length !first_chunks);
@@ -3916,7 +3940,17 @@ let test_complete_stream_metrics () =
          check string "model_id" "test-model" model_id;
          check bool "ttfrc non-negative" true (ttfrc_ms >= 0.0)
        | _ -> fail "expected one first chunk");
-      check bool "inter chunk metrics" true (List.length !inter_chunks > 0);
+      check (list int) "one HTTP exchange" [ 200 ] !statuses;
+      let count =
+        match !counts with
+        | [ n ] when n > 1 -> n
+        | _ -> fail "expected one multi-chunk stream summary"
+      in
+      check (list int) "one gap per successive dispatch"
+        (List.init (count - 1) succ)
+        (List.rev_map (fun (_, _, index, _) -> index) !inter_chunks);
+      check int "no cross-talk with global sink"
+        0 (List.length (Metrics.Aggregating.snapshot global));
       List.iter
         (fun (provider, model_id, chunk_index, inter_chunk_ms) ->
            check string "inter provider" "anthropic" provider;
@@ -4960,6 +4994,7 @@ let test_vertex_native_transport () =
 
 let transport_request config observer : Llm_transport.completion_request =
   { config; messages; tools=[]; admitted_http_body=None; capture_id=None
+  ; stream_metrics = Standalone_metrics
   ; observe_http_status=None
   ; observe_wire_chunk=None; request_wire_observer=observer
   ; stream_idle_timeout_s=None; first_event_timeout_s=None; body_timeout_s=None }
@@ -7123,7 +7158,9 @@ let () =
             "Responses opening frame keeps the first-event budget"
             `Quick
             test_complete_stream_responses_prelude_keeps_first_event_budget
-        ; test_case "streaming metrics" `Quick test_complete_stream_metrics
+        ; test_case "direct streaming metrics" `Quick (test_complete_stream_metrics `Direct)
+        ; test_case "injected streaming metrics" `Quick (test_complete_stream_metrics `Injected)
+        ; test_case "forwarded streaming metrics" `Quick (test_complete_stream_metrics `Forwarded)
         ; test_case
             "OpenAI-compat stream captures llama-server timings"
             `Quick

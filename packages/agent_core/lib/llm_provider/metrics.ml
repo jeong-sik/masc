@@ -11,6 +11,9 @@ let error_reason_to_string = function
   | Unknown -> "unknown"
 ;;
 
+type streaming_chunk_observer =
+  provider:string -> model_id:string -> chunk_index:int -> inter_chunk_ms:float -> unit
+
 type t =
   { on_cache_hit : model_id:string -> unit
   ; on_cache_miss : model_id:string -> unit
@@ -36,12 +39,7 @@ type t =
   ; on_tool_calls : provider:string -> model_id:string -> count:int -> unit
   ; on_streaming_first_chunk :
       provider:string -> model_id:string -> ttfrc_ms:float -> unit
-  ; on_streaming_chunk :
-      provider:string
-      -> model_id:string
-      -> chunk_index:int
-      -> inter_chunk_ms:float
-      -> unit
+  ; on_streaming_chunk : streaming_chunk_observer
   }
 
 let[@inline] deliver f =

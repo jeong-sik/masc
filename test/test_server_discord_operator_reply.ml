@@ -160,9 +160,10 @@ let tiny_png =
 
 (* One stored file. The default is a durable upload, as
    [POST /api/v1/attachments] stores it. *)
-let store_png ?(retention = Attachment_store.Durable) ?(bytes = tiny_png) ~base_path () =
+let store_png ?(retention = Attachment_store.Durable) ?(bytes = tiny_png)
+    ?max_bytes ~base_path () =
   match
-    Attachment_store.put ~declared_mime:"image/png" ~filename:"cat.png"
+    Attachment_store.put ?max_bytes ~declared_mime:"image/png" ~filename:"cat.png"
       ~origin:Attachment_store.User_upload ~created_by:"operator" ~retention
       (Attachment_store.create ~base_path) ~bytes
   with
@@ -238,6 +239,13 @@ let test_refused_files_record_nothing () =
         check bool (label ^ " says why") true (error_text response <> "")
       in
       refused "an absent file" [ text_field "content" ""; attachment_ids [ absent ] ];
+      let max_bytes = Discord_rest_client.max_message_request_bytes in
+      let big =
+        store_png ~base_path:root ~max_bytes
+          ~bytes:(tiny_png ^ String.make (max_bytes - String.length tiny_png) '\000') ()
+      in
+      refused "an upload whose framing cannot fit"
+        [ text_field "content" ""; attachment_ids [ big.id ] ];
       refused "an image as a voice message"
         [ text_field "content" ""; attachment_ids [ id ]; as_voice ];
       refused "blank text beside a file" [ text_field "content" " "; attachment_ids [ id ] ];

@@ -2269,6 +2269,7 @@ let staged_post ~rich () =
          let padding = Discord_rest_client.max_message_request_bytes - 2 * String.length tiny_png in
          let large = put ~retention:Attachment_store.Durable ~declared_mime:"image/png"
            (tiny_png ^ String.make padding '\000') in
+         refused ~ids:[id; large.id] "oversized ordinary post" ~reason:"25 MiB" [];
          refused ~ids:[id; large.id] "oversized presentation" ~reason:"25 MiB"
            [ "components", `List [Discord_components.display "사진"] ];
          check bool "oversized document never requested approval" true

@@ -77,7 +77,7 @@ let matches expected actual = Option.fold ~none:true ~some:(String.equal actual)
 let discord ~expected = function
   | Error (D.Http_status {code; _} | Discord_api {http_status=code; _}) -> http code
   | Error (Rate_limited _) -> Rate_limited
-  | Error (Network _ | Delivery_withdrawn) -> Unavailable
+  | Error (Request_refused _ | Network _ | Delivery_withdrawn) -> Unavailable
   | Error (Other _) -> Invalid_response
   | Ok (`Assoc fields) ->
       (match List.assoc_opt "id" fields, List.assoc_opt "bot" fields with

@@ -354,6 +354,7 @@ let classify_directory_rest_failure = function
   | Discord_rest_client.Discord_api { http_status = 403; _ }
   | Discord_rest_client.Discord_api { code = 50001 | 50013; _ } ->
     Directory_permission_denied
+  | Discord_rest_client.Request_refused _
   | Discord_rest_client.Delivery_withdrawn
   | Discord_rest_client.Network _
   | Discord_rest_client.Http_status _

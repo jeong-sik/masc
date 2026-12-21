@@ -267,6 +267,7 @@ let discord_message ~message_id =
     ; author_name = Some "operator"
     ; guild_nickname = None
     ; attachments = []
+    ; rich_content = Discord_message_body.empty
     ; raw_content = "wake the keeper"
     ; resolved_mentions = []
     ; bot_user_id = Some "B123"

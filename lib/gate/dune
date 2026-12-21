@@ -17,10 +17,12 @@
   channel_gate_telegram_state
   channel_gate_metrics
   connector_choice
+  connector_markdown
   connector_ingress_lane
   connector_self_mention
   connector_trigger_params
   discord_api_version
+  discord_message_body
   discord_question
   discord_interaction
   discord_observability

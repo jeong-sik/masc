@@ -473,7 +473,7 @@ let group_of_declaration = function
 
 let roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revision
     (row : Keeper_roster_row.row) =
-  let name = Keeper_roster_row.row_name row in
+  let name = Keeper_id.Keeper_name.to_string (Keeper_roster_row.row_name row) in
   let ownership = ownership_of_name authz_state name in
   let portrait = portrait_of_reading (portrait name) in
   let balance = candle_balance ~keeper:name in

@@ -77,9 +77,14 @@ let librarian_failures_for_keeper keeper_id =
   |> int_of_float
 ;;
 
+(* A toml with an invalid body keeps its row, so a Keeper with a broken
+   config stays visible. A toml whose file name is not a Keeper name declares
+   no Keeper and has no row. *)
 let configured_keeper_ids ~keepers_dir =
   Keeper_types_profile.discover_keepers_toml keepers_dir
-  |> List.map Keeper_types_profile.keeper_toml_discovery_name
+  |> List.filter_map (fun discovery ->
+    Option.map Keeper_id.Keeper_name.to_string
+      (Keeper_types_profile.keeper_toml_discovery_name discovery))
 ;;
 
 let health_keeper_ids ~keepers_dir =

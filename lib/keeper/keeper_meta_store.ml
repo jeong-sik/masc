@@ -572,7 +572,9 @@ let configured_keeper_names config =
   Keeper_types_profile.discover_keepers_toml
     (Config_dir_resolver.keepers_dir_for_base_path
        ~base_path:config.Workspace.base_path)
-  |> List.map Keeper_types_profile.keeper_toml_discovery_name
+  |> List.filter_map (fun discovery ->
+    Option.map Keeper_id.Keeper_name.to_string
+      (Keeper_types_profile.keeper_toml_discovery_name discovery))
   |> dedupe_keep_order
 ;;
 
@@ -744,7 +746,7 @@ let persistent_agent_names_with_profiles config ~read_meta =
            rest)
   in
   let persistent =
-    match from_snapshot [] (snapshot_configured_keeper_names snapshot) with
+    match from_snapshot [] (snapshot_configured_keeper_names snapshot :> string list) with
     | Some configured -> scan_persistent_agent_names config ~read_meta configured
     | None ->
       (* Fleet lookup refuses duplicate name claims. The persistent scan uses

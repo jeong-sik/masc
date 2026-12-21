@@ -34,7 +34,7 @@ val turn_pulse_of_pulse : Keeper_turn_pulse.pulse -> turn_pulse option
     A Running, healthy Keeper whose every path rests cannot dispatch until a
     path releases, and only [path_rest] says so. *)
 type short = {
-  name : string;
+  name : Keeper_id.Keeper_name.t;
   status : string;
   phase : string;
   health : string;
@@ -58,6 +58,9 @@ type failure_streak = {
 (** Everything a Keeper pane shows for a Keeper whose metadata was read. *)
 type ready = {
   runtime_class : string;
+  name : Keeper_id.Keeper_name.t;
+      (** The name the Keeper was listed under. [meta] names the same Keeper:
+          metadata naming another is an [Unreadable] row. *)
   meta : Keeper_meta_contract.keeper_meta;
   runtime_id : string;
       (** The runtime the row was read under, resolved once when it was
@@ -100,7 +103,7 @@ type unreadable_cause =
     is the stored metadata when that part was readable. *)
 type unreadable = {
   runtime_class : string;
-  name : string;
+  name : Keeper_id.Keeper_name.t;
   keepalive_running : bool;
   cause : unreadable_cause;
   group : Keeper_declared_roster.group;
@@ -124,13 +127,13 @@ type short_row =
     listed names; a detailed list answers a [detailed_body page], which
     names one Keeper or carries an observer's window. *)
 type short_body = {
-  names : string list;
+  names : Keeper_id.Keeper_name.t list;
   short_rows : short_row list;
 }
 
 type named_body = {
   name : Keeper_id.Keeper_name.t;
-  listed : string list;
+  listed : Keeper_id.Keeper_name.t list;
   rows : row list;
 }
 
@@ -150,7 +153,7 @@ type 'body page = {
   truncated : bool;
 }
 
-val row_name : row -> string
+val row_name : row -> Keeper_id.Keeper_name.t
 
 val unreadable_message : unreadable -> string
 (** The [effective_meta_error] message. A differing stored name reads

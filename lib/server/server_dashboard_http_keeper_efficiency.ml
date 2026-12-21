@@ -60,8 +60,9 @@ let handle_get state req reqd =
                 try
                   let view = Keeper_efficiency.read_month ~masc_root ~month in
                   let configured_names =
-                    Keeper_types_profile.read_keeper_profile_snapshot ~base_path
-                    |> Keeper_types_profile.snapshot_configured_keeper_names
+                    (Keeper_types_profile.read_keeper_profile_snapshot ~base_path
+                     |> Keeper_types_profile.snapshot_configured_keeper_names
+                     :> string list)
                   in
                   let live_names =
                     Keeper_registry.all ~base_path ()

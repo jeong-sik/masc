@@ -2,7 +2,7 @@ type requirement = Runtime_check_required | Sandbox_check_required | Declaration
 
 type group = Group_unread | Group_declared of string option
 
-type t = { name : string; group : group; requirements : requirement list }
+type t = { name : Keeper_id.Keeper_name.t; group : group; requirements : requirement list }
 
 let requirement_code = function
   | Runtime_check_required -> "runtime_check_required"
@@ -12,10 +12,10 @@ let requirement_code = function
 let missing ~base_path ~persisted_names =
   let snapshot = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
   Keeper_types_profile.snapshot_configured_keeper_names snapshot
-  |> List.filter (fun name -> not (List.mem name persisted_names))
+  |> List.filter (fun name -> not (List.mem (Keeper_id.Keeper_name.to_string name) persisted_names))
   |> List.map (fun name ->
     let invalid = [ Declaration_invalid; Runtime_check_required; Sandbox_check_required ] in
-    match Keeper_types_profile.snapshot_keeper_declaration snapshot name with
+    match Keeper_types_profile.snapshot_keeper_declaration snapshot (Keeper_id.Keeper_name.to_string name) with
     | Ok { Keeper_types_profile.declared_group; profile_defaults = Ok _ } ->
       { name
       ; group = Group_declared declared_group
@@ -59,7 +59,7 @@ let phase = Keeper_state_machine.Offline
 let attention = Keeper_status_bridge_blocker.Attention_clear
 
 let fields row =
-  [ "name", `String row.name
+  [ "name", `String (Keeper_id.Keeper_name.to_string row.name)
   ; "runtime_class", `String runtime_class
   ; "status", `String status
   ; "phase", `String (Keeper_state_machine.phase_to_string phase)

@@ -922,9 +922,11 @@ let test_shared_roster_omits_currency () =
           check bool "no other keeper account revision" true (Json_util.assoc_member_opt "candle_account_revision" row = None)) rows)) [false; true]
 
 (* The cache holds short roster pages. A page that lists one name stands
-   for a distinct publication. *)
+   for a distinct publication. A label is spelled with spaces; the name it
+   becomes has dashes, since a Keeper name has no space. *)
 let labelled label : Keeper_roster_row.short_body Keeper_roster_row.page =
-  { body = { names = [ label ]; short_rows = [] }
+  let name = String.map (function ' ' -> '-' | c -> c) label in
+  { body = { names = [ Result.get_ok (Keeper_id.Keeper_name.of_string name) ]; short_rows = [] }
   ; total = 1
   ; limit = 1
   ; truncated = false
@@ -932,7 +934,7 @@ let labelled label : Keeper_roster_row.short_body Keeper_roster_row.page =
 
 let label_of (page : Keeper_roster_row.short_body Keeper_roster_row.page) =
   match page.body.names, page.body.short_rows with
-  | [ label ], [] -> label
+  | [ name ], [] -> String.map (function '-' -> ' ' | c -> c) (Keeper_id.Keeper_name.to_string name)
   | ([] | _ :: _ :: _), _ | [ _ ], _ :: _ -> fail "cache fixture lost its label"
 
 let with_empty_roster_cache f =

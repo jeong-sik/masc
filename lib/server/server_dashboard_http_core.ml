@@ -486,7 +486,9 @@ let render_shell ?timing ~light ~inputs (config : Workspace.config) =
         (fun s -> s.profiles)
     in
     let profile_snapshot = Server_routes_http_runtime_health_fleet.shell_profile_snapshot profiles in
-    let configured_names = Keeper_types_profile.snapshot_configured_keeper_names profile_snapshot in
+    let configured_names =
+      (Keeper_types_profile.snapshot_configured_keeper_names profile_snapshot :> string list)
+    in
     let configured_keepers = List.length configured_names in
     let (active_keepers, keepers_ms),
         (config_resolution_json, config_resolution_ms),

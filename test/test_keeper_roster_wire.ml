@@ -527,6 +527,67 @@ let test_stored_name_differs () =
   check int "only alpha answers under alpha" 1
     (List.length (List.filter (fun m -> Yojson.Safe.Util.member "name" m = `String "alpha") members))
 
+(* --- A declaration file whose name is not a Keeper name ---------------- *)
+
+(* [Foo.toml] declares no Keeper: [Foo] is not a Keeper name, so nothing can
+   start it. Every surface lists the seeded Keepers alone, and each count is
+   its own rows. *)
+let not_a_keeper_file = "Foo"
+let seeded_names = [ "alpha"; "beta"; "delta"; "gamma" ]
+
+let row_names rows =
+  List.map (fun row -> Yojson.Safe.Util.(member "name" row |> to_string)) rows
+
+let check_listed surface page =
+  let rows = assoc_list "keepers" page in
+  check (list string) (surface ^ " lists the Keepers alone") seeded_names (row_names rows);
+  check int (surface ^ " count") (List.length rows) Yojson.Safe.Util.(page |> member "count" |> to_int);
+  check int (surface ^ " total") (List.length rows) Yojson.Safe.Util.(page |> member "total" |> to_int)
+
+let test_not_a_keeper_file_has_no_row () =
+  with_workspace ~seed:(fun ~base_path ~config:_ -> seed_declaration ~base_path not_a_keeper_file)
+  @@ fun ~env ~sw ~config ~fx ~instance ~router ->
+  let admin = Masc_test_rbac_fixture.admin_headers fx in
+  let reply = request ~router ~headers:admin "/api/v1/gate/keepers?detailed=true&fresh=true" in
+  check int "REST status" 200 reply.status;
+  check_listed "REST" (Yojson.Safe.from_string reply.body);
+  let ctx : _ Keeper_tool_surface.context =
+    { config
+    ; agent_name = "roster-wire-test"
+    ; sw
+    ; clock = Eio.Stdenv.clock env
+    ; proc_mgr = None
+    ; net = None
+    ; publication_recovery_provider =
+        Masc_test_deps.non_runtime_publication_recovery_provider
+    }
+  in
+  (match Keeper_tool_surface.dispatch ctx ~name:"masc_keeper_list"
+           ~args:(`Assoc [ "detailed", `Bool true; "fresh", `Bool true ]) with
+   | Some result when Tool_result.is_success result ->
+     check_listed "MCP" (Yojson.Safe.from_string (Tool_result.message result))
+   | Some result -> failf "masc_keeper_list failed: %s" (Tool_result.message result)
+   | None -> fail "masc_keeper_list is not a Keeper tool");
+  let authz_state =
+    match Authz_zone.read fx.zone with
+    | Ok snapshot -> (snapshot :> Authz_zone.snapshot).Authz_zone.state
+    | Error _ -> fail "Authz_zone.read failed"
+  in
+  let resp =
+    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~authz_state ~observer_instance_id:instance ~allow_mutations:false
+      ~query:{|{ keepers(fresh: true) { count total keepers { __typename
+        ... on KeeperRosterReady { name }
+        ... on KeeperRosterDeclared { name }
+        ... on KeeperRosterUnreadable { name } } } }|}
+      ()
+  in
+  (match resp.status with
+   | `OK -> ()
+   | `Bad_request -> failf "graphql keepers answered 400: %s" resp.body);
+  check_listed "GraphQL"
+    Yojson.Safe.Util.(Yojson.Safe.from_string resp.body |> member "data" |> member "keepers")
+
 (* --- Readings that are not finite numbers ------------------------------ *)
 
 let contains ~sub text =
@@ -831,6 +892,9 @@ let () =
     ; "stored name",
       [ test_case "metadata naming another Keeper is an error row everywhere" `Quick
           test_stored_name_differs ]
+    ; "not a keeper file",
+      [ test_case "a file not named as a Keeper has no row anywhere" `Quick
+          test_not_a_keeper_file_has_no_row ]
     ; "finite readings",
       [ test_case "a rest with an infinite release has no release time" `Quick
           test_infinite_release_time

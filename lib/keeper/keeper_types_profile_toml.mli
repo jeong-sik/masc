@@ -5,6 +5,8 @@ type keeper_toml_error_kind =
   | Parse_error
   | Profile_error
   | Invalid_name
+  | Invalid_file_name
+      (** The file stem is not a Keeper name, so the file declares no Keeper. *)
   | Declaration_not_found of string
       (** The keeper name that has no [keepers/<name>.toml]. *)
   | Unknown_deny_tool of string list
@@ -40,15 +42,18 @@ val load_keeper_toml :
 
 type keeper_toml_discovery =
   | Loaded of
-      { keeper_name : string
+      { keeper_name : Keeper_id.Keeper_name.t
       ; defaults : keeper_profile_defaults
       }
   | Invalid of
-      { keeper_name : string
+      { keeper_name : Keeper_id.Keeper_name.t
       ; error : keeper_toml_load_error
       }
+  | Not_a_keeper of { error : keeper_toml_load_error }
+      (** The file stem is not a Keeper name ({!Invalid_file_name}). *)
 
-val keeper_toml_discovery_name : keeper_toml_discovery -> string
+val keeper_toml_discovery_name : keeper_toml_discovery -> Keeper_id.Keeper_name.t option
+(** [None] for {!Not_a_keeper}: that file declares no Keeper. *)
 
 (** The [*.toml] paths directly under a keepers directory, sorted by file
     name. A missing directory, or a path that is not a directory, lists
@@ -60,8 +65,10 @@ val keeper_toml_paths : string -> string list
     raises [Sys_error], as it does in {!keeper_toml_paths}. *)
 val keeper_toml_files : string -> string list option
 
-(** Parse one listed declaration. A file that fails to read, parse, or
-    validate is [Invalid] under its file stem. *)
+(** Parse one listed declaration. A file whose stem is not a Keeper name is
+    [Not_a_keeper] and its contents are not read. Otherwise a file that fails
+    to read, parse, or validate is [Invalid] under its file stem. Both are
+    logged once per file and error. *)
 val discover_keeper_toml_path : string -> keeper_toml_discovery
 val discover_keeper_toml_read :
   path:string -> (string, keeper_toml_load_error) result -> keeper_toml_discovery

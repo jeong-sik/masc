@@ -911,7 +911,7 @@ let read_live_fallback ~light (config : Workspace.config) : snapshot =
       ~base_path:config.base_path
   in
   let configured_names =
-    Keeper_types_profile.snapshot_configured_keeper_names profile_snapshot
+    (Keeper_types_profile.snapshot_configured_keeper_names profile_snapshot :> string list)
   in
   let configured_keepers = List.length configured_names in
   let active_keepers =

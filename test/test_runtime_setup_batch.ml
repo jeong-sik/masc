@@ -604,6 +604,29 @@ let test_named_duplicate_runtime_requires_identical_selection () = fixture (fun 
     Alcotest.(check bool) "the unverified save does not invoke a model" false
       (Sys.file_exists (Filename.concat base "verified.jsonl"))))
 
+let test_native_selection_checks_saved_binding () =
+  fixture (fun base runtime binary _spec _original ->
+    fake base binary "pass";
+    let selected =
+      Runtime_setup_spec.of_json (`Assoc [
+        "choice", `String "codex"; "model", `String "alpha";
+        "reasoning_effort", `String "high"; "max_context", `Int 8192;
+        "tools", `Bool true; "streaming", `Bool true ])
+      |> Result.get_ok
+    in
+    let row = Runtime_setup_spec.render selected in
+    let original = "[runtime]\ndefault = " ^ Yojson.Safe.to_string (`String row.runtime_id)
+      ^ "\n" ^ row.runtime_toml ^ "\neffort = \"low\"\n" in
+    save runtime original;
+    let revision = get (Batch.observe ~base_path:base) in
+    let answer = apply base binary [selected] [row.runtime_id] revision false in
+    Alcotest.(check bool) "the existing ID cannot conceal a different binding effort"
+      true (answer = Error Batch.Invalid_selection);
+    Alcotest.(check string) "the workspace is unchanged" original (text runtime);
+    Alcotest.(check bool) "there was no staging or inference" false
+      (Sys.file_exists (Filename.concat base "selected.json")))
+;;
+
 let test_edit_across_catalog_publications () =
   fixture (fun _base runtime _binary _spec original ->
     let module Snapshot = Llm_provider.Catalog_snapshot in
@@ -629,6 +652,7 @@ let test_edit_across_catalog_publications () =
 ;;
 
 let () = Alcotest.run "runtime setup batch" ["workspace",[
+  Alcotest.test_case "client ID retains the requested effort" `Quick test_native_selection_checks_saved_binding;
   Alcotest.test_case "catalog publication during edit keeps the previous text" `Quick test_edit_across_catalog_publications;
   Alcotest.test_case "repeated named runtime IDs require identical selections" `Quick test_named_duplicate_runtime_requires_identical_selection;
   Alcotest.test_case "named provider cannot collapse different credential selections" `Quick test_named_provider_conflicting_accounts_are_refused;

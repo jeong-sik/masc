@@ -19,19 +19,21 @@ type model =
           the rows disagree or none declares it. *)
   }
 
-val entries :
-  client -> Llm_provider.Model_catalog.t -> Llm_provider.Model_catalog.model_entry list
-(** The catalog rows that suggest [client]. *)
+val model_fields : model -> (string * Yojson.Safe.t) list
+(** The client model metadata shared by setup commands and account routes. *)
 
-val context :
-  ?prefer_bare:bool -> string -> Llm_provider.Model_catalog.model_entry list -> int option
-(** The context of the rows of [entries] whose model or supported model is
-    exactly the given id, when they declare one positive value. With
-    [prefer_bare], rows without a provider are read first: they describe the
-    native client, and a direct API row can declare another context for the
-    same id. *)
+val context_in_snapshot :
+  ?client:client -> ?provider:string -> Llm_provider.Catalog_snapshot.t -> string -> int option
+(** One agreed positive context for the exact model or explicitly supported
+    model name. A provider sees its own rows and its permitted bare models.
+    Client suggestions, when requested, further narrow that same selection. *)
+
+val models_for_snapshot :
+  client -> Llm_provider.Catalog_snapshot.t -> (model list, string) result
+(** Read only the selected model catalog. Missing declarations are an error. *)
 
 val models : client -> Llm_provider.Model_catalog.t -> model list
 (** The models the catalog suggests for [client], sorted by id, each once.
     Codex reads only the rows without a provider. A model whose context is
-    not one positive value is left out. *)
+    not one positive value is left out. If distinct choices expand to the same
+    selection id, the ambiguous id is omitted altogether. *)

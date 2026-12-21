@@ -155,12 +155,15 @@ let project ?defaults (provider : Catalog_binding.t) =
 
 let rows_for provider = project provider
 
-let rows ?defaults provider_id =
-  let* providers = Lazy.Mutexed.force embedded in
+let rows ?defaults ?declarations provider_id =
+  let* providers = match declarations with
+    | None -> Lazy.Mutexed.force embedded
+    | Some snapshot -> Ok (Catalog_binding.all_from_declarations snapshot)
+  in
   match List.find_opt (fun (p : Catalog_binding.t) -> String.equal p.id provider_id) providers with
   | None ->
     let ids = List.map (fun (p : Catalog_binding.t) -> p.id) providers |> List.sort_uniq String.compare in
-    Error (Printf.sprintf "unknown provider %S; installed catalog providers: %s"
+    Error (Printf.sprintf "unknown provider %S; available catalog providers: %s"
              provider_id (String.concat ", " ids))
   | Some provider -> project ?defaults provider
 ;;

@@ -359,10 +359,11 @@ def catalog_models(binary, choice):
         return []
 
 
-def installed_models(binary, choice):
+def client_catalog_models(binary, choice):
     rows = catalog_models(binary, choice)
-    origin = ('Installed MASC model catalog (suggestions; model response is not yet verified)' if rows
-              else 'Installed model list unavailable. Refresh or select a configured model.')
+    label = 'Installed MASC runtime bindings' if is_acp(choice) else 'MASC model catalog'
+    origin = (label + ' (suggestions; model response is not yet verified)' if rows
+              else 'Model list unavailable. Refresh or select a configured model.')
     return rows, origin
 
 
@@ -404,7 +405,7 @@ def select_model(binary, choice, endpoint='', api_key_env='', timeout=10):
     # catalog offers nothing to guess from. HTTP connections use the native
     # discovery command, which owns the wire formats.
     if choice in OFFICIAL_CLIENTS:
-        models, origin = installed_models(binary, choice)
+        models, origin = client_catalog_models(binary, choice)
     else:
         source = dict(choice=choice)
         if endpoint:
@@ -441,7 +442,7 @@ def select_model(binary, choice, endpoint='', api_key_env='', timeout=10):
             try:
                 info = json.loads(result.stdout)
                 if info.get('model') == model and positive_integer(info.get('max_context')):
-                    context, context_source = info['max_context'], 'installed MASC model catalog'
+                    context, context_source = info['max_context'], 'MASC model catalog'
             except (ValueError, AttributeError):
                 pass
     if context is not None:
@@ -1329,10 +1330,10 @@ def source_models(binary, source, timeout, refresh=False, base_path=None):
         try:
             observed, origin = refresh_codex_models(binary, source, base_path)
         except SetupError as error:
-            observed, fallback = installed_models(binary, choice)
+            observed, fallback = client_catalog_models(binary, choice)
             origin = str(error) + ' ' + fallback
     elif choice in OFFICIAL_CLIENTS:
-        observed, origin = installed_models(binary, choice)
+        observed, origin = client_catalog_models(binary, choice)
     elif choice in ('gemini', 'vertex_gemini'):
         gemini_rows = []
         if binary:
@@ -1346,7 +1347,7 @@ def source_models(binary, source, timeout, refresh=False, base_path=None):
                          supports_image_input=row.get('supports_image_input'),
                          release=row.get('release'))
                     for row in gemini_rows if isinstance(row, dict) and model_text(row.get('id'))]
-        origin = ('Installed MASC model catalog (suggestions; model response is not yet verified)' if observed
+        origin = ('MASC model catalog (suggestions; model response is not yet verified)' if observed
                   else 'Configured models')
     else:
         can_discover = choice and (source.get('credential_kind', 'none') in ('none', 'env') or source.get('credential_file'))
@@ -1400,11 +1401,22 @@ def merge_model_suggestions(source, observed, curated):
     replaced = source.get('credential_replaced')
     declared = [] if replaced and choice in OFFICIAL_CLIENTS else source['rows']
     acp = is_acp(choice)
+
+    def identity(row, configured):
+        name = row['model'] if configured else row['id']
+        if acp:
+            return ((row.get('wire_model', name), row['max_context']) if configured
+                    else (row['api_name'], row['context']))
+        if choice in ('codex', 'claude_code'):
+            return (name if configured else row.get('api_name') or name,
+                    row.get('reasoning_effort'))
+        return name
+
     matches = {}
     counts = {}
     for row in declared:
         name = row['model']
-        key = (row.get('wire_model', name), row['max_context']) if acp else name
+        key = identity(row, configured=True)
         matches.setdefault(key, []).append(row)
         counts[name] = counts.get(name, 0) + 1
 
@@ -1412,7 +1424,7 @@ def merge_model_suggestions(source, observed, curated):
     for model in observed:
         if model['id'] in curated_ids:
             continue
-        key = (model['api_name'], model['context']) if acp else model['id']
+        key = identity(model, configured=False)
         bindings = matches.get(key)
         if not bindings:
             rows.append(dict(model, existing=None))
@@ -1428,7 +1440,10 @@ def merge_model_suggestions(source, observed, curated):
         name = row['model']
         if row['id'] in reused or name in offered:
             continue
-        label = name + (' — ' + row['id'] if counts[name] > 1 else '')
+        effort = row.get('reasoning_effort')
+        label = name + (' (' + effort + ')' if effort else '')
+        if counts[name] > 1:
+            label += ' — ' + row['id']
         rows.append(dict(id=name, label=label, context=row['max_context'], existing=None if replaced else row))
         if replaced:
             offered.add(name)
@@ -1446,17 +1461,17 @@ def named_model_spec(source, model):
     """Describe a tool-capable catalog selection for the native renderer."""
     catalog = model.get('catalog')
     if not catalog:
-        raise SetupError(model['id'] + ' is not in the installed catalog for this provider; '
+        raise SetupError(model['id'] + ' is not in the selected catalog for this provider; '
                          'choose a curated model or use "Add another server URL" for arbitrary endpoints')
     if not positive_integer(catalog.get('max_context')):
-        raise SetupError(model['id'] + ' declares no context in the installed catalog')
+        raise SetupError(model['id'] + ' declares no context in the selected catalog')
     if catalog.get('supports_tools') is not True or model.get('tools') is False:
         # Refuse early with the real reason: a toolless row would pass
         # configuration and only fail live verification later.
-        raise SetupError(model['id'] + ' declares no tool support at the endpoint or in the installed catalog; '
+        raise SetupError(model['id'] + ' declares no tool support at the endpoint or in the selected catalog; '
                          'select a tool-capable model')
     if not model_text(catalog.get('model_key')) or catalog.get('id') != model['id']:
-        raise SetupError('The selected model has no matching key in the installed catalog')
+        raise SetupError('The selected model has no matching key in the selected catalog')
     spec = dict(choice=source['choice'], model=model['id'],
                 max_context=catalog_context(catalog, [model.get('context')]),
                 tools=True,
@@ -1490,6 +1505,8 @@ def resolve_model_spec(source, model, timeout, binary=None, base_path=None):
     # model/tool capability is verified before it can become the workspace default.
     if existing and existing.get('tools') is True and choice != 'ollama':
         return existing['id'], None
+    if existing and existing.get('tools') is False and choice in OFFICIAL_CLIENTS:
+        raise SetupError('This binding has tool support disabled. Choose a tool-enabled model.')
     if source.get('credential_kind', 'none') not in ('none', 'env') and not source.get('credential_file'):
         raise SetupError('this connection uses a protected credential reference; select an existing tool-enabled model or add an environment-authenticated connection')
     if choice is None:
@@ -1537,13 +1554,14 @@ def resolve_model_spec(source, model, timeout, binary=None, base_path=None):
         spec['reasoning_effort'] = model['reasoning_effort']
     if type(image_input) is bool:
         spec['supports_image_input'] = image_input
-    if choice in ('claude_code', 'codex') and binary:
+    if choice in ('claude_code', 'codex') and binary and image_input is None:
         # Refresh may provide context without media metadata. Join only the
         # selected native client's exact model, leaving unknowns undeclared.
-        catalog = next((row for row in catalog_models(binary, choice)
-                        if row['id'] == model['id'] or row.get('api_name') == api_model), None)
-        if catalog and type(catalog.get('supports_image_input')) is bool:
-            spec['supports_image_input'] = catalog['supports_image_input']
+        declarations = [row.get('supports_image_input') for row in catalog_models(binary, choice)
+                        if (row.get('api_name') or row['id']) == api_model]
+        if (declarations and type(declarations[0]) is bool
+                and all(value is declarations[0] for value in declarations)):
+            spec['supports_image_input'] = declarations[0]
     if CHOICES[choice][1] is None:
         spec.update(endpoint=source['endpoint'])
         spec.update({key: source[key] for key in ('api_key_env', 'credential_file', 'provider_kind', 'request_path') if source.get(key)})
@@ -1649,7 +1667,7 @@ def select_connections(binary, inventory, timeout, credentials=None, base_path=N
                 if runtime_id in selections and selections[runtime_id] != spec:
                     raise SetupError('Different selections resolve to the same runtime ' + runtime_id)
                 selections[runtime_id] = spec
-                display = model['label'] if is_acp(source['choice']) else model['id']
+                display = model['label'] if source['choice'] in OFFICIAL_CLIENTS else model['id']
                 names.setdefault(runtime_id, source['label'] + ' / ' + display)
             break
     return list(selections), [spec for spec in selections.values() if spec is not None], names
@@ -1721,7 +1739,7 @@ def quick_connection(binary, inventory, timeout, credentials, model_id, base_pat
     """Claude Code with `model_id`, built the way the model screen builds it.
 
     None hands the step back to the screens: this computer has no Claude Code,
-    or the installed catalog does not list the model. The reason is printed so
+    or the selected catalog does not list the model. The reason is printed so
     the screen that follows does not look like quick setup forgot itself.
     """
     source = next((item for item in connection_sources(binary, inventory) if item.get('choice') == 'claude_code'), None)
@@ -1730,10 +1748,14 @@ def quick_connection(binary, inventory, timeout, credentials, model_id, base_pat
         return None
     source = prepare_connection(binary, source, credentials)
     models, _ = source_models(binary, source, timeout)
-    model = next((item for item in models if item['id'] == model_id), None)
-    if model is None:
-        print('The installed model catalog does not list ' + model_id + '. Choose a model.', file=sys.stderr)
+    matches = [item for item in models if item['id'] == model_id]
+    if len(matches) > 1:
+        print('Multiple bindings have that model ID. Choose the intended binding.', file=sys.stderr)
         return None
+    if not matches:
+        print('The selected model catalog does not list ' + model_id + '. Choose a model.', file=sys.stderr)
+        return None
+    model, = matches
     runtime_id, spec = resolve_model_spec(source, model, timeout, binary=binary, base_path=base_path)
     return [runtime_id], ([spec] if spec else []), {runtime_id: source['label'] + ' / ' + model['id']}
 

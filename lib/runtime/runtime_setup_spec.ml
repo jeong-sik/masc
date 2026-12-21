@@ -603,9 +603,9 @@ let render ?include_provider ?wizard_default spec =
         @ if spec.choice=Ollama then [Runtime_number_key.(name Num_ctx),`Int spec.context] else []) in
   {runtime_id;model_key;runtime_toml=runtime}
 let matches_existing_selection spec (config:Runtime_schema.config) =
-  match spec.named_provider with
-  | None -> true
-  | Some named ->
+  match spec.named_provider, spec.transport with
+  | None, Http _ -> true
+  | Some _, _ | None, Client _ ->
     let runtime_id = (render spec).runtime_id in
     (match List.find_opt (fun (binding:Runtime_schema.binding) ->
         Runtime_schema.binding_key binding=runtime_id) config.bindings with
@@ -618,56 +618,68 @@ let matches_existing_selection spec (config:Runtime_schema.config) =
        (match List.find_opt (fun (model:Runtime_schema.model_spec) -> model.id=binding.model_id) config.models with
         | None -> false
         | Some model ->
-          let snapshot = named.declarations in
-          let provider_id_for_catalog =
-            Option.fold provider ~none:binding.provider_id ~some:Runtime_schema.catalog_provider_id
+          let identity_matches =
+            binding.enabled && binding.provider_id=provider_id spec
+            && model.api_name=spec.model && model.tools_support=spec.tools
           in
-          let wire = match spec.transport with
-            | Http connection -> Some (schema_kind connection.kind)
-            | Client _ -> None
-          in
-          (* A model row may inherit its window from the selected base.
-             A provider preset alone is no evidence about this model. *)
-          let capabilities = Option.bind wire (fun wire ->
-            let policy = Llm_provider.Capabilities.resolve_snapshot_request_policy
-              ~snapshot ~wire ~provider_id:provider_id_for_catalog ~model_id:model.api_name in
-            match Llm_provider.Capabilities.request_policy_catalog_answer policy with
-            | Model_row caps -> Some caps
-            | Provider_preset _ | No_catalog_answer -> None)
-          in
-          let matches_image_input =
-            match spec.supports_image_input with
+          let effort_matches resolve =
+            match spec.reasoning_effort with
             | None -> true
             | Some _ as requested ->
-              let effective_image_input =
-                match Option.bind model.capabilities (fun caps -> caps.Runtime_schema.supports_image_input) with
-                | Some _ as declared -> declared
-                | None ->
-                  let provider = Llm_provider.Model_catalog.Declared_provider provider_id_for_catalog in
-                  (match Llm_provider.Catalog_snapshot.model_catalog_for_provider snapshot provider,
-                         Llm_provider.Model_identifiers.Model_id.of_string model.api_name with
-                   | Some catalog, Ok model_id ->
-                     Llm_provider.Capabilities.declared_image_input_for_provider_model
-                       ~catalog ~wire ~provider ~model_id
-                   | None, _ | Some _, Error _ -> None)
-              in
-              effective_image_input = requested
+              Option.equal Llm_provider.Reasoning_effort.equal (resolve binding model) requested
           in
-          let selected =
-            Runtime_context_laws.declared binding.max_context
-              (Option.bind provider (fun p -> p.Runtime_schema.max_context)) model.max_context
-          in
-          let effective_context = Runtime_context_window.effective selected capabilities |> Option.map fst in
-          binding.enabled && binding.provider_id=provider_id spec
-          && effective_context=Some spec.context
-          && (spec.choice<>Ollama || binding.num_ctx=Some spec.context)
-          && model.api_name=spec.model && model.tools_support=spec.tools
-          && model.streaming=spec.streaming
-          (* An unspecified operator setting reuses the saved value rather
-             than refusing the match, as the interface documents. *)
-          && (spec.reasoning_effort=None
-              || Runtime_binding_effort.for_setup binding model = spec.reasoning_effort)
-          && matches_image_input))
+          identity_matches &&
+          match spec.named_provider with
+          | None ->
+            (* Official clients receive the declared effort directly. An
+               operator can edit the binding without changing its generated ID. *)
+            effort_matches Runtime_binding_effort.declared
+          | Some named ->
+            let snapshot = named.declarations in
+            let provider_id_for_catalog =
+              Option.fold provider ~none:binding.provider_id ~some:Runtime_schema.catalog_provider_id
+            in
+            let wire = match spec.transport with
+              | Http connection -> Some (schema_kind connection.kind)
+              | Client _ -> None
+            in
+            (* A model row may inherit its window from the selected base.
+               A provider preset alone is no evidence about this model. *)
+            let capabilities = Option.bind wire (fun wire ->
+              let policy = Llm_provider.Capabilities.resolve_snapshot_request_policy
+                ~snapshot ~wire ~provider_id:provider_id_for_catalog ~model_id:model.api_name in
+              match Llm_provider.Capabilities.request_policy_catalog_answer policy with
+              | Model_row caps -> Some caps
+              | Provider_preset _ | No_catalog_answer -> None)
+            in
+            let matches_image_input =
+              match spec.supports_image_input with
+              | None -> true
+              | Some _ as requested ->
+                let effective_image_input =
+                  match Option.bind model.capabilities (fun caps -> caps.Runtime_schema.supports_image_input) with
+                  | Some _ as declared -> declared
+                  | None ->
+                    let provider = Llm_provider.Model_catalog.Declared_provider provider_id_for_catalog in
+                    (match Llm_provider.Catalog_snapshot.model_catalog_for_provider snapshot provider,
+                           Llm_provider.Model_identifiers.Model_id.of_string model.api_name with
+                     | Some catalog, Ok model_id ->
+                       Llm_provider.Capabilities.declared_image_input_for_provider_model
+                         ~catalog ~wire ~provider ~model_id
+                     | None, _ | Some _, Error _ -> None)
+                in
+                effective_image_input = requested
+            in
+            let selected =
+              Runtime_context_laws.declared binding.max_context
+                (Option.bind provider (fun p -> p.Runtime_schema.max_context)) model.max_context
+            in
+            let effective_context = Runtime_context_window.effective selected capabilities |> Option.map fst in
+            effective_context=Some spec.context
+            && (spec.choice<>Ollama || binding.num_ctx=Some spec.context)
+            && model.streaming=spec.streaming
+            && effort_matches Runtime_binding_effort.for_setup
+            && matches_image_input))
 let render_json value = `Assoc ["runtime_id",`String value.runtime_id;"runtime_toml",`String value.runtime_toml]
 
 let model_id spec = spec.model

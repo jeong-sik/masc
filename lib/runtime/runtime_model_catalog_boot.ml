@@ -47,16 +47,16 @@ type standalone_gate =
   | Routing_only
   | Catalog_required
 
-(* The catalog is selected inside the same call that reads runtime.toml. A
-   refused catalog and a [Config_error] the read itself raises both leave as
-   [Error], so no caller reads the table after a failed selection. *)
-let after_catalog_selection read =
-  match
-    let (_ : string option) = configure_agent_core_model_catalog_env () in
-    read ()
-  with
-  | result -> result
+let select_standalone () =
+  match configure_agent_core_model_catalog_env () with
+  | path -> Ok (Llm_provider.Catalog_snapshot.current (), path)
   | exception Env_config_core.Config_error detail -> Error detail
+
+let after_catalog_selection read =
+  match select_standalone () with
+  | Error _ as error -> error
+  | Ok _ ->
+    (try read () with Env_config_core.Config_error detail -> Error detail)
 
 let init_standalone ~gate ~config_path =
   after_catalog_selection (fun () ->

@@ -266,7 +266,15 @@ connectivity check on a non-interactive install. `--sandbox` is used with
 whole. A replacement is not a patch: nothing from the embedded catalog is kept,
 and nothing is derived from `runtime.toml` to fill a gap.
 
-That second half is the one that stops a boot. With the embedded catalog the
+Set the same file for the server and the shell that runs setup. Inspect
+a provider's models and context limits with `masc runtime-model-list --provider <id>`
+and `masc runtime-model-info <model> --provider <id>`. Codex and Claude Code
+suggestions also come from this file. ACP choices come from the client
+bindings in the built-in `runtime.toml`. If the selected catalog cannot be
+read, `runtime-setup-render`, `runtime-setup-inventory` and `runtime-setup-batch`
+report its path before any write. Listing a model does not verify account access.
+
+With the embedded catalog the
 server builds one exact-output target per runtime binding it finds in
 `runtime.toml`; with a replacement file it builds none, and the lanes named in
 `[runtime.exact_output_lanes.*]` resolve to nothing. The mandatory lanes then

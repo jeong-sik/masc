@@ -28,23 +28,28 @@ let report = function
       @ (match Batch.error_detail error with None -> [] | Some detail -> [ "detail", `String detail ]) in
     print_endline (Yojson.Safe.to_string (`Assoc fields)); 1
 
-(* The workspace's running server could not be used, so nothing was staged
-   or saved. *)
-let report_server_refusal message =
+let report_refusal kind message =
   print_endline
     (Yojson.Safe.to_string
        (`Assoc
           [ "schema", `String "masc.runtime_setup_error.v1";
-            "kind", `String "server_refused";
+            "kind", `String kind;
             "runtime_id", `Null;
             "error", `String message ]));
   1
+
+let report_server_refusal = report_refusal "server_refused"
+
+let with_catalog run =
+  match Runtime_model_catalog_boot.select_standalone () with
+  | Ok _ -> run ()
+  | Error message -> report_refusal "catalog_unavailable" message
 
 let read_json path =
   try Ok (Yojson.Safe.from_file path)
   with Sys_error _ | Yojson.Json_error _ -> Error Batch.Invalid_selection
 
-let render ~base_path ~spec_path =
+let render_selected ~base_path ~spec_path =
   report (let* json = read_json spec_path in
     let* spec = Runtime_setup_spec.of_json json
       |> Result.map_error (fun _ -> Batch.Invalid_selection) in
@@ -68,7 +73,7 @@ let inventory_of_text ~revision text =
 
 (* The inventory is read from the writer the save will go to, so the revision
    it hands out is the one runtime-setup-batch compares (RFC-0482 §3.2). *)
-let inventory ~base_path ~port =
+let inventory_selected ~base_path ~port =
   let locally () =
     report (let* revision, observation = Batch.observe_inventory ~base_path in
       inventory_of_text ~revision observation.source_text)
@@ -126,7 +131,7 @@ let parse_request = function
      | _ -> Error Batch.Invalid_selection)
   | _ -> Error Batch.Invalid_selection
 
-let configure ~base_path ~port ~request_path =
+let configure_selected ~base_path ~port ~request_path =
   match
     let* json = read_json request_path in
     parse_request json
@@ -180,3 +185,12 @@ let configure ~base_path ~port ~request_path =
       | `Local -> locally ()
       | `Refused message -> report_server_refusal message
       | `Through_server result -> report (Result.map Batch.receipt_json result)))
+
+let render ~base_path ~spec_path =
+  with_catalog (fun () -> render_selected ~base_path ~spec_path)
+
+let inventory ~base_path ~port =
+  with_catalog (fun () -> inventory_selected ~base_path ~port)
+
+let configure ~base_path ~port ~request_path =
+  with_catalog (fun () -> configure_selected ~base_path ~port ~request_path)

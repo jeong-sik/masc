@@ -42,26 +42,12 @@ let client_of_row config ~integration_id =
   | Mistral_vibe | Kimi_code | Antigravity_acp -> Error (`Bad_request, not_a_home_client)
 
 let catalog_models client =
-  Llm_provider.Model_catalog.load_default ()
-  |> Result.map (Runtime_client_models.models client)
+  Runtime_client_models.models_for_snapshot client (Llm_provider.Catalog_snapshot.current ())
   |> Result.map_error (fun detail ->
        Log.Server.warn "The model catalog could not be read: %s" detail;
        `Service_unavailable, "The model catalog of this server could not be read.")
 
-let model_json (model : Runtime_client_models.model) =
-  `Assoc
-    [ "id", `String model.id
-    ; "api_name", `String model.api_name
-    ; ( "reasoning_effort"
-      , match model.reasoning_effort with
-        | Some effort -> `String (Llm_provider.Reasoning_effort.to_string effort)
-        | None -> `Null )
-    ; "max_context", `Int model.max_context
-    ; ( "supports_image_input"
-      , match model.supports_image_input with
-        | Some value -> `Bool value
-        | None -> `Null )
-    ]
+let model_json model = `Assoc (Runtime_client_models.model_fields model)
 
 let models ~base_path request reqd =
   let path = Uri.path (Uri.of_string request.Httpun.Request.target) in

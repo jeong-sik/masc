@@ -34,6 +34,11 @@ val configure_agent_core_model_catalog_env :
     catalog that does not load is an [Error] carrying its path; the embedded
     catalog is not used in its place. *)
 
+val select_standalone :
+  unit -> (Llm_provider.Catalog_snapshot.t * string option, string) result
+(** Select the same complete publication as server boot before reading setup
+    input. The optional path is present only for an explicit replacement. *)
+
 (** Which check the runtime table passes before it becomes the active one. *)
 type standalone_gate =
   | Routing_only

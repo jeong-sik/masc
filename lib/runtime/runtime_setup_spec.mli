@@ -99,10 +99,10 @@ val render : ?include_provider:bool -> ?wizard_default:bool -> t -> rendered
     provider. Standalone rendering includes both declarations by default;
     a named selection of an existing provider defaults to model/binding only. *)
 val matches_existing_selection : t -> Runtime_schema.config -> bool
-(** A supplied named selection whose rendered ID is already saved must match
-    its saved model, tool/stream support, image declaration, effort and binding
-    context. Missing named IDs and generated selections remain eligible for the
-    ordinary add/reuse path. Unspecified operator settings are not overwritten. *)
+(** A saved native client ID must still name the requested model, tool support
+    and any explicit effort. Named HTTP selections additionally compare the
+    effective context, streaming, image input and HTTP thinking toggle.
+    A missing ID can be added. Unspecified settings retain the saved value. *)
 val render_json : rendered -> Yojson.Safe.t
 (** Private native CLI/Python ABI only: TOML may contain credential paths.
     Web receipts must project only safe runtime/model identities. *)

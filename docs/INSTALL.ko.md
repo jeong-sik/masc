@@ -250,7 +250,14 @@ bash /tmp/masc-install.sh --version "$TAG" \
 `AGENT_CORE_MODEL_CATALOG` 가 가리키는 파일은 내장 카탈로그를 **통째로** 대신합니다.
 일부만 덮는 게 아니라서, 내장 카탈로그에서 남는 것도 없고 `runtime.toml` 에서 채워 주는 것도 없습니다.
 
-부팅이 막히는 건 뒤쪽 때문입니다. 내장 카탈로그를 쓸 때는 서버가 `runtime.toml` 의 바인딩마다
+서버를 띄우는 환경과 설치 명령을 실행하는 환경에 같은 파일을 지정하세요.
+`masc runtime-model-list --provider <id>` 와 `masc runtime-model-info <model> --provider <id>` 로
+공급자가 쓰는 모델과 컨텍스트를 확인할 수 있습니다. Codex와 Claude Code의 제안 목록도 이 파일을
+따릅니다. ACP의 모델 이름과 창 크기는 내장 `runtime.toml` 에 선언된 클라이언트 바인딩에서 읽습니다.
+`runtime-setup-render`, `runtime-setup-inventory`, `runtime-setup-batch` 는 지정한 파일을
+읽을 수 없으면 저장 전에 그 경로를 알려 줍니다. 모델 목록만으로 계정의 사용 가능 여부는 알 수 없습니다.
+
+내장 카탈로그를 쓸 때는 서버가 `runtime.toml` 의 바인딩마다
 exact-output target 을 하나씩 만들어 줍니다. 교체 파일을 쓰면 하나도 안 만들어서,
 `[runtime.exact_output_lanes.*]` 가 부르는 슬롯이 아무것도 안 잡힙니다.
 그러면 필수 레인이 등록에 실패하고 서버는 `exact-output resolver-and-lane registry` 로 멈춥니다.

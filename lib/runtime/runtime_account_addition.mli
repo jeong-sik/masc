@@ -11,7 +11,7 @@ type error =
   | No_models
   | Repeated_model of string
   | Unknown_model of string  (** Not a catalog model of the client. *)
-  | Invalid_selection of string  (** {!Runtime_setup_spec.of_json} refused the selection. *)
+  | Invalid_selection of string  (** The id is ambiguous or the runtime specification refused the selection. *)
   | Unparsable_configuration of Runtime_toml.parse_error list
   | Already_declared of string
       (** The provider of runtime.toml that declares the account home already. *)

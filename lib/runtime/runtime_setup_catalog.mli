@@ -14,10 +14,12 @@ val supports_chat : Agent_core.Provider_runtime_binding.t -> bool
 val accepts_api_key : Agent_core.Provider_runtime_binding.t -> bool
 val matches_http : Runtime_schema.provider -> Agent_core.Provider_runtime_binding.t -> bool
 
-val rows : ?defaults:Runtime_schema.config -> string -> (row list, string) result
+val rows :
+  ?defaults:Runtime_schema.config -> ?declarations:Llm_provider.Catalog_snapshot.t ->
+  string -> (row list, string) result
 (** Read one provider's scoped and permitted bare rows. Resolve capabilities
     from the same catalog. Only explicit, agreed and supported seed efforts
-    are suggestions. The installed snapshot contains no credential overlays.
+    are suggestions. Omitting [declarations] selects the installed snapshot.
     This query does not probe accounts or load a workspace. *)
 
 val rows_for : Agent_core.Provider_runtime_binding.t -> (row list, string) result

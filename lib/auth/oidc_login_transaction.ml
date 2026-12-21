@@ -207,23 +207,32 @@ let json_of
 ;;
 
 (* Where a Slack link returns ([Slack_link.return_to]). *)
+type slack_installation = { app_id : string; team_id : Authz_types.Slack_team_id.t }
+
 type slack_link_return =
   | Page
   | Dashboard
-  | Keeper of Authz_types.Engine_name.t
+  | Keeper of Authz_types.Engine_name.t * slack_installation
 
 let return_json = function
   | Page -> `String page_label
   | Dashboard -> `String dashboard_label
-  | Keeper name -> `Assoc [ "keeper", `String (Authz_types.Engine_name.to_string name) ]
+  | Keeper (name, { app_id; team_id }) ->
+    `Assoc [ "keeper", `String (Authz_types.Engine_name.to_string name)
+           ; "app", `String app_id
+           ; "team", `String (Authz_types.Slack_team_id.to_string team_id) ]
 ;;
 
 let return_of_json (json : Yojson.Safe.t) =
   match json with
   | `String label when String.equal label page_label -> Some Page
   | `String label when String.equal label dashboard_label -> Some Dashboard
-  | `Assoc [ "keeper", `String name ] ->
-    Option.map (fun engine -> Keeper engine) (Result.to_option (Authz_types.Engine_name.of_string name))
+  | `Assoc [ "keeper", `String name; "app", `String app_id; "team", `String team ]
+    when not (String.equal app_id "") ->
+    let ( let* ) = Option.bind in
+    let* engine = Result.to_option (Authz_types.Engine_name.of_string name) in
+    let* team_id = Result.to_option (Authz_types.Slack_team_id.of_string team) in
+    Some (Keeper (engine, { app_id; team_id }))
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _ -> None
 ;;
 
@@ -450,10 +459,12 @@ module Slack_link = struct
     ; nonce : string
     }
 
+  type installation = slack_installation = { app_id : string; team_id : Authz_types.Slack_team_id.t }
+
   type return_to = slack_link_return =
     | Page
     | Dashboard
-    | Keeper of Authz_types.Engine_name.t
+    | Keeper of Authz_types.Engine_name.t * slack_installation
 
   type taken = slack_link_taken =
     { nonce : string

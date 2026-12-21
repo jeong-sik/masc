@@ -38,6 +38,7 @@ type slack =
 type t =
   { login : Login_routes.t
   ; slack : slack option
+  ; installation : Authz_types.Engine_name.t -> Oidc_login_transaction.Slack_link.installation option
   ; codes : Slack_account.Link_codes.store
         (** The one-time link codes, the same store in the whole server
             process: this module issues them, and the Slack gateway redeems
@@ -76,8 +77,10 @@ val page : nonce:Csp_nonce.t -> Login_routes.answer
 val list : t -> Authz_browser_request.request -> Login_routes.answer
 
 (** A manager starts registration with [{"keeper":"<engine>"}]. This
-    seals the Keeper name and returns to its connection settings. A
-    personal link takes an object with an optional ["return": "dashboard"]. The return names the screen the browser
+    seals the Keeper name, app ID and workspace from the verified
+    installation and returns to its connection settings. It answers
+    503 with code [slack_keeper_app_unavailable] without a verified app.
+    A personal link takes an object with an optional ["return": "dashboard"]. The return names the screen the browser
     goes back to after the callback: the Slack tab of the dashboard
     ([/dashboard#/account/slack]) for ["dashboard"], and {!page_path} when it
     is absent. It is sealed as a closed choice
@@ -96,7 +99,9 @@ val start : t -> Authz_browser_request.request -> body:string -> Login_routes.an
     the browser to the screen the transaction returns to, so the next request
     is a same-site one that carries the session cookie. A refusal is a page
     with one sentence for its reason ({!Slack_link_failure}): a 409 for a
-    Slack account that has a live link already, the person's own included.
+    duplicate personal link. A Keeper registration may reuse its
+    manager's own link. A changed app returns 503 and a mismatched
+    workspace returns 403, both without writing a link.
     It links back to the screen of the transaction once the transaction
     opened, and to {!page_path} before. Every answer clears the transaction
     cookie. *)

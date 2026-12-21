@@ -32,6 +32,7 @@ function guestServer(options: {
   owner?: Record<string, unknown>
   revoke?: (url: string) => Response
   code?: () => Response
+  register?: () => Response
 } = {}) {
   const grants = options.grants ?? []
   const owner = options.owner ?? OWNER
@@ -45,6 +46,7 @@ function guestServer(options: {
     if (url === LIST && method === 'GET') {
       return jsonResp({ grants, owner })
     }
+    if (url === '/auth/slack/link/start' && method === 'POST' && options.register) return options.register()
     if (url === SLACK_GUEST_CODES_PATH && method === 'POST') {
       return options.code ? options.code() : jsonResp({ code: 'c0de-guest', expires_at_ms: 1_797_292_800_000 })
     }
@@ -80,6 +82,19 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     await waitFor(() => expect(sent.find(r => r.method === 'POST')).toMatchObject({
       url: '/auth/slack/link/start', csrf: CSRF, rawBody: '{"keeper":"sangsu"}',
     }))
+  })
+
+  it('shows the app setup remedy and keeps registration available after the app recovers', async () => {
+    const error = '이 Keeper의 Slack 앱 연결을 확인해 주세요.'
+    guestServer({ owner: { state: 'unregistered' }, register: () => jsonResp({
+      code: 'slack_keeper_app_unavailable', error,
+    }, 503) })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await waitFor(() => expect(button(view.container, 'register-owner')).toBeTruthy())
+    fireEvent.click(button(view.container, 'register-owner')!)
+    expect(await view.findByText(error)).toBeTruthy()
+    expect(button(view.container, 'register-owner')?.disabled).toBe(false)
+    expect(button(view.container, 'take-code')).toBeNull()
   })
 
   it('does not offer ownership or guest management to a second manager', async () => {

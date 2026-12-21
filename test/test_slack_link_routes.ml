@@ -232,6 +232,8 @@ let with_installation ?(configured = true) f =
                 (if configured
                  then Some { S.client = slack_client; cache = Oidc_slack_exchange.cache () }
                  else None)
+            ; installation = (fun _ ->
+                Some { Oidc_login_transaction.Slack_link.app_id = "A1"; team_id = get_ok (Slack_team_id.of_string team) })
             ; codes = Slack_account.Link_codes.create ()
             }
           in
@@ -328,6 +330,44 @@ let sign_out t cookie =
 ;;
 
 (* ---- the cases ---- *)
+
+let owner_checks_the_installation () =
+  with_installation (fun t ->
+    let keeper = get_ok (Engine_name.of_string "luna") in
+    get_ok (Authz_keeper.register_operator t.zone ~author:Author.Local_operator keeper);
+    let body = {|{"keeper":"luna"}|} in
+    let app app_id workspace =
+      Some { Oidc_login_transaction.Slack_link.app_id; team_id = get_ok (Slack_team_id.of_string workspace) }
+    in
+    let current = ref None in
+    let t = { t with routes = { t.routes with S.installation = (fun _ -> !current) } } in
+    let start body = S.start t.routes (request (Some t.admin)) ~body |> code in
+    let unavailable = S.start t.routes (request (Some t.admin)) ~body in
+    Alcotest.(check int) "no verified app" 503 (code unavailable);
+    Alcotest.(check string) "remedy for the dashboard" "slack_keeper_app_unavailable"
+      Yojson.Safe.Util.(to_string (member "code" (Yojson.Safe.from_string unavailable.R.body)));
+    Alcotest.(check int) "cannot supply an app from the browser" 400
+      (start {|{"keeper":"luna","app":"A1","team":"T0FIXTURE1"}|});
+    let check_refusal before after status =
+      current := before;
+      let transaction = started ~body t t.admin in
+      current := after;
+      Alcotest.(check int) "installation required at callback" status (code (came_back t transaction));
+      Alcotest.(check bool) "no registration" true
+        (Option.is_none (Authz_state.slack_owner (Z.snapshot t.zone).state keeper));
+      Alcotest.(check (list string)) "no incidental link" [] (accounts t t.admin)
+    in
+    let first = app "A1" team and other = app "A1" "T0OTHER" in
+    check_refusal first None 503;
+    check_refusal first (app "A2" team) 503;
+    check_refusal first other 503;
+    check_refusal other other 403;
+    current := first;
+    let transaction = started ~body t t.admin in
+    current := app "A1" team;
+    Alcotest.(check int) "token rotation preserves the same installation" 200
+      (code (came_back t transaction)))
+;;
 
 let scoped_oauth_owns_only_the_requested_keeper () =
   with_installation (fun t ->
@@ -706,7 +746,8 @@ let () =
   Alcotest.run
     "slack_link_routes"
     [ ( "link"
-      , [ Alcotest.test_case "Keeper OAuth registration and replay" `Quick scoped_oauth_owns_only_the_requested_keeper
+      , [ Alcotest.test_case "owner OAuth is bound to a verified app and workspace" `Quick owner_checks_the_installation
+        ; Alcotest.test_case "Keeper OAuth registration and replay" `Quick scoped_oauth_owns_only_the_requested_keeper
         ; Alcotest.test_case "a person links their Slack account" `Quick a_person_links_their_slack_account
         ; Alcotest.test_case "an account linked already is refused" `Quick an_account_linked_already_is_refused
         ; Alcotest.test_case

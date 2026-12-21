@@ -19,6 +19,7 @@ type slack =
 type t =
   { login : Login_routes.t
   ; slack : slack option
+  ; installation : Authz_types.Engine_name.t -> Oidc_login_transaction.Slack_link.installation option
   ; codes : Slack_account.Link_codes.store
   }
 
@@ -81,20 +82,30 @@ let start_shape = {|expected {}, {"return":"dashboard"} or {"keeper":"<name>"}|}
 (* The screen to return to, named once at most. A return that is not the
    dashboard is refused, not read as the page: a client that names a screen
    this server does not know is told so, as a member it does not know is. *)
-let start_request body =
+let start_request t ~state ~user_id body =
+  let malformed text = Error (refused R.Bad_request_400 text) in
   match Yojson.Safe.from_string body with
-  | exception Yojson.Json_error (_ : string) -> Error "the body is not JSON"
+  | exception Yojson.Json_error (_ : string) -> malformed "the body is not JSON"
   | `Assoc [] -> Ok T.Slack_link.Page
   | `Assoc [ "keeper", `String keeper ] ->
-    Authz_types.Engine_name.of_string keeper
-    |> Result.map (fun engine -> T.Slack_link.Keeper engine)
-    |> Result.map_error (fun (_ : Authz_id.error) -> start_shape)
+    (match Authz_types.Engine_name.of_string keeper with
+     | Error (_ : Authz_id.error) -> malformed start_shape
+     | Ok engine when not (S.slack_manager state user_id engine) ->
+       Error (json_failure Failure.Not_allowed)
+     | Ok engine ->
+       (match t.installation engine with
+        | None ->
+          let failure = Failure.Keeper_app_unavailable in
+          Error (R.json (Failure.status failure)
+            [ "code", `String "slack_keeper_app_unavailable"
+            ; "error", `String (Failure.sentence failure) ])
+        | Some app -> Ok (T.Slack_link.Keeper (engine, app))))
   | `Assoc [ (name, `String label) ] when String.equal name return_member ->
     if String.equal label dashboard_return
     then Ok T.Slack_link.Dashboard
-    else Error {|the return is not "dashboard"|}
+    else malformed {|the return is not "dashboard"|}
   | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-    Error start_shape
+    malformed start_shape
 ;;
 
 let start t request ~body =
@@ -104,12 +115,9 @@ let start t request ~body =
     (match R.acting_reading t.login request with
      | Error answer -> answer
      | Ok ({ Bs.user_id; session_id; expires_at_ms = _ }, state) ->
-       (match start_request body with
-        | Error text -> refused R.Bad_request_400 text
-        | Ok (T.Slack_link.Keeper engine)
-          when not (S.slack_manager state user_id engine) ->
-          json_failure Failure.Not_allowed
-        | Ok ((T.Slack_link.Page | T.Slack_link.Dashboard | T.Slack_link.Keeper _) as return_to) ->
+       (match start_request t ~state ~user_id body with
+        | Error answer -> answer
+        | Ok return_to ->
           (match
              Flow.start
                t.login.R.transactions
@@ -181,6 +189,7 @@ let browser_person (login : R.t) ~now_ms = function
 let callback_failure error =
   (match error with
    | Flow.Refused_at_slack -> ()
+   | Flow.Installation_changed | Flow.Workspace_differs
    | Flow.Zone_uncertain (_ : Authz_zone.uncertain)
    | Flow.Not_bound (_ : Flow.unbound)
    | Flow.Exchange_failed (_ : Oidc_slack_exchange.error)
@@ -200,6 +209,7 @@ let callback t ~transaction_cookie ~session_cookie ~query =
     Result.map_error
       (fun (_ : T.open_error) -> Failure.Not_finished)
       (Flow.callback
+         ~installation:t.installation
          ~get:login.R.get
          ~post:login.R.post
          cache
@@ -251,6 +261,8 @@ let unlink t request ~body =
                R.Not_found_404
                ("this person has no Slack link " ^ Authz_types.Slack_link_id.to_string link_id)
            | ( Failure.Bad_request
+             | Failure.Keeper_app_unavailable
+             | Failure.Workspace_differs
              | Failure.Not_finished
              | Failure.Signed_out
              | Failure.Another_person

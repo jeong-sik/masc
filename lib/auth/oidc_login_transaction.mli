@@ -214,6 +214,10 @@ module Slack_link : sig
     ; nonce : string  (** Sent to Slack in the authorization request. *)
     }
 
+  (** Public identity of the Keeper's one verified Slack app. Its
+      access tokens never enter the sign-in transaction. *)
+  type installation = { app_id : string; team_id : Authz_types.Slack_team_id.t }
+
   (** The screen the link started from, where the browser goes back after
       the callback. A closed choice and not a path: nothing of a request is
       sealed as a place to go, and {!Slack_link_routes} names the path of
@@ -221,7 +225,7 @@ module Slack_link : sig
   type return_to =
     | Page  (** The server page of Slack links. *)
     | Dashboard  (** The Slack tab of the dashboard's Account workspace. *)
-    | Keeper of Authz_types.Engine_name.t  (** Register this Keeper's owner. *)
+    | Keeper of Authz_types.Engine_name.t * installation  (** Register this Keeper's owner. *)
 
   type taken =
     { nonce : string  (** The nonce the ID token must carry. *)

@@ -1074,3 +1074,16 @@ val resolve_native_posture :
     process ({!Runtime_account_access.authorize_native}). A refusal is a
     config error of [keeper.tools.native]: a turn ends before it claims its
     session, and the effective tool surface reports the reason. *)
+
+val workspace_requires_native_none : keeper_name:string -> bool
+(** Whether the published process access and workspace account layout refuse
+    native reads for [keeper_name]. Returns [false] when access is still
+    unpublished or admits {!Runtime_native_tools.Native_read}; returns [true]
+    when native reads are refused because other homes or person homes remain,
+    or their presence cannot be read. *)
+
+val profile_allows_native_none_fallback : base_path:string -> keeper_name:string -> bool
+(** Whether [keeper_name]'s profile TOML under [base_path] leaves
+    [keeper.tools.native] unset or explicitly declares ["none"]. Returns
+    [false] for explicit ["read"]/["full"] and for profile load errors (so
+    undeclared-keeper and explicit-posture refusals continue to surface). *)

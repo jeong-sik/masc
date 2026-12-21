@@ -326,7 +326,121 @@ let test_frozen_runtime_media_survives_registry_replacement () =
      "true to removed",Some true,None,false;"false to true",Some false,Some true,true;
      "unknown to true",None,Some true,true]
 
+let test_unclosed_native_candidate_skipped_when_accounts_present () =
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  Masc_test_deps.init_eio_clock ~sw env;
+  Eio_context.set_env env;
+  Eio_context.with_test_env ~net:env#net ~clock:env#clock ~mono_clock:env#mono_clock ~sw @@ fun () ->
+  let previous = Runtime.For_testing.snapshot () in
+  let previous_catalog = Llm_provider.Catalog_snapshot.current () in
+  let root = Filename.temp_file "keeper-native-fallback" "" in
+  Unix.unlink root; Unix.mkdir root 0o700;
+  Eio.Switch.on_release sw (fun () ->
+    Runtime.For_testing.restore previous;
+    Llm_provider.Catalog_snapshot.publish previous_catalog;
+    Fs_compat.remove_tree root);
+  let supported = Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock
+    (Exact_output_fixture.Reply
+      (Exact_output_fixture.openai_response (`Assoc ["answer",`String "accepted"]))) in
+  let codex_marker = Filename.concat root "codex-was-spawned" in
+  let codex_command = Filename.concat root "codex-fixture" in
+  write codex_command ("#!/bin/sh\nprintf 'unexpected codex dispatch' > " ^ quoted codex_marker ^ "\nexit 99\n");
+  Unix.chmod codex_command 0o755;
+  Fs_compat.mkdir_p (Filename.concat (Common.masc_dir_from_base_path ~base_path:root) "accounts");
+  let write_profile ~name ?native () =
+    let path = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:root name in
+    Fs_compat.mkdir_p (Filename.dirname path);
+    let native_section =
+      match native with
+      | None -> ""
+      | Some value -> Printf.sprintf "\n[keeper.tools]\nnative = %S\n" value in
+    write path (Printf.sprintf "[keeper]\ninstructions = %S\n%s" (name ^ " fixture instructions") native_section) in
+  write_profile ~name:"unset-native-keeper" ();
+  write_profile ~name:"explicit-read-keeper" ~native:"read" ();
+  let row provider model supports_tools = Printf.sprintf
+    "[[models]]\nmodel_id=%S\nprovider_name=%S\nbase=\"openai_chat\"\nmax_context_tokens=200000\nmax_output_tokens=128\nsupports_tools=%b\nsupports_native_streaming=false\n"
+    model provider supports_tools in
+  let catalog_path = Filename.concat root "models.toml" in
+  write catalog_path (row "codex" "codex-fixture" true ^ row "good" "tool-fixture" true);
+  (match Llm_provider.Model_catalog.load_file catalog_path with
+   | Ok catalog -> Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some catalog) ~providers:None)
+   | Error e -> fail e);
+  let config_path = Filename.concat root "runtime.toml" in
+  write config_path (Printf.sprintf {|[runtime]
+default = "good.sample"
+[providers.codex]
+protocol = "codex-app-server"
+command = %S
+[providers.good]
+protocol = "openai-compatible-http"
+endpoint = %S
+[models.codex_sample]
+api-name = "codex-fixture"
+max-context = 400000
+tools-support = true
+[models.sample]
+api-name = "tool-fixture"
+max-context = 200000
+tools-support = true
+streaming = false
+[codex.codex_sample]
+[good.sample]
+[runtime.lanes.native_fallback_fixture]
+candidates = ["codex.codex_sample", "good.sample"]
+|} codex_command supported.base_url);
+  (match Runtime.init_default_degraded_report ~config_path with
+   | Ok Runtime.Initialized -> ()
+   | Ok (Runtime.Initialized_degraded _) -> fail "fixture must resolve every candidate"
+   | Error e -> fail (Runtime.strict_init_error_to_string e));
+  let tool = Agent_core.Tool.create
+    ~descriptor:(Agent_core.Tool.ordinary_descriptor Agent_core.Tool_contract.Concurrent)
+    ~name:"fixture_tool" ~description:"Offered callable tool." ~parameters:[]
+    (fun _ -> Ok {Agent_core.Types.content="fixture result"; content_blocks = None; _meta = None}) in
+  Runtime_account_access.For_testing.with_published
+    (Runtime_account_access.Host_tool { base_path = root }) @@ fun () ->
+  let run_for ~errors keeper_name =
+    Keeper_turn_driver.run_named
+      ~input_source:(Keeper_request_source.Keeper_history { trace_id = keeper_name })
+      ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk
+      ~runtime_id:"native_fallback_fixture" ~keeper_name
+      ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
+      ~system_prompt:"Native posture failover fixture."
+      ~goal:"Answer the request." ~tools:[tool] ~agent_core_tools:[tool]
+      ~on_runtime_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch error ->
+        errors := (runtime_id, dispatch, error) :: !errors)
+      ~sw ~net:env#net () in
+  let unset_errors = ref [] in
+  (match run_for ~errors:unset_errors "unset-native-keeper" with
+   | Ok result -> check string "unset profile skips codex and selects fallback" "good.sample" result.selected_runtime_id
+   | Error e -> fail (Agent_core.Error.to_string e));
+  (match List.rev !unset_errors with
+   | [ (runtime_id, dispatch, error) ] ->
+     check string "skipped runtime id" "codex.codex_sample" runtime_id;
+     check bool "skipped before dispatch" true (dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch);
+     (match Required.of_core_error error with
+      | Some failure ->
+        check string "failure runtime id" "codex.codex_sample" failure.Required.runtime_id;
+        check bool "failure reason is Native_tools_cannot_be_disabled" true
+          (failure.Required.reason = Required.Native_tools_cannot_be_disabled)
+      | None -> fail (Agent_core.Error.to_string error))
+   | errors -> failf "expected one pre-dispatch refusal, got %d" (List.length errors));
+  check bool "codex fixture never launched on unset profile" false (Sys.file_exists codex_marker);
+  check int "fallback provider received one request" 1 (Exact_output_fixture.post_count supported);
+  let explicit_errors = ref [] in
+  (match run_for ~errors:explicit_errors "explicit-read-keeper" with
+   | Error (Agent_core.Error.Config (Agent_core.Error.InvalidConfig { field = "keeper.tools.native"; _ })) -> ()
+   | Error e -> fail (Agent_core.Error.to_string e)
+   | Ok result -> failf "explicit native=read unexpectedly ran on %s" result.selected_runtime_id);
+  check bool "explicit native=read is not skipped as Native_tools_cannot_be_disabled" false
+    (List.exists (fun (_, _, error) ->
+       match Required.of_core_error error with
+       | Some { Required.reason = Required.Native_tools_cannot_be_disabled; _ } -> true
+       | Some _ | None -> false) !explicit_errors);
+  check bool "codex fixture never launched on explicit native=read" false (Sys.file_exists codex_marker);
+  check int "fallback provider received no extra request" 1 (Exact_output_fixture.post_count supported)
+
 let () = Alcotest.run "Required tool delivery across runtime candidates"
   ["actual-dispatch",[
     test_case "skip unsupported owners and bindings before dispatch" `Quick test_required_candidate_delivery;
-    test_case "selected media and tool policy survives registry replacement" `Quick test_frozen_runtime_media_survives_registry_replacement]]
+    test_case "selected media and tool policy survives registry replacement" `Quick test_frozen_runtime_media_survives_registry_replacement;
+    test_case "skip unclosed native candidate when accounts exist" `Quick test_unclosed_native_candidate_skipped_when_accounts_present]]

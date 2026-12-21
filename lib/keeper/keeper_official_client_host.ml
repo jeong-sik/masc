@@ -2657,6 +2657,47 @@ let resolve_declared_native_posture ~posture_source ~base_path ~keeper_name ~cli
           Ok effective))
 ;;
 
+let authorize_keeper_native_posture ~keeper_name posture
+    : (unit, Runtime_account_access.native_refusal) result =
+  match Runtime_account_access.engine_keeper_admission keeper_name with
+  | Runtime_account_access.Registered_operator_keeper ->
+    Runtime_account_access.authorize_native_for
+      (Runtime_account_access.Operator_keeper_turn { keeper_name; runtime_id = None })
+      posture
+  | Runtime_account_access.Active_person_keeper _
+  | Runtime_account_access.Owner_disabled _
+  | Runtime_account_access.Unregistered_keeper
+  | Runtime_account_access.Authz_uncertain ->
+    Runtime_account_access.authorize_native posture
+;;
+
+let workspace_requires_native_none ~keeper_name =
+  match
+    authorize_keeper_native_posture
+      ~keeper_name
+      Runtime_native_tools.Native_read
+  with
+  | Ok () | Error Runtime_account_access.Native_unpublished -> false
+  | Error
+      ( Runtime_account_access.Native_tools_reach_other_homes _
+      | Runtime_account_access.Native_tools_reach_person_homes _
+      | Runtime_account_access.Person_homes_unread _ ) -> true
+;;
+
+let profile_allows_native_none_fallback ~base_path ~keeper_name =
+  match
+    Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
+      ~base_path
+      keeper_name
+  with
+  | Error _ -> false
+  | Ok defaults ->
+    (match defaults.native_tool_posture with
+     | None | Some Runtime_native_tools.Native_none -> true
+     | Some (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full) ->
+       false)
+;;
+
 (* The posture a turn would run with is judged against
    the accounts of the process here, before the turn claims its session (plans
    D3c and F3a-3). The runtimes judge it again where the client starts; a
@@ -2675,19 +2716,7 @@ let resolve_native_posture ~posture_source ~base_path ~keeper_name ~client_label
   with
   | Error _ as refused -> refused
   | Ok posture ->
-    let native_decision =
-      match Runtime_account_access.engine_keeper_admission keeper_name with
-      | Runtime_account_access.Registered_operator_keeper ->
-        Runtime_account_access.authorize_native_for
-          (Runtime_account_access.Operator_keeper_turn { keeper_name; runtime_id = None })
-          posture
-      | Runtime_account_access.Active_person_keeper _
-      | Runtime_account_access.Owner_disabled _
-      | Runtime_account_access.Unregistered_keeper
-      | Runtime_account_access.Authz_uncertain ->
-        Runtime_account_access.authorize_native posture
-    in
-    (match native_decision with
+    (match authorize_keeper_native_posture ~keeper_name posture with
      | Ok () -> Ok posture
      | Error refusal ->
        Error

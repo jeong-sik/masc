@@ -5509,6 +5509,10 @@ enum PatchbayModuleTemplate {
   UTILITY_SWITCH
 }
 
+type PatchbayOperatorPatch implements PatchbayPatchAuthority {
+  editable: Boolean!
+}
+
 type PatchbayOutJack {
   jack: String!
   produced: Boolean!
@@ -5569,6 +5573,12 @@ enum PatchbayOutPort {
   GUEST_MESSAGE
 }
 
+type PatchbayOwnedPatch implements PatchbayPatchAuthority {
+  editable: Boolean!
+  owner: String!
+  mine: Boolean!
+}
+
 enum PatchbayPassageOutcome {
   DELIVERED
   ALREADY_HELD
@@ -5587,7 +5597,7 @@ type PatchbayPatch {
   name: String!
   description: String!
   enabled: Boolean!
-  operatorAuthority: Boolean!
+  authority: PatchbayPatchAuthority!
   toml: String!
   utilities: [PatchbayUtility!]!
   walks: [PatchbayWalk!]!
@@ -5598,6 +5608,10 @@ type PatchbayPatch {
   bays: [PatchbayBayPin!]!
   layout: PatchbayRackLayout
   selfRunningLoop: [PatchbayLoopStep!]
+}
+
+interface PatchbayPatchAuthority {
+  editable: Boolean!
 }
 
 type PatchbayPlacedModule {
@@ -5624,6 +5638,10 @@ type PatchbayRoutedCable {
   fromSlot: Int!
   toBay: Int!
   toSlot: Int!
+}
+
+type PatchbaySharedPatch implements PatchbayPatchAuthority {
+  editable: Boolean!
 }
 
 type PatchbaySnapshot {

@@ -426,7 +426,10 @@ type patch_view = {
   patch_name : string;
   patch_description : string;
   patch_enabled : bool;
-  operator_authority : bool;
+  patch_doc : Patchbay_toml.patch_doc;
+      (* Whose patch it is and whether the reader may save it are read from
+         the document when the field is resolved, with the reader's
+         identity. *)
   toml : string;
   utilities : utility_view list;
   walks : Patchbay_walks.walk list;
@@ -1408,7 +1411,7 @@ let project_patch ~installed ~all_patches ~(passages : passages) ~loop_of
     patch_name = doc.name;
     patch_description = doc.description;
     patch_enabled = doc.enabled;
-    operator_authority = Patchbay_toml.has_operator_authority doc;
+    patch_doc = doc;
     toml = Patchbay_toml.to_toml_string doc;
     utilities;
     walks = doc.walks;
@@ -4300,6 +4303,65 @@ let make_fields (type ctx)
             ~resolve:(fun _ (w : Patchbay_walks.walk) -> w.instructions)
         ]
   in
+  (* The reader as savePatch sees them: [None] for a reader who cannot save a
+     patch. A patch is editable when savePatch would accept it back
+     unchanged from that reader. *)
+  let reader ctx =
+    match authorize_patch_write ctx with
+    | Ok ((_ : Workspace_utils.config), caller, (_ : Lane_addon_sources.access)) ->
+        Some caller
+    | Error (_ : Gql_field_error.t) -> None
+  in
+  let editable_field (doc_of : _ -> Patchbay_toml.patch_doc) =
+    Schema.field "editable"
+      ~typ:(Schema.non_null Schema.bool)
+      ~args:Arg.[]
+      ~resolve:(fun info source ->
+        match reader info.ctx with
+        | None -> false
+        | Some caller ->
+            let doc = doc_of source in
+            Result.is_ok
+              (Patchbay_toml.authorize_write ~caller ~existing:(Some doc)
+                 ~candidate:doc))
+  in
+  let authority_typ : (ctx, [ `PatchbayPatchAuthority ]) Schema.abstract_typ =
+    Schema.interface "PatchbayPatchAuthority" ~fields:(fun _ ->
+        [ Schema.abstract_field "editable"
+            ~typ:(Schema.non_null Schema.bool)
+            ~args:Arg.[]
+        ])
+  in
+  let as_operator_patch =
+    Schema.add_type authority_typ
+      (Schema.obj "PatchbayOperatorPatch" ~fields:[ editable_field Fun.id ])
+  in
+  let as_shared_patch =
+    Schema.add_type authority_typ
+      (Schema.obj "PatchbaySharedPatch" ~fields:[ editable_field Fun.id ])
+  in
+  let as_owned_patch =
+    Schema.add_type authority_typ
+      (Schema.obj "PatchbayOwnedPatch"
+         ~fields:
+           [ editable_field snd
+           ; Schema.field "owner"
+               ~doc:"The account id of the person the patch belongs to."
+               ~typ:(Schema.non_null Schema.string)
+               ~args:Arg.[]
+               ~resolve:(fun _ ((owner : Patchbay_toml.Owner.t), (_ : Patchbay_toml.patch_doc)) ->
+                 Patchbay_toml.Owner.to_string owner)
+           ; Schema.field "mine"
+               ~doc:"The reader owns the patch. False for a reader who cannot save patches."
+               ~typ:(Schema.non_null Schema.bool)
+               ~args:Arg.[]
+               ~resolve:(fun info ((owner : Patchbay_toml.Owner.t), (_ : Patchbay_toml.patch_doc)) ->
+                 match reader info.ctx with
+                 | Some (Patchbay_toml.Operator me | Patchbay_toml.Person me) ->
+                     Patchbay_toml.Owner.equal me owner
+                 | Some Patchbay_toml.Service | None -> false)
+           ])
+  in
   let patch_typ =
     Schema.obj "PatchbayPatch"
       ~fields:
@@ -4319,10 +4381,14 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.bool)
             ~args:Arg.[]
             ~resolve:(fun _ (p : patch_view) -> p.patch_enabled)
-        ; Schema.field "operatorAuthority"
-            ~typ:(Schema.non_null Schema.bool)
+        ; Schema.field "authority"
+            ~typ:(Schema.non_null authority_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (p : patch_view) -> p.operator_authority)
+            ~resolve:(fun _ (p : patch_view) ->
+              match p.patch_doc.authority with
+              | Patchbay_toml.Operator_authority -> as_operator_patch p.patch_doc
+              | Patchbay_toml.Owned owner -> as_owned_patch (owner, p.patch_doc)
+              | Patchbay_toml.Shared -> as_shared_patch p.patch_doc)
         ; Schema.field "toml"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]

@@ -289,7 +289,9 @@ const patchbayRelayPatchFragment = graphql`
     name
     description
     enabled
-    operatorAuthority
+    authority {
+      __typename
+    }
     archetype
     cover
     mounted
@@ -1059,7 +1061,7 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
     name: p.name,
     description: p.description,
     enabled: p.enabled,
-    operatorAuthority: p.operatorAuthority,
+    operatorAuthority: p.authority.__typename === 'PatchbayOperatorPatch',
     archetype: mapLaneArchetype(p.archetype),
     cover: p.cover ?? null,
     mounted: [...p.mounted],

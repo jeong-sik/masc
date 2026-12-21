@@ -200,7 +200,7 @@ let write_file_atomic path content =
      | exn -> file_error ~op:"write" ~path exn)
 ;;
 
-type aggregate_key = string
+type aggregate_key = string * string
 
 type aggregate_state =
   { mutable request_total : int
@@ -250,16 +250,13 @@ module Aggregating = struct
     ; mutex : Mutex.t
     }
 
-  let key ~provider ~model_id = provider ^ "/" ^ model_id
+  let key ~provider ~model_id = provider, model_id
 
   let create ?(inner = noop) () : t =
     { hooks = inner; states = Hashtbl.create 16; mutex = Mutex.create () }
   ;;
 
-  let with_lock agg f =
-    Mutex.lock agg.mutex;
-    Fun.protect f ~finally:(fun () -> Mutex.unlock agg.mutex)
-  ;;
+  let with_lock agg f = Mutex.protect agg.mutex f
 
   let with_state agg key f =
     with_lock agg (fun () ->
@@ -280,14 +277,14 @@ module Aggregating = struct
     ; on_request_start =
         (fun ~model_id ->
           agg.hooks.on_request_start ~model_id;
-          with_state agg ("unknown/" ^ model_id) (fun s ->
+          with_state agg (key ~provider:"unknown" ~model_id) (fun s ->
             s.request_total <- s.request_total + 1))
     ; on_request_end =
         (fun ~model_id ~latency_ms ->
           agg.hooks.on_request_end ~model_id ~latency_ms;
           match latency_ms with
           | Some measured ->
-            with_state agg ("unknown/" ^ model_id) (fun s ->
+            with_state agg (key ~provider:"unknown" ~model_id) (fun s ->
               s.latency_ms_sum
               <- Json_util.saturating_add_non_negative s.latency_ms_sum measured;
               s.latency_ms_count <- s.latency_ms_count + 1)
@@ -295,7 +292,7 @@ module Aggregating = struct
     ; on_error =
         (fun ~model_id ~message ~reason ->
           agg.hooks.on_error ~model_id ~message ~reason;
-          with_state agg ("unknown/" ^ model_id) (fun s ->
+          with_state agg (key ~provider:"unknown" ~model_id) (fun s ->
             s.error_total <- s.error_total + 1))
     ; on_http_status =
         (fun ~provider ~model_id ~status ->
@@ -344,12 +341,7 @@ module Aggregating = struct
   let snapshot (agg : t) : provider_snapshot list =
     with_lock agg (fun () ->
       Hashtbl.fold
-        (fun (k : aggregate_key) (s : aggregate_state) acc ->
-           let provider, model_id =
-             match String.index_opt k '/' with
-             | Some i -> String.sub k 0 i, String.sub k (i + 1) (String.length k - i - 1)
-             | None -> k, ""
-           in
+        (fun (provider, model_id) (s : aggregate_state) acc ->
            { provider
            ; model_id
            ; request_total = s.request_total

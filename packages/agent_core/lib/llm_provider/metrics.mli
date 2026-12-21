@@ -152,16 +152,17 @@ type hooks = t
 module Aggregating : sig
   type t
 
-  (** Build the aggregation key from provider and model_id. *)
-  val key : provider:string -> model_id:string -> string
+  (** Provider and model names can each contain a slash. Keep the labels
+      separate through lookup, snapshot and export. *)
+  val key : provider:string -> model_id:string -> string * string
 
   (** Create a new aggregator. [~inner] is the underlying metrics sink
       that receives callbacks before the aggregator increments its own
       counters. Defaults to {!noop}. *)
   val create : ?inner:hooks -> unit -> t
 
-  (** Derive a hooks record that increments the aggregator's
-      counters on each callback, then delegates to the inner sink. *)
+  (** Delegate each callback to the inner sink before updating counters.
+      The inner sink runs outside the aggregation lock. *)
   val to_hooks : t -> hooks
 
   (** Read all accumulated counters as an immutable snapshot list. *)

@@ -2607,6 +2607,13 @@ type HarnessVerdictRow {
   notesHash: String!
 }
 
+type Keeper implements Node {
+  id: ID!
+  name: String!
+  keeperId: String
+  observation: KeeperRosterRow!
+}
+
 type KeeperActiveTurn {
   lane: KeeperTurnLane!
   turnRef: String
@@ -3912,6 +3919,7 @@ type KeeperRosterDeclared {
 type KeeperRosterPage {
   observerInstanceId: String!
   keepers: [KeeperRosterRow!]!
+  members: [Keeper!]!
   count: Int!
   total: Int!
   limit: Int!

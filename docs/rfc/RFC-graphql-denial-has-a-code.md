@@ -58,7 +58,7 @@ A 를 택해요. 거부가 오류의 타입에 있고, 클라이언트가 읽는
 **서버**
 
 - `Gql_field_error.t`의 세 경우 모두 `message` 원문을 유지해요. `Forbidden`은 `FORBIDDEN`, `Keeper_roster_unavailable`은 `KEEPER_ROSTER_UNAVAILABLE`을 `extensions.code`에 담아요. `Failed`에는 `extensions`가 없어요.
-- `Query.keepers`의 명단 도구가 `Runtime_failure`를 반환할 때만 `Keeper_roster_unavailable`을 사용해요. Dashboard는 HTTP 200에 `data: null`이고 유일한 오류의 경로가 `["keepers"]`이며 이 코드가 있을 때만 명단 갱신을 재시도할 수 있어요. 이전 조회 범위가 유효할 때는 마지막 명단과 채팅 초안을 유지하고 갱신 실패를 표시해요. 일반 입력 오류와 다른 경로의 오류에는 적용하지 않아요.
+- `Query.keepers`의 명단 도구가 `Runtime_failure`를 반환할 때만 `Keeper_roster_unavailable`을 사용해요. `Query.node`로 Keeper 하나를 읽을 때도 같은 도구, 같은 코드예요. Dashboard는 HTTP 200에 `data: null`이고 유일한 오류의 경로가 `["keepers"]`이며 이 코드가 있을 때만 명단 갱신을 재시도할 수 있어요. 이전 조회 범위가 유효할 때는 마지막 명단과 채팅 초안을 유지하고 갱신 실패를 표시해요. 일반 입력 오류와 다른 경로의 오류에는 적용하지 않아요.
 - `Graphql_schema.Make` 를 `Graphql.Schema` 와 같은 동기 IO 로 한 번 인스턴스화하고, `graphql_api.ml`, `graphql_patchbay*.ml`, `graphql_schema_meta.ml` 이 이 모듈을 써요.
 - 규칙은 하나예요. **호출자의 권한이나 소유 때문에 읽을 수 없으면 `Forbidden`, 서버 설정이나 입력이 틀렸으면 `Failed`** 예요. 생성자만 고르고 문구는 보지 않아요.
 - `Forbidden` 인 자리: `authorize` 에서 `Auth_gate.holds` 가 거부한 경우, `read_readable_keeper` 의 "caller is not authorized for this Keeper", 같은 문구의 inline Keeper 검사(`graphql_api.ml` 의 두 번째 자리), `read_board_hearths` 의 "member access requires an active workspace member". 이 목록은 찾은 자리이고 전수가 아니에요. 구현 PR 은 모든 `Error` 를 `Gql_field_error.t`로 분류해야 컴파일되므로, 그때 자리마다 규칙으로 고르고 PR 본문에 목록을 적어요.

@@ -882,6 +882,322 @@ let test_filled_ready_row_bytes () =
   check_golden ~base_path ~instance "graphql_keepers_filled" resp.body;
   check (list string) "every filled answer matches its golden bytes" [] (List.rev !mismatches)
 
+(* --- Keeper Node --------------------------------------------------------- *)
+
+(* [alpha] has a Uid. [zeta]'s stored metadata is a copy of [alpha]'s, so
+   [zeta] is unreadable and its stored Uid is [alpha]'s. The fixture also
+   has [gamma], declared only, and [delta], unreadable. *)
+let alpha_uid = "keeper-123e4567-e89b-42d3-a456-426614174000"
+
+let seed_node_cases ~base_path ~config =
+  let alpha = require_ok Fun.id
+    (Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "alpha" ])) in
+  let uid = require_ok Fun.id (Keeper_id.Uid.of_string alpha_uid) in
+  let alpha = { alpha with Keeper_meta_contract.keeper_id = Some uid } in
+  require_ok Fun.id (Keeper_meta_store.replace_snapshot config alpha);
+  seed_declaration ~base_path "zeta";
+  write_file (Keeper_types_profile.keeper_meta_path config "zeta")
+    (Yojson.Safe.to_string (Keeper_meta_json.meta_to_json alpha))
+
+(* A Candle policy and an empty ledger: every Keeper has a balance of 0 and
+   an account revision, so both candle fields of a row hold a value. *)
+let enable_candle ~base_path =
+  write_file (Config_dir_resolver.candle_toml_path_for_base_path ~base_path)
+    {|half_life = "off"
+[payout]
+weight_max = 10
+deduction_rate = 10
+deduction_floor = 200
+share_rounding = "largest_remainder"
+remainder_tie_break = "name_ascending"
+deduction_rounding = "down"
+[payout.grade_criteria]
+trivial = "Minor adjustment"
+small = "Bounded change"
+medium = "Connected feature"
+large = "Cross-feature work"
+epic = "System outcome"
+[payout.grades_milli]
+trivial = 1000
+small = 2000
+medium = 3000
+large = 4000
+epic = 5000
+|}
+
+let graphql_json ~config ~fx ~instance ~caller ?variables_json query =
+  let authz_state =
+    match Authz_zone.read fx.Masc_test_rbac_fixture.zone with
+    | Ok snapshot -> (snapshot :> Authz_zone.snapshot).Authz_zone.state
+    | Error _ -> fail "Authz_zone.read failed"
+  in
+  let resp =
+    Graphql_api.handle_query ~config ~caller ~authz_state ~observer_instance_id:instance
+      ~reads_keeper:(Fun.const true) ~allow_mutations:false ?variables_json ~query ()
+  in
+  match resp.status with
+  | `OK -> Yojson.Safe.from_string resp.body
+  | `Bad_request -> failf "graphql answered 400: %s" resp.body
+
+(* Every field of a type, read from the SDL the server serves, so a field
+   added to a roster row is compared without editing this test. A field that
+   takes arguments is left out; the roster rows have none. *)
+type sdl_type =
+  | Sdl_object of (string * string) list  (** field name, named type *)
+  | Sdl_union of string list
+
+let sdl_types =
+  lazy
+    (let types = Hashtbl.create 1024 in
+     let named_type text =
+       String.trim text
+       |> String.to_seq
+       |> Seq.filter (fun c -> not (List.mem c [ '!'; '['; ']' ]))
+       |> String.of_seq
+     in
+     let block_name line =
+       match String.split_on_char ' ' line with
+       | _keyword :: name :: _ -> name
+       | [] | [ _ ] -> failf "no type name in %S" line
+     in
+     let starts_with prefix line = String.starts_with ~prefix line in
+     let object_fields = ref None in
+     List.iter
+       (fun line ->
+          match !object_fields with
+          | Some (name, fields) when String.equal line "}" ->
+              Hashtbl.replace types name (Sdl_object (List.rev fields));
+              object_fields := None
+          | Some (name, fields) ->
+              (match String.index_opt line ':', String.index_opt line '(' with
+               | Some colon, None ->
+                   let field = String.trim (String.sub line 0 colon) in
+                   let typ =
+                     named_type (String.sub line (colon + 1) (String.length line - colon - 1))
+                   in
+                   object_fields := Some (name, (field, typ) :: fields)
+               | Some _, Some _ | None, (Some _ | None) -> ())
+          | None ->
+              if starts_with "type " line then object_fields := Some (block_name line, [])
+              else if starts_with "union " line then
+                match String.split_on_char '=' line with
+                | [ head; members ] ->
+                    Hashtbl.replace types (block_name head)
+                      (Sdl_union
+                         (String.split_on_char '|' members |> List.map String.trim))
+                | _ -> failf "unexpected union line %S" line)
+       (String.split_on_char '\n' (Graphql_api.sdl ()));
+     types)
+
+let rec every_field ~depth type_name =
+  if depth > 8 then failf "%s nests deeper than a roster row" type_name;
+  match Hashtbl.find_opt (Lazy.force sdl_types) type_name with
+  | None -> failf "%s is not an object or union of the served SDL" type_name
+  | Some (Sdl_object fields) ->
+      "{ "
+      ^ String.concat " "
+          (List.map
+             (fun (field, typ) ->
+                match Hashtbl.find_opt (Lazy.force sdl_types) typ with
+                | None -> field
+                | Some (Sdl_object _ | Sdl_union _) ->
+                    field ^ " " ^ every_field ~depth:(depth + 1) typ)
+             fields)
+      ^ " }"
+  | Some (Sdl_union members) ->
+      "{ __typename "
+      ^ String.concat " "
+          (List.map
+             (fun member -> "... on " ^ member ^ " " ^ every_field ~depth:(depth + 1) member)
+             members)
+      ^ " }"
+
+let keeper_selection = "id name keeperId observation " ^ every_field ~depth:0 "KeeperRosterRow"
+
+let node_query = "query Q($id: ID!) { node(id: $id) { ... on Keeper { " ^ keeper_selection ^ " } } }"
+
+let node_json ~config ~fx ~instance ~caller id =
+  graphql_json ~config ~fx ~instance ~caller
+    ~variables_json:(`Assoc [ "id", `String id ]) node_query
+
+let data_member key json = Yojson.Safe.Util.(json |> member "data" |> member key)
+
+let keeper_id_of name =
+  Graphql_node_ref.encode
+    (Graphql_node_ref.Keeper (require_ok Fun.id (Keeper_id.Keeper_name.of_string name)))
+
+(* Every row the list gives is a Keeper in [members], in the same order;
+   [node(id:)] gives each with the same values, and the three observations
+   stay three union members. *)
+let test_keeper_node_reads_like_the_list () =
+  with_workspace
+    ~seed:(fun ~base_path ~config ->
+      seed_node_cases ~base_path ~config;
+      enable_candle ~base_path)
+  @@ fun ~env:_ ~sw:_ ~config ~fx ~instance ~router:_ ->
+  let caller = Masc_test_deps.operator_caller () in
+  let page =
+    data_member "keepers"
+      (graphql_json ~config ~fx ~instance ~caller
+         ("{ keepers(fresh: true) { count keepers { __typename \
+           ... on KeeperRosterReady { name } ... on KeeperRosterDeclared { name } \
+           ... on KeeperRosterUnreadable { name } } \
+           members { " ^ keeper_selection ^ " } } }"))
+  in
+  let members = assoc_list "members" page in
+  let open Yojson.Safe.Util in
+  let typename_of keeper = keeper |> member "observation" |> member "__typename" |> to_string in
+  check (list string) "the three observations are three members"
+    [ "KeeperRosterDeclared"; "KeeperRosterReady"; "KeeperRosterUnreadable" ]
+    (List.sort_uniq String.compare (List.map typename_of members));
+  List.iter (fun keeper ->
+    let name = keeper |> member "name" |> to_string in
+    let id = keeper |> member "id" |> to_string in
+    check string (name ^ " id") (keeper_id_of name) id;
+    check string (name ^ " node is the listed Keeper") (Yojson.Safe.to_string keeper)
+      (Yojson.Safe.to_string (data_member "node" (node_json ~config ~fx ~instance ~caller id))))
+    members;
+  let named name = row_named members name in
+  check string "alpha is ready" "KeeperRosterReady" (typename_of (named "alpha"));
+  check (option string) "a ready Keeper has its Uid" (Some alpha_uid)
+    (named "alpha" |> member "keeperId" |> to_string_option);
+  check string "zeta is unreadable" "KeeperRosterUnreadable" (typename_of (named "zeta"));
+  check (option string) "an unreadable Keeper has no Uid" None
+    (named "zeta" |> member "keeperId" |> to_string_option);
+  (* The comparison above holds for these two only when they have values. *)
+  let candle_of name field =
+    named name |> member "observation" |> member field |> to_string_option
+  in
+  check (option string) "a row has its candle balance" (Some "0")
+    (candle_of "alpha" "candleBalanceMilli");
+  check bool "a row has its candle account revision" true
+    (Option.is_some (candle_of "alpha" "candleAccountRevision"));
+  check string "gamma is declared" "KeeperRosterDeclared" (typename_of (named "gamma"));
+  check (option string) "a declared Keeper has no Uid" None
+    (named "gamma" |> member "keeperId" |> to_string_option);
+  let names rows = List.map (fun row -> row |> member "name" |> to_string) rows in
+  check (list string) "members are the listed rows"
+    (names (assoc_list "keepers" page)) (names members);
+  check int "count is the member count" (page |> member "count" |> to_int) (List.length members);
+  let missing = node_json ~config ~fx ~instance ~caller (keeper_id_of "no-such-keeper") in
+  check bool "a missing Keeper is null" true (data_member "node" missing = `Null);
+  check bool "a missing Keeper has no error" true (member "errors" missing = `Null);
+  (* A Keeper name is at most 128 bytes, so a longer one names no Keeper: its
+     id decodes to nothing and [node] answers null without reading. *)
+  let id_of_field field = Base64.encode_string ("Keeper:" ^ field) in
+  check string "the id of a 128-byte name is the Keeper id"
+    (keeper_id_of (String.make 128 'a')) (id_of_field (String.make 128 'a'));
+  check bool "a 129-byte name decodes to no Node" true
+    (Option.is_none (Graphql_node_ref.decode (id_of_field (String.make 129 'a'))));
+  let too_long = node_json ~config ~fx ~instance ~caller (id_of_field (String.make 129 'a')) in
+  check bool "a 129-byte name is null" true (data_member "node" too_long = `Null);
+  check bool "a 129-byte name has no error" true (member "errors" too_long = `Null)
+
+(* --- Callers ------------------------------------------------------------- *)
+
+let pat_caller ~trusted ~(fx : Masc_test_rbac_fixture.t) pat =
+  let req : Auth_gate.request =
+    { credentials =
+        { authorization = [ "Bearer " ^ Authz_credential_token.Pat.to_string pat ]
+        ; internal_token = []
+        ; session_cookies = []
+        ; query_credential = false
+        }
+    ; method_ = Authz_browser_request.Safe
+    ; origin = Authz_browser_request.No_origin
+    ; csrf = None
+    }
+  in
+  match Auth_gate.decide trusted ~now_ms:(fx.now_ms ()) Route_access.Read_auth req with
+  | Ok (Auth_gate.Authenticated caller) -> caller
+  | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) | Error _ ->
+      fail "fixture PAT refused by Auth_gate"
+
+let session_caller ~trusted ~(fx : Masc_test_rbac_fixture.t) ~access cookie =
+  let req : Auth_gate.request =
+    { credentials =
+        { authorization = []
+        ; internal_token = []
+        ; session_cookies = [ Authz_browser_session.Cookie.to_value cookie ]
+        ; query_credential = false
+        }
+    ; method_ = Authz_browser_request.Safe
+    ; origin = Authz_browser_request.No_origin
+    ; csrf = None
+    }
+  in
+  match Auth_gate.decide trusted ~now_ms:(fx.now_ms ()) access req with
+  | Ok (Auth_gate.Authenticated caller) -> caller
+  | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) | Error _ ->
+      fail "fixture session refused by Auth_gate"
+
+let with_effects (caller : Auth_gate.authenticated) effects =
+  { caller with
+    Auth_gate.pat_binding =
+      Authz_types.Pat_binding.Pat
+        { Authz_types.Pat_scope.scope =
+            { Authz_types.Authorization_scope.runtimes = Authz_types.Runtime_scope.all
+            ; channels = Authz_types.Channel_scope.all
+            ; allowed_effects =
+                Authz_types.Effect_scope.only (Authz_types.Effect.Set.of_list effects)
+            }
+        ; expires_at = None
+        }
+  }
+
+let forbidden_messages json =
+  match Yojson.Safe.Util.member "errors" json with
+  | `List errors ->
+      List.filter_map (fun error ->
+        let open Yojson.Safe.Util in
+        match error |> member "extensions" |> member "code" with
+        | `String "FORBIDDEN" -> Some (error |> member "message" |> to_string)
+        | _ -> None)
+        errors
+  | _ -> []
+
+(* [node(id:)] lets in and refuses whom [Query.keepers] does: a PAT without
+   Use_tool and a session without CanBroadcast are refused by both with the
+   same message, and a PAT with Use_tool and an admin session read the
+   Keeper. *)
+let test_keeper_node_permission_is_the_roster_root () =
+  with_workspace @@ fun ~env:_ ~sw:_ ~config ~fx ~instance ~router:_ ->
+  let trusted =
+    match Authz_zone.read fx.zone with
+    | Ok snapshot -> snapshot
+    | Error _ -> fail "Authz_zone.read failed"
+  in
+  let worker_pat = pat_caller ~trusted ~fx fx.worker_pat in
+  let callers =
+    [ "Read_state PAT", with_effects worker_pat [ Authz_types.Effect.Read_state ], false
+    ; "Use_tool PAT", with_effects worker_pat [ Authz_types.Effect.Use_tool ], true
+    ; ( "session without CanBroadcast"
+      , session_caller ~trusted ~fx
+          ~access:(Route_access.Permission Masc_domain.CanPlayMachine) fx.player_session
+      , false )
+    ; ( "admin session"
+      , session_caller ~trusted ~fx
+          ~access:(Route_access.Permission Masc_domain.CanBroadcast) fx.admin_session
+      , true )
+    ]
+  in
+  let id = keeper_id_of "alpha" in
+  List.iter (fun (label, caller, allowed) ->
+    let root =
+      graphql_json ~config ~fx ~instance ~caller "{ keepers { members { id } } }" in
+    let node = node_json ~config ~fx ~instance ~caller id in
+    check bool (label ^ ": the root lets it in") allowed (forbidden_messages root = []);
+    check (list string) (label ^ ": node answers as the root does")
+      (forbidden_messages root) (forbidden_messages node);
+    let read_id =
+      match data_member "node" node with
+      | `Assoc fields -> List.assoc_opt "id" fields
+      | _ -> None
+    in
+    check bool (label ^ ": node reads alpha when allowed") allowed
+      (read_id = Some (`String id)))
+    callers
+
 let () =
   run "keeper_roster_wire"
     [ "wire", [ test_case "REST, MCP and GraphQL roster bytes" `Quick test_wire_bytes ]
@@ -898,4 +1214,9 @@ let () =
     ; "finite readings",
       [ test_case "a rest with an infinite release has no release time" `Quick
           test_infinite_release_time
-      ; test_case "a pulse known since NaN is absent everywhere" `Quick test_non_finite_pulse ] ]
+      ; test_case "a pulse known since NaN is absent everywhere" `Quick test_non_finite_pulse ]
+    ; "keeper node",
+      [ test_case "node gives every listed Keeper the list's values" `Quick
+          test_keeper_node_reads_like_the_list
+      ; test_case "node refuses and admits as keepers does" `Quick
+          test_keeper_node_permission_is_the_roster_root ] ]

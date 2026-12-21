@@ -6764,6 +6764,7 @@ let test_node_answers_like_its_root () =
     | Graphql_node_ref.Keeper_ask_node -> "{ keeperAsks { __typename } }"
     | Graphql_node_ref.Lane_addon_ask_node ->
         "{ laneAddonAsks { __typename } }"
+    | Graphql_node_ref.Keeper_node -> "{ keepers { __typename } }"
   in
   let missing_ref = function
     | Graphql_node_ref.Goal_node -> Graphql_node_ref.Goal "no-such-goal"
@@ -6802,6 +6803,10 @@ let test_node_answers_like_its_root () =
              { declaration_id = "no-such-declaration"; ask_id = "no-such-ask" })
     | Graphql_node_ref.Attachment_node ->
         Graphql_node_ref.Attachment ("att_" ^ String.make 64 '0')
+    | Graphql_node_ref.Keeper_node ->
+        (match Keeper_id.Keeper_name.of_string "no-such-keeper" with
+         | Ok name -> Graphql_node_ref.Keeper name
+         | Error reason -> Alcotest.failf "fixture Keeper name: %s" reason)
   in
   let errors_of json =
     match gql_member "errors" json with `Null -> [] | errors -> gql_list errors

@@ -1790,11 +1790,21 @@ let node_root_field = function
   | Graphql_node_ref.Board_sub_board_node -> "boardSubBoards"
   | Graphql_node_ref.Keeper_ask_node -> "keeperAsks"
   | Graphql_node_ref.Lane_addon_ask_node -> "laneAddonAsks"
+  | Graphql_node_ref.Keeper_node -> "keepers"
 
 (* The type check of a Node type whose read context is the request itself:
    the permission row of its root field. *)
 let authorize_node_type ctx node_type =
   authorize_entry ctx ~parent:"Query" ~field:(node_root_field node_type)
+
+(* The read context [Query.keepers] and the Keeper Node share. *)
+let keepers_reader (live : live_ctx) : Graphql_keepers.authorized =
+  { Graphql_keepers.config = live.workspace_config
+  ; caller = live.caller
+  ; reads_keeper = live.reads_keeper
+  ; authz_state = live.authz_state
+  ; observer_instance_id = live.observer_instance_id
+  }
 
 let require_live = function
   | Introspection_only -> failwith "unreachable in introspection context"
@@ -1818,7 +1828,8 @@ let load_goal_node live goal_id =
   match load_goals_memoized live with
   | Ok mg -> loaded_of_option (StringMap.find_opt goal_id mg.mg_by_id)
   | Error unavailable ->
-      Graphql_node_ref.Failed (Goal_store.unavailable_to_string unavailable)
+      Graphql_node_ref.Failed
+        (Gql_field_error.Failed (Goal_store.unavailable_to_string unavailable))
 
 let load_mcp_client_node (live : live_ctx) name =
   let rows, read_failures =
@@ -1834,11 +1845,12 @@ let load_mcp_client_node (live : live_ctx) name =
   | None ->
       (match read_failures with
        | [] -> Graphql_node_ref.Hidden
-       | failures -> Graphql_node_ref.Failed (String.concat "; " failures))
+       | failures ->
+           Graphql_node_ref.Failed (Gql_field_error.Failed (String.concat "; " failures)))
 
 let load_task_node (live : live_ctx) task_id =
   match load_tasks_memoized live with
-  | Error detail -> Graphql_node_ref.Failed detail
+  | Error detail -> Graphql_node_ref.Failed (Gql_field_error.Failed detail)
   | Ok mt ->
       (match StringMap.find_opt task_id mt.mt_by_id with
        | Some task -> Graphql_node_ref.Found task
@@ -1859,7 +1871,7 @@ let load_task_node (live : live_ctx) task_id =
                 ( Workspace_query.Task_unobserved
                 | Workspace_query.Task_deletion_recorded _ ) ->
                 Graphql_node_ref.Hidden
-            | Error detail -> Graphql_node_ref.Failed detail))
+            | Error detail -> Graphql_node_ref.Failed (Gql_field_error.Failed detail)))
 
 (* [verificationRuns] and [keeperGroups] answer [Unavailable] and [node(id:)]
    answers [Failed] for what these two readers catch. Both fields call the
@@ -1877,12 +1889,12 @@ let read_keeper_groups live =
 
 let load_verification_run_node live verification_id =
   match read_verification_runs live with
-  | Error detail -> Graphql_node_ref.Failed detail
+  | Error detail -> Graphql_node_ref.Failed (Gql_field_error.Failed detail)
   | Ok mvr -> loaded_of_option (StringMap.find_opt verification_id mvr.mvr_by_id)
 
 let load_keeper_group_node live group =
   match read_keeper_groups live with
-  | Error detail -> Graphql_node_ref.Failed detail
+  | Error detail -> Graphql_node_ref.Failed (Gql_field_error.Failed detail)
   | Ok kg ->
       loaded_of_option
         (match group with
@@ -3597,6 +3609,11 @@ type entity_graph_types = {
     Verification_run_registry.run option ->
     (ctx, [ `VerificationRunResult ]) Schema.abstract_value;
   eg_keeper_roster_page_typ : ctx Graphql_keepers.roster_page_typ;
+  eg_keeper :
+    ( Graphql_keepers.authorized,
+      Keeper_id.Keeper_name.t,
+      Graphql_keepers.keeper )
+    node_entry;
 }
 
 type task_rejection_delivery =
@@ -4684,6 +4701,20 @@ let entity_graph : entity_graph_types =
           ~load:load_goal_verification_review_run_node
           eg_goal_verification_review_run_typ
       in
+      let eg_keeper_roster_page_typ =
+        Graphql_keepers.make_roster_page_typ ~node_typ ()
+      in
+      let eg_keeper =
+        {
+          typ = Graphql_keepers.keeper_typ eg_keeper_roster_page_typ;
+          as_node = Graphql_keepers.keeper_as_node eg_keeper_roster_page_typ;
+          authorize =
+            (fun ctx ->
+              Result.map keepers_reader
+                (authorize_node_type ctx Graphql_node_ref.Keeper_node));
+          load = (fun auth name -> Graphql_keepers.read_keeper ~auth name);
+        }
+      in
       {
         eg_goal;
         eg_task;
@@ -4692,7 +4723,8 @@ let entity_graph : entity_graph_types =
         eg_goal_verification_review_run;
         eg_verification_run_result_typ = verification_run_result_typ;
         wrap_verification_run_result;
-        eg_keeper_roster_page_typ = Graphql_keepers.make_roster_page_typ ();
+        eg_keeper_roster_page_typ;
+        eg_keeper;
       })
 
 let goal_typ = entity_graph.eg_goal.typ
@@ -15665,16 +15697,7 @@ let keepers_query_fields =
   Graphql_keepers.make_fields
     ~roster_page_typ:entity_graph.eg_keeper_roster_page_typ
     ~authorize:(fun ctx ~parent ~field ->
-    match authorize_entry ctx ~parent ~field with
-    | Error msg -> Error msg
-    | Ok live ->
-        Ok
-          { Graphql_keepers.config = live.workspace_config
-          ; caller = live.caller
-          ; reads_keeper = live.reads_keeper
-          ; authz_state = live.authz_state
-          ; observer_instance_id = live.observer_instance_id
-          })
+      Result.map keepers_reader (authorize_entry ctx ~parent ~field))
 
 let sandboxes_query_fields =
   Graphql_sandboxes.make_fields ~tool_series_stat_typ:tool_series_types.stat
@@ -15844,6 +15867,7 @@ let refetch_node ctx = function
   | Graphql_node_ref.Lane_addon (Graphql_node_ref.Ask ask) ->
       answer_node ctx lane_addon_ask_node ask
   | Graphql_node_ref.Attachment id -> answer_node ctx attachment_node id
+  | Graphql_node_ref.Keeper name -> answer_node ctx entity_graph.eg_keeper name
 
 let execution =
   Graphql_execution.create ~introspection:Introspection_only

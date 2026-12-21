@@ -282,6 +282,7 @@ function renderAuditList(
     <div className="conn-row-list" data-testid="discord-audit-list">
       ${audit.entries.map((entry: ConnectorAuditEntry, idx: number) => {
         const resolved = resolveAnyName(entry.targetId)
+        const idLabel = discordBindingIdLabel(entry.targetId)
         return html`
           <div
             key=${`${entry.timestamp}:${entry.action}:${entry.targetId}:${idx}`}
@@ -292,8 +293,8 @@ function renderAuditList(
               <div className="conn-row-head">
                 <span className="kp-pill">${auditActionLabelKo(entry.action)}</span>
                 ${resolved
-                  ? html`<strong>${resolved}</strong><span className="conn-muted mono">${entry.targetId}</span>`
-                  : html`<strong className="mono">${entry.targetId}</strong>`}
+                  ? html`<strong>${resolved}</strong><span className="conn-muted mono">${idLabel}</span>`
+                  : html`<strong className="mono">${idLabel}</strong>`}
                 <span>→ <strong>${entry.keeperName}</strong></span>
                 ${Boolean(entry.previousKeeper) && entry.previousKeeper !== entry.keeperName && html`
                   <span className="conn-muted">(이전: ${entry.previousKeeper})</span>

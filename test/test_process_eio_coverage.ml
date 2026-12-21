@@ -1339,7 +1339,15 @@ let test_overdue_pipe_stops_before_launch () =
   Process_eio.run_argv_observed ~timeout_sec [ "/bin/echo"; "late child" ]
   |> Result.map_error Process_eio.spawn_refusal_to_string
   |> check_setup_timeout;
-  check int "expired setup requests no more pipes" 1 !calls
+  check int "expired setup requests no more pipes" 1 !calls;
+  calls := 0;
+  let status, _, _ =
+    Process_eio.run_argv_with_stdin_held_open_and_status_split ~timeout_sec
+      ~stdin_content:"request" [ "/bin/cat" ]
+  in
+  check bool "held open setup expires" true
+    (status = Process_eio.status_of_completion (Deadline_expired Spawn));
+  check int "held open setup requests no more pipes" 1 !calls
 ;;
 
 let test_fallback_keeps_setup_deadline () =
@@ -1354,9 +1362,14 @@ let test_fallback_keeps_setup_deadline () =
   let argv = [ "/bin/echo"; "late child" ] in
   let first = Process_eio.plumbed_stage ~argv ~env:None ~cwd:None in
   Process_eio.run_pipeline_observed ~timeout_sec ~first [] |> check_setup_timeout;
-  Process_eio.run_argv_observed ~timeout_sec argv
-  |> Result.map_error Process_eio.spawn_refusal_to_string
-  |> check_setup_timeout
+  let check ?cwd () =
+    Process_eio.run_argv_observed ?cwd ~timeout_sec argv
+    |> Result.map_error Process_eio.spawn_refusal_to_string
+    |> check_setup_timeout
+  in
+  check ();
+  with_read_capture_dir @@ fun dir ->
+  check ~cwd:(Filename.concat dir "not-created") ()
 ;;
 
 let test_bind_fallback_keeps_initialized_cwd_and_capability () =

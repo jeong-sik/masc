@@ -980,7 +980,6 @@ let test_permission_set_narrowing_denies_reads () =
     ; "laneAddonSlice"
     ; "laneAddonActionStatus"
     ; "tuiPreferences"
-    ; "node"
     ];
   List.iter
     (fun field_name ->
@@ -1056,19 +1055,7 @@ let test_permission_set_narrowing_denies_reads () =
          parent = "Query"
          && field = "keepers"
          && perm = Graphql_api.Holds Masc_domain.CanBroadcast)
-       Graphql_api.field_permissions);
-  List.iter
-    (fun type_name ->
-      Alcotest.(check bool)
-        ("field_permissions declares Node." ^ type_name)
-        true
-        (List.exists
-           (fun (parent, field, perm) ->
-             parent = "Node"
-             && field = type_name
-             && perm = Graphql_api.Holds Masc_domain.CanReadState)
-           Graphql_api.field_permissions))
-    (List.map Graphql_node_ref.type_name Graphql_node_ref.all_of_node_type)
+       Graphql_api.field_permissions)
 
 (* 6. Pre-execution validation catches unknown fields in empty lists, unvisited
       union branches, excessive query depth, and mutations when disallowed. *)
@@ -6615,6 +6602,127 @@ let gql_list = function
 
 let make_admin_caller ~narrowing () : Auth_gate.authenticated =
   { (make_worker_caller ~narrowing ()) with Auth_gate.role = Masc_domain.Admin }
+
+(* [node(id:)] answers a caller the way the root field of the id's type does
+   (RFC every-entity-is-a-node §3.1 points 2 and 4). A caller that root lets
+   in is let in. A caller it refuses gets the root's Forbidden message, for an
+   object that exists and for one that does not. An id that names no Node
+   object is null for every caller. *)
+let test_node_answers_like_its_root () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  write_test_tasks config
+    [ make_test_task ~id:"root-parity-task" ~title:"Root parity"
+        ~created_at:"2026-01-01T00:00:00Z" Masc_domain.Todo
+    ];
+  let root_query = function
+    | Graphql_node_ref.Goal_node -> "{ goals { __typename } }"
+    | Graphql_node_ref.Mcp_client_node -> "{ mcpClients { __typename } }"
+    | Graphql_node_ref.Task_node -> "{ tasks { __typename } }"
+    | Graphql_node_ref.Verification_run_node ->
+        "{ verificationRuns { __typename } }"
+    | Graphql_node_ref.Keeper_group_node -> "{ keeperGroups { __typename } }"
+    | Graphql_node_ref.Goal_verification_review_run_node ->
+        "{ goalVerificationRuns { __typename } }"
+    | Graphql_node_ref.Keeper_tool_approval_node ->
+        "{ keeperToolApprovals { __typename } }"
+    | Graphql_node_ref.Wiki_page_node ->
+        {|{ wikiPages(slugs: ["no-such-page"]) { __typename } }|}
+  in
+  let missing_ref = function
+    | Graphql_node_ref.Goal_node -> Graphql_node_ref.Goal "no-such-goal"
+    | Graphql_node_ref.Mcp_client_node ->
+        Graphql_node_ref.Mcp_client "no-such-agent"
+    | Graphql_node_ref.Task_node -> Graphql_node_ref.Task "no-such-task"
+    | Graphql_node_ref.Verification_run_node ->
+        Graphql_node_ref.Verification_run "no-such-run"
+    | Graphql_node_ref.Keeper_group_node ->
+        Graphql_node_ref.Keeper_group
+          (Graphql_node_ref.Keeper_group_ref.Named "no-such-group")
+    | Graphql_node_ref.Goal_verification_review_run_node ->
+        Graphql_node_ref.Goal_verification_review_run "no-such-review"
+    | Graphql_node_ref.Keeper_tool_approval_node ->
+        Graphql_node_ref.Keeper_tool_approval "no-such-approval"
+    | Graphql_node_ref.Wiki_page_node ->
+        Graphql_node_ref.Wiki_page "no-such-page"
+  in
+  let errors_of json =
+    match gql_member "errors" json with `Null -> [] | errors -> gql_list errors
+  in
+  let forbidden_messages json =
+    List.filter_map
+      (fun error ->
+        match gql_member "extensions" error with
+        | `Assoc _ as extensions ->
+            (match gql_member "code" extensions with
+             | `String "FORBIDDEN" ->
+                 Some (gql_string (gql_member "message" error))
+             | _ -> None)
+        | _ -> None)
+      (errors_of json)
+  in
+  let node_answer caller id =
+    exec_ok ~config ~caller
+      ~variables_json:(`Assoc [ ("id", `String id) ])
+      "query Q($id: ID!) { node(id: $id) { __typename } }"
+  in
+  let node_is_null label json =
+    Alcotest.(check bool) label true
+      (gql_member "node" (gql_member "data" json) = `Null)
+  in
+  let ps_id =
+    id_or_fail "ps_id"
+      (Authz_types.Permission_set_id.of_string "ps-root-parity")
+  in
+  let refused =
+    make_worker_caller
+      ~narrowing:
+        (Auth.Narrowed_by
+           { permission_set_id = ps_id
+           ; name = "root-parity"
+           ; permissions =
+               Authz_permission_set_event.Permissions.of_list
+                 [ Masc_domain.CanAddTask ]
+           })
+      ()
+  in
+  let allowed = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  List.iter
+    (fun node_type ->
+      let name = Graphql_node_ref.type_name node_type in
+      let id = Graphql_node_ref.encode (missing_ref node_type) in
+      let refused_root = forbidden_messages (exec_ok ~config ~caller:refused (root_query node_type)) in
+      Alcotest.(check bool) (name ^ ": the root refuses the narrowed caller") true
+        (refused_root <> []);
+      let refused_node = node_answer refused id in
+      Alcotest.(check (list string)) (name ^ ": node refuses as the root does")
+        refused_root (forbidden_messages refused_node);
+      node_is_null (name ^ ": a refused node is null") refused_node;
+      let allowed_root = forbidden_messages (exec_ok ~config ~caller:allowed (root_query node_type)) in
+      let allowed_node = node_answer allowed id in
+      Alcotest.(check (list string)) (name ^ ": node lets in whom the root lets in")
+        allowed_root (forbidden_messages allowed_node);
+      node_is_null (name ^ ": a missing object is null") allowed_node)
+    Graphql_node_ref.all_of_node_type;
+  let existing = Graphql_node_ref.(encode (Task "root-parity-task")) in
+  Alcotest.(check string) "the allowed caller reads the existing Task" "Task"
+    (gql_string
+       (gql_member "__typename"
+          (gql_member "node" (gql_member "data" (node_answer allowed existing)))));
+  Alcotest.(check (list string))
+    "an existing object is refused with the missing object's message"
+    (forbidden_messages (node_answer refused (Graphql_node_ref.(encode (Task "no-such-task")))))
+    (forbidden_messages (node_answer refused existing));
+  List.iter
+    (fun (label, id) ->
+      let json = node_answer refused id in
+      Alcotest.(check (list string)) (label ^ ": no error") []
+        (List.map (fun e -> gql_string (gql_member "message" e)) (errors_of json));
+      node_is_null (label ^ ": null") json)
+    [ ("not Base64", "%%%")
+    ; ("unused padding bits set", "VGFzazphYh==")
+    ; ("KeeperGroup with another field", Base64.encode_string "KeeperGroup:other")
+    ; ("a type that is not a Node", Base64.encode_string "Query:root")
+    ]
 
 let test_patchbay_same_count_replacement () =
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -12786,6 +12894,8 @@ let () =
             `Quick test_tasks_connection_keyset_prepend_eviction_and_bad_cursor
         ; test_case "Query.node resolves Task, VerificationRun, KeeperGroup (incl. ungrouped) and enforces auth"
             `Quick test_node_resolves_task_verification_run_keeper_group_and_auth
+        ; test_case "Query.node answers each caller the way the id's root field does"
+            `Quick test_node_answers_like_its_root
         ] )
     ; ( "entityGraph"
       , [ test_case "cross-entity edges (Goal<->Task<->VerificationRun, GoalVerificationReviewRun->Goal, McpClient->KeeperGroup) and per-request memoization"

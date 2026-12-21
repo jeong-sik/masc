@@ -113,3 +113,9 @@ let decode id =
     | field -> ref_of_field node_type field
   in
   if String.equal (encode node_ref) id then Some node_ref else None
+
+type 'a loaded =
+  | Found of 'a
+  | Hidden
+  | Forbidden of string
+  | Failed of string

@@ -77,20 +77,22 @@ let response_cache_max_vars_bytes = 4096
 let response_preencode_inline_max_bytes = 2048
 
 (* ------------------------------------------------------------------------- *)
-(* Declarative field / Node-type permission table (RFC #57418 §3.2 & §6.3)   *)
+(* Declarative field permission table (RFC #57418 §3.2 & §6.3)               *)
 (* ------------------------------------------------------------------------- *)
 
 (* Who may enter a field. [Holds] asks the role the caller has; [Owns_provider]
    and [Owns_keeper] ask whether the caller manages providers or Keepers of
    their own, which no role permission says: a [Player] and a service hold
-   [CanReadState] and own none. *)
+   [CanReadState] and own none. [Any_caller] admits every caller the route
+   signed in: [node(id:)] leaves the check to the Node type the id names. *)
 type field_gate =
+  | Any_caller
   | Holds of Masc_domain.permission
   | Owns_provider
   | Owns_keeper
 
 let field_permissions : (string * string * field_gate) list =
-  [ ("Query", "node", Holds Masc_domain.CanReadState)
+  [ ("Query", "node", Any_caller)
   ; ("Query", "planning", Holds Masc_domain.CanReadState)
   ; ("Query", "goals", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperGroups", Holds Masc_domain.CanReadState)
@@ -221,14 +223,6 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "laneAddonActionStatus", Holds Masc_domain.CanReadState)
   ; ("Query", "mergedActivityConnection", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperForksFleet", Holds Masc_domain.CanReadState)
-  ; ("Node", "Goal", Holds Masc_domain.CanReadState)
-  ; ("Node", "McpClient", Holds Masc_domain.CanReadState)
-  ; ("Node", "Task", Holds Masc_domain.CanReadState)
-  ; ("Node", "VerificationRun", Holds Masc_domain.CanReadState)
-  ; ("Node", "KeeperGroup", Holds Masc_domain.CanReadState)
-  ; ("Node", "GoalVerificationReviewRun", Holds Masc_domain.CanReadState)
-  ; ("Node", "KeeperToolApproval", Holds Masc_domain.CanReadState)
-  ; ("Node", "WikiPage", Holds Masc_domain.CanReadState)
   ; ("Query", "personIntegrations", Owns_provider)
   ; ("Query", "personalKeepers", Owns_keeper)
   ; ("Query", "providerAccounts", Owns_provider)
@@ -1735,12 +1729,13 @@ let authorize_caller (caller : Auth_gate.authenticated) (gate : field_gate) :
     (unit, Gql_field_error.t) result =
   let admitted =
     match gate with
-    | Holds perm -> Auth_gate.holds caller perm
-    | Owns_provider -> Auth_gate.owns_provider caller
-    | Owns_keeper -> Auth_gate.owns_keeper caller
+    | Any_caller -> Ok ()
+    | Holds perm -> Result.map ignore (Auth_gate.holds caller perm)
+    | Owns_provider -> Result.map ignore (Auth_gate.owns_provider caller)
+    | Owns_keeper -> Result.map ignore (Auth_gate.owns_keeper caller)
   in
   match admitted with
-  | Ok _ -> Ok ()
+  | Ok () -> Ok ()
   | Error reason ->
       Error (Gql_field_error.Forbidden (Auth_gate.reason_to_string reason))
 
@@ -1765,6 +1760,26 @@ let authorize_entry (ctx : ctx) ~parent ~field =
   | Live live ->
       Result.map (fun () -> live)
         (authorize_caller_entry live.caller ~parent ~field)
+
+(* The root field whose check each Node type takes (RFC every-entity-is-a-node
+   §3.1 point 2). [node(id:)] and every edge to the type ask a caller what this
+   root asks, so the three answer the same caller the same way. A list root is
+   chosen where the single-object root errors on a missing object, as
+   [wikiPage] does: the list leaves the object out, as [node(id:)] does. *)
+let node_root_field = function
+  | Graphql_node_ref.Goal_node -> "goals"
+  | Graphql_node_ref.Mcp_client_node -> "mcpClients"
+  | Graphql_node_ref.Task_node -> "tasks"
+  | Graphql_node_ref.Verification_run_node -> "verificationRuns"
+  | Graphql_node_ref.Keeper_group_node -> "keeperGroups"
+  | Graphql_node_ref.Goal_verification_review_run_node -> "goalVerificationRuns"
+  | Graphql_node_ref.Keeper_tool_approval_node -> "keeperToolApprovals"
+  | Graphql_node_ref.Wiki_page_node -> "wikiPages"
+
+(* The type check of a Node type whose read context is the request itself:
+   the permission row of its root field. *)
+let authorize_node_type ctx node_type =
+  authorize_entry ctx ~parent:"Query" ~field:(node_root_field node_type)
 
 let require_live = function
   | Introspection_only -> failwith "unreachable in introspection context"
@@ -3673,10 +3688,8 @@ let entity_graph : entity_graph_types =
                 ~args:Arg.[]
                 ~resolve:(fun info (v : task_awaiting_verification_view) ->
                   match
-                    authorize_entry info.ctx ~parent:"Node"
-                      ~field:
-                        (Graphql_node_ref.type_name
-                           Graphql_node_ref.Verification_run_node)
+                    authorize_node_type info.ctx
+                      Graphql_node_ref.Verification_run_node
                   with
                   | Error msg -> Error msg
                   | Ok live ->
@@ -3787,8 +3800,7 @@ let entity_graph : entity_graph_types =
                 ~args:Arg.[]
                 ~resolve:(fun info (t : Masc_domain.task) ->
                   match
-                    authorize_entry info.ctx ~parent:"Node"
-                      ~field:(Graphql_node_ref.type_name Graphql_node_ref.Goal_node)
+                    authorize_node_type info.ctx Graphql_node_ref.Goal_node
                   with
                   | Error msg -> Error msg
                   | Ok live ->
@@ -3944,8 +3956,7 @@ let entity_graph : entity_graph_types =
                 ~args:Arg.[]
                 ~resolve:(fun info (r : Goal_verification_run_registry.run) ->
                   match
-                    authorize_entry info.ctx ~parent:"Node"
-                      ~field:(Graphql_node_ref.type_name Graphql_node_ref.Goal_node)
+                    authorize_node_type info.ctx Graphql_node_ref.Goal_node
                   with
                   | Error msg -> Error msg
                   | Ok live ->
@@ -4001,10 +4012,8 @@ let entity_graph : entity_graph_types =
                 ~args:Arg.[]
                 ~resolve:(fun info (v : Goal_verification.verdict) ->
                   match
-                    authorize_entry info.ctx ~parent:"Node"
-                      ~field:
-                        (Graphql_node_ref.type_name
-                           Graphql_node_ref.Goal_verification_review_run_node)
+                    authorize_node_type info.ctx
+                      Graphql_node_ref.Goal_verification_review_run_node
                   with
                   | Error msg -> Error msg
                   | Ok live ->
@@ -4349,8 +4358,7 @@ let entity_graph : entity_graph_types =
                 ~args:Arg.[]
                 ~resolve:(fun info (g : Goal_store.goal) ->
                   match
-                    authorize_entry info.ctx ~parent:"Node"
-                      ~field:(Graphql_node_ref.type_name Graphql_node_ref.Task_node)
+                    authorize_node_type info.ctx Graphql_node_ref.Task_node
                   with
                   | Error msg -> Error msg
                   | Ok live ->
@@ -4376,8 +4384,7 @@ let entity_graph : entity_graph_types =
                     ]
                 ~resolve:(fun info (g : Goal_store.goal) first after last before ->
                   match
-                    authorize_entry info.ctx ~parent:"Node"
-                      ~field:(Graphql_node_ref.type_name Graphql_node_ref.Task_node)
+                    authorize_node_type info.ctx Graphql_node_ref.Task_node
                   with
                   | Error msg -> Error msg
                   | Ok live ->
@@ -4415,10 +4422,8 @@ let entity_graph : entity_graph_types =
                     ]
                 ~resolve:(fun info (g : Goal_store.goal) first after ->
                   match
-                    authorize_entry info.ctx ~parent:"Node"
-                      ~field:
-                        (Graphql_node_ref.type_name
-                           Graphql_node_ref.Goal_verification_review_run_node)
+                    authorize_node_type info.ctx
+                      Graphql_node_ref.Goal_verification_review_run_node
                   with
                   | Error msg -> Error msg
                   | Ok live ->
@@ -4509,8 +4514,7 @@ let entity_graph : entity_graph_types =
                 ~args:Arg.[]
                 ~resolve:(fun info (r : Verification_run_registry.run) ->
                   match
-                    authorize_entry info.ctx ~parent:"Node"
-                      ~field:(Graphql_node_ref.type_name Graphql_node_ref.Task_node)
+                    authorize_node_type info.ctx Graphql_node_ref.Task_node
                   with
                   | Error msg -> Error msg
                   | Ok live ->
@@ -6834,8 +6838,7 @@ let mcp_client_typ =
           ~args:Arg.[]
           ~resolve:(fun info ((a : Masc_domain.agent), _) ->
             match
-              authorize_entry info.ctx ~parent:"Node"
-                ~field:(Graphql_node_ref.type_name Graphql_node_ref.Keeper_group_node)
+              authorize_node_type info.ctx Graphql_node_ref.Keeper_group_node
             with
             | Error msg -> Error msg
             | Ok live ->
@@ -7409,27 +7412,50 @@ let async_observation_as_ready =
 let async_observation_as_unavailable =
   Schema.add_type async_requests_observation_typ async_requests_unavailable_typ
 
+(* The open waits whose Keeper [reads_keeper] lets the caller read, oldest
+   first. *)
+let readable_keeper_tool_approvals (live : live_ctx) reads_keeper =
+  List.filter
+    (fun (p : Keeper_tool_approval_registry.pending) ->
+      reads_keeper p.keeper_name)
+    (Keeper_tool_approval_registry.pending
+       ~base_path:live.workspace_config.base_path
+       (Keeper_tool_approval_registry.shared ()))
+
+(* The request with the judge the approval reads use: the read context
+   [load_keeper_tool_approval_node] gets. *)
+let keeper_tool_approval_reader (live : live_ctx) =
+  match live.reads_keeper with
+  | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
+  | Some reads_keeper -> Ok (live, reads_keeper)
+
 (* The open waits the caller may read, oldest first. Each row is judged by the
    caller's per-Keeper read right. An entry point that supplied no judge fails
    the read: listing every Keeper's waits because nobody could judge them would
    show a person another person's Keeper. *)
 let visible_keeper_tool_approvals (live : live_ctx) =
-  match live.reads_keeper with
-  | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
-  | Some reads_keeper ->
-      Ok
-        (List.filter
-           (fun (p : Keeper_tool_approval_registry.pending) ->
-             reads_keeper p.keeper_name)
-           (Keeper_tool_approval_registry.pending
-              ~base_path:live.workspace_config.base_path
-              (Keeper_tool_approval_registry.shared ())))
-
-let find_keeper_tool_approval approval_id (live : live_ctx) =
   Result.map
-    (List.find_opt (fun (p : Keeper_tool_approval_registry.pending) ->
-         String.equal p.approval_id approval_id))
-    (visible_keeper_tool_approvals live)
+    (fun (live, reads_keeper) -> readable_keeper_tool_approvals live reads_keeper)
+    (keeper_tool_approval_reader live)
+
+(* The [KeeperToolApproval] type check: the [keeperToolApprovals] row, then the
+   judge that root reads with. *)
+let authorize_keeper_tool_approval_node ctx =
+  Result.bind
+    (authorize_node_type ctx Graphql_node_ref.Keeper_tool_approval_node)
+    keeper_tool_approval_reader
+
+(* A wait the judge does not let the caller read is left out of the root's
+   list, so it is [Hidden] here. *)
+let load_keeper_tool_approval_node (live, reads_keeper) approval_id =
+  match
+    List.find_opt
+      (fun (p : Keeper_tool_approval_registry.pending) ->
+        String.equal p.approval_id approval_id)
+      (readable_keeper_tool_approvals live reads_keeper)
+  with
+  | Some pending -> Graphql_node_ref.Found pending
+  | None -> Graphql_node_ref.Hidden
 
 (* The per-Keeper approval stance. A Keeper no one has moved off [Auto] is not
    listed; [defaultMode] is the stance such a Keeper has. *)
@@ -17625,6 +17651,160 @@ let wrap_skill_catalog = function
   | Skill_catalog_view.Ready ready -> skill_catalog_as_ready ready
   | Skill_catalog_view.Unready state -> skill_catalog_as_unready state
 
+(* ------------------------------------------------------------------------- *)
+(* node(id:)                                                                 *)
+(*                                                                           *)
+(* Each Node type answers in two steps (RFC every-entity-is-a-node §3.1      *)
+(* point 2): its [authorize] makes the check its root field makes and gives *)
+(* the read context, then its [load] reads one domain id with that context. *)
+(* The type check comes first, so a refused caller gets the same answer     *)
+(* whether or not the object exists.                                        *)
+(* ------------------------------------------------------------------------- *)
+
+let loaded_of_option = function
+  | Some value -> Graphql_node_ref.Found value
+  | None -> Graphql_node_ref.Hidden
+
+let load_goal_node live goal_id =
+  match load_goals_memoized live with
+  | Ok mg -> loaded_of_option (StringMap.find_opt goal_id mg.mg_by_id)
+  | Error unavailable ->
+      Graphql_node_ref.Failed (Goal_store.unavailable_to_string unavailable)
+
+let load_mcp_client_node (live : live_ctx) name =
+  let rows, read_failures =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+        Workspace.get_active_agent_sources_observed live.workspace_config)
+  in
+  match
+    List.find_opt
+      (fun ((a : Masc_domain.agent), _) -> String.equal a.name name)
+      rows
+  with
+  | Some row -> Graphql_node_ref.Found row
+  | None ->
+      (match read_failures with
+       | [] -> Graphql_node_ref.Hidden
+       | failures -> Graphql_node_ref.Failed (String.concat "; " failures))
+
+let load_task_node (live : live_ctx) task_id =
+  match load_tasks_memoized live with
+  | Error detail -> Graphql_node_ref.Failed detail
+  | Ok mt ->
+      (match StringMap.find_opt task_id mt.mt_by_id with
+       | Some task -> Graphql_node_ref.Found task
+       | None ->
+           (* A finished Task moves from the backlog to the archive and keeps
+              its id. The lookup taskInspection uses reads the backlog again
+              after the archive misses: a Task restored from the archive is
+              written to the backlog before its archive copy is dropped. *)
+           (match
+              Domain_pool_ref.submit_io_or_inline
+                ~name:"Graphql_api.node.task_lookup" (fun () ->
+                  Workspace_query.read_task_inspection_r live.workspace_config
+                    ~task_id)
+            with
+            | Ok (Workspace_query.Inspected_task { task; _ }) ->
+                Graphql_node_ref.Found task
+            | Ok
+                ( Workspace_query.Task_unobserved
+                | Workspace_query.Task_deletion_recorded _ ) ->
+                Graphql_node_ref.Hidden
+            | Error detail -> Graphql_node_ref.Failed detail))
+
+let load_verification_run_node live verification_id =
+  loaded_of_option
+    (StringMap.find_opt verification_id
+       (load_verification_runs_memoized live).mvr_by_id)
+
+let load_keeper_group_node live group =
+  let kg = load_keeper_groups_memoized live in
+  loaded_of_option
+    (match group with
+     | Graphql_node_ref.Keeper_group_ref.Named name ->
+         StringMap.find_opt name kg.mkg_named
+     | Graphql_node_ref.Keeper_group_ref.Ungrouped -> kg.mkg_ungrouped)
+
+let load_goal_verification_review_run_node live run_id =
+  loaded_of_option (retained_review_run live ~run_id)
+
+let load_wiki_page_node (live : live_ctx) slug =
+  match
+    Domain_pool_ref.submit_io_or_inline
+      ~name:"Graphql_api.node.wiki_page_lookup" (fun () ->
+        Wiki_detail_page.read ~base_path:live.workspace_config.base_path ~slug)
+  with
+  | Ok page ->
+      Graphql_node_ref.Found
+        { wiki_base_path = live.workspace_config.base_path
+        ; wiki_value = Wiki_page_detail page
+        }
+  | Error (Wiki_detail_page.Invalid_slug _ | Wiki_detail_page.Not_found _) ->
+      Graphql_node_ref.Hidden
+  | Error
+      ((Wiki_detail_page.Unreadable _ | Wiki_detail_page.Unavailable _) as
+       refused) ->
+      Graphql_node_ref.Failed
+        (Gql_field_error.message_of_field_error (wiki_page_error refused))
+
+let answer_node ctx ~authorize ~load ~as_node =
+  match authorize ctx with
+  | Error error -> Error error
+  | Ok reader ->
+      (match load reader with
+       | Graphql_node_ref.Found value -> Ok (Some (as_node value))
+       | Graphql_node_ref.Hidden -> Ok None
+       | Graphql_node_ref.Forbidden reason ->
+           Error (Gql_field_error.Forbidden reason)
+       | Graphql_node_ref.Failed detail -> Error (Gql_field_error.Failed detail))
+
+let refetch_node ctx = function
+  | Graphql_node_ref.Goal goal_id ->
+      answer_node ctx
+        ~authorize:(fun ctx -> authorize_node_type ctx Graphql_node_ref.Goal_node)
+        ~load:(fun live -> load_goal_node live goal_id)
+        ~as_node:goal_as_node
+  | Graphql_node_ref.Mcp_client name ->
+      answer_node ctx
+        ~authorize:(fun ctx ->
+          authorize_node_type ctx Graphql_node_ref.Mcp_client_node)
+        ~load:(fun live -> load_mcp_client_node live name)
+        ~as_node:mcp_client_as_node
+  | Graphql_node_ref.Task task_id ->
+      answer_node ctx
+        ~authorize:(fun ctx -> authorize_node_type ctx Graphql_node_ref.Task_node)
+        ~load:(fun live -> load_task_node live task_id)
+        ~as_node:task_as_node
+  | Graphql_node_ref.Verification_run verification_id ->
+      answer_node ctx
+        ~authorize:(fun ctx ->
+          authorize_node_type ctx Graphql_node_ref.Verification_run_node)
+        ~load:(fun live -> load_verification_run_node live verification_id)
+        ~as_node:verification_run_as_node
+  | Graphql_node_ref.Keeper_group group ->
+      answer_node ctx
+        ~authorize:(fun ctx ->
+          authorize_node_type ctx Graphql_node_ref.Keeper_group_node)
+        ~load:(fun live -> load_keeper_group_node live group)
+        ~as_node:keeper_group_as_node
+  | Graphql_node_ref.Goal_verification_review_run run_id ->
+      answer_node ctx
+        ~authorize:(fun ctx ->
+          authorize_node_type ctx
+            Graphql_node_ref.Goal_verification_review_run_node)
+        ~load:(fun live -> load_goal_verification_review_run_node live run_id)
+        ~as_node:goal_verification_review_run_as_node
+  | Graphql_node_ref.Keeper_tool_approval approval_id ->
+      answer_node ctx ~authorize:authorize_keeper_tool_approval_node
+        ~load:(fun reader -> load_keeper_tool_approval_node reader approval_id)
+        ~as_node:keeper_tool_approval_as_node
+  | Graphql_node_ref.Wiki_page slug ->
+      answer_node ctx
+        ~authorize:(fun ctx ->
+          authorize_node_type ctx Graphql_node_ref.Wiki_page_node)
+        ~load:(fun live -> load_wiki_page_node live slug)
+        ~as_node:wiki_page_as_node
+
 let execution =
   Graphql_execution.create ~introspection:Introspection_only
     ~query_name:"Query" ~mutation_name:"Mutation"
@@ -17637,133 +17817,12 @@ let execution =
         ~resolve:(fun info () raw_id ->
           match authorize_entry info.ctx ~parent:"Query" ~field:"node" with
           | Error msg -> Error msg
-          | Ok live ->
+          | Ok _ ->
+              (* An id that names no Node object is [null] for every caller:
+                 it names no type whose check could refuse it. *)
               (match Graphql_node_ref.decode raw_id with
                | None -> Ok None
-               | Some node_ref ->
-                   (match
-                      authorize_entry info.ctx ~parent:"Node"
-                        ~field:
-                          (Graphql_node_ref.type_name
-                             (Graphql_node_ref.type_of_ref node_ref))
-                    with
-                    | Error msg -> Error msg
-                    | Ok _ ->
-                        (match node_ref with
-                         | Graphql_node_ref.Goal domain_id ->
-                             (match load_goals_memoized live with
-                              | Ok mg ->
-                                  Ok
-                                    (Option.map goal_as_node
-                                       (StringMap.find_opt domain_id mg.mg_by_id))
-                              | Error unavailable ->
-                                  Error
-                                    (Gql_field_error.Failed
-                                       (Goal_store.unavailable_to_string
-                                          unavailable)))
-                         | Graphql_node_ref.Mcp_client domain_id ->
-                             let rows, read_failures =
-                               Domain_pool_ref.submit_io_or_inline
-                                 ~name:__FUNCTION__ (fun () ->
-                                   Workspace.get_active_agent_sources_observed
-                                     live.workspace_config)
-                             in
-                             (match
-                                List.find_opt
-                                  (fun ((a : Masc_domain.agent), _) ->
-                                    String.equal a.name domain_id)
-                                  rows
-                              with
-                              | Some row -> Ok (Some (mcp_client_as_node row))
-                              | None ->
-                                  (match read_failures with
-                                   | [] -> Ok None
-                                   | failures ->
-                                       Error
-                                         (Gql_field_error.Failed
-                                            (String.concat "; " failures))))
-                         | Graphql_node_ref.Task domain_id ->
-                             (match load_tasks_memoized live with
-                              | Error detail -> Error (Gql_field_error.Failed detail)
-                              | Ok mt ->
-                                  (match
-                                     StringMap.find_opt domain_id mt.mt_by_id
-                                   with
-                                   | Some task -> Ok (Some (task_as_node task))
-                                   | None ->
-                                       (* A finished Task moves from the
-                                          backlog to the archive and keeps
-                                          its id. The lookup taskInspection
-                                          uses reads the backlog again after
-                                          the archive misses: a Task restored
-                                          from the archive is written to the
-                                          backlog before its archive copy is
-                                          dropped. *)
-                                       Domain_pool_ref.submit_io_or_inline
-                                         ~name:"Graphql_api.node.task_lookup"
-                                         (fun () ->
-                                           Workspace_query.read_task_inspection_r
-                                             live.workspace_config
-                                             ~task_id:domain_id)
-                                       |> Result.map (function
-                                            | Workspace_query.Inspected_task { task; _ } ->
-                                                Some (task_as_node task)
-                                            | Workspace_query.Task_unobserved
-                                            | Workspace_query.Task_deletion_recorded _ ->
-                                                None)
-                                       |> Result.map_error Gql_field_error.failed))
-                         | Graphql_node_ref.Verification_run domain_id ->
-                             let vr = load_verification_runs_memoized live in
-                             Ok
-                               (Option.map verification_run_as_node
-                                  (StringMap.find_opt domain_id vr.mvr_by_id))
-                         | Graphql_node_ref.Keeper_group group ->
-                             let kg = load_keeper_groups_memoized live in
-                             let found =
-                               match group with
-                               | Graphql_node_ref.Keeper_group_ref.Named name ->
-                                   StringMap.find_opt name kg.mkg_named
-                               | Graphql_node_ref.Keeper_group_ref.Ungrouped ->
-                                   kg.mkg_ungrouped
-                             in
-                             Ok (Option.map keeper_group_as_node found)
-                         | Graphql_node_ref.Goal_verification_review_run domain_id ->
-                             Ok
-                               (Option.map goal_verification_review_run_as_node
-                                  (retained_review_run live ~run_id:domain_id))
-                         | Graphql_node_ref.Wiki_page domain_id ->
-                             (match
-                                Domain_pool_ref.submit_io_or_inline
-                                  ~name:"Graphql_api.node.wiki_page_lookup"
-                                  (fun () ->
-                                    Wiki_detail_page.read
-                                      ~base_path:live.workspace_config.base_path
-                                      ~slug:domain_id)
-                              with
-                              | Ok page ->
-                                  Ok
-                                    (Some
-                                       (wiki_page_as_node
-                                          { wiki_base_path =
-                                              live.workspace_config.base_path
-                                          ; wiki_value = Wiki_page_detail page
-                                          }))
-                              | Error
-                                  ( Wiki_detail_page.Invalid_slug _
-                                  | Wiki_detail_page.Not_found _ ) -> Ok None
-                              | Error
-                                  (( Wiki_detail_page.Unreadable _
-                                   | Wiki_detail_page.Unavailable _ ) as refused) ->
-                                  Error (wiki_page_error refused))
-                         | Graphql_node_ref.Keeper_tool_approval domain_id ->
-                             (match
-                                find_keeper_tool_approval domain_id live
-                              with
-                              | Error detail -> Error detail
-                              | Ok found ->
-                                  Ok
-                                    (Option.map keeper_tool_approval_as_node
-                                       found))))))
+               | Some node_ref -> refetch_node info.ctx node_ref))
     ; Schema.io_field "planning"
         ~typ:(Schema.non_null planning_result_typ)
         ~args:Arg.[]
@@ -19635,7 +19694,7 @@ let is_can_read_state_query_field (field : string) : bool =
       field_permissions
   with
   | Some (_, _, Holds perm) -> perm = Masc_domain.CanReadState
-  | Some (_, _, (Owns_provider | Owns_keeper)) | None -> false
+  | Some (_, _, (Any_caller | Owns_provider | Owns_keeper)) | None -> false
 
 let pure_goal_snapshot_fields : StringSet.t =
   StringSet.of_list

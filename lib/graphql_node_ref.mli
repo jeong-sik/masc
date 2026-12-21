@@ -69,3 +69,17 @@ val decode : string -> node_ref option
     ["ungrouped"] or ["named:<name>"] with a non-empty name; any other field
     is refused. An id whose Base64 is not the one {!encode} writes, such as
     unused padding bits that are set, is refused. *)
+
+(** What a Node type's [load] answers for one domain id, after the type's
+    [authorize] admitted the caller. Each case says how the type's root field
+    answers for that object. *)
+type 'a loaded =
+  | Found of 'a  (** The root gives this value. *)
+  | Hidden
+      (** The root answers as if there were no such object: it is absent, or
+          the root leaves it out for this reader. [node(id:)] answers [null]. *)
+  | Forbidden of string
+      (** The root refuses this object with a [Forbidden] error carrying the
+          message. *)
+  | Failed of string
+      (** The store could not be read. The message names what failed. *)

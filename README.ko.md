@@ -147,13 +147,13 @@ bash /tmp/masc-install.sh
 
 1. 모델 CLI에 로그인하거나 API 인증 정보 또는 로컬 모델 서버를 준비합니다.
 2. 마법사가 열리지 않았다면 `masc setup`을 실행하세요. 모델과 샌드박스를 고르면
-   연결을 확인하고 샌드박스 이미지를 준비한 뒤, 작업 공간 서버를 띄우고
+   연결을 확인하고 고른 샌드박스를 준비한 뒤, 작업 공간 서버를 띄우고
    [대시보드](#대시보드)를 [패치베이](#패치베이)로 엽니다.
 3. 새 작업 공간에는 Keeper가 없습니다. 패치베이의 빈 Keeper 칸에서 **+ Keeper 만들기**를 누르고
-   첫 Keeper의 이름을 정하세요.
+   첫 Keeper의 이름과 실행할 샌드박스를 정하세요.
 4. 그 Keeper의 대화에서 샌드박스 디렉터리를 보여 주고, 함께 할 만한 작업 하나를 Board에 올려 달라고
    해 보세요. **Knowledge → Board**에서 게시한 글을 찾을 수 있습니다.
-   그다음 이벤트에서 Keeper의 입력으로 케이블을 이으면, 대화 없이도 일이 Keeper에게 닿습니다.
+   그다음 이벤트에서 Keeper의 입력으로 케이블을 잇고 패치를 저장하면, 대화 없이도 일이 Keeper에게 닿습니다.
 
 설치가 멈추면 `masc doctor --base-path /path/to/your/workspace`로 상태를 확인하세요.
 [첫 Keeper 만들기](docs/INSTALL.ko.md#패치베이에서-첫-keeper-만들기) · [macOS 음성 대화](docs/INSTALL.ko.md#목소리로-keeper와-대화하기-macos) · [Keeper 추가](#keeper와-설정)
@@ -360,7 +360,7 @@ Board 라우팅과는 별개입니다. Board의 직접 멘션은 `mention_target
 
 Keeper는 Docker, 지원되는 microVM 백엔드 또는 설정된 원격 SSH 환경에서 실행됩니다.
 네트워크는 `none`, `inherit`, `policy` 중에서 명시적으로 설정합니다.
-Keeper는 만들 때 샌드박스 프로필과 이미지를 정합니다. setup은 고른 백엔드에 `base` 이미지를 준비합니다.
+Keeper는 만들 때 샌드박스 프로필과 이미지를 정합니다. 컨테이너나 microVM 백엔드면 setup이 그 백엔드에 `base` 이미지를 만듭니다.
 네트워크 모드를 정하지 않은 Keeper는 샌드박스 프로필의 기본값을 따릅니다.
 새 샌드박스의 작업 공간은 비어 있습니다. TUI에 등록한 저장소가 Keeper의 샌드박스에
 자동으로 마운트되지는 않습니다. [Keeper 작업 디렉터리](docs/KEEPER-USER-MANUAL.md#the-work-surface-playground)를 참고하세요.
@@ -394,7 +394,7 @@ curl -fsS -H "Authorization: Bearer $MASC_TOKEN" http://127.0.0.1:8935/health \
 | `masc start --base-path <dir>` | 서버를 명시적으로 실행 |
 | `masc-tui --base-path <dir>` | TUI를 명시적으로 실행 |
 | `masc dashboard --base-path <dir>` | 이 컴퓨터의 브라우저로 대시보드를 로그인된 채 열기 |
-| `masc doctor --base-path <dir>` | 아무것도 실행하지 않고 작업 공간·모델·샌드박스 상태 확인 |
+| `masc doctor --base-path <dir>` | 모델을 띄우거나 파일을 바꾸지 않고 작업 공간·모델·샌드박스 준비 상태 확인 |
 | `masc --help` | 명령 목록. 자세한 옵션은 `<command> --help` |
 
 포트에 응답하는 서버가 없으면 TUI가 로컬 서버를 시작합니다(`--no-auto-start`로 끌 수 있음).

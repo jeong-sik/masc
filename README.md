@@ -154,13 +154,13 @@ run the download step separately and read the file before running it.
 
 1. Sign in to your model CLI, supply an API credential or start a local model server.
 2. Run `masc setup` if the wizard didn't open. Choose a connection and a sandbox.
-   Setup checks the model, prepares the sandbox image, starts the workspace server
-   and opens the [dashboard](#dashboard) on the [Patchbay](#patchbay).
+   Setup checks the model, prepares the sandbox you chose, starts the workspace
+   server and opens the [dashboard](#dashboard) on the [Patchbay](#patchbay).
 3. A new workspace has no Keeper. Press **+ Keeper 만들기** in the Patchbay's
-   empty Keeper slot and name your first Keeper.
+   empty Keeper slot, then give your first Keeper a name and the sandbox it runs in.
 4. In its chat, ask it to list its sandbox directory and post a task idea on the Board.
    Open **Knowledge → Board** to see the post. Then connect a cable from an event
-   to the Keeper's input, and work reaches it without a chat message.
+   to the Keeper's input and save the patch: work reaches it without a chat message.
 
 If setup stalls, run `masc doctor --base-path /path/to/your/workspace`.
 See [your first Keeper](docs/INSTALL.md#your-first-keeper-on-the-patchbay),
@@ -408,8 +408,8 @@ local build each name uses.
 
 Keepers execute in Docker, a supported microVM backend or a configured remote
 SSH endpoint. Network access is explicit: `none`, `inherit` or `policy`.
-Each Keeper names its sandbox profile and image when it is created. Setup prepares
-the `base` image for the backend you choose. A Keeper that names no network mode
+Each Keeper names its sandbox profile and image when it is created. For a
+container or microVM backend, setup builds the `base` image in that backend's store. A Keeper that names no network mode
 takes its sandbox profile's default.
 New sandbox workspaces start empty: a repository listed in the TUI is not
 automatically mounted into a Keeper’s sandbox. See the
@@ -446,7 +446,7 @@ Use MASC's tools to change tasks, records and approval state.
 | `masc start --base-path <dir>` | Run the server explicitly |
 | `masc-tui --base-path <dir>` | Open the TUI explicitly |
 | `masc dashboard --base-path <dir>` | Open the browser dashboard on this computer, signed in |
-| `masc doctor --base-path <dir>` | Check the workspace, model and sandbox without starting anything |
+| `masc doctor --base-path <dir>` | Show workspace, model and sandbox preparation without starting models or changing files |
 | `masc browser-lane-setup` | Configure the browser lane (`addon` or `ego`) |
 | `masc web-search-setup --base-path <dir>` | Inspect or configure workspace web search (`searxng`, `zai`, etc.) |
 | `masc --help` | List commands; use `<command> --help` for details |

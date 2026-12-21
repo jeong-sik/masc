@@ -388,14 +388,22 @@ preserves committed configuration; unverified selections have not been saved.
 ## Your first Keeper on the Patchbay
 
 A new workspace has no Keeper, so the Patchbay's **그룹 · Keeper** shelf shows
-an empty slot. Press **+ Keeper 만들기** in it. The dialog asks for a name, the
-model connection (**런타임**), where commands run (**실행 환경**) and, for a
-container or microVM, the image (**샌드박스 이미지**). `base` is the image
-setup prepared. Other settings change later in the Keeper's **Config** tab.
-Only an operator who can administer the workspace sees the slot.
+an empty slot. Only an operator who can administer the workspace sees it. Press
+**+ Keeper 만들기** in it and fill in the dialog:
 
-Open the new Keeper's chat from **Keepers** in the dashboard. In the TUI, press
-`4` to open **Keepers**, select the Keeper with `↑`/`↓` (`j`/`k`), and press `c`
+- a name;
+- **실행 환경**, where its commands run: `docker` for Docker; `microvm` for Apple
+  Container, nerdctl/Kata or microsandbox, with that backend chosen in
+  **microVM 런타임**; `remote_ssh`, with the endpoint in **원격 SSH 연결**;
+- **샌드박스 이미지** for `docker` and `microvm`: `base` is the image setup built
+  in the backend you chose;
+- **런타임**, the model connection. With no model configured yet, the dialog
+  says to choose it later.
+
+Other settings change later in the Keeper's **Config** tab.
+
+Open the new Keeper's chat from **Keepers** in the dashboard. In the TUI
+(`masc-tui --base-path "$HOME/masc-workspace"`), press `4` to open **Keepers**, select the Keeper with `↑`/`↓` (`j`/`k`), and press `c`
 to jump straight into chat (or `Enter` to dive and `i` to focus the composer;
 `Esc` blurs the composer without quitting, and `Ctrl+Q` exits). Send these
 requests one at a time:
@@ -417,8 +425,8 @@ missing. If a tool is waiting for approval, inspect its pending request in
 server as successful model inference or tool execution.
 
 To let work reach the Keeper without a chat message, connect a cable on the
-Patchbay from an event output, such as a submitted Task, to the Keeper's input.
-The [Patchbay section of the README](../README.md#patchbay) walks through the
+Patchbay from an event output, such as a submitted Task, to the Keeper's input,
+and save the patch. The [Patchbay section of the README](../README.md#patchbay) walks through the
 practice examples.
 
 To open the browser dashboard on the same computer, run

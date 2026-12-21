@@ -316,8 +316,9 @@ memory, on an M3 Max whose load average was 25.8 from other work. The wall
 times below are that machine under that load; they say nothing about an M1
 with a cloud model.
 
-**A Keeper does not answer until its sandbox is reachable.** Booting `imp`
-with no `docker` on `PATH` answered `400`:
+**A Keeper does not answer until its sandbox is reachable.** Before a sandbox
+was prepared, a message to `imp` answered `Keeper owner not found: imp`, and
+booting `imp` with no `docker` on `PATH` answered `400`:
 
 ```
 docker_preflight_failed: docker info failed while validating sandbox runtime: process_eio_error: Eio.Io Process Executable "docker" not found; keeper sandbox image masc-sandbox:general is not available locally: …

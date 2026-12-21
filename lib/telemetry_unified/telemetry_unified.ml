@@ -967,12 +967,19 @@ let execution_receipt_summary_stats ~masc_root dirs =
    (dev, ino) (replacement/rotation, even when the new file grew) rescans
    from byte 0. Entries for deleted files are pruned when the cache is
    loaded or saved. *)
+type trajectory_cache_origin =
+  | Observed
+  | Restored
+
 type trajectory_file_summary =
   { tfs_dev : int
   ; tfs_ino : int
   ; tfs_boundary : int
   ; tfs_tool_calls : int
   ; tfs_latest_ts : float option
+  ; tfs_mtime : float option
+  ; tfs_ctime : float option
+  ; tfs_origin : trajectory_cache_origin
   }
 
 let trajectory_summary_cache : (string, trajectory_file_summary) Hashtbl.t =
@@ -990,13 +997,14 @@ let reset_trajectory_summary_cache_for_testing () =
    that store was 654MB, masc bootstrapped 24 times, and telemetry_summary's
    first call after a boot was the heavy one every time.
 
-   Persisting the same (path, dev, ino, boundary, tool_calls, latest_ts) rows
-   keeps the incremental read across a restart. The file is a cache and never
-   an authority: each row is still checked against its file's current
-   (dev, ino, size) before use, so a replaced inode or a boundary past the
-   size falls back to the full rescan, growth behind a matching restored
-   boundary is read, and a missing or unreadable file costs exactly what a
-   cold boot costs today. *)
+   Persisting the same (path, dev, ino, boundary, tool_calls, latest_ts,
+   mtime, ctime) rows keeps the incremental read across a restart. The file
+   is a cache and never an authority: each row is still checked against its
+   file's current (dev, ino, size) before use (and restored exact-size rows
+   additionally check mtime/ctime when present), so a replaced inode, a
+   same-size rewrite, or a boundary past the size falls back to the full
+   rescan, growth behind a matching restored boundary is read, and a missing
+   or unreadable file costs exactly what a cold boot costs today. *)
 
 let trajectory_summary_rows () =
   Stdlib.Mutex.protect trajectory_summary_cache_mu (fun () ->
@@ -1028,6 +1036,18 @@ let install_trajectory_summary_rows rows =
 
 let trajectory_summary_cache_version = 2
 
+let opt_float_to_json = function
+  | None -> `Null
+  | Some v -> if Float.is_finite v then `Float v else `Null
+;;
+
+let opt_finite_float_field fields name =
+  match List.assoc_opt name fields with
+  | Some (`Float v) -> if Float.is_finite v then Some v else None
+  | Some (`Int v) -> Some (float_of_int v)
+  | Some _ | None -> None
+;;
+
 let trajectory_summary_to_json rows =
   let rows =
     List.map
@@ -1038,10 +1058,9 @@ let trajectory_summary_to_json rows =
            ; "ino", `Int entry.tfs_ino
            ; "boundary", `Int entry.tfs_boundary
            ; "tool_calls", `Int entry.tfs_tool_calls
-           ; ( "latest_ts"
-             , match entry.tfs_latest_ts with
-               | None -> `Null
-               | Some ts -> `Float ts )
+           ; "latest_ts", opt_float_to_json entry.tfs_latest_ts
+           ; "mtime", opt_float_to_json entry.tfs_mtime
+           ; "ctime", opt_float_to_json entry.tfs_ctime
            ])
       rows
   in
@@ -1078,12 +1097,9 @@ let trajectory_summary_of_json json =
            , Some (`Int boundary)
            , Some (`Int tool_calls) )
            when String.length path > 0 && boundary >= 0 && tool_calls >= 0 ->
-           let latest =
-             match List.assoc_opt "latest_ts" fields with
-             | Some (`Float ts) when Float.is_finite ts -> Some ts
-             | Some (`Int ts) -> Some (float_of_int ts)
-             | Some `Null | Some _ | None -> None
-           in
+           let latest = opt_finite_float_field fields "latest_ts" in
+           let mtime = opt_finite_float_field fields "mtime" in
+           let ctime = opt_finite_float_field fields "ctime" in
            Some
              ( path
              , { tfs_dev = dev
@@ -1091,6 +1107,9 @@ let trajectory_summary_of_json json =
                ; tfs_boundary = boundary
                ; tfs_tool_calls = tool_calls
                ; tfs_latest_ts = latest
+               ; tfs_mtime = mtime
+               ; tfs_ctime = ctime
+               ; tfs_origin = Restored
                } )
          | _ -> None)
       | _ -> None)
@@ -1114,11 +1133,31 @@ let prune_and_collect_trajectory_summary_rows () =
   live
 ;;
 
+let load_existing_trajectory_summary_rows ~path =
+  try
+    trajectory_summary_of_json
+      (Yojson.Safe.from_string (Fs_compat.load_file path))
+    |> List.filter (fun (row_path, _) -> Sys.file_exists row_path)
+  with
+  | Yojson.Json_error _ | Sys_error _ | Unix.Unix_error _ -> []
+;;
+
+let merge_trajectory_summary_rows ~disk ~memory =
+  let tbl = Hashtbl.create (List.length disk + List.length memory) in
+  List.iter (fun (row_path, entry) -> Hashtbl.replace tbl row_path entry) disk;
+  List.iter (fun (row_path, entry) -> Hashtbl.replace tbl row_path entry) memory;
+  Hashtbl.fold (fun row_path entry acc -> (row_path, entry) :: acc) tbl []
+;;
+
 let trajectory_summary_cache_filename = "trajectory-summary-cache.json"
 
 let save_trajectory_summary_cache ~path =
-  let rows = prune_and_collect_trajectory_summary_rows () in
+  let memory_rows = prune_and_collect_trajectory_summary_rows () in
   let disk_exists = Sys.file_exists path in
+  let disk_rows =
+    if disk_exists then load_existing_trajectory_summary_rows ~path else []
+  in
+  let rows = merge_trajectory_summary_rows ~disk:disk_rows ~memory:memory_rows in
   match rows with
   | [] when not disk_exists -> Ok ()
   | rows ->
@@ -1165,6 +1204,23 @@ let load_trajectory_summary_cache ~path =
       Error (Printf.sprintf "%s(%s): %s" op arg (Unix.error_message err)))
 ;;
 
+let restored_stamp_mismatch (e : trajectory_file_summary) (st : Unix.stats) =
+  match e.tfs_origin with
+  | Observed -> false
+  | Restored ->
+    let mtime_mismatch =
+      match e.tfs_mtime with
+      | None -> false
+      | Some m -> not (Float.equal m st.Unix.st_mtime)
+    in
+    let ctime_mismatch =
+      match e.tfs_ctime with
+      | None -> false
+      | Some c -> not (Float.equal c st.Unix.st_ctime)
+    in
+    mtime_mismatch || ctime_mismatch
+;;
+
 let trajectory_file_summary path : trajectory_file_summary option =
   match Unix.stat path with
   | exception (Unix.Unix_error _ | Sys_error _) -> None
@@ -1177,7 +1233,11 @@ let trajectory_file_summary path : trajectory_file_summary option =
         Hashtbl.find_opt trajectory_summary_cache path)
     in
     (match cached with
-     | Some e when e.tfs_dev = dev && e.tfs_ino = ino && e.tfs_boundary = size ->
+     | Some e
+       when e.tfs_dev = dev
+            && e.tfs_ino = ino
+            && e.tfs_boundary = size
+            && not (restored_stamp_mismatch e st) ->
        Some e
      | cached ->
        let from, count0, latest0 =
@@ -1185,8 +1245,9 @@ let trajectory_file_summary path : trajectory_file_summary option =
          | Some e when e.tfs_dev = dev && e.tfs_ino = ino && e.tfs_boundary < size ->
            e.tfs_boundary, e.tfs_tool_calls, e.tfs_latest_ts
          | Some _ ->
-           (* dev/ino changed (replacement/rotation) or boundary past the file
-              size (shrink/rotation) — full re-parse *)
+           (* dev/ino changed (replacement/rotation), restored exact-size stamp
+              changed (same-size rewrite), or boundary past the file size
+              (shrink/rotation) — full re-parse *)
            Otel_metric_store_core.inc_counter
              Otel_builtin_metric_names.metric_telemetry_cache_rescans
              ~labels:[ ("store", "trajectories") ]
@@ -1222,6 +1283,9 @@ let trajectory_file_summary path : trajectory_file_summary option =
          ; tfs_boundary = boundary
          ; tfs_tool_calls = count
          ; tfs_latest_ts = latest
+         ; tfs_mtime = Some st.Unix.st_mtime
+         ; tfs_ctime = Some st.Unix.st_ctime
+         ; tfs_origin = Observed
          }
        in
        Stdlib.Mutex.protect trajectory_summary_cache_mu (fun () ->

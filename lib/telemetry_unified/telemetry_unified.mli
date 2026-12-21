@@ -167,18 +167,24 @@ val trajectory_summary_cache_filename : string
 
 val save_trajectory_summary_cache : path:string -> (unit, string) result
 (** Writes the versioned per-file (path, dev, ino, boundary, tool_calls,
-    latest_ts) trajectory cache to [path] via a private [0o600] temp-file
-    rename, pruning entries whose files no longer exist. The cache is never an
-    authority: every row is still validated against its file's current
-    [(dev, ino, size)] when used, so a stale, replaced, or absent file only
-    costs a full read. An empty cache with no existing file writes nothing. *)
+    latest_ts, mtime, ctime) trajectory cache to [path] via a private [0o600]
+    temp-file rename. Live rows already on disk for untouched paths are
+    preserved and merged with the in-memory rows (in-memory wins on overlap),
+    while entries whose files no longer exist are pruned from both memory and
+    disk. The cache is never an authority: every row is still validated
+    against its file's current [(dev, ino, size)] (and, for restored
+    exact-size rows carrying timestamps, [(mtime, ctime)]), so a stale,
+    replaced, or absent file only costs a full read. An empty cache with no
+    existing file writes nothing. *)
 
 val load_trajectory_summary_cache : path:string -> (int, string) result
 (** Loads a current-version cache written by {!save_trajectory_summary_cache},
     skipping entries whose files no longer exist, and returning how many live
-    rows were read. Rows merge into the in-memory table and never overwrite an
-    entry this process has already measured for a different [(dev, ino)] or
-    advanced further. A missing file is [Ok 0]. *)
+    rows were read. Optional finite [mtime]/[ctime] stamps are decoded when
+    present and checked on exact-size hits for restored rows; rows lacking
+    those fields remain accepted. Rows merge into the in-memory table and
+    never overwrite an entry this process has already measured for a different
+    [(dev, ino)] or advanced further. A missing file is [Ok 0]. *)
 
 module For_testing : sig
   val trajectory_tool_call_summary_stats :

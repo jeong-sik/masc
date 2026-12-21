@@ -7,17 +7,16 @@
     {!Keeper_chat_tool_trail}). When that response turns into a tool call its
     text leaves the draft. At [Run_finished] the draft becomes the answer
     Reply_details names, or is deleted when the turn left no answer here.
-    Live edits are paced at [min_edit_interval_s] (Discord rate limit: 5
-    edits / 5 s); the terminal edit or delete waits out one 429. Draft
+    Live edits use [transport.connector_preview_interval_sec] and respect
+    Discord's Retry-After. Terminal writes skip the local interval. Draft
     content holds back the current trailing non-whitespace segment
     until a delimiter arrives, so partial secret-like tokens are not published
     before the redactor can see the complete token.
 
     While the run is active, the production adapter refreshes Discord's
     native typing indicator. Tool lifecycle events never create standalone
-    tool messages. The trail carries each call's name and the one argument it
-    acted on -- a path, a command, a search pattern -- which a channel with
-    readers beyond the keeper's operator should be bound with in mind.
+    tool messages. A channel's trail carries the names of tools.
+    Arguments and results stay off the channel.
 
     @since 2.145.0 *)
 

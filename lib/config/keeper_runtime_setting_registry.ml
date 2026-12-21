@@ -1618,6 +1618,17 @@ let all =
       ~category:Transport
       "Largest inbound connector message in bytes; floored at 1"
   ; shipped_file_setting
+      ~range:(float_above 0.0)
+      ~effective:
+        (Reader (fun () ->
+           display_file_float (Env_config_runtime.Transport.connector_preview_interval_sec ())))
+      ~env_name:Env_config_runtime.Transport.connector_preview_interval_store_name
+      ~toml_key:Env_config_runtime.Transport.connector_preview_interval_toml_key
+      ~value_kind:(Float Number_unit.Seconds_between)
+      ~consumers:[ "Keeper_chat_discord"; "Keeper_chat_slack" ]
+      ~category:Transport
+      "Seconds between coalesced message previews on Slack and Discord"
+  ; shipped_file_setting
       ~range:(int_range ~min:1 ())
       ~effective:(Reader (fun () -> display_int (Env_config_runtime.Transport.max_body_bytes ())))
       ~env_name:Env_config_runtime.Transport.max_body_bytes_env

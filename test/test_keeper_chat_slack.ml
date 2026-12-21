@@ -1774,6 +1774,20 @@ let test_stream_plan_mode_and_session_title_builders () =
 
 (* Layer 5: live Text_delta streaming coalesces bursts on cadence and appends
    only the remaining suffix + feedback buttons in chat.stopStream. *)
+let test_live_text_waits_for_append_budget () =
+  let tick = ref 0. in
+  let now () = tick := !tick +. 2.; !tick in
+  check (list string) "429 coalesces on append only and stop delivers the unsent suffix"
+    [ "start: text one"
+    ; "append s1: text  two"
+    ; "stop s1 active: text  two three four. +1 blocks"
+    ]
+    (stream_calls_of_run ~now
+       ~append:(fun ~ts:_ -> Error (Slack_chat_stream.Rate_limited { retry_after_sec = Some 60. }))
+       [ said 0 "one "; said 0 "two "; said 0 "three "; said 0 "four."
+       ; reply_details "one two three four."; run_finished ])
+;;
+
 let test_live_text_delta_streaming_coalesces_and_appends_suffix () =
   let times = ref [ 0.0; 0.2; 1.1; 1.2 ] in
   let now () =
@@ -3251,6 +3265,7 @@ let () =
             test_tool_approval_prompt_post_and_settle_updates_message
         ; test_case "stale tool approval buttons are cleared on error, close, restart, and interrupt" `Quick
             test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrupt
+        ; test_case "Slack respects per-method Retry-After" `Quick test_live_text_waits_for_append_budget
         ; test_case "live Text_delta streaming coalesces and appends suffix" `Quick
             test_live_text_delta_streaming_coalesces_and_appends_suffix
         ; test_case "diverged final reply replaces live stream cleanly" `Quick

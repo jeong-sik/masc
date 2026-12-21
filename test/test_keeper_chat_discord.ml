@@ -325,7 +325,7 @@ let test_streamed_response_owner_survives_retry () =
   check_single_ok "response ownership terminal result" outcomes;
   check (list string) "the first response opens the draft" ["old "] (List.rev !posts);
   check (list string) "retired response bytes do not return after retry"
-    ["newer "; "fresh"] (List.rev !edits)
+    ["newer "; "응답을 준비하고 있습니다."; "fresh"] (List.rev !edits)
 
 let test_a_settled_adapter_delivers_nothing_the_turn_publishes_after_it () =
   let sends = ref [] in
@@ -697,6 +697,57 @@ let test_tool_activity_uses_native_surface_without_messages () =
    successful one. Leaving last_edit_time stale let the very next token retry
    immediately, so a 429 window attracted one edit attempt per token. The
    failure must re-arm the throttle. *)
+let test_stream_backoff_is_respected_at_settlement () =
+  let ts = ref 0. and edits = ref [] and waits = ref [] in
+  let now () = !ts in
+  let sleep s = ts := !ts +. s; waits := s :: !waits in
+  let ticks = ref [0.; 2.; 2.; 2.; 4.; 5.] in
+  let clock () =
+    (match !ticks with [] -> () | t :: rest -> ts := t; ticks := rest);
+    now ()
+  in
+  let outcomes =
+    run_adapter ~now:clock ~sleep
+      ~post_message:(fun ~nonce:_ ~content:_ -> Ok "draft")
+      ~edit_message:(fun ~message_id:_ ~content ->
+        edits := content :: !edits;
+        if List.length !edits = 1 then
+          Error (Discord_rest_client.Rate_limited { request_id = "limited"; retry_after_sec = 10. })
+        else Ok ())
+      ~send_message:(fun ~content:_ -> fail "reuse the draft")
+      [ Masc.Keeper_chat_events.Run_started {run_id="run"; thread_id="room"}
+      ; Masc.Keeper_chat_events.Text_delta {text="a "; response=Server_text}
+      ; Masc.Keeper_chat_events.Text_delta {text="b "; response=Server_text}
+      ; Masc.Keeper_chat_events.Text_delta {text="c "; response=Server_text}
+      ; Masc.Keeper_chat_events.Run_finished {run_id="run"}
+      ]
+  in
+  check_single_ok "final edit" outcomes;
+  check (list string) "no extra write during a provider pause" ["a b "; "a b c "] (List.rev !edits);
+  check (list (float 0.0001)) "settlement waits through the remaining pause" [7.] !waits
+;;
+
+let test_stable_draft_is_independent_of_chunk_boundaries () =
+  let module Draft = Masc.Keeper_chat_reply_draft in
+  let chunks = ["한"; "글 "; "문장\t끝"; "\n"; "last"; "Word"] in
+  let _ =
+    List.fold_left
+      (fun (draft, full) text ->
+         let draft = Draft.append_text draft ~response:Server_text text in
+         let full = full ^ text in
+         check string "stable prefix" (Draft.stable_prefix full) (Draft.stable_preview draft);
+         check string "full text" full (Draft.preview draft);
+         draft, full)
+      (Draft.empty, "") chunks
+  in
+  let long = List.init 10000 (fun _ -> "z") in
+  let full =
+    List.fold_left (fun d -> Draft.append_text d ~response:Server_text) Draft.empty long
+  in
+  check string "one long open token" "" (Draft.stable_preview full);
+  check int "all pieces survive settlement" 10000 (String.length (Draft.preview full))
+;;
+
 let test_failed_stream_edit_rearms_the_throttle () =
   let times = ref [ 10.0; 11.2; 11.3; 11.4; 12.5; 12.6 ] in
   let now () =
@@ -1584,6 +1635,10 @@ let () =
             test_live_draft_shortens_text_for_the_trail
         ; test_case "callback once for fallback POST" `Quick
             test_terminal_callback_once_for_fallback_post
+        ; test_case "stable prefix across chunk boundaries" `Quick
+            test_stable_draft_is_independent_of_chunk_boundaries
+        ; test_case "provider pause survives until final edit" `Quick
+            test_stream_backoff_is_respected_at_settlement
         ; test_case "runtime retry drops stale text and keeps tool evidence" `Quick
             test_runtime_attempt_discards_unfinished_text_and_keeps_tool_trail
         ; test_case "streamed response ownership survives retry" `Quick

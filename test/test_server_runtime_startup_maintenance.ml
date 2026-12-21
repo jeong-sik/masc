@@ -926,6 +926,166 @@ let test_sweep_stale_durable_locks_agents_and_runs () =
   Alcotest.(check bool) "held run lock dir kept" true (Sys.file_exists held_run_lock_dir);
   Alcotest.(check bool) "symlink run lock dir untouched" true (Sys.file_exists outside_fence)
 
+let test_sweep_stale_durable_locks_verifications () =
+  let base_path = fresh_dir "masc_stale_verif_locks" in
+  let masc_root = Common.masc_dir_from_base_path ~base_path in
+  let verif_dir =
+    Filename.concat masc_root Masc.Workspace_verification_store.verifications_dirname
+  in
+  Fs_compat.mkdir_p verif_dir;
+  let dead_lock = Filename.concat verif_dir "gone.json.lock" in
+  let live_target = Filename.concat verif_dir "live.json" in
+  let live_lock = Filename.concat verif_dir "live.json.lock" in
+  let held_lock = Filename.concat verif_dir "held.json.lock" in
+  let empty_stem_lock = Filename.concat verif_dir ".json.lock" in
+  Fs_compat.save_file dead_lock "";
+  Fs_compat.save_file live_target "{}";
+  Fs_compat.save_file live_lock "";
+  Fs_compat.save_file held_lock "";
+  Fs_compat.save_file empty_stem_lock "";
+  let report =
+    match
+      File_lock_eio.with_durable_lock ~lock_path:held_lock (fun () ->
+        SM.sweep_stale_durable_locks ~base_path)
+    with
+    | Ok r -> r
+    | Error err -> Alcotest.fail (File_lock_eio.durable_lock_error_to_string err)
+  in
+  Alcotest.(check int) "1 unheld target-absent verification lock removed" 1 report.removed;
+  Alcotest.(check int) "1 held verification lock kept" 1 report.kept_held;
+  Alcotest.(check int) "1 target-present verification lock kept" 1 report.kept_target_present;
+  Alcotest.(check int) "0 lock cleanup failures" 0 report.failed;
+  Alcotest.(check bool) "dead verification lock removed" false (Sys.file_exists dead_lock);
+  Alcotest.(check bool) "live verification lock kept" true (Sys.file_exists live_lock);
+  Alcotest.(check bool) "held verification lock kept" true (Sys.file_exists held_lock);
+  Alcotest.(check bool) "empty-stem .json.lock ignored" true (Sys.file_exists empty_stem_lock)
+
+let make_task_fixture ~id ~status : Masc.Masc_domain.task =
+  { id
+  ; title = id
+  ; description = id
+  ; task_status = status
+  ; priority = 3
+  ; files = []
+  ; created_at = "2026-01-01T00:00:00Z"
+  ; created_by = None
+  ; predecessor_task_id = None
+  ; contract = None
+  ; execution_links = Masc.Masc_domain.no_execution_links
+  ; handoff_context = None
+  ; cycle_count = 0
+  ; flaw_rejections = []
+  }
+
+let save_backlog_fixture ~masc_root tasks =
+  let tasks_dir =
+    Filename.concat masc_root Workspace_utils_paths_backend.tasks_dirname
+  in
+  Fs_compat.mkdir_p tasks_dir;
+  let backlog : Masc.Masc_domain.backlog =
+    { tasks
+    ; patchbay_task_inputs = Masc.Masc_domain.empty_patchbay_task_inputs
+    ; pending_completion_rejections = []
+    ; delivered_completion_rejections = []
+    ; pending_completion_approvals = []
+    ; task_deletion_receipts = []
+    ; task_creation_receipts = []
+    ; last_updated = "2026-01-01T00:00:00Z"
+    ; version = 1
+    }
+  in
+  Fs_compat.save_file
+    (Filename.concat tasks_dir "backlog.json")
+    (Yojson.Safe.to_string (Masc.Masc_domain.backlog_to_yojson backlog))
+
+let test_sweep_stale_current_tasks_fail_closed_and_terminal_cleanup () =
+  let base_path = fresh_dir "masc_current_tasks_sweep" in
+  let outside = fresh_dir "masc_current_tasks_outside" in
+  let masc_root = Common.masc_dir_from_base_path ~base_path in
+  let ct_dir = Filename.concat masc_root Common.current_tasks_dirname in
+  let tasks_dir = Filename.concat masc_root Workspace_utils_paths_backend.tasks_dirname in
+  Fs_compat.mkdir_p ct_dir;
+  Fs_compat.mkdir_p tasks_dir;
+  let legacy_root = Filename.concat masc_root "current_task" in
+  Fs_compat.save_file legacy_root "task-legacy\n";
+  let ptr hex = Filename.concat ct_dir (String.make 64 hex) in
+  let p_todo = ptr '1' in
+  let p_claimed = ptr '2' in
+  let p_in_progress = ptr '3' in
+  let p_awaiting = ptr '4' in
+  let p_done = ptr '5' in
+  let p_cancelled = ptr '6' in
+  let p_unknown = ptr '7' in
+  let p_blank = ptr '8' in
+  let p_symlink = ptr '9' in
+  let p_non_hex = Filename.concat ct_dir "notes.txt" in
+  let outside_target = Filename.concat outside "sentinel" in
+  Fs_compat.save_file outside_target "keep";
+  Fs_compat.save_file p_todo "task-todo\n";
+  Fs_compat.save_file p_claimed "task-claimed\n";
+  Fs_compat.save_file p_in_progress "task-in-progress\n";
+  Fs_compat.save_file p_awaiting "task-awaiting\n";
+  Fs_compat.save_file p_done "task-done\n";
+  Fs_compat.save_file p_cancelled "task-cancelled\n";
+  Fs_compat.save_file p_unknown "task-unknown\n";
+  Fs_compat.save_file p_blank "   \n";
+  Fs_compat.save_file p_non_hex "task-done\n";
+  Unix.symlink outside_target p_symlink;
+  (* Missing primary backlog fails closed while still removing retired legacy root file. *)
+  let missing_report = SM.sweep_stale_current_tasks ~base_path in
+  Alcotest.(check bool) "legacy root file removed" true missing_report.removed_legacy_root;
+  Alcotest.(check bool) "missing backlog skips pointer sweep" true
+    missing_report.skipped_backlog_unavailable;
+  Alcotest.(check int) "no pointer removed when backlog missing" 0
+    missing_report.removed_stale_pointers;
+  Alcotest.(check int) "no failures on missing backlog" 0 missing_report.failed;
+  Alcotest.(check bool) "legacy root gone" false (Sys.file_exists legacy_root);
+  Alcotest.(check bool) "done pointer preserved when backlog missing" true (Sys.file_exists p_done);
+  (* Corrupt primary backlog fails closed. *)
+  Fs_compat.save_file (Filename.concat tasks_dir "backlog.json") "{invalid";
+  let corrupt_report = SM.sweep_stale_current_tasks ~base_path in
+  Alcotest.(check bool) "legacy root already absent" false corrupt_report.removed_legacy_root;
+  Alcotest.(check bool) "corrupt backlog skips pointer sweep" true
+    corrupt_report.skipped_backlog_unavailable;
+  Alcotest.(check int) "no pointer removed when backlog corrupt" 0
+    corrupt_report.removed_stale_pointers;
+  Alcotest.(check bool) "done pointer preserved when backlog corrupt" true (Sys.file_exists p_done);
+  (* Valid primary backlog keeps active pointers and removes terminal/unknown/blank ones. *)
+  save_backlog_fixture ~masc_root
+    [ make_task_fixture ~id:"task-todo" ~status:Masc.Masc_domain.Todo
+    ; make_task_fixture ~id:"task-claimed"
+        ~status:(Masc.Masc_domain.Claimed { assignee = "k1"; claimed_at = "2026-01-01T00:00:00Z" })
+    ; make_task_fixture ~id:"task-in-progress"
+        ~status:(Masc.Masc_domain.InProgress { assignee = "k1"; started_at = "2026-01-01T00:00:00Z" })
+    ; make_task_fixture ~id:"task-awaiting"
+        ~status:
+          (Masc.Masc_domain.AwaitingVerification
+             { assignee = "k1"
+             ; started_at = "2026-01-01T00:00:00Z"
+             ; submitted_at = "2026-01-01T00:01:00Z"
+             ; verification_id = "verif-1"
+             })
+    ; make_task_fixture ~id:"task-done"
+        ~status:
+          (Masc.Masc_domain.Done
+             { assignee = "k1"; completed_at = "2026-01-01T00:02:00Z"; notes = None })
+    ; make_task_fixture ~id:"task-cancelled"
+        ~status:
+          (Masc.Masc_domain.Cancelled
+             { cancelled_by = "k1"; cancelled_at = "2026-01-01T00:02:00Z"; reason = None })
+    ];
+  let report = SM.sweep_stale_current_tasks ~base_path in
+  Alcotest.(check bool) "backlog available" false report.skipped_backlog_unavailable;
+  Alcotest.(check int) "4 active pointers kept" 4 report.kept_active_pointers;
+  Alcotest.(check int) "4 stale pointers removed" 4 report.removed_stale_pointers;
+  Alcotest.(check int) "0 failures" 0 report.failed;
+  List.iter
+    (fun path -> Alcotest.(check bool) ("kept: " ^ path) true (Sys.file_exists path))
+    [ p_todo; p_claimed; p_in_progress; p_awaiting; p_non_hex; p_symlink; outside_target ];
+  List.iter
+    (fun path -> Alcotest.(check bool) ("removed: " ^ path) false (Sys.file_exists path))
+    [ p_done; p_cancelled; p_unknown; p_blank ]
+
 let test_sweep_stale_temp_orphans_pid_and_age_safety () =
   let temp_dir = fresh_dir "masc_temp_sweep" in
   let outside = fresh_dir "masc_temp_outside" in
@@ -1103,6 +1263,22 @@ let test_startup_sweep_orphan_hygiene_runs_in_systhread_without_eio_effects () =
        Fs_compat.mkdir_p traces_dir;
        let dead_trace_lock = Filename.concat traces_dir "dead-session.checkpoint.lock" in
        Fs_compat.save_file dead_trace_lock "";
+       (* 2b. Stale current-task legacy root and pointer *)
+       let legacy_current_task = Filename.concat masc_root "current_task" in
+       Fs_compat.save_file legacy_current_task "task-old\n";
+       let ct_dir = Filename.concat masc_root Common.current_tasks_dirname in
+       Fs_compat.mkdir_p ct_dir;
+       let active_ptr = Filename.concat ct_dir (String.make 64 '1') in
+       let stale_ptr = Filename.concat ct_dir (String.make 64 '2') in
+       Fs_compat.save_file active_ptr "task-active\n";
+       Fs_compat.save_file stale_ptr "task-done\n";
+       save_backlog_fixture ~masc_root
+         [ make_task_fixture ~id:"task-active" ~status:Masc.Masc_domain.Todo
+         ; make_task_fixture ~id:"task-done"
+             ~status:
+               (Masc.Masc_domain.Done
+                  { assignee = "k1"; completed_at = "2026-01-01T00:00:00Z"; notes = None })
+         ];
        (* 3. Shutdown operations: aged terminal + empty legacy dir + preserved blocked op *)
        let ops_root =
          Filename.concat
@@ -1213,6 +1389,9 @@ let test_startup_sweep_orphan_hygiene_runs_in_systhread_without_eio_effects () =
        Alcotest.(check bool) "phase 2: dead .prepare.lock removed" false (Sys.file_exists dead_agy_lock);
        Alcotest.(check bool) "phase 2: live .prepare.lock kept" true (Sys.file_exists live_agy_lock);
        Alcotest.(check bool) "phase 2: dead .checkpoint.lock removed" false (Sys.file_exists dead_trace_lock);
+       Alcotest.(check bool) "phase 2b: legacy current_task removed" false (Sys.file_exists legacy_current_task);
+       Alcotest.(check bool) "phase 2b: active current_tasks pointer kept" true (Sys.file_exists active_ptr);
+       Alcotest.(check bool) "phase 2b: stale current_tasks pointer removed" false (Sys.file_exists stale_ptr);
        Alcotest.(check bool) "phase 3: aged terminal shutdown op removed" false (Sys.file_exists settled_path);
        Alcotest.(check bool) "phase 3: settled shutdown owner dir removed" false
          (Sys.file_exists (Filename.dirname settled_path));
@@ -1247,6 +1426,18 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
   Fs_compat.mkdir_p traces_dir;
   let dead_trace_lock = Filename.concat traces_dir "raw-dead.checkpoint.lock" in
   Fs_compat.save_file dead_trace_lock "";
+  let legacy_current_task = Filename.concat masc_root "current_task" in
+  Fs_compat.save_file legacy_current_task "task-old\n";
+  let ct_dir = Filename.concat masc_root Common.current_tasks_dirname in
+  Fs_compat.mkdir_p ct_dir;
+  let stale_ptr = Filename.concat ct_dir (String.make 64 '3') in
+  Fs_compat.save_file stale_ptr "task-done\n";
+  save_backlog_fixture ~masc_root
+    [ make_task_fixture ~id:"task-done"
+        ~status:
+          (Masc.Masc_domain.Done
+             { assignee = "k1"; completed_at = "2026-01-01T00:00:00Z"; notes = None })
+    ];
   let ops_root =
     Filename.concat
       (Masc.Workspace.keepers_runtime_dir config)
@@ -1296,6 +1487,7 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
            try
              let atomic = SM.sweep_atomic_orphans ~base_path in
              let locks = SM.sweep_stale_durable_locks ~base_path in
+             let current_tasks = SM.sweep_stale_current_tasks ~base_path in
              let shutdown_res =
                Masc.Keeper_shutdown_store.prune_terminal_and_empty_dirs
                  ~now
@@ -1314,7 +1506,7 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
                  ~now
                  ()
              in
-             Ok (atomic, locks, shutdown_res, verifier_res, temp)
+             Ok (atomic, locks, current_tasks, shutdown_res, verifier_res, temp)
            with
            | Eio.Cancel.Cancelled _ as exn -> raise exn
            | exn -> Error (Printexc.to_string exn)
@@ -1327,11 +1519,16 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
   | None -> Alcotest.fail "raw OS systhread did not record an outcome"
   | Some (Error detail) ->
     Alcotest.fail ("orphan hygiene raised inside raw OS systhread: " ^ detail)
-  | Some (Ok (atomic, locks, shutdown_res, verifier_res, temp)) ->
+  | Some (Ok (atomic, locks, current_tasks, shutdown_res, verifier_res, temp)) ->
     Alcotest.(check int) "atomic stage deleted" 1 atomic.deleted;
     Alcotest.(check int) "0 atomic failures" 0 (List.length atomic.failures);
     Alcotest.(check int) "2 stale locks removed (.prepare.lock + .checkpoint.lock)" 2 locks.removed;
     Alcotest.(check int) "0 lock failures" 0 locks.failed;
+    Alcotest.(check bool) "legacy current_task removed" true current_tasks.removed_legacy_root;
+    Alcotest.(check int) "1 stale current_tasks pointer removed" 1 current_tasks.removed_stale_pointers;
+    Alcotest.(check int) "0 current_tasks failures" 0 current_tasks.failed;
+    Alcotest.(check bool) "legacy current_task gone" false (Sys.file_exists legacy_current_task);
+    Alcotest.(check bool) "stale current_tasks pointer gone" false (Sys.file_exists stale_ptr);
     (match shutdown_res with
      | Error err -> Alcotest.fail (Masc.Keeper_shutdown_store.error_to_string err)
      | Ok report ->
@@ -1366,6 +1563,10 @@ let () =
             test_sweep_stale_durable_locks_board_attention_partitions;
           Alcotest.test_case "stale durable locks prune orphan agent fences and run lock dirs" `Quick
             test_sweep_stale_durable_locks_agents_and_runs;
+          Alcotest.test_case "stale durable locks sweep orphan verification locks" `Quick
+            test_sweep_stale_durable_locks_verifications;
+          Alcotest.test_case "stale current_tasks sweep fails closed and removes terminal pointers" `Quick
+            test_sweep_stale_current_tasks_fail_closed_and_terminal_cleanup;
           Alcotest.test_case "stale temp orphans respect live pids, age barrier, and symlinks" `Quick
             test_sweep_stale_temp_orphans_pid_and_age_safety;
           Alcotest.test_case "startup_sweep_orphan_hygiene completes inside Systhread_host.run without Eio effects" `Quick

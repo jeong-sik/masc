@@ -784,6 +784,33 @@ let sweep_stale_durable_locks ~base_path =
         report
         entries
   in
+  (* 4b. verifications/<id>.json.lock (File_lock_eio-owned) *)
+  let report =
+    let verif_dir =
+      Filename.concat masc_root Workspace_verification_store.verifications_dirname
+    in
+    match list_dir_entries_nofollow verif_dir with
+    | Error _ -> report
+    | Ok entries ->
+      List.fold_left
+        (fun acc name ->
+           if Filename.check_suffix name ".json.lock"
+           then (
+             let base = Filename.chop_suffix name ".lock" in
+             if base = ".json"
+             then acc
+             else
+               let lock_path = Filename.concat verif_dir name in
+               let target_path = Filename.concat verif_dir base in
+               record_lock_outcome
+                 acc
+                 (File_lock_eio.unlink_if_unheld
+                    ~lock_path
+                    ~target_absent:(fun () -> path_is_absent target_path)))
+           else acc)
+        report
+        entries
+  in
   let locks_dir = Filename.concat masc_root Config_dir_resolver.locks_dirname in
   let locks_dir_is_real =
     match Unix.lstat locks_dir with
@@ -1074,14 +1101,155 @@ let sweep_stale_temp_orphans
       entries
 ;;
 
+type stale_current_task_sweep_report =
+  { removed_legacy_root : bool
+  ; removed_stale_pointers : int
+  ; kept_active_pointers : int
+  ; skipped_backlog_unavailable : bool
+  ; failed : int
+  }
+
+let read_regular_owned_file_nofollow ~expected_uid path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error _ -> None
+  | stat ->
+    (match stat.Unix.st_kind with
+     | Unix.S_REG when stat.Unix.st_uid = expected_uid ->
+       (try
+          let fd =
+            Unix.openfile path [ Unix.O_RDONLY; Unix.O_NONBLOCK; Unix.O_CLOEXEC ] 0
+          in
+          let ch = Unix.in_channel_of_descr fd in
+          Fun.protect
+            ~finally:(fun () -> close_in_noerr ch)
+            (fun () ->
+               let fstat = Unix.fstat fd in
+               if fstat.Unix.st_kind <> Unix.S_REG
+                  || fstat.Unix.st_uid <> expected_uid
+                  || fstat.Unix.st_dev <> stat.Unix.st_dev
+                  || fstat.Unix.st_ino <> stat.Unix.st_ino
+               then None
+               else Some (In_channel.input_all ch))
+        with
+        | Unix.Unix_error _ | Sys_error _ | End_of_file -> None)
+     | Unix.S_REG | Unix.S_DIR | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK
+     | Unix.S_FIFO | Unix.S_SOCK -> None)
+;;
+
+let sweep_stale_current_tasks ~base_path =
+  let masc_root = Common.masc_dir_from_base_path ~base_path in
+  let expected_uid = Unix.geteuid () in
+  let legacy_root_path = Filename.concat masc_root "current_task" in
+  let removed_legacy_root, failed =
+    match Unix.lstat legacy_root_path with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false, 0
+    | exception Unix.Unix_error _ -> false, 1
+    | stat ->
+      (match stat.Unix.st_kind with
+       | Unix.S_REG when stat.Unix.st_uid = expected_uid ->
+         (match Unix.unlink legacy_root_path with
+          | () -> true, 0
+          | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false, 0
+          | exception Unix.Unix_error _ -> false, 1)
+       | Unix.S_REG | Unix.S_DIR | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK
+       | Unix.S_FIFO | Unix.S_SOCK -> false, 0)
+  in
+  let base_report =
+    { removed_legacy_root
+    ; removed_stale_pointers = 0
+    ; kept_active_pointers = 0
+    ; skipped_backlog_unavailable = false
+    ; failed
+    }
+  in
+  let current_tasks_dir = Filename.concat masc_root Common.current_tasks_dirname in
+  match Unix.lstat current_tasks_dir with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> base_report
+  | exception Unix.Unix_error _ -> { base_report with failed = base_report.failed + 1 }
+  | stat ->
+    (match stat.Unix.st_kind with
+     | Unix.S_DIR when stat.Unix.st_uid = expected_uid ->
+       let backlog_path =
+         Filename.concat
+           (Filename.concat masc_root Workspace_utils_paths_backend.tasks_dirname)
+           "backlog.json"
+       in
+       let active_ids_opt =
+         match read_regular_owned_file_nofollow ~expected_uid backlog_path with
+         | None -> None
+         | Some raw ->
+           (try
+              let json = Yojson.Safe.from_string raw in
+              match Masc_domain.backlog_of_yojson json with
+              | Error _ -> None
+              | Ok backlog ->
+                Some
+                  (List.fold_left
+                     (fun acc (task : Masc_domain.task) ->
+                        match task.Masc_domain.task_status with
+                        | Masc_domain.Todo
+                        | Masc_domain.Claimed _
+                        | Masc_domain.InProgress _
+                        | Masc_domain.AwaitingVerification _ ->
+                          Set_util.StringSet.add task.Masc_domain.id acc
+                        | Masc_domain.Done _ | Masc_domain.Cancelled _ -> acc)
+                     Set_util.StringSet.empty
+                     backlog.Masc_domain.tasks)
+            with
+            | Yojson.Json_error _ -> None)
+       in
+       (match active_ids_opt with
+        | None -> { base_report with skipped_backlog_unavailable = true }
+        | Some active_ids ->
+          (match list_dir_entries_nofollow current_tasks_dir with
+           | Error _ -> { base_report with failed = base_report.failed + 1 }
+           | Ok entries ->
+             List.fold_left
+               (fun acc name ->
+                  if not (is_lowercase_sha256_hex name)
+                  then acc
+                  else (
+                    let path = Filename.concat current_tasks_dir name in
+                    match Unix.lstat path with
+                    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> acc
+                    | exception Unix.Unix_error _ -> { acc with failed = acc.failed + 1 }
+                    | pstat ->
+                      (match pstat.Unix.st_kind with
+                       | Unix.S_REG when pstat.Unix.st_uid = expected_uid ->
+                         (match read_regular_owned_file_nofollow ~expected_uid path with
+                          | None -> { acc with failed = acc.failed + 1 }
+                          | Some raw ->
+                            let task_id = String.trim raw in
+                            if task_id <> "" && Set_util.StringSet.mem task_id active_ids
+                            then
+                              { acc with kept_active_pointers = acc.kept_active_pointers + 1 }
+                            else (
+                              match Unix.unlink path with
+                              | () ->
+                                { acc with
+                                  removed_stale_pointers = acc.removed_stale_pointers + 1
+                                }
+                              | exception Unix.Unix_error (Unix.ENOENT, _, _) -> acc
+                              | exception Unix.Unix_error _ ->
+                                { acc with failed = acc.failed + 1 }))
+                       | Unix.S_REG | Unix.S_DIR | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK
+                       | Unix.S_FIFO | Unix.S_SOCK -> acc)))
+               base_report
+               entries))
+     | Unix.S_DIR | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK
+     | Unix.S_FIFO | Unix.S_SOCK ->
+       { base_report with failed = base_report.failed + 1 })
+;;
+
 let startup_sweep_orphan_hygiene (state : Mcp_server.server_state) =
   let config = Mcp_server.workspace_config state in
   let base_path = config.base_path in
   let days = Env_config_runtime_services.Maintenance.jsonl_retention_days () in
-  let atomic, locks, shutdown_res, verifier_res, addon_body_scopes_res, temp =
+  let atomic, locks, current_tasks, shutdown_res, verifier_res, addon_body_scopes_res, temp =
     Systhread_host.run ~label:"orphan-hygiene-sweep" (fun () ->
       let atomic = sweep_atomic_orphans ~base_path in
       let locks = sweep_stale_durable_locks ~base_path in
+      let current_tasks = sweep_stale_current_tasks ~base_path in
       let shutdown_res =
         Keeper_shutdown_store.prune_terminal_and_empty_dirs
           ~config
@@ -1097,7 +1265,7 @@ let startup_sweep_orphan_hygiene (state : Mcp_server.server_state) =
         Lane_addon_store.prune_empty_tool_request_body_scopes store
       in
       let temp = sweep_stale_temp_orphans () in
-      atomic, locks, shutdown_res, verifier_res, addon_body_scopes_res, temp)
+      atomic, locks, current_tasks, shutdown_res, verifier_res, addon_body_scopes_res, temp)
   in
   let shutdown_ops, shutdown_dirs =
     match shutdown_res with
@@ -1134,7 +1302,9 @@ let startup_sweep_orphan_hygiene (state : Mcp_server.server_state) =
     atomic.failures;
   Log.Server.info
     "startup orphan hygiene: atomic_deleted=%d atomic_preserved=%d atomic_failures=%d \
-     locks_removed=%d locks_kept_held=%d locks_failed=%d shutdown_ops=%d shutdown_dirs=%d \
+     locks_removed=%d locks_kept_held=%d locks_failed=%d \
+     current_tasks_legacy=%b current_tasks_removed=%d current_tasks_kept=%d \
+     shutdown_ops=%d shutdown_dirs=%d \
      verifier_exec_dirs=%d addon_empty_body_scopes=%d temp_files=%d temp_dirs=%d temp_skipped_live=%d temp_failed=%d"
     atomic.deleted
     atomic.preserved
@@ -1142,6 +1312,9 @@ let startup_sweep_orphan_hygiene (state : Mcp_server.server_state) =
     locks.removed
     locks.kept_held
     locks.failed
+    current_tasks.removed_legacy_root
+    current_tasks.removed_stale_pointers
+    current_tasks.kept_active_pointers
     shutdown_ops
     shutdown_dirs
     verifier_dirs

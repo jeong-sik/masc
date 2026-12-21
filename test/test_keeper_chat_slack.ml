@@ -14,33 +14,6 @@ let contains haystack needle =
   in
   scan 0
 
-let test_public_voice_audio_url_uses_base_url () =
-  let url = S.public_voice_audio_url ~base_url:"https://chat.example.com" "tok123" in
-  check string "audio URL"
-    "https://chat.example.com/api/v1/voice/audio/tok123" url
-
-let test_public_voice_audio_url_strips_trailing_slash () =
-  let url =
-    S.public_voice_audio_url ~base_url:"https://chat.example.com/" "tok123"
-  in
-  check string "audio URL"
-    "https://chat.example.com/api/v1/voice/audio/tok123" url
-
-let with_base_url value f = Masc_test_deps.with_http_base_url (Some value) f
-
-(* The argument and the configured fallback name the same server, so the link
-   must not depend on which branch resolved it. Before #30476 this file folded
-   the argument and took the configured value verbatim. *)
-let test_public_voice_audio_url_agrees_with_the_env_fallback () =
-  let base = "http://0.0.0.0:8935" in
-  let from_argument = S.public_voice_audio_url ~base_url:base "tok" in
-  let from_env =
-    with_base_url base (fun () -> S.public_voice_audio_url "tok")
-  in
-  check string "a wildcard is not a link anyone can open"
-    "http://127.0.0.1:8935/api/v1/voice/audio/tok" from_argument;
-  check string "both branches build the same link" from_argument from_env
-
 let test_link_block_renders_section () =
   let json =
     S.link_block_json ~url:"https://example.com"
@@ -78,26 +51,6 @@ let test_image_block_renders_image () =
   check bool "type image" true (contains s "\"type\":\"image\"");
   check bool "image_url" true (contains s "\"image_url\":\"https://example.com/img.png\"");
   check bool "alt_text" true (contains s "\"alt_text\":\"caption text\"")
-
-let test_audio_block_renders_voice_link () =
-  let json =
-    S.audio_block_json ~base_url:(Some "https://chat.example.com") ~token:"tok456"
-      ~message_text:"hello"
-  in
-  let s = json_string json in
-  check bool "type section" true (contains s "\"type\":\"section\"");
-  check bool "voice link" true
-    (contains s "<https://chat.example.com/api/v1/voice/audio/tok456|Voice message>");
-  check bool "message text" true (contains s "hello")
-
-let test_audio_block_escapes_message_text () =
-  let json =
-    S.audio_block_json ~base_url:(Some "https://chat.example.com") ~token:"tok456"
-      ~message_text:"<@U123> & done"
-  in
-  let s = json_string json in
-  check bool "raw mention removed" false (contains s "<@U123>");
-  check bool "message escaped" true (contains s "&lt;@U123&gt; &amp; done")
 
 let test_truncate_to_limit_keeps_utf8_boundary () =
   let s = String.concat "" (List.init 10 (fun _ -> "가")) in
@@ -1553,6 +1506,24 @@ let test_a_stop_slack_may_have_applied_is_not_sent_again () =
          (Error (Slack_rest_client.refusal_of_code "internal_error"))
        (tool_call 0 "Read" @ [ reply_details "Done."; run_finished ]))
 
+let test_stop_lost_after_text_keeps_the_media_error () =
+  let visible = ref [] in
+  let image = Masc.Keeper_chat_events.Image_block
+      { url = "https://example.com/answer.png"; caption = None } in
+  check (list string) "the unanswered image is never posted again"
+    [ "start: text Done."; "stop s1 active:  +2 blocks" ]
+    (stream_calls_of_run
+       ~on_visible_reply:(fun ~answer result ->
+         visible := (Option.is_some answer, Result.is_ok result) :: !visible)
+       ~stop:(fun ~ts:_ ~chunks:_ ~blocks ->
+         check bool "the stop carried the picture" true
+           (List.exists (fun b -> contains (json_string b) "answer.png") blocks);
+         Error (Slack_chat_stream.Server_error { error = "internal_error" }))
+       ~settles:(Error (Slack_rest_client.refusal_of_code "internal_error"))
+       [ image; reply_details "Done."; run_finished ]);
+  check (list (pair bool bool)) "the answer text has its own receipt"
+    [true, true] !visible
+
 (* The person pressed stop. Slack takes no more cards; the run's end still
    stops the stream. *)
 let test_a_stream_the_person_stopped_takes_no_more_cards () =
@@ -2266,7 +2237,7 @@ let test_tool_made_files_go_with_the_reply () =
        check (list string) "only the file the model made goes with the reply"
          [ "generated-0.png" ] (List.rev !uploads))
 
-let test_local_media_uploads_and_fallback () =
+let test_local_media_delivery () =
   let tiny_png =
     Base64.decode_exn
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jpTcAAAAASUVORK5CYII="
@@ -2297,8 +2268,9 @@ let test_local_media_uploads_and_fallback () =
        Fs_compat.mkdir_p audio_dir;
        let audio_bytes = "ID3\x03\x00\x00\x00\x00\x00\x00test-mp3" in
        let voice_token = Voice_bridge_core.fresh_audio_token () in
-       Fs_compat.save_file (Filename.concat audio_dir (voice_token ^ ".mp3")) audio_bytes;
-       let run_with ?base_url ~upload_file events =
+       let audio_file = Filename.concat audio_dir (voice_token ^ ".mp3") in
+       Fs_compat.save_file audio_file audio_bytes;
+       let run_with ?base_url ?on_visible_reply ~upload_file events =
          let sent_blocks = ref [] in
          let outcomes = ref [] in
          let stream = Masc.Keeper_chat_events.create () in
@@ -2309,13 +2281,23 @@ let test_local_media_uploads_and_fallback () =
            ~send_blocks:(fun ~content:_ ~blocks ->
              sent_blocks := blocks @ !sent_blocks;
              Ok ())
-           ~base_path ~upload_file ?base_url
+           ~base_path ~upload_file ?base_url ?on_visible_reply
            ~on_send_result:(fun r -> outcomes := r :: !outcomes)
            ();
          (!sent_blocks, List.rev !outcomes)
        in
        (* 1. Local Image_block, Audio_block, Agent_core_media_delta + duplicate
           Attachment_emitted upload directly; Attachment_user is never re-uploaded. *)
+       let module E = Masc.Keeper_chat_events in
+       let module Outcome = Masc.Keeper_turn_outcome in
+       let started = E.Run_started { run_id = "run-answer"; thread_id = "thread" } in
+       let media_only = reply_details ~turn_outcome:Outcome.No_visible_reply "" in
+       let made attachment_id =
+         E.Attachment_emitted
+           { attachment_id; role = Attachment_tool; tool_call_id = Some "speak"; caption = None }
+       in
+       let no_upload ~filename:_ ~title:_ ~content_type:_ ~bytes:_ = fail "unexpected upload" in
+       let base_url = "https://masc.example.com" in
        let uploads = ref [] in
        let local_url = Attachment_store.url_of_id meta.id in
        let blocks, outcomes =
@@ -2364,35 +2346,51 @@ let test_local_media_uploads_and_fallback () =
          (List.rev !uploads);
        check bool "no fallback image URL block emitted when upload succeeded" false
          (List.exists (fun b -> contains (json_string b) "\"type\":\"image\"") blocks);
-       (* 2. Upload failure falls back to valid HTTPS image/audio blocks when
-          an HTTPS base_url is configured, and omits relative image_url blocks
-          when base_url is absent so Slack Block Kit never rejects the reply. *)
-       let fallback_blocks, fallback_outcomes =
-         run_with ~base_url:"https://masc.example.com"
-           ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
-             Error (Slack_rest_client.refusal_of_code "missing_scope"))
-           [ Masc.Keeper_chat_events.Run_started { run_id = "r2"; thread_id = "t2" }
-           ; Masc.Keeper_chat_events.Image_block
-               { url = local_url; caption = Some "Chart" }
-           ; Masc.Keeper_chat_events.Audio_block
-               { token = voice_token
-               ; mime = "audio/mpeg"
-               ; message_text = "Spoken reply"
-               ; duration_sec = None
-               }
-           ; reply_details "Fallback reply."
-           ; Masc.Keeper_chat_events.Run_finished { run_id = "r2" }
-           ]
+       (* The voice tool emits an attachment, independent of Audio_block. *)
+       let spoken =
+         Masc.Keeper_tool_voice_runtime.For_testing.with_clip_attachment
+           ~base_dir:base_path ~keeper:feedback_keeper ~audio_file []
        in
-       check bool "fallback turn settled Ok" true (fallback_outcomes = [ Ok () ]);
-       check bool "HTTPS image fallback block retained on upload failure" true
-         (List.exists
-            (fun b ->
-               contains (json_string b) "\"type\":\"image\""
-               && contains (json_string b) ("https://masc.example.com" ^ local_url))
-            fallback_blocks);
-       check bool "audio fallback block retained on upload failure" true
-         (List.exists (fun b -> contains (json_string b) "Voice message") fallback_blocks);
+       let clip = Yojson.Safe.Util.(spoken |> member "attachment_id" |> to_string) in
+       let sent = ref [] in
+       let _, spoken_outcomes =
+         run_with ~base_url
+           ~upload_file:(fun ~filename ~title:_ ~content_type ~bytes ->
+             sent := (filename, content_type, bytes) :: !sent;
+             Ok "F_VOICE")
+           [started; made clip; media_only; run_finished]
+       in
+       check bool "voice-only delivery succeeds" true (spoken_outcomes = [Ok ()]);
+       check (list (triple string string string)) "the upload never names a playback token"
+         ["voice.mp3", "audio/mpeg", audio_bytes] !sent;
+       (* A share can have reached Slack even when its response was lost.
+          Neither kind of failure permits advertising a private local URL. *)
+       let refusal = Slack_rest_client.refusal_of_code "missing_scope" in
+       let unanswered = Slack_rest_client.Network
+           (Masc_http_client.Request_failed
+              (Masc_http_client.Pool.Exchange_failed "connection reset")) in
+       List.iter (fun failure ->
+         let attempted = ref [] in
+         let blocks, results =
+           run_with ~base_url
+             ~upload_file:(fun ~filename ~title:_ ~content_type:_ ~bytes:_ ->
+               attempted := filename :: !attempted;
+               Error failure)
+             [ started
+             ; E.Image_block { url = base_url ^ local_url; caption = Some "Chart" }
+             ; E.Audio_block
+                 { token = voice_token; mime = "audio/mpeg"; message_text = "Spoken reply"
+                 ; duration_sec = None }
+             ; reply_details ("![chart](" ^ base_url ^ local_url ^ ")")
+             ; run_finished ]
+         in
+         check bool "share error survives text delivery" true (results = [Error failure]);
+         check (list string) "one attempt per file" ["chart.png"; "voice.mp3"] (List.rev !attempted);
+         check bool "no private image block or public playback token" false
+           (List.exists (fun block ->
+              let json = json_string block in
+              contains json "\"image_url\"" || contains json voice_token) blocks))
+         [refusal; unanswered];
        let rel_fallback_blocks, rel_fallback_outcomes =
          run_with
            ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
@@ -2420,6 +2418,7 @@ let test_local_media_uploads_and_fallback () =
                ; tool_call_id = None
                ; caption = None
                }
+           ; media_only
            ; Masc.Keeper_chat_events.Run_finished { run_id = "r2c" }
            ]
        in
@@ -2430,7 +2429,7 @@ let test_local_media_uploads_and_fallback () =
           block without reading the local attachment store or calling upload_file,
           and audio traversal tokens never resolve outside the audio directory. *)
        let ext_uploads = ref 0 in
-       let ext_blocks, _ =
+       let ext_blocks, ext_outcomes =
          run_with ~base_url:"https://masc.example.com"
            ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
              incr ext_uploads;
@@ -2452,6 +2451,8 @@ let test_local_media_uploads_and_fallback () =
            ; Masc.Keeper_chat_events.Run_finished { run_id = "r3" }
            ]
        in
+       check bool "a malformed clip has no successful delivery" true
+         (match ext_outcomes with [Error (Slack_rest_client.Other _)] -> true | _ -> false);
        check int "external URLs and traversal tokens never call upload_file" 0
          !ext_uploads;
        check bool "external image stays URL block" true
@@ -2462,9 +2463,7 @@ let test_local_media_uploads_and_fallback () =
          (List.exists
             (fun b -> contains (json_string b) ("https://evil.example" ^ local_url))
             ext_blocks);
-       (* 4. Attachment_emitted (Attachment_assistant, no title/fallback) before
-          Image_block merges both title and HTTPS fallback_block so a failed
-          upload still emits the image URL block. *)
+       (* Attachment_emitted and Image_block name one file, even on failure. *)
        let merged_titles = ref [] in
        let merged_blocks, merged_outcomes =
          run_with ~base_url:"https://masc.example.com"
@@ -2480,21 +2479,16 @@ let test_local_media_uploads_and_fallback () =
                }
            ; Masc.Keeper_chat_events.Image_block
                { url = local_url; caption = Some "Merged caption" }
-           ; reply_details "Merged fallback."
+           ; reply_details "Merged image."
            ; Masc.Keeper_chat_events.Run_finished { run_id = "r4" }
            ]
        in
-       check bool "merged fallback turn settled Ok" true
-         (merged_outcomes = [ Ok () ]);
+       check bool "a later image block preserves the original upload error" true
+         (merged_outcomes = [ Error refusal ]);
        check (list (option string)) "title merged from later Image_block"
          [ Some "Merged caption" ] !merged_titles;
-       check bool "fallback image block preserved after Attachment_emitted dedup"
-         true
-         (List.exists
-            (fun b ->
-               contains (json_string b) "\"type\":\"image\""
-               && contains (json_string b) "Merged caption")
-            merged_blocks);
+       check bool "a duplicate reference cannot post the local URL" false
+         (List.exists (fun block -> contains (json_string block) local_url) merged_blocks);
        (* 5. Another keeper's ephemeral Model_generated attachment is denied by
           can_keeper_read and never uploaded or leaked as a fallback block. *)
        let other_png = tiny_png ^ "other-keeper-bytes" in
@@ -2537,8 +2531,7 @@ let test_local_media_uploads_and_fallback () =
          (List.exists (fun b -> contains (json_string b) "\"type\":\"image\"")
             other_blocks);
        (* 6. Tool captures (named by a tool call or by the model),
-          Connector_inbound images, and traversal audio tokens are never
-          implicitly auto-uploaded or leaked as fallback blocks. *)
+          and Connector_inbound images stay behind an explicit post. *)
        let tool_capture_meta =
          match
            Attachment_store.put ~declared_mime:"image/png" ~filename:"browser.png"
@@ -2587,25 +2580,16 @@ let test_local_media_uploads_and_fallback () =
                { url = Attachment_store.url_of_id tool_capture_meta.id
                ; caption = Some "Private capture"
                }
-           ; Masc.Keeper_chat_events.Audio_block
-               { token = "../voice_tok"
-               ; mime = "audio/mpeg"
-               ; message_text = "Traversal"
-               ; duration_sec = None
-               }
            ; reply_details "Blocked implicit uploads."
            ; Masc.Keeper_chat_events.Run_finished { run_id = "r6" }
            ]
        in
        check bool "blocked implicit upload turn settled Ok" true
          (blocked_outcomes = [ Ok () ]);
-       check int "tool captures, inbound images, and traversal tokens never upload" 0
+       check int "tool captures and inbound images never upload" 0
          !blocked_uploads;
        check bool "denied tool capture never leaks as fallback image block" false
          (List.exists (fun b -> contains (json_string b) "\"type\":\"image\"")
-            blocked_blocks);
-       check bool "traversal audio token never leaks as fallback voice block" false
-         (List.exists (fun b -> contains (json_string b) "../voice_tok")
             blocked_blocks);
        (* 7. Loopback localhost base_url matches self-origin attachment URLs. *)
        let localhost_uploads = ref 0 in
@@ -2624,7 +2608,53 @@ let test_local_media_uploads_and_fallback () =
        check bool "localhost self-origin turn settled Ok" true
          (localhost_outcomes = [ Ok () ]);
        check int "localhost self-origin attachment uploads natively" 1
-         !localhost_uploads)
+         !localhost_uploads;
+       let delta = E.Agent_core_media_delta
+           { index = 0; media_type = "image/png"; source_type = Agent_core.Types.Base64_kind
+           ; media_ref = local_url; response = { response_generation = 0; response_scope = 0 } } in
+       let held = [started; made meta.id; delta; link_block] in
+       let control tail =
+         let blocks, outcomes = run_with ~base_url ~upload_file:no_upload
+             (held @ tail @ [run_finished]) in
+         check bool "control turn settles once" true (outcomes = [Ok ()]);
+         blocks
+       in
+       List.iter (fun tail ->
+         check int "an abandoned or externally delivered attempt publishes no blocks"
+           0 (List.length (control tail)))
+         [ []; [reply_details ~turn_outcome:Outcome.Input_restart ""]
+         ; [reply_details ~turn_outcome:Outcome.Terminal_effect_settled ""; effect_completed] ];
+       List.iter (fun receipt ->
+         let blocks = control
+             (reply_details ~turn_outcome:Outcome.Continuation_checkpoint "" :: receipt) in
+         check int "checkpoint sends just its status" 1 (List.length blocks);
+         check bool "no duplicate link" false
+           (List.exists (fun block -> contains (json_string block) "https://example.com") blocks))
+         [ []; [effect_completed] ];
+       (match Attachment_store.delete_unreferenced store ~sha256:meta.sha256 with
+        | Ok true -> ()
+        | Ok false -> fail "missing chart fixture"
+        | Error detail -> fail detail);
+       let missing_voice = E.Audio_block
+           { token = Voice_bridge_core.fresh_audio_token (); mime = "audio/mpeg"
+           ; message_text = "not stored"; duration_sec = None } in
+       List.iter (fun event ->
+         List.iter (fun (details, body) ->
+           let receipts = ref [] in
+           let blocks, outcomes =
+             run_with ~base_url ~upload_file:no_upload
+               ~on_visible_reply:(fun ~answer result ->
+                 receipts := (Option.is_some answer, Result.is_ok result) :: !receipts)
+               [started; event; details; run_finished]
+           in
+           check bool "unavailable file fails the complete delivery" true
+             (match outcomes with [Error (Slack_rest_client.Other _)] -> true | _ -> false);
+           check (list (pair bool bool)) "only a delivered body has an answer receipt"
+             [body, body] !receipts;
+           check bool "no broken local URLs" false
+             (List.exists (fun block -> contains (json_string block) "/api/v1/") blocks))
+           [media_only, false; reply_details "Here.", true])
+         [made meta.id; delta; missing_voice])
 
 let test_tool_approval_prompt_post_and_settle_updates_message () =
   let posted = ref [] in
@@ -3234,13 +3264,6 @@ let () =
         ; test_case "Slack refusal carries Slack's reason" `Quick
             test_slack_refusal_carries_slack_reason
         ] )
-    ; ( "audio-url"
-      , [ test_case "uses base URL" `Quick test_public_voice_audio_url_uses_base_url
-        ; test_case "strips trailing slash" `Quick
-            test_public_voice_audio_url_strips_trailing_slash
-        ; test_case "argument and env fallback agree" `Quick
-            test_public_voice_audio_url_agrees_with_the_env_fallback
-        ] )
     ; ( "block-rendering"
       , [ test_case "link block renders section" `Quick test_link_block_renders_section
         ; test_case "escapes mrkdwn control chars" `Quick
@@ -3248,10 +3271,6 @@ let () =
         ; test_case "link block escapes mrkdwn fields" `Quick
             test_link_block_escapes_mrkdwn_fields
         ; test_case "image block renders image" `Quick test_image_block_renders_image
-        ; test_case "audio block renders voice link" `Quick
-            test_audio_block_renders_voice_link
-        ; test_case "audio block escapes message text" `Quick
-            test_audio_block_escapes_message_text
         ; test_case "truncate keeps utf8 boundary" `Quick
             test_truncate_to_limit_keeps_utf8_boundary
         ; test_case "block limit adds visible omission notice" `Quick
@@ -3376,6 +3395,8 @@ let () =
             test_replacement_stop_resumes_at_original_deadline
         ; test_case "a stop Slack may have applied is not sent again" `Quick
             test_a_stop_slack_may_have_applied_is_not_sent_again
+        ; test_case "unanswered final blocks fail delivery after acknowledged text" `Quick
+            test_stop_lost_after_text_keeps_the_media_error
         ; test_case "a stream the person stopped takes no more cards" `Quick
             test_a_stream_the_person_stopped_takes_no_more_cards
         ; test_case "an interrupted turn stops its stream" `Quick
@@ -3411,8 +3432,8 @@ let () =
     ; ( "thread-routing"
       , [ test_case "deferred reply keeps thread_ts" `Quick
             test_message_body_preserves_reply_thread
-        ; test_case "local media uploads directly with graceful URL fallback" `Quick
-            test_local_media_uploads_and_fallback
+        ; test_case "settled media uses file uploads and reports unavailable files" `Quick
+            test_local_media_delivery
         ; test_case "a tool's model-made files go with the reply" `Quick
             test_tool_made_files_go_with_the_reply
         ] )

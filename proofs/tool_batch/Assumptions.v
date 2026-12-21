@@ -15,6 +15,10 @@ Print Assumptions build_nodes_acc_acyclic.
 Print Assumptions make_node_rev_exact.
 Print Assumptions build_nodes_rev_exact.
 Print Assumptions scoped_group_refines_spec.
+Print Assumptions Slots.get_change.
+Print Assumptions count_runs_exact.
+Print Assumptions count_waves_exact.
+Print Assumptions compute_batch_sizes_exact.
 Print Assumptions batch_sizes_complete_and_counted.
 Print Assumptions batch_sizes_indexed.
 Print Assumptions batch_sizes_empty.

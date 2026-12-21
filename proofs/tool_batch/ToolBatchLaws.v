@@ -145,14 +145,177 @@ Definition count_offset {A R : Type} (offset : nat)
     (planned : list (scoped_node A R)) : nat :=
   length (filter (fun node => Nat.eqb (batch_offset node) offset) planned).
 
+(** A digital search tree. Each branch stores one complete key. Only
+    unequal keys need another routing bit. Starting at the low bit keeps
+    consecutive wave numbers balanced. No ordering premise on the input. *)
+Module Slots.
+  Inductive t (X : Type) :=
+  | Empty
+  | Branch (slot : nat) (here : X) (odd even : t X).
+  Arguments Empty {X}.
+  Arguments Branch {X} _ _ _ _.
+
+  Fixpoint get {X : Type} (default : X) (key depth : nat) (tree : t X) : X :=
+    match tree with
+    | Empty => default
+    | Branch slot here odd even =>
+        if Nat.eqb key slot then here
+        else get default key (S depth) (if Nat.testbit key depth then odd else even)
+    end.
+
+  Fixpoint change {X : Type} (default : X) (key depth : nat)
+      (f : X -> X) (tree : t X) : t X :=
+    match tree with
+    | Empty => Branch key (f default) Empty Empty
+    | Branch slot here odd even =>
+        if Nat.eqb key slot then Branch slot (f here) odd even
+        else if Nat.testbit key depth
+        then Branch slot here (change default key (S depth) f odd) even
+        else Branch slot here odd (change default key (S depth) f even)
+    end.
+
+  Theorem get_change :
+    forall X (default : X) tree key depth f query,
+      get default query depth (change default key depth f tree) =
+      if Nat.eqb query key then f (get default query depth tree)
+      else get default query depth tree.
+  Proof.
+    intros X default tree. induction tree as [|slot here odd IHo even IHe];
+      intros key depth f query; cbn [change get].
+    - destruct (Nat.eqb query key), (Nat.testbit query depth); reflexivity.
+    - destruct (Nat.eqb_spec key slot) as [->|Hkey].
+      + cbn [get]. destruct (Nat.eqb query slot); reflexivity.
+      + destruct (Nat.testbit key depth) eqn:Hbit; cbn [get];
+          destruct (Nat.eqb_spec query key) as [->|Hquery].
+        all: try (rewrite (proj2 (Nat.eqb_neq _ _) Hkey), Hbit;
+          rewrite ?IHo, ?IHe, Nat.eqb_refl; reflexivity).
+        all: destruct (Nat.eqb query slot), (Nat.testbit query depth);
+          try reflexivity; rewrite ?IHo, ?IHe, (proj2 (Nat.eqb_neq _ _) Hquery); reflexivity.
+  Qed.
+End Slots.
+
+Definition count_wave {A R : Type} (table : Slots.t nat) (node : scoped_node A R) :=
+  Slots.change 0 (batch_offset node) 0 S table.
+
+Lemma count_waves_exact :
+  forall A R (planned : list (scoped_node A R)) table offset,
+    Slots.get 0 offset 0 (fold_left count_wave planned table) =
+    Slots.get 0 offset 0 table + count_offset offset planned.
+Proof.
+  intros A R planned. induction planned as [|node rest IH]; intros table offset.
+  - unfold count_offset. simpl. lia.
+  - cbn [fold_left]. rewrite IH. unfold count_wave, count_offset.
+    rewrite Slots.get_change. cbn [filter].
+    rewrite (Nat.eqb_sym offset). destruct (Nat.eqb (batch_offset node) offset);
+      simpl; lia.
+Qed.
+
+Lemma offset_from_seed :
+  forall A R (prior : list (scoped_node A R)) seed,
+    fold_left (fun best node => Nat.max best (batch_offset node)) prior seed =
+    Nat.max seed (max_offset prior).
+Proof.
+  intros A R prior. unfold max_offset. induction prior as [|head rest IH]; intro seed.
+  - simpl. lia.
+  - cbn [fold_left]. rewrite (IH (Nat.max seed (batch_offset head))),
+      (IH (Nat.max 0 (batch_offset head))). lia.
+Qed.
+
+Lemma maximum_cons :
+  forall A R (node : scoped_node A R) rest,
+    max_offset (node :: rest) = Nat.max (batch_offset node) (max_offset rest).
+Proof.
+  intros. unfold max_offset at 1. cbn [fold_left]. apply offset_from_seed.
+Qed.
+
+Lemma count_other_wave :
+  forall A R (node : scoped_node A R) rest offset,
+    batch_offset node <> offset ->
+    count_offset offset (node :: rest) = count_offset offset rest.
+Proof.
+  intros A R node rest offset H. unfold count_offset.
+  cbn [filter]. rewrite (proj2 (Nat.eqb_neq _ _) H). reflexivity.
+Qed.
+
+(** Count adjacent waves directly. Returning to an earlier wave or skipping
+    an offset needs the general table. No input-size cutoff. *)
+Fixpoint count_runs {A R : Type} (planned : list (scoped_node A R))
+    (wave size : nat) (done : list (nat * nat)) : option (list (nat * nat)) :=
+  match planned with
+  | [] => Some (rev ((wave, size) :: done))
+  | node :: rest =>
+      if Nat.eqb (batch_offset node) wave then count_runs rest wave (S size) done
+      else if Nat.eqb (batch_offset node) (S wave)
+           then count_runs rest (S wave) 1 ((wave, size) :: done)
+           else None
+  end.
+
+Lemma count_runs_exact :
+  forall A R (planned : list (scoped_node A R)) wave size done result,
+    count_runs planned wave size done = Some result ->
+    (forall earlier, earlier < wave -> count_offset earlier planned = 0) /\
+    result = rev done ++ (wave, size + count_offset wave planned) ::
+      map (fun n => (n, count_offset n planned))
+        (seq (S wave) (max_offset planned - wave)).
+Proof.
+  intros A R planned. induction planned as [|node rest IH];
+    intros wave size done result H; cbn [count_runs] in H.
+  - inversion H; subst. unfold count_offset, max_offset.
+    cbn [rev filter length fold_left Nat.sub seq map]. rewrite Nat.add_0_r. auto.
+  - rewrite maximum_cons. destruct (Nat.eqb_spec (batch_offset node) wave) as [Hsame|Hother].
+    + apply IH in H as [Hlower Hresult]. split.
+      * intros earlier He. rewrite count_other_wave by lia. auto.
+      * rewrite Hresult, Hsame.
+        replace (Nat.max wave (max_offset rest) - wave) with (max_offset rest - wave) by lia.
+        assert (Hsize : size + count_offset wave (node :: rest) =
+                        S size + count_offset wave rest).
+        { unfold count_offset. cbn [filter]. rewrite Hsame, Nat.eqb_refl. simpl. lia. }
+        rewrite Hsize. f_equal. f_equal. apply map_ext_in.
+        intros n Hin. apply in_seq in Hin. rewrite count_other_wave by lia. reflexivity.
+    + destruct (Nat.eqb_spec (batch_offset node) (S wave)) as [Hnext|Hskip]; [|discriminate].
+      apply IH in H as [Hlower Hresult]. split.
+      * intros earlier He. rewrite count_other_wave by lia. apply Hlower. lia.
+      * rewrite Hresult, Hnext, count_other_wave by assumption.
+        rewrite (Hlower wave), Nat.add_0_r by lia.
+        replace (Nat.max (S wave) (max_offset rest) - wave)
+          with (S (max_offset rest - S wave)) by lia.
+        cbn [rev seq map]. rewrite <- app_assoc. cbn [app]. f_equal. f_equal.
+        assert (Hsize : count_offset (S wave) (node :: rest) = S (count_offset (S wave) rest)).
+        { unfold count_offset. cbn [filter]. rewrite Hnext, Nat.eqb_refl. reflexivity. }
+        rewrite Hsize. cbn [Nat.add]. f_equal. apply map_ext_in.
+        intros n Hin. apply in_seq in Hin. rewrite count_other_wave by lia. reflexivity.
+Qed.
+
+Definition tabulate {X : Type} (n : nat) (f : nat -> X) := map f (seq 0 n).
+
 Definition compute_batch_sizes {A R : Type}
     (planned : list (scoped_node A R)) : list (nat * nat) :=
   match planned with
   | [] => []
   | _ :: _ =>
-      map (fun offset => (offset, count_offset offset planned))
-        (seq 0 (S (max_offset planned)))
+      match count_runs planned 0 0 [] with
+      | Some sizes => sizes
+      | None =>
+          let sizes := fold_left count_wave planned Slots.Empty in
+          tabulate (S (max_offset planned))
+            (fun offset => (offset, Slots.get 0 offset 0 sizes))
+      end
   end.
+
+Theorem compute_batch_sizes_exact :
+  forall A R (planned : list (scoped_node A R)),
+    compute_batch_sizes planned =
+    match planned with
+    | [] => []
+    | _ :: _ => map (fun offset => (offset, count_offset offset planned))
+        (seq 0 (S (max_offset planned)))
+    end.
+Proof.
+  intros A R [|node rest]; [reflexivity|].
+  unfold compute_batch_sizes. destruct (count_runs (node :: rest) 0 0 []) eqn:H.
+  - apply count_runs_exact in H as [_ H]. rewrite H, Nat.sub_0_r. reflexivity.
+  - apply map_ext. intros offset. rewrite count_waves_exact. reflexivity.
+Qed.
 
 Definition build_scoped_group {A R : Type}
     (conflict : R -> R -> bool) (calls : list (A * list R))
@@ -452,17 +615,6 @@ Proof.
     + exact Hpred.
 Qed.
 
-Lemma offset_from_seed :
-  forall A R (prior : list (scoped_node A R)) seed,
-    fold_left (fun best node => Nat.max best (batch_offset node)) prior seed =
-    Nat.max seed (max_offset prior).
-Proof.
-  intros A R prior. unfold max_offset. induction prior as [|head rest IH]; intro seed.
-  - simpl. lia.
-  - cbn [fold_left]. rewrite (IH (Nat.max seed (batch_offset head))),
-      (IH (Nat.max 0 (batch_offset head))). lia.
-Qed.
-
 Lemma collect_edges_exact :
   forall A R conflict scopes (prior : list (scoped_node A R)),
     fold_left (collect_edge conflict scopes) (rev prior) ([], 0) =
@@ -521,7 +673,7 @@ Theorem batch_sizes_complete_and_counted :
     In (offset, @count_offset A R offset planned) (@compute_batch_sizes A R planned).
 Proof.
   intros A R planned offset Hnonempty Hbound. destruct planned as [|node rest]; [contradiction|].
-  unfold compute_batch_sizes.
+  rewrite compute_batch_sizes_exact.
   apply in_map_iff. exists offset. split; [reflexivity|].
   apply in_seq. lia.
 Qed.
@@ -546,7 +698,7 @@ Proof.
         + right. exact H. }
     apply H. right. exact Hin. }
   destruct planned as [|head rest]; [contradiction|].
-  unfold compute_batch_sizes. rewrite nth_error_map.
+  rewrite compute_batch_sizes_exact, nth_error_map.
   replace (nth_error (seq 0 (S (max_offset (head :: rest)))) offset)
     with (Some offset); [reflexivity|].
   symmetry. rewrite nth_error_nth' with (d := 0).

@@ -22,14 +22,6 @@ module Nat =
  struct
  end
 
-(** val seq : int -> int -> int list **)
-
-let rec seq start len =
-  (fun z s n -> if n = 0 then z () else s (n - 1))
-    (fun _ -> [])
-    (fun len0 -> start :: (seq (Stdlib.Int.succ start) len0))
-    len
-
 (** val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list **)
 
 let flat_map f =
@@ -124,14 +116,75 @@ let count_offset offset planned =
   Stdlib.List.length
     (Stdlib.List.filter (fun node -> (=) node.batch_offset offset) planned)
 
+module Slots =
+ struct
+  type 'x t =
+  | Empty
+  | Branch of int * 'x * 'x t * 'x t
+
+  (** val get : 'a1 -> int -> int -> 'a1 t -> 'a1 **)
+
+  let rec get default key depth = function
+  | Empty -> default
+  | Branch (slot, here, odd, even) ->
+    if (=) key slot
+    then here
+    else get default key (Stdlib.Int.succ depth)
+           (if (fun key bit -> bit < Sys.int_size && (key lsr bit) land 1 <> 0)
+                 key depth
+            then odd
+            else even)
+
+  (** val change : 'a1 -> int -> int -> ('a1 -> 'a1) -> 'a1 t -> 'a1 t **)
+
+  let rec change default key depth f = function
+  | Empty -> Branch (key, (f default), Empty, Empty)
+  | Branch (slot, here, odd, even) ->
+    if (=) key slot
+    then Branch (slot, (f here), odd, even)
+    else if (fun key bit -> bit < Sys.int_size && (key lsr bit) land 1 <> 0)
+              key depth
+         then Branch (slot, here,
+                (change default key (Stdlib.Int.succ depth) f odd), even)
+         else Branch (slot, here, odd,
+                (change default key (Stdlib.Int.succ depth) f even))
+ end
+
+(** val count_wave : int Slots.t -> ('a1, 'a2) scoped_node -> int Slots.t **)
+
+let count_wave table node =
+  Slots.change 0 node.batch_offset 0 (fun x -> Stdlib.Int.succ x) table
+
+(** val count_runs :
+    ('a1, 'a2) scoped_node list -> int -> int -> (int * int) list ->
+    (int * int) list option **)
+
+let rec count_runs planned wave size done0 =
+  match planned with
+  | [] -> Some (Stdlib.List.rev ((wave, size) :: done0))
+  | node :: rest ->
+    if (=) node.batch_offset wave
+    then count_runs rest wave (Stdlib.Int.succ size) done0
+    else if (=) node.batch_offset (Stdlib.Int.succ wave)
+         then count_runs rest (Stdlib.Int.succ wave) (Stdlib.Int.succ 0)
+                ((wave, size) :: done0)
+         else None
+
 (** val compute_batch_sizes :
     ('a1, 'a2) scoped_node list -> (int * int) list **)
 
 let compute_batch_sizes planned = match planned with
 | [] -> []
 | _ :: _ ->
-  Stdlib.List.map (fun offset -> (offset, (count_offset offset planned)))
-    (seq 0 (Stdlib.Int.succ (max_offset planned)))
+  (match count_runs planned 0 0 [] with
+   | Some sizes -> sizes
+   | None ->
+     let sizes =
+       (fun f rows seed -> Stdlib.List.fold_left f seed rows) count_wave
+         planned Slots.Empty
+     in
+     Stdlib.List.init (Stdlib.Int.succ (max_offset planned)) (fun offset ->
+       (offset, (Slots.get 0 offset 0 sizes))))
 
 (** val build_scoped_group :
     ('a2 -> 'a2 -> bool) -> ('a1 * 'a2 list) list -> ('a1, 'a2) scoped_group **)

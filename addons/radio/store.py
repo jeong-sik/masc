@@ -2695,9 +2695,6 @@ class RadioStore:
                    AND p.category IN ('bumper','promo')""", (channel, since),
         )}
 
-    def recent_timed_clips(self, channel: str, since: float) -> set[str]:
-        return set(self.recent_timed_starts(channel, since))
-
     def recent_timed_starts(self, channel: str, since: float) -> dict[str, float]:
         return dict(self.db.execute(
             """SELECT s.audio_file, max(s.started_at) FROM station_plays p JOIN segments s ON s.id=p.segment_id

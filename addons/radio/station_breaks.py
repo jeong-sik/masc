@@ -7,7 +7,7 @@ come from their live calls. Nothing here searches the ordinary song catalog.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 import hashlib
@@ -241,12 +241,34 @@ class StationBreaks:
         return clip.rotation.eligible(segment["channel"], segment["started_at"], tz,
                                       segment["ends_at"] - segment["started_at"])
 
-    def eligible(self, channel: str, now: float, tz):
-        for clip in self.short + self.music:
-            if self.suspended and not (clip.rotation.evergreen_notice and clip.music_after is None):
+    def scheduled(self, channel: str, now: float, tz, *, music: bool) -> Iterator[StationClip]:
+        """Calendar and suspension checks only. The caller decides whether a cache repair is allowed."""
+        for clip in self.music if music else self.short:
+            if self.suspended and not (not music and clip.rotation.evergreen_notice):
                 continue
-            if clip.rotation.eligible(channel, now, tz, clip.duration) and self.available(clip.filename):
+            if clip.rotation.eligible(channel, now, tz, clip.duration):
                 yield clip
+
+    def eligible(self, channel: str, now: float, tz) -> Iterator[StationClip]:
+        for music in (False, True):
+            for clip in self.scheduled(channel, now, tz, music=music):
+                if self.available(clip.filename):
+                    yield clip
+
+    def due_spots(self, channel: str, *, remaining: float | None, now: float, tz, window: int,
+                  last_slot: float | None, recent: Collection[str]) -> Iterator[StationClip]:
+        """Hourly bookings, in reel order. Never shorten a campaign or ad."""
+        for clip in self.scheduled(channel, now, tz, music=False):
+            if (remaining is not None and clip.duration > remaining) or clip.filename in recent:
+                continue
+            slot = clip.rotation.due_at(now, tz, window)
+            if slot is not None and (last_slot is None or slot > last_slot):
+                yield clip
+
+    def choose_spot(self, channel: str, spots: Iterable[StationClip],
+                    preferred: StationClip | None = None) -> StationClip | None:
+        valid = [clip for clip in spots if self.available(clip.filename)]
+        return self._rotate(channel, False, valid, preferred) if valid else None
 
     def next_timed_at(self, channel: str, after: float, tz, window: int) -> float | None:
         """The next hourly minute, later than `after`, at which a timed spot may air here."""
@@ -293,18 +315,17 @@ class StationBreaks:
         return self.notice_order.setdefault(channel, {})
 
     def select(self, channel: str, *, music: bool, remaining: float | None,
-               now: float, tz, timed_window: int | None = None, last_slot: float | None = None,
-               recent_timed: set[str] | None = None, preferred: StationClip | None = None,
+               now: float, tz, preferred: StationClip | None = None,
                recent_notices: set[str] | None = None,
                played_at: Callable[[float], frozenset[str]] | None = None, held: frozenset[str] | None = None,
                opening: TimedOpening | None = None, for_start: bool = False) -> StationClip | None:
-        history = self.recent.setdefault((channel, music), [])
         valid = []
-        for clip in self.eligible(channel, now, tz):
-            # A timed pick carries its window. Any other pick takes only untimed clips.
-            if (clip.music_after is not None) != music or (clip.rotation.minute is not None) != (timed_window is not None):
+        for clip in self.scheduled(channel, now, tz, music=music):
+            if clip.rotation.minute is not None:
                 continue
-            if not music and timed_window is None and recent_notices and clip.filename in recent_notices:
+            if not music and recent_notices and clip.filename in recent_notices:
+                continue
+            if not self.available(clip.filename):
                 continue
             if opening and not opening.reachable(channel, now + clip.duration, tz):
                 continue
@@ -318,21 +339,16 @@ class StationBreaks:
                 played = played_at(now + clip.music_after)
                 if clip.filename in played or clip.original_sha256 in played:
                     continue
-            if timed_window is not None:
-                slot = clip.rotation.due_at(now, tz, timed_window)
-                if (slot is None or (last_slot is not None and slot <= last_slot)
-                        or (recent_timed and clip.filename in recent_timed)):
-                    continue
             valid.append(clip)
         if remaining is not None:
             # Only an evergreen ID may be shortened at the exact programme cut.
             fitting = [c for c in valid if c.duration <= remaining]
-            if not fitting and not music and timed_window is None:
+            if not fitting and not music:
                 fitting = sorted((c for c in valid if c.rotation.evergreen_notice), key=lambda c: c.duration)[:1]
             valid = fitting
         if not valid:
             return None
-        if not music and timed_window is None:
+        if not music:
             order = self._notices(channel, retry=for_start)
             choices = [c for c in valid if c.filename not in order]
             if not choices:
@@ -342,6 +358,11 @@ class StationBreaks:
                 oldest = [by_name[name] for name in order if name in by_name]
                 choices = oldest[:2] if len(oldest) > 2 else oldest[:1]
             return preferred if preferred in choices else secrets.choice(choices)
+        return self._rotate(channel, True, valid, preferred)
+
+    def _rotate(self, channel: str, music: bool, valid: list[StationClip],
+                preferred: StationClip | None) -> StationClip:
+        history = self.recent.get((channel, music), [])
         # Leaving a single candidate turns every small monthly selection
         # into the same repeating sequence. Keep two choices when possible.
         window = min(8, max(1, len(valid) - 2))

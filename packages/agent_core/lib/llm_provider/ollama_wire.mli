@@ -96,9 +96,10 @@ val response_measurements : Yojson.Safe.t -> Types.api_usage option * Types.infe
     fact; missing or incorrectly typed data fields are wire failures. When a
     provider error object omits [message], [message] stays empty and the
     original payload remains available only through [raw].
-    [on_usage_json] observes the already decoded payload when it can
-    contribute to usage, before the decoder fills any missing counters. *)
+    [on_usage] receives each token or cache reading together with the
+    compatible usage and reported cache count from that same payload. A
+    frame containing only a duration does not replace the last reading. *)
 val parse_ollama_ndjson_chunk
-  :  ?on_usage_json:(Yojson.Safe.t -> unit)
+  :  ?on_usage:(Yojson.Safe.t -> usage:Types.api_usage option -> cache_read:int option -> unit)
   -> string
   -> ollama_ndjson_parse_result

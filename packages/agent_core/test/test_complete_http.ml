@@ -6855,7 +6855,7 @@ let test_gemini_explicit_cache_timeout_budget_deduction () =
   Gemini_context_cache.clear_for_tests ()
 ;;
 
-let exercise_token_usage ?reasoning ?compatibility ?cache stream label config_of body expected =
+let exercise_token_usage ?reasoning ?compatibility ?cache ?reported_cache stream label config_of body expected =
     Eio_main.run (fun env ->
       try Eio.Switch.run (fun sw ->
         let url = start_mock_server ~sw ~net:env#net body in
@@ -6878,6 +6878,11 @@ let exercise_token_usage ?reasoning ?compatibility ?cache stream label config_of
            check (list (pair (option int) (option int))) label expected !reports;
            check (option int) (label ^ " reasoning") reasoning
              (Option.bind response.telemetry (fun t -> t.reasoning_tokens));
+           check (option (pair int int)) (label ^ " provider total agrees") None
+             (Option.bind response.telemetry (fun t -> t.total_token_mismatch));
+           Option.iter (fun n ->
+             check (option int) (label ^ " observed cache") (Some n)
+               (Types.reported_cache_read_input_tokens response)) reported_cache;
            Option.iter (fun expected_usage ->
              check (option (pair int int)) (label ^ " compatibility usage") expected_usage
                (Option.map (fun (u : Types.api_usage) -> u.input_tokens, u.output_tokens)
@@ -6903,14 +6908,26 @@ data: {"candidates":[{"content":{"role":"model","parts":[{"text":"."}]},"finishR
 ;;
 
 let test_replaced_ollama_usage () =
-  let body =
-    {|{"model":"qwen3:8b","done":false,"message":{"role":"assistant","content":"ok"},"prompt_eval_count":5,"eval_count":2}
-{"model":"qwen3:8b","done":true,"done_reason":"stop","message":{"role":"assistant","content":"."},"prompt_eval_count":0,"eval_count":0}
-|}
+  let run ?reported_cache label fields compatibility expected =
+    let body =
+      {|{"model":"qwen3:8b","done":false,"message":{"role":"assistant","content":"ok"},"prompt_eval_count":5,"eval_count":2,"prompt_eval_cached_count":2}
+{"model":"qwen3:8b","done":true,"done_reason":"stop","message":{"role":"assistant","content":"."},|}
+      ^ fields ^ "}\n"
+    in
+    exercise_token_usage ?reported_cache ~compatibility true label
+      (fun base_url -> Provider_config.make ~kind:Provider_config.Ollama ~model_id:"qwen3:8b" ~base_url ())
+      body expected
   in
-  exercise_token_usage ~compatibility:None true "Ollama explicit terminal zero"
-    (fun base_url -> Provider_config.make ~kind:Provider_config.Ollama ~model_id:"qwen3:8b" ~base_url ())
-    body [ Some 0, Some 0 ]
+  run "explicit terminal zero" {|"prompt_eval_count":0,"eval_count":0|} None
+    [ Some 0, Some 0 ];
+  run ~reported_cache:2 "a timing is not a token reading" {|"eval_duration":20000000|} (Some (5, 2))
+    [ Some 5, Some 2 ];
+  run ~reported_cache:8 "a cache reading does not report the output"
+    {|"timings":{"cache_n":8}|} (Some (8, 0)) [];
+  run "a zero cache reading also replaces earlier counters"
+    {|"timings":{"cache_n":0}|} None [];
+  run ~reported_cache:8 "only the explicit output is measured"
+    {|"timings":{"cache_n":8},"eval_count":0|} (Some (8, 0)) [ None, Some 0 ]
 ;;
 
 let test_split_responses_usage () =

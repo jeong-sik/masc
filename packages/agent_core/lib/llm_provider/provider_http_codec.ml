@@ -202,11 +202,11 @@ module Token_usage = struct
          ; reasoning = replace previous.reasoning (count fields "thoughtsTokenCount")
          }
        | Ollama_chat ->
-         let input = count fields "prompt_eval_count" and output = count fields "eval_count" in
-         (match input, output with
-          | Absent, Absent -> previous
-          | (Invalid | Reported _), _ | Absent, (Invalid | Reported _) ->
-            { input; output; reasoning = Absent }))
+         (* Each reading is a snapshot, including a cache-only one. *)
+         { input = count fields "prompt_eval_count"
+         ; output = count fields "eval_count"
+         ; reasoning = Absent
+         })
   ;;
 
   let attach codec observed (response : Types.api_response) =

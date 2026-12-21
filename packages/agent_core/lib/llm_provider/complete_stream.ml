@@ -595,11 +595,9 @@ let complete_stream_http
         observed_usage := Usage.observe http_codec !observed_usage json
       in
       let parse_gemini = Gemini_wire.stream_parser ~on_usage_json in
-      let ollama_usage = ref None in
-      let on_ollama_usage json =
-        (* A new reading supersedes the previous frame even when the
-           decoder projects zero counts to an empty usage. *)
-        ollama_usage := None;
+      let ollama_reading = ref (None, None) in
+      let on_ollama_usage json ~usage ~cache_read =
+        ollama_reading := (usage, cache_read);
         on_usage_json json
       in
       let stream_timings = ref None in
@@ -1081,7 +1079,7 @@ let complete_stream_http
                        ?body_timeout:body_timeout_s
                        ~reader
                        ~on_line:(fun line ->
-                         let parsed = Ollama_wire.parse_ollama_ndjson_chunk ~on_usage_json:on_ollama_usage line in
+                         let parsed = Ollama_wire.parse_ollama_ndjson_chunk ~on_usage:on_ollama_usage line in
                          (match parsed with
                           | Ollama_wire.Ollama_chunk chunk
                             when chunk.oll_is_done
@@ -1104,9 +1102,6 @@ let complete_stream_http
                            | Ollama_wire.Ollama_chunk chunk ->
                              (match chunk.oll_timings with
                               | Some _ as t -> stream_timings := t
-                              | None -> ());
-                             (match chunk.oll_usage with
-                              | Some _ as u -> ollama_usage := u
                               | None -> ());
                              dispatch
                                (Streaming.ollama_chunk_to_events (get_state ()) chunk)
@@ -1429,20 +1424,12 @@ let complete_stream_http
       | Ok (Ok resp) ->
         observe_wire_once ();
         let latency_ms = latency_ms_int latency_counter in
-        (* Ollama done-chunk usage overrides the accumulated report; without a
-           done-chunk report, retain the response's reported usage or absence.
-           Preserve wire-reported KV-cache reuse count instead of erasing it. *)
+        (* Ollama reports whole readings. Keep usage and cache evidence
+           together even if a later frame only reports a duration. *)
         let resp =
           match config.kind with
           | Provider_config.Ollama ->
-            let usage =
-              match !ollama_usage with
-              | Some _ as u -> u
-              | None -> resp.usage
-            in
-            let reported_cache_read =
-              Option.bind !stream_timings (fun t -> t.Types.cache_n)
-            in
+            let usage, reported_cache_read = !ollama_reading in
             { resp with
               usage
             ; telemetry =

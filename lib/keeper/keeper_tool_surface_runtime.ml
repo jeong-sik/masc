@@ -1013,6 +1013,12 @@ module Make (Gate : GATE) = struct
       Keeper_discord_post_files.promoted ~base_path
         (Keeper_surface_post.Files (first, rest))
 
+  (* Approval, replay and the chat receipt must see the same generated blocks
+     as chat.postMessage, including any omission notice. *)
+  let slack_text_blocks ~mention_user_ids content =
+    Keeper_chat_slack.message_blocks_of_text ~mention_user_ids content
+    |> Keeper_chat_slack.limit_blocks_for_slack
+
   (* The blocks a Slack post carries. A message that shares files has no text
      of its own, so beside custom blocks its mentions and content go first as
      blocks; without custom blocks it carries none and they go in its comment.
@@ -1024,7 +1030,7 @@ module Make (Gate : GATE) = struct
       Keeper_chat_slack.message_blocks_of_text ~mention_user_ids content @ blocks
     | Keeper_surface_post.Slack_text_only, Some blocks -> blocks
     | Keeper_surface_post.Slack_text_only, None ->
-      Keeper_chat_slack.message_blocks_of_text ~mention_user_ids content
+      slack_text_blocks ~mention_user_ids content
 
   (* Only a message that shares files is counted here: chat.postMessage keeps
      49 blocks and says how many it left out (Keeper_chat_slack). *)
@@ -1147,7 +1153,7 @@ module Make (Gate : GATE) = struct
          | Some message -> Ok message
          | None ->
            let text = Keeper_secret_redaction.redact_text redaction (Keeper_ask_slack_message.text ask) in
-           Ok (text, Keeper_chat_slack.message_blocks_of_text ~mention_user_ids:[] text))
+           Ok (text, slack_text_blocks ~mention_user_ids:[] text))
     | Slack _ | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
       Error "the Slack question no longer matches the app's workspace or conversation"
 

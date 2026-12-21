@@ -1,5 +1,5 @@
 type t =
-  | Leaf of Yojson.Safe.t
+  | Leaf of { path : string; block : Yojson.Safe.t }
   | Layout of { label : string option; children : t list }
   | Container of { title : Yojson.Safe.t; subtitle : Yojson.Safe.t option; children : t list }
 
@@ -51,11 +51,51 @@ let array ~min ~max path key item =
 
 let heading_limit = 150
 
-let heading path item =
+let heading ~allow_mrkdwn path item =
+  let* () =
+    match field "type" item with
+    | Some (`String "plain_text") -> Ok ()
+    | Some (`String "mrkdwn") when allow_mrkdwn -> Ok ()
+    | Some _ | None ->
+      error (path ^ ".type")
+        (if allow_mrkdwn then "must be plain_text or mrkdwn" else "must be plain_text")
+  in
   match field "text" item with
   | Some (`String s) when String.trim s <> "" && String_util.utf8_length s <= heading_limit -> Ok item
   | Some _ | None ->
     error path (Printf.sprintf "needs text of 1 to %d characters" heading_limit)
+
+let container_title path block =
+  let* plain =
+    match field "title" block with
+    | Some title -> Result.map Option.some (heading ~allow_mrkdwn:false (path ^ ".title") title)
+    | None -> Ok None
+  in
+  match field "rich_text_title" block, plain with
+  | None, Some title -> Ok title
+  | None, None -> error path "needs a plain title or rich_text_title"
+  | Some rich, _ ->
+    let path = path ^ ".rich_text_title" in
+    match field "type" rich, field "elements" rich with
+    | Some (`String "rich_text"), Some (`List (_ :: _)) -> Ok rich
+    | Some (`String "rich_text"), _ -> error (path ^ ".elements") "needs a non-empty array"
+    | _ -> error (path ^ ".type") "must be rich_text"
+
+(* Older clients substitute these stable blocks for the grid. Validate
+   their types but keep this alternative out of the visible tree. *)
+let layout_fallback path block =
+  let path = path ^ ".fallback" in
+  let check path item =
+    let* kind = name path item in
+    match kind with
+    | "context" | "divider" | "header" | "image" | "rich_text" | "section" | "table" | "video" ->
+      Ok ()
+    | _ -> error (path ^ ".type") (Printf.sprintf "%S is not a layout fallback block" kind)
+  in
+  match field "fallback" block with
+  | None -> Ok ()
+  | Some (`List items) -> Result.map ignore (map_at path check items)
+  | Some _ -> error path "must be an array of blocks"
 
 let width path item =
   match field "width" item with
@@ -102,20 +142,16 @@ let rec parse position path kind block =
       | Some _ | None ->
         error (path ^ ".label") (Printf.sprintf "needs 1 to %d characters" heading_limit)
     in
+    let* () = layout_fallback path block in
     let* rows = array ~min:1 ~max:5 path "rows" block in
     let child = parse (next Grid) in
     let* tree = map_at (path ^ ".rows") (layout_row child) rows in
     Ok (Layout { label; children = List.concat tree })
   | (Root | Child _), "container" ->
-    let* title =
-      match field "rich_text_title" block, field "title" block with
-      | Some rich, _ when field "type" rich = Some (`String "rich_text") -> Ok rich
-      | None, Some title -> heading (path ^ ".title") title
-      | Some _, _ | None, None -> error path "needs a plain title or rich_text_title"
-    in
+    let* title = container_title path block in
     let* subtitle =
       match field "subtitle" block with
-      | Some item -> Result.map Option.some (heading (path ^ ".subtitle") item)
+      | Some item -> Result.map Option.some (heading ~allow_mrkdwn:true (path ^ ".subtitle") item)
       | None -> Ok None
     in
     let* blocks = array ~min:1 ~max:10 path "child_blocks" block in
@@ -124,13 +160,15 @@ let rec parse position path kind block =
       parse (next Panel) path kind item in
     let* children = map_at (path ^ ".child_blocks") child blocks in
     Ok (Container { title; subtitle; children })
-  | (Root | Child _ | Grandchild _), _ -> Ok (Leaf block)
+  | (Root | Child _ | Grandchild _), _ -> Ok (Leaf { path; block })
 
 let top path block =
   let* kind = name path block in
   parse Root path kind block
 
-let read = List.filter_map (fun block -> Result.to_option (top "block" block))
+let read blocks =
+  List.mapi (fun i block -> Result.to_option (top (index "blocks" i) block)) blocks
+  |> List.filter_map Fun.id
 
 type usage = { blocks : int; charts : int; markdown : int; table : int; data_table : int }
 
@@ -230,13 +268,13 @@ let account path usage block =
     Ok { usage with table }
   | Some _ | None -> Ok usage
 
-let rec count path usage node =
+let rec count usage node =
   let usage = { usage with blocks = usage.blocks + 1 } in
   match node with
-  | Leaf block -> account path usage block
+  | Leaf { path; block } -> account path usage block
   | Layout { children; _ } | Container { children; _ } ->
     List.fold_left (fun state child ->
-      let* usage = state in count path usage child) (Ok usage) children
+      let* usage = state in count usage child) (Ok usage) children
 
 let message_block_count blocks =
   let rec check i usage = function
@@ -244,7 +282,7 @@ let message_block_count blocks =
     | block :: rest ->
       let path = index "blocks" i in
       let* node = top path block in
-      let* usage = count path usage node in
+      let* usage = count usage node in
       check (i+1) usage rest
   in
   check 0 { blocks = 0; charts = 0; markdown = 0; table = 0; data_table = 0 } blocks

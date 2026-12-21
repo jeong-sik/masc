@@ -108,6 +108,11 @@ val message_blocks_of_text :
     subteam mentions intact). Ids must already have passed the surface-post
     validator. *)
 
+val limit_blocks_for_slack : Yojson.Safe.t list -> Yojson.Safe.t list
+(** Fit generated chat.postMessage blocks to the message limit, with a
+    final notice for omissions. Apply before approval. Explicit and file
+    posts must instead validate the entire list. *)
+
 val with_figures : figures:string list -> string -> string
 (** Append native tables and charts after Slack wire rendering. Figures
     containing link or invitation codes stay out of conversation. *)

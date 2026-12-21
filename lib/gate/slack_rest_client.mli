@@ -125,10 +125,10 @@ val send :
   string * (string * string) list * string ->
   (Masc_http_client.response, error) result
 (** The one way masc sends a Slack POST: [POST url] with [headers] and
-    [body]. A Web API call's [url] comes from {!Slack_web_method.url}. Every
-    Web API call of this module goes through it with [Wait_once]; the file
-    upload to the URL Slack names goes through it with [Return_at_once],
-    because that host is not the Web API. It waits only with a [clock]. A
+    [body]. A Web API call's [url] comes from {!Slack_web_method.url}. Web API
+    calls default to [Wait_once]. Use [Return_at_once] for a request whose
+    authorization must be checked for every attempt and for uploads to the
+    separate host Slack names. It waits only with a [clock]. A
     failure to reach Slack is [Network]; any HTTP answer, a last 429
     included, is [Ok], for the caller's parse to read. *)
 
@@ -190,6 +190,7 @@ val edit_message :
     [~blocks:settled_blocks] to replace interactive buttons). *)
 
 val post_message_body :
+  ?wait:rate_limit_wait ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -198,7 +199,7 @@ val post_message_body :
 (** [chat.postMessage] with a JSON body its caller built, such as the
     Keeper's blocks with a text fallback. [Some ts] names the posted message;
     [None] is a post Slack took without naming it. A missing [ok] is
-    [Other]. *)
+    [Other]. [wait] defaults to [Wait_once]. *)
 
 val delete_message :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->

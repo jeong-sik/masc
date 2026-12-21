@@ -90,7 +90,8 @@ let of_request ({ cause } : Keeper_request_failure.t) =
     | Server_not_initialized | Dispatch_unavailable | Keeper_meta_unresolved _
     | Keeper_not_registered _ | Turn_resources_unavailable _ | Runtime_selection_failed _
     | User_row_unpersisted _ -> Unavailable, No_evidence
+    | Reply_contract_rejected _ -> Unspecified, Uncertain
     | Core _ | Invocation_rejected _ | Chat_identity_mismatch
-    | Reply_contract_rejected _ | Raised _ -> Unspecified, No_evidence
+    | Raised _ -> Unspecified, No_evidence
   in
   notice reason prior

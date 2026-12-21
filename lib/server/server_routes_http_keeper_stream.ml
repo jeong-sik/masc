@@ -1299,8 +1299,6 @@ type canonical_reply_payload =
   ; poll_body : string
   }
 
-exception Canonical_reply_payload_rejected of canonical_reply_payload_error
-
 let canonical_reply_payload_error_to_string = function
   | Malformed_reply_json _ -> "keeper reply payload is not valid JSON"
   | Reply_payload_not_object -> "keeper reply payload must be a JSON object"
@@ -1528,8 +1526,17 @@ let persisted_reply_blocks ~reply ~turn_outcome media_blocks =
     | Keeper_turn_outcome.Terminal_effect_settled
     | Keeper_turn_outcome.No_visible_reply ), media_blocks -> media_blocks
 
+(* Only a canonical reply can supply a confirmed delivery target. An
+   unsuccessful later projection cannot undo the work it acknowledged. *)
+let projection_failure_issue (reply : canonical_reply_payload) =
+  let evidence = match reply.external_effect_target with
+    | Some _ -> Connector_laws.Committed
+    | None -> Connector_laws.Uncertain
+  in
+  Connector_laws.notice Unspecified evidence
+
 type keeper_stream_terminal_status =
-  | Stream_done
+  | Stream_done of canonical_reply_payload
   | Stream_error of Keeper_chat_notice.t
   | Stream_rejected of Keeper_chat_notice.t
 
@@ -1537,7 +1544,7 @@ type keeper_request_terminal_status =
   | Request_stream of keeper_stream_terminal_status
 
 let keeper_stream_terminal_status_to_string = function
-  | Stream_done -> "done"
+  | Stream_done _ -> "done"
   | Stream_error _ -> "error"
   | Stream_rejected _ -> "rejected"
 ;;
@@ -1547,7 +1554,7 @@ let keeper_request_terminal_status_to_string = function
 ;;
 
 let keeper_request_terminal_status_is_routine = function
-  | Request_stream Stream_done -> true
+  | Request_stream (Stream_done _) -> true
   | Request_stream (Stream_error _ | Stream_rejected _) -> false
 ;;
 
@@ -1709,6 +1716,13 @@ let canonical_user_attachment_ids (payload : keeper_chat_stream_request) =
 let tool_result_attachment_ids ~dated_store_root ~keeper_name ~execution_id =
   Server_tool_made_attachments.by_execution ~dated_store_root ~keeper_name [ execution_id ]
     execution_id
+
+(* The issue comes from this publisher, even when the journal failed to
+   append its row. A prior segment's last event cannot identify this turn. *)
+let publish_turn_failure events ~issue ~message outcome =
+  Keeper_chat_events.publish events Text_message_end;
+  Keeper_chat_events.publish events (Keeper_chat_events.event_error ~issue message);
+  outcome, Some issue
 
 (* [user_row_origin] and [submission] are required labelled arguments. Every
    caller presents the typed transcript provenance and execution ownership
@@ -2508,7 +2522,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                       in
                       stage_completion
                         (Completion_terminal
-                           { status = Stream_error Keeper_chat_notice.uncertain
+                           { status = Stream_error (projection_failure_issue canonical_reply)
                            ; body = persist_error
                            ; queued_outcome
                            });
@@ -2541,7 +2555,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                   | Some (Delivered _) | None ->
                       stage_completion
                         (Completion_terminal
-                           { status = Stream_done
+                           { status = Stream_done canonical_reply
                            ; body
                            ; queued_outcome
                            });
@@ -2841,7 +2855,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
       | `Worker_event _ -> bridge_state
     in
     match projection with
-    | `Client_disconnected -> None
+    | `Client_disconnected -> None, None
     | `Worker_event (Stream_event (stream_scope, evt)) ->
         consume_worker_events
           (publish_stream_events bridge_state
@@ -2915,16 +2929,10 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
         let err = redact_text err in
         quarantine_failed_stream bridge_state err;
         publish_terminal ~status:(Request_stream status) ~message:err ();
-        Keeper_chat_events.publish events Text_message_end;
-        Keeper_chat_events.publish events (Keeper_chat_events.event_error ~issue err);
-        queued_outcome
-    | `Completion (Completion_terminal { status = Stream_done; body; queued_outcome }) -> (
+        publish_turn_failure events ~issue ~message:err queued_outcome
+    | `Completion (Completion_terminal
+        { status = (Stream_done canonical_reply as status); queued_outcome; _ }) -> (
         try
-          let canonical_reply =
-            match canonical_reply_payload_of_body ~redact_text body with
-            | Ok canonical_reply -> canonical_reply
-            | Error error -> raise (Canonical_reply_payload_rejected error)
-          in
           let visible_reply = canonical_reply.visible_reply in
           let turn_outcome = canonical_reply.turn_outcome in
           let suppress_terminal_reply =
@@ -2977,25 +2985,18 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                 (Continuation_checkpoint
                    { message = visible_reply; request_id })
             end;
-          publish_terminal ~status:(Request_stream Stream_done) ();
+          publish_terminal ~status:(Request_stream status) ();
           Keeper_chat_events.publish events Text_message_end;
           Keeper_chat_events.publish events (Run_finished { run_id });
-          queued_outcome
+          queued_outcome, None
         with
         | Eio.Cancel.Cancelled _ as e -> raise e
-        | Canonical_reply_payload_rejected error ->
-            let message = canonical_reply_payload_error_to_string error in
-            publish_terminal ~status:(Request_stream (Stream_error Keeper_chat_notice.uncertain)) ~message ();
-            Keeper_chat_events.publish events Text_message_end;
-            Keeper_chat_events.publish events (Keeper_chat_events.event_error ~issue:Keeper_chat_notice.uncertain message);
-            Some (Failed { kind = Stream_projection_failed; detail = message })
         | exn ->
+            let issue = projection_failure_issue canonical_reply in
             let message = redact_text (Printexc.to_string exn) in
-            publish_terminal ~status:(Request_stream (Stream_error Keeper_chat_notice.uncertain)) ~message ();
-            Keeper_chat_events.publish events Text_message_end;
-            Keeper_chat_events.publish events
-              (Keeper_chat_events.event_error ~issue:Keeper_chat_notice.uncertain message);
-            Some (Failed { kind = Stream_projection_failed; detail = message }))
+            publish_terminal ~status:(Request_stream (Stream_error issue)) ~message ();
+            publish_turn_failure events ~issue ~message
+              (Some (Failed { kind = Stream_projection_failed; detail = message })))
   in
   match consume_worker_events (empty_keeper_stream_bridge_state ~generation:content_generation ()) with
   | outcome ->
@@ -3026,13 +3027,15 @@ let process_single_turn ~batch_binding ~user_row_origin ~submission
     ~message_id
     ~agent_name
     ~events
+  |> fst
 
 (* Durable queue state owns the yield. A display/transcript failure after a
    committed deferral cannot fail_running a Queued row; a stale binding on a
    still-Running row cannot hide a terminal checkpoint-admission failure. *)
-let operation_execution_of_outcome_with_ref ~failure_outcome_ref ~operation_state ~pending_continuation ~outcome ~delivery =
-  let failed ?outcome_ref kind detail =
-    Keeper_owner.Operation_failed { kind; detail; outcome_ref } in
+let operation_execution_of_outcome_with_ref ~failure_outcome_ref ~failure_issue
+    ~operation_state ~pending_continuation ~outcome ~delivery =
+  let failed ?outcome_ref ?issue kind detail =
+    Keeper_owner.Operation_failed { kind; detail; issue; outcome_ref } in
   match operation_state () with
   | Error detail -> failed Keeper_chat_operation.Store_unavailable detail
   | Ok Keeper_chat_operation.Queued ->
@@ -3044,7 +3047,7 @@ let operation_execution_of_outcome_with_ref ~failure_outcome_ref ~operation_stat
   | Ok (Keeper_chat_operation.Running _) ->
     (match outcome with
      | Some (Failed { kind; detail }) ->
-       failed ?outcome_ref:failure_outcome_ref (chat_operation_failure_kind_of_queued kind)
+       failed ?outcome_ref:failure_outcome_ref ?issue:failure_issue (chat_operation_failure_kind_of_queued kind)
          (queued_turn_failure_kind_to_string kind ^ ": " ^ detail)
      | None -> failed ?outcome_ref:failure_outcome_ref Keeper_chat_operation.Turn_invariant
          "Owner operation returned no terminal turn outcome"
@@ -3055,9 +3058,9 @@ let operation_execution_of_outcome_with_ref ~failure_outcome_ref ~operation_stat
   | Ok (Keeper_chat_operation.Succeeded _ | Keeper_chat_operation.Failed _ | Keeper_chat_operation.Cancelled _) ->
     failed Keeper_chat_operation.Turn_invariant "claimed operation was already terminal"
 
-let operation_execution_of_outcome ~operation_state ~pending_continuation ~outcome ~delivery =
+let operation_execution_of_outcome ~failure_issue ~operation_state ~pending_continuation ~outcome ~delivery =
   operation_execution_of_outcome_with_ref
-    ~failure_outcome_ref:None
+    ~failure_outcome_ref:None ~failure_issue
     ~operation_state
     ~pending_continuation
     ~outcome
@@ -3269,7 +3272,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
   let base_path = (Mcp_server.workspace_config state).base_path in
   fun ~sw ~keeper_name ~claim ->
   let failed ?outcome_ref kind detail =
-    Keeper_owner.Operation_failed { kind; detail; outcome_ref }
+    Keeper_owner.Operation_failed { kind; detail; issue = None; outcome_ref }
   in
   let execute_admitted admission_token =
     match claim () with
@@ -3467,14 +3470,13 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                      approval prompt names the tool's private arguments.
                      Recheck the installation and owner at every prompt. *)
                   let interactive_tool_approval () =
-                    match Slack_apps.bot_token_for ~keeper_name with
-                    | Ok current when String.equal current token ->
+                    match Slack_apps.open_keeper_bot ~keeper_name with
+                    | Some (bot, current) when String.equal current token ->
                       Slack_sender_access.may_post_approval
                         (Runtime_account_access.keeper_access_environment ())
-                        ~keeper:keeper_name
-                        ~app_workspace:(Slack_apps.workspace_id_for ~keeper_name)
+                        ~keeper:keeper_name ~app_workspace:(Some bot.team_id)
                         operation_payload.source.continuation_channel
-                    | Error _ | Ok _ -> false
+                    | None | Some _ -> false
                   in
                   fork_adapter (fun () ->
                     Keeper_chat_slack.adapter_loop
@@ -3674,7 +3676,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                or by exception, nothing can publish again, so the bus closes
                here and the adapter's read ends. A cancelled child cancels the
                adapter as well, so a cancelled close changes nothing. *)
-            let outcome =
+            let outcome, failure_issue =
               match run_turn () with
               | outcome ->
                 Keeper_chat_events.close events;
@@ -3694,6 +3696,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
               |> fun result -> Result.bind result (function Some operation -> Ok operation.Keeper_chat_operation.state
                 | None -> Error "claimed operation disappeared before settlement") in
             operation_execution_of_outcome_with_ref
+              ~failure_issue
               ~failure_outcome_ref:(Option.map Ids.Turn_ref.to_string !recorded_turn_ref)
               ~operation_state ~pending_continuation ~outcome ~delivery))))))
 
@@ -3809,18 +3812,20 @@ let on_operation_execution_settled ~base_path ~keeper_name ~claimed_operation_id
       let operation_id =
         Keeper_chat_operation.Operation_id.to_string operation.operation_id
       in
-      (match execution with
-       | Keeper_owner.Operation_failed { detail; _ } ->
-         Log.Keeper.warn ~keeper_name "keeper_chat_error incident_id=%s detail=%s"
-           operation_id (Keeper_secret_redaction.redact_text redaction detail)
-       | Keeper_owner.Operation_succeeded _ | Keeper_owner.Operation_deferred -> ());
+      let issue = match execution with
+        | Keeper_owner.Operation_failed { detail; issue; _ } ->
+          Log.Keeper.warn ~keeper_name "keeper_chat_error incident_id=%s detail=%s"
+            operation_id (Keeper_secret_redaction.redact_text redaction detail);
+          issue
+        | Keeper_owner.Operation_succeeded _ | Keeper_owner.Operation_deferred -> None
+      in
       let log_pending error =
         Log.Keeper.error ~keeper_name
           "chat operation projection pending operation=%s: %s"
           operation_id
           (Keeper_chat_failure_projection.error_to_string error) in
       let turn_failure_seq =
-        match Keeper_chat_failure_projection.persist ~base_path ~keeper_name operation with
+        match Keeper_chat_failure_projection.persist ?issue ~base_path ~keeper_name operation with
         | Error error -> log_pending error; None
         | Ok Not_failed -> None
         | Ok (Projected { transcript; journal }) ->
@@ -4408,6 +4413,8 @@ module For_testing = struct
   let turn_instructions_for_request = turn_instructions_for_request
   let direct_message_of_request = direct_message_of_request
   let canonical_reply_payload_of_body = canonical_reply_payload_of_body
+  let projection_failure_issue = projection_failure_issue
+  let publish_turn_failure = publish_turn_failure
   let direct_reply_terminal_error = direct_reply_terminal_error
   let persisted_reply_blocks = persisted_reply_blocks
   let queued_delivery_outcome_of_turn_ref =

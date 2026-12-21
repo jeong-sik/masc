@@ -148,7 +148,7 @@ let failed_kind (operation : Chat_operation.t) =
 
 let cancelled_by_turn =
   Owner.Operation_failed
-    { kind = Chat_operation.Turn_cancelled; detail = cancelled_message; outcome_ref = None }
+    { kind = Chat_operation.Turn_cancelled; detail = cancelled_message; issue = None; outcome_ref = None }
 ;;
 
 let interrupt_running owner id =
@@ -353,7 +353,7 @@ let test_reported_failure_closes_the_call_and_the_queue_moves () =
       Owner.Operation_failed
         { kind = Chat_operation.Turn_exception
         ; detail = "continuation could not be loaded"
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         })
     else Owner.Operation_succeeded { outcome_ref = "later" }
   in
@@ -674,7 +674,7 @@ let test_owned_input_wait ?response fixture () =
         | Consumed_input | Missing_retained | Corrupt_retained | Changed_retained | Foreign_scope ->
           ready := false;
           ignore (Eio.Promise.await hold);
-          Owner.Operation_failed {kind=Chat_operation.Turn_invariant;detail="fixture rejection observed";outcome_ref=None}
+          Owner.Operation_failed {kind=Chat_operation.Turn_invariant;detail="fixture rejection observed";issue = None; outcome_ref=None}
       end in
     let owner = start_owner ~sw ~path ~name ~runner:(runner ~ready execute) in
     owner_cell := Some owner;

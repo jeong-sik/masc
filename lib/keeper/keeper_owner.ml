@@ -186,6 +186,7 @@ type operation_execution =
   | Operation_failed of
       { kind : Chat_operation.failure_kind
       ; detail : string
+      ; issue : Connector_laws.issue option
       ; outcome_ref : string option
       }
 
@@ -1342,6 +1343,7 @@ let project_settled_after_recovery t settled =
                   (Operation_failed
                      { kind = failure.kind
                      ; detail = failure.detail
+                     ; issue = None
                      ; outcome_ref = failure.outcome_ref
                      })
             with
@@ -2214,7 +2216,7 @@ let start_impl
             fail_running_operation ~operation_id ~kind:Chat_operation.Turn_invariant
               ~detail:native_call_unknown_effect_success_detail
               ~outcome_ref:(Some outcome_ref))
-      | Some operation_id, Operation_failed { kind; detail; outcome_ref } ->
+      | Some operation_id, Operation_failed { kind; detail; outcome_ref; _ } ->
         let preparation = match preparation_wait with
           | None -> Ok None
           | Some intent ->
@@ -2328,7 +2330,7 @@ let start_impl
                     ( Operation_failed
                         { kind = Chat_operation.Interrupted_by_restart
                         ; detail = "Keeper owner is stopping"
-                        ; outcome_ref = None
+                        ; issue = None; outcome_ref = None
                         }
                     , Child_stopped_by_owner ))
                   else (
@@ -2342,7 +2344,7 @@ let start_impl
                 ( Operation_failed
                     { kind = Chat_operation.Interrupted_by_restart
                     ; detail = "Keeper owner stopped the active turn"
-                    ; outcome_ref = None
+                    ; issue = None; outcome_ref = None
                     }
                 , Child_stopped_by_owner )
               | exn when Keeper_registry_types.is_operator_interrupt exn ->
@@ -2354,30 +2356,30 @@ let start_impl
                 ( Operation_failed
                     { kind = Chat_operation.Turn_cancelled
                     ; detail = Keeper_registry_types.operator_interrupt_detail
-                    ; outcome_ref = None
+                    ; issue = None; outcome_ref = None
                     }
                 , Child_interrupted_by_operator )
               | Eio.Cancel.Cancelled cause ->
                 ( Operation_failed
                     { kind = Chat_operation.Turn_cancelled
                     ; detail = Printexc.to_string cause
-                    ; outcome_ref = None
+                    ; issue = None; outcome_ref = None
                     }
                 , Child_stopped_by_owner )
               | exn ->
                 ( Operation_failed
                     { kind = Chat_operation.Turn_exception
                     ; detail = Printexc.to_string exn
-                    ; outcome_ref = None
+                    ; issue = None; outcome_ref = None
                     }
                 , Child_raised )
             in
             let execution = match execution with
-              | Operation_failed {kind; detail; outcome_ref=None} ->
+              | Operation_failed ({outcome_ref=None; _} as failed) ->
                 (match Keeper_turn_preview_owner.observed_turn_ref observation with
                  | None -> execution
                  | Some turn_ref -> Operation_failed
-                     {kind; detail; outcome_ref=Some (Ids.Turn_ref.to_string turn_ref)})
+                     {failed with outcome_ref=Some (Ids.Turn_ref.to_string turn_ref)})
               | Operation_failed {outcome_ref=Some _; _}
               | Operation_deferred | Operation_succeeded _ -> execution in
             let ended =
@@ -3693,8 +3695,16 @@ let start_impl
                       | [] -> Some execution
                       | first :: _ ->
                         match first.Chat_operation.state with
-                        | Failed { failure; _ } -> Some (Operation_failed
-                            {kind=failure.kind; detail=failure.detail; outcome_ref=failure.outcome_ref})
+                        | Failed { failure; _ } ->
+                          (* The store owns the verdict. Only the child that
+                             produced this failure can supply its turn notice. *)
+                          let issue = match execution with
+                            | Operation_failed failed when failed.kind = failure.kind -> failed.issue
+                            | Operation_failed _ | Operation_succeeded _ | Operation_deferred -> None
+                          in
+                          Some (Operation_failed
+                            { kind = failure.kind; detail = failure.detail; issue
+                            ; outcome_ref = failure.outcome_ref })
                         | Succeeded {outcome_ref;_} -> Some (Operation_succeeded {outcome_ref})
                         | Queued | Cancelled _ -> Some Operation_deferred
                         | Running _ -> None in

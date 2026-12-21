@@ -1,14 +1,6 @@
 (** Tests for Backend: OCaml 5.x Eio-native storage backend *)
 
-let with_store f =
-  Eio_main.run @@ fun env ->
-  let fs = Eio.Stdenv.fs env in
-  Workspace_core.with_scratch_config ~fs @@ fun config ->
-  match config.backend with
-  | Workspace_core.FileSystem backend -> f ~fs ~config backend
-  | Workspace_core.Memory _ -> Alcotest.fail "expected a file-backed store"
-
-let with_eio_env f = with_store (fun ~fs:_ ~config:_ backend -> f backend)
+open Backend_store_fixture
 
 (** Test basic set/get operations *)
 let test_set_get () =
@@ -126,10 +118,6 @@ let test_recursive_prefix_get_all () =
       Alcotest.(check bool) "session key present" true
         (List.mem "mission-sessions:ts-2:session.json" keys)
   | Error _ -> Alcotest.fail "recursive list_keys failed"
-
-let require = function
-  | Ok value -> value
-  | Error error -> Alcotest.fail (Backend.show_error error)
 
 let test_partial_view_then_all () =
   let module Store = Backend.FileSystem in
@@ -388,155 +376,6 @@ let test_legacy_read_during_append () =
         expect_busy (read ())));
   Alcotest.(check string) "can read after writer closed" "1\n" (require (read ()))
 
-let observe_fs ?(on_read=ignore) ?(input=Fun.id) ?(opened=ignore) ?(writing=ignore)
-    ?(publishing=ignore) fs : Eio.Fs.dir_ty Eio.Path.t =
-  let rec observe : 'a. ([> Eio.Fs.dir_ty ] as 'a) Eio.Resource.t -> 'a Eio.Resource.t =
-    fun (Eio.Resource.T (dir, ops)) ->
-      let module Dir = (val Eio.Resource.get ops Eio.Fs.Pi.Dir) in
-      let module Observed = struct
-        include Dir
-        let open_dir dir ~sw path =
-          observe (Dir.open_dir dir ~sw path)
-        let rename dir old_path new_dir new_path =
-          publishing new_path;
-          Dir.rename dir old_path new_dir new_path
-        let open_out dir ~sw ~append ~create path =
-          let flow = Dir.open_out dir ~sw ~append ~create path in
-          writing path;
-          flow
-        let open_in dir ~sw path =
-          let flow = Dir.open_in dir ~sw (input path) in
-          opened path;
-          flow
-        let read_dir dir path =
-          on_read path;
-          Dir.read_dir dir path
-      end in
-      Eio.Resource.T (dir, Eio.Resource.handler
-        (Eio.Resource.H (Eio.Fs.Pi.Dir, (module Observed)) :: Eio.Resource.bindings ops))
-  in
-  let dir, prefix = fs in
-  observe dir, prefix
-
-let test_failed_transform_keeps_absence () =
-  let module Store = Backend.FileSystem in
-  with_eio_env @@ fun db ->
-  (match Store.atomic_update db "absent" ~f:(fun _ -> raise Exit) with
-   | Error (Backend.IOError _) -> ()
-   | _ -> Alcotest.fail "missing transform failure");
-  Alcotest.(check bool) "failed transform cannot create a row" false (Store.exists db "absent")
-
-let test_empty_transform_input () =
-  let module Store = Backend.FileSystem in
-  with_eio_env @@ fun db ->
-  let transform = function None -> "absent" | Some "" -> "empty" | Some text -> text in
-  Store.set db "zero" "" |> require;
-  Alcotest.(check string) "an empty value exists" "empty"
-    (require (Store.atomic_update db "zero" ~f:transform));
-  Alcotest.(check string) "only absence maps to None" "absent"
-    (require (Store.atomic_update db "new" ~f:transform))
-
-let test_update_preserves_open_reader () =
-  let module Store = Backend.FileSystem in
-  with_store @@ fun ~fs:_ ~config db ->
-  let path = Filename.concat config.backend_config.base_path "record" in
-  Store.set db "record" "original" |> require;
-  In_channel.with_open_bin path @@ fun old ->
-  let transform = function
-    | Some "original" -> "replacement"
-    | _ -> Alcotest.fail "incomplete transform input"
-  in
-  ignore (Store.atomic_update db "record" ~f:transform |> require);
-  Alcotest.(check string) "open reader retains original" "original" (In_channel.input_all old);
-  Alcotest.(check string) "later reader sees replacement" "replacement" (require (Store.get db "record"))
-
-let test_staging_is_owned () =
-  let module Store = Backend.FileSystem in
-  with_store @@ fun ~fs:_ ~config db ->
-  let stage = Filename.concat config.backend_config.base_path "entry.tmp-atomic" in
-  Out_channel.with_open_bin stage (fun channel -> output_string channel "other writer");
-  Store.set db "entry" "value" |> require;
-  Alcotest.(check string) "unrelated stage left alone" "other writer"
-    (In_channel.with_open_bin stage In_channel.input_all)
-
-let test_create_cannot_overwrite () =
-  let module Store = Backend.FileSystem in
-  with_store @@ fun ~fs ~config winner ->
-  let published = ref false in
-  let writing _ =
-    if not !published then (
-      Store.set winner "entry" "winner" |> require;
-      published := true)
-  in
-  let rival = Store.create ~fs:(observe_fs ~writing fs) config.backend_config in
-  let result = Store.set_if_not_exists rival "entry" "rival" in
-  Alcotest.(check bool) "raced a publication" true !published;
-  (match result with
-   | Error (Backend.AlreadyExists _) -> ()
-   | Error error -> Alcotest.fail (Backend.show_error error)
-   | Ok _ -> Alcotest.fail "created over an existing value");
-  Alcotest.(check string) "winner unchanged" "winner" (require (Store.get winner "entry"));
-  Alcotest.(check (list string)) "no abandoned stages" [ "entry" ]
-    (Array.to_list (Sys.readdir config.backend_config.base_path))
-
-let test_update_cleanup_on_failure () =
-  let module Store = Backend.FileSystem in
-  with_store @@ fun ~fs:_ ~config db ->
-  Store.set db "entry" "original" |> require;
-  (match Store.atomic_update db "entry" ~f:(fun _ -> raise (Eio.Cancel.Cancelled Exit)) with
-   | exception Eio.Cancel.Cancelled Exit -> ()
-   | _ -> Alcotest.fail "cancelled transform returned");
-  Alcotest.(check string) "original survived" "original" (require (Store.get db "entry"));
-  let stages = Sys.readdir config.backend_config.base_path |> Array.to_list
-      |> List.filter (String.ends_with ~suffix:Backend_file_key.staging_suffix) in
-  Alcotest.(check (list string)) "no pending writes" [] stages
-
-let test_publish_failure_preserves_original () =
-  let module Store = Backend.FileSystem in
-  with_store @@ fun ~fs ~config reader ->
-  Store.set reader "entry" "original" |> require;
-  let publishing path = raise (Unix.Unix_error (Unix.ENOSPC, "rename", path)) in
-  let db = Store.create ~fs:(observe_fs ~publishing fs) config.backend_config in
-  let failed = function
-    | Error (Backend.IOError _) -> ()
-    | Error e -> Alcotest.fail (Backend.show_error e)
-    | Ok _ -> Alcotest.fail "publication reported success"
-  in
-  failed (Store.set db "entry" "plain");
-  failed (Store.set_with_file_version db "entry" "versioned");
-  failed (Store.atomic_update db "entry" ~f:(fun _ -> "updated"));
-  Alcotest.(check string) "previous contents survive every failure" "original"
-    (require (Store.get reader "entry"));
-  let stages = Sys.readdir config.backend_config.base_path |> Array.to_list
-      |> List.filter (String.ends_with ~suffix:Backend_file_key.staging_suffix) in
-  Alcotest.(check (list string)) "all staged data reclaimed" [] stages
-
-let test_concurrent_transforms () =
-  let module Store = Backend.FileSystem in
-  with_store @@ fun ~fs ~config first ->
-  let second = Store.create ~fs config.backend_config in
-  Eio.Switch.run @@ fun sw ->
-  let entered, signal = Eio.Promise.create () in
-  let resume, release = Eio.Promise.create () in
-  let one = Eio.Fiber.fork_promise ~sw (fun () ->
-    Store.atomic_update first "count" ~f:(fun initial ->
-      Eio.Promise.resolve signal ();
-      Eio.Promise.await resume;
-      match initial with None -> "first" | Some _ -> "unexpected") |> require)
-  in
-  Eio.Promise.await entered;
-  let two = Eio.Fiber.fork_promise ~sw (fun () ->
-    Store.atomic_update second "count" ~f:(function
-      | Some text -> text ^ " then second"
-      | None -> "lost first update") |> require)
-  in
-  Eio.Promise.resolve release ();
-  Alcotest.(check string) "created once" "first" (Eio.Promise.await_exn one);
-  Alcotest.(check string) "second transform read the committed value" "first then second"
-    (Eio.Promise.await_exn two);
-  Alcotest.(check string) "both effects visible" "first then second"
-    (require (Store.get first "count"))
-
 let test_cancelled_writer_has_no_hold () =
   let module Store = Backend.FileSystem in
   with_store @@ fun ~fs ~config _ ->
@@ -645,25 +484,9 @@ let test_directory_changes () =
   | exception Eio.Cancel.Cancelled Exit -> ()
   | _ -> Alcotest.fail "cancelled listing returned normally"
 
-(** Test set_if_not_exists *)
-let test_set_if_not_exists () =
-  with_eio_env @@ fun backend ->
-  let key = "exclusive:key" in
-
-  (* First set should succeed *)
-  (match Backend.FileSystem.set_if_not_exists backend key "first" with
-   | Ok true -> ()
-   | _ -> Alcotest.fail "first set_if_not_exists should succeed");
-
-  (* Second set should fail with AlreadyExists *)
-  match Backend.FileSystem.set_if_not_exists backend key "second" with
-  | Error (Backend.AlreadyExists _) -> ()
-  | _ -> Alcotest.fail "second set_if_not_exists should fail"
-
 (** Test Memory backend basic operations *)
 let test_memory_backend () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Eio_main.run @@ fun _ ->
   let backend = Backend.Memory.create () in
 
   (* Set value *)
@@ -766,17 +589,7 @@ let () =
       Alcotest.test_case "cancelled writer has no hold observation" `Quick test_cancelled_writer_has_no_hold;
       Alcotest.test_case "cancelled legacy lookup" `Quick test_cancelled_legacy_read;
     ];
-    "publication", [
-      Alcotest.test_case "failure preserves absence" `Quick test_failed_transform_keeps_absence;
-      Alcotest.test_case "empty is not absent" `Quick test_empty_transform_input;
-      Alcotest.test_case "open readers keep the previous value" `Quick test_update_preserves_open_reader;
-      Alcotest.test_case "do not overwrite another stage" `Quick test_staging_is_owned;
-      Alcotest.test_case "create cannot replace" `Quick test_create_cannot_overwrite;
-      Alcotest.test_case "failed rename preserves original and cleans stage" `Quick test_publish_failure_preserves_original;
-      Alcotest.test_case "independent transforms preserve both updates" `Quick test_concurrent_transforms;
-      Alcotest.test_case "cancelled transform preserves the original" `Quick test_update_cleanup_on_failure;
-      Alcotest.test_case "set_if_not_exists" `Quick test_set_if_not_exists;
-    ];
+    "publication", Backend_publication_cases.cases;
     "memory", [
       Alcotest.test_case "memory backend" `Quick test_memory_backend;
     ];

@@ -275,9 +275,17 @@ module FileSystem = struct
     | Some leaf -> leaf
     | None -> invalid_arg "invalid backend leaf"
 
-  let remove_stage path =
+  let still_names_file flow path =
+    let held = Eio.File.stat flow in
+    match Eio.Path.stat ~follow:false path with
+    | actual ->
+        actual.kind = `Regular_file && actual.dev = held.dev && actual.ino = held.ino
+        && actual.nlink = 1L
+    | exception Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) -> false
+
+  let remove_stage flow path =
     Eio.Cancel.protect (fun () ->
-      try Eio.Path.unlink path with
+      try if still_names_file flow path then Eio.Path.unlink path with
       | Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) -> ()
       | Eio.Cancel.Cancelled _ as exn -> raise exn
       | exn -> Log.Backend.warn "backend: cannot remove stage: %s" (Printexc.to_string exn))
@@ -287,37 +295,47 @@ module FileSystem = struct
      remains the ordinary staging location. If another writer already
      owns it, choose a fresh sibling. Never follow a stage link or replace
      a directory. *)
-  let publish ~mode ~capture_version ~key ~parent ~leaf value =
+  let publish ?input ~mode ~capture_version ~key ~parent ~leaf value =
     let path = Eio.Path.(parent / leaf) in
+    let commit stage tmp version =
+      match mode with
+      | Replace ->
+          Eio.Path.rename tmp path;
+          Ok version
+      | Create ->
+          match Fs_compat_internal.Atomic_write.publish_staged_sibling_exclusive
+                  ~parent ~staging:(checked_leaf stage) ~target:(checked_leaf leaf) with
+          | () -> Ok version
+          | exception Unix.Unix_error (Unix.EEXIST, _, _) -> Error (AlreadyExists key)
+    in
     let rec attempt stage =
       let tmp = Eio.Path.(parent / stage) in
       let opened = ref false in
-      match
-        let version = Eio.Path.with_open_out ~create:(`Exclusive 0o600) tmp (fun flow ->
-          opened := true;
-          write_payload ~capture_version flow value)
-        in
-        Eio.Fiber.check ();
-        match mode with
-        | Replace ->
-            Eio.Path.rename tmp path;
-            Ok version
-        | Create ->
-            (match Fs_compat_internal.Atomic_write.publish_staged_sibling_exclusive
-                     ~parent ~staging:(checked_leaf stage) ~target:(checked_leaf leaf) with
-             | () -> Ok version
-             | exception Unix.Unix_error (Unix.EEXIST, _, _) -> Error (AlreadyExists key))
-      with
-      | Ok _ as result -> result
-      | Error _ as error -> remove_stage tmp; error
+      let write flow =
+        opened := true;
+        (* Keep the descriptor open through publication or cleanup. A moved
+           file cannot give its inode to the new occupant of the name. *)
+        let committed = ref false in
+        Fun.protect ~finally:(fun () -> if not !committed then remove_stage flow tmp)
+          (fun () ->
+            let version = write_payload ~capture_version flow value in
+            Eio.Fiber.check ();
+            if not (still_names_file flow tmp) then
+              Error (IOError "backend stage changed during write")
+            else if Option.fold ~none:false
+                ~some:(fun held -> not (still_names_file held path)) input then
+              Error (IOError "backend value changed during transform")
+            else
+              let* version = commit stage tmp version in
+              committed := true;
+              Ok version)
+      in
+      match Eio.Path.with_open_out ~create:(`Exclusive 0o600) tmp write with
+      | result -> result
       | exception Eio.Io (Eio.Fs.E (Eio.Fs.Already_exists _), _) when not !opened ->
           (match Eio.Path.kind ~follow:false tmp with
            | `Regular_file | `Not_found -> attempt (private_stage ())
            | _ -> Error (IOError "reserved staging path is not a regular file"))
-      | exception exn ->
-          let bt = Printexc.get_raw_backtrace () in
-          if !opened then remove_stage tmp;
-          Printexc.raise_with_backtrace exn bt
     in
     attempt (if capture_version then private_stage () else leaf ^ Key.staging_suffix)
 
@@ -681,15 +699,25 @@ module FileSystem = struct
       in
       File_lock_eio.with_lock_canonical_observed ?clock:t.clock
         ~caller:"backend_eio" canonical (fun () ->
-          let* previous =
-            match Eio.Path.kind ~follow:false path with
-            | `Not_found -> Ok None
-            | `Regular_file -> Ok (Some (Eio.Path.load path))
-            | _ -> Error (InvalidKey "update requires a regular file")
+          let apply ?input mode previous =
+            let next = f previous in
+            let* _ = publish ?input ~mode ~capture_version:false ~key ~parent ~leaf next in
+            Ok next
           in
-          let next = f previous in
-          let* _ = publish ~mode:Replace ~capture_version:false ~key ~parent ~leaf next in
-          Ok next))
+          match Eio.Path.kind ~follow:false path with
+          | `Not_found ->
+              (* A concurrent creator can win while the transform runs.
+                 The transform need not be replayable. *)
+              apply Create None
+          | `Regular_file ->
+              (* Keep the original read/write access check. [Never] opens
+                 without creating or truncating the file. *)
+              Eio.Path.with_open_out ~create:`Never path (fun flow ->
+                let previous = Eio.Buf_read.parse_exn ~max_size:Sys.max_string_length
+                    Eio.Buf_read.take_all flow in
+                if still_names_file flow path then apply ~input:flow Replace (Some previous)
+                else Error (IOError "backend value changed during read"))
+          | _ -> Error (InvalidKey "update requires a regular file")))
 
   (** {2 Health Check} *)
 

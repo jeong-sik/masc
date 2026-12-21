@@ -90,9 +90,11 @@ val run :
     1. Create {!Slack_gateway_state.t} with [trigger_policy]. [trigger_policy] is read
        again before every step, so an operator changing it takes effect on the
        next inbound message rather than at the next reconnect.
-    2. [Apps_connections_open] effect → {!Slack_rest_client.send} with the
-       app token → fresh WSS URL → {!Discord_wss_connection.connect}. A
-       failure that does not pass ({!Slack_app.retryable}) closes the app.
+    2. [Apps_connections_open] consumes the single-use URL supplied by a
+       live save for the first connection. Startup from disk and every
+       subsequent attempt call {!Slack_rest_client.send} with the app token
+       for a fresh WSS URL before {!Discord_wss_connection.connect}. A
+       non-retryable failure ({!Slack_app.retryable}) closes the app.
     3. Reader fiber on the connection's session switch: [read] →
        [Slack_gateway_state.parse_envelope] → [Envelope_received] → [step] →
        run effects ([Send_ack] via [send_text], [Emit_event] via [on_event]).

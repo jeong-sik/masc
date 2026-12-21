@@ -18,38 +18,35 @@ let turn_refs turns_path =
   |> Result.map_error Private_jsonl_scan.error_to_string
 ;;
 
-(* The line a Librarian holds before it reads anything, the one production
-   writes for a new turn log. Reading checks the file's id, offset 0 and the
-   covered mark. It does not look at [snapshot] or [revision], which name
-   Memory, and this export reads no Memory. Used only when the commit log
-   names no position in this turn log. *)
+(* Reading takes only the file id, the offset, the covered mark and how far
+   the last unit was read from the line it starts at ({!Librarian_cursor}).
+   The other fields name Memory, and this export reads no Memory. *)
+let no_memory = Agent_core.Checkpoint_objects.digest_of_bytes ""
+
+(* The line production writes for a new turn log. *)
 let started ({ id; at; mark } : Turn_store.start) =
   Librarian_log.Started
-    { at
-    ; turn_log = id
-    ; snapshot = Agent_core.Checkpoint_objects.digest_of_bytes ""
+    { at; turn_log = id; snapshot = no_memory; revision = 0; turn_log_offset = 0; covered = mark }
+;;
+
+(* The line a Librarian's skip of [line] writes: reading stands just past
+   it, with [line] read whole and the stores at [covered]
+   ({!Librarian_store.commit_skip}). *)
+let skipped ({ id; at; mark = _ } : Turn_store.start) ~line ~past_line ~covered hole =
+  Librarian_log.Committed
+    { seq = 0
+    ; at
+    ; basis = no_memory
+    ; after = no_memory
     ; revision = 0
-    ; turn_log_offset = 0
-    ; covered = mark
+    ; cause = Skip { hole }
+    ; effects = Librarian_effects.empty
+    ; turn_log = id
+    ; turn_log_offset = past_line
+    ; covers_through = Through { line; within = Whole }
+    ; covered
+    ; working_state = None
     }
-;;
-
-(* The oldest line the commit log keeps for [log_id]. Reading starts there,
-   where the current Librarian started: a line before it, such as a reset
-   an operator passed, is not read again, and units before it are not
-   exported. *)
-let first_line log_path ~log_id =
-  Librarian_log_store.fold log_path ~init:None ~f:(fun first (scanned : Librarian_log_store.scanned) ->
-    match first, scanned.line with
-    | Some _, (Ok (Started _ | Committed _) | Error (_ : Librarian_log_store.undecodable)) -> first
-    | None, Error (_ : Librarian_log_store.undecodable) -> None
-    | None, (Ok (Started { turn_log; _ } | Committed { turn_log; _ }) as line) ->
-      if Turn_log.Log_id.equal turn_log log_id then Result.to_option line else None)
-  |> Result.map_error Private_jsonl_scan.error_to_string
-;;
-
-let offset_of : Librarian_log.line -> int = function
-  | Started { turn_log_offset; _ } | Committed { turn_log_offset; _ } -> turn_log_offset
 ;;
 
 let input_fault_text : Librarian_unit.input_fault -> string = function
@@ -64,19 +61,40 @@ let read_error_text : Librarian_unread.read_error -> string = function
   | Unread { detail } -> detail
 ;;
 
-type stop =
-  | Whole_log
-  | Stopped_at of string
-  (** Reading stops at a line a Librarian passes only with an operator's
-      skip. The units after it are not in the file. *)
+(* A line reading stops at, which a Librarian passes only with an
+   operator's skip. *)
+type passed =
+  | Reset_passed of { line : int } (** An unannounced reset. *)
+  | Line_passed of { offset : int } (** A line that does not read. *)
 
-let stop_of : Librarian_unread.stop -> stop = function
-  | Log_end -> Whole_log
-  | Limit_reached -> Stopped_at "limit reached"
-  | Unannounced_reset { line; past_line = _; before = _; after = _ } ->
-    Stopped_at (Printf.sprintf "unannounced reset at %d" line)
-  | Unreadable_line { offset; past_line = _; from = _; sha = _; reason = _ } ->
-    Stopped_at (Printf.sprintf "unreadable line at %d" offset)
+let passed_json = function
+  | Reset_passed { line } -> `Assoc [ "unannounced_reset", `Int line ]
+  | Line_passed { offset } -> `Assoc [ "unreadable_line", `Int offset ]
+;;
+
+(* Every unit from the log start. At a line reading stops at, it goes on
+   from the line a skip of it writes: past an unannounced reset with the
+   stores where the reset left them, past an unreadable line with the stores
+   where the units before it ended. The line is recorded. Each pass moves
+   past a line break, so reading ends. *)
+let rec read_all ~turns_path start line spans passed =
+  let* { spans = more; stop; bytes = _ } =
+    Librarian_unread.read ~turns_path ~until:To_end line |> Result.map_error read_error_text
+  in
+  let spans = List.rev_append more spans in
+  match stop with
+  | Log_end -> Ok (List.rev spans, List.rev passed)
+  | Limit_reached -> Error "reading stopped at a limit it was not given"
+  | Unannounced_reset { line; past_line; before; after } ->
+    read_all ~turns_path start
+      (skipped start ~line ~past_line ~covered:after (Unknown_span { before; after }))
+      spans
+      (Reset_passed { line } :: passed)
+  | Unreadable_line { offset; past_line; from; sha; reason = _ } ->
+    read_all ~turns_path start
+      (skipped start ~line:offset ~past_line ~covered:from (Line_unreadable { offset; sha }))
+      spans
+      (Line_passed { offset } :: passed)
 ;;
 
 type shown =
@@ -84,15 +102,18 @@ type shown =
   | Unreadable
   | Unread
 
+(* A turn's unit also names where the turn opened, so a probe's turn is
+   placed before the resets announced inside it (RFC §5.1). *)
 let unit_row ~stores ~refs index (span : Librarian_unread.span) =
-  let turn_ref =
+  let opened, turn_ref =
     match span.source with
-    | Turn { turn; _ } -> Int_map.find_opt turn refs
-    | Announced_reset _ -> None
+    | Turn { turn; _ } -> `Int turn, Int_map.find_opt turn refs
+    | Announced_reset _ -> `Null, None
   in
   let identity =
     [ "index", `Int index
     ; "line", `Int span.line
+    ; "opened_line", opened
     ; "at", `Float span.at
     ; ( "turn_ref"
       , match turn_ref with
@@ -124,7 +145,6 @@ let count tally = function
   | Unread -> { tally with unread = tally.unread + 1 }
 ;;
 
-(* [Ok (summary, stop)]. A [Stopped_at] file holds a prefix of the log. *)
 let units place ~out =
   let stores : Librarian_unit_content.stores =
     { session_dir = (fun ~session -> Keeper_types_support.keeper_session_dir place.config session)
@@ -134,18 +154,9 @@ let units place ~out =
   in
   let turns_path = place.turns_path in
   let* start = log_start turns_path in
-  let* first = first_line (commit_log_path place) ~log_id:start.id in
-  let from, line =
-    match first with
-    | Some line -> "commit_log", line
-    | None -> "log_start", started start
-  in
-  let* { spans; stop; bytes = _ } =
-    Librarian_unread.read ~turns_path ~until:To_end line |> Result.map_error read_error_text
-  in
+  let* spans, passed = read_all ~turns_path start (started start) [] [] in
   (* Read after the units, so every [Opened] they name is in the map. *)
   let* refs = turn_refs turns_path in
-  let stop = stop_of stop in
   let* tally =
     write_private out (fun channel ->
       write_row channel
@@ -153,8 +164,6 @@ let units place ~out =
             [ "schema", `String Keeper_knowledge_contract.units_schema
             ; "keeper", `String place.keeper
             ; "log_id", `String (Turn_log.Log_id.to_string start.id)
-            ; "from", `String from
-            ; "from_offset", `Int (offset_of line)
             ]);
       let units, tally =
         List.fold_left
@@ -168,19 +177,10 @@ let units place ~out =
       (* Written last, so a file cut before it is refused when read. *)
       write_row channel
         (`Assoc
-            [ ( "end"
-              , `Assoc
-                  [ "units", `Int units
-                  ; ( "stop"
-                    , match stop with
-                      | Whole_log -> `String "log_end"
-                      | Stopped_at where -> `String where )
-                  ] )
-            ]);
+            [ "end", `Assoc [ "units", `Int units; "passed", `List (List.map passed_json passed) ] ]);
       Ok tally)
   in
   Ok
-    ( Printf.sprintf "units %d (%d lack parts), unreadable %d, unread %d" tally.shown tally.lacking
-        tally.unreadable tally.unread
-    , stop )
+    (Printf.sprintf "units %d (%d lack parts), unreadable %d, unread %d, lines passed %d" tally.shown
+       tally.lacking tally.unreadable tally.unread (List.length passed))
 ;;

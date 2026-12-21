@@ -48,13 +48,14 @@ let list_field name json =
   | (_ : Yojson.Safe.t) -> Error (name ^ " is not a list")
 ;;
 
+(* The items, or the first error in list order. *)
 let all results =
-  List.fold_right
-    (fun result acc ->
-       let* items = acc in
-       let* item = result in
-       Ok (item :: items))
-    results (Ok [])
+  let rec go items = function
+    | [] -> Ok (List.rev items)
+    | Ok item :: rest -> go (item :: items) rest
+    | Error detail :: (_ : (_, string) result list) -> Error detail
+  in
+  go [] results
 ;;
 
 let read_file path =

@@ -14,8 +14,7 @@
     that exists is refused, and a failed run leaves no output. Output files
     hold conversation content and belong in the operator's private
     evaluation directory. Standard output carries counts only. Exit 0: done.
-    1: failed. 2: usage. 3: [units] stopped before the log's end, so the file
-    holds a prefix. *)
+    1: failed. 2: usage. *)
 
 open Masc
 
@@ -113,16 +112,9 @@ let () =
   | Units ->
     no_positional ();
     let keeper = need "--keeper" in
-    (match
-       with_workspace (need "--base-path") (fun config ->
-         Keeper_knowledge_units.units (Keeper_knowledge_export.place ~config ~keeper) ~out)
-     with
-     | Ok (summary, Keeper_knowledge_units.Whole_log) -> print_endline summary
-     | Ok (summary, Keeper_knowledge_units.Stopped_at where) ->
-       print_endline summary;
-       prerr_endline ("stopped at " ^ where ^ ": the file holds the units before it");
-       exit 3
-     | Error detail -> finish (Error detail))
+    finish
+      (with_workspace (need "--base-path") (fun config ->
+         Keeper_knowledge_units.units (Keeper_knowledge_export.place ~config ~keeper) ~out))
   | Received ->
     if List.is_empty positional then fail_usage "received needs at least one TURN_REF";
     let keeper = need "--keeper" in

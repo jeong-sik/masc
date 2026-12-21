@@ -5,6 +5,7 @@
 open Keeper_knowledge_json
 open Keeper_knowledge_contract
 open Keeper_knowledge_case
+open Keeper_knowledge_evidence
 
 let contract_path = "../benchmarks/keeper_knowledge/contract.json"
 
@@ -94,11 +95,11 @@ let rule () =
 
 let codex = "codex-cli test"
 
-(* Thirty units; unit [i] is at line [100 * i] and belongs to turn [t<i>].
-   Every probe asks at turn [t20]. *)
+(* Thirty units; unit [i] closes turn [t<i>] at line [100 * (i + 1)], and
+   the turn opened 50 bytes before. Every probe asks at turn [t20]. *)
 let unit_count = 30
 let probe_turn = "t20"
-let line_of index = 100 * index
+let line_of index = 100 * (index + 1)
 
 type run =
   { dir : string
@@ -155,18 +156,28 @@ let probe_rows =
   ]
 ;;
 
+let turn_unit ~index ~line ~turn =
+  `Assoc
+    [ "index", `Int index
+    ; "line", `Int line
+    ; "opened_line", `Int (line - 50)
+    ; "turn_ref", `String turn
+    ]
+;;
+
+let units_file ?count units =
+  (`Assoc [ "schema", `String units_schema ] :: units)
+  @ [ `Assoc
+        [ ( "end"
+          , `Assoc [ "units", `Int (Option.value count ~default:(List.length units)); "passed", `List [] ] )
+        ]
+    ]
+;;
+
+let plain_units = List.init unit_count (fun index -> turn_unit ~index ~line:(line_of index) ~turn:(Printf.sprintf "t%d" index))
+
 let unit_rows ~ending =
-  (`Assoc [ "schema", `String units_schema ]
-   :: List.init unit_count (fun index ->
-     `Assoc
-       [ "index", `Int index
-       ; "line", `Int (line_of index)
-       ; "turn_ref", `String (Printf.sprintf "t%d" index)
-       ]))
-  @
-  if ending
-  then [ `Assoc [ "end", `Assoc [ "units", `Int unit_count; "stop", `String "log_end" ] ] ]
-  else []
+  if ending then units_file plain_units else `Assoc [ "schema", `String units_schema ] :: plain_units
 ;;
 
 let received_row = function
@@ -319,18 +330,23 @@ let turn_refusals () =
   refused ~because:"was not read: artifact missing" "a turn that failed" (score (setup ~received:`Failed ()))
 ;;
 
-let evidence_rule () =
-  let contract = contract () in
-  let check evidence kind extra =
-    let dir = Filename.temp_dir "keeper-knowledge-" "" in
-    let probes_path = Filename.concat dir "probes.jsonl" in
-    let units_path = Filename.concat dir "units.jsonl" in
-    write probes_path [ probes_header; probe ~evidence "p1" kind extra ];
-    write units_path (unit_rows ~ending:true);
-    let (_ : string), probes = ok (read_probes probes_path) in
-    let (_ : string), units = ok (read_units units_path) in
-    check_evidence contract units probes
+let check_with ?(units = unit_rows ~ending:true) ?(turn = probe_turn) evidence kind extra =
+  let dir = Filename.temp_dir "keeper-knowledge-" "" in
+  let probes_path = Filename.concat dir "probes.jsonl" in
+  let units_path = Filename.concat dir "units.jsonl" in
+  let probe =
+    match probe ~evidence "p1" kind extra with
+    | `Assoc fields -> `Assoc (("turn_ref", `String turn) :: List.remove_assoc "turn_ref" fields)
   in
+  write probes_path [ probes_header; probe ];
+  write units_path units;
+  let (_ : string), probes = ok (read_probes probes_path) in
+  let* (_ : string), units = read_units units_path in
+  check_evidence (contract ()) units probes
+;;
+
+let evidence_rule () =
+  let check evidence kind extra = check_with evidence kind extra in
   ok (check [ line_of 10 ] "constraint" []);
   refused ~because:"9 units before its turn, under 10" "constraint evidence nine units back"
     (check [ line_of 11 ] "constraint" []);
@@ -339,7 +355,46 @@ let evidence_rule () =
   ok (check [ line_of 19 ] "ended" []);
   refused ~because:"not before its turn" "evidence at the turn" (check [ line_of 20 ] "ended" []);
   refused ~because:"is not a unit's line" "evidence off a unit line" (check [ 5 ] "secret" []);
-  refused ~because:"no evidence" "no evidence" (check [] "secret" [])
+  refused ~because:"no evidence" "no evidence" (check [] "secret" []);
+  refused ~because:"its turn is not a unit" "a turn with no unit" (check_with ~turn:"t99" [ line_of 5 ] "secret" [])
+;;
+
+(* A reset announced inside the probe's turn lies after the turn opened: it
+   is not evidence before the turn, and it does not lengthen the distance. *)
+let a_reset_inside_the_turn () =
+  let units =
+    units_file
+      (List.init 20 (fun index -> turn_unit ~index ~line:(line_of index) ~turn:(Printf.sprintf "t%d" index))
+       @ [ `Assoc [ "index", `Int 20; "line", `Int 2070; "opened_line", `Null; "turn_ref", `Null ]
+         ; turn_unit ~index:21 ~line:2100 ~turn:probe_turn
+         ])
+  in
+  refused ~because:"not before its turn" "the reset inside the turn"
+    (check_with ~units [ 2070 ] "ended" []);
+  ok (check_with ~units [ line_of 10 ] "constraint" []);
+  refused ~because:"9 units before its turn, under 10" "nine units back, the reset not counted"
+    (check_with ~units [ line_of 11 ] "constraint" [])
+;;
+
+let units_file_refusals () =
+  let shifted =
+    List.init unit_count (fun index -> turn_unit ~index:(index + 1) ~line:(line_of index) ~turn:(Printf.sprintf "t%d" index))
+  in
+  refused ~because:"unit 1 is in place 0" "a unit out of place"
+    (check_with ~units:(units_file shifted) [ line_of 5 ] "secret" []);
+  refused ~because:"t3 appears twice" "a turn twice"
+    (check_with
+       ~units:
+         (units_file
+            (List.init unit_count (fun index ->
+               turn_unit ~index ~line:(line_of index) ~turn:(if index = 4 then "t3" else Printf.sprintf "t%d" index))))
+       [ line_of 5 ] "secret" []);
+  refused ~because:"ends with 29 units but holds 30" "a count that does not match"
+    (check_with ~units:(units_file ~count:29 plain_units) [ line_of 5 ] "secret" []);
+  refused ~because:"needs the line its turn opened at" "a turn without its open line"
+    (check_with
+       ~units:(units_file [ `Assoc [ "index", `Int 0; "line", `Int 100; "opened_line", `Null; "turn_ref", `String "t0" ] ])
+       [ 100 ] "secret" [])
 ;;
 
 let cut_files_are_refused () =
@@ -376,6 +431,8 @@ let () =
     ; ( "cases"
       , [ Alcotest.test_case "verdict rule" `Quick rule
         ; Alcotest.test_case "evidence rule" `Quick evidence_rule
+        ; Alcotest.test_case "a reset inside the turn" `Quick a_reset_inside_the_turn
+        ; Alcotest.test_case "units file refusals" `Quick units_file_refusals
         ; Alcotest.test_case "cut and headerless files are refused" `Quick cut_files_are_refused
         ] )
     ; ( "score"

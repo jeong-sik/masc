@@ -9,6 +9,7 @@
   keeper_knowledge_json
   keeper_knowledge_contract
   keeper_knowledge_case
+  keeper_knowledge_evidence
   keeper_knowledge_score)
  (libraries yojson digestif))
 

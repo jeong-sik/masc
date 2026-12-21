@@ -10,6 +10,7 @@
 open Keeper_knowledge_json
 open Keeper_knowledge_contract
 open Keeper_knowledge_case
+open Keeper_knowledge_evidence
 
 (* The last line [codex] wrote to stderr, which names why it failed. *)
 let last_line text =

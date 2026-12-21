@@ -1,0 +1,65 @@
+(** The usage report Hive takes, as data (RFC
+    the-registry-knows-who-reads-each-field §3.4). No I/O here.
+
+    The shape follows [@graphql-hive/core] 0.24.0, the client the RFC pins:
+    [esm/client/usage.js:94-110] (one operation), [:118-126] (one map entry),
+    [:150-158] (the body), [:142-148] (the [x-usage-api-version: 2] header),
+    [esm/client/agent.js:61] ([Authorization: Bearer]). *)
+
+type client =
+  { name : string
+  ; version : string option
+  }
+
+type record
+(** One executed operation, ready to report. *)
+
+val record :
+  request_operation_name:string option ->
+  document:Graphql_parser.document ->
+  coordinates:string list ->
+  timestamp_ms:int ->
+  duration_ns:int ->
+  errors_total:int ->
+  client:client option ->
+  record
+(** The map entry is {!Graphql_hive_normalize.document}, the operation name
+    and [coordinates]. The name is the request's, else the first operation's
+    in the document, else ["anonymous"] ([usage.js:179-180]). The operation
+    is [ok] when [errors_total] is [0].
+
+    The map key is the SHA-1 hex of the entry itself (normalized text, name
+    and sorted coordinates). The reference client hashes the document AST
+    and keeps the first request's coordinates ([usage.js:407-408]); masc
+    counts [!] coordinates per request, so one document can have several
+    entries and the key has to tell them apart. Within a report the key only
+    joins an operation to its map entry. *)
+
+val timestamp_ms : record -> int
+
+val record_bytes : record -> int
+(** An upper bound on what the record adds to {!body}: its operation and its
+    map entry, as if no other record shared the entry. *)
+
+val max_report_bytes : int
+(** 15 MB less 64 KiB for the body's own braces and counts: Hive refuses
+    larger reports. *)
+
+val body : record list -> string
+(** The version 2 report: [size], [map] and [operations]. *)
+
+val request_headers : token:string -> request_id:string -> (string * string) list
+(** [Authorization], [Content-Type], [X-Usage-API-Version: 2] and
+    [X-Request-Id]. *)
+
+(** What a [200] answer says. *)
+type answer =
+  | Counted of
+      { accepted : int
+      ; rejected : int
+      }
+  | Unexpected of string
+      (** Not [{"id": string, "operations": {"accepted": n, "rejected": n}}]
+          with exactly those keys and counts of zero or more; the reason. *)
+
+val read_answer : string -> answer

@@ -1,0 +1,12 @@
+(include_subdirs no)
+
+; Layer 3 of RFC the-registry-knows-who-reads-each-field (§3.4): the usage
+; buffer and its sender. The transport, the token read and the request id
+; are arguments, so tests run it against a scripted Hive without a network.
+(library
+ (name graphql_hive_report)
+ (public_name masc.graphql_hive_report)
+ (wrapped false)
+ (flags
+  (:standard -w +4))
+ (libraries masc.http_client masc.graphql_hive_publish masc.graphql_hive_usage))

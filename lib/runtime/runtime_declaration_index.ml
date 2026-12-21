@@ -14,3 +14,19 @@ let make ~key rows =
 let rows t = t.rows
 let find t name = Hashtbl.find_opt t.by_key name
 let matching t name = Hashtbl.find_all t.by_key name
+
+let first_per_scope ~scope ~select rows =
+  let module Scopes = Runtime_quota_window.Scope_table in
+  let seen = Scopes.create (List.length rows) in
+  List.filter_map
+    (fun row ->
+       let key = scope row in
+       if Scopes.mem seen key then None
+       else
+         match select row with
+         | None -> None
+         | Some _ as picked ->
+           Scopes.add seen key ();
+           picked)
+    rows
+;;

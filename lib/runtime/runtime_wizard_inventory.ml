@@ -1,3 +1,4 @@
+module Index = Runtime_declaration_index
 module Catalog_binding = Agent_core.Provider_runtime_binding
 
 let http_fields provider = match Runtime_adapter.http_protocol_metadata provider with
@@ -70,15 +71,10 @@ let endpoint_fields endpoint =
   else [ "endpoint", `String endpoint ]
 ;;
 
-let configured_runtime_ids (config : Runtime_schema.config) provider_id =
-  config.bindings
-  |> List.filter_map (fun (binding : Runtime_schema.binding) ->
-    if String.equal binding.provider_id provider_id
-    then Some (Runtime_schema.binding_key binding) else None)
+let bindings_by_provider (config : Runtime_schema.config) =
+  Index.make ~key:(fun (b : Runtime_schema.binding) -> b.provider_id) config.bindings
 ;;
 
-(* The local installer may sign in to an inherited home at the terminal.
-   A remote operator may only use an explicit account or a separate launcher. *)
 let login_options ~declared choice =
   let module Login = Runtime_setup_login_client in
   match Option.bind choice Login.of_choice with
@@ -91,10 +87,10 @@ let login_options ~declared choice =
     | Error Unsupported_connection -> false, Unavailable
 ;;
 
-let make_integration config ~id ~display_name ~protocol ~origin ~supported ~verification_supported
+let make_integration bindings ~id ~display_name ~protocol ~origin ~supported ~verification_supported
     ~api_key_writable ~http_catalog_models_available ?declared ?choice ?command detail =
   let official_login, host_login = login_options ~declared choice in
-  let configured = configured_runtime_ids config id in
+  let configured = List.map Runtime_schema.binding_key (Index.matching bindings id) in
   let setup_support =
     if not supported then Unsupported
     else if configured = [] then New_connection else Existing_binding
@@ -232,6 +228,7 @@ let account_fields ~include_credential_references account_home =
      | Some _ | None -> [])
 
 let integrations ~include_credential_references (config : Runtime_schema.config) =
+  let bindings = bindings_by_provider config in
   let catalog = Catalog_binding.all () in
   let configured =
     List.map (fun (provider : Runtime_schema.provider) ->
@@ -251,7 +248,7 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
         | Some binding -> declared_provider_matches_catalog_http provider binding
         | None -> false
       in
-      make_integration config ~id:provider.id ~display_name:provider.display_name
+      make_integration bindings ~id:provider.id ~display_name:provider.display_name
         ~protocol:(Some provider.protocol) ~origin:Runtime_config ~supported
         ~verification_supported:true
         ~api_key_writable:(Runtime_setup_credentials.accepts_api_key provider)
@@ -268,7 +265,7 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
       let protocol = protocol_of_catalog_kind entry.kind in
       let task = catalog_entry_task entry in
       let supported = protocol <> None && task = None in
-      Some (make_integration config ~id:entry.id ~display_name:entry.id ~protocol
+      Some (make_integration bindings ~id:entry.id ~display_name:entry.id ~protocol
         ~origin:Agent_core_catalog ~supported ~verification_supported:supported
         ~api_key_writable:false
         ~http_catalog_models_available:(supported && entry.requires_api_key)
@@ -323,7 +320,7 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
     ]
     |> List.filter_map (fun (id, display_name, protocol, choice, command) ->
       Option.map (fun id ->
-        let row = make_integration config ~id ~display_name ~protocol:(Some protocol)
+        let row = make_integration bindings ~id ~display_name ~protocol:(Some protocol)
           ?choice ?command ~origin:Masc_integration ~supported:true ~verification_supported:true
           ~api_key_writable:false ~http_catalog_models_available:false [] in
         reserve row;
@@ -373,39 +370,56 @@ let account_scope (provider : Runtime_schema.provider) =
 ;;
 
 let account_groups_json (config : Runtime_schema.config) =
-  let groups = List.fold_left (fun groups (provider : Runtime_schema.provider) ->
-    match account_scope provider with
-    | None -> groups
-    | Some scope ->
-      if List.exists (fun (known, _) -> Runtime_quota_window.scope_equal scope known) groups then
-        List.map (fun (known, ids) -> known,
-          if Runtime_quota_window.scope_equal scope known then ids @ [provider.id] else ids) groups
-      else groups @ [scope, [provider.id]]) [] config.providers in
-  `List (List.map (fun (scope, ids) ->
-    let id = Runtime_quota_window.scope_id scope in
-    let runtimes = List.filter_map (fun (binding : Runtime_schema.binding) ->
-      if List.mem binding.provider_id ids then Some (`String (Runtime_schema.binding_key binding)) else None) config.bindings in
-    `Assoc ["id", `String id;
-      "integration_ids", `List (List.map (fun id -> `String id) ids);
-      "runtime_ids", `List runtimes]) groups)
+  let module Scopes = Runtime_quota_window.Scope_table in
+  let memberships =
+    List.filter_map
+      (fun (provider : Runtime_schema.provider) ->
+        Option.map (fun scope -> provider.id, scope) (account_scope provider))
+      config.providers
+  in
+  let by_provider = Index.make ~key:fst memberships in
+  let groups = List.length memberships in
+  let providers = Scopes.create groups and runtimes = Scopes.create groups in
+  (* Group by the quota key itself. Its public id is only for display.
+     Preserve both declaration orders independently, even when bindings
+     of providers sharing a scope are interleaved. *)
+  List.iter (fun (id, scope) -> Scopes.add providers scope (`String id))
+    (List.rev memberships);
+  List.iter
+    (fun (b : Runtime_schema.binding) ->
+      let add (_, scope) =
+        Scopes.add runtimes scope (`String (Runtime_schema.binding_key b))
+      in
+      match Index.matching by_provider b.provider_id with
+      | [] -> ()
+      | [ membership ] -> add membership
+      | rows ->
+        (* A caller can also supply a config assembled in memory. *)
+        Index.first_per_scope ~scope:snd ~select:Option.some rows |> List.iter add)
+    (List.rev config.bindings);
+  let group (_, scope) =
+    Some (`Assoc
+      [ "id", `String (Runtime_quota_window.scope_id scope)
+      ; "integration_ids", `List (Scopes.find_all providers scope)
+      ; "runtime_ids", `List (Scopes.find_all runtimes scope)
+      ])
+  in
+  `List (Index.first_per_scope ~scope:snd ~select:group memberships)
 ;;
 
 let to_json ?(include_credential_references=false) (config : Runtime_schema.config) =
+  let providers =
+    List.filter (fun (p : Runtime_schema.provider) -> p.enabled) config.providers
+    |> Index.make ~key:(fun (p : Runtime_schema.provider) -> p.id)
+  in
+  let models = Index.make ~key:(fun (m : Runtime_schema.model_spec) -> m.id) config.models in
   let runtimes =
     List.filter_map
       (fun (binding : Runtime_schema.binding) ->
          if not binding.enabled
          then None
          else (
-           match
-             ( List.find_opt
-                 (fun (p : Runtime_schema.provider) ->
-                    p.id = binding.provider_id && p.enabled)
-                 config.providers
-             , List.find_opt
-                 (fun (m : Runtime_schema.model_spec) -> m.id = binding.model_id)
-                 config.models )
-           with
+           match Index.find providers binding.provider_id, Index.find models binding.model_id with
            | Some provider, Some model ->
              let transport =
                match provider.transport with

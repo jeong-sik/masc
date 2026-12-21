@@ -9,3 +9,11 @@ val find : 'a t -> string -> 'a option
 
 val matching : 'a t -> string -> 'a list
 (** All rows with this key, in the same order as {!rows}. *)
+
+val first_per_scope
+  :  scope:('a -> Runtime_quota_window.scope)
+  -> select:('a -> 'b option)
+  -> 'a list
+  -> 'b list
+(** Visit rows in order. A rejection leaves the scope available to the
+    next row. Once a row is selected no sibling is inspected by [select]. *)

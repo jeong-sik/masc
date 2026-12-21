@@ -138,6 +138,35 @@ let test_append_persists_mentions () =
       | other ->
           failf "expected 3 lane lines, got %d" (List.length other))
 
+let test_durable_connector_row () =
+  with_base "connector-replay" (fun base_dir ->
+    let keeper_name = "alice" in
+    let id = match Keeper_chat_delivery_identity.Request_id.of_string "event" with
+      | Ok value -> value
+      | Error detail -> fail detail in
+    let delivery_key = Keeper_chat_delivery_identity.Connector_message id in
+    let append () =
+      match Store.append_user_message_once ~base_dir ~keeper_name ~delivery_key
+              ~content:"a table cell @alice" ~mention_policy:Supplied_mentions
+              ~extra_mentions:(Lane.mention_ids_of_content "hello @bob") () with
+      | Ok value -> value
+      | Error detail -> fail detail
+    in
+    let confirm = Masc.Keeper_chat_store_message_append.confirm_user_append
+        ~base_dir ~keeper_name ~delivery_key in
+    let first = append () in
+    let repeat = append () in
+    check bool "one accepted row" true
+      (match first, repeat with
+       | Store.Appended {row_id}, Already_present {row_id = again} -> String.equal row_id again
+       | _ -> false);
+    check bool "confirm exact slot" true (Result.is_ok (confirm repeat));
+    check bool "refuse a different row" true
+      (Result.is_error (confirm (Already_present {row_id = "another"})));
+    match Store.load ~base_dir ~keeper_name with
+    | [row] -> check ids "only admitted original addresses" ["bob"] (message_mentions row)
+    | _ -> fail "expected a single transcript row")
+
 let test_extra_mentions_merge () =
   with_base "lane-mentions-extra" (fun base ->
       let extra = Option.to_list (Kid.of_string "alice") in
@@ -162,6 +191,7 @@ let () =
         ] );
       ( "store_roundtrip",
         [
+          test_case "durable connector receipt" `Quick test_durable_connector_row;
           test_case "append persists mentions" `Quick
             test_append_persists_mentions;
           test_case "extra mentions merge" `Quick test_extra_mentions_merge;

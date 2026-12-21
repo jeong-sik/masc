@@ -487,22 +487,25 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        let midi_id =
          stored ~filename:"riff.mid" ~declared_mime:"audio/midi" tiny_midi
        in
-       let file_replay files =
+       let file_content =
+         "악보와 그림이에요\n\n```chart\n{\"title\":\"속도\",\"series\":[{\"label\":\"A\",\"values\":[1,2]}]}\n```"
+       in
+       let file_replay ?(content = "악보와 그림이에요") files =
          Masc.Keeper_tool_in_process_runtime.Replay_discord_post
            { input =
                Masc.Keeper_connector_post_replay.connector_post_gate_input
                  ~connector:"discord" ~channel_id:"discord-thread-9"
-                 ~content:"악보와 그림이에요" ~mention_user_ids:[]
+                 ~content ~mention_user_ids:[]
                  ~reply_to_message_id:"400000000000000001"
                  ~discord_files:files ()
            ; channel_id = "discord-thread-9"
-           ; content = "악보와 그림이에요"
+           ; content
            ; mention_user_ids = []
            ; files
            ; reply_to_message_id = Some "400000000000000001"
            }
        in
-       let sent_names = ref None in
+       let sent_names = ref None and chart_bytes = ref None in
        let file_result =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
@@ -510,19 +513,22 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
              check (option string) "the reply target reaches the send"
                (Some "400000000000000001") reply_to_message_id;
              (match attachments with
-              | Some (Channel_gate_discord_state.Uploads (first, rest)) ->
+              | Some (Channel_gate_discord_state.Uploads (first, ([ _; chart ] as rest))) ->
+                chart_bytes := Some (Discord_rest_client.upload_byte_size chart);
                 sent_names :=
                   Some (List.map Discord_rest_client.upload_filename (first :: rest))
+              | Some (Channel_gate_discord_state.Uploads _) ->
+                fail "expected two stored files and a generated chart"
               | Some (Channel_gate_discord_state.Voice _) ->
                 fail "a file post was sent as a voice message"
               | None -> fail "a file post was sent without its files");
              Ok "discord-msg-2")
-           (file_replay (SP.Files (png_id, [ midi_id ])))
+           (file_replay ~content:file_content (SP.Files (png_id, [ midi_id ])))
        in
        check bool "file post completed" true
          (file_result.disposition = Tool_result.Completed ());
        check (option (list string)) "stored files sent by name, in order"
-         (Some [ "cat.png"; "riff.mid" ]) !sent_names;
+         (Some [ "cat.png"; "riff.mid"; "chart-1.png" ]) !sent_names;
        (* The conversation row keeps what went out beside the text, so the
           activity timeline can list the files with the post. *)
        let post_blocks =
@@ -534,7 +540,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
          | Ok rows ->
            (match
               List.find_opt (fun (row : Masc.Keeper_chat_store.chat_message) ->
-                String.equal row.content "악보와 그림이에요") rows
+                String.equal row.content file_content) rows
             with
             | Some row -> Option.value row.blocks ~default:[]
             | None -> fail "the post row is missing")
@@ -553,6 +559,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
          "the post row lists the sent files"
          [ (("cat.png", Some "image/png"), (Some (String.length tiny_png), None))
          ; (("riff.mid", Some "audio/midi"), (Some (String.length tiny_midi), None))
+         ; (("chart-1.png", Some "image/png"), (!chart_bytes, None))
          ]
          (List.map (fun (name, mime, size, src) -> ((name, mime), (size, src))) recorded);
        (* A voice message that fails after its text: the text is in the
@@ -731,7 +738,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        | [ discord_row; file_row; half_sent_row; first_chunk_row; slack_row ] ->
          check string "the partly posted message's row carries only that chunk"
            "first" first_chunk_row.content;
-         check string "the file post's row carries its text" "악보와 그림이에요"
+         check string "the file post's row keeps its source" file_content
            file_row.content;
          check string "the half-sent post's row carries the text in the channel"
            "악보와 그림이에요" half_sent_row.content;
@@ -2495,7 +2502,11 @@ let test_a_question_post_is_masc_s_own () =
   let module R = Masc.Keeper_connector_post_replay in
   let ask_id = "ask0123456789abcdef" and channel_id = "123456789012345678" in
   let reply = "400000000000000001" and heading = "질문이 있어요. 대시보드에서 답해 주세요." in
-  let content = heading ^ "\n\n**진행**\n\n진행할까요?\n\n- 진행" in
+  let context = "```chart\n{\"title\":\"추이\",\"series\":[{\"label\":\"A\",\"values\":[1,2]}]}\n```" in
+  let content =
+    String.concat "\n\n"
+      [ heading; context; "**진행**"; "진행할까요?"; "- 진행"; "**공유**"; "공유할까요?"; "- 공유" ]
+  in
   let input =
     R.discord_ask_post_gate_input ~ask_id ~channel_id ~content ~reply_to_message_id:reply ()
   in
@@ -2559,12 +2570,12 @@ let test_a_question_post_is_masc_s_own () =
        Fs_compat.save_file (discord_bindings_file ~base_path)
          (discord_channel_bindings_json [ channel_id, meta.name ]);
        (* The approved post goes out only while its question is open. *)
-       let question =
-         match Masc.Keeper_ask.choice ~choice_id:"go" ~label:"진행" () with
+       let question question_id label prompt =
+         match Masc.Keeper_ask.choice ~choice_id:"go" ~label () with
          | Error _ -> fail "the choice fixture was refused"
          | Ok choice ->
            (match
-              Masc.Keeper_ask.question ~question_id:"q1" ~header:"진행" ~prompt:"진행할까요?"
+              Masc.Keeper_ask.question ~question_id ~header:label ~prompt
                 ~choices:[ choice ] ~mode:Masc.Keeper_ask.Single
                 ~free_text:Masc.Keeper_ask.Choices_only
             with
@@ -2572,7 +2583,8 @@ let test_a_question_post_is_masc_s_own () =
             | Error _ -> fail "the question fixture was refused")
        in
        (match
-          Masc.Keeper_ask.ask ~ask_id ~keeper_name:meta.name ~questions:[ question ]
+          Masc.Keeper_ask.ask ~ask_id ~keeper_name:meta.name ~context
+            ~questions:[ question "q1" "진행" "진행할까요?"; question "q2" "공유" "공유할까요?" ]
             ~continuation:continuation_channel
             ~discord_origin:(Masc.Discord_ask_origin.Triggered_by "100001") ~asked_at:1000.0 ()
         with

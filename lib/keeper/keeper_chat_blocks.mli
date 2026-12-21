@@ -15,6 +15,8 @@
     - A rectangular pipe table with a single header and text cells becomes a
       Table. Retain Markdown for links, images and multi-header tables.
     - Matched fenced code blocks become code blocks with escaped HTML and raw source.
+      A chart fence keeps its source when a JSON integer in the series or
+      axis maximum cannot be represented exactly by the chart's floats.
     - Mermaid fenced code blocks become mermaid blocks with raw source.
     - Markdown images with HTTP(S) destinations, including reference images
       resolved against the whole document, become image blocks.

@@ -913,6 +913,25 @@ let chart_answer kind =
     "결과\n\n```chart\n{\"type\":\"%s\",\"title\":\"월별 주문\",\"labels\":[\"1월\",\"2월\"],\"series\":[{\"label\":\"완료\",\"values\":[12,34]}]}\n```\n\n끝" kind
 ;;
 
+let test_negative_chart_baseline () =
+  let module Plot = Masc.Keeper_chat_plot in
+  let draw chart =
+    match Plot.draw chart with
+    | Ok plot -> plot.png
+    | Error reason -> fail reason
+  in
+  List.iter (fun kind ->
+    let source = Printf.sprintf
+      "```chart\n{\"type\":\"%s\",\"title\":\"Loss\",\"yMax\":-10,\"series\":[{\"label\":\"A\",\"values\":[-12,-11]}]}\n```" kind
+    in
+    match Masc.Keeper_chat_blocks.parse_text_to_blocks source with
+    | [ Chart ({ y_max = Some (-10.); _ } as chart) ] ->
+      check bool (kind ^ " includes zero for a negative maximum") true
+        (String.equal (draw chart) (draw { chart with y_max = None }))
+    | _ -> fail "expected a chart with a negative maximum")
+    [ "bar"; "area" ]
+;;
+
 let test_discord_figures () =
   let module Figures = Masc.Keeper_chat_discord_visuals in
   let module Plot = Masc.Keeper_chat_plot in
@@ -933,6 +952,19 @@ let test_discord_figures () =
     | _ -> fail "expected typed chart")
     [ "bar"; "area"; "line"; "pie" ];
   let answer = chart_answer "bar" in
+  let numbers values upper =
+    Printf.sprintf
+      "```chart\n{\"title\":\"Balance\",\"yMax\":%s,\"series\":[{\"label\":\"A\",\"values\":[%s]}]}\n```"
+      upper values
+  in
+  let exact = "9007199254740992" and rounded = "9007199254740993" in
+  List.iter (fun source ->
+    let result = project source in
+    check string "preserve integers the chart would round" source result.content;
+    check bool "no misleading chart" true (result.files = []))
+    [ numbers (exact ^ "," ^ rounded) exact; numbers exact rounded ];
+  check (list string) "an exactly representable large integer still plots" [ "image/png" ]
+    (List.map Rest.upload_media_type (project (numbers exact exact)).files);
   let shown = project ~filenames:["chart-1.png"] answer in
   check (list string) "avoid explicit file names" [ "chart-2.png" ]
     (List.map Rest.upload_filename shown.files);
@@ -950,6 +982,62 @@ let test_discord_figures () =
   let large = project (table ^ "\n| " ^ String.make Rest.message_content_limit 'z' ^ " | 7 |") in
   check (list string) "retain large tables as readable files" ["text/plain"]
     (List.map Rest.upload_media_type large.files)
+;;
+
+let expanding_table =
+  let rows = List.init 12 (fun _ -> "| A | 1 |") in
+  String.concat "\n"
+    ("| A | B |" :: "| --- | --- |" :: ("| " ^ String.make 80 'x' ^ " | 1 |") :: rows)
+;;
+
+let test_combined_figure_lengths () =
+  let module Rest = Discord_rest_client in
+  let check_message source expected =
+    let projected = Masc.Keeper_chat_discord_visuals.project ~filenames:[]
+      ~available_bytes:(Attachment_store.max_video_bytes ()) source in
+    check (list string) "uploaded in source order" expected
+      (List.map Rest.upload_media_type projected.files);
+    check (list string) "no split within an aligned table" [ projected.content ]
+      (D.final_messages ~text:projected.content ~trail:None);
+    projected.content
+  in
+  let together = check_message (expanding_table ^ "\n\n" ^ expanding_table) [ "text/plain" ] in
+  check bool "the first table is inline" true (String.starts_with ~prefix:"```\n" together);
+  let values = List.init 100 string_of_int |> String.concat "," in
+  let chart = Printf.sprintf
+    "```chart\n{\"title\":\"Trend\",\"series\":[{\"label\":\"A\",\"values\":[%s]}]}\n```" values in
+  let mixed = check_message (expanding_table ^ "\n\n" ^ chart) [ "text/plain"; "image/png" ] in
+  check bool "the later chart's full key stays readable" true (contains mixed "100. #100")
+;;
+
+let test_table_upload_is_part_of_answer () =
+  let module Rest = Discord_rest_client in
+  let body = "| A | B |\n| --- | --- |\n| " ^ String.make Rest.message_content_limit 'x' ^ " | 1 |" in
+  let run ~upload ~expected_answer =
+    let receipts = ref [] in
+    let result =
+      run_adapter ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
+        ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
+        ~send_message:(fun ~content:_ -> Ok ())
+        ~send_embed:(fun ~reply_to_message_id:_ _ -> Error (Rest.Network "optional embed"))
+        ~send_files:(fun ~reply_to_message_id:_ ~files:(file, rest) ->
+          check (list string) "the body goes in this upload" [ "text/plain" ]
+            (List.map Rest.upload_media_type (file :: rest));
+          upload)
+        ~on_visible_reply:(fun ~answer outcome ->
+          receipts := (Option.is_some answer, outcome) :: !receipts)
+        [ reply_started; reply_details ("![logo](https://example.com/logo.png)\n\n" ^ body)
+        ; reply_finished ]
+    in
+    check_single_network_error "first rich failure is reported" "optional embed" result;
+    match !receipts with
+    | [ (has_answer, outcome) ] ->
+      check bool "only the full answer names the turn" expected_answer has_answer;
+      check bool "the visible receipt follows the table upload" true (outcome = upload)
+    | _ -> fail "expected one visible reply receipt"
+  in
+  run ~upload:(Error (Rest.Network "table upload failed")) ~expected_answer:false;
+  run ~upload:(Ok ()) ~expected_answer:true
 ;;
 
 let test_chart_delivery_uses_the_settled_answer () =
@@ -1739,6 +1827,9 @@ let () =
             test_single_post_preserves_the_reply_target
         ; test_case "media waits for the selected attempt" `Quick test_rich_attempt_boundary
         ; test_case "tables, chart images and bounded fallback" `Quick test_discord_figures
+        ; test_case "negative bars and areas retain zero" `Quick test_negative_chart_baseline
+        ; test_case "tables reserve all figure text" `Quick test_combined_figure_lengths
+        ; test_case "a table file carries part of the answer" `Quick test_table_upload_is_part_of_answer
         ; test_case "settled chart uploads exactly once" `Quick test_chart_delivery_uses_the_settled_answer
         ; test_case "derived embed failure settles with the text receipt" `Quick
             test_final_derived_embed_affects_settlement

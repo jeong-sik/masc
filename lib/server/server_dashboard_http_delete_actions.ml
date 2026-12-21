@@ -656,6 +656,26 @@ let rec unlink_private_jsonl_locks_if_unheld = function
        unlink_private_jsonl_locks_if_unheld rest)
 ;;
 
+let ensure_manifest_lock_dir lock_path =
+  let dir = Filename.dirname lock_path in
+  try
+    Fs_compat.mkdir_p (Filename.dirname dir);
+    Eio_guard.run_in_systhread ~label:"dashboard-delete-ensure-lock-dir" (fun () ->
+      (try Unix.mkdir dir 0o700 with
+       | Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+      match Unix.stat dir with
+      | { Unix.st_kind = Unix.S_DIR; _ } -> Ok ()
+      | { Unix.st_kind =
+            ( Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK
+            | Unix.S_FIFO | Unix.S_SOCK )
+        ; _
+        } ->
+        Error (Printf.sprintf "manifest lock directory is not a directory: %s" dir))
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn -> Error (path_error "ensure manifest lock directory" dir exn)
+;;
+
 let rec unlink_locks_if_unheld = function
   | [] -> Ok ()
   | lock_path :: rest ->
@@ -1064,21 +1084,24 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
            (match (match artifact with
              | Keeper_configuration_artifact ->
                let lock_path = path ^ File_lock_eio.lock_suffix in
-               (match
-                  Runtime.with_manifest_config_lock ~manifest_path:path
-                    ~runtime_config_path:(Config_dir_resolver.runtime_toml_path_for_base_path
-                      ~base_path:config.Workspace.base_path)
-                    (fun () -> remove_path_strict path)
-                with
+               (match ensure_manifest_lock_dir lock_path with
                 | Error _ as error -> error
-                | Ok outcome ->
-                  (* Notify roster change as soon as the manifest is gone so a
-                     retryable lockfile unlink error never suppresses it. *)
-                  (match outcome with
-                   | Path_removed -> Keeper_row_broadcast.roster_changed ()
-                   | Path_absent -> ());
-                  Result.map (fun _ -> outcome)
-                    (unlink_lock_if_unheld ~lock_path ~target_path:path))
+                | Ok () ->
+                  (match
+                     Runtime.with_manifest_config_lock ~manifest_path:path
+                       ~runtime_config_path:(Config_dir_resolver.runtime_toml_path_for_base_path
+                         ~base_path:config.Workspace.base_path)
+                       (fun () -> remove_path_strict path)
+                   with
+                   | Error _ as error -> error
+                   | Ok outcome ->
+                     (* Notify roster change as soon as the manifest is gone so a
+                        retryable lockfile unlink error never suppresses it. *)
+                     (match outcome with
+                      | Path_removed -> Keeper_row_broadcast.roster_changed ()
+                      | Path_absent -> ());
+                     Result.map (fun _ -> outcome)
+                       (unlink_lock_if_unheld ~lock_path ~target_path:path)))
              | Keeper_chat_store_artifact ->
                (match
                   Keeper_discord_passive_inbox.purge ~base_path:config.Workspace.base_path

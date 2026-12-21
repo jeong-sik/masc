@@ -1,5 +1,5 @@
 (** A channel fork's decision, the room that it reads and what a failed
-    send proves. No model, connector or network. *)
+    send proves. No model or network. *)
 open Masc
 module D = Keeper_fork_dialogue
 module Reply = Keeper_fork_reply
@@ -90,6 +90,56 @@ let compose base_path =
   check "one Slack message or none" (Result.is_error (compose slack (answer over_slack)))
 ;;
 
+let slack_retry () =
+  let module F = Masc_test_rbac_fixture in
+  let module Rest = Slack_rest_client in
+  F.with_fixture_eio ~operator_keepers:[ keeper ] @@ fun fixture ->
+  let team = "T1" and user = "U1" in
+  let link = F.register_slack_owner fixture ~keeper ~owner:fixture.admin_user_id ~team ~user in
+  let route = Keeper_continuation_channel.slack ~team_id:(Some team) ~sender_team_id:(Some team)
+      ~user_id:user ~channel_id:"C1" ~thread_ts:(Some "1.0") |> Result.get_ok in
+  let previous = Env_config_slack.connector_state () in
+  Fun.protect ~finally:(fun () ->
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    Env_config_slack.configure_connector previous) @@ fun () ->
+  Env_config_slack.configure_connector Enabled;
+  let install token =
+    let bot : Slack_app.bot_identity =
+      { bot_user_id = "B1"; team_id = team; bot_app_id = "A1"; bot_name = None; team_name = None } in
+    Slack_apps.set_keeper_apps ~folder_problems:[] [ keeper, Starting { bot_token = token } ];
+    Slack_apps.claim_keeper_hello ~keeper_name:keeper ~bot ~app_id:(Some bot.bot_app_id)
+    |> Result.get_ok
+  in
+  let retry ~during_wait =
+    let token = "first-token" in
+    install token;
+    let attempts = ref 0 in
+    let post ~timeout_sec:_ =
+      incr attempts;
+      if !attempts = 1 then Ok { Masc_http_client.status = 429; headers = [ "Retry-After", "1" ]; body = "" }
+      else Ok { Masc_http_client.status = 200; headers = []; body = "{}" }
+    in
+    let pause : Rest.pause = { now = (fun () -> 0.); sleep = (fun _ -> during_wait ()) } in
+    let result = Rest.resend_after_rate_limit ~authorize:(Channel.authorize_slack ~keeper ~token route)
+        ~wait:Wait_once ~pause:(Some pause) ~timeout_sec:10. post in
+    !attempts, result
+  in
+  let withdrawn label during_wait =
+    let attempts, result = retry ~during_wait in
+    Alcotest.(check int) label 1 attempts;
+    check label (result = Error Rest.Delivery_withdrawn);
+    check label (match Channel.slack_failure Rest.Delivery_withdrawn with
+      | Runner.Not_applied _ -> true
+      | Confirmed _ | Unconfirmed _ -> false)
+  in
+  let attempts, result = retry ~during_wait:Fun.id in
+  Alcotest.(check int) "an unchanged owner can retry" 2 attempts;
+  check "the second attempt succeeds" (Result.is_ok result);
+  withdrawn "the replacement app cannot authorize the old token" (fun () -> install "next-token");
+  withdrawn "the sender unlinked while waiting" (fun () ->
+    Authz_slack_link.unlink fixture.zone ~person:fixture.admin_user_id link |> Result.get_ok)
+;;
+
 let failures () =
   let nothing_posted = function
     | Runner.Not_applied _ -> true
@@ -126,5 +176,6 @@ let () =
     [ "reply", [ Alcotest.test_case "the model's decision" `Quick decision
                ; Alcotest.test_case "the room that the fork reads" `Quick (with_base room)
                ; Alcotest.test_case "one message, secrets removed" `Quick (with_base compose)
+               ; Alcotest.test_case "Slack retry checks the same app and owner" `Quick slack_retry
                ; Alcotest.test_case "what a failed send proves" `Quick failures ] ]
 ;;

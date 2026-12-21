@@ -6,7 +6,7 @@ let error_code_of_rest_error (error : Rest.error) : Tool_args.error_code =
   | Rest.Http_status { code; _ } when code = Rest.http_too_many_requests ->
     Tool_args.Rate_limited
   | Rest.Http_status _ -> Tool_args.External_service_unavailable
-  | Rest.Slack_api _ -> Tool_args.Precondition_failed
+  | Rest.Delivery_withdrawn | Rest.Slack_api _ -> Tool_args.Precondition_failed
   | Rest.Other _ -> Tool_args.Internal_error
 ;;
 

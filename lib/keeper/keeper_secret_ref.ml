@@ -29,12 +29,12 @@ module One_password_ref = struct
       | _ -> false)
   ;;
 
+  (* The text is not quoted: an operator who pastes the secret itself where
+     the reference belongs would otherwise see it in the start log. *)
   let parse text =
     let shape_error =
-      Printf.sprintf
-        "%S is not a 1Password reference; write op://vault/item/field or \
-         op://vault/item/section/field"
-        text
+      "not a 1Password reference; write op://vault/item/field or \
+       op://vault/item/section/field"
     in
     if not (String.starts_with ~prefix:scheme text)
     then Error shape_error
@@ -64,15 +64,17 @@ end
 let refs_file_name = "refs.toml"
 let env_table = "env"
 
-let parse_refs_file content =
+let parse_refs_table ~table ~file content =
   let entry (name, value) =
     match value with
     | Otoml.TomlString text ->
-      Result.map (fun reference -> name, reference) (One_password_ref.parse text)
+      (match One_password_ref.parse text with
+       | Ok reference -> Ok (name, reference)
+       | Error reason -> Error (Printf.sprintf "[%s] %s in %s is %s" table name file reason))
     | Otoml.TomlTable _ | Otoml.TomlInlineTable _ | Otoml.TomlArray _ | Otoml.TomlTableArray _
     | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
     | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ ->
-      Error (Printf.sprintf "[env] %s in %s must be a string" name refs_file_name)
+      Error (Printf.sprintf "[%s] %s in %s must be a string" table name file)
   in
   let rec entries acc = function
     | [] -> Ok (List.rev acc)
@@ -82,26 +84,27 @@ let parse_refs_file content =
        | Error _ as err -> err)
   in
   match Otoml_strings.parse content with
-  | Error _ -> Error (Printf.sprintf "%s is not valid TOML" refs_file_name)
+  | Error _ -> Error (Printf.sprintf "%s is not valid TOML" file)
   | Ok (Otoml.TomlTable top | Otoml.TomlInlineTable top) ->
-    (match List.find_opt (fun (key, _) -> not (String.equal key env_table)) top with
-     | Some (key, _) ->
-       Error (Printf.sprintf "%s holds only an [env] table, not %S" refs_file_name key)
+    (match List.find_opt (fun (key, _) -> not (String.equal key table)) top with
+     | Some (key, _) -> Error (Printf.sprintf "%s holds only the [%s] table, not %S" file table key)
      | None ->
-       (match List.assoc_opt env_table top with
+       (match List.assoc_opt table top with
         | None -> Ok []
         | Some (Otoml.TomlTable items | Otoml.TomlInlineTable items) -> entries [] items
         | Some
             ( Otoml.TomlString _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ | Otoml.TomlInteger _
             | Otoml.TomlFloat _ | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
             | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ ) ->
-          Error (Printf.sprintf "[env] in %s must be a table" refs_file_name)))
+          Error (Printf.sprintf "[%s] in %s must be a table" table file)))
   | Ok
       ( Otoml.TomlString _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ | Otoml.TomlInteger _
       | Otoml.TomlFloat _ | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
       | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ ) ->
-    Error (Printf.sprintf "%s must be a TOML table" refs_file_name)
+    Error (Printf.sprintf "%s must be a TOML table" file)
 ;;
+
+let parse_refs_file = parse_refs_table ~table:env_table ~file:refs_file_name
 
 (* The scope root and the env name. *)
 type key = string * string

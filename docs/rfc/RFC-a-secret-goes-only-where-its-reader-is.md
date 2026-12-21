@@ -300,7 +300,10 @@ base 의 참조가 실패하면 모든 Keeper 가 거절된다. base 는 모든 
 | S3·R2 키 | TOML | 설치 저장소 기록 |
 | 로그인 client secret | env 또는 파일 | 설치 저장소 기록 |
 
-- 설치 저장소의 자리는 §3 첫머리의 규칙을 따른다. lane webhook 서명 키처럼 `secrets/` 아래 Keeper 이름 자리에 두지 않는다. 정확한 자리는 층 3 의 첫 PR 이 정한다.
+- 설치 저장소의 자리는 §3 첫머리의 규칙을 따른다. lane webhook 서명 키처럼 `secrets/` 아래 Keeper 이름 자리에 두지 않는다.
+  - 자리는 `<base-path>/.masc/install-secrets/` 다(`lib/keeper/install_secret_store.mli`). 층 3 의 첫 종류(Hive 기록 셋)가 정했다.
+  - 기록 하나는 파일 `<자리>/<기록 이름>` 이거나, `<자리>/refs.toml` 의 `[records]` 에 적은 1Password 참조다. 둘 다 있으면 읽지 않는다.
+  - 파일은 서버 사용자 소유의 일반 파일이고 그 사용자만 읽는다(chmod 600).
 - 읽을 때는 `Fs_compat.load_owned_regular_file_with_snapshot` 으로 검사한다. webhook 서명 키가 이미 이 함수로 읽는다(`lib/lane_webhook_binding.ml:44-46`). 서버 사용자 소유의 일반 파일만 읽고, 링크는 따라가지 않는다.
 - 새 자리가 비면 그 기능은 「설정 안 됨」으로 답하고 새 자리를 말한다. 옛 자리를 찾지 않는다. 옮기는 일은 Upgrade notes 에 적는다.
 - Claude Code 같은 런타임은 자기 provider 키를 env 로 받아야 돈다. 층 3 뒤에도 그 키는 런타임 자식 env 에 있다. 이 RFC 는 이 길을 바꾸지 않는다.

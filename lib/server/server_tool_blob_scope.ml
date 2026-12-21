@@ -237,6 +237,7 @@ let workspace =
     ; no_reference Keeper_microvm_shim_readiness.recovery_namespace
     ; no_reference Keeper_paused_work_disposition_receipt.store_dirname
     ; no_reference Keeper_secret_projection.secrets_dirname
+    ; no_reference Install_secret_store.dirname
     ; no_reference Keeper_secret_redaction.ssh_dirname
     ; no_reference Candle_ledger.file_name
     ; no_reference Common.current_tasks_dirname

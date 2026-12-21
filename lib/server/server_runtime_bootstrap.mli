@@ -374,9 +374,10 @@ val report_account_server_refusal : Server_accounts.refusal -> unit
 
 (** Runs the unified multi-account server ({!Server_accounts.run}) and starts
     its engine ({!start_engine}) on [address] and [port] under the lease of
-    [judged]. Reads the auth settings ({!Server_auth_config.read_env}) and the
-    OpenTelemetry settings ({!Otel_config.load}) right after it applies
-    runtime.toml, so the workspace's keys for them are read. Announces its
+    [judged]. Reads the auth settings ({!Server_auth_config.read_env}), the
+    OpenTelemetry settings ({!Otel_config.load}) and the [graphql_hive] table
+    ([Graphql_hive_settings]) right after it applies runtime.toml, so the
+    workspace's keys for them are read. Announces its
     HTTP port under [<lease>.account-server] and raises
     [Env_config_core.Config_error] if startup is refused. *)
 val run :

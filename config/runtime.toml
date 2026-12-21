@@ -1876,6 +1876,22 @@ enabled = true
 # bootstrap.startup_stall_sec (at least 30).
 read_timeout_sec = 15.0
 
+# GraphQL Hive: one Hive target per installation. Without the section Hive is
+# off. With it, a missing or non-UUID target turns every Hive feature off, and
+# a missing key or one that is not a positive integer turns off only the
+# feature that owns it; the start log names the key. No key has a default.
+# The Hive tokens live in the install store, <base-path>/.masc/install-secrets/,
+# never here. Every value below is an example:
+# [graphql_hive]
+# target = "<target UUID>"
+# publish_retry_seconds = 300
+# usage_interval_seconds = 60
+# usage_buffer_records = 50000
+# usage_timeout_seconds = 10
+# cdn_timeout_seconds = 5
+# cdn_found_entries = 256
+# cdn_missing_entries = 1024
+
 [slack_socket]
 # Seconds between WebSocket Pings on each Slack Socket Mode connection, more
 # than 0. Slack answers a Ping with a Pong. When this long passes after a Ping

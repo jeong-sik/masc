@@ -84,6 +84,10 @@ val ignored_file_owned_env_warnings :
     [env_lookup] (default {!Sys.getenv_opt}) to a non-blank value that was not
     written by this process via {!Config_boot_overrides.put_process_env}. *)
 
+val toml_path : base_path:string -> string
+(** The runtime.toml {!load_and_apply} reads, for a table another reader
+    owns and reads itself once the file is applied ([graphql_hive]). *)
+
 val workspace_string :
   base_path:string -> string -> (string option, load_failure) result
 (** [workspace_string ~base_path key] is the string at the dotted [key] of the

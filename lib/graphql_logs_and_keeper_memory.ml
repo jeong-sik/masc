@@ -1549,7 +1549,7 @@ let read_keeper_personal_memory ~(auth : authorized) ~keeper :
 (* 7. Query.keeperMemoryHealth (/api/v1/dashboard/keeper-memory-health)      *)
 (* ========================================================================= *)
 
-let memory_health_schema = "keeper.memory_os.current_health.v19"
+let memory_health_schema = Keeper_memory_health_snapshot.schema
 
 type pass_changes_view =
   { pc_added : int
@@ -1822,231 +1822,63 @@ let decode_server_row_json json =
   Ok (schema, generated_at, row_opt)
 
 (* Standalone fallback computation when no live [masc.server] reader is
-   installed (e.g., offline unit tests). Uses the exact same domain modules and
-   alert rules as the REST keeper-memory-health route. *)
+   installed (e.g., offline unit tests). Delegates directly to the shared
+   {!Keeper_memory_health_snapshot} SSOT so keeper discovery, snapshot reading,
+   and alert rules never diverge from the REST route. *)
 
-let librarian_failures_metric =
-  Keeper_metrics.(to_string MemoryOsLibrarianFailures)
-
-let vision_ingest_error_metric =
-  Keeper_metrics.(to_string VisionIngestErrors)
-
-let rendered_source_bytes ~facts ~invalidations =
-  List.fold_left
-    (fun total fact ->
-      total + String.length (Keeper_memory_source_current.render_fact fact))
-    0 facts
-  + List.fold_left
-      (fun total inv ->
-        total
-        + String.length (Keeper_memory_source_current.render_invalidation inv))
-      0 invalidations
-
-let health_keeper_ids ~keepers_dir =
-  let configured =
-    Keeper_types_profile.discover_keepers_toml keepers_dir
-    |> List.map Keeper_types_profile.keeper_toml_discovery_name
-  in
-  configured
-  @ Keeper_memory_os_current.list_keeper_ids_for_keepers_dir ~keepers_dir
-  @ Keeper_memory_source_current.list_keeper_ids_for_keepers_dir ~keepers_dir
-  |> List.sort_uniq String.compare
-
-let compute_standalone_row ~now ~keepers_dir ~writer keeper_id :
+let compute_standalone_row ~config ~now ~keepers_dir ~writer keeper_id :
     memory_health_row_view =
-  let source_revision, source_facts, source_invalidations, source_snapshot_bytes
-      , source_snapshot_present, source_read_error =
-    match
-      Keeper_memory_source_current.read_for_keepers_dir ~keepers_dir ~keeper_id
-    with
-    | Ok None -> (0, 0, 0, 0, false, None)
-    | Ok (Some snap) ->
-        ( snap.revision
-        , List.length snap.facts
-        , List.length snap.invalidations
-        , rendered_source_bytes ~facts:snap.facts
-            ~invalidations:snap.invalidations
-        , true
-        , None )
-    | Error msg -> (0, 0, 0, 0, false, Some msg)
-  in
-  let journal = Keeper_memory_journal_outcome.read ~keepers_dir ~keeper_id in
-  let journal_error =
-    Option.map (fun err -> "memory commit log: " ^ err) journal.read_error
-  in
-  let librarian_failures =
-    Otel_metric_store.metric_value_or_zero librarian_failures_metric
-      ~labels:[ ("keeper", keeper_id); ("site", "memory_os_librarian") ]
-      ()
-    |> int_of_float
-  in
-  let vision_reasons =
-    List.filter_map
-      (fun reason ->
-        let count =
-          Otel_metric_store.metric_value_or_zero vision_ingest_error_metric
-            ~labels:[ ("keeper", keeper_id); ("reason", reason) ]
-            ()
-          |> int_of_float
-        in
-        if count > 0 then Some { ver_reason = reason; ver_count = count }
-        else None)
-      Keeper_vision_ingest.error_reasons
-  in
-  let vision_ingest_errors =
-    List.fold_left (fun total r -> total + r.ver_count) 0 vision_reasons
-  in
-  let revision, updated_at, facts, observed_facts, derived_facts
-      , support_invalidations, snapshot_bytes, added, removed, snapshot_present
-      , first_seen, read_error =
-    match
-      Keeper_memory_os_current.read_for_keepers_dir ~keepers_dir ~keeper_id
-    with
-    | Ok None -> (0, None, 0, 0, 0, 0, 0, 0, 0, false, None, journal_error)
-    | Ok (Some snap) ->
-        let obs, der =
-          List.fold_left
-            (fun (o, d) (fact : Keeper_memory_os_types.fact) ->
-              match fact.basis with
-              | Keeper_memory_os_types.Observed _ -> (o + 1, d)
-              | Keeper_memory_os_types.Derived _ -> (o, d + 1))
-            (0, 0) snap.facts
-        in
-        let times =
-          List.map (fun (f : Keeper_memory_os_types.fact) -> f.first_seen)
-            snap.facts
-        in
-        let first_seen =
-          if List.for_all Keeper_memory_time.displayable times then Some times
-          else None
-        in
-        ( snap.revision
-        , Some snap.updated_at
-        , List.length snap.facts
-        , obs
-        , der
-        , List.length snap.change.invalidated
-        , String.length (Keeper_memory_os_render.render_facts snap.facts)
-        , List.length snap.change.added
-        , List.length snap.change.removed
-        , true
-        , first_seen
-        , journal_error )
-    | Error msg ->
-        let combined =
-          match journal_error with
-          | None -> msg
-          | Some j -> msg ^ "; " ^ j
-        in
-        (0, None, 0, 0, 0, 0, 0, 0, 0, false, None, Some combined)
-  in
-  let mk_alert ~code ~severity ~target ~label ~message =
-    { mha_code = code
-    ; mha_severity = severity
-    ; mha_target = target
-    ; mha_label = label
-    ; mha_message = message
-    }
+  let h =
+    Keeper_memory_health_snapshot.keeper_health ~config ~keepers_dir keeper_id
   in
   let alerts =
-    (match read_error with
-     | None -> []
-     | Some message ->
-         [ mk_alert ~code:"snapshot_read_error"
-             ~severity:Keeper_memory_health_totals.Alert_warn
-             ~target:"snapshot_read_error" ~label:"읽기" ~message
-         ])
-    @ (match journal.skipped_rows with
-       | None -> []
-       | Some skipped ->
-           [ mk_alert ~code:"commit_log_rows_skipped"
-               ~severity:Keeper_memory_health_totals.Alert_warn
-               ~target:"commit_log_rows_skipped" ~label:"Memory commit log"
-               ~message:
-                 (Keeper_memory_journal_outcome.skipped_rows_message skipped)
-           ])
-    @ (match source_read_error with
-       | None -> []
-       | Some message ->
-           [ mk_alert ~code:"source_snapshot_read_error"
-               ~severity:Keeper_memory_health_totals.Alert_warn
-               ~target:"source_snapshot_read_error" ~label:"소스 읽기" ~message
-           ])
-    @ (if librarian_failures <= 0 then []
-       else if snapshot_present then
-         [ mk_alert ~code:"librarian_failures"
-             ~severity:Keeper_memory_health_totals.Alert_warn
-             ~target:"librarian_failures" ~label:"Librarian"
-             ~message:
-               "Librarian runs have failed since server start. The \
-                current-memory snapshot is available."
-         ]
-       else
-         [ mk_alert ~code:"librarian_starvation"
-             ~severity:Keeper_memory_health_totals.Alert_error
-             ~target:"librarian_starvation" ~label:"Librarian"
-             ~message:
-               (if source_snapshot_present then
-                  "Librarian runs failed and no ordinary current-memory \
-                   snapshot exists. A source-bound snapshot remains available, \
-                   but it does not demonstrate or repair Librarian selection."
-                else
-                  "Librarian runs failed and no ordinary or source-bound \
-                   current-memory snapshot exists; recall has no stored \
-                   snapshot at this observation.")
-         ])
-    @
-    if vision_ingest_errors <= 0 then []
-    else
-      [ mk_alert ~code:"vision_ingest_errors"
-          ~severity:Keeper_memory_health_totals.Alert_warn
-          ~target:"vision_ingest_errors" ~label:"Vision"
-          ~message:
-            (Printf.sprintf
-               "Image ingestion failed %d times; those images reached the \
-                keeper as text placeholders. Reasons: %s."
-               vision_ingest_errors
-               (String.concat ", "
-                  (List.map
-                     (fun r -> Printf.sprintf "%s x%d" r.ver_reason r.ver_count)
-                     vision_reasons)))
-      ]
+    Keeper_memory_health_snapshot.alerts h
+    |> List.map (fun (a : Keeper_memory_health_snapshot.alert) ->
+           { mha_code = a.code
+           ; mha_severity = a.severity
+           ; mha_target = a.target
+           ; mha_label = a.label
+           ; mha_message = a.message
+           })
   in
   let age_bins =
     Option.map
       (fun timestamps ->
         let counts = Keeper_memory_age_bins.of_first_seen ~now timestamps in
         List.map (Keeper_memory_age_bins.count counts) Keeper_memory_age_bins.bins)
-      first_seen
+      h.first_seen
   in
   let writer_val = writer keeper_id in
-  { mhr_keeper_id = keeper_id
-  ; mhr_revision = revision
-  ; mhr_updated_at = updated_at
-  ; mhr_facts = facts
-  ; mhr_observed_facts = observed_facts
-  ; mhr_derived_facts = derived_facts
-  ; mhr_support_invalidations = support_invalidations
-  ; mhr_snapshot_bytes = snapshot_bytes
-  ; mhr_added = added
-  ; mhr_removed = removed
-  ; mhr_snapshot_present = snapshot_present
+  { mhr_keeper_id = h.keeper_id
+  ; mhr_revision = h.revision
+  ; mhr_updated_at = h.updated_at
+  ; mhr_facts = h.facts
+  ; mhr_observed_facts = h.observed_facts
+  ; mhr_derived_facts = h.derived_facts
+  ; mhr_support_invalidations = h.support_invalidations
+  ; mhr_snapshot_bytes = h.snapshot_bytes
+  ; mhr_added = h.added
+  ; mhr_removed = h.removed
+  ; mhr_snapshot_present = h.snapshot_present
   ; mhr_age_bins = age_bins
   ; mhr_facts_by_hour =
-      Keeper_memory_journal_outcome.within ~now journal.facts_by_hour
+      Keeper_memory_journal_outcome.within ~now h.facts_by_hour
   ; mhr_changes_since_start = empty_changes_since_start
   ; mhr_writer_kind = writer_kind_of_json writer_val
   ; mhr_writer_json = Yojson.Safe.to_string writer_val
-  ; mhr_librarian_failures = librarian_failures
-  ; mhr_vision_ingest_errors = vision_ingest_errors
-  ; mhr_vision_ingest_error_reasons = vision_reasons
-  ; mhr_read_error = read_error
-  ; mhr_source_revision = source_revision
-  ; mhr_source_facts = source_facts
-  ; mhr_source_invalidations = source_invalidations
-  ; mhr_source_snapshot_bytes = source_snapshot_bytes
-  ; mhr_source_snapshot_present = source_snapshot_present
-  ; mhr_source_read_error = source_read_error
+  ; mhr_librarian_failures = h.librarian_failures
+  ; mhr_vision_ingest_errors = h.vision_ingest_errors
+  ; mhr_vision_ingest_error_reasons =
+      List.map
+        (fun (ver_reason, ver_count) -> { ver_reason; ver_count })
+        h.vision_ingest_error_reasons
+  ; mhr_read_error = h.read_error
+  ; mhr_source_revision = h.source_revision
+  ; mhr_source_facts = h.source_facts
+  ; mhr_source_invalidations = h.source_invalidations
+  ; mhr_source_snapshot_bytes = h.source_snapshot_bytes
+  ; mhr_source_snapshot_present = h.source_snapshot_present
+  ; mhr_source_read_error = h.source_read_error
   ; mhr_alerts = alerts
   }
 
@@ -2098,13 +1930,15 @@ let read_keeper_memory_health ~(auth : authorized) ~keeper :
                   let row_opt =
                     if
                       List.exists (String.equal k)
-                        (health_keeper_ids ~keepers_dir)
+                        (Keeper_memory_health_snapshot.health_keeper_ids ~keepers_dir)
                     then
                       let writer =
                         Keeper_memory_writer_health.keeper_rows_for_binding
                           ~config:auth.config binding
                       in
-                      Some (compute_standalone_row ~now ~keepers_dir ~writer k)
+                      Some
+                        (compute_standalone_row ~config:auth.config ~now
+                           ~keepers_dir ~writer k)
                     else None
                   in
                   (now, row_opt))
@@ -2160,9 +1994,11 @@ let read_keeper_memory_health ~(auth : authorized) ~keeper :
                     ~config:auth.config binding
                 in
                 let rows =
-                  health_keeper_ids ~keepers_dir
+                  Keeper_memory_health_snapshot.health_keeper_ids ~keepers_dir
                   |> List.filter reads_keeper
-                  |> List.map (compute_standalone_row ~now ~keepers_dir ~writer)
+                  |> List.map
+                       (compute_standalone_row ~config:auth.config ~now
+                          ~keepers_dir ~writer)
                   |> List.sort (fun left right ->
                          compare
                            (right.mhr_snapshot_bytes

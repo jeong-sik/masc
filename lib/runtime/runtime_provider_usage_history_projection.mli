@@ -30,10 +30,44 @@ val absorb : t -> t -> t
     the day files' projections oldest first answers what consuming their
     rows in that order would have. *)
 
-val response_json : days:int -> t -> Yojson.Safe.t
+val kind_to_wire : Runtime_provider_usage_window.window_kind -> string
+(** Canonical stored/wire spelling of a window kind
+    (["five_hour"], ["seven_day"], ["duration_<N>m"], or ["provider:<label>"]). *)
+
+type reported_no_windows =
+  { scope_id : string
+  ; observed_at : float
+  }
+
+type display_point =
+  { scope_id : string
+  ; source : string
+  ; kind : Runtime_provider_usage_window.window_kind
+  ; limit_id : string option
+  ; observed_at : float
+  ; resets_at : int option
+  ; utilization : Runtime_provider_usage_window.utilization
+  }
+
+type response =
+  { days : int
+  ; generated_at : float
+  ; sampling : string
+  ; unreadable_reports : int
+  ; reported_no_windows : reported_no_windows list
+  ; points : display_point list
+  }
+
+val project_response : days:int -> t -> response
 (** Apply source/day replacement before selecting daily display points.
     [days] is the caller's validated window length. Empty reports remain
     distinct from measured zero and from days without a report. *)
+
+val response_to_json : response -> Yojson.Safe.t
+(** Serialize a projected {!response} to the HTTP wire shape. *)
+
+val response_json : days:int -> t -> Yojson.Safe.t
+(** Shorthand for [response_to_json (project_response ~days t)]. *)
 
 type stored =
   | Report of { observed_at : float; report : Runtime_provider_usage_window.report }

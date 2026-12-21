@@ -115,12 +115,15 @@ let project files ~now ~window =
       if day.starts_at >= since_at then Projection.absorb projection file
       else projection)
 
-let read config ~now ~window =
+let read_response config ~now ~window =
   if failure_in_window ~now ~window then
     Error "provider usage history incomplete: a report could not be stored"
   else
     let* files = kept_days config ~now in
-    Ok (Projection.response_json ~days:(days_of_window window) (project files ~now ~window))
+    Ok (Projection.project_response ~days:(days_of_window window) (project files ~now ~window))
+
+let read config ~now ~window =
+  Result.map Projection.response_to_json (read_response config ~now ~window)
 
 let restore config ~now ~scopes =
   let* files = kept_days config ~now in
@@ -157,4 +160,4 @@ let () =
     (fun config ~now ~days ->
       match window_of_days days with
       | None -> Error "days must be 1, 7, or 14"
-      | Some window -> read config ~now ~window)
+      | Some window -> read_response config ~now ~window)

@@ -49,6 +49,13 @@ val write_generation : unit -> int
 val has_failure_in_window : now:float -> window:window -> bool
 (** [true] when a report failed to persist within [window] ending at [now]. *)
 
+val read_response :
+  Workspace.config ->
+  now:float ->
+  window:window ->
+  (Runtime_provider_usage_history_projection.response, string) result
+(** Typed projection backing both {!read} and GraphQL [Query.providerUsageHistory]. *)
+
 val read :
   Workspace.config -> now:float -> window:window -> (Yojson.Safe.t, string) result
 (** Return the latest report on each UTC day, per scope and reported window.

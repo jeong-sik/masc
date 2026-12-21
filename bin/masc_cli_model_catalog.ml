@@ -42,10 +42,8 @@ let runtime_model_list_cmd =
       | Some _, Some _ | None, None -> Error usage
       | Some Runtime_official_cli_install.Claude, None -> native_model_rows Claude_code
       | Some Codex, None -> native_model_rows Codex
-      | Some client, None ->
-        (match Runtime_wizard_inventory.installed_acp_model_rows ~client with
-         | Ok (`List []) -> Error "No ACP setup models are declared for this client."
-         | rows -> rows)
+      | Some (Antigravity | Kimi_code | Mistral_vibe | Muse_code | Grok_build as client), None ->
+        Runtime_wizard_inventory.installed_acp_model_rows ~client
       | None, Some provider_id -> Runtime_wizard_inventory.provider_model_rows provider_id
     in
     match models_result with

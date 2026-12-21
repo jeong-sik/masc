@@ -24,30 +24,31 @@ let filter_map (config : Runtime_schema.config) f =
     config.bindings
 ;;
 
-let acp_model_rows ~client config =
-  let rows =
-    filter_map config (fun binding provider model ~context ~choice ->
+let suggestions ~client config =
+  filter_map config (fun binding provider model ~context ~choice ->
       if provider.api_format <> Runtime_schema.Acp_runtime
          || Option.bind choice Runtime_setup_spec.official_client <> Some client
       then None
-      else Option.map (fun (tokens, source) ->
+      else match Runtime_acp_client.model_selection_of_string model.api_name, context with
+      | Keep_cli_default, _ | Explicit_model _, None -> None
+      | Explicit_model api_name, Some (tokens, source) ->
         let image =
           Option.bind model.capabilities (fun c -> c.Runtime_schema.supports_image_input)
         in
-        `Assoc
+        Some (`Assoc
           [ "id", `String (Runtime_schema.binding_key binding)
-          ; "api_name", `String model.api_name
-          ; "label", `String (Printf.sprintf "%s (%d tokens)" model.api_name tokens)
+          ; "api_name", `String api_name
+          ; "label", `String (Printf.sprintf "%s (%d tokens)" api_name tokens)
           ; "max_context", `Int tokens
           ; "max_context_source", `String (Runtime_context_window.source_name source)
           ; "wizard_default", `Bool binding.wizard_default
           ; "supports_tools", `Bool model.tools_support
           ; "supports_streaming", `Bool model.streaming
           ; "supports_image_input", (match image with None -> `Null | Some b -> `Bool b)
-          ]) context)
-  in
-  `List rows
+          ]))
 ;;
+
+let acp_model_rows ~client config = `List (suggestions ~client config)
 
 let installed_acp_model_rows ~client =
   let open Result.Syntax in
@@ -58,5 +59,7 @@ let installed_acp_model_rows ~client =
       String.concat "\n" (List.map (fun (e : Runtime_toml.parse_error) ->
         Printf.sprintf "Installed runtime.toml (%s): %s" e.path e.message) errors))
   in
-  Ok (acp_model_rows ~client config)
+  match suggestions ~client config with
+  | [] -> Error "No ACP setup models are declared for this client."
+  | _ :: _ as rows -> Ok (`List rows)
 ;;

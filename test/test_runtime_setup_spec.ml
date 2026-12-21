@@ -471,13 +471,16 @@ streaming = false
 [models.wide.capabilities]
 supports-image-input = false
 [models.bounded]
-api-name = "same"
+api-name = " same "
+[models.inherit]
+api-name = "Default"
 [models.unset]
 api-name = "unknown"
 [kimi.wide]
 wizard-default = true
 [kimi.bounded]
 max-context = 3333
+[kimi.inherit]
 [kimi.unset]
 enabled = false
 [other.wide]

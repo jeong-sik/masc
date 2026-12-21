@@ -109,7 +109,8 @@ val account_groups_json : Runtime_schema.config -> Yojson.Safe.t
 
 val acp_model_rows :
   client:Runtime_official_cli_install.client -> Runtime_schema.config -> Yojson.Safe.t
-(** Enabled bindings for one supported ACP driver with a declared context.
+(** Enabled bindings for one supported ACP driver with a declared context
+    and an explicit model. The client's dynamic default is omitted.
     [id] identifies the binding, [api_name] is sent to the client. Two windows
     for one API model remain independently selectable. No credentials are read. *)
 

@@ -3,6 +3,16 @@ type client =
   ; version : string
   }
 
+let client_name_headers = [ "x-graphql-client-name"; "graphql-client-name" ]
+let client_version_headers = [ "x-graphql-client-version"; "graphql-client-version" ]
+
+let client_of_headers header =
+  let first names = List.find_map header names in
+  match first client_name_headers, first client_version_headers with
+  | Some name, Some version -> Some { name; version }
+  | None, (None | Some _) | Some _, None -> None
+;;
+
 type entry =
   { key : string
   ; operation : string

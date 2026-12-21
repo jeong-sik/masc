@@ -17942,6 +17942,7 @@ type usage_observation = {
   usage_timestamp_ms : int;
   usage_duration_ns : int;
   usage_errors_total : int;
+  usage_client : Graphql_hive_usage_report.client option;
 }
 
 let usage_query observation = observation.usage_query
@@ -17971,7 +17972,7 @@ let usage_record entries observation =
         (Graphql_hive_usage_report.record entry
            ~timestamp_ms:observation.usage_timestamp_ms
            ~duration_ns:observation.usage_duration_ns
-           ~errors_total:observation.usage_errors_total ~client:None)
+           ~errors_total:observation.usage_errors_total ~client:observation.usage_client)
   | Error (Graphql_hive_usage_entries.Collect_failed _ | Graphql_hive_usage_entries.No_coordinates) ->
       None
 
@@ -17992,7 +17993,7 @@ let response_errors_total (response : http_response) =
 
 let ms_per_second = 1000.
 
-let observe_usage ~started ~query ~operation_name ~raw_vars doc response =
+let observe_usage ~started ~client ~query ~operation_name ~raw_vars doc response =
   match Atomic.get usage_sink with
   | None -> ()
   | Some add ->
@@ -18005,11 +18006,12 @@ let observe_usage ~started ~query ~operation_name ~raw_vars doc response =
           usage_timestamp_ms = Float.to_int (Time_compat.now () *. ms_per_second);
           usage_duration_ns = Int64.to_int (Mtime.Span.to_uint64_ns (Mtime_clock.count started));
           usage_errors_total = response_errors_total response;
+          usage_client = client;
         }
 
 let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
     ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?authz_state ?observer_instance_id ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
+    ?board_reader ?authz_state ?observer_instance_id ?usage_client ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
     http_response =
   let started = Mtime_clock.counter () in
   let operation_name = normalize_operation_name operation_name in
@@ -18131,7 +18133,7 @@ let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_p
                             has_errors = true;
                           })))
            in
-           observe_usage ~started ~query:source ~operation_name ~raw_vars doc response;
+           observe_usage ~started ~client:usage_client ~query:source ~operation_name ~raw_vars doc response;
            response)
 
 let response_of_http (r : http_response) : response =
@@ -18154,7 +18156,7 @@ let handle_query ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
 
 let handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
     ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?authz_state ?observer_instance_id body_str :
+    ?board_reader ?authz_state ?observer_instance_id ?usage_client body_str :
     http_response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
   | Error msg -> error_http_response `Bad_request msg
@@ -18182,7 +18184,7 @@ let handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
             | Ok operation_name, Ok () ->
                 let variables_json = List.assoc_opt "variables" fields in
                 handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs
-                  ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?board_reader ?authz_state ?observer_instance_id ~allow_mutations:true ?variables_json ?operation_name ~query
+                  ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?board_reader ?authz_state ?observer_instance_id ?usage_client ~allow_mutations:true ?variables_json ?operation_name ~query
                   ())
        | Some _ ->
            error_http_response `Bad_request "Field \"query\" must be a string")

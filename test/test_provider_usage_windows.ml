@@ -2868,6 +2868,132 @@ let test_pool_changes_the_selected_path () =
     None (stated reset selected)
 ;;
 
+let test_model_wait_recovery ~preflight () =
+  let module Driver = Keeper_turn_driver in
+  let module Direct = Keeper_direct_runtime_continuation.For_testing in
+  let module Failure = Keeper_unified_turn_failure in
+  let keeper_name = "pool-wait" and assignment_id = "pool_lane" in
+  let fixture = Masc_test_deps.antigravity_oauth_fixture in
+  with_temp_file ~suffix:".json" (fixture "pool-wait-a") @@ fun oauth_file ->
+  with_temp_file ~suffix:".json" (fixture "pool-wait-b") @@ fun other_file ->
+  let toml = acp_catalog ~oauth_file ~other_file ~pool:"3p" ^ {|
+[runtime.lanes.pool_lane]
+candidates = ["usage_pool.opus", "usage_other.opus", "usage_pool.neon"]
+[runtime.assignments]
+pool-wait = "pool_lane"
+|} in
+  with_runtimes ~toml @@ fun () ->
+  let now = Float.ceil (Unix.gettimeofday ()) in
+  let current = "usage_pool.opus" and other = "usage_other.opus" in
+  let report =
+    decode_ok (Usage.decode_antigravity_usage (Yojson.Safe.from_string antigravity_usage_response))
+  in
+  let record id at reset =
+    let update (w : Usage.window) =
+      match w.limit_id, reset with
+      | Some "3p-weekly", None -> { w with utilization = Fraction 0. }
+      | Some "3p-weekly", Some t -> { w with resets_at = Some (int_of_float t) }
+      | (Some _ | None), _ -> w
+    in
+    Usage.record ~scope:(scope_of id) ~observed_at:at
+      { report with windows = List.map update report.windows }
+  in
+  let first = now +. 300. in
+  record current now (Some first);
+  let second_wait () = record other now (Some (now +. 600.)) in
+  let host_wait () =
+    Runtime_candidate_backpressure.note_rate_limit_at ~noted_at:now ~retry_after:(Some 20.)
+      ~candidate:(require_runtime other).candidate_backpressure
+  in
+  if not preflight then (second_wait (); host_wait ());
+  let operation_id = Keeper_operation_id.of_string "kmsg-pool-wait" |> Result.get_ok in
+  let dispatch_snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name in
+  let deferred = ref None and terminal = ref None in
+  let retry_deferral =
+    { Driver.continuation =
+        Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry }
+    ; on_deferred = (fun lane -> deferred := Some lane) }
+  in
+  let err =
+    match Driver.For_testing.attempt_runtime_candidates
+        ~walk_owner:(Driver.Fleet_keeper_turn { keeper_name })
+        ~runtime_id:assignment_id ~runtime_id_of:Fun.id ~retry_deferral
+        ~on_lane_terminal_error:(fun t -> terminal := Some t)
+        ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+        ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
+          check bool "only the preflight saw a new report" true preflight;
+          check string "preflight on the second path" other runtime_id;
+          second_wait ();
+          let check = Runtime_acp_admission.check_quota ~now (require_runtime other) in
+          check, None, Keeper_provider_attempt_effect.No_effect_observed,
+          Keeper_attempt_dispatch.Rejected_before_dispatch)
+        [current; other]
+    with
+    | Error error -> error
+    | Ok _ -> fail "the narrowed walk has no callable candidate"
+  in
+  let lane = Option.get !deferred in
+  let basis =
+    match Failure.rest_of_turn_failure ~model_waits:(Option.get !terminal).model_waits
+      ~keeper_name ~now ~assignment_id
+      ~route:(Failure.failure_route err) ~err None with
+    | Quota_rest { release_at; basis; _ } ->
+      check (float 0.) "earliest stated deadline" first release_at;
+      basis
+    | Seat_contention_rest _ | Not_a_rest -> fail "expected the model wait"
+  in
+  let interrupt =
+    Keeper_heartbeat_loop.For_testing.provider_wait_interrupt ~keeper_name ~dispatch_snapshot
+      ~assignment_id ~deferred_runtime_lane:None ~basis
+  in
+  let checkpoint =
+    Keeper_checkpoint_ref.of_persisted
+      ~trace_id:(Keeper_id.Trace_id.of_string "pool-wait" |> Result.get_ok)
+      ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "pool-wait")
+    |> Result.get_ok
+  in
+  let observed =
+    Keeper_semantic_execution.runtime_retry ~not_before:(Some first) ~checkpoint
+      ~assignment_id ~failed_runtime_id:current ~next_runtime_id:current ~later_runtime_ids:[other]
+    |> Result.get_ok
+  in
+  let retry = Direct.retry_wait ~keeper_name ~dispatch_snapshot ~lane in
+  check bool "the wider Gemini candidate cannot wake this walk" false (interrupt ~now);
+  check bool "keep the narrowed retry" true
+    (match retry ~now ~observed with Ok Keeper_owner.Keep_retry_wait -> true | _ -> false);
+  let earlier = now +. 60. in
+  record other (now +. 1.) (Some earlier);
+  let replacement, next =
+    match retry ~now:(now +. 2.) ~observed with
+    | Ok (Keeper_owner.Update_retry_wait { replacement; next_wait }) -> replacement, next_wait
+    | Ok Keep_retry_wait | Error _ -> fail "the second model now recovers first"
+  in
+  check (option (float 0.)) "persist the earlier time" (Some earlier) replacement.not_before;
+  check bool "both models are still held" false (interrupt ~now:(now +. 2.));
+  record other (now +. 3.) None;
+  let release, observed_retry, next =
+    if preflight then now +. 4., replacement, next
+    else (
+      check bool "a host wait survives the report" false (interrupt ~now:(now +. 4.));
+      match next ~now:(now +. 4.) ~observed:replacement with
+      | Ok (Keeper_owner.Update_retry_wait { replacement; next_wait }) ->
+        check (option (float 0.)) "the host keeps its deadline"
+          (Some (now +. 20.)) replacement.not_before;
+        now +. 20., replacement, next_wait
+      | Ok Keep_retry_wait | Error _ -> fail "the earlier host release was lost")
+  in
+  check bool "wake the heartbeat on recovery" true (interrupt ~now:release);
+  match next ~now:release ~observed:observed_retry with
+  | Ok (Keeper_owner.Update_retry_wait { replacement = ready; _ }) ->
+    check (option (float 0.)) "release direct operation" None ready.not_before;
+    check bool "keep the checkpoint and narrowed candidates" true
+      (ready.checkpoint = observed.checkpoint && ready.assignment_id = observed.assignment_id
+       && ready.failed_runtime_id = observed.failed_runtime_id
+       && ready.next_runtime_id = observed.next_runtime_id
+       && ready.later_runtime_ids = observed.later_runtime_ids)
+  | Ok Keep_retry_wait | Error _ -> fail "a fresh report released the direct retry"
+;;
+
 let test_acp_pool_declaration () =
   let declarations ?(driver = "antigravity") ?(model = "gemini-4-neon-medium")
       ?(second = "") first =
@@ -3139,6 +3265,10 @@ command = "/usr/bin/true"|})
         ; test_case "a new group reading supersedes a preflight wait" `Quick
             test_model_group_preflight
         ; test_case "pool changes the selected path" `Quick test_pool_changes_the_selected_path
+        ; test_case "a newer reading can release an already sleeping walk" `Quick
+            (test_model_wait_recovery ~preflight:false)
+        ; test_case "a model wait learned during preflight can end early" `Quick
+            (test_model_wait_recovery ~preflight:true)
         ; test_case "ACP quota pool declarations" `Quick test_acp_pool_declaration
         ; test_case "ACP refuses only the spent model group" `Quick test_acp_model_admission
         ; test_case "model groups survive restart" `Quick test_antigravity_history_groups

@@ -950,6 +950,9 @@ let run_keeper_cycle
                   let provider_rest, is_seat_contention_rest =
                     match
                       Keeper_unified_turn_failure.rest_of_turn_failure
+                        ?model_waits:(Option.map
+                          (fun (t : Keeper_turn_driver.lane_terminal_error) -> t.model_waits)
+                          turn_state.lane_terminal_error)
                         ?failure_release_at
                         ~keeper_name:meta.name
                         ~now:(Time_compat.now ())

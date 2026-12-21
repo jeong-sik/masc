@@ -58,6 +58,9 @@ type deferred_runtime_lane = private
   ; later_runtime_ids : string list
   ; failure : Agent_core.Error.t
   ; resumed : resumed_order
+  ; model_waits : Runtime_candidate_standing.model_wait list
+    (** Model paths of a zero-call walk which can be released by a
+        newer report. Restored hints have no in-process observations. *)
   }
 
 (** What a candidate of the walk that resumes a hint is to the chain of turns
@@ -111,6 +114,7 @@ type lane_terminal_error =
         They follow the last candidate the walk called, which is
         [origin_runtime_id] unless an earlier context overflow or a wait
         learned after transmission preserved an earlier failure. Empty when the walk ended for another reason. *)
+  ; model_waits : Runtime_candidate_standing.model_wait list
   ; checked_waits : Keeper_runtime_walk_evidence.held list
     (** The walk learned these provider waits while checking candidates
         without sending the turn. In check order, separately from uncalled
@@ -448,15 +452,16 @@ type wait_basis =
       ; noted_at : float
       ; floor : float
       }
-  | Stated_walk_wait
+  | Stated_walk_wait of Runtime_candidate_standing.model_wait list
 (** Whether a wait has only the failed response as evidence, a path rest
     observed while choosing the next dispatch, or a walk whose every candidate
     was inside a provider-stated wait so no provider call was made
     (RFC-provider-path-rest §6.1, K3). [Observed_path_rest] can be invalidated
     by another execution succeeding before sleep starts. [Retry_floor]
     additionally distinguishes a shorter hint expiring from a successful
-    recovery. [Failure_response] and [Stated_walk_wait] break sleep only
-    when the dispatch snapshot changes. *)
+    recovery. [Failure_response] breaks sleep only on a dispatch edit.
+    [Stated_walk_wait] also rechecks the captured model paths. It never
+    consults a serving sibling outside the original narrowed walk. *)
 
 type next_dispatch =
   | Dispatch_now of { runtime_id : string }
@@ -467,6 +472,7 @@ type next_dispatch =
       }
 
 val next_dispatch_after_failure :
+  ?model_waits:Runtime_candidate_standing.model_wait list ->
   ?keeper_name:string ->
   ?failure_release_at:float ->
   spill:Runtime.spill ->
@@ -487,6 +493,7 @@ type provider_rest =
   }
 
 val provider_rest_of_failure :
+  ?model_waits:Runtime_candidate_standing.model_wait list ->
   ?failure_release_at:float ->
   spill:Runtime.spill ->
   now:float ->

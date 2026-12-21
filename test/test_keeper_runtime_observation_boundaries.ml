@@ -578,7 +578,7 @@ let test_expired_k3_stated_wait_stays_zero_duration_rest () =
    with
    | KUF.Quota_rest { KTD.release_at; waiting_on; basis } ->
      (match basis with
-      | KTD.Stated_walk_wait ->
+      | KTD.Stated_walk_wait _ ->
         Alcotest.(check (float 0.0))
           "zero-duration rest clamps release_at to now"
           200.0

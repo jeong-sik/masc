@@ -46,9 +46,9 @@ type turn_failure_rest =
    after admission, whose next dispatch waits is a rest: neither a turn
    failure nor a success. Both lanes ask this one function, so a refusal
    counts the same whichever lane ran the turn. *)
-let rest_of_turn_failure ?failure_release_at ~keeper_name ~now ~assignment_id ~route ~err deferred =
+let rest_of_turn_failure ?model_waits ?failure_release_at ~keeper_name ~now ~assignment_id ~route ~err deferred =
   match
-    Keeper_turn_driver.provider_rest_of_failure ?failure_release_at
+    Keeper_turn_driver.provider_rest_of_failure ?model_waits ?failure_release_at
       ~spill:(Runtime.spill_of_keeper ~keeper_name) ~now ~route ~assignment_id deferred
   with
   | Some rest -> Quota_rest rest
@@ -64,7 +64,7 @@ let rest_of_turn_failure ?failure_release_at ~keeper_name ~now ~assignment_id ~r
        Quota_rest
          { Keeper_turn_driver.release_at = now
          ; waiting_on
-         ; basis = Keeper_turn_driver.Stated_walk_wait
+         ; basis = Keeper_turn_driver.Stated_walk_wait []
          }
      | Keeper_runtime_failure_route.Retry_after_observed _
      | Keeper_runtime_failure_route.Rotate_now _

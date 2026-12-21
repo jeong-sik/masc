@@ -103,7 +103,8 @@ let rec retry_wait ~keeper_name ~dispatch_snapshot ~lane ~now ~observed =
   (* RFC-provider-path-rest §6.1 (K3): a narrowed walk whose every candidate
      was inside a provider-stated wait holds its own [release_at] while the
      dispatch snapshot is unchanged, even when a wider assignment sibling is
-     serving. Once [release_at] elapses (or the dispatch snapshot changes),
+     serving. A report can shorten this wait for the same model paths.
+     Once [release_at] elapses (or the dispatch snapshot changes),
      re-read the walk rest normally. *)
   let stated_walk_release =
     if dispatch_changed then None
@@ -122,11 +123,18 @@ let rec retry_wait ~keeper_name ~dispatch_snapshot ~lane ~now ~observed =
       | Keeper_runtime_failure_route.Exhausted_visible_alive _ -> None
   in
   match stated_walk_release with
+  | Some release_at when Option.exists (fun saved -> Float.compare saved release_at > 0)
+                           retry.not_before ->
+    (* The checkpoint also carries a later deadline than this walk.
+       A change to the walk alone cannot retire that deadline. *)
+    Ok Keeper_owner.Keep_retry_wait
   | Some release_at ->
-    if Option.fold ~none:false ~some:(fun saved -> Float.compare saved release_at >= 0)
-         retry.not_before
-    then Ok Keeper_owner.Keep_retry_wait
-    else update_wait ~not_before:(Some release_at)
+    let revised =
+      Runtime_candidate_standing.earlier_model_release ~now ~release_at lane.model_waits
+    in
+    if Float.compare revised now <= 0 then update_wait ~not_before:None
+    else if Option.equal Float.equal retry.not_before (Some revised) then Ok Keeper_owner.Keep_retry_wait
+    else update_wait ~not_before:(Some revised)
   | None ->
     let next_rest =
       Keeper_turn_driver.deferred_lane_rest ~keeper_name

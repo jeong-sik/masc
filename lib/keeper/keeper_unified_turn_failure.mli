@@ -15,7 +15,8 @@ type turn_failure_rest =
     reads the walk [keeper_name]'s next turn takes, so an operator Keeper's
     reads the spare candidates too. *)
 val rest_of_turn_failure
-  :  ?failure_release_at:float
+  :  ?model_waits:Runtime_candidate_standing.model_wait list
+  -> ?failure_release_at:float
   -> keeper_name:string
   -> now:float
   -> assignment_id:string

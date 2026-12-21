@@ -205,7 +205,7 @@ let test_a_stall_retries_at_the_interval_up_to_the_limit () =
                { basis =
                    ( Masc.Keeper_turn_driver.Observed_path_rest
                    | Masc.Keeper_turn_driver.Retry_floor _
-                   | Masc.Keeper_turn_driver.Stated_walk_wait )
+                   | Masc.Keeper_turn_driver.Stated_walk_wait _ )
                ; _
                }
            | Loop.Continue_on_deferred_lane _
@@ -534,7 +534,7 @@ let test_rested_cycle_waits_for_its_rest () =
   in
   check_basis Masc.Keeper_turn_driver.Failure_response "failure response";
   check_basis Masc.Keeper_turn_driver.Observed_path_rest "observed path rest";
-  check_basis Masc.Keeper_turn_driver.Stated_walk_wait "stated walk wait"
+  check_basis (Masc.Keeper_turn_driver.Stated_walk_wait []) "stated walk wait"
 ;;
 
 let test_nonterminal_outcomes_preserve_batch () =

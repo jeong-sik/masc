@@ -30,8 +30,8 @@
   unix
   yojson))
 
-; The Codex executable is the `codex` on PATH. Without one the cases are
-; skipped; a targeted run of the test workflow installs it.
+; The Codex executable is the `codex` on PATH. Without codex-cli 0.179.0
+; there the cases are skipped; a targeted run of the test workflow installs it.
 (test
  (name test_codex_asks_first)
  (modules test_codex_asks_first)

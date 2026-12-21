@@ -5,9 +5,10 @@
    call, and the next model request carries what the tool gave back.
 
    The executable is the `codex` MASC itself would start
-   ([Runtime_official_cli_install.executable]: the first one on PATH).
-   Without one the cases are skipped; a targeted run of the test workflow
-   installs it. No model is called and no login is read. *)
+   ([Codex_asks_first_measure.codex_on_path]: the first one on PATH). Without
+   one, or with one that is not codex-cli 0.179.0, the cases are skipped; a
+   targeted run of the test workflow installs that version. No model is
+   called and no login is read. *)
 open Alcotest
 
 module Client = Runtime_codex_app_server
@@ -200,9 +201,10 @@ let turn ~env ~cli_path layout ~native ~full_shell_boundary ~name ~arguments =
 ;;
 
 let cli_path () =
-  match Runtime_official_cli_install.executable Runtime_official_cli_install.Codex with
-  | None -> skip ()
-  | Some cli_path -> cli_path
+  match Codex_asks_first_measure.codex_on_path () with
+  | Codex_asks_first_measure.Skip why -> prerr_endline why; skip ()
+  | Codex_asks_first_measure.Broken why -> fail why
+  | Codex_asks_first_measure.Pinned cli_path -> cli_path
 ;;
 
 let finished = function

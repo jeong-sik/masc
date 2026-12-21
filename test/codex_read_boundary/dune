@@ -1,7 +1,7 @@
 ; The read boundary of a Codex Keeper's built-in tools, against a real Codex
 ; executable (docs/rfc/RFC-a-keeper-built-in-tool-reads-only-its-own-folder.md
-; §3.2). The executable is the `codex` on PATH. Without one the cases are
-; skipped; a targeted run of the test workflow installs it.
+; §3.2). The executable is the `codex` on PATH. Without codex-cli 0.179.0
+; there the cases are skipped; a targeted run of the test workflow installs it.
 (test
  (name test_codex_read_boundary)
  (modules test_codex_read_boundary)

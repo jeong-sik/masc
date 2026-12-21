@@ -12,10 +12,9 @@ import type {
   GraphqlHiveOffReason,
   GraphqlHivePublish,
   GraphqlHiveRetryReason,
-  GraphqlHiveSettingsState,
-  GraphqlHiveStatus,
   GraphqlHiveStopReason,
-} from './graphql-hive-status-read'
+} from './graphql-hive-publish-read'
+import type { GraphqlHiveSettingsState, GraphqlHiveStatus } from './graphql-hive-status-read'
 import { graphqlHiveUsageLines, type HiveFact } from './graphql-hive-usage-lines'
 import { formatUnixTime } from './types'
 

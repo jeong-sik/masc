@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<87652d7c446ffdc7559e01888ac47c4c>>
+ * @generated SignedSource<<96a5b8b47cf022c4db35bd3e14b40c61>>
+ * @relayHash 3d61eb637aa1851c4628f38811934db7
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 67bb5564e7c228b8fcf9b0d4a3cb3cc8439412a2ab65a560936dc6a6336f8fba
 
 import { ConcreteRequest } from 'relay-runtime';
 export type SharedStorageS3ProbeOutcome = "AUTH_FAILED" | "BUCKET_NOT_FOUND" | "CONNECTION_FAILED" | "CREDENTIALS_UNAVAILABLE" | "ENDPOINT_REFUSED" | "NOT_FOUND" | "NOT_S3" | "REACHABLE" | "%future added value";
@@ -82,12 +85,11 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
-    "cacheID": "3d61eb637aa1851c4628f38811934db7",
-    "id": null,
+    "id": "67bb5564e7c228b8fcf9b0d4a3cb3cc8439412a2ab65a560936dc6a6336f8fba",
     "metadata": {},
     "name": "StorageGrantsTestS3Mutation",
     "operationKind": "mutation",
-    "text": "mutation StorageGrantsTestS3Mutation(\n  $storage: String!\n) {\n  testSharedStorageS3(storage: $storage) {\n    outcome\n    detail\n  }\n}\n"
+    "text": null
   }
 };
 })();

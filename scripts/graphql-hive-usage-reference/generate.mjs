@@ -15,7 +15,8 @@
 //
 // Inputs:
 //   - synthetic-schema.graphql and synthetic-cases.mjs here
-//   - schema.graphql and every operation in dashboard/src/__generated__
+//   - schema.graphql and every operation in dashboard/src/__generated__, its
+//     text read from persisted-documents.json there
 // Outputs, in <masc checkout>/test/fixtures/graphql_hive_usage/:
 //   - synthetic.json, dashboard.json
 // Each holds the schema as an introspection response, so the test does not
@@ -42,9 +43,11 @@ const hiveCoreVersion = require('@graphql-hive/core/package.json').version;
 const RELAY_DIR = 'dashboard/src/__generated__';
 const OUT_DIR = 'test/fixtures/graphql_hive_usage';
 
-// Relay writes each request's text with JSON.stringify into a
-// `"text": "..."` property, once per operation artifact.
-const RELAY_TEXT = /"text": ("(?:[^"\\]|\\.)*")/g;
+// Relay writes each request's id, the SHA-256 of its text, into an
+// `"id": "..."` property, once per operation artifact, and the text under that
+// id into one file (persistConfig in dashboard/package.json, RFC §3.5).
+const RELAY_ID = /"id": ("[0-9a-f]{64}")/g;
+const RELAY_DOCUMENTS = 'persisted-documents.json';
 const RELAY_OPERATION = /"operationKind": "(query|mutation|subscription)"/;
 
 // Values for a variable that is set. Falsy JSON values first: the reference
@@ -137,17 +140,24 @@ function expectCase(schema, { name, document: text, variables, referenceThrows =
 
 function relayCases(repo) {
   const dir = join(repo, RELAY_DIR);
+  const documents = JSON.parse(readFileSync(join(dir, RELAY_DOCUMENTS), 'utf8'));
   const cases = [];
   for (const file of readdirSync(dir).sort()) {
+    if (!file.endsWith('.graphql.ts')) {
+      continue;
+    }
     const source = readFileSync(join(dir, file), 'utf8');
     if (!RELAY_OPERATION.test(source)) {
       continue;
     }
-    const texts = [...source.matchAll(RELAY_TEXT)];
-    if (texts.length !== 1) {
-      fail(`${file}: expected one Relay request text, found ${texts.length}`);
+    const ids = [...source.matchAll(RELAY_ID)];
+    if (ids.length !== 1) {
+      fail(`${file}: expected one Relay request id, found ${ids.length}`);
     }
-    const text = JSON.parse(texts[0][1]);
+    const text = documents[JSON.parse(ids[0][1])];
+    if (typeof text !== 'string') {
+      fail(`${file}: ${RELAY_DOCUMENTS} has no text for its id`);
+    }
     cases.push({
       name: file.replace(/\.graphql\.ts$/, ''),
       document: text,

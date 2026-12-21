@@ -4,7 +4,8 @@ import DashboardGateQueueQueryNode from '../__generated__/DashboardGateQueueQuer
 import {
   GRAPHQL_GET_URL_LIMIT,
   buildGraphqlGetPath,
-} from '../core/relay-environment'
+} from '../core/graphql-request'
+import { persistedText } from '../test-support/persisted-documents'
 import {
   mapRelayAdvisoryJudgment,
   mapRelayApprovalQueuePhase,
@@ -42,14 +43,14 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 describe('Query.dashboardGate Relay contract', () => {
   it('keeps both Relay GET URLs within GRAPHQL_GET_URL_LIMIT with zero bare id selections', () => {
-    const queueText = DashboardGateQueueQueryNode.params.text ?? ''
-    const fullText = DashboardGateQueryNode.params.text ?? ''
+    const queueText = persistedText(DashboardGateQueueQueryNode)
+    const fullText = persistedText(DashboardGateQueryNode)
     expect(queueText.length).toBeGreaterThan(0)
     expect(fullText.length).toBeGreaterThan(0)
 
-    const queuePath = buildGraphqlGetPath(queueText, {}, 'DashboardGateQueueQuery')
+    const queuePath = buildGraphqlGetPath({ kind: 'text', text: queueText }, {}, 'DashboardGateQueueQuery')
     const fullPath = buildGraphqlGetPath(
-      fullText,
+      { kind: 'text', text: fullText },
       { force: true, limit: 50, windowMinutes: 1440 },
       'DashboardGateQuery',
     )

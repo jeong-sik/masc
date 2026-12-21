@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<ea400007ad1a805717f17b8bf3dd0cab>>
+ * @generated SignedSource<<f386aba93ebe661c1cae284f70a9308d>>
+ * @relayHash 2dd7b4af0f0bc5de763ac3be7a5a904a
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 2eda2e7f4d0a4913647e05cfb81dcb2a930e3497fd65301fde13fbe7e7f91a3d
 
 import { ConcreteRequest } from 'relay-runtime';
 export type dashboardRuntimeModelsMetricsQuery$variables = {
@@ -328,12 +331,11 @@ return {
     "selections": (v9/*:: as any*/)
   },
   "params": {
-    "cacheID": "2dd7b4af0f0bc5de763ac3be7a5a904a",
-    "id": null,
+    "id": "2eda2e7f4d0a4913647e05cfb81dcb2a930e3497fd65301fde13fbe7e7f91a3d",
     "metadata": {},
     "name": "dashboardRuntimeModelsMetricsQuery",
     "operationKind": "query",
-    "text": "query dashboardRuntimeModelsMetricsQuery(\n  $windowMinutes: Int!\n  $bucketMinutes: Int\n) {\n  modelsMetrics(windowMinutes: $windowMinutes, bucketMinutes: $bucketMinutes) {\n    windowMinutes\n    bucketMinutes\n    totalEntries\n    totalErrorEntries\n    models {\n      modelId\n      entryCount\n      successCount\n      errorCount\n      avgTokPerSec\n      p50LatencyMs\n      p95LatencyMs\n      totalInputTokens\n      totalOutputTokens\n      totalCacheReadTokens\n      totalCacheCreationTokens\n      cachedInput {\n        inputTokens\n        cacheReadTokens\n        sampleCount\n      }\n      totalCostUsd\n      totalToolCalls\n      buckets {\n        tsStart\n        entryCount\n        successCount\n        errorCount\n        p50LatencyMs\n        p95LatencyMs\n        errorRate\n        totalCostUsd\n        cacheHitRatio\n        cachedInput {\n          inputTokens\n          cacheReadTokens\n          sampleCount\n        }\n      }\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

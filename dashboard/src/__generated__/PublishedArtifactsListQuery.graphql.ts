@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<81cea8d3d551daace6b2aa6bfa6974f2>>
+ * @generated SignedSource<<cd28cdeb02e54def0fb43b3260033808>>
+ * @relayHash 1635527f9b85968368d7cc58163fa447
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID d725dcb8d623ee17dbf3c1bfe7017f6a3e490ae2651b74595ee025039c30c293
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PublishedArtifactFormat = "HTML" | "MARKDOWN" | "%future added value";
@@ -251,12 +254,11 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "1635527f9b85968368d7cc58163fa447",
-    "id": null,
+    "id": "d725dcb8d623ee17dbf3c1bfe7017f6a3e490ae2651b74595ee025039c30c293",
     "metadata": {},
     "name": "PublishedArtifactsListQuery",
     "operationKind": "query",
-    "text": "query PublishedArtifactsListQuery {\n  publishedArtifacts {\n    __typename\n    ... on PublishedArtifactsListing {\n      publishedArtifacts {\n        artifactId\n        url\n        latestRevision {\n          revision\n          title\n          summary\n          format\n          author\n          createdAt\n          body {\n            sha256\n            bytes\n          }\n          taskId\n          goalId\n        }\n      }\n      diagnostics {\n        file\n        error\n      }\n    }\n    ... on PublishedArtifactsUnavailable {\n      message\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

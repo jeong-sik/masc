@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<2dcacd6fa01955bfe4d1f0ca39d67ca1>>
+ * @generated SignedSource<<31df04598b1ad7a5487f513d0a57cb49>>
+ * @relayHash e46fbdf138d360714fcf5a82da2b107d
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 73e00b2683db96b95962c8bf65cf14a780a41af240bb213650e71b7ce1123e19
 
 import { ConcreteRequest } from 'relay-runtime';
 export type RuntimeMetricsUnavailableCause = "DIRECTORY_UNAVAILABLE" | "FILES_UNREADABLE" | "ROWS_INVALID" | "%future added value";
@@ -305,12 +308,11 @@ return {
     "selections": (v5/*:: as any*/)
   },
   "params": {
-    "cacheID": "e46fbdf138d360714fcf5a82da2b107d",
-    "id": null,
+    "id": "73e00b2683db96b95962c8bf65cf14a780a41af240bb213650e71b7ce1123e19",
     "metadata": {},
     "name": "QuotasTabRuntimeMetricsQuery",
     "operationKind": "query",
-    "text": "query QuotasTabRuntimeMetricsQuery {\n  runtimeMetrics {\n    __typename\n    ... on RuntimeMetricsReady {\n      observedAt\n      windowMinutes\n      bucketMinutes\n      attributedEntries\n      attributedReadings\n      unattributedEntries\n      runtimes {\n        runtimeId\n        entryCount\n        readingCount\n        errorCount\n        totalInputTokens\n        totalOutputTokens\n        cachedInput {\n          inputTokens\n          cacheReadTokens\n          sampleCount\n        }\n        totalCostUsd\n        p50LatencyMs\n        p95LatencyMs\n        buckets {\n          tsStart\n          entryCount\n          errorCount\n          inputTokens\n          outputTokens\n          cacheReadTokens\n          cachedInput {\n            inputTokens\n            cacheReadTokens\n            sampleCount\n          }\n        }\n      }\n    }\n    ... on RuntimeMetricsUnavailable {\n      cause\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

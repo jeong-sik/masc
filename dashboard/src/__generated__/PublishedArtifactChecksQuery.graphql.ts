@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<b76dd1f4badd9a39344039e44cc98646>>
+ * @generated SignedSource<<ba9c2abcf0331ba4d2ffc020516d682f>>
+ * @relayHash 776d0f803b29693546ea42fbd8bf92cc
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 9623244f7ecd4b22f3c31a186d33103413e4581fd5c7c29e896558ced5268f62
 
 import { ConcreteRequest } from 'relay-runtime';
 export type ArtifactCheckState = "CHECKED" | "UNCHECKED" | "%future added value";
@@ -185,12 +188,11 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "776d0f803b29693546ea42fbd8bf92cc",
-    "id": null,
+    "id": "9623244f7ecd4b22f3c31a186d33103413e4581fd5c7c29e896558ced5268f62",
     "metadata": {},
     "name": "PublishedArtifactChecksQuery",
     "operationKind": "query",
-    "text": "query PublishedArtifactChecksQuery {\n  publishedArtifactChecks {\n    __typename\n    ... on ArtifactChecksListing {\n      checks {\n        artifactId: id\n        revision\n        bodySha256\n        state\n        changeId\n        changedBy\n        changedAt\n      }\n      diagnostics {\n        file\n        error\n      }\n    }\n    ... on ArtifactChecksUnavailable {\n      detail\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

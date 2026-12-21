@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<54aeeeb7395d5681fab4d852c71d31b9>>
+ * @generated SignedSource<<58e4f01d53d2f389599a5a7cf3008ef0>>
+ * @relayHash 27749be37edaac2613755283d947a49b
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 3a6616f360b992af315bcfcd236f5bc02e854fa26755387c9ee6519862f945d8
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -169,12 +172,11 @@ const node: ConcreteRequest = {
     ]
   },
   "params": {
-    "cacheID": "27749be37edaac2613755283d947a49b",
-    "id": null,
+    "id": "3a6616f360b992af315bcfcd236f5bc02e854fa26755387c9ee6519862f945d8",
     "metadata": {},
     "name": "ToolsTabMcpClientsQuery",
     "operationKind": "query",
-    "text": "query ToolsTabMcpClientsQuery {\n  mcpClients {\n    ...ToolsTabMcpClients_snapshot\n  }\n}\n\nfragment ToolsTabMcpClientRow_client on McpClient {\n  id\n  name\n  agentType\n  keeperName\n  keeperId\n  status\n  source\n  currentTask\n  sessionBoundAt\n  lastSeen\n  capabilities\n}\n\nfragment ToolsTabMcpClients_snapshot on McpClientsSnapshot {\n  generatedAt\n  readFailures\n  clients {\n    id\n    name\n    ...ToolsTabMcpClientRow_client\n  }\n}\n"
+    "text": null
   }
 };
 

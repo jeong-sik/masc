@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<7af65cab903b093534700631da283ea8>>
+ * @generated SignedSource<<2ad5275cb980fae8b29c70b60c979d1f>>
+ * @relayHash b46dd0ce45824713ce92d1dc02159cc9
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 99ffe7bcc3ea22d0cb16705a4fb1e4626338680b7bf68960d11589a58eb402d1
 
 import { ConcreteRequest } from 'relay-runtime';
 export type AttachmentMediaKind = "AUDIO" | "DOCUMENT" | "IMAGE" | "VIDEO" | "%future added value";
@@ -714,12 +717,11 @@ return {
     ]
   },
   "params": {
-    "cacheID": "b46dd0ce45824713ce92d1dc02159cc9",
-    "id": null,
+    "id": "99ffe7bcc3ea22d0cb16705a4fb1e4626338680b7bf68960d11589a58eb402d1",
     "metadata": {},
     "name": "BoardTabPostsQuery",
     "operationKind": "query",
-    "text": "query BoardTabPostsQuery(\n  $sortBy: BoardSortOrder\n  $limit: Int\n  $signalOnly: Boolean\n  $excludeSystem: Boolean\n  $hearth: String\n) {\n  boardPosts(sortBy: $sortBy, limit: $limit, signalOnly: $signalOnly, excludeSystem: $excludeSystem, hearth: $hearth) {\n    hasMore\n    filteredOutCount\n    signalScanTruncated\n    posts {\n      postId\n      author\n      title\n      body\n      origin {\n        turnRef\n        source\n      }\n      hearth\n      postKind\n      visibility\n      audience {\n        __typename\n        ... on BoardAudienceTargets {\n          targets\n        }\n        ... on BoardAudienceBroadcast {\n          broadcast\n        }\n        ... on BoardAudienceThreadParticipants {\n          threadParticipants\n        }\n        ... on BoardAudienceDiscoverable {\n          discoverable\n        }\n      }\n      pinned\n      votes\n      currentVote\n      replyCount\n      createdAtIso\n      updatedAtIso\n      reactions {\n        emoji\n        count\n        reacted\n      }\n      supportedReactionEmojis\n      attachments {\n        attachmentId\n        sha256\n        url\n        mimeType\n        kind\n        bytes\n        width\n        height\n        filename\n        origin\n        createdAtUnix\n        retention\n        id\n      }\n      metaJson\n      closed {\n        closedBy\n        closedAtIso\n        successorId\n        summary\n      }\n      isSignal\n      id\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

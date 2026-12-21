@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<23f833231e40746ccbb022852972a03a>>
+ * @generated SignedSource<<82e014914d08a2eda1c7cf7448b16ba9>>
+ * @relayHash 9ca3987aea11d3b392751e4ced601536
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 253e0ca0c21b935db3c5834979d8522bda9aec8205cd3a5f705fe862f71a299a
 
 import { ConcreteRequest } from 'relay-runtime';
 export type SharedStorageFileQuery$variables = {
@@ -154,12 +157,11 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
-    "cacheID": "9ca3987aea11d3b392751e4ced601536",
-    "id": null,
+    "id": "253e0ca0c21b935db3c5834979d8522bda9aec8205cd3a5f705fe862f71a299a",
     "metadata": {},
     "name": "SharedStorageFileQuery",
     "operationKind": "query",
-    "text": "query SharedStorageFileQuery(\n  $directory: [String!]\n  $keeperName: String!\n  $name: String!\n  $storage: String!\n) {\n  sharedStorageFile(directory: $directory, keeperName: $keeperName, name: $name, storage: $storage) {\n    storage\n    directory\n    name\n    bytes\n    sha256\n    binary\n    content\n  }\n}\n"
+    "text": null
   }
 };
 })();

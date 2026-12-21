@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<233cdc934b57bf45be33a5ffa66863ef>>
+ * @generated SignedSource<<9e1bc513208a78d95614c05a2dc23932>>
+ * @relayHash cd45977aedb96e9092b74540383c40b0
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 75b863317d908385605a212d302fb2f3462aada9abf312cc2fda8b183c2b8a55
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PublishedArtifactFormat = "HTML" | "MARKDOWN" | "%future added value";
@@ -153,12 +156,11 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "cd45977aedb96e9092b74540383c40b0",
-    "id": null,
+    "id": "75b863317d908385605a212d302fb2f3462aada9abf312cc2fda8b183c2b8a55",
     "metadata": {},
     "name": "MarkdownEmbedRuntimeArtifactsQuery",
     "operationKind": "query",
-    "text": "query MarkdownEmbedRuntimeArtifactsQuery {\n  publishedArtifacts {\n    __typename\n    ... on PublishedArtifactsListing {\n      publishedArtifacts {\n        artifactId\n        latestRevision {\n          title\n          summary\n          format\n          revision\n        }\n      }\n    }\n    ... on PublishedArtifactsUnavailable {\n      message\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

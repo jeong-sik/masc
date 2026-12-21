@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<98e314b44361f538c330040b1e102ce0>>
+ * @generated SignedSource<<fbbda16cbcd1a196e6af742bc8f86671>>
+ * @relayHash f7c7c5282b3e66d5dece3dbeb209c18d
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID a4fe31cc19684ee6af7aa565208b811c3689cbb64e17de715106dc679e5a65ea
 
 import { ConcreteRequest } from 'relay-runtime';
 export type CandleConfigurationState = "DISABLED" | "ENABLED" | "OFF" | "%future added value";
@@ -573,12 +576,11 @@ return {
     "selections": (v5/*:: as any*/)
   },
   "params": {
-    "cacheID": "f7c7c5282b3e66d5dece3dbeb209c18d",
-    "id": null,
+    "id": "a4fe31cc19684ee6af7aa565208b811c3689cbb64e17de715106dc679e5a65ea",
     "metadata": {},
     "name": "CandleTabLedgerQuery",
     "operationKind": "query",
-    "text": "query CandleTabLedgerQuery(\n  $limit: Int\n) {\n  candleLedger(limit: $limit) {\n    __typename\n    ... on CandleLedgerReady {\n      ledgerState\n      totalEvents\n      balanceError\n      policy {\n        configuration\n        disabledReason\n        pricingMode\n        halfLife {\n          mode\n          halfLifeHours\n          halfLifeSec\n        }\n      }\n      supply {\n        issuedMilli\n        burnedMilli\n        circulatingMilli\n        totalSupplyMilli\n        activeKeepers\n      }\n      balances {\n        keeper\n        balanceMilli\n        decayedMilli\n        lastEventUnix\n        ownedItems\n        equipped {\n          face\n          neck\n          head\n          hand\n          base\n          back\n        }\n      }\n      diagnostics {\n        unattributedCount\n        backlogFencedCount\n        zeroLinkedTasksGoals\n        heldWindowsCount\n        items {\n          goalId\n          title\n          kind\n          reason\n          observation\n          linkedTaskCount\n          candidateTaskCount\n          candidateKeeperCount\n          atUnix\n          diagnosticHint\n        }\n      }\n      recentEvents {\n        seq\n        atUnix\n        atRfc3339\n        kind\n        totalMilli\n        amountMilli\n        allocations {\n          amountMilli\n        }\n      }\n    }\n    ... on CandleLedgerUnavailable {\n      reason\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<19df392fcfe5eb67359676bf788c1413>>
+ * @generated SignedSource<<7397c14c70c53b0223d01ae54917aa5a>>
+ * @relayHash 406fe57621aeccb30efe46bef70bc9dc
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID ef5f31ff5dc97876ea6a9fd782b00b9f94250d3322194931081ae0c6442cdbf9
 
 import { ConcreteRequest } from 'relay-runtime';
 export type WebPushDeviceSaveMutation$variables = {
@@ -95,12 +98,11 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
-    "cacheID": "406fe57621aeccb30efe46bef70bc9dc",
-    "id": null,
+    "id": "ef5f31ff5dc97876ea6a9fd782b00b9f94250d3322194931081ae0c6442cdbf9",
     "metadata": {},
     "name": "WebPushDeviceSaveMutation",
     "operationKind": "mutation",
-    "text": "mutation WebPushDeviceSaveMutation(\n  $auth: String!\n  $endpoint: String!\n  $p256dh: String!\n) {\n  saveWebPushSubscription(auth: $auth, endpoint: $endpoint, p256dh: $p256dh) {\n    id\n  }\n}\n"
+    "text": null
   }
 };
 })();

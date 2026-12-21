@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<aa49f319dce3b0a8c3ac4b493bdf44a4>>
+ * @generated SignedSource<<e593982bbf833fddc20b4d7010135aa0>>
+ * @relayHash 4e0c562d9ab3ee624b6a6602a2b410e7
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 3fb342bdacc5fe30d32a13a65f188f1a334bb6f8ba326da7ab7ba2249723b60a
 
 import { ConcreteRequest } from 'relay-runtime';
 export type CompletionAuthorityKind = "HUMAN_OPERATOR" | "SYSTEM_LLM_AGENT" | "%future added value";
@@ -414,12 +417,11 @@ return {
     "selections": (v7/*:: as any*/)
   },
   "params": {
-    "cacheID": "4e0c562d9ab3ee624b6a6602a2b410e7",
-    "id": null,
+    "id": "3fb342bdacc5fe30d32a13a65f188f1a334bb6f8ba326da7ab7ba2249723b60a",
     "metadata": {},
     "name": "TasksTabVerificationEvidenceQuery",
     "operationKind": "query",
-    "text": "query TasksTabVerificationEvidenceQuery(\n  $taskId: String!\n  $verificationId: String!\n) {\n  verificationEvidence(taskId: $taskId, verificationId: $verificationId) {\n    taskId\n    verificationId\n    producer\n    authorityKind\n    authorityActor\n    access {\n      __typename\n      ... on VerificationEvidenceAvailable {\n        items {\n          __typename\n          ... on VerificationEvidenceNote {\n            content\n          }\n          ... on VerificationEvidenceArtifact {\n            reference\n            content\n            bytes\n          }\n          ... on VerificationEvidenceStoredBody {\n            reference\n            bytes\n            sha256\n          }\n          ... on VerificationEvidenceBinary {\n            reference\n            bytes\n            sha256\n            format\n            body\n          }\n          ... on VerificationEvidenceCheck {\n            reference\n            run\n            submittedFiles\n            uncheckedFiles\n            uncomparedFile {\n              reference\n              reason\n            }\n          }\n          ... on VerificationEvidenceCollaboration {\n            reference\n            content\n            sha256\n          }\n          ... on VerificationEvidenceUnreadable {\n            reference\n            code\n            detail\n            cap\n            atLeast\n          }\n          ... on VerificationEvidenceInvalidReference {\n            invalidReference\n          }\n        }\n      }\n      ... on VerificationEvidenceUnavailable {\n        reason\n      }\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

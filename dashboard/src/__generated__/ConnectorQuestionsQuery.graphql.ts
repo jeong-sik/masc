@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<b6eaa83088744abf71df43474ae1b8ea>>
+ * @generated SignedSource<<08a7751df93cd9c8f647ecf381dd299a>>
+ * @relayHash 02d28cfdd32872c3dcb4b4ddc533c557
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 7e750cedbf3e8efdb70d69820667184014bb5e6a905ed86910cd09f2e4798d98
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperAskMode = "MULTI" | "SINGLE" | "%future added value";
@@ -408,12 +411,11 @@ return {
     ]
   },
   "params": {
-    "cacheID": "02d28cfdd32872c3dcb4b4ddc533c557",
-    "id": null,
+    "id": "7e750cedbf3e8efdb70d69820667184014bb5e6a905ed86910cd09f2e4798d98",
     "metadata": {},
     "name": "ConnectorQuestionsQuery",
     "operationKind": "query",
-    "text": "query ConnectorQuestionsQuery {\n  keeperAsks(includeResolved: true) {\n    __typename\n    ... on KeeperAsksList {\n      returned\n      asks {\n        askId\n        keeper\n        askedAt\n        taskId\n        goalId\n        context\n        returnsTo\n        questions {\n          questionId\n          header\n          prompt\n          mode\n          freeText {\n            allowed\n            hint\n          }\n          choices {\n            choiceId\n            label\n            description\n          }\n        }\n        resolution {\n          __typename\n          ... on KeeperAskOpen {\n            open\n          }\n          ... on KeeperAskAnswered {\n            answeredAt\n            answeredQuestionIds\n          }\n          ... on KeeperAskWithdrawn {\n            withdrawnAt\n            reason\n          }\n        }\n        id\n      }\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

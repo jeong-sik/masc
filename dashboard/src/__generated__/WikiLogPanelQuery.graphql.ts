@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<8c272e9e6aab200dd247455cd468b429>>
+ * @generated SignedSource<<cf8fa9c2c10f6de011fef89dd91beba2>>
+ * @relayHash 2f6040bfab5100ad828f203eb887348e
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 14434d8cec35fc5904957e375b2ffff34a2efc5a79ce45c68b5f0f8b46af78c3
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -172,12 +175,11 @@ return {
     ]
   },
   "params": {
-    "cacheID": "2f6040bfab5100ad828f203eb887348e",
-    "id": null,
+    "id": "14434d8cec35fc5904957e375b2ffff34a2efc5a79ce45c68b5f0f8b46af78c3",
     "metadata": {},
     "name": "WikiLogPanelQuery",
     "operationKind": "query",
-    "text": "query WikiLogPanelQuery(\n  $limit: Int = 100\n) {\n  wikiLog(limit: $limit) {\n    ...WikiLogPanel_log\n  }\n}\n\nfragment WikiLogPanel_log on WikiLog {\n  totalLines\n  unknownAction\n  unreadableLine\n  limit\n  entries {\n    idx\n    writtenAt\n    action\n    revision\n    page\n    author\n    note\n  }\n}\n"
+    "text": null
   }
 };
 })();

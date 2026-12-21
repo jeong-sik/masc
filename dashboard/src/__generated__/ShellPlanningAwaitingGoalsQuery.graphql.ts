@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<c5a0ee3e78da0a47db635114e4c5c6d3>>
+ * @generated SignedSource<<0bc047531c28e651f673ac0a4d8944ab>>
+ * @relayHash e11182efa88cf52a52e08fb0eb724071
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 2aeeac90cc771b0762b68b84a28af209032b311c4a73467fb703360a300653c2
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -261,12 +264,11 @@ return {
     ]
   },
   "params": {
-    "cacheID": "e11182efa88cf52a52e08fb0eb724071",
-    "id": null,
+    "id": "2aeeac90cc771b0762b68b84a28af209032b311c4a73467fb703360a300653c2",
     "metadata": {},
     "name": "ShellPlanningAwaitingGoalsQuery",
     "operationKind": "query",
-    "text": "query ShellPlanningAwaitingGoalsQuery {\n  planning {\n    __typename\n    ... on PlanningSnapshot {\n      goals {\n        ...ShellAwaitingGoal_goal\n        id\n      }\n    }\n    ... on GoalStoreUnavailable {\n      reason\n      field\n      file\n      mirror {\n        status\n        goalCount\n      }\n      resetStep\n    }\n  }\n}\n\nfragment ShellAwaitingGoal_goal on Goal {\n  goalId\n  title\n  updatedAt\n  pushedToOperator\n  phase {\n    kind\n  }\n}\n"
+    "text": null
   }
 };
 })();

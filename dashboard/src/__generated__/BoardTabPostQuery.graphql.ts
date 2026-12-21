@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<238fac0cf6bfe8cc71b8e35e7025ab1a>>
+ * @generated SignedSource<<4817b36a275dfd22ae24952f0508bb23>>
+ * @relayHash d712ec1465451287d059df3ed174c78b
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID c392d9c46607a32993d4e69accfa135f1baebada786cc70dd58f273203e116c0
 
 import { ConcreteRequest } from 'relay-runtime';
 export type AttachmentMediaKind = "AUDIO" | "DOCUMENT" | "IMAGE" | "VIDEO" | "%future added value";
@@ -1011,12 +1014,11 @@ return {
     ]
   },
   "params": {
-    "cacheID": "d712ec1465451287d059df3ed174c78b",
-    "id": null,
+    "id": "c392d9c46607a32993d4e69accfa135f1baebada786cc70dd58f273203e116c0",
     "metadata": {},
     "name": "BoardTabPostQuery",
     "operationKind": "query",
-    "text": "query BoardTabPostQuery(\n  $id: String!\n  $commentLimit: Int\n  $commentOffset: Int\n  $commentFocus: String\n  $includeContext: Boolean!\n) {\n  boardPost(id: $id, commentLimit: $commentLimit, commentOffset: $commentOffset, commentFocus: $commentFocus) {\n    __typename\n    ... on BoardPostFound {\n      post {\n        postId\n        author\n        title\n        body\n        origin {\n          turnRef\n          source\n        }\n        hearth\n        postKind\n        visibility\n        audience {\n          __typename\n          ... on BoardAudienceTargets {\n            targets\n          }\n          ... on BoardAudienceBroadcast {\n            broadcast\n          }\n          ... on BoardAudienceThreadParticipants {\n            threadParticipants\n          }\n          ... on BoardAudienceDiscoverable {\n            discoverable\n          }\n        }\n        pinned\n        votes\n        currentVote\n        replyCount\n        createdAtIso\n        updatedAtIso\n        reactions {\n          emoji\n          count\n          reacted\n        }\n        supportedReactionEmojis\n        attachments {\n          attachmentId\n          sha256\n          url\n          mimeType\n          kind\n          bytes\n          width\n          height\n          filename\n          origin\n          createdAtUnix\n          retention\n          id\n        }\n        metaJson\n        closed {\n          closedBy\n          closedAtIso\n          successorId\n          summary\n        }\n        isSignal\n        id\n      }\n      comments {\n        commentId\n        postId\n        parentId\n        author\n        content\n        createdAtIso\n        votes\n        currentVote\n        reactions {\n          emoji\n          count\n          reacted\n        }\n        attachments {\n          attachmentId\n          sha256\n          url\n          mimeType\n          kind\n          bytes\n          width\n          height\n          filename\n          origin\n          createdAtUnix\n          retention\n          id\n        }\n        audience {\n          __typename\n          ... on BoardAudienceTargets {\n            targets\n          }\n          ... on BoardAudienceBroadcast {\n            broadcast\n          }\n          ... on BoardAudienceThreadParticipants {\n            threadParticipants\n          }\n          ... on BoardAudienceDiscoverable {\n            discoverable\n          }\n        }\n        id\n      }\n      commentPage {\n        offset\n        returned\n        total\n        nextOffset\n      }\n      commentContext @include(if: $includeContext) {\n        comment {\n          commentId\n          postId\n          parentId\n          author\n          content\n          createdAtIso\n          votes\n          currentVote\n          reactions {\n            emoji\n            count\n            reacted\n          }\n          attachments {\n            attachmentId\n            sha256\n            url\n            mimeType\n            kind\n            bytes\n            width\n            height\n            filename\n            origin\n            createdAtUnix\n            retention\n            id\n          }\n          audience {\n            __typename\n            ... on BoardAudienceTargets {\n              targets\n            }\n            ... on BoardAudienceBroadcast {\n              broadcast\n            }\n            ... on BoardAudienceThreadParticipants {\n              threadParticipants\n            }\n            ... on BoardAudienceDiscoverable {\n              discoverable\n            }\n          }\n          id\n        }\n      }\n    }\n    ... on BoardPostNotFound {\n      postId\n    }\n    ... on BoardPostInvalidPage {\n      detail\n    }\n    ... on BoardPostUnavailable {\n      detail\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

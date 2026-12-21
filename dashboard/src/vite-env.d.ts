@@ -6,6 +6,10 @@ declare module '*.css'
  *  null under `vite serve` and in tests. */
 declare const __MASC_SOURCE_IDENTITY__: string | null
 
+/** The SHA-256 of the persisted documents `vite build` shipped
+ *  (dev/persisted-documents-plugin.ts); null under `vite serve` and in tests. */
+declare const __MASC_DASHBOARD_BUNDLE_HASH__: string | null
+
 declare module '*config/remote-mcp.toml' {
   const config: ReturnType<typeof import('../dev/remote-mcp').parseRemoteMcp>
   export default config

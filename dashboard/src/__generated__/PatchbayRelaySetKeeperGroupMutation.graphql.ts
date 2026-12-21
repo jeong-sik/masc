@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<98325dec1c6e0d73766006afaf628313>>
+ * @generated SignedSource<<7b5873540deb1cc7516a700e56cc72bb>>
+ * @relayHash f7d5386e6777d36e07fd59333af3c9a6
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 23dfa2cf61c97b8bf5478c1ec585ffc003c7dc35ac58021ea5a66d81bf4c7a79
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PatchbayRelaySetKeeperGroupMutation$variables = {
@@ -157,12 +160,11 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
-    "cacheID": "f7d5386e6777d36e07fd59333af3c9a6",
-    "id": null,
+    "id": "23dfa2cf61c97b8bf5478c1ec585ffc003c7dc35ac58021ea5a66d81bf4c7a79",
     "metadata": {},
     "name": "PatchbayRelaySetKeeperGroupMutation",
     "operationKind": "mutation",
-    "text": "mutation PatchbayRelaySetKeeperGroupMutation(\n  $groupId: String\n  $keeperName: String!\n) {\n  setKeeperGroup(groupId: $groupId, keeperName: $keeperName) {\n    __typename\n    ... on SetKeeperGroupSuccess {\n      keeperName\n      groupId\n    }\n    ... on KeeperGroupNotFound {\n      id\n    }\n    ... on KeeperProfileNotFound {\n      keeperName\n    }\n    ... on KeeperGroupValidationFailure {\n      reason\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

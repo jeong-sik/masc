@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<7d517f6a7ca051c558aeca63df3d913f>>
+ * @generated SignedSource<<9d3787ba91a07ba00ad14b2dbc838c1b>>
+ * @relayHash 80d19e8913f75667f27bf970ee553a57
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 469ee9591481dcbe33a43b5074b9c126a1dcbb0a20050f6429d7e45edf0567ac
 
 import { ConcreteRequest } from 'relay-runtime';
 export type CandleConfigurationState = "DISABLED" | "ENABLED" | "OFF" | "%future added value";
@@ -393,12 +396,11 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
-    "cacheID": "80d19e8913f75667f27bf970ee553a57",
-    "id": null,
+    "id": "469ee9591481dcbe33a43b5074b9c126a1dcbb0a20050f6429d7e45edf0567ac",
     "metadata": {},
     "name": "KeeperCandleLedgerQuery",
     "operationKind": "query",
-    "text": "query KeeperCandleLedgerQuery(\n  $keeper: String\n  $limit: Int\n) {\n  candleLedger(keeper: $keeper, limit: $limit) {\n    __typename\n    ... on CandleLedgerReady {\n      ledgerState\n      totalEvents\n      balanceError\n      policy {\n        configuration\n        disabledReason\n        pricingMode\n        halfLife {\n          mode\n          halfLifeHours\n        }\n      }\n      supply {\n        issuedMilli\n        burnedMilli\n        circulatingMilli\n      }\n      balances {\n        keeper\n        balanceMilli\n        decayedMilli\n        lastEventUnix\n        ownedItems\n      }\n      recentEvents {\n        seq\n        atUnix\n        atRfc3339\n        kind\n        item\n        slot\n        choice\n        equipped\n        goalId\n        amountMilli\n        reason\n      }\n    }\n    ... on CandleLedgerUnavailable {\n      reason\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

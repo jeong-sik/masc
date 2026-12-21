@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<5a92a675e081dac2e377cdc465fcbd4c>>
+ * @generated SignedSource<<f9935007f36ecf5b6ac139f716a258f7>>
+ * @relayHash 9e2149f7d430861fbd93a8db43f9e858
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID a4cb0b0fa0405a665d3a3a50d1f16b26e3922ba7c78dea3b3f474b533068eb37
 
 import { ConcreteRequest } from 'relay-runtime';
 export type TaskRejectionDelivery = "AWAITING_DELIVERY" | "DELIVERED" | "%future added value";
@@ -299,12 +302,11 @@ return {
     ]
   },
   "params": {
-    "cacheID": "9e2149f7d430861fbd93a8db43f9e858",
-    "id": null,
+    "id": "a4cb0b0fa0405a665d3a3a50d1f16b26e3922ba7c78dea3b3f474b533068eb37",
     "metadata": {},
     "name": "FeedTasksQuery",
     "operationKind": "query",
-    "text": "query FeedTasksQuery {\n  tasks {\n    __typename\n    ... on TasksSnapshot {\n      currentTasks {\n        taskId\n        title\n        lastTransitionAt\n        lifecycle {\n          __typename\n          ... on TaskTodo {\n            todo\n          }\n          ... on TaskClaimed {\n            assignee\n          }\n          ... on TaskInProgress {\n            assignee\n          }\n          ... on TaskAwaitingVerification {\n            assignee\n          }\n          ... on TaskDone {\n            assignee\n          }\n          ... on TaskCancelled {\n            cancelledBy\n          }\n        }\n        unansweredRejection {\n          committedAt\n          delivery\n        }\n        id\n      }\n    }\n    ... on TasksBacklogUnavailable {\n      detail\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

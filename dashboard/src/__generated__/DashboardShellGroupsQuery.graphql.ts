@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<e189f43fea9e8d8872bf933784da3583>>
+ * @generated SignedSource<<c442d37b659e912567366bf68630081c>>
+ * @relayHash 9c162fad79ba84a9f10cc69dd89cabc1
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID c09b1ce476a92b78ca7a9165fbe731fd9589a0912bc708a5f4c5dd959207b03f
 
 import { ConcreteRequest } from 'relay-runtime';
 export type DashboardShellGroupsQuery$variables = Record<PropertyKey, never>;
@@ -169,12 +172,11 @@ return {
     ]
   },
   "params": {
-    "cacheID": "9c162fad79ba84a9f10cc69dd89cabc1",
-    "id": null,
+    "id": "c09b1ce476a92b78ca7a9165fbe731fd9589a0912bc708a5f4c5dd959207b03f",
     "metadata": {},
     "name": "DashboardShellGroupsQuery",
     "operationKind": "query",
-    "text": "query DashboardShellGroupsQuery {\n  keeperGroups {\n    __typename\n    ... on KeeperGroupsSnapshot {\n      groups {\n        name\n        keepers\n        id\n      }\n      configuredKeeperNames\n    }\n    ... on KeeperGroupsUnavailable {\n      detail\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

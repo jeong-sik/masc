@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<df44d0d064474a1ad7e94c21053f7134>>
+ * @generated SignedSource<<d8e6e3cdfa62e7451f6da4896fcdb525>>
+ * @relayHash 3f77fbcb7c76d912a6f99164f53b7607
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 2365785ed9620c8ac2252ed49bb7f8f17de1ac11d30b4ca01e47a9914a4a7872
 
 import { ConcreteRequest } from 'relay-runtime';
 export type RuntimeProbeRefreshState = "FRESH" | "RECENT" | "SERVED_STALE" | "WARMING_UP" | "%future added value";
@@ -290,12 +293,11 @@ return {
     "selections": (v3/*:: as any*/)
   },
   "params": {
-    "cacheID": "3f77fbcb7c76d912a6f99164f53b7607",
-    "id": null,
+    "id": "2365785ed9620c8ac2252ed49bb7f8f17de1ac11d30b4ca01e47a9914a4a7872",
     "metadata": {},
     "name": "LanesTabRuntimeProbeQuery",
     "operationKind": "query",
-    "text": "query LanesTabRuntimeProbeQuery(\n  $force: Boolean\n) {\n  runtimeProbe(force: $force) {\n    generatedAt\n    cacheTtlSec\n    cacheAgeSec\n    cacheHit\n    refreshState\n    probe {\n      status\n      probeOk\n      summary {\n        runtimes\n        probed\n        reachable\n        failed\n        skipped\n        defaultRuntimeId\n      }\n      providers {\n        runtimeId\n        transport\n        status\n        reachable\n        httpStatus\n        latencyMs\n        error\n        checkedAt\n      }\n      errors\n      observations\n      limitations\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

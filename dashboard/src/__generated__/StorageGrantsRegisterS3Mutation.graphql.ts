@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<4f9c9a06be51ef1959b8c88a8668936b>>
+ * @generated SignedSource<<769905eefdf1c20b0838d948a84a8f2d>>
+ * @relayHash 6888f18ace1130b367597d011a8de65e
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 0ba3263b44bdfcf9def38700fe70411edd730a462df3e0b77fa963ae50d532ed
 
 import { ConcreteRequest } from 'relay-runtime';
 export type SharedStorageS3ConnectOutcome = "ALREADY_REGISTERED" | "AUTH_FAILED" | "BUCKET_NOT_FOUND" | "CONNECTED" | "CONNECTION_FAILED" | "ENDPOINT_REFUSED" | "INVALID_CONFIG" | "INVALID_NAME" | "UNCONFIRMED" | "%future added value";
@@ -171,12 +174,11 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
-    "cacheID": "6888f18ace1130b367597d011a8de65e",
-    "id": null,
+    "id": "0ba3263b44bdfcf9def38700fe70411edd730a462df3e0b77fa963ae50d532ed",
     "metadata": {},
     "name": "StorageGrantsRegisterS3Mutation",
     "operationKind": "mutation",
-    "text": "mutation StorageGrantsRegisterS3Mutation(\n  $accessKeyId: String!\n  $bucket: String!\n  $endpoint: String!\n  $name: String!\n  $pathStyle: Boolean\n  $prefix: String\n  $provider: SharedStorageS3Provider!\n  $region: String!\n  $secretAccessKey: String!\n) {\n  registerSharedStorageS3(accessKeyId: $accessKeyId, bucket: $bucket, endpoint: $endpoint, name: $name, pathStyle: $pathStyle, prefix: $prefix, provider: $provider, region: $region, secretAccessKey: $secretAccessKey) {\n    outcome\n    detail\n  }\n}\n"
+    "text": null
   }
 };
 })();

@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<5e34d01839e3da5d089d34f91c7be881>>
+ * @generated SignedSource<<38b0a79201cf4b00a7871cb12808a216>>
+ * @relayHash e55a78e6a1be594a11128c627b77d141
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 7f1a85b204f1cead0de80eab02bfb08115b1500b68c3aa62a23bd4ef8161de4f
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -337,12 +340,11 @@ return {
     ]
   },
   "params": {
-    "cacheID": "e55a78e6a1be594a11128c627b77d141",
-    "id": null,
+    "id": "7f1a85b204f1cead0de80eab02bfb08115b1500b68c3aa62a23bd4ef8161de4f",
     "metadata": {},
     "name": "TaskHistorySectionQuery",
     "operationKind": "query",
-    "text": "query TaskHistorySectionQuery(\n  $taskId: String!\n) {\n  taskInspection(taskId: $taskId) {\n    __typename\n    ... on TaskInspectionBacklog {\n      task {\n        ...TaskHistorySectionList_task\n        id\n      }\n    }\n    ... on TaskInspectionArchive {\n      task {\n        ...TaskHistorySectionList_task\n        id\n      }\n    }\n    ... on TaskInspectionDeletionRecorded {\n      __typename\n    }\n    ... on TaskInspectionInvalidRequest {\n      detail\n    }\n    ... on TaskInspectionNotObserved {\n      __typename\n    }\n    ... on TaskInspectionUnavailable {\n      __typename\n    }\n  }\n}\n\nfragment TaskHistorySectionList_task on Task {\n  id\n  history(first: 20) {\n    edges {\n      node {\n        source\n        file\n        offset\n        eventJson\n        __typename\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    problem {\n      __typename\n      ... on TaskHistoryInvalidEvent {\n        file\n        offset\n      }\n      ... on TaskHistoryInvalidLayout {\n        entry\n      }\n      ... on TaskHistorySourceChanged {\n        __typename\n      }\n      ... on TaskHistoryUnavailable {\n        __typename\n      }\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

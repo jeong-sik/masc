@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<a669c193e9d548a1f8b1f792cb470133>>
+ * @generated SignedSource<<96a5303fe56e5580c0b7e7c8b617cc0d>>
+ * @relayHash 452f17dddb6810b52d6cf2c9afd1235d
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 746ceb19377044ab32ea8e231f52dbc3ec1455c5f8304e9cab9fd193c455aae3
 
 import { ConcreteRequest } from 'relay-runtime';
 export type GateConnectorConnectionState = "CONNECTED" | "CONNECTED_UNAVAILABLE" | "DISCONNECTED" | "OFFLINE" | "STALE" | "%future added value";
@@ -213,12 +216,11 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
-    "cacheID": "452f17dddb6810b52d6cf2c9afd1235d",
-    "id": null,
+    "id": "746ceb19377044ab32ea8e231f52dbc3ec1455c5f8304e9cab9fd193c455aae3",
     "metadata": {},
     "name": "KeeperChannelBindingsQuery",
     "operationKind": "query",
-    "text": "query KeeperChannelBindingsQuery {\n  gateConnectors {\n    connectorId\n    displayName\n    connection\n    bindings {\n      __typename\n      ... on GateConnectorBindingsRead {\n        targets {\n          kind\n          keeperName\n        }\n      }\n      ... on GateConnectorBindingsUnreadable {\n        reason\n      }\n    }\n    gateway {\n      slackApps {\n        apps {\n          keeperName\n          phase\n          connected\n        }\n      }\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<366932e6e437454e16afb609603f141a>>
+ * @generated SignedSource<<5158286c1a5dc96a03f36072db6f97b2>>
+ * @relayHash 813fb9b9e1b4b803945ae9ce2c375d7b
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID fb277fb704d7ae737aa2b5d5b0f74df457f1c47ff3c5ca3d67c6ef6dbedf573f
 
 import { ConcreteRequest } from 'relay-runtime';
 export type RepositoryStatus = "ACTIVE" | "CLONING" | "ERROR" | "PAUSED" | "%future added value";
@@ -115,12 +118,11 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "813fb9b9e1b4b803945ae9ce2c375d7b",
-    "id": null,
+    "id": "fb277fb704d7ae737aa2b5d5b0f74df457f1c47ff3c5ca3d67c6ef6dbedf573f",
     "metadata": {},
     "name": "ReposReadsRepositoriesQuery",
     "operationKind": "query",
-    "text": "query ReposReadsRepositoriesQuery {\n  repositories {\n    repositoryId\n    name\n    resolvedLocalPath\n    status\n    errorMessage\n    autoSync\n    syncInterval\n    updatedAt\n  }\n}\n"
+    "text": null
   }
 };
 })();

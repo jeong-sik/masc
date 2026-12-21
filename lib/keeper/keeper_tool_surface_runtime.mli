@@ -32,6 +32,7 @@ type connector_post_replay = Keeper_connector_post_replay.connector_post_replay 
       }
   | Replay_slack_post of
       { input : Yojson.Safe.t
+      ; ask_id : string option
       ; channel_id : string
       ; thread_ts : string option
       ; content : string
@@ -145,7 +146,7 @@ module Make (_ : GATE) : sig
     -> ?continuation_channel:Keeper_continuation_channel.t
     -> ?gate_context:(unit -> Keeper_gate.causal_context)
     -> ?gate_grant:Keeper_gate.cycle_grant
-    -> ?ask_id:string
+    -> ?ask:Keeper_ask.ask
     -> args:Yojson.Safe.t
     -> unit
     -> Keeper_tool_execution.t

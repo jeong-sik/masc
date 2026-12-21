@@ -536,6 +536,54 @@ let slack_thread () =
     ~thread_ts:(Some "1765960000.000100") ~user_id:"U1" |> Result.get_ok
 ;;
 
+let test_slack_answer_requires_the_original_post () =
+  with_persistence @@ fun config ensure_keeper ->
+  let keeper_name = "alpha" in
+  ensure_keeper keeper_name;
+  ignore (Masc_test_deps.init_unified_tool_registry ());
+  let base_path = config.Workspace.base_path in
+  let ask_id = ask_in_turn ~config ~keeper_name ~continuation_channel:(slack_thread ()) () in
+  let ask = List.hd (Keeper_ask_store.open_asks ~base_path ~keeper_name) in
+  let _, blocks = Keeper_ask_slack_message.interactive ~redaction:Keeper_secret_redaction.empty ask
+    |> Option.get in
+  let row = List.nth blocks 1 in
+  let field = Yojson.Safe.Util.member in
+  let button = List.hd (Yojson.Safe.Util.to_list (field "elements" row)) in
+  let action = `Assoc (("block_id", field "block_id" row) :: Yojson.Safe.Util.to_assoc button) in
+  let message_id = "1765960001.000200" in
+  let press = Slack_ask_choice.decode (`Assoc
+    [ "type", `String "block_actions"; "team", `Assoc [ "id", `String "T1" ]
+    ; "user", `Assoc [ "id", `String "U1"; "team_id", `String "T1" ]
+    ; "container", `Assoc [ "type", `String "message"; "channel_id", `String "D0ALPHA1"
+                          ; "message_ts", `String message_id ]
+    ; "message", `Assoc [ "user", `String "UBOT"; "ts", `String message_id; "blocks", `List blocks
+                        ; "thread_ts", `String "1765960000.000100" ]
+    ; "actions", `List [ action ] ]) |> Option.get in
+  let module A = Keeper_ask_interaction in
+  let submit ?(bot = "UBOT") role =
+    A.slack ~base_path ~keeper_name ~app_team_id:"T1" ~bot_user_id:(Some bot) ~role ~now:200. press
+  in
+  let remember message_id =
+    Keeper_ask_store.remember_delivery ~base_path ~keeper_name ~ask_id ~message_id |> Result.get_ok
+  in
+  check bool "message identity required" true (submit Owner = Not_this_message);
+  remember "1765960001.000300";
+  check bool "other post in same thread" true (submit Owner = Not_this_message);
+  remember message_id;
+  check bool "other bot" true (submit ~bot:"UOTHER" Owner = Not_this_message);
+  check bool "code guests cannot decide" true (submit Code_guest = Not_authorized);
+  check bool "no approval for an outsider" true (submit Outside = Not_authorized);
+  check int "no pointer yet" 0 (List.length (pending_asks ~base_path ~keeper_name));
+  check bool "first owner answer" true (submit Owner = Recorded);
+  check bool "duplicate" true (submit Owner = Already_answered);
+  check int "one pointer" 1 (List.length (pending_asks ~base_path ~keeper_name));
+  match Keeper_ask_store.settled ~base_path ~keeper_name ~ask_id with
+  | Some (Answered_by { answers = [ { response = Chose { choice_ids = [ id ] }; _ } ]; responder; _ }) ->
+    check string "recorded choice ID" "c1" id;
+    check (option string) "clicker's identity" (Some "U1") responder.actor_id
+  | _ -> fail "answer did not survive the log"
+;;
+
 let pending_posts ~base_path =
   match Keeper_approval_queue.list_pending_entries_for_workspace ~base_path with
   | Ok entries -> List.map (fun (entry : Keeper_approval_queue_rules_types.pending_approval) -> entry.input) entries
@@ -621,6 +669,8 @@ let test_a_question_asked_in_slack_goes_to_that_thread_through_the_gate () =
   (match pending_posts ~base_path with
    | [ input ] ->
      check string "to the conversation that asked" "D0ALPHA1" (input |> member "channel_id" |> to_string);
+     check string "approved question carries its identity" (member "ask_id" result |> to_string)
+       (member "ask_id" input |> to_string);
      check string "in its thread" "1765960000.000100" (input |> member "thread_ts" |> to_string);
      check string "the question as it was recorded"
        "질문이 있어요. 대시보드에서 답해 주세요.\n\n**deploy**\n\nDeploy now?\n\n- yes\n- no"
@@ -1475,6 +1525,8 @@ let () =
             test_a_recorded_answer_is_a_success
         ; test_case "an answer commits its pointer with it" `Quick
             test_an_answer_commits_its_pointer_with_it
+        ; test_case "Slack answer is bound to the actor and posted message" `Quick
+            test_slack_answer_requires_the_original_post
         ; test_case "an answer returns to the Slack conversation that asked" `Quick
             test_an_answer_returns_to_the_slack_conversation_that_asked
         ; test_case "an answer from elsewhere returns to the Keeper" `Quick

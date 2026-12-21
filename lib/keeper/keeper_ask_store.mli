@@ -157,3 +157,14 @@ end
 
 val dirname : string
 (** The directory asks sit in below [<base>/.masc]. *)
+
+(** A control accepts clicks only on the provider message actually sent
+    for this Keeper and ask. Only the opaque message ID is stored here.
+    Routing, questions, origins and answers stay in the question log. *)
+val remember_delivery :
+  base_path:string -> keeper_name:string -> ask_id:string -> message_id:string ->
+  (unit, string) result
+
+val same_delivery :
+  base_path:string -> keeper_name:string -> ask_id:string -> message_id:string ->
+  (bool, string) result

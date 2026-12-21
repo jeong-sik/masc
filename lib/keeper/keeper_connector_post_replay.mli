@@ -23,6 +23,7 @@ type connector_post_replay =
           and carries no file. *)
   | Replay_slack_post of
       { input : Yojson.Safe.t
+      ; ask_id : string option
       ; channel_id : string
       ; thread_ts : string option
       ; content : string
@@ -33,7 +34,7 @@ type connector_post_replay =
 
 val connector_post_gate_input :
   connector:string -> channel_id:string -> content:string ->
-  mention_user_ids:string list -> ?thread_ts:string ->
+  mention_user_ids:string list -> ?thread_ts:string -> ?ask_id:string ->
   ?blocks:Yojson.Safe.t list -> ?reply_to_message_id:string ->
   ?discord_files:Keeper_surface_post.discord_files ->
   ?slack_files:Keeper_surface_post.slack_files -> unit -> Yojson.Safe.t

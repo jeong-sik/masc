@@ -200,6 +200,7 @@ type slack_event =
           {!Slack_feedback.action_id}). The click starts no turn; the host
           counts it when the channel still belongs to the Keeper the button
           names. *)
+  | Question_submitted of Slack_ask_choice.press
   | Tool_approval_action of
       { channel_id : string
       ; message_ts : string  (** The approval prompt message's [ts]. *)
@@ -454,6 +455,8 @@ val step : t -> now_mono:float -> input -> t * gateway_effect list
     An emitted event carries its original [envelope_id] in one delivery
     effect. The I/O layer ACKs it only after host durable acceptance. Control
     and intentionally unsurfaced envelopes may produce [Send_ack] directly.
+    A question action ACK acknowledges receipt only. The subsequent edit or
+    private notice reports the result of durable answer admission.
     Refused event delivery has no volatile seen state; a retry is emitted again. *)
 
 (** {1 Envelope parsing — what the I/O layer calls before [step]} *)
@@ -474,5 +477,5 @@ val decode_event :
 
 val decode_interactive : Yojson.Safe.t -> slack_event
 (** Decode an [interactive] [block_actions] payload into {!Feedback_given},
-    {!Tool_approval_action}, or {!Ignored_event}. Unknown or malformed payloads
+    {!Tool_approval_action}, {!Question_submitted}, or {!Ignored_event}. Unknown or malformed payloads
     become {!Ignored_event} so the gateway ACKs them cleanly. *)

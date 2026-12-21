@@ -19,6 +19,7 @@ import {
   type SyntheticEvent,
 } from 'react'
 import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { scrollVlistIndexIntoView } from '../../lib/vlist-scroll'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { isWaitingUnavailable, waitingCounts } from './turn-context'
 import { KeeperTurnElapsed, type KeeperTurnsObservation } from './turn-elapsed'
@@ -31,7 +32,7 @@ import { formatTimeHmMs } from '../../lib/format-time'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { VirtualList } from '../../components/primitives/virtual-list'
+import { VirtualList, type VirtualListHandle } from '../../components/primitives/virtual-list'
 import {
   contextPillTone,
   filterAndSortRoster,
@@ -171,6 +172,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
   const [query, setQuery] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
   const rosterRef = useRef<HTMLElement>(null)
+  const rosterListRef = useRef<VirtualListHandle | null>(null)
   const createButtonRef = useRef<HTMLButtonElement>(null)
   useShortcutSearchTarget(rosterRef)
 
@@ -227,28 +229,48 @@ export function KeeperRoster(props: KeeperRosterProps) {
       if (event.target instanceof Element && event.target.closest('[role="tablist"], [role="toolbar"], [role="menu"], [role="listbox"], [role="radiogroup"]') !== null) return
       const inVlist = event.target instanceof Element && Boolean(event.target.closest('.vlist'))
       const currentIdx = selectedKeeper ? visible.findIndex((k) => k.name === selectedKeeper) : -1
+      const vlist = root.querySelector<HTMLElement>('.vlist')
       if (event.code === 'KeyJ' || event.key === 'j' || (!inVlist && event.key === 'ArrowDown')) {
         event.preventDefault()
-        const next = visible[currentIdx < 0 ? 0 : Math.min(visible.length - 1, currentIdx + 1)]
-        if (next) onSelectKeeper(next.name)
+        const nextIdx = currentIdx < 0 ? 0 : Math.min(visible.length - 1, currentIdx + 1)
+        const next = visible[nextIdx]
+        if (next) {
+          onSelectKeeper(next.name)
+          scrollVlistIndexIntoView(vlist, nextIdx, visible.length, 60, 480)
+          rosterListRef.current?.focusIndex(nextIdx)
+        }
         return
       }
       if (event.code === 'KeyK' || event.key === 'k' || (!inVlist && event.key === 'ArrowUp')) {
         event.preventDefault()
-        const next = visible[currentIdx <= 0 ? 0 : currentIdx - 1]
-        if (next) onSelectKeeper(next.name)
+        const nextIdx = currentIdx <= 0 ? 0 : currentIdx - 1
+        const next = visible[nextIdx]
+        if (next) {
+          onSelectKeeper(next.name)
+          scrollVlistIndexIntoView(vlist, nextIdx, visible.length, 60, 480)
+          rosterListRef.current?.focusIndex(nextIdx)
+        }
         return
       }
       if (event.key === 'Home') {
         event.preventDefault()
         const first = visible[0]
-        if (first) onSelectKeeper(first.name)
+        if (first) {
+          onSelectKeeper(first.name)
+          scrollVlistIndexIntoView(vlist, 0, visible.length, 60, 480)
+          rosterListRef.current?.focusIndex(0)
+        }
         return
       }
       if (event.key === 'End') {
         event.preventDefault()
-        const last = visible[visible.length - 1]
-        if (last) onSelectKeeper(last.name)
+        const lastIdx = visible.length - 1
+        const last = visible[lastIdx]
+        if (last) {
+          onSelectKeeper(last.name)
+          scrollVlistIndexIntoView(vlist, lastIdx, visible.length, 60, 480)
+          rosterListRef.current?.focusIndex(lastIdx)
+        }
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -404,6 +426,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
       `}
       ${props.roster.kind === 'value' && html`
               <${VirtualList}
+                navRef=${rosterListRef}
                 className="kp-roster-list"
                 items=${visible}
                 estimateSize=${60}

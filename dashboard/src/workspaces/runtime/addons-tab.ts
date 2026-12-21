@@ -9,7 +9,8 @@
  */
 
 import { html } from '../../lib/html'
-import { isImeComposing } from '../../lib/keyboard'
+import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { scrollVlistIndexIntoView } from '../../lib/vlist-scroll'
 import {
   useEffect,
   useEffectEvent,
@@ -39,6 +40,7 @@ import {
 } from '../../core'
 import { followReads, noticeNamesFor } from '../../core/observer-notice'
 import { MasterDetail, RefreshButton, StructuredPayloadView, VirtualList } from '../../components/primitives'
+import type { VirtualListHandle } from '../../components/primitives/virtual-list'
 import {
   expectOptionalRecordArrayField,
   expectWireRecord,
@@ -87,7 +89,14 @@ import {
 import { inputCandidatesOf } from './addon-inputs'
 import { configurationOf, isRunning, modulesOf, rackOf, runMoveOf, type Rack, type RackModule } from './addon-rack'
 import { AddonModuleFacts, AddonRackView, shortIdentifier, type SubscriptionEditing } from './addon-rack-view'
-import { lanesListNavAction, matchesSearchQuery, nextNavIndex, useLanesSlashSearchFocus } from '../lanes/lanes-keyboard'
+import {
+  hasOpenModalDialog,
+  KBD_NAV_CONTAINER_SELECTOR,
+  lanesListNavAction,
+  matchesSearchQuery,
+  nextNavIndex,
+  useLanesSlashSearchFocus,
+} from '../lanes/lanes-keyboard'
 import {
   decodeSubscriptionConfig,
   saveRequest,
@@ -248,6 +257,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const epoch = sessionEpoch.value
   const canUseAddons = canAccessMemberWorkspace(session)
   const rootRef = useRef<HTMLDivElement>(null)
+  const pastListRef = useRef<VirtualListHandle | null>(null)
   const [spectator, setSpectator] = useState<MachineStreamSource | null>(null)
   const spectatorPanel = useRef<HTMLElement>(null)
   const spectatorOpener = useRef<HTMLButtonElement | null>(null)
@@ -495,7 +505,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ? retainedObs.data.instances
       : []
   const pastSource = retainedObs.kind === 'value' ? retainedInstances : instances
-  const past = pastSource.filter((i) => i.runtime_presence !== 'live')
+  const past = useMemo(
+    () => pastSource.filter((i) => i.runtime_presence !== 'live'),
+    [pastSource],
+  )
   const allKnownInstances: readonly LaneAddonInstanceRow[] = useMemo(() => {
     if (retainedInstances.length === 0) return instances
     const liveIds = new Set(instances.map((i) => i.instance_id))
@@ -632,15 +645,48 @@ export function AddonsTab(props: WorkspaceViewProps) {
           ?? modules[0]
           ?? null)
   const activeSelectedModuleId = selectedModule?.id ?? null
+  const selectedInstance = showPast
+    ? past.find((i) => i.instance_id === selectedId)
+      ?? past.find((i) => i.instance_id === addressedInstanceId)
+      ?? past[0]
+      ?? null
+    : selectedModule?.instance ?? null
+  const selectedPastInstanceId = showPast ? selectedInstance?.instance_id ?? null : null
   useEffect(() => {
-    if (!canUseAddons || showPast || visibleModules.length === 0) return undefined
+    if (!canUseAddons) return undefined
+    const items = showPast ? past : visibleModules
+    if (items.length === 0) return undefined
     const onKeyDown = (event: KeyboardEvent) => {
+      const currentIdx = showPast
+        ? (selectedPastInstanceId === null ? -1 : past.findIndex((inst) => inst.instance_id === selectedPastInstanceId))
+        : (activeSelectedModuleId === null ? -1 : visibleModules.findIndex((module) => module.id === activeSelectedModuleId))
       const action = lanesListNavAction(event)
-      if (action !== -1 && action !== 1) return
-      const currentIdx = activeSelectedModuleId === null
-        ? -1
-        : visibleModules.findIndex((module) => module.id === activeSelectedModuleId)
-      const nextModule = visibleModules[nextNavIndex(currentIdx, visibleModules.length, action)]
+      let nextIdx = -1
+      if (action === -1 || action === 1) {
+        nextIdx = nextNavIndex(currentIdx, items.length, action)
+      } else {
+        if (event.defaultPrevented || isImeComposing(event)) return
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+        if (isEditableTarget(event.target)) return
+        if (hasOpenModalDialog()) return
+        if (event.target instanceof Element && event.target.closest(KBD_NAV_CONTAINER_SELECTOR)) return
+        const inVlist = event.target instanceof Element && Boolean(event.target.closest('.vlist'))
+        if (event.key === 'Home') nextIdx = 0
+        else if (event.key === 'End') nextIdx = items.length - 1
+        else if (!inVlist && event.key === 'ArrowDown') nextIdx = nextNavIndex(currentIdx, items.length, 1)
+        else if (!inVlist && event.key === 'ArrowUp') nextIdx = nextNavIndex(currentIdx, items.length, -1)
+        else return
+      }
+      if (showPast) {
+        const nextInst = past[nextIdx]
+        if (nextInst === undefined) return
+        event.preventDefault()
+        setSelectedId(nextInst.instance_id)
+        scrollVlistIndexIntoView(rootRef.current?.querySelector<HTMLElement>('.vlist'), nextIdx, past.length, 64, 520)
+        pastListRef.current?.focusIndex(nextIdx)
+        return
+      }
+      const nextModule = visibleModules[nextIdx]
       if (nextModule === undefined) return
       event.preventDefault()
       setSelectedModuleId(nextModule.id)
@@ -664,17 +710,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [canUseAddons, showPast, visibleModules, activeSelectedModuleId])
+  }, [canUseAddons, showPast, visibleModules, activeSelectedModuleId, past, selectedPastInstanceId])
   // A late read made in file-editing mode must not populate a settings link.
   const declarationKey = selectedModule?.sourcePath
     ? JSON.stringify([epoch, selectedModule.id, selectedModule.sourcePath, settingsLink]) : null
   const selectedDeclaredRun = declarationKey === null ? null : declaredRuns.get(declarationKey) ?? null
-  const selectedInstance = showPast
-    ? past.find((i) => i.instance_id === selectedId)
-      ?? past.find((i) => i.instance_id === addressedInstanceId)
-      ?? past[0]
-      ?? null
-    : selectedModule?.instance ?? null
   // The link names an installation. Only its resolved record can satisfy
   // that link in the past list, where rows are otherwise keyed by worker.
   const selectedPastKey = showPast && addressedDeclared && selectedInstance !== null
@@ -716,11 +756,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const routesThroughHost = selectedModule?.isWebhookPackage === true ||
     (selectedInstance?.package?.action_tool != null && (selectedModule?.webhookActions.includes(selectedInstance.package.action_tool) ?? false))
   const workshopTarget = !routesThroughHost && playerTarget
-  const workshopUnavailable = !canWriteWorkspaceContent(session) ? '읽기 전용 공간에서는 이전 작업만 확인할 수 있어요.'
-    : rackError ? '연결 상태를 새로 읽지 못했어요. 목록을 새로고침하세요.'
-    : selectedModule?.enabled === false ? '플러그인이 꺼져 있어요. 연결과 설정에서 켤 수 있어요.'
+  const workshopUnavailable = !canWriteWorkspaceContent(session) ? '읽기 전용 공간에서는 이전 작업만 확인할 수 있습니다.'
+    : rackError ? '연결 상태를 새로 읽지 못했습니다. 목록을 새로고침하세요.'
+    : selectedModule?.enabled === false ? '플러그인이 꺼져 있습니다. 연결과 설정에서 켤 수 있습니다.'
     : !workshopTarget || !selectedInstance || !isServingWorker(selectedInstance) || restartRequest !== null
-      ? '지금은 의뢰를 받지 못해요. 플러그인 상태를 확인해 주세요.' : null
+      ? '지금은 의뢰를 받지 못합니다. 플러그인 상태를 확인해 주세요.' : null
   const settingsFirst = settingsLink && selectedModule === linkedModule
   const workshopVisible = !!offer && workshopTarget && !settingsFirst
   const commandUnavailable = !canWriteWorkspaceContent(session) ? '읽기 전용 공간에서는 실행할 수 없습니다.'
@@ -1298,7 +1338,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       </div>
       ${!showPast && diagram && html`<p className="la-diagram-hint">${rackError
         ? '최신 상태를 읽지 못해 연결선을 숨겼습니다.'
-        : '화살표는 결과를 받는 쪽을 가리킵니다. 항목을 선택하면 연결이 강조돼요. 점선은 연결 상태를 확인하세요.'}</p>`}
+        : '화살표는 결과를 받는 쪽을 가리킵니다. 항목을 선택하면 연결이 강조됩니다. 점선은 연결 상태를 확인하세요.'}</p>`}
 
       ${subscriptionsObs.kind === 'failed' && html`
         <div className="dtable-absent" role="status" data-testid="addon-subscriptions-unread">Keeper 구독을 읽지 못했습니다: ${subscriptionsObs.error.message}</div>
@@ -1385,6 +1425,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
               : html`
             <${VirtualList}
               key="past"
+              navRef=${pastListRef}
+              keyboardNavigation=${true}
+              getItemKey=${(inst: LaneAddonInstanceRow) => inst.instance_id}
               items=${past}
               estimateSize=${64}
               height=${Math.min(520, Math.max(120, past.length * 68))}
@@ -1745,7 +1788,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
             <h2 tabIndex=${-1} ref=${catalogHeading}>설치된 패키지 (${readyPackageGroups.length})</h2>
             <button type="button" className="btn-ghost" onClick=${closeCatalog}>닫기</button>
           </div>
-          <p className="la-instructions">등록하지 않은 패키지와 이전 버전도 표시합니다.${canAdminAddons && ' 미리보기에서 세부 정보를 확인하거나 등록 없이 실행할 수 있어요.'}</p>
+          <p className="la-instructions">등록하지 않은 패키지와 이전 버전도 표시합니다.${canAdminAddons && ' 미리보기에서 세부 정보를 확인하거나 등록 없이 실행할 수 있습니다.'}</p>
           <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
             ${readyPackageGroups.map((group) => group.older.length === 0
               ? renderReadyPackageRow(group.primary)

@@ -2098,6 +2098,42 @@ max_context_tokens = 8192
 
 @unittest.skipUnless(BINARY, 'actual binary is supplied by targeted CI')
 class CompiledRuntimeSetup(unittest.TestCase):
+    def test_customized_model_is_refused_before_starting_the_validator(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            config = base / '.masc/config'
+            config.mkdir(parents=True)
+            spec = dict(choice='codex', command='codex', account_home=str(base / 'account'),
+                        model='luna', max_context=272000, tools=True, streaming=True)
+            runtime_id, declaration = SETUP.render(spec, BINARY)
+            model_key, = tomllib.loads(declaration.decode())['models']
+            runtime = config / 'runtime.toml'
+            original = f"""
+[models.{json.dumps(model_key)}]
+api-name = "luna"
+max-context = 272000
+tools-support = true
+streaming = true
+temperature = 0.2
+[models.{json.dumps(model_key)}.capabilities]
+reasoning-streaming-format = "none"
+""".encode()
+            runtime.write_bytes(original)
+            inventory = SETUP.configured_inventory(BINARY, base)
+            request = base / 'request.json'
+            request.write_text(json.dumps(dict(
+                connections=[spec], runtime_ids=[runtime_id], default_runtime_id=runtime_id,
+                expected_revision=inventory['setup_revision'], verify=False)))
+            request.chmod(0o600)
+            result = subprocess.run([BINARY, 'runtime-setup-batch', '--base-path', str(base),
+                                     '--request', str(request)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            receipt = json.loads(result.stdout)
+            self.assertEqual(receipt['kind'], 'model_conflict')
+            self.assertIsNone(receipt['runtime_id'])
+            self.assertNotIn('child_completion', receipt)
+            self.assertEqual(runtime.read_bytes(), original)
+
     def test_acp_cli_default_is_reused_once_beside_an_explicit_model_in_the_same_window(self):
         with tempfile.TemporaryDirectory(prefix='runtime-acp-default-') as tmp:
             base = Path(tmp)

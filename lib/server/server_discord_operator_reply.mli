@@ -34,6 +34,11 @@ module For_testing : sig
   val origin_from_chat :
     chat_id:string -> Keeper_chat_store.chat_message -> (string * string * string option) option
 
+  val reply_place :
+    chat_id:string -> Keeper_chat_store.chat_message -> (Surface_ref.t * string option) option
+  (** Where a delivered reply to that row is written: the row's own surface,
+      thread fields included, and its conversation id. *)
+
   val submit :
     sw:Eio.Switch.t -> root:string -> base_path:string -> actor:string ->
     ?operator:Authz_types.User_id.t -> ?conversation_id:string ->

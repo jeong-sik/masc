@@ -149,10 +149,10 @@ export function FormationChronology({ formation, onOpenSourceTurn }: {
 }) {
   let previousDay: string | null = null
   return html`
-    ${formation.status === 'partial' && html`<p className="kpt-formation-note" role="status">형성 기록을 모두 확인할 수 없어요.</p>`}
-    ${formation.status === 'unavailable' && html`<p className="kpt-formation-note" role="status">이 기억의 형성 기록을 확인할 수 없어요.</p>`}
+    ${formation.status === 'partial' && html`<p className="kpt-formation-note" role="status">형성 기록을 모두 확인할 수 없습니다.</p>`}
+    ${formation.status === 'unavailable' && html`<p className="kpt-formation-note" role="status">이 기억의 형성 기록을 확인할 수 없습니다.</p>`}
     ${formation.status === 'complete' && formation.events.length === 0
-      && html`<p className="kpt-formation-note" role="status">기록된 형성 사건이 없어요.</p>`}
+      && html`<p className="kpt-formation-note" role="status">기록된 형성 사건이 없습니다.</p>`}
     ${formation.events.length > 0 && html`
       <ol className="kpt-formation-timeline" role="list" aria-label="기억 형성 연대기">
         ${formation.events.map(({ instant, kind, turnRefs }, index) => {
@@ -223,7 +223,7 @@ function FormationReadout({ source, onOpenSourceTurn }: {
   }
   if (read.kind === 'loading') return html`<p className="kpt-formation-note" role="status">형성 기록을 불러오는 중…</p>`
   return html`
-    <p className="kpt-formation-note" role="alert">형성 기록을 읽지 못했어요.</p>
+    <p className="kpt-formation-note" role="alert">형성 기록을 읽지 못했습니다.</p>
     <button type="button" className="btn-ghost kpt-formation-trigger" onClick=${() => {
       setRead({ kind: 'loading' })
       setAttempt((value) => value + 1)

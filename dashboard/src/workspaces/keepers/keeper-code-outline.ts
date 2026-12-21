@@ -159,7 +159,7 @@ export function loadOutline(
 /** What a failed outline says. The route is the operator's: another session
  *  is told so instead of reading a bare 403. */
 export function outlineFailureText(error: ApiError): string {
-  if (error.kind === 'forbidden') return '개요는 운영자 세션에서만 볼 수 있어요.'
+  if (error.kind === 'forbidden') return '개요는 운영자 세션에서만 볼 수 있습니다.'
   return error.message
 }
 
@@ -176,7 +176,7 @@ export function OutlinePanel(props: {
       return html`<p className="kp-outline-note" role="status">언어 서버에 묻는 중…</p>`
     case 'absent':
     case 'unreported':
-      return html`<p className="kp-outline-note">${observed.reason ?? '개요가 없어요.'}</p>`
+      return html`<p className="kp-outline-note">${observed.reason ?? '개요가 없습니다.'}</p>`
     case 'failed':
       return html`
         <div className="kp-outline-note" role="alert" data-testid="code-outline-failed">
@@ -187,7 +187,7 @@ export function OutlinePanel(props: {
     case 'value': {
       const rows = outlineRows(observed.data)
       if (rows.length === 0) {
-        return html`<p className="kp-outline-note" data-testid="code-outline-empty">심볼이 없어요.</p>`
+        return html`<p className="kp-outline-note" data-testid="code-outline-empty">심볼이 없습니다.</p>`
       }
       return html`
         <ol className="kp-outline-list mono" data-testid="code-outline-list">
@@ -276,14 +276,14 @@ function FileView(props: KeeperSourceProps & { readonly offered: boolean }) {
           개요
         </button>`}
         ${offered && open && !canJump && html`
-          <span className="kp-outline-note">이 미리보기는 줄 번호가 없어서 개요에서 줄로 갈 수 없어요.</span>
+          <span className="kp-outline-note">이 미리보기는 줄 번호가 없어서 개요에서 줄로 갈 수 없습니다.</span>
         `}
       </div>
       <div className="kp-source-outline-body">
         ${view}
         ${offered && open && html`
           <section className="kp-outline" aria-label="파일 개요">
-            <p className="kp-outline-note" data-testid="code-outline-now">지금 파일의 개요예요. 미리보기는 그때 읽은 내용이라 줄이 다를 수 있어요.</p>
+            <p className="kp-outline-note" data-testid="code-outline-now">지금 파일의 개요입니다. 미리보기는 그때 읽은 내용이라 줄이 다를 수 있습니다.</p>
             <${OutlinePanel}
               observed=${resourceCache.observe<readonly OutlineSymbol[]>(outlineKey(props.keeper, source.path)).value}
               picked=${picked}

@@ -134,7 +134,7 @@ export function loadFile(
 function sandboxUnreadable(error: ApiError): string | null {
   if (error.code === SERVER_BOOTING_CODE) return error.message
   if (error.status === 503) {
-    return 'Keeper 의 sandbox 가 떠 있지 않거나 닿지 않아요. Keeper 가 turn 을 돌면 다시 읽을 수 있어요.'
+    return 'Keeper 의 sandbox 가 떠 있지 않거나 닿지 않습니다. Keeper 가 turn 을 돌면 다시 읽을 수 있습니다.'
   }
   return null
 }
@@ -144,7 +144,7 @@ function sandboxUnreadable(error: ApiError): string | null {
 export function treeFailureText(error: ApiError): string {
   const unreadable = sandboxUnreadable(error)
   if (unreadable !== null) return unreadable
-  if (error.status === 400) return '경로가 올바르지 않아요.'
+  if (error.status === 400) return '경로가 올바르지 않습니다.'
   return error.message
 }
 
@@ -152,14 +152,14 @@ export function treeFailureText(error: ApiError): string {
 export function fileFailureText(error: ApiError): string {
   const unreadable = sandboxUnreadable(error)
   if (unreadable !== null) return unreadable
-  if (error.status === 413) return '파일이 읽기 한도보다 커요.'
-  if (error.status === 400) return '경로가 올바르지 않아요.'
+  if (error.status === 413) return '파일이 읽기 한도보다 큽니다.'
+  if (error.status === 400) return '경로가 올바르지 않습니다.'
   return error.message
 }
 
 /** The text a 404 leaves behind as `absent`, said for what was read. */
-export const TREE_ABSENT_TEXT = '이 Keeper 의 작업 폴더를 찾지 못했어요.'
-export const FILE_ABSENT_TEXT = '파일이 없어요.'
+export const TREE_ABSENT_TEXT = '이 Keeper 의 작업 폴더를 찾지 못했습니다.'
+export const FILE_ABSENT_TEXT = '파일이 없습니다.'
 
 /* --- which files a language server answers about ----------------------- */
 
@@ -192,8 +192,8 @@ export function languageServerCovers(path: string): boolean {
 export function noLanguageServerText(path: string): string {
   const extension = fileExtension(path)
   return extension === ''
-    ? '확장자가 없는 파일은 언어 서버가 없어요.'
-    : `${extension} 파일은 언어 서버가 없어요.`
+    ? '확장자가 없는 파일은 언어 서버가 없습니다.'
+    : `${extension} 파일은 언어 서버가 없습니다.`
 }
 
 /* --- the names on a line, and what is asked about one ------------------ */
@@ -329,6 +329,6 @@ export function loadNameAnswer(ask: NameAsk, reason: 'mount' | 'manual'): Promis
 
 /** What a failed question says. The route is the operator's. */
 export function answerFailureText(error: ApiError): string {
-  if (error.kind === 'forbidden') return '언어 서버 질문은 운영자 세션에서만 할 수 있어요.'
+  if (error.kind === 'forbidden') return '언어 서버 질문은 운영자 세션에서만 할 수 있습니다.'
   return error.message
 }

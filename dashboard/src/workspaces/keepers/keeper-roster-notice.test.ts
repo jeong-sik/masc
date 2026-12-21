@@ -149,7 +149,7 @@ describe('Keeper roster recovery in the visible pane', () => {
     })
     const view = workspace('studio')
     await advance(READ_LATE_AFTER_MS)
-    expect(view.getByTestId('keeper-meta-menu').title).toContain('읽지 못했어요')
+    expect(view.getByTestId('keeper-meta-menu').title).toContain('읽지 못했습니다')
     const retry = view.queryByRole('button', { name: '턴 상태 다시 불러오기' })
     expect(Boolean(retry)).toBe(retryable)
   })
@@ -178,11 +178,11 @@ describe('Keeper roster recovery in the visible pane', () => {
     fireEvent.click(view.getByRole('button', { name: '목록 다시 불러오기' }))
     await advance(READ_LATE_AFTER_MS)
     expect([listings, turns]).toEqual([2, 2])
-    expect(view.getByTestId('keeper-meta-menu').title).toContain('읽지 못했어요')
+    expect(view.getByTestId('keeper-meta-menu').title).toContain('읽지 못했습니다')
     fireEvent.click(view.getByRole('button', { name: '턴 상태 다시 불러오기' }))
     await advance(0)
     expect([listings, turns]).toEqual([2, 3])
-    expect(view.getByTestId('keeper-meta-menu').title).toContain('다음 일을 기다려요')
+    expect(view.getByTestId('keeper-meta-menu').title).toContain('다음 일을 기다립니다')
   })
 
   it.each(['studio', 'other', undefined])('keeps an unavailable turn separate from idle on %s', async name => {
@@ -209,12 +209,12 @@ describe('Keeper roster recovery in the visible pane', () => {
     const status = view.getByTestId('keeper-meta-menu')
     expect(status.textContent).toContain('예약 2')
     if (name !== 'other') {
-      expect(status.title).toContain('읽지 못했어요')
+      expect(status.title).toContain('읽지 못했습니다')
       fireEvent.click(retry!)
       await advance(0)
       expect(retry!.isConnected).toBe(false)
     }
-    expect(status.title).toContain('다음 일을 기다려요')
+    expect(status.title).toContain('다음 일을 기다립니다')
   })
 
   it('retries just the turn read after timeout and keeps focus in the visible list', async () => {

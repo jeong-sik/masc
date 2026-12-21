@@ -3597,7 +3597,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(ws.container.querySelector('main.kp-stage')).toBeNull()
     expect(ws.container.querySelector('section.kp-stage[aria-label="Keeper 워크스페이스"]')).not.toBeNull()
     fireEvent.click(ws.getByTestId('keeper-meta-menu'))
-    expect(ws.getByTestId('keeper-status-says').textContent).toBe('지금 일하는지 확인하는 중이에요.')
+    expect(ws.getByTestId('keeper-status-says').textContent).toBe('지금 일하는지 확인하는 중입니다.')
     fireEvent.click(ws.getByTestId('keeper-meta-menu'))
     expect(ws.container.querySelectorAll('*').length).toBeLessThan(1200)
     fireEvent.click(ws.getByRole('tab', { name: '기억' }))
@@ -5306,7 +5306,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const cleanTrigger = cleanHdr.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' })
     expect(cleanTrigger.textContent).toBe('상태 ▾')
     fireEvent.click(cleanTrigger)
-    expect(cleanHdr.getByTestId('keeper-status-says').textContent).toBe('켜져 있고 다음 일을 기다려요.')
+    expect(cleanHdr.getByTestId('keeper-status-says').textContent).toBe('켜져 있고 다음 일을 기다립니다.')
     expect(cleanHdr.queryByTestId('keeper-status-next')).toBeNull()
     const fold = cleanHdr.getByRole('region', { name: 'Keeper 런타임 진단' }).closest('details')
     expect(fold?.open).toBe(false)
@@ -7418,7 +7418,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(prior.textContent).not.toContain('자동 기억')
 
     fireEvent.click(sameTurn!)
-    expect(await chat.findByText('이 답변의 요청 입력을 보관하지 못했어요.')).toBeTruthy()
+    expect(await chat.findByText('이 답변의 요청 입력을 보관하지 못했습니다.')).toBeTruthy()
     expect(observedReplyIds).toEqual(['same-turn'])
     expect(observedTurns).toEqual(['trace#1', 'trace#0'])
 

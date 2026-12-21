@@ -26,9 +26,9 @@ type EvidenceRead =
   | { readonly kind: 'confirmed'; readonly snapshot: ProviderInputSnapshot; readonly replyId?: string }
 
 const UNAVAILABLE_LABELS = {
-  unobserved: '이 답변의 생성 요청을 확인할 수 없어요.',
-  storage_failed: '이 답변의 요청 입력을 보관하지 못했어요.',
-  capture_unavailable: '이 답변과 연결된 요청 입력이 보관소에 없어요.',
+  unobserved: '이 답변의 생성 요청을 확인할 수 없습니다.',
+  storage_failed: '이 답변의 요청 입력을 보관하지 못했습니다.',
+  capture_unavailable: '이 답변과 연결된 요청 입력이 보관소에 없습니다.',
 } as const
 
 export type ReplyEvidenceTarget =
@@ -371,7 +371,7 @@ async function readReplyEvidence(
       ? { kind: 'unbound' } : { kind: 'failed', message: result.error.message }
     const evidence = result.value
     if (evidence.turnRef !== null && turnRef !== null && evidence.turnRef !== turnRef) {
-      return { kind: 'failed', message: '선택한 답변의 턴과 요청 기록이 일치하지 않아요.' }
+      return { kind: 'failed', message: '선택한 답변의 턴과 요청 기록이 일치하지 않습니다.' }
     }
     if (evidence.status === 'captured') {
       return { kind: 'confirmed', snapshot: evidence.snapshot, replyId: journalReplyId }
@@ -417,14 +417,14 @@ function RecordedReplyEvidence({
     case 'unbound':
       return html`
         <p className="kp-reply-evidence-status" role="status" data-testid="keeper-reply-evidence-unbound">
-          이 턴에서 확인할 수 있는 생성 요청 기록이 없어요.
+          이 턴에서 확인할 수 있는 생성 요청 기록이 없습니다.
         </p>
       `
     case 'unavailable':
       return html`<p className="kp-reply-evidence-status" role="status">${UNAVAILABLE_LABELS[evidence.reason]}</p>`
     case 'failed':
       return html`
-        <p className="ap-error" role="alert">입력 기록을 읽지 못했어요. ${evidence.message}</p>
+        <p className="ap-error" role="alert">입력 기록을 읽지 못했습니다. ${evidence.message}</p>
         <button type="button" className="btn-ghost kp-reply-evidence-retry" onClick=${() => setRetry((n) => n + 1)}>다시 시도</button>
       `
     case 'confirmed':

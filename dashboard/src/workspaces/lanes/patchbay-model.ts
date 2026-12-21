@@ -2148,7 +2148,7 @@ export const UNDELIVERED_WORD = '전하지 않음'
 /** What a cable or a jack is called when the server says nothing rings its sending jack. */
 export const SILENT_JACK_WORD = '울리지 않음'
 /** Why such a cable waits for nothing, in a sentence. */
-export const SILENT_JACK_REASON = '이 잭은 지금 울릴 수 없어요'
+export const SILENT_JACK_REASON = '이 잭은 지금 울릴 수 없습니다'
 /** What a cable is called when the server could not read the passage record. */
 export const PASSAGE_UNREAD_WORD = '통과 기록 모름'
 

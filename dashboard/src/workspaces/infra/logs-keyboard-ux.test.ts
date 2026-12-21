@@ -246,6 +246,65 @@ describe('Logs & KeeperRoster VirtualList keyboard UX', () => {
     expect(document.activeElement?.getAttribute('data-keeper')).toBe('keeper-00')
   })
 
+  it('syncs KeeperRoster selection on roving focus inside .vlist without hijacking focus from search input', async () => {
+    const keepers = Array.from({ length: 12 }, (_, i) => makeKeeper(`keeper-${String(i).padStart(2, '0')}`))
+    let selected: string | null = keepers[2]!.name
+    const onSelectKeeper = vi.fn((name: string) => { selected = name })
+
+    const view = render(html`<${KeeperRoster}
+      roster=${observedValue(keepers, Date.now())}
+      turnsObservation=${null}
+      selectedKeeper=${selected}
+      onSelectKeeper=${onSelectKeeper}
+      onCreatedKeeper=${vi.fn()}
+    />`, { container })
+
+    const rerenderWithSelection = () => {
+      view.rerender(html`<${KeeperRoster}
+        roster=${observedValue(keepers, Date.now())}
+        turnsObservation=${null}
+        selectedKeeper=${selected}
+        onSelectKeeper=${onSelectKeeper}
+        onCreatedKeeper=${vi.fn()}
+      />`)
+    }
+
+    const search = container.querySelector<HTMLInputElement>('input[data-shortcut-search="true"]')!
+    const row0 = container.querySelector<HTMLButtonElement>('.kp-roster-row[data-keeper="keeper-00"]')!
+    search.focus()
+    fireEvent.focus(row0, { relatedTarget: search })
+    expect(onSelectKeeper).not.toHaveBeenCalled()
+    expect(selected).toBe('keeper-02')
+
+    await act(() => {
+      row0.focus()
+    })
+    expect(document.activeElement).toBe(row0)
+    expect(onSelectKeeper).not.toHaveBeenCalled()
+
+    await act(() => {
+      fireEvent.keyDown(row0, { key: 'ArrowDown', code: 'ArrowDown', bubbles: true, cancelable: true })
+    })
+    expect(document.activeElement?.getAttribute('data-keeper')).toBe('keeper-01')
+    expect(onSelectKeeper).toHaveBeenLastCalledWith('keeper-01')
+    rerenderWithSelection()
+
+    const row1 = document.activeElement as HTMLButtonElement
+    await act(() => {
+      fireEvent.keyDown(row1, { key: 'j', code: 'KeyJ', bubbles: true, cancelable: true })
+    })
+    expect(document.activeElement?.getAttribute('data-keeper')).toBe('keeper-02')
+    expect(onSelectKeeper).toHaveBeenLastCalledWith('keeper-02')
+    rerenderWithSelection()
+
+    const row2 = document.activeElement as HTMLButtonElement
+    await act(() => {
+      fireEvent.keyDown(row2, { key: 'ArrowUp', code: 'ArrowUp', bubbles: true, cancelable: true })
+    })
+    expect(document.activeElement?.getAttribute('data-keeper')).toBe('keeper-01')
+    expect(onSelectKeeper).toHaveBeenLastCalledWith('keeper-01')
+  })
+
   it('parses translateY offset when scrolling a mid-list virtual row into view', () => {
     const vlist = document.createElement('div')
     const inner = document.createElement('div')

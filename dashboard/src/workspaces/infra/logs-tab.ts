@@ -784,6 +784,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
             height=${460}
             ariaLabel="통합 로그 및 이벤트 타임라인"
             getItemKey=${(item: TimelineEntry) => item.id}
+            selectedKey=${selectedEntry?.id ?? null}
             empty=${snapshotError ? null : html`
               <div style=${{ padding: 'var(--sp-4)' }} className="dtable-absent" data-testid=${!canReadLogs ? 'logs-admin-locked' : undefined}>
                 ${!canReadLogs

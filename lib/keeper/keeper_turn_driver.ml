@@ -3798,8 +3798,18 @@ let run_named
         in
         let run_acp () =
           let request = account_request walk_owner ~runtime_id:attempt_runtime_id in
+          let admission =
+            let* host =
+              Keeper_turn_account.authorize_host request (Runtime_account_access.Acp_client config.driver)
+            in
+            let* () =
+              Runtime_acp_admission.check_quota ~now:(Time_compat.now ())
+                ~scope:(Runtime_instance.quota_scope_of_runtime runtime) config
+            in
+            Ok host
+          in
           match
-            ( Keeper_turn_account.authorize_host request (Runtime_account_access.Acp_client config.driver)
+            ( admission
             , Keeper_turn_driver_try_provider.input_limit_of_runtime (Some runtime) )
           with
           | Error error, (Some _ | None) ->

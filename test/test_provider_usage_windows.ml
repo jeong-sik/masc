@@ -2454,6 +2454,56 @@ let fresh_scope provider_id =
   Runtime_quota_window.scope_of_credential ~provider_id None
 ;;
 
+let test_acp_model_admission () =
+  let module Acp = Runtime_acp_client in
+  let scope = fresh_scope "acp-partial" and other = fresh_scope "acp-other" in
+  let now = room_now and reset = 1790581227. in
+  let claude = "claude-opus-5-5-high" and gemini = "gemini-4-neon-high" in
+  let check_model ?(driver = Acp.Antigravity) ?(signed_in = true) ?(at = now)
+      ?(account = scope) id =
+    let config : Runtime_execution.acp_client =
+      { driver; cli_path = "/unused"; args = []; strip_env = []; skills_dirs = []
+      ; model = Acp.model_selection_of_string id; mode = None; effort = None
+      ; contributor_mode = Acp.default_contributor_mode
+      ; oauth_source = if signed_in then Some "fixture" else None }
+    in
+    Runtime_acp_admission.check_quota ~scope:account ~now:at config
+  in
+  let permitted name result = check bool name true (Result.is_ok result) in
+  let refused name seconds = function
+    | Error (Agent_core.Error.Provider (Llm_provider.Error.RateLimit { retry_after; _ })) ->
+      check (option (float 0.)) name (Some seconds) retry_after
+    | Ok () -> failf "%s: spent model would have been called" name
+    | Error error -> failf "%s: wrong refusal %s" name (Agent_core.Error.to_string error)
+  in
+  let record observed_at body =
+    let report = decode_ok (Usage.decode_antigravity_usage (Yojson.Safe.from_string body)) in
+    Usage.record ~scope ~observed_at report
+  in
+  permitted "no evidence before the first read" (check_model claude);
+  record now antigravity_usage_response;
+  refused "spent weekly group" (reset -. now) (check_model claude);
+  refused "other member of the same group" (reset -. now)
+    (check_model "claude-sonnet-5-5-high");
+  permitted "Gemini still has room" (check_model gemini);
+  permitted "different account" (check_model ~account:other claude);
+  permitted "different host" (check_model ~driver:Acp.Muse_code claude);
+  permitted "no declared account" (check_model ~signed_in:false claude);
+  permitted "unknown model" (check_model "claude-opus-5-5-high-future");
+  permitted "unknown CLI default" (check_model "default");
+  permitted "at the reported reset" (check_model ~at:reset claude);
+  check bool "no account-wide refusal" false (Runtime_quota_window.is_exhausted ~scope ~now);
+  record (now +. 1.) (antigravity_answer [
+    {|{"id":"gemini-5h","window":"5h","remaining_fraction":0,"reset_time":"2026-09-26T06:57:49Z"}|};
+    {|{"id":"gemini-weekly","window":"weekly","remaining_fraction":0,"reset_time":"2026-09-30T02:25:23Z"}|} ]);
+  refused "both buckets must reset" (1790735123. -. now -. 2.)
+    (check_model ~at:(now +. 2.) gemini);
+  permitted "a complete read replaced the earlier pool" (check_model ~at:(now +. 2.) claude);
+  record (now +. 3.) (antigravity_answer [
+    {|{"id":"3p-weekly","window":"weekly","remaining_fraction":0}|} ]);
+  permitted "no dated reset for this slot" (check_model ~at:(now +. 4.) claude)
+;;
+
 let test_record_rests_a_scope_by_its_source () =
   Runtime_quota_window.reset_for_testing ();
   Fun.protect ~finally:Runtime_quota_window.reset_for_testing (fun () ->
@@ -2633,6 +2683,7 @@ let () =
         ] )
     ; ( "antigravity /usage"
       , [ test_case "antigravity-usage" `Quick test_antigravity_usage
+        ; test_case "ACP refuses only the spent model group" `Quick test_acp_model_admission
         ; test_case "model groups survive restart" `Quick test_antigravity_history_groups
         ; test_case "version" `Quick test_antigravity_version
         ]

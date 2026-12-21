@@ -156,9 +156,17 @@ let decide ~keeper_name client declaration =
              (Runtime_account_access.native_refusal_to_string refusal))
 ;;
 
+type t =
+  { posture : Runtime_native_tools.posture
+  ; sandbox_profile : Keeper_types_profile_sandbox.sandbox_profile option
+  ; mcp_servers : Runtime_external_mcp_server.t list
+  }
+
 let resolve ~base_path ~keeper_name ~posture_source client =
   match (posture_source : Runtime_native_tools.posture_source) with
-  | Program_defined declared -> decide ~keeper_name client (Required declared)
+  | Program_defined declared ->
+    let* posture = decide ~keeper_name client (Required declared) in
+    Ok { posture; sandbox_profile = None; mcp_servers = [] }
   | Declared_on_disk ->
     (match
        Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
@@ -167,7 +175,9 @@ let resolve ~base_path ~keeper_name ~posture_source client =
      | Error error ->
        Error (config_error ~field:"keeper.tools.native"
                 (Keeper_types_profile.keeper_toml_load_error_to_string error))
-     | Ok profile -> decide ~keeper_name client (Profile profile.native_tool_posture))
+     | Ok profile ->
+       let* posture = decide ~keeper_name client (Profile profile.native_tool_posture) in
+       Ok { posture; sandbox_profile = profile.sandbox_profile; mcp_servers = profile.mcp_servers })
 ;;
 
 let surface ~keeper_name ~declared execution =

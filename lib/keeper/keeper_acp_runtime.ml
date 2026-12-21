@@ -2562,24 +2562,11 @@ let seed_past_max_context
    own folder, by the rule Codex follows ({!Keeper_native_cwd}): never
    base_path. A posture the caller required has no Keeper file to read a
    sandbox from, as on the Codex path. *)
-let native_cwd_of_posture ~config_dir ~base_path ~keeper_name ~required_native_posture
+let native_cwd_of_posture ~config_dir ~base_path ~keeper_name ~sandbox_profile
     native_posture =
   match (native_posture : Runtime_native_tools.posture) with
   | Native_none -> Ok Keeper_acp_pool.Isolated_per_spawn
   | Native_read | Native_full ->
-    let* sandbox_profile =
-      match (required_native_posture : Runtime_native_tools.posture option) with
-      | Some _ -> Ok None
-      | None ->
-        let* defaults =
-          Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
-            ~base_path keeper_name
-          |> Result.map_error (fun error ->
-            config_error ~field:"keeper.sandbox_profile"
-              (Keeper_types_profile.keeper_toml_load_error_to_string error))
-        in
-        Ok defaults.sandbox_profile
-    in
     Keeper_native_cwd.resolve ~config_dir ~base_path ~keeper_name ~sandbox_profile
       Keeper_native_cwd.Acp
     |> Result.map (fun dir -> Keeper_acp_pool.Keeper_folder dir)
@@ -2737,12 +2724,10 @@ let run_without_lifecycle
     Session_store.plan_claim ~expected:stored_session ~client_kind:Acp ~runtime_id
     |> Result.map_error Session_store.core_error_of_claim_error
   in
-  let* native_posture =
-    match required_native_posture with
-    | Some posture -> Ok posture
-    | None ->
-      Keeper_native_posture.resolve ~base_path ~keeper_name
-        ~posture_source:Runtime_native_tools.Declared_on_disk native_client
+  let* { Keeper_native_posture.posture = native_posture; sandbox_profile; _ } =
+    Keeper_native_posture.resolve ~base_path ~keeper_name
+      ~posture_source:(Runtime_native_tools.posture_source_of_required required_native_posture)
+      native_client
   in
   (* Built-in reads do not pass masc: their writers go on the session
      record before the turn runs (RFC a-turn-that-read-others-text-asks-before-acting-outward §3.5).
@@ -2754,7 +2739,7 @@ let run_without_lifecycle
   (* Before the session claim, so a refusal leaves no claim to settle. *)
   let* native_cwd =
     native_cwd_of_posture ~config_dir:(Env_config_core.masc_config_dir_opt ()) ~base_path
-      ~keeper_name ~required_native_posture native_posture
+      ~keeper_name ~sandbox_profile native_posture
   in
   let* skills_dirs =
     match native_posture with

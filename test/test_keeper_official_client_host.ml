@@ -1910,7 +1910,7 @@ let test_required_native_none_never_degrades () =
       ~keeper_name:"required-native-posture" client
   in
   (match resolve (Keeper_native_posture.claude_code claude) with
-   | Ok Runtime_native_tools.Native_none -> ()
+   | Ok { Keeper_native_posture.posture = Native_none; sandbox_profile = None; mcp_servers = [] } -> ()
    | Ok _ -> fail "required none must override the normal runtime default"
    | Error error -> fail (Agent_core.Error.to_string error));
   match resolve (Keeper_native_posture.codex codex) with
@@ -1938,7 +1938,9 @@ let test_native_surface_and_run_agree () =
       | Error error -> fail (Agent_core.Error.to_string error)
       | Ok posture -> check bool source true (posture = Some expected)
     in
-    run ~keeper_name client |> Result.map Option.some |> check_posture "turn";
+    run ~keeper_name client
+    |> Result.map (fun resolved -> Some resolved.Keeper_native_posture.posture)
+    |> check_posture "turn";
     Keeper_native_posture.surface ~keeper_name ~declared execution
     |> check_posture "tool surface"
   in
@@ -2003,6 +2005,40 @@ let test_native_none_fallback_helpers () =
        Fs_compat.mkdir_p accounts_dir;
        check bool "workspace with .masc/accounts requires native=none" true
          (Keeper_native_posture.workspace_requires_native_none ~keeper_name:"fallback-unset"))
+;;
+
+let test_turn_uses_one_native_profile () =
+  let keeper_name = "native-settings" in
+  with_declared_keepers [keeper_name] @@ fun ~base_path ->
+  let path = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper_name in
+  Out_channel.with_open_text path (fun out ->
+    output_string out {|[keeper]
+instructions = "fixture"
+sandbox_profile = "docker"
+[keeper.tools]
+native = "read"
+[keeper.tools.mcp_servers]
+docs = "https://example.org/mcp"
+|});
+  let resolve posture_source =
+    match Keeper_native_posture.resolve ~base_path ~keeper_name ~posture_source
+            (Keeper_native_posture.claude_code claude) with
+    | Error error -> fail (Agent_core.Error.to_string error)
+    | Ok value -> value
+  in
+  let first = resolve Runtime_native_tools.Declared_on_disk in
+  let program = resolve (Runtime_native_tools.Program_defined Native_none) in
+  write_posture ~base_path ~keeper_name Runtime_native_tools.Native_none;
+  let next = resolve Runtime_native_tools.Declared_on_disk in
+  check bool "earlier read remains paired with its sandbox and servers" true
+    (first.posture = Native_read
+     && Option.map Keeper_types_profile.sandbox_profile_to_string first.sandbox_profile
+        = Some "docker"
+     && List.map Runtime_external_mcp_server.name first.mcp_servers = ["docs"]);
+  List.iter (fun (value : Keeper_native_posture.t) ->
+    check bool "no inherited client configuration" true
+      (value.posture = Native_none && value.sandbox_profile = None && value.mcp_servers = []))
+    [program; next]
 ;;
 
 (* #30408 review: the two refusal branches have different lifetimes, so
@@ -4087,6 +4123,8 @@ let () =
             "native posture follows the profile and execution owner"
             `Quick
             test_native_surface_and_run_agree
+        ; test_case "one declaration for native posture, sandbox and MCP" `Quick
+            test_turn_uses_one_native_profile
         ; test_case
             "static contradiction reports once until re-armed"
             `Quick

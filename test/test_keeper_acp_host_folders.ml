@@ -363,7 +363,7 @@ let test_the_keepers_folder_stays host_switch () =
           ~config_dir:(Some config_dir)
           ~base_path
           ~keeper_name
-          ~required_native_posture:(Some Runtime_native_tools.Native_read)
+          ~sandbox_profile:None
           Runtime_native_tools.Native_read
       with
       | Ok (Keeper_acp_pool.Keeper_folder dir) -> dir

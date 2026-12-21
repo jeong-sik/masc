@@ -1229,7 +1229,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         !minimal_anchor_only_latched
       | Session_store.Not_superseding_input_rejection -> !minimal_anchor_only_latched
     in
-    let* native_posture =
+    let* { Keeper_native_posture.posture = native_posture; sandbox_profile; mcp_servers } =
       Keeper_native_posture.resolve ~base_path ~keeper_name
         ~posture_source:(Runtime_native_tools.posture_source_of_required required_native_posture)
         (Keeper_native_posture.claude_code config)
@@ -1239,23 +1239,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        holds the server's own files under [.masc], so the cwd is the Keeper's
        own folder, as for Codex and ACP (#39314, #39444).
        RFC-a-keeper-built-in-tool-reads-only-its-own-folder §1.1, §3.1. *)
-    let* sandbox_profile, declared_servers =
-      match required_native_posture with
-      | Some _ -> Ok (None, false)
-      | None ->
-        let* defaults =
-          Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
-            ~base_path keeper_name
-          |> Result.map_error (fun error ->
-            config_error ~field:"keeper.sandbox_profile"
-              (Keeper_types_profile.keeper_toml_load_error_to_string error))
-        in
-        Ok
-          ( defaults.sandbox_profile
-          , match defaults.mcp_servers with
-            | [] -> false
-            | _ :: _ -> true )
-    in
+    let declared_servers = not (List.is_empty mcp_servers) in
     (* Built-in reads and the declared MCP servers Claude Code launches do
        not pass masc: their writers go on the session record before the turn
        runs (RFC a-turn-that-read-others-text-asks-before-acting-outward §3.5).
@@ -1379,29 +1363,16 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        runs under a disposable name that has no TOML to read. A turn that gets
        no masc tool (a runtime without tool support, [tools.masc_enabled =
        false], a person Keeper turn) gets no declared server either. *)
-    let* mcp_servers =
-      match input_source, required_native_posture with
-      | Keeper_request_source.Sessionless _, (None | Some _)
-      (* A program-defined posture reads no declaration from the Keeper TOML. *)
-      | Keeper_request_source.Keeper_history _, Some _ -> Ok []
-      | Keeper_request_source.Keeper_history _, None ->
-        let* defaults =
-          Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
-            ~base_path
-            keeper_name
-          |> Result.map_error (fun load_error ->
-            config_error
-              ~field:"keeper.tools.mcp_servers"
-              (Keeper_types_profile.keeper_toml_load_error_to_string load_error))
-        in
-        (match host_dynamic_tools, defaults.mcp_servers with
-         | [], [] -> Ok []
-         | [], _ :: _ ->
-           Log.Keeper.warn
-             ~keeper_name
-             "declared MCP servers are not launched: this turn has no masc tool";
-           Ok []
-         | _ :: _, ([] | _ :: _) -> Ok defaults.mcp_servers)
+    let mcp_servers =
+      match input_source, host_dynamic_tools, mcp_servers with
+      | Keeper_request_source.Sessionless _, _, _
+      | Keeper_request_source.Keeper_history _, _, [] -> []
+      | Keeper_request_source.Keeper_history _, [], _ :: _ ->
+        Log.Keeper.warn
+          ~keeper_name
+          "declared MCP servers are not launched: this turn has no masc tool";
+        []
+      | Keeper_request_source.Keeper_history _, _ :: _, _ :: _ -> mcp_servers
     in
     let process_config : Runtime_claude_code.config =
       { cli_path = config.cli_path

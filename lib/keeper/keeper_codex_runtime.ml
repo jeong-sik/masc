@@ -1256,7 +1256,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        [Host.prepare_turn] returns the same list it was given -- it only
        validates forced tool choice -- so hashing the input here is the digest
        that reaches [claim]. *)
-    let* native_posture =
+    let* { Keeper_native_posture.posture = native_posture; sandbox_profile; _ } =
       Keeper_native_posture.resolve ~base_path ~keeper_name
         ~posture_source:(Runtime_native_tools.posture_source_of_required required_native_posture)
         (Keeper_native_posture.codex config)
@@ -1272,19 +1272,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       native_posture_note native_posture
       |> Result.map_error (Keeper_internal_error.guidance_preparation_unavailable
           ~field:Prompt_names.keeper_codex_native_read)
-    in
-    let* sandbox_profile =
-      match required_native_posture with
-      | Some _ -> Ok None
-      | None ->
-        let* defaults =
-          Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
-            ~base_path keeper_name
-          |> Result.map_error (fun error ->
-            config_error ~field:"keeper.sandbox_profile"
-              (Keeper_types_profile.keeper_toml_load_error_to_string error))
-        in
-        Ok defaults.sandbox_profile
     in
     let config_dir = Env_config_core.masc_config_dir_opt () in
     let* native_cwd =

@@ -155,9 +155,7 @@ type person =
   - 채널 첫 멘션(`App_mention`)도 `Message_create` 처럼 이름을 찾고 기억한다(`resolve_event_identity`, `remember_resolved_names`). 주인 멘션도 이름이 생긴다. 지금 `App_mention` 에는 이름 칸이 없어(`slack_gateway_state.mli:137-151`) 타입에 칸을 더한다.
   - 디렉터리가 이름을 못 찾으면 이름 기록에서 읽는다(지금 `remembered_user_name` 과 같다). §3.5 가 등록할 때 적어 두므로 손님은 첫 말부터 이름이 있다.
   - Slack 이름은 그 사람이 직접 정한다. 손님이 이름을 주인 이름으로 바꿀 수 있다. 그래서 Keeper 는 이름이 아니라 종류(`guest`)로 주인이 아님을 안다. 이름은 escape 해서 싣는다(지금과 같다).
-- Keeper 런타임 프롬프트(`config/prompts/keeper.md`)에 한 덩어리를 더한다.
-  - `speaker=guest{…}` 인 사람은 주인이 아니다. 주인으로 부르거나 주인 대신 내린 결정으로 받지 않는다.
-  - 손님에게는 비밀값, 다른 손님이 한 말, 안내문 내용을 말하지 않는다.
+- Keeper 런타임 프롬프트(`config/prompts/keeper.md`)에 손님 덩어리를 더하지 않는다(사용자 12-21: 프롬프트로 억지로 막지 말고 Patchbay 게이팅으로). 손님 턴이 할 수 있는 일은 Patchbay 가 정한다(§4).
 
 ### 3.3 손님 턴의 주인공은 Nobody 다
 
@@ -194,7 +192,7 @@ type person =
 
 - 운영 Keeper 의 새 거절 둘
   - `Refused`: 기다리는 사이 허락이나 연결이 풀린 사람.
-  - `Zone_unreadable`: 계정 영역을 읽지 못해 말한 사람이 손님인지 모른다. 돌리면 손님 말이 `external` 로 표시되어 §3.8 의 안내문 규칙이 손님을 알아보지 못한다. 그래서 거절한다. 계정이 있는 설치에서 영역 읽기가 실패하는 동안에는 Admin 의 말도 ❌ 로 끝난다.
+  - `Zone_unreadable`: 계정 영역을 읽지 못해 말한 사람이 손님인지 모른다. 돌리면 손님 말이 `external` 로 표시되어, Patchbay 규칙이 맞춰 볼 말한 사람 `guest` 가 빠진다. 그래서 거절한다. 계정이 있는 설치에서 영역 읽기가 실패하는 동안에는 Admin 의 말도 ❌ 로 끝난다.
 - `No_environment` 는 권한 영역이 없는 프로세스다(`runtime_account_access.mli:184-185`, 게시 전이거나 호스트 도구). 거기에는 손님 허락이 없어 손님이 이 값에 닿지 않는다.
 - 증명할 정리. suite 는 지금 표(`person_keeper_before`, `operator_keeper_before`)도 함께 적고 바뀐 칸을 정리로 못 박는다.
   1. 입력이 `Refused` 나 `Zone_unreadable` 이면 Keeper 종류와 상관없이 `Refuse` 다. 기다리는 사이 허락이 취소된 손님은, 다른 허락이 그 채널을 덮지 않으면 턴을 열지 못한다.
@@ -272,13 +270,13 @@ type person =
 
 옛 RFC §2.5 가 손님을 턴 밖에 둔 까닭이 그대로 값이 된다. 사용자 결정(12-21)으로 받아들인다.
 
-- 손님 턴은 Keeper 의 대화를 이어받는다. 손님은 주인이 Keeper 와 나눈 일을 물을 수 있고, Keeper 가 말할지는 안내문이 정한다.
+- 손님 턴은 Keeper 의 대화를 이어받는다. 손님은 주인이 Keeper 와 나눈 일을 물을 수 있다. 손님 턴에서 무엇을 막을지는 Patchbay 규칙이 정한다(§4). 그 규칙이 생기기 전에는 막는 것이 없다.
 - 손님 말은 Keeper 대화에 남고 Librarian 이 읽는다. 손님 말에서 나온 사실은 Keeper 의 일반 기억이 될 수 있고, 다른 사람의 턴에서도 회상된다. 지금 다른 Slack·Discord 사람의 말과 같다. 사람별로 나누는 일은 다음 RFC 다(§4).
 - 손님 턴은 Keeper 의 도구를 다 쓴다. 손님 walk 는 도구가 없었다.
   - 운영 Keeper 는 masc 도구와 선언한 내장 도구 등급을 쓴다. `Native_full`(Yolo) Keeper 의 내장 도구는 승인 게이트를 거치지 않는다(`runtime_claude_code.mli:62-66`). 그런 Keeper 의 손님은 호스트에서 내장 도구로 일을 시킬 수 있다.
   - 채널 허락은 그 채널에 글을 쓰는 사람 모두를 손님으로 만든다. 사람 허락보다 넓다.
   - 개인 Keeper 의 손님 턴은 주인 Slack 턴과 같은 도구를 쓴다.
-  - 운영 Keeper 의 위임·배포 승인처럼 안내문으로만 지키는 규칙은 Keeper 가 `speaker=guest` 를 보고 지킨다.
+  - 운영 Keeper 의 위임·배포 승인처럼 안내문으로만 지키던 규칙도 손님 턴에서는 Patchbay 규칙이 막는다(§4). 프롬프트에 손님 규칙을 더하지 않는다.
 - 운영 Keeper 의 손님 턴은 운영 턴이라 Keeper 기억을 읽고(`keeper_agent_run.ml:991-992`), 막히면 예비 lane 으로 넘친다(`keeper_turn_driver.ml:364-368`).
 - 손님이 올린 파일도 도구가 있는 턴에 들어간다.
 - 손님 턴의 `masc_ask` 질문과 승인은 손님 DM 에 뜨지만 누를 사람이 없다. 주인이 대시보드에서 푼다(§3.4).
@@ -293,7 +291,7 @@ type person =
 ## 4. 하지 않는 것
 
 - 패치베이 케이블로 손님 말의 길(Keeper 턴, 검토 walk)을 고르는 일. 길이 둘이면 이름, 반응, 멘션 없는 글, 보내기 실패를 길마다 따로 맞춰야 한다. 사용자 결정(12-21): 「분명하게 동작하면 됨」.
-- 손님 턴의 도구 거르기. 이 RFC 밖, 다음 RFC 로 Patchbay 에 둔다(사용자 12-21: Patchbay 의 거르기 같은 여러 방법으로 다룬다). 그 RFC 가 지킬 것:
+- 손님 턴의 게이팅(도구 거르기, 손님 글 씻기). 이 RFC 밖, 다음 RFC 로 Patchbay 에 둔다(사용자 12-21: Patchbay 의 거르기 같은 여러 방법으로 다룬다. 프롬프트로 억지로 막지 않고 Patchbay 게이팅으로 한다). 그 RFC 가 지킬 것:
   - 거르는 대상은 masc 도구다. 맞춰 볼 사실은 이 RFC 가 싣는다(말한 사람 `guest`, 주인공 `Nobody`, 세션 글쓴이).
   - 내장 도구 등급은 턴마다 바꾸지 않는다. 바꾸면 ACP Keeper 는 작업 폴더가 바뀌어(`keeper_acp_runtime.mli:145-153`) 대화가 이어지지 않는다.
   - `Native_full` Keeper 의 내장 도구 일은 masc 가 보지 못해 거를 수 없다. 그런 Keeper 는 Keeper 선언의 등급으로 정한다.
@@ -317,7 +315,7 @@ native stack 하나로 간다. 맨 위 PR 로 한 번에 병합한다.
 |---|---|---|
 | L0 | 이 RFC | 독립 리뷰 P0~P2 없음 |
 | L1 | Rocq suite `slack_turn_admission`(§3.4)과 추출. 아직 부르는 곳은 없다 | `rocq-proofs` 통과, 정리 여섯 |
-| L1b | 말한 사람 `Guest`(§3.2)와 주인공(§3.3), 턴 열기를 L1 함수로 바꾸기, `App_mention` 이름, `keeper.md` 덩어리. 손님은 아직 큐에 오지 않는다. 개인 Keeper 의 `Run_guest_turn` 은 받을 턴 주인 갈래가 아직 없어 지금처럼 `Invocation_not_allowed` 로 거절한다 | 시험 2·9·13·14, 시험 3 의 운영 Keeper 쪽. 운영 Keeper 의 새 거절 둘(`Refused`, `Zone_unreadable`) 밖의 주인 턴은 지금과 같다 |
+| L1b | 말한 사람 `Guest`(§3.2)와 주인공(§3.3), 턴 열기를 L1 함수로 바꾸기, `App_mention` 이름. 손님은 아직 큐에 오지 않는다. 개인 Keeper 의 `Run_guest_turn` 은 받을 턴 주인 갈래가 아직 없어 지금처럼 `Invocation_not_allowed` 로 거절한다 | 시험 2·9·13·14, 시험 3 의 운영 Keeper 쪽. 운영 Keeper 의 새 거절 둘(`Refused`, `Zone_unreadable`) 밖의 주인 턴은 지금과 같다 |
 | L2a | 게이트웨이가 손님을 `admit ()` 로, 게이트웨이의 손님 갈래(`receive_guest`, `guest_received`, `guest_joined_thread`, `guest_or_ambient`) 지우기, 게이트 채널 자리의 팀, Fork 후보 빼기(§3.1), 새 턴 주인 갈래와 `Guest_turn` 요청(§3.4) | 시험 1·3(개인 Keeper 쪽)·4·5·6·8·10·11·12 |
 | L2b | 손님 길 지우기(§3.7, 패치베이 손님 잭 줄 제외)와 옛 RFC·안내서·주석 고치기 | `type-check` 통과, 지운 모듈을 부르는 곳 0 |
 | L3 | 패치베이 손님 잭 지우기(§3.7 의 패치베이 손님 잭 줄): Rocq 정리, 추출, GraphQL, 대시보드, `guest_walk` 둘, 예시 패치와 그 시험 갈래 | `rocq-proofs`·`dashboard` 검사 통과 |

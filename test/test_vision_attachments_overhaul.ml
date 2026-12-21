@@ -1410,11 +1410,12 @@ supports-image-input = true
    the one the sibling request sends, so a bare-origin endpoint keeps its API
    version and an endpoint of another wire on the same host gets nothing. *)
 let test_image_siblings_come_from_the_catalog () =
-  let provider name protocol endpoint =
+  let provider ?(kind = "") name protocol endpoint =
+    let kind_line = if kind = "" then "" else Printf.sprintf "kind = %S\n" kind in
     Printf.sprintf
-      "[providers.%s]\nprotocol = %S\nendpoint = %S\n\
+      "[providers.%s]\nprotocol = %S\n%sendpoint = %S\n\
        [providers.%s.credentials]\ntype = \"inline\"\nvalue = \"fixture-%s-key\"\n\n"
-      name protocol endpoint name name
+      name protocol kind_line endpoint name name
   in
   let toml =
     String.concat ""
@@ -1424,7 +1425,7 @@ let test_image_siblings_come_from_the_catalog () =
       ; provider "openai_other_port" "openai-compatible-http" "https://api.openai.com:8443/v1"
       ; provider "zai_coding" "openai-compatible-http" "https://api.z.ai/api/coding/paas/v4"
       ; provider "zai_cn" "openai-compatible-http" "https://open.bigmodel.cn/api/paas/v4"
-      ; provider "zai_anthropic" "messages-http" "https://api.z.ai/api/anthropic"
+      ; provider ~kind:"anthropic" "zai_anthropic" "messages-http" "https://api.z.ai/api/anthropic"
       ; provider "gemini" "gemini-http" "https://generativelanguage.googleapis.com/v1beta"
       ; provider
           "gemini_openai"

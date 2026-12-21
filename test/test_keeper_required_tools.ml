@@ -354,9 +354,13 @@ let test_unclosed_native_candidate_skipped_when_accounts_present () =
       match native with
       | None -> ""
       | Some value -> Printf.sprintf "\n[keeper.tools]\nnative = %S\n" value in
-    write path (Printf.sprintf "[keeper]\ninstructions = %S\n%s" (name ^ " fixture instructions") native_section) in
+    write path (Printf.sprintf
+      "[keeper]\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\ninstructions = %S\n%s"
+      (name ^ " fixture instructions") native_section) in
   write_profile ~name:"unset-native-keeper" ();
+  write_profile ~name:"explicit-none-keeper" ~native:"none" ();
   write_profile ~name:"explicit-read-keeper" ~native:"read" ();
+  write_profile ~name:"explicit-full-keeper" ~native:"full" ();
   let row provider model supports_tools = Printf.sprintf
     "[[models]]\nmodel_id=%S\nprovider_name=%S\nbase=\"openai_chat\"\nmax_context_tokens=200000\nmax_output_tokens=128\nsupports_tools=%b\nsupports_native_streaming=false\n"
     model provider supports_tools in
@@ -366,11 +370,13 @@ let test_unclosed_native_candidate_skipped_when_accounts_present () =
    | Ok catalog -> Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some catalog) ~providers:None)
    | Error e -> fail e);
   let config_path = Filename.concat root "runtime.toml" in
-  write config_path (Printf.sprintf {|[runtime]
+  let install account =
+    write config_path (Printf.sprintf {|[runtime]
 default = "good.sample"
 [providers.codex]
 protocol = "codex-app-server"
 command = %S
+%s
 [providers.good]
 protocol = "openai-compatible-http"
 endpoint = %S
@@ -387,17 +393,58 @@ streaming = false
 [good.sample]
 [runtime.lanes.native_fallback_fixture]
 candidates = ["codex.codex_sample", "good.sample"]
-|} codex_command supported.base_url);
-  (match Runtime.init_default_degraded_report ~config_path with
-   | Ok Runtime.Initialized -> ()
-   | Ok (Runtime.Initialized_degraded _) -> fail "fixture must resolve every candidate"
-   | Error e -> fail (Runtime.strict_init_error_to_string e));
+[runtime.assignments]
+unset-native-keeper = "native_fallback_fixture"
+explicit-none-keeper = "native_fallback_fixture"
+explicit-read-keeper = "native_fallback_fixture"
+explicit-full-keeper = "native_fallback_fixture"
+|} codex_command account supported.base_url);
+    match Runtime.init_default_degraded_report ~config_path with
+    | Ok Runtime.Initialized -> ()
+    | Ok (Runtime.Initialized_degraded _) -> fail "fixture must resolve every candidate"
+    | Error e -> fail (Runtime.strict_init_error_to_string e)
+  in
+  install "";
   let tool = Agent_core.Tool.create
     ~descriptor:(Agent_core.Tool.ordinary_descriptor Agent_core.Tool_contract.Concurrent)
     ~name:"fixture_tool" ~description:"Offered callable tool." ~parameters:[]
     (fun _ -> Ok {Agent_core.Types.content="fixture result"; content_blocks = None; _meta = None}) in
   Runtime_account_access.For_testing.with_published
     (Runtime_account_access.Host_tool { base_path = root }) @@ fun () ->
+  let module Skills = Skill_catalog_snapshot_service in
+  let workspace =
+    match Skills.workspace_of_base_path ~base_path:root with
+    | Error _ -> fail "fixture workspace not available"
+    | Ok workspace -> workspace
+  in
+  Eio.Switch.on_release sw (fun () -> Skills.retire ~workspace);
+  (match Skills.refresh ~workspace ~user_home:None
+           ~read_config:(fun () -> { path = config_path; source_text = In_channel.with_open_bin config_path In_channel.input_all }) with
+   | Published _ | Unchanged _ -> ()
+   | Workspace_retired -> fail "fixture workspace already retired");
+  let config = Workspace.default_config root in
+  let surface keeper_name =
+    let meta = Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String keeper_name ]) in
+    (match Result.bind meta (Keeper_meta_store.replace_snapshot config) with
+     | Ok () -> ()
+     | Error detail -> fail detail);
+    Keeper_effective_tool_surface.resolve ~config ~keeper_name
+  in
+  let selected keeper_name =
+    match surface keeper_name with
+    | Available result ->
+      check bool "no official built-ins on the selected binding" true (result.native_posture = None);
+      result.runtime_id
+    | Unavailable missing -> failf "%s: %s" missing.reason missing.detail
+  in
+  let selected_unset = selected "unset-native-keeper" in
+  check string "explicit none projects the same fallback" selected_unset (selected "explicit-none-keeper");
+  List.iter (fun name ->
+    match surface name with
+    | Unavailable missing -> check string "native access was not downgraded" "native_posture_rejected" missing.reason
+    | Available result -> failf "exposed %s for %s" result.runtime_id name)
+    ["explicit-read-keeper"; "explicit-full-keeper"];
+  check int "projection does not dispatch" 0 (Exact_output_fixture.post_count supported);
   let run_for ~errors keeper_name =
     Keeper_turn_driver.run_named
       ~input_source:(Keeper_request_source.Keeper_history { trace_id = keeper_name })
@@ -411,7 +458,9 @@ candidates = ["codex.codex_sample", "good.sample"]
       ~sw ~net:env#net () in
   let unset_errors = ref [] in
   (match run_for ~errors:unset_errors "unset-native-keeper" with
-   | Ok result -> check string "unset profile skips codex and selects fallback" "good.sample" result.selected_runtime_id
+   | Ok result ->
+     check string "unset profile skips codex and selects fallback" "good.sample" result.selected_runtime_id;
+     check string "projected runtime agrees with the admitted client" selected_unset result.selected_runtime_id
    | Error e -> fail (Agent_core.Error.to_string e));
   (match List.rev !unset_errors with
    | [ (runtime_id, dispatch, error) ] ->
@@ -437,6 +486,17 @@ candidates = ["codex.codex_sample", "good.sample"]
        | Some { Required.reason = Required.Native_tools_cannot_be_disabled; _ } -> true
        | Some _ | None -> false) !explicit_errors);
   check bool "codex fixture never launched on explicit native=read" false (Sys.file_exists codex_marker);
+  let personal = Filename.concat (Common.masc_dir_from_base_path ~base_path:root) "accounts/fixture/codex" in
+  Fs_compat.mkdir_p personal;
+  install (Printf.sprintf "account-home = %S" personal);
+  (match surface "unset-native-keeper" with
+   | Unavailable missing ->
+     check string "account rejection is not a route" "native_posture_rejected" missing.reason
+   | Available result -> failf "projected %s past an account refusal" result.runtime_id);
+  (match run_for ~errors:(ref []) "unset-native-keeper" with
+   | Error error when Keeper_account_refusal.of_core_error error = Some Operator_turn_refused -> ()
+   | Error error -> fail (Agent_core.Error.to_string error)
+   | Ok result -> failf "dispatched %s past an account refusal" result.selected_runtime_id);
   check int "fallback provider received no extra request" 1 (Exact_output_fixture.post_count supported)
 
 let () = Alcotest.run "Required tool delivery across runtime candidates"

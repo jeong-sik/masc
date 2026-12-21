@@ -1941,7 +1941,7 @@ let test_native_surface_and_run_agree () =
     run ~keeper_name client
     |> Result.map (fun resolved -> Some resolved.Keeper_native_posture.posture)
     |> check_posture "turn";
-    Keeper_native_posture.surface ~keeper_name ~declared execution
+    Keeper_native_posture.surface ~runtime_id:"profile.fixture" ~keeper_name ~declared execution
     |> check_posture "tool surface"
   in
   let open Runtime_native_tools in
@@ -1954,7 +1954,7 @@ let test_native_surface_and_run_agree () =
   (* The on-disk declaration has since changed. Other fields of the surface
      still describe the snapshot in which no posture was declared. *)
   check bool "snapshot stays coherent" true
-    (Keeper_native_posture.surface ~keeper_name ~declared:None
+    (Keeper_native_posture.surface ~runtime_id:"profile.fixture" ~keeper_name ~declared:None
        (Runtime_execution.Claude_code claude) = Ok (Some Native_none))
 ;;
 
@@ -1978,33 +1978,31 @@ let test_native_none_fallback_helpers () =
   with_declared_keepers [ "fallback-unset" ] @@ fun ~base_path ->
   write_profile ~base_path ~name:"fallback-none" ~native:"none" ();
   write_profile ~base_path ~name:"fallback-read" ~native:"read" ();
-  check bool "unset profile allows native=none fallback" true
-    (Keeper_native_posture.profile_allows_native_none_fallback
-       ~base_path
-       ~keeper_name:"fallback-unset");
-  check bool "explicit native=none profile allows fallback" true
-    (Keeper_native_posture.profile_allows_native_none_fallback
-       ~base_path
-       ~keeper_name:"fallback-none");
-  check bool "explicit native=read profile blocks fallback" false
-    (Keeper_native_posture.profile_allows_native_none_fallback
-       ~base_path
-       ~keeper_name:"fallback-read");
-  check bool "undeclared keeper blocks fallback" false
-    (Keeper_native_posture.profile_allows_native_none_fallback
-       ~base_path
-       ~keeper_name:"fallback-undeclared");
-  let accounts_dir =
-    Filename.concat (Common.masc_dir_from_base_path ~base_path) "accounts"
-  in
+  let accounts_dir = Filename.concat (Common.masc_dir_from_base_path ~base_path) "accounts" in
   Runtime_account_access.For_testing.with_published
     (Runtime_account_access.Host_tool { base_path })
     (fun () ->
-       check bool "workspace without .masc/accounts allows native reads" false
-         (Keeper_native_posture.workspace_requires_native_none ~keeper_name:"fallback-unset");
+       let check_floor keeper_name =
+         Keeper_native_posture.check_candidate ~keeper_name ~base_path ~required:None
+           ~request:Runtime_account_access.Operator_call ~runtime_id:"codex.fixture"
+           (Runtime_execution.Codex_app_server codex)
+       in
+       check bool "workspace without personal homes allows native reads" true
+         (Result.is_ok (check_floor "fallback-unset"));
        Fs_compat.mkdir_p accounts_dir;
-       check bool "workspace with .masc/accounts requires native=none" true
-         (Keeper_native_posture.workspace_requires_native_none ~keeper_name:"fallback-unset"))
+       let check_policy keeper_name ~may_skip =
+         match check_floor keeper_name with
+         | Ok () -> failf "%s was admitted despite the workspace restriction" keeper_name
+         | Error (Agent_core.Error.Config (InvalidConfig { field = "keeper.tools.native"; _ })) ->
+           check bool "explicit access and missing profiles stop the walk" false may_skip
+         | Error other ->
+           match Keeper_required_tools.of_core_error other with
+           | Some { reason = Native_tools_cannot_be_disabled; _ } ->
+             check bool "only a compatible declaration can skip this client" true may_skip
+           | Some _ | None -> fail (Agent_core.Error.to_string other)
+       in
+       List.iter (check_policy ~may_skip:true) ["fallback-unset"; "fallback-none"];
+       List.iter (check_policy ~may_skip:false) ["fallback-read"; "fallback-undeclared"])
 ;;
 
 let test_turn_uses_one_native_profile () =
@@ -2105,6 +2103,15 @@ let test_static_contradiction_reports_once_until_rearmed () =
   let run_codex () = run ~keeper_name:none (Keeper_native_posture.codex codex) in
   write_posture ~base_path ~keeper_name:full Runtime_native_tools.Native_full;
   write_posture ~base_path ~keeper_name:none Runtime_native_tools.Native_none;
+  let project keeper_name declared execution =
+    match Keeper_native_posture.surface ~runtime_id:"profile.fixture" ~keeper_name ~declared:(Some declared) execution with
+    | Ok (Some Native_read) -> ()
+    | Ok _ -> fail "expected a native read surface"
+    | Error error -> fail (Agent_core.Error.to_string error)
+  in
+  project full Native_full (Runtime_execution.Claude_code claude);
+  project none Native_none (Runtime_execution.Codex_app_server codex);
+  check int "surface reads emit no turn events" 0 (List.length (drained_native_posture_events ()));
   run_claude ();
   run_claude ();
   let full_events = drained_native_posture_events () in
@@ -2119,6 +2126,9 @@ let test_static_contradiction_reports_once_until_rearmed () =
   for _ = 1 to 4 do run_codex () done;
   check int "static none contradiction publishes once" 1
     (List.length (drained_native_posture_events ()));
+  project none Native_read (Runtime_execution.Codex_app_server codex);
+  run_codex ();
+  check int "a read cannot re-arm a contradiction" 0 (List.length (drained_native_posture_events ()));
   write_posture ~base_path ~keeper_name:none Runtime_native_tools.Native_read;
   run_codex ();
   check int "honoring resolution publishes nothing" 0

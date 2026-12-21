@@ -676,6 +676,8 @@ val run_named :
      transmitted:Keeper_official_client_host.transmitted_model_input ->
      unit) ->
   ?official_client_continuation:Keeper_semantic_execution.official_client_checkpoint ->
+  (* The retained client must belong to the walk. Only that client can
+     resume its vendor session, even if the assignment has spares. *)
   (* Admit the retained checkpoint after guidance and before native session/call
      entry. Fallback candidates may invoke it again; consumption is idempotent. *)
   ?on_checkpoint_prepared:(unit -> (unit,Agent_core.Error.t) result) ->
@@ -1062,6 +1064,7 @@ module For_testing : sig
   val accept_no_progress_should_try_next : Agent_core.Error.t -> bool
 
   val lane_should_retry :
+    dispatch:Keeper_attempt_dispatch.t ->
     is_last:bool ->
     allow_retry:bool ->
     allow_accept_no_progress_retry:bool ->

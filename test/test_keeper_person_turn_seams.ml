@@ -1241,6 +1241,7 @@ streaming = true
                 "lane_should_retry rotates past Person_api Key_refused"
                 true
                 (Driver.For_testing.lane_should_retry
+                   ~dispatch:Masc.Keeper_attempt_dispatch.Dispatched
                    ~is_last:false
                    ~allow_retry:true
                    ~allow_accept_no_progress_retry:true

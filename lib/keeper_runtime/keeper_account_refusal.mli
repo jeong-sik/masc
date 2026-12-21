@@ -30,6 +30,15 @@ type t =
   | Account_home_invalid
   | Key_unusable of key_unusable_reason
   | Host_account_refused
+  | Client_needs_native_tools
+      (** Account isolation prohibits the client's minimum tool surface.
+          This Keeper can run without native tools on another binding. *)
+  | Native_posture_not_permitted
+      (** The declaration asks for native access denied by account isolation. *)
+
+val candidate_local : t -> bool
+(** Whether changing the candidate alone can remove this refusal. An
+    admission refusal never authorizes another client or grants access. *)
 
 val all : t list
 val equal : t -> t -> bool

@@ -60,6 +60,8 @@ let account_verdict error =
       | Keeper_account_refusal.Provider_account_unavailable
       | Keeper_account_refusal.Runtime_reassigned | Keeper_account_refusal.Unknown_keeper
       | Keeper_account_refusal.Account_home_unresolved
+      | Keeper_account_refusal.Client_needs_native_tools
+      | Keeper_account_refusal.Native_posture_not_permitted
       | Keeper_account_refusal.Account_home_invalid | Keeper_account_refusal.Key_unusable _
       | Keeper_account_refusal.Host_account_refused ) -> Refusal
   | None -> Other_failure

@@ -23,6 +23,8 @@ type t =
   | Account_home_invalid
   | Key_unusable of key_unusable_reason
   | Host_account_refused
+  | Client_needs_native_tools
+  | Native_posture_not_permitted
 
 type Agent_core.Error.carrier += Account_refused of t
 
@@ -48,7 +50,20 @@ let all =
   ; Key_unusable Open_to_others
   ; Key_unusable Not_a_key
   ; Host_account_refused
+  ; Client_needs_native_tools
+  ; Native_posture_not_permitted
   ]
+;;
+
+let candidate_local = function
+  | Client_needs_native_tools -> true
+  | Native_posture_not_permitted
+  | Access_not_published | Operator_turn_refused | Authorization_zone_uncertain
+  | Channel_not_allowed | Caller_not_authorized | Pat_expired | Pat_scope_not_explicit
+  | Scope_or_grant_refused | Owner_inactive | Provider_account_unavailable
+  | Runtime_reassigned | Unknown_keeper | Authorization_not_bootstrapped
+  | Account_home_unresolved | Account_home_invalid | Key_unusable _
+  | Host_account_refused -> false
 ;;
 
 let equal left right = left = right
@@ -79,6 +94,8 @@ let to_wire = function
   | Account_home_invalid -> "account_home_invalid"
   | Key_unusable reason -> "key_unusable:" ^ key_unusable_reason_to_wire reason
   | Host_account_refused -> "host_account_refused"
+  | Client_needs_native_tools -> "client_needs_native_tools"
+  | Native_posture_not_permitted -> "native_posture_not_permitted"
 ;;
 
 let of_wire raw =
@@ -128,6 +145,12 @@ let to_string = function
   | Key_unusable reason -> key_unusable_reason_to_string reason
   | Host_account_refused ->
     "Multi-account mode does not share host provider accounts."
+  | Client_needs_native_tools ->
+    "This client cannot disable its built-in tools. Account isolation requires a runtime \
+     that can run without native tools."
+  | Native_posture_not_permitted ->
+    "Account isolation prevents the requested native access. Choose a client that supports \
+     running without native tools and set keeper.tools.native to none."
 ;;
 
 let core_error refusal =

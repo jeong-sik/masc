@@ -2385,7 +2385,7 @@
 (test
  (name test_keeper_required_tools)
  (modules test_keeper_required_tools)
- (libraries alcotest exact_output_fixture masc_test_deps eio_main unix))
+ (libraries alcotest exact_output_fixture masc_test_deps masc.skill_snapshot_service eio_main unix))
 
 ; Real Keeper/Board completion and durable ACK; CI supplies Docker explicitly.
 (test

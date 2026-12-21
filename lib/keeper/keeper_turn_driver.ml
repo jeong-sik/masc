@@ -952,9 +952,8 @@ let runtime_failed_decision ~idx ~runtime_id error =
     ]
 
 (* An official-client Gate or checkpoint continuation resumes the vendor
-   session of one runtime. Another lane candidate is refused before its
-   adapter runs, with a refusal the walk moves past, so the continuation's own
-   runtime is still tried when it comes later in the lane (#38402). The
+   session of one runtime. Check the resolved execution again at the adapter
+   boundary even after selecting its retained id from the lane (#38402). The
    continuation's runtime id resolving to a non-official execution is a
    changed definition of that runtime, which no other candidate repairs. *)
 let official_continuation_admission ~continuation_runtime_id ~attempt_runtime_id
@@ -975,12 +974,20 @@ let official_continuation_admission ~continuation_runtime_id ~attempt_runtime_id
 ;;
 
 let lane_should_retry
+    ~dispatch
     ~is_last
     ~allow_retry
     ~allow_accept_no_progress_retry
     error =
   if is_last || not allow_retry then
     false
+  else if dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch
+          && Option.exists Keeper_account_refusal.candidate_local
+               (Keeper_account_refusal.of_core_error error)
+  then
+    (* The next candidate must earn its own account and tool admission.
+       A later rejection cannot retract an earlier send in this attempt. *)
+    true
   else if Keeper_required_tools.should_try_next error then
     true
   else if Keeper_official_client_session_refusal.should_try_next error then
@@ -1689,6 +1696,7 @@ let attempt_runtime_candidates
          | Keeper_runtime_failure_route.Rotate_now _
          | Keeper_runtime_failure_route.Exhausted_visible_alive _ ->
            lane_should_retry
+             ~dispatch
              ~is_last
              ~allow_retry:true
              ~allow_accept_no_progress_retry
@@ -2871,6 +2879,27 @@ let run_named
          let walk = lane_walk lane in
          Ok (Some walk, Runtime_lane.walk_ids walk |> demote_quota_exhausted)))
   in
+  (* A Gate or checkpoint can resume only its retained client. Intersect
+     with the admitted lane before media routing, provider waits, and suffix
+     deferral. A spare cannot take that session, and its own refusal would
+     overwrite the failure of the one client that can. *)
+  let continuation_runtime_id =
+    Option.map
+      (fun (checkpoint : Keeper_semantic_execution.official_client_checkpoint) ->
+         checkpoint.runtime_id)
+      official_client_continuation
+  in
+  let* lane_candidate_ids =
+    match continuation_runtime_id with
+    | None -> Ok lane_candidate_ids
+    | Some id ->
+      (match List.find_opt (String.equal id) lane_candidate_ids with
+       | Some admitted -> Ok [admitted]
+       | None ->
+         Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
+         Error (Keeper_official_client_session_refusal.core_error
+                  Keeper_official_client_session_refusal.Continuation_on_other_runtime))
+  in
   if lane_candidate_ids = []
   then
     Error
@@ -3298,34 +3327,22 @@ let run_named
             detail="original-owned execution cannot replace a direct-native binding"}))
         else if not native_ready then Error (Agent_core.Error.Internal
           "native recovery requires its saved Agent Core runtime")
-        else if
-          not (Keeper_native_posture.supports_none runtime.Runtime_instance.execution)
-          &&
-          (match required_native_posture with
-           | Some Runtime_native_tools.Native_none -> true
-           | Some (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full) ->
-             false
-           | None ->
-             Keeper_native_posture.workspace_requires_native_none ~keeper_name
-             && Keeper_native_posture.profile_allows_native_none_fallback
-                  ~base_path
-                  ~keeper_name)
-        then
-          Error (Keeper_required_tools.to_core_error
-            {runtime_id=attempt_runtime_id;reason=Native_tools_cannot_be_disabled})
-        else if Keeper_isolated_runtime.sessions_stay_in_server_home input_source runtime.Runtime_instance.execution
-        then
-          Error (Keeper_official_client_session_refusal.core_error
-            Keeper_official_client_session_refusal.Guest_sessions_in_server_home)
         else
-          official_continuation_admission
-            ~continuation_runtime_id:
-              (Option.map
-                 (fun (checkpoint : Keeper_semantic_execution.official_client_checkpoint) ->
-                    checkpoint.runtime_id)
-                 official_client_continuation)
-            ~attempt_runtime_id
-            ~checkpoint_owner:(Runtime_execution.checkpoint_owner runtime.Runtime_instance.execution) in
+          let open Result.Syntax in
+          let* () =
+            Keeper_native_posture.check_candidate ~base_path ~keeper_name
+              ~request:(account_request walk_owner ~runtime_id:attempt_runtime_id)
+              ~required:required_native_posture ~runtime_id:attempt_runtime_id runtime.execution
+          in
+          if Keeper_isolated_runtime.sessions_stay_in_server_home input_source runtime.Runtime_instance.execution
+          then
+            Error (Keeper_official_client_session_refusal.core_error
+              Keeper_official_client_session_refusal.Guest_sessions_in_server_home)
+          else
+            official_continuation_admission
+              ~continuation_runtime_id
+              ~attempt_runtime_id
+              ~checkpoint_owner:(Runtime_execution.checkpoint_owner runtime.Runtime_instance.execution) in
       let has_tools, surface_enabled = match runtime.Runtime_instance.execution with
         | Runtime_execution.Agent_core _ -> agent_core_tools <> [], true
         | Runtime_execution.Codex_app_server _ -> tools <> [], true

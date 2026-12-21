@@ -30,7 +30,18 @@ let lines_for ~base_dir ~keeper_name : Tool_agent_timeline.chat_line list =
          | Keeper_chat_store.Role.Request_failure -> None
          | Keeper_chat_store.Role.User -> Some (line Tool_agent_timeline.Chat_user)
          | Keeper_chat_store.Role.Assistant ->
-             Some (line Tool_agent_timeline.Chat_assistant))
+             (* The Keeper's account sent an operator's reply, but the
+                words are the operator's. *)
+             let operator_reply =
+               Option.fold ~none:false
+                 ~some:(fun (p : Keeper_chat_delivery_identity.delivery_provenance) ->
+                   Keeper_chat_delivery_identity.is_operator_reply p.delivery_key)
+                 m.delivery_provenance
+             in
+             Some
+               (line
+                  (if operator_reply then Tool_agent_timeline.Chat_operator_reply
+                   else Tool_agent_timeline.Chat_assistant)))
 
 let same_keeper_identity left right =
   String.equal (String.trim left) (String.trim right)

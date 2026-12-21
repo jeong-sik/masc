@@ -3472,7 +3472,7 @@ let operation_slot (row : chat_message) =
       Some (Request_id.to_string id, transcript_slot)
   | Some { delivery_key = (Operation_checkpoint _ | Operation_native _ | Fusion_run _
                          | Workspace_message _ | Connector_message _ | Approval_lifecycle _
-                         | Autonomous_turn _); _ } | None -> None
+                         | Autonomous_turn _ | Operator_reply _); _ } | None -> None
 
 let accepted_input_operation row =
   match operation_slot row with
@@ -3500,7 +3500,7 @@ let tool_operation (row : chat_message) =
       | Operation_native { operation_id = id; _ } ->
           Some (Request_id.to_string id)
       | Fusion_run _ | Workspace_message _ | Connector_message _
-      | Approval_lifecycle _ | Autonomous_turn _ ->
+      | Approval_lifecycle _ | Autonomous_turn _ | Operator_reply _ ->
           None)
   | Some { transcript_slot = (Accepted_user | Terminal_result | Settled_failure
                             | Approval_request | Approval_resolution | Approval_replay

@@ -14,6 +14,20 @@ type origin = {
   parent_channel_id : string option;
 }
 
+(* Where the answered row sits in the Keeper's conversation, so the reply's
+   own row joins that conversation. The receipt does not keep it: once the
+   reply is delivered its row is written, and a replay reads that row. *)
+type place = { surface : Surface_ref.t; conversation_id : string option }
+
+(* What a delivered reply's row says and who wrote it. A service credential
+   names no person, so its reply has no writer. [blocks] are built before the
+   reply is admitted, so nothing that builds them runs after the send. *)
+type sent = {
+  operator : Authz_types.User_id.t option;
+  content : string;
+  blocks : Keeper_chat_blocks.chat_block list option;
+}
+
 type refusal = Binding_changed | Discord_unconfigured | Discord_rejected
 type outcome = Delivered of string | Refused of refusal | Unknown
 
@@ -112,7 +126,7 @@ let origin_from_chat ~chat_id (row : Keeper_chat_store.chat_message) =
   then None
   else
     match row.surface, row.external_message_id with
-    | ( Some (Surface_ref.Discord { guild_id; channel_id; parent_channel_id; thread_id; _ })
+    | ( Some (Surface_ref.Discord { guild_id; channel_id; parent_channel_id; thread_id; _ } as surface)
       , Some message_id ) ->
       let valid_thread =
         match parent_channel_id with
@@ -120,7 +134,11 @@ let origin_from_chat ~chat_id (row : Keeper_chat_store.chat_message) =
         | Some parent -> canonical_snowflake parent && parent <> channel_id && thread_id = Some channel_id
       in
       if canonical_snowflake channel_id && canonical_snowflake message_id && valid_thread
-      then Some ({ channel_id; message_id; parent_channel_id }, guild_id)
+      then
+        Some
+          ( { channel_id; message_id; parent_channel_id }
+          , guild_id
+          , { surface; conversation_id = row.conversation_id } )
       else None
     | None, _ | _, None
     | Some (Dashboard _ | Slack _ | Webhook _ | Agent | Broadcast | Gate _), _ -> None
@@ -320,6 +338,15 @@ let prepare_files ~base_path ~keeper files =
   let* () = Keeper_discord_post_files.held ~base_path ~keeper files in
   Keeper_discord_post_files.prepare ~base_path files
 
+(* The files a reply uploads, as its conversation row keeps them. *)
+let sent_file_blocks attachments =
+  List.map
+    (fun upload ->
+       Keeper_chat_blocks.sent_file ~name:(Discord_rest_client.upload_filename upload)
+         ~mime_type:(Discord_rest_client.upload_media_type upload)
+         ~size_bytes:(Discord_rest_client.upload_byte_size upload))
+    (Keeper_discord_post_files.sent_files attachments)
+
 (* Says that a reply's receipt settled, naming only the Keeper and the
    operation: the receipt itself is readable by its admitting actor alone.
    The server publishes it to the observers of [base_path]'s workspace. *)
@@ -328,7 +355,30 @@ let announce_settled ~base_path ~keeper_name ~operation_id =
     ~scope:(`Operation { keeper_name; operation_id = Keeper_operation_id.to_string operation_id })
     `Discord_reply
 
-let dispatch ~sw ~root ~base_path ~path ~operation_id ~guild_id admission send =
+(* A delivered reply joins the Keeper's conversation as the row its account
+   posted, named by the reply's operation. One operation has one row: a second
+   delivery under the same operation ID, which needs its receipt to have been
+   lost, gets the first row back. The activity timeline reads the reply's text
+   from that row. A row that could not be written leaves the activity without
+   a source; the reply was still delivered. *)
+let record_delivered ~base_path ~keeper_name ~operation_id place sent =
+  let appended =
+    let* operation_id =
+      Keeper_chat_delivery_identity.Request_id.of_string (Keeper_operation_id.to_string operation_id)
+    in
+    Keeper_chat_store.append_operator_reply_once ~base_dir:base_path ~keeper_name ~operation_id
+      ?operator:sent.operator ~content:sent.content ~surface:place.surface
+      ?conversation_id:place.conversation_id ?blocks:sent.blocks ()
+  in
+  match appended with
+  | Ok (Keeper_chat_store.Appended { row_id } | Keeper_chat_store.Already_present { row_id }) ->
+    Some (External_activity.Posted_message { message_id = row_id })
+  | Error detail ->
+    Log.Server.warn "Discord operator reply was sent but its conversation row was not written: %s"
+      detail;
+    None
+
+let dispatch ~sw ~root ~base_path ~path ~operation_id ~guild_id ~place ~sent admission send =
   let worker = admission.worker in
   let notify = External_activity_capture.chat ~base_path ~keeper:admission.keeper_name
       ~key:(Keeper_operation_id.to_string operation_id) (Discord { guild_id }) in
@@ -337,8 +387,15 @@ let dispatch ~sw ~root ~base_path ~path ~operation_id ~guild_id admission send =
     false)
   else
     let store outcome =
-      notify (External_activity.Post
-        (match outcome with Delivered _ -> Confirmed | Refused _ -> Not_sent | Unknown -> Unconfirmed));
+      let source, result =
+        match outcome with
+        | Delivered _ ->
+          ( record_delivered ~base_path ~keeper_name:admission.keeper_name ~operation_id place sent
+          , External_activity.Confirmed )
+        | Refused _ -> None, Not_sent
+        | Unknown -> None, Unconfirmed
+      in
+      notify ?source (External_activity.Reply result);
       match settle ~root ~path worker outcome with
       | Ok () -> ()
       | Error _ -> Log.Server.warn "Discord operator reply terminal receipt unavailable"
@@ -373,7 +430,7 @@ let error status detail = status, `Assoc [field "error" detail]
 let storage_error = error `Service_unavailable unavailable
 let conflict = error `Conflict "The operation ID belongs to a different Discord reply"
 
-let send_response ~sw ~root ~base_path ~actor ~resolve_origin ~is_current ~send json =
+let send_response ~sw ~root ~base_path ~actor ~operator ~resolve_origin ~is_current ~send json =
   match request_of_json json with
   | Error detail -> error `Bad_request detail
   | Ok request ->
@@ -389,16 +446,22 @@ let send_response ~sw ~root ~base_path ~actor ~resolve_origin ~is_current ~send 
     | Ok None ->
       (match resolve_origin request with
        | Error detail -> error `Conflict detail
-       | Ok (origin, guild_id)
+       | Ok (origin, guild_id, _)
          when not (is_current ~keeper_name:request.keeper_name ~guild_id origin) ->
          error `Conflict "The original Discord conversation is no longer bound to this Keeper"
-       | Ok (origin, guild_id) ->
+       | Ok (origin, guild_id, place) ->
          (* A file that cannot be sent is refused here, so nothing is recorded
             and the operation ID can be sent again. A known operation never
             reaches this: its files are not read twice. *)
          match prepare_files ~base_path ~keeper:request.keeper_name request.files with
          | Error detail -> error `Bad_request detail
          | Ok attachments ->
+         let sent =
+           { operator; content = request.content
+           ; blocks =
+               Keeper_chat_blocks.with_sent_files request.content
+                 (Option.fold ~none:[] ~some:sent_file_blocks attachments) }
+         in
          let admission =
            { actor; keeper_name = request.keeper_name; chat_id = request.chat_id
            ; digest = request_digest request; worker = Random_id.uuid_v7 (); origin }
@@ -429,7 +492,8 @@ let send_response ~sw ~root ~base_path ~actor ~resolve_origin ~is_current ~send 
              | Error _ -> unregister admission.worker; storage_error
              | Ok (Some prior) -> unregister admission.worker; existing prior
              | Ok None ->
-               if dispatch ~sw ~root ~base_path ~path ~operation_id:request.operation_id ~guild_id admission (fun () ->
+               if dispatch ~sw ~root ~base_path ~path ~operation_id:request.operation_id ~guild_id
+                    ~place ~sent admission (fun () ->
                     if is_current ~keeper_name:request.keeper_name ~guild_id origin
                     then send ~content:request.content ~attachments origin
                     else Refused Binding_changed)
@@ -492,9 +556,19 @@ let handle ~state request reqd make_response =
         in
         respond response)
 
+(* The person behind the request's credential. It is read here, in the
+   request's fiber, where the gate bound the caller. *)
+let operator_of_caller () =
+  match Server_auth_context.current () with
+  | Some { Server_auth_context.caller = { Auth_gate.principal = Authz_types.Principal.Human user_id; _ }; _ } ->
+    Some user_id
+  | Some { Server_auth_context.caller = { Auth_gate.principal = Authz_types.Principal.Service _; _ }; _ }
+  | None -> None
+
 let handle_send ~sw ~clock ~state ~actor request reqd =
+  let operator = operator_of_caller () in
   handle ~state request reqd (fun config json ->
-    send_response ~sw ~root:(Workspace.masc_dir config) ~base_path:config.base_path ~actor
+    send_response ~sw ~root:(Workspace.masc_dir config) ~base_path:config.base_path ~actor ~operator
       ~resolve_origin:(observe_origin ~config) ~is_current:(binding_allows ~config)
       ~send:(send_once ~clock) json)
 
@@ -505,15 +579,23 @@ let handle_status ~state ~actor request reqd =
 module For_testing = struct
   let origin_from_chat ~chat_id row =
     Option.map
-      (fun (origin, _guild_id) ->
+      (fun (origin, _guild_id, _place) ->
          origin.channel_id, origin.message_id, origin.parent_channel_id)
       (origin_from_chat ~chat_id row)
 
-  let submit ~sw ~root ~base_path ~actor ~resolve_origin ~binding_allows ~send =
+  (* The answered row's place is the reply's channel, with the conversation
+     id the caller names. *)
+  let submit ~sw ~root ~base_path ~actor ?operator ?conversation_id ~resolve_origin
+      ~binding_allows ~send =
     let resolve_origin (request : request) =
       resolve_origin ~keeper_name:request.keeper_name ~chat_id:request.chat_id
       |> Result.map (fun (channel_id, message_id, parent_channel_id) ->
-        { channel_id; message_id; parent_channel_id }, None)
+        let surface =
+          Surface_ref.Discord
+            { guild_id = None; channel_id; channel_name = None; parent_channel_id
+            ; thread_id = Option.map (fun _ -> channel_id) parent_channel_id }
+        in
+        { channel_id; message_id; parent_channel_id }, None, { surface; conversation_id })
     in
     let is_current ~keeper_name ~guild_id:_ origin =
       binding_allows ~keeper_name ~channel_id:origin.channel_id
@@ -522,7 +604,7 @@ module For_testing = struct
       send ~channel_id:origin.channel_id ~message_id:origin.message_id ~content ~attachments
       |> outcome_of_send
     in
-    send_response ~sw ~root ~base_path ~actor ~resolve_origin ~is_current ~send
+    send_response ~sw ~root ~base_path ~actor ~operator ~resolve_origin ~is_current ~send
 
   let status = status_response
 end

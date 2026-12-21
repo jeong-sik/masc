@@ -102,6 +102,12 @@ let validate_delivery_slot_owner
       (Accepted_user | Terminal_result | Settled_failure | Approval_request | Approval_resolution
        | Approval_replay | Approval_replay_correction | Approval_continuation) ->
     Error "autonomous turn owns only its input binding and tool rows"
+  | Keeper_chat_delivery_identity.Operator_reply _, Terminal_result -> Ok ()
+  | Keeper_chat_delivery_identity.Operator_reply _,
+      (Accepted_user | Settled_failure | Tool_call _ | Tool_delivery _ | Approval_request
+       | Approval_resolution | Approval_replay | Approval_replay_correction
+       | Approval_continuation | Autonomous_input_binding _) ->
+    Error "an operator reply owns only its one sent row"
   | (Keeper_chat_delivery_identity.Operation _ | Operation_checkpoint _ | Operation_native _
      | Fusion_run _ | Workspace_message _ | Connector_message _ | Approval_lifecycle _),
       Autonomous_input_binding _ -> Error "autonomous input binding belongs to an autonomous turn"
@@ -130,7 +136,7 @@ let is_fork_provenance (p:Key.delivery_provenance) =
      | ["fork"; receipt] -> Result.is_ok (fork_delivery_key ~receipt)
      | _ -> false)
   | Operation _ | Operation_checkpoint _ | Operation_native _ | Fusion_run _
-  | Workspace_message _ | Autonomous_turn _ | Approval_lifecycle _ -> false
+  | Workspace_message _ | Autonomous_turn _ | Approval_lifecycle _ | Operator_reply _ -> false
 ;;
 
 let validate_delivery_fields
@@ -169,6 +175,22 @@ let validate_delivery_fields
      | Keeper_chat_delivery_identity.Accepted_user | Terminal_result | Settled_failure
      | Approval_request | Approval_resolution | Approval_replay | Approval_replay_correction
      | Approval_continuation -> Error "autonomous turn owns only its input binding and tool rows")
+  | Keeper_chat_delivery_identity.Operator_reply _ ->
+    (* The Keeper's account sent it and an operator wrote it: one assistant
+       row spoken by the Owner. It answers no turn, so a turn's transcript
+       never takes it for the Keeper's own answer. *)
+    let owner_speaker =
+      match List.assoc_opt "speaker_authority" fields with
+      | Some (`String label) -> String.equal label (Keeper_chat_types.authority_label Keeper_chat_types.Owner)
+      | Some _ | None -> false
+    in
+    if not (String.equal role_label "assistant") then
+      Error "an operator reply is an assistant row"
+    else if List.mem_assoc "turn_ref" fields then
+      Error "an operator reply belongs to no turn"
+    else if not owner_speaker then
+      Error "an operator reply is spoken by the Owner"
+    else Ok ()
   | Keeper_chat_delivery_identity.Operation _ | Operation_checkpoint _ | Operation_native _
   | Fusion_run _ | Workspace_message _ | Connector_message _ | Approval_lifecycle _ ->
     match provenance.transcript_slot with

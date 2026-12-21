@@ -61,6 +61,7 @@ describe('keeper chat delivery provenance', () => {
     [autonomousKey, inputBinding],
     [autonomousKey, { kind: 'tool_call', execution_id: 'exec-a', ordinal: 0 }],
     [autonomousKey, { kind: 'tool_delivery', ordinal: 1 }],
+    [{ kind: 'operator_reply', operation_id: 'discord-reply-1' }, { kind: 'terminal_result' }],
   ])('decodes every backend delivery-key variant with its transcript slot', (deliveryKey, slot) => {
     const decoded = decodeKeeperChatDeliveryProvenance(deliveryKey, slot)
     expect(decoded.status).toBe('valid')

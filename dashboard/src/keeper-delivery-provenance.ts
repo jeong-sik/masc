@@ -17,6 +17,7 @@ export type KeeperChatDeliveryKey =
   | { readonly kind: 'connector_message'; readonly event_id: string }
   | { readonly kind: 'approval_lifecycle'; readonly approval_id: string }
   | { readonly kind: 'autonomous_turn'; readonly turn_ref: string }
+  | { readonly kind: 'operator_reply'; readonly operation_id: string }
 
 export interface KeeperApprovalInputBinding {
   readonly approval_id: string
@@ -88,6 +89,8 @@ export function sameDeliveryKey(left: KeeperChatDeliveryKey, right: KeeperChatDe
       return right.kind === 'approval_lifecycle' && left.approval_id === right.approval_id
     case 'autonomous_turn':
       return right.kind === 'autonomous_turn' && left.turn_ref === right.turn_ref
+    case 'operator_reply':
+      return right.kind === 'operator_reply' && left.operation_id === right.operation_id
   }
 }
 
@@ -209,6 +212,9 @@ function decodeDeliveryKey(raw: unknown): KeeperChatDeliveryKey | null {
     case 'autonomous_turn':
       return hasExactKeys(raw, ['kind', 'turn_ref']) && canonicalTurnRef(raw.turn_ref)
         ? { kind: 'autonomous_turn', turn_ref: raw.turn_ref } : null
+    case 'operator_reply':
+      return hasExactKeys(raw, ['kind', 'operation_id']) && keeperRequestId(raw.operation_id)
+        ? { kind: 'operator_reply', operation_id: raw.operation_id } : null
     default:
       return null
   }

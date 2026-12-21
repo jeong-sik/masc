@@ -9,6 +9,10 @@ let preview_bytes = 480
 
 type attachment = { name : string option; media_type : string option; bytes : int option }
 
+(* Who wrote a shown message: the sender an inbound row names, the Keeper, or
+   an operator who replied from the dashboard on the Keeper's account. *)
+type writer = Sender | Keeper | Operator
+
 type message =
   | Shown of {
       author : string option;
@@ -16,6 +20,7 @@ type message =
       text : string;
       truncated : bool;
       attachments : attachment list option;
+      writer : writer;
     }
   | Missing
   | Withheld
@@ -67,7 +72,7 @@ let message ~redact row items =
         bytes = file.bytes }))
       item.attachments in
     Shown { author = Option.map redact item.actor.display_name; author_id = item.actor.actor_id;
-            text; truncated; attachments }
+            text; truncated; attachments; writer = Sender }
 
 (* Only the operation's terminal answer is the Keeper's reply. A request
    failure shares that slot and a settled failure has its own; neither is
@@ -79,7 +84,18 @@ let is_assistant = function
 let operation_answered = function
   | Keeper_chat_delivery_identity.Operation operation_id -> Some operation_id
   | Operation_checkpoint _ | Operation_native _ | Fusion_run _ | Workspace_message _
-  | Connector_message _ | Approval_lifecycle _ | Autonomous_turn _ -> None
+  | Connector_message _ | Approval_lifecycle _ | Autonomous_turn _ | Operator_reply _ -> None
+
+(* The Discord reply route writes an operator's reply under its own key. *)
+let sent_by (row : Keeper_chat_store.chat_message) =
+  match row.delivery_provenance with
+  | Some { delivery_key = Keeper_chat_delivery_identity.Operator_reply _; _ } -> Operator
+  | Some
+      { delivery_key =
+          ( Operation _ | Operation_checkpoint _ | Operation_native _ | Fusion_run _
+          | Workspace_message _ | Connector_message _ | Approval_lifecycle _ | Autonomous_turn _ );
+        _ }
+  | None -> Keeper
 
 let is_terminal_result = function
   | Keeper_chat_delivery_identity.Terminal_result -> true
@@ -128,7 +144,8 @@ let outgoing ~redact row wanted conversation =
       let attachments = match wanted with
         | Answer _ -> None
         | Sent_row _ -> Some (sent_files ~redact message) in
-      Shown { author = None; author_id = None; text; truncated; attachments }
+      Shown { author = None; author_id = None; text; truncated; attachments;
+              writer = sent_by message }
   (* Another service's row, or two rows under one id from two processes. *)
   | [ _ ] | _ :: _ :: _ -> Withheld
 
@@ -142,12 +159,14 @@ let to_json message =
   match message with
   | Missing -> `Assoc ["status", `String "missing"]
   | Withheld -> `Assoc ["status", `String "withheld"]
-  | Shown { author; author_id; text; truncated; attachments } ->
+  | Shown { author; author_id; text; truncated; attachments; writer } ->
       let files = match attachments with
         | None -> []
         | Some files -> ["attachments", `List (List.map attachment_json files)] in
+      let writer = match writer with
+        | Sender -> "sender" | Keeper -> "keeper" | Operator -> "operator" in
       `Assoc (["status", `String "shown"; "author", optional author; "author_id", optional author_id;
-               "text", `String text; "truncated", `Bool truncated] @ files)
+               "text", `String text; "truncated", `Bool truncated; "writer", `String writer] @ files)
 
 let redactor ~base_path keeper =
   let redaction = Keeper_chat_store_redaction.redaction_for ~base_dir:base_path ~keeper_name:keeper in

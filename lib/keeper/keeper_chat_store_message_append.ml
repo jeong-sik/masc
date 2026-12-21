@@ -120,6 +120,52 @@ let append_assistant_message_once ~base_dir ~keeper_name ~delivery_key ~content
     ?tool_calls ?blocks ?turn_ref ?reply_capture ?stream_lifecycle ()
 ;;
 
+(* The Keeper's account posted the reply, so it is an assistant row; the
+   operator wrote it, so the row names the operator as its speaker the way the
+   dashboard's own lines do. It has no turn: it answers nothing and opens
+   nothing. *)
+let append_operator_reply_once ~base_dir ~keeper_name ~operation_id ?operator ~content
+    ~surface ?conversation_id ?blocks () =
+  let delivery_key = Keeper_chat_delivery_identity.Operator_reply operation_id in
+  let transcript_slot = Keeper_chat_delivery_identity.Terminal_result in
+  let route = Lazy.from_val { Row_route.surface = Some surface; conversation_id } in
+  try
+    ensure_dir_once ~base_dir;
+    let redaction = redaction_for ~base_dir ~keeper_name in
+    let content = Keeper_secret_redaction.redact_text redaction content in
+    let blocks = redact_blocks redaction blocks in
+    let path = chat_path ~base_dir ~keeper_name in
+    let ts = Time_compat.now () in
+    let row_id = mint_message_id ~ts in
+    let line =
+      lazy
+        (encode_line
+           ~role:Role.Assistant
+           ~content
+           ~ts
+           ~message_id:row_id
+           ~surface
+           ?conversation_id
+           ?blocks
+           ?dashboard_sender:operator
+           ~speaker:{ speaker_id = None; speaker_name = None; speaker_authority = Owner }
+           ~provenance:{ Keeper_chat_delivery_identity.delivery_key; transcript_slot }
+           ())
+    in
+    append_lines_once path ~delivery_key ~result_slot:transcript_slot
+      [ { transcript_slot; row_id; line } ]
+    |> announce_if_appended ~base_dir ~keeper_name ~route
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn ->
+    Error
+      (report_store_failure
+         ~operation:Keeper_chat_store_operation.Append
+         ~keeper_name
+         ~what:"operator reply append-once"
+         exn)
+;;
+
 let append_request_failure_once ~base_dir ~keeper_name ~delivery_key ~content
     ?failure_kind ?(route = Lazy.from_val Row_route.none) ?tool_calls ?blocks
     ?turn_ref ?stream_lifecycle () =

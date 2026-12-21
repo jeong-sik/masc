@@ -51,7 +51,8 @@ let quoting_operation (message : Keeper_chat_store.chat_message) =
      | Workspace_message _
      | Connector_message _
      | Approval_lifecycle _
-     | Autonomous_turn _ -> None)
+     | Autonomous_turn _
+     | Operator_reply _ -> None)
   | Some _ | None -> None
 ;;
 

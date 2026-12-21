@@ -520,6 +520,42 @@ let test_voice_audio_self_output_is_not_recent_context () =
     (List.map (fun (line : MS.recent_direct_line) -> line.content) lines)
 ;;
 
+(* An operator's Discord reply is said on the Keeper's account and written by
+   the operator: the model reads it as an operator line whose writer is that
+   person, and it leaves no line for the Keeper to answer. *)
+let test_operator_reply_is_an_operator_line () =
+  let module D = Keeper_chat_delivery_identity in
+  let operator = Authz_types.User_id.of_string "operator-1" |> Result.get_ok in
+  let reply_id = D.Request_id.of_string "reply-1" |> Result.get_ok in
+  let reply =
+    { (msg ~id:"reply" ~role:Store.Role.Assistant ~ts:11.0
+         ~speaker:(Some { Store.speaker_id = None; speaker_name = None
+                        ; speaker_authority = Store.Owner })
+         "운영자가 대신 답했어요")
+      with dashboard_sender = Some operator
+         ; delivery_provenance =
+             Some { D.delivery_key = D.Operator_reply reply_id; transcript_slot = D.Terminal_result }
+    }
+  in
+  let lines =
+    MS.recent_direct_conversation_of_messages
+      [ msg ~id:"asked" ~role:Store.Role.User ~ts:10.0 "질문이요"; reply ]
+  in
+  check (list (pair string (option string))) "an assistant line marked as the operator's"
+    [ "user", Some "someone"; "assistant", Some "operator" ]
+    (List.map
+       (fun (line : MS.recent_direct_line) ->
+          MS.direct_line_role_to_label line.role, line.speaker_label)
+       lines);
+  check bool "the operator is among the writers" true
+    (List.exists
+       (function
+         | Outside_text_laws.Masc_person person -> Authz_types.User_id.equal person operator
+         | _ -> false)
+       (MS.writers lines));
+  check (list string) "no line is left to answer" [] (contents (pending_scope [ reply ]))
+;;
+
 let test_recent_input_is_scoped_by_operation () =
   let module D = Keeper_chat_delivery_identity in
   let operation name = Keeper_chat_operation.Operation_id.of_string name |> Result.get_ok in
@@ -931,6 +967,8 @@ let () =
             test_transport_failure_does_not_clear
         ; test_case "voice_audio_self_output_not_recent_context" `Quick
             test_voice_audio_self_output_is_not_recent_context
+        ; test_case "operator_reply_is_an_operator_line" `Quick
+            test_operator_reply_is_an_operator_line
         ; test_case "passive_rows_are_not_recent_direct_lines" `Quick
             test_passive_rows_are_not_recent_direct_lines
         ; test_case "only the admitted operation omits its own input" `Quick

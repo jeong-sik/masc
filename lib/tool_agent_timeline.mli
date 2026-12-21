@@ -49,9 +49,12 @@ type context = {
 type chat_role =
   | Chat_user
   | Chat_assistant
+  | Chat_operator_reply
+      (** A reply an operator wrote and the Keeper's account sent. *)
 
 val chat_role_to_string : chat_role -> string
-(** ["user"], ["assistant"]: the [role] a chat timeline event carries. *)
+(** ["user"], ["assistant"], ["operator_reply"]: the [role] a chat timeline
+    event carries. *)
 
 type chat_line = {
   cl_role : chat_role;

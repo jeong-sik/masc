@@ -203,7 +203,20 @@ let json ~with_detail result =
 let to_json = json ~with_detail:true
 let to_member_json = json ~with_detail:false
 
-let unavailable_to_json ?detail ~runtime_id ~code ~message () =
+type unmeasured =
+  { runtime_id : string
+  ; code : string
+  ; message : string
+  ; detail : string option
+  }
+
+type report =
+  | Measured of result
+  | Unmeasured of unmeasured
+
+let unavailable_exit_code = 2
+
+let unavailable_to_json { runtime_id; code; message; detail } =
   `Assoc
     [ "schema", `String schema
     ; "runtime_id", `String runtime_id
@@ -231,7 +244,7 @@ let unavailable_to_json ?detail ~runtime_id ~code ~message () =
 let exit_code result =
   match result.failure with
   | None -> 0
-  | Some (Unavailable _) -> 2
+  | Some (Unavailable _) -> unavailable_exit_code
   | Some (Rate_limited _) | Some (Quota_exhausted _) | Some (Provider_overloaded _)
   | Some (Provider_auth_refused _) | Some (Key_refused _) | Some (Provider_unreachable _)
   | Some (Model_not_found _)
@@ -239,16 +252,15 @@ let exit_code result =
   | Some (Tool_result_not_consumed) | Some (Empty_response) | Some (Model_unreported) -> 1
 ;;
 
-type unmeasured =
-  { runtime_id : string
-  ; code : string
-  ; message : string
-  ; detail : string option
-  }
+let report_to_json = function
+  | Measured result -> to_json result
+  | Unmeasured row -> unavailable_to_json row
+;;
 
-type report =
-  | Measured of result
-  | Unmeasured of unmeasured
+let report_exit_code = function
+  | Measured result -> exit_code result
+  | Unmeasured _ -> unavailable_exit_code
+;;
 
 (* The inverse of [failure_code] and [failure_detail]: a code that carries an
    account must arrive with one, and a code that carries none must arrive

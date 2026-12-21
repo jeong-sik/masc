@@ -1,43 +1,49 @@
 module Batch = Runtime_setup_batch
 open Result.Syntax
+let report_refusal ?(runtime_id = `Null) ?(evidence = []) kind message =
+  let fields =
+    [ "schema", `String "masc.runtime_setup_error.v1"
+    ; "kind", `String kind
+    ; "runtime_id", runtime_id
+    ; "error", `String message
+    ] @ evidence
+  in
+  print_endline (Yojson.Safe.to_string (`Assoc fields));
+  1
+
 let report = function
   | Ok json -> print_endline (Yojson.Safe.to_string json); 0
   | Error error ->
-    let kind, runtime_id, failure = match error with
+    let child completion =
+      [ "child_completion", Masc.Exec_core.process_completion_to_json completion ]
+    in
+    let refusal kind = kind, `Null, [] in
+    let kind, runtime_id, evidence = match error with
       | Batch.Verification_failed { runtime_id; code; message; detail } ->
-        ("verification_failed", `String runtime_id,
-         Some (`Assoc [
-           "code", `String code; "message", `String message;
-           ("detail", match detail with None -> `Null | Some detail -> `String detail)]))
-      | Verification_unreadable { runtime_id; _ } -> "verification_unreadable", `String runtime_id, None
-      | Changed_configuration -> "changed_configuration", `Null, None
-      | Invalid_selection -> "invalid_selection", `Null, None
-      | Invalid_configuration -> "invalid_configuration", `Null, None
-      | Configuration_unavailable -> "configuration_unavailable", `Null, None
-      | Model_conflict _ -> "model_conflict", `Null, None
-      | Child_not_started _ -> "child_not_started", `Null, None
-      | Validation_failed _ -> "validation_failed", `Null, None
-      | Commit_refused _ -> "commit_refused", `Null, None
-      | Write_failed _ -> "write_failed", `Null, None
-      | Lock_unavailable -> "lock_unavailable", `Null, None
-      | Commit_unobserved _ -> "commit_unobserved", `Null, None in
-    let fields =
-      [ "schema", `String "masc.runtime_setup_error.v1";
-        "kind", `String kind; "runtime_id", runtime_id;
-        "error", `String (Batch.error_message error)]
-      @ (match failure with None -> [] | Some failure -> [ "failure", failure ])
-      @ (match Batch.error_detail error with None -> [] | Some detail -> [ "detail", `String detail ]) in
-    print_endline (Yojson.Safe.to_string (`Assoc fields)); 1
-
-let report_refusal kind message =
-  print_endline
-    (Yojson.Safe.to_string
-       (`Assoc
-          [ "schema", `String "masc.runtime_setup_error.v1";
-            "kind", `String kind;
-            "runtime_id", `Null;
-            "error", `String message ]));
-  1
+        "verification_failed", `String runtime_id,
+        [ "failure", `Assoc [
+            "code", `String code; "message", `String message;
+            ("detail", match detail with None -> `Null | Some detail -> `String detail)] ]
+      | Verification_unreadable { runtime_id; completion; _ } ->
+        "verification_unreadable", `String runtime_id, child completion
+      | Validation_failed { completion; _ } ->
+        "validation_failed", `Null, child completion
+      | Changed_configuration -> refusal "changed_configuration"
+      | Invalid_selection -> refusal "invalid_selection"
+      | Invalid_configuration -> refusal "invalid_configuration"
+      | Configuration_unavailable -> refusal "configuration_unavailable"
+      | Model_conflict _ -> refusal "model_conflict"
+      | Child_not_started _ -> refusal "child_not_started"
+      | Commit_refused _ -> refusal "commit_refused"
+      | Write_failed _ -> refusal "write_failed"
+      | Lock_unavailable -> refusal "lock_unavailable"
+      | Commit_unobserved _ -> refusal "commit_unobserved"
+    in
+    let evidence = match Batch.error_detail error with
+      | None -> evidence
+      | Some detail -> evidence @ [ "detail", `String detail ]
+    in
+    report_refusal ~runtime_id ~evidence kind (Batch.error_message error)
 
 let report_server_refusal = report_refusal "server_refused"
 

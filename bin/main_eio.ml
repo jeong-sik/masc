@@ -1800,11 +1800,12 @@ let verify_runtime_execution ~base_path runtime timeout_s =
 let account_access_refused = "A host tool does not start a client on an account of this base path."
 
 let runtime_verify_cmd_exit base_path runtime_id timeout_s =
+  let respond report =
+    print_endline (Yojson.Safe.to_string (Runtime_verification.report_to_json report));
+    Runtime_verification.report_exit_code report
+  in
   let unavailable ?detail code message =
-    print_endline
-      (Yojson.Safe.to_string
-         (Runtime_verification.unavailable_to_json ?detail ~runtime_id ~code ~message ()));
-    2
+    respond (Runtime_verification.Unmeasured { runtime_id; code; message; detail })
   in
   if not (Float.is_finite timeout_s) || timeout_s <= 0. then
     unavailable "invalid_timeout" "Verification timeout must be finite and positive."
@@ -1826,9 +1827,7 @@ let runtime_verify_cmd_exit base_path runtime_id timeout_s =
           | Error reasons ->
             unavailable ~detail:(String.concat "; " reasons) "account_access_refused"
               account_access_refused
-          | Ok result ->
-            print_endline (Yojson.Safe.to_string (Runtime_verification.to_json result));
-            Runtime_verification.exit_code result
+          | Ok result -> respond (Runtime_verification.Measured result)
          with Eio.Io _ | Unix.Unix_error _ | Sys_error _ ->
            unavailable "verification_session_failed" "The isolated verification session could not start or finish.")
 

@@ -27,3 +27,11 @@ let process_status_of_json = function
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     Error "process status: not an object"
 ;;
+
+let process_completion_to_json = function
+  | Process_eio.Child_status status ->
+    `Assoc [ "kind", `String "child_status"; "status", process_status_to_json status ]
+  | Process_eio.Deadline_expired origin ->
+    `Assoc [ "kind", `String "deadline_expired"; "origin", `String (Timeout_origin.to_label origin) ]
+  | Process_eio.Runner_failed -> `Assoc [ "kind", `String "runner_failed" ]
+;;

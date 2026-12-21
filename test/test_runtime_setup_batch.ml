@@ -311,26 +311,24 @@ let test_cas () = fixture (fun base runtime binary spec original ->
     (apply base binary specs ids revision false=Error Batch.Changed_configuration);
   Alcotest.check Alcotest.string "concurrent bytes preserved" "operator concurrent update" (text runtime);
   save runtime original)
-(* Proves a refusing validator reports how it ended and what it said: exit 2
-   with stderr arrives as [Validation_failed { exit; stderr }]. On origin/main
-   the same child reports a payload-free [Validation_failed]. *)
 let test_refusal () = fixture (fun base runtime binary spec original ->
   fake base binary "sys.stderr.write('fixture: stage rejected\\n'); sys.exit(2)";
   let specs=[spec "new"] in let ids=List.map (fun s -> (Runtime_setup_spec.render s).runtime_id) specs in
   let revision=get (Batch.observe ~base_path:base) in
   Alcotest.check Alcotest.bool "native validation failure carries exit and stderr" true
     (apply base binary specs ids revision false
-     = Error (Batch.Validation_failed { exit = Unix.WEXITED 2; stderr = "fixture: stage rejected\n" }));
+     = Error (Batch.Validation_failed { completion = Process_eio.Child_status (Unix.WEXITED 2); stderr = "fixture: stage rejected\n" }));
+  fake base binary "sys.exit(124)";
+  Alcotest.check Alcotest.bool "the validator itself returned 124" true
+    (apply base binary specs ids revision false
+     = Error (Batch.Validation_failed { completion = Process_eio.Child_status (Unix.WEXITED 124); stderr = "" }));
   Alcotest.check Alcotest.string "runtime bytes untouched" original (text runtime))
-(* Proves the verification child's report is read back typed instead of
-   string-matched: a failing report carries its code and detail, an unmeasured
-   report carries the command's own code, and a document whose status says
-   verified while it carries a failure, that carries a key the writer never
-   writes, or that names another runtime is refused as unreadable. On
-   origin/main the extra-key document passes the literal schema/status/checks
-   match and the batch reports the runtime verified; the verified-with-failure
-   document was already rejected there, but as a plain verification failure
-   rather than as an unreadable report. *)
+let unavailable_probe runtime_id ~exit =
+  let report = Runtime_verification.Unmeasured
+      { runtime_id; code = "runtime_not_configured"; message = "not configured"; detail = None } in
+  let stdout = Runtime_verification.report_to_json report |> Yojson.Safe.to_string in
+  Printf.sprintf "print(%s); sys.exit(%d)" (Yojson.Safe.to_string (`String stdout)) exit
+
 let test_verification_report () = fixture (fun base _runtime binary spec _original ->
   let specs=[spec "new"] in
   let id=(Runtime_setup_spec.render (spec "new")).runtime_id in
@@ -342,10 +340,10 @@ let test_verification_report () = fixture (fun base _runtime binary spec _origin
                                         ; message = "The selected model request failed; check model access, endpoint and authentication."
                                         ; detail = Some "HTTP 400 from fixture" }));
   Alcotest.check Alcotest.bool "unmeasured report carries the command's code" true
-    (outcome "print(json.dumps({'schema':'masc.runtime_verification.v1','runtime_id':a[3],'model':None,'observed_model':None,'status':'unavailable','checks':{'response':False,'tool_called':False,'tool_roundtrip':False},'failure':{'code':'runtime_not_configured','message':'not configured','detail':None}})); sys.exit(2)"
+    (outcome (unavailable_probe id ~exit:2)
      = Error (Batch.Verification_failed { runtime_id = id; code = "runtime_not_configured"; message = "not configured"; detail = None }));
   let unreadable verify = match outcome verify with
-    | Error (Batch.Verification_unreadable { runtime_id; exit = Unix.WEXITED 0; stderr = ""; reason = _ }) -> runtime_id = id
+    | Error (Batch.Verification_unreadable { runtime_id; completion = Process_eio.Child_status (Unix.WEXITED 0); stderr = ""; reason = _ }) -> runtime_id = id
     | Ok _
     | Error (Batch.Invalid_selection | Invalid_configuration | Changed_configuration | Configuration_unavailable
             | Model_conflict _ | Child_not_started _ | Validation_failed _ | Commit_refused _ | Verification_failed _
@@ -360,6 +358,29 @@ let contains text part =
   let n = String.length part in
   let rec at i = i + n <= String.length text && (String.sub text i n = part || at (i + 1)) in
   at 0
+
+let test_contradictory_probe () = fixture (fun base runtime binary spec original ->
+  let selected = spec "new" in
+  let id = (Runtime_setup_spec.render selected).runtime_id in
+  let revision = get (Batch.observe ~base_path:base) in
+  let check verify =
+    fake ~verify base binary "pass";
+    let result = apply base binary [selected] [id] revision true in
+    Alcotest.check Alcotest.string "a contradictory verification cannot publish"
+      original (text runtime);
+    match result with
+    | Error (Batch.Verification_unreadable { runtime_id; _ }) ->
+      Alcotest.check Alcotest.string "verification names the selected runtime" id runtime_id
+    | Ok _ -> Alcotest.fail "a contradictory verification published"
+    | Error other -> Alcotest.fail (Batch.error_message other) in
+  let limited =
+    "print(report(a[3],status='failed',failure={'code':'quota_exhausted','message':'m','detail':'fixture'}),flush=True); " in
+  check (limited ^ "sys.exit(124)");
+  check (limited ^ "sys.exit(0)");
+  check (limited ^ "import os,signal; os.kill(os.getpid(),signal.SIGTERM)");
+  check "print(report(a[3])); sys.exit(1)";
+  check (unavailable_probe id ~exit:1))
+
 (* A spent quota or a rate limit is the provider declining for the account's
    usage, not a wrong selection: the runtime is published and named as
    unmeasured while the other selected runtime is still verified. Each code
@@ -505,7 +526,7 @@ let test_error_summary_is_one_line () =
     let rec at i = i + n <= m && (String.equal (String.sub text i n) piece || at (i + 1)) in
     at 0 in
   let killed = Batch.Verification_unreadable
-    { runtime_id = "setup.runtime"; exit = Unix.WSIGNALED Sys.sigkill
+    { runtime_id = "setup.runtime"; completion = Process_eio.Child_status (Unix.WSIGNALED Sys.sigkill)
     ; stderr = "[INFO] catalog loaded\n[INFO] bindings loaded\n"
     ; reason = "stdout is not JSON: Blank input data" } in
   let summary = Batch.error_message killed in
@@ -515,7 +536,7 @@ let test_error_summary_is_one_line () =
   Alcotest.check Alcotest.bool "the summary leaves the child's log out" false (contains summary "catalog loaded");
   Alcotest.check Alcotest.(option string) "the detail keeps the child's log"
     (Some "[INFO] catalog loaded\n[INFO] bindings loaded") (Batch.error_detail killed);
-  let refused = Batch.Validation_failed { exit = Unix.WEXITED 3; stderr = " \n" } in
+  let refused = Batch.Validation_failed { completion = Process_eio.Child_status (Unix.WEXITED 3); stderr = " \n" } in
   Alcotest.check Alcotest.string "a validation refusal says how the validator ended"
     "Selected runtime configuration did not pass validation (exit 3)" (Batch.error_message refused);
   Alcotest.check Alcotest.(option string) "a blank stderr is no detail" None (Batch.error_detail refused);
@@ -741,6 +762,7 @@ let () = Alcotest.run "runtime setup batch" ["workspace",[
   Alcotest.test_case "the saved account is live in the registry without a restart" `Quick test_save_publishes_the_registry;
   Alcotest.test_case "account model variants survive save and inventory" `Quick test_account_model_variants;
   Alcotest.test_case "runtime compare-and-swap" `Quick test_cas;
+  Alcotest.test_case "only agreeing child reports authorize publication" `Quick test_contradictory_probe;
   Alcotest.test_case "native refusal publishes nothing" `Quick test_refusal;
   Alcotest.test_case "verification report is read back typed" `Quick test_verification_report;
   Alcotest.test_case "a usage limit publishes the runtime unmeasured" `Quick test_usage_limit_publishes;

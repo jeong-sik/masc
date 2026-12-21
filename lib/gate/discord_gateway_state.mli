@@ -65,15 +65,16 @@ type mention_kind =
     [Some] for user mentions when Discord's [mentions] array supplied a
     display name; role and channel mentions are currently recorded with
     [None] until a guild cache is wired in. *)
-type inbound_attachment =
+type inbound_attachment = Discord_attachment.metadata =
   { ia_id : string
   ; ia_filename : string
-  ; ia_size : int
+  ; ia_size : int option
   ; ia_content_type : string option
   }
 (** Metadata carried into a turn. Discord CDN URLs expire. The
     attachment ID lets a bound turn fetch a fresh URL from the original
-    message without putting the signed URL in the prompt or the ledger. *)
+    message without putting the signed URL in the prompt or the ledger.
+    Components may omit a size or a media type, represented as [None]. *)
 
 (* The readable body of a message: its text, plus one line per attachment.
    Discord sends [content] empty when a file is posted with no caption, so

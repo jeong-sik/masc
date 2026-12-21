@@ -1192,7 +1192,7 @@ let test_deferred_message_restart () =
 ;;
 
 let image : Discord_gateway_state.inbound_attachment =
-  { ia_id = "9509"; ia_filename = "diagram.png"; ia_size = 7; ia_content_type = Some "image/png" }
+  { ia_id = "9509"; ia_filename = "diagram.png"; ia_size = Some 7; ia_content_type = Some "image/png" }
 ;;
 
 let file_message ~message_id ~content attachments =
@@ -2067,6 +2067,46 @@ let test_gateway_admits_image_ids_with_the_origin () =
     check bool "non-image admission was called" true !observed_non_image
 ;;
 
+let test_gateway_admits_component_uploads () =
+  with_bound_luna @@ fun ~base_dir ingress ->
+  let payload = Yojson.Safe.from_string {|{
+    "id":"30021","type":0,"channel_id":"C123","guild_id":"G123","content":"",
+    "author":{"id":"30002","username":"alice"},"attachments":[],"flags":32768,
+    "components":[{"type":12,"items":[
+      {"description":"매출","media":{"attachment_id":"30023","content_type":"image/png",
+       "url":"https://cdn.discordapp.com/attachments/C123/30023/chart.png?hm=expires"}},
+      {"spoiler":true,"description":"hidden","media":{"attachment_id":"30024",
+       "url":"https://cdn.discordapp.com/attachments/C123/30024/other.png?hm=expires"}}
+    ]}]}|} in
+  let event = match Discord_gateway_state.decode_dispatch ~bot_user_id:(Some "B123")
+    ~event_name:"MESSAGE_CREATE" ~payload with
+    | Ok event -> event
+    | Error detail -> fail detail
+  in
+  let observed = ref false in
+  let dispatch_for_delivery (delivery : Gate_keeper_backend.connector_delivery)
+      ~channel:_ ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
+      ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content =
+    check (option string) "message ID" (Some "30021") delivery.external_message_id;
+    check bool "only the displayed upload enters the operation" true
+      (delivery.attachments = Keeper_chat_operation_payload.discord_files ["30023"]);
+    check string "queued caption with unknown size" "매출\n[file] chart.png · image/png" content;
+    observed := true;
+    Gate_protocol.Reply { content = ""; structured = None; stats = None; message_request = None }
+  in
+  G.For_testing.submit_triggered_event ~deliver:(fun () -> ()) ingress
+    ~dispatch_for_delivery ~base_dir event;
+  (match Keeper_external_attention.load_events ~base_path:base_dir ~keeper_name:"luna" with
+   | [Keeper_external_attention.Recorded item] ->
+     check string "timeline only has the visible caption" "매출" (Keeper_external_attention.activity_text item);
+     let files = Option.value item.attachments ~default:[] in
+     check (list (pair (option string) (option int))) "metadata never infers a size"
+       [Some "chart.png", None]
+       (List.map (fun (f : Keeper_external_attention.attachment) -> f.name,f.bytes) files)
+   | rows -> failf "expected one admission, got %d" (List.length rows));
+  fun () -> check bool "component file reached durable delivery" true !observed
+;;
+
 let test_discord_documents_sound_video_and_replay_scope () =
   with_temp_dir @@ fun base_path ->
   let module Media = Server_discord_inbound_media in
@@ -2136,6 +2176,62 @@ let test_discord_documents_sound_video_and_replay_scope () =
   let ids = Payload.discord_files ["803"; "bad"; "801"; "803"; "0"] in
   check bool "IDs are validated and deduplicated in upload order" true
     (ids = Payload.discord_files [ "803"; "801" ])
+;;
+
+let test_discord_component_media_read () =
+  with_temp_dir @@ fun base_path ->
+  let module Media = Server_discord_inbound_media in
+  let module Payload = Keeper_chat_operation_payload in
+  let channel_id = "100002" and message_id = "100003" and author_id = "100004" in
+  let url id name = "https://cdn.discordapp.com/attachments/" ^ channel_id ^ "/"
+                    ^ id ^ "/" ^ name ^ "?hm=refreshed" in
+  let png = Base64.decode_exn
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jpTcAAAAASUVORK5CYII=" in
+  let text = "region,total\nseoul,42" in
+  let media id name mime = `Assoc [
+    "attachment_id", `String id; "url", `String (url id name); "content_type", `String mime ] in
+  let gallery ?(hidden = false) () =
+    `Assoc [ "type", `Int 12; "items", `List [ `Assoc [ "spoiler", `Bool hidden;
+             "media", media "801" "plot.png" "image/png"; "description", `String "orders" ] ] ]
+  in
+  let file size =
+    `Assoc [ "type", `Int 13; "name", `String "table.csv"; "size", `Int size;
+             "file", media "802" "table.csv" "text/plain" ] in
+  let original components =
+    `Assoc [ "channel_id", `String channel_id; "id", `String message_id;
+             "author", `Assoc [ "id", `String author_id ]; "attachments", `List [];
+             "flags", `Int Discord_components.components_v2; "components", `List components ] in
+  let calls = ref [] in
+  let read ?(limit = 1024) components ids =
+    calls := [];
+    Media.For_testing.resolve ~base_path ~max_bytes:limit ~is_bound:(fun () -> true)
+      ~fetch_original:(fun () -> Ok (original components))
+      ~fetch_bytes:(fun ~max_bytes observed ->
+        calls := (observed, max_bytes) :: !calls;
+        if observed = url "801" "plot.png" then Ok png
+        else if observed = url "802" "table.csv" then Ok text
+        else fail "unexpected attachment")
+      ~channel_id ~message_id ~author_id
+      ~requested:(List.map (fun id -> id, Payload.Supported_file) ids)
+  in
+  let items = [gallery (); gallery (); file (String.length text)] in
+  let read_both = read items ["801"; "802"] in
+  check (list string) "file and gallery survive the re-read" ["plot.png";"table.csv"]
+    (List.map (fun (x : Keeper_chat_store.attachment) -> x.name) read_both.files);
+  check (list (pair string int)) "unknown size is bounded, File uses the reported length"
+    [url "801" "plot.png",1024; url "802" "table.csv",String.length text] (List.rev !calls);
+  let hidden = read [gallery ~hidden:true (); file (String.length text)] ["801"] in
+  check bool "edits cannot substitute a different visible file" true
+    (!calls = [] && hidden.failures = ["801", Media.Attachment_missing]);
+  let over = read ~limit:(String.length png - 1) items ["801"] in
+  check bool "a transport violating the size cap cannot persist an unknown length file" true
+    (over.files = [] && over.failures = ["801", Media.Byte_budget_exceeded]);
+  let changed = read [file (String.length text + 1)] ["802"] in
+  check bool "wrong declared size is rejected" true
+    (changed.files = [] && changed.failures = ["802", Media.Invalid_attachment]);
+  let malformed = read [file (-1)] ["802"] in
+  check bool "malformed size does not permit an unknown length" true
+    (malformed.files = [] && !calls = [])
 ;;
 
 let test_discord_image_admission_and_read () =
@@ -2284,8 +2380,12 @@ let () =
             test_thread_and_guild_nickname_survive_ingress
         ] )
     ; ( "image intake"
-      , [ test_case "Discord documents, audio, video and replay scope" `Quick
+      , [ test_case "visible component uploads reach admission and timeline" `Quick
+            test_gateway_admits_component_uploads
+        ; test_case "Discord documents, audio, video and replay scope" `Quick
             test_discord_documents_sound_video_and_replay_scope
+        ; test_case "Discord V2 file and gallery with no attachment rows" `Quick
+            test_discord_component_media_read
         ; test_case "exact Discord attachment and bounded authorized read" `Quick
             test_discord_image_admission_and_read
         ; test_case "gateway submits exact image IDs with the original" `Quick

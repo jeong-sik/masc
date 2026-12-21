@@ -118,7 +118,7 @@ let to_string = function
   | Access_not_published ->
     "The runtime account access configuration has not been published."
   | Operator_turn_refused ->
-    "Multi-account mode does not run operator calls or operator Keepers."
+    "The operator is not admitted for this Keeper or runtime account."
   | Authorization_zone_uncertain ->
     "The authorization zone is unavailable or inconsistent; the turn was refused."
   | Channel_not_allowed ->
@@ -149,8 +149,8 @@ let to_string = function
     "This client cannot disable its built-in tools. Account isolation requires a runtime \
      that can run without native tools."
   | Native_posture_not_permitted ->
-    "Account isolation prevents the requested native access. Choose a client that supports \
-     running without native tools and set keeper.tools.native to none."
+    "Account isolation prevents the requested native access. Request the none posture on \
+     a client that supports running without built-in tools."
 ;;
 
 let core_error refusal =

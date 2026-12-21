@@ -574,7 +574,25 @@ let test_sandbox_usage () =
   measured All_recorded 3 (fleet limited);
   measured Attributed_only 1 (keeper limited "a");
   unavailable Caller_omitted (keeper limited "b");
-  unavailable Caller_omitted (pool limited ["a"; "b"])
+  unavailable Caller_omitted (pool limited ["a"; "b"]);
+  (* Each small increment rounds away near max_float. Grouping by caller
+     first makes beta's combined duration large enough to overflow. *)
+  let window = Result.get_ok (window ~since:3600. ~until:90000. ~width:Hour ~utc_offset_min:0) in
+  let builder = builder window in
+  let record caller duration_ms =
+    add builder { ts = 4200.; caller = Some caller; disposition = Completed; tool_name = "Execute"
+                ; duration_ms; result_bytes = None; failure_class = None }
+    |> Result.get_ok
+  in
+  record "alpha" Float.max_float;
+  let small = Float.ldexp 1. 969 in
+  record "beta" small;
+  record "beta" small;
+  let series = source (Some (Ok (finish builder))) in
+  measured All_recorded 3 (fleet series);
+  measured All_recorded 1 (keeper series "alpha");
+  measured All_recorded 2 (keeper series "beta");
+  unavailable Read_failed (pool series ["alpha"; "beta"])
 ;;
 
 let sample_server_snapshot =

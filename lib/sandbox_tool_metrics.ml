@@ -56,9 +56,9 @@ let fleet = function
 
 let caller index name =
   match By_keeper.find_opt name index.callers with
-  | Some stats -> Some stats
-  | None when index.exhaustive -> Some Series.empty_stat
-  | None -> None
+  | Some stats -> Ok stats
+  | None when index.exhaustive -> Ok Series.empty_stat
+  | None -> Error Caller_omitted
 ;;
 
 let selected source select =
@@ -66,16 +66,18 @@ let selected source select =
   | Error reason -> Unobserved reason
   | Ok index ->
     (match select index with
-     | None -> Unobserved Caller_omitted
-     | Some stats -> Measured {coverage = index.coverage; stats})
+     | Error reason -> Unobserved reason
+     | Ok stats -> Measured {coverage = index.coverage; stats})
 ;;
 
 let keeper source name = selected source (fun index -> caller index name)
 
 let pool source names =
   selected source (fun index ->
+    let open Result.Syntax in
     Names.fold (fun name total ->
-      Option.bind total (fun stats ->
-        Option.map (Series.merge_disjoint stats) (caller index name)))
-      (Names.of_list names) (Some Series.empty_stat))
+      let* member = caller index name in
+      let* stats = total in
+      Series.merge_disjoint stats member |> Result.map_error (fun _ -> Read_failed))
+      (Names.of_list names) (Ok Series.empty_stat))
 ;;

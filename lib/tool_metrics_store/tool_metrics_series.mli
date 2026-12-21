@@ -144,7 +144,7 @@ type failure_class_counts =
     [failure_classes] counts the failed calls by the class they recorded, and
     [failure_unclassified_count] the failed calls that recorded none. The six
     numbers add up to [failure_count]. *)
-type stat =
+type stat = private
   { call_count : int
   ; failure_count : int
   ; failure_classes : failure_class_counts
@@ -164,10 +164,12 @@ type stat =
 val empty_stat : stat
 (** An observed set of zero calls. *)
 
-val merge_disjoint : stat -> stat -> stat
+val merge_disjoint : stat -> stat -> (stat, string) result
 (** Combine summaries of disjoint calls. A single nonempty input retains
     its percentiles. With two nonempty inputs only totals and maxima are
-    recoverable from the summaries, so both percentiles are unknown. *)
+    recoverable from the summaries, so both percentiles are unknown.
+    An unrepresentable total returns [Error]. Even when callers come from
+    one series, grouping them changes the order of floating additions. *)
 
 val failure_classes_json : failure_class_counts -> Yojson.Safe.t
 

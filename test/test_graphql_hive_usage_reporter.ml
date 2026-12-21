@@ -58,6 +58,7 @@ type hive =
   ; mutable during : unit -> unit
   ; mutable yield : unit -> unit  (** what preparation yields to *)
   ; mutable token : int P.token
+  ; mutable clock : float  (** what [now] reads *)
   }
 
 let all_taken ids = counted ~accepted:(List.length ids) ~rejected:0
@@ -69,6 +70,7 @@ let make ?(capacity = 100) ?(max_bytes = 1_000_000) () =
     ; during = ignore
     ; yield = ignore
     ; token = P.Token { value = "secret"; stamp = 1 }
+    ; clock = 1.
     }
   in
   let post ~headers ~body =
@@ -85,6 +87,7 @@ let make ?(capacity = 100) ?(max_bytes = 1_000_000) () =
         ~yield:(fun () -> hive.yield ())
         ~read_token:(fun () -> hive.token)
         ~same_stamp:Int.equal ~post ~request_id:(fun () -> "req")
+        ~now:(fun () -> hive.clock)
     with
     | Ok reporter -> reporter
     | Error reason -> Alcotest.fail reason
@@ -319,6 +322,7 @@ let test_no_record_no_buffer () =
       ~same_stamp:Int.equal
       ~post:(fun ~headers:_ ~body:_ -> Alcotest.fail "no request")
       ~request_id:(fun () -> "req")
+      ~now:(fun () -> 0.)
   with
   | Ok _ -> Alcotest.fail "a buffer without the record"
   | Error reason ->
@@ -460,6 +464,7 @@ let test_raising_preparation_keeps_items () =
         sent := !sent @ [ ids ];
         counted ~accepted:(List.length ids) ~rejected:0)
       ~request_id:(fun () -> "req")
+      ~now:(fun () -> 0.)
   with
   | Error reason -> Alcotest.fail reason
   | Ok reporter ->
@@ -509,6 +514,7 @@ let test_prepare_none () =
         sent := List.length (ids_of_body body);
         counted ~accepted:!sent ~rejected:0)
       ~request_id:(fun () -> "req")
+      ~now:(fun () -> 0.)
   with
   | Error reason -> Alcotest.fail reason
   | Ok reporter ->
@@ -718,6 +724,71 @@ let test_client_of_headers () =
   check "none" None []
 ;;
 
+let failure_name = function
+  | R.Will_retry (R.No_response _) -> "no response"
+  | R.Will_retry (R.Server_error status) -> Printf.sprintf "retry %d" status
+  | R.Quota_exceeded -> "429"
+  | R.Stopped (R.Refused { status; body = _ }) -> Printf.sprintf "refused %d" status
+  | R.Stopped (R.Answer_too_large _ | R.Not_sent _ | R.Unreadable_answer _ | R.Count_mismatch _) ->
+    "other stop"
+;;
+
+(* RFC §3.4 "상태": when collecting began, the oldest record Hive does not
+   have (the batch in flight and the items being prepared included), the
+   last counted 200 and the answer that holds the mode. *)
+let test_status () =
+  let hive, reporter = make () in
+  let status () = R.status reporter in
+  let failure () =
+    Option.map (fun { R.at; failure } -> at, failure_name failure) (status ()).last_failure
+  in
+  let check_oldest label expected =
+    Alcotest.(check (option (float 0.))) label expected (status ()).oldest_unsent_at
+  in
+  let failed = Alcotest.(option (pair (float 0.) string)) in
+  Alcotest.(check (float 0.)) "started" 1. (status ()).started_at;
+  check_oldest "nothing held" None;
+  hive.clock <- 2.;
+  add_ids reporter [ 1 ];
+  hive.clock <- 3.;
+  add_ids reporter [ 2 ];
+  check_oldest "the first added" (Some 2.);
+  let seen = ref None in
+  hive.during <- (fun () -> seen := (status ()).oldest_unsent_at);
+  hive.clock <- 4.;
+  tick reporter;
+  Alcotest.(check (option (float 0.))) "the batch in flight counts" (Some 2.) !seen;
+  check_oldest "all taken" None;
+  Alcotest.(check (option (float 0.))) "success" (Some 4.) (status ()).last_success_at;
+  hive.during <- ignore;
+  hive.clock <- 5.;
+  add_ids reporter [ 3 ];
+  hive.yield <- (fun () -> seen := (status ()).oldest_unsent_at);
+  hive.answer <- (fun _ -> response 503 "");
+  hive.clock <- 6.;
+  tick reporter;
+  Alcotest.(check (option (float 0.))) "an item being prepared counts" (Some 5.) !seen;
+  check_oldest "returned to the front" (Some 5.);
+  Alcotest.check failed "5xx" (Some (6., "retry 503")) (failure ());
+  Alcotest.(check (option (float 0.))) "success kept" (Some 4.) (status ()).last_success_at;
+  hive.answer <- (fun _ -> response 401 "no");
+  hive.clock <- 7.;
+  tick reporter;
+  Alcotest.(check string) "stopped" "stopped until new record" (name_of_mode (status ()).mode);
+  Alcotest.check failed "the stop's answer" (Some (7., "refused 401")) (failure ());
+  hive.clock <- 8.;
+  tick reporter;
+  Alcotest.check failed "no send while stopped" (Some (7., "refused 401")) (failure ());
+  hive.token <- P.Token { value = "secret"; stamp = 2 };
+  hive.answer <- (fun _ -> response 429 "");
+  hive.clock <- 9.;
+  tick reporter;
+  Alcotest.(check string) "429" "rate limited" (name_of_mode (status ()).mode);
+  Alcotest.check failed "429 kept" (Some (9., "429")) (failure ());
+  Alcotest.(check int) "held" 1 (status ()).buffered;
+  check_conserved reporter ~added:3
+;;
+
 let test_report_shape () =
   let other =
     some
@@ -835,6 +906,7 @@ let () =
         ; Alcotest.test_case "shutdown sends once unless stopped or after 429" `Quick test_shutdown
         ; Alcotest.test_case "a batch stays under the report limit" `Quick
             test_batch_stays_under_the_report_limit
+        ; Alcotest.test_case "the status read" `Quick test_status
         ] )
     ; ( "report"
       , [ Alcotest.test_case "body shape" `Quick test_report_shape

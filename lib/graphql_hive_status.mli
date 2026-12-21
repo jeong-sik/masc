@@ -1,9 +1,10 @@
 (** [Query.graphqlHiveStatus] (RFC the-registry-knows-who-reads-each-field
-    §5 stage 1c): the operator's read of the [[graphql_hive]] settings and
-    of layer 1, the schema publish. Every state is a closed enum or a union
-    member, as the OCaml variants are. No token is in it. Each member names
-    its reason field apart ([offReason], [retryReason], [stopReason]): one
-    selection over the union may not give one key two enum types. *)
+    §5 stages 1c and 3b): the operator's read of the [[graphql_hive]]
+    settings, of layer 1, the schema publish, and of layer 3, the usage
+    report. Every state is a closed enum or a union member, as the OCaml
+    variants are. No token is in it. Each member names its reason field
+    apart ([offReason], [retryReason], [stopReason]): one selection over the
+    union may not give one key two enum types. *)
 
 type off_reason =
   | Settings_off  (** Hive absent or refused, or a publish key is off *)
@@ -14,9 +15,20 @@ type publish =
   | Off of off_reason
   | Status of Graphql_hive_publisher.status
 
+type usage_off_reason =
+  | Usage_settings_off  (** Hive absent or refused, or a layer 3 key is off *)
+  | Usage_not_started  (** the engine is not ready yet *)
+
+type usage =
+  | Usage_off of usage_off_reason
+  | Usage_token_unread of string
+      (** the [hive_usage] record did not read at start, so no buffer *)
+  | Usage_running of Graphql_hive_usage_reporter.status
+
 type snapshot =
   { settings : Graphql_hive_settings.t option  (** [None]: not read yet *)
   ; publish : publish
+  ; usage : usage
   }
 
 val publish_of :
@@ -24,7 +36,12 @@ val publish_of :
 (** Settings decide first: a publish that is off by settings is [Settings_off]
     whatever the server installed. *)
 
+val usage_of :
+  Graphql_hive_settings.t option -> Graphql_hive_usage_reporter.running -> usage
+(** Settings decide first, as for {!publish_of}. *)
+
 val snapshot : unit -> snapshot
-(** The installed settings and the publisher's status, read once. *)
+(** The installed settings and the publisher's and the usage buffer's
+    status, read once. *)
 
 val status_type : unit -> ('ctx, snapshot option) Gql_field_error.Schema.typ

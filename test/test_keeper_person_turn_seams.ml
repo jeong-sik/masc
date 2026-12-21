@@ -1418,6 +1418,114 @@ streaming = true
                 "an active person's patches may send rows, bob's too before he is disabled"
                 ("active", "active")
                 (standing before alice, standing before bob);
+              (* A person's patch reaches their own Keeper (RFC
+                 a-persons-patch-reaches-their-own-keepers §6): alice's patch
+                 leaves a vouched row at her Keeper that opens a turn there;
+                 bob's patch on the same cable is held as another person's. *)
+              let patches_dir =
+                Filename.concat
+                  (Filename.concat (Filename.concat base_path ".masc") "config")
+                  "patches"
+              in
+              Fs_compat.mkdir_p patches_dir;
+              let patch_of (owner : person_fixture) = "wire-" ^ owner.engine_name in
+              let cable_id = "c-to-alice" in
+              let write_owned_patch (owner : person_fixture) =
+                Out_channel.with_open_bin
+                  (Filename.concat patches_dir (patch_of owner ^ ".toml"))
+                  (fun ch ->
+                     Out_channel.output_string
+                       ch
+                       (Printf.sprintf
+                          "[patch]\nname = %S\ndescription = \"\"\nenabled = true\n\
+                           operator_authority = false\nowner = %S\n\n\
+                           [[cables]]\nid = %S\nfrom = \"domain:tasks.out.task_submitted\"\n\
+                           to = \"keeper:%s.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
+                           exclude_actor = false\n"
+                          (patch_of owner)
+                          (User_id.to_string owner.user_id)
+                          cable_id
+                          alice.engine_name))
+              in
+              write_owned_patch alice;
+              write_owned_patch bob;
+              let route event_id =
+                let envelope : Patchbay_signal.trigger_envelope =
+                  { event_id
+                  ; source = Patchbay_first_class.Mod_tasks
+                  ; subject_key = "task-1"
+                  ; fact = Patchbay_signal.Task_submitted
+                  ; refs =
+                      [ { Patchbay_first_class.kind = Patchbay_first_class.Task_ref
+                        ; id = "task-1"
+                        ; revision_digest = "rev-1"
+                        }
+                      ]
+                  ; actor = Some "submitter"
+                  }
+                in
+                let (_ : Patchbay_engine.dispatched_effect list) =
+                  Masc.Patchbay_runtime.emit_trigger ~config:cfg ~now:!now_sec_ref envelope
+                in
+                ()
+              in
+              let vouched_rows event_id =
+                match
+                  Masc.Keeper_registry_event_queue.snapshot_result ~base_path alice.engine_name
+                with
+                | Error detail -> Alcotest.fail detail
+                | Ok queue ->
+                  List.filter_map
+                    (fun stimulus ->
+                       match Eq.patchbay_event stimulus with
+                       | Some (event : Eq.patchbay_event) when event.pe_event_id = event_id ->
+                         Some event
+                       | Some (_ : Eq.patchbay_event) | None -> None)
+                    (Eq.to_list queue)
+              in
+              let bob_held_as reason =
+                match
+                  Masc.Patchbay_passage_store.read
+                    ~masc_root:(Filename.concat base_path ".masc")
+                    ~now:!now_sec_ref
+                with
+                | Error detail -> Alcotest.fail detail
+                | Ok reading ->
+                  (match
+                     Patchbay_passage.tally_under
+                       reading.Masc.Patchbay_passage_store.tallies
+                       ~patch_id:(patch_of bob)
+                       ~cable_id
+                   with
+                   | None -> false
+                   | Some tally ->
+                     List.exists
+                       (fun (count : Patchbay_passage.undelivered_count) ->
+                          Patchbay_passage.equal_undelivered
+                            count.reason
+                            (Patchbay_passage.Withheld reason))
+                       tally.Patchbay_passage.undelivered)
+              in
+              route "ev-both-active";
+              let rows = vouched_rows "ev-both-active" in
+              Alcotest.(check (list bool))
+                "alice's patch leaves one vouched row at her Keeper"
+                [ true ]
+                (List.map (fun (event : Eq.patchbay_event) -> event.pe_operator_authority) rows);
+              List.iter
+                (fun event ->
+                   check_walk
+                     "the row alice's patch left opens a turn on her Keeper"
+                     ~keeper_name:alice.engine_name
+                     ~turn_kind:Turn_record.Autonomous
+                     ~wake_reason:(Some (Keeper_registry.Woken [ Eq.Patchbay_event event ]))
+                     ~person_caller:None
+                     (expect_person ~channel:Channel.Autonomous ~owner:alice.user_id))
+                rows;
+              Alcotest.(check bool)
+                "bob's patch is held at alice's Keeper as another person's"
+                true
+                (bob_held_as Patchbay_passage.Owner_mismatch);
               (* Disable bob and verify owner-disabled exclusion across admission/keeper_up/boot *)
               commit
                 zone
@@ -1446,6 +1554,16 @@ streaming = true
                  | Access.Owner_disabled _ -> true
                  | Access.Registered_operator_keeper | Access.Active_person_keeper _
                  | Access.Unregistered_keeper | Access.Authz_uncertain -> false);
+              (* Disabled, bob's patch is held as his at every Keeper, while
+                 alice's still reaches hers. *)
+              route "ev-bob-disabled";
+              Alcotest.(check (pair (list bool) bool))
+                "alice's row still arrives; bob's patch is held as a disabled person's"
+                ([ true ], true)
+                ( List.map
+                    (fun (event : Eq.patchbay_event) -> event.pe_operator_authority)
+                    (vouched_rows "ev-bob-disabled")
+                , bob_held_as Patchbay_passage.Patch_owner_inactive );
               Alcotest.(check bool)
                 "active_authz_keeper_names drops disabled bob"
                 false

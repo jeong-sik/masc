@@ -1,7 +1,10 @@
 name: Test
 
-# Explicit full or targeted behavior checks on the selected ref. It runs
-# only when someone dispatches it or a caller workflow asks for it.
+# Explicit behavior checks on the selected ref. It runs only when someone
+# dispatches it or a caller workflow asks for it. An empty `suite` runs the
+# full root @runtest; named suites run on the targeted path. Either way the
+# run prepares what its suites declare (scripts/ci/targeted_suites.py
+# `needs`), so a suite sees the same environment on both paths.
 on:
   workflow_dispatch:
     inputs:
@@ -9,18 +12,11 @@ on:
         description: 'Comma-separated suites; empty runs the full regression suite'
         type: string
         default: ''
-      minimal:
-        description: 'Skip broad sandbox and presentation setup; requires explicit suites'
-        type: boolean
-        default: false
   workflow_call:
     inputs:
       suite:
         type: string
         default: ""
-      minimal:
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -31,25 +27,14 @@ jobs:
     runs-on: ubuntu-24.04
     # Preserve the existing stalled-job backstop: cold setup can take about
     # 75 minutes, followed by the full runner's 100-minute hang guard and margin.
-    # This is hang safety, not the size goal or a two-minute limit for minimal checks.
+    # This is hang safety, not the size goal or a two-minute limit for targeted checks.
     timeout-minutes: 180
     steps:
-      - name: Require explicit minimal suites
-        if: inputs.minimal
-        env:
-          SUITES: ${{ inputs.suite }}
-        run: |
-          python3 - <<'PYCODE'
-          import os
-          if not any(part.strip() for part in os.environ["SUITES"].split(",")):
-              raise SystemExit("Minimal behavior verification requires explicit suites")
-          PYCODE
-
       - name: Free disk space
-        if: inputs.minimal == false
-        # Same cleanup as ci.yml: linking the test executables is
-        # disk-heavy, and ubuntu-24.04 preinstalls the Android SDK,
-        # .NET, GHC and the CodeQL bundle this build never uses.
+        if: inputs.suite == ''
+        # Linking every test executable of the full suite is disk-heavy, and
+        # ubuntu-24.04 preinstalls the Android SDK, .NET, GHC and the CodeQL
+        # bundle this build never uses.
         # See: https://github.com/jeong-sik/masc/issues/22954
         run: |
           set -euo pipefail
@@ -70,26 +55,33 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Detect sandbox requirement for minimal suites
-        id: minimal_sandbox
-        if: inputs.minimal
+      # Each suite declares what it needs from the runner in its Dune stanza,
+      # `(deps (env_var NAME))`; Keeper sandbox suites name the image helper
+      # in their source. The full path reads every suite the root @runtest
+      # runs. A MASC_TEST_ variable no need names stops the run here.
+      - name: Read what the selected suites need
+        id: needs
         env:
           TARGET_SUITES: ${{ inputs.suite }}
         run: |
           set -euo pipefail
-          needs_sandbox="$(python3 scripts/ci/targeted_suites.py needs-sandbox --repo-root . --suites="${TARGET_SUITES}")"
-          echo "needs_sandbox=${needs_sandbox}" >> "${GITHUB_OUTPUT}"
-          echo "[minimal] needs_sandbox=${needs_sandbox}"
+          if [ -n "${TARGET_SUITES}" ]; then
+            scope=(--suites="${TARGET_SUITES}")
+          else
+            scope=(--full-run)
+          fi
+          python3 scripts/ci/targeted_suites.py needs --repo-root . "${scope[@]}" \
+            | tee -a "${GITHUB_OUTPUT}"
 
       - name: Setup OCaml toolchain
         uses: ./.github/actions/setup-ocaml-toolchain
 
       - name: Pin minimal OCaml dependencies
-        if: inputs.minimal
+        if: inputs.suite != ''
         uses: ./.github/actions/pin-ocaml-deps
 
       - name: Pin external OCaml dependencies
-        if: inputs.minimal == false
+        if: inputs.suite == ''
         uses: ./.github/actions/pin-ocaml-deps
         with:
           pin-flags: --with-bisect
@@ -97,30 +89,31 @@ jobs:
       - name: Install system and OCaml dependencies
         uses: ./.github/actions/install-ocaml-deps
         with:
-          # --with-test is what ci.yml already passes, and it is what
-          # running the suite needs: dune-project gates alcotest,
-          # qcheck-core, qcheck-alcotest and bisect_ppx behind :with-test.
+          # dune-project gates alcotest, qcheck-core, qcheck-alcotest and
+          # bisect_ppx behind :with-test, and running the suite needs them.
           install-flags: --with-test
           os-packages: jq ripgrep
 
       # Real PDF, presentation and video inspection run on the host. Keep
       # their dependencies separate from opam and omit optional apt recommends.
       # The preceding dependency action has already refreshed the apt index.
-      - name: Install native media verification tools
-        if: inputs.minimal == false
+      - name: Install native media tools
+        if: steps.needs.outputs.media_tools == 'true'
         # Normal runs finish this step in 16-141 s. A slow Ubuntu EC2 mirror
         # (10-60 KB/s for 153 MB) once held a run for 4839 s, and only the job
         # limit (180 min) bounded it. apt keeps finished .deb files in
         # /var/cache/apt/archives and resumes partial/ ones, so a killed
         # attempt is not lost: bound each attempt, repair dpkg state, and
         # call the same command again. 3 x (420 s + 30 s kill grace) stays
-        # under the 25 min step limit. A first-try success runs one apt-get
-        # with the same arguments as before.
+        # under the 25 min step limit.
         timeout-minutes: 25
         run: |
           set -uo pipefail
+          packages="poppler-utils ffmpeg imagemagick libreoffice-impress"
           for attempt in 1 2 3; do
-            if sudo timeout --kill-after=30 420 apt-get install -y --no-install-recommends poppler-utils ffmpeg imagemagick libreoffice-impress python3-venv; then
+            # shellcheck disable=SC2086
+            if sudo timeout --kill-after=30 420 apt-get install -y --no-install-recommends ${packages}; then
+              echo "MASC_TEST_MEDIA_TOOLS=${packages}" >> "${GITHUB_ENV}"
               exit 0
             else
               status=$?
@@ -131,58 +124,12 @@ jobs:
           echo "::error::apt-get install did not finish in 3 attempts"
           exit 1
 
-      # Selected verifier and attachment suites decode real media. Resolve
-      # each source as the targeted runner does before installing its tools.
-      - name: Install native media tools for selected minimal suites
-        if: inputs.minimal
-        # Same mirror-stall bound as the full media step above; this path
-        # installs at most poppler-utils, imagemagick and ffmpeg, so the
-        # limit is a ceiling only and adds no retry loop.
-        timeout-minutes: 25
-        env:
-          TARGET_SUITES: ${{ inputs.suite }}
-        run: |
-          set -euo pipefail
-          IFS=',' read -r -a requested <<< "${TARGET_SUITES}"
-          verifier_selected=false
-          attachment_selected=false
-          for suite in "${requested[@]}"; do
-            suite="${suite// /}"
-            [ -n "${suite}" ] || continue
-            if [ -f "test/${suite}.ml" ]; then
-              suite_source="test/${suite}.ml"
-            elif [ -f "${suite}.ml" ]; then
-              suite_source="${suite}.ml"
-            else
-              continue
-            fi
-            if [ "${suite_source}" -ef test/test_verification_authority_tools.ml ]; then
-              verifier_selected=true
-            elif [ "${suite_source}" -ef test/test_attachment_store.ml ] ||
-                 [ "${suite_source}" -ef test/test_attachments_http_and_gc.ml ]; then
-              attachment_selected=true
-            fi
-          done
-          packages=()
-          if [ "$verifier_selected" = true ]; then
-            packages+=(poppler-utils)
-          fi
-          if [ "$attachment_selected" = true ]; then
-            packages+=(imagemagick)
-          fi
-          if [ "${#packages[@]}" -gt 0 ]; then
-            sudo apt-get install -y --no-install-recommends "${packages[@]}" ffmpeg
-          fi
-
-      # codex_asks_first/test_codex_asks_first and
-      # codex_read_boundary/test_codex_read_boundary run a real Codex CLI
-      # against a stand-in model provider on the loopback address, so no
-      # login and no model call leave the runner. Each suite reads the CLI's
-      # path from MASC_TEST_CODEX_CLI and skips its cases when the variable
-      # is unset: a run that names neither suite, the full run included,
-      # installs nothing here and reports the cases as skipped. The package has no
-      # install script, and its only dependencies are the per-platform
-      # binaries pinned to the same version. Under MASC's permissions
+      # The Codex suites run a real Codex CLI against a stand-in model
+      # provider on the loopback address, so no login and no model call leave
+      # the runner. Each reads the CLI's path from MASC_TEST_CODEX_CLI and
+      # skips its cases when it is unset. The package has no install script,
+      # and its only dependencies are the per-platform binaries pinned to the
+      # same version. Under MASC's permissions
       # profiles Codex loads AGENTS.md through its Linux sandbox, which is
       # bubblewrap. On ubuntu-24.04 AppArmor keeps bwrap from creating user
       # namespaces: the bwrap bundled with Codex (run 50500897508) and the OS
@@ -193,31 +140,12 @@ jobs:
       # gone (run 50506412842). The step prints the bwrap profiles the kernel
       # holds, and fails when there are none.
       - name: Install the Codex CLI for the real-Codex measurements
-        if: inputs.suite != ''
+        if: steps.needs.outputs.codex_cli == 'true'
         timeout-minutes: 10
         env:
-          TARGET_SUITES: ${{ inputs.suite }}
           CODEX_CLI_PACKAGE: "@openai/codex@0.179.0"
         run: |
           set -euo pipefail
-          IFS=',' read -r -a requested <<< "${TARGET_SUITES}"
-          selected=false
-          for suite in "${requested[@]}"; do
-            suite="${suite// /}"
-            [ -n "${suite}" ] || continue
-            if [ -f "test/${suite}.ml" ]; then
-              suite_source="test/${suite}.ml"
-            elif [ -f "${suite}.ml" ]; then
-              suite_source="${suite}.ml"
-            else
-              continue
-            fi
-            if [ "${suite_source}" -ef test/codex_asks_first/test_codex_asks_first.ml ] ||
-               [ "${suite_source}" -ef test/codex_read_boundary/test_codex_read_boundary.ml ]; then
-              selected=true
-            fi
-          done
-          [ "${selected}" = true ] || exit 0
           sudo apt-get install -y --no-install-recommends bubblewrap apparmor-profiles
           sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict \
             /etc/apparmor.d/bwrap-userns-restrict
@@ -229,39 +157,48 @@ jobs:
           "${cli}" --version
           echo "MASC_TEST_CODEX_CLI=${cli}" >> "${GITHUB_ENV}"
 
+      # scripts/ci/prepare-presentation-verifier.py makes a managed python-pptx
+      # environment, which needs python3-venv, and the PPTX inputs under
+      # $RUNNER_TEMP/masc-presentation-verifier.
       - name: Prepare managed presentation verification inputs
-        if: inputs.minimal == false
-        run: python3 scripts/ci/prepare-presentation-verifier.py
+        if: steps.needs.outputs.presentation_inputs == 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends python3-venv
+          python3 scripts/ci/prepare-presentation-verifier.py
+          echo "MASC_TEST_PRESENTATION_INPUTS=${RUNNER_TEMP}/masc-presentation-verifier" >> "${GITHUB_ENV}"
 
       # test_run_local_script builds the PATH a dashboard build would run
       # under, from the directories holding node, pnpm, python3, git, mkdir
-      # and bash. Every one but pnpm is on the runner, so the suite failed
-      # with "required test command is missing: pnpm" before reaching a
-      # single scenario. pr-check.yml's check job carries the same step for
-      # the pull requests that select this suite. The version is the one
-      # pr-check.yml and release.yml build the SPA with.
-      - name: Make pnpm available to the suites that read a dashboard PATH
-        if: inputs.minimal == false
-        run: corepack enable && corepack prepare pnpm@12.26.0 --activate
+      # and bash. Every one but pnpm is on the runner. The version is the one
+      # release-build.yml builds the SPA with.
+      - name: Make pnpm available
+        if: steps.needs.outputs.pnpm == 'true'
+        run: |
+          set -euo pipefail
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          echo "MASC_TEST_PNPM=$(command -v pnpm)" >> "${GITHUB_ENV}"
 
       - name: Prepare static shim compiler outside the test workers
-        if: inputs.minimal == false && inputs.suite == ''
+        if: inputs.suite == ''
         uses: ./.github/actions/prepare-shim-builder
         with:
           arch: amd64
 
-      # Full suites already selected a Buildx builder while preparing the shim.
-      # Targeted non-minimal suites and minimal suites that require the Keeper
-      # sandbox image also need one for the sandbox image cache.
+      # The full path already selected a Buildx builder while preparing the
+      # shim. A targeted run that needs the Keeper sandbox image sets one up
+      # for the image cache.
       - name: Set up image cache for targeted suites
-        if: (inputs.minimal == false && inputs.suite != '') || (inputs.minimal && steps.minimal_sandbox.outputs.needs_sandbox == 'true')
+        if: inputs.suite != '' && steps.needs.outputs.sandbox_image == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # The release lane exercises the embedded recipe through the shipped CLI.
       # Behavior only needs the same checked-in image; preparing it must not
       # force a separate server build before Dune schedules the full suite.
+      # The full path builds it in any case: its creative artifact exercise
+      # below runs inside this image.
       - name: Prepare Keeper sandbox image
-        if: inputs.minimal == false || steps.minimal_sandbox.outputs.needs_sandbox == 'true'
+        if: inputs.suite == '' || steps.needs.outputs.sandbox_image == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         env:
           DOCKER_BUILD_SUMMARY: 'false'
@@ -280,7 +217,7 @@ jobs:
       # have filled the runner root (#45218), so drop the builder cache and
       # record the disk before the suite starts.
       - name: Drop the image build cache the suite never reads
-        if: inputs.minimal == false || steps.minimal_sandbox.outputs.needs_sandbox == 'true'
+        if: inputs.suite == '' || steps.needs.outputs.sandbox_image == 'true'
         run: |
           docker builder prune --all --force
           df -h /
@@ -298,7 +235,7 @@ jobs:
           # dune file names stay for later shards.
           # SUITE_SHARD_COUNT=1 keeps the single @runtest build as before.
           SUITE_SHARD_COUNT: "8"
-          # Release full-suite deadlines, innermost first:
+          # Full-suite deadlines, innermost first:
           # 1. MASC_TEST_SUITE_DEADLINE (90 min) bounds the suite itself;
           #    on expiry ci-run-test-suite.sh lists the executables still
           #    running under dune, then a log tail, before failing, so a
@@ -306,27 +243,22 @@ jobs:
           # 2. CI_TEST_TIMEOUT_SEC (100 min) is the observer's fail-closed
           #    backstop -- reached only if the suite script cannot enforce
           #    its own deadline.
-          # 3. The release job ends after 180 minutes from job start.
-          # Explicit minimal suites select less work; the two-minute example
-          # is not a deadline or a pass/fail boundary.
+          # 3. The job ends after 180 minutes from job start.
+          # The targeted path is not under these: each suite there runs
+          # under its own 600 s budget in ci-run-targeted-tests.sh.
           MASC_TEST_SUITE_DEADLINE: "5400"
           CI_TEST_TIMEOUT_SEC: "6000"
           CI_TEST_HEARTBEAT_SEC: "30"
-          # A fixed path so the step below can upload it. ci-run-tests.sh
+          # A fixed path so the upload step below can read it. ci-run-tests.sh
           # otherwise names the file with mktemp and only its last 120
           # lines reach the step output. The targeted path appends to the
-          # same file, so the upload step serves both.
+          # same file.
           CI_TEST_LOG_FILE: ${{ runner.temp }}/ci-run-tests.log
           # scripts/ci-run-test-suite.sh writes the untruncated inner Dune
-          # output here. The always-run upload step below uses this exact
-          # name.
+          # output here. The full-path upload step below uses this exact name.
           MASC_TEST_SUITE_LOG_ARTIFACT: test-suite-log
-          # The targeted path, from the dispatch inputs; empty on a dispatch
-          # that names no suite. Each targeted suite runs under its own 600 s
-          # budget in ci-run-targeted-tests.sh.
-          MINIMAL_CHECK: ${{ inputs.minimal }}
-          MINIMAL_NEEDS_SANDBOX: ${{ steps.minimal_sandbox.outputs.needs_sandbox }}
           TARGET_SUITES: ${{ inputs.suite }}
+          NEEDS_SANDBOX_IMAGE: ${{ steps.needs.outputs.sandbox_image }}
         # Run the complete root @runtest alias once. The suite wrapper keeps
         # Dune's exit status and full log; the observer emits progress and
         # enforces the outer hang backstop.
@@ -339,7 +271,7 @@ jobs:
         # is what masc_test_deps reads to find config/ and prompts/ inside _build.
         run: |
           set -euo pipefail
-          if [ "${MINIMAL_CHECK}" != true ] || [ "${MINIMAL_NEEDS_SANDBOX:-false}" = true ]; then
+          if [ "${NEEDS_SANDBOX_IMAGE}" = true ]; then
             # Building the image is half of what a sandboxed suite needs. A
             # fixture whose keeper runs a command starts a persistent
             # container through the turn sandbox factory, and
@@ -351,9 +283,8 @@ jobs:
             # removes it in its own teardown
             # (Masc_test_deps.teardown_fixture_sandbox), so this lane says
             # so, once, here -- not in every stanza that dispatches. Without
-            # it every Docker
-            # case that used to skip on "image not found" fails on the
-            # guard instead (dispatch_runtime, execute_exit_result).
+            # it every Docker case that used to skip on "image not found"
+            # fails on the guard instead (dispatch_runtime, execute_exit_result).
             export MASC_TEST_ALLOW_REAL_DOCKER=1
           fi
           if [ -z "${TARGET_SUITES}" ]; then
@@ -363,14 +294,9 @@ jobs:
           scripts/ci-run-targeted-tests.sh
 
       # scripts/ci-run-test-suite.sh writes $RUNNER_TEMP/test-suite.log, and
-      # that script runs only on the full-suite path: the targeted path
+      # that script runs only on the full path: the targeted path
       # (scripts/ci-run-targeted-tests.sh) appends to CI_TEST_LOG_FILE and
-      # never creates this file. Uploading the full-suite path
-      # unconditionally made every targeted run print "No files were found
-      # with the provided path: …/test-suite.log", which reads as a lost log
-      # even when the targeted run's log is in `suite-runner-log`. The
-      # condition below keeps the annotation out of runs that never write the
-      # file, and the targeted run's log still lands as `suite-runner-log`.
+      # never creates this file.
       - name: Upload the full Dune suite log
         if: always() && inputs.suite == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -380,10 +306,10 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      # The built Keeper image can create and reopen real creative artifacts
-      # (scripts/verify-sandbox-creative-tools.py).
+      # The full path checks that the built Keeper image can create and
+      # reopen real creative artifacts (scripts/verify-sandbox-creative-tools.py).
       - name: Exercise creative artifacts in the built Keeper image
-        if: inputs.minimal == false
+        if: inputs.suite == ''
         run: |
           docker run --rm --read-only --network none --cap-drop ALL \
             --security-opt no-new-privileges --user 65532:65532 \

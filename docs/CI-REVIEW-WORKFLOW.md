@@ -64,7 +64,7 @@ A dispatch from any branch other than main is a proof run: it exercises the
 whole pipeline but writes no commit status, so only the workflow file on main
 can mint that commit status.
 
-Ordinary behavior verification requires explicit suites.
+Ordinary behavior verification dispatches `test.yml` with explicit suites.
 Prefer short, lightweight checks; about
 two minutes is an example of their size, not a fixed cap, job timeout or pass/fail
 boundary. Existing stalled-job and runner hang guards are separate resource
@@ -109,6 +109,15 @@ when that coverage is needed; it does not grant merge permission.
 
 `test.yml` runs on explicit dispatch and as the optional `targeted-ocaml` job of
 `pr-type-check.yml`, which passes the suites a pull request's changes select.
+An empty `suite` runs the full root `@runtest`; named suites run on the targeted
+path. Either path prepares what its suites declare in their Dune stanzas as
+`(deps (env_var NAME))`: `MASC_TEST_MEDIA_TOOLS`,
+`MASC_TEST_PRESENTATION_INPUTS`, `MASC_TEST_PNPM` or `MASC_TEST_CODEX_CLI`.
+The workflow exports the variable once it has prepared that need, so a suite
+sees the same environment on both paths. A suite whose source names
+`live_sandbox_image_tag` or `MASC_TEST_ALLOW_REAL_DOCKER` gets the Keeper
+sandbox image. `scripts/ci/targeted_suites.py needs` reads the declarations;
+a stanza that declares a `MASC_TEST_` variable no need names stops the run.
 
 Full type checking, release
 profile, dashboard, behavioral suites and distribution/installation
@@ -221,8 +230,8 @@ TUI screen text, layout and row order are not release behavior, so the selection
 contains no PTY scenario.
 
 DOS/Play, voice, presentation generation and the remaining broad feature/visual
-regressions remain available through explicit `workflow_dispatch` on the full Test path (`suite` empty,
-`minimal: false` in `test.yml`). They are not silently skipped inside a run that
+regressions remain available through explicit `workflow_dispatch` on the full Test path (`suite` empty
+in `test.yml`). They are not silently skipped inside a run that
 claims full coverage. Reproduce a behavior failure locally, fix it and pass the
 same scenario before submitting another candidate; RC is the integration check,
 not the first debugging loop. Historical receipts retain their original scope.

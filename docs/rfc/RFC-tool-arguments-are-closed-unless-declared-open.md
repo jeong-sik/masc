@@ -304,7 +304,7 @@ schema 밖 키는 그 경로가 검사에 쓰는 schema 로 가렸다. 선언의
 - 3층은 Board 도구 여섯 개의 Keeper schema 도 닫는다 (4.1절). 고칠 코드는 없다. 7절의 시험이 확인한다.
 - 3층을 올리기 전에 3층 가지에서 전체 suite 를 한 번 돌린다. 열린 도구에 모르는 키를 싣던 시험 fixture 가 드러난다. 두 동작에서 모두 맞는 fixture 수정은 3층 아래에 층을 하나 더 두고 넣는다. 3층이 8개를 넘으면 이 층으로 덜어 낸다.
 - 3층은 4층보다 먼저다. 손 검사를 먼저 지우면 `keeper_task_claim` 이 모르는 키를 받고 다음 task 를 잡는다.
-- hosted 실행은 `gh workflow run test.yml --ref <branch> -f suite=<suite> -f minimal=true` 다. 로컬 dune 은 쓰지 않는다.
+- hosted 실행은 `gh workflow run test.yml --ref <branch> -f suite=<suite>` 다. 로컬 dune 은 쓰지 않는다.
 - 3층 증명: loader 의 기본값을 되돌리면 7절의 시험이 실패해야 한다.
 
 ## 11. 전후 측정

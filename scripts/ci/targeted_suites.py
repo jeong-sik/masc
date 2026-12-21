@@ -20,16 +20,21 @@ declarations:
   - `(enabled_if ...)` predicates using `%{system}` are evaluated against the
     given platform so a disabled target (e.g. a macOS-only or Linux-only test)
     is never selected.
+
+`needs` reads what the test workflow must prepare before the requested suites
+run (see `Need`).
 """
 
 from __future__ import annotations
 
 import argparse
+import enum
 import os
 import pathlib
 import re
 import sys
 from collections.abc import Iterator
+from types import MappingProxyType
 from typing import TypeAlias
 
 Sexp: TypeAlias = "str | list[Sexp]"
@@ -51,7 +56,40 @@ _SKIP_DIR_NAMES = frozenset(
 _VAR_RE = re.compile(r"%\{")
 _TARGET_VAR_RE = re.compile(r"%\{(?:exe|dep):([^}]+)\}")
 _ROOT_VARS = ("%{project_root}/", "%{workspace_root}/")
+
+
+class Need(enum.Enum):
+    """What the test workflow prepares on the runner before a suite runs.
+
+    The value is the step output name `.github/workflows/test.yml` reads.
+    """
+
+    SANDBOX_IMAGE = "sandbox_image"
+    MEDIA_TOOLS = "media_tools"
+    PRESENTATION_INPUTS = "presentation_inputs"
+    PNPM = "pnpm"
+    CODEX_CLI = "codex_cli"
+
+
+# A suite declares a need in its Dune stanza as a dependency on the variable
+# the workflow exports once that need is prepared: `(deps (env_var NAME))`.
+# Dune then reruns the suite when the preparation changes. The table is
+# closed: a stanza that declares a `MASC_TEST_` variable it does not name is
+# an error, so a new need cannot reach a run that never prepares it.
+_TEST_ENV_PREFIX = "MASC_TEST_"
+_NEED_BY_ENV_VAR = MappingProxyType(
+    {
+        "MASC_TEST_MEDIA_TOOLS": Need.MEDIA_TOOLS,
+        "MASC_TEST_PRESENTATION_INPUTS": Need.PRESENTATION_INPUTS,
+        "MASC_TEST_PNPM": Need.PNPM,
+        "MASC_TEST_CODEX_CLI": Need.CODEX_CLI,
+    }
+)
+# Sandbox suites reach the Keeper image through Masc_test_deps and carry no
+# stanza declaration; their source names the helper or the guard variable.
 _SANDBOX_SOURCE_MARKERS = ("live_sandbox_image_tag", "MASC_TEST_ALLOW_REAL_DOCKER")
+# The test workflow runs on ubuntu-24.04; `(enabled_if ...)` is read for it.
+_RUNNER_SYSTEM = "linux"
 
 
 class StanzaError(Exception):
@@ -437,59 +475,138 @@ def _path_within_root(repo_root: pathlib.Path, candidate: pathlib.Path) -> pathl
     return resolved
 
 
-def suites_need_sandbox(repo_root: pathlib.Path, suites_csv: str) -> bool:
-    """Return True if any requested targeted suite source requires the Keeper sandbox image.
+def declares(form: Sexp, name: str) -> bool:
+    """Whether FORM is the stanza whose alias runs NAME."""
+    if not isinstance(form, list) or not form:
+        return False
+    if form[0] == "rule":
+        return any(f"runtest-{name}" in atoms(field) for field in fields(form, "alias"))
+    return name in stanza_test_names(form)
 
-    Resolves each comma-separated suite name the same way `scripts/ci-run-targeted-tests.sh`
-    does (`test/<suite>.py`, `<suite>.py`, fileless `runtest-<suite>` aliases, then declared
-    OCaml `test/<suite>.ml` / `<suite>.ml` suites) and checks whether any resolved source
-    references `live_sandbox_image_tag` or `MASC_TEST_ALLOW_REAL_DOCKER`.
+
+def declared_env_vars(form: list[Sexp]) -> list[str]:
+    """Names in the stanza's `(deps (env_var NAME))` entries."""
+    return [
+        item[1]
+        for deps in fields(form, "deps")
+        for item in deps[1:]
+        if isinstance(item, list) and len(item) == 2 and item[0] == "env_var"
+        and isinstance(item[1], str)
+    ]
+
+
+_DirForms: TypeAlias = "dict[str, tuple[list[Sexp], ...]]"
+
+
+def _dir_forms(repo_root: pathlib.Path, rel_dir: str, cache: _DirForms) -> tuple[list[Sexp], ...]:
+    """Every form of `rel_dir/dune` and its includes, parsed once per `suite_needs` call."""
+    if rel_dir not in cache:
+        dune_file = repo_root / rel_dir / "dune"
+        cache[rel_dir] = tuple(included_forms(str(dune_file))) if dune_file.is_file() else ()
+    return cache[rel_dir]
+
+
+def _resolve_suite(
+    repo_root: pathlib.Path, suite: str, runtest_aliases: set[str], cache: _DirForms
+) -> tuple[str, str, pathlib.Path | None] | None:
+    """(stanza dir, stanza name, source file) the way scripts/ci-run-targeted-tests.sh resolves SUITE.
+
+    Order: `test/<suite>.py`, `<suite>.py`, a bare name declared as
+    `(alias runtest-<suite>)` under test/, then a declared OCaml
+    `test/<suite>.ml` or `<suite>.ml`. None when nothing matches; the runner
+    reports that name itself.
+    """
+    for py in (repo_root / "test" / f"{suite}.py", repo_root / f"{suite}.py"):
+        resolved = _path_within_root(repo_root, py)
+        if resolved is not None and resolved.is_file():
+            return ("test", pathlib.PurePosixPath(suite).name, resolved)
+    if "/" not in suite and suite in runtest_aliases:
+        return ("test", suite, None)
+    for suite_path in (f"test/{suite}", suite):
+        resolved = _path_within_root(repo_root, repo_root / f"{suite_path}.ml")
+        if resolved is None or not resolved.is_file():
+            continue
+        rel_dir, name = os.path.split(suite_path)
+        declared = bool(rel_dir) and any(
+            name in stanza_test_names(form) for form in _dir_forms(repo_root, rel_dir, cache)
+        )
+        return (rel_dir, name, resolved) if declared else None
+    return None
+
+
+def declared_needs(form: list[Sexp], where: str) -> frozenset[Need]:
+    """The needs FORM declares; StanzaError for a `MASC_TEST_` name outside the table."""
+    needs: set[Need] = set()
+    for variable in declared_env_vars(form):
+        need = _NEED_BY_ENV_VAR.get(variable)
+        if need is not None:
+            needs.add(need)
+        elif variable.startswith(_TEST_ENV_PREFIX):
+            raise StanzaError(
+                f"{where} declares (env_var {variable}), which no Need in"
+                " scripts/ci/targeted_suites.py names: add it there and prepare it"
+                " in .github/workflows/test.yml"
+            )
+    return frozenset(needs)
+
+
+def _resolved_needs(
+    repo_root: pathlib.Path,
+    resolved: tuple[str, str, pathlib.Path | None],
+    cache: _DirForms,
+) -> frozenset[Need]:
+    rel_dir, name, source = resolved
+    needs: set[Need] = set()
+    for form in _dir_forms(repo_root, rel_dir, cache):
+        if declares(form, name):
+            needs.update(declared_needs(form, f"{rel_dir}/dune ({name})"))
+    if source is not None:
+        try:
+            text = source.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            raise StanzaError(f"cannot read {source}: {exc}") from exc
+        if any(marker in text for marker in _SANDBOX_SOURCE_MARKERS):
+            needs.add(Need.SANDBOX_IMAGE)
+    return frozenset(needs)
+
+
+def suite_needs(repo_root: pathlib.Path, suites_csv: str) -> frozenset[Need]:
+    """What the workflow prepares before the comma-separated suites in SUITES_CSV run.
+
+    A need comes from the suite's stanza (`(deps (env_var NAME))`, see
+    `_NEED_BY_ENV_VAR`) or, for the Keeper sandbox image, from the suite
+    source naming one of `_SANDBOX_SOURCE_MARKERS`. A name that resolves to
+    no suite adds nothing; the runner reports it.
     """
     runtest_aliases = set(declared_runtest_aliases(repo_root))
-    ocaml_candidates: list[tuple[str, pathlib.Path]] = []
-    source_files: list[pathlib.Path] = []
-
+    cache: _DirForms = {}
+    needs: set[Need] = set()
     for raw in suites_csv.split(","):
         suite = raw.replace(" ", "").strip()
         if not suite:
             continue
+        resolved = _resolve_suite(repo_root, suite, runtest_aliases, cache)
+        if resolved is not None:
+            needs.update(_resolved_needs(repo_root, resolved, cache))
+    return frozenset(needs)
 
-        py_under_test = _path_within_root(repo_root, repo_root / "test" / f"{suite}.py")
-        py_from_root = _path_within_root(repo_root, repo_root / f"{suite}.py")
-        if py_under_test is not None and py_under_test.is_file():
-            source_files.append(py_under_test)
-            continue
-        if py_from_root is not None and py_from_root.is_file():
-            source_files.append(py_from_root)
-            continue
 
-        if "/" not in suite and suite in runtest_aliases:
-            continue
+def full_run_needs(repo_root: pathlib.Path) -> frozenset[Need]:
+    """What the workflow prepares before the full path's root `@runtest`.
 
-        ml_under_test = _path_within_root(repo_root, repo_root / "test" / f"{suite}.ml")
-        ml_from_root = _path_within_root(repo_root, repo_root / f"{suite}.ml")
-        if ml_under_test is not None and ml_under_test.is_file():
-            ocaml_candidates.append((f"test/{suite}", ml_under_test))
-        elif ml_from_root is not None and ml_from_root.is_file():
-            ocaml_candidates.append((suite, ml_from_root))
-
-    if ocaml_candidates:
-        verified = verify_ocaml_suites(
-            repo_root, [suite_path for suite_path, _ in ocaml_candidates]
-        )
-        for (_, source_path), (_, declared) in zip(ocaml_candidates, verified):
-            if declared:
-                source_files.append(source_path)
-
-    for source_path in source_files:
-        try:
-            text = source_path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        if any(marker in text for marker in _SANDBOX_SOURCE_MARKERS):
-            return True
-
-    return False
+    Every suite that run includes on the runner, read the same way as a
+    targeted run reads one. An enumerated suite the runner could not resolve
+    is a StanzaError: its declarations would otherwise go unread.
+    """
+    runtest_aliases = set(declared_runtest_aliases(repo_root))
+    cache: _DirForms = {}
+    needs: set[Need] = set()
+    for suite in enumerate_suite_sources(repo_root, system=_RUNNER_SYSTEM):
+        resolved = _resolve_suite(repo_root, suite, runtest_aliases, cache)
+        if resolved is None:
+            raise StanzaError(f"{suite} is in the full run but does not resolve as a suite")
+        needs.update(_resolved_needs(repo_root, resolved, cache))
+    return frozenset(needs)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -505,15 +622,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_verify.add_argument("--repo-root", default=".", help="repository checkout root")
 
-    p_sandbox = sub.add_parser(
-        "needs-sandbox",
-        help="print true if any requested targeted suite requires the Keeper sandbox image",
+    p_needs = sub.add_parser(
+        "needs",
+        help="print NEED=true|false for each preparation the selected suites declare",
     )
-    p_sandbox.add_argument("--repo-root", default=".", help="repository checkout root")
-    p_sandbox.add_argument(
+    p_needs.add_argument("--repo-root", default=".", help="repository checkout root")
+    scope = p_needs.add_mutually_exclusive_group(required=True)
+    scope.add_argument(
         "--suites",
-        required=True,
         help="comma-separated targeted suite names (same syntax as TARGET_SUITES)",
+    )
+    scope.add_argument(
+        "--full-run",
+        action="store_true",
+        help="every suite the root @runtest runs on the Linux runner",
     )
 
     args = parser.parse_args(argv)
@@ -532,8 +654,12 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{suite_path}\t{status}")
             return 0
 
-        if args.cmd == "needs-sandbox":
-            print("true" if suites_need_sandbox(repo_root, args.suites) else "false")
+        if args.cmd == "needs":
+            needs = (
+                full_run_needs(repo_root) if args.full_run else suite_needs(repo_root, args.suites)
+            )
+            for need in Need:
+                print(f"{need.value}={'true' if need in needs else 'false'}")
             return 0
     except StanzaError as exc:
         print(f"targeted_suites: {exc}", file=sys.stderr)

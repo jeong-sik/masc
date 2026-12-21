@@ -354,7 +354,6 @@ jobs:
     if: needs.select-ocaml-suites.outputs.suites != ''
     uses: ./.github/workflows/test.yml
     with:
-      minimal: true
       suite: ${{ needs.select-ocaml-suites.outputs.suites }}
 
   type-check:

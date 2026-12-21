@@ -815,7 +815,6 @@
   test_keeper_tool_kind
   test_voice_command_descriptor_parity
   test_disk_hygiene_script
-  test_run_local_script
   test_keeper_state_machine
   test_keeper_state_machine_mermaid
   test_telemetry_unified
@@ -1167,7 +1166,6 @@
   test_keeper_tool_kind
   test_voice_command_descriptor_parity
   test_disk_hygiene_script
-  test_run_local_script
   test_keeper_state_machine
   test_keeper_state_machine_mermaid
   test_keeper_state_machine_preconditions
@@ -1254,6 +1252,15 @@
  masc.outside_text_laws
  masc.agent_core))
 
+; test_run_local_script builds the PATH a dashboard build runs under from the
+; directories holding node, pnpm, python3, git, mkdir and bash. The runner has
+; no pnpm, so the test workflow activates one when a run selects this suite and
+; names it in MASC_TEST_PNPM.
+(test
+ (name test_run_local_script)
+ (modules test_run_local_script)
+ (deps (source_tree %{workspace_root}/config/prompts) (env_var MASC_TEST_PNPM))
+ (libraries alcotest unix yojson masc.string_util masc_test_deps))
 
 (test
  (name test_keeper_tool_execute_stream_close)
@@ -2712,6 +2719,7 @@
 (test
  (name test_verification_presentation)
  (modules test_verification_presentation)
+ (deps (env_var MASC_TEST_MEDIA_TOOLS) (env_var MASC_TEST_PRESENTATION_INPUTS))
  (libraries masc_test_deps))
 (include stanzas/test_verification_collaboration_evidence.inc)
 (include stanzas/test_verification_evidence_reads.inc)
@@ -5358,6 +5366,7 @@
 (test
  (name test_verification_pdf_inspection_budgets)
  (modules test_verification_pdf_inspection_budgets)
+ (deps (env_var MASC_TEST_MEDIA_TOOLS))
  (libraries masc_test_deps))
 
 (test

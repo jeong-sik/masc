@@ -5,7 +5,8 @@
  (name test_verification_authority_tools)
  (modules test_verification_authority_tools)
  (deps fixtures/verifier-image-lookup.png fixtures/verifier-video.mp4
-  fixtures/verifier-booklet.pdf (source_tree %{workspace_root}/config/prompts))
+  fixtures/verifier-booklet.pdf (source_tree %{workspace_root}/config/prompts)
+  (env_var MASC_TEST_MEDIA_TOOLS))
  (libraries
   masc_test_deps
   ;; The producer runs on the remote_ssh profile: the fixture endpoint row is

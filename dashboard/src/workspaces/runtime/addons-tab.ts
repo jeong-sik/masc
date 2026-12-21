@@ -105,7 +105,7 @@ import { AddonWorkshop, WorkshopDetails } from './addon-workshop'
 import { AddonSetup } from './addon-setup'
 import { canWriteWorkspaceContent } from '../../core/auth'
 import { workshopEndpoint } from './addon-workshop-request'
-import { costNote, submissionNote, workshopOffer } from './addon-workshop-model'
+import { carriesReviewConsent, costNote, isReviewScope, submissionNote, workshopOffer } from './addon-workshop-model'
 import { AddonInstallationLogs } from './addon-installation-logs'
 import { isActiveMusicLane, musicCapability, refreshMusicInstallation, useMusicInstallation } from '../../api/music'
 import { MachineSpectator, machineStreamSources, type MachineStreamSource } from './machine-spectator'
@@ -662,18 +662,21 @@ export function AddonsTab(props: WorkspaceViewProps) {
         : null
   // A stopped declaration can still have grants to revoke. Media controls
   // additionally require the addressed declaration's current instance.
-  const selectionMatches = explicitTarget ?? (props.entityId === undefined
-    || (addressedDeclared && selectedModule?.installationId === props.entityId))
+  const exactWorker = !addressedDeclared && !settingsLink && props.entityId !== undefined
+    && props.entityId === selectedInstance?.instance_id
+  const selectionMatches = !showPast && (explicitTarget ?? (props.entityId === undefined || exactWorker
+    || (addressedDeclared && selectedModule?.installationId === props.entityId)))
   const playerTarget = selectionMatches && selectedModule !== null && selectedInstance !== null
-    && (explicitTarget !== null || props.entityId === undefined
+    && (explicitTarget !== null || props.entityId === undefined || exactWorker
       || addressedDeclaration?.instance_id === selectedInstance.instance_id)
   const selectedSchema = selectedAttached ? actionSchemaOf(selectedInstance?.action_schema) : null
   const offer = workshopOffer(selectedSchema)
-  const advancedSchema = offer ? offer.otherActions : selectedSchema
+  const candidateSchema = offer ? offer.otherActions : selectedSchema
+  const unsupportedConsent = carriesReviewConsent(candidateSchema)
+  const advancedSchema = unsupportedConsent || !playerTarget ? null : candidateSchema
   const routesThroughHost = selectedModule?.isWebhookPackage === true ||
     (selectedInstance?.package?.action_tool != null && (selectedModule?.webhookActions.includes(selectedInstance.package.action_tool) ?? false))
-  const workshopTarget = !showPast && !routesThroughHost && selectedModule !== null && selectedInstance !== null &&
-    (playerTarget || (explicitTarget === null && !addressedDeclared && addressedInstanceId === selectedInstance.instance_id))
+  const workshopTarget = !routesThroughHost && playerTarget
   const workshopUnavailable = !canWriteWorkspaceContent(session) ? '읽기 전용 공간에서는 이전 작업만 확인할 수 있어요.'
     : rackError ? '연결 상태를 새로 읽지 못했어요. 목록을 새로고침하세요.'
     : selectedModule?.enabled === false ? '플러그인이 꺼져 있어요. 연결과 설정에서 켤 수 있어요.'
@@ -839,7 +842,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const handleInvokeAction = async (inst: LaneAddonInstanceRow, action: Record<string, unknown>) => {
-    if (!hasAddonMemberAccess()) return
+    if (!hasAddonMemberAccess() || !playerTarget || !canWriteWorkspaceContent(authSession.peek())
+      || rackError || !isEpochCurrent(epoch) || !isServingWorker(inst) || unsupportedConsent || isReviewScope(action.confirm)) return
     const scope = workshopOffer(actionSchemaOf(inst.action_schema))?.scope
     if (scope && (action.kind === 'ask' || action.kind === 'open')) {
       if (action.kind === 'ask' || workshopUnavailable || !isEpochCurrent(epoch)) {
@@ -1351,9 +1355,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
   `
   const detailPane = html`
     <div style=${{ padding: 'var(--sp-3)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
+      ${unsupportedConsent && !routesThroughHost && html`<p role="alert">
+        외부 검토와 제출에 필요한 동의 형식을 읽을 수 없어 직접 실행을 막았습니다. 워커 버전을 확인하세요.
+      </p>`}
       ${workshopVisible && selectedInstance && offer && html`
         <${AddonWorkshop} key=${JSON.stringify([epoch, workshopEndpoint.value, selectedInstance.instance_id, selectedInstance.incarnation, offer.scope])}
-          instance=${selectedInstance} epoch=${epoch} offer=${offer} rows=${rows}
+          instance=${selectedInstance} epoch=${epoch} offer=${offer} rows=${rows} coverage=${payload?.coverage}
           enabled=${canUseAddons && workshopUnavailable === null} unavailable=${workshopUnavailable}
           refresh=${() => void loadAddons('manual')} showSettings=${() => {
             const panel = workshopPanel.current

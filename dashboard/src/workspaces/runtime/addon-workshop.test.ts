@@ -7,6 +7,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { AddonWorkshop } from './addon-workshop'
+import { libraryOf } from './addon-library'
 import { readReceipt, workshopOffer, workshopRuns, type QuestionRequest } from './addon-workshop-model'
 import { AddonsTab } from './addons-tab'
 
@@ -96,12 +97,87 @@ function consent(root: HTMLElement) {
   fireEvent.click(within(root).getByRole('button', { name: /동의하고 의뢰/ }))
 }
 
+const library = {
+  schema: 'masc.lane.library.v1', origin: 'https://wiki.example',
+  items: [{ key: '@studio/gear', title: '기어', en: 'Gear', kind: 'page' },
+    { key: 'worm-gear', title: '웜 기어', en: null, kind: 'planned' }],
+}
+const documents = { kind: 'value', lane_id: 'studio/index', observed_at: 123,
+  fields: { pages: 1, planned: 1, library } }
+
+it('keeps widget search on the selected installation and never follows an arbitrary URI', () => {
+  expect(libraryOf('other', [documents])).toBeNull()
+  expect(libraryOf('studio', [documents, documents])).toBeNull()
+  for (const changed of [{ origin: 'javascript:void(0)' }, { origin: 'https://user@wiki.example' },
+    { items: [{ ...library.items[0], key: '../elsewhere' }, library.items[1]] },
+    { items: [library.items[0], library.items[0]] }]) {
+    expect(libraryOf('studio', [{ ...documents, fields: { ...documents.fields, library: { ...library, ...changed } } }])).toBeNull()
+  }
+})
+
+it('uses a planned title as an editable draft without paying, keeps prior text and navigates to progress', () => {
+  const view = render(form([documents, row]))
+  fireEvent.input(view.getByRole('textbox'), { target: { value: '다른 질문' } })
+  fireEvent.click(view.getByRole('button', { name: '찾아보기' }))
+  const search = view.getByRole('searchbox')
+  fireEvent.input(search, { target: { value: 'GeAr' } })
+  expect(view.getByRole('link', { name: '기어' }).getAttribute('href')).toBe('https://wiki.example/@studio/gear/')
+  fireEvent.input(search, { target: { value: '웜' } })
+  expect(view.queryByRole('link', { name: '기어' })).toBeNull()
+  fireEvent.click(view.getByRole('button', { name: '웜 기어 질문 작성' }))
+  expect((view.getByRole('textbox') as HTMLTextAreaElement).value).toBe('웜 기어')
+  fireEvent.click(view.getByRole('button', { name: /진행 상황/ }))
+  expect(view.getByText(topic)).toBeTruthy()
+  fireEvent.click(view.getByRole('button', { name: '새로 만들기' }))
+  fireEvent.click(view.getByRole('button', { name: /다른 질문 이어 쓰기/ }))
+  expect((view.getByRole('textbox') as HTMLTextAreaElement).value).toBe('다른 질문')
+  expect(posts).toHaveLength(0)
+})
+
+it('keeps a search and drafts in the same session without restoring the consent step', () => {
+  const first = render(form([documents]))
+  review(first.container)
+  first.unmount()
+  const again = render(form([documents]))
+  expect((again.getByRole('textbox') as HTMLTextAreaElement).value).toBe(topic)
+  expect(again.queryByRole('button', { name: /동의하고 의뢰/ })).toBeNull()
+  fireEvent.click(again.getByRole('button', { name: '찾아보기' }))
+  fireEvent.input(again.getByRole('searchbox'), { target: { value: 'Gear' } })
+  again.unmount()
+  const returned = render(form([documents]))
+  expect((returned.getByRole('searchbox') as HTMLInputElement).value).toBe('Gear')
+  returned.rerender(form([]))
+  expect(returned.getByRole('button', { name: '목록 다시 읽기' })).toBeTruthy()
+  expect(returned.queryByRole('textbox')).toBeNull()
+  returned.rerender(form([documents]))
+  expect(returned.getByText(/이전 목록/)).toBeTruthy()
+  expect((returned.getByRole('searchbox') as HTMLInputElement).value).toBe('Gear')
+  returned.unmount()
+  bumpSessionEpoch()
+  const nextSession = render(form([documents]))
+  expect((nextSession.getByRole('textbox') as HTMLTextAreaElement).value).toBe('')
+  fireEvent.click(nextSession.getByRole('button', { name: '찾아보기' }))
+  expect((nextSession.getByRole('searchbox') as HTMLInputElement).value).toBe('')
+  expect(posts).toHaveLength(0)
+})
+
 it('matches an explicit question contract and removes only that branch from the general form', () => {
   expect(workshopOffer(schema('future_scope'))).toBeNull()
   const wrong = schema()
   wrong.oneOf[1]!.required = ['kind', 'topic']
   expect(workshopOffer(wrong)).toBeNull()
   expect(workshopOffer(schema())!.otherActions).toEqual({ type: 'object', oneOf: [schema().oneOf[0]] })
+})
+
+it.each([scope, 'external_review_only', 'future_scope'])('does not expose the generic form for an unsupported approval of %s', async permission => {
+  const unsupported = schema(permission)
+  unsupported.oneOf[1]!.properties.confirm!.enum = [permission]
+  instances = [{ ...instance, action_schema: { type: 'object', properties: { action: unsupported } } }]
+  const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+  await view.findByRole('alert')
+  expect(view.queryByTestId('addon-workshop')).toBeNull()
+  expect(view.queryByTestId('addon-action-form')).toBeNull()
+  expect(posts).toHaveLength(0)
 })
 
 it('requires an explicit confirmation on the real Add-ons tab and reads the same receipt after admission', async () => {
@@ -172,6 +248,39 @@ it('keeps unknown outcomes accessible, reconciles only matching closed work and 
   review(page.container, '회전 방향은?')
   consent(page.container)
   await waitFor(() => expect(posts).toHaveLength(2))
+})
+
+it('does not resolve an unknown receipt with another topic on the same run', async () => {
+  submit = async request => json(envelope(request, 'outcome_unknown', { run: 'one' }))
+  const page = render(form([{ ...row, fields: { ...row.fields, topic: 'another question' } }]))
+  review(page.container)
+  consent(page.container)
+  fireEvent.click(await page.findByRole('button', { name: '새 질문' }))
+  review(page.container)
+  consent(page.container)
+  expect(posts).toHaveLength(1)
+  expect(page.queryByRole('link')).toBeNull()
+  page.rerender(form([{ ...row, fields: { ...row.fields, topic: topic.normalize('NFD') } }]))
+  expect(page.getByRole('link').getAttribute('href')).toBe(progress.public_url)
+})
+
+it('keeps a review-only question open when a live publication contradicts its scope', async () => {
+  submit = async request => json(envelope(request, 'confirmed', { run: 'one' }))
+  const page = render(form([row], 'external_review_only'))
+  review(page.container)
+  consent(page.container)
+  fireEvent.click(await page.findByRole('button', { name: '새 질문' }))
+  review(page.container)
+  consent(page.container)
+  expect(posts).toHaveLength(1)
+  expect(page.queryByRole('link')).toBeNull()
+  const request = posts[0]!
+  const archived = { ...row.fields, stage: 'filed' }
+  expect(readReceipt(envelope(request, 'confirmed', archived), request).state).toBe('unverified')
+  const local = { ...archived, dry: true, publication: 'not_submitted' }
+  expect(readReceipt(envelope(request, 'confirmed', local), request))
+    .toMatchObject({ state: 'confirmed', archived: { href: null } })
+  expect(readReceipt(envelope(request, 'confirmed', { ...local, topic: 'other' }), request).state).toBe('unverified')
 })
 
 it('does not reuse an old confirmation for a changed submission scope', async () => {

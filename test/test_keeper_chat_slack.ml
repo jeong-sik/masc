@@ -2498,6 +2498,11 @@ let test_production_wiring_task_display_mode_initial_title_and_dm_derivation () 
 
 (* Of the files a tool call named, what the model made goes with the reply; a
    capture and the asker's own upload stay behind. *)
+let accept_files record files =
+  Ok (List.mapi (fun i (spec : Slack_rest_client.upload_file_spec) ->
+    record spec;
+    Printf.sprintf "F%d" (i + 1)) files)
+
 let test_tool_made_files_go_with_the_reply () =
   let tiny_png =
     Base64.decode_exn
@@ -2545,9 +2550,7 @@ let test_tool_made_files_go_with_the_reply () =
          ~send_plain:(fun ~content:_ -> Ok ())
          ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
          ~base_path
-         ~upload_file:(fun ~filename ~title:_ ~content_type:_ ~bytes:_ ->
-           uploads := filename :: !uploads;
-           Ok "F_UP")
+         ~upload_files:(accept_files (fun file -> uploads := file.filename :: !uploads))
          ~on_send_result:(fun r -> outcomes := r :: !outcomes)
          ();
        check bool "turn settled Ok" true (!outcomes = [ Ok () ]);
@@ -2587,7 +2590,7 @@ let test_local_media_delivery () =
        let voice_token = Voice_bridge_core.fresh_audio_token () in
        let audio_file = Filename.concat audio_dir (voice_token ^ ".mp3") in
        Fs_compat.save_file audio_file audio_bytes;
-       let run_with ?base_url ?on_visible_reply ~upload_file events =
+       let run_with ?base_url ?on_visible_reply ~upload_files events =
          let sent_blocks = ref [] in
          let outcomes = ref [] in
          let stream = Masc.Keeper_chat_events.create () in
@@ -2598,7 +2601,7 @@ let test_local_media_delivery () =
            ~send_blocks:(fun ~content:_ ~blocks ->
              sent_blocks := blocks @ !sent_blocks;
              Ok ())
-           ~base_path ~upload_file ?base_url ?on_visible_reply
+           ~base_path ~upload_files ?base_url ?on_visible_reply
            ~on_send_result:(fun r -> outcomes := r :: !outcomes)
            ();
          (!sent_blocks, List.rev !outcomes)
@@ -2629,9 +2632,8 @@ let test_local_media_delivery () =
        let sent = ref [] in
        let _, results =
          run_with
-           ~upload_file:(fun ~filename ~title ~content_type:_ ~bytes ->
-             sent := (filename, title, bytes) :: !sent;
-             Ok "F_REPORT")
+           ~upload_files:(accept_files (fun file ->
+             sent := (file.filename, file.title, file.bytes) :: !sent))
            [started; made named; made unnamed
            ; E.Attachment_emitted
                { attachment_id = named; role = Attachment_assistant
@@ -2643,15 +2645,52 @@ let test_local_media_delivery () =
          "mask both labels after deduplication, keep bytes and name missing files by position"
          [ "chart-[REDACTED].txt", Some "Report [REDACTED]", "one"; "file-2.txt", None, "two" ]
          (List.rev !sent);
-       let no_upload ~filename:_ ~title:_ ~content_type:_ ~bytes:_ = fail "unexpected upload" in
+       let module R = Slack_rest_client in
+       let limit = R.max_files_per_upload in
+       let names = List.init (2 * limit + 1) (fun i -> Printf.sprintf "report-%d.txt" i) in
+       let media = List.map (fun filename -> made (document ~filename filename)) names in
+       let check_grouped ?fail_at ~expected events =
+         let groups = ref [] and receipts = ref [] in
+         let upload_files files =
+           groups := List.map (fun (file : R.upload_file_spec) -> file.filename) files :: !groups;
+           match fail_at with
+           | Some (index, failure) when index = List.length !groups -> Error failure
+           | Some _ | None -> accept_files ignore files
+         in
+         let _, results = run_with ~upload_files
+             ~on_visible_reply:(fun ~answer:_ r -> receipts := r :: !receipts) events in
+         check bool "one aggregate receipt" true (!receipts = [expected]);
+         check bool "one send result" true
+           (match results, fail_at with
+            | [Ok ()], None -> true
+            | [Error err], Some (_, (R.Staging_failed expected | Sharing_failed expected)) ->
+              err = expected
+            | _ -> false);
+         List.rev !groups
+       in
+       let grouped_events = started :: media @ media @ [media_only; run_finished] in
+       let full = check_grouped ~expected:(Ok ()) grouped_events in
+       check (list int) "split at per-request bound" [limit; limit; 1] (List.map List.length full);
+       check (list string) "first appearances in reply order" names (List.concat full);
+       let lost = R.Other "interrupted" in
+       let incomplete =
+         check_grouped ~fail_at:(2, R.Sharing_failed lost)
+           ~expected:(Error Connector_laws.Possibly_visible) grouped_events
+       in
+       check (list (list string)) "do not resend neighbours or discard later files" full incomplete;
+       let one_group = [started; made named; media_only; run_finished] in
+       ignore (check_grouped ~fail_at:(1, R.Staging_failed lost)
+                 ~expected:(Error Connector_laws.Nothing_visible) one_group : string list list);
+       ignore (check_grouped ~fail_at:(1, R.Sharing_failed lost)
+                 ~expected:(Error Connector_laws.Possibly_visible) one_group : string list list);
+       let no_upload _ = fail "unexpected upload" in
        let base_url = "https://masc.example.com" in
        let uploads = ref [] in
        let local_url = Attachment_store.url_of_id meta.id in
        let blocks, outcomes =
          run_with
-           ~upload_file:(fun ~filename ~title:_ ~content_type ~bytes ->
-             uploads := (filename, content_type, String.length bytes) :: !uploads;
-             Ok "F_UP")
+           ~upload_files:(accept_files (fun file ->
+             uploads := (file.filename, file.content_type, String.length file.bytes) :: !uploads))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r1"; thread_id = "t1" }
            ; Masc.Keeper_chat_events.Image_block
                { url = local_url; caption = Some "Chart" }
@@ -2708,9 +2747,8 @@ let test_local_media_delivery () =
        let sent = ref [] in
        let _, spoken_outcomes =
          run_with ~base_url
-           ~upload_file:(fun ~filename ~title:_ ~content_type ~bytes ->
-             sent := (filename, content_type, bytes) :: !sent;
-             Ok "F_VOICE")
+           ~upload_files:(accept_files (fun file ->
+             sent := (file.filename, file.content_type, file.bytes) :: !sent))
            [ started; made clip
            ; E.Audio_block
                { token = voice_token; mime = "audio/mpeg"; message_text = "voice"; duration_sec = None }
@@ -2729,9 +2767,10 @@ let test_local_media_delivery () =
          let attempted = ref [] in
          let blocks, results =
            run_with ~base_url
-             ~upload_file:(fun ~filename ~title:_ ~content_type:_ ~bytes:_ ->
-               attempted := filename :: !attempted;
-               Error failure)
+             ~upload_files:(fun files ->
+               attempted := List.map (fun (file : Slack_rest_client.upload_file_spec) ->
+                 file.filename) files :: !attempted;
+               Error (Slack_rest_client.Sharing_failed failure))
              [ started
              ; E.Image_block { url = base_url ^ local_url; caption = Some "Chart" }
              ; E.Audio_block
@@ -2741,7 +2780,7 @@ let test_local_media_delivery () =
              ; run_finished ]
          in
          check bool "share error survives text delivery" true (results = [Error failure]);
-         check (list string) "one attempt per file" ["chart.png"; "voice.mp3"] (List.rev !attempted);
+         check (list (list string)) "one share attempt" [["chart.png"; "voice.mp3"]] (List.rev !attempted);
          check bool "no private image block or public playback token" false
            (List.exists (fun block ->
               let json = json_string block in
@@ -2749,8 +2788,8 @@ let test_local_media_delivery () =
          [refusal; unanswered];
        let rel_fallback_blocks, rel_fallback_outcomes =
          run_with
-           ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
-             Error (Slack_rest_client.refusal_of_code "missing_scope"))
+           ~upload_files:(fun _ ->
+             Error Slack_rest_client.(Sharing_failed (refusal_of_code "missing_scope")))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r2b"; thread_id = "t2b" }
            ; Masc.Keeper_chat_events.Image_block
                { url = local_url; caption = Some "Relative only" }
@@ -2765,8 +2804,8 @@ let test_local_media_delivery () =
             rel_fallback_blocks);
        let _media_only_blocks, media_only_outcomes =
          run_with
-           ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
-             Error (Slack_rest_client.refusal_of_code "missing_scope"))
+           ~upload_files:(fun _ ->
+             Error Slack_rest_client.(Sharing_failed (refusal_of_code "missing_scope")))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r2c"; thread_id = "t2c" }
            ; Masc.Keeper_chat_events.Attachment_emitted
                { attachment_id = meta.id
@@ -2782,14 +2821,12 @@ let test_local_media_delivery () =
          (media_only_outcomes
           = [ Error (Slack_rest_client.refusal_of_code "missing_scope") ]);
        (* 3. External URL (including matching path on a foreign host) stays a URL
-          block without reading the local attachment store or calling upload_file,
+          block without reading the local attachment store or calling upload_files,
           and audio traversal tokens never resolve outside the audio directory. *)
        let ext_uploads = ref 0 in
        let ext_blocks, ext_outcomes =
          run_with ~base_url:"https://masc.example.com"
-           ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
-             incr ext_uploads;
-             Ok "F_EXT")
+           ~upload_files:(accept_files (fun _ -> incr ext_uploads))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r3"; thread_id = "t3" }
            ; Masc.Keeper_chat_events.Image_block
                { url = "https://example.com/remote.png"; caption = None }
@@ -2809,7 +2846,7 @@ let test_local_media_delivery () =
        in
        check bool "a malformed clip has no successful delivery" true
          (match ext_outcomes with [Error (Slack_rest_client.Other _)] -> true | _ -> false);
-       check int "external URLs and traversal tokens never call upload_file" 0
+       check int "external URLs and traversal tokens never call upload_files" 0
          !ext_uploads;
        check bool "external image stays URL block" true
          (List.exists
@@ -2823,9 +2860,10 @@ let test_local_media_delivery () =
        let merged_titles = ref [] in
        let merged_blocks, merged_outcomes =
          run_with ~base_url:"https://masc.example.com"
-           ~upload_file:(fun ~filename:_ ~title ~content_type:_ ~bytes:_ ->
-             merged_titles := title :: !merged_titles;
-             Error (Slack_rest_client.refusal_of_code "missing_scope"))
+           ~upload_files:(fun files ->
+             List.iter (fun (file : Slack_rest_client.upload_file_spec) ->
+               merged_titles := file.title :: !merged_titles) files;
+             Error Slack_rest_client.(Sharing_failed (refusal_of_code "missing_scope")))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r4"; thread_id = "t4" }
            ; Masc.Keeper_chat_events.Attachment_emitted
                { attachment_id = meta.id
@@ -2862,9 +2900,7 @@ let test_local_media_delivery () =
        let other_uploads = ref 0 in
        let other_blocks, other_outcomes =
          run_with ~base_url:"https://masc.example.com"
-           ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
-             incr other_uploads;
-             Ok "F_LEAK")
+           ~upload_files:(accept_files (fun _ -> incr other_uploads))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r5"; thread_id = "t5" }
            ; Masc.Keeper_chat_events.Attachment_emitted
                { attachment_id = other_meta.id
@@ -2910,9 +2946,7 @@ let test_local_media_delivery () =
        let blocked_uploads = ref 0 in
        let blocked_blocks, blocked_outcomes =
          run_with ~base_url:"https://masc.example.com"
-           ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
-             incr blocked_uploads;
-             Ok "F_BLOCKED")
+           ~upload_files:(accept_files (fun _ -> incr blocked_uploads))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r6"; thread_id = "t6" }
            ; Masc.Keeper_chat_events.Attachment_emitted
                { attachment_id = tool_capture_meta.id
@@ -2951,9 +2985,7 @@ let test_local_media_delivery () =
        let localhost_uploads = ref 0 in
        let _localhost_blocks, localhost_outcomes =
          run_with ~base_url:"http://localhost:8935"
-           ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
-             incr localhost_uploads;
-             Ok "F_LOCAL")
+           ~upload_files:(accept_files (fun _ -> incr localhost_uploads))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r7"; thread_id = "t7" }
            ; Masc.Keeper_chat_events.Image_block
                { url = "http://localhost:8935" ^ local_url; caption = Some "Local" }
@@ -2970,7 +3002,7 @@ let test_local_media_delivery () =
            ; media_ref = local_url; response = { response_generation = 0; response_scope = 0 } } in
        let held = [started; made meta.id; delta; link_block] in
        let control tail =
-         let blocks, outcomes = run_with ~base_url ~upload_file:no_upload
+         let blocks, outcomes = run_with ~base_url ~upload_files:no_upload
              (held @ tail @ [run_finished]) in
          check bool "control turn settles once" true (outcomes = [Ok ()]);
          blocks
@@ -2998,7 +3030,7 @@ let test_local_media_delivery () =
          List.iter (fun (details, body) ->
            let receipts = ref [] in
            let blocks, outcomes =
-             run_with ~base_url ~upload_file:no_upload
+             run_with ~base_url ~upload_files:no_upload
                ~on_visible_reply:(fun ~answer result ->
                  receipts := (Option.is_some answer, Result.is_ok result) :: !receipts)
                [started; event; details; run_finished]

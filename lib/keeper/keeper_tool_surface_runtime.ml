@@ -1591,8 +1591,12 @@ module Make (Gate : GATE) = struct
                  in
                  question_open && authorize_slack_tool ~keeper:meta.name ~token ~continuation_channel ()
                in
+               let cancelled = ref (match prepared_files, slack_files_send with
+                 | _ :: _, None -> External_activity.Not_sent
+                 | [], _ | _ :: _, Some _ -> Unconfirmed)
+               in
                let send_result =
-                 sending ~stopped:(fun () -> observe Unconfirmed) @@ fun () ->
+                 sending ~stopped:(fun () -> observe !cancelled) @@ fun () ->
                  match prepared_files with
                  | [] ->
                    (match slack_send, question_token with
@@ -1635,19 +1639,15 @@ module Make (Gate : GATE) = struct
                            ~files:prepared_files
                          |> Result.map (fun ids -> List.nth_opt ids 0))
                     | None ->
-                      Result.map
-                        (fun token ->
-                           Slack_rest_client.upload_files ~authorize:(authorize token)
-                             ?clock:(Eio_context.get_clock_opt ())
-                             ~timeout_sec:(Env_config_slack.upload_timeout_sec ())
-                             ~token
-                             ~channel_id
-                             ?thread_ts
-                             ~message
-                             ~files:prepared_files
-                             ()
-                           |> Result.map (fun ids -> List.nth_opt ids 0))
-                        (validated_token ()))
+                      Result.bind (validated_token ()) (fun token ->
+                        match Slack_rest_client.upload_files ~authorize:(authorize token)
+                                ~on_sharing:(fun () -> cancelled := Unconfirmed)
+                                ?clock:(Eio_context.get_clock_opt ())
+                                ~timeout_sec:(Env_config_slack.upload_timeout_sec ())
+                                ~token ~channel_id ?thread_ts ~message ~files:prepared_files () with
+                        | Error (Staging_failed error) -> Error (Keeper_chat_slack.keeper_reason error)
+                        | Error (Sharing_failed error) -> Ok (Error error)
+                        | Ok ids -> Ok (Ok (List.nth_opt ids 0))))
                in
                (match send_result with
                 | Error detail ->

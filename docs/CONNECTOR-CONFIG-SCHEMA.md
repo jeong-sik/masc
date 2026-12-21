@@ -691,8 +691,18 @@ sends the binary content and calls
 [`files.completeUploadExternal`](https://docs.slack.dev/reference/methods/files.completeUploadExternal/).
 The final request can include at most one of `blocks` and `initial_comment`.
 Automatic media uploads can omit both. Each step checks current authority.
-A message arriving without its required file counts as incomplete delivery.
-Check what actually arrived before attempting another post.
+MASC groups generated files in first-appearance order within one reply's
+byte budget. Each group uses one completion request subject to
+`Slack_rest_client.max_files_per_upload`. An explicit approved post remains
+one request for its entire file list. Both paths apply the Keeper's masking
+policy to upload names. Automatic captions use the policy at settlement.
+
+A reservation or binary transfer alone cannot publish to the channel.
+Confirmation requires every reserved file ID exactly once. A lost completion
+response leaves the share unconfirmed. Never replay a whole group on that
+basis. Check the thread for delivered files and resolve only verified gaps.
+A media-only reply needs all its groups. The text of an ordinary answer has
+its own delivery result even if an additional upload failed.
 
 #### Ratings
 

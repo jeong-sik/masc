@@ -921,6 +921,56 @@ let test_ambiguous_slack_responses () =
   let error = R.Http_status { code = 502; body = "private-data" } in
   check string "status only" "http 502" (Format.asprintf "%a" R.pp_error error)
 
+let test_upload_staging_and_sharing () =
+  let module T = R.For_testing in
+  let file name : R.upload_file_spec =
+    { filename = name; title = Some name; content_type = "text/plain"; bytes = name }
+  in
+  let one = file "one" and two = file "two" in
+  let log = ref [] in
+  let run ?(repeat = false) ?(fail_transfer = false) ?(lost = false) files =
+    log := [];
+    let add name = log := name :: !log in
+    let reserve (spec : R.upload_file_spec) =
+      add ("reserve " ^ spec.filename);
+      Ok { R.file_id = if repeat then "F1" else "F" ^ spec.filename; upload_url = spec.filename }
+    and transfer ~upload_url (spec : R.upload_file_spec) =
+      check string "the matching upload URL" spec.filename upload_url;
+      add ("transfer " ^ spec.filename);
+      if fail_transfer then Error (R.Other "interrupted transfer") else Ok ()
+    and complete refs =
+      add "share";
+      let titles = List.map (fun (entry : R.completed_file_ref) -> entry.title) refs in
+      check (list (option string)) "titles in input order" [Some "one"; Some "two"] titles;
+      if lost then Error (R.Other "lost confirmation")
+      else Ok (List.map (fun (entry : R.completed_file_ref) -> entry.file_id) refs)
+    in
+    T.run_upload ~channel_id:"C1" ~files ~reserve ~transfer ~complete
+  in
+  let staged = function Error (R.Staging_failed _) -> true | Ok _ | Error _ -> false in
+  check bool "validate the entire batch first" true (staged (run [one; file ""]));
+  check (list string) "no request" [] !log;
+  check bool "aborted binary transfer is not a share" true
+    (staged (run ~fail_transfer:true [one; two]));
+  check (list string) "no finalization" ["reserve one"; "transfer one"] (List.rev !log);
+  check bool "block repeated reservation before the next POST" true
+    (staged (run ~repeat:true [one; two]));
+  check (list string) "no second transfer or completion"
+    ["reserve one"; "transfer one"; "reserve two"] (List.rev !log);
+  check bool "confirmation can be lost only after sharing" true
+    (match run ~lost:true [one; two] with
+     | Error (R.Sharing_failed (R.Other _)) -> true
+     | Ok _ | Error _ -> false);
+  let expected = ["reserve one"; "transfer one"; "reserve two"; "transfer two"; "share"] in
+  check (list string) "complete only once even if unanswered" expected (List.rev !log);
+  check bool "one result per file" true (run [one; two] = Ok ["Fone"; "Ftwo"]);
+  check (list string) "two transfers share one completion" expected (List.rev !log);
+  let invalid = file "" in
+  match R.upload_groups [ one; invalid; two ] with
+  | [Connector_laws.Upload_batch (left, []); Upload_refused (middle, _); Upload_batch (right, [])] ->
+    check bool "retain valid neighbours" true (left = one && middle = invalid && right = two)
+  | _ -> fail "invalid file did not stay at its original position"
+
 let test_edit_message_request_and_response () =
   let blocks =
     Slack_tool_approval.settled_blocks ~tool_call_name:"keeper_shell"
@@ -1112,7 +1162,11 @@ let test_withdrawn_delivery_stops_at_the_transport () =
     (withdrawn (R.send_message ~authorize ~token ~channel_id ~text:"reply" ()));
   check bool "blocks" true (withdrawn (R.post_message_body ~authorize ~token "{}"));
   check bool "initiate upload" true
-    (withdrawn (R.upload_file ~authorize ~token ~channel_id ~filename:"answer.txt" ~bytes:"reply" ()));
+    (match R.upload_files ~authorize ~token ~channel_id
+             ~files:[ { filename = "answer.txt"; title = None
+                      ; content_type = "text/plain"; bytes = "reply" } ] () with
+     | Error (R.Staging_failed R.Delivery_withdrawn) -> true
+     | Ok _ | Error _ -> false);
   check bool "file details" true (withdrawn (R.files_info ~authorize ~token ~file_id:"F1" ()));
   check bool "private file" true
     (withdrawn (R.download_private_file ~authorize ~token
@@ -1255,6 +1309,8 @@ let () =
             test_upload_step3_complete_builder_and_parser;
           test_case "exact request coverage and order" `Quick
             test_upload_receipts_cover_exactly_the_reservations;
+          test_case "staging and sharing have distinct failure evidence" `Quick
+            test_upload_staging_and_sharing;
           test_case "ambiguous responses grant no retry" `Quick
             test_ambiguous_slack_responses;
           test_case "step 3 message is a comment or blocks" `Quick

@@ -1072,7 +1072,7 @@ let adapter_loop_with_transport
     ?(session_closed = fun () -> false)
     ?now
     ?base_path
-    ?upload_file
+    ?upload_files
     ?base_url
     ?(on_visible_reply = fun ~answer:_ _ -> ()) ?(on_send_result = fun _ -> ()) () =
   (* Evidence is for the complete conversation write, not just the final
@@ -1220,15 +1220,10 @@ let adapter_loop_with_transport
     media_error := None
   in
   let queue_media item =
-    match Reply_media.add ~max_files:Slack_rest_client.max_files_per_upload !acc_media item with
+    match Reply_media.add !acc_media item with
     | Ok batch -> acc_media := batch
-    | Error limit ->
-      let detail =
-        match limit with
-        | Reply_media.File_count -> "Slack reply exceeded its file count"
-        | Total_bytes -> "Slack reply exceeded its total file budget"
-      in
-      remember_media_error (Other detail)
+    | Error Reply_media.Total_bytes ->
+      remember_media_error (Other "Slack reply exceeded its total file budget")
   in
   let resolve_file load =
     match base_path with
@@ -1257,26 +1252,34 @@ let adapter_loop_with_transport
       | Some base_path -> Reply_media.items ~base_path ~keeper_name !acc_media
     in
     acc_media := Reply_media.empty;
-    match upload_file, items with
-    | _, [] -> false
-    | None, _ :: _ ->
-      remember_media_error (Other "upload transport unavailable");
-      false
-    | Some upload, _ :: _ ->
-      List.fold_left
-        (fun uploaded (item : Reply_media.item) ->
-          match observe_post
-                  (upload ~filename:item.filename ~title:item.title
-                     ~content_type:item.content_type ~bytes:item.bytes) with
-          | Ok _ -> true
-          | Error err ->
-            (* Even a definite refusal cannot make a private attachment
-               URL readable by Slack. An unanswered share may have landed. *)
-            Log.Keeper.warn "keeper_chat_slack: file upload failed (%s)"
-              (Format.asprintf "%a" pp_error err);
-            remember_media_error err;
-            uploaded)
-        false items
+    let spec (item : Reply_media.item) : Slack_rest_client.upload_file_spec =
+      { filename = item.filename; title = item.title
+      ; content_type = item.content_type; bytes = item.bytes }
+    in
+    let send = function
+      | Connector_laws.Upload_refused (_, error) ->
+        Error (Slack_rest_client.Staging_failed error)
+      | Upload_batch (first, rest) ->
+        match upload_files with
+        | None -> Error (Slack_rest_client.Staging_failed (Other "upload transport unavailable"))
+        | Some share -> share (first :: rest)
+    in
+    let record uploaded group =
+      let result =
+        match send group with
+        | Ok ids -> observe_post (Ok ids)
+        | Error (Slack_rest_client.Sharing_failed error) -> observe_post (Error error)
+        | Error (Slack_rest_client.Staging_failed error) -> Error error
+      in
+      match result with
+      | Ok _ -> true
+      | Error error ->
+        Log.Keeper.warn "keeper_chat_slack: file delivery failed (%s)"
+          (Format.asprintf "%a" pp_error error);
+        remember_media_error error;
+        uploaded
+    in
+    List.map spec items |> Slack_rest_client.upload_groups |> List.fold_left record false
   in
   let ownership = ref (Keeper_chat_response_ownership.create ()) in
   let awaiting_approval = ref false in
@@ -2421,6 +2424,13 @@ let adapter_loop_with_transport
           | Error _, _ | Ok (), None -> result
         in
         settle_delivery delivery;
+        (* A media-only answer needs all its files. For a text answer keep
+           the text receipt independent of any missing supplementary file. *)
+        let result =
+          match final.projection with
+          | Some Keeper_chat_blocks.Connector_no_visible_reply | None -> delivery
+          | Some (Connector_text _ | Connector_status _) -> result
+        in
         (* Only text the channel received in full names the answer; a failed
            or partial send reports its result without it. *)
         (if visible then
@@ -2730,15 +2740,14 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
       , fun () -> clear_session_closed ~keeper_name ~channel_id:channel ~thread_ts )
     | None -> (fun () -> false), fun () -> ()
   in
-  let upload_file =
+  let upload_files =
     match base_path with
     | None -> None
     | Some _ ->
-      Some
-        (fun ~filename ~title ~content_type ~bytes ->
-           Slack_rest_client.upload_file ~authorize ~clock
-             ~timeout_sec:(Env_config_slack.upload_timeout_sec ()) ~token
-             ~channel_id:channel ?thread_ts ?title ~content_type ~filename ~bytes ())
+      Some (fun files ->
+        Slack_rest_client.upload_files ~authorize ~clock
+          ~timeout_sec:(Env_config_slack.upload_timeout_sec ()) ~token
+          ~channel_id:channel ?thread_ts ~files ())
   in
   let set_activity_status =
     match thread_ts with
@@ -2800,7 +2809,7 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
       ~post_approval ~update_approval ~approval_context:{ channel_id = channel; thread_ts }
       ~keeper_name ~mentionable ~extra_mentionable ~events ?set_activity_status
       ~session_closed
-      ?base_path ?upload_file ?base_url ?on_visible_reply ?on_send_result ())
+      ?base_path ?upload_files ?base_url ?on_visible_reply ?on_send_result ())
 
 module For_testing = struct
   type nonrec stream_transport = stream_transport =
@@ -2840,7 +2849,7 @@ module For_testing = struct
   let adapter_loop ~keeper_name ?(mentionable = []) ?extra_mentionable ~events
       ?stream_transport ~send_plain
       ~send_blocks ?post_approval ?update_approval ?approval_channel_id
-      ?set_activity_status ?session_closed ?now ?base_path ?upload_file
+      ?set_activity_status ?session_closed ?now ?base_path ?upload_files
       ?base_url ?on_visible_reply ?on_send_result () =
     let approval_context =
       Option.map
@@ -2851,5 +2860,5 @@ module For_testing = struct
       ~events ?stream_transport
       ~send_plain ~send_blocks ~post_approval:(fun () -> post_approval) ?update_approval
       ?approval_context ?set_activity_status ?session_closed ?now ?base_path
-      ?upload_file ?base_url ?on_visible_reply ?on_send_result ()
+      ?upload_files ?base_url ?on_visible_reply ?on_send_result ()
 end

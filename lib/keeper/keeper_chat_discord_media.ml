@@ -39,7 +39,6 @@ let once t key f =
 let add_file t item =
   match Media.add t.files item with
   | Ok files -> t.files <- files; t.prepared <- None
-  | Error File_count -> queue t (refuse "file count exceeds the Discord message limit")
   | Error Total_bytes -> queue t (refuse "reply files exceed the local byte limit")
 
 let resolve_file t load =

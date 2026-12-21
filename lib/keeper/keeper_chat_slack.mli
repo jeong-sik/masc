@@ -349,12 +349,9 @@ module For_testing : sig
     ?session_closed:(unit -> bool) ->
     ?now:(unit -> float) ->
     ?base_path:string ->
-    ?upload_file:
-      (filename:string ->
-       title:string option ->
-       content_type:string ->
-       bytes:string ->
-       (string, error) result) ->
+    ?upload_files:
+      (Slack_rest_client.upload_file_spec list ->
+       (string list, Slack_rest_client.upload_failure) result) ->
     ?base_url:string ->
     ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, Connector_laws.failed_reply) result -> unit) ->
     ?on_send_result:((unit, error) result -> unit) ->

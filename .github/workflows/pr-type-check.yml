@@ -51,6 +51,19 @@ name: PR type-check (dune build @check)
 # at its top, like `type-check`. Requiring it in the main ruleset is the
 # second stage, done once a pull request outside the filter shows the skipped
 # context.
+#
+# 2026-12-21: the `graphql-schema-check` job (operator request in the GraphQL
+# Hive session; RFC the-registry-knows-who-reads-each-field §3.3). When the
+# decision script answers `graphql-schema` true, the job sends the merge
+# commit's `schema.graphql` to Hive's `schema:check`, which compares it with
+# the schema the running server published and lists each change. Once the
+# server reports usage (the RFC's layer 3), Hive also names the operations and
+# clients a breaking change would break. It is not
+# required: masc deletes old fields on purpose, so a breaking change turns the
+# job red for the pull request's reviewer to read, and an intended hard cut is
+# approved in Hive. A pull request from a fork cannot read the check token and
+# shows the job skipped. A native stack is checked at its top, like
+# `type-check`.
 on:
   # workflow_dispatch lets a maintainer re-check a branch on demand, and is the
   # only way to time this job without opening a throwaway source change.
@@ -96,6 +109,7 @@ jobs:
       dashboard_since: ${{ steps.filter.outputs.dashboard_since }}
       rocq: ${{ steps.filter.outputs.rocq }}
       radio_web: ${{ steps.filter.outputs.radio_web }}
+      graphql_schema: ${{ steps.filter.outputs.graphql_schema }}
     steps:
       # No checkout and no REST call. The file list is the difference between
       # the pull request's merge commit and its first parent (the base branch,
@@ -133,6 +147,9 @@ jobs:
             echo "src=true" >> "$GITHUB_OUTPUT"
             echo "rocq=true" >> "$GITHUB_OUTPUT"
             echo "radio_web=true" >> "$GITHUB_OUTPUT"
+            # The Hive check groups its result under the pull request number
+            # (--contextId), which a dispatch does not have.
+            echo "graphql_schema=false" >> "$GITHUB_OUTPUT"
             case "${DISPATCH_DASHBOARD_SINCE:-}" in
               "") ;;
               *)
@@ -182,6 +199,12 @@ jobs:
             *) echo "unexpected radio-web answer from the decision script: $radio_web" >&2; exit 1 ;;
           esac
           echo "radio_web=$radio_web" >> "$GITHUB_OUTPUT"
+          graphql_schema="$(python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA" --answer graphql-schema)"
+          case "$graphql_schema" in
+            true|false) ;;
+            *) echo "unexpected graphql-schema answer from the decision script: $graphql_schema" >&2; exit 1 ;;
+          esac
+          echo "graphql_schema=$graphql_schema" >> "$GITHUB_OUTPUT"
           since="$(python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA" --answer dashboard-since)"
           if [ "$since" = none ]; then
             since=""
@@ -451,6 +474,80 @@ jobs:
           name: rocq-verification-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rocq/verified.json
           if-no-files-found: error
+
+  graphql-schema-check:
+    needs: [changes]
+    # Skipped when the schema does not change, and for a pull request from a
+    # fork: it cannot read the check token (see the 2026-12-21 header note).
+    if: >-
+      needs.changes.outputs.graphql_schema == 'true'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    # One install and one request, which the CLI gives 55 seconds
+    # (dist/commands/schema/check.js:279).
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      # The one place the CLI version is named. Read on 2026-12-21: 0.70.2 is
+      # the latest release, npm shasum 31e1a18af30dff4d69f2c87d05935ece3998c00c.
+      HIVE_CLI_VERSION: 0.70.2
+    steps:
+      # The pull_request checkout is the merge commit; the check needs one
+      # file of it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: schema.graphql
+          sparse-checkout-cone-mode: false
+
+      # The CLI asks for node >=22.23.5 (package.json:18).
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      # No package in the 0.70.2 tree has an install script (checked on
+      # 2026-12-21, 307 packages), so none runs here.
+      - name: Install the Hive CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/hive-cli" --no-save --ignore-scripts --no-audit --no-fund \
+            "@graphql-hive/cli@${HIVE_CLI_VERSION}"
+
+      # Flags, read in @graphql-hive/cli 0.70.2 dist/commands/schema/check.js:
+      # - the token comes from the HIVE_TOKEN environment variable when no
+      #   flag names it (:191-197; dist/base-command.js:91-100), so it is in
+      #   no argument list;
+      # - --target takes the target UUID or its slug (:165-170, :446-450);
+      # - --contextId groups the checks of one pull request, so an approval
+      #   in Hive carries to its next push (:266, :443-445);
+      # - --commit and --author are sent only together (:205, :254, :260-264,
+      #   :432-436);
+      # - the endpoint is the CLI's default, https://app.graphql-hive.com/graphql
+      #   (dist/helpers/config.js:28);
+      # - an invalid check exits non-zero (SchemaCheckFailedError, :293).
+      # GitHub masks both secret values wherever they appear in the log.
+      - name: Compare schema.graphql with the published schema
+        env:
+          HIVE_TOKEN: ${{ secrets.HIVE_CHECK_TOKEN }}
+          HIVE_CHECK_TARGET: ${{ secrets.HIVE_CHECK_TARGET }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${HIVE_TOKEN:-}" ] || [ -z "${HIVE_CHECK_TARGET:-}" ]; then
+            echo "HIVE_CHECK_TOKEN or HIVE_CHECK_TARGET is not set; the operator adds both (RFC the-registry-knows-who-reads-each-field, stage 0)" >&2
+            exit 1
+          fi
+          "$RUNNER_TEMP/hive-cli/node_modules/.bin/hive" schema:check schema.graphql \
+            --target "$HIVE_CHECK_TARGET" \
+            --contextId "pr-$PR_NUMBER" \
+            --commit "$HEAD_SHA" \
+            --author "$PR_AUTHOR"
 
   dashboard:
     needs: [changes]

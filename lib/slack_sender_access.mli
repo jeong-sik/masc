@@ -175,3 +175,12 @@ val decide_presser
 
 (** No access on a disconnected app or a changed installation. *)
 val installed_workspace : Authz_zone.trusted -> keeper:string -> string option
+
+val may_post_approval
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> app_workspace:string option
+  -> Keeper_continuation_channel.t
+  -> bool
+(** Tool approval details can be posted only in the registered owner's DM
+    with this Operator Keeper's live app. Check anew at prompt time. *)

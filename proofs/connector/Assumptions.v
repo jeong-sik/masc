@@ -31,3 +31,5 @@ Print Assumptions no_replay_advice.
 Print Assumptions preserve_commit.
 Print Assumptions effects_associate.
 Print Assumptions no_uncertainty_loss.
+Print Assumptions issue_coverage.
+Print Assumptions private_owner_only.

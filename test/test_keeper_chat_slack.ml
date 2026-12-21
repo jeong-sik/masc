@@ -2352,16 +2352,25 @@ let test_local_media_delivery () =
            ~base_dir:base_path ~keeper:feedback_keeper ~audio_file []
        in
        let clip = Yojson.Safe.Util.(spoken |> member "attachment_id" |> to_string) in
+       (match Attachment_store.get_meta store ~id:clip with
+        | Ok (Some stored) ->
+          check (option string) "attachment metadata omits the playback token"
+            (Some "voice.mp3") stored.filename
+        | Ok None -> fail "voice tool did not persist its clip"
+        | Error detail -> fail (Attachment_store.get_error_to_string detail));
        let sent = ref [] in
        let _, spoken_outcomes =
          run_with ~base_url
            ~upload_file:(fun ~filename ~title:_ ~content_type ~bytes ->
              sent := (filename, content_type, bytes) :: !sent;
              Ok "F_VOICE")
-           [started; made clip; media_only; run_finished]
+           [ started; made clip
+           ; E.Audio_block
+               { token = voice_token; mime = "audio/mpeg"; message_text = "voice"; duration_sec = None }
+           ; media_only; run_finished ]
        in
        check bool "voice-only delivery succeeds" true (spoken_outcomes = [Ok ()]);
-       check (list (triple string string string)) "the upload never names a playback token"
+       check (list (triple string string string)) "one recording, one upload without the playback token"
          ["voice.mp3", "audio/mpeg", audio_bytes] !sent;
        (* A share can have reached Slack even when its response was lost.
           Neither kind of failure permits advertising a private local URL. *)

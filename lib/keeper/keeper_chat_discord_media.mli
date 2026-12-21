@@ -1,5 +1,6 @@
-(** Rich payload of one selected attempt. Nothing is posted before
-    settlement, and the next attempt starts with an empty payload. *)
+(** Rich payload of one selected attempt. The adapter sends these writes
+    at [Run_finished] before reporting the delivery result. A new attempt
+    starts with an empty payload. *)
 type t
 
 type destination =

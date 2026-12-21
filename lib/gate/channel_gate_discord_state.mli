@@ -348,8 +348,9 @@ val preflight_files :
   content:string -> ?reply_to_message_id:string -> mention_user_ids:string list ->
   files:Discord_rest_client.upload_metadata * Discord_rest_client.upload_metadata list ->
   unit -> (unit, string) result
-(** Compute the same chunk split and file-bearing request as {!send_files}.
-    Refuse an impossible final part before posting a prefix. *)
+(** Check the complete caption for valid UTF-8 and compute the same chunk
+    split and file-bearing request as {!send_files}. Refuse an impossible
+    final part before posting a prefix. *)
 
 val send_files :
   authorize:(unit -> bool) ->
@@ -395,8 +396,9 @@ val send_voice_message :
   clip:Discord_rest_client.voice_clip ->
   unit ->
   (string, post_error) result
-(** Post [content] as {!send_message} does, then [clip] as a voice message
-    of its own: Discord allows no content on a voice message. The reply
+(** Validate [content] as UTF-8 before posting any text, then post [content]
+    as {!send_message} does and [clip] as a voice message of its own.
+    Discord allows no content on a voice message. The reply
     reference goes on the first text chunk. Returns the voice message's id.
     A voice message that fails after the text returns
     [Voice_failed_after_text] with the text's id. *)

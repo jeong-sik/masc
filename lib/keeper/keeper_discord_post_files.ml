@@ -105,13 +105,13 @@ let with_figures ?reply_to_message_id ?(mention_user_ids = []) ~content attachme
     match uploads @ answer.files with
     | [] -> answer.content, None
     | first :: rest ->
-      if answer.files = [] then answer.content, attachments
-      else
-        let files = Rest.metadata_of_upload first, List.map Rest.metadata_of_upload rest in
-        match Channel.preflight_files ~content:answer.content ?reply_to_message_id
-                ~mention_user_ids ~files () with
-        | Ok () -> answer.content, Some (Channel.Uploads (first, rest))
-        | Error _ -> content, attachments
+      (* Padding an inline table can grow the multipart body even when the
+         projection adds no files. Check the exact file-bearing part. *)
+      let files = Rest.metadata_of_upload first, List.map Rest.metadata_of_upload rest in
+      match Channel.preflight_files ~content:answer.content ?reply_to_message_id
+              ~mention_user_ids ~files () with
+      | Ok () -> answer.content, Some (Channel.Uploads (first, rest))
+      | Error _ -> content, attachments
   in
   match attachments with
   | Some (Channel.Voice _) -> content, attachments
@@ -201,7 +201,9 @@ let promoted ~base_path files =
 let validate_uploads ~base_path ~content ?reply_to_message_id ~mention_user_ids files =
   let open Result.Syntax in
   match files with
-  | Keeper_surface_post.Text_only | Voice_message _ -> Ok ()
+  | Keeper_surface_post.Text_only | Voice_message _ ->
+    if String.is_valid_utf_8 content then Ok ()
+    else Error "Discord content must be valid UTF-8"
   | Files (first, rest) ->
     let store = Attachment_store.create ~base_path in
     let metadata id =

@@ -488,8 +488,8 @@ val preflight_files :
   ?content:string -> ?reply_to_message_id:string ->
   ?allowed_user_mentions:string list -> files:upload_metadata * upload_metadata list ->
   unit -> (unit, string) result
-(** Validate the final file-bearing part from metadata, including framing
-    and a fresh nonce. No body is assembled. *)
+(** Validate the final file-bearing part from metadata, including UTF-8
+    content, framing and a fresh nonce. No body is assembled. *)
 
 val prepare_files :
   channel_id:string -> ?content:string -> ?reply_to_message_id:string ->
@@ -745,7 +745,7 @@ val parse_response :
   unit ->
   (string, error) result
 (** Classifies a Discord HTTP response:
-    - 2xx with JSON object containing [id] string  → [Ok id]
+    - 2xx with [id] as a decimal {!snowflake} string → [Ok id]
     - 2xx with body shape mismatch                 → [Error (Other _)]
     - non-2xx with Discord error envelope          → [Error (Discord_api _)]
     - non-2xx without that envelope                → [Error (Http_status _)] *)

@@ -106,9 +106,10 @@
 :where(:not(pre) > code) {
   background: var(--bg-2);
   color: var(--fg-1);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-2);
   border-radius: var(--radius-sm);
-  padding: 0.12em 0.4em;
+  padding: 0.14em 0.44em;
+  font-weight: 500;
 }
 
 :where(kbd) {
@@ -123,12 +124,14 @@
 :where(pre) {
   margin: 14px 0;
   padding: 14px 16px;
-  background: var(--bg-1);
-  border: 1px solid var(--line-1);
+  background: var(--bg-2);
+  border: 1px solid var(--line-2);
+  border-inline-start: 3px solid var(--brass-1);
   border-radius: var(--radius-md);
   overflow-x: auto;
-  line-height: 1.5;
+  line-height: 1.58;
   color: var(--fg-1);
+  tab-size: 2;
 }
 
 :where(pre code) {
@@ -164,11 +167,12 @@
 
 :where(thead th) {
   background: var(--bg-2);
-  color: var(--fg-2);
+  color: var(--fg-1);
   font-weight: 600;
   text-align: left;
   font-size: 0.84em;
   letter-spacing: 0.02em;
+  border-bottom: 1px solid var(--line-2);
 }
 
 :where(th, td) {
@@ -177,10 +181,18 @@
   vertical-align: top;
 }
 
+:where(th, td):not(:last-child) {
+  border-right: 1px solid var(--line-1);
+}
+
 :where(th) {
   color: var(--fg-1);
   font-weight: 600;
   text-align: left;
+}
+
+:where(tbody tr:nth-child(even) td) {
+  background: color-mix(in oklch, var(--bg-2) 45%, var(--bg-1));
 }
 
 :where(tbody tr:last-child td, tbody tr:last-child th, tr:last-child td, tr:last-child th) {
@@ -244,10 +256,29 @@
   margin-bottom: 10px;
 }
 
+:where(svg + figcaption, pre + figcaption, table + figcaption, .masc-diagram + figcaption) {
+  margin-top: 10px;
+  margin-bottom: 0;
+}
+
 :where(img, svg) {
   max-width: 100%;
   height: auto;
   display: block;
+}
+
+/* Presentation-attribute-safe SVG defaults: avoid bare :where(svg text) so
+   @layer masc-foundation never overrides <text fill="var(--fg-3)"> attributes. */
+:where(svg) {
+  color: inherit;
+}
+
+:where(svg:not([fill])) {
+  fill: currentColor;
+}
+
+:where(svg[fill="none" i] :is(text, tspan):not([fill]):not([fill]:not([fill="none" i]) *)) {
+  fill: currentColor;
 }
 
 :where(meter, progress) {

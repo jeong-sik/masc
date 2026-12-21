@@ -57,6 +57,7 @@ import {
 import { markViewSnapshot } from '../../core/observer'
 import {
   prepareArtifactHtmlPreview,
+  prepareArtifactHtmlPreviewWithMeta,
   readArtifactFoundationTheme,
   readDashboardStyleNonce,
 } from '../../lib/artifact-html-foundation'
@@ -631,9 +632,9 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     : null
   // The nonce of this answer of the page: it does not change while the page lives.
   const styleNonce = useMemo(() => readDashboardStyleNonce(), [])
-  const preparedHtmlSrcDoc = useMemo(
+  const preparedHtmlPreview = useMemo(
     () => (rawHtmlPreviewSource !== null
-      ? prepareArtifactHtmlPreview(rawHtmlPreviewSource, foundationTheme, styleNonce)
+      ? prepareArtifactHtmlPreviewWithMeta(rawHtmlPreviewSource, foundationTheme, styleNonce)
       : null),
     [rawHtmlPreviewSource, foundationTheme, styleNonce],
   )
@@ -667,7 +668,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
         </div>
       `
     }
-    const srcDoc = preparedHtmlSrcDoc ?? prepareArtifactHtmlPreview(current.content, foundationTheme, styleNonce)
+    const preview = preparedHtmlPreview ?? prepareArtifactHtmlPreviewWithMeta(current.content, foundationTheme, styleNonce)
     const warningParts: string[] = []
     if (activeHtmlHydration?.kind === 'ready') {
       if (activeHtmlHydration.result.failedCount > 0) {
@@ -687,8 +688,9 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       `}
       <iframe
         className="kn-artifact-frame"
+        data-color-preserving=${preview.colorPreserving ? 'true' : undefined}
         sandbox=""
-        srcDoc=${srcDoc}
+        srcDoc=${preview.html}
         title=${`Sandboxed HTML Artifact: ${current.artifact.title}`}
       />
     `

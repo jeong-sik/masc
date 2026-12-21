@@ -4481,7 +4481,7 @@ let test_registry_start_leaves_a_failure_row_for_a_restart_interrupted_request (
        let member_journal = Keeper_chat_event_log.open_journal ~base_dir:base_path
            ~keeper_name ~operation_id:member_operation_id () in
        (match Keeper_chat_event_log.append_result member_journal ~seq:0 ~ts:9.0
-           (Keeper_chat_events.Event_error { message = "previous segment failure" }) with
+           (Keeper_chat_events.event_error "previous segment failure") with
         | Ok () -> () | Error detail -> fail detail);
        let member_path = Keeper_chat_event_log.journal_path ~base_dir:base_path
            ~keeper_name ~operation_id:member_operation_id in
@@ -4505,7 +4505,7 @@ let test_registry_start_leaves_a_failure_row_for_a_restart_interrupted_request (
         | Ok entries ->
           (match List.rev entries with
            | { Keeper_chat_event_log.event =
-                 Keeper_chat_events.Event_error { message }
+                 Keeper_chat_events.Event_error { message; _ }
              ; _ } :: _ ->
              check string "the journal ends with the restart cause"
                "the server restarted before this request finished." message;

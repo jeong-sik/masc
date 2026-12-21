@@ -233,7 +233,7 @@ let test_same_request_id_keeps_keeper_wire_audiences_separate () =
   check (list (pair string string)) "beta hears its own settlement" settled_failure (received_frames beta);
   List.iter (fun keeper_name ->
     match error_entries (read_journal ~base_path ~keeper_name ~operation_id) with
-    | [{ Journal.seq = 0; event = Events.Event_error { message }; _ }] ->
+    | [{ Journal.seq = 0; event = Events.Event_error { message; _ }; _ }] ->
       check string "each Keeper journal carries the public failure"
         (Keeper_chat_operation.public_failure_message Turn_cancelled) message
     | _ -> fail "each Keeper must own one independent seq-zero failure")
@@ -306,7 +306,7 @@ let test_settle_sends_the_record_end_when_the_journal_reads_no_frame () =
   Out_channel.with_open_gen [ Open_append; Open_wronly ] 0o600
     (Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id)
     (fun oc -> output_string oc "not a journal line\n");
-  append_event journal ~seq:2 ~ts:2. (Events.Event_error { message = Events.public_error_message });
+  append_event journal ~seq:2 ~ts:2. (Events.event_error Events.public_error_message);
   let received, sink = collect_sink () in
   let unregister =
     Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
@@ -831,7 +831,7 @@ let test_operation_settlement_retries_and_replays_past_a_live_cursor () =
     let message = Keeper_request_failure.summary {cause=Keeper_request_failure.Server_restarted} in
     append_event journal ~seq:0 ~ts:1. (Events.Run_started {run_id="run";thread_id="keeper:restart-replay"});
     (* Identical text from an earlier segment does not identify this settlement. *)
-    append_event journal ~seq:1 ~ts:2. (Events.Event_error {message});
+    append_event journal ~seq:1 ~ts:2. (Events.event_error message);
     (match Journal.record_terminal_error ~segment:(Operation_settlement settlement) journal ~ts:3. ~message with
      | Ok (Recorded_terminal_error {seq=2;_}) -> ()
      | _ -> fail "restart must append its own identified terminal");
@@ -866,8 +866,8 @@ let test_operation_settlement_retries_and_replays_past_a_live_cursor () =
       let envelope = Journal.journaled_event_to_json {seq=0;ts=3.;event} in
       let envelope = match envelope with `Assoc base -> `Assoc (base @ fields) | _ -> assert false in
       check bool "malformed restart provenance is refused" true (Result.is_error (Journal.journaled_event_of_json envelope)))
-      [ Events.Event_error {message}, ["operation_settlement",`String "unknown"]
-      ; Events.Event_error {message}, ["operation_settlement",metadata;"operation_settlement",metadata]
+      [ Events.event_error message, ["operation_settlement",`String "unknown"]
+      ; Events.event_error message, ["operation_settlement",metadata;"operation_settlement",metadata]
       ; Events.Text_delta {text="not terminal"; response=Server_text}, ["operation_settlement",metadata] ])
 
 let journal_past_the_tail_window = 256 * 1024 (* the tail reads 64 KiB *)
@@ -1583,7 +1583,7 @@ let test_connector_bus_masks_internal_event_error_detail () =
   in
   Events.reader_gone events;
   Events.publish events (Events.Run_started { run_id = "r"; thread_id = "keeper:" ^ keeper_name });
-  Events.publish events (Events.Event_error { message = "raw internal stacktrace with secret" });
+  Events.publish events (Events.event_error "raw internal stacktrace with secret");
   let frames = observer_op_events ~keeper_name !sse_received in
   let open Yojson.Safe.Util in
   check (list string) "the turn starts, then fails"

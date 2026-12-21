@@ -2,6 +2,7 @@ open Alcotest
 
 module E = Masc.Keeper_chat_events
 module L = Masc.Keeper_chat_event_log
+module Notice = Masc.Keeper_chat_notice
 module R = Masc.Keeper_secret_redaction
 module Projection = Server_keeper_chat_agui_projection
 module Replay = Server_keeper_chat_replay
@@ -43,7 +44,7 @@ let entries ending : L.journaled_event list =
 ;;
 
 let test_public_terminal_is_safe_and_matches_replay () =
-  let ending = E.Event_error {message=private_detail} in
+  let ending = E.event_error private_detail in
   let state,_ = Projection.project ~seq:0 ~timestamp:10. ~redact_text:Fun.id Projection.initial started in
   let _,live = Projection.project ~seq:1 ~timestamp:11. ~redact_text:Fun.id state ending in
   let live_position, live = only_frame live in
@@ -59,7 +60,69 @@ let test_public_terminal_is_safe_and_matches_replay () =
    | None -> fail "the live turn failure is not masc.KEEPER_TURN_FAILED");
   assert_private_absent (Ag_ui.event_to_sse live);
   check bool "public projection never mutates the private event" true
-    (E.redact_content ~redact_text:Fun.id ending = E.Event_error {message=private_detail})
+    (E.redact_content ~redact_text:Fun.id ending = E.event_error private_detail)
+;;
+
+let test_typed_failure_boundaries () =
+  let open Keeper_request_failure in
+  let timeout = Provider_timeout { provider = Some private_path; phase = None; detail = private_detail } in
+  let gate activity =
+    Gate_session_full
+      { approval_id = private_secret; runtime_id = private_path; session_id = private_secret
+      ; recovery_id = private_secret; activity }
+  in
+  let tool_effect effect_disposition =
+    Keeper_internal_error.Terminal_effect_failed
+      { failure_class = Tool_result.Runtime_failure; effect_disposition
+      ; detail = Agent_core_terminal_effect { detail = private_detail } }
+  in
+  let fence cause =
+    Masc (Provider_attempt_effect_fenced
+            { runtime_id = private_path; effect_disposition = Observation_unavailable
+            ; cause = Fenced_masc cause })
+  in
+  let cases =
+    [ timeout, "timeout"
+    ; Provider_network { provider = None; kind = Timeout; detail = private_secret }, "timeout"
+    ; Context_overflow { limit = None }, "context_full"
+    ; gate No_activity_observed, "context_full"
+    ; gate Activity_observed, "check_effect"
+    ; Input_capacity, "input_limit"
+    ; Provider_rate_limited { provider = None; retry_after = Some 2.; detail = private_detail }, "busy"
+    ; Operator_cancelled, "interrupted"
+    ; Provider_key_refused { provider = private_path; detail = private_secret }, "unavailable"
+    ; No_visible_reply { stage = Terminal_projection; had_blocks = false }, "no_answer"
+    ; Raised { site = Stream_dispatch; exn = "context full: timeout" }, "event_error"
+    ; Masc (tool_effect Effect_outcome_unknown), "check_effect"
+    ; fence (tool_effect Proven_pre_effect), "check_effect"
+    ; fence (tool_effect Proven_post_effect), "effect_committed" ]
+  in
+  List.iter (fun (cause, expected) ->
+    let issue = Notice.of_request { cause } in
+    check string "typed classification" expected (Notice.to_wire issue);
+    let private_event = E.event_error ~issue private_detail in
+    let public_event = E.public_content ~redact_text:Fun.id private_event in
+    let encoded = L.keeper_chat_event_to_json public_event in
+    assert_private_absent (Yojson.Safe.to_string encoded);
+    check bool "public journal preserves classification" true
+      (L.keeper_chat_event_of_json encoded = Ok public_event);
+    let _, frames =
+      Projection.project ~seq:1 ~timestamp:11. ~redact_text:Fun.id Projection.initial private_event
+    in
+    let _, frame = only_frame frames in
+    check (option (pair string string)) "live error contains only the public cause"
+      (Some (Notice.message issue, expected)) (turn_failure_of frame);
+    assert_private_absent (Ag_ui.event_to_sse frame)) cases
+;;
+
+let test_legacy_terminal_has_no_inferred_cause () =
+  let wire = `Assoc ["type", `String "event_error"; "message", `String "timeout"] in
+  check bool "legacy text is never classified by content" true
+    (L.keeper_chat_event_of_json wire = Ok (E.event_error "timeout"));
+  check bool "unknown cause is rejected" true
+    (Result.is_error
+       (L.keeper_chat_event_of_json
+          (`Assoc ["type", `String "event_error"; "message", `String ""; "issue", `String "other"])))
 ;;
 
 let rec remove_tree path =
@@ -106,7 +169,7 @@ let test_public_journal_copy_redacts_captured_exact_secret () =
            { row with event = E.public_content ~redact_text row.event }) batch)) } () in
   List.iter (E.publish bus)
     [started; E.Text_delta {text="answer " ^ private_secret;response=Server_text};
-     E.Event_error {message=private_detail}];
+     E.event_error private_detail];
   let path = L.journal_path ~base_dir:base_path ~keeper_name:"public" ~operation_id:"public-operation" in
   let persisted = read_journal path in
   check int "actual journal retains all event facts" 3 (List.length persisted);
@@ -115,7 +178,7 @@ let test_public_journal_copy_redacts_captured_exact_secret () =
   let second = E.subscribe bus in
   let third = E.subscribe bus in
   (match first,second,third with
-   | E.Next _,E.Next _,E.Next (E.Event_error {message}) ->
+   | E.Next _,E.Next _,E.Next (E.Event_error { message; _ }) ->
      check string "internal bus still carries its original diagnostic" private_detail message
    | _ -> fail "internal event order or diagnostic changed");
   let frames = Replay.replay ~redact_text ~resume:Replay.Whole_turn persisted in
@@ -128,7 +191,7 @@ let test_public_journal_copy_redacts_captured_exact_secret () =
 let test_legacy_empty_error_has_safe_public_terminal () =
   with_base @@ fun base_path ->
   let journal = L.open_journal ~base_dir:base_path ~keeper_name:"public" ~operation_id:"legacy-operation" () in
-  L.append_batch journal (entries (E.Event_error {message=""}));
+  L.append_batch journal (entries (E.event_error ""));
   let persisted = read_journal (L.journal_path ~base_dir:base_path ~keeper_name:"public" ~operation_id:"legacy-operation") in
   (match Replay.replay ~redact_text:Fun.id ~resume:(Replay.From_seq 0) persisted with
    | [ _; (_, event) ] ->
@@ -244,7 +307,7 @@ let test_autonomous_failure_redacts_log_with_captured_snapshot () =
       (L.turn_journal_path ~base_dir:base_path ~keeper_name ~turn_ref) in
   check bool "actual journal retains the safe terminal" true
     (List.exists (fun (row : L.journaled_event) -> match row.event with
-      | E.Event_error {message} -> String.equal message E.public_error_message
+      | E.Event_error { message; _ } -> String.equal message E.public_error_message
       | _ -> false) persisted);
   check bool "a turn that failed with no stream open records no stream error" false
     (List.exists (fun (row : L.journaled_event) -> match row.event with
@@ -283,6 +346,8 @@ let test_autonomous_cancel_has_no_failure_diagnostic () =
 let () =
   run "Keeper public error boundaries"
     ["public copies",[
+      test_case "closed terminal classes and effects" `Quick test_typed_failure_boundaries;
+      test_case "journal errors keep unknown text opaque" `Quick test_legacy_terminal_has_no_inferred_cause;
       test_case "terminal live/replay bytes are safe and identical" `Quick test_public_terminal_is_safe_and_matches_replay;
       test_case "real journal captures exact-secret public copies" `Quick test_public_journal_copy_redacts_captured_exact_secret;
       test_case "legacy empty error preserves a safe terminal fact" `Quick test_legacy_empty_error_has_safe_public_terminal;

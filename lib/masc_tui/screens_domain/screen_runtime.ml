@@ -4392,8 +4392,12 @@ let render_tools_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                       (Printf.sprintf "%s %s" (Glyph.to_utf8 Glyph.Expand_open)
                          (String.uppercase_ascii domain)) );
                   ( "calls"
-                  , Table.text_cell ~fg:(Color.of_rgb theme.text_secondary)
-                      (Int.to_string dg.total_calls) );
+                  , match dg.total_calls with
+                    | Runtime_store.Unreported_calls -> unreported_cell
+                    | Observed_calls n -> Table.text_cell ~fg:(Color.of_rgb theme.text_secondary)
+                        (Int.to_string n)
+                    | Partial_calls n -> Table.text_cell ~fg:(Color.of_rgb theme.text_secondary)
+                        (Printf.sprintf "≥%d" n) );
                 ];
             };
           let show_families = List.length dg.families > 1 in
@@ -4422,18 +4426,18 @@ let render_tools_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                    | _ -> ());
                   let calls_s =
                     Format_val.format_observed Format_val.Count
-                      (Observed.map float_of_int t.calls_count)
+                      (Observed.map float_of_int (Wire_runtime.tool_calls t))
                       ~lang
                   in
+                  let rate = Wire_runtime.tool_failure_percent t in
                   let fail_fg =
-                    match Observed.to_option t.failure_rate_pct with
+                    match Observed.to_option rate with
                     | Some f when f > 0.0 -> Some (Color.of_rgb theme.status_attention)
                     | Some _ | None -> Some (Color.of_rgb theme.text_muted)
                   in
                   let p95_s =
-                    match t.p95_ms with
-                    | Some v -> Format_val.format_value Format_val.Milliseconds v
-                    | None -> Glyph.to_utf8 Glyph.Missing_absent
+                    Format_val.format_observed Format_val.Milliseconds
+                      (Wire_runtime.tool_p95 t) ~lang
                   in
                   let direct_cell =
                     match t.direct_call_allowed with
@@ -4487,7 +4491,7 @@ let render_tools_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                           ( "fail"
                           , Table.text_cell ?fg:fail_fg
                               (Format_val.format_observed Format_val.Percent
-                                 t.failure_rate_pct ~lang) );
+                                 rate ~lang) );
                           ("p95", Table.text_cell p95_s);
                           ("direct", direct_cell);
                           ("perm", perm_cell);

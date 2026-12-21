@@ -95,10 +95,12 @@ type tool_family_group = {
   tools : Wire_runtime.tool_catalog_entry list;
 }
 
+type catalog_calls = Unreported_calls | Observed_calls of int | Partial_calls of int
+
 type tool_domain_group = {
   domain : string option;
   families : tool_family_group list;
-  total_calls : int;
+  total_calls : catalog_calls;
 }
 
 (* The picture the screen route last answered for a machine view (#49804).
@@ -2317,6 +2319,7 @@ let filtered_tool_catalog_entries t =
     List.filter
       (fun (e : Wire_runtime.tool_catalog_entry) ->
         contains_ci ~needle:q e.name
+        || contains_ci ~needle:q e.backend_name
         || Option.fold ~none:false ~some:(contains_ci ~needle:q) e.domain
         || Option.fold ~none:false ~some:(contains_ci ~needle:q) e.family
         || List.exists (contains_ci ~needle:q) e.public_names
@@ -2341,6 +2344,20 @@ let compare_domains a b =
     | None, Some _ -> 1
     | None, None -> String.compare a b
 
+let catalog_calls entries =
+  let add (seen, sum, reported) (entry : Wire_runtime.tool_catalog_entry) =
+    if String_set.mem entry.backend_name seen then seen, sum, reported
+    else
+      let seen = String_set.add entry.backend_name seen in
+      match entry.observation with
+      | None -> seen, sum, reported
+      | Some stats -> seen, sum + stats.calls, reported + 1
+  in
+  let seen, sum, reported = List.fold_left add (String_set.empty, 0, 0) entries in
+  if reported = 0 then Unreported_calls
+  else if reported = String_set.cardinal seen then Observed_calls sum
+  else Partial_calls sum
+
 let grouped_tools_catalog t : tool_domain_group list =
   let entries = filtered_tool_catalog_entries t in
   let dom_tbl : (string option, Wire_runtime.tool_catalog_entry list) Hashtbl.t =
@@ -2355,9 +2372,10 @@ let grouped_tools_catalog t : tool_domain_group list =
     entries;
   let cmp_tool (a : Wire_runtime.tool_catalog_entry)
       (b : Wire_runtime.tool_catalog_entry) =
-    let ca = Option.value ~default:0 (Observed.to_option a.calls_count) in
-    let cb = Option.value ~default:0 (Observed.to_option b.calls_count) in
-    let c = Int.compare cb ca in
+    let calls (row : Wire_runtime.tool_catalog_entry) =
+      Option.map (fun (stats : Wire_runtime.tool_observation) -> stats.calls) row.observation
+    in
+    let c = Option.compare Int.compare (calls b) (calls a) in
     if c <> 0 then c else String.compare a.name b.name
   in
   Hashtbl.fold
@@ -2382,12 +2400,7 @@ let grouped_tools_catalog t : tool_domain_group list =
         |> List.sort (fun (a : tool_family_group) (b : tool_family_group) ->
                Option.compare String.compare a.family b.family)
       in
-      let total_calls =
-        List.fold_left
-          (fun s (e : Wire_runtime.tool_catalog_entry) ->
-            s + Option.value ~default:0 (Observed.to_option e.calls_count))
-          0 items
-      in
+      let total_calls = catalog_calls items in
       { domain; families; total_calls } :: acc)
     dom_tbl []
   |> List.sort (fun (a : tool_domain_group) (b : tool_domain_group) ->

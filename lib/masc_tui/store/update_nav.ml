@@ -6587,6 +6587,12 @@ let tool_inspector_lines ~width ~theme (m : Model.t) ~tool_name :
       in
       push_kv ~prefix:"Surface: "
         (Printf.sprintf "%s · Direct=%s · Public: %s" surf_s direct_s pub_s);
+      if not (String.equal e.name e.backend_name) then
+        push_kv ~prefix:(Say.resolve lang (Say.make ~ko:"실행 도구 " ~en:"Backend ")) e.backend_name;
+      Option.iter (fun (s : Wire_runtime.tool_observation) ->
+        push_kv ~prefix:(Say.resolve lang (Say.make ~ko:"지연 시간 표본 " ~en:"Timed calls "))
+          (Printf.sprintf "%d/%d" s.duration_observed_count s.calls))
+        e.observation;
       if e.doc_refs <> [] then
         push_kv ~prefix:"Docs: " (String.concat ", " e.doc_refs);
       if access_unreadable e then push_access e);

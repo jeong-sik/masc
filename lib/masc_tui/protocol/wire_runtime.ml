@@ -2437,26 +2437,6 @@ let decode_exact_lane_runs json =
   in
   map_result decode_lane_run root.lane_runs
 
-(* GraphQL [Query.dashboardTools]. Until its first compute finishes the server
-   answers [DashboardToolsWarming]. A [DashboardToolsReady] payload carries
-   [tools] (every tool, hidden ones too), [usageByTool] (one row per called
-   tool over the retained metrics window), and [neverCalled] (the visible
-   tools with no call). Both key a tool by its internal name and list the
-   [publicNames] a Keeper sees, which the inventory also uses. *)
-type tool_names = { internal_name : string; public_names : string list }
-
-(* The rows for one inventory name: the row with that internal name, or else
-   the rows that publish the tool under that name. *)
-let rows_named name ~names_of rows =
-  match
-    List.filter (fun row -> String.equal (names_of row).internal_name name) rows
-  with
-  | _ :: _ as same_internal -> same_internal
-  | [] ->
-      List.filter
-        (fun row -> List.exists (String.equal name) (names_of row).public_names)
-        rows
-
 type 'a tool_field =
   | Field_reported of 'a
   | Field_not_reported
@@ -2495,14 +2475,21 @@ let decode_tool_required_permission raw_opt =
   decode_tool_opt_field ~key:"requiredPermission"
     ~of_wire:Masc_domain.permission_of_string raw_opt
 
+type tool_observation = {
+  observed_at : Clock.Mono.t;
+  calls : int;
+  failures : int;
+  deferred : int;
+  duration_observed_count : int;
+  p95_ms : float option;
+}
+
 type tool_catalog_entry = {
   name : string;
+  backend_name : string;
   description : string option;
   public_names : string list;
-  calls_count : int Observed.t;
-  failure_count : int;
-  failure_rate_pct : float Observed.t;
-  p95_ms : float option;
+  observation : tool_observation option;
   direct_call_allowed : bool option;
   surfaces : string list;
   domain : string option;
@@ -2511,6 +2498,21 @@ type tool_catalog_entry = {
   visibility : tool_visibility tool_field;
   required_permission : Masc_domain.permission tool_field;
 }
+
+let tool_stat get (entry : tool_catalog_entry) =
+  match entry.observation with
+  | None -> Observed.unreported
+  | Some stats ->
+    (match get stats with
+     | None -> Observed.absent
+     | Some value -> Observed.known ~observed_at:stats.observed_at value)
+
+let tool_calls entry = tool_stat (fun s -> Some s.calls) entry
+let tool_p95 entry = tool_stat (fun s -> s.p95_ms) entry
+let tool_failure_percent entry =
+  tool_stat (fun s ->
+    Wire_tool_series.failure_percent ~calls:s.calls ~failures:s.failures ~deferred:s.deferred)
+    entry
 
 type effective_keeper_tool_entry = {
   name : string;
@@ -2662,108 +2664,58 @@ let decode_tools_dashboard ~observed_at json =
       let* effective_keeper_surface =
         decode_effective_keeper_surface_graphql ready.ready_surface
       in
-      let decode_usage_row_gql (u : Tools_gql.dashboard_tool_usage_row) =
-        let* name = dt_nonblank ~field:"usageByTool[].name" u.tu_name in
-        let* calls = dt_nonneg_int ~field:"usageByTool[].callCount" u.call_count in
-        let* failures =
-          dt_nonneg_int ~field:"usageByTool[].failureCount" u.failure_count
-        in
-        let* deferred =
-          dt_nonneg_int ~field:"usageByTool[].deferredCount" u.deferred_count
-        in
-        let* p95_ms =
-          match u.p95_ms with
-          | None -> Ok None
-          | Some ms when Float.is_finite ms && ms >= 0. -> Ok (Some ms)
-          | Some _ -> Error "invalid dashboardTools.usageByTool[].p95Ms"
-        in
-        Ok (name, u.tu_public_names, calls, failures, deferred, p95_ms)
+      let decode_observation (u : Tools_gql.dashboard_tool_usage_row) =
+        let calls = u.call_count and failures = u.failure_count
+        and deferred = u.deferred_count and duration_observed_count = u.duration_observed_count in
+        if not (Wire_tool_series.valid_counts ~calls ~failures ~deferred)
+        then Error "invalid tool outcome counts"
+        else if duration_observed_count < 0 || duration_observed_count > calls
+        then Error "invalid tool duration count"
+        else
+          match duration_observed_count, u.p95_ms with
+          | 0, None -> Ok { observed_at; calls; failures; deferred; duration_observed_count; p95_ms = None }
+          | n, Some ms when n > 0 && Float.is_finite ms && ms >= 0. ->
+            Ok { observed_at; calls; failures; deferred; duration_observed_count; p95_ms = Some ms }
+          | _ -> Error "tool percentile disagrees with its measured population"
       in
-      let* usage_rows =
-        decode_list "usageByTool" decode_usage_row_gql ready.usage_by_tool
-      in
-      let* never_called =
-        decode_list "neverCalled"
-          (fun (n : Tools_gql.dashboard_tool_named_entry) ->
-            let* internal_name =
-              dt_nonblank ~field:"neverCalled[].name" n.tn_name
-            in
-            Ok { internal_name; public_names = n.tn_public_names })
-          ready.never_called
-      in
-      let usage_names (internal_name, public_names, _, _, _, _) : tool_names =
-        { internal_name; public_names }
-      in
-      let merge_p95 a b =
-        match a, b with
-        | Some x, Some y -> Some (Float.max x y)
-        | Some x, None | None, Some x -> Some x
-        | None, None -> None
-      in
+      let size = List.length ready.tools in
+      let names = Hashtbl.create size and backends = Hashtbl.create size in
+      let remaining = ref total_calls in
       let decode_inv_item (item : Tools_gql.dashboard_tool_inventory_entry) =
         let* name = dt_nonblank ~field:"tools[].name" item.ti_name in
-        let description = dt_nonblank_opt (Some item.ti_description) in
+        let* backend_name = dt_nonblank ~field:"tools[].backendToolName" item.backend_tool_name in
         let domain = dt_nonblank_opt item.ti_domain in
         let family = dt_nonblank_opt item.ti_family in
-        let calls_count, failure_count, failure_rate_pct, p95_ms, public_names =
-          match rows_named name ~names_of:usage_names usage_rows with
-          | _ :: _ as rows ->
-              let calls =
-                List.fold_left (fun acc (_, _, c, _, _, _) -> acc + c) 0 rows
-              in
-              let failures =
-                List.fold_left (fun acc (_, _, _, f, _, _) -> acc + f) 0 rows
-              in
-              let deferred =
-                List.fold_left (fun acc (_, _, _, _, d, _) -> acc + d) 0 rows
-              in
-              let p95 =
-                List.fold_left
-                  (fun acc (_, _, _, _, _, p) -> merge_p95 acc p)
-                  None rows
-              in
-              let pnames =
-                List.concat_map (fun (_, ps, _, _, _, _) -> ps) rows
-                |> List.sort_uniq String.compare
-              in
-              let rate_obs =
-                match Wire_tool_series.failure_percent ~calls ~failures ~deferred with
-                | Some pct -> Observed.known ~observed_at pct
-                | None -> Observed.absent
-              in
-              ( Observed.known ~observed_at calls,
-                failures,
-                rate_obs,
-                p95,
-                pnames )
-          | [] -> (
-              match rows_named name ~names_of:Fun.id never_called with
-              | _ :: _ as matched ->
-                  let pnames =
-                    List.concat_map (fun (n : tool_names) -> n.public_names) matched
-                    |> List.sort_uniq String.compare
-                  in
-                  ( Observed.known ~observed_at 0,
-                    0,
-                    Observed.absent,
-                    None,
-                    pnames )
-              | [] ->
-                  ( Observed.unreported,
-                    0,
-                    Observed.unreported,
-                    None,
-                    [] ))
+        let* public_names, observation =
+          match item.ti_usage with
+          | None -> Ok ([], None)
+          | Some u ->
+            let* stats = decode_observation u in
+            Ok (u.tu_public_names, Some stats)
+        in
+        let* () =
+          if Hashtbl.mem names name then Error "duplicate tool name"
+          else (
+            Hashtbl.add names name ();
+            match Hashtbl.find_opt backends backend_name with
+            | Some prior when prior <> (domain, observation) ->
+              Error "conflicting observations for one backend"
+            | Some _ -> Ok ()
+            | None ->
+              let calls = match observation with Some s -> s.calls | None -> 0 in
+              if calls > !remaining then Error "catalog calls exceed the published total"
+              else (
+                remaining := !remaining - calls;
+                Hashtbl.add backends backend_name (domain, observation);
+                Ok ()))
         in
         Ok
           {
             name;
-            description;
+            backend_name;
+            description = dt_nonblank_opt (Some item.ti_description);
             public_names;
-            calls_count;
-            failure_count;
-            failure_rate_pct;
-            p95_ms;
+            observation;
             direct_call_allowed = item.direct_call_allowed;
             surfaces = item.ti_surfaces;
             domain;

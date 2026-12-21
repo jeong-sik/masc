@@ -816,7 +816,7 @@ let test_discord_mentions_reject_broad_or_named_targets () =
        with
        | Error _ -> ()
        | Ok _ -> failf "Discord accepted unsafe mention target %S" value)
-    [ "@everyone"; "Vincent"; "<@123>" ]
+    [ "@everyone"; "Vincent"; "<@123>"; "0"; "0001"; "18446744073709551616" ]
 
 let test_dashboard_rejects_nonempty_mentions () =
   match

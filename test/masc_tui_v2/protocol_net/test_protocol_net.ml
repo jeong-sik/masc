@@ -11865,6 +11865,23 @@ let test_discord_reply_body_wire () =
     Yojson.Safe.to_string
       (encode ~workspace (Send { target; operation_id = "op"; body }))
   in
+  let receipt outcome =
+    decode (Status { target; operation_id = "op" })
+      (`Assoc ([ "operation_id", `String "op"; "keeper_name", `String target.keeper;
+                "chat_id", `String target.chat_id; "channel_id", `String target.origin.channel_id;
+                "original_message_id", `String target.origin.original_message_id ] @ outcome))
+  in
+  let delivered id = receipt [ "state", `String "delivered"; "message_id", `String id ] in
+  let maximum = "18446744073709551615" in
+  Alcotest.(check bool) "largest unsigned message ID" true (delivered maximum = Ok (Delivered maximum));
+  List.iter (fun id ->
+    Alcotest.(check bool) "invalid receipt ID" true (Result.is_error (delivered id)))
+    [ "0"; "0123"; "18446744073709551616" ];
+  let receipt reason = receipt [ "state", `String "refused"; "reason", `String reason ] in
+  Alcotest.(check bool) "a locally refused request never reached Discord" true
+    (receipt "local_request_refused" = Ok (Refused Local_request_refused));
+  Alcotest.(check bool) "a Discord rejection stays distinct" true
+    (receipt "discord_rejected" = Ok (Refused Discord_rejected));
   let wire fields =
     Yojson.Safe.to_string
       (`Assoc

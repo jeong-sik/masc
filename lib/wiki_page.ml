@@ -227,8 +227,10 @@ let frontmatter_error_to_string = function
 let describe_unreadable path error =
   sprintf "%s (%s)" (Filename.basename path) (frontmatter_error_to_string error)
 
-let render_page (header : frontmatter) ~(updated : Line.t) ~body =
-  let body_end = if String.ends_with ~suffix:"\n" body then "" else "\n" in
+let render_page ?(preserve_exact_body = false) (header : frontmatter) ~(updated : Line.t) ~body =
+  let body_end =
+    if preserve_exact_body || String.ends_with ~suffix:"\n" body then "" else "\n"
+  in
   sprintf {|---
 title: %s
 summary: %s

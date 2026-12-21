@@ -564,13 +564,96 @@ let tags_arg args : (Tag.t list option, string) result =
     |> Result.map (fun tags -> Some (List.rev tags))
   | Some _ -> Error "tags must be a list of strings"
 
+(* A field the schema offers as an optional string. Missing and JSON null both
+   mean absent; any non-string value is rejected instead of coerced. *)
+let raw_optional_string args name =
+  match args with
+  | `Assoc fields ->
+    (match List.assoc_opt name fields with
+     | None | Some `Null -> Ok None
+     | Some (`String value) -> Ok (Some value)
+     | Some _ -> Error (sprintf "%s must be a string" name))
+  | _ -> Ok None
+
+type body_source =
+  | Inline_body of string
+  | Artifact_body of
+      { sha256 : string
+      ; bytes : string
+      }
+
+let body_text_of_source = function
+  | Inline_body body -> body
+  | Artifact_body { bytes; _ } -> bytes
+
+let preserve_exact_of_source = function
+  | Inline_body _ -> false
+  | Artifact_body _ -> true
+
+let resolve_body_source ctx args
+  : (body_source, [ `Workflow of string | `Runtime of string ]) result
+  =
+  match raw_optional_string args "body", raw_optional_string args "body_artifact" with
+  | Error msg, _ | _, Error msg -> Error (`Workflow msg)
+  | Ok (Some _), Ok (Some _) ->
+    Error (`Workflow "provide either body or body_artifact, not both")
+  | Ok None, Ok None ->
+    Error (`Workflow "either body or body_artifact is required")
+  | Ok (Some ""), Ok None -> Error (`Workflow "body is required")
+  | Ok (Some body), Ok None -> Ok (Inline_body body)
+  | Ok None, Ok (Some sha256) ->
+    (match Tool_blob_store.validate_sha256 sha256 with
+     | Error problem ->
+       Error
+         (`Workflow
+            (sprintf "invalid body_artifact digest: %s"
+               (Tool_blob_store.invalid_sha256_to_string problem)))
+     | Ok () ->
+       let store = Tool_blob_store.create ~base_path:ctx.base_path in
+       (match Tool_blob_store.fetch_bounded store ~sha256 ~max_bytes:max_page_bytes with
+        | Ok None -> Error (`Workflow (sprintf "body_artifact %s was not found" sha256))
+        | Ok (Some "") -> Error (`Workflow "body_artifact is empty")
+        | Ok (Some bytes) ->
+          if not (String.is_valid_utf_8 bytes)
+          then Error (`Workflow "body_artifact is not valid UTF-8")
+          else Ok (Artifact_body { sha256; bytes })
+        | Error (Tool_blob_store.Invalid_sha256 problem) ->
+          Error
+            (`Workflow
+               (sprintf "invalid body_artifact digest: %s"
+                  (Tool_blob_store.invalid_sha256_to_string problem)))
+        | Error (Tool_blob_store.Too_large _ as err) ->
+          Error
+            (`Workflow
+               (sprintf "body_artifact exceeds %d-byte wiki page limit: %s"
+                  max_page_bytes
+                  (Tool_blob_store.fetch_error_to_string err)))
+        | Error
+            (( Tool_blob_store.Owned_read_failed _
+             | Tool_blob_store.Invalid_max_bytes _
+             | Tool_blob_store.Integrity_mismatch _ ) as err) ->
+          Error
+            (`Runtime
+               (sprintf "body_artifact read failed: %s"
+                  (Tool_blob_store.fetch_error_to_string err)))))
+
+let log_note_for_body (note : Line.t) = function
+  | Inline_body _ -> Ok note
+  | Artifact_body { sha256; _ } ->
+    let prefix = String.sub sha256 0 8 in
+    let raw = sprintf "%s [body_artifact:%s]" (note :> string) prefix in
+    Line.of_string raw
+    |> Result.map_error (function
+      | Line.Blank -> "note is required"
+      | Line.Spans_lines -> "note must be one line"
+      | Line.Outer_whitespace -> "note may not start or end with whitespace")
+
 (* Create page.
    TEL-OK: the change is written to log.md by [write_page] and handed back to
    the caller; a second line here would restate it. *)
 let handle_create ~tool_name ~start_time ctx args : Tool_result.result =
   let text name = Json_util.get_string args name |> Option.value ~default:"" in
   let raw_page = text "page" in
-  let body = text "body" in
   let open Result.Syntax in
   let sent =
     let* page =
@@ -580,7 +663,6 @@ let handle_create ~tool_name ~start_time ctx args : Tool_result.result =
     let* tags = tags_arg args in
     let* title = line_arg "title" (text "title") in
     let* summary = line_arg "summary" (text "summary") in
-    let* () = if String.equal body "" then Error "body is required" else Ok () in
     (* The reader requires [author]; a page this handler writes must read
        back through it, so a caller with no name is refused here rather than
        leaving a header the wiki then reports as unreadable. *)
@@ -606,33 +688,52 @@ let handle_create ~tool_name ~start_time ctx args : Tool_result.result =
   match sent with
   | Error message -> workflow_err ~tool_name ~start_time message
   | Ok (page, title, summary, author, source, tags) ->
-    with_wiki_lock ~tool_name ~start_time ctx (fun () ->
-      let path = page_path ~base_path:ctx.base_path page in
-      match Unix.lstat path with
-      | st when st.Unix.st_kind = Unix.S_REG ->
-        workflow_err ~tool_name ~start_time
-          (sprintf
-             "page \"%s\" already exists. Read it and call masc_wiki_update to change \
-              it."
-             page)
-      | _ ->
-        runtime_err ~tool_name ~start_time
-          (sprintf
-             "Refusing to create page \"%s\": target path exists and is not a regular file"
-             page)
-      | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-        let day = today () in
-        let content =
-          render_page
-            { title; summary; source; author; created = day; revision = 1; tags }
-            ~updated:day ~body
-        in
-        write_page ~tool_name ~start_time ctx ~path ~content ~body
-          ~action:Wiki_journal.Created ~revision:1 ~page ~author ~note:summary
-          ~written:(sprintf "Created wiki page %s at revision 1: %s" page path)
-      | exception Unix.Unix_error (error, operation, _) ->
-        runtime_err ~tool_name ~start_time
-          (sprintf "Wiki page error: %s: %s" operation (Unix.error_message error)))
+    (match resolve_body_source ctx args with
+     | Error (`Workflow message) -> workflow_err ~tool_name ~start_time message
+     | Error (`Runtime message) -> runtime_err ~tool_name ~start_time message
+     | Ok body_source ->
+       (match log_note_for_body summary body_source with
+        | Error message -> workflow_err ~tool_name ~start_time message
+        | Ok log_note ->
+          let body = body_text_of_source body_source in
+          let preserve_exact_body = preserve_exact_of_source body_source in
+          with_wiki_lock ~tool_name ~start_time ctx (fun () ->
+            let path = page_path ~base_path:ctx.base_path page in
+            match Unix.lstat path with
+            | st when st.Unix.st_kind = Unix.S_REG ->
+              workflow_err ~tool_name ~start_time
+                (sprintf
+                   "page \"%s\" already exists. Read it and call masc_wiki_update to \
+                    change it."
+                   page)
+            | _ ->
+              runtime_err ~tool_name ~start_time
+                (sprintf
+                   "Refusing to create page \"%s\": target path exists and is not a \
+                    regular file"
+                   page)
+            | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+              let day = today () in
+              let content =
+                render_page
+                  ~preserve_exact_body
+                  { title; summary; source; author; created = day; revision = 1; tags }
+                  ~updated:day ~body
+              in
+              if preserve_exact_body && String.length content > max_page_bytes
+              then
+                workflow_err ~tool_name ~start_time
+                  (sprintf
+                     "rendered wiki page exceeds %d-byte limit (%d bytes)"
+                     max_page_bytes
+                     (String.length content))
+              else
+                write_page ~tool_name ~start_time ctx ~path ~content ~body
+                  ~action:Wiki_journal.Created ~revision:1 ~page ~author ~note:log_note
+                  ~written:(sprintf "Created wiki page %s at revision 1: %s" page path)
+            | exception Unix.Unix_error (error, operation, _) ->
+              runtime_err ~tool_name ~start_time
+                (sprintf "Wiki page error: %s: %s" operation (Unix.error_message error)))))
 
 (* A refused update tells the writer where the page is now, so the writer can
    merge into that body and send again without another read. *)
@@ -655,7 +756,6 @@ let stale_revision ~tool_name ~start_time ~page ~base_revision ~current_revision
    the current revision. *)
 let handle_update ~tool_name ~start_time ctx args : Tool_result.result =
   let raw_page = Json_util.get_string args "page" |> Option.value ~default:"" in
-  let body = Json_util.get_string args "body" |> Option.value ~default:"" in
   let open Result.Syntax in
   (* A title or summary the caller left out keeps the current one. One that
      was sent has to be a header value. *)
@@ -679,7 +779,6 @@ let handle_update ~tool_name ~start_time ctx args : Tool_result.result =
       Option.to_result ~none:"base_revision is required"
         (Json_util.get_int args "base_revision")
     in
-    let* () = if String.equal body "" then Error "body is required" else Ok () in
     let* note =
       line_arg "note" (Json_util.get_string args "note" |> Option.value ~default:"")
     in
@@ -699,49 +798,71 @@ let handle_update ~tool_name ~start_time ctx args : Tool_result.result =
   match sent with
   | Error message -> workflow_err ~tool_name ~start_time message
   | Ok (page, base_revision, note, editor, new_title, new_summary, new_tags) ->
-    with_wiki_lock ~tool_name ~start_time ctx (fun () ->
-      let path = page_path ~base_path:ctx.base_path page in
-      match Unix.lstat path with
-      | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-        workflow_err ~tool_name ~start_time
-          (sprintf "No page named \"%s\". Create it with masc_wiki_create." page)
-      | exception Unix.Unix_error (error, operation, _) ->
-        runtime_err ~tool_name ~start_time
-          (sprintf "Read error: %s: %s" operation (Unix.error_message error))
-      | st when st.Unix.st_kind <> Unix.S_REG ->
-        runtime_err ~tool_name ~start_time
-          (sprintf "Read error: wiki page \"%s\" is not a regular file (symlinks are rejected)"
-             page)
-      | _ ->
-        match load_regular_page path with
-        | Error detail ->
-          runtime_err ~tool_name ~start_time (sprintf "Read error: %s" detail)
-        | Ok content ->
-          (match parse_frontmatter content with
-           | Error error ->
-             workflow_err ~tool_name ~start_time
-               (sprintf
-                  "page \"%s\" cannot be updated: its header does not read (%s)"
-                  page
-                  (frontmatter_error_to_string error))
-           | Ok current when current.revision <> base_revision ->
-             stale_revision ~tool_name ~start_time ~page ~base_revision
-               ~current_revision:current.revision ~body:(page_body content)
-           | Ok current ->
-             let revision = current.revision + 1 in
-             let content =
-               render_page
-                 { current with
-                   title = Option.value new_title ~default:current.title
-                 ; summary = Option.value new_summary ~default:current.summary
-                 ; revision
-                 ; tags = Option.value new_tags ~default:current.tags
-                 }
-                 ~updated:(today ()) ~body
-             in
-             write_page ~tool_name ~start_time ctx ~path ~content ~body
-               ~action:Wiki_journal.Updated ~revision ~page ~author:editor ~note
-               ~written:(sprintf "Updated wiki page %s to revision %d" page revision)))
+    (match resolve_body_source ctx args with
+     | Error (`Workflow message) -> workflow_err ~tool_name ~start_time message
+     | Error (`Runtime message) -> runtime_err ~tool_name ~start_time message
+     | Ok body_source ->
+       (match log_note_for_body note body_source with
+        | Error message -> workflow_err ~tool_name ~start_time message
+        | Ok log_note ->
+          let body = body_text_of_source body_source in
+          let preserve_exact_body = preserve_exact_of_source body_source in
+          with_wiki_lock ~tool_name ~start_time ctx (fun () ->
+            let path = page_path ~base_path:ctx.base_path page in
+            match Unix.lstat path with
+            | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+              workflow_err ~tool_name ~start_time
+                (sprintf "No page named \"%s\". Create it with masc_wiki_create." page)
+            | exception Unix.Unix_error (error, operation, _) ->
+              runtime_err ~tool_name ~start_time
+                (sprintf "Read error: %s: %s" operation (Unix.error_message error))
+            | st when st.Unix.st_kind <> Unix.S_REG ->
+              runtime_err ~tool_name ~start_time
+                (sprintf
+                   "Read error: wiki page \"%s\" is not a regular file (symlinks are \
+                    rejected)"
+                   page)
+            | _ ->
+              match load_regular_page path with
+              | Error detail ->
+                runtime_err ~tool_name ~start_time (sprintf "Read error: %s" detail)
+              | Ok content ->
+                (match parse_frontmatter content with
+                 | Error error ->
+                   workflow_err ~tool_name ~start_time
+                     (sprintf
+                        "page \"%s\" cannot be updated: its header does not read (%s)"
+                        page
+                        (frontmatter_error_to_string error))
+                 | Ok current when current.revision <> base_revision ->
+                   stale_revision ~tool_name ~start_time ~page ~base_revision
+                     ~current_revision:current.revision ~body:(page_body content)
+                 | Ok current ->
+                   let revision = current.revision + 1 in
+                   let content =
+                     render_page
+                       ~preserve_exact_body
+                       { current with
+                         title = Option.value new_title ~default:current.title
+                       ; summary = Option.value new_summary ~default:current.summary
+                       ; revision
+                       ; tags = Option.value new_tags ~default:current.tags
+                       }
+                       ~updated:(today ()) ~body
+                   in
+                   if preserve_exact_body && String.length content > max_page_bytes
+                   then
+                     workflow_err ~tool_name ~start_time
+                       (sprintf
+                          "rendered wiki page exceeds %d-byte limit (%d bytes)"
+                          max_page_bytes
+                          (String.length content))
+                   else
+                     write_page ~tool_name ~start_time ctx ~path ~content ~body
+                       ~action:Wiki_journal.Updated ~revision ~page ~author:editor
+                       ~note:log_note
+                       ~written:
+                         (sprintf "Updated wiki page %s to revision %d" page revision)))))
 
 (* Search pages *)
 (* How a page matched a search query. [keeper_memory_search] uses the same two

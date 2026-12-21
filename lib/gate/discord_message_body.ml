@@ -28,14 +28,6 @@ let visible node =
   absent "spoiler" node || Wire.field "spoiler" node = Some (`Bool false)
 ;;
 
-(* IS_THUMBNAIL is for the channel grid only. IS_SPOILER stays hidden even
-   when the component itself was not marked as a spoiler. *)
-let message_attachment node =
-  let thumbnail = 1 lsl 1 and spoiler = 1 lsl 3 in
-  Option.exists (fun n -> n land (thumbnail lor spoiler) = 0) (flags node)
-  && List.for_all (fun key -> Option.is_some (Wire.string key node)) [ "id"; "filename"; "url" ]
-;;
-
 let append ~content = function
   | [] -> content
   | parts ->
@@ -46,14 +38,22 @@ let append ~content = function
    group of text displays, but a button, a select and a modal submission
    are never traversed as content. Keep each upload reference with its
    component's alt text until the attachment flags are known. *)
-type part = Paragraph of string | Upload of string * string option
+type part =
+  | Paragraph of string
+  | Upload of
+      { id : string
+      ; description : string option
+      ; media : Yojson.Safe.t
+      ; file : Yojson.Safe.t option }
+
 let paragraphs lines = List.map (fun line -> Paragraph line) lines
 
 let alt node =
   if not (visible node) then []
   else sub "media" (fun media ->
     match Wire.optional "attachment_id" media with
-    | Some (Some id) -> [ Upload (id, Wire.string "description" node) ]
+    | Some (Some id) ->
+      [ Upload { id; description = Wire.string "description" node; media; file = None } ]
     | Some None -> paragraphs (text "description" node)
     | None -> []) node
 ;;
@@ -79,8 +79,9 @@ let rec component slot node =
     | Thumbnail -> alt node
     | Media_gallery -> List.concat_map alt (items "items" node)
     | File_display ->
-      sub "file" (fun file ->
-        List.map (fun id -> Upload (id, None)) (text "attachment_id" file)) node
+      sub "file" (fun media ->
+        List.map (fun id -> Upload { id; description = None; file = Some node; media })
+          (text "attachment_id" media)) node
     | Collapsible ->
       List.concat_map (fun item ->
         paragraphs (heading "label" item @ text "description" item)
@@ -100,6 +101,8 @@ let embed node =
       | _ -> None) (items "fields" node) in
     sub "author" (text "name") node @ heading "title" node @ text "description" node
     @ Option.to_list (Markdown.table ~header:["항목"; "값"] ~rows)
+    @ List.concat_map (fun key -> sub key (text "description") node)
+        [ "thumbnail"; "image"; "audio"; "video" ]
     @ sub "footer" (text "text") node
   | Some _ | None -> []
 ;;
@@ -150,28 +153,59 @@ let poll node =
   @ Option.to_list (Markdown.table ~header ~rows)
 ;;
 
+module Attachment = Discord_attachment
+module By_id = Map.Make (String)
+
+(* Discord can omit the rows for files referenced by components. Never
+   replace a listed but hidden or invalid attachment with a component.
+   Multiple displays of the same upload share one read, but conflicting
+   descriptors cannot select a download. *)
+let component_files ~channel_id ~listed parts =
+  let index files node =
+    match Wire.string "id" node with
+    | None -> files
+    | Some id ->
+      let file = if By_id.mem id files then None else Attachment.listed node in
+      By_id.add id file files
+  in
+  let listed = List.fold_left index By_id.empty listed in
+  let add (order, sources) = function
+    | Paragraph _ -> order, sources
+    | Upload { id; description = _; media; file } ->
+      let source =
+        match By_id.find_opt id listed with
+        | Some result -> result
+        | None -> Option.bind channel_id (fun channel_id ->
+            Attachment.in_component ~channel_id ?file media)
+      in
+      match By_id.find_opt id sources with
+      | None -> id :: order, By_id.add id source sources
+      | Some prior when Option.equal (fun a b ->
+          Attachment.metadata a = Attachment.metadata b) prior source ->
+        order, sources
+      | Some _ -> order, By_id.add id None sources
+  in
+  let order, sources = List.fold_left add ([], By_id.empty) parts in
+  let find id = Option.join (By_id.find_opt id sources) in
+  let line = function
+    | Paragraph s -> Some s
+    | Upload { id; description; _ } ->
+      if Option.is_some (find id) || not (By_id.mem id listed) then description else None
+  in
+  List.filter_map line parts, List.filter_map find (List.rev order)
+;;
+
 let read message =
-  let files = List.filter message_attachment (items "attachments" message) in
+  let listed = items "attachments" message in
   let body, attachments =
     match flags message with
     | Some n when n land components_v2 <> 0 ->
       let parts = List.concat_map (component At_root) (items "components" message) in
-      let exposed file =
-        List.exists (function
-          | Paragraph _ -> false
-          | Upload (id, _) -> Wire.string "id" file = Some id) parts
-      in
-      let attachments = List.filter exposed files in
-      let line = function
-        | Paragraph s -> Some s
-        | Upload (id, description) ->
-          if List.exists (fun file -> Wire.string "id" file = Some id) attachments
-          then description else None
-      in
-      List.filter_map line parts, attachments
+      component_files ~channel_id:(Wire.string "channel_id" message) ~listed parts
     | Some _ ->
-      List.concat_map embed (items "embeds" message) @ sub "poll" poll message, files
+      List.concat_map embed (items "embeds" message) @ sub "poll" poll message,
+      List.filter_map Attachment.listed listed
     | None -> [], []
   in
-  body @ List.concat_map (text "description") attachments, attachments
+  body @ List.filter_map Attachment.description attachments, attachments
 ;;

@@ -22,6 +22,7 @@
   connector_self_mention
   connector_trigger_params
   discord_api_version
+  discord_attachment
   discord_components
   discord_document
   discord_message_body

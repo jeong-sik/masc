@@ -271,7 +271,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     let write = function
       | Rich.Embed embed -> finally_write (fun () -> send_embed ~reply_to_message_id embed)
       | Refused error -> Error error
-      | Upload (first, rest) ->
+      | Upload (_, first, rest) ->
         (match send_files with
          | Some post ->
            finally_write (fun () -> post ~reply_to_message_id ~files:(first, rest))
@@ -279,14 +279,18 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
              { request_id = "discord-reply-media"; reason = "upload transport unavailable"; body_bytes = 0 }))
     in
     let writes = Rich.finish !payload in
-    let result = List.fold_left (fun first item ->
+    let result, body = List.fold_left (fun (first, body) item ->
       let outcome = write item in
       Result.iter_error (fun error ->
         Log.Keeper.warn "keeper_chat_discord: rich delivery failed: %s"
           (Format.asprintf "%a" Discord_rest_client.pp_error error)) outcome;
-      combine_delivery_results first outcome) (Ok ()) writes
+      let body = match item with
+        | Rich.Upload (Table_in_upload, _, _) -> combine_delivery_results body outcome
+        | Upload (Complete_text, _, _) | Embed _ | Refused _ -> body
+      in
+      combine_delivery_results first outcome, body) (Ok (), Ok ()) writes
     in
-    writes <> [], result
+    writes <> [], result, body
   in
   let tool_trail = ref (Keeper_chat_tool_trail.for_channel ()) in
   let activity_error_logged = ref false in
@@ -522,10 +526,10 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         in
         (* No rich write escapes a retired attempt. Materialize derived
            blocks only once, after the final answer reached Discord. *)
-        let sent_rich, rich_delivery =
+        let sent_rich, rich_delivery, table_delivery =
           match !media_disposition with
-          | Reply_media.Omit_media -> false, Ok ()
-          | Include_media when visible && Result.is_error text_result -> false, Ok ()
+          | Reply_media.Omit_media -> false, Ok (), Ok ()
+          | Include_media when visible && Result.is_error text_result -> false, Ok (), Ok ()
           | Include_media ->
             Option.iter (fun text ->
               List.iter (Rich.embed !payload) (rich_embeds_of_text text)) reply_text;
@@ -533,12 +537,13 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         in
         let final_result = combine_delivery_results text_result rich_delivery in
         on_send_result final_result;
+        let answer_result = combine_delivery_results text_result table_delivery in
         let answer =
-          match text_result with
+          match answer_result with
           | Ok () -> Keeper_chat_reply_draft.answer_turn draft
           | Error _ -> None
         in
-        if visible then on_visible_reply ~answer text_result
+        if visible then on_visible_reply ~answer answer_result
         else if sent_rich then on_visible_reply ~answer:None rich_delivery;
         Keeper_chat_events.reader_gone events
     | External_effect_completed _ ->

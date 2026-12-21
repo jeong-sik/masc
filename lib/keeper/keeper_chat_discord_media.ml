@@ -7,7 +7,7 @@ type destination =
 
 type write =
   | Embed of Discord.embed
-  | Upload of Discord.upload * Discord.upload list
+  | Upload of Keeper_chat_discord_visuals.coverage * Discord.upload * Discord.upload list
   | Refused of Discord.error
 
 module Seen = Set.Make (String)
@@ -15,13 +15,14 @@ module Seen = Set.Make (String)
 type t =
   { destination : destination option
   ; base_url : string option
-  ; mutable figures : Discord.upload list
+  ; mutable figures : Keeper_chat_discord_visuals.coverage * Discord.upload list
   ; mutable files : Media.batch
   ; mutable seen : Seen.t
   ; mutable writes_rev : write list }
 
 let create ?destination ?base_url () =
-  { destination; base_url; files = Media.empty; figures = []; seen = Seen.empty; writes_rev = [] }
+  { destination; base_url; files = Media.empty
+  ; figures = (Keeper_chat_discord_visuals.Complete_text, []); seen = Seen.empty; writes_rev = [] }
 
 let refuse reason = Refused (Discord.Other { request_id = "discord-reply-media"; reason; body_bytes = 0 })
 let queue t write = t.writes_rev <- write :: t.writes_rev
@@ -119,7 +120,7 @@ let project t text =
   in
   let answer = Keeper_chat_discord_visuals.project ~filenames ~available_bytes
     (Observability_redact.redact_text text) in
-  t.figures <- answer.files;
+  t.figures <- (answer.coverage, answer.files);
   answer.content
 
 let finish t =
@@ -130,5 +131,9 @@ let finish t =
       | Error detail -> Either.Right (refuse detail))
       (Media.items t.files)
   in
-  let files = match uploads @ t.figures with [] -> [] | first :: rest -> [ Upload (first, rest) ] in
+  let coverage, figures = t.figures in
+  let files = match uploads @ figures with
+    | [] -> []
+    | first :: rest -> [ Upload (coverage, first, rest) ]
+  in
   List.rev_append t.writes_rev (files @ errors)

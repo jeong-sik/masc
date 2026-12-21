@@ -39,8 +39,9 @@ module Canvas = struct
       pixels.(i) <- if alpha = 255 then c else blend c pixels.(i) alpha)
 
   let box ?(alpha = 255) pixels c x1 y1 x2 y2 =
-    for y = min y1 y2 to max y1 y2 do
-      for x = min x1 x2 to max x1 x2 do set pixels ~alpha x y c done
+    let left = max 0 (min x1 x2) and right = min (w - 1) (max x1 x2) in
+    for y = max 0 (min y1 y2) to min (h - 1) (max y1 y2) do
+      for x = left to right do set pixels ~alpha x y c done
     done
 
   let dot pixels c x y radius =
@@ -116,7 +117,10 @@ let axes pixels ~palette ~chart ~count =
   let data = List.map (fun (s : B.chart_series) -> s.values) chart.B.series in
   let kind = Option.value chart.chart_type ~default:B.Chart_line in
   let lo = List.fold_left (List.fold_left Float.min) 0. data in
-  let hi = List.fold_left (List.fold_left Float.max) (Option.value chart.y_max ~default:0.) data in
+  (* A requested maximum can extend the scale without excluding the zero
+     baseline, including when every point is negative. *)
+  let upper = Float.max 0. (Option.value chart.y_max ~default:0.) in
+  let hi = List.fold_left (List.fold_left Float.max) upper data in
   let hi = if hi = lo then 1. else hi in
   (* Divide before subtracting, even when the series spans both extreme
      finite floats. The grid and zero baseline use the identical scale. *)

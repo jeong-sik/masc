@@ -112,7 +112,7 @@ keeper_surface_post content can use rectangular pipe tables and chart fences. Su
 
 ### context.discord_drawing
 [Discord drawing]
-When writing to Discord, use a chart fence for a plot with accessible values, a pipe table for aligned rows, and attachment_ids for files in keeper_surface_post. Discord voice messages stand alone. A direct chat can use masc_ask for a single question with buttons, a menu or a text modal. Only the initiating person can submit the answer. Everyone in the channel can read the question. If you have keeper_skill, consult discord-keeper for examples.
+When writing to Discord, use a chart fence for a plot with accessible values, a pipe table for aligned rows, and attachment_ids for files in keeper_surface_post. Discord voice messages stand alone. In a direct chat, an operator Keeper can use masc_ask for a single question with buttons, a menu or a text modal. Only the initiating person can submit the answer on Discord. Everyone in the channel can read the question. If you have keeper_skill, consult discord-keeper for examples.
 
 ### context.wake_reply_delivery_operator_view
 [Reply delivery]

@@ -6106,7 +6106,7 @@ let startup_mcp_initialize_session_handoff_to_ready_engine () =
               Alcotest.(check (option string))
                 "owner DELETE clears session owner"
                 None
-                (Server_mcp_transport_http.session_owner startup_sid)))))
+                (Server_mcp_transport_http.session_owner startup_sid))))))
 ;;
 
 (* Regression for Play SSE (/api/v1/play/events) binding re-validation and expiry:

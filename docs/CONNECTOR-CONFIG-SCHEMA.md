@@ -805,6 +805,12 @@ are never rendered as live controls.
 
 #### File delivery on replies and approved posts
 
+Settings shows the most recent receipt per service, operation and message
+state. A confirmed message can also be the latest problem if any of its
+files are missing or unconfirmed. Both links open the same scoped timeline
+entry. The timeline retains older file outcomes when a newer receipt of
+the same kind and state replaces the summary.
+
 Slack and Discord replies, approved file posts and Discord operator replies
 can include `uploads`, an ordered list of file groups. The reader must have access to the activity, even if that row has
 no answer text. Older receipts omit the field. Absence carries no count

@@ -65,7 +65,8 @@ import {
   type TimelineLevel,
   type WorkspaceViewProps,
 } from './types'
-import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { scrollVlistIndexIntoView } from '../../lib/vlist-scroll'
 import { MergedActivityPanel } from './merged-activity-panel'
 
 type LevelFilter = 'ALL' | TimelineLevel
@@ -283,6 +284,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
     scheduled: false,
   })
   const snapshotAbortRef = useRef<AbortController | null>(null)
+  const logsPanelRef = useRef<HTMLElement | null>(null)
   const mountedRef = useRef(true)
   useEffect(() => {
     mountedRef.current = true
@@ -549,21 +551,50 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
       if (event.defaultPrevented || isImeComposing(event)) return
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
       if (isEditableTarget(event.target)) return
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      if (document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) return
+      if (event.target instanceof Element && event.target.closest('[role="tablist"], [role="menu"], [role="listbox"]')) return
       if (filtered.length === 0) return
 
       const currentIdx = selectedEntry ? filtered.findIndex((item) => item.id === selectedEntry.id) : -1
       const inList = event.target instanceof Element && Boolean(event.target.closest('.vlist'))
-      if (event.code === 'KeyJ' || (!inList && event.key === 'ArrowDown')) {
+      const vlist = logsPanelRef.current?.querySelector<HTMLElement>('.vlist')
+      if (event.code === 'KeyJ' || event.key === 'j' || (!inList && event.key === 'ArrowDown')) {
         event.preventDefault()
-        const nextItem = filtered[Math.min(filtered.length - 1, currentIdx + 1)]
-        if (nextItem) setSelectedEntry(nextItem)
+        const nextIdx = Math.min(filtered.length - 1, currentIdx + 1)
+        const nextItem = filtered[nextIdx]
+        if (nextItem) {
+          setSelectedEntry(nextItem)
+          scrollVlistIndexIntoView(vlist, nextIdx, filtered.length, 34, 460)
+        }
         return
       }
-      if (event.code === 'KeyK' || (!inList && event.key === 'ArrowUp')) {
+      if (event.code === 'KeyK' || event.key === 'k' || (!inList && event.key === 'ArrowUp')) {
         event.preventDefault()
-        const nextItem = filtered[currentIdx <= 0 ? 0 : currentIdx - 1]
-        if (nextItem) setSelectedEntry(nextItem)
+        const nextIdx = currentIdx <= 0 ? 0 : currentIdx - 1
+        const nextItem = filtered[nextIdx]
+        if (nextItem) {
+          setSelectedEntry(nextItem)
+          scrollVlistIndexIntoView(vlist, nextIdx, filtered.length, 34, 460)
+        }
+        return
+      }
+      if (event.key === 'Home') {
+        event.preventDefault()
+        const first = filtered[0]
+        if (first) {
+          setSelectedEntry(first)
+          scrollVlistIndexIntoView(vlist, 0, filtered.length, 34, 460)
+        }
+        return
+      }
+      if (event.key === 'End') {
+        event.preventDefault()
+        const lastIdx = filtered.length - 1
+        const last = filtered[lastIdx]
+        if (last) {
+          setSelectedEntry(last)
+          scrollVlistIndexIntoView(vlist, lastIdx, filtered.length, 34, 460)
+        }
         return
       }
       if (event.key === 'Enter' && selectedEntry
@@ -627,7 +658,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
               className="mono tnum"
               data-testid="logs-all-floor"
               style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}
-              title=${`한쪽 버퍼가 ${TIMELINE_KIND_LIMIT.toLocaleString('ko-KR')}개로 가득 차서, ALL 은 두 종류가 모두 남아 있는 ${formatUnixTs(allCut.floor)} 부터 보여요. 그 전 ${allCut.hidden}개는 LOGS·EVENTS 에서 보세요.`}
+              title=${`한쪽 버퍼가 ${TIMELINE_KIND_LIMIT.toLocaleString('ko-KR')}개로 가득 차서, ALL 은 두 종류가 모두 남아 있는 ${formatUnixTs(allCut.floor)} 부터 표시합니다. 그 전 ${allCut.hidden}개는 LOGS·EVENTS 에서 보세요.`}
             >
               ${formatTimeHms(allCut.floor)} 부터
             </span>
@@ -639,7 +670,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
 
       ${canReadLogs && html`<${InstallationRows} epoch=${epoch} />`}
 
-      <section className="v2-logs-panel" style=${{ overflow: 'visible' }}>
+      <section ref=${logsPanelRef} className="v2-logs-panel" style=${{ overflow: 'visible' }}>
         <div
           className="v2-logs-toolbar"
           style=${{ borderTopLeftRadius: 'var(--radius-md)', borderTopRightRadius: 'var(--radius-md)' }}
@@ -680,7 +711,17 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
             placeholder="모듈 / Keeper / 메시지 검색…"
             value=${query}
             onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
-            style=${{ flex: '1 1 180px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', fontSize: 'var(--fs-12)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+            onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
+              if (!isDismissEscape(e)) return
+              if (query !== '') {
+                e.preventDefault()
+                e.stopPropagation()
+                setQuery('')
+              } else {
+                e.currentTarget.blur()
+              }
+            }}
+            style=${{ flex: '1 1 180px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', fontSize: 'var(--fs-12)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--field-radius, var(--radius-md))' }}
           />
 
           <button
@@ -730,11 +771,11 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
 
         <div style=${{ overflowX: 'auto', minWidth: 0, borderBottomLeftRadius: 'var(--radius-md)', borderBottomRightRadius: 'var(--radius-md)' }}>
           <div className="v2-logs-table-header mono" aria-hidden="true" style=${{ minWidth: '520px' }}>
-            <span>TIME</span>
-            <span>KIND</span>
-            <span>LEVEL</span>
-            <span>MODULE</span>
-            <span>MESSAGE</span>
+            <span>시각</span>
+            <span>종류</span>
+            <span>레벨</span>
+            <span>모듈</span>
+            <span>메시지</span>
           </div>
 
           <${VirtualList}

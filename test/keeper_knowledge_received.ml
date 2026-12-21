@@ -115,7 +115,8 @@ type turns =
 
 (* Every turn the capture store keeps, oldest first, and how many of its
    rows the store refused. [max_int] asks for every row it keeps; no blob
-   is opened. *)
+   is opened. [Keeper_prompt_capture.read_turn] stops at a refused row, so
+   each one also fails the turns captured before it. *)
 let captured_turns place =
   match Keeper_prompt_capture.list_recent ~config:place.config ~keeper:place.keeper ~limit:max_int with
   | Ok { ip_entries; ip_skipped_rows; ip_keeper = _ } ->
@@ -126,10 +127,14 @@ let captured_turns place =
 ;;
 
 let received place ~out turns =
-  let* turn_refs, skipped_capture_rows =
+  (* Named turns are read without listing the store, so its refused rows are
+     not counted. *)
+  let* turn_refs, refused_rows =
     match turns with
-    | Named turn_refs -> Ok (turn_refs, 0)
-    | Every_captured -> captured_turns place
+    | Named turn_refs -> Ok (turn_refs, None)
+    | Every_captured ->
+      let* turn_refs, refused_rows = captured_turns place in
+      Ok (turn_refs, Some refused_rows)
   in
   let* start = log_start place.turns_path in
   let* opened = opened_times place.turns_path in
@@ -146,7 +151,7 @@ let received place ~out turns =
               , match turns with
                 | Named (_ : string list) -> `String "named"
                 | Every_captured -> `String "every_captured" )
-            ; "capture_rows_refused", `Int skipped_capture_rows
+            ; "capture_rows_refused", Option.fold refused_rows ~none:`Null ~some:(fun count -> `Int count)
             ]);
       List.fold_left
         (fun (captured, uncaptured, failed) turn_ref ->
@@ -165,6 +170,7 @@ let received place ~out turns =
   in
   Ok
     (Printf.sprintf
-       "turns captured %d, not captured %d, failed %d, undecodable commit lines %d, capture rows refused %d"
-       captured uncaptured failed undecodable skipped_capture_rows)
+       "turns captured %d, not captured %d, failed %d, undecodable commit lines %d, capture rows refused %s"
+       captured uncaptured failed undecodable
+       (Option.fold refused_rows ~none:"not counted" ~some:string_of_int))
 ;;

@@ -177,16 +177,23 @@ let count_answers said =
 ;;
 
 (* Everything the score will check before a statement can count is checked
-   here first, so no paid call goes to a file that cannot be scored. Rows
-   are written as the judge answers, so the count grows on disk. A failure
-   removes the file: no partial verdicts stay to be scored. *)
-let judge_probes ~process_mgr ~contract ~probes ~units ~received ~out =
+   here first, so no paid call goes to a file that cannot be scored:
+   [calibrated_codex] is the build that passed the calibration, and another
+   build is refused. Rows are written as the judge answers, so the count grows
+   on disk. A failure removes the file: no partial verdicts stay to be
+   scored. *)
+let judge_probes ~process_mgr ~contract ~calibrated_codex ~probes ~units ~received ~out =
   let* probes_sha256, probes = read_probes probes in
   let* units_sha256, units = read_units units in
   let* () = check_evidence contract units probes in
   let* received_sha256, turns = read_received received in
   let* cases = all (List.map (fun probe -> Result.map (fun blocks -> probe, blocks) (captured_blocks turns probe)) probes) in
   let* codex_version = codex_version ~process_mgr in
+  let* () =
+    if String.equal codex_version calibrated_codex
+    then Ok ()
+    else Error (Printf.sprintf "this Codex is %s, and the calibration used %s" codex_version calibrated_codex)
+  in
   with_judge ~contract ~out
   @@ fun judge ->
   write_private out (fun channel ->

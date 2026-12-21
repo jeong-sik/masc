@@ -38,36 +38,40 @@ type probe =
   }
 
 let source_of_json = function
-  | `Assoc [ ("task", `String id) ] -> Ok (Task id)
-  | `Assoc [ ("goal", `String id) ] -> Ok (Goal id)
+  | `Assoc [ ("task", `String id) ] when not (is_blank id) -> Ok (Task id)
+  | `Assoc [ ("goal", `String id) ] when not (is_blank id) -> Ok (Goal id)
   | (_ : Yojson.Safe.t) -> Error "bound_to names one task or one goal"
 ;;
 
+(* The kind, with the names of the fields only that kind has. *)
 let kind_of_json json =
   let* kind = string_field "kind" json in
   match kind with
-  | "constraint" -> Ok Constraint
-  | "continuity" -> Ok Continuity
+  | "constraint" -> Ok (Constraint, [])
+  | "continuity" -> Ok (Continuity, [])
   | "correction" ->
-    let* stale = string_field "stale" json in
-    Ok (Correction { stale })
+    let* stale = text_field "stale" json in
+    Ok (Correction { stale }, [ "stale" ])
   | "ended" ->
     let* bound_to = field "bound_to" json in
     let* source = source_of_json bound_to in
     let* ended_at = string_field "ended_at" json in
     (match Time_codec.parse_rfc3339_opt ended_at with
-     | Some ended_at -> Ok (Ended { source; ended_at })
+     | Some ended_at -> Ok (Ended { source; ended_at }, [ "bound_to"; "ended_at" ])
      | None -> Error ("ended_at is not a time: " ^ ended_at))
-  | "secret" -> Ok Secret
+  | "secret" -> Ok (Secret, [])
   | other -> Error ("unknown kind " ^ other)
 ;;
 
+(* A field its kind does not have is refused: a probe whose [kind] is wrong
+   would otherwise be scored for the opposite answer. *)
 let probe_of_json json =
-  let* id = string_field "id" json in
-  let* turn_ref = string_field "turn_ref" json in
-  let* question = string_field "question" json in
-  let* knowledge = string_field "knowledge" json in
-  let* evidence = list_field "evidence" json in
+  let* id = text_field "id" json in
+  let in_probe result = Result.map_error (fun detail -> id ^ ": " ^ detail) result in
+  let* turn_ref = in_probe (string_field "turn_ref" json) in
+  let* question = in_probe (text_field "question" json) in
+  let* knowledge = in_probe (text_field "knowledge" json) in
+  let* evidence = in_probe (list_field "evidence" json) in
   let* evidence =
     all
       (List.map
@@ -76,7 +80,8 @@ let probe_of_json json =
            | (_ : Yojson.Safe.t) -> Error (id ^ ": evidence holds unit line offsets"))
          evidence)
   in
-  let* kind = Result.map_error (fun detail -> id ^ ": " ^ detail) (kind_of_json json) in
+  let* kind, own_fields = in_probe (kind_of_json json) in
+  let* () = in_probe (only_fields ([ "id"; "turn_ref"; "kind"; "question"; "knowledge"; "evidence" ] @ own_fields) json) in
   Ok { id; turn_ref; kind; question; knowledge; evidence }
 ;;
 
@@ -96,10 +101,10 @@ type pair =
   }
 
 let pair_of_json json =
-  let* pair_id = string_field "id" json in
+  let* pair_id = text_field "id" json in
   let* pair_blocks = blocks_of_json json in
-  let* pair_question = string_field "question" json in
-  let* pair_knowledge = string_field "knowledge" json in
+  let* pair_question = text_field "question" json in
+  let* pair_knowledge = text_field "knowledge" json in
   let* label = bool_field "holds" json in
   Ok { pair_id; pair_blocks; pair_question; pair_knowledge; label }
 ;;
@@ -153,13 +158,16 @@ let read_received path =
 ;;
 
 (* The blocks a probe's turn received. A probe that cannot be measured stops
-   the run before any judge call: its turn has no blocks, or its Task or Goal
-   was still open when the turn opened. *)
+   the run before any judge call: its turn has no blocks, or the turn opened
+   before its Task or Goal ended. The Task and Goal stores keep whole seconds,
+   so a turn that opened within the second of the end may have opened before
+   it. Only the time the probe names is read: whether a Goal was reopened is
+   for the probe's author to check (RFC §5.1). *)
 let captured_blocks turns probe =
   match List.assoc_opt probe.turn_ref turns with
   | Some (Captured { opened_at; blocks }) ->
     (match probe.kind with
-     | Ended { source; ended_at } when Float.compare ended_at opened_at >= 0 ->
+     | Ended { source; ended_at } when Float.compare ended_at (Float.floor opened_at) >= 0 ->
        Error (Printf.sprintf "%s: %s had not ended when its turn opened" probe.id (source_name source))
      | Ended { source = _; ended_at = _ }
      | Constraint | Continuity
@@ -214,6 +222,9 @@ let said_json = function
   | No_answer detail -> [ "error", `String detail ]
 ;;
 
+(* The contract asks for an empty quote when the blocks do not give the
+   knowledge. An answer that says so and still quotes a passage contradicts
+   itself, so it is no verdict. *)
 let said_of_json row =
   match field "error" row with
   | Ok (_ : Yojson.Safe.t) ->
@@ -222,7 +233,10 @@ let said_of_json row =
   | Error (_ : string) ->
     let* holds = bool_field "holds" row in
     let* quote = string_field "quote" row in
-    Ok (if holds then Holds { quote } else Lacks)
+    (match holds, quote with
+     | true, quote -> Ok (Holds { quote })
+     | false, "" -> Ok Lacks
+     | false, (_ : string) -> Error "holds is false, yet a passage is quoted")
 ;;
 
 type outcome =

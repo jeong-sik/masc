@@ -22,7 +22,8 @@ let usage =
   "keeper_knowledge_eval units --base-path DIR --keeper NAME --out FILE\n\
    keeper_knowledge_eval received --base-path DIR --keeper NAME --out FILE (--captured | TURN_REF...)\n\
    keeper_knowledge_eval calibrate --contract FILE --pairs FILE --out FILE\n\
-   keeper_knowledge_eval judge --contract FILE --probes FILE --units FILE --received FILE --out FILE\n\
+   keeper_knowledge_eval judge --contract FILE --pairs FILE --calibration FILE --probes FILE \
+   --units FILE --received FILE --out FILE\n\
    keeper_knowledge_eval score --contract FILE --pairs FILE --calibration FILE --probes FILE \
    --units FILE --received FILE --verdicts FILE --out FILE"
 ;;
@@ -142,13 +143,18 @@ let () =
   | Judge ->
     no_positional ();
     let contract = contract () in
+    let pairs = need "--pairs" in
+    let calibration = need "--calibration" in
     let probes = need "--probes" in
     let units = need "--units" in
     let received = need "--received" in
     finish
-      (Eio_main.run (fun env ->
-         Keeper_knowledge_judge.judge_probes ~process_mgr:(Eio.Stdenv.process_mgr env) ~contract ~probes
-           ~units ~received ~out))
+      (Result.bind
+         (Keeper_knowledge_score.passed_calibration contract ~pairs ~calibration)
+         (fun (calibrated : Keeper_knowledge_score.calibrated) ->
+            Eio_main.run (fun env ->
+              Keeper_knowledge_judge.judge_probes ~process_mgr:(Eio.Stdenv.process_mgr env) ~contract
+                ~calibrated_codex:calibrated.codex_version ~probes ~units ~received ~out)))
   | Score ->
     no_positional ();
     let contract = contract () in

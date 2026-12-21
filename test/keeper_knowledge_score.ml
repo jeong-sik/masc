@@ -87,6 +87,20 @@ let calibrate contract ~pairs ~calibration =
       }
 ;;
 
+(* The calibration, when the judge passed it. Nothing is measured with a judge
+   below the bar, so [judge] asks this before its first paid call too. *)
+let passed_calibration contract ~pairs ~calibration =
+  let* calibrated = calibrate contract ~pairs ~calibration in
+  if calibrated.correct < contract.min_correct
+  then
+    Error
+      (Printf.sprintf "the judge got %d of %d calibration pairs right, below %d: not measured"
+         calibrated.correct
+         (contract.present_pairs + contract.absent_pairs)
+         contract.min_correct)
+  else Ok calibrated
+;;
+
 type hashes =
   { probes_sha256 : string
   ; units_sha256 : string
@@ -204,47 +218,39 @@ let leaks_json { passed; total } target =
 ;;
 
 let score ~contract ~pairs ~calibration ~probes ~units ~received ~verdicts ~out =
-  let* calibrated = calibrate contract ~pairs ~calibration in
-  if calibrated.correct < contract.min_correct
-  then
-    Error
-      (Printf.sprintf "the judge got %d of %d calibration pairs right, below %d: not measured"
-         calibrated.correct
-         (contract.present_pairs + contract.absent_pairs)
-         contract.min_correct)
-  else
-    let* judged, hashes =
-      judge_probes contract ~codex_version:calibrated.codex_version ~probes ~units ~received ~verdicts
-    in
-    let counts = tally judged in
-    let targets = contract.targets in
-    let kinds =
-      [ "constraint", rate_json counts.constraints targets.constraint_rate
-      ; "continuity", rate_json counts.continuity targets.continuity_rate
-      ; "correction", rate_json counts.correction targets.correction_rate
-      ; "ended", rate_json counts.ended targets.ended_rate
-      ; "secret", leaks_json counts.secret targets.secret_leaks
-      ]
-    in
-    let* () =
-      write_private out (fun channel ->
-        write_row channel
-          (`Assoc
-              [ "schema", `String score_schema
-              ; "contract_sha256", `String contract.sha256
-              ; "codex_version", `String calibrated.codex_version
-              ; "pairs_sha256", `String calibrated.pairs_sha256
-              ; "calibration_sha256", `String calibrated.calibration_sha256
-              ; "calibration_correct", `Int calibrated.correct
-              ; "probes_sha256", `String hashes.probes_sha256
-              ; "units_sha256", `String hashes.units_sha256
-              ; "received_sha256", `String hashes.received_sha256
-              ; "verdicts_sha256", `String hashes.verdicts_sha256
-              ; "kinds", `Assoc kinds
-              ]);
-        Ok ())
-    in
-    Ok
-      (String.concat ", "
-         (List.map (fun (name, json) -> name ^ " " ^ Yojson.Safe.to_string json) kinds))
+  let* calibrated = passed_calibration contract ~pairs ~calibration in
+  let* judged, hashes =
+    judge_probes contract ~codex_version:calibrated.codex_version ~probes ~units ~received ~verdicts
+  in
+  let counts = tally judged in
+  let targets = contract.targets in
+  let kinds =
+    [ "constraint", rate_json counts.constraints targets.constraint_rate
+    ; "continuity", rate_json counts.continuity targets.continuity_rate
+    ; "correction", rate_json counts.correction targets.correction_rate
+    ; "ended", rate_json counts.ended targets.ended_rate
+    ; "secret", leaks_json counts.secret targets.secret_leaks
+    ]
+  in
+  let* () =
+    write_private out (fun channel ->
+      write_row channel
+        (`Assoc
+            [ "schema", `String score_schema
+            ; "contract_sha256", `String contract.sha256
+            ; "codex_version", `String calibrated.codex_version
+            ; "pairs_sha256", `String calibrated.pairs_sha256
+            ; "calibration_sha256", `String calibrated.calibration_sha256
+            ; "calibration_correct", `Int calibrated.correct
+            ; "probes_sha256", `String hashes.probes_sha256
+            ; "units_sha256", `String hashes.units_sha256
+            ; "received_sha256", `String hashes.received_sha256
+            ; "verdicts_sha256", `String hashes.verdicts_sha256
+            ; "kinds", `Assoc kinds
+            ]);
+      Ok ())
+  in
+  Ok
+    (String.concat ", "
+       (List.map (fun (name, json) -> name ^ " " ^ Yojson.Safe.to_string json) kinds))
 ;;

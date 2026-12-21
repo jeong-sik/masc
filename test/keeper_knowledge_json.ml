@@ -19,6 +19,23 @@ let string_field name json =
   | (_ : Yojson.Safe.t) -> Error (name ^ " is not a string")
 ;;
 
+let is_blank text = String.equal (String.trim text) ""
+
+(* A string that must say something. *)
+let text_field name json =
+  let* text = string_field name json in
+  if is_blank text then Error (name ^ " is blank") else Ok text
+;;
+
+(* Refuses a field the reader would drop without a word. *)
+let only_fields names = function
+  | `Assoc fields ->
+    (match List.find_opt (fun (name, (_ : Yojson.Safe.t)) -> not (List.exists (String.equal name) names)) fields with
+     | Some (name, (_ : Yojson.Safe.t)) -> Error ("unknown field " ^ name)
+     | None -> Ok ())
+  | (_ : Yojson.Safe.t) -> Error "not an object"
+;;
+
 let int_field name json =
   let* value = field name json in
   match value with

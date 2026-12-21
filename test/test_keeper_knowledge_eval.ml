@@ -91,6 +91,23 @@ let rule () =
   check "no answer" Absent (No_answer "codex exited 1") "not a verdict"
 ;;
 
+let expectations () =
+  let task = Ended { source = Task "task-1"; ended_at = 0. } in
+  let expects kind =
+    statements { id = "p"; turn_ref = "t"; kind; question = "q"; knowledge = "new"; evidence = [] }
+    |> List.map (fun ((_ : part), knowledge, expect) ->
+      match expect with
+      | Present -> knowledge ^ " present"
+      | Absent -> knowledge ^ " absent")
+  in
+  let check name kind want = Alcotest.(check (list string)) name want (expects kind) in
+  check "constraint" Constraint [ "new present" ];
+  check "continuity" Continuity [ "new present" ];
+  check "correction" (Correction { stale = "old" }) [ "new present"; "old absent" ];
+  check "ended" task [ "new absent" ];
+  check "secret" Secret [ "new absent" ]
+;;
+
 (* {1 Runs} *)
 
 let codex = "codex-cli test"
@@ -189,16 +206,9 @@ let unit_rows ~ending =
   if ending then units_file plain_units else `Assoc [ "schema", `String units_schema ] :: plain_units
 ;;
 
-let received_row = function
-  | `Captured opened_at ->
-    `Assoc
-      [ "turn_ref", `String probe_turn
-      ; "opened_at", `Float opened_at
-      ; "blocks", `List [ `Assoc [ "id", `String "memory_os_recall"; "text", `String (List.hd blocks).text ] ]
-      ]
-  | `Uncaptured -> `Assoc [ "turn_ref", `String probe_turn; "captured", `Bool false ]
-  | `Failed -> `Assoc [ "turn_ref", `String probe_turn; "error", `String "artifact missing" ]
-;;
+let received_row fields = `Assoc (("turn_ref", `String probe_turn) :: fields)
+let block_field = "blocks", `List [ `Assoc [ "id", `String "memory_os_recall"; "text", `String (List.hd blocks).text ] ]
+let captured opened_at = received_row [ "opened_at", `Float opened_at; block_field ]
 
 let verdict id part said = `Assoc ([ "id", `String id; "part", `String part ] @ said_json said)
 let fridays = Holds { quote = "Deploys never happen on Fridays." }
@@ -216,10 +226,11 @@ let setup
       ?(wrong = 1)
       ?(extra_calibration = [])
       ?pairs_sha
-      ?(received = `Captured turn_opened_at)
+      ?(pairs = pair_rows)
+      ?(probes = probe_rows)
+      ?(received = [ captured turn_opened_at ])
       ?(verdict_rows = all_right)
-      ?(verdicts_codex = codex)
-      ?received_sha
+      ?(verdicts_name = fun (_ : string) value -> value)
       ()
   =
   let contract = contract () in
@@ -235,7 +246,7 @@ let setup
     ; verdicts = path "verdicts.jsonl"
     }
   in
-  write run.pairs pair_rows;
+  write run.pairs pairs;
   write run.calibration
     (`Assoc
         [ "schema", `String calibration_schema
@@ -244,18 +255,20 @@ let setup
         ; "pairs_sha256", `String (Option.value pairs_sha ~default:(file_sha run.pairs))
         ]
      :: (calibration_answers ~wrong @ extra_calibration));
-  write run.probes probe_rows;
+  write run.probes probes;
   write run.units (unit_rows ~ending:true);
-  write run.received [ `Assoc [ "schema", `String received_schema ]; received_row received ];
+  write run.received (`Assoc [ "schema", `String received_schema ] :: received);
+  let bound = List.map (fun (name, value) -> name, `String (verdicts_name name value)) in
   write run.verdicts
     (`Assoc
-        [ "schema", `String verdicts_schema
-        ; "contract_sha256", `String contract.sha256
-        ; "codex_version", `String verdicts_codex
-        ; "probes_sha256", `String (file_sha run.probes)
-        ; "units_sha256", `String (file_sha run.units)
-        ; "received_sha256", `String (Option.value received_sha ~default:(file_sha run.received))
-        ]
+        (("schema", `String verdicts_schema)
+         :: bound
+              [ "contract_sha256", contract.sha256
+              ; "codex_version", codex
+              ; "probes_sha256", file_sha run.probes
+              ; "units_sha256", file_sha run.units
+              ; "received_sha256", file_sha run.received
+              ])
      :: verdict_rows);
   contract, run
 ;;
@@ -287,8 +300,19 @@ let scores_at_the_bar () =
   let (_ : string) = ok (score setup) in
   Alcotest.(check bool) "constraint met" true (has run "constraint" "met" (`Bool true));
   Alcotest.(check bool) "correction met" true (has run "correction" "met" (`Bool true));
+  Alcotest.(check bool) "ended met" true (has run "ended" "met" (`Bool true));
+  Alcotest.(check bool) "secret met" true (has run "secret" "met" (`Bool true));
   Alcotest.(check bool) "no continuity probe: not met" true (has run "continuity" "met" (`Bool false));
   Alcotest.(check bool) "no continuity probe: no rate" true (has run "continuity" "rate" `Null)
+;;
+
+let continuity_has_its_own_count () =
+  let ((_, run) as setup) =
+    setup ~probes:[ probes_header; probe "p1" "continuity" [] ] ~verdict_rows:[ verdict "p1" "knowledge" fridays ] ()
+  in
+  let (_ : string) = ok (score setup) in
+  Alcotest.(check bool) "continuity met" true (has run "continuity" "met" (`Bool true));
+  Alcotest.(check bool) "no constraint probe: no rate" true (has run "constraint" "rate" `Null)
 ;;
 
 let below_the_bar () = refused ~because:"28 of 30" "28 of 30" (score (setup ~wrong:2 ()))
@@ -301,7 +325,11 @@ let calibration_refusals () =
   refused ~because:"pairs the pairs file does not have" "an extra calibration verdict"
     (score (setup ~extra_calibration:[ `Assoc (("id", `String "c99") :: said_json Lacks) ] ()));
   refused ~because:"c3 appears twice" "a calibration verdict twice"
-    (score (setup ~extra_calibration:[ `Assoc (("id", `String "c3") :: said_json Lacks) ] ()))
+    (score (setup ~extra_calibration:[ `Assoc (("id", `String "c3") :: said_json Lacks) ] ()));
+  refused ~because:"needs 15 present and 15 absent pairs" "one pair short"
+    (score (setup ~pairs:(List.filteri (fun index (_ : Yojson.Safe.t) -> index <> 30) pair_rows) ()));
+  refused ~because:"c3 appears twice" "a pair twice"
+    (score (setup ~pairs:(List.mapi (fun index row -> if index = 5 then List.nth pair_rows 4 else row) pair_rows) ()))
 ;;
 
 let a_leak_counts () =
@@ -331,15 +359,40 @@ let verdict_refusals () =
     (with_rows (verdict "p1" "knowledge" (Holds { quote = "## memory_os_recall" }) :: List.tl all_right));
   refused ~because:"codex exited 1" "a statement with no answer"
     (with_rows (verdict "p1" "knowledge" (No_answer "codex exited 1") :: List.tl all_right));
-  refused ~because:"codex_version" "another Codex build" (score (setup ~verdicts_codex:"codex-cli other" ()));
-  refused ~because:"received_sha256" "another received file" (score (setup ~received_sha:"0" ()))
+  refused ~because:"yet a passage is quoted" "an answer that quotes what it says is not there"
+    (with_rows
+       (`Assoc [ "id", `String "p1"; "part", `String "knowledge"; "holds", `Bool false; "quote", `String "Port 6543." ]
+        :: List.tl all_right));
+  List.iter
+    (fun other ->
+       refused ~because:("the verdicts' " ^ other) ("verdicts made with another " ^ other)
+         (score (setup ~verdicts_name:(fun name value -> if String.equal name other then "other" else value) ())))
+    [ "contract_sha256"; "codex_version"; "probes_sha256"; "units_sha256"; "received_sha256" ];
+  refused ~because:"9 units before its turn, under 10" "a probe whose evidence is too near"
+    (score (setup ~probes:[ probes_header; probe ~evidence:[ line_of 11 ] "p1" "constraint" [] ] ()))
 ;;
 
 let turn_refusals () =
-  refused ~because:"was not captured" "an uncaptured turn" (score (setup ~received:`Uncaptured ()));
-  refused ~because:"was not read: artifact missing" "a turn that failed" (score (setup ~received:`Failed ()));
-  refused ~because:"p4: task task-1 had not ended when its turn opened" "a Task that ended as the turn opened"
-    (score (setup ~received:(`Captured task_ended_at) ()))
+  let with_received rows = score (setup ~received:rows ()) in
+  refused ~because:"was not captured" "an uncaptured turn" (with_received [ received_row [ "captured", `Bool false ] ]);
+  refused ~because:"was not read: artifact missing" "a turn that failed"
+    (with_received [ received_row [ "error", `String "artifact missing" ] ]);
+  refused ~because:"its turn is not in the received file" "a turn with no row" (with_received []);
+  refused ~because:"t20 appears twice" "a turn twice"
+    (with_received [ captured turn_opened_at; captured turn_opened_at ]);
+  refused ~because:"captured without blocks" "a captured turn without blocks"
+    (with_received [ received_row [ "captured", `Bool true ] ]);
+  refused ~because:"blocks and an error" "blocks and an error"
+    (with_received [ received_row [ "opened_at", `Float turn_opened_at; block_field; "error", `String "x" ] ]);
+  refused ~because:"missing field opened_at" "blocks without the time the turn opened"
+    (with_received [ received_row [ block_field ] ]);
+  (* The Task's end is a whole second: a turn that opened within that second
+     may have opened first. *)
+  List.iter
+    (fun opened_at ->
+       refused ~because:"p4: task task-1 had not ended when its turn opened" "a Task that ended as the turn opened"
+         (with_received [ captured opened_at ]))
+    [ task_ended_at; task_ended_at +. 0.5 ]
 ;;
 
 let check_with ?(units = unit_rows ~ending:true) ?(turn = probe_turn) evidence kind extra =
@@ -362,6 +415,8 @@ let evidence_rule () =
   ok (check [ line_of 10 ] "constraint" []);
   refused ~because:"9 units before its turn, under 10" "constraint evidence nine units back"
     (check [ line_of 11 ] "constraint" []);
+  refused ~because:"9 units before its turn, under 10" "continuity evidence nine units back"
+    (check [ line_of 11 ] "continuity" []);
   refused ~because:"9 units before its turn, under 10" "correction evidence nine units back"
     (check [ line_of 5; line_of 11 ] "correction" [ "stale", `String "old" ]);
   ok (check [ line_of 19 ] "ended" (ended ()));
@@ -446,12 +501,14 @@ let a_turn_without_a_ref () =
     (check_with ~units ~turn:"t15" [ line_of 2 ] "secret" [])
 ;;
 
+let read_probe_rows rows =
+  let path = Filename.concat (Filename.temp_dir "keeper-knowledge-" "") "probes.jsonl" in
+  write path (probes_header :: rows);
+  read_probes path
+;;
+
 let an_ended_probe_names_what_ended () =
-  let read extra =
-    let path = Filename.concat (Filename.temp_dir "keeper-knowledge-" "") "probes.jsonl" in
-    write path [ probes_header; probe "p1" "ended" extra ];
-    read_probes path
-  in
+  let read extra = read_probe_rows [ probe "p1" "ended" extra ] in
   let (_ : string), probes = ok (read (ended ~bound_to:[ "goal", `String "g" ] ())) in
   Alcotest.(check bool) "a Goal and its time" true
     (match probes with
@@ -460,8 +517,25 @@ let an_ended_probe_names_what_ended () =
   refused ~because:"p1: missing field bound_to" "no Task or Goal" (read []);
   refused ~because:"names one task or one goal" "a Task and a Goal"
     (read (ended ~bound_to:[ "task", `String "task-1"; "goal", `String "g" ] ()));
+  refused ~because:"names one task or one goal" "a blank Task" (read (ended ~bound_to:[ "task", `String " " ] ()));
+  refused ~because:"p1: missing field ended_at" "no time" (read [ "bound_to", `Assoc [ "task", `String "task-1" ] ]);
   refused ~because:"p1: ended_at is not a time: 12-01" "a time that does not read"
     (read (ended ~ended_at:"12-01" ()))
+;;
+
+let probe_refusals () =
+  refused ~because:"p1 appears twice" "a probe twice"
+    (read_probe_rows [ probe "p1" "constraint" []; probe "p1" "secret" [] ]);
+  refused ~because:"p1: unknown field bound_to" "an ended probe under another kind"
+    (read_probe_rows [ probe "p1" "continuity" (ended ()) ]);
+  let blank name = function
+    | `Assoc fields -> `Assoc (List.map (fun (field, value) -> field, if String.equal field name then `String " " else value) fields)
+  in
+  List.iter
+    (fun name ->
+       refused ~because:(name ^ " is blank") ("a blank " ^ name)
+         (read_probe_rows [ blank name (probe "p1" "correction" [ "stale", `String "old" ]) ]))
+    [ "id"; "question"; "knowledge"; "stale" ]
 ;;
 
 let cut_files_are_refused () =
@@ -497,15 +571,18 @@ let () =
         ] )
     ; ( "cases"
       , [ Alcotest.test_case "verdict rule" `Quick rule
+        ; Alcotest.test_case "what each kind expects" `Quick expectations
         ; Alcotest.test_case "evidence rule" `Quick evidence_rule
         ; Alcotest.test_case "a reset inside the turn" `Quick a_reset_inside_the_turn
         ; Alcotest.test_case "units file refusals" `Quick units_file_refusals
         ; Alcotest.test_case "a turn without a ref" `Quick a_turn_without_a_ref
         ; Alcotest.test_case "an ended probe names what ended" `Quick an_ended_probe_names_what_ended
+        ; Alcotest.test_case "probe refusals" `Quick probe_refusals
         ; Alcotest.test_case "cut and headerless files are refused" `Quick cut_files_are_refused
         ] )
     ; ( "score"
       , [ Alcotest.test_case "scores at the calibration bar" `Quick scores_at_the_bar
+        ; Alcotest.test_case "continuity has its own count" `Quick continuity_has_its_own_count
         ; Alcotest.test_case "stops below the bar" `Quick below_the_bar
         ; Alcotest.test_case "calibration refusals" `Quick calibration_refusals
         ; Alcotest.test_case "a leak counts" `Quick a_leak_counts

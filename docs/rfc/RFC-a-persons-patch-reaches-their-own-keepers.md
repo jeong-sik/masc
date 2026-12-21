@@ -205,19 +205,22 @@ Rocq 는 이 표를 법칙 하나로 적는다.
 ```coq
 Inductive authority (U : Type) := Operator | Owned (u : U) | Shared.
 Inductive standing := Active | Inactive | Unread_owner.
-Inductive reach (U : Type) := Open | Person (v : U) | Disabled | Unread.
+Inductive receiver (U : Type) := Open | Person (v : U) | Disabled | Unread.
 Inductive withhold := Operator_patch_required | Owner_mismatch | Patch_owner_inactive.
 Inductive verdict := Allow (vouched : bool) | Await | Withhold (w : withhold).
 
-Definition admit {U} (same : U -> U -> bool) (a : authority U)
-    (owner : unit -> standing) (r : unit -> reach U) : verdict := (* 위 표 *).
+Definition admission {U} (same : U -> U -> bool) (standing_of : U -> standing)
+    (a : authority U) (r : unit -> receiver U) : verdict := (* 위 표 *).
 ```
 
 - `same u v = true <-> u = v` 를 가정으로 둔다.
-- `Recipients.allowed` 는 `admit` 로 바뀐다. 지금 `allowed` 와 `owner_unread` 로 나뉜 두 물음이
+- 이름은 `admit` 가 아니다. 증명 검사(`proofs/proof_inventory.py`)가 Rocq 의 `admit` 전술을 막느라 그 낱말을 거절한다.
+- 주인 상태는 `Owned u` 일 때만 `standing_of u` 로 읽는다. 운영자 패치는 받는 쪽도 읽지 않는다.
+- `Recipients.allowed` 는 `admission` 으로 바뀐다. 지금 `allowed` 와 `owner_unread` 로 나뉜 두 물음이
   (`lib/patchbay/patchbay_engine.ml:531-533`, `:595`) 판정 하나가 된다.
+  엔진은 판정에서 `admitted`(닿는다)와 `awaits`(기다린다) 두 bool 을 꺼내 쓴다.
 - 다시 말할 정리는 `allowed_iff`, `Composition.v:113` 의 `can_receive`, `live_targets_iff`·`group_authority`
-  (`Composition.v:123-137`), `Cable.direct` 를 쓰는 정리(`PatchbayLoopLaws.v:1096-1101`, `:1308-1311`)다.
+  (`Composition.v:123-137`)다. `Cable.direct` 는 두 bool 을 그대로 받으므로 그 정리는 바뀌지 않는다.
 - 추출한 `patchbay_loop_laws.ml` 을 다시 만들고 `rocq-proofs` 검사가 일치를 본다.
 
 ### 2.4 큐 줄과 턴
@@ -297,9 +300,9 @@ native stack 하나로 쌓는다. 각 층은 아래층 위에서 빌드된다.
 
 | 층 | 하는 일 | 끝나면 보이는 것 |
 |---|---|---|
-| L1 | Rocq `admit` 와 다시 말할 정리들(2.3). 엔진은 아직 `Operator`·`Shared` 와 지금의 받는 쪽만 넘긴다 | 동작이 그대로다. `rocq-proofs` 가 새 법칙과 추출을 본다 |
+| L1 | Rocq `admission` 과 다시 말할 정리들(2.3). 엔진은 아직 `Operator`·`Shared` 와 지금의 받는 쪽만 넘긴다 | 동작이 그대로다. `rocq-proofs` 가 새 법칙과 추출을 본다 |
 | L2 | `caller` 셋, `patch_authority`, TOML `owner`, 2.2 표의 저장·지우기 권한, 서버가 적는 `owner`. GraphQL `authority`·`editable` 과 패치베이 Relay 조각 | Member 가 저장한 새 패치에 `owner` 가 적힌다. 남의 `Owned` 패치 고치기가 거절된다 |
-| L3 | runtime 이 주인 상태와 받는 쪽을 읽어 `admit` 에 넘긴다. 통과 기록 까닭 둘. 큐 줄 bool 의 뜻(2.4) | Member 의 패치가 그 사람의 개인 Keeper 큐에 줄을 넣고, 그 Keeper 가 턴을 연다 |
+| L3 | runtime 이 주인 상태와 받는 쪽을 읽어 `admission` 에 넘긴다. 통과 기록 까닭 둘. 큐 줄 bool 의 뜻(2.4) | Member 의 패치가 그 사람의 개인 Keeper 큐에 줄을 넣고, 그 Keeper 가 턴을 연다 |
 | L4 | MCP 도구 셋(2.5). `account-server-mcp.md`·`patchbay-walkthrough.md` 고침 | Claude Code 에서 MCP 로 패치를 읽고 저장하고 지운다 |
 | L5 | 대시보드 편집기의 주인 표시와 보기 모드 | 남의 패치를 열면 보기 모드다 |
 
@@ -307,7 +310,7 @@ native stack 하나로 쌓는다. 각 층은 아래층 위에서 빌드된다.
 
 시험은 새로 생기는 동작만 본다.
 
-- **L1:** `admit` 가 2.3 표의 칸마다 같은 판정을 낸다는 정리와, 다시 말한 정리들을 증명한다. 추출 일치는 `rocq-proofs` 가 본다.
+- **L1:** `admission` 이 2.3 표의 칸마다 같은 판정을 낸다는 정리와, 다시 말한 정리들을 증명한다. 추출 일치는 `rocq-proofs` 가 본다.
 - **L2:** 사람 A 가 새 패치를 저장하면 파일에 `owner = A` 가 있다. B 의 저장과 지우기는 거절된다.
   A 가 `owner = B` 를 적어 보내면 거절된다. 서비스의 새 패치는 `Shared` 다. 운영자는 A 의 패치를 지울 수 있고 고칠 수 없다.
 - **L3:** 시나리오 시험 하나가 다섯을 본다.
@@ -336,3 +339,5 @@ native stack 하나로 쌓는다. 각 층은 아래층 위에서 빌드된다.
   MCP 입구 판정을 이름으로 적었다. 통과 기록 까닭은 바꾸지 않고 더한다.
 - 2026-12-21: 재리뷰 APPROVE 뒤 P3 여섯을 반영했다. 큐 줄 bool 을 판정(`Allow of vouched`) 안에 두었다.
   주인 상태를 못 읽을 때와 없는 사람일 때를 나눴다. zone 을 사건마다 한 번 읽는다. 없는 Keeper, 손으로 고친 `owner`, 큐 줄 옮기기를 적었다.
+- 2026-12-21: L1 을 쓰며 법칙 이름을 맞췄다. `admit` 는 증명 검사가 막는 낱말이라 `admission` 이다.
+  받는 쪽 타입은 `receiver` 다. 주인 상태는 함수 `standing_of` 로 받아 `Owned u` 일 때만 읽는다.

@@ -142,7 +142,8 @@ let around_attempt ~now ~result_time ~scope ~candidate ~waiting_error ~probe ~se
   | Some (Runtime_credential_refusal.Credential_rejected, _) -> send_and_note ()
   | (Some ((Runtime_credential_refusal.Refused_without_reason
            | Runtime_credential_refusal.Every_request_refused), _) | None) as refusal ->
-    let payment = Runtime_quota_window.observed_payment ~scope ~now:(now ()) in
+    let sent_at = now () in
+    let payment = Runtime_quota_window.observed_payment ~scope ~now:sent_at in
     if Option.is_none refusal && Option.is_none payment then send_and_note ()
     else
       (* Both facts can refer to the same scope. Send one small request and
@@ -150,6 +151,7 @@ let around_attempt ~now ~result_time ~scope ~candidate ~waiting_error ~probe ~se
       match probe () with
       | Answered ->
         Option.iter Runtime_quota_window.payment_answered payment;
+        Runtime_quota_window.note_small_request_answered ~sent_at ~scope;
         Option.iter (Runtime_credential_refusal.probe_answered ~scope) refusal;
         resume ()
       | Wait_stated error -> skipped error

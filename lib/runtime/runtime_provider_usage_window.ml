@@ -1620,7 +1620,8 @@ let changed_pools ~now before after =
 (* Both live and restored reports can change just one model. Account
    writes already notify the standing observer. When there is no such
    write, still wake readers of a changed model and its next deadline.
-   A report never clears a previously recorded account refusal. *)
+   A report ends no rest already recorded. One that finds room settles only
+   what a view says of the account ([note_read_room_left_at]). *)
 let publish_limits ~scope ~now ~origin ~source ~before after =
   match gate_coverage source with
   | None -> ()
@@ -1636,7 +1637,9 @@ let publish_limits ~scope ~now ~origin ~source ~before after =
        Runtime_quota_window.note_read_spent_until ~scope ~resets_at
      | Spent_without_reset, `Live ->
        Runtime_quota_window.note_read_without_reset_at ~now ~scope
-     | Spent_without_reset, `Restore | (No_gating_window | Room_left), _ ->
+     | Room_left, `Live -> Runtime_quota_window.note_read_room_left_at ~now ~scope
+     | (Spent_without_reset | Room_left), `Restore
+     | (No_gating_window | Groups_incomplete), _ ->
        if changed <> [] then Runtime_candidate_backpressure.notify_rest_recorded ());
     if changed <> [] then Runtime_exact_output_registry.notify_model_changes ~scope ~pools:changed
 ;;

@@ -18,13 +18,8 @@ type scope_reading =
 open Runtime_standing_time
 
 let read_scope ~now ~key_missing ~scope =
-  let spent = Window.spent ~scope ~now in
+  let { Window.spent; unanswered } = Window.read ~scope ~now in
   let rest = Option.map Window.standing_rest spent in
-  let undated =
-    match rest with
-    | Some { L.sr_by = L.By_masc; sr_cause; _ } -> Some sr_cause
-    | Some { L.sr_by = L.By_provider; _ } | None -> None
-  in
   (* A refusal without a reason says nothing about the account; the smallest
      request refused the same way does (RFC Q1). *)
   let credential_refused_at, every_request_refused =
@@ -35,18 +30,18 @@ let read_scope ~now ~key_missing ~scope =
       None, false
   in
   let facts =
-    { L.af_key_missing = key_missing
-    ; af_credential_refused = Option.is_some credential_refused_at
-    ; af_payment_refused_undated =
-        (match undated with
-         | Some L.Scope_payment -> true
-         | Some L.Scope_window | None -> false)
-    ; af_quota_refused_undated =
-        (match undated with
-         | Some L.Scope_window -> true
-         | Some L.Scope_payment | None -> false)
-    ; af_every_request_refused = every_request_refused
-    }
+    List.fold_left
+      (fun facts cause ->
+         match Window.standing_cause cause with
+         | L.Scope_payment -> { facts with L.af_payment_refused_undated = true }
+         | L.Scope_window -> { facts with L.af_quota_refused_undated = true })
+      { L.af_key_missing = key_missing
+      ; af_credential_refused = Option.is_some credential_refused_at
+      ; af_payment_refused_undated = false
+      ; af_quota_refused_undated = false
+      ; af_every_request_refused = every_request_refused
+      }
+      unanswered
   in
   let usage = Runtime_provider_usage_window.state ~scope in
   { facts; rest; quota_rest = spent; credential_refused_at; usage }

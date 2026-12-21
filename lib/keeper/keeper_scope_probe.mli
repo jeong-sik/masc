@@ -23,6 +23,10 @@
     wait it states, to the ordinary failure handler. An answer clears the
     original observation and the turn proceeds immediately. A different
     failure does not confirm that the account still refuses payment.
+
+    An answer to either check says the account serves, so a view stops
+    showing what it refused before the request was sent
+    ({!Runtime_quota_window.note_small_request_answered}).
     Neither check changes candidate order or sets a new deadline. *)
 
 type outcome =

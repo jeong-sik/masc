@@ -8,6 +8,7 @@ val window_is_spent : window -> bool
 
 type scope_room =
   | No_gating_window
+  | Groups_incomplete
   | Room_left
   | Spent_until of float
   | Spent_without_reset
@@ -19,7 +20,7 @@ type gate_coverage =
 
 val gate_coverage : source -> gate_coverage option
 val scope_room : coverage:gate_coverage -> now:float -> recorded list -> scope_room
-(** A refusal inferred from a complete report requires coverage of all
+(** A refusal or room inferred from a complete report requires coverage of all
     alternatives. An unknown reset stays unknown. *)
 
 val pool_reset :

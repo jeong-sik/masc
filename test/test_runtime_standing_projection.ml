@@ -296,7 +296,12 @@ let test_an_undated_refusal_blocks_the_account () =
   (* The account read takes the wall clock, which is before [until]. *)
   check_standing "the account" ~cause:"payment" ~until ~until_by:"masc" "blocked_account"
     (`Assoc [ "standing", account_standing () ]);
-  check_standing "after the cap" "unverified" (row ~now:until ())
+  Runtime_quota_window.note_read_without_reset_at ~now ~scope;
+  check_standing "a usage read finds it spent too" ~cause:"payment" ~until ~until_by:"masc"
+    "blocked_account" (row ~now ());
+  check_standing "after the cap" ~cause:"payment" "blocked_account" (row ~now:until ());
+  Runtime_quota_window.note_succeeded_at ~scope ~answered_at:until;
+  check_standing "after an answer" "unverified" (row ~now:until ())
 
 let test_a_dated_window_defers () =
   with_runtime @@ fun _ scope ->

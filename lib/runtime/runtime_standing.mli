@@ -21,11 +21,11 @@ val read_scope :
     smallest request are account facts; a refusal without a reason alone is
     not.
 
-    A quota window entry without a stated reset (a refusal, or a usage read
-    that found the window spent) is an account fact. Here it ends with the
-    entry: at the fallback cap, or when the scope answers. RFC D4 keeps it
-    until the scope answers; that needs the scope refusal table A5 and A1
-    widen, and this read moves to it then. *)
+    What {!Runtime_quota_window.read} holds as [unanswered] is an account
+    fact: a refusal without a stated reset, or a usage read that found the
+    window spent without one. The rest that came with it ends earlier, at the
+    fallback cap: from then on the account is still blocked and names no
+    time. *)
 
 val usage : scope_reading -> Runtime_provider_usage_window.scope_state
 (** The usage snapshot used for all model pool decisions in this reading. *)

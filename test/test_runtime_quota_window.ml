@@ -276,6 +276,88 @@ let test_a_read_without_reset_answers_what_a_refusal_asks () =
              +. 1.0)))
 ;;
 
+(* The cap ends how long a scope is held back, not whether the account
+   refused. Each case is read once every rest has ended, where a walk is back
+   to its declared order and a view still has to say what the account left. *)
+let test_what_an_account_left_unanswered_outlives_its_rest () =
+  let scope = provider_scope "unanswered" in
+  let cap = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec () in
+  let noted = 1_000. in
+  let after_rest = noted +. cap +. 1. in
+  let ended = after_rest +. cap +. 1. in
+  let refuse at = Q.note_observed_exhausted_at ~scope ~source:Q.Payment_refused ~now:at in
+  let refuse_quota at =
+    Q.note_observed_exhausted_at ~scope ~source:Q.Provider_quota_refused ~now:at in
+  let state_reset at = Q.note_exhausted ~scope ~source:Q.Provider_quota_refused ~resets_at:at in
+  let read_spent at = Q.note_read_without_reset_at ~scope ~now:at in
+  let read_room at = Q.note_read_room_left_at ~scope ~now:at in
+  let answer at = Q.note_succeeded_at ~scope ~answered_at:at in
+  let small_request at = Q.note_small_request_answered ~scope ~sent_at:at in
+  let payment = "payment_refused" and usage = "usage_read" in
+  List.iter
+    (fun (label, steps, expected) ->
+      reset ();
+      steps ();
+      let reading = Q.read ~scope ~now:ended in
+      Alcotest.(check (list string)) label expected
+        (List.map Q.cause_to_wire_name reading.Q.unanswered);
+      Alcotest.(check bool) (label ^ ": the rest is over") false
+        (Option.is_some reading.Q.spent || Q.is_exhausted ~scope ~now:ended))
+    [ "a refusal", (fun () -> refuse noted), [ payment ]
+    ; "a spent usage read", (fun () -> read_spent noted), [ usage ]
+    ; ( "a refusal under a spent read's rest"
+      , (fun () -> read_spent noted; refuse (noted +. 1.))
+      , [ payment; usage ] )
+    ; ( "a refusal reported after the spent read that followed it"
+      , (fun () -> read_spent (noted +. 1.); refuse noted)
+      , [ payment; usage ] )
+    ; ( "a refusal reported after a newer one"
+      , (fun () -> refuse (noted +. 1.); refuse_quota noted)
+      , [ payment ] )
+    ; "an answer from before the refusal", (fun () -> refuse noted; answer (noted -. 1.)), [ payment ]
+    ; "an answer", (fun () -> refuse noted; answer (noted +. 1.)), []
+    ; ( "an answer from between a spent read and a refusal"
+      , (fun () -> read_spent noted; refuse (noted +. 2.); answer (noted +. 1.))
+      , [ payment ] )
+    ; "a stated reset", (fun () -> refuse noted; state_reset (noted +. 1.)), []
+    ; ( "a stated reset from before the spent read"
+      , (fun () -> refuse noted; read_spent (noted +. 2.); state_reset (noted +. 1.))
+      , [ usage ] )
+    ; ( "a refusal inside a stated window"
+      , (fun () -> state_reset (noted +. 2.); refuse (noted +. 1.))
+      , [] )
+    ; ( "a small request sent after the rest ended"
+      , (fun () -> refuse noted; read_spent (noted +. 1.); small_request after_rest)
+      , [] )
+    ; ( "a refusal while the small request was on the wire"
+      , (fun () -> refuse noted; refuse_quota (noted +. 2.); small_request (noted +. 1.))
+      , [ "provider_quota_refused" ] )
+    ; ( "a refusal reported after the small request that followed it"
+      , (fun () -> small_request (noted +. 1.); refuse noted)
+      , [] )
+    ; "room after a spent read", (fun () -> read_spent noted; read_room (noted +. 1.)), []
+    ; "room from before the spent read", (fun () -> read_spent noted; read_room (noted -. 1.)), [ usage ]
+    ; "room after a refusal", (fun () -> refuse noted; read_room (noted +. 1.)), [ payment ]
+    ; ( "room after a refusal a spent read explained"
+      , (fun () -> refuse noted; read_spent (noted +. 1.); read_room (noted +. 2.))
+      , [] )
+    ; ( "a refusal reported after the room that followed it"
+      , (fun () -> read_spent noted; read_room (noted +. 2.); refuse (noted +. 1.))
+      , [] )
+    ; ( "room found by the read a refusal prompted"
+      , (fun () -> read_spent noted; refuse after_rest; read_room (after_rest +. 1.))
+      , [ payment ] )
+    ; ( "a refusal after room took a spent read back"
+      , (fun () ->
+          read_spent noted;
+          read_room (noted +. 1.);
+          Alcotest.(check bool) "room leaves the walk's rest alone" true
+            (Q.is_exhausted ~scope ~now:(noted +. 1.));
+          refuse (noted +. 2.))
+      , [ payment ] )
+    ]
+;;
+
 (* The safety line. Demotion is ordering, not admission: an observed scope is
    still attempted when it is all a lane has left, so a provider blip cannot
    take a lane out. *)
@@ -523,6 +605,8 @@ let () =
             test_later_reset_extends_earlier_is_ignored
         ; Alcotest.test_case "a delayed observation after a reset" `Quick
             test_delayed_observation_after_reset
+        ; Alcotest.test_case "what an account left unanswered outlives its rest" `Quick
+            test_what_an_account_left_unanswered_outlives_its_rest
         ] )
     ; ( "demote"
       , [ Alcotest.test_case

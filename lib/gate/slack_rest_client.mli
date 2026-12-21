@@ -826,7 +826,7 @@ val download_private_file :
     3. [POST https://slack.com/api/files.completeUploadExternal] *)
 
 val max_files_per_upload : int
-(** Maximum number of files shared in one {!upload_files} batch (10). *)
+(** MASC's per-request bound. A reply may contain several such batches. *)
 
 type upload_url_ok = {
   upload_url : string;
@@ -894,7 +894,17 @@ val parse_complete_upload_response :
 (** Require precisely one confirmation for every submitted file. Return
     the IDs in request order, even if Slack replies in another order. *)
 
+type upload_failure = Staging_failed of error | Sharing_failed of error
+(** Slack discards staged bytes without a completion call. Only a failure
+    during completion can leave uncertainty about delivery to the channel. *)
+
+val upload_groups :
+  upload_file_spec list -> (upload_file_spec, error) Connector_laws.upload_group list
+(** The same preflight as {!upload_files}. Retain order, account for every
+    candidate, and isolate invalid files from adjacent batches. *)
+
 val upload_files :
+  ?on_sharing:(unit -> unit) ->
   ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
@@ -904,25 +914,18 @@ val upload_files :
   ?message:upload_message ->
   files:upload_file_spec list ->
   unit ->
-  (string list, error) result
+  (string list, upload_failure) result
 (** Execute Slack's 3-step upload flow for one or more files and share them
     into [channel_id] (and optional [thread_ts]) in one
     [files.completeUploadExternal] call, with [message] as the text or the
-    blocks of the message that shares them. *)
+    blocks of the message that shares them. [on_sharing] records the
+    boundary at which cancellation can no longer rule out publication. *)
 
-val upload_file :
-  ?authorize:(unit -> bool) ->
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  ?timeout_sec:float ->
-  token:string ->
-  channel_id:string ->
-  ?thread_ts:string ->
-  ?message:upload_message ->
-  ?title:string ->
-  ?content_type:string ->
-  filename:string ->
-  bytes:string ->
-  unit ->
-  (string, error) result
-(** Convenience wrapper around {!upload_files} for one file, returning its
-    Slack [file_id]. *)
+module For_testing : sig
+  val run_upload :
+    channel_id:string -> files:upload_file_spec list ->
+    reserve:(upload_file_spec -> (upload_url_ok, error) result) ->
+    transfer:(upload_url:string -> upload_file_spec -> (unit, error) result) ->
+    complete:(completed_file_ref list -> (string list, error) result) ->
+    (string list, upload_failure) result
+end

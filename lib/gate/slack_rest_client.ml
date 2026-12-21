@@ -1467,66 +1467,73 @@ let validate_upload_spec (spec : upload_file_spec) =
     | Ok _ -> Ok ()
     | Error reason -> Error (Other ("invalid content_type: " ^ reason))
 
-let upload_files ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
-    ~channel_id ?thread_ts ?message ~files () =
-  if String.equal (String.trim channel_id) "" then
-    Error (Other "Slack file upload requires a non-empty channel_id")
-  else if files = [] then
-    Error (Other "Slack file upload requires at least one file")
-  else if List.length files > max_files_per_upload then
-    Error
-      (Other
-         (Printf.sprintf "Slack file upload supports at most %d files per batch"
-            max_files_per_upload))
-  else
-    let rec validate_all = function
-      | [] -> Ok ()
-      | spec :: rest ->
-        Result.bind (validate_upload_spec spec) (fun () -> validate_all rest)
-    in
-    Result.bind (validate_all files) (fun () ->
-      let upload_one ids (spec : upload_file_spec) =
-        let url, headers, body =
-          build_get_upload_url_request ~token ~filename:spec.filename
-            ~length:(String.length spec.bytes)
-        in
-        let* { upload_url; file_id } =
-          call ?authorize ?clock ~timeout_sec ~parse:parse_get_upload_url_response
-            (url, headers, body)
-        in
-        let* ids = reserve_id ids file_id in
-        let* request =
-          build_upload_binary_request ~upload_url
-            ~content_type:spec.content_type ~bytes:spec.bytes ()
-        in
-        (* A binary URL is outside the Web API's 429 retry contract. *)
-        let* response = send ?authorize ?clock ~wait:Return_at_once ~timeout_sec request in
-        if response.status < 200 || response.status >= 300 then
-          Error (Http_status { code = response.status; body = response.body })
-        else Ok (ids, { file_id; title = spec.title })
-      in
-      let rec upload_all ids acc = function
-        | [] -> Ok (List.rev acc)
-        | spec :: rest ->
-          let* ids, completed = upload_one ids spec in
-          upload_all ids (completed :: acc) rest
-      in
-      Result.bind (upload_all File_ids.empty [] files) (fun completed ->
-        let url, headers, body =
-          build_complete_upload_request ~token ~files:completed ~channel_id
-            ?thread_ts ?message ()
-        in
-        call ?authorize ?clock ~timeout_sec ~parse:(parse_complete_upload_response ~files:completed)
-          (url, headers, body)))
+type upload_failure = Staging_failed of error | Sharing_failed of error
 
-let upload_file ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
-    ~channel_id ?thread_ts ?message ?title
-    ?(content_type = "application/octet-stream") ~filename ~bytes () =
-  Result.bind
-    (upload_files ?authorize ?clock ~timeout_sec ~token ~channel_id ?thread_ts
-       ?message
-       ~files:[ { filename; title; content_type; bytes } ]
-       ())
-    (function
-      | [ file_id ] -> Ok file_id
-      | [] | _ :: _ :: _ -> Error (Other "expected a single Slack upload receipt"))
+let validate_upload_batch = function
+  | [] -> Error (Other "Slack file upload requires at least one file")
+  | files ->
+    let rec check slots = function
+      | [] -> Ok ()
+      | _ :: _ when slots = 0 ->
+        Error (Other (Printf.sprintf "Slack upload batch exceeds %d files" max_files_per_upload))
+      | file :: rest ->
+        let* () = validate_upload_spec file in
+        check (slots - 1) rest
+    in
+    check max_files_per_upload files
+
+let upload_groups =
+  Connector_laws.group_uploads (fun first rest ->
+    match validate_upload_batch (first :: rest) with
+    | Ok () -> None
+    | Error err -> Some err)
+
+(* The binary POST and obtaining a URL can fail after Slack has received
+   bytes. Neither publishes the files. Only the last call can do that.
+   https://docs.slack.dev/reference/methods/files.completeUploadExternal/ *)
+let run_upload ~channel_id ~files ~reserve ~transfer ~complete =
+  let rec stage ids acc = function
+    | [] -> Ok (List.rev acc)
+    | (spec : upload_file_spec) :: rest ->
+      let* { upload_url; file_id } = reserve spec in
+      let* ids = reserve_id ids file_id in
+      let* () = transfer ~upload_url spec in
+      stage ids ({ file_id; title = spec.title } :: acc) rest
+  in
+  let prepare () =
+    if String.equal (String.trim channel_id) "" then
+      Error (Other "Slack file upload requires a non-empty channel_id")
+    else
+      let* () = validate_upload_batch files in
+      stage File_ids.empty [] files
+  in
+  match prepare () with
+  | Error err -> Error (Staging_failed err)
+  | Ok refs -> Result.map_error (fun err -> Sharing_failed err) (complete refs)
+
+let upload_files ?(on_sharing = fun () -> ()) ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+    ~channel_id ?thread_ts ?message ~files () =
+  let reserve (spec : upload_file_spec) =
+    let request = build_get_upload_url_request ~token ~filename:spec.filename
+        ~length:(String.length spec.bytes) in
+    call ?authorize ?clock ~timeout_sec ~parse:parse_get_upload_url_response request
+  in
+  let transfer ~upload_url (spec : upload_file_spec) =
+    let* request = build_upload_binary_request ~upload_url
+        ~content_type:spec.content_type ~bytes:spec.bytes () in
+    (* A binary URL is outside the Web API's 429 retry contract. *)
+    let* response = send ?authorize ?clock ~wait:Return_at_once ~timeout_sec request in
+    if response.status < 200 || response.status >= 300 then
+      Error (Http_status { code = response.status; body = response.body })
+    else Ok ()
+  in
+  let complete files =
+    let request = build_complete_upload_request ~token ~files ~channel_id ?thread_ts ?message () in
+    on_sharing ();
+    call ?authorize ?clock ~timeout_sec ~parse:(parse_complete_upload_response ~files) request
+  in
+  run_upload ~channel_id ~files ~reserve ~transfer ~complete
+
+module For_testing = struct
+  let run_upload = run_upload
+end

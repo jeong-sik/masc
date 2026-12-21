@@ -1,5 +1,6 @@
 open Result.Syntax
 
+module Snapshot = Llm_provider.Catalog_snapshot
 module Catalog_binding = Agent_core.Provider_runtime_binding
 module String_set = Set.Make (String)
 module String_map = Map.Make (String)
@@ -18,6 +19,7 @@ type error =
   | Unknown_provider of string
   | Provider_takes_no_api_key of string
   | Catalog_unavailable of string
+  | Catalog_changed of string
   | No_models
   | Repeated_model of string
   | Unknown_model of string
@@ -34,11 +36,13 @@ type error =
 
 let error_message = function
   | Unknown_provider id ->
-    Printf.sprintf "The provider %s is not in the installed catalog." id
+    Printf.sprintf "The provider %s is not in the active catalog." id
   | Provider_takes_no_api_key id ->
     Printf.sprintf "The provider %s does not accept an HTTP API key connection here." id
   | Catalog_unavailable detail ->
     Printf.sprintf "The model catalog could not be read: %s" detail
+  | Catalog_changed id ->
+    Printf.sprintf "The model catalog for %s changed. Refresh the selection." id
   | No_models -> "Choose at least one model."
   | Repeated_model id -> Printf.sprintf "The model %s is named twice." id
   | Unknown_model id ->
@@ -98,29 +102,36 @@ let display_name_of_catalog_id = function
 
 let model_slug = Runtime_setup_bindings.model_slug
 
-let choice_of_catalog_kind :
-    Llm_provider.Provider_config.provider_kind -> Runtime_setup_spec.choice = function
-  | Llm_provider.Provider_config.Anthropic | Kimi -> Runtime_setup_spec.Messages
-  | OpenAI_compat | Glm -> Runtime_setup_spec.Openai_compatible
-  | Ollama -> Runtime_setup_spec.Ollama
-  | Gemini -> Runtime_setup_spec.Gemini
+let choice_of_catalog_kind = Runtime_setup_catalog.choice_of_catalog_kind
+
+let lookup_api_key_binding publication provider_id =
+  match Catalog_binding.find_in_declarations (Snapshot.selection publication) provider_id with
+  | Some entry when String.equal entry.id provider_id ->
+    if Runtime_setup_catalog.accepts_api_key entry then Ok entry
+    else Error (Provider_takes_no_api_key provider_id)
+  | Some _ | None -> Error (Unknown_provider provider_id)
 ;;
 
-let lookup_api_key_binding provider_id =
-  match Catalog_binding.find provider_id with
-  | None -> Error (Unknown_provider provider_id)
-  | Some binding when not (String.equal binding.id provider_id) ->
-    Error (Unknown_provider provider_id)
-  | Some _ ->
-    (match Runtime_wizard_inventory.catalog_api_key_http_binding provider_id with
-     | Some binding -> Ok binding
-     | None -> Error (Provider_takes_no_api_key provider_id))
+module Index = Runtime_declaration_index
+
+type catalog =
+  { publication : Snapshot.publication
+  ; source : Catalog_binding.t
+  ; entries : model Index.t
+  }
+
+let models catalog = Index.rows catalog.entries
+
+let ensure_current catalog =
+  if Snapshot.is_current catalog.publication then Ok ()
+  else Error (Catalog_changed catalog.source.id)
 ;;
 
 let catalog_models ~provider_id =
-  let* binding = lookup_api_key_binding provider_id in
+  let publication = Snapshot.observe () in
+  let* binding = lookup_api_key_binding publication provider_id in
   let* rows =
-    Runtime_setup_catalog.rows binding.id
+    Runtime_setup_catalog.rows_for binding
     |> Result.map_error (fun detail -> Catalog_unavailable detail)
   in
   let tool_model (row : Runtime_setup_catalog.row) =
@@ -132,7 +143,8 @@ let catalog_models ~provider_id =
       ; supports_image_input = row.supports_image_input
       ; supports_streaming = row.supports_streaming }
   in
-  Ok (display_name_of_catalog_id binding.id, List.filter_map tool_model rows)
+  let entries = List.filter_map tool_model rows |> Index.make ~key:(fun m -> m.id) in
+  Ok (display_name_of_catalog_id binding.id, {publication; source=binding; entries})
 ;;
 
 let declared_model_api_names (config : Runtime_schema.config) ~provider_id =
@@ -159,8 +171,7 @@ type mode =
   | Additional_models
 
 type t =
-  { provider_id : string
-  ; binding : Catalog_binding.t
+  { catalog : catalog
   ; mode : mode
   ; specs : Runtime_setup_spec.t list
   }
@@ -246,70 +257,47 @@ let build_spec ~binding ~provider_declared ~credential_path (model : model) =
      @ credential_field
      @ effort_field
      @ image_field)
-  |> Runtime_setup_spec.of_json
+  |> Runtime_setup_spec.of_json ~declarations:binding.declarations
   |> Result.map_error (fun error ->
        Invalid_selection (Runtime_setup_spec.error_message error))
 ;;
 
 let validate_requested_models ~catalog requested =
+  let* () = ensure_current catalog in
   let* () = distinct_models_with_slugs requested in
-  let* models =
-    all
-      (List.map
-         (fun id ->
-           match
-             List.find_opt
-               (fun (model : model) -> String.equal model.id id && model.supports_tools && model.max_context > 0)
-               catalog
-           with
-           | Some model -> Ok model
-           | None -> Error (Unknown_model id))
-         requested)
+  let resolve id =
+    match Index.find catalog.entries id with
+    | Some model -> Ok model
+    | None -> Error (Unknown_model id)
   in
-  match models with
+  match requested with
   | [] -> Error No_models
-  | _ :: _ -> Ok models
+  | _ :: _ -> all (List.map resolve requested)
 ;;
 
-let validate_selection ~provider_id ~catalog requested =
-  let* _binding = lookup_api_key_binding provider_id in
-  let* _models = validate_requested_models ~catalog requested in
-  Ok ()
+let validate_selection ~catalog requested =
+  Result.map (fun _ -> ()) (validate_requested_models ~catalog requested)
 ;;
 
-let make_addition ~provider_id ~mode ~credential_path ~catalog requested =
-  let* binding = lookup_api_key_binding provider_id in
+let make_addition ~mode ~credential_path ~catalog requested =
   let* models = validate_requested_models ~catalog requested in
-  let provider_declared =
-    match mode with
-    | New_provider -> false
-    | Additional_models -> true
-  in
-  let* specs =
-    all (List.map (build_spec ~binding ~provider_declared ~credential_path) models)
-  in
-  Ok { provider_id = binding.id; binding; mode; specs }
+  let binding = catalog.source in
+  let provider_declared = match mode with New_provider -> false | Additional_models -> true in
+  let* specs = all (List.map (build_spec ~binding ~provider_declared ~credential_path) models) in
+  let* () = ensure_current catalog in
+  Ok { catalog; mode; specs }
 ;;
 
-let make_new_provider ~provider_id ~credential_path ~catalog requested =
-  make_addition
-    ~provider_id
-    ~mode:New_provider
-    ~credential_path:(Some credential_path)
-    ~catalog
-    requested
+let make_new_provider ~credential_path ~catalog requested =
+  make_addition ~mode:New_provider ~credential_path:(Some credential_path) ~catalog requested
 ;;
 
-let make_additional_models ~provider_id ~catalog requested =
-  make_addition
-    ~provider_id
-    ~mode:Additional_models
-    ~credential_path:None
-    ~catalog
-    requested
+let make_additional_models ~catalog requested =
+  make_addition ~mode:Additional_models ~credential_path:None ~catalog requested
 ;;
 
-let provider_id t = t.provider_id
+let provider_id t = t.catalog.source.id
+let check_catalog t = ensure_current t.catalog
 
 let check_no_collisions (config : Runtime_schema.config) rendered =
   let model_collision (item : Runtime_setup_spec.rendered) =
@@ -336,6 +324,8 @@ let check_no_collisions (config : Runtime_schema.config) rendered =
 ;;
 
 let append t text =
+  let* () = check_catalog t in
+  let binding = t.catalog.source in
   let* config =
     Runtime_toml.parse_string text
     |> Result.map_error (fun errors -> Unparsable_configuration errors)
@@ -344,9 +334,9 @@ let append t text =
     match t.mode with
     | New_provider ->
       if List.exists
-           (fun (p : Runtime_schema.provider) -> String.equal p.id t.provider_id)
+           (fun (p : Runtime_schema.provider) -> String.equal p.id binding.id)
            config.providers
-      then Error (Provider_already_declared t.provider_id)
+      then Error (Provider_already_declared binding.id)
       else (
         let* resolved =
           all
@@ -368,21 +358,21 @@ let append t text =
     | Additional_models ->
       (match
          List.find_opt
-           (fun (p : Runtime_schema.provider) -> String.equal p.id t.provider_id)
+           (fun (p : Runtime_schema.provider) -> String.equal p.id binding.id)
            config.providers
        with
-       | None -> Error (Provider_not_declared t.provider_id)
-       | Some provider when not provider.enabled -> Error (Provider_disabled t.provider_id)
+       | None -> Error (Provider_not_declared binding.id)
+       | Some provider when not provider.enabled -> Error (Provider_disabled binding.id)
        | Some provider when not (Runtime_setup_credentials.accepts_api_key provider) ->
-         Error (Provider_not_http t.provider_id)
+         Error (Provider_not_http binding.id)
        | Some provider
-         when not (Runtime_wizard_inventory.declared_provider_matches_catalog_http provider t.binding) ->
-         Error (Provider_surface_mismatch t.provider_id)
+         when not (Runtime_setup_catalog.matches_http provider binding) ->
+         Error (Provider_surface_mismatch binding.id)
        | Some _ ->
          let existing_binding_for_api_name api_name =
            List.find_map
              (fun (b : Runtime_schema.binding) ->
-               if not (String.equal b.provider_id t.provider_id)
+               if not (String.equal b.provider_id binding.id)
                then None
                else (
                  match Runtime_schema.model_of_id config b.model_id with
@@ -403,7 +393,7 @@ let append t text =
             let has_enabled_binding =
               List.exists
                 (fun (b : Runtime_schema.binding) ->
-                  b.enabled && String.equal b.provider_id t.provider_id)
+                  b.enabled && String.equal b.provider_id binding.id)
                 config.bindings
             in
             (match t.specs with
@@ -432,5 +422,6 @@ let append t text =
   let runtime_ids =
     List.map (fun (item : Runtime_setup_spec.rendered) -> item.runtime_id) rendered
   in
+  let* () = check_catalog t in
   Ok (appended, runtime_ids)
 ;;

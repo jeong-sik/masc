@@ -87,6 +87,15 @@ exception Invalid_default_catalog of default_error
 (** The immutable generated default is a build invariant. Invalid generated
     data is reported rather than becoming an empty or partial selection. *)
 
+type publication
+val observe : unit -> publication
+(** Capture the current publication without forcing the embedded catalog. *)
+val selection : publication -> t
+(** Resolve the immutable selection in this publication, even after replacement. *)
+val is_current : publication -> bool
+(** Every [publish] or [reset] invalidates earlier observations, including when
+    the same selection is restored. This is a freshness check, not a lock. *)
+
 val publish : t -> unit
 (** Replace one atomic reference with this already admitted whole value. *)
 val current : unit -> t

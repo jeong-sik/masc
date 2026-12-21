@@ -18,7 +18,8 @@ type transport =
       kind:http_kind; request_path:string option}
   | Client of {command:string; oauth:string option; account_home:string option}
 type named_origin = Existing_named_provider | New_named_provider
-type named_provider = {id:string; display_name:string; model_key:string; origin:named_origin;
+module Catalog_binding = Agent_core.Provider_runtime_binding
+type named_provider = {declarations:Llm_provider.Catalog_snapshot.t; id:string; display_name:string; model_key:string; origin:named_origin;
   wizard_default:bool option}
 type t = {choice:choice; model:string; context:int; tools:bool; streaming:bool;
   supports_image_input:bool option;
@@ -205,7 +206,7 @@ let[@warning "+9"] canonical_spec_of
             | Some effort ->
               ["reasoning_effort", `String (Llm_provider.Reasoning_effort.to_string effort)]))))
 
-let of_json ?home_dir = function
+let of_json ?home_dir ?declarations = function
   | `Assoc fields when List.length fields = List.length (List.sort_uniq String.compare (List.map fst fields)) ->
     let* name = required fields "choice" in
     let* choice = match name with
@@ -243,16 +244,20 @@ let of_json ?home_dir = function
          and alias-aware. Resolve the typed id to its canonical binding id so
          a differently-cased or aliased spelling cannot save a second
          [provider.model] section next to the existing account. *)
-      let* id = match Agent_core.Provider_runtime_binding.find id with
-        | Some binding -> Ok binding.Agent_core.Provider_runtime_binding.id
-        | None -> Ok id in
+      let declarations = match declarations with
+        | Some snapshot -> snapshot
+        | None -> Llm_provider.Catalog_snapshot.current ()
+      in
+      let id = match Catalog_binding.find_in_declarations declarations id with
+        | Some binding -> binding.id
+        | None -> id in
       let* display_name = required fields "provider_display_name" in
       let* model_key = required fields "model_key" in
       let* declared = bool fields "provider_declared" in
       let* wizard_default = match List.assoc_opt "wizard_default" fields with
         | None -> Ok None | Some (`Bool value) -> Ok (Some value)
         | Some _ -> invalid "wizard_default" in
-      Ok (Some {id;display_name;model_key;wizard_default;
+      Ok (Some {declarations;id;display_name;model_key;wizard_default;
         origin=(if declared then Existing_named_provider else New_named_provider)})) in
     let* requested_provider_id = optional fields "existing_provider_id" in
     let* model = required fields "model" in
@@ -278,7 +283,7 @@ let of_json ?home_dir = function
       let* kind = match kind,named_provider with
         | Some _,_ | None,None -> Ok kind
         | None,Some named ->
-          (match Agent_core.Provider_runtime_binding.find named.id with
+          (match Catalog_binding.find_in_declarations named.declarations named.id with
            | Some provider -> (match http_kind_of_catalog provider.kind with
                | Some kind -> Ok (Some (wire_kind_name kind))
                | None -> invalid "provider_kind")
@@ -440,7 +445,9 @@ let connection_matches spec (provider : Runtime_schema.provider) =
     | Http connection, Runtime_schema.Http endpoint ->
       let kind = schema_kind connection.kind in
       connection.endpoint=endpoint && credential_matches connection.credential
-      && (match Runtime_adapter.http_protocol_metadata provider with
+      && (match Runtime_adapter.http_protocol_metadata
+                  ?declarations:(Option.map (fun named -> named.declarations) spec.named_provider)
+                  provider with
           | Ok (configured, path) -> configured=kind
             && path=effective_path ~endpoint ~kind:connection.kind connection.request_path
           | Error _ -> false)
@@ -461,8 +468,7 @@ let resolve_provider spec providers =
     | None -> Ok ()
     | Some named ->
       (match Llm_provider.Catalog_snapshot.model_catalog_for_provider
-               (Llm_provider.Catalog_snapshot.current ())
-               (Llm_provider.Model_catalog.Declared_provider named.id),
+               named.declarations (Llm_provider.Model_catalog.Declared_provider named.id),
              Llm_provider.Model_identifiers.Model_id.of_string spec.model with
        | Some catalog,Ok model_id ->
          (match Llm_provider.Model_catalog.lookup_model_for_provider catalog
@@ -480,8 +486,8 @@ let resolve_provider spec providers =
          | Some bound -> Ok bound | None -> invalid (reuse_refusal provider))
      | None ->
        (match spec.named_provider with
-        | Some {origin=New_named_provider;id;_} ->
-          (match spec.transport,Agent_core.Provider_runtime_binding.find id with
+        | Some {origin=New_named_provider;id;declarations;_} ->
+          (match spec.transport,Catalog_binding.find_in_declarations declarations id with
            | Http connection,Some provider ->
              let kind = schema_kind connection.kind in
              let expected_path = Runtime_adapter.normalize_http_request_path
@@ -599,7 +605,7 @@ let render ?include_provider ?wizard_default spec =
 let matches_existing_selection spec (config:Runtime_schema.config) =
   match spec.named_provider with
   | None -> true
-  | Some _ ->
+  | Some named ->
     let runtime_id = (render spec).runtime_id in
     (match List.find_opt (fun (binding:Runtime_schema.binding) ->
         Runtime_schema.binding_key binding=runtime_id) config.bindings with
@@ -612,7 +618,7 @@ let matches_existing_selection spec (config:Runtime_schema.config) =
        (match List.find_opt (fun (model:Runtime_schema.model_spec) -> model.id=binding.model_id) config.models with
         | None -> false
         | Some model ->
-          let snapshot = Llm_provider.Catalog_snapshot.current () in
+          let snapshot = named.declarations in
           let provider_id_for_catalog =
             Option.fold provider ~none:binding.provider_id ~some:Runtime_schema.catalog_provider_id
           in
@@ -660,7 +666,7 @@ let matches_existing_selection spec (config:Runtime_schema.config) =
           (* An unspecified operator setting reuses the saved value rather
              than refusing the match, as the interface documents. *)
           && (spec.reasoning_effort=None
-              || Runtime_binding_effort.declared binding model = spec.reasoning_effort)
+              || Runtime_binding_effort.for_setup binding model = spec.reasoning_effort)
           && matches_image_input))
 let render_json value = `Assoc ["runtime_id",`String value.runtime_id;"runtime_toml",`String value.runtime_toml]
 

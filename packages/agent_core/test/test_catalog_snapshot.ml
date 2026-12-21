@@ -655,8 +655,27 @@ capabilities_base_by_identity_kind = { openai_compat = "openai_chat_extended" }
     Alcotest.(check bool) "typed models-only state retains no hidden wire preset" true
       (policy snapshot wire = None)) [Provider_kind.Anthropic;OpenAI_compat]
 
+let test_publication_lifetime () = with_publication (fun () ->
+  D.reset ();
+  let embedded = D.observe () in
+  let selected = D.selection embedded in
+  let replacement = snapshot () in
+  Domain.spawn (fun () -> D.publish replacement; D.reset ()) |> Domain.join;
+  Alcotest.(check bool) "restoring the default cannot revive the observation"
+    false (D.is_current embedded);
+  Alcotest.(check bool) "the captured default remains available"
+    true (D.selection embedded == selected);
+  D.publish replacement;
+  let active = D.observe () in
+  Alcotest.(check bool) "the observed pair is current"
+    true (D.is_current active && D.selection active == replacement);
+  D.publish replacement;
+  Alcotest.(check bool) "a new publish of the same value starts a new lifetime"
+    false (D.is_current active))
+
 let () = Alcotest.run "catalog snapshot"
   ["admission",[
+    "selection lifetime and publication lifetime",`Quick,test_publication_lifetime;
     "exact overlay replacement",`Quick,test_exact_replacement;
     "declared spelling and lookup identity",`Quick,test_declared_spelling_and_lookup_identity;
     "alias versus canonical id",`Quick,(fun () -> test_cross_source_collision "snapshot-provider");

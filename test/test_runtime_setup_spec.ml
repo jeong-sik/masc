@@ -448,7 +448,7 @@ max-context = 8192
 
 let test_catalog_effort_comes_from_matching_declarations () =
   let open Yojson.Safe.Util in
-  let effort ?(url="https://openrouter.ai/api/v1") declarations =
+  let effort ?(url="https://openrouter.ai/api/v1") ?(toggle="") declarations =
     let text = Printf.sprintf {|
 [providers.openrouter]
 protocol = "openai-compatible-http"
@@ -456,10 +456,11 @@ endpoint = "%s"
 [models.first]
 api-name = "deepseek/deepseek-v4-flash"
 reasoning-effort = "high"
+%s
 [models.second]
 api-name = "deepseek/deepseek-v4-flash"
 %s
-|} url declarations in
+|} url toggle declarations in
     let defaults = Runtime_toml.parse_string text |> Result.get_ok in
     let rows = Runtime_wizard_inventory.provider_model_rows ~defaults "openrouter" |> Result.get_ok in
     rows |> to_list |> List.find (fun row ->
@@ -469,6 +470,11 @@ api-name = "deepseek/deepseek-v4-flash"
   let check = Alcotest.(check (option string)) in
   check "no binding means no preferred effort" None (effort "");
   check "accepted override" (Some "low") (effort "[openrouter.first]\neffort = \"low\"");
+  check "disabled thinking cannot suggest high" None
+    (effort ~toggle:"thinking-support = false" "[openrouter.first]");
+  check "a conflicting alias cannot be discarded" None
+    (effort ~toggle:"thinking-support = false"
+       "[openrouter.second]\neffort = \"high\"\n[openrouter.first]");
   check "unsupported override" None (effort "[openrouter.first]\neffort = \"ultra\"");
   check "different endpoint" None (effort ~url:"https://other.invalid/v1" "[openrouter.first]");
   check "disabled row has no vote" (Some "high")
@@ -728,6 +734,31 @@ let parse_rendered rendered =
   match Runtime_toml.parse_string whole with
   | Ok config -> config | Error _ -> Alcotest.fail "native named selection renders invalid runtime TOML"
 
+let test_named_selection_carries_its_declarations () =
+  let module Snapshot = Llm_provider.Catalog_snapshot in
+  let original = Snapshot.current () in
+  let input = named_catalog_spec () in
+  let replacement = Llm_provider.Model_catalog.of_toml_string ~source:"changed alias" {|
+[[providers]]
+id = "other"
+aliases = ["glm-coding"]
+kind = "openai_compat"
+base_url = "https://other.invalid/v1"
+request_path = "/responses"
+auth = "api-key"
+capabilities_base = "openai_chat"
+|} |> Result.get_ok in
+  Fun.protect ~finally:(fun () -> Snapshot.publish original) (fun () ->
+    Snapshot.publish (Snapshot.of_catalogs ~models:(Some replacement) ~providers:None |> Result.get_ok);
+    let spec = Runtime_setup_spec.of_json ~declarations:original input |> Result.get_ok in
+    let fresh = parse_setup input in
+    Alcotest.(check bool) "the changed declaration does not admit the prior connection"
+      true (Result.is_error (Runtime_setup_spec.resolve_provider fresh []));
+    let bound = Runtime_setup_spec.resolve_provider spec [] |> Result.get_ok in
+    Alcotest.(check string) "a different alias cannot rename the selected binding"
+      "glm-coding.glm-coding-glm-5-3-flash" (Runtime_setup_spec.render bound).runtime_id)
+;;
+
 let test_explicit_no_effort_round_trip () =
   let input = named_catalog_spec ~provider:"openrouter" ~endpoint:"https://openrouter.ai/api/v1"
     ~model:"deepseek/deepseek-v4.1-flash-1017" ~model_key:"flash" () in
@@ -741,7 +772,18 @@ let test_explicit_no_effort_round_trip () =
   Alcotest.(check (option bool)) "does not request explicit thinking"
     (Some false) (Runtime_schema.thinking_request model);
   Alcotest.(check bool) "disable value is still present"
-    true (model.reasoning_effort = Some Llm_provider.Reasoning_effort.None_)
+    true (model.reasoning_effort = Some Llm_provider.Reasoning_effort.None_);
+  let high = parse_setup input in
+  let config = {config with bindings =
+    List.map (fun (b : Runtime_schema.binding) -> {b with effort=Some High}) config.bindings}
+  in
+  let matches model =
+    Runtime_setup_spec.matches_existing_selection high {config with models=[model]}
+  in
+  Alcotest.(check bool) "binding effort alone cannot override a disabled wire"
+    false (matches model);
+  Alcotest.(check bool) "an enabled request honors the same binding"
+    true (matches {model with thinking_support=Some true})
 ;;
 
 let test_named_catalog_selection_reaches_native_rendering () =
@@ -934,6 +976,7 @@ let test_mistral_vibe_setup_spec_and_quota_scope () =
 let () = Alcotest.run "native runtime setup spec" ["contract",[
   Alcotest.test_case "Mistral Vibe 3.1.0 setup spec renders valid ACP TOML and quota scope" `Quick test_mistral_vibe_setup_spec_and_quota_scope;
   Alcotest.test_case "named model membership is exact without restricting custom selections" `Quick test_named_selection_requires_exact_provider_model_membership;
+  Alcotest.test_case "named selection keeps provider and model aliases in one snapshot" `Quick test_named_selection_carries_its_declarations;
   Alcotest.test_case "a disabled effort never enables thinking" `Quick test_explicit_no_effort_round_trip;
   Alcotest.test_case "named catalog selection reaches native rendering" `Quick test_named_catalog_selection_reaches_native_rendering;
   Alcotest.test_case "named selection revalidates the configured provider" `Quick test_named_catalog_selection_revalidates_existing_provider;

@@ -1,7 +1,7 @@
 module Index = Runtime_declaration_index
 module Catalog_binding = Agent_core.Provider_runtime_binding
 
-let http_fields provider = match Runtime_adapter.http_protocol_metadata provider with
+let http_fields declarations provider = match Runtime_adapter.http_protocol_metadata ~declarations provider with
   | Error _ -> []
   | Ok (kind, path) -> ["provider_kind", `String (Llm_provider.Provider_config.string_of_provider_kind kind);
                         "request_path", `String path]
@@ -150,43 +150,15 @@ let integration_to_json (row : integration) =
      @ row.detail)
 ;;
 
-let protocol_of_catalog_kind = function
-  | Llm_provider.Provider_config.Anthropic | Kimi -> Some "messages-http"
-  | OpenAI_compat | Glm -> Some "openai-compatible-http"
-  | Ollama -> Some "ollama-http"
-  | Gemini -> Some "gemini-http"
-;;
-
-let catalog_entry_task (entry : Catalog_binding.t) =
-  match entry.default_model with
-  | None ->
-    Option.bind entry.capabilities (fun capabilities ->
-      capabilities.Llm_provider.Capabilities.task)
-  | Some model_id ->
-    (match
-       Llm_provider.Capabilities.resolve_snapshot_request_policy
-         ~snapshot:entry.declarations
-         ~wire:entry.kind
-         ~provider_id:entry.id
-         ~model_id
-       |> Llm_provider.Capabilities.request_policy_capabilities
-     with
-     | None ->
-       Option.bind entry.capabilities (fun capabilities ->
-         capabilities.Llm_provider.Capabilities.task)
-     | Some capabilities -> capabilities.task)
+let api_key_binding declarations provider_id =
+  match Catalog_binding.find_in_declarations declarations provider_id with
+  | Some entry when String.equal entry.id provider_id && Runtime_setup_catalog.accepts_api_key entry ->
+    Some entry
+  | Some _ | None -> None
 ;;
 
 let catalog_api_key_http_binding provider_id =
-  match Catalog_binding.find provider_id with
-  | None -> None
-  | Some entry ->
-    if String.equal entry.id provider_id
-       && entry.requires_api_key
-       && Option.is_none (catalog_entry_task entry)
-       && Option.is_some (protocol_of_catalog_kind entry.kind)
-    then Some entry
-    else None
+  api_key_binding (Llm_provider.Catalog_snapshot.current ()) provider_id
 ;;
 
 let declared_provider_matches_catalog_http = Runtime_setup_catalog.matches_http
@@ -207,9 +179,9 @@ let account_fields ~include_credential_references account_home =
      | Some home when include_credential_references -> ["account_home", `String home]
      | Some _ | None -> [])
 
-let integrations ~include_credential_references (config : Runtime_schema.config) =
+let integrations_from declarations ~include_credential_references (config : Runtime_schema.config) =
   let bindings = bindings_by_provider config in
-  let catalog = Catalog_binding.all () in
+  let catalog = Catalog_binding.all_from_declarations declarations in
   let configured =
     List.map (fun (provider : Runtime_schema.provider) ->
       (* [supported]: [Runtime_setup_spec.choice_of_provider] names a setup
@@ -224,7 +196,7 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
       in
       let credential = credential_detail_fields ~include_credential_references provider.credentials in
       let http_catalog_models_available =
-        match catalog_api_key_http_binding provider.id with
+        match api_key_binding declarations provider.id with
         | Some binding -> declared_provider_matches_catalog_http provider binding
         | None -> false
       in
@@ -234,7 +206,7 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
         ~api_key_writable:(Runtime_setup_credentials.accepts_api_key provider)
         ~http_catalog_models_available
         ~declared:provider
-        ?choice ?command (fields @ credential @ account_fields ~include_credential_references provider.account_home @ http_fields provider)) config.providers
+        ?choice ?command (fields @ credential @ account_fields ~include_credential_references provider.account_home @ http_fields declarations provider)) config.providers
   in
   let occupied = Hashtbl.create (List.length configured + List.length catalog) in
   let reserve (row : integration) = Hashtbl.replace occupied row.id row in
@@ -242,9 +214,9 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
   let prototypes =
     catalog |> List.filter_map (fun (entry : Catalog_binding.t) ->
       if Hashtbl.mem occupied entry.id then None else
-      let protocol = protocol_of_catalog_kind entry.kind in
-      let task = catalog_entry_task entry in
-      let supported = protocol <> None && task = None in
+      let choice = Runtime_setup_catalog.choice_of_catalog_kind entry.kind in
+      let protocol = Some (Runtime_setup_spec.protocol choice) in
+      let supported = Runtime_setup_catalog.supports_chat entry in
       Some (make_integration bindings ~id:entry.id ~display_name:entry.id ~protocol
         ~origin:Agent_core_catalog ~supported ~verification_supported:supported
         ~api_key_writable:false
@@ -310,8 +282,8 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
   configured @ prototypes @ clients
 ;;
 
-let integrations_json ~include_credential_references (config : Runtime_schema.config) =
-  `List (List.map integration_to_json (integrations ~include_credential_references config))
+let integrations ~include_credential_references config =
+  integrations_from (Llm_provider.Catalog_snapshot.current ()) ~include_credential_references config
 ;;
 
 (* Reuse the runtime's selected credential location, never a display name or
@@ -388,6 +360,7 @@ let account_groups_json (config : Runtime_schema.config) =
 ;;
 
 let to_json ?(include_credential_references=false) (config : Runtime_schema.config) =
+  let declarations = Llm_provider.Catalog_snapshot.current () in
   let runtimes =
     Runtime_setup_bindings.filter_map config
       (fun binding provider model ~context:declared_context ~choice ->
@@ -428,7 +401,7 @@ let to_json ?(include_credential_references=false) (config : Runtime_schema.conf
                @ wire
                @ transport
                @ account_fields ~include_credential_references provider.account_home
-               @ http_fields provider
+               @ http_fields declarations provider
                @ credential)))
   in
   `Assoc
@@ -447,7 +420,8 @@ let to_json ?(include_credential_references=false) (config : Runtime_schema.conf
                | None -> [primary] | Some lane -> lane.candidate_ids)))
     ; "model_release_catalog", Model_release_evidence.default_catalog_json ()
     ; "runtimes", `List runtimes
-    ; "integrations", integrations_json ~include_credential_references config
+    ; "integrations", `List (List.map integration_to_json
+        (integrations_from declarations ~include_credential_references config))
     ; "account_groups", account_groups_json config
     ]
 ;;

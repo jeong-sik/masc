@@ -16,6 +16,40 @@ type row =
   ; supports_streaming : bool
   }
 
+let choice_of_catalog_kind :
+    Llm_provider.Provider_config.provider_kind -> Runtime_setup_spec.choice = function
+  | Llm_provider.Provider_config.Anthropic | Kimi -> Runtime_setup_spec.Messages
+  | OpenAI_compat | Glm -> Runtime_setup_spec.Openai_compatible
+  | Ollama -> Runtime_setup_spec.Ollama
+  | Gemini -> Runtime_setup_spec.Gemini
+;;
+
+let catalog_entry_task (entry : Catalog_binding.t) =
+  match entry.default_model with
+  | None ->
+    Option.bind entry.capabilities (fun capabilities ->
+      capabilities.Llm_provider.Capabilities.task)
+  | Some model_id ->
+    (match
+       Llm_provider.Capabilities.resolve_snapshot_request_policy
+         ~snapshot:entry.declarations
+         ~wire:entry.kind
+         ~provider_id:entry.id
+         ~model_id
+       |> Llm_provider.Capabilities.request_policy_capabilities
+     with
+     | None ->
+       Option.bind entry.capabilities (fun capabilities ->
+         capabilities.Llm_provider.Capabilities.task)
+     | Some capabilities -> capabilities.task)
+;;
+
+let supports_chat entry = Option.is_none (catalog_entry_task entry)
+
+let accepts_api_key (entry : Catalog_binding.t) =
+  entry.requires_api_key && supports_chat entry
+;;
+
 let matches_http (provider : Runtime_schema.provider)
     (binding : Catalog_binding.t) =
   if (not provider.enabled) || not (Runtime_setup_credentials.accepts_api_key provider)
@@ -48,7 +82,7 @@ let embedded =
       Snapshot.of_catalogs ~models:(Some catalog) ~providers:None
       |> Result.map_error Snapshot.error_to_string
     in
-    Ok (catalog, snapshot, Catalog_binding.all_from_declarations snapshot))
+    Ok (Catalog_binding.all_from_declarations snapshot))
 ;;
 
 let defaults_by_provider config =
@@ -57,7 +91,7 @@ let defaults_by_provider config =
       match provider.transport with
       | Cli _ -> None
       | Http endpoint ->
-        let effort = Runtime_binding_effort.declared binding model in
+        let effort = Runtime_binding_effort.for_setup binding model in
         Some (provider, endpoint, model.api_name, effort))
   |> Index.make ~key:(fun ((provider : Runtime_schema.provider), _, _, _) -> provider.id)
 ;;
@@ -85,39 +119,50 @@ let default_effort declarations id (entry : Catalog.model_entry) =
   | [], _ | _ :: _, _ -> None
 ;;
 
+let project ?defaults (provider : Catalog_binding.t) =
+  let snapshot = provider.declarations in
+  let reference = Catalog.Declared_provider provider.id in
+  let* catalog =
+    match Snapshot.model_catalog_for_provider snapshot reference with
+    | Some catalog -> Ok catalog
+    | None -> Error (Printf.sprintf "No model catalog was admitted for %S." provider.id)
+  in
+  let* defaults = match defaults with
+    | None -> Lazy.Mutexed.force installed_defaults
+    | Some config -> Ok (defaults_by_provider config)
+  in
+  let declarations = defaults_for provider defaults in
+  let project (entry : Catalog.model_entry) =
+    match entry.max_context_tokens with
+    | None -> None
+    | Some max_context when max_context <= 0 -> None
+    | Some max_context ->
+      let id = Llm_provider.Model_identifiers.Model_id.to_string entry.model_id in
+      Capabilities.resolve_snapshot_request_policy
+        ~snapshot ~wire:provider.kind ~provider_id:provider.id ~model_id:id
+      |> Capabilities.request_policy_capabilities
+      |> Option.map (fun (caps : Capabilities.capabilities) ->
+           { id; max_context
+           ; accepted_efforts = entry.accepted_reasoning_efforts
+           ; default_effort = default_effort declarations id entry
+           ; supports_tools = caps.supports_tools
+           ; supports_image_input = Capabilities.declared_image_input_for_provider_model
+               ~catalog ~wire:(Some provider.kind) ~provider:reference ~model_id:entry.model_id
+           ; supports_streaming = caps.supports_native_streaming })
+  in
+  Ok (List.filter_map project (Catalog.model_entries_for_provider catalog ~provider:reference))
+;;
+
+let rows_for provider = project provider
+
 let rows ?defaults provider_id =
-  let* catalog, snapshot, providers = Lazy.Mutexed.force embedded in
+  let* providers = Lazy.Mutexed.force embedded in
   match List.find_opt (fun (p : Catalog_binding.t) -> String.equal p.id provider_id) providers with
   | None ->
     let ids = List.map (fun (p : Catalog_binding.t) -> p.id) providers |> List.sort_uniq String.compare in
     Error (Printf.sprintf "unknown provider %S; installed catalog providers: %s"
              provider_id (String.concat ", " ids))
-  | Some provider ->
-    let* defaults = match defaults with
-      | None -> Lazy.Mutexed.force installed_defaults
-      | Some config -> Ok (defaults_by_provider config)
-    in
-    let declarations = defaults_for provider defaults in
-    let reference = Catalog.Declared_provider provider.id in
-    let project (entry : Catalog.model_entry) =
-      match entry.max_context_tokens with
-      | None -> None
-      | Some max_context when max_context <= 0 -> None
-      | Some max_context ->
-        let id = Llm_provider.Model_identifiers.Model_id.to_string entry.model_id in
-        Capabilities.resolve_snapshot_request_policy
-          ~snapshot ~wire:provider.kind ~provider_id:provider.id ~model_id:id
-        |> Capabilities.request_policy_capabilities
-        |> Option.map (fun (caps : Capabilities.capabilities) ->
-             { id; max_context
-             ; accepted_efforts = entry.accepted_reasoning_efforts
-             ; default_effort = default_effort declarations id entry
-             ; supports_tools = caps.supports_tools
-             ; supports_image_input = Capabilities.declared_image_input_for_provider_model
-                 ~catalog ~wire:(Some provider.kind) ~provider:reference ~model_id:entry.model_id
-             ; supports_streaming = caps.supports_native_streaming })
-    in
-    Ok (List.filter_map project (Catalog.model_entries_for_provider catalog ~provider:reference))
+  | Some provider -> project ?defaults provider
 ;;
 
 let to_json row =

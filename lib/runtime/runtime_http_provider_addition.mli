@@ -17,6 +17,7 @@ type error =
   | Unknown_provider of string
   | Provider_takes_no_api_key of string
   | Catalog_unavailable of string
+  | Catalog_changed of string
   | No_models
   | Repeated_model of string
   | Unknown_model of string
@@ -40,9 +41,13 @@ val model_slug : string -> string
 val choice_of_catalog_kind :
   Llm_provider.Provider_config.provider_kind -> Runtime_setup_spec.choice
 
-val catalog_models : provider_id:string -> (string * model list, error) result
-(** Load tool-capable catalog models with a positive declared context for an
-    API-key catalog HTTP provider. Returns [(display_name, models)]. *)
+type catalog
+(** The provider, model list and snapshot captured by one selection. *)
+
+val catalog_models : provider_id:string -> (string * catalog, error) result
+(** The display name and tool-capable models in the active provider catalog. *)
+
+val models : catalog -> model list
 
 val declared_model_api_names : Runtime_schema.config -> provider_id:string -> string list
 (** Deduplicated [api_name] values already bound to [provider_id] in declared
@@ -51,24 +56,17 @@ val declared_model_api_names : Runtime_schema.config -> provider_id:string -> st
 type t
 
 val provider_id : t -> string
+val check_catalog : t -> (unit, error) result
+(** Classify a concurrent publication when a guarded edit was refused. *)
 
-val validate_selection :
-  provider_id:string -> catalog:model list -> string list -> (unit, error) result
-(** Validate [provider_id] and the requested model IDs against [catalog]
-    before storing credentials or touching [runtime.toml]. *)
+val validate_selection : catalog:catalog -> string list -> (unit, error) result
+(** Check the selected IDs before storing credentials. A new publication
+    invalidates an earlier selection, even when it reuses the provider ID. *)
 
 val make_new_provider :
-  provider_id:string ->
-  credential_path:string ->
-  catalog:model list ->
-  string list ->
-  (t, error) result
+  credential_path:string -> catalog:catalog -> string list -> (t, error) result
 
-val make_additional_models :
-  provider_id:string ->
-  catalog:model list ->
-  string list ->
-  (t, error) result
+val make_additional_models : catalog:catalog -> string list -> (t, error) result
 
 val append : t -> string -> (string * string list, error) result
 (** Append the rendered tables to runtime.toml [text]. Returns

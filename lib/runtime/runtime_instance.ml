@@ -464,7 +464,7 @@ let materialize_binding_with
   =
   if not b.enabled
   then Error Binding_disabled
-  else match provider_of_id cfg b.provider_id, model_of_id cfg b.model_id with
+  else match provider_of_id cfg b.provider_id, model_of_binding cfg b with
   | Some provider, Some model ->
     if not provider.enabled
     then Error (Provider_disabled provider.id)

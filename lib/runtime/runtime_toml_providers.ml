@@ -645,7 +645,8 @@ let parse_shared_dispatch ~home ~path ~api_format ~request_path ~account tbl =
 let provider_keys =
   [ "enabled"; "display-name"; "provider-name"; "protocol"; "endpoint"; "command"
   ; "credentials"; "capabilities"; "healthcheck"; "headers"
-  ; "kind"; Runtime_number_key.(name Max_context); "account-home"; "request-path"; "model-set"
+  ; "kind"; Runtime_number_key.(name Max_context); Runtime_number_key.(name Max_concurrent)
+  ; "account-home"; "request-path"; "model-set"
   ; usage_read_key
   ; Runtime_schema.catalog_provider_key
   ; Runtime_schema.connect_timeout_s_key; Runtime_schema.exact_body_timeout_s_key
@@ -848,6 +849,9 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
         let* max_context =
           positive_int_opt_field ~path ~key:Runtime_number_key.(name Max_context) tbl
         in
+        let* max_concurrent =
+          positive_int_opt_field ~path ~key:Runtime_number_key.(name Max_concurrent) tbl
+        in
         let account_key = Runtime_schema.admission_account_key in
         let* raw_account = typed_find "a string" path tbl account_key Otoml.get_string in
         let* admission_account =
@@ -896,6 +900,7 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
             ; transport
             ; credentials
             ; max_context
+            ; max_concurrent
             ; account_home
             ; capabilities
             ; healthcheck

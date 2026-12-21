@@ -629,10 +629,9 @@ let model_unknown_key_errors ~path (tbl : Otoml.t) =
     error path (Printf.sprintf "[%s] must be a TOML table" path)
 ;;
 
-let parse_model (id : string) (tbl : Otoml.t)
+let parse_model_row ~(path : string) (id : string) (tbl : Otoml.t)
   : (Runtime_schema.model_spec list, parse_error list) result
   =
-  let path = Ns.(path Models) id in
   match model_unknown_key_errors ~path tbl with
   | _ :: _ as errors -> Error errors
   | [] ->
@@ -785,6 +784,8 @@ let parse_model (id : string) (tbl : Otoml.t)
          in
          Ok (if Option.value include_base ~default:false then base_spec :: expanded else expanded)))
 ;;
+
+let parse_model id tbl = parse_model_row ~path:(Ns.(path Models) id) id tbl
 
 module Names = Set.Make (String)
 

@@ -1,0 +1,303 @@
+(* [runtime.orders]: a step names a service and a model, and the accounts of
+   that service answer it (RFC models-are-accounts-and-orders, D2 to D6). *)
+
+open Alcotest
+module Schema = Runtime_schema
+
+let errors_text errors =
+  String.concat
+    "\n"
+    (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errors)
+;;
+
+let loaded text =
+  match Runtime_toml.parse_string text with
+  | Ok config -> config
+  | Error errors -> failf "refused:\n%s" (errors_text errors)
+;;
+
+(* The refusal names the place to repair. *)
+let refused_at label ~path ~saying text =
+  match Runtime_toml.parse_string text with
+  | Ok _ -> failf "%s was accepted" label
+  | Error errors ->
+    if not
+         (List.exists
+            (fun (e : Runtime_toml.parse_error) ->
+               String.equal e.path path && String_util.contains_substring e.message saying)
+            errors)
+    then failf "%s: no refusal at %s saying %S, only:\n%s" label path saying (errors_text errors)
+;;
+
+let claude_account ?(extra = "") name =
+  Printf.sprintf
+    "[providers.%s]\ndisplay-name = \"%s\"\nprotocol = \"claude-code\"\ncommand = \"claude\"\n%s\n"
+    name
+    name
+    extra
+;;
+
+let own_server =
+  {|
+[providers.own]
+display-name = "Own server"
+protocol = "openai-compatible-http"
+endpoint = "https://example.invalid/v1"
+
+[runtime.services.own.models."big/model:1"]
+max-context = 262144
+tools-support = true
+|}
+;;
+
+let three_accounts =
+  claude_account "first"
+  ^ claude_account "second" ~extra:"max-concurrent = 2\n"
+  ^ claude_account "third"
+  ^ own_server
+;;
+
+let used =
+  "[runtime.services.claude-code]\naccounts = [\"second\", \"first\"]\nstart = \"by_keeper\"\n"
+;;
+
+let order ?(id = "main") ?(head = "") steps =
+  Printf.sprintf
+    "[runtime.orders.%s]\n%ssteps = [\n%s]\n"
+    id
+    head
+    (String.concat "" (List.map (fun step -> "  { " ^ step ^ " },\n") steps))
+;;
+
+let opus = {|service = "claude-code", model = "claude-opus-5-6", effort = "high"|}
+let own = {|service = "own", model = "big/model:1"|}
+
+let lane (config : Schema.config) id =
+  match List.find_opt (fun (lane : Schema.lane_decl) -> String.equal lane.id id) config.lane_decls with
+  | Some lane -> lane.steps
+  | None -> failf "no lane is called %s" id
+;;
+
+let step = testable Runtime_lane.pp_step Runtime_lane.equal_step
+let in_turn runtime_ids = { Runtime_lane.runtime_ids; order = Fixed }
+
+let binding (config : Schema.config) id =
+  match List.find_opt (fun b -> String.equal (Schema.binding_key b) id) config.bindings with
+  | Some binding -> binding
+  | None ->
+    failf "no runtime %s among %s" id (String.concat ", " (List.map Schema.binding_key config.bindings))
+;;
+
+let spec (binding : Schema.binding) =
+  match binding.spec with
+  | Some spec -> spec
+  | None -> failf "%s carries no model" (Schema.binding_key binding)
+;;
+
+let window config id = (binding config id).max_context
+
+let test_a_model_is_written_once_for_every_account () =
+  let config = loaded (three_accounts ^ used ^ order [ opus; own ]) in
+  check
+    (list step)
+    "the accounts of the service answer the step, in the order the service states"
+    [ { Runtime_lane.runtime_ids = [ "second.claude-opus-5-6-high"; "first.claude-opus-5-6-high" ]
+      ; order = Spread_by_keeper
+      }
+    ; in_turn [ "own.big-model-1" ]
+    ]
+    (lane config "main");
+  let second = binding config "second.claude-opus-5-6-high" in
+  check string "the model goes out under its own name" "claude-opus-5-6" (spec second).api_name;
+  check (option int) "the account's own limit holds for each of its runtimes" (Some 2) second.max_concurrent;
+  check
+    (option int)
+    "an account that states no limit has none"
+    None
+    (binding config "first.claude-opus-5-6-high").max_concurrent;
+  let own = binding config "own.big-model-1" in
+  match Runtime_instance.of_binding config own with
+  | Error reason ->
+    failf "the runtime of a step was not made: %s" (Runtime_config_error.string_of_drop_reason reason)
+  | Ok runtime ->
+    check string "the runtime calls the model the step names" "big/model:1" runtime.model.api_name
+;;
+
+let test_the_order_states_the_window () =
+  let config =
+    loaded
+      (three_accounts
+       ^ "[runtime]\nmax-context = 400000\n"
+       ^ used
+       ^ order [ opus; own ]
+       ^ order ~id:"narrow" ~head:"max-context = 200000\n" [ opus; own ]
+       ^ order ~id:"wide" ~head:"max-context = 1000000\n" [ opus; own ])
+  in
+  check (option int) "the cap of all orders" (Some 400000) (window config "first.claude-opus-5-6-high");
+  check
+    (option int)
+    "a model that holds less than the cap"
+    (Some 262144)
+    (window config "own.big-model-1");
+  check
+    (option int)
+    "an order's own window stands in place of the cap"
+    (Some 1000000)
+    (window config "first.claude-opus-5-6-high-max-context-1000000");
+  check
+    (option int)
+    "and is no wider than the model"
+    (Some 262144)
+    (window config "own.big-model-1-max-context-1000000");
+  check
+    (option int)
+    "a narrower one holds for every step"
+    (Some 200000)
+    (window config "own.big-model-1-max-context-200000")
+;;
+
+let test_two_accounts_need_their_order_stated () =
+  refused_at
+    "a service of three accounts that names none"
+    ~path:"runtime.orders.main.steps.1"
+    ~saying:"[runtime.services.claude-code]"
+    (three_accounts ^ order [ opus ]);
+  let named = loaded (three_accounts ^ order [ opus ^ {|, accounts = ["third"]|} ]) in
+  check
+    (list step)
+    "a step that names its accounts needs no other order"
+    [ in_turn [ "third.claude-opus-5-6-high" ] ]
+    (lane named "main");
+  let alone =
+    loaded
+      (claude_account "first" ^ claude_account "second" ~extra:"enabled = false\n" ^ order [ opus ])
+  in
+  check
+    (list step)
+    "one account that is on needs no order"
+    [ in_turn [ "first.claude-opus-5-6-high" ] ]
+    (lane alone "main")
+;;
+
+(* "This account first, then the rest" is two steps, and the walk still calls
+   each runtime once. *)
+let test_a_walk_calls_a_runtime_once () =
+  let config =
+    loaded
+      (three_accounts
+       ^ "[runtime.services.claude-code]\naccounts = [\"first\", \"second\", \"third\"]\n"
+       ^ order [ opus ^ {|, accounts = ["second"]|}; opus ])
+  in
+  check
+    (list step)
+    "the account of the first step is not called again"
+    [ in_turn [ "second.claude-opus-5-6-high" ]
+    ; in_turn [ "first.claude-opus-5-6-high"; "third.claude-opus-5-6-high" ]
+    ]
+    (lane config "main");
+  check int "each runtime is made once" 3 (List.length config.bindings)
+;;
+
+let test_a_step_waits_for_its_account () =
+  let codex = {|service = "codex", model = "gpt-6.2-sol"|} in
+  let config = loaded (three_accounts ^ order [ codex; own ]) in
+  (match config.orders.declared with
+   | [ { steps = [ waiting; answering ]; _ } ] ->
+     check (list string) "the step keeps its place" [] waiting.runtime_ids;
+     check (list string) "the next one answers" [ "own.big-model-1" ] answering.runtime_ids
+   | _ -> fail "the order lost a step");
+  refused_at
+    "an order nobody answers"
+    ~path:"runtime.orders.main"
+    ~saying:"codex"
+    (three_accounts ^ order [ codex ])
+;;
+
+let test_a_step_says_how_the_model_reasons () =
+  let config =
+    loaded
+      (three_accounts
+       ^ order [ own; own ^ {|, effort = "low"|}; own ^ ", thinking = false" ])
+  in
+  let silent = binding config "own.big-model-1" in
+  check bool "no word on reasoning is the service's to decide" true (spec silent).reasoning_uncontrolled;
+  let low = binding config "own.big-model-1-low" in
+  check
+    (option string)
+    "an effort goes out as written"
+    (Some "low")
+    (Option.map Llm_provider.Reasoning_effort.to_string low.effort);
+  check bool "and is a word on reasoning" false (spec low).reasoning_uncontrolled;
+  let off = binding config "own.big-model-1-thinking-false" in
+  check (option bool) "the switch is off" (Some false) (spec off).thinking_support
+;;
+
+let test_refusals_name_the_step () =
+  let at key = "runtime.orders.main.steps.2" ^ key in
+  let refuse label ~path ~saying step =
+    refused_at label ~path ~saying (three_accounts ^ used ^ order [ own; step ])
+  in
+  refuse "a key no step has" ~path:(at ".efort") ~saying:"efort" (own ^ {|, efort = "high"|});
+  refuse "an effort nobody knows" ~path:(at ".effort") ~saying:"huge" (own ^ {|, effort = "huge"|});
+  refuse
+    "a switch the client does not have"
+    ~path:(at ".thinking")
+    ~saying:"effort"
+    {|service = "claude-code", model = "claude-opus-5-6", thinking = true|};
+  refuse "a step without a model" ~path:(at ".model") ~saying:"model" {|service = "own"|};
+  refuse
+    "an account nobody has"
+    ~path:(at ".accounts")
+    ~saying:"nobody"
+    (own ^ {|, accounts = ["nobody"]|});
+  refuse
+    "an account of another service"
+    ~path:(at ".accounts")
+    ~saying:"claude-code"
+    (own ^ {|, accounts = ["first"]|});
+  refuse
+    "an account written twice"
+    ~path:(at ".accounts")
+    ~saying:"twice"
+    (own ^ {|, accounts = ["own", "own"]|});
+  refuse
+    "two models that come to one runtime"
+    ~path:(at "")
+    ~saying:"runtime.orders.main.steps.1"
+    {|service = "own", model = "big/model/1"|}
+;;
+
+let test_a_name_means_one_thing () =
+  let table = "[models.small]\ntools-support = true\nmax-context = 8192\n\n[own.small]\n\n" in
+  refused_at
+    "a step that comes to a runtime with a table"
+    ~path:"runtime.orders.main.steps.1"
+    ~saying:"own.small"
+    (three_accounts ^ table ^ order [ {|service = "own", model = "small"|} ]);
+  refused_at
+    "an order called as a lane is"
+    ~path:"runtime.orders.main"
+    ~saying:"lane"
+    (three_accounts
+     ^ table
+     ^ "[runtime.lanes.main]\ncandidates = [\"own.small\"]\n"
+     ^ order [ own ])
+;;
+
+let () =
+  run
+    "runtime_orders"
+    [ ( "orders"
+      , [ test_case "a model is written once for every account" `Quick
+            test_a_model_is_written_once_for_every_account
+        ; test_case "the order states the window" `Quick test_the_order_states_the_window
+        ; test_case "two accounts need their order stated" `Quick
+            test_two_accounts_need_their_order_stated
+        ; test_case "a walk calls a runtime once" `Quick test_a_walk_calls_a_runtime_once
+        ; test_case "a step waits for its account" `Quick test_a_step_waits_for_its_account
+        ; test_case "a step says how the model reasons" `Quick test_a_step_says_how_the_model_reasons
+        ; test_case "refusals name the step" `Quick test_refusals_name_the_step
+        ; test_case "a name means one thing" `Quick test_a_name_means_one_thing
+        ] )
+    ]
+;;

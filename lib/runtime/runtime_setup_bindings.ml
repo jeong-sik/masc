@@ -6,12 +6,17 @@ let filter_map (config : Runtime_schema.config) f =
     |> Index.make ~key:(fun (p : Runtime_schema.provider) -> p.id)
   in
   let models = Index.make ~key:(fun (m : Runtime_schema.model_spec) -> m.id) config.models in
+  let model_of (binding : Runtime_schema.binding) =
+    match binding.spec with
+    | Some _ as stated -> stated
+    | None -> Index.find models binding.model_id
+  in
   List.filter_map
     (fun (binding : Runtime_schema.binding) ->
        if not binding.enabled
        then None
        else (
-         match Index.find providers binding.provider_id, Index.find models binding.model_id with
+         match Index.find providers binding.provider_id, model_of binding with
          | Some provider, Some model ->
            (* Setup edits declarations, not a credential-probing runtime.
               Preserve the most specific configured window in its form. *)

@@ -13,6 +13,17 @@ val legacy_model_capability_keys : string list
 
 val legacy_model_keys : string list
 
+val sampling_capability_errors :
+  path:string ->
+  capabilities:Runtime_schema.model_capabilities option ->
+  top_k:int option -> min_p:float option -> parse_error list
+(** The sampling values a declared model does not say it takes. A model with
+    no declared capabilities refuses none of them here. *)
+
+val parse_model_row :
+  path:string -> string -> Otoml.t -> (Runtime_schema.model_spec list, parse_error list) result
+(** Read one model table that stands at [path], under the id given. *)
+
 val parse_models :
   Otoml.t ->
   (Runtime_schema.model_spec list, parse_error list) result

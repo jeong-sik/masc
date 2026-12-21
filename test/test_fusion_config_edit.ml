@@ -314,7 +314,7 @@ let test_lane_rename_rewrites_fusion_seats () =
     check (option (list string)) "the persisted lane keeps its full candidate order"
       (Some ["stub-http.stub-model"; "stub-http.stub-alt"])
       (List.find_opt (fun (lane : Runtime_schema.lane_decl) -> lane.id = new_lane_id)
-         declared.lane_decls |> Option.map (fun lane -> lane.Runtime_schema.candidate_ids));
+         declared.lane_decls |> Option.map Runtime_schema.lane_runtime_ids);
     check (option string) "the running Keeper assignment follows the committed rename"
       (Some new_lane_id) (Runtime.runtime_id_for_keeper keeper_name);
     check string "the running default is the same renamed route" new_lane_id

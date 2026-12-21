@@ -199,9 +199,10 @@ let remove text ~id =
   let lanes =
     List.filter_map
       (fun (lane : S.lane_decl) ->
-         match List.filter is_runtime lane.candidate_ids with
+         let named = S.lane_runtime_ids lane in
+         match List.filter is_runtime named with
          | [] -> None
-         | gone -> Some (lane, others lane.candidate_ids, gone))
+         | gone -> Some (lane, others named, gone))
       config.lane_decls
   in
   let* () =
@@ -262,11 +263,13 @@ let remove text ~id =
       source
     |> Result.map_error rejected
   in
-  let own_ids = List.map (fun (b : S.binding) -> b.model_id) own in
+  (* A runtime a step made has its model in the step, not in a table. *)
+  let from_table (b : S.binding) = Option.is_none b.spec in
+  let own_ids = List.map (fun (b : S.binding) -> b.model_id) (List.filter from_table own) in
   let other_ids =
     List.filter_map
       (fun (b : S.binding) -> if String.equal b.provider_id id then None else Some b.model_id)
-      config.bindings
+      (List.filter from_table config.bindings)
     @ List.concat_map snd sets
   in
   let* model_tables =
@@ -372,7 +375,12 @@ let remove text ~id =
   (* The saved configuration must match the original with exactly the
      changes described by the plan. *)
   let expected_lane (lane : S.lane_decl) =
-    { lane with candidate_ids = others lane.candidate_ids }
+    { lane with
+      steps =
+        List.map
+          (fun (step : Runtime_lane.step) -> { step with runtime_ids = others step.runtime_ids })
+          lane.steps
+    }
   in
   let expected_exact (lane : S.exact_output_lane_decl) =
     { lane with slot_ids = others lane.slot_ids }

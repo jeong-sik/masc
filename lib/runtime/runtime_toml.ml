@@ -164,6 +164,15 @@ let parse_runtime_section (toml : Otoml.t) : (runtime_section, parse_error list)
            | "lanes" ->
              (* Parsed by [parse_lanes] after the runtime section is shaped. *)
              section, errs
+           | _
+             when List.exists
+                    (String.equal key)
+                    [ Runtime_toml_orders.orders_key
+                    ; Runtime_toml_orders.max_context_key
+                    ; Runtime_toml_services.services_key
+                    ] ->
+             (* Parsed by [Runtime_toml_orders.expand], which needs the providers. *)
+             section, errs
            | "exact_output_lanes" | "addon_exact_lanes" ->
              (* Parsed separately as raw AGENT_CORE target references. *)
              section, errs
@@ -177,7 +186,8 @@ let parse_runtime_section (toml : Otoml.t) : (runtime_section, parse_error list)
                @ error
                    (Ns.(path Runtime) key)
                    (Printf.sprintf
-                      "unknown [runtime] key %S; expected default, spare, \
+                      "unknown [runtime] key %S; expected default, spare, max-context, \
+                       [runtime.orders], [runtime.services], \
                        [runtime.media], [runtime.lanes], \
                        [runtime.exact_output_lanes], [runtime.addon_exact_lanes], \
                        [runtime.assignments], or a table-valued [runtime.<profile>]"
@@ -264,8 +274,8 @@ let parse_lane ~(id : string) (tbl : Otoml.t)
   in
   match unknown_key_errors, candidate_ids_result, order_result with
   | [], Ok [], Ok _ -> Error (error path "lane must have at least one candidate")
-  | [], Ok (_ :: _ as candidate_ids), Ok order ->
-    Ok { Runtime_schema.id; candidate_ids; order }
+  | [], Ok (_ :: _ as runtime_ids), Ok order ->
+    Ok { Runtime_schema.id; steps = [ { Runtime_lane.runtime_ids; order } ] }
   | ([] | _ :: _), (Ok _ | Error _), (Ok _ | Error _) ->
     let candidate_errors =
       match candidate_ids_result with
@@ -956,6 +966,37 @@ let shipped_typesafeai () =
     (parse_typesafeai_entries ~path)
 ;;
 
+(* An order walks as a lane does, so the two share one set of names: an
+   assignment that names it has to mean one of them. *)
+let with_order_lanes lanes (orders : Runtime_schema.orders) =
+  let taken (order : Runtime_schema.order) =
+    if List.exists (fun (lane : Runtime_schema.lane_decl) -> String.equal lane.id order.id) lanes
+    then
+      error
+        (Ns.(path Runtime) (Runtime_toml_orders.orders_key ^ "." ^ order.id))
+        "a lane of [runtime.lanes] has this name"
+    else []
+  in
+  match List.concat_map taken orders.declared with
+  | [] -> Ok (lanes @ List.map Runtime_schema.lane_of_order orders.declared)
+  | errors -> Error errors
+;;
+
+let with_account_limit providers (binding : Runtime_schema.binding) =
+  match binding.max_concurrent with
+  | Some _ -> binding
+  | None ->
+    { binding with
+      max_concurrent =
+        Option.bind
+          (List.find_opt
+             (fun (provider : Runtime_schema.provider) ->
+                String.equal provider.id binding.provider_id)
+             providers)
+          (fun (provider : Runtime_schema.provider) -> provider.max_concurrent)
+    }
+;;
+
 let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error list) result =
   let obsolete_namespaces_result = reject_obsolete_top_level_namespaces toml in
   let providers_result = parse_providers ~home toml in
@@ -1057,7 +1098,13 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
       extract_after_all_errors_guard ~label:(Ns.key Ns.Keeper_readers) operator_keeper_readers_result
     in
     let ( let* ) = Result.bind in
-    let* bindings = resolve_antigravity_pools ~providers ~models bindings in
+    let* made = Runtime_toml_orders.expand ~providers ~declared_bindings:bindings toml in
+    let* lane_decls = with_order_lanes lane_decls made.orders in
+    let* bindings =
+      bindings @ made.bindings
+      |> List.map (with_account_limit providers)
+      |> resolve_antigravity_pools ~providers ~models
+    in
     let config =
       { Runtime_schema.providers
       ; models
@@ -1067,6 +1114,7 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
       ; keeper_assignments
       ; media = runtime_section.media
       ; media_readers
+      ; orders = made.orders
       ; lane_decls
       ; exact_output_lane_decls
       ; exec_ssh_endpoints

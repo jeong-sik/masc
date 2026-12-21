@@ -598,9 +598,9 @@ let rec dispatch_simple_with_timeout ?base_host_env ?stdin_content ?on_output_ch
      (a child runs inside what
      remains of the parent's timeout, and the parent spends only what the
      children left). *)
-  let timeout_sec = remaining_timeout timeout in
   let on_output_chunk, finish = delivery on_output_chunk ~child_stderr:subst_stderr in
   let argv, env, cwd = process_spec_of_simple s in
+  let timeout_sec = remaining_timeout timeout in
   let result =
     match timeout_sec with
     | Some remaining
@@ -840,6 +840,11 @@ and dispatch_pipeline_with_timeout ?base_host_env ?stdin_content
      timeout; an exhausted budget answers as the timeout it is, the same
      rule a simple command follows after its children. The chain keeps the
      original [timeout]; only the native process runner takes [remaining]. *)
+  let on_output_chunk, finish =
+    delivery on_output_chunk ~child_stderr:(Buffer.contents subst_stderr)
+  in
+  (* Calling the diagnostics consumer can itself use the last of
+     the budget. Read the clock only after control returns. *)
   let remaining = remaining_timeout timeout in
   let budget_refusal =
     match remaining with
@@ -847,9 +852,6 @@ and dispatch_pipeline_with_timeout ?base_host_env ?stdin_content
       when (not (Float.is_finite left)) || left <= 0.0 ->
         Some (budget_exhausted_result ())
     | _ -> None
-  in
-  let on_output_chunk, finish =
-    delivery on_output_chunk ~child_stderr:(Buffer.contents subst_stderr)
   in
   let decomposed_stage_callback ~is_final (simple : Shell_ir.simple) on_output_chunk =
     match on_output_chunk with
@@ -887,6 +889,8 @@ and dispatch_pipeline_with_timeout ?base_host_env ?stdin_content
              | Some (runner, specs) ->
                  let on_stdout_chunk, on_stderr_chunk = channels on_output_chunk in
                  (match runner ~on_stdout_chunk ~on_stderr_chunk ~stages:specs with
+                  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+                  | exception exn -> invalid_pipeline (Printexc.to_string exn)
                   | Sandbox_target.Ran { status; stdout; stderr; output_files = _ } ->
                     { output_files = None; status = Target_status status; stdout; stderr }
                   | Sandbox_target.Transport_failed { failure; reason = _; stdout; stderr; output_files = _ } ->

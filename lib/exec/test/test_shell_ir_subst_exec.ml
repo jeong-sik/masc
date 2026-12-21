@@ -364,7 +364,42 @@ let test_parent_and_substitution_diagnostics () =
       ; Pipeline [parent []; Simple (simple "cat" [])]
       ; Pipeline [parent [merge]; Simple (simple "cat" [])] ])
 
+(* A diagnostic consumer runs before the parent. Expire the invocation
+   inside that callback, even for a native pipeline. No timing tolerance
+   is asserted, only whether a parent was submitted. *)
+let test_substitution_callback_spends_the_budget () =
+  let submitted = ref false in
+  let answer text =
+    Sandbox_target.Ran
+      { status = Unix.WEXITED 0; stdout = ""; stderr = text; output_files = None }
+  in
+  let runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~argv ~env:_ ~cwd:_ =
+    if argv = ["child"] then answer "diagnostic"
+    else (submitted := true; answer "")
+  in
+  let pipeline_runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stages:_ =
+    submitted := true; answer ""
+  in
+  let sandbox = Sandbox_target.docker ~image:"fixture" ~runner ~pipeline_runner () in
+  let open Shell_ir in
+  let parent = Simple { (simple "parent" []) with
+    sandbox; args = [Subst (Simple (simple "child" []))] } in
+  let stage = Simple { (simple "end" []) with sandbox } in
+  List.iter (fun ir ->
+    let consumed = ref false in
+    let timeout_sec = 0.2 in
+    let on_output_chunk = function
+      | `Stderr "diagnostic" -> Unix.sleepf timeout_sec; consumed := true
+      | `Stderr _ | `Stdout _ -> ()
+    in
+    let result = Exec_dispatch.dispatch_observed ~timeout_sec ~on_output_chunk ir in
+    assert !consumed;
+    assert (not !submitted);
+    assert (result.status = Exec_dispatch.Budget_exhausted))
+    [parent; Pipeline [parent; stage]]
+
 let () =
+  test_substitution_callback_spends_the_budget ();
   test_parent_and_substitution_diagnostics ();
   test_substitution_debits_prior_elapsed_time_once ();
   test_roundtrip ();

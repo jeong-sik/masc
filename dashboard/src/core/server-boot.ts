@@ -41,7 +41,7 @@ export type ServerBootStep = (typeof SERVER_BOOT_STEPS)[number]
 export const SERVER_BOOTING_CODE = 'server_booting'
 
 /** What an API error says while the server starts. */
-export const SERVER_BOOTING_MESSAGE = '서버가 시작 중이에요'
+export const SERVER_BOOTING_MESSAGE = '서버가 시작 중입니다'
 
 export type ServerBoot =
   /** The readiness probe reported that the server is ready. */

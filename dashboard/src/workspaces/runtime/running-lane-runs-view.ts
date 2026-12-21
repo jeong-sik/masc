@@ -34,7 +34,7 @@ export interface RunningLaneRunsView {
 /** Said under the block, at zero too: open runs these make are not counted,
  *  so zero may be wrong exactly when it shows. */
 export const LANE_RUNS_UNCOUNTED_NOTE = '세지 않는 것: Librarian Memory, 큐레이터, Candle 밖의 Add-on Exact 출력'
-export const LANE_RUNS_RUNTIME_NOTE = '런타임은 run 이 끝나면 적혀요'
+export const LANE_RUNS_RUNTIME_NOTE = '런타임은 run 이 끝나면 적힙니다'
 /** The requester cell of a run that names no requester. */
 export const NO_REQUESTER = '—'
 

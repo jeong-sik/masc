@@ -679,6 +679,36 @@ describe('MemoryGraphView', () => {
     })
   })
 
+  it('ignores IME-composing Escape on the Atlas Index search input and closes on plain Escape', async () => {
+    const chains = Array.from({ length: 3 }, (_, chain) =>
+      Array.from({ length: 5 }, (_, rank) => `wf-ime-${chain}-${rank}`))
+    const primaryLayout = buildWorldRelationGraphLayout({
+      claims: chains.flat().map((claimId) => ({
+        claimId, claim: `Recorded ${claimId}`, category: 'fact', supportingKeepers: ['atlas'],
+        stage: 'canonical', supportCount: 1, hasSourceBound: false, scope: 'workspace', facets: [], revision: 1,
+      })),
+      edges: chains.flatMap((chain) => chain.slice(1).map((fromFactId, rank): WorldMemoryEdge => ({
+        fromFactId, toFactId: chain[rank]!, kind: 'refines', reason: '', createdAt: null, createdSeq: null, actor: null,
+      }))),
+      activeConflicts: [],
+    })
+    render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, { container })
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-atlas-overview"]')).not.toBeNull())
+    const openDirectory = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find(({ textContent }) => textContent?.trim() === '묶음 목록')!
+    openDirectory.click()
+    await vi.waitFor(() => expect(container.querySelector('input[type="search"]')).not.toBeNull())
+    const search = container.querySelector<HTMLInputElement>('input[type="search"]')!
+    expect(document.activeElement).toBe(search)
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true }))
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, bubbles: true }))
+    expect(container.querySelector('[data-testid="mg-atlas-index"]')).not.toBeNull()
+    expect(document.activeElement).toBe(search)
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await vi.waitFor(() => expect(document.activeElement?.textContent?.trim()).toBe('묶음 목록'))
+    expect(container.querySelector('[data-testid="mg-atlas-index"]')).toBeNull()
+  })
+
   it('starts on a readable surface and retains focused map and catalogue through resize', async () => {
     const claims = Array.from({ length: 80 }, (_, index) => ({
       claimId: `claim-${index}`, claim: `Recorded claim ${index}`, category: 'fact', supportingKeepers: ['atlas'],

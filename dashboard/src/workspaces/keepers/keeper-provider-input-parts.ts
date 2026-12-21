@@ -23,7 +23,7 @@ function PartReadStatus({ state, onRead }: { readonly state: PartText | undefine
   if (state?.kind !== 'failed') return null
   return html`
     <div className="ap-error" role="alert">
-      읽지 못했어요: ${state.why}
+      읽지 못했습니다: ${state.why}
       <button className="btn-ghost" type="button" onClick=${onRead}>다시 시도</button>
     </div>
   `

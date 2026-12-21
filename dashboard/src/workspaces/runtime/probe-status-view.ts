@@ -87,12 +87,12 @@ export function probeTonePillStyle(tone: ProbeTone) {
 export function probeRefreshLabel(state: RuntimeProbePayload['refresh_state']): string {
   switch (state) {
     case 'fresh':
-      return '방금 확인했어요'
+      return '방금 확인했습니다'
     case 'recent':
-      return '조금 전에 확인했어요'
+      return '조금 전에 확인했습니다'
     case 'served_stale':
-      return '이전 확인 결과예요'
+      return '이전 확인 결과입니다'
     case 'warming_up':
-      return '확인하는 중이에요'
+      return '확인하는 중입니다'
   }
 }

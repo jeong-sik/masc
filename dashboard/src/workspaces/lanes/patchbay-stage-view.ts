@@ -123,14 +123,14 @@ export interface PatchbayStageViewProps {
  *  them, with what each one is for. A goal module is left out until something
  *  rings its jacks: a reader could not tell that it does nothing. */
 const MODULE_TEMPLATES: readonly { readonly template: DockTemplate; readonly note: string }[] = [
-  { template: 'KEEPER', note: 'Keeper 한 명. 받은함으로 깨우고, 턴이 끝나면 알려요.' },
+  { template: 'KEEPER', note: 'Keeper 한 명. 받은함으로 깨우고, 턴이 끝나면 알립니다.' },
   { template: 'GROUP', note: '여러 Keeper 의 묶음. 구성원 한 명이나 전체에게 보냅니다.' },
-  { template: 'TOOL', note: '도구 호출이 성공하거나 실패했을 때 알려요.' },
+  { template: 'TOOL', note: '도구 호출이 성공하거나 실패했을 때 알립니다.' },
   { template: 'FUSION', note: '정책에 등록된 프리셋으로 심의를 요청하고 결과를 받습니다.' },
-  { template: 'ADDON', note: '설치한 Add-on · Webhook 의 수신 이벤트를 받고, 외부 발신·실행을 맡겨요.' },
-  { template: 'SCHEDULE', note: '회차가 도래하면 예약에 지정한 Keeper의 받은함으로 보내요.' },
-  { template: 'UTILITY_GATE', note: '조건이 맞을 때만 통과시켜요.' },
-  { template: 'UTILITY_SWITCH', note: '조건에 따라 갈라 보내요.' },
+  { template: 'ADDON', note: '설치한 Add-on · Webhook 의 수신 이벤트를 받고, 외부 발신·실행을 맡깁니다.' },
+  { template: 'SCHEDULE', note: '회차가 도래하면 예약에 지정한 Keeper의 받은함으로 보냅니다.' },
+  { template: 'UTILITY_GATE', note: '조건이 맞을 때만 통과시킵니다.' },
+  { template: 'UTILITY_SWITCH', note: '조건에 따라 갈라 보냅니다.' },
 ]
 
 /** What each kind of new module is called, the drawer's and the others'. */
@@ -733,7 +733,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
               ? `${carriedText(held.carried)}: 놓을 수 있는 자리를 읽는 중…`
               : held.carried.kind === 'cable'
                 ? `이을 카드를 고르세요: ${carriedText(held.carried)}`
-                : `놓을 자리를 고르세요: ${carriedText(held.carried)}. 단 사이의 ＋ 는 새 단, 단 아래의 ＋ 는 그 단에 추가예요.`}
+                : `놓을 자리를 고르세요: ${carriedText(held.carried)}. 단 사이의 ＋ 는 새 단, 단 아래의 ＋ 는 그 단에 추가입니다.`}
           </span>
           <button type="button" className="pb-btn pb-btn--sm pb-btn--quiet" data-testid="pb-stage-held-cancel" onClick=${docking.putDown}>
             내려놓기

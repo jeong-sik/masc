@@ -596,7 +596,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                   </div>
                 `}
                 ${approvalModeRestoreError && html`
-                  <p className="kp-status-next">도구 승인 설정을 다시 읽지 못했어요.</p>
+                  <p className="kp-status-next">도구 승인 설정을 다시 읽지 못했습니다.</p>
                 `}
                 ${waitingSummary && waitingLabel && html`
                   <section className="kp-status-waiting" aria-label=${waitingLabel}>

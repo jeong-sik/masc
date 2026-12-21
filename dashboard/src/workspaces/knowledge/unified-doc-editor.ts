@@ -1812,7 +1812,7 @@ export function ArtifactDraftEditor({
 
                     ${hasRemoteBanner && html`
                       <div className="kn-notice kn-notice--warn" role="status" data-testid=${`remote-edit-banner-${block.id}`}>
-                        다른 쪽이 이 블록을 고쳤어요 — 내 편집은 그대로 유지됩니다. 저장하면 3-Way 병합이 실행됩니다.
+                        다른 쪽이 이 블록을 고쳤습니다 — 내 편집은 그대로 유지됩니다. 저장하면 3-Way 병합이 실행됩니다.
                       </div>
                     `}
 

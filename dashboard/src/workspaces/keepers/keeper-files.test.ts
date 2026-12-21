@@ -89,9 +89,9 @@ describe('failure texts', () => {
   })
 
   it('tells the server starting up from a sandbox that is not running', () => {
-    const booting = error({ status: 503, code: 'server_booting', message: '서버가 시작 중이에요' })
-    expect(treeFailureText(booting)).toBe('서버가 시작 중이에요')
-    expect(fileFailureText(booting)).toBe('서버가 시작 중이에요')
+    const booting = error({ status: 503, code: 'server_booting', message: '서버가 시작 중입니다' })
+    expect(treeFailureText(booting)).toBe('서버가 시작 중입니다')
+    expect(fileFailureText(booting)).toBe('서버가 시작 중입니다')
   })
 
   it('says what a file read was refused for', () => {

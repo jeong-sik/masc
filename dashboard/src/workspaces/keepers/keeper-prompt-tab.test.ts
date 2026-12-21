@@ -405,7 +405,7 @@ describe('Keeper → Prompt Time-Machine', () => {
     })
     expect(server.reads).not.toContain(PART_ZERO)
     first.open = true
-    await vi.waitFor(() => expect(first.querySelector('.ap-error')?.textContent).toContain('읽지 못했어요'))
+    await vi.waitFor(() => expect(first.querySelector('.ap-error')?.textContent).toContain('읽지 못했습니다'))
     expect(server.count(PART_ZERO)).toBe(1)
     fail = false
     first.open = false

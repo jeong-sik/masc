@@ -173,7 +173,7 @@ export type KeeperAttention =
   | { readonly state: 'blocked'; readonly summary: string }
 
 export const KEEPER_RETRYING_LABEL = '재시도 중'
-const KEEPER_ATTENTION_UNREADABLE = '이 Keeper 의 상태를 읽지 못했어요'
+const KEEPER_ATTENTION_UNREADABLE = '이 Keeper 의 상태를 읽지 못했습니다'
 
 /** A row whose `attention` this dashboard cannot read is shown as blocked:
  *  a fault nobody can name is the one a person has to look at. */

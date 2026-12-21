@@ -70,13 +70,13 @@ export function keeperBootProblems(
     if (!edited && !switching) continue
     const empty = !keeperValue(field, draft)?.trim()
     if (field.full_key === 'keeper.instructions' && edited && empty) {
-      problems.push({ field, message: '개별 지시문을 비울 수 없어요.' })
+      problems.push({ field, message: '개별 지시문을 비울 수 없습니다.' })
     }
     if (field.full_key === 'keeper.sandbox_image' && (profile === 'docker' || profile === 'microvm') && empty) {
-      problems.push({ field, message: 'Docker와 microVM으로 시작하려면 샌드박스 이미지가 필요해요.' })
+      problems.push({ field, message: 'Docker와 microVM으로 시작하려면 샌드박스 이미지가 필요합니다.' })
     }
     if (field.full_key === 'keeper.remote_endpoint' && profile === 'remote_ssh' && empty) {
-      problems.push({ field, message: '원격 SSH로 시작하려면 등록된 연결 이름이 필요해요.' })
+      problems.push({ field, message: '원격 SSH로 시작하려면 등록된 연결 이름이 필요합니다.' })
     }
   }
   return problems

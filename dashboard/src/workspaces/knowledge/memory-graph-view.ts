@@ -70,7 +70,7 @@ import {
   type WorldMemoryTopology,
   type WorldRelationSnapshot,
 } from './memory-graph-model'
-import { isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape, isImeComposing } from '../../lib/keyboard'
 
 export type MemoryGraphTab = 'chronology' | 'browse' | 'matrix' | 'categories' | 'merge' | 'mermaid' | 'tree'
 
@@ -1839,7 +1839,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                 onFocus=${keepFocusedAtlasSurface}>
                 ${showAtlasIndex ? html`
                   <div className="mg-atlas-index-wrap" onKeyDown=${(event: ReactKeyboardEvent) => {
-                    if (atlasSurface !== 'index' || event.key !== 'Escape') return
+                    if (atlasSurface !== 'index' || !isDismissEscape(event)) return
                     event.preventDefault()
                     pendingAtlasFocus.current = 'toggle'
                     setAtlasSurface('map')

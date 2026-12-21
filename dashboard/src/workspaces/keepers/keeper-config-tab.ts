@@ -293,7 +293,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       }
       if (schemaRes.error.kind !== 'aborted' && schemaRes.error.kind !== 'epoch_stale') {
         const message = readFailureMessage(schemaRes.error)
-        setFailure({ message: afterApply ? `저장한 설정을 다시 읽지 못했어요. ${message}` : message })
+        setFailure({ message: afterApply ? `저장한 설정을 다시 읽지 못했습니다. ${message}` : message })
       }
       return
     }

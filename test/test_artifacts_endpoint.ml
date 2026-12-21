@@ -457,7 +457,8 @@ let test_corporation_farm_http () =
             let body = Yojson.Safe.to_string
                 (`Assoc [ "request_id", `String request_id;
                           "tool_name", `String tool_name; "args", `Assoc args ]) in
-            let headers = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx
+            let headers =
+              Masc_test_rbac_fixture.admin_headers ~origin:"http://localhost" ~unsafe:true fx
               @ [ "host", "localhost"; "content-type", "application/json";
                   "content-length", string_of_int (String.length body) ] in
             let request = Httpun.Request.create ~headers:(Httpun.Headers.of_list headers)

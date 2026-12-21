@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="468" viewBox="0 0 960 468" role="img" aria-labelledby="pf-title-ko pf-desc-ko">
+<title id="pf-title-ko">패치베이: 사건을 Keeper에 잇기</title>
+<desc id="pf-desc-ko">왼쪽의 사건 다섯 개가 케이블로 Keeper 입력에 이어진다. Keeper 한 명의 받은함에 케이블 세 개가 들어가고, 케이블마다 깨우는 시점이 다르다: 빌드 실패 웹훅은 now, 예약은 at_tick, 하루 요약 웹훅은 carry. 도구 실패는 대응 그룹의 한 명에게 가고(쉬는 사람 먼저), 제출된 작업은 작성자를 뺀 리뷰 그룹으로 간다. Keeper의 턴은 오른쪽 결과를 낸다: 증거를 붙여 제출한 작업, 보드 새 글, 턴 끝. 결과에서 사건으로 돌아가는 점선은 결과도 사건이라 다시 이을 수 있다는 뜻이다.</desc>
+<style>
+.paper{fill:#f5f5f5}.panel{fill:#ececec;stroke:#bfc0c0}.box{fill:#ffffff;stroke:#2d3142}
+.focal{fill:rgba(235,108,54,0.08);stroke:#eb6c36}.name{fill:#2d3142}.sub{fill:#7a8399}
+.eyebrow{fill:#4f5d75}.cable{stroke:#4f5d75}.cable-focal{stroke:#eb6c36}
+.jack{fill:#2d3142}.jack-hole{fill:#f5f5f5}.flow{stroke:#4f5d75;fill:none}
+.arrowhead{fill:#4f5d75}.mask{fill:#f5f5f5}.loop{stroke:#7a8399;fill:none}.loop-label{fill:#7a8399}
+@media (prefers-color-scheme: dark){
+.paper{fill:#2d3142}.panel{fill:#393e53;stroke:rgba(191,192,192,0.25)}.box{fill:#2d3142;stroke:#f5f5f5}
+.focal{fill:rgba(240,138,89,0.10);stroke:#f08a59}.name{fill:#f5f5f5}.sub{fill:#8e98ac}
+.eyebrow{fill:#bfc0c0}.cable{stroke:#bfc0c0}.cable-focal{stroke:#f08a59}
+.jack{fill:#f5f5f5}.jack-hole{fill:#2d3142}.flow{stroke:#bfc0c0}
+.arrowhead{fill:#bfc0c0}.mask{fill:#2d3142}.loop{stroke:#8e98ac}.loop-label{fill:#8e98ac}}
+</style>
+<defs><marker id="pf-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="arrowhead"/></marker></defs>
+<rect x="0" y="0" width="960" height="468" rx="12" class="paper"/>
+<rect x="24" y="40" width="216" height="360" rx="8" class="panel" stroke-width="1"/>
+<text x="40" y="64" class="eyebrow" font-family="'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" text-anchor="start">사건 · 출력</text>
+<rect x="392" y="40" width="248" height="360" rx="8" class="panel" stroke-width="1"/>
+<text x="408" y="64" class="eyebrow" font-family="'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" text-anchor="start">KEEPER · 입력</text>
+<rect x="728" y="40" width="208" height="360" rx="8" class="panel" stroke-width="1"/>
+<text x="744" y="64" class="eyebrow" font-family="'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" text-anchor="start">결과 · 출력</text>
+<text x="40" y="118" class="name" font-family="'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" text-anchor="start">웹훅: 빌드 실패</text>
+<text x="40" y="134" class="sub" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" text-anchor="start">out.received</text>
+<text x="40" y="174" class="name" font-family="'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" text-anchor="start">예약</text>
+<text x="40" y="190" class="sub" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" text-anchor="start">out.tick</text>
+<text x="40" y="230" class="name" font-family="'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" text-anchor="start">웹훅: 하루 요약</text>
+<text x="40" y="246" class="sub" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" text-anchor="start">out.received</text>
+<text x="40" y="302" class="name" font-family="'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" text-anchor="start">도구 실패</text>
+<text x="40" y="318" class="sub" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" text-anchor="start">out.failed</text>
+<text x="40" y="362" class="name" font-family="'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" text-anchor="start">작업 제출</text>
+<text x="40" y="378" class="sub" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" text-anchor="start">out.task_submitted</text>
+<rect x="408" y="76" width="216" height="188" rx="6" class="focal" stroke-width="1.2"/>
+<text x="448" y="100" class="name" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" text-anchor="start">Keeper</text>
+<text x="448" y="116" class="sub" font-family="'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="start">기록 · 모델 · 샌드박스</text>
+<text x="448" y="152" class="name" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600">in.inbox</text>
+<line x1="424" y1="172" x2="608" y2="172" class="panel" stroke-width="1"/>
+<text x="424" y="188" class="eyebrow" font-family="'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" text-anchor="start">깨우는 시점</text>
+<text x="424" y="208" class="name" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600">now</text>
+<text x="488" y="208" class="sub" font-family="'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="start">바로 깨움</text>
+<text x="424" y="228" class="name" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600">at_tick</text>
+<text x="488" y="228" class="sub" font-family="'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="start">다음 주기에 깨움</text>
+<text x="424" y="248" class="name" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600">carry</text>
+<text x="488" y="248" class="sub" font-family="'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="start">다음 턴에 읽음</text>
+<rect x="408" y="280" width="216" height="48" rx="6" class="box" stroke-width="1"/>
+<text x="448" y="302" class="name" font-family="'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" text-anchor="start">대응 그룹</text>
+<text x="448" y="318" class="sub" font-family="'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="start">한 명, 쉬는 사람 먼저</text>
+<rect x="408" y="340" width="216" height="48" rx="6" class="box" stroke-width="1"/>
+<text x="448" y="362" class="name" font-family="'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" text-anchor="start">리뷰 그룹</text>
+<text x="448" y="378" class="sub" font-family="'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="start">작성자 제외</text>
+<path d="M 216,120 C 301,156 343,184 428,148" fill="none" class="cable-focal" stroke-width="3" stroke-linecap="round"/>
+<path d="M 216,176 C 301,212 343,184 428,148" fill="none" class="cable" stroke-width="3" stroke-linecap="round"/>
+<path d="M 216,232 C 301,268 343,184 428,148" fill="none" class="cable" stroke-width="3" stroke-linecap="round"/>
+<path d="M 216,304 C 301,340 343,340 428,304" fill="none" class="cable" stroke-width="3" stroke-linecap="round"/>
+<path d="M 216,364 C 301,400 343,400 428,364" fill="none" class="cable" stroke-width="3" stroke-linecap="round"/>
+<circle cx="216" cy="120" r="8" class="jack"/><circle cx="216" cy="120" r="4" class="jack-hole"/>
+<circle cx="216" cy="176" r="8" class="jack"/><circle cx="216" cy="176" r="4" class="jack-hole"/>
+<circle cx="216" cy="232" r="8" class="jack"/><circle cx="216" cy="232" r="4" class="jack-hole"/>
+<circle cx="216" cy="304" r="8" class="jack"/><circle cx="216" cy="304" r="4" class="jack-hole"/>
+<circle cx="216" cy="364" r="8" class="jack"/><circle cx="216" cy="364" r="4" class="jack-hole"/>
+<rect x="279" y="145" width="32" height="16" rx="8" class="mask cable-focal" stroke-width="1.2"/><text x="295" y="156.7" class="name" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="600" text-anchor="middle">now</text>
+<rect x="267" y="185" width="56" height="16" rx="8" class="mask cable" stroke-width="1.2"/><text x="295" y="196.1" class="name" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="600" text-anchor="middle">at_tick</text>
+<rect x="273" y="224" width="44" height="16" rx="8" class="mask cable" stroke-width="1.2"/><text x="295" y="235.6" class="name" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="600" text-anchor="middle">carry</text>
+<circle cx="428" cy="148" r="8" class="jack"/><circle cx="428" cy="148" r="4" class="jack-hole"/>
+<circle cx="428" cy="304" r="8" class="jack"/><circle cx="428" cy="304" r="4" class="jack-hole"/>
+<circle cx="428" cy="364" r="8" class="jack"/><circle cx="428" cy="364" r="4" class="jack-hole"/>
+<path d="M 640,220 H 724" class="flow" fill="none" stroke-width="1.2" marker-end="url(#pf-arrow)"/>
+<rect x="672" y="200" width="24" height="16" class="mask"/>
+<text x="684" y="212" class="eyebrow" font-family="'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" text-anchor="middle">턴</text>
+<text x="744" y="130" class="name" font-family="'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" text-anchor="start">작업 + 증거</text>
+<text x="744" y="146" class="sub" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" text-anchor="start">out.task_submitted</text>
+<circle cx="912" cy="132" r="8" class="jack"/><circle cx="912" cy="132" r="4" class="jack-hole"/>
+<text x="744" y="218" class="name" font-family="'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" text-anchor="start">보드 새 글</text>
+<text x="744" y="234" class="sub" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" text-anchor="start">out.post_published</text>
+<circle cx="912" cy="220" r="8" class="jack"/><circle cx="912" cy="220" r="4" class="jack-hole"/>
+<text x="744" y="306" class="name" font-family="'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" text-anchor="start">턴 끝</text>
+<text x="744" y="322" class="sub" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" text-anchor="start">out.turn_closed</text>
+<circle cx="912" cy="308" r="8" class="jack"/><circle cx="912" cy="308" r="4" class="jack-hole"/>
+<path d="M 832,400 V 424 Q 832,432 824,432 H 140 Q 132,432 132,424 V 404" class="loop" fill="none" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#pf-arrow)"/>
+<rect x="346" y="424" width="272" height="16" class="mask"/>
+<text x="482" y="436" class="loop-label" font-family="'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" text-anchor="middle">결과도 사건입니다 · 다시 이을 수 있습니다</text>
+</svg>

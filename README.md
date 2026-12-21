@@ -6,8 +6,8 @@
 <p align="center">
   <a href="README.ko.md">한국어</a> ·
   <a href="#start-here">Install</a> ·
-  <a href="#dashboard">Dashboard</a> ·
   <a href="#patchbay">Patchbay</a> ·
+  <a href="#dashboard">Dashboard</a> ·
   <a href="docs/TUI-GUIDE.md">Terminal</a> ·
   <a href="https://github.com/jeong-sik/masc/releases">Releases</a>
 </p>
@@ -16,22 +16,32 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT license"></a>
 </p>
 
-**Connect events to AI agents that remember their work.** MASC (Multi-Agent
-Shared Context) runs on your own machine. Each persistent agent, called a
-**Keeper**, has a history, instructions, a model assignment and a sandbox.
+**Autonomous workflows: patch events into AI agents that remember their work.**
+MASC (Multi-Agent Shared Context) runs on your own machine. A **Keeper** is a
+persistent agent with a history, instructions, a model and a sandbox. You build
+a workflow in the **Patchbay** the way you patch a modular synthesizer. An event
+is an output jack. A Keeper, or a group of Keepers, is an input. The cable
+between them decides who wakes and when. What a Keeper produces is another
+output, so the next step is one more cable.
 
-Suppose a build fails overnight. A signed webhook can wake the Keeper that
-investigates failures. Open **Lanes** in the morning, follow the signal to that
+<p align="center">
+  <img src="docs/assets/patchbay-flow.svg" width="960" alt="Patchbay diagram. Events on the left are outputs: a webhook, a schedule tick, a tool failure and a submitted Task. Cables carry them into a Keeper's inbox with the wake values now, at_tick or carry, or into one member of a responder group and of a reviewer group. The Keepers' turns produce results on the right: a Task submitted with evidence, a new Board post and the end of the turn. A dashed line returns from the results to the events, because results can be patched again.">
+</p>
+
+Suppose a build fails overnight. A signed webhook wakes the Keeper that
+investigates failures. When it submits a fix, the Task goes to a reviewer who
+is not the author. Open **Lanes** in the morning, follow the signal to that
 Keeper's chat, then open **Work** to see what it submitted and who verified it.
-For routine updates, leave a note for the next turn without waking the agent.
+For routine updates, leave a note for the next turn without waking anyone.
 
 ## Why MASC?
 
+- **Wire the workflow once.** Patch webhooks, tool failures and Task
+  submissions to one Keeper or to one member of a group. A schedule wakes its
+  own Keeper. Each cable picks when to deliver.
 - **Pick up where you left off.** Keepers, people and external MCP clients work
   from the same Tasks, Board discussions and published artifacts. Reopen a turn
   to see what the Keeper knew and which tools it used.
-- **Decide what deserves a turn.** Route tool failures and Add-on events to one
-  Keeper or an idle group member. A schedule wakes its designated Keeper.
 - **Choose models per job.** Assign a CLI subscription, API or local model
   server to each Keeper. Set a fallback order or send one question to a Fusion
   panel for several independent answers and a judgement.
@@ -44,6 +54,53 @@ should be able to follow a decision back to the work behind it.
 
 > **Pre-1.0.** Designed for a trusted local workspace. This page describes
 > `main`. Check your release tag and the [limits](#limits) before running unattended.
+
+## Patchbay
+
+Think of a Eurorack patch cable. One end goes into an event output, the other
+into the input that should react. In **Lanes → Workflows → Patchbay (패치베이)**, choose
+the two ports, preview the route and save it. Check **List (목록)** for recent signals. In Patchbay, each
+cable's **통과 기록** shows whether an event was delivered, and why not.
+
+<p align="center">
+  <img src="docs/assets/patchbay-practice-example.png" width="800" alt="Patchbay practice mode showing the completed example. A cable runs from the Task-created output of the default events to one member of the builders group. A second cable runs from the builders group's Task-submitted output to one member of the reviewer group. The dashboard text is Korean.">
+</p>
+
+The practice tab above saves nothing and wakes no Keeper. A new Task goes to
+one builder. When the builder submits, the Task goes to one reviewer, and the
+author is excluded. Open **Lanes → Workflows → 패치베이 실습 ↗** and pick
+**완성 예시**, or add `#/lanes?view=patchbay&practice=example` to the dashboard
+address. The
+dashboard text is Korean.
+
+| Output | Input | Result |
+| --- | --- | --- |
+| A signed [Webhook Add-on](docs/guides/lane-webhooks.md) event | Keeper inbox | Read the event now or carry it into the next turn. |
+| A Task submitted by the builders | One member of a reviewer group, idle members first | Hand off the work and exclude the author. |
+| A [tool failure](docs/examples/patches/02-tool-failure-tapout-and-carry.toml) | One member of a responder group | Wake an idle responder. When all are busy, the event waits in one member's queue. |
+| A schedule tick with `delivery = "patchbay"` | The inbox of the Keeper named in the schedule | Route a recurring alarm through a visible cable. |
+| A Task submission or a Fusion result | Webhook Add-on's `send` action | Deliver to the operator-configured HTTPS receiver. |
+
+For a Keeper, `now` requests an immediate turn, `at_tick` waits for its next
+tick, and `carry` adds context to the next turn without scheduling one.
+Event hooks observe what happened. A tool output cannot force a Keeper to run
+that tool. [Routing examples and supported events (Korean)](docs/guides/patchbay-walkthrough.md)
+
+The **서버 템플릿** tab (`practice=it-studio`) opens the server's IT template,
+`preset-it-studio`. It adds a branch and a condition. A submitted Task goes to
+one code reviewer. A rejected verdict returns to the original author. An
+approved Task reaches one member of the deploy group only while a Keeper in
+that group is idle.
+
+<p align="center">
+  <img src="docs/assets/patchbay-practice-it-studio.png" width="800" alt="Patchbay practice mode showing the IT template. The app builders group sends submitted Tasks to one member of the code review group. A verdict branch splits approved and change-requested results: changes return to the original author, approvals pass a condition that opens when the deploy group has an idle Keeper, then reach one member of the deploy group. The dashboard text is Korean.">
+</p>
+
+**What happens on a retry?** In an isolated MASC 0.83.60 workspace, sending the
+same signed webhook **10 times** produced **one event ID**. Nine responses
+reported `already_retained`. Changing the payload under that ID returned
+HTTP 409. This measures receipt only. No model ran.
+[Repeat the check](docs/guides/lane-webhooks.md#check-a-retry)
 
 <a id="how-the-workspace-fits-together"></a>
 
@@ -71,32 +128,6 @@ open the single-use link in the terminal within two minutes.
 
 Use **⌘K** or **Ctrl+K** to find a screen. **Settings** holds workspace defaults.
 **Account** holds your own model connections and access tokens.
-
-## Patchbay
-
-Think of a Eurorack patch cable. One end goes into an event output, the other
-into the input that should react. In **Lanes → Workflows → Patchbay (패치베이)**, choose
-the two ports, preview the route and save it. Check **List (목록)** for recent signals. In Patchbay, each
-cable's **통과 기록** shows whether an event was delivered, and why not.
-
-| Output | Input | Result |
-| --- | --- | --- |
-| A signed [Webhook Add-on](docs/guides/lane-webhooks.md) event | Keeper inbox | Read the event now or carry it into the next turn. |
-| A Task submitted by the builders | An idle reviewer in a group | Hand off the work and exclude the author. |
-| A [tool failure](docs/examples/patches/02-tool-failure-tapout-and-carry.toml) | One member of a responder group | Wake an idle responder. When all are busy, the event waits in one member's queue. |
-| A schedule tick with `delivery = "patchbay"` | The inbox of the Keeper named in the schedule | Route a recurring alarm through a visible cable. |
-| A Task submission or a Fusion result | Webhook Add-on's `send` action | Deliver to the operator-configured HTTPS receiver. |
-
-For a Keeper, `now` requests an immediate turn, `at_tick` waits for its next
-tick, and `carry` adds context to the next turn without scheduling one.
-Event hooks observe what happened. A tool output cannot force a Keeper to run
-that tool. [Routing examples and supported events (Korean)](docs/guides/patchbay-walkthrough.md)
-
-**What happens on a retry?** In an isolated MASC 0.83.60 workspace, sending the
-same signed webhook **10 times** produced **one event ID**. Nine responses
-reported `already_retained`. Changing the payload under that ID returned
-HTTP 409. This measures receipt only. No model ran.
-[Repeat the check](docs/guides/lane-webhooks.md#check-a-retry)
 
 ## Start here
 

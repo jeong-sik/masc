@@ -64,6 +64,7 @@ val user_mentions_of_args :
 
 val validate_user_mentions_against_roster :
   ?additional_user_ids:string list ->
+  ?slack_channel_members:(string list -> (string list, string) result) ->
   target:post_target ->
   messages:Keeper_chat_store.chat_message list ->
   string list ->
@@ -71,8 +72,12 @@ val validate_user_mentions_against_roster :
 (** Fail closed unless every requested mention id appears in the resolved
     target's participant roster (for Slack: channel-wide across threads plus
     [additional_user_ids], or a valid [S...] Slack user-group id; for Discord:
-    the exact channel roster). Syntactically valid but stale, hallucinated, or
-    cross-channel user ids are rejected before any effect. *)
+    the exact channel roster). For a Slack target, the ids the roster lacks
+    are passed to [slack_channel_members], which answers those that are
+    members of the channel, or why it could not tell; that reason ends the
+    rejection. It is not called when the roster holds every id. Stale,
+    hallucinated, or cross-channel user ids are rejected before any
+    effect. *)
 
 val record_observed_slack_channel_users :
   keeper_name:string ->

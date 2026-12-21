@@ -668,6 +668,39 @@ val users_conversations :
     {!Slack_api} error. A rate limit is waited out once as {!send} does
     with [Wait_once]; a 429 that stays is an {!Http_status}. *)
 
+(** {1 Members of one conversation ([conversations.members])} *)
+
+type conversations_members_ok = {
+  members : string list;  (** User ids of the members on the page. *)
+  next_cursor : string option;  (** [None] on the last page. *)
+}
+
+val build_conversations_members_request :
+  token:string ->
+  channel_id:string ->
+  cursor:string option ->
+  string * (string * string) list * string
+(** Pure request builder for [conversations.members], exposed for unit
+    tests. Asks for 200 members a page. *)
+
+val parse_conversations_members_response :
+  status:int -> body:string -> (conversations_members_ok, error) result
+(** Pure response reader for [conversations.members], exposed for unit
+    tests. [ok=true] without a list of string [members] is [Other]. *)
+
+val conversations_members :
+  ?clock:_ Eio.Time.clock ->
+  ?timeout_sec:float ->
+  token:string ->
+  channel_id:string ->
+  cursor:string option ->
+  unit ->
+  (conversations_members_ok, error) result
+(** One page of a conversation's member user ids. A token without the
+    conversation kind's read scope gets [missing_scope] as a typed
+    {!Slack_api} error. A rate limit is waited out once as {!send} does
+    with [Wait_once]. *)
+
 (** {1 Private file download ([files:read])}
 
     Strict SSRF guard: only HTTPS URLs on [slack.com] or [*.slack.com]

@@ -20,6 +20,7 @@ type t =
   | Chat_update
   | Conversations_history
   | Conversations_info
+  | Conversations_members
   | Conversations_replies
   | Emoji_list
   | Files_complete_upload_external

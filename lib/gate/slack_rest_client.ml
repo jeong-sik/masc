@@ -1061,6 +1061,65 @@ let users_conversations ?clock ?(timeout_sec = default_http_timeout_sec) ~token
   build_users_conversations_request ~token ~types ~cursor
   |> call ?clock ~timeout_sec ~parse:parse_users_conversations_response
 
+(* ---- conversations.members ----
+   https://docs.slack.dev/reference/methods/conversations.members — the user
+   ids of one conversation's members, a page at a time. The bot token needs
+   the read scope of the conversation's kind ([channels:read],
+   [groups:read], [im:read], [mpim:read]). *)
+
+type conversations_members_ok = {
+  members : string list;
+  next_cursor : string option;
+}
+
+(* Slack asks for pages under 1000 and recommends at most 200. *)
+let conversations_members_page_limit = 200
+
+let build_conversations_members_request ~token ~channel_id ~cursor =
+  let url = Slack_web_method.(url Conversations_members) in
+  let headers =
+    ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+    :: auth_headers ~token
+  in
+  let params =
+    [ ("channel", channel_id)
+    ; ("limit", string_of_int conversations_members_page_limit)
+    ]
+  in
+  let params =
+    match cursor with Some cursor -> params @ [ ("cursor", cursor) ] | None -> params
+  in
+  (url, headers, form_encode params)
+
+let parse_conversations_members_response ~status ~body =
+  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
+  else
+    match parse_json_safe body with
+    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
+    | Ok json ->
+      if Gate_rest_json.bool_field "ok" json <> Some true then Error (refusal_of_answer json)
+      else
+        (match Gate_rest_json.string_list_field "members" json with
+         | None -> Error (Other "ok=true but members is not a list of strings")
+         | Some members ->
+           (* The documentation shows no last page; an empty or absent
+              cursor ends the read either way. *)
+           let next_cursor =
+             match
+               Option.bind
+                 (Gate_rest_json.object_field "response_metadata" json)
+                 (Gate_rest_json.string_field "next_cursor")
+             with
+             | Some cursor when String.trim cursor <> "" -> Some cursor
+             | Some _ | None -> None
+           in
+           Ok { members; next_cursor })
+
+let conversations_members ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+    ~channel_id ~cursor () =
+  build_conversations_members_request ~token ~channel_id ~cursor
+  |> call ?clock ~timeout_sec ~parse:parse_conversations_members_response
+
 (* ---- Private file download (files:read) & SSRF guard ---- *)
 
 type downloaded_file = {

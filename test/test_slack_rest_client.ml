@@ -422,6 +422,49 @@ let test_parse_conversations_info_of_a_direct_message () =
     check (option bool) "is_im" (Some true) is_im
   | Error e -> failf "unexpected error: %a" R.pp_error e
 
+let test_build_conversations_members_request () =
+  let url, _headers, first =
+    R.build_conversations_members_request ~token:"xoxb-secret" ~channel_id:"C1" ~cursor:None
+  in
+  check string "url" "https://slack.com/api/conversations.members" url;
+  check string "first page" "channel=C1&limit=200" first;
+  let _url, _headers, next =
+    R.build_conversations_members_request ~token:"xoxb-secret" ~channel_id:"C1"
+      ~cursor:(Some "dXNlcjpVMDYxTkZUVDI=")
+  in
+  check string "next page carries the encoded cursor"
+    "channel=C1&limit=200&cursor=dXNlcjpVMDYxTkZUVDI%3D" next
+
+(* The example of docs.slack.dev/reference/methods/conversations.members. *)
+let test_parse_conversations_members_response () =
+  (match
+     R.parse_conversations_members_response ~status:200
+       ~body:
+         {|{"ok":true,"members":["U023BECGF","U061F7AUR","W012A3CDE"],"response_metadata":{"next_cursor":"e3VzZXJfaWQ6IFcxMjM0NTY3fQ=="}}|}
+   with
+   | Ok { members; next_cursor } ->
+     check (list string) "members" [ "U023BECGF"; "U061F7AUR"; "W012A3CDE" ] members;
+     check (option string) "cursor" (Some "e3VzZXJfaWQ6IFcxMjM0NTY3fQ==") next_cursor
+   | Error e -> failf "unexpected error: %a" R.pp_error e);
+  (match
+     R.parse_conversations_members_response ~status:200
+       ~body:{|{"ok":true,"members":["U1"],"response_metadata":{"next_cursor":""}}|}
+   with
+   | Ok { next_cursor; _ } -> check (option string) "empty cursor is the last page" None next_cursor
+   | Error e -> failf "unexpected error: %a" R.pp_error e);
+  (match
+     R.parse_conversations_members_response ~status:200
+       ~body:{|{"ok":false,"error":"channel_not_found"}|}
+   with
+   | Error (R.Slack_api { error; outcome = R.Applied_nothing; _ }) ->
+     check string "Slack's code" "channel_not_found" error
+   | Error e -> failf "unexpected error: %a" R.pp_error e
+   | Ok _ -> fail "a refusal read as members");
+  match R.parse_conversations_members_response ~status:200 ~body:{|{"ok":true,"members":[7]}|} with
+  | Error (R.Other _) -> ()
+  | Error e -> failf "unexpected error: %a" R.pp_error e
+  | Ok _ -> fail "members that are not strings were read"
+
 let test_build_thread_message_request () =
   let url, _headers, body =
     R.build_thread_message_request ~token:"xoxb-secret" ~channel_id:"C1" ~ts:"1.2"
@@ -991,6 +1034,10 @@ let () =
             test_build_conversations_replies_request_omits_unset_optionals;
           test_case "conversations.info of a direct message" `Quick
             test_parse_conversations_info_of_a_direct_message;
+          test_case "conversations.members request" `Quick
+            test_build_conversations_members_request;
+          test_case "conversations.members response" `Quick
+            test_parse_conversations_members_response;
           test_case "request for one message" `Quick test_build_thread_message_request;
           test_case "a page keeps thread_ts, author, text and cursor" `Quick
             test_parse_conversations_replies_page;

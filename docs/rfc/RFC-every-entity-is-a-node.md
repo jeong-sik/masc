@@ -159,7 +159,7 @@ val decode : string -> node_ref option
   - 멤버가 있는 그룹은 지울 수 없다(`lib/graphql_patchbay.ml:3330-3331`). 그래서 지워지는 그룹은 처음부터 `KeeperGroup` 에 없다.
   - `saveKeeperGroup`·`deleteKeeperGroup` 은 Patchbay Environment 에서 실행된다(`patchbay-relay.ts:598,623`, `:1170-1177`). `KeeperGroup` 을 고르는 문서는 기본 Environment 의 `DashboardShellGroupsQuery` 하나다(`dashboard/src/api/dashboard-shell-groups.ts:10-23,51`). 이 문서는 그룹 이름과 멤버 이름을 읽는다. Relay 가 `id` 를 덧붙여 받지만 코드는 그것을 읽지 않는다.
   - 같은 snapshot 에서 나오는 셋째 투영 `DashboardShellGroup`(`lib/graphql_dashboard_shell.ml:921`)도 ④ 가 함께 다룬다.
-  - 순서: ④ 는 Patchbay Environment 를 지우기 전에 끝낸다. `KeeperRosterReady.group`(문자열)에 Group 간선을 다는 일은 ④ 가 Group id 를 정한 뒤 층 4 에서 한다. 그룹과 패치의 `id` 가 기본 Environment 에서 겹칠 수 있어서다(`patchbay-environment.ts:7-13`).
+  - 순서: ④ 는 Patchbay Environment 를 지우기 전에 끝낸다. 그룹과 패치의 `id` 가 기본 Environment 에서 겹칠 수 있어서다(`patchbay-environment.ts:7-13`). Keeper 목록 세 관측의 `group`(문자열, `schema.graphql:3895,3961` 등)에 Group 간선을 다는 일은 ④ 가 Group id 를 정한 뒤 층 4 에서 한다.
 - **⑤ 실행.** 약한 권한으로 새는 값도, 레코드가 섞이는 길도 아직 없다.
   - TASK·GOAL_VERIFICATION 실행에서 `LaneRun` 이 내는 값은 `VerificationRun`·`GoalVerificationReviewRun` 필드의 사본이거나 그것으로 만든 값이다(`lib/retained_lane_runs.ml:212-262`). `laneRuns` 가 `CanAdmin` 이라 더 좁을 뿐이다.
   - `LaneRun` 에는 `id` 가 없어서 Relay 가 레코드를 합치지 않는다(`schema.graphql:4812-4828`).
@@ -359,7 +359,7 @@ type KeeperRosterPage {
 | 1 | §3.2 의 ①②(③④⑤ 는 층 4). 층 0 에서 권한 차이는 나오지 않았다(`test_node_answers_like_its_root`). 하나에 PR 하나. 타입을 나누는 것은 §3.6 순서 | 0 | 고친 실체마다 두 길로 읽은 값이 같다 |
 | 2 | Keeper: 행 레코드 → `Keeper` Node 와 `KeeperRosterPage` 의 새 필드 → 읽는 곳 옮기기 → 옛 `keepers` 지우기 → 간선 묶음 1·3·4(묶음 2 는 ④ 와 함께 층 4). 간선 이름을 비워야 하는 필드는 §3.6 의 세 단계 | 0 | REST 응답 JSON 이 옮기기 전과 바이트로 같다. 세 관측이 union 의 다른 멤버로 온다. 하나를 가리키는 간선은 지운 Keeper 가 `null`, 목록 간선은 그 Keeper 를 뺀다. 진행 중인 턴을 거절하면 실패 멤버, 판정이 없으면 오류 |
 | 3 | Board·콘텐츠 9개, Repository 이름 바꾸기 | 0, 1 | Node 마다 §3.1 의 4 시험 |
-| 4 | Patchbay·Lane·예약·저장소 11개(Group 은 ④ 로 `KeeperGroup` 과 합친다), Patchbay 타입의 `id` 이름 바꾸기(§3.6), §3.2 의 ③④⑤(§3.2 표 아래의 순서), §3.5 의 간선 묶음 2 와 `KeeperRosterReady.group` 의 Group 간선(④ 와 함께), Patchbay Environment 지우기 | 0, 1, 2 | Node 마다 §3.1 의 4 시험. 합친 Node 와 합친 Group 은 필드 검사 시험과 §3.1 의 4 시험. ④ 는 같은 그룹을 `keeperGroups`·`patchbay`·`saveKeeperGroup` 으로 읽으면 같은 `__typename`·`id` 가 온다. 묶음 2 는 §3.5 의 간선 규칙(지운 Keeper 는 `null`, 목록은 뺀다). ⑤ 는 TASK·GOAL_VERIFICATION 실행을 옛 `LaneRun` 길과 union 길로 읽은 값이 같다. Patchbay 화면이 기본 Environment 에서 그룹·패치를 같은 레코드로 읽는다. SDL 시험: 저장 안 된 패치를 내는 필드(draft·dock·reseat·template)는 `id` 없는 `PatchbayPatchDraft` 만 낸다 |
+| 4 | Patchbay·Lane·예약·저장소 11개(Group 은 ④ 로 `KeeperGroup` 과 합친다), Patchbay 타입의 `id` 이름 바꾸기(§3.6), §3.2 의 ③④⑤(§3.2 표 아래의 순서), §3.5 의 간선 묶음 2 와 Keeper 목록 세 관측의 `group` Group 간선(④ 와 함께), Patchbay Environment 지우기 | 0, 1, 2 | Node 마다 §3.1 의 4 시험. 합친 Node 와 합친 Group 은 필드 검사 시험과 §3.1 의 4 시험. ④ 는 같은 그룹을 `keeperGroups`·`patchbay`·`saveKeeperGroup` 으로 읽으면 같은 `__typename`·`id` 가 온다. 묶음 2 는 §3.5 의 간선 규칙(지운 Keeper 는 `null`, 목록은 뺀다). ⑤ 는 TASK·GOAL_VERIFICATION 실행을 옛 `LaneRun` 길과 union 길로 읽은 값이 같다. Patchbay 화면이 기본 Environment 에서 그룹·패치를 같은 레코드로 읽는다. SDL 시험: 저장 안 된 패치를 내는 필드(draft·dock·reseat·template)는 `id` 없는 `PatchbayPatchDraft` 만 낸다 |
 | 5 | Keeper·계정·런타임의 나머지 7개, WebPushSubscription 과 §3.6 의 Node 가 아닌 다섯 이름 바꾸기(§6 의 4번이 「다르다」면 SetupIntegration 까지 여섯), PersonalKeeper 간선 | 2 | Node 마다 §3.1 의 4 시험 |
 | 6 | §6 에서 정한 것 | 그 답 | |
 

@@ -1,5 +1,6 @@
 module Media = Keeper_chat_reply_media
 module Discord = Discord_rest_client
+module Visual = Keeper_chat_discord_visuals
 
 type destination =
   { base_path : string
@@ -8,23 +9,25 @@ type destination =
 type write =
   | Embed of Discord.embed
   | Upload of Keeper_chat_discord_visuals.coverage * Discord.upload * Discord.upload list
-  | Refused of Discord.error
+  | Refused of Visual.coverage * Discord.error
 
 module Seen = Set.Make (String)
 
 type t =
   { destination : destination option
   ; base_url : string option
-  ; mutable figures : Keeper_chat_discord_visuals.coverage * Discord.upload list
+  ; mutable figures : (Visual.coverage * Discord.upload) list
   ; mutable files : Media.batch
   ; mutable seen : Seen.t
   ; mutable writes_rev : write list }
 
 let create ?destination ?base_url () =
   { destination; base_url; files = Media.empty
-  ; figures = (Keeper_chat_discord_visuals.Complete_text, []); seen = Seen.empty; writes_rev = [] }
+  ; figures = []; seen = Seen.empty; writes_rev = [] }
 
-let refuse reason = Refused (Discord.Other { request_id = "discord-reply-media"; reason; body_bytes = 0 })
+let refuse ?(coverage = Visual.Complete_text) reason =
+  Refused (coverage, Discord.Request_refused reason)
+
 let queue t write = t.writes_rev <- write :: t.writes_rev
 
 let once t key f =
@@ -33,7 +36,7 @@ let once t key f =
     f ())
 
 let add_file t item =
-  match Media.add ~max_files:Discord.max_files_per_message t.files item with
+  match Media.add t.files item with
   | Ok files -> t.files <- files
   | Error File_count -> queue t (refuse "file count exceeds the Discord message limit")
   | Error Total_bytes -> queue t (refuse "reply files exceed the local byte limit")
@@ -111,29 +114,58 @@ let upload (item : Media.item) =
   in
   Discord.upload ~filename:item.filename ~media_type:item.content_type ?description item.bytes
 
-let project t text =
+let project t ~reply_to_message_id text =
   let items = Media.items t.files in
   let filenames = List.map (fun (file : Media.item) -> file.filename) items in
   let available_bytes =
     List.fold_left (fun n (file : Media.item) -> n - String.length file.bytes)
       (Attachment_store.max_video_bytes ()) items
   in
-  let answer = Keeper_chat_discord_visuals.project ~filenames ~available_bytes
+  let answer = Visual.project_reply ~reply_to_message_id ~filenames ~available_bytes
     (Observability_redact.redact_text text) in
-  t.figures <- (answer.coverage, answer.files);
+  t.figures <- answer.files;
   answer.content
 
-let finish t =
-  let uploads, errors =
-    List.partition_map (fun item ->
-      match upload item with
-      | Ok file -> Either.Left file
-      | Error detail -> Either.Right (refuse detail))
-      (Media.items t.files)
+(* Every batch uses the reply reference that will actually go on the wire.
+   The file count and the maximum encoded size are properties of an
+   individual request. The total retained bytes are bounded by [Media]. *)
+let finish t ~reply_to_message_id =
+  let candidates =
+    List.rev_append
+      (List.rev_map (fun item -> Visual.Complete_text, upload item) (Media.items t.files))
+      (List.map (fun (coverage, file) -> coverage, Ok file) t.figures)
   in
-  let coverage, figures = t.figures in
-  let files = match uploads @ figures with
-    | [] -> []
-    | first :: rest -> [ Upload (coverage, first, rest) ]
+  let rec collect rev = function
+    | [] -> Ok (List.rev rev)
+    | (_, Error detail) :: _ -> Error detail
+    | (_, Ok file) :: rest -> collect (file :: rev) rest
   in
-  List.rev_append t.writes_rev (files @ errors)
+  let batch (_, first) rest =
+    let open Result.Syntax in
+    let* first = first in
+    let* rest = collect [] rest in
+    Ok (first, rest)
+  in
+  let check first rest =
+    let outcome =
+      let open Result.Syntax in
+      let* first, rest = batch first rest in
+      let files = Discord.metadata_of_upload first, List.map Discord.metadata_of_upload rest in
+      Discord.preflight_files ?reply_to_message_id ~files ()
+    in
+    match outcome with Ok () -> None | Error detail -> Some detail
+  in
+  let write = function
+    | Connector_laws.Upload_refused ((coverage, _), reason) -> refuse ~coverage reason
+    | Upload_batch ((coverage, _ as first), rest) ->
+      let coverage =
+        if List.exists (fun (c, _) -> c = Visual.Table_in_upload) rest
+        then Visual.Table_in_upload
+        else coverage
+      in
+      match batch first rest with
+      | Ok (file, files) -> Upload (coverage, file, files)
+      | Error reason -> refuse ~coverage reason
+  in
+  List.rev_append t.writes_rev (List.map write (Connector_laws.group_uploads check candidates))
+;;

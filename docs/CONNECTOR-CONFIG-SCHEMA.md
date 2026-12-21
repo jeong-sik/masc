@@ -264,6 +264,17 @@ can vary with the server. Discord can still refuse an individual file.
 MASC distinguishes a local refusal, a remote refusal, and a lost confirmation.
 On a partial send, check which chunks were delivered before resubmitting.
 
+For an automatic reply, generated files and rendered figures can span
+several messages. MASC retains files within `attachments.max_video_bytes`
+and partitions them in order. Each group fits the Discord file count and
+encoded request size, including its reply reference. An upload that cannot
+fit by itself reports a local refusal. A chart or table that cannot be
+converted keeps its source text. The original reply target and the current
+binding are checked for each send. A 429 retry reuses the prepared body.
+A missing table file makes the answer incomplete when it contains rows
+omitted from the text. An image failure can leave a complete text answer
+and a separate file delivery error.
+
 With `as_voice_message = true` and one audio id, such as the `attachment_id`
 `keeper_voice_clip` returns without playing it on the host, the bot sends a
 Discord voice message with a playable waveform. Discord allows no text on a voice message, so the text goes

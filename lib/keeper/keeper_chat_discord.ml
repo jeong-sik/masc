@@ -209,7 +209,7 @@ let combine_delivery_results primary overflow =
 
 let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_id ~events ~post_message
     ~edit_message ~delete_message ~send_message ~send_embed
-    ?destination ?send_files ?show_activity ?clock ?base_url
+    ?destination ?prepare_files ?show_activity ?clock ?base_url
     ?now
     ?sleep
     (* NDT-OK: a nonce is an opaque Discord dedupe key; nothing branches on
@@ -331,8 +331,8 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
   let flush_payload ~media_only =
     let write item =
       let required = match item with
-        | Rich.Upload (Table_in_upload, _, _) -> true
-        | Upload (Complete_text, _, _) | Embed _ | Refused _ -> media_only
+        | Rich.Upload (Table_in_upload, _, _) | Refused (Table_in_upload, _) -> true
+        | Upload (Complete_text, _, _) | Embed _ | Refused (Complete_text, _) -> media_only
       in
       let send request =
         let result = finally_write (fun () -> attempt request) in
@@ -344,14 +344,16 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
       in
       match item with
       | Rich.Embed embed -> send (fun () -> send_embed ~reply_to_message_id embed)
-      | Refused error -> refuse error
+      | Refused (_, error) -> refuse error
       | Upload (_, first, rest) ->
-        match send_files with
-        | Some post -> send (fun () -> post ~reply_to_message_id ~files:(first, rest))
-        | None -> refuse (Rest.Other
-            { request_id = "discord-reply-media"; reason = "upload transport unavailable"; body_bytes = 0 })
+        match prepare_files with
+        | None -> refuse (Rest.Request_refused "upload transport unavailable")
+        | Some prepare ->
+          match prepare ~reply_to_message_id ~files:(first, rest) with
+          | Error detail -> refuse (Rest.Request_refused detail)
+          | Ok post -> send post
     in
-    Rich.finish !payload
+    Rich.finish !payload ~reply_to_message_id
     |> List.fold_left (fun first item ->
       let outcome = write item in
       Result.iter_error (fun error ->
@@ -543,7 +545,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
           | Some (Keeper_chat_blocks.Connector_text text) ->
             let content = match delivery.media with
               | Connector_laws.Omit_media -> text
-              | Include_media -> Rich.project !payload text
+              | Include_media -> Rich.project !payload ~reply_to_message_id text
             in
             deliver content, Some text, false
           | Some (Keeper_chat_blocks.Connector_status { kind }) ->
@@ -716,9 +718,10 @@ let adapter_loop ~clock ~token ~channel_id ~parent_channel_id ~guild_id ~base_pa
         ?reply_to_message_id ~embeds:[embed] ()
       |> Result.map (fun _ -> ()))
     ~destination:{ Rich.base_path; keeper_name }
-    ~send_files:(fun ~reply_to_message_id ~files ->
-      Discord_rest_client.send_files ~clock ~token ~channel_id ?reply_to_message_id ~files ()
-      |> Result.map (fun _ -> ()))
+    ~prepare_files:(fun ~reply_to_message_id ~files ->
+      let open Result.Syntax in
+      let+ document = Rest.prepare_files ~channel_id ?reply_to_message_id ~files () in
+      fun () -> Rest.post_prepared_files ~clock ~token document |> Result.map (fun _ -> ()))
     ~show_activity:(fun () ->
       Discord_rest_client.trigger_typing ~clock ~token ~channel_id ())
     ~clock ?base_url ?on_visible_reply ~on_send_result ()

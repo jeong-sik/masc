@@ -96,7 +96,8 @@ import {
   type GoalsTabProps,
   type VerificationListRead,
 } from './goals-tab-reads'
-import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 
 interface GoalListRead {
   readonly goals: readonly GoalItem[]
@@ -416,6 +417,8 @@ function actionLabel(action: GoalAction): string {
 
 export function GoalsTab(props: GoalsTabProps) {
   const epoch = currentSessionEpoch()
+  const rootRef = useRef<HTMLDivElement>(null)
+  useShortcutSearchTarget(rootRef)
   const session = authSession.value
   const canReadMember = canAccessMemberWorkspace(session)
   const sharedReadOnly = isSharedWorkspaceReadOnly(session)
@@ -492,6 +495,16 @@ export function GoalsTab(props: GoalsTabProps) {
     && !verificationObservation.stale && verificationObservation.data.recovery === null
   const [phaseFilter, setPhaseFilter] = useState<GoalPhaseFilter>('OPEN')
   const [query, setQuery] = useState('')
+  const handleSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (!isDismissEscape(e)) return
+    if (query !== '') {
+      e.preventDefault()
+      e.stopPropagation()
+      setQuery('')
+    } else {
+      e.currentTarget.blur()
+    }
+  }
   const [selectedGoalId, setSelectedGoalId] = useState<string | null>(props.entityId ?? null)
   const selectedGoalRef = useRef<string | null>(null)
 
@@ -941,6 +954,7 @@ export function GoalsTab(props: GoalsTabProps) {
             placeholder=${mobile ? '목표 검색' : '목표 제목, ID, 측정 조건 검색…'}
             value=${query}
             onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
+            onKeyDown=${handleSearchKeyDown}
             aria-label="목표 검색"
           />
           ${mobile && headButtons}
@@ -1138,6 +1152,18 @@ export function GoalsTab(props: GoalsTabProps) {
         event.preventDefault()
         const next = filteredGoals[currentIdx <= 0 ? 0 : currentIdx - 1]
         if (next) setSelectedGoalId(next.id)
+        return
+      }
+      if (event.key === 'Home') {
+        event.preventDefault()
+        const first = filteredGoals[0]
+        if (first) setSelectedGoalId(first.id)
+        return
+      }
+      if (event.key === 'End') {
+        event.preventDefault()
+        const last = filteredGoals[filteredGoals.length - 1]
+        if (last) setSelectedGoalId(last.id)
         return
       }
       if (event.key === 'Enter' && selectedGoal
@@ -1552,16 +1578,18 @@ export function GoalsTab(props: GoalsTabProps) {
       : null
 
   return html`
-    <${MasterDetail}
-      splitId="work-goals"
-      master=${masterPane}
-      detail=${detailPane}
-      hasSelection=${selectedGoal !== null || linkedGoalAbsent}
-      selectionKey=${selectedGoalId}
-      linkedKey=${props.entityId ?? null}
-      masterLabel="목표 목록"
-      detailLabel="목표 상세"
-      emptyDetail=${html`<div className="wk-detail-pad"><span className="dtable-absent">목표를 선택하면 단계 전환, 기준 심사, 검증 판정 및 연결 Task를 확인할 수 있습니다.</span></div>`}
-    />
+    <div ref=${rootRef} className="wk-pane-grow">
+      <${MasterDetail}
+        splitId="work-goals"
+        master=${masterPane}
+        detail=${detailPane}
+        hasSelection=${selectedGoal !== null || linkedGoalAbsent}
+        selectionKey=${selectedGoalId}
+        linkedKey=${props.entityId ?? null}
+        masterLabel="목표 목록"
+        detailLabel="목표 상세"
+        emptyDetail=${html`<div className="wk-detail-pad"><span className="dtable-absent">목표를 선택하면 단계 전환, 기준 심사, 검증 판정 및 연결 Task를 확인할 수 있습니다.</span></div>`}
+      />
+    </div>
   `
 }

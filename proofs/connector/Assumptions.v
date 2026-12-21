@@ -33,8 +33,6 @@ Print Assumptions effects_associate.
 Print Assumptions no_uncertainty_loss.
 Print Assumptions issue_coverage.
 Print Assumptions private_owner_only.
-Print Assumptions approval_exact.
-Print Assumptions media_only_at_settlement.
 Print Assumptions stopped_app_cannot_post.
 Print Assumptions answer_authority.
 Print Assumptions isolated_authority.
@@ -45,6 +43,14 @@ Print Assumptions receipt_authority.
 Print Assumptions suggestions_authority.
 Print Assumptions nothing_visible_exact.
 Print Assumptions preserve_partial.
+Print Assumptions answer_text_exact.
+Print Assumptions checkpoint_exact.
+Print Assumptions approval_exact.
+Print Assumptions silent_without_media_exact.
+Print Assumptions retry_keeps_decision.
+Print Assumptions retry_drops_media.
+Print Assumptions repeated_retry_stable.
+Print Assumptions media_only_at_settlement.
 Print Assumptions part_order_irrelevant.
 Print Assumptions partial_cannot_be_erased.
 Print Assumptions no_receipt_without_silence.

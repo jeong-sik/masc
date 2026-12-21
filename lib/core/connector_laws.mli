@@ -123,6 +123,22 @@ val all_issues : issue list
 
 val show_approval : role -> bool -> bool -> bool
 
+type delivery =
+| Ordinary_answer
+| Isolated_answer of bool
+| Approval_prompt of bool * bool
+| Approval_update of bool
+| Question_receipt
+| Home_suggestions
+
+val permit_delivery : role -> bool -> delivery -> bool
+
+type failed_reply =
+| Nothing_visible
+| Possibly_visible
+
+val failure_after : effect_evidence -> failed_reply
+
 type turn_outcome =
 | Visible_reply
 | Continuation_checkpoint
@@ -144,21 +160,8 @@ type 'a reply_body =
 val reply_plan :
   turn_outcome -> 'a1 option -> 'a1 reply_body * media_disposition
 
-type delivery =
-| Ordinary_answer
-| Isolated_answer of bool
-| Approval_prompt of bool * bool
-| Approval_update of bool
-| Question_receipt
-| Home_suggestions
-
-val permit_delivery : role -> bool -> delivery -> bool
-
-type failed_reply =
-| Nothing_visible
-| Possibly_visible
-
-val failure_after : effect_evidence -> failed_reply
+val retire_settlement :
+  ('a1 * media_disposition) option -> ('a1 * media_disposition) option
 
 type reply_receipt =
 | No_receipt

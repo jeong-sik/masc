@@ -248,39 +248,6 @@ let show_approval who operator private_room =
   | Isolated_reply -> false
   | Decline -> false
 
-type turn_outcome =
-| Visible_reply
-| Continuation_checkpoint
-| Input_restart
-| Terminal_effect_settled
-| Awaiting_gate_approval
-| No_visible_reply
-
-type media_disposition =
-| Include_media
-| Omit_media
-
-type 'a reply_body =
-| Answer_text of 'a
-| Show_checkpoint
-| Show_approval
-| No_body
-
-(** val reply_plan :
-    turn_outcome -> 'a1 option -> 'a1 reply_body * media_disposition **)
-
-let reply_plan outcome text =
-  match outcome with
-  | Visible_reply ->
-    ((match text with
-      | Some value -> Answer_text value
-      | None -> No_body), Include_media)
-  | Continuation_checkpoint -> (Show_checkpoint, Include_media)
-  | Input_restart -> (No_body, Omit_media)
-  | Terminal_effect_settled -> (No_body, Omit_media)
-  | Awaiting_gate_approval -> (Show_approval, Omit_media)
-  | No_visible_reply -> (No_body, Include_media)
-
 type delivery =
 | Ordinary_answer
 | Isolated_answer of bool
@@ -324,6 +291,46 @@ let failure_after = function
 | No_evidence -> Nothing_visible
 | Uncertain -> Possibly_visible
 | Committed -> Possibly_visible
+
+type turn_outcome =
+| Visible_reply
+| Continuation_checkpoint
+| Input_restart
+| Terminal_effect_settled
+| Awaiting_gate_approval
+| No_visible_reply
+
+type media_disposition =
+| Include_media
+| Omit_media
+
+type 'a reply_body =
+| Answer_text of 'a
+| Show_checkpoint
+| Show_approval
+| No_body
+
+(** val reply_plan :
+    turn_outcome -> 'a1 option -> 'a1 reply_body * media_disposition **)
+
+let reply_plan outcome text =
+  match outcome with
+  | Visible_reply ->
+    ((match text with
+      | Some value -> Answer_text value
+      | None -> No_body), Include_media)
+  | Continuation_checkpoint -> (Show_checkpoint, Omit_media)
+  | Input_restart -> (No_body, Omit_media)
+  | Terminal_effect_settled -> (No_body, Omit_media)
+  | Awaiting_gate_approval -> (Show_approval, Omit_media)
+  | No_visible_reply -> (No_body, Include_media)
+
+(** val retire_settlement :
+    ('a1 * media_disposition) option -> ('a1 * media_disposition) option **)
+
+let retire_settlement = function
+| Some p -> let (body, _) = p in Some (body, Omit_media)
+| None -> None
 
 type reply_receipt =
 | No_receipt

@@ -292,45 +292,6 @@ Proof.
   destruct who, operator, private_room; simpl; split; intros; intuition discriminate.
 Qed.
 
-(** A checkpoint closes the run that produced the files. Its continuation
-    will not announce them again. A restart discards the run's payload,
-    and a replayed approval status cannot release files. *)
-Inductive turn_outcome :=
-  | Visible_reply | Continuation_checkpoint | Input_restart
-  | Terminal_effect_settled | Awaiting_gate_approval | No_visible_reply.
-Inductive media_disposition := Include_media | Omit_media.
-
-(** [text] has already passed the producer's nonblank check. Only a
-    visible answer may retain it. An empty answer may still carry a file. *)
-Inductive reply_body (A : Type) :=
-  | Answer_text (value : A) | Show_checkpoint | Show_approval | No_body.
-Arguments Answer_text {A} _.
-Arguments Show_checkpoint {A}.
-Arguments Show_approval {A}.
-Arguments No_body {A}.
-
-Definition reply_plan {A : Type} (outcome : turn_outcome) (text : option A)
-  : reply_body A * media_disposition :=
-  match outcome with
-  | Visible_reply =>
-      (match text with Some value => Answer_text value | None => No_body end,
-       Include_media)
-  | No_visible_reply => (No_body, Include_media)
-  | Continuation_checkpoint => (Show_checkpoint, Include_media)
-  | Awaiting_gate_approval => (Show_approval, Omit_media)
-  | Input_restart | Terminal_effect_settled => (No_body, Omit_media)
-  end.
-
-Theorem approval_exact : forall A outcome (text : option A),
-  fst (reply_plan outcome text) = Show_approval <-> outcome = Awaiting_gate_approval.
-Proof. intros A [] []; simpl; intuition discriminate. Qed.
-
-Theorem media_only_at_settlement : forall A outcome (text : option A),
-  snd (reply_plan outcome text) = Include_media <->
-  outcome = Visible_reply \/ outcome = No_visible_reply \/
-  outcome = Continuation_checkpoint.
-Proof. intros A [] []; simpl; intuition discriminate. Qed.
-
 (** Every network attempt observes current authority, including after a
     rate-limit wait and before sharing bytes that have already uploaded.
     The ordinary conversation, isolated guest, and private tool prompt
@@ -423,6 +384,78 @@ Theorem preserve_partial : forall prior current,
   failure_after prior = Possibly_visible ->
   failure_after (combine_effect prior current) = Possibly_visible.
 Proof. destruct prior, current; simpl; intuition discriminate. Qed.
+
+(** A restarted attempt or a status may leave text on a surface, but it
+    never grants permission to flush the media collected by that attempt. *)
+Inductive turn_outcome :=
+  | Visible_reply | Continuation_checkpoint | Input_restart
+  | Terminal_effect_settled | Awaiting_gate_approval | No_visible_reply.
+Inductive media_disposition := Include_media | Omit_media.
+
+(** [text] has already passed the producer's nonblank check. Only a
+    visible answer may retain it. An empty answer may still carry a file. *)
+Inductive reply_body (A : Type) :=
+  | Answer_text (value : A) | Show_checkpoint | Show_approval | No_body.
+Arguments Answer_text {A} _.
+Arguments Show_checkpoint {A}.
+Arguments Show_approval {A}.
+Arguments No_body {A}.
+
+Definition reply_plan {A : Type} (outcome : turn_outcome) (text : option A)
+  : reply_body A * media_disposition :=
+  match outcome with
+  | Visible_reply =>
+      (match text with Some value => Answer_text value | None => No_body end,
+       Include_media)
+  | No_visible_reply => (No_body, Include_media)
+  | Continuation_checkpoint => (Show_checkpoint, Omit_media)
+  | Awaiting_gate_approval => (Show_approval, Omit_media)
+  | Input_restart | Terminal_effect_settled => (No_body, Omit_media)
+  end.
+
+(** Restarting an attempt retires its attachments but does not revoke a
+    decision that has already been settled. Never create one on restart. *)
+Definition retire_settlement {A : Type} (settled : option (A * media_disposition))
+  : option (A * media_disposition) :=
+  match settled with
+  | Some (body, _) => Some (body, Omit_media)
+  | None => None
+  end.
+
+Theorem answer_text_exact : forall A outcome (text : option A) value,
+  fst (reply_plan outcome text) = Answer_text value <->
+  outcome = Visible_reply /\ text = Some value.
+Proof. intros A [] [] value; simpl; intuition congruence. Qed.
+
+Theorem checkpoint_exact : forall A outcome (text : option A),
+  fst (reply_plan outcome text) = Show_checkpoint <-> outcome = Continuation_checkpoint.
+Proof. intros A [] []; simpl; intuition discriminate. Qed.
+
+Theorem approval_exact : forall A outcome (text : option A),
+  fst (reply_plan outcome text) = Show_approval <-> outcome = Awaiting_gate_approval.
+Proof. intros A [] []; simpl; intuition discriminate. Qed.
+
+Theorem silent_without_media_exact : forall A outcome (text : option A),
+  reply_plan outcome text = (No_body, Omit_media) <->
+  outcome = Input_restart \/ outcome = Terminal_effect_settled.
+Proof. intros A [] []; simpl; intuition discriminate. Qed.
+
+Theorem retry_keeps_decision : forall A (settled : option (A * media_disposition)),
+  option_map fst (retire_settlement settled) = option_map fst settled.
+Proof. intros A [[body media]|]; reflexivity. Qed.
+
+Theorem retry_drops_media : forall A (settled : option (A * media_disposition)) body media,
+  retire_settlement settled = Some (body,media) -> media = Omit_media.
+Proof. intros A [[a m]|] body media H; inversion H; reflexivity. Qed.
+
+Theorem repeated_retry_stable : forall A (settled : option (A * media_disposition)),
+  retire_settlement (retire_settlement settled) = retire_settlement settled.
+Proof. intros A [[body media]|]; reflexivity. Qed.
+
+Theorem media_only_at_settlement : forall A outcome (text : option A),
+  snd (reply_plan outcome text) = Include_media <->
+  outcome = Visible_reply \/ outcome = No_visible_reply.
+Proof. intros A [] []; simpl; intuition discriminate. Qed.
 
 (** Accumulate only the parts required for a particular receipt. A failed
     attachment is required when it holds part of the answer, or the whole

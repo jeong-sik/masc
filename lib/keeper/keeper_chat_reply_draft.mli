@@ -37,7 +37,7 @@ val tool_call_started : t -> t
 
 val attempt_restarted : t -> t
 (** [Agent_core_runtime_attempt_started]: the retired attempt's text is no
-    longer previewed. A settled final is kept. *)
+    longer previewed. A settled final is kept without its retired media. *)
 
 val settle : t -> Keeper_chat_events.reply_details -> t
 (** [Reply_details]: the server's decision for this turn. *)
@@ -55,6 +55,18 @@ val stable_preview : t -> string
 val preview_response : t -> Keeper_chat_events.text_response option
 (** Owner of the open preview. [None] after a tool call or attempt restart
     until the next admitted text. *)
+
+type delivery = private
+  { projection : Keeper_chat_blocks.connector_projection option
+  ; selected_response : Keeper_chat_events.text_response option
+  ; answer_turn : Ids.Turn_ref.t option
+  ; media : Connector_laws.media_disposition
+  }
+
+val delivery : t -> delivery
+(** Materialize the complete decision at [Run_finished]. An unsettled
+    server reply carries no files and no turn rating. Only nonblank text
+    can own a response. *)
 
 val selected_response : t -> Keeper_chat_events.text_response option
 (** Owner of streamed text selected by {!final}. The terminal scope picks

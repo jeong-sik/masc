@@ -26,3 +26,12 @@ val parse_bindings :
   declared_models:string list ->
   Otoml.t ->
   (Runtime_schema.binding list, parse_error list) result
+
+val resolve_antigravity_pools :
+  providers:Runtime_schema.provider list ->
+  models:Runtime_schema.model_spec list ->
+  Runtime_schema.binding list ->
+  (Runtime_schema.binding list, parse_error list) result
+(** Resolve the exact API names of Antigravity bindings once. The
+    workspace overrides the embedded catalog across aliases. A conflicting
+    declaration or a declaration on a different driver fails the load. *)

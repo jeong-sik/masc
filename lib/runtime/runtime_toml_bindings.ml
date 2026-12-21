@@ -143,6 +143,8 @@ let parse_effort_list ~(path : string) ~(key : string) (raw_values : string list
     loop [] [] raw_values
 ;;
 
+module Pool = Runtime_schema.Antigravity_pool
+
 let parse_binding_fields ~(table_key : string option) (provider_id : string) (model_id : string) (tbl : Otoml.t)
   : (Runtime_schema.binding list, parse_error list) result
   =
@@ -181,6 +183,18 @@ let parse_binding_fields ~(table_key : string option) (provider_id : string) (mo
   let is_default_result = typed_find "a boolean" path tbl "is-default" Otoml.get_boolean in
   let wizard_default_result =
     typed_find "a boolean" path tbl "wizard-default" Otoml.get_boolean
+  in
+  let pool_result =
+    match typed_find "a string" path tbl Pool.key Otoml.get_string with
+    | Error errors -> Error errors
+    | Ok None -> Ok None
+    | Ok (Some raw) ->
+      (match List.find_opt (fun pool -> String.equal (Pool.name pool) raw) Pool.all with
+       | Some _ as pool -> Ok pool
+       | None ->
+         Error
+           (error (path ^ "." ^ Pool.key)
+              (Printf.sprintf "expected one of %s" (String.concat ", " (List.map Pool.name Pool.all)))))
   in
   let disable_parallel_tool_use_result =
     typed_find_or "a boolean" path tbl "disable-parallel-tool-use"
@@ -342,6 +356,7 @@ let parse_binding_fields ~(table_key : string option) (provider_id : string) (mo
   let* is_default_opt = is_default_result in
   let is_default = Option.value is_default_opt ~default:false (* DET-OK: fallback to false if omitted *) in
   let* wizard_default_opt = wizard_default_result in
+  let* antigravity_quota_pool = pool_result in
   let wizard_default =
     Option.value wizard_default_opt ~default:false
     (* DET-OK: omitted means not selected for install wizard. *)
@@ -417,6 +432,7 @@ let parse_binding_fields ~(table_key : string option) (provider_id : string) (mo
     ; enabled
     ; is_default
     ; wizard_default
+    ; antigravity_quota_pool
     ; max_context
     ; max_concurrent
     ; disable_parallel_tool_use
@@ -666,4 +682,97 @@ let parse_bindings ~(declared_models : string list) (toml : Otoml.t)
   in
   let* generated = partition_results (List.map provider_set_bindings declared) in
   Ok (explicit @ List.concat generated)
+;;
+
+(* Usage reports name a pool without enumerating its models. The same
+   explicit API name can occur at different context sizes or efforts. *)
+module Names = Map.Make (String)
+module Drivers = Set.Make (String)
+
+let api_models models =
+  List.fold_left
+    (fun names (m : Runtime_schema.model_spec) ->
+       Names.add m.id (Runtime_acp_client.model_selection_of_string m.api_name) names)
+    Names.empty models
+;;
+
+let pool_error (b : Runtime_schema.binding) detail =
+  let key = Option.value ~default:b.model_id b.table_key in
+  Error (error (String.concat "." [ b.provider_id; key; Pool.key ]) detail)
+;;
+
+let declared_pools (names : Runtime_acp_client.model_selection Names.t) bindings =
+  let rec gather pools = function
+    | [] -> Ok pools
+    | (b : Runtime_schema.binding) :: rest ->
+      match b.antigravity_quota_pool with
+      | None -> gather pools rest
+      | Some pool ->
+        match Names.find_opt b.model_id names with
+        | None -> pool_error b "no model declared for this binding"
+        | Some Keep_cli_default -> pool_error b "the CLI default has no fixed model ID"
+        | Some (Explicit_model name) ->
+          (match Names.find_opt name pools with
+           | Some prior when not (Pool.equal pool prior) ->
+             pool_error b (Printf.sprintf "conflicting quota pools for API model %S" name)
+           | Some _ -> gather pools rest
+           | None -> gather (Names.add name pool pools) rest)
+  in
+  gather Names.empty bindings
+;;
+
+(* A pre-existing workspace may omit this field. The build's immutable
+   declarations are the only defaults. Never cache workspace overrides. *)
+let bundled_pools =
+  let cached = Atomic.make None in
+  let load () =
+    let open Result.Syntax in
+    let* doc =
+      Shipped_runtime_toml.document ()
+      |> Result.map_error (fun detail -> error "config/runtime.toml" detail)
+    in
+    let* models = Runtime_toml_models.parse_models doc in
+    let declared_models = List.map (fun (m : Runtime_schema.model_spec) -> m.id) models in
+    let* bindings = parse_bindings ~declared_models doc in
+    declared_pools (api_models models) bindings
+  in
+  fun () ->
+    match Atomic.get cached with
+    | Some result -> result
+    | None ->
+      let result = load () in
+      Atomic.set cached (Some result);
+      result
+;;
+
+let resolve_antigravity_pools ~providers ~models bindings =
+  let drivers =
+    List.fold_left
+      (fun ids (p : Runtime_schema.provider) ->
+         match p.acp with
+         | Some { driver = Antigravity; _ } -> Drivers.add p.id ids
+         | Some { driver = Kimi_code | Mistral_vibe | Muse_code | Grok_build; _ }
+         | None -> ids)
+      Drivers.empty providers
+  in
+  let applies (b : Runtime_schema.binding) = Drivers.mem b.provider_id drivers in
+  let invalid b = Option.is_some b.Runtime_schema.antigravity_quota_pool && not (applies b) in
+  match List.find_opt invalid bindings with
+  | Some binding -> pool_error binding "only the Antigravity ACP driver reports these pools"
+  | None when Drivers.is_empty drivers -> Ok bindings
+  | None ->
+    let open Result.Syntax in
+    let names = api_models models in
+    let* declared = declared_pools names bindings in
+    let* bundled = bundled_pools () in
+    let pools = Names.union (fun _ local _ -> Some local) declared bundled in
+    let resolve binding =
+      if not (applies binding) then binding
+      else
+        match Names.find_opt binding.model_id names with
+        | None | Some Keep_cli_default -> binding
+        | Some (Explicit_model name) ->
+          { binding with antigravity_quota_pool = Names.find_opt name pools }
+    in
+    Ok (List.map resolve bindings)
 ;;

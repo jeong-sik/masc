@@ -5108,6 +5108,7 @@ let test_of_binding_reports_an_undeclared_provider () =
     ; enabled = true
     ; is_default = false
     ; wizard_default = false
+    ; antigravity_quota_pool = None
     ; max_context = None
     ; max_concurrent = None
     ; disable_parallel_tool_use = false

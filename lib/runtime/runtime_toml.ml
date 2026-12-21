@@ -1072,6 +1072,8 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
     let operator_keeper_readers =
       extract_after_all_errors_guard ~label:(Ns.key Ns.Keeper_readers) operator_keeper_readers_result
     in
+    let ( let* ) = Result.bind in
+    let* bindings = resolve_antigravity_pools ~providers ~models bindings in
     let config =
       { Runtime_schema.providers
       ; models

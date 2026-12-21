@@ -370,6 +370,15 @@ type model_capabilities =
     uncatalogued one it zeroed the wire preset instead. *)
 val model_capabilities_default : model_capabilities
 
+(** The two model groups identified by Antigravity's usage protocol.
+    A CLI default or an unlisted model supplies no group evidence. *)
+module Antigravity_pool : sig
+  type t = Gemini | Third_party [@@deriving show, eq, enumerate]
+
+  val key : string
+  val name : t -> string
+end
+
 type model_spec =
   { id : string
   ; table_id : string
@@ -453,6 +462,10 @@ type binding =
         [enabled] in TOML defaults to [true]. *)
   ; is_default : bool
   ; wizard_default : bool
+  ; antigravity_quota_pool : Antigravity_pool.t option
+    (** The Antigravity binding's effective group for this explicit API
+        model. A workspace declaration applies to its Antigravity aliases
+        before the bundled group. Other drivers never carry a pool. *)
   ; max_context : int option
     (** Context override for this provider/model binding, before provider and model defaults. *)
   ; max_concurrent : int option

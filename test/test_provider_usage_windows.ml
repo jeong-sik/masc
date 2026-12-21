@@ -2552,27 +2552,104 @@ let test_interleaved_refused_limits () =
     (refusal [ a; b; gating ~limit_id:(Some "a") spent ] = Read.Spent_without_reset)
 ;;
 
+let acp_catalog ~oauth_file ~other_file ~pool =
+  Printf.sprintf
+    {|[providers.usage_pool]
+protocol = "acp"
+driver = "antigravity"
+command = "/usr/bin/true"
+credentials = { type = "file", path = %S }
+
+[providers.usage_other]
+protocol = "acp"
+driver = "antigravity"
+command = "/usr/bin/true"
+credentials = { type = "file", path = %S }
+
+[providers.usage_unsigned]
+protocol = "acp"
+driver = "antigravity"
+command = "/usr/bin/true"
+
+[providers.usage_muse]
+protocol = "acp"
+driver = "muse_code"
+command = "/usr/bin/true"
+credentials = { type = "file", path = %S }
+
+[models.opus]
+api-name = "claude-opus-5-5-high"
+max-context = 128000
+
+[models.sonnet]
+api-name = "claude-sonnet-5-5-high"
+max-context = 128000
+
+[models.neon]
+api-name = "gemini-4-neon-high"
+max-context = 128000
+
+[models.unspecified]
+api-name = "default"
+max-context = 128000
+
+[models.unknown]
+api-name = "claude-opus-5-5-high-future"
+max-context = 128000
+
+[models.narrow]
+api-name = "operator-model"
+max-context = 8000
+
+[models.wide]
+api-name = "operator-model"
+max-context = 128000
+
+[usage_pool.opus]
+[usage_pool.sonnet]
+[usage_pool.neon]
+[usage_pool.unspecified]
+[usage_pool.unknown]
+[usage_pool.narrow]
+[usage_pool.wide]
+antigravity-quota-pool = %S
+[usage_other.opus]
+[usage_unsigned.opus]
+[usage_muse.opus]
+
+[runtime]
+default = "usage_pool.opus"
+|}
+    oauth_file other_file oauth_file pool
+;;
+
+let require_runtime id =
+  match Runtime.get_runtime_by_id id with
+  | Some runtime -> runtime
+  | None -> failf "missing runtime %s" id
+;;
+
 let test_acp_model_admission () =
-  let module Acp = Runtime_acp_client in
-  let scope = fresh_scope "acp-partial" and other = fresh_scope "acp-other" in
+  let fixture = Masc_test_deps.antigravity_oauth_fixture in
+  with_temp_file ~suffix:".json" (fixture "usage-pool-primary") @@ fun oauth_file ->
+  with_temp_file ~suffix:".json" (fixture "usage-pool-other") @@ fun other_file ->
+  let toml pool = acp_catalog ~oauth_file ~other_file ~pool in
+  with_runtimes ~toml:(toml "3p") @@ fun () ->
+  let claude = "usage_pool.opus" and gemini = "usage_pool.neon" in
+  let scope = scope_of claude in
   let now = room_now and reset = 1790581227. in
-  let claude = "claude-opus-5-5-high" and gemini = "gemini-4-neon-high" in
-  let check_model ?(driver = Acp.Antigravity) ?(signed_in = true) ?(at = now)
-      ?(account = scope) id =
-    let config : Runtime_execution.acp_client =
-      { driver; cli_path = "/unused"; args = []; strip_env = []; skills_dirs = []
-      ; model = Acp.model_selection_of_string id; mode = None; effort = None
-      ; contributor_mode = Acp.default_contributor_mode
-      ; oauth_source = if signed_in then Some "fixture" else None }
-    in
-    Runtime_acp_admission.check_quota ~scope:account ~now:at config
+  let check_model ?(at = now) id =
+    Runtime_acp_admission.check_quota ~now:at (require_runtime id)
   in
   let permitted name result = check bool name true (Result.is_ok result) in
-  let refused name seconds = function
-    | Error (Agent_core.Error.Provider (Llm_provider.Error.RateLimit { retry_after; _ })) ->
-      check (option (float 0.)) name (Some seconds) retry_after
+  let refused name expected_id expected_end = function
     | Ok () -> failf "%s: spent model would have been called" name
-    | Error error -> failf "%s: wrong refusal %s" name (Agent_core.Error.to_string error)
+    | Error error ->
+      match Keeper_internal_error.classify_masc_internal_error error with
+      | Some (Provider_paths_waiting { runtime_id; release_at }) ->
+        check string name expected_id runtime_id;
+        check (float 0.) name expected_end release_at
+      | _ -> failf "%s: wrong refusal %s" name (Agent_core.Error.to_string error)
   in
   let record observed_at body =
     let report = decode_ok (Usage.decode_antigravity_usage (Yojson.Safe.from_string body)) in
@@ -2580,21 +2657,47 @@ let test_acp_model_admission () =
   in
   permitted "no evidence before the first read" (check_model claude);
   record now antigravity_usage_response;
-  refused "spent weekly group" (reset -. now) (check_model claude);
-  refused "other member of the same group" (reset -. now)
-    (check_model "claude-sonnet-5-5-high");
+  refused "spent weekly group" claude reset (check_model claude);
+  refused "other member of the same group" "usage_pool.sonnet" reset
+    (check_model "usage_pool.sonnet");
   permitted "Gemini still has room" (check_model gemini);
-  permitted "different account" (check_model ~account:other claude);
-  permitted "different host" (check_model ~driver:Acp.Muse_code claude);
-  permitted "no declared account" (check_model ~signed_in:false claude);
-  permitted "unknown model" (check_model "claude-opus-5-5-high-future");
-  permitted "unknown CLI default" (check_model "default");
+  permitted "different account" (check_model "usage_other.opus");
+  check bool "the other driver sees the same usage scope" true
+    (Runtime_quota_window.scope_equal scope (scope_of "usage_muse.opus"));
+  permitted "different host" (check_model "usage_muse.opus");
+  let unsigned = "usage_unsigned.opus" in
+  let report =
+    decode_ok (Usage.decode_antigravity_usage (Yojson.Safe.from_string antigravity_usage_response))
+  in
+  Usage.record ~scope:(scope_of unsigned) ~observed_at:now report;
+  permitted "no declared account" (check_model unsigned);
+  permitted "unknown model" (check_model "usage_pool.unknown");
+  permitted "unknown CLI default" (check_model "usage_pool.unspecified");
+  refused "explicit custom model" "usage_pool.wide" reset (check_model "usage_pool.wide");
+  let alias = require_runtime "usage_pool.narrow" in
+  refused "alias before its declaration" alias.id reset
+    (Runtime_acp_admission.check_quota ~now alias);
+  let module Pressure = Runtime_candidate_backpressure in
+  let noted_at = Unix.gettimeofday () in
+  Pressure.note_rate_limit_at ~candidate:alias.candidate_backpressure ~noted_at
+    ~retry_after:(Some 600.);
+  let waits (rt : Runtime_instance.t) =
+    Pressure.rate_limits ~now:noted_at ~candidate:rt.candidate_backpressure
+  in
+  let before = waits alias in
+  check bool "the host's independent wait is active" true (before <> []);
+  with_runtimes ~toml:(toml "gemini") (fun () ->
+    check bool "changing the pool retains the host's wait" true
+      (waits (require_runtime alias.id) = before);
+    permitted "the new binding uses the new pool" (check_model "usage_pool.narrow");
+    refused "an earlier attempt keeps the captured model" alias.id reset
+      (Runtime_acp_admission.check_quota ~now alias));
   permitted "at the reported reset" (check_model ~at:reset claude);
   check bool "no account-wide refusal" false (Runtime_quota_window.is_exhausted ~scope ~now);
   record (now +. 1.) (antigravity_answer [
     {|{"id":"gemini-5h","window":"5h","remaining_fraction":0,"reset_time":"2026-09-26T06:57:49Z"}|};
     {|{"id":"gemini-weekly","window":"weekly","remaining_fraction":0,"reset_time":"2026-09-30T02:25:23Z"}|} ]);
-  refused "both buckets must reset" (1790735123. -. now -. 2.)
+  refused "both buckets must reset" gemini 1790735123.
     (check_model ~at:(now +. 2.) gemini);
   permitted "a complete read replaced the earlier pool" (check_model ~at:(now +. 2.) claude);
   record (now +. 3.) (antigravity_answer [
@@ -2603,9 +2706,151 @@ let test_acp_model_admission () =
   record (now +. 5.) (antigravity_answer [
     {|{"id":"3p-weekly","window":"weekly","remaining_fraction":0,"reset_time":"2026-09-28T07:40:27Z"}|};
     {|{"id":"3p-5h","window":"5h","remaining_fraction":0}|} ]);
-  refused "undated refusal cannot cancel the weekly refusal" (reset -. now -. 6.)
+  refused "undated refusal cannot cancel the weekly refusal" claude reset
     (check_model ~at:(now +. 6.) claude);
   permitted "no remaining dated refusal" (check_model ~at:reset claude)
+;;
+
+(* A usage read races with the selected candidate's preflight. It can
+   hold this model, but is neither a sent message nor a second, independent
+   refusal that should survive the next read. *)
+let test_model_group_preflight () =
+  let module Driver = Keeper_turn_driver in
+  let fixture = Masc_test_deps.antigravity_oauth_fixture "usage-walk" in
+  with_temp_file ~suffix:".json" fixture @@ fun oauth_file ->
+  with_runtimes ~toml:(acp_catalog ~oauth_file ~other_file:oauth_file ~pool:"3p") @@ fun () ->
+  let claude = "usage_pool.opus" and gemini = "usage_pool.neon" in
+  let scope = scope_of claude and now = Unix.gettimeofday () in
+  let reset = int_of_float now + 600 in
+  let report =
+    decode_ok (Usage.decode_antigravity_usage (Yojson.Safe.from_string antigravity_usage_response))
+  in
+  let record remaining observed_at =
+    let update (window : Usage.window) =
+      if window.limit_id = Some "3p-weekly"
+      then { window with utilization = Fraction (1. -. remaining); resets_at = Some reset }
+      else window
+    in
+    Usage.record ~scope ~observed_at { report with windows = List.map update report.windows }
+  in
+  let walk ~on_check candidates =
+    let sent = ref [] and waits = ref [] in
+    let result =
+      Driver.For_testing.attempt_runtime_candidates
+        ~walk_owner:(Driver.Fleet_keeper_turn { keeper_name = "model-group-test" })
+        ~runtime_id:"usage_pool" ~runtime_id_of:Fun.id
+        ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+        ~composed_request_of:(fun ~attempt:_ -> Driver.Not_composed)
+        ~on_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch error ->
+          check bool "no request left the host" true
+            (dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch);
+          waits := (runtime_id, Keeper_internal_error.classify_masc_internal_error error) :: !waits)
+        ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
+          on_check runtime_id;
+          let result = Runtime_acp_admission.check_quota ~now (require_runtime runtime_id) in
+          let dispatch =
+            match result with
+            | Ok () ->
+              sent := runtime_id :: !sent;
+              Keeper_attempt_dispatch.Dispatched
+            | Error _ -> Keeper_attempt_dispatch.Rejected_before_dispatch
+          in
+          result, None, Keeper_provider_attempt_effect.No_effect_observed, dispatch)
+        candidates
+    in
+    check bool "the turn completed" true (Result.is_ok result);
+    !sent, !waits
+  in
+  let on_check id = if id = claude then record 0. now in
+  let sent, initial = walk ~on_check [claude; gemini] in
+  check (list string) "the other model took the turn" [gemini] sent;
+  record 1. (now +. 1.);
+  let sent, waits = walk ~on_check:ignore [claude] in
+  check (list string) "available again before the old reset" [claude] sent;
+  check bool "no synthetic rate limit remains" true (waits = []);
+  match initial with
+  | [id, Some (Provider_paths_waiting { runtime_id; release_at })] ->
+    check string "first candidate" claude id;
+    check string "waiting on that candidate" id runtime_id;
+    check (float 0.) "the report owns the wait" (float_of_int reset) release_at
+  | _ -> fail "an unsent turn became a provider error"
+;;
+
+let test_acp_pool_declaration () =
+  let declarations ?(driver = "antigravity") ?(model = "gemini-4-neon-medium")
+      ?(second = "") first =
+    Printf.sprintf
+      {|[providers.host]
+protocol = "acp"
+driver = %S
+command = "/usr/bin/true"
+[models.a]
+api-name = %S
+[models.b]
+api-name = %S
+[host.a]
+antigravity-quota-pool = %s
+[host.b]
+%s
+|} driver model model first second
+  in
+  let reject ~id text =
+    let expected = "host." ^ id ^ ".antigravity-quota-pool" in
+    match Runtime_toml.parse_string text with
+    | Ok _ -> failf "invalid pool at %s was accepted" expected
+    | Error errors ->
+      check bool "refusal identifies the pool declaration" true
+        (List.exists (fun (e : Runtime_toml.parse_error) -> String.equal e.path expected) errors)
+  in
+  List.iter (fun raw -> reject ~id:"a" (declarations raw))
+    [ "false"; {|""|}; {|"future"|}; {|"3p "|} ];
+  reject ~id:"a" (declarations ~model:"DEFAULT" {|"3p"|});
+  reject ~id:"a" (declarations ~driver:"muse_code" {|"3p"|});
+  reject ~id:"b"
+    (declarations ~second:{|antigravity-quota-pool = "3p"|} {|"gemini"|});
+  match Runtime_toml.parse_string (declarations {|"3p"|}) with
+  | Error _ -> fail "the workspace may update a bundled model's pool"
+  | Ok config ->
+    let alias = List.find (fun (b : Runtime_schema.binding) -> b.model_id = "b") config.bindings in
+    check bool "workspace pool wins for the other alias" true
+      (alias.antigravity_quota_pool = Some Third_party)
+;;
+
+let test_pool_preserves_wait provider () =
+  let toml =
+    Printf.sprintf
+      {|[runtime]
+default = "primary.one"
+[providers.primary]
+%s
+[models.one]
+api-name = "shared-api"
+max-context = 128000
+[primary.one]
+|} provider
+  in
+  let changed =
+    toml ^ {|[providers.another]
+protocol = "acp"
+driver = "antigravity"
+command = "/usr/bin/true"
+[models.other]
+api-name = "shared-api"
+max-context = 8192
+[another.other]
+antigravity-quota-pool = "3p"
+|}
+  in
+  with_runtimes ~toml @@ fun () ->
+  let candidate () = (require_runtime "primary.one").candidate_backpressure in
+  let now = Unix.gettimeofday () in
+  let module Pressure = Runtime_candidate_backpressure in
+  Pressure.note_rate_limit_at ~candidate:(candidate ()) ~noted_at:now ~retry_after:(Some 600.);
+  let before = Pressure.rate_limits ~now ~candidate:(candidate ()) in
+  check bool "provider wait recorded" true (before <> []);
+  with_runtimes ~toml:changed (fun () ->
+    check bool "unrelated declaration preserves provider wait on reload" true
+      (Pressure.rate_limits ~now ~candidate:(candidate ()) = before))
 ;;
 
 let test_record_rests_a_scope_by_its_source () =
@@ -2792,6 +3037,16 @@ let () =
       , [ test_case "antigravity-usage" `Quick test_antigravity_usage
         ; test_case "complete model groups" `Quick test_model_group_coverage
         ; test_case "interleaved refused limits" `Quick test_interleaved_refused_limits
+        ; test_case "pool edits preserve HTTP waits" `Quick
+            (test_pool_preserves_wait {|protocol = "openai-compatible-http"
+endpoint = "https://example.invalid/v1"|})
+        ; test_case "pool edits preserve waits without an ACP account" `Quick
+            (test_pool_preserves_wait {|protocol = "acp"
+driver = "antigravity"
+command = "/usr/bin/true"|})
+        ; test_case "a new group reading supersedes a preflight wait" `Quick
+            test_model_group_preflight
+        ; test_case "ACP quota pool declarations" `Quick test_acp_pool_declaration
         ; test_case "ACP refuses only the spent model group" `Quick test_acp_model_admission
         ; test_case "model groups survive restart" `Quick test_antigravity_history_groups
         ; test_case "version" `Quick test_antigravity_version

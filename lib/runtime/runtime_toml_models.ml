@@ -801,6 +801,8 @@ let parse_model (id : string) (tbl : Otoml.t)
          Ok (if Option.value include_base ~default:false then base_spec :: expanded else expanded)))
 ;;
 
+module Names = Set.Make (String)
+
 let parse_models (toml : Otoml.t)
   : (Runtime_schema.model_spec list, parse_error list) result
   =
@@ -832,13 +834,13 @@ let parse_models (toml : Otoml.t)
     let rec check_unique seen = function
       | [] -> Ok models
       | (m : Runtime_schema.model_spec) :: rest ->
-        if List.mem m.id seen
+        if Names.mem m.id seen
         then
           Error
             (error
                (Ns.(path Models) m.id)
                (Printf.sprintf "duplicate model id %S after effort expansion" m.id))
-        else check_unique (m.id :: seen) rest
+        else check_unique (Names.add m.id seen) rest
     in
-    check_unique [] models
+    check_unique Names.empty models
 ;;

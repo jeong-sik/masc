@@ -271,6 +271,7 @@ let fanout_binding ~provider_id ~is_default =
   ; enabled = true
   ; is_default
   ; wizard_default = false
+  ; antigravity_quota_pool = None
   ; max_context = None
   ; max_concurrent = None
   ; disable_parallel_tool_use = false

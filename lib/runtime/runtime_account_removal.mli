@@ -2,7 +2,7 @@
     what routes to it.
 
     An account is one provider {!Runtime_account_declaration.bases} lists: a
-    Claude Code, Codex or Antigravity sign-in. Removing it deletes the
+    Claude Code or Codex sign-in. Removing it deletes the
     provider's table and its binding tables, and the model tables whose ids
     only its bindings name: a model table another provider's binding or a
     model set names stays, and so does one not written under its own header.
@@ -49,7 +49,7 @@ type removed =
   { text : string  (** The whole text without the account. *)
   ; changes : change list  (** In file order within each kind. *)
   ; login_store : string option
-      (** [account-home], or the Antigravity OAuth file, as the loader reads
+      (** The declared login location, as the loader reads
           it. [None] for a Claude Code or Codex provider on the home it
           inherits. *)
   }

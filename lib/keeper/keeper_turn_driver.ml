@@ -3857,8 +3857,7 @@ let run_named
               Keeper_turn_account.authorize_host request (Runtime_account_access.Acp_client config.driver)
             in
             let* () =
-              Runtime_acp_admission.check_quota ~now:(Time_compat.now ())
-                ~scope:(Runtime_instance.quota_scope_of_runtime runtime) config
+              Runtime_acp_admission.check_quota ~now:(Time_compat.now ()) runtime
             in
             Ok host
           in

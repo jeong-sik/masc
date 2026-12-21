@@ -269,6 +269,31 @@ let test_the_models_only_the_account_names_go_with_it () =
   Alcotest.(check bool) "the model set still lists its model" true
     (contains ~sub:"[model_sets.spare]\nmodels = [\"listed\"]" text)
 
+let test_remove_an_account_sharing_an_api_name_with_acp () =
+  let before =
+    fixture ^ {|
+[models.private]
+api-name = "shared-api"
+max-context = 32000
+[codex_acct1.private]
+[providers.agy]
+protocol = "acp"
+driver = "antigravity"
+command = "agy"
+[models.alternate]
+api-name = "shared-api"
+max-context = 64000
+[agy.alternate]
+antigravity-quota-pool = "3p"
+|}
+  in
+  let { R.text; _ } = removed ~text:before "codex_acct1" in
+  let after = loaded text in
+  Alcotest.(check bool) "retired the private model" true (S.model_of_id after "private" = None);
+  let kept = List.find (fun (b : S.binding) -> b.provider_id = "agy") after.bindings in
+  Alcotest.(check bool) "preserved the same-name ACP pool" true
+    (kept.antigravity_quota_pool = Some Third_party)
+
 let test_disabled_exact_lane_can_lose_last_account () =
     let source = fixture
       ^ "\n[runtime.exact_output_lanes.librarian_exact]\nenabled = false\nslots = [\"codex_acct1.gpt-5.6\"]\n" in
@@ -415,6 +440,8 @@ let () =
             test_accounts_using_a_shared_model_set_are_removed
         ; Alcotest.test_case "the models only the account names go with it" `Quick
             test_the_models_only_the_account_names_go_with_it
+        ; Alcotest.test_case "removal preserves an ACP binding with the same API name" `Quick
+            test_remove_an_account_sharing_an_api_name_with_acp
         ; Alcotest.test_case "an add-on exact lane loses the account" `Quick
             test_an_addon_exact_lane_loses_the_account
         ; Alcotest.test_case "what has no replacement is refused" `Quick

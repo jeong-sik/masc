@@ -3581,6 +3581,7 @@ type entity_graph_types = {
   wrap_verification_run_result :
     Verification_run_registry.run option ->
     (ctx, [ `VerificationRunResult ]) Schema.abstract_value;
+  eg_keeper_roster_page_typ : ctx Graphql_keepers.roster_page_typ;
 }
 
 type task_rejection_delivery =
@@ -4676,6 +4677,7 @@ let entity_graph : entity_graph_types =
         eg_goal_verification_review_run;
         eg_verification_run_result_typ = verification_run_result_typ;
         wrap_verification_run_result;
+        eg_keeper_roster_page_typ = Graphql_keepers.make_roster_page_typ ();
       })
 
 let goal_typ = entity_graph.eg_goal.typ
@@ -15583,7 +15585,9 @@ let dashboard_gate_fields =
     | Ok live -> Ok { Graphql_dashboard_gate.config = live.workspace_config })
 
 let keepers_query_fields =
-  Graphql_keepers.make_fields ~authorize:(fun ctx ~parent ~field ->
+  Graphql_keepers.make_fields
+    ~roster_page_typ:entity_graph.eg_keeper_roster_page_typ
+    ~authorize:(fun ctx ~parent ~field ->
     match authorize_entry ctx ~parent ~field with
     | Error msg -> Error msg
     | Ok live ->

@@ -885,6 +885,35 @@ let test_clock_after_settlement () =
       (List.length (require (Queue.pending_selections_result ~base_path keeper_name))))
 ;;
 
+(* The owner may put a schedule on their own Keeper, and a schedule opens no
+   turn on a person's Runtime ([Keeper_person_wake]). Its row stays queued, so
+   it must not ask for cycle after cycle, and a group must not see the Keeper
+   as busy for as long as the row is there. What a cycle is started for is the
+   decision's own case (test_keeper_lifecycle_global_gate). *)
+let test_a_row_that_opens_no_turn_asks_for_no_cycle () =
+  with_ctx "schedule-at-a-persons" (fun ~base_path ~keeper_name ~meta:_ ~ctx ->
+    enqueue_exn ~base_path keeper_name (scheduled_wake_stimulus ~occurrence:1 ~arrived_at:1.);
+    let decisions () =
+      let module Loop = Keeper_heartbeat_loop.For_testing in
+      [ "follow-up", Loop.pending_stimulus_remains ~ctx ~keeper_name
+      ; "tick", Loop.pending_at_tick_stimulus_remains ~ctx ~keeper_name
+      ; ( "busy"
+        , match Patchbay_runtime.keeper_status ~base_path keeper_name with
+          | Patchbay_engine.Member_busy -> true
+          | Patchbay_engine.Member_idle -> false
+          | Patchbay_engine.Member_stopped -> fail "the Keeper of this case runs" )
+      ]
+    in
+    let each answer = [ "follow-up", answer; "tick", answer; "busy", answer ] in
+    check (list (pair string bool)) "an operator's Keeper has work to run" (each true)
+      (decisions ());
+    Masc_test_rbac_fixture.with_fixture ~base_path (fun people ->
+      Masc_test_rbac_fixture.create_person_keeper people ~owner:people.worker_user_id
+        ~keeper_id:"reviewer" ~engine_name:keeper_name;
+      check (list (pair string bool)) "a person's Keeper has none" (each false)
+        (decisions ())))
+;;
+
 let test_checkpoint_releases_a_withdrawn_schedule () =
   let module Loop = Keeper_heartbeat_loop in
   let module Batch = Keeper_heartbeat_source_batch in
@@ -2653,6 +2682,8 @@ let () =
             test_patchbay_during_proactive_warmup
         ; test_case "retained invalid clocks cannot request another cycle" `Quick
             test_clock_after_settlement
+        ; test_case "a row that opens no turn asks a person's Keeper for no cycle" `Quick
+            test_a_row_that_opens_no_turn_asks_for_no_cycle
         ; test_case "withdrawal during a checkpoint releases the immediate follow-up" `Quick
             test_checkpoint_releases_a_withdrawn_schedule
         ; test_case "checkpoint yields preserve requests until exact settlement" `Quick

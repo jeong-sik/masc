@@ -1070,12 +1070,13 @@ let refresh_failure_reason_after_turn ~registry_entry ~turn_fail_count =
    wait cleanly for the staggered tick or periodic boundary instead of
    spinning back-to-back turns. *)
 let pending_stimulus_remains ~ctx ~keeper_name =
+  let opens_a_turn = Keeper_person_wake.opens_a_turn ~keeper_name in
   match
     Keeper_registry_event_queue.peek_when_result
       ~base_path:ctx.config.base_path
       keeper_name
       ~now:(Time_compat.now ())
-      ~ready:Keeper_arrived_stimuli.follows_up_at_once
+      ~ready:(fun row -> opens_a_turn row && Keeper_arrived_stimuli.follows_up_at_once row)
   with
   | Ok (Some _) -> true
   | Ok None -> false
@@ -1135,12 +1136,13 @@ let current_keepalive_meta ~(ctx : _ context) ~(fallback : keeper_meta) =
    urgency) that should wake on this Keeper's deterministic staggered tick
    grid rather than sleeping the full adaptive idle interval. *)
 let pending_at_tick_stimulus_remains ~ctx ~keeper_name =
+  let opens_a_turn = Keeper_person_wake.opens_a_turn ~keeper_name in
   match
     Keeper_registry_event_queue.peek_when_result
       ~base_path:ctx.config.base_path
       keeper_name
       ~now:(Time_compat.now ())
-      ~ready:Keeper_arrived_stimuli.wakes_at_tick
+      ~ready:(fun row -> opens_a_turn row && Keeper_arrived_stimuli.wakes_at_tick row)
   with
   | Ok (Some _) -> true
   | Ok None -> false

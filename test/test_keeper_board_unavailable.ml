@@ -249,7 +249,7 @@ let test_poison_durable_source_is_retired_during_intake () =
 (* Actual Board and durable queue stores. The configured admission limit bounds
    the sources carried by one turn; these cases do not run a provider or claim
    that a full Keeper turn completed. *)
-let with_intake_sources ~max_events f =
+let with_intake_sources ?(installation = fun ~base_path:_ ~keeper_name:_ run -> run ()) ~max_events f =
   Masc_test_deps.with_file_owned_values
     [ ( Env_config_keeper.KeeperAdmissionBounds.max_events_env_key
       , string_of_int max_events )
@@ -311,6 +311,7 @@ let with_intake_sources ~max_events f =
     | Ok selections -> selections
     | Error message -> failf "failed to reload durable selections: %s" message
   in
+  installation ~base_path ~keeper_name:meta.name @@ fun () ->
   f ~seed ~seed_board ~intake ~pending
 ;;
 
@@ -331,6 +332,105 @@ let test_empty_observation_source_still_spends_an_admission_slot () =
   check (list string) "Bootstrap is admitted despite producing no Board observation"
     [ bootstrap.post_id ] (admitted_ids selected);
   check int "the later source was not rendered" 0 (List.length selected.pending_board_events)
+;;
+
+(* An installation with people, where a Member owns the Keeper of these cases. *)
+let owned_by_a_person ~base_path ~keeper_name run =
+  Masc_test_rbac_fixture.with_fixture ~base_path (fun people ->
+    Masc_test_rbac_fixture.create_person_keeper people ~owner:people.worker_user_id
+      ~keeper_id:"reviewer" ~engine_name:keeper_name;
+    run ())
+;;
+
+(* The turn's admission refuses a batch with one row that opens no turn on the
+   owner's Runtime, and a refused turn acknowledges nothing. Beside a post for
+   everybody the owner's patch would wait for good. *)
+let test_a_board_row_does_not_hold_a_persons_patch_back () =
+  let patch_row =
+    { (poison_board_signal_stimulus ()) with
+      post_id = "patch-row"
+    ; payload =
+        Keeper_event_queue.Patchbay_event
+          { pe_event_id = "event-1"
+          ; pe_sentence = "Task task-1 was submitted for verification by ana."
+          ; pe_operator_summary = None
+          ; pe_outcome = None
+          ; pe_receiver_admitted = true
+          ; pe_cue = None
+          }
+    }
+  in
+  let opens_a_turn rows =
+    let payloads =
+      List.map (fun (stimulus : Keeper_event_queue.stimulus) -> stimulus.payload) rows
+    in
+    Result.is_ok
+      (Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:"intake-sources"
+         ~turn_kind:Turn_record.Autonomous
+         ~wake_reason:(Some (Keeper_registry.Woken payloads))
+         ~person_caller:None ~continuation_channel:None)
+  in
+  let rows_of intake =
+    Keeper_heartbeat_source_batch.stimuli intake.Keeper_heartbeat_stimulus_intake.source_batch
+  in
+  (with_intake_sources ~max_events:8 @@ fun ~seed ~seed_board ~intake ~pending:_ ->
+   let post = seed_board "lunch is at noon" in
+   seed patch_row;
+   let selected = intake () in
+   check (list string) "an operator's Keeper takes both in one turn"
+     [ post; patch_row.post_id ] (admitted_ids selected);
+   check bool "and the turn is admitted" true (opens_a_turn (rows_of selected)));
+  with_intake_sources ~installation:owned_by_a_person ~max_events:8
+  @@ fun ~seed ~seed_board ~intake ~pending ->
+  let (_ : string) = seed_board "lunch is at noon" in
+  seed patch_row;
+  let selected = intake () in
+  check (list string) "a person's Keeper takes the patch's row alone"
+    [ patch_row.post_id ] (admitted_ids selected);
+  check bool "and the turn is admitted" true (opens_a_turn (rows_of selected));
+  check bool "with the post in it the turn is refused" false
+    (opens_a_turn
+       (List.map
+          (fun (row : Keeper_event_queue_state.pending_selection) -> row.source)
+          (pending ())));
+  check int "the post stays in the queue" 2 (List.length (pending ()))
+;;
+
+let test_a_board_post_is_not_sent_to_a_persons_keeper () =
+  let keeper = test_meta "intake-sources" in
+  let everybody_and_by_name seed_board =
+    let signal : Board_dispatch.board_signal =
+      { kind = Board_dispatch.Board_post_created
+      ; post_id = seed_board "lunch is at noon"
+      ; author = "external-author"
+      ; title = ""
+      ; content = "lunch is at noon"
+      ; hearth = None
+      ; updated_at = None
+      }
+    in
+    List.map
+      (fun audience ->
+         match Keeper_board_audience.route_for_keeper ~audience ~meta:keeper ~signal with
+         | Keeper_world_observation_board_signal.Available (Keeper_board_audience.Deliver _) ->
+           "deliver"
+         | Keeper_world_observation_board_signal.Available
+             Keeper_board_audience.Judge_discoverable -> "judge"
+         | Keeper_world_observation_board_signal.Available Keeper_board_audience.Ignore ->
+           "ignore"
+         | Keeper_world_observation_board_signal.Unavailable _ -> "unavailable")
+      [ Keeper_board_audience.Broadcast
+      ; Keeper_board_audience.Targets
+          (Option.to_list (Keeper_identity.Keeper_id.of_string keeper.name))
+      ]
+  in
+  (with_intake_sources ~max_events:8 @@ fun ~seed:_ ~seed_board ~intake:_ ~pending:_ ->
+   check (list string) "an operator's Keeper gets both" [ "deliver"; "deliver" ]
+     (everybody_and_by_name seed_board));
+  with_intake_sources ~installation:owned_by_a_person ~max_events:8
+  @@ fun ~seed:_ ~seed_board ~intake:_ ~pending:_ ->
+  check (list string) "a person's Keeper gets neither" [ "ignore"; "ignore" ]
+    (everybody_and_by_name seed_board)
 ;;
 
 let test_permanent_absence_does_not_spend_an_admission_slot () =
@@ -1002,6 +1102,10 @@ let () =
             test_empty_observation_source_still_spends_an_admission_slot
         ; test_case "permanent absence does not spend an admission slot" `Quick
             test_permanent_absence_does_not_spend_an_admission_slot
+        ; test_case "a board row does not hold a person's patch back" `Quick
+            test_a_board_row_does_not_hold_a_persons_patch_back
+        ; test_case "a board post is not sent to a person's Keeper" `Quick
+            test_a_board_post_is_not_sent_to_a_persons_keeper
         ; test_case "unavailable posts retain the exact durable selection" `Quick
             test_unavailable_posts_source_retains_the_exact_durable_selection
         ; test_case "delivered rejection remains current at intake" `Quick

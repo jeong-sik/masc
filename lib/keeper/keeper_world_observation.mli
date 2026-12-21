@@ -556,4 +556,6 @@ val keeper_cycle_decision :
 (** Resolve the turn through [Keeper_cycle_laws]. A queue schedule and a live
     due observation produce one [Scheduled_automation_due] reason even when a
     reaction opens the turn. Paused Keepers retain no running obligations.
+    An observed message or due schedule starts no turn of a Keeper that a
+    person owns ({!Keeper_person_wake}).
     This decision does not acknowledge any queued occurrence. *)

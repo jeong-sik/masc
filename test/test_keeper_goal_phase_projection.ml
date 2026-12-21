@@ -424,7 +424,7 @@ max-concurrent = 1
     let observation = { observation with pending_messages =
       [ { Keeper_world_observation_message_scope.message_id = "independent-message"
         ; speaker = "operator"; content = "Please inspect the independent file."
-        ; kind = Keeper_world_observation_message_scope.Mention } ] } in
+        ; kind = Keeper_world_observation_message_scope.Mention; skipped_before = 0 } ] } in
     let decision = Keeper_world_observation.keeper_cycle_decision ~meta observation in
     check bool "independent mention still admits a turn" true decision.should_run;
     let { Keeper_unified_prompt.world_state; _ } = Keeper_unified_prompt.build_prompt ~origin_channel:None ~turn_decision:decision

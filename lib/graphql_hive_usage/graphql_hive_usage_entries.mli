@@ -20,7 +20,8 @@ val create :
   Graphql_hive_coordinates.schema ->
   t
 (** At most [max_entries] keys; the oldest key goes first. A query longer
-    than [max_query_bytes] is counted every time and not kept.
+    than [max_query_bytes] is counted every time it succeeds; its failure is
+    kept under the SHA-1 of its key, at most [max_entries] of them.
     [on_problem] hears each problem when it is computed, not when a kept
     one is found again. *)
 

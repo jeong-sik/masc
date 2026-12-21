@@ -17550,6 +17550,9 @@ type validated_document = {
   document : Graphql_parser.document;
   operation : Graphql_parser.operation;
   plan : ctx Graphql_execution.plan;
+  source : string;
+      (* The document text. A cached document keeps the cache key's copy,
+         so requests with the same text share one string and one AST. *)
 }
 
 type validated_doc_entry = { vdc_seq : int; validated : validated_document }
@@ -17622,7 +17625,7 @@ let parse_and_validate_cached ~allow_mutations ?operation_name query =
           | Error err -> Error err
           | Ok op ->
               let plan = prepare_operation ~cacheable doc op in
-              let validated = { document = doc; operation = op; plan } in
+              let validated = { document = doc; operation = op; plan; source = query } in
               if cacheable then cache_validated_doc key validated;
               Ok validated))
 
@@ -17941,6 +17944,7 @@ type usage_observation = {
   usage_errors_total : int;
 }
 
+let usage_query observation = observation.usage_query
 let usage_sink : (usage_observation -> unit) option Atomic.t = Atomic.make None
 let install_usage_sink add = Atomic.set usage_sink (Some add)
 let remove_usage_sink () = Atomic.set usage_sink None
@@ -18014,7 +18018,7 @@ let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_p
   | Ok raw_vars ->
       (match parse_and_validate_cached ~allow_mutations ?operation_name query with
        | Error err -> error_http_response `Bad_request err
-       | Ok { document = doc; operation = op; plan } ->
+       | Ok { document = doc; operation = op; plan; source } ->
            (* Counted: every request past parsing and validation, whatever
               body follows (RFC §3.4 "세는 것"). *)
            let response =
@@ -18127,7 +18131,7 @@ let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_p
                             has_errors = true;
                           })))
            in
-           observe_usage ~started ~query ~operation_name ~raw_vars doc response;
+           observe_usage ~started ~query:source ~operation_name ~raw_vars doc response;
            response)
 
 let response_of_http (r : http_response) : response =

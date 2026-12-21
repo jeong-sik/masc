@@ -56,16 +56,18 @@ type hive =
   { mutable answer : int list -> (Masc_http_client.response, Masc_http_client.failure) result
   ; mutable sent : int list list
   ; mutable during : unit -> unit
+  ; mutable yield : unit -> unit  (** what preparation yields to *)
   ; mutable token : int P.token
   }
 
 let all_taken ids = counted ~accepted:(List.length ids) ~rejected:0
 
-let make ?(capacity = 100) () =
+let make ?(capacity = 100) ?(max_bytes = 1_000_000) () =
   let hive =
     { answer = all_taken
     ; sent = []
     ; during = ignore
+    ; yield = ignore
     ; token = P.Token { value = "secret"; stamp = 1 }
     }
   in
@@ -79,7 +81,9 @@ let make ?(capacity = 100) () =
   in
   let reporter =
     match
-      R.create ~capacity ~prepare:Option.some ~read_token:(fun () -> hive.token)
+      R.create ~capacity ~max_bytes ~prepare:Option.some
+        ~yield:(fun () -> hive.yield ())
+        ~read_token:(fun () -> hive.token)
         ~same_stamp:Int.equal ~post ~request_id:(fun () -> "req")
     with
     | Ok reporter -> reporter
@@ -88,7 +92,7 @@ let make ?(capacity = 100) () =
   hive, reporter
 ;;
 
-let add_ids reporter ids = List.iter (fun id -> R.add reporter (record id)) ids
+let add_ids ?(bytes = 1) reporter ids = List.iter (fun id -> R.add reporter ~bytes (record id)) ids
 let range a b = List.init (b - a + 1) (fun i -> a + i)
 let ints = Alcotest.(list int)
 let last_sent hive = List.nth hive.sent (List.length hive.sent - 1)
@@ -310,7 +314,7 @@ let test_shutdown () =
    buffer, and the reason says which record. *)
 let test_no_record_no_buffer () =
   match
-    R.create ~capacity:10 ~prepare:Option.some
+    R.create ~capacity:10 ~max_bytes:10 ~prepare:Option.some ~yield:ignore
       ~read_token:(fun () -> P.No_token "hive_usage is not configured in the store")
       ~same_stamp:Int.equal
       ~post:(fun ~headers:_ ~body:_ -> Alcotest.fail "no request")
@@ -403,6 +407,42 @@ let test_client_failures () =
   Alcotest.(check int) "then taken (client)" 2 (R.counts reporter).sent
 ;;
 
+
+(* The buffer is bounded in document bytes as well as in records: past the
+   bytes the oldest goes, and one item over the bound alone goes at once. *)
+let test_byte_bound_drops_oldest () =
+  let hive, reporter = make ~max_bytes:10 () in
+  add_ids ~bytes:4 reporter [ 1; 2; 3 ];
+  Alcotest.(check int) "one dropped for bytes" 1 (R.counts reporter).buffer_full;
+  add_ids ~bytes:11 reporter [ 4 ];
+  Alcotest.(check int) "an item over the bound goes too" 4 (R.counts reporter).buffer_full;
+  add_ids ~bytes:4 reporter [ 5; 6 ];
+  tick reporter;
+  Alcotest.check ints "newest kept" [ 5; 6 ] (last_sent hive);
+  check_conserved reporter ~added:6
+;;
+
+(* A cancel at a yield while preparing loses nothing and keeps the order. *)
+let test_cancelled_preparation_keeps_items () =
+  let hive, reporter = make () in
+  add_ids reporter [ 1; 2; 3 ];
+  let calls = ref 0 in
+  hive.yield <-
+    (fun () ->
+      incr calls;
+      (* A request adds while the first item is prepared. *)
+      if !calls = 1 then add_ids reporter [ 4 ];
+      if !calls = 2 then failwith "cancelled");
+  (match R.tick reporter with
+   | Some _ | None -> Alcotest.fail "the exception is kept"
+   | exception Failure _ -> ());
+  Alcotest.(check int) "nothing sent" 0 (List.length hive.sent);
+  Alcotest.(check int) "all kept" 4 (R.buffered reporter);
+  hive.yield <- ignore;
+  tick reporter;
+  Alcotest.check ints "in order" [ 1; 2; 3; 4 ] (last_sent hive)
+;;
+
 (* A map entry counts once per batch: 30 records sharing a 1 MB entry fit
    one report. *)
 let test_shared_entry_counts_once () =
@@ -418,7 +458,7 @@ let test_shared_entry_counts_once () =
   in
   List.iter
     (fun id ->
-       R.add reporter
+       R.add reporter ~bytes:1
          (Report.record entry ~timestamp_ms:id ~duration_ns:1 ~errors_total:0 ~client:None))
     (range 1 30);
   tick reporter;
@@ -429,7 +469,7 @@ let test_shared_entry_counts_once () =
 let test_prepare_none () =
   let sent = ref 0 in
   match
-    R.create ~capacity:10
+    R.create ~capacity:10 ~max_bytes:10 ~yield:ignore
       ~prepare:(fun id -> if id = 2 then None else Some (record id))
       ~read_token:(fun () -> P.Token { value = "secret"; stamp = 1 })
       ~same_stamp:Int.equal
@@ -440,7 +480,7 @@ let test_prepare_none () =
   with
   | Error reason -> Alcotest.fail reason
   | Ok reporter ->
-    List.iter (R.add reporter) [ 1; 2; 3 ];
+    List.iter (R.add reporter ~bytes:1) [ 1; 2; 3 ];
     ignore (R.tick reporter);
     Alcotest.(check int) "two sent" 2 !sent;
     Alcotest.(check int) "none left" 0 (R.buffered reporter)
@@ -458,7 +498,7 @@ let test_batch_stays_under_the_report_limit () =
             ~coordinates:
               (List.init 100 (fun i -> Printf.sprintf "Query.f%d_%d_%s" id i (String.make 10_000 'x')))))
   in
-  List.iter (fun id -> R.add reporter (big id)) (range 1 20);
+  List.iter (fun id -> R.add reporter ~bytes:1 (big id)) (range 1 20);
   tick reporter;
   tick reporter;
   match hive.sent with
@@ -481,6 +521,7 @@ let settings_text ?(drop = "") () =
     ; "usage_url", {|"https://app.graphql-hive.com/usage/"|}
     ; "usage_interval_seconds", "60"
     ; "usage_buffer_records", "50000"
+    ; "usage_buffer_bytes", "67108864"
     ; "usage_timeout_seconds", "10"
     ; "cdn_timeout_seconds", "5"
     ; "cdn_found_entries", "256"
@@ -510,7 +551,12 @@ let test_enabled () =
        | S.Configured { publish = S.On _; _ } -> ()
        | S.Configured { publish = S.Off _; _ } | S.Absent | S.Refused _ ->
          Alcotest.failf "%s missing turned off more than layer 3" key)
-    [ "usage_url"; "usage_interval_seconds"; "usage_buffer_records"; "usage_timeout_seconds" ];
+    [ "usage_url"
+    ; "usage_interval_seconds"
+    ; "usage_buffer_records"
+    ; "usage_buffer_bytes"
+    ; "usage_timeout_seconds"
+    ];
   let zero =
     Str.global_replace (Str.regexp_string "usage_buffer_records = 50000") "usage_buffer_records = 0"
       (settings_text ())
@@ -585,7 +631,16 @@ let test_entry_cache () =
   in
   failed ();
   failed ();
-  Alcotest.(check int) "one problem heard" 1 !problems
+  Alcotest.(check int) "one problem heard" 1 !problems;
+  (* A long failing query is not kept as an entry, but its failure is. *)
+  let long_failed () =
+    match ask ("{ nope " ^ String.make 64 ' ' ^ "}") with
+    | Error (Graphql_hive_usage_entries.Collect_failed _) -> ()
+    | Error Graphql_hive_usage_entries.No_coordinates | Ok _ -> Alcotest.fail "collect fails"
+  in
+  long_failed ();
+  long_failed ();
+  Alcotest.(check int) "a long failure heard once" 2 !problems
 ;;
 
 (* The request path only calls [add]. While a send is out, [add] on a full
@@ -712,6 +767,9 @@ let () =
         ; Alcotest.test_case "client failures are judged by status" `Quick test_client_failures
         ; Alcotest.test_case "a shared entry counts once" `Quick test_shared_entry_counts_once
         ; Alcotest.test_case "prepare gives nothing" `Quick test_prepare_none
+        ; Alcotest.test_case "the byte bound drops the oldest" `Quick test_byte_bound_drops_oldest
+        ; Alcotest.test_case "a cancelled preparation keeps the items" `Quick
+            test_cancelled_preparation_keeps_items
         ; Alcotest.test_case "shutdown sends once unless stopped or after 429" `Quick test_shutdown
         ; Alcotest.test_case "a batch stays under the report limit" `Quick
             test_batch_stays_under_the_report_limit

@@ -83,19 +83,28 @@ let cut text =
 
 module String_set = Set.Make (String)
 
+(* A queued value and the document bytes it is counted with. *)
+type 'a weighed =
+  { weight : int
+  ; value : 'a
+  }
+
 type ('item, 'stamp) t =
   { lock : Mutex.t
   ; capacity : int
-  ; mutable front : Report.record list
+  ; max_bytes : int
+  ; mutable front : Report.record weighed list
         (** records a failed send returned, oldest first; older than [ready] *)
-  ; ready : Report.record Queue.t  (** prepared records; older than [raw] *)
-  ; raw : 'item Queue.t  (** added since the last preparation *)
+  ; ready : Report.record weighed Queue.t  (** prepared records; older than [raw] *)
+  ; mutable raw : 'item weighed Queue.t  (** added since the last preparation *)
   ; mutable length : int  (** [front], [ready] and [raw] *)
-  ; mutable held : Report.record list
+  ; mutable bytes : int  (** their weights *)
+  ; mutable held : Report.record weighed list
         (** the records of the batch being sent that Hive has not taken *)
   ; mutable mode : 'stamp mode
   ; mutable counts : counts
   ; prepare : 'item -> Report.record option
+  ; yield : unit -> unit
   ; read_token : unit -> 'stamp Graphql_hive_publisher.token
   ; same_stamp : 'stamp -> 'stamp -> bool
   ; post :
@@ -105,21 +114,24 @@ type ('item, 'stamp) t =
   ; request_id : unit -> string
   }
 
-let create ~capacity ~prepare ~read_token ~same_stamp ~post ~request_id =
+let create ~capacity ~max_bytes ~prepare ~yield ~read_token ~same_stamp ~post ~request_id =
   match read_token () with
   | Graphql_hive_publisher.No_token reason -> Error reason
   | Graphql_hive_publisher.Token _ ->
     Ok
       { lock = Mutex.create ()
       ; capacity
+      ; max_bytes
       ; front = []
       ; ready = Queue.create ()
       ; raw = Queue.create ()
       ; length = 0
+      ; bytes = 0
       ; held = []
       ; mode = Sending
       ; counts = { sent = 0; buffer_full = 0; hive_rejected = 0; result_unknown = 0 }
       ; prepare
+      ; yield
       ; read_token
       ; same_stamp
       ; post
@@ -128,9 +140,20 @@ let create ~capacity ~prepare ~read_token ~same_stamp ~post ~request_id =
 ;;
 
 let locked t f = Mutex.protect t.lock f
+let weight_of values = List.fold_left (fun sum { weight; value = _ } -> sum + weight) 0 values
 
 (* The functions below up to [take_batch] run with the lock held. They count
    and move values; nothing here serializes or waits. *)
+
+let count_in t values =
+  t.length <- t.length + List.length values;
+  t.bytes <- t.bytes + weight_of values
+;;
+
+let count_out t values =
+  t.length <- t.length - List.length values;
+  t.bytes <- t.bytes - weight_of values
+;;
 
 let peek_record t =
   match t.front with
@@ -146,27 +169,26 @@ let pop_record t =
       Some record
     | [] -> Queue.take_opt t.ready
   in
-  Option.iter (fun _ -> t.length <- t.length - 1) popped;
+  Option.iter (fun record -> count_out t [ record ]) popped;
   popped
 ;;
 
 let drop_oldest t =
   (match pop_record t with
    | Some _ -> ()
-   | None ->
-     Option.iter (fun _ -> t.length <- t.length - 1) (Queue.take_opt t.raw));
+   | None -> Option.iter (fun { weight; value = _ } -> count_out t [ { weight; value = () } ]) (Queue.take_opt t.raw));
   t.counts <- { t.counts with buffer_full = t.counts.buffer_full + 1 }
 ;;
 
 let drop_overflow t =
-  while t.length > t.capacity do
+  while t.length > 0 && (t.length > t.capacity || t.bytes > t.max_bytes) do
     drop_oldest t
   done
 ;;
 
 let return_held t =
   t.front <- t.held @ t.front;
-  t.length <- t.length + List.length t.held;
+  count_in t t.held;
   t.held <- [];
   drop_overflow t
 ;;
@@ -177,7 +199,7 @@ let take_batch t =
   let rec take acc keys bytes =
     match peek_record t with
     | None -> List.rev acc
-    | Some record ->
+    | Some ({ value = record; weight = _ } as weighed) ->
       let key = Report.key record in
       let entry_bytes = if String_set.mem key keys then 0 else Report.entry_bytes record in
       let bytes = bytes + Report.operation_bytes record + entry_bytes in
@@ -185,35 +207,60 @@ let take_batch t =
       then List.rev acc
       else (
         ignore (pop_record t);
-        take (record :: acc) (String_set.add key keys) bytes)
+        take (weighed :: acc) (String_set.add key keys) bytes)
   in
   let batch = take [] String_set.empty 0 in
   t.held <- batch;
   batch
 ;;
 
-let add t item =
+let add t ~bytes item =
   locked t (fun () ->
-    Queue.push item t.raw;
-    t.length <- t.length + 1;
+    let weighed = { weight = bytes; value = item } in
+    Queue.push weighed t.raw;
+    count_in t [ weighed ];
     drop_overflow t)
 ;;
 
-(* Turns what requests added into records, outside the lock. Items added
-   meanwhile stay in [raw], newer than these. *)
+(* Turns what requests added into records, outside the lock, yielding
+   between items so other fibers run. Items added meanwhile stay in [raw],
+   newer than these. If the fiber is cancelled at a yield, the records made
+   so far join [ready] and the rest go back to the front of [raw]. *)
 let prepare_added t =
   let items =
     locked t (fun () ->
-      let items = Queue.create () in
-      Queue.transfer t.raw items;
-      t.length <- t.length - Queue.length items;
+      let items = List.of_seq (Queue.to_seq t.raw) in
+      Queue.clear t.raw;
+      count_out t items;
       items)
   in
-  let records = Queue.fold (fun acc item -> Option.fold ~none:acc ~some:(fun r -> r :: acc) (t.prepare item)) [] items in
-  locked t (fun () ->
-    List.iter (fun record -> Queue.push record t.ready) (List.rev records);
-    t.length <- t.length + List.length records;
-    drop_overflow t)
+  let settle made remaining =
+    locked t (fun () ->
+      let made = List.rev made in
+      List.iter (fun record -> Queue.push record t.ready) made;
+      count_in t made;
+      let raw = Queue.of_seq (List.to_seq remaining) in
+      Queue.transfer t.raw raw;
+      t.raw <- raw;
+      count_in t remaining;
+      drop_overflow t)
+  in
+  let rec go made = function
+    | [] -> settle made []
+    | ({ weight; value } :: rest) as remaining ->
+      (match t.yield () with
+       | () ->
+         let made =
+           Option.fold (t.prepare value) ~none:made ~some:(fun record ->
+             { weight; value = record } :: made)
+         in
+         go made rest
+       | exception exn ->
+         let backtrace = Printexc.get_raw_backtrace () in
+         settle made remaining;
+         Printexc.raise_with_backtrace exn backtrace)
+  in
+  go [] items
 ;;
 
 type outcome =
@@ -276,7 +323,7 @@ let rec send_chunks t ~token chunks =
     (match
        t.post
          ~headers:(Report.request_headers ~token ~request_id:(t.request_id ()))
-         ~body:(Report.body chunk)
+         ~body:(Report.body (List.map (fun { value; weight = _ } -> value) chunk))
      with
      | Ok { status; body; headers = _ } ->
        by_status status

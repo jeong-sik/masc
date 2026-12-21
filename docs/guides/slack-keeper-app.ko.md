@@ -24,8 +24,8 @@ Keeper 설정에서 처음 Slack OAuth 인증을 마친 관리자가 그 앱의 
 
 | 권한 | 쓰는 곳 |
 |---|---|
-| `chat:write` | 답장을 쓴다 |
-| `assistant:write` | 에이전트 화면의 진행 상태, 제목, 추천 질문 |
+| `chat:write` | 답장과 스트리밍, 스레드 세션의 상태와 제목을 관리한다 |
+| `assistant:write` | 앱의 에이전트 기능과 추천 질문에 사용한다 |
 | `app_mentions:read` | 채널에서 앱을 부른 글을 받는다 |
 | `im:history`, `im:read` | 앱과 나눈 DM 을 읽는다 |
 | `channels:history`, `channels:read` | 앱이 들어간 공개 채널의 글을 읽는다 |
@@ -33,8 +33,13 @@ Keeper 설정에서 처음 Slack OAuth 인증을 마친 관리자가 그 앱의 
 | `mpim:history`, `mpim:read` | 앱이 들어간 그룹 DM 의 글을 읽는다 |
 | `reactions:read`, `reactions:write` | 반응 이벤트를 받고, 반응을 단다 |
 | `emoji:read` | 워크스페이스가 만든 이모지 이름을 찾는다. 없으면 이 목록만 못 읽는다 |
-| `users:read` | 글쓴이 이름을 찾고, 반응을 단 사람이 누구인지 확인한다 |
+| `users:read` | `bots.info`로 앱 ID를 확인하고 `users.info`로 작성자와 반응을 남긴 사람을 확인한다 |
 | `files:read`, `files:write` | 받은 파일을 읽고 파일을 올린다 |
+
+[Slack의 에이전트 전환 안내](https://docs.slack.dev/changelog/2026/08/20/agent-updates/)에 따라
+`features.agent_view`를 쓴다. 예전 `assistant_view`는 2027년 2월에 지원 중단 예정이다.
+[추천 질문](https://docs.slack.dev/reference/methods/assistant.threads.setSuggestedPrompts/)은
+계속 `assistant.threads.setSuggestedPrompts`로 설정하며 이 앱에서는 `thread_ts`를 보내지 않는다.
 
 받는 이벤트도 매니페스트에 들어 있다.
 
@@ -164,6 +169,27 @@ Keeper 가 받은 메시지에는 반응이 달려 턴이 어디쯤인지 보인
 
 끝나면 끝 표시 하나만 남는다. Slack 이 반응을 거절해도 턴은 그대로 돈다.
 
+### 질문, 버튼, 드롭다운
+
+Slack 앱의 **Interactivity & Shortcuts**를 켠다. Socket Mode에서는 Request URL을 비워 둔다.
+운영 Keeper에게 공개해도 되는 선택 질문을 한 번에 하나만 요청한다.
+
+- 짧은 단일 선택은 버튼이나 드롭다운으로 받는다. 여러 항목을 고른 경우에는 **답 보내기**를 눌러야 확정된다.
+- 원래 질문을 올린 메시지에서 등록된 주인이 답한다. 이미 다른 화면에서 답했거나 Keeper가 철회한 질문은 새 알림을 만들지 않는다.
+- 채널 참여자는 질문을 읽을 수 있다. 도구 승인은 운영 Keeper와 주인의 DM, 대시보드, TUI에서 한다.
+- 지원 범위를 벗어난 질문은 대시보드에서 연다. [블록과 질문 예시](../../skills/slack-keeper/SKILL.md)에 선택지와 본문의 제한이 있다.
+
+### 표와 첨부를 확인하는 법
+
+이미지, 문서 또는 음성을 첨부해 DM으로 보내고 원본에서 확인할 수 있는 내용을 물어본다.
+파일을 읽지 못한 경우에는 그 이유가 사용자 메시지 기록에 남는다.
+미리보기만 있거나 재생할 수 있는 파일 참조만 있는 경우 실제 내용을 인식했는지 따로 확인한다.
+
+표와 차트를 요청할 때는 축과 단위, 비교할 항목을 함께 적는다.
+예를 들어 “주문 수를 1분기 124건, 2분기 168건으로 두고 표와 막대 차트를 함께 보여줘”라고 한다.
+커넥터 타임라인에서 같은 대화의 질문과 답변을 열고 수치, 표, 첨부를 대조한다.
+긴 글은 **원문 전체 보기**에서 확인한다. 계정이 바뀌거나 접근할 수 없게 된 원문은 다시 불러오지 않는다.
+
 ## 7. Slack 손님 받기
 
 등록한 주인만 이 Keeper의 「Slack 손님」에서 코드를 만들고 손님 허락을 취소할 수 있다.
@@ -186,8 +212,8 @@ Keeper 가 받은 메시지에는 반응이 달려 턴이 어디쯤인지 보인
 
 - 코드는 24시간 동안 한 번 쓴다. 새 코드를 만들어도 앞 코드는 살아 있다.
 - 코드는 만든 Keeper 에게 보낸 DM 에서만 읽는다. 다른 Keeper 의 앱이나 채널에 붙인 코드는 읽지 않는다.
-- 손님 허락은 코드를 만든 사람이 한 것으로 남는다. 코드를 만든 Admin 이 그사이 Admin 이 아니게 됐거나 계정이 꺼졌거나 보류됐으면 코드는 쓰이고 손님은 되지 않는다. 손님은 「손님이 되지 못했어요.」를 받는다.
-- Person Keeper 주인의 계정이 꺼졌거나 보류됐으면 코드를 읽지 않는다. 코드는 그대로 남는다.
+- 손님 허락에는 코드를 발급한 주인이 남는다. 등록 시점에 주인의 연결과 관리 권한을 다시 확인한다. 코드가 소비된 뒤 등록이 거절되면 손님은 「손님이 되지 못했어요.」를 받는다. 새 초대가 필요하다.
+- 개인 Keeper의 주인이 비활성 상태이거나 허락 취소가 보류 중이면 코드 확인 단계로 넘어가지 않는다.
 - 주인이나 이미 등록된 손님이 보낸 초대 코드, 만료된 코드와 다른 앱용 코드도 대화로 넘기지 않는다.
 - 턴 권한이 없거나 꺼진 masc 계정에 이어진 Slack 계정, 자기 허락이 취소 보류된 손님은 코드로도 손님이 되지 않는다. 코드는 읽지 않는다.
 - 서버를 다시 켜면 살아 있던 코드는 모두 사라진다.
@@ -317,28 +343,39 @@ Keeper 지시문은 두 walk 에 늘 들어간다. 손님을 받는 Keeper 의 �
 ## 공용 앱을 쓰던 서버
 
 masc 는 이제 공용 Slack 앱을 열지 않는다. 공용 앱으로 Slack 을 쓰던 서버는 Keeper 마다 앱을 깔아야 다시 Slack 에 닿는다(1~3번).
-masc 는 옛 기록을 옮기지도, 고쳐 읽지도 않는다. 아래 파일은 masc 가 지우지 않으니 운영자가 지운다.
+이 절은 이전에 공용 앱으로 대화를 받았던 설치에만 해당한다. 새 설치는 건너뛴다.
+서버를 멈추고 이전 버전의 기록을 접근이 제한된 곳에 먼저 백업한다.
+옛 형식의 기록을 확인한 뒤 해당 기록만 분리한다. 현재 형식의 파일은 유지한다.
+아래 예시의 `<base>`와 `<keeper>`는 실제 경로와 Keeper 이름으로 바꾼다.
 
-업그레이드하기 전에 지운다.
+- `<base>/.masc/keepers/<keeper>/slack-guests/inbox.jsonl`에 공용 앱으로 받은 손님 글이 남아 있으면 해당 Keeper가 새 손님 글을 거절한다. 오류에 표시된 파일을 백업한 뒤 옛 기록만 들어 있는지 확인하고 별도 보관한다.
+- `<base>/.masc/keeper-forks.sqlite3`에는 다른 대화도 있다. 공용 앱을 명시한 티켓만 아래 순서로 정리한다. 앱 종류가 없거나 알 수 없는 기록은 그대로 두고 해당 Keeper의 오류와 백업을 대조한다.
 
-- `<base>/.masc/keepers/<keeper>/slack-guests/inbox.jsonl`: 공용 앱으로 받은 손님 말이 남은 Keeper 의 파일이다. 남아 있으면 그 Keeper 는 이 파일을 읽지 못하고, 새 손님 말을 모두 거절한다. 오류에 이 파일 경로가 나온다.
-- `<base>/.masc/keeper-forks.sqlite3`: 파일은 두고, 공용 앱으로 시작한 fork 만 지운다. 남아 있으면 그 Keeper 의 fork 기록과 기다리는 fork 를 읽지 못한다. 오류에 그 fork 와 Keeper 가 나오고, 다른 Keeper 는 그대로 읽는다. masc 를 멈추고 아래를 실행한다.
+먼저 `sqlite3 -bail "<base>/.masc/keeper-forks.sqlite3"`로 기존 파일을 연다. 같은 세션에서 대상부터 확인한다.
 
-  ```sh
-  sqlite3 <base>/.masc/keeper-forks.sqlite3 <<'SQL'
-  CREATE TEMP TABLE unread AS SELECT ticket FROM forks
-   WHERE json_extract(input,'$[9][0]')='dialogue'
-     AND json_extract(input,'$[9][1][0][0][0]')='slack'
-     AND json_extract(input,'$[9][1][0][0][3]') IS NOT 'dedicated';
-  DELETE FROM fork_events WHERE ticket IN unread;
-  DELETE FROM fork_live WHERE ticket IN unread;
-  DELETE FROM forks WHERE ticket IN unread;
-  SQL
-  ```
+```sql
+BEGIN IMMEDIATE;
+CREATE TEMP TABLE shared_forks AS
+SELECT ticket, keeper FROM forks
+ WHERE json_extract(input,'$[9][0]')='dialogue'
+   AND json_extract(input,'$[9][1][0][0][0]')='slack'
+   AND json_extract(input,'$[9][1][0][0][3]')='shared';
+SELECT keeper, ticket FROM shared_forks ORDER BY keeper, ticket;
+```
 
-masc 가 더는 읽지 않는 것이다.
+출력된 Keeper와 티켓이 모두 공용 앱의 것인지 확인한다. 대상이나 백업이 불확실하면 `ROLLBACK;`을 실행하고 종료한다.
+복구할 수 있고 대상이 맞는 경우에만 같은 세션에서 아래를 실행한다.
 
-- `<base>/.masc/connectors/slack/shared_credentials.toml`: 쓰던 토큰이 그대로 들어 있다. 꼭 지운다.
+```sql
+DELETE FROM fork_events WHERE ticket IN (SELECT ticket FROM shared_forks);
+DELETE FROM fork_live WHERE ticket IN (SELECT ticket FROM shared_forks);
+DELETE FROM forks WHERE ticket IN (SELECT ticket FROM shared_forks);
+COMMIT;
+```
+
+공용 앱을 쓰던 설정도 정리한다.
+
+- `<base>/.masc/connectors/slack/shared_credentials.toml`에는 기존 토큰이 남아 있다. 공용 앱의 토큰을 폐기하고 파일을 정리한다.
 - 같은 폴더의 Slack 연결 행 파일(`bindings.json`), `direct_messages.json`, `binding_audit.jsonl`: 지워도 된다.
 - 서버 환경의 `SLACK_APP_TOKEN`, `SLACK_BOT_TOKEN`: 빼도 된다.
 - runtime.toml 의 `slack.poll_enabled`, `slack.poll_interval_sec` 줄: 남아 있어도 무시한다.

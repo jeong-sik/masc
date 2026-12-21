@@ -2341,10 +2341,10 @@ let test_slack_file_payload_roundtrip () =
     (Result.is_error
        (Payload.with_connector_attachments ~source:(slack_source ~external_message_id:message)
           [ file; file ]));
-  check bool "rejects Discord_image on Slack source" true
+  check bool "rejects Discord_file on Slack source" true
     (Result.is_error
        (Payload.with_connector_attachments ~source:(slack_source ~external_message_id:message)
-          [ Payload.Discord_image { attachment_id = "100005" } ]));
+          (Payload.discord_files [ "100005" ])));
   (* Hard cut: an operation queued before this build kept a stored image
      ID; the reader refuses it rather than reading it another way. *)
   let old_shape =

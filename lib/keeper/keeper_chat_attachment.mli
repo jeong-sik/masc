@@ -1,0 +1,13 @@
+(** A message's name belongs to the reference. The backing store
+    deduplicates by bytes and may remember a different upload's name. *)
+val of_meta :
+  name:string option -> Attachment_store.meta -> Keeper_chat_types.attachment
+
+val restore :
+  store:Attachment_store.t ->
+  keeper:string ->
+  Keeper_chat_types.attachment ->
+  (Keeper_chat_types.attachment, string) result
+(** Restore a previously accepted canonical reference from this store.
+    Verify the recorded kind, MIME type and byte count. The normal input
+    decoder loads bytes once, keeping videos as references. *)

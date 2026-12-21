@@ -1531,7 +1531,7 @@ let test_gateway_admits_image_ids_with_the_origin () =
       ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content =
     check (option string) "recorded message" (Some "30001") delivery.external_message_id;
     check bool "image ID was admitted through the native gateway" true
-      (delivery.attachments = [Keeper_chat_operation_payload.Discord_image { attachment_id = "30003" }]);
+      (delivery.attachments = [Keeper_chat_operation_payload.Discord_file { attachment_id = "30003"; scope = Supported_file }]);
     check string "queued text retains the image name without the signed URL"
       "what is in the image?\n[file] image.png · 40 bytes · image/png" content;
     observed := true;
@@ -1553,9 +1553,12 @@ let test_gateway_admits_image_ids_with_the_origin () =
   let observed_non_image = ref false in
   let dispatch_non_image (delivery : Gate_keeper_backend.connector_delivery)
       ~channel:_ ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
-      ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content:_ =
+      ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content =
     check (option string) "recorded non-image message" (Some "30011") delivery.external_message_id;
-    check bool "PDF has no image projection" true (delivery.attachments = []);
+    check bool "PDF is admitted by its ID" true
+      (delivery.attachments = Keeper_chat_operation_payload.discord_files [ "30013" ]);
+    check bool "the message has no attachment URL" false
+      (Astring.String.is_infix ~affix:"https://" content);
     check bool "original PDF is not a text-only fork" true (delivery.fork_candidate = None);
     observed_non_image := true;
     Gate_protocol.Reply { content = ""; structured = None; stats = None; message_request = None }
@@ -1582,7 +1585,64 @@ let test_gateway_admits_image_ids_with_the_origin () =
     check bool "non-image admission was called" true !observed_non_image
 ;;
 
+let test_discord_documents_sound_video_and_replay_scope () =
+  with_temp_dir @@ fun base_path ->
+  let module Media = Server_discord_inbound_media in
+  let module Payload = Keeper_chat_operation_payload in
+  let channel_id = "100002" and message_id = "100003" and author_id = "100004" in
+  let audio = "ID3\x03\x00\x00\x00\x00\x00\x00audio" in
+  let video = "\x00\x00\x00\x18ftypM4V \x00\x00\x00\x00M4V isom" ^ String.make 16 '\x00' in
+  let raw =
+    [ "801", "clip.mp4", Some "video/mp4", video
+    ; "802", "cost.csv", Some "text/plain; charset=UTF-8", "unit,cost\na,3\nb,0"
+    ; "803", "memo.mp3", Some "audio/mpeg", audio
+    ; "804", "wrong.jpg", Some "image/jpeg", audio
+    ; "805", "copy.mp3", None, audio ]
+  in
+  let url id name = "https://cdn.discordapp.com/attachments/" ^ channel_id ^ "/" ^ id ^ "/" ^ name in
+  let attachment (id, name, media_type, bytes) =
+    `Assoc ([ "id", `String id; "filename", `String name; "size", `Int (String.length bytes)
+            ; "url", `String (url id name) ]
+            @ (match media_type with None -> [] | Some mime -> [ "content_type", `String mime ]))
+  in
+  let original () = Ok (`Assoc
+    [ "id", `String message_id; "channel_id", `String channel_id
+    ; "author", `Assoc [ "id", `String author_id ]
+    ; "attachments", `List (List.map attachment raw) ]) in
+  let read ?(bound = fun () -> true) ?(after_download = fun () -> ()) requested =
+    Media.For_testing.resolve ~base_path ~max_bytes:1024 ~is_bound:bound ~fetch_original:original
+      ~fetch_bytes:(fun ~max_bytes request ->
+          let _, _, _, bytes =
+            List.find (fun (id, name, _, _) -> String.equal request (url id name)) raw
+          in
+          check int "receive cap equals the recorded length" (String.length bytes) max_bytes;
+          after_download ();
+          Ok bytes)
+      ~channel_id ~message_id ~author_id ~requested
+  in
+  let requested = List.map (fun (id, _, _, _) -> id, Payload.Supported_file) raw in
+  let loaded = read requested in
+  let files = List.map (fun (f : Keeper_chat_store.attachment) ->
+      check string "no inline bytes in the ledger" (Attachment_store.url_of_id f.id) f.data;
+      f.name, Attachment_store.media_kind_to_string f.att_type) loaded.files in
+  check (list (pair string string)) "original order and validated kinds"
+    [ "clip.mp4", "video"; "cost.csv", "document"; "memo.mp3", "audio" ] files;
+  check bool "mismatch refused and duplicate bytes counted once" true
+    (loaded.failures = [ "804", Media.Invalid_attachment; "805", Media.Duplicate_file "803" ]);
+  check bool "an old image-only operation cannot gain audio" true
+    ((read [ "803", Payload.Image_only ]).failures = [ "803", Media.Invalid_attachment ]);
+  let active = ref true in
+  let held = read ~bound:(fun () -> !active) ~after_download:(fun () -> active := false)
+      [ "803", Payload.Supported_file ] in
+  check bool "the binding must remain live" true
+    (held.files = [] && held.failures = ["803", Media.Binding_changed]);
+  let ids = Payload.discord_files ["803"; "bad"; "801"; "803"; "0"] in
+  check bool "IDs are validated and deduplicated in upload order" true
+    (ids = Payload.discord_files [ "803"; "801" ])
+;;
+
 let test_discord_image_admission_and_read () =
+  with_temp_dir @@ fun base_path ->
   let module Media = Server_discord_inbound_media in
   let module Payload = Keeper_chat_operation_payload in
   let channel_id = "100002" and message_id = "100003" and author_id = "100004" in
@@ -1606,7 +1666,7 @@ let test_discord_image_admission_and_read () =
     | Ok source -> source
     | Error detail -> fail detail
   in
-  let ref_ = Payload.Discord_image { attachment_id = good_id } in
+  let ref_ = Payload.Discord_file { attachment_id = good_id; scope = Image_only } in
   let encode original = Payload.with_connector_attachments ~source:(source original) [ ref_ ] in
   let encoded = match encode message_id with Ok value -> value | Error err -> fail err in
   (match Payload.source_of_json encoded with
@@ -1632,13 +1692,13 @@ let test_discord_image_admission_and_read () =
   in
   let fetched = ref [] in
   let resolve ~bound ~id ~max_bytes =
-    Media.For_testing.resolve ~max_bytes ~is_bound:bound
+    Media.For_testing.resolve ~base_path ~max_bytes ~is_bound:bound
       ~fetch_original:(fun () -> fetched := "original" :: !fetched; Ok (original id))
       ~fetch_bytes:(fun ~max_bytes observed_url ->
         check int "HTTP receive cap is the observed size" (String.length png) max_bytes;
         fetched := observed_url :: !fetched;
         Ok png)
-      ~channel_id ~message_id ~author_id ~attachment_ids:[good_id; bad_id]
+      ~channel_id ~message_id ~author_id ~requested:[good_id, Payload.Image_only; bad_id, Payload.Image_only]
   in
   let before = resolve ~bound:(fun () -> false) ~id:message_id ~max_bytes:1024 in
   check int "binding refusal prevents both network calls" 0 (List.length !fetched);
@@ -1646,16 +1706,17 @@ let test_discord_image_admission_and_read () =
     (before.failures = [good_id, Media.Binding_changed; bad_id, Media.Binding_changed]);
   let mismatch = resolve ~bound:(fun () -> true) ~id:"100008" ~max_bytes:1024 in
   check int "wrong original prevents CDN access" 1 (List.length !fetched);
-  check bool "wrong original yields no images" true (mismatch.images = []);
+  check bool "wrong original yields no images" true (mismatch.files = []);
   let exhausted = resolve ~bound:(fun () -> true) ~id:message_id ~max_bytes:1 in
   check bool "byte limit is evaluated before download" true
     (List.assoc_opt good_id exhausted.failures = Some Media.Byte_budget_exceeded);
   let loaded = resolve ~bound:(fun () -> true) ~id:message_id ~max_bytes:1024 in
   check string "only the fresh authorized CDN URL is fetched" url (List.hd !fetched);
-  (match loaded.images with
+  (match loaded.files with
    | [ image ] ->
-     check string "exact original attachment ID" good_id image.id;
-     check string "verified image bytes" png (Base64.decode_exn image.data);
+     check string "durable reference" (Attachment_store.url_of_id image.id) image.data;
+     check bool "verified image bytes" true
+       (Attachment_store.get_bytes (Attachment_store.create ~base_path) ~id:image.id = Ok (Some png));
      check string "image media type" "image/png" image.mime_type
    | _ -> fail "expected one materialized image");
   check bool "an unapproved origin cannot produce image bytes" true
@@ -1710,7 +1771,9 @@ let () =
             test_thread_and_guild_nickname_survive_ingress
         ] )
     ; ( "image intake"
-      , [ test_case "exact Discord attachment and bounded authorized read" `Quick
+      , [ test_case "Discord documents, audio, video and replay scope" `Quick
+            test_discord_documents_sound_video_and_replay_scope
+        ; test_case "exact Discord attachment and bounded authorized read" `Quick
             test_discord_image_admission_and_read
         ; test_case "gateway submits exact image IDs with the original" `Quick
             test_gateway_admits_image_ids_with_the_origin ] )

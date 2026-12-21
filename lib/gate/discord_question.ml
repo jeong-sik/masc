@@ -1,6 +1,6 @@
 (* Components V2 limits and wire discriminants. Rows and text displays
    count towards the total. A select's options do not count as children. *)
-let components_v2 = 1 lsl 15
+let components_v2 = Discord_message_body.components_v2
 let max_components = 40
 let max_buttons = 5
 let max_options = 25
@@ -12,8 +12,11 @@ let row_type = 1
 let button_type = 2
 let select_type = 3
 let input_type = 4
-let display_type = 10
+let display_type = Discord_message_body.text_display
 let label_type = 18
+let overflow_type = 25
+let action_type = 26
+let max_actions = 8
 let component_click = 3
 let modal_submit = 5
 
@@ -69,6 +72,15 @@ let rec rows = function
   | children -> row (List.take max_buttons children) :: rows (List.drop max_buttons children)
 ;;
 
+(* Overflow menus use the same one-based choice IDs. An answer
+   stays one action, even when it cannot fit on a single button row.
+   Keep the optional free-text opener visible alongside the menu. *)
+let overflow ~offset labels choice =
+  let entries = List.mapi (fun i label ->
+    component action_type [ "custom_id", `String (choice (offset + i + 1)); "label", `String label ]) labels in
+  component overflow_type [ "groups", `List [`Assoc [ "components", `List entries ]] ]
+;;
+
 let make ~ask_id ~opener ~body ~multiple ~free_text ~labels =
   let write = id [ write_id; ask_id; opener ] in
   let choice n = id [ choice_id; ask_id; string_of_int n ] in
@@ -82,8 +94,16 @@ let make ~ask_id ~opener ~body ~multiple ~free_text ~labels =
     | Buttons ->
       if not (fits id_limit (choice (List.length labels))) then None
       else
-        let buttons = List.mapi (fun i label -> button (choice (i + 1)) label) labels in
-        Some { content = body; controls = rows (buttons @ write_button) }
+        let choices =
+          let direct = max_buttons - List.length write_button - 1 in
+          let count = List.length labels in
+          let buttons = List.mapi (fun i label -> button (choice (i + 1)) label) in
+          if count > direct + 1 && count - direct <= max_actions then
+            buttons (List.take direct labels)
+            @ [ overflow ~offset:direct (List.drop direct labels) choice ]
+          else buttons labels
+        in
+        Some { content = body; controls = rows (choices @ write_button) }
     | Menu ->
       let select = id [ menu_id; ask_id ] in
       if not (fits id_limit select) then None
@@ -158,6 +178,28 @@ let menu_values data original =
   W.traverse selection values |> Option.map (fun choices -> Menu choices)
 ;;
 
+(* Only direct controls, or action items in a Discord overflow group
+   on this message, can be a source. A link-style item sends no click. *)
+let controls_in_row row =
+  let* () = guard (kind "type" row_type row) in
+  let* controls = W.items "components" row in
+  let* () = guard (controls <> [] && List.compare_length_with controls max_buttons <= 0) in
+  let entries item =
+    if kind "type" overflow_type item then (
+      let* groups = W.items "groups" item in
+      let* children = W.traverse (W.items "components") groups in
+      let actions = List.concat children in
+      let* () = guard (groups <> [] && List.for_all (fun block -> block <> []) children
+                       && List.compare_length_with actions max_actions <= 0
+                       && List.for_all (kind "type" action_type) actions) in
+      Some (item :: actions))
+    else if kind "type" action_type item then None
+    else Some [item]
+  in
+  let* nested = W.traverse entries controls in
+  Some (List.concat nested)
+;;
+
 let read ~bot_user_id ~payload ~data ~custom_id parts =
   let* guild_id = W.optional "guild_id" payload in
   let* channel_id = W.string "channel_id" payload in
@@ -177,12 +219,13 @@ let read ~bot_user_id ~payload ~data ~custom_id parts =
   let* () = guard (kind "type" display_type display && List.length items <= max_components) in
   let* body = W.string "content" display in
   let* () = guard (fits text_limit body && fits id_limit custom_id) in
-  let* children = W.traverse (fun r ->
-    let* () = guard (kind "type" row_type r) in W.items "components" r) rows in
+  let* children = W.traverse controls_in_row rows in
   let controls = List.concat children in
+  let* () = guard (List.length items + List.length controls <= max_components) in
   let original kind_ key =
     let* item = only (List.filter (fun c -> W.string "custom_id" c = Some key) controls) in
-    let* () = guard (kind "type" kind_ item) in Some item
+    let* () = guard (kind "type" kind_ item && W.field "disabled" item <> Some (`Bool true)) in
+    Some item
   in
   let clicked component = kind "type" component_click payload && kind "component_type" component data in
   let defer ask_id answer =
@@ -190,8 +233,13 @@ let read ~bot_user_id ~payload ~data ~custom_id parts =
     Some (Defer { ask_id; actor_id; channel_id; guild_id; message_id; body; answer })
   in
   match parts with
-  | [ prefix; ask_id; value ] when String.equal prefix choice_id && clicked button_type ->
-    let* item = original button_type custom_id in
+  | [ prefix; ask_id; value ] when String.equal prefix choice_id
+      && (clicked button_type || clicked action_type) ->
+    let* item = original (if clicked button_type then button_type else action_type) custom_id in
+    let* () = guard (not (clicked action_type)
+                     || (W.field "url" item = None
+                         && (match W.field "style" item with
+                             | None | Some (`Int 1) -> true | Some _ -> false))) in
     let* label = W.string "label" item in
     let* choice = Connector_choice.pick ~value ~label in
     defer ask_id (Button choice)

@@ -2743,6 +2743,82 @@ let refused_question payload =
   | Some (Defer _ | Show_modal _) | None -> false
 ;;
 
+let test_message_document () =
+  let payload = Yojson.Safe.from_string {|{
+    "id":"99","channel_id":"222","author":{"id":"111"},"content":"",
+    "flags":32768,"components":[
+      {"type":17,"components":[
+        {"type":9,"components":[{"type":10,"content":"본문 <@333>"}],
+         "accessory":{"type":11,"description":"지도","media":{"url":"https://example.org/preview?secret"}}},
+        {"type":24,"items":[{"label":"자료","components":[{"type":10,"content":"수치"}]}]},
+        {"type":12,"items":[{"description":"분기별 실적"},{"spoiler":true,"description":"감춘 설명"}]},
+        {"type":1,"components":[{"type":2,"custom_id":"hidden_button","label":"버튼"}]}
+      ]},{"type":17,"spoiler":true,"components":[{"type":10,"content":"비공개"}]},
+      {"type":9876,"content":"unknown"}],
+    "attachments":[{"id":"1","filename":"slide.png","description":"한 장","size":7}]
+  }|} in
+  match S.decode_dispatch ~bot_user_id:(Some "333") ~event_name:"MESSAGE_CREATE" ~payload with
+  | Ok (S.Message_create { rich_content; raw_content; explicit_mentions_bot; resolved_mentions; _ }) ->
+    check string "no authored command" "" raw_content;
+    check bool "no command or ping from displayed data" false explicit_mentions_bot;
+    check int "no structured mention" 0 (List.length resolved_mentions);
+    check string "only visible components"
+      "본문 <@333>\n\n지도\n\n#### 자료\n\n수치\n\n분기별 실적\n\n한 장"
+      (Discord_message_body.append ~content:raw_content rich_content)
+  | Ok _ | Error _ -> fail "component message was not decoded"
+;;
+
+let test_embed_and_poll () =
+  let render json =
+    Discord_message_body.read (Yojson.Safe.from_string json)
+    |> Discord_message_body.append ~content:"요약"
+  in
+  check string "preserve the table while ignoring previews and action URLs"
+    "요약\n\n#### 표\n\n| 항목 | 값 |\n| --- | --- |\n| a\\|b | 001 |\n\n합계"
+    (render {|{"embeds":[{"type":"rich","title":"표","fields":[{"name":"a|b","value":"001"}],
+                "footer":{"text":"합계"},"url":"https://example.org/hidden"},
+                {"type":"link","title":"자동 미리보기"}],"components":[{"type":10,"content":"no flag"}]}|});
+  check string "nonsequential ids and zero votes after finalization"
+    "요약\n\n점심\n\n| 선택지 | 최종 득표수 |\n| --- | --- |\n| A | 0 |\n| B | 12 |"
+    (render {|{"poll":{"question":{"text":"점심"},"answers":[{"answer_id":6,"poll_media":{"text":"A"}},
+               {"answer_id":4,"poll_media":{"text":"B"}}],
+               "results":{"is_finalized":true,"answer_counts":[{"id":4,"count":12}]}}}|});
+  check string "no invented tally before results"
+    "요약\n\n| 선택지 |\n| --- |\n| 자료 |"
+    (render {|{"poll":{"answers":[{"answer_id":9,"poll_media":{"text":"자료"}}]}}|})
+;;
+
+let test_overflow () =
+  let open Yojson.Safe.Util in
+  let labels = List.init 11 (fun i -> string_of_int (i + 1)) in
+  let post = question ~free_text:true labels in
+  let menu, write =
+    match original_controls post with
+    | [ first; _; _; menu; write ] ->
+      check int "first button remains visible" 2 (member "type" first |> to_int);
+      check bool "direct selection" true
+        (Question.matches (submission (discord_payload post (press first)))
+           ~multiple:false ~free_text:true ~labels);
+      menu, write
+    | _ -> fail "expected overflow and free writing"
+  in
+  check int "overflow" 25 (member "type" menu |> to_int);
+  check int "separate write button" 2 (member "type" write |> to_int);
+  let entries = member "groups" menu |> to_list |> List.hd |> member "components" |> to_list in
+  check int "eight choices" 8 (List.length entries);
+  let last = List.nth entries 7 in
+  check int "menu action" 26 (member "type" last |> to_int);
+  let answer = submission (discord_payload post (press last)) in
+  check bool "menu action maps to the approved label" true
+    (Question.matches answer ~multiple:false ~free_text:true ~labels);
+  check bool "stale options rejected" false
+    (Question.matches answer ~multiple:false ~free_text:true ~labels:(List.rev labels));
+  let wrong_kind = `Assoc [ "component_type", `Int 2; "custom_id", member "custom_id" last ] in
+  check bool "cannot claim it was a button" true (refused_question (discord_payload post wrong_kind));
+  check int "no overflow beyond the limit" 13
+    (List.length (original_controls (question ("more" :: "other" :: labels))))
+;;
+
 let test_question_dispatch () =
   let m = connected_with_policy ~policy:(S.User_only "999") ~bot_user_id:"333" in
   let post = question [ "가"; "나" ] in
@@ -2895,7 +2971,10 @@ let test_question_settlement_text_limit () =
 let () =
   run "discord_gateway_state"
     [ ( "question controls"
-      , [ test_case "interaction is off the dispatch queue" `Quick test_question_dispatch
+      , [ test_case "visible components independent of triggers" `Quick test_message_document
+        ; test_case "embed fields and actual poll counts" `Quick test_embed_and_poll
+        ; test_case "native overflow menu actions" `Quick test_overflow
+        ; test_case "interaction is off the dispatch queue" `Quick test_question_dispatch
         ; test_case "thread parent before GUILD_CREATE dispatch drains" `Quick
             test_question_before_thread_dispatch
         ; test_case "validated multi select" `Quick test_question_multi

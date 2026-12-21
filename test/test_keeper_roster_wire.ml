@@ -620,9 +620,214 @@ let test_non_finite_pulse () =
   check bool "GraphQL beta has no pulse" true
     (Yojson.Safe.Util.member "recentTurns" (row_named members "beta") = `Null)
 
+(* --- Branches the fresh reads miss -------------------------------------- *)
+
+let mentions ~sub text =
+  let n = String.length sub in
+  let rec go i = i + n <= String.length text && (String.sub text i n = sub || go (i + 1)) in
+  go 0
+
+(* Every read above is fresh. A second read without [fresh] answers from the
+   list cache: no [projection_cache_bypassed], and the rows the first read
+   wrote. *)
+let cache_hit_cases =
+  [ "rest_short_cached", "/api/v1/gate/keepers?detailed=false"
+  ; "rest_detailed_cached", "/api/v1/gate/keepers?detailed=true"
+  ]
+
+let test_cache_hit_bytes () =
+  mismatches := [];
+  with_workspace @@ fun ~env:_ ~sw:_ ~config ~fx ~instance ~router ->
+  let base_path = config.Workspace.base_path in
+  let admin = Masc_test_rbac_fixture.admin_headers fx in
+  List.iter (fun (case, path) ->
+    let first = request ~router ~headers:admin path in
+    check int (case ^ " first status") 200 first.status;
+    let reply = request ~router ~headers:admin path in
+    check int (case ^ " status") 200 reply.status;
+    check bool (case ^ " is not a bypass") false
+      (mentions ~sub:"projection_cache_bypassed" reply.body);
+    check_golden ~base_path ~instance case reply.body)
+    cache_hit_cases;
+  check (list string) "every cached answer matches its golden bytes" [] (List.rev !mismatches)
+
+(* [alpha] with every Ready field filled: a failure reason and two failed
+   turns (last failure, failing since, streak, retrying attention), a failed
+   receipt with walk evidence (runtime lane, disposition, blocker), a spent
+   quota window on its runtime (resting path with a release time), and a
+   measured turn record of its trace (observed context). [beta] gets an
+   estimated turn record (estimated context ratio). *)
+let rate_limited =
+  Agent_core.Error.Api
+    (Agent_core.Retry.RateLimited
+       { message = "Rate limited: Rate limit reached for requests"; retry_after = None })
+
+let fixture_runtime_id = "test_provider.test_model"
+
+let filled_receipt ~trace_id : Keeper_execution_receipt.t =
+  { Keeper_execution_receipt.keeper_name = "alpha"
+  ; trace_id
+  ; turn_count = Some 7
+  ; agent_core_turn_count = None
+  ; current_task_id = None
+  ; outcome = `Error
+  ; terminal_reason = Keeper_terminal_reason.Failed rate_limited
+  ; response_text_present = false
+  ; completion_contract_result = Keeper_execution_receipt.Completion_observation_unknown
+  ; actionable_signal = None
+  ; tool_surface =
+      { Keeper_execution_receipt.turn_lane = Keeper_agent_tool_surface.Lane_tool_optional }
+  ; sandbox_kind = Keeper_types_profile_sandbox.Remote_ssh
+  ; sandbox_root = None
+  ; network_mode = Keeper_types_profile_sandbox.Network_none
+  ; runtime_id = fixture_runtime_id
+  ; runtime_selected_model = None
+  ; runtime_attempt_count = 1
+  ; runtime_lane_attempt_count = 1
+  ; runtime_lane_evidence =
+      Some
+        { Keeper_runtime_walk_evidence.failures =
+            [ Keeper_runtime_walk_evidence.observe_failure ~runtime_id:fixture_runtime_id
+                ~attempt:1 ~dispatch:Runtime_attempt_dispatch.Dispatched rate_limited
+            ]
+        ; terminal =
+            Keeper_runtime_walk_evidence.observe_terminal ~runtime_id:fixture_runtime_id
+              ~attempt:1 ~held:[] ~checked_waits:[] rate_limited
+        }
+  ; runtime_fallback_applied = false
+  ; runtime_outcome = Keeper_execution_receipt.Runtime_failed
+  ; agent_core_internal_runtime_allowed = true
+  ; degraded_retry_applied = None
+  ; degraded_retry_deferred = None
+  ; stop_reason = None
+  ; error_kind = None
+  ; error_message = Some "Rate limited"
+  ; started_at = "2026-06-21T00:38:00Z"
+  ; ended_at = "2026-06-21T00:38:12Z"
+  ; extra_system_context_digest = None
+  ; extra_system_context_injected_size = None
+  ; extra_system_context_computed_size = None
+  }
+
+let filled_turn_record ~keeper ~trace_id ~input_tokens ~input_provenance : Turn_record.t =
+  { request_observations = []
+  ; execution_ids = []
+  ; keeper
+  ; agent_name = keeper
+  ; turn_kind = Turn_record.Direct
+  ; trace_id
+  ; absolute_turn = 7
+  ; turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:7
+  ; blocks = []
+  ; input_components = None
+  ; tool_surface_ref = None
+  ; runtime_profile = fixture_runtime_id
+  ; selected_model = Some "test-model"
+  ; finish_reason = Some "completed"
+  ; context_window = Some 8192
+  ; provider_context_window = None
+  ; price_input_per_million = None
+  ; price_output_per_million = None
+  ; request_latency_ms = Some 1234
+  ; ttfrc_ms = None
+  ; request_wire_observation = None
+  ; model_input_window = None
+  ; response_observed_model_input = None
+  ; refused_model_input = None
+  ; raw_trace_run_ref = None
+  ; sampling = { temperature = None; top_p = None; max_tokens = None; enable_thinking = None }
+  ; usage =
+      { input_tokens = Some input_tokens
+      ; output_tokens = Some 128
+      ; cache_creation_input_tokens = None
+      ; cache_read_input_tokens = None
+      ; scope = Runtime_usage_scope.Per_request
+      ; input_provenance = Some input_provenance
+      }
+  ; turn_output_tokens = None
+  ; ts = fixed_now -. 60.0
+  }
+
+let stored_trace_id ~config name =
+  match Keeper_meta_store.read_meta config name with
+  | Ok (Some meta) -> Keeper_id.Trace_id.to_string meta.runtime.trace_id
+  | Ok None | Error _ -> failf "%s has no stored metadata" name
+
+let append_turn_record ~config ~keeper ~input_tokens ~input_provenance =
+  Dated_jsonl.append
+    (Keeper_types_support.keeper_turn_record_store config keeper)
+    (Turn_record.to_json
+       (filled_turn_record ~keeper ~trace_id:(stored_trace_id ~config keeper) ~input_tokens
+          ~input_provenance))
+
+let fill_rows ~config =
+  let base_path = config.Workspace.base_path in
+  let trace_id = stored_trace_id ~config "alpha" in
+  Keeper_registry.set_failure_reason ~base_path "alpha"
+    (Some (Keeper_registry.Turn_consecutive_failures 2));
+  Keeper_registry.increment_turn_failures ~base_path "alpha";
+  Keeper_registry.increment_turn_failures ~base_path "alpha";
+  Keeper_execution_receipt.append config (filled_receipt ~trace_id);
+  append_turn_record ~config ~keeper:"alpha" ~input_tokens:2048
+    ~input_provenance:Turn_input_provenance.Measured_request;
+  append_turn_record ~config ~keeper:"beta" ~input_tokens:1024
+    ~input_provenance:Turn_input_provenance.Context_estimate;
+  match Runtime.quota_scope_of_runtime_id fixture_runtime_id with
+  | Some scope ->
+    Runtime_quota_window.note_exhausted ~scope
+      ~source:Runtime_quota_window.Provider_quota_refused ~resets_at:(fixed_now +. 3600.0)
+  | None -> fail "the fixture runtime has no quota scope"
+
+
+let test_filled_ready_row_bytes () =
+  mismatches := [];
+  Fun.protect ~finally:Runtime_quota_window.reset_for_testing @@ fun () ->
+  with_workspace @@ fun ~env ~sw ~config ~fx ~instance ~router ->
+  fill_rows ~config;
+  let base_path = config.Workspace.base_path in
+  let admin = Masc_test_rbac_fixture.admin_headers fx in
+  let reply = request ~router ~headers:admin "/api/v1/gate/keepers?detailed=true&fresh=true" in
+  check int "rest_detailed_filled status" 200 reply.status;
+  check_golden ~base_path ~instance "rest_detailed_filled" reply.body;
+  let ctx : _ Keeper_tool_surface.context =
+    { config
+    ; agent_name = "roster-wire-test"
+    ; sw
+    ; clock = Eio.Stdenv.clock env
+    ; proc_mgr = None
+    ; net = None
+    ; publication_recovery_provider =
+        Masc_test_deps.non_runtime_publication_recovery_provider
+    }
+  in
+  (match Keeper_tool_surface.dispatch ctx ~name:"masc_keeper_list"
+           ~args:(`Assoc [ "detailed", `Bool true; "fresh", `Bool true ]) with
+   | None -> fail "masc_keeper_list is not a Keeper tool"
+   | Some result ->
+     check bool "mcp_detailed_filled succeeded" true (Tool_result.is_success result);
+     check_golden ~base_path ~instance "mcp_detailed_filled" (Tool_result.message result));
+  let authz_state =
+    match Authz_zone.read fx.zone with
+    | Ok snapshot -> (snapshot :> Authz_zone.snapshot).Authz_zone.state
+    | Error _ -> fail "Authz_zone.read failed"
+  in
+  let resp =
+    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~authz_state ~observer_instance_id:instance ~allow_mutations:false ~query:graphql_query ()
+  in
+  (match resp.status with
+   | `OK -> ()
+   | `Bad_request -> failf "graphql keepers answered 400: %s" resp.body);
+  check_golden ~base_path ~instance "graphql_keepers_filled" resp.body;
+  check (list string) "every filled answer matches its golden bytes" [] (List.rev !mismatches)
+
 let () =
   run "keeper_roster_wire"
     [ "wire", [ test_case "REST, MCP and GraphQL roster bytes" `Quick test_wire_bytes ]
+    ; "uncovered branches",
+      [ test_case "a cache hit answers its golden bytes" `Quick test_cache_hit_bytes
+      ; test_case "a filled ready row answers its golden bytes" `Quick
+          test_filled_ready_row_bytes ]
     ; "stored name",
       [ test_case "metadata naming another Keeper is an error row everywhere" `Quick
           test_stored_name_differs ]

@@ -83,14 +83,17 @@ export function ConversationRow({ group, open, toggle, render }: {
   const unconfirmed = others.filter(row => row.receipt.state === 'unconfirmed').length
   const notSent = others.filter(row => row.receipt.state === 'not_sent').length
   const scope = group.scope === 'thread' ? '스레드' : '대화'
+  const label = open ? scope + ' 접기' : '이 ' + scope + '의 다른 메시지 ' + others.length + '건'
+  const uncertain = !open && unconfirmed > 0 ? receiptStatus.unconfirmed + ' ' + unconfirmed + '건' : null
+  const failed = !open && notSent > 0 ? receiptStatus.not_sent + ' ' + notSent + '건' : null
   return html`<section className="ct-conversation" aria-label=${scope + ' ' + group.rows.length + '건'}>
     ${render(current)}
     <button type="button" className="ct-conversation-toggle" aria-controls=${id} aria-expanded=${open}
-      onClick=${toggle}>
+      aria-label=${[label, uncertain, failed].filter(Boolean).join(' ')} onClick=${toggle}>
       <${ChevronRight} size=${14} aria-hidden="true" />
-      ${open ? scope + ' 접기' : '이 ' + scope + '의 다른 메시지 ' + others.length + '건'}
-      ${!open && unconfirmed > 0 && html`<span className="ct-outcome" data-state="unsettled">${' ' + receiptStatus.unconfirmed} ${unconfirmed}건</span>`}
-      ${!open && notSent > 0 && html`<span className="ct-outcome" data-state="failed">${' ' + receiptStatus.not_sent} ${notSent}건</span>`}
+      ${label}
+      ${uncertain && html`<span className="ct-outcome" data-state="unsettled">${uncertain}</span>`}
+      ${failed && html`<span className="ct-outcome" data-state="failed">${failed}</span>`}
     </button>
     <div className="ct-conversation-history" hidden=${!open} id=${id}>
       ${open && others.map(row => render(row))}

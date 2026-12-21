@@ -222,6 +222,15 @@ let connector_credential_file_sources ~base_path acc =
   |> regular_file_source Whole_and_toml_strings
        (file Common.Connector_slack "shared_credentials.toml")
 
+(* RFC a-secret-goes-only-where-its-reader-is §3.3: the server's own values
+   in the install store. No Keeper reads them, and every Keeper's output is
+   masked for them, as for the Slack app files above. *)
+let install_secret_file_sources ~base_path acc =
+  List.fold_left
+    (fun acc path -> regular_file_source Whole_and_lines path acc)
+    acc
+    (Install_secret_store.redaction_files ~base_path)
+
 let env_sources env_root acc =
   if not (path_exists env_root) then acc
   else
@@ -267,6 +276,7 @@ let sources ~additional_secret_files ~base_path ~keeper_name =
   |> regular_file_source Whole_and_lines (ssh_remote_token_file ~base_path ~keeper_name)
   |> slack_app_file_sources ~base_path
   |> connector_credential_file_sources ~base_path
+  |> install_secret_file_sources ~base_path
   |> fun acc ->
   List.fold_left
     (fun acc path -> regular_file_source Whole_and_mapping_scalars path acc)
@@ -494,9 +504,10 @@ let snapshot_with_additional_secret_files
       let ref_values =
         Keeper_secret_ref.values_under
           ~roots:
-            (List.map
-               (fun info -> info.Keeper_secret_projection.root)
-               (Keeper_secret_projection.secret_roots ~base_path ~keeper_name))
+            (Install_secret_store.place ~base_path
+             :: List.map
+                  (fun info -> info.Keeper_secret_projection.root)
+                  (Keeper_secret_projection.secret_roots ~base_path ~keeper_name))
       in
       let snapshot = build ~redact_identity_scalars ~ref_values sources in
       entries

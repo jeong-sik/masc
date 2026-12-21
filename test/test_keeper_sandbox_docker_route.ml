@@ -96,6 +96,27 @@ let mount_sources_for_destination log destination =
   |> List.filter_map (fun line -> mount_source_for_destination line destination)
 ;;
 
+(* Every host path a logged docker command mounts with [-v]. *)
+let mount_sources log =
+  let rec loop acc = function
+    | "-v" :: spec :: rest ->
+      (match String.index_opt spec ':' with
+       | Some i -> loop (String.sub spec 0 i :: acc) rest
+       | None -> loop acc rest)
+    | _ :: rest -> loop acc rest
+    | [] -> acc
+  in
+  String.split_on_char '\n' log
+  |> List.concat_map (fun line -> List.rev (loop [] (String.split_on_char ' ' line)))
+;;
+
+(* Compared after links resolve: a temporary base path under /var is
+   /private/var once a mount source is normalized. *)
+let path_within ~dir path =
+  let real p = try Unix.realpath p with Unix.Unix_error _ -> p in
+  let dir = real dir and path = real path in
+  String.equal path dir || String.starts_with ~prefix:(dir ^ "/") path
+
 let rec ensure_dir path =
   if path = "" || path = "." || path = "/" then ()
   else if Sys.file_exists path then ()
@@ -2322,6 +2343,15 @@ let test_turn_runtime_projects_keeper_secret_dir () =
   let hosts_path = Filename.concat github_config_dir "hosts.yml" in
   write_file hosts_path "github.com:\n  user: keeper-user\n  oauth_token: stable-token\n";
   Unix.chmod hosts_path 0o600;
+  (* RFC a-secret-goes-only-where-its-reader-is §3: the install store holds
+     the server's own values, so no mount of the container reaches it. *)
+  let install_record =
+    Masc.Install_secret_store.record_path
+      ~base_path:config.Workspace.base_path
+      Masc.Install_secret_store.Hive_usage
+  in
+  ensure_dir (Filename.dirname install_record);
+  write_file install_record "install-store-usage-token\n";
   let log_path = Filename.concat config.Workspace.base_path "docker.log" in
   with_env "MASC_KEEPER_TEST_DOCKER_LOG" log_path @@ fun () ->
   let github_snapshot_path = ref None in
@@ -2340,6 +2370,16 @@ let test_turn_runtime_projects_keeper_secret_dir () =
   let log = read_file log_path in
   Alcotest.(check bool) "projected raw token not in docker argv" false
     (String_util.contains_substring log "projected-token");
+  let install_place = Masc.Install_secret_store.place ~base_path:config.Workspace.base_path in
+  let sources = mount_sources log in
+  Alcotest.(check bool) "the container mounts host paths" true (sources <> []);
+  List.iter
+    (fun source ->
+       Alcotest.(check bool) (source ^ " and the install store are apart") false
+         (path_within ~dir:source install_place || path_within ~dir:install_place source))
+    sources;
+  Alcotest.(check bool) "install store value not in docker argv" false
+    (String_util.contains_substring log "install-store-usage-token");
   Alcotest.(check bool) "turn container uses env-file" true
     (String_util.contains_substring log "--env-file ");
   Alcotest.(check bool) "turn container mounts file read-only" true

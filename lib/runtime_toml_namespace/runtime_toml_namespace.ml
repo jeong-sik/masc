@@ -57,6 +57,7 @@ type t =
   | Slack_events
   | Slack_caches
   | Patch_walks
+  | Graphql_hive
 [@@deriving enumerate]
 
 let key = function
@@ -118,6 +119,7 @@ let key = function
   | Slack_events -> "slack_events"
   | Slack_caches -> "slack_caches"
   | Patch_walks -> "patch_walks"
+  | Graphql_hive -> "graphql_hive"
 ;;
 
 let path table rest = key table ^ "." ^ rest

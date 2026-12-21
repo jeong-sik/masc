@@ -24,9 +24,14 @@ end
 
 val refs_file_name : string
 
+val parse_refs_table :
+  table:string -> file:string -> string -> ((string * One_password_ref.t) list, string) result
+(** The [[table]] of a references file, in file order; [file] names it in an
+    [Error]. Another table or a value that is not a reference is an [Error].
+    The caller checks the names. *)
+
 val parse_refs_file : string -> ((string * One_password_ref.t) list, string) result
-(** The [[env]] table of a [refs.toml], in file order. Another table or a
-    value that is not a reference is an [Error]. The caller checks the names. *)
+(** {!parse_refs_table} of the [[env]] table of a scope's [refs.toml]. *)
 
 type lookup =
   | Value of string

@@ -368,6 +368,26 @@ let apply_runtime_toml ~base_path =
     Log.Server.error "runtime.toml load failed: %s" msg;
     raise (Env_config_core.Config_error msg)
 
+(* RFC the-registry-knows-who-reads-each-field §3.1: [graphql_hive] is read
+   once, after runtime.toml is applied, and a change takes a restart. A
+   refused target or key turns Hive or that feature off; the server goes on
+   and the log names the key. *)
+let load_graphql_hive_settings ~base_path =
+  let path = Keeper_runtime_config.toml_path ~base_path in
+  let settings =
+    if not (Sys.file_exists path)
+    then Graphql_hive_settings.Absent
+    else (
+      match Fs_compat.load_file path with
+      | text -> Graphql_hive_settings.of_text text
+      | exception Sys_error reason -> Graphql_hive_settings.(Refused (Unreadable reason)))
+  in
+  Graphql_hive_settings.install settings;
+  List.iter
+    (fun problem -> Log.Server.warn "graphql_hive: %s" problem)
+    (Graphql_hive_settings.problems settings)
+;;
+
 let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
     ~proc_mgr ~fs ?env ()
     : Mcp_server.server_state =
@@ -1809,6 +1829,18 @@ let activate_owner_state
        summary.Keeper_secret_ref.read
        summary.failed);
   boot_stage "keeper_secret_refs.end";
+  boot_stage "install_secret_refs.begin";
+  (let base_path = (Mcp_server.workspace_config state).base_path in
+   match Install_secret_store.read_refs_at_start ~base_path ~on_read:Startup_progress.beat with
+   | Error reason -> Log.Server.warn "install store refs not read: %s" reason
+   | Ok summary ->
+     if summary.Keeper_secret_ref.read + summary.failed > 0
+     then
+       Log.Server.info
+         "install store refs: %d read, %d failed"
+         summary.Keeper_secret_ref.read
+         summary.failed);
+  boot_stage "install_secret_refs.end";
   Startup_progress.enter Startup_progress.Starting_keeper_loops;
   boot_stage "keeper_persistence.begin";
   claim_and_start_keeper_persistence
@@ -2228,10 +2260,11 @@ let run ~sw ~runtime_sw ~env ~address ~port ~judged ?input_base_path ?on_ready
     ~accept_store_quarantine () =
   Provider_diag_log_sink.install ();
   let multi_account = judged.booted in
-  apply_runtime_toml
-    ~base_path:
-      (Env_config_core.normalize_masc_base_path_input
-         (Authz_boot_mode_read.multi_account_base_path multi_account));
+  let runtime_base_path =
+    Env_config_core.normalize_masc_base_path_input
+      (Authz_boot_mode_read.multi_account_base_path multi_account)
+  in
+  apply_runtime_toml ~base_path:runtime_base_path;
   (* Both read here, after runtime.toml is applied: the judgment runs before
      it, and the workspace's [transport] dev_mutation_origins and [otel] keys
      are in that file. The judgment's own reading only refused auth settings
@@ -2251,6 +2284,7 @@ let run ~sw ~runtime_sw ~env ~address ~port ~judged ?input_base_path ?on_ready
        (Env_config_core.Config_error
           (Server_auth.configure_error_to_string error)));
   Otel_config.load ();
+  load_graphql_hive_settings ~base_path:runtime_base_path;
   Web_dashboard.log_bundle_freshness_warning ();
   let engine_state : Mcp_server.server_state option Atomic.t = Atomic.make None in
   let request_authority =

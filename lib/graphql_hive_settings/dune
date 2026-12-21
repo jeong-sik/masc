@@ -1,0 +1,12 @@
+(include_subdirs no)
+
+; The [graphql_hive] table of runtime.toml (RFC
+; the-registry-knows-who-reads-each-field §3.1). A leaf: the server reads the
+; table once at start and keeps the result here for the Hive senders.
+(library
+ (name graphql_hive_settings)
+ (public_name masc.graphql_hive_settings)
+ (wrapped false)
+ (libraries otoml masc.otoml_strings masc.runtime_toml_namespace)
+ (preprocess
+  (pps ppx_enumerate)))

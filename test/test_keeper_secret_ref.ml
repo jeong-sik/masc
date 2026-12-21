@@ -1,6 +1,7 @@
 (* RFC a-secret-goes-only-where-its-reader-is, layer 2: a scope's refs.toml
    names values by 1Password reference, the server reads them once with op,
-   and a command never reads them again. A fake op logs each call. *)
+   and a command never reads them again. A fake op logs each call. Layer 3's
+   install store reads its references the same way and is tested below. *)
 
 open Alcotest
 open Masc
@@ -359,6 +360,142 @@ let test_value_is_masked_and_never_written () =
     (files_under masc)
 ;;
 
+(* RFC §3.3, layer 3: the install store holds the server's own values. A
+   record is a file or a reference read with op at start, never both, and an
+   empty record answers Not_configured with the place to put it. *)
+module Store = Install_secret_store
+
+let write_record ?perm ~base_path record content =
+  write_file ?perm (Store.record_path ~base_path record) content
+;;
+
+let store_refs ~base_path content =
+  write_file (Filename.concat (Store.place ~base_path) "refs.toml") content
+;;
+
+let not_configured_place = function
+  | Store.Not_configured { place; record = _ } -> Some place
+  | Store.Value _ | Store.Read_failed _ -> None
+;;
+
+let failed_reason = function
+  | Store.Read_failed { reason; record = _; place = _ } -> Some reason
+  | Store.Value _ | Store.Not_configured _ -> None
+;;
+
+let test_store_empty_record_is_not_configured () =
+  let base_path = temp_dir "install-store-" in
+  let place = Filename.concat (Common.masc_dir_from_base_path ~base_path) "install-secrets" in
+  List.iter
+    (fun record ->
+       check (option string) (Store.record_name record ^ " names the place") (Some place)
+         (not_configured_place (Store.read ~base_path record)))
+    Store.all_records;
+  write_record ~base_path Store.Hive_usage "\n";
+  check (option string) "a blank file names the place" (Some place)
+    (not_configured_place (Store.read ~base_path Store.Hive_usage))
+;;
+
+let test_store_local_record () =
+  let base_path = temp_dir "install-store-" in
+  write_record ~base_path Store.Hive_registry "registry-token-0123\n";
+  (match Store.read ~base_path Store.Hive_registry with
+   | Store.Value { value; source = Store.Local _ } ->
+     check string "one final newline is not the value" "registry-token-0123" value
+   | Store.Value { source = Store.One_password _; value = _ } | Store.Not_configured _
+   | Store.Read_failed _ -> fail "expected the file's value");
+  write_record ~perm:0o644 ~base_path Store.Hive_cdn "cdn-key-0123456789";
+  match failed_reason (Store.read ~base_path Store.Hive_cdn) with
+  | Some reason -> check bool "says chmod" true (contains ~sub:"chmod 600" reason)
+  | None -> fail "a record others can read must be refused"
+;;
+
+let test_store_refuses_a_file_and_a_reference () =
+  let base_path = temp_dir "install-store-" in
+  write_record ~base_path Store.Hive_usage "usage-token-0123";
+  store_refs ~base_path
+    "[records]\nhive_usage = \"op://masc/hive/usage\"\nhive_cdn = \"op://masc/hive/cdn\"\n";
+  (match failed_reason (Store.read ~base_path Store.Hive_usage) with
+   | Some reason -> check bool "says both" true (contains ~sub:"both" reason)
+   | None -> fail "a record held twice must be refused");
+  (match failed_reason (Store.read ~base_path Store.Hive_cdn) with
+   | Some reason -> check bool "not read" true (contains ~sub:"has not been read" reason)
+   | None -> fail "a reference this process never read must be refused");
+  store_refs ~base_path "[records]\nhive_other = \"op://masc/hive/other\"\n";
+  check bool "an unknown record refuses every record" true
+    (List.for_all
+       (fun record -> Option.is_some (failed_reason (Store.read ~base_path record)))
+       Store.all_records)
+;;
+
+let test_store_reference_is_read_once_and_masked () =
+  with_eio @@ fun () ->
+  let base_path, _scope, op, calls, token_file = setup () in
+  store_refs ~base_path "[records]\nhive_cdn = \"op://masc/hive/cdn-key\"\n";
+  write_record ~base_path Store.Hive_usage "usage-file-token-0123\n";
+  with_settings ~op ~token_file @@ fun () ->
+  (match Store.read_refs_at_start ~base_path ~on_read:ignore with
+   | Ok summary -> check int "read" 1 summary.Ref.read
+   | Error reason -> fail reason);
+  for _ = 1 to 3 do
+    match Store.read ~base_path Store.Hive_cdn with
+    | Store.Value { value; source = Store.One_password _ } ->
+      check string "the value op read" "value-for-cdn-key" value
+    | Store.Value { source = Store.Local _; value = _ } | Store.Not_configured _
+    | Store.Read_failed _ -> fail "expected the reference's value"
+  done;
+  check int "op ran once" 1 (List.length (lines calls));
+  let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name:keeper in
+  let shown =
+    Keeper_secret_redaction.redact_text redaction "cdn=value-for-cdn-key usage=usage-file-token-0123"
+  in
+  check bool "the reference's value is masked" false (contains ~sub:"value-for-cdn-key" shown);
+  check bool "the file's value is masked" false (contains ~sub:"usage-file-token-0123" shown)
+;;
+
+(* RFC §3: no host path a Keeper guest mounts covers the store, and the store
+   covers none of them. The Docker argv is checked end to end in
+   test_keeper_sandbox_docker_route; these are the host paths a microVM guest
+   mounts: the config root, the shim and its config, the GitHub identity. *)
+let mount_sources args =
+  let rec loop acc = function
+    | ("-v" | "--volume") :: spec :: rest ->
+      (match String.index_opt spec ':' with
+       | Some i -> loop (String.sub spec 0 i :: acc) rest
+       | None -> loop acc rest)
+    | _ :: rest -> loop acc rest
+    | [] -> List.rev acc
+  in
+  loop [] args
+;;
+
+let path_within ~dir path = String.equal path dir || String.starts_with ~prefix:(dir ^ "/") path
+
+let test_store_is_apart_from_microvm_mounts () =
+  with_eio @@ fun () ->
+  let base_path = temp_dir "install-store-" in
+  ensure_dir (Config_dir_resolver.config_root_path_for_base_path ~base_path);
+  let place = Store.place ~base_path in
+  let sources =
+    mount_sources
+      (Keeper_sandbox_runtime.docker_config_mount_args ~base_path ~container_root:"/workspace/keeper-a"
+       @ Keeper_sandbox_microvm.shim_mount_args
+           ~host_dir:(Config_dir_resolver.microvm_shim_dir ~base_path)
+           ~config_host_dir:
+             (Filename.concat (Config_dir_resolver.microvm_shim_config_dir ~base_path) "base"))
+    @ [ Keeper_microvm_github_identity.host_path ~base_path ~keeper_name:keeper
+          ~backend:Keeper_microvm_backend.Apple_container
+          ~network_mode:Keeper_types_profile_sandbox.Network_none
+      ]
+  in
+  check int "config, shim, shim config, identity" 4 (List.length sources);
+  List.iter
+    (fun source ->
+       check bool (source ^ " and the store are apart") false
+         (path_within ~dir:source place || path_within ~dir:place source))
+    sources
+;;
+
 let () =
   run
     "keeper_secret_ref"
@@ -392,6 +529,17 @@ let () =
             test_env_write_over_a_reference_is_refused
         ; test_case "the token never reaches the keeper env" `Quick
             test_token_never_reaches_keeper_env
+        ] )
+    ; ( "install store"
+      , [ test_case "an empty record names the place" `Quick
+            test_store_empty_record_is_not_configured
+        ; test_case "a file record" `Quick test_store_local_record
+        ; test_case "a file and a reference are refused" `Quick
+            test_store_refuses_a_file_and_a_reference
+        ; test_case "a reference is read once and masked" `Quick
+            test_store_reference_is_read_once_and_masked
+        ; test_case "the place is apart from microVM mounts" `Quick
+            test_store_is_apart_from_microvm_mounts
         ] )
     ]
 ;;

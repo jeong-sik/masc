@@ -11,7 +11,7 @@ import math
 from pathlib import Path
 import re
 
-from models import PlaybackMode, read_private_file, slug
+from models import PlaybackMode, ReportUse, read_private_file, slug
 from station_breaks import Rotation, StationClip
 from voice import voice_stamp
 from weather_kma import KST, clock_word, number
@@ -142,11 +142,16 @@ class TrafficDesk:
             self.demand.clear()
             self.next_try = 0.
 
-    def fill(self, store, channel: str, now: float, remaining: float | None, *, request: bool = True):
+    def fill(self, store, channel: str, now: float, remaining: float | None, *,
+             use: ReportUse = ReportUse.PLAYOUT):
         if not self.plan or channel not in self.plan.channels:
             return None
         try:
-            self._settings()
+            if use is ReportUse.OBSERVE:
+                if self.home is None or read_plan(self.home) != self.plan:
+                    return None
+            else:
+                self._settings()
         except (ValueError, TypeError, OSError, RecursionError):
             return None
         if (not self.plan or channel not in self.plan.channels
@@ -157,7 +162,7 @@ class TrafficDesk:
                 and voice_stamp(store.audio_dir, clip.filename)):
             return clip if remaining is None or clip.duration <= remaining else None
         # No HTTP or synthesis on the playout path. A closed gap never reserves a place.
-        if request:
+        if use is ReportUse.PLAYOUT:
             self.demand[channel] = now + min(60, remaining if remaining is not None else 60)
         return None
 

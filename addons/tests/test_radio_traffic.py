@@ -12,11 +12,15 @@ ADDONS = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ADDONS / "radio"), str(ADDONS)]
 
 from air import AirEngine
+from clock_state import world
 from models import LiveConfig, PlaybackMode, SegmentStatus
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
 from traffic import KST, LIFETIME, TrafficDesk, parse, read_plan
 from voice_buffer import VoiceBuffer
+from weather_audio import ObservationAudio
+from weather_desk import Edition
+from weather_kma import Report as WeatherReport
 
 AT = datetime(2026, 12, 15, 15, 47, 13, tzinfo=KST).timestamp()
 ROAD = {"val1": "20.2", "val2": "14.2", "trfClsCd1": "2", "trfClsCd2": "3"}
@@ -137,6 +141,73 @@ name = "Other"
         self.assertIsNone(self.pick())
         await self.refresh()
         self.assertEqual(self.pick().rotation.kind, "traffic")
+
+    def prepare_weather(self):
+        desk = self.air.weather
+        desk.home = self.home
+        path = self.home / "weather.json"
+        path.write_text(json.dumps({"version": 1, "channels": ["main"]}))
+        path.chmod(0o600)
+        desk.configure(frozenset({"main"}))
+        report = WeatherReport(int(self.now), {})
+        name = "station-weather.mp3"
+        self.write_audio(name)
+        clip = StationClip("Weather", "Weather", name, 25, None, Rotation("weather", end=report.expires))
+        desk.latest = Edition.build(report, ObservationAudio(clip, "", b"ID3", {}))
+        desk.cuts[name] = desk.latest
+        return path
+
+    def observed_report(self):
+        st = self.air.config.station
+        return world(self.air, st.channel("main"), st, self.now, None, None).world
+
+    async def test_observed_report_offers_a_shorter_traffic_cut_before_the_deadline(self):
+        station = self.home / "station.toml"
+        station.write_text(station.read_text().replace("[station]", "[station]\ntimed_minutes = [48]"))
+        self.air.config.reload_strict()
+        await self.prepare()
+        self.prepare_weather()
+        # Weather wins while both fit. Traffic is still a choice at exactly 23 s.
+        self.now += 22
+        observed = self.observed_report()
+        self.assertEqual((observed.left, observed.report), (25, 25))
+        self.now += 2
+        observed = self.observed_report()
+        self.assertEqual((observed.left, observed.report), (23, 23))
+        # The model still sees a duration when neither fits.
+        self.now += 1
+        observed = self.observed_report()
+        self.assertEqual((observed.left, observed.report), (22, 25))
+
+    async def test_observation_does_not_start_a_traffic_request(self):
+        await self.refresh()
+        self.assertIsNotNone(self.desk.plan)
+        self.assertIsNone(self.observed_report().report)
+        self.assertFalse(self.desk.demand)
+        self.assertIsNone(self.pick())
+        self.assertIn("main", self.desk.demand)
+
+    async def test_observation_respects_withdrawal_without_updating_either_desk(self):
+        await self.prepare()
+        weather = self.air.weather
+        path = self.prepare_weather()
+        active, traffic, plan = weather.latest, self.desk.latest, self.desk.plan
+        self.desk.demand["main"] = self.now + 23
+        self.desk.next_try = self.now + 1
+        path.unlink()
+        self.config.unlink()
+        self.assertIsNone(self.observed_report().report)
+        self.assertIs(weather.latest, active)
+        self.assertTrue(weather.cuts)
+        self.assertIs(self.desk.latest, traffic)
+        self.assertEqual(self.desk.plan, plan)
+        self.assertEqual(self.desk.demand, {"main": self.now + 23})
+        self.assertEqual(self.desk.next_try, self.now + 1)
+        # The real cut still withdraws both reports.
+        self.assertIsNone(self.air._report(self.air.config.station.channel("main"), self.now, 60))
+        self.assertFalse(weather.cuts)
+        self.assertIsNone(self.desk.plan)
+        self.assertFalse(self.desk.demand)
 
     def start_show_with_old_request(self, *, reading=False):
         station = self.home / "station.toml"

@@ -10,7 +10,7 @@ import logging
 from pathlib import Path
 import re
 
-from models import PlaybackMode, read_private_file, slug
+from models import PlaybackMode, ReportUse, read_private_file, slug
 from voice import voice_stamp
 from weather_audio import ObservationAudio, prepare
 from weather_kma import URL, Report, fetch_observations, parse_observations
@@ -93,13 +93,17 @@ class WeatherDesk:
                 self.latest = None
                 self.cuts.clear()
 
-    def _reconcile(self):
-        if self.home is not None:
-            try:
-                self.configure(enabled_channels(self.home))
-            except (ValueError, OSError, TypeError):
-                self.configure(frozenset())
-                raise
+    def _reconcile(self, use: ReportUse = ReportUse.PLAYOUT) -> frozenset[str]:
+        if self.home is None:
+            return self.channels
+        if use is ReportUse.OBSERVE:
+            return enabled_channels(self.home)
+        try:
+            self.configure(enabled_channels(self.home))
+        except (ValueError, OSError, TypeError):
+            self.configure(frozenset())
+            raise
+        return self.channels
 
     def catalog(self, channel: str, now: float):
         if channel not in self.channels:
@@ -116,17 +120,18 @@ class WeatherDesk:
             return edition
         return None
 
-    def fill(self, store, channel: str, now: float, remaining: float | None):
+    def fill(self, store, channel: str, now: float, remaining: float | None, *,
+             use: ReportUse = ReportUse.PLAYOUT):
         if not self.channels:
             return None
         # A station may withdraw an edition while the voice batch for the
         # next hour is still rendering. Recheck before a new playout.
         try:
-            self._reconcile()
+            channels = self._reconcile(use)
         except (ValueError, OSError, TypeError):
             return None
         edition = self.latest
-        if channel not in self.channels or not edition or not edition.current(now):
+        if channel not in channels or not edition or not edition.current(now):
             return None
         clip = edition.audio.clip
         if (now + clip.duration > edition.report.expires

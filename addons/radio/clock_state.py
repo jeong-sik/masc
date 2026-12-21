@@ -19,7 +19,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, NamedTuple
 
 from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Regime, Slot, World, action_of
-from models import PlaybackMode, PlayPurpose, SegmentKind, SlotFormat, SegmentStatus
+from models import PlaybackMode, PlayPurpose, ReportUse, SegmentKind, SlotFormat, SegmentStatus
 from song_rotation import used_in_rotation
 from station_breaks import timed_slot
 from voice import voice_stamp
@@ -280,11 +280,6 @@ def _song(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float) -> i
     return math.ceil(shortest) if shortest is not None else None
 
 
-def _report(air: AirEngine, ch: ChannelConfig, now: float) -> int | None:
-    clip = air.weather.fill(air.store, ch.id, now, None) or air.traffic.fill(air.store, ch.id, now, None, request=False)
-    return math.ceil(clip.duration) if clip else None
-
-
 def _part(air: AirEngine, ch: ChannelConfig, st: StationConfig, show: ShowSlot | None, slot_start: int,
           key: str | None, now: float) -> int | None:
     """The next reading unit with a playback copy: in a reading slot, or after the presenter's silence."""
@@ -384,6 +379,8 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
     if window is not None:
         deadlines.append((now + window, Deadline.ANSWER_WINDOW))
     deadline, bound = min(deadlines, key=lambda end: end[0])
+    left = max(0, math.floor(deadline - now))
+    report = air._report(ch, now, left, use=ReportUse.OBSERVE)
     return Reading(served, World(
         regime=_regime(air, ch, st, show, now),
         occurrence=occurrence,
@@ -393,12 +390,12 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
         turn=(turn := air._host_turns.get(ch.id)) is not None and turn.lock.locked(),
         panel=panel,
         air=on_air,
-        left=max(0, math.floor(deadline - now)),
+        left=left,
         opening=opening,
         song=_song(air, ch, st, now),
         # The station has no edited news to fill with yet (RFC §6.1, last row).
         news=None,
-        report=_report(air, ch, now),
+        report=math.ceil(report.duration) if report else None,
         part=_part(air, ch, st, show, slot_start, key, now),
         # No [[ambience]] recordings yet (RFC §4). A later stage adds them.
         ambience=False,

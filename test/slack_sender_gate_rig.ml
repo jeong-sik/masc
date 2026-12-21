@@ -90,6 +90,7 @@ type t =
   ; turns : int ref
   ; asked : asked list ref  (** The same turns, newest first. *)
   ; ephemerals : string list ref  (** Newest first. *)
+  ; notice_checks : (unit -> bool) list ref
   ; looked_up : string list ref  (** Slack ids [users.info] was asked for. *)
   ; user_directory : Slack_user_directory.t
         (** What [users.info] says: [robot] is a bot, [of_no_workspace] has
@@ -157,7 +158,9 @@ let with_rig f =
             ; metadata = [] } }
   in
   let ephemerals = ref [] in
-  let post_ephemeral ~channel_id:_ ~user_id:_ ?thread_ts:_ ~text () =
+  let notice_checks = ref [] in
+  let post_ephemeral ~authorize ~channel_id:_ ~user_id:_ ?thread_ts:_ ~text () =
+    notice_checks := authorize :: !notice_checks;
     ephemerals := text :: !ephemerals;
     Ok ()
   in
@@ -261,6 +264,7 @@ let with_rig f =
     ; turns
     ; asked
     ; ephemerals
+    ; notice_checks
     ; looked_up
     ; user_directory
     ; resolve =
@@ -276,6 +280,50 @@ let with_rig f =
     ; woken
     ; guest_rows
     }
+;;
+
+let with_open_app f =
+  with_rig @@ fun rig ->
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    [ keeper, Slack_apps.Starting { bot_token = "xoxb-fixture" } ];
+  Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] [])
+  @@ fun () ->
+  let bot : Slack_app.bot_identity =
+    { bot_user_id = own_bot; team_id = team; bot_app_id = "AOWN"
+    ; bot_name = None; team_name = None }
+  in
+  match Slack_apps.claim_keeper_hello ~keeper_name:keeper ~bot ~app_id:(Some bot.bot_app_id) with
+  | Ok () -> f rig
+  | Error _ -> fail "the Keeper's app did not open"
+;;
+
+let notice_check rig =
+  rig.drain ();
+  match !(rig.notice_checks) with
+  | [ authorize ] -> authorize
+  | [] | _ :: _ -> fail "expected a single queued notice"
+;;
+
+(* Exercise the gateway's actual callback on both sides of a 429. Reuse
+   the original notice once more to model waiting in the lane. *)
+let check_replaced_notice rig ~replace =
+  let module Rest = Slack_rest_client in
+  let authorize = notice_check rig in
+  let pause = { Rest.now = (fun () -> 0.); sleep = (fun _ -> replace ()) } in
+  let attempts = ref 0 in
+  let post ~timeout_sec:_ =
+    incr attempts;
+    Ok { Masc_http_client.status = 429; headers = [ "Retry-After", "1" ]; body = "" }
+  in
+  let withdrawn () =
+    match Rest.resend_after_rate_limit ~authorize ~wait:Rest.Wait_once ~pause:(Some pause)
+            ~timeout_sec:10. post with
+    | Error Rest.Delivery_withdrawn -> true
+    | Error _ | Ok _ -> false
+  in
+  check bool "withdrawn during the wait" true (withdrawn ());
+  check bool "withdrawn before the first attempt" true (withdrawn ());
+  check int "only the original attempt reached Slack" 1 !attempts
 ;;
 
 (* A link appended while the log is read-only stops the log, and the zone no

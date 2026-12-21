@@ -93,6 +93,24 @@ val verdict
   -> Slack_sender_access.decision
   -> 'paths verdict
 
+(** A successful redemption reports the specific record just written.
+    An explanation of a refusal needs no such record. *)
+type notice =
+  | Information of string
+  | Linked_by_code of { person : Authz_types.User_id.t; link_id : Authz_types.Slack_link_id.t }
+  | Guest_by_code of Authz_types.Slack_guest_grant_id.t
+
+val notice_text : notice -> string
+
+(** Check the original account's link or the Keeper's guest grant again
+    for each send attempt. The gateway also checks the app installation. *)
+val notice_current
+  :  keeper_name:string
+  -> sender_team_id:string option
+  -> user_id:string
+  -> notice
+  -> bool
+
 (** Judges the writer of one event against the Keeper the event's channel
     is bound to, under the access the process published, logs a refusal
     with ids, codes and the authorization reason only, and hands a notice to
@@ -124,7 +142,7 @@ val verdict
     ambient observations. Neither the text nor a code is logged. *)
 val gate
   :  path:'paths path
-  -> tell:(string -> unit)
+  -> tell:(notice -> unit)
   -> keeper_name:string
   -> channel_id:string
   -> event_id:string

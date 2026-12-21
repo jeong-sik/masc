@@ -58,6 +58,24 @@ let a_stranger_becomes_a_guest_by_sending_a_code () =
     (List.map (fun (row : Keeper_slack_guest_inbox_line.received) -> row.text) (rig.guest_rows ()))
 ;;
 
+let a_new_grant_withdraws_the_original_welcome () =
+  Rig.with_open_app @@ fun rig ->
+  let author = rig.fixture.admin_user_id in
+  check string "invitation handled" "guest_code_sent"
+    (sent rig ~user_id:stranger ~text:(take_code author) ~ts:"1710000000.000810");
+  let zone = rig.fixture.zone in
+  let trusted = Result.get_ok (Authz_zone.read zone) in
+  let team_id = Result.get_ok (Authz_types.Slack_team_id.of_string Rig.team) in
+  let slack_user_id = Result.get_ok (Authz_types.Slack_user_id.of_string stranger) in
+  let grant =
+    Result.get_ok
+      (Authz_slack_guest.admits trusted ~engine_name:(engine_name Rig.keeper) ~team_id ~slack_user_id)
+  in
+  Rig.check_replaced_notice rig ~replace:(fun () ->
+    Result.get_ok (Authz_slack_guest.revoke zone ~author grant);
+    ignore (Rig.grant_guest rig (Authz_slack_guest_event.Person { team_id; slack_user_id })))
+;;
+
 let a_code_of_another_keeper_is_not_read () =
   Rig.with_rig @@ fun rig ->
   let code = take_code ~keeper:Rig.other_keeper rig.fixture.admin_user_id in
@@ -87,12 +105,12 @@ let an_invitation_with_figures_uses_only_its_wire_text () =
 ;;
 
 let a_code_whose_taker_may_not_change_the_keeper_grants_nothing () =
-  Rig.with_rig @@ fun rig ->
+  Rig.with_open_app @@ fun rig ->
   (* Only an Admin changes the guests of the Operator Keeper. *)
   let code = take_code rig.fixture.player_user_id in
   check string "acknowledged, no turn" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000804");
-  rig.drain ();
+  check bool "a refusal needs no grant" true (Rig.notice_check rig ());
   check (list string) "told it failed" [ not_welcomed ] !(rig.ephemerals);
   check bool "the code is spent" false (still_live code);
   check string "still no guest" "sender_not_linked"
@@ -177,6 +195,8 @@ let a_turned_away_writer_is_told_whom_to_ask () =
 let cases =
   [ test_case "a stranger becomes a guest by sending a code" `Quick
       a_stranger_becomes_a_guest_by_sending_a_code
+  ; test_case "a replacement grant withdraws the original welcome" `Quick
+      a_new_grant_withdraws_the_original_welcome
   ; test_case "a code of another Keeper is not read" `Quick a_code_of_another_keeper_is_not_read
   ; test_case "an invitation with a native table" `Quick an_invitation_with_figures_uses_only_its_wire_text
   ; test_case "a code whose taker may not change the Keeper grants nothing" `Quick

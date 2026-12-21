@@ -1501,7 +1501,7 @@ let guest_joined_thread ~base_dir ~keeper_name ~team_id ~channel_id ~root_ts =
 let receive_guest ~app ~base_dir ~tell ~user_directory ~bot_user_id ~keeper_name ~grant_id
     ~conversation ~event_team_id ~gateway_team_id ~channel_id ~thread_ts ~ts ~user_id
     ~sender_team_id ~text ~figures =
-  let tell notice = tell (Server_slack_guest_notice.text notice) in
+  let tell notice = tell (Server_slack_sender_gate.Information (Server_slack_guest_notice.text notice)) in
   let grant = Authz_types.Slack_guest_grant_id.to_string grant_id in
   let text = render_text ~app ?user_directory ?bot_user_id text
     |> Keeper_chat_slack.with_figures ~figures in
@@ -1842,7 +1842,7 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
     ?edit_message ?post_ephemeral ?reaction_reads ingress
     ~dispatch_for_delivery ~clock ~base_dir (ev : Gw.slack_event) =
   let ephemeral authorize =
-    Option.value post_ephemeral ~default:(default_post_ephemeral ~app ~authorize ~clock)
+    Option.value post_ephemeral ~default:(default_post_ephemeral ~app ~clock) ~authorize
   in
   let edit authorize =
     Option.value edit_message ~default:(default_edit_message ~app ~authorize ~clock)
@@ -1923,8 +1923,13 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
             | Error _ -> ()));
         Ok receipt
     in
-    let tell =
-      tell_sender ~ingress ~post_ephemeral:(ephemeral (refusal_notice app)) ~keeper_name ~channel_id ~thread_ts ~event_id ~user_id
+    let tell notice =
+      let authorize =
+        same_installation app (fun () ->
+          Server_slack_sender_gate.notice_current ~keeper_name ~sender_team_id ~user_id notice)
+      in
+      tell_sender ~ingress ~post_ephemeral:(ephemeral authorize) ~keeper_name ~channel_id
+        ~thread_ts ~event_id ~user_id (Server_slack_sender_gate.notice_text notice)
     in
     let place =
       guest_place ~app ~conversation ~event_team_id ~gateway_team_id:team_id ~channel_id

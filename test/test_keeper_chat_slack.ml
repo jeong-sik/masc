@@ -822,6 +822,7 @@ let stream_calls_of_run
     ?(append = fun ~ts:_ -> Ok ())
     ?(stop = fun ~ts:_ ~chunks:_ ~blocks:_ -> Ok ())
     ?(delete = fun ~ts:_ -> Ok ())
+    ?(plain_result = Ok ()) ?(blocks_result = Ok ())
     ?(settles = Ok ()) ?on_visible_reply ?session_closed ?now ?mentionable ?extra_mentionable events =
   let calls = ref [] in
   let note call = calls := call :: !calls in
@@ -855,10 +856,10 @@ let stream_calls_of_run
        :: events)
       ~send_plain:(fun ~content ->
         note ("send: " ^ content);
-        Ok ())
+        plain_result)
       ~send_blocks:(fun ~content ~blocks:_ ->
         note ("send blocks: " ^ content);
-        Ok ())
+        blocks_result)
   in
   check bool "the run settles once" true (outcomes = [ settles ]);
   List.rev !calls
@@ -1297,6 +1298,56 @@ let test_terminal_notice_delivery_evidence () =
   run ~opening:(Error limited) ~closing:(Ok ())
     ~settles:(Ok ()) ~visible:(Ok ()) ~fallback:1
 
+let test_discarded_draft_is_not_a_receipt () =
+  let module Rest = Slack_rest_client in
+  let withdrawn = Error Rest.Delivery_withdrawn in
+  let run ?stop ?start events =
+    let receipts = ref [] in
+    ignore (stream_calls_of_run ?stop ?start ~plain_result:withdrawn
+      ~blocks_result:withdrawn ~settles:withdrawn
+      ~on_visible_reply:(fun ~answer result -> receipts := (answer, result) :: !receipts) events);
+    check bool "no answer, no surviving reply" true
+      (!receipts = [None, Error Connector_laws.Nothing_visible])
+  in
+  let failed = Masc.Keeper_chat_events.event_error "private detail" in
+  run [said 0 "The discarded draft"; failed];
+  run ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ ->
+      Error (Slack_chat_stream.Transport Rest.Delivery_withdrawn))
+    (tool_call 0 "Read" @ [failed]);
+  let n = ref 0 in
+  run ~start:(fun ~chunks:_ ->
+      incr n;
+      if !n = 1 then Ok () else Error (Slack_chat_stream.Transport Rest.Delivery_withdrawn))
+    (tool_call 0 "Read" @ [said 1 "A preview "; failed])
+
+let test_unclosed_stream_keeps_the_visible_receipt () =
+  let module Stream = Slack_chat_stream in
+  let rejected = Stream.Rejected { error = "invalid_blocks"; messages = [] } in
+  let refused = Error (Slack_rest_client.refusal_of_code "invalid_blocks") in
+  let run ~settles ~stop events =
+    let delivered = ref [] in
+    let calls = stream_calls_of_run ~settles ~stop ~now:(fun () -> 0.) events
+      ~on_visible_reply:(fun ~answer result ->
+        delivered := (Option.is_some answer, Result.is_ok result) :: !delivered)
+    in
+    check (list (pair bool bool)) "answer remains delivered" [true,true] !delivered;
+    calls
+  in
+  let fallback = run ~settles:refused ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ -> Error rejected)
+      (tool_call 0 "Read" @ [reply_details "Ready"; run_finished]) in
+  check bool "definite refusal still sends the answer" true
+    (List.mem "send blocks: Ready" fallback);
+  let lost = Slack_rest_client.Other "stop acknowledgement lost" in
+  let already_sent = run ~settles:(Error lost)
+      ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ -> Error (Stream.Transport lost))
+      [reply_details "Ready"; run_finished] in
+  check bool "no second copy of the acknowledged text" false
+    (List.mem "send blocks: Ready" already_sent);
+  let removed = run ~settles:(Ok ())
+      ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ -> Error (Stream.Rate_limited {retry_after_sec=None}))
+      [said 0 "Hello "; reply_details "Hello world."; run_finished] in
+  check bool "deletion resolves the close" true (List.mem "delete: s1" removed)
+
 let test_partial_reply_never_looks_unsent () =
   let run ~reply ~first ~receipt =
     let attempts = ref 0 and receipts = ref [] in
@@ -1614,6 +1665,7 @@ let test_rate_limited_rollover_preserves_the_stop_deadline () =
     stream_calls_of_run ~now:(fun () -> 0.)
       ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ ->
         Error (Slack_chat_stream.Rate_limited { retry_after_sec = Some 60. }))
+      ~settles:(Error (Slack_rest_client.refusal_of_code "ratelimited"))
       (List.concat_map tool (List.init 51 Fun.id) @ [reply_details "Done."; run_finished])
   in
   check (list string) "the other methods remain available during a stop pause"
@@ -3256,6 +3308,10 @@ let () =
             test_an_error_fails_the_open_cards_and_ends_the_stream
         ; test_case "recarried error notices are posted once" `Quick
             test_terminal_notice_delivery_evidence
+        ; test_case "discarded drafts do not confirm terminal content" `Quick
+            test_discarded_draft_is_not_a_receipt
+        ; test_case "an unresolved close does not retract accepted content" `Quick
+            test_unclosed_stream_keeps_the_visible_receipt
         ; test_case "a receipt distinguishes withdrawal from partial delivery" `Quick
             test_partial_reply_never_looks_unsent
         ; test_case "a restarted attempt fails its open cards" `Quick

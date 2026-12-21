@@ -3,7 +3,6 @@
 
 type mention_source =
   | Message_body
-  | Authored_text of string
   | Recorded_mentions of Keeper_identity.Keeper_id.t list
 
 type connector_delivery =
@@ -407,9 +406,7 @@ let accept_connector_source ~model_choice ~delivery ~clock:_ ~config ~channel ~c
             | Recorded_mentions ids ->
               List.sort_uniq Keeper_identity.Keeper_id.compare (ids @ extra_mentions)
             | Message_body ->
-              Keeper_chat_store_turn_append.user_line_mentions ~extra_mentions (redact_text content)
-            | Authored_text text ->
-              Keeper_chat_store_turn_append.user_line_mentions ~extra_mentions (redact_text text))
+              Keeper_chat_store_turn_append.user_line_mentions ~extra_mentions (redact_text content))
          | Parse_mentions -> extra_mentions
          | Passive_context -> []
        in

@@ -44,6 +44,13 @@ type t =
       -> unit
   }
 
+let[@inline] deliver f =
+  try f () with
+  | exn ->
+    Reserved_exn.reraise_if_reserved exn;
+    Diag.warn "metrics" "metric callback failed (%s)" (Printexc.exn_slot_name exn)
+;;
+
 let noop =
   { on_cache_hit = (fun ~model_id:_ -> ())
   ; on_cache_miss = (fun ~model_id:_ -> ())
@@ -273,16 +280,16 @@ module Aggregating = struct
   ;;
 
   let to_hooks (agg : t) : hooks =
-    { on_cache_hit = (fun ~model_id -> agg.hooks.on_cache_hit ~model_id)
-    ; on_cache_miss = (fun ~model_id -> agg.hooks.on_cache_miss ~model_id)
+    { on_cache_hit = (fun ~model_id -> deliver (fun () -> agg.hooks.on_cache_hit ~model_id))
+    ; on_cache_miss = (fun ~model_id -> deliver (fun () -> agg.hooks.on_cache_miss ~model_id))
     ; on_request_start =
         (fun ~provider ~model_id ->
-          agg.hooks.on_request_start ~provider ~model_id;
+          deliver (fun () -> agg.hooks.on_request_start ~provider ~model_id);
           with_state agg (key ~provider ~model_id) (fun s ->
             s.request_total <- s.request_total + 1))
     ; on_request_end =
         (fun ~provider ~model_id ~latency_ms ->
-          agg.hooks.on_request_end ~provider ~model_id ~latency_ms;
+          deliver (fun () -> agg.hooks.on_request_end ~provider ~model_id ~latency_ms);
           match latency_ms with
           | Some measured ->
             with_state agg (key ~provider ~model_id) (fun s ->
@@ -292,24 +299,24 @@ module Aggregating = struct
           | None -> ())
     ; on_error =
         (fun ~provider ~model_id ~message ~reason ->
-          agg.hooks.on_error ~provider ~model_id ~message ~reason;
+          deliver (fun () -> agg.hooks.on_error ~provider ~model_id ~message ~reason);
           with_state agg (key ~provider ~model_id) (fun s ->
             s.error_total <- s.error_total + 1))
     ; on_http_status =
         (fun ~provider ~model_id ~status ->
-          agg.hooks.on_http_status ~provider ~model_id ~status)
+          deliver (fun () -> agg.hooks.on_http_status ~provider ~model_id ~status))
     ; on_capability_drop =
-        (fun ~model_id ~field -> agg.hooks.on_capability_drop ~model_id ~field)
+        (fun ~model_id ~field -> deliver (fun () -> agg.hooks.on_capability_drop ~model_id ~field))
     ; on_retry =
         (fun ~provider ~model_id ~attempt ->
-          agg.hooks.on_retry ~provider ~model_id ~attempt;
+          deliver (fun () -> agg.hooks.on_retry ~provider ~model_id ~attempt);
           with_state agg (key ~provider ~model_id) (fun s ->
             s.retry_total <- s.retry_total + 1))
     ; on_token_usage =
         (fun ~provider ~model_id ~input_tokens ~output_tokens ->
           let input_tokens = Json_util.clamp_non_negative input_tokens in
           let output_tokens = Json_util.clamp_non_negative output_tokens in
-          agg.hooks.on_token_usage ~provider ~model_id ~input_tokens ~output_tokens;
+          deliver (fun () -> agg.hooks.on_token_usage ~provider ~model_id ~input_tokens ~output_tokens);
           with_state agg (key ~provider ~model_id) (fun s ->
             s.input_tokens_total
             <- Json_util.saturating_add_non_negative s.input_tokens_total input_tokens;
@@ -318,7 +325,7 @@ module Aggregating = struct
     ; on_tool_calls =
         (fun ~provider ~model_id ~count ->
           let count = Json_util.clamp_non_negative count in
-          agg.hooks.on_tool_calls ~provider ~model_id ~count;
+          deliver (fun () -> agg.hooks.on_tool_calls ~provider ~model_id ~count);
           if count > 0
           then
             with_state agg (key ~provider ~model_id) (fun s ->
@@ -326,13 +333,13 @@ module Aggregating = struct
               <- Json_util.saturating_add_non_negative s.tool_call_total count))
     ; on_streaming_first_chunk =
         (fun ~provider ~model_id ~ttfrc_ms ->
-          agg.hooks.on_streaming_first_chunk ~provider ~model_id ~ttfrc_ms;
+          deliver (fun () -> agg.hooks.on_streaming_first_chunk ~provider ~model_id ~ttfrc_ms);
           with_state agg (key ~provider ~model_id) (fun s ->
             s.ttfrc_ms_sum <- s.ttfrc_ms_sum +. ttfrc_ms;
             s.ttfrc_ms_count <- s.ttfrc_ms_count + 1))
     ; on_streaming_chunk =
         (fun ~provider ~model_id ~chunk_index ~inter_chunk_ms ->
-          agg.hooks.on_streaming_chunk ~provider ~model_id ~chunk_index ~inter_chunk_ms;
+          deliver (fun () -> agg.hooks.on_streaming_chunk ~provider ~model_id ~chunk_index ~inter_chunk_ms);
           with_state agg (key ~provider ~model_id) (fun s ->
             s.inter_chunk_ms_sum <- s.inter_chunk_ms_sum +. inter_chunk_ms;
             s.inter_chunk_ms_count <- s.inter_chunk_ms_count + 1))

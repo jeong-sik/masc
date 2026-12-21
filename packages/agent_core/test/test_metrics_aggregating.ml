@@ -335,6 +335,19 @@ let test_aggregating_save_snapshot_json () =
           | _ -> fail "expected object"))
 ;;
 
+let test_aggregate_survives_inner_failure () =
+  let inner : M.t =
+    { M.noop with
+      on_request_end = (fun ~provider:_ ~model_id:_ ~latency_ms:_ -> failwith "offline") }
+  in
+  let agg = Agg.create ~inner () in
+  let hooks = Agg.to_hooks agg in
+  hooks.on_request_end ~provider:"p" ~model_id:"m" ~latency_ms:(Some 3);
+  match Agg.snapshot agg with
+  | [ snapshot ] -> check int "measured despite exporter failure" 3 snapshot.latency_ms_sum
+  | _ -> fail "expected independent local measurement"
+;;
+
 let test_aggregating_inner_delegation () =
   let inner_request_start_called = ref false in
   let inner : M.t =
@@ -387,6 +400,7 @@ let () =
             `Quick
             test_provider_snapshots_to_yojson_is_stable
         ; test_case "save snapshot JSON" `Quick test_aggregating_save_snapshot_json
+        ; test_case "inner failure" `Quick test_aggregate_survives_inner_failure
         ; test_case "inner delegation" `Quick test_aggregating_inner_delegation
         ] )
     ]

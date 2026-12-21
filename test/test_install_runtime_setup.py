@@ -1877,6 +1877,27 @@ class InstalledModelCatalog(unittest.TestCase):
 
 @unittest.skipUnless(BINARY, 'actual binary is supplied by targeted CI')
 class CompiledRuntimeSetup(unittest.TestCase):
+    def test_acp_aliases_round_trip_as_separate_windows(self):
+        with tempfile.TemporaryDirectory(prefix='runtime-acp-') as tmp:
+            base = Path(tmp)
+            config = base / '.masc/config'
+            config.mkdir(parents=True)
+            fixture = ROOT / 'scripts/fixtures/release-evidence/runtime.toml'
+            (config / 'runtime.toml').write_bytes(fixture.read_bytes())
+            source = dict(choice='antigravity_acp', command='agy', rows=[])
+            rows, _ = SETUP.source_models(BINARY, source, 1)
+            aliases = [row for row in rows if row.get('api_name') == 'gemini-4-neon-medium']
+            selections = [SETUP.resolve_model_spec(source, row, 1, BINARY, base) for row in aliases]
+            self.assertEqual({spec['max_context'] for _, spec in selections}, {400000, 1048576})
+            ids = [key for key, _ in selections]
+            self.assertEqual(len(set(ids)), len(selections))
+            SETUP.configure_many(BINARY, base, [spec for _, spec in selections], ids)
+            inventory = SETUP.configured_inventory(BINARY, base)
+            source['rows'] = [r for r in inventory['runtimes'] if r['id'] in ids]
+            reloaded, _ = SETUP.source_models(BINARY, source, 1)
+            self.assertCountEqual([(r['existing']['id'], r['context']) for r in reloaded if r['existing']],
+                                  [(key, spec['max_context']) for key, spec in selections])
+
     def test_a_credential_file_spec_lands_in_the_binding_credentials_table(self):
         import tomllib
         configured = dict(spec('messages'), credential_file='/private/saved-key')
@@ -2392,18 +2413,62 @@ class AcpAndGeminiWizardFlows(unittest.TestCase):
                     prepared = SETUP.prepare_connection('/fixture/masc', source, creds)
                 self.assertNotIn('account_home', prepared)
 
+    def test_acp_matches_only_the_selected_window_in_the_current_account(self):
+        existing = dict(id='mine.short', model='wire', tools=True, max_context=42)
+        source = dict(choice='antigravity_acp', command='agy', rows=[existing])
+        declared = [dict(id='shipped.' + str(size), api_name='wire', context=size,
+                         supports_tools=True, supports_streaming=False, supports_image_input=False,
+                         label='wire') for size in (84, 42)]
+        with patch.object(SETUP, 'catalog_models', return_value=declared):
+            models, _ = SETUP.source_models('/fixture', source, 1)
+            self.assertEqual([(m['context'], m['existing']) for m in models],
+                             [(42, existing), (84, None)])
+            self.assertEqual(SETUP.resolve_model_spec(source, models[0], 1), ('mine.short', None))
+            with patch.object(SETUP, 'render', return_value=('mine.wide', b'')):
+                _, spec = SETUP.resolve_model_spec(source, models[1], 1)
+                self.assertEqual((spec['model'], spec['max_context']), ('wire', 84))
+                self.assertFalse(spec['streaming'])
+                self.assertFalse(spec['supports_image_input'])
+            switched, _ = SETUP.source_models('/fixture', dict(source, credential_replaced=True), 1)
+            self.assertTrue(all(model['existing'] is None for model in switched))
+        with self.assertRaises(SETUP.SetupError), patch.object(SETUP, 'render') as render:
+            SETUP.resolve_model_spec(source, dict(declared[0], supports_tools=False), 1)
+        render.assert_not_called()
+
+    def test_standalone_acp_selection_sends_the_wire_name_with_its_declared_capabilities(self):
+        receipt = dict(models=[dict(id='driver.limited', api_name='wire', max_context=56,
+                                    supports_tools=True, supports_streaming=False)])
+        with patch.object(SETUP.subprocess, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, json.dumps(receipt), '')), patch.object(SETUP.sys, 'stdin', io.StringIO('1\n')), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(SETUP.select_model('/fixture', 'kimi_acp'),
+                             dict(model='wire', max_context=56, tools=True, streaming=False))
+
+    def test_acp_unavailable_catalog_keeps_only_workspace_bindings(self):
+        existing = dict(id='mine.exact', model='my-model', max_context=88, tools=True)
+        source = dict(choice='kimi_acp', command='kimi', rows=[existing])
+        for result in (subprocess.CompletedProcess([], 1, '', 'unavailable'),
+                       subprocess.CompletedProcess([], 0, 'null', ''),
+                       subprocess.CompletedProcess([], 0, '{"models":[{"id":"unknown","max_context":true}]}', '')):
+            with patch.object(SETUP.subprocess, 'run', return_value=result):
+                models, _ = SETUP.source_models('/fixture', source, 1)
+                self.assertEqual([m['existing'] for m in models], [existing])
+
     def test_acp_and_gemini_source_models_never_call_native_discover_models(self):
         for choice in ('mistral_vibe', 'kimi_acp', 'antigravity_acp'):
             with self.subTest(choice=choice):
                 source = dict(choice=choice, provider_id=choice, rows=[])
-                with patch.object(
-                    SETUP,
-                    'native_discover_models',
-                    side_effect=AssertionError('ACP must not call native_discover_models'),
-                ):
-                    rows, origin = SETUP.source_models('/fixture/masc', source, 10)
-                self.assertGreater(len(rows), 0)
-                self.assertIn('ACP model catalog', origin)
+                response = dict(models=[dict(id='provider.binding', api_name='wire', max_context=37,
+                                             supports_tools=True, supports_streaming=False)])
+                with patch.object(SETUP, 'native_discover_models', side_effect=AssertionError), \
+                        patch.object(SETUP.subprocess, 'run', return_value=subprocess.CompletedProcess(
+                            [], 0, json.dumps(response), '')) as query:
+                    rows, _ = SETUP.source_models('/fixture/masc', source, 10)
+                    query.assert_called_once()
+                    self.assertEqual(query.call_args.args[0],
+                                     ['/fixture/masc', 'runtime-model-list', SETUP.OFFICIAL_CLIENTS[choice]])
+                    self.assertEqual([(r['api_name'], r['context'], r['supports_streaming']) for r in rows],
+                                     [('wire', 37, False)])
         for choice, provider_id in [
             ('gemini', 'gemini'),
             ('vertex_gemini', 'vertex_gemini'),

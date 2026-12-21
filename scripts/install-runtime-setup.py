@@ -408,8 +408,8 @@ def unmeasured_runtimes(result, selected):
 
 
 def catalog_models(binary, choice):
-    client = {'claude_code': 'claude-code', 'codex': 'codex'}.get(choice)
-    if client is None:
+    client = OFFICIAL_CLIENTS.get(choice)
+    if not binary or client is None:
         return []
     result = subprocess.run([binary, 'runtime-model-list', client], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if result.returncode:
@@ -418,17 +418,35 @@ def catalog_models(binary, choice):
         rows = json.loads(result.stdout)['models']
         if not isinstance(rows, list):
             return []
-        # The binary's client catalog owns the window: its rows are verified
-        # client metadata, so the wizard trusts the stated context as-is.
-        return [dict(id=row['id'], label=row.get('label', row['id']), context=row['max_context'],
-                     api_name=row.get('api_name') or row['id'],
-                     reasoning_effort=row.get('reasoning_effort'),
-                     supports_image_input=row.get('supports_image_input'),
-                     release=row.get('release'))
-                for row in rows if isinstance(row, dict) and model_text(row.get('id'))
-                and positive_integer(row.get('max_context'))]
+        suggestions = []
+        for row in rows:
+            if (not isinstance(row, dict) or not model_text(row.get('id'))
+                    or not positive_integer(row.get('max_context'))):
+                continue
+            model = dict(id=row['id'], context=row['max_context'],
+                         label=row['label'] if model_text(row.get('label')) else row['id'],
+                         api_name=row.get('api_name') or row['id'],
+                         reasoning_effort=row.get('reasoning_effort'),
+                         supports_image_input=row.get('supports_image_input'),
+                         release=row.get('release'))
+            if is_acp(choice):
+                # The binding ID is a menu selection, never a wire model.
+                if (not model_text(row.get('api_name')) or type(row.get('supports_tools')) is not bool
+                        or type(row.get('supports_streaming')) is not bool):
+                    continue
+                model.update(supports_tools=row['supports_tools'], supports_streaming=row['supports_streaming'],
+                             wizard_default=row.get('wizard_default') is True)
+            suggestions.append(model)
+        return suggestions
     except (ValueError, KeyError, TypeError):
         return []
+
+
+def installed_models(binary, choice):
+    rows = catalog_models(binary, choice)
+    origin = ('Installed MASC model catalog (suggestions; model response is not yet verified)' if rows
+              else 'Installed model list unavailable. Refresh or select a configured model.')
+    return rows, origin
 
 
 def model_slug(model_id):
@@ -472,10 +490,8 @@ def select_model(binary, choice, endpoint='', api_key_env='', timeout=10):
     # CLI clients answer only through the binary's client catalog; an empty
     # catalog offers nothing to guess from. HTTP connections use the native
     # discovery command, which owns the wire formats.
-    if choice in ('codex', 'claude_code'):
-        models = catalog_models(binary, choice)
-        origin = ('Installed MASC model catalog (suggestions; model response is not yet verified)' if models
-                  else 'Model list unavailable. Check account access, API credit or the running server, then refresh.')
+    if choice in OFFICIAL_CLIENTS:
+        models, origin = installed_models(binary, choice)
     else:
         source = dict(choice=choice)
         if endpoint:
@@ -507,7 +523,7 @@ def select_model(binary, choice, endpoint='', api_key_env='', timeout=10):
     context = selected['context'] if selected else None
     context_source = origin if context else None
     if context is None and choice == 'claude_code':
-        result = subprocess.run([binary, 'runtime-model-info', model, '--client', {'codex':'codex','claude_code':'claude-code'}[choice]], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        result = subprocess.run([binary, 'runtime-model-info', model, '--client', OFFICIAL_CLIENTS[choice]], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         if result.returncode == 0:
             try:
                 info = json.loads(result.stdout)
@@ -529,6 +545,8 @@ def select_model(binary, choice, endpoint='', api_key_env='', timeout=10):
                 print('Enter the documented token count using digits greater than zero, without commas or units; or q to cancel.', file=sys.stderr)
     api_model = (selected.get('api_name') or model) if selected else model
     result = dict(model=api_model, max_context=context)
+    if selected and is_acp(choice):
+        result.update(acp_capabilities(selected))
     if selected and isinstance(selected.get('reasoning_effort'), str):
         result['reasoning_effort'] = selected['reasoning_effort']
     if selected and type(selected.get('supports_image_input')) is bool:
@@ -711,6 +729,16 @@ OFFICIAL_CLIENTS = {
     'kimi_acp': 'kimi-code',
     'antigravity_acp': 'antigravity',
 }
+
+
+def is_acp(choice):
+    return choice in CHOICES and CHOICES[choice][0] == 'acp'
+
+
+def acp_capabilities(model):
+    if model.get('supports_tools') is not True or type(model.get('supports_streaming')) is not bool:
+        raise SetupError('Select an ACP model that declares tool support and streaming capability')
+    return dict(tools=True, streaming=model['supports_streaming'])
 
 
 def inventory_choice(row):
@@ -1217,7 +1245,7 @@ def prepare_connection(binary, source, credentials):
             path = official_client_path(binary, source['choice'], command)
         # Keep a configured command's spelling; runtime owns executable resolution.
         source['command'] = command if source.get('origin') == 'runtime_config' else path
-        if source['choice'] in ('mistral_vibe', 'kimi_acp', 'antigravity_acp'):
+        if is_acp(source['choice']):
             source.pop('account_home', None)
             return source
         return select_native_account(source)
@@ -1362,34 +1390,6 @@ def model_choice_label(model):
     return label + ' — ' + kind + ' ' + released + suffix
 
 
-ACP_CURATED_MODELS = {
-    'mistral_vibe': [
-        dict(id='mistral-medium-3.5', label='Mistral Medium 3.5 (Vibe 3.1.0)',
-             context=262144, supports_image_input=True,
-             supported_reasoning_efforts=['off', 'high'], default_reasoning_effort='high'),
-    ],
-    'kimi_acp': [
-        dict(id='kimi-code/k3.1-pro', label='Kimi K3.1 Pro (ACP)', context=1048576, supports_image_input=True),
-        dict(id='kimi-code/k3.1-pro-highspeed', label='Kimi K3.1 Pro Highspeed (ACP)', context=1048576, supports_image_input=True),
-        dict(id='kimi-code/k3', label='Kimi K3 (ACP)', context=1048576, supports_image_input=True),
-        dict(id='kimi-code/k3-256k', label='Kimi K3 256K (ACP)', context=262144, supports_image_input=True),
-        dict(id='kimi-code/kimi-for-coding', label='Kimi for Coding (ACP)', context=1048576, supports_image_input=True),
-        dict(id='kimi-code/kimi-for-coding-highspeed', label='Kimi for Coding Highspeed (ACP)', context=262144, supports_image_input=True),
-    ],
-    'antigravity_acp': [
-        dict(id='gemini-4-neon-medium', label='Gemini 4 Neon Medium (ACP)', context=1048576, supports_image_input=True),
-        dict(id='gemini-4-neon-high', label='Gemini 4 Neon High (ACP)', context=1048576, supports_image_input=True),
-        dict(id='gemini-4-carbon-high', label='Gemini 4 Carbon High (ACP)', context=1048576, supports_image_input=True),
-        dict(id='gemini-4-argon-high', label='Gemini 4 Argon High (ACP)', context=1048576, supports_image_input=True),
-        dict(id='gemini-4-hydrogen-high', label='Gemini 4 Hydrogen High (ACP)', context=1048576, supports_image_input=True),
-        dict(id='gemini-4-hydrogen-xhigh', label='Gemini 4 Hydrogen XHigh (ACP)', context=1048576, supports_image_input=True),
-        dict(id='claude-opus-5-5-thinking', label='Claude Opus 5.5 Thinking (ACP)', context=1000000, supports_image_input=True),
-        dict(id='claude-sonnet-5-5-thinking', label='Claude Sonnet 5.5 Thinking (ACP)', context=1000000, supports_image_input=True),
-        dict(id='gemini-3.8-flash-high', label='Gemini 3.8 Flash High (ACP)', context=1048576, supports_image_input=True),
-    ],
-}
-
-
 def source_models(binary, source, timeout, refresh=False, base_path=None):
     """One source's model list: discovery belongs to the native runtime;
     curated catalog rows lead, workspace bindings are matched onto the rest."""
@@ -1398,19 +1398,10 @@ def source_models(binary, source, timeout, refresh=False, base_path=None):
         try:
             observed, origin = refresh_codex_models(binary, source, base_path)
         except SetupError as error:
-            observed = catalog_models(binary, choice)
-            fallback = ('Installed MASC model catalog (suggestions; model response is not yet verified)' if observed
-                        else 'Model list unavailable. Check account access, API credit or the running server, then refresh.')
+            observed, fallback = installed_models(binary, choice)
             origin = str(error) + ' ' + fallback
-    elif choice in ('codex', 'claude_code'):
-        # CLI clients answer through the binary's client catalog; the wizard
-        # never drives the vendor CLI directly.
-        observed = catalog_models(binary, choice)
-        origin = ('Installed MASC model catalog (suggestions; model response is not yet verified)' if observed
-                  else 'Model list unavailable. Check account access, API credit or the running server, then refresh.')
-    elif choice in ACP_CURATED_MODELS:
-        observed = [dict(row) for row in ACP_CURATED_MODELS[choice]]
-        origin = 'Installed MASC ACP model catalog (suggestions; model response is not yet verified)'
+    elif choice in OFFICIAL_CLIENTS:
+        observed, origin = installed_models(binary, choice)
     elif choice in ('gemini', 'vertex_gemini'):
         gemini_rows = []
         if binary:
@@ -1453,7 +1444,11 @@ def source_models(binary, source, timeout, refresh=False, base_path=None):
     for model in observed:
         if model['id'] in curated_ids:
             continue
-        existing_rows = [row for row in declared_rows if row['model'] == model['id']]
+        if is_acp(choice):
+            existing_rows = [row for row in declared_rows if row['model'] == model['api_name']
+                             and row['max_context'] == model['context']]
+        else:
+            existing_rows = [row for row in declared_rows if row['model'] == model['id']]
         # A workspace declaration is relevant only in this exact connection.
         if existing_rows:
             for existing in existing_rows:
@@ -1476,7 +1471,7 @@ def source_models(binary, source, timeout, refresh=False, base_path=None):
         # Rejoin even catalog suggestions through this connection's publisher;
         # never retain evidence from an unrelated transport-compatible source.
         row['release'] = release_metadata(source, row.get('api_name') or row['id'])
-    rows.sort(key=lambda row: (not bool(row.get('existing')), not recently_released(row)))
+    rows.sort(key=lambda row: (not bool(row.get('existing')), not row.get('wizard_default'), not recently_released(row)))
     return rows, origin
 
 
@@ -1530,7 +1525,7 @@ def resolve_model_spec(source, model, timeout, binary=None, base_path=None):
             spec['reasoning_effort'] = catalog['default_reasoning_effort']
         return render(spec, binary, base_path=base_path)[0], spec
     context = model.get('context')
-    if not positive_integer(context) and binary and source.get('provider_id') and choice != 'ollama':
+    if not positive_integer(context) and binary and source.get('provider_id') and choice != 'ollama' and not is_acp(choice):
         result = subprocess.run([str(binary), 'runtime-model-info', model['id'], '--provider', source['provider_id']],
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         if result.returncode == 0:
@@ -1562,8 +1557,9 @@ def resolve_model_spec(source, model, timeout, binary=None, base_path=None):
             context = int(answer) if answer.isascii() and answer.isdigit() else None
     api_model = model.get('api_name') or model['id']
     spec = dict(choice=choice, model=api_model, max_context=context, tools=True,
-                streaming=choice in ('claude_code', 'codex',
-                                     'mistral_vibe', 'kimi_acp', 'antigravity_acp'))
+                streaming=choice in OFFICIAL_CLIENTS)
+    if is_acp(choice) and 'supports_tools' in model:
+        spec.update(acp_capabilities(model))
     if isinstance(model.get('reasoning_effort'), str):
         spec['reasoning_effort'] = model['reasoning_effort']
     if type(image_input) is bool:
@@ -1679,7 +1675,7 @@ def select_connections(binary, inventory, timeout, credentials=None, base_path=N
                 runtime_id, spec = resolve_model_spec(source, model, timeout, binary=binary, base_path=base_path)
                 if runtime_id not in selected:
                     selected.append(runtime_id)
-                    names[runtime_id] = source['label'] + ' / ' + model['id']
+                    names[runtime_id] = source['label'] + ' / ' + (model['label'] if is_acp(source['choice']) else model['id'])
                     if spec:
                         specs.append(spec)
             break

@@ -71,13 +71,21 @@ val decode : string -> node_ref option
     unused padding bits that are set, is refused. *)
 
 (** What a Node type's [load] answers for one domain id, after the type's
-    [authorize] admitted the caller. Each case says how the type's root field
-    answers for that object. *)
+    [authorize] admitted the caller. [node(id:)] answers [Found] with the
+    object, [Hidden] with [null], and [Forbidden] and [Failed] with a field
+    error.
+
+    The root field whose check [authorize] makes can answer the same id
+    differently, because it reads another store:
+    - A Task in the archive is [Found]. [tasks] reads only the backlog and
+      leaves it out; [taskInspection] finds it.
+    - A WikiPage whose file cannot be read is [Failed]. [wikiPages] reads the
+      wiki index, which holds only readable pages, and answers [null]. *)
 type 'a loaded =
-  | Found of 'a  (** The root gives this value. *)
+  | Found of 'a  (** The object the id names. *)
   | Hidden
-      (** The root answers as if there were no such object: it is absent, or
-          the root leaves it out for this reader. [node(id:)] answers [null]. *)
+      (** There is no such object, or the root leaves it out for this
+          reader. *)
   | Forbidden of string
       (** The root refuses this object with a [Forbidden] error carrying the
           message. *)

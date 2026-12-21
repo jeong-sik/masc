@@ -17712,18 +17712,34 @@ let load_task_node (live : live_ctx) task_id =
                 Graphql_node_ref.Hidden
             | Error detail -> Graphql_node_ref.Failed detail))
 
+(* [verificationRuns] and [keeperGroups] answer [Unavailable] and [node(id:)]
+   answers [Failed] for what these two readers catch. Both fields call the
+   same reader, so they catch the same exceptions. Cancellation is not a
+   store failure: it goes on to the fiber that was cancelled. *)
+let read_verification_runs live =
+  try Ok (load_verification_runs_memoized live) with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn -> Error (Printexc.to_string exn)
+
+let read_keeper_groups live =
+  try Ok (load_keeper_groups_memoized live) with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn -> Error (Printexc.to_string exn)
+
 let load_verification_run_node live verification_id =
-  loaded_of_option
-    (StringMap.find_opt verification_id
-       (load_verification_runs_memoized live).mvr_by_id)
+  match read_verification_runs live with
+  | Error detail -> Graphql_node_ref.Failed detail
+  | Ok mvr -> loaded_of_option (StringMap.find_opt verification_id mvr.mvr_by_id)
 
 let load_keeper_group_node live group =
-  let kg = load_keeper_groups_memoized live in
-  loaded_of_option
-    (match group with
-     | Graphql_node_ref.Keeper_group_ref.Named name ->
-         StringMap.find_opt name kg.mkg_named
-     | Graphql_node_ref.Keeper_group_ref.Ungrouped -> kg.mkg_ungrouped)
+  match read_keeper_groups live with
+  | Error detail -> Graphql_node_ref.Failed detail
+  | Ok kg ->
+      loaded_of_option
+        (match group with
+         | Graphql_node_ref.Keeper_group_ref.Named name ->
+             StringMap.find_opt name kg.mkg_named
+         | Graphql_node_ref.Keeper_group_ref.Ungrouped -> kg.mkg_ungrouped)
 
 let load_goal_verification_review_run_node live run_id =
   loaded_of_option (retained_review_run live ~run_id)
@@ -17877,12 +17893,8 @@ let execution =
           with
           | Error msg -> Error msg
           | Ok live ->
-              (match
-                 (try
-                    Ok (load_keeper_groups_memoized live).mkg_snapshot
-                  with exn -> Error (Printexc.to_string exn))
-               with
-               | Ok snapshot -> Ok (keeper_groups_as_snapshot snapshot)
+              (match read_keeper_groups live with
+               | Ok kg -> Ok (keeper_groups_as_snapshot kg.mkg_snapshot)
                | Error detail ->
                    Ok (keeper_groups_as_unavailable detail)))
     ; Schema.io_field "verificationRuns"
@@ -17894,17 +17906,14 @@ let execution =
           with
           | Error msg -> Error msg
           | Ok live ->
-              (match
-                 (try
-                    Ok
-                      {
-                        vr_generated_at = Masc_domain.now_iso ();
-                        vr_runs =
-                          (load_verification_runs_memoized live).mvr_runs;
-                      }
-                  with exn -> Error (Printexc.to_string exn))
-               with
-               | Ok snapshot -> Ok (verification_runs_as_snapshot snapshot)
+              (match read_verification_runs live with
+               | Ok mvr ->
+                   Ok
+                     (verification_runs_as_snapshot
+                        {
+                          vr_generated_at = Masc_domain.now_iso ();
+                          vr_runs = mvr.mvr_runs;
+                        })
                | Error detail ->
                    Ok (verification_runs_as_unavailable detail)))
     ; Schema.io_field "verificationRocq"

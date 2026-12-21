@@ -73,11 +73,11 @@ let read_schema_file () =
    operator. *)
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
     ?read_cache_stats ?keeper_costs ?runtime_probe ?tool_series ?models_metrics
-    ?allow_mutations ?variables_json ?operation_name query =
+    ?allow_mutations ?reads_keeper ?variables_json ?operation_name query =
   let response =
     Graphql_api.handle_query ~config ~caller ?read_cache_stats ?keeper_costs
       ?runtime_probe ?tool_series ?models_metrics ?allow_mutations
-      ?variables_json ?operation_name ~query ()
+      ?reads_keeper ?variables_json ?operation_name ~query ()
   in
   (match response.status with
    | `OK -> ()
@@ -6605,9 +6605,12 @@ let make_admin_caller ~narrowing () : Auth_gate.authenticated =
 
 (* [node(id:)] answers a caller the way the root field of the id's type does
    (RFC every-entity-is-a-node §3.1 points 2 and 4). A caller that root lets
-   in is let in. A caller it refuses gets the root's Forbidden message, for an
-   object that exists and for one that does not. An id that names no Node
-   object is null for every caller. *)
+   in is let in, and a missing object is null without an error. A caller it
+   refuses gets the root's Forbidden message, for an object that exists and
+   for one that does not. An id that names no Node object is null for every
+   caller. Every request carries a Keeper read judge that reads every Keeper,
+   so KeeperToolApproval's null comes from its load, not from a missing
+   judge. *)
 let test_node_answers_like_its_root () =
   with_workspace @@ fun ~base_path:_ ~config ->
   write_test_tasks config
@@ -6660,8 +6663,15 @@ let test_node_answers_like_its_root () =
         | _ -> None)
       (errors_of json)
   in
+  let run ?variables_json caller query =
+    exec_ok ~config ~caller ~reads_keeper:(Fun.const true) ?variables_json
+      query
+  in
+  let error_messages json =
+    List.map (fun e -> gql_string (gql_member "message" e)) (errors_of json)
+  in
   let node_answer caller id =
-    exec_ok ~config ~caller
+    run caller
       ~variables_json:(`Assoc [ ("id", `String id) ])
       "query Q($id: ID!) { node(id: $id) { __typename } }"
   in
@@ -6690,17 +6700,19 @@ let test_node_answers_like_its_root () =
     (fun node_type ->
       let name = Graphql_node_ref.type_name node_type in
       let id = Graphql_node_ref.encode (missing_ref node_type) in
-      let refused_root = forbidden_messages (exec_ok ~config ~caller:refused (root_query node_type)) in
+      let refused_root = forbidden_messages (run refused (root_query node_type)) in
       Alcotest.(check bool) (name ^ ": the root refuses the narrowed caller") true
         (refused_root <> []);
       let refused_node = node_answer refused id in
       Alcotest.(check (list string)) (name ^ ": node refuses as the root does")
         refused_root (forbidden_messages refused_node);
       node_is_null (name ^ ": a refused node is null") refused_node;
-      let allowed_root = forbidden_messages (exec_ok ~config ~caller:allowed (root_query node_type)) in
+      let allowed_root = forbidden_messages (run allowed (root_query node_type)) in
       let allowed_node = node_answer allowed id in
       Alcotest.(check (list string)) (name ^ ": node lets in whom the root lets in")
         allowed_root (forbidden_messages allowed_node);
+      Alcotest.(check (list string)) (name ^ ": a missing object has no error")
+        [] (error_messages allowed_node);
       node_is_null (name ^ ": a missing object is null") allowed_node)
     Graphql_node_ref.all_of_node_type;
   let existing = Graphql_node_ref.(encode (Task "root-parity-task")) in
@@ -6716,13 +6728,74 @@ let test_node_answers_like_its_root () =
     (fun (label, id) ->
       let json = node_answer refused id in
       Alcotest.(check (list string)) (label ^ ": no error") []
-        (List.map (fun e -> gql_string (gql_member "message" e)) (errors_of json));
+        (error_messages json);
       node_is_null (label ^ ": null") json)
     [ ("not Base64", "%%%")
     ; ("unused padding bits set", "VGFzazphYh==")
     ; ("KeeperGroup with another field", Base64.encode_string "KeeperGroup:other")
     ; ("a type that is not a Node", Base64.encode_string "Query:root")
     ]
+
+(* [verificationRuns] and [keeperGroups] answer [Unavailable] when their store
+   read raises. [node(id:)] answers an id of either type with a field error
+   that carries the same detail. The memo observer raises where the store
+   read starts. *)
+let test_node_fails_where_its_root_is_unavailable () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let errors_of json =
+    match gql_member "errors" json with `Null -> [] | errors -> gql_list errors
+  in
+  List.iter
+    (fun (label, root_field, unavailable, node_ref) ->
+      let failure = Failure (label ^ " store down") in
+      let raise_on observed = if String.equal observed label then raise failure in
+      let root, node =
+        Graphql_api.For_testing.with_memo_load_observer raise_on (fun () ->
+            let root =
+              exec_ok ~config
+                (Printf.sprintf "{ %s { ... on %s { detail } } }" root_field
+                   unavailable)
+            in
+            let node =
+              exec_ok ~config
+                ~variables_json:
+                  (`Assoc
+                    [ ("id", `String (Graphql_node_ref.encode node_ref)) ])
+                "query Q($id: ID!) { node(id: $id) { __typename } }"
+            in
+            (root, node))
+      in
+      let detail =
+        gql_string
+          (gql_member "detail" (gql_member root_field (gql_member "data" root)))
+      in
+      Alcotest.(check string) (label ^ ": the root names the failure")
+        (Printexc.to_string failure) detail;
+      Alcotest.(check (list string)) (label ^ ": node fails with that detail")
+        [ detail ]
+        (List.map (fun e -> gql_string (gql_member "message" e)) (errors_of node));
+      Alcotest.(check bool) (label ^ ": the failed node is null") true
+        (gql_member "node" (gql_member "data" node) = `Null))
+    [ ( "verification_runs", "verificationRuns", "VerificationRunsUnavailable",
+        Graphql_node_ref.Verification_run "any-run" )
+    ; ( "keeper_groups", "keeperGroups", "KeeperGroupsUnavailable",
+        Graphql_node_ref.Keeper_group
+          (Graphql_node_ref.Keeper_group_ref.Named "any-group") )
+    ]
+
+(* [Any_caller] lets every signed-in caller past the gate. [Query.node] alone
+   may use it, because the Node type an id names makes its root's check. *)
+let test_only_node_lets_any_caller_in () =
+  Alcotest.(check (list (pair string string)))
+    "the Any_caller rows" [ ("Query", "node") ]
+    (List.filter_map
+       (fun (parent, field, gate) ->
+         match gate with
+         | Graphql_api.Any_caller -> Some (parent, field)
+         | Graphql_api.Holds _ | Graphql_api.Owns_provider
+         | Graphql_api.Owns_keeper ->
+             None)
+       Graphql_api.field_permissions)
 
 let test_patchbay_same_count_replacement () =
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -12896,6 +12969,10 @@ let () =
             `Quick test_node_resolves_task_verification_run_keeper_group_and_auth
         ; test_case "Query.node answers each caller the way the id's root field does"
             `Quick test_node_answers_like_its_root
+        ; test_case "Query.node fails where its root answers Unavailable"
+            `Quick test_node_fails_where_its_root_is_unavailable
+        ; test_case "Query.node is the only Any_caller field"
+            `Quick test_only_node_lets_any_caller_in
         ] )
     ; ( "entityGraph"
       , [ test_case "cross-entity edges (Goal<->Task<->VerificationRun, GoalVerificationReviewRun->Goal, McpClient->KeeperGroup) and per-request memoization"

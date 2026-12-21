@@ -34,7 +34,8 @@ val record :
     The map entry is {!Graphql_hive_normalize.document}, the operation name
     and [coordinates]. The name is the request's, else the first operation's
     in the document, else ["anonymous"] ([usage.js:179-180]). The operation
-    is [ok] when [errors_total] is [0].
+    is [ok] when [errors_total] is [0]. Hive takes [errorsTotal] up to
+    {!max_errors_total}; a larger count is sent as that bound.
 
     The map key is the SHA-1 hex of the entry itself (normalized text, name
     and sorted coordinates). The reference client hashes the document AST
@@ -44,6 +45,7 @@ val record :
     joins an operation to its map entry. *)
 
 val timestamp_ms : record -> int
+val max_errors_total : int
 
 val record_bytes : record -> int
 (** An upper bound on what the record adds to {!body}: its operation and its

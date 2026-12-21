@@ -299,6 +299,28 @@ let test_no_token_waits () =
   Alcotest.check ints "sent" [ 1 ] (last_sent hive)
 ;;
 
+(* A batch stays under Hive's 15 MB: the sender cuts it before it would
+   need a 413. Each record here holds about 1 MB of coordinates. *)
+let test_batch_stays_under_the_report_limit () =
+  let hive, reporter = make () in
+  let big id =
+    some
+      (Report.record ~request_operation_name:None ~document
+         ~coordinates:(List.init 100 (fun i -> Printf.sprintf "Query.f%d_%s" i (String.make 10_000 'x')))
+         ~timestamp_ms:id ~duration_ns:1 ~errors_total:0 ~client:None)
+  in
+  List.iter (fun id -> R.add reporter (big id)) (range 1 20);
+  R.tick reporter;
+  R.tick reporter;
+  match hive.sent with
+  | [ first; second ] ->
+    Alcotest.(check bool) "cut into two batches in order" true
+      (List.length first > 1 && first @ second = range 1 20);
+    Alcotest.(check bool) "first body under the limit" true
+      (String.length (Report.body (List.map big first)) <= Report.max_report_bytes)
+  | sent -> Alcotest.failf "%d requests" (List.length sent)
+;;
+
 let test_report_shape () =
   let other =
     some
@@ -321,7 +343,9 @@ let test_report_shape () =
      Alcotest.(check string) "client" {|{"name":"masc-dashboard","version":"abc"}|}
        (Yojson.Safe.to_string (member "client" (member "metadata" op)));
      Alcotest.(check bool) "not ok" false
-       (Yojson.Safe.Util.to_bool (member "ok" (member "execution" op)))
+       (Yojson.Safe.Util.to_bool (member "ok" (member "execution" op)));
+     Alcotest.(check (list string)) "no other keys"
+       [ "operationMapKey"; "timestamp"; "execution"; "metadata" ] (Yojson.Safe.Util.keys op)
    | _ -> Alcotest.fail "operations");
   let unnamed =
     match Graphql_parser.parse "{ ping }" with
@@ -344,6 +368,16 @@ let test_report_shape () =
           ~duration_ns:1 ~errors_total:0 ~client:None));
   Alcotest.(check string) "document name" "Q" (entry_name (record 1));
   Alcotest.(check string) "anonymous" "anonymous" (entry_name (make_unnamed None));
+  let many_errors =
+    some
+      (Report.record ~request_operation_name:None ~document ~coordinates:[ "Query.ping" ]
+         ~timestamp_ms:1 ~duration_ns:1 ~errors_total:70_000 ~client:None)
+  in
+  (match Yojson.Safe.from_string (Report.body [ many_errors ]) |> member "operations" with
+   | `List [ op ] ->
+     Alcotest.(check int) "errorsTotal bound" Report.max_errors_total
+       (Yojson.Safe.Util.to_int (member "errorsTotal" (member "execution" op)))
+   | _ -> Alcotest.fail "one operation");
   Alcotest.(check string) "request name" "R" (entry_name (make_unnamed (Some "R")));
   (* Same document, another [!] set: two entries, two keys. *)
   let keys rs =
@@ -387,6 +421,8 @@ let () =
             test_send_that_raises_returns_the_batch
         ; Alcotest.test_case "no token waits" `Quick test_no_token_waits
         ; Alcotest.test_case "shutdown sends once unless stopped or after 429" `Quick test_shutdown
+        ; Alcotest.test_case "a batch stays under the report limit" `Quick
+            test_batch_stays_under_the_report_limit
         ] )
     ; "report", [ Alcotest.test_case "body shape" `Quick test_report_shape ]
     ]

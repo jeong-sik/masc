@@ -425,11 +425,8 @@ Section Calls.
     | run :: rest => drain rest (combine run acc)
     end.
 
-  Definition gather (keys : list nat) (table : index) :=
+  Definition gather_runs (keys : list nat) (table : index) :=
     drain (fold_left (enqueue table) keys []) [].
-
-  Lemma gather_empty : forall keys, gather keys Slots.Empty = [].
-  Proof. unfold gather. induction keys; [reflexivity|assumption]. Qed.
 
   Definition selected (prior run : list node) :=
     exists p, run = filter p prior.
@@ -494,9 +491,9 @@ Section Calls.
       apply filter_ext. intro x. destruct (p x), (q x); reflexivity.
   Qed.
 
-  Lemma gather_fold :
+  Lemma gather_runs_fold :
     forall publish prior table keys, ordered prior -> valid publish prior table ->
-    gather keys table = fold_left (add_posting table) keys [].
+    gather_runs keys table = fold_left (add_posting table) keys [].
   Proof.
     intros publish prior table keys Ho Hv.
     assert (H : forall levels, Forall (selected prior) levels ->
@@ -514,12 +511,12 @@ Section Calls.
     apply (H [] (Forall_nil _)).
   Qed.
 
-  Theorem gather_exact :
+  Theorem gather_runs_exact :
     forall publish prior table keys, ordered prior -> valid publish prior table ->
-      gather keys table = filter (fun x => existsb (carries (publish x)) keys) prior.
+      gather_runs keys table = filter (fun x => existsb (carries (publish x)) keys) prior.
   Proof.
     intros publish prior table keys Horder Hvalid.
-    rewrite (gather_fold _ _ _ _ Horder Hvalid).
+    rewrite (gather_runs_fold _ _ _ _ Horder Hvalid).
     assert (H : forall selected,
       fold_left (add_posting table) keys (filter selected prior) =
       filter (fun x => selected x || existsb (carries (publish x)) keys) prior).
@@ -529,6 +526,101 @@ Section Calls.
         rewrite combine_union, Hvalid, union_filters, IH by assumption.
         apply filter_ext. intro x. destruct (selected x), (carries (publish x) key); reflexivity. }
     specialize (H (fun _ => false)). rewrite filter_false in H. exact H.
+  Qed.
+
+  (** Only remember subscriptions with an actual posting. Repeated claims
+      on an ancestor should never re-merge the same candidates.
+      The visited flags belong to this query, never to the shared index. *)
+  Fixpoint active (keys : list nat) (table : index)
+      (seen : Slots.t bool) (acc : list nat) : list nat :=
+    match keys with
+    | [] => acc
+    | key :: rest =>
+        if Slots.get false key 0 seen then active rest table seen acc else
+        match Slots.get [] key 0 table with
+        | [] => active rest table seen acc
+        | _ :: _ => active rest table
+            (Slots.change false key 0 (fun _ => true) seen) (key :: acc)
+        end
+    end.
+
+  Theorem active_exact :
+    forall keys table seen acc k,
+      In k (active keys table seen acc) <->
+      In k acc \/ (In k keys /\ Slots.get [] k 0 table <> [] /\ Slots.get false k 0 seen = false).
+  Proof.
+    intros keys table. induction keys as [|key rest IH]; intros seen acc k; [simpl; tauto|].
+    cbn [active]. destruct (Slots.get false key 0 seen) eqn:Hseen.
+    - rewrite IH. cbn [In]. destruct (Nat.eq_dec key k) as [->|H].
+      + rewrite Hseen. intuition discriminate.
+      + tauto.
+    - destruct (Slots.get [] key 0 table) as [|x xs] eqn:Hget.
+      + rewrite IH. cbn [In]. destruct (Nat.eq_dec key k) as [->|H].
+        * rewrite Hget. tauto.
+        * tauto.
+      + rewrite IH, Slots.get_change. cbn [In].
+        destruct (Nat.eqb_spec k key) as [->|H].
+        * rewrite Hget, Hseen. intuition discriminate.
+        * intuition congruence.
+  Qed.
+
+  Lemma active_unique : forall keys table seen acc,
+    NoDup acc -> (forall k, In k acc -> Slots.get false k 0 seen = true) ->
+    NoDup (active keys table seen acc).
+  Proof.
+    intros keys table. induction keys as [|key rest IH]; intros seen acc Hdup Hseen; [assumption|].
+    cbn [active]. destruct (Slots.get false key 0 seen) eqn:Hin; [auto|].
+    destruct (Slots.get [] key 0 table) as [|x xs]; [auto|].
+    apply IH.
+    - constructor; [intro H; specialize (Hseen _ H); congruence|assumption].
+    - intros k H. rewrite Slots.get_change. destruct (Nat.eqb_spec k key) as [->|Hneq];
+        [reflexivity|]. apply Hseen. destruct H; [congruence|assumption].
+  Qed.
+
+  Definition gather (keys : list nat) (table : index) :=
+    match keys with
+    | [] => []
+    | [key] => Slots.get [] key 0 table
+    | _ :: _ :: _ =>
+        match active keys table Slots.Empty [] with
+        | [] => []
+        | [key] => Slots.get [] key 0 table
+        | many => gather_runs many table
+        end
+    end.
+
+  Lemma gather_active :
+    forall keys table, gather keys table =
+    gather_runs (active keys table Slots.Empty []) table.
+  Proof.
+    intros [|key [|head rest]] table; [reflexivity| |].
+    - cbn [gather active Slots.get]. destruct (Slots.get [] key 0 table) as [|x xs] eqn:H;
+        [reflexivity|]. unfold gather_runs. cbn [fold_left]. unfold enqueue. rewrite H. reflexivity.
+    - unfold gather. destruct (active _ _ _ _) as [|k [|k' ks]]; try reflexivity.
+      unfold gather_runs. cbn [fold_left]. unfold enqueue. destruct (Slots.get [] k 0 table); reflexivity.
+  Qed.
+
+  Lemma gather_empty : forall keys, gather keys Slots.Empty = [].
+  Proof.
+    intro keys. rewrite gather_active.
+    assert (H : active keys Slots.Empty Slots.Empty [] = []).
+    { induction keys; [reflexivity|assumption]. }
+    rewrite H. reflexivity.
+  Qed.
+
+  Theorem gather_exact :
+    forall publish prior table keys, ordered prior -> valid publish prior table ->
+      gather keys table = filter (fun x => existsb (carries (publish x)) keys) prior.
+  Proof.
+    intros publish prior table keys Horder Hvalid. rewrite gather_active.
+    rewrite (gather_runs_exact _ _ _ _ Horder Hvalid).
+    apply filter_ext_in. intros x Hx. apply eq_true_iff_eq.
+    rewrite !existsb_exists. split; intros [k [Hk Htest]]; exists k; split; try assumption.
+    - apply active_exact in Hk. cbn [In] in Hk. tauto.
+    - apply active_exact. right. split; [assumption|]. split; [|reflexivity].
+      assert (Hin : In x (Slots.get [] k 0 table)).
+      { rewrite Hvalid. apply filter_In. auto. }
+      intro Hempty. rewrite Hempty in Hin. contradiction.
   Qed.
 End Calls.
 End Posting.

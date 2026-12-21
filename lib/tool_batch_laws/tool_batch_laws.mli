@@ -97,6 +97,14 @@ module Posting :
     ('a1, 'a2) scoped_node list list -> ('a1, 'a2) scoped_node list -> ('a1,
     'a2) scoped_node list
 
+  val gather_runs :
+    int list -> ('a1, 'a2) scoped_node list Slots.t -> ('a1, 'a2) scoped_node
+    list
+
+  val active :
+    int list -> ('a1, 'a2) scoped_node list Slots.t -> bool Slots.t -> int
+    list -> int list
+
   val gather :
     int list -> ('a1, 'a2) scoped_node list Slots.t -> ('a1, 'a2) scoped_node
     list

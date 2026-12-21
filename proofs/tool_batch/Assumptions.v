@@ -22,7 +22,9 @@ Print Assumptions Posting.record_valid.
 Print Assumptions Posting.combine_assoc.
 Print Assumptions Posting.carry_exact.
 Print Assumptions Posting.drain_prefix.
-Print Assumptions Posting.gather_fold.
+Print Assumptions Posting.gather_runs_fold.
+Print Assumptions Posting.active_exact.
+Print Assumptions Posting.active_unique.
 Print Assumptions Posting.gather_exact.
 Print Assumptions candidate_retained.
 Print Assumptions build_indexed_exact.

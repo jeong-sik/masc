@@ -54,7 +54,8 @@ name: PR type-check (dune build @check)
 #
 # 2026-12-21: the `graphql-schema-check` job (operator request in the GraphQL
 # Hive session; RFC the-registry-knows-who-reads-each-field §3.3). When the
-# decision script answers `graphql-schema` true, the job sends the merge
+# decision script answers `graphql-schema` true (the schema or the pinned CLI
+# in scripts/ci/hive-cli/ changes), the job sends the merge
 # commit's `schema.graphql` to Hive's `schema:check`, which compares it with
 # the schema the running server published and lists each change. Once the
 # server reports usage (the RFC's layer 3), Hive also names the operations and
@@ -477,8 +478,9 @@ jobs:
 
   graphql-schema-check:
     needs: [changes]
-    # Skipped when the schema does not change, and for a pull request from a
-    # fork: it cannot read the check token (see the 2026-12-21 header note).
+    # Skipped when neither the schema nor the pinned CLI changes, and for a
+    # pull request from a fork: it cannot read the check token (see the
+    # 2026-12-21 header note).
     if: >-
       needs.changes.outputs.graphql_schema == 'true'
       && github.event.pull_request.head.repo.full_name == github.repository
@@ -518,7 +520,9 @@ jobs:
       # version, edit package.json there and run
       # `npm install --package-lock-only --ignore-scripts`. No package in the
       # 0.70.2 tree has an install script (checked on 2026-12-21, 307
-      # packages), so none runs here.
+      # packages), so none runs here. The install-script check and every
+      # source line cited in this job hold for 0.70.2 only: a version bump
+      # checks them again.
       - name: Install the Hive CLI
         working-directory: scripts/ci/hive-cli
         shell: bash

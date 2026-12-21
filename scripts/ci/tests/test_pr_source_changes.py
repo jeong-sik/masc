@@ -161,8 +161,14 @@ class RadioWebInputs(unittest.TestCase):
 
 
 class GraphqlSchemaInputs(unittest.TestCase):
-    def test_only_the_root_schema_answers_true(self) -> None:
-        self.assertTrue(SOURCES.needs_graphql_schema_check(["schema.graphql"]))
+    def test_the_root_schema_and_the_pinned_cli_answer_true(self) -> None:
+        for path in (
+            "schema.graphql",
+            "scripts/ci/hive-cli/package.json",
+            "scripts/ci/hive-cli/package-lock.json",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(SOURCES.needs_graphql_schema_check([path]))
         self.assertTrue(SOURCES.needs_graphql_schema_check(["lib/x.ml", "schema.graphql"]))
 
     def test_paths_the_hive_check_does_not_send(self) -> None:
@@ -173,6 +179,8 @@ class GraphqlSchemaInputs(unittest.TestCase):
             "docs/schema.graphql",
             ".github/workflows/pr-type-check.yml",
             "scripts/ci/pr_source_changes.py",
+            "scripts/ci/hive-cli.md",
+            "scripts/ci/tests/test_pr_source_changes.py",
         ):
             with self.subTest(path=path):
                 self.assertFalse(SOURCES.needs_graphql_schema_check([path]))
@@ -262,6 +270,10 @@ class RocqAnswer(unittest.TestCase):
         merge = self.commit("schema.graphql", "type Query { ping: String }\n")
         stack = json.dumps({"number": 1, "position": 1, "size": 2})
         self.assertEqual(self.answer(merge, stack, answer="graphql-schema"), "false")
+
+    def test_a_hive_cli_bump_answers_true_for_graphql_schema(self) -> None:
+        merge = self.commit("scripts/ci/hive-cli/package.json", "{}\n")
+        self.assertEqual(self.answer(merge, answer="graphql-schema"), "true")
 
     def test_deleting_the_schema_answers_true_for_graphql_schema(self) -> None:
         self.commit("schema.graphql", "type Query { ping: String }\n")

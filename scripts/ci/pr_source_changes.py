@@ -14,9 +14,10 @@ blobless fetch of the pull request's merge commit, once per answer:
   --answer radio-web        `true` or `false`: does it need the radio
                             add-on's receiver, installer and CLI tests
                             (addons/tests/test_radio_web.py)
-  --answer graphql-schema   `true` or `false`: does `schema.graphql` change,
-                            so the Hive schema check compares it with the
-                            published schema
+  --answer graphql-schema   `true` or `false`: does `schema.graphql` or the
+                            pinned Hive CLI (scripts/ci/hive-cli/) change,
+                            so the Hive schema check compares the schema
+                            with the published one
 
 The answer goes to stdout and the reason to stderr. Any git failure exits
 non-zero, so the job goes red instead of skipping a check.
@@ -66,6 +67,8 @@ NOT_BUILD_INPUT_FILES = ("CHANGELOG.md",)
 # and validates Relay queries against the root GraphQL schema.
 DASHBOARD = "dashboard/"
 GRAPHQL_SCHEMA = "schema.graphql"
+# The package files that pin the Hive CLI the schema check runs.
+HIVE_CLI = "scripts/ci/hive-cli/"
 # The Rocq verifier reads the proof sources and its own scripts under proofs/,
 # the committed extractions under lib/ (every base in proofs/suites.tsv ends
 # in `_laws`) and its tests. The workflow that defines the job and this script
@@ -178,11 +181,12 @@ def needs_radio_web_check(paths: Iterable[str]) -> bool:
 
 
 def needs_graphql_schema_check(paths: Iterable[str]) -> bool:
-    """The Hive check sends `schema.graphql` and nothing else, so only that
-    file decides. A change to the workflow or to this script does not run it:
-    the check reads the operator's Hive target, and a pull request that
-    leaves the schema alone has nothing to compare."""
-    return any(path == GRAPHQL_SCHEMA for path in paths)
+    """The Hive check sends `schema.graphql` and nothing else, so that file
+    decides, and so does the CLI that sends it: a CLI bump runs the check
+    once, so a renamed flag fails there and not on the next schema change.
+    A change to the workflow or to this script does not run it: the check
+    reads the operator's Hive target."""
+    return any(path == GRAPHQL_SCHEMA or path.startswith(HIVE_CLI) for path in paths)
 
 
 def _field(value: object, name: str) -> object:

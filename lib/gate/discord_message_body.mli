@@ -17,6 +17,6 @@ val read : Yojson.Safe.t -> t * Yojson.Safe.t list
     Keep the attachment objects at the wire boundary. Only [t] is safe to
     forward as rich content, since the wire objects include signed URLs. *)
 
-(** Message component fields shared with {!Discord_question}. *)
+(** Aliases of {!Discord_components} used when decoding messages. *)
 val components_v2 : int
 val text_display : int

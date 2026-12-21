@@ -1,22 +1,10 @@
 (* Components V2 limits and wire discriminants. Rows and text displays
    count towards the total. A select's options do not count as children. *)
-let components_v2 = Discord_message_body.components_v2
-let max_components = 40
-let max_buttons = 5
+open Discord_components
+let components_v2 = Discord_components.components_v2
 let max_options = 25
 let id_limit = 100
-let button_limit = 80
 let option_limit = 100
-let text_limit = 4000
-let row_type = 1
-let button_type = 2
-let select_type = 3
-let input_type = 4
-let display_type = Discord_message_body.text_display
-let label_type = 18
-let overflow_type = 25
-let action_type = 26
-let max_actions = 8
 let component_click = 3
 let modal_submit = 5
 
@@ -27,12 +15,11 @@ let write_label = "글로 답하기"
 let modal_id = "masc_ask_modal"
 let input_id = "masc_answer"
 let id parts = String.concat ":" parts
-let fits n s = String.trim s <> "" && String_util.utf8_length s <= n
+let fits n s = String.trim s <> "" && String_util.is_valid_utf8 s && String_util.utf8_length s <= n
 let valid_part s = fits id_limit s && not (String.contains s ':')
 
 let component kind fields = `Assoc (("type", `Int kind) :: fields)
 let row children = component row_type [ "components", `List children ]
-let display text = component display_type [ "content", `String text ]
 let button custom_id label =
   component button_type
     [ "custom_id", `String custom_id; "style", `Int 2; "label", `String label ]
@@ -56,7 +43,6 @@ let layout ~multiple ~free_text ~labels =
 type t = { content : string; controls : Yojson.Safe.t list }
 let body t = t.content
 let components t = display t.content :: t.controls
-let fields_of elements = [ "flags", `Int components_v2; "components", `List elements ]
 let fields t = fields_of (components t)
 
 (* Discord counts every Text Display in one message together. *)

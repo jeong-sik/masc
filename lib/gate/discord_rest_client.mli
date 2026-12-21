@@ -435,6 +435,23 @@ val upload_filename : upload -> string
 val upload_media_type : upload -> string
 val upload_byte_size : upload -> int
 
+type document
+(** One validated Components V2 Create Message request. No token is
+    captured. Repeated attempts reuse its destination, payload and nonce. *)
+
+val prepare_document :
+  channel_id:string -> ?reply_to_message_id:string ->
+  uploads:(string * upload) list ->
+  Discord_document.t -> (document, string) result
+(** Check the destination, allowed mentions and ordered uploads before
+    attempting delivery. No HTTP request is made. *)
+
+val post_document :
+  authorize:(unit -> bool) -> ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  token:string -> document -> (string, error) result
+(** One JSON or multipart POST. The same request may be retried after an
+    explicit rate-limit response, subject to fresh authorization. *)
+
 val send_files :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
@@ -623,6 +640,11 @@ type upload_build_error =
   | Boundary_in_payload
     (** The boundary's delimiter ["--" ^ boundary] occurs inside the JSON
         payload or a file, where it would end the part early. *)
+
+val build_document_request :
+  token:string -> boundary:boundary -> document ->
+  (string * (string * string) list * string, upload_build_error) result
+(** Render a prepared request. A JSON-only message ignores [boundary]. *)
 
 val build_upload_request :
   token:string ->

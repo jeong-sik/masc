@@ -558,3 +558,72 @@ Proof.
   pose proof (no_receipt_without_silence parts).
   destruct (receipt_of parts) as [| |[]]; simpl; intuition discriminate.
 Qed.
+
+(** Discord Components V2. A presentation may contain links or client-side
+    disclosures. Only a question issued by the host has a response path.
+    The decoder distinguishes a link from a callback before admission. *)
+Inductive component_slot :=
+| At_root | In_container | In_fold | In_section | As_accessory | In_row | In_menu.
+Inductive component_kind :=
+| Action_row | Section_layout | Text_display | Thumbnail | Media_gallery | File_display
+| Separator | Container | Collapsible | Overflow | Link_button | Link_item
+| Callback | Unsupported.
+
+Definition can_place (slot : component_slot) (node : component_kind) : bool :=
+  match node with
+  | Callback | Unsupported => false
+  | Action_row | Section_layout | Media_gallery | File_display | Separator =>
+    match slot with At_root | In_container | In_fold => true | _ => false end
+  | Text_display =>
+    match slot with At_root | In_container | In_fold | In_section => true | _ => false end
+  | Container => match slot with At_root => true | _ => false end
+  | Collapsible => match slot with At_root | In_container => true | _ => false end
+  | Thumbnail => match slot with As_accessory => true | _ => false end
+  | Link_button | Overflow =>
+    match slot with As_accessory | In_row => true | _ => false end
+  | Link_item => match slot with In_menu => true | _ => false end
+  end.
+
+Theorem presentation_without_callbacks slot :
+  can_place slot Callback = false /\ can_place slot Unsupported = false.
+Proof. split; reflexivity. Qed.
+
+Theorem links_in_controls slot :
+  (can_place slot Link_button = true <-> slot = As_accessory \/ slot = In_row) /\
+  (can_place slot Link_item = true <-> slot = In_menu).
+Proof. destruct slot; simpl; intuition discriminate. Qed.
+
+Theorem top_level_groups slot :
+  (can_place slot Container = true <-> slot = At_root) /\
+  (can_place slot Collapsible = true <-> slot = At_root \/ slot = In_container).
+Proof. destruct slot; simpl; intuition discriminate. Qed.
+
+Theorem section_shape node :
+  (can_place In_section node = true <-> node = Text_display) /\
+  (can_place As_accessory node = true <->
+     node = Thumbnail \/ node = Link_button \/ node = Overflow).
+Proof. destruct node; simpl; intuition discriminate. Qed.
+
+(** Child slots strictly decrease in rank. No accepted path can cycle,
+    including through containers, menus or disclosure items. *)
+Definition parent_for (slot : component_slot) : option component_kind :=
+  match slot with
+  | At_root => None
+  | In_container => Some Container | In_fold => Some Collapsible
+  | In_section | As_accessory => Some Section_layout
+  | In_row => Some Action_row | In_menu => Some Overflow
+  end.
+
+Definition slot_rank (slot : component_slot) : nat :=
+  match slot with
+  | At_root => 4 | In_container => 3 | In_fold => 2
+  | In_section | As_accessory | In_row => 1 | In_menu => 0
+  end.
+
+Theorem decreasing_layout_rank slot child parent :
+  parent_for child = Some parent -> can_place slot parent = true ->
+  slot_rank child < slot_rank slot.
+Proof.
+  destruct child; simpl; intros E; try discriminate; inversion E; subst;
+    destruct slot; simpl; try discriminate; intros _; repeat constructor.
+Qed.

@@ -198,3 +198,30 @@ type reply_receipt =
 | Reply_failed of failed_reply
 
 val record_part : reply_receipt -> effect_evidence -> reply_receipt
+
+type component_slot =
+| At_root
+| In_container
+| In_fold
+| In_section
+| As_accessory
+| In_row
+| In_menu
+
+type component_kind =
+| Action_row
+| Section_layout
+| Text_display
+| Thumbnail
+| Media_gallery
+| File_display
+| Separator
+| Container
+| Collapsible
+| Overflow
+| Link_button
+| Link_item
+| Callback
+| Unsupported
+
+val can_place : component_slot -> component_kind -> bool

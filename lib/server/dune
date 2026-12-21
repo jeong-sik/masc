@@ -160,6 +160,7 @@
   masc.runtime_concurrency_laws
   masc.runtime_toml_namespace
   masc.graphql_hive_settings
+  masc.graphql_hive_publish
   masc.model_inference_metrics
   masc.auth
   masc.json_field

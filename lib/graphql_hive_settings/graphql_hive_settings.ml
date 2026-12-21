@@ -25,8 +25,26 @@ module Target = struct
   let to_string t = t
 end
 
+module Http_url = struct
+  type t = string
+
+  (* The token goes in a header, so it travels only over TLS. Plain http
+     is for a registry on this machine: a local Hive or a test server. *)
+  let parse text =
+    let uri = Uri.of_string text in
+    match Uri.scheme uri, Uri.host uri with
+    | Some "https", Some host when String.length host > 0 -> Some text
+    | Some "http", Some host when Host_address.is_loopback_host host -> Some text
+    | Some _, Some _ | Some _, None | None, Some _ | None, None -> None
+  ;;
+
+  let to_string t = t
+end
+
 type key =
+  | Registry_url
   | Publish_retry_seconds
+  | Publish_timeout_seconds
   | Usage_interval_seconds
   | Usage_buffer_records
   | Usage_timeout_seconds
@@ -36,7 +54,9 @@ type key =
 [@@deriving enumerate]
 
 let key_name = function
+  | Registry_url -> "registry_url"
   | Publish_retry_seconds -> "publish_retry_seconds"
+  | Publish_timeout_seconds -> "publish_timeout_seconds"
   | Usage_interval_seconds -> "usage_interval_seconds"
   | Usage_buffer_records -> "usage_buffer_records"
   | Usage_timeout_seconds -> "usage_timeout_seconds"
@@ -48,6 +68,7 @@ let key_name = function
 type problem =
   | Missing
   | Not_positive_integer
+  | Not_http_url
 
 type key_problem =
   { key : key
@@ -58,7 +79,11 @@ type 'a feature =
   | On of 'a
   | Off of key_problem * key_problem list
 
-type publish = { retry_seconds : int }
+type publish =
+  { registry_url : Http_url.t
+  ; retry_seconds : int
+  ; timeout_seconds : int
+  }
 
 type usage =
   { interval_seconds : int
@@ -120,10 +145,24 @@ let positive entries key : int read =
       | Otoml.TomlInlineTable _ ) -> Error ({ key; problem = Not_positive_integer }, [])
 ;;
 
+let http_url entries key : Http_url.t read =
+  let refused = Error ({ key; problem = Not_http_url }, []) in
+  match List.assoc_opt (key_name key) entries with
+  | None -> Error ({ key; problem = Missing }, [])
+  | Some (Otoml.TomlString text) -> Option.fold ~none:refused ~some:Result.ok (Http_url.parse text)
+  | Some
+      ( Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
+      | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+      | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ | Otoml.TomlTable _
+      | Otoml.TomlInlineTable _ ) -> refused
+;;
+
 let publish entries =
   feature
-    (let+ retry_seconds = positive entries Publish_retry_seconds in
-     { retry_seconds })
+    (let+ registry_url = http_url entries Registry_url
+     and+ retry_seconds = positive entries Publish_retry_seconds
+     and+ timeout_seconds = positive entries Publish_timeout_seconds in
+     { registry_url; retry_seconds; timeout_seconds })
 ;;
 
 let usage entries =
@@ -205,6 +244,7 @@ let problem_line ~feature { key; problem } =
     match problem with
     | Missing -> "is missing"
     | Not_positive_integer -> "is not a positive integer"
+    | Not_http_url -> "is not an https URL with a host, or an http URL to this machine"
   in
   Printf.sprintf "%s %s; Hive %s is off" (dotted (key_name key)) what feature
 ;;

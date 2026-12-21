@@ -1884,7 +1884,9 @@ read_timeout_sec = 15.0
 # never here. Every value below is an example:
 # [graphql_hive]
 # target = "<target UUID>"
+# registry_url = "https://api.graphql-hive.com/graphql"
 # publish_retry_seconds = 300
+# publish_timeout_seconds = 55
 # usage_interval_seconds = 60
 # usage_buffer_records = 50000
 # usage_timeout_seconds = 10

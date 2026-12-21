@@ -388,6 +388,106 @@ let load_graphql_hive_settings ~base_path =
     (Graphql_hive_settings.problems settings)
 ;;
 
+(* The [hive_registry] record a publish used: a file's snapshot or a
+   1Password reference. Another record means the operator changed it. *)
+let same_install_record a b =
+  match a, b with
+  | Install_secret_store.Local a, Install_secret_store.Local b ->
+    Fs_compat.equal_owned_regular_file_snapshot a b
+  | Install_secret_store.One_password a, Install_secret_store.One_password b ->
+    Keeper_secret_ref.One_password_ref.equal a b
+  | Install_secret_store.Local _, Install_secret_store.One_password _
+  | Install_secret_store.One_password _, Install_secret_store.Local _ -> false
+;;
+
+let read_hive_registry_token ~base_path () =
+  match Install_secret_store.read ~base_path Install_secret_store.Hive_registry with
+  | Install_secret_store.Value { value; source } ->
+    Graphql_hive_publisher.Token { value; stamp = source }
+  | Install_secret_store.Not_configured { record; place } ->
+    Graphql_hive_publisher.No_token
+      (Printf.sprintf
+         "%s is not configured in %s"
+         (Install_secret_store.record_name record)
+         place)
+  | Install_secret_store.Read_failed { reason; _ } -> Graphql_hive_publisher.No_token reason
+;;
+
+let log_hive_publish_status status =
+  let line = "graphql_hive: schema " ^ Graphql_hive_publisher.status_to_string status in
+  match status with
+  | Graphql_hive_publisher.Stopped _ | Graphql_hive_publisher.Waiting_for_token _ ->
+    Log.Server.warn "%s" line
+  | Graphql_hive_publisher.Skipped _
+  | Graphql_hive_publisher.Published _
+  | Graphql_hive_publisher.Retrying _ -> Log.Server.info "%s" line
+;;
+
+(* RFC the-registry-knows-who-reads-each-field §3.2: once the engine is
+   ready, one daemon fiber publishes this process's SDL to the Hive target
+   and ends; a stopped publish keeps reading the record. The commit Hive
+   records is the one stamped into the binary. An unstamped binary does not
+   publish: its schema would carry no source identity. *)
+let start_graphql_hive_publish ~sw ~clock ~base_path =
+  match Graphql_hive_settings.current () with
+  | None
+  | Some Graphql_hive_settings.Absent
+  | Some (Graphql_hive_settings.Refused _)
+  | Some (Graphql_hive_settings.Configured { publish = Graphql_hive_settings.Off _; _ }) -> ()
+  | Some
+      (Graphql_hive_settings.Configured
+        { target
+        ; publish = Graphql_hive_settings.On { registry_url; retry_seconds; timeout_seconds }
+        ; _
+        }) ->
+    (match Build_identity.embedded_commit with
+     | None ->
+       Log.Server.warn "graphql_hive: schema publish off: the server binary has no stamped commit"
+     | Some commit ->
+       let post ~headers ~body =
+         Masc_http_client.request
+           ~clock
+           ~timeout_sec:(float_of_int timeout_seconds)
+           ~max_body_bytes:Graphql_hive_schema_publish.max_answer_bytes
+           ~method_:`POST
+           ~url:(Graphql_hive_settings.Http_url.to_string registry_url)
+           ~headers
+           ~body
+           ()
+       in
+       let pair_path =
+         Filename.concat
+           (Filename.concat
+              (Common.masc_dir_from_base_path ~base_path)
+              Graphql_hive_publisher.dirname)
+           Graphql_hive_publisher.pair_file_name
+       in
+       let publisher =
+         Graphql_hive_publisher.create
+           ~pair_path
+           ~target
+           ~retry_seconds
+           ~sdl:(Graphql_api.sdl ())
+           ~commit
+           ~author:("masc " ^ Build_version.current)
+           ~read_token:(read_hive_registry_token ~base_path)
+           ~same_stamp:same_install_record
+           ~post
+           ~now:(fun () -> Eio.Time.now clock)
+       in
+       Eio.Fiber.fork_daemon ~sw (fun () ->
+         (try
+            Graphql_hive_publisher.run
+              ~sleep:(Eio.Time.sleep clock)
+              ~on_status:log_hive_publish_status
+              publisher
+          with
+          | Eio.Cancel.Cancelled _ as e -> raise e
+          | exn ->
+            Log.Server.error "graphql_hive: schema publish fiber failed: %s" (Printexc.to_string exn));
+         `Stop_daemon))
+;;
+
 let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
     ~proc_mgr ~fs ?env ()
     : Mcp_server.server_state =
@@ -2342,7 +2442,11 @@ let run ~sw ~runtime_sw ~env ~address ~port ~judged ?input_base_path ?on_ready
         Eio.Fiber.fork ~sw (fun () ->
           let state = Eio.Promise.await state_promise in
           Atomic.set engine_state (Some state);
-          Eio.Promise.resolve resolve_ready state);
+          Eio.Promise.resolve resolve_ready state;
+          start_graphql_hive_publish
+            ~sw
+            ~clock:(Eio.Stdenv.clock env)
+            ~base_path:runtime_base_path);
         ready_promise)
       multi_account
   with

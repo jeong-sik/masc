@@ -4,7 +4,9 @@
     {v
     [graphql_hive]
     target = "<target UUID>"
+    registry_url = "https://api.graphql-hive.com/graphql"
     publish_retry_seconds = 300
+    publish_timeout_seconds = 55
     usage_interval_seconds = 60
     usage_buffer_records = 50000
     usage_timeout_seconds = 10
@@ -18,8 +20,9 @@
     - No table: Hive is off ({!Absent}).
     - A table whose [target] is missing or is not a UUID: every feature is off
       ({!Refused}).
-    - A feature key that is missing or is not a positive integer: that feature
-      alone is off, and its state names the key.
+    - A feature key that is missing or is not a positive integer (or, for a
+      URL key, not an https URL, or an http URL to a loopback host): that feature alone is
+      off, and its state names the key.
 
     The tokens and the CDN key are not here. They are records of the install
     store ([Install_secret_store]). *)
@@ -38,8 +41,20 @@ module Target : sig
   val to_string : t -> string
 end
 
+module Http_url : sig
+  type t = private string
+
+  val parse : string -> t option
+  (** An [https] URL with a host, or an [http] URL whose host is loopback
+      ([localhost], [127.0.0.0/8], [::1]): the token rides in a header. *)
+
+  val to_string : t -> string
+end
+
 type key =
+  | Registry_url
   | Publish_retry_seconds
+  | Publish_timeout_seconds
   | Usage_interval_seconds
   | Usage_buffer_records
   | Usage_timeout_seconds
@@ -53,6 +68,9 @@ val key_name : key -> string
 type problem =
   | Missing
   | Not_positive_integer  (** zero, negative, or not a TOML integer *)
+  | Not_http_url
+      (** not a string, or neither an https URL with a host nor an http URL
+          to a loopback host *)
 
 type key_problem =
   { key : key
@@ -65,9 +83,14 @@ type 'a feature =
       (** The first refused key of the feature and the others, in the order
           of {!key}. *)
 
-(** Layer 1 and the layer 4 upload: how often to retry and to look at the
-    [hive_registry] record again. *)
-type publish = { retry_seconds : int }
+(** Layer 1 and the layer 4 upload: where the registry answers, how often to
+    retry and to look at the [hive_registry] record again, and how long one
+    request may take. *)
+type publish =
+  { registry_url : Http_url.t
+  ; retry_seconds : int
+  ; timeout_seconds : int
+  }
 
 (** Layer 3: usage reports. *)
 type usage =

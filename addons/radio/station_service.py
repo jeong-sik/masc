@@ -13,11 +13,10 @@ import socket
 import stat
 import sys
 
-from models import directory
+from models import STATION_HANDSHAKE_TIMEOUT as HANDSHAKE_TIMEOUT, directory
 from radio_mcp import frame_limit, output_pipe, serve_frames, write_frame
 
 PROBE_TIMEOUT = 1.0
-HANDSHAKE_TIMEOUT = 5.0
 CONNECT_RETRY_SECONDS = 0.05
 MAX_CLIENTS = 8
 

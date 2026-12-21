@@ -58,6 +58,9 @@ TIMED_REST_SECONDS = 4 * 3600
 # Defaults of `request_hold_seconds` and `panel_pickup_hold_seconds` in [station].
 REQUEST_HOLD_SECONDS = 180
 PANEL_PICKUP_HOLD_SECONDS = 30
+# The station controller and decider both negotiate local IPC before exchanging work.
+# A process greeting has a separate deadline from a question during an audio tick.
+STATION_HANDSHAKE_TIMEOUT = 5.0
 # Default and longest wait for masc-radio-decide, one clock tick (RFC #60381 §6.2).
 DECIDE_TIMEOUT_SECONDS = AIR_TICK_SECONDS
 # A daily schedule repeats within 25 hours, the length of the day clocks fall back.

@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted radio recording decision laws
+;; (proofs/radio_recording).
+
+(library
+ (name masc_radio_recording_laws)
+ (public_name masc.radio_recording_laws)
+ (wrapped false))

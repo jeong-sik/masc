@@ -114,3 +114,10 @@ transactions. An end-to-end property needs a theorem relating those values.
 | `runtime_concurrency`, `turn_fsm` | [TurnDrain.coverage_iff](runtime_concurrency/Composition.v) | A skipped poll leaves the retained tail for the last read. The final count is the sum of per-invocation waits. A complete manifest also requires zero lost events and unmatched returns. |
 | `runtime_concurrency`, `server_state_product` | [Startup.readiness_barrier](runtime_concurrency/Composition.v) | Bootstrap consumes results for the current batch. Serving and completion of every required task have separate state. |
 | `runtime_concurrency`, `verification_report` | [Observation.rebound_rejects_old_answer](verification_report/Composition.v) | When a recovery notice reaches the client, a response for the old ticket cannot restore freshness. Notification delivery is an assumption. |
+
+## Radio
+
+| Decision suites | Witness | Product boundary |
+| --- | --- | --- |
+| `radio_recording`, `radio_clock` | [verified_recording_clock_song_fits](radio_recording/Composition.v) | When `RadioClockLaws.clock` starts a song whose length is the duration of the winning recording candidate selected by `RadioRecordingLaws.select_winner`, that candidate is playable, non-excluded, has positive duration, and finishes by the clock deadline. |
+| `radio_recording`, `shadow_comparison` | [recording_shadow_accepted_iff](radio_recording/Composition.v) | A shadow comparison over `RadioRecordingLaws.select_winner` accepts iff the recorded verdict equals a fresh replay and either agrees with the observed verdict or carries a nonempty explanation. [recording_shadow_accepted_sound](radio_recording/Composition.v) witnesses that any accepted `Some v` comes from a playable, non-excluded, measured candidate. |

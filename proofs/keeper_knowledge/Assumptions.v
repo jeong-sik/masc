@@ -40,3 +40,8 @@ Print Assumptions Composition.goal_in_effect.
 Print Assumptions Composition.goal_reopened.
 Print Assumptions Composition.task_verdict.
 Print Assumptions Composition.operator_cancel.
+Print Assumptions Composition.closed_answer.
+Print Assumptions Composition.goal_answer.
+Print Assumptions Composition.approved_answer.
+Print Assumptions Composition.cancelled_answer.
+Print Assumptions Composition.agent_cancel.

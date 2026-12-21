@@ -89,25 +89,18 @@ val apply_trigger_policy :
     the workspace its [auth.test] named at start. *)
 type gateway_app = { keeper_name : string; team_id : string; bot_token : string }
 
-(** Whether a guest walk runner answers the guest inboxes of this process. *)
+(** Whether a guest walk runner runs in this process, as the runner sets
+    it ({!Server_slack_guest_runner.start}). *)
 type guest_runner =
-  | Not_running
-      (** No runner started, or the one that did has stopped. A guest's
-          message is still written and ACKed, and the guest is told, once
-          per row, that the Keeper cannot answer now
-          ({!Server_slack_guest_notice.Cannot_answer}). The row waits for
-          the next start of a runner, which drains it. *)
+  | Not_running  (** No runner started, or the one that did has stopped. *)
   | Running of (engine_name:string -> unit)
       (** Asks the runner to look at the inbox of the Keeper of
-          [engine_name] again. Returns at once: Slack waits for the ACK. *)
+          [engine_name] again. Returns at once. *)
 
 val guest_runner : guest_runner Atomic.t
-(** [Not_running] until the server's runner is made
-    ({!Server_slack_guest_runner.start}), and again once it stops. Read
-    each time the gateway ACKs a guest's message, after its [received] row
-    is durable. [Running] is woken for a new row, and for a duplicate event
-    of a row already written, since the write or the wake of that row may
-    have failed after the row landed. *)
+(** [Not_running] until the server's runner is made, and again once it
+    stops. The gateway writes no guest inbox row: a guest's message enters
+    the Keeper's chat queue ({!submit_event}). *)
 
 (** Why {!send_reply} did not send. *)
 type reply_failure =
@@ -235,9 +228,10 @@ module For_testing : sig
     clock:_ Eio.Time.clock -> base_dir:string -> Slack_gateway_state.slack_event ->
     (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
   (** A person's channel thread reply the trigger policy left to the host:
-      a turn in a thread the Keeper joined; the guest inbox for a guest in a
-      thread a guest called; ambient otherwise. [post_ephemeral] catches
-      what the writer is told, as in {!submit_event}. *)
+      a turn in a thread the Keeper joined or this app's bot opened, whoever
+      writes it; ambient otherwise, where no guest is taken.
+      [post_ephemeral] catches what the writer is told, as in
+      {!submit_event}. *)
 
   val suggested_prompts_for_keeper :
     keeper_name:string ->

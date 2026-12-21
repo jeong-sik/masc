@@ -1404,7 +1404,9 @@ let tell_sender ~ingress ~post_ephemeral ~keeper_name ~channel_id ~thread_ts ~ev
       keeper_name event_id (Connector_ingress_lane.submit_error_to_string error)
 
 (* ---------------------------------------------------------------- *)
-(* Slack guests (RFC a-keeper-answers-its-slack-guests §3.1, §3.2)   *)
+(* Slack guests: where the gate judges them (RFC                     *)
+(* a-slack-guest-speaks-in-the-keepers-chat-queue §3.1) and what the  *)
+(* guest walk runner posts with (RFC a-keeper-answers-its-slack-guests) *)
 (* ---------------------------------------------------------------- *)
 
 type guest_runner =
@@ -1509,8 +1511,8 @@ let judge_reaction ~(app : gateway_app) ~team_id ~user_directory ~clock ~base_di
          channel_id user_id;
        ignored Gw.Sender_unjudged
      | Slack_user_kind.Person { team_id = reactor_team_id } ->
-       (* The path that takes no guest and tells nothing: the guest inbox
-          holds messages, and a notice for an emoji is noise. *)
+       (* The path that takes no guest and tells nothing: a guest calls the
+          Keeper by writing to it, and a notice for an emoji is noise. *)
        (match
           Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Ambient ~tell:ignore ~text:None
             ~keeper_name ~channel_id ~event_id:event_ts ~user_id
@@ -1780,9 +1782,15 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
     with
     | Server_slack_sender_gate.Admitted -> admit Fork_may_answer
     | Server_slack_sender_gate.Guest_admitted grant_id ->
-      Log.Server.info "Slack guest message admitted to the chat queue keeper=%s channel=%s event=%s grant=%s"
-        keeper_name channel_id event_id (Authz_types.Slack_guest_grant_id.to_string grant_id);
-      admit Queue_only
+      let receipt = admit Queue_only in
+      (match receipt with
+       | Ok Gw.Durable_accepted ->
+         Log.Server.info
+           "Slack guest message taken by the chat queue keeper=%s channel=%s event=%s grant=%s"
+           keeper_name channel_id event_id (Authz_types.Slack_guest_grant_id.to_string grant_id)
+       | Ok (Gw.Intentionally_ignored (_ : Gw.ignored_reason))
+       | Error (Gw.Retryable_refusal (_ : string)) -> ());
+      receipt
     | Server_slack_sender_gate.Turned_away { receipt; notice = _ } -> receipt
   in
   match ev with

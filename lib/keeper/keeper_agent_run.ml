@@ -460,6 +460,17 @@ let refusal_of_reason = function
   | Slack_turn_admission_laws.Authorization_uncertain -> Authz_decision.Authorization_uncertain
 ;;
 
+(* Whom a person Keeper's turn is for, before the owner check: a person on
+   a channel with a scope (none for the owner's autonomous wake), or a guest
+   of the owner, who names no person. *)
+type person_turn_start =
+  | Owner_turn of
+      { channel : Authz_types.Channel.t
+      ; stored_scope : Authz_types.Authorization_scope.t
+      ; caller : Authz_types.User_id.t option
+      }
+  | Guest_of_owner_turn
+
 let resolve_turn_walk_owner
       ~keeper_name
       ~(turn_kind : Turn_record.turn_kind)
@@ -500,9 +511,8 @@ let resolve_turn_walk_owner
          (Runtime_account_access.Turn_refused
             (Authz_keeper_turn.Denied Authz_decision.Authorization_uncertain)))
   | Runtime_account_access.Active_person_keeper { owner; keeper_id; runtime_assigned = _ } ->
-    let owner_turn channel stored_scope caller = Ok (Some (channel, stored_scope, caller)) in
-    (* [Ok None]: the turn a guest of the owner opened. It names no person. *)
-    let channel_and_caller =
+    let owner_turn channel stored_scope caller = Ok (Owner_turn { channel; stored_scope; caller }) in
+    let turn_start =
       match turn_kind, wake_reason, person_caller with
       | Turn_record.Direct, (None | Some Keeper_registry.Chat_request), Some caller ->
         owner_turn Authz_types.Channel.Direct caller.stored_scope (Some caller.user_id)
@@ -517,7 +527,7 @@ let resolve_turn_walk_owner
            owner_turn Authz_types.Channel.Direct
              (Authz_types.Pat_binding.scope Authz_types.Pat_binding.Not_pat)
              (Some person)
-         | Slack_turn_admission_laws.Run_guest_turn -> Ok None
+         | Slack_turn_admission_laws.Run_guest_turn -> Ok Guest_of_owner_turn
          | Slack_turn_admission_laws.Refuse reason -> refused_turn (refusal_of_reason reason))
       | Turn_record.Direct, Some (Keeper_registry.Proactive_tick | Keeper_registry.Woken _), _ ->
         Error
@@ -544,13 +554,13 @@ let resolve_turn_walk_owner
                 (Authz_keeper_turn.Denied
                    (Authz_decision.Channel_out_of_scope [ Authz_decision.Policy_scope ]))))
     in
-    (match channel_and_caller with
+    (match turn_start with
      | Error _ as err -> err
-     | Ok None ->
+     | Ok Guest_of_owner_turn ->
        Ok
          (Keeper_turn_driver.Person_keeper_guest_turn
             { owner; keeper_id; engine_name = keeper_name })
-     | Ok (Some (channel, stored_scope, expected_owner)) ->
+     | Ok (Owner_turn { channel; stored_scope; caller = expected_owner }) ->
        (match expected_owner with
         | Some caller_id when not (Authz_types.User_id.equal owner caller_id) ->
           Error

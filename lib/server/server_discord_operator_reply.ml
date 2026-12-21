@@ -468,7 +468,7 @@ let send_response ~sw ~root ~base_path ~actor ~operator ~resolve_origin ~is_curr
            { operator; content = request.content
            ; blocks =
                Keeper_chat_blocks.with_sent_files request.content
-                 (Option.fold ~none:[] ~some:sent_file_blocks attachments) }
+                 (Option.fold ~none:[] ~some:sent_file_blocks wire_attachments) }
          in
          let admission =
            { actor; keeper_name = request.keeper_name; chat_id = request.chat_id

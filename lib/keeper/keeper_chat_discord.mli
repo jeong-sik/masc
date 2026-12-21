@@ -105,7 +105,9 @@ val adapter_loop :
     rich message or terminal error notice. Intermediate diagnostics, discarded
     drafts and silent turns have no such result. [answer] is the turn whose
     answer text the channel received in full
-    ({!Keeper_chat_reply_draft.answer_turn}); a failed or partial send, a
+    ({!Keeper_chat_reply_draft.answer_turn}), including any table body
+    moved to a file. An optional embed failure leaves that receipt intact.
+    A failed or partial send, a
     status, a rich message alone and an error notice carry [None].
     [on_send_result] is invoked once at terminal delivery. The primary reply
     must deliver its final text or error, including any overflow, or delete

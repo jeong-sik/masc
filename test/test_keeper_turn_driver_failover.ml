@@ -7313,7 +7313,7 @@ let test_a_fenced_failure_waits_for_the_rest_its_attempt_recorded () =
       Alcotest.(check bool) "the wait is the walk's observed rest" true
         (match rotated with
          | Some (Driver.Wait_until { basis = Driver.Observed_path_rest; _ }) -> true
-         | Some (Driver.Wait_until { basis = Driver.Failure_response | Driver.Retry_floor _ | Driver.Stated_walk_wait; _ })
+         | Some (Driver.Wait_until { basis = Driver.Failure_response | Driver.Retry_floor _ | Driver.Stated_walk_wait _; _ })
          | Some (Driver.Dispatch_now _) | None -> false);
       Alcotest.(check string) "the stated reset ends the wait"
         "no provider wait" (decide ~now:(now +. 88442.0))))
@@ -7402,7 +7402,7 @@ let test_a_dated_quota_refusal_is_a_rest () =
          | Driver.Failure_response -> "failure response"
          | Driver.Observed_path_rest -> "observed rest"
          | Driver.Retry_floor _ -> "minimum retry interval"
-         | Driver.Stated_walk_wait -> "stated walk wait")
+         | Driver.Stated_walk_wait _ -> "stated walk wait")
   in
   with_runtime_config (runtime_toml_quota_lane_of [ "other.test_model" ]) (fun () ->
     Fun.protect ~finally:Runtime_quota_window.reset_for_testing (fun () ->
@@ -7513,7 +7513,7 @@ let test_seat_contention_rest_of_failure_is_non_fault_backoff () =
    | Some { Driver.release_at; waiting_on; basis = Driver.Failure_response } ->
      Alcotest.(check bool) "rest releases strictly in the future" true (release_at > now);
      Alcotest.(check string) "waiting_on identifies contended account" "acct-seat-1" waiting_on
-   | Some { Driver.basis = Driver.Observed_path_rest | Driver.Retry_floor _ | Driver.Stated_walk_wait; _ } | None ->
+   | Some { Driver.basis = Driver.Observed_path_rest | Driver.Retry_floor _ | Driver.Stated_walk_wait _; _ } | None ->
      Alcotest.fail "expected non-fault contention rest for Account_busy without deferred suffix");
   let deferred =
     Driver.For_testing.make_deferred_runtime_lane
@@ -9478,11 +9478,14 @@ let test_client_refusal_after_dated_probe () =
   let module EC = Masc.Keeper_error_classify in
   let primary = "other.test_model" and sent = "shared_a.test_model"
   and other = "shared_b.test_model" in
-  let exercise candidates continuation ~rescheduled =
+  let busy = Agent_core.Error.Api
+    (Agent_core.Retry.ServerError { status = 503; message = "down" }) in
+  let dns = Agent_core.Error.Api
+    (Agent_core.Retry.Connect_failed
+       { message = "could not resolve"; kind = Llm_provider.Http_client.Dns_failure }) in
+  let exercise ?(failure = busy) candidates continuation ~rescheduled =
     with_quota_lane_rests_reset (fun () ->
       let attempted = ref [] in
-      let busy = Agent_core.Error.Api
-        (Agent_core.Retry.ServerError { status = 503; message = "down" }) in
       let quota = Agent_core.Error.Api
           (Agent_core.Retry.RateLimited { retry_after = Some 60.; message = "limit" }) in
       let refusal = Keeper_account_refusal.core_error Client_needs_native_tools in
@@ -9503,7 +9506,7 @@ let test_client_refusal_after_dated_probe () =
           ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
             attempted := runtime_id :: !attempted;
             if String.equal runtime_id primary then attempt_without_effect (Error quota) None
-            else if String.equal runtime_id sent then attempt_without_effect (Error busy) None
+            else if String.equal runtime_id sent then attempt_without_effect (Error failure) None
             else if String.equal runtime_id other then attempt_rejected_before_dispatch refusal
             else unexpected_candidate runtime_id)
           candidates
@@ -9531,6 +9534,8 @@ let test_client_refusal_after_dated_probe () =
   exercise [primary; other] resume ~rescheduled:true;
   exercise [sent; primary; other] resume ~rescheduled:false;
   exercise [primary; sent; other] resume ~rescheduled:false;
+  exercise ~failure:dns [primary; sent; other] resume ~rescheduled:true;
+  exercise ~failure:dns [sent; primary; other] resume ~rescheduled:true;
   exercise [primary; other] resume_chat_operation ~rescheduled:false;
   exercise [primary; other] Driver.Restart_cycle ~rescheduled:false
 ;;
@@ -10083,7 +10088,7 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
          K3's Wait_for_stated_release carries its own Stated_walk_wait rest
          while [now < release_at], and expires cleanly at [now >= release_at]. *)
       (match Driver.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"quota_lane" None with
-       | Some { Driver.release_at = r; waiting_on; basis = Driver.Stated_walk_wait } ->
+       | Some { Driver.release_at = r; waiting_on; basis = Driver.Stated_walk_wait _ } ->
          Alcotest.(check (float 0.01)) "rest release matches K3" release_at r;
          Alcotest.(check string) "rest names earliest candidate" "other.test_model" waiting_on
        | Some { Driver.basis = Driver.Failure_response | Driver.Retry_floor _ | Driver.Observed_path_rest; _ }
@@ -10158,7 +10163,7 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
           ~dispatch_snapshot:snapshot
           ~assignment_id:"quota_lane"
           ~deferred_runtime_lane:None
-          ~basis:Driver.Stated_walk_wait
+          ~basis:(Driver.Stated_walk_wait [])
       in
       Alcotest.(check bool) "Stated_walk_wait ignores serving wider sibling while dispatch unchanged"
         false (interrupt ~now);
@@ -10273,10 +10278,10 @@ let test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback () =
       in
       let rest_release_at, rest_basis =
         match Driver.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"other.test_model" None with
-        | Some { Driver.release_at; waiting_on; basis = Driver.Stated_walk_wait } ->
+        | Some { Driver.release_at; waiting_on; basis = Driver.Stated_walk_wait _ } ->
           Alcotest.(check string) "K3 rest names waiting runtime" "other.test_model" waiting_on;
           Alcotest.(check (float 0.5)) "K3 rest matches stated reset" (now +. 1800.0) release_at;
-          release_at, Driver.Stated_walk_wait
+          release_at, Driver.Stated_walk_wait []
         | Some { Driver.basis = Driver.Failure_response | Driver.Retry_floor _ | Driver.Observed_path_rest; _ } | None ->
           Alcotest.fail "K3 route must produce Stated_walk_wait rest"
       in
@@ -10355,7 +10360,7 @@ let test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback () =
       | Some (Driver.Wait_until { release_at; waiting_on = _; basis = Driver.Observed_path_rest }) ->
         Alcotest.(check bool) "after refusal, heartbeat sleeps until fallback cap" true
           (Float.compare release_at (now +. 59.0) > 0)
-      | Some (Driver.Wait_until { basis = Driver.Failure_response | Driver.Retry_floor _ | Driver.Stated_walk_wait; _ })
+      | Some (Driver.Wait_until { basis = Driver.Failure_response | Driver.Retry_floor _ | Driver.Stated_walk_wait _; _ })
       | Some (Driver.Dispatch_now _) | None ->
         Alcotest.fail "undated PaymentRequired must schedule Observed_path_rest wait"));
   (* (c) Multi-candidate lane: budget-exhausted primary skips straight to

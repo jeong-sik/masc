@@ -103,7 +103,8 @@ let rec retry_wait ~keeper_name ~dispatch_snapshot ~lane ~now ~observed =
   (* RFC-provider-path-rest §6.1 (K3): a narrowed walk whose every candidate
      was inside a provider-stated wait holds its own [release_at] while the
      dispatch snapshot is unchanged, even when a wider assignment sibling is
-     serving. Once [release_at] elapses (or the dispatch snapshot changes),
+     serving. A report can shorten this wait for the same model paths.
+     Once [release_at] elapses (or the dispatch snapshot changes),
      re-read the walk rest normally. *)
   let stated_walk_release =
     if dispatch_changed then None
@@ -113,20 +114,27 @@ let rec retry_wait ~keeper_name ~dispatch_snapshot ~lane ~now ~observed =
           ~boundary:Keeper_runtime_failure_route.Agent_core_execution
           lane.Keeper_turn_driver.failure
       with
-      | Keeper_runtime_failure_route.Wait_for_stated_release { release_at; waiting_on = _ }
+      | Keeper_runtime_failure_route.Wait_for_stated_release { release_at; waiting_on }
         when Float.compare now release_at < 0 ->
-        Some release_at
+        Some (waiting_on, release_at)
       | Keeper_runtime_failure_route.Wait_for_stated_release _
       | Keeper_runtime_failure_route.Retry_after_observed _
       | Keeper_runtime_failure_route.Rotate_now _
       | Keeper_runtime_failure_route.Exhausted_visible_alive _ -> None
   in
   match stated_walk_release with
-  | Some release_at ->
-    if Option.fold ~none:false ~some:(fun saved -> Float.compare saved release_at >= 0)
-         retry.not_before
-    then Ok Keeper_owner.Keep_retry_wait
-    else update_wait ~not_before:(Some release_at)
+  | Some (_, release_at) when Option.exists (fun saved -> Float.compare saved release_at > 0)
+                           retry.not_before ->
+    (* The checkpoint also carries a later deadline than this walk.
+       A change to the walk alone cannot retire that deadline. *)
+    Ok Keeper_owner.Keep_retry_wait
+  | Some (waiting_on, release_at) ->
+    let { Keeper_turn_driver.release_at = revised; _ } =
+      Keeper_turn_driver.stated_walk_rest ~now ~waiting_on ~release_at (Some lane)
+    in
+    if Float.compare revised now <= 0 then update_wait ~not_before:None
+    else if Option.equal Float.equal retry.not_before (Some revised) then Ok Keeper_owner.Keep_retry_wait
+    else update_wait ~not_before:(Some revised)
   | None ->
     let next_rest =
       Keeper_turn_driver.deferred_lane_rest ~keeper_name

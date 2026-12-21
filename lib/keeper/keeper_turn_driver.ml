@@ -130,6 +130,7 @@ type deferred_runtime_lane =
   ; later_runtime_ids : string list
   ; failure : Agent_core.Error.t
   ; resumed : resumed_order
+  ; stated_paths : Runtime_candidate_standing.stated_path list
   }
 
 let deferred_runtime_ids hint =
@@ -230,6 +231,7 @@ type lane_terminal_error =
   ; checkpoint_after : Agent_core.Checkpoint.t option
   ; last_composed_request : composed_request
   ; held : Keeper_runtime_walk_evidence.held list
+  ; stated_paths : Runtime_candidate_standing.stated_path list
   ; checked_waits : Keeper_runtime_walk_evidence.held list
   }
 
@@ -537,7 +539,7 @@ type wait_basis =
       ; noted_at : float
       ; floor : float
       }
-  | Stated_walk_wait
+  | Stated_walk_wait of Runtime_candidate_standing.stated_path list
 
 type next_dispatch =
   | Dispatch_now of { runtime_id : string }
@@ -749,6 +751,25 @@ let failure_deadline ~observed_at ~quota_reset_at = function
   | Wait_for_stated_release _ | Rotate_now _ | Exhausted_visible_alive _ -> None
 ;;
 
+type provider_rest =
+  { release_at : float
+  ; waiting_on : string
+  ; basis : wait_basis
+  }
+
+let stated_walk_rest ?stated_paths ~now ~waiting_on ~release_at deferred =
+  let waits =
+    match stated_paths, deferred with
+    | Some waits, _ -> waits
+    | None, Some (lane : deferred_runtime_lane) -> lane.stated_paths
+    | None, None -> []
+  in
+  let waiting_on, release_at =
+    Runtime_candidate_standing.walk_release ~now ~waiting_on ~release_at waits
+  in
+  { waiting_on; release_at; basis = Stated_walk_wait waits }
+;;
+
 (* The next dispatch after a failed turn, shared by the heartbeat cycle and
    the chat lane's deferred retry so both answer one failure the same way
    (RFC-provider-path-rest §3.1).
@@ -763,7 +784,7 @@ let failure_deadline ~observed_at ~quota_reset_at = function
    turn's route need not name what its attempts were told. An effect fence
    ends a turn as [Exhausted_visible_alive] even when the fenced attempt was a
    provider-stated quota, and that attempt has already rested its path. *)
-let next_dispatch_after_failure ?keeper_name ?failure_release_at ~spill ~now ~route ~assignment_id deferred =
+let next_dispatch_after_failure ?stated_paths ?keeper_name ?failure_release_at ~spill ~now ~route ~assignment_id deferred =
   let module Route = Keeper_runtime_failure_route in
   let observed_walk_rest () =
     match assignment_walk_rest ?keeper_name ~spill ~now assignment_id with
@@ -772,13 +793,14 @@ let next_dispatch_after_failure ?keeper_name ?failure_release_at ~spill ~now ~ro
       Some (Wait_until { release_at; waiting_on = resting_runtime_id; basis = Observed_path_rest })
   in
   match route, deferred with
-  | Route.Wait_for_stated_release { release_at; waiting_on }, (Some _ | None)
-    when Float.compare now release_at < 0 ->
-    Some (Wait_until { release_at; waiting_on; basis = Stated_walk_wait })
-  | Route.Wait_for_stated_release { release_at = _; waiting_on }, Some _ ->
-    Some (Dispatch_now { runtime_id = waiting_on })
-  | Route.Wait_for_stated_release _, None ->
-    None
+  | Route.Wait_for_stated_release { release_at; waiting_on }, _ ->
+    let { waiting_on; release_at; basis } =
+      stated_walk_rest ?stated_paths ~now ~waiting_on ~release_at deferred
+    in
+    if Float.compare now release_at < 0 then
+      Some (Wait_until { release_at; waiting_on; basis })
+    else
+      Option.map (fun _ -> Dispatch_now { runtime_id = waiting_on }) deferred
   | ( ( Route.Retry_after_observed
           { retry_class =
               ( Route.Rate_limited | Route.Hard_quota _ | Route.Provider_capacity
@@ -849,12 +871,6 @@ let next_dispatch_after_failure ?keeper_name ?failure_release_at ~spill ~now ~ro
     observed_walk_rest ()
 ;;
 
-type provider_rest =
-  { release_at : float
-  ; waiting_on : string
-  ; basis : wait_basis
-  }
-
 (* The route carries every fact the rest needs. [Hard_quota] comes only from
    the typed [PaymentRequired] and [HardQuota] constructors. An attempt whose
    tool effect was attempted, or could not be observed, is fenced, and a
@@ -862,10 +878,10 @@ type provider_rest =
    usable [retry_after] is the time the provider stated. The wait is the one
    [next_dispatch_after_failure] gives, so the rest names the time the
    heartbeat sleeps until. *)
-let provider_rest_of_failure ?failure_release_at ~spill ~now ~route ~assignment_id deferred =
+let provider_rest_of_failure ?stated_paths ?failure_release_at ~spill ~now ~route ~assignment_id deferred =
   let module Route = Keeper_runtime_failure_route in
   let rest_of_wait () =
-    match next_dispatch_after_failure ?failure_release_at ~spill ~now ~route ~assignment_id deferred with
+    match next_dispatch_after_failure ?stated_paths ?failure_release_at ~spill ~now ~route ~assignment_id deferred with
     | Some (Wait_until { release_at; waiting_on; basis }) ->
       Some { release_at; waiting_on; basis }
     | Some (Dispatch_now _) | None -> None
@@ -951,6 +967,7 @@ let restore_deferred_runtime_lane ~assignment_id ~failed_runtime_id
   ; later_runtime_ids
   ; failure
   ; resumed = Not_resumed
+  ; stated_paths = []
   }
 ;;
 
@@ -1184,15 +1201,19 @@ let attempt_runtime_candidates
     List.partition_map
       (fun candidate ->
          match
-           Runtime_candidate_standing.stated_until
+           Runtime_candidate_standing.stated_wait ~runtime_id:(runtime_id_of candidate)
              ~now ~quota_scope_of ~candidate_backpressure_of candidate
          with
          | None -> Either.Left candidate
          | Some until -> Either.Right (candidate, until))
       candidates
   in
-  let provider_wait (candidate, until) =
+  let provider_wait (candidate, (until, _)) =
     { Keeper_runtime_walk_evidence.runtime_id = runtime_id_of candidate; until }
+  in
+  let stated_paths checked_rev waiting =
+    let held = List.map (fun (_, (_, path)) -> path) waiting in
+    List.fold_left (fun acc (_, path) -> path :: acc) held checked_rev
   in
   (* The checked paths precede the uncalled suffix. On equal dates the
      standing law retains the first path. Keep both lists with that choice
@@ -1224,7 +1245,7 @@ let attempt_runtime_candidates
     = function
     | [] ->
       (match observed_overflow with
-       | Some overflow -> lane_terminal { overflow with checked_waits = List.rev checked_waits_rev }
+       | Some overflow -> lane_terminal { overflow with checked_waits = List.rev_map fst checked_waits_rev }
        | None ->
          Error
            (Agent_core.Error.Internal
@@ -1237,7 +1258,7 @@ let attempt_runtime_candidates
     (* A candidate inside a stated wait is not one the walk can go on to
        (K2): counted as remaining, it would make this attempt give up a busy
        account at once for a sibling the walk then does not call. *)
-    let callable_rest, (_ : (_ * float) list) = split_by_stated_wait rest in
+    let callable_rest, _ = split_by_stated_wait rest in
     let has_remaining_candidates =
       List.exists
         (fun remaining ->
@@ -1765,6 +1786,7 @@ let attempt_runtime_candidates
                ; last_composed_request
                ; held = []
                ; checked_waits = []
+               ; stated_paths = []
                }
            else None
        in
@@ -1772,7 +1794,20 @@ let attempt_runtime_candidates
          match check_wait with
          | None -> checked_waits_rev
          | Some until ->
-           { Keeper_runtime_walk_evidence.runtime_id = attempt_runtime_id; until } :: checked_waits_rev
+           let source =
+             match route with
+             | Keeper_runtime_failure_route.Wait_for_stated_release _ ->
+               Runtime_candidate_standing.Model_report
+             | Retry_after_observed _ | Rotate_now _ | Exhausted_visible_alive _ ->
+               Runtime_candidate_standing.Provider_date
+           in
+           let path =
+             Runtime_candidate_standing.checked_path ~now:observed_at
+               ~runtime_id:attempt_runtime_id ~until ~source ~scope:attempt_quota_scope
+               ~candidate:attempt_candidate_backpressure
+           in
+           ({ Keeper_runtime_walk_evidence.runtime_id = attempt_runtime_id; until }, path)
+           :: checked_waits_rev
        in
        let from_attempt ~held ~checked_waits lane_error =
          { origin_runtime_id = attempt_runtime_id
@@ -1783,10 +1818,11 @@ let attempt_runtime_candidates
          ; last_composed_request
          ; held
          ; checked_waits
+         ; stated_paths = []
          }
        in
        let this_candidate ?(held = []) lane_error =
-         from_attempt ~held ~checked_waits:(List.rev checked_waits_rev) lane_error
+         from_attempt ~held ~checked_waits:(List.rev_map fst checked_waits_rev) lane_error
        in
        (* A chat operation whose last callable candidate failed goes back to
           that candidate. A turn that saved a checkpoint resumes from it when
@@ -1834,6 +1870,7 @@ let attempt_runtime_candidates
            ; later_runtime_ids = []
            ; failure = error
            ; resumed = Not_resumed
+           ; stated_paths = []
            }
        in
        let earlier_send =
@@ -1928,7 +1965,7 @@ let attempt_runtime_candidates
           telemetry already published each candidate's own error. *)
        let end_on_this_candidate ~held =
          let finish attempt =
-           lane_terminal { attempt with held; checked_waits = List.rev checked_waits_rev }
+           lane_terminal { attempt with held; checked_waits = List.rev_map fst checked_waits_rev }
          in
          match observed_overflow, turn_dispatch, check_wait with
          | Some overflow, _, _ -> finish overflow
@@ -1942,7 +1979,7 @@ let attempt_runtime_candidates
            let terminal = this_candidate ~held error in
            let release =
              match next_turn_dispatch, callable_rest with
-             | Turn_not_sent, []
+             | (Turn_not_sent | Connection_not_opened _), []
                when not (tool_results_saved ())
                     && not (Keeper_runtime_failure_route.route_connection_not_opened route) ->
                release_wait ~checked_waits:terminal.checked_waits ~held
@@ -1956,7 +1993,8 @@ let attempt_runtime_candidates
                 | Keeper_runtime_failure_route.Wait_for_stated_release _ -> None
                 | Retry_after_observed _ | Rotate_now _ | Exhausted_visible_alive _ -> Some terminal
               in
-              wait_for_release ?probe_failure ~idx wait
+              let stated_paths = stated_paths checked_waits_rev waiting_rest in
+              wait_for_release ~stated_paths ?probe_failure ~idx wait
             | None ->
               defer_to_the_failed_path ();
               lane_terminal terminal)
@@ -1994,7 +2032,7 @@ let attempt_runtime_candidates
               hand-over below. *)
            let earliest =
              List.fold_left
-               (fun earliest (_, until) -> Float.min earliest until)
+               (fun earliest (_, (until, _)) -> Float.min earliest until)
                Float.infinity
                waiting
            in
@@ -2043,13 +2081,14 @@ let attempt_runtime_candidates
                    ; later_runtime_ids = List.map runtime_id_of later
                    ; failure = error
                    ; resumed = Not_resumed
+                   ; stated_paths = []
                    })
               retry_deferral
           | true, Untried_attempted, [] | true, No_untried_attempted, _ ->
             defer_to_the_failed_path ()
           | false, (Untried_attempted | No_untried_attempted), _ -> ());
          lane_terminal (this_candidate terminal_error)))
-  and wait_for_release ?probe_failure ~idx
+  and wait_for_release ~stated_paths ?probe_failure ~idx
         ((first : Keeper_runtime_walk_evidence.held), checked_waits, held) =
     let waiting_on = first.runtime_id and earliest = first.until in
     let waiting_ids = lazy (
@@ -2096,6 +2135,7 @@ let attempt_runtime_candidates
          ; later_runtime_ids
          ; failure = k3_error
          ; resumed = Not_resumed
+         ; stated_paths
          }
      | Some
          { continuation =
@@ -2139,6 +2179,7 @@ let attempt_runtime_candidates
         ; last_composed_request = Not_composed
         ; held
         ; checked_waits
+        ; stated_paths
         }
   in
   (* RFC-provider-path-rest §6.1 (K1, K3). At entry a lane with no callable
@@ -2148,7 +2189,7 @@ let attempt_runtime_candidates
   match split_by_stated_wait candidates with
   | [], waiting ->
     (match release_wait ~checked_waits:[] ~held:(List.map provider_wait waiting) with
-     | Some wait -> wait_for_release ~idx:0 wait
+     | Some wait -> wait_for_release ~stated_paths:(stated_paths [] waiting) ~idx:0 wait
      | None -> start [])
   | (_ :: _ as callable), [] -> start callable
   | (_ :: _ as callable), (_ :: _ as waiting) ->

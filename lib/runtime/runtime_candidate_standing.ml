@@ -19,29 +19,30 @@ let law_walk_start = function
   | Fresh_walk_by recorder -> L.Fresh_walk_by recorder
   | Every_mark_demotes -> L.Every_mark_demotes
 
-let path_rest purpose ~now ~scope candidate =
-  let account = Window.standing_at ~now ~scope in
+let project purpose ~now ~scope ~candidate account =
   let reset = Runtime_acp_admission.reset_at ~now ~scope candidate in
   L.ModelPool.project lt purpose now account reset
 
-let with_inputs purpose decide ~now ~quota_scope_of ~candidate_backpressure_of candidate =
-  let scope = quota_scope_of candidate in
-  let pressure = candidate_backpressure_of candidate in
+let read_cell ~now = function
+  | None -> L.empty_cell
+  | Some candidate ->
+    match Backpressure.candidate_backpressure ~now ~candidate with
+    | None -> L.empty_cell
+    | Some observed -> State.to_law_cell observed
+
+let with_reading purpose decide ~now ~quota_scope_of ~candidate_backpressure_of row =
+  let scope = quota_scope_of row in
+  let pressure = candidate_backpressure_of row in
+  let account = Option.bind scope (fun scope -> Window.standing_at ~now ~scope) in
   let rest =
     match scope, pressure with
-    | None, _ -> None
-    | Some scope, None -> Window.standing_at ~now ~scope
-    | Some scope, Some candidate -> path_rest purpose ~now ~scope candidate
+    | Some scope, Some candidate -> project purpose ~now ~scope ~candidate account
+    | None, _ | Some _, None -> account
   in
-  let cell =
-    match pressure with
-    | None -> L.empty_cell
-    | Some candidate ->
-      match Backpressure.candidate_backpressure ~now ~candidate with
-      | None -> L.empty_cell
-      | Some observed -> State.to_law_cell observed
-  in
-  decide now rest cell
+  decide ~now ~scope ~pressure ~account rest (read_cell ~now pressure)
+
+let with_inputs purpose decide =
+  with_reading purpose (fun ~now ~scope:_ ~pressure:_ ~account:_ -> decide now)
 
 (* The configured cap is clamped at this same floor. Hence its exact
    value can only matter for hard quotas. This policy never reads it on
@@ -62,7 +63,8 @@ let rate_end (limit : float L.rate_limit) =
 
 let path_release ~now ~scope ~candidate =
   let rate = Backpressure.rate_deadline ~now ~candidate ~rest_sec:rate_limit_rest_sec in
-  L.path_release lt (path_rest Display ~now ~scope candidate) rate
+  let account = Window.standing_at ~now ~scope in
+  L.path_release lt (project Display ~now ~scope ~candidate account) rate
 
 let next_path_change ~now ~scope ~candidate =
   let limits = Backpressure.rate_limits ~now ~candidate in
@@ -98,11 +100,61 @@ type 'a exact_order =
   ; held : ('a * float) list
   }
 
-(* The time the provider stated for [candidate] while it is still ahead at
-   [now]: the latest stated reset of its account or model, or the
-   end of its own usable Retry-After, whichever is later. A rest MASC chose states no time. *)
-let stated_until ~now ~quota_scope_of ~candidate_backpressure_of candidate =
-  with_inputs Admission (L.Exact.stated lt) ~now ~quota_scope_of ~candidate_backpressure_of candidate
+type stated_path =
+  { runtime_id : string
+  ; scope : Window.scope option
+  ; candidate : Backpressure.candidate option
+  ; independent : float option
+  }
+
+type release_source = Model_report | Provider_date
+
+let checked_path ~now ~runtime_id ~until ~source ~scope ~candidate =
+  let independent =
+    match source, scope, candidate with
+    | Model_report, Some account, Some pressure
+      when Option.is_some (Backpressure.antigravity_pool pressure) ->
+      L.Exact.stated lt now (Window.standing_at ~now ~scope:account) (read_cell ~now candidate)
+    | (Model_report | Provider_date), _, _ -> Some until
+  in
+  { runtime_id; scope; candidate; independent }
+
+let classify_wait ~runtime_id ~now ~scope ~pressure ~account rest cell =
+  match L.Exact.stated lt now rest cell with
+  | None -> None
+  | Some until ->
+    let independent = L.Exact.stated lt now account cell in
+    Some (until, { runtime_id; scope; candidate = pressure; independent })
+
+let stated_wait ~now ~runtime_id =
+  with_reading Admission (classify_wait ~runtime_id) ~now
+
+let stated_until ~now =
+  with_inputs Admission (L.Exact.stated lt) ~now
+
+let captured_release ~now path =
+  let current =
+    stated_until ~now ~quota_scope_of:(fun p -> p.scope)
+      ~candidate_backpressure_of:(fun p -> p.candidate) path
+  in
+  L.Publication.extend lt (L.ModelPool.active lt now path.independent) current
+
+let path_ready ~now path =
+  Option.is_none (L.ModelPool.active lt now path.independent)
+  && Option.is_none (captured_release ~now path)
+
+let walk_release ~now ~waiting_on ~release_at paths =
+  (* Recompute the winner first. Seeding the choice with the old path
+     would let a stale owner win a tie at the original deadline. *)
+  let before (_, a) (_, b) = lt a b in
+  let consider best path =
+    let at = Option.value (captured_release ~now path) ~default:now in
+    L.earlier before best (Some (path.runtime_id, at))
+  in
+  let original = waiting_on, Float.max now release_at in
+  match List.fold_left consider None paths with
+  | Some release when not (before original release) -> release
+  | Some _ | None -> original
 
 type 'a exact_split =
   { ready : 'a list

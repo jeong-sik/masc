@@ -2290,11 +2290,10 @@ class AirEngine:
                 if seg["id"] in skipped:
                     continue
                 if before_head:
-                    if seg["id"] != line["id"]:
-                        reason = self.head_cut(seg, ch, key, now, end, start, observe=True)
-                        # An unanswered invitation can still own a private wait.
-                        if reason is not None and reason != HeadCut.REPLY:
-                            continue
+                    # At a cut where the prefix plus this question cannot
+                    # fit, the whole exchange cannot have a private window.
+                    if seg["id"] != line["id"] and self.skipped_at_cut(seg, ch, key, now, end, start):
+                        continue
                     before_head = False
                 cut += seg["duration"]
                 if inserted is not None:
@@ -2591,8 +2590,14 @@ class AirEngine:
                 return started, False
         return None, missed_answer
 
-    def head_cut(self, seg: dict, ch: ChannelConfig, key: str | None, now: float, end: int,
-                 start: int, *, observe: bool = False) -> HeadCut | None:
+    def skipped_at_cut(self, seg: dict, ch: ChannelConfig, key: str | None, now: float,
+                       end: float, start: float) -> bool:
+        """Both admission steps of _next_air after any private panel hold, without side effects."""
+        return (self.head_cut(seg, ch, key, now, end, start, observe=True) is not None
+                or self.scripts.start_refused(seg, now, until=end if ch.shows else None))
+
+    def head_cut(self, seg: dict, ch: ChannelConfig, key: str | None, now: float, end: float,
+                 start: float, *, observe: bool = False) -> HeadCut | None:
         """Why `_next_air` would take this queued item off at `now`. Reads only."""
         stale_notice = self._idle_notice(seg) and (
             (self.stage_active_fn and self.stage_active_fn(ch.id, now))

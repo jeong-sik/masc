@@ -333,6 +333,12 @@
       `proofs/`, 추출한 `lib/**/*_laws.ml(i)`, `scripts/ci/tests/test_rocq_*.py`, 이 workflow 나 결정 스크립트가 바뀐 PR 은
       `rocq-proofs` 검사가 Rocq 증명과 추출 OCaml 일치를 확인한다. native stack 은 최상단에서 한 번 돈다. 다른 PR 에는 건너뜀으로 남는다
       (2026-12-18 운영자 요청).
+      `schema.graphql` 이나 고정한 Hive CLI(`scripts/ci/hive-cli/`)가 바뀐 같은 저장소 PR 에는
+      필수가 아닌 `graphql-schema-check` 검사가 돈다.
+      이 검사는 Hive `schema:check` 로 운영 서버가 올린 스키마와 견준다.
+      깨는 변경이 있으면 이 검사는 빨갛게 끝난다. 그 결과는 그 PR 의 리뷰어가 읽는다
+      (2026-12-21 운영자 요청, RFC the-registry-knows-who-reads-each-field §3.3).
+      이 검사는 native stack 의 맨 위에서 한 번 돈다. 아래 층에서는 건너뜀으로 남는다.
       일반 branch push 로는 자동 CI 를 시작하지 않는다. PR 마다 도는 검사는 운영자의 명시 요청 없이 늘리지 않는다.
       운영자가 요청한 main 최소 빌드 관측은 main push 와 30분 주기로 운영 실행 파일 3개, 전체 type-check,
       대시보드 검증·번들 빌드(`relay:check`, `typecheck`, `check:unreached`, `vite build`)를 확인하며,

@@ -1341,6 +1341,9 @@ let test_a_large_batch_leaves_a_reading_observer_connected () =
       ~journals:[ op_id, journal ] ()
   in
   Events.reader_gone events;
+  (* Text outside an open turn has no frame. *)
+  Events.publish events
+    (Events.Run_started { run_id = operation_id; thread_id = "keeper:" ^ keeper_name });
   let pieces = 2 * Sse.stream_capacity in
   for _ = 1 to pieces do
     Events.publish events (Events.Text_delta { text = "x"; response = Events.Server_text })

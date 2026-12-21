@@ -186,20 +186,28 @@ let refresh_operator_addons ~home ~executable ~base_path =
     let st = Unix.lstat path in
     st.st_kind = Unix.S_REG && st.st_uid = uid && st.st_nlink = 1 && st.st_perm = mode
   in
-  let installed () =
-    let current = Filename.concat bin "masc" in
+  let current = Filename.concat bin "masc" in
+  let releases = Filename.concat bin ".masc-releases" in
+  let active_installation () =
     let actual = Unix.realpath executable in
-    let releases = Filename.concat bin ".masc-releases" in
+    let release = Filename.dirname actual in
+    if String.equal actual current then Some actual
+    else if String.equal (Filename.dirname release) releases &&
+            String.equal (Filename.basename actual) "masc" then
+      (match Unix.realpath current with
+       | path -> if String.equal actual path then Some actual else None
+       | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None)
+    else None
+  in
+  let trusted_installation actual =
     let release = Filename.dirname actual in
     let file = Unix.lstat actual in
     let regular = file.st_kind = Unix.S_REG && file.st_uid = uid && file.st_perm land 0o022 = 0 in
-    regular && String.equal actual (Unix.realpath current) &&
+    regular &&
     (String.equal current actual ||
      (* release-dashboard-bundle.py publishes the active copy through a
         link. The directory name identifies the release receipt. *)
-     (String.equal (Filename.dirname release) releases &&
-      String.equal (Filename.basename actual) "masc" &&
-      trusted_directory releases && trusted_directory release &&
+     (trusted_directory releases && trusted_directory release &&
       let receipt = Filename.concat release "release.json" in
       let info = Unix.lstat receipt in
       info.st_kind = Unix.S_REG && info.st_uid = uid && info.st_perm land 0o022 = 0 &&
@@ -218,25 +226,29 @@ let refresh_operator_addons ~home ~executable ~base_path =
     if Filename.is_relative home || Filename.is_relative base_path
     then Ok ()
     else
-      match Unix.lstat selection with
-      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
-      | _ ->
-        if not (List.for_all trusted_directory [home; local; bin] && trusted_file selection 0o600)
-        then Error "the operator Add-on registration is not private to the installing account"
-        else if not (installed ()) then Ok ()
-        else
-          let workspace = Unix.realpath base_path in
-          let requested = In_channel.with_open_bin selection In_channel.input_all in
-          if not (String.equal requested (workspace ^ "\n")) then Ok ()
-          else if not (trusted_file program 0o700)
-          then Error "the registered operator Add-on setup must be an owner-only executable"
+      match active_installation () with
+      | None -> Ok ()
+      | Some actual ->
+        match Unix.lstat selection with
+        | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+        | _ ->
+          if not (List.for_all trusted_directory [home; local; bin] && trusted_file selection 0o600)
+          then Error "the operator Add-on registration is not private to the installing account"
           else
-            let argv = [| program; "--base-path"; workspace |] in
-            let env = [| "HOME=" ^ home; "PATH=/usr/bin:/bin"; "LANG=en_US.UTF-8" |] in
-            let input = Unix.openfile "/dev/null" [Unix.O_RDONLY; Unix.O_CLOEXEC] 0 in
-            let pid = Fun.protect ~finally:(fun () -> Unix.close input) (fun () ->
-              Unix.create_process_env program argv env input Unix.stdout Unix.stderr) in
-            wait pid
+            let workspace = Unix.realpath base_path in
+            let requested = In_channel.with_open_bin selection In_channel.input_all in
+            if not (String.equal requested (workspace ^ "\n")) then Ok ()
+            else if not (trusted_installation actual)
+            then Error "the active MASC binary or its release receipt failed verification"
+            else if not (trusted_file program 0o700)
+            then Error "the registered operator Add-on setup must be an owner-only executable"
+            else
+              let argv = [| program; "--base-path"; workspace |] in
+              let env = [| "HOME=" ^ home; "PATH=/usr/bin:/bin"; "LANG=en_US.UTF-8" |] in
+              let input = Unix.openfile "/dev/null" [Unix.O_RDONLY; Unix.O_CLOEXEC] 0 in
+              let pid = Fun.protect ~finally:(fun () -> Unix.close input) (fun () ->
+                Unix.create_process_env program argv env input Unix.stdout Unix.stderr) in
+              wait pid
   with (Unix.Unix_error _ | Sys_error _) as exn -> Error (io_detail exn)
 
 let folder_word = function

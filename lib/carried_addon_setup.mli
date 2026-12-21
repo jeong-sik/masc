@@ -79,7 +79,9 @@ val refresh_operator_addons :
   home:string -> executable:string -> base_path:string -> (unit, string) result
 (** CLI only. Use the account database's home and this process's executable.
     Refresh the operator's registered workspace after installing the built-in
-    packages. An absent registration or another installation is a no-op. *)
+    packages. An absent registration, another prefix and an inactive release
+    are no-ops. An invalid active installation or failed refresh is reported
+    for the registered workspace. *)
 
 val report_line : report -> string
 (** One line naming the package and what happened to it. *)

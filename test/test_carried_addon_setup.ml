@@ -251,6 +251,7 @@ let operator_registration () = with_workspace (fun ~base_path ~docker:_ ~state -
   let receipt = Filename.concat wanted "registered" in
   Unix.mkdir wanted 0o700;
   write executable "";
+  Unix.chmod executable 0o755;
   let run executable base_path =
     Setup.refresh_operator_addons ~home ~executable ~base_path
   in
@@ -272,7 +273,15 @@ let operator_registration () = with_workspace (fun ~base_path ~docker:_ ~state -
   Unix.chmod command 0o700;
   Unix.chmod selection 0o644;
   refused (run executable wanted);
+  ok (run command wanted);
+  Unix.unlink executable;
+  ok (run command wanted);
+  write executable "";
+  Unix.chmod executable 0o755;
   Unix.chmod selection 0o600;
+  Unix.chmod executable 0o775;
+  refused (run executable wanted);
+  Unix.chmod executable 0o755;
   check bool "no handoff on permission error" false (Sys.file_exists receipt);
   ok (run executable wanted);
   check string "one argument, selected workspace" (Unix.realpath wanted) (read receipt);
@@ -282,16 +291,22 @@ let operator_registration () = with_workspace (fun ~base_path ~docker:_ ~state -
   let release body =
     let dir = Filename.concat releases (Agent_core_sha256.(to_hex (digest_string body))) in
     Unix.mkdir dir 0o700;
-    write (Filename.concat dir "release.json") body;
+    let manifest = Filename.concat dir "release.json" in
+    write manifest body;
+    Unix.chmod manifest 0o600;
     let path = Filename.concat dir "masc" in
     write path "";
+    Unix.chmod path 0o755;
     path
   in
   let last = release "old" in
   let current = release "current" in
   Unix.unlink executable;
+  Unix.chmod selection 0o644;
+  ok (run current wanted);
   Unix.symlink last executable;
   ok (run current wanted);
+  Unix.chmod selection 0o600;
   Unix.unlink executable;
   Unix.symlink current executable;
   ok (run last wanted);
@@ -299,10 +314,15 @@ let operator_registration () = with_workspace (fun ~base_path ~docker:_ ~state -
   ok (run executable wanted);
   check string "current release symlink" (Unix.realpath wanted) (read receipt);
   Unix.unlink receipt;
-  write (Filename.concat (Filename.dirname current) "release.json") "changed";
-  ok (run current wanted);
+  let manifest = Filename.concat (Filename.dirname current) "release.json" in
+  Unix.chmod manifest 0o664;
+  refused (run current wanted);
+  Unix.chmod manifest 0o600;
+  write manifest "changed";
+  refused (run current wanted);
+  ok (run current state);
   check bool "wrong release receipt" false (Sys.file_exists receipt);
-  write (Filename.concat (Filename.dirname current) "release.json") "current";
+  write manifest "current";
   write command "#!/bin/sh\nexit 42\n";
   refused (run executable wanted);
   Unix.unlink command;

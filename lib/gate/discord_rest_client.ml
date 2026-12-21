@@ -206,6 +206,7 @@ let fresh_nonce () = Nonce (Random_id.hex ~bytes:nonce_random_bytes)
    Messages longer than this must be split into multiple payloads. *)
 let message_content_limit = 2000
 let max_files_per_message = 10
+let max_message_request_bytes = 25 * 1024 * 1024
 
 (* Discord takes the API version in the request path. Built from the
    shared constant so the gateway and REST surfaces cannot drift apart. *)
@@ -1096,57 +1097,58 @@ let post_payload_json ~message_fields ~reply_to_message_id ~allowed_user_mention
   in
   Yojson.Safe.to_string (`Assoc (add_message_reference reply_to_message_id fields))
 
-(* One Create Message request: [payload] as [payload_json], then [files] as
-   [files[0]] and on. *)
-let multipart_message_request ~token ~channel_id ~boundary:(Boundary boundary)
-    ~payload files =
+let boundary_in_payload (Boundary boundary) ~payload files =
   (* RFC 2046 section 5.1.1: the delimiter must not occur inside a part.
      "--" and the boundary is the delimiter without its leading CRLF, so
      refusing it anywhere in a part is the conservative check. *)
   let delimiter = "--" ^ boundary in
-  let parts_hold_delimiter =
-    String_util.contains_substring payload delimiter
-    || List.exists
-         (fun file -> String_util.contains_substring file.upload_bytes delimiter)
-         files
+  String_util.contains_substring payload delimiter
+  || List.exists
+       (fun file -> String_util.contains_substring file.upload_bytes delimiter)
+       files
+
+(* Keep the exact wire fragments separate until the document size is known.
+   File data and filenames are referenced without copying. *)
+let multipart_parts (Boundary boundary) ~payload files =
+  let delimiter = "--" ^ boundary in
+  let crlf = "\r\n" in
+  let payload_part =
+    [ delimiter; crlf
+    ; "Content-Disposition: form-data; name=\"payload_json\""; crlf
+    ; "Content-Type: application/json"; crlf
+    ; crlf
+    ; payload; crlf
+    ]
   in
-  if parts_hold_delimiter then Error Boundary_in_payload
+  let file_part index file =
+    [ delimiter; crlf
+    ; Printf.sprintf
+        "Content-Disposition: form-data; name=\"files[%d]\"; filename=\""
+        index
+    ; file.upload_filename; "\""; crlf
+    ; "Content-Type: "; file.upload_media_type; crlf
+    ; crlf
+    ; file.upload_bytes; crlf
+    ]
+  in
+  payload_part @ List.concat (List.mapi file_part files) @ [ delimiter; "--"; crlf ]
+
+type message_body = Json of string | Multipart of boundary * string
+
+let message_request ~token ~channel_id body =
+  let content_type, bytes =
+    match body with
+    | Json payload -> "application/json", payload
+    | Multipart (Boundary boundary, bytes) -> "multipart/form-data; boundary=" ^ boundary, bytes
+  in
+  let url = Printf.sprintf "%s/channels/%s/messages" api_base (snowflake_to_string channel_id) in
+  url, ("Content-Type", content_type) :: auth_headers ~token, bytes
+
+let multipart_message_request ~token ~channel_id ~boundary ~payload files =
+  if boundary_in_payload boundary ~payload files then Error Boundary_in_payload
   else
-    let crlf = "\r\n" in
-    let payload_part =
-      [ delimiter; crlf
-      ; "Content-Disposition: form-data; name=\"payload_json\""; crlf
-      ; "Content-Type: application/json"; crlf
-      ; crlf
-      ; payload; crlf
-      ]
-    in
-    let file_part index file =
-      [ delimiter; crlf
-      ; Printf.sprintf
-          "Content-Disposition: form-data; name=\"files[%d]\"; filename=\"%s\""
-          index file.upload_filename
-      ; crlf
-      ; "Content-Type: "; file.upload_media_type; crlf
-      ; crlf
-      ; file.upload_bytes; crlf
-      ]
-    in
-    let body =
-      String.concat ""
-        (payload_part
-         @ List.concat (List.mapi file_part files)
-         @ [ delimiter; "--"; crlf ])
-    in
-    let url =
-      Printf.sprintf "%s/channels/%s/messages" api_base
-        (snowflake_to_string channel_id)
-    in
-    let headers =
-      ("Content-Type", "multipart/form-data; boundary=" ^ boundary)
-      :: auth_headers ~token
-    in
-    Ok (url, headers, body)
+    let body = String.concat "" (multipart_parts boundary ~payload files) in
+    Ok (message_request ~token ~channel_id (Multipart (boundary, body)))
 
 let build_upload_request ~token ~channel_id ~boundary ?content
     ?reply_to_message_id ?(allowed_user_mentions = []) ?nonce
@@ -1175,8 +1177,30 @@ let post_multipart ?clock ~timeout_sec ~request_kind (url, headers, body) =
 
 type document =
   { destination : snowflake
-  ; payload : string
-  ; files : upload list }
+  ; body : message_body }
+
+let check_message_size parts =
+  let rec check remaining = function
+    | [] -> Ok ()
+    | part :: rest ->
+      let bytes = String.length part in
+      if bytes > remaining then Error "Discord Create Message request exceeds 25 MiB"
+      else check (remaining - bytes) rest
+  in
+  check max_message_request_bytes parts
+
+let rec document_body ~payload files =
+  let open Result.Syntax in
+  match files with
+  | [] ->
+    let* () = check_message_size [payload] in
+    Ok (Json payload)
+  | _ :: _ ->
+    let boundary = fresh_boundary () in
+    let parts = multipart_parts boundary ~payload files in
+    let* () = check_message_size parts in
+    if boundary_in_payload boundary ~payload files then document_body ~payload files
+    else Ok (Multipart (boundary, String.concat "" parts))
 
 let prepare_document ~channel_id ?reply_to_message_id ~uploads presentation =
   let open Result.Syntax in
@@ -1200,24 +1224,18 @@ let prepare_document ~channel_id ?reply_to_message_id ~uploads presentation =
   let files = List.map snd uploads in
   let payload = post_payload_json ~message_fields ~reply_to_message_id
     ~allowed_user_mentions ~nonce:(Some (fresh_nonce ())) files in
-  Ok { destination; payload; files }
+  let* body = document_body ~payload files in
+  Ok { destination; body }
 ;;
 
-let build_document_request ~token ~boundary { destination; payload; files } =
-  match files with
-  | [] ->
-    let url = Printf.sprintf "%s/channels/%s/messages" api_base
-      (snowflake_to_string destination) in
-    Ok (url, ("Content-Type", "application/json") :: auth_headers ~token, payload)
-  | _ :: _ ->
-    multipart_message_request ~token ~channel_id:destination ~boundary ~payload files
+let build_document_request ~token { destination; body } =
+  message_request ~token ~channel_id:destination body
 ;;
 
 let post_document ~authorize ?clock ~token document =
-  let url, headers, body = encode_with_fresh_boundary (fun boundary ->
-    build_document_request ~token ~boundary document) in
+  let url, headers, body = build_document_request ~token document in
   with_rate_limit_wait ~authorize ?clock (fun () ->
-    let clock = match document.files with [] -> clock | _ :: _ -> None in
+    let clock = match document.body with Json _ -> clock | Multipart _ -> None in
     request ?clock ~url ~headers ~body ~method_:`POST
       ~request_id:(next_request_id "document") parse_response)
 ;;

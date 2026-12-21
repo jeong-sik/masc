@@ -5,8 +5,10 @@
     arrived, only to decide whether to queue it and which notice to send.
     When the turn starts, the same account is judged again against the link
     log and the guest grants as they are then. A link or a grant taken back
-    while the message waited stops the turn. This module is the table from
-    that judgment to the turn's standing.
+    while the message waited stops the turn, unless another grant still
+    covers the writer: a channel grant makes every writer in that channel a
+    guest. This module is the table from that judgment to the turn's
+    standing.
 
     Design: docs/rfc/RFC-a-slack-guest-speaks-in-the-keepers-chat-queue.md
     §3.4.
@@ -120,8 +122,10 @@ Definition operator_keeper_before {P : Type} (w : writer P) : verdict unit :=
 
 (** * What holds *)
 
-(** A writer whose link or grant was taken back while the message waited,
-    or whom the zone cannot place, never opens a turn of either kind. *)
+(** A writer the judgment refuses, or whom the zone cannot place, never
+    opens a turn of either kind. A link or a grant taken back while the
+    message waited refuses the writer unless a channel grant still covers
+    that channel. *)
 Theorem a_refused_or_unplaced_writer_never_runs :
   forall P : Type,
     judge_person (@Refused P) = Refuse Invocation_not_allowed
@@ -144,7 +148,9 @@ Qed.
 
 (** A person Keeper runs an ordinary turn only as the person the link log
     allows. A guest, a refused writer and a message from outside the chat
-    never run as anyone. *)
+    never run as anyone. That the allowed person is the owner is not proved
+    here: the access judgment allows only the owner within one zone read, and
+    the turn's account judgment compares the person with the owner again. *)
 Theorem a_person_keeper_runs_only_as_the_allowed_person :
   forall (P : Type) (w : writer P) (p : P),
     judge_person w = Run p <-> w = Allowed p.
@@ -163,10 +169,10 @@ Proof.
 Qed.
 
 (** An operator Keeper now reads its writer. It changes only for a guest,
-    who gets a guest turn, and for a writer it refuses. A writer it allows,
-    a process without links or an access zone, and a turn from outside the
-    chat run as before. *)
-Theorem an_operator_keeper_changes_only_for_a_guest_or_a_refused_writer :
+    who gets a guest turn, and for a writer it refuses or cannot place. A
+    writer it allows, a process without links or an access zone, and a turn
+    from outside the chat run as before. *)
+Theorem an_operator_keeper_changes_only_for_a_guest_or_a_refused_or_unplaced_writer :
   forall (P : Type) (w : writer P),
     judge_operator w <> operator_keeper_before w
     <-> w = Guest \/ w = Refused \/ w = Zone_unreadable.
@@ -177,8 +183,9 @@ Proof.
 Qed.
 
 (** A refusal says the authorization is uncertain only when the judgment
-    could not be read. Every other refusal is a writer the Keeper does not
-    take. *)
+    could not be read. Every other refusal says the invocation is not
+    allowed: a writer the judgment refused, or, for a person Keeper, a turn
+    with no links in force or from outside the chat. *)
 Theorem uncertainty_is_only_for_an_unread_judgment :
   forall (P : Type) (w : writer P),
     (judge_person w = Refuse Authorization_uncertain

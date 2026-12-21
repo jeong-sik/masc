@@ -78,7 +78,7 @@ let prepare (operation : Operation.t) =
 (* The transcript answer is already in; the journal and any Keeper delegation
    failure wake are attempted either way so cancellations, exceptions, and
    restart-recovered failures always notify a waiting delegating Keeper. *)
-let finish ~base_path ~keeper_name (failed : failed) appended =
+let finish ?issue ~base_path ~keeper_name (failed : failed) appended =
   let source_decoded = Lazy.force failed.source in
   let transcript = appended
     |> Result.map_error (fun detail -> Transcript_unavailable detail)
@@ -124,12 +124,16 @@ let finish ~base_path ~keeper_name (failed : failed) appended =
   let journal = Journal.open_journal ~base_dir:base_path ~keeper_name
       ~operation_id:failed.operation_id () in
   let settlement = { Journal.operation_id = failed.operation; completed_at = failed.completed_at } in
-  let journal = Journal.record_terminal_error ~segment:(Journal.Operation_settlement settlement)
-    journal ~ts:failed.completed_at ~message:(summary failed.failure_kind)
+  let message = match issue with
+    | Some issue -> Keeper_chat_notice.message issue
+    | None -> summary failed.failure_kind
+  in
+  let journal = Journal.record_terminal_error ?issue ~segment:(Journal.Operation_settlement settlement)
+    journal ~ts:failed.completed_at ~message
   |> Result.map_error (fun detail -> Journal_unavailable detail) in
   Projected {transcript; journal}
 
-let persist ~base_path ~keeper_name (operation : Operation.t) =
+let persist ?issue ~base_path ~keeper_name (operation : Operation.t) =
   match prepare operation with
   | Error _ as error -> error
   | Ok None -> Ok Not_failed
@@ -138,7 +142,7 @@ let persist ~base_path ~keeper_name (operation : Operation.t) =
       ~base_dir:base_path ~keeper_name ~delivery_key:failed.delivery_key
       ~failure_kind:(request_failure_kind_of_operation_kind failed.failure_kind)
       ?turn_ref:failed.turn_ref ~route:failed.route ~content:failed.content () in
-    Ok (finish ~base_path ~keeper_name failed appended)
+    Ok (finish ?issue ~base_path ~keeper_name failed appended)
 
 let persist_all ~base_path ~keeper_name (operations : Operation.t list) =
   let prepared = List.map (fun (operation : Operation.t) -> operation, prepare operation) operations in

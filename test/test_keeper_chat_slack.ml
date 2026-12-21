@@ -2661,7 +2661,7 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
   S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
     ~send_plain:(fun ~content:_ -> Ok ())
     ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
-    ~post_approval:(fun ~content ~blocks ->
+    ~post_approval:(fun ~wait:_ ~content ~blocks ->
       posted := (content, blocks) :: !posted;
       Ok "1700000100.000001")
     ~update_approval:(fun ~ts ~content ~blocks ->
@@ -2732,7 +2732,7 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
          ~send_plain:(fun ~content:_ -> Ok ())
          ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
          ~approval_channel_id:"C123"
-         ~post_approval:(fun ~content:_ ~blocks:_ ->
+         ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ ->
            check bool "gateway claims settlement before Tool_approval_settled" true
              (Slack_tool_approval.claim_slack_settlement ~approval_id:claimed_id
                 ~actor:"U_OP" ~outcome_label:"승인됨");
@@ -2779,7 +2779,7 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
          ~send_plain:(fun ~content:_ -> Ok ())
          ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
          ~approval_channel_id:"C123"
-         ~post_approval:(fun ~content:_ ~blocks:_ -> Ok "1700000100.000003")
+         ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ -> Ok "1700000100.000003")
          ~update_approval:(fun ~ts ~content ~blocks ->
            timeout_updates := (ts, content, blocks) :: !timeout_updates;
            Ok ())
@@ -2803,6 +2803,48 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
                ~now:(2000.0 +. Masc.Keeper_late_approval.ttl_sec +. 1.0)
                ~approval_id:timeout_id)))
 
+let test_approval_rate_limit_releases_prompt_without_retry () =
+  Eio_main.run @@ fun _ ->
+  let module E = Masc.Keeper_chat_events in
+  let module Rest = Slack_rest_client in
+  let stream = E.create () in
+  let approval_id = "ap-private-rate-limit" in
+  let attempts = ref 0 in
+  let post_approval ~wait ~content:_ ~blocks:_ =
+    let pause : Rest.pause =
+      { now = (fun () -> 0.)
+      ; sleep = (fun _ -> fail "private approval must not wait on an old authorization")
+      }
+    in
+    match Rest.resend_after_rate_limit ~wait ~pause:(Some pause) ~timeout_sec:10.
+            (fun ~timeout_sec:_ ->
+              incr attempts;
+              Ok { status = 429; headers = [ "Retry-After", "1" ]; body = "" }) with
+    | Ok response -> Error (Rest.Http_status { code = response.status; body = response.body })
+    | Error detail -> fail detail
+  in
+  let registered () =
+    Option.is_some (Slack_tool_approval.find_prompt ~now:1000. ~approval_id)
+  in
+  Fun.protect ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id) @@ fun () ->
+  List.iter (E.publish stream)
+    [ E.Run_started { run_id = "approval-rate-limit"; thread_id = "t" }
+    ; E.Tool_approval_requested
+        { tool_call_id = "tc-rate-limit"; approval_id; tool_call_name = "keeper_shell"
+        ; args = "{}"; question = "Allow?"; because = "policy" }
+    ; E.Run_finished { run_id = "approval-rate-limit" } ];
+  E.close stream;
+  S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
+    ~send_plain:(fun ~content:_ -> Ok ()) ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+    ~approval_channel_id:"D123" ~now:(fun () -> 1000.) ~post_approval
+    ~set_activity_status:(fun ~status ->
+      if status = Masc.Keeper_chat_slack.Session_suspended then
+        check bool "no Slack control remains while approval is pending" false (registered ());
+      Ok ())
+    ~update_approval:(fun ~ts:_ ~content:_ ~blocks:_ -> fail "no approval was posted") ();
+  check int "only one POST under this authorization" 1 !attempts;
+  check bool "no stale registration" false (registered ())
+
 let test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrupt () =
   let make_req id =
     Masc.Keeper_chat_events.Tool_approval_requested
@@ -2824,7 +2866,7 @@ let test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrup
     S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
       ~send_plain:(fun ~content:_ -> Ok ())
       ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
-      ~post_approval:(fun ~content:_ ~blocks:_ ->
+      ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ ->
         incr seq;
         Ok (Printf.sprintf "1700000200.%06d" !seq))
       ~update_approval:(fun ~ts ~content:_ ~blocks ->
@@ -2880,7 +2922,7 @@ let test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrup
        S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
          ~send_plain:(fun ~content:_ -> Ok ())
          ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
-         ~post_approval:(fun ~content:_ ~blocks:_ ->
+         ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ ->
            Eio.Promise.resolve posted_r ();
            Ok "1700000300.000001")
          ~update_approval:(fun ~ts ~content:_ ~blocks ->
@@ -3069,6 +3111,8 @@ let () =
             test_production_wiring_task_display_mode_initial_title_and_dm_derivation
         ; test_case "tool approval posts interactive buttons and updates on settlement" `Quick
             test_tool_approval_prompt_post_and_settle_updates_message
+        ; test_case "rate-limited private approvals drop the prompt without retry" `Quick
+            test_approval_rate_limit_releases_prompt_without_retry
         ; test_case "stale tool approval buttons are cleared on error, close, restart, and interrupt" `Quick
             test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrupt
         ; test_case "Slack respects per-method Retry-After" `Quick test_live_text_waits_for_append_budget

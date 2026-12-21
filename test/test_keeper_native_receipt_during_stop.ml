@@ -167,7 +167,7 @@ let stop_while_dispatching env ~root ~workspace ~session_dir ~cancel_hook ~settl
     | Error _ ->
       read_back ();
       Keeper_owner.Operation_failed
-        {kind=Keeper_chat_operation.Turn_exception; detail="dispatch failed"; outcome_ref=None}
+        {kind=Keeper_chat_operation.Turn_exception; detail="dispatch failed"; issue = None; outcome_ref=None}
     | exception exn ->
       read_back ();
       raise exn

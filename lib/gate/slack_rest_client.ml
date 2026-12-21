@@ -813,7 +813,8 @@ let parse_messages_page ~decode ~status ~body =
                      ; subtype = yojson_string_field "subtype" item
                      ; thread_ts = yojson_string_field "thread_ts" item
                      ; text =
-                         Option.value ~default:"" (yojson_string_field "text" item)
+                         Slack_block_text.message
+                           ~text:(Option.value ~default:"" (yojson_string_field "text" item)) item
                      }
                    in
                    loop (decode item msg :: acc) rest

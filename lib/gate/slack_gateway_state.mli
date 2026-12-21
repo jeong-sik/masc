@@ -71,6 +71,11 @@ type conversation_kind =
   | Group_direct_message
   | App_home_messages
 
+val channel_type_of_conversation_kind : conversation_kind -> string
+val conversation_kind_of_channel_type : string -> conversation_kind option
+(** Slack's [channel_type] vocabulary shared by wire events and recorded
+    admissions. [None] means the supplied word is unknown. *)
+
 (** Whether a person wrote a [message] event or history row, from its
     [subtype]: none, [file_share], [thread_broadcast] or [me_message] is
     [Written_by_person]. Every other subtype (an edit, a deletion, a join, a

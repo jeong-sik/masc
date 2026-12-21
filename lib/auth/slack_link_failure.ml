@@ -52,6 +52,7 @@ let sentence = function
    links for the session's own human principal, with an id it drew. *)
 let of_link_refusal : Authz_slack_link_state.refusal -> t = function
   | Authz_slack_link_state.Account_already_linked (_ : Authz_types.Slack_link_id.t) -> Already_linked
+  | Authz_slack_link_state.Owner_registration_refused
   | Authz_slack_link_state.User_not_active (_ : Authz_types.User_id.t) -> Not_allowed
   | Authz_slack_link_state.Not_linked (_ : Authz_types.Slack_link_id.t)
   | Authz_slack_link_state.Not_the_owner (_ : Authz_types.Slack_link_id.t) -> Not_found

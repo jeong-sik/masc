@@ -129,6 +129,25 @@ let key_to_replace state ~user_id provider_account_id =
     provider_account_id
 ;;
 
+let slack_manager state user engine =
+  let open Authz_types in
+  Authz_principal_state.is_active state.principals user
+  && not (is_pending state (Authz_records.Subject.Principal (Principal.Human user)))
+  && match Authz_keeper_state.engine_owner state.keepers (Engine_name.to_string engine) with
+     | None -> false
+     | Some Authz_keeper_state.Operator -> Authz_principal_state.is_admin state.principals user
+     | Some (Authz_keeper_state.Person (owner, _)) -> User_id.equal owner user
+;;
+
+let slack_owner state engine =
+  match Authz_slack_link_state.registration state.slack_links engine with
+  | Some (id, account) as registered
+    when Option.is_some (Authz_slack_link_state.find state.slack_links id)
+         && not (is_pending state (Authz_records.Subject.Slack_link id))
+         && slack_manager state account.owner engine -> registered
+  | Some _ | None -> None
+;;
+
 let slack_links_of state user_id = Authz_slack_link_state.links_of state.slack_links user_id
 
 let slack_guests_of state engine_name =
@@ -876,7 +895,7 @@ let slack_link state (record : R.t) =
   | Error error -> Error (Slack_link_unreadable error)
   | Ok event ->
     (match
-       Authz_slack_link_state.apply
+       Authz_slack_link_state.apply ~manager:(slack_manager state)
          state.slack_links
          ~author:record.R.author
          ~is_active:(Authz_principal_state.is_active state.principals)
@@ -886,7 +905,7 @@ let slack_link state (record : R.t) =
      | Ok slack_links ->
        let high_water =
          match event with
-         | Authz_slack_link_event.Linked _ -> None
+         | Authz_slack_link_event.Linked _ | Authz_slack_link_event.Registered _ -> None
          | Authz_slack_link_event.Unlinked { link_id } ->
            Some (C.Authz { event = C.Revoke; subject = Authz_records.Subject.Slack_link link_id })
        in
@@ -915,6 +934,25 @@ let slack_guest state (record : R.t) =
   match Authz_slack_guest_event.of_body record.R.body with
   | Error error -> Error (Slack_guest_unreadable error)
   | Ok event ->
+    (* Only a code issued on this still-live owner link may create a guest.
+       Check again under the zone writer lock, after the code was spent. *)
+    let invitation =
+      match event with
+      | Authz_slack_guest_event.Granted
+          { engine_name; subject = By_code { owner_link; _ }; _ } ->
+        (match record.R.author, slack_owner state engine_name with
+         | Authz_records.Author.Authenticated (Human author), Some (id, account)
+           when Authz_types.Slack_link_id.equal id owner_link
+                && Authz_types.User_id.equal author account.owner -> Ok ()
+         | Authz_records.Author.Authenticated (Human author), (Some _ | None) ->
+           Error (Slack_guest (Not_keeper_owner { author; engine_name }))
+         | (Authenticated (Service _) | Local_operator | System_cron | System_maintenance), _ ->
+           Error (Slack_guest (Not_a_guest_author record.R.author)))
+      | Granted { subject = Person _ | Channel _; _ } | Revoked _ -> Ok ()
+    in
+    (match invitation with
+     | Error refusal -> Error refusal
+     | Ok () ->
     (match
        Authz_slack_guest_state.apply
          state.slack_guests
@@ -934,7 +972,7 @@ let slack_guest state (record : R.t) =
              (C.Authz
                 { event = C.Revoke; subject = Authz_records.Subject.Slack_guest_grant grant_id })
        in
-       Ok { state = { state with slack_guests }; high_water })
+       Ok { state = { state with slack_guests }; high_water }))
 ;;
 
 (* The revocation of a PAT or a Service credential raises auth_binding_epoch

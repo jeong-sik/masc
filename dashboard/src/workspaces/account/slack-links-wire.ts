@@ -97,6 +97,10 @@ export function listSlackLinks(signal?: AbortSignal, fetchImpl?: typeof fetch): 
   return apiGet<SlackLinks>(SLACK_LINKS_PATH, { fetchImpl, signal, decode: decodeSlackLinks })
 }
 
+export function registerSlackOwner(keeper: string): Promise<Result<string, ApiError>> {
+  return apiMutate<string>('POST', SLACK_LINK_START_PATH, { keeper }, { decode: decodeAuthorizationUrl })
+}
+
 export function startSlackLink(fetchImpl?: typeof fetch): Promise<Result<string, ApiError>> {
   return apiMutate<string>('POST', SLACK_LINK_START_PATH, RETURN_TO_DASHBOARD, {
     fetchImpl,

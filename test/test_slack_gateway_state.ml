@@ -1721,52 +1721,23 @@ let test_slack_tool_approval_codec_and_blocks () =
            check bool "5+ backticks never leave triple-backtick inside fence"
              false has_triple))
    | Some [] -> fail "expected non-empty prompt blocks");
-  (* Authorization guard matrix (fail-closed: requires BOTH User_only operator
-     AND Operator Keeper authority). *)
-  (match
-     A.authorize_actor ~presser:A.Links_not_in_force ~only_user_id:None ~operator_keeper_authorized:true
-       ~clicking_user_id:"U_REQ"
-   with
-   | A.Unauthorized _ -> ()
-   | A.Authorized ->
-     fail "external Slack user must never self-approve without User_only");
-  (match
-     A.authorize_actor ~presser:A.Links_not_in_force ~only_user_id:(Some "U_OP")
-       ~operator_keeper_authorized:false ~clicking_user_id:"U_OP"
-   with
-   | A.Unauthorized _ -> ()
-   | A.Authorized ->
-     fail "global User_only operator must not approve a Person Keeper");
-  (match
-     A.authorize_actor ~presser:A.Links_not_in_force ~only_user_id:(Some "   ")
-       ~operator_keeper_authorized:true ~clicking_user_id:"U_OP"
-   with
-   | A.Unauthorized _ -> ()
-   | A.Authorized -> fail "blank user_only id must fail closed");
-  check bool "user_only operator authorized for Operator Keeper" true
-    (A.authorize_actor ~presser:A.Links_not_in_force ~only_user_id:(Some "U_OP")
-       ~operator_keeper_authorized:true ~clicking_user_id:"U_OP"
-     = A.Authorized);
-  (match
-     A.authorize_actor ~presser:A.Links_not_in_force ~only_user_id:(Some "U_OP")
-       ~operator_keeper_authorized:true ~clicking_user_id:"U_OTHER"
-   with
-   | A.Unauthorized _ -> ()
-   | A.Authorized -> fail "non-operator must be unauthorized under User_only");
-  (* Where Slack links are in force, the link decides and user_only does not
-     (user decision 2026-12-14); a Person Keeper stays refused. *)
+  (* Only a registered owner can approve, and only on an Operator Keeper. *)
+  (match A.authorize_actor ~presser:A.Linked_and_allowed
+      ~operator_keeper_authorized:true ~clicking_user_id:" " with
+   | A.Unauthorized A.No_clicking_user -> ()
+   | A.Unauthorized _ | A.Authorized -> fail "missing user id");
   check bool "a linked presser who may change the Keeper" true
-    (A.authorize_actor ~presser:A.Linked_and_allowed ~only_user_id:None
+    (A.authorize_actor ~presser:A.Linked_and_allowed
        ~operator_keeper_authorized:true ~clicking_user_id:"U_ADMIN"
      = A.Authorized);
   (match
-     A.authorize_actor ~presser:(A.Not_allowed "not linked") ~only_user_id:(Some "U_OP")
+     A.authorize_actor ~presser:(A.Not_allowed "not linked")
        ~operator_keeper_authorized:true ~clicking_user_id:"U_OP"
    with
    | A.Unauthorized _ -> ()
    | A.Authorized -> fail "user_only must not admit a presser the link refuses");
   (match
-     A.authorize_actor ~presser:A.Linked_and_allowed ~only_user_id:None
+     A.authorize_actor ~presser:A.Linked_and_allowed
        ~operator_keeper_authorized:false ~clicking_user_id:"U_ADMIN"
    with
    | A.Unauthorized A.Not_an_operator_keeper -> ()

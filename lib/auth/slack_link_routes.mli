@@ -75,7 +75,9 @@ val page : nonce:Csp_nonce.t -> Login_routes.answer
     ({!Login_routes.acting_reading}). *)
 val list : t -> Authz_browser_request.request -> Login_routes.answer
 
-(** [body] is an object with an optional ["return": "dashboard"]. The return names the screen the browser
+(** A manager starts registration with [{"keeper":"<engine>"}]. This
+    seals the Keeper name and returns to its connection settings. A
+    personal link takes an object with an optional ["return": "dashboard"]. The return names the screen the browser
     goes back to after the callback: the Slack tab of the dashboard
     ([/dashboard#/account/slack]) for ["dashboard"], and {!page_path} when it
     is absent. It is sealed as a closed choice

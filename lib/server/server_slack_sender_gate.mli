@@ -3,7 +3,7 @@
     turns the decision into what the gateway does with the event, and words
     what the writer is told.
 
-    Where accounts are in force, only a Slack account linked to a masc
+    Only the registered owner account linked to a masc
     person who may send the Keeper a turn reaches it, by a turn or by the
     ambient lane, and only such a person opening the app's Messages tab is
     offered prompts that name the Keeper's work. A guest of the Keeper (RFC
@@ -97,8 +97,7 @@ val verdict
 (** Judges the writer of one event against the Keeper the event's channel
     is bound to, under the access the process published, logs a refusal
     with ids, codes and the authorization reason only, and hands a notice to
-    [tell]. [place] is where the event was written, for a guest grant of a
-    channel ({!Slack_sender_access.decide}). The people a refused writer is
+    [tell]. [place] determines whether this is a DM for code redemption. The people a refused writer is
     told to ask are looked up in the writer's own workspace
     [sender_team_id], where the writer can reach them.
 

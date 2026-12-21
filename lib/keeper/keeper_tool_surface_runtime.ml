@@ -1829,17 +1829,10 @@ module Make (Gate : GATE) = struct
               channel_id
               scope
               (List.length page.Slack_rest_client.messages);
-            (* The zone is read once for the page. A channel grant names the
-               channel in the workspace of the app the Keeper reads through. *)
             let facts =
               Outside_text_writer.read_facts
                 (Runtime_account_access.keeper_access_environment ())
                 ~keeper:meta.name
-                ~place:
-                  (Slack_sender_access.Channel
-                     { team_id = Slack_apps.workspace_id_for ~keeper_name:meta.name
-                     ; channel_id
-                     })
             in
             let writer message =
               Outside_text_writer.writer_label
@@ -2077,13 +2070,10 @@ module Make (Gate : GATE) = struct
                      discord = bound_discord_channels;
                      discord_servers = bound_discord_servers }
              in
-             (* The zone is read once for the page. Each Slack line is then
-                asked in its own channel ([Keeper_surface_read.row_writer]);
-                the place given here is one no channel grant names. *)
              let facts =
                Outside_text_writer.read_facts
                  (Runtime_account_access.keeper_access_environment ())
-                 ~keeper:meta.name ~place:Slack_sender_access.Direct_message
+                 ~keeper:meta.name
              in
              (match
                 Keeper_surface_read.respond ?bindings

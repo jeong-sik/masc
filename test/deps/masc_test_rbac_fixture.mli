@@ -85,6 +85,15 @@ val issue_player_credential
 (** Registers [engine_name] as an [Operator] Keeper in [t.zone]. *)
 val register_operator_keeper : t -> string -> unit
 
+(** Write the registration a verified, Keeper-scoped OAuth callback commits. *)
+val register_slack_owner
+  :  t
+  -> keeper:string
+  -> owner:Authz_types.User_id.t
+  -> team:string
+  -> user:string
+  -> Authz_types.Slack_link_id.t
+
 (** Registers a [Person] Keeper owned by [owner] with [keeper_id] and
     [engine_name] in [t.zone]. *)
 val create_person_keeper

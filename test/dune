@@ -430,6 +430,7 @@
 (include stanzas/test_graphql_hive_usage_reporter.inc)
 (include stanzas/test_graphql_hive_usage_fiber.inc)
 (include stanzas/test_graphql_hive_usage_collect.inc)
+(include stanzas/test_graphql_hive_usage_route.inc)
 (include stanzas/test_vision_attachments_overhaul.inc)
 (include stanzas/test_keeper_music_render.inc)
 

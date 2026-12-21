@@ -99,13 +99,8 @@ let slack ~base_path ~keeper_name ~app_team_id ~bot_user_id ~role ~now
   let team_id = Some press.team_id in
   let channel_id = press.channel_id in
   let thread_ts = press.thread_ts in
-  let same_conversation = function
-    | Keeper_continuation_channel.Slack route ->
-      String.equal route.channel_id channel_id && route.thread_ts = thread_ts
-      && (match route.direct_messages_team_id with
-          | Some dm_team -> String.equal dm_team press.team_id
-          | None -> route.team_id = team_id)
-    | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Keeper _ | Gate _ | Unrouted _ -> false
+  let same_conversation =
+    Keeper_ask_slack_message.same_conversation ~app_team_id ~channel_id ~thread_ts
   in
   let responder = Keeper_ask.{
     surface = Surface_ref.Slack { team_id; channel_id; thread_ts; channel_name = None };

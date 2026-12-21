@@ -535,10 +535,10 @@ When Apple Music is enabled, **Automatic** mode ranks connected subscriptions
 station masters) ahead of YouTube whether the tab is visible or hidden.
 The receiver eagerly restores an existing MusicKit authorization on load,
 keeps the Connect button synchronized (`aria-pressed`), hands off mid-song
-from YouTube or a station substitute at the live broadcast position, and
-performs a cached storefront catalog fallback (`filter[isrc]` or studio
-artist/title within 5 seconds) when `/on-air` lacks an `apple_song` or a
-foreign-storefront song fails `setQueue`.
+from YouTube or a station substitute at the live broadcast position, and delegates storefront Apple Music resolution to the server-authoritative
+`GET /on-air/apple-song` endpoint when `/on-air` lacks an `apple_song` or a
+foreign-storefront song fails `setQueue` (using dynamic storefront URLs from
+`station.country` or the listener's MusicKit storefront).
 The
 scheduled song remains visible with its original link and in station history.
 The selected instrumental ends at the next handoff. Masters with a spoken

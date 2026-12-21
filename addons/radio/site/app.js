@@ -19,6 +19,7 @@
   }
   let activeChannel = (params.get("ch") && SLUG_RE.test(params.get("ch"))) ? params.get("ch") : "";
   let stationCapabilities = { stage: false, apple_music: false, spotify_soloist: false, local_channel: null };
+  let stationCountry = "us";
   // Operator-only listener counts. A new key per page load: a tab opened from
   // this one may copy its session storage, and two tabs must not share a key.
   // The key is made on the first report, so a station without counts never makes one.
@@ -980,7 +981,7 @@
         extLink.dataset.video = stage.video;
         extLink.hidden = false;
       } else if (stage.apple_music) {
-        extLink.href = `https://music.apple.com/us/song/${stage.apple_music}`;
+        extLink.href = `https://music.apple.com/${stationCountry}/song/${stage.apple_music}`;
         extLink.textContent = "Open in Apple Music";
         delete extLink.dataset.video;
         extLink.hidden = false;
@@ -1069,12 +1070,16 @@
         $("station-name").textContent = data.station.name;
         document.title = data.station.name;
       }
+      if (data.station && typeof data.station.country === "string" && /^[a-z]{2}$/i.test(data.station.country)) {
+        stationCountry = data.station.country.toLowerCase();
+      }
       if (data.capabilities && typeof data.capabilities === "object") {
         stationCapabilities = {
           stage: Boolean(data.capabilities.stage),
           apple_music: Boolean(data.capabilities.apple_music),
           spotify_soloist: Boolean(data.capabilities.spotify_soloist),
           local_channel: typeof data.capabilities.local_channel === "string" ? data.capabilities.local_channel : null,
+          country: stationCountry,
         };
         // A station break cannot advertise new connections. An already
         // connected provider can still finish the current song.
@@ -1577,7 +1582,7 @@
     // Keep the title on screen. The DJ can look up a video ID directly,
     // whereas a title with an ID in parentheses becomes a free-text search.
     let query = requestQuery.value;
-    if (apple) query = `https://music.apple.com/us/song/${item.apple_song}`;
+    if (apple) query = `https://music.apple.com/${stationCountry}/song/${item.apple_song}`;
     if (item.provider === "youtube" && video) query = video;
     selection = { label, value: requestQuery.value.trim(), query };
     searchStatus();

@@ -26,6 +26,7 @@ Extract Inlined Constant List.length => "Stdlib.List.length".
 Extract Inlined Constant List.rev_append => "Stdlib.List.rev_append".
 Extract Inlined Constant List.rev => "Stdlib.List.rev".
 Extract Inlined Constant Datatypes.negb => "Stdlib.not".
+Extract Inlined Constant List.existsb => "Stdlib.List.exists".
 Extract Inlined Constant List.forallb => "Stdlib.List.for_all".
 Extract Inlined Constant List.app => "Stdlib.List.append".
 Extract Inlined Constant List.flat_map => "Stdlib.List.concat_map".

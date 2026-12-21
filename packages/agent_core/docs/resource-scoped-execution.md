@@ -22,6 +22,9 @@ identity and who occupies a descendant of each ancestor. Readers request
 earlier writers. Writers request both readers and writers. A request on an
 ancestor includes its descendants. When looking up a claim's ancestors the
 planner asks only for their occupants, so siblings remain independent.
+The Agent Core adapter uses a hash of each occupied namespace to narrow
+ancestor lookups within a region. A namespace occupied only by a later
+call is included from the start. The index keeps no entries across regions.
 Each candidate is checked against the original identities. Hash collisions
 may add work and repeated keys may select the same call several times.
 Each earlier conflicting call appears once, in provider order.

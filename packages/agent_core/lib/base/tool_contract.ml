@@ -18,6 +18,7 @@ module Resource_scope = struct
     String.equal left.namespace right.namespace && String.equal left.key right.key
   ;;
 
+  let namespace_hash identity = Hashtbl.hash identity.namespace
   let writes scope = match scope.access with Read -> false | Write -> true
   let occupied scope = scope.occupied
   let ancestors scope = scope.ancestors

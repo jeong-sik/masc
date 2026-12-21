@@ -8,6 +8,7 @@ import { keeperGroupLabel } from '../../lib/keeper-group'
 import { html, lazy } from '../../lib/html'
 import {
   Fragment,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   Suspense,
   useCallback,
@@ -17,6 +18,8 @@ import {
   useState,
   type SyntheticEvent,
 } from 'react'
+import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { isWaitingUnavailable, waitingCounts } from './turn-context'
 import { KeeperTurnElapsed, type KeeperTurnsObservation } from './turn-elapsed'
 import { authSession, canAccessAdmin } from '../../core/auth'
@@ -90,6 +93,7 @@ export interface KeeperRosterProps {
   readonly selectedKeeper: string | null
   readonly onSelectKeeper: (name: string) => void
   readonly onCreatedKeeper: (name: string) => void
+  readonly collapsed?: boolean
   readonly onCollapseRoster?: () => void
 }
 
@@ -166,7 +170,9 @@ export function KeeperRoster(props: KeeperRosterProps) {
   const modeBar = useToggleToolbar(mode)
   const [query, setQuery] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
+  const rosterRef = useRef<HTMLElement>(null)
   const createButtonRef = useRef<HTMLButtonElement>(null)
+  useShortcutSearchTarget(rosterRef)
 
   const closeCreate = () => {
     setCreateOpen(false)
@@ -203,6 +209,51 @@ export function KeeperRoster(props: KeeperRosterProps) {
     () => filterAndSortRoster(items, mode, query),
     [items, mode, query],
   )
+  const { selectedKeeper, onSelectKeeper, collapsed } = props
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isImeComposing(event)) return
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+      if (isEditableTarget(event.target)) return
+      if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]') !== null) return
+      if (visible.length === 0) return
+      if (collapsed === true) return
+      const root = rosterRef.current
+      if (!root) return
+      if (root.closest('[data-roster-collapsed="true"]') !== null) return
+      if (typeof window.getComputedStyle === 'function' && window.getComputedStyle(root).display === 'none') return
+      if (isMobileViewport.peek() && root.closest('[data-keeper-pane="detail"]') !== null) return
+      if (event.target instanceof Element && event.target.closest('[role="tablist"], [role="toolbar"], [role="menu"], [role="listbox"], [role="radiogroup"]') !== null) return
+      const inVlist = event.target instanceof Element && Boolean(event.target.closest('.vlist'))
+      const currentIdx = selectedKeeper ? visible.findIndex((k) => k.name === selectedKeeper) : -1
+      if (event.code === 'KeyJ' || event.key === 'j' || (!inVlist && event.key === 'ArrowDown')) {
+        event.preventDefault()
+        const next = visible[currentIdx < 0 ? 0 : Math.min(visible.length - 1, currentIdx + 1)]
+        if (next) onSelectKeeper(next.name)
+        return
+      }
+      if (event.code === 'KeyK' || event.key === 'k' || (!inVlist && event.key === 'ArrowUp')) {
+        event.preventDefault()
+        const next = visible[currentIdx <= 0 ? 0 : currentIdx - 1]
+        if (next) onSelectKeeper(next.name)
+        return
+      }
+      if (event.key === 'Home') {
+        event.preventDefault()
+        const first = visible[0]
+        if (first) onSelectKeeper(first.name)
+        return
+      }
+      if (event.key === 'End') {
+        event.preventDefault()
+        const last = visible[visible.length - 1]
+        if (last) onSelectKeeper(last.name)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [visible, selectedKeeper, onSelectKeeper, collapsed])
   const getRosterKey = useCallback((k: KeeperRosterItem) => k.name, [])
 
   const mobile = isMobileViewport.value
@@ -227,21 +278,38 @@ export function KeeperRoster(props: KeeperRosterProps) {
       ${mobile ? html`<${ShellIcon} name="plus" size=${22} />` : '+ Keeper 만들기'}
     </button>
   `
+  const handleSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (!isDismissEscape(e)) return
+    if (query !== '') {
+      e.preventDefault()
+      e.stopPropagation()
+      setQuery('')
+    } else {
+      e.currentTarget.blur()
+    }
+  }
+  const matchCount = query.trim() !== '' && count !== null && html`
+    <div className="mono tnum" data-testid="keeper-roster-match-count" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+      ${visible.length} / ${count}
+    </div>
+  `
   // A phone keeps the title for screen readers and puts search, sort and create in one row.
   const search = (placeholder: string) => html`
     <input
       type="search"
       className="kp-input"
+      data-shortcut-search="true"
       placeholder=${placeholder}
       aria-label="Keeper 검색"
       value=${query}
       onInput=${(e: SyntheticEvent) => setQuery((e.currentTarget as HTMLInputElement).value)}
+      onKeyDown=${handleSearchKeyDown}
     />
   `
 
   return html`
     <${Fragment}>
-    <aside className="kp-roster" aria-label="Keeper 로스터" tabIndex="-1">
+    <aside ref=${rosterRef} className="kp-roster" aria-label="Keeper 로스터" aria-hidden=${props.collapsed ? 'true' : undefined} tabIndex="-1">
       <div className="kp-roster-head">
         ${props.scopeSlot}
         ${mobile ? html`
@@ -262,6 +330,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
             </select>
             ${createButton}
           </div>
+          ${matchCount}
         ` : html`
           <div className="kp-roster-top">
             <h2 className="kp-roster-title">
@@ -302,6 +371,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
               </button>
             `)}
           </div>
+          ${matchCount}
         `}
       </div>
 

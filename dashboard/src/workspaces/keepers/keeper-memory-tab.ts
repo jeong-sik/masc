@@ -13,7 +13,9 @@ import { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'
 
 import { signal } from '@preact/signals-react'
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
+import { isDismissEscape } from '../../lib/keyboard'
+import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { pendingRecovery, recoveryMessage, recoveryRead, retractionInFlight, startRetraction } from './keeper-retraction-recovery'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
@@ -153,7 +155,9 @@ function MemoryActionNotice({ state, pending }: {
 function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: string }) {
   const { keeperName, postcardId } = props
   const [diveOpen, setDiveOpen] = useState(Boolean(postcardId))
+  const memRootRef = useRef<HTMLDivElement>(null)
   const returnToReading = useRef<HTMLElement | null>(null)
+  useShortcutSearchTarget(memRootRef)
   useEffect(() => {
     if (!diveOpen && returnToReading.current) {
       if (returnToReading.current.isConnected) returnToReading.current.focus()
@@ -544,7 +548,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
     : '미관측'
 
   return html`
-    <div className="kp-scroll-pane" data-keeper-tab="memory">
+    <div ref=${memRootRef} className="kp-scroll-pane" data-keeper-tab="memory">
       <div className="kp-card-head">
         <h3>Memory OS · ${keeperName}</h3>
         <div className="kp-pill-row kp-mem-toolbar">
@@ -553,10 +557,23 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
           <input
             type="search"
             className="kp-input kp-mem-search"
+            data-shortcut-search="true"
             placeholder="Claim / Category / Path 필터…"
             aria-label="메모리 검색"
             value=${diveOpen ? search : readingSearch}
             onInput=${(e: SyntheticEvent) => (diveOpen ? setSearch : setReadingSearch)((e.currentTarget as HTMLInputElement).value)}
+            onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
+              if (!isDismissEscape(e)) return
+              const current = diveOpen ? search : readingSearch
+              if (current !== '') {
+                e.preventDefault()
+                e.stopPropagation()
+                if (diveOpen) setSearch('')
+                else setReadingSearch('')
+              } else {
+                e.currentTarget.blur()
+              }
+            }}
           />
           <${RefreshButton} targetLabel="일반 기억" onRefresh=${loadAll} />
         </div>

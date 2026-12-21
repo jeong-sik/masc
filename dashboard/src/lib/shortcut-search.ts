@@ -18,7 +18,7 @@ function isHiddenByStyle(el: HTMLElement): boolean {
   return false
 }
 
-function isDisabledOrHiddenSearchTarget(el: HTMLElement): boolean {
+export function isDisabledOrHiddenSearchTarget(el: HTMLElement): boolean {
   if ((el as HTMLInputElement).disabled || el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true') {
     return true
   }

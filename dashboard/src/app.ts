@@ -9,6 +9,7 @@
  */
 
 import { html, lazy } from './lib/html'
+import { focusShortcutSearchInput, isDisabledOrHiddenSearchTarget } from './lib/shortcut-search'
 import { RelayEnvironmentProvider } from 'react-relay'
 import { getRelayEnvironment } from './core/relay-environment'
 import { loadFailureShown } from './lib/lazy-component'
@@ -178,12 +179,12 @@ export function cycleWorkspaceSubtab(direction: -1 | 1): boolean {
 /** Focuses the first visible enabled search input in `#main-content`. */
 export function focusCurrentSearchInput(): boolean {
   if (typeof document === 'undefined') return false
+  if (focusShortcutSearchInput(document)) return true
   const candidates = document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
-    '[data-shortcut-search="true"], #main-content input[type="search"]',
+    '#main-content input[type="search"]',
   )
   for (const el of candidates) {
-    if (el.disabled || el.hidden || el.getAttribute('aria-hidden') === 'true') continue
-    if (el.closest('[hidden]') !== null) continue
+    if (isDisabledOrHiddenSearchTarget(el)) continue
     el.focus()
     if (typeof el.select === 'function') el.select()
     return true

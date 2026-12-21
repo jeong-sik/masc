@@ -653,21 +653,23 @@ let complete_prepared_stream
     let on_http_status ~provider ~model_id ~status =
       Metrics.deliver (fun () -> metrics.on_http_status ~provider ~model_id ~status)
     in
-    let request =
-      { request with
-        observe_http_status = Some on_http_status
-      ; stream_metrics = Caller_observes_stream metrics.on_streaming_chunk
-      }
-    in
     let dispatch () =
       let latency_counter = start_latency_counter ?clock () in
       latency_counter_ref := Some latency_counter;
       match transport with
       | Some t ->
+        let observe_interval ~provider ~model_id ~chunk_index ~inter_chunk_ms =
+          Metrics.deliver (fun () ->
+            metrics.on_streaming_chunk ~provider ~model_id ~chunk_index ~inter_chunk_ms)
+        in
         t.invoke_stream
           ?on_telemetry:transport_on_telemetry
           ~on_event
-          { request with admitted_http_body = admitted_body }
+          { request with
+            admitted_http_body = admitted_body
+          ; observe_http_status = Some on_http_status
+          ; stream_metrics = Caller_observes_stream observe_interval
+          }
       | None ->
         complete_stream_http
           ~sw

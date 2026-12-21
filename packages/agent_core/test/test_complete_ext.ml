@@ -833,6 +833,48 @@ let test_complete_stream_transport_success_metrics_and_telemetry () =
     (List.rev probe.streaming_first_chunks)
 ;;
 
+let test_custom_stream_interval_observer () =
+  Eio_main.run
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  let response = make_response () in
+  let config = make_config () in
+  let transport =
+    Llm_transport.custom
+      { complete_sync = (fun _ -> fail "unexpected sync call")
+      ; complete_stream = (fun ?on_telemetry:_ ~on_event:_ request ->
+          (match request.stream_metrics with
+           | Standalone_metrics -> fail "lost caller metrics"
+           | Caller_observes_stream observe ->
+             observe
+               ~provider:(Provider_registry.provider_name_of_config request.config)
+               ~model_id:request.config.model_id ~chunk_index:1 ~inter_chunk_ms:3.);
+          Ok response)
+      }
+  in
+  let samples = ref [] in
+  let probe = metric_probe () in
+  let run error =
+    let metrics : Metrics.t =
+      { (metrics_of_probe probe) with
+        on_streaming_chunk = (fun ~provider:_ ~model_id:_ ~chunk_index ~inter_chunk_ms ->
+          samples := (chunk_index, inter_chunk_ms) :: !samples;
+          raise error) }
+    in
+    Complete.complete_stream ~sw ~net:env#net ~config ~transport ~metrics
+      ~messages:[ Types.user_msg "hello" ] ~on_event:ignore ()
+  in
+  let outcome = run (Failure "exporter offline") in
+  check bool "observer cannot replace response" true (Result.is_ok outcome.result);
+  check (list (pair int (float 0.))) "one interval" [ 1, 3. ] !samples;
+  check int "completion reported" 1 probe.ends;
+  let cancelled = Eio.Cancel.Cancelled (Failure "observer stopped") in
+  check_raises "interval cancellation propagates" cancelled (fun () -> ignore (run cancelled));
+  check int "no completion on cancellation" 1 probe.ends;
+  check (list string) "no provider error on cancellation" [] probe.errors
+;;
+
 let test_custom_stream_wire_rejection_is_typed_nonfatal () =
   Eio_main.run
   @@ fun env ->
@@ -1035,6 +1077,8 @@ let () =
             "custom stream wire rejection is typed and nonfatal"
             `Quick
             test_custom_stream_wire_rejection_is_typed_nonfatal
+        ; test_case "custom stream interval observer" `Quick
+            test_custom_stream_interval_observer
         ; test_case "listener and sink failures leave later events deliverable" `Quick
             test_listener_and_diagnostic_failure
         ; test_case

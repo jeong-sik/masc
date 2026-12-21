@@ -44,6 +44,20 @@ let read record =
   fields, errors
 ;;
 
+(* The operation's metadata.client, when the record has one. *)
+let client_of record =
+  match member "operations" (Yojson.Safe.from_string (Report.body [ record ])) with
+  | `List [ `Assoc op ] ->
+    (match List.assoc_opt "metadata" op with
+     | None -> None
+     | Some metadata ->
+       let client = member "client" metadata in
+       Some
+         ( Yojson.Safe.Util.to_string (member "name" client)
+         , Yojson.Safe.Util.to_string (member "version" client) ))
+  | _ -> Alcotest.fail "one operation"
+;;
+
 let test_which_requests_count () =
   Eio_main.run
   @@ fun env ->
@@ -110,6 +124,28 @@ let test_which_requests_count () =
           Alcotest.(check bool) "not the second request's own string" false
             (Graphql_api.usage_query b == second)
         | got -> Alcotest.failf "two observations, got %d" (List.length got));
+       observations := [];
+       (* Both routes hand the client their headers named to the record. *)
+       let client = { Report.name = "masc-tui"; version = "c0ffee/clean" } in
+       ignore
+         (Graphql_api.handle_query_http ~config ~caller ~usage_client:client ~allow_mutations:false
+            ~query:"{ __typename }" ());
+       ignore
+         (Graphql_api.handle_request_http ~config ~caller ~usage_client:client
+            {|{"query":"{ __typename }"}|});
+       ask "{ __typename }";
+       let clients =
+         List.rev_map
+           (fun observation ->
+              match Graphql_api.usage_record entries observation with
+              | Some record -> client_of record
+              | None -> Alcotest.fail "no record")
+           !observations
+       in
+       Alcotest.(check (list (option (pair string string))))
+         "GET and POST carry the client; no client, no metadata"
+         [ Some ("masc-tui", "c0ffee/clean"); Some ("masc-tui", "c0ffee/clean"); None ]
+         clients;
        observations := [];
        Graphql_api.remove_usage_sink ();
        ask "{ __typename }";

@@ -690,6 +690,34 @@ let test_add_does_not_wait_on_a_send () =
   Alcotest.(check int) "dropped as buffer full" 2 (R.counts reporter).buffer_full
 ;;
 
+(* The reference's header order: the x- name first, then the plain one; a
+   client only with both. *)
+let test_client_of_headers () =
+  let read headers =
+    Option.map
+      (fun { Report.name; version } -> name, version)
+      (Report.client_of_headers (fun name -> List.assoc_opt name headers))
+  in
+  let check label expected headers =
+    Alcotest.(check (option (pair string string))) label expected (read headers)
+  in
+  check "x- headers" (Some ("tui", "1"))
+    [ "x-graphql-client-name", "tui"; "x-graphql-client-version", "1" ];
+  check "plain headers" (Some ("tui", "1"))
+    [ "graphql-client-name", "tui"; "graphql-client-version", "1" ];
+  check "x- wins" (Some ("x", "2"))
+    [ "graphql-client-name", "plain"
+    ; "x-graphql-client-name", "x"
+    ; "graphql-client-version", "1"
+    ; "x-graphql-client-version", "2"
+    ];
+  check "mixed forms" (Some ("tui", "1"))
+    [ "x-graphql-client-name", "tui"; "graphql-client-version", "1" ];
+  check "name only" None [ "x-graphql-client-name", "tui" ];
+  check "version only" None [ "graphql-client-version", "1" ];
+  check "none" None []
+;;
+
 let test_report_shape () =
   let other =
     some
@@ -810,6 +838,7 @@ let () =
         ] )
     ; ( "report"
       , [ Alcotest.test_case "body shape" `Quick test_report_shape
+        ; Alcotest.test_case "the client comes from two headers" `Quick test_client_of_headers
         ; Alcotest.test_case "entries are kept by request shape" `Quick test_entry_cache
         ] )
     ; ( "start"

@@ -4,7 +4,7 @@
  * - Shows pending actions or incomplete Inbox reads and collapses after a confirmed empty read.
  * - Wraps every approve/deny mutation in `TargetLockedAction` displaying immutable
  *   `(workspace_id, keeper, request_id, revision)` and auto-locking on revision or epoch drift.
- * - Supports `[Y]` Approve, `[N]` Deny, `[J]` Jump to Inbox (`Alt+Y` / `Alt+N` while typing).
+ * - Supports `[Y]` Approve, `[N]` Deny, `[Shift+J]` Jump to Inbox (`Alt+Y` / `Alt+N` / `Alt+J` while typing).
  * - Adapts cleanly to the phone layout as a 1-line compact triage banner (`<=2` taps).
  */
 
@@ -122,7 +122,7 @@ export function FastApprovalStrip(): ReactElement | null {
   }
 
   useEffect(() => {
-    // The keys follow the strip: a phone hides a Goal confirmation, so J waits too.
+    // The keys follow the strip: a phone hides a Goal confirmation, so Shift+J waits too.
     if (!headApproval && !headAsk && !headGate && (mobile || !headGoalConfirm)) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
@@ -137,7 +137,9 @@ export function FastApprovalStrip(): ReactElement | null {
       const key = event.altKey && codeKey ? codeKey : event.key.toLowerCase()
       const typing = isEditableTarget(event.target)
 
-      if (key === 'j' && !typing && !event.altKey) {
+      const jumpNotTyping = !typing && event.shiftKey && !event.altKey && (codeKey === 'j' || key === 'j')
+      const jumpWhileTyping = event.altKey && !event.shiftKey && codeKey === 'j'
+      if (jumpNotTyping || jumpWhileTyping) {
         openInbox(event)
         return
       }
@@ -280,7 +282,7 @@ export function FastApprovalStrip(): ReactElement | null {
                   className="btn-ghost ap-fast-btn"
                   onClick=${() => navigate(ROUTE.workInbox)}
                 >
-                  Inbox${!mobile && html` <kbd className="ap-kbd">J</kbd>`}
+                  Inbox${!mobile && html` <kbd className="ap-kbd">Shift+J</kbd>`}
                 </button>
               </div>
             </div>
@@ -310,7 +312,7 @@ export function FastApprovalStrip(): ReactElement | null {
               className="btn-primary ap-fast-btn"
               onClick=${openInbox}
             >
-              답변하기${!mobile && html` <kbd className="ap-kbd">J</kbd>`}
+              답변하기${!mobile && html` <kbd className="ap-kbd">Shift+J</kbd>`}
             </button>
           </div>
         </div>
@@ -338,7 +340,7 @@ export function FastApprovalStrip(): ReactElement | null {
               className="btn-primary ap-fast-btn"
               onClick=${() => navigate(ROUTE.workInbox)}
             >
-              Inbox${!mobile && html` <kbd className="ap-kbd">J</kbd>`}
+              Inbox${!mobile && html` <kbd className="ap-kbd">Shift+J</kbd>`}
             </button>
           </div>
         </div>
@@ -365,7 +367,7 @@ export function FastApprovalStrip(): ReactElement | null {
             className="btn-primary ap-fast-btn"
             onClick=${() => navigate(ROUTE.workInbox)}
           >
-            Inbox <kbd className="ap-kbd">J</kbd>
+            Inbox${!mobile && html` <kbd className="ap-kbd">Shift+J</kbd>`}
           </button>
         </div>
       </div>

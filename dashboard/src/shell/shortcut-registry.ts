@@ -35,7 +35,7 @@ export interface ShortcutGroupMeta {
 export const SHORTCUT_GROUPS: readonly ShortcutGroupMeta[] = Object.freeze([
   { id: 'navigation', label: { ko: '전역 탐색', en: 'Navigation' } },
   { id: 'keeper', label: { ko: 'Keeper · 집중 모드', en: 'Keeper & Focus' }, contextWorkspaces: ['keepers'] },
-  { id: 'timeline', label: { ko: '목록 · 타임라인', en: 'Lists & Timeline' }, contextWorkspaces: ['keepers', 'work'] },
+  { id: 'timeline', label: { ko: '목록 · 타임라인', en: 'Lists & Timeline' }, contextWorkspaces: ['lanes', 'work', 'keepers', 'knowledge', 'observability', 'account'] },
   { id: 'approval', label: { ko: '빠른 승인 · 거절', en: 'Fast Approval' }, contextWorkspaces: ['work'] },
   { id: 'actions', label: { ko: '패널 · 오버레이', en: 'Panels & Overlays' } },
   { id: 'help', label: { ko: '도움말', en: 'Help' } },
@@ -155,6 +155,18 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
     workspaces: ['work'],
   },
   {
+    id: 'approval-jump',
+    group: 'approval',
+    keys: ['Shift+J'],
+    label: { ko: '대기 항목 Inbox 열기', en: 'Open pending item in Inbox' },
+    description: {
+      ko: '대기 중인 질문·승인·게이트의 Inbox 화면으로 즉시 이동합니다 (입력 중에는 Alt+J).',
+      en: 'Jump directly to Inbox for the pending ask, approval, or gate (Alt+J while typing).',
+    },
+    keywords: ['j', 'shift', 'alt', 'inbox', 'ask', 'approval', 'gate', '답변', '인박스', '질문'],
+    workspaces: ['work'],
+  },
+  {
     id: 'list-jk',
     group: 'timeline',
     keys: ['j', 'k'],
@@ -164,7 +176,7 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
       en: 'Move the cursor to next or previous items (or ArrowDown / ArrowUp; IME-safe).',
     },
     keywords: ['j', 'k', 'arrow', 'list', 'timeline', '이동', '커서', '타임라인', '목록'],
-    workspaces: ['keepers', 'work', 'observability'],
+    workspaces: ['lanes', 'work', 'keepers', 'knowledge', 'observability', 'account'],
   },
   {
     id: 'timeline-filter',

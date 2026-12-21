@@ -1055,6 +1055,108 @@ let test_a_channel_name_cannot_open_a_host_line () =
       [ "\n"; "\r\n"; "\r"; "\x0b"; "\x0c"; "\xc2\x85"; "\xe2\x80\xa8"; "\xe2\x80\xa9" ])
 ;;
 
+let test_connector_replay_uses_the_accepted_files () =
+  let module Payload = Masc.Keeper_chat_operation_payload in
+  let module Contract = Masc.Keeper_invocation_contract in
+  let module Stream = Server_routes_http_keeper_stream in
+  with_transcript "discord-accepted-attachments" (fun base_path ->
+    with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+    Adopted_workspace.with_adopted (Some base_path) @@ fun () ->
+    Eio_main.run @@ fun env ->
+    let request = "kmsg-accepted-files" in
+    let operation_id = ok (Keeper_chat_operation.Operation_id.of_string request) in
+    let original = discord_source_json ~trigger_message_id:"200" () in
+    let source = ok (Payload.source_of_json original) in
+    let old_secret = "masked-on-first-delivery" and later_secret = "masked-on-replay" in
+    let input = Payload.input_to_json ~message:("unprojected operation caption " ^ old_secret)
+        ~user_blocks:[] ~turn_instructions:None ~surface_context:None ~attachments:[] in
+    let replay admissions =
+      Stream.For_testing.connector_turn_payload ~base_path ~keeper_name
+        ~operation_id ~clock:(Eio.Stdenv.clock env) ~received_at:1_766_000_000.
+        ~source:(ok (Payload.with_connector_attachments ~source:original admissions)) ~input
+    in
+    let admitted = Payload.discord_files [ "201"; "202" ] in
+    let read () =
+      match replay admitted with
+      | Ok (payload, Store.Already_persisted_upstream) -> payload
+      | Ok (_, Store.Needs_append) -> fail "replay would append another user row"
+      | Error (_, detail) -> fail detail
+    in
+    let unavailable = function
+      | Error (Keeper_chat_operation.Store_unavailable, detail) ->
+        check bool "no private store path" false (Astring.String.is_infix ~affix:base_path detail)
+      | Error (_, detail) -> failf "wrong failure kind: %s" detail
+      | Ok _ -> fail "the accepted files must be available and admitted"
+    in
+    let store = Attachment_store.create ~base_path in
+    let put name bytes =
+      match Attachment_store.put ~origin:Connector_inbound ~created_by:"500000000000000005"
+              ~retention:Durable ~filename:"earlier-upload" store ~bytes with
+      | Error e -> fail (Attachment_store.put_error_to_string e)
+      | Ok meta -> Masc.Keeper_chat_attachment.of_meta ~name:(Some name) meta, meta
+    in
+    let secret_dir = Filename.concat
+      (Masc.Keeper_secret_projection.secret_root ~base_path ~keeper_name) "env" in
+    Fs_compat.mkdir_p secret_dir;
+    let set_secret value =
+      Out_channel.with_open_text (Filename.concat secret_dir "TOKEN")
+        (fun file -> output_string file value)
+    in
+    set_secret old_secret;
+    (match replay admitted with
+     | Ok (fresh, Store.Needs_append) ->
+       check bool "first delivery masks the caption without appending" false
+         (Astring.String.is_infix ~affix:old_secret (Contract.direct_message_prompt fresh.direct_message))
+     | Ok (_, Store.Already_persisted_upstream) -> fail "prematurely accepted the user message"
+     | Error (_, detail) -> fail detail);
+    check int "no user row before the writer runs" 0
+      (List.length (Store.load ~base_dir:base_path ~keeper_name));
+    let title = old_secret ^ "-" ^ later_secret in
+    let clip = "\x00\x00\x00\x18ftypM4V \x00\x00\x00\x00M4V isom" ^ String.make 16 '\x00' in
+    let video, video_meta = put "recording.mp4" clip in
+    let document, document_meta = put (title ^ ".txt") "document contents" in
+    let content, attachments = Store.project_user_input ~base_dir:base_path ~keeper_name
+        ~content:("caption " ^ title) ~attachments:[ video; document ] in
+    let contains secret = Astring.String.is_infix ~affix:secret in
+    let contains_secret secret text files =
+      contains secret text ||
+      List.exists (fun (file : Store.attachment) -> contains secret file.name) files
+    in
+    check bool "initial caption and names use the writer's policy" false
+      (contains_secret old_secret content attachments);
+    check bool "a later secret was not yet private" true
+      (contains_secret later_secret content attachments);
+    ignore (ok (Store.append_user_message_once ~base_dir:base_path ~keeper_name
+      ~delivery_key:(operation request) ~content ~attachments ~surface:source.surface
+      ~conversation_id ~external_message_id:"200" ()));
+    let first = read () in
+    check string "replay uses the accepted caption" content first.message;
+    check bool "the accepted names and order reach the request" true (attachments = first.attachments);
+    check bool "the accepted caption reaches the prompt" true
+      (contains content (Contract.direct_message_prompt first.direct_message));
+    check bool "the stored media reach the model" true
+      (Option.is_some (Contract.direct_message_user_agent_core_blocks first.direct_message));
+    unavailable (replay
+      [ Payload.Discord_file { attachment_id = "201"; scope = Image_only }
+      ; Payload.Discord_file { attachment_id = "202"; scope = Supported_file } ]);
+    set_secret later_secret;
+    let rotated = read () in
+    List.iter (fun secret ->
+      check bool "no previously or currently masked value is exposed" false
+        (contains_secret secret rotated.message rotated.attachments)) [ old_secret; later_secret ];
+    let remove (meta : Attachment_store.meta) =
+      let blobs = Filename.concat (Attachment_store.root_dir store) "blobs" in
+      Sys.remove (Filename.concat (Filename.concat blobs (String.sub meta.sha256 0 2)) meta.sha256)
+    in
+    remove video_meta;
+    unavailable (replay admitted);
+    ignore (put "recording.mp4" clip);
+    ignore (read ());
+    remove document_meta;
+    unavailable (replay admitted);
+    check int "one accepted user row" 1 (List.length (Store.load ~base_dir:base_path ~keeper_name)))
+;;
+
 let test_the_operation_prompt_carries_the_quote () =
   with_transcript "discord-passive-prompt" (fun base_path ->
     (* No token and an empty binding store: nothing here asks Discord. *)
@@ -1174,6 +1276,8 @@ let () =
         ; test_case "different message refused" `Quick test_a_different_message_is_refused
         ] )
     ; "mentions", [ test_case "ids kept" `Quick test_mentions_carry_their_ids ]
+    ; "attachments", [ test_case "accepted file replay, redaction and missing bytes" `Quick
+                         test_connector_replay_uses_the_accepted_files ]
     ; ( "passive"
       , [ test_case "quoted as data" `Quick test_passive_rows_are_quoted_as_data
         ; test_case "a reaction is quoted and cannot be typed" `Quick

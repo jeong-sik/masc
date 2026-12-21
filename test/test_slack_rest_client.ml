@@ -367,7 +367,7 @@ let test_files_info_request_and_answers () =
     (header_value headers "Content-Type");
   check string "body" "file=F1" body;
   (match
-     R.parse_files_info_response ~status:200
+     R.parse_files_info_response ~file_id:"F1" ~status:200
        ~body:
          {|{"ok":true,"file":{"id":"F1","name":"q3.pdf","mimetype":"application/pdf","size":12,
             "file_access":"visible","url_private":"https://files.slack.com/files-pri/T1-F1/q3.pdf"},
@@ -383,11 +383,15 @@ let test_files_info_request_and_answers () =
         (Slack_file_object.download_url file)
   | Error e -> failf "unexpected error: %a" R.pp_error e);
   (match
-     R.parse_files_info_response ~status:200 ~body:{|{"ok":false,"error":"file_deleted"}|}
+     R.parse_files_info_response ~file_id:"F1" ~status:200 ~body:{|{"ok":false,"error":"file_deleted"}|}
    with
   | Error (R.Slack_api { error; _ }) -> check string "error" "file_deleted" error
   | Ok _ | Error _ -> fail "ok=false must be Slack_api");
-  match R.parse_files_info_response ~status:200 ~body:{|{"ok":true,"file":{}}|} with
+  (match R.parse_files_info_response ~file_id:"F1" ~status:200
+           ~body:{|{"ok":true,"file":{"id":"F2","thumb_720":"private"}}|} with
+   | Error (R.Other _) -> ()
+   | Ok _ | Error _ -> fail "files.info must address the requested file");
+  match R.parse_files_info_response ~file_id:"F1" ~status:200 ~body:{|{"ok":true,"file":{}}|} with
   | Error (R.Other _) -> ()
   | Ok _ | Error _ -> fail "missing file.id must be Other"
 

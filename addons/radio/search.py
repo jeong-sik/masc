@@ -75,7 +75,7 @@ JWT_RE = re.compile(r"[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
 _EDITION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("live", re.compile(r"(?i)(?:\blive\b|\bunplugged\b|라이브)")),
     ("cover", re.compile(r"(?i)(?:\bcover\b|커버)")),
-    ("karaoke", re.compile(r"(?i)(?:\bkaraoke\b|\bmr\b|노래방)")),
+    ("karaoke", re.compile(r"(?i)(?:\bkaraoke\b|\bmr\b(?!\.)|노래방)")),
     ("remix", re.compile(r"(?i)(?:\bremix\b|리믹스)")),
     ("acoustic", re.compile(r"(?i)(?:\bacoustic\b|어쿠스틱)")),
     ("instrumental", re.compile(r"(?i)(?:\binstrumental\b|\binst\.?\b|반주)")),
@@ -92,37 +92,40 @@ _NOISE_BRACKET_RE = re.compile(
     r"|(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?"
     r"|(?:theme\s+)?from\s+[^\)\]\}]+"
     r"|original(?:\s+12[\"”']?|\s+album|\s+single)?\s+(?:mix|version)"
-    r"|(?:album|single|radio)\s+version"
+    r"|(?:album|single|radio)\s+version(?:\s*/\s*(?:mono|stereo))?"
     r"|mtv\s+unplugged(?:\s+in\s+[^\)\]\}]*)?"
     r"|mixed"
     r")\s*[\)\]\}]"
 )
 _ARTIST_BRACKET_PAIRS: dict[str, str] = {"(": ")", "[": "]", "{": "}"}
-_ARTIST_SINGLE_NOISE_WORDS = frozenset({"official", "vevo"})
+_ARTIST_SINGLE_NOISE_WORDS = frozenset({"official", "oficial", "vevo"})
 _ARTIST_OFFICIAL_SUFFIX_WORDS = frozenset({"channel", "music", "youtube"})
 _CJK_HANGUL_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
 _FEAT_PREFIX_RE = re.compile(r"(?i)^(?:feat|ft)\.?\s")
+_FEAT_ARTIST_RE = re.compile(r"(?i)\b(?:feat|ft)\.?\s+([^\)\]\}\(\[\{]+)")
+_NON_NOISE_STANDALONE_TITLE_RE = re.compile(r"(?i)^(?:(?:theme\s+)?from|(?:feat|ft)\.?)\s+")
 _OUTER_QUOTE_PAIRS: tuple[tuple[str, str], ...] = (
     ('"', '"'),
     ("\u201c", "\u201d"),
     ("'", "'"),
     ("\u300c", "\u300d"),
+    ("\u300e", "\u300f"),
 )
 _DASH_QUALIFIER_RE = re.compile(
-    r"(?i)\s+[-–—]\s+(?:"
+    r"(?i)(^|\S)\s+[-–—]\s+(?:"
     r"(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?"
     r"|(?:theme\s+)?from\s+.+"
     r"|original(?:\s+12[\"”']?|\s+album|\s+single)?\s+(?:mix|version)"
-    r"|(?:album|single|radio)\s+version"
+    r"|(?:album|single|radio)\s+version(?:\s*/\s*(?:mono|stereo))?"
     r"|mtv\s+unplugged(?:\s+in\s+.+)?"
     r")$"
 )
 _LIVE_DASH_TAIL_RE = re.compile(
-    r"(?i)\s+[-–—]\s+(?:live(?:\s+acoustic)?|acoustic|unplugged|mtv\s+unplugged)(?:\s+(?:at|in)\s+.+)?$"
+    r"(?i)(^|\S)\s+[-–—]\s+(?:live(?:\s+acoustic)?|acoustic|unplugged|mtv\s+unplugged)(?:\s+(?:at|in)\s+.+)?$"
 )
-_TRAILING_PAREN_RE = re.compile(r"\s*[\(\[\{][^\)\]\}]*[\)\]\}]\s*$")
-_FEAT_TAIL_RE = re.compile(r"(?i)\s+(?:feat|ft)\.?\s+.+$")
-_ARTIST_SPLIT_RE = re.compile(r"(?i)\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\s+x\s+|/)\s*")
+_TRAILING_PAREN_RE = re.compile(r"[\(\[\{][^\)\]\}]*[\)\]\}]\s*$")
+_FEAT_TAIL_RE = re.compile(r"(?i)(^|\S)\s+(?:feat|ft)\.?\s+.+$")
+_ARTIST_SPLIT_RE = re.compile(r"(?i)(?:[,&/]|\b(?:feat|ft)\b\.?|(?<=\s)x(?=\s))")
 _NON_WORD_RE = re.compile(r"[^\w\s]+", re.UNICODE)
 _YEAR_RE = re.compile(r"(\d{4})")
 
@@ -268,17 +271,17 @@ def _norm_key(text: str) -> str:
 
 def _strip_title_noise(text: str) -> str:
     cleaned = _NOISE_BRACKET_RE.sub(" ", text or "")
-    cleaned = _DASH_QUALIFIER_RE.sub("", cleaned)
-    cleaned = _FEAT_TAIL_RE.sub("", cleaned)
+    cleaned = _DASH_QUALIFIER_RE.sub(r"\1", cleaned)
+    cleaned = _FEAT_TAIL_RE.sub(r"\1", cleaned)
     return _norm_key(cleaned)
 
 
 def _core_title_key(text: str, *, strip_live_tags: bool = False) -> str:
     cleaned = _NOISE_BRACKET_RE.sub(" ", text or "")
-    cleaned = _DASH_QUALIFIER_RE.sub("", cleaned)
-    cleaned = _FEAT_TAIL_RE.sub("", cleaned).strip()
+    cleaned = _DASH_QUALIFIER_RE.sub(r"\1", cleaned)
+    cleaned = _FEAT_TAIL_RE.sub(r"\1", cleaned).strip()
     if strip_live_tags:
-        cleaned = _LIVE_DASH_TAIL_RE.sub("", cleaned).strip()
+        cleaned = _LIVE_DASH_TAIL_RE.sub(r"\1", cleaned).strip()
     while True:
         match = _TRAILING_PAREN_RE.search(cleaned)
         if not match:
@@ -327,7 +330,7 @@ def _clean_artist_label(text: str) -> str:
                 continue
         if word in _ARTIST_OFFICIAL_SUFFIX_WORDS:
             prev = _prev_word_token(raw, w_start)
-            if prev is not None and prev[0] == "official":
+            if prev is not None and prev[0] in ("official", "oficial"):
                 end = prev[1]
                 continue
             if word == "channel" and prev is not None and prev[0] == "artist":
@@ -369,49 +372,139 @@ def _artist_aliases(text: str) -> list[str]:
     return aliases
 
 
+def _is_pure_title_noise(text: str) -> bool:
+    s = (text or "").strip()
+    if not s:
+        return False
+    if _NON_NOISE_STANDALONE_TITLE_RE.match(s.lstrip("([{").strip()):
+        return False
+    return _strip_title_noise(f"({s})") == "" or _strip_title_noise(f" - {s}") == ""
+
+
+def _extract_feat_artist(text: str) -> str:
+    match = _FEAT_ARTIST_RE.search(text or "")
+    if not match:
+        return ""
+    return _clean_artist_label(match.group(1))
+
+
+def _unwrap_leading_quoted_title(text: str) -> str:
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    for opener, closer in _OUTER_QUOTE_PAIRS:
+        if raw.startswith(opener):
+            search_from = len(opener)
+            end_idx = -1
+            while True:
+                cand_end = raw.find(closer, search_from)
+                if cand_end == -1:
+                    break
+                after = cand_end + len(closer)
+                if after == len(raw) or raw[after].isspace() or raw[after] in "([{,.;:!?":
+                    end_idx = cand_end
+                    break
+                search_from = after
+            if end_idx > len(opener):
+                inner = raw[len(opener) : end_idx].strip()
+                tail = raw[end_idx + len(closer) :].strip()
+                if inner:
+                    return f"{inner} {tail}".strip()
+            break
+    return raw
+
+
+def _match_leading_prefix_end(text: str, prefix: str, prefix_cf: str) -> int | None:
+    plen = len(prefix)
+    if plen == 0:
+        return None
+    if plen <= len(text) and prefix.isascii() and text[:plen].isascii():
+        return plen if text[:plen].lower() == prefix_cf else None
+    if plen <= len(text) and len(prefix_cf) == plen and text[:plen].casefold() == prefix_cf:
+        return plen
+    match = re.match(re.escape(prefix), text, re.IGNORECASE)
+    return match.end() if match else None
+
+
+def _consume_leading_prefix_sep(text: str, pos: int) -> str | None:
+    n = len(text)
+    if pos >= n:
+        return None
+    j = pos
+    while j < n and text[j].isspace():
+        j += 1
+    if j < n and text[j] in ":/":
+        j += 1
+        while j < n and text[j].isspace():
+            j += 1
+        return text[j:] if j < n else None
+    if j > pos and j < n and text[j] in "-\u2013\u2014":
+        k = j + 1
+        while k < n and text[k].isspace():
+            k += 1
+        if k > j + 1 and k < n:
+            return text[k:]
+    if j > pos and j < n and (text[j] in "\"'\u201c\u300c\u300e" or text[j] not in "([{"):
+        return text[j:]
+    if j == pos and j < n and text[j] in "\"\u201c\u300c\u300e":
+        return text[j:]
+    return None
+
+
 def _strip_leading_artist(artist: str, title: str) -> str:
     raw_title = (title or "").strip()
     if not raw_title:
         return ""
     prefixes: list[str] = []
+    seen_prefix_keys: set[str] = set()
     without_brackets, aliases = _split_artist_brackets(artist or "")
     base = _clean_artist_label(without_brackets)
     full = _clean_artist_label(artist or "")
     for cand in (full, base, *aliases):
-        if cand and cand not in prefixes:
-            prefixes.append(cand)
+        cleaned_cand = cand.strip()
+        if cleaned_cand:
+            key = _norm_key(cleaned_cand)
+            if key and key not in seen_prefix_keys:
+                seen_prefix_keys.add(key)
+                prefixes.append(cleaned_cand)
+        for chunk in _ARTIST_SPLIT_RE.split(cleaned_cand):
+            part = _clean_artist_label(chunk)
+            pkey = _norm_key(part)
+            if len(pkey) >= 2 and pkey not in seen_prefix_keys:
+                seen_prefix_keys.add(pkey)
+                prefixes.append(part)
+    if not prefixes:
+        return raw_title
+    raw_noise_key = _strip_title_noise(raw_title)
+    if raw_noise_key and raw_noise_key in seen_prefix_keys:
+        return raw_title
     prefixes.sort(key=len, reverse=True)
-    for prefix in prefixes:
-        pattern = re.compile(
-            rf"(?i)^{re.escape(prefix)}(?:\s*:\s*|\s+(?=[\"'\u201c\u300c]|[^\(\[\{{\s])|\s*(?=[\"\u201c\u300c]))"
-        )
-        match = pattern.match(raw_title)
-        if not match:
-            continue
-        rest = raw_title[match.end() :].strip()
-        if not rest:
-            continue
-        for opener, closer in _OUTER_QUOTE_PAIRS:
-            if rest.startswith(opener):
-                search_from = len(opener)
-                end_idx = -1
-                while True:
-                    cand_end = rest.find(closer, search_from)
-                    if cand_end == -1:
-                        break
-                    after = cand_end + len(closer)
-                    if after == len(rest) or rest[after].isspace() or rest[after] in "([{,.;:!?":
-                        end_idx = cand_end
-                        break
-                    search_from = after
-                if end_idx > len(opener):
-                    inner = rest[len(opener) : end_idx].strip()
-                    tail = rest[end_idx + len(closer) :].strip()
-                    rest = f"{inner} {tail}".strip()
+    prefix_entries = [(p, p.casefold()) for p in prefixes]
+    cur = raw_title
+    stripped_any = False
+    max_steps = min(max(1, len(prefix_entries)), 12)
+    for _ in range(max_steps):
+        matched_rest: str | None = None
+        for prefix, prefix_cf in prefix_entries:
+            end = _match_leading_prefix_end(cur, prefix, prefix_cf)
+            if end is None:
+                continue
+            rest = _consume_leading_prefix_sep(cur, end)
+            if rest:
+                matched_rest = rest
                 break
-        cleaned = " ".join(_NOISE_BRACKET_RE.sub(" ", rest).split())
-        if cleaned and _norm_key(cleaned):
-            return cleaned
+        if matched_rest is None:
+            break
+        cur = matched_rest.strip()
+        stripped_any = True
+        if not cur:
+            return raw_title
+    if not stripped_any:
+        return raw_title
+    unwrapped = _unwrap_leading_quoted_title(cur)
+    cleaned = " ".join(_NOISE_BRACKET_RE.sub(" ", unwrapped).split())
+    if cleaned and _norm_key(cleaned):
+        return cleaned
     return raw_title
 
 
@@ -448,7 +541,7 @@ def _extract_bilingual_inner_title(text: str) -> str | None:
             continue
         inner = _strip_trailing_balanced_parens(inner_raw)
         inner = _NOISE_BRACKET_RE.sub(" ", inner)
-        inner = _FEAT_TAIL_RE.sub("", inner).strip()
+        inner = _FEAT_TAIL_RE.sub(r"\1", inner).strip()
         while True:
             nxt = _TRAILING_PAREN_RE.sub("", inner).strip()
             if nxt == inner:
@@ -482,7 +575,7 @@ def _strip_trailing_balanced_parens(text: str) -> str:
 
 
 def _clean_fallback_title(text: str) -> str:
-    cleaned = _DASH_QUALIFIER_RE.sub("", _NOISE_BRACKET_RE.sub(" ", text or "")).strip()
+    cleaned = _DASH_QUALIFIER_RE.sub(r"\1", _NOISE_BRACKET_RE.sub(" ", text or "")).strip()
     while True:
         nxt = _TRAILING_PAREN_RE.sub("", cleaned).strip()
         if nxt == cleaned:
@@ -583,8 +676,18 @@ def _split_artist_title(raw_title: str, uploader: str) -> tuple[str, str]:
     for sep in _SEPARATORS:
         if sep in raw_title:
             left, right = raw_title.split(sep, 1)
-            if left.strip() and right.strip():
-                return left.strip()[:120], right.strip()[:180]
+            left_s, right_s = left.strip(), right.strip()
+            if left_s and right_s:
+                if _is_pure_title_noise(right_s) and _strip_title_noise(left_s):
+                    uploader_artist = _clean_artist_label(cleaned_uploader)
+                    if _norm_key(uploader_artist) in ("unknown artist", "spotify", "soundcloud"):
+                        uploader_artist = ""
+                    feat_artist = _extract_feat_artist(left_s)
+                    if uploader_artist or feat_artist:
+                        recovered_title = _unwrap_leading_quoted_title(left_s)
+                        recovered_artist = uploader_artist or feat_artist or "Unknown Artist"
+                        return recovered_artist[:120], recovered_title[:180]
+                return left_s[:120], right_s[:180]
     return (cleaned_uploader or "Unknown Artist")[:120], raw_title.strip()[:180]
 
 
@@ -1240,12 +1343,15 @@ class TrackSearcher:
             "duration_measured": True,
         }
 
-    def _search_apple_catalog_sync(self, query: str, limit: int, country: str = "KR") -> list[dict] | None:
+    def _search_apple_catalog_sync(
+        self, query: str, limit: int, country: str = "KR", *, exact_storefront: bool = False
+    ) -> list[dict] | None:
         if not self.has_apple_credentials():
             return None
         saw_ok = False
         lim = max(1, min(limit, 12))
-        for cc in _apple_storefronts(country):
+        storefronts = (_safe_country(country).lower(),) if exact_storefront else _apple_storefronts(country)
+        for cc in storefronts:
             params = urllib.parse.urlencode({"types": "songs", "limit": lim, "term": query})
             data = self._apple_get_json_sync(f"https://api.music.apple.com/v1/catalog/{cc}/search?{params}")
             if data is None:
@@ -1270,11 +1376,14 @@ class TrackSearcher:
                     return parsed
         return None
 
-    def _lookup_apple_by_isrc_sync(self, isrc: str, country: str = "KR") -> list[dict]:
+    def _lookup_apple_by_isrc_sync(
+        self, isrc: str, country: str = "KR", *, exact_storefront: bool = False
+    ) -> list[dict]:
         clean_isrc = normalize_isrc(isrc)
         if not clean_isrc or not self.has_apple_credentials():
             return []
-        for cc in _apple_storefronts(country):
+        storefronts = (_safe_country(country).lower(),) if exact_storefront else _apple_storefronts(country)
+        for cc in storefronts:
             params = urllib.parse.urlencode({"filter[isrc]": clean_isrc})
             data = self._apple_get_json_sync(f"https://api.music.apple.com/v1/catalog/{cc}/songs?{params}")
             if data is None:
@@ -1662,6 +1771,7 @@ class TrackSearcher:
         *,
         ref_raw_title: str = "",
         preferred_isrc: str | None = None,
+        alt_artist: str = "",
     ) -> dict | None:
         tier1: list[tuple[int, int, int, dict]] = []
         tier2: list[tuple[int, int, int, dict]] = []
@@ -1677,6 +1787,14 @@ class TrackSearcher:
                 cand["artist"], cand["title"], cand.get("seconds"),
                 ref_raw_title=ref_raw_title,
             )
+            if tier_info is None and alt_artist:
+                alt_tier_info = TrackSearcher._match_tier_rank(
+                    alt_artist, ref_title, ref_sec,
+                    cand["artist"], cand["title"], cand.get("seconds"),
+                    ref_raw_title=ref_raw_title,
+                )
+                if alt_tier_info is not None and alt_tier_info[0] == 1:
+                    tier_info = alt_tier_info
             if tier_info is None:
                 continue
             tier, title_rank = tier_info
@@ -1879,14 +1997,34 @@ class TrackSearcher:
                 return [track]
             channel_label = str(track.get("channel") or "").strip()
             is_topic = channel_label.endswith(" - Topic")
+            raw_channel_artist = _clean_artist_label(channel_label) if (channel_label and not is_topic) else ""
+            channel_artist = (
+                raw_channel_artist
+                if (raw_channel_artist and _norm_key(raw_channel_artist) != "unknown artist")
+                else ""
+            )
             artist_q = _clean_artist_label(channel_label) if is_topic else track["artist"]
             raw_title = str(track.get("title") or "")
+            if not is_topic and _is_pure_title_noise(raw_title) and _strip_title_noise(artist_q):
+                feat_artist = _extract_feat_artist(artist_q)
+                if channel_artist or feat_artist:
+                    repaired_title = _unwrap_leading_quoted_title(artist_q)
+                    if _edition_markers(repaired_title) & _DERIVATIVE_ONLY_EDITIONS:
+                        self.store.record_resolution(track_id, "single_source")
+                        return [track]
+                    raw_title = repaired_title
+                    artist_q = channel_artist or feat_artist
+            channel_alias = (
+                channel_artist
+                if (channel_artist and _norm_key(channel_artist) != _norm_key(artist_q))
+                else ""
+            )
             effective_title = _strip_leading_artist(artist_q, raw_title)
             artist_without_brackets, aliases = _split_artist_brackets(artist_q)
             clean_artist_base = _clean_artist_label(artist_without_brackets) or _clean_artist_label(artist_q)
             alias_or_artist = aliases[0] if aliases else clean_artist_base or artist_q
             swapped_artist = _clean_artist_label(_NOISE_BRACKET_RE.sub(" ", raw_title)) if not is_topic else ""
-            swapped_title = _clean_artist_label(track["artist"]) if not is_topic else ""
+            swapped_title = _clean_artist_label(artist_q) if not is_topic else ""
             query = f"{artist_q} {raw_title}".strip()
             clean_title = _clean_fallback_title(effective_title)
             inner_title = _extract_bilingual_inner_title(raw_title) or _extract_bilingual_inner_title(effective_title)
@@ -1897,6 +2035,8 @@ class TrackSearcher:
                 raw_fallbacks.append(f"{alias_or_artist} {inner_title}".strip())
             if effective_title and effective_title != raw_title:
                 raw_fallbacks.append(f"{alias_or_artist} {effective_title}".strip())
+            if channel_alias:
+                raw_fallbacks.append(f"{channel_alias} {clean_title or effective_title or raw_title}".strip())
             parts = [p.strip() for p in _ARTIST_SPLIT_RE.split(clean_artist_base) if p.strip()]
             if len(parts) >= 2:
                 base_t = clean_title or effective_title or raw_title
@@ -1911,25 +2051,29 @@ class TrackSearcher:
                 if key and key not in seen_queries:
                     seen_queries.add(key)
                     fallback_queries.append(fq)
-                if len(fallback_queries) >= 3:
+                if len(fallback_queries) >= 4:
                     break
 
             def _match_primary(candidates: list[dict], *, preferred_isrc: str | None = None) -> dict | None:
                 found = self._pick_catalog_match(
                     artist_q, raw_title, int(track["seconds"]), candidates,
                     ref_raw_title=raw_title, preferred_isrc=preferred_isrc,
+                    alt_artist=channel_alias,
                 )
                 if found is None and effective_title and effective_title != raw_title:
                     found = self._pick_catalog_match(
                         artist_q, effective_title, int(track["seconds"]), candidates,
                         ref_raw_title=raw_title, preferred_isrc=preferred_isrc,
+                        alt_artist=channel_alias,
                     )
                 return found
 
             async def _search_apple(q_term: str):
                 if TrackSource.APPLE_MUSIC in seen_sources or not self.has_apple_credentials():
                     return None
-                return await asyncio.to_thread(self._search_apple_catalog_sync, q_term, 5, country)
+                return await asyncio.to_thread(
+                    self._search_apple_catalog_sync, q_term, 5, country, exact_storefront=True
+                )
 
             async def _search_spotify(q_term: str):
                 if TrackSource.SPOTIFY in seen_sources or not self.has_spotify_credentials():
@@ -1996,7 +2140,9 @@ class TrackSearcher:
             elif spotify_match and not apple_match and TrackSource.APPLE_MUSIC not in seen_sources and self.has_apple_credentials():
                 if spotify_match.get("isrc"):
                     try:
-                        by_isrc = await asyncio.to_thread(self._lookup_apple_by_isrc_sync, spotify_match["isrc"], country)
+                        by_isrc = await asyncio.to_thread(
+                            self._lookup_apple_by_isrc_sync, spotify_match["isrc"], country, exact_storefront=True
+                        )
                         if by_isrc and _duration_close(track["seconds"], by_isrc[0].get("seconds"), max_delta=YOUTUBE_CATALOG_MAX_DELTA_SECONDS):
                             apple_match = by_isrc[0]
                     except Exception:
@@ -2007,13 +2153,39 @@ class TrackSearcher:
                     if clean_ap_q and clean_ap_key not in seen_queries:
                         seen_queries.add(clean_ap_key)
                         try:
-                            by_clean = await asyncio.to_thread(self._search_apple_catalog_sync, clean_ap_q, 5, country)
+                            by_clean = await asyncio.to_thread(
+                                self._search_apple_catalog_sync, clean_ap_q, 5, country, exact_storefront=True
+                            )
                             if isinstance(by_clean, list):
                                 apple_match = self._pick_catalog_match(
                                     spotify_match["artist"], spotify_match["title"], int(track["seconds"]), by_clean
                                 )
                         except Exception:
                             had_error = True
+
+            if (apple_match is None
+                    and _safe_country(country) != "US"
+                    and TrackSource.APPLE_MUSIC not in seen_sources
+                    and self.has_apple_credentials()):
+                us_q = f"{alias_or_artist} {clean_title or effective_title or raw_title}".strip()
+                if us_q:
+                    try:
+                        us_rows = await asyncio.to_thread(self._search_apple_catalog_sync, us_q, 5, "US")
+                        us_hit = _match_primary(us_rows) if isinstance(us_rows, list) else None
+                        if us_hit is None and isinstance(us_rows, list) and not is_topic and swapped_artist and swapped_title:
+                            us_hit = self._pick_swapped_catalog_match(
+                                swapped_artist, swapped_title, int(track["seconds"]), us_rows, ref_raw_title=raw_title
+                            )
+                        if us_hit and us_hit.get("isrc"):
+                            by_isrc = await asyncio.to_thread(
+                                self._lookup_apple_by_isrc_sync, us_hit["isrc"], country, exact_storefront=True
+                            )
+                            if by_isrc and _duration_close(
+                                track["seconds"], by_isrc[0].get("seconds"), max_delta=YOUTUBE_CATALOG_MAX_DELTA_SECONDS
+                            ):
+                                apple_match = by_isrc[0]
+                    except Exception:
+                        had_error = True
 
             if (apple_match and spotify_match
                     and apple_match.get("isrc") and spotify_match.get("isrc")

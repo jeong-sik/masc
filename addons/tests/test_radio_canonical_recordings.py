@@ -35,9 +35,14 @@ from search import (
     _duration_close,
     _editions_compatible,
     _extract_bilingual_inner_title,
+    _extract_feat_artist,
     _extract_youtube_meta,
+    _is_pure_title_noise,
     _matches_cross_service,
+    _split_artist_title,
     _strip_leading_artist,
+    _strip_title_noise,
+    _unwrap_leading_quoted_title,
 )
 from store import RadioStore
 from web import build_app
@@ -570,7 +575,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         }
         ap_queries: list[str] = []
 
-        def fake_ap_c(q_term, _lim, _cc):
+        def fake_ap_c(q_term, _lim, _cc, **_kwargs):
             ap_queries.append(q_term)
             return [] if "화양연화" in q_term else [ap_c]
 
@@ -599,7 +604,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         }
         chic_queries: list[str] = []
 
-        def fake_ap_d(q_term, _lim, _cc):
+        def fake_ap_d(q_term, _lim, _cc, **_kwargs):
             chic_queries.append(q_term)
             return [ap_d] if q_term == "CHIC Good Times" else []
 
@@ -844,7 +849,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         }
         ap_delf_queries: list[str] = []
 
-        def fake_ap_delf(q_term, _lim, _cc):
+        def fake_ap_delf(q_term, _lim, _cc, **_kwargs):
             ap_delf_queries.append(q_term)
             return [ap_delf] if q_term == "The Delfonics Didn't I (Blow Your Mind This Time)" else []
 
@@ -901,7 +906,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         }
         iu_queries: list[str] = []
 
-        def fake_ap_iu(q_term, _lim, _cc):
+        def fake_ap_iu(q_term, _lim, _cc, **_kwargs):
             iu_queries.append(q_term)
             return [ap_iu] if q_term == "IU 너의 의미" else []
 
@@ -950,6 +955,327 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         ):
             res_badco = await self.search.resolve_track_bundle_async("BADCO000001", country="KR")
         self.assertIn("apple:200000006", [t["id"] for t in res_badco])
+
+    async def test_catalog_normalization_v3_cases_and_guards(self):
+        # 1. Portuguese/Spanish "oficial" artist noise (YacrKDzDJo4)
+        self.assertEqual(_clean_artist_label("Tom Jobim Oficial"), "Tom Jobim")
+        self.assertEqual(_clean_artist_label("Tom Jobim Oficial Music"), "Tom Jobim")
+        self.assertEqual(_clean_artist_label("Tom Jobim Oficial Channel"), "Tom Jobim")
+        self.assertEqual(_clean_artist_label("Tom Jobim Oficial YouTube"), "Tom Jobim")
+        self.assertEqual(_clean_artist_label("Oficial"), "")
+        self.assertTrue(_artist_matches("Tom Jobim Oficial", "Tom Jobim"))
+
+        # 2. (Single Version / Mono) / (Album Version / Stereo) noise (wdHYbyik-p4)
+        # Also guards against "\bmr\b" false-matching "Mr." as karaoke.
+        self.assertFalse(
+            _matches_cross_service("IU", "Palette", 217, "IU", "Palette (MR)", 217)
+        )
+        self.assertTrue(
+            _matches_cross_service(
+                "The Marvelettes", "Please Mr. Postman (Remastered)", 149,
+                "The Marvelettes", "Please Mr. Postman (Single Version / Mono)", 149,
+            )
+        )
+        self.assertEqual(
+            _strip_title_noise("Please Mr. Postman (Remastered)"),
+            _strip_title_noise("Please Mr. Postman (Single Version / Mono)"),
+        )
+        self.assertEqual(
+            _strip_title_noise("Please Mr. Postman"),
+            _strip_title_noise("Please Mr. Postman (Album Version / Stereo)"),
+        )
+        self.assertEqual(
+            _strip_title_noise("Please Mr. Postman"),
+            _strip_title_noise("Please Mr. Postman - Radio Version / Mono"),
+        )
+        self.store.upsert_track(
+            track_id="wdHYbyik-p4", source=TrackSource.YOUTUBE,
+            artist="The Marvelettes", title="Please Mr. Postman (Remastered)",
+            seconds=149, channel="The Marvelettes - Topic",
+        )
+        ap_postman = {
+            "id": "apple:300000001", "apple_song": "300000001", "source": "apple_music",
+            "artist": "The Marvelettes", "title": "Please Mr. Postman (Single Version / Mono)",
+            "seconds": 149, "album": "Motown", "release_year": 1961, "isrc": "USMOT6100001",
+            "url": "https://music.apple.com/kr/song/300000001", "duration_measured": True,
+        }
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", return_value=[ap_postman]),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+            patch.object(self.search, "_lookup_spotify_by_isrc_sync", return_value=[]),
+        ):
+            res_postman = await self.search.resolve_track_bundle_async("wdHYbyik-p4", country="KR")
+        self.assertIn("apple:300000001", [t["id"] for t in res_postman])
+
+        # 3. Iterative artist-part leading-prefix stripping + 『...』 quotes (U3e4AOd-DzE)
+        self.assertEqual(
+            _strip_leading_artist("옥상달빛 / Okdal", "옥상달빛 OKDAL 「수고했어, 오늘도」"),
+            "수고했어, 오늘도",
+        )
+        self.assertEqual(
+            _strip_leading_artist("옥상달빛 / Okdal", "옥상달빛 / OKDAL 「수고했어, 오늘도」"),
+            "수고했어, 오늘도",
+        )
+        self.assertEqual(
+            _strip_leading_artist("옥상달빛 / Okdal", "옥상달빛/OKDAL『수고했어, 오늘도』"),
+            "수고했어, 오늘도",
+        )
+        self.assertEqual(
+            _strip_leading_artist("옥상달빛 / Okdal", "옥상달빛 - OKDAL 『수고했어, 오늘도』 (Official Video)"),
+            "수고했어, 오늘도",
+        )
+        # Preservation guards
+        self.assertEqual(_strip_leading_artist("Okdal / 옥상달빛", "Okdal / 옥상달빛"), "Okdal / 옥상달빛")
+        self.assertEqual(_strip_leading_artist("Okdal", "Okdal-ish Song"), "Okdal-ish Song")
+        self.assertEqual(
+            _strip_leading_artist("옥상달빛 / Okdal", "옥상달빛 OKDAL - (Official Audio)"),
+            "옥상달빛 OKDAL - (Official Audio)",
+        )
+        self.assertEqual(_strip_leading_artist("Foo Bar", "Foo Bar - ..."), "Foo Bar - ...")
+
+        # 4. Pure-noise right-hand title recovery (etSbOs3aUqI) + negative guards
+        self.assertTrue(_is_pure_title_noise("Official Music Video"))
+        self.assertTrue(_is_pure_title_noise("Single Version / Mono"))
+        self.assertTrue(_is_pure_title_noise("Remastered"))
+        self.assertFalse(_is_pure_title_noise("My Song"))
+        self.assertFalse(_is_pure_title_noise("From Me to You"))
+        self.assertFalse(_is_pure_title_noise("From Yesterday"))
+        self.assertFalse(_is_pure_title_noise("Theme from New York"))
+        self.assertFalse(_is_pure_title_noise("feat. Gary Jules"))
+        self.assertFalse(_is_pure_title_noise("(From Yesterday)"))
+        self.assertEqual(_extract_feat_artist('"Mad World" (feat. Gary Jules)'), "Gary Jules")
+        self.assertEqual(_extract_feat_artist('"Mad World" ft. Gary Jules Official'), "Gary Jules")
+        self.assertEqual(_extract_feat_artist("Defeat. Enemy"), "")
+        self.assertEqual(
+            _unwrap_leading_quoted_title('"Mad World" (feat. Gary Jules)'),
+            "Mad World (feat. Gary Jules)",
+        )
+        self.assertEqual(
+            _split_artist_title('"Mad World" (feat. Gary Jules) - Official Music Video', "Gary Jules Official"),
+            ("Gary Jules", "Mad World (feat. Gary Jules)"),
+        )
+        self.assertEqual(
+            _split_artist_title('"Mad World" (feat. Gary Jules) - Official Music Video', ""),
+            ("Gary Jules", "Mad World (feat. Gary Jules)"),
+        )
+        # Negative guards: no channel and no feat -> leave untouched; "From ..." and Spotify sentinel stay intact
+        self.assertEqual(
+            _split_artist_title("Some Song - Official Music Video", ""),
+            ("Some Song", "Official Music Video"),
+        )
+        self.assertEqual(
+            _split_artist_title("The Beatles - From Me to You", "ClassicRock"),
+            ("The Beatles", "From Me to You"),
+        )
+        self.assertEqual(
+            _split_artist_title("Some Song - Remastered", "Spotify"),
+            ("Some Song", "Remastered"),
+        )
+        self.store.upsert_track(
+            track_id="etSbOs3aUqI", source=TrackSource.YOUTUBE,
+            artist='"Mad World" (feat. Gary Jules)', title="Official Music Video",
+            seconds=190, channel="Gary Jules Official",
+        )
+        ap_mad = {
+            "id": "apple:208118932", "apple_song": "208118932", "source": "apple_music",
+            "artist": "Michael Andrews & Gary Jules", "title": "Mad World",
+            "seconds": 190, "album": "Donnie Darko", "release_year": 2001, "isrc": "USMAD0100001",
+            "url": "https://music.apple.com/kr/song/208118932", "duration_measured": True,
+        }
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", return_value=[ap_mad]),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+            patch.object(self.search, "_lookup_spotify_by_isrc_sync", return_value=[]),
+        ):
+            res_mad = await self.search.resolve_track_bundle_async("etSbOs3aUqI", country="KR")
+        self.assertIn("apple:208118932", [t["id"] for t in res_mad])
+
+        # Repaired derivative-only title (Cover) must still skip resolution.
+        self.store.upsert_track(
+            track_id="COVNOISE001", source=TrackSource.YOUTUBE,
+            artist='"Mad World" (Cover)', title="Official Music Video",
+            seconds=190, channel="Some Channel",
+        )
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync") as mock_ap_cov,
+            patch.object(self.search, "_search_spotify_api_sync") as mock_sp_cov,
+        ):
+            res_cov = await self.search.resolve_track_bundle_async("COVNOISE001", country="KR")
+        self.assertEqual([t["id"] for t in res_cov], ["COVNOISE001"])
+        mock_ap_cov.assert_not_called()
+        mock_sp_cov.assert_not_called()
+
+        # 5. channel artist alias on YouTube tracks (5cvg1qPoOXM) + Tier-2 negative guard
+        self.store.upsert_track(
+            track_id="5cvg1qPoOXM", source=TrackSource.YOUTUBE,
+            artist="너드커넥션", title="좋은 밤 좋은 꿈",
+            seconds=258, channel="NERD CONNECTION",
+        )
+        ap_nerd = {
+            "id": "apple:1738889871", "apple_song": "1738889871", "source": "apple_music",
+            "artist": "Nerd Connection", "title": "좋은 밤 좋은 꿈",
+            "seconds": 266, "album": "New Century Masterpiece Cinema", "release_year": 2020, "isrc": "KRNRD2000001",
+            "url": "https://music.apple.com/kr/song/1738889871", "duration_measured": True,
+        }
+        nerd_queries: list[str] = []
+
+        def fake_ap_nerd(q_term, _lim, _cc, **_kwargs):
+            nerd_queries.append(q_term)
+            return [ap_nerd] if q_term == "NERD CONNECTION 좋은 밤 좋은 꿈" else []
+
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", side_effect=fake_ap_nerd),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+            patch.object(self.search, "_lookup_spotify_by_isrc_sync", return_value=[]),
+        ):
+            res_nerd = await self.search.resolve_track_bundle_async("5cvg1qPoOXM", country="KR")
+        self.assertIn("apple:1738889871", [t["id"] for t in res_nerd])
+        self.assertIn("NERD CONNECTION 좋은 밤 좋은 꿈", nerd_queries)
+
+        # Negative guard: channel alias MUST NOT match Tier-2 (delta 32s <= 45s, > 15s)
+        self.store.upsert_track(
+            track_id="CHANTIER201", source=TrackSource.YOUTUBE,
+            artist="너드커넥션", title="좋은 밤 좋은 꿈",
+            seconds=258, channel="NERD CONNECTION",
+        )
+        ap_nerd_far = {**ap_nerd, "id": "apple:1738889872", "apple_song": "1738889872", "seconds": 290}
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", return_value=[ap_nerd_far]),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+        ):
+            res_nerd_far = await self.search.resolve_track_bundle_async("CHANTIER201", country="KR")
+        self.assertEqual([t["id"] for t in res_nerd_far], ["CHANTIER201"])
+
+        # Query cap is 5 (1 primary + 4 fallbacks) so channel alias isn't displaced
+        self.store.upsert_track(
+            track_id="QCAP0000001", source=TrackSource.YOUTUBE,
+            artist="Alpha & Beta", title="Alpha Beta Meaning of you (너의 의미 (feat. 김창완))",
+            seconds=200, channel="Gamma Official",
+        )
+        cap_queries: list[str] = []
+
+        def fake_ap_cap(q_term, _lim, cc, **_kwargs):
+            if cc == "KR":
+                cap_queries.append(q_term)
+            return []
+
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", side_effect=fake_ap_cap),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+        ):
+            await self.search.resolve_track_bundle_async("QCAP0000001", country="KR")
+        self.assertEqual(len(cap_queries), 5)
+        self.assertTrue(any(q.startswith("Gamma ") for q in cap_queries))
+
+        # 6. Apple US -> target storefront ISRC bridge (CYcSiHRPYKA) + exact-storefront guard
+        self.store.upsert_track(
+            track_id="USBRIDGE001", source=TrackSource.YOUTUBE,
+            artist="Henry Mancini", title='Henry Mancini "Moon River" (Official Visualizer)',
+            seconds=164, channel="Henry Mancini Official",
+        )
+        apple_urls: list[str] = []
+
+        def fake_apple_get(url):
+            apple_urls.append(url)
+            if "/v1/catalog/kr/search" in url:
+                return {"results": {"songs": {"data": []}}}
+            if "/v1/catalog/us/search" in url:
+                return {"results": {"songs": {"data": [{
+                    "id": "999000111",
+                    "attributes": {
+                        "artistName": "Henry Mancini",
+                        "name": "Moon River",
+                        "durationInMillis": 163000,
+                        "isrc": "USRC18904293",
+                        "url": "https://music.apple.com/us/song/999000111",
+                    },
+                }]}}}
+            if "/v1/catalog/kr/songs?filter%5Bisrc%5D=USRC18904293" in url:
+                return {"data": [{
+                    "id": "306677750",
+                    "attributes": {
+                        "artistName": "헨리 맨시니",
+                        "name": "Moon River",
+                        "durationInMillis": 163000,
+                        "isrc": "USRC18904293",
+                        "url": "https://music.apple.com/kr/song/306677750",
+                    },
+                }]}
+            return {"data": []}
+
+        with (
+            patch.object(self.search, "_apple_get_json_sync", side_effect=fake_apple_get),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+            patch.object(self.search, "_lookup_spotify_by_isrc_sync", return_value=[]),
+        ):
+            res_bridge = await self.search.resolve_track_bundle_async("USBRIDGE001", country="KR")
+        self.assertIn("apple:306677750", [t["id"] for t in res_bridge])
+        self.assertNotIn("apple:999000111", [t["id"] for t in res_bridge])
+
+        # Negative guard: US hit NOT available in KR must NOT fall back to /v1/catalog/us/songs or commit US ID
+        self.store.upsert_track(
+            track_id="USONLY00001", source=TrackSource.YOUTUBE,
+            artist="Rare Artist", title="Rare Song",
+            seconds=180, channel="Rare Artist Official",
+        )
+        us_only_urls: list[str] = []
+
+        def fake_apple_us_only(url):
+            us_only_urls.append(url)
+            if "/v1/catalog/kr/search" in url:
+                return {"results": {"songs": {"data": []}}}
+            if "/v1/catalog/us/search" in url:
+                return {"results": {"songs": {"data": [{
+                    "id": "999000222",
+                    "attributes": {
+                        "artistName": "Rare Artist",
+                        "name": "Rare Song",
+                        "durationInMillis": 180000,
+                        "isrc": "USONL9900222",
+                        "url": "https://music.apple.com/us/song/999000222",
+                    },
+                }]}}}
+            if "/v1/catalog/kr/songs?filter%5Bisrc%5D=USONL9900222" in url:
+                return {"data": []}
+            if "/v1/catalog/us/songs?filter%5Bisrc%5D=USONL9900222" in url:
+                return {"data": [{
+                    "id": "999000222",
+                    "attributes": {
+                        "artistName": "Rare Artist",
+                        "name": "Rare Song",
+                        "durationInMillis": 180000,
+                        "isrc": "USONL9900222",
+                        "url": "https://music.apple.com/us/song/999000222",
+                    },
+                }]}
+            return {"data": []}
+
+        with (
+            patch.object(self.search, "_apple_get_json_sync", side_effect=fake_apple_us_only),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+        ):
+            res_us_only = await self.search.resolve_track_bundle_async("USONLY00001", country="KR")
+        self.assertEqual([t["id"] for t in res_us_only], ["USONLY00001"])
+        self.assertFalse(any("/v1/catalog/us/songs" in u for u in us_only_urls))
+
+        # Adversarial O(n) linear-time guards (< 50ms each)
+        adv_artist = "/".join(f"p{i}" for i in range(400))
+        adv_cases = [
+            ("clean_oficial", lambda: _clean_artist_label("a" + " Oficial" * 2000)),
+            ("strip_many_parts", lambda: _strip_leading_artist(adv_artist, " ".join(f"p{i}" for i in range(20)) + " song")),
+            ("strip_repeated", lambda: _strip_leading_artist("aa/" * 500, "aa " * 500 + "song")),
+            ("pure_noise_spaces", lambda: _is_pure_title_noise("Single Version" + " " * 5000 + "x")),
+            ("feat_spaces", lambda: _extract_feat_artist(" " * 5000 + "feat. " + "(" * 5000)),
+            ("noise_bracket_spaces", lambda: _strip_title_noise("(Single Version" + " " * 5000 + "x")),
+            ("dash_qual_spaces", lambda: _strip_title_noise("Song - Single Version" + " " * 5000 + "/ mono")),
+            ("artist_split_spaces", lambda: _artist_matches("a" + " " * 5000 + "x", "b")),
+            ("trailing_spaces_x", lambda: _strip_title_noise("a" + " " * 5000 + "x")),
+        ]
+        for label, fn in adv_cases:
+            t0 = time.perf_counter()
+            fn()
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            self.assertLess(elapsed_ms, 50.0, f"{label} took {elapsed_ms:.2f}ms")
 
     async def test_same_recording_arg_rejected_and_legacy_draft_revises_cleanly(self):
         self.store.upsert_track(

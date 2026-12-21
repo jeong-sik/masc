@@ -138,7 +138,7 @@ export function umpEditorCommand(editor, line) {
     return editor.selection.id
   }
   const group = () => {
-    if (!editor.eventSelection.length) throw new Error('Select original events with :select-events PACKET:WORD... first')
+    if (!editor.eventSelection.length) throw new Error('Select active events with :select-events ID... first')
     const ids = new Set(editor.eventSelection), events = editor.events.filter(event => ids.has(event.id))
     if (events.length !== ids.size) throw new Error('The native event selection is stale')
     return events
@@ -323,7 +323,7 @@ export function umpEditorCommand(editor, line) {
     case 'reset-clock': count(0); return { editor: change(editor, editUmpClocks(editor.packets, current, hash, [{ kind: 'reset', id: selected('clock') }])) }
     case 'insert-clock': {
       count(4)
-      const kind = args[0], source = requireInsertSource(args[1]), hostTime = String(parseUnsignedTicks(args[2])), value = Number(args[3])
+      const kind = args[0], source = requireInsertSource(args[1]), hostTime = String(parseUnsignedTicks(args[2])), value = parseUInt(args[3], 0xfffff, 'clock value')
       const words = makeUmpClockWord(kind, value)
       const { ump, ids } = insertUmpEvents(editor.packets, current, hash, [{ hostTime, source, words }])
       return { editor: change(editor, ump, { selection: { kind: 'clock', id: ids[0] } }), inserted: ids }

@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import JZZ from 'jzz'
 import { packet, capturedMidiFixture } from './helpers/captured-midi-fixture.mjs'
 import { newUmpEditor, umpEditorCommand } from '../ump-editor.mjs'
-import { materializeUmp, umpVoiceForNote } from '../ump-source.mjs'
+import { materializeUmp, umpVoiceForNote, umpOnset, editUmpTimes } from '../ump-source.mjs'
 import { readCapture } from '../session-data.mjs'
 import { captureRange } from '../capture-time.mjs'
 import { arrangementEditor, arrangementCommand, arrangementImported } from '../arrangement-editor.mjs'
@@ -126,7 +126,6 @@ test('message insertion and removal preserve original packet:word identities and
 
     const snapshot = await request({ kind: 'prepare-take', project: parent.project, asset: variant.asset, ...options })
     const read = await readCapture(snapshot.directory)
-    // Original fixture has 5 packets; remove 1:0 (1 packet/1 msg), insert 4 messages -> split into 8 packets (wait: depends on packet split)
     const materialized = materializeUmp(source.packets, editor.asset.ump, source.asset.parts.midi.sha256)
     assert.equal(read.manifest.midiPacketCount, String(materialized.length))
     assert.equal(materialized.filter(row => row.timestampOrigin === 'inserted').length, 4)
@@ -177,4 +176,55 @@ test('embedded JR/DCTPQ/delta-clock editor edits, inserts, resets and strips clo
 
   // Cannot insert a clock onto a source that already has active host-time edits.
   assert.throws(() => cmd(moved, 'insert-clock jr-clock A 10000000000000000000 10'), /host-time/)
+  // insert-clock rejects non-decimal integer syntax just like setClock.
+  assert.throws(() => cmd(stripped, 'insert-clock jr-clock A 10000000000000000000 0x10'), /Invalid/)
+  assert.throws(() => cmd(stripped, 'insert-clock jr-clock A 10000000000000000000 1e2'), /Invalid/)
+})
+
+test('equal-tick ties place inserted NoteOff before original NoteOn, attach post-NoteOff management, keep BigInt ins-IDs, and preserve inserted provenance on retime', () => {
+  // Back-to-back inserted note ending at exact start tick of original 0:0 NoteOn.
+  const base = [
+    packet(100n, 'A', [JZZ.UMP.umpNoteOn(0, 0, 60, 0x8000)]),
+    packet(200n, 'A', [JZZ.UMP.umpNoteOff(0, 0, 60, 0), JZZ.UMP([0x40, 0xf0, 60, 3, 0, 0, 0, 0])]),
+  ]
+  // Post-NoteOff Per-Note Management (status 15) at exact release tick attaches cleanly to voice 0:0.
+  const postMgmt = umpVoiceForNote(base, undefined, hash, '0:0')
+  assert.deepEqual(postMgmt.memberIds, ['0:0', '1:0', '1:2'])
+
+  let editor = newUmpEditor(asset, base, { tempo: 120 })
+  editor = cmd(editor, `insert-note-ticks A 1 1 60 60 40000 ${origin + 50n} 50`)
+  const materialized = materializeUmp(base, editor.asset.ump, hash)
+  assert.deepEqual(materialized.map(row => [row.hostTime, row.words[0] >>> 20 & 15, row.timestampOrigin]), [
+    [String(origin + 50n), 9, 'inserted'],
+    [String(origin + 100n), 8, 'inserted'],
+    [String(origin + 100n), 9, 'packet'],
+    [String(origin + 200n), 8, 'packet'],
+    [String(origin + 200n), 15, 'packet'],
+  ])
+  assert.deepEqual(umpVoiceForNote(base, editor.asset.ump, hash, 'ins-1').memberIds, ['ins-1', 'ins-2'])
+  assert.deepEqual(umpVoiceForNote(base, editor.asset.ump, hash, '0:0').memberIds, ['0:0', '1:0', '1:2'])
+
+  // Retiming a reimported inserted packet preserves recordedTimestampOrigin: 'inserted'.
+  const retimed = editUmpTimes(materialized, undefined, hash, [{ kind: 'time', id: '0:0', hostTime: String(origin + 60n) }])
+  const reMaterialized = materializeUmp(materialized, retimed, hash)
+  const movedRow = reMaterialized.find(row => row.hostTime === String(origin + 60n))
+  assert.equal(movedRow.timestampOrigin, 'authored')
+  assert.equal(movedRow.recordedTimestampOrigin, 'inserted')
+  assert.equal(movedRow.recordedHostTime, String(origin + 50n))
+
+  // BigInt ID allocation beyond Number.MAX_SAFE_INTEGER and numeric umpOnset ordering.
+  const hugeSeed = {
+    schemaVersion: 1, midiSha256: hash, notes: [],
+    inserted: [{ id: 'ins-9007199254740991', hostTime: String(origin), source: 'A', words: [0x40903c00, 0x80000000] }],
+  }
+  const afterHuge = umpEditorCommand(
+    newUmpEditor({ ...asset, ump: hugeSeed }, base, { tempo: 120 }),
+    `insert-ump A ${origin} 0x40903e00 0x80000000`,
+  )
+  assert.deepEqual(afterHuge.inserted, ['ins-9007199254740992'])
+  const onsetNotes = [
+    { id: 'ins-10', inserted: true, source: 'A', group: 0, channel: 0, hostTime: String(origin), pitch: 60 * 512 },
+    { id: 'ins-2', inserted: true, source: 'A', group: 0, channel: 0, hostTime: String(origin), pitch: 60 * 512 },
+  ]
+  assert.deepEqual(umpOnset(onsetNotes, 'ins-10').map(n => n.id), ['ins-2', 'ins-10'])
 })

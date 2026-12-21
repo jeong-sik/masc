@@ -625,7 +625,7 @@ export async function viewArrangement({ path, loaded, initialDocument, root = re
         const edited = await viewUmpEditor({ ...source, tempo: project.tempo, signal: controller.signal,
           onPreview: async (candidate, signal, borrowTerminal) => {
             if (candidate.kind === 'practice') {
-              throw new Error('Return with q and audition the practice UMP variant via :place and Space in the arrangement')
+              throw new Error('Return with q and audition via :place + Space (external MIDI2 :midi-source supports Attribute 3/per-note messages; internal VST/SoundFont and :practice-midi accept key-index notes only)')
             }
             let snapshot
             try {

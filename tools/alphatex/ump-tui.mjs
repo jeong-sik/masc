@@ -66,9 +66,9 @@ export async function viewUmpEditor({ asset, packets, tempo, signal, onPreview, 
     for (const row of rows.slice(first, first + height)) {
       const marker = `${row.id === editor.selection.id ? '>' : ' '}${editor.eventSelection.includes(row.id) ? '+' : ' '}`
       const time = `t:${captureSecondsAtHost(editor.asset, row.hostTime).toFixed(6)}s${row.inserted ? '+' : row.hostTime === row.originalHostTime ? '' : '*'}`
-      const scope = clockView ? `${row.source}` : `${row.source} g${row.group + 1}/ch${row.channel + 1}`
+      const scope = clockView || row.type === 0 ? `${row.source}` : `${row.source} g${row.group + 1}/ch${row.channel + 1}`
       const body = noteView ? `index:${row.index} pitch:${row.pitch / 512} (${row.basis}) vel16:${row.velocity}`
-        : clockView ? `${row.kind} value:${row.value} (0–${row.max})`
+        : clockView ? `${row.kind} value:${row.value} (0–${row.max})${row.valid ? '' : ' [invalid]'}`
           : eventView ? row.words.map(word => word.toString(16).padStart(8, '0')).join(' ')
             : `index:${row.index} ${row.kind}${row.controller === undefined ? '' : ` #${row.controller}`} value32:${row.value}`
       lines.push(`${marker} ${row.id} ${scope} ${time} ${body}`)

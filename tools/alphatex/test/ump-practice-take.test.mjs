@@ -94,7 +94,7 @@ test('raw practice take supports native UMP edits, variant save/reopen, MIDI/eva
 
     // Evaluation reflects the edited UMP variant (2/2 exact pitch, +10 ms on note 64).
     const evalResult = await evaluateArrangementPractice(reopened.project, variant.asset, { sourceRoot: dirname(projectPath), directory })
-    assert.deepEqual(evalResult.counts, { expected: 2, matched: 2, exactPitch: 2, intonationOffset: 0, wrongPitch: 0, missed: 0, extra: 0 })
+    assert.deepEqual(evalResult.counts, { expected: 2, matched: 2, exactPitch: 2, intonationOffset: 0, wrongPitch: 0, missed: 0, unreached: 0, extra: 0 })
     assert.ok(Math.abs(evalResult.passes[0].notes[1].onsetDeltaMs - 10) < 1e-6)
 
     // importPracticeMidi reflects the edited pitch 60 instead of original 61.

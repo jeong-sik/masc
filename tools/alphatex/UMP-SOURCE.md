@@ -240,9 +240,15 @@ an archival/native-take export; importing its edited session as a take treats
 those edited packets as a new source, rather than reconstructing editor history.
 The saved arrangement is the portable editable document. The captured viewer's
 separate MIDI2 Clip export still declares its 1000 PPQ quantization.
-Without time edits the session manifest remains the original bytes; with time
-edits it describes the derived packet count/span. `ump-source.json` retains the
-original manifest hash and clock, alongside the exact overlay.
+Without time edits the session manifest remains the original bytes; with time,
+removal or insertion edits it describes the derived packet count/span. `ump-source.json` retains the
+original manifest hash and clock, alongside the exact overlay. For raw practice takes,
+`:export` writes a private `0o400` bundle (`take.json`, `context.json`, `armed.json`,
+`events.jsonl`, `original-events.jsonl` and `ump-source.json` with `kind: "practice-ump-variant"`
+and `derivedEventsSha256`) while keeping original `.practice` parts untouched. Attribute 3 pitch
+overrides and per-note messages on practice variants travel over external MIDI2 `:midi-source`
+bindings (and Pitch7.9 is evaluated by `:practice-evaluate`); internal VST/SoundFont synthesis and
+`:practice-midi` use the MIDI1 monitor projection and refuse Attribute 3 / per-note messages.
 
 The editor supports automatic MIDI2 voice pairing and controller-following edits
 (`:select-voice`, `:voice-shift-*`, `:voice-at-*`, `:voice-duration-*`, `:voice-stretch`, `:remove-voice`),
@@ -280,7 +286,7 @@ Optional `timing` edits have original `packet`/`word` and exact decimal
 `hostTime`. Optional `removed` lists `{ packet, word }` identities excluded from the derived
 stream without shifting original packet/word addresses (removed identities cannot carry other edits).
 Optional `inserted` lists `{ id: "ins-N", hostTime, source, words }` single-message native UMP
-entries emitted with `timestampOrigin: "inserted"` and no recorded timestamp provenance.
+entries emitted with `timestampOrigin: "inserted"` and omitting `recordedHostTime` and `recordedTimestampOrigin`.
 An event may have both a time edit and a note/value edit; duplicate
 time identities are refused separately.
 

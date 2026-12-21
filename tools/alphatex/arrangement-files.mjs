@@ -357,7 +357,8 @@ export async function exportUmpCapture(project, assetID, target, options) {
     let created = false, sealed = false
     try {
       const derived = await digestFile(join(snapshot.directory, practicePartNames.events), options)
-      const original = await readFile(join(options.sourceRoot, asset.parts.events.file), { signal: options.signal })
+      const verifiedOriginal = asset.ump ? 'original-events.jsonl' : practicePartNames.events
+      const original = await readFile(join(snapshot.directory, verifiedOriginal), { signal: options.signal })
       if (createHash('sha256').update(original).digest('hex') !== asset.parts.events.sha256) throw new Error('Original practice UMP changed during export')
       const originalName = 'original-events.jsonl', metaName = 'ump-source.json'
       const metadata = JSON.stringify({ schemaVersion: 1, kind: 'practice-ump-variant',

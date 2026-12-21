@@ -278,6 +278,51 @@ export function umpEditedEvents(packets, edits, midiSha256) {
   return active
 }
 
+const keyOfNoteEvent = event => event.type === 4 && (event.words[0] >>> 8 & 255) <= 127
+  ? JSON.stringify([event.source, event.group, event.channel, event.words[0] >>> 8 & 127])
+  : null
+
+function orderActiveEvents(active) {
+  const buckets = []
+  const byTime = new Map()
+  for (const [ordinal, event] of active.entries()) {
+    const key = event.hostTime
+    if (!byTime.has(key)) {
+      const bucket = { hostTime: key, rows: [] }
+      byTime.set(key, bucket)
+      buckets.push(bucket)
+    }
+    byTime.get(key).rows.push({ event, ordinal })
+  }
+  buckets.sort((a, b) => cmpTick(a.hostTime, b.hostTime))
+  const ordered = []
+  for (const bucket of buckets) {
+    if (!bucket.rows.some(row => row.event.inserted)) {
+      bucket.rows.sort((a, b) => a.ordinal - b.ordinal)
+      for (const row of bucket.rows) ordered.push(row)
+      continue
+    }
+    const list = bucket.rows.filter(row => !row.event.inserted).sort((a, b) => a.ordinal - b.ordinal)
+    const inserted = bucket.rows.filter(row => row.event.inserted).sort((a, b) => a.ordinal - b.ordinal)
+    for (const row of inserted) {
+      const key = keyOfNoteEvent(row.event)
+      if (key !== null && row.event.status === 8) {
+        const idx = list.findIndex(item => keyOfNoteEvent(item.event) === key && item.event.status === 9)
+        if (idx >= 0) { list.splice(idx, 0, row); continue }
+      } else if (key !== null && followerKind(row.event) && row.event.status !== 15) {
+        const idx = list.findIndex(item => keyOfNoteEvent(item.event) === key && (item.event.status === 9 || item.event.status === 8))
+        if (idx >= 0) { list.splice(idx, 0, row); continue }
+      } else if (key !== null && row.event.status === 15) {
+        const offIdx = list.findLastIndex(item => keyOfNoteEvent(item.event) === key && item.event.status === 8)
+        if (offIdx >= 0) { list.splice(offIdx + 1, 0, row); continue }
+      }
+      list.push(row)
+    }
+    for (const row of list) ordered.push(row)
+  }
+  return ordered.map(row => row.event)
+}
+
 export function materializeUmp(packets, edits, midiSha256) {
   const events = umpEditedEvents(packets, edits, midiSha256)
   if (!edits?.timing?.length && !edits?.removed?.length && !edits?.inserted?.length) {
@@ -286,24 +331,23 @@ export function materializeUmp(packets, edits, midiSha256) {
     return result
   }
   // Stable original identity/order never comes from these derived packet rows.
-  // Split complete messages only; ties retain original presentation order.
-  return events.map((event, ordinal) => ({ event, ordinal }))
-    .sort((a, b) => cmpTick(a.event.hostTime, b.event.hostTime) || a.ordinal - b.ordinal)
-    .map(({ event }) => {
-      if (event.inserted) {
-        return { kind: 'midi', protocol: 2, hostTime: event.hostTime, source: event.source,
-          timestampOrigin: 'inserted', words: [...event.words] }
-      }
-      const original = packets[event.packet], result = { ...original, words: [...event.words], hostTime: event.hostTime }
-      if (event.hostTime !== event.originalHostTime) {
-        Object.assign(result, {
-          timestampOrigin: 'authored',
-          recordedHostTime: original.recordedHostTime ?? event.originalHostTime,
-          recordedTimestampOrigin: original.recordedTimestampOrigin ?? original.timestampOrigin,
-        })
-      }
-      return result
-    })
+  // Split complete messages only; equal-time ties keep original order and place
+  // inserted messages cleanly relative to same-key NoteOff/NoteOn boundaries.
+  return orderActiveEvents(events).map(event => {
+    if (event.inserted) {
+      return { kind: 'midi', protocol: 2, hostTime: event.hostTime, source: event.source,
+        timestampOrigin: 'inserted', words: [...event.words] }
+    }
+    const original = packets[event.packet], result = { ...original, words: [...event.words], hostTime: event.hostTime }
+    if (event.hostTime !== event.originalHostTime) {
+      Object.assign(result, {
+        timestampOrigin: 'authored',
+        recordedHostTime: original.recordedHostTime ?? event.originalHostTime,
+        recordedTimestampOrigin: original.recordedTimestampOrigin ?? original.timestampOrigin,
+      })
+    }
+    return result
+  })
 }
 
 export function umpSourceExpressions(packets, edits, midiSha256) {
@@ -509,12 +553,12 @@ export function editUmpTimes(packets, current, midiSha256, changes) {
 }
 
 function nextInsertedId(inserted) {
-  let max = 0
+  let max = 0n
   for (const entry of inserted) {
-    const number = Number(entry.id.slice(4))
+    const number = BigInt(entry.id.slice(4))
     if (number > max) max = number
   }
-  return `ins-${max + 1}`
+  return `ins-${max + 1n}`
 }
 
 export function insertUmpEvents(packets, current, midiSha256, entries) {
@@ -580,11 +624,10 @@ export function stripUmpClocks(packets, current, midiSha256, source) {
 }
 
 export function umpPairVoices(events) {
-  const ordered = events.map((event, order) => ({ event, order })).sort((a, b) =>
-    cmpTick(a.event.hostTime, b.event.hostTime) || a.order - b.order)
-  const active = new Map(), pending = new Map(), voices = [], diagnostics = []
+  const ordered = orderActiveEvents(events)
+  const active = new Map(), pending = new Map(), lastClosed = new Map(), voices = [], diagnostics = []
   const keyOf = event => JSON.stringify([event.source, event.group, event.channel, event.words[0] >>> 8 & 127])
-  for (const { event } of ordered) {
+  for (const event of ordered) {
     if (event.type !== 4 || (event.words[0] >>> 8 & 255) > 127) continue
     const key = keyOf(event)
     if (event.status === 9) {
@@ -599,7 +642,7 @@ export function umpPairVoices(events) {
       }
       for (const orphan of leftover) diagnostics.push({ kind: 'orphan-expression', key, id: orphan.id })
       pending.delete(key)
-      active.set(key, { key, on: event, off: null, preAttack, followers: [], mid: [] })
+      active.set(key, { key, on: event, off: null, preAttack, mid: [] })
     } else if (event.status === 8) {
       const voice = active.get(key)
       if (!voice) {
@@ -608,7 +651,7 @@ export function umpPairVoices(events) {
       }
       voice.off = event
       active.delete(key)
-      voices.push({
+      const closed = {
         key,
         source: voice.on.source,
         group: voice.on.group,
@@ -621,11 +664,17 @@ export function umpPairVoices(events) {
         memberIds: [...voice.preAttack.map(e => e.id), voice.on.id, ...voice.mid.map(e => e.id), voice.off.id],
         startHostTime: voice.on.hostTime,
         endHostTime: voice.off.hostTime,
-      })
+      }
+      voices.push(closed)
+      lastClosed.set(key, closed)
     } else if (followerKind(event)) {
       const voice = active.get(key)
       if (voice) voice.mid.push(event)
-      else {
+      else if (event.status === 15 && lastClosed.get(key)?.endHostTime === event.hostTime) {
+        const closed = lastClosed.get(key)
+        closed.followers.push(event)
+        closed.memberIds.push(event.id)
+      } else {
         if (!pending.has(key)) pending.set(key, [])
         pending.get(key).push(event)
       }
@@ -666,8 +715,10 @@ export function umpOnset(notes, id) {
   const selected = notes.find(note => note.id === id)
   if (!selected) throw new Error('Select a native MIDI2 note')
   return notes.filter(note => note.source === selected.source && note.group === selected.group && note.channel === selected.channel
-    && note.hostTime === selected.hostTime).sort((a, b) => a.pitch - b.pitch || (a.packet ?? Number.MAX_SAFE_INTEGER) - (b.packet ?? Number.MAX_SAFE_INTEGER)
-      || (a.word ?? Number.MAX_SAFE_INTEGER) - (b.word ?? Number.MAX_SAFE_INTEGER) || a.id.localeCompare(b.id))
+    && note.hostTime === selected.hostTime).sort((a, b) => a.pitch - b.pitch
+      || (a.packet ?? Number.MAX_SAFE_INTEGER) - (b.packet ?? Number.MAX_SAFE_INTEGER)
+      || (a.word ?? Number.MAX_SAFE_INTEGER) - (b.word ?? Number.MAX_SAFE_INTEGER)
+      || (a.inserted && b.inserted ? cmpTick(a.id.slice(4), b.id.slice(4)) : a.id.localeCompare(b.id)))
 }
 export function umpOnsetHarmony(notes, id) {
   return umpPitchHarmony(umpOnset(notes, id))

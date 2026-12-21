@@ -93,6 +93,7 @@ let a_guest_s_direct_message_is_a_turn () =
   rig.drain ();
   check (list string) "one turn" [ "D0GUEST | U0GUEST1 | wake the keeper" ] (turns rig);
   check (list string) "a guest at the turn start" [ "guest" ] (judged_at_turn_start rig);
+  check int "its attention row is kept" 1 (fst (rig.kept ()));
   check int "the receipt mark is handed on" 1 !(rig.marked);
   check (option string) "the guest is named" (Some (Rig.display_name guest))
     (rig.remembered guest);

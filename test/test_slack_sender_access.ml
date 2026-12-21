@@ -386,11 +386,11 @@ let a_linked_person_is_judged_as_their_session () =
 (* ---- the turn finds its speaker when it starts ---- *)
 
 (* A DM to the Person Keeper's own app, as the gateway routes it. *)
-let dm_route ?(sender_team_id = Some team) account =
+let dm_route ?(sender_team_id = Some team) ?thread_ts account =
   match
     Keeper_continuation_channel.slack_direct_message ~sender_team_id
       ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:"D0WORKER"
-      ~thread_ts:None ~user_id:account
+      ~thread_ts ~user_id:account
   with
   | Ok route -> route
   | Error detail -> failf "the fixture route was refused: %s" detail
@@ -492,6 +492,92 @@ let an_operator_keeper_s_turn_reads_its_writer () =
      | Error error -> failf "the revoke was refused: %s" (Authz_slack_guest.error_to_string error));
     check string "the guest's grant revoked before the turn" "refused"
       (turn_owner ~route:(dm_route "U0STRANGER") operator_keeper))
+;;
+
+(* Messages waiting in a Keeper's queue share a turn only when their writer
+   and route agree ({!Keeper_chat_operation_batch}). A guest's two replies
+   in one thread are one turn, each judged a guest's at the turn start; the
+   owner's reply between them and the guest's after it are turns of their
+   own (RFC a-slack-guest-speaks-in-the-keepers-chat-queue §3.4). *)
+let a_guest_s_messages_share_a_turn_and_the_owner_s_do_not () =
+  with_installation (fun t ->
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0STRANGER");
+    let module Store = Keeper_chat_operation_store in
+    let ok label = function
+      | Ok value -> value
+      | Error error -> failf "%s: %s" label (Store.error_to_string error)
+    in
+    let store = ok "open" (Store.open_or_create ~path:(Filename.concat t.root "operations.sqlite3")) in
+    Fun.protect ~finally:(fun () -> ignore (Store.close store : (unit, Store.error) result))
+    @@ fun () ->
+    let root = "1710000000.000100" in
+    (* The source the Slack gateway's delivery is queued with
+       ({!Gate_keeper_backend}). *)
+    let submit account ts =
+      let source =
+        match
+          Keeper_chat_operation_payload.source_to_json ~submitted_by:account
+            ~thread_id:operator_keeper ~continuation_channel:(dm_route ~thread_ts:root account)
+            ~surface:
+              (Surface_ref.Slack
+                 { team_id = Some team; channel_id = "D0WORKER"; channel_name = None
+                 ; thread_ts = Some root })
+            ~channel:"slack" ~channel_user_id:account ~channel_user_name:account
+            ~channel_workspace_id:team ~conversation_id:(Some "D0WORKER")
+            ~external_message_id:(Some ts) ~workspace_id:(Some team) ~extra_mentions:[]
+            ~sender_keeper:None ~user_row_origin:Keeper_chat_store.Needs_append
+        with
+        | Ok source -> source
+        | Error detail -> failf "no source: %s" detail
+      in
+      let input =
+        Keeper_chat_operation_payload.input_to_json ~message:ts ~user_blocks:[]
+          ~turn_instructions:None ~surface_context:None ~attachments:[]
+      in
+      match
+        ok "submit"
+          (Store.submit store ~now:1.0
+             ~operation_id:(get (Keeper_chat_operation.Operation_id.of_string ts)) ~source ~input)
+      with
+      | Store.Accepted (_ : Keeper_chat_operation.t) -> ()
+      | Store.Existing (_ : Keeper_chat_operation.t) -> fail "a replay"
+    in
+    let judged (member : Keeper_chat_operation.t) =
+      match Keeper_chat_operation_payload.source_of_json member.source with
+      | Error detail -> failf "an unreadable source: %s" detail
+      | Ok source ->
+        (match
+           Keeper_turn_principal.chat_writer ~keeper_name:operator_keeper
+             (Some source.continuation_channel)
+         with
+         | Slack_turn_admission_laws.Guest -> "guest"
+         | Slack_turn_admission_laws.Allowed (_ : Authz_types.User_id.t) -> "allowed"
+         | Slack_turn_admission_laws.Refused | Slack_turn_admission_laws.Zone_unreadable
+         | Slack_turn_admission_laws.Links_off | Slack_turn_admission_laws.No_environment
+         | Slack_turn_admission_laws.Not_slack -> "refused")
+    in
+    let next_turn () =
+      match ok "claim" (Store.claim_next ~batch:Keeper_chat_operation_batch.select store ~now:2.0) with
+      | None -> fail "no turn waits"
+      | Some head ->
+        let members = ok "members" (Store.batch_operations store ~operation_id:head.operation_id) in
+        let (_ : Keeper_chat_operation.t) =
+          ok "settle"
+            (Store.succeed_running store ~now:2.5 ~operation_id:head.operation_id ~outcome_ref:"answered")
+        in
+        List.map
+          (fun (member : Keeper_chat_operation.t) ->
+            Keeper_chat_operation.Operation_id.to_string member.operation_id ^ " " ^ judged member)
+          members
+    in
+    submit "U0STRANGER" "1710000000.000101";
+    submit "U0STRANGER" "1710000000.000102";
+    submit "U0ADMIN1" "1710000000.000103";
+    submit "U0STRANGER" "1710000000.000104";
+    check (list string) "the guest's two replies"
+      [ "1710000000.000101 guest"; "1710000000.000102 guest" ] (next_turn ());
+    check (list string) "the owner's" [ "1710000000.000103 allowed" ] (next_turn ());
+    check (list string) "the guest's after it" [ "1710000000.000104 guest" ] (next_turn ()))
 ;;
 
 (* An Operator Keeper that cannot read the zone does not know whether the
@@ -1117,6 +1203,8 @@ let () =
         ; test_case "unlinked while queued" `Quick an_unlink_while_the_message_waits_stops_the_turn
         ; test_case "a guest" `Quick a_guest_s_message_is_a_guest_turn_of_the_owner_s_keeper
         ; test_case "an Operator Keeper" `Quick an_operator_keeper_s_turn_reads_its_writer
+        ; test_case "a batch of a guest's messages" `Quick
+            a_guest_s_messages_share_a_turn_and_the_owner_s_do_not
         ; test_case "an unreadable zone" `Quick an_operator_keeper_refuses_a_turn_it_cannot_place
         ; test_case "another connector" `Quick
             a_person_keeper_s_turn_from_another_connector_starts_no_turn

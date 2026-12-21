@@ -622,7 +622,7 @@ overrides. (`[runtime].media_failover` was removed and is rejected at load.)
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `vision_reader` | runtime binding id | optional explicit vision fallback binding for text-only runtimes (`keeper_analyze_image` and text-only attempt projection). When explicitly set, delegated vision fallback is **strictly pinned** to this binding so calls never spill over to unchosen paid providers. When omitted, MASC auto-discovers configured healthy vision-capable runtimes. |
-| `image_generator` | runtime binding id | optional preferred image-generation binding for `keeper_generate_image`. When omitted, MASC resolves from the active runtime, other configured image-output bindings, and sibling image endpoints on configured OpenAI, Gemini, Z.AI, and OpenRouter providers. |
+| `image_generator` | runtime binding id | optional preferred image-generation binding for `keeper_generate_image`. When omitted, MASC resolves from the active runtime, other configured image-output bindings, and sibling image models: for a credentialed HTTP binding, each `packages/agent_core/models.toml` provider row on the same HTTPS origin that the binding's wire kind reaches (`kind` or `identity_kinds`) and whose `default_model` is an image-generation model. A Vertex Gemini binding matches no catalog row; declare an image-output binding and name it here. |
 
 ## 6. `[runtime.lanes.<name>]` — keeper lanes
 

@@ -377,8 +377,9 @@ val image_generator_candidates_of :
 (** Ordered image-generation targets: explicit [requested_runtime_id] when
     supplied, otherwise [active_runtime] (if directly image-capable) ->
     [media.image_generator] -> other configured image-capable runtimes ->
-    auto-derived sibling image endpoints from already-configured OpenAI,
-    Gemini, Z.AI, and OpenRouter HTTP provider credentials. *)
+    sibling image models of credentialed HTTP runtimes: each catalog provider
+    row on the runtime's HTTPS origin whose default model is an
+    image-generation model. *)
 
 val image_generator_candidates :
   ?active_runtime:Runtime_instance.t ->

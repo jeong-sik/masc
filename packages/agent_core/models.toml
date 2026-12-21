@@ -2358,6 +2358,12 @@ task = "image_generation"
 image_output = "zai_images_v4"
 
 [[models]]
+model_id = "glm-image"
+provider_name = "zai-image-cn"
+task = "image_generation"
+image_output = "zai_images_v4"
+
+[[models]]
 model_id = "gemini-3.1-flash-image"
 provider_name = "gemini-image"
 task = "image_generation"
@@ -2377,7 +2383,7 @@ image_output = "in_turn_gemini_modalities"
 
 [[models]]
 model_id = "imagen-4.0-generate-001"
-provider_name = "gemini-image"
+provider_name = "gemini-imagen"
 task = "image_generation"
 image_output = "gemini_imagen_predict"
 
@@ -2890,7 +2896,19 @@ capabilities_base = "glm"
 [[providers]]
 id = "zai-image"
 kind = "glm"
+identity_kinds = ["glm", "openai_compat"]
 base_url = "https://api.z.ai/api/paas/v4"
+request_path = "/images/generations"
+auth = "api-key"
+capabilities_base = "glm"
+default_model = "glm-image"
+
+# The mainland Z.AI endpoint serves the same image model.
+[[providers]]
+id = "zai-image-cn"
+kind = "glm"
+identity_kinds = ["glm", "openai_compat"]
+base_url = "https://open.bigmodel.cn/api/paas/v4"
 request_path = "/images/generations"
 auth = "api-key"
 capabilities_base = "glm"
@@ -2903,7 +2921,7 @@ base_url = "https://api.openai.com/v1"
 request_path = "/images/generations"
 auth = "api-key"
 capabilities_base = "openai_chat_extended"
-default_model = "gpt-image-2"
+default_model = "gpt-image-2.6-sunburst"
 
 # Image models use the explicit provider identity "gemini-image".
 [[providers]]
@@ -2914,6 +2932,17 @@ request_path = ""
 auth = "api-key"
 capabilities_base = "gemini"
 default_model = "gemini-3.1-flash-image"
+
+# Imagen answers on the same Gemini endpoint through the predict dialect. Its
+# own row makes it a second image sibling of a Gemini runtime.
+[[providers]]
+id = "gemini-imagen"
+kind = "gemini"
+base_url = "https://generativelanguage.googleapis.com/v1beta"
+request_path = ""
+auth = "api-key"
+capabilities_base = "gemini"
+default_model = "imagen-4.0-generate-001"
 
 [[providers]]
 id = "openrouter-image"

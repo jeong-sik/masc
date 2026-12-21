@@ -1007,89 +1007,131 @@ let direct_image_target_of_runtime (rt : Runtime_instance.t) : image_generator_t
     Some (Runtime_in_turn { runtime = rt; contract })
 ;;
 
-let normalized_uri_host base_url =
-  Uri.host (Uri.of_string (String.trim base_url))
-  |> Option.map String.lowercase_ascii
+(* The HTTPS origin a sibling lookup compares: lowercase host and effective
+   port. An endpoint that is not HTTPS has no origin here and gets no sibling,
+   so a plain-HTTP proxy on a catalog host never borrows that host's image
+   model. *)
+let https_origin base_url =
+  let uri = Uri.of_string (String.trim base_url) in
+  match Uri.scheme uri, Uri.host uri with
+  | Some scheme, Some host when String.equal (String.lowercase_ascii scheme) "https" ->
+    Some (String.lowercase_ascii host, Option.value (Uri.port uri) ~default:443)
+  | Some _, _ | None, _ -> None
 ;;
 
+let same_https_origin a b =
+  Option.equal
+    (fun (host_a, port_a) (host_b, port_b) ->
+      String.equal host_a host_b && Int.equal port_a port_b)
+    a
+    b
+;;
+
+let rec trim_trailing_slashes path =
+  if String.ends_with ~suffix:"/" path
+  then trim_trailing_slashes (String.sub path 0 (String.length path - 1))
+  else path
+;;
+
+let base_url_path base_url =
+  match trim_trailing_slashes (Uri.path (Uri.of_string (String.trim base_url))) with
+  | "" -> None
+  | path -> Some path
+;;
+
+(* The request path a sibling sends under the runtime's own base URL. A base
+   that already carries a path (".../v1", ".../api/coding/paas/v4") takes the
+   catalog row's path as is. A bare origin ("https://api.openai.com") takes the
+   catalog base's path first, so the request keeps its "/v1". An empty catalog
+   path stays empty: that dialect builds its own path from the model. *)
+let sibling_request_path ~runtime_base (row : Llm_provider.Model_catalog.provider_entry) =
+  match row.request_path, base_url_path runtime_base with
+  | "", _ -> ""
+  | path, Some _ -> path
+  | path, None -> Option.value (base_url_path row.base_url) ~default:"" ^ path
+;;
+
+(* The image model a catalog provider row names as its default, with the
+   contract its model row declares. A row whose default is not an
+   image-generation model, or declares no image output, offers no sibling. *)
+let catalog_image_default ~catalog (row : Llm_provider.Model_catalog.provider_entry) =
+  let open Llm_provider in
+  match row.default_model with
+  | None -> None
+  | Some raw ->
+    (match Model_identifiers.Model_id.of_string raw with
+     | Error _ -> None
+     | Ok model_id ->
+       (match Model_catalog.lookup_model_for_provider_entry catalog ~provider:row ~model_id with
+        | None -> None
+        | Some entry ->
+          (match entry.Model_catalog.task with
+           | Some Capability_vocab.Image_generation ->
+             Option.map (fun contract -> raw, contract) entry.image_output
+           | Some
+               ( Capability_vocab.Transcription
+               | Capability_vocab.Speech
+               | Capability_vocab.Video_generation )
+           | None -> None)))
+;;
+
+(* A sibling request keeps the runtime's wire kind and auth headers, so a row
+   is reachable only over a kind it declares. The Z.AI image rows declare both
+   glm and openai_compat; an Anthropic-wire endpoint on the same host is not a
+   way to that row. *)
+let row_serves_kind (row : Llm_provider.Model_catalog.provider_entry) kind =
+  List.mem kind (row.kind :: row.identity_kinds)
+;;
+
+(* Image siblings come from catalog data: every catalog provider row on the
+   runtime's HTTPS origin, reachable over the runtime's wire kind, whose
+   default model is an image-generation model.
+   The request keeps the runtime's own base URL and credentials; only the model,
+   provider identity and, for an images endpoint, the request path change. *)
 let derived_sibling_image_targets_of_runtime (rt : Runtime_instance.t)
   : image_generator_target list
   =
   match rt.execution with
   | Runtime_execution.Agent_core sealed ->
-    if Runtime_instance.is_local_runtime rt then []
-    else
+    if Runtime_instance.is_local_runtime rt || Option.is_none rt.provider.credentials
+    then []
+    else (
       let cfg = Runtime_account_access.api_declaration sealed in
-      let pid = rt.provider.id in
-      let has_cred =
-        Option.is_some rt.provider.credentials
-        || rt.provider.api_format = Runtime_schema.Vertex_gemini_api
-      in
-      if not has_cred then []
-      else
-        (match cfg.kind with
-         | Llm_provider.Provider_kind.Gemini ->
-           [ Derived_sibling_in_turn
-               { source_runtime = rt
-               ; model_id = "gemini-3.1-flash-image"
-               ; provider_id = "gemini-image"
-               ; contract = Llm_provider.Capabilities.In_turn_gemini_modalities
-               ; label = pid ^ ".gemini-3.1-flash-image"
-               }
-           ; Derived_sibling_images_endpoint
-               { source_runtime = rt
-               ; model_id = "imagen-4.0-generate-001"
-               ; provider_id = "gemini-image"
-               ; request_path = ""
-               ; dialect = Llm_provider.Capabilities.Gemini_imagen_predict
-               ; label = pid ^ ".imagen-4.0-generate-001"
-               }
-           ]
-         | Llm_provider.Provider_kind.Glm ->
-           [ Derived_sibling_images_endpoint
-               { source_runtime = rt
-               ; model_id = "glm-image"
-               ; provider_id = "zai-image"
-               ; request_path = "/images/generations"
-               ; dialect = Llm_provider.Capabilities.Zai_images_v4
-               ; label = pid ^ ".glm-image"
-               }
-           ]
-         | Llm_provider.Provider_kind.OpenAI_compat ->
-           (match normalized_uri_host cfg.base_url with
-            | Some "openrouter.ai" ->
-              [ Derived_sibling_in_turn
-                  { source_runtime = rt
-                  ; model_id = "google/gemini-3.1-flash-image"
-                  ; provider_id = "openrouter-image"
-                  ; contract = Llm_provider.Capabilities.In_turn_openai_chat_modalities
-                  ; label = pid ^ ".google/gemini-3.1-flash-image"
-                  }
-              ]
-            | Some "api.openai.com" ->
-              [ Derived_sibling_images_endpoint
-                  { source_runtime = rt
-                  ; model_id = "gpt-image-2"
-                  ; provider_id = "openai-image"
-                  ; request_path = "/images/generations"
-                  ; dialect = Llm_provider.Capabilities.Openai_images_v1
-                  ; label = pid ^ ".gpt-image-2"
-                  }
-              ]
-            | Some ("api.z.ai" | "open.bigmodel.cn") ->
-              [ Derived_sibling_images_endpoint
-                  { source_runtime = rt
-                  ; model_id = "glm-image"
-                  ; provider_id = "zai-image"
-                  ; request_path = "/images/generations"
-                  ; dialect = Llm_provider.Capabilities.Zai_images_v4
-                  ; label = pid ^ ".glm-image"
-                  }
-              ]
-            | Some _ | None -> [])
-         | Llm_provider.Provider_kind.Anthropic
-         | Llm_provider.Provider_kind.Kimi
-         | Llm_provider.Provider_kind.Ollama -> [])
+      let origin = https_origin cfg.base_url in
+      match
+        origin, Llm_provider.Catalog_snapshot.models (Llm_provider.Catalog_snapshot.current ())
+      with
+      | None, _ | _, None -> []
+      | Some _, Some catalog ->
+        Llm_provider.Model_catalog.provider_entries catalog
+        |> List.filter (fun (row : Llm_provider.Model_catalog.provider_entry) ->
+             same_https_origin origin (https_origin row.base_url)
+             && row_serves_kind row cfg.kind)
+        |> List.filter_map (fun (row : Llm_provider.Model_catalog.provider_entry) ->
+             Option.bind (catalog_image_default ~catalog row) (fun (model_id, contract) ->
+               let label = rt.provider.id ^ "." ^ model_id in
+               match contract with
+               | Llm_provider.Capabilities.Endpoint_images_api dialect ->
+                 Some
+                   (Derived_sibling_images_endpoint
+                      { source_runtime = rt
+                      ; model_id
+                      ; provider_id = row.id
+                      ; request_path = sibling_request_path ~runtime_base:cfg.base_url row
+                      ; dialect
+                      ; label
+                      })
+               | ( Llm_provider.Capabilities.In_turn_gemini_modalities
+                 | Llm_provider.Capabilities.In_turn_openai_responses_tool
+                 | Llm_provider.Capabilities.In_turn_openai_chat_modalities ) as contract ->
+                 Some
+                   (Derived_sibling_in_turn
+                      { source_runtime = rt; model_id; provider_id = row.id; contract; label })
+               (* A sibling is an HTTP Agent Core request; the Codex and ACP
+                  contracts live inside those hosts and cannot be borrowed. *)
+               | Llm_provider.Capabilities.In_turn_codex_item
+               | Llm_provider.Capabilities.In_turn_acp_chunk
+               | Llm_provider.Capabilities.No_image_output -> None)))
   | Runtime_execution.Codex_app_server _
   | Runtime_execution.Claude_code _
   | Runtime_execution.Acp _ -> []
@@ -1126,7 +1168,7 @@ let image_generator_candidates_of
         | Some t -> [ t ]
         | None -> derived_sibling_image_targets_of_runtime rt)
      | None ->
-       (* Also match a derived sibling label such as "openai.gpt-image-2". *)
+       (* Also match a derived sibling label: "<provider id>.<catalog image model>". *)
        runtimes
        |> List.concat_map derived_sibling_image_targets_of_runtime
        |> List.filter (fun t -> String.equal (image_generator_target_label t) req_id)

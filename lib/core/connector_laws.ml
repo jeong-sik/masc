@@ -69,3 +69,44 @@ let resume_guest who same_grant =
   | Owner_turn -> false
   | Isolated_reply -> same_grant
   | Decline -> false
+
+type control =
+| Buttons
+| Menu
+| Dashboard
+
+(** val draw : bool -> bool -> bool -> control **)
+
+let draw multiple buttons_fit menu_fits =
+  if multiple
+  then if menu_fits then Menu else Dashboard
+  else if buttons_fit then Buttons else if menu_fits then Menu else Dashboard
+
+type source =
+| SlackActor of role
+| DiscordActor of bool
+
+type verdict =
+| WrongActor
+| WrongMessage
+| WrongSelection
+| Record
+
+(** val may_answer : source -> bool **)
+
+let may_answer = function
+| SlackActor who ->
+  (match who with
+   | Owner -> true
+   | Code_guest -> false
+   | Outside -> false)
+| DiscordActor opener -> if opener then true else false
+
+(** val answer : source -> bool -> bool -> verdict **)
+
+let answer actor same_message valid_selection =
+  if may_answer actor
+  then if same_message
+       then if valid_selection then Record else WrongSelection
+       else WrongMessage
+  else WrongActor

@@ -367,7 +367,7 @@ let blocks_of_args ~surface args =
                 Option.map
                   (Printf.sprintf
                      "blocks[%d] carries action_id %S, which is reserved for the \
-                      buttons of a masc_ask question. Remove that element and \
+                      controls of a masc_ask question. Remove that element and \
                       ask with masc_ask"
                      index)
                   (Slack_ask_choice.first_action_id item))

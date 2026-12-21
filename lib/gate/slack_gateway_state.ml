@@ -116,6 +116,7 @@ type slack_event =
       ; message_ts : string
       ; team_id : string option
       }
+  | Question_submitted of Slack_ask_choice.press
   | Tool_approval_action of
       { channel_id : string
       ; message_ts : string
@@ -327,7 +328,7 @@ let admission (cfg : config) = function
   | Feedback_given _ ->
     (* A rating starts no turn; whoever pressed it, it is counted. *)
     Turn
-  | Tool_approval_action _ ->
+  | Question_submitted _ | Tool_approval_action _ ->
     (* A tool approval button starts no turn; the host enforces authorization
        and settles the waiting call. *)
     Turn
@@ -409,7 +410,7 @@ let step t ~now_mono input =
           | App_mention _
           | Agent_session_stopped _
           | Feedback_given _
-          | Tool_approval_action _
+          | Question_submitted _ | Tool_approval_action _
           | App_home_opened _
           | App_context_changed _
           | Agent_session_title_changed _
@@ -433,6 +434,10 @@ let step t ~now_mono input =
     (t, ack_effect env @ [ Close_wss; Schedule_backoff { delay_sec = delay } ])
   | Connected, Envelope_received ({ kind = Interactive_env; event; envelope_id } as env) ->
     (match event with
+     | Some (Question_submitted _ as event) ->
+       (* Slack's three-second receipt is independent of queue admission.
+          The socket owner sends it before dispatch, exactly once. *)
+       (t, ack_effect env @ [ Emit_event { envelope_id = None; event } ])
      | Some ((Feedback_given _ | Tool_approval_action _) as e) ->
        (* The host handles the click, then its receipt ACKs the envelope. *)
        (t, [ Emit_event { envelope_id; event = e } ])
@@ -796,7 +801,10 @@ let decode_interactive payload =
              else Feedback_given { feedback; channel_id; message_ts; team_id }))
      | None ->
        (match List.find_map find_tool_approval actions with
-        | None -> Ignored_event "block_actions"
+        | None ->
+          (match Slack_ask_choice.decode payload with
+           | Some press -> Question_submitted press
+           | None -> Ignored_event "block_actions")
         | Some (button_kind, action) ->
           (match object_field "container" payload, object_field "user" payload with
            | Error e, (Ok _ | Error _) -> Ignored_event ("tool_approval " ^ e)

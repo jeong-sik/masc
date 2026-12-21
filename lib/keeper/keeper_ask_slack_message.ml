@@ -23,6 +23,23 @@ let text (ask : Keeper_ask.ask) =
   @ List.concat_map question_paragraphs ask.questions
   |> String.concat "\n\n"
 
+let interactive ~redaction (ask : Keeper_ask.ask) =
+  match ask.questions with
+  | [ q ] ->
+    let labels = List.map (fun (c : Keeper_ask.choice) -> c.label) q.choices in
+    let redact s = Keeper_secret_redaction.redact_text redaction s |> Observability_redact.redact_text in
+    let body =
+      (Option.to_list ask.context @ question_paragraphs q
+       @ [ "글로 답하려면 대시보드를 열어 주세요." ])
+      |> String.concat "\n\n" |> redact
+    in
+    if List.exists (fun s -> not (String.equal (redact s) s)) labels then None
+    else
+      Slack_ask_choice.blocks ~ask_id:ask.ask_id ~body ~labels ~multiple:(q.mode = Multi)
+      |> Option.map (fun blocks -> body, blocks)
+  | [] | _ :: _ :: _ -> None
+;;
+
 let post_args (ask : Keeper_ask.ask) =
   match ask.continuation with
   | Keeper_continuation_channel.Slack { channel_id; thread_ts; _ } ->

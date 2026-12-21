@@ -988,6 +988,59 @@ let test_timeout_without_output_stays_bare () =
     check bool "no partial section is added" false (contains output "incomplete"))
     [ [ "/bin/sleep"; "5" ]; [ "/bin/sh"; "-c"; "echo; exec sleep 5" ] ]
 
+(* This process stands still past the deadline. The pause is taken in the
+   reader's own callback, so the whole event loop stops, as it does when the
+   host gives the process no CPU. What the child did meanwhile decides: one
+   that ended is read, one that still runs has timed out. *)
+let test_a_deadline_seen_late_asks_whether_the_child_ended () =
+  let module P = Process_eio in
+  let budget = 1. and pause = 1.5 in
+  let while_this_process_stands_still start script =
+    let paused = ref false in
+    let hold (_ : string) =
+      if not !paused then (
+        paused := true;
+        Unix.sleepf pause)
+    in
+    let outcome =
+      with_runtime_reset (fun () ->
+        start ~timeout_sec:budget ~on_stdout_chunk:hold [ "/bin/sh"; "-c"; script ])
+    in
+    check bool "the process stood still" true !paused;
+    outcome
+  in
+  let streaming ~timeout_sec ~on_stdout_chunk argv =
+    P.run_argv_with_status_split_streaming ~timeout_sec ~on_stdout_chunk
+      ~on_stderr_chunk:ignore argv
+  in
+  let stdin_held_open ~timeout_sec ~on_stdout_chunk argv =
+    P.run_argv_with_stdin_held_open_and_status_split ~timeout_sec ~on_stdout_chunk
+      ~stdin_content:"" argv
+  in
+  let pipeline ~timeout_sec ~on_stdout_chunk argv =
+    let stage argv = P.plumbed_stage ~argv ~env:None ~cwd:None in
+    let completion, stdout, stderr =
+      P.run_pipeline_observed ~timeout_sec ~on_stdout_chunk ~first:(stage argv)
+        [ stage [ "/bin/cat" ] ]
+      |> Result.get_ok
+    in
+    P.status_of_completion completion, stdout, stderr
+  in
+  List.iter
+    (fun (label, start) ->
+       let status, stdout, _ =
+         while_this_process_stands_still start "printf first; sleep 0.1; printf ' second'; exit 3"
+       in
+       check string (label ^ ": the child's own exit") "exited 3" (status_to_string status);
+       check string (label ^ ": its whole output") "first second" stdout)
+    [ "streaming", streaming; "stdin held open", stdin_held_open; "pipeline", pipeline ];
+  let status, stdout, _ =
+    while_this_process_stands_still streaming "printf first; exec sleep 30"
+  in
+  check bool "a child that still runs has timed out" true (status = P.timed_out_status);
+  check string "with what it wrote" "first" stdout
+;;
+
 let test_timeout_log_keeps_subsecond_precision () =
   Eio_main.run @@ fun env ->
   let proc_mgr = Eio.Stdenv.process_mgr env in
@@ -2532,6 +2585,8 @@ let () =
             test_run_argv_with_status_fallback_observes_timeout;
           test_case "timeout-log-keeps-subsecond-precision" `Quick
             test_timeout_log_keeps_subsecond_precision;
+          test_case "a deadline seen late asks whether the child ended" `Quick
+            test_a_deadline_seen_late_asks_whether_the_child_ended;
           test_case "timeout-returns-the-partial-stdout" `Quick
             test_timeout_returns_the_partial_stdout;
           test_case "timeout-without-output-stays-bare" `Quick

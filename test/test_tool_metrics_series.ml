@@ -340,8 +340,8 @@ let test_percentiles_match_tool_metrics () =
   in
   let expected =
     match Tool_metrics.stats_for "parity" with
-    | Some stats -> stats
-    | None -> Alcotest.fail "Tool_metrics has no stats for the tool"
+    | Some { latency = Some stats; _ } -> stats
+    | Some _ | None -> Alcotest.fail "Tool_metrics has no timings for the tool"
   in
   Alcotest.(check option_float) "p50" (Some expected.p50_ms) series.total.p50_ms;
   Alcotest.(check option_float) "p95" (Some expected.p95_ms) series.total.p95_ms;

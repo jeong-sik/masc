@@ -45,7 +45,10 @@ let () =
                   let stats = read report in
                   let open Yojson.Safe.Util in
                   check int "measured calls" expected stats.call_count;
-                  check (float 0.) "mean time from those calls" 5. stats.mean_ms;
+                  let latency = match stats.latency with
+                    | Some timing -> timing
+                    | None -> fail "measured tool has no latency" in
+                  check (float 0.) "mean time from those calls" 5. latency.mean_ms;
                   check int "registry-only failures stay separate" 0 stats.failure_count;
                   check int "the retained summary and lookup agree" stats.call_count
                     (Tool_unified.to_json report |> member "total_calls" |> to_int))

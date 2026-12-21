@@ -7,17 +7,25 @@
     @since 2.95.0
 *)
 
-(** Metrics snapshot for a single tool. *)
+(** Latencies over the finite, non-negative measurements for a tool.
+    A non-empty sample includes genuine zeroes. *)
+type latency = {
+  observed_count : int;
+  p50_ms : float;
+  p95_ms : float;
+  p99_ms : float;
+  mean_ms : float;
+}
+
+(** Invocation counts include calls with unavailable durations. [latency]
+    is [None] when none of those calls had a measured duration. *)
 type tool_stats = {
   tool_name : string;
   call_count : int;
   success_count : int;
   deferred_count : int;
   failure_count : int;
-  p50_ms : float;
-  p95_ms : float;
-  p99_ms : float;
-  mean_ms : float;
+  latency : latency option;
 }
 
 type disposition = Tool_measurement.disposition =
@@ -60,7 +68,8 @@ val all_stats : unit -> tool_stats list
 
 val fields : tool_stats -> (string * Yojson.Safe.t) list
 (** Counts and timings for a single observation. Callers supply the name
-    under the key belonging to their protocol. *)
+    under the key belonging to their protocol. [duration_observed_count]
+    is zero and all four latency fields are JSON null without measurements. *)
 
 val to_json : tool_stats -> Yojson.Safe.t
 

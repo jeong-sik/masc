@@ -307,18 +307,17 @@ that keeper's voice, and a recording becomes text a keeper can be sent. It is
 not a keeper turn: no model was called and nothing was appended to a chat. The
 turn follows.
 
-### Talking to imp, measured
+### Talking to a Keeper, measured
 
-The same kind of workspace, with a model connection added and the server
-started. The model was `Qwen3.8-27B` (Q4, 35.5GB) on local Ollama, already in
+The same kind of workspace, with a model connection added, a Keeper named
+`imp` declared and the server started. The model was `Qwen3.8-27B` (Q4,
+35.5GB) on local Ollama, already in
 memory, on an M3 Max whose load average was 25.8 from other work. The wall
 times below are that machine under that load; they say nothing about an M1
 with a cloud model.
 
-**imp does not answer until it has a sandbox.** `masc setup` with a sandbox
-flag prepares one. Before that, a message to imp answers
-`Keeper owner not found: imp`, and booting imp with no `docker` on `PATH`
-answers `400`:
+**A Keeper does not answer until its sandbox is reachable.** Booting `imp`
+with no `docker` on `PATH` answered `400`:
 
 ```
 docker_preflight_failed: docker info failed while validating sandbox runtime: process_eio_error: Eio.Io Process Executable "docker" not found; keeper sandbox image masc-sandbox:general is not available locally: …
@@ -342,8 +341,8 @@ reading `안녕하세요. 한 문장으로 자기소개를 해 주세요.` (4.8s
 Of the 188s, 167 went before the first event from the model. masc recorded
 16,863 prompt tokens, none read from a cache, and 4.5 tokens a second decoded.
 
-**imp speaks only when it calls `keeper_voice_speak`.** Nothing turns a reply
-into speech on its own. Asked `방금 한 자기소개를 소리 내어 말해 주세요.`, imp
+**A Keeper speaks only when it calls `keeper_voice_speak`.** Nothing turns a reply
+into speech on its own. Asked `방금 한 자기소개를 소리 내어 말해 주세요.`, it
 made three calls:
 
 | At | Call | Result |
@@ -374,12 +373,12 @@ call's result says
 
 because `[voice.local_playback]` is absent and absent means off. `spoken` is
 the status only when this host played the clip. The TUI does not play clips at
-all. The dashboard's chat line for imp showed the clip as a card — a waveform,
+all. The dashboard's chat line for the Keeper showed the clip as a card — a waveform,
 `0:14`, and the sentence — over an `<audio>` element with controls, no
 autoplay, and `paused` still true after the page had loaded. Until someone
 presses play there, the reply is silent.
 
-imp relays that. Asked to say `오늘 음성 설정을 마쳤습니다` aloud, it called
+The Keeper relays that. Asked to say `오늘 음성 설정을 마쳤습니다` aloud, it called
 `keeper_voice_speak` at 168.9s and replied at 203.6s:
 
 ```
@@ -764,7 +763,7 @@ Push-to-Talk keys and playback are in
 
 Any device that can make two HTTP calls can send speech to a keeper and read
 its answer. Hearing the answer is a third call, and only when the keeper spoke
-— see [Talking to imp, measured](#talking-to-imp-measured).
+— see [Talking to a Keeper, measured](#talking-to-a-keeper-measured).
 
 ```sh
 # MASC, BASE and admin_curl as in docs/guides/sign-in.md (Scripts and curl)

@@ -154,13 +154,17 @@ run the download step separately and read the file before running it.
 
 1. Sign in to your model CLI, supply an API credential or start a local model server.
 2. Run `masc setup` if the wizard didn't open. Choose a connection and a sandbox.
-   Setup checks the model, starts the workspace server and opens the TUI with `imp`.
-3. Ask `imp` to list its sandbox directory and post a task idea on the Board.
-   Open **Knowledge → Board** in the [dashboard](#dashboard) to see the post.
+   Setup checks the model, prepares the sandbox image, starts the workspace server
+   and opens the [dashboard](#dashboard) on the [Patchbay](#patchbay).
+3. A new workspace has no Keeper. Press **+ Keeper 만들기** in the Patchbay's
+   empty Keeper slot and name your first Keeper.
+4. In its chat, ask it to list its sandbox directory and post a task idea on the Board.
+   Open **Knowledge → Board** to see the post. Then connect a cable from an event
+   to the Keeper's input, and work reaches it without a chat message.
 
 If setup stalls, run `masc doctor --base-path /path/to/your/workspace`.
-See [first conversation](docs/INSTALL.md#first-conversation-with-imp),
-[voice on macOS](docs/INSTALL.md#talking-to-imp-by-voice-macos) and
+See [your first Keeper](docs/INSTALL.md#your-first-keeper-on-the-patchbay),
+[voice on macOS](docs/INSTALL.md#talking-to-a-keeper-by-voice-macos) and
 [adding Keepers](#keepers-and-configuration).
 
 <details>
@@ -368,9 +372,9 @@ live under `<base-path>/.masc/`.
 
 One Keeper's instructions and operational settings live in
 `.masc/config/keepers/<name>.toml`. Models and fallback routing belong in
-`runtime.toml`. The initial `imp` is manual: it needs a configured model and
-sandbox before you start it. Additional Keepers can have their own roles,
-Board interests, schedules and model assignments.
+`runtime.toml`. A new workspace has no Keeper; you create the first one on the
+Patchbay. A Keeper needs a configured model and sandbox before it starts. Each
+Keeper can have its own role, Board interests, schedules and model assignment.
 
 To add Keepers, use `masc keeper-create --help` for the creation options.
 Give each Keeper a concrete role in `instructions`, choose its sandbox and
@@ -404,8 +408,9 @@ local build each name uses.
 
 Keepers execute in Docker, a supported microVM backend or a configured remote
 SSH endpoint. Network access is explicit: `none`, `inherit` or `policy`.
-The shipped `imp` defaults to Docker, image `base`, and `network_mode = "inherit"`;
-setup can select another sandbox backend.
+Each Keeper names its sandbox profile and image when it is created. Setup prepares
+the `base` image for the backend you choose. A Keeper that names no network mode
+takes its sandbox profile's default.
 New sandbox workspaces start empty: a repository listed in the TUI is not
 automatically mounted into a Keeper’s sandbox. See the
 [Keeper playground](docs/KEEPER-USER-MANUAL.md#the-work-surface-playground).
@@ -437,11 +442,11 @@ Use MASC's tools to change tasks, records and approval state.
 | Command | Purpose |
 |---|---|
 | `masc` | Open the TUI on a terminal; run the server in a noninteractive context |
-| `masc setup --base-path <dir>` | Configure and start a workspace with `imp` |
+| `masc setup --base-path <dir>` | Configure a workspace, start its server and open the Patchbay |
 | `masc start --base-path <dir>` | Run the server explicitly |
 | `masc-tui --base-path <dir>` | Open the TUI explicitly |
 | `masc dashboard --base-path <dir>` | Open the browser dashboard on this computer, signed in |
-| `masc doctor --base-path <dir>` | Check workspace and `imp` readiness without starting them |
+| `masc doctor --base-path <dir>` | Check the workspace, model and sandbox without starting anything |
 | `masc browser-lane-setup` | Configure the browser lane (`addon` or `ego`) |
 | `masc web-search-setup --base-path <dir>` | Inspect or configure workspace web search (`searxng`, `zai`, etc.) |
 | `masc --help` | List commands; use `<command> --help` for details |

@@ -14,8 +14,8 @@ Header clocks and row timestamps use the terminal's local timezone offset.
 Provider usage trends and 24h rollups follow server-reported UTC windows.
 
 New here? The [install guide](INSTALL.md) and its
-[first-conversation section](INSTALL.md#first-conversation-with-imp) walk from
-install to your first Task and Board post.
+[first-Keeper section](INSTALL.md#your-first-keeper-on-the-patchbay) walk from
+install to your first Keeper, Task and Board post.
 
 ## What can I do here
 

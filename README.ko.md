@@ -147,12 +147,16 @@ bash /tmp/masc-install.sh
 
 1. 모델 CLI에 로그인하거나 API 인증 정보 또는 로컬 모델 서버를 준비합니다.
 2. 마법사가 열리지 않았다면 `masc setup`을 실행하세요. 모델과 샌드박스를 고르면
-   연결을 확인하고 작업 공간 서버와 첫 Keeper인 `imp`를 시작한 뒤 터미널 화면을 엽니다.
-3. `imp`에게 샌드박스 디렉터리를 보여 주고, 함께 할 만한 작업 하나를 Board에 올려 달라고
-   해 보세요. [대시보드](#대시보드)의 **Knowledge → Board**에서 게시한 글을 찾을 수 있습니다.
+   연결을 확인하고 샌드박스 이미지를 준비한 뒤, 작업 공간 서버를 띄우고
+   [대시보드](#대시보드)를 [패치베이](#패치베이)로 엽니다.
+3. 새 작업 공간에는 Keeper가 없습니다. 패치베이의 빈 Keeper 칸에서 **+ Keeper 만들기**를 누르고
+   첫 Keeper의 이름을 정하세요.
+4. 그 Keeper의 대화에서 샌드박스 디렉터리를 보여 주고, 함께 할 만한 작업 하나를 Board에 올려 달라고
+   해 보세요. **Knowledge → Board**에서 게시한 글을 찾을 수 있습니다.
+   그다음 이벤트에서 Keeper의 입력으로 케이블을 이으면, 대화 없이도 일이 Keeper에게 닿습니다.
 
 설치가 멈추면 `masc doctor --base-path /path/to/your/workspace`로 상태를 확인하세요.
-[첫 대화](docs/INSTALL.ko.md#imp와-첫-대화) · [macOS 음성 대화](docs/INSTALL.ko.md#목소리로-imp와-대화하기-macos) · [Keeper 추가](#keeper와-설정)
+[첫 Keeper 만들기](docs/INSTALL.ko.md#패치베이에서-첫-keeper-만들기) · [macOS 음성 대화](docs/INSTALL.ko.md#목소리로-keeper와-대화하기-macos) · [Keeper 추가](#keeper와-설정)
 
 <details>
 <summary>소스에서 빌드하기</summary>
@@ -322,9 +326,9 @@ OCaml 네이티브 서버가 내 컴퓨터에서 돌아가며, 설정과 작업 
 `<base-path>/.masc/`에 남습니다.
 
 Keeper 하나의 지침과 운영 설정은 `.masc/config/keepers/<name>.toml`에 있습니다.
-모델과 대체 연결 순서는 `runtime.toml`에서 정합니다. 처음 생성된 `imp`는 수동
-활성화 상태이며, 모델과 샌드박스를 설정한 뒤 시작합니다. Keeper를 더 만들면
-각자 역할, Board 관심사, 일정과 모델 연결을 가질 수 있습니다.
+모델과 대체 연결 순서는 `runtime.toml`에서 정합니다. 새 작업 공간에는 Keeper가 없고,
+첫 Keeper는 패치베이에서 만듭니다. Keeper는 모델과 샌드박스가 설정된 뒤에 시작합니다.
+Keeper마다 역할, Board 관심사, 일정과 모델 연결을 따로 가질 수 있습니다.
 
 Keeper를 더 만들려면 `masc keeper-create --help`에서 생성 옵션을 확인하세요.
 `instructions`에 구체적인 역할을 적고, 샌드박스와 네트워크 접근을 선택하고,
@@ -356,8 +360,8 @@ Board 라우팅과는 별개입니다. Board의 직접 멘션은 `mention_target
 
 Keeper는 Docker, 지원되는 microVM 백엔드 또는 설정된 원격 SSH 환경에서 실행됩니다.
 네트워크는 `none`, `inherit`, `policy` 중에서 명시적으로 설정합니다.
-배포되는 `imp`의 기본값은 Docker, 이미지 `base`, `network_mode = "inherit"`입니다.
-설정 과정에서 다른 샌드박스 백엔드를 선택할 수 있습니다.
+Keeper는 만들 때 샌드박스 프로필과 이미지를 정합니다. setup은 고른 백엔드에 `base` 이미지를 준비합니다.
+네트워크 모드를 정하지 않은 Keeper는 샌드박스 프로필의 기본값을 따릅니다.
 새 샌드박스의 작업 공간은 비어 있습니다. TUI에 등록한 저장소가 Keeper의 샌드박스에
 자동으로 마운트되지는 않습니다. [Keeper 작업 디렉터리](docs/KEEPER-USER-MANUAL.md#the-work-surface-playground)를 참고하세요.
 승인 대상으로 분류된 도구 호출은 설정에 따라 모델이 판단하거나 사람이 승인·거절합니다.
@@ -386,11 +390,11 @@ curl -fsS -H "Authorization: Bearer $MASC_TOKEN" http://127.0.0.1:8935/health \
 | 명령 | 용도 |
 |---|---|
 | `masc` | 터미널에서는 TUI, 비대화형 환경에서는 서버 실행 |
-| `masc setup --base-path <dir>` | 작업 공간을 설정하고 `imp`와 함께 시작 |
+| `masc setup --base-path <dir>` | 작업 공간을 설정하고 서버를 띄운 뒤 패치베이 열기 |
 | `masc start --base-path <dir>` | 서버를 명시적으로 실행 |
 | `masc-tui --base-path <dir>` | TUI를 명시적으로 실행 |
 | `masc dashboard --base-path <dir>` | 이 컴퓨터의 브라우저로 대시보드를 로그인된 채 열기 |
-| `masc doctor --base-path <dir>` | 실행하지 않고 작업 공간과 `imp` 준비 상태 확인 |
+| `masc doctor --base-path <dir>` | 아무것도 실행하지 않고 작업 공간·모델·샌드박스 상태 확인 |
 | `masc --help` | 명령 목록. 자세한 옵션은 `<command> --help` |
 
 포트에 응답하는 서버가 없으면 TUI가 로컬 서버를 시작합니다(`--no-auto-start`로 끌 수 있음).

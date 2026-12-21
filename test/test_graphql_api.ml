@@ -6732,8 +6732,8 @@ let make_admin_caller ~narrowing () : Auth_gate.authenticated =
    for one that does not. An id that names no Node object is null for every
    caller. Every request carries a Keeper read judge that reads every Keeper
    and a Board reader that reads every post, so the null of a
-   KeeperToolApproval or a Board object comes from its load, not from a
-   missing judge or reader. *)
+   KeeperToolApproval, a KeeperAsk or a Board object comes from its load, not
+   from a missing judge or reader. *)
 let test_node_answers_like_its_root () =
   with_workspace @@ fun ~base_path ~config ->
   with_board ~base_path @@ fun () ->
@@ -6758,6 +6758,7 @@ let test_node_answers_like_its_root () =
         {|{ boardPost(id: "p-no-such-post") { __typename } }|}
     | Graphql_node_ref.Board_sub_board_node ->
         "{ boardSubBoards { __typename } }"
+    | Graphql_node_ref.Keeper_ask_node -> "{ keeperAsks { __typename } }"
   in
   let missing_ref = function
     | Graphql_node_ref.Goal_node -> Graphql_node_ref.Goal "no-such-goal"
@@ -6787,6 +6788,9 @@ let test_node_answers_like_its_root () =
           (Graphql_node_ref.Sub_board
              (board_id_or_fail
                 (Masc.Board.Sub_board_id.of_string "no-such-sub-board")))
+    | Graphql_node_ref.Keeper_ask_node ->
+        Graphql_node_ref.Keeper_ask
+          { keeper_name = "no-such-keeper"; ask_id = "no-such-ask" }
   in
   let errors_of json =
     match gql_member "errors" json with `Null -> [] | errors -> gql_list errors

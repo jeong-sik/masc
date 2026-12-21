@@ -2624,7 +2624,8 @@ type KeeperAddonSubscription {
   wake: Boolean!
 }
 
-type KeeperAsk {
+type KeeperAsk implements Node {
+  id: ID!
   askId: String!
   keeper: String!
   askedAt: Float!

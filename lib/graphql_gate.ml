@@ -75,6 +75,11 @@ type asks_list_view =
   ; asks : ask_row_view list
   }
 
+type 'ctx bundle =
+  { query_fields : ('ctx, unit) Schema.field list
+  ; keeper_ask_typ : ('ctx, ask_row_view option) Schema.typ
+  }
+
 type asks_not_found_view =
   { nf_keeper_name : string
   ; nf_detail : string
@@ -93,6 +98,9 @@ let ask_is_open = function
   | Keeper_ask.Open -> true
   | Keeper_ask.Answered_by _ | Keeper_ask.Withdrawn_because _ -> false
 
+let read_judge_missing = "Keeper read judge is not configured"
+let keeper_not_readable = "caller is not authorized for this Keeper"
+
 let sanitize_ask_read_error (err : Keeper_ask_store.read_error) =
   Log.Keeper.warn "graphql keeperAsks: %s"
     (Keeper_ask_store.read_error_to_string err);
@@ -101,6 +109,21 @@ let sanitize_ask_read_error (err : Keeper_ask_store.read_error) =
       "keeper ask log could not be read"
   | Keeper_ask_store.Log_decode_failed { line; _ } ->
       Printf.sprintf "keeper ask log contains an unreadable row at line %d" line
+
+(* [keeperAsks] of one Keeper and the [KeeperAsk] Node read that Keeper's log
+   here. *)
+let read_keeper_ask_rows ~base_path keeper_name =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      match Keeper_ask_store.rows_result ~base_path ~keeper_name with
+      | Error err -> Single_unavailable err
+      | Ok Keeper_ask_store.Missing_log ->
+          if Keeper_registry.is_registered ~base_path keeper_name then
+            Single_rows []
+          else Single_not_found
+      | Ok (Keeper_ask_store.Stored_rows rows) -> Single_rows rows)
+
+let ask_row_view ~keeper_name ask_id (ask, resolution) =
+  { ask_keeper = keeper_name; ask_id; ask; resolution }
 
 let project_ask_rows ~include_resolved ~keeper_name
     (rows : Keeper_ask_store.row list) =
@@ -114,10 +137,28 @@ let project_ask_rows ~include_resolved ~keeper_name
     rows
     |> List.filter (fun (_, (_, resolution)) ->
            include_resolved || ask_is_open resolution)
-    |> List.map (fun (ask_id, (ask, resolution)) ->
-           { ask_keeper = keeper_name; ask_id; ask; resolution })
+    |> List.map (fun (ask_id, row) -> ask_row_view ~keeper_name ask_id row)
   in
   open_count, projected
+
+let load_keeper_ask (auth : authorized)
+    ({ keeper_name; ask_id } : Graphql_node_ref.keeper_ask) =
+  match auth.reads_keeper with
+  | None -> Graphql_node_ref.Failed read_judge_missing
+  | Some reads_keeper -> (
+      if not (reads_keeper keeper_name) then
+        Graphql_node_ref.Forbidden keeper_not_readable
+      else
+        let base_path = auth.config.Workspace.base_path in
+        match read_keeper_ask_rows ~base_path keeper_name with
+        | Single_unavailable err ->
+            Graphql_node_ref.Failed (sanitize_ask_read_error err)
+        | Single_not_found -> Graphql_node_ref.Hidden
+        | Single_rows rows -> (
+            match List.assoc_opt ask_id rows with
+            | None -> Graphql_node_ref.Hidden
+            | Some row ->
+                Graphql_node_ref.Found (ask_row_view ~keeper_name ask_id row)))
 
 (* ------------------------------------------------------------------------- *)
 (* Scheduled Automation projection types and helpers                          *)
@@ -1713,7 +1754,7 @@ let load_scheduled_automation_detail ~config ~schedule_id =
 (* GraphQL schema builder                                                     *)
 (* ------------------------------------------------------------------------- *)
 
-let make_fields (type ctx)
+let make_bundle (type ctx)
     ~(authorize :
        ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) =
   (* --- Keeper Asks types --- *)
@@ -1854,7 +1895,13 @@ let make_fields (type ctx)
   let keeper_ask_typ =
     Schema.obj "KeeperAsk"
       ~fields:
-        [ Schema.field "askId" ~typ:(Schema.non_null Schema.string)
+        [ Schema.field "id" ~typ:(Schema.non_null Schema.guid)
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : ask_row_view) ->
+              Graphql_node_ref.(
+                encode
+                  (Keeper_ask { keeper_name = r.ask_keeper; ask_id = r.ask_id })))
+        ; Schema.field "askId" ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (r : ask_row_view) -> r.ask_id)
         ; Schema.field "keeper" ~typ:(Schema.non_null Schema.string)
@@ -1974,7 +2021,7 @@ let make_fields (type ctx)
       ~resolve:(fun info () include_resolved keeper ->
         let* auth = authorize info.Schema.ctx ~parent:"Query" ~field:"keeperAsks" in
         match auth.reads_keeper with
-        | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
+        | None -> Error (Gql_field_error.Failed read_judge_missing)
         | Some reads_keeper ->
             let include_resolved = Option.value ~default:false include_resolved in
             let base_path = auth.config.Workspace.base_path in
@@ -1984,25 +2031,9 @@ let make_fields (type ctx)
                 if keeper_name = "" then
                   Error (Gql_field_error.Failed "keeper must be non-empty")
                 else if not (reads_keeper keeper_name) then
-                  Error
-                    (Gql_field_error.Forbidden
-                       "caller is not authorized for this Keeper")
+                  Error (Gql_field_error.Forbidden keeper_not_readable)
                 else
-                  let read =
-                    Domain_pool_ref.submit_io_or_inline
-                      ~name:"graphql_gate.keeper_asks_single" (fun () ->
-                        match
-                          Keeper_ask_store.rows_result ~base_path ~keeper_name
-                        with
-                        | Error err -> Single_unavailable err
-                        | Ok Keeper_ask_store.Missing_log ->
-                            if Keeper_registry.is_registered ~base_path keeper_name
-                            then Single_rows []
-                            else Single_not_found
-                        | Ok (Keeper_ask_store.Stored_rows rows) ->
-                            Single_rows rows)
-                  in
-                  (match read with
+                  (match read_keeper_ask_rows ~base_path keeper_name with
                   | Single_unavailable err ->
                       Ok (asks_as_unavailable (sanitize_ask_read_error err))
                   | Single_not_found ->
@@ -3143,4 +3174,6 @@ let make_fields (type ctx)
                 in
                 Ok (wrap_outcome outcome)))
   in
-  [ keeper_asks_field; scheduled_automation_field ]
+  { query_fields = [ keeper_asks_field; scheduled_automation_field ]
+  ; keeper_ask_typ
+  }

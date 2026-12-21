@@ -46,9 +46,10 @@ let with_workspace f =
       f ~base_path ~config)
 
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
-    ?reads_keeper query =
+    ?reads_keeper ?variables_json query =
   let response =
-    Graphql_api.handle_query ~config ~caller ?reads_keeper ~query ()
+    Graphql_api.handle_query ~config ~caller ?reads_keeper ?variables_json
+      ~query ()
   in
   (match response.status with
   | `OK -> ()
@@ -63,6 +64,20 @@ let error_messages json =
   | `Null -> []
   | errs ->
       errs |> to_list |> List.map (fun e -> e |> member "message" |> to_string)
+
+(* Each error's message with its [extensions.code]. *)
+let coded_errors json =
+  let open Yojson.Safe.Util in
+  match json |> member "errors" with
+  | `Null -> []
+  | errors ->
+      errors |> to_list
+      |> List.map (fun error ->
+             ( error |> member "message" |> to_string
+             , match error |> member "extensions" with
+               | `Null -> None
+               | extensions -> extensions |> member "code" |> to_string_option
+             ))
 
 let contains_substring ~sub s =
   let n = String.length s and m = String.length sub in
@@ -476,6 +491,188 @@ let test_keeper_asks_unreadable_log_sanitizes_host_paths () =
     {|{ keeperAsks(keeper: "corrupt") { __typename ... on KeeperAsksUnavailable { detail } } }|};
   check_unavailable "fleet"
     {|{ keeperAsks { __typename ... on KeeperAsksUnavailable { detail } } }|}
+
+(* Every field of a KeeperAsk, so the list and the Node are compared whole. *)
+let keeper_ask_selection =
+  {|__typename id askId keeper askedAt
+    sourceTurnRef { traceId absoluteTurn }
+    context returnsTo taskId goalId
+    questions {
+      questionId header prompt mode
+      freeText { allowed hint }
+      choices { choiceId label description }
+    }
+    resolution {
+      __typename
+      ... on KeeperAskOpen { open }
+      ... on KeeperAskAnswered { answeredAt answeredQuestionIds }
+      ... on KeeperAskWithdrawn { reason withdrawnAt }
+    }
+    pushedToOperator|}
+
+let read_keeper_ask_node ~config ?reads_keeper id =
+  exec_ok ~config ?reads_keeper
+    ~variables_json:(`Assoc [ ("id", `String id) ])
+    (Printf.sprintf
+       "query Q($id: ID!) { node(id: $id) { ... on KeeperAsk { %s } } }"
+       keeper_ask_selection)
+
+let node_of json =
+  let open Yojson.Safe.Util in
+  json |> member "data" |> member "node"
+
+let check_json label expected actual =
+  Alcotest.(check string) label
+    (Yojson.Safe.pretty_to_string expected)
+    (Yojson.Safe.pretty_to_string actual)
+
+let test_keeper_ask_node_is_the_listed_question () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path ~config ->
+  let question =
+    mk_question ~id:"q1" ~header:"Confirm" ~prompt:"Proceed?"
+      ~mode:Keeper_ask.Single
+      ~free_text:(Keeper_ask.Free_text_allowed { hint = Some "or say why" })
+      ~choices:[ mk_choice ~id:"yes" ~label:"Yes" ~description:"now" () ]
+  in
+  let ask ~ask_id ~keeper_name ~asked_at =
+    mk_ask ~ask_id ~keeper_name ~asked_at ~context:("about " ^ ask_id)
+      ~source_turn_ref:(Ids.Turn_ref.make ~trace_id:"trace-7" ~absolute_turn:3)
+      ~task_id:"task-9" ~goal_id:"goal-3" ~questions:[ question ] ()
+  in
+  (* Two Keepers use one ask id, and a third id holds the character that
+     separates the two columns. *)
+  List.iter
+    (fun a ->
+      ok_or_fail "record_ask" (Keeper_ask_store.record_ask ~base_path a))
+    [ ask ~ask_id:"shared" ~keeper_name:"alpha" ~asked_at:1000.0
+    ; ask ~ask_id:"a/b%2F" ~keeper_name:"alpha" ~asked_at:1010.0
+    ; ask ~ask_id:"withdrawn" ~keeper_name:"alpha" ~asked_at:1020.0
+    ; ask ~ask_id:"shared" ~keeper_name:"beta" ~asked_at:1030.0
+    ];
+  (match
+     Keeper_ask_store.answer ~admit:(fun _ -> Ok ()) ~base_path
+       ~keeper_name:"alpha" ~ask_id:"a/b%2F"
+       ~submissions:[ "q1", Keeper_ask.Chose { choice_ids = [ "yes" ] } ]
+       ~responder:
+         { Keeper_ask.surface = Surface_ref.Dashboard { session_id = Some "s1" }
+         ; actor_id = Some "op-1"
+         ; display_name = Some "Op"
+         }
+       ~now:1015.0
+   with
+  | Ok _ -> ()
+  | Error err ->
+      Alcotest.fail (Keeper_ask_store.answer_failure_to_string err));
+  (match
+     Keeper_ask_store.withdraw ~base_path ~keeper_name:"alpha"
+       ~ask_id:"withdrawn" ~reason:"superseded" ~now:1025.0
+   with
+  | Ok () -> ()
+  | Error err ->
+      Alcotest.fail (Keeper_ask_store.withdraw_failure_to_string err));
+  let rows =
+    exec_ok ~config ~reads_keeper:(Fun.const true)
+      (Printf.sprintf
+         "{ keeperAsks(includeResolved: true) { ... on KeeperAsksList { asks \
+          { %s } } } }"
+         keeper_ask_selection)
+    |> member "data" |> member "keeperAsks" |> member "asks" |> to_list
+  in
+  Alcotest.(check (list (triple string string string)))
+    "the list holds the four questions"
+    [ "alpha", "shared", "KeeperAskOpen"
+    ; "alpha", "a/b%2F", "KeeperAskAnswered"
+    ; "alpha", "withdrawn", "KeeperAskWithdrawn"
+    ; "beta", "shared", "KeeperAskOpen"
+    ]
+    (List.map
+       (fun row ->
+         ( row |> member "keeper" |> to_string
+         , row |> member "askId" |> to_string
+         , row |> member "resolution" |> member "__typename" |> to_string ))
+       rows);
+  let ids = List.map (fun row -> row |> member "id" |> to_string) rows in
+  Alcotest.(check int) "each question has its own id" (List.length ids)
+    (List.length (List.sort_uniq String.compare ids));
+  List.iter2
+    (fun row id ->
+      let answer =
+        read_keeper_ask_node ~config ~reads_keeper:(Fun.const true) id
+      in
+      Alcotest.(check (list string)) "no error" [] (error_messages answer);
+      check_json "the Node is the listed question" row (node_of answer))
+    rows ids;
+  let missing =
+    read_keeper_ask_node ~config ~reads_keeper:(Fun.const true)
+      Masc.Graphql_node_ref.(
+        encode (Keeper_ask { keeper_name = "alpha"; ask_id = "never-asked" }))
+  in
+  Alcotest.(check (list string)) "a question that was not asked has no error" []
+    (error_messages missing);
+  check_json "a question that was not asked is null" `Null (node_of missing)
+
+(* The Node answers a caller as [keeperAsks(keeper:)] answers the caller for
+   the same Keeper. *)
+let test_keeper_ask_node_refuses_as_its_root () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path ~config ->
+  let ask =
+    mk_ask ~ask_id:"ask-1" ~keeper_name:"alpha" ~asked_at:1000.0
+      ~questions:
+        [ mk_question ~id:"q1" ~header:"Confirm" ~prompt:"Proceed?"
+            ~mode:Keeper_ask.Single ~free_text:Keeper_ask.Choices_only
+            ~choices:[ mk_choice ~id:"yes" ~label:"Yes" () ]
+        ]
+      ()
+  in
+  ok_or_fail "record_ask" (Keeper_ask_store.record_ask ~base_path ask);
+  let id_of ~ask_id =
+    Masc.Graphql_node_ref.(
+      encode (Keeper_ask { keeper_name = "alpha"; ask_id }))
+  in
+  let root ?reads_keeper () =
+    exec_ok ~config ?reads_keeper
+      {|{ keeperAsks(keeper: "alpha") {
+            __typename ... on KeeperAsksUnavailable { detail }
+          } }|}
+  in
+  let check_same_refusal label ?reads_keeper () =
+    let refused = coded_errors (root ?reads_keeper ()) in
+    Alcotest.(check bool) (label ^ ": the root refuses") true (refused <> []);
+    List.iter
+      (fun ask_id ->
+        let answer = read_keeper_ask_node ~config ?reads_keeper (id_of ~ask_id) in
+        Alcotest.(check (list (pair string (option string))))
+          (Printf.sprintf
+             "%s: the Node of %s refuses with the root's message and code" label
+             ask_id)
+          refused (coded_errors answer);
+        check_json (label ^ ": a refused Node is null") `Null (node_of answer))
+      [ "ask-1"; "never-asked" ]
+  in
+  check_same_refusal "no judge" ();
+  let reads_all_but_alpha keeper = keeper <> "alpha" in
+  check_same_refusal "an unreadable Keeper" ~reads_keeper:reads_all_but_alpha ();
+  Fs_compat.save_file
+    (Keeper_ask_store.log_path ~base_path ~keeper_name:"alpha")
+    "{broken-json\n{broken-final-row\n";
+  (* The judge answers before the log is read, so a caller who cannot read the
+     Keeper does not learn that its log is damaged. *)
+  check_same_refusal "an unreadable Keeper with a damaged log"
+    ~reads_keeper:reads_all_but_alpha ();
+  let detail =
+    root ~reads_keeper:(Fun.const true) ()
+    |> member "data" |> member "keeperAsks" |> member "detail" |> to_string
+  in
+  let answer =
+    read_keeper_ask_node ~config ~reads_keeper:(Fun.const true)
+      (id_of ~ask_id:"ask-1")
+  in
+  Alcotest.(check (list string))
+    "a damaged log fails the Node with the root's detail" [ detail ]
+    (error_messages answer);
+  check_json "a Node whose log is damaged is null" `Null (node_of answer)
 
 (* ------------------------------------------------------------------------- *)
 (* Query.scheduledAutomation tests                                            *)
@@ -923,6 +1120,10 @@ let () =
             `Quick test_keeper_asks_name_where_the_answer_returns
         ; Alcotest.test_case "unreadable ask log returns sanitized unavailable"
             `Quick test_keeper_asks_unreadable_log_sanitizes_host_paths
+        ; Alcotest.test_case "a KeeperAsk Node is the listed question" `Quick
+            test_keeper_ask_node_is_the_listed_question
+        ; Alcotest.test_case "a KeeperAsk Node refuses as its root" `Quick
+            test_keeper_ask_node_refuses_as_its_root
         ] )
     ; ( "scheduledAutomation"
       , [ Alcotest.test_case

@@ -126,7 +126,7 @@ let resolve_impl ~store ~budget ~is_bound ~fetch_original ~fetch_bytes
         if size > max_bytes then Error Byte_budget_exceeded
         else
           let* meta =
-            File.store ~store ~created_by:author_id ~max_bytes ?declared_mime ~filename:name bytes
+            File.store ~store ~held ~created_by:author_id ~max_bytes ?declared_mime ~filename:name bytes
             |> Result.map_error storage_failure
           in
           Ok (Keeper_chat_attachment.of_meta ~name:(Some name) meta))

@@ -17,13 +17,13 @@ let restore ~store ~keeper (saved : Keeper_chat_types.attachment) =
   let open Result.Syntax in
   let* readable =
     Attachment_store.can_keeper_read store ~keeper ~id_or_sha256:saved.id
-    |> Result.map_error Attachment_store.get_error_to_string
+    |> Result.map_error (fun _ -> "The accepted attachment cannot be read")
   in
   if not readable then Error "The accepted attachment is no longer available"
   else
     let* meta =
       Attachment_store.get_meta store ~id:saved.id
-      |> Result.map_error Attachment_store.get_error_to_string
+      |> Result.map_error (fun _ -> "The accepted attachment metadata cannot be read")
     in
     match meta with
     | Some meta when meta.kind = saved.att_type && String.equal meta.mime_type saved.mime_type

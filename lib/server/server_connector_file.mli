@@ -14,12 +14,15 @@ val observed : string -> kind option
 
 val store :
   store:Attachment_store.t ->
+  held:kind ->
   created_by:string ->
   max_bytes:int ->
   ?declared_mime:string ->
   ?filename:string ->
   string ->
   (Attachment_store.meta, Attachment_store.put_error) result
+(** A reused sidecar must describe supported media of the observed kind
+    and length. Opaque captures cannot stand in for model input. *)
 
 val collect :
   budget:budget ->
@@ -31,3 +34,11 @@ val collect :
 (** Read larger media last under the shared deadline. Return successes
     and failures in upload order, keeping the first name for each content
     ID and charging its bytes once. *)
+
+val validate_replay :
+  admitted:Keeper_chat_operation_payload.connector_attachment list ->
+  Keeper_chat_store.attachment list ->
+  (unit, string) result
+(** Each accepted file consumes one admission. Only unrestricted admissions
+    can cover non-images. An image retained under its Discord ID must match
+    an original image-only admission exactly. *)

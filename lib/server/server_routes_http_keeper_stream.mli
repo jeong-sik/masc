@@ -456,6 +456,19 @@ type translated_keeper_stream_event =
 (** Result of translating one typed AGENT_CORE stream event into keeper chat events. *)
 
 module For_testing : sig
+  val connector_turn_payload :
+    base_path:string ->
+    clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+    keeper_name:string ->
+    operation_id:Keeper_chat_operation.Operation_id.t ->
+    received_at:float ->
+    source:Yojson.Safe.t ->
+    input:Yojson.Safe.t ->
+    (keeper_chat_stream_request * Keeper_chat_store.user_row_origin,
+     Keeper_chat_operation.failure_kind * string) result
+  (** The request and append decision, or the same failure classification
+      the durable executor records. *)
+
   (** The prompt a connector operation runs with, the passive quote its user
       row records, the writers its turn records and the mark its host lines
       open with, built as the executor builds them. *)

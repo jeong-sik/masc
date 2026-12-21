@@ -12,6 +12,9 @@
    - MCP [masc_keeper_list], the text the tool answers, short and detailed;
    - GraphQL [keepers], every field of the page and the three row types.
 
+   A second case reads stored metadata whose [name] is not the listed name,
+   another Keeper's or empty, on the same three surfaces.
+
    The clock is the global Eio clock [Time_compat] reads, set to a mock clock
    at [fixed_now]. The workspace directory and the observer instance differ
    per run, so the comparison writes them as [<base>] and [<instance>], and
@@ -204,7 +207,7 @@ let check_golden ~base_path ~instance case actual =
 
 (* --- Workspace ----------------------------------------------------------- *)
 
-let with_workspace f =
+let with_workspace ?(seed = fun ~base_path:_ ~config:_ -> ()) f =
   let base_path = Filename.temp_dir "keeper-roster-wire" "" in
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   Fun.protect
@@ -241,6 +244,7 @@ let with_workspace f =
       write_file (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "delta")
         "[keeper]\ninstructions = \"Missing sandbox profile\"\n";
       ignore (seed_snapshot ~config "delta");
+      seed ~base_path ~config;
       let instance =
         Server_observer_scope.instance_id (Mcp_server.workspace_scope state) in
       let router = Server_routes_http_routes_channel_gate.add_routes ~sw
@@ -373,6 +377,158 @@ let test_wire_bytes () =
   check_golden ~base_path ~instance "graphql_keepers" resp.body;
   check (list string) "every surface answers its golden bytes" [] (List.rev !mismatches)
 
+(* --- Stored metadata that names another Keeper ------------------------- *)
+
+(* The meta file of [listed] holds metadata whose [name] is [stored]. The
+   snapshot writer derives the file from the name, so only a hand edit or a
+   copied file puts it there; the file is written here the same way, since
+   the fixture decoder refuses an empty name. *)
+let seed_stored_name ~base_path ~config ~listed ~stored =
+  seed_declaration ~base_path listed;
+  let meta = require_ok Fun.id
+    (Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String listed ])) in
+  let json =
+    match Keeper_meta_json.meta_to_json meta with
+    | `Assoc fields -> `Assoc (("name", `String stored) :: List.remove_assoc "name" fields)
+    | other -> failf "meta_to_json wrote %s" (Yojson.Safe.to_string other)
+  in
+  write_file (Keeper_types_profile.keeper_meta_path config listed) (Yojson.Safe.to_string json)
+
+(* [zeta]'s metadata names [alpha], a Keeper that is Running. [epsilon]'s
+   names nothing: the decoder refuses an empty name
+   ([Keeper_meta_json_parse]), and the store reads a refused file as absent,
+   so [epsilon] is listed by name and has no row. *)
+let differing_names = [ "zeta", "alpha" ]
+let refused_name = "epsilon"
+
+let expected_message (listed, stored) =
+  Printf.sprintf "stored meta names %S, listed as %S" stored listed
+
+let assoc_list key json =
+  match Yojson.Safe.Util.member key json with
+  | `List items -> items
+  | other -> failf "%s is not a list: %s" key (Yojson.Safe.to_string other)
+
+let row_named rows name =
+  match List.filter (fun row -> Yojson.Safe.Util.(member "name" row) = `String name) rows with
+  | [ row ] -> row
+  | found -> failf "%d rows named %S" (List.length found) name
+
+(* Every differing name is an error row of the listed name, with the typed
+   reason and no keepalive borrowed from the Keeper its metadata names. *)
+let check_error_rows surface rows =
+  List.iter (fun ((listed, stored) as names) ->
+    let row = row_named rows listed in
+    let label = Printf.sprintf "%s %s" surface listed in
+    let open Yojson.Safe.Util in
+    check string (label ^ " status") "error" (row |> member "status" |> to_string);
+    check string (label ^ " message") (expected_message names)
+      (row |> member "effective_meta_error" |> member "message" |> to_string);
+    check bool (label ^ " keepalive") false (row |> member "keepalive_running" |> to_bool);
+    check string (label ^ " stored meta") stored
+      (row |> member "meta" |> member "name" |> to_string))
+    differing_names
+
+let rows_named rows name =
+  List.filter (fun row -> Yojson.Safe.Util.(member "name" row) = `String name) rows
+
+let check_detailed_page surface json =
+  let rows = assoc_list "keepers" json in
+  check int (surface ^ " count is the row count")
+    (List.length rows) Yojson.Safe.Util.(json |> member "count" |> to_int);
+  check int (surface ^ " has no row for the refused name") 0
+    (List.length (rows_named rows refused_name));
+  check_error_rows surface rows
+
+let check_short_page surface json =
+  let names = assoc_list "keepers" json in
+  check int (surface ^ " count is the name count")
+    (List.length names) Yojson.Safe.Util.(json |> member "count" |> to_int);
+  check bool (surface ^ " lists the refused name") true
+    (List.mem (`String refused_name) names);
+  let items = assoc_list "items" json in
+  check int (surface ^ " has no item for the refused name") 0
+    (List.length (rows_named items refused_name));
+  check_error_rows surface items
+
+let seed_differing ~base_path ~config =
+  seed_stored_name ~base_path ~config ~listed:refused_name ~stored:"";
+  List.iter (fun (listed, stored) -> seed_stored_name ~base_path ~config ~listed ~stored)
+    differing_names
+
+let test_stored_name_differs () =
+  with_workspace ~seed:seed_differing @@ fun ~env ~sw ~config ~fx ~instance ~router ->
+  let admin = Masc_test_rbac_fixture.admin_headers fx in
+  let rest path =
+    let reply = request ~router ~headers:admin path in
+    check int (path ^ " status") 200 reply.status;
+    Yojson.Safe.from_string reply.body
+  in
+  check_detailed_page "REST detailed" (rest "/api/v1/gate/keepers?detailed=true&fresh=true");
+  check_short_page "REST short" (rest "/api/v1/gate/keepers?detailed=false&fresh=true");
+  let ctx : _ Keeper_tool_surface.context =
+    { config
+    ; agent_name = "roster-wire-test"
+    ; sw
+    ; clock = Eio.Stdenv.clock env
+    ; proc_mgr = None
+    ; net = None
+    ; publication_recovery_provider =
+        Masc_test_deps.non_runtime_publication_recovery_provider
+    }
+  in
+  let mcp detailed =
+    match Keeper_tool_surface.dispatch ctx ~name:"masc_keeper_list"
+            ~args:(`Assoc [ "detailed", `Bool detailed; "fresh", `Bool true ]) with
+    | Some result when Tool_result.is_success result ->
+      Yojson.Safe.from_string (Tool_result.message result)
+    | Some result -> failf "masc_keeper_list failed: %s" (Tool_result.message result)
+    | None -> fail "masc_keeper_list is not a Keeper tool"
+  in
+  check_detailed_page "MCP detailed" (mcp true);
+  check_short_page "MCP short" (mcp false);
+  let authz_state =
+    match Authz_zone.read fx.zone with
+    | Ok snapshot -> (snapshot :> Authz_zone.snapshot).Authz_zone.state
+    | Error _ -> fail "Authz_zone.read failed"
+  in
+  let resp =
+    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~authz_state ~observer_instance_id:instance ~allow_mutations:false
+      ~query:{|{ keepers(fresh: true) { count keepers { __typename
+        ... on KeeperRosterReady { name }
+        ... on KeeperRosterDeclared { name }
+        ... on KeeperRosterUnreadable {
+          name keepaliveRunning effectiveMetaError { message } persistedMeta { name } } } } }|}
+      ()
+  in
+  (match resp.status with
+   | `OK -> ()
+   | `Bad_request -> failf "graphql keepers answered 400: %s" resp.body);
+  let page = Yojson.Safe.Util.(Yojson.Safe.from_string resp.body |> member "data" |> member "keepers") in
+  let members = assoc_list "keepers" page in
+  check int "GraphQL count is the member count"
+    (List.length members) Yojson.Safe.Util.(page |> member "count" |> to_int);
+  check int "GraphQL has no member for the refused name" 0
+    (List.length (rows_named members refused_name));
+  List.iter (fun ((listed, stored) as names) ->
+    let open Yojson.Safe.Util in
+    let member_ = row_named members listed in
+    check string ("GraphQL " ^ listed ^ " type") "KeeperRosterUnreadable"
+      (member_ |> member "__typename" |> to_string);
+    check string ("GraphQL " ^ listed ^ " message") (expected_message names)
+      (member_ |> member "effectiveMetaError" |> member "message" |> to_string);
+    check bool ("GraphQL " ^ listed ^ " keepalive") false
+      (member_ |> member "keepaliveRunning" |> to_bool);
+    check string ("GraphQL " ^ listed ^ " stored meta") stored
+      (member_ |> member "persistedMeta" |> member "name" |> to_string))
+    differing_names;
+  check int "only alpha answers under alpha" 1
+    (List.length (List.filter (fun m -> Yojson.Safe.Util.member "name" m = `String "alpha") members))
+
 let () =
   run "keeper_roster_wire"
-    [ "wire", [ test_case "REST, MCP and GraphQL roster bytes" `Quick test_wire_bytes ] ]
+    [ "wire", [ test_case "REST, MCP and GraphQL roster bytes" `Quick test_wire_bytes ]
+    ; "stored name",
+      [ test_case "metadata naming another Keeper is an error row everywhere" `Quick
+          test_stored_name_differs ] ]

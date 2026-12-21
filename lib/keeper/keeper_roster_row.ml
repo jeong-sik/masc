@@ -43,11 +43,15 @@ type ready = {
   context : Keeper_context_observation_projection.reading;
 }
 
+type unreadable_cause =
+  | Meta_unreadable of string
+  | Stored_name_differs of string
+
 type unreadable = {
   runtime_class : string;
   name : string;
   keepalive_running : bool;
-  error : string;
+  cause : unreadable_cause;
   group : Keeper_declared_roster.group;
   persisted : Keeper_meta_contract.keeper_meta option;
 }
@@ -78,6 +82,16 @@ type page = {
 let unreadable_terminal_reason = "effective_meta_read_failed"
 let unreadable_severity = "error"
 let unreadable_next_action = "fix_keeper_toml_or_keeper_instructions"
+
+(* JSON quoting, so an empty name reads as [""] and a control character as
+   its escape. *)
+let quoted name = Yojson.Safe.to_string (`String name)
+
+let unreadable_message (unreadable : unreadable) =
+  match unreadable.cause with
+  | Meta_unreadable detail -> detail
+  | Stored_name_differs stored ->
+    Printf.sprintf "stored meta names %s, listed as %s" (quoted stored) (quoted unreadable.name)
 
 let row_name = function
   | Ready (ready : ready) -> ready.meta.name
@@ -205,7 +219,7 @@ let unreadable_fields (unreadable : unreadable) =
   ; ( "effective_meta_error"
     , `Assoc
         [ "keeper", `String unreadable.name
-        ; "message", `String unreadable.error
+        ; "message", `String (unreadable_message unreadable)
         ; "terminal_reason", `String unreadable_terminal_reason
         ; "severity", `String unreadable_severity
         ; "operator_action_required", `Bool true

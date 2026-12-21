@@ -202,7 +202,7 @@ let execute_keeper_up ?judged_keeper ctx args : tool_result =
   with
   | Ok result -> result
   | Error err -> tool_result_error ~class_:Tool_result.Runtime_failure err
-let keeper_unreadable_row ?persisted_meta ?profile_group ~runtime_class config name err
+let keeper_unreadable_row ?persisted_meta ?profile_group ~runtime_class config name cause
   : Keeper_roster_row.unreadable =
   let persisted =
     match persisted_meta with
@@ -212,9 +212,13 @@ let keeper_unreadable_row ?persisted_meta ?profile_group ~runtime_class config n
          | Ok (Some meta) -> Some meta
          | Ok None | Error _ -> None)
   in
+  (* The listed name's registry phase: stored metadata naming another Keeper
+     must not lend this row that Keeper's keepalive. *)
   let keepalive_running =
     match persisted with
-    | Some meta -> Keeper_status_bridge.runtime_keepalive_running config meta
+    | Some (_ : keeper_meta) ->
+        Keeper_status_runtime.keepalive_running_of_phase
+          (Keeper_registry.get_phase ~base_path:config.Workspace.base_path name)
     | None -> false
   in
   let group : Keeper_declared_roster.group =
@@ -222,12 +226,13 @@ let keeper_unreadable_row ?persisted_meta ?profile_group ~runtime_class config n
     | Some group -> Group_declared group
     | None -> Group_unread
   in
-  { runtime_class; name; keepalive_running; error = err; group; persisted }
+  { runtime_class; name; keepalive_running; cause; group; persisted }
 
 let keeper_list_error_row_json ?persisted_meta ?profile_group ~runtime_class config name err =
   Keeper_roster_row.row_to_json
     (Unreadable
-       (keeper_unreadable_row ?persisted_meta ?profile_group ~runtime_class config name err))
+       (keeper_unreadable_row ?persisted_meta ?profile_group ~runtime_class config name
+          (Keeper_roster_row.Meta_unreadable err)))
 
 let keeper_failure_cause = function
   | Keeper_registry.Turn_consecutive_failures _ -> "turn"
@@ -273,7 +278,10 @@ type keeper_row_request =
 type effective_reading =
   | Effective_absent
   | Effective_unreadable of
-      { error : string; persisted : keeper_meta option; group : string option option }
+      { cause : Keeper_roster_row.unreadable_cause
+      ; persisted : keeper_meta option
+      ; group : string option option
+      }
   | Effective_ready of { meta : keeper_meta; group : string option option }
 
 let read_effective config name =
@@ -291,19 +299,28 @@ let read_effective config name =
       let group =
         Result.to_option (load_declaration name) |> Option.map group_of_declaration
       in
-      Effective_unreadable { error; persisted = None; group }
+      Effective_unreadable { cause = Keeper_roster_row.Meta_unreadable error; persisted = None; group }
   | Ok None -> Effective_absent
+  | Ok (Some persisted) when not (String.equal persisted.name name) ->
+      (* Rejected at read, as the delegate path does: this metadata is not
+         the listed Keeper's reading, whatever name it holds. *)
+      let group =
+        Result.to_option (load_declaration name) |> Option.map group_of_declaration
+      in
+      Effective_unreadable
+        { cause = Keeper_roster_row.Stored_name_differs persisted.name; persisted = Some persisted; group }
   | Ok (Some persisted) ->
       let declaration = load_declaration persisted.name in
       let group = Result.to_option declaration |> Option.map group_of_declaration in
       (match Result.bind declaration (fun declaration -> declaration.profile_defaults) with
        | Error error ->
            Effective_unreadable
-             { error =
-                 Printf.sprintf
-                   "invalid keeper profile for keeper %s: %s"
-                   persisted.name
-                   (Keeper_types_profile.keeper_toml_load_error_to_string error)
+             { cause =
+                 Keeper_roster_row.Meta_unreadable
+                   (Printf.sprintf
+                      "invalid keeper profile for keeper %s: %s"
+                      persisted.name
+                      (Keeper_types_profile.keeper_toml_load_error_to_string error))
              ; persisted = Some persisted
              ; group
              }
@@ -311,7 +328,8 @@ let read_effective config name =
            (match Keeper_meta_contract.effective_meta_of_profile_defaults defaults persisted with
             | Ok meta -> Effective_ready { meta; group }
             | Error error ->
-                Effective_unreadable { error; persisted = Some persisted; group }))
+                Effective_unreadable
+                  { cause = Keeper_roster_row.Meta_unreadable error; persisted = Some persisted; group }))
 
 (* Phase, health, liveness and the current failure share one registry
    reading. The last recorded error is a different observation. *)
@@ -502,11 +520,11 @@ let ready_row ~runtime_class ~now config (meta : keeper_meta) ~group
 let keeper_short_list_row ~runtime_class config name : Keeper_roster_row.short_row option =
   match read_effective config name with
   | Effective_absent -> None
-  | Effective_unreadable { error; persisted; group } ->
+  | Effective_unreadable { cause; persisted; group } ->
       Some
         (Short_unreadable
            (keeper_unreadable_row ~persisted_meta:persisted ?profile_group:group
-              ~runtime_class config name error))
+              ~runtime_class config name cause))
   | Effective_ready { meta; group = _ } ->
       let now = Time_compat.now () in
       let runtime_id = Keeper_meta_contract.runtime_id_of_meta meta in
@@ -518,11 +536,11 @@ let keeper_short_list_row ~runtime_class config name : Keeper_roster_row.short_r
 let keeper_detail_list_row ~runtime_class config name : Keeper_roster_row.row option =
   match read_effective config name with
   | Effective_absent -> None
-  | Effective_unreadable { error; persisted; group } ->
+  | Effective_unreadable { cause; persisted; group } ->
       Some
         (Unreadable
            (keeper_unreadable_row ~persisted_meta:persisted ?profile_group:group
-              ~runtime_class config name error))
+              ~runtime_class config name cause))
   | Effective_ready { meta; group } ->
       Some (Ready (ready_row ~runtime_class ~now:(Time_compat.now ()) config meta ~group))
 
@@ -530,7 +548,6 @@ let keeper_detail_list_row ~runtime_class config name : Keeper_roster_row.row op
 let keeper_delegate_row config name rest : Keeper_roster_row.short option =
   match read_effective config name with
   | Effective_absent | Effective_unreadable _ -> None
-  | Effective_ready { meta; group = _ } when not (String.equal meta.name name) -> None
   | Effective_ready { meta; group = _ } ->
       let { registry_entry; short; _ } =
         read_runtime ~now:(Time_compat.now ()) config meta ~path_rest:(fun () -> rest)

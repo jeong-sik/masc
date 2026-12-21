@@ -502,7 +502,7 @@ let roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revisio
         ; ru_keepalive_running = unreadable.keepalive_running
         ; ru_effective_meta_error =
             { eme_keeper = name
-            ; eme_message = unreadable.error
+            ; eme_message = Keeper_roster_row.unreadable_message unreadable
             ; eme_terminal_reason = Keeper_roster_row.unreadable_terminal_reason
             ; eme_severity = Keeper_roster_row.unreadable_severity
             ; eme_operator_action_required = true

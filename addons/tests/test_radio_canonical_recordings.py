@@ -858,7 +858,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(self.search, "_search_apple_catalog_sync", side_effect=fake_ap_delf),
             patch.object(self.search, "_search_spotify_api_sync", return_value=[sp_delf]),
-            patch.object(self.search, "_lookup_apple_by_isrc_sync", return_value=[]),
+            patch.object(self.search, "_lookup_apple_by_isrc_checked_sync", return_value=[]),
         ):
             res_delf = await self.search.resolve_track_bundle_async("UYsOVrrDwNE", country="KR")
         self.assertEqual(
@@ -1706,6 +1706,343 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             res = await search.resolve_apple_song_for_storefront_async(track, country="KR")
         self.assertEqual(res, {"apple_song": "222", "seconds": 217, "storefront": "kr"})
         self.assertEqual(mock_search.call_count, 1)
+
+    def test_editions_compatible_equivalence_laws(self):
+        self.assertTrue(_editions_compatible("Song (Live)", "Song (Live Acoustic)"))
+        self.assertTrue(_editions_compatible("Song (Live Acoustic)", "Song (Live)"))
+        self.assertTrue(_editions_compatible("Song (Live)", "Song (Unplugged)"))
+        self.assertTrue(_editions_compatible("Song (Unplugged)", "Song (Live)"))
+        self.assertTrue(_editions_compatible("Song (Live Acoustic)", "Song (Unplugged)"))
+        self.assertFalse(_editions_compatible("Song (Live)", "Song"))
+        self.assertFalse(_editions_compatible("Song (Live)", "Song (Acoustic)"))
+        self.assertFalse(_editions_compatible("Song (Live Remix)", "Song (Live)"))
+        self.assertFalse(_editions_compatible("Song (Live Cover)", "Song (Live)"))
+
+    async def test_bundle_delegates_to_recording_decider_and_handles_errors(self):
+        def _match(cid: str, tier: str = "tier_1", isrc_val: str | None = None) -> dict:
+            return {
+                "id": cid, "tier": tier, "rank": 0, "duration_delta_s": 0,
+                "artist_evidence": "primary_artist", "title_evidence": "exact_normalized", "isrc": isrc_val,
+            }
+
+        class BundleDecider:
+            def __init__(self, *, plan_resp, select_fn, refused: str | None = None):
+                self._plan_resp = plan_resp
+                self._select_fn = select_fn
+                self.refused = refused
+                self.plan_refs: list[dict] = []
+                self.select_calls: list[tuple[dict, list[dict], str | None]] = []
+
+            async def plan(self, ref):
+                self.plan_refs.append(ref)
+                return self._plan_resp
+
+            async def select(self, ref, candidates, *, excluded_ids=(), preferred_isrc=None):
+                self.select_calls.append((ref, candidates, preferred_isrc))
+                return self._select_fn(ref, candidates, preferred_isrc)
+
+            async def close(self):
+                pass
+
+        # 1. Derivative rejection from decider.plan records single_source without searching.
+        deriv_track = self.store.upsert_track(
+            track_id="BNDDERIV001", source=TrackSource.YOUTUBE,
+            artist="Singer", title="Song (Cover)", seconds=200,
+        )
+        deriv_decider = BundleDecider(
+            plan_resp={"rejected": "derivative_only_reference"},
+            select_fn=lambda *_a: None,
+        )
+        s_deriv = TrackSearcher(
+            self.store, allow_youtube=False, allow_live_network=True,
+            apple_token_file=self.apple_file, spotify_toml=self.spotify_file,
+            apple_origin="https://radio.example.org", recording_decider=deriv_decider,
+        )
+        self.assertTrue(s_deriv.has_recording_decider())
+        with (
+            patch.object(s_deriv, "_search_apple_catalog_sync") as mock_ap,
+            patch.object(s_deriv, "_search_spotify_api_sync") as mock_sp,
+        ):
+            res = await s_deriv.resolve_track_bundle_async(deriv_track["id"], country="KR")
+        self.assertEqual([t["id"] for t in res], [deriv_track["id"]])
+        self.assertEqual(len(deriv_decider.plan_refs), 1)
+        self.assertEqual(self.store.get_resolution(deriv_track["id"])["status"], "single_source")
+        mock_ap.assert_not_called()
+        mock_sp.assert_not_called()
+
+        # 2. Primary pool dedupe + Tier_2 deferred until post-loop + preferred_isrc forwarded to Spotify.
+        main_track = self.store.upsert_track(
+            track_id="BNDMAIN0001", source=TrackSource.YOUTUBE,
+            artist="Artist", title="Track", seconds=200, channel="Artist - Topic",
+        )
+        ap_t2 = {
+            "id": "apple:501", "apple_song": "501", "source": "apple_music",
+            "artist": "Artist", "title": "Track", "seconds": 218, "isrc": "USAAA2400501",
+            "url": "https://music.apple.com/kr/song/501", "duration_measured": True,
+        }
+        ap_t1 = {
+            "id": "apple:502", "apple_song": "502", "source": "apple_music",
+            "artist": "Artist", "title": "Track", "seconds": 200, "isrc": "USAAA2400502",
+            "url": "https://music.apple.com/kr/song/502", "duration_measured": True,
+        }
+        sp_pref = {
+            "id": "spotify:track:5555555555555555555555", "source": "spotify",
+            "artist": "Artist", "title": "Track", "seconds": 201, "isrc": "USAAA2400502",
+            "url": "https://open.spotify.com/track/5555555555555555555555", "duration_measured": True,
+        }
+
+        def main_select(ref, cands, pref):
+            ids = [c["id"] for c in cands]
+            if ref["source"] == "youtube" and ids == ["apple:501"]:
+                m = _match("apple:501", tier="tier_2", isrc_val="USAAA2400501")
+                return {"winner": m, "evaluations": [{"id": m["id"], "accepted": m}]}
+            if ref["source"] == "youtube" and "apple:502" in ids:
+                m = _match("apple:502", tier="tier_1", isrc_val="USAAA2400502")
+                return {"winner": m, "evaluations": [{"id": m["id"], "accepted": m}]}
+            if ref["source"] == "youtube" and "spotify:track:5555555555555555555555" in ids:
+                assert pref == "USAAA2400502"
+                m = _match("spotify:track:5555555555555555555555", tier="tier_isrc", isrc_val="USAAA2400502")
+                return {"winner": m, "evaluations": [{"id": m["id"], "accepted": m}]}
+            return {"winner": None, "evaluations": []}
+
+        main_decider = BundleDecider(
+            plan_resp={"plan": {
+                "effective_artist": "Artist", "effective_title": "Track",
+                "channel_alias": None, "swapped_credit": None,
+                "queries": ["q1", "q2"], "us_bridge_query": None,
+            }},
+            select_fn=main_select,
+        )
+        s_main = TrackSearcher(
+            self.store, allow_youtube=False, allow_live_network=True,
+            apple_token_file=self.apple_file, spotify_toml=self.spotify_file,
+            apple_origin="https://radio.example.org", recording_decider=main_decider,
+        )
+        with (
+            patch.object(s_main, "_search_apple_catalog_sync", side_effect=[[ap_t2], [ap_t2, ap_t1]]),
+            patch.object(s_main, "_search_spotify_api_sync", side_effect=[[], [sp_pref]]),
+        ):
+            res_main = await s_main.resolve_track_bundle_async(main_track["id"], country="KR")
+        self.assertEqual(
+            {t["id"] for t in res_main},
+            {main_track["id"], "apple:502", "spotify:track:5555555555555555555555"},
+        )
+
+        # 3. Clean follow-up uses apple_music reference + US bridge uses youtube reference & checked ISRC.
+        clean_track = self.store.upsert_track(
+            track_id="BNDCLEAN001", source=TrackSource.YOUTUBE,
+            artist="CleanArt", title="CleanSong", seconds=180, channel="CleanArt - Topic",
+        )
+        ap_clean_seed = {
+            "id": "apple:601", "apple_song": "601", "source": "apple_music",
+            "artist": "CleanArt", "title": "CleanSong", "seconds": 180, "isrc": "USCLN2400601",
+            "url": "https://music.apple.com/kr/song/601", "duration_measured": True,
+        }
+        sp_clean_hit = {
+            "id": "spotify:track:6666666666666666666666", "source": "spotify",
+            "artist": "CleanArt", "title": "CleanSong", "seconds": 180, "isrc": "USCLN2400601",
+            "url": "https://open.spotify.com/track/6666666666666666666666", "duration_measured": True,
+        }
+
+        def clean_select(ref, cands, _pref):
+            ids = [c["id"] for c in cands]
+            if ref["source"] == "youtube" and ids == ["apple:601"]:
+                m = _match("apple:601", tier="tier_1", isrc_val="USCLN2400601")
+                return {"winner": m, "evaluations": [{"id": m["id"], "accepted": m}]}
+            if ref["source"] == "apple_music" and ids == ["spotify:track:6666666666666666666666"]:
+                m = _match("spotify:track:6666666666666666666666", tier="tier_isrc", isrc_val="USCLN2400601")
+                return {"winner": m, "evaluations": [{"id": m["id"], "accepted": m}]}
+            return {"winner": None, "evaluations": []}
+
+        clean_decider = BundleDecider(
+            plan_resp={"plan": {
+                "effective_artist": "CleanArt", "effective_title": "CleanSong",
+                "channel_alias": None, "swapped_credit": None,
+                "queries": ["q_initial"], "us_bridge_query": None,
+            }},
+            select_fn=clean_select,
+        )
+        s_clean = TrackSearcher(
+            self.store, allow_youtube=False, allow_live_network=True,
+            apple_token_file=self.apple_file, spotify_toml=self.spotify_file,
+            apple_origin="https://radio.example.org", recording_decider=clean_decider,
+        )
+        with (
+            patch.object(s_clean, "_search_apple_catalog_sync", return_value=[ap_clean_seed]),
+            patch.object(s_clean, "_search_spotify_api_sync", side_effect=[[], [sp_clean_hit]]),
+            patch.object(s_clean, "_lookup_spotify_by_isrc_sync", return_value=[]),
+        ):
+            res_clean = await s_clean.resolve_track_bundle_async(clean_track["id"], country="KR")
+        self.assertEqual(
+            {t["id"] for t in res_clean},
+            {clean_track["id"], "apple:601", "spotify:track:6666666666666666666666"},
+        )
+        self.assertIn("apple_music", [call[0]["source"] for call in clean_decider.select_calls])
+
+        # 3b. Reverse clean follow-up uses spotify reference + US bridge transient ISRC error records "error".
+        sp_bridge_track = self.store.upsert_track(
+            track_id="BNDBRG00001", source=TrackSource.YOUTUBE,
+            artist="BridgeArt", title="BridgeSong", seconds=190, channel="BridgeArt - Topic",
+        )
+        us_ap_cand = {
+            "id": "apple:701", "apple_song": "701", "source": "apple_music",
+            "artist": "BridgeArt", "title": "BridgeSong", "seconds": 190, "isrc": "USBRG2400701",
+            "url": "https://music.apple.com/us/song/701", "duration_measured": True,
+        }
+
+        def bridge_select(ref, cands, _pref):
+            ids = [c["id"] for c in cands]
+            if ref["source"] == "youtube" and ids == ["apple:701"]:
+                m = _match("apple:701", tier="tier_1", isrc_val="USBRG2400701")
+                return {"winner": m, "evaluations": [{"id": m["id"], "accepted": m}]}
+            return {"winner": None, "evaluations": []}
+
+        bridge_decider = BundleDecider(
+            plan_resp={"plan": {
+                "effective_artist": "BridgeArt", "effective_title": "BridgeSong",
+                "channel_alias": None, "swapped_credit": None,
+                "queries": ["q_kr"], "us_bridge_query": "BridgeArt BridgeSong",
+            }},
+            select_fn=bridge_select,
+        )
+        s_bridge = TrackSearcher(
+            self.store, allow_youtube=False, allow_live_network=True,
+            apple_token_file=self.apple_file, spotify_toml=self.spotify_file,
+            apple_origin="https://radio.example.org", recording_decider=bridge_decider,
+        )
+
+        def fake_bridge_search(_q, _lim, cc, **_kw):
+            return [us_ap_cand] if cc.upper() == "US" else []
+
+        with (
+            patch.object(s_bridge, "_search_apple_catalog_sync", side_effect=fake_bridge_search),
+            patch.object(s_bridge, "_search_spotify_api_sync", return_value=[]),
+            patch.object(s_bridge, "_lookup_apple_by_isrc_checked_sync", return_value=None) as mock_checked,
+        ):
+            res_bridge = await s_bridge.resolve_track_bundle_async(sp_bridge_track["id"], country="KR")
+        self.assertEqual([t["id"] for t in res_bridge], [sp_bridge_track["id"]])
+        mock_checked.assert_called_once()
+        self.assertEqual(self.store.get_resolution(sp_bridge_track["id"])["status"], "error")
+
+        # 3c. Reverse clean follow-up uses spotify reference with preferred_isrc (reissue allowed).
+        rev_track = self.store.upsert_track(
+            track_id="BNDREV00001", source=TrackSource.YOUTUBE,
+            artist="RevArt", title="RevSong", seconds=185, channel="RevArt - Topic",
+        )
+        sp_rev_seed = {
+            "id": "spotify:track:7777777777777777777778", "source": "spotify",
+            "artist": "RevArt", "title": "RevSong", "seconds": 185, "isrc": "USREV2400701",
+            "url": "https://open.spotify.com/track/7777777777777777777778", "duration_measured": True,
+        }
+        ap_rev_hit = {
+            "id": "apple:702", "apple_song": "702", "source": "apple_music",
+            "artist": "RevArt", "title": "RevSong", "seconds": 185, "isrc": "USREV2400702",
+            "url": "https://music.apple.com/kr/song/702", "duration_measured": True,
+        }
+
+        def rev_select(ref, cands, pref):
+            ids = [c["id"] for c in cands]
+            if ref["source"] == "youtube" and ids == ["spotify:track:7777777777777777777778"]:
+                m = _match("spotify:track:7777777777777777777778", tier="tier_1", isrc_val="USREV2400701")
+                return {"winner": m, "evaluations": [{"id": m["id"], "accepted": m}]}
+            if ref["source"] == "spotify" and ids == ["apple:702"]:
+                assert ref["isrc"] is None and pref == "USREV2400701"
+                m = _match("apple:702", tier="tier_1", isrc_val="USREV2400702")
+                return {"winner": m, "evaluations": [{"id": m["id"], "accepted": m}]}
+            return {"winner": None, "evaluations": []}
+
+        rev_decider = BundleDecider(
+            plan_resp={"plan": {
+                "effective_artist": "RevArt", "effective_title": "RevSong",
+                "channel_alias": None, "swapped_credit": None,
+                "queries": ["q_rev"], "us_bridge_query": None,
+            }},
+            select_fn=rev_select,
+        )
+        s_rev = TrackSearcher(
+            self.store, allow_youtube=False, allow_live_network=True,
+            apple_token_file=self.apple_file, spotify_toml=self.spotify_file,
+            apple_origin="https://radio.example.org", recording_decider=rev_decider,
+        )
+        with (
+            patch.object(s_rev, "_search_apple_catalog_sync", side_effect=[[], [ap_rev_hit]]),
+            patch.object(s_rev, "_search_spotify_api_sync", return_value=[sp_rev_seed]),
+            patch.object(s_rev, "_lookup_apple_by_isrc_checked_sync", return_value=[]),
+        ):
+            res_rev = await s_rev.resolve_track_bundle_async(rev_track["id"], country="KR")
+        self.assertEqual(
+            {t["id"] for t in res_rev},
+            {rev_track["id"], "spotify:track:7777777777777777777778", "apple:702"},
+        )
+        self.assertIn("spotify", [call[0]["source"] for call in rev_decider.select_calls])
+
+        # 4. Graceful Python fallback when decider.select returns None mid-batch (no extra API call).
+        fb_track = self.store.upsert_track(
+            track_id="BNDFALL0001", source=TrackSource.YOUTUBE,
+            artist="FallbackArt", title="FallbackSong", seconds=210, channel="FallbackArt - Topic",
+        )
+        fb_ap = {
+            "id": "apple:801", "apple_song": "801", "source": "apple_music",
+            "artist": "FallbackArt", "title": "FallbackSong", "seconds": 210, "isrc": "USFBL2400801",
+            "url": "https://music.apple.com/kr/song/801", "duration_measured": True,
+        }
+        fb_decider = BundleDecider(
+            plan_resp={"plan": {
+                "effective_artist": "FallbackArt", "effective_title": "FallbackSong",
+                "channel_alias": None, "swapped_credit": None,
+                "queries": ["FallbackArt FallbackSong", "FallbackArt FallbackSong Alt"], "us_bridge_query": None,
+            }},
+            select_fn=lambda *_a: None,
+        )
+        s_fb = TrackSearcher(
+            self.store, allow_youtube=False, allow_live_network=True,
+            apple_token_file=self.apple_file, spotify_toml=self.spotify_file,
+            apple_origin="https://radio.example.org", recording_decider=fb_decider,
+        )
+        with (
+            patch.object(s_fb, "_search_apple_catalog_sync", return_value=[fb_ap]) as mock_fb_ap,
+            patch.object(s_fb, "_search_spotify_api_sync", return_value=[]),
+            patch.object(s_fb, "_lookup_spotify_by_isrc_sync", return_value=[]),
+        ):
+            res_fb = await s_fb.resolve_track_bundle_async(fb_track["id"], country="KR")
+        self.assertEqual({t["id"] for t in res_fb}, {fb_track["id"], "apple:801"})
+        self.assertEqual(mock_fb_ap.call_count, 1)
+
+        # 5. Empty queries from decider.plan does not raise, and refused decider reports False.
+        empty_track = self.store.upsert_track(
+            track_id="BNDEMPTY001", source=TrackSource.YOUTUBE,
+            artist="Empty", title="Song", seconds=180,
+        )
+        empty_decider = BundleDecider(
+            plan_resp={"plan": {
+                "effective_artist": "Empty", "effective_title": "Song",
+                "channel_alias": None, "swapped_credit": None,
+                "queries": [], "us_bridge_query": None,
+            }},
+            select_fn=lambda *_a: None,
+        )
+        s_empty = TrackSearcher(
+            self.store, allow_youtube=False, allow_live_network=True,
+            apple_token_file=self.apple_file, spotify_toml=self.spotify_file,
+            apple_origin="https://radio.example.org", recording_decider=empty_decider,
+        )
+        self.assertEqual([t["id"] for t in await s_empty.resolve_track_bundle_async(empty_track["id"], country="KR")], [empty_track["id"]])
+        empty_decider.refused = "not_runnable"
+        self.assertFalse(s_empty.has_recording_decider())
+
+        # 6. SPOTIFY seed transient _lookup_apple_by_isrc_checked_sync None records "error" not "single_source".
+        sp_seed = self.store.upsert_track(
+            track_id="spotify:track:9999999999999999999999", source=TrackSource.SPOTIFY,
+            artist="ErrSeed", title="ErrSong", seconds=205, isrc="USERR2400999",
+        )
+        with (
+            patch.object(s_fb, "_lookup_apple_by_isrc_checked_sync", return_value=None) as mock_seed_checked,
+            patch.object(s_fb, "_lookup_spotify_by_isrc_sync", return_value=[]),
+        ):
+            res_seed = await s_fb.resolve_track_bundle_async(sp_seed["id"], country="KR")
+        self.assertEqual([t["id"] for t in res_seed], [sp_seed["id"]])
+        mock_seed_checked.assert_called_once()
+        self.assertEqual(self.store.get_resolution(sp_seed["id"])["status"], "error")
 
 
 if __name__ == "__main__":

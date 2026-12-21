@@ -9,28 +9,11 @@ let fst = function
 let snd = function
 | (_, y) -> y
 
-(** val app : 'a1 list -> 'a1 list -> 'a1 list **)
 
-let app x =
-  let rec app0 l m =
-    match l with
-    | [] -> m
-    | a :: l1 -> a :: (app0 l1 m)
-  in app0 x
 
 module Nat =
  struct
  end
-
-(** val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list **)
-
-let flat_map f =
-  let rec flat_map0 = function
-  | [] -> []
-  | x :: l0 -> app (f x) (flat_map0 l0)
-  in flat_map0
-
-
 
 type execution_mode =
 | Concurrent
@@ -82,15 +65,25 @@ let collect_edge conflict scopes acc prior =
          (Stdlib.Int.max (Stdlib.Int.succ prior.batch_offset) (snd acc)))
   else acc
 
+(** val collect_edges :
+    ('a2 -> 'a2 -> bool) -> 'a2 list -> ('a1, 'a2) scoped_node list -> int
+    list -> int -> int list * int **)
+
+let rec collect_edges conflict scopes prior edges wave =
+  match prior with
+  | [] -> (edges, wave)
+  | x :: xs ->
+    if scopes_conflict conflict x.node_scopes scopes
+    then collect_edges conflict scopes xs (x.local_index :: edges)
+           (Stdlib.Int.max (Stdlib.Int.succ x.batch_offset) wave)
+    else collect_edges conflict scopes xs edges wave
+
 (** val make_node_rev :
     ('a2 -> 'a2 -> bool) -> int -> ('a1 * 'a2 list) -> ('a1, 'a2) scoped_node
     list -> ('a1, 'a2) scoped_node **)
 
 let make_node_rev conflict index current visited =
-  let (edges, wave) =
-    (fun f rows seed -> Stdlib.List.fold_left f seed rows)
-      (collect_edge conflict (snd current)) visited ([], 0)
-  in
+  let (edges, wave) = collect_edges conflict (snd current) visited [] 0 in
   { local_index = index; value = (fst current); predecessors = edges;
   batch_offset = wave; node_scopes = (snd current) }
 
@@ -150,6 +143,92 @@ module Slots =
                 (change default key (Stdlib.Int.succ depth) f even))
  end
 
+module Posting =
+ struct
+  (** val push :
+      ('a1, 'a2) scoped_node -> ('a1, 'a2) scoped_node list -> ('a1, 'a2)
+      scoped_node list **)
+
+  let push x prior = match prior with
+  | [] -> x :: []
+  | head :: _ ->
+    if (=) x.local_index head.local_index then prior else x :: prior
+
+  (** val record :
+      ('a1, 'a2) scoped_node -> int list -> ('a1, 'a2) scoped_node list
+      Slots.t -> ('a1, 'a2) scoped_node list Slots.t **)
+
+  let record x =
+    let rec record0 x0 keys table =
+      match keys with
+      | [] -> table
+      | key :: rest -> record0 x0 rest (Slots.change [] key 0 (push x0) table)
+    in record0 x
+
+  (** val subsumes :
+      ('a1, 'a2) scoped_node list -> ('a1, 'a2) scoped_node list -> bool **)
+
+  let subsumes left =
+    let rec subsumes0 left0 right =
+      match left0 with
+      | [] -> (match right with
+               | [] -> true
+               | _ :: _ -> false)
+      | x :: xs ->
+        (match right with
+         | [] -> true
+         | y :: ys ->
+           if (<) x.local_index y.local_index
+           then false
+           else if (<) y.local_index x.local_index
+                then subsumes0 xs right
+                else subsumes0 xs ys)
+    in subsumes0 left
+
+  (** val union_rev :
+      ('a1, 'a2) scoped_node list -> ('a1, 'a2) scoped_node list -> ('a1,
+      'a2) scoped_node list -> ('a1, 'a2) scoped_node list **)
+
+  let union_rev left =
+    let rec union_rev0 left0 right acc =
+      match left0 with
+      | [] -> Stdlib.List.rev_append acc right
+      | x :: xs ->
+        let rec insert ys prefix =
+          match ys with
+          | [] -> Stdlib.List.rev_append prefix left0
+          | y :: tail ->
+            if (<) x.local_index y.local_index
+            then insert tail (y :: prefix)
+            else if (<) y.local_index x.local_index
+                 then union_rev0 xs ys (x :: prefix)
+                 else union_rev0 xs tail (x :: prefix)
+        in insert right acc
+    in union_rev0 left
+
+  (** val combine :
+      ('a1, 'a2) scoped_node list -> ('a1, 'a2) scoped_node list -> ('a1,
+      'a2) scoped_node list **)
+
+  let combine left right =
+    if subsumes left right then left else union_rev left right []
+
+  (** val add_posting :
+      ('a1, 'a2) scoped_node list Slots.t -> ('a1, 'a2) scoped_node list ->
+      int -> ('a1, 'a2) scoped_node list **)
+
+  let add_posting table acc key =
+    combine (Slots.get [] key 0 table) acc
+
+  (** val gather :
+      int list -> ('a1, 'a2) scoped_node list Slots.t -> ('a1, 'a2)
+      scoped_node list **)
+
+  let gather keys table =
+    (fun f rows seed -> Stdlib.List.fold_left f seed rows)
+      (add_posting table) keys []
+ end
+
 (** val count_wave : int Slots.t -> ('a1, 'a2) scoped_node -> int Slots.t **)
 
 let count_wave table node =
@@ -191,6 +270,55 @@ let compute_batch_sizes planned = match planned with
 
 let build_scoped_group conflict calls =
   let planned = build_nodes_rev conflict 0 [] calls in
+  { nodes = planned; batch_sizes = (compute_batch_sizes planned) }
+
+(** val keys_of : ('a1 -> int list) -> 'a1 list -> int list **)
+
+let keys_of keys scopes = match scopes with
+| [] -> []
+| scope :: l ->
+  (match l with
+   | [] -> keys scope
+   | _ :: _ -> Stdlib.List.concat_map keys scopes)
+
+(** val posted : ('a2 -> int list) -> ('a1, 'a2) scoped_node -> int list **)
+
+let posted publish x =
+  keys_of publish x.node_scopes
+
+(** val candidates :
+    ('a2 -> int list) -> 'a2 list -> ('a1, 'a2) scoped_node list Slots.t ->
+    ('a1, 'a2) scoped_node list **)
+
+let candidates request scopes table = match table with
+| Slots.Empty -> []
+| Slots.Branch (_, _, _, _) -> Posting.gather (keys_of request scopes) table
+
+(** val build_indexed :
+    ('a2 -> 'a2 -> bool) -> ('a2 -> int list) -> ('a2 -> int list) -> int ->
+    ('a1, 'a2) scoped_node list -> ('a1, 'a2) scoped_node list Slots.t ->
+    ('a1 * 'a2 list) list -> ('a1, 'a2) scoped_node list **)
+
+let build_indexed conflict publish request =
+  let rec build_indexed0 next visited table = function
+  | [] -> Stdlib.List.rev visited
+  | current :: rest ->
+    let chosen = candidates request (snd current) table in
+    let x = make_node_rev conflict next current chosen in
+    (match rest with
+     | [] -> Stdlib.List.rev (x :: visited)
+     | _ :: _ ->
+       build_indexed0 (Stdlib.Int.succ next) (x :: visited)
+         (Posting.record x (posted publish x) table) rest)
+  in build_indexed0
+
+(** val build_indexed_group :
+    ('a2 -> 'a2 -> bool) -> ('a2 -> int list) -> ('a2 -> int list) ->
+    ('a1 * 'a2 list) list -> ('a1, 'a2) scoped_group **)
+
+let build_indexed_group conflict publish request calls =
+  let planned = build_indexed conflict publish request 0 [] Slots.Empty calls
+  in
   { nodes = planned; batch_sizes = (compute_batch_sizes planned) }
 
 (** val take_scoped :
@@ -355,5 +483,5 @@ let batch_values = function
 (** val plan_values : ('a1, 'a2) plan -> 'a1 list **)
 
 let plan_values = function
-| Plan_admitted batches -> flat_map batch_values batches
+| Plan_admitted batches -> Stdlib.List.concat_map batch_values batches
 | Rejected_terminal_mix values -> values

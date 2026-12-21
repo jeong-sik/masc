@@ -119,11 +119,35 @@ Definition collect_edge {A R : Type} (conflict : R -> R -> bool) (scopes : list 
   then (local_index prior :: fst acc, Nat.max (S (batch_offset prior)) (snd acc))
   else acc.
 
+(** Pass the two accumulators directly. The fold specification above
+    builds a transient pair per edge when extracted literally. *)
+Fixpoint collect_edges {A R : Type} (conflict : R -> R -> bool) (scopes : list R)
+    (prior : list (scoped_node A R)) (edges : list nat) (wave : nat) :=
+  match prior with
+  | [] => (edges, wave)
+  | x :: xs =>
+      if scopes_conflict conflict (node_scopes x) scopes
+      then collect_edges conflict scopes xs (local_index x :: edges)
+             (Nat.max (S (batch_offset x)) wave)
+      else collect_edges conflict scopes xs edges wave
+  end.
+
+Lemma collect_edges_fold :
+  forall A R conflict scopes prior edges wave,
+    @collect_edges A R conflict scopes prior edges wave =
+    fold_left (collect_edge conflict scopes) prior (edges, wave).
+Proof.
+  intros A R conflict scopes prior. induction prior as [|x xs IH];
+    intros edges wave; [reflexivity|].
+  cbn [collect_edges fold_left]. unfold collect_edge.
+  destruct (scopes_conflict conflict (node_scopes x) scopes); apply IH.
+Qed.
+
 Definition make_node_rev {A R : Type}
     (conflict : R -> R -> bool) (index : nat) (current : A * list R)
     (visited : list (scoped_node A R)) : scoped_node A R :=
   let '(edges, wave) :=
-      fold_left (collect_edge conflict (snd current)) visited ([], 0) in
+      collect_edges conflict (snd current) visited [] 0 in
   {| local_index := index; value := fst current; predecessors := edges;
      batch_offset := wave; node_scopes := snd current |}.
 
@@ -193,6 +217,214 @@ Module Slots.
           try reflexivity; rewrite ?IHo, ?IHe, (proj2 (Nat.eqb_neq _ _) Hquery); reflexivity.
   Qed.
 End Slots.
+
+(** A posting contains the earlier calls for one key, newest first. A
+    producer may repeat a key or hold several claims on the same resource.
+    Store one occurrence per call. Unite postings in provider order so the
+    existing edge fold can still build increasing predecessor indices. *)
+Module Posting.
+Section Calls.
+  Context {A R : Type}.
+  Local Abbreviation node := (scoped_node A R).
+  Local Abbreviation index := (Slots.t (list node)).
+
+  Definition newer (x y : node) := local_index y < local_index x.
+
+  Inductive ordered : list node -> Prop :=
+  | none : ordered []
+  | more : forall head tail, Forall (newer head) tail -> ordered tail ->
+      ordered (head :: tail).
+
+  Definition push (x : node) (prior : list node) :=
+    match prior with
+    | [] => [x]
+    | head :: _ =>
+        if Nat.eqb (local_index x) (local_index head) then prior else x :: prior
+    end.
+
+  Fixpoint record (x : node) (keys : list nat) (table : index) : index :=
+    match keys with
+    | [] => table
+    | key :: rest => record x rest (Slots.change [] key 0 (push x) table)
+    end.
+
+  Definition carries (keys : list nat) (key : nat) :=
+    existsb (fun k => Nat.eqb key k) keys.
+
+  Lemma push_twice : forall x prior, push x (push x prior) = push x prior.
+  Proof.
+    intros x [|head tail]; cbn [push].
+    - rewrite Nat.eqb_refl. reflexivity.
+    - destruct (Nat.eqb (local_index x) (local_index head)) eqn:E;
+        cbn [push]; rewrite ?E, ?Nat.eqb_refl; reflexivity.
+  Qed.
+
+  Lemma get_record :
+    forall x keys table key,
+      Slots.get [] key 0 (record x keys table) =
+      let prior := Slots.get [] key 0 table in
+      if carries keys key then push x prior else prior.
+  Proof.
+    intros x keys. induction keys as [|head rest IH]; intros table key; [reflexivity|].
+    cbn [record]. rewrite IH, Slots.get_change. unfold carries. cbn [existsb].
+    destruct (Nat.eqb key head), (existsb _ rest); try reflexivity. apply push_twice.
+  Qed.
+
+  Fixpoint union (left right : list node) {struct left} : list node :=
+    match left with
+    | [] => right
+    | x :: xs =>
+        let fix insert ys :=
+          match ys with
+          | [] => left
+          | y :: tail =>
+              if Nat.ltb (local_index x) (local_index y) then y :: insert tail
+              else if Nat.ltb (local_index y) (local_index x) then x :: union xs ys
+              else x :: union xs tail
+          end
+        in insert right
+    end.
+
+  Lemma union_left :
+    forall head left right, Forall (newer head) right ->
+      union (head :: left) right = head :: union left right.
+  Proof.
+    intros head left [|y tail] H.
+    - destruct left; reflexivity.
+    - inversion H as [|? ? Hnew _]; subst. unfold newer in Hnew. cbn [union].
+      rewrite (proj2 (Nat.ltb_ge _ _) (Nat.lt_le_incl _ _ Hnew)), (proj2 (Nat.ltb_lt _ _) Hnew).
+      reflexivity.
+  Qed.
+
+  Lemma union_right :
+    forall head left right, Forall (newer head) left ->
+      union left (head :: right) = head :: union left right.
+  Proof.
+    intros head [|x xs] right H; [reflexivity|].
+    inversion H as [|? ? Hnew _]; subst. unfold newer in Hnew. cbn [union].
+    rewrite (proj2 (Nat.ltb_lt _ _) Hnew). reflexivity.
+  Qed.
+
+  Lemma filtered_before :
+    forall (P : node -> Prop) keep prior,
+      Forall P prior -> Forall P (filter keep prior).
+  Proof.
+    intros P keep prior H. rewrite Forall_forall in *. intros x Hin.
+    apply filter_In in Hin. apply H. tauto.
+  Qed.
+
+  Lemma union_filters :
+    forall prior p q, ordered prior ->
+      union (filter p prior) (filter q prior) =
+      filter (fun x => p x || q x) prior.
+  Proof.
+    intros prior p q H. induction H as [|head tail Hnew _ IH]; [reflexivity|].
+    cbn [filter]. destruct (p head), (q head); cbn [orb].
+    - cbn [union]. rewrite Nat.ltb_irrefl, IH. reflexivity.
+    - rewrite union_left, IH; [reflexivity|apply filtered_before; assumption].
+    - rewrite union_right, IH; [reflexivity|apply filtered_before; assumption].
+    - exact IH.
+  Qed.
+
+  Definition valid (publish : node -> list nat) (prior : list node) (table : index) :=
+    forall key, Slots.get [] key 0 table =
+      filter (fun x => carries (publish x) key) prior.
+
+  Theorem record_valid :
+    forall publish x prior table, Forall (newer x) prior -> valid publish prior table ->
+      valid publish (x :: prior) (record x (publish x) table).
+  Proof.
+    intros publish x prior table Hnew Hvalid key.
+    rewrite get_record, Hvalid. cbn [filter]. destruct (carries (publish x) key); [|reflexivity].
+    pose proof (filtered_before _ (fun y => carries (publish y) key) prior Hnew) as H.
+    destruct (filter _ prior) as [|head rest]; [reflexivity|].
+    inversion H as [|? ? Hhead _]; subst. unfold newer in Hhead. cbn [push].
+    rewrite (proj2 (Nat.eqb_neq _ _) (not_eq_sym (Nat.lt_neq _ _ Hhead))). reflexivity.
+  Qed.
+
+  (** Calls that always claim several resources together produce identical
+      postings. A contained posting adds no candidates. Reuse the covering
+      list without allocating another copy of the common prefix. *)
+  Fixpoint subsumes (left right : list node) {struct left} : bool :=
+    match left, right with
+    | _, [] => true
+    | [], _ :: _ => false
+    | x :: xs, y :: ys =>
+        if Nat.ltb (local_index x) (local_index y) then false
+        else if Nat.ltb (local_index y) (local_index x) then subsumes xs right
+        else subsumes xs ys
+    end.
+
+  (** Stream distinct indices into a reversed prefix. An exhausted input
+      shares the remaining suffix and the host call stack stays bounded. *)
+  Fixpoint union_rev (left right acc : list node) {struct left} : list node :=
+    match left with
+    | [] => rev_append acc right
+    | x :: xs =>
+        let fix insert ys prefix :=
+          match ys with
+          | [] => rev_append prefix left
+          | y :: tail =>
+              if Nat.ltb (local_index x) (local_index y) then insert tail (y :: prefix)
+              else if Nat.ltb (local_index y) (local_index x) then union_rev xs ys (x :: prefix)
+              else union_rev xs tail (x :: prefix)
+          end
+        in insert right acc
+    end.
+
+  Lemma union_rev_exact :
+    forall left right acc, union_rev left right acc = rev acc ++ union left right.
+  Proof.
+    intros left. induction left as [|x xs IH]; intro right.
+    - intro acc. apply rev_append_rev.
+    - induction right as [|y tail IHright]; intro acc.
+      + apply rev_append_rev.
+      + cbn [union_rev union].
+        destruct (Nat.ltb (local_index x) (local_index y)).
+        * specialize (IHright (y :: acc)). cbn [rev] in IHright.
+          rewrite <- app_assoc in IHright. exact IHright.
+        * destruct (Nat.ltb (local_index y) (local_index x));
+            rewrite IH; cbn [rev]; rewrite <- app_assoc; reflexivity.
+  Qed.
+
+  Definition combine (left right : list node) :=
+    if subsumes left right then left else union_rev left right [].
+
+  Lemma combine_union : forall left right, combine left right = union left right.
+  Proof.
+    intros left right. unfold combine. rewrite union_rev_exact. destruct (subsumes left right) eqn:H; [|reflexivity].
+    revert right H. induction left as [|x xs IH]; intros [|y ys] H;
+      cbn [subsumes union] in *; try reflexivity; try discriminate.
+    destruct (Nat.ltb (local_index x) (local_index y)); [discriminate|].
+    destruct (Nat.ltb (local_index y) (local_index x)); f_equal; apply IH; assumption.
+  Qed.
+
+  Definition add_posting (table : index) (acc : list node) (key : nat) :=
+    combine (Slots.get [] key 0 table) acc.
+
+  Definition gather (keys : list nat) (table : index) :=
+    fold_left (add_posting table) keys [].
+
+  Lemma gather_empty : forall keys, gather keys Slots.Empty = [].
+  Proof. unfold gather. induction keys; [reflexivity|assumption]. Qed.
+
+  Theorem gather_exact :
+    forall publish prior table keys, ordered prior -> valid publish prior table ->
+      gather keys table = filter (fun x => existsb (carries (publish x)) keys) prior.
+  Proof.
+    intros publish prior table keys Horder Hvalid.
+    assert (H : forall selected,
+      fold_left (add_posting table) keys (filter selected prior) =
+      filter (fun x => selected x || existsb (carries (publish x)) keys) prior).
+    { induction keys as [|key rest IH]; intro selected.
+      - cbn [fold_left existsb]. apply filter_ext. intro x. rewrite orb_false_r. reflexivity.
+      - cbn [fold_left existsb]. unfold add_posting at 2.
+        rewrite combine_union, Hvalid, union_filters, IH by assumption.
+        apply filter_ext. intro x. destruct (selected x), (carries (publish x) key); reflexivity. }
+    specialize (H (fun _ => false)). rewrite filter_false in H. exact H.
+  Qed.
+End Calls.
+End Posting.
 
 Definition count_wave {A R : Type} (table : Slots.t nat) (node : scoped_node A R) :=
   Slots.change 0 (batch_offset node) 0 S table.
@@ -322,6 +554,122 @@ Definition build_scoped_group {A R : Type}
     : scoped_group A R :=
   let planned := build_nodes_rev conflict 0 [] calls in
   {| nodes := planned; batch_sizes := compute_batch_sizes planned |}.
+
+(** Keys only narrow the search. Keep the producer's exact predicate on
+    every candidate, even when unrelated identities use the same slot. *)
+Section Indexed.
+  Context {A R : Type}.
+  Local Abbreviation node := (scoped_node A R).
+  Variable conflict : R -> R -> bool.
+  Variables publish request : R -> list nat.
+
+  Definition covered := forall left right, conflict left right = true ->
+    exists key, In key (publish left) /\ In key (request right).
+
+  Definition keys_of (keys : R -> list nat) (scopes : list R) :=
+    match scopes with
+    | [] => []
+    | [scope] => keys scope
+    | _ :: _ :: _ => flat_map keys scopes
+    end.
+
+  Lemma keys_of_spec : forall keys scopes, keys_of keys scopes = flat_map keys scopes.
+  Proof.
+    intros keys [|x [|y rest]]; try reflexivity. cbn [keys_of flat_map]. apply eq_sym, app_nil_r.
+  Qed.
+
+  Definition posted (x : node) := keys_of publish (node_scopes x).
+
+  Definition candidates (scopes : list R) (table : Slots.t (list node)) :=
+    match table with
+    | Slots.Empty => []
+    | Slots.Branch _ _ _ _ => Posting.gather (keys_of request scopes) table
+    end.
+
+  Fixpoint build_indexed (next : nat) (visited : list node)
+      (table : Slots.t (list node)) (calls : list (A * list R)) : list node :=
+    match calls with
+    | [] => rev visited
+    | current :: rest =>
+        let chosen := candidates (snd current) table in
+        let x := make_node_rev conflict next current chosen in
+        match rest with
+        | [] => rev (x :: visited)
+        | _ :: _ => build_indexed (S next) (x :: visited)
+            (Posting.record x (posted x) table) rest
+        end
+    end.
+
+  Definition build_indexed_group (calls : list (A * list R)) :=
+    let planned := build_indexed 0 [] Slots.Empty calls in
+    {| nodes := planned; batch_sizes := compute_batch_sizes planned |}.
+
+  Lemma candidate_retained :
+    covered -> forall x scopes, scopes_conflict conflict (node_scopes x) scopes = true ->
+      existsb (Posting.carries (posted x)) (keys_of request scopes) = true.
+  Proof.
+    intros Hcover x scopes H. rewrite scopes_conflict_exact in H.
+    apply existsb_exists in H as [left [Hin H]].
+    apply existsb_exists in H as [right [Hright H]].
+    destruct (Hcover left right H) as [key [Hout Hwant]].
+    apply existsb_exists. exists key. split.
+    - rewrite keys_of_spec. apply in_flat_map. exists right. auto.
+    - unfold Posting.carries. apply existsb_exists. exists key. split.
+      + unfold posted. rewrite keys_of_spec. apply in_flat_map. exists left. auto.
+      + apply Nat.eqb_refl.
+  Qed.
+
+  Lemma collect_candidates :
+    covered -> forall prior table scopes seed, Posting.ordered prior ->
+      Posting.valid posted prior table ->
+      fold_left (collect_edge conflict scopes) (candidates scopes table) seed =
+      fold_left (collect_edge conflict scopes) prior seed.
+  Proof.
+    intros Hcover prior table scopes seed Horder Hvalid.
+    assert (Hquery : candidates scopes table = Posting.gather (keys_of request scopes) table).
+    { destruct table; [|reflexivity]. unfold candidates.
+      symmetry. apply Posting.gather_empty. }
+    rewrite Hquery, (Posting.gather_exact _ _ _ _ Horder Hvalid).
+    clear Hvalid Horder. revert seed.
+    induction prior as [|x rest IH]; intros seed; [reflexivity|].
+    cbn [filter]. destruct (existsb _ _) eqn:Hit.
+    - apply IH.
+    - cbn [fold_left]. rewrite IH. f_equal. unfold collect_edge.
+      destruct (scopes_conflict conflict (node_scopes x) scopes) eqn:Hconflict; [|reflexivity].
+      rewrite (candidate_retained Hcover _ _ Hconflict) in Hit. discriminate.
+  Qed.
+
+  Theorem build_indexed_exact :
+    covered -> forall calls next visited table,
+      Posting.ordered visited ->
+      Forall (fun x => local_index x < next) visited ->
+      Posting.valid posted visited table ->
+      build_indexed next visited table calls = build_nodes_rev conflict next visited calls.
+  Proof.
+    intros Hcover calls. induction calls as [|current rest IH];
+      intros next visited table Horder Hbefore Hvalid; [reflexivity|].
+    assert (Hnode : make_node_rev conflict next current (candidates (snd current) table) =
+                    make_node_rev conflict next current visited).
+    { unfold make_node_rev. rewrite !collect_edges_fold, (collect_candidates Hcover _ _ _ _ Horder Hvalid). reflexivity. }
+    cbn [build_indexed build_nodes_rev]. rewrite Hnode.
+    assert (Hindex : local_index (make_node_rev conflict next current visited) = next).
+    { unfold make_node_rev. destruct (collect_edges _ _ _ _ _). reflexivity. }
+    set (x := make_node_rev conflict next current visited) in *.
+    assert (Hnew : Forall (Posting.newer x) visited).
+    { unfold Posting.newer. rewrite Hindex. assumption. }
+    destruct rest as [|head tail]; [reflexivity|]. apply IH.
+    - constructor; assumption.
+    - constructor; [lia|]. rewrite Forall_forall in *. intros y Hin. specialize (Hbefore y Hin). lia.
+    - apply Posting.record_valid; assumption.
+  Qed.
+
+  Theorem indexed_group_exact :
+    covered -> forall calls, build_indexed_group calls = build_scoped_group conflict calls.
+  Proof.
+    intros Hcover calls. unfold build_indexed_group, build_scoped_group.
+    rewrite (build_indexed_exact Hcover); try constructor; reflexivity.
+  Qed.
+End Indexed.
 
 Fixpoint take_scoped {A R : Type}
     (resource_scopes : A -> option (list R)) (calls : list A)
@@ -639,7 +987,7 @@ Theorem make_node_rev_exact :
     @make_node_rev A R conflict index current (rev prior) =
     make_node conflict index current prior.
 Proof.
-  intros. unfold make_node_rev, make_node. rewrite collect_edges_exact.
+  intros. unfold make_node_rev, make_node. rewrite collect_edges_fold, collect_edges_exact.
   destruct (predecessor_nodes conflict (snd current) prior); reflexivity.
 Qed.
 

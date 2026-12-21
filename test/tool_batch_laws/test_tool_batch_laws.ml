@@ -81,6 +81,37 @@ let test_ordered_asymmetric_conflicts () =
   | _ -> fail "ordered graph lost a call"
 ;;
 
+let test_indexed_graph () =
+  let check_plan ~conflict ~publish ~request calls =
+    let expected = build_scoped_group conflict calls in
+    let indexed = build_indexed_group conflict publish request calls in
+    let describe node =
+      (node.local_index, node.value, node.node_scopes),
+      (node.predecessors, node.batch_offset)
+    in
+    check (list (pair (triple int string (list int)) (pair (list int) int)))
+      "all edges, coordinates and original claims in provider order"
+      (List.map describe expected.nodes) (List.map describe indexed.nodes);
+    check (list (pair int int)) "wave membership" expected.batch_sizes indexed.batch_sizes
+  in
+  let calls =
+    [ "both", [ 1; 2; 1 ]
+    ; "right", [ 2 ]
+    ; "overestimate", [ 8 ]
+    ; "empty", []
+    ; "left", [ 1 ]
+    ; "join", [ 2; 1; 2 ]
+    ; "after", [ 3; 2; 1 ]
+    ]
+  in
+  let keys n = [ n; n ] in
+  check_plan ~conflict:Int.equal ~publish:keys ~request:keys calls;
+  let colliding _ = [ 0 ] in
+  check_plan ~conflict:Int.equal ~publish:colliding ~request:colliding calls;
+  check_plan ~conflict:(fun earlier current -> earlier + 1 = current)
+    ~publish:(fun n -> [ n + 1 ]) ~request:keys calls
+;;
+
 let test_empty_scoped_group_has_no_wave () =
   let group = build_scoped_group conflict [] in
   check int "empty scoped group has no nodes" 0 (List.length group.nodes);
@@ -153,6 +184,7 @@ let () =
     [ "extracted-laws",
       [ test_case "effective_limit" `Quick test_effective_limit
       ; test_case "empty_scoped_group_has_no_wave" `Quick test_empty_scoped_group_has_no_wave
+      ; test_case "index candidates preserve exact edges" `Quick test_indexed_graph
       ; test_case "ordered asymmetric conflicts" `Quick test_ordered_asymmetric_conflicts
       ; test_case "scoped_group_dag_and_offsets" `Quick test_scoped_group_dag_and_offsets
       ; test_case "wave membership in provider order" `Quick test_wave_membership

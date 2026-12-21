@@ -1095,6 +1095,17 @@ let test_catalog_settled_cache_hit_and_tamper_invalidation () = with_base (fun b
   Alcotest.(check bool) "settled clean catalog listing hits cache" true
     (l1.artifacts == l2.artifacts);
   Alcotest.(check int) "one artifact listed" 1 (List.length l1.artifacts);
+  let latest_of () =
+    List.assoc_opt artifact.id (S.list_latest ~base_path |> store_ok).latest_revisions
+  in
+  Alcotest.(check (option int)) "list_latest reads the settled catalog" (Some 1)
+    (Option.map (fun (r : A.revision) -> r.revision) (latest_of ()));
+  let _, revised =
+    publish ~base_path
+      (request ~id:artifact.id ~expected_revision:1 "settled catalog report v2")
+  in
+  Alcotest.(check bool) "list_latest gives the revision a publish adds, as stored" true
+    (latest_of () = Some revised);
   ignore (publish ~base_path (request "second catalog report"));
   let after_publish = S.list ~base_path |> store_ok in
   Alcotest.(check bool) "publish invalidates catalog cache immediately" false

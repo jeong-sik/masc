@@ -305,6 +305,18 @@ let list ~base_path =
   let* _artifacts, artifacts_json, diagnostics = catalog_with_list_json ~base_path in
   Ok { artifacts = artifacts_json; diagnostics }
 
+type latest_listing =
+  { latest_revisions : (string * revision) list
+  ; latest_diagnostics : (string * string) list
+  }
+
+let list_latest ~base_path =
+  let* artifacts, _list_json, diagnostics = catalog_with_list_json ~base_path in
+  Ok
+    { latest_revisions = List.map (fun (id, revision, _authors) -> (id, revision)) artifacts
+    ; latest_diagnostics = diagnostics
+    }
+
 let list_with_authors ~base_path =
   let* artifacts, _list_json, diagnostics = catalog_with_list_json ~base_path in
   let* artifacts = List.fold_left (fun collected (id, revision, authors) ->

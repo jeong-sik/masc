@@ -6313,6 +6313,12 @@ enum ProviderUsageUtilizationUnit {
   CREDIT_OVERAGE
 }
 
+type PublishedArtifact {
+  artifactId: String!
+  url: String!
+  latestRevision: PublishedArtifactRevision!
+}
+
 type PublishedArtifactBlob {
   sha256: String!
   bytes: Int!
@@ -6333,6 +6339,8 @@ type PublishedArtifactDocument {
   shared: Boolean!
   shareVersion: Int!
   workspaceMatched: Boolean!
+  publishedArtifact: PublishedArtifact!
+  selectedRevision: PublishedArtifactRevision!
 }
 
 enum PublishedArtifactFormat {
@@ -6387,6 +6395,7 @@ type PublishedArtifactWorkspaceMismatch {
 type PublishedArtifactsListing {
   artifacts: [PublishedArtifactSummary!]!
   diagnostics: [PublishedArtifactDiagnostic!]!
+  publishedArtifacts: [PublishedArtifact!]!
 }
 
 union PublishedArtifactsResult = PublishedArtifactsListing | PublishedArtifactsUnavailable

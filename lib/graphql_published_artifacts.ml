@@ -62,8 +62,19 @@ type summary_view =
   ; sv_revision : Published_artifact.revision
   }
 
+(* One artifact as [PublishedArtifact] gives it on every path (RFC
+   every-entity-is-a-node §3.2 row 2): the id and URL, which do not change,
+   and the latest revision as its record stores it. A [revision:] argument
+   does not change it. *)
+type artifact_view =
+  { av_artifact_id : string
+  ; av_url : string
+  ; av_latest_revision : Published_artifact.revision
+  }
+
 type listing_view =
   { lv_artifacts : summary_view list
+  ; lv_published_artifacts : artifact_view list
   ; lv_diagnostics : (string * string) list
   }
 
@@ -73,6 +84,7 @@ type listing_result =
 
 type document_view =
   { dv_artifact : summary_view
+  ; dv_published_artifact : artifact_view
   ; dv_content : string
   ; dv_media_refs : string list
   ; dv_revisions : Published_artifact.revision list
@@ -88,53 +100,20 @@ type document_result =
   | Doc_workspace_mismatch of string
   | Doc_unavailable of string
 
-let string_opt key fields =
-  match List.assoc_opt key fields with
-  | Some (`String s) -> Some s
-  | Some
-      ( `Null
-      | `Bool _
-      | `Int _
-      | `Intlit _
-      | `Float _
-      | `Assoc _
-      | `List _ )
-  | None ->
-      None
+(* The old [PublishedArtifactSummary] row keeps the listing's empty body
+   preview until step 3 of RFC every-entity-is-a-node §3.6 removes it. *)
+let summary_view_of_latest (id, (revision : Published_artifact.revision)) =
+  { sv_artifact_id = id
+  ; sv_url = Published_artifact.url id
+  ; sv_revision =
+      { revision with body = Tool_output.with_preview revision.body "" }
+  }
 
-let summary_view_of_json = function
-  | `Assoc fields -> (
-      match (string_opt "id" fields, string_opt "url" fields) with
-      | Some artifact_id, Some url ->
-          let revision_fields =
-            List.filter
-              (fun (k, _) ->
-                not (String.equal k "id" || String.equal k "url"))
-              fields
-          in
-          let* sv_revision =
-            Published_artifact.revision_of_json (`Assoc revision_fields)
-          in
-          Ok { sv_artifact_id = artifact_id; sv_url = url; sv_revision }
-      | Some _, None | None, Some _ | None, None ->
-          Error "published artifact listing entry missing id or url")
-  | `Null
-  | `Bool _
-  | `Int _
-  | `Intlit _
-  | `Float _
-  | `String _
-  | `List _ ->
-      Error "published artifact listing entry must be a JSON object"
-
-let decode_listing_artifacts rows =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | row :: rest ->
-        let* item = summary_view_of_json row in
-        loop (item :: acc) rest
-  in
-  loop [] rows
+let artifact_view_of_latest (id, revision) =
+  { av_artifact_id = id
+  ; av_url = Published_artifact.url id
+  ; av_latest_revision = revision
+  }
 
 let require_human_member (auth : authorized) =
   if Auth_gate.is_human_member auth.caller then Ok ()
@@ -149,20 +128,18 @@ let read_published_artifacts ~(auth : authorized) =
   let base_path = auth.config.base_path in
   Domain_pool_ref.submit_io_or_inline
     ~name:"Graphql_published_artifacts.list" (fun () ->
-      match Store.list ~base_path with
+      match Store.list_latest ~base_path with
       | Error err ->
           Ok (Listing_unavailable (sanitize_store_error ~host_detail err))
-      | Ok listing -> (
-          match decode_listing_artifacts listing.artifacts with
-          | Error raw ->
-              Ok
-                (Listing_unavailable
-                   (sanitize_store_error ~host_detail (Store.Unavailable raw)))
-          | Ok lv_artifacts ->
-              let lv_diagnostics =
-                List.map (sanitize_diagnostic ~host_detail) listing.diagnostics
-              in
-              Ok (Listing_ok { lv_artifacts; lv_diagnostics })))
+      | Ok { Store.latest_revisions; latest_diagnostics } ->
+          Ok
+            (Listing_ok
+               { lv_artifacts = List.map summary_view_of_latest latest_revisions
+               ; lv_published_artifacts =
+                   List.map artifact_view_of_latest latest_revisions
+               ; lv_diagnostics =
+                   List.map (sanitize_diagnostic ~host_detail) latest_diagnostics
+               }))
 
 let check_workspace_precondition ~config ~expected_base_path ~expected_masc_root
     =
@@ -226,7 +203,24 @@ let read_published_artifact ~(auth : authorized) ~artifact_id ~revision
                   (Doc_unavailable
                      "Authentication required unless external sharing is \
                       enabled for this artifact.")
-            | Ok (`Allowed (snapshot, artifact, selected, content)) ->
+            | Ok (`Allowed (_, { Published_artifact.revisions = []; _ }, _, _))
+              ->
+                Ok
+                  (Doc_unavailable
+                     (Printf.sprintf "artifact %s has no revisions" artifact_id))
+            | Ok
+                (`Allowed
+                   ( snapshot
+                   , ({ Published_artifact.revisions = latest :: _; _ } as
+                      artifact)
+                   , selected
+                   , content )) ->
+                let dv_published_artifact =
+                  { av_artifact_id = artifact.Published_artifact.id
+                  ; av_url = Published_artifact.url artifact.Published_artifact.id
+                  ; av_latest_revision = latest
+                  }
+                in
                 let dv_artifact =
                   { sv_artifact_id = artifact.Published_artifact.id
                   ; sv_url = Published_artifact.url artifact.Published_artifact.id
@@ -240,6 +234,7 @@ let read_published_artifact ~(auth : authorized) ~artifact_id ~revision
                 Ok
                   (Doc_ok
                      { dv_artifact
+                     ; dv_published_artifact
                      ; dv_content = content
                      ; dv_media_refs
                      ; dv_revisions = artifact.Published_artifact.revisions
@@ -387,6 +382,26 @@ let make_fields ~authorize =
             ~resolve:(fun _ (r : Published_artifact.revision) -> r.goal_id)
         ]
   in
+  let artifact_typ =
+    Schema.obj "PublishedArtifact"
+      ~doc:
+        "One published artifact: its id and URL, which do not change, and \
+         its latest revision. Every path gives the same values."
+      ~fields:
+        [ Schema.field "artifactId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (a : artifact_view) -> a.av_artifact_id)
+        ; Schema.field "url"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (a : artifact_view) -> a.av_url)
+        ; Schema.field "latestRevision"
+            ~typ:(Schema.non_null revision_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (a : artifact_view) -> a.av_latest_revision)
+        ]
+  in
   let diagnostic_typ =
     Schema.obj "PublishedArtifactDiagnostic"
       ~fields:
@@ -411,6 +426,10 @@ let make_fields ~authorize =
             ~typ:(Schema.non_null (Schema.list (Schema.non_null diagnostic_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (l : listing_view) -> l.lv_diagnostics)
+        ; Schema.field "publishedArtifacts"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null artifact_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (l : listing_view) -> l.lv_published_artifacts)
         ]
   in
   let listing_unavailable_typ =
@@ -462,6 +481,20 @@ let make_fields ~authorize =
             ~typ:(Schema.non_null Schema.bool)
             ~args:Arg.[]
             ~resolve:(fun _ (d : document_view) -> d.dv_workspace_matched)
+        ; Schema.field "publishedArtifact"
+            ~doc:
+              "The artifact this document belongs to, with its latest \
+               revision. The revision argument does not change it."
+            ~typ:(Schema.non_null artifact_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (d : document_view) -> d.dv_published_artifact)
+        ; Schema.field "selectedRevision"
+            ~doc:
+              "The revision the revision argument chose, or the latest one \
+               without it. content holds its bytes."
+            ~typ:(Schema.non_null revision_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (d : document_view) -> d.dv_artifact.sv_revision)
         ]
   in
   let not_found_typ =

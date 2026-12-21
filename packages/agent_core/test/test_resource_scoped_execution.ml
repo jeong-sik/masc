@@ -44,6 +44,23 @@ let scope ?(access = Tool_contract.Resource_scope.Write) ?(ancestors = []) key =
     ~ancestors:(List.map identity ancestors)
 ;;
 
+let test_resource_identities () =
+  let module S = Tool_contract.Resource_scope in
+  let parent = identity "parent" in
+  let foreign = S.identity ~namespace:"another-producer" ~key:"parent" |> Result.get_ok in
+  let reader = scope ~access:S.Read ~ancestors:[ "parent" ] "child" in
+  let related access occupied = S.create ~access ~occupied ~ancestors:[] in
+  List.iter (fun (other, expected) ->
+    check bool "earlier reader" expected (S.conflicts reader other);
+    check bool "later reader" expected (S.conflicts other reader))
+    [ related S.Write parent, true
+    ; related S.Read parent, false
+    ; related S.Write foreign, false
+    ; scope "child", true
+    ; scope ~ancestors:[ "parent" ] "sibling", false
+    ]
+;;
+
 let call name = Llm_provider.Types.ToolUse { id = "occurrence-" ^ name; name; input = `Assoc [] }
 
 let execute env ?(hooks = Hooks.empty) ?(turn_count = 4) ?before_tool_execution
@@ -1018,7 +1035,8 @@ let test_scoped_concurrency_limit_preserves_order_without_overlap () =
 let () =
   run "resource-scoped execution"
     [ "actual batch execution",
-      [ test_case "ready successor chain does not wait for unrelated root" `Quick
+      [ test_case "opaque claim identities and access direction" `Quick test_resource_identities
+      ; test_case "ready successor chain does not wait for unrelated root" `Quick
           test_ready_successor_chain_does_not_wait_for_unrelated_root
       ; test_case "known peer failure prevents new resource successor" `Quick
           test_known_peer_failure_prevents_new_resource_successor

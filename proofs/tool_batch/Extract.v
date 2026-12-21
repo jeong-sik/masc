@@ -25,6 +25,7 @@ Extract Inlined Constant tabulate => "Stdlib.List.init".
 Extract Inlined Constant List.length => "Stdlib.List.length".
 Extract Inlined Constant List.rev_append => "Stdlib.List.rev_append".
 Extract Inlined Constant List.rev => "Stdlib.List.rev".
+Extract Inlined Constant List.app => "Stdlib.List.append".
 Extract Inlined Constant List.flat_map => "Stdlib.List.concat_map".
 Extract Inlined Constant List.map => "Stdlib.List.map".
 Extract Inlined Constant List.filter => "Stdlib.List.filter".
@@ -34,10 +35,14 @@ Extract Inlined Constant List.fold_left =>
 Extraction "tool_batch_laws.ml"
   effective_limit
   collect_edge
+  Resource.claims_conflict
+  Resource.conflict
+  Resource.group
   build_indexed_group
   build_scoped_group
   execution_batches
   terminal_admission
+  plan_resources
   plan_admission
   create
   batch_values

@@ -37,30 +37,30 @@ type ('a, 'r) plan =
 
 (** val conflicts_with : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> bool **)
 
-let rec conflicts_with conflict occupied = function
+let rec conflicts_with conflict0 occupied0 = function
 | [] -> false
 | head :: tail ->
-  if conflict occupied head
+  if conflict0 occupied0 head
   then true
-  else conflicts_with conflict occupied tail
+  else conflicts_with conflict0 occupied0 tail
 
 (** val scopes_conflict :
     ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> bool **)
 
-let rec scopes_conflict conflict left right =
+let rec scopes_conflict conflict0 left right =
   match left with
   | [] -> false
   | head :: tail ->
-    if conflicts_with conflict head right
+    if conflicts_with conflict0 head right
     then true
-    else scopes_conflict conflict tail right
+    else scopes_conflict conflict0 tail right
 
 (** val collect_edge :
     ('a2 -> 'a2 -> bool) -> 'a2 list -> (int list * int) -> ('a1, 'a2)
     scoped_node -> int list * int **)
 
-let collect_edge conflict scopes acc prior =
-  if scopes_conflict conflict prior.node_scopes scopes
+let collect_edge conflict0 scopes acc prior =
+  if scopes_conflict conflict0 prior.node_scopes scopes
   then ((prior.local_index :: (fst acc)),
          (Stdlib.Int.max (Stdlib.Int.succ prior.batch_offset) (snd acc)))
   else acc
@@ -69,21 +69,21 @@ let collect_edge conflict scopes acc prior =
     ('a2 -> 'a2 -> bool) -> 'a2 list -> ('a1, 'a2) scoped_node list -> int
     list -> int -> int list * int **)
 
-let rec collect_edges conflict scopes prior edges wave =
+let rec collect_edges conflict0 scopes prior edges wave =
   match prior with
   | [] -> (edges, wave)
   | x :: xs ->
-    if scopes_conflict conflict x.node_scopes scopes
-    then collect_edges conflict scopes xs (x.local_index :: edges)
+    if scopes_conflict conflict0 x.node_scopes scopes
+    then collect_edges conflict0 scopes xs (x.local_index :: edges)
            (Stdlib.Int.max (Stdlib.Int.succ x.batch_offset) wave)
-    else collect_edges conflict scopes xs edges wave
+    else collect_edges conflict0 scopes xs edges wave
 
 (** val make_node_rev :
     ('a2 -> 'a2 -> bool) -> int -> ('a1 * 'a2 list) -> ('a1, 'a2) scoped_node
     list -> ('a1, 'a2) scoped_node **)
 
-let make_node_rev conflict index current visited =
-  let (edges, wave) = collect_edges conflict (snd current) visited [] 0 in
+let make_node_rev conflict0 index current visited =
+  let (edges, wave) = collect_edges conflict0 (snd current) visited [] 0 in
   { local_index = index; value = (fst current); predecessors = edges;
   batch_offset = wave; node_scopes = (snd current) }
 
@@ -91,11 +91,11 @@ let make_node_rev conflict index current visited =
     ('a2 -> 'a2 -> bool) -> int -> ('a1, 'a2) scoped_node list -> ('a1 * 'a2
     list) list -> ('a1, 'a2) scoped_node list **)
 
-let rec build_nodes_rev conflict next visited = function
+let rec build_nodes_rev conflict0 next visited = function
 | [] -> Stdlib.List.rev visited
 | current :: rest ->
-  build_nodes_rev conflict (Stdlib.Int.succ next)
-    ((make_node_rev conflict next current visited) :: visited) rest
+  build_nodes_rev conflict0 (Stdlib.Int.succ next)
+    ((make_node_rev conflict0 next current visited) :: visited) rest
 
 (** val max_offset : ('a1, 'a2) scoped_node list -> int **)
 
@@ -119,8 +119,8 @@ module Slots =
 
   let rec get default key depth = function
   | Empty -> default
-  | Branch (slot, here, odd, even) ->
-    if (=) key slot
+  | Branch (slot0, here, odd, even) ->
+    if (=) key slot0
     then here
     else get default key (Stdlib.Int.succ depth)
            (if (fun key bit -> bit < Sys.int_size && (key lsr bit) land 1 <> 0)
@@ -132,14 +132,14 @@ module Slots =
 
   let rec change default key depth f = function
   | Empty -> Branch (key, (f default), Empty, Empty)
-  | Branch (slot, here, odd, even) ->
-    if (=) key slot
-    then Branch (slot, (f here), odd, even)
+  | Branch (slot0, here, odd, even) ->
+    if (=) key slot0
+    then Branch (slot0, (f here), odd, even)
     else if (fun key bit -> bit < Sys.int_size && (key lsr bit) land 1 <> 0)
               key depth
-         then Branch (slot, here,
+         then Branch (slot0, here,
                 (change default key (Stdlib.Int.succ depth) f odd), even)
-         else Branch (slot, here, odd,
+         else Branch (slot0, here, odd,
                 (change default key (Stdlib.Int.succ depth) f even))
  end
 
@@ -296,8 +296,8 @@ let compute_batch_sizes planned = match planned with
 (** val build_scoped_group :
     ('a2 -> 'a2 -> bool) -> ('a1 * 'a2 list) list -> ('a1, 'a2) scoped_group **)
 
-let build_scoped_group conflict calls =
-  let planned = build_nodes_rev conflict 0 [] calls in
+let build_scoped_group conflict0 calls =
+  let planned = build_nodes_rev conflict0 0 [] calls in
   { nodes = planned; batch_sizes = (compute_batch_sizes planned) }
 
 (** val keys_of : ('a1 -> int list) -> 'a1 list -> int list **)
@@ -311,43 +311,142 @@ let keys_of keys scopes = match scopes with
 
 (** val posted : ('a2 -> int list) -> ('a1, 'a2) scoped_node -> int list **)
 
-let posted publish x =
-  keys_of publish x.node_scopes
+let posted publish0 x =
+  keys_of publish0 x.node_scopes
 
 (** val candidates :
     ('a2 -> int list) -> 'a2 list -> ('a1, 'a2) scoped_node list Slots.t ->
     ('a1, 'a2) scoped_node list **)
 
-let candidates request scopes table = match table with
+let candidates request0 scopes table = match table with
 | Slots.Empty -> []
-| Slots.Branch (_, _, _, _) -> Posting.gather (keys_of request scopes) table
+| Slots.Branch (_, _, _, _) -> Posting.gather (keys_of request0 scopes) table
 
 (** val build_indexed :
     ('a2 -> 'a2 -> bool) -> ('a2 -> int list) -> ('a2 -> int list) -> int ->
     ('a1, 'a2) scoped_node list -> ('a1, 'a2) scoped_node list Slots.t ->
     ('a1 * 'a2 list) list -> ('a1, 'a2) scoped_node list **)
 
-let build_indexed conflict publish request =
+let build_indexed conflict0 publish0 request0 =
   let rec build_indexed0 next visited table = function
   | [] -> Stdlib.List.rev visited
   | current :: rest ->
-    let chosen = candidates request (snd current) table in
-    let x = make_node_rev conflict next current chosen in
+    let chosen = candidates request0 (snd current) table in
+    let x = make_node_rev conflict0 next current chosen in
     (match rest with
      | [] -> Stdlib.List.rev (x :: visited)
      | _ :: _ ->
        build_indexed0 (Stdlib.Int.succ next) (x :: visited)
-         (Posting.record x (posted publish x) table) rest)
+         (Posting.record x (posted publish0 x) table) rest)
   in build_indexed0
 
 (** val build_indexed_group :
     ('a2 -> 'a2 -> bool) -> ('a2 -> int list) -> ('a2 -> int list) ->
     ('a1 * 'a2 list) list -> ('a1, 'a2) scoped_group **)
 
-let build_indexed_group conflict publish request calls =
-  let planned = build_indexed conflict publish request 0 [] Slots.Empty calls
+let build_indexed_group conflict0 publish0 request0 calls =
+  let planned =
+    build_indexed conflict0 publish0 request0 0 [] Slots.Empty calls
   in
   { nodes = planned; batch_sizes = (compute_batch_sizes planned) }
+
+module Resource =
+ struct
+  type access =
+  | Read
+  | Write
+
+  type relation =
+  | Occupant
+  | Descendant
+
+  type ('r, 'i) model = { writes : ('r -> bool); occupied : ('r -> 'i);
+                          ancestors : ('r -> 'i list);
+                          same : ('i -> 'i -> bool);
+                          slot : (access -> relation -> 'i -> int) }
+
+  (** val writes : ('a1, 'a2) model -> 'a1 -> bool **)
+
+  let writes m =
+    m.writes
+
+  (** val occupied : ('a1, 'a2) model -> 'a1 -> 'a2 **)
+
+  let occupied m =
+    m.occupied
+
+  (** val ancestors : ('a1, 'a2) model -> 'a1 -> 'a2 list **)
+
+  let ancestors m =
+    m.ancestors
+
+  (** val same : ('a1, 'a2) model -> 'a2 -> 'a2 -> bool **)
+
+  let same m =
+    m.same
+
+  (** val slot : ('a1, 'a2) model -> access -> relation -> 'a2 -> int **)
+
+  let slot m =
+    m.slot
+
+  (** val claims_conflict :
+      ('a1 -> bool) -> ('a1 -> 'a2) -> ('a1 -> 'a2 list) -> ('a2 -> 'a2 ->
+      bool) -> 'a1 -> 'a1 -> bool **)
+
+  let claims_conflict writer identity parents equal left right =
+    if (||) (writer left) (writer right)
+    then let l = identity left in
+         let r = identity right in
+         if equal l r
+         then true
+         else if conflicts_with equal l (parents right)
+              then true
+              else conflicts_with equal r (parents left)
+    else false
+
+  (** val conflict : ('a1, 'a2) model -> 'a1 -> 'a1 -> bool **)
+
+  let conflict m =
+    claims_conflict m.writes m.occupied m.ancestors m.same
+
+  (** val access_of : ('a1, 'a2) model -> 'a1 -> access **)
+
+  let access_of m x =
+    if m.writes x then Write else Read
+
+  (** val publish : ('a1, 'a2) model -> 'a1 -> int list **)
+
+  let publish m x =
+    let mode = access_of m x in
+    (m.slot mode Occupant (m.occupied x)) :: (Stdlib.List.map
+                                               (m.slot mode Descendant)
+                                               (m.ancestors x))
+
+  (** val probe : ('a1, 'a2) model -> access -> 'a1 -> int list **)
+
+  let probe m mode x =
+    (m.slot mode Occupant (m.occupied x)) :: ((m.slot mode Descendant
+                                                (m.occupied x)) :: (Stdlib.List.map
+                                                                    (m.slot
+                                                                    mode
+                                                                    Occupant)
+                                                                    (m.ancestors
+                                                                    x)))
+
+  (** val request : ('a1, 'a2) model -> 'a1 -> int list **)
+
+  let request m x =
+    match access_of m x with
+    | Read -> probe m Write x
+    | Write -> Stdlib.List.append (probe m Write x) (probe m Read x)
+
+  (** val group :
+      ('a1, 'a2) model -> ('a3 * 'a1 list) list -> ('a3, 'a1) scoped_group **)
+
+  let group m calls =
+    build_indexed_group (conflict m) (publish m) (request m) calls
+ end
 
 (** val take_scoped :
     ('a1 -> 'a2 list option) -> 'a1 list -> ('a1 * 'a2 list) list * 'a1 list **)
@@ -382,11 +481,12 @@ let rec take_concurrent resource_scopes execution_mode_of = function
         ((current :: prefix), tail)
       | Serial -> ([], (current :: rest))))
 
-(** val execution_batches_fuel :
-    ('a2 -> 'a2 -> bool) -> ('a1 -> 'a2 list option) -> ('a1 ->
-    execution_mode) -> int -> 'a1 list -> ('a1, 'a2) execution_batch list **)
+(** val partition_batches :
+    (('a1 * 'a2 list) list -> ('a1, 'a2) scoped_group) -> ('a1 -> 'a2 list
+    option) -> ('a1 -> execution_mode) -> int -> 'a1 list -> ('a1, 'a2)
+    execution_batch list **)
 
-let rec execution_batches_fuel conflict resource_scopes execution_mode_of fuel calls =
+let rec partition_batches group0 resource_scopes execution_mode_of fuel calls =
   (fun z s n -> if n = 0 then z () else s (n - 1))
     (fun _ -> [])
     (fun remaining ->
@@ -400,20 +500,14 @@ let rec execution_batches_fuel conflict resource_scopes execution_mode_of fuel c
             let (scoped, tail) = take_scoped resource_scopes (current :: rest)
             in
             (Scoped_batch
-            (build_scoped_group conflict scoped)) :: (execution_batches_fuel
-                                                       conflict
-                                                       resource_scopes
-                                                       execution_mode_of
-                                                       remaining tail)
+            (group0 scoped)) :: (partition_batches group0 resource_scopes
+                                  execution_mode_of remaining tail)
           | Serial ->
             let (scoped, tail) = take_scoped resource_scopes (current :: rest)
             in
             (Scoped_batch
-            (build_scoped_group conflict scoped)) :: (execution_batches_fuel
-                                                       conflict
-                                                       resource_scopes
-                                                       execution_mode_of
-                                                       remaining tail))
+            (group0 scoped)) :: (partition_batches group0 resource_scopes
+                                  execution_mode_of remaining tail))
        | None ->
          (match execution_mode_of current with
           | Concurrent ->
@@ -422,20 +516,28 @@ let rec execution_batches_fuel conflict resource_scopes execution_mode_of fuel c
                 (current :: rest)
             in
             (Concurrent_batch
-            concurrent) :: (execution_batches_fuel conflict resource_scopes
+            concurrent) :: (partition_batches group0 resource_scopes
                              execution_mode_of remaining tail)
           | Serial ->
             (Serial_batch
-              current) :: (execution_batches_fuel conflict resource_scopes
+              current) :: (partition_batches group0 resource_scopes
                             execution_mode_of remaining rest))))
     fuel
+
+(** val execution_batches_fuel :
+    ('a2 -> 'a2 -> bool) -> ('a1 -> 'a2 list option) -> ('a1 ->
+    execution_mode) -> int -> 'a1 list -> ('a1, 'a2) execution_batch list **)
+
+let execution_batches_fuel conflict0 resource_scopes execution_mode_of fuel calls =
+  partition_batches (build_scoped_group conflict0) resource_scopes
+    execution_mode_of fuel calls
 
 (** val execution_batches :
     ('a2 -> 'a2 -> bool) -> ('a1 -> 'a2 list option) -> ('a1 ->
     execution_mode) -> 'a1 list -> ('a1, 'a2) execution_batch list **)
 
-let execution_batches conflict resource_scopes execution_mode_of calls =
-  execution_batches_fuel conflict resource_scopes execution_mode_of
+let execution_batches conflict0 resource_scopes execution_mode_of calls =
+  execution_batches_fuel conflict0 resource_scopes execution_mode_of
     (Stdlib.List.length calls) calls
 
 (** val terminal_count : ('a1 -> bool) -> 'a1 list -> int **)
@@ -470,23 +572,39 @@ let terminal_admission terminal scheduled =
       n)
     (terminal_count terminal scheduled)
 
+(** val plan_using :
+    (('a1 * 'a2 list) list -> ('a1, 'a2) scoped_group) -> ('a1 -> 'a2 list
+    option) -> ('a1 -> execution_mode) -> 'a1 admission -> ('a1, 'a2) plan **)
+
+let plan_using group0 resource_scopes execution_mode_of = function
+| Ordinary_calls calls ->
+  Plan_admitted
+    (partition_batches group0 resource_scopes execution_mode_of
+      (Stdlib.List.length calls) calls)
+| Isolated_terminal only -> Plan_admitted ((Serial_batch only) :: [])
+| Refused_mix calls -> Rejected_terminal_mix calls
+
 (** val plan_admission :
     ('a2 -> 'a2 -> bool) -> ('a1 -> 'a2 list option) -> ('a1 ->
     execution_mode) -> 'a1 admission -> ('a1, 'a2) plan **)
 
-let plan_admission conflict resource_scopes execution_mode_of = function
-| Ordinary_calls calls ->
-  Plan_admitted
-    (execution_batches conflict resource_scopes execution_mode_of calls)
-| Isolated_terminal only -> Plan_admitted ((Serial_batch only) :: [])
-| Refused_mix calls -> Rejected_terminal_mix calls
+let plan_admission conflict0 resource_scopes execution_mode_of decision =
+  plan_using (build_scoped_group conflict0) resource_scopes execution_mode_of
+    decision
+
+(** val plan_resources :
+    ('a2, 'a3) Resource.model -> ('a1 -> 'a2 list option) -> ('a1 ->
+    execution_mode) -> 'a1 admission -> ('a1, 'a2) plan **)
+
+let plan_resources m resource_scopes execution_mode_of decision =
+  plan_using (Resource.group m) resource_scopes execution_mode_of decision
 
 (** val create :
     ('a2 -> 'a2 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a2 list option) -> ('a1
     -> execution_mode) -> 'a1 list -> ('a1, 'a2) plan **)
 
-let create conflict terminal resource_scopes execution_mode_of scheduled =
-  plan_admission conflict resource_scopes execution_mode_of
+let create conflict0 terminal resource_scopes execution_mode_of scheduled =
+  plan_admission conflict0 resource_scopes execution_mode_of
     (terminal_admission terminal scheduled)
 
 (** val effective_limit : int option list -> int option **)
@@ -506,7 +624,7 @@ let rec effective_limit = function
 let batch_values = function
 | Concurrent_batch values -> values
 | Serial_batch value0 -> value0 :: []
-| Scoped_batch group -> Stdlib.List.map (fun s -> s.value) group.nodes
+| Scoped_batch group0 -> Stdlib.List.map (fun s -> s.value) group0.nodes
 
 (** val plan_values : ('a1, 'a2) plan -> 'a1 list **)
 

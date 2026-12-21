@@ -6,6 +6,7 @@
  (wrapped true)
  (libraries
   agent_lifecycle_laws
+  masc.tool_batch_laws
   agent_core_strings
   llm_provider
   masc.agent_core.digest

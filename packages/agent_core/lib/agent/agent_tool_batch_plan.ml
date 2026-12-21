@@ -16,9 +16,22 @@ let prepare f = function
   | Tool_batch_laws.Refused_mix _ as refusal -> refusal
 ;;
 
+module Scope = Tool_contract.Resource_scope
+
+(* Slot collisions only introduce candidates. Resource.conflict rechecks
+   each one against the same opaque identity equality used by the producer. *)
+let resources : (Scope.t, Scope.identity) Tool_batch_laws.Resource.model =
+  { writes = Scope.writes
+  ; occupied = Scope.occupied
+  ; ancestors = Scope.ancestors
+  ; same = Scope.equal_identity
+  ; slot = (fun access relation identity -> Hashtbl.hash (access, relation, identity))
+  }
+;;
+
 let plan ~resource_scopes ~execution_mode decision =
-  Tool_batch_laws.plan_admission
-    Tool_contract.Resource_scope.conflicts
+  Tool_batch_laws.plan_resources
+    resources
     resource_scopes
     (fun call ->
        match execution_mode call with

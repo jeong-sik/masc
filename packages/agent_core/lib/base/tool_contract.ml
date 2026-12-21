@@ -18,13 +18,12 @@ module Resource_scope = struct
     String.equal left.namespace right.namespace && String.equal left.key right.key
   ;;
 
-  let conflicts left right =
-    match left.access, right.access with
-    | Read, Read -> false
-    | Read, Write | Write, Read | Write, Write ->
-      equal_identity left.occupied right.occupied
-      || List.exists (equal_identity left.occupied) right.ancestors
-      || List.exists (equal_identity right.occupied) left.ancestors
+  let writes scope = match scope.access with Read -> false | Write -> true
+  let occupied scope = scope.occupied
+  let ancestors scope = scope.ancestors
+
+  let conflicts =
+    Tool_batch_laws.Resource.claims_conflict writes occupied ancestors equal_identity
   ;;
 end
 

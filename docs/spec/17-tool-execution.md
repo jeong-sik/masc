@@ -57,6 +57,11 @@ A passing model-only test does not prove the shipped path, and an extracted func
   wave membership. Repeated keys are allowed. Matching a key alone adds
   no edge. The producer's conflict predicate decides every candidate.
   Generic callers without a coverage argument use `build_scoped_group`.
+- `Resource.keys_cover_conflicts` establishes that coverage for the
+  producer's read and write claims. `plan_resources_exact` lifts the result
+  to the full admission decision and all batch partitions. The host owns
+  the identity projection, including the namespace and key, and must assign
+  a stable slot to equal inputs within a plan. The proof permits collisions.
 - The scoped public constructor remains source-compatible. Bounded producers use `ordinary_descriptor_scoped_with_limit`.
 
 ### Owned jobs

@@ -94,7 +94,8 @@ val needs_operator_authority : patch_doc -> bool
 (** Return [true] when [doc] declares what only an Operator declares: any
     [[[walks]]] table, or any cable into a port for which
     {!Patchbay_first_class.requires_operator_authority_in_port} holds
-    ([in.act:<action_id>], [in.deliberate], [in.run] or [in.guest_reply]). *)
+    ([in.act:<action_id>], [in.deliberate], [in.run], [in.guest_turn] or
+    [in.guest_reply]). *)
 
 val parse_toml : id:string -> string -> (patch_doc, parse_error) result
 (** Strictly parse a patch TOML document via [Otoml_strings.parse], enforcing:

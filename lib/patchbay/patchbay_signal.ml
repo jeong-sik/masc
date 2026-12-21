@@ -711,12 +711,13 @@ let validate_tool_filter (cable : cable) =
       | Filter_has_ref _ ) ) ->
       []
 
-(* The guest inbox reads which walk a guest cable names, not whether a
-   condition on it holds, so a condition written there would be ignored. *)
+(* The host follows a guest path's cables for each message and answer
+   without reading a condition on them, so a condition written there would
+   be ignored (RFC a-slack-guest-turn-passes-through-patchbay-jacks §3.2). *)
 let validate_guest_cable (cable : cable) =
   let carries_guest =
-    FC.equal_out_port cable.from_jack.port FC.Out_guest_message
-    || FC.equal_in_port cable.to_jack.port FC.In_guest_reply
+    FC.is_guest_source cable.from_jack.port
+    || FC.is_guest_target cable.to_jack.port
   in
   let conditional =
     match (cable.filter, cable.gate) with

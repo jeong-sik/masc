@@ -494,8 +494,9 @@ val run_argv_with_redirects_observed :
   stderr:output_destination ->
   string list ->
   (completion * string * string, string) result
-(** Preserve the completion of a command with file redirections. [Error]
-    names a failure in setting up or running the command. *)
+(** Preserve the completion of a command with file redirections. A deadline
+    retains captured previews. A stream written to a file always returns
+    the empty string. [Error] names a setup or execution failure. *)
 
 val run_argv_with_redirects :
   ?timeout_sec:float ->

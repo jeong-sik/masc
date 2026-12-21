@@ -124,6 +124,33 @@ let test_unopenable_target_is_an_error_not_an_exit_status () =
         (Astring.String.is_infix ~affix:"out.txt" message))
 ;;
 
+let test_deadline_keeps_captured_streams () =
+  with_runtime @@ fun () ->
+  let argv = [ "/bin/sh"; "-c"; "printf out; printf err >&2; exec sleep 5" ] in
+  match Process_eio.run_argv_with_redirects_observed ~timeout_sec:0.5
+      ~stdin:Plumbed ~stdout:Captured ~stderr:Captured argv with
+  | Ok (Deadline_expired Command, stdout, stderr) ->
+    Alcotest.(check string) "partial stdout" "out" stdout;
+    Alcotest.(check string) "partial stderr" "err" stderr
+  | Ok _ -> Alcotest.fail "expected the command deadline"
+  | Error message -> Alcotest.fail message
+;;
+
+let test_deadline_keeps_redirects_in_files () =
+  with_runtime @@ fun () ->
+  let target = path "deadline.txt" in
+  Fun.protect ~finally:(fun () -> remove_if_present target) @@ fun () ->
+  let argv = [ "/bin/sh"; "-c"; "printf diagnostic >&2; exec sleep 5" ] in
+  match Process_eio.run_argv_with_redirects_observed ~timeout_sec:0.5
+      ~stdin:Plumbed ~stdout:Captured ~stderr:(Written_to { path = target; append = false }) argv with
+  | Ok (Deadline_expired Command, stdout, stderr) ->
+    Alcotest.(check string) "no stdout" "" stdout;
+    Alcotest.(check string) "the file owns stderr" "" stderr;
+    Alcotest.(check string) "partial stderr" "diagnostic" (read_file target)
+  | Ok _ -> Alcotest.fail "expected the command deadline"
+  | Error message -> Alcotest.fail message
+;;
+
 let () =
   (try Sys.mkdir temp_dir 0o700 with Sys_error _ -> ());
   Alcotest.run
@@ -147,6 +174,8 @@ let () =
             "unopenable_target_is_an_error_not_an_exit_status"
             `Quick
             test_unopenable_target_is_an_error_not_an_exit_status
+        ; Alcotest.test_case "deadline retains both previews" `Quick test_deadline_keeps_captured_streams
+        ; Alcotest.test_case "deadline leaves file output in the file" `Quick test_deadline_keeps_redirects_in_files
         ] )
     ]
 ;;

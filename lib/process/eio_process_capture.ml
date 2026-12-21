@@ -258,11 +258,13 @@ let rec drain_into ?file_capture r acc ~on_chunk chunk =
       Eio.Flow.close r
   | n ->
       let s = Cstruct.to_string (Cstruct.sub chunk 0 n) in
+      (* The read is complete. A callback can suspend and be cancelled
+         before it returns, including on the final chunk. *)
+      Exec_buffer.add_string acc s;
       Option.iter
         (fun (capture, stream) -> Process_output_capture.append capture ~stream s)
         file_capture;
       invoke_output_chunk_callback on_chunk s;
-      Exec_buffer.add_string acc s;
       drain_into ?file_capture r acc ~on_chunk chunk
 
 let ignore_chunk (_ : string) = ()

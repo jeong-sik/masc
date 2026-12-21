@@ -30,3 +30,8 @@ Print Assumptions answer_authority.
 Print Assumptions isolated_authority.
 Print Assumptions prompt_authority.
 Print Assumptions no_authority_after_revocation.
+Print Assumptions decision_authority.
+Print Assumptions receipt_authority.
+Print Assumptions suggestions_authority.
+Print Assumptions nothing_visible_exact.
+Print Assumptions preserve_partial.

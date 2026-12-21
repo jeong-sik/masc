@@ -1170,6 +1170,17 @@ module Make (Gate : GATE) = struct
          then Ok (Some token)
          else Error "the approved Slack question no longer matches its text or controls")
 
+  (* Tools invoked outside Slack are authorized by the external action gate.
+     For a Slack turn the originating owner's access must also still be live. *)
+  let authorize_slack_tool ~keeper ~token ~continuation_channel () =
+    match continuation_channel with
+    | Some (Keeper_continuation_channel.Slack _ as route) ->
+      Slack_sender_access.authorize_reply ~keeper ~token route ()
+    | None
+    | Some (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _) ->
+      Slack_apps.permits_delivery ~keeper_name:keeper ~token (fun ~app_workspace:_ -> true)
+  ;;
+
   let replay_connector_post_with_senders
         ~config
         ~(meta : keeper_meta)
@@ -1550,16 +1561,7 @@ module Make (Gate : GATE) = struct
                      | Ok (Some live) -> String.equal live token
                      | Error _ | Ok None -> false
                  in
-                 question_open &&
-                 Slack_apps.permits_delivery ~keeper_name:meta.name ~token (fun ~app_workspace ->
-                   match continuation_channel with
-                   | Some (Keeper_continuation_channel.Slack _ as route) ->
-                     Slack_sender_access.may_post_reply
-                       (Runtime_account_access.keeper_access_environment ())
-                       ~keeper:meta.name ~app_workspace:(Some app_workspace) route
-                   | None
-                   | Some (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _) ->
-                     true)
+                 question_open && authorize_slack_tool ~keeper:meta.name ~token ~continuation_channel ()
                in
                let send_result =
                  sending ~stopped:(fun () -> observe Unconfirmed) @@ fun () ->
@@ -2289,6 +2291,7 @@ module Make (Gate : GATE) = struct
           | Ok token ->
             (match
                Slack_rest_client.add_reaction
+                 ~authorize:(authorize_slack_tool ~keeper:meta.name ~token ~continuation_channel)
                  ?clock:(Eio_context.get_clock_opt ())
                  ~token
                  ~channel_id
@@ -2531,14 +2534,14 @@ module Make (Gate : GATE) = struct
            "thread_ts is required when not acting on the active Slack session thread")
   ;;
 
-  let default_slack_session_exec ~token (control : Keeper_surface_slack_session.session_control) =
+  let default_slack_session_exec ~authorize ~token (control : Keeper_surface_slack_session.session_control) =
     let clock = Eio_context.get_clock_opt () in
     match control.action with
     | Keeper_surface_slack_session.Rename { title } ->
-      Slack_chat_stream.rename_session ?clock ~wait:Slack_chat_stream.Wait_once
+      Slack_chat_stream.rename_session ~authorize ?clock ~wait:Slack_chat_stream.Wait_once
         ~token ~channel_id:control.channel_id ~thread_ts:control.thread_ts ~title ()
     | Keeper_surface_slack_session.Close ->
-      Slack_chat_stream.set_session_status ?clock ~wait:Slack_chat_stream.Wait_once
+      Slack_chat_stream.set_session_status ~authorize ?clock ~wait:Slack_chat_stream.Wait_once
         ~token ~channel_id:control.channel_id ~thread_ts:control.thread_ts
         ~status:Slack_chat_stream.Session_closed ()
   ;;
@@ -2549,7 +2552,7 @@ module Make (Gate : GATE) = struct
         ?continuation_channel
         ?gate_context
         ?gate_grant
-        ?(exec = default_slack_session_exec)
+        ?exec
         (control : Keeper_surface_slack_session.session_control)
     =
     let fail ~class_ ~effect_disposition message =
@@ -2583,6 +2586,13 @@ module Make (Gate : GATE) = struct
            ("slack session control failed: no Slack bot token: "
             ^ Slack_app.token_error_to_string token_error)
        | Ok token ->
+         let exec =
+           match exec with
+           | Some send -> send
+           | None ->
+             default_slack_session_exec
+               ~authorize:(authorize_slack_tool ~keeper:meta.name ~token ~continuation_channel)
+         in
          (match exec ~token control with
           | Ok () ->
             (match control.action with

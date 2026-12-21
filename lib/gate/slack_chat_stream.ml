@@ -229,11 +229,11 @@ let rename_session_fields ~channel_id ~thread_ts ~title =
   ; "title", `String title
   ]
 
-let rename_session ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts
+let rename_session ?authorize ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts
     ~title () =
   let fields = rename_session_fields ~channel_id ~thread_ts ~title in
   Result.map ignore
-    (call ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Agents_sessions_rename fields)
+    (call ?authorize ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Agents_sessions_rename fields)
 
 type suggested_prompt =
   { title : string
@@ -272,7 +272,7 @@ let set_suggested_prompts_fields ~channel_id ?title ~prompts () =
   @ title_field
   @ [ "prompts", `List (List.map suggested_prompt_json normalized) ]
 
-let set_suggested_prompts ?clock ?timeout_sec ~wait ~token ~channel_id ?title
+let set_suggested_prompts ?authorize ?clock ?timeout_sec ~wait ~token ~channel_id ?title
     ~prompts () =
   match normalize_suggested_prompts prompts with
   | [] -> Error (Rejected { error = "empty_prompts"; messages = [] })
@@ -281,7 +281,7 @@ let set_suggested_prompts ?clock ?timeout_sec ~wait ~token ~channel_id ?title
       set_suggested_prompts_fields ~channel_id ?title ~prompts:normalized ()
     in
     Result.map ignore
-      (call ?clock ?timeout_sec ~wait ~token
+      (call ?authorize ?clock ?timeout_sec ~wait ~token
          ~meth:Slack_web_method.Assistant_threads_set_suggested_prompts fields)
 
 let session_title_max_codepoints = 80

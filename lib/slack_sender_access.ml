@@ -266,3 +266,10 @@ let may_deliver purpose environment ~keeper ~app_workspace route =
 
 let may_post_approval = may_deliver `Approval
 let may_post_reply = may_deliver `Answer
+
+
+let authorize_reply ~keeper ~token route () =
+  Slack_apps.permits_delivery ~keeper_name:keeper ~token (fun ~app_workspace ->
+    may_post_reply (Runtime_account_access.keeper_access_environment ())
+      ~keeper ~app_workspace:(Some app_workspace) route)
+;;

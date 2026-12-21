@@ -168,7 +168,7 @@ val adapter_loop :
   events:Keeper_chat_events.t ->
   ?base_path:string ->
   ?base_url:string ->
-  ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, error) result -> unit) ->
+  ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, Connector_laws.failed_reply) result -> unit) ->
   ?on_send_result:((unit, error) result -> unit) ->
   unit ->
   unit
@@ -223,7 +223,8 @@ val adapter_loop :
     is {!Env_config_core.masc_http_base_url}. Failed uploads and missing
     files fail delivery without posting a local URL.
 
-    [on_visible_reply] observes the transport result of an answer, status,
+    [on_visible_reply] distinguishes a proven non-delivery from a partial or
+    uncertain receipt. It observes the result of an answer, status,
     rich message or terminal error notice. Intermediate diagnostics, discarded
     drafts and silent turns have no such result. [answer] is the turn whose
     answer text the channel received in full
@@ -350,7 +351,7 @@ module For_testing : sig
        bytes:string ->
        (string, error) result) ->
     ?base_url:string ->
-    ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, error) result -> unit) ->
+    ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, Connector_laws.failed_reply) result -> unit) ->
     ?on_send_result:((unit, error) result -> unit) ->
     unit ->
     unit

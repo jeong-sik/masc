@@ -84,13 +84,18 @@ type actor = {
 }
 
 type attachment = {
+  file_id : string option;
   name : string option;
   media_type : string option;
   bytes : int option;
 }
 
 let attachment ~name ~media_type ~bytes =
-  { name; media_type; bytes = Option.bind bytes (fun bytes -> if bytes >= 0 then Some bytes else None) }
+  { file_id = None; name; media_type
+  ; bytes = Option.bind bytes (fun bytes -> if bytes >= 0 then Some bytes else None) }
+
+let with_file_id id file =
+  if String.trim id = "" then file else { file with file_id = Some id }
 
 type item = {
   event_id : string;
@@ -254,9 +259,10 @@ let actor_of_json json =
           account;
         }
 
-let attachment_to_json { name; media_type; bytes } =
+let attachment_to_json { file_id; name; media_type; bytes } =
   `Assoc
-    (Json_util.string_field_if_present "name" name
+    (Json_util.string_field_if_present "file_id" file_id
+     @ Json_util.string_field_if_present "name" name
      @ Json_util.string_field_if_present "media_type" media_type
      @ (match bytes with Some bytes -> [ ("bytes", `Int bytes) ] | None -> []))
 
@@ -270,6 +276,7 @@ let attachment_of_json json =
   in
   match json with
   | `Assoc _ ->
+      let* file_id = optional_string "file_id" in
       let* name = optional_string "name" in
       let* media_type = optional_string "media_type" in
       let* bytes =
@@ -278,7 +285,7 @@ let attachment_of_json json =
         | Some (`Int bytes) when bytes >= 0 -> Ok (Some bytes)
         | Some _ -> Error "attachment bytes is not a size"
       in
-      Ok { name; media_type; bytes }
+      Ok { file_id; name; media_type; bytes }
   | _ -> Error "attachment is not an object"
 
 let attachments_of_json json =

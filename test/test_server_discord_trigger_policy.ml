@@ -444,6 +444,20 @@ let wake_rows =
       (Channel_gate_discord_binding.Channel "C123")
   ]
 
+let drain_luna ingress =
+  (* Lanes are FIFO: once this marker runs, every earlier callback on the
+     Keeper's lane has run. *)
+  let drained, resolve_drained = Eio.Promise.create () in
+  (match
+     Connector_ingress_lane.submit ingress
+       ~lane:(Connector_ingress_lane.Keeper_lane "luna")
+       ~event_id:{ source = "test"; opaque_id = "drain" }
+       (fun () -> Eio.Promise.resolve resolve_drained ())
+   with
+   | Ok () -> Eio.Promise.await drained
+   | Error error -> fail (Connector_ingress_lane.submit_error_to_string error))
+;;
+
 let with_bound_luna ?thread_id ?rows f =
   with_temp_dir @@ fun base_dir ->
   let keeper_dir = Common.keepers_runtime_dir_of_base ~base_path:base_dir in
@@ -480,17 +494,7 @@ let with_bound_luna ?thread_id ?rows f =
       ()
   in
   let after_drain = f ~base_dir ingress in
-  (* Lanes are FIFO: once this marker runs, every earlier callback on the
-     Keeper's lane has run. *)
-  let drained, resolve_drained = Eio.Promise.create () in
-  (match
-     Connector_ingress_lane.submit ingress
-       ~lane:(Connector_ingress_lane.Keeper_lane "luna")
-       ~event_id:{ source = "test"; opaque_id = "drain" }
-       (fun () -> Eio.Promise.resolve resolve_drained ())
-   with
-   | Ok () -> Eio.Promise.await drained
-   | Error error -> fail (Connector_ingress_lane.submit_error_to_string error));
+  drain_luna ingress;
   check (list string) "no ingress callback failed" []
     (List.map
        (fun (failure : Connector_ingress_lane.failure) ->
@@ -1025,6 +1029,100 @@ let test_passive_row_records_and_queues_nothing () =
       (List.length redelivered)
   | other -> failf "expected one chat row, got %d" (List.length other)
 
+let push_attention_outside_tail ~base_dir (original : Keeper_external_attention.item) =
+  let dedupe_key =
+    Keeper_external_attention.discord_message_dedupe_key
+      ~conversation_id:original.conversation.conversation_id ~message_id:"9302"
+  in
+  let filler =
+    { original with
+      event_id = Keeper_external_attention.event_id_of_dedupe_key dedupe_key
+    ; dedupe_key
+    ; external_message =
+        Option.map
+          (fun (message : Keeper_external_attention.external_message_ref) ->
+            { message with message_id = "9302" })
+          original.external_message
+    ; content_preview =
+        String.make (Keeper_external_attention.dedup_window_bytes + 1) 'x'
+    }
+  in
+  (match Keeper_external_attention.record ~base_path:base_dir filler with
+   | `Recorded -> ()
+   | `Duplicate _ -> fail "the filler was already recorded"
+   | `Error detail -> fail detail)
+;;
+
+let queued_for_luna ~base_dir =
+  match Keeper_registry_event_queue.snapshot_result ~base_path:base_dir "luna" with
+  | Ok queue -> Keeper_event_queue.length queue
+  | Error detail -> fail detail
+;;
+
+let test_wake_retries_the_original_admission () =
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  with_bound_luna ~rows:wake_rows @@ fun ~base_dir ingress ->
+  let wake = G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn in
+  let message content = plain_message ~channel_id:"C123" ~message_id:"9300" ~content () in
+  let path = Keeper_chat_store.chat_path ~base_dir ~keeper_name:"luna" in
+  Fs_compat.mkdir_p path;
+  wake (message "first @teammate");
+  drain_luna ingress;
+  check int "no wake without a committed row" 0 (queued_for_luna ~base_dir);
+  let original =
+    match Keeper_external_attention.load_events ~base_path:base_dir ~keeper_name:"luna" with
+    | [Keeper_external_attention.Recorded item] -> item
+    | _ -> fail "the failed append must leave one original"
+  in
+  push_attention_outside_tail ~base_dir original;
+  Unix.rmdir path;
+  let retry = message "retry @luna" in
+  (match retry with
+   | Discord_gateway_client.Message_create created ->
+     wake (Discord_gateway_client.Message_create { created with author_id = discord_bob_id })
+   | _ -> fail "expected a Discord message");
+  G.For_testing.submit_triggered_event ~deliver:ignore ingress ~base_dir
+    ~dispatch_for_delivery:no_turn retry;
+  drain_luna ingress;
+  check int "a different actor cannot finish the wake" 0 (queued_for_luna ~base_dir);
+  check int "a different actor cannot write the original row" 0
+    (List.length (Keeper_chat_store.load_all ~base_dir ~keeper_name:"luna"));
+  wake retry;
+  wake (message "again @another");
+  fun () ->
+    check (list string) "one original and the padding record" ["9300"; "9302"]
+      (recorded_message_ids ~base_dir);
+    check int "one durable stimulus" 1 (queued_for_luna ~base_dir);
+    match Keeper_chat_store.load_all ~base_dir ~keeper_name:"luna" with
+    | [stored] ->
+      check string "recovery uses the first body" "first @teammate" stored.content;
+      check (list string) "recovery uses the first authored mentions" ["teammate"]
+        (List.map Keeper_identity.Keeper_id.to_string stored.mentions)
+    | _ -> fail "expected one transcript row after recovery and duplicate delivery"
+;;
+
+let test_uncertain_attention_cannot_dispatch () =
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  with_bound_luna ~rows:wake_rows @@ fun ~base_dir ingress ->
+  let submit message_id =
+    let event = plain_message ~channel_id:"C123" ~message_id ~content:"@luna" () in
+    G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn event;
+    G.For_testing.submit_triggered_event ~deliver:ignore ingress ~base_dir
+      ~dispatch_for_delivery:no_turn event;
+    drain_luna ingress
+  in
+  submit " ";
+  check (list string) "blank message identity is refused" [] (recorded_message_ids ~base_dir);
+  let path = Keeper_external_attention.attention_path ~base_path:base_dir ~keeper_name:"luna" in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  write_file path "{invalid-record}\n";
+  submit "9300";
+  fun () ->
+    check int "no durable stimulus from an uncertain log" 0 (queued_for_luna ~base_dir);
+    check int "no transcript without an original" 0
+      (List.length (Keeper_chat_store.load_all ~base_dir ~keeper_name:"luna"))
+;;
+
 let check_rich_display ~description ~display ~omitted =
   let message = Yojson.Safe.from_string (Printf.sprintf {|{
     "id":"9301","type":0,"channel_id":"C123","guild_id":"G123",
@@ -1063,8 +1161,8 @@ let check_rich_display ~description ~display ~omitted =
   in
   check_stored Channel_gate_discord_binding.Wake ["teammate"];
   check_stored Channel_gate_discord_binding.Passive [];
-  with_bound_luna @@ fun ~base_dir ingress ->
-  let delivered = ref false in
+  with_bound_luna ~rows:wake_rows @@ fun ~base_dir ingress ->
+  let delivered = ref 0 in
   let dispatch_for_delivery (delivery : Gate_keeper_backend.connector_delivery)
       ~channel:_ ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
       ~keeper_name:_ ~idempotency_key:_ ~metadata ~content =
@@ -1072,16 +1170,34 @@ let check_rich_display ~description ~display ~omitted =
     check (option string) "the admission reports an omission even if no marker fits"
       (if omitted then Some "true" else None)
       (List.assoc_opt "discord.rich_content_omitted" metadata);
-    check bool "only the authored text supplies mention tokens" true
-      (delivery.mention_source = Masc.Gate_keeper_backend.Authored_text "hello @teammate");
-    check bool "the spoiler is not submitted for download" true
+    check (option string) "a retry cannot add a structured ping" (Some "false")
+      (List.assoc_opt "mentions_bound_keeper" metadata);
+    (match delivery.mention_source with
+     | Recorded_mentions ids ->
+       check (list string) "only the original author supplied mentions" ["teammate"]
+         (List.map Keeper_identity.Keeper_id.to_string ids)
+     | Message_body -> fail "expected the persisted mention decision");
+    check bool "only the original visible file is submitted, even on a retry" true
       (delivery.attachments = Keeper_chat_operation_payload.discord_files ["9302"]);
-    delivered := true;
+    incr delivered;
     Gate_protocol.Reply { content = ""; structured = None; stats = None; message_request = None }
   in
-  G.For_testing.submit_triggered_event ~deliver:(fun () -> ()) ingress
-    ~dispatch_for_delivery ~base_dir event;
-  fun () -> check bool "a triggered event reached admission" true !delivered
+  let submit = G.For_testing.submit_triggered_event ~deliver:ignore ingress
+      ~dispatch_for_delivery ~base_dir in
+  submit event;
+  (match event with
+   | Discord_gateway_client.Message_create created ->
+     submit (Discord_gateway_client.Message_create { created with
+       raw_content = "edited @luna"; mentions_bot = true; explicit_mentions_bot = true;
+       attachments = [] });
+     submit (Discord_gateway_client.Message_create { created with author_id = discord_bob_id })
+   | _ -> fail "expected a Discord message");
+  G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn event;
+  fun () ->
+    check int "only the two deliveries by the same actor reach the gate" 2 !delivered;
+    check int "a triggered admission cannot be replayed as a wake" 0 (queued_for_luna ~base_dir);
+    check int "the turn remains the only transcript producer" 0
+      (List.length (Keeper_chat_store.load_all ~base_dir ~keeper_name:"luna"))
 ;;
 
 let test_rich_mentions_stay_display_only () =
@@ -1400,27 +1516,7 @@ let test_a_trigger_retries_a_failed_passive_append () =
           | [ Keeper_external_attention.Recorded item ] -> item
           | _ -> fail "the failed append still leaves one attention record"
         in
-        let dedupe_key =
-          Keeper_external_attention.discord_message_dedupe_key
-            ~conversation_id:original.conversation.conversation_id ~message_id:"9302"
-        in
-        let filler =
-          { original with
-            event_id = Keeper_external_attention.event_id_of_dedupe_key dedupe_key
-          ; dedupe_key
-          ; external_message =
-              Option.map
-                (fun (message : Keeper_external_attention.external_message_ref) ->
-                  { message with message_id = "9302" })
-                original.external_message
-          ; content_preview =
-              String.make (Keeper_external_attention.dedup_window_bytes + 1) 'x'
-          }
-        in
-        (match Keeper_external_attention.record ~base_path:base_dir filler with
-         | `Recorded -> ()
-         | `Duplicate _ -> fail "the filler was already recorded"
-         | `Error detail -> fail detail);
+        push_attention_outside_tail ~base_dir original;
         Unix.rmdir path;
         G.For_testing.submit_triggered_event ~deliver:(fun () -> ()) ingress
           ~dispatch_for_delivery ~base_dir
@@ -1846,6 +1942,9 @@ let () =
             test_ambient_own_bot_mention_reads_as_the_bound_keeper
         ; test_case "rich text has no mention authority" `Quick test_rich_mentions_stay_display_only
         ; test_case "direct, wake and passive reserve text and files" `Quick test_rich_ingress_limit
+        ; test_case "wake retries finish the first admission exactly once" `Quick
+            test_wake_retries_the_original_admission
+        ; test_case "unknown attention cannot dispatch" `Quick test_uncertain_attention_cannot_dispatch
         ; test_case "the row's stance decides an unmentioned message" `Quick
             test_row_stance_decides_an_unmentioned_message
         ; test_case "Discord menu controls never wake a Keeper" `Quick

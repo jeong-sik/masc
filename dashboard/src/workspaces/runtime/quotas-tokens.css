@@ -1,0 +1,40 @@
+/* Quotas · 사용량: runtime token filter toolbar and layout (quotas-tokens.ts). */
+
+.qo-tokens-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.qo-tokens-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.qo-tokens-search {
+  flex: 1 1 14rem;
+  min-width: 0;
+  max-width: 24rem;
+}
+
+.qo-tokens-err-btn {
+  white-space: nowrap;
+}
+
+.qo-tokens-err-btn[aria-pressed="true"] {
+  color: var(--err-fg);
+}
+
+:where(:root:has(.ap-shell[data-mobile="true"])) .qo-tokens-search {
+  flex: 1 1 100%;
+  max-width: none;
+  min-height: var(--mobile-touch-target-min);
+}
+
+:where(:root:has(.ap-shell[data-mobile="true"])) .qo-tokens-err-btn {
+  min-height: var(--mobile-touch-target-min);
+}

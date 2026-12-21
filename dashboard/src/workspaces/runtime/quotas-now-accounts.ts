@@ -14,7 +14,18 @@
  */
 
 import { html } from '../../lib/html'
-import { useMemo } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent as ReactChangeEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
+import { isDismissEscape, isEditableTarget, isNonEditableKeyCode, isUnmodifiedKeyDown } from '../../lib/keyboard'
+import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { ROUTE } from '../../routes/paths'
 import type { WorkspaceInspectPayload } from '../types'
 import type { EnrichedQuotaScope } from './quota-scope-view'
@@ -198,19 +209,107 @@ function needsAccountSettings(standing: RuntimeStanding | null): boolean {
   }
 }
 
+type FoldedGroupKey = 'deferred' | 'unverified' | 'noLane'
+
+const GROUP_OPEN_NONE: Readonly<Record<FoldedGroupKey, boolean>> = {
+  deferred: false,
+  unverified: false,
+  noLane: false,
+}
+
+const GROUP_OPEN_ALL: Readonly<Record<FoldedGroupKey, boolean>> = {
+  deferred: true,
+  unverified: true,
+  noLane: true,
+}
+
+const EMPTY_FOLDED_SET: ReadonlySet<FoldedGroupKey> = new Set()
+
+function visibleAccountSummaries(root: HTMLElement): HTMLElement[] {
+  const out: HTMLElement[] = []
+  for (const el of root.querySelectorAll<HTMLElement>('summary.qo-now-acct-line')) {
+    const group = el.closest<HTMLDetailsElement>('details.qo-now-group')
+    if (group !== null && !group.open) continue
+    out.push(el)
+  }
+  return out
+}
+
+function matchesAccountQuery(
+  item: EnrichedQuotaScope,
+  title: string,
+  groupLabels: readonly string[],
+  nowUnix: number,
+  normalizedQuery: string,
+): boolean {
+  if (normalizedQuery === '') return true
+  const fields: string[] = [
+    title,
+    item.key,
+    item.scope.scope_id,
+    item.primaryProviderId,
+    item.displayName,
+    accountLine(item.scope.standing, item.scopeRuntimes, nowUnix),
+    ...groupLabels,
+  ]
+  for (const rt of item.scopeRuntimes) {
+    const identity = runtimeIdentityParts(rt.id, rt)
+    fields.push(
+      rt.id,
+      rt.model,
+      rt.provider,
+      rt.provider_id,
+      identity.primaryModel,
+      identity.providerLabel ?? '',
+    )
+  }
+  return fields.some((field) => field.toLowerCase().includes(normalizedQuery))
+}
+
+function soonestDeferredUntil(items: readonly EnrichedQuotaScope[]): number | null {
+  let soonest: number | null = null
+  for (const item of items) {
+    const standing = item.scope.standing
+    if (standing !== null && standing.state === 'deferred' && standing.until !== null) {
+      if (soonest === null || standing.until < soonest) soonest = standing.until
+    }
+  }
+  return soonest
+}
+
 function AccountRow(props: {
   readonly item: EnrichedQuotaScope
   readonly title: string
   readonly nowUnix: number
   readonly settingsHref: string | null
+  readonly isKbdActive: boolean
+  readonly isOpen: boolean
+  readonly onToggleOpen: () => void
   readonly onNavigate: (path: string) => void
 }) {
   const { item, nowUnix, settingsHref } = props
   const runtimes = item.scopeRuntimes
   return html`
-    <div className="qo-now-acct" data-testid=${`qo-now-account-${item.key}`}>
-      <details className="qo-now-acct-body">
-        <summary className="qo-now-acct-line">
+    <div
+      className="qo-now-acct"
+      data-testid=${`qo-now-account-${item.key}`}
+      data-account-key=${item.key}
+      data-kbd-active=${props.isKbdActive ? 'true' : undefined}
+    >
+      <details className="qo-now-acct-body" open=${props.isOpen}>
+        <summary
+          className="qo-now-acct-line"
+          onClick=${(e: ReactMouseEvent<HTMLElement>) => {
+            e.preventDefault()
+            props.onToggleOpen()
+          }}
+          onKeyDown=${(e: ReactKeyboardEvent<HTMLElement>) => {
+            if (isUnmodifiedKeyDown(e) && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault()
+              if (!e.repeat) props.onToggleOpen()
+            }
+          }}
+        >
           <span className="qo-now-acct-name">${props.title}</span>
           <span
             className="qo-now-acct-standing"
@@ -274,6 +373,17 @@ function AccountRow(props: {
 /** The accounts by the server's standing (D8). */
 export function NowAccountStandings(props: NowStandingsProps) {
   const { accounts, accountEmails, nowUnix } = props
+  const sectionRef = useRef<HTMLElement | null>(null)
+  const [query, setQuery] = useState('')
+  const [openAccountKeys, setOpenAccountKeys] = useState<ReadonlySet<string>>(() => new Set())
+  const [groupOpen, setGroupOpen] = useState<Readonly<Record<FoldedGroupKey, boolean>>>(GROUP_OPEN_NONE)
+  const [filterCollapsed, setFilterCollapsed] = useState<{
+    readonly query: string
+    readonly keys: ReadonlySet<FoldedGroupKey>
+  }>({ query: '', keys: EMPTY_FOLDED_SET })
+  const [activeAccountKey, setActiveAccountKey] = useState<string | null>(null)
+  useShortcutSearchTarget(sectionRef)
+
   const items = accounts.kind === 'ready' ? accounts.data : null
   const titles = useMemo(
     () => (items === null ? new Map<string, string>() : accountTitlesByScopeId(items, accountEmails)),
@@ -290,6 +400,147 @@ export function NowAccountStandings(props: NowStandingsProps) {
       groupAccountsByStanding(items ?? [], (item) => accountStandingRead(item.scope, laneIds)),
     [items, laneIds],
   )
+  const normalizedQuery = query.trim().toLowerCase()
+  const isFiltering = normalizedQuery !== ''
+  const visibleGroups = useMemo(() => {
+    const filterGroup = (groupItems: readonly EnrichedQuotaScope[], labels: readonly string[]) =>
+      groupItems.filter((item) =>
+        matchesAccountQuery(item, titles.get(item.key) ?? item.displayName, labels, nowUnix, normalizedQuery),
+      )
+    const deferred = filterGroup(groups.deferred, ['뒤로 밀림'])
+    return {
+      verified: filterGroup(groups.verified, ['확인됨']),
+      blocked: filterGroup(groups.blocked, ['막힘']),
+      deferred,
+      deferredSoonestUntil: isFiltering ? soonestDeferredUntil(deferred) : groups.deferredSoonestUntil,
+      unverified: filterGroup(groups.unverified, ['미확인', standingStateLabel('unverified')]),
+      noLane: filterGroup(groups.noLane, ['lane에 안 넣은 계정']),
+    }
+  }, [groups, isFiltering, normalizedQuery, nowUnix, titles])
+
+  const totalCount = items?.length ?? 0
+  const visibleItems = useMemo(
+    () => [
+      ...visibleGroups.verified,
+      ...visibleGroups.blocked,
+      ...visibleGroups.deferred,
+      ...visibleGroups.unverified,
+      ...visibleGroups.noLane,
+    ],
+    [visibleGroups],
+  )
+  const matchedCount = visibleItems.length
+  const allExpanded = visibleItems.length > 0 && visibleItems.every((item) => openAccountKeys.has(item.key))
+  const activeFilterCollapsed = filterCollapsed.query === normalizedQuery ? filterCollapsed.keys : EMPTY_FOLDED_SET
+
+  const toggleAccountKey = useCallback((key: string) => {
+    setOpenAccountKeys((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }, [])
+
+  const toggleAllDetails = useCallback(() => {
+    const next = !allExpanded
+    setOpenAccountKeys((prev) => {
+      const copy = new Set(prev)
+      for (const item of visibleItems) {
+        if (next) copy.add(item.key)
+        else copy.delete(item.key)
+      }
+      return copy
+    })
+    if (next) {
+      if (isFiltering) {
+        setFilterCollapsed({ query: normalizedQuery, keys: EMPTY_FOLDED_SET })
+      } else {
+        setGroupOpen(GROUP_OPEN_ALL)
+      }
+    }
+  }, [allExpanded, isFiltering, normalizedQuery, visibleItems])
+
+  const hasAccounts = accounts.kind === 'ready' && accounts.data.length > 0
+  useEffect(() => {
+    if (typeof window === 'undefined' || !hasAccounts) return undefined
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return
+      if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]') !== null) return
+      if (isEditableTarget(event.target)) return
+      const root = sectionRef.current
+      if (root === null) return
+      const isForward =
+        (isUnmodifiedKeyDown(event) && (event.key === 'j' || event.key === 'ArrowDown'))
+        || isNonEditableKeyCode(event, 'KeyJ')
+      const isBackward =
+        (isUnmodifiedKeyDown(event) && (event.key === 'k' || event.key === 'ArrowUp'))
+        || isNonEditableKeyCode(event, 'KeyK')
+      const isHome = isUnmodifiedKeyDown(event) && event.key === 'Home'
+      const isEnd = isUnmodifiedKeyDown(event) && event.key === 'End'
+      if (isForward || isBackward || isHome || isEnd) {
+        const summaries = visibleAccountSummaries(root)
+        if (summaries.length === 0) return
+        let nextIndex: number
+        if (isHome) {
+          nextIndex = 0
+        } else if (isEnd) {
+          nextIndex = summaries.length - 1
+        } else {
+          const focusedIndex = summaries.indexOf(document.activeElement as HTMLElement)
+          const currentIndex = focusedIndex !== -1
+            ? focusedIndex
+            : activeAccountKey !== null
+              ? summaries.findIndex((el) => el.closest('.qo-now-acct')?.getAttribute('data-account-key') === activeAccountKey)
+              : -1
+          nextIndex = isForward
+            ? (currentIndex === -1 ? 0 : Math.min(summaries.length - 1, currentIndex + 1))
+            : (currentIndex === -1 ? summaries.length - 1 : Math.max(0, currentIndex - 1))
+        }
+        const target = summaries[nextIndex]
+        if (target === undefined) return
+        event.preventDefault()
+        const key = target.closest('.qo-now-acct')?.getAttribute('data-account-key') ?? null
+        setActiveAccountKey(key)
+        target.focus()
+        target.scrollIntoView?.({ block: 'nearest' })
+        return
+      }
+      if (isDismissEscape(event) && activeAccountKey !== null) {
+        event.preventDefault()
+        setActiveAccountKey(null)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [activeAccountKey, hasAccounts])
+
+  const handleSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (!isDismissEscape(event)) return
+    if (query !== '') {
+      event.preventDefault()
+      event.stopPropagation()
+      setQuery('')
+      return
+    }
+    event.currentTarget.blur()
+  }
+
+  const toggleGroup = (key: FoldedGroupKey) => (event: ReactMouseEvent<HTMLElement>) => {
+    event.preventDefault()
+    if (isFiltering) {
+      setFilterCollapsed((prev) => {
+        const base = prev.query === normalizedQuery ? prev.keys : EMPTY_FOLDED_SET
+        const next = new Set(base)
+        if (next.has(key)) next.delete(key)
+        else next.add(key)
+        return { query: normalizedQuery, keys: next }
+      })
+      return
+    }
+    setGroupOpen((prev) => ({ ...prev, [key]: !prev[key] }))
+  }
+
   // A member reads no accounts and sees only the Keeper line (D1).
   if (accounts.kind === 'admin_only') return null
 
@@ -302,60 +553,101 @@ export function NowAccountStandings(props: NowStandingsProps) {
       settingsHref=${props.canManageHost && needsAccountSettings(item.scope.standing)
         ? `${ROUTE.settings}?key=providers.${encodeURIComponent(item.primaryProviderId)}`
         : null}
+      isKbdActive=${activeAccountKey === item.key}
+      isOpen=${openAccountKeys.has(item.key)}
+      onToggleOpen=${() => toggleAccountKey(item.key)}
       onNavigate=${props.onNavigate}
     />
   `
-  const deferredHead = groups.deferredSoonestUntil === null
-    ? `${standingStateLabel('deferred')} ${groups.deferred.length}`
-    : `${standingStateLabel('deferred')} ${groups.deferred.length} · 가장 빠른 끝 ${formatQuotaInstant(groups.deferredSoonestUntil, nowUnix)}`
+  const deferredHead = visibleGroups.deferredSoonestUntil === null
+    ? `${standingStateLabel('deferred')} ${visibleGroups.deferred.length}`
+    : `${standingStateLabel('deferred')} ${visibleGroups.deferred.length} · 가장 빠른 끝 ${formatQuotaInstant(visibleGroups.deferredSoonestUntil, nowUnix)}`
   return html`
-    <section className="qo-section qo-now-accounts" data-testid="qo-now-accounts" aria-label="계정">
+    <section ref=${sectionRef} className="qo-section qo-now-accounts" data-testid="qo-now-accounts" aria-label="계정">
       <div className="qo-head"><h2>계정</h2></div>
       ${accounts.kind !== 'ready'
         ? readNotice(accounts)
         : accounts.data.length === 0
           ? html`<p className="qo-now-note">읽은 계정이 없습니다.</p>`
           : html`
-              ${groups.verified.length > 0 && html`
+              <div className="qo-now-toolbar">
+                <input
+                  type="search"
+                  className="ap-input qo-now-search"
+                  data-shortcut-search="true"
+                  data-testid="qo-now-search"
+                  aria-label="계정 및 런타임 검색"
+                  placeholder="계정 · 이메일 · 프로바이더 · 모델 검색…"
+                  value=${query}
+                  onChange=${(e: ReactChangeEvent<HTMLInputElement>) => setQuery(e.currentTarget.value)}
+                  onKeyDown=${handleSearchKeyDown}
+                />
+                <span className="qo-now-count mono tnum" data-testid="qo-now-match-count" aria-live="polite">
+                  ${isFiltering ? `${matchedCount} / ${totalCount}` : `${totalCount}개 계정`}
+                </span>
+                <button
+                  type="button"
+                  className="btn-ghost btn-compact qo-now-expand-btn"
+                  data-testid="qo-now-expand-all"
+                  aria-pressed=${allExpanded}
+                  onClick=${toggleAllDetails}
+                >${allExpanded ? '런타임 모두 접기' : '런타임 모두 펼치기'}</button>
+              </div>
+              ${isFiltering && matchedCount === 0 && html`
+                <p className="qo-now-note" data-testid="qo-now-empty-filter">검색 조건에 맞는 계정이 없습니다.</p>
+              `}
+              ${visibleGroups.verified.length > 0 && html`
                 <div className="qo-now-group" data-testid="qo-now-verified">
                   <h5 className="qo-now-group-head" data-tone="ok">
-                    ${standingStateLabel('verified')} <span className="tnum">${groups.verified.length}</span>
+                    ${standingStateLabel('verified')} <span className="tnum">${visibleGroups.verified.length}</span>
                   </h5>
-                  ${groups.verified.map(row)}
+                  ${visibleGroups.verified.map(row)}
                 </div>
               `}
-              ${groups.blocked.length > 0 && html`
+              ${visibleGroups.blocked.length > 0 && html`
                 <div className="qo-now-group" data-testid="qo-now-blocked">
                   <h5 className="qo-now-group-head" data-tone="bad">
-                    ${standingStateLabel('blocked')} <span className="tnum">${groups.blocked.length}</span>
+                    ${standingStateLabel('blocked')} <span className="tnum">${visibleGroups.blocked.length}</span>
                   </h5>
-                  ${groups.blocked.map(row)}
+                  ${visibleGroups.blocked.map(row)}
                 </div>
               `}
-              ${groups.deferred.length > 0 && html`
-                <details className="qo-now-group" data-testid="qo-now-deferred">
-                  <summary className="qo-now-group-head" data-tone="warn">${deferredHead}</summary>
+              ${visibleGroups.deferred.length > 0 && html`
+                <details
+                  className="qo-now-group"
+                  data-testid="qo-now-deferred"
+                  open=${isFiltering ? !activeFilterCollapsed.has('deferred') : groupOpen.deferred}
+                >
+                  <summary className="qo-now-group-head" data-tone="warn" onClick=${toggleGroup('deferred')}>${deferredHead}</summary>
                   <p className="qo-now-note">lane 에 다른 후보가 없으면 이 시각 전에도 호출합니다.</p>
-                  ${groups.deferred.map(row)}
+                  ${visibleGroups.deferred.map(row)}
                 </details>
               `}
-              ${groups.unverified.length > 0 && html`
-                <details className="qo-now-group" data-testid="qo-now-unverified">
-                  <summary className="qo-now-group-head" data-tone="idle">
-                    ${standingStateLabel('unverified')} ${groups.unverified.length}
+              ${visibleGroups.unverified.length > 0 && html`
+                <details
+                  className="qo-now-group"
+                  data-testid="qo-now-unverified"
+                  open=${isFiltering ? !activeFilterCollapsed.has('unverified') : groupOpen.unverified}
+                >
+                  <summary className="qo-now-group-head" data-tone="idle" onClick=${toggleGroup('unverified')}>
+                    ${standingStateLabel('unverified')} ${visibleGroups.unverified.length}
                   </summary>
-                  ${groups.unverified.map(row)}
+                  ${visibleGroups.unverified.map(row)}
                 </details>
               `}
-              ${groups.noLane.length > 0 && html`
-                <details className="qo-now-group" data-testid="qo-now-no-lane">
-                  <summary className="qo-now-group-head" data-tone="idle">lane에 안 넣은 계정 ${groups.noLane.length}</summary>
+              ${visibleGroups.noLane.length > 0 && html`
+                <details
+                  className="qo-now-group"
+                  data-testid="qo-now-no-lane"
+                  open=${isFiltering ? !activeFilterCollapsed.has('noLane') : groupOpen.noLane}
+                >
+                  <summary className="qo-now-group-head" data-tone="idle" onClick=${toggleGroup('noLane')}>lane에 안 넣은 계정 ${visibleGroups.noLane.length}</summary>
                   ${exactLanesUnread && html`
                     <p className="qo-now-note" data-testid="qo-now-no-lane-keeper-only">
                       Exact lane 을 읽지 못해 Keeper lane 만 비교했습니다.
                     </p>
                   `}
-                  ${groups.noLane.map(row)}
+                  ${visibleGroups.noLane.map(row)}
                 </details>
               `}
             `}

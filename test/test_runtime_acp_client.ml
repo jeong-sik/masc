@@ -2060,6 +2060,73 @@ let test_mcp_bridge_advertises_pinned_tools_before_turn_slot () =
         names))
 ;;
 
+let test_mcp_bridge_inactive_turn_slot_returns_turn_closed_for_pinned_tools () =
+  Eio_main.run (fun env ->
+    Eio.Switch.run (fun sw ->
+      let pinned_tool_specs =
+        [ `Assoc
+            [ "name", `String "masc_probe_ping"
+            ; "description", `String "Ping"
+            ; "inputSchema", `Assoc [ "type", `String "object" ]
+            ]
+        ; `Assoc
+            [ "name", `String "keeper_skill"
+            ; "description", `String "Skill catalog"
+            ; "inputSchema", `Assoc [ "type", `String "object" ]
+            ]
+        ]
+      in
+      let bridge =
+        Keeper_acp_runtime.For_testing.start_mcp_bridge_for_specs
+          ~driver:Runtime_acp_client.Muse_code ~keeper_name:"keeper-inactive" ~sw ~env
+          ~pinned_tool_specs
+      in
+      let { Runtime_official_client_mcp_http.url; headers } =
+        Runtime_official_client_mcp_http.endpoint bridge
+      in
+      let authorization = List.assoc "Authorization" headers in
+      let pv = "2025-11-25" in
+      let init_status, _ =
+        http_post
+          ~sw ~net:(Eio.Stdenv.net env) ~endpoint:url ~authorization
+          {|{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}|}
+      in
+      check int "initialize status" 200 init_status;
+      let notif_status, _ =
+        http_post
+          ~sw ~net:(Eio.Stdenv.net env) ~endpoint:url ~authorization ~protocol_version:pv
+          {|{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}|}
+      in
+      check int "notifications/initialized status" 202 notif_status;
+      let call_status, call_body =
+        http_post
+          ~sw ~net:(Eio.Stdenv.net env) ~endpoint:url ~authorization ~protocol_version:pv
+          {|{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"masc_probe_ping","arguments":{}}}|}
+      in
+      check int "pinned tool while turn_slot=None returns HTTP 200" 200 call_status;
+      let open Yojson.Safe.Util in
+      let call_json = Yojson.Safe.from_string call_body in
+      check bool "inactive pinned tool sets isError" true
+        (call_json |> member "result" |> member "isError" |> to_bool);
+      let text =
+        call_json |> member "result" |> member "content" |> to_list |> List.hd
+        |> member "text" |> to_string
+      in
+      let payload = Yojson.Safe.from_string text in
+      check string "execution is not_started" "not_started"
+        (payload |> member "execution" |> to_string);
+      check string "reason is turn_closed" "turn_closed"
+        (payload |> member "reason" |> to_string);
+      let unknown_status, unknown_body =
+        http_post
+          ~sw ~net:(Eio.Stdenv.net env) ~endpoint:url ~authorization ~protocol_version:pv
+          {|{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"unlisted_tool","arguments":{}}}|}
+      in
+      check int "unlisted tool returns HTTP 200 JSON-RPC error" 200 unknown_status;
+      check int "unlisted tool returns -32602" (-32602)
+        (Yojson.Safe.from_string unknown_body |> member "error" |> member "code" |> to_int)))
+;;
+
 let prepare_tool_choice ~tools ~turn_count choice =
   let hooks = {Agent_core.Hooks.empty with before_turn_params = Some (function
       | Agent_core.Hooks.BeforeTurnParams {current_params; _} ->
@@ -9597,6 +9664,8 @@ let () =
     ; ( "mcp_bridge"
       , [ test_case "pinned tools advertised before turn_slot is bound" `Quick
             test_mcp_bridge_advertises_pinned_tools_before_turn_slot
+        ; test_case "inactive turn_slot returns turn_closed for pinned tools" `Quick
+            test_mcp_bridge_inactive_turn_slot_returns_turn_closed_for_pinned_tools
         ; test_case "hook-selected tools pin the session and bridge" `Quick
             test_hook_selected_surface_pins_the_session_and_bridge
         ; test_case "previous ACP tool surfaces on a cold resume" `Quick test_previous_acp_tool_surface

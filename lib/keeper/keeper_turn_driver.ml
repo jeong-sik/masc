@@ -767,7 +767,7 @@ let stated_walk_rest ?model_waits ~now ~waiting_on ~release_at deferred =
   let waiting_on, release_at =
     Runtime_candidate_standing.earlier_model_release ~now ~waiting_on ~release_at waits
   in
-  { waiting_on; release_at = Float.max now release_at; basis = Stated_walk_wait waits }
+  { waiting_on; release_at; basis = Stated_walk_wait waits }
 ;;
 
 (* The next dispatch after a failed turn, shared by the heartbeat cycle and
@@ -1212,10 +1212,16 @@ let attempt_runtime_candidates
     { Keeper_runtime_walk_evidence.runtime_id = runtime_id_of candidate; until }
   in
   let model_waits checked_rev waiting =
-    let held = List.filter_map (fun (_, (_, watch)) -> watch) waiting in
-    List.fold_left
-      (fun acc (_, watch) -> match watch with None -> acc | Some w -> w :: acc)
-      held checked_rev
+    let path ({ runtime_id; until } : Keeper_runtime_walk_evidence.held) = function
+      | Some watch -> watch
+      | None -> Runtime_candidate_standing.fixed_wait ~runtime_id ~until
+    in
+    if List.exists (fun (_, watch) -> Option.is_some watch) checked_rev
+       || List.exists (fun (_, (_, watch)) -> Option.is_some watch) waiting
+    then (
+      let held = List.map (fun ((_, (_, watch)) as row) -> path (provider_wait row) watch) waiting in
+      List.fold_left (fun acc (wait, watch) -> path wait watch :: acc) held checked_rev)
+    else []
   in
   (* The checked paths precede the uncalled suffix. On equal dates the
      standing law retains the first path. Keep both lists with that choice
@@ -1797,11 +1803,14 @@ let attempt_runtime_candidates
          | None -> checked_waits_rev
          | Some until ->
            let model =
-             match attempt_quota_scope, attempt_candidate_backpressure with
-             | Some scope, Some candidate ->
+             match route, attempt_quota_scope, attempt_candidate_backpressure with
+             | Keeper_runtime_failure_route.Wait_for_stated_release _, Some scope, Some candidate ->
                Runtime_candidate_standing.checked_model ~now:observed_at
                  ~runtime_id:attempt_runtime_id ~scope ~candidate
-             | None, _ | Some _, None -> None
+             | Wait_for_stated_release _, (None | Some _), None
+             | Wait_for_stated_release _, None, Some _
+             | (Retry_after_observed _ | Rotate_now _ | Exhausted_visible_alive _), _, _ ->
+               None
            in
            ({ Keeper_runtime_walk_evidence.runtime_id = attempt_runtime_id; until }, model)
            :: checked_waits_rev

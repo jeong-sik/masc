@@ -2961,12 +2961,26 @@ pool-wait = "pool_lane"
   check bool "the wider Gemini candidate cannot wake this walk" false (interrupt ~now);
   check bool "keep the narrowed retry" true
     (match retry ~now ~observed with Ok Keeper_owner.Keep_retry_wait -> true | _ -> false);
-  let earlier = now +. 60. in
-  record other (now +. 1.) (Some earlier);
   let decision at =
     Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only
       ~now:at ~assignment_id ~route:(Failure.failure_route err) (Some lane)
   in
+  (* Changing the path which releases first need not change the time.
+     The original owner now waits longer, while only its peer opens. *)
+  record current (now +. 0.25) (Some (now +. 900.));
+  record other (now +. 0.25) (Some first);
+  (match decision (now +. 0.5) with
+   | Some (Driver.Wait_until { waiting_on; release_at; _ }) ->
+     check (float 0.) "keep the original wake time" first release_at;
+     check string "the other path owns the unchanged reset" other waiting_on
+   | Some (Driver.Dispatch_now _) | None -> fail "neither path is open");
+  (match decision first with
+   | Some (Driver.Dispatch_now { runtime_id }) ->
+     check string "only the replacement path opened" other runtime_id
+   | Some (Driver.Wait_until _) | None -> fail "the replacement path can serve");
+  record current (now +. 0.75) (Some first);
+  let earlier = now +. 60. in
+  record other (now +. 1.) (Some earlier);
   let expect_owner id =
     match decision (now +. 2.) with
     | Some (Driver.Wait_until { waiting_on; release_at; _ }) ->

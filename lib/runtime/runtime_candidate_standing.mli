@@ -55,8 +55,12 @@ val order :
     candidate behind its siblings. *)
 
 type model_wait
-(** A captured model pool with an independent provider deadline, if any.
-    It can be checked again when a newer report replaces the pool reading. *)
+(** One path in a narrowed walk that waited without sending. A model
+    report can replace its own wait, never an independent provider date. *)
+
+val fixed_wait : runtime_id:string -> until:float -> model_wait
+(** Keep a provider deadline alongside paths with replaceable reports.
+    Even an unchanged wake time can have a new releasing path. *)
 
 val checked_model :
   now:float -> runtime_id:string ->
@@ -80,8 +84,9 @@ val earlier_model_release :
   now:float -> waiting_on:string -> release_at:float -> model_wait list -> string * float
 (** A narrowed walk can wake earlier only on a path it actually held.
     No report can shorten an independent provider deadline on the path.
-    The result names the runtime and its time together. Equal earlier
-    releases keep walk order. At or before [now] the walk can reconsider. *)
+    The result names the runtime and its time together. Equal dates keep
+    walk order. The original release is an upper bound for reconsidering
+    the walk, whose admission checks still run on every attempt. *)
 
 val stated_until :
   now:float ->

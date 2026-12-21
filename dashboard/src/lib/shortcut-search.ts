@@ -1,7 +1,7 @@
 /** Shared `/` search focus shortcut bound to a view root container. */
 
 import { useEffect, type RefObject } from 'react'
-import { isEditableTarget, isUnmodifiedKeyDown } from './keyboard'
+import { isEditableTarget, isImeComposing, isUnmodifiedKeyDown } from './keyboard'
 
 const SHORTCUT_SEARCH_SELECTOR = '[data-shortcut-search="true"]'
 const OPEN_DIALOG_SELECTOR = '[role="dialog"], [aria-modal="true"], dialog[open]'
@@ -54,15 +54,44 @@ export function focusShortcutSearchInput(root?: ParentNode | null): boolean {
   return true
 }
 
+export interface ShortcutSearchOptions {
+  /** Ignore `/` when the event target lies inside a matching ancestor (e.g. ARIA composite widgets). */
+  readonly ignoreTargetSelector?: string
+  /** Allow `Shift` alongside `/` (for keyboard layouts where `/` requires Shift). Defaults to false. */
+  readonly allowShift?: boolean
+  /** CSS selector identifying blocking modal dialogs. Defaults to `[role="dialog"], [aria-modal="true"], dialog[open]`. */
+  readonly dialogSelector?: string
+}
+
+function isSlashModifierAllowed(event: KeyboardEvent, allowShift: boolean): boolean {
+  if (!allowShift) return isUnmodifiedKeyDown(event)
+  return !event.defaultPrevented && !isImeComposing(event)
+    && !event.altKey && !event.ctrlKey && !event.metaKey
+}
+
 /** Listens on `window` for unmodified `/` outside inputs/IME/dialogs and focuses the view's search input. */
-export function useShortcutSearchTarget(rootRef: RefObject<HTMLElement | null>): void {
+export function useShortcutSearchTarget(
+  rootRef: RefObject<HTMLElement | null>,
+  enabled = true,
+  options?: ShortcutSearchOptions,
+): void {
+  const ignoreTargetSelector = options?.ignoreTargetSelector
+  const allowShift = options?.allowShift === true
+  const dialogSelector = options?.dialogSelector ?? OPEN_DIALOG_SELECTOR
   useEffect(() => {
-    if (typeof window === 'undefined') return
+    if (!enabled || typeof window === 'undefined') return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== '/') return
-      if (!isUnmodifiedKeyDown(event)) return
+      if (!isSlashModifierAllowed(event, allowShift)) return
       if (isEditableTarget(event.target)) return
-      if (typeof document !== 'undefined' && document.querySelector(OPEN_DIALOG_SELECTOR) !== null) return
+      if (
+        ignoreTargetSelector !== undefined
+        && event.target instanceof Element
+        && event.target.closest(ignoreTargetSelector) !== null
+      ) {
+        return
+      }
+      if (typeof document !== 'undefined' && document.querySelector(dialogSelector) !== null) return
       const root = rootRef.current
       if (!root) return
       const target = findShortcutSearchInput(root)
@@ -72,5 +101,38 @@ export function useShortcutSearchTarget(rootRef: RefObject<HTMLElement | null>):
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [rootRef])
+  }, [rootRef, enabled, ignoreTargetSelector, allowShift, dialogSelector])
+}
+
+/** Listens on `window` for unmodified `/` outside inputs/IME/dialogs and focuses a direct input ref. */
+export function useShortcutSearchInput(
+  inputRef: RefObject<HTMLInputElement | null>,
+  enabled = true,
+  options?: ShortcutSearchOptions,
+): void {
+  const ignoreTargetSelector = options?.ignoreTargetSelector
+  const allowShift = options?.allowShift === true
+  const dialogSelector = options?.dialogSelector ?? OPEN_DIALOG_SELECTOR
+  useEffect(() => {
+    if (!enabled || typeof window === 'undefined') return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== '/') return
+      if (!isSlashModifierAllowed(event, allowShift)) return
+      if (isEditableTarget(event.target)) return
+      if (
+        ignoreTargetSelector !== undefined
+        && event.target instanceof Element
+        && event.target.closest(ignoreTargetSelector) !== null
+      ) {
+        return
+      }
+      if (typeof document !== 'undefined' && document.querySelector(dialogSelector) !== null) return
+      const target = inputRef.current
+      if (!target || isDisabledOrHiddenSearchTarget(target)) return
+      event.preventDefault()
+      focusAndSelect(target)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [inputRef, enabled, ignoreTargetSelector, allowShift, dialogSelector])
 }

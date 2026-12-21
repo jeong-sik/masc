@@ -74,32 +74,12 @@ import {
   type WikiSource,
   type WorkspaceViewProps,
 } from './types'
-import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { isImeComposing } from '../../lib/keyboard'
+import { listNavDelta as sharedListNavDelta } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 
-const KBD_INTERACTIVE_ENTER_SELECTOR =
-  'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'
-const KBD_NAV_CONTAINER_SELECTOR =
-  '[role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], [role="dialog"], dialog[open], [aria-modal="true"]'
-
 function listNavDelta(event: KeyboardEvent): -1 | 1 | 'home' | 'end' | 'enter' | null {
-  if (event.defaultPrevented || isImeComposing(event)) return null
-  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null
-  if (isEditableTarget(event.target)) return null
-  if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) {
-    return null
-  }
-  if (event.target instanceof Element && event.target.closest(KBD_NAV_CONTAINER_SELECTOR)) return null
-  const inVlist = event.target instanceof Element && Boolean(event.target.closest('.vlist'))
-  if (event.code === 'KeyJ' || event.key === 'j' || (!inVlist && event.key === 'ArrowDown')) return 1
-  if (event.code === 'KeyK' || event.key === 'k' || (!inVlist && event.key === 'ArrowUp')) return -1
-  if (!inVlist && event.key === 'Home') return 'home'
-  if (!inVlist && event.key === 'End') return 'end'
-  if (event.key === 'Enter') {
-    if (event.target instanceof Element && event.target.closest(KBD_INTERACTIVE_ENTER_SELECTOR)) return null
-    return 'enter'
-  }
-  return null
+  return sharedListNavDelta(event, { arrows: 'outside-vlist', homeEnd: 'outside-vlist' })
 }
 import { ErrorBoundary } from '../../components/common/error-boundary'
 import { WikiLintPanel, wikiTabLintQuery } from './wiki-lint-panel'

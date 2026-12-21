@@ -12,7 +12,11 @@
  */
 
 import { html } from '../../lib/html'
-import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape } from '../../lib/keyboard'
+import {
+  KBD_INTERACTIVE_ENTER_SELECTOR,
+  shouldIgnoreListShortcut as shouldIgnoreSharedListShortcut,
+} from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { fetchKeeperRosterNamesGql } from '../../api/keeper-roster-names'
@@ -142,20 +146,8 @@ import { followReads, noticeNamesFor } from '../../core/observer-notice'
 
 type ToolsSubSection = 'catalog' | 'quality' | 'skills' | 'connectors' | 'oauth' | 'clients'
 
-const KBD_NAV_CONTAINER_SELECTOR =
-  '[role="tablist"], [role="toolbar"], [role="menu"], [role="listbox"], [role="radiogroup"]'
-const KBD_INTERACTIVE_ENTER_SELECTOR =
-  'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'
-
 function shouldIgnoreListShortcut(event: KeyboardEvent): boolean {
-  if (event.defaultPrevented || isImeComposing(event)) return true
-  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return true
-  if (isEditableTarget(event.target)) return true
-  if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) {
-    return true
-  }
-  if (event.target instanceof Element && event.target.closest(KBD_NAV_CONTAINER_SELECTOR)) return true
-  return false
+  return shouldIgnoreSharedListShortcut(event, { extraContainerSelector: '[role="toolbar"]' })
 }
 
 const GATE_CONNECTORS_KEY = 'runtime:gate-connectors'

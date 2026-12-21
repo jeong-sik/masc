@@ -2,12 +2,44 @@ import { html } from './html'
 import { act, render } from '@testing-library/react'
 import { useRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { focusShortcutSearchInput, useShortcutSearchTarget } from './shortcut-search'
+import { focusShortcutSearchInput, useShortcutSearchInput, useShortcutSearchTarget } from './shortcut-search'
 
-function SearchFixture(props: { readonly children?: unknown }) {
+function SearchFixture(props: {
+  readonly children?: unknown
+  readonly enabled?: boolean
+  readonly ignoreTargetSelector?: string
+}) {
   const rootRef = useRef<HTMLDivElement>(null)
-  useShortcutSearchTarget(rootRef)
+  useShortcutSearchTarget(
+    rootRef,
+    props.enabled ?? true,
+    props.ignoreTargetSelector ? { ignoreTargetSelector: props.ignoreTargetSelector } : undefined,
+  )
   return html`<div ref=${rootRef} data-testid="shortcut-root">${props.children}</div>`
+}
+
+function InputFixture(props: {
+  readonly enabled?: boolean
+  readonly disabled?: boolean
+  readonly ignoreTargetSelector?: string
+  readonly allowShift?: boolean
+  readonly dialogSelector?: string
+}) {
+  const inputRef = useRef<HTMLInputElement>(null)
+  const options = props.ignoreTargetSelector !== undefined || props.allowShift !== undefined || props.dialogSelector !== undefined
+    ? {
+        ignoreTargetSelector: props.ignoreTargetSelector,
+        allowShift: props.allowShift,
+        dialogSelector: props.dialogSelector,
+      }
+    : undefined
+  useShortcutSearchInput(inputRef, props.enabled ?? true, options)
+  return html`
+    <div>
+      <div role="menu"><button type="button" data-testid="menu-item">Item</button></div>
+      <input ref=${inputRef} type="search" disabled=${props.disabled} data-testid="direct-input" defaultValue="abc" />
+    </div>
+  `
 }
 
 describe('lib/shortcut-search', () => {
@@ -147,5 +179,77 @@ describe('lib/shortcut-search', () => {
     container.appendChild(outside)
     expect(focusShortcutSearchInput()).toBe(true)
     expect(document.activeElement).toBe(outside)
+  })
+
+  it('respects enabled transitions and ignoreTargetSelector on useShortcutSearchTarget and useShortcutSearchInput', () => {
+    act(() => {
+      render(html`<${SearchFixture} enabled=${false}><input type="search" data-shortcut-search="true" data-testid="gated" /><//>`, { container })
+    })
+    const gated = container.querySelector<HTMLInputElement>('[data-testid="gated"]')!
+    const whileDisabled = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+    act(() => { window.dispatchEvent(whileDisabled) })
+    expect(whileDisabled.defaultPrevented).toBe(false)
+    expect(document.activeElement).not.toBe(gated)
+
+    act(() => {
+      render(html`<${SearchFixture} enabled=${true}><input type="search" data-shortcut-search="true" data-testid="gated" /><//>`, { container })
+    })
+    const afterEnable = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+    act(() => { window.dispatchEvent(afterEnable) })
+    expect(afterEnable.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(gated)
+
+    act(() => {
+      render(html`<${InputFixture} enabled=${true} ignoreTargetSelector="[role='menu']" />`, { container })
+    })
+    const menuItem = container.querySelector<HTMLButtonElement>('[data-testid="menu-item"]')!
+    const directInput = container.querySelector<HTMLInputElement>('[data-testid="direct-input"]')!
+    menuItem.focus()
+    const inMenu = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+    act(() => { menuItem.dispatchEvent(inMenu) })
+    expect(inMenu.defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(menuItem)
+
+    menuItem.blur()
+    const direct = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+    act(() => { window.dispatchEvent(direct) })
+    expect(direct.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(directInput)
+
+    // Disabled input ref does not consume "/"
+    act(() => {
+      render(html`<${InputFixture} enabled=${true} disabled=${true} />`, { container })
+    })
+    const onDisabledInput = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+    act(() => { window.dispatchEvent(onDisabledInput) })
+    expect(onDisabledInput.defaultPrevented).toBe(false)
+  })
+
+  it('supports allowShift and custom dialogSelector options without altering default guards', () => {
+    // Default ignores Shift+/ and blocks on plain [role="dialog"]
+    act(() => {
+      render(html`<${InputFixture} enabled=${true} />`, { container })
+    })
+    const directInput = container.querySelector<HTMLInputElement>('[data-testid="direct-input"]')!
+    const shiftDefault = new KeyboardEvent('keydown', { key: '/', shiftKey: true, bubbles: true, cancelable: true })
+    act(() => { window.dispatchEvent(shiftDefault) })
+    expect(shiftDefault.defaultPrevented).toBe(false)
+    expect(document.activeElement).not.toBe(directInput)
+
+    // With allowShift: true and modal-only dialogSelector, Shift+/ focuses even when non-modal role="dialog" exists
+    const plainDialog = document.createElement('div')
+    plainDialog.setAttribute('role', 'dialog')
+    document.body.appendChild(plainDialog)
+    try {
+      act(() => {
+        render(html`<${InputFixture} enabled=${true} allowShift=${true} dialogSelector="[aria-modal='true'], dialog[open]" />`, { container })
+      })
+      const shiftAllowed = new KeyboardEvent('keydown', { key: '/', shiftKey: true, bubbles: true, cancelable: true })
+      act(() => { window.dispatchEvent(shiftAllowed) })
+      expect(shiftAllowed.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(directInput)
+    } finally {
+      plainDialog.remove()
+    }
   })
 })

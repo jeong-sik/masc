@@ -56,6 +56,7 @@ import {
 } from '../../core/auth'
 import { markViewSnapshot } from '../../core/observer'
 import {
+  isColorPreservingArtifactPreview,
   prepareArtifactHtmlPreview,
   readArtifactFoundationTheme,
   readDashboardStyleNonce,
@@ -637,6 +638,10 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       : null),
     [rawHtmlPreviewSource, foundationTheme, styleNonce],
   )
+  const preparedHtmlColorPreserving = useMemo(
+    () => (preparedHtmlSrcDoc !== null ? isColorPreservingArtifactPreview(preparedHtmlSrcDoc) : false),
+    [preparedHtmlSrcDoc],
+  )
 
   // An HTML download is the page the preview shows: foundation styles, synthesized
   // charts and inlined images, so it reads the same when opened from disk. It carries
@@ -668,6 +673,9 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       `
     }
     const srcDoc = preparedHtmlSrcDoc ?? prepareArtifactHtmlPreview(current.content, foundationTheme, styleNonce)
+    const isColorPreserving = preparedHtmlSrcDoc !== null
+      ? preparedHtmlColorPreserving
+      : isColorPreservingArtifactPreview(srcDoc)
     const warningParts: string[] = []
     if (activeHtmlHydration?.kind === 'ready') {
       if (activeHtmlHydration.result.failedCount > 0) {
@@ -687,6 +695,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       `}
       <iframe
         className="kn-artifact-frame"
+        data-color-preserving=${isColorPreserving ? 'true' : undefined}
         sandbox=""
         srcDoc=${srcDoc}
         title=${`Sandboxed HTML Artifact: ${current.artifact.title}`}

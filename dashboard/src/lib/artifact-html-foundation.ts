@@ -95,8 +95,253 @@ const CSS_CUSTOM_PROP_DECL_RE = /(?:^|[;{\s])(--[a-zA-Z0-9_-]+)\s*:/g
 
 const CSS_VAR_REF_RE = /(?:^|[^a-zA-Z0-9_-])var\(\s*(--[a-zA-Z0-9_-]+)\s*(?=[,)])/gi
 
-const AUTHOR_COLOR_CSS_RE =
-  /(?:^|[;{\s])(?:color|background(?:-color|-image)?|color-scheme)\s*:/i
+const AUTHOR_COLOR_DECL_RE =
+  /(?:^|[;{\s])(?:color|background(?:-color|-image)?|color-scheme)\s*:\s*([^;{}]+)/gi
+
+const NEUTRAL_COLOR_CSS_KEYWORDS = new Set([
+  'inherit',
+  'currentcolor',
+  'transparent',
+  'initial',
+  'unset',
+  'revert',
+  'revert-layer',
+])
+
+const DARK_SVG_TEXT_NAMED_COLORS = new Set(['black'])
+
+const DARK_SVG_TEXT_HEX_COLORS = new Set([
+  '#000',
+  '#000000',
+  '#111',
+  '#111111',
+  '#111827',
+  '#0f172a',
+  '#1e293b',
+  '#1f2937',
+  '#222',
+  '#222222',
+  '#333',
+  '#333333',
+])
+
+const LIGHT_NAMED_COLORS = new Set([
+  'white',
+  'ivory',
+  'snow',
+  'linen',
+  'beige',
+  'whitesmoke',
+  'ghostwhite',
+  'aliceblue',
+  'floralwhite',
+  'seashell',
+  'oldlace',
+  'mintcream',
+  'honeydew',
+  'azure',
+  'cornsilk',
+  'lavender',
+  'lightgray',
+  'lightgrey',
+  'silver',
+  'gainsboro',
+])
+
+const RGB_FUNC_RE = /rgba?\(\s*([^)]+)\)/gi
+const HEX_COLOR_RE = /#([0-9a-f]{3,8})\b/gi
+const LIGHT_BG_STYLE_DECL_RE = /(?:^|;)\s*(?:background(?:-color)?|fill)\s*:\s*([^;]+)/gi
+const SVG_BACKDROP_EXCLUDE_SELECTOR = 'defs, clipPath, mask, pattern, symbol'
+
+function hasAuthorColorCss(css: string): boolean {
+  AUTHOR_COLOR_DECL_RE.lastIndex = 0
+  for (let match = AUTHOR_COLOR_DECL_RE.exec(css); match !== null; match = AUTHOR_COLOR_DECL_RE.exec(css)) {
+    const value = (match[1] ?? '').replace(/!important\s*$/i, '').trim().toLowerCase()
+    if (!value) continue
+    const tokens = value.split(/\s+/)
+    if (tokens.some((tok) => !NEUTRAL_COLOR_CSS_KEYWORDS.has(tok))) {
+      return true
+    }
+  }
+  return false
+}
+
+function parseRgbChannel(raw: string): number | null {
+  const token = raw.trim()
+  if (token.endsWith('%')) {
+    const pct = Number.parseFloat(token.slice(0, -1))
+    return Number.isFinite(pct) ? Math.max(0, Math.min(255, (pct / 100) * 255)) : null
+  }
+  const num = Number.parseFloat(token)
+  return Number.isFinite(num) ? Math.max(0, Math.min(255, num)) : null
+}
+
+function parseRgbTuple(rawArgs: string): readonly [number, number, number, number] | null {
+  const [colorPart, slashAlpha] = rawArgs.split('/')
+  const parts = (colorPart ?? '').trim().split(/[\s,]+/).filter(Boolean)
+  if (parts.length < 3) return null
+  const r = parseRgbChannel(parts[0]!)
+  const g = parseRgbChannel(parts[1]!)
+  const b = parseRgbChannel(parts[2]!)
+  if (r === null || g === null || b === null) return null
+  let alpha = 1
+  const rawAlpha = slashAlpha !== undefined ? slashAlpha.trim() : parts[3]
+  if (rawAlpha !== undefined) {
+    const parsed = rawAlpha.endsWith('%')
+      ? Number.parseFloat(rawAlpha.slice(0, -1)) / 100
+      : Number.parseFloat(rawAlpha)
+    if (Number.isFinite(parsed)) alpha = parsed
+  }
+  return [r, g, b, alpha]
+}
+
+function parseHexTuple(hex: string): readonly [number, number, number, number] | null {
+  if (hex.length === 3 || hex.length === 4) {
+    const r = Number.parseInt(hex[0]! + hex[0]!, 16)
+    const g = Number.parseInt(hex[1]! + hex[1]!, 16)
+    const b = Number.parseInt(hex[2]! + hex[2]!, 16)
+    const a = hex.length === 4 ? Number.parseInt(hex[3]! + hex[3]!, 16) / 255 : 1
+    return [r, g, b, a]
+  }
+  if (hex.length === 6 || hex.length === 8) {
+    const r = Number.parseInt(hex.slice(0, 2), 16)
+    const g = Number.parseInt(hex.slice(2, 4), 16)
+    const b = Number.parseInt(hex.slice(4, 6), 16)
+    const a = hex.length === 8 ? Number.parseInt(hex.slice(6, 8), 16) / 255 : 1
+    return [r, g, b, a]
+  }
+  return null
+}
+
+function isLightTuple(tuple: readonly [number, number, number, number]): boolean {
+  const [r, g, b, a] = tuple
+  if (a <= 0.2) return false
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b >= 160
+}
+
+function isLightColorValue(raw: string | null): boolean {
+  if (!raw) return false
+  const value = raw.replace(/!important\s*$/i, '').trim().toLowerCase()
+  if (!value || NEUTRAL_COLOR_CSS_KEYWORDS.has(value) || value === 'none') return false
+
+  HEX_COLOR_RE.lastIndex = 0
+  for (let m = HEX_COLOR_RE.exec(value); m !== null; m = HEX_COLOR_RE.exec(value)) {
+    const tuple = parseHexTuple(m[1]!)
+    if (tuple && isLightTuple(tuple)) return true
+  }
+
+  RGB_FUNC_RE.lastIndex = 0
+  for (let m = RGB_FUNC_RE.exec(value); m !== null; m = RGB_FUNC_RE.exec(value)) {
+    const tuple = parseRgbTuple(m[1]!)
+    if (tuple && isLightTuple(tuple)) return true
+  }
+
+  for (const tok of value.split(/[\s,()]+/)) {
+    if (LIGHT_NAMED_COLORS.has(tok)) return true
+  }
+  return false
+}
+
+function isNearBlackSvgFill(raw: string | null): boolean {
+  if (!raw) return false
+  const normalized = raw.trim().toLowerCase()
+  if (!normalized) return false
+  if (DARK_SVG_TEXT_NAMED_COLORS.has(normalized)) return true
+  if (DARK_SVG_TEXT_HEX_COLORS.has(normalized)) return true
+  const rgbMatch = /^rgba?\(\s*([^)]+)\s*\)$/.exec(normalized)
+  if (!rgbMatch) return false
+  const tuple = parseRgbTuple(rgbMatch[1]!)
+  if (!tuple) return false
+  const [r, g, b, a] = tuple
+  return a > 0.5 && Math.max(r, g, b) <= 60
+}
+
+function getInlineSvgLength(raw: string | null, axisSize: number): number | null {
+  if (!raw) return null
+  const trimmed = raw.trim().toLowerCase()
+  if (trimmed.endsWith('%')) {
+    const pct = Number.parseFloat(trimmed.slice(0, -1))
+    return Number.isFinite(pct) && pct > 0 && axisSize > 0 ? (pct / 100) * axisSize : null
+  }
+  const num = Number.parseFloat(trimmed)
+  return Number.isFinite(num) && num > 0 ? num : null
+}
+
+function readSvgCanvasSize(svg: Element): readonly [number, number] | null {
+  const viewBox = svg.getAttribute('viewBox')
+  if (viewBox) {
+    const nums = viewBox.trim().split(/[\s,]+/).map(Number)
+    if (nums.length === 4 && Number.isFinite(nums[2]) && Number.isFinite(nums[3]) && nums[2]! > 0 && nums[3]! > 0) {
+      return [nums[2]!, nums[3]!]
+    }
+  }
+  const width = getInlineSvgLength(svg.getAttribute('width'), 0)
+  const height = getInlineSvgLength(svg.getAttribute('height'), 0)
+  return width !== null && height !== null ? [width, height] : null
+}
+
+function hasLightInlineStyleBackground(el: Element): boolean {
+  const style = el.getAttribute('style')
+  if (!style) return false
+  LIGHT_BG_STYLE_DECL_RE.lastIndex = 0
+  for (let m = LIGHT_BG_STYLE_DECL_RE.exec(style); m !== null; m = LIGHT_BG_STYLE_DECL_RE.exec(style)) {
+    if (isLightColorValue(m[1] ?? null)) return true
+  }
+  return false
+}
+
+function getInlineStyleProp(el: Element, propName: string): string | null {
+  const style = el.getAttribute('style')
+  if (!style) return null
+  const lowerProp = propName.toLowerCase()
+  for (const decl of style.split(';')) {
+    const colon = decl.indexOf(':')
+    if (colon === -1) continue
+    if (decl.slice(0, colon).trim().toLowerCase() === lowerProp) {
+      return decl.slice(colon + 1).trim()
+    }
+  }
+  return null
+}
+
+function hasExplicitLightBackdrop(svg: Element): boolean {
+  let cur: Element | null = svg
+  while (cur) {
+    if (isLightColorValue(cur.getAttribute('bgcolor'))) return true
+    if (cur === svg && isLightColorValue(cur.getAttribute('fill'))) return true
+    if (hasLightInlineStyleBackground(cur)) return true
+    cur = cur.parentElement
+  }
+
+  const size = readSvgCanvasSize(svg)
+  if (!size) return false
+  const [vbW, vbH] = size
+  const svgArea = vbW * vbH
+  if (!(svgArea > 0)) return false
+
+  for (const rect of svg.querySelectorAll('rect')) {
+    if (rect.closest(SVG_BACKDROP_EXCLUDE_SELECTOR)) continue
+    const w = getInlineSvgLength(rect.getAttribute('width'), vbW)
+    const h = getInlineSvgLength(rect.getAttribute('height'), vbH)
+    if (w === null || h === null) continue
+    if ((w * h) / svgArea < 0.5) continue
+    const fill = getInlineStyleProp(rect, 'fill') ?? rect.getAttribute('fill')
+    if (isLightColorValue(fill)) return true
+  }
+  return false
+}
+
+function rescueDarkThemeSvgTextContrast(doc: Document): void {
+  for (const svg of doc.querySelectorAll('svg')) {
+    if (isInsideSynthesizedChart(svg)) continue
+    if (hasExplicitLightBackdrop(svg)) continue
+    for (const el of svg.querySelectorAll('text, tspan')) {
+      if (isNearBlackSvgFill(el.getAttribute('fill'))) {
+        el.setAttribute('fill', 'var(--fg-1)')
+      }
+    }
+  }
+}
 
 const NON_HARDCODED_SVG_PAINT_VALUES = new Set([
   'none',
@@ -286,7 +531,7 @@ function hasAuthorColorStyling(doc: Document, authorCssChunks: readonly string[]
   }
 
   for (const css of authorCssChunks) {
-    if (AUTHOR_COLOR_CSS_RE.test(css)) {
+    if (hasAuthorColorCss(css)) {
       return true
     }
   }
@@ -1533,6 +1778,24 @@ function serializeDocument(doc: Document, htmlEl: HTMLElement): string {
 }
 
 /**
+ * Returns true when a prepared HTML preview was emitted in color-preserving mode
+ * (no `color-scheme:` declaration inside the injected foundation `<style>` block).
+ */
+export function isColorPreservingArtifactPreview(preparedHtml: string): boolean {
+  if (!preparedHtml) return false
+  if (typeof DOMParser !== 'undefined') {
+    const parsed = new DOMParser().parseFromString(preparedHtml, 'text/html')
+    const foundation = parsed.head?.querySelector(`style[${FOUNDATION_STYLE_ATTR}]`)
+      ?? parsed.querySelector(`style[${FOUNDATION_STYLE_ATTR}]`)
+    if (!foundation) return false
+    return !/color-scheme\s*:/i.test(foundation.textContent ?? '')
+  }
+  const match = /<style\b[^>]*\bdata-masc-artifact-foundation\b[^>]*>([\s\S]*?)<\/style>/i.exec(preparedHtml)
+  if (!match) return false
+  return !/color-scheme\s*:/i.test(match[1] ?? '')
+}
+
+/**
  * The document an HTML artifact preview shows: the foundation sheet and
  * synthesized charts added to `rawHtml`. With `styleNonce`, every `<style>`
  * carries it, as the dashboard page's policy requires of a preview; a
@@ -1584,6 +1847,9 @@ export function prepareArtifactHtmlPreview(
   }
 
   enhanceMascChartFigures(parsed)
+  if (applyElementTheme && activeTheme.colorScheme === 'dark') {
+    rescueDarkThemeSvgTextContrast(parsed)
+  }
   if (styleNonce !== undefined) applyStyleNonce(parsed, styleNonce)
 
   return serializeDocument(parsed, htmlEl)

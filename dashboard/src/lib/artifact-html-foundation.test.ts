@@ -2,6 +2,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  isColorPreservingArtifactPreview,
   parseMascChartTable,
   prepareArtifactHtmlPreview,
   readArtifactFoundationTheme,
@@ -233,6 +234,7 @@ describe('prepareArtifactHtmlPreview foundation injection', () => {
     const once = prepareArtifactHtmlPreview(raw, darkTheme)
     const twice = prepareArtifactHtmlPreview(once, darkTheme)
     expect(twice).toBe(once)
+    expect(isColorPreservingArtifactPreview(once)).toBe(true)
 
     const parsed = new DOMParser().parseFromString(once, 'text/html')
     const foundationCss = parsed.head.querySelector('style[data-masc-artifact-foundation]')?.textContent ?? ''
@@ -240,6 +242,121 @@ describe('prepareArtifactHtmlPreview foundation injection', () => {
     expect(foundationCss).not.toMatch(
       /:where\([^)]*\)\s*\{[^}]*\b(?:background|color|border-color|color-scheme)\s*:/i,
     )
+  })
+
+  it('treats inherit/currentColor/transparent-only CSS as theme-eligible while keeping concrete author palettes color-preserving', () => {
+    const darkTheme = readArtifactFoundationTheme(document.documentElement)
+    const neutralRaw = `<!DOCTYPE html><html><head><style>
+      body { color: inherit; background: inherit; }
+      .box { border: 1px solid currentColor; background-color: transparent; }
+    </style></head><body><div class="box"><p>Neutral</p></div></body></html>`
+    const out = prepareArtifactHtmlPreview(neutralRaw, darkTheme)
+    expect(isColorPreservingArtifactPreview(out)).toBe(false)
+    expect(out).toContain('color-scheme: dark;')
+    expect(prepareArtifactHtmlPreview(out, darkTheme)).toBe(out)
+
+    const concreteCases = [
+      '<style>body { color: teal }</style><p>Named</p>',
+      '<style>body { background-color: rgb(255, 255, 255) }</style><p>RGB</p>',
+      '<style>body { background: oklch(0.98 0.01 80) }</style><p>OKLCH</p>',
+      '<style>body { color: inherit; background: #fff }</style><p>Mixed</p>',
+    ]
+    for (const raw of concreteCases) {
+      const preserved = prepareArtifactHtmlPreview(raw, darkTheme)
+      expect(isColorPreservingArtifactPreview(preserved), raw).toBe(true)
+    }
+  })
+
+  it('emits presentation-attribute-safe SVG defaults for Rocq-style and fill="none" diagrams without overriding explicit fills', () => {
+    const darkTheme = readArtifactFoundationTheme(document.documentElement)
+    const lightTheme = { ...darkTheme, colorScheme: 'light' as const, tokens: {} }
+    const rocqRaw = `<!DOCTYPE html><html><body>
+      <svg viewBox="0 0 320 120">
+        <circle cx="80" cy="60" r="40" fill="none" stroke="currentColor" stroke-width="2"/>
+        <text x="80" y="64" text-anchor="middle">leR: 왼쪽에서 오른쪽으로 이어져요</text>
+      </svg>
+      <figure data-masc-chart="bar">
+        <figcaption>분포</figcaption>
+        <table>
+          <tr><th>항목</th><th>값</th></tr>
+          <tr><td>짝</td><td>3</td></tr>
+          <tr><td>홀</td><td>2</td></tr>
+        </table>
+      </figure>
+    </body></html>`
+
+    for (const theme of [darkTheme, lightTheme]) {
+      const out = prepareArtifactHtmlPreview(rocqRaw, theme)
+      const parsed = new DOMParser().parseFromString(out, 'text/html')
+      const foundationCss = parsed.head.querySelector('style[data-masc-artifact-foundation]')?.textContent ?? ''
+
+      expect(isColorPreservingArtifactPreview(out)).toBe(false)
+      expect(foundationCss).not.toMatch(/:where\(svg\s+text\)\s*\{/)
+      expect(foundationCss).toContain(':where(svg:not([fill]))')
+      expect(foundationCss).toContain('fill: currentColor;')
+      expect(
+        foundationCss,
+      ).toContain(':where(svg[fill="none" i] :is(text, tspan):not([fill]):not([fill]:not([fill="none" i]) *))')
+
+      const chartTick = Array.from(parsed.querySelectorAll('svg[data-masc-chart-preview="bar"] text'))
+        .find((el) => el.getAttribute('fill') === 'var(--fg-3)')
+      expect(chartTick).not.toBeUndefined()
+      expect(prepareArtifactHtmlPreview(out, theme)).toBe(out)
+    }
+
+    const fillNoneRaw = `<!DOCTYPE html><html><body>
+      <svg fill="none" stroke="currentColor" viewBox="0 0 200 80">
+        <text x="10" y="24" stroke="none">Label</text>
+        <g fill="var(--brass-1)"><text x="10" y="54">Accent</text></g>
+      </svg>
+    </body></html>`
+    const fillNoneOut = prepareArtifactHtmlPreview(fillNoneRaw, darkTheme)
+    const fillNoneDoc = new DOMParser().parseFromString(fillNoneOut, 'text/html')
+    const plainText = fillNoneDoc.querySelector('svg > text')!
+    const accentText = fillNoneDoc.querySelector('svg > g > text')!
+    expect(plainText.getAttribute('fill')).toBeNull()
+    expect(accentText.getAttribute('fill')).toBeNull()
+    expect(accentText.parentElement?.getAttribute('fill')).toBe('var(--brass-1)')
+    expect(isColorPreservingArtifactPreview(fillNoneOut)).toBe(false)
+  })
+
+  it('rescues hardcoded near-black SVG text in dark theme, preserves light backdrops, and stays idempotent', () => {
+    const darkTheme = readArtifactFoundationTheme(document.documentElement)
+    const lightTheme = { ...darkTheme, colorScheme: 'light' as const, tokens: {} }
+    const raw = `<!DOCTYPE html><html data-masc-foundation="on"><body>
+      <svg id="bare" viewBox="0 0 200 80">
+        <text id="hex" x="10" y="20" fill="#111827">Hex</text>
+        <text id="named" x="10" y="40" fill="black">Named</text>
+        <text id="rgb" x="10" y="60" fill="rgb(15, 23, 42)"><tspan id="sp" fill="#333333">RGB</tspan></text>
+      </svg>
+      <svg id="light-rect" viewBox="0 0 200 100">
+        <rect x="0" y="0" width="200" height="100" fill="#ffffff"/>
+        <text id="on-white" x="10" y="50" fill="#111827">Keep dark</text>
+      </svg>
+      <div style="background: #f8fafc">
+        <svg id="light-ancestor" viewBox="0 0 100 60">
+          <text id="on-ancestor" x="10" y="30" fill="#222">Keep ancestor</text>
+        </svg>
+      </div>
+    </body></html>`
+
+    const darkOnce = prepareArtifactHtmlPreview(raw, darkTheme)
+    const darkTwice = prepareArtifactHtmlPreview(darkOnce, darkTheme)
+    expect(darkTwice).toBe(darkOnce)
+
+    const darkDoc = new DOMParser().parseFromString(darkOnce, 'text/html')
+    expect(darkDoc.querySelector('#hex')?.getAttribute('fill')).toBe('var(--fg-1)')
+    expect(darkDoc.querySelector('#named')?.getAttribute('fill')).toBe('var(--fg-1)')
+    expect(darkDoc.querySelector('#rgb')?.getAttribute('fill')).toBe('var(--fg-1)')
+    expect(darkDoc.querySelector('#sp')?.getAttribute('fill')).toBe('var(--fg-1)')
+    expect(darkDoc.querySelector('#on-white')?.getAttribute('fill')).toBe('#111827')
+    expect(darkDoc.querySelector('#on-ancestor')?.getAttribute('fill')).toBe('#222')
+
+    const lightOut = prepareArtifactHtmlPreview(raw, lightTheme)
+    const lightDoc = new DOMParser().parseFromString(lightOut, 'text/html')
+    expect(lightDoc.querySelector('#hex')?.getAttribute('fill')).toBe('#111827')
+    expect(lightDoc.querySelector('#named')?.getAttribute('fill')).toBe('black')
+    expect(lightDoc.querySelector('#rgb')?.getAttribute('fill')).toBe('rgb(15, 23, 42)')
   })
 })
 

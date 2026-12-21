@@ -718,6 +718,10 @@
   background: var(--bg-0);
 }
 
+.kn-artifact-frame[data-color-preserving="true"] {
+  background: oklch(0.985 0.004 80);
+}
+
 /* CAS Conflict Diff & Side-by-Side Conflict Inspector */
 .kn-diff-box {
   margin: 0;

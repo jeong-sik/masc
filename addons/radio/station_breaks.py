@@ -244,7 +244,7 @@ class StationBreaks:
     def scheduled(self, channel: str, now: float, tz, *, music: bool) -> Iterator[StationClip]:
         """Calendar and suspension checks only. The caller decides whether a cache repair is allowed."""
         for clip in self.music if music else self.short:
-            if self.suspended and not (not music and clip.rotation.evergreen_notice):
+            if self.suspended and (music or not clip.rotation.evergreen_notice):
                 continue
             if clip.rotation.eligible(channel, now, tz, clip.duration):
                 yield clip
@@ -269,6 +269,28 @@ class StationBreaks:
                     preferred: StationClip | None = None) -> StationClip | None:
         valid = [clip for clip in spots if self.available(clip.filename)]
         return self._rotate(channel, False, valid, preferred) if valid else None
+
+    def notices(self, channel: str, now: float, tz, *, remaining: float | None = None,
+                recent: Collection[str] | None = None, opening: TimedOpening | None = None,
+                allow_cut: bool = False, observe: bool = False) -> Iterator[StationClip]:
+        """Whole notices first. Only at a programme cut may the shortest evergreen ID be shortened."""
+        supply = self.can_supply if observe else self.available
+        shortest = None
+        found = False
+        for clip in self.scheduled(channel, now, tz, music=False):
+            if clip.rotation.minute is not None or (recent and clip.filename in recent):
+                continue
+            if opening and not opening.reachable(channel, now + clip.duration, tz):
+                continue
+            if remaining is None or clip.duration <= remaining:
+                if supply(clip.filename):
+                    found = True
+                    yield clip
+            elif (allow_cut and not found and clip.rotation.evergreen_notice
+                  and (shortest is None or clip.duration < shortest.duration) and supply(clip.filename)):
+                shortest = clip
+        if not found and shortest is not None:
+            yield shortest
 
     def next_timed_at(self, channel: str, after: float, tz, window: int) -> float | None:
         """The next hourly minute, later than `after`, at which a timed spot may air here."""
@@ -319,36 +341,11 @@ class StationBreaks:
                recent_notices: set[str] | None = None,
                played_at: Callable[[float], frozenset[str]] | None = None, held: frozenset[str] | None = None,
                opening: TimedOpening | None = None, for_start: bool = False) -> StationClip | None:
-        valid = []
-        for clip in self.scheduled(channel, now, tz, music=music):
-            if clip.rotation.minute is not None:
-                continue
-            if not music and recent_notices and clip.filename in recent_notices:
-                continue
-            if not self.available(clip.filename):
-                continue
-            if opening and not opening.reachable(channel, now + clip.duration, tz):
-                continue
-            # A live reservation outlasts midnight on a continuous programme.
-            if music and remaining is not None and clip.duration > remaining:
-                continue
-            if music and held and clip.original_sha256 in held:
-                continue
-            if music and played_at:
-                # The first note can cross midnight or the end of a cooldown.
-                played = played_at(now + clip.music_after)
-                if clip.filename in played or clip.original_sha256 in played:
-                    continue
-            valid.append(clip)
-        if remaining is not None:
-            # Only an evergreen ID may be shortened at the exact programme cut.
-            fitting = [c for c in valid if c.duration <= remaining]
-            if not fitting and not music:
-                fitting = sorted((c for c in valid if c.rotation.evergreen_notice), key=lambda c: c.duration)[:1]
-            valid = fitting
-        if not valid:
-            return None
         if not music:
+            valid = list(self.notices(channel, now, tz, remaining=remaining, recent=recent_notices,
+                                      opening=opening, allow_cut=True))
+            if not valid:
+                return None
             order = self._notices(channel, retry=for_start)
             choices = [c for c in valid if c.filename not in order]
             if not choices:
@@ -358,7 +355,23 @@ class StationBreaks:
                 oldest = [by_name[name] for name in order if name in by_name]
                 choices = oldest[:2] if len(oldest) > 2 else oldest[:1]
             return preferred if preferred in choices else secrets.choice(choices)
-        return self._rotate(channel, True, valid, preferred)
+        valid = []
+        for clip in self.scheduled(channel, now, tz, music=True):
+            if clip.rotation.minute is not None or (remaining is not None and clip.duration > remaining):
+                continue
+            if opening and not opening.reachable(channel, now + clip.duration, tz):
+                continue
+            if held and clip.original_sha256 in held:
+                continue
+            if not self.available(clip.filename):
+                continue
+            if played_at:
+                # The first note can cross midnight or the end of a cooldown.
+                played = played_at(now + clip.music_after)
+                if clip.filename in played or clip.original_sha256 in played:
+                    continue
+            valid.append(clip)
+        return self._rotate(channel, True, valid, preferred) if valid else None
 
     def _rotate(self, channel: str, music: bool, valid: list[StationClip],
                 preferred: StationClip | None) -> StationClip:

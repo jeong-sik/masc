@@ -198,10 +198,11 @@ def _candidate(air: AirEngine, ch: ChannelConfig, st: StationConfig, key: str | 
     until = slot_end if ch.shows else None
     window = None
     if host and key and seg["thread_id"] and not seg["is_panel"]:
-        window = air._panel_window(ch, st, seg, host, key, now, slot_end, skipped=skipped).seconds or None
-        if window is not None and not air._answer_ready(seg, ch, key, now, now, slot_end):
+        window = air._panel_window(ch, st, seg, host, key, now, slot_end,
+                                   skipped=skipped, observe=True).seconds or None
+        if window is not None and not air._answer_ready(seg, ch, key, now, now, slot_end, observe=True):
             return Head.NONE, Panel.NONE, window, True
-    if (air.head_cut(seg, ch, key, now, slot_end, slot_start) is not None
+    if (air.head_cut(seg, ch, key, now, slot_end, slot_start, observe=True) is not None
             or air.scripts.start_refused(seg, now, until=until)):
         return None
     head = Head.CONTINUES if _continues(air, seg, now) else Head.READY
@@ -223,11 +224,8 @@ class _Booking:
                                last_slot=self.last, recent=self.recent)
         if any(reel.can_supply(clip.filename) for clip in spots):
             return Occurrence(self.slot, True)
-        for clip in reel.scheduled(ch.id, now, st.tz(), music=False):
-            if (clip.rotation.minute is None and (self.remaining is None or clip.duration <= self.remaining)
-                    and reel.can_supply(clip.filename)):
-                return Occurrence(self.slot, False)
-        return None
+        notices = reel.notices(ch.id, now, st.tz(), remaining=self.remaining, observe=True)
+        return Occurrence(self.slot, False) if any(notices) else None
 
 
 def _booking(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float, slot_end: int, *,
@@ -299,7 +297,7 @@ def _part(air: AirEngine, ch: ChannelConfig, st: StationConfig, show: ShowSlot |
 def _opening(air: AirEngine, ch: ChannelConfig, show: ShowSlot, host: str, slot_start: int, slot_end: int,
              now: float, head: dict | None) -> int | None:
     """The programme's opening music on its own first line, even if a prior programme still has items."""
-    if head is not None and (head["speaker"] != host or head["is_panel"] or not air._voice_ready(head)):
+    if head is not None and (head["speaker"] != host or head["is_panel"] or not air._voice_ready(head, observe=True)):
         return None
     cue = air.music.opening(ch, show, slot_start, slot_end, now, air._programme_tick_at.get(ch.id))
     return math.ceil(cue.seconds) if cue else None

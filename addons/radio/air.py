@@ -1983,7 +1983,7 @@ class AirEngine:
         return (seg["kind"] == SegmentKind.SPOT and seg["speaker"] == "station"
                 and self.store.segment_role(seg["id"]) != "newsroom")
 
-    def _audio_ready(self, segment: dict) -> bool:
+    def _audio_ready(self, segment: dict, *, observe: bool = False) -> bool:
         if segment["kind"] not in (SegmentKind.VOICE, SegmentKind.SPOT):
             return True
         if segment["kind"] == SegmentKind.VOICE and not (segment.get("text") or "").strip():
@@ -1994,7 +1994,7 @@ class AirEngine:
         if name and name.startswith(HandoverTone.PREFIX):
             return HandoverTone.available(self.store.audio_dir, name)
         if name and self.breaks and name in self.breaks.by_filename:
-            return self.breaks.available(name)
+            return self.breaks.can_supply(name) if observe else self.breaks.available(name)
         return bool(name and voice_stamp(self.store.audio_dir, name) is not None)
 
     def current_air(self, ch: ChannelConfig, now: float) -> dict | None:
@@ -2139,8 +2139,8 @@ class AirEngine:
         self._observe_opening_wait(ch.id, queued, now)
         return bool(queued), missed
 
-    def _voice_ready(self, segment: dict) -> bool:
-        return segment["kind"] == SegmentKind.VOICE and self._audio_ready(segment)
+    def _voice_ready(self, segment: dict, *, observe: bool = False) -> bool:
+        return segment["kind"] == SegmentKind.VOICE and self._audio_ready(segment, observe=observe)
 
     @property
     def uses_station_breaks(self) -> bool:
@@ -2313,7 +2313,8 @@ class AirEngine:
         return None
 
     def _panel_window(self, ch: ChannelConfig, st: StationConfig, first: dict, host: str,
-                      key: str, now: float, end: int, *, skipped: Sequence[str] = ()) -> _PanelWindow:
+                      key: str, now: float, end: int, *, skipped: Sequence[str] = (),
+                      observe: bool = False) -> _PanelWindow:
         """Bound the time available before the exchange has to start."""
         if (not (st.panel_buffer_seconds or st.panel_followup_seconds)
                 or not self.prepare_panel or not self.breaks
@@ -2381,7 +2382,7 @@ class AirEngine:
             if self.store.has_pending_request(ch.id, line["id"], songs_only=own_comment):
                 return _PanelWindow()
             source = self.store.get_segment(line["id"])
-            if not source or not self._voice_ready(source):
+            if not source or not self._voice_ready(source, observe=observe):
                 return _PanelWindow()
             if line["is_panel"]:
                 continue
@@ -2492,7 +2493,7 @@ class AirEngine:
         return False
 
     def _answer_ready(self, question: dict, ch: ChannelConfig, key: str | None, now: float,
-                      at: float, end: int) -> bool:
+                      at: float, end: int, *, observe: bool = False) -> bool:
         if not question["thread_id"] or question["is_panel"]:
             return True
         ask = self.store.question_for_segment(question["id"])
@@ -2501,7 +2502,7 @@ class AirEngine:
         if ask["state"] != AskState.ANSWERED or not ask["reply_segment_id"]:
             return False
         reply = self.store.get_segment(ask["reply_segment_id"])
-        if (not reply or reply["status"] != SegmentStatus.QUEUED or not self._voice_ready(reply)
+        if (not reply or reply["status"] != SegmentStatus.QUEUED or not self._voice_ready(reply, observe=observe)
                 or not self._matches_programme(reply, ch, key, now) or not self.scripts.approved_reply(ask, reply)):
             return False
         # The store places an approved answer immediately after its question.
@@ -2569,7 +2570,7 @@ class AirEngine:
         return None, missed_answer
 
     def head_cut(self, seg: dict, ch: ChannelConfig, key: str | None, now: float, end: int,
-                 start: int) -> HeadCut | None:
+                 start: int, *, observe: bool = False) -> HeadCut | None:
         """Why `_next_air` would take this queued item off at `now`. Reads only."""
         stale_notice = self._idle_notice(seg) and (
             (self.stage_active_fn and self.stage_active_fn(ch.id, now))
@@ -2593,15 +2594,15 @@ class AirEngine:
         news = self.store.segment_news(seg["id"])
         if news and not self._news_fits(news, now, seg["duration"], end if ch.shows else None):
             return HeadCut.NEWS
-        if not self._audio_ready(seg):
+        if not self._audio_ready(seg, observe=observe):
             return HeadCut.RECORDING
         if seg["kind"] == SegmentKind.TRACK and (
                 self.store.missing_intro(seg["id"])
-                or (seg["speaker"] == "station" and self.reserve.expired(self, ch, seg, now))):
+                or (seg["speaker"] == "station" and self.reserve.expired(self, ch, seg, now, observe=observe))):
             return HeadCut.TRACK
         # The normal panel lead has elapsed. Never air an unanswered
         # prepared question or turn it into a live invitation by accident.
-        if not self._answer_ready(seg, ch, key, now, now, end):
+        if not self._answer_ready(seg, ch, key, now, now, end, observe=observe):
             return HeadCut.REPLY
         return None
 
@@ -3975,7 +3976,8 @@ class AirEngine:
                                              st.repeat_break_music, st.notice_repeat_seconds, reading=reading,
                                              station_revision=st.revision)
 
-    def _recent_notices(self, ch: ChannelConfig, st: StationConfig, now: float) -> set[str] | None:
+    def _recent_notices(self, ch: ChannelConfig, st: StationConfig, now: float, *,
+                        observe: bool = False) -> set[str] | None:
         """The notices that must not start now."""
         if st.timed_minutes:
             if not self.breaks:
@@ -3984,7 +3986,7 @@ class AirEngine:
             if slot is not None:
                 before = math.nextafter(slot, -math.inf)
                 if (not self.store.recent_notices(ch.id, before) and not self.store.recent_timed_starts(ch.id, before)
-                        and not self.reserve.due_spot(self, ch, now, None)):
+                        and not self.reserve.has_due_spot(self, ch, now, None, observe=observe)):
                     return None
             return {clip.filename for clip in self.breaks.short}
         if st.notice_repeat_seconds:
@@ -4007,18 +4009,21 @@ class AirEngine:
             return False
         # A notice can become eligible again too late to fit before the cut.
         resting = self._recent_notices(ch, st, now) or set()
-        notices = [clip for clip in reel.eligible(ch.id, now, st.tz())
-                   if clip.music_after is None and clip.rotation.minute is None]
-        return bool(notices) and all(clip.filename in resting or clip.duration > lead for clip in notices)
+        found = False
+        for clip in reel.notices(ch.id, now, st.tz()):
+            found = True
+            if clip.filename not in resting and clip.duration <= lead:
+                return False
+        return found
 
     def _notice_on_hold(self, ch: ChannelConfig, st: StationConfig, now: float, end: int, *,
                         opening: TimedOpening | None = None) -> bool:
         # A working reel taking a deliberate pause is not an emergency.
         # An unavailable reel must still be able to use the standby ID.
         reel = self.breaks
-        return bool(st.rests_notices and reel and not reel.suspended and reel.select(
-            ch.id, music=False, remaining=end - now if ch.shows else None, now=now, tz=st.tz(), opening=opening,
-        ))
+        return bool(st.rests_notices and reel and not reel.suspended and any(reel.notices(
+            ch.id, now, st.tz(), remaining=end - now if ch.shows else None, opening=opening, allow_cut=True,
+        )))
 
     def _waiting_for_notice(self, ch: ChannelConfig, now: float) -> bool | None:
         """True during a notice rest, None once a clip is ready but the clock hasn't advanced."""
@@ -4030,8 +4035,8 @@ class AirEngine:
         _, _, end = ch.current_show(now, st.tz())
         if not self._notice_on_hold(ch, st, now, end):
             return False
-        if self.breaks.select(ch.id, music=False, remaining=end - now if ch.shows else None,
-                              now=now, tz=st.tz(), recent_notices=self._recent_notices(ch, st, now)):
+        if any(self.breaks.notices(ch.id, now, st.tz(), remaining=end - now if ch.shows else None,
+                                   recent=self._recent_notices(ch, st, now), allow_cut=True)):
             return None
         return True
 
@@ -4126,8 +4131,7 @@ class AirEngine:
         opening = None
         # The window's notice goes first only if this channel has one that fits now.
         notice_due = (not timed_only and not missed_answer and self._notice_due(ch, st, now)
-                      and reel.select(ch.id, music=False, remaining=left, now=now, tz=tz, preferred=preferred,
-                                      recent_notices=None, for_start=for_start) is not None)
+                      and any(reel.notices(ch.id, now, tz, remaining=left, allow_cut=True)))
         if not pickup and not pending_request and not (queued and self.store.has_queued_news(ch.id)):
             space = self._booking_room(ch, now, slot_end, queued=bool(queued))
             last_slot = self.store.last_station_slot(ch.id)

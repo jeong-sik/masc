@@ -5837,6 +5837,7 @@
 (include stanzas/test_doc_rendition_http_reader.inc)
 (include stanzas/test_media_format.inc)
 (include stanzas/test_media_format_compound.inc)
+(include stanzas/test_candle_exchange_mcp.inc)
 (include stanzas/test_mega_corp_foundation.inc)
 (include stanzas/test_mega_corp_n_plus_1.inc)
 

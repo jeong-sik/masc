@@ -3,12 +3,15 @@ type t = {
   application_id : string;
   token : string;
   initial : Discord_question.initial;
+  parent_channel_id : string option;
 }
 
 module Wire = Connector_choice.Wire
 let ( let* ) = Option.bind
 
-let receive ~application_id ~bot_user_id payload =
+let parent_channel_id t = t.parent_channel_id
+
+let receive ?(parent_of_channel = fun _ -> None) ~application_id ~bot_user_id payload =
   let* interaction_id = Wire.string "id" payload in
   let* token = Wire.string "token" payload in
   let* app = Wire.string "application_id" payload in
@@ -16,7 +19,12 @@ let receive ~application_id ~bot_user_id payload =
   if not (String.equal app application_id && snowflake interaction_id && snowflake app) then None
   else
     let* initial = Discord_question.parse ~bot_user_id payload in
-    Some { interaction_id; application_id; token; initial }
+    let parent_channel_id =
+      match initial with
+      | Defer submission -> parent_of_channel submission.channel_id
+      | Show_modal _ | Refuse -> None
+    in
+    Some { interaction_id; application_id; token; initial; parent_channel_id }
 ;;
 
 let ephemeral text =

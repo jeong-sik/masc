@@ -2713,13 +2713,19 @@ let original_controls post =
   |> List.concat_map (fun row -> member "components" row |> to_list)
 ;;
 
-let discord_payload ?(actor = "123") ?(bot = "333") ?(kind = 3) post data =
-  `Assoc [ "type", `Int kind; "id", `String "444"; "application_id", `String "555"
-         ; "token", `String "fixture"; "channel_id", `String "888"
-         ; "user", `Assoc [ "id", `String actor ]; "data", data
-         ; "message", `Assoc [ "channel_id", `String "888"; "id", `String "777"
-                              ; "author", `Assoc [ "id", `String bot ]
-                              ; "components", `List (Question.components post) ] ]
+let discord_payload ?guild_id ?(actor = "123") ?(bot = "333") ?(kind = 3) post data =
+  let user = `Assoc [ "id", `String actor ] in
+  let identity =
+    match guild_id with
+    | None -> [ "user", user ]
+    | Some guild -> [ "guild_id", `String guild; "member", `Assoc [ "user", user ] ]
+  in
+  `Assoc ([ "type", `Int kind; "id", `String "444"; "application_id", `String "555"
+          ; "token", `String "fixture"; "channel_id", `String "888"; "data", data
+          ; "message", `Assoc [ "channel_id", `String "888"; "id", `String "777"
+                               ; "author", `Assoc [ "id", `String bot ]
+                               ; "components", `List (Question.components post) ] ]
+          @ identity)
 ;;
 
 let press ?(values = []) control =
@@ -2765,6 +2771,22 @@ let test_question_dispatch () =
   check bool "other author" true (refused_question fake)
 ;;
 
+let test_question_before_thread_dispatch () =
+  let gateway = connected_with_policy ~policy:S.Mention_or_thread ~bot_user_id:"333" in
+  let guild = guild_create_frame_with_threads ~threads:[ "887", "500"; "888", "600" ] ~seq:10 in
+  let gateway, pending = S.step gateway ~now_mono:5.0 (S.Frame_received guild) in
+  check bool "bulk thread registration is still queued" true (has_emit_threads_bulk_tracked pending);
+  (* Do not run the queued effects. The interaction fiber can start first. *)
+  let post = question [ "가"; "나" ] in
+  let payload = discord_payload ~guild_id:"G1" post (press (List.hd (original_controls post))) in
+  let frame = dispatch_frame ~event_name:"INTERACTION_CREATE" ~payload ~seq:11 in
+  match S.step gateway ~now_mono:6.0 (S.Frame_received frame) with
+  | _, [ S.Respond_to_interaction interaction ] ->
+    check (option string) "interaction carries this thread's parent" (Some "600")
+      (Discord_interaction.parent_channel_id interaction)
+  | _ -> fail "expected the interaction before the dispatch queue drains"
+;;
+
 let test_question_multi () =
   let labels = [ "가"; "나"; "다" ] in
   let post = question ~multiple:true labels in
@@ -2806,6 +2828,24 @@ let test_question_text () =
   | _ -> fail "missing modal input"
 ;;
 
+let test_question_choice_named_like_write_button () =
+  let write_label =
+    question ~free_text:true [] |> original_controls |> List.hd
+    |> Yojson.Safe.Util.member "label" |> Yojson.Safe.Util.to_string
+  in
+  let labels = [ write_label; "나중에" ] in
+  let post = question ~free_text:true labels in
+  match original_controls post with
+  | [ menu; write ] ->
+    let selected = submission (discord_payload post (press ~values:[ "1" ] menu)) in
+    check bool "the identically named option can be chosen" true
+      (Question.matches selected ~multiple:false ~free_text:true ~labels);
+    (match Question.parse ~bot_user_id:"333" (discord_payload post (press write)) with
+     | Some (Show_modal _) -> ()
+     | Some (Refuse | Defer _) | None -> fail "the write button should still open a modal")
+  | _ -> fail "the write button and choice must be separate controls"
+;;
+
 let test_v2_components () =
   let labels = List.init 26 string_of_int in
   let message = question labels in
@@ -2826,13 +2866,48 @@ let test_v2_components () =
        ~multiple:true ~free_text:false ~labels))
 ;;
 
+let test_question_settlement_text_limit () =
+  let make body =
+    Question.make ~ask_id:"ask1" ~opener:"123" ~body ~multiple:false
+      ~free_text:true ~labels:[ "예"; "아니요" ]
+  in
+  let close body notice include_notice =
+    let post = Option.get (make body) in
+    let click = submission (discord_payload post (press (List.hd (original_controls post)))) in
+    let fields = Question.settled ~body:click.body ~notice in
+    let displays = if include_notice then [ body; notice ] else [ body ] in
+    let contents =
+      Yojson.Safe.Util.to_list (List.assoc "components" fields)
+      |> List.map (fun item ->
+           check bool "only text remains" true (Yojson.Safe.Util.member "type" item = `Int 10);
+           Yojson.Safe.Util.(member "content" item |> to_string))
+    in
+    check bool "V2 flag retained" true (List.assoc "flags" fields = `Int Question.components_v2);
+    check (list string) "full question, plus the notice only if it fits" displays contents;
+    check bool "caller can choose a private notice" include_notice
+      (Question.notice_fits ~body:click.body ~notice)
+  in
+  let body characters = String.make (characters - 1) 'x' ^ "문" in
+  close (body 4000) "저장됨" false;
+  close (body 3998) "저장됨" false;
+  close (body 3997) "저장됨" true;
+  close "질문" " " false;
+  check bool "oversized question has no controls" true (Option.is_none (make (body 4001)))
+;;
+
 let () =
   run "discord_gateway_state"
     [ ( "question controls"
       , [ test_case "interaction is off the dispatch queue" `Quick test_question_dispatch
+        ; test_case "thread parent before GUILD_CREATE dispatch drains" `Quick
+            test_question_before_thread_dispatch
         ; test_case "validated multi select" `Quick test_question_multi
         ; test_case "label-based modal" `Quick test_question_text
-        ; test_case "component budget and edits" `Quick test_v2_components ] )
+        ; test_case "keep the write action distinct from a matching choice" `Quick
+            test_question_choice_named_like_write_button
+        ; test_case "component budget and edits" `Quick test_v2_components
+        ; test_case "combined Text Display limit on settlement" `Quick
+            test_question_settlement_text_limit ] )
     ; ( "primitives"
       , [ test_case "opcode round-trip" `Quick test_opcode_round_trip
         ; test_case "intents bitmask" `Quick test_intents_bitmask

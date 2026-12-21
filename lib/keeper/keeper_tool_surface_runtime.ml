@@ -1215,6 +1215,27 @@ module Make (Gate : GATE) = struct
         observe ?row:(Result.to_option row) outcome;
         Result.map ignore row)
     in
+    (* The provider may already have delivered the message. Persist its
+       receipt and its chat row independently, and always publish the row
+       that succeeded. Neither failure is a reason to repost. *)
+    let record_post ~ask_id ~message_id ~observe append =
+      Eio.Cancel.protect (fun () ->
+        let delivery =
+          match ask_id, message_id with
+          | Some ask_id, Some message_id ->
+            Keeper_ask_store.remember_delivery ~base_path:config.Workspace.base_path
+              ~keeper_name:meta.name ~ask_id ~message_id
+          | Some _, None -> Error "missing question message id"
+          | None, (Some _ | None) -> Ok ()
+        in
+        let history = record_sent ~observe Confirmed append in
+        let fallback = "Question receipt unavailable. Answer on the dashboard and do not repost." in
+        match delivery, history with
+        | Ok (), Ok () -> Ok ()
+        | Ok (), Error detail -> Error ("message sent, but local chat persistence failed: " ^ detail)
+        | Error _, Ok () -> Error fallback
+        | Error _, Error _ -> Error (fallback ^ " The chat row is also unavailable."))
+    in
     (* A long message goes out in parts. Those in the channel when it fails or
        is stopped go into the conversation, or the Keeper posts them again.
        [parts] is newest first. *)
@@ -1387,21 +1408,12 @@ module Make (Gate : GATE) = struct
                ~size_bytes:(Discord_rest_client.upload_byte_size upload))
          in
          (match
-            record_sent ~observe Confirmed (fun () ->
-              let open Result.Syntax in
-              let* () =
-                match question with
-                | Some (ask_id, _) ->
-                  Keeper_ask_store.remember_delivery ~base_path:config.Workspace.base_path
-                    ~keeper_name:meta.name ~ask_id ~message_id
-                | None -> Ok ()
-              in
+            record_post ~ask_id:(Option.map fst question) ~message_id:(Some message_id)
+              ~observe (fun () ->
               record_posted_text ?blocks:(Keeper_chat_blocks.with_sent_files content sent) content)
           with
           | Error detail ->
-            fail_after_effect
-              Keeper_surface_post.discord_label
-              ("message sent, but local chat persistence failed: " ^ detail)
+            fail_after_effect Keeper_surface_post.discord_label detail
           | Ok () -> succeed Keeper_surface_post.discord_label ~message_id ())))
     in
     match replay with
@@ -1596,16 +1608,7 @@ module Make (Gate : GATE) = struct
                       prepared_files
                   in
                   (match
-                     record_sent ~observe Confirmed (fun () ->
-                       let open Result.Syntax in
-                       let* () =
-                         match ask_id, message_id with
-                         | Some ask_id, Some message_id ->
-                           Keeper_ask_store.remember_delivery ~base_path:config.Workspace.base_path
-                             ~keeper_name:meta.name ~ask_id ~message_id
-                         | Some _, None -> Error "Slack did not identify the posted question"
-                         | None, (Some _ | None) -> Ok ()
-                       in
+                     record_post ~ask_id ~message_id ~observe (fun () ->
                        let surface, conversation_id =
                          slack_post_chat_route
                            ~base_dir:config.Workspace.base_path
@@ -1626,9 +1629,7 @@ module Make (Gate : GATE) = struct
                          ())
                    with
                    | Error detail ->
-                     fail_after_effect
-                       Keeper_surface_post.slack_label
-                       ("message sent, but local chat persistence failed: " ^ detail)
+                     fail_after_effect Keeper_surface_post.slack_label detail
                    | Ok () -> succeed Keeper_surface_post.slack_label ?message_id ()))))
   ;;
 

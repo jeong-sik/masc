@@ -13,7 +13,7 @@ let notice = function
   | Already_answered -> "이미 답한 질문입니다."
   | Withdrawn -> "Keeper가 질문을 거뒀습니다."
   | Not_authorized -> "이 질문에 답할 수 있는 계정이 아닙니다."
-  | Not_this_message -> "이 메시지에 해당하는 질문을 찾을 수 없습니다."
+  | Not_this_message -> "이 메시지의 질문을 확인할 수 없습니다. 대시보드에서 확인해 주세요."
   | Invalid_answer -> "답을 확인할 수 없습니다. 대시보드에서 선택해 주세요."
   | Retry -> "답을 기록하지 못했습니다. 잠시 후 다시 시도해 주세요."
   | Unconfirmed -> "답이 저장됐을 수 있습니다. 대시보드에서 확인해 주세요."

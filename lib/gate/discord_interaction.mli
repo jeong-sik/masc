@@ -2,7 +2,13 @@
     the socket-owned fiber only. It has no printer, serializer or token
     accessor. Only a token-free submission may cross into Keeper code. *)
 type t
-val receive : application_id:string -> bot_user_id:string -> Yojson.Safe.t -> t option
+val receive :
+  ?parent_of_channel:(string -> string option) ->
+  application_id:string -> bot_user_id:string -> Yojson.Safe.t -> t option
+
+val parent_channel_id : t -> string option
+(** The Gateway thread parent at the sequence of the interaction, even if
+    the ordered callback has not yet updated the shared registry. *)
 val initial_body : t -> Yojson.Safe.t
 
 type acknowledged =

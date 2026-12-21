@@ -1619,8 +1619,15 @@ let respond_to_interaction ~clock ~token ~base_path interaction =
   | Unconfirmed -> Log.Discord.warn "Discord question acknowledgement unconfirmed"
   | Deferred submission ->
     let channel_id = submission.channel_id in
+    let binding =
+      match Discord_interaction.parent_channel_id interaction with
+      | Some _ as parent_channel_id ->
+        State.resolve_keeper_for_recorded_channel_result ~channel_id ~parent_channel_id
+          ~guild_id:submission.guild_id
+      | None -> State.resolve_keeper_for_channel_result ~channel_id ~guild_id:submission.guild_id
+    in
     let outcome =
-      match State.resolve_keeper_for_channel_result ~channel_id ~guild_id:submission.guild_id with
+      match binding with
       | Error error ->
         log_binding_lookup_failure ~channel_id error;
         Answer.Retry
@@ -1636,7 +1643,8 @@ let respond_to_interaction ~clock ~token ~base_path interaction =
     if Answer.closed outcome then (
       match Discord_rest_client.settle_question ~clock ~token ~channel_id
               ~message_id:submission.message_id ~body:submission.body ~notice with
-      | Ok () -> ()
+      | Ok () ->
+        if not (Discord_question.notice_fits ~body:submission.body ~notice) then notify ()
       | Error _ ->
         Log.Discord.warn "Discord question settled but message edit failed";
         notify ())

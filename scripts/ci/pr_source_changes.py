@@ -70,7 +70,7 @@ GRAPHQL_SCHEMA = "schema.graphql"
 ROCQ_PROOFS = "proofs/"
 ROCQ_TESTS = "scripts/ci/tests/test_rocq_"
 ROCQ_EXTRACTIONS = ("_laws.ml", "_laws.mli")
-ROCQ_CHECK_DEFINITIONS = (".github/workflows/pr-type-check.yml", "scripts/ci/pr_source_changes.py")
+CHECK_DEFINITIONS = (".github/workflows/pr-type-check.yml", "scripts/ci/pr_source_changes.py")
 # test_rocq_trpg_rules.py compares the proved TRPG ruleset rules with the
 # package's rules, its ruleset reader and the ruleset files it ships, and
 # test_rocq_trpg_campaigns.py the proved campaign steps with campaigns.py and
@@ -89,8 +89,13 @@ ROCQ_COMPARED_RULESETS = "addons/trpg-table/rulesets/"
 # workflow or this script, runs them in `changes`.
 RADIO_PACKAGE = "addons/radio/"
 RADIO_TESTS = ("addons/tests/test_radio_web.py", "addons/tests/test_radio_receiver_version.py")
-RADIO_TEST_FIXTURES = "addons/tests/radio_"
-RADIO_READ = ("addons/protocol.py", "scripts/install-radio.py", "scripts/radio-ctl.py",
+RADIO_TEST_FIXTURES = (
+    "addons/tests/radio_player.test.cjs",
+    "addons/tests/radio_report.test.cjs",
+    "addons/tests/radio_ci_requirements.txt",
+)
+RADIO_READ = ("addons/protocol.py", "addons/tests/test_radio_addon.py",
+              "scripts/install-radio.py", "scripts/radio-ctl.py",
               "scripts/ci/run_tests_without_skips.py")
 
 
@@ -144,7 +149,7 @@ def is_rocq_input(path: str) -> bool:
         path.startswith(ROCQ_PROOFS)
         or (path.startswith(ROCQ_TESTS) and path.endswith(".py"))
         or (path.startswith("lib/") and path.endswith(ROCQ_EXTRACTIONS))
-        or path in ROCQ_CHECK_DEFINITIONS
+        or path in CHECK_DEFINITIONS
         or path in ROCQ_COMPARED
         or path.startswith(ROCQ_COMPARED_RULESETS)
     )
@@ -158,9 +163,9 @@ def is_radio_web_input(path: str) -> bool:
     return (
         path.startswith(RADIO_PACKAGE)
         or path in RADIO_TESTS
-        or path.startswith(RADIO_TEST_FIXTURES)
+        or path in RADIO_TEST_FIXTURES
         or path in RADIO_READ
-        or path in ROCQ_CHECK_DEFINITIONS
+        or path in CHECK_DEFINITIONS
     )
 
 

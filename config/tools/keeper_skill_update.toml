@@ -5,7 +5,8 @@ description = """
 Replace the body of an existing Skill in the workspace's project-agents \
 source; no other source can be edited. [keeper.skills] names selects context and \
 limits neither reading nor writing: a Skill outside your selection is updated \
-too when its revision matches, with the same kept body, audit row and receipt. \
+too when its revision matches, with the same kept previous body and best-effort \
+audit attempt (writes also attempt an update receipt; unchanged calls write neither). \
 Say which package, the name in its frontmatter, and the exact \
 content_revision you read; the editor re-reads the file under \
 its write lock and refuses when that revision is no longer current, so an edit \

@@ -5,7 +5,7 @@
  * editor.
  */
 
-import { ArrowRight, ChevronRight, Shuffle } from 'lucide-react'
+import { ArrowRight, Check, ChevronRight, Copy, Shuffle } from 'lucide-react'
 import { CONFIG_RELOAD_SCOPES, type ConfigFieldSpec as ConfigField } from '../../api/config-schema'
 import { RETAINED_VALUE_NOTE } from '../../core/resource-cache'
 import { html } from '../../lib/html'
@@ -15,6 +15,7 @@ import type { RuntimeAssignment, RuntimeLaneSnapshot } from '../runtime/types'
 import { changeValueText, reloadScopeIcon } from './settings-change-preview'
 import { fieldGroupOf } from './settings-field-groups'
 import { reloadScopeNotice } from './types'
+import { useCopyConfigKey } from './use-copy-config-key'
 import './settings-summary.css'
 
 export interface SummaryCategory {
@@ -26,6 +27,7 @@ export interface SummaryCategory {
 interface SettingsSummaryProps {
   readonly categories: readonly SummaryCategory[]
   readonly onOpenField: (categoryId: string, fullKey: string) => void
+  readonly showKeyPath?: boolean
 }
 
 /** What a changed value is set against: the value this build ships where
@@ -83,7 +85,19 @@ export function ValueOnOneLine({ text, className, spokenPrefix }: {
   `
 }
 
-function ChangedValues({ categories, onOpenField }: SettingsSummaryProps) {
+/** Short human entity/section name for dotted tables
+ *  (e.g. `providers.glm-coding` → `glm-coding`,
+ *  `models.deepseek-v4-pro.capabilities` → `deepseek-v4-pro · capabilities`)
+ *  so summary cards remain distinguishable without exposing full TOML dot-paths. */
+function summaryEntityLabel(field: ConfigField): string | null {
+  const table = (field.table ?? '').trim()
+  if (!table.includes('.')) return null
+  const parts = table.split('.').slice(1).map((part) => part.trim()).filter(Boolean)
+  return parts.length > 0 ? parts.join(' · ') : null
+}
+
+function ChangedValues({ categories, onOpenField, showKeyPath = false }: SettingsSummaryProps) {
+  const { copiedKey, copyConfigKey } = useCopyConfigKey()
   const rows = categories.flatMap((category) =>
     category.fields
       .filter((field) => fieldGroupOf(field) === 'changed')
@@ -96,14 +110,34 @@ function ChangedValues({ categories, onOpenField }: SettingsSummaryProps) {
       ${rows.map(({ category, field }) => {
         const before = changeValueText(field, valueBefore(field))
         const now = changeValueText(field, field.current_value)
+        const copied = copiedKey === field.full_key
+        const entity = summaryEntityLabel(field)
         return html`
         <li key=${field.full_key} className="set-change-card" data-change-key=${field.full_key}>
-          <button type="button" className="set-change-name set-summary-open"
-            onClick=${() => onOpenField(category.id, field.full_key)}>
-            <strong>${field.label || field.key}</strong>
-            <span className="mono set-change-key">${category.label} · ${field.full_key}</span>
-          </button>
-          ${field.provenance === 'env_override' && html`<span className="set-pill set-pill--env">환경변수</span>`}
+          <div className="set-change-card-head">
+            <button type="button" className="set-change-name set-summary-open"
+              title=${`${category.label} · ${field.full_key}`}
+              onClick=${() => onOpenField(category.id, field.full_key)}>
+              <strong>${field.label || field.key}</strong>
+              ${showKeyPath
+                ? html`<span className="mono set-change-key">${category.label} · ${field.full_key}</span>`
+                : html`<span className="set-change-category">${entity ? `${category.label} · ${entity}` : category.label}</span>`}
+            </button>
+            <div className="set-change-card-actions">
+              ${field.provenance === 'env_override' && html`<span className="set-pill set-pill--env">환경변수</span>`}
+              <button
+                type="button"
+                className="btn-ghost btn-sm set-copy-key-btn"
+                title=${`${field.full_key} 복사`}
+                aria-label=${`${field.full_key} 키 경로 복사`}
+                onClick=${() => void copyConfigKey(field.full_key)}
+              >
+                ${copied
+                  ? html`<${Check} size=${12} aria-hidden="true" />`
+                  : html`<${Copy} size=${12} aria-hidden="true" />`}
+              </button>
+            </div>
+          </div>
           <div className="set-change-values">
             <${ValueOnOneLine} text=${before} className="set-change-before" spokenPrefix="기본값 " />
             <${ArrowRight} size=${14} role="img" aria-label="지금 값" />

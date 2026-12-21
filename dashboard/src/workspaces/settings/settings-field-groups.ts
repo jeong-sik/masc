@@ -9,6 +9,15 @@ export type FieldGroupId = 'changed' | 'declared' | 'as_default' | 'optional'
 
 export const FIELD_GROUP_ORDER: readonly FieldGroupId[] = ['changed', 'declared', 'as_default', 'optional']
 
+/** Groups rendered directly on a category page. Empty optional slots stay
+ *  behind the quiet "+ 선택 항목 추가" disclosure until requested. */
+export const PRIMARY_FIELD_GROUP_ORDER: readonly FieldGroupId[] = ['changed', 'declared', 'as_default']
+
+/** True when a search query targets a dotted TOML key path (e.g. `server.port`). */
+export function isDotKeyQuery(raw: string): boolean {
+  return raw.trim().includes('.')
+}
+
 export function fieldGroupOf(field: ConfigField): FieldGroupId {
   // An environment value replaces whatever the file holds, so the field reads
   // as changed even when the file does not write it.

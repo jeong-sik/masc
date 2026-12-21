@@ -1,4 +1,4 @@
-import { useRef, type ChangeEvent, type FocusEvent, type KeyboardEvent } from 'react'
+import { Fragment, useRef, type ChangeEvent, type FocusEvent, type KeyboardEvent } from 'react'
 import { html } from '../../lib/html'
 import { focusNavigationControl } from '../../lib/keyboard'
 
@@ -11,6 +11,8 @@ export interface CategoryChoice {
   readonly changed?: number
   /** Fields with an edit not saved yet. */
   readonly edited?: number
+  /** Draws a subtle separator before this entry (e.g. advanced section). */
+  readonly dividerBefore?: boolean
 }
 
 interface CategoryNavProps {
@@ -65,18 +67,24 @@ export function SettingsCategoryNav({ items, current, onSelect }: CategoryNavPro
             'aria-current': selected ? 'page' : undefined,
             title: item.title,
           }
-          if (item.href) return html`<a key=${item.id} ...${attrs} href=${item.href}>${item.label}</a>`
+          const divider = item.dividerBefore
+            ? html`<div className="set-nav-divider" role="separator" />`
+            : null
+          if (item.href) return html`<${Fragment} key=${item.id}>${divider}<a ...${attrs} href=${item.href}>${item.label}</a><//>`
           const count = badge(item)
           return html`
-            <button key=${item.id} type="button" ...${attrs} onClick=${() => onSelect(item.id)}>
-              <span>${item.label}</span>
-              ${count && html`
-                <span className=${`mono tnum set-nav-count${item.edited ? ' is-staged' : ''}`}>
-                  <span aria-hidden="true">${count.text}</span>
-                  <span className="sr-only">${count.spoken}</span>
-                </span>
-              `}
-            </button>
+            <${Fragment} key=${item.id}>
+              ${divider}
+              <button type="button" ...${attrs} onClick=${() => onSelect(item.id)}>
+                <span>${item.label}</span>
+                ${count && html`
+                  <span className=${`mono tnum set-nav-count${item.edited ? ' is-staged' : ''}`}>
+                    <span aria-hidden="true">${count.text}</span>
+                    <span className="sr-only">${count.spoken}</span>
+                  </span>
+                `}
+              </button>
+            <//>
           `
         })}
       </div>

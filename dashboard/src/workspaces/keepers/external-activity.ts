@@ -4,6 +4,7 @@ import { isSecretJsonValue } from '../../components/primitives/structured-payloa
 import { isCloudEventProtocol } from '../runtime/webhook-protocols'
 import { parseDisplayJson } from '../../lib/display-json'
 import { isRecord } from '../../lib/type-guards'
+import { decodeReceiptDocument, type ReceiptDocument } from './connector-message-data'
 import { slackText } from './connector-slack-text'
 import { sanitizeConnectorLabel, sanitizeConnectorText } from './keepers-api'
 
@@ -69,7 +70,7 @@ export type ChatWriter = 'sender' | 'keeper' | 'operator'
  * the record no longer holds it. `withheld`: the record names another place.
  * `files` is present only where the record lists what was sent. */
 export type ChatMessage =
-  | { readonly status: 'shown'; readonly author: string | null; readonly authorId: string | null
+  | ReceiptDocument & { readonly status: 'shown'; readonly author: string | null; readonly authorId: string | null
       readonly text: string; readonly truncated: boolean; readonly writer: ChatWriter
       readonly files?: readonly ChatFile[] }
   | { readonly status: 'missing' | 'withheld' }
@@ -249,7 +250,7 @@ function decodeMessage(raw: unknown, service: Channel): ChatMessage {
   const line = sanitizeConnectorText(plain.replaceAll(colour, '').replaceAll(/\s+/g, ' ')).trim()
   const text = line.replaceAll(invisible, '') ? line : ''
   return { status: 'shown', author: name ?? authorId, authorId, text, truncated: raw.truncated, writer,
-    ...decodeFiles(raw.attachments) }
+    ...decodeFiles(raw.attachments), ...decodeReceiptDocument(raw, isActivityId) }
 }
 
 function decodeReceipt(value: unknown): Receipt {

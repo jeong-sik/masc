@@ -1,4 +1,4 @@
-import type { TimelineCall, TimelineRow } from './connector-timeline-model'
+import type { TimelineCall, TimelineReceipt, TimelineRow } from './connector-timeline-model'
 
 // One Keeper turn often calls the same connectors several times within a few
 // seconds; a schedule then repeats the same turn every few minutes. On
@@ -17,7 +17,42 @@ export interface TurnGroup {
   readonly rows: Calls
 }
 
-export type StreamItem = { readonly kind: 'row'; readonly row: TimelineRow } | TurnGroup
+export interface ChatGroup {
+  readonly kind: 'chat'
+  readonly id: string
+  readonly scope: 'conversation' | 'thread'
+  readonly rows: [TimelineReceipt, ...TimelineReceipt[]]
+}
+
+export type StreamItem = { readonly kind: 'row'; readonly row: TimelineRow } | TurnGroup | ChatGroup
+
+// Context is issued for one Keeper, tenant and channel on the server.
+// A named thread can survive intervening events. For unthreaded channels,
+// keep unrelated events in timeline order and group only adjacent receipts.
+function chatGroups(rows: readonly TimelineRow[]) {
+  const groups = new Map<string, ChatGroup>()
+  const membership = new Map<string, ChatGroup>()
+  let last: string | undefined
+  for (const row of rows) {
+    if ((row.flow !== 'in' && row.flow !== 'out') || row.receipt.service === 'webhook'
+      || row.receipt.message?.status !== 'shown' || !row.receipt.message.context) {
+      last = undefined
+      continue
+    }
+    const { context } = row.receipt.message
+    const key = JSON.stringify([row.day, row.receipt.keeper, row.receipt.service,
+      row.receipt.tenantId, context.kind, context.id])
+    const found = context.kind === 'thread' || last === key ? groups.get(key) : undefined
+    const group: ChatGroup = found ?? {
+      kind: 'chat', id: 'chat:' + (context.kind === 'thread' ? key : row.id), scope: context.kind, rows: [row],
+    }
+    if (found) found.rows.push(row)
+    groups.set(key, group)
+    membership.set(row.id, group)
+    last = key
+  }
+  return membership
+}
 
 interface TurnCall {
   readonly call: TimelineCall
@@ -47,11 +82,17 @@ function byTurn(rows: readonly TimelineRow[]): Map<string, { readonly turn: numb
 
 /** A turn with two or more shown calls becomes one item where its first shown
  *  call stands; a turn with one call, and every other row, stays as it is. */
-export function streamItems(rows: readonly TimelineRow[]): StreamItem[] {
+export function streamItems(rows: readonly TimelineRow[], groupChats = true): StreamItem[] {
   const turns = byTurn(rows)
+  const chats = groupChats ? chatGroups(rows) : undefined
   const placed = new Set<string>()
   const items: StreamItem[] = []
   for (const row of rows) {
+    const chat = chats?.get(row.id)
+    if (chat && chat.rows.length > 1) {
+      if (chat.rows[0].id === row.id) items.push(chat)
+      continue
+    }
     const found = turnOf(row)
     const group = found && turns.get(found.key)
     if (!found || !group || group.calls.length < 2) {

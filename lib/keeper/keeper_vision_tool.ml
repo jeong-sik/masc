@@ -685,7 +685,7 @@ let official_failure_can_advance : Fusion_official_client.failure -> bool = func
   | Acp_failure
       ( Runtime_acp_client.Rpc_error { refusal; _ }
       | Runtime_acp_client.Host_turn_failed { refusal; _ } ) -> Option.is_some refusal
-  | Claude_admission_failure (Invalid_config _) -> false
+  | Claude_admission_failure (Runtime_claude_code.Invalid_config _)
   | Claude_admission_failure (Runtime_claude_code.Spawn_refused _)
   | Claude_admission_failure (Runtime_claude_code.Protocol_error _)
   | Claude_admission_failure (Runtime_claude_code.Subscription_required _)
@@ -702,7 +702,7 @@ let official_failure_can_advance : Fusion_official_client.failure -> bool = func
   | Claude_admission_failure (Runtime_claude_code.Timeout _) -> true
   | Codex_failure error ->
     (match error with
-     | Subscription_required _ | Spawn_refused _
+     | Subscription_required _ | Spawn_refused _ | Invalid_config _
      | Reasoning_effort_admission_failed _
      | Pre_tool_hook_not_in_force _
      | Account_read_failed _
@@ -714,7 +714,7 @@ let official_failure_can_advance : Fusion_official_client.failure -> bool = func
         the turn may have committed effects upstream. *)
      | Process_exited { turn_accepted = false; _ }
      | Context_window_exceeded { tool_effect_attempted = false; _ } -> true
-     | Invalid_config _ | Turn_input_write_failed _ | Protocol_error _
+     | Turn_input_write_failed _ | Protocol_error _
      | Rpc_error _ | Unsupported_server_request _
      | Context_window_exceeded _ | Turn_failed _ | Stopped_by_host _
      | Turn_interrupted | Runtime_shutting_down
@@ -722,14 +722,14 @@ let official_failure_can_advance : Fusion_official_client.failure -> bool = func
      | Timeout { turn_accepted = Some true; _ } -> false)
   | Claude_failure error ->
     (match error with
-     | Subscription_required _ | Spawn_refused _ | Startup_refused _
+     | Subscription_required _ | Spawn_refused _ | Startup_refused _ | Invalid_config _
      | Quota_blocked { tool_effect_attempted = false; response_emitted = false; _ }
      | Context_window_exceeded { tool_effect_attempted = false; response_emitted = false; _ }
      | Turn_failed_with_observation { tool_effect_attempted = false; response_emitted = false; _ } -> true
      (* Same rule on this wire: before admission the client submitted no turn,
         after it the turn may have committed effects upstream. *)
      | Process_exited { turn_admitted = false; _ } -> true
-     | Invalid_config _ | Protocol_error _ | Unsupported_control_request _
+     | Protocol_error _ | Unsupported_control_request _
      | Turn_transport_interrupted _ | Context_window_exceeded _ | Turn_failed _
      | Turn_failed_with_observation _ | Stopped_by_host _ | Quota_blocked _
      | Process_exited { turn_admitted = true; _ } | Unhandled_exception _ | Timeout _ -> false)
@@ -1207,17 +1207,22 @@ let execution_of_vision_outcome ?handle = function
       | Claude_failure (Subscription_required _)
       | Claude_admission_failure (Subscription_required _) ->
         Tool_result.Policy_rejection, "provider_error"
+      | Acp_failure (Runtime_acp_client.Invalid_config _)
+      | Codex_failure (Invalid_config _)
+      | Claude_failure (Invalid_config _)
+      | Claude_admission_failure (Invalid_config _) ->
+        Tool_result.Runtime_failure, "provider_error"
       | _ when official_failure_can_advance failure ->
         Tool_result.Dependency_unavailable, "provider_error"
       | Missing_reply | Setup_failure _
       | Acp_failure
-          ( Runtime_acp_client.Invalid_config _ | Runtime_acp_client.Spawn_refused _
+          ( Runtime_acp_client.Spawn_refused _
           | Runtime_acp_client.Protocol_error _ | Runtime_acp_client.Rpc_error _
           | Runtime_acp_client.Host_turn_failed _ | Runtime_acp_client.Process_exited _
           | Runtime_acp_client.Client_closed
           | Runtime_acp_client.Message_over_client_limit _ )
       | Codex_failure
-          ( Invalid_config _ | Spawn_refused _ | Reasoning_effort_admission_failed _
+          ( Spawn_refused _ | Reasoning_effort_admission_failed _
           | Pre_tool_hook_not_in_force _
           | Account_read_failed _
           | Turn_input_write_failed _ | Protocol_error _ | Rpc_error _
@@ -1225,13 +1230,13 @@ let execution_of_vision_outcome ?handle = function
           | Stopped_by_host _ | Turn_interrupted | Runtime_shutting_down
           | Process_exited _ )
       | Claude_failure
-          ( Invalid_config _ | Spawn_refused _ | Protocol_error _
+          ( Spawn_refused _ | Protocol_error _
           | Unsupported_control_request _ | Turn_transport_interrupted _
           | Context_window_exceeded _ | Turn_failed _ | Turn_failed_with_observation _
           | Startup_refused _ | Stopped_by_host _ | Quota_blocked _ | Process_exited _
           | Unhandled_exception _ )
       | Claude_admission_failure
-          ( Invalid_config _ | Spawn_refused _ | Protocol_error _
+          ( Spawn_refused _ | Protocol_error _
           | Unsupported_control_request _ | Turn_transport_interrupted _
           | Context_window_exceeded _ | Turn_failed _ | Turn_failed_with_observation _
           | Startup_refused _ | Stopped_by_host _ | Quota_blocked _ | Process_exited _
@@ -1353,4 +1358,5 @@ let handle ?base_path ?complete ?tool_use_id ?trace_id ?sw ?clock ?net ~meta ~ar
 
 module For_testing = struct
   let official_failure_can_advance = official_failure_can_advance
+  let execution_of_vision_outcome = execution_of_vision_outcome
 end

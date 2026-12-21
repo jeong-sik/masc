@@ -185,14 +185,14 @@ let cannot_close runtime_id =
   Keeper_required_tools.to_core_error { runtime_id; reason = Native_tools_cannot_be_disabled }
 ;;
 
-let floor_error ~runtime_id ~declared limit refusal =
+let floor_error ~allow_fallback ~runtime_id ~declared limit refusal =
   match limit with
-  | Workspace when allows_none declared -> cannot_close runtime_id
+  | Workspace when allow_fallback && allows_none declared -> cannot_close runtime_id
   | Workspace | Operator | Person ->
     account_error ~limit:(Some limit) ~none_supported:false ~declaration:(Profile declared) refusal
 ;;
 
-let check_candidate ~base_path ~keeper_name ~required ~request ~runtime_id execution =
+let check_candidate ?(allow_fallback = true) ~base_path ~keeper_name ~required ~request ~runtime_id execution =
   if supports_none execution then Ok ()
   else
     match required with
@@ -206,7 +206,7 @@ let check_candidate ~base_path ~keeper_name ~required ~request ~runtime_id execu
         let* profile = load_profile ~base_path ~keeper_name in
         (* Every declaration ends here. In particular a rejected explicit
            posture cannot be re-read as an implicit one by the adapter. *)
-        Error (floor_error ~runtime_id ~declared:profile.native_tool_posture limit refusal)
+        Error (floor_error ~allow_fallback ~runtime_id ~declared:profile.native_tool_posture limit refusal)
 ;;
 
 let can_try_another error =
@@ -238,7 +238,7 @@ let check_projected_account ~keeper_name ~runtime_id execution =
 
 (* This judgment precedes the session claim. The launcher's own account
    check remains in force even when admission succeeded. *)
-let decide ?projection ~keeper_name client declaration =
+let decide ?(allow_fallback = true) ?projection ~keeper_name client declaration =
   let* (posture, change) = effective ~keeper_name client declaration in
   match Runtime_account_access.authorize_native_for_keeper ~keeper_name posture with
   | Ok () -> Ok (posture, change)
@@ -246,7 +246,7 @@ let decide ?projection ~keeper_name client declaration =
     let limit = isolation ~admission refusal in
     match projection, limit, declaration with
     | Some runtime_id, Some limit, Profile declared when not client.none_supported ->
-      Error (floor_error ~runtime_id ~declared limit refusal)
+      Error (floor_error ~allow_fallback ~runtime_id ~declared limit refusal)
     | (None | Some _), (None | Some _), (Profile _ | Required _) ->
       Error (account_error ~limit ~none_supported:client.none_supported ~declaration refusal)
 ;;
@@ -274,10 +274,10 @@ let resolve ~base_path ~keeper_name ~posture_source client =
     Ok { posture; sandbox_profile = profile.sandbox_profile; mcp_servers = profile.mcp_servers }
 ;;
 
-let surface ~keeper_name ~runtime_id ~declared execution =
+let surface ?(allow_fallback = true) ~keeper_name ~runtime_id ~declared execution =
   let* () = check_projected_account ~keeper_name ~runtime_id execution in
   let project client =
-    decide ~projection:runtime_id ~keeper_name client (Profile declared)
+    decide ~allow_fallback ~projection:runtime_id ~keeper_name client (Profile declared)
     |> Result.map (fun (posture, _) -> Some posture)
   in
   match execution with

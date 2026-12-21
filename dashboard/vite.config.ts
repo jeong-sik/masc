@@ -79,6 +79,12 @@ function dashboardModulePreloadContractPlugin(): Plugin {
 // Time is diagnostic; source_commit is declared only for a clean checkout,
 // while source_identity uses lib/build_commit/probe-commit.sh so local builds
 // from modified checkouts declare the same identity as the server binary.
+//
+// The identity read when the build starts also goes into the JS as
+// __MASC_SOURCE_IDENTITY__, the GraphQL client version the Dashboard sends
+// (RFC the-registry-knows-who-reads-each-field §3.4). If the source changes
+// during the build the marker says null but the JS keeps the start value, so
+// that value serves the header only. `vite serve` builds nothing: null.
 function dashboardBuildStampPlugin(): Plugin {
   const cwd = fileURLToPath(new URL('..', import.meta.url))
   const objectIdPattern = /^[0-9a-f]{40}([0-9a-f]{24})?$/
@@ -153,10 +159,12 @@ function dashboardBuildStampPlugin(): Plugin {
   }
   let startedFrom: BuildSourceDeclaration | null = null
   return {
-    apply: 'build',
     name: 'masc-dashboard-build-stamp',
-    buildStart() {
-      startedFrom = probeSourceIdentity()
+    config(_config, { command }) {
+      startedFrom = command === 'build' ? probeSourceIdentity() : null
+      return {
+        define: { __MASC_SOURCE_IDENTITY__: JSON.stringify(startedFrom?.sourceIdentity ?? null) },
+      }
     },
     generateBundle() {
       const finishedAt = probeSourceIdentity()

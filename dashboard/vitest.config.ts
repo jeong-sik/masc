@@ -4,6 +4,8 @@ import { remoteMcpPlugin } from './dev/remote-mcp'
 
 export default defineConfig({
   plugins: [dashboardRelayPlugin(), remoteMcpPlugin()],
+  // vite.config.ts defines it from the build's source identity; tests have none.
+  define: { __MASC_SOURCE_IDENTITY__: 'null' },
   test: {
     environment: 'happy-dom',
     include: ['src/**/*.test.ts', 'design-system/**/*.test.ts'],

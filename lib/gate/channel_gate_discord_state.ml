@@ -796,10 +796,19 @@ let send_message ~authorize ?clock ~channel_id ~content ?reply_to_message_id
     in
     send_chunks true [] messages
 
+(* Validate the whole caption before splitting it. A malformed byte can
+   occur in an earlier text chunk or after an otherwise valid prefix. *)
+let validate_caption content =
+  if String.is_valid_utf_8 content then Ok ()
+  else Error "Discord content must be valid UTF-8"
+;;
+
 (* Only the final chunk carries uploads. Prepare that request before
    dispatching any prefix so known validation failures leave no partial
    message. A multi-part reply references the original on its first part. *)
 let file_parts ~content ~reply_to_message_id ~mention_user_ids finish =
+  let open Result.Syntax in
+  let* () = validate_caption content in
   let limit = Discord_rest_client.message_content_limit in
   match List.rev (message_chunks_with_mentions ~limit ~content ~mention_user_ids) with
   | [] -> Error "missing Discord file message"
@@ -889,6 +898,9 @@ let send_voice_message ~authorize ?clock ~channel_id ~content ?reply_to_message_
   | None -> Error (Send_failed Missing_token)
   | Some token ->
     let module R = Discord_rest_client in
+    let open Result.Syntax in
+    let* () = validate_caption content
+      |> Result.map_error (fun detail -> Send_failed (Rest_error (R.Request_refused detail))) in
     let chunks =
       if String.equal content "" && mention_user_ids = [] then []
       else message_chunks_with_mentions ~limit:R.message_content_limit ~content ~mention_user_ids

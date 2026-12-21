@@ -1115,6 +1115,31 @@ let test_no_prefix_for_unpostable_upload () =
   check int "neither the prefix nor the caption started" 0 !attempts
 ;;
 
+let test_invalid_caption_sends_nothing () =
+  let module R = Discord_rest_client in
+  let ok = function Ok x -> x | Error message -> fail message in
+  let file = ok (R.upload ~filename:"a.png" ~media_type:"image/png" "pixels") in
+  let clip = ok (R.voice_clip ~duration_secs:1. ~waveform:"\001" "OggS") in
+  let chunk = String.make R.message_content_limit 'a' in
+  with_temp_dir @@ fun dir ->
+  with_discord_paths dir @@ fun () ->
+  with_env "DISCORD_BOT_TOKEN" (Some "test") @@ fun () ->
+  let attempts = ref 0 in
+  let authorize () = incr attempts; false in
+  List.iter (fun content ->
+    check bool "invalid caption refused before the file chunk is selected" true
+      (Result.is_error (Discord_state.preflight_files ~content ~mention_user_ids:[]
+        ~files:(R.metadata_of_upload file, []) ()));
+    (match Discord_state.send_files ~authorize ~channel_id:"123" ~content ~files:(file, []) () with
+     | Error (Discord_state.Rest_error (R.Request_refused _)) -> ()
+     | Error _ | Ok _ -> fail "invalid file caption reached dispatch");
+    match Discord_state.send_voice_message ~authorize ~channel_id:"123" ~content ~clip () with
+    | Error (Discord_state.Send_failed (Discord_state.Rest_error (R.Request_refused _))) -> ()
+    | Error _ | Ok _ -> fail "invalid voice caption reached dispatch")
+    [ "\xff" ^ chunk; chunk ^ "\xe2\x82" ];
+  check int "no caption prefix or attachment reached authorization" 0 !attempts
+;;
+
 let test_large_mention_allowlist_keeps_tokens_whole () =
   let user_ids =
     List.init 100 (fun index -> Printf.sprintf "12345678901234%04d" index)
@@ -1262,6 +1287,8 @@ let () =
             test_multibyte_mention_post;
           test_case "unpostable upload has no prefix" `Quick
             test_no_prefix_for_unpostable_upload;
+          test_case "invalid file and voice captions send no prefix" `Quick
+            test_invalid_caption_sends_nothing;
           test_case "large mention allowlist keeps tokens whole" `Quick
             test_large_mention_allowlist_keeps_tokens_whole;
         ] );

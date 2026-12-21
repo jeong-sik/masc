@@ -441,12 +441,12 @@ let parse_response ?request_id ~status ~body () =
              })
     | Ok json ->
         (match Gate_rest_json.string_field "id" json with
-         | Some id -> Ok id
-         | None ->
+         | Some id when Result.is_ok (snowflake_of_string id) -> Ok id
+         | Some _ | None ->
            Error
              (Other
                 { request_id
-                ; reason = "2xx response missing 'id' string"
+                ; reason = "2xx response missing a valid Discord 'id' snowflake"
                 ; body_bytes = String.length body
                 }))
   else
@@ -1292,6 +1292,8 @@ let file_payload ~content ~reply_to_message_id ~allowed_user_mentions ~nonce
   let files = first :: rest in
   let* message_fields = match content with
     | None -> Ok []
+    | Some text when not (String.is_valid_utf_8 text) ->
+      Error "Discord content must be valid UTF-8"
     | Some text when String_util.utf8_length text <= message_content_limit ->
       Ok [ "content", `String text ]
     | Some _ -> Error "content exceeds the Discord message limit"

@@ -318,11 +318,16 @@ let comparable_wire_text text =
 let figures item =
   let authored = Option.bind (string "text" item) nonempty in
   let wire = Option.map comparable_wire_text authored in
+  (* Slack writes both fields of what a person typed: [text] is the
+     composer's [rich_text] block again, with its own spelling of a list, a
+     quote and a line break. Only an app gives the two different words. *)
+  let typed_by_a_person = Option.is_none (string "bot_id" item) in
   let supplementary (block : Slack_block_structure.t) =
     match block, wire with
     | Leaf { block = rich; _ }, Some text
       when string "type" rich = Some "rich_text"
-           && (String.equal text (rich_text ~format:Slack_mrkdwn rich)
+           && (typed_by_a_person
+               || String.equal text (rich_text ~format:Slack_mrkdwn rich)
                || String.equal text (rich_text ~format:Plain rich)) -> []
     | (Leaf _ | Layout _ | Container _), _ -> parts Received block in
   let attachments = list "attachments" item |> List.concat_map (fun attachment ->

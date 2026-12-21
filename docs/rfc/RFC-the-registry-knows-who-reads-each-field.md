@@ -36,15 +36,16 @@ Hive 비밀값은 넷이다(토큰 셋, CDN 접근 키). 각 값은 그 값을 �
 | 스키마 | 객체 타입 953, `Query` 루트 필드 126, `Mutation` 필드 17, `Node` 구현 8 | `schema.graphql` |
 | 저장소 SDL 과 서버 SDL | 바이트로 같다. 시험이 지킨다 | `test/test_graphql_api.ml:108-112`, `Graphql_api.sdl` |
 | 실행 지점 | `Graphql_api.handle_query_http`. 라우트 두 곳(GET·HEAD, POST)에서만 부른다. `~query` 문자열만 받고 요청 헤더는 받지 않는다 | `lib/graphql_api.ml:20171`, `lib/server/server_routes_http_pages.ml:1174,1215,1231-1235` |
-| `query` 가 없는 요청 | GET 은 Playground 화면을 준다. POST 는 400 이다. GET 은 mutation 을 받지 않는다 | `server_routes_http_pages.ml:1126-1142,1186`, `graphql_api.ml:20316-20318` |
+| `query` 가 없는 요청 | GET 은 Accept 가 JSON 이면 400, 아니면 Playground 화면이다. POST 는 400 이다. GET 은 mutation 을 받지 않는다 | `server_routes_http_pages.ml:1126-1142,1186`, `graphql_api.ml:20316-20318` |
 | 스키마 색인 | introspection 응답으로 만든 `Graphql_schema_meta.t`. 문서 검증(GraphQL October 2021 §5)과 변수 강제가 이것을 쓴다 | `lib/graphql_schema_meta.mli` |
 | 문서 출력 | `Graphql_parser.pp_document` 가 있다 | `graphql_parser` 0.14 |
 | GraphQL 요청 기록 | 없다. 요청 수, operation 이름, 걸린 시간을 남기는 곳이 없다 | `graphql_api.ml`, `server_routes_http_pages.ml` |
-| GraphQL 을 부르는 클라이언트 | Dashboard(Relay 21), TUI(`lib/masc_tui/app/cmd_executor.ml`) | 호출 코드 |
+| GraphQL 을 부르는 클라이언트 | Dashboard(Relay 21), TUI(ATD 로 만든 query, `lib/masc_tui/protocol/*_graphql_query.ml`) | 호출 코드 |
 | Dashboard 문서 | 149개(query 133, mutation 16). 전문 길이 중앙값 541자, 가장 긴 셋은 8,787·6,338·4,512자 | `dashboard/src/**/__generated__/*.graphql.ts` 의 `text` 를 풀어 셈 |
-| Dashboard 전송 | query 는 공백을 줄여 `GET /graphql?query=…` 로 보내고, 주소가 7,500자를 넘으면 POST 로 바꾼다. 가장 긴 query 의 GET 주소가 6,213자라서 지금 POST 로 가는 query 는 없다. mutation 은 POST 다 | `dashboard/src/core/relay-environment.ts:45,62-137,293-296` |
-| 생성물의 전문을 읽는 Dashboard 파일 | 8개(시험 7개) | `params.text` 를 `rg` 로 셈 |
-| Dashboard 묶음 | 서버 옆에 깔린 묶음은 source identity(`<commit>/clean` 이나 `<commit>/modified:<digest>`)를 적는다. 설치는 다른 source 의 묶음을 남길 수 있다. unbound 실행은 자산을 요청마다 디스크에서 읽는다 | `scripts/install-local-build.sh:55-62`, `lib/web_dashboard.ml:222-232` |
+| Dashboard 전송 | query 는 공백을 줄여 `GET /graphql?query=…` 로 보내고, 주소가 7,500자를 넘으면 POST 로 바꾼다. 가장 긴 query 의 GET 주소가 6,246자라서 지금 POST 로 가는 query 는 없다. mutation 은 POST 다 | `dashboard/src/core/relay-environment.ts:45,62-145,292-295` |
+| 생성물의 전문을 읽는 곳 | Dashboard 파일 8개(시험 7개), OCaml 시험 둘. OCaml 시험 하나는 Dashboard 문서 전부를 서버 검증기에 넣는다. 보낸 전문을 확인하는 Dashboard 시험도 있다(`connector-catalog.test.ts`, `storage-s3-connect.test.ts` 등) | `params.text` 를 `rg` 로 셈, `test/test_graphql_query_limits.ml:360-400`, `test/observer_notice_computed.ml:312-323` |
+| Dashboard 묶음 | 서버 옆에 깔린 묶음은 `.build-identity.json` 에 source identity(`<commit>/clean` 이나 `<commit>/modified:<digest>`)를 적는다. 그 값은 `null` 일 수 있다. JS 코드는 자기 identity 를 모른다. 설치는 다른 source 의 묶음을 남길 수 있다. unbound 실행은 자산을 요청마다 디스크에서 읽는다 | `dashboard/vite.config.ts:164-176`, `scripts/install-local-build.sh:55-62`, `lib/web_dashboard.ml:222-232` |
+| 개발 Dashboard | `pnpm dev` 는 `/graphql` 을 이 장비의 운영 서버로 보낸다. 빌드 표시 파일은 dev 에서 만들지 않는다 | `dashboard/package.json:11`, `dashboard/vite.config.ts:254-260` |
 | 설치와 재시작 | 체크아웃 설치(`install-local-build.sh`)는 서버를 재시작하지 않는다. 릴리스 설치(`install.sh`)는 미리 빌드한 묶음을 받고 Node·pnpm 을 쓰지 않는다 | `scripts/install-local-build.sh:44-47`, `scripts/install.sh:1161` |
 | persisted document | 없다. Relay 설정에 `persistConfig` 가 없다 | `dashboard/package.json` 의 `relay` |
 | Hive | 저장소에 설정·의존성·토큰이 없다. OCaml SDK 는 없다. 참조 구현은 JS 클라이언트 `@graphql-hive/core` 다 | 저장소 `rg`, npm |
@@ -52,9 +53,11 @@ Hive 비밀값은 넷이다(토큰 셋, CDN 접근 키). 각 값은 그 값을 �
 | 서버가 쓰는 운영자 비밀값 | 1Password 참조는 Keeper 비밀값 범위에만 있다. 서버 몫 운영자 값을 모으는 설치 저장소(비밀값 RFC 층 3)는 아직 없다 | `lib/keeper/keeper_secret_ref.mli`, `lib/config/env_config_secret_refs.mli` |
 | PR 검사 | `pr-type-check.yml` 의 `dashboard` job 이 `dashboard/` 나 `schema.graphql` 을 바꾼 PR 에서 `relay:check` 등을 돌린다. `pull_request` 이벤트라 같은 저장소 가지의 PR 은 저장소 secret 을 읽는다. fork PR 은 못 읽는다 | `.github/workflows/pr-type-check.yml:36-64,455` |
 
-Hive Cloud Hobby 는 무료다. 월 100만 operation, 사용량 보관 7일이다. 한도를 넘은 보고에는 usage API 가 429 로 답한다.
-Pro 는 월 20달러에 100만 operation 을 넘는 100만 건마다 10달러이고, 보관은 90일이다.
-출처는 Hive 가격 페이지와 usage reports API 문서다(2026-12-21).
+Hive 쪽에서 본 것(2026-12-21, 가격 페이지·usage reports API 문서·Hive 콘솔):
+
+- Hobby 는 무료다. 월 100만 operation, 사용량 보관 7일이다. 한도를 넘은 보고에는 usage API 가 429 로 답한다. Pro 는 월 20달러에 100만 operation 을 넘는 100만 건마다 10달러이고, 보관은 90일이다.
+- 토큰은 조직의 Access Token 이다. 권한을 골라 만들고, 쓸 수 있는 프로젝트·target 을 좁힌다. 콘솔은 이 토큰을 「Hive CLI, Hive Public GraphQL API, Usage Reporting」에 쓴다고 적는다. CDN 접근 키는 target 설정에서 따로 만든다.
+- target 설정에 조건부 깨는 변경(Conditional Breaking Changes)이 있다. 「지난 N일 동안 몇 % 나 몇 건을 넘는 operation 이 쓰면 깨는 변경」으로 본다. 허용할 클라이언트와 app deployment, 사용량을 볼 target 을 고른다.
 
 ## 2. 고장
 
@@ -77,32 +80,34 @@ target = "<organization>/<project>/<target>"   # 또는 target UUID
 
 비밀값은 `runtime.toml` 에 적지 않는다.
 
-| 값 | Hive 권한(target 한정) | 읽는 쪽 | 자리 |
+| 값 | Hive 권한(target 하나로 좁힘) | 읽는 쪽 | 자리 |
 |---|---|---|---|
-| 사용량 토큰 | usage 보고 | masc 서버 | 설치 저장소 기록 `hive_usage` |
-| 레지스트리 토큰 | schema publish, app deployment 만들기·올리기·은퇴 | masc 서버 | 설치 저장소 기록 `hive_registry` |
-| CDN 접근 키 | persisted document 읽기 | masc 서버 | 설치 저장소 기록 `hive_cdn` |
-| 검사 토큰 | schema check | GitHub Actions | 저장소 secret `HIVE_CHECK_TOKEN`. target 도 secret `HIVE_CHECK_TARGET` 에 둔다 |
+| 사용량 토큰 | Report usage data | masc 서버 | 설치 저장소 기록 `hive_usage` |
+| 레지스트리 토큰 | Publish schema, Create·Publish·Retire app deployment | masc 서버 | 설치 저장소 기록 `hive_registry` |
+| CDN 접근 키 | target 의 CDN 읽기 | masc 서버 | 설치 저장소 기록 `hive_cdn` |
+| 검사 토큰 | Check schema | GitHub Actions | 저장소 secret `HIVE_CHECK_TOKEN`. target 도 secret `HIVE_CHECK_TARGET` 에 둔다 |
 
 - **설치 저장소.** 비밀값 RFC 층 3 이 만들 자리다. 층 3 은 「정확한 자리는 층 3 의 첫 PR 이 정한다」고 적는다. Hive 값은 지금 어디에도 없는 새 값이라 옮길 것이 없다. 그래서 이 RFC 의 1a 단계가 층 3 의 첫 PR 이 된다.
   - 자리 규칙: 설정 폴더 밖, `secrets/` 의 Keeper 이름 자리 밖, 셸 시작 파일 밖.
   - 읽기: `Fs_compat.load_owned_regular_file_with_snapshot`.
   - 출처 둘: `Local`, `One_password`.
-  - 가리기: 출력 가리기 출처에 Hive 값 넷이 든다.
+  - 가리기: 출력 가리기 출처에 서버가 읽는 Hive 값 셋이 든다.
 - **비어 있으면.** 그 기능은 「Hive 설정 안 됨」으로 답하고 기록 이름을 말한다. 환경 변수로 읽는 길은 만들지 않는다(헌법 `env_var_sprawl`).
-- **서버가 레지스트리 토큰을 든다.** 그 토큰이 새면 남이 이 target 에 스키마나 문서를 올릴 수 있다. 레지스트리 기록만 틀어지고 masc 의 실행은 바뀌지 않는다. 서버가 publish 해야 하는 까닭은 §3.2 에 있다.
+- **서버가 레지스트리 토큰을 든다.** 그 토큰이 새면 남이 이 target 에 스키마나 문서를 올릴 수 있다. 서버가 publish 해야 하는 까닭은 §3.2 에 있다. 새면 생기는 일은 §6 의 3번에 있다.
 - **검사 토큰.** 공개 저장소의 PR workflow 가 읽는다. 같은 저장소에 가지를 올릴 수 있는 사람은 그 값을 볼 수 있다. 그래서 검사 권한만 준다. target 을 variable 이 아니라 secret 에 두는 것은 공개 로그에 가려 찍히게 하려는 것이다.
 
 ### 3.2 1층: 서버가 자기 스키마를 올린다
 
-- **누가, 언제.** 서버다. 준비(ready)를 마친 뒤 fiber 하나가 올린다. 설치 스크립트가 아니다. 이유는 둘이다.
-  - 체크아웃 설치는 서버를 재시작하지 않는다. 설치가 올리면 재시작 전까지 레지스트리가 운영보다 앞선다.
+- **누가, 언제.** 서버다. 준비(ready)를 마친 뒤 fiber 하나가 올린다. 운영자는 12-21 에 「설치 때 publish」를 골랐다. 이 RFC 는 그것을 서버 publish 로 바꾼다. 까닭은 둘이다.
+  - 체크아웃 설치는 서버를 재시작하지 않는다. 설치나 별도 명령이 올리면, 재시작 전까지 레지스트리가 운영보다 앞선다. 그 명령이 읽는 SDL 은 새로 깐 바이너리의 것이지 도는 서버의 것이 아니다.
   - 릴리스 설치에는 Node 가 없다. 공식 CLI 를 쓸 수 없다.
-- **무엇을.** `Graphql_api.sdl ()` 이다. 지금 도는 프로세스가 내는 바로 그 스키마다. 커밋은 서버의 source identity 다.
+- **무엇을.** `Graphql_api.sdl ()` 이다. 지금 도는 프로세스가 내는 바로 그 스키마다. publish 에 붙이는 커밋 값은 서버의 source identity 다.
 - **같으면 건너뛴다.** 마지막으로 올린 SDL 의 digest 를 `<base-path>/.masc` 아래 기록에 남긴다. 같으면 부르지 않는다.
 - **깨는 변경.** 이 서버는 이미 그 스키마로 돈다. 그래서 깨는 변경이 있어도 받아들이게 올린다.
-- **실패.** 실패의 종류와 시각을 기록에 남기고 Dashboard 의 Hive 상태에 보인다. 다음 시작이나 `masc graphql hive-publish` 가 다시 올린다. 서버는 계속 돈다.
-- **어떻게.** 1b 의 첫 일은 Hive 문서에서 publish 와 app deployment 의 공개 API 를 확인하는 것이다. 문서에 공개 API 가 없으면 이 절을 고친다. 그때는 CLI 를 서버 밖에서 부르는 길로 돌아가고, 체크아웃 설치만 publish 한다.
+- **실패.** 실패의 종류와 시각을 기록에 남기고 Dashboard 의 Hive 상태에 보인다. 서버는 계속 돈다.
+  - 네트워크 오류, timeout, 5xx 는 `[graphql_hive]` 에 적은 주기로 다시 올린다.
+  - 401·403 은 멈춘다. `hive_registry` 기록의 snapshot 이 바뀌면 다시 올린다.
+- **어떻게.** 1b 의 첫 일은 Hive Public GraphQL API 에 schema publish 와 app deployment mutation 이 있는지 확인하는 것이다. 콘솔이 Access Token 을 그 API 에 쓴다고 적으니 있을 가능성이 높다. 없으면 서버가 Hive CLI 를 자식 프로세스로 부르게 이 절을 고친다. 그때 Node 가 없는 릴리스 설치는 1층을 쓰지 못한다.
 
 ### 3.3 2층: PR 이 스키마를 견준다
 
@@ -111,8 +116,11 @@ target = "<organization>/<project>/<target>"   # 또는 target UUID
 - **필수 검사가 아니다.** masc 는 옛 필드를 지운다. 그래서 깨는 변경은 막을 이유가 아니라 확인할 근거다. job 은 「최근 사용량으로 보아 이 변경이 어느 operation 과 어느 클라이언트를 깨는가」를 로그에 남긴다.
 - **누가 읽나.** 그 PR 의 독립 리뷰어가 읽고 판정에 적는다. 의도한 hard cut 이면 Hive 화면에서 그 검사를 승인한다.
 - **기준.** 비교 대상은 지금 도는 서버가 올린 스키마다. 병합됐지만 아직 깔리지 않은 다른 PR 의 변경은 이 PR 의 결과에 섞여 나온다. 리뷰어는 그 부분을 이 PR 의 것으로 읽지 않는다.
-- **사용량의 한계.** Hive 의 깨는 변경 판정은 사용량을 본다. 보관이 7일이라 그보다 긴 창은 못 본다. 3층이 들어간 날부터 7일 동안은 창이 덜 찼다. 사용량을 보내지 못한 구간(§3.4)과 겹치면 「안 읽힌다」는 근거가 못 된다. job 이 이 사실을 로그 첫 줄에 적는다.
-- 토큰이 없는 PR(fork)은 건너뛰었다고 적고 끝난다. 성공으로 적지 않는다.
+- **사용량의 한계.** 깨는 변경 판정은 target 의 조건부 깨는 변경 설정을 따른다(0단계에서 정한다). 사용량을 볼 target 은 운영 target 이고, 기간은 보관 기간(Hobby 7일, Pro 90일) 안이다.
+  - 3층이 들어간 뒤 보관 기간이 지나기 전에는 창이 다 차지 않는다.
+  - 사용량이 없는 필드는 그 창에서 아무도 안 읽은 것으로 판정된다. 사용량을 보내지 못한 구간(§3.4)과 겹치면 이 판정은 근거가 못 된다.
+  - job 은 이 두 사실(창이 다 찼는지, 보내지 못한 구간이 있는지)을 Hive 상태에서 읽어 로그 첫 줄에 적는다.
+- **fork PR.** 검사 토큰을 읽지 못한다. job 조건(PR 의 head 저장소가 이 저장소인가)이 거짓이라 job 결과가 `skipped` 로 보인다.
 
 ### 3.4 3층: 서버가 사용량을 보낸다
 
@@ -151,18 +159,25 @@ target = "<organization>/<project>/<target>"   # 또는 target UUID
 **참조 구현과 대조한다.** 좌표와 정규화는 손으로 옮긴 규칙이라 틀리기 쉽다.
 
 - 시험 입력은 Dashboard 의 Relay 문서 149개와 일부러 만든 문서다. 일부러 만든 문서에는 fragment, union·interface 위의 inline fragment, alias, 변수, input object, enum, 리스트, `node(id:)` 가 든다.
+- 변수가 있는 문서는 변수 값과 짝으로 둔다. 같은 문서를 null 값, null 이 아닌 값, 값 없음으로 각각 넣어 `!` 좌표를 시험한다.
 - 고정한 `@graphql-hive/core` 판으로 이 입력의 좌표 집합과 정규화한 문서를 만들어 fixture 로 둔다.
 - OCaml 시험은 둘이 같은지 본다. 기대값을 다시 만드는 스크립트는 저장소에 둔다.
 
-**쌓기와 보내기.** 사용량을 잃으면 Hive 는 「안 읽힌다」로 본다. 그래서 2층이 틀린 근거를 준다. 헌법 `failure_keeps_evidence` 대로 보내지 못한 기록을 소비하지 않는다.
+**쌓기와 보내기.** 사용량을 잃으면 Hive 는 「안 읽힌다」로 본다. 그래서 2층이 틀린 근거를 준다. 헌법 `failure_keeps_evidence` 대로 보내지 못한 기록을 소비하지 않는다. 시간이 지났다는 것도 기록을 지울 근거가 아니다(헌법 `expiry`).
 
-- 응답을 정한 뒤 기록을 `<base-path>/.masc/graphql-usage/` 의 날짜별 append-only 파일에 덧붙인다. 응답은 쓰기를 기다리지 않는다. 쓰기 fiber 가 순서대로 쓴다.
-- 보내기 fiber 가 파일을 읽어 묶음으로 보낸다. 받았다는 답(200)을 받은 위치까지 커서를 durable 하게 옮긴다. 재시작하면 커서부터 이어 보낸다.
-- 네트워크 오류와 5xx 는 다음 주기에 같은 묶음을 다시 보낸다. 401 은 「토큰 거절」로 멈추고 상태에 남긴다.
-- 429 는 월 한도다. 다음 달 1일(UTC)까지 보내지 않는다. 그동안 쌓인 기록은 그대로 둔다.
-- Hive 보관(Hobby 7일)보다 오래된 기록은 보내도 쓰이지 않는다. 그 기록은 보내지 않고, 구간 기록(시작·끝·개수·까닭)을 남긴 뒤 파일을 지운다. 구간 기록은 지우지 않는다.
-- 상태는 Dashboard 의 GraphQL 로 읽는다. 마지막 성공, 마지막 실패, 커서 뒤에 남은 수, 구간 기록이다.
-- 주기는 `[graphql_hive]` 에 둔다.
+- **쌓기.** 응답을 정한 뒤 기록을 상한이 있는 메모리 큐에 넣는다. 쓰기 fiber 가 큐에서 꺼내 `<base-path>/.masc/graphql-usage/` 의 날짜별 append-only 파일에 순서대로 덧붙인다.
+  - 큐가 차면 응답 fiber 가 자리가 날 때까지 기다린다. 기록을 버리지 않는다.
+  - 서버가 정상 종료하면 쓰기 fiber 가 큐를 다 쓴 뒤 끝난다. 프로세스가 죽으면 큐에 있던 기록(최대 큐 크기)을 잃는다. 이 수는 다음 시작 때 알 수 없어서, 「정상 종료가 아니었다」는 사실을 구간 기록에 남긴다.
+- **보내기.** 보내기 fiber 가 파일을 읽어 묶음으로 보낸다. 묶음은 Hive 의 한도(15 MB)보다 작게 자른다.
+  - 200 을 받으면 그 묶음 끝까지 커서를 durable 하게 옮기고, 커서 뒤로 다 보낸 파일을 지운다. 재시작하면 커서부터 이어 보낸다.
+  - 네트워크 오류, timeout, 5xx 는 다음 주기에 같은 묶음을 다시 보낸다.
+  - 401·403 은 멈춘다. `hive_usage` 기록의 snapshot 이 바뀌면 다시 보낸다.
+  - 429 는 한도를 넘었다는 뜻이다. Hive 가 알려 주는 때까지 보내지 않는다. 그때를 어디서 읽는지는 3b 가 Hive 문서로 확인한다. 그동안 기록은 그대로 쌓인다.
+  - 400·413 은 Hive 가 그 묶음을 거절한 것이다. 묶음과 응답을 `rejected/` 에 그대로 옮겨 두고 커서를 넘긴다. 거절은 구간 기록에도 남긴다.
+  - 보관 기간보다 오래된 기록도 보낸다. Hive 가 받는지, 거절하는지는 3b 에서 확인한다. 거절하면 위 400 처럼 다룬다.
+- **상태.** Dashboard 의 GraphQL 로 읽는다. 마지막 성공, 마지막 실패, 커서 뒤에 남은 수, `rejected/` 의 묶음 수, 구간 기록이다. 2층 job 이 이 상태를 읽는다.
+- **크기.** 보내지 못한 기록은 지우지 않으니 디스크가 는다. 3b 는 한 주 동안 쌓인 크기를 재서 PR 에 적는다.
+- 주기와 큐 크기는 `[graphql_hive]` 에 둔다.
 - usage API 의 주소 꼴(target 을 경로에 싣는지)과 `X-Usage-API-Version` 값은 3b 에서 Hive API 문서로 확인한다. 2026-12-21 에 읽은 문서에 주소 꼴이 둘 나온다.
 
 **Dashboard 와 TUI.** 요청 헤더로 이름과 버전을 보낸다. 버전은 source identity 다.
@@ -171,9 +186,17 @@ target = "<organization>/<project>/<target>"   # 또는 target UUID
 
 **왜.** 2층이 「깨는 변경」을 판정할 때, 활성 app deployment 의 문서도 비교 대상이다. Dashboard 문서를 올려 두면 2층이 운영 Dashboard 가 실제로 보낼 문서와 견준다. 사용량도 문서와 그 문서를 보낸 묶음에 이어진다. GET 주소 길이는 지금 문제가 아니다(§1). 가장 긴 query 가 한도의 83% 다.
 
-**만들기.** Relay compiler 의 `persistConfig`(로컬 파일 방식)로 문서마다 해시와 문서를 짝지은 파일을 만든다. 알고리즘은 SHA-256 이다. 생성물에는 전문 대신 해시가 든다. 설정 이름과 지원하는 알고리즘은 4a 에서 Relay 21 문서로 확인한다. 생성물의 전문을 읽는 Dashboard 파일 8개도 같은 PR 에서 옮긴다.
+**만들기.**
 
-**보내기.** Dashboard network 가 `documentId` 를 보낸다. 값은 `masc-dashboard~<묶음의 source identity>~<해시>` 다. query 는 GET, mutation 은 POST 다. 묶음은 빌드 때 자기 source identity 를 안다.
+- Relay compiler 의 `persistConfig`(로컬 파일 방식)로 문서마다 해시와 문서를 짝지은 파일을 만든다. 알고리즘은 SHA-256 이다. 생성물에는 전문 대신 해시가 든다. 설정 이름과 지원하는 알고리즘은 4a 에서 Relay 21 문서로 확인한다.
+- 해시 파일은 소스 트리에 생긴다. 빌드가 이 파일을 묶음(dist)에 넣고, 릴리스 묶음도 이 파일을 싣는다.
+- 빌드가 묶음의 source identity 를 JS 코드에 넣는다. 지금은 빌드 표시 파일에만 있고 JS 코드는 모른다(§1).
+- 생성물 전문을 읽는 곳(Dashboard 파일 8개, OCaml 시험 둘)과 보낸 전문을 확인하는 Dashboard 시험은 같은 PR 에서 해시 파일을 읽게 옮긴다. 4a 의 첫 일은 이 목록을 `rg` 로 다시 뽑는 것이다.
+
+**보내기.** Dashboard network 가 `documentId` 를 보낸다. 값은 `masc-dashboard~<묶음의 source identity>~<해시>` 다. query 는 GET, mutation 은 POST 다.
+
+- source identity 가 `null` 인 묶음은 버전 칸을 비운다(`masc-dashboard~~<해시>`).
+- `pnpm dev` 의 network 는 id 대신 전문을 보낸다. 전문은 소스 트리의 해시 파일에서 찾는다. 이 길은 dev 에서만 쓰고 운영 묶음에는 싣지 않는다. dev 는 이 장비의 운영 서버로 요청을 보내는데, 운영 서버는 dev 의 새 문서를 모르기 때문이다.
 
 **받기.** 라우트가 문서를 찾은 뒤 지금처럼 검증·실행한다.
 
@@ -183,48 +206,49 @@ target = "<organization>/<project>/<target>"   # 또는 target UUID
 **찾기.** 세 단계다.
 
 1. 앱 이름이 `masc-dashboard` 가 아니면 「모르는 문서」 오류다.
-2. 버전이 서버 옆에 깔린 묶음의 source identity 와 같으면, 그 묶음의 해시 파일에서 찾는다. 묶음을 디스크에서 읽는 실행(unbound)은 해시 파일도 자산과 같은 때에 다시 읽는다.
-3. 버전이 다르면 Hive CDN 에서 그 버전의 문서를 받는다. 설치 전에 열어 둔 탭이 보낸 것이다. `[graphql_hive]` 와 `hive_cdn` 기록이 있을 때만 이 길을 쓴다.
+2. 버전이 서버 옆에 깔린 묶음의 source identity 와 같으면(둘 다 비었으면 같은 것으로 본다), 그 묶음의 해시 파일에서 찾는다. 묶음을 디스크에서 읽는 실행(unbound)은 해시 파일도 자산과 같은 때에 다시 읽는다.
+3. 버전이 다르면 Hive CDN 에서 그 버전의 문서를 받는다. 설치 전에 열어 둔 탭이 보낸 것이다. `[graphql_hive]` 와 `hive_cdn` 기록이 있을 때만 이 길을 쓴다. 버전 칸이 빈 id 는 이 길을 쓰지 않는다.
    - 받은 문서의 SHA-256 이 id 의 해시와 같을 때만 쓴다.
-   - 찾은 문서와 「없음」을 메모리에 두되, 둘 다 개수 상한이 있다. 상한은 이 코드의 다른 캐시처럼 정한다(`graphql_api.ml:73-76`).
-   - 「없음」을 기억해서, 같은 id 로는 CDN 을 다시 부르지 않는다.
+   - 404 는 「없음」이다. 다른 실패(네트워크, timeout, 403, 5xx)는 「잠시 찾지 못함」 오류로 답하고 기억하지 않는다. timeout 은 `[graphql_hive]` 에 둔다.
+   - 찾은 문서와 「없음」을 메모리에 두되, 둘 다 개수 상한이 있다. 상한은 이 코드의 다른 캐시처럼 정한다(`graphql_api.ml:73-76`). 「없음」을 기억해서, 같은 id 로는 CDN 을 다시 부르지 않는다.
+   - 같은 id 를 동시에 여럿 받으면 CDN 은 한 번만 부르고, 나머지는 그 결과를 기다린다.
 
-「모르는 문서」를 받은 Dashboard 는 새 묶음을 한 번 다시 읽는다. 다시 읽은 묶음의 source identity 가 같은데 또 모르는 문서면, 다시 읽지 않고 오류를 보인다. 같은 일이 끝없이 돌지 않게 하려는 것이다.
+「모르는 문서」를 받은 Dashboard 는 새 묶음을 한 번 다시 읽는다. 다시 읽은 묶음의 source identity 가 다시 읽기 전과 같은데 또 「모르는 문서」면, 다시 읽지 않고 오류를 보인다. 같은 일이 끝없이 돌지 않게 하려는 것이다.
 
-**올리기.** 서버가 1층과 같은 때에, 옆에 깔린 묶음의 해시 파일을 app deployment 로 만들고 활성으로 올린다. 앱 이름은 `masc-dashboard`, 버전은 묶음의 source identity 다. 이미 올린 버전이면 건너뛴다.
+**올리기.** 1층 publish 가 성공한 뒤, 서버가 옆에 깔린 묶음의 해시 파일을 app deployment 로 만들고 활성으로 올린다. 앱 이름은 `masc-dashboard`, 버전은 묶음의 source identity 다. 이미 올린 버전이면 건너뛴다. source identity 가 없는 묶음은 올리지 않는다.
 
 **전문 query.** TUI, Playground, curl 은 지금처럼 전문을 보낸다. id 만 받도록 닫을지는 6장 3번이다.
 
 ## 4. 대안
 
 - **Hive Gateway 를 masc 앞에 둔다(proxy 모드).** 사용량 보고와 persisted document 를 공식 코드로 얻는다. OCaml 코드가 거의 없다. 대신 운영자가 Node 프로세스 하나를 더 깔고 살려 둬야 한다. 릴리스 설치에는 Node 가 없다. Dashboard 요청마다 한 단계를 더 지난다. 로그인 쿠키, 응답 캐시, ETag, 압축을 gateway 가 그대로 넘기는지 따로 확인해야 한다.
-- **설치 스크립트가 CLI 로 publish 한다.** 공식 CLI 를 쓰고 서버에 레지스트리 토큰이 없다. 체크아웃 설치만 할 수 있고, 재시작 전까지 레지스트리가 운영보다 앞선다(§3.2). 서버의 공개 API 호출이 막히면 이 길로 간다.
-- **사용량을 메모리에만 두고 버린다.** 디스크 쓰기가 없다. 버린 구간에서 Hive 가 「안 읽힌다」고 말하고, 2층이 그 말을 근거로 내놓는다.
-- **스키마만 올리고 사용량은 보내지 않는다.** 서버 코드가 적다. 2층의 판정이 「깨는 변경이 있다」에서 멈춘다. masc 는 hard cut 이 잦아서, 사용량 없는 판정은 매번 깨는 변경이라고만 말한다.
-- **브라우저가 사용량을 보낸다.** TUI 가 빠지고, 사용량 토큰이 브라우저에 실린다.
-- **Hive 를 이 장비에 띄운다(self-host).** 사용량이 밖으로 나가지 않는다. Postgres, ClickHouse, Redis, Redpanda, MinIO 와 Hive 서비스 일곱을 늘 띄워야 한다. 운영자가 2026-12-21 에 Cloud 를 골랐다.
+- **설치 스크립트나 CLI 가 publish 한다.** 공식 CLI 를 쓰고 서버에 레지스트리 토큰이 없다. 대신 체크아웃 설치만 할 수 있고, 재시작 전까지 레지스트리가 운영보다 앞선다(§3.2).
+- **사용량을 메모리에만 두고 버린다.** 디스크 쓰기가 없다. 대신 버린 구간에서 Hive 가 「안 읽힌다」고 말하고, 2층이 그 말을 근거로 내놓는다.
+- **스키마만 올리고 사용량은 보내지 않는다.** 서버 코드가 적다. 대신 2층의 판정이 「깨는 변경이 있다」에서 멈춘다. masc 는 hard cut 이 잦아서, 사용량 없는 판정은 매번 깨는 변경이라고만 말한다.
+- **브라우저가 사용량을 보낸다.** 서버 코드가 적다. 대신 TUI 가 빠지고, 사용량 토큰이 브라우저에 실린다.
+- **Hive 를 이 장비에 띄운다(self-host).** 사용량이 밖으로 나가지 않는다. 대신 Postgres, ClickHouse, Redis, Redpanda, MinIO 와 Hive 서비스 일곱을 늘 띄워야 한다. 운영자가 2026-12-21 에 Cloud 를 골랐다.
 - **Apollo GraphOS.** 같은 일을 한다. Hive 는 MIT 라이선스라서 나중에 self-host 로 옮길 수 있다.
 
 ## 5. 단계와 확인
 
 | 단계 | 하는 일 | 먼저 | 확인 |
 |---|---|---|---|
-| 0 | 운영자가 Hive Cloud 에 조직·프로젝트(Single)·target 을 만들고 비밀값 넷을 만든다. 저장소 secret `HIVE_CHECK_TOKEN`·`HIVE_CHECK_TARGET` 을 넣는다 | | 값마다 권한을 Hive 화면에서 확인한다 |
-| 1a | 설치 저장소 기록(비밀값 RFC 층 3 의 첫 종류)과 `[graphql_hive]` 읽기 | 0 | 기록이 비면 「Hive 설정 안 됨」과 기록 이름이 나온다. 자리가 Docker·microVM `-v` 원본 밖이다. 가리기 출처에 Hive 값이 든다 |
-| 1b | 공개 API 확인, 서버의 publish, `masc graphql hive-publish`, Hive 상태 읽기 | 1a | 운영 재시작 뒤 Hive 최신 버전의 SDL 이 그 서버의 `Graphql_api.sdl ()` 과 같다 |
-| 2 | `graphql-schema-check` job 과 헌법 문단 | 0, 1b | 필드 하나를 지운 시험 가지에서 job 이 돌고, Hive 가 그 필드를 깨는 변경으로 적는다 |
+| 0 | 운영자가 Hive Cloud 에 조직·프로젝트(Single)·target 을 만들고 비밀값 넷을 만든다. target 의 조건부 깨는 변경을 정한다(운영 target 의 사용량, 보관 기간 안의 날 수). 저장소 secret `HIVE_CHECK_TOKEN`·`HIVE_CHECK_TARGET` 을 넣는다 | | 값마다 권한과 target 범위를 Hive 화면에서 확인한다 |
+| 1a | 설치 저장소 기록(비밀값 RFC 층 3 의 첫 종류)과 `[graphql_hive]` 읽기 | 0 | 기록이 비면 「Hive 설정 안 됨」과 기록 이름이 나온다. 자리가 Docker·microVM `-v` 원본 밖이다. 가리기 출처에 서버가 읽는 Hive 값 셋이 든다 |
+| 1b | 공개 API 확인, 서버의 publish 와 다시 올리기, Hive 상태 읽기 | 1a | 운영 재시작 뒤 Hive 최신 버전의 SDL 이 그 서버의 `Graphql_api.sdl ()` 과 같다. 401 뒤 기록을 바꾸면 다시 올린다 |
+| 2 | `graphql-schema-check` job 과 헌법 문단 | 0, 1b | 필드 하나를 지운 시험 가지에서 job 이 돌고, Hive 가 그 삭제를 변경 목록에 적는다. 사용량으로 깨는 변경을 판정하는지는 3b 뒤에 Dashboard 가 읽는 필드로 다시 확인한다 |
 | 3a | `schema_coordinates`, 정규화, 참조 구현 대조 시험 | | 대조 fixture 전부에서 좌표 집합과 정규화한 문서가 같다 |
-| 3b | 쌓기·보내기·커서·구간 기록, 상태 읽기, 라우트의 헤더 넘기기, Dashboard·TUI 헤더 | 1a, 3a | 운영 Hive 화면에 operation 이 클라이언트별로 보인다. 재시작 앞뒤로 빠진 기록이 없다. 일주일 operation 수를 적는다 |
-| 4a | `persistConfig`, Dashboard `documentId`, 라우트의 id 받기, 묶음 해시 파일 찾기 | | `relay:check`. 아는 id 실행 시험, 모르는 id 오류 시험, `query` 와 `documentId` 를 함께 보내면 400 |
-| 4b | 서버의 app deployment 올리기, CDN 찾기(해시 대조·상한·「없음」 캐시), 사용량의 `persistedDocumentHash` | 1b, 3b, 4a | Hive 화면에 app deployment 와 그 문서의 사용량이 보인다. 해시가 다른 CDN 문서를 거절하는 시험 |
+| 3b | 쌓기·보내기·커서·`rejected/`·구간 기록, 상태 읽기, 라우트의 헤더 넘기기, Dashboard·TUI 헤더 | 1a, 3a | 운영 Hive 화면에 operation 이 클라이언트별로 보인다. 정상 재시작 앞뒤로 빠진 기록이 없다. 일주일 operation 수와 쌓인 크기를 적는다 |
+| 4a | `persistConfig`, 해시 파일을 묶음에 싣기, 묶음의 source identity, Dashboard `documentId`, dev 전문 길, 라우트의 id 받기, 묶음 해시 파일 찾기, 전문을 읽던 시험 옮기기 | 3a | `relay:check`. 아는 id 실행 시험, 모르는 id 오류 시험, `query` 와 `documentId` 를 함께 보내면 400. OCaml 대조 시험과 query 한도 시험이 해시 파일로 돈다. `pnpm dev` 로 새 문서를 실행한다 |
+| 4b | 서버의 app deployment 올리기, CDN 찾기(해시 대조·상한·「없음」 캐시·동시 요청 한 번), 사용량의 `persistedDocumentHash` | 1b, 3b, 4a | Hive 화면에 app deployment 와 그 문서의 사용량이 보인다. 해시가 다른 CDN 문서를 거절하는 시험. CDN 실패를 「없음」으로 기억하지 않는 시험 |
 
-1a 와 3a, 4a 는 서로 기다리지 않는다. 2 는 1b 가 기준 버전을 올린 뒤에 확인할 수 있다.
+1a 와 3a 는 서로 기다리지 않는다. 4a 는 3a 뒤다. 3a 의 대조 입력이 생성물 전문이라서, 4a 가 그 입력을 해시 파일로 옮긴다. 2 는 1b 가 기준 버전을 올린 뒤에 확인할 수 있다.
 
 ## 6. 열린 질문
 
 1. **월 100만 operation 을 넘을까.** 재지 않았다. GraphQL 요청 수를 남기는 곳이 없다(§1). 3b 가 첫 주의 수를 Hive 화면에서 잰다. 넘으면 표본 비율을 `[graphql_hive]` 에 더하거나 Pro 로 간다. 표본을 쓰면 「안 읽힌다」의 근거가 더 약해진다.
 2. **옛 app deployment 는 언제 은퇴시킬까.** 활성 deployment 가 쌓이면 2층 검사가 점점 많은 문서와 견준다. 지금 묶음과 바로 앞 묶음만 활성으로 두는 안이 있다. 4b 에서 사용량을 보고 정한다.
-3. **전문 query 를 계속 받을까.** id 만 받으면 아무 문서나 실행하는 길이 닫힌다. 대신 TUI 도 persisted document 를 만들어야 한다. TUI 의 GraphQL 이전(부모 RFC §6 의 6번)과 같이 정한다.
+3. **전문 query 를 계속 받을까.** id 만 받으면, 실행할 수 있는 문서가 서버 옆 묶음의 문서와 이 target 의 app deployment 문서로 좁아진다. 다만 레지스트리 토큰을 가진 쪽은 app deployment 로 아무 문서나 올릴 수 있다. 그래서 토큰이 새면 그 길도 열린다. 닫으면 TUI 도 persisted document 를 만들어야 한다. TUI 의 GraphQL 이전(부모 RFC §6 의 6번)과 같이 정한다.
 4. **2층을 필수 검사로 할까.** 지금은 아니다(§3.3).
 5. **Hive GitHub 앱을 붙일까.** 붙이면 검사 결과가 PR 의 check 로 달린다. 안 붙이면 job 로그로 본다.
 
@@ -232,7 +256,8 @@ target = "<organization>/<project>/<target>"   # 또는 target UUID
 
 2026-12-21 확인.
 
-- 이 저장소 `5e43cab0f0c`: `schema.graphql`, `lib/graphql_api.ml`(`handle_query_http`, `handle_request_http`, `schema_meta`, `sdl`, 캐시 상한 73-76), `lib/graphql_schema_meta.mli`, `lib/server/server_routes_http_pages.ml`(`handle_get_graphql`, `handle_post_graphql`, `handle_graphql`), `lib/web_dashboard.ml`, `dashboard/src/core/relay-environment.ts`, `dashboard/package.json`, `scripts/install-local-build.sh`, `scripts/install.sh`, `lib/masc_http_client/masc_http_client.mli`, `lib/keeper/keeper_secret_ref.mli`, `lib/config/env_config_secret_refs.mli`, `.github/workflows/pr-type-check.yml`, `test/test_graphql_api.ml`, `docs/constitution.xml`(`failure_keeps_evidence`, `build_and_ci`, `env_var_sprawl`, `legacy_residue`)
+- 이 저장소 `5e43cab0f0c`: `schema.graphql`, `lib/graphql_api.ml`(`handle_query_http`, `handle_request_http`, `schema_meta`, `sdl`, 캐시 상한 73-76), `lib/graphql_schema_meta.mli`, `lib/server/server_routes_http_pages.ml`(`handle_get_graphql`, `handle_post_graphql`, `handle_graphql`), `lib/web_dashboard.ml`, `dashboard/src/core/relay-environment.ts`, `dashboard/package.json`, `dashboard/vite.config.ts`, `scripts/install-local-build.sh`, `scripts/install.sh`, `lib/masc_http_client/masc_http_client.mli`, `lib/keeper/keeper_secret_ref.mli`, `lib/config/env_config_secret_refs.mli`, `.github/workflows/pr-type-check.yml`, `test/test_graphql_api.ml`, `test/test_graphql_query_limits.ml`, `test/observer_notice_computed.ml`, `docs/constitution.xml`(`failure_keeps_evidence`, `expiry`, `build_and_ci`, `env_var_sprawl`, `legacy_residue`)
 - `@graphql-hive/core` 0.24.0 의 `client/collect-schema-coordinates.js`, `normalize/operation.js`(`normalizeOperation`, `preprocessOperation`), `client/usage.js`(`createCollector`), `client/utils.js`(클라이언트 헤더)
 - Hive 문서: usage reports API(`the-guild.dev/graphql/hive/docs/api-reference/usage-reports`), CLI(`…/docs/api-reference/cli`), app deployments(`…/docs/schema-registry/app-deployments`), self-hosting(`…/docs/self-hosting/get-started`), 가격(`the-guild.dev/graphql/hive/pricing`)
+- Hive 콘솔: 조직 Access Token 만들기 화면의 권한 목록, target 설정의 Breaking Changes·Registry Tokens·CDN Tokens 화면
 - `graphql_parser` 0.14 의 `graphql_parser.mli`(`pp_document`)

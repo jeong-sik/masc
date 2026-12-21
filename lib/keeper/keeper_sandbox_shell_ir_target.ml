@@ -60,79 +60,58 @@ let profile_contract_mismatch ~expected ~actual =
    with the host cwd mapped to its guest spelling. Both runners start the
    container on first use rather than at target construction. *)
 let docker_runners ?capture_dir ~runtime ~timeout_sec ~cwd () =
-  let default_cwd = cwd in
-  let stage_cwd_or_default = function
-    | Some stage_cwd -> stage_cwd
-    | None -> default_cwd
+  let module Target = Masc_exec.Sandbox_target in
+  let unavailable reason =
+    Target.Transport_failed
+      { failure = Lane_unavailable; reason; stdout = ""; stderr = reason; output_files = None }
+  in
+  let unsupported_env () =
+    unavailable "typed Shell IR guest dispatch does not support env yet"
+  in
+  let outcome ~output_files (completion, stdout, stderr) =
+    match completion with
+    | Process_eio.Child_status status ->
+      Target.Ran { status; stdout; stderr; output_files }
+    | Process_eio.Deadline_expired origin ->
+      Target.Transport_failed
+        { failure = Runner_deadline origin
+        ; reason = "Docker runner deadline during " ^ Timeout_origin.to_label origin
+        ; stdout; stderr; output_files
+        }
+    | Process_eio.Runner_failed ->
+      Target.Transport_failed
+        { failure = Lane_unavailable; reason = stderr; stdout; stderr; output_files }
   in
   let runner ~on_stdout_chunk ~on_stderr_chunk ~stdin_content ~argv ~env ~cwd:stage_cwd =
-    if Array.length env > 0 then
-      Masc_exec.Sandbox_target.Transport_failed
-      { failure = Masc_exec.Sandbox_target.Lane_unavailable; reason = "typed Shell IR guest dispatch does not support env yet"
-      ; stdout = ""
-      ; stderr = "typed Shell IR guest dispatch does not support env yet"
-      ; output_files = None
-      }
+    if Array.length env > 0 then unsupported_env ()
     else
-      let cwd = stage_cwd_or_default stage_cwd in
       match
-        match capture_dir with
-        | Some capture_dir ->
-          Keeper_turn_sandbox_runtime.run_exec_with_output_files
-            ?stdin_content ?on_stdout_chunk ?on_stderr_chunk ~timeout_sec
-            ~capture_dir runtime ~cwd ~command_argv:argv
-        | None ->
-          Keeper_turn_sandbox_runtime.run_exec_with_status_split
-            ?stdin_content ?on_stdout_chunk ?on_stderr_chunk ~timeout_sec
-            runtime ~cwd ~command_argv:argv
-          |> Result.map (fun (status, stdout, stderr) ->
-            status, stdout, stderr, None)
-       with
-       | Ok (status, stdout, stderr, output_files) ->
-         Masc_exec.Sandbox_target.Ran { status; stdout; stderr; output_files }
-       | Error err ->
-         Masc_exec.Sandbox_target.Transport_failed
-           { failure = Masc_exec.Sandbox_target.Lane_unavailable; reason = err; stdout = ""; stderr = err; output_files = None }
-   in
+        Keeper_turn_sandbox_runtime.run_exec_observed
+          ?stdin_content ?on_stdout_chunk ?on_stderr_chunk ~timeout_sec ?capture_dir
+          runtime ~cwd:(Option.value stage_cwd ~default:cwd) ~command_argv:argv
+      with
+      | Ok (completion, stdout, stderr, output_files) ->
+        outcome ~output_files (completion, stdout, stderr)
+      | Error reason -> unavailable reason
+  in
   let pipeline_runner ~on_stdout_chunk ~on_stderr_chunk ~stdin_content ~stages =
-    match
-      List.find_opt
-        (fun stage -> Array.length stage.Masc_exec.Sandbox_target.env > 0)
-         stages
-     with
-     | Some _ ->
-       Masc_exec.Sandbox_target.Transport_failed
-         { failure = Masc_exec.Sandbox_target.Lane_unavailable; output_files = None; reason = "typed Shell IR guest dispatch does not support env yet"
-         ; stdout = ""
-         ; stderr = "typed Shell IR guest dispatch does not support env yet"
-         }
-     | None ->
-       let stages =
-         List.map
-           (fun stage ->
-              { Keeper_turn_sandbox_runtime.command_argv =
-                  stage.Masc_exec.Sandbox_target.argv
-              ; cwd = stage.cwd
-              })
-           stages
-       in
-       match
-        Keeper_turn_sandbox_runtime.run_exec_pipeline_with_status
-          ?stdin_content
-          ?on_stdout_chunk
-          ?on_stderr_chunk
-          ~timeout_sec
-          runtime
-          ~cwd
-          ~stages
-       with
-       | Ok (status, stdout, stderr) ->
-         Masc_exec.Sandbox_target.Ran { output_files = None; status; stdout; stderr }
-       | Error err ->
-         Masc_exec.Sandbox_target.Transport_failed
-           { failure = Masc_exec.Sandbox_target.Lane_unavailable; output_files = None; reason = err; stdout = ""; stderr = err }
-   in
-   runner, pipeline_runner
+    if List.exists (fun (stage : Target.pipeline_stage) -> Array.length stage.env > 0) stages
+    then unsupported_env ()
+    else
+      let stages =
+        List.map
+          (fun (stage : Target.pipeline_stage) ->
+            { Keeper_turn_sandbox_runtime.command_argv = stage.argv; cwd = stage.cwd })
+          stages
+      in
+      match
+        Keeper_turn_sandbox_runtime.run_exec_pipeline_observed
+          ?stdin_content ?on_stdout_chunk ?on_stderr_chunk ~timeout_sec runtime ~cwd ~stages
+      with
+      | Ok observed -> outcome ~output_files:None observed
+      | Error reason -> unavailable reason
+  in
+  runner, pipeline_runner
 ;;
 
 (* A microvm guest's tree is on the work volume, so a stage

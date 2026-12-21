@@ -65,6 +65,7 @@ let audit_microvm_maintenance ~(config : Workspace.config) ~(meta : keeper_meta)
     | Some (Masc_exec.Sandbox_target.Transport_failed {failure; _}) ->
       let failure = match failure with
         | Payload_timed_out -> "payload_timed_out"
+        | Runner_deadline origin -> "runner_deadline_" ^ Timeout_origin.to_label origin
         | Lane_unavailable -> "lane_unavailable" in
       `Assoc ["kind", `String "transport_failure"; "failure", `String failure] in
   let details = Observability_redact.redact_json_strings (`Assoc

@@ -34,10 +34,9 @@ let process_status = function
 
 let timed_out = function
   | Host_process (Process_eio.Deadline_expired _)
-  | Transport_failure Sandbox_target.Payload_timed_out
   | Budget_exhausted -> true
+  | Transport_failure failure -> Sandbox_target.transport_timed_out failure
   | Host_process (Process_eio.Child_status _ | Process_eio.Runner_failed)
-  | Transport_failure Sandbox_target.Lane_unavailable
   | Target_status _ | Spawn_refused _ | Dispatch_failure _ -> false
 ;;
 

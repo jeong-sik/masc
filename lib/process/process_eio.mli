@@ -448,6 +448,21 @@ val run_argv_observed :
     the content of a stream is evidence of a deadline. Cancellation still
     propagates to the caller. *)
 
+val run_argv_with_completion :
+  ?timeout_sec:float ->
+  ?env:string array ->
+  ?cwd:string ->
+  ?stdin_content:string ->
+  ?fallback_policy:fallback_policy ->
+  ?output_capture:Process_output_capture.t ->
+  ?on_stdout_chunk:(string -> unit) ->
+  ?on_stderr_chunk:(string -> unit) ->
+  string list ->
+  completion * string * string
+(** Like {!run_argv_observed}, with a launch refusal reported as
+    [Runner_failed] and a single diagnostic on stderr. Use this for a
+    transport whose own failure cannot be a payload exit. *)
+
 val run_argv_with_status_split_or_refusal :
   ?timeout_sec:float ->
   ?env:string array ->

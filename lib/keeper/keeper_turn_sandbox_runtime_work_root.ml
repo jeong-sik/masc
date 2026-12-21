@@ -45,13 +45,15 @@ let microvm_build_cleanup_outcome outcome receipt =
      | Refused, None, None, false, Some _ -> Build_cleanup_finished_incomplete
      | (Sandbox_applied | Setup_failed | Exec_failed | Child_ack_unavailable
        | Refused | Refused_socket | Refused_write), _, _, _, _ -> Build_cleanup_effect_unverified)
-  | Masc_exec.Sandbox_target.Transport_failed {failure=(Payload_timed_out | Lane_unavailable); _},
+  | Masc_exec.Sandbox_target.Transport_failed
+      {failure=(Payload_timed_out | Runner_deadline _ | Lane_unavailable); _},
     Some
       (Keeper_sandbox_remote.Execution_unavailable
          (Keeper_sandbox_remote.Request_not_sent
          | Keeper_sandbox_remote.Request_withheld_at_deadline)) ->
     Build_cleanup_skipped_not_sent
-  | Masc_exec.Sandbox_target.Transport_failed {failure=(Payload_timed_out | Lane_unavailable); _},
+  | Masc_exec.Sandbox_target.Transport_failed
+      {failure=(Payload_timed_out | Runner_deadline _ | Lane_unavailable); _},
     (Some (Keeper_sandbox_remote.Execution_observed _
        | Keeper_sandbox_remote.Execution_unavailable
            (Keeper_sandbox_remote.Transport_unavailable _

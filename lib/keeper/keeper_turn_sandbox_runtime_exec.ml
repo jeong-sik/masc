@@ -41,7 +41,7 @@ let exec_argv ?stdin ?timeout_sec ~validate_cached_container (t : t) ~cwd ~comma
         ~stdin:(Option.value stdin ~default:false) command_argv)
 ;;
 
-let run_exec_with_optional_output_files
+let run_exec_observed
       ?(stdin_content : string option)
       ?on_stdout_chunk
       ?on_stderr_chunk
@@ -63,24 +63,10 @@ let run_exec_with_optional_output_files
   | Error _ as err -> err
   | Ok argv ->
     let run ?output_capture () =
-      match stdin_content with
-      | Some content ->
-        run_argv_with_stdin_and_status_split
-          ?timeout_sec
-          ?on_stdout_chunk
-          ?on_stderr_chunk
-          ?output_capture
-          ~stdin_content:content
-          argv
-      | None ->
-        run_argv_with_status_split
-          ?timeout_sec
-          ?on_stdout_chunk
-          ?on_stderr_chunk
-          ?output_capture
-          argv
+      run_argv_observed
+        ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk ?output_capture ?stdin_content argv
     in
-    let (st, stdout, stderr), files =
+    let (completion, stdout, stderr), files =
       match capture_dir with
       | None -> run (), None
       | Some capture_dir ->
@@ -90,26 +76,29 @@ let run_exec_with_optional_output_files
         in
         result, Some files
     in
-    Ok (st, stdout, stderr, files)
+    Ok (completion, stdout, stderr, files)
 ;;
 
 let run_exec_with_status_split
       ?stdin_content ?on_stdout_chunk ?on_stderr_chunk ?timeout_sec
       t ~cwd ~command_argv
   =
-  run_exec_with_optional_output_files
+  run_exec_observed
     ?stdin_content ?on_stdout_chunk ?on_stderr_chunk ?timeout_sec
     t ~cwd ~command_argv
-  |> Result.map (fun (status, stdout, stderr, _) -> status, stdout, stderr)
+  |> Result.map (fun (completion, stdout, stderr, _) ->
+    Process_eio.status_of_completion completion, stdout, stderr)
 ;;
 
 let run_exec_with_output_files
       ?stdin_content ?on_stdout_chunk ?on_stderr_chunk ?timeout_sec
       ~capture_dir t ~cwd ~command_argv
   =
-  run_exec_with_optional_output_files
+  run_exec_observed
     ?stdin_content ?on_stdout_chunk ?on_stderr_chunk ?timeout_sec
     ~capture_dir t ~cwd ~command_argv
+  |> Result.map (fun (completion, stdout, stderr, files) ->
+    Process_eio.status_of_completion completion, stdout, stderr, files)
 ;;
 
 type exec_pipeline_stage = {
@@ -117,7 +106,7 @@ type exec_pipeline_stage = {
   cwd : string option;
 }
 
-let run_exec_pipeline_with_status
+let run_exec_pipeline_observed
       ?stdin_content
       ?on_stdout_chunk
       ?on_stderr_chunk
@@ -136,30 +125,43 @@ let run_exec_pipeline_with_status
       in
       project_stages ((command_argv, container_cwd) :: projected) rest
   in
-  let* projected_stages = project_stages [] stages in
+  let* first, rest =
+    match project_stages [] stages with
+    | Error _ as error -> error
+    | Ok [] -> Error "Docker pipeline requires a first stage"
+    | Ok (first :: rest) -> Ok (first, rest)
+  in
   let* container_name =
     ensure_started ~validate_running:true ?timeout_sec t
   in
-  let process_stages =
-    List.mapi
-      (fun index (command_argv, container_cwd) ->
-        let argv = docker_argv t ~container_name ~container_cwd ~stdin:true command_argv in
-        let stage =
-          Process_eio.plumbed_stage
-            ~argv
-            ~env:(Some (sandbox_environment ()))
-            ~cwd:(Some (Config_dir_resolver.current_working_dir ()))
-        in
-        match index, stdin_content with
-        | 0, Some bytes -> { stage with stdin = Process_eio.From_string bytes }
-        | _ -> stage)
-      projected_stages
+  let env = Some (sandbox_environment ()) in
+  let cwd = Some (Config_dir_resolver.current_working_dir ()) in
+  let process_stage (command_argv, container_cwd) =
+    let argv = docker_argv t ~container_name ~container_cwd ~stdin:true command_argv in
+    Process_eio.plumbed_stage ~argv ~env ~cwd
   in
-  (* These stages carry no file redirect, so the runner's redirect error is
-     out of reach here; it is passed on rather than folded into a status. *)
-  run_argv_pipeline_with_status_split
-    ?timeout_sec
-    ?on_stdout_chunk
-    ?on_stderr_chunk
-    process_stages
+  let first = process_stage first in
+  let first =
+    match stdin_content with
+    | Some bytes -> { first with stdin = Process_eio.From_string bytes }
+    | None -> first
+  in
+  run_argv_pipeline_observed
+    ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk ~first (List.map process_stage rest)
+;;
+
+let run_exec_pipeline_with_status
+      ?stdin_content ?on_stdout_chunk ?on_stderr_chunk ?timeout_sec t ~cwd ~stages
+  =
+  match stages with
+  | [] ->
+    let open Result.Syntax in
+    let* () = docker_exec_only t in
+    Process_eio.run_argv_pipeline_with_status_split
+      ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk []
+  | _ :: _ ->
+    run_exec_pipeline_observed
+      ?stdin_content ?on_stdout_chunk ?on_stderr_chunk ?timeout_sec t ~cwd ~stages
+    |> Result.map (fun (completion, stdout, stderr) ->
+      Process_eio.status_of_completion completion, stdout, stderr)
 ;;

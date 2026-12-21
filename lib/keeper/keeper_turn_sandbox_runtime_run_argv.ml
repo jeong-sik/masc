@@ -143,36 +143,26 @@ let output_for_status ~(stdout : string) ~(stderr : string) =
   | out, err -> out ^ "\n" ^ err
 ;;
 
-let run_argv_with_status_split
-      ?timeout_sec
-      ?on_stdout_chunk
-      ?on_stderr_chunk
-      ?output_capture
-      argv
+let run_argv_observed
+      ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk ?output_capture ?stdin_content argv
   =
   Fd_accountant.observe ~kind:Fd_accountant.Docker_spawn (fun () ->
-    let env = sandbox_environment () in
-    let cwd = Config_dir_resolver.current_working_dir () in
-    match on_stdout_chunk, on_stderr_chunk, output_capture with
-    | None, None, None ->
-      Process_eio.run_argv_with_status_split
-        ?timeout_sec
-        ~env
-        ~cwd
-        argv
-    | _ ->
-      (* DET-OK: absent stream callbacks mean the caller requested capture only. *)
-      let on_stdout_chunk = Option.value on_stdout_chunk ~default:(fun _ -> ()) in
-      (* DET-OK: stderr callback absence has the same capture-only meaning. *)
-      let on_stderr_chunk = Option.value on_stderr_chunk ~default:(fun _ -> ()) in
-      Process_eio.run_argv_with_status_split_streaming
-        ?timeout_sec
-        ?output_capture
-        ~env
-        ~cwd
-        ~on_stdout_chunk
-        ~on_stderr_chunk
-        argv)
+    Process_eio.run_argv_with_completion
+      ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk ?output_capture ?stdin_content
+      ~env:(sandbox_environment ())
+      ~cwd:(Config_dir_resolver.current_working_dir ())
+      argv)
+;;
+
+let status_tuple (completion, stdout, stderr) =
+  Process_eio.status_of_completion completion, stdout, stderr
+;;
+
+let run_argv_with_status_split
+      ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk ?output_capture argv
+  =
+  run_argv_observed ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk ?output_capture argv
+  |> status_tuple
 ;;
 
 (* A failed transport can leave a guest effect running. Do not start another
@@ -203,35 +193,15 @@ let run_build_link_effects ?timeout_sec argvs =
 ;;
 
 let run_argv_with_stdin_and_status_split
-      ?timeout_sec
-      ?on_stdout_chunk
-      ?on_stderr_chunk
-      ?output_capture
-      ~stdin_content
-      argv
+      ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk ?output_capture ~stdin_content argv
   =
-  Fd_accountant.observe ~kind:Fd_accountant.Docker_spawn (fun () ->
-    Process_eio.run_argv_with_stdin_and_status_split
-      ?timeout_sec
-      ?output_capture
-      ~env:(sandbox_environment ())
-      ~cwd:(Config_dir_resolver.current_working_dir ())
-      ?on_stdout_chunk
-      ?on_stderr_chunk
-      ~stdin_content
-      argv)
+  run_argv_observed
+    ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk ?output_capture ~stdin_content argv
+  |> status_tuple
 ;;
 
-let run_argv_pipeline_with_status_split
-      ?timeout_sec
-      ?on_stdout_chunk
-      ?on_stderr_chunk
-      stages
-  =
+let run_argv_pipeline_observed ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk ~first rest =
   Fd_accountant.observe ~kind:Fd_accountant.Docker_spawn (fun () ->
-    Process_eio.run_argv_pipeline_with_status_split
-      ?timeout_sec
-      ?on_stdout_chunk
-      ?on_stderr_chunk
-      stages)
+    Process_eio.run_pipeline_observed
+      ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk ~first rest)
 ;;

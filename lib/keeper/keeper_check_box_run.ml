@@ -129,7 +129,8 @@ let command_outcome (outcome : Masc_exec.Sandbox_target.run_outcome) =
   | Ran { status; stdout; stderr; _ } -> Exited { status; stdout; stderr }
   | Transport_failed { failure = Payload_timed_out; stdout; stderr; _ } ->
     Timed_out { stdout; stderr }
-  | Transport_failed { failure = Lane_unavailable; reason; _ } -> Command_unreached reason
+  | Transport_failed { failure = (Lane_unavailable | Runner_deadline _); reason; _ } ->
+    Command_unreached reason
 ;;
 
 type place =

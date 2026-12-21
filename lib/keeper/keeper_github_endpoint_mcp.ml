@@ -197,7 +197,8 @@ let after_curl_started dispatch ~collected ~after_marker
       (Mcp_client.Uncertain
          (at dispatch "the endpoint stopped curl when the request's time ran out"))
   | Masc_exec.Sandbox_target.Transport_failed
-      { failure = Masc_exec.Sandbox_target.Lane_unavailable; reason; _ } ->
+      { failure = (Masc_exec.Sandbox_target.Lane_unavailable | Runner_deadline _)
+      ; reason; _ } ->
     Error (Mcp_client.Uncertain (at dispatch (endpoint_text dispatch reason)))
 ;;
 
@@ -251,7 +252,8 @@ let before_curl dispatch ~boundary : Masc_exec.Sandbox_target.run_outcome -> sen
       (Mcp_client.Unsent
          (at dispatch "the endpoint's gh did not finish before the request's time ran out"))
   | Masc_exec.Sandbox_target.Transport_failed
-      { failure = Masc_exec.Sandbox_target.Lane_unavailable; reason; _ } ->
+      { failure = (Masc_exec.Sandbox_target.Lane_unavailable | Runner_deadline _)
+      ; reason; _ } ->
     Error (Mcp_client.Unsendable (at dispatch (endpoint_text dispatch reason)))
 ;;
 

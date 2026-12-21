@@ -947,18 +947,25 @@ let run_argv_with_status_split_or_refusal ?timeout_sec ?env ?cwd argv =
   Result.map with_status (run_argv_observed ?timeout_sec ?env ?cwd argv)
 ;;
 
+let run_argv_with_completion ?timeout_sec ?env ?cwd ?stdin_content ?fallback_policy
+    ?output_capture ?on_stdout_chunk ?on_stderr_chunk argv =
+  run_split ?timeout_sec ?env ?cwd ?stdin_content ?fallback_policy
+    ?output_capture ?on_stdout_chunk ?on_stderr_chunk argv
+  |> observed_tuple ?on_stderr_chunk argv |> split_preview
+;;
+
 let run_argv_with_stdin_and_status_split ?timeout_sec ?env ?cwd ?fallback_policy
     ?output_capture ?on_stdout_chunk ?on_stderr_chunk ~stdin_content argv =
-  run_split ?timeout_sec ?env ?cwd ~stdin_content ?fallback_policy
+  run_argv_with_completion ?timeout_sec ?env ?cwd ~stdin_content ?fallback_policy
     ?output_capture ?on_stdout_chunk ?on_stderr_chunk argv
-  |> split_tuple ?on_stderr_chunk argv |> split_preview
+  |> with_status
 ;;
 
 let run_argv_with_status_split_streaming ?timeout_sec ?env ?cwd ?fallback_policy
     ?output_capture ~on_stdout_chunk ~on_stderr_chunk argv =
-  run_split ?timeout_sec ?env ?cwd ?fallback_policy ?output_capture
+  run_argv_with_completion ?timeout_sec ?env ?cwd ?fallback_policy ?output_capture
     ~on_stdout_chunk ~on_stderr_chunk argv
-  |> split_tuple ~on_stderr_chunk argv |> split_preview
+  |> with_status
 ;;
 
 let run_argv_with_stdin_held_open_and_status_split

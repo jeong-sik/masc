@@ -59,9 +59,19 @@ val run_argv_with_stdin_and_status_split :
   string list ->
   Unix.process_status * string * string
 
-val run_argv_pipeline_with_status_split :
+val run_argv_observed :
   ?timeout_sec:float ->
   ?on_stdout_chunk:(string -> unit) ->
   ?on_stderr_chunk:(string -> unit) ->
+  ?output_capture:Process_output_capture.t ->
+  ?stdin_content:string ->
+  string list ->
+  Process_eio.completion * string * string
+
+val run_argv_pipeline_observed :
+  ?timeout_sec:float ->
+  ?on_stdout_chunk:(string -> unit) ->
+  ?on_stderr_chunk:(string -> unit) ->
+  first:Process_eio.pipeline_stage ->
   Process_eio.pipeline_stage list ->
-  (Unix.process_status * string * string, string) result
+  (Process_eio.completion * string * string, string) result

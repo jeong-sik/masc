@@ -4704,7 +4704,7 @@ let clamp_setup_login_terminal_size ~rows ~columns =
       let r' = Int.max 1 (Int.min r_scaled (max_cells / c')) in
       Some (r', c')
 
-let encode_setup_account_login_start ~integration_id ?terminal_size () =
+let encode_setup_account_login_start ~integration_id ?expected_scope_id ?terminal_size () =
   let size_fields =
     match
       Option.bind terminal_size (fun (rows, columns) ->
@@ -4714,7 +4714,11 @@ let encode_setup_account_login_start ~integration_id ?terminal_size () =
         [ ("terminal_size", `Assoc [ ("rows", `Int rows); ("columns", `Int columns) ]) ]
     | None -> []
   in
-  `Assoc (("integration_id", `String integration_id) :: size_fields)
+  let fields = match expected_scope_id with
+    | None -> size_fields
+    | Some id -> ("expected_scope_id", `String id) :: size_fields
+  in
+  `Assoc (("integration_id", `String integration_id) :: fields)
 
 type setup_login_key =
   | Login_key_enter

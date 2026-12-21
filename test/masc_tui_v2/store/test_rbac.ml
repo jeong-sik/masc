@@ -1534,6 +1534,26 @@ let test_operator_account_login_in_account_overlay () =
   Alcotest.(check (list (pair string string)))
     "an explicit host file still signs in through the official client"
     [ ("claude", "/api/v1/setup/host-accounts/login?auth_hints=1") ] (started file_model);
+  let sent, commands = Update.step ~now:t0 file_model (Msg.Key_event (char_key "o")) in
+  let scopes = Cmd.flatten commands |> List.filter_map (function
+    | Cmd.Http_post {req = (Cmd.Post_setup_login_start _ as req); _} ->
+        let open Yojson.Safe.Util in
+        Cmd.post_request_body req |> member "expected_scope_id" |> to_string_option
+    | _ -> None)
+  in
+  Alcotest.(check (list string)) "the request carries the selected account scope"
+    [ from_file.scope_id ] scopes;
+  let _, refresh = Update.step ~now:t0 sent (Msg.Http_reply {
+    epoch = sent.epoch;
+    reply = Msg.Reply_setup_login_receipt {
+      owner = operator; origin = Msg.Login_stream { attempt = sent.runtime.setup_login_attempt };
+      result = Error (Msg.Http_error { status = 409; body = "changed"; api_error = None })
+    } })
+  in
+  Alcotest.(check bool) "a conflicting selection refreshes both reads without starting a login" true
+    (has_get_req (function Cmd.Get_runtime_accounts -> true | _ -> false) refresh
+     && has_get_req (function Cmd.Get_setup_inventory -> true | _ -> false) refresh
+     && not (has_cmd (function Cmd.Http_post _ -> true | _ -> false) refresh));
   let key_modal model =
     let after, _ = Update.step ~now:t0 model (Msg.Key_event (char_key "u")) in
     Option.is_some after.inline_modal
@@ -1700,6 +1720,7 @@ let test_operator_account_login_in_account_overlay () =
         owner = operator;
         attempt = 1;
         integration_id = "claude";
+        expected_scope_id = Some login.scope_id;
         terminal_size = None;
       }
   in

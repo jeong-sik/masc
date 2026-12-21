@@ -24,13 +24,19 @@ let parse body =
   try
     match Yojson.Safe.from_string body with
     | `Assoc fields when List.length fields = List.length (List.sort_uniq String.compare (List.map fst fields))
-      && List.for_all (fun (key, _) -> List.mem key ["integration_id"; "terminal_size"]) fields ->
+      && List.for_all (fun (key, _) -> List.mem key ["integration_id"; "terminal_size"; "expected_scope_id"]) fields ->
       (match List.assoc_opt "integration_id" fields with
        | Some (`String integration_id) when String.trim integration_id <> "" ->
          let* terminal_size = parse_terminal_size (List.assoc_opt "terminal_size" fields) in
-         Ok (integration_id, terminal_size)
+         let* expected_scope_id =
+           match List.assoc_opt "expected_scope_id" fields with
+           | None -> Ok None
+           | Some (`String id) when id <> "" && String.trim id = id -> Ok (Some id)
+           | Some _ -> Error "expected_scope_id must name the selected operator account."
+         in
+         Ok (integration_id, terminal_size, expected_scope_id)
        | Some _ | None -> Error "integration_id is required.")
-    | _ -> Error "Expected integration_id and optional terminal_size."
+    | _ -> Error "Expected integration_id with optional terminal_size and expected_scope_id."
   with Yojson.Json_error _ -> Error "Invalid login request."
 
 let session_status = function
@@ -181,6 +187,23 @@ let auth_hint_sender request ~login_id ~send =
       send event payload)
   | Some _ | None -> None
 
+(* Runtime accounts may still describe an older in-memory configuration
+   when the provider has changed on disk. Bind an account-row request to
+   the selected location before resolving any executable or starting login. *)
+let check_selection ~owner ~config ~integration_id expected_scope_id =
+  match owner, expected_scope_id with
+  | (Operator _ | Person _), None -> Ok ()
+  | Person _, Some _ ->
+    Error (`Bad_request, "An operator account cannot select a personal login.")
+  | Operator _, Some expected ->
+    let current =
+      Option.bind (Runtime_schema.provider_of_id config integration_id)
+        Runtime_wizard_inventory.account_scope
+      |> Option.map Runtime_quota_window.scope_id
+    in
+    if current = Some expected then Ok ()
+    else Error (`Conflict, "The selected account changed. Refresh Accounts and select it again.")
+
 let start ~owner ~base_path ~body request reqd =
   let actor = actor_of owner in
   let bad_request message = `Bad_request, message in
@@ -193,9 +216,10 @@ let start ~owner ~base_path ~body request reqd =
     status, error_message error
   in
   let prepared =
-    let* integration_id, terminal_size = parse body |> Result.map_error bad_request in
+    let* integration_id, terminal_size, expected_scope_id = parse body |> Result.map_error bad_request in
     let* config = Server_runtime_setup_actions.config ~base_path
       |> Result.map_error target_error in
+    let* () = check_selection ~owner ~config ~integration_id expected_scope_id in
     let* target = match owner with
       | Person _ ->
         Person_login_target.person_target config ~integration_id

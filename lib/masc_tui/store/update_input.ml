@@ -1037,6 +1037,7 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                   owner = Wire_runtime.Setup_login_operator;
                   attempt;
                   integration_id;
+                  expected_scope_id = Some acct.scope_id;
                   terminal_size =
                     Wire_runtime.clamp_setup_login_terminal_size
                       ~rows:m.viewport.rows ~columns:m.viewport.cols;

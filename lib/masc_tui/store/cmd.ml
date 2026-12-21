@@ -316,6 +316,9 @@ type post_request =
           (** this start's number from {!Runtime_store.begin_setup_login};
               its stream's messages carry it back *)
       integration_id : string;
+      expected_scope_id : string option;
+          (** Selected runtime account for operator logins. Personal accounts
+              are created from a template and name no operator scope. *)
       terminal_size : (int * int) option;
     }
   | Post_setup_login_input of {
@@ -1264,8 +1267,9 @@ let post_request_body = function
       Wire_runtime.encode_account_remove ~integration_id ~revision
   | Post_setup_login_start
       { owner = (_ : Wire_runtime.setup_login_owner); attempt = _; integration_id;
-        terminal_size } ->
-      Wire_runtime.encode_setup_account_login_start ~integration_id ?terminal_size ()
+        expected_scope_id; terminal_size } ->
+      Wire_runtime.encode_setup_account_login_start ~integration_id ?expected_scope_id
+        ?terminal_size ()
   | Post_setup_login_input
       { owner = (_ : Wire_runtime.setup_login_owner); login_id = _; input } ->
       Wire_runtime.encode_setup_login_input input

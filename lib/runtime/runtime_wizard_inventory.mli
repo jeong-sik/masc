@@ -71,6 +71,11 @@ val declared_provider_matches_catalog_http :
 (** Whether an enabled declared HTTP [provider] matches [binding]'s wire kind
     and normalized request path. *)
 
+val account_scope : Runtime_schema.provider -> Runtime_quota_window.scope option
+(** A declared CLI account's quota owner, using its credential reference,
+    home or host store. Compare its opaque id to detect a changed selection.
+    This identity does not grant permission to sign in. *)
+
 val integrations
   :  include_credential_references:bool
   -> Runtime_schema.config

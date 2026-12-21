@@ -80,6 +80,10 @@ let boundaries () = Eio_main.run (fun env ->
         List.iter (fun body -> check string "admin malformed login refused" "400"
           (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login" ~body))
           ["{"; {|{"integration_id":"codex","home":"/tmp/other"}|};
+           {|{"integration_id":"codex","expected_scope_id":null}|};
+           {|{"integration_id":"codex","expected_scope_id":""}|};
+           {|{"integration_id":"codex","expected_scope_id":" x "}|};
+           {|{"integration_id":"codex","expected_scope_id":"a","expected_scope_id":"b"}|};
            {|{"integration_id":"codex","cli-path":"arbitrary"}|};
            {|{"integration_id":"codex","integration_id":"claude"}|};
            {|{"integration_id":"codex","account_ref":"bad"}|};
@@ -125,7 +129,41 @@ let boundaries () = Eio_main.run (fun env ->
             "503"
             (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
                ~body:tui_body))
-          [ (132, 500); (500, 132); (65535, 65535); (100000, 100000); (0, 120) ]))))
+          [ (132, 500); (500, 132); (65535, 65535); (100000, 100000); (0, 120) ];
+        let runtime_file = Filename.concat config Config_dir_resolver.runtime_toml_filename in
+        let declare path =
+          Out_channel.with_open_bin runtime_file (fun out ->
+            Printf.fprintf out {|%s
+[providers.art]
+protocol = "acp"
+driver = "antigravity"
+command = "agy"
+[providers.art.credentials]
+type = "file"
+path = %S
+[art."claude-sonnet-5"]
+|} declared_toml path) in
+        let scope path = Runtime_quota_window.(scope_id (scope_of_key_file path)) in
+        let start id expected_scope_id =
+          let body =
+            Masc_tui_protocol.Wire_runtime.encode_setup_account_login_start
+              ~integration_id:id ~expected_scope_id () |> Yojson.Safe.to_string
+          in
+          request router ~headers:admin_post ~method_:"POST"
+            ~path:"/api/v1/setup/host-accounts/login" ~body in
+        let private_file = Filename.concat base "selected-file" in
+        declare private_file;
+        check string "a matching scope does not authorize an unrelated store" "400"
+          (start "art" (scope private_file));
+        let host = Filename.concat (Sys.getenv "HOME")
+          ".gemini/antigravity-cli/antigravity-oauth-token" in
+        declare host;
+        check string "same provider and binding now point at a different account" "409"
+          (start "art" (scope private_file));
+        check string "a matching account reaches the client start" "503"
+          (start "art" (scope host));
+        check string "a launcher cannot consume an existing account selection" "409"
+          (start "codex" (scope private_file))))))
 
 let acp_person_refusals () =
   let cfg_toml = {|[runtime]

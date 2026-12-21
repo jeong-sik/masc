@@ -73,6 +73,14 @@ val refusal_of_answer : Gate_rest_json.t -> error
     code and {!response_messages}, or [Other] when the answer carries no
     code, because then it is not Slack's verdict. *)
 
+val parse_web_response :
+  status:int -> body:string -> (Gate_rest_json.t, error) result
+(** Only a boolean [ok] is a verdict. A refusal requires [ok=false] and a
+    nonempty error code. An unreadable reply can never authorize a resend. *)
+
+val message_ts : Gate_rest_json.t -> string option
+(** The opaque identifier returned for a posted or newly started message. *)
+
 val response_messages : Gate_rest_json.t -> string list
 (** [response_metadata.messages] of a Slack answer: Slack's own sentences
     about what it refused, such as
@@ -855,9 +863,10 @@ val build_complete_upload_request :
 (** Pure JSON request builder for [files.completeUploadExternal]. *)
 
 val parse_complete_upload_response :
+  files:completed_file_ref list ->
   status:int -> body:string -> (string list, error) result
-(** Classifies a [files.completeUploadExternal] response, returning the
-    shared Slack file IDs. *)
+(** Require precisely one confirmation for every submitted file. Return
+    the IDs in request order, even if Slack replies in another order. *)
 
 val upload_files :
   ?authorize:(unit -> bool) ->

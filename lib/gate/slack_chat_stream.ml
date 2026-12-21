@@ -90,13 +90,13 @@ let recipient_fields = function
   | Channel_member { user_id; team_id } ->
     [ "recipient_user_id", `String user_id; "recipient_team_id", `String team_id ]
 
-let classify_refusal ~retry_after_sec ~messages = function
+let classify_refusal ~retry_after_sec ~messages ~outcome = function
   | "message_not_in_streaming_state" -> Not_in_streaming_state
   | "stopped_by_user" -> Stopped_by_user
   | "streaming_mode_mismatch" -> Streaming_mode_mismatch
   | "ratelimited" -> Rate_limited { retry_after_sec }
   | error ->
-    (match Slack_rest_client.refusal_outcome_of_code error with
+    (match outcome with
      | Slack_rest_client.May_have_applied -> Server_error { error }
      | Slack_rest_client.Applied_nothing | Slack_rest_client.Refused_request ->
        Rejected { error; messages })
@@ -106,31 +106,13 @@ let parse_response (response : Masc_http_client.response) =
   let retry_after_sec = Slack_rest_client.retry_after_sec response.headers in
   if response.status = Slack_rest_client.http_too_many_requests
   then Error (Rate_limited { retry_after_sec })
-  else if response.status < 200 || response.status >= 300
-  then
-    Error
-      (Transport
-         (Slack_rest_client.Http_status
-            { code = response.status; body = response.body }))
   else
-    match Gate_rest_json.parse ~context:"slack_chat_stream" response.body with
-    | Error message ->
-      Error
-        (Transport
-           (Slack_rest_client.Other
-              (Printf.sprintf "response rejected (%s): %s" message response.body)))
-    | Ok json ->
-      (match
-         Gate_rest_json.bool_field "ok" json, Gate_rest_json.string_field "error" json
-       with
-       | Some true, _ -> Ok json
-       | (Some false | None), Some error ->
-         Error
-           (classify_refusal ~retry_after_sec
-              ~messages:(Slack_rest_client.response_messages json) error)
-       | (Some false | None), None ->
-         Error
-           (Transport (Slack_rest_client.Other "ok=false without an error code")))
+    match Slack_rest_client.parse_web_response ~status:response.status ~body:response.body with
+    | Ok _ as answer -> answer
+    | Error (Slack_rest_client.Slack_api { error; messages; outcome }) ->
+      Error (classify_refusal ~retry_after_sec ~messages ~outcome error)
+    | Error ((Slack_rest_client.Delivery_withdrawn | Network _ | Http_status _ | Other _) as error) ->
+      Error (Transport error)
 
 type rate_limit_wait = Slack_rest_client.rate_limit_wait =
   | Wait_once
@@ -167,9 +149,9 @@ let start ?authorize ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts ~re
   match call ?authorize ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Chat_start_stream fields with
   | Error _ as error -> error
   | Ok json ->
-    (match Gate_rest_json.string_field "ts" json with
-     | Some ts when not (String.equal ts "") -> Ok ts
-     | Some _ | None ->
+    (match Slack_rest_client.message_ts json with
+     | Some ts -> Ok ts
+     | None ->
        Error
          (Transport
             (Slack_rest_client.Other

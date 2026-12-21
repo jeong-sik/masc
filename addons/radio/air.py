@@ -1809,11 +1809,8 @@ class AirEngine:
             if not ch.enabled:
                 self._clear_channel_wakes(ch.id)
                 continue
-            if self.shadow is not None:
-                self.shadow.between(self, ch.id, ts)
-            ch_action = await self._tick_channel(ch, st, ts)
-            if self.shadow is not None:
-                self.shadow.after(self, ch.id, ts)
+            with self.shadow.observing(self, ch.id, ts) if self.shadow is not None else nullcontext():
+                ch_action = await self._tick_channel(ch, st, ts)
             # Retiring the old channel must not override a new local start.
             if ch_action is not None and (pending_action is None or ch_action[0] == "play"):
                 pending_action = ch_action

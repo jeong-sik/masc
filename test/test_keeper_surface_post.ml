@@ -1635,6 +1635,53 @@ let test_slack_reaction_goes_through_the_keepers_own_app () =
    is open, but Replay_slack_post re-validates the target after approval: a
    Keeper whose app is gone or not verified when the replay runs fails closed
    as Proven_pre_effect without invoking Slack HTTP. *)
+let check_slack_post_receipts ~base_path ~config ~meta =
+  let module Replay = Masc.Keeper_connector_post_replay in
+  let module Slack = Masc.Keeper_chat_slack in
+  let post ?thread_ts ?blocks ~ts content =
+    let blocks = match blocks with
+      | Some blocks -> blocks
+      | None -> Slack.message_blocks_of_text ~mention_user_ids:[] content in
+    let input = Replay.connector_post_gate_input ~connector:"slack" ~channel_id:"COTHER99"
+        ~content ~mention_user_ids:[] ?thread_ts ~blocks () in
+    let replay = match Replay.connector_post_replay_of_gate_input input with
+      | Ok replay -> replay
+      | Error detail -> fail detail in
+    let result =
+      Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+        ~config ~meta ~slack_send:(fun ~thread_ts:address ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
+          check (option string) "sent to the requested thread" thread_ts address;
+          Ok (Some ts)) replay in
+    check bool "Slack accepted the post" true (result.disposition = Tool_result.Completed ()) in
+  let first = "1700000000.000100" and second = "1700000000.000200" in
+  let section = Yojson.Safe.from_string
+    {|{"type":"section","text":{"type":"plain_text","text":"A & B <report>"}}|} in
+  let picture = "![Report](https://example.org/report.png)" in
+  post ~ts:first ~blocks:[section] "notification";
+  post ~ts:second picture;
+  post ~ts:"1700000000.000300" ~thread_ts:first "first reply";
+  post ~ts:"1700000000.000400" ~thread_ts:second "second reply";
+  let open Yojson.Safe.Util in
+  let readers = Option.to_list (Masc.External_activity.keeper meta.name) in
+  let rows = match Masc.External_activity.page ~base_path ~readers ~before:None with
+    | Error _ -> fail "could not read Slack activity"
+    | Ok page -> Masc.External_activity_message.enrich_page ~base_path page
+                 |> member "entries" |> to_list |> List.map (member "message") in
+  let message text =
+    match List.find_opt (fun row -> member "text" row = `String text) rows with
+    | Some row -> row
+    | None -> failf "missing Slack receipt for %s" text in
+  let context text = message text |> member "context" |> member "id" |> to_string in
+  check string "first reply stays with the first root" (context "notification") (context "first reply");
+  check string "second reply stays with the second root" (context picture) (context "second reply");
+  check bool "two posts open different threads" false (context "notification" = context picture);
+  check bool "plain messages keep their preview" true (member "blocks" (message "first reply") = `Null);
+  check string "the visible section survives its notification fallback"
+    "A &amp; B &lt;report&gt;"
+    (message "notification" |> member "blocks" |> index 0 |> member "text" |> to_string);
+  check (list string) "Slack and Markdown share one image" ["https://example.org/report.png"]
+    (message picture |> member "blocks" |> to_list |> List.map (fun block -> member "url" block |> to_string))
+
 let test_slack_post_replay_revalidates_route_after_approval () =
   let base_path = Filename.temp_dir "surface-post-slack-replay-" "" in
   Masc_test_deps.with_workspace base_path
@@ -1731,6 +1778,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
        check bool "own-app replay completed" true
          (own_app_result.disposition = Tool_result.Completed ());
        check bool "own-app replay invoked sender" true !sent_while_own_app;
+       check_slack_post_receipts ~base_path ~config ~meta;
        (* Before replay, alice's app file is gone. Replaying COTHER99 must
           fail closed before any Slack HTTP call. *)
        Slack_apps.set_keeper_apps ~folder_problems:[] [];
@@ -2134,10 +2182,10 @@ let test_slack_files_args_and_replay () =
      | Ok (SP.Slack_files (_, rest)) -> List.length rest = 9
      | Ok SP.Slack_text_only | Error _ -> false);
   refused "eleventh Slack file" (decode [ distinct 11 ]);
-  let slack_input ?(blocks = []) files =
+  let slack_input ?(blocks = []) ?(thread_ts = Some "1700000000.000100") files =
     Masc.Keeper_connector_post_replay.connector_post_gate_input
       ~connector:"slack" ~channel_id:"CFILES" ~content:"차트 공유해요"
-      ~mention_user_ids:[ "U123ABC" ] ~thread_ts:"1700000000.000100"
+      ~mention_user_ids:[ "U123ABC" ] ?thread_ts
       ~blocks ~slack_files:files ()
   in
   let divider = `Assoc [ "type", `String "divider" ] in
@@ -2312,12 +2360,12 @@ let test_slack_files_args_and_replay () =
            ~user_id:"U123ABC"
          |> Result.get_ok
        in
-       let replay ?(blocks = []) files =
+       let replay ?(blocks = []) ?(thread_ts = Some "1700000000.000100") files =
          Masc.Keeper_tool_in_process_runtime.Replay_slack_post
-           { input = slack_input ~blocks files
+           { input = slack_input ~blocks ~thread_ts files
            ; ask_id = None
            ; channel_id = "CFILES"
-           ; thread_ts = Some "1700000000.000100"
+           ; thread_ts
            ; content = "차트 공유해요"
            ; blocks
            ; mention_user_ids = [ "U123ABC" ]
@@ -2382,6 +2430,18 @@ let test_slack_files_args_and_replay () =
         | Some (Slack_rest_client.Blocks _, n) ->
           fail (Printf.sprintf "expected one shared file, got %d" n)
         | None -> fail "the upload was not called");
+       let root_upload =
+         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+           ~config ~meta
+           ~slack_files_send:(fun ~channel_id:_ ~thread_ts ~message:_ ~files:_ ->
+             check (option string) "top-level upload" None thread_ts;
+             Ok [ "F_UPLOADED_3" ])
+           (replay ~thread_ts:None (SP.Slack_files (png_id, []))) in
+       check bool "top-level file posted" true (root_upload.disposition = Tool_result.Completed ());
+       (match List.rev (Store.load ~base_dir:base_path ~keeper_name:meta.name) with
+        | { surface = Some (Masc.Surface_ref.Slack { thread_ts; _ }); _ } :: _ ->
+          check (option string) "an upload ID is not a message timestamp" None thread_ts
+        | _ -> fail "missing Slack file receipt");
        let missing_res =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:slack_cont

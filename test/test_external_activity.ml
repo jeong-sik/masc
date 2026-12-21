@@ -816,6 +816,86 @@ let inbound_files () =
        [shown "" [masked]; shown "그냥 글" []; shown "" [file]; shown "사진이에요" [file]])
     (List.map (fun entry -> Yojson.Safe.to_string (Yojson.Safe.Util.member "message" entry)) (entries page))
 
+let slack_inbound_files () =
+  Eio_main.run @@ fun env ->
+  if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let module Attention = Keeper_external_attention in
+  let module Chat = Keeper_chat_store in
+  let base_path = Filename.temp_dir "external-activity-slack-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  Unix.mkdir (Common.masc_dir_from_base_path ~base_path) 0o700;
+  let store = Attachment_store.create ~base_path in
+  let name = Some "notes.txt" in
+  let meta =
+    match Attachment_store.put ~declared_mime:"text/plain" ?filename:name
+      ~origin:Attachment_store.Connector_inbound ~created_by:"studio"
+      ~retention:Attachment_store.Durable store ~bytes:"notes" with
+    | Ok meta -> meta
+    | Error err -> fail (Attachment_store.put_error_to_string err) in
+  let file = Attention.attachment ~name ~media_type:(Some meta.mime_type) ~bytes:(Some meta.bytes) in
+  let surface ~team ~channel thread_ts =
+    Surface_ref.Slack { team_id = Some team; channel_id = channel; channel_name = Some "team"; thread_ts } in
+  let record ?(team = "T") ?(channel = "C") ?(author = "U") ?accepted_id
+      id message_id observed_thread accepted_thread =
+    let observed = surface ~team:"T" ~channel:"C" observed_thread in
+    let item : Attention.item =
+      { event_id = id; dedupe_key = id; keeper_name = "studio";
+        conversation = { conversation_id = "slack:channel:C"; surface = observed };
+        external_message = Some { surface = observed; message_id; reply_to_message_id = observed_thread };
+        source_label = "slack";
+        actor = { actor_id = Some "U"; display_name = None; authority = Chat.External; account = None };
+        urgency = Mention; content_preview = id; content_ref = None; received_at = 1.;
+        metadata = []; attachments = Some [file] } in
+    (match Attention.record ~base_path item with
+     | `Recorded -> ()
+     | `Error detail -> fail detail
+     | `Duplicate _ -> fail "duplicate Slack event");
+    A.observe ~base_path ~owner:keeper ~key:id ~at:(float_of_string message_id)
+      ~source:(A.Attention {event_id = id}) (chat ~team_id:"T" Message);
+    let delivery_key = match Keeper_chat_delivery_identity.Request_id.of_string id with
+      | Ok request -> Keeper_chat_delivery_identity.Operation request
+      | Error detail -> fail detail in
+    match Chat.append_user_message_once ~base_dir:base_path ~keeper_name:"studio"
+      ~delivery_key ~content:id ~surface:(surface ~team ~channel accepted_thread)
+      ~conversation_id:("slack:channel:" ^ channel) ~workspace_id:team
+      ~external_message_id:(Option.value accepted_id ~default:message_id)
+      ~speaker:{ speaker_id = Some author; speaker_name = None; speaker_authority = Chat.External }
+      ~attachments:[Keeper_chat_attachment.of_meta ~name meta] () with
+    | Ok (Appended _) -> ()
+    | Ok (Already_present _) -> fail "duplicate Slack acceptance"
+    | Error detail -> fail detail in
+  let parent = Some "100.01" in
+  record "root" "100.01" None parent;
+  record "reply" "100.02" parent parent;
+  record "reverse" "100.03" (Some "100.03") None;
+  record "other-root" "100.04" None parent;
+  record "other-parent" "100.05" parent (Some "99.01");
+  record ~team:"T2" "other-team" "100.06" parent parent;
+  record ~channel:"C2" "other-room" "100.07" parent parent;
+  record ~author:"U2" "other-sender" "100.08" parent parent;
+  record ~accepted_id:"100.10" "other-message" "100.09" parent parent;
+  let page = read ~base_path ~readers:[keeper] None in
+  let linked () =
+    let open Yojson.Safe.Util in
+    let rows = entries (External_activity_message.enrich_page ~base_path page) in
+    check int "all records remain visible" 9 (List.length rows);
+    rows |> List.filter_map (fun row ->
+      let message = member "message" row in
+      check (list string) "provider filename survives" ["notes.txt"]
+        (message |> member "attachments" |> to_list |> List.map (field "name"));
+      match List.assoc_opt "media" (to_assoc message) with
+      | None -> None
+      | Some media ->
+        check (list string) "canonical attachment" [meta.id] (List.map (field "id") (to_list media));
+        Some (field "text" message)) in
+  check (list string) "only the matching Slack message gets a link" ["reverse"; "reply"; "root"] (linked ());
+  let blob = List.fold_left Filename.concat (Attachment_store.root_dir store)
+      ["blobs"; String.sub meta.sha256 0 2; meta.sha256] in
+  Unix.truncate blob 1;
+  check (list string) "a short blob loses its link" [] (linked ());
+  Unix.unlink blob;
+  check (list string) "the sidecar alone gives no link" [] (linked ())
+
 (* A reply shows the answer its operation wrote for the turn the channel
    received; a post shows the row it wrote and the files it sent. *)
 let outgoing_messages () =
@@ -994,5 +1074,6 @@ let () =
                  test_case "chat messages from their record" `Quick chat_messages;
                  test_case "outgoing messages from the conversation" `Quick outgoing_messages;
                  test_case "inbound files beside the written text" `Quick inbound_files;
+                 test_case "Slack files join only matching accepted messages" `Quick slack_inbound_files;
                  test_case "one event id in two workspaces" `Quick same_event_in_two_workspaces;
                  test_case "prune and incremental auto_vacuum" `Quick prune_and_auto_vacuum]]

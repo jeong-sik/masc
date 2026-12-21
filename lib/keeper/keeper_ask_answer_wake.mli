@@ -13,6 +13,16 @@ type answer_failure =
       (** The Keeper's queue owner did not resolve or its lock raised. Nothing
           was appended to the ask log. *)
 
+val answer_when :
+  authorize:(Keeper_ask.ask -> (unit, Keeper_ask_store.admission_failure) result) ->
+  base_path:string -> keeper_name:string -> ask_id:string ->
+  submissions:(string * Keeper_ask.response) list ->
+  responder:Keeper_ask.responder -> now:float ->
+  (Keeper_ask.answer list, answer_failure) result
+(** Recheck the current responder and delivery under queue ownership,
+    after validating the stored ask and immediately before the durable
+    pointer. A failed check admits neither the pointer nor the answer. *)
+
 val answer :
   base_path:string -> keeper_name:string -> ask_id:string ->
   submissions:(string * Keeper_ask.response) list ->

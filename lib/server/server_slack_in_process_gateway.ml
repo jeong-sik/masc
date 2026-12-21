@@ -2169,17 +2169,16 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
     Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
   | Gw.Question_submitted press ->
     let module Answer = Keeper_ask_interaction in
-    let { Slack_sender_access.decision; operator_keeper = _ } =
-      Slack_sender_access.decide_presser (Runtime_account_access.keeper_access_environment ())
-        ~keeper:keeper_name ~sender_team_id:(Some press.user_team_id) ~sender_user_id:press.user_id
+    let role () =
+      match admit_control app ~event_team_id:(Some press.team_id)
+              ~sender_team_id:(Some press.user_team_id) ~user_id:press.user_id () with
+      | Error _ -> Error ()
+      | Ok false -> Ok Connector_laws.Outside
+      | Ok true -> Ok Connector_laws.Owner
     in
     let outcome =
-      match decision with
-      | Slack_sender_access.Zone_uncertain _ -> Answer.Retry
-      | Linked_and_allowed _ | Linked_not_allowed _ | Guest _ | Guest_refused _
-      | Not_linked | Test_operator | No_access_environment ->
-        Answer.slack ~base_path:base_dir ~keeper_name ~app_team_id:app.team_id ~bot_user_id
-          ~role:(Slack_sender_access.role decision) ~now:(Eio.Time.now clock) press
+      Answer.slack ~base_path:base_dir ~keeper_name ~app_team_id:app.team_id ~bot_user_id
+        ~role ~now:(Eio.Time.now clock) press
     in
     let text = Answer.notice outcome in
     let authorize =

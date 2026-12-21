@@ -14,7 +14,8 @@
     lists its closed names there and still accepts the rest through
     [of_string]: the picker walks the common values and the parameterized form
     is typed. *)
-let register_enum ~key ~default ~to_string ~of_string ~choices ~description () =
+let register_enum ~key ~default ~to_string ~of_string ~choices ~description
+    ?restore_rejected () =
   Runtime_params.register
     ~key
     ~default
@@ -33,6 +34,7 @@ let register_enum ~key ~default ~to_string ~of_string ~choices ~description () =
             (Printf.sprintf
                "deserialize_enum: expected JSON string, got %s"
                (Json_util.kind_name other)))
+    ?restore_rejected
     ~meta:{ description; value_type = "enum";
             min_value = None; max_value = None; choices }
     ()
@@ -79,6 +81,15 @@ let trigger_policy_description ~mention_or_thread =
   ^ mention_or_thread
   ^ ". all: 사람이 쓴 모든 글. user_only:<id> 로 한 사람만 받을 수도 있다"
 
+(* Dropping an existing user restriction at restart would expose the configured
+   default, possibly [All]. A malformed stored ID cannot match any author. *)
+let restore_discord_restriction = function
+  | `String raw ->
+    (match Discord_gateway_state.parse_stored_trigger_policy raw with
+     | Ok (User_only _ as policy) -> Some policy
+     | Ok (Mention_only | Mention_or_thread | All) | Error _ -> None)
+  | _ -> None
+
 (** Which Discord messages start a turn. *)
 let discord =
   register_enum
@@ -86,6 +97,7 @@ let discord =
     ~default:(fun () -> !discord_configured)
     ~to_string:Discord_gateway_state.trigger_policy_to_string
     ~of_string:Discord_gateway_state.parse_trigger_policy
+    ~restore_rejected:restore_discord_restriction
     ~choices:trigger_policy_choices
     ~description:(trigger_policy_description ~mention_or_thread:"멘션 또는 스레드 안의 모든 글")
     ()

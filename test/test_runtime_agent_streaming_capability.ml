@@ -611,7 +611,8 @@ let sequential_requests_close_their_own_attempts () =
        ; complete_stream = (fun ?on_telemetry:_ ~on_event:_ _ -> Ok response) }) in
   let request : Llm_provider.Llm_transport.completion_request =
     { config = config.provider_cfg; messages = []; tools = []; admitted_http_body = None
-    ; capture_id = None; observe_http_status = None; observe_wire_chunk = None
+    ; capture_id = None; stream_metrics = Standalone_metrics
+    ; observe_http_status = None; observe_wire_chunk = None
     ; request_wire_observer = None; stream_idle_timeout_s = None
     ; first_event_timeout_s = None; body_timeout_s = None } in
   let first =

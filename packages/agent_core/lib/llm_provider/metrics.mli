@@ -17,6 +17,9 @@ type error_reason =
 
 val error_reason_to_string : error_reason -> string
 
+type streaming_chunk_observer =
+  provider:string -> model_id:string -> chunk_index:int -> inter_chunk_ms:float -> unit
+
 (** Metrics callback interface. All callbacks are optional — provide [noop]
     as a default that does nothing.
 
@@ -60,12 +63,7 @@ type t =
         event and monotonic latency is available. [ttfrc_ms] is monotonic
         elapsed time-to-first-response-chunk.
         @since 0.193.12 *)
-  ; on_streaming_chunk :
-      provider:string
-      -> model_id:string
-      -> chunk_index:int
-      -> inter_chunk_ms:float
-      -> unit
+  ; on_streaming_chunk : streaming_chunk_observer
     (** Fired for each subsequent parsed streaming response event.
         [inter_chunk_ms] is monotonic elapsed time since the previous
         measured parsed event. [chunk_index] is the zero-based index reported by

@@ -11,8 +11,6 @@ open Complete_common
 open Complete_sync
 open Complete_stream
 
-let stream_metrics_owned_by_caller : bool Eio.Fiber.key = Eio.Fiber.create_key ()
-
 type latency_counter = Complete_common.latency_counter
 type prepared_request = Prepared_completion_request.t
 type serialized_request = Prepared_completion_request.serialized
@@ -650,24 +648,28 @@ let complete_prepared_stream
         in
         { request with observe_wire_chunk = Some observe_wire_chunk }
     in
-    (* The transport arm below never reaches [complete_stream_http]'s own
-       status wiring, so the sink travels with the request — the same way
-       [observe_wire_chunk] does. An HTTP-backed transport reports what it
-       observed; a CLI transport ignores the field and stays silent. *)
+    (* Telemetry carries the first sample. HTTP status and subsequent
+       intervals follow the request, including across worker fibers. *)
     let on_http_status ~provider ~model_id ~status =
       Metrics.deliver (fun () -> metrics.on_http_status ~provider ~model_id ~status)
     in
-    let request = { request with observe_http_status = Some on_http_status } in
     let dispatch () =
       let latency_counter = start_latency_counter ?clock () in
       latency_counter_ref := Some latency_counter;
       match transport with
       | Some t ->
-        Eio.Fiber.with_binding stream_metrics_owned_by_caller true (fun () ->
-          t.invoke_stream
-            ?on_telemetry:transport_on_telemetry
-            ~on_event
-            { request with admitted_http_body = admitted_body })
+        let observe_interval ~provider ~model_id ~chunk_index ~inter_chunk_ms =
+          Metrics.deliver (fun () ->
+            metrics.on_streaming_chunk ~provider ~model_id ~chunk_index ~inter_chunk_ms)
+        in
+        t.invoke_stream
+          ?on_telemetry:transport_on_telemetry
+          ~on_event
+          { request with
+            admitted_http_body = admitted_body
+          ; observe_http_status = Some on_http_status
+          ; stream_metrics = Caller_observes_stream observe_interval
+          }
       | None ->
         complete_stream_http
           ~sw
@@ -900,9 +902,9 @@ let make_http_transport
   ; invoke_stream =
       (fun ?on_telemetry ~on_event (req : Llm_transport.completion_request) ->
         let metrics =
-          match Eio.Fiber.get stream_metrics_owned_by_caller with
-          | Some true -> Metrics.noop
-          | Some false | None -> Metrics.get_global ()
+          match req.stream_metrics with
+          | Standalone_metrics -> Metrics.get_global ()
+          | Caller_observes_stream on_streaming_chunk -> { Metrics.noop with on_streaming_chunk }
         in
         complete_stream_http
           ~sw

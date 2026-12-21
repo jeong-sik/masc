@@ -10,12 +10,17 @@ type admitted_http_body =
   ; tools : Yojson.Safe.t list
   }
 
+type stream_metrics =
+  | Standalone_metrics
+  | Caller_observes_stream of Metrics.streaming_chunk_observer
+
 type completion_request =
   { config : Provider_config.t
   ; messages : Types.message list
   ; tools : Yojson.Safe.t list
   ; admitted_http_body : admitted_http_body option
   ; capture_id : string option
+  ; stream_metrics : stream_metrics
   ; observe_http_status :
       (provider:string -> model_id:string -> status:int -> unit) option
   ; observe_wire_chunk : Wire_observer.observe_chunk option

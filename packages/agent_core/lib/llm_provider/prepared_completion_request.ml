@@ -69,6 +69,7 @@ let prepare
       ; tools
       ; admitted_http_body = None
       ; capture_id
+      ; stream_metrics = Standalone_metrics
       ; observe_http_status = None
       ; observe_wire_chunk = None
       ; request_wire_observer = None

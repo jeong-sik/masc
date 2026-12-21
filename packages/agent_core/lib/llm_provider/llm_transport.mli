@@ -21,6 +21,14 @@ type admitted_http_body = private
   ; tools : Yojson.Safe.t list
   }
 
+(** A standalone HTTP invocation uses the global sink. When [Complete]
+    owns the stream it already observes the first chunk via telemetry.
+    The parser alone has every interval, so forward those to the request's
+    callback. Preserve this choice across transport adapters and fibers. *)
+type stream_metrics =
+  | Standalone_metrics
+  | Caller_observes_stream of Metrics.streaming_chunk_observer
+
 (** A completion request: everything needed to produce a response. *)
 type completion_request =
   { config : Provider_config.t
@@ -36,6 +44,7 @@ type completion_request =
   ; capture_id : string option
     (** Exact caller-owned request/run identity for raw wire observation.
         [None] never triggers identity inference. *)
+  ; stream_metrics : stream_metrics
   ; observe_http_status :
       (provider:string -> model_id:string -> status:int -> unit) option
     (** Optional caller-owned sink for the HTTP status an HTTP-backed

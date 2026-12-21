@@ -190,6 +190,7 @@ let completion_request config : Llm_transport.completion_request =
   ; tools = [ tool ]
   ; admitted_http_body = None
   ; capture_id = Some "request-count-fixture"
+  ; stream_metrics = Standalone_metrics
   ; observe_http_status = None
   ; observe_wire_chunk = None
   ; request_wire_observer = None

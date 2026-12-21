@@ -89,8 +89,8 @@ export function ConversationRow({ group, open, toggle, render }: {
       onClick=${toggle}>
       <${ChevronRight} size=${14} aria-hidden="true" />
       ${open ? scope + ' 접기' : '이 ' + scope + '의 다른 메시지 ' + others.length + '건'}
-      ${!open && unconfirmed > 0 && html`<span className="ct-outcome" data-state="unsettled">${receiptStatus.unconfirmed} ${unconfirmed}건</span>`}
-      ${!open && notSent > 0 && html`<span className="ct-outcome" data-state="failed">${receiptStatus.not_sent} ${notSent}건</span>`}
+      ${!open && unconfirmed > 0 && html`<span className="ct-outcome" data-state="unsettled">${' ' + receiptStatus.unconfirmed} ${unconfirmed}건</span>`}
+      ${!open && notSent > 0 && html`<span className="ct-outcome" data-state="failed">${' ' + receiptStatus.not_sent} ${notSent}건</span>`}
     </button>
     <div className="ct-conversation-history" hidden=${!open} id=${id}>
       ${open && others.map(row => render(row))}

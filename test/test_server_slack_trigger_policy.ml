@@ -274,12 +274,12 @@ let test_startup_error_is_operator_visible () =
            Yojson.Safe.Util.(status |> member "error" |> to_string)))
 ;;
 
-let slack_message ?(user_name = Some "operator") ?(conversation = None) ?(files = [])
+let slack_message ?(user_id = "U123") ?(user_name = Some "operator") ?(conversation = None) ?(files = [])
     ?(text = "wake the keeper") ?(figures = []) ~ts () =
   Slack_gateway_state.Message_create
     { channel_id = "C123"
     ; thread_ts = None
-    ; user_id = "U123"
+    ; user_id
     ; user_name
     ; text
     ; figures
@@ -838,9 +838,18 @@ let test_partial_ambient_failure_retains_original_without_ack () =
     (List.length (Keeper_external_attention.load_events ~base_path:base ~keeper_name:"luna"));
   check int "no queue before required transcript append" 0 (List.length (pending_queue base));
   Unix.rmdir path;
-  (* Today's auth.test metadata is absent; recovery must keep the stored source. *)
-  expect_ingress (Slack_socket_client.For_testing.deliver
-    ~admit:(ambient ?team_id:None) ~send_ack delivery);
+  let retry ?user_id text =
+    { delivery with event = slack_message ?user_id ~text ~ts:"1710000003.000001" () } in
+  let deliver = Slack_socket_client.For_testing.deliver ~admit:(ambient ?team_id:None) ~send_ack in
+  (match deliver (retry ~user_id:"U456" "") with
+   | Error (Gw.Retryable_refusal _) -> ()
+   | Ok _ -> fail "another sender could finish the first observation");
+  check (list string) "no ACK for a different author" [] !acks;
+  (* Today's auth.test metadata and body are absent. The stored source
+     must still reach the transcript and the queue. *)
+  expect_ingress (deliver (retry ""));
+  expect_ingress (deliver (retry (String.make (Channel_gate.max_content_length () + 1) 'x')));
+  check int "both redeliveries recover the first message" 2 (List.length !acks);
   (match Keeper_chat_store.load_all ~base_dir:base ~keeper_name:"luna" with
    | [{surface=Some (Surface_ref.Slack {team_id;_});_}] ->
      check (option string) "stored source workspace preserved" (Some "T123") team_id
@@ -953,6 +962,11 @@ let test_unreadable_original_history_is_not_absence () =
   (match Slack_socket_client.For_testing.deliver ~admit:(ambient ~team_id:"T123")
     ~send_ack:(fun id -> acks:=id :: !acks) (ambient_delivery "1710000008.000001") with
    | Error (Gw.Retryable_refusal _) -> () | Ok _ -> fail "unreadable original history became absence/success");
+  let blank = { (ambient_delivery "1710000008.000001") with
+    event = slack_message ~ts:"1710000008.000001" ~text:"" () } in
+  (match Slack_socket_client.For_testing.deliver ~admit:(ambient ~team_id:"T123")
+     ~send_ack:(fun id -> acks:=id :: !acks) blank with
+   | Error (Gw.Retryable_refusal _) -> () | Ok _ -> fail "empty retry hid unreadable history");
   check (list string) "strict original read failure adds no ACK" [] !acks;
   check int "no admission from malformed original history" 0 (List.length (pending_queue base))
 
@@ -1527,7 +1541,7 @@ let test_own_bot_mention_reads_as_its_keeper () =
 
 | A |
 | --- |
-| \<test\> |} in
+| \<test\> ||} in
   List.iter (fun (event_type, ts) ->
     triggered ~bot_user_id:"UBOT" (with_table ~event_type ~ts);
     check string "wire rendering leaves table data intact" expected (List.hd !delivered))
@@ -2401,7 +2415,7 @@ let test_slack_file_payload_roundtrip () =
     (Result.is_error (Payload.source_of_json old_shape))
 
 let test_inbound_slack_files_ride_the_operation () =
-  with_slack_owners @@ fun env sw base ->
+  with_luna_app @@ fun env sw base ->
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let clock = Eio.Stdenv.clock env in
   let download_url = "https://files.slack.com/files-pri/T123-F0123ABCD/download/shot.png" in
@@ -2445,7 +2459,7 @@ let test_inbound_slack_files_ride_the_operation () =
   in
   let observed = ref None in
   let fork_candidate = ref None in
-  let receipt =
+  let submit event =
     G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ())
       ~team_id:"T123" ~bot_user_id:"B123" ingress
       ~dispatch_for_delivery:(fun (delivery : Gate_keeper_backend.connector_delivery)
@@ -2456,7 +2470,7 @@ let test_inbound_slack_files_ride_the_operation () =
         queued_receipt ~channel ~keeper_name ~idempotency_key)
       ~clock ~base_dir:base event
   in
-  check bool "the message is accepted" true (receipt = Ok Gw.Durable_accepted);
+  expect_ingress (submit event);
   (match !observed with
    | Some (attachments, content) ->
      check bool "each file rides the operation as Slack named it" true
@@ -2466,7 +2480,7 @@ let test_inbound_slack_files_ride_the_operation () =
               ; name = Some "shot.png"
               ; mimetype = Some "image/png"
               ; size = Some 68
-              ; url = Some download_url
+              ; url = None
               }
           ; Keeper_chat_operation_payload.Slack_file
               { file_id = "F0123ABCE"; name = None; mimetype = None; size = None; url = None }
@@ -2474,7 +2488,51 @@ let test_inbound_slack_files_ride_the_operation () =
      check bool "the text keeps its file line" true
        (Astring.String.is_infix ~affix:"[file] shot.png" content)
    | None -> fail "the message was not dispatched");
-  check bool "a message with files is not a text-only fork" true (!fork_candidate = None)
+  check bool "a message with files is not a text-only fork" true (!fork_candidate = None);
+  let original = !observed in
+  let replacement =
+    { Gw.if_id = "F_REPLACEMENT"; if_name = Some "new.wav"; if_mimetype = Some "audio/wav"
+    ; if_size = Some 123; if_permalink = None; if_access = Some Gw.Visible
+    ; if_url_private = None; if_url_private_download = None; if_preview_url = None } in
+  let repeated = { replacement with Gw.if_id = "F0123ABCD" } in
+  let replay ~ts files =
+    observed := None;
+    expect_ingress
+      (submit (slack_message ~ts ~conversation:(Some Gw.Public_channel) ~text:"" ~files ()))
+  in
+  List.iter
+    (fun files ->
+       replay ~ts:"1765400100.000100" files;
+       check bool "first file IDs, metadata and text survive a changed retry" true
+         (!observed = original);
+       check bool "a retry without a file cannot become a fork" true (!fork_candidate = None))
+    [ []; [ replacement; repeated; repeated ] ];
+  let ts = "1765400100.000101" in
+  expect_ingress
+    (submit (slack_message ~ts ~conversation:(Some Gw.Public_channel) ~text:"original" ()));
+  check bool "text-only fork is available" true (Option.is_some !fork_candidate);
+  replay ~ts [ replacement ];
+  check bool "the extra file never becomes input" true (!observed = Some ([], "original"));
+  check bool "the original fork remains available" true (Option.is_some !fork_candidate);
+  let ts = "1765400100.000103" in
+  let legacy =
+    G.For_testing.record_external_attention ~base_dir:(Filename.concat base "old") ~keeper_name:"luna"
+      ~team_id:(Some "T123") ~channel_id:"C123" ~channel_name:None ~thread_ts:None
+      ~ts ~user_id:"U123" ~user_name:(Some "operator") ~content:"older file"
+      ~mentions_bot:true ~route:"triggered" ~urgency:Keeper_external_attention.Mention
+    |> expect_value in
+  let legacy_file = Keeper_external_attention.attachment ~name:(Some "old.pdf")
+      ~media_type:(Some "application/pdf") ~bytes:None in
+  ignore (Keeper_external_attention.record_original ~base_path:base
+      { legacy with attachments = Some [legacy_file] } |> expect_value);
+  replay ~ts [ replacement ];
+  check bool "a legacy file cannot borrow a new ID" true (!observed = Some ([], "older file"));
+  check bool "legacy metadata still rules out a text-only fork" true (!fork_candidate = None);
+  let ts = "1765400100.000102" in
+  replay ~ts [ replacement; replacement ];
+  match !observed with
+  | Some ([ Keeper_chat_operation_payload.Slack_file { file_id = "F_REPLACEMENT"; _ } ], _) -> ()
+  | Some _ | None -> fail "queued the same file more than once"
 
 let drain_keeper_lane ingress ~keeper_name =
   let done_p, done_r = Eio.Promise.create () in

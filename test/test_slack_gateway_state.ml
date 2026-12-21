@@ -947,6 +947,25 @@ let test_parse_envelope_unknown_type_rejected () =
   | Ok _ -> fail "unknown envelope type must be Error"
   | Error _ -> ()
 
+let test_decode_blank_optional_message_fields () =
+  let payload = `Assoc
+      [ "channel", `String "C1"; "user", `String "U2"; "ts", `String "1700000000.000400"
+      ; "thread_ts", `String "   "; "username", `String ""; "parent_user_id", `String "\t"
+      ; "bot_id", `String ""; "text", `String "안녕" ] in
+  let decode event_type =
+    S.decode_event ~bot_user_id:None ~team_id:None ~event_type ~payload in
+  (match decode "message" with
+   | Ok (S.Message_create m) ->
+     check (option string) "no blank thread" None m.thread_ts;
+     check (option string) "no blank display name" None m.user_name;
+     check (option string) "no blank parent" None m.parent_user_id;
+     check (option string) "bot marker is retained" (Some "") m.bot_id
+   | Error _ | Ok _ -> fail "message did not decode");
+  match decode "app_mention" with
+  | Ok (S.App_mention m) ->
+    check (option string) "mention has no blank thread" None m.thread_ts
+  | Error _ | Ok _ -> fail "mention did not decode"
+
 let test_decode_event_message_missing_fields () =
   (* Missing channel/ts is a schema failure, not Ignored_event. *)
   let payload = `Assoc [ ("type", `String "message"); ("text", `String "x") ] in
@@ -2112,6 +2131,8 @@ let () =
             test_text_only_message_is_untouched
         ; test_case "file caption keeps whitespace and paragraphs" `Quick
             test_file_caption_keeps_paragraphs
+        ; test_case "blank optional fields preserve top-level message identity" `Quick
+            test_decode_blank_optional_message_fields
         ; test_case "decode message missing fields errors" `Quick
             test_decode_event_message_missing_fields
         ; test_case "decode message mentions and thread parent" `Quick

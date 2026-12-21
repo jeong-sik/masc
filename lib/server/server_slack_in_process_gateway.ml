@@ -285,8 +285,10 @@ let slack_attention_key ~channel_id ~ts =
 let attention_attachments files =
   List.map
     (fun (file : Gw.inbound_file) ->
-       Keeper_external_attention.attachment ~name:file.if_name ~media_type:file.if_mimetype
-         ~bytes:file.if_size)
+       let observed = Server_slack_inbound_files.slack_file_of_object file in
+       Keeper_external_attention.attachment ~name:observed.name ~media_type:observed.mimetype
+         ~bytes:observed.size
+       |> Keeper_external_attention.with_file_id observed.file_id)
     files
 
 (* Writes [item] once and gives back the row the log holds for its event:
@@ -639,20 +641,22 @@ let schedule_suggested_prompts ~(app : gateway_app) ~authorize ?set_suggested_pr
        keeper_name channel_id
        (Connector_ingress_lane.submit_error_to_string error))
 
-(* The files a message carries, as its operation keeps them. The turn
-   downloads them when it starts ({!Server_slack_inbound_files}), so the
-   3-second acknowledgement reads no bytes. A file with a blank ID is not
-   one, and a file Slack named twice is kept once. *)
-let slack_file_refs (files : Gw.inbound_file list) =
+(* The original observation is authoritative even after a crash between
+   recording it and dispatching the operation. Slack may omit or add files
+   on the second envelope. Never borrow an ID from that envelope for a
+   legacy observation, or carry a private URL across the queue. *)
+let slack_file_refs (original : Keeper_external_attention.item) =
+  let module Ids = Set.Make (String) in
   List.fold_left
-    (fun (seen, refs) (file : Gw.inbound_file) ->
-       if String.trim file.if_id = "" || List.mem file.if_id seen then (seen, refs)
-       else
-         ( file.if_id :: seen
+    (fun (seen, refs) (file : Keeper_external_attention.attachment) ->
+       match file.file_id with
+       | Some file_id when String.trim file_id <> "" && not (Ids.mem file_id seen) ->
+         ( Ids.add file_id seen
          , Keeper_chat_operation_payload.Slack_file
-             (Server_slack_inbound_files.slack_file_of_object file)
-           :: refs ))
-    ([], []) files
+             { file_id; name = file.name; mimetype = file.media_type; size = file.bytes; url = None }
+           :: refs )
+       | None | Some _ -> seen, refs)
+    (Ids.empty, []) (Option.value ~default:[] original.attachments)
   |> snd
   |> List.rev
 
@@ -776,13 +780,13 @@ let accept_inbound ~(app : gateway_app) ~bot_user_id ~context_cache ~dispatch_fo
              metadata=metadata @ metadata_opt "slack.team_id" stored_team
                @ metadata_bool "slack.mentions_bot" stored_mentioned
                @ metadata_bool "mentions_bound_keeper" stored_mentioned } in
-           let attachments = slack_file_refs files in
+           let attachments = slack_file_refs original in
            match slack_delivery ~app ~bot_user_id ~conversation
              ~is_app_mention ~team_id:stored_team ~channel_id:stored_channel
              ~channel_name:stored_channel_name ~reply_to_thread_ts
              ~user_id:stored_user ~sender_team_id ~ts:stored_message
              ~mentions:(Keeper_external_attention.authored_mentions original)
-             ~source_has_attachments:(files <> []) ~attachments with
+             ~source_has_attachments:(original.attachments <> Some []) ~attachments with
            | Error detail -> msg.idempotency_key, None, Error (Channel_gate.Internal detail)
            | Ok delivery ->
              msg.idempotency_key,
@@ -2141,26 +2145,7 @@ let handle_ambient ~(app : gateway_app) ~recover_triggered ?user_directory ?bot_
    with
    | Server_slack_sender_gate.Turned_away { receipt; notice = _ } -> receipt
    | Server_slack_sender_gate.Admitted ->
-     let user_name =
-       remembered_user_name ~base_dir ~user_id
-         (resolved_user_name ?user_directory ~user_id user_name)
-     in
-     let authored_text = render_text ~app ?user_directory ?bot_user_id text in
-     let written_text = Keeper_chat_slack.with_figures ~figures authored_text in
-     let text = Gw.text_with_files ~text:written_text ~files in
-     if String.equal (String.trim text) "" then begin
-       Slack_observability.record_ambient Slack_observability.Ambient_dropped_empty;
-       Ok (Gw.Intentionally_ignored Gw.Empty_message)
-     end else if String.length text > Channel_gate.max_content_length () then begin
-       Slack_observability.record_ambient Slack_observability.Ambient_dropped_too_long;
-       Ok (Gw.Intentionally_ignored Gw.Oversized_message)
-     end else
-       let channel_name = resolve_channel_name ~clock ~base_dir ~app ~channel_id in
-       let* original = record_external_attention ~base_dir ~keeper_name ~team_id ~channel_id
-         ~activity_team_id:(effective_team_id ~app ~event_team_id ~gateway_team_id:team_id)
-         ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content:text ~authored_text ~text:written_text ~files
-         ~mentions_bot ~route:"ambient" ~urgency:Keeper_external_attention.Ambient
-         |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
+     let finish original =
        let* _ = restore_original_source ~keeper_name ~team_id ~channel_id ~thread_ts ~ts ~user_id original in
        let* route = original_route original in
        match route with
@@ -2169,7 +2154,41 @@ let handle_ambient ~(app : gateway_app) ~recover_triggered ?user_directory ?bot_
            ~conversation ~team_id ~channel_id ~thread_ts ~ts ~user_id ~sender_team_id original
        | Triggered_route ->
          recover_triggered ~conversation ~event_team_id ~parent_user_id ~mentioned_user_ids
-           original)
+           original
+     in
+     (* A malformed redelivery must not acknowledge an unfinished original.
+        Only a genuinely new empty or oversized message can be ignored. *)
+     let recover_or_ignore observation reason =
+       let event_id = slack_attention_key ~channel_id ~ts
+         |> Keeper_external_attention.event_id_of_dedupe_key in
+       let* stored = Keeper_external_attention.confirm_original ~base_path:base_dir
+           ~keeper_name ~event_id
+         |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
+       match stored with
+       | Some original -> finish original
+       | None ->
+         Slack_observability.record_ambient observation;
+         Ok (Gw.Intentionally_ignored reason)
+     in
+     let user_name =
+       remembered_user_name ~base_dir ~user_id
+         (resolved_user_name ?user_directory ~user_id user_name)
+     in
+     let authored_text = render_text ~app ?user_directory ?bot_user_id text in
+     let written_text = Keeper_chat_slack.with_figures ~figures authored_text in
+     let text = Gw.text_with_files ~text:written_text ~files in
+     if String.equal (String.trim text) "" then
+       recover_or_ignore Slack_observability.Ambient_dropped_empty Gw.Empty_message
+     else if String.length text > Channel_gate.max_content_length () then
+       recover_or_ignore Slack_observability.Ambient_dropped_too_long Gw.Oversized_message
+     else
+       let channel_name = resolve_channel_name ~clock ~base_dir ~app ~channel_id in
+       let* original = record_external_attention ~base_dir ~keeper_name ~team_id ~channel_id
+         ~activity_team_id:(effective_team_id ~app ~event_team_id ~gateway_team_id:team_id)
+         ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content:text ~authored_text ~text:written_text ~files
+         ~mentions_bot ~route:"ambient" ~urgency:Keeper_external_attention.Ambient
+         |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
+       finish original)
 
 let on_ambient ~app ~recover_triggered ?team_id ?user_directory ?bot_user_id ~clock ~base_dir
     (ev : Gw.slack_event) =
@@ -2209,15 +2228,15 @@ let submit_ambient_event ~app ?team_id ?user_directory ?bot_user_id
       let* _, mentions_bot = restore_original_source ~keeper_name:original.keeper_name
         ~team_id:surface.team_id ~channel_id:surface.channel_id ~thread_ts:surface.thread_ts
         ~ts:message.message_id ~user_id original in
-      let recovered_context_entities, recovered_files, recovered_sender_team_id =
+      let recovered_context_entities, recovered_sender_team_id =
         match ev with
-        | Gw.Message_create { context_entities; files; sender_team_id; _ } ->
-          (context_entities, files, sender_team_id)
-        | Gw.App_mention { files; sender_team_id; _ } -> ([], files, sender_team_id)
+        | Gw.Message_create { context_entities; sender_team_id; _ } ->
+          (context_entities, sender_team_id)
+        | Gw.App_mention { sender_team_id; _ } -> ([], sender_team_id)
         | Gw.Reaction_added _ | Gw.Agent_session_stopped _
         | Gw.Feedback_given _ | Gw.Question_submitted _ | Gw.Tool_approval_action _
         | Gw.App_home_opened _ | Gw.App_context_changed _
-        | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> ([], [], None)
+        | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> ([], None)
       in
       (* The record holds the text as already rendered for the Keeper, and
          [submit_event] renders an event's wire text again: written back as
@@ -2225,7 +2244,7 @@ let submit_ambient_event ~app ?team_id ?user_directory ?bot_user_id
       let original_event = Gw.Message_create {channel_id=surface.channel_id;
         thread_ts=surface.thread_ts; user_id; user_name=original.actor.display_name;
         text=Slack_wire_text.escape original.content_preview; figures=[]; ts=message.message_id; parent_user_id;
-        mentioned_user_ids; mentions_bot; bot_id=None; files=recovered_files; conversation;
+        mentioned_user_ids; mentions_bot; bot_id=None; files=[]; conversation;
         team_id=event_team_id; sender_team_id=recovered_sender_team_id;
         context_entities=recovered_context_entities} in
       submit_event ~app ?team_id:surface.team_id ?bot_user_id ~context_cache ingress

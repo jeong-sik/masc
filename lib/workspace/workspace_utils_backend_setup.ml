@@ -390,34 +390,77 @@ let config_for ~workspace_path ~base_path ~make_backend =
   let backend = make_backend backend_config in
   { base_path; workspace_path; lock_expiry_minutes = 2; backend_config; backend }
 
+(* Keep both directories open through cleanup. A moved or unlinked directory
+   cannot give its inode to another while its descriptor is held. Only the
+   private child is removed recursively. The OS temp parent can be shared. *)
+module Scratch = struct
+  let identity path (st : Unix.stats) : Fs_compat.cleanup_directory =
+    if st.st_kind <> Unix.S_DIR || st.st_uid <> Unix.getuid () || st.st_perm land 0o022 <> 0
+    then failwith ("expected a private scratch directory: " ^ path);
+    { path; device = st.st_dev; inode = st.st_ino; owner_uid = st.st_uid
+    ; permissions = st.st_perm }
+
+  let require_current (dir : Fs_compat.cleanup_directory) =
+    if identity dir.path (Unix.lstat dir.path) <> dir then
+      failwith ("scratch directory replaced: " ^ dir.path)
+
+  let with_new_directory ~parent ~release f =
+    let path = Filename.temp_dir ~temp_dir:parent ~perms:0o700 "masc-scratch-" "" in
+    let created = identity path (Unix.lstat path) in
+    match Unix.openfile path [Unix.O_RDONLY; Unix.O_NONBLOCK; Unix.O_CLOEXEC] 0 with
+    | exception exn ->
+        let bt = Printexc.get_raw_backtrace () in
+        require_current created;
+        Unix.rmdir path;
+        Printexc.raise_with_backtrace exn bt
+    | fd ->
+        Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
+          let held = identity path (Unix.fstat fd) in
+          if held <> created then failwith ("scratch directory changed on open: " ^ path);
+          require_current held;
+          let cleanup () = Eio.Cancel.protect (fun () -> release held) in
+          match f held with
+          | result -> cleanup (); result
+          | exception exn ->
+              let bt = Printexc.get_raw_backtrace () in
+              (* In particular, a nonempty parent after a refused child
+                 removal must not hide the refusal or a cancellation. *)
+              (try cleanup () with
+               | (Failure _ | Unix.Unix_error _ | Sys_error _) as error ->
+                   Log.Workspace.warn "Cannot clean scratch directory %s: %s"
+                     held.path (Printexc.to_string error));
+              Printexc.raise_with_backtrace exn bt)
+
+  let with_directory ~parent f =
+    let remove_empty (dir : Fs_compat.cleanup_directory) =
+      require_current dir;
+      Unix.rmdir dir.path
+    in
+    with_new_directory ~parent ~release:remove_empty (fun root ->
+      let release child =
+        match Fs_compat.Systhread_host.run ~label:"scratch-workspace-cleanup"
+                (fun () -> Fs_compat.remove_owned_tree [ root; child ]) with
+        | Ok () -> ()
+        | Error message -> failwith message
+      in
+      with_new_directory ~parent:root.path ~release (fun child -> f child.path))
+end
+
 let with_scratch_config ?temp_dir ~fs f =
   let parent =
     match temp_dir with
     | Some path -> path
     | None -> Filename.get_temp_dir_name ()
   in
-  (* Resolve the parent before allocating its child so a later change to the
-     working directory or to a parent alias cannot redirect cleanup. *)
-  let temp_dir = Unix.realpath parent |> Env_config_core.base_path_prod_guard in
-  let base_path = Filename.temp_dir ~temp_dir "masc-scratch-" "" in
-  let owned = Unix.lstat base_path in
-  let cleanup () =
-    match Unix.lstat base_path with
-    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-    | now when now.st_kind = Unix.S_DIR
-               && now.st_dev = owned.st_dev && now.st_ino = owned.st_ino ->
-        Fs_compat.remove_tree base_path
-    | _ -> failwith ("scratch directory replaced before cleanup: " ^ base_path)
-  in
-  Fun.protect ~finally:(fun () -> Eio.Cancel.protect cleanup)
-    (fun () ->
-      let make_backend (cfg : Backend_types.config) =
-        (* A benchmark that cannot open its own store must fail here.
-           Never fall back to the process-wide Memory table. *)
-        Eio.Path.mkdir ~perm:0o700 Eio.Path.(fs / cfg.base_path);
-        FileSystem (Backend.FileSystem.create ~fs cfg)
-      in
-      f (config_for ~workspace_path:base_path ~base_path ~make_backend))
+  let parent = Unix.realpath parent |> Env_config_core.base_path_prod_guard in
+  Scratch.with_directory ~parent (fun base_path ->
+    let make_backend (cfg : Backend_types.config) =
+      (* A benchmark that cannot open its own store must fail here.
+         Never fall back to the process-wide Memory table. *)
+      Eio.Path.mkdir ~perm:0o700 Eio.Path.(fs / cfg.base_path);
+      FileSystem (Backend.FileSystem.create ~fs cfg)
+    in
+    f (config_for ~workspace_path:base_path ~base_path ~make_backend))
 
 let build_default_config ?(on_backend_ready = fun _ -> ()) workspace_path =
   let base_path = runtime_base_path (Ambient workspace_path) in

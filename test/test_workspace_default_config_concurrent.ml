@@ -72,8 +72,8 @@ let test_scratch_owns_its_files () =
     Adopted_workspace.with_adopted (Some second) @@ fun () ->
     let path = in_scratch ~parent (fun config ->
       let root = config.Workspace.base_path in
-      check string "fresh child of requested parent"
-        (Unix.realpath parent) (Filename.dirname root);
+      check string "private directory below requested parent"
+        (Unix.realpath parent) (Filename.dirname (Filename.dirname root));
       check string "requested and resolved roots agree" root config.workspace_path;
       check string "backend under fresh root"
         (Filename.concat root Common.masc_dirname) config.backend_config.base_path;
@@ -87,6 +87,7 @@ let test_scratch_owns_its_files () =
       root)
     in
     check bool "child removed" false (Sys.file_exists path);
+    check (array string) "private parent removed" [||] (Sys.readdir parent);
     List.iter (fun workspace ->
       check bool "no state written to the parent or the adopted workspace"
         false (Sys.file_exists (Filename.concat workspace Common.masc_dirname)))
@@ -133,11 +134,28 @@ let test_scratch_replaced_before_cleanup () =
           Out_channel.with_open_bin file (fun channel -> output_string channel "other");
           marker := Some file);
         false
-      with Fun.Finally_raised (Failure _) -> true
+      with Failure _ -> true
     in
     check bool "replacement reported" true replaced;
     check string "replacement survived" "other"
       (In_channel.with_open_bin (Option.get !marker) In_channel.input_all))
+
+let test_scratch_unavailable_store () =
+  with_cold_cache (fun ~first ~second ->
+    let fs = Option.get (Fs_compat.get_fs_opt ()) in
+    let closed =
+      Eio.Switch.run (fun sw -> Eio.Path.open_dir ~sw Eio.Path.(fs / second))
+    in
+    let invoked = ref false in
+    let unavailable =
+      try
+        Workspace.with_scratch_config ~temp_dir:first ~fs:closed (fun _ -> invoked := true);
+        false
+      with Eio.Io _ | Invalid_argument _ -> true
+    in
+    check bool "closed filesystem refused" true unavailable;
+    check bool "no callback with an unusable store" false !invoked;
+    check (array string) "failed setup cleaned up" [||] (Sys.readdir first))
 
 let test_scratch_cancellation () =
   with_cold_cache (fun ~first ~second:_ ->
@@ -165,6 +183,7 @@ let () =
         ; test_case "overlapping lifetimes and cleanup on error" `Quick
             test_scratch_concurrent_cleanup
         ; test_case "replacement survives cleanup" `Quick test_scratch_replaced_before_cleanup
+        ; test_case "store creation failed" `Quick test_scratch_unavailable_store
         ; test_case "cleanup on cancellation" `Quick test_scratch_cancellation
         ] )
     ]

@@ -72,6 +72,7 @@ type slack_event =
       ; user_id : string
       ; user_name : string option
       ; text : string
+      ; figures : string list
       ; ts : string
       ; parent_user_id : string option
       ; mentioned_user_ids : string list
@@ -89,6 +90,7 @@ type slack_event =
       ; user_id : string
       ; user_name : string option
       ; text : string
+      ; figures : string list
       ; ts : string
       ; bot_id : string option
       ; files : inbound_file list
@@ -641,7 +643,6 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
           conversation_kind_of_channel_type
       in
       let context_entities = decode_context_entities payload in
-      let text = Slack_block_text.message ~text payload in
       if String.equal channel_id "" || String.equal ts "" then
         Error "message event missing channel/ts"
       else
@@ -652,6 +653,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
              ; user_id
              ; user_name
              ; text
+             ; figures = Slack_block_text.figures payload
              ; ts
              ; parent_user_id
              ; mentioned_user_ids
@@ -666,7 +668,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
   | "app_mention" ->
     let channel_id = string_field "channel" payload in
     let user_id = string_field "user" payload in
-    let text = Slack_block_text.message ~text:(string_field "text" payload) payload in
+    let text = string_field "text" payload in
     let ts = string_field "ts" payload in
     let thread_ts = string_field_opt "thread_ts" payload in
     if String.equal channel_id "" || String.equal ts "" then
@@ -679,6 +681,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
            ; user_id
            ; user_name = string_field_opt "username" payload
            ; text
+           ; figures = Slack_block_text.figures payload
            ; ts
            ; bot_id = string_field_opt "bot_id" payload
            ; files = decode_inbound_files payload

@@ -8,7 +8,9 @@ val context :
 val document :
   content:string -> Keeper_chat_blocks.chat_block list option ->
   (string * Yojson.Safe.t) list
-(** Use only after the read-time mask. A plain body stays a preview. *)
+(** Use only after the read-time mask. Plain text matching the preview's
+    source needs no blocks. Keep a distinct visible body even if it is all
+    text, as with a Slack section and its notification summary. *)
 
 val media :
   base_path:string -> keeper:string -> Keeper_chat_store.chat_message ->

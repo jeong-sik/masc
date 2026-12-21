@@ -324,7 +324,7 @@ let message ?(channel_id = channel) ?(thread_ts = Some "1710000000.000001")
     ?(sender_team_id = Some team) ?(mentions_bot = true) ~user_id ~ts () =
   Gw.Message_create
     { channel_id; thread_ts; user_id; user_name = None
-    ; text; ts; parent_user_id = None; mentioned_user_ids = []
+    ; text; figures = []; ts; parent_user_id = None; mentioned_user_ids = []
     ; mentions_bot; bot_id = None; files = []; conversation; team_id
     ; sender_team_id; context_entities = [] }
 ;;

@@ -77,7 +77,8 @@ val send_message_with_blocks :
   ?allow_subteam:bool ->
   ?mention_user_ids:string list ->
   ?mentionable:string list ->
-  token:string -> channel:string -> content:string -> blocks:Yojson.Safe.t list -> unit -> (unit, error) result
+  token:string -> channel:string -> content:string -> blocks:Yojson.Safe.t list -> unit ->
+  (string option, error) result
 (** [send_message_with_blocks ~token ~channel ~content ~blocks] posts to
     [chat.postMessage] with the given Block Kit [blocks]. Stable Slack ids in
     [mention_user_ids] are emitted both in the accessible fallback and the
@@ -86,7 +87,8 @@ val send_message_with_blocks :
     stays a mention in the fallback when [ID] is in [mentionable] (nobody by
     default). Strict [<!subteam^S...>] tokens stay intact in [content] only
     when [allow_subteam] is [true] ([false] by default). Logs errors via
-    [Log.Keeper.warn] and returns the outcome. *)
+    [Log.Keeper.warn]. [Some ts] identifies the posted message. [None]
+    means Slack accepted the message without returning its timestamp. *)
 
 val markdown_of_text :
   ?allow_subteam:bool -> mentionable:string list -> string -> string
@@ -102,6 +104,14 @@ val message_blocks_of_text :
     to {!content_blocks_of_text} (keeping those validated ids and strict
     subteam mentions intact). Ids must already have passed the surface-post
     validator. *)
+
+val with_figures : figures:string list -> string -> string
+(** Append native tables and charts after Slack wire rendering. Figures
+    containing link or invitation codes stay out of conversation. *)
+
+val posted_document : Yojson.Safe.t list -> string
+(** The visible document for the chat receipt. Markdown images already
+    render in chat, so omit the corresponding Slack image blocks. *)
 
 val file_comment_text : mention_user_ids:string list -> string -> string
 (** The comment of a message that shares files without blocks: the

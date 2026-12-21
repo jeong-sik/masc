@@ -114,6 +114,26 @@ let a_code_of_another_keeper_is_not_read () =
   check bool "the code is live for its Keeper" true (still_live ~keeper:Rig.other_keeper code)
 ;;
 
+let an_invitation_with_figures_uses_only_its_wire_text () =
+  Rig.with_rig @@ fun rig ->
+  let code = take_code rig.fixture.admin_user_id in
+  let payload =
+    `Assoc [ "channel", `String "D0GUESTCODE"; "channel_type", `String "im";
+             "user", `String stranger; "user_team", `String Rig.team;
+             "text", `String code; "ts", `String "1710000000.000809";
+             "blocks", Yojson.Safe.from_string
+               {|[{"type":"data_table","rows":[[{"type":"raw_text","text":"A"}],
+                   [{"type":"raw_text","text":"<@UBOT>"}]]}]|} ] in
+  match Gw.decode_event ~bot_user_id:(Some "UBOT") ~team_id:(Some Rig.team)
+          ~event_type:"message" ~payload with
+  | Error detail -> fail detail
+  | Ok event ->
+    check string "accepted invitation" "guest_code_sent" (Rig.receipt_label (rig.own_app event));
+    check bool "only the code was redeemed" false (still_live code);
+    check int "no turn" 0 !(rig.turns);
+    check int "no guest message" 0 (List.length (rig.guest_rows ()))
+;;
+
 let a_code_whose_taker_may_not_change_the_keeper_grants_nothing () =
   Rig.with_rig @@ fun rig ->
   (* Only an Admin changes the guests of the Operator Keeper. *)
@@ -268,6 +288,7 @@ let cases =
   ; test_case "a code lets nobody in while the path is shut" `Quick
       a_code_lets_nobody_in_while_the_path_is_shut
   ; test_case "a code of another Keeper is not read" `Quick a_code_of_another_keeper_is_not_read
+  ; test_case "an invitation with a native table" `Quick an_invitation_with_figures_uses_only_its_wire_text
   ; test_case "a code whose taker may not change the Keeper grants nothing" `Quick
       a_code_whose_taker_may_not_change_the_keeper_grants_nothing
   ; test_case "a code in a channel is not read" `Quick a_code_in_a_channel_is_not_read

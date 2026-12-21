@@ -206,7 +206,8 @@ let message_json ~writer ~user_name ~channel ~usergroup { Rest.message; files; r
                   | None -> user_name ~user_id)
                 ~channel
                 ~usergroup
-                message.Rest.text) ) ]
+                message.Rest.text
+              |> Keeper_chat_slack.with_figures ~figures:message.Rest.figures) ) ]
      @ string_list_field "mentioned_user_ids" mentioned_users
      @ string_list_field "subteam_ids" mentioned_groups
      @ list_field "files" file_json files

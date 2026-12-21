@@ -2,6 +2,13 @@ module B = Keeper_chat_blocks
 module Chat = Keeper_chat_store
 module Attention = Keeper_external_attention
 
+(* Slack attention keeps a top-level message's absent thread_ts. The
+   accepted chat row carries the reply destination, rooted at that ts. *)
+let slack_root ~message_id = function
+  | None -> message_id
+  | Some _ as thread_ts -> thread_ts
+;;
+
 let context ~keeper ?message_id surface =
   let key service tenant channel root =
     let scope = match root with Some _ -> "thread" | None -> "conversation" in
@@ -13,8 +20,7 @@ let context ~keeper ?message_id surface =
   in
   match surface with
   | Surface_ref.Slack { team_id; channel_id; thread_ts; _ } ->
-    let root = match thread_ts with None -> message_id | Some _ -> thread_ts in
-    key "slack" team_id channel_id root
+    key "slack" team_id channel_id (slack_root ~message_id thread_ts)
   | Discord { guild_id; channel_id; thread_id; _ } ->
     key "discord" guild_id channel_id thread_id
   | Dashboard _ | Webhook _ | Agent | Broadcast | Gate _ -> []
@@ -50,16 +56,27 @@ let public_block = function
 ;;
 
 let document ~content blocks =
-  let body = match blocks with Some (_ :: _ as body) -> body
-    | Some [] | None -> B.parse_text_to_blocks content in
-  let shown = List.filter_map public_block body in
-  if List.exists fst shown then [ "blocks", `List (List.map snd shown) ] else []
+  let project body = List.filter_map public_block body in
+  let from_content () = project (B.parse_text_to_blocks content) in
+  let shown, explicit = match blocks with
+    | Some (_ :: _ as body) -> project body, true
+    | Some [] | None -> from_content (), false in
+  if List.exists fst shown || (explicit && shown <> [] && shown <> from_content ())
+  then [ "blocks", `List (List.map snd shown) ]
+  else []
 ;;
 
 (* An ID is usable only while the original file is still available to
    this Keeper with its recorded size and media type. *)
 let media ~base_path ~keeper (row : Chat.chat_message) =
   let store = lazy (Attachment_store.create ~base_path) in
+  (* A sidecar may outlive its blob. A zero-length range checks the regular
+     file and its size without loading the attachment into the page. *)
+  let blob_present store ~id =
+    match Attachment_store.get_byte_range store ~id ~start:0 ~length:0 with
+    | Ok (Some _) -> true
+    | Ok None | Error _ -> false
+  in
   let entry ~id ~name ~mime_type ~size =
     if not (Result.is_ok (Attachment_store.parse_id id)) then None
     else
@@ -68,7 +85,8 @@ let media ~base_path ~keeper (row : Chat.chat_message) =
       | Error _ | Ok false -> None
       | Ok true ->
         (match Attachment_store.get_meta store ~id with
-         | Ok (Some meta) when meta.bytes = size && String.equal meta.mime_type mime_type ->
+         | Ok (Some meta) when meta.bytes = size && String.equal meta.mime_type mime_type
+                               && blob_present store ~id ->
            Some (id, `Assoc [
              "id", `String id; "name", `String name; "media_type", `String mime_type; "bytes", `Int size ])
          | Ok (Some _ | None) | Error _ -> None)
@@ -92,10 +110,12 @@ let media ~base_path ~keeper (row : Chat.chat_message) =
   match unique [] (uploaded @ posted) with [] -> [] | files -> ["media", `List files]
 ;;
 
-let same_surface expected actual =
+let same_surface ~message_id expected actual =
   match (expected : Surface_ref.t), (actual : Surface_ref.t) with
   | Slack a, Slack b ->
-    a.team_id = b.team_id && String.equal a.channel_id b.channel_id && a.thread_ts = b.thread_ts
+    let root = slack_root ~message_id:(Some message_id) in
+    a.team_id = b.team_id && String.equal a.channel_id b.channel_id
+    && root a.thread_ts = root b.thread_ts
   | Discord a, Discord b ->
     a.guild_id = b.guild_id && String.equal a.channel_id b.channel_id && a.thread_id = b.thread_id
   | (Slack _ | Discord _ | Dashboard _ | Agent | Broadcast | Gate _ | Webhook _),
@@ -110,7 +130,9 @@ let origin_matches (item : Attention.item) (row : Chat.chat_message) =
   match item.external_message, row.external_message_id, row.surface, row.speaker with
   | Some original, Some message_id, Some surface,
     Some { speaker_authority; speaker_id = Some actor; _ } ->
-    speaker_authority = Chat.External && String.equal original.message_id message_id && item.actor.actor_id = Some actor
-    && same_surface item.conversation.surface surface && same_surface original.surface surface
+    item.actor.authority = Chat.External && speaker_authority = Chat.External
+    && String.equal original.message_id message_id && item.actor.actor_id = Some actor
+    && same_surface ~message_id item.conversation.surface surface
+    && same_surface ~message_id original.surface surface
   | _ -> false
 ;;

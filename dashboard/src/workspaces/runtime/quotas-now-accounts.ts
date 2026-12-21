@@ -223,6 +223,8 @@ const GROUP_OPEN_ALL: Readonly<Record<FoldedGroupKey, boolean>> = {
   noLane: true,
 }
 
+const EMPTY_FOLDED_SET: ReadonlySet<FoldedGroupKey> = new Set()
+
 function visibleAccountSummaries(root: HTMLElement): HTMLElement[] {
   const out: HTMLElement[] = []
   for (const el of root.querySelectorAll<HTMLElement>('summary.qo-now-acct-line')) {
@@ -281,7 +283,8 @@ function AccountRow(props: {
   readonly nowUnix: number
   readonly settingsHref: string | null
   readonly isKbdActive: boolean
-  readonly onToggle: () => void
+  readonly isOpen: boolean
+  readonly onToggleOpen: () => void
   readonly onNavigate: (path: string) => void
 }) {
   const { item, nowUnix, settingsHref } = props
@@ -293,8 +296,20 @@ function AccountRow(props: {
       data-account-key=${item.key}
       data-kbd-active=${props.isKbdActive ? 'true' : undefined}
     >
-      <details className="qo-now-acct-body" onToggle=${props.onToggle}>
-        <summary className="qo-now-acct-line">
+      <details className="qo-now-acct-body" open=${props.isOpen}>
+        <summary
+          className="qo-now-acct-line"
+          onClick=${(e: ReactMouseEvent<HTMLElement>) => {
+            e.preventDefault()
+            props.onToggleOpen()
+          }}
+          onKeyDown=${(e: ReactKeyboardEvent<HTMLElement>) => {
+            if (isUnmodifiedKeyDown(e) && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault()
+              if (!e.repeat) props.onToggleOpen()
+            }
+          }}
+        >
           <span className="qo-now-acct-name">${props.title}</span>
           <span
             className="qo-now-acct-standing"
@@ -359,10 +374,13 @@ function AccountRow(props: {
 export function NowAccountStandings(props: NowStandingsProps) {
   const { accounts, accountEmails, nowUnix } = props
   const sectionRef = useRef<HTMLElement | null>(null)
-  const pendingBulkExpandRef = useRef<boolean | null>(null)
   const [query, setQuery] = useState('')
-  const [allExpanded, setAllExpanded] = useState(false)
+  const [openAccountKeys, setOpenAccountKeys] = useState<ReadonlySet<string>>(() => new Set())
   const [groupOpen, setGroupOpen] = useState<Readonly<Record<FoldedGroupKey, boolean>>>(GROUP_OPEN_NONE)
+  const [filterCollapsed, setFilterCollapsed] = useState<{
+    readonly query: string
+    readonly keys: ReadonlySet<FoldedGroupKey>
+  }>({ query: '', keys: EMPTY_FOLDED_SET })
   const [activeAccountKey, setActiveAccountKey] = useState<string | null>(null)
   useShortcutSearchTarget(sectionRef)
 
@@ -401,44 +419,47 @@ export function NowAccountStandings(props: NowStandingsProps) {
   }, [groups, isFiltering, normalizedQuery, nowUnix, titles])
 
   const totalCount = items?.length ?? 0
-  const matchedCount = visibleGroups.verified.length
-    + visibleGroups.blocked.length
-    + visibleGroups.deferred.length
-    + visibleGroups.unverified.length
-    + visibleGroups.noLane.length
+  const visibleItems = useMemo(
+    () => [
+      ...visibleGroups.verified,
+      ...visibleGroups.blocked,
+      ...visibleGroups.deferred,
+      ...visibleGroups.unverified,
+      ...visibleGroups.noLane,
+    ],
+    [visibleGroups],
+  )
+  const matchedCount = visibleItems.length
+  const allExpanded = visibleItems.length > 0 && visibleItems.every((item) => openAccountKeys.has(item.key))
+  const activeFilterCollapsed = filterCollapsed.query === normalizedQuery ? filterCollapsed.keys : EMPTY_FOLDED_SET
 
-  const syncAllExpanded = useCallback(() => {
-    if (pendingBulkExpandRef.current !== null) return
-    const root = sectionRef.current
-    if (root === null) return
-    const details = [...root.querySelectorAll<HTMLDetailsElement>('details.qo-now-acct-body')]
-    setAllExpanded(details.length > 0 && details.every((el) => el.open))
+  const toggleAccountKey = useCallback((key: string) => {
+    setOpenAccountKeys((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
   }, [])
 
   const toggleAllDetails = useCallback(() => {
     const next = !allExpanded
-    pendingBulkExpandRef.current = next
-    setAllExpanded(next)
-    if (next) setGroupOpen(GROUP_OPEN_ALL)
-    const root = sectionRef.current
-    if (root !== null) {
-      for (const el of root.querySelectorAll<HTMLDetailsElement>('details.qo-now-acct-body')) {
-        el.open = next
+    setOpenAccountKeys((prev) => {
+      const copy = new Set(prev)
+      for (const item of visibleItems) {
+        if (next) copy.add(item.key)
+        else copy.delete(item.key)
+      }
+      return copy
+    })
+    if (next) {
+      if (isFiltering) {
+        setFilterCollapsed({ query: normalizedQuery, keys: EMPTY_FOLDED_SET })
+      } else {
+        setGroupOpen(GROUP_OPEN_ALL)
       }
     }
-  }, [allExpanded])
-
-  useEffect(() => {
-    const pending = pendingBulkExpandRef.current
-    if (pending === null) return
-    const root = sectionRef.current
-    if (root !== null) {
-      for (const el of root.querySelectorAll<HTMLDetailsElement>('details.qo-now-acct-body')) {
-        el.open = pending
-      }
-    }
-    pendingBulkExpandRef.current = null
-  }, [allExpanded, groupOpen, isFiltering, matchedCount])
+  }, [allExpanded, isFiltering, normalizedQuery, visibleItems])
 
   const hasAccounts = accounts.kind === 'ready' && accounts.data.length > 0
   useEffect(() => {
@@ -455,18 +476,27 @@ export function NowAccountStandings(props: NowStandingsProps) {
       const isBackward =
         (isUnmodifiedKeyDown(event) && (event.key === 'k' || event.key === 'ArrowUp'))
         || isNonEditableKeyCode(event, 'KeyK')
-      if (isForward || isBackward) {
+      const isHome = isUnmodifiedKeyDown(event) && event.key === 'Home'
+      const isEnd = isUnmodifiedKeyDown(event) && event.key === 'End'
+      if (isForward || isBackward || isHome || isEnd) {
         const summaries = visibleAccountSummaries(root)
         if (summaries.length === 0) return
-        const focusedIndex = summaries.indexOf(document.activeElement as HTMLElement)
-        const currentIndex = focusedIndex !== -1
-          ? focusedIndex
-          : activeAccountKey !== null
-            ? summaries.findIndex((el) => el.closest('.qo-now-acct')?.getAttribute('data-account-key') === activeAccountKey)
-            : -1
-        const nextIndex = isForward
-          ? (currentIndex === -1 ? 0 : Math.min(summaries.length - 1, currentIndex + 1))
-          : (currentIndex === -1 ? summaries.length - 1 : Math.max(0, currentIndex - 1))
+        let nextIndex: number
+        if (isHome) {
+          nextIndex = 0
+        } else if (isEnd) {
+          nextIndex = summaries.length - 1
+        } else {
+          const focusedIndex = summaries.indexOf(document.activeElement as HTMLElement)
+          const currentIndex = focusedIndex !== -1
+            ? focusedIndex
+            : activeAccountKey !== null
+              ? summaries.findIndex((el) => el.closest('.qo-now-acct')?.getAttribute('data-account-key') === activeAccountKey)
+              : -1
+          nextIndex = isForward
+            ? (currentIndex === -1 ? 0 : Math.min(summaries.length - 1, currentIndex + 1))
+            : (currentIndex === -1 ? summaries.length - 1 : Math.max(0, currentIndex - 1))
+        }
         const target = summaries[nextIndex]
         if (target === undefined) return
         event.preventDefault()
@@ -498,7 +528,17 @@ export function NowAccountStandings(props: NowStandingsProps) {
 
   const toggleGroup = (key: FoldedGroupKey) => (event: ReactMouseEvent<HTMLElement>) => {
     event.preventDefault()
-    if (!isFiltering) setGroupOpen((prev) => ({ ...prev, [key]: !prev[key] }))
+    if (isFiltering) {
+      setFilterCollapsed((prev) => {
+        const base = prev.query === normalizedQuery ? prev.keys : EMPTY_FOLDED_SET
+        const next = new Set(base)
+        if (next.has(key)) next.delete(key)
+        else next.add(key)
+        return { query: normalizedQuery, keys: next }
+      })
+      return
+    }
+    setGroupOpen((prev) => ({ ...prev, [key]: !prev[key] }))
   }
 
   // A member reads no accounts and sees only the Keeper line (D1).
@@ -514,7 +554,8 @@ export function NowAccountStandings(props: NowStandingsProps) {
         ? `${ROUTE.settings}?key=providers.${encodeURIComponent(item.primaryProviderId)}`
         : null}
       isKbdActive=${activeAccountKey === item.key}
-      onToggle=${syncAllExpanded}
+      isOpen=${openAccountKeys.has(item.key)}
+      onToggleOpen=${() => toggleAccountKey(item.key)}
       onNavigate=${props.onNavigate}
     />
   `
@@ -575,7 +616,7 @@ export function NowAccountStandings(props: NowStandingsProps) {
                 <details
                   className="qo-now-group"
                   data-testid="qo-now-deferred"
-                  open=${isFiltering ? true : groupOpen.deferred}
+                  open=${isFiltering ? !activeFilterCollapsed.has('deferred') : groupOpen.deferred}
                 >
                   <summary className="qo-now-group-head" data-tone="warn" onClick=${toggleGroup('deferred')}>${deferredHead}</summary>
                   <p className="qo-now-note">lane 에 다른 후보가 없으면 이 시각 전에도 호출합니다.</p>
@@ -586,7 +627,7 @@ export function NowAccountStandings(props: NowStandingsProps) {
                 <details
                   className="qo-now-group"
                   data-testid="qo-now-unverified"
-                  open=${isFiltering ? true : groupOpen.unverified}
+                  open=${isFiltering ? !activeFilterCollapsed.has('unverified') : groupOpen.unverified}
                 >
                   <summary className="qo-now-group-head" data-tone="idle" onClick=${toggleGroup('unverified')}>
                     ${standingStateLabel('unverified')} ${visibleGroups.unverified.length}
@@ -598,7 +639,7 @@ export function NowAccountStandings(props: NowStandingsProps) {
                 <details
                   className="qo-now-group"
                   data-testid="qo-now-no-lane"
-                  open=${isFiltering ? true : groupOpen.noLane}
+                  open=${isFiltering ? !activeFilterCollapsed.has('noLane') : groupOpen.noLane}
                 >
                   <summary className="qo-now-group-head" data-tone="idle" onClick=${toggleGroup('noLane')}>lane에 안 넣은 계정 ${visibleGroups.noLane.length}</summary>
                   ${exactLanesUnread && html`

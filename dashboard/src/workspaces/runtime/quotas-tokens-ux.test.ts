@@ -138,4 +138,46 @@ describe('TokensSection keyboard search and error filtering', () => {
     expect(errBtn.textContent).toBe('오류 있음 (0)')
     expect(errBtn.disabled).toBe(true)
   })
+
+  it('step-clears query, then errorsOnly, then blurs on repeated Escape', () => {
+    draw(readyMetrics())
+
+    const search = host.querySelector<HTMLInputElement>('[data-testid="qo-tokens-search"]')!
+    const errBtn = host.querySelector<HTMLButtonElement>('[data-testid="qo-tokens-errors-only"]')!
+
+    act(() => {
+      errBtn.click()
+      search.focus()
+      fireEvent.change(search, { target: { value: 'rt-1' } })
+    })
+    expect(document.activeElement).toBe(search)
+    expect(errBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(host.querySelector('[data-testid="qo-tokens-filter-count"]')?.textContent?.trim()).toBe('1 / 10')
+    expect(host.querySelector('[data-testid="qo-runtime-rest"]')).toBeNull()
+
+    // 1st Escape clears query while keeping errorsOnly active.
+    act(() => {
+      fireEvent.keyDown(search, { key: 'Escape' })
+    })
+    expect(search.value).toBe('')
+    expect(errBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(host.querySelector('[data-testid="qo-tokens-filter-count"]')?.textContent?.trim()).toBe('2 / 10')
+    expect(host.querySelector('[data-testid="qo-runtime-rest"]')).toBeNull()
+    expect(document.activeElement).toBe(search)
+
+    // 2nd Escape clears errorsOnly and restores the folded runtime list.
+    act(() => {
+      fireEvent.keyDown(search, { key: 'Escape' })
+    })
+    expect(errBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(host.querySelector('[data-testid="qo-tokens-filter-count"]')).toBeNull()
+    expect(host.querySelector('[data-testid="qo-runtime-rest"]')).not.toBeNull()
+    expect(document.activeElement).toBe(search)
+
+    // 3rd Escape blurs the search input.
+    act(() => {
+      fireEvent.keyDown(search, { key: 'Escape' })
+    })
+    expect(document.activeElement).not.toBe(search)
+  })
 })

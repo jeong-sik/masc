@@ -400,13 +400,29 @@ describe('the now tab accounts by standing', () => {
     expect(host.querySelector<HTMLDetailsElement>('[data-testid="qo-now-deferred"]')!.open).toBe(true)
     expect(detailEls().every((el) => el.open)).toBe(true)
 
-    // Collapsing a single row individually updates the global toggle state.
-    const firstDetail = detailEls()[0]!
+    // Collapsing a single row individually via summary click updates the global toggle state.
+    const firstSummary = host.querySelector<HTMLElement>('summary.qo-now-acct-line')!
     act(() => {
-      firstDetail.open = false
-      fireEvent(firstDetail, new Event('toggle'))
+      fireEvent.click(firstSummary)
     })
+    expect(detailEls()[0]!.open).toBe(false)
     expect(expandBtn.textContent).toBe('런타임 모두 펼치기')
+    expect(expandBtn.getAttribute('aria-pressed')).toBe('false')
+
+    // Enter and Space on summary toggle through the same single-owner state; IME Enter is ignored.
+    act(() => {
+      fireEvent.keyDown(firstSummary, { key: 'Enter', isComposing: true })
+    })
+    expect(detailEls()[0]!.open).toBe(false)
+    act(() => {
+      fireEvent.keyDown(firstSummary, { key: 'Enter' })
+    })
+    expect(detailEls()[0]!.open).toBe(true)
+    expect(expandBtn.getAttribute('aria-pressed')).toBe('true')
+    act(() => {
+      fireEvent.keyDown(firstSummary, { key: ' ' })
+    })
+    expect(detailEls()[0]!.open).toBe(false)
     expect(expandBtn.getAttribute('aria-pressed')).toBe('false')
 
     // Expanding again opens every row, and clicking once more closes every row.
@@ -422,7 +438,127 @@ describe('the now tab accounts by standing', () => {
     expect(detailEls().every((el) => !el.open)).toBe(true)
   })
 
-  it('steps focus across visible account summaries with IME-safe j/k, skips folded groups, and ignores composing keys', () => {
+  it('preserves row expansion across filter/remount (expand all -> filter -> clear)', () => {
+    const rows = [
+      account('ok', standingOf('verified')),
+      account('later', standingOf('deferred', 'rate', NOW + 600, 'masc')),
+    ]
+    const outside = account('outside', standingOf('verified'))
+    draw(propsFor([...rows, outside], [declaredLane(rows)]))
+
+    const expandBtn = host.querySelector<HTMLButtonElement>('[data-testid="qo-now-expand-all"]')!
+    const search = host.querySelector<HTMLInputElement>('[data-testid="qo-now-search"]')!
+    const detailOf = (id: string) =>
+      host.querySelector<HTMLDetailsElement>(`[data-testid="qo-now-account-${id}"] details.qo-now-acct-body`)!
+
+    act(() => {
+      expandBtn.click()
+    })
+    expect(expandBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(expandBtn.textContent).toBe('런타임 모두 접기')
+
+    act(() => {
+      fireEvent.change(search, { target: { value: 'later' } })
+    })
+    expect(detailOf('later').open).toBe(true)
+    expect(expandBtn.getAttribute('aria-pressed')).toBe('true')
+
+    act(() => {
+      fireEvent.change(search, { target: { value: '' } })
+    })
+    expect(detailOf('ok').open).toBe(true)
+    expect(detailOf('later').open).toBe(true)
+    expect(detailOf('outside').open).toBe(true)
+    expect(expandBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(expandBtn.textContent).toBe('런타임 모두 접기')
+  })
+
+  it('scopes expand-all to filtered subset and reflects partial expansion after clear', () => {
+    const rows = [
+      account('ok', standingOf('verified')),
+      account('later', standingOf('deferred', 'rate', NOW + 600, 'masc')),
+    ]
+    const outside = account('outside', standingOf('verified'))
+    draw(propsFor([...rows, outside], [declaredLane(rows)]))
+
+    const expandBtn = host.querySelector<HTMLButtonElement>('[data-testid="qo-now-expand-all"]')!
+    const search = host.querySelector<HTMLInputElement>('[data-testid="qo-now-search"]')!
+    const detailOf = (id: string) =>
+      host.querySelector<HTMLDetailsElement>(`[data-testid="qo-now-account-${id}"] details.qo-now-acct-body`)!
+
+    act(() => {
+      fireEvent.change(search, { target: { value: 'later' } })
+    })
+    act(() => {
+      expandBtn.click()
+    })
+    expect(expandBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(detailOf('later').open).toBe(true)
+
+    act(() => {
+      fireEvent.change(search, { target: { value: '' } })
+    })
+    expect(detailOf('later').open).toBe(true)
+    expect(detailOf('ok').open).toBe(false)
+    expect(detailOf('outside').open).toBe(false)
+    expect(expandBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(expandBtn.textContent).toBe('런타임 모두 펼치기')
+
+    act(() => {
+      expandBtn.click()
+    })
+    expect(detailOf('ok').open).toBe(true)
+    expect(detailOf('later').open).toBe(true)
+    expect(detailOf('outside').open).toBe(true)
+    expect(expandBtn.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('folds and unfolds matched groups while filtering, re-opens on expand-all, and restores pre-search fold state', () => {
+    const rows = [
+      account('ok', standingOf('verified')),
+      account('later', standingOf('deferred', 'rate', NOW + 600, 'masc')),
+    ]
+    draw(propsFor(rows, [declaredLane(rows)]))
+
+    const search = host.querySelector<HTMLInputElement>('[data-testid="qo-now-search"]')!
+    const expandBtn = host.querySelector<HTMLButtonElement>('[data-testid="qo-now-expand-all"]')!
+    const deferred = () => host.querySelector<HTMLDetailsElement>('[data-testid="qo-now-deferred"]')!
+    expect(deferred().open).toBe(false)
+
+    act(() => {
+      fireEvent.change(search, { target: { value: 'later' } })
+    })
+    expect(deferred().open).toBe(true)
+
+    act(() => {
+      fireEvent.click(deferred().querySelector('summary')!)
+    })
+    expect(deferred().open).toBe(false)
+
+    act(() => {
+      fireEvent.click(deferred().querySelector('summary')!)
+    })
+    expect(deferred().open).toBe(true)
+
+    act(() => {
+      fireEvent.click(deferred().querySelector('summary')!)
+    })
+    expect(deferred().open).toBe(false)
+
+    act(() => {
+      expandBtn.click()
+    })
+    expect(deferred().open).toBe(true)
+    expect(deferred().querySelector<HTMLDetailsElement>('details.qo-now-acct-body')!.open).toBe(true)
+
+    act(() => {
+      fireEvent.keyDown(search, { key: 'Escape' })
+    })
+    expect(search.value).toBe('')
+    expect(deferred().open).toBe(false)
+  })
+
+  it('steps focus across visible account summaries with IME-safe j/k and Home/End, skips folded groups, and ignores composing keys', () => {
     const rows = [
       account('ok', standingOf('verified')),
       account('down', standingOf('blocked', 'connection')),
@@ -467,6 +603,20 @@ describe('the now tab accounts by standing', () => {
     // Physical KeyK with Korean 'ㅏ' moves back to the first visible row.
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ㅏ', code: 'KeyK', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(summaryOf('ok'))
+    expect(acctOf('ok').getAttribute('data-kbd-active')).toBe('true')
+
+    // End jumps to the last visible summary (skipping folded deferred group); Home returns to the first.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(summaryOf('down'))
+    expect(acctOf('down').getAttribute('data-kbd-active')).toBe('true')
+    expect(acctOf('folded').getAttribute('data-kbd-active')).toBeNull()
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }))
     })
     expect(document.activeElement).toBe(summaryOf('ok'))
     expect(acctOf('ok').getAttribute('data-kbd-active')).toBe('true')

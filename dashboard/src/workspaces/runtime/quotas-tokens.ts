@@ -293,6 +293,12 @@ function TokensBody(props: {
       setQuery('')
       return
     }
+    if (errorsOnly) {
+      event.preventDefault()
+      event.stopPropagation()
+      setErrorsOnly(false)
+      return
+    }
     event.currentTarget.blur()
   }
   const undivided = hours.kind === 'hours' ? hours.hours.reduce((n, hour) => n + hour.undividedRuntimes, 0) : 0

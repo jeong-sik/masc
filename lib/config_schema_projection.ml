@@ -492,6 +492,7 @@ let category_of_runtime_namespace : Runtime_toml_namespace.t -> config_category 
   | Runtime_toml_namespace.Slack_events
   | Runtime_toml_namespace.Slack_caches
   | Runtime_toml_namespace.Discord
+  | Runtime_toml_namespace.Discord_files
   | Runtime_toml_namespace.Telegram
   | Runtime_toml_namespace.Imessage
   | Runtime_toml_namespace.Browser
@@ -1172,10 +1173,18 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
        (* 2. Project every Keeper_runtime_setting_registry row *)
        List.iter
          (fun (row : Registry.setting) ->
-            let cat = category_of_registry_category row.category in
             let toml_key_opt = Registry.toml_key_opt row in
             let full_key = Option.value toml_key_opt ~default:row.env_name in
             let table, key = split_table_key full_key in
+            (* Keep the transport filter for the settings registry. On
+               screen put file deadlines beside their connectors, just
+               like other fields of those same tables. *)
+            let cat =
+              match Runtime_toml_namespace.of_key table with
+              | Some ns when ns = Slack_files || ns = Discord_files ->
+                category_of_runtime_namespace ns
+              | Some _ | None -> category_of_registry_category row.category
+            in
             let is_cred =
               match row.effective with
               | Registry.Credential_presence -> true

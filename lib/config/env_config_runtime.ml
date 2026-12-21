@@ -451,7 +451,7 @@ module Transport = struct
   ;;
 
   let connector_preview_interval_store_name = "MASC_CONNECTOR_PREVIEW_INTERVAL_SEC"
-  let connector_preview_interval_toml_key = "transport.connector_preview_interval_sec"
+  let connector_preview_interval_toml_key = Runtime_toml_namespace.path Transport "connector_preview_interval_sec"
 
   let connector_preview_interval_sec () =
     positive_float ~env_name:connector_preview_interval_store_name

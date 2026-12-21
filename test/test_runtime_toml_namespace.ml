@@ -17,6 +17,20 @@ endpoint = "https://example.invalid/v1"
 let refused_at path errors =
   List.exists (fun (e : Runtime_toml.parse_error) -> e.path = path) errors
 
+let test_connector_file_deadlines () =
+  let check table key =
+    match String.split_on_char '.' key with
+    | [ name; _ ] ->
+      Alcotest.(check bool) "recognized connector table" true (Ns.of_key name = Some table);
+      Alcotest.(check bool) "owned by the settings registry" true
+        (List.mem name Keeper_runtime_config.owned_namespaces)
+    | _ -> Alcotest.failf "%s is not a file deadline under a table" key
+  in
+  check Ns.Discord_files Env_config_discord.upload_timeout_toml_key;
+  check Ns.Slack_files Env_config_slack.upload_timeout_toml_key;
+  check Ns.Slack_files Env_config_slack.download_deadline_toml_key
+;;
+
 (* [reserved_provider_ids] is the list the dashboard receives, so it must
    hold every table and be exactly what the loader refuses. *)
 let test_no_provider_takes_a_table_another_reader_owns () =
@@ -768,6 +782,8 @@ let () =
             test_unknown_provider_fields_are_refused_in_all_table_forms
         ; Alcotest.test_case "provider typo is refused by the file loader" `Quick
             test_provider_typo_is_refused_by_file_loader
+        ; Alcotest.test_case "connector file deadlines live under recognized tables" `Quick
+            test_connector_file_deadlines
         ; Alcotest.test_case "no provider takes a table another reader owns" `Quick
             test_no_provider_takes_a_table_another_reader_owns
         ; Alcotest.test_case "the names that loaded as providers are refused" `Quick

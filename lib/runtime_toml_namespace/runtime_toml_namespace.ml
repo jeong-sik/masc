@@ -53,6 +53,7 @@ type t =
   | Official_clients
   | Slack_guests
   | Slack_socket
+  | Discord_files
   | Slack_files
   | Slack_events
   | Slack_caches
@@ -115,6 +116,7 @@ let key = function
   | Official_clients -> "official_clients"
   | Slack_guests -> "slack_guests"
   | Slack_socket -> "slack_socket"
+  | Discord_files -> "discord_files"
   | Slack_files -> "slack_files"
   | Slack_events -> "slack_events"
   | Slack_caches -> "slack_caches"

@@ -164,7 +164,7 @@ val send_message :
 
 val post_question :
   authorize:authorization ->
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   token:string -> channel_id:string -> ?reply_to_message_id:string ->
   Discord_question.t -> (string, error) result
 
@@ -536,7 +536,7 @@ val send_files :
   files:upload * upload list ->
   unit ->
   (string, error) result
-(** [send_files ~token ~channel_id ~files ()] posts one message carrying
+(** [send_files ~clock ~token ~channel_id ~files ()] posts one message carrying
     [files] as attachments: [POST /api/v10/channels/{channel_id}/messages]
     as [multipart/form-data], a [payload_json] part and one [files[n]] part
     per file in order (Discord "Uploading Files"). [content] is sent as given;

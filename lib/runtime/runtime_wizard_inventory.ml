@@ -387,6 +387,10 @@ let to_json ?(include_credential_references=false) (config : Runtime_schema.conf
                ; setup_choice choice
                ; "official_login", `Bool official_login
                ; "model", `String model.api_name
+               ; ( "reasoning_effort"
+                 , match Runtime_binding_effort.declared binding model with
+                   | None -> `Null
+                   | Some effort -> `String (Llm_provider.Reasoning_effort.to_string effort) )
                ; ( "max_context"
                  , match declared_context with
                    | None -> `Null

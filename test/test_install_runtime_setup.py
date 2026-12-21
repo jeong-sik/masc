@@ -2010,6 +2010,40 @@ max_context_tokens = 32768
         self.assertEqual([r['id'] for r in json.loads(client.stdout)['models']], ['client-only'])
         self.assertNotEqual(self.command('runtime-model-list', '--provider', 'openai').returncode, 0)
 
+    def test_exact_permitted_row_outweighs_a_supported_model_alias(self):
+        with self.catalog.open('a') as stream:
+            stream.write("""
+[[models]]
+model_id = "sibling"
+provider_name = "fixture-api"
+supported_models = ["admitted"]
+base = "openai_chat"
+max_context_tokens = 65536
+""")
+        reply = self.command('runtime-model-info', 'admitted', '--provider', 'fixture-api')
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        self.assertEqual(json.loads(reply.stdout)['max_context'], 16384)
+
+    def test_effort_and_wire_id_collision_does_not_choose_a_different_model(self):
+        with self.catalog.open('a') as stream:
+            stream.write("""
+[[models]]
+model_id = "alpha"
+suggested_clients = ["codex"]
+suggested_client_efforts = ["low", "high"]
+max_context_tokens = 4096
+
+[[models]]
+model_id = "alpha-high"
+suggested_clients = ["codex"]
+max_context_tokens = 8192
+""")
+        reply = self.command('runtime-model-list', 'codex')
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        rows = json.loads(reply.stdout)['models']
+        self.assertEqual([(r['id'], r['api_name'], r['reasoning_effort']) for r in rows],
+                         [('alpha-low', 'alpha', 'low'), ('client-only', 'client-only', None)])
+
     def test_provider_info_respects_bare_permissions(self):
         for model, size in [('scoped', 8192), ('admitted', 16384)]:
             reply = self.command('runtime-model-info', model, '--provider', 'published-alias')
@@ -2089,6 +2123,50 @@ tools-support = true
             self.assertEqual(len(rows), len(catalog) + 1)
             self.assertCountEqual([SETUP.resolve_model_spec(source, row, 1) for row in rows if row['existing']],
                                   [('mine.automatic', None), ('mine.pinned', None)])
+
+    def test_client_reuse_joins_on_wire_model_and_effort(self):
+        with tempfile.TemporaryDirectory() as root:
+            config = Path(root) / '.masc' / 'config'
+            config.mkdir(parents=True)
+            (config / 'runtime.toml').write_text("""
+[providers.local]
+protocol = "codex-app-server"
+display-name = "Local"
+command = "codex"
+[models.first]
+api-name = "alpha"
+reasoning-effort = "low"
+max-context = 8192
+tools-support = true
+[models.second]
+api-name = "alpha"
+reasoning-effort = "low"
+max-context = 8192
+tools-support = true
+[models.third]
+api-name = "alpha-high"
+max-context = 8192
+tools-support = true
+[local.first]
+[local.second]
+effort = "high"
+[local.third]
+""")
+            reply = subprocess.run([BINARY, 'runtime-setup-inventory', '--base-path', root],
+                                   text=True, capture_output=True)
+            self.assertEqual(reply.returncode, 0, reply.stdout + reply.stderr)
+            inventory = json.loads(reply.stdout)['runtimes']
+            source = dict(choice='codex', rows=inventory)
+            observed = [dict(id='alpha-' + effort, api_name='alpha', label='alpha ' + effort,
+                             reasoning_effort=effort, context=8192)
+                        for effort in ('low', 'medium', 'high')]
+            models = SETUP.merge_model_suggestions(source, observed, [])
+            selected = {m['reasoning_effort']: m['existing'] for m in models if m.get('api_name') == 'alpha'}
+            self.assertEqual(selected['low']['id'], 'local.first')
+            self.assertEqual(selected['high']['id'], 'local.second')
+            self.assertIsNone(selected['medium'])
+            self.assertEqual([m['existing']['id'] for m in models if m['existing']
+                              and m['existing']['model'] == 'alpha-high'], ['local.third'])
 
     def test_acp_aliases_round_trip_as_separate_windows(self):
         with tempfile.TemporaryDirectory(prefix='runtime-acp-') as tmp:

@@ -77,10 +77,13 @@ let all results =
 
 let make ~client ~account_home ~catalog requested =
   let* () = distinct requested in
+  let module Index = Runtime_declaration_index in
+  let index = Index.make ~key:(fun (m : Runtime_client_models.model) -> m.id) catalog in
   let* models = all (List.map (fun id ->
-      match List.find_opt (fun (model : Runtime_client_models.model) -> String.equal model.id id) catalog with
-      | Some model -> Ok model
-      | None -> Error (Unknown_model id))
+      match Index.matching index id with
+      | [model] -> Ok model
+      | [] -> Error (Unknown_model id)
+      | _ :: _ :: _ -> Error (Invalid_selection "Ambiguous catalog selection."))
       requested) in
   let* specs = all (List.map (spec ~client ~account_home) models) in
   match specs with

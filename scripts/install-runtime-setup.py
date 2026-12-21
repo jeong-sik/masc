@@ -1401,11 +1401,22 @@ def merge_model_suggestions(source, observed, curated):
     replaced = source.get('credential_replaced')
     declared = [] if replaced and choice in OFFICIAL_CLIENTS else source['rows']
     acp = is_acp(choice)
+
+    def identity(row, configured):
+        name = row['model'] if configured else row['id']
+        if acp:
+            return ((row.get('wire_model', name), row['max_context']) if configured
+                    else (row['api_name'], row['context']))
+        if choice in ('codex', 'claude_code'):
+            return (name if configured else row.get('api_name') or name,
+                    row.get('reasoning_effort'))
+        return name
+
     matches = {}
     counts = {}
     for row in declared:
         name = row['model']
-        key = (row.get('wire_model', name), row['max_context']) if acp else name
+        key = identity(row, configured=True)
         matches.setdefault(key, []).append(row)
         counts[name] = counts.get(name, 0) + 1
 
@@ -1413,7 +1424,7 @@ def merge_model_suggestions(source, observed, curated):
     for model in observed:
         if model['id'] in curated_ids:
             continue
-        key = (model['api_name'], model['context']) if acp else model['id']
+        key = identity(model, configured=False)
         bindings = matches.get(key)
         if not bindings:
             rows.append(dict(model, existing=None))
@@ -1429,7 +1440,10 @@ def merge_model_suggestions(source, observed, curated):
         name = row['model']
         if row['id'] in reused or name in offered:
             continue
-        label = name + (' — ' + row['id'] if counts[name] > 1 else '')
+        effort = row.get('reasoning_effort')
+        label = name + (' (' + effort + ')' if effort else '')
+        if counts[name] > 1:
+            label += ' — ' + row['id']
         rows.append(dict(id=name, label=label, context=row['max_context'], existing=None if replaced else row))
         if replaced:
             offered.add(name)
@@ -1538,13 +1552,14 @@ def resolve_model_spec(source, model, timeout, binary=None, base_path=None):
         spec['reasoning_effort'] = model['reasoning_effort']
     if type(image_input) is bool:
         spec['supports_image_input'] = image_input
-    if choice in ('claude_code', 'codex') and binary:
+    if choice in ('claude_code', 'codex') and binary and image_input is None:
         # Refresh may provide context without media metadata. Join only the
         # selected native client's exact model, leaving unknowns undeclared.
-        catalog = next((row for row in catalog_models(binary, choice)
-                        if row['id'] == model['id'] or row.get('api_name') == api_model), None)
-        if catalog and type(catalog.get('supports_image_input')) is bool:
-            spec['supports_image_input'] = catalog['supports_image_input']
+        declarations = [row.get('supports_image_input') for row in catalog_models(binary, choice)
+                        if (row.get('api_name') or row['id']) == api_model]
+        if (declarations and type(declarations[0]) is bool
+                and all(value is declarations[0] for value in declarations)):
+            spec['supports_image_input'] = declarations[0]
     if CHOICES[choice][1] is None:
         spec.update(endpoint=source['endpoint'])
         spec.update({key: source[key] for key in ('api_key_env', 'credential_file', 'provider_kind', 'request_path') if source.get(key)})
@@ -1650,7 +1665,7 @@ def select_connections(binary, inventory, timeout, credentials=None, base_path=N
                 if runtime_id in selections and selections[runtime_id] != spec:
                     raise SetupError('Different selections resolve to the same runtime ' + runtime_id)
                 selections[runtime_id] = spec
-                display = model['label'] if is_acp(source['choice']) else model['id']
+                display = model['label'] if source['choice'] in OFFICIAL_CLIENTS else model['id']
                 names.setdefault(runtime_id, source['label'] + ' / ' + display)
             break
     return list(selections), [spec for spec in selections.values() if spec is not None], names
@@ -1731,10 +1746,14 @@ def quick_connection(binary, inventory, timeout, credentials, model_id, base_pat
         return None
     source = prepare_connection(binary, source, credentials)
     models, _ = source_models(binary, source, timeout)
-    model = next((item for item in models if item['id'] == model_id), None)
-    if model is None:
+    matches = [item for item in models if item['id'] == model_id]
+    if len(matches) > 1:
+        print('Multiple bindings have that model ID. Choose the intended binding.', file=sys.stderr)
+        return None
+    if not matches:
         print('The selected model catalog does not list ' + model_id + '. Choose a model.', file=sys.stderr)
         return None
+    model, = matches
     runtime_id, spec = resolve_model_spec(source, model, timeout, binary=binary, base_path=base_path)
     return [runtime_id], ([spec] if spec else []), {runtime_id: source['label'] + ' / ' + model['id']}
 

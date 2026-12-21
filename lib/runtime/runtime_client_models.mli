@@ -35,4 +35,5 @@ val models_for_snapshot :
 val models : client -> Llm_provider.Model_catalog.t -> model list
 (** The models the catalog suggests for [client], sorted by id, each once.
     Codex reads only the rows without a provider. A model whose context is
-    not one positive value is left out. *)
+    not one positive value is left out. If distinct choices expand to the same
+    selection id, the ambiguous id is omitted altogether. *)

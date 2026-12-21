@@ -232,6 +232,16 @@ max_context_tokens = 200000
     [ "claude-opus-5-5" ]
     (List.map (fun (model : M.model) -> model.id) catalog)
 
+let test_ambiguous_selection_id_is_refused () =
+  let choice = List.hd catalog in
+  let variant = {choice with api_name="different"; reasoning_effort=Some High} in
+  List.iter (fun rows ->
+    match A.make ~client:M.Claude_code ~account_home:new_home ~catalog:rows [choice.id] with
+    | Error (A.Invalid_selection _) -> ()
+    | Ok _ | Error _ -> Alcotest.fail "two model identities cannot share a selection ID")
+    [[choice; variant]; [variant; choice]]
+;;
+
 let test_exact_aliases_and_direct_surface () =
   let catalog = Llm_provider.Model_catalog.of_toml_string ~source:"client declarations" {|
 [[providers]]
@@ -289,7 +299,9 @@ max_context_tokens = 65536
 let () =
   Alcotest.run "runtime_account_addition"
     [ ( "add"
-      , [ Alcotest.test_case "exact model aliases and direct provider permissions" `Quick
+      , [ Alcotest.test_case "a selection id cannot choose between two model identities" `Quick
+            test_ambiguous_selection_id_is_refused
+        ; Alcotest.test_case "exact model aliases and direct provider permissions" `Quick
             test_exact_aliases_and_direct_surface
         ; Alcotest.test_case "the account runs the models chosen" `Quick
             test_the_account_runs_the_models_chosen

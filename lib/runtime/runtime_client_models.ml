@@ -93,7 +93,7 @@ let models client catalog =
     List.concat_map (fun row -> List.map (fun name -> key name, row) (names row)) entries
     |> Index.make ~key:fst
   in
-  entries
+  let choices = entries
   |> List.map (fun (entry : Catalog.model_entry) -> entry.model_id)
   |> List.sort_uniq (fun a b -> String.compare (Model_id.to_string a) (Model_id.to_string b))
   |> List.concat_map (fun model_id ->
@@ -111,6 +111,13 @@ let models client catalog =
               model (api_name ^ "-" ^ Llm_provider.Reasoning_effort.to_string effort)
                 (Some effort)) efforts)
        | None, _ | _, None -> [])
+  in
+  (* A wire model called "alpha-high" and the "high" setting on "alpha"
+     have the same selection id. Neither can be requested unambiguously. *)
+  let choices_by_id = Index.make ~key:(fun (m : model) -> m.id) choices in
+  List.filter (fun row -> match Index.matching choices_by_id row.id with
+      | [_] -> true
+      | [] | _ :: _ :: _ -> false) choices
 ;;
 
 let models_for_snapshot client declarations =
@@ -121,27 +128,29 @@ let models_for_snapshot client declarations =
 
 let context_in_snapshot ?client ?provider declarations model =
   let module Snapshot = Llm_provider.Catalog_snapshot in
-  let rows =
-    match provider with
-    | None -> Option.fold (Snapshot.models declarations) ~none:[] ~some:Catalog.model_entries
-    | Some id ->
-      let provider = Catalog.Declared_provider id in
-      (match Snapshot.find declarations id, Snapshot.model_catalog_for_provider declarations provider with
-       | Some _, Some catalog -> Catalog.model_entries_for_provider catalog ~provider
-       | None, _ | Some _, None -> [])
-  in
-  let entries = match client with
+  let for_client rows = match client with
     | None -> rows
     | Some client -> suggested_entries ?provider client rows
+  in
+  let matching requested rows =
+    List.filter (fun row -> List.exists (Model_id.equal requested) (names row)) (for_client rows)
   in
   match Model_id.of_string model with
   | Error _ -> None
   | Ok requested ->
-    let matching = List.filter (fun row -> List.exists (Model_id.equal requested) (names row)) entries in
     match provider with
-    | None -> context matching
-    | Some _ ->
-      let scoped = List.filter (fun (row : Catalog.model_entry) ->
-        Option.is_some row.provider_name) matching in
-      context (match scoped with [] -> matching | _ :: _ -> scoped)
+    | None ->
+      Option.bind (Snapshot.models declarations) (fun catalog ->
+        context (matching requested (Catalog.model_entries catalog)))
+    | Some id ->
+      let provider = Catalog.Declared_provider id in
+      match Snapshot.find declarations id, Snapshot.model_catalog_for_provider declarations provider with
+      | None, _ | Some _, None -> None
+      | Some _, Some catalog ->
+        (* The same exact row owns lookup and listing. Only an absent row
+           allows another model's explicit supported name to supply a fact. *)
+        (match Catalog.lookup_model_for_provider catalog ~provider ~model_id:requested with
+         | Some row -> context (for_client [row])
+         | None ->
+           context (matching requested (Catalog.model_entries_for_provider catalog ~provider)))
 ;;

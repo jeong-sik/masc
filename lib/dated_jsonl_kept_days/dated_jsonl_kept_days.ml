@@ -43,7 +43,7 @@ let empty = []
    from the start below cannot be invalidated again. *)
 let read_file ~init ~f ~(previous : 'a file option) path =
   let read cursor value =
-    Dated_jsonl.fold_file_appended_entries_result path ~cursor ~init:value ~f
+    Dated_jsonl.fold_selected_file_appended_entries_result path ~cursor ~init:value ~f
   in
   let from_start () =
     match read None init with
@@ -179,7 +179,7 @@ let refresh store ~days ~init ~f kept =
     else
       Error
         (Dated_jsonl.Io_error
-           { operation = Dated_jsonl.List_directory
+           { operation = Dated_jsonl.Read_file
            ; path = Dated_jsonl.base_dir store
            ; detail = "selected day files changed during incremental read"
            }))

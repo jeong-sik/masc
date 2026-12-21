@@ -66,6 +66,7 @@ val read_error_to_string : read_error -> string
 
 module Store = Dated_jsonl_store
 (** The closed list of stores and where each one lives. *)
+
 module Layout = Dated_jsonl_layout
 (** Shared calendar and numeric rotation ordering for read continuations. *)
 
@@ -572,6 +573,13 @@ val fold_file_appended_entries_result :
     Appended bytes are read only once. The same append-only contract applies:
     in-place prefix edits combined with growth are outside that contract. *)
 
+val fold_selected_file_appended_entries_result :
+  string -> cursor:append_cursor option -> init:'a ->
+  f:('a -> recent_entry -> 'a) -> ('a appended_read, read_error) result
+(** As {!fold_file_appended_entries_result}, for a file already selected
+    from a dated store. A missing or replaced selection is a [Read_file]
+    failure. The caller may enumerate again with a fresh accumulator. *)
+
 val fold_file_appended_complete_entries_result :
   string -> cursor:append_cursor option -> init:'a ->
   f:('a -> recent_entry -> 'a) -> ('a appended_read, read_error) result
@@ -780,6 +788,11 @@ module Reader : sig
 end
 
 module For_testing : sig
+  val with_before_file_open :
+    path:string -> before_open:(unit -> unit) -> (unit -> 'a) -> 'a
+  (** Run a one-shot observation for this exact file, after measuring its
+      extent and before opening the file for an incremental read. *)
+
   val with_settled_read_contention : path:string -> contended:(unit -> unit) ->
     acquired:(unit -> unit) -> (unit -> 'a) -> 'a
   (** Report a conflicting writer lock and the acquired read lock before fstat. *)

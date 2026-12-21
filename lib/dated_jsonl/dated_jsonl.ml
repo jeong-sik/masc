@@ -615,22 +615,37 @@ let non_regular_file_kind_of_stats stats =
   | Unix.S_SOCK -> Some Socket
 ;;
 
-let inspect_path_result path =
+let appended_read_changed path =
+  Io_error { operation = Read_file; path;
+             detail = "dated files changed during incremental read" }
+;;
+
+type path_source = Direct | Selected
+
+(* Once a name has been selected, losing it invalidates the read. The
+   caller can enumerate again. An ordinary lookup of a missing path, a
+   failure to list its directory or a failed permission check keeps its
+   precise operation. *)
+let path_error source operation path error =
+  match source with
+  | Selected when error = Unix.ENOENT -> appended_read_changed path
+  | Direct | Selected ->
+      Io_error { operation; path; detail = Unix.error_message error }
+;;
+
+let inspect_path_result ?(source = Direct) path =
   match Unix.lstat path with
   | stats -> Ok stats
-  | exception Unix.Unix_error (error, _, _) ->
-    Error
-      (Io_error
-         { operation = Inspect; path; detail = Unix.error_message error })
+  | exception Unix.Unix_error (error, _, _) -> Error (path_error source Inspect path error)
 ;;
 
 let same_file_identity left right =
   left.Unix.st_dev = right.Unix.st_dev && left.Unix.st_ino = right.Unix.st_ino
 ;;
 
-let open_regular_input_result path =
+let open_checked_input source path =
   let open Result.Syntax in
-  let* initial_stats = inspect_path_result path in
+  let* initial_stats = inspect_path_result ~source path in
   match non_regular_file_kind_of_stats initial_stats with
   | Some kind -> Error (Non_regular_file { path; kind })
   | None ->
@@ -641,9 +656,7 @@ let open_regular_input_result path =
          0
      with
      | exception Unix.Unix_error (error, _, _) ->
-       Error
-         (Io_error
-            { operation = Open_file; path; detail = Unix.error_message error })
+       Error (path_error source Open_file path error)
      | descriptor ->
        let reject error =
          close_file_descriptor_noerr descriptor;
@@ -658,21 +671,25 @@ let open_regular_input_result path =
           (match non_regular_file_kind_of_stats opened_stats with
            | Some kind -> reject (Non_regular_file { path; kind })
            | None ->
-             (match inspect_path_result path with
+             (match inspect_path_result ~source path with
               | Error error -> reject error
               | Ok current_stats ->
                 (match non_regular_file_kind_of_stats current_stats with
                  | Some kind -> reject (Non_regular_file { path; kind })
                  | None when not (same_file_identity opened_stats current_stats) ->
-                   reject
-                     (Io_error
-                        { operation = Inspect
-                        ; path
-                        ; detail = "path identity changed while opening"
-                        })
+                   let error =
+                     match source with
+                     | Selected -> appended_read_changed path
+                     | Direct ->
+                         Io_error { operation = Inspect; path;
+                                    detail = "path identity changed while opening" }
+                   in
+                   reject error
                  | None ->
                    Ok (input_channel_of_descriptor descriptor))))))
 ;;
+
+let open_regular_input_result = open_checked_input Direct
 
 type tail_row =
   { offset : int
@@ -2407,15 +2424,13 @@ let rec check_append_cursor = function
   | [] -> Ok ()
   | (path, captured, _) :: rest ->
     let open Result.Syntax in
-    let* current = inspect_path_result path in
+    let* current = inspect_path_result ~source:Selected path in
     match non_regular_file_kind_of_stats current with
     | Some kind -> Error (Non_regular_file { path; kind })
     | None ->
       if Fs_compat.jsonl_append_only_successor captured current
       then check_append_cursor rest
-      else
-        Error (Io_error { operation = Inspect; path;
-                          detail = "dated file changed after incremental read" })
+      else Error (appended_read_changed path)
 ;;
 
 type 'a appended_read =
@@ -2428,7 +2443,7 @@ let inspect_snapshot_result paths =
   let rec inspect acc = function
     | [] -> Ok (List.rev acc)
     | path :: rest ->
-      let* stats = inspect_path_result path in
+      let* stats = inspect_path_result ~source:Selected path in
       (match non_regular_file_kind_of_stats stats with
        | Some kind -> Error (Non_regular_file { path; kind })
        | None ->
@@ -2446,11 +2461,6 @@ let inspect_snapshot_result paths =
 
 let append_snapshot_result t ~since ~until =
   Result.bind (range_day_file_paths_result t ~since ~until) inspect_snapshot_result
-;;
-
-let appended_read_changed path =
-  Io_error { operation = Read_file; path;
-             detail = "dated files changed during incremental read" }
 ;;
 
 (* Consume only the captured extent of an already verified handle. Keep the
@@ -2517,7 +2527,7 @@ let fold_captured_entries_result channel ~path ~from ~until ~init ~f =
 
 let with_captured_input_result path ~captured f =
   let open Result.Syntax in
-  Fs_compat.Input.with_open_result ~path ~open_input:open_regular_input_result (fun channel ->
+  Fs_compat.Input.with_open_result ~path ~open_input:(open_checked_input Selected) (fun channel ->
     let* opened =
       match Unix.fstat (Unix.descr_of_in_channel channel) with
       | stats -> Ok stats
@@ -2542,7 +2552,7 @@ let read_captured_file_entries path ~captured ~from ~require_complete_rows ~init
 
 let confirm_file_snapshot path ~captured value =
   let open Result.Syntax in
-  let* after = inspect_path_result path in
+  let* after = inspect_path_result ~source:Selected path in
   if Fs_compat.jsonl_append_only_successor captured after then Ok value
   else Error (appended_read_changed path)
 ;;
@@ -2680,9 +2690,18 @@ let inspect_settled_descriptor path channel =
     Error (Io_error {operation=Inspect;path;detail=Unix.error_message error})
 ;;
 
-let fold_file_appended path ~incomplete_tail ~cursor ~init ~f =
+let file_open_probe = Atomic.make None
+
+let observe_file_open path =
+  match Atomic.get file_open_probe with
+  | Some (target, notify) as probe when String.equal path target ->
+      if Atomic.compare_and_set file_open_probe probe None then notify ()
+  | Some _ | None -> ()
+;;
+
+let fold_file_appended source path ~incomplete_tail ~cursor ~init ~f =
   let open Result.Syntax in
-  let* inspected = inspect_path_result path in
+  let* inspected = inspect_path_result ~source path in
   let* () = match non_regular_file_kind_of_stats inspected with
     | Some kind -> Error (Non_regular_file {path;kind}) | None -> Ok () in
   let previous = match cursor with None -> [] | Some cursor -> cursor in
@@ -2709,9 +2728,10 @@ let fold_file_appended path ~incomplete_tail ~cursor ~init ~f =
   else if incomplete_tail <> Include_private_tail && not (previous_matches inspected) then
     Ok Cursor_invalidated
   else
+    let () = observe_file_open path in
     let captured = ref inspected in
     let open_input path =
-      let* channel = open_regular_input_result path in
+      let* channel = open_checked_input source path in
       match incomplete_tail with
       | Incomplete_tail_is_error | Incomplete_tail_is_unwritten -> Ok channel
       | Include_private_tail ->
@@ -2746,29 +2766,33 @@ let fold_file_appended path ~incomplete_tail ~cursor ~init ~f =
             | Incomplete_tail_is_unwritten -> Ok None
             | Include_private_tail -> Ok (entry_of_physical_line ~path (Buffer.contents fragment))
         in
-        let* after = inspect_path_result path in
+        let* after = inspect_path_result ~source:Selected path in
         if Fs_compat.jsonl_append_only_successor captured after then
           Ok (Appended ((value, tail), [(path,captured,boundary)]))
         else Error (appended_read_changed path))
 ;;
 
-let fold_file_without_tail path ~incomplete_tail ~cursor ~init ~f =
-  fold_file_appended path ~incomplete_tail ~cursor ~init ~f
+let fold_file_without_tail source path ~incomplete_tail ~cursor ~init ~f =
+  fold_file_appended source path ~incomplete_tail ~cursor ~init ~f
   |> Result.map (function
        | Appended ((value, _), cursor) -> Appended (value, cursor)
        | Cursor_invalidated -> Cursor_invalidated)
 ;;
 
 let fold_file_appended_entries_result path =
-  fold_file_without_tail path ~incomplete_tail:Incomplete_tail_is_error
+  fold_file_without_tail Direct path ~incomplete_tail:Incomplete_tail_is_error
+;;
+
+let fold_selected_file_appended_entries_result path =
+  fold_file_without_tail Selected path ~incomplete_tail:Incomplete_tail_is_error
 ;;
 
 let fold_file_appended_complete_entries_result path =
-  fold_file_without_tail path ~incomplete_tail:Incomplete_tail_is_unwritten
+  fold_file_without_tail Direct path ~incomplete_tail:Incomplete_tail_is_unwritten
 ;;
 
 let fold_private_file_appended_entries_result path =
-  fold_file_appended path ~incomplete_tail:Include_private_tail
+  fold_file_appended Direct path ~incomplete_tail:Include_private_tail
 ;;
 
 let find_committed_entry_result t select =
@@ -3138,6 +3162,15 @@ let read_fact t fact =
    module so tests can verify mutex-registry sharing without
    widening the public API surface. *)
 module For_testing = struct
+  let with_before_file_open ~path ~before_open f =
+    let probe = Some (path, before_open) in
+    if not (Atomic.compare_and_set file_open_probe None probe)
+    then invalid_arg "a file open probe is already installed";
+    Fun.protect
+      ~finally:(fun () -> ignore (Atomic.compare_and_set file_open_probe probe None))
+      f
+  ;;
+
   let with_settled_read_contention ~path ~contended ~acquired f =
     let previous = Atomic.exchange settled_lock_probe (Some (path,contended,acquired)) in
     Fun.protect ~finally:(fun () -> Atomic.set settled_lock_probe previous) f

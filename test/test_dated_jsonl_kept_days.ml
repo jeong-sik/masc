@@ -162,7 +162,7 @@ let test_rotation_while_folding_an_earlier_file () =
     let complete = [ "1"; "2"; "3" ] in
     (match Kept.refresh store ~days ~init:[] ~f:rotate Kept.empty with
      | Ok _ -> fail "the read must detect the changed list of day files"
-     | Error (Dated_jsonl.Io_error { operation = Dated_jsonl.List_directory; _ }) -> ()
+     | Error (Dated_jsonl.Io_error { operation = Dated_jsonl.Read_file; _ }) -> ()
      | Error err -> fail (Dated_jsonl.read_error_to_string err));
     check int "the fold is not replayed on failure" 1 !folded_first;
     check (list string) "a new read sees the complete sequence" complete
@@ -185,11 +185,33 @@ let test_earlier_file_replaced_during_fold () =
       collect rows entry
     in
     (match Kept.refresh store ~days ~init:[] ~f:replace Kept.empty with
-     | Error (Dated_jsonl.Io_error { operation = Dated_jsonl.Inspect; _ }) -> ()
+     | Error (Dated_jsonl.Io_error { operation = Dated_jsonl.Read_file; _ }) -> ()
      | Error err -> fail (Dated_jsonl.read_error_to_string err)
      | Ok _ -> fail "file replacement must invalidate the earlier cursor");
     check (list string) "replacement visible on a new read" [ "4"; "2" ]
       (rows (refresh store ~days Kept.empty)))
+
+let test_selected_and_direct_errors () =
+  with_store (fun location _ ->
+    let path = (Dated_jsonl.Store.dated_path location ~ts:fixed_now).path in
+    let read load =
+      load path ~cursor:None ~init:[] ~f:collect
+    in
+    let operation label expected = function
+      | Error (Dated_jsonl.Io_error { operation; _ }) ->
+          check bool label true (operation = expected)
+      | Error error -> fail (Dated_jsonl.read_error_to_string error)
+      | Ok _ -> fail "missing data was accepted"
+    in
+    operation "direct missing path" Dated_jsonl.Inspect
+      (read Dated_jsonl.fold_file_appended_entries_result);
+    operation "missing since selection" Dated_jsonl.Read_file
+      (read Dated_jsonl.fold_selected_file_appended_entries_result);
+    mkdir_p path;
+    match read Dated_jsonl.fold_selected_file_appended_entries_result with
+    | Error (Dated_jsonl.Non_regular_file { kind = Directory; _ }) -> ()
+    | Error error -> fail (Dated_jsonl.read_error_to_string error)
+    | Ok _ -> fail "a directory became readable as a day file")
 
 let test_days_left_out_are_dropped () =
   with_store (fun location store ->
@@ -215,6 +237,8 @@ let () =
         ; test_case "a rotated file is not counted twice" `Quick
             test_a_rotated_file_is_not_counted_twice
         ; test_case "rotation between two days" `Quick test_rotation_while_folding_an_earlier_file
+        ; test_case "distinguish a moved selection from path and kind errors" `Quick
+            test_selected_and_direct_errors
         ; test_case "a later fold replaces an earlier file" `Quick test_earlier_file_replaced_during_fold
         ; test_case "days left out are dropped" `Quick test_days_left_out_are_dropped
         ] )

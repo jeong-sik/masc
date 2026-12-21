@@ -14,6 +14,9 @@ blobless fetch of the pull request's merge commit, once per answer:
   --answer radio-web        `true` or `false`: does it need the radio
                             add-on's receiver, installer and CLI tests
                             (addons/tests/test_radio_web.py)
+  --answer graphql-schema   `true` or `false`: does `schema.graphql` change,
+                            so the Hive schema check compares it with the
+                            published schema
 
 The answer goes to stdout and the reason to stderr. Any git failure exits
 non-zero, so the job goes red instead of skipping a check.
@@ -174,6 +177,14 @@ def needs_radio_web_check(paths: Iterable[str]) -> bool:
     return any(is_radio_web_input(path) for path in paths)
 
 
+def needs_graphql_schema_check(paths: Iterable[str]) -> bool:
+    """The Hive check sends `schema.graphql` and nothing else, so only that
+    file decides. A change to the workflow or to this script does not run it:
+    the check reads the operator's Hive target, and a pull request that
+    leaves the schema alone has nothing to compare."""
+    return any(path == GRAPHQL_SCHEMA for path in paths)
+
+
 def _field(value: object, name: str) -> object:
     """`value[name]` when `value` is a JSON object that has it, else None."""
     if not isinstance(value, dict):
@@ -280,7 +291,8 @@ def main() -> int:
     parser.add_argument("--remote", required=True, help="remote to fetch the stack base from")
     parser.add_argument("--merge", required=True, help="the pull request's merge commit")
     parser.add_argument(
-        "--answer", choices=("type-check", "dashboard-since", "rocq-proofs", "radio-web"),
+        "--answer",
+        choices=("type-check", "dashboard-since", "rocq-proofs", "radio-web", "graphql-schema"),
         default="type-check"
     )
     args = parser.parse_args()
@@ -303,6 +315,10 @@ def main() -> int:
         radio = needs_radio_web_check(found.paths)
         print(f"radio_web={'true' if radio else 'false'}: {found.reason}", file=sys.stderr)
         print("true" if radio else "false")
+    elif answer == "graphql-schema":
+        schema = needs_graphql_schema_check(found.paths)
+        print(f"graphql_schema={'true' if schema else 'false'}: {found.reason}", file=sys.stderr)
+        print("true" if schema else "false")
     else:
         since = dashboard_since(found)
         print(f"dashboard_since={since or 'none'}: {found.reason}", file=sys.stderr)

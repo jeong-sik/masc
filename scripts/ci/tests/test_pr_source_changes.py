@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # pyright: strict
-"""The `rocq-proofs` and `radio-web` answers of scripts/ci/pr_source_changes.py.
+"""The `rocq-proofs`, `radio-web` and `graphql-schema` answers of
+scripts/ci/pr_source_changes.py.
 
 The `rocq-proofs` job of .github/workflows/pr-type-check.yml runs only when
 this answer is `true`, so a path the verifier reads that answers `false`
 skips the proofs, and the skipped check still satisfies the ruleset. The
-radio web tests in the `changes` job are gated the same way by `radio-web`.
+radio web tests in the `changes` job are gated the same way by `radio-web`,
+and the `graphql-schema-check` job by `graphql-schema`.
 """
 
 from __future__ import annotations
@@ -158,6 +160,25 @@ class RadioWebInputs(unittest.TestCase):
                 self.assertTrue(SOURCES.needs_radio_web_check([rel_path]))
 
 
+class GraphqlSchemaInputs(unittest.TestCase):
+    def test_only_the_root_schema_answers_true(self) -> None:
+        self.assertTrue(SOURCES.needs_graphql_schema_check(["schema.graphql"]))
+        self.assertTrue(SOURCES.needs_graphql_schema_check(["lib/x.ml", "schema.graphql"]))
+
+    def test_paths_the_hive_check_does_not_send(self) -> None:
+        for path in (
+            "lib/graphql_api.ml",
+            "dashboard/src/__generated__/X.graphql.ts",
+            "dashboard/schema.graphql",
+            "docs/schema.graphql",
+            ".github/workflows/pr-type-check.yml",
+            "scripts/ci/pr_source_changes.py",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(SOURCES.needs_graphql_schema_check([path]))
+        self.assertFalse(SOURCES.needs_graphql_schema_check([]))
+
+
 class RocqAnswer(unittest.TestCase):
     """The command line answer, read from a real two-commit repository."""
 
@@ -227,6 +248,29 @@ class RocqAnswer(unittest.TestCase):
         merge = self.commit("addons/radio/web.py", "x = 1\n")
         stack = json.dumps({"number": 1, "position": 1, "size": 2})
         self.assertEqual(self.answer(merge, stack, answer="radio-web"), "false")
+
+    def test_a_schema_change_answers_true_for_graphql_schema_only(self) -> None:
+        merge = self.commit("schema.graphql", "type Query { ping: String }\n")
+        self.assertEqual(self.answer(merge, answer="graphql-schema"), "true")
+        self.assertEqual(self.answer(merge), "false")
+
+    def test_an_ordinary_source_change_answers_false_for_graphql_schema(self) -> None:
+        merge = self.commit("lib/graphql_api.ml", "let x = 1\n")
+        self.assertEqual(self.answer(merge, answer="graphql-schema"), "false")
+
+    def test_a_lower_stack_layer_answers_false_for_graphql_schema(self) -> None:
+        merge = self.commit("schema.graphql", "type Query { ping: String }\n")
+        stack = json.dumps({"number": 1, "position": 1, "size": 2})
+        self.assertEqual(self.answer(merge, stack, answer="graphql-schema"), "false")
+
+    def test_a_top_stack_layer_reads_the_schema_change_of_a_lower_layer(self) -> None:
+        self.run_git("remote", "add", "origin", self.git)
+        base = self.run_git("rev-parse", "HEAD")
+        self.commit("schema.graphql", "type Query { ping: String }\n")
+        merge = self.commit("lib/x.ml", "let x = 1\n")
+        stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": {"sha": base}})
+        self.assertEqual(self.answer(merge, stack, answer="graphql-schema"), "true")
+        self.assertEqual(self.answer(merge, answer="graphql-schema"), "false")
 
     def test_a_top_stack_layer_answers_true_for_radio_web(self) -> None:
         self.run_git("remote", "add", "origin", self.git)

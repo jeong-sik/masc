@@ -166,7 +166,7 @@ let check_account request = function
   | Acp config ->
     Keeper_turn_account.authorize_host request (Runtime_account_access.Acp_client config.driver)
     |> Result.map ignore
-  | Agent_core _ -> Ok ()
+  | Agent_core sealed -> Keeper_turn_account.authorize_api request sealed |> Result.map ignore
 ;;
 
 let cannot_close runtime_id =
@@ -202,15 +202,26 @@ let can_try_another error =
   || Option.exists Keeper_account_refusal.candidate_local (Keeper_account_refusal.of_core_error error)
 ;;
 
-(* The assignment of a person's Keeper is one concrete binding. A
-   projection cannot construct a person's live channel or request. *)
-let check_projected_account ~keeper_name ~runtime_id execution = function
-  | Workspace -> check_account Runtime_account_access.Operator_call execution
-  | Operator ->
-    check_account
-      (Runtime_account_access.Operator_keeper_turn { keeper_name; runtime_id = Some runtime_id })
-      execution
-  | Person -> Ok ()
+(* Check every projected binding, including an otherwise admissible client
+   and a spare. This produces no account handle or turn grant. A person has
+   one assigned runtime. Its live channel can only be authorized on a turn. *)
+let check_projected_account ~keeper_name ~runtime_id execution =
+  let open Runtime_account_access in
+  let refused reason = Error (Keeper_account_refusal.core_error reason) in
+  match engine_keeper_admission keeper_name with
+  | Registered_operator_keeper ->
+    check_account (Operator_keeper_turn { keeper_name; runtime_id = Some runtime_id }) execution
+  | Active_person_keeper { runtime_assigned; _ } ->
+    (match runtime_assigned with
+     | Some assigned when String.equal (Authz_types.Runtime_id.to_string assigned) runtime_id -> Ok ()
+     | Some _ | None -> refused Runtime_reassigned)
+  | Owner_disabled _ -> refused Owner_inactive
+  | Authz_uncertain -> refused Authorization_zone_uncertain
+  | Unregistered_keeper ->
+    (match current () with
+     | Some (Host_tool _) -> check_account Operator_call execution
+     | Some (Multi_account _) -> refused Unknown_keeper
+     | None -> refused Access_not_published)
 ;;
 
 (* This judgment precedes the session claim. The launcher's own account
@@ -222,8 +233,7 @@ let decide ?projection ~keeper_name client declaration =
   | Error (admission, refusal) ->
     let limit = isolation ~admission refusal in
     match projection, limit, declaration with
-    | Some (runtime_id, execution), Some limit, Profile declared when not client.none_supported ->
-      let* () = check_projected_account ~keeper_name ~runtime_id execution limit in
+    | Some runtime_id, Some limit, Profile declared when not client.none_supported ->
       Error (floor_error ~runtime_id ~declared limit refusal)
     | (None | Some _), (None | Some _), (Profile _ | Required _) ->
       Error (account_error ~limit ~none_supported:client.none_supported ~declaration refusal)
@@ -253,8 +263,9 @@ let resolve ~base_path ~keeper_name ~posture_source client =
 ;;
 
 let surface ~keeper_name ~runtime_id ~declared execution =
+  let* () = check_projected_account ~keeper_name ~runtime_id execution in
   let project client =
-    decide ~projection:(runtime_id, execution) ~keeper_name client (Profile declared)
+    decide ~projection:runtime_id ~keeper_name client (Profile declared)
     |> Result.map (fun (posture, _) -> Some posture)
   in
   match execution with

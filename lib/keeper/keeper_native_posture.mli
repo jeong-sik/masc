@@ -47,7 +47,9 @@ val surface
   -> Runtime_execution.t
   -> (Runtime_native_tools.posture option, Agent_core.Error.t) result
 (** Project the same decision from the profile snapshot already used for
-    the rest of the tool surface. Agent Core has no client-native surface.
+    the rest of the tool surface. Check each operator or host account before
+    selecting a binding. A personal binding must still be assigned and
+    needs its own live turn grant. Agent Core has no client-native surface.
     Reading a projection never emits or re-arms turn notifications. *)
 
 val can_try_another : Agent_core.Error.t -> bool

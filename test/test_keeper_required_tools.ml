@@ -365,12 +365,27 @@ let test_unclosed_native_candidate_skipped_when_accounts_present () =
     "[[models]]\nmodel_id=%S\nprovider_name=%S\nbase=\"openai_chat\"\nmax_context_tokens=200000\nmax_output_tokens=128\nsupports_tools=%b\nsupports_native_streaming=false\n"
     model provider supports_tools in
   let catalog_path = Filename.concat root "models.toml" in
-  write catalog_path (row "codex" "codex-fixture" true ^ row "good" "tool-fixture" true);
+  write catalog_path (row "codex" "codex-fixture" true ^ row "claude" "claude-fixture" true ^ row "good" "tool-fixture" true);
   (match Llm_provider.Model_catalog.load_file catalog_path with
    | Ok catalog -> Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some catalog) ~providers:None)
    | Error e -> fail e);
   let config_path = Filename.concat root "runtime.toml" in
-  let install account =
+  let install ?claude_home account =
+    let claude, spare =
+      match claude_home with
+      | None -> "", ""
+      | Some home ->
+        Printf.sprintf {|[providers.claude]
+protocol = "claude-code"
+command = %S
+account-home = %S
+[models.claude_sample]
+api-name = "claude-fixture"
+max-context = 400000
+tools-support = true
+[claude.claude_sample]
+|} codex_command home, "\"claude.claude_sample\", "
+    in
     write config_path (Printf.sprintf {|[runtime]
 default = "good.sample"
 [providers.codex]
@@ -391,14 +406,14 @@ tools-support = true
 streaming = false
 [codex.codex_sample]
 [good.sample]
-[runtime.lanes.native_fallback_fixture]
-candidates = ["codex.codex_sample", "good.sample"]
+%s[runtime.lanes.native_fallback_fixture]
+candidates = ["codex.codex_sample", %s"good.sample"]
 [runtime.assignments]
 unset-native-keeper = "native_fallback_fixture"
 explicit-none-keeper = "native_fallback_fixture"
 explicit-read-keeper = "native_fallback_fixture"
 explicit-full-keeper = "native_fallback_fixture"
-|} codex_command account supported.base_url);
+|} codex_command account supported.base_url claude spare);
     match Runtime.init_default_degraded_report ~config_path with
     | Ok Runtime.Initialized -> ()
     | Ok (Runtime.Initialized_degraded _) -> fail "fixture must resolve every candidate"
@@ -486,17 +501,26 @@ explicit-full-keeper = "native_fallback_fixture"
        | Some { Required.reason = Required.Native_tools_cannot_be_disabled; _ } -> true
        | Some _ | None -> false) !explicit_errors);
   check bool "codex fixture never launched on explicit native=read" false (Sys.file_exists codex_marker);
-  let personal = Filename.concat (Common.masc_dir_from_base_path ~base_path:root) "accounts/fixture/codex" in
+  let accounts = Filename.concat (Common.masc_dir_from_base_path ~base_path:root) "accounts/fixture" in
+  let expect_refusal name =
+    (match run_for ~errors:(ref []) name with
+     | Error error when Keeper_account_refusal.of_core_error error = Some Operator_turn_refused -> ()
+     | Error error -> fail (Agent_core.Error.to_string error)
+     | Ok result -> failf "dispatched %s past an account refusal" result.selected_runtime_id);
+    match surface name with
+    | Unavailable missing ->
+      check string "account rejection is not a route" "native_posture_rejected" missing.reason
+    | Available result -> failf "projected %s past an account refusal" result.runtime_id
+  in
+  let personal = Filename.concat accounts "codex" in
   Fs_compat.mkdir_p personal;
   install (Printf.sprintf "account-home = %S" personal);
-  (match surface "unset-native-keeper" with
-   | Unavailable missing ->
-     check string "account rejection is not a route" "native_posture_rejected" missing.reason
-   | Available result -> failf "projected %s past an account refusal" result.runtime_id);
-  (match run_for ~errors:(ref []) "unset-native-keeper" with
-   | Error error when Keeper_account_refusal.of_core_error error = Some Operator_turn_refused -> ()
-   | Error error -> fail (Agent_core.Error.to_string error)
-   | Ok result -> failf "dispatched %s past an account refusal" result.selected_runtime_id);
+  expect_refusal "unset-native-keeper";
+  let claude_home = Filename.concat accounts "claude" in
+  Fs_compat.mkdir_p claude_home;
+  install ~claude_home "";
+  List.iter expect_refusal ["unset-native-keeper"; "explicit-none-keeper"];
+  check bool "no rejected candidate launched" false (Sys.file_exists codex_marker);
   check int "fallback provider received no extra request" 1 (Exact_output_fixture.post_count supported)
 
 let () = Alcotest.run "Required tool delivery across runtime candidates"

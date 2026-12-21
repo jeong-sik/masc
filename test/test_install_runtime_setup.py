@@ -967,6 +967,26 @@ class SelectedNativeAccounts(unittest.TestCase):
                 self.assertTrue(changed['credential_replaced'])
                 self.assertEqual(source['account_home'], str(configured))
 
+    def test_switching_from_claude_key_file_drops_only_the_previous_credential(self):
+        with tempfile.TemporaryDirectory() as home:
+            alternate = str(Path(home) / 'alternate')
+            source = dict(choice='claude_code', command='claude', account_home=home,
+                          credential_kind='file', credential_file='/fixture/initial/key',
+                          label='Claude', origin='runtime_config', provider_id='existing')
+            with patch.object(SETUP, 'pick', return_value=[1]), \
+                 patch.object(SETUP, 'ask_text', return_value=alternate):
+                changed = SETUP.select_native_account(source)
+            with patch.object(SETUP, 'render', return_value=('new.other', '')):
+                model = dict(id='other', context=8192)
+                _, spec = SETUP.resolve_model_spec(changed, model, 1)
+                self.assertEqual(spec['account_home'], alternate)
+                self.assertNotIn('credential_file', spec)
+                self.assertNotIn('existing_provider_id', spec)
+                with self.assertRaises(SETUP.SetupError):
+                    SETUP.resolve_model_spec(source, model, 1)
+                self.assertEqual(SETUP.resolve_model_spec(source, dict(model, existing=dict(
+                    id='existing.current', tools=True)), 1), ('existing.current', None))
+
     def test_new_account_requires_explicit_selection(self):
         with tempfile.TemporaryDirectory() as home:
             with patch.dict(os.environ, {'HOME': home, 'CODEX_HOME': ''}), patch.object(SETUP, 'pick', return_value=[0]) as pick:

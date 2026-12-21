@@ -214,13 +214,15 @@ type = "file"
 path = "~/.gemini/antigravity-cli/antigravity-oauth-token"
 |} |> Result.get_ok in
   let module Spec = Runtime_setup_spec in
-  let matches path =
-    let spec = Spec.of_json (`Assoc [
+  let selection path =
+    Spec.of_json (`Assoc [
       "choice", `String "antigravity_acp"; "model", `String "second";
       "max_context", `Int 8192; "tools", `Bool true; "streaming", `Bool true;
       "credential_file", `String path;
-      "existing_provider_id", `String "antigravity_acp"]) |> Result.get_ok in
-    match Spec.resolve_provider spec config.providers with
+      "existing_provider_id", `String "antigravity_acp"])
+  in
+  let matches path =
+    match Spec.resolve_provider (selection path |> Result.get_ok) config.providers with
     | Ok selected -> Spec.provider_id selected = "antigravity_acp"
     | Error _ -> false
   in
@@ -230,6 +232,21 @@ path = "~/.gemini/antigravity-cli/antigravity-oauth-token"
     Alcotest.(check bool) "different location refuses reuse" false (matches path))
     [ "/fixture/agent/tokens/other"; "//fixture/agent/tokens/account";
       "/fixture/agent/child/../tokens/account" ];
+  let shared = Runtime_schema.provider_of_id config "shared" |> Option.get in
+  let host_path = match shared.credentials with
+    | Some (Runtime_schema.File path) -> path
+    | None | Some (Runtime_schema.Env _ | Runtime_schema.Inline _) -> Alcotest.fail "host file"
+  in
+  List.iter (fun suffix ->
+    let path = host_path ^ suffix in
+    let credentials = Some (Runtime_schema.File path) in
+    Alcotest.(check bool) "directory spellings cannot select the host file" false
+      (Spec.supports_official_login ~credentials Antigravity_acp);
+    Alcotest.(check bool) "directory spellings are invalid setup files" true
+      (Result.is_error (selection path));
+    Alcotest.(check bool) "cannot reuse a directory spelling as a file" true
+      (Option.is_none (Spec.for_provider (selection host_path |> Result.get_ok)
+          {shared with credentials}))) ["/"; "/."; "/.."];
   let can_login integration_id =
     Result.is_ok (Actions.login_target_of_config config ~integration_id)
   in

@@ -1309,7 +1309,11 @@ def select_native_account(source):
     # An omitted account-home already uses this effective native default.
     # Re-selecting it must retain the existing model bindings and settings.
     if account_home != default:
-        source['credential_replaced'] = True
+        # A new subscription home cannot inherit the original provider's
+        # API key file, environment variable or sign-in decision.
+        source.update(credential_replaced=True, credential_kind='none',
+                      credential_file=None, api_key_env='')
+        source.pop('official_login', None)
     return source
 
 

@@ -1523,6 +1523,12 @@ type api_response =
   }
 [@@deriving show]
 
+let reported_model_id (response : api_response) =
+  match Option.bind response.telemetry (fun telemetry -> telemetry.reported_model) with
+  | Some (Provider_reported_model id) when String.trim id <> "" -> Some id
+  | Some (Provider_reported_model _ | Provider_model_not_reported) | None -> None
+;;
+
 let reported_cache_creation_input_tokens (resp : api_response) =
   match resp.usage, resp.telemetry with
   | Some _, Some { reported_cache_usage = Some reported; _ } ->

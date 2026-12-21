@@ -53,10 +53,9 @@ let with_scope ~actor ~runtime_id ~provider_id operation =
           let tool_use_id = Agent_core.Tool_contract.Invocation.tool_use_id invocation in
           let ordinal = source_ordinal ~tool_name:tool.schema.name ~response:observed ~source_map invocation in
           if turn <> Agent_core.Tool_contract.Invocation.turn invocation then None else
-          (match ordinal, Option.bind observed.Agent_core.Types.telemetry
-            (fun telemetry -> telemetry.Llm_provider.Types.reported_model) with
-           | None, _ | _, None | _, Some Provider_model_not_reported -> None
-           | Some source_tool_use_ordinal, Some (Provider_reported_model model_id) ->
+          (match ordinal, Llm_provider.Types.reported_model_id observed with
+           | None, _ | _, None -> None
+           | Some source_tool_use_ordinal, Some model_id ->
              (match Runtime_response_identity.make ~execution_id ~actor ~runtime_id
                ~response_id:observed.id ~provider_id ~model_id
                ~tool_use_id ~provider_turn:turn ~source_tool_use_ordinal with

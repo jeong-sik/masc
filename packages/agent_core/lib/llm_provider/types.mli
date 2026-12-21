@@ -1079,6 +1079,10 @@ type api_response =
   }
 [@@deriving show]
 
+val reported_model_id : api_response -> string option
+(** The model named by this response's provider. [api_response.model] can
+    be the configured fallback when the provider reported no identity. *)
+
 val reported_cache_creation_input_tokens : api_response -> int option
 (** Return the wire-reported [cache_creation_input_tokens] when usage was
     reported: [None] if usage is absent or the wire parser recorded no

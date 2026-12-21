@@ -20,6 +20,7 @@ type answer =
 type claim =
 | Answered of answer
 | Interrupted
+| Before_call
 
 (** val judge : bool -> bool -> bool -> bool -> answer **)
 
@@ -89,3 +90,5 @@ let agrees verdict response identified called roundtrip =
     (&&) (eqb roundtrip (returned result))
       (same_answer result (judge response identified called roundtrip))
   | Interrupted -> negb ((||) ((||) response identified) roundtrip)
+  | Before_call ->
+    negb ((||) ((||) ((||) response identified) called) roundtrip)

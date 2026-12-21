@@ -464,6 +464,10 @@ type session_info =
   ; current_mode_id : string option
   ; available_modes : string list
   ; current_model_id : string option
+      (** Effective selection, including an acknowledged request. *)
+  ; reported_model_id : string option
+      (** A model identified by the session itself. An acknowledgement
+          without an updated identity cannot supply this field. *)
   ; available_models : string list
   ; config_options : config_option list
   ; antigravity_tier : string option
@@ -1033,7 +1037,11 @@ val stderr_tail : t -> string
     secrets. *)
 
 (** [before_send] runs under the writer lock before releasing the new
-    session's system guidance to the client. A refusal writes no request. *)
+    session's system guidance to the client. A refusal writes no request.
+
+    With [require_model], a requested explicit model must already be active
+    or the driver must accept the selection. Readiness checks use this
+    before sending their challenge. CLI defaults need no selection. *)
 val new_session
   :  t
   -> cwd:string
@@ -1043,6 +1051,7 @@ val new_session
   -> ?additional_directories:string list
   -> ?mode:string
   -> ?model:model_selection
+  -> ?require_model:bool
   -> ?effort:Llm_provider.Reasoning_effort.t
   -> unit
   -> (session_info, error) result
@@ -1109,6 +1118,10 @@ val with_external_activity : t -> (unit -> 'a) -> 'a
 
 val last_activity : t -> activity_trace
 (** What was last seen on this client and how long ago. *)
+
+val model_after_event : driver:driver -> string option -> stream_event -> string option
+(** Apply the model in a configuration notification to the session's
+    reported identity. Unrelated events leave the prior observation intact. *)
 
 val prompt
   :  t

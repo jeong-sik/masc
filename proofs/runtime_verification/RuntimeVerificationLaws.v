@@ -14,7 +14,8 @@ Inductive answer :=
 
 Inductive claim :=
 | Answered (result : answer)
-| Interrupted.
+| Interrupted
+| Before_call.
 
 Definition judge (response identified called consumed : bool) : answer :=
   if response then
@@ -46,6 +47,7 @@ Definition agrees (verdict : claim) (response identified called roundtrip : bool
     Bool.eqb roundtrip (returned result) &&
     same_answer result (judge response identified called roundtrip)
   | Interrupted => negb (response || identified || roundtrip)
+  | Before_call => negb (response || identified || called || roundtrip)
   end.
 
 Theorem passed_iff response identified called consumed :
@@ -80,10 +82,15 @@ Theorem interrupted_iff response identified called roundtrip :
   response = false /\ identified = false /\ roundtrip = false.
 Proof. destruct response, identified, roundtrip; simpl; intuition discriminate. Qed.
 
+Theorem before_call_iff response identified called roundtrip :
+  agrees Before_call response identified called roundtrip = true <->
+  response = false /\ identified = false /\ called = false /\ roundtrip = false.
+Proof. destruct response, identified, called, roundtrip; simpl; intuition discriminate. Qed.
+
 Theorem no_roundtrip_without_a_pass verdict response identified called :
   agrees verdict response identified called true = true ->
   verdict = Answered Passed.
-Proof. destruct verdict as [[]|], response, identified, called; simpl; congruence. Qed.
+Proof. destruct verdict as [[]| |], response, identified, called; simpl; congruence. Qed.
 
 Theorem unconsumed_requires_a_call response identified called roundtrip :
   agrees (Answered Unconsumed) response identified called roundtrip = true ->

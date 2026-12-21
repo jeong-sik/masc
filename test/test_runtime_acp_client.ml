@@ -2652,7 +2652,7 @@ let test_acp_session_owns_its_context () =
   let module Session = Keeper_acp_session in
   let info session_id replayed_context_used : Runtime_acp_client.session_info =
     { session_id; replayed_context_used; current_mode_id = None; available_modes = []
-    ; current_model_id = None; available_models = []; config_options = []
+    ; current_model_id = None; reported_model_id = None; available_models = []; config_options = []
     ; antigravity_tier = None; replayed_context_size = None }
   in
   let prior session = Session.prior_context_used (Session.baseline session) in
@@ -4213,6 +4213,13 @@ for line in sys.stdin:
                      "options": [{"value": "low"}, {"value": "medium"}, {"value": "high"}]}
                 ]
             }})
+        elif m == "session/set_mode":
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": params["sessionId"], "update": {
+                    "sessionUpdate": "config_option_update",
+                    "configOptions": [{"id": "model", "category": "model",
+                                       "currentValue": "gemini-4-neon-medium"}]}}})
+            send({"jsonrpc": "2.0", "id": req_id, "result": {}})
         elif m == "session/set_model":
             mid = params.get("modelId")
             sid = params.get("sessionId")
@@ -4233,6 +4240,12 @@ for line in sys.stdin:
                         ]
                     }
                 }})
+                # Some clients then send an update for effort only.
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": sid, "update": {
+                        "sessionUpdate": "config_option_update",
+                        "configOptions": [{"id": "thought_level", "category": "thought_level",
+                                           "currentValue": "medium"}]}}})
             send({"jsonrpc": "2.0", "id": req_id, "result": {}})
         elif m == "session/set_config_option":
             state["set_config_options"].append((params.get("configId"), params.get("value")))
@@ -4361,6 +4374,8 @@ for line in sys.stdin:
         check (option string) "current_model_id updated by session/set_model"
           (Some "gemini-4-neon-medium")
           session.current_model_id;
+        check (option string) "the config update, not the effort-qualified request, identifies the model"
+          (Some "gemini-4-neon") session.reported_model_id;
         check (list string) "available_models parsed"
           [ "gemini-4-neon-high"; "gemini-4-neon-medium" ]
           session.available_models;
@@ -4474,7 +4489,9 @@ for line in sys.stdin:
              ~effort:Llm_provider.Reasoning_effort.High
              ()
          with
-         | Ok _ -> ()
+         | Ok changed ->
+           check (option string) "a model switch without a fresh observation clears the old report"
+             None changed.reported_model_id
          | Error err -> failf "second new_session failed: %s" (Runtime_acp_client.error_to_string err));
         let stale_state = Yojson.Safe.from_file log_file in
         let set_opts =
@@ -4490,6 +4507,40 @@ for line in sys.stdin:
           "stale effort after set_model without config_option_update dispatches set_config_option"
           [ "thought_level", "high" ]
           set_opts;
+        let module A = Runtime_acp_client in
+        let open_checked ?mode name =
+          A.new_session client ~cwd:tmp ?mode ~model:(A.model_selection_of_string name)
+            ~require_model:true () in
+        let expect_open ?mode name =
+          match open_checked ?mode name with
+          | Ok s -> s
+          | Error err -> fail (A.error_to_string err)
+        in
+        (match open_checked "not-advertised" with
+         | Error (A.Protocol_error { stage = "session/set_model"; _ }) -> ()
+         | Error err -> fail (A.error_to_string err)
+         | Ok _ -> fail "the previous model cannot verify an unsupported selection");
+        let implicit = expect_open "default" in
+        check (option string) "default retains the reported model"
+          (Some "gemini-4-neon-high") implicit.reported_model_id;
+        let current = expect_open "gemini-4-neon-high" in
+        check (option string) "already selected"
+          implicit.reported_model_id current.reported_model_id;
+        let option_current = expect_open "gemini-4-neon" in
+        check (option string) "the configured option is already active"
+          (Some "gemini-4-neon") option_current.current_model_id;
+        let changed = expect_open ~mode:"default" "gemini-4-neon-high" in
+        check (option string) "a mode switch invalidates the prior selection"
+          None changed.reported_model_id;
+        let calls = Yojson.Safe.from_file log_file |> member "set_models" |> to_list |> List.map to_string in
+        check (list string) "only explicit switches are sent, including after a mode change"
+          [ "gemini-4-neon-medium"; "gemini-4-neon-medium"; "gemini-4-neon-high" ] calls;
+        let clear : A.config_option =
+          { id = "model"; name = "Model"; category = Some "model"; current_value = " ";
+            available_values = [] } in
+        check (option string) "an explicitly cleared model erases prior evidence" None
+          (A.model_after_event ~driver:A.Antigravity implicit.reported_model_id
+             (A.Config_options_updated [clear]));
         Runtime_acp_client.close client)))
 ;;
 

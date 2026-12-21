@@ -25,7 +25,7 @@ type failure =
   | Model_unreported
 
 type observation =
-  { model : string
+  { model : string option
   ; text : string
   }
 
@@ -479,7 +479,8 @@ let measure ~runtime_id ~selected_model ~challenge ~run =
         | Yojson.Json_error _ -> false
       in
       let observed_model =
-        if String.trim observation.model = "" then None else Some observation.model in
+        Option.bind observation.model (fun id ->
+          if String.trim id = "" then None else Some id) in
       let failure =
         match Laws.judge response (Option.is_some observed_model) !called consumed with
         | Laws.Passed -> None
@@ -498,6 +499,15 @@ let measure ~runtime_id ~selected_model ~challenge ~run =
   ; tool_roundtrip = failure = None
   ; failure
   }
+;;
+
+let selected_model ~(provider : Runtime_schema.provider) ~(model : Runtime_schema.model_spec) =
+  match provider.api_format with
+  | Acp_runtime ->
+    Runtime_acp_client.model_selection_of_string model.api_name
+    |> Runtime_acp_client.model_selection_to_string
+  | Messages_api | Chat_completions_api | Ollama_api | Gemini_api | Vertex_gemini_api
+  | Codex_app_server_runtime | Claude_code_runtime -> model.api_name
 ;;
 
 let initial_runtime_id ~default_runtime_id ~lanes =
@@ -810,15 +820,21 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                           ~mcp_server
                           ~mode
                           ~model:execution.model
+                          ~require_model:true
                           ?effort
                           ()
                       with
                       | Error err -> map_err err
                       | Ok session ->
+                        let reported = Atomic.make session.reported_model_id in
+                        let on_event event =
+                          Atomic.set reported (Runtime_acp_client.model_after_event
+                            ~driver:execution.driver (Atomic.get reported) event) in
                         (match
                            Runtime_acp_client.prompt
                              client
                              ~session_id:session.session_id
+                             ~on_event
                              ~blocks:[ Runtime_acp_client.Text_block prompt ]
                              ~permission_policy:
                                (Runtime_acp_client.Allow_masc_mcp_only
@@ -838,12 +854,7 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                                   client
                                   ~session_id:session.session_id
                                 : (unit, Runtime_acp_client.error) Stdlib.result);
-                           let observed_model =
-                             match session.current_model_id with
-                             | Some m when String.trim m <> "" -> m
-                             | Some _ | None ->
-                               Runtime_acp_client.model_selection_to_string execution.model
-                           in
+                           let observed_model = Atomic.get reported in
                            (* A host may narrate before it calls the tool; the
                               answer to check is the last message. *)
                            Ok { model = observed_model; text = res.final_message }))))
@@ -988,7 +999,7 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                  (match result.stop_reason with
                   | Runtime_agent.Completed _ ->
                     Ok
-                      { model = result.response.model
+                      { model = Llm_provider.Types.reported_model_id result.response
                       ; text = Agent_core.Types.text_of_response result.response
                       }
                   | (Runtime_agent_context.Yielded_to_durable_stimulus _ | Runtime_agent_context.Rolled_over _ | Runtime_agent_context.InputRequired _) as stop_reason -> Error (Provider_rejected (unfinished_run_reason stop_reason)))))))
@@ -1049,7 +1060,7 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
              ~prompt
              ~images:[]
          with
-         | Ok result -> Ok { model = result.model; text = result.text }
+         | Ok result -> Ok { model = Some result.model; text = result.text }
          | Error (Runtime_claude_code.Subscription_required _ as error) ->
            Error
              (Unavailable
@@ -1153,7 +1164,7 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
              ~prompt
              ~images:[]
          with
-         | Ok result -> Ok { model = result.model; text = result.text }
+         | Ok result -> Ok { model = Some result.model; text = result.text }
          | Error (Runtime_codex_app_server.Subscription_required _ as error) ->
            Error
              (Unavailable
@@ -1192,7 +1203,7 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
   in
   measure
     ~runtime_id:runtime.id
-    ~selected_model:runtime.model.api_name
+    ~selected_model:(selected_model ~provider:runtime.provider ~model:runtime.model)
     ~challenge:(Random_id.hex ~bytes:16)
     ~run:(fun tool ~prompt ->
       (* A run that finished as the window closed is the run's verdict, not

@@ -23,7 +23,7 @@ let measure run =
     ~run
 ;;
 
-let observation text = { Verify.model = "observed-model"; text }
+let observation text = { Verify.model = Some "observed-model"; text }
 let reply = "{\"challenge\":\"unpredictable-test-challenge\"}"
 
 let test_roundtrip () =
@@ -57,16 +57,20 @@ let test_readiness_evidence () =
   let flags = [false; true] in
   let answers =
     List.concat_map (fun model ->
-      List.map (fun text -> Ok { Verify.model; text }) [""; "unrelated"; reply])
+      List.map (fun text -> Ok { Verify.model = Some model; text }) [""; "unrelated"; reply])
       [""; "observed-model"]
-    @ [Error (Verify.Quota_exhausted "quota"); Error Verify.Timed_out;
-       Error (Verify.Unavailable Verify.Unsupported_runtime)] in
+    @ [Error (Verify.Quota_exhausted "quota"); Error Verify.Timed_out] in
   let produced = List.concat_map (fun called ->
       List.map (fun answer ->
         measure (fun tool ~prompt:_ ->
           if called then ignore (tool.Runtime_official_client_tool.call
                                      ~call_id:"evidence" (`Assoc []));
           answer)) answers) flags in
+  let refused_before_call = List.map (fun unavailable ->
+      measure (fun _ ~prompt:_ -> Error (Verify.Unavailable unavailable)))
+      Verify.[Tools_not_declared; Unsupported_runtime; Missing_credential "key";
+              Invalid_credential "key"; Client_not_started "cli"; Account_not_authorized "account"] in
+  let produced = refused_before_call @ produced in
   let check_variant (result : Verify.result) observed_model response tool_called tool_roundtrip =
     let evidence = `Assoc [
         "response", `Bool response; "tool_called", `Bool tool_called;
@@ -127,7 +131,7 @@ let test_missing_model_identity () =
   let result =
     measure (fun tool ~prompt:_ ->
       let output = tool.Runtime_official_client_tool.call ~call_id:"call" (`Assoc []) in
-      Ok { Verify.model = ""; text = output.content })
+      Ok { Verify.model = None; text = output.content })
   in
   check int "missing model identity is not verified" 1 (Verify.exit_code result);
   check (option string) "empty identity is not an observation" None result.observed_model
@@ -415,7 +419,7 @@ let read_one_request flow =
        | Some _ | None -> headers content_length)
   in
   let content_length = headers 0 in
-  ignore (Eio.Buf_read.take content_length reader : string)
+  Eio.Buf_read.take content_length reader
 ;;
 
 (* The readiness tool called once, as the OpenAI-compatible sync wire says
@@ -430,7 +434,7 @@ let readiness_tool_call_completion =
 let answer_the_first_request_then_fall_silent ~clock ~first_answer_after_s =
   let requests = Atomic.make 0 in
   fun flow ->
-    read_one_request flow;
+    ignore (read_one_request flow : string);
     if Atomic.fetch_and_add requests 1 = 0
     then (
       Eio.Time.sleep clock first_answer_after_s;
@@ -632,6 +636,53 @@ let test_a_queued_readiness_run_ends_at_the_declared_timeout () =
 let two_round_trips_timeout_s = 1.0
 let first_answer_after_s = 0.6
 let restarted_deadline_would_end_at_s = first_answer_after_s +. two_round_trips_timeout_s
+
+(* The second answer consumes the real challenge. Its provider-reported
+   model, not the requested id or the first tool response, is the evidence. *)
+let test_final_response_identity () =
+  let run reported =
+    let requests = Atomic.make 0 in
+    let handle ~clock:_ flow =
+      let request = read_one_request flow in
+      let body =
+        if Atomic.fetch_and_add requests 1 = 0 then readiness_tool_call_completion
+        else
+          let open Yojson.Safe.Util in
+          let result = Yojson.Safe.from_string request |> member "messages" |> to_list
+            |> List.find (fun message -> member "role" message = `String "tool")
+            |> member "content" |> to_string in
+          let fields = match reported with
+            | None -> []
+            | Some name -> ["model", `String name] in
+          Yojson.Safe.to_string
+            (`Assoc (fields @
+              ["id", `String "completion";
+               "object", `String "chat.completion";
+               "choices", `List [`Assoc [
+                   "index", `Int 0; "finish_reason", `String "stop";
+                   "message", `Assoc ["role", `String "assistant"; "content", `String result]
+                 ]]]))
+      in
+      Eio.Flow.copy_string
+        (Printf.sprintf
+           "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
+           (String.length body) body)
+        flow
+    in
+    with_endpoint_runtime ~binding_keys:"" ~handle @@ fun ~env ~sw ~runtime ->
+    match fst (verify_under_guard ~env ~sw ~timeout_s:guard_s ~guard_s runtime) with
+    | None -> fail "no verification result"
+    | Some result ->
+      check bool "model answered after consuming the tool call" true (result.response && result.tool_called);
+      check string "the selection stays independent" "first-model" result.selected_model;
+      check (option string) "only the final response reports the model" reported result.observed_model;
+      check bool "the verdict has to survive the report" true
+        (Verify.of_json (Verify.to_json result) = Ok (Verify.Measured result));
+      result.failure
+  in
+  check bool "an omitted identity cannot verify" true (run None = Some Verify.Model_unreported);
+  check bool "the provider can report a different alias" true (run (Some "served-alias") = None)
+;;
 
 let test_the_timeout_is_one_window_over_both_round_trips () =
   with_endpoint_runtime
@@ -1603,6 +1654,7 @@ let () =
             test_claude_verification_tells_a_spent_window_from_a_throttle
         ; test_case "default lane selects initial target" `Quick test_default_lane_selects_initial_target
         ; test_case "reports accept only evidence the verifier produces" `Quick test_readiness_evidence
+        ; test_case "only the final response can identify the model" `Quick test_final_response_identity
         ; test_case "actual tool-result roundtrip" `Quick test_roundtrip
         ; test_case "no tool cannot claim ready" `Quick test_no_tool_cannot_claim_success
         ; test_case "tool result must be consumed" `Quick test_result_must_be_consumed

@@ -13,6 +13,7 @@ type answer =
 type claim =
 | Answered of answer
 | Interrupted
+| Before_call
 
 val judge : bool -> bool -> bool -> bool -> answer
 

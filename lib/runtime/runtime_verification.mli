@@ -68,7 +68,9 @@ type failure =
   | Model_unreported
 
 type observation =
-  { model : string
+  { model : string option
+      (** Reported by the responding provider or client. A requested
+          identity alone carries no observation. *)
   ; text : string
   }
 
@@ -134,6 +136,11 @@ val report_exit_code : report -> int
 (** The command writes this report and exits with this code. Both must
     agree before setup can publish a runtime, including one at its usage limit. *)
 val exit_code : result -> int
+
+val selected_model : provider:Runtime_schema.provider -> model:Runtime_schema.model_spec -> string
+(** The request identity in the verification report. ACP's explicit choice
+    to use the client's default has a canonical name. Only the transport
+    can provide the separately observed identity. *)
 
 val initial_runtime_id
   : default_runtime_id:string

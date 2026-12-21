@@ -6762,8 +6762,8 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
     m.configuration_status <- Some reading;
     Ok ((configuration_json m ~access:Lane_addon_sources.Operator_configuration,changed,load_changed),removal)) in
   (* The patchbay rack reads the declarations each time it is asked
-     ([Graphql_patchbay.load_addon_config]): which add-ons it offers, their
-     jacks, whether they ring and which files were refused follow them.
+     ([Patchbay_offered_jacks.load_addon_config]): which add-ons it offers,
+     their jacks, whether they ring and which files were refused follow them.
      [changed] names every package whose declarations this reading found
      different; [load_changed] says the refused files or the load's
      completeness did. It goes out first: the reading is already stored, so

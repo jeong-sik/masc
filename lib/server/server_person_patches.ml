@@ -3,6 +3,7 @@
 module R = Login_routes
 module T = Patchbay_toml
 module Store = Patchbay_patch_store
+module Offered = Patchbay_offered_jacks
 
 let error status message = R.json status [ "error", `String message ]
 
@@ -159,4 +160,64 @@ let delete ~base_path who ~patch_id =
     error
       R.Internal_error_500
       (Store.storage_failure_reason ~via:"masc_my_patch_delete" ~caller ~outcome:`Deleted failure)
+;;
+
+(* A jack as a cable names it. [produced] says something sends on an out
+   jack outside a patch; [operator_only] says only a patch with operator
+   authority saves a cable into an in jack. *)
+let out_jack_json (view : Offered.out_jack_view) =
+  `Assoc
+    [ "jack", `String (Patchbay_first_class.out_jack_to_string view.Offered.jack)
+    ; "produced", `Bool view.Offered.produced
+    ]
+;;
+
+let in_jack_json (view : Offered.in_jack_view) =
+  `Assoc
+    [ "jack", `String (Patchbay_first_class.in_jack_to_string view.Offered.in_jack)
+    ; "operator_only", `Bool view.Offered.operator_only
+    ]
+;;
+
+let in_jack_form_json form =
+  `Assoc
+    [ "form", `String (Offered.in_jack_form_to_string form)
+    ; "operator_only", `Bool (Offered.in_jack_form_operator_only form)
+    ]
+;;
+
+let jacks_fields (jacks : Offered.jacks) =
+  [ "out_jacks", `List (List.map out_jack_json jacks.Offered.out_jacks)
+  ; "in_jacks", `List (List.map in_jack_json jacks.Offered.in_jacks)
+  ; "in_jack_forms", `List (List.map in_jack_form_json jacks.Offered.in_jack_forms)
+  ]
+;;
+
+let jacks ~base_path who ~module_ =
+  (* The reading GraphQL [patchbay] makes for the same access. *)
+  let offer () =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+        Offered.load
+          ~config:(Workspace.default_config base_path)
+          ~access:(Patchbay_caller.read_access who))
+  in
+  match module_ with
+  | None ->
+    let offer = offer () in
+    R.json
+      R.Ok_200
+      (jacks_fields (Offered.jacks_except_tools offer)
+       @ [ "tools", `List (List.map (fun name -> `String name) (Offered.tool_names offer)) ])
+  | Some raw ->
+    (match Patchbay_first_class.parse_module_addr raw with
+     | Error reason -> error R.Bad_request_400 reason
+     | Ok target ->
+       (match Offered.jacks_at (offer ()) target with
+        | Some jacks -> R.json R.Ok_200 (jacks_fields jacks)
+        | None ->
+          error
+            R.Not_found_404
+            (Printf.sprintf
+               "module '%s' offers no jack outside a patch"
+               (Patchbay_first_class.module_addr_to_string target))))
 ;;

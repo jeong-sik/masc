@@ -22,7 +22,7 @@ MCP 클라이언트에는 패치를 저장하는 도구도 없다.
 1. 패치에 주인을 적는다. 패치의 권한은 셋 중 하나다. 운영자 패치, 주인이 있는 패치, 공유 패치다.
 2. 주인이 있는 패치는 그 주인의 개인 Keeper 에 닿는다. 다른 사람의 개인 Keeper 에는 지금처럼 닿지 않는다.
 3. 주인이 있는 패치는 주인만 고친다. 운영자는 지울 수 있다.
-4. 계정 서버의 MCP 엔드포인트에 패치 도구 셋을 더한다. 읽기, 저장, 지우기다.
+4. 계정 서버의 MCP 엔드포인트에 패치 도구 넷을 더한다. 패치 읽기, 잭 목록 읽기, 저장, 지우기다.
 
 개인 Keeper 를 막은 까닭은 「그 Keeper 의 턴은 주인의 구독에서 돈다」였다(#59419).
 주인이 직접 저장한 패치는 주인의 구독을 주인 뜻으로 쓴다. 그래서 막을 까닭이 없다.
@@ -248,12 +248,13 @@ Definition admission {U} (same : U -> U -> bool) (standing_of : U -> standing)
 
 ### 2.5 MCP 도구 셋
 
-`server_person_mcp.ml` 의 `tool` 합에 셋을 더한다. dispatch 는 지금처럼 `match` 다.
-정의 파일 셋을 `config/tools/` 에 더한다.
+`server_person_mcp.ml` 의 `tool` 합에 넷을 더한다. dispatch 는 지금처럼 `match` 다.
+정의 파일 넷을 `config/tools/` 에 더한다. 잭 목록 도구는 L4c 에서 더한다.
 
 | 도구 | 입력 | 하는 일 | PAT 에 필요한 효과 |
 |---|---|---|---|
-| `masc_my_patches` | 없음 | 저장된 패치(id, 이름, 켜짐, 권한, `editable`, `undelivered_cables`, `revision`, TOML), 읽지 못한 파일의 이름과 까닭, 꽂을 수 있는 잭 목록(L4c) | `read_state` |
+| `masc_my_patches` | 없음 | 저장된 패치(id, 이름, 켜짐, 권한, `editable`, `undelivered_cables`, `revision`, TOML), 읽지 못한 파일의 이름과 까닭 | `read_state` |
+| `masc_my_patch_jacks` | `module`(빼도 된다) | 꽂을 수 있는 잭 목록. `module` 이 없으면 도구를 뺀 모듈의 잭과 도구 이름, 있으면 그 모듈의 잭 | `read_state` |
 | `masc_my_patch_save` | `patch_id`, `toml`, `create_only`(bool), `expected_revision`(글자) | 저장한다. 답의 `patch` 는 `masc_my_patches` 의 패치 한 줄과 같다 | `use_tool` |
 | `masc_my_patch_delete` | `patch_id` | 지운다 | `use_tool` |
 
@@ -272,12 +273,33 @@ Definition admission {U} (same : U -> U -> bool) (standing_of : U -> standing)
   그사이 누가 고치거나 지웠으면 쓰지 않고 거절한다. 같은 패치를 고치던 두 세션이 서로의 고침을 모르고 덮지 않는다.
   `expected_revision` 을 안 보내면 저장된 것을 덮어쓴다. `create_only` 와 같이 보내면 거절한다. GraphQL `savePatch` 는 revision 을 받지 않는다.
 - `with_body` 는 글자 인자만 받는다. `create_only` 는 bool 해석을 따로 둔다(`with_flag`). 빠지면 거짓이다.
-- 잭 목록은 패치베이 화면이 읽는 스냅샷을 같은 접근 값으로 좁혀 낸다.
-  자기 Keeper 는 `masc_my_keepers` 가 주는 `engine_name` 으로 `keeper:<engine_name>` 이 된다.
-- 잭 목록은 L4c 에서 싣는다. 스냅샷의 잭 계산(약 380줄)을 GraphQL 모듈 밖으로 빼야 해서 층을 나눴다.
+- 잭 목록은 `Patchbay_offered_jacks.load` 가 정한다. GraphQL `patchbay` 스냅샷도 이 함수를 부른다.
+  둘 다 `Patchbay_caller.read_access` 의 접근 값으로 부른다. 그래서 같은 사람은 같은 out 잭을 읽는다.
+  MCP 길은 `load` 를 IO 풀에서 부른다(`Domain_pool_ref.submit_io_or_inline`). 패치 읽기·저장·지우기와 같다.
+- 잭 목록은 `masc_my_patches` 에 싣지 않고 따로 둔다. 까닭은 답 크기다.
+  도구 하나에 out 잭이 넷이다. 도구 247개의 out 잭만 약 61 KB(약 1만 5천 토큰)다.
+  한 답에 실으면 패치만 읽으려는 호출도 그만큼 받는다.
+- `module` 이 없으면 도구를 뺀 모듈의 잭을 준다. 도구는 `tools` 에 이름만 준다.
+  도구의 잭은 `module` 에 `tool:<이름>` 을 넣어 하나씩 묻는다.
+- `module` 은 `Patchbay_first_class.parse_module_addr` 로 읽는다.
+  모듈을 고르는 일은 `Patchbay_offered_jacks.jacks_at` 이 한다. `module_addr` 값을 `equal_module_addr` 로 견준다.
+- `out_jacks` 는 케이블의 `from` 에 쓰는 잭이다. 줄마다 `jack` 과 `produced` 가 있다.
+  `produced` 는 패치 밖에서 그 잭으로 무언가 보내는지다.
+- `in_jacks` 는 케이블의 `to` 에 쓰는 잭이다. 스냅샷에는 이 목록이 없어서 새로 만든다.
+  패치 밖 모듈마다 매개변수 없는 in 포트를 문법(`validate_in_jack`)에 하나씩 묻는다. 문법이 받는 잭만 남긴다.
+  유틸리티와 walk 는 패치 안에서만 선언되므로 묻지 않는다.
+- Add-on 의 `refresh`·`act:<action>` 은 Add-on 보기가 고른 것을 쓴다.
+  Add-on 보기는 `webhook` 패키지에 `refresh` 를 내지 않는다. 문법에만 물으면 그 잭이 나온다.
+- `in_jacks` 의 줄마다 `operator_only` 가 있다. 참이면 운영자 패치만 그 잭으로 케이블을 낸다.
+  값은 `requires_operator_authority_in_port` 가 정한다.
+- 수를 받는 in 포트는 `in_jack_forms` 에 꼴로 준다. 지금은 `group:<id>.in.quorum:<k>` 하나다.
+- in 포트를 고르는 함수는 `in_port` 생성자마다 갈래가 하나 있고 와일드카드가 없다.
+  생성자가 늘면 그 함수가 컴파일되지 않는다. 손으로 쓴 포트 목록은 새 생성자를 말없이 빠뜨린다.
+- 자기 Keeper 는 `masc_my_keepers` 가 주는 `engine_name` 으로 `keeper:<engine_name>` 이 된다.
 - 거절은 `isError: true` 와 `{"error": <문장>}` 으로 돌려준다. 잘못된 잭 이름은 검증 문장이 그대로 간다.
   문법·walk 법칙 거절은 400, 권한 거절은 403, `create_only` 인데 id 가 있거나 `expected_revision` 이 저장된 것과 다르면 409,
   없는 패치 지우기는 404, 디스크 실패는 500 이다.
+  `masc_my_patch_jacks` 는 읽지 못한 모듈 주소에 400 을 준다. 읽기에 없는 모듈에는 404 를 준다.
 
 ### 2.6 대시보드
 
@@ -323,7 +345,7 @@ native stack 하나로 쌓는다. 각 층은 아래층 위에서 빌드된다.
 | L3 | 큐 줄 bool 의 OCaml 이름과 설명(2.4) | 이름이 뜻과 맞는다. 동작은 그대로다 |
 | L4a | 패치 저장·지우기 본체를 GraphQL 모듈 밖 `Patchbay_patch_store` 로 뺀다 | 동작이 그대로다. GraphQL 은 같은 `save`·`delete` 를 부른다 |
 | L4b | MCP 도구 셋(2.5)과 `Patchbay_caller`. `account-server-mcp.md`·`patchbay-walkthrough.md` 고침 | Claude Code 에서 MCP 로 패치를 읽고 저장하고 지운다 |
-| L4c | 꽂을 수 있는 잭 목록을 GraphQL 스냅샷 밖으로 빼서 `masc_my_patches` 에 싣는다 | MCP 로 잭 이름을 읽고 패치를 짠다 |
+| L4c | 꽂을 수 있는 잭 목록을 GraphQL 스냅샷 밖 `Patchbay_offered_jacks` 로 빼서 도구 `masc_my_patch_jacks` 로 준다. 답 크기 때문에 `masc_my_patches` 와 나눈다(2.5) | MCP 로 잭 이름을 읽고 패치를 짠다 |
 | L5 | 대시보드 편집기의 주인 표시와 보기 모드 | 남의 패치를 열면 보기 모드다 |
 
 L2a 를 처음 순서(L3)에서 L2b 아래로 내렸다. 처음 순서대로 L2b 만 병합되면 사람의 새 패치가 L3 전까지 어느 Keeper 에도 닿지 않는다.
@@ -352,7 +374,11 @@ L2a 를 처음 순서(L3)에서 L2b 아래로 내렸다. 처음 순서대로 L2b
   다른 사람은 그 패치를 남의 것으로 읽고, 고치지도 지우지도 못한다. `use_tool` 없는 PAT 의 저장은 거절된다.
   정의가 없는 Keeper 와 남의 Keeper 로 가는 케이블이 저장 답에 까닭과 함께 나온다. 정의가 생기면 그 케이블은 목록에서 빠진다.
   한 패치를 읽은 두 세션이 차례로 저장하면 둘째가 거절되고 첫째의 문서가 남는다. 지운 패치도 되살리지 않는다.
-- **L4c:** `masc_my_patches` 의 잭 목록이 GraphQL 스냅샷의 잭 목록과 같다.
+- **L4c:** GraphQL 스냅샷의 out 잭 목록이 `Patchbay_offered_jacks.load` 의 목록과 같다.
+  그룹과 Keeper 가 있으면 그 in 잭과 `quorum:<k>` 꼴이 나온다. 꼴의 `<k>` 에 수를 넣으면 문법이 읽는다.
+  `module` 없는 `masc_my_patch_jacks` 가 `domain:tasks.out.task_submitted`, 그룹의 in 잭과 quorum 꼴, 도구 이름을 낸다.
+  도구의 잭은 내지 않는다. `module` 로 도구 하나는 out 잭 넷만, 그룹 하나는 그 in 잭만 읽는다.
+  못 읽는 주소와 없는 그룹은 거절된다. `masc_my_patches` 의 답은 L4b 그대로다.
 - **L5:** 브라우저에서 Member 로 남의 패치를 열어 보기 모드인지 본다. 스크린샷은 PR 본문에 둔다.
 
 ## 7. 열린 결정
@@ -379,5 +405,9 @@ L2a 를 처음 순서(L3)에서 L2b 아래로 내렸다. 처음 순서대로 L2b
   `Graphql_patchbay` 는 GraphQL 전용 비공개 모듈이라 MCP 가 부를 수 없다. MCP 와 GraphQL 은 같은 `save`·`delete` 를 부른다.
 - 2026-12-21: L4 를 셋으로 나눴다. L4b 는 GraphQL 처럼 서비스 계정도 통과시킨다. 쓰는 사람을 정하는 규칙을 `Patchbay_caller` 하나로 모았다.
   저장 답은 `savePatch` 의 보기 대신 목록의 패치 한 줄이다. 보기는 GraphQL 전용 타입이라서다. 잭 목록은 L4c 로 미뤘다.
+- 2026-12-22: L4c 를 쓰며 잭 계산을 `Patchbay_offered_jacks` 로 뺐다. 사용자 결정으로 in 잭도 싣는다.
+  in 잭 목록은 스냅샷에 없어서 문법에 묻는 방식으로 새로 만들었다(2.5).
+- 2026-12-22: 사용자 결정으로 잭 목록을 `masc_my_patches` 에서 떼어 `masc_my_patch_jacks` 로 옮겼다.
+  도구 247개의 out 잭만 약 61 KB 라서, 패치만 읽는 호출도 그만큼 받았다.
 - 2026-12-22: 독립 리뷰 뒤 L4b 에 둘을 더했다. 정의가 없는 Keeper 로 가는 케이블을 저장하면 성공만 말하고 배달되지 않았다.
   그래서 `undelivered_cables` 를 싣는다. 두 세션이 같은 패치를 고치면 나중 저장이 앞 저장을 조용히 덮었다. 그래서 `revision` 과 `expected_revision` 을 둔다.

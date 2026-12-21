@@ -1680,6 +1680,7 @@ let a_person_calls_mcp () =
       ; "masc_my_keeper_conversation"
       ; "masc_my_keeper_conversation_delete"
       ; "masc_my_patches"
+      ; "masc_my_patch_jacks"
       ; "masc_my_patch_save"
       ; "masc_my_patch_delete"
       ]
@@ -2519,6 +2520,128 @@ let a_save_replaces_only_the_revision_it_read () =
       "false"
       (fst (result "masc_my_patch_delete" ~arguments:(`Assoc [ "patch_id", `String "shared-draft" ])));
     refused "a save over it does not bring it back" (save "Fourth" ~naming:(read_at third)))
+;;
+
+(* The jack list of the MCP endpoint (RFC
+   a-persons-patch-reaches-their-own-keepers 2.5): without a module it names
+   the jacks of every module but the tools, and the tools by name; with a
+   module, the jacks of that module alone. A group the workspace declares
+   gives its in jacks and its quorum form. *)
+let a_person_reads_the_jacks_over_mcp () =
+  with_installation (fun t ->
+    let groups = Filename.concat (Config_dir_resolver.config_root_path_for_base_path ~base_path:t.base) "groups" in
+    Fs_compat.mkdir_p groups;
+    Out_channel.with_open_bin (Filename.concat groups "review.toml") (fun out ->
+      output_string out "[group]\nname = \"Review\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n");
+    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
+      ~observer_cursor:no_observer_position t.router in
+    let admin = fresh_browser () in
+    Alcotest.(check int)
+      "the Admin joins"
+      200
+      (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
+    let reader = person_pat router admin ~csrf:(csrf_of t admin) {|["read_state"]|} in
+    let module U = Yojson.Safe.Util in
+    let module F = Patchbay_first_class in
+    let answer ?module_ () =
+      let arguments = Option.map (fun addr -> `Assoc [ "module", `String addr ]) module_ in
+      tool_answer router ?arguments reader "masc_my_patch_jacks"
+    in
+    let jacks ?module_ () =
+      match answer ?module_ () with
+      | "false", text -> Yojson.Safe.from_string text
+      | flag, text -> Alcotest.failf "masc_my_patch_jacks answered %s %S" flag text
+    in
+    let strings key name json = List.map (fun row -> U.to_string (U.member key row)) (U.to_list (U.member name json)) in
+    (* The row of the list [name] of [json] whose [key] is [value], as JSON
+       text, or "none". *)
+    let row ?(key = "jack") name value json =
+      match
+        List.filter
+          (fun row -> Yojson.Safe.equal (U.member key row) (`String value))
+          (U.to_list (U.member name json))
+      with
+      | [] -> "none"
+      | [ row ] -> Yojson.Safe.to_string row
+      | _ :: _ :: _ -> Alcotest.failf "two rows of %s are %s" name value
+    in
+    let parsed parse text =
+      match parse text with
+      | Ok value -> value
+      | Error reason -> Alcotest.failf "%s does not parse: %s" text reason
+    in
+    let tool_of : F.module_addr -> string list = function
+      | F.Mod_tool name -> [ name ]
+      | F.Mod_keeper _ | F.Mod_group _ | F.Mod_goal _ | F.Mod_tasks | F.Mod_verifier | F.Mod_fusion _
+      | F.Mod_board _ | F.Mod_schedule _ | F.Mod_addon _ | F.Mod_utility _ | F.Mod_walk _ -> []
+    in
+    let every = jacks () in
+    Alcotest.(check string)
+      "an out jack a cable's from may name"
+      {|{"jack":"domain:tasks.out.task_submitted","produced":true}|}
+      (row "out_jacks" "domain:tasks.out.task_submitted" every);
+    Alcotest.(check string)
+      "an in jack of the group a cable's to may name"
+      {|{"jack":"group:review.in.dispatch_one","operator_only":false}|}
+      (row "in_jacks" "group:review.in.dispatch_one" every);
+    Alcotest.(check string)
+      "the group's quorum, as a form"
+      {|{"form":"group:review.in.quorum:<k>","operator_only":false}|}
+      (row ~key:"form" "in_jack_forms" "group:review.in.quorum:<k>" every);
+    Alcotest.(check (list string))
+      "no jack of a tool"
+      []
+      (List.concat_map
+         (fun text -> tool_of (parsed F.parse_out_jack text).F.owner)
+         (strings "jack" "out_jacks" every)
+       @ List.concat_map
+           (fun text -> tool_of (parsed F.parse_in_jack text).F.target)
+           (strings "jack" "in_jacks" every));
+    let tool =
+      match U.to_list (U.member "tools" every) with
+      | `String name :: _ -> name
+      | _ -> Alcotest.failf "no tool listed in %S" (Yojson.Safe.to_string every)
+    in
+    let one_tool = jacks ~module_:("tool:" ^ tool) () in
+    Alcotest.(check (list string))
+      "a tool has its four out jacks"
+      (List.map
+         (fun port -> F.out_jack_to_string { F.owner = F.Mod_tool tool; port })
+         [ F.Out_tool_called; F.Out_tool_succeeded; F.Out_tool_failed; F.Out_all ])
+      (strings "jack" "out_jacks" one_tool);
+    Alcotest.(check (pair (list string) (list string)))
+      "and no in jack"
+      ([], [])
+      (strings "jack" "in_jacks" one_tool, strings "form" "in_jack_forms" one_tool);
+    let review = parsed F.parse_module_addr "group:review" in
+    let group = jacks ~module_:"group:review" () in
+    Alcotest.(check (list string))
+      "a group's in jacks"
+      [ "group:review.in.dispatch_one"; "group:review.in.route_owner"; "group:review.in.broadcast" ]
+      (strings "jack" "in_jacks" group);
+    Alcotest.(check (list string))
+      "and its quorum"
+      [ "group:review.in.quorum:<k>" ]
+      (strings "form" "in_jack_forms" group);
+    Alcotest.(check bool)
+      "and only its out jacks"
+      true
+      (List.for_all
+         (fun text -> F.equal_module_addr review (parsed F.parse_out_jack text).F.owner)
+         (strings "jack" "out_jacks" group));
+    let malformed = "nowhere:at-all" in
+    Alcotest.(check (pair string string))
+      "an address the grammar refuses"
+      ( "true"
+      , error_json
+          (match F.parse_module_addr malformed with
+           | Error reason -> reason
+           | Ok (_ : F.module_addr) -> Alcotest.failf "%s parses" malformed) )
+      (answer ~module_:malformed ());
+    Alcotest.(check (pair string string))
+      "a group the workspace does not declare"
+      ("true", error_json "module 'group:nobody' offers no jack outside a patch")
+      (answer ~module_:"group:nobody" ()))
 ;;
 
 (* The status of the answer, and its code when it has one. *)
@@ -7449,6 +7572,7 @@ let () =
             "a save replaces only the revision it read"
             `Quick
             a_save_replaces_only_the_revision_it_read
+        ; Alcotest.test_case "a person reads the jacks over MCP" `Quick a_person_reads_the_jacks_over_mcp
         ; Alcotest.test_case "a person removes a key account" `Quick a_person_removes_a_key_account
         ; Alcotest.test_case "a person registers a key" `Quick a_person_registers_a_key
         ; Alcotest.test_case "an HTTP provider key over the routes" `Quick an_http_provider_key_over_the_routes

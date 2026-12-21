@@ -9,10 +9,10 @@
       {!Patchbay_goal_producer.stopped} ([goalProducerHold]: why the last
       pass stopped, as a ledger that could not be read or a pass that raised,
       or why the file cannot be read; [null] while the producer reads on)
-    - [<config_root>/lane-addons/*.toml] via {!Lane_addon_config.load}
-      (declarative read-only; never starts workers)
-    - MCP tool names from {!Config.all_tool_names} and
-      {!Tool_dispatch.all_registered_names}.
+    - [<config_root>/lane-addons/*.toml] (declarative read-only; never starts
+      workers), the MCP tool names, the Keeper profiles and the goals via
+      {!Patchbay_offered_jacks.load}, which names the jacks outside a patch.
+      The person's MCP tool [masc_my_patch_jacks] offers the same jacks.
 
     Every GraphQL enum exposed here is a payload-free closed sum annotated with
     [[@@deriving enumerate]] because [graphql] 0.14.0 compares enum values by

@@ -1,0 +1,27 @@
+name = "masc_my_patch_jacks"
+domain = "keepers"
+title = "My Patch Jacks"
+description = """
+List the jacks a cable may name outside a patch, as the Patchbay screen \
+offers them to you. The answer is JSON. out_jacks lists the jacks a \
+cable's from may name, each with jack and produced, true when something \
+sends on it. in_jacks lists the jacks a cable's to may name, each with \
+jack and operator_only, true when only an operator's patch may name it, \
+so your save that does is refused. in_jack_forms lists the in ports \
+that take a number, each with form and operator_only: in \
+group:<id>.in.quorum:<k>, write in place of <k> how many members of the \
+group get the event, at least 1. Without module, the lists hold every \
+module but the tools, and tools holds the name of each tool. With \
+module, the lists hold that module alone; a tool:<name> has only out \
+jacks. A module address that does not parse, or a module you are \
+offered no jack of, is an error."""
+defer_loading = true
+
+[[params]]
+name = "module"
+type = "string"
+required = false
+min_length = 1
+description = """
+A module address, such as keeper:<engine_name>, group:<id> or \
+tool:<name>. Leave it out for every module but the tools."""

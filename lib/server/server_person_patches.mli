@@ -1,8 +1,8 @@
-(** The person's patch tools: [masc_my_patches], [masc_my_patch_save] and
-    [masc_my_patch_delete]. Each takes the caller the gate let through
-    ({!Auth_preview.patch_reader}, {!Auth_preview.patch_writer}) and answers
-    as a route does, so {!Server_person_mcp} turns the answer into a tool
-    result.
+(** The person's patch tools: [masc_my_patches], [masc_my_patch_jacks],
+    [masc_my_patch_save] and [masc_my_patch_delete]. Each takes the caller
+    the gate let through ({!Auth_preview.patch_reader},
+    {!Auth_preview.patch_writer}) and answers as a route does, so
+    {!Server_person_mcp} turns the answer into a tool result.
 
     A save and a deletion go through {!Patchbay_patch_store}, as GraphQL's
     [savePatch] and [deletePatch] do, with the writer {!Patchbay_caller}
@@ -43,3 +43,14 @@ val save :
     patch that is not stored, 403 for one the caller may not delete, 400 for
     an id the grammar refuses, and 500 when the disk refused. *)
 val delete : base_path:string -> Auth_gate.authenticated -> patch_id:string -> Login_routes.answer
+
+(** The jacks a cable may name outside a patch, as GraphQL [patchbay] offers
+    them to the same access ({!Patchbay_caller.read_access},
+    {!Patchbay_offered_jacks}): each out jack with whether something sends
+    on it, each in jack with whether only a patch with operator authority
+    may name it, and each in port that takes a number as a form. Without
+    [module_], the jacks of every module but the tools, and the tools by
+    name. With it, the jacks of that module. A refusal answers 400 for an
+    address the grammar refuses and 404 for a module the reading does not
+    offer. *)
+val jacks : base_path:string -> Auth_gate.authenticated -> module_:string option -> Login_routes.answer

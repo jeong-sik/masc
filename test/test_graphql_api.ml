@@ -11004,7 +11004,63 @@ let test_patchbay_out_jacks_produced () =
     |> gql_member "fromJackProduced" |> gql_bool
   in
   Alcotest.(check bool) "c-live fromJackProduced" true (cable_produced "c-live");
-  Alcotest.(check bool) "c-dead fromJackProduced" false (cable_produced "c-dead")
+  Alcotest.(check bool) "c-dead fromJackProduced" false (cable_produced "c-dead");
+  (* The person's MCP tool masc_my_patch_jacks names its jacks from the same
+     reading (RFC a-persons-patch-reaches-their-own-keepers 2.5). *)
+  let module Offered = Masc.Patchbay_offered_jacks in
+  let offer =
+    Offered.load ~config
+      ~access:(Masc.Patchbay_caller.read_access (Masc_test_deps.operator_caller ()))
+  in
+  Alcotest.(check (list (pair string bool)))
+    "the snapshot's out jacks are the offer's, in order"
+    (List.map
+       (fun (view : Offered.out_jack_view) ->
+         (Patchbay_first_class.out_jack_to_string view.jack, view.produced))
+       offer.out_jacks)
+    (List.map
+       (fun row -> (gql_string (gql_member "jack" row), gql_bool (gql_member "produced" row)))
+       out_jacks);
+  let every = Offered.jacks_except_tools offer in
+  let in_jacks =
+    List.map
+      (fun (view : Offered.in_jack_view) ->
+        (Patchbay_first_class.in_jack_to_string view.in_jack, view.operator_only))
+      every.Offered.in_jacks
+  in
+  Alcotest.(check (option bool))
+    "a Keeper's inbox is an in jack anyone wires" (Some false)
+    (List.assoc_opt "keeper:alice.in.inbox" in_jacks);
+  Alcotest.(check (option bool))
+    "a Keeper's guest reply is an in jack only the operator wires" (Some true)
+    (List.assoc_opt "keeper:alice.in.guest_reply" in_jacks);
+  Alcotest.(check (option bool))
+    "a group's dispatch is an in jack" (Some false)
+    (List.assoc_opt "group:reviewers.in.dispatch_one" in_jacks);
+  match every.Offered.in_jack_forms with
+  | [ form ] ->
+      let text = Offered.in_jack_form_to_string form in
+      Alcotest.(check string)
+        "the group's quorum is a form" "group:reviewers.in.quorum:<k>" text;
+      let filled =
+        match String.split_on_char '<' text with
+        | [ jack; "k>" ] -> jack ^ "3"
+        | _ -> Alcotest.failf "no <k> at the end of %s" text
+      in
+      Alcotest.(check bool)
+        "with a number in place of <k>, the grammar reads that quorum of the group"
+        true
+        (match Patchbay_first_class.parse_in_jack filled with
+         | Ok
+             {
+               Patchbay_first_class.target = Patchbay_first_class.Mod_group group;
+               port = Patchbay_first_class.In_group_quorum 3;
+             } ->
+             String.equal (Patchbay_first_class.slug_to_string group) "reviewers"
+         | Ok _ | Error _ -> false)
+  | forms ->
+      Alcotest.failf "one form for the one group, got %s"
+        (String.concat ", " (List.map Offered.in_jack_form_to_string forms))
 
 (* Query.keeperCheckpoints, keeperPromptCaptures, keeperToolCalls and
    keeperToolCallsByExecutionIds answer one Keeper's private records, as the GET

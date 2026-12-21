@@ -49,6 +49,7 @@ to 128 characters of `A-Za-z0-9._:-` is a 400, `Invalid MCP session ID`.
 | `masc_my_keeper_conversation` | Reads what you asked a Keeper and what it answered. | `manage_own_keeper`, `read_state` |
 | `masc_my_keeper_conversation_delete` | Deletes a conversation of yours, and asks Claude Code to purge what it keeps of it. | `manage_own_keeper` |
 | `masc_my_patches` | The Patchbay patches, each with whose it is, whether you may save it, its cables that wake no Keeper, its revision and its TOML. | `read_state` |
+| `masc_my_patch_jacks` | The jacks a cable may name: of every module but the tools, with the tools by name, or of one module. | `read_state` |
 | `masc_my_patch_save` | Saves a patch. A new one is yours. The answer names its cables that wake no Keeper. | `use_tool` |
 | `masc_my_patch_delete` | Deletes your patch or a shared one. | `use_tool` |
 
@@ -272,6 +273,25 @@ document, the same document the Patchbay screen edits.
   again or deleted since. Then read it again, make your change in that
   `toml`, and save it with that revision. Without `expected_revision`, a save
   replaces what is stored.
+- **The jacks you can wire.** `masc_my_patch_jacks` lists the jacks a cable
+  may name outside a patch. Each of `out_jacks` has its `jack`, to put in a
+  cable's `from`, and `produced`: whether something sends on it. They are
+  the out jacks the Patchbay screen offers you. Each of `in_jacks` has its
+  `jack`, to put in a cable's `to`, and `operator_only`: only an operator's
+  patch may name it, so a save of yours that does is refused.
+  `in_jack_forms` lists the in ports that take a number, such as
+  `group:<id>.in.quorum:<k>`: write the number of group members that get the
+  event in place of `<k>`, at least 1.
+- **One module at a time.** Without `module`, the lists hold every module
+  but the tools, and `tools` holds the name of each tool. A tool has four
+  out jacks, and the server has a few hundred tools, so listing them all
+  would make every answer tens of kilobytes. Give `module`, such as
+  `tool:<name>` or `group:<id>`, and the lists hold that module alone. An
+  address the grammar refuses, or a module you are offered no jack of, is
+  an error with the reason. The add-ons, their tools and the Fusion
+  profiles are the ones your token may see; a token reads no Fusion
+  profile, since only the operator does. Utilities and walks are declared
+  inside a patch, so no jack of theirs is listed.
 - **Deleting.** `masc_my_patch_delete` deletes your own patch or a shared
   one. The operator may delete any patch.
 - **Refusals.** A save the patch grammar or the walk laws refuse answers its

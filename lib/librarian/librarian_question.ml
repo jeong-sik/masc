@@ -276,7 +276,19 @@ let chat_fields (line : Keeper_chat_store_line_decode.parsed_line) =
       | User ->
         [ f_speaker, chat_speaker message.speaker; f_content, `String message.content ]
         @ external_chat_coordinates message
-      | Assistant | System -> [ f_content, `String message.content ]
+      | Assistant ->
+        (* An operator's reply went out on the Keeper's account; its row
+           names the operator as its speaker, so Memory does not take the
+           words for the Keeper's own. *)
+        let operator_reply =
+          Option.fold ~none:false
+            ~some:(fun (p : Keeper_chat_delivery_identity.delivery_provenance) ->
+              Keeper_chat_delivery_identity.is_operator_reply p.delivery_key)
+            message.delivery_provenance
+        in
+        (if operator_reply then [ f_speaker, chat_speaker message.speaker ] else [])
+        @ [ f_content, `String message.content ]
+      | System -> [ f_content, `String message.content ]
       | Tool ->
         (* The row a tool call left. Its content is the call's arguments. *)
         [ ( f_tool_call

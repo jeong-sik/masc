@@ -20,11 +20,12 @@ type origin = {
 type place = { surface : Surface_ref.t; conversation_id : string option }
 
 (* What a delivered reply's row says and who wrote it. A service credential
-   names no person, so its reply has no writer. *)
+   names no person, so its reply has no writer. [blocks] are built before the
+   reply is admitted, so nothing that builds them runs after the send. *)
 type sent = {
   operator : Authz_types.User_id.t option;
   content : string;
-  files : Keeper_chat_blocks.chat_block list;
+  blocks : Keeper_chat_blocks.chat_block list option;
 }
 
 type refusal = Binding_changed | Discord_unconfigured | Discord_rejected
@@ -355,8 +356,11 @@ let announce_settled ~base_path ~keeper_name ~operation_id =
     `Discord_reply
 
 (* A delivered reply joins the Keeper's conversation as the row its account
-   posted, named by the reply's operation, so a replay finds the row already
-   written. The activity timeline reads the reply's text from that row. *)
+   posted, named by the reply's operation. One operation has one row: a second
+   delivery under the same operation ID, which needs its receipt to have been
+   lost, gets the first row back. The activity timeline reads the reply's text
+   from that row. A row that could not be written leaves the activity without
+   a source; the reply was still delivered. *)
 let record_delivered ~base_path ~keeper_name ~operation_id place sent =
   let appended =
     let* operation_id =
@@ -364,8 +368,7 @@ let record_delivered ~base_path ~keeper_name ~operation_id place sent =
     in
     Keeper_chat_store.append_operator_reply_once ~base_dir:base_path ~keeper_name ~operation_id
       ?operator:sent.operator ~content:sent.content ~surface:place.surface
-      ?conversation_id:place.conversation_id
-      ?blocks:(Keeper_chat_blocks.with_sent_files sent.content sent.files) ()
+      ?conversation_id:place.conversation_id ?blocks:sent.blocks ()
   in
   match appended with
   | Ok (Keeper_chat_store.Appended { row_id } | Keeper_chat_store.Already_present { row_id }) ->
@@ -453,6 +456,12 @@ let send_response ~sw ~root ~base_path ~actor ~operator ~resolve_origin ~is_curr
          match prepare_files ~base_path ~keeper:request.keeper_name request.files with
          | Error detail -> error `Bad_request detail
          | Ok attachments ->
+         let sent =
+           { operator; content = request.content
+           ; blocks =
+               Keeper_chat_blocks.with_sent_files request.content
+                 (Option.fold ~none:[] ~some:sent_file_blocks attachments) }
+         in
          let admission =
            { actor; keeper_name = request.keeper_name; chat_id = request.chat_id
            ; digest = request_digest request; worker = Random_id.uuid_v7 (); origin }
@@ -483,10 +492,6 @@ let send_response ~sw ~root ~base_path ~actor ~operator ~resolve_origin ~is_curr
              | Error _ -> unregister admission.worker; storage_error
              | Ok (Some prior) -> unregister admission.worker; existing prior
              | Ok None ->
-               let sent =
-                 { operator; content = request.content
-                 ; files = Option.fold ~none:[] ~some:sent_file_blocks attachments }
-               in
                if dispatch ~sw ~root ~base_path ~path ~operation_id:request.operation_id ~guild_id
                     ~place ~sent admission (fun () ->
                     if is_current ~keeper_name:request.keeper_name ~guild_id origin

@@ -388,7 +388,18 @@ let test_delivered_reply_joins_the_conversation () =
     check string "Discord refused it" "refused"
       (state 200 (Reply.status ~root ~actor:"operator-1"
                     (`Assoc [ text_field "operation_id" "discord-reply-refused" ])));
-    check int "a refused reply writes no row" 1 (List.length (rows ())))
+    check int "a refused reply writes no row" 1 (List.length (rows ()));
+    let lost ~channel_id:_ ~message_id:_ ~content:_ ~attachments:_ =
+      Error (Discord_rest_client.Network "response lost")
+    in
+    let unknown =
+      `Assoc
+        [ text_field "operation_id" "discord-reply-unknown"; text_field "keeper_name" keeper
+        ; text_field "chat_id" "original-row"; text_field "content" "모르는 답" ]
+    in
+    Eio.Switch.run (fun sw ->
+      check string "unknown admission" "sending" (reply ~sw ~send:lost unknown |> state 202));
+    check int "a reply nobody saw arrive writes no row" 1 (List.length (rows ())))
 
 let () =
   run "Discord operator reply"

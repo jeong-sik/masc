@@ -88,6 +88,10 @@ type delivery_provenance =
 
 val delivery_key_to_yojson : delivery_key -> Yojson.Safe.t
 val delivery_key_of_yojson : Yojson.Safe.t -> (delivery_key, string) result
+
+val is_operator_reply : delivery_key -> bool
+(** [true] for [Operator_reply]: the row an operator wrote and the Keeper's
+    account sent, whose words are not the Keeper's own. *)
 val delivery_key_equal : delivery_key -> delivery_key -> bool
 val delivery_key_compare : delivery_key -> delivery_key -> int
 (** Total order for immutable indexes; zero exactly when [delivery_key_equal].

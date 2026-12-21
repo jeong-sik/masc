@@ -176,8 +176,21 @@ let validate_delivery_fields
      | Approval_request | Approval_resolution | Approval_replay | Approval_replay_correction
      | Approval_continuation -> Error "autonomous turn owns only its input binding and tool rows")
   | Keeper_chat_delivery_identity.Operator_reply _ ->
-    (* [validate_delivery_slot_owner] above admits only its sent row. *)
-    Ok ()
+    (* The Keeper's account sent it and an operator wrote it: one assistant
+       row spoken by the Owner. It answers no turn, so a turn's transcript
+       never takes it for the Keeper's own answer. *)
+    let owner_speaker =
+      match List.assoc_opt "speaker_authority" fields with
+      | Some (`String label) -> String.equal label (Keeper_chat_types.authority_label Keeper_chat_types.Owner)
+      | Some _ | None -> false
+    in
+    if not (String.equal role_label "assistant") then
+      Error "an operator reply is an assistant row"
+    else if List.mem_assoc "turn_ref" fields then
+      Error "an operator reply belongs to no turn"
+    else if not owner_speaker then
+      Error "an operator reply is spoken by the Owner"
+    else Ok ()
   | Keeper_chat_delivery_identity.Operation _ | Operation_checkpoint _ | Operation_native _
   | Fusion_run _ | Workspace_message _ | Connector_message _ | Approval_lifecycle _ ->
     match provenance.transcript_slot with

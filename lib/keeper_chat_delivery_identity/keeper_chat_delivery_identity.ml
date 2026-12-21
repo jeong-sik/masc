@@ -164,6 +164,12 @@ let delivery_key_to_yojson = function
       "operation_id", `String (Request_id.to_string operation_id) ]
 ;;
 
+let is_operator_reply = function
+  | Operator_reply (_ : Request_id.t) -> true
+  | Operation _ | Operation_checkpoint _ | Operation_native _ | Fusion_run _
+  | Workspace_message _ | Connector_message _ | Approval_lifecycle _ | Autonomous_turn _ -> false
+;;
+
 let delivery_key_of_yojson = function
   | `Assoc fields ->
     let* kind = string_field "kind" fields in

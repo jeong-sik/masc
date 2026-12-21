@@ -414,10 +414,12 @@ let turn_completed_events (config : Workspace.config) ~agent_name ~limit :
 type chat_role =
   | Chat_user
   | Chat_assistant
+  | Chat_operator_reply
 
 let chat_role_to_string = function
   | Chat_user -> "user"
   | Chat_assistant -> "assistant"
+  | Chat_operator_reply -> "operator_reply"
 
 type chat_line = {
   cl_role : chat_role;

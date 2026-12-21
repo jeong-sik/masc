@@ -295,9 +295,14 @@ type cable_ends = { from_end : FC.out_jack; to_end : FC.in_jack }
 let ends_of_cable (cable : cable) =
   { from_end = cable.from_jack; to_end = cable.to_jack }
 
+(* A passage line keeps its ends as jacks are written, without an answer
+   cable's reviewer (Patchbay_passage.to_yojson), so the ends are compared as
+   written: a reviewed cable still owns the lines it wrote. *)
 let equal_cable_ends (a : cable_ends) (b : cable_ends) =
   FC.equal_module_addr a.from_end.owner b.from_end.owner
-  && FC.equal_out_port a.from_end.port b.from_end.port
+  && FC.equal_out_port
+       (FC.port_as_written a.from_end.port)
+       (FC.port_as_written b.from_end.port)
   && FC.equal_module_addr a.to_end.target b.to_end.target
   && FC.equal_in_port a.to_end.port b.to_end.port
 

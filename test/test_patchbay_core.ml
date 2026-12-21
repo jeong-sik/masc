@@ -4788,7 +4788,30 @@ let test_a_guest_answer_cable_names_its_reviewer () =
            (Patchbay_first_class.guest_review cable.from_jack));
       Alcotest.(check string)
         "the jack keeps its name" "keeper:imp.out.guest_answer"
-        (Patchbay_first_class.out_jack_to_string cable.from_jack)
+        (Patchbay_first_class.out_jack_to_string cable.from_jack);
+      (* A passage line keeps the ends as written and reads them back with no
+         reviewer: the reviewed cable still owns its lines. *)
+      let must label = function
+        | Ok jack -> jack
+        | Error e -> Alcotest.failf "%s: %s" label e
+      in
+      let parse_out raw = must raw (Patchbay_first_class.parse_out_jack raw) in
+      let parse_in raw = must raw (Patchbay_first_class.parse_in_jack raw) in
+      let written_ends =
+        {
+          Patchbay_signal.from_end = parse_out "keeper:imp.out.guest_answer";
+          to_end = parse_in "keeper:imp.in.guest_reply";
+        }
+      in
+      Alcotest.(check bool)
+        "the ends a passage line keeps are the cable's" true
+        (Patchbay_signal.equal_cable_ends written_ends
+           (Patchbay_signal.ends_of_cable cable));
+      Alcotest.(check bool)
+        "another Keeper's answer jack is another end" false
+        (Patchbay_signal.equal_cable_ends
+           { written_ends with from_end = parse_out "keeper:pat.out.guest_answer" }
+           (Patchbay_signal.ends_of_cable cable))
   | cables -> Alcotest.failf "expected one cable, got %d" (List.length cables));
   Alcotest.(check bool)
     "the reviewer is written back" true

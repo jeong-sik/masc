@@ -280,6 +280,10 @@ type guest_source =
 val guest_source_of_port : out_port -> guest_source option
 (** [None] for a source outside a guest path. *)
 
+val port_as_written : out_port -> out_port
+(** [port] as {!out_jack_to_string} writes it. An [out.guest_answer] cable's
+    reviewer is written on the cable, not in the jack, so it is dropped. *)
+
 val guest_review : out_jack -> slug option
 (** The reviewer an [out.guest_answer] cable names. [None] for an answer cable
     without one and for every other source. *)

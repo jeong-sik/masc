@@ -1905,6 +1905,11 @@ let guest_source_of_port = function
   | Out_check_invalid ->
       None
 
+let port_as_written port =
+  match guest_source_of_port port with
+  | Some (Guest_answer_source (_ : slug option)) -> Out_guest_answer { review = None }
+  | Some Guest_message_source | None -> port
+
 let guest_review (source : out_jack) =
   match guest_source_of_port source.port with
   | Some (Guest_answer_source review) -> review

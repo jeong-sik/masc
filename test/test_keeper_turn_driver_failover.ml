@@ -581,6 +581,26 @@ let test_lane_loads_ordered_candidates () =
         [ "primary.test_model"; "fallback.test_model" ]
         (Runtime_lane.ordered_candidates lane))
 
+let test_one_question_changes_the_first_request_basis () =
+  let toml = runtime_toml_media_lane_with_global_outside ^
+    "\n[runtime.assignments]\n\"failover-test\" = \"resilient\"\n" in
+  with_runtime_config toml (fun () ->
+    let choice =
+      Masc.Keeper_model_choice.available ~keeper_name:"failover-test"
+      |> List.find (fun c -> String.equal (Masc.Keeper_model_choice.label c) "vision-model")
+    in
+    let first model_choice =
+      Driver.first_request_head ~now:(Unix.gettimeofday ()) ~walk:(Driver.Fresh_walk_by test_recorder)
+        ~spill:Runtime.Own_assignment_only ~model_choice "resilient"
+    in
+    Alcotest.(check (option string)) "preferred context basis"
+      (Some "lanevision.vision_model") (first (Some choice));
+    Alcotest.(check (option string)) "ordinary context basis"
+      (Some "primary.text_model") (first None);
+    reload_runtime_config runtime_toml_media_lane_with_global_outside;
+    Alcotest.(check (option string)) "a stale selection supplies no basis"
+      None (first (Some choice)))
+
 let test_lanes_accessor_returns_declared_lanes () =
   with_runtime_config runtime_toml_with_lane (fun () ->
     let lanes = Runtime.lanes () in
@@ -12673,6 +12693,10 @@ let () =
             "lane loads ordered candidate ids"
             `Quick
             test_lane_loads_ordered_candidates;
+          Alcotest.test_case
+            "an explicit first model is the context basis of one request"
+            `Quick
+            test_one_question_changes_the_first_request_basis;
           Alcotest.test_case
             "lanes accessor returns declared lanes"
             `Quick

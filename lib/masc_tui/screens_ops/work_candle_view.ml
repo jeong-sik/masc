@@ -6,64 +6,114 @@ open Masc_tui_store
 
 (* --- Candle Economy & Scorecard (ZERO Nested Boxes) --- *)
 
+let tr ~lang ~ko ~en = Say.resolve lang (Say.make ~ko ~en)
+
+let human_policy ~lang = function
+  | "enabled" | "decay_enabled" -> tr ~lang ~ko:"반감기 감쇠" ~en:"decay enabled"
+  | "off" | "disabled" | "decay_off" -> tr ~lang ~ko:"감쇠 꺼짐" ~en:"decay off"
+  | "fixed" -> tr ~lang ~ko:"고정" ~en:"fixed"
+  | other -> other
+
+let human_slot ~lang slot =
+  match slot with
+  | "head" -> tr ~lang ~ko:"머리" ~en:"head"
+  | "eyes" | "face" -> tr ~lang ~ko:"얼굴" ~en:slot
+  | "neck" -> tr ~lang ~ko:"목" ~en:"neck"
+  | "badge" | "pin" -> tr ~lang ~ko:"배지" ~en:slot
+  | "aura" | "bg" | "background" -> tr ~lang ~ko:"배경" ~en:slot
+  | other -> other
+
 let candle_event_summary ~lang = function
   | Wire_work.Candle_paid { goal_id; total_milli; allocations } ->
-      ( "paid"
+      let amount = Ops_common.format_milli_candles total_milli in
+      let count = List.length allocations in
+      ( tr ~lang ~ko:"지급" ~en:"paid"
       , Theme.Status_ai
-      , Printf.sprintf "%s · %s (%d keepers)" goal_id
-          (Ops_common.format_milli_candles total_milli)
-          (List.length allocations) )
+      , tr ~lang
+          ~ko:(Printf.sprintf "%s · %s (%d명)" goal_id amount count)
+          ~en:(Printf.sprintf "%s · %s (%d keepers)" goal_id amount count) )
   | Wire_work.Candle_purchased { keeper; item; amount_milli; equipped } ->
-      ( "purchase"
+      let amount = Ops_common.format_milli_candles amount_milli in
+      ( tr ~lang ~ko:"구매" ~en:"purchase"
       , Theme.Status_active
-      , Printf.sprintf "%s %s %s (%s)" keeper (if equipped then "bought and equipped" else "bought") item
-          (Ops_common.format_milli_candles amount_milli) )
+      , tr ~lang
+          ~ko:
+            (Printf.sprintf "%s · %s %s (%s)" keeper item
+               (if equipped then "구매·장착" else "구매")
+               amount)
+          ~en:
+            (Printf.sprintf "%s %s %s (%s)" keeper
+               (if equipped then "bought and equipped" else "bought")
+               item amount) )
   | Wire_work.Candle_granted { keeper; amount_milli; reason } ->
-      ( "grant"
+      ( tr ~lang ~ko:"부여" ~en:"grant"
       , Theme.Status_ai
       , Printf.sprintf "%s +%s (%s)" keeper
           (Ops_common.format_milli_candles amount_milli)
           reason )
   | Wire_work.Candle_gifted { from_keeper; to_keeper; amount_milli; _ } ->
-      ( "gift"
+      let amount = Ops_common.format_milli_candles amount_milli in
+      ( tr ~lang ~ko:"선물" ~en:"gift"
       , Theme.Status_active
-      , Printf.sprintf "%s -> %s (%s)" from_keeper to_keeper
-          (Ops_common.format_milli_candles amount_milli) )
+      , tr ~lang
+          ~ko:(Printf.sprintf "%s → %s (%s)" from_keeper to_keeper amount)
+          ~en:(Printf.sprintf "%s -> %s (%s)" from_keeper to_keeper amount) )
   | Wire_work.Candle_gifted_item { from_keeper; to_keeper; item } ->
-      ( "gift-item"
+      ( tr ~lang ~ko:"물품 선물" ~en:"gift-item"
       , Theme.Status_active
-      , Printf.sprintf "%s -> %s (%s)" from_keeper to_keeper item )
+      , tr ~lang
+          ~ko:(Printf.sprintf "%s → %s (%s)" from_keeper to_keeper item)
+          ~en:(Printf.sprintf "%s -> %s (%s)" from_keeper to_keeper item) )
   | Wire_work.Candle_equipped { keeper; slot; choice } ->
-      ("equip", Theme.Status_ok, Printf.sprintf "%s [%s=%s]" keeper slot choice)
+      ( tr ~lang ~ko:"장착" ~en:"equip"
+      , Theme.Status_ok
+      , tr ~lang
+          ~ko:
+            (Printf.sprintf "%s [%s: %s]" keeper (human_slot ~lang slot) choice)
+          ~en:(Printf.sprintf "%s [%s=%s]" keeper slot choice) )
   | Wire_work.Candle_half_life_set { mode; half_life_hours; _ } ->
       let h =
         match half_life_hours with
-        | Some n -> Printf.sprintf " %dh" n
+        | Some n ->
+            tr ~lang
+              ~ko:(Printf.sprintf " %d시간" n)
+              ~en:(Printf.sprintf " %dh" n)
         | None -> ""
       in
-      ("half-life", Theme.Status_historical, mode ^ h)
-  | Wire_work.Candle_snapshot { goal_id; title; linked_task_count } ->
-      ( "snapshot"
+      ( tr ~lang ~ko:"반감기" ~en:"half-life"
       , Theme.Status_historical
-      , Printf.sprintf "%s (%d tasks) %s" goal_id linked_task_count title )
+      , human_policy ~lang mode ^ h )
+  | Wire_work.Candle_snapshot { goal_id; title; linked_task_count } ->
+      ( tr ~lang ~ko:"스냅샷" ~en:"snapshot"
+      , Theme.Status_historical
+      , tr ~lang
+          ~ko:(Printf.sprintf "%s (작업 %d건) %s" goal_id linked_task_count title)
+          ~en:(Printf.sprintf "%s (%d tasks) %s" goal_id linked_task_count title) )
   | Wire_work.Candle_payout_owed { goal_id } ->
-      ("owed", Theme.Status_attention, goal_id)
+      (tr ~lang ~ko:"지급 대기" ~en:"owed", Theme.Status_attention, goal_id)
   | Wire_work.Candle_candidates
       { goal_id; candidate_task_count; candidate_keeper_count; _ } ->
-      ( "candidates"
+      ( tr ~lang ~ko:"후보 집계" ~en:"candidates"
       , Theme.Status_active
-      , Printf.sprintf "%s (%dt / %dk)" goal_id candidate_task_count
-          candidate_keeper_count )
+      , tr ~lang
+          ~ko:
+            (Printf.sprintf "%s (작업 %d · 키퍼 %d)" goal_id candidate_task_count
+               candidate_keeper_count)
+          ~en:
+            (Printf.sprintf "%s (%dt / %dk)" goal_id candidate_task_count
+               candidate_keeper_count) )
   | Wire_work.Candle_candidates_fenced { goal_id; observation; _ } ->
-      ( "fenced"
+      ( tr ~lang ~ko:"보류" ~en:"fenced"
       , Theme.Status_attention
       , Printf.sprintf "%s · %s" goal_id observation )
   | Wire_work.Candle_window_held { goal_id; task_count } ->
-      ( "held"
+      ( tr ~lang ~ko:"창 보류" ~en:"held"
       , Theme.Status_attention
-      , Printf.sprintf "%s (%d tasks)" goal_id task_count )
+      , tr ~lang
+          ~ko:(Printf.sprintf "%s (작업 %d건)" goal_id task_count)
+          ~en:(Printf.sprintf "%s (%d tasks)" goal_id task_count) )
   | Wire_work.Candle_window_released { goal_id } ->
-      ("released", Theme.Status_ok, goal_id)
+      (tr ~lang ~ko:"보류 해제" ~en:"released", Theme.Status_ok, goal_id)
   | Wire_work.Candle_unattributed { goal_id; reason; diagnostic_hint; _ } ->
       let hint =
         match diagnostic_hint with
@@ -73,11 +123,15 @@ let candle_event_summary ~lang = function
             ^ Say.resolve lang
                 (Say.make ~ko:"연결 작업 없음" ~en:"no linked tasks")
       in
-      ( "unattrib"
+      ( tr ~lang ~ko:"미귀속" ~en:"unattrib"
       , Theme.Status_critical
       , Printf.sprintf "%s (%s)%s" goal_id reason hint )
   | Wire_work.Candle_payout_failed { goal_id; due_date } ->
-      ("failed", Theme.Status_critical, Printf.sprintf "%s (due %s)" goal_id due_date)
+      ( tr ~lang ~ko:"지급 실패" ~en:"failed"
+      , Theme.Status_critical
+      , tr ~lang
+          ~ko:(Printf.sprintf "%s (마감 %s)" goal_id due_date)
+          ~en:(Printf.sprintf "%s (due %s)" goal_id due_date) )
 
 let candle_decay_parameters (ledger : Wire_work.candle_ledger) =
   match
@@ -114,7 +168,7 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
         , Ops_common.format_milli_string l.burned_milli
         , hl
         , l.active_keepers
-        , l.policy_configuration )
+        , human_policy ~lang:model.lang l.policy_configuration )
     | None ->
         let dash = Glyph.to_utf8 Glyph.Missing_absent in
         (dash, dash, dash, dash, 0, dash)
@@ -201,8 +255,9 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
         ( Ops_common.say model ~ko:"유통량" ~en:"Circulating"
         , Glyph.to_utf8 Glyph.Ai_spark ^ " " ^ circ_str
         , Typography.ai ~bg ~bold:true theme
-        , Printf.sprintf "Circulating %s · %d %s" circ_str active_k
-            (Ops_common.say model ~ko:"보유 키퍼" ~en:"keepers")
+        , Ops_common.say model
+            ~ko:(Printf.sprintf "보유 키퍼 %d명" active_k)
+            ~en:(Printf.sprintf "%d active keepers" active_k)
         , Typography.whisper ~bg theme );
         ( Ops_common.say model ~ko:"발행" ~en:"Issued"
         , issued_str
@@ -307,8 +362,13 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                   {
                     Card.glyph = Some Glyph.Ai_spark;
                     text =
-                      Printf.sprintf "Circulating %s"
-                        (Ops_common.format_milli_string l.circulating_milli);
+                      Ops_common.say model
+                        ~ko:
+                          (Printf.sprintf "유통 %s"
+                             (Ops_common.format_milli_string l.circulating_milli))
+                        ~en:
+                          (Printf.sprintf "Circulating %s"
+                             (Ops_common.format_milli_string l.circulating_milli));
                     tone = Some Theme.Status_ai;
                   }
             | None -> None);
@@ -795,8 +855,13 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                 let done_n = company_done_count grp in
                 let rank_name = Printf.sprintf "%d. %s" (idx + 1) grp.company in
                 let meta =
-                  Printf.sprintf "%dt · %d/%d" done_n grp.running_count
-                    (List.length grp.keepers)
+                  Ops_common.say model
+                    ~ko:
+                      (Printf.sprintf "%d건 · %d/%d" done_n grp.running_count
+                         (List.length grp.keepers))
+                    ~en:
+                      (Printf.sprintf "%dt · %d/%d" done_n grp.running_count
+                         (List.length grp.keepers))
                 in
                 let row_x = if content.w >= 32 then content.x + 2 else content.x in
                 let row_w = Rect.right content - row_x in
@@ -900,7 +965,11 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                   | None -> ""
                 in
                 let left_s = Printf.sprintf "%d. %s" (idx + 1) k.name in
-                let stats_s = Printf.sprintf "%dt · %d turns" d_n t_n in
+                let stats_s =
+                  Ops_common.say model
+                    ~ko:(Printf.sprintf "%d건 · %d턴" d_n t_n)
+                    ~en:(Printf.sprintf "%dt · %d turns" d_n t_n)
+                in
                 let row_x = if content.w >= 32 then content.x + 2 else content.x in
                 let row_w = Rect.right content - row_x in
                 let c_w = Grapheme.display_width c_str in

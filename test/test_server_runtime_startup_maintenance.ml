@@ -930,7 +930,7 @@ let test_sweep_stale_durable_locks_verifications () =
   let base_path = fresh_dir "masc_stale_verif_locks" in
   let masc_root = Common.masc_dir_from_base_path ~base_path in
   let verif_dir =
-    Filename.concat masc_root Masc.Workspace_verification_store.verifications_dirname
+    Filename.concat masc_root Workspace_verification_store.verifications_dirname
   in
   Fs_compat.mkdir_p verif_dir;
   let dead_lock = Filename.concat verif_dir "gone.json.lock" in
@@ -960,7 +960,7 @@ let test_sweep_stale_durable_locks_verifications () =
   Alcotest.(check bool) "held verification lock kept" true (Sys.file_exists held_lock);
   Alcotest.(check bool) "empty-stem .json.lock ignored" true (Sys.file_exists empty_stem_lock)
 
-let make_task_fixture ~id ~status : Masc.Masc_domain.task =
+let make_task_fixture ~id ~status : Masc_domain.task =
   { id
   ; title = id
   ; description = id
@@ -971,7 +971,7 @@ let make_task_fixture ~id ~status : Masc.Masc_domain.task =
   ; created_by = None
   ; predecessor_task_id = None
   ; contract = None
-  ; execution_links = Masc.Masc_domain.no_execution_links
+  ; execution_links = Masc_domain.no_execution_links
   ; handoff_context = None
   ; cycle_count = 0
   ; flaw_rejections = []
@@ -982,9 +982,9 @@ let save_backlog_fixture ~masc_root tasks =
     Filename.concat masc_root Workspace_utils_paths_backend.tasks_dirname
   in
   Fs_compat.mkdir_p tasks_dir;
-  let backlog : Masc.Masc_domain.backlog =
+  let backlog : Masc_domain.backlog =
     { tasks
-    ; patchbay_task_inputs = Masc.Masc_domain.empty_patchbay_task_inputs
+    ; patchbay_task_inputs = Masc_domain.empty_patchbay_task_inputs
     ; pending_completion_rejections = []
     ; delivered_completion_rejections = []
     ; pending_completion_approvals = []
@@ -996,7 +996,7 @@ let save_backlog_fixture ~masc_root tasks =
   in
   Fs_compat.save_file
     (Filename.concat tasks_dir "backlog.json")
-    (Yojson.Safe.to_string (Masc.Masc_domain.backlog_to_yojson backlog))
+    (Yojson.Safe.to_string (Masc_domain.backlog_to_yojson backlog))
 
 let test_sweep_stale_current_tasks_fail_closed_and_terminal_cleanup () =
   let base_path = fresh_dir "masc_current_tasks_sweep" in
@@ -1052,14 +1052,14 @@ let test_sweep_stale_current_tasks_fail_closed_and_terminal_cleanup () =
   Alcotest.(check bool) "done pointer preserved when backlog corrupt" true (Sys.file_exists p_done);
   (* Valid primary backlog keeps active pointers and removes terminal/unknown/blank ones. *)
   save_backlog_fixture ~masc_root
-    [ make_task_fixture ~id:"task-todo" ~status:Masc.Masc_domain.Todo
+    [ make_task_fixture ~id:"task-todo" ~status:Masc_domain.Todo
     ; make_task_fixture ~id:"task-claimed"
-        ~status:(Masc.Masc_domain.Claimed { assignee = "k1"; claimed_at = "2026-01-01T00:00:00Z" })
+        ~status:(Masc_domain.Claimed { assignee = "k1"; claimed_at = "2026-01-01T00:00:00Z" })
     ; make_task_fixture ~id:"task-in-progress"
-        ~status:(Masc.Masc_domain.InProgress { assignee = "k1"; started_at = "2026-01-01T00:00:00Z" })
+        ~status:(Masc_domain.InProgress { assignee = "k1"; started_at = "2026-01-01T00:00:00Z" })
     ; make_task_fixture ~id:"task-awaiting"
         ~status:
-          (Masc.Masc_domain.AwaitingVerification
+          (Masc_domain.AwaitingVerification
              { assignee = "k1"
              ; started_at = "2026-01-01T00:00:00Z"
              ; submitted_at = "2026-01-01T00:01:00Z"
@@ -1067,11 +1067,11 @@ let test_sweep_stale_current_tasks_fail_closed_and_terminal_cleanup () =
              })
     ; make_task_fixture ~id:"task-done"
         ~status:
-          (Masc.Masc_domain.Done
+          (Masc_domain.Done
              { assignee = "k1"; completed_at = "2026-01-01T00:02:00Z"; notes = None })
     ; make_task_fixture ~id:"task-cancelled"
         ~status:
-          (Masc.Masc_domain.Cancelled
+          (Masc_domain.Cancelled
              { cancelled_by = "k1"; cancelled_at = "2026-01-01T00:02:00Z"; reason = None })
     ];
   let report = SM.sweep_stale_current_tasks ~base_path in
@@ -1273,10 +1273,10 @@ let test_startup_sweep_orphan_hygiene_runs_in_systhread_without_eio_effects () =
        Fs_compat.save_file active_ptr "task-active\n";
        Fs_compat.save_file stale_ptr "task-done\n";
        save_backlog_fixture ~masc_root
-         [ make_task_fixture ~id:"task-active" ~status:Masc.Masc_domain.Todo
+         [ make_task_fixture ~id:"task-active" ~status:Masc_domain.Todo
          ; make_task_fixture ~id:"task-done"
              ~status:
-               (Masc.Masc_domain.Done
+               (Masc_domain.Done
                   { assignee = "k1"; completed_at = "2026-01-01T00:00:00Z"; notes = None })
          ];
        (* 3. Shutdown operations: aged terminal + empty legacy dir + preserved blocked op *)
@@ -1435,7 +1435,7 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
   save_backlog_fixture ~masc_root
     [ make_task_fixture ~id:"task-done"
         ~status:
-          (Masc.Masc_domain.Done
+          (Masc_domain.Done
              { assignee = "k1"; completed_at = "2026-01-01T00:00:00Z"; notes = None })
     ];
   let ops_root =

@@ -222,11 +222,16 @@ def _occurrence(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float
     if store.recent_notices(ch.id, before) or store.recent_timed_starts(ch.id, before):
         # The window has had its clip. A notice records no slot, so its start says so.
         served = max(served, int(slot))
-    if air.reserve.due_spot(air, ch, now, None) is not None:
+    spots = reel.due_spots(
+        ch.id, remaining=None, now=now, tz=st.tz(), window=st.timed_window_seconds, last_slot=last,
+        recent=store.recent_timed_starts(ch.id, now - st.timed_rest_seconds),
+    )
+    if any(reel.can_supply(clip.filename) for clip in spots):
         return served, Occurrence(int(slot), True)
-    notices = [clip for clip in reel.eligible(ch.id, now, st.tz())
-               if clip.music_after is None and clip.rotation.minute is None]
-    return served, Occurrence(int(slot), False) if notices else None
+    notices = reel.scheduled(ch.id, now, st.tz(), music=False)
+    if any(clip.rotation.minute is None and reel.can_supply(clip.filename) for clip in notices):
+        return served, Occurrence(int(slot), False)
+    return served, None
 
 
 def _next_timed_minute(st: StationConfig, now: float) -> float | None:
@@ -249,10 +254,11 @@ def _song(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float) -> i
         return None
     used = used_in_rotation(air.store, st, reel, ch.id, now, include_today=True,
                             reserved=air.pending_music(ch.id, now)).originals
-    lengths = [clip.duration for clip in reel.eligible(ch.id, now, st.tz())
+    lengths = (clip.duration for clip in reel.scheduled(ch.id, now, st.tz(), music=True)
                if clip.rotation.kind == "original" and clip.original_sha256 not in used and clip.filename not in used
-               and reel.available(clip.filename)]
-    return math.ceil(min(lengths)) if lengths else None
+               and reel.can_supply(clip.filename))
+    shortest = min(lengths, default=None)
+    return math.ceil(shortest) if shortest is not None else None
 
 
 def _report(air: AirEngine, ch: ChannelConfig, now: float) -> int | None:

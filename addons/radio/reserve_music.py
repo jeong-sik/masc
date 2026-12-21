@@ -480,11 +480,12 @@ class MusicReserve:
     @staticmethod
     def due_spot(air, ch, now, remaining):
         st = air.config.station
-        return air.breaks.select(
-            ch.id, music=False, timed_window=st.timed_window_seconds, now=now, tz=st.tz(), remaining=remaining,
+        spots = air.breaks.due_spots(
+            ch.id, remaining=remaining, now=now, tz=st.tz(), window=st.timed_window_seconds,
             last_slot=air.store.last_station_slot(ch.id),
-            recent_timed=air.store.recent_timed_clips(ch.id, now - st.timed_rest_seconds),
+            recent=air.store.recent_timed_starts(ch.id, now - st.timed_rest_seconds),
         )
+        return air.breaks.choose_spot(ch.id, spots)
 
     @staticmethod
     def _fits(air, ch, now, duration, deadline):

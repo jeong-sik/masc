@@ -4111,8 +4111,9 @@ class AirEngine:
             space = left - self.store.reserved_seconds(ch.id) if left is not None and queued else left
             last_slot = self.store.last_station_slot(ch.id)
             recent = self.store.recent_timed_starts(ch.id, now - st.timed_rest_seconds)
-            timed = reel.select(ch.id, music=False, remaining=space, now=now, tz=tz, timed_window=st.timed_window_seconds,
-                                last_slot=last_slot, preferred=preferred, recent_timed=set(recent))
+            spots = reel.due_spots(ch.id, remaining=space, now=now, tz=tz, window=st.timed_window_seconds,
+                                   last_slot=last_slot, recent=recent)
+            timed = reel.choose_spot(ch.id, spots, preferred)
             if timed:
                 return timed
             # A declined question frees a booked slot. Keep the requested

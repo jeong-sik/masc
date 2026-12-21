@@ -1,13 +1,17 @@
 """One station notice at each booked minute. Songs cover a quiet presenter in between."""
 from datetime import datetime
+import hashlib
 from pathlib import Path
+import secrets
 import sqlite3
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import MULTI_CHANNEL_TOML, _kst_ts
 import test_radio_reserve
+from clock_state import world
 from models import SegmentKind, SegmentStatus, TrackSource
 from script_desk import Verdict
 from station_breaks import Rotation, StationBreaks, StationClip
@@ -338,6 +342,34 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         spot = StationClip("Campaign", "C", "campaign.mp3", 9, None, Rotation("campaign", minute=30))
         self.add_clip(spot)
 
+    def test_observing_recoverable_material_neither_repairs_the_cache_nor_draws_a_clip(self):
+        self.use(timed_minutes=[30])
+        self.now = _kst_ts(16, 30)
+        self.reel()
+        masters = self.home / "station-breaks"
+        masters.mkdir()
+        clips = [*self.air.breaks.short]
+        for kind, duration, lead, minute in (("campaign", 9, None, 30), ("original", 50, 2, None)):
+            audio = b"ID3" + kind.encode() + bytes(512)
+            digest = hashlib.sha256(audio).hexdigest()
+            (masters / f"{digest}.mp3").write_bytes(audio)
+            clips.append(StationClip(kind, kind, f"station-{digest}.mp3", duration, lead, Rotation(kind, minute=minute)))
+        reel = self.air.breaks = StationBreaks(self.store.audio_dir, clips, masters=masters)
+        before = set(self.store.audio_dir.iterdir())
+        with patch("station_breaks.secrets.choice", wraps=secrets.choice) as draw:
+            observed = world(self.air, self.member, self.config.station, self.now, None, None)
+        self.assertTrue(observed.world.occurrence.paid)
+        self.assertEqual(observed.world.song, 50)
+        self.assertEqual(set(self.store.audio_dir.iterdir()), before)
+        self.assertEqual(reel.recent, {})
+        draw.assert_not_called()
+        # The playout path can still recover the master and start the booked spot.
+        key = self.air._programme_key(self.member, self.now)
+        end = self.member.current_show(self.now, self.config.station.tz())[2]
+        started = self.air._start_station_break(self.member, self.config.station, self.now, key, end)
+        self.assertEqual(started["audio_file"], clips[1].filename)
+        self.assertTrue(reel.cached(clips[1].filename))
+
     async def test_a_campaign_waits_no_longer_than_the_window(self):
         await self.history()
         self.use(timed_minutes=[0, 30], timed_window_seconds=120)
@@ -372,9 +404,7 @@ class TimedNotices(test_radio_reserve.ReserveStation):
                 self.use(**{k: f'"{v}"' if isinstance(v, str) else v for k, v in keys.items()})
 
     async def test_a_reel_must_book_its_campaigns_at_the_timed_minutes(self):
-        import hashlib
         import json
-        from unittest.mock import patch
         from worker import reload_station_breaks
         folder = self.home / "station-breaks"
         folder.mkdir(mode=0o700, exist_ok=True)

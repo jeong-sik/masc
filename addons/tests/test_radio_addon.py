@@ -6375,7 +6375,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.air.tick(self.now)
         self.assertNotEqual(self.store.current_segment("main")["title"], "Campaign")
         self.assertEqual(len(self.store.playlist("main", now=self.now)), 2)
-        self.assertEqual(self.store.recent_timed_clips("main", self.now - 3600), {"station-campaign.mp3"})
+        self.assertEqual(set(self.store.recent_timed_starts("main", self.now - 3600)), {"station-campaign.mp3"})
 
     async def test_timed_insert_does_not_delay_a_verified_bulletin_past_expiry(self):
         (self.data_dir / "news-feeds.json").write_text('{"version":1,"channels":{"main":["seoul"]}}')

@@ -83,6 +83,8 @@ let test_identity_and_walk () =
     (Result.is_error (apply (Runtime_lane.make ~id:"writing" ["host.red"])));
   check bool "same runtime, different assignment" true
     (Result.is_error (apply (Runtime_lane.make ~id:"elsewhere" ["host.blue"])));
+  check bool "a previously visible model now belongs to a different binding" true
+    (Result.is_error (apply (Runtime_lane.make ~id:"writing" ["another.blue";"host.blue"])));
   check bool "unknown owner" true (Result.is_error (Choice.for_request ~keeper_name:None (Some selected) lane));
   let rotated = Runtime_lane.make ~order:Spread_by_keeper ~id:"writing"
       ["host.red";"host.blue";"unknown"] in
@@ -206,7 +208,7 @@ let test_scope () =
 
 let test_question_and_cancel () =
   let menu, _, _, _ = fixture () in
-  fst (ask menu ~message:"<@92> /model") "99";
+  fst (ask menu ~message:"<@92>/model") "99";
   notice (send menu "11" "/choose 2");
   confirmed ~question:"hello" ~choice:(Some "red")
     (send menu "12" "<@92> /선택 2 hello");
@@ -244,6 +246,29 @@ let test_stale_menu () =
   confirmed ~question:"sky" ~choice:(Some "blue") (send ~reply:(Some "95") menu "20" "/선택 1");
   models := [];
   notice (send ~reply:None menu "21" "/모델")
+;;
+
+let test_competing_replies () =
+  let cancel_during_read = ref ignore in
+  let menu = Menu.create ~now:(fun () -> 1.) ~capture:(fun ~keeper_name:_ () -> true)
+      ~available:(fun ~keeper_name:_ -> !cancel_during_read (); roster lane) in
+  posted menu;
+  cancel_during_read := (fun () -> notice (send menu "12" "/선택 취소"));
+  notice (send menu "11" "/선택 3");
+  notice (send menu "13" "/선택 1")
+;;
+
+let test_single_message () =
+  let menu, _, _, models = fixture () in
+  let long = String.make Discord_rest_client.message_content_limit 'z' in
+  let name_of id = Some (if id = "large" then long else id) in
+  models := Choice.For_testing.options ~name_of ~keeper_name
+      (Runtime_lane.make ~id:"wide" ["large"; "short"; "other"]);
+  let posted, body = ask menu in
+  check string "menu fits one Discord reply" body (Discord_rest_client.truncate_to_limit body);
+  posted "99";
+  notice (send menu "12" "/선택 4");
+  confirmed ~question:"sky" ~choice:(Some "short") (send menu "13" "/선택 2")
 ;;
 
 let plain ~external_id =
@@ -319,6 +344,8 @@ let () =
       ; test_case "ordinary and malformed messages" `Quick test_ordinary_and_invalid
       ; test_case "origin and reply ownership" `Quick test_scope
       ; test_case "a question supplied later and cancellation" `Quick test_question_and_cancel
+      ; test_case "a concurrent cancellation wins at most once" `Quick test_competing_replies
+      ; test_case "only numbered models in a single reply can be chosen" `Quick test_single_message
       ; test_case "replacement, binding changes and expiry" `Quick test_stale_menu ]
     ; "queue", [test_case "round trip, strict IDs and batch ownership" `Quick test_durable_message] ]
 ;;

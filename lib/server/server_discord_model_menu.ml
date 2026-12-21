@@ -72,13 +72,18 @@ let word text =
 type command = Ask of string | Select of string | Other
 
 let command ~bot text =
-  let first, tail = word text in
-  let name, args =
-    if Option.exists (fun bot ->
-        String.equal first ("<@" ^ bot ^ ">") || String.equal first ("<@!" ^ bot ^ ">")) bot
-    then word tail
-    else first, tail
+  let text = String.trim text in
+  let body = match bot with
+    | None -> text
+    | Some id ->
+      let prefixes = ["<@" ^ id ^ ">"; "<@!" ^ id ^ ">"] in
+      match List.find_opt (fun prefix -> String.starts_with ~prefix text) prefixes with
+      | None -> text
+      | Some prefix ->
+        let n = String.length prefix in
+        String.sub text n (String.length text - n)
   in
+  let name, args = word body in
   match name with
   | "/모델" | "/model" -> Ask args
   | "/선택" | "/choose" -> Select args
@@ -108,10 +113,10 @@ let menu_text ~question candidates =
     else "`/선택 1`"
   in
   let help =
-    "\n\n이 글에 **답장**을 누르고 봇을 멘션한 뒤 " ^ example ^
+    "\n\n15분 안에 이 글에 **답장**하고 봇을 멘션해 " ^ example ^
     "처럼 보내세요. 취소하려면 `/선택 취소`라고 답하세요.\n" ^
-    "15분 안에 고르면 이번 질문에만 적용돼요. 사용료가 들 수 있고, " ^
-    "한도나 도구 제한에 따라 다른 모델이 답할 수 있어요."
+    "선택은 이번 질문에만 적용돼요. 한도나 도구 제한에 따라 다른 모델이 답할 수 있어요.\n" ^
+    "보내면 사용료가 들 수 있고, 연결한 도구의 외부 전송·자동 제출 설정은 그대로 적용돼요."
   in
   (* Keep menu and instructions on a single reply target. Only numbers
      actually shown to this speaker are selectable. *)
@@ -122,7 +127,7 @@ let menu_text ~question candidates =
       let text = next ^ help in
       if String.equal (Discord_rest_client.truncate_to_limit text) text
       then add (n + 1) (choice :: shown) next more
-      else lines ^ help, List.rev shown
+      else add n shown lines more
   in
   let content, offered = add 2 [] title candidates in
   match offered with

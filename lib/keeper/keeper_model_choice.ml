@@ -48,9 +48,9 @@ let prioritize ~name_of ~keeper_name choice lane =
       Ok (Runtime_lane.make ~id:choice.route (id :: List.rev_append before rest))
     | id :: rest -> take (id :: before) rest
   in
-  if String.equal choice.keeper keeper_name
-     && String.equal choice.route (Runtime_lane.id lane)
-     && name_of choice.runtime = Some choice.model
+  (* A later binding with the same public name was not an offered option.
+     Rebuild the offered set even when a stored id still belongs to the lane. *)
+  if List.mem choice (options ~name_of ~keeper_name lane)
   then take [] (ordered ~keeper_name lane)
   else Error stale
 ;;

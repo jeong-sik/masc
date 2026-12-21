@@ -20,7 +20,7 @@ open Masc
 
 let usage =
   "keeper_knowledge_eval units --base-path DIR --keeper NAME --out FILE\n\
-   keeper_knowledge_eval received --base-path DIR --keeper NAME --out FILE TURN_REF...\n\
+   keeper_knowledge_eval received --base-path DIR --keeper NAME --out FILE (--captured | TURN_REF...)\n\
    keeper_knowledge_eval calibrate --contract FILE --pairs FILE --out FILE\n\
    keeper_knowledge_eval judge --contract FILE --probes FILE --units FILE --received FILE --out FILE\n\
    keeper_knowledge_eval score --contract FILE --pairs FILE --calibration FILE --probes FILE \
@@ -78,13 +78,15 @@ let () =
   let flags = Hashtbl.create 8 in
   let flag name = name, Arg.String (Hashtbl.replace flags name), "" in
   let positional = ref [] in
+  let captured = ref false in
   (try
      Arg.parse_argv ~current:(ref 0)
        (Array.of_list ("keeper_knowledge_eval" :: rest))
        (List.map flag
           [ "--base-path"; "--keeper"; "--out"; "--contract"; "--pairs"; "--calibration"; "--probes"
           ; "--units"; "--received"; "--verdicts"
-          ])
+          ]
+        @ [ "--captured", Arg.Set captured, "" ])
        (fun arg -> positional := arg :: !positional)
        usage
    with
@@ -100,6 +102,9 @@ let () =
     | [] -> ()
     | arg :: _ -> fail_usage ("unexpected argument " ^ arg)
   in
+  (match command, !captured with
+   | Received, (true | false) | (Units | Calibrate | Judge | Score), false -> ()
+   | (Units | Calibrate | Judge | Score), true -> fail_usage "--captured belongs to received");
   let contract () =
     match Keeper_knowledge_contract.read_contract (need "--contract") with
     | Ok contract -> contract
@@ -116,11 +121,17 @@ let () =
       (with_workspace (need "--base-path") (fun config ->
          Keeper_knowledge_units.units (Keeper_knowledge_export.place ~config ~keeper) ~out))
   | Received ->
-    if List.is_empty positional then fail_usage "received needs at least one TURN_REF";
+    let turns : Keeper_knowledge_received.turns =
+      match positional, !captured with
+      | [], true -> Every_captured
+      | (_ :: _ as turn_refs), false -> Named turn_refs
+      | [], false -> fail_usage "received needs --captured or at least one TURN_REF"
+      | _ :: _, true -> fail_usage "received takes --captured or TURN_REFs, not both"
+    in
     let keeper = need "--keeper" in
     finish
       (with_workspace (need "--base-path") (fun config ->
-         Keeper_knowledge_received.received (Keeper_knowledge_export.place ~config ~keeper) ~out positional))
+         Keeper_knowledge_received.received (Keeper_knowledge_export.place ~config ~keeper) ~out turns))
   | Calibrate ->
     no_positional ();
     let contract = contract () in

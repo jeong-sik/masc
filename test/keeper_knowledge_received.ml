@@ -107,7 +107,30 @@ let received_row place ~positions ~opened turn_ref =
        Failed, `Assoc [ id; "error", `String (Keeper_prompt_capture.read_error_to_string error) ])
 ;;
 
-let received place ~out turn_refs =
+(* Which turns to export: the ones named, or every turn the Keeper's
+   capture store keeps. *)
+type turns =
+  | Named of string list
+  | Every_captured
+
+(* Every turn the capture store keeps, oldest first, and how many of its
+   rows the store refused. [max_int] asks for every row it keeps; no blob
+   is opened. *)
+let captured_turns place =
+  match Keeper_prompt_capture.list_recent ~config:place.config ~keeper:place.keeper ~limit:max_int with
+  | Ok { ip_entries; ip_skipped_rows; ip_keeper = _ } ->
+    Ok
+      ( List.rev_map (fun (entry : Keeper_prompt_capture.index_entry) -> Ids.Turn_ref.to_string entry.ie_turn_ref) ip_entries
+      , ip_skipped_rows )
+  | Error error -> Error (Keeper_prompt_capture.read_error_to_string error)
+;;
+
+let received place ~out turns =
+  let* turn_refs, skipped_capture_rows =
+    match turns with
+    | Named turn_refs -> Ok (turn_refs, 0)
+    | Every_captured -> captured_turns place
+  in
   let* start = log_start place.turns_path in
   let* opened = opened_times place.turns_path in
   let* positions, undecodable = positions (commit_log_path place) ~log_id:start.id in
@@ -119,6 +142,11 @@ let received place ~out turn_refs =
             ; "keeper", `String place.keeper
             ; "log_id", `String (Turn_log.Log_id.to_string start.id)
             ; "commit_log_undecodable", `Int undecodable
+            ; ( "turns"
+              , match turns with
+                | Named (_ : string list) -> `String "named"
+                | Every_captured -> `String "every_captured" )
+            ; "capture_rows_refused", `Int skipped_capture_rows
             ]);
       List.fold_left
         (fun (captured, uncaptured, failed) turn_ref ->
@@ -136,6 +164,7 @@ let received place ~out turn_refs =
       |> Result.ok)
   in
   Ok
-    (Printf.sprintf "turns captured %d, not captured %d, failed %d, undecodable commit lines %d"
-       captured uncaptured failed undecodable)
+    (Printf.sprintf
+       "turns captured %d, not captured %d, failed %d, undecodable commit lines %d, capture rows refused %d"
+       captured uncaptured failed undecodable skipped_capture_rows)
 ;;

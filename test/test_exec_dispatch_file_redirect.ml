@@ -460,6 +460,130 @@ let test_redirect_error_keeps_deadline_and_does_not_replay () =
   Alcotest.(check bool) "redirect diagnostic" true (result.stderr <> "")
 ;;
 
+let with_captured_redirect f =
+  with_runtime (fun () ->
+    let module Capture = Process_output_capture in
+    let dir = Filename.temp_dir ~temp_dir "captured-" "" in
+    Fun.protect ~finally:(fun () ->
+      Array.iter (fun name -> Sys.remove (Filename.concat dir name)) (Sys.readdir dir);
+      Unix.rmdir dir) @@ fun () ->
+    let output = Filename.concat dir "output" in
+    let diagnostic = Filename.concat dir "diagnostic" in
+    let bytes = String.init (Sys.io_buffer_size + 1) (fun i -> Char.chr (i land 255)) in
+    let (), files =
+      Capture.with_capture ~capture_dir:dir (fun capture ->
+        Capture.append capture ~stream:Stdout bytes;
+        Capture.append capture ~stream:Stderr "report";
+        Capture.end_of_stream capture ~stream:Stdout;
+        Capture.end_of_stream capture ~stream:Stderr)
+    in
+    let run ?(files = files) ?(mode = E.Redirect_scope.Write) ?(both = false) () =
+      let runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~argv:_ ~env:_ ~cwd:_ =
+        E.Sandbox_target.Ran
+          { output_files = Some files; status = Unix.WEXITED 0
+          ; stdout = "preview"; stderr = "report" }
+      in
+      let sink fd path = E.Redirect_scope.File {fd; target = host_target path; mode} in
+      let redirects = sink 1 output :: (if both then [sink 2 diagnostic] else []) in
+      dispatch (simple ~sandbox:(E.Sandbox_target.docker ~image:"fixture" ~runner ())
+        ~redirects "cat" [])
+    in
+    f ~run ~files ~output ~diagnostic ~bytes)
+;;
+
+let test_redirect_uses_eof_bytes () =
+  with_captured_redirect @@ fun ~run ~files:_ ~output ~diagnostic:_ ~bytes ->
+  let result = run () in
+  Alcotest.(check bool) "redirect completed" true (exited_zero result);
+  Alcotest.(check bool) "exact binary stream" true (read_file output = bytes);
+  Alcotest.(check string) "stdout left the response" "" result.stdout;
+  Alcotest.(check string) "stderr remains" "report" result.stderr;
+  let append = run ~mode:E.Redirect_scope.Append () in
+  Alcotest.(check bool) "append completed" true (exited_zero append);
+  Alcotest.(check bool) "appended the full stream once" true (read_file output = bytes ^ bytes)
+;;
+
+let test_redirect_checks_both_streams_before_writing () =
+  with_captured_redirect @@ fun ~run ~files ~output ~diagnostic ~bytes:_ ->
+  let module Capture = Process_output_capture in
+  let path, byte_length = match files.Capture.stderr with
+    | Capture.Complete_file {path; byte_length} -> path, byte_length
+    | _ -> Alcotest.fail "missing fixture receipt" in
+  write_file output "first";
+  write_file diagnostic "second";
+  List.iter (fun stderr ->
+    let result = run ~files:{files with stderr} ~both:true () in
+    Alcotest.(check bool) "invalid source refused" false (exited_zero result);
+    Alcotest.(check string) "first untouched" "first" (read_file output);
+    Alcotest.(check string) "second untouched" "second" (read_file diagnostic))
+    [ Capture.Incomplete_file {path; byte_length}
+    ; Capture.Capture_failed {path = Some path; message = "capture incomplete"; limit_exceeded = true}
+    ; Capture.Complete_file {path; byte_length = byte_length + 1} ]
+;;
+
+let test_redirect_cannot_overwrite_a_capture () =
+  with_captured_redirect @@ fun ~run ~files ~output ~diagnostic:_ ~bytes:_ ->
+  let source = match files.Process_output_capture.stderr with
+    | Process_output_capture.Complete_file {path; _} -> path
+    | _ -> Alcotest.fail "missing fixture receipt" in
+  Unix.link source output;
+  let result = run () in
+  Alcotest.(check bool) "alias of the other stream refused" false (exited_zero result);
+  Alcotest.(check string) "capture intact" "report" (read_file source)
+;;
+
+let test_unavailable_runner_leaves_destination_alone () =
+  with_runtime @@ fun () ->
+  let out = path "unavailable-output" in
+  write_file out "untouched";
+  let runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~argv:_ ~env:_ ~cwd:_ =
+    E.Sandbox_target.Transport_failed
+      {failure = Lane_unavailable; reason = "absent"; stdout = ""; stderr = "absent"
+      ; output_files = None}
+  in
+  let result = dispatch (simple ~sandbox:(E.Sandbox_target.docker ~image:"fixture" ~runner ())
+      ~redirects:[E.Redirect_scope.File {fd=1; target=host_target out; mode=Write}] "cat" [])
+  in
+  Alcotest.(check bool) "failure" false (exited_zero result);
+  Alcotest.(check string) "no truncation" "untouched" (read_file out);
+  remove_if_present out
+;;
+
+(* Run under Bash's one-KiB soft limit in a child only. An unchecked write
+   beyond it could signal the entire process. *)
+let redirect_limit_probe out =
+  let invoke mode stdout =
+    let runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~argv:_ ~env:_ ~cwd:_ =
+      E.Sandbox_target.Ran { status = Unix.WEXITED 0; stdout; stderr = ""; output_files = None }
+    in
+    dispatch (simple ~sandbox:(E.Sandbox_target.docker ~image:"fixture" ~runner ())
+        ~redirects:[E.Redirect_scope.File {fd=1; target=host_target out; mode}] "cat" [])
+  in
+  let open E.Redirect_scope in
+  let full = "x" ^ String.make 1023 'a' in
+  write_file out "x";
+  if exited_zero (invoke Append (String.make 1023 'a'))
+     && not (exited_zero (invoke Append "b"))
+     && not (exited_zero (invoke Write (full ^ "c")))
+     && read_file out = full
+  then exit 0 else exit 1
+;;
+
+let test_redirect_respects_inherited_limit () =
+  let out = Filename.temp_file ~temp_dir "extent-" "" in
+  Fun.protect ~finally:(fun () -> remove_if_present out) @@ fun () ->
+  let argv = [| "bash"; "-c"
+              ; {|set +o posix && builtin ulimit -S -f 1 && exec "$1" --redirect-size-probe "$2"|}
+              ; "probe"; Unix.realpath Sys.executable_name; out |] in
+  let pid = Unix.create_process "/bin/bash" argv Unix.stdin Unix.stdout Unix.stderr in
+  let rec wait () =
+    try snd (Unix.waitpid [] pid)
+    with Unix.Unix_error (Unix.EINTR, _, _) -> wait ()
+  in
+  Alcotest.(check bool) "append fits once and both oversized writes leave it intact"
+    true (wait () = Unix.WEXITED 0)
+;;
+
 let test_sandboxed_missing_stdin_redirect_fails_closed () =
   with_runtime (fun () ->
     let missing = path "does-not-exist-stdin.txt" in
@@ -486,6 +610,9 @@ let test_sandboxed_missing_stdin_redirect_fails_closed () =
 ;;
 
 let () =
+  (match Sys.argv with
+   | [|_; "--redirect-size-probe"; out|] -> redirect_limit_probe out
+   | _ -> ());
   (try Sys.mkdir temp_dir 0o700 with Sys_error _ -> ());
   Alcotest.run
     "exec dispatch file redirect"
@@ -504,6 +631,15 @@ let () =
             test_sandboxed_stage_writes_a_resolved_target
         ; Alcotest.test_case "redirect failure preserves deadline without replay" `Quick
             test_redirect_error_keeps_deadline_and_does_not_replay
+        ; Alcotest.test_case "redirect copies exact capture bytes" `Quick test_redirect_uses_eof_bytes
+        ; Alcotest.test_case "both receipts precede truncation" `Quick
+            test_redirect_checks_both_streams_before_writing
+        ; Alcotest.test_case "do not overwrite a capture" `Quick
+            test_redirect_cannot_overwrite_a_capture
+        ; Alcotest.test_case "refused request leaves existing files alone" `Quick
+            test_unavailable_runner_leaves_destination_alone
+        ; Alcotest.test_case "redirect respects the process file size limit" `Quick
+            test_redirect_respects_inherited_limit
         ; Alcotest.test_case "stdout_lands_on_disk" `Quick test_stdout_lands_on_disk
         ; Alcotest.test_case "append_adds_to_the_file" `Quick test_append_adds_to_the_file
         ; Alcotest.test_case

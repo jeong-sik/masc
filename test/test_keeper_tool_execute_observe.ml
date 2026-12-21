@@ -628,7 +628,7 @@ let test_observed_capture_is_returned_without_second_child () =
         check int "EOF length survives" (String.length expected) byte_length;
         check string "the original file is still readable" expected
           (In_channel.with_open_bin path In_channel.input_all)
-      | Process_output_capture.Incomplete_file _ | Process_output_capture.Capture_failed _ ->
+      | Process_output_capture.Redirected_file _ | Process_output_capture.Incomplete_file _ | Process_output_capture.Capture_failed _ ->
         fail "a completed child did not leave an EOF-confirmed capture"
     in
     complete "captured stdout\n" files.stdout;

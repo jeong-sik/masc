@@ -23,10 +23,20 @@ type completion =
 type dispatch_result = Unix.process_status execution
 type observed_result = completion execution
 
+let exhausted_budget = "invocation timeout before command launch"
+
 let command_status = function
-  | Host_process (Process_eio.Child_status status) | Target_status status -> Some status
-  | Host_process (Process_eio.Deadline_expired _ | Process_eio.Runner_failed)
-  | Spawn_refused _ | Transport_failure _ | Budget_exhausted | Dispatch_failure _ -> None
+  | Host_process (Process_eio.Child_status status) | Target_status status -> Ok status
+  | Host_process (Process_eio.Deadline_expired origin) ->
+    Error ("host timeout during " ^ Timeout_origin.to_label origin)
+  | Host_process Process_eio.Runner_failed -> Error "host runner returned no child status"
+  | Spawn_refused _ -> Error "command could not start"
+  | Transport_failure (Sandbox_target.Runner_deadline origin) ->
+    Error ("runner timeout during " ^ Timeout_origin.to_label origin)
+  | Transport_failure Payload_timed_out -> Error "endpoint reported a command timeout"
+  | Transport_failure Lane_unavailable -> Error "lane returned no command result"
+  | Budget_exhausted -> Error exhausted_budget
+  | Dispatch_failure _ -> Error "command dispatch failed"
 ;;
 
 let process_status = function
@@ -330,7 +340,7 @@ let budget_exhausted_result () =
   { output_files = None
   ; status = Budget_exhausted
   ; stdout = ""
-  ; stderr = "timeout budget exhausted by command substitutions"
+  ; stderr = exhausted_budget
   }
 
 let emit_stdout_if_captured on_output_chunk stdout =
@@ -348,8 +358,8 @@ let emit_captured_result ?(emit_stdout = false) on_output_chunk result =
 
 let pipeline_status current stage_status =
   match command_status stage_status with
-  | Some (Unix.WEXITED 0) -> current
-  | Some (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) | None -> stage_status
+  | Ok (Unix.WEXITED 0) -> current
+  | Ok (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) | Error _ -> stage_status
 
 (* --- arg resolution --- *)
 
@@ -797,8 +807,15 @@ and eval_substitutions ?base_host_env ?stdin_content
       (* A real nonzero exit still supplies stdout. A transport failure cannot
          supply a value, even when a prefix arrived before the failure. *)
       (match command_status result.status with
-       | Some _ -> Ok (Shell_ir.Lit (strip_trailing_newlines result.stdout, Shell_ir.default_meta))
-       | None -> Error result.status)
+       | Ok _ -> Ok (Shell_ir.Lit (strip_trailing_newlines result.stdout, Shell_ir.default_meta))
+       | Error reason ->
+         (* Only this child's own stderr explains its interruption. An
+            earlier substitution may have written unrelated diagnostics. *)
+         if result.stderr = "" then (
+           let n = Buffer.length diagnostics in
+           if n > 0 && Buffer.nth diagnostics (n - 1) <> '\n' then Buffer.add_char diagnostics '\n';
+           Buffer.add_string diagnostics ("command substitution: " ^ reason ^ "\n"));
+         Error result.status)
     | Shell_ir.Concat parts ->
       let* parts = map_until_interrupted eval_arg parts in
       Ok (Shell_ir.Concat parts)
@@ -911,7 +928,7 @@ and run_pipeline ?base_host_env ?stdin_content ~timeout ~on_output_chunk stages 
                    | None -> result.status
                    | Some prior -> pipeline_status prior result.status
                  in
-                 let stopped = Option.is_none (command_status result.status) in
+                 let stopped = Result.is_error (command_status result.status) in
                  (match stream with
                   | None ->
                     emit_captured_result ~emit_stdout:(is_final || stopped)
@@ -952,8 +969,8 @@ and dispatch_sequence_with_timeout ?base_host_env ?stdin_content ?on_output_chun
   in
   let rec step stdout stderr last rest =
     match rest, command_status last.status with
-    | [], _ | _ :: _, None -> finish stdout stderr last
-    | (connector, ir) :: tail, Some status ->
+    | [], _ | _ :: _, Error _ -> finish stdout stderr last
+    | (connector, ir) :: tail, Ok status ->
       if take connector status
       then step (last.stdout :: stdout) (last.stderr :: stderr) (run ir) tail
       else step stdout stderr last tail

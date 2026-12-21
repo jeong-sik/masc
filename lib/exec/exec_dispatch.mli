@@ -19,10 +19,11 @@ type completion =
 type dispatch_result = Unix.process_status execution
 type observed_result = completion execution
 
-val command_status : completion -> Unix.process_status option
+val command_status : completion -> (Unix.process_status, string) result
 (** Only a completed host or target command has a status for shell control
-    flow. [None] interrupts the dispatch, including a fallback, a buffered
-    pipeline or a command substitution. *)
+    flow. An interruption ends the dispatch and supplies a diagnostic
+    for a caller that has no other visible explanation. The error text
+    carries no command output and is for display only. *)
 
 val process_status : completion -> Unix.process_status
 (** Status projection for callers that consume the Unix convention. *)

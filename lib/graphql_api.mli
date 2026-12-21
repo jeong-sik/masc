@@ -312,6 +312,7 @@ val handle_query_http :
   ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->
   ?observer_instance_id:string ->
+  ?usage_client:Graphql_hive_usage_report.client ->
   ?allow_mutations:bool ->
   ?variables_json:Yojson.Safe.t ->
   ?operation_name:string ->
@@ -321,7 +322,9 @@ val handle_query_http :
 (** Like {!handle_query}, returning the unserialized {!Yojson.Basic.t} response
     together with precomputed [has_data] and [has_errors] flags so HTTP
     handlers can serialize, hash, and compress in a single CPU-pool job without
-    re-parsing the encoded JSON string. *)
+    re-parsing the encoded JSON string. [usage_client] is the client the
+    request's headers name ({!Graphql_hive_usage_report.client_of_headers});
+    the usage record carries it when layer 3 is on. *)
 
 val handle_request_http :
   config:Workspace.config ->
@@ -345,9 +348,11 @@ val handle_request_http :
   ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->
   ?observer_instance_id:string ->
+  ?usage_client:Graphql_hive_usage_report.client ->
   string ->
   http_response
-(** Like {!handle_request}, returning {!http_response} for HTTP handlers. *)
+(** Like {!handle_request}, returning {!http_response} for HTTP handlers.
+    [usage_client] is as for {!handle_query_http}. *)
 
 val handle_request :
   config:Workspace.config ->

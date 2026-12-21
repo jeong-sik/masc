@@ -545,9 +545,14 @@ let start_graphql_hive_usage ~sw ~clock ~base_path =
          ~same_stamp:same_install_record
          ~post
          ~request_id:hive_request_id
+         ~now:(fun () -> Eio.Time.now clock)
      with
-     | Error reason -> Log.Server.warn "graphql_hive: usage reporting off: %s" reason
+     | Error reason ->
+       Graphql_hive_usage_reporter.install_running (Graphql_hive_usage_reporter.Token_unread reason);
+       Log.Server.warn "graphql_hive: usage reporting off: %s" reason
      | Ok reporter ->
+       Graphql_hive_usage_reporter.install_running
+         (Graphql_hive_usage_reporter.Started (fun () -> Graphql_hive_usage_reporter.status reporter));
        Graphql_api.install_usage_sink (fun observation ->
          Graphql_hive_usage_reporter.add
            reporter

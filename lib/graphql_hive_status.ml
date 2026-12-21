@@ -2,6 +2,7 @@ module Schema = Gql_field_error.Schema
 module P = Graphql_hive_publisher
 module S = Graphql_hive_settings
 module W = Graphql_hive_schema_publish
+module R = Graphql_hive_usage_reporter
 
 type off_reason =
   | Settings_off
@@ -13,9 +14,20 @@ type publish =
   | Off of off_reason
   | Status of P.status
 
+type usage_off_reason =
+  | Usage_settings_off
+  | Usage_not_started
+[@@deriving enumerate]
+
+type usage =
+  | Usage_off of usage_off_reason
+  | Usage_token_unread of string
+  | Usage_running of R.status
+
 type snapshot =
   { settings : S.t option
   ; publish : publish
+  ; usage : usage
   }
 
 let publish_of settings running =
@@ -34,9 +46,22 @@ let publish_of settings running =
         | Some status -> Status status))
 ;;
 
+let usage_of settings running =
+  match R.enabled settings with
+  | None -> Usage_off Usage_settings_off
+  | Some _ ->
+    (match running with
+     | R.Not_started -> Usage_off Usage_not_started
+     | R.Token_unread reason -> Usage_token_unread reason
+     | R.Started read -> Usage_running (read ()))
+;;
+
 let snapshot () =
   let settings = S.current () in
-  { settings; publish = publish_of settings (P.running ()) }
+  { settings
+  ; publish = publish_of settings (P.running ())
+  ; usage = usage_of settings (R.running ())
+  }
 ;;
 
 type settings_state =
@@ -89,6 +114,48 @@ let stop_kind : W.stop_reason -> stop_kind * int option = function
   | W.Not_sent _ -> Not_sent, None
 ;;
 
+type usage_mode =
+  | Usage_sending
+  | Usage_retrying
+  | Usage_rate_limited
+  | Usage_waiting_for_token
+  | Usage_stopped_until_new_record
+  | Usage_stopped_until_restart
+[@@deriving enumerate]
+
+let usage_mode : unit R.mode -> usage_mode = function
+  | R.Sending -> Usage_sending
+  | R.Retrying _ -> Usage_retrying
+  | R.Rate_limited -> Usage_rate_limited
+  | R.Waiting_for_token _ -> Usage_waiting_for_token
+  | R.Stopped_until_new_record _ -> Usage_stopped_until_new_record
+  | R.Stopped_until_restart _ -> Usage_stopped_until_restart
+;;
+
+type usage_failure_kind =
+  | Usage_no_response
+  | Usage_server_error
+  | Usage_quota_exceeded
+  | Usage_refused_status
+  | Usage_answer_too_large
+  | Usage_not_sent
+  | Usage_unreadable_answer
+  | Usage_count_mismatch
+[@@deriving enumerate]
+
+let http_ok = 200
+
+let usage_failure_kind : R.failure -> usage_failure_kind * int option = function
+  | R.Will_retry (R.No_response _) -> Usage_no_response, None
+  | R.Will_retry (R.Server_error status) -> Usage_server_error, Some status
+  | R.Quota_exceeded -> Usage_quota_exceeded, Some http_too_many_requests
+  | R.Stopped (R.Refused { status; body = _ }) -> Usage_refused_status, Some status
+  | R.Stopped (R.Answer_too_large { status; limit = _ }) -> Usage_answer_too_large, Some status
+  | R.Stopped (R.Not_sent _) -> Usage_not_sent, None
+  | R.Stopped (R.Unreadable_answer _) -> Usage_unreadable_answer, Some http_ok
+  | R.Stopped (R.Count_mismatch _) -> Usage_count_mismatch, Some http_ok
+;;
+
 (* Each enum's values come from its derived list and its name function, so
    a new constructor is a build error until it has a wire name. *)
 let off_reason_name = function
@@ -121,13 +188,100 @@ let stop_kind_name = function
   | Not_sent -> "NOT_SENT"
 ;;
 
+let usage_off_reason_name = function
+  | Usage_settings_off -> "SETTINGS"
+  | Usage_not_started -> "NOT_STARTED"
+;;
+
+let usage_mode_name = function
+  | Usage_sending -> "SENDING"
+  | Usage_retrying -> "RETRYING"
+  | Usage_rate_limited -> "RATE_LIMITED"
+  | Usage_waiting_for_token -> "WAITING_FOR_TOKEN"
+  | Usage_stopped_until_new_record -> "STOPPED_UNTIL_NEW_RECORD"
+  | Usage_stopped_until_restart -> "STOPPED_UNTIL_RESTART"
+;;
+
+let usage_failure_kind_name = function
+  | Usage_no_response -> "NO_RESPONSE"
+  | Usage_server_error -> "SERVER_ERROR"
+  | Usage_quota_exceeded -> "RATE_LIMITED"
+  | Usage_refused_status -> "REFUSED_STATUS"
+  | Usage_answer_too_large -> "ANSWER_TOO_LARGE"
+  | Usage_not_sent -> "NOT_SENT"
+  | Usage_unreadable_answer -> "UNREADABLE_ANSWER"
+  | Usage_count_mismatch -> "COUNT_MISMATCH"
+;;
+
 let enum name name_of all =
   Schema.enum name ~values:(List.map (fun v -> Schema.enum_value (name_of v) ~value:v) all)
 ;;
 
+let req typ = Schema.non_null typ
+let field name typ resolve = Schema.field name ~typ ~args:[] ~resolve:(fun _ v -> resolve v)
+
+(* Layer 3 (RFC §3.4 "상태"): off, no token at start, or the buffer's
+   counts and times. In a stop or a retry, [lastFailure] is the answer that
+   put it there. *)
+let usage_type () =
+  let off_reason_type =
+    enum "GraphqlHiveUsageOffReason" usage_off_reason_name all_of_usage_off_reason
+  in
+  let mode_type = enum "GraphqlHiveUsageMode" usage_mode_name all_of_usage_mode in
+  let failure_reason_type =
+    enum "GraphqlHiveUsageFailureReason" usage_failure_kind_name all_of_usage_failure_kind
+  in
+  let failure_type =
+    Schema.obj "GraphqlHiveUsageFailure"
+      ~fields:
+        [ field "at" (req Schema.float) (fun (failed : R.failed) -> failed.at)
+        ; field "failureReason" (req failure_reason_type) (fun (failed : R.failed) ->
+            fst (usage_failure_kind failed.failure))
+        ; field "httpStatus" Schema.int (fun (failed : R.failed) ->
+            snd (usage_failure_kind failed.failure))
+        ; field "detail" (req Schema.string) (fun (failed : R.failed) ->
+            R.failure_to_string failed.failure) ]
+  in
+  let usage_type = Schema.union "GraphqlHiveUsage" in
+  let as_off =
+    Schema.add_type usage_type
+      (Schema.obj "GraphqlHiveUsageOff" ~fields:[ field "offReason" (req off_reason_type) Fun.id ])
+  in
+  let as_token_unread =
+    Schema.add_type usage_type
+      (Schema.obj "GraphqlHiveUsageTokenUnread" ~fields:[ field "detail" (req Schema.string) Fun.id ])
+  in
+  let as_running =
+    Schema.add_type usage_type
+      (Schema.obj "GraphqlHiveUsageRunning"
+         ~fields:
+           [ field "startedAt" (req Schema.float) (fun (s : R.status) -> s.started_at)
+           ; field "mode" (req mode_type) (fun (s : R.status) -> usage_mode s.mode)
+           ; field "waitingReason" Schema.string (fun (s : R.status) ->
+               match s.mode with
+               | R.Waiting_for_token reason -> Some reason
+               | R.Sending
+               | R.Retrying _
+               | R.Rate_limited
+               | R.Stopped_until_new_record _
+               | R.Stopped_until_restart _ -> None)
+           ; field "sent" (req Schema.int) (fun (s : R.status) -> s.counts.sent)
+           ; field "bufferFull" (req Schema.int) (fun (s : R.status) -> s.counts.buffer_full)
+           ; field "hiveRejected" (req Schema.int) (fun (s : R.status) -> s.counts.hive_rejected)
+           ; field "resultUnknown" (req Schema.int) (fun (s : R.status) -> s.counts.result_unknown)
+           ; field "buffered" (req Schema.int) (fun (s : R.status) -> s.buffered)
+           ; field "oldestUnsentAt" Schema.float (fun (s : R.status) -> s.oldest_unsent_at)
+           ; field "lastSuccessAt" Schema.float (fun (s : R.status) -> s.last_success_at)
+           ; field "lastFailure" failure_type (fun (s : R.status) -> s.last_failure) ])
+  in
+  ( usage_type
+  , function
+    | Usage_off reason -> as_off reason
+    | Usage_token_unread reason -> as_token_unread reason
+    | Usage_running status -> as_running status )
+;;
+
 let status_type () =
-  let req typ = Schema.non_null typ in
-  let field name typ resolve = Schema.field name ~typ ~args:[] ~resolve:(fun _ v -> resolve v) in
   let off_reason_type = enum "GraphqlHivePublishOffReason" off_reason_name all_of_off_reason in
   let retry_type = enum "GraphqlHiveRetryReason" retry_kind_name all_of_retry_kind in
   let stop_type = enum "GraphqlHiveStopReason" stop_kind_name all_of_stop_kind in
@@ -181,6 +335,7 @@ let status_type () =
            ; field "detail" (req Schema.string) (fun (_, reason) ->
                W.stop_reason_to_string reason) ])
   in
+  let usage_union, wrap_usage = usage_type () in
   let wrap = function
     | Off reason -> as_off reason
     | Status (P.Waiting_for_token { at; reason }) -> as_waiting (at, reason)
@@ -201,5 +356,6 @@ let status_type () =
           match s.settings with
           | None -> []
           | Some settings -> S.problems settings)
-      ; field "publish" (req publish_type) (fun s -> wrap s.publish) ]
+      ; field "publish" (req publish_type) (fun s -> wrap s.publish)
+      ; field "usage" (req usage_union) (fun s -> wrap_usage s.usage) ]
 ;;

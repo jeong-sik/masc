@@ -668,6 +668,35 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.assertIs(reading.world.head, Head.NONE)
         self.assertTrue(reading.asked_ahead)
 
+    async def request_during_private_panel(self, *, at_expiry):
+        self.configure(before_panel=True)
+        await self.waiting_panel(missing=6, paired=296, timed=False)
+        _, track, question = self.store.queued_segments()
+        expiry = self.config.station.request_hold_seconds
+        created = self.now - expiry if at_expiry else self.now - expiry + 1
+        request = self.store.add_listener_request(listener_name="청취자", query_text="신청",
+                                                  track_id=track["track_id"], now=created)
+        self.store.attach_listener_request(request["id"], track)
+        reading = self.observe()
+        self.assertEqual(self.store.get_segment(track["id"])["status"], SegmentStatus.QUEUED)
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(track["id"])["status"], SegmentStatus.CANCELLED)
+        return reading, question
+
+    async def test_private_panel_releases_only_an_expired_request_with_a_cancelled_song(self):
+        reading, _ = await self.request_during_private_panel(at_expiry=True)
+        self.assertEqual(self.store.current_segment()["audio_file"], "campaign.mp3")
+        self.assertFalse(reading.world.listener)
+        self.assertIs(reading.world.head, Head.NONE)
+        self.assertTrue(reading.asked_ahead)
+
+    async def test_private_panel_preserves_the_live_request_after_a_cancelled_song(self):
+        reading, question = await self.request_during_private_panel(at_expiry=False)
+        self.assertEqual(self.store.current_segment()["id"], question["id"])
+        self.assertTrue(reading.world.listener)
+        self.assertIs(reading.world.head, Head.READY)
+        self.assertFalse(reading.asked_ahead)
+
     async def test_private_panel_can_use_a_whole_notice_without_a_rotation_draw(self):
         await self.waiting_panel()
         self.reel()

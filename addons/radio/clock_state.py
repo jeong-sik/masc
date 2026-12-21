@@ -149,17 +149,15 @@ def _regime(air: AirEngine, ch: ChannelConfig, st: StationConfig, show: ShowSlot
     return Regime.LIVE
 
 
-def _listener(air: AirEngine, ch: ChannelConfig, st: StationConfig, show: ShowSlot | None,
-              slot_start: int, now: float) -> bool:
-    """A listener's request holds the presenter's turn (RFC §4). Never in a reading slot."""
-    store = air.store
-    if (show is not None and show.format is SlotFormat.READING) or not store.has_pending_listener_request(ch.id):
-        return False
+def _listener(air: AirEngine, ch: ChannelConfig, st: StationConfig, slot_start: int,
+              now: float, skipped: list[str]) -> bool:
+    """The model gives earlier scripts only the hold measured from their original submission."""
     if air._rendering_request(ch, now):
         return True
     since = air._request_start(slot_start if ch.shows else 0, now, st.request_hold_seconds)
-    return (store.has_pending_listener_request(ch.id, since=since)
-            or air.scripts.has_reserved_request(ch.id, now, include_queued=True, submitted_since=since))
+    return (air.store.has_pending_listener_request(ch.id, since=since, excluding=skipped)
+            or air.scripts.has_reserved_request(ch.id, now, include_queued=True, submitted_since=since,
+                                               view=PanelQueue(tuple(skipped), observe=True)))
 
 
 def _continues(air: AirEngine, seg: dict, now: float) -> bool:
@@ -198,12 +196,12 @@ def _candidate(air: AirEngine, ch: ChannelConfig, st: StationConfig, key: str | 
         view = PanelQueue(tuple(skipped), frozenset(withdrawn), observe=True)
         panel = air._panel_window(ch, st, seg, host, key, now, slot_end, view=view)
         window = panel.seconds or None
-        if window is not None:
-            # A recorded question can go straight to air when nothing
-            # fits the wait, unless a required reply is still outstanding.
-            if (not air._answer_ready(seg, ch, key, now, now, slot_end, observe=True)
-                    or (panel.wait and panel_fill.can_cover(air, ch, st, now, key, slot_end, seg, panel.wait, view))):
-                return Head.NONE, Panel.NONE, window, True
+        # Only an available fill or a deliberate wait for a resting
+        # notice can keep the question private. With neither, the clock
+        # starts the line or withdraws it and inspects the next item.
+        if panel.wait and (panel_fill.can_cover(air, ch, st, now, key, slot_end, seg, panel.wait, view)
+                           or air._review_waits_for_notice(ch, st, seg, now, panel.wait, observe=True)):
+            return Head.NONE, Panel.NONE, window, True
     if removal := air.removal_at_cut(seg, ch, key, now, slot_end, slot_start):
         return removal
     head = Head.CONTINUES if _continues(air, seg, now) else Head.READY
@@ -335,11 +333,10 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
     cur = air.store.current_segment(ch.id)
     on_air = (playing(air, cur).air if cur is not None and not elapsed(cur, now)
               else playing(air, kept).air if kept is not None else Air.NOTHING)
-    listener = _listener(air, ch, st, show, slot_start, now)
     # The programme's first item can differ from the next playable one.
     # Capture both from one cursor, retaining at most one item for each.
     offer = ((show, host) if show is not None and show.format is SlotFormat.HOSTED
-             and host is not None and key is not None and not listener else None)
+             and host is not None and key is not None else None)
     first = None
     candidate = None
     # Preserve all IDs to classify the actual start, but the lines _next_air
@@ -347,10 +344,12 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
     slot = timed_slot(st.timed_minutes, now, tz, st.timed_window_seconds) if st.timed_minutes else None
     bookings = (tuple(air.breaks.bookings(ch.id, now, tz, st.timed_window_seconds))
                 if air.breaks and (slot is not None or not st.timed_minutes) else ())
-    keep_prefix = ((slot is not None or bool(bookings)) and bool(ch.shows)) or air.prepare_panel
     skipped = []
     withdrawn = set()
     with air.store.observe_queue(ch.id) as (queued, segments):
+        pending = ((show is None or show.format is not SlotFormat.READING)
+                   and air.store.has_pending_listener_request(ch.id))
+        keep_prefix = pending or air.prepare_panel or ((slot is not None or bool(bookings)) and bool(ch.shows))
         for seg in segments:
             if offer and first is None and air._belongs_to_programme(seg, ch, key, now):
                 first = seg
@@ -367,10 +366,11 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
             if candidate is not None and (not offer or first is not None):
                 break
         head, panel, window, asked_ahead = candidate or (Head.NONE, Panel.NONE, None, False)
+        listener = pending and _listener(air, ch, st, slot_start, now, skipped)
         served, booking = _booking(air, ch, st, now, slot_end, slot=slot, bookings=bookings,
                                    queued=candidate is not None, skipped=skipped, panel_lead=window)
     occurrence = booking.occurrence(ch, st, now) if booking is not None else None
-    opening = _opening(air, ch, *offer, slot_start, slot_end, now, first) if offer else None
+    opening = _opening(air, ch, *offer, slot_start, slot_end, now, first) if offer and not listener else None
     if head is Head.NONE and _chime_follows(air, ch, ended, host, slot_start, slot_end, now):
         head = Head.CONTINUES
     if panel is Panel.NONE:

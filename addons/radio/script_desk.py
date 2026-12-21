@@ -1437,7 +1437,8 @@ class ScriptDesk:
             raise ValueError("This song has a pending or queued introduction. Check radio_scripts before playing it.")
 
     def reserved_requests(self, channel: str, now: float, *, only: str | None = None,
-                          include_queued: bool = True, submitted_since: float | None = None) -> set[str]:
+                          include_queued: bool = True, submitted_since: float | None = None,
+                          view: PanelQueue = LIVE_QUEUE) -> set[str]:
         # On speech-only copy the voice owns the request.
         rows = self.db.execute(
             f"""WITH active(id) AS (
@@ -1447,7 +1448,8 @@ class ScriptDesk:
                    CROSS JOIN radio_scripts s INDEXED BY idx_radio_scripts_voice ON s.voice_segment_id=seg.id
                    WHERE seg.channel=?1 AND seg.status=?4 AND s.track_segment_id IS NULL
                )
-               SELECT s.channel, s.author, s.programme, v.copy_json,
+               SELECT s.channel, s.author, s.programme, s.state, v.copy_json,
+                      coalesce(s.track_segment_id, s.voice_segment_id) AS reserved_segment,
                       json_extract(v.copy_json, '$.request_id') AS request_id
                FROM active CROSS JOIN radio_scripts s ON s.rowid=active.id
                CROSS JOIN radio_script_versions v USING(script_id,revision)
@@ -1458,11 +1460,15 @@ class ScriptDesk:
                                      WHERE f.script_id=s.script_id AND f.revision=1) >= ?7)""",
             (channel, State.REVIEW, State.CHANGES, SegmentStatus.QUEUED, only, include_queued, submitted_since),
         )
-        return {row["request_id"] for row in rows if self._current(row, now)}
+        skipped = frozenset(view.skipped)
+        return {row["request_id"] for row in rows
+                if not (row["state"] == State.QUEUED and row["reserved_segment"] in skipped)
+                and self._current(row, now, view=view)}
 
     def has_reserved_request(self, channel: str, now: float, *, include_queued: bool = True,
-                             submitted_since: float | None = None) -> bool:
-        ids = self.reserved_requests(channel, now, include_queued=include_queued, submitted_since=submitted_since)
+                             submitted_since: float | None = None, view: PanelQueue = LIVE_QUEUE) -> bool:
+        ids = self.reserved_requests(channel, now, include_queued=include_queued,
+                                     submitted_since=submitted_since, view=view)
         return any(self._request_pending(rid) for rid in ids)
 
     def check_request_available(self, channel: str, request_id: str, now: float):

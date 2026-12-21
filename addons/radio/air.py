@@ -1415,12 +1415,12 @@ class AirEngine:
         return bool(request and request["channel"] == ch.id and request["status"] == RequestStatus.PENDING)
 
     def listener_has_priority(self, ch: ChannelConfig, now: float, *, for_fill: bool = False,
-                              needs_reply: bool = False) -> bool:
+                              needs_reply: bool = False, view: PanelQueue = LIVE_QUEUE) -> bool:
         """Keep the whole inbox visible. Only active work can hold this show's airtime."""
         def pending_since(since=None):
             if needs_reply:
                 return self.store.count_pending_requests(ch.id, since=since) > 0
-            return self.store.has_pending_listener_request(ch.id, since=since)
+            return self.store.has_pending_listener_request(ch.id, since=since, excluding=view.skipped if since is not None else ())
 
         pending = pending_since()
         if not pending or not ch.shows:
@@ -1440,7 +1440,7 @@ class AirEngine:
             return True
         # The host may take an earlier request into review before any
         # reply segment exists. The reservation ends with its programme.
-        return self.scripts.has_reserved_request(ch.id, now, include_queued=not needs_reply)
+        return self.scripts.has_reserved_request(ch.id, now, include_queued=not needs_reply, view=view)
 
     def _covered_handover(self, ch, row, current, now):
         """A host who has spoken in the closing window can leave the remaining cut to the station."""
@@ -4039,7 +4039,7 @@ class AirEngine:
         return bool(st.timed_minutes) and self._recent_notices(ch, st, now) is None
 
     def _review_waits_for_notice(self, ch: ChannelConfig, st: StationConfig, question: dict,
-                                 now: float, lead: float) -> bool:
+                                 now: float, lead: float, *, observe: bool = False) -> bool:
         # Resting notices leave the mic quiet, but do not end a private invitation.
         # The caller rechecks the original preparation deadline on every cut.
         reel = self.breaks
@@ -4049,9 +4049,9 @@ class AirEngine:
         if not ask or ask["state"] != AskState.OPEN or not ask["reply_review_id"]:
             return False
         # A notice can become eligible again too late to fit before the cut.
-        resting = self._recent_notices(ch, st, now) or set()
+        resting = self._recent_notices(ch, st, now, observe=observe) or set()
         found = False
-        for clip in reel.notices(ch.id, now, st.tz()):
+        for clip in reel.notices(ch.id, now, st.tz(), observe=observe):
             found = True
             if clip.filename not in resting and clip.duration <= lead:
                 return False

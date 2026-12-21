@@ -15,7 +15,7 @@ import {
   type SlackGuestGrant,
   type SlackGuests,
 } from './slack-guests-wire'
-import { SLACK_GUEST_WORDS as words, slackGuestFailureWords } from './slack-guests-words'
+import { SLACK_GUEST_WORDS as words, slackGuestFailureWords, type SlackGuestAct } from './slack-guests-words'
 
 export interface SlackGuestsCardProps {
   readonly keeperName: string
@@ -38,6 +38,10 @@ type Busy =
 function isMoot(error: ApiError): boolean {
   return error.kind === 'aborted' || error.kind === 'epoch_stale'
 }
+
+const invitationReference = (id: string) => html`
+  <div className="kp-wrap-text">${words.invitationId} <span className="mono">${id}</span></div>
+`
 
 export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElement {
   return html`<${OwnerPanel} key=${JSON.stringify([sessionEpoch.value, keeperName])} keeperName=${keeperName} />`
@@ -83,6 +87,18 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
     return () => clearTimeout(timer)
   }, [code])
 
+  const mutationFailed = (action: Exclude<SlackGuestAct, 'read'>, error: ApiError) => {
+    if (isMoot(error)) return
+    const message = slackGuestFailureWords(action, error)
+    if (error.kind === 'unauthorized') {
+      setCode(null)
+      setConfirming(null)
+      setRead({ kind: 'failed', words: message })
+      return
+    }
+    setBanner(message)
+  }
+
   const takeCode = async () => {
     if (busy !== null) return
     const startEpoch = currentSessionEpoch()
@@ -103,8 +119,8 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
           return { kind: 'loaded', guests: { ...current.guests, invitations: [invitation, ...older] } }
         })
       }
-    } else if (!isMoot(res.error)) {
-      setBanner(slackGuestFailureWords('code', res.error))
+    } else {
+      mutationFailed('code', res.error)
       if (res.error.kind === 'forbidden') void reload()
     }
   }
@@ -133,7 +149,7 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
     if (!mountedRef.current || !isEpochCurrent(epoch)) return
     setBusy(null)
     if (res.ok) window.location.assign(res.value)
-    else if (!isMoot(res.error)) setBanner(slackGuestFailureWords('register', res.error))
+    else mutationFailed('register', res.error)
   }
 
   const remove = async (target: Removal) => {
@@ -153,8 +169,7 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
       void reload()
       return
     }
-    if (isMoot(res.error)) return
-    setBanner(slackGuestFailureWords(target.kind, res.error))
+    mutationFailed(target.kind, res.error)
     if (res.error.kind === 'not_found' || res.error.kind === 'forbidden') void reload()
   }
 
@@ -167,6 +182,7 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
     return active
       ? html`
           <div className="ap-inline-panel ap-inline-panel--err" data-testid=${`slack-guest-${kind}-confirm`}>
+            ${withdrawing && invitationReference(id)}
             <span>${withdrawing ? words.withdrawWarning : words.revokeWarning}</span>
             <div className="ap-acct-actions">
               <button type="button" className="btn-primary ap-danger-solid" data-action=${`confirm-${kind}`}
@@ -211,6 +227,7 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
       <div className="ap-acct-row-split">
         <div className="kp-wrap-text">
           ${code?.invitation?.invitationId === invitationId && html`<strong>${words.newest}</strong>`}
+          ${invitationReference(invitationId)}
           <div>${words.issued} <time dateTime=${new Date(issuedAtMs).toISOString()}>${new Date(issuedAtMs).toLocaleString()}</time></div>
           <div>${words.expires} <time dateTime=${new Date(expiresAtMs).toISOString()}>${new Date(expiresAtMs).toLocaleString()}</time></div>
         </div>
@@ -261,13 +278,14 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
         </div>
         ${code && html`
           <div className="kp-wrap-text" data-testid="slack-guest-code">
-            <code className="mono">${code.code}</code>
+            <div>${words.code} <code className="mono">${code.code}</code></div>
             <div className="ap-acct-actions">
               <button type="button" className="btn-ghost" data-action="copy-code" disabled=${busy !== null}
                 onClick=${() => { void copyCode() }}>${words.copy}</button>
               <button type="button" className="btn-ghost" data-action="hide-code"
                 onClick=${() => setCode(null)}>${words.hide}</button>
             </div>
+            ${code.invitation && invitationReference(code.invitation.invitationId)}
             <p className="kp-roster-sub kp-wrap-text">${words.codeUntil(new Date(code.expiresAtMs).toLocaleString())}</p>
             <p className="kp-roster-sub kp-wrap-text">${words.codeWarning}</p>
           </div>

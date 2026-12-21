@@ -212,6 +212,62 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     expect(sent.filter(s => s.method === 'DELETE')).toHaveLength(0)
   })
 
+  it('identifies the issued invitation among equal times after hiding the code and reloading', async () => {
+    const other = { ...pending, invitation_id: 'another-invitation' }
+    const invitations = [other]
+    const { sent } = guestServer({
+      invitations,
+      code: () => {
+        invitations.push(pending)
+        return jsonResp(issued)
+      },
+      withdraw: () => {
+        invitations.pop()
+        return new Response(null, { status: 204 })
+      },
+    })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await view.findByTestId('slack-invitation')
+    fireEvent.click(button(view.container, 'take-code')!)
+    const panel = await view.findByTestId('slack-guest-code')
+    expect(panel.textContent).toContain(issued.invitation_id)
+    expect(panel.querySelector('code')?.textContent).toBe(issued.code)
+    fireEvent.click(button(panel, 'hide-code')!)
+    fireEvent.click(button(view.container, 'reload')!)
+    const target = (await view.findByText(issued.invitation_id)).closest('li')!
+    expect(view.getByText(other.invitation_id).closest('li')).not.toBe(target)
+    expect(view.container.textContent).not.toContain(issued.code)
+    fireEvent.click(button(target, 'withdraw')!)
+    const confirmation = view.getByTestId('slack-guest-withdraw-confirm')
+    expect(confirmation.textContent).toContain(issued.invitation_id)
+    fireEvent.click(button(confirmation, 'confirm-withdraw')!)
+    expect((await view.findByTestId('slack-invitation')).textContent).toContain(other.invitation_id)
+    expect(sent.filter(s => s.method === 'DELETE').map(s => s.url))
+      .toEqual([`${SLACK_GUEST_CODES_PATH}/${issued.invitation_id}?keeper=sangsu`])
+  })
+
+  it.each(['withdraw', 'take-code'])('drops the revealed code and owner controls on a 401 during %s', async action => {
+    const unauthorized = () => jsonResp({ error: 'unauthorized' }, 401)
+    const { sent } = guestServer({
+      grants: [PERSON],
+      code: vi.fn(unauthorized).mockReturnValueOnce(jsonResp(issued)),
+      withdraw: unauthorized,
+    })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await view.findByText('Slack 손님 (1)')
+    fireEvent.click(button(view.container, 'take-code')!)
+    await view.findByTestId('slack-guest-code')
+    fireEvent.click(button(view.container, action)!)
+    if (action === 'withdraw') fireEvent.click(button(view.container, 'confirm-withdraw')!)
+    await view.findByTestId('slack-guest-read-failed')
+    expect(view.container.textContent).not.toContain(issued.code)
+    expect(view.queryByTestId('slack-guest-code-panel')).toBeNull()
+    expect(view.queryByTestId('slack-invitation')).toBeNull()
+    expect(view.queryByTestId('slack-guest-withdraw-confirm')).toBeNull()
+    expect(button(view.container, 'revoke')).toBeNull()
+    expect(sent.filter(s => s.method === 'GET')).toHaveLength(1)
+  })
+
   it('reads the resulting grant when redemption won the race', async () => {
     const invitations = [pending]
     const grants: Array<typeof PERSON> = []

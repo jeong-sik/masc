@@ -5,6 +5,8 @@ export const SLACK_GUEST_WORDS = Object.freeze({
   title: 'Slack 손님',
   lead: '이 Keeper의 Slack 앱은 주인과 초대 코드를 사용한 손님에게만 답합니다.',
   invitations: '아직 쓰지 않은 초대',
+  invitationId: '초대 관리 ID',
+  code: '초대 코드',
   issued: '발급',
   expires: '만료',
   newest: '방금 만든 코드',

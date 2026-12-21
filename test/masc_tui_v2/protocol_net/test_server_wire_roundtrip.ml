@@ -2900,6 +2900,17 @@ let test_declared_keepers_roster_roundtrip () =
     | `String "declaration_invalid" -> `String "DECLARATION_INVALID"
     | other -> other
   in
+  let declared_member name preparation_requirements =
+    `Assoc
+      [ "name", `String name
+      ; ( "observation"
+        , `Assoc
+            [ "__typename", `String "KeeperRosterDeclared"
+            ; "preparationRequirements", `List preparation_requirements
+            ; "candleBalanceMilli", `Null
+            ] )
+      ]
+  in
   let declared_row name requirements =
     let rest =
       Declared.to_json
@@ -2908,20 +2919,10 @@ let test_declared_keepers_roster_roundtrip () =
         ; requirements
         }
     in
-    let reqs =
+    declared_member name
       Yojson.Safe.Util.(
         rest |> member "preparation_requirements" |> to_list
         |> List.map gql_req_of_rest)
-    in
-    `Assoc
-      [ "name", `String name
-      ; ( "observation"
-        , `Assoc
-            [ "__typename", `String "KeeperRosterDeclared"
-            ; "preparationRequirements", `List reqs
-            ; "candleBalanceMilli", `Null
-            ] )
-      ]
   in
   let imp =
     declared_row "imp" [ Declared.Runtime_check_required; Declared.Sandbox_check_required ]
@@ -2972,14 +2973,7 @@ let test_declared_keepers_roster_roundtrip () =
         _ ) ->
       Alcotest.fail "the named read is not the declaration row"
   | Error e -> Alcotest.fail ("named row decode failed: " ^ e));
-  let unknown =
-    match imp with
-    | `Assoc fields ->
-        `Assoc
-          (("preparationRequirements", `List [ `String "PRAY" ])
-          :: List.remove_assoc "preparationRequirements" fields)
-    | other -> other
-  in
+  let unknown = declared_member "imp" [ `String "PRAY" ] in
   match Wire_fleet.decode_keepers_roster ~observed_at (roster [ unknown ]) with
   | Ok _ -> Alcotest.fail "an unknown requirement was accepted"
   | Error _ -> ()

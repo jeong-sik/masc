@@ -33,6 +33,22 @@ let storage_step_to_string = function
   | Save_step Patchbay_toml.Write_patch_file -> "could not write the patch file"
   | Remove_patch_file -> "could not remove the patch file"
 
+let storage_failure_reason ~via ~(caller : Patchbay_toml.caller)
+    ~(outcome : [ `Saved | `Deleted ]) (failure : storage_failure) =
+  Log.Keeper.warn "patchbay_patch_store: %s storage failure patch=%s step=%s: %s"
+    via failure.patch_id
+    (storage_step_to_string failure.step)
+    failure.detail;
+  let sentence =
+    Printf.sprintf "the server %s, so patch '%s' was not %s"
+      (storage_step_to_string failure.step)
+      failure.patch_id
+      (match outcome with `Saved -> "saved" | `Deleted -> "deleted")
+  in
+  match caller with
+  | Patchbay_toml.Operator _ -> sentence ^ ": " ^ failure.detail
+  | Patchbay_toml.Person _ | Patchbay_toml.Service -> sentence
+
 (* ------------------------------------------------------------------------- *)
 (* Config root and file loading                                              *)
 (* ------------------------------------------------------------------------- *)

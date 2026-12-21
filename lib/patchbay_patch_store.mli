@@ -15,10 +15,6 @@ type storage_step =
   | Save_step of Patchbay_toml.storage_step
   | Remove_patch_file
 
-val storage_step_to_string : storage_step -> string
-(** The step as a writer reads it after "the server", e.g.
-    ["could not lock the patches directory"]. It names no path. *)
-
 (** [detail] is the system error. It can name host paths, so only the
     operator reads it. *)
 type storage_failure = {
@@ -26,6 +22,17 @@ type storage_failure = {
   patch_id : string;
   detail : string;
 }
+
+val storage_failure_reason :
+  via:string ->
+  caller:Patchbay_toml.caller ->
+  outcome:[ `Saved | `Deleted ] ->
+  storage_failure ->
+  string
+(** The answer a writer reads. The step and the patch id make the sentence,
+    e.g. ["the server could not lock the patches directory, so patch 'p' was
+    not saved"]. Only an [Operator] also reads the detail. The detail goes
+    to the server log once, with [via], the field or tool that wrote. *)
 
 val config_root_of : Workspace_utils.config -> string
 (** The workspace's config root, as

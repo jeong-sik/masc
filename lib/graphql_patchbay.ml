@@ -1732,25 +1732,6 @@ let sanitize_host_paths ~base_path ~config_root ~access text =
         replace_substring ~needle ~replacement acc)
       text roots
 
-(* The answer a writer reads. A writer who is not the operator reads a
-   sentence built from the step and the patch id only. The detail goes to
-   the operator and to the server log once. *)
-let storage_failure_reason ~mutation ~(caller : Patchbay_toml.caller)
-    ~(outcome : [ `Saved | `Deleted ]) (failure : Patch_store.storage_failure) =
-  Log.Keeper.warn "graphql_patchbay: %s storage failure patch=%s step=%s: %s"
-    mutation failure.patch_id
-    (Patch_store.storage_step_to_string failure.step)
-    failure.detail;
-  let sentence =
-    Printf.sprintf "the server %s, so patch '%s' was not %s"
-      (Patch_store.storage_step_to_string failure.step)
-      failure.patch_id
-      (match outcome with `Saved -> "saved" | `Deleted -> "deleted")
-  in
-  match caller with
-  | Patchbay_toml.Operator _ -> sentence ^ ": " ^ failure.detail
-  | Patchbay_toml.Person _ | Patchbay_toml.Service -> sentence
-
 let sanitize_refused ~base_path ~config_root ~access ~dir_label
     (item : refused_file_view) : refused_file_view =
   if is_operator_access access then item
@@ -5106,7 +5087,7 @@ let make_fields (type ctx)
                     save_patch_as_already_exists taken_id
                 | Save_patch_storage_failure failure ->
                     save_patch_as_storage_failure
-                      (storage_failure_reason ~mutation:"savePatch" ~caller
+                      (Patch_store.storage_failure_reason ~via:"savePatch" ~caller
                          ~outcome:`Saved failure)))
     ; Schema.io_field "deletePatch"
         ~typ:(Schema.non_null delete_patch_result_typ)
@@ -5132,7 +5113,7 @@ let make_fields (type ctx)
                     delete_patch_as_validation_failure reason
                 | Delete_patch_storage_failure failure ->
                     delete_patch_as_storage_failure
-                      (storage_failure_reason ~mutation:"deletePatch" ~caller
+                      (Patch_store.storage_failure_reason ~via:"deletePatch" ~caller
                          ~outcome:`Deleted failure)))
     ; Schema.io_field "saveKeeperGroup"
         ~typ:(Schema.non_null save_keeper_group_result_typ)

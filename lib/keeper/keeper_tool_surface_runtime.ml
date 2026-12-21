@@ -1561,8 +1561,7 @@ module Make (Gate : GATE) = struct
                              ~content
                              ~blocks
                              ~mention_user_ids
-                             ()
-                           |> Result.map (fun () -> None))
+                             ())
                         (validated_token ()))
                  | _ :: _ ->
                    (* The approved blocks are the whole message, mentions and
@@ -1612,6 +1611,13 @@ module Make (Gate : GATE) = struct
                     ~effect_disposition:(Keeper_chat_slack.effect_disposition send_error)
                     (Keeper_chat_slack.keeper_reason send_error)
                 | Ok (Ok message_id) ->
+                  (* A top-level chat.postMessage opens its own thread.
+                     An upload returns file IDs, never a thread root. *)
+                  let thread_ts =
+                    match thread_ts, files with
+                    | None, Keeper_surface_post.Slack_text_only -> message_id
+                    | Some _, _ | None, Slack_files _ -> thread_ts
+                  in
                   let sent =
                     List.map (fun (file : Slack_rest_client.upload_file_spec) ->
                       Keeper_chat_blocks.sent_file ~name:file.filename ~mime_type:file.content_type
@@ -1634,7 +1640,7 @@ module Make (Gate : GATE) = struct
                            | Keeper_surface_post.Slack_text_only -> []
                            | Slack_files (first, other) -> first :: other
                          in
-                         match Slack_block_text.document blocks, sent with
+                         match Keeper_chat_slack.posted_document blocks, sent with
                          | "", _ -> Keeper_chat_blocks.with_sent_files ~attachment_ids content sent
                          | document, [] -> Some (Keeper_chat_blocks.parse_text_to_blocks document)
                          | document, _ :: _ ->

@@ -142,9 +142,12 @@ let table item =
     if List.exists (fun row -> List.length row <> columns) body then None
     else
       let line cells = "| " ^ String.concat " | " (List.map escape_cell cells) ^ " |" in
-      let caption = Option.to_list (string "caption" item) in
-      Some (String.concat "\n" (caption @ [line head; line (List.map (fun _ -> "---") head)]
-                                @ List.map line body))
+      let separator = line (List.map (fun _ -> "---") head) in
+      let table = String.concat "\n" (line head :: separator :: List.map line body) in
+      (* A pipe table starts a new paragraph after its caption. *)
+      (match Option.bind (string "caption" item) nonempty with
+       | None -> Some table
+       | Some caption -> Some (caption ^ "\n\n" ^ table))
   | _ -> None
 
 let figure item =
@@ -187,13 +190,4 @@ let document blocks =
   List.concat_map parts blocks |> List.filter (fun text -> String.trim text <> "")
   |> String.concat "\n\n"
 
-let message ~text item =
-  (* Control redemption and mention admission use whole authored text.
-     An element label must never become a standalone command. *)
-  let blocks = list "blocks" item in
-  match List.filter_map figure blocks with
-    | [] -> text
-    | details ->
-      let figures = String.concat "\n\n" details in
-      if text = "" || String.equal text figures then figures
-      else text ^ "\n\n" ^ figures
+let figures item = List.filter_map figure (list "blocks" item)

@@ -440,7 +440,7 @@ let tell publication =
 
 (* Only the zone writes through [t.log], so [head] is the head of the published
    snapshot. *)
-let in_zone t draft store_writer log_writer head settlement =
+let in_zone t draft store_writer log_writer head settlement ~before_write ~finish =
   let published = Atomic.get t.current in
   (* A reduction that this entry gives up blocks its subject before the record
      is read, so the record cannot spend what the reduction was about. *)
@@ -503,6 +503,9 @@ let in_zone t draft store_writer log_writer head settlement =
         { S.previous_record_hash = R.head_hash head; intended_next_record_digest = record_hash; change })
       high_water
   in
+  (* Only the writer consults a live condition. No part of this record
+     has reached either file, even when a prior settlement needed I/O. *)
+  before_write @@ fun () ->
   let* () =
     match intent with
     | None -> Ok ()
@@ -540,7 +543,7 @@ let in_zone t draft store_writer log_writer head settlement =
       write_entry t store_writer (S.Committed { record_hash }) ~not_written:(fun error ->
         Answer_not_written { record_hash; error })
   in
-  Ok (snapshot, record_hash)
+  Ok (finish snapshot record_hash)
 ;;
 
 (* The zone of the store, and inside it the zone of the log. *)
@@ -555,18 +558,18 @@ let in_both_zones ~store ~log f =
   | Error stop -> Error (Store_stopped stop)
 ;;
 
-let commit t draft =
+let commit_with t draft ~before_write =
   let result =
     in_both_zones ~store:t.store ~log:t.log (fun store_writer (_ : S.State.t) log_writer head ->
       let* settled = entered_to_add (H.settle_on_entry (Atomic.get t.probe)) in
-      let* snapshot, record_hash = in_zone t draft store_writer log_writer head settled in
-      Ok { snapshot; record_hash; settled })
+      in_zone t draft store_writer log_writer head settled ~before_write
+        ~finish:(fun snapshot record_hash -> { snapshot; record_hash; settled }))
   in
   (* A caller that answers a person gives [error_to_string], which leaves the
      reason of a failure out. The operator reads it here, written once, after
      both zones are left. *)
   (match result with
-   | Ok (_ : committed) -> ()
+   | Ok _ -> ()
    | Error error ->
      (match cause error with
       | Refusal -> ()
@@ -575,6 +578,15 @@ let commit t draft =
           "a record was not committed to the authorization zone: %s"
           (error_detail error)));
   result
+;;
+
+let unconditional write = write ()
+
+let commit t draft = commit_with t draft ~before_write:unconditional
+
+let commit_if t ~guard draft =
+  commit_with t draft ~before_write:(fun write ->
+    if guard () then Result.map Option.some (write ()) else Ok None)
 ;;
 
 (* The handles are the caller's, and the log they show holds no record, so the
@@ -595,9 +607,8 @@ let install ~now_ms ~log ~store draft =
         ; probe = Atomic.make replay.probe
         }
       in
-      let* snapshot, record_hash =
-        in_zone t draft store_writer log_writer head (abort_settlement aborted)
-      in
-      Ok { snapshot; record_hash; aborted })
+      in_zone t draft store_writer log_writer head (abort_settlement aborted)
+        ~before_write:unconditional
+        ~finish:(fun snapshot record_hash -> { snapshot; record_hash; aborted }))
     else Error (Log_holds_records { next_seq = R.next_seq head }))
 ;;

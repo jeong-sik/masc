@@ -39,6 +39,8 @@ type t =
   { login : Login_routes.t
   ; slack : slack option
   ; installation : Authz_types.Engine_name.t -> Oidc_login_transaction.Slack_link.installation option
+        (** A nonblocking read of the Keeper's verified app and workspace.
+            Also called under the writer locks. [None] if unavailable. *)
   ; codes : Slack_account.Link_codes.store
         (** The one-time link codes, the same store in the whole server
             process: this module issues them, and the Slack gateway redeems

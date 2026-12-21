@@ -153,16 +153,23 @@ let link
   let* (_ : Authz_types.Slack_link_id.t) =
     match taken.return_to with
     | Transaction.Slack_link.Keeper (engine_name, expected) ->
-      let* () =
+      let installation_matches () =
         match installation engine_name with
-        | Some (current : Transaction.Slack_link.installation)
-          when String.equal current.app_id expected.app_id
-               && Authz_types.Slack_team_id.equal current.team_id expected.team_id ->
-          check (Authz_types.Slack_team_id.equal expected.team_id (Oidc_slack.team_id identity))
-            Workspace_differs
-        | Some _ | None -> Error Installation_changed
+        | Some (current : Transaction.Slack_link.installation) ->
+          String.equal current.app_id expected.app_id
+          && Authz_types.Slack_team_id.equal current.team_id expected.team_id
+        | None -> false
       in
-      record (Authz_slack_link.register_owner zone ~person:taken.person ~engine_name ~draw identity)
+      let* () = check (installation_matches ()) Installation_changed in
+      let* () =
+        check (Authz_types.Slack_team_id.equal expected.team_id (Oidc_slack.team_id identity))
+          Workspace_differs
+      in
+      let* registered =
+        record (Authz_slack_link.register_owner zone ~person:taken.person ~engine_name
+                  ~installation_matches ~draw identity)
+      in
+      Option.to_result ~none:Installation_changed registered
     | Transaction.Slack_link.Page | Transaction.Slack_link.Dashboard ->
       record (Authz_slack_link.link zone ~person:taken.person ~draw (Slack_account.of_id_token identity))
   in

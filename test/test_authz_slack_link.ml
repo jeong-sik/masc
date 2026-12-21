@@ -365,8 +365,11 @@ let registration_cannot_disappear_on_restore () =
     get (Authz_keeper.register_operator t.zone ~author:Author.Local_operator engine_name);
     ignore (link t ~person:t.admin);
     let before = read_file t.log_path in
-    ignore (get (Sl.register_owner t.zone ~person:t.admin ~engine_name ~draw:(drawing [])
-      (identity alice_account)));
+    let registration =
+      get (Sl.register_owner t.zone ~person:t.admin ~engine_name
+        ~installation_matches:(Fun.const true) ~draw:(drawing []) (identity alice_account))
+    in
+    Alcotest.(check bool) "registered" true (Option.is_some registration);
     let after = reopen t in
     Alcotest.(check bool) "registered after restart" true
       (Option.is_some (Authz_state.slack_owner (Z.snapshot after.zone).state engine_name));
@@ -399,7 +402,8 @@ let a_blocked_link_acts_as_nobody () =
     Alcotest.(check string) "blocked" (refused (Sl.Link_revocation_pending t.admin)) (acts t);
     let engine_name = get (Engine_name.of_string "luna") in
     get (Authz_keeper.register_operator t.zone ~author:Author.Local_operator engine_name);
-    (match Sl.register_owner t.zone ~person:t.admin ~engine_name ~draw:(drawing []) (identity alice_account) with
+    (match Sl.register_owner t.zone ~person:t.admin ~engine_name
+       ~installation_matches:(Fun.const true) ~draw:(drawing []) (identity alice_account) with
      | Error (Sl.Commit_failed (Z.Refused (Authz_state.Revocation_pending (Subject.Slack_link id))))
        when Slack_link_id.equal link_id id -> ()
      | Ok _ | Error _ -> Alcotest.fail "pending unlink must block owner registration");

@@ -89,7 +89,9 @@ type opened =
     during the exchange writes no link. An ordinary link refuses a
     duplicate. A Keeper registration may reuse this person's own live
     link after the dedicated sign-in. The zone checks the manager and
-    first-owner constraints again while committing the record.
+    first-owner constraints again while committing the record. It checks
+    [installation] again just before the first write, so this lookup must
+    be a local read without blocking, yielding or taking locks.
 
     [browser] is the person whose session cookie came with the callback, if
     one came and acts; another person is {!Browser_of_another}. Slack sends

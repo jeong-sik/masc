@@ -168,6 +168,14 @@ let test_startup_error_still_offline_with_reason () =
 let test_a_startup_failure_refuses_keeper_app_tokens () =
   with_apps [ "sol", Slack_apps.Starting { bot_token = "xoxb-sol" } ] (fun () ->
     open_sol ();
+    let open_bot () = Option.is_some (Slack_apps.open_keeper_bot ~keeper_name:"sol") in
+    check bool "verified bot is available" true (open_bot ());
+    Env_config_slack.configure_connector Env_config_slack.Disabled;
+    check bool "disabled connector hides the open bot" false (open_bot ());
+    Env_config_slack.configure_connector (Env_config_slack.Invalid_configuration "invalid fixture");
+    check bool "invalid configuration hides the open bot" false (open_bot ());
+    Env_config_slack.configure_connector Env_config_slack.Enabled;
+    check bool "the same bot is available again" true (open_bot ());
     check (result string string) "an open app gives its token" (Ok "xoxb-sol")
       (Slack_apps.bot_token_for ~keeper_name:"sol"
        |> Result.map_error Slack_app.token_error_to_string);
@@ -179,8 +187,7 @@ let test_a_startup_failure_refuses_keeper_app_tokens () =
      | Ok _ -> fail "a startup failure gave out a Keeper app's token"
      | Error (Slack_app.Slack_disabled | Slack_app.App_unreachable _) ->
        fail "expected Slack_config_invalid");
-    check bool "and no open bot is read" true
-      (Option.is_none (Slack_apps.open_keeper_bot ~keeper_name:"sol")))
+    check bool "a startup error hides the open bot" false (open_bot ()))
 ;;
 
 (* A startup error decides availability, so a change of it tells readers and a

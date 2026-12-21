@@ -226,10 +226,15 @@ let validate_request ~(dialect : Capabilities.images_api_dialect) (req : request
     in
     let* () =
       match dialect, non_blank_opt req.negative_prompt with
-      (* xAI reports a negative prompt in ignored_options instead. *)
-      | (Capabilities.Gemini_imagen_predict | Capabilities.Xai_images_v1), _ -> Ok ()
-      | (Capabilities.Openai_images_v1 | Capabilities.Zai_images_v4), None -> Ok ()
-      | ((Capabilities.Openai_images_v1 | Capabilities.Zai_images_v4) as d), Some _ ->
+      | Capabilities.Gemini_imagen_predict, _ -> Ok ()
+      | ( ( Capabilities.Openai_images_v1
+          | Capabilities.Zai_images_v4
+          | Capabilities.Xai_images_v1 )
+        , None ) -> Ok ()
+      | ( ( ( Capabilities.Openai_images_v1
+            | Capabilities.Zai_images_v4
+            | Capabilities.Xai_images_v1 ) as d )
+        , Some _ ) ->
         Error
           (Printf.sprintf
              "%s does not support negative_prompt"

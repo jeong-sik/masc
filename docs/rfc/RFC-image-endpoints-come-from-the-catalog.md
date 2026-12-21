@@ -147,7 +147,7 @@ sibling_targets(rt):
 |---|---|
 | 기본 경로 | base 가 `/v1` 로 끝나면 `/images/generations`, 아니면 `/v1/images/generations`(OpenAI 와 같다) |
 | 본문 | `model`, `prompt`, `n`(있을 때), `aspect_ratio`(있을 때), `response_format = "b64_json"` |
-| 지원하지 않음 | `size`, `quality`, `output_format`, `negative_prompt` 는 보내지 않고 `ignored_options` 로 돌려준다 |
+| 지원하지 않음 | `size`, `quality`, `output_format` 는 보내지 않고 `ignored_options` 로 돌려준다. `negative_prompt` 는 `openai_images_v1`·`zai_images_v4` 처럼 거절한다 |
 | 응답 | `parse_openai_or_zai_data` 를 그대로 쓴다. `b64_json` 과 `mime_type` 을 읽는다 |
 
 - `response_format` 을 `b64_json` 으로 고정하는 이유: 기본값 `url` 은 임시 URL 이라 한 번 더 내려받아야 하고, 그 사이에 만료될 수 있다.

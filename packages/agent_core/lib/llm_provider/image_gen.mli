@@ -96,8 +96,8 @@ val request_url
 (** Pure JSON request body serializer. Fails closed with [Error] on blank
     prompts, non-positive counts, unrecognized [output_format], or a non-blank
     [negative_prompt] targeting a dialect that cannot honor negative prompts
-    ([Openai_images_v1], [Zai_images_v4]). [Xai_images_v1] asks for
-    [b64_json] and reports a negative prompt in [ignored_options] instead. *)
+    ([Openai_images_v1], [Zai_images_v4], [Xai_images_v1]). [Xai_images_v1]
+    asks for [b64_json]. *)
 val build_request_body
   :  dialect:Capabilities.images_api_dialect
   -> config:Provider_config.t

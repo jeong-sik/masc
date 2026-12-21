@@ -1315,9 +1315,15 @@ let test_image_gen_dialects_pure () =
     "xai_images_v1 unsupported options"
     [ "size"; "quality"; "output_format"; "negative_prompt" ]
     (Image_gen.unsupported_options ~dialect:Cap.Xai_images_v1 full_req);
-  (* xAI is sent what it takes and asked for base64, never a temporary url;
-     a negative prompt is ignored there, not refused. *)
-  (match Image_gen.build_request_body ~dialect:Cap.Xai_images_v1 ~config:xai_cfg full_req with
+  check
+    bool
+    "negative_prompt rejected on xai_images_v1"
+    true
+    (Result.is_error
+       (Image_gen.build_request_body ~dialect:Cap.Xai_images_v1 ~config:xai_cfg full_req));
+  (* xAI is sent what it takes and asked for base64, never a temporary url. *)
+  let xai_req = { full_req with Image_gen.negative_prompt = None } in
+  (match Image_gen.build_request_body ~dialect:Cap.Xai_images_v1 ~config:xai_cfg xai_req with
    | Error e -> fail ("xai body: " ^ e)
    | Ok body ->
      check

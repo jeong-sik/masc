@@ -68,12 +68,10 @@ let () =
   let cycles = int_of_string Sys.argv.(3) in
   Eio_main.run
   @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let dir = Filename.temp_dir "bench_schedule_ledger" "" in
+  Masc_test_deps.with_scratch_workspace ~fs:(Eio.Stdenv.fs env)
+  @@ fun config ->
   Eio.Switch.run
   @@ fun sw ->
-  Eio.Switch.on_release sw (fun () -> Masc_test_deps.cleanup_test_workspace dir);
-  let config = Workspace_core.default_config dir in
   ignore (Workspace_core.init config ~agent_name:(Some "bench"));
   let request =
     match

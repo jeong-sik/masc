@@ -205,6 +205,21 @@ let with_workspace root f =
     Fun.protect ~finally:Config_dir_resolver.reset f)
 ;;
 
+(* Standalone probes can also exercise code that reads the process workspace
+   or filesystem. Run one such scope at a time per process. Use
+   [Workspace.with_scratch_config] directly for independent parallel work. *)
+let with_scratch_workspace ~fs f =
+  let restore =
+    match Fs_compat.get_fs_opt () with
+    | None -> Fs_compat.clear_fs
+    | Some previous -> fun () -> Fs_compat.set_fs previous
+  in
+  Fs_compat.set_fs fs;
+  Fun.protect ~finally:restore (fun () ->
+    Masc.Workspace.with_scratch_config ~fs (fun config ->
+      with_workspace config.base_path (fun () -> f config)))
+;;
+
 (* Makes [root] the workspace this process has adopted and keeps it, the way a
    masc command does once at startup. A test executable that works in one
    workspace from start to end says so here; a test that must give the choice

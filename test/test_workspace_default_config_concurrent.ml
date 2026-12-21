@@ -121,10 +121,11 @@ let test_scratch_concurrent_cleanup () =
          Eio.Promise.resolve release ());
     check bool "raised callback cleaned up" false (Sys.file_exists (Option.get !root)))
 
-let test_scratch_replaced_before_cleanup () =
+let test_scratch_replaced_before_cleanup ~callback_fails () =
   with_cold_cache (fun ~first ~second ->
     let marker = ref None in
-    let replaced =
+    let exception Work_failed in
+    let reported =
       try
         in_scratch ~parent:first (fun config ->
           let path = config.base_path in
@@ -132,11 +133,14 @@ let test_scratch_replaced_before_cleanup () =
           Unix.mkdir path 0o700;
           let file = Filename.concat path "keep" in
           Out_channel.with_open_bin file (fun channel -> output_string channel "other");
-          marker := Some file);
+          marker := Some file;
+          if callback_fails then raise Work_failed);
         false
-      with Failure _ -> true
+      with
+      | Work_failed -> callback_fails
+      | Failure _ -> not callback_fails
     in
-    check bool "replacement reported" true replaced;
+    check bool "first failure reported" true reported;
     check string "replacement survived" "other"
       (In_channel.with_open_bin (Option.get !marker) In_channel.input_all))
 
@@ -182,7 +186,10 @@ let () =
             test_scratch_owns_its_files
         ; test_case "overlapping lifetimes and cleanup on error" `Quick
             test_scratch_concurrent_cleanup
-        ; test_case "replacement survives cleanup" `Quick test_scratch_replaced_before_cleanup
+        ; test_case "replacement survives cleanup" `Quick
+            (test_scratch_replaced_before_cleanup ~callback_fails:false)
+        ; test_case "cleanup cannot mask the callback failure" `Quick
+            (test_scratch_replaced_before_cleanup ~callback_fails:true)
         ; test_case "store creation failed" `Quick test_scratch_unavailable_store
         ; test_case "cleanup on cancellation" `Quick test_scratch_cancellation
         ] )

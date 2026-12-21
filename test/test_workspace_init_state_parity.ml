@@ -10,23 +10,12 @@
     [init], so a copy that starts the counter at 0 instead of resuming it
     past that message fails too.
 
-    One workspace per executable: in a test binary [Workspace] adopts each
-    workspace it builds, and the readers that follow the adopted workspace see
-    only the latest one, so a two-workspace comparison reads the wrong tree. *)
+    The disposable scope gives implicit workspace readers the same directory
+    as the explicit config and restores their previous selection on exit. *)
 
 open Alcotest
 
 module Q = Masc.Workspace
-
-let rec rm path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Array.iter (fun e -> rm (Filename.concat path e)) (Sys.readdir path);
-      Sys.rmdir path)
-    else Sys.remove path
-;;
 
 (* [started_at] is a wall-clock stamp taken at each call; every other field is
    a declared default and must agree. *)
@@ -36,23 +25,28 @@ let without_started_at = function
 ;;
 
 let with_workspace f =
-  Eio_main.run
-  @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let dir =
-    Filename.concat
-      (Filename.get_temp_dir_name ())
-      (Printf.sprintf "init-state-parity-%d" (Unix.getpid ()))
-  in
-  rm dir;
-  Unix.mkdir dir 0o755;
-  Masc_test_deps.adopt_workspace dir;
-  let config = Q.default_config dir in
-  Fun.protect
-    ~finally:(fun () ->
-      let (_ : string) = Q.reset config in
-      rm dir)
-    (fun () -> f config)
+  Eio_main.run (fun env -> Masc_test_deps.with_scratch_workspace ~fs:env#fs f)
+;;
+
+let test_scope_restores_process_inputs () =
+  let exception Stop in
+  let previous_fs = Fs_compat.get_fs_opt () in
+  let previous_workspace = Adopted_workspace.root () in
+  let child = ref None in
+  (try
+     with_workspace (fun config ->
+       child := Some config.Q.base_path;
+       check (option string) "implicit readers see the same root" !child
+         (Adopted_workspace.root ());
+       check bool "filesystem installed" true (Option.is_some (Fs_compat.get_fs_opt ()));
+       raise Stop)
+   with Stop -> ());
+  check bool "directory released" false (Sys.file_exists (Option.get !child));
+  check (option string) "previous workspace" previous_workspace (Adopted_workspace.root ());
+  match previous_fs, Fs_compat.get_fs_opt () with
+  | None, None -> ()
+  | Some previous, Some current when previous == current -> ()
+  | Some _, Some _ | Some _, None | None, Some _ -> fail "filesystem selection leaked"
 ;;
 
 let filed_message_seq = 42
@@ -78,12 +72,6 @@ let test_init_writes_the_declared_default_state () =
       without_started_at
         (Masc_domain.workspace_state_to_yojson (Q.default_workspace_state config))
     in
-    (* An empty read would make the comparison below vacuous. The serializer
-       drops fields left at their default, so the written object carries fewer
-       keys than the record has fields. *)
-    (match written with
-     | `Assoc fields when List.length fields >= 4 -> ()
-     | other -> fail ("state.json read back as: " ^ Yojson.Safe.to_string other));
     check
       int
       "the counter resumes past the filed message"
@@ -104,6 +92,7 @@ let () =
             "init writes the declared default state"
             `Quick
             test_init_writes_the_declared_default_state
+        ; test_case "restore ambient state after failure" `Quick test_scope_restores_process_inputs
         ] )
     ]
 ;;

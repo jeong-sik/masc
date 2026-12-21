@@ -39,8 +39,8 @@ type t =
   { base_path:string; config:Workspace.config; uid:Keeper_id.Uid.t
   ; database:Keeper_fork_store.t }
 
-let install ~sw ~base_path =
-  let config = Workspace.default_config base_path in
+let install ~sw (config : Workspace.config) =
+  let base_path = config.base_path in
   ignore (Workspace.init config ~agent_name:(Some keeper));
   let directory = Common.masc_dir_from_base_path ~base_path in
   let settings = Filename.concat directory "config" in
@@ -69,16 +69,15 @@ sandbox_image = "base"
 ;;
 
 let with_runtime ~port run =
-  let base_path = Filename.temp_dir "test-fork-" ".lab" in
-  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
-  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  Eio_main.run @@ fun env ->
+  Masc_test_deps.with_scratch_workspace ~fs:env#fs @@ fun config ->
+  Eio.Switch.run @@ fun sw ->
   Masc_test_deps.ensure_rng_initialized ();
   Masc_test_deps.init_eio_clock ~sw env;
-  Fs_compat.set_fs env#fs;
   Eio_context.set_env env;
   Eio_context.with_test_env ~net:env#net ~clock:env#clock ~mono_clock:env#mono_clock ~sw @@ fun () ->
-  runtime ~base_path ~port;
-  run ~sw ~base_path env
+  runtime ~base_path:config.base_path ~port;
+  run ~sw (install ~sw config) env
 ;;
 
 module D = Keeper_fork_dialogue

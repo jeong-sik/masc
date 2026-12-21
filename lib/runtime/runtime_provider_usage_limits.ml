@@ -184,6 +184,28 @@ let latest_spent_reset ~now ~applies = function
     List.fold_left latest (latest None first) rest
 ;;
 
+module Pool = Runtime_schema.Antigravity_pool
+
+(* /usage carries protocol bucket IDs. The displayed name and position
+   of a group can change between two readings. *)
+let bucket_pool (row : recorded) : Pool.t option =
+  if row.source <> Antigravity_usage_read || Option.is_none row.window.model_group
+  then None
+  else
+    let decode kind (pool : Pool.t) = if row.window.kind = kind then Some pool else None in
+    match row.window.limit_id with
+    | Some "3p-weekly" -> decode Seven_day Third_party
+    | Some "3p-5h" -> decode Five_hour Third_party
+    | Some "gemini-weekly" -> decode Seven_day Gemini
+    | Some "gemini-5h" -> decode Five_hour Gemini
+    | Some _ | None -> None
+;;
+
+let pool_reset ~now ~usage pool =
+  let applies row = bucket_pool row = Some pool in
+  latest_spent_reset ~now ~applies usage
+;;
+
 module Refusal = struct
   type t =
     | Spent_until of float

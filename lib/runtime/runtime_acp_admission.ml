@@ -1,25 +1,4 @@
-module Pool = Runtime_schema.Antigravity_pool
-module Usage = Runtime_provider_usage_window
-
-(* /usage carries protocol bucket IDs. The displayed name and position
-   of a group can change between two readings. *)
-let bucket_pool (row : Usage.recorded) : Pool.t option =
-  if row.source <> Usage.Antigravity_usage_read || Option.is_none row.window.model_group
-  then None
-  else
-    let decode kind (pool : Pool.t) = if row.window.kind = kind then Some pool else None in
-    match row.window.limit_id with
-    | Some "3p-weekly" -> decode Usage.Seven_day Third_party
-    | Some "3p-5h" -> decode Usage.Five_hour Third_party
-    | Some "gemini-weekly" -> decode Usage.Seven_day Gemini
-    | Some "gemini-5h" -> decode Usage.Five_hour Gemini
-    | Some _ | None -> None
-;;
-
-let pool_reset ~now ~usage pool =
-  let applies row = bucket_pool row = Some pool in
-  Runtime_provider_usage_limits.latest_spent_reset ~now ~applies usage
-;;
+let pool_reset = Runtime_provider_usage_limits.pool_reset
 
 let reset_in ~now ~usage candidate =
   match Runtime_candidate_backpressure.antigravity_pool candidate with
@@ -30,7 +9,7 @@ let reset_in ~now ~usage candidate =
 let reset_at ~now ~scope candidate =
   match Runtime_candidate_backpressure.antigravity_pool candidate with
   | None -> None
-  | Some pool -> pool_reset ~now ~usage:(Usage.state ~scope) pool
+  | Some pool -> pool_reset ~now ~usage:(Runtime_provider_usage_window.state ~scope) pool
 ;;
 
 let check_quota ~now (runtime : Runtime_instance.t) =

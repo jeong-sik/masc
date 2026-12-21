@@ -72,7 +72,7 @@ let test_every_writer_reports_a_record () =
     check int "each write reports once" 10 !calls)
 ;;
 
-let test_moved_rests_announce_their_keepers () =
+let with_broadcast ~toml test =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let clock = Eio.Stdenv.clock env in
@@ -82,11 +82,12 @@ let test_moved_rests_announce_their_keepers () =
     ~finally:(fun () ->
       Runtime.For_testing.restore original;
       Runtime_candidate_backpressure.install_rest_observer ignore;
+      Runtime.install_config_commit_observer (fun ~runtime_config_path:_ -> ());
       Keeper_registry.For_testing.clear ();
       Fs_compat.remove_tree base_path)
     (fun () ->
       let path = Filename.concat base_path "runtime.toml" in
-      Out_channel.with_open_bin path (fun oc -> output_string oc runtime_toml);
+      Out_channel.with_open_bin path (fun oc -> output_string oc (toml base_path));
       (match Runtime.init_default ~config_path:path with
        | Ok () -> ()
        | Error error -> failf "runtime.toml did not load: %s" error);
@@ -123,7 +124,14 @@ let test_moved_rests_announce_their_keepers () =
         ();
       Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id) (fun () ->
         Eio.Switch.run @@ fun sw ->
-        Server_provider_rest_broadcast.install ~sw ~clock ~config ~tell_operator:ignore;
+        let alerts = Eio.Stream.create max_int in
+        Server_provider_rest_broadcast.install ~sw ~clock ~config
+          ~tell_operator:(Eio.Stream.add alerts);
+        let expect_alert label =
+          match Eio.Time.with_timeout clock signal_wait_s (fun () -> Ok (Eio.Stream.take alerts)) with
+          | Ok alert -> alert
+          | Error `Timeout -> failf "%s: no alert" label
+        in
         let expect_row label =
           match Eio.Time.with_timeout clock signal_wait_s (fun () -> Ok (Eio.Stream.take heard)) with
           | Ok name -> check string label "alpha" name
@@ -134,37 +142,110 @@ let test_moved_rests_announce_their_keepers () =
           | Ok () -> ()
           | Error `Timeout -> failf "%s: no standing announced" label
         in
-        (* The first write comes immediately after installation. Waiting here
-           would hide a race between that write and the baseline read. *)
-        Runtime_candidate_backpressure.note_rate_limit ~candidate
-          ~retry_after:(Some rest_retry_after_s);
-        expect_row "a rate limit rests the Keeper's walk";
-        expect_standing "a rate limit changes the runtime's standing";
-        Runtime_candidate_backpressure.note_failed_attempt ~candidate
-          ~failure:Runtime_candidate_backpressure.Server_error
-          ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"alpha");
-        Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
-        expect_row "a success ends the rest";
-        Runtime_candidate_backpressure.note_failed_attempt ~candidate
-          ~failure:Runtime_candidate_backpressure.Server_error
-          ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"alpha");
-        (* A one-runtime walk keeps serving the same runtime after a failed
-           attempt, so the shown rest does not move. *)
-        (match Eio.Time.with_timeout clock quiet_wait_s (fun () -> Ok (Eio.Stream.take heard)) with
-         | Ok name -> failf "a record that moves nothing announced %s" name
-         | Error `Timeout -> ());
-        (* Every standing announced so far is taken; a signal that changed no
-           record leaves the standing as it was. *)
-        let rec drain () =
-          match Eio.Stream.take_nonblocking standings with
-          | Some () -> drain ()
-          | None -> ()
-        in
-        drain ();
-        Runtime_candidate_backpressure.notify_rest_recorded ();
-        (match Eio.Time.with_timeout clock quiet_wait_s (fun () -> Ok (Eio.Stream.take standings)) with
-         | Ok () -> fail "a signal that changed no standing announced one"
-         | Error `Timeout -> ())))
+        test ~clock ~candidate ~heard ~standings ~expect_row ~expect_standing ~expect_alert))
+;;
+
+let test_moved_rests_announce_their_keepers () =
+  with_broadcast ~toml:(fun _ -> runtime_toml) @@
+  fun ~clock ~candidate ~heard ~standings ~expect_row ~expect_standing ~expect_alert:_ ->
+  (* The first write comes immediately after installation. Waiting here
+     would hide a race between that write and the baseline read. *)
+  Runtime_candidate_backpressure.note_rate_limit ~candidate
+    ~retry_after:(Some rest_retry_after_s);
+  expect_row "a rate limit rests the Keeper's walk";
+  expect_standing "a rate limit changes the runtime's standing";
+  Runtime_candidate_backpressure.note_failed_attempt ~candidate
+    ~failure:Runtime_candidate_backpressure.Server_error
+    ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"alpha");
+  Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
+  expect_row "a success ends the rest";
+  Runtime_candidate_backpressure.note_failed_attempt ~candidate
+    ~failure:Runtime_candidate_backpressure.Server_error
+    ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"alpha");
+  (* A one-runtime walk keeps serving the same runtime after a failed
+     attempt, so the shown rest does not move. *)
+  (match Eio.Time.with_timeout clock quiet_wait_s (fun () -> Ok (Eio.Stream.take heard)) with
+   | Ok name -> failf "a record that moves nothing announced %s" name
+   | Error `Timeout -> ());
+  (* Every standing announced so far is taken; a signal that changed no
+     record leaves the standing as it was. *)
+  let rec drain () =
+    match Eio.Stream.take_nonblocking standings with
+    | Some () -> drain ()
+    | None -> ()
+  in
+  drain ();
+  Runtime_candidate_backpressure.notify_rest_recorded ();
+  (match Eio.Time.with_timeout clock quiet_wait_s (fun () -> Ok (Eio.Stream.take standings)) with
+   | Ok () -> fail "a signal that changed no standing announced one"
+   | Error `Timeout -> ())
+;;
+
+let test_model_wait_announcements () =
+  let module U = Runtime_provider_usage_window in
+  let toml base_path =
+    let file = Filename.concat base_path "account.json" in
+    Out_channel.with_open_bin file (fun oc ->
+      output_string oc (Masc_test_deps.antigravity_oauth_fixture "model-announcements"));
+    Printf.sprintf
+      {|[runtime]
+default = "p.m1"
+
+[providers.p]
+protocol = "acp"
+driver = "antigravity"
+command = "/usr/bin/true"
+credentials = { type = "file", path = %S }
+
+[models.m1]
+api-name = "custom-model"
+max-context = 8192
+
+[p.m1]
+antigravity-quota-pool = "3p"
+|} file
+  in
+  with_broadcast ~toml @@
+  fun ~clock ~candidate:_ ~heard:_ ~standings:_ ~expect_row ~expect_standing ~expect_alert ->
+  let scope = Option.get (Runtime.quota_scope_of_runtime_id "p.m1") in
+  let now = Eio.Time.now clock in
+  let report =
+    let wire = Yojson.Safe.from_string
+      {|{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[
+         {"name":"primary","buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":0}]},
+         {"name":"other","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":1}]}
+       ]}}}|} in
+    match U.decode_antigravity_usage wire with
+    | Ok report -> report
+    | Error error -> fail (U.decode_error_to_string error)
+  in
+  let spent after =
+    let update (w : U.window) =
+      { w with resets_at = Some (int_of_float (now +. after)) }
+    in
+    { report with windows = List.map update report.windows }
+  in
+  let expect label =
+    check bool "the other pool still serves" false (Runtime_quota_window.is_exhausted ~scope ~now);
+    expect_row label;
+    expect_standing label
+  in
+  U.restore ~scope ~now [now -. 1., spent rest_retry_after_s];
+  expect "the first restored reading holds this model";
+  (match expect_alert "held" with
+   | Server_runtime_alerts.Raised (No_callable_candidate { release_runtime_id; _ }) ->
+     check string "held runtime" "p.m1" release_runtime_id
+   | _ -> fail "the model wait did not raise the assignment alert");
+  U.record ~scope ~observed_at:now (spent (rest_retry_after_s /. 2.));
+  expect "the next reading shortens its wait";
+  U.record ~scope ~observed_at:(now +. 1.) { report with windows = [] };
+  expect "a complete empty report removes the model hold";
+  (match expect_alert "recovered" with
+   | Server_runtime_alerts.Cleared (No_callable_candidate _) -> ()
+   | _ -> fail "the assignment alert did not clear");
+  U.restore ~scope ~now [now, spent rest_retry_after_s];
+  check (option (float 0.)) "a stale restore cannot bring back a released model"
+    None (Server_dashboard_runtime_resolved_json.next_standing_change_at ~now)
 ;;
 
 (* A quota observation without a reset stops showing the runtime exhausted
@@ -214,7 +295,9 @@ let () =
             test_every_writer_reports_a_record ] )
     ; ( "rows"
       , [ test_case "moved rests announce their Keepers" `Quick
-            test_moved_rests_announce_their_keepers ] )
+            test_moved_rests_announce_their_keepers
+        ; test_case "model waits notify the roster, standing and alerts" `Quick
+            test_model_wait_announcements ] )
     ; ( "standing"
       , [ test_case "an observation without a reset names its end as the next change" `Quick
             test_an_observation_without_a_reset_names_its_end_as_the_next_change ] )

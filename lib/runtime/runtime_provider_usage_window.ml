@@ -1539,18 +1539,45 @@ let recording_since = Time_compat.now ()
 type scope_entry =
   { observations : Observations.t
   ; listed : bool
+  ; reading : scope_state option Atomic.t
   }
+
+let empty =
+  { observations = Observations.empty
+  ; listed = false
+  ; reading = Atomic.make (Some Not_reported_since_start)
+  }
+;;
+
+let published observations = { observations; listed = true; reading = Atomic.make None }
+
+(* The immutable report determines this projection completely. Concurrent
+   first readers may compute the same value outside the publication lock.
+   A replacement owns a fresh cell. Never cache the time-dependent gate. *)
+let reading entry =
+  match Atomic.get entry.reading with
+  | Some state -> state
+  | None ->
+    let state = Observations.state entry.observations in
+    Atomic.set entry.reading (Some state);
+    state
+;;
+
+let windows entry =
+  match reading entry with
+  | Reported (first, rest) -> first :: rest
+  | Reported_no_windows _ | Not_reported_since_start -> []
+;;
 
 (* The mutex owns publication of immutable per-scope observations. Like
    {!Runtime_quota_window}, nothing inside the lock suspends. *)
-let table : (Runtime_quota_window.scope, scope_entry) Hashtbl.t =
-  Hashtbl.create 4
-;;
+module Scopes = Runtime_quota_window.Scope_table
+let table : scope_entry Scopes.t = Scopes.create 4
 
 let scope_entry scope =
-  match Hashtbl.find_opt table scope with
+  match Scopes.find_opt table scope with
   | Some entry -> entry
-  | None -> { observations = Observations.empty; listed = false }
+  | None -> empty
 ;;
 
 let mu = Stdlib.Mutex.create ()
@@ -1581,14 +1608,36 @@ let report_shape = Observations.report_shape
 
 include Runtime_provider_usage_limits
 
-(* A report is not a refusal, so it can say a scope has no room but never that
-   it has some: a stated window the table already holds stands until its own
-   reset, and only a success clears an observation. *)
-let rest_scope ~scope ~coverage ~now held =
-  match scope_room ~coverage ~now held with
-  | Spent_until resets_at -> Runtime_quota_window.note_read_spent_until ~scope ~resets_at
-  | Spent_without_reset -> Runtime_quota_window.note_read_without_reset_at ~now ~scope
-  | No_gating_window | Room_left -> ()
+let changed_pools ~now before after =
+  let changed pool =
+    not (Option.equal Float.equal
+           (pool_reset ~now ~usage:(reading before) pool)
+           (pool_reset ~now ~usage:(reading after) pool))
+  in
+  List.filter changed Runtime_schema.Antigravity_pool.all
+;;
+
+(* Both live and restored reports can change just one model. Account
+   writes already notify the standing observer. When there is no such
+   write, still wake readers of a changed model and its next deadline.
+   A report never clears a previously recorded account refusal. *)
+let publish_limits ~scope ~now ~origin ~source ~before after =
+  match gate_coverage source with
+  | None -> ()
+  | Some coverage ->
+    let changed =
+      match coverage with
+      | Every_model_group_must_be_spent -> changed_pools ~now before after
+      | One_spent_window_refuses | Every_window_must_be_spent -> []
+    in
+    let held = List.filter (fun (r : recorded) -> r.source = source) (windows after) in
+    (match scope_room ~coverage ~now held, origin with
+     | Spent_until resets_at, _ ->
+       Runtime_quota_window.note_read_spent_until ~scope ~resets_at
+     | Spent_without_reset, `Live ->
+       Runtime_quota_window.note_read_without_reset_at ~now ~scope
+     | Spent_without_reset, `Restore | (No_gating_window | Room_left), _ ->
+       if changed <> [] then Runtime_candidate_backpressure.notify_rest_recorded ())
 ;;
 
 let is_person_scope scope =
@@ -1611,19 +1660,15 @@ let record ~scope ~observed_at (report : report) =
       match applied with
       | No_change -> None
       | Ordering_only ->
-        Hashtbl.replace table scope { held with observations };
+        Scopes.replace table scope { held with observations };
         None
       | Accepted accepted ->
-        Hashtbl.replace table scope { observations; listed = true };
-        Some (accepted, observations))
+        let entry = published observations in
+        Scopes.replace table scope entry;
+        Some (accepted, held, entry))
     in
-    Option.iter (fun (accepted, observations) ->
-      Option.iter
-        (fun coverage ->
-           rest_scope ~scope ~coverage ~now:observed_at
-             (List.filter (fun (r : recorded) -> r.source = report.source)
-                (Observations.recorded_windows observations)))
-        (gate_coverage report.source);
+    Option.iter (fun (accepted, before, after) ->
+      publish_limits ~scope ~now:observed_at ~origin:`Live ~source:report.source ~before after;
       try (Atomic.get record_observer) ~scope ~observed_at accepted
        with Eio.Cancel.Cancelled _ as exn -> raise exn
           | exn ->
@@ -1643,51 +1688,30 @@ let restore ~scope ~now (reports : (float * report) list) =
   if is_person_scope scope then () else match reports with
   | [] -> ()
   | _ :: _ ->
-    let observations =
+    let before, after, sources =
       Stdlib.Mutex.protect mu (fun () ->
-        let held = (scope_entry scope).observations in
-        let next =
-          List.fold_left
-            (fun held (observed_at, report) ->
-               fst (Observations.apply_report ~observed_at report held))
-            held
-            reports
+        let before = scope_entry scope in
+        let apply (state, sources) (observed_at, report) =
+          let state, result = Observations.apply_report ~observed_at report state in
+          match result with
+          | Accepted { source; _ } when not (List.mem source sources) ->
+            state, source :: sources
+          | Accepted _ | No_change | Ordering_only -> state, sources
         in
-        Hashtbl.replace table scope { observations = next; listed = true };
-        next)
+        let observations, sources = List.fold_left apply (before.observations, []) reports in
+        let after = published observations in
+        Scopes.replace table scope after;
+        before, after, sources)
     in
-    let recorded = Observations.recorded_windows observations in
-    let sources =
-      List.fold_left
-        (fun sources (_, (report : report)) ->
-           if List.mem report.source sources then sources else report.source :: sources)
-        []
-        reports
-    in
-    List.iter
-      (fun source ->
-         match gate_coverage source with
-         | None -> ()
-         | Some coverage ->
-           (match
-              scope_room
-                ~coverage
-                ~now
-                (List.filter (fun (r : recorded) -> r.source = source) recorded)
-            with
-            | Spent_until resets_at -> Runtime_quota_window.note_read_spent_until ~scope ~resets_at
-            | Spent_without_reset | No_gating_window | Room_left -> ()))
-      sources
+    List.iter (fun source -> publish_limits ~scope ~now ~origin:`Restore ~source ~before after) sources
 ;;
 
 let state ~scope =
-  let observations =
-    Stdlib.Mutex.protect mu (fun () -> (scope_entry scope).observations)
-  in
-  Observations.state observations
+  let entry = Stdlib.Mutex.protect mu (fun () -> scope_entry scope) in
+  reading entry
 ;;
 
 let recorded_scopes () =
   Stdlib.Mutex.protect mu (fun () ->
-    Hashtbl.fold (fun scope entry acc -> if entry.listed then scope :: acc else acc) table [])
+    Scopes.fold (fun scope entry acc -> if entry.listed then scope :: acc else acc) table [])
 ;;

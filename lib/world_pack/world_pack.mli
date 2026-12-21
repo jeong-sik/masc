@@ -1,13 +1,9 @@
-(** Content-Addressed Worldview Export/Import Packager, `<base-path>` Sync
-    Planner, and Externalized Dry-Wit Micro-Copy Loader.
+(** Content-addressed worldview export and import, and the dry-wit micro-copy
+    loader.
 
-    Guarantees:
-    1. Prompts, Keeper personas, farm charters, constitutions, and TUI status
-       humor live strictly outside OCaml source files (TOML / Markdown / XML)
-       and travel together inside a SHA-256-verified `world_bundle`.
-    2. `<base-path>` backups and cross-machine sync plans compute minimal
-       content-addressed deltas while excluding secret keys, sockets, and
-       ephemeral temp files. *)
+    Prompts, Keeper personas, farm charters, constitutions, and TUI status
+    humor live outside OCaml source files (TOML / Markdown / XML) and travel
+    together inside a SHA-256-verified [world_bundle]. *)
 
 type asset_kind =
   | Asset_constitution_xml
@@ -41,30 +37,6 @@ val encode_bundle_json : world_bundle -> string
 
 val import_bundle_json : string -> (world_bundle, string) result
 
-type file_record = {
-  rel_path : string;
-  byte_size : int;
-  sha256 : string;
-}
-
-type sync_op =
-  | Sync_upload_new of file_record
-  | Sync_upload_modified of {
-      local : file_record;
-      remote_sha256 : string;
-    }
-  | Sync_retain_identical of string
-  | Sync_prune_remote_orphan of string
-  | Sync_excluded_sensitive_or_ephemeral of {
-      rel_path : string;
-      reason : string;
-    }
-
-val plan_base_path_sync :
-  local_files:file_record list ->
-  remote_files:file_record list ->
-  sync_op list
-
 type locale =
   | Locale_ko
   | Locale_en
@@ -84,5 +56,3 @@ val lookup_wit :
   locale:locale ->
   key:string ->
   string option
-
-val sync_op_to_yojson : sync_op -> Yojson.Safe.t

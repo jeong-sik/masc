@@ -46,6 +46,8 @@ type integration =
   { id : string
   ; display_name : string
   ; protocol : string option
+  ; choice : Runtime_setup_spec.choice option
+  ; command : string option
   ; origin : integration_origin
   ; configured_runtime_ids : string list
   ; setup_support : setup_support
@@ -72,7 +74,7 @@ let configured_runtime_ids (config : Runtime_schema.config) provider_id =
 ;;
 
 let make_integration config ~id ~display_name ~protocol ~origin ~supported ~verification_supported
-    ~api_key_writable ~http_catalog_models_available ?enabled ?credential_kind detail =
+    ~api_key_writable ~http_catalog_models_available ?enabled ?credential_kind ?choice ?command detail =
   let configured = configured_runtime_ids config id in
   let setup_support =
     if not supported then Unsupported
@@ -81,6 +83,8 @@ let make_integration config ~id ~display_name ~protocol ~origin ~supported ~veri
   { id
   ; display_name
   ; protocol
+  ; choice
+  ; command
   ; origin
   ; configured_runtime_ids = configured
   ; setup_support
@@ -91,6 +95,15 @@ let make_integration config ~id ~display_name ~protocol ~origin ~supported ~veri
   ; http_catalog_models_available
   ; detail
   }
+;;
+
+(* An explicitly unsupported driver stays unsupported even if its
+   command or the operator's account name resembles another client. *)
+let setup_choice choice =
+  "setup_choice",
+  match choice with
+  | Some c -> `String (Runtime_setup_spec.choice_name c)
+  | None -> `Null
 ;;
 
 let integration_to_json (row : integration) =
@@ -110,6 +123,11 @@ let integration_to_json (row : integration) =
         | Some kind -> [ "credential_kind", `String (credential_kind_name kind) ]
         | None -> [])
      @ (match row.enabled with Some enabled -> [ "enabled", `Bool enabled ] | None -> [])
+     @ (match row.choice, row.origin with
+        | None, (Agent_core_catalog | Masc_integration) -> []
+        | None, Runtime_config | Some _, (Runtime_config | Agent_core_catalog | Masc_integration) ->
+          [setup_choice row.choice])
+     @ (match row.command with Some command -> ["command", `String command] | None -> [])
      @ row.detail)
 ;;
 
@@ -190,15 +208,6 @@ let account_fields ~include_credential_references account_home =
      | Some home when include_credential_references -> ["account_home", `String home]
      | Some _ | None -> [])
 
-(* An explicitly unsupported driver stays unsupported even if its
-   command or the operator's account name resembles another client. *)
-let setup_choice choice =
-  "setup_choice",
-  match choice with
-  | Some c -> `String (Runtime_setup_spec.choice_name c)
-  | None -> `Null
-;;
-
 let integrations ~include_credential_references (config : Runtime_schema.config) =
   let catalog = Catalog_binding.all () in
   let configured =
@@ -208,10 +217,10 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
          official client logs in. *)
       let choice = Runtime_setup_spec.choice_of_provider provider in
       let supported = Option.is_some choice in
-      let fields =
+      let command, fields =
         match provider.transport with
-        | Runtime_schema.Http endpoint -> endpoint_fields endpoint
-        | Cli command -> [ "command", `String command ]
+        | Runtime_schema.Http endpoint -> None, endpoint_fields endpoint
+        | Cli command -> Some command, []
       in
       let credential = credential_detail_fields ~include_credential_references provider.credentials in
       let http_catalog_models_available =
@@ -226,7 +235,7 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
         ~http_catalog_models_available
         ~enabled:provider.enabled
         ~credential_kind:(credential_kind_of provider.credentials)
-        (setup_choice choice :: fields @ credential @ account_fields ~include_credential_references provider.account_home @ http_fields provider)) config.providers
+        ?choice ?command (fields @ credential @ account_fields ~include_credential_references provider.account_home @ http_fields provider)) config.providers
   in
   let declared id =
     List.exists (fun (provider : Runtime_schema.provider) -> String.equal provider.id id)
@@ -251,14 +260,29 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
   (* Product integration identities declare transport only. Actual server model
      identity, capabilities and running context still come from discovery. *)
   let client id label choice =
-    let fields =
-      match Runtime_setup_spec.official_client choice with
-      | None -> []
-      | Some client -> ["command", `String (Runtime_official_cli_install.name client)]
-    in
-    id, label, Runtime_setup_spec.protocol choice, setup_choice (Some choice) :: fields
+    let command = Option.map Runtime_official_cli_install.name
+        (Runtime_setup_spec.official_client choice) in
+    id, label, Runtime_setup_spec.protocol choice, Some choice, command
   in
-  let local id label = id, label, Runtime_setup_spec.protocol Openai_compatible, [] in
+  let local id label =
+    id, label, Runtime_setup_spec.protocol Openai_compatible, None, None
+  in
+  (* Product launchers are not provider declarations. A configured
+     account may take a launcher's usual name with a different driver.
+     A dot is outside the provider id alphabet and valid in an integration. *)
+  let product_id id choice command =
+    let matches (row : integration) = String.equal id row.id in
+    let existing =
+      match List.find_opt matches configured with
+      | Some _ as row -> row
+      | None -> List.find_opt matches prototypes
+    in
+    match existing, choice, command with
+    | None, _, _ -> Some id
+    | Some row, Some selected, Some _ when row.choice <> choice ->
+      Some ("client." ^ Runtime_setup_spec.choice_name selected)
+    | Some _, _, _ -> None
+  in
   let clients =
     [ client "codex" "Codex" Codex
     ; client "claude-code" "Claude Code" Claude_code
@@ -271,12 +295,12 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
     ; local "llama-cpp" "llama.cpp"
     ; local "unsloth" "Unsloth served weights"
     ]
-    |> List.filter_map (fun (id, display_name, protocol, detail) ->
-      if declared id || List.exists (fun (entry : Catalog_binding.t) -> entry.id = id) catalog
-      then None else
-      Some (make_integration config ~id ~display_name ~protocol:(Some protocol)
-        ~origin:Masc_integration ~supported:true ~verification_supported:true
-        ~api_key_writable:false ~http_catalog_models_available:false detail))
+    |> List.filter_map (fun (id, display_name, protocol, choice, command) ->
+      Option.map (fun id ->
+        make_integration config ~id ~display_name ~protocol:(Some protocol) ?choice ?command
+          ~origin:Masc_integration ~supported:true ~verification_supported:true
+          ~api_key_writable:false ~http_catalog_models_available:false [])
+        (product_id id choice command))
   in
   configured @ prototypes @ clients
 ;;

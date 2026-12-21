@@ -192,7 +192,36 @@ max-context = 128000
        | Ok _ -> ()
        | Error err -> Alcotest.fail ("repaired runtime.toml must not serve cached error: " ^ Actions.error_message err)))))
 
+let test_declared_name_does_not_hide_another_client () =
+  let config = Runtime_toml.parse_string
+    {|[providers.kimi_acp]
+protocol = "acp"
+driver = "antigravity"
+command = "/opt/setup/vibe"
+|} |> Result.get_ok in
+  let module Inventory = Runtime_wizard_inventory in
+  let rows = Inventory.integrations ~include_credential_references:false config in
+  let ids = List.map (fun (r : Inventory.integration) -> r.id) rows in
+  Alcotest.(check int) "all integration ids are distinct"
+    (List.length rows) (List.length (List.sort_uniq String.compare ids));
+  let login id = Actions.login_declaration_of_config config ~integration_id:id in
+  Alcotest.(check bool) "declared connection keeps the explicit driver and command" true
+    (login "kimi_acp" = Ok (Runtime_setup_login_client.Antigravity_acp, "/opt/setup/vibe"));
+  let kimi = List.filter (fun id -> match login id with
+    | Ok (Runtime_setup_login_client.Kimi_code, _) -> true
+    | Ok _ | Error _ -> false) ids in
+  match kimi with
+  | [id] ->
+    Alcotest.(check bool) "Kimi remains a separate launcher" true
+      (login id = Ok (Runtime_setup_login_client.Kimi_code,
+                      Runtime_official_cli_install.name Kimi_code));
+    Alcotest.(check bool) "the id works for account routing" true
+      (Result.is_ok (Authz_types.Integration_id.of_string id))
+  | _ -> Alcotest.fail "expected one Kimi launcher beside the other account"
+;;
+
 let () = Alcotest.run "setup actions" ["runtime.toml and login",[
   Alcotest.test_case "unusable runtime.toml keeps its reason behind one sentence" `Quick test_unread_configuration_keeps_its_reason;
   Alcotest.test_case "single-source inventory & login for Gemini, Vertex, and ACP drivers" `Quick test_inventory_and_login_single_source_gemini_vertex_acp;
+  Alcotest.test_case "a provider name cannot mask a different driver" `Quick test_declared_name_does_not_hide_another_client;
   Alcotest.test_case "settled runtime config observation and parsed config cache" `Quick test_config_observation_and_parse_settled_cache]]

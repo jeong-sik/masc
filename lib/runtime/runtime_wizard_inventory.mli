@@ -43,6 +43,8 @@ type integration =
   { id : string
   ; display_name : string
   ; protocol : string option
+  ; choice : Runtime_setup_spec.choice option
+  ; command : string option
   ; origin : integration_origin
   ; configured_runtime_ids : string list
   ; setup_support : setup_support

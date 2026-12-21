@@ -2319,7 +2319,7 @@ changelog 는 「Fresh state required」 제목 아래 한 문장이다. 무엇�
 | L10e | Memory 저장소 장치(§19.2 b). facade 와 타입 파일을 추리고 모듈 17개를 지운다. `keeper_librarian_input_refusal` 의 이름을 바꾼다. release 목록, 프롬프트, 안내 문서(§19.2 h, j). §21에서 규칙별 증명과 호출자를 찾을 수 있다 | 지운 이름을 `rg` 로 찾아 0. 타입 검사. golden fixture 시험의 바이트가 그대로다. L3~L9 의 기능 시험 |
 | L11 | 남은 등록: 배포 preflight 가 `keeper-librarian` add-on 을 거절한다. 설치 안내(§18)와 scope 경로 목록. changelog 의 「Fresh state required」 항목 하나. Librarian 의 것과 옛 `workspace-curator` add-on 의 것을 한 문장에 적는다. 밖에서 읽는 곳 확인 | fixture base path 에 시험 설치를 하면 쓰는 쪽이 모두 `Started` 로 boot 한다. Keeper 삭제가 새 파일만 지운다 |
 
-- 층 하나는 PR 하나이고 출력 약 20k token 이하다. 맨 아래 PR 은 Core 빌드만 확인한다. CI 를 지켜보며 기다리지 않는다.
+- 층 하나는 PR 하나이고 출력 약 20k token 이하다. CI 를 지켜보며 기다리지 않는다.
 - L5 앞의 빌드에서는 옛 경로가 그대로 돈다. L5 부터 L6 앞까지의 빌드에서는 Librarian 이 읽지 않고 직접 쓰기만 Memory 를 바꾼다. L6 부터의 빌드도 `librarian_memory` 표가 없으면 묻지 않는다(§18). 운영에 설치된 빌드는 컷 앞의 main 커밋이다. 2026-11-21 의 운영 실행 파일은 main `f4323bb53ecb7` 에서 만든 것이다.
 - 평가 corpus 는 합성 자료다. Keeper 의 대화나 Memory 글은 공개 저장소에 넣지 않는다.
 - 저장소 루트에서 `bash proofs/verify.sh --with-tests`로 [검증 절차](../guides/ROCQ-VERIFICATION.md)를 실행한다.

@@ -1047,27 +1047,14 @@ module Make (Gate : GATE) = struct
         (slack_post_blocks ~mention_user_ids ~content slack_files blocks)
 
   let slack_upload_of_attachment ~approved ~index store id =
-    match
-      Attachment_store.get_meta store ~id, Attachment_store.get_bytes store ~id
-    with
-    | Error error, (Ok _ | Error _) | Ok _, Error error ->
-      Error
-        (Printf.sprintf "attachment %s: %s" id
-           (Attachment_store.get_error_to_string error))
-    | Ok None, Ok (Some _ | None) | Ok (Some _), Ok None ->
-      Error (Printf.sprintf "attachment %s is not in the attachment store" id)
-    | Ok (Some (meta : Attachment_store.meta)), Ok (Some bytes) ->
-      if String.length bytes = 0 then
-        Error (Printf.sprintf "attachment %s is empty" id)
-      else
-        let open Result.Syntax in
-        let* filename = Keeper_post_uploads.filename approved ~index meta in
-        Ok
-          { Slack_rest_client.filename
-          ; title = Some filename
-          ; content_type = meta.mime_type
-          ; bytes
-          }
+    let open Result.Syntax in
+    let* file = Keeper_post_uploads.load approved ~index store ~id in
+    Ok
+      { Slack_rest_client.filename = file.filename
+      ; title = Some file.filename
+      ; content_type = file.mime_type
+      ; bytes = file.bytes
+      }
 
   let slack_files_prepare ~base_path ~approved = function
     | Keeper_surface_post.Slack_text_only -> Ok []
@@ -1458,7 +1445,7 @@ module Make (Gate : GATE) = struct
          let attachment_ids, uploads = match delivery with
            | Presentation (_, visible) -> List.split visible
            | Ordinary (_, attachments) ->
-             Keeper_discord_post_files.attachment_ids files,
+             Keeper_post_uploads.discord_ids files,
              Option.fold ~none:[] ~some:Keeper_discord_post_files.sent_files attachments
          in
          let sent =
@@ -1703,10 +1690,7 @@ module Make (Gate : GATE) = struct
                            ()
                        in
                        let stored_blocks =
-                         let attachment_ids = match files with
-                           | Keeper_surface_post.Slack_text_only -> []
-                           | Slack_files (first, other) -> first :: other
-                         in
+                         let attachment_ids = Keeper_post_uploads.slack_ids files in
                          match Keeper_chat_slack.posted_document blocks, sent with
                          | "", _ -> Keeper_chat_blocks.with_sent_files ~attachment_ids content sent
                          | document, [] -> Some (Keeper_chat_blocks.parse_text_to_blocks document)

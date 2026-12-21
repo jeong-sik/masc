@@ -12,9 +12,15 @@ let document =
   | Error message -> failwith message
 ;;
 
+let some = function
+  | Some record -> record
+  | None -> Alcotest.fail "no record"
+;;
+
 let record id =
-  Report.record ~request_operation_name:None ~document ~coordinates:[ "Query.ping" ]
-    ~timestamp_ms:id ~duration_ns:1000 ~errors_total:0 ~client:None
+  some
+    (Report.record ~request_operation_name:None ~document ~coordinates:[ "Query.ping" ]
+       ~timestamp_ms:id ~duration_ns:1000 ~errors_total:0 ~client:None)
 ;;
 
 let ids_of_body body =
@@ -295,9 +301,10 @@ let test_no_token_waits () =
 
 let test_report_shape () =
   let other =
-    Report.record ~request_operation_name:None ~document ~coordinates:[ "Query.ping"; "Query.x" ]
-      ~timestamp_ms:3 ~duration_ns:5 ~errors_total:2
-      ~client:(Some { Report.name = "masc-dashboard"; version = Some "abc" })
+    some
+      (Report.record ~request_operation_name:None ~document
+         ~coordinates:[ "Query.ping"; "Query.x" ] ~timestamp_ms:3 ~duration_ns:5 ~errors_total:2
+         ~client:(Some { Report.name = "masc-dashboard"; version = "abc" }))
   in
   let body = Report.body [ record 1; record 2; other ] in
   let json = Yojson.Safe.from_string body in
@@ -327,9 +334,14 @@ let test_report_shape () =
     | _ -> Alcotest.fail "one entry"
   in
   let make_unnamed name =
-    Report.record ~request_operation_name:name ~document:unnamed ~coordinates:[] ~timestamp_ms:1
-      ~duration_ns:1 ~errors_total:0 ~client:None
+    some
+      (Report.record ~request_operation_name:name ~document:unnamed ~coordinates:[ "Query.ping" ]
+         ~timestamp_ms:1 ~duration_ns:1 ~errors_total:0 ~client:None)
   in
+  Alcotest.(check bool) "no coordinates, no record" true
+    (Option.is_none
+       (Report.record ~request_operation_name:None ~document ~coordinates:[] ~timestamp_ms:1
+          ~duration_ns:1 ~errors_total:0 ~client:None));
   Alcotest.(check string) "document name" "Q" (entry_name (record 1));
   Alcotest.(check string) "anonymous" "anonymous" (entry_name (make_unnamed None));
   Alcotest.(check string) "request name" "R" (entry_name (make_unnamed (Some "R")));
@@ -340,8 +352,10 @@ let test_report_shape () =
     | _ -> Alcotest.fail "map"
   in
   let with_bang =
-    Report.record ~request_operation_name:None ~document ~coordinates:[ "Query.ping!"; "Query.ping" ]
-      ~timestamp_ms:4 ~duration_ns:1 ~errors_total:0 ~client:None
+    some
+      (Report.record ~request_operation_name:None ~document
+         ~coordinates:[ "Query.ping!"; "Query.ping" ] ~timestamp_ms:4 ~duration_ns:1 ~errors_total:0
+         ~client:None)
   in
   (match keys [ record 1; with_bang ] with
    | [ a; b ] ->

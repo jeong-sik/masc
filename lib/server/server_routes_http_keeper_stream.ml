@@ -3463,14 +3463,18 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                       ~external_message_id:operation_payload.source.external_message_id
                       ~prompt:payload.message
                   in
-                  (* Every Operator Keeper turn offers the buttons; the
-                     gateway lets only a presser the sender gate admits
-                     settle them, so no trigger policy names an approver. *)
-                  let interactive_tool_approval =
-                    Keeper_access.check_in_process
-                      ~caller:Keeper_access.Operator_keeper_turn
-                      ~scope:Keeper_access_scope.Private_mutate
-                      ~keeper:keeper_name
+                  (* A shared thread can display progress, but the full
+                     approval prompt names the tool's private arguments.
+                     Recheck the installation and owner at every prompt. *)
+                  let interactive_tool_approval () =
+                    match Slack_apps.bot_token_for ~keeper_name with
+                    | Ok current when String.equal current token ->
+                      Slack_sender_access.may_post_approval
+                        (Runtime_account_access.keeper_access_environment ())
+                        ~keeper:keeper_name
+                        ~app_workspace:(Slack_apps.workspace_id_for ~keeper_name)
+                        operation_payload.source.continuation_channel
+                    | Error _ | Ok _ -> false
                   in
                   fork_adapter (fun () ->
                     Keeper_chat_slack.adapter_loop

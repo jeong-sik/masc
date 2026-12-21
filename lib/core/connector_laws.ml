@@ -183,3 +183,19 @@ let combine_effect outer inner =
      | Uncertain -> Uncertain
      | Committed -> Committed)
   | Committed -> Committed
+
+(** val all_issues : issue list **)
+
+let all_issues =
+  (Explain Unspecified) :: ((Explain Timeout) :: ((Explain
+    Conversation_full) :: ((Explain Input_limit) :: ((Explain
+    Busy) :: ((Explain Interrupted) :: ((Explain Unavailable) :: ((Explain
+    No_answer) :: (Check_effect :: (Already_done :: [])))))))))
+
+(** val show_approval : role -> bool -> bool -> bool **)
+
+let show_approval who operator private_room =
+  match route_for who Management with
+  | Owner_turn -> (&&) operator private_room
+  | Isolated_reply -> false
+  | Decline -> false

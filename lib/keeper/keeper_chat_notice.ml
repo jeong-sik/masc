@@ -27,9 +27,7 @@ let message issue = snd (description issue)
 
 let of_wire tag =
   List.find_opt (fun issue -> String.equal tag (to_wire issue))
-    [ unspecified; Explain Timeout; Explain Conversation_full; Explain Input_limit
-    ; Explain Busy; interrupted; Explain Unavailable; Explain No_answer
-    ; Check_effect; Already_done ]
+    all_issues
 
 let attempt_effect = function
   | Keeper_provider_attempt_effect_core.No_effect_observed -> No_evidence

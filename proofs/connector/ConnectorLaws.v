@@ -190,3 +190,28 @@ Theorem no_uncertainty_loss : forall prior,
   combine_effect prior Uncertain <> No_evidence /\
   combine_effect Uncertain prior <> No_evidence.
 Proof. destruct prior; split; discriminate. Qed.
+
+From Stdlib Require Import List.
+Import ListNotations.
+Definition all_issues : list issue :=
+  Explain Unspecified :: Explain Timeout :: Explain Conversation_full ::
+  Explain Input_limit :: Explain Busy :: Explain Interrupted ::
+  Explain Unavailable :: Explain No_answer :: Check_effect :: Already_done :: nil.
+
+Theorem issue_coverage : forall i, In i all_issues.
+Proof. intros [ [] | | ]; simpl; tauto. Qed.
+
+(** Tool approval displays the question and the arguments. A shared
+    conversation never receives this private operator UI. *)
+Definition show_approval (who : role) (operator private_room : bool) : bool :=
+  match route_for who Management with
+  | Owner_turn => andb operator private_room
+  | Isolated_reply | Decline => false
+  end.
+
+Theorem private_owner_only : forall who operator private_room,
+  show_approval who operator private_room = true <->
+  who = Owner /\ operator = true /\ private_room = true.
+Proof.
+  destruct who, operator, private_room; simpl; split; intros; intuition discriminate.
+Qed.

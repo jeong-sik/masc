@@ -1019,7 +1019,10 @@ let render_goal_zoomed ~sel_goal ~(model : Model.t) ~cache ~(rect : Rect.t)
           if inner.h >= 8 then begin
             let right_meta =
               match g.due_date, g.updated_at with
-              | Some d, _ -> Printf.sprintf "due %s" d
+              | Some d, _ ->
+                  Ops_common.say model
+                    ~ko:(Printf.sprintf "마감 %s" d)
+                    ~en:(Printf.sprintf "due %s" d)
               | None, Some u -> u
               | None, None -> g.id
             in
@@ -1828,7 +1831,10 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             if r_inner.h >= 8 then begin
               let right_meta =
                 match g.due_date, g.updated_at with
-                | Some d, _ -> Printf.sprintf "due %s" d
+                | Some d, _ ->
+                    Ops_common.say model
+                      ~ko:(Printf.sprintf "마감 %s" d)
+                      ~en:(Printf.sprintf "due %s" d)
                 | None, Some u -> u
                 | None, None -> ""
               in

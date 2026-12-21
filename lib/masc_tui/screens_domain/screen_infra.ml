@@ -209,7 +209,9 @@ let draw_sandbox_inspector_body ~row ?(scroll = 0) ~(layout : Inspection.layout)
           put_row
             (Say.resolve lang (Say.make ~ko:"계정" ~en:"Account"))
             (Printf.sprintf "%s · %s%s" pool.unix_user pool.remote_root
-               (if pool.private_home then " (priv)" else ""))
+               (if pool.private_home then
+                  Say.resolve lang (Say.make ~ko:" (개인)" ~en:" (priv)")
+                else ""))
       | Reachability reachability ->
           let r_style, r_txt =
             match reachability with
@@ -217,19 +219,22 @@ let draw_sandbox_inspector_body ~row ?(scroll = 0) ~(layout : Inspection.layout)
               when (match row with Infra_store.Retained _ -> true
                                 | Infra_store.Reported _ | Infra_store.Declared _ -> false) ->
                 ( H.status_style ~theme Theme.Status_historical
-                , Printf.sprintf "previous · %s"
+                , Printf.sprintf "%s · %s"
+                    (Say.resolve lang (Say.make ~ko:"이전 관측" ~en:"previous"))
                     (Format_val.format_value Format_val.Milliseconds rtt_ms) )
             | Wire_infra.Ssh_reachable { rtt_ms; _ } ->
                 ( H.status_style ~theme Theme.Status_ok
-                , Printf.sprintf "%s reachable · %s"
+                , Printf.sprintf "%s %s · %s"
                     (Glyph.to_utf8 Glyph.Live_healthy)
+                    (Say.resolve lang (Say.make ~ko:"연결 가능" ~en:"reachable"))
                     (Format_val.format_value Format_val.Milliseconds rtt_ms) )
             | Wire_infra.Ssh_unreachable { detail; _ } ->
                 ( H.status_style ~theme Theme.Status_critical
                 , Glyph.to_utf8 Glyph.Live_failing ^ " " ^ detail )
             | Wire_infra.Ssh_probe_pending ->
                 ( H.status_style ~theme Theme.Status_active
-                , Glyph.to_utf8 Glyph.Transport_reconnecting ^ " probing" )
+                , Glyph.to_utf8 Glyph.Transport_reconnecting
+                  ^ Say.resolve lang (Say.make ~ko:" 점검 중" ~en:" probing") )
           in
           put_row ~value_style:r_style "SSH" r_txt
       | Sessions pool ->
@@ -2128,7 +2133,9 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
                            (H.put_clipped ~grid ~clip:pr_clip ~x:pr_clip.x ~y:!y
                               ~max_w:pr_clip.w
                               ~style:(H.whisper_style ~theme ())
-                              (Printf.sprintf "PR reader: %s%s"
+                              (Printf.sprintf "%s: %s%s"
+                                 (Say.resolve lang
+                                    (Say.make ~ko:"PR 조회기" ~en:"PR reader"))
                                  snap.reader_state detail));
                          incr y
                    in
@@ -2138,7 +2145,9 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
                        | Wire_infra.Pr_entry_failed ->
                            let detail =
                              Option.value entry.failure_summary
-                               ~default:"fetch failed"
+                               ~default:
+                                 (Say.resolve lang
+                                    (Say.make ~ko:"조회 실패" ~en:"fetch failed"))
                            in
                            ignore
                              (H.put_clipped ~grid ~clip:pr_clip ~x:pr_clip.x
@@ -2151,8 +2160,14 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
                            let n_prs = List.length entry.pulls in
                            let undec_s =
                              if entry.undecodable > 0 then
-                               Printf.sprintf " (+%d undecodable)"
-                                 entry.undecodable
+                               Say.resolve lang
+                                 (Say.make
+                                    ~ko:
+                                      (Printf.sprintf " (+해석 불가 %d건)"
+                                         entry.undecodable)
+                                    ~en:
+                                      (Printf.sprintf " (+%d undecodable)"
+                                         entry.undecodable))
                              else ""
                            in
                            let pr_tone (pr : Wire_infra.repository_pull_row) =

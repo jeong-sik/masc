@@ -441,6 +441,9 @@ type reading
 
 val read_once : unit -> reading
 
+val reading_of_trusted : Authz_zone.trusted -> reading
+(** The records a request was judged on, as one reading. *)
+
 val engine_keeper_admission_of : reading -> string -> engine_keeper_admission
 (** {!engine_keeper_admission} of [engine_name] in [reading]. *)
 

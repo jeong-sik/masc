@@ -68,6 +68,9 @@ type not_delivered =
           came, or the Gate the cable leads into was. The event is not held
           for when the condition opens. *)
 
+val not_delivered_to_string : not_delivered -> string
+(** The reason as a line of the record writes it, e.g. [keeper_absent]. *)
+
 type outcome =
   | Delivered of { row_id : string option }
       (** The receiver took it. [row_id] is the Keeper queue row, the

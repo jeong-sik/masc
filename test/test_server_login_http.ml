@@ -2257,12 +2257,23 @@ let a_listen_opened_while_the_engine_starts_hears_the_tools_change () =
       until {|"resultType":"complete"|}))
 ;;
 
+(* The folder of the Keeper definitions, which a server makes when it starts.
+   Without it no Keeper is known to be missing. *)
+let make_keepers_folder t = Fs_compat.mkdir_p (Config_dir_resolver.keepers_dir_for_base_path ~base_path:t.base)
+
+(* The patch that a save answers with. *)
+let saved_patch (flag, text) =
+  Alcotest.(check string) ("a save: " ^ text) "false" flag;
+  Yojson.Safe.Util.member "patch" (Yojson.Safe.from_string text)
+;;
+
 (* The patch tools of the MCP endpoint (RFC
    a-persons-patch-reaches-their-own-keepers 2.5): a person's new patch is
    theirs, another person reads it and neither changes nor deletes it, and a
    PAT writes only with [use_tool] in its scope. *)
 let a_person_keeps_patches_over_mcp () =
   with_installation (fun t ->
+    make_keepers_folder t;
     let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
       ~observer_cursor:no_observer_position t.router in
     let admin = fresh_browser () in
@@ -2333,7 +2344,10 @@ let a_person_keeps_patches_over_mcp () =
              (Masc.Auth_gate.Pat_scope_lacks
                 { permission = Masc_domain.CanBroadcast; effect_ = Effect.Use_tool })) )
       (save reader);
-    Alcotest.(check string) "the person saves a patch" "false" (fst (save writer));
+    Alcotest.(check string)
+      "the person saves a patch, and the answer names the cable to a Keeper that has no definition"
+      {|[{"cable_id":"c1","to":"keeper:alpha.in.inbox","reason":"keeper_absent"}]|}
+      (Yojson.Safe.to_string (Yojson.Safe.Util.member "undelivered_cables" (saved_patch (save writer))));
     Alcotest.(check string)
       "it is theirs"
       (owned ~mine:true ~editable:true)
@@ -2368,6 +2382,143 @@ let a_person_keeps_patches_over_mcp () =
       "a deletion of a patch that is not stored"
       ("true", error_json "patch 'mine' is not stored")
       (result writer "masc_my_patch_delete" ~arguments:mine))
+;;
+
+(* A cable into a Keeper's inbox delivers when the patch reaches that Keeper
+   and the server has its definition. The others are saved too, and the save
+   and the list name them, each with the reason the passage record gives. *)
+let a_patch_names_its_cables_that_deliver_nothing () =
+  with_installation (fun t ->
+    make_keepers_folder t;
+    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
+      ~observer_cursor:no_observer_position t.router in
+    let admin = fresh_browser () in
+    Alcotest.(check int)
+      "the Admin joins"
+      200
+      (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
+    let csrf = csrf_of t admin in
+    let effects = {|["manage_own_keeper","read_state","use_tool"]|} in
+    let mine = person_pat router admin ~csrf effects in
+    let (_ : string) = registration_of (register t admin ~csrf {|{"provider":"github","user_id":7}|}) in
+    let other = fresh_browser () in
+    Alcotest.(check int) "another person joins" 200 (sign_in t other ~user_id:7).status;
+    let theirs = person_pat router other ~csrf:(csrf_of t other) effects in
+    let result = tool_answer router in
+    let module U = Yojson.Safe.Util in
+    let rows name token tool = U.to_list (U.member name (Yojson.Safe.from_string (snd (result token tool)))) in
+    (* The engine name of the one Keeper the person of [token] makes. *)
+    let made token =
+      Alcotest.(check string)
+        "a Keeper is made"
+        "false"
+        (fst (result token "masc_my_keeper_create" ~arguments:(`Assoc [ "keeper_id", `String "helper" ])));
+      match rows "keepers" token "masc_my_keepers" with
+      | [ keeper ] -> U.to_string (U.member "engine_name" keeper)
+      | keepers -> Alcotest.failf "%d Keepers" (List.length keepers)
+    in
+    let my_keeper = made mine in
+    let their_keeper = made theirs in
+    let cable (id, keeper) =
+      Printf.sprintf
+        "\n[[cables]]\nid = \"%s\"\nfrom = \"domain:tasks.out.task_submitted\"\nto = \"keeper:%s.in.inbox\"\n"
+        id
+        keeper
+    in
+    let toml =
+      "[patch]\nname = \"Three cables\"\n"
+      ^ String.concat "" (List.map cable [ "mine", my_keeper; "theirs", their_keeper; "nobodys", "alpha" ])
+    in
+    let undelivered patch = Yojson.Safe.to_string (U.member "undelivered_cables" patch) in
+    let named cables =
+      Yojson.Safe.to_string
+        (`List
+            (List.map
+               (fun (id, keeper, reason) ->
+                  `Assoc
+                    [ "cable_id", `String id
+                    ; "to", `String (Printf.sprintf "keeper:%s.in.inbox" keeper)
+                    ; "reason", `String reason
+                    ])
+               cables))
+    in
+    Alcotest.(check string)
+      "a Keeper with no definition, another person's and one nobody made"
+      (named
+         [ "mine", my_keeper, "keeper_absent"
+         ; "theirs", their_keeper, "owner_mismatch"
+         ; "nobodys", "alpha", "keeper_absent"
+         ])
+      (undelivered
+         (saved_patch
+            (result
+               mine
+               "masc_my_patch_save"
+               ~arguments:(`Assoc [ "patch_id", `String "three"; "toml", `String toml ]))));
+    Fs_compat.save_file
+      (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:t.base my_keeper)
+      "[keeper]\n";
+    Alcotest.(check (list string))
+      "once my Keeper has a definition, the list names the other two"
+      [ named [ "theirs", their_keeper, "owner_mismatch"; "nobodys", "alpha", "keeper_absent" ] ]
+      (List.map undelivered (rows "patches" mine "masc_my_patches")))
+;;
+
+(* Two sessions read the same patch and each saves its own change. The second
+   save names the revision both read, which the first has replaced. *)
+let a_save_replaces_only_the_revision_it_read () =
+  with_installation (fun t ->
+    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
+      ~observer_cursor:no_observer_position t.router in
+    let admin = fresh_browser () in
+    Alcotest.(check int)
+      "the Admin joins"
+      200
+      (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
+    let pat = person_pat router admin ~csrf:(csrf_of t admin) {|["read_state","use_tool"]|} in
+    let result ?arguments name = tool_answer router ?arguments pat name in
+    let module U = Yojson.Safe.Util in
+    let field name patch = U.to_string (U.member name patch) in
+    let save ?(naming = []) name =
+      result
+        "masc_my_patch_save"
+        ~arguments:
+          (`Assoc
+              ([ "patch_id", `String "shared-draft"
+               ; "toml", `String (Printf.sprintf "[patch]\nname = \"%s\"\n" name)
+               ]
+               @ naming))
+    in
+    let read_at revision = [ "expected_revision", `String revision ] in
+    let stored () =
+      match U.to_list (U.member "patches" (Yojson.Safe.from_string (snd (result "masc_my_patches")))) with
+      | [ patch ] -> patch
+      | patches -> Alcotest.failf "%d patches" (List.length patches)
+    in
+    let refused label (flag, (_ : string)) = Alcotest.(check string) label "true" flag in
+    let first = field "revision" (saved_patch (save "First")) in
+    let listed = stored () in
+    Alcotest.(check string) "the list gives the revision the save answered" first (field "revision" listed);
+    Alcotest.(check string)
+      "which is the SHA-256 of the document it gives"
+      Digestif.SHA256.(to_hex (digest_string (field "toml" listed)))
+      first;
+    let second = field "revision" (saved_patch (save "Second" ~naming:(read_at first))) in
+    refused "the other session's save names a revision that is gone" (save "Third" ~naming:(read_at first));
+    Alcotest.(check string) "and leaves the patch as it was" "Second" (field "name" (stored ()));
+    Alcotest.(check string)
+      "read again, it saves"
+      "Third"
+      (field "name" (saved_patch (save "Third" ~naming:(read_at second))));
+    refused
+      "a patch that was never saved has no revision"
+      (save "Fourth" ~naming:(("create_only", `Bool true) :: read_at second));
+    let third = field "revision" (stored ()) in
+    Alcotest.(check string)
+      "the patch is deleted"
+      "false"
+      (fst (result "masc_my_patch_delete" ~arguments:(`Assoc [ "patch_id", `String "shared-draft" ])));
+    refused "a save over it does not bring it back" (save "Fourth" ~naming:(read_at third)))
 ;;
 
 (* The status of the answer, and its code when it has one. *)
@@ -7290,6 +7441,14 @@ let () =
             a_listen_opened_while_the_engine_starts_hears_the_tools_change
         ; Alcotest.test_case "a person keeps Keepers over MCP" `Quick a_person_keeps_keepers_over_mcp
         ; Alcotest.test_case "a person keeps patches over MCP" `Quick a_person_keeps_patches_over_mcp
+        ; Alcotest.test_case
+            "a patch names its cables that deliver nothing"
+            `Quick
+            a_patch_names_its_cables_that_deliver_nothing
+        ; Alcotest.test_case
+            "a save replaces only the revision it read"
+            `Quick
+            a_save_replaces_only_the_revision_it_read
         ; Alcotest.test_case "a person removes a key account" `Quick a_person_removes_a_key_account
         ; Alcotest.test_case "a person registers a key" `Quick a_person_registers_a_key
         ; Alcotest.test_case "an HTTP provider key over the routes" `Quick an_http_provider_key_over_the_routes

@@ -248,20 +248,30 @@ let check_enabled_fusion_wiring ~base_path (patch : Patchbay_toml.patch_doc) =
                    Fusion_seat_graph.error_to_string error) in
     List.fold_left (fun result preset -> Result.bind result (fun () -> check preset)) (Ok ()) presets
 
+let revision doc =
+  Agent_core_sha256.(to_hex (digest_string (Patchbay_toml.to_toml_string doc)))
+
+type replaces =
+  | Whatever_is_stored
+  | Nothing
+  | Revision of string
+
 type save_outcome =
   | Saved of Patchbay_toml.patch_doc
   | Save_validation_failure of string
   | Save_walk_law_failure of Patchbay_walks.refusal list
   | Save_authority_denied of string
   | Save_already_exists of string
+  | Save_revision_conflict of string
   | Save_storage_failure of storage_failure
 
-(* [create_only] is the save of a patch the editor started itself. It is
-   refused when a file already holds the id, read inside the lock that the
-   write takes: the id may have been taken since the editor last listed the
-   patches, and a file that does not parse is not in that list at all. *)
+(* [replaces] is checked against the file read inside the lock that the write
+   takes. The id may have been taken, or the patch saved by someone else,
+   since the caller last listed the patches. A file that does not parse is
+   not in that list at all, so it is neither nothing nor the revision the
+   caller read. *)
 let save ~(config : Workspace_utils.config) ~(caller : Patchbay_toml.caller)
-    ~create_only ~id ~toml : save_outcome =
+    ~replaces ~id ~toml : save_outcome =
   let config_root = config_root_of config in
   match Patchbay_toml.validate_patch_id id with
   | Error reason -> Save_validation_failure reason
@@ -275,27 +285,34 @@ let save ~(config : Workspace_utils.config) ~(caller : Patchbay_toml.caller)
           let write_res =
             with_patches_lock ~config_root (fun () ->
                 let existing_res =
-                  match load_patch_one ~config_root ~id:valid_id with
-                  | Ok None -> Ok None
-                  | Ok (Some existing) ->
-                      if create_only then Error `Already_exists
-                      else Ok (Some existing)
-                  | Error (Patch_io_error detail) ->
+                  match load_patch_one ~config_root ~id:valid_id, replaces with
+                  | Error (Patch_io_error detail), (Whatever_is_stored | Nothing | Revision _) ->
                       Error (`Storage (storage Read_patch_file detail))
-                  | Error (Patch_parse_error _) -> (
-                      if create_only then Error `Already_exists
-                      else
-                        match caller with
-                        | Patchbay_toml.Operator _ -> Ok None
-                        | Patchbay_toml.Person _ | Patchbay_toml.Service ->
-                            Error
-                              (`Authority
-                                (unparsable_stored_patch_reason ~id:valid_id
-                                   ~action:"overwrite")))
+                  | Ok None, (Whatever_is_stored | Nothing) -> Ok None
+                  | Ok None, Revision _ -> Error `Revision_conflict
+                  | (Ok (Some _) | Error (Patch_parse_error _)), Nothing ->
+                      Error `Already_exists
+                  | Ok (Some existing), Whatever_is_stored -> Ok (Some existing)
+                  | Ok (Some existing), Revision read ->
+                      if String.equal (revision existing) read then
+                        Ok (Some existing)
+                      else Error `Revision_conflict
+                  | Error (Patch_parse_error _), Revision _ ->
+                      Error `Revision_conflict
+                  | Error (Patch_parse_error _), Whatever_is_stored -> (
+                      match caller with
+                      | Patchbay_toml.Operator _ -> Ok None
+                      | Patchbay_toml.Person _ | Patchbay_toml.Service ->
+                          Error
+                            (`Authority
+                              (unparsable_stored_patch_reason ~id:valid_id
+                                 ~action:"overwrite")))
                 in
                 match existing_res with
                 | Error `Already_exists ->
                     Error (Save_already_exists valid_id)
+                | Error `Revision_conflict ->
+                    Error (Save_revision_conflict valid_id)
                 | Error (`Storage failure) ->
                     Error (Save_storage_failure failure)
                 | Error (`Authority reason) ->

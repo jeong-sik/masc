@@ -272,6 +272,16 @@ val heard_at :
 (** Ordered deduplicated module addresses where [trigger_envelope] is heard
     ([RFC-patchbay-stages-first-class-modules-across-bays] §2.2). *)
 
+val admission :
+  receiver:(string -> string Patchbay_loop_laws.Recipients.receiver) ->
+  owner_standing:(string -> Patchbay_loop_laws.Recipients.standing) ->
+  Patchbay_toml.patch_doc ->
+  string ->
+  Patchbay_loop_laws.Recipients.verdict
+(** [admission ~receiver ~owner_standing patch keeper] is the verdict
+    {!step_trigger} gives a row of [patch] at [keeper], from the same two
+    readings. *)
+
 val step_trigger :
   patches:Patchbay_toml.patch_doc list ->
   rosters:group_roster list ->

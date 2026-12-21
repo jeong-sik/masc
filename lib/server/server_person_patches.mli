@@ -9,20 +9,34 @@
     reads from the caller. *)
 
 (** The stored patches that parse, each with whose it is, whether the caller
-    may save it back unchanged, and its document; then the stored files that
-    were refused, by id or file name and reason. *)
-val list : base_path:string -> Auth_gate.authenticated -> Login_routes.answer
+    may save it back unchanged, the cables that would deliver nothing to
+    their Keeper with the patch enabled and why
+    ({!Patchbay_runtime.undelivered_cables}, over the records in [trusted]),
+    its revision ({!Patchbay_patch_store.revision}) and its document; then
+    the stored files that were refused, by id or file name and reason.
+    [trusted] is the snapshot that judged the caller. *)
+val list :
+  base_path:string ->
+  trusted:Authz_zone.trusted ->
+  Auth_gate.authenticated ->
+  Login_routes.answer
 
 (** Saves [toml] as patch [patch_id] and answers the stored patch as {!list}
-    gives it. A refusal answers 400 for a document the grammar or the walk
-    laws refuse, 403 for a patch the caller may not write, 409 when
-    [create_only] and the id is taken, and 500 when the disk refused. *)
+    gives it: a cable that would deliver nothing is saved, and the answer
+    names it. With [expected_revision], the save replaces only the patch at
+    that revision. A refusal answers 400 for a document the grammar or the
+    walk laws refuse and for [create_only] with an [expected_revision], 403
+    for a patch the caller may not write, 409 when [create_only] and the id
+    is taken or when the patch is not at [expected_revision], and 500 when
+    the disk refused. *)
 val save :
   base_path:string ->
+  trusted:Authz_zone.trusted ->
   Auth_gate.authenticated ->
   patch_id:string ->
   toml:string ->
   create_only:bool ->
+  expected_revision:string option ->
   Login_routes.answer
 
 (** Deletes patch [patch_id] and answers its id. A refusal answers 404 for a

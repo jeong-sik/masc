@@ -48,8 +48,8 @@ to 128 characters of `A-Za-z0-9._:-` is a 400, `Invalid MCP session ID`.
 | `masc_my_keeper_conversation_new` | Starts a new conversation of a Keeper. | `manage_own_keeper` |
 | `masc_my_keeper_conversation` | Reads what you asked a Keeper and what it answered. | `manage_own_keeper`, `read_state` |
 | `masc_my_keeper_conversation_delete` | Deletes a conversation of yours, and asks Claude Code to purge what it keeps of it. | `manage_own_keeper` |
-| `masc_my_patches` | The Patchbay patches, each with whose it is, whether you may save it, and its TOML. | `read_state` |
-| `masc_my_patch_save` | Saves a patch. A new one is yours. | `use_tool` |
+| `masc_my_patches` | The Patchbay patches, each with whose it is, whether you may save it, its cables that wake no Keeper, its revision and its TOML. | `read_state` |
+| `masc_my_patch_save` | Saves a patch. A new one is yours. The answer names its cables that wake no Keeper. | `use_tool` |
 | `masc_my_patch_delete` | Deletes your patch or a shared one. | `use_tool` |
 
 Each Runtime and Keeper tool calls the function behind the matching control
@@ -235,12 +235,24 @@ A patch of the Patchbay wires events to Keepers. You save one as a TOML
 document, the same document the Patchbay screen edits.
 
 - **A new patch is yours.** `masc_my_patch_save` records you as its owner.
-  Its cables wake your own Keepers and the Keepers no person owns. A cable
-  to another person's Keeper is saved, and that Keeper does not wake on it.
-  While your account is turned off, no cable of your patches wakes a Keeper.
-  A service account owns no patch: its new patch is shared. `masc_my_keepers` gives the
-  `engine_name` of each of your Keepers, and `keeper:<engine_name>.in.inbox`
-  is its inbox.
+  Its cables reach your own Keepers and the Keepers no person owns, not
+  another person's. While your account is turned off, no cable of your
+  patches wakes a Keeper. A service account owns no patch: its new patch is
+  shared. `masc_my_keepers` gives the `engine_name` of each of your Keepers,
+  and `keeper:<engine_name>.in.inbox` is its inbox.
+- **A saved cable can wake nobody.** A save does not refuse such a cable.
+  `undelivered_cables` names it with its `cable_id`, `to` and `reason`, in
+  the answer of the save and in each patch `masc_my_patches` lists, whether
+  the patch is enabled or not. A cable into a group or another module is not
+  judged.
+
+  | `reason` | Meaning |
+  | --- | --- |
+  | `keeper_absent` | The server has no definition of that Keeper. A Keeper of yours can have none: it answers your turns, and no cable wakes it. |
+  | `owner_mismatch` | The Keeper is another person's. |
+  | `operator_patch_required` | The Keeper takes events only from its owner's patches and the operator's. |
+  | `patch_owner_inactive` | The account of the patch's owner is turned off. |
+
 - **Saving over a patch keeps whose it is.** You save over your own patches
   and the shared ones. Only its owner saves over a person's patch, and only
   the operator saves over the operator's. A document that names another
@@ -254,12 +266,20 @@ document, the same document the Patchbay screen edits.
   not parse, a patch set aside for a cycle or a walk law, and the patches
   folder when it cannot be read. Each comes by id or file name and reason,
   without the detail, which can name host paths.
+- **Two sessions can change one patch.** Each patch comes with its
+  `revision`, the SHA-256 of its `toml`. Send the revision you read as
+  `expected_revision`, and the save is refused when the patch was saved
+  again or deleted since. Then read it again, make your change in that
+  `toml`, and save it with that revision. Without `expected_revision`, a save
+  replaces what is stored.
 - **Deleting.** `masc_my_patch_delete` deletes your own patch or a shared
   one. The operator may delete any patch.
 - **Refusals.** A save the patch grammar or the walk laws refuse answers its
   reason. `create_only: true` refuses a save when the id is already stored,
-  so a new patch does not replace one by accident. A token is a person
-  without `CanAdmin`, so it never saves an operator patch, even an Admin's.
+  so a new patch does not replace one by accident. It does not go with
+  `expected_revision`, which names a patch that is stored. A token is a
+  person without `CanAdmin`, so it never saves an operator patch, even an
+  Admin's.
 
 ## Error codes of a turn and a conversation
 

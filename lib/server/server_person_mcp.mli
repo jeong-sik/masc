@@ -68,7 +68,9 @@
       [CanReadState] to read ({!Auth_preview.patch_reader}) and
       [CanBroadcast] to save or delete ({!Auth_preview.patch_writer}): a PAT
       needs [read_state] and [use_tool]. {!Server_person_patches} answers,
-      and a save or a deletion goes through {!Patchbay_patch_store}. *)
+      and a save or a deletion goes through {!Patchbay_patch_store}. A save
+      may name what it replaces: [create_only] nothing, or
+      [expected_revision] the patch as the caller read it. *)
 
 (** [/mcp]. *)
 val path : string

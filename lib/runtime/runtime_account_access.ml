@@ -628,6 +628,8 @@ let reading_of = function
 
 let read_once () = reading_of (Atomic.get state)
 
+let reading_of_trusted trusted = Records trusted
+
 let engine_keeper_admission_of reading engine_name =
   match reading with
   | Without_people -> Unregistered_keeper

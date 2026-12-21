@@ -185,6 +185,14 @@ let with_string name arguments f =
   | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) | None -> not_a_string name
 ;;
 
+(* The string [name], [None] when the arguments leave it out. *)
+let with_optional_string name arguments f =
+  match List.assoc_opt name (fields_of arguments) with
+  | None -> f None
+  | Some (`String value) -> f (Some value)
+  | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) -> not_a_string name
+;;
+
 (* The flag [name], false when the arguments leave it out. *)
 let with_flag name arguments f =
   match List.assoc_opt name (fields_of arguments) with
@@ -298,13 +306,24 @@ let run installation caller tool ~arguments =
              ~base_path:installation.base_path
              ~conversation_id))
   | Patches ->
-    judged Auth_preview.patch_reader caller (Server_person_patches.list ~base_path:installation.base_path)
+    judged
+      Auth_preview.patch_reader
+      caller
+      (Server_person_patches.list ~base_path:installation.base_path ~trusted:caller.trusted)
   | Patch_save ->
     judged Auth_preview.patch_writer caller (fun who ->
       with_string "patch_id" arguments (fun patch_id ->
         with_string "toml" arguments (fun toml ->
           with_flag "create_only" arguments (fun create_only ->
-            Server_person_patches.save ~base_path:installation.base_path who ~patch_id ~toml ~create_only))))
+            with_optional_string "expected_revision" arguments (fun expected_revision ->
+              Server_person_patches.save
+                ~base_path:installation.base_path
+                ~trusted:caller.trusted
+                who
+                ~patch_id
+                ~toml
+                ~create_only
+                ~expected_revision)))))
   | Patch_delete ->
     judged Auth_preview.patch_writer caller (fun who ->
       with_string "patch_id" arguments (fun patch_id ->

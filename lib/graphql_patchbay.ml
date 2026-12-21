@@ -2354,7 +2354,10 @@ let generate_lane_cover ~(config : Workspace_utils.config) ~title ~archetype :
 let save_patch ~(config : Workspace_utils.config)
     ~(caller : Patchbay_toml.caller) ~(access : Lane_addon_sources.access)
     ~create_only ~id ~toml : save_patch_outcome =
-  match Patch_store.save ~config ~caller ~create_only ~id ~toml with
+  let replaces =
+    if create_only then Patch_store.Nothing else Patch_store.Whatever_is_stored
+  in
+  match Patch_store.save ~config ~caller ~replaces ~id ~toml with
   | Patch_store.Save_validation_failure reason ->
       Save_patch_validation_failure reason
   | Patch_store.Save_walk_law_failure refusals ->
@@ -2363,6 +2366,10 @@ let save_patch ~(config : Workspace_utils.config)
       Save_patch_authority_denied reason
   | Patch_store.Save_already_exists patch_id ->
       Save_patch_already_exists patch_id
+  (* [savePatch] names no revision, so the store never answers this. *)
+  | Patch_store.Save_revision_conflict patch_id ->
+      Save_patch_validation_failure
+        (Printf.sprintf "patch '%s' is stored at another revision" patch_id)
   | Patch_store.Save_storage_failure failure ->
       Save_patch_storage_failure failure
   | Patch_store.Saved normalized ->

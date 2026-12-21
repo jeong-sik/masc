@@ -2,15 +2,17 @@ name = "masc_my_patch_save"
 domain = "keepers"
 title = "Save My Patch"
 description = """
-Save a Patchbay patch. A new patch you save is yours: its cables wake \
+Save a Patchbay patch. A new patch you save is yours: its cables reach \
 your own Keepers and the Keepers no person owns, not another person's. A \
 service account's new patch is shared. Saving over a patch keeps whose \
 it is. You may save over your own patches and the shared ones; only its \
 owner saves over a person's patch, and only the operator over the \
 operator's. The answer is JSON: patch, the stored patch as \
-masc_my_patches lists it. A refused save is an error with the reason, \
-such as a jack the patch grammar does not know or a module only the \
-operator may place."""
+masc_my_patches lists it. A saved cable can still wake nobody, as when \
+the server has no definition of the Keeper it names: read \
+undelivered_cables in the answer. A refused save is an error with the \
+reason, such as a jack the patch grammar does not know or a module only \
+the operator may place."""
 defer_loading = true
 
 [[params]]
@@ -28,7 +30,20 @@ type = "string"
 required = true
 min_length = 1
 description = """
-The whole patch document, as masc_my_patches gives it in toml."""
+The whole patch document. To change a stored patch, change the toml that \
+masc_my_patches gives. A new patch needs a name and its cables, for \
+example:
+
+[patch]
+name = "Tell alpha about new tasks"
+
+[[cables]]
+id = "new-task"
+from = "domain:tasks.out.task_created"
+to = "keeper:alpha.in.inbox"
+
+Each cable goes from the jack that sends to the jack that receives. The \
+patch is on at once; enabled = false under [patch] stores it turned off."""
 
 [[params]]
 name = "create_only"
@@ -37,3 +52,14 @@ default = false
 description = """
 True for a patch that was never saved: the save is refused when a patch \
 with this id is already stored. False replaces the stored patch."""
+
+[[params]]
+name = "expected_revision"
+type = "string"
+min_length = 64
+max_length = 64
+description = """
+The revision of the patch you changed, as masc_my_patches or your last \
+save gave it. The save is refused when the stored patch has another \
+revision or is gone, so it never undoes what someone else saved since. \
+Without it, the save replaces whatever is stored. Not with create_only."""

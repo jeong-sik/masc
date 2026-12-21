@@ -106,6 +106,26 @@ val load_group_members :
     the event is routed ([Patchbay_engine.Withheld_loop]) and shown on the
     rack. *)
 
+(** A cable into a Keeper's inbox that delivers nothing as things stand. *)
+type undelivered_cable = {
+  cable_id : string;
+  to_jack : Patchbay_first_class.in_jack;
+  reason : Patchbay_passage.not_delivered;
+      (** What the passage record says of an event on the cable. *)
+}
+
+val undelivered_cables :
+  config:Workspace.config ->
+  reading:Runtime_account_access.reading ->
+  Patchbay_toml.patch_doc ->
+  undelivered_cable list
+(** The cables of the patch into a Keeper's inbox that would deliver nothing
+    with the patch enabled, in its order. Each is asked what a routing pass
+    asks: {!Patchbay_engine.admission} over [reading], then whether the
+    Keeper has a definition. A definition that cannot be looked up is not
+    known to be missing: a pass tries that row again, and the cable is not
+    listed. A cable into any other jack, a group's included, is not asked. *)
+
 val emit_trigger :
   config:Workspace.config ->
   ?now:float ->

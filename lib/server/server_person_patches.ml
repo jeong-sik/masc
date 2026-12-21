@@ -19,7 +19,24 @@ let writer_of (who : Auth_gate.authenticated) =
   else None
 ;;
 
-let patch_json ~writer (doc : T.patch_doc) =
+let undelivered_json (cable : Patchbay_runtime.undelivered_cable) =
+  `Assoc
+    [ "cable_id", `String cable.Patchbay_runtime.cable_id
+    ; "to", `String (Patchbay_first_class.in_jack_to_string cable.Patchbay_runtime.to_jack)
+    ; "reason", `String (Patchbay_passage.not_delivered_to_string cable.Patchbay_runtime.reason)
+    ]
+;;
+
+(* A stored patch as the tools give it. It looks for the definition of each
+   Keeper a cable names, so it runs on the IO pool. Whose Keeper that is comes
+   from [trusted], the records that judged this request. *)
+let patch_json ~base_path ~trusted ~writer (doc : T.patch_doc) =
+  let undelivered =
+    Patchbay_runtime.undelivered_cables
+      ~config:(Workspace.default_config base_path)
+      ~reading:(Runtime_account_access.reading_of_trusted trusted)
+      doc
+  in
   let editable =
     match writer with
     | None -> false
@@ -40,7 +57,11 @@ let patch_json ~writer (doc : T.patch_doc) =
   `Assoc
     ([ "patch_id", `String doc.T.id; "name", `String doc.T.name; "enabled", `Bool doc.T.enabled ]
      @ authority
-     @ [ "editable", `Bool editable; "toml", `String (T.to_toml_string doc) ])
+     @ [ "editable", `Bool editable
+       ; "undelivered_cables", `List (List.map undelivered_json undelivered)
+       ; "revision", `String (Store.revision doc)
+       ; "toml", `String (T.to_toml_string doc)
+       ])
 ;;
 
 (* A refused file by its id or file name. A refused directory is named by
@@ -62,29 +83,30 @@ let refused_json (refused : T.refused_patch) =
   `Assoc [ "patch", `String patch; "reason", `String (T.refused_reason_to_string refused.T.reason) ]
 ;;
 
-let list ~base_path who =
-  let scan =
+let list ~base_path ~trusted who =
+  let patches, refused =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        T.scan_dir ~config_root:(config_root base_path))
+        let scan = T.scan_dir ~config_root:(config_root base_path) in
+        ( List.map (patch_json ~base_path ~trusted ~writer:(writer_of who)) scan.T.active_patches
+        , List.map refused_json scan.T.refused_patches ))
   in
-  let writer = writer_of who in
-  R.json
-    R.Ok_200
-    [ "patches", `List (List.map (patch_json ~writer) scan.T.active_patches)
-    ; "refused_patches", `List (List.map refused_json scan.T.refused_patches)
-    ]
+  R.json R.Ok_200 [ "patches", `List patches; "refused_patches", `List refused ]
 ;;
 
-let save ~base_path who ~patch_id ~toml ~create_only =
+let save_over ~base_path ~trusted who ~patch_id ~toml ~replaces =
   let caller = Patchbay_caller.writer who in
   let config = Workspace.default_config base_path in
   match
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        Store.save ~config ~caller ~create_only ~id:patch_id ~toml)
+        Store.save ~config ~caller ~replaces ~id:patch_id ~toml)
   with
   | Store.Saved doc ->
     announce_stored ();
-    R.json R.Ok_200 [ "patch", patch_json ~writer:(Some caller) doc ]
+    let patch =
+      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+          patch_json ~base_path ~trusted ~writer:(Some caller) doc)
+    in
+    R.json R.Ok_200 [ "patch", patch ]
   | Store.Save_validation_failure reason -> error R.Bad_request_400 reason
   | Store.Save_walk_law_failure refusals ->
     error
@@ -93,10 +115,30 @@ let save ~base_path who ~patch_id ~toml ~create_only =
   | Store.Save_authority_denied reason -> error R.Forbidden_403 reason
   | Store.Save_already_exists taken_id ->
     error R.Conflict_409 (Printf.sprintf "patch '%s' is already stored" taken_id)
+  | Store.Save_revision_conflict changed_id ->
+    error
+      R.Conflict_409
+      (Printf.sprintf
+         "patch '%s' is not at the revision you read: it was saved again or deleted since. \
+          Nothing was written. Read it again with masc_my_patches, make your change in that \
+          toml, and save it with that revision."
+         changed_id)
   | Store.Save_storage_failure failure ->
     error
       R.Internal_error_500
       (Store.storage_failure_reason ~via:"masc_my_patch_save" ~caller ~outcome:`Saved failure)
+;;
+
+let save ~base_path ~trusted who ~patch_id ~toml ~create_only ~expected_revision =
+  let save_over replaces = save_over ~base_path ~trusted who ~patch_id ~toml ~replaces in
+  match create_only, expected_revision with
+  | true, Some (_ : string) ->
+    error
+      R.Bad_request_400
+      "create_only is for a patch that was never saved, and expected_revision for one you read: send one of them."
+  | true, None -> save_over Store.Nothing
+  | false, Some revision -> save_over (Store.Revision revision)
+  | false, None -> save_over Store.Whatever_is_stored
 ;;
 
 let delete ~base_path who ~patch_id =

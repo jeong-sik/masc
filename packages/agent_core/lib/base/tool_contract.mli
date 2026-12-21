@@ -23,6 +23,10 @@ module Resource_scope : sig
   val ancestors : t -> identity list
   val equal_identity : identity -> identity -> bool
 
+  val namespace_hash : identity -> int
+  (** A search hint local to a plan. Collisions are valid. Only [equal_identity]
+      determines identity. Keep this value out of durable invocations. *)
+
   val conflicts : t -> t -> bool
   (** Overlapping claims conflict when either carries [Write]. Two [Read]
       claims may overlap, including an ancestor and its descendant. Overlap

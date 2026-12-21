@@ -150,7 +150,7 @@ module Resource :
 
   type ('r, 'i) model = { writes : ('r -> bool); occupied : ('r -> 'i);
                           ancestors : ('r -> 'i list);
-                          same : ('i -> 'i -> bool);
+                          same : ('i -> 'i -> bool); family : ('i -> int);
                           slot : (access -> relation -> 'i -> int) }
 
   val writes : ('a1, 'a2) model -> 'a1 -> bool
@@ -160,6 +160,8 @@ module Resource :
   val ancestors : ('a1, 'a2) model -> 'a1 -> 'a2 list
 
   val same : ('a1, 'a2) model -> 'a2 -> 'a2 -> bool
+
+  val family : ('a1, 'a2) model -> 'a2 -> int
 
   val slot : ('a1, 'a2) model -> access -> relation -> 'a2 -> int
 
@@ -191,6 +193,20 @@ module Resource :
   val single_claim : 'a1 list -> bool
 
   val linear_pair : ('a2 * 'a1 list) list -> bool
+
+  val mark : ('a1, 'a2) model -> bool Slots.t -> 'a1 -> bool Slots.t
+
+  val observe :
+    ('a1, 'a2) model -> bool Slots.t -> ('a3 * 'a1 list) -> bool Slots.t
+
+  val visible : ('a1, 'a2) model -> bool Slots.t -> 'a2 -> bool
+
+  val restricted : ('a1, 'a2) model -> bool Slots.t -> ('a1, 'a2) model
+
+  val has_ancestors : ('a1, 'a2) model -> ('a3 * 'a1 list) list -> bool
+
+  val indexed :
+    ('a1, 'a2) model -> ('a3 * 'a1 list) list -> ('a3, 'a1) scoped_group
 
   val group :
     ('a1, 'a2) model -> ('a3 * 'a1 list) list -> ('a3, 'a1) scoped_group

@@ -61,7 +61,14 @@ A passing model-only test does not prove the shipped path, and an extracted func
   producer's read and write claims. `plan_resources_exact` lifts the result
   to the full admission decision and all batch partitions. The host owns
   the identity projection, including the namespace and key, and must assign
-  a stable slot to equal inputs within a plan. The proof permits collisions.
+  a stable slot and family to equal inputs within a plan. The proof permits
+  collisions. Only families occupied in this scoped region can match an
+  ancestor. `Resource.indexed_exact` proves that narrowing the search to
+  those families preserves the plan, including its original resource claims.
+- The generated `Posting` functions operate on newest-first lists from a
+  single ordered history. A given local index must denote the same node
+  across both inputs of `Posting.combine`. Start a new index at each
+  scoped region. The high-level planner handles this boundary.
 - The scoped public constructor remains source-compatible. Bounded producers use `ordinary_descriptor_scoped_with_limit`.
 
 ### Owned jobs

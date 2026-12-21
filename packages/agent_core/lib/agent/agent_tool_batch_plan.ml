@@ -25,6 +25,7 @@ let resources : (Scope.t, Scope.identity) Tool_batch_laws.Resource.model =
   ; occupied = Scope.occupied
   ; ancestors = Scope.ancestors
   ; same = Scope.equal_identity
+  ; family = Scope.namespace_hash
   ; slot = (fun access relation identity -> Hashtbl.hash (access, relation, identity))
   }
 ;;

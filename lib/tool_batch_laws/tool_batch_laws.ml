@@ -400,7 +400,7 @@ module Resource =
 
   type ('r, 'i) model = { writes : ('r -> bool); occupied : ('r -> 'i);
                           ancestors : ('r -> 'i list);
-                          same : ('i -> 'i -> bool);
+                          same : ('i -> 'i -> bool); family : ('i -> int);
                           slot : (access -> relation -> 'i -> int) }
 
   (** val writes : ('a1, 'a2) model -> 'a1 -> bool **)
@@ -422,6 +422,11 @@ module Resource =
 
   let same m =
     m.same
+
+  (** val family : ('a1, 'a2) model -> 'a2 -> int **)
+
+  let family m =
+    m.family
 
   (** val slot : ('a1, 'a2) model -> access -> relation -> 'a2 -> int **)
 
@@ -536,6 +541,58 @@ module Resource =
         | [] -> (||) (single_claim (snd x)) (single_claim (snd y))
         | _ :: _ -> false))
 
+  (** val mark : ('a1, 'a2) model -> bool Slots.t -> 'a1 -> bool Slots.t **)
+
+  let mark m seen x =
+    let key = m.family (m.occupied x) in
+    if Slots.get false key 0 seen
+    then seen
+    else Slots.change false key 0 (fun _ -> true) seen
+
+  (** val observe :
+      ('a1, 'a2) model -> bool Slots.t -> ('a3 * 'a1 list) -> bool Slots.t **)
+
+  let observe m seen call =
+    (fun f rows seed -> Stdlib.List.fold_left f seed rows) (mark m)
+      (snd call) seen
+
+  (** val visible : ('a1, 'a2) model -> bool Slots.t -> 'a2 -> bool **)
+
+  let visible m seen id =
+    Slots.get false (m.family id) 0 seen
+
+  (** val restricted :
+      ('a1, 'a2) model -> bool Slots.t -> ('a1, 'a2) model **)
+
+  let restricted m seen =
+    { writes = m.writes; occupied = m.occupied; ancestors = (fun x ->
+      Stdlib.List.filter (visible m seen) (m.ancestors x)); same = m.same;
+      family = m.family; slot = m.slot }
+
+  (** val has_ancestors :
+      ('a1, 'a2) model -> ('a3 * 'a1 list) list -> bool **)
+
+  let has_ancestors m calls =
+    Stdlib.List.exists (fun call ->
+      Stdlib.List.exists (fun x ->
+        match m.ancestors x with
+        | [] -> false
+        | _ :: _ -> true) (snd call))
+      calls
+
+  (** val indexed :
+      ('a1, 'a2) model -> ('a3 * 'a1 list) list -> ('a3, 'a1) scoped_group **)
+
+  let indexed m calls =
+    let local =
+      if has_ancestors m calls
+      then restricted m
+             ((fun f rows seed -> Stdlib.List.fold_left f seed rows)
+               (observe m) calls Slots.Empty)
+      else m
+    in
+    build_indexed_group (conflict local) (publish local) (request local) calls
+
   (** val group :
       ('a1, 'a2) model -> ('a3 * 'a1 list) list -> ('a3, 'a1) scoped_group **)
 
@@ -550,8 +607,7 @@ module Resource =
             { nodes = planned; batch_sizes = (compute_batch_sizes planned) }
        else if (||) (linear_pair calls) (common_writer m calls)
             then build_scoped_group (conflict m) calls
-            else build_indexed_group (conflict m) (publish m) (request m)
-                   calls)
+            else indexed m calls)
  end
 
 (** val take_scoped :

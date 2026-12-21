@@ -890,6 +890,41 @@ Section Indexed.
   Qed.
 End Indexed.
 
+(** The planner observes the conflict rule only on the declared claims of
+    this group. Index projections can discard identities outside it. *)
+Lemma scoped_group_ext :
+  forall A R (allowed : R -> Prop) (f g : R -> R -> bool) (calls : list (A * list R)),
+    (forall x y, allowed x -> allowed y -> f x y = g x y) ->
+    (forall call, In call calls -> Forall allowed (snd call)) ->
+    build_scoped_group f calls = build_scoped_group g calls.
+Proof.
+  intros A R allowed f g calls Hagree Hcalls.
+  assert (Hscopes : forall xs ys, Forall allowed xs -> Forall allowed ys ->
+     scopes_conflict f xs ys = scopes_conflict g xs ys).
+  { intros xs ys Hxs Hys. rewrite Forall_forall in Hxs, Hys.
+    rewrite !scopes_conflict_exact. apply eq_true_iff_eq.
+    rewrite !existsb_exists. split; intros [x [Hx H]]; apply existsb_exists in H as [y [Hy H]];
+      exists x; split; try assumption; apply existsb_exists; exists y; split; try assumption.
+    - rewrite <- Hagree by auto. assumption.
+    - rewrite Hagree by auto. assumption. }
+  assert (Hnodes : forall next visited,
+    Forall (fun x => Forall allowed (node_scopes x)) visited ->
+    build_nodes_rev f next visited calls = build_nodes_rev g next visited calls).
+  { induction calls as [|call rest IH]; intros next visited Hvisited; [reflexivity|].
+    assert (Hcall : Forall allowed (snd call)) by (apply Hcalls; left; reflexivity).
+    assert (Hcollect : forall edges wave,
+      collect_edges f (snd call) visited edges wave = collect_edges g (snd call) visited edges wave).
+    { induction Hvisited as [|x xs Hx _ Htail]; intros edges wave; [reflexivity|].
+      cbn [collect_edges]. rewrite Hscopes by assumption.
+      destruct (scopes_conflict g (node_scopes x) (snd call)); apply Htail. }
+    assert (Hnode : make_node_rev f next call visited = make_node_rev g next call visited).
+    { unfold make_node_rev. rewrite Hcollect. reflexivity. }
+    cbn [build_nodes_rev]. rewrite Hnode. apply IH.
+    - intros item Hin. apply Hcalls. right. assumption.
+    - constructor; [|assumption]. unfold make_node_rev. destruct (collect_edges _ _ _ _ _). assumption. }
+  unfold build_scoped_group. rewrite Hnodes by constructor. reflexivity.
+Qed.
+
 (** A parent write blocks its descendants, a child write blocks a reader
     of that parent, and merely sharing ancestry never blocks siblings.
     The adapter supplies identities. Its slot function need only be stable,
@@ -903,12 +938,14 @@ Module Resource.
     occupied : R -> I;
     ancestors : R -> list I;
     same : I -> I -> bool;
+    family : I -> nat;
     slot : access -> relation -> I -> nat
   }.
   Arguments writes {R I} _ _.
   Arguments occupied {R I} _ _.
   Arguments ancestors {R I} _ _.
   Arguments same {R I} _ _ _.
+  Arguments family {R I} _ _.
   Arguments slot {R I} _ _ _ _.
 
   (** The leaf contract can call this same rule without importing the
@@ -1054,27 +1091,115 @@ Module Resource.
       | [] | [_] | _ :: _ :: _ :: _ => false
       end.
 
+  End Model.
+
+  Section Occupancy.
+    Context {R I : Type} (m : model R I).
+
+    (** Only a class occupied by some call can give an ancestor a matching
+        owner. A coarser class or a collision only retains extra ancestors. *)
+    Definition mark (seen : Slots.t bool) (x : R) :=
+      let key := family m (occupied m x) in
+      if Slots.get false key 0 seen then seen
+      else Slots.change false key 0 (fun _ => true) seen.
+
+    Definition observe {A : Type} (seen : Slots.t bool) (call : A * list R) :=
+      fold_left mark (snd call) seen.
+
+    Definition visible (seen : Slots.t bool) (id : I) :=
+      Slots.get false (family m id) 0 seen.
+
+    Lemma mark_visible :
+      forall xs seen x, In x xs \/ visible seen (occupied m x) = true ->
+        visible (fold_left mark xs seen) (occupied m x) = true.
+    Proof.
+      induction xs as [|y ys IH]; intros seen x H.
+      - destruct H as [[]|H]. assumption.
+      - cbn [fold_left]. apply IH. cbn [In] in H. destruct H as [[<-|Hin]|H].
+        + right. unfold mark, visible. destruct (Slots.get _ _ _ seen) eqn:E; [assumption|].
+          rewrite Slots.get_change, Nat.eqb_refl. reflexivity.
+        + left. assumption.
+        + right. unfold mark, visible in *. destruct (Slots.get false (family m (occupied m y)) 0 seen); [assumption|].
+          rewrite Slots.get_change, H. destruct (Nat.eqb _ _); reflexivity.
+    Qed.
+
+    Lemma observed_visible :
+      forall A (calls : list (A * list R)) seen x,
+        (exists call, In call calls /\ In x (snd call)) \/ visible seen (occupied m x) = true ->
+        visible (fold_left observe calls seen) (occupied m x) = true.
+    Proof.
+      intros A calls. induction calls as [|current rest IH]; intros seen x H.
+      - destruct H as [[c [[] _]]|H]. assumption.
+      - cbn [fold_left]. apply IH. destruct H as [[call [[<-|Hin] Hx]]|H].
+        + right. apply mark_visible. auto.
+        + left. exists call. auto.
+        + right. apply mark_visible. auto.
+    Qed.
+
+    Definition restricted (seen : Slots.t bool) : model R I :=
+      {| writes := writes m; occupied := occupied m; same := same m;
+         ancestors := fun x => filter (visible seen) (ancestors m x);
+         slot := slot m; family := family m |}.
+
+    Lemma visible_match :
+      sound_identity m -> forall seen x xs, visible seen x = true ->
+      conflicts_with (same m) x (filter (visible seen) xs) = conflicts_with (same m) x xs.
+    Proof.
+      intros H seen x xs Hx. induction xs as [|y ys IH]; [reflexivity|].
+      cbn [filter conflicts_with].
+      destruct (same m x y) eqn:Heq.
+      - assert (Hy : visible seen y = true) by (rewrite <- (H x y Heq); assumption).
+        rewrite Hy. cbn [conflicts_with]. rewrite Heq. reflexivity.
+      - destruct (visible seen y); [|assumption]. cbn [conflicts_with]. rewrite Heq. assumption.
+    Qed.
+
+    Definition has_ancestors {A : Type} (calls : list (A * list R)) :=
+      existsb (fun call =>
+        existsb (fun x => match ancestors m x with [] => false | _ :: _ => true end)
+          (snd call)) calls.
+
+    Definition indexed {A : Type} (calls : list (A * list R)) :=
+      let local :=
+        if has_ancestors calls then restricted (fold_left observe calls Slots.Empty)
+        else m in
+      build_indexed_group (conflict local) (publish local) (request local) calls.
+
+    Theorem indexed_exact : sound_identity m -> forall A (calls : list (A * list R)),
+      indexed calls = build_scoped_group (conflict m) calls.
+    Proof.
+      intros H A calls. unfold indexed. destruct (has_ancestors calls).
+      2: { apply indexed_group_exact. apply keys_cover_conflicts. exact H. }
+      set (seen := fold_left observe calls Slots.Empty).
+      rewrite indexed_group_exact by (apply keys_cover_conflicts; exact H).
+      apply (scoped_group_ext _ _ (fun x => visible seen (occupied m x) = true)).
+      - intros x y Hx Hy. unfold conflict, claims_conflict.
+        cbn [restricted writes occupied ancestors same].
+        rewrite (visible_match H seen _ _ Hx), (visible_match H seen _ _ Hy). reflexivity.
+      - intros call Hin. apply Forall_forall. intros x Hx.
+        apply observed_visible. left. exists call. auto.
+    Qed.
+
     Definition group {A : Type} (calls : list (A * list R)) : scoped_group A R :=
       match calls with
-      | [] | [_] => build_scoped_group conflict calls
+      | [] | [_] => build_scoped_group (conflict m) calls
       | _ :: _ :: _ =>
-          if forallb (fun c => readers (snd c)) calls then
+          if forallb (fun c => readers m (snd c)) calls then
             let planned := read_nodes 0 [] calls in
             {| nodes := planned; batch_sizes := compute_batch_sizes planned |}
-          else if linear_pair calls || common_writer calls then build_scoped_group conflict calls
-          else build_indexed_group conflict publish request calls
+          else if linear_pair calls || common_writer m calls then build_scoped_group (conflict m) calls
+          else indexed calls
       end.
 
-    Theorem group_exact : sound_identity -> forall A (calls : list (A * list R)),
-      group calls = build_scoped_group conflict calls.
+    Theorem group_exact : sound_identity m -> forall A (calls : list (A * list R)),
+      group calls = build_scoped_group (conflict m) calls.
     Proof.
       intros H A [|x [|y rest]]; try reflexivity.
       unfold group. destruct (forallb _ _) eqn:Hreads.
-      - rewrite read_nodes_exact by (assumption || constructor). reflexivity.
-      - destruct (linear_pair _ || common_writer _); [reflexivity|].
-        apply indexed_group_exact. exact (keys_cover_conflicts H).
+      - rewrite (read_nodes_exact m) by (assumption || constructor). reflexivity.
+      - destruct (linear_pair _ || common_writer m _); [reflexivity|].
+        apply indexed_exact. exact H.
     Qed.
-  End Model.
+  End Occupancy.
 End Resource.
 
 Fixpoint take_scoped {A R : Type}

@@ -145,6 +145,7 @@ let test_resource_plan () =
     ; occupied = (fun (_, id, _) -> id)
     ; ancestors = (fun (_, _, parents) -> parents)
     ; same = Int.equal
+    ; family = Fun.id
     ; slot = (fun access relation id -> Hashtbl.hash (access, relation, id))
     }
   in
@@ -182,6 +183,11 @@ let test_resource_plan () =
     in
     let read = Read, 0, [] and write = Write, 0, [] in
     edges [ [ read ]; [ write ] ] [ []; [ 0 ] ];
+    edges
+      [ [ Write, 2, [ 8; 11; 7 ] ]; [ Read, 3, [ 11 ] ]; [ Write, 7, [ 8 ] ] ]
+      [ []; []; [ 0 ] ];
+    edges [ [ Write, 2, [ 8 ] ]; [ Write, 3, [ 8 ] ]; [ Write, 4, [ 8 ] ] ]
+      [ []; []; [] ];
     edges [ [ read; Read, 1, [] ]; [ Read, 2, [ 0 ]; read ] ] [ []; [] ];
     edges [ [ read; Write, 1, [] ]; [ Write, 2, []; Read, 3, [ 1 ] ] ] [ []; [ 0 ] ];
     edges [ [ read; Write, 1, [] ]; [ Write, 2, []; Read, 3, [] ] ] [ []; [] ];
@@ -202,7 +208,8 @@ let test_resource_plan () =
       [ Ordinary_calls mixed; Isolated_terminal (Some []); Refused_mix mixed ]
   in
   check_model model;
-  check_model { model with slot = (fun _ _ _ -> 0) }
+  check_model { model with family = (fun id -> id mod 2) };
+  check_model { model with family = (fun _ -> 0); slot = (fun _ _ _ -> 0) }
 ;;
 
 let test_empty_scoped_group_has_no_wave () =

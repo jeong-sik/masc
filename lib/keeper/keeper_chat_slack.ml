@@ -47,7 +47,7 @@ let effect_disposition error =
 ;;
 
 let slack_message_limit = 4000
-let slack_max_blocks = 50
+let slack_max_blocks = Tool_shard_types.max_rich_blocks
 
 module Pacing = Keeper_chat_reply_draft.Pacing
 
@@ -367,17 +367,19 @@ let media_blocks_of_text ?base_url text =
 
 (* The answer's text, then its pictures, then the charts Slack draws
    (RFC a-keeper-uses-slack-to-the-full §3.6 R2). *)
-let content_blocks_of_text ?base_url ?(allow_subteam = true) ~mentionable text =
+let content_blocks_of_text ?base_url ?(allow_subteam = true) ?(reserved = 0) ~mentionable text =
   if String.trim text = "" then []
   else
-    let { Keeper_chat_slack_chart.text = drawn; charts } =
-      Keeper_chat_slack_chart.split ~open_fence:Keep text
+    let media = media_blocks_of_text ?base_url text in
+    let block_budget = slack_max_blocks - reserved - List.length media - 1 in
+    let { Keeper_chat_slack_chart.text = drawn; visuals } =
+      Keeper_chat_slack_chart.split ~block_budget ~open_fence:Keep text
     in
     let text_blocks =
       if String.trim drawn = "" then []
       else [ markdown_block_json ~allow_subteam ~mentionable drawn ]
     in
-    text_blocks @ media_blocks_of_text ?base_url text @ charts
+    text_blocks @ media @ visuals
 
 let message_blocks_of_text ~mention_user_ids text =
   let mention_blocks =
@@ -385,7 +387,7 @@ let message_blocks_of_text ~mention_user_ids text =
     | [] -> []
     | user_ids -> [ mention_block_json user_ids ]
   in
-  mention_blocks @ content_blocks_of_text ~mentionable:mention_user_ids text
+  mention_blocks @ content_blocks_of_text ~reserved:(List.length mention_blocks) ~mentionable:mention_user_ids text
 
 let file_comment_text ~mention_user_ids content =
   let text =
@@ -399,7 +401,7 @@ let file_comment_text ~mention_user_ids content =
     (user_ids |> List.map mention_of_slack_id |> String.concat " ") ^ "\n" ^ text
 
 let final_message_blocks ~base_url ~mentionable ~content ~event_blocks =
-  content_blocks_of_text ?base_url ~mentionable content @ event_blocks
+  content_blocks_of_text ?base_url ~reserved:(List.length event_blocks) ~mentionable content @ event_blocks
 
 (* ── HTTP delivery ───────────────────────────────────────────────── *)
 
@@ -1881,16 +1883,20 @@ let adapter_loop_with_transport
     | head :: rest ->
       refresh_mentionable_if_idle ();
       let turn_mentionable = !stream_mentionable in
-      let drawn = Keeper_chat_slack_chart.split ~open_fence:Keep head in
-      let target_wire =
-        markdown_wire ~allow_subteam:true ~mentionable:turn_mentionable drawn.text
-      in
-      let blocks = media_blocks_of_text ?base_url head @ drawn.charts @ event_blocks in
       let head_feedback =
         match rest with
         | [] -> feedback
         | _ :: _ -> []
       in
+      let media = media_blocks_of_text ?base_url head in
+      let block_budget =
+        slack_max_blocks - List.length media - List.length event_blocks - List.length head_feedback - 1
+      in
+      let drawn = Keeper_chat_slack_chart.split ~block_budget ~open_fence:Keep head in
+      let target_wire =
+        markdown_wire ~allow_subteam:true ~mentionable:turn_mentionable drawn.text
+      in
+      let blocks = media @ drawn.visuals @ event_blocks in
       (* The text was acknowledged before the final blocks. Its receipt
          survives a failed block write, but the whole reply does not.
          Only a definite refusal permits posting those blocks separately. *)
@@ -2017,7 +2023,7 @@ let adapter_loop_with_transport
              send_blocks
                ~content:(Keeper_chat_slack_chart.fallback_text last)
                ~blocks:
-                 (content_blocks_of_text ?base_url ~mentionable:turn_mentionable last
+                 (content_blocks_of_text ?base_url ~reserved:(List.length kept_feedback) ~mentionable:turn_mentionable last
                   @ kept_feedback))
         | piece :: more ->
           post_rest (post_piece ~mentionable:turn_mentionable result piece) more

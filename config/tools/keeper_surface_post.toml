@@ -95,9 +95,10 @@ type = "array"
 max_items = 50
 description = """
 Slack Block Kit blocks (at most 50, each a block object with a \"type\" \
-member). Slack surface only. When omitted, content renders as one markdown \
-block. Rendering mentions inside custom blocks is the author's \
-responsibility; mention_user_ids are still checked. Without \
+member). Slack surface only. Without blocks or files, content renders as \
+Markdown, supported pipe tables and chart fences. Supply raw_number cells for \
+numeric sorting. Use masc_ask for managed choices. Include the mentions in \
+custom blocks yourself. mention_user_ids are still checked. Without \
 attachment_ids, content stays the notification fallback text. With \
 attachment_ids the blocks and the files are one message, which has no \
 fallback text: mention_user_ids and content go first as their own blocks, \

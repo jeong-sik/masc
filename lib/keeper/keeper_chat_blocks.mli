@@ -12,6 +12,8 @@
       reasoning content (empty string for a signature-only [RedactedThinking]) so
       reload can restore the dashboard thinking UI; [parse_text_to_blocks]
       never produces one.
+    - A rectangular pipe table with a single header and text cells becomes a
+      Table. Retain Markdown for links, images and multi-header tables.
     - Matched fenced code blocks become code blocks with escaped HTML and raw source.
     - Mermaid fenced code blocks become mermaid blocks with raw source.
     - Markdown images with HTTP(S) destinations, including reference images
@@ -283,17 +285,24 @@ val with_sent_files : string -> chat_block list -> chat_block list option
     the files after them, as a reply's do: supplying blocks replaces that
     default projection. *)
 
-(** A top-level [```chart] fence of a text, where its bytes are. *)
-type chart_fence =
+(** Byte spans in the same Markdown document used for persisted blocks. *)
+type visual_span =
   | Closed_chart of { first : int; stop : int; chart : chart_block option }
       (** From the opening fence's first byte to just past the closing
           fence. [chart] is [None] when the JSON is not a chart
           [parse_text_to_blocks] would draw: it stays code there. *)
   | Open_chart of { first : int }
       (** No closing fence yet: the code runs to the text's end. *)
+  | Pipe_table of { first : int; stop : int; table : table_block option }
+      (** [None] keeps the original source, including unfinished tables
+          while a turn is streaming. *)
 
-val chart_fences : string -> chart_fence list
-(** In the order they are written. *)
+val visual_spans : string -> visual_span list
+(** Top-level charts and pipe tables in source order. *)
+
+val table_cell_text : table_cell -> string
+
+
 val block_to_yojson : chat_block -> Yojson.Safe.t
 val blocks_to_yojson : chat_block list -> Yojson.Safe.t
 val blocks_of_yojson : Yojson.Safe.t -> chat_block list option

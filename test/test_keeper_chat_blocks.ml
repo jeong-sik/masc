@@ -822,6 +822,28 @@ let test_malformed_think_flag_rejects_whole_trace_block () =
    | None -> Alcotest.fail "unrelated blocks must survive");
   witness
 
+let test_markdown_tables_roundtrip_without_flattening_links () =
+  let table = "| 지표 | 코드 |\n| :-- | --: |\n| 한글 | `a|b` |\n| A | 001 |" in
+  let blocks = B.parse_text_to_blocks ("설명\n\n" ^ table ^ "\n\n끝") in
+  (match blocks with
+   | [ B.Text _; B.Table { head; rows }; B.Text _ ] ->
+     let texts = List.map B.table_cell_text in
+     Alcotest.(check (list string)) "head" [ "지표"; "코드" ] (texts head);
+     Alcotest.(check (list (list string))) "body"
+       [ [ "한글"; "a|b" ]; [ "A"; "001" ] ] (List.map texts rows)
+   | _ -> Alcotest.fail "expected prose, a table and prose");
+  Alcotest.(check bool) "persistence" true
+    (B.blocks_of_yojson (B.blocks_to_yojson blocks) = Some blocks);
+  List.iter (fun source ->
+    let has_table = List.exists (function B.Table _ -> true | _ -> false) in
+    Alcotest.(check bool) "non-table source stays intact" false
+      (has_table (B.parse_text_to_blocks source)))
+    [ "```text\n" ^ table ^ "\n```"
+    ; "| A | B |\n| - | - |\n| [source](https://example.org) | B |"
+    ; "| A | B |\n| - | - |\n| A |"
+    ; "| A | B |\n| - | - |\n| C | D |\n| - | - |\n| 1 | 2 |" ]
+;;
+
 let test_chart_fence_parse_and_roundtrip () =
   let md =
     String.concat "\n"
@@ -978,6 +1000,8 @@ let () =
             test_mermaid_fence_becomes_mermaid_block;
           Alcotest.test_case "commonmark tilde, 4-backtick, info options, and pele tags" `Quick
             test_commonmark_fences_and_diagram_tags;
+          Alcotest.test_case "pipe tables retain their data and preserve unsupported source" `Quick
+            test_markdown_tables_roundtrip_without_flattening_links;
           Alcotest.test_case "chart fence parses and roundtrips" `Quick
             test_chart_fence_parse_and_roundtrip;
           Alcotest.test_case "invalid chart fence falls back to code block" `Quick

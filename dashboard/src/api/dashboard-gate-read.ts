@@ -1556,7 +1556,7 @@ export function mapRelayDashboardGateQueue(
           return {
             ok: false,
             unavailable: false,
-            error: '대기 목록에 서버 계약과 다른 줄이 있어요(id·keeper_name·tool_name·sequence).',
+            error: '대기 목록에 서버 계약과 다른 줄이 있습니다(id·keeper_name·tool_name·sequence).',
           }
         }
         rows.push({

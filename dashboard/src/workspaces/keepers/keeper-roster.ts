@@ -8,6 +8,7 @@ import { keeperGroupLabel } from '../../lib/keeper-group'
 import { html, lazy } from '../../lib/html'
 import {
   Fragment,
+  type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   Suspense,
@@ -427,6 +428,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
       ${props.roster.kind === 'value' && html`
               <${VirtualList}
                 navRef=${rosterListRef}
+                selectedKey=${props.selectedKeeper}
                 className="kp-roster-list"
                 items=${visible}
                 estimateSize=${60}
@@ -514,6 +516,11 @@ export function KeeperRoster(props: KeeperRosterProps) {
                       data-selected=${selected ? 'true' : 'false'}
                       aria-current=${selected ? 'true' : undefined}
                       onClick=${() => props.onSelectKeeper(k.name)}
+                      onFocus=${(e: ReactFocusEvent<HTMLButtonElement>) => {
+                        if (!selected && e.relatedTarget instanceof HTMLElement && e.currentTarget.closest('.vlist')?.contains(e.relatedTarget)) {
+                          props.onSelectKeeper(k.name)
+                        }
+                      }}
                     >
                       <span className="kp-roster-avatar">
                         <${KeeperBadge}

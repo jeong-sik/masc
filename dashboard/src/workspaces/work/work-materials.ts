@@ -224,7 +224,7 @@ export function WorkMaterials({ target, onNavigate }: {
           <label htmlFor=${titleId}>제목</label>
           <input id=${titleId} value=${title} onInput=${(e: SyntheticEvent) => setTitle((e.target as HTMLInputElement).value)} disabled=${publication !== 'idle'} />
           <label htmlFor=${bodyId}>내용</label>
-          <textarea id=${bodyId} value=${body} rows="3" placeholder="설명이나 링크를 넣을 수 있어요"
+          <textarea id=${bodyId} value=${body} rows="3" placeholder="설명이나 링크를 넣을 수 있습니다"
             onInput=${(e: SyntheticEvent) => setBody((e.target as HTMLTextAreaElement).value)} disabled=${publication !== 'idle'} />
           <${AttachmentComposer} items=${attachments} onChange=${setAttachments} disabled=${publication !== 'idle'}
             triggerLabel="이미지·파일 첨부" onError=${setProblem} />

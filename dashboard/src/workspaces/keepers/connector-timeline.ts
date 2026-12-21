@@ -1,12 +1,12 @@
 import {
   useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
-  type ChangeEvent, type ReactNode,
+  type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode,
 } from 'react'
 import {
   BellRing, ChartColumn, Columns3, PanelsLeftBottom, PanelTopClose, PanelTopOpen, ListChecks, ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Cable, Check, ChevronDown, Clock3, FileCode2, Layers3, List, ListFilter, PanelsTopLeft, Search, Users, Webhook, Wrench, X,
 } from 'lucide-react'
 import { html } from '../../lib/html'
-import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import type { ConnectorTimelineTarget } from '../../routes/paths'
 import { changeRecovery, serviceKey, type ConnectorChanges } from './connector-change-feed'
 import { ChangeManager } from './connector-change-panel'
@@ -285,7 +285,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     if (!panel) return
     const outside = (e: Event) => { if (!bar.current?.contains(e.target as Node)) close() }
     const escape = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.isComposing) return
+      if (!isDismissEscape(e)) return
       e.preventDefault()
       close()
       returnTo.current?.focus()
@@ -756,7 +756,17 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             <${Search} size=${16} aria-hidden="true" />
             <input type="search" data-shortcut-search="true" aria-label=${linked ? '수발신 검색' : 'Keeper, 서비스, 작업 검색'}
               placeholder=${linked ? 'Keeper, 채널, 상태 검색' : '서비스, 채널, 작업, 질문과 결정 검색'}
-              value=${filters.query ?? ''} onChange=${(e: ChangeEvent<HTMLInputElement>) => patch({ query: input(e) })} />
+              value=${filters.query ?? ''} onChange=${(e: ChangeEvent<HTMLInputElement>) => patch({ query: input(e) })}
+              onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
+                if (!isDismissEscape(e)) return
+                if ((filters.query ?? '') !== '') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  patch({ query: '' })
+                } else {
+                  e.currentTarget.blur()
+                }
+              }} />
           </label>
           <button className="ct-more-filters" type="button" aria-controls=${optionsId}
             aria-expanded=${moreFilters} aria-label="필터" onClick=${() => { close(); setMoreFilters(!moreFilters) }}>
@@ -787,7 +797,15 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
           <div className="ct-panel-head">
             ${panel === 'date' ? html`<strong>활동일</strong>` : html`
               <input type="search" aria-label="필터 내 검색" value=${needle} placeholder=${panel === 'keepers' ? 'Keeper 찾기' : panel === 'scopes' ? '워크스페이스, 프로젝트, 패치, Task 찾기' : '서비스 찾기'}
-                onChange=${(e: ChangeEvent<HTMLInputElement>) => setNeedle(input(e))} />
+                onChange=${(e: ChangeEvent<HTMLInputElement>) => setNeedle(input(e))}
+                onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
+                  if (!isDismissEscape(e)) return
+                  if (needle !== '') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    setNeedle('')
+                  }
+                }} />
             `}
             <button type="button" onClick=${() => {
               if (panel === 'date') patch({ from: '', to: '', hour: undefined })

@@ -20,6 +20,7 @@ import {
   useRef,
   useState,
   type SyntheticEvent,
+  type FocusEvent as ReactFocusEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 import {
@@ -1426,6 +1427,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
             <${VirtualList}
               key="past"
               navRef=${pastListRef}
+              selectedKey=${selectedInstance?.instance_id ?? null}
               keyboardNavigation=${true}
               getItemKey=${(inst: LaneAddonInstanceRow) => inst.instance_id}
               items=${past}
@@ -1441,6 +1443,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
                     aria-pressed=${isSel}
                     data-opens-detail
                     onClick=${() => setSelectedId(inst.instance_id)}
+                    onFocus=${(e: ReactFocusEvent<HTMLButtonElement>) => {
+                      if (!isSel && e.relatedTarget instanceof HTMLElement && e.currentTarget.closest('.vlist')?.contains(e.relatedTarget)) {
+                        setSelectedId(inst.instance_id)
+                      }
+                    }}
                     style=${{
                       width: '100%',
                       marginBottom: 'var(--sp-2)',

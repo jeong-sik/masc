@@ -1,16 +1,14 @@
-(** Head+tail truncating byte accumulator — Phase 3 of the Legendary
-    Bash roadmap.
+(** Bounded output with a stable prefix and a rolling suffix.
 
-    Mirrors claude-code's [EndTruncatingAccumulator] but retains BOTH
-    the head and tail of the stream, which keeps opening banners
-    (usage strings, config echoes) and closing summaries (final exit
-    status, error tails) readable when the middle is elided.
+    Storage grows on the first write to each region. Bytes that fit in
+    the prefix are retained there once, including when also visible in
+    the suffix.
 
     Semantics:
     - The first [head_cap] bytes are written once to the head buffer
       and then frozen — subsequent writes never mutate those bytes.
-    - The last [tail_cap] bytes are held in a ring buffer.  When new
-      bytes arrive, the oldest tail bytes are overwritten.
+    - {!tail} returns the last [tail_cap] bytes, including any overlap
+      with the head. Only the overflow goes into the ring.
     - [total_bytes] is the cumulative count of bytes ever offered via
       [add_*], independent of truncation.
     - [bytes_dropped] is the count of bytes that were not retained in
@@ -24,7 +22,8 @@ type t
 
 val create : head_cap:int -> tail_cap:int -> t
 (** [head_cap] and [tail_cap] are byte budgets.  A value of [0] means
-    "retain nothing from this end".  Negative values are rejected. *)
+    "retain nothing from this end". Negative values and a tail larger
+    than [Sys.max_string_length] are rejected. *)
 
 val add_string : t -> string -> unit
 val add_bytes : t -> bytes -> int -> int -> unit
@@ -36,7 +35,7 @@ val head : t -> string
 val tail : t -> string
 
 val render : t -> string
-(** Returns [head] unchanged when nothing was dropped; otherwise
+(** Returns the entire stream when nothing was dropped. Otherwise
     [head ^ separator ^ tail] where separator is a single-line
     [\n...(truncated N bytes)...\n] marker.  The separator is only
     present when [bytes_dropped > 0] so golden tests on small outputs

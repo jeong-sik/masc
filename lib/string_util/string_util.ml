@@ -338,10 +338,6 @@ let utf8_suffix ~max_bytes s =
     let start = first_boundary (max 0 (len - max_bytes)) in
     if start = 0 then s else String.sub s start (len - start)
 
-(* The longest UTF-8 sequence. A cut leaves at most this many bytes minus one
-   of the character it lands in. *)
-let utf8_max_sequence_bytes = 4
-
 (* The length of the sequence a lead byte opens; [None] for a byte that opens
    none (a continuation byte, or 0xF8..0xFF). *)
 let utf8_sequence_length c =
@@ -357,7 +353,7 @@ let utf8_sequence_length c =
    continuation bytes with no lead in reach is not one, so it is kept. *)
 let utf8_complete_prefix s =
   let len = String.length s in
-  let lowest_lead = max 0 (len - (utf8_max_sequence_bytes - 1)) in
+  let lowest_lead = max 0 (len - (Uchar.max_utf_8_decode_length - 1)) in
   let rec scan i =
     if i < lowest_lead then len
     else if (Char.code s.[i] land 0xC0) = 0x80 then scan (i - 1)

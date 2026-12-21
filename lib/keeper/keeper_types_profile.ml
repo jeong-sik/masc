@@ -611,11 +611,12 @@ let keeper_toml_config_errors_result () =
 let keeper_toml_unknown_keys () =
   keeper_toml_unknown_keys_in_dir (Config_dir_resolver.keepers_dir ())
 
-(* Read every source on each capture; reuse only exact captured bytes, never
-   filesystem metadata. Parsing consumes this same read, so an external replace
-   cannot bind the cache key to one generation and the profile to another. *)
+(* Read every source named as a Keeper on each capture; reuse only exact
+   captured bytes, never filesystem metadata. Parsing consumes this same
+   read, so an external replace cannot bind the cache key to one generation
+   and the profile to another. A file not named as a Keeper is never read. *)
 type profile_snapshot_entry =
-  { snapshot_sources : (string * (string, keeper_toml_load_error) result) list
+  { snapshot_sources : (string * Keeper_types_profile_toml.keeper_toml_source) list
   ; snapshot : keeper_profile_snapshot
   }
 
@@ -636,9 +637,9 @@ let read_profile_snapshot_from_paths ~after_read ~base_path ~keepers_dir toml_pa
         (fun ~check ->
           List.map (fun path ->
             check ();
-            let contents = Keeper_types_profile_toml.read_keeper_toml_content path in
+            let source = Keeper_types_profile_toml.read_keeper_toml_source path in
             after_read path;
-            path, contents) toml_paths)
+            path, source) toml_paths)
   in
   let cached =
     Stdlib.Mutex.protect profile_snapshot_mu (fun () ->
@@ -650,8 +651,8 @@ let read_profile_snapshot_from_paths ~after_read ~base_path ~keepers_dir toml_pa
   | Some _ | None ->
     let declarations =
       List.map
-        (fun (path, contents) ->
-          path, Keeper_types_profile_toml.discover_keeper_toml_read ~path contents)
+        (fun (path, source) ->
+          path, Keeper_types_profile_toml.discover_keeper_toml_source source)
         snapshot_sources
     in
     let snapshot =
@@ -668,7 +669,12 @@ let read_profile_snapshot_from_paths ~after_read ~base_path ~keepers_dir toml_pa
       }
     in
     let holdable =
-      List.for_all (fun (_, contents) -> Result.is_ok contents) snapshot_sources
+      List.for_all
+        (fun (_, (source : Keeper_types_profile_toml.keeper_toml_source)) ->
+           match source with
+           | Named_source { contents = Ok _; _ } | Not_a_keeper_source _ -> true
+           | Named_source { contents = Error _; _ } -> false)
+        snapshot_sources
     in
     if holdable
     then

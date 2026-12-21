@@ -307,10 +307,29 @@ let keeper_toml_paths (dir : string) : string list =
         dir;
     []
 
+type keeper_toml_source =
+  | Named_source of
+      { path : string
+      ; keeper_name : Keeper_id.Keeper_name.t
+      ; contents : (string, keeper_toml_load_error) result
+      }
+  | Not_a_keeper_source of { path : string; reason : string }
+
 (* A declaration is named by its file: [keepers/<name>.toml]. A file whose
-   stem is not a Keeper name declares no Keeper, so its contents are not read
-   and it has no name to stand under. *)
-let discover_keeper_toml_read ~(path : string) contents : keeper_toml_discovery =
+   stem is not a Keeper name declares no Keeper, so [read] is not called. *)
+let keeper_toml_source ~path read =
+  match Keeper_id.Keeper_name.of_string (Filename.remove_extension (Filename.basename path)) with
+  | Error reason -> Not_a_keeper_source { path; reason }
+  | Ok keeper_name -> Named_source { path; keeper_name; contents = read () }
+
+let read_keeper_toml_source path =
+  keeper_toml_source ~path (fun () -> read_keeper_toml_content path)
+
+let discover_keeper_toml_source (source : keeper_toml_source) : keeper_toml_discovery =
+  let path =
+    match source with
+    | Named_source { path; _ } | Not_a_keeper_source { path; _ } -> path
+  in
   let file = Filename.basename path in
   let logged error =
     let _emitted =
@@ -318,8 +337,8 @@ let discover_keeper_toml_read ~(path : string) contents : keeper_toml_discovery 
     in
     error
   in
-  match Keeper_id.Keeper_name.of_string (Filename.remove_extension file) with
-  | Error reason ->
+  match source with
+  | Not_a_keeper_source { path; reason } ->
     Not_a_keeper
       { error =
           logged
@@ -329,7 +348,7 @@ let discover_keeper_toml_read ~(path : string) contents : keeper_toml_discovery 
             ; detail = "file name is not a Keeper name: " ^ reason
             }
       }
-  | Ok file_name ->
+  | Named_source { path = _; keeper_name = file_name; contents } ->
     let invalid error = Invalid { keeper_name = file_name; error = logged error } in
     (match Result.bind contents (inspect_keeper_toml_content ~path) with
      | Ok (declared, defaults) ->
@@ -347,7 +366,7 @@ let discover_keeper_toml_read ~(path : string) contents : keeper_toml_discovery 
      | Error error -> invalid error)
 
 let discover_keeper_toml_path path =
-  discover_keeper_toml_read ~path (read_keeper_toml_content path)
+  discover_keeper_toml_source (read_keeper_toml_source path)
 
 let discover_keepers_toml_with_paths (dir : string)
     : (string * keeper_toml_discovery) list =

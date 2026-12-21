@@ -65,15 +65,33 @@ val keeper_toml_paths : string -> string list
     raises [Sys_error], as it does in {!keeper_toml_paths}. *)
 val keeper_toml_files : string -> string list option
 
+(** What one listed declaration file gives discovery. A file whose stem is a
+    Keeper name is read: its bytes or their read error, under that name. A
+    file whose stem is not a Keeper name is not read; it keeps the reason.
+    Only {!keeper_toml_source} builds one, so the name is always the stem's. *)
+type keeper_toml_source = private
+  | Named_source of
+      { path : string
+      ; keeper_name : Keeper_id.Keeper_name.t
+      ; contents : (string, keeper_toml_load_error) result
+      }
+  | Not_a_keeper_source of { path : string; reason : string }
+
+val keeper_toml_source :
+  path:string -> (unit -> (string, keeper_toml_load_error) result) -> keeper_toml_source
+(** Calls [read] only when the stem of [path] is a Keeper name. *)
+
+val read_keeper_toml_source : string -> keeper_toml_source
+(** {!keeper_toml_source} reading [path] itself. *)
+
 (** Parse one listed declaration. A file whose stem is not a Keeper name is
-    [Not_a_keeper] and its contents are not read. Otherwise a file that fails
-    to read, parse, or validate is [Invalid] under its file stem. Both are
-    logged once per file and error. *)
+    [Not_a_keeper] and is never read. Otherwise a file that fails to read,
+    parse, or validate is [Invalid] under its file stem. Both are logged once
+    per file and error. *)
 val discover_keeper_toml_path : string -> keeper_toml_discovery
-val discover_keeper_toml_read :
-  path:string -> (string, keeper_toml_load_error) result -> keeper_toml_discovery
-(** Discover from already captured bytes or their read error. Does not reopen
-    the path; errors keep the same discovery naming and logging policy. *)
+val discover_keeper_toml_source : keeper_toml_source -> keeper_toml_discovery
+(** Discover from an already read source. Does not reopen the path; errors
+    keep the same discovery naming and logging policy. *)
 
 val discover_keepers_toml_with_paths : string -> (string * keeper_toml_discovery) list
 val discover_keepers_toml : string -> keeper_toml_discovery list

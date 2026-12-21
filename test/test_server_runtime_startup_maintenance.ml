@@ -376,27 +376,28 @@ let test_passage_prune_announces_the_patchbay () =
       prune ();
       Alcotest.(check int) "a pass that removed nothing does not announce" 1 !heard)
 
-(* An excluded keeper is named; the names a base path declares are the .toml
-   basenames of its keepers directory, and every other file there (memory
-   stores share the directory) declares nobody. *)
+(* An excluded keeper is named; the names a base path declares are the names
+   discovery gives the .toml files of its keepers directory. Every other file
+   there (memory stores share the directory) declares nobody, and so does a
+   .toml whose name is not a Keeper name. *)
 let test_unknown_typesafeai_exclusions_come_from_declarations () =
   let root = fresh_dir "masc_typesafeai_exclusions" in
   List.iter
     (fun name ->
        Out_channel.with_open_text (Filename.concat root name) (fun oc -> output_string oc ""))
-    [ "alpha.toml"; "beta.toml"; "alpha.memory-current.json" ];
+    [ "alpha.toml"; "beta.toml"; "Foo.toml"; "alpha.memory-current.json" ];
   let inherited = Runtime_typesafeai_policy.current () in
   Runtime_typesafeai_policy.publish
-    { (Masc_test_deps.shipped_typesafeai ()) with excluded_keepers = [ "alpha"; "gamma" ] };
+    { (Masc_test_deps.shipped_typesafeai ()) with excluded_keepers = [ "alpha"; "gamma"; "Foo" ] };
   Fun.protect
     ~finally:(fun () -> Runtime_typesafeai_policy.publish inherited)
     (fun () ->
-       Alcotest.(check (list string)) "declared names are the toml basenames"
+       Alcotest.(check (list string)) "declared names are the Keeper-named tomls"
          [ "alpha"; "beta" ]
          (SM.declared_keeper_names ~keepers_dir:root
           |> Result.get_ok
           |> List.sort compare);
-       Alcotest.(check (list string)) "gamma is no keeper" [ "gamma" ]
+       Alcotest.(check (list string)) "gamma and Foo are no keepers" [ "gamma"; "Foo" ]
          (SM.unknown_typesafeai_exclusions ~keepers_dir:root |> Result.get_ok));
   let missing = Filename.concat root "missing" in
   Alcotest.(check bool) "a missing directory is a read failure" true

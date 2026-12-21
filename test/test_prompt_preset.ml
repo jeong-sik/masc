@@ -256,6 +256,18 @@ let test_saved_settings_report_invalid_keeper_toml () =
         (contains_substring detail broken))
 ;;
 
+(* A keepers/Foo.toml declares no Keeper (Foo is no Keeper name), so it is
+   no setting: capture leaves it out, and the comparison leaves it out too. *)
+let test_saved_settings_skip_a_file_that_is_not_a_keeper () =
+  with_base (fun ~base_path ~keepers ~config:_ ->
+    let snapshot = or_fail (Preset.capture ~base_path ~name:"morning" ~description:"") in
+    write_file (Filename.concat keepers "Foo.toml") (keeper_toml "Not a Keeper.");
+    let ordinary = or_fail (Preset.capture ~base_path ~name:"morning" ~description:"") in
+    Alcotest.(check bool) "capture skips Foo.toml" true (Preset.same_settings snapshot ordinary);
+    Alcotest.(check bool) "the comparison skips Foo.toml" true
+      (or_fail (Preset.matches_saved_settings ~base_path snapshot)))
+;;
+
 let test_saved_settings_read_durable_overrides_without_reloading () =
   with_base (fun ~base_path ~keepers:_ ~config ->
     set_override ~base_path "Live original.";
@@ -1654,6 +1666,8 @@ let () =
             test_saved_settings_ignore_snapshot_metadata
         ; Alcotest.test_case "saved-settings comparison reports invalid Keeper TOML" `Quick
             test_saved_settings_report_invalid_keeper_toml
+        ; Alcotest.test_case "saved-settings comparison skips a non-Keeper file" `Quick
+            test_saved_settings_skip_a_file_that_is_not_a_keeper
         ; Alcotest.test_case "saved-settings comparison reads disk without reloading" `Quick
             test_saved_settings_read_durable_overrides_without_reloading
         ; Alcotest.test_case "restore puts the saved state back and autosaves first" `Quick

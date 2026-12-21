@@ -5840,6 +5840,7 @@
 (include stanzas/test_candle_exchange_mcp.inc)
 (include stanzas/test_mega_corp_foundation.inc)
 (include stanzas/test_mega_corp_n_plus_1.inc)
+(include stanzas/test_rbac_projection.inc)
 
 (include stanzas/test_attachments_http_and_gc.inc)
 

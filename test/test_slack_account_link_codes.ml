@@ -129,7 +129,10 @@ let control_codes_are_distinct () =
   let owner_link = Authz_record.Hash.genesis in
   let engine_name = id Authz_types.Engine_name.of_string "keeper" "luna" in
   let link = issue links alice in
-  let guest = Slack_guest_codes.issue guests ~now:(at 0.) ~author:alice ~owner_link ~engine_name in
+  let guest =
+    match Slack_guest_codes.issue guests ~now:(at 0.) ~author:alice ~owner_link ~engine_name with
+    | Ok issued -> issued.code
+    | Error error -> fail (Authz_id.error_to_string error) in
   let embedded code = "<@UBOT> " ^ code ^ " 확인해 주세요" in
   List.iter
     (fun (prefix, code, contains, other) ->
@@ -154,6 +157,65 @@ let control_codes_are_distinct () =
   check bool "spent invitation remains private" true (Slack_guest_codes.is_invitation (embedded guest))
 ;;
 
+module Guests = Slack_guest_codes
+
+let engine = id Authz_types.Engine_name.of_string "keeper"
+let owner_link digit = Option.get (Authz_record.Hash.of_hex (String.make 64 digit))
+let invite store =
+  match Guests.issue store ~now:(at 0.) ~owner_link:(owner_link 'a') ~author:alice
+          ~engine_name:(engine "luna") with
+  | Ok issued -> issued
+  | Error error -> fail (Authz_id.error_to_string error)
+
+let invitation_scope_and_time () =
+  let store = Guests.create () in
+  let first = invite store and other = invite store in
+  let inspect ?(who = alice) ?(link = 'a') ?(keeper = "luna") seconds =
+    Guests.pending store ~now:(at seconds) ~owner_link:(owner_link link) ~author:who
+      ~engine_name:(engine keeper) in
+  let close ?(who = alice) ?(link = 'a') ?(keeper = "luna") seconds id =
+    Guests.withdraw store ~now:(at seconds) ~owner_link:(owner_link link)
+      ~author:who ~engine_name:(engine keeper) id in
+  let reference = first.invitation.id in
+  let redeem keeper code = Guests.redeem store ~now:(at 1.) ~engine_name:(engine keeper) code in
+  check int "two independent invitations" 2 (List.length (inspect 0.));
+  check bool "public reference cannot be used in a DM" true
+    (Option.is_none (redeem "luna" (Guests.Invitation_id.to_string reference)));
+  check bool "a different app leaves the entry alone" true (Option.is_none (redeem "sol" first.code));
+  check bool "no visibility for another issuer or registration" true
+    (inspect ~who:bob 1. = [] && inspect ~link:'b' 1. = [] && inspect ~keeper:"sol" 1. = []);
+  check bool "no withdrawal by another issuer or registration" true
+    (not (close ~who:bob 1. reference || close ~link:'b' 1. reference
+          || close ~keeper:"sol" 1. reference));
+  check bool "clock rollback hides both" true (inspect (-1.) = []);
+  check bool "rollback cannot redeem a code" true
+    (Option.is_none (Guests.redeem store ~now:(at (-1.)) ~engine_name:(engine "luna") first.code));
+  check bool "issuer may still close it" true (close (-1.) reference);
+  check bool "withdrawal is final" true
+    (not (close 1. reference) && Option.is_none (redeem "luna" first.code));
+  check bool "only the other reference remains" true (inspect 1. = [other.invitation]);
+  check bool "the other invitation can be used" true (Option.is_some (redeem "luna" other.code));
+  check bool "no misleading success after a claim" false (close 1. other.invitation.id);
+  let expiring = invite store in
+  let lifetime = Ptime.Span.to_float_s Guests.lifetime in
+  check int "present just before the boundary" 1 (List.length (inspect (lifetime -. 1.)));
+  check bool "expired at boundary" true (inspect lifetime = []);
+  check bool "swept entries stay gone across a clock rollback" true
+    (Option.is_none (redeem "luna" expiring.code))
+
+let withdrawal_and_redemption_are_exclusive () =
+  let store = Guests.create () in
+  let issued = invite store in
+  let now = at 1. and engine_name = engine "luna" and owner_link = owner_link 'a' in
+  let claim = Domain.spawn (fun () ->
+    Guests.redeem store ~now ~engine_name issued.code |> Option.is_some) in
+  let withdrawn = Guests.withdraw store ~now ~engine_name ~owner_link ~author:alice issued.invitation.id in
+  let redeemed = Domain.join claim in
+  check bool "exactly one operation owns the code" true (withdrawn <> redeemed);
+  check bool "neither operation leaves a usable entry" true
+    (Guests.pending store ~now ~engine_name ~owner_link ~author:alice = []
+     && Option.is_none (Guests.redeem store ~now ~engine_name issued.code))
+
 let two_redeems_at_once_use_it_once () =
   let store = Codes.create () in
   let code = issue store alice in
@@ -168,7 +230,9 @@ let () =
   run
     "slack_account_link_codes"
     [ ( "codes"
-      , [ test_case "used once" `Quick a_code_is_used_once
+      , [ test_case "invitation references are owner and Keeper scoped" `Quick invitation_scope_and_time
+        ; test_case "withdraw and redeem select one winner" `Quick withdrawal_and_redemption_are_exclusive
+        ; test_case "used once" `Quick a_code_is_used_once
         ; test_case "the taker and the sender" `Quick the_taker_fixes_the_person_and_the_sender_the_account
         ; test_case "ten minutes" `Quick a_code_lives_ten_minutes
         ; test_case "a clock that went back" `Quick a_clock_that_went_back_finds_no_live_code

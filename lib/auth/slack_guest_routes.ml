@@ -19,6 +19,7 @@ type t =
 let path = "/api/v1/auth/keepers/slack-guests"
 let entry_prefix = path ^ "/"
 let code_path = "/api/v1/auth/keepers/slack-guest-codes"
+let code_entry_prefix = code_path ^ "/"
 let keeper_member = "keeper"
 let team_member = "team_id"
 let slack_user_member = "slack_user_id"
@@ -27,6 +28,9 @@ let revocation_pending_member = "revocation_pending"
 let code_member = "code"
 let expires_at_ms_member = "expires_at_ms"
 let grants_member = "grants"
+let invitations_member = "invitations"
+let invitation_id_member = "invitation_id"
+let issued_at_member = "issued_at_ms"
 let state_member = "state"
 
 (* ---- answers ---- *)
@@ -232,6 +236,16 @@ let listed state id (grant_id, { Gs.engine_name = _; subject }) =
   | E.By_code _ | E.Person _ | E.Channel _ -> None
 ;;
 
+(* The code itself exists on the issue response only. This same projection
+   is enough for the owner to close the invitation from another device. *)
+let invitation_fields ({ id; issued_at } : Slack_guest_codes.invitation) =
+  let issued_ms = R.ms_of issued_at in
+  let lifetime_ms = Float.to_int (Ptime.Span.to_float_s Slack_guest_codes.lifetime *. 1000.) in
+  [ invitation_id_member, `String (Slack_guest_codes.Invitation_id.to_string id)
+  ; issued_at_member, `Int issued_ms
+  ; expires_at_ms_member, `Int (issued_ms + lifetime_ms) ]
+;;
+
 let list t request ~query =
   match
     acting_on t request ~parse:(fun () ->
@@ -239,8 +253,8 @@ let list t request ~query =
   with
   | Error answer -> answer
   | Ok (session, state, engine, ()) ->
-    let inactive name = `Assoc [ state_member, `String name ], [] in
-    let owner, grants =
+    let inactive name = `Assoc [ state_member, `String name ], [], [] in
+    let owner, grants, invitations =
       match ownership state session.Bs.user_id engine with
       | Unregistered -> inactive "unregistered"
       | Another -> inactive "another"
@@ -251,9 +265,13 @@ let list t request ~query =
         ( `Assoc [ state_member, `String (connection_name status)
                  ; team_member, `String (Slack_team_id.to_string link.team_id)
                  ; slack_user_member, `String (Slack_user_id.to_string link.slack_user_id) ]
-        , List.filter_map (listed state id) (S.slack_guests_of state engine) )
+        , List.filter_map (listed state id) (S.slack_guests_of state engine)
+        , Slack_guest_codes.pending t.codes ~now:(t.login.R.now ()) ~owner_link:id
+            ~author:session.Bs.user_id ~engine_name:engine
+          |> List.map (fun invitation -> `Assoc (invitation_fields invitation)) )
     in
-    R.json R.Ok_200 [ "owner", owner; grants_member, `List grants ]
+    R.json R.Ok_200
+      [ "owner", owner; grants_member, `List grants; invitations_member, `List invitations ]
 ;;
 
 let as_owner t request ~parse =
@@ -286,11 +304,25 @@ let code t request ~body =
   | Error answer -> answer
   | Ok (user_id, owner_link, engine_name) ->
     let now = t.login.R.now () in
-    let guest_code = Slack_guest_codes.issue t.codes ~now ~owner_link ~author:user_id ~engine_name in
-    let expires_at_ms =
-      R.ms_of now + Float.to_int (Ptime.Span.to_float_s Slack_guest_codes.lifetime *. 1000.)
-    in
-    R.json R.Ok_200 [ code_member, `String guest_code; expires_at_ms_member, `Int expires_at_ms ]
+    (match Slack_guest_codes.issue t.codes ~now ~owner_link ~author:user_id ~engine_name with
+     | Error _ -> refused R.Internal_error_500 "could not allocate a Slack invitation reference"
+     | Ok issued ->
+       R.json R.Ok_200 ((code_member, `String issued.code) :: invitation_fields issued.invitation))
+;;
+
+let withdraw t request ~invitation_id ~query =
+  let parse () =
+    let* engine_name = keeper_of_query query in
+    let* id = Slack_guest_codes.Invitation_id.of_string invitation_id
+      |> Result.map_error (fun _ -> "invalid Slack invitation reference") in
+    Ok (engine_name, id)
+  in
+  match as_owner t request ~parse with
+  | Error answer -> answer
+  | Ok (author, owner_link, _, engine_name, id) ->
+    if Slack_guest_codes.withdraw t.codes ~now:(t.login.R.now ()) ~author ~owner_link ~engine_name id
+    then { R.status = R.No_content_204; headers = [ no_store ]; body = "" }
+    else refused R.Not_found_404 "the Slack invitation is no longer available"
 ;;
 
 (* ---- the revocation ---- *)

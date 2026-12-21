@@ -2879,6 +2879,14 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
                 break
         self.assertTrue(seen_429)
 
+    async def test_health_reports_recording_decider_status(self):
+        with patch.object(self.search, "has_recording_decider", return_value=False):
+            r_off = await self.client.get("/health")
+            self.assertEqual((await r_off.json())["recording_decider"], False)
+        with patch.object(self.search, "has_recording_decider", return_value=True):
+            r_on = await self.client.get("/health")
+            self.assertEqual((await r_on.json())["recording_decider"], True)
+
 
 class RadioScriptHistoryStoreTests(unittest.TestCase):
     def setUp(self):

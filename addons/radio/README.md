@@ -1238,6 +1238,15 @@ answer times for each channel. One difference can match several rules from
 per-channel totals, observation spans, all rule counts and the original line
 numbers for unresolved observations.
 
+### Recording search and selection binary
+
+Pass `--recording <path to masc-radio-recording>` when publishing (or starting
+the worker directly) to pin the Rocq-proved `masc-radio-recording` executable
+used for recording search planning and candidate selection. When omitted, the
+worker discovers `masc-radio-recording` on `PATH` and falls back to its built-in
+Python matcher if the binary is unavailable or stops answering. `/health`
+reports whether the recording decider is active via `"recording_decider"`.
+
 The command exits 0 when every known channel spans at least 72 hours and
 every difference is explained. It exits 1 for insufficient observations,
 unexplained differences, replay drift, a refused or unreadable observation,

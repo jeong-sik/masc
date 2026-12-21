@@ -77,6 +77,9 @@ val adapter_loop :
     [reply_to_message_id] binds text, retries, overflow, rich blocks and
     error notices to the original message in the routed channel or thread.
 
+    A definite refusal of a draft POST stops further previews for the run.
+    A rate limit instead defers the request without spending its retry.
+    Settlement recovers only POSTs that could have reached the channel.
     The draft POST, its one retry, and the final POST that follows an
     unanswered one carry the reply's one {!Discord_rest_client.nonce} with
     [enforce_nonce]. Discord checks a nonce only "in the past few minutes"
@@ -91,7 +94,9 @@ val adapter_loop :
     [on_visible_reply] records the visible result of an answer, status,
     rich message or terminal error notice. [Nothing_visible] means every
     required part was refused before it could be sent. An uncertain or partial
-    write yields [Possibly_visible]. Intermediate diagnostics, discarded drafts
+    write yields [Possibly_visible], including a surviving preview of the
+    selected response after a refused final write. The trail and retired
+    responses supply no evidence of that answer. Intermediate diagnostics, discarded drafts
     and silent turns have no such result. [answer] is the turn whose
     answer text the channel received in full
     ({!Keeper_chat_reply_draft.answer_turn}), including any table body

@@ -259,12 +259,12 @@ let test_runtime_attempt_discards_unfinished_text_and_keeps_tool_trail () =
       check bool "prior tool evidence is retained" true (contains content "Read")
   | posts -> failf "expected one final POST, got %d" (List.length posts)
 
-let reply_details ?(turn_outcome = Masc.Keeper_turn_outcome.Visible_reply) reply =
+let reply_details ?terminal_stream_scope ?(turn_outcome = Masc.Keeper_turn_outcome.Visible_reply) reply =
   Masc.Keeper_chat_events.Reply_details
     { reply
     ; turn_outcome
     ; turn_ref = Ids.Turn_ref.make ~trace_id:"discord-reply" ~absolute_turn:1
-    ; terminal_stream_scope = None
+    ; terminal_stream_scope
     }
 
 let test_streamed_response_owner_survives_retry () =
@@ -763,7 +763,7 @@ let test_checkpoint_outcome_delivers_its_status () =
    attempt created, and a PATCH writes the intended text over the partial text
    that message may hold. The fixture answers the create-message requests
    with [post_results] in order and fails a reply posted as a fresh message. *)
-let run_reply_with_unanswered_posts ?reply_to_message_id ?note_target ?delete_message
+let run_reply_with_unanswered_posts ?now ?reply_to_message_id ?note_target ?delete_message
     ~post_results events =
   let nonces_made = ref 0 in
   let fresh_nonce () =
@@ -778,7 +778,7 @@ let run_reply_with_unanswered_posts ?reply_to_message_id ?note_target ?delete_me
   let posts = ref [] in
   let edits = ref [] in
   let outcomes =
-    run_adapter ~fresh_nonce ?reply_to_message_id ?note_target ?delete_message
+    run_adapter ~fresh_nonce ?now ?reply_to_message_id ?note_target ?delete_message
       ~post_message:(fun ~nonce ~content ->
         posts := (Discord_rest_client.nonce_to_string nonce, content) :: !posts;
         match !post_results with
@@ -1281,12 +1281,12 @@ let test_answered_retry_writes_its_text_over_the_returned_message () =
 (* #57193: the channel keeps the turn's answer. These runs use the tags the
    stream bridge gives one runtime attempt: each provider response is its own
    scope, and a tool call starts inside the response that asked for it. *)
-let said scope text =
+let said ?(generation = 1) scope text =
   Masc.Keeper_chat_events.Text_delta
     { text
     ; response =
         Masc.Keeper_chat_events.Observed_response
-          { response_generation = 1; response_scope = scope }
+          { response_generation = generation; response_scope = scope }
     }
 
 let tool_occurrence scope : Masc.Keeper_chat_events.tool_stream_occurrence =
@@ -1308,14 +1308,14 @@ let run_finished = Masc.Keeper_chat_events.Run_finished { run_id = "run-answer" 
 let refused_write =
   Error (Discord_rest_client.Http_status { request_id = "refused"; code = 403; body_bytes = 0 })
 
-let check_receipt ~expected ~answer ?(post = fun ~nonce:_ ~content:_ -> fail "unexpected preview")
+let check_receipt ~expected ~answer ?now ?(post = fun ~nonce:_ ~content:_ -> fail "unexpected preview")
     ?(patch = fun ~message_id:_ ~content:_ -> fail "unexpected edit")
     ?(delete = fun ~message_id:_ -> fail "unexpected delete")
     ?(send = fun ~content:_ -> fail "unexpected message")
     ?(embed = fun ~reply_to_message_id:_ _ -> fail "unexpected embed") events =
   let receipts = ref [] in
   let results =
-    run_adapter ~post_message:post ~edit_message:patch ~delete_message:delete
+    run_adapter ?now ~post_message:post ~edit_message:patch ~delete_message:delete
       ~send_message:send ~send_embed:embed
       ~on_visible_reply:(fun ~answer result ->
         receipts := (Option.is_some answer, result) :: !receipts)
@@ -1366,6 +1366,78 @@ let test_receipt_preserves_nonce_and_draft_evidence () =
     ~post:(fun ~nonce:_ ~content:_ ->
       if !again then refused_write else (again := true; lost_post))
     [reply_text "same "]
+
+let advancing_clock () =
+  let time = ref 0. in
+  fun () -> time := !time +. 10.; !time
+
+let test_refused_preview_stops_until_settlement () =
+  let open Connector_laws in
+  let events first =
+    [ first; said 1 "is "; said 1 "still "; said 1 "pending. "
+    ; reply_details ~terminal_stream_scope:1 "Answer is still pending." ]
+  in
+  let posts = ref [] and sent = ref [] in
+  check_receipt ~answer:false ~expected:[Error Nothing_visible] ~now:(advancing_clock ())
+    ~post:(fun ~nonce:_ ~content -> posts := content :: !posts; refused_write)
+    ~send:(fun ~content -> sent := content :: !sent; refused_write)
+    (events (said 1 "Answer "));
+  check (list string) "no later previews after the first refusal" ["Answer "] !posts;
+  check (list string) "settlement still sends the full reply" ["Answer is still pending."] !sent;
+  let lost_then_refused first expected retry =
+    let attempts = ref [] in
+    check_receipt ~answer:false ~expected:[Error expected] ~now:(advancing_clock ())
+      ~post:(fun ~nonce ~content ->
+        attempts := (Discord_rest_client.nonce_to_string nonce, content) :: !attempts;
+        match !attempts with [_] -> lost_post | _ -> refused_write)
+      (events first);
+    check_one_reply_nonce "only settlement follows a refused retry"
+      ["Answer "; retry; "Answer is still pending."] (List.rev !attempts)
+  in
+  lost_then_refused (said 1 "Answer ") Possibly_visible "Answer is ";
+  lost_then_refused (said 0 "Answer ") Nothing_visible "is "
+
+let test_rate_limit_preserves_preview_retry () =
+  let outcomes, posts, edits =
+    run_reply_with_unanswered_posts ~now:(advancing_clock ())
+      ~post_results:[lost_post; limited_for 3.; Ok "recovered"]
+      [ reply_started; reply_text "a "; reply_text "b "; reply_text "c "; reply_finished ]
+  in
+  check_single_ok "rate limited retry recovers" outcomes;
+  check_one_reply_nonce "retry after the pause still uses the original nonce"
+    ["a "; "a b "; "a b c "] posts;
+  check (list (pair string string)) "recovered draft and terminal edit"
+    ["recovered", "a b c "; "recovered", "a b c "] edits
+
+let test_selected_response_prefix_receipt () =
+  let open Connector_laws in
+  let post ~nonce:_ ~content:_ = Ok "draft" in
+  let patch ~message_id:_ ~content:_ = refused_write in
+  let answer = reply_details ~terminal_stream_scope:1 "Answer is pending." in
+  let prefix = said 1 "Answer is pending." in
+  check_receipt ~answer:false ~expected:[Error Possibly_visible] ~post ~patch
+    [prefix; answer];
+  let attempts = ref [] in
+  check_receipt ~answer:false ~expected:[Error Possibly_visible]
+    ~post:(fun ~nonce ~content ->
+      attempts := (Discord_rest_client.nonce_to_string nonce, content) :: !attempts;
+      match !attempts with [_] -> lost_post | _ -> refused_write)
+    [prefix; answer];
+  check_one_reply_nonce "a lost prefix can survive a refused final POST"
+    ["Answer is "; "Answer is pending."] (List.rev !attempts);
+  check_receipt ~answer:false ~expected:[Error Nothing_visible] ~post ~patch
+    [said 0 "Answer is "; answer];
+  check_receipt ~answer:false ~expected:[Error Nothing_visible] ~post ~patch
+    [prefix; said ~generation:2 1 "pending."; answer];
+  let with_trail selected expected =
+    check_receipt ~answer:false ~expected:[Error expected] ~now:(advancing_clock ()) ~post
+      ~patch:(fun ~message_id:_ ~content ->
+        if String.equal content ("Answer is pending.\n" ^ Option.get (trail_of "Read"))
+        then refused_write else Ok ())
+      [ said 0 "Checking. "; tool_started 0 "Read"; tool_ended 0 "Read"; selected; answer ]
+  in
+  with_trail (said 1 "Answer is pending. ") Possibly_visible;
+  with_trail (said 1 "pending.") Nothing_visible
 
 let test_media_only_and_cleanup_receipts () =
   let open Connector_laws in
@@ -1880,6 +1952,9 @@ let () =
     ; ( "final-delivery"
       , [ test_case "typed multipart receipts" `Quick test_receipt_distinguishes_refusal_from_lost_confirmations
         ; test_case "draft and nonce evidence" `Quick test_receipt_preserves_nonce_and_draft_evidence
+        ; test_case "refused preview stops until settlement" `Quick test_refused_preview_stops_until_settlement
+        ; test_case "rate limit preserves the retry" `Quick test_rate_limit_preserves_preview_retry
+        ; test_case "only the selected response supplies partial evidence" `Quick test_selected_response_prefix_receipt
         ; test_case "media receipts do not depend on cleanup" `Quick test_media_only_and_cleanup_receipts
         ; test_case "separate trail failure leaves the answer complete" `Quick test_trail_failure_keeps_complete_receipt
         ; test_case "preserves overflow" `Quick

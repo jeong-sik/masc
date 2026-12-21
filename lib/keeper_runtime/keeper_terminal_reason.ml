@@ -215,6 +215,7 @@ let to_wire = function
 type provider_retry =
   | Transient
   | Persistent
+  | Request_rejected
 
 type failure_class =
   | Runtime_exhausted
@@ -275,12 +276,19 @@ let failure_class_of_api_error (err : Agent_core.Error.api_error) =
   | Agent_core.Retry.NetworkError _
   | Agent_core.Retry.Connect_failed _
   | Agent_core.Retry.Timeout _ -> Provider_runtime_failure Transient
+  | Agent_core.Retry.PaymentRequired _
+  | Agent_core.Retry.NotFound _ -> Provider_runtime_failure Request_rejected
+  | Agent_core.Retry.InvalidRequest { reason; _ } ->
+    (match reason with
+     | Agent_core.Retry.Json_parse_error
+     | Agent_core.Retry.Refusal_body_not_received -> Provider_runtime_failure Persistent
+     | Agent_core.Retry.Attempt_rejected
+     | Agent_core.Retry.Request_body_refused_by_provider _
+     | Agent_core.Retry.Unknown_invalid_request
+     | Agent_core.Retry.Unclassified_status _ -> Provider_runtime_failure Request_rejected)
   | Agent_core.Retry.RateLimited _
   | Agent_core.Retry.Overloaded _
   | Agent_core.Retry.ServerError _
-  | Agent_core.Retry.PaymentRequired _
-  | Agent_core.Retry.InvalidRequest _
-  | Agent_core.Retry.NotFound _
   | Agent_core.Retry.ContextOverflow _
   | Agent_core.Retry.InputCapacity _ -> Provider_runtime_failure Persistent
 ;;
@@ -304,6 +312,8 @@ let failure_class_of_provider_error = function
   | Llm_provider.Error.Timeout _ -> Provider_runtime_failure Transient
   | Llm_provider.Error.NetworkError { kind; _ } | Llm_provider.Error.Connect_failed { kind; _ }
     -> Provider_runtime_failure (retry_of_network_kind kind)
+  | Llm_provider.Error.InvalidRequest _
+  | Llm_provider.Error.NotFound _ -> Provider_runtime_failure Request_rejected
   | Llm_provider.Error.ParseError _
   | Llm_provider.Error.ProviderWireError _
   | Llm_provider.Error.ProviderReportedError _
@@ -314,8 +324,6 @@ let failure_class_of_provider_error = function
   | Llm_provider.Error.HardQuota _
   | Llm_provider.Error.CapacityExhausted _
   | Llm_provider.Error.ServerError _
-  | Llm_provider.Error.InvalidRequest _
-  | Llm_provider.Error.NotFound _
   | Llm_provider.Error.ProviderTerminal _ -> Provider_runtime_failure Persistent
 ;;
 

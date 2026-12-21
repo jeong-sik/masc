@@ -201,10 +201,53 @@ type approval_queue_attention =
   | Approval_queue_ready of int
   | Approval_queue_unavailable of Keeper_approval_queue_result.storage_error
 
-let attention_of_surface
+let effective_fault_surface
       (config : Workspace_utils.config)
       (meta : keeper_meta)
+      ?registry_entry
       (runtime_blocker : runtime_blocker_surface option)
+  =
+  let entry =
+    match registry_entry with
+    | Some entry -> entry
+    | None -> runtime_registry_entry config meta.name
+  in
+  let streak_fault =
+    match entry with
+    | Some
+        { Keeper_registry.phase = Running
+        ; turn_failure_streak = Some { count; since = _ }
+        ; _
+        } ->
+      runtime_blocker_surface_of_failure_reason
+        ~latest_receipt:(fun () ->
+          Keeper_execution_receipt.read_latest_receipt config meta.name)
+        (Keeper_registry.Turn_consecutive_failures count)
+    | Some
+        { Keeper_registry.phase =
+            Offline | Draining | Paused | Stopped | Crashed | Restarting
+        ; turn_failure_streak = Some _ | None
+        ; _
+        }
+    | Some { Keeper_registry.phase = Running; turn_failure_streak = None; _ }
+    | None -> None
+  in
+  match runtime_blocker with
+  | Some { blocker_class; _ } ->
+    (match owner_of_class blocker_class with
+     | Owner_next_attempt | Owner_person -> runtime_blocker
+     | Owner_nobody ->
+       (match streak_fault with
+        | Some _ -> streak_fault
+        | None -> runtime_blocker))
+  | None -> streak_fault
+;;
+
+let attention_of_surface_reading
+      ~disposition
+      ~keepalive_running
+      ~(meta : keeper_meta)
+      (fault : runtime_blocker_surface option)
       approval_queue
   : Keeper_attention_reason.t option
   =
@@ -214,48 +257,57 @@ let attention_of_surface
   | Approval_queue_ready pending_approval_count when pending_approval_count > 0 ->
     Some R.Approval_pending
   | Approval_queue_ready _ ->
-    match runtime_blocker with
-    | Some _ when meta.paused -> Some R.Paused_on_blocker
-    | Some { blocker_class = Blocked_by_runtime_exhaustion; _ } ->
-      Some R.Runtime_attempts_exhausted
-    | Some { blocker_class = Blocked_by_provider_runtime_error; _ } ->
-      Some R.Provider_runtime_error
-    | Some { blocker_class = Blocked_by_unresolved_fiber; _ } ->
-      Some R.Fiber_unresolved
-    (* A lane failure is the last thing the lane did, kept until its next
-       probe or dispatch. A Keeper whose keepalive is gone makes no such
-       call, so its own stopped fiber is the fact to show. *)
-    | Some { blocker_class = Blocked_by_sandbox_lane; _ } ->
-      if runtime_keepalive_running config meta
-      then Some R.Sandbox_lane_failed
-      else Some R.Keepalive_stopped
-    | Some
-        { blocker_class =
-            ( Blocked_by_heartbeat_failures
-            | Blocked_by_turn_failures
-            | Blocked_by_official_client_recovery
-            | Blocked_by_turn_configuration_error
-            | Blocked_by_exception
-            | Blocked_by_operator_interrupt )
-        ; _
-        } -> Some R.Runtime_blocked
-    | None when meta.paused -> Some R.Paused
-    (* Every branch above reads a record someone wrote: an approval row, a
-       blocker class, an operator pause. A Keeper whose keepalive fiber is
-       gone writes none of them, so the arms above all miss it and the
-       answer used to fall through to [false]. That is how sangsu reported
-       "no attention" for two and a half hours after its turn ended on
-       "Payment required: Insufficient Balance": the provider failure left
-       no blocker class behind, nobody had paused it, and its Discord queue
-       grew from 14 entries to 53 while the surface said it was fine.
+    if meta.paused
+    then (
+      match fault with
+      | Some { blocker_class; _ } when owner_of_class blocker_class <> Owner_nobody ->
+        Some R.Paused_on_blocker
+      | Some _ | None -> Some R.Paused)
+    else (
+      match attention_of_blocker ~disposition ~wakes_on_its_own:keepalive_running fault with
+      | Attention_retrying -> None
+      | Attention_clear ->
+        if not keepalive_running then Some R.Keepalive_stopped else None
+      | Attention_blocked _ ->
+        (match fault with
+         | Some { blocker_class = Blocked_by_runtime_exhaustion; _ } ->
+           Some R.Runtime_attempts_exhausted
+         | Some { blocker_class = Blocked_by_provider_runtime_error; _ } ->
+           if Option.exists (fun (_, reason) -> reason_spends_the_runtime reason) disposition
+           then Some R.Runtime_attempts_exhausted
+           else Some R.Provider_runtime_error
+         | Some { blocker_class = Blocked_by_unresolved_fiber; _ } ->
+           Some R.Fiber_unresolved
+         | Some { blocker_class = Blocked_by_sandbox_lane; _ } ->
+           if keepalive_running then Some R.Sandbox_lane_failed else Some R.Keepalive_stopped
+         | Some
+             { blocker_class =
+                 ( Blocked_by_heartbeat_failures
+                 | Blocked_by_turn_failures
+                 | Blocked_by_official_client_recovery
+                 | Blocked_by_turn_configuration_error
+                 | Blocked_by_exception
+                 | Blocked_by_operator_interrupt )
+             ; _
+             } -> Some R.Runtime_blocked
+         | None -> None))
+;;
 
-       Liveness is the one fact none of the written records carry, and it
-       needs no threshold to read -- [is_running] enumerates every phase. A
-       paused Keeper is answered above, so reaching here not running means
-       nobody chose the silence. *)
-    | None when not (runtime_keepalive_running config meta) ->
-      Some R.Keepalive_stopped
-    | None -> None
+let attention_of_surface
+      (config : Workspace_utils.config)
+      (meta : keeper_meta)
+      (runtime_blocker : runtime_blocker_surface option)
+      approval_queue
+  : Keeper_attention_reason.t option
+  =
+  let fault = effective_fault_surface config meta runtime_blocker in
+  let keepalive_running = runtime_keepalive_running config meta in
+  let disposition =
+    Option.bind
+      (Keeper_execution_receipt.latest_json config meta.name)
+      Keeper_execution_receipt.receipt_operator_disposition
+  in
+  attention_of_surface_reading ~disposition ~keepalive_running ~meta fault approval_queue
 ;;
 
 let attention_fields_json_of

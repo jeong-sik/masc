@@ -61,11 +61,18 @@ val code_of_core_error : Agent_core.Error.t -> string
     ["proven_post_effect"] or ["effect_outcome_unknown"]. *)
 val terminal_effect_disposition_to_wire : Agent_core.Error.closed_terminal_effect -> string
 
-(** Whether the next turn may simply try again: a timeout, a dropped
-    connection, or a connection that did not open. *)
+(** Whether the next turn may simply try again: a timeout or API transport
+    drop ([Transient]); a provider/runtime fault where a later turn may still
+    recover ([Persistent], including [Llm_provider.Error.HardQuota] which
+    waits until its provider-stated reset and retryable [InvalidRequest]
+    sub-reasons [Json_parse_error] and [Refusal_body_not_received]); or a
+    non-retryable request, billing or missing-model rejection such as HTTP
+    400, 402 or 404 that cannot succeed on the same runtime without operator,
+    billing or configuration action ([Request_rejected]). *)
 type provider_retry =
   | Transient
   | Persistent
+  | Request_rejected
 
 (** The receipt disposition's view of a failed turn. Every error lands in
     exactly one class through exhaustive matches on its constructors. *)

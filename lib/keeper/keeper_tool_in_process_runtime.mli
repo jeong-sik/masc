@@ -53,6 +53,7 @@ type connector_post_replay = Keeper_connector_post_replay.connector_post_replay 
       ; channel_id : string
       ; content : string
       ; mention_user_ids : string list
+      ; document : Discord_document.t option
       ; files : Keeper_surface_post.discord_files
       ; reply_to_message_id : string option
       }
@@ -579,6 +580,8 @@ module For_testing : sig
     ?turn_ref:Ids.Turn_ref.t ->
     ?continuation_channel:Keeper_continuation_channel.t ->
     ?gate_grant:Keeper_gate.cycle_grant ->
+    ?discord_document_send:
+      (Discord_rest_client.document -> (string, Channel_gate_discord_state.send_error) result) ->
     ?discord_send:
       (channel_id:string ->
        content:string ->

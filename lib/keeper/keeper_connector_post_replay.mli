@@ -6,6 +6,7 @@ type connector_post_replay =
       ; channel_id : string
       ; content : string
       ; mention_user_ids : string list
+      ; document : Discord_document.t option
       ; files : Keeper_surface_post.discord_files
       ; reply_to_message_id : string option
       }
@@ -32,16 +33,27 @@ type connector_post_replay =
       ; files : Keeper_surface_post.slack_files
       }
 
+val discord_document_of_args :
+  surface:string -> content:string -> mention_user_ids:string list ->
+  files:Keeper_surface_post.discord_files -> question:bool ->
+  redact:(Yojson.Safe.t -> Yojson.Safe.t) ->
+  Yojson.Safe.t -> (Discord_document.t option, string) result
+(** Only an ordinary Discord message can use [components]. Validate the
+    submitted structure and the redacted version sent to the gate.
+    [None] preserves the existing Markdown, voice or host question path. *)
+
 val connector_post_gate_input :
   connector:string -> channel_id:string -> content:string ->
   mention_user_ids:string list -> ?thread_ts:string -> ?ask_id:string ->
   ?blocks:Yojson.Safe.t list -> ?reply_to_message_id:string ->
+  ?document:Discord_document.t ->
   ?discord_files:Keeper_surface_post.discord_files ->
   ?slack_files:Keeper_surface_post.slack_files -> unit -> Yojson.Safe.t
 (** The approved input of one connector post. [discord_files] / [slack_files]
     add the fields {!Keeper_surface_post.discord_files_to_fields} /
     {!Keeper_surface_post.slack_files_to_fields} name; a text-only post has
-    none. *)
+    none. [document] carries just the declared presentation. The wire
+    layout is rebuilt from the approved text, mentions and ordered files. *)
 val ask_id_field : string
 (** The field that marks a question post's approved input. A Keeper's own
     post never carries it. *)

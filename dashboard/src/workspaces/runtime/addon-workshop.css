@@ -150,7 +150,7 @@ button.lw-link { color: var(--fg-2); font: inherit; background: none; padding: 0
   padding: 3px 9px;
   font-size: var(--fs-12);
 }
-.lw-progress:is([data-state="repair"],[data-state="blocked"]) .lw-status { color: var(--warn-fg); }
+.lw-progress:is([data-state="repair"],[data-state="blocked"],[data-state="failed"]) .lw-status { color: var(--warn-fg); }
 .lw-steps { display: flex; list-style: none; padding: var(--sp-2) 0; gap: 0; }
 .lw-steps li {
   flex: 1;
@@ -184,7 +184,7 @@ button.lw-link { color: var(--fg-2); font: inherit; background: none; padding: 0
 }
 .lw-steps li[aria-current] { font-weight: 700; color: var(--fg-1); }
 .lw-steps li[aria-current] span { color: var(--bg-0); border-color: currentColor; background: var(--ok-fg); }
-.lw-progress[data-state="blocked"] li[aria-current] span { background: var(--warn-fg); }
+.lw-progress:is([data-state="blocked"],[data-state="failed"]) li[aria-current] span { background: var(--warn-fg); }
 .lw-delivery { padding-top: var(--sp-2); border-top: 1px solid var(--line-1); font-size: var(--fs-12); }
 .lw-list { list-style: none; padding: 0; display: grid; gap: var(--sp-1); }
 .lw-list button, .lw-list summary {

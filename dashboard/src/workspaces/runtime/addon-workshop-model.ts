@@ -79,6 +79,7 @@ export interface Progress {
   readonly kind: typeof stages[number]
   readonly headline: string
   readonly detail: string
+  readonly failed: boolean
   readonly href: string | null
   readonly discord: { milestone: typeof milestones[number]; delivery: typeof deliveryStates[number] } | null
 }
@@ -116,7 +117,21 @@ function publicLink(value: unknown): string | null {
   }
 }
 
-function progressOf(raw: unknown, published: boolean): Progress | null {
+// A job receipt and a passing review are independent facts. Decode the
+// declared result code on both the observed row and the retained receipt.
+function failureTitle(status: unknown): string | null {
+  switch (status) {
+    case 'gate-fail': return '자동 검사를 통과하지 못했어요'
+    case 'review-fail': return '검수를 통과하지 못했어요'
+    case 'agent-fail': return '담당자가 작업을 마치지 못했어요'
+    case 'runner-error': return '실행 중 오류로 작업이 멈췄어요'
+    case 'held': return '확인이 필요해 작업이 보류됐어요'
+    default: return null
+  }
+}
+
+function progressOf(fields: Json): Progress | null {
+  const raw = fields.workshop
   if (!isJsonRecord(raw) || raw.schema !== 'masc.lane.workshop.v1') return null
   const step = steps.find(key => key === raw.step)
   const kind = stages.find(key => key === raw.kind)
@@ -126,7 +141,11 @@ function progressOf(raw: unknown, published: boolean): Progress | null {
   const dc = isJsonRecord(raw.discord) ? raw.discord : null
   const milestone = milestones.find(key => key === dc?.milestone)
   const delivery = deliveryStates.find(key => key === dc?.delivery)
-  return { step, kind, headline, detail, href: published && kind === 'closed' ? publicLink(raw.public_url) : null,
+  const failure = kind === 'closed' ? failureTitle(fields.status) : null
+  const published = fields.publication === 'published' && fields.dry === false
+  return { step, kind, headline: failure ?? headline, failed: failure !== null,
+    detail: failure ? `${detail} · ${headline}` : detail,
+    href: !failure && published && kind === 'closed' ? publicLink(raw.public_url) : null,
     discord: milestone && delivery ? { milestone, delivery } : null }
 }
 
@@ -140,7 +159,7 @@ export function workshopRuns(instance: string, rows: readonly Json[]): WorkshopR
     const id = line(fields.run)
     const topic = line(fields.topic)
     if (!id || row.subject_id !== id || !topic || ambiguous.has(id)) continue
-    const progress = progressOf(fields.workshop, fields.publication === 'published' && fields.dry === false)
+    const progress = progressOf(fields)
     if (!progress) continue
     if (runs.has(id)) {
       // Two distinct rows claiming the same run cannot resolve this request.
@@ -193,7 +212,7 @@ export function readReceipt(raw: unknown, request: QuestionRequest): QuestionRec
     case 'outcome_unknown': return { state: 'unknown', run }
     case 'confirmed': return run && result
       ? { state: 'confirmed', run, reused: result.reused === true, ended: result.stage === 'filed',
-          archived: progressOf(result.workshop, result.publication === 'published' && result.dry === false) }
+          archived: progressOf(result) }
       : unverified
     default: return unverified
   }

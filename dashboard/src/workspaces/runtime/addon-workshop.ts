@@ -15,7 +15,7 @@ const deliveries = { pending: '알림 대기', reserved: '발송 확인 전', qu
 function ProgressCard({ progress }: { readonly progress: Progress }) {
   const discord = progress.discord
   return html`
-    <section className="lw-progress" data-state=${progress.kind} aria-label="진행 상황">
+    <section className="lw-progress" data-state=${progress.failed ? 'failed' : progress.kind} aria-label="진행 상황">
       <div className="lw-row">
         <b>${progress.headline}</b>
         <span className="lw-status">${stageNames[progress.kind]}</span>

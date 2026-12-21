@@ -4089,6 +4089,7 @@ let test_continuation_preserves_completed_delivery_without_completing_operation 
       turn_id = "yielded-turn"; tool_surface_sha256 = String.make 64 'a';
       frame = Keeper_repetition_snapshot.empty } in
   let execution = Stream.For_testing.operation_execution_of_outcome
+      ~failure_issue:None
       ~operation_state:(fun () -> Ok Keeper_chat_operation.Queued)
       ~pending_continuation:(fun () -> Ok (Some
         (Keeper_direct_gate_continuation.Bound_official_client checkpoint)))

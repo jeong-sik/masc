@@ -590,7 +590,7 @@ let send_message ?clock ?timeout_sec ?thread_ts ~token ~channel ~content () =
   send_message_with_blocks ?clock ?timeout_sec ?thread_ts
     ~token ~channel ~content ~blocks:[] ()
 
-let post_message_with_blocks_ts ?clock
+let post_message_with_blocks_ts ?wait ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ?thread_ts ~token ~channel ~content ~blocks () =
   let content =
@@ -599,7 +599,7 @@ let post_message_with_blocks_ts ?clock
   in
   let blocks = limit_blocks_for_slack blocks in
   let body_json = build_message_body ~channel ~content ~blocks ?thread_ts () in
-  match Slack_rest_client.post_message_body ?clock ~timeout_sec ~token body_json with
+  match Slack_rest_client.post_message_body ?wait ?clock ~timeout_sec ~token body_json with
   | Ok (Some ts) -> Ok ts
   | Ok None ->
       Log.Keeper.warn "keeper_chat_slack: approval prompt ok=true missing ts";
@@ -2864,7 +2864,9 @@ let adapter_loop_with_transport
                  Slack_tool_approval.prompt_fallback_text ~tool_call_name
                    ~question:redacted_question
                in
-               (match post ~content ~blocks with
+               (* This authorization covers one attempt. A 429 leaves the
+                  request available through the Dashboard or TUI. *)
+               (match post ~wait:Slack_rest_client.Return_at_once ~content ~blocks with
                 | Ok ts ->
                   approval_messages :=
                     String_map.add approval_id { ts; tool_call_name }
@@ -3109,8 +3111,8 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
   in
   let post_approval () =
     if interactive_tool_approval () then
-      Some (fun ~content ~blocks ->
-        post_message_with_blocks_ts ~clock ?thread_ts ~token ~channel ~content ~blocks ())
+      Some (fun ~wait ~content ~blocks ->
+        post_message_with_blocks_ts ~wait ~clock ?thread_ts ~token ~channel ~content ~blocks ())
     else None
   in
   let update_approval ~ts ~content ~blocks =

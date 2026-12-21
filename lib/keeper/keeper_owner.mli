@@ -236,6 +236,9 @@ type operation_execution =
   | Operation_failed of
       { kind : Chat_operation.failure_kind
       ; detail : string
+      ; issue : Connector_laws.issue option
+          (** The current execution's own classified turn failure, if published.
+              An Owner failure or a restart carries no such evidence. *)
       ; outcome_ref : string option
           (** An existing producer reference is retained. When absent, Owner
               preserves the unambiguous original turn observed by this actual

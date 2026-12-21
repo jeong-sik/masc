@@ -2514,7 +2514,7 @@ let test_only_current_chat_child_can_claim use_retired =
     | Ok (Some _) -> Owner.Operation_succeeded {outcome_ref="current-chat-child"}
     | Ok None | Error _ ->
       Owner.Operation_failed {kind=Chat_operation.No_queued_operation;
-        detail="lost the selected row";outcome_ref=None}
+        detail="lost the selected row";issue = None; outcome_ref=None}
   in
   let name = if use_retired then "retired-chat-child" else "manual-chat-claim" in
   let owner =
@@ -2561,13 +2561,13 @@ let test_operation_executor_claims_latest_input_and_drains_fifo () =
       Owner.Operation_failed
         { kind = Chat_operation.Store_unavailable
         ; detail = Owner.error_to_string error
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
     | Ok None ->
       Owner.Operation_failed
         { kind = Chat_operation.No_queued_operation
         ; detail = "missing FIFO head"
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
     | Ok (Some (operation : Chat_operation.t)) ->
       seen_inputs := operation.input :: !seen_inputs;
@@ -2785,7 +2785,7 @@ let test_operation_executor_exception_is_terminal_and_next_runs () =
       Owner.Operation_failed
         { kind = Chat_operation.Store_unavailable
         ; detail = Owner.error_to_string error
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
     | Ok None -> failwith "missing FIFO head"
     | Ok (Some (operation : Chat_operation.t)) ->
@@ -2848,7 +2848,7 @@ let test_operator_interrupt_settles_as_typed_cancel () =
       Owner.Operation_failed
         { kind = Chat_operation.Store_unavailable
         ; detail = Owner.error_to_string error
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
     | Ok None -> failwith "missing FIFO head"
     | Ok (Some (_ : Chat_operation.t)) ->
@@ -3439,7 +3439,7 @@ let test_second_stop_during_teardown_still_signals () =
     Owner.Operation_failed
       { kind = Chat_operation.Turn_cancelled
       ; detail = Keeper_registry_types.operator_interrupt_detail
-      ; outcome_ref = None
+      ; issue = None; outcome_ref = None
       }
   in
   let owner = owner_ok (start_owner_with_executor ~sw
@@ -3515,7 +3515,7 @@ let run_observed_control_with_request_owned_stalled_http ~interactive =
     (* Mirror execute_keeper_stream_tool_streaming: an inner interruption can
        become a returned failure while the outer request waits for children. *)
     Owner.Operation_failed {kind=Chat_operation.Turn_cancelled;
-      detail=Keeper_registry_types.operator_interrupt_detail;outcome_ref=None})
+      detail=Keeper_registry_types.operator_interrupt_detail;issue = None; outcome_ref=None})
   in
   let owner = owner_ok (start_owner_with_executor ~sw:outer
     ~store:{replace=(fun _ -> Ok ());remove=(fun _ -> Ok ())}
@@ -3595,7 +3595,7 @@ let test_operator_interrupt_combined_shape_settles_as_typed_cancel () =
       Owner.Operation_failed
         { kind = Chat_operation.Store_unavailable
         ; detail = Owner.error_to_string error
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
     | Ok None -> failwith "missing FIFO head"
     | Ok (Some (_ : Chat_operation.t)) ->
@@ -3721,7 +3721,7 @@ let test_pause_rechecks_pending_claim_admission () =
       Owner.Operation_failed
         { kind = Chat_operation.No_queued_operation
         ; detail = "pause closed chat-operation admission"
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
     | Ok (Some (operation : Chat_operation.t)) ->
       Owner.Operation_failed
@@ -3729,13 +3729,13 @@ let test_pause_rechecks_pending_claim_admission () =
         ; detail =
             "paused owner incorrectly claimed "
             ^ Chat_operation.Operation_id.to_string operation.operation_id
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
     | Error error ->
       Owner.Operation_failed
         { kind = Chat_operation.Store_unavailable
         ; detail = Owner.error_to_string error
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
   in
   let owner =
@@ -4096,12 +4096,12 @@ let test_a_failed_claim_closes_the_inherited_call_and_the_next_operation_runs ()
         Owner.Operation_failed
           { kind = Chat_operation.Turn_exception
           ; detail = "the inherited call's journal could not be read"
-          ; outcome_ref = None })
+          ; issue = None; outcome_ref = None })
       else Owner.Operation_succeeded { outcome_ref = "next" }
     | Ok (Some _), None | Ok None, _ | Error _, _ ->
       Owner.Operation_failed
         { kind = Chat_operation.Store_unavailable; detail = "claim did not yield an operation"
-        ; outcome_ref = None }
+        ; issue = None; outcome_ref = None }
   in
   let owner =
     Owner.start ~base_path:(Filename.dirname path) ~sw
@@ -8098,7 +8098,7 @@ let test_run_next_revokes_an_unspent_claim () =
         Eio.Promise.await after_interrupt;
         Eio.Promise.resolve record_attempt (claim ()));
       Owner.Operation_failed {kind=Chat_operation.Turn_cancelled;
-        detail="interrupted before claim";outcome_ref=None})
+        detail="interrupted before claim";issue = None; outcome_ref=None})
     else (
       let row : Chat_operation.t = Option.get (owner_ok (claim ())) in
       order := Chat_operation.Operation_id.to_string row.operation_id :: !order;
@@ -8500,7 +8500,7 @@ let test_owner_preparation_wait_and_explicit_retry ?(generic_failure=false)
          | Error _ -> () | Ok _ -> fail "generic Config error gained preparation retry authority");
         if generic_failure then
           Owner.Operation_failed {kind=Chat_operation.Turn_exception;
-            detail=Agent_core.Error.to_string generic_config;outcome_ref=None}
+            detail=Agent_core.Error.to_string generic_config;issue = None; outcome_ref=None}
         else (
         Option.iter Keeper_chat_operation_store.For_testing.fail_next_commit fault;
         let retained = Owner.wait_direct_preparation owner ~operation_id:id
@@ -8520,6 +8520,7 @@ let test_owner_preparation_wait_and_explicit_retry ?(generic_failure=false)
         (* This is the real stream projection that used to turn the rolled-back
            preparation wait into Owner.Operation_failed and erase original input. *)
         Server_routes_http_keeper_stream.For_testing.operation_execution_of_outcome
+          ~failure_issue:None
           ~operation_state ~pending_continuation
           ~outcome:(Some (Server_routes_http_keeper_stream.Failed
             {kind=Turn_failed;detail="typed preparation could not commit its wait"}))

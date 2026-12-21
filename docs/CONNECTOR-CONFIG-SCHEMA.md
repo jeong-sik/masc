@@ -356,11 +356,20 @@ freeing the owner slot for another account.
 
 The dashboard lists unexpired invitations by public ID. An unused code
 can be withdrawn. Once redeemed, revoke the resulting grant. An old queued
-request cannot move to a new grant. The guest path has no access to ordinary
-Keeper tools or general channel observations. An explicitly configured guest
-patch can grant web search to its answering step and include a memory digest.
-Review those settings before sharing an invitation. Other people
-may receive a private registration notice. They cannot initiate work.
+request cannot move to a new grant. People without access may receive a
+private registration notice. They cannot initiate work.
+
+Guests have no access to ordinary Keeper tools or general channel observations.
+Person Keepers always use the isolated guest reply with no tools, Keeper
+memory or review. Operator Keepers use the same reply when no enabled guest
+patch applies, including when the server discards an invalid patch.
+
+An operator Keeper's [guest patch](examples/slack-guest-answer-patch.toml)
+can give its answering step web search (`masc_web_search`) or a Keeper memory
+digest (`memory = "digest"`), never both. The required reviewer cannot search
+the web. If the patch folder or a patch file is unreadable, or the reviewer
+blocks the draft, MASC tells the guest it cannot answer. Check the patch
+before sharing an invitation.
 
 | Setting | Where | Notes |
 |---|---|---|
@@ -606,9 +615,10 @@ With `files:write`, MASC obtains an
 [external upload URL](https://docs.slack.dev/reference/methods/files.getUploadURLExternal/),
 sends the binary content and calls
 [`files.completeUploadExternal`](https://docs.slack.dev/reference/methods/files.completeUploadExternal/).
-That last request uses either `blocks` or `initial_comment`. Each step checks
-current authority. A message arriving without its required file counts as
-incomplete delivery. Check what actually arrived before attempting another post.
+The final request can include at most one of `blocks` and `initial_comment`.
+Automatic media uploads can omit both. Each step checks current authority.
+A message arriving without its required file counts as incomplete delivery.
+Check what actually arrived before attempting another post.
 
 #### Ratings
 

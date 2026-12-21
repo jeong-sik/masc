@@ -10,6 +10,10 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 
 # RFC: Slack 앱 하나가 Keeper 하나의 에이전트가 된다
 
+> 2026-12-22 운영 규칙은 [Keeper별 앱과 권한](../guides/slack-keeper-app.ko.md)을 따른다.
+> `3.3 중지와 `3.5 평가는 현재 앱에서 등록된 주인이 누른 경우에만 반영한다.
+> 중지 시 같은 워크스페이스와 스레드에서 누르기 전에 주인이 요청한 작업만 취소한다.
+
 12-11 운영자가 Slack 에이전트 앱(`agent_view`)을 새로 만들었다.
 그 앱에 DM 을 보내면 masc 는 메시지를 받고도 Keeper 에게 넘기지 않는다.
 연결이 채널 ID 단위라서, 사람마다 다른 DM 채널(`D…`)은 연결되지 않은 채널로 버려진다.

@@ -111,6 +111,26 @@ Definition route_for (who : role) (where_ : surface) : route :=
   | Code_guest, Observation | Code_guest, Management | Outside, _ => Decline
   end.
 
+(** A Slack action may affect an existing session only through the same
+    live installation. A stop has an additional check on each operation,
+    including operations that move from the queue to the running slot. *)
+Definition admit_control (who : role) (live same_team : bool) : bool :=
+  match route_for who Management with
+  | Owner_turn => live && same_team
+  | Isolated_reply | Decline => false
+  end.
+
+Definition stop_target (same_actor same_thread not_later : bool) : bool :=
+  same_actor && same_thread && not_later.
+
+Theorem control_iff p a w :
+  admit_control p a w = true <-> p = Owner /\ a = true /\ w = true.
+Proof. destruct p, a, w; simpl; intuition discriminate. Qed.
+
+Theorem stop_iff u t before :
+  stop_target u t before = true <-> u = true /\ t = true /\ before = true.
+Proof. destruct u, t, before; simpl; intuition discriminate. Qed.
+
 (** Old work cannot use an invitation issued after revocation. *)
 Definition resume_guest (who : role) (same_grant : bool) : bool :=
   match route_for who Conversation with

@@ -142,6 +142,19 @@ let route_for who where_ =
      | Management -> Decline)
   | Outside -> Decline
 
+(** val admit_control : role -> bool -> bool -> bool **)
+
+let admit_control who live same_team =
+  match route_for who Management with
+  | Owner_turn -> (&&) live same_team
+  | Isolated_reply -> false
+  | Decline -> false
+
+(** val stop_target : bool -> bool -> bool -> bool **)
+
+let stop_target same_actor same_thread not_later =
+  (&&) ((&&) same_actor same_thread) not_later
+
 (** val resume_guest : role -> bool -> bool **)
 
 let resume_guest who same_grant =

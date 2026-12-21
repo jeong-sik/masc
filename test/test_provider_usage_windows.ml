@@ -2515,6 +2515,43 @@ let fresh_scope provider_id =
   Runtime_quota_window.scope_of_credential ~provider_id None
 ;;
 
+let test_model_group_coverage () =
+  let group ?(count = 2) index window =
+    { window with Usage.model_group = Usage.Model_group.of_position ~index ~count }
+  in
+  let room = read ~coverage:Usage.Every_model_group_must_be_spent in
+  let short = group 0 (gating ~resets_at:in_one_hour spent) in
+  let long = group 0 (gating ~resets_at:in_two_hours spent) in
+  let other = group 1 (gating ~resets_at:(in_two_hours + 3600) spent) in
+  let auxiliary = gating ~role:Usage.Counts_other_use spent in
+  room "a missing group cannot rest the account" Usage.Room_left [ short; long; auxiliary ];
+  room "an incomplete persisted range is not a group inventory" Usage.Room_left
+    [ group ~count:max_int 0 (gating spent) ];
+  room "the first group to reopen must clear both windows" (Usage.Spent_until two_hours)
+    [ auxiliary; short; other; auxiliary; long ];
+  room "a repeated position in a different range is not the missing group" Usage.Room_left
+    [ short; group ~count:3 1 (gating spent); other ];
+  check room_testable "groups from different reads cannot rest the account" Usage.Room_left
+    (Usage.scope_room ~coverage:Every_model_group_must_be_spent ~now:room_now
+       [ held short; held ~observed_at:room_now other ])
+;;
+
+let test_interleaved_refused_limits () =
+  let bucket id resets_at = gating ~limit_id:(Some id) ~resets_at spent in
+  let a = bucket "a" in_one_hour and b = bucket "b" (in_two_hours + 3600) in
+  let c = bucket "a" in_two_hours in
+  let refusal windows =
+    Read.account_refusal_read_of_report (report_of Usage.Codex_account_rate_limits_read windows)
+  in
+  List.iter
+    (fun order ->
+       check bool "the account must wait for the later window of a" true
+         (refusal order = Read.Spent_until two_hours))
+    [ [ a; b; c ]; [ b; a; c ]; [ c; a; b ]; [ b; c; a ] ];
+  check bool "an undated window in a repeated limit keeps its end open" true
+    (refusal [ a; b; gating ~limit_id:(Some "a") spent ] = Read.Spent_without_reset)
+;;
+
 let test_acp_model_admission () =
   let module Acp = Runtime_acp_client in
   let scope = fresh_scope "acp-partial" and other = fresh_scope "acp-other" in
@@ -2753,6 +2790,8 @@ let () =
         ] )
     ; ( "antigravity /usage"
       , [ test_case "antigravity-usage" `Quick test_antigravity_usage
+        ; test_case "complete model groups" `Quick test_model_group_coverage
+        ; test_case "interleaved refused limits" `Quick test_interleaved_refused_limits
         ; test_case "ACP refuses only the spent model group" `Quick test_acp_model_admission
         ; test_case "model groups survive restart" `Quick test_antigravity_history_groups
         ; test_case "version" `Quick test_antigravity_version

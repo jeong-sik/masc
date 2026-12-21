@@ -31,30 +31,18 @@ let bucket_pool (row : Usage.recorded) =
 ;;
 
 let check_pool ~now ~scope pool =
-  match Usage.state ~scope with
-  | Not_reported_since_start | Reported_no_windows _ -> Ok ()
-  | Reported (first, rest) ->
-    (* Each bucket independently forbids these calls until its own reset.
-       An undated refusal cannot shorten a known wait. Recheck the snapshot
-       at the last stated reset, without predicting when the pool reopens. *)
-    let latest until row =
-      if bucket_pool row <> Some pool then until
-      else
-        match Usage.scope_room ~coverage:One_spent_window_refuses ~now [row] with
-        | Spent_until reset -> Some (Option.fold ~none:reset ~some:(Float.max reset) until)
-        | No_gating_window | Room_left | Spent_without_reset -> until
-    in
-    (match List.fold_left latest None (first :: rest) with
-     | Some reset ->
-       (* HardQuota would rest the account, including the other pool. *)
-       Error
-         (Agent_core.Error.Provider
-            (Llm_provider.Error.RateLimit
-               { provider = "acp"
-               ; retry_after = Some (reset -. now)
-               ; detail = "Antigravity reports no remaining quota for this model group"
-               }))
-     | None -> Ok ())
+  let applies row = bucket_pool row = Some pool in
+  match Runtime_provider_usage_limits.latest_spent_reset ~now ~applies (Usage.state ~scope) with
+  | None -> Ok ()
+  | Some reset ->
+    (* HardQuota would rest the account, including the other pool. *)
+    Error
+      (Agent_core.Error.Provider
+         (Llm_provider.Error.RateLimit
+            { provider = "acp"
+            ; retry_after = Some (reset -. now)
+            ; detail = "Antigravity reports no remaining quota for this model group"
+            }))
 ;;
 
 let check_quota ~now ~scope (config : Runtime_execution.acp_client) =

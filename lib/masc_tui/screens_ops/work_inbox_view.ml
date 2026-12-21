@@ -403,16 +403,30 @@ let render_inbox_gate_bar ~(model : Model.t) ~(rect : Rect.t) ~(theme : Theme.t)
         match Work_store.hitl_status model.work with
         | None -> ""
         | Some h ->
+            let ko_gate_mode = function
+              | Wire_work.Gate_manual -> "수동"
+              | Wire_work.Gate_auto_judge -> "자동판정"
+              | Wire_work.Gate_always_allow -> "항상허용"
+            in
             let jl =
               match h.judge_lane with
               | Wire_work.Judge_lane_available { lane_id; _ } -> lane_id
               | Wire_work.Judge_lane_unavailable { reason; _ } ->
-                  "off:" ^ Ops_common.scrub_secrets_in_text reason
+                  Ops_common.say model
+                    ~ko:("꺼짐:" ^ Ops_common.scrub_secrets_in_text reason)
+                    ~en:("off:" ^ Ops_common.scrub_secrets_in_text reason)
             in
-            Printf.sprintf "WS:%s · Ext:%s · Judge:%s"
-              (Wire_work.gate_mode_to_string h.gate_mode.mode)
-              (Wire_work.gate_mode_to_string h.external_gate_mode.mode)
-              jl
+            Ops_common.say model
+              ~ko:
+                (Printf.sprintf "내부:%s · 외부:%s · 판정:%s"
+                   (ko_gate_mode h.gate_mode.mode)
+                   (ko_gate_mode h.external_gate_mode.mode)
+                   jl)
+              ~en:
+                (Printf.sprintf "WS:%s · Ext:%s · Judge:%s"
+                   (Wire_work.gate_mode_to_string h.gate_mode.mode)
+                   (Wire_work.gate_mode_to_string h.external_gate_mode.mode)
+                   jl)
       in
       let yolo_part =
         match Observed.to_option model.work.tool_approval_modes with

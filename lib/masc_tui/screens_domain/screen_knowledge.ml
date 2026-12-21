@@ -1520,8 +1520,9 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
                       (H.put_clipped ~grid ~clip:rail_rect ~x:rail_rect.x ~y:!ry
                          ~max_w:rail_rect.w
                          ~style:(H.status_style ~theme tone)
-                         (Printf.sprintf "%s Lint %d"
+                         (Printf.sprintf "%s %s %d"
                             (Glyph.to_utf8 glyph)
+                            (Say.resolve lang (Say.make ~ko:"린트" ~en:"Lint"))
                             (List.length d.lint_findings)))
                   end
                 end
@@ -1921,8 +1922,9 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
               Some (Printf.sprintf "%s %d" (Say.resolve lang (Say.make ~ko ~en)) n)
             else None
           in
-          Printf.sprintf "%s lint: %s"
+          Printf.sprintf "%s %s: %s"
             (Glyph.to_utf8 glyph)
+            (Say.resolve lang (Say.make ~ko:"린트" ~en:"lint"))
             (String.concat " · "
                (List.filter_map Fun.id
                   [
@@ -3351,11 +3353,22 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                | Wire_knowledge.Memory_act_refused { code; detail } ->
                    let d = match detail with Some s -> " · " ^ s | None -> "" in
                    ( Theme.Status_attention
-                   , Printf.sprintf "%s refused: %s%s" kp code d )
+                   , Say.resolve lang
+                       (Say.make
+                          ~ko:(Printf.sprintf "%s 거부됨: %s%s" kp code d)
+                          ~en:(Printf.sprintf "%s refused: %s%s" kp code d)) )
                | Wire_knowledge.Memory_act_invalid msg ->
-                   (Theme.Status_critical, Printf.sprintf "%s invalid: %s" kp msg)
+                   ( Theme.Status_critical
+                   , Say.resolve lang
+                       (Say.make
+                          ~ko:(Printf.sprintf "%s 형식 오류: %s" kp msg)
+                          ~en:(Printf.sprintf "%s invalid: %s" kp msg)) )
                | Wire_knowledge.Memory_act_no_writer ->
-                   (Theme.Status_historical, Printf.sprintf "%s no writer" kp)
+                   ( Theme.Status_historical
+                   , Say.resolve lang
+                       (Say.make
+                          ~ko:(Printf.sprintf "%s 작성기 없음" kp)
+                          ~en:(Printf.sprintf "%s no writer" kp)) )
              in
              ignore
                (H.put_clipped ~grid ~clip:content ~x:content.x ~y:!y

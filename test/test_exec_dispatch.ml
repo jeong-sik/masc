@@ -790,7 +790,7 @@ let () =
     Masc_exec.Sandbox_target.Ran
       { output_files = None; status = Unix.WEXITED 3; stdout = ""; stderr = "simple runner should not be used" }
   in
-  let pipeline_runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stages =
+  let pipeline_runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~stages =
     pipeline_runner_calls := stages :: !pipeline_runner_calls;
     Masc_exec.Sandbox_target.Ran
       { output_files = None; status = Unix.WEXITED 0; stdout = "5\n"; stderr = "pipeline-stderr" }
@@ -868,12 +868,12 @@ let () =
         Masc_exec.Sandbox_target.Ran
           { output_files = None; status = Unix.WEXITED 2; stdout = ""; stderr = "unexpected second runner call" }
   in
-  let first_pipeline_runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stages:_ =
+  let first_pipeline_runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~stages:_ =
     first_pipeline_called := true;
     Masc_exec.Sandbox_target.Ran
       { output_files = None; status = Unix.WEXITED 3; stdout = ""; stderr = "first pipeline runner should not be used" }
   in
-  let second_pipeline_runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stages:_ =
+  let second_pipeline_runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~stages:_ =
     second_pipeline_called := true;
     Masc_exec.Sandbox_target.Ran
       { output_files = None; status = Unix.WEXITED 3; stdout = ""; stderr = "second pipeline runner should not be used" }
@@ -943,7 +943,7 @@ let () =
         Masc_exec.Sandbox_target.Ran
           { output_files = None; status = Unix.WEXITED 2; stdout = ""; stderr = "unexpected mock runner call" }
   in
-  let pipeline_runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stages:_ =
+  let pipeline_runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~stages:_ =
     pipeline_runner_called := true;
     Masc_exec.Sandbox_target.Ran
       { output_files = None; status = Unix.WEXITED 3; stdout = ""; stderr = "pipeline runner should not be used for redirects" }
@@ -1156,7 +1156,7 @@ let () =
         ; stderr = ""; output_files = None }
   in
   let pipeline_runner : Sandbox_target.pipeline_runner =
-    fun ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stages:_ ->
+    fun ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~stages:_ ->
       incr calls;
       Sandbox_target.Ran
         { status = Unix.WEXITED 0; stdout = ""; stderr = ""; output_files = None }

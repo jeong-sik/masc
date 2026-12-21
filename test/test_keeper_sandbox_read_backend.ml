@@ -1152,10 +1152,11 @@ case "$1" in
     for command do :; done
     if [ "$command" = stage ]; then
       echo stage >> "$base/events"
-      echo input
+      printf prefix
+      cat
       exit 0
     fi
-    if [ "$command" = pipeline ]; then cat >/dev/null; fi
+    if [ "$command" = pipeline ]; then cat > "$base/received"; fi
     echo "$command" >> "$base/events"
     [ "$state" = running ] || exit 126
     if [ "$command" = next ]; then echo ready; exit 0; fi
@@ -3508,12 +3509,17 @@ let test_container_recovery ~after ~status submission () =
       observed, "commit\n"
     | Pipeline ->
       let stage command : Runtime.exec_pipeline_stage = {command_argv=[command];cwd=None} in
-      Runtime.run_exec_pipeline_with_status
+      Runtime.run_exec_pipeline_with_status ~stdin_content:"a\000b"
         ~on_stdout_chunk:(Buffer.add_string stdout) ~on_stderr_chunk:(Buffer.add_string stderr)
         ~timeout_sec:5.0 runtime ~cwd:host_root ~stages:[stage "stage";stage "pipeline"],
       "stage\npipeline\n" in
   let events () = read_file (file "events") in
   Alcotest.(check string) "each submitted stage runs once" effects (events ());
+  (match submission with
+   | Pipeline ->
+     Alcotest.(check string) "stage two consumes stage one, including caller input"
+       "prefixa\000b" (read_file (file "received"))
+   | Buffered | Streamed | Captured -> ());
   (match dispatched with
    | Ok (Unix.WEXITED code, out, err) ->
      Alcotest.(check int) "original status" status code;

@@ -118,6 +118,7 @@ type exec_pipeline_stage = {
 }
 
 let run_exec_pipeline_with_status
+      ?stdin_content
       ?on_stdout_chunk
       ?on_stderr_chunk
       ?timeout_sec
@@ -140,13 +141,18 @@ let run_exec_pipeline_with_status
     ensure_started ~validate_running:true ?timeout_sec t
   in
   let process_stages =
-    List.map
-      (fun (command_argv, container_cwd) ->
+    List.mapi
+      (fun index (command_argv, container_cwd) ->
         let argv = docker_argv t ~container_name ~container_cwd ~stdin:true command_argv in
-        Process_eio.plumbed_stage
-          ~argv
-          ~env:(Some (sandbox_environment ()))
-          ~cwd:(Some (Config_dir_resolver.current_working_dir ())))
+        let stage =
+          Process_eio.plumbed_stage
+            ~argv
+            ~env:(Some (sandbox_environment ()))
+            ~cwd:(Some (Config_dir_resolver.current_working_dir ()))
+        in
+        match index, stdin_content with
+        | 0, Some bytes -> { stage with stdin = Process_eio.From_string bytes }
+        | _ -> stage)
       projected_stages
   in
   (* These stages carry no file redirect, so the runner's redirect error is

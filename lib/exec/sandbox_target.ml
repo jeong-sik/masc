@@ -94,6 +94,7 @@ type pipeline_stage = {
 type pipeline_runner =
   on_stdout_chunk:(string -> unit) option ->
   on_stderr_chunk:(string -> unit) option ->
+  stdin_content:string option ->
   stages:pipeline_stage list ->
   run_outcome
 

@@ -197,9 +197,9 @@ module Token_usage = struct
          ; reasoning = replace previous.reasoning (details fields "output_tokens_details")
          }
        | Gemini_generate_content ->
-         { input = count fields "promptTokenCount"
-         ; output = count fields "candidatesTokenCount"
-         ; reasoning = count fields "thoughtsTokenCount"
+         { input = replace previous.input (count fields "promptTokenCount")
+         ; output = replace previous.output (count fields "candidatesTokenCount")
+         ; reasoning = replace previous.reasoning (count fields "thoughtsTokenCount")
          }
        | Ollama_chat ->
          let input = count fields "prompt_eval_count" and output = count fields "eval_count" in

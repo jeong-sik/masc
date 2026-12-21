@@ -86,13 +86,14 @@ type gemini_sse_parse_result =
     that AGENT_CORE does not project are returned as [Gemini_unsupported_part], not
     relabelled as malformed bytes. Official response shapes that AGENT_CORE does not
     project are returned as [Gemini_unsupported_response]. Callers must surface
-    either capability fact with the raw payload.
-    [on_usage_json] observes the already decoded payload when it can
-    contribute to usage, before the decoder fills any missing counters. *)
-val parse_gemini_sse_chunk
-  :  ?on_usage_json:(Yojson.Safe.t -> unit)
-  -> string
-  -> gemini_sse_parse_result
+    either capability fact with the raw payload. *)
+val parse_gemini_sse_chunk : string -> gemini_sse_parse_result
+
+(** Create a decoder for one request. Cumulative usage members may arrive
+    in separate chunks. The decoder retains each count until replaced,
+    including replacement by zero. [on_usage_json] receives the original
+    decoded payload when a chunk supplies metadata. *)
+val stream_parser : on_usage_json:(Yojson.Safe.t -> unit) -> string -> gemini_sse_parse_result
 
 val gemini_unsupported_part_wire_name : gemini_unsupported_part -> string
 val gemini_unsupported_response_wire_name : gemini_unsupported_response -> string

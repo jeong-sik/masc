@@ -594,7 +594,14 @@ let complete_stream_http
       let on_usage_json json =
         observed_usage := Usage.observe http_codec !observed_usage json
       in
+      let parse_gemini = Gemini_wire.stream_parser ~on_usage_json in
       let ollama_usage = ref None in
+      let on_ollama_usage json =
+        (* A new reading supersedes the previous frame even when the
+           decoder projects zero counts to an empty usage. *)
+        ollama_usage := None;
+        on_usage_json json
+      in
       let stream_timings = ref None in
       let stream_upstream_provider = ref None in
       (* Gemini reports [usageMetadata.totalTokenCount] beside the counts the
@@ -1074,7 +1081,7 @@ let complete_stream_http
                        ?body_timeout:body_timeout_s
                        ~reader
                        ~on_line:(fun line ->
-                         let parsed = Ollama_wire.parse_ollama_ndjson_chunk ~on_usage_json line in
+                         let parsed = Ollama_wire.parse_ollama_ndjson_chunk ~on_usage_json:on_ollama_usage line in
                          (match parsed with
                           | Ollama_wire.Ollama_chunk chunk
                             when chunk.oll_is_done
@@ -1179,7 +1186,7 @@ let complete_stream_http
                                  (get_state ())
                                  parsed
                              | Provider_http_codec.Gemini_generate_content ->
-                               (match Gemini_wire.parse_gemini_sse_chunk ~on_usage_json data with
+                               (match parse_gemini data with
                                 | Gemini_wire.Gemini_chunk chunk ->
                                   (match !stream_total_token_mismatch with
                                    | Some _ -> ()

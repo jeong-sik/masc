@@ -108,9 +108,9 @@ let gemini_required_string ~path key json =
   | Error _ as error -> error
 ;;
 
-let gemini_optional_int_default_zero ~path key json =
+let gemini_optional_count ~path ~default key json =
   match Json_util.assoc_member_opt key json with
-  | None | Some `Null -> Ok 0
+  | None | Some `Null -> Ok default
   | Some (`Int value) -> Ok (Json_util.clamp_non_negative value)
   | Some (`Intlit raw) ->
     (match int_of_string_opt raw with
@@ -580,7 +580,19 @@ let gemini_unsupported_part_of_json ~position part =
   | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> None
 ;;
 
-let parse_gemini_json json : (gemini_chunk, gemini_payload_failure) result =
+(* Usage reports are cumulative. Keep the provider's base counts separate
+   from the supplements so a later update cannot add a supplement twice. *)
+type cumulative_usage =
+  { prompt : int
+  ; candidates : int
+  ; cache : int
+  ; thoughts : int option
+  ; tool_prompt : int option
+  }
+
+let initial_usage = { prompt = 0; candidates = 0; cache = 0; thoughts = None; tool_prompt = None }
+
+let parse_gemini_json ~previous json =
   let malformed result =
     Result.map_error (fun reason -> Gemini_payload_malformed reason) result
   in
@@ -598,8 +610,8 @@ let parse_gemini_json json : (gemini_chunk, gemini_payload_failure) result =
   let gemini_field ~path key json = malformed (gemini_field ~path key json) in
   let gemini_list ~path json = malformed (gemini_list ~path json) in
   let gemini_object ~path json = malformed (gemini_object ~path json) in
-  let gemini_optional_int_default_zero ~path key json =
-    malformed (gemini_optional_int_default_zero ~path key json)
+  let read_count ~default key json =
+    malformed (gemini_optional_count ~path:"gemini.usageMetadata" ~default key json)
   in
   let ( let* ) = Result.bind in
   let* () =
@@ -680,29 +692,19 @@ let parse_gemini_json json : (gemini_chunk, gemini_payload_failure) result =
     | None -> Ok ()
     | Some part -> Error (Gemini_payload_unsupported_part part)
   in
-  let* gem_usage, gem_reasoning_tokens, gem_tool_use_prompt_tokens, gem_total_token_mismatch =
+  let* gem_usage, next, gem_total_token_mismatch =
     match Json_util.assoc_member_opt "usageMetadata" json with
-    | None | Some `Null -> Ok (None, None, None, None)
+    | None | Some `Null -> Ok (None, previous, None)
     | Some (`Assoc _ as usage) ->
-      let* prompt_tokens =
-        gemini_optional_int_default_zero
-          ~path:"gemini.usageMetadata"
-          "promptTokenCount"
-          usage
+      let current key prior =
+        let* reported =
+          malformed (gemini_optional_non_negative_int ~path:"gemini.usageMetadata" key usage)
+        in
+        Ok (match reported with None -> prior | Some _ -> reported)
       in
-      let* candidates_tokens =
-        gemini_optional_int_default_zero
-          ~path:"gemini.usageMetadata"
-          "candidatesTokenCount"
-          usage
-      in
-      let* thoughts_tokens =
-        malformed
-          (gemini_optional_non_negative_int
-             ~path:"gemini.usageMetadata"
-             "thoughtsTokenCount"
-             usage)
-      in
+      let* prompt_tokens = read_count ~default:previous.prompt "promptTokenCount" usage in
+      let* candidates_tokens = read_count ~default:previous.candidates "candidatesTokenCount" usage in
+      let* thoughts_tokens = current "thoughtsTokenCount" previous.thoughts in
       (* Gemini excludes [thoughtsTokenCount] from [candidatesTokenCount] while
          billing thinking tokens at the output rate; fold non-negative thoughts
          into inclusive [output_tokens] to match OpenAI/Anthropic accounting. *)
@@ -712,10 +714,7 @@ let parse_gemini_json json : (gemini_chunk, gemini_payload_failure) result =
           (Option.value thoughts_tokens ~default:0)
       in
       let* cache_read_input_tokens =
-        gemini_optional_int_default_zero
-          ~path:"gemini.usageMetadata"
-          "cachedContentTokenCount"
-          usage
+        read_count ~default:previous.cache "cachedContentTokenCount" usage
       in
       (* [totalTokenCount] is the provider's own sum. Comparing it with the sum
          this parser assumes turns an undocumented convention into an
@@ -728,13 +727,7 @@ let parse_gemini_json json : (gemini_chunk, gemini_payload_failure) result =
              "totalTokenCount"
              usage)
       in
-      let* tool_use_prompt_tokens =
-        malformed
-          (gemini_optional_non_negative_int
-             ~path:"gemini.usageMetadata"
-             "toolUsePromptTokenCount"
-             usage)
-      in
+      let* tool_use_prompt_tokens = current "toolUsePromptTokenCount" previous.tool_prompt in
       (* Gemini excludes [toolUsePromptTokenCount] from [promptTokenCount] while
          billing tool-use prompt tokens at the input rate; fold non-negative
          counts into inclusive [input_tokens] and expose the raw count on
@@ -761,8 +754,8 @@ let parse_gemini_json json : (gemini_chunk, gemini_payload_failure) result =
             ; cache_read_input_tokens
             ; cost_usd = None
             }
-        , thoughts_tokens
-        , tool_use_prompt_tokens
+        , { prompt = prompt_tokens; candidates = candidates_tokens; cache = cache_read_input_tokens
+          ; thoughts = thoughts_tokens; tool_prompt = tool_use_prompt_tokens }
         , total_token_mismatch )
     | Some value ->
       Error
@@ -771,15 +764,17 @@ let parse_gemini_json json : (gemini_chunk, gemini_payload_failure) result =
               "gemini.usageMetadata:not_object(got %s)"
               (Json_util.json_type_name value)))
   in
+  let updated count = if Option.is_some gem_usage then count else None in
   Ok
-    { gem_model = model_version
-    ; gem_parts = parts
-    ; gem_finish_reason
-    ; gem_usage
-    ; gem_reasoning_tokens
-    ; gem_tool_use_prompt_tokens
-    ; gem_total_token_mismatch
-    }
+    ( { gem_model = model_version
+      ; gem_parts = parts
+      ; gem_finish_reason
+      ; gem_usage
+      ; gem_reasoning_tokens = updated next.thoughts
+      ; gem_tool_use_prompt_tokens = updated next.tool_prompt
+      ; gem_total_token_mismatch
+      }
+    , next )
 ;;
 
 let gemini_provider_error_of_json ~raw json =
@@ -797,7 +792,7 @@ let gemini_provider_error_of_json ~raw json =
        Openai_error_envelope.of_error_value)
 ;;
 
-let parse_gemini_sse_chunk ?on_usage_json data_str : gemini_sse_parse_result =
+let parse_frame ~previous ~on_update data_str : gemini_sse_parse_result =
   match Json_util.from_string_bounded_exn data_str with
   | exception Yojson.Json_error message ->
     Gemini_parse_failed { raw = data_str; reason = "json_error: " ^ message }
@@ -807,9 +802,9 @@ let parse_gemini_sse_chunk ?on_usage_json data_str : gemini_sse_parse_result =
     (match gemini_provider_error_of_json ~raw:data_str json with
      | Some provider_error -> provider_error
      | None ->
-       (match parse_gemini_json json with
-        | Ok chunk ->
-          if Option.is_some chunk.gem_usage then Option.iter (fun observe -> observe json) on_usage_json;
+       (match parse_gemini_json ~previous json with
+        | Ok (chunk, next) ->
+          if Option.is_some chunk.gem_usage then on_update json next;
           Gemini_chunk chunk
         | Error (Gemini_payload_malformed reason) ->
           Gemini_parse_failed { raw = data_str; reason }
@@ -817,4 +812,17 @@ let parse_gemini_sse_chunk ?on_usage_json data_str : gemini_sse_parse_result =
           Gemini_unsupported_part { raw = data_str; part }
         | Error (Gemini_payload_unsupported_response response) ->
           Gemini_unsupported_response { raw = data_str; response }))
+;;
+
+let parse_gemini_sse_chunk data =
+  parse_frame ~previous:initial_usage ~on_update:(fun _ _ -> ()) data
+;;
+
+let stream_parser ~on_usage_json =
+  let snapshot = ref initial_usage in
+  let on_update json next =
+    snapshot := next;
+    on_usage_json json
+  in
+  fun data -> parse_frame ~previous:!snapshot ~on_update data
 ;;

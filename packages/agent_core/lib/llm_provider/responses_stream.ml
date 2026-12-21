@@ -601,6 +601,7 @@ let responses_sse_to_events ?on_usage_json ?on_terminal (state : openai_stream_s
           | Ok id ->
             state.responses_response_id <- id;
             let response = json |> member "response" in
+            Option.iter (fun observe -> observe response) on_usage_json;
             emit (MessageStart { id = Option.value ~default:"" id
               ; model = Cli_common_json.member_str "model" response
               ; usage = responses_usage_of_response response }))

@@ -231,7 +231,6 @@ let parse_ollama_ndjson_chunk ?on_usage_json data_str : ollama_ndjson_parse_resu
       Ollama_provider_error { message; error_type; raw = data_str }
     | Ollama_malformed_fields reason -> Ollama_parse_failed { reason; raw = data_str }
     | Ollama_data_fields (oll_model, oll_is_done) ->
-      Option.iter (fun observe -> observe json) on_usage_json;
       let oll_done_reason = json |> member "done_reason" |> to_string_option in
       let message = json |> member "message" in
       let oll_delta_content =
@@ -276,6 +275,13 @@ let parse_ollama_ndjson_chunk ?on_usage_json data_str : ollama_ndjson_parse_resu
         | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> []
       in
       let oll_usage, oll_timings = response_measurements json in
+      (* A measured zero has no compatibility usage but carries a token
+         reading. Timing-only and content-only frames cannot replace one. *)
+      (match oll_usage, oll_timings with
+       | Some _, _ | None, Some { prompt_n = Some _; _ }
+       | None, Some { predicted_n = Some _; _ } ->
+         Option.iter (fun observe -> observe json) on_usage_json
+       | None, (None | Some _) -> ());
       Ollama_chunk
         { oll_model
         ; oll_delta_content

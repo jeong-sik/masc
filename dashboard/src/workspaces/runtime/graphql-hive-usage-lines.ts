@@ -118,5 +118,13 @@ export function graphqlHiveUsageLines(usage: GraphqlHiveUsage): GraphqlHiveUsage
         detail: usage.waitingReason,
         lastFailure: usage.lastFailure === null ? null : failureLines(usage.lastFailure),
       }
+    case 'ended':
+      return {
+        headline: '멈춤 · 오류로 끝남 · 재시작해야 다시 보냄',
+        failed: true,
+        facts: [{ label: '시각', value: formatUnixTime(usage.at) }],
+        detail: usage.detail,
+        lastFailure: null,
+      }
   }
 }

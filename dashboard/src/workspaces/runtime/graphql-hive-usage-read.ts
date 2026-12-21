@@ -53,6 +53,9 @@ export type GraphqlHiveUsage =
       readonly lastSuccessAt: number | null
       readonly lastFailure: GraphqlHiveUsageFailure | null
     }
+  /** The sending fiber died by an exception: requests no longer add and
+   *  nothing is sent until a restart. */
+  | { readonly kind: 'ended'; readonly at: number; readonly detail: string }
 
 type RelayUsage = GraphqlHiveStatusReadQuery$data['graphqlHiveStatus']['usage']
 type RelayOff = Extract<RelayUsage, { readonly __typename: 'GraphqlHiveUsageOff' }>
@@ -148,6 +151,8 @@ export function mapGraphqlHiveUsage(raw: RelayUsage): Result<GraphqlHiveUsage, s
         lastFailure: lastFailure.value,
       })
     }
+    case 'GraphqlHiveUsageEnded':
+      return ok({ kind: 'ended', at: raw.at, detail: raw.detail })
     case '%other':
       return err('unknown usage member')
   }

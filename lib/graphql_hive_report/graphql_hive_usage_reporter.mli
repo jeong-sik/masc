@@ -118,6 +118,9 @@ type running =
       (** the [hive_usage] record did not read at start, so there is no
           buffer; why *)
   | Started of (unit -> status)
+  | Ended of Graphql_hive_fiber.ended
+      (** the sending fiber died by an exception: requests no longer add and
+          nothing is sent until a restart *)
 
 val install_running : running -> unit
 val running : unit -> running

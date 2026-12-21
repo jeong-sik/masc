@@ -14,6 +14,7 @@ type off_reason =
 type publish =
   | Off of off_reason
   | Status of Graphql_hive_publisher.status
+  | Ended of Graphql_hive_fiber.ended  (** the publish fiber died *)
 
 type usage_off_reason =
   | Usage_settings_off  (** Hive absent or refused, or a layer 3 key is off *)
@@ -24,6 +25,7 @@ type usage =
   | Usage_token_unread of string
       (** the [hive_usage] record did not read at start, so no buffer *)
   | Usage_running of Graphql_hive_usage_reporter.status
+  | Usage_ended of Graphql_hive_fiber.ended  (** the sending fiber died *)
 
 type snapshot =
   { settings : Graphql_hive_settings.t option  (** [None]: not read yet *)

@@ -90,7 +90,7 @@ type server =
 
 let name_of_end = function
   | F.Shut_down -> "shut down"
-  | F.Raised exn -> "raised " ^ Printexc.to_string exn
+  | F.Died { Graphql_hive_fiber.at = _; error } -> "died of " ^ error
 ;;
 
 (* Runs [use] on a server's switch and then stops the server. Gives how the
@@ -270,7 +270,7 @@ let test_a_raised_fiber_does_not_hold_the_shutdown () =
         F.send_last server.fiber)
   in
   Alcotest.(check (list ints)) "nothing sent" [] received;
-  Alcotest.check ended "raised, with its record" [ {|raised Failure("bug")|}, 1 ] ends
+  Alcotest.check ended "died, with its record" [ {|died of Failure("bug")|}, 1 ] ends
 ;;
 
 let () =

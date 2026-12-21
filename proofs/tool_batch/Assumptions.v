@@ -15,6 +15,14 @@ Print Assumptions build_nodes_acc_acyclic.
 Print Assumptions make_node_rev_exact.
 Print Assumptions build_nodes_rev_exact.
 Print Assumptions scoped_group_refines_spec.
+Print Assumptions collect_edges_fold.
+Print Assumptions Posting.union_rev_exact.
+Print Assumptions Posting.combine_union.
+Print Assumptions Posting.record_valid.
+Print Assumptions Posting.gather_exact.
+Print Assumptions candidate_retained.
+Print Assumptions build_indexed_exact.
+Print Assumptions indexed_group_exact.
 Print Assumptions Slots.get_change.
 Print Assumptions count_runs_exact.
 Print Assumptions count_waves_exact.

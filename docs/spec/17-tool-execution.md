@@ -50,6 +50,13 @@ A passing model-only test does not prove the shipped path, and an extracted func
 
 - The extracted planner preserves provider value order, conflict predecessors and durable batch coordinates. A successor cannot overtake a conflicting predecessor.
 - An empty resource-scoped group creates no execution wave.
+- `build_indexed_group` narrows the predecessor search with keys. Every
+  conflicting pair must share a key that the earlier call publishes and
+  the later call requests. `indexed_group_exact` proves equality with
+  `build_scoped_group` under that premise, including predecessor order and
+  wave membership. Repeated keys are allowed. Matching a key alone adds
+  no edge. The producer's conflict predicate decides every candidate.
+  Generic callers without a coverage argument use `build_scoped_group`.
 - The scoped public constructor remains source-compatible. Bounded producers use `ordinary_descriptor_scoped_with_limit`.
 
 ### Owned jobs

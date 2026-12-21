@@ -3,15 +3,11 @@ val fst : ('a1 * 'a2) -> 'a1
 
 val snd : ('a1 * 'a2) -> 'a2
 
-val app : 'a1 list -> 'a1 list -> 'a1 list
+
 
 module Nat :
  sig
  end
-
-val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list
-
-
 
 type execution_mode =
 | Concurrent
@@ -41,6 +37,10 @@ val collect_edge :
   ('a2 -> 'a2 -> bool) -> 'a2 list -> (int list * int) -> ('a1, 'a2)
   scoped_node -> int list * int
 
+val collect_edges :
+  ('a2 -> 'a2 -> bool) -> 'a2 list -> ('a1, 'a2) scoped_node list -> int list
+  -> int -> int list * int
+
 val make_node_rev :
   ('a2 -> 'a2 -> bool) -> int -> ('a1 * 'a2 list) -> ('a1, 'a2) scoped_node
   list -> ('a1, 'a2) scoped_node
@@ -64,6 +64,36 @@ module Slots :
   val change : 'a1 -> int -> int -> ('a1 -> 'a1) -> 'a1 t -> 'a1 t
  end
 
+module Posting :
+ sig
+  val push :
+    ('a1, 'a2) scoped_node -> ('a1, 'a2) scoped_node list -> ('a1, 'a2)
+    scoped_node list
+
+  val record :
+    ('a1, 'a2) scoped_node -> int list -> ('a1, 'a2) scoped_node list Slots.t
+    -> ('a1, 'a2) scoped_node list Slots.t
+
+  val subsumes :
+    ('a1, 'a2) scoped_node list -> ('a1, 'a2) scoped_node list -> bool
+
+  val union_rev :
+    ('a1, 'a2) scoped_node list -> ('a1, 'a2) scoped_node list -> ('a1, 'a2)
+    scoped_node list -> ('a1, 'a2) scoped_node list
+
+  val combine :
+    ('a1, 'a2) scoped_node list -> ('a1, 'a2) scoped_node list -> ('a1, 'a2)
+    scoped_node list
+
+  val add_posting :
+    ('a1, 'a2) scoped_node list Slots.t -> ('a1, 'a2) scoped_node list -> int
+    -> ('a1, 'a2) scoped_node list
+
+  val gather :
+    int list -> ('a1, 'a2) scoped_node list Slots.t -> ('a1, 'a2) scoped_node
+    list
+ end
+
 val count_wave : int Slots.t -> ('a1, 'a2) scoped_node -> int Slots.t
 
 val count_runs :
@@ -74,6 +104,23 @@ val compute_batch_sizes : ('a1, 'a2) scoped_node list -> (int * int) list
 
 val build_scoped_group :
   ('a2 -> 'a2 -> bool) -> ('a1 * 'a2 list) list -> ('a1, 'a2) scoped_group
+
+val keys_of : ('a1 -> int list) -> 'a1 list -> int list
+
+val posted : ('a2 -> int list) -> ('a1, 'a2) scoped_node -> int list
+
+val candidates :
+  ('a2 -> int list) -> 'a2 list -> ('a1, 'a2) scoped_node list Slots.t ->
+  ('a1, 'a2) scoped_node list
+
+val build_indexed :
+  ('a2 -> 'a2 -> bool) -> ('a2 -> int list) -> ('a2 -> int list) -> int ->
+  ('a1, 'a2) scoped_node list -> ('a1, 'a2) scoped_node list Slots.t ->
+  ('a1 * 'a2 list) list -> ('a1, 'a2) scoped_node list
+
+val build_indexed_group :
+  ('a2 -> 'a2 -> bool) -> ('a2 -> int list) -> ('a2 -> int list) ->
+  ('a1 * 'a2 list) list -> ('a1, 'a2) scoped_group
 
 val take_scoped :
   ('a1 -> 'a2 list option) -> 'a1 list -> ('a1 * 'a2 list) list * 'a1 list

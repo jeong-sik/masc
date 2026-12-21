@@ -13,6 +13,9 @@ Extract Inlined Constant PeanoNat.Nat.eqb => "(=)".
 Extract Inlined Constant PeanoNat.Nat.leb => "(<=)".
 Extract Inlined Constant PeanoNat.Nat.max => "Stdlib.Int.max".
 Extract Inlined Constant PeanoNat.Nat.min => "Stdlib.Int.min".
+Extract Inlined Constant PeanoNat.Nat.ltb => "(<)".
+(* Without extraction optimization, scalar dependencies of testbit would
+   otherwise leave recursive unary arithmetic in the generated module. *)
 Extract Inlined Constant PeanoNat.Nat.div2 => "(fun n -> n lsr 1)".
 Extract Inlined Constant PeanoNat.Nat.even => "(fun n -> n land 1 = 0)".
 Extract Inlined Constant PeanoNat.Nat.odd => "(fun n -> n land 1 <> 0)".
@@ -20,7 +23,9 @@ Extract Inlined Constant PeanoNat.Nat.testbit =>
   "(fun key bit -> bit < Sys.int_size && (key lsr bit) land 1 <> 0)".
 Extract Inlined Constant tabulate => "Stdlib.List.init".
 Extract Inlined Constant List.length => "Stdlib.List.length".
+Extract Inlined Constant List.rev_append => "Stdlib.List.rev_append".
 Extract Inlined Constant List.rev => "Stdlib.List.rev".
+Extract Inlined Constant List.flat_map => "Stdlib.List.concat_map".
 Extract Inlined Constant List.map => "Stdlib.List.map".
 Extract Inlined Constant List.filter => "Stdlib.List.filter".
 Extract Inlined Constant List.fold_left =>
@@ -28,6 +33,8 @@ Extract Inlined Constant List.fold_left =>
 
 Extraction "tool_batch_laws.ml"
   effective_limit
+  collect_edge
+  build_indexed_group
   build_scoped_group
   execution_batches
   terminal_admission

@@ -9,4 +9,4 @@
 (test
  (name test_person_child_environment)
  (modules test_person_child_environment)
- (libraries alcotest masc.auth masc.config masc.runtime unix))
+ (libraries alcotest masc.agent_core.llm_provider masc.auth masc.config masc.runtime unix))

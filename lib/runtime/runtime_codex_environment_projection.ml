@@ -35,31 +35,89 @@ let account_override_environment_key = function
   | _ -> false
 ;;
 
+let normalize_key name = String.uppercase_ascii (String.trim name)
+
+let catalog_provider_root_prefix raw_id =
+  let norm =
+    normalize_key raw_id
+    |> String.map (fun c -> if Char.equal c '-' then '_' else c)
+  in
+  let root =
+    match String.index_opt norm '_' with
+    | Some idx when idx > 0 -> String.sub norm 0 idx
+    | Some _ | None -> norm
+  in
+  match root with
+  | "" | "OPENAI" | "CODEX" | "AWS" | "SSL" | "XDG" | "LC" | "NO" -> None
+  | slug -> Some (slug ^ "_")
+;;
+
+let add_unique r v = if not (List.mem v !r) then r := v :: !r
+
+(* Baseline provider prefixes derived once from the build-time embedded model
+   catalog so a custom/minimal [Catalog_snapshot] publication (for example via
+   [AGENT_CORE_MODEL_CATALOG]) can only strengthen the denylist, never shrink
+   it. *)
+let embedded_default_prefixes : string list Lazy.Mutexed.t =
+  Lazy.Mutexed.from_fun (fun () ->
+    match Llm_provider.Model_catalog.load_default () with
+    | Error _ -> []
+    | Ok catalog ->
+      let prefixes = ref [] in
+      List.iter
+        (fun (entry : Llm_provider.Model_catalog.provider_entry) ->
+           List.iter
+             (fun id_or_alias ->
+                Option.iter (add_unique prefixes) (catalog_provider_root_prefix id_or_alias))
+             (entry.id :: entry.aliases))
+        (Llm_provider.Model_catalog.provider_entries catalog);
+      !prefixes)
+;;
+
+let catalog_denied_env_rules () =
+  let entries = Llm_provider.Catalog_snapshot.(entries (current ())) in
+  let exact_keys = ref [] in
+  let prefixes = ref (Lazy.Mutexed.force embedded_default_prefixes) in
+  List.iter
+    (fun (entry : Llm_provider.Catalog_snapshot.entry) ->
+       (match entry.authentication with
+        | Llm_provider.Catalog_snapshot.Api_key_env env
+        | Llm_provider.Catalog_snapshot.Setup_token_env env ->
+          let upper = normalize_key env in
+          if upper <> "" && not (account_override_environment_key upper)
+          then add_unique exact_keys upper
+        | Llm_provider.Catalog_snapshot.No_auth
+        | Llm_provider.Catalog_snapshot.Caller_api_key -> ());
+       List.iter
+         (fun id_or_alias ->
+            Option.iter (add_unique prefixes) (catalog_provider_root_prefix id_or_alias))
+         (entry.id :: entry.aliases))
+    entries;
+  !exact_keys, !prefixes
+;;
+
 (* Strict denylist enforced even when a shared/untrusted [CODEX_HOME/config.toml]
    declares the variable in [model_providers.*.env_key] or [env_http_headers].
-   Prevents a tampered Codex config from exfiltrating MASC server credentials,
-   GitHub/Slack/Discord tokens, unrelated provider API keys, or dynamic-linker
-   / shell injection variables into the Codex child process. *)
-let is_denied_environment_key name =
-  let upper = String.uppercase_ascii (String.trim name) in
-  String.starts_with ~prefix:"MASC_" upper
+   Provider prefixes and explicit auth env vars are derived from the union of
+   the embedded default model catalog and the live [Llm_provider.Catalog_snapshot]
+   SSOT so newly registered catalog providers are blocked automatically while
+   custom catalogs can never shrink baseline coverage or block allowed OS/TLS/
+   OpenAI/Codex/AWS environment keys. *)
+let is_denied_environment_key ~catalog_exact ~catalog_prefixes name =
+  let upper = normalize_key name in
+  List.mem upper catalog_exact
+  || (not (child_environment_key_allowed upper)
+      && List.exists (fun prefix -> String.starts_with ~prefix upper) catalog_prefixes)
+  || String.starts_with ~prefix:"MASC_" upper
   || String.starts_with ~prefix:"LD_" upper
   || String.starts_with ~prefix:"DYLD_" upper
   || String.starts_with ~prefix:"SLACK_" upper
   || String.starts_with ~prefix:"DISCORD_" upper
   || String.starts_with ~prefix:"ANTHROPIC_" upper
-  || String.starts_with ~prefix:"CLAUDE_" upper
-  || String.starts_with ~prefix:"GEMINI_" upper
   || String.starts_with ~prefix:"GOOGLE_" upper
   || String.starts_with ~prefix:"VERTEX_" upper
-  || String.starts_with ~prefix:"ZAI_" upper
-  || String.starts_with ~prefix:"GLM_" upper
-  || String.starts_with ~prefix:"KIMI_" upper
   || String.starts_with ~prefix:"MOONSHOT_" upper
-  || String.starts_with ~prefix:"OPENROUTER_" upper
   || String.starts_with ~prefix:"ELEVENLABS_" upper
-  || String.starts_with ~prefix:"MISTRAL_" upper
-  || String.starts_with ~prefix:"OLLAMA_" upper
   || String.starts_with ~prefix:"BASH_FUNC_" upper
   ||
   match upper with
@@ -85,13 +143,15 @@ let is_denied_environment_key name =
 ;;
 
 let project ~explicit_account ~home ~configured environment =
-  let configured = List.filter (fun name -> not (is_denied_environment_key name)) configured in
+  let catalog_exact, catalog_prefixes = catalog_denied_env_rules () in
+  let is_denied = is_denied_environment_key ~catalog_exact ~catalog_prefixes in
+  let configured = List.filter (fun name -> not (is_denied name)) configured in
   environment
   |> Array.to_list
   |> List.filter (fun entry ->
     let name = env_key entry in
     name <> "CODEX_HOME"
-    && not (is_denied_environment_key name)
+    && not (is_denied name)
     && (not explicit_account
         || not (account_override_environment_key name)
         || List.mem name configured)

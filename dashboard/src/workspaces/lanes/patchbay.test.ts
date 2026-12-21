@@ -1319,6 +1319,49 @@ describe('PatchbayRack DOM integration', () => {
     expect(saved[0]!.toml).toContain('from = "keeper:imp.out.guest_message"')
   })
 
+  it('names on the answer cable the walk that checks a guest answer, and keeps that walk off the cables', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    const rack = await mountGuestPatch({
+      walks: [{ id: 'guest-answer-check', keeper: 'imp', tools: [], memory: 'digest', review: null, instructions: '' }],
+      cables: [
+        guestCable('guest-in', 'keeper:imp.out.guest_message', 'keeper:imp.in.guest_turn'),
+        { ...guestCable('guest-out', 'keeper:imp.out.guest_answer', 'keeper:imp.in.guest_reply'), review: 'guest-answer-check' },
+      ],
+    }, { saved, snapshot: { walkVocabulary: guestVocabulary } })
+    const pick = async (cableId: string) => {
+      await act(async () => {
+        fireEvent.click(container.querySelector(`[data-testid="patchbay-cable-${cableId}"] .pb-cable-hit`)!)
+      })
+    }
+    const review = () => rack.getByTestId<HTMLSelectElement>('pb-cable-review')
+
+    // 보기: the answer cable's strip names its reviewer and changes nothing.
+    await pick('guest-out')
+    expect(review().value).toBe('guest-answer-check')
+    expect(review().disabled).toBe(true)
+    // A guest's message is not an answer, so its cable names no reviewer.
+    await pick('guest-in')
+    expect(rack.queryByTestId('pb-cable-review')).toBeNull()
+
+    // The reviewer is in use though no cable touches it, and it takes no cable, so its strip offers no jack.
+    await startEditing(container)
+    const reviewer = rack.getByTestId('pb-mod-walk:guest-answer-check')
+    expect(reviewer.dataset.unused).toBe('false')
+    expect(within(reviewer).queryByTestId('pb-jack-walk:guest-answer-check.in.run')).toBeNull()
+
+    // Removing it leaves its name on the cable until the operator picks another or none.
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-walk-remove-guest-answer-check')) })
+    await pick('guest-out')
+    expect(review().disabled).toBe(false)
+    expect(review().value).toBe('guest-answer-check')
+    expect(within(review()).getByText('guest-answer-check (패치에 없음)')).toBeTruthy()
+    await act(async () => { fireEvent.change(review(), { target: { value: '' } }) })
+
+    await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
+    expect(saved[0]!.toml).not.toContain('review =')
+    expect(saved[0]!.toml).toContain('from = "keeper:imp.out.guest_answer"')
+  })
+
   it('shows an operator the empty walk slot of a patch with no walk and starts a walk from it', async () => {
     const rack = await mountGuestPatch(
       { operatorAuthority: false, walks: [], cables: [] },

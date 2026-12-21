@@ -1460,8 +1460,9 @@ export function removeUtilityFromPatch(patch: PatchbayPatch, utilityId: string):
 }
 
 /**
- * Removes a walk as `removeUtilityFromPatch` removes a utility. A walk that names it as its reviewer keeps
- * the name: the walk's form says the patch no longer declares it, and the operator chooses what reviews it.
+ * Removes a walk as `removeUtilityFromPatch` removes a utility. A walk or a guest answer cable that names it as
+ * its reviewer keeps the name: the walk's form, or the cable's strip, says the patch no longer declares it, and
+ * the operator chooses what reviews it. Dropping the name would send the guest's answers unchecked.
  */
 export function removeWalkFromPatch(patch: PatchbayPatch, walkId: string): PatchbayPatch {
   const cleared = withoutModule(patch, moduleAddrKey({ kind: 'walk', id: walkId }))

@@ -187,7 +187,7 @@ import {
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
 import { defaultRackMode, onShelf, rackScopeOf, unusedOnShelf, type RackMode } from './patchbay-rack-scope'
 import { refusedReasonLabel } from './patchbay-refused-reason'
-import { onlyReviews, WalkCard } from './patchbay-walk-card'
+import { isReviewer, onlyReviews, WALK_CARD_TEXT, WalkCard } from './patchbay-walk-card'
 import { WalkCreateForm, WalkForm, type WalkChange } from './patchbay-walk-form'
 import { walkLawText, walkRefusalsMessage, type WalkLaw, type WalkRefusal } from './patchbay-walk-law'
 import {
@@ -3092,7 +3092,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const shelfWalks = onShelf(
     rackMode,
     shelfScope,
-    walks.filter((w) => walkVocabulary !== null || !onlyReviews(w, walks) || wiredModuleKeys.has(walkKey(w.id))),
+    walks.filter((w) => walkVocabulary !== null || !onlyReviews(w, walks, cables) || wiredModuleKeys.has(walkKey(w.id))),
     (w) => walkKey(w.id),
   )
   const startingWalk = walkVocabulary !== null && walkFormOpen
@@ -3434,9 +3434,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
     const out = WALK_OUT_PORTS.map((port) => outPort(address, port, portLabelOn('walk', port), 'blue'))
     // A walk that only reviews is run by the walk it reviews and takes no cable, so its strip offers no jack
     // unless a cable already touches one.
-    const takesCables = !onlyReviews(walk, walks) || wiredModuleKeys.has(address)
-    // A walk another names as its reviewer is in use though no cable touches it.
-    const reviews = walks.some((other) => other.id !== walk.id && other.review === walk.id)
+    const takesCables = !onlyReviews(walk, walks, cables) || wiredModuleKeys.has(address)
+    // A walk another walk or an answer cable names as its reviewer is in use though no cable touches it.
+    const reviews = isReviewer(walk, walks, cables)
     const refusedFor: readonly WalkLaw[] = walkRefusals !== null && walkRefusals.draft === draft
       ? [...new Set(walkRefusals.refusals.flatMap((refusal) =>
         refusal.about.kind === 'walk' && refusal.about.walk === walk.id ? [refusal.law] : []))]
@@ -4531,6 +4531,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
       // The server refuses a filter or a gate on a guest cable, so the strip offers neither.
       const takesCondition = !internalSeat && !carriesGuest(selectedCable)
       const wakesKeeper = cableDelivery(selectedCable)?.kind === 'keeper'
+      // A Keeper's answer to its guest may name a walk of the patch that checks it before it goes (guest jack RFC
+      // §3.6). The server judges which walk may review; a name the patch no longer declares stays listed until the
+      // operator picks another or none.
+      const answersGuest = parseOutJack(selectedCable.fromJack)?.port.kind === 'guest_answer'
+      const review = selectedCable.review ?? null
+      const reviewUndeclared = review !== null && !walks.some((w) => w.id === review)
       const parsedFilter = parseFilterExpr(selectedCable.whenFilter)
       const activityMeta = formatCableRecordKo(selectedCable, nowSec)
       return html`
@@ -4558,6 +4564,24 @@ export function PatchbayRack(input: PatchbayRackProps) {
               </button>
             `)}
           </div>`}
+          ${answersGuest && html`<label className="pb-field">
+            <span>${WALK_CARD_TEXT.reviewer}</span>
+            <select
+              className="pb-dsl-select"
+              data-testid="pb-cable-review"
+              aria-label="손님 답 검토자"
+              disabled=${shapeLocked}
+              value=${review ?? ''}
+              onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
+                const v = e.currentTarget.value
+                updateSelectedCable({ review: v === '' ? null : v })
+              }}
+            >
+              <option value="">검토 없음</option>
+              ${walks.map((w) => html`<option key=${w.id} value=${w.id}>${w.id}</option>`)}
+              ${reviewUndeclared && html`<option value=${review}>${review} (패치에 없음)</option>`}
+            </select>
+          </label>`}
           ${takesCondition && html`<label className="pb-field">
             <span>필터 조건</span>
             <select

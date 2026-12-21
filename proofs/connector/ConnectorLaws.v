@@ -139,3 +139,48 @@ Proof. destruct p; simpl; intuition. Qed.
 Theorem exact_grant p g :
   resume_guest p g = true <-> p = Code_guest /\ g = true.
 Proof. destruct p, g; simpl; intuition discriminate. Qed.
+
+(** A button is an immediate answer. Multiple choices always require a
+    complete provider selection, never the first click of a multi-select.
+    Each transport computes its own fit from its public protocol limits. *)
+Inductive control := Buttons | Menu | Dashboard.
+Definition draw (multiple buttons_fit menu_fits : bool) : control :=
+  match multiple, buttons_fit, menu_fits with
+  | false, true, _ => Buttons
+  | _, _, true => Menu
+  | _, _, false => Dashboard
+  end.
+
+(** Slack requires the registered owner. Discord uses only the actor
+    who started the recorded conversation. Evidence is read afresh when
+    the action is applied, independently of its wire representation. *)
+Inductive source := SlackActor (who : role) | DiscordActor (opener : bool).
+Inductive verdict := WrongActor | WrongMessage | WrongSelection | Record.
+Definition may_answer (actor : source) : bool :=
+  match actor with
+  | SlackActor Owner | DiscordActor true => true
+  | SlackActor Code_guest | SlackActor Outside | DiscordActor false => false
+  end.
+Definition answer (actor : source) (same_message valid_selection : bool) : verdict :=
+  match may_answer actor, same_message, valid_selection with
+  | false, _, _ => WrongActor
+  | true, false, _ => WrongMessage
+  | true, true, false => WrongSelection
+  | true, true, true => Record
+  end.
+
+Theorem no_partial_multi b m : draw true b m <> Buttons.
+Proof. destruct b, m; discriminate. Qed.
+
+Theorem buttons_exact multiple b m :
+  draw multiple b m = Buttons <-> multiple = false /\ b = true.
+Proof. destruct multiple, b, m; simpl; intuition discriminate. Qed.
+
+Theorem record_exact a m s :
+  answer a m s = Record <->
+  (a = SlackActor Owner \/ a = DiscordActor true) /\ m = true /\ s = true.
+Proof. destruct a as [[]|[]], m, s; simpl; intuition discriminate. Qed.
+
+Theorem guest_cannot_answer m s :
+  answer (SlackActor Code_guest) m s = WrongActor.
+Proof. reflexivity. Qed.

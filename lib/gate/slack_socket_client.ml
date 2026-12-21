@@ -195,7 +195,8 @@ let deliver ~admit ~send_ack (delivery : Slack_gateway_state.delivery) =
 
 (* A reaction is taken only after Slack has told who put it on and on what,
    so it gets its own fiber and the inputs behind it do not wait. Its ACK
-   still follows the host's acceptance. Every other event is taken in the
+   still follows the host's acceptance. Question controls arrive already
+   acknowledged and may write the answer log. The remaining events run in the
    order it came. *)
 let hand_over ~sw ~admit ~send_ack ~refused (delivery : Slack_gateway_state.delivery) =
   let take () =
@@ -204,7 +205,7 @@ let hand_over ~sw ~admit ~send_ack ~refused (delivery : Slack_gateway_state.deli
     | Error (Slack_gateway_state.Retryable_refusal detail) -> refused detail
   in
   match delivery.event with
-  | Slack_gateway_state.Reaction_added _ ->
+  | Slack_gateway_state.Reaction_added _ | Slack_gateway_state.Question_submitted _ ->
     Eio.Fiber.fork ~sw (fun () ->
       (* [deliver] answers for the host's exceptions, so what is caught here
          is a failed ACK. Left to rise, it would fail the gateway's switch. *)

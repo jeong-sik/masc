@@ -1816,7 +1816,7 @@ let test_tool_approval_interactive_decode_and_routing () =
   in
   (match S.decode_interactive payload_msg_thread with
    | S.Tool_approval_action { thread_ts = Some "1700000000.000500"; _ } -> ()
-   | S.Tool_approval_action _ | S.Message_create _ | S.App_mention _
+   | S.Question_submitted _ | S.Tool_approval_action _ | S.Message_create _ | S.App_mention _
    | S.Reaction_added _ | S.Agent_session_stopped _ | S.Feedback_given _
    | S.App_home_opened _ | S.App_context_changed _
    | S.Agent_session_title_changed _ | S.Ignored_event _ ->
@@ -1858,14 +1858,96 @@ let test_tool_approval_interactive_decode_and_routing () =
   match S.decode_interactive no_user with
   | S.Ignored_event _ -> ()
   | S.Message_create _ | S.App_mention _ | S.Reaction_added _
-  | S.Agent_session_stopped _ | S.Feedback_given _ | S.Tool_approval_action _
+  | S.Agent_session_stopped _ | S.Feedback_given _ | S.Question_submitted _ | S.Tool_approval_action _
   | S.App_home_opened _ | S.App_context_changed _
   | S.Agent_session_title_changed _ ->
     fail "missing user object must decode as Ignored_event"
 
+let controls ~multiple labels =
+  match Slack_ask_choice.blocks ~ask_id:"ask1" ~body:"배포할까요?" ~multiple ~labels with
+  | Some [ section; (`Assoc row as actions) ] ->
+    let block_id = List.assoc "block_id" row in
+    let items = Yojson.Safe.Util.to_list (List.assoc "elements" row) in
+    let payload ?(state = `Null) action =
+      let action = `Assoc (("block_id", block_id) :: Yojson.Safe.Util.to_assoc action) in
+      `Assoc [ "type", `String "block_actions"
+             ; "team", `Assoc [ "id", `String "T1" ]
+             ; "user", `Assoc [ "id", `String "U1"; "team_id", `String "T2" ]
+             ; "container", `Assoc [ "type", `String "message"; "channel_id", `String "C1"
+                                   ; "message_ts", `String "1000.2" ]
+             ; "message", `Assoc [ "user", `String "UBOT"; "ts", `String "1000.2"
+                                 ; "blocks", `List [ section; actions ] ]
+             ; "actions", `List [ action ]; "state", state ]
+    in
+    block_id, items, payload
+  | _ -> fail "the complete question must be representable"
+
+let question_press payload =
+  match S.decode_interactive payload with
+  | S.Question_submitted press -> press
+  | _ -> fail "missing submission"
+
+let test_one_question_receipt () =
+  let labels = [ "yes"; "no" ] in
+  let _, buttons, send = controls ~multiple:false labels in
+  let payload = send (List.nth buttons 1) in
+  let press = question_press payload in
+  check string "actor's workspace" "T2" press.user_team_id;
+  check bool "choice and label agree" true (Slack_ask_choice.matches press ~multiple:false ~labels);
+  check bool "a renamed choice cannot be submitted" false
+    (Slack_ask_choice.matches press ~multiple:false ~labels:[ "yes"; "cancel" ]);
+  let env = S.{ kind = Interactive_env; envelope_id = Some "E1"; event = Some (Question_submitted press) } in
+  match S.step (full_connect ()) ~now_mono:0. (S.Envelope_received env) with
+  | _, [ Send_ack { envelope_id = "E1" }; Emit_event { envelope_id = None; event = Question_submitted _ } ] -> ()
+  | _ -> fail "exactly one receipt before queue admission"
+
+let test_multiple_selection_requires_submit () =
+  let open Yojson.Safe.Util in
+  let labels = [ "가"; "나"; "다" ] in
+  let id, items, send = controls ~multiple:true labels in
+  let menu, submit = match items with [ m; s ] -> m, s | _ -> fail "expected menu with submit" in
+  let opts = menu |> member "options" |> to_list in
+  let first, last = List.hd opts, List.nth opts 2 in
+  let submit_selection selected =
+    let values = `Assoc [ to_string id, `Assoc [ to_string (member "action_id" menu),
+      `Assoc [ "type", member "type" menu; "selected_options", `List selected ] ] ] in
+    send ~state:(`Assoc [ "values", values ]) submit
+  in
+  check bool "editing is not a submission" true (Option.is_none (Slack_ask_choice.decode (send menu)));
+  check bool "empty is not a submission" true
+    (Option.is_none (Slack_ask_choice.decode (submit_selection [])));
+  let press = question_press (submit_selection [ first; last ]) in
+  check bool "complete selection" true (Slack_ask_choice.matches press ~multiple:true ~labels);
+  check (list int) "positions" [ 1; 3 ]
+    (List.map (fun (c : Connector_choice.selection) -> c.position) press.selection);
+  check bool "duplicate selection" false
+    (Slack_ask_choice.matches (question_press (submit_selection [ last; last ])) ~multiple:true ~labels);
+  check bool "the submit button is reserved at any depth" true
+    (Option.is_some (Slack_ask_choice.first_action_id (`Assoc [ "accessory", submit ])))
+
+let test_large_single_question () =
+  let open Yojson.Safe.Util in
+  let labels = List.init 100 (fun i -> string_of_int (i + 1)) in
+  let _, items, send = controls ~multiple:false labels in
+  let menu = List.hd items in
+  let select value = send (`Assoc (("selected_option", value) :: to_assoc menu)) in
+  let press = question_press (select (List.nth (to_list (member "options" menu)) 99)) in
+  check bool "one from a menu" true (Slack_ask_choice.matches press ~multiple:false ~labels);
+  check bool "deselection is not a submission" true
+    (Option.is_none (Slack_ask_choice.decode (select `Null)));
+  List.iter (fun labels ->
+    check bool "offer the whole question or none" true
+      (Option.is_none (Slack_ask_choice.blocks ~ask_id:"a" ~body:"question" ~multiple:false ~labels)))
+    [ "101" :: labels; [ "A"; "A" ]; [ String.make 76 'x' ]; [] ]
+
 let () =
   run "Slack_gateway_state"
-    [ "trigger_policy"
+    [ "question controls",
+      [ test_case "click is acknowledged once and bound to a label" `Quick test_one_question_receipt
+      ; test_case "multi selection requires submission" `Quick test_multiple_selection_requires_submit
+      ; test_case "long single selection uses a menu" `Quick test_large_single_question
+      ]
+    ; "trigger_policy"
       , [ test_case "parse accepts known policies" `Quick
             test_parse_trigger_policy_accepts
         ; test_case "parse rejects unknown / malformed" `Quick

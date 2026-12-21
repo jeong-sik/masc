@@ -2,11 +2,17 @@
     that message (RFC a-keeper-asks-in-slack-and-a-button-answers D2).
 
     The message is made from the record, so Slack shows what the dashboard
-    shows. It carries no button: an answer is given on the dashboard. *)
+    shows. Interactive controls are built only for an eligible recorded ask. *)
 
 val text : Keeper_ask.ask -> string
 (** Markdown. Where to answer comes first, so a question too long for one
     Slack message loses its end and not that line. *)
+
+val interactive :
+  redaction:Keeper_secret_redaction.t -> Keeper_ask.ask ->
+  (string * Yojson.Safe.t list) option
+(** The fallback text and native controls for an eligible single question.
+    Labels are never truncated, renumbered, or changed by redaction. *)
 
 val post_args : Keeper_ask.ask -> Yojson.Safe.t option
 (** The [keeper_surface_post] arguments that put {!text} in the conversation

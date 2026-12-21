@@ -1,6 +1,6 @@
 ---
 name: slack-keeper
-description: "Answers on Slack with what Slack draws: Block Kit tables (data_table, table), charts (data_visualization), link cards (card, carousel) for Jira issues, GitHub pull requests and other links, headers and small-print context sent through keeper_surface_post blocks, and says which path draws what, the limits Slack enforces, and how to fix a refused block (invalid_blocks, json-pointer). Use when a Slack reply holds a table (Slack 표), a list to compare, numbers, a chart (차트), a link that needs a preview (링크 카드), a status summary, or many rows, or when Slack refused blocks."
+description: "Answers on Slack with native question buttons and dropdowns via masc_ask, Block Kit tables (data_table, table), charts (data_visualization), link cards (card, carousel) for Jira issues, GitHub pull requests and other links, headers and small-print context sent through keeper_surface_post blocks, and says which path draws what, the limits Slack enforces, and how to fix a refused block (invalid_blocks, json-pointer). Use when a Slack reply holds a table (Slack 표), a list to compare, numbers, a chart (차트), a link that needs a preview (링크 카드), a status summary, or many rows, or when Slack refused blocks."
 ---
 
 # Slack 에 블록으로 답한다
@@ -31,6 +31,24 @@ Slack 에서 받은 요청의 답에 표, 숫자 비교, 상태 목록, 차트, 
 ```
 keeper_surface_post(surface = "slack", content = "기한 지난 작업 2건", blocks = [ ... ])
 ```
+
+## 버튼이나 드롭다운으로 답 받기
+
+결정을 물을 때 `masc_ask`에 질문을 한 개 보낸다. MASC가 기록된 선택지로 직접 컨트롤을 만든다.
+Slack에 보낸 본문과 선택지는 그 대화를 읽는 사람 모두에게 보인다. 개인 답이나 비밀을 넣지 않는다.
+같은 질문을 `keeper_surface_post`로 다시 쓰지 않는다.
+
+```json
+{"questions":[{"header":"배포 대상","prompt":"어느 환경에 배포할까요?","mode":"multi","choices":[{"label":"검증"},{"label":"스테이징"}]}]}
+```
+
+- 등록된 운영 Keeper의 Slack 주인만 해당 메시지에서 답할 수 있다. 손님에게 도구 승인이나 질문 결정을 맡기지 않는다.
+- `single`은 25개까지 버튼, 26~100개는 드롭다운이다. `multi`는 100개까지 드롭다운에서 선택한 뒤 **답 보내기**로 확정한다.
+- 라벨은 겹치지 않게 75자 안에 쓴다. 본문이 섹션을 넘거나 라벨이 가려져야 할 때, 질문이 여러 개일 때, 자유 입력이나 개인 Keeper의 질문에는 대시보드를 쓴다.
+- `slack_post`가 `waiting_for_approval`이면 승인을 기다린다. `unconfirmed`라면 전송 여부를 확인한다. 게시 결과와 질문의 답은 별개다.
+- 링크를 여는 버튼에는 `url`을 넣는다. 직접 쓴 `action_id`는 도구를 실행하지 않는다. 도구 승인과 질문용 식별자는 호스트가 만든다.
+
+[버튼](https://docs.slack.dev/reference/block-kit/block-elements/button-element/) · [선택 메뉴](https://docs.slack.dev/reference/block-kit/block-elements/select-menu-element/) · [여러 항목 선택](https://docs.slack.dev/reference/block-kit/block-elements/multi-select-menu-element/)
 
 ## 블록 고르기
 

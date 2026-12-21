@@ -656,6 +656,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
                  ; "blocks", `List []
                  ; "mention_user_ids", `List []
                  ]
+           ; ask_id = None
            ; channel_id = "CSLACK1"
            ; thread_ts = Some "1700000000.000100"
            ; content = "reply in slack thread"
@@ -2307,6 +2308,7 @@ let test_slack_files_args_and_replay () =
        let replay ?(blocks = []) files =
          Masc.Keeper_tool_in_process_runtime.Replay_slack_post
            { input = slack_input ~blocks files
+           ; ask_id = None
            ; channel_id = "CFILES"
            ; thread_ts = Some "1700000000.000100"
            ; content = "차트 공유해요"

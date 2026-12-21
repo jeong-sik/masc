@@ -368,3 +368,27 @@ module For_testing = struct
   let answer_with_interleaving = answer_with_interleaving
   let withdraw_with_interleaving = withdraw_with_interleaving
 end
+
+let delivery_path ~base_path ~keeper_name ~ask_id =
+  let key = Yojson.Safe.to_string (`List [ `String keeper_name; `String ask_id ]) in
+  let name = Digestif.SHA256.(to_hex (digest_string key)) in
+  Filename.concat (Filename.concat (ask_dir base_path) "delivery") name
+;;
+
+let remember_delivery ~base_path ~keeper_name ~ask_id ~message_id =
+  if String.trim message_id = "" then Error "the provider did not identify the question message"
+  else
+    let path = delivery_path ~base_path ~keeper_name ~ask_id in
+    Keeper_fs.save_bytes_durable_atomic
+      ~ownership_root:(Common.masc_dir_from_base_path ~base_path) path message_id
+    |> Result.map_error Keeper_fs.durable_write_error_to_string
+;;
+
+let same_delivery ~base_path ~keeper_name ~ask_id ~message_id =
+  let path = delivery_path ~base_path ~keeper_name ~ask_id in
+  match Fs_compat.load_owned_regular_file_with_snapshot_locked ~owner_uid:(Unix.getuid ())
+          ~ownership_root:(Common.masc_dir_from_base_path ~base_path) path with
+  | Error error -> Error (Fs_compat.owned_regular_file_read_error_to_string error)
+  | Ok None -> Ok false
+  | Ok (Some { content; snapshot = _ }) -> Ok (content <> "" && String.equal content message_id)
+;;

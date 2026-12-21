@@ -16,7 +16,7 @@ let sender_team (ev : Gw.slack_event) =
   | Gw.Message_create { sender_team_id; _ } | Gw.App_mention { sender_team_id; _ } ->
     sender_team_id
   | Gw.Reaction_added _ | Gw.Agent_session_stopped _ | Gw.Feedback_given _
-  | Gw.Tool_approval_action _ | Gw.App_home_opened _ | Gw.App_context_changed _
+  | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _ | Gw.App_context_changed _
   | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ ->
     fail "not a person's message"
 ;;

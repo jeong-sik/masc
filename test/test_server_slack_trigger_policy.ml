@@ -694,7 +694,7 @@ let test_transport_refusal_and_exception_withhold_ack () =
     (match event with
      | Gw.Message_create {ts;_} -> check string "original source on retry" "1710000001.000001" ts
      | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
-     | Gw.Feedback_given _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
+     | Gw.Feedback_given _ | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
      | Gw.App_context_changed _ | Gw.Agent_session_title_changed _
      | Gw.Ignored_event _ -> fail "changed original event");
     if !attempts=1 then Error (Gw.Retryable_refusal "host storage refused")
@@ -734,7 +734,7 @@ let test_a_reaction_being_read_holds_up_no_message () =
         Eio.Promise.await slack_answered;
         Ok Gw.Durable_accepted
       | Gw.Message_create _ | Gw.App_mention _ | Gw.Agent_session_stopped _
-      | Gw.Feedback_given _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
+      | Gw.Feedback_given _ | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
       | Gw.App_context_changed _ | Gw.Agent_session_title_changed _
       | Gw.Ignored_event _ -> Ok Gw.Durable_accepted
     in

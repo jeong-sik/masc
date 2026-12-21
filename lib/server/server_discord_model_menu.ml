@@ -207,20 +207,22 @@ let answer t origin reply_message args render =
           consume prompt (Confirmed { question; question_message_id = prompt.question_message_id; choice })
 ;;
 
+let first_delivery t ~message_id =
+  under_lock t (fun now ->
+    if List.mem_assoc message_id t.seen then false
+    else begin
+      t.seen <- (message_id, now) :: List.take (cache_capacity - 1) t.seen;
+      true
+    end)
+;;
+
 let handle t ~origin ~author_is_user_message ~message_id ~reply_channel ~reply_author ~reply_message
     ~has_attachments ~render text =
-  let duplicate () =
-    under_lock t (fun now ->
-      if List.mem_assoc message_id t.seen then true
-      else begin
-        t.seen <- (message_id, now) :: List.take (cache_capacity - 1) t.seen;
-        false
-      end)
-  in
   match command ~bot:origin.bot text with
   | Other when not (menu_reply t reply_message) -> Ordinary
   | (Other | Ask _ | Select _)
-    when not author_is_user_message || Option.is_none origin.bot || duplicate () -> Ignore
+    when not author_is_user_message || Option.is_none origin.bot
+         || not (first_delivery t ~message_id) -> Ignore
   | Other -> invalid
   | (Ask _ | Select _) when has_attachments -> text_only
   | Ask args -> ask t origin message_id (if args = "" then "" else render args)

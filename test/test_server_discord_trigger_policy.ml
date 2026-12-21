@@ -889,6 +889,9 @@ let test_model_control_admission () =
     drain ();
     check (list string) "one menu in the original conversation" ["1101"] !receipts;
     let reply = "81101" in
+    let oversized = event "1110" ("/모델 " ^ String.make (Channel_gate.max_content_length ()) 'a') in
+    triggered oversized;
+    triggered oversized;
     ambient (event ~reply ~ping:false "1102" "/선택 취소");
     triggered (event ~reply ~ping:false "1103" "/선택 1");
     drain ();
@@ -908,6 +911,8 @@ let test_model_control_admission () =
     triggered (event ~reply:correction "1108" "2");
     if reject then triggered (event ~reply:"81104" "1109" "1");
     fun () ->
+      check (list string) "a rejected control gets one notice on replay"
+        ["1110"] (List.filter (String.equal "1110") !receipts);
       check (list string) "a repeated correction is not answered twice"
         ["1108"] (List.filter (String.equal "1108") !receipts);
       check (list (pair string (option string))) "one question, one preferred model"

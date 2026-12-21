@@ -948,13 +948,15 @@ let accept_message_create
         | Some { menu; select; post = _ } ->
           match Channel_gate.validate msg with
           | Error err ->
-            let purpose =
-              if author_is_user_message && Model_menu.reserved menu ~bot:bot_user_id
-                   ~reply_message:message_reference_message_id raw_content
-              then Model_control (Model_menu.notice_posted menu)
-              else Ordinary_turn
-            in
-            Some (Error (Channel_gate.Validation err), purpose)
+            let failure = Error (Channel_gate.Validation err) in
+            if author_is_user_message && Option.is_some bot_user_id
+               && Model_menu.reserved menu ~bot:bot_user_id
+                    ~reply_message:message_reference_message_id raw_content
+            then
+              if Model_menu.first_delivery menu ~message_id then
+                Some (failure, Model_control (Model_menu.notice_posted menu))
+              else None
+            else Some (failure, Ordinary_turn)
           | Ok () ->
             let origin : Model_menu.origin =
               { guild = guild_id; channel = channel_id; keeper = keeper_name

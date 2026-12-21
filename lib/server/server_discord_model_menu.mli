@@ -35,6 +35,10 @@ val notice_posted : t -> string -> unit
 (** A reply to a correction or a failure notice remains a control. Its
     receipt can never authorize a selection. *)
 
+val first_delivery : t -> message_id:string -> bool
+(** Claim a rejected control once before reporting a validation failure.
+    [handle] makes the same claim internally for validated controls. *)
+
 val handle :
   t -> origin:origin -> author_is_user_message:bool -> message_id:string ->
   reply_channel:string option -> reply_author:string option ->

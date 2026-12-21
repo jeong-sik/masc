@@ -558,6 +558,31 @@ let test_board_posts_filters_chains_and_direct_privacy () =
     "successionChainRootId points to root" p_root
     (next_row |> member "successionChainRootId" |> to_string);
   Alcotest.(check int) "chainDepth 1" 1 (next_row |> member "chainDepth" |> to_int);
+  (* The single read gives each chain post the position the list gives it
+     (RFC every-entity-is-a-node §3.2 row 1). *)
+  let chain_position json =
+    ( json |> member "successionChainRootId" |> to_string_option,
+      json |> member "chainDepth" |> to_int )
+  in
+  List.iter
+    (fun post_id ->
+      let list_row =
+        List.find
+          (fun p -> String.equal (p |> member "postId" |> to_string) post_id)
+          (page |> member "posts" |> to_list)
+      in
+      let single =
+        exec_ok ~config ~caller:worker ~board_reader:charlie_reader
+          (Printf.sprintf
+             {|{ boardPost(id: %S) { ... on BoardPostFound { post { successionChainRootId chainDepth } } } }|}
+             post_id)
+      in
+      Alcotest.(check (pair (option string) int))
+        (post_id ^ ": boardPost gives the list's chain position")
+        (chain_position list_row)
+        (chain_position
+           (single |> member "data" |> member "boardPost" |> member "post")))
+    [ p_root; p_next ];
 
   (* 2. Addressed recipient sees the Direct post in boardPosts *)
   let bob_reader =

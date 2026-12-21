@@ -40,6 +40,7 @@ val adapter_loop :
   ?reply_to_message_id:string ->
   events:Keeper_chat_events.t ->
   ?base_url:string ->
+  ?on_upload:(Connector_upload.t -> unit) ->
   ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, Connector_laws.failed_reply) result -> unit) ->
   ?on_send_result:((unit, error) result -> unit) ->
   unit ->
@@ -95,6 +96,9 @@ val adapter_loop :
     draft POST failed without an id leaves a landed draft as it is: asking
     again past the window would create a message only to delete it.
 
+    [on_upload] receives one result per file group before [on_visible_reply],
+    after any rate-limit wait. The callback only collects observations and
+    must not suspend.
     [on_visible_reply] records the visible result of an answer, status,
     rich message or terminal error notice. [Nothing_visible] means every
     required part was refused before it could be sent. An uncertain or partial
@@ -151,13 +155,14 @@ module For_testing : sig
     ?destination:Keeper_chat_discord_media.destination ->
     ?prepare_files:(reply_to_message_id:string option ->
        files:(Discord_rest_client.upload * Discord_rest_client.upload list) ->
-       ((unit -> (unit, error) result), string) result) ->
+       ((unit -> (string, error) result), string) result) ->
     ?show_activity:(unit -> (unit, error) result) ->
     ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
     ?base_url:string ->
     ?now:(unit -> float) ->
     ?sleep:(float -> unit) ->
     ?fresh_nonce:(unit -> Discord_rest_client.nonce) ->
+    ?on_upload:(Connector_upload.t -> unit) ->
     ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, Connector_laws.failed_reply) result -> unit) ->
     ?on_send_result:((unit, error) result -> unit) ->
     unit ->

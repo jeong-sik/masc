@@ -111,6 +111,10 @@ module Slack_user_id : Authz_id.S
     length as {!Slack_team_id}. *)
 module Slack_channel_id : Authz_id.S
 
+(** A file reference retained for a Slack upload receipt. Uses the same
+    alphabet and length bound as {!Slack_team_id}. *)
+module Slack_file_id : Authz_id.S
+
 (** The generation of the key of a key account (the same RFC, 3.2 and 3.7).
     The key a person registers is the first. The path of a key file names its
     generation, so a reader opens the file of the generation the log says and

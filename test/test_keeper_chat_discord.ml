@@ -5,7 +5,7 @@ module D = Masc.Keeper_chat_discord.For_testing
 let contains haystack needle =
   String_util.contains_substring haystack needle
 
-let run_adapter ?authorize ?destination ?send_files ?prepare_files ?base_url ?on_visible_reply ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
+let run_adapter ?on_upload ?authorize ?destination ?send_files ?prepare_files ?base_url ?on_visible_reply ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
     ?(real_clock = false)
     ?(note_target = fun _ -> ()) ?(send_embed = fun ~reply_to_message_id:_ _ -> Ok ())
     ?(delete_message = fun ~message_id -> failf "unexpected delete of %s" message_id)
@@ -22,9 +22,9 @@ let run_adapter ?authorize ?destination ?send_files ?prepare_files ?base_url ?on
   let prepare_files = match send_files with
     | None -> prepare_files
     | Some post -> Some (fun ~reply_to_message_id ~files ->
-        Ok (fun () -> post ~reply_to_message_id ~files))
+        Ok (fun () -> post ~reply_to_message_id ~files |> Result.map (fun () -> "810")))
   in
-  D.adapter_loop ?authorize ?destination ?prepare_files ?base_url ?reply_to_message_id ~events:stream ~edit_message ~delete_message
+  D.adapter_loop ?on_upload ?authorize ?destination ?prepare_files ?base_url ?reply_to_message_id ~events:stream ~edit_message ~delete_message
     ~send_embed
     ~post_message:(fun ~reply_to_message_id ~nonce ~content ->
       note_target reply_to_message_id;
@@ -1101,10 +1101,10 @@ let media_event attachment_id =
 
 let media_only_reply = reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply ""
 
-let run_generated ?(real_clock = false) ?(authorize = fun () -> true)
+let run_generated ?on_upload ?(real_clock = false) ?(authorize = fun () -> true)
     ~base_path ?(answer = media_only_reply) ~prepare_files files =
   let receipts = ref [] in
-  let result = run_adapter ~real_clock ~authorize
+  let result = run_adapter ?on_upload ~real_clock ~authorize
     ~destination:{ base_path; keeper_name = "atlas" } ~reply_to_message_id:"505"
     ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
     ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
@@ -1133,9 +1133,20 @@ let test_upload_groups () =
       let retry = part = 2 && !attempts = [1] in
       attempts := part :: !attempts;
       if retry then Error (R.Rate_limited { request_id = "busy"; retry_after_sec = 0. })
-      else Ok ())
+      else Ok (string_of_int (800 + part)))
   in
-  let outcome, receipts = run_generated ~real_clock:true ~base_path ~prepare_files (ids @ ids) in
+  let seen = ref [] in
+  let on_upload (report : Masc.Connector_upload.t) =
+    seen := (report.required, report.count, report.status) :: !seen
+  in
+  let outcome, receipts =
+    run_generated ~on_upload ~real_clock:true ~base_path ~prepare_files (ids @ ids)
+  in
+  check bool "only one receipt per group, retaining its confirmed message id" true
+    (List.rev !seen =
+     [true, count, Connector_laws.Shared (Some ["801"]);
+      true, count, Shared (Some ["802"]); true, 1, Shared (Some ["803"])]);
+  seen := [];
   check_single_ok "complete in three requests" outcome;
   check (list int) "only the second request is repeated" [1;2;2;3] (List.rev !attempts);
   check (list int) "one preparation per distinct batch" [count;count;1]
@@ -1143,12 +1154,53 @@ let test_upload_groups () =
   check (list string) "first occurrence across all batches" names (List.concat (List.rev !prepared));
   check bool "media-only delivery confirmed" true (receipts = [false, Ok ()]);
   let live = ref true and sent = ref 0 in
-  let prepare_files _ = Ok (fun () -> incr sent; live := false; Ok ()) in
-  let outcome, receipts = run_generated ~base_path ~authorize:(fun () -> !live) ~prepare_files ids in
+  let prepare_files _ = Ok (fun () -> incr sent; live := false; Ok "804") in
+  let outcome, receipts = run_generated ~on_upload ~base_path ~authorize:(fun () -> !live) ~prepare_files ids in
+  check bool "withdrawal has no ids of its own" true
+    (List.rev !seen =
+     [true, count, Connector_laws.Shared (Some ["804"]);
+      true, count, Unshared; true, 1, Unshared]);
   check int "a rebind retires every unsent batch" 1 !sent;
   check bool "withdrawn is not a transport error" true (outcome = [Error R.Delivery_withdrawn]);
   check bool "retain the first posted batch on partial failure" true
     (receipts = [false, Error Connector_laws.Possibly_visible])
+;;
+
+let test_discord_upload_interruption () =
+  let module U = Masc.Connector_upload in
+  let module R = Discord_rest_client in
+  with_saved_media @@ fun ~base_path ~store:_ ~save ->
+  let ids = List.init (2 * R.max_files_per_message + 1) (fun i ->
+    let name = Printf.sprintf "item%d.txt" i in save Model_generated name "text/plain" name) in
+  let run ~before =
+    let reports = ref [] and receipts = ref [] and n = ref 0 in
+    let prepare_files ~reply_to_message_id:_ ~files:_ =
+      incr n;
+      if !n = 2 && before then raise (Eio.Cancel.Cancelled Exit);
+      Ok (fun () ->
+        if !n = 2 then raise (Eio.Cancel.Cancelled Exit)
+        else Ok "123")
+    in
+    (match run_adapter
+       ~destination:{ base_path; keeper_name = "atlas" }
+       ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
+       ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
+       ~send_message:(fun ~content:_ -> fail "no text")
+       ~prepare_files
+       ~on_upload:(fun (group : U.t) -> reports := group.status :: !reports)
+       ~on_visible_reply:(fun ~answer:_ result -> receipts := result :: !receipts)
+       (reply_started :: List.map media_event ids @ [media_only_reply; reply_finished]) with
+     | exception Eio.Cancel.Cancelled Exit -> ()
+     | _ -> fail "cancellation escaped as success");
+    check int "unattempted tail" 2 !n;
+    check bool "confirmed, interrupted and unattempted groups" true
+      (List.rev !reports =
+       [Connector_laws.Shared (Some ["123"]); (if before then Unshared else Share_unknown); Unshared]);
+    check bool "the prior send remains visible" true
+      (!receipts = [Error Connector_laws.Possibly_visible])
+  in
+  run ~before:true;
+  run ~before:false
 ;;
 
 let test_group_upload_bytes () =
@@ -1160,7 +1212,7 @@ let test_group_upload_bytes () =
   let right = file "right.txt" 'b' in
   let last = save Model_generated "last.txt" "text/plain" "end" in
   let batches = ref [] in
-  let prepare_files files = Ok (fun () -> batches := files :: !batches; Ok ()) in
+  let prepare_files files = Ok (fun () -> batches := files :: !batches; Ok (string_of_int (List.length !batches))) in
   let result, _ = run_generated ~base_path ~prepare_files [left; right; last] in
   check_single_ok "two individually deliverable large uploads" result;
   check (list (list string)) "framing forces a split and the next file still fits"
@@ -1176,7 +1228,7 @@ let test_refused_middle_upload () =
   let padding = Discord_rest_client.max_message_request_bytes - String.length header in
   let video = save Model_generated "middle.mp4" "video/mp4" (header ^ String.make padding '\x00') in
   let posted = ref [] in
-  let prepare_files files = Ok (fun () -> posted := files :: !posted; Ok ()) in
+  let prepare_files files = Ok (fun () -> posted := files :: !posted; Ok (string_of_int (List.length !posted))) in
   let result, receipts = run_generated ~base_path ~prepare_files
       [text "left.txt"; video; text "right.txt"] in
   check (list (list string)) "both neighbors post separately and in order"
@@ -1203,9 +1255,16 @@ let test_group_table_receipt () =
     let prepare_files files = Ok (fun () ->
       batches := files :: !batches;
       if List.length !batches = fail_batch then Error (R.Network "upload failed")
-      else Ok ())
+      else Ok (string_of_int (List.length !batches)))
     in
-    let result, receipts = run_generated ~base_path ~answer:(reply_details table) ~prepare_files ids in
+    let reports = ref [] in
+    let on_upload (group : Masc.Connector_upload.t) =
+      reports := (group.required, group.status) :: !reports in
+    let result, receipts = run_generated ~on_upload ~base_path ~answer:(reply_details table) ~prepare_files ids in
+    check bool "table remains essential and attachments remain supplementary" true
+      (List.rev !reports =
+       [false, (if fail_batch = 1 then Connector_laws.Share_unknown else Shared (Some ["1"]));
+        true, (if fail_batch = 2 then Share_unknown else Shared (Some ["2"]))]);
     check_single_network_error "failed part notified" "upload failed" result;
     check (list int) "required table follows generated files" [R.max_files_per_message;1]
       (List.rev_map List.length !batches);
@@ -2297,6 +2356,7 @@ let () =
         ; test_case "tables, chart images and bounded fallback" `Quick test_discord_figures
         ; test_case "negative bars and areas retain zero" `Quick test_negative_chart_baseline
         ; test_case "tables reserve all figure text" `Quick test_combined_figure_lengths
+        ; test_case "upload interruption preserves confirmed groups" `Quick test_discord_upload_interruption
         ; test_case "automatic uploads reuse requests and recheck ownership" `Quick test_upload_groups
         ; test_case "automatic uploads respect encoded bytes" `Quick test_group_upload_bytes
         ; test_case "a refused upload preserves its neighbors" `Quick test_refused_middle_upload

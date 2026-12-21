@@ -811,3 +811,85 @@ Section UploadGroups.
     apply Forall_rev, append_checked. constructor.
   Qed.
 End UploadGroups.
+
+(** Uploads that carry the answer (including table overflow) participate in
+    its receipt. A supplementary image has its own receipt. Only a confirmed
+    publication may carry a provider reference. *)
+Inductive upload_status (R : Type) :=
+  | Unshared
+  | Share_unknown
+  | Shared (reference : R).
+
+Arguments Unshared {R}.
+Arguments Share_unknown {R}.
+Arguments Shared {R} _.
+
+Section UploadReceipts.
+  Context {R : Type}.
+
+  Definition upload_effect (report : upload_status R) :=
+    match report with
+    | Unshared => No_evidence
+    | Share_unknown => Uncertain
+    | Shared _ => Committed
+    end.
+
+  Definition interrupted_upload (in_flight : bool) : upload_status R :=
+    if in_flight then Share_unknown else Unshared.
+
+  Definition record_upload (required : bool) prior (report : upload_status R) :=
+    if required then record_part prior (upload_effect report) else prior.
+
+  Theorem upload_reference_exact (report : upload_status R) :
+    upload_effect report = Committed <-> exists id, report = Shared id.
+  Proof.
+    destruct report as [| |id]; split; try discriminate;
+      try (intros [? H]; discriminate); auto. intros _. now exists id.
+  Qed.
+
+  Theorem interrupted_never_confirms pending :
+    upload_effect (interrupted_upload pending) <> Committed.
+  Proof. destruct pending; discriminate. Qed.
+
+  Theorem interrupt_in_flight prior :
+    record_upload true prior (interrupted_upload true) = Reply_failed Possibly_visible.
+  Proof. destruct prior as [| |[]]; reflexivity. Qed.
+
+  Theorem interrupt_between_requests prior :
+    record_upload true prior (interrupted_upload false) = Reply_failed Nothing_visible <->
+    prior = No_receipt \/ prior = Reply_failed Nothing_visible.
+  Proof. destruct prior as [| |[]]; simpl; intuition discriminate. Qed.
+
+  Theorem supplementary_preserves_answer prior report :
+    record_upload false prior report = prior.
+  Proof. reflexivity. Qed.
+
+  Definition take_report (prior : reply_receipt) (entry : bool * upload_status R) :=
+    record_upload (fst entry) prior (snd entry).
+
+  Fixpoint required_parts (reports : list (bool * upload_status R)) :=
+    match reports with
+    | [] => []
+    | (true, report) :: rest => upload_effect report :: required_parts rest
+    | (false, _) :: rest => required_parts rest
+    end.
+
+  Lemma account_required reports : forall prior,
+    fold_left take_report reports prior = fold_left record_part (required_parts reports) prior.
+  Proof.
+    induction reports as [|[[] report] rest IH]; intros prior; simpl;
+      [reflexivity | apply IH | apply IH].
+  Qed.
+
+  Theorem complete_uploads_exact reports :
+    fold_left take_report reports No_receipt = Reply_complete <->
+      required_parts reports <> [] /\
+      Forall (fun part => part = Committed) (required_parts reports).
+  Proof. rewrite account_required. apply complete_exact. Qed.
+
+  Theorem unshared_uploads_exact reports :
+    fold_left take_report reports No_receipt = Reply_failed Nothing_visible <->
+      required_parts reports <> [] /\
+      Forall (fun part => part = No_evidence) (required_parts reports).
+  Proof. rewrite account_required. apply refusal_exact. Qed.
+End UploadReceipts.

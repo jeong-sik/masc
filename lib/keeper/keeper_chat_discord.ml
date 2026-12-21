@@ -215,7 +215,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
     (* NDT-OK: a nonce is an opaque Discord dedupe key; nothing branches on
        its value. Tests inject [fresh_nonce]. *)
     ?(fresh_nonce = Discord_rest_client.fresh_nonce)
-    ?(on_visible_reply = fun ~answer:_ _ -> ()) ?(on_send_result = fun _ -> ()) () =
+    ?(on_upload = fun _ -> ()) ?(on_visible_reply = fun ~answer:_ _ -> ()) ?(on_send_result = fun _ -> ()) () =
   (* Each closure checks at invocation, including after a provider wait.
      Keep prior receipts intact if authorization changes between parts. *)
   let attempt send = Rest.if_authorized ~authorize send in
@@ -328,38 +328,74 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
   let fresh_payload () = Rich.create ?destination ?base_url () in
   let payload = ref (fresh_payload ()) in
   let reset_payload () = payload := fresh_payload () in
-  let flush_payload ~media_only =
-    let write item =
-      let required = match item with
-        | Rich.Upload (Table_in_upload, _, _) | Refused (Table_in_upload, _) -> true
-        | Upload (Complete_text, _, _) | Embed _ | Refused (Complete_text, _) -> media_only
-      in
+  let flush_payload ~answer ~media_only =
+    let module Upload = Connector_upload in
+    let required = function
+      | Rich.Upload (Table_in_upload, _, _) | Refused (Table_in_upload, _) -> true
+      | Upload (Complete_text, _, _) | Embed _ | Refused (Complete_text, _) -> media_only
+    in
+    let report group =
+      receipt := Upload.record !receipt group;
+      on_upload group
+    in
+    let interrupted ~in_flight item =
+      let required = required item in
+      match item with
+      | Rich.Embed _ ->
+        if required then record (if in_flight then Connector_laws.Uncertain else No_evidence)
+      | Refused _ -> report (Upload.refused Discord ~required)
+      | Upload (_, first, rest) ->
+        report (Upload.interrupted Discord ~required ~files:(first, rest) ~in_flight)
+    in
+    let write in_flight item =
+      let required = required item in
       let send request =
-        let result = finally_write (fun () -> attempt request) in
-        if required then observe result else result
-      in
-      let refuse error =
-        if required then record Connector_laws.No_evidence;
-        Error error
+        finally_write (fun () -> attempt (fun () ->
+          (* No request is in flight during the 429 wait or reauthorization. *)
+          in_flight := true;
+          let outcome = request () in
+          in_flight := false;
+          outcome))
       in
       match item with
-      | Rich.Embed embed -> send (fun () -> send_embed ~reply_to_message_id embed)
-      | Refused (_, error) -> refuse error
+      | Rich.Embed embed ->
+        let result = send (fun () -> send_embed ~reply_to_message_id embed) in
+        if required then observe result else result
+      | Refused (_, error) ->
+        report (Upload.refused Discord ~required);
+        Error error
       | Upload (_, first, rest) ->
-        match prepare_files with
-        | None -> refuse (Rest.Request_refused "upload transport unavailable")
-        | Some prepare ->
-          match prepare ~reply_to_message_id ~files:(first, rest) with
-          | Error detail -> refuse (Rest.Request_refused detail)
-          | Ok post -> send post
+        let files = first, rest in
+        let result =
+          match prepare_files with
+          | None -> Error (Rest.Request_refused "upload transport unavailable")
+          | Some prepare ->
+            match prepare ~reply_to_message_id ~files with
+            | Error detail -> Error (Rest.Request_refused detail)
+            | Ok post -> send post
+        in
+        report (Upload.discord ~required ~files result);
+        Result.map ignore result
     in
-    Rich.finish !payload ~reply_to_message_id
-    |> List.fold_left (fun first item ->
-      let outcome = write item in
-      Result.iter_error (fun error ->
-        Log.Keeper.warn "keeper_chat_discord: rich delivery failed: %s"
-          (Format.asprintf "%a" Rest.pp_error error)) outcome;
-      combine_delivery_results first outcome) (Ok ())
+    let rec dispatch prior = function
+      | [] -> prior
+      | item :: rest ->
+        let in_flight = ref false in
+        match write in_flight item with
+        | outcome ->
+          Result.iter_error (fun error ->
+            Log.Keeper.warn "keeper_chat_discord: rich delivery failed: %s"
+              (Format.asprintf "%a" Rest.pp_error error)) outcome;
+          dispatch (combine_delivery_results prior outcome) rest
+        | exception (Eio.Cancel.Cancelled _ as exn) ->
+          let backtrace = Printexc.get_raw_backtrace () in
+          Eio.Cancel.protect (fun () ->
+            interrupted ~in_flight:!in_flight item;
+            List.iter (interrupted ~in_flight:false) rest;
+            finish_receipt ~answer);
+          Printexc.raise_with_backtrace exn backtrace
+    in
+    dispatch (Ok ()) (Rich.finish !payload ~reply_to_message_id)
   in
   let tool_trail = ref (Keeper_chat_tool_trail.for_channel ()) in
   let activity_error_logged = ref false in
@@ -566,7 +602,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
           | Include_media ->
             Option.iter (fun text ->
               List.iter (Rich.embed !payload) (rich_embeds_of_text text)) reply_text;
-            flush_payload ~media_only
+            flush_payload ~answer:delivery.answer_turn ~media_only
         in
         on_send_result (combine_delivery_results text_result rich_delivery);
         finish_receipt ~answer:delivery.answer_turn;
@@ -697,7 +733,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
 
 let adapter_loop ~clock ~token ~channel_id ~parent_channel_id ~guild_id ~base_path ~keeper_name
     ?reply_to_message_id ~events ?base_url
-    ?on_visible_reply ?(on_send_result = fun _ -> ()) () =
+    ?on_upload ?on_visible_reply ?(on_send_result = fun _ -> ()) () =
   let authorize () =
     Channel_gate_discord_state.current_recipient ~base_path ~keeper_name
       ~channel_id ~parent_channel_id ~guild_id
@@ -721,10 +757,10 @@ let adapter_loop ~clock ~token ~channel_id ~parent_channel_id ~guild_id ~base_pa
     ~prepare_files:(fun ~reply_to_message_id ~files ->
       let open Result.Syntax in
       let+ document = Rest.prepare_files ~channel_id ?reply_to_message_id ~files () in
-      fun () -> Rest.post_prepared_files ~clock ~token document |> Result.map (fun _ -> ()))
+      fun () -> Rest.post_prepared_files ~clock ~token document)
     ~show_activity:(fun () ->
       Discord_rest_client.trigger_typing ~clock ~token ~channel_id ())
-    ~clock ?base_url ?on_visible_reply ~on_send_result ()
+    ~clock ?base_url ?on_upload ?on_visible_reply ~on_send_result ()
 
 module For_testing = struct
   let streaming_patch_content = streaming_patch_content

@@ -178,12 +178,11 @@ let component_files ~channel_id ~listed parts =
         | None -> Option.bind channel_id (fun channel_id ->
             Attachment.in_component ~channel_id ?file media)
       in
-      match By_id.find_opt id sources with
-      | None -> id :: order, By_id.add id source sources
-      | Some prior when Option.equal (fun a b ->
-          Attachment.metadata a = Attachment.metadata b) prior source ->
-        order, sources
-      | Some _ -> order, By_id.add id None sources
+      match By_id.find_opt id sources, source with
+      | None, _ -> id :: order, By_id.add id source sources
+      | Some (Some prior), Some current ->
+        order, By_id.add id (Attachment.merge_references prior current) sources
+      | Some None, _ | Some _, None -> order, By_id.add id None sources
   in
   let order, sources = List.fold_left add ([], By_id.empty) parts in
   let find id = Option.join (By_id.find_opt id sources) in

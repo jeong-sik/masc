@@ -2153,6 +2153,21 @@ let test_discord_component_media_read () =
     (List.map (fun (x : Keeper_chat_store.attachment) -> x.name) read_both.files);
   check (list (pair string int)) "unknown size is bounded, File uses the reported length"
     [url "801" "plot.png",1024; url "802" "table.csv",String.length text] (List.rev !calls);
+  let plot size = `Assoc [ "type", `Int 13; "name", `String "plot.png"; "size", `Int size;
+    "file", `Assoc [ "attachment_id", `String "801"; "url", `String (url "801" "plot.png") ] ] in
+  let size = String.length png in
+  List.iter (fun components ->
+    let shared = read components ["801"] in
+    check (list string) "one visible file" ["plot.png"]
+      (List.map (fun (x : Keeper_chat_store.attachment) -> x.name) shared.files);
+    check (list (pair string int)) "one download at the exact declared size"
+      [url "801" "plot.png", size] !calls)
+    [[gallery (); plot size]; [plot size; gallery ()]];
+  List.iter (fun invalid ->
+    let rejected = read [gallery (); plot size; invalid; gallery ()] ["801"] in
+    check bool "invalid or conflicting size prevents a download" true
+      (rejected.files = [] && !calls = []))
+    [plot (-1); plot (size + 1)];
   let hidden = read [gallery ~hidden:true (); file (String.length text)] ["801"] in
   check bool "edits cannot substitute a different visible file" true
     (!calls = [] && hidden.failures = ["801", Media.Attachment_missing]);

@@ -2840,6 +2840,39 @@ let test_component_uploads_without_top_level_files () =
   | Error reason -> fail reason
 ;;
 
+let test_shared_component_upload () =
+  let media fields =
+    `Assoc (("attachment_id", `String "17") ::
+            ("url", `String "https://cdn.discordapp.com/attachments/222/17/plot.png") :: fields)
+  in
+  let gallery fields =
+    `Assoc [ "type", `Int 12; "items", `List [ `Assoc [ "media", media fields ] ] ]
+  in
+  let file fields = `Assoc (("type", `Int 13) :: ("file", media []) :: fields) in
+  let decode components =
+    let payload = `Assoc [ "id", `String "99"; "channel_id", `String "222";
+      "author", `Assoc [ "id", `String "111" ]; "content", `String "";
+      "flags", `Int Discord_components.components_v2; "attachments", `List [];
+      "components", `List components ] in
+    match S.decode_dispatch ~bot_user_id:None ~event_name:"MESSAGE_CREATE" ~payload with
+    | Ok (S.Message_create { attachments; _ }) ->
+      List.map (fun a -> a.S.ia_id, a.S.ia_size, a.S.ia_content_type) attachments
+    | Ok _ -> fail "expected a message"
+    | Error reason -> fail reason
+  in
+  let png = "content_type", `String "image/png" and size = "size", `Int 68 in
+  let image = gallery [png] and exact = file [size] in
+  let check_files = check (list (triple string (option int) (option string))) in
+  let expected = ["17", Some 68, Some "image/png"] in
+  check_files "File supplies the size" expected (decode [image; exact]);
+  check_files "gallery supplies the MIME type" expected (decode [exact; image]);
+  check_files "different sizes" [] (decode [exact; file ["size", `Int 77]; image]);
+  check_files "different MIME types" []
+    (decode [image; gallery ["content_type", `String "image/jpeg"]; exact]);
+  check_files "ambiguous size" [] (decode [image; file [size; size]; exact]);
+  check_files "ambiguous MIME type" [] (decode [gallery [png; png]; exact])
+;;
+
 let test_component_upload_authority () =
   let file url = `Assoc [ "type", `Int 13; "file", `Assoc
     ["attachment_id", `String "44"; "url", `String url] ] in
@@ -3077,6 +3110,7 @@ let () =
       , [ test_case "visible components independent of triggers" `Quick test_message_document
         ; test_case "attachment visibility controls file IDs and captions" `Quick test_attachment_visibility
         ; test_case "component upload metadata" `Quick test_component_uploads_without_top_level_files
+        ; test_case "gallery and File share an upload" `Quick test_shared_component_upload
         ; test_case "component upload authority" `Quick test_component_upload_authority
         ; test_case "embed fields and actual poll counts" `Quick test_embed_and_poll
         ; test_case "native overflow menu actions" `Quick test_overflow

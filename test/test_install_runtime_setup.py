@@ -1766,6 +1766,31 @@ class WorkspaceFromCurrentDirectory(unittest.TestCase):
 
 @unittest.skipUnless(BINARY, 'actual binary is supplied by targeted CI')
 class InstalledModelCatalog(unittest.TestCase):
+    def test_acp_catalog_preserves_the_shipped_driver_bindings(self):
+        config = tomllib.loads((ROOT / 'config/runtime.toml').read_text())
+        for client, driver in [('antigravity', 'antigravity'), ('kimi-code', 'kimi_code'),
+                               ('mistral-vibe', 'mistral_vibe')]:
+            with self.subTest(client=client):
+                result = subprocess.run([BINARY, 'runtime-model-list', client],
+                                        check=True, capture_output=True, text=True)
+                receipt = json.loads(result.stdout)
+                self.assertIs(receipt['account_availability_verified'], False)
+                expected = {}
+                for owner, provider in config['providers'].items():
+                    if provider.get('driver') != driver or not provider.get('enabled', True):
+                        continue
+                    for key, binding in config[owner].items():
+                        if not binding.get('enabled', True):
+                            continue
+                        model = config['models'][key]
+                        context = binding.get('max-context', provider.get('max-context', model.get('max-context')))
+                        if context is not None:
+                            expected[owner + '.' + key] = (model['api-name'], context)
+                rows = receipt['models']
+                self.assertTrue(expected)
+                self.assertEqual(len(rows), len(expected))
+                self.assertEqual({row['id']: (row['api_name'], row['max_context']) for row in rows}, expected)
+
     def test_astra_client_and_provider_contexts_resolve_their_own_exact_rows(self):
         assert BINARY is not None
         result=subprocess.run([BINARY,'runtime-model-list','codex'],check=True,capture_output=True,text=True)

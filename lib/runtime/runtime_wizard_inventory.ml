@@ -408,59 +408,40 @@ let account_groups_json (config : Runtime_schema.config) =
 ;;
 
 let to_json ?(include_credential_references=false) (config : Runtime_schema.config) =
-  let providers =
-    List.filter (fun (p : Runtime_schema.provider) -> p.enabled) config.providers
-    |> Index.make ~key:(fun (p : Runtime_schema.provider) -> p.id)
-  in
-  let models = Index.make ~key:(fun (m : Runtime_schema.model_spec) -> m.id) config.models in
   let runtimes =
-    List.filter_map
-      (fun (binding : Runtime_schema.binding) ->
-         if not binding.enabled
-         then None
-         else (
-           match Index.find providers binding.provider_id, Index.find models binding.model_id with
-           | Some provider, Some model ->
-             let transport =
-               match provider.transport with
-               | Runtime_schema.Cli command -> [ "command", `String command ]
-               | Runtime_schema.Http endpoint -> endpoint_fields endpoint
-             in
-             (* Setup edits declarations, not a credential-probing runtime.
-                Preserve the most specific configured window in its form. *)
-             let declared_context =
-               Runtime_context_window.declared ~binding ~provider ~model
-               |> Option.map (fun (scope, tokens) -> tokens, Runtime_context_laws.origin scope false)
-             in
-             let credential = credential_fields ~include_credential_references provider.credentials in
-             let choice = Runtime_setup_spec.choice_of_provider provider in
-             let official_login, _ = login_options ~declared:(Some provider) choice in
-             Some
-               (`Assoc
-                   ([ "id", `String (Runtime_schema.binding_key binding)
-                    ; "provider_id", `String provider.id
-                    ; "display_name", `String provider.display_name
-                    ; "protocol", `String provider.protocol
-                    ; setup_choice choice
-                    ; "official_login", `Bool official_login
-                    ; "model", `String model.api_name
-                    ; ( "max_context"
-                      , match declared_context with
-                        | None -> `Null
-                        | Some (tokens, _) -> `Int tokens )
-                    ; ( "max_context_source"
-                      , match declared_context with
-                        | None -> `Null
-                        | Some (_, source) -> `String (Runtime_context_window.source_name source) )
-                    ; "tools", `Bool model.tools_support
-                    ; "streaming", `Bool model.streaming
-                    ]
-                    @ transport
-                    @ account_fields ~include_credential_references provider.account_home
-                    @ http_fields provider
-                    @ credential))
-           | _ -> None))
-      config.bindings
+    Runtime_setup_bindings.filter_map config
+      (fun binding provider model ~context:declared_context ~choice ->
+        let transport =
+          match provider.transport with
+          | Runtime_schema.Cli command -> [ "command", `String command ]
+          | Runtime_schema.Http endpoint -> endpoint_fields endpoint
+        in
+        let credential = credential_fields ~include_credential_references provider.credentials in
+        let official_login, _ = login_options ~declared:(Some provider) choice in
+        Some
+          (`Assoc
+              ([ "id", `String (Runtime_schema.binding_key binding)
+               ; "provider_id", `String provider.id
+               ; "display_name", `String provider.display_name
+               ; "protocol", `String provider.protocol
+               ; setup_choice choice
+               ; "official_login", `Bool official_login
+               ; "model", `String model.api_name
+               ; ( "max_context"
+                 , match declared_context with
+                   | None -> `Null
+                   | Some (tokens, _) -> `Int tokens )
+               ; ( "max_context_source"
+                 , match declared_context with
+                   | None -> `Null
+                   | Some (_, source) -> `String (Runtime_context_window.source_name source) )
+               ; "tools", `Bool model.tools_support
+               ; "streaming", `Bool model.streaming
+               ]
+               @ transport
+               @ account_fields ~include_credential_references provider.account_home
+               @ http_fields provider
+               @ credential)))
   in
   `Assoc
     [ ( "default_runtime_id"
@@ -655,3 +636,6 @@ let provider_model_rows (provider_id : string) : (Yojson.Safe.t, string) result 
        in
        Ok (`List rows))
 ;;
+
+let acp_model_rows = Runtime_setup_bindings.acp_model_rows
+let installed_acp_model_rows = Runtime_setup_bindings.installed_acp_model_rows

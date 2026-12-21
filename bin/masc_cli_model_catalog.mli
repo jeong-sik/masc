@@ -5,12 +5,13 @@
 val runtime_model_list_cmd : int Cmdliner.Cmd.t
 (** The [runtime-model-list] command: print one JSON object that lists catalog
     model IDs with their context limits and image-input support, for an
-    official client ([claude-code] or [codex]) or, with [--provider], for one
-    named catalog provider. A model without a declared context is left out;
-    for a client, so is one whose rows give more than one. Exits 1 with the
-    message on stderr when both or neither are given, when the catalog cannot
-    be loaded, or when the provider's rows cannot be read (an unknown provider
-    among them). *)
+    official client or, with [--provider], for one named catalog provider.
+    [claude-code] and [codex] require one unambiguous catalog context per
+    selection. Supported ACP drivers instead list the installed runtime.toml
+    bindings with declared contexts, including distinct windows for a single
+    wire model. [id] selects the binding and [api_name] is the wire name.
+    Exits 1 with a message on stderr if both or neither are given, loading
+    fails, the driver has no setup models or the provider is unknown. *)
 
 val runtime_model_info_cmd : int Cmdliner.Cmd.t
 (** The [runtime-model-info] command: print one JSON object with an exact

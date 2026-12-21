@@ -3,41 +3,47 @@ open Cmdliner
 let wizard_model_client_arg =
   Arg.enum [ "claude-code", Runtime_client_models.Claude_code; "codex", Runtime_client_models.Codex ]
 
+let native_model_rows client =
+  Llm_provider.Model_catalog.load_default ()
+  |> Result.map (fun catalog ->
+       `List
+         (List.map (fun (model : Runtime_client_models.model) ->
+              `Assoc [ "id", `String model.id
+                     ; "api_name", `String model.api_name
+                     ; "reasoning_effort",
+                       (match model.reasoning_effort with
+                        | Some effort -> `String (Llm_provider.Reasoning_effort.to_string effort)
+                        | None -> `Null)
+                     ; "label", `String model.id
+                     ; "max_context", `Int model.max_context
+                     ; "supports_image_input",
+                       (match model.supports_image_input with
+                        | Some value -> `Bool value
+                        | None -> `Null)
+                     ; "release", Model_release_evidence.default_model_json
+                         ~publisher:(match client with
+                           | Runtime_client_models.Claude_code -> "anthropic"
+                           | Codex -> "openai")
+                         ~model_id:model.api_name ])
+            (Runtime_client_models.models client catalog)))
+;;
+
 let runtime_model_list_cmd =
   let client =
-    Arg.(value & pos 0 (some wizard_model_client_arg) None & info [] ~docv:"CLIENT")
+    Arg.(value & pos 0 (some Masc_cli_client_path.client_arg) None & info [] ~docv:"CLIENT")
   in
   let provider =
     Arg.(value & opt (some string) None & info [ "provider" ] ~docv:"PROVIDER"
       ~doc:"List the catalog's curated rows for one named provider instead of a client's.")
   in
-  let usage = "runtime-model-list: pass a CLIENT (claude-code, codex) or --provider PROVIDER, not both" in
+  let usage = "runtime-model-list: pass either a CLIENT or --provider PROVIDER" in
   let run client provider =
     let models_result = match client, provider with
       | Some _, Some _ | None, None -> Error usage
-      | Some client, None ->
-        Llm_provider.Model_catalog.load_default ()
-        |> Result.map (fun catalog ->
-             `List
-               (List.map (fun (model : Runtime_client_models.model) ->
-                    `Assoc [ "id", `String model.id
-                           ; "api_name", `String model.api_name
-                           ; "reasoning_effort",
-                             (match model.reasoning_effort with
-                              | Some effort -> `String (Llm_provider.Reasoning_effort.to_string effort)
-                              | None -> `Null)
-                           ; "label", `String model.id
-                           ; "max_context", `Int model.max_context
-                           ; "supports_image_input",
-                             (match model.supports_image_input with
-                              | Some value -> `Bool value
-                              | None -> `Null)
-                           ; "release", Model_release_evidence.default_model_json
-                               ~publisher:(match client with
-                                 | Runtime_client_models.Claude_code -> "anthropic"
-                                 | Codex -> "openai")
-                               ~model_id:model.api_name ])
-                  (Runtime_client_models.models client catalog)))
+      | Some Runtime_official_cli_install.Claude, None -> native_model_rows Claude_code
+      | Some Codex, None -> native_model_rows Codex
+      | Some (Antigravity | Kimi_code | Mistral_vibe | Muse_code | Grok_build as client), None ->
+        Runtime_wizard_inventory.installed_acp_model_rows ~client
       | None, Some provider_id -> Runtime_wizard_inventory.provider_model_rows provider_id
     in
     match models_result with

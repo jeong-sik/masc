@@ -106,3 +106,14 @@ val provider_model_rows : string -> (Yojson.Safe.t, string) result
 val account_groups_json : Runtime_schema.config -> Yojson.Safe.t
 (** Groups resolved in the server environment from this exact parsed configuration,
     using the runtime credential-location scope. No credential paths are exposed. *)
+
+val acp_model_rows :
+  client:Runtime_official_cli_install.client -> Runtime_schema.config -> Yojson.Safe.t
+(** Enabled bindings for one supported ACP driver with a declared context
+    and an explicit model. The client's dynamic default is omitted.
+    [id] identifies the binding, [api_name] is sent to the client. Two windows
+    for one API model remain independently selectable. No credentials are read. *)
+
+val installed_acp_model_rows :
+  client:Runtime_official_cli_install.client -> (Yojson.Safe.t, string) result
+(** {!acp_model_rows} from the runtime.toml embedded in this binary. *)

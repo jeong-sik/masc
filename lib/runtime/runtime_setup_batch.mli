@@ -14,9 +14,9 @@ type error = Invalid_selection | Invalid_configuration | Changed_configuration
   | Child_not_started of Process_eio.spawn_refusal
       (** The MASC executable could not be spawned for stage validation or
           verification. *)
-  | Validation_failed of { exit : Unix.process_status; stderr : string }
-      (** The native stage validator ran and did not exit 0. Carries how it
-          ended and what it wrote to stderr. *)
+  | Validation_failed of { completion : Process_eio.completion; stderr : string }
+      (** The runner did not observe the native stage validator exit 0.
+          Carries its completion evidence and diagnostic stream. *)
   | Commit_refused of string
       (** The commit that publishes the saved text refused it: the final
           validation (in this process, or in the running server's save)
@@ -29,9 +29,10 @@ type error = Invalid_selection | Invalid_configuration | Changed_configuration
           a reason other than a spent quota or a rate limit ({!Usage_limited}).
           [code], [message] and [detail] are the report's failure, read back
           through {!Runtime_verification.of_json}. *)
-  | Verification_unreadable of { runtime_id : string; exit : Unix.process_status; stderr : string; reason : string }
+  | Verification_unreadable of { runtime_id : string; completion : Process_eio.completion; stderr : string; reason : string }
       (** The verification child produced no report this module can read, or
-          a verified report with a failing exit. *)
+          a report without its matching process exit. Neither a signal nor
+          a runner failure can authorize publishing a usage-limited runtime. *)
   | Write_failed of string
       (** Storage failed before rename. The prior configuration remains visible;
           the diagnostic is for the operator's terminal, never an HTTP error. *)

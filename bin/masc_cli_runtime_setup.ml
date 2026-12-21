@@ -21,10 +21,17 @@ let report = function
       | Write_failed _ -> "write_failed", `Null, None
       | Lock_unavailable -> "lock_unavailable", `Null, None
       | Commit_unobserved _ -> "commit_unobserved", `Null, None in
+    let child = match error with
+      | Batch.Validation_failed { completion; _ } | Verification_unreadable { completion; _ } ->
+        ["child_completion", Masc.Exec_core.process_completion_to_json completion]
+      | Verification_failed _ | Changed_configuration | Invalid_selection | Invalid_configuration
+      | Configuration_unavailable | Child_not_started _ | Commit_refused _ | Write_failed _
+      | Lock_unavailable | Commit_unobserved _ -> [] in
     let fields =
       [ "schema", `String "masc.runtime_setup_error.v1";
         "kind", `String kind; "runtime_id", runtime_id;
         "error", `String (Batch.error_message error)]
+      @ child
       @ (match failure with None -> [] | Some failure -> [ "failure", failure ])
       @ (match Batch.error_detail error with None -> [] | Some detail -> [ "detail", `String detail ]) in
     print_endline (Yojson.Safe.to_string (`Assoc fields)); 1

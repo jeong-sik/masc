@@ -31,10 +31,31 @@ let test_process_status_round_trips () =
     ]
 ;;
 
+let test_process_completion_evidence () =
+  let module Exec = Masc.Exec_core in
+  let field name completion =
+    Yojson.Safe.Util.member name (Exec.process_completion_to_json completion) in
+  List.iter (fun code ->
+    let status = Unix.WEXITED code in
+    let completion = Process_eio.Child_status status in
+    check bool "the status came from a real child" true
+      (Exec.process_status_of_json (field "status" completion) = Ok status))
+    [124; 127];
+  List.iter (fun origin ->
+    let completion = Process_eio.Deadline_expired origin in
+    check string "deadline preserves the observed phase" (Timeout_origin.to_label origin)
+      (Yojson.Safe.Util.to_string (field "origin" completion));
+    check bool "deadline invents no child" true (field "status" completion = `Null))
+    Timeout_origin.[Spawn; Command];
+  check bool "a runner failure invents no exit 127" true
+    (field "status" Process_eio.Runner_failed = `Null)
+;;
+
 let () =
   run
     "exec_core"
     [ ( "process_status"
-      , [ test_case "process status round trips" `Quick test_process_status_round_trips ] )
+      , [ test_case "process status round trips" `Quick test_process_status_round_trips
+        ; test_case "observations preserve child and runner evidence" `Quick test_process_completion_evidence ] )
     ]
 ;;

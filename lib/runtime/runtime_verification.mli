@@ -111,28 +111,25 @@ type unmeasured =
   ; message : string
   ; detail : string option
   }
-(** What [unavailable_to_json] writes: the runtime was never measured, so there
-    is no selected model and the code is the command's own, not a [failure]. *)
+(** The verifier selected no model and produced no measurement.
+    The command owns this code independently of [failure]. *)
 
 type report =
   | Measured of result
   | Unmeasured of unmeasured
 
 val of_json : Yojson.Safe.t -> (report, string) Stdlib.result
-(** Read back exactly what [to_json] or [unavailable_to_json] wrote. Refuses,
+(** Read back exactly what [report_to_json] wrote. Refuses,
     naming the reason, a document with another schema, a missing or extra key,
     a failure code this module does not write, a detail that the code never
     carries (or a missing one it always carries), a status that disagrees with
     the failure, or a roundtrip that disagrees with it. [failure.message] is
     presentation derived from the code and is required to be a string but not
     compared, so wording can change without invalidating a report. *)
-val unavailable_to_json
-  :  ?detail:string
-  -> runtime_id:string
-  -> code:string
-  -> message:string
-  -> unit
-  -> Yojson.Safe.t
+val report_to_json : report -> Yojson.Safe.t
+val report_exit_code : report -> int
+(** The command writes this report and exits with this code. Both must
+    agree before setup can publish a runtime, including one at its usage limit. *)
 val exit_code : result -> int
 
 val initial_runtime_id

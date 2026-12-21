@@ -3,10 +3,10 @@ type error = Invalid_selection | Invalid_configuration | Changed_configuration
   | Configuration_unavailable
   | Model_conflict of string
   | Child_not_started of Process_eio.spawn_refusal
-  | Validation_failed of { exit : Unix.process_status; stderr : string }
+  | Validation_failed of { completion : Process_eio.completion; stderr : string }
   | Commit_refused of string
   | Verification_failed of { runtime_id : string; code : string; message : string; detail : string option }
-  | Verification_unreadable of { runtime_id : string; exit : Unix.process_status; stderr : string; reason : string }
+  | Verification_unreadable of { runtime_id : string; completion : Process_eio.completion; stderr : string; reason : string }
   | Write_failed of string | Lock_unavailable
   | Commit_unobserved of string
 type usage_limited = { runtime_id : string; code : string }
@@ -18,11 +18,12 @@ type readiness =
 type receipt = { runtime_id:string; runtime_ids:string list; models:string list;
                  readiness:readiness; commit:Runtime.Config_commit_wire.t }
 open Result.Syntax
-let exit_text status = match Process_eio.exit_reason_of_status status with
-  | Process_eio.Completed code -> Printf.sprintf "exit %d" code
-  | Process_eio.Timed_out -> "timed out"
-  | Process_eio.Signaled signal -> "killed by " ^ Process_exit_text.signal_name signal
-  | Process_eio.Stopped signal -> "stopped by " ^ Process_exit_text.signal_name signal
+let completion_text = function
+  | Process_eio.Child_status (Unix.WEXITED code) -> Printf.sprintf "exit %d" code
+  | Process_eio.Child_status ((Unix.WSIGNALED _ | Unix.WSTOPPED _) as status) ->
+    Process_exit_text.of_status status
+  | Process_eio.Deadline_expired origin -> "timed out during " ^ Timeout_origin.to_label origin
+  | Process_eio.Runner_failed -> "no child status observed"
 let with_detail = function
   | None -> "" | Some detail -> (match String.trim detail with "" -> "" | detail -> ": " ^ detail)
 let child_detail stderr = match String.trim stderr with "" -> None | text -> Some text
@@ -42,8 +43,8 @@ let error_message = function
      one-line summary: {!error_detail} carries it. A summary with a newline in
      it was dropped whole by the setup screen, which then said only that setup
      did not finish. *)
-  | Validation_failed { exit; stderr = _ } ->
-    Printf.sprintf "Selected runtime configuration did not pass validation (%s)" (exit_text exit)
+  | Validation_failed { completion; stderr = _ } ->
+    Printf.sprintf "Selected runtime configuration did not pass validation (%s)" (completion_text completion)
   (* The staged child validated this same text, so a refusal here means the
      commit's validation disagrees with the child's -- an operator-fixable
      configuration problem, not a write failure. The reason stays in
@@ -53,8 +54,8 @@ let error_message = function
     "Selected runtime configuration was refused when it was saved"
   | Verification_failed { runtime_id; code; detail } ->
     Printf.sprintf "Runtime %S did not pass response and tool verification (%s)%s" runtime_id code (with_detail detail)
-  | Verification_unreadable { runtime_id; exit; stderr = _; reason } ->
-    Printf.sprintf "Runtime %S verification returned no readable report (%s; %s)" runtime_id (exit_text exit) reason
+  | Verification_unreadable { runtime_id; completion; stderr = _; reason } ->
+    Printf.sprintf "Runtime %S verification returned no readable report (%s; %s)" runtime_id (completion_text completion) reason
   | Write_failed _ -> "Configuration could not be saved; the previous configuration is unchanged."
   | Lock_unavailable -> "Another configuration operation is active; retry after it finishes."
   | Commit_unobserved _ ->
@@ -102,17 +103,16 @@ let observe_inventory ~base_path = io (fun () ->
   let _,path=paths base in
   Ok (revision files,Runtime.config_observation ~path (content files)))
 let observe ~base_path = observe_inventory ~base_path |> Result.map fst
-type child = { status : Unix.process_status; stdout : string; stderr : string }
 let run ~binary args =
-  match Process_eio.run_argv_with_status_split_or_refusal (binary :: args) with
-  | Ok (status,stdout,stderr) -> Ok { status; stdout; stderr }
-  | Error refusal -> Error (Child_not_started refusal)
+  Process_eio.run_argv_observed (binary :: args)
+  |> Result.map_error (fun refusal -> Child_not_started refusal)
 let validate ~binary args =
-  let* child = run ~binary args in
-  match child.status with
-  | Unix.WEXITED 0 -> Ok ()
-  | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
-    Error (Validation_failed { exit = child.status; stderr = child.stderr })
+  let* completion, _, stderr = run ~binary args in
+  match completion with
+  | Process_eio.Child_status (Unix.WEXITED 0) -> Ok ()
+  | Process_eio.Child_status (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _)
+  | Process_eio.Deadline_expired _ | Process_eio.Runner_failed ->
+    Error (Validation_failed { completion; stderr })
 (* A spent quota or a rate limit is the provider answering for the account and
    declining for its usage. The probe could not show the response and tool
    path, but nothing says the selection is wrong, so the runtime is published
@@ -125,25 +125,23 @@ let usage_limit (failure : Runtime_verification.failure) =
     | Provider_unreachable _ | Model_not_found _ | Provider_rejected _ | Timed_out
     | Tool_not_called | Tool_result_not_consumed | Empty_response | Model_unreported) -> false
 type probe = Probe_verified | Probe_usage_limited of usage_limited
-(* The child's report is the judge, read back through the same module that
-   wrote it; the exit status only has to agree with a verified report. *)
+(* A report can reach the pipe before its writer dies. In particular, a usage
+   limit permits publication only after the verifier itself finishes normally. *)
 let verification ~binary ~base id =
-  let* child = run ~binary ["runtime-verify";"--base-path";base;id] in
+  let* completion, stdout, stderr = run ~binary ["runtime-verify";"--base-path";base;id] in
   let unreadable reason =
-    Error (Verification_unreadable { runtime_id = id; exit = child.status; stderr = child.stderr; reason }) in
-  let report = match Yojson.Safe.from_string child.stdout with
+    Error (Verification_unreadable { runtime_id = id; completion; stderr; reason }) in
+  let report = match Yojson.Safe.from_string stdout with
     | json -> Runtime_verification.of_json json
     | exception Yojson.Json_error reason -> Error ("stdout is not JSON: " ^ reason) in
   match report with
   | Error reason -> unreadable reason
-  | Ok (Runtime_verification.Measured result) when not (String.equal result.Runtime_verification.runtime_id id) ->
-    unreadable (Printf.sprintf "the report names runtime %S" result.Runtime_verification.runtime_id)
-  | Ok (Runtime_verification.Unmeasured { Runtime_verification.runtime_id; _ }) when not (String.equal runtime_id id) ->
+  | Ok (Runtime_verification.Measured { runtime_id; _ } | Runtime_verification.Unmeasured { runtime_id; _ })
+    when not (String.equal runtime_id id) ->
     unreadable (Printf.sprintf "the report names runtime %S" runtime_id)
-  | Ok (Runtime_verification.Measured { Runtime_verification.failure = None; _ }) ->
-    (match child.status with
-     | Unix.WEXITED 0 -> Ok Probe_verified
-     | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> unreadable "a verified report with a failing exit")
+  | Ok report when completion <> Process_eio.Child_status (Unix.WEXITED (Runtime_verification.report_exit_code report)) ->
+    unreadable "the verifier did not exit as reported"
+  | Ok (Runtime_verification.Measured { Runtime_verification.failure = None; _ }) -> Ok Probe_verified
   | Ok (Runtime_verification.Measured { Runtime_verification.failure = Some failure; _ }) ->
     let code = Runtime_verification.failure_code failure
     and message = Runtime_verification.failure_message failure

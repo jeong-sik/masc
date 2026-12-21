@@ -39,11 +39,27 @@
   flex-wrap: wrap;
 }
 
+.rt-routing-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
 .rt-routing-filters {
   display: flex;
   align-items: center;
   gap: var(--sp-1);
   flex-wrap: wrap;
+}
+
+.rt-routing-search-group {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  flex: 1 1 14rem;
+  min-width: 0;
 }
 
 .rt-routing-filter-btn {
@@ -114,6 +130,22 @@
 
 .rt-routing-table tr[data-failover="true"] {
   background: color-mix(in oklch, var(--bg-1) 94%, var(--warn-soft));
+}
+
+.rt-routing-table tbody tr[tabindex="0"] {
+  cursor: pointer;
+}
+
+.rt-routing-table tbody tr[data-selected="true"] {
+  background: var(--selection-bg);
+  outline: 1px solid var(--selection-border);
+  outline-offset: -1px;
+}
+
+.rt-routing-table tbody tr:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+  box-shadow: none;
 }
 
 .rt-routing-cell-target {
@@ -369,10 +401,16 @@
   align-items: stretch;
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) .rt-routing-search {
+:where(:root:has(.ap-shell[data-mobile="true"])) .rt-routing-search-group {
   flex: 0 0 auto;
+  justify-content: flex-start;
+}
+
+:where(:root:has(.ap-shell[data-mobile="true"])) .rt-routing-search {
+  flex: 1 1 auto;
   width: 100%;
   max-width: none;
+  min-width: 0;
   min-height: var(--mobile-touch-target-min);
 }
 

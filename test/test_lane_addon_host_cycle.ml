@@ -1004,7 +1004,7 @@ let test_requests_of_two_pages_run_side_by_side () =
       Eio.Promise.resolve release ();
       await clock (fun () -> List.length !(worker.delivered) = 3))
 
-let held_pair () =
+let held_pair ?third () =
   let ready, both_started = Eio.Promise.create () in
   let first, release_first = Eio.Promise.create () in
   let second, release_second = Eio.Promise.create () in
@@ -1014,42 +1014,90 @@ let held_pair () =
     Ok (fun ~validate ->
       incr entered;
       if !entered = 2 then Eio.Promise.resolve both_started ();
-      Eio.Promise.await (if !entered = 1 then first else second);
+      Eio.Promise.await (match !entered, third with
+        | 1, _ -> first | 2, _ -> second | 3, Some last -> last
+        | _, _ -> fail "an unexpected request started");
       answered ~validate) in
   make_runner, ready, release_first, release_second
+
+let delivered_rows worker =
+  List.map (fun result ->
+    let id = text "request_id" result in
+    { Lane_addon_types.id; lane_id = "ready"; kind = Value;
+      title = "Ready"; observed_at = 1.; subject_id = id;
+      clock = None; actor = None; fields = ["request", `String id];
+      evidence = []; related_ids = [] }) !(worker.delivered)
+
+let published_requests config =
+  member "rows" (snapshot config) |> Yojson.Safe.Util.to_list
+  |> List.map (fun row -> text "request" (member "fields" row))
+  |> List.sort String.compare
 
 (* Read the committed rows a downstream subscriber can see. The second
    request cannot finish until the first row is visible. A callback that
    only announces receipt without publishing the row cannot pass. *)
 let test_committed_result_precedes_a_blocked_peer () =
   let make_runner, ready, release_first, release_second = held_pair () in
-  with_installation ~make_runner ~manifest:paged_manifest ~page:(pages_of 1)
+  let announcements = ref [] in
+  let owner_setup _clock _config =
+    Runtime.install_observation_committed_observer
+      (fun ~base_path:_ ~run_id:_ ~installation_id ~instance_id:_ ~seq ~output_ids ->
+        if installation_id = "quiz" then announcements := (seq, output_ids) :: !announcements);
+    fun () -> Runtime.install_observation_committed_observer
+      (fun ~base_path:_ ~run_id:_ ~installation_id:_ ~instance_id:_ ~seq:_ ~output_ids:_ -> ()) in
+  let manifest = paged_manifest ^ "\n[world.outputs]\nready={all_lanes=true}\n" in
+  with_installation ~make_runner ~manifest ~page:(pages_of 1) ~owner_setup
     ~declaration:side_by_side_declaration ~listing:[exact "a"; exact "b"]
     (fun clock config worker state _root ->
       Eio.Promise.await ready;
-      worker.observe_rows := (fun () ->
-        List.map (fun result ->
-          let id = text "request_id" result in
-          { Lane_addon_types.id; lane_id = "ready"; kind = Value;
-            title = "Ready"; observed_at = 1.; subject_id = id;
-            clock = None; actor = None; fields = ["request", `String id];
-            evidence = []; related_ids = [] }) !(worker.delivered));
-      let published () =
-        member "rows" (snapshot config) |> Yojson.Safe.Util.to_list
-        |> List.map (fun row -> text "request" (member "fields" row))
-        |> List.sort String.compare in
+      worker.observe_rows := (fun () -> delivered_rows worker);
+      let published () = published_requests config in
       Eio.Promise.resolve release_first ();
-      await clock (fun () -> List.length (published ()) = 1);
+      await clock (fun () -> List.length (published ()) = 1 && !announcements <> []);
+      check (list (list string)) "the Patchbay callback received the changed port"
+        [["ready"]] (List.map snd !announcements);
       check int "the first walk is still open" 0 (cycles config);
       check (list string) "the visible row is the delivered request"
         (List.map (text "request_id") !(worker.delivered)) (published ());
       publish_lane_change ();
       publish_lane_change ();
       Eio.Promise.resolve release_second ();
-      await clock (fun () -> cycles config >= 2 && published () = ["a"; "b"]);
+      await clock (fun () ->
+        cycles config >= 2 && published () = ["a"; "b"] && List.length !announcements >= 2);
+      check int "unchanged final rows never ring a third time" 2 (List.length !announcements);
       check int "the two later signals coalesced" 2 (cycles config);
       check int "publication has not run either request again" 2 !(state.resolutions);
       check int "each accepted result was delivered once" 2 (List.length !(worker.delivered)))
+
+(* A second result arrives after a reader captured the first row but
+   before it returned. The third request holds the walk open, so only
+   a fresh read of the worker can make both rows visible. *)
+let test_acceptance_during_a_read_remains_due () =
+  let third, release_third = Eio.Promise.create () in
+  let make_runner, ready, release_first, release_second = held_pair ~third () in
+  with_installation ~make_runner ~manifest:paged_manifest ~page:(pages_of 1)
+    ~declaration:side_by_side_declaration ~listing:[exact "a"; exact "b"; exact "c"]
+    (fun clock config worker state _root ->
+      Eio.Promise.await ready;
+      let captured, capture = Eio.Promise.create () in
+      let resume, return = Eio.Promise.create () in
+      worker.observe_rows := (fun () ->
+        let rows = delivered_rows worker in
+        if List.length rows = 1 then (
+          worker.observe_rows := (fun () -> delivered_rows worker);
+          Eio.Promise.resolve capture ();
+          Eio.Promise.await resume);
+        rows);
+      Eio.Promise.resolve release_first ();
+      Eio.Promise.await captured;
+      Eio.Promise.resolve release_second ();
+      await clock (fun () -> List.length !(worker.delivered) = 2);
+      Eio.Promise.resolve return ();
+      await clock (fun () -> List.length (published_requests config) = 2);
+      check int "no final read has run" 0 (cycles config);
+      Eio.Promise.resolve release_third ();
+      await clock (fun () -> published_requests config = ["a"; "b"; "c"]);
+      check int "no duplicate invocation" 3 !(state.resolutions))
 
 let sampling_interface = "[interface]\nmodel_access=\"host_sampling\"\n"
 let sampling_owner _clock _config =
@@ -1075,14 +1123,20 @@ let test_sampling_preserves_one_read_across_walks () =
       check int "repeated signals coalesced" 2 (cycles config);
       check int "each request ran once" 2 !(state.resolutions))
 
-let test_sampling_reader ~connected () =
+let test_sampling_reader ~join () =
   let make_runner, ready, release_first, release_second = held_pair () in
   let readers = ref [] in
   let reader_observed id = readers := id :: !readers in
   with_installation ~make_runner ~manifest:paged_manifest ~page:(pages_of 1)
     ~owner_setup:sampling_owner ~reader_observed ~declaration:side_by_side_declaration
     (fun clock config worker state root ->
-      await clock (fun () -> cycles config = 1 && !(worker.observations) > 0);
+      let observed id =
+        snapshot config |> member "instances" |> Yojson.Safe.Util.to_list
+        |> List.find_map (fun item ->
+          if member "id" (member "configuration" item) = `String id then
+            Yojson.Safe.Util.to_int_option (member "observation_seq" item)
+          else None) |> Option.value ~default:0 in
+      await clock (fun () -> cycles config = 1 && observed "quiz" >= 1);
       let directory = Filename.concat root ".masc/config/lane-addons" in
       let declare name interface upstream =
         write (Filename.concat root (".masc/" ^ name ^ ".toml"))
@@ -1110,23 +1164,38 @@ manifest_path="../../%s.toml"
 sources=%s
 |} name name sources);
         file in
-      let bridge = declare "bridge" "" (Some "quiz") in
-      let viewer = declare "viewer" sampling_interface (if connected then Some "bridge" else None) in
-      ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
-      await clock (fun () -> List.mem "viewer" !readers && List.mem "bridge" !readers);
-      let initial = !(worker.observations) in
+      let attach name interface source =
+        let file = declare name interface source in
+        ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+        await clock (fun () -> observed name > 0);
+        file in
+      let bridge = attach "bridge" "" (Some "quiz") in
+      let attach_viewer () =
+        attach "viewer" sampling_interface
+          (match join with `Unrelated -> None | `Early | `During_read -> Some "bridge") in
+      let viewer = if join = `During_read then None else Some (attach_viewer ()) in
+      let initial = observed "quiz" in
       worker.listing := [exact "a"; exact "b"];
       publish_lane_change ();
       Eio.Promise.await ready;
+      let entered, enter = Eio.Promise.create () and released, release = Eio.Promise.create () in
+      worker.observe_rows := (fun () ->
+        worker.observe_rows := (fun () -> []);
+        Eio.Promise.resolve enter ();
+        Eio.Promise.await released;
+        []);
       Eio.Promise.resolve release_first ();
-      await clock (fun () -> List.length !(worker.delivered) = 1);
-      if connected then
-        check int "the indirect sampling reader prevents an early read" initial !(worker.observations)
-      else
-        await clock (fun () -> !(worker.observations) > initial);
+      Eio.Promise.await entered;
+      let viewer = match viewer with Some path -> path | None -> attach_viewer () in
+      readers := [];
+      Eio.Promise.resolve release ();
+      await clock (fun () -> observed "quiz" > initial);
+      check (list string) "progress did not trigger source reads" [] !readers;
       Eio.Promise.resolve release_second ();
+      let expected = if join = `Unrelated then ["bridge"] else ["viewer"; "bridge"] in
       await clock (fun () -> List.length !(worker.delivered) = 2 &&
-        !(worker.observations) >= initial + (if connected then 1 else 2));
+        List.length !readers >= List.length expected);
+      check (list string) "only the final read wakes the connected readers" expected !readers;
       check int "each request ran once" 2 !(state.resolutions);
       Sys.remove viewer;
       Sys.remove bridge)
@@ -2351,10 +2420,14 @@ let () =
             test_committed_result_precedes_a_blocked_peer
         ; test_case "sampling shares one read across consecutive walks" `Quick
             test_sampling_preserves_one_read_across_walks
-        ; test_case "an indirect sampling reader defers publication" `Quick
-            (test_sampling_reader ~connected:true)
+        ; test_case "an indirect sampling reader receives only the final refresh" `Quick
+            (test_sampling_reader ~join:`Early)
+        ; test_case "a sampling reader can join during an early read" `Quick
+            (test_sampling_reader ~join:`During_read)
         ; test_case "an unrelated sampling reader permits publication" `Quick
-            (test_sampling_reader ~connected:false)
+            (test_sampling_reader ~join:`Unrelated)
+        ; test_case "acceptance during a read remains due" `Quick
+            test_acceptance_during_a_read_remains_due
         ; test_case "a page that does not rise above its cursor ends the cycle" `Quick
             test_a_page_that_does_not_rise_above_its_cursor_ends_the_cycle
         ; test_case "a result larger than the frame is delivered as its size" `Quick

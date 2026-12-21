@@ -769,6 +769,58 @@ describe('workspaces/infra repos tab', () => {
     expect(container.querySelector('.rp-detail')?.textContent ?? '')
       .toContain('Keeper 목록을 읽지 못해 작성자를 GitHub 계정 이름으로만 보여 줍니다: keeper registry unreadable')
   })
+
+  it('clears search then blurs on Escape and moves keyboard cursor with Home and End', async () => {
+    stubServer((url, method) => (isReposQuery(url, method)
+      ? jsonResponse(reposEnvelope([repoRow('alpha'), repoRow('beta'), repoRow('gamma')]))
+      : undefined))
+    mount()
+    await settled()
+
+    const searchInput = container.querySelector<HTMLInputElement>('input[type="search"][data-shortcut-search="true"][aria-label="저장소 검색"]')!
+    const rowButtons = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.rp-repos tbody tr .rp-repo-btn'))
+    expect(rowButtons().map(b => b.textContent?.trim())).toEqual(['alpha', 'beta', 'gamma'])
+
+    // Focus search via /, filter to gamma.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }))
+    expect(document.activeElement).toBe(searchInput)
+    act(() => {
+      searchInput.value = 'gamma'
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await vi.waitFor(() => expect(rowButtons().map(b => b.textContent?.trim())).toEqual(['gamma']))
+
+    // IME composing Escape must not clear or blur.
+    searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true }))
+    expect(searchInput.value).toBe('gamma')
+    expect(document.activeElement).toBe(searchInput)
+
+    // First Escape clears query and keeps focus.
+    searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await vi.waitFor(() => expect(rowButtons().map(b => b.textContent?.trim())).toEqual(['alpha', 'beta', 'gamma']))
+    expect(searchInput.value).toBe('')
+    expect(document.activeElement).toBe(searchInput)
+
+    // Second Escape blurs search input.
+    searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(document.activeElement).not.toBe(searchInput)
+
+    // Unmodified End/Home move keyboard cursor to last/first visible row.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))
+    await vi.waitFor(() => expect(rowButtons()[2]?.getAttribute('data-kbd-cursor')).toBe('true'))
+    expect(document.activeElement).toBe(rowButtons()[2])
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }))
+    await vi.waitFor(() => expect(rowButtons()[0]?.getAttribute('data-kbd-cursor')).toBe('true'))
+    expect(document.activeElement).toBe(rowButtons()[0])
+    expect(rowButtons()[2]?.getAttribute('data-kbd-cursor')).toBeNull()
+
+    // Editable target and modified keys must not hijack End/Home.
+    searchInput.focus()
+    searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))
+    expect(rowButtons()[0]?.getAttribute('data-kbd-cursor')).toBe('true')
+    searchInput.blur()
+  })
 })
 
 describe('RepoTable when its status column folds', () => {

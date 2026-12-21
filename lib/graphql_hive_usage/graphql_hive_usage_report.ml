@@ -1,6 +1,6 @@
 type client =
   { name : string
-  ; version : string option
+  ; version : string
   }
 
 type entry =
@@ -45,13 +45,11 @@ let record ~request_operation_name ~document ~coordinates ~timestamp_ms ~duratio
     | Some name -> name
     | None -> Option.value (first_operation_name document) ~default:anonymous
   in
-  let entry =
-    { operation = Graphql_hive_normalize.document document
-    ; operation_name
-    ; fields = List.sort_uniq String.compare coordinates
-    }
-  in
-  { map_key = map_key entry; entry; timestamp_ms; duration_ns; errors_total; client }
+  match List.sort_uniq String.compare coordinates with
+  | [] -> None
+  | fields ->
+    let entry = { operation = Graphql_hive_normalize.document document; operation_name; fields } in
+    Some { map_key = map_key entry; entry; timestamp_ms; duration_ns; errors_total; client }
 ;;
 
 let timestamp_ms record = record.timestamp_ms
@@ -65,9 +63,7 @@ let entry_json entry : Yojson.Safe.t =
 ;;
 
 let client_json { name; version } : Yojson.Safe.t =
-  `Assoc
-    (("name", `String name)
-     :: Option.fold version ~none:[] ~some:(fun version -> [ "version", `String version ]))
+  `Assoc [ "name", `String name; "version", `String version ]
 ;;
 
 let operation_json record : Yojson.Safe.t =

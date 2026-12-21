@@ -4,11 +4,16 @@
     The shape follows [@graphql-hive/core] 0.24.0, the client the RFC pins:
     [esm/client/usage.js:94-110] (one operation), [:118-126] (one map entry),
     [:150-158] (the body), [:142-148] (the [x-usage-api-version: 2] header),
-    [esm/client/agent.js:61] ([Authorization: Bearer]). *)
+    [esm/client/agent.js:61] ([Authorization: Bearer]), and Hive's Usage
+    Report JSON Schema (the-guild.dev/graphql/hive/docs/api-reference/
+    usage-reports, read 2026-12-22): a map entry has at least one field, a
+    client has both name and version, no other keys. *)
 
+(** Both headers or none: the reference client sends a client only when it
+    has both ([usage.js:437-445]). *)
 type client =
   { name : string
-  ; version : string option
+  ; version : string
   }
 
 type record
@@ -22,8 +27,11 @@ val record :
   duration_ns:int ->
   errors_total:int ->
   client:client option ->
-  record
-(** The map entry is {!Graphql_hive_normalize.document}, the operation name
+  record option
+(** [None] when [coordinates] is empty: Hive refuses a map entry without
+    fields, and a valid operation selects at least one field.
+
+    The map entry is {!Graphql_hive_normalize.document}, the operation name
     and [coordinates]. The name is the request's, else the first operation's
     in the document, else ["anonymous"] ([usage.js:179-180]). The operation
     is [ok] when [errors_total] is [0].

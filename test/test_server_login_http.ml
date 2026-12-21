@@ -2524,15 +2524,17 @@ let a_save_replaces_only_the_revision_it_read () =
 
 (* The jack list of the MCP endpoint (RFC
    a-persons-patch-reaches-their-own-keepers 2.5): without a module it names
-   the jacks of every module but the tools, and the tools by name; with a
-   module, the jacks of that module alone. A group the workspace declares
-   gives its in jacks and its quorum form. *)
+   the jacks of every module but the tools, the tools by name, and the files
+   the server does not read; with a module, the jacks of that module alone.
+   A group the workspace declares gives its in jacks and its quorum form; a
+   group file that does not read is listed, and offers no jack. *)
 let a_person_reads_the_jacks_over_mcp () =
   with_installation (fun t ->
     let groups = Filename.concat (Config_dir_resolver.config_root_path_for_base_path ~base_path:t.base) "groups" in
     Fs_compat.mkdir_p groups;
-    Out_channel.with_open_bin (Filename.concat groups "review.toml") (fun out ->
-      output_string out "[group]\nname = \"Review\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n");
+    let write name text = Out_channel.with_open_bin (Filename.concat groups name) (fun out -> output_string out text) in
+    write "review.toml" "[group]\nname = \"Review\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n";
+    write "broken.toml" "[group\n";
     let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
       ~observer_cursor:no_observer_position t.router in
     let admin = fresh_browser () in
@@ -2588,6 +2590,11 @@ let a_person_reads_the_jacks_over_mcp () =
       "the group's quorum, as a form"
       {|{"form":"group:review.in.quorum:<k>","operator_only":false}|}
       (row ~key:"form" "in_jack_forms" "group:review.in.quorum:<k>" every);
+    Alcotest.(check (pair string string))
+      "the group file that does not read, and no add-on file"
+      ({|[{"id_or_file":"broken","reason":"invalid_toml"}]|}, "[]")
+      ( Yojson.Safe.to_string (U.member "refused_groups" every)
+      , Yojson.Safe.to_string (U.member "refused_addons" every) );
     Alcotest.(check (list string))
       "no jack of a tool"
       []
@@ -2638,10 +2645,20 @@ let a_person_reads_the_jacks_over_mcp () =
            | Error reason -> reason
            | Ok (_ : F.module_addr) -> Alcotest.failf "%s parses" malformed) )
       (answer ~module_:malformed ());
+    let not_offered addr =
+      error_json
+        (Printf.sprintf
+           "module '%s' offers no jack outside a patch; the answer without module lists the files the server does not read"
+           addr)
+    in
     Alcotest.(check (pair string string))
       "a group the workspace does not declare"
-      ("true", error_json "module 'group:nobody' offers no jack outside a patch")
-      (answer ~module_:"group:nobody" ()))
+      ("true", not_offered "group:nobody")
+      (answer ~module_:"group:nobody" ());
+    Alcotest.(check (pair string string))
+      "a group whose file does not read"
+      ("true", not_offered "group:broken")
+      (answer ~module_:"group:broken" ()))
 ;;
 
 (* The status of the answer, and its code when it has one. *)

@@ -148,7 +148,7 @@ type group_view = {
   group_out_jacks : Offered_jacks.out_jack_view list;
 }
 
-type refused_file_view = {
+type refused_file_view = Offered_jacks.refused_file = {
   id_or_file : string;
   reason : Patchbay_toml.refused_reason;
   detail : string;
@@ -607,11 +607,6 @@ type set_group_outcome =
   | Set_group_not_found of string
   | Set_group_profile_not_found of string
   | Set_group_validation_failure of string
-
-let group_read_error_reason = function
-  | Keeper_group_config.Io_error _ -> Patchbay_toml.Refused_io_error
-  | Keeper_group_config.Invalid_toml _ -> Patchbay_toml.Refused_invalid_toml
-  | Keeper_group_config.Invalid_schema _ -> Patchbay_toml.Refused_invalid_schema
 
 (* ------------------------------------------------------------------------- *)
 (* Exhaustive Yojson.Safe.t readers (no open Yojson.Safe.Util)               *)
@@ -1340,43 +1335,16 @@ let sanitize_refused ~base_path ~config_root ~access ~dir_label
       detail = sanitize_host_paths ~base_path ~config_root ~access item.detail;
     }
 
-(* A load issue as a refused file. A reconciliation notice is not one: the
-   load never makes it, and it names no file the load refused. *)
-let addon_issue_reason :
-    Lane_addon_config.issue_kind -> Patchbay_toml.refused_reason option =
-  function
-  | Lane_addon_config.Unreadable -> Some Patchbay_toml.Refused_io_error
-  | Lane_addon_config.Invalid_declaration ->
-      Some Patchbay_toml.Refused_invalid_schema
-  | Lane_addon_config.Duplicate_id -> Some Patchbay_toml.Refused_duplicate_id
-  | Lane_addon_config.Reconciliation_notice -> None
-
-(* What the declaration load refused or could not read. The operator reads
-   every issue. Another reader is not told about an invalid or duplicate
-   file: which add-on it would have been cannot be checked against what the
-   reader may see. It reads the read failures, the issues that leave the
-   load incomplete and so change what [produced] means for every reader.
-   Paths are sanitized as for the other refused files. *)
-let refused_addons ~access (load : Lane_addon_config.snapshot) =
-  load.issues
-  |> List.filter (fun (issue : Lane_addon_config.issue) ->
-         is_operator_access access
-         ||
-         match issue.kind with
-         | Lane_addon_config.Unreadable -> true
-         | Lane_addon_config.Invalid_declaration
-         | Lane_addon_config.Duplicate_id
-         | Lane_addon_config.Reconciliation_notice ->
-             false)
-  |> List.filter_map (fun (issue : Lane_addon_config.issue) ->
-         Option.map
-           (fun reason ->
-             {
-               id_or_file = Option.value issue.id ~default:issue.source_path;
-               reason;
-               detail = issue.message;
-             })
-           (addon_issue_reason issue.kind))
+(* An add-on issue as the refused file GraphQL shows: by its id, or by the
+   path of the file when it names no add-on. Paths are sanitized as for the
+   other refused files. *)
+let refused_file_of_addon (refused : Offered_jacks.refused_addon) : refused_file_view =
+  {
+    id_or_file =
+      Option.value refused.addon_issue.id ~default:refused.addon_issue.source_path;
+    reason = refused.addon_reason;
+    detail = refused.addon_issue.message;
+  }
 
 (* ------------------------------------------------------------------------- *)
 (* Credit-aware live AI lane cover generator                                 *)
@@ -1528,41 +1496,9 @@ let load_snapshot ~(config : Workspace_utils.config)
   let passages = load_passages ~config in
   let group_scan = offer.group_scan in
   let group_table = Hashtbl.create (max 4 (List.length group_scan.groups)) in
-  let group_errors =
-    List.fold_left
-      (fun errs (gid, res) ->
-        Hashtbl.replace group_table gid res;
-        match res with
-        | Ok (_ : Keeper_group_config.t) -> errs
-        | Error err ->
-            let refused =
-              {
-                id_or_file = Patchbay_first_class.slug_to_string gid;
-                reason = group_read_error_reason err;
-                detail = Keeper_group_config.read_error_to_string err;
-              }
-            in
-            refused :: errs)
-      [] group_scan.groups
-  in
+  List.iter (fun (gid, res) -> Hashtbl.replace group_table gid res) group_scan.groups;
   let valid_groups = offer.groups in
-  let refused_groups =
-    (match group_scan.dir_error with
-    | None -> []
-    | Some detail ->
-        [
-          {
-            id_or_file = Keeper_group_config.groups_dir ~config_root;
-            reason = Patchbay_toml.Refused_dir_error;
-            detail;
-          };
-        ])
-    @ List.map
-        (fun (filename, detail) ->
-          { id_or_file = filename; reason = Patchbay_toml.Refused_invalid_filename; detail })
-        group_scan.invalid_files
-    @ List.rev group_errors
-  in
+  let refused_groups = Offered_jacks.refused_groups ~config_root group_scan in
   let keeper_snapshot = offer.keeper_profiles in
   let configured_keepers = offer.configured_keepers in
   let members_by_group, unresolved_rev =
@@ -1754,7 +1690,8 @@ let load_snapshot ~(config : Workspace_utils.config)
       List.map
         (sanitize_refused ~base_path ~config_root ~access
            ~dir_label:"lane-addons")
-        (refused_addons ~access offer.addon_config);
+        (List.map refused_file_of_addon
+           (Offered_jacks.refused_addons ~access offer.addon_config));
     out_jacks = offer.out_jacks;
     goal_throughput;
     goal_producer =

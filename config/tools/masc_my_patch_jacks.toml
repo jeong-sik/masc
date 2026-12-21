@@ -2,19 +2,25 @@ name = "masc_my_patch_jacks"
 domain = "keepers"
 title = "My Patch Jacks"
 description = """
-List the jacks a cable may name outside a patch, as the Patchbay screen \
-offers them to you. The answer is JSON. out_jacks lists the jacks a \
-cable's from may name, each with jack and produced, true when something \
-sends on it. in_jacks lists the jacks a cable's to may name, each with \
-jack and operator_only, true when only an operator's patch may name it, \
-so your save that does is refused. in_jack_forms lists the in ports \
-that take a number, each with form and operator_only: in \
-group:<id>.in.quorum:<k>, write in place of <k> how many members of the \
-group get the event, at least 1. Without module, the lists hold every \
-module but the tools, and tools holds the name of each tool. With \
-module, the lists hold that module alone; a tool:<name> has only out \
-jacks. A module address that does not parse, or a module you are \
-offered no jack of, is an error."""
+List the jacks a cable may name outside a patch, as your token may read \
+them. An Admin's Patchbay screen reads as the operator and shows more, \
+such as Fusion profiles and add-ons only the operator sees. The answer \
+is JSON. out_jacks lists the jacks a cable's from may name, each with \
+jack and produced, true when something sends on it. in_jacks lists the \
+jacks a module takes, for a cable's to, each with jack and \
+operator_only, true when only an operator's patch may name it. A save \
+still checks the cable as a whole: route_owner needs a task the event \
+points at, and a schedule's output goes only to a Keeper's inbox. \
+in_jack_forms lists the in ports that take a number, each with form and \
+operator_only: in group:<id>.in.quorum:<k>, write in place of <k> how \
+many members of the group get the event, at least 1. An add-on's jacks \
+are listed while it is turned off too. Without module, the lists hold \
+every module but the tools, tools holds the name of each tool, and \
+refused_groups and refused_addons list the group and add-on files the \
+server does not read, each with id_or_file and reason. With module, the \
+lists hold that module alone; a tool:<name> has only out jacks. A module \
+address that does not parse, or a module you are offered no jack of, is \
+an error."""
 defer_loading = true
 
 [[params]]

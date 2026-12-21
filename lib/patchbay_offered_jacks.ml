@@ -439,7 +439,6 @@ let fusion_profiles = function
 
 type t = {
   addon_config : Lane_addon_config.snapshot;
-  visible : visible_declarations;
   installed : Patchbay_jack_rings.installed_addon list;
   keeper_profiles : Keeper_types_profile.keeper_profile_snapshot;
   configured_keepers : string list;
@@ -509,7 +508,6 @@ let load ~(config : Workspace_utils.config) ~(access : Lane_addon_sources.access
   in
   {
     addon_config;
-    visible;
     installed;
     keeper_profiles;
     configured_keepers;
@@ -524,191 +522,87 @@ let load ~(config : Workspace_utils.config) ~(access : Lane_addon_sources.access
   }
 
 (* ------------------------------------------------------------------------- *)
-(* In jacks                                                                  *)
+(* Files the reading refused                                                 *)
 (* ------------------------------------------------------------------------- *)
 
-type in_jack_view = {
-  in_jack : Patchbay_first_class.in_jack;
-  operator_only : bool;
+type refused_file = {
+  id_or_file : string;
+  reason : Patchbay_toml.refused_reason;
+  detail : string;
 }
 
-type in_jack_form = Group_quorum of Patchbay_first_class.module_addr
+let group_read_error_reason = function
+  | Keeper_group_config.Io_error _ -> Patchbay_toml.Refused_io_error
+  | Keeper_group_config.Invalid_toml _ -> Patchbay_toml.Refused_invalid_toml
+  | Keeper_group_config.Invalid_schema _ -> Patchbay_toml.Refused_invalid_schema
 
-(* What the offer outside a patch does with an in port. *)
-type in_port_offer =
-  | Tried_at_each_module of Patchbay_first_class.in_port
-      (* The port takes no parameter: the grammar is asked at every module. *)
-  | Listed_by_addon
-      (* refresh and act:<action>: the add-on view lists the ones its package
-         takes. The grammar takes refresh at every add-on, and the dedicated
-         webhook package has none. *)
-  | Quorum_form
-      (* quorum:<k>: the writer picks k, so a module that takes it gets a
-         form. *)
+let refused_groups ~config_root (scan : Keeper_group_config.directory_scan) =
+  (match scan.dir_error with
+  | None -> []
+  | Some detail ->
+      [
+        {
+          id_or_file = Keeper_group_config.groups_dir ~config_root;
+          reason = Patchbay_toml.Refused_dir_error;
+          detail;
+        };
+      ])
+  @ List.map
+      (fun (filename, detail) ->
+        { id_or_file = filename; reason = Patchbay_toml.Refused_invalid_filename; detail })
+      scan.invalid_files
+  @ List.filter_map
+      (fun (gid, read) ->
+        match read with
+        | Ok (_ : Keeper_group_config.t) -> None
+        | Error err ->
+            Some
+              {
+                id_or_file = Patchbay_first_class.slug_to_string gid;
+                reason = group_read_error_reason err;
+                detail = Keeper_group_config.read_error_to_string err;
+              })
+      scan.groups
 
-(* One step of a walk over the constructors of [in_port] in the order they are
-   declared: what the offer does with the constructor, and the constructor
-   after it. The walk from [In_keeper_inbox] meets each constructor once. A
-   constructor with a parameter holds a stand-in the step does not read.
-
-   The match names every constructor and has no wildcard, so a constructor
-   added to [in_port] stops this module from compiling until it gets a step.
-   The new step names the constructor after it, and the step before it names
-   the new one. A hand-written list of ports would compile without the new
-   constructor and never offer it. *)
-let in_port_step :
-    Patchbay_first_class.in_port ->
-    in_port_offer * Patchbay_first_class.in_port option = function
-  | Patchbay_first_class.In_keeper_inbox ->
-      ( Tried_at_each_module Patchbay_first_class.In_keeper_inbox,
-        Some Patchbay_first_class.In_group_dispatch_one )
-  | Patchbay_first_class.In_group_dispatch_one ->
-      ( Tried_at_each_module Patchbay_first_class.In_group_dispatch_one,
-        Some Patchbay_first_class.In_group_route_owner )
-  | Patchbay_first_class.In_group_route_owner ->
-      ( Tried_at_each_module Patchbay_first_class.In_group_route_owner,
-        Some Patchbay_first_class.In_group_broadcast )
-  | Patchbay_first_class.In_group_broadcast ->
-      ( Tried_at_each_module Patchbay_first_class.In_group_broadcast,
-        Some (Patchbay_first_class.In_group_quorum 1) )
-  | Patchbay_first_class.In_group_quorum _ ->
-      (Quorum_form, Some Patchbay_first_class.In_fusion_deliberate)
-  | Patchbay_first_class.In_fusion_deliberate ->
-      ( Tried_at_each_module Patchbay_first_class.In_fusion_deliberate,
-        Some Patchbay_first_class.In_addon_refresh )
-  | Patchbay_first_class.In_addon_refresh ->
-      (Listed_by_addon, Some (Patchbay_first_class.In_addon_act ""))
-  | Patchbay_first_class.In_addon_act _ ->
-      (Listed_by_addon, Some Patchbay_first_class.In_utility_trigger)
-  | Patchbay_first_class.In_utility_trigger ->
-      ( Tried_at_each_module Patchbay_first_class.In_utility_trigger,
-        Some Patchbay_first_class.In_walk_run )
-  | Patchbay_first_class.In_walk_run ->
-      ( Tried_at_each_module Patchbay_first_class.In_walk_run,
-        Some Patchbay_first_class.In_guest_reply )
-  | Patchbay_first_class.In_guest_reply ->
-      (Tried_at_each_module Patchbay_first_class.In_guest_reply, None)
-
-let in_port_offers =
-  let rec walk acc port =
-    let offer, next = in_port_step port in
-    match next with
-    | None -> List.rev (offer :: acc)
-    | Some port -> walk (offer :: acc) port
-  in
-  walk [] Patchbay_first_class.In_keeper_inbox
-
-(* The smallest quorum the grammar takes: the form is offered where it is. *)
-let least_quorum = Patchbay_first_class.In_group_quorum 1
-
-let in_jack_view (in_jack : Patchbay_first_class.in_jack) =
-  {
-    in_jack;
-    operator_only =
-      Patchbay_first_class.requires_operator_authority_in_port in_jack.port;
-  }
-
-(* No utility and no walk is declared outside a patch, so the grammar is
-   asked with neither. *)
-let in_jacks_at target =
-  List.filter_map
-    (function
-      | Tried_at_each_module port ->
-          Option.map in_jack_view (offered_in_jack target port)
-      | Listed_by_addon | Quorum_form -> None)
-    in_port_offers
-
-let in_jack_forms_at target =
-  List.filter_map
-    (function
-      | Quorum_form ->
-          Option.map
-            (fun (_ : Patchbay_first_class.in_jack) -> Group_quorum target)
-            (offered_in_jack target least_quorum)
-      | Tried_at_each_module _ | Listed_by_addon -> None)
-    in_port_offers
-
-let tool_modules (t : t) =
-  List.map
-    (fun (tool : tool_port_view) -> Patchbay_first_class.Mod_tool tool.tool_name)
-    t.tools
-
-let addon_module (addon : addon_port_view) =
-  Patchbay_first_class.Mod_addon
-    { run_id = addon.run_id; installation_id = addon.installation_id }
-
-let in_jacks_of_addon (addon : addon_port_view) =
-  in_jacks_at (addon_module addon) @ List.map in_jack_view addon.addon_in_jacks
-
-(* [Patchbay_first_class.in_jack_to_string] spells a quorum jack
-   [<module>.in.quorum:<k>]; test_graphql_api reads the form back through
-   [Patchbay_first_class.parse_in_jack] with a number in place of <k>. *)
-let in_jack_form_to_string (Group_quorum target) =
-  Patchbay_first_class.module_addr_to_string target ^ ".in.quorum:<k>"
-
-let in_jack_form_operator_only (Group_quorum (_ : Patchbay_first_class.module_addr)) =
-  Patchbay_first_class.requires_operator_authority_in_port least_quorum
-
-(* ------------------------------------------------------------------------- *)
-(* The jacks of one module, or of every module but the tools                 *)
-(* ------------------------------------------------------------------------- *)
-
-type jacks = {
-  out_jacks : out_jack_view list;
-  in_jacks : in_jack_view list;
-  in_jack_forms : in_jack_form list;
+type refused_addon = {
+  addon_issue : Lane_addon_config.issue;
+  addon_reason : Patchbay_toml.refused_reason;
 }
 
-let is_tool_module : Patchbay_first_class.module_addr -> bool = function
-  | Patchbay_first_class.Mod_tool _ -> true
-  | Patchbay_first_class.Mod_keeper _
-  | Patchbay_first_class.Mod_group _
-  | Patchbay_first_class.Mod_goal _
-  | Patchbay_first_class.Mod_tasks
-  | Patchbay_first_class.Mod_verifier
-  | Patchbay_first_class.Mod_fusion _
-  | Patchbay_first_class.Mod_board _
-  | Patchbay_first_class.Mod_schedule _
-  | Patchbay_first_class.Mod_addon _
-  | Patchbay_first_class.Mod_utility _
-  | Patchbay_first_class.Mod_walk _ ->
-      false
+(* A load issue as a refused file. A reconciliation notice is not one: the
+   load never makes it, and it names no file the load refused. *)
+let addon_issue_reason :
+    Lane_addon_config.issue_kind -> Patchbay_toml.refused_reason option =
+  function
+  | Lane_addon_config.Unreadable -> Some Patchbay_toml.Refused_io_error
+  | Lane_addon_config.Invalid_declaration ->
+      Some Patchbay_toml.Refused_invalid_schema
+  | Lane_addon_config.Duplicate_id -> Some Patchbay_toml.Refused_duplicate_id
+  | Lane_addon_config.Reconciliation_notice -> None
 
-let jacks_except_tools (t : t) =
-  {
-    out_jacks =
-      List.filter
-        (fun (view : out_jack_view) -> not (is_tool_module view.jack.owner))
-        t.out_jacks;
-    in_jacks =
-      List.concat_map in_jacks_at t.modules
-      @ List.concat_map in_jacks_of_addon t.addons;
-    in_jack_forms =
-      List.concat_map in_jack_forms_at
-        (t.modules @ List.map addon_module t.addons);
-  }
-
-let tool_names (t : t) =
-  List.map (fun (tool : tool_port_view) -> tool.tool_name) t.tools
-
-let jacks_at (t : t) target =
-  let same = Patchbay_first_class.equal_module_addr target in
-  let in_jacks =
-    match List.find_opt (fun addon -> same (addon_module addon)) t.addons with
-    | Some addon -> Some (in_jacks_of_addon addon)
-    | None ->
-        if List.exists same t.modules || List.exists same (tool_modules t) then
-          Some (in_jacks_at target)
-        else None
+(* The operator reads every issue. Another reader is not told about an
+   invalid or duplicate file: which add-on it would have been cannot be
+   checked against what the reader may see. It reads the read failures, the
+   issues that leave the load incomplete and so change what [produced] means
+   for every reader. *)
+let refused_addons ~(access : Lane_addon_sources.access)
+    (load : Lane_addon_config.snapshot) =
+  let reads_every_issue =
+    match access with
+    | Lane_addon_sources.Operator_configuration -> true
+    | Lane_addon_sources.Keeper _ | Lane_addon_sources.Unauthenticated -> false
   in
-  Option.map
-    (fun in_jacks ->
-      {
-        out_jacks =
-          List.filter
-            (fun (view : out_jack_view) -> same view.jack.owner)
-            t.out_jacks;
-        in_jacks;
-        in_jack_forms = in_jack_forms_at target;
-      })
-    in_jacks
+  load.issues
+  |> List.filter (fun (issue : Lane_addon_config.issue) ->
+         reads_every_issue
+         ||
+         match issue.kind with
+         | Lane_addon_config.Unreadable -> true
+         | Lane_addon_config.Invalid_declaration
+         | Lane_addon_config.Duplicate_id
+         | Lane_addon_config.Reconciliation_notice ->
+             false)
+  |> List.filter_map (fun (issue : Lane_addon_config.issue) ->
+         Option.map
+           (fun addon_reason -> { addon_issue = issue; addon_reason })
+           (addon_issue_reason issue.kind))

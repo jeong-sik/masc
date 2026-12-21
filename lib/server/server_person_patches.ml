@@ -4,6 +4,7 @@ module R = Login_routes
 module T = Patchbay_toml
 module Store = Patchbay_patch_store
 module Offered = Patchbay_offered_jacks
+module In_jacks = Patchbay_offered_in_jacks
 
 let error status message = R.json status [ "error", `String message ]
 
@@ -66,22 +67,26 @@ let patch_json ~base_path ~trusted ~writer (doc : T.patch_doc) =
 ;;
 
 (* A refused file by its id or file name. A refused directory is named by
-   the folder, never by its host path; no detail is given, since a detail
-   can name host paths. *)
+   its folder [dir], never by its host path; no detail is given, since a
+   detail can name host paths. *)
+let refused_name ~dir (reason : T.refused_reason) id_or_file =
+  match reason with
+  | T.Refused_dir_error -> dir
+  | T.Refused_invalid_filename
+  | T.Refused_io_error
+  | T.Refused_not_regular_file
+  | T.Refused_invalid_toml
+  | T.Refused_invalid_schema
+  | T.Refused_invalid_graph
+  | T.Refused_walk_law
+  | T.Refused_duplicate_id -> id_or_file
+;;
+
 let refused_json (refused : T.refused_patch) =
-  let patch =
-    match refused.T.reason with
-    | T.Refused_dir_error -> "patches"
-    | T.Refused_invalid_filename
-    | T.Refused_io_error
-    | T.Refused_not_regular_file
-    | T.Refused_invalid_toml
-    | T.Refused_invalid_schema
-    | T.Refused_invalid_graph
-    | T.Refused_walk_law
-    | T.Refused_duplicate_id -> refused.T.id_or_file
-  in
-  `Assoc [ "patch", `String patch; "reason", `String (T.refused_reason_to_string refused.T.reason) ]
+  `Assoc
+    [ "patch", `String (refused_name ~dir:"patches" refused.T.reason refused.T.id_or_file)
+    ; "reason", `String (T.refused_reason_to_string refused.T.reason)
+    ]
 ;;
 
 let list ~base_path ~trusted who =
@@ -172,52 +177,82 @@ let out_jack_json (view : Offered.out_jack_view) =
     ]
 ;;
 
-let in_jack_json (view : Offered.in_jack_view) =
+let in_jack_json (view : In_jacks.in_jack_view) =
   `Assoc
-    [ "jack", `String (Patchbay_first_class.in_jack_to_string view.Offered.in_jack)
-    ; "operator_only", `Bool view.Offered.operator_only
+    [ "jack", `String (Patchbay_first_class.in_jack_to_string view.In_jacks.in_jack)
+    ; "operator_only", `Bool view.In_jacks.operator_only
     ]
 ;;
 
 let in_jack_form_json form =
   `Assoc
-    [ "form", `String (Offered.in_jack_form_to_string form)
-    ; "operator_only", `Bool (Offered.in_jack_form_operator_only form)
+    [ "form", `String (In_jacks.in_jack_form_to_string form)
+    ; "operator_only", `Bool (In_jacks.in_jack_form_operator_only form)
     ]
 ;;
 
-let jacks_fields (jacks : Offered.jacks) =
-  [ "out_jacks", `List (List.map out_jack_json jacks.Offered.out_jacks)
-  ; "in_jacks", `List (List.map in_jack_json jacks.Offered.in_jacks)
-  ; "in_jack_forms", `List (List.map in_jack_form_json jacks.Offered.in_jack_forms)
+let jacks_fields (jacks : In_jacks.jacks) =
+  [ "out_jacks", `List (List.map out_jack_json jacks.In_jacks.out_jacks)
+  ; "in_jacks", `List (List.map in_jack_json jacks.In_jacks.in_jacks)
+  ; "in_jack_forms", `List (List.map in_jack_form_json jacks.In_jacks.in_jack_forms)
   ]
 ;;
 
+(* A group file the reading refused, as [refused_json] shows a patch. *)
+let refused_group_json (refused : Offered.refused_file) =
+  `Assoc
+    [ "id_or_file", `String (refused_name ~dir:"groups" refused.Offered.reason refused.Offered.id_or_file)
+    ; "reason", `String (T.refused_reason_to_string refused.Offered.reason)
+    ]
+;;
+
+(* An add-on issue by the add-on's id, or by the name of its file, never by
+   the host path. No detail is given, since a detail can name host paths. *)
+let refused_addon_json (refused : Offered.refused_addon) =
+  let issue = refused.Offered.addon_issue in
+  let id_or_file =
+    match issue.Lane_addon_config.id with
+    | Some id -> id
+    | None -> Filename.basename issue.Lane_addon_config.source_path
+  in
+  `Assoc
+    [ "id_or_file", `String id_or_file
+    ; "reason", `String (T.refused_reason_to_string refused.Offered.addon_reason)
+    ]
+;;
+
 let jacks ~base_path who ~module_ =
+  let config = Workspace.default_config base_path in
+  let access = Patchbay_caller.read_access who in
   (* The reading GraphQL [patchbay] makes for the same access. *)
   let offer () =
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        Offered.load
-          ~config:(Workspace.default_config base_path)
-          ~access:(Patchbay_caller.read_access who))
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () -> Offered.load ~config ~access)
   in
   match module_ with
   | None ->
     let offer = offer () in
     R.json
       R.Ok_200
-      (jacks_fields (Offered.jacks_except_tools offer)
-       @ [ "tools", `List (List.map (fun name -> `String name) (Offered.tool_names offer)) ])
+      (jacks_fields (In_jacks.jacks_except_tools offer)
+       @ [ "tools", `List (List.map (fun name -> `String name) (In_jacks.tool_names offer))
+         ; ( "refused_groups"
+           , `List
+               (List.map
+                  refused_group_json
+                  (Offered.refused_groups ~config_root:(Store.config_root_of config) offer.Offered.group_scan)) )
+         ; ( "refused_addons"
+           , `List (List.map refused_addon_json (Offered.refused_addons ~access offer.Offered.addon_config)) )
+         ])
   | Some raw ->
     (match Patchbay_first_class.parse_module_addr raw with
      | Error reason -> error R.Bad_request_400 reason
      | Ok target ->
-       (match Offered.jacks_at (offer ()) target with
+       (match In_jacks.jacks_at (offer ()) target with
         | Some jacks -> R.json R.Ok_200 (jacks_fields jacks)
         | None ->
           error
             R.Not_found_404
             (Printf.sprintf
-               "module '%s' offers no jack outside a patch"
+               "module '%s' offers no jack outside a patch; the answer without module lists the files the server does not read"
                (Patchbay_first_class.module_addr_to_string target))))
 ;;

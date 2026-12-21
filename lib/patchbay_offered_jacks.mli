@@ -3,7 +3,8 @@
 
     GraphQL [patchbay] ({!Graphql_patchbay}) and the person's MCP tool
     [masc_my_patch_jacks] ({!Server_person_patches}) both call {!load} with the
-    reader's access, so both name the same out jacks. Each jack is built and
+    reader's access, so both name the same out jacks. The in jacks are named
+    from the load by {!Patchbay_offered_in_jacks}. Each jack is built and
     checked by the grammar a save uses ({!Patchbay_first_class}), so a jack
     the grammar refuses is not offered. *)
 
@@ -99,6 +100,14 @@ val load_available_tools :
     with the jacks the grammar takes. The registered part is kept while the
     tool registry publishes the same tools. *)
 
+val offered_in_jack :
+  Patchbay_first_class.module_addr ->
+  Patchbay_first_class.in_port ->
+  Patchbay_first_class.in_jack option
+(** The jack of [target] on [port], or [None] when the grammar refuses it
+    ({!Patchbay_first_class.validate_in_jack}, with no utility and no walk
+    declared). *)
+
 type visible_declarations
 (** The add-on declarations a reader's access lets it read. *)
 
@@ -143,7 +152,6 @@ val fusion_profiles :
 type t = {
   addon_config : Lane_addon_config.snapshot;
       (** With the issues of the declarations that could not be read. *)
-  visible : visible_declarations;
   installed : Patchbay_jack_rings.installed_addon list;
   keeper_profiles : Keeper_types_profile.keeper_profile_snapshot;
   configured_keepers : string list;
@@ -168,45 +176,32 @@ val load : config:Workspace_utils.config -> access:Lane_addon_sources.access -> 
     their jacks. The add-ons, and so their jacks and tools, are those
     [access] may see. *)
 
-type in_jack_view = {
-  in_jack : Patchbay_first_class.in_jack;
-  operator_only : bool;
-      (** {!Patchbay_first_class.requires_operator_authority_in_port}: only a
-          patch with operator authority saves a cable into it. *)
+(** A file the reading refused, by its id or file name. [detail] can name
+    host paths. *)
+type refused_file = {
+  id_or_file : string;
+  reason : Patchbay_toml.refused_reason;
+  detail : string;
 }
 
-(** An in port that takes a number the writer picks. *)
-type in_jack_form =
-  | Group_quorum of Patchbay_first_class.module_addr
-      (** [<group>.in.quorum:<k>]: the event goes to [k] members of the
-          group, [k] at least 1. *)
+val refused_groups :
+  config_root:string -> Keeper_group_config.directory_scan -> refused_file list
+(** The groups folder when it cannot be read, named by its host path; then
+    each [.toml] file whose name is not a group id; then each group file
+    that does not read, by its id, in the order of the scan. *)
 
-val in_jack_form_to_string : in_jack_form -> string
-(** The form as a cable names it, with [<k>] for the number, e.g.
-    ["group:review.in.quorum:<k>"]. *)
-
-val in_jack_form_operator_only : in_jack_form -> bool
-
-(** The jacks a cable may name at one module, or at many. *)
-type jacks = {
-  out_jacks : out_jack_view list;
-  in_jacks : in_jack_view list;
-      (** Every in jack that takes no number. For a module, the ports without
-          a parameter the grammar takes there, with no utility and no walk
-          declared. An add-on's [refresh] and [act:<action>] are not asked:
-          they are its [addon_in_jacks], after its other ports. *)
-  in_jack_forms : in_jack_form list;
-      (** The modules that take a quorum, as forms. *)
+(** An add-on declaration issue as a refused file. *)
+type refused_addon = {
+  addon_issue : Lane_addon_config.issue;
+      (** [id] is [None] when the issue names no add-on. [source_path] is
+          the host path of the declaration file. *)
+  addon_reason : Patchbay_toml.refused_reason;
 }
 
-val jacks_except_tools : t -> jacks
-(** The jacks of [modules] and of the add-ons, in that order. A tool module
-    has no in jack and at most four out jacks, so a reader asks for one tool
-    by name ({!jacks_at}); {!tool_names} lists them. *)
-
-val tool_names : t -> string list
-(** The tools of [tools], by name. *)
-
-val jacks_at : t -> Patchbay_first_class.module_addr -> jacks option
-(** The jacks of one module of [modules], [tools] or [addons]. [None] when
-    the reading offers no such module. *)
+val refused_addons :
+  access:Lane_addon_sources.access -> Lane_addon_config.snapshot -> refused_addon list
+(** What the declaration load refused or could not read. The operator reads
+    every issue but a reconciliation notice, which names no refused file.
+    Another reader reads only the files that could not be read: which add-on
+    an invalid or duplicate file would have been cannot be checked against
+    what that reader may see. *)

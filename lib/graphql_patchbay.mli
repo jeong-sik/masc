@@ -12,7 +12,9 @@
     - [<config_root>/lane-addons/*.toml] (declarative read-only; never starts
       workers), the MCP tool names, the Keeper profiles and the goals via
       {!Patchbay_offered_jacks.load}, which names the jacks outside a patch.
-      The person's MCP tool [masc_my_patch_jacks] offers the same jacks.
+      The person's MCP tool [masc_my_patch_jacks] offers the same out jacks
+      and refused group and add-on files for the same access; an Admin's
+      browser reads as the operator, a PAT never does.
 
     Every GraphQL enum exposed here is a payload-free closed sum annotated with
     [[@@deriving enumerate]] because [graphql] 0.14.0 compares enum values by

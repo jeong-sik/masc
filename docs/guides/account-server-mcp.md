@@ -274,24 +274,36 @@ document, the same document the Patchbay screen edits.
   `toml`, and save it with that revision. Without `expected_revision`, a save
   replaces what is stored.
 - **The jacks you can wire.** `masc_my_patch_jacks` lists the jacks a cable
-  may name outside a patch. Each of `out_jacks` has its `jack`, to put in a
-  cable's `from`, and `produced`: whether something sends on it. They are
-  the out jacks the Patchbay screen offers you. Each of `in_jacks` has its
-  `jack`, to put in a cable's `to`, and `operator_only`: only an operator's
+  may name outside a patch, as your token may read them. Each of
+  `out_jacks` has its `jack`, to put in a cable's `from`, and `produced`:
+  whether something sends on it. Each of `in_jacks` is a jack a module
+  takes, to put in a cable's `to`, with `operator_only`: only an operator's
   patch may name it, so a save of yours that does is refused.
   `in_jack_forms` lists the in ports that take a number, such as
   `group:<id>.in.quorum:<k>`: write the number of group members that get the
   event in place of `<k>`, at least 1.
+- **What the list does not promise.** A save still checks the cable as a
+  whole: `route_owner` needs a task the event points at, and a schedule's
+  output goes only to a Keeper's inbox. An add-on's jacks are listed while
+  the add-on is turned off too. Utilities and walks are declared inside a
+  patch, so no jack of theirs is listed.
+- **What your token reads.** A token never reads as the operator, so it
+  reads no Fusion profile and only the add-ons it may see. An Admin's
+  Patchbay screen reads as the operator and shows more jacks than the
+  Admin's token lists.
 - **One module at a time.** Without `module`, the lists hold every module
   but the tools, and `tools` holds the name of each tool. A tool has four
   out jacks, and the server has a few hundred tools, so listing them all
   would make every answer tens of kilobytes. Give `module`, such as
   `tool:<name>` or `group:<id>`, and the lists hold that module alone. An
   address the grammar refuses, or a module you are offered no jack of, is
-  an error with the reason. The add-ons, their tools and the Fusion
-  profiles are the ones your token may see; a token reads no Fusion
-  profile, since only the operator does. Utilities and walks are declared
-  inside a patch, so no jack of theirs is listed.
+  an error with the reason.
+- **Files the server does not read.** Without `module`, `refused_groups`
+  and `refused_addons` list the group and add-on files the server does not
+  read, each with `id_or_file` and `reason`, without the detail. A group
+  folder that cannot be read is `groups`; an add-on file that names no
+  add-on is shown by its file name. A `group:<id>` listed there offers no
+  jack until its file reads.
 - **Deleting.** `masc_my_patch_delete` deletes your own patch or a shared
   one. The operator may delete any patch.
 - **Refusals.** A save the patch grammar or the walk laws refuse answers its

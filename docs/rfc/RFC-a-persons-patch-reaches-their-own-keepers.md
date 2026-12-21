@@ -274,27 +274,39 @@ Definition admission {U} (same : U -> U -> bool) (standing_of : U -> standing)
   `expected_revision` 을 안 보내면 저장된 것을 덮어쓴다. `create_only` 와 같이 보내면 거절한다. GraphQL `savePatch` 는 revision 을 받지 않는다.
 - `with_body` 는 글자 인자만 받는다. `create_only` 는 bool 해석을 따로 둔다(`with_flag`). 빠지면 거짓이다.
 - 잭 목록은 `Patchbay_offered_jacks.load` 가 정한다. GraphQL `patchbay` 스냅샷도 이 함수를 부른다.
-  둘 다 `Patchbay_caller.read_access` 의 접근 값으로 부른다. 그래서 같은 사람은 같은 out 잭을 읽는다.
+  둘 다 `Patchbay_caller.read_access` 의 접근 값으로 부른다. 그래서 접근 값이 같으면 같은 out 잭을 읽는다.
+  Admin 의 브라우저는 운영자로 읽고, PAT 는 운영자로 읽지 못한다.
+  그래서 Admin 의 화면에는 Fusion 과 운영자만 보는 Add-on 이 더 나온다.
   MCP 길은 `load` 를 IO 풀에서 부른다(`Domain_pool_ref.submit_io_or_inline`). 패치 읽기·저장·지우기와 같다.
 - 잭 목록은 `masc_my_patches` 에 싣지 않고 따로 둔다. 까닭은 답 크기다.
   도구 하나에 out 잭이 넷이다. 도구 247개의 out 잭만 약 61 KB(약 1만 5천 토큰)다.
   한 답에 실으면 패치만 읽으려는 호출도 그만큼 받는다.
 - `module` 이 없으면 도구를 뺀 모듈의 잭을 준다. 도구는 `tools` 에 이름만 준다.
   도구의 잭은 `module` 에 `tool:<이름>` 을 넣어 하나씩 묻는다.
+- `module` 이 없는 답에는 `refused_groups`·`refused_addons` 도 있다. 서버가 읽지 못한 그룹·Add-on 파일이다.
+  줄마다 `id_or_file` 과 `reason` 만 준다. `refused_patches` 처럼 detail 은 뺀다.
+  폴더를 못 읽으면 `groups` 로 적는다. id 가 없는 Add-on 은 호스트 경로 대신 파일 이름으로 적는다.
+  GraphQL 과 같은 함수(`Patchbay_offered_jacks.refused_groups`·`refused_addons`)로 고른다.
+  그래서 깨진 `group:x` 와 없는 `group:x` 를 가를 수 있다.
 - `module` 은 `Patchbay_first_class.parse_module_addr` 로 읽는다.
-  모듈을 고르는 일은 `Patchbay_offered_jacks.jacks_at` 이 한다. `module_addr` 값을 `equal_module_addr` 로 견준다.
+  모듈을 고르는 일은 `Patchbay_offered_in_jacks.jacks_at` 이 한다. `module_addr` 값을 `equal_module_addr` 로 견준다.
 - `out_jacks` 는 케이블의 `from` 에 쓰는 잭이다. 줄마다 `jack` 과 `produced` 가 있다.
   `produced` 는 패치 밖에서 그 잭으로 무언가 보내는지다.
-- `in_jacks` 는 케이블의 `to` 에 쓰는 잭이다. 스냅샷에는 이 목록이 없어서 새로 만든다.
+- `in_jacks` 는 모듈이 받는 잭이다. 케이블의 `to` 에 쓴다. 스냅샷에는 이 목록이 없어서 새로 만든다.
   패치 밖 모듈마다 매개변수 없는 in 포트를 문법(`validate_in_jack`)에 하나씩 묻는다. 문법이 받는 잭만 남긴다.
   유틸리티와 walk 는 패치 안에서만 선언되므로 묻지 않는다.
+  저장은 케이블 규칙을 따로 본다. `route_owner` 는 이벤트가 가리키는 task 가 있어야 하고, 일정 출력은 Keeper inbox 로만 간다.
+- 꺼진 Add-on 의 잭도 목록에 나온다.
 - Add-on 의 `refresh`·`act:<action>` 은 Add-on 보기가 고른 것을 쓴다.
   Add-on 보기는 `webhook` 패키지에 `refresh` 를 내지 않는다. 문법에만 물으면 그 잭이 나온다.
 - `in_jacks` 의 줄마다 `operator_only` 가 있다. 참이면 운영자 패치만 그 잭으로 케이블을 낸다.
   값은 `requires_operator_authority_in_port` 가 정한다.
 - 수를 받는 in 포트는 `in_jack_forms` 에 꼴로 준다. 지금은 `group:<id>.in.quorum:<k>` 하나다.
-- in 포트를 고르는 함수는 `in_port` 생성자마다 갈래가 하나 있고 와일드카드가 없다.
-  생성자가 늘면 그 함수가 컴파일되지 않는다. 손으로 쓴 포트 목록은 새 생성자를 말없이 빠뜨린다.
+- in 포트는 매개변수 없는 종류 타입 `in_port_kind` 로 고른다. 목록은 `[@@deriving enumerate]` 가 만든다.
+  `kind_of_in_port` 는 `in_port` 생성자마다 갈래가 있고 와일드카드가 없다.
+  그래서 생성자가 늘면 종류를 더하기 전까지 컴파일되지 않는다. 종류를 더하면 목록에 저절로 들어간다.
+  종류마다 할 일(`offer_of_kind`)도 와일드카드 없는 match 라서, 새 종류는 할 일을 정해야 컴파일된다.
+  ppx_enumerate 는 목록 순서를 약속하지 않는다. 그래서 답의 in 잭은 `compare_in_port` 순서로 정렬한다.
 - 자기 Keeper 는 `masc_my_keepers` 가 주는 `engine_name` 으로 `keeper:<engine_name>` 이 된다.
 - 거절은 `isError: true` 와 `{"error": <문장>}` 으로 돌려준다. 잘못된 잭 이름은 검증 문장이 그대로 간다.
   문법·walk 법칙 거절은 400, 권한 거절은 403, `create_only` 인데 id 가 있거나 `expected_revision` 이 저장된 것과 다르면 409,
@@ -378,7 +390,8 @@ L2a 를 처음 순서(L3)에서 L2b 아래로 내렸다. 처음 순서대로 L2b
   그룹과 Keeper 가 있으면 그 in 잭과 `quorum:<k>` 꼴이 나온다. 꼴의 `<k>` 에 수를 넣으면 문법이 읽는다.
   `module` 없는 `masc_my_patch_jacks` 가 `domain:tasks.out.task_submitted`, 그룹의 in 잭과 quorum 꼴, 도구 이름을 낸다.
   도구의 잭은 내지 않는다. `module` 로 도구 하나는 out 잭 넷만, 그룹 하나는 그 in 잭만 읽는다.
-  못 읽는 주소와 없는 그룹은 거절된다. `masc_my_patches` 의 답은 L4b 그대로다.
+  못 읽는 주소와 없는 그룹은 거절된다. 깨진 그룹 파일은 `refused_groups` 에 나오고, 그 그룹을 물으면 거절된다.
+  `masc_my_patches` 의 답은 L4b 그대로다.
 - **L5:** 브라우저에서 Member 로 남의 패치를 열어 보기 모드인지 본다. 스크린샷은 PR 본문에 둔다.
 
 ## 7. 열린 결정
@@ -409,5 +422,7 @@ L2a 를 처음 순서(L3)에서 L2b 아래로 내렸다. 처음 순서대로 L2b
   in 잭 목록은 스냅샷에 없어서 문법에 묻는 방식으로 새로 만들었다(2.5).
 - 2026-12-22: 사용자 결정으로 잭 목록을 `masc_my_patches` 에서 떼어 `masc_my_patch_jacks` 로 옮겼다.
   도구 247개의 out 잭만 약 61 KB 라서, 패치만 읽는 호출도 그만큼 받았다.
+- 2026-12-22: 독립 리뷰를 반영했다. 잭 목록 답에 읽지 못한 그룹·Add-on 파일을 싣는다.
+  in 포트 목록은 종류 타입과 ppx_enumerate 로 만든다. in 잭 계산은 `Patchbay_offered_in_jacks` 로 나눴다.
 - 2026-12-22: 독립 리뷰 뒤 L4b 에 둘을 더했다. 정의가 없는 Keeper 로 가는 케이블을 저장하면 성공만 말하고 배달되지 않았다.
   그래서 `undelivered_cables` 를 싣는다. 두 세션이 같은 패치를 고치면 나중 저장이 앞 저장을 조용히 덮었다. 그래서 `revision` 과 `expected_revision` 을 둔다.

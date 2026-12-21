@@ -46,11 +46,13 @@ val delete : base_path:string -> Auth_gate.authenticated -> patch_id:string -> L
 
 (** The jacks a cable may name outside a patch, as GraphQL [patchbay] offers
     them to the same access ({!Patchbay_caller.read_access},
-    {!Patchbay_offered_jacks}): each out jack with whether something sends
-    on it, each in jack with whether only a patch with operator authority
-    may name it, and each in port that takes a number as a form. Without
-    [module_], the jacks of every module but the tools, and the tools by
-    name. With it, the jacks of that module. A refusal answers 400 for an
-    address the grammar refuses and 404 for a module the reading does not
-    offer. *)
+    {!Patchbay_offered_jacks}, {!Patchbay_offered_in_jacks}): each out jack
+    with whether something sends on it, each in jack with whether only a
+    patch with operator authority may name it, and each in port that takes
+    a number as a form. Without [module_], the jacks of every module but the
+    tools, the tools by name, and the group and add-on files the reading
+    refused, by id or file name and reason, as GraphQL lists them for that
+    access, without the detail. With [module_], the jacks of that module. A
+    refusal answers 400 for an address the grammar refuses and 404 for a
+    module the reading does not offer. *)
 val jacks : base_path:string -> Auth_gate.authenticated -> module_:string option -> Login_routes.answer

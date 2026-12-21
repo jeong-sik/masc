@@ -366,7 +366,9 @@ let test_emoji_list_request_and_answers () =
   List.iter
     (fun body ->
        match read body with
-       | Error (R.Other _) -> ()
+       | Error (R.Other detail) ->
+         check bool "bad emoji name omitted from diagnostics" false
+           (String_util.string_contains_substring ~needle:"bowtie" detail)
        | Error e -> failf "expected Other, got %a" R.pp_error e
        | Ok _ -> failf "%s read as a list" body)
     [ {|{"ok":true}|}; {|{"ok":true,"emoji":{"bowtie":1}}|} ]
@@ -902,6 +904,7 @@ let test_upload_receipts_cover_exactly_the_reservations () =
     [ [], []; [ "F1" ], [ "F2" ]; [ "F1" ], requested
     ; requested, [ "F2" ]; requested, [ "F2"; "F2" ]; requested, [ "F2"; "F3" ]
     ; [ "F1"; "F1" ], [ "F1"; "F1" ]; [ " " ], [ " " ]; [ "F1 " ], [ "F1 " ]
+    ; [ "\u{3000}" ], [ "\u{3000}" ]; [ "F2\u{a0}" ], [ "F2\u{a0}" ]
     ]
 
 let test_ambiguous_slack_responses () =
@@ -924,6 +927,8 @@ let test_ambiguous_slack_responses () =
     [ {|{"error":"already_reacted"}|}; {|{"ok":null,"error":"stopped_by_user"}|}
     ; {|{"ok":"false","error":"ratelimited"}|}; {|{"ok":false,"error":" "}|}
     ; {|{"ok":false,"error":"ratelimited "}|}; {|{"ok":false}|}
+    ; {|{"ok":false,"error":"fatal_error\u00a0"}|}; {|{"ok":false,"error":"\u3000"}|}
+    ; {|{"ok":false,"error":"\u0000"}|}; {|{"ok":false,"error":"\u007f"}|}
     ; {|{"ok":true,"ts":"1.2","error":"invalid_blocks"}|}
     ; {|{"ok":true,"private-data":1,"private-data":2}|}; "private-data"
     ; "{\"ok\":false,\"error\":\"invalid_blocks\",\"x\":\"\255\"}"
@@ -931,9 +936,12 @@ let test_ambiguous_slack_responses () =
   (match S.parse_response (response {|{"ok":false,"error":"stopped_by_user"}|}) with
    | Error S.Stopped_by_user -> ()
    | Ok _ | Error _ -> fail "an explicit stop is authoritative");
-  (match R.parse_post_response ~status:200 ~body:{|{"ok":true,"ts":" "}|} with
-   | Error (R.Other _) -> ()
-   | Ok _ | Error _ -> fail "blank timestamp");
+  List.iter (fun body ->
+    match R.parse_post_response ~status:200 ~body with
+    | Error (R.Other _) -> ()
+    | Ok _ | Error _ -> fail "blank timestamp")
+    [ {|{"ok":true,"ts":" "}|}; {|{"ok":true,"ts":"\u3000"}|}
+    ; {|{"ok":true,"ts":"23.1\u00a0"}|} ];
   let error = R.Http_status { code = 502; body = "private-data" } in
   check string "status only" "http 502" (Format.asprintf "%a" R.pp_error error)
 

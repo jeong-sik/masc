@@ -289,7 +289,8 @@ type KeeperRosterPage {
 - `keepers` 를 제자리에서 `[Keeper!]!` 로 바꾸지 않는다. TUI(`keepers_roster_graphql_query.ml`)와 Dashboard(`keepers-api.ts`, `pulse-data.ts`, `keeper-roster-names.ts`)의 query 가 `... on KeeperRosterReady` 로 이 필드를 고르기 때문이다. §3.6 의 순서를 따른다.
 - 행은 서버의 타입 있는 레코드에서 나온다. REST JSON 과 GraphQL 이 그 레코드를 읽는다. `roster_row_of_json` 은 지운다. 모르는 값은 기본값이 아니라 `KeeperRosterUnreadable` 이나 오류다.
 - 권한은 `keepers` 와 같다(`CanBroadcast`). 진행 중인 턴은 위 결정대로 `reads_keeper` 를 따로 받는다.
-  - `activeTurn` 은 `keeperTurns` 의 union 을 그대로 쓰고 `KeeperTurnRefused` 멤버만 더한다. `keeperTurns` 는 거절된 Keeper 를 빼므로 이 멤버를 내지 않는다.
+  - `activeTurn` 은 `keeperTurns` 의 union 을 그대로 쓴다. 이 union 에 `KeeperTurnRefused` 멤버를 더한다. `keeperTurns` 는 거절된 Keeper 를 빼므로 이 멤버를 내지 않는다.
+  - 나머지 두 멤버에는 `waitingErrors` 를 더한다. `waiting` 을 읽지 못한 까닭이다. `keeperTurns` 는 이 까닭을 목록 전체에 한 번 적지만, `activeTurn` 하나만 읽는 쪽은 그 목록을 보지 못한다.
   - 턴 census 는 한 요청의 페이지 하나나 `node(id:)` 하나가 많아야 한 번 읽는다. `activeTurn` 을 고르지 않으면 읽지 않고, 로스터 캐시에 두지 않는다. 요청 단위 값 공유(부모 RFC §3.7)가 생기면 그리로 옮긴다.
 - `chatControlToken` 은 §6 의 1번이다.
 

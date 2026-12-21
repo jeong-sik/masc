@@ -619,11 +619,11 @@ end
 
 module KeeperSlackGuests = struct
   let history_exchanges_env_key = "MASC_SLACK_GUESTS_HISTORY_EXCHANGES"
-  let history_exchanges_toml_key = "slack_guests.history_exchanges"
+  let history_exchanges_toml_key = Runtime_toml_namespace.path Slack_guests "history_exchanges"
   let history_bytes_env_key = "MASC_SLACK_GUESTS_HISTORY_BYTES"
-  let history_bytes_toml_key = "slack_guests.history_bytes"
+  let history_bytes_toml_key = Runtime_toml_namespace.path Slack_guests "history_bytes"
   let max_concurrent_walks_env_key = "MASC_SLACK_GUESTS_MAX_CONCURRENT_WALKS"
-  let max_concurrent_walks_toml_key = "slack_guests.max_concurrent_walks"
+  let max_concurrent_walks_toml_key = Runtime_toml_namespace.path Slack_guests "max_concurrent_walks"
   let value_floor = 1
 
   let at_least_floor ~toml_key env_key =

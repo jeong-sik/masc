@@ -309,7 +309,7 @@ val send_question :
 val send_document :
   ?on_file_post:(string Connector_laws.upload_status -> unit) ->
   authorize:(unit -> bool) ->
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   Discord_rest_client.document -> (string, send_error) result
 (** Send an approved presentation using the current bot. *)
 
@@ -350,7 +350,7 @@ val preflight_files :
 val send_files :
   ?on_file_post:(string Connector_laws.upload_status -> unit) ->
   authorize:(unit -> bool) ->
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   channel_id:string ->
   content:string ->
   ?reply_to_message_id:string ->
@@ -364,8 +364,8 @@ val send_files :
     files ({!Discord_rest_client.prepare_files}) and earlier chunks are plain
     messages, which [on_posted] hears about as in {!send_message}. Returns the
     id of the message that carries the files. A failure
-    after an earlier chunk was sent returns [Partially_posted]. [clock] as in
-    {!send_message}, except that the upload itself has no request timeout. *)
+    after an earlier chunk was sent returns [Partially_posted]. The final
+    chunk uses the Discord file upload timeout. *)
 
 (** How a post that sends its text before its voice message failed. *)
 type post_error =
@@ -384,7 +384,7 @@ val pp_post_error : Format.formatter -> post_error -> unit
 val send_voice_message :
   ?on_file_post:(string Connector_laws.upload_status -> unit) ->
   authorize:(unit -> bool) ->
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   channel_id:string ->
   content:string ->
   ?reply_to_message_id:string ->

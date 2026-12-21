@@ -487,12 +487,13 @@ val prepare_document :
 
 val post_document :
   ?on_post:(string Connector_laws.upload_status -> unit) ->
-  authorize:(unit -> bool) -> ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  authorize:(unit -> bool) -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   token:string -> document -> (string, error) result
 (** One JSON or multipart POST. [on_post] tracks the current request
     after authorization and after each response, including a 429 before
     the retry wait. It must not yield. The same request may be retried after an
-    explicit rate-limit response, subject to fresh authorization. *)
+    explicit rate-limit response, subject to fresh authorization.
+    Each attempt uses {!document_timeout_sec}. *)
 
 val preflight_files :
   ?content:string -> ?reply_to_message_id:string ->
@@ -509,13 +510,13 @@ val prepare_files :
 (** Assemble one upload before sending its preceding text. *)
 
 val post_prepared_files :
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> ?timeout_sec:float ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> ?timeout_sec:float ->
   token:string -> document -> (string, error) result
 (** One attempt. The caller controls authorization and pacing, including
     reuse of the prepared body on a 429. *)
 
 val send_files :
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
   channel_id:string ->
@@ -537,8 +538,8 @@ val send_files :
 
     Discord enforces the per-file size limit, which depends on the server's
     boost tier, and answers an oversized file with a typed {!error}; this
-    client does not guess the limit. [timeout_sec] bounds the request only
-    when [clock] is given, as for every call here.
+    client does not guess the limit. [timeout_sec] overrides
+    [discord_files.upload_timeout_sec] for this one request.
 
     Returns the created message id on [Ok]. *)
 
@@ -570,7 +571,7 @@ val prepare_voice_message :
 (** Assemble the stand-alone voice message before sending its caption. *)
 
 val send_voice_message :
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
   channel_id:string ->
@@ -711,6 +712,10 @@ type upload_build_error =
   | Boundary_in_payload
     (** The boundary's delimiter ["--" ^ boundary] occurs inside the JSON
         payload or a file, where it would end the part early. *)
+
+val document_timeout_sec : ?timeout_sec:float -> document -> (float, error) result
+(** Positive finite per-attempt deadline. Multipart documents use the
+    runtime file upload timeout, JSON uses the HTTP request timeout. *)
 
 val build_document_request :
   token:string -> document -> string * (string * string) list * string

@@ -1415,11 +1415,22 @@ module Make (Gate : GATE) = struct
         let module Channel = Channel_gate_discord_state in
         let clock = Eio_context.get_clock_opt () in
         let single result = Result.map_error (fun e -> Channel.Send_failed e) result in
+        (* An upload may have a caption. Check the clock before the first
+           write so an unavailable runtime cannot leave only the caption. *)
+        let timed send =
+          match clock with
+          | Some clock -> send clock
+          | None ->
+            let reason = Discord_rest_client.Request_refused "Discord request clock unavailable" in
+            Error (Channel.Send_failed (Channel.Rest_error reason))
+        in
         match delivery, discord_send with
         | Presentation (request, _), _ ->
           (match discord_document_send with
            | Some send -> single (send ~on_file_post request)
-           | None -> single (Channel.send_document ~on_file_post ~authorize ?clock request))
+           | None ->
+             timed (fun clock ->
+               single (Channel.send_document ~on_file_post ~authorize ~clock request)))
         | Ordinary (content, attachments), Some send ->
           send ~channel_id ~content ~reply_to_message_id ~mention_user_ids ~attachments
             ~on_posted ~on_file_post
@@ -1431,11 +1442,13 @@ module Make (Gate : GATE) = struct
               Channel.send_message ~authorize ?clock ~channel_id ~content
                 ?reply_to_message_id ~mention_user_ids ~on_posted ())
         | Ordinary (content, Some (Channel.Uploads (first, rest))), None ->
-          Channel.send_files ~on_file_post ~authorize ?clock ~channel_id ~content
-            ?reply_to_message_id ~mention_user_ids ~on_posted ~files:(first, rest) () |> single
+          timed (fun clock ->
+            Channel.send_files ~on_file_post ~authorize ~clock ~channel_id ~content
+              ?reply_to_message_id ~mention_user_ids ~on_posted ~files:(first, rest) () |> single)
         | Ordinary (content, Some (Channel.Voice clip)), None ->
-          Channel.send_voice_message ~on_file_post ~authorize ?clock ~channel_id ~content
-            ?reply_to_message_id ~mention_user_ids ~on_posted ~clip ()
+          timed (fun clock ->
+            Channel.send_voice_message ~on_file_post ~authorize ~clock ~channel_id ~content
+              ?reply_to_message_id ~mention_user_ids ~on_posted ~clip ())
       in
       (match send_result with
        | Error (Channel_gate_discord_state.Send_failed send_error) ->

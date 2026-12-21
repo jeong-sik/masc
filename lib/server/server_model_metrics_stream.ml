@@ -68,17 +68,25 @@ let aggregate_cache : (string * int * int, cached_aggregate) Hashtbl.t =
 
 (* Streams that wake on one write ask for the same answer at the same moment.
    The first computes it on a pool worker; the others wait here as fibers and
-   find it in the cache. A caller that already holds a worker does not wait,
-   because the job it would wait for may need that worker. *)
-let aggregate_gate = Cross_context_mutex.create ()
+   find it in the cache. Each lane has a gate of its own because each has a
+   pool of its own: a dashboard read never waits for background work that is
+   queued on the shared pool. A caller that already holds a worker does not
+   wait, because the job it would wait for may need that worker. *)
+let read_gate = Cross_context_mutex.create ()
+let background_gate = Cross_context_mutex.create ()
 
 let one_aggregation_at_a_time f =
+  let gate =
+    match Pool_lane.current () with
+    | Pool_lane.Read -> read_gate
+    | Pool_lane.Background -> background_gate
+  in
   if Executor_pool_ref.in_worker_context ()
   then
-    match Cross_context_mutex.try_with_lock aggregate_gate f with
+    match Cross_context_mutex.try_with_lock gate f with
     | Some answer -> answer
     | None -> f ()
-  else Cross_context_mutex.with_lock aggregate_gate f
+  else Cross_context_mutex.with_lock gate f
 ;;
 
 let aggregate_and_keep ~key ~(request : request) ~now ~kept
@@ -124,7 +132,7 @@ let aggregate_and_keep ~key ~(request : request) ~now ~kept
 ;;
 
 (* An aggregation reads every inference row of the window, so it runs on a pool
-   worker and not on the caller's domain. *)
+   worker, or on the caller's domain while the process has no pool. *)
 let aggregate_of_reading ~base_path ~(request : request) ~now ~kept reading =
   let key = base_path, request.window_minutes, request.bucket_minutes in
   let kept_answer () =
@@ -140,16 +148,23 @@ let aggregate_of_reading ~base_path ~(request : request) ~now ~kept reading =
         Some (entry.cost_opt, Ok (entry.aggregate, entry.next_change_at, false, Some entry.json))
       | Some _ | None -> None)
   in
+  let compute () = aggregate_and_keep ~key ~request ~now ~kept reading in
+  let on_a_worker () = Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ compute) in
   match kept_answer () with
   | Some answer -> answer
   | None ->
-    one_aggregation_at_a_time (fun () ->
-      match kept_answer () with
-      | Some answer -> answer
-      | None ->
-        Pool_work.submit
-          (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-             aggregate_and_keep ~key ~request ~now ~kept reading)))
+    (match reading.decision_read, reading.cost_read with
+     | Error _, (Ok _ | Error _) ->
+       (* The answer is the read error: there is nothing to aggregate. *)
+       compute ()
+     | Ok (), Error _ ->
+       (* Not cached, so waiting for another caller's answer finds none. *)
+       on_a_worker ()
+     | Ok (), Ok _ ->
+       one_aggregation_at_a_time (fun () ->
+         match kept_answer () with
+         | Some answer -> answer
+         | None -> on_a_worker ()))
 ;;
 
 let json_of_aggregate aggregate json_slot =

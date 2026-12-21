@@ -243,3 +243,53 @@ let failure_after = function
 | No_evidence -> Nothing_visible
 | Uncertain -> Possibly_visible
 | Committed -> Possibly_visible
+
+type turn_outcome =
+| Visible_reply
+| Continuation_checkpoint
+| Input_restart
+| Terminal_effect_settled
+| Awaiting_gate_approval
+| No_visible_reply
+
+type media_disposition =
+| Include_media
+| Omit_media
+
+(** val media_for : turn_outcome -> media_disposition **)
+
+let media_for = function
+| Visible_reply -> Include_media
+| Continuation_checkpoint -> Omit_media
+| Input_restart -> Omit_media
+| Terminal_effect_settled -> Omit_media
+| Awaiting_gate_approval -> Omit_media
+| No_visible_reply -> Include_media
+
+type reply_receipt =
+| No_receipt
+| Reply_complete
+| Reply_failed of failed_reply
+
+(** val record_part : reply_receipt -> effect_evidence -> reply_receipt **)
+
+let record_part prior part =
+  match prior with
+  | No_receipt ->
+    (match part with
+     | No_evidence -> Reply_failed Nothing_visible
+     | Uncertain -> Reply_failed Possibly_visible
+     | Committed -> Reply_complete)
+  | Reply_complete ->
+    (match part with
+     | No_evidence -> Reply_failed Possibly_visible
+     | Uncertain -> Reply_failed Possibly_visible
+     | Committed -> Reply_complete)
+  | Reply_failed failure ->
+    (match failure with
+     | Nothing_visible ->
+       (match part with
+        | No_evidence -> Reply_failed Nothing_visible
+        | Uncertain -> Reply_failed Possibly_visible
+        | Committed -> Reply_failed Possibly_visible)
+     | Possibly_visible -> Reply_failed Possibly_visible)

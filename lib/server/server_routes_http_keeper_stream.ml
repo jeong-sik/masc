@@ -3374,6 +3374,11 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                   (External_activity.Reply
                     (match result with Ok () -> Confirmed | Error error -> failed error))
             in
+            let observe_connector_reply =
+              observe_reply ~failed:(function
+                | Connector_laws.Nothing_visible -> External_activity.Not_sent
+                | Possibly_visible -> External_activity.Unconfirmed)
+            in
             let settle_delivery result =
               (* See terminal delivery race: the first resolver is authoritative. *)
               ignore (Eio.Promise.try_resolve resolve_delivery result : bool)
@@ -3429,7 +3434,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                 | Some token ->
                   fork_adapter (fun () ->
                     Keeper_chat_discord.adapter_loop ~base_path ~keeper_name
-                      ~on_visible_reply:(observe_reply (Discord { guild_id }))
+                      ~on_visible_reply:(observe_connector_reply (Discord { guild_id }))
                       ~clock
                       ~token
                       ~channel_id
@@ -3471,10 +3476,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                   fork_adapter (fun () ->
                     Keeper_chat_slack.adapter_loop
                       ~authorize:(permitted Slack_sender_access.may_post_reply)
-                      ~on_visible_reply:(observe_reply
-                        ~failed:(function
-                          | Connector_laws.Nothing_visible -> External_activity.Not_sent
-                          | Possibly_visible -> External_activity.Unconfirmed)
+                      ~on_visible_reply:(observe_connector_reply
                         (External_activity_capture.post_channel `Slack ~channel_id
                            (Some operation_payload.source.continuation_channel)))
                       ~clock

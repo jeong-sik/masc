@@ -1,11 +1,18 @@
 let redact = Observability_redact.redact_text
 
-type disposition = Include_media | Omit_media
+type disposition = Connector_laws.media_disposition = Include_media | Omit_media
 
-let disposition = function
-  | Keeper_turn_outcome.Visible_reply | No_visible_reply -> Include_media
-  | Input_restart | Terminal_effect_settled | Continuation_checkpoint
-  | Awaiting_gate_approval -> Omit_media
+(* The runtime owns the outcome type. Keep the conversion exhaustive and
+   let the same extracted rule decide media for both connectors. *)
+let disposition (outcome : Keeper_turn_outcome.t) =
+  Connector_laws.media_for
+    (match outcome with
+     | Visible_reply -> Visible_reply
+     | Continuation_checkpoint -> Continuation_checkpoint
+     | Input_restart -> Input_restart
+     | Terminal_effect_settled -> Terminal_effect_settled
+     | Awaiting_gate_approval -> Awaiting_gate_approval
+     | No_visible_reply -> No_visible_reply)
 
 type item =
   { dedup_key : string

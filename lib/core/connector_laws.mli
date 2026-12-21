@@ -120,3 +120,24 @@ type failed_reply =
 | Possibly_visible
 
 val failure_after : effect_evidence -> failed_reply
+
+type turn_outcome =
+| Visible_reply
+| Continuation_checkpoint
+| Input_restart
+| Terminal_effect_settled
+| Awaiting_gate_approval
+| No_visible_reply
+
+type media_disposition =
+| Include_media
+| Omit_media
+
+val media_for : turn_outcome -> media_disposition
+
+type reply_receipt =
+| No_receipt
+| Reply_complete
+| Reply_failed of failed_reply
+
+val record_part : reply_receipt -> effect_evidence -> reply_receipt

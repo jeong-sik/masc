@@ -30,6 +30,33 @@ let () =
     ];
   Unix.putenv "MASC_TEST_P7_VAR" ""
 
+(* A failed launch has no child stream. Unix fallback and the Eio
+   runner must give the caller the very diagnostic the callback saw. *)
+let test_refusal_diagnostic () =
+  let open Masc_exec in
+  let path = Filename.temp_file "missing-executable" ".bin" in
+  Unix.unlink path;
+  let bin = Exec_program.of_string path |> Result.get_ok in
+  let simple : Shell_ir.simple =
+    { bin; args = []; env = []; cwd = None; redirects = []; sandbox = Sandbox_target.host () }
+  in
+  let chunks = Buffer.create 64 in
+  let on_output_chunk = function
+    | `Stdout _ -> assert false
+    | `Stderr text -> Buffer.add_string chunks text
+  in
+  let result = Exec_dispatch.dispatch_observed ~on_output_chunk (Shell_ir.Simple simple) in
+  (match result.status with
+   | Exec_dispatch.Spawn_refused _ -> ()
+   | _ -> failwith "failed launch lost its refusal");
+  assert (result.stderr <> "" && Buffer.contents chunks = result.stderr)
+;;
+
+let () =
+  test_refusal_diagnostic ();
+  with_eio test_refusal_diagnostic
+;;
+
 (* --- dispatch_simple with real process --- *)
 
 let () =

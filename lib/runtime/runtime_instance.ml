@@ -574,7 +574,7 @@ let capabilities_for_runtime (rt : t) =
   | Runtime_execution.Acp _ -> None
 ;;
 
-type max_context_source =
+type max_context_source = Runtime_context_laws.source =
   | Override
   | Capability
   | Override_clamped_by_capability
@@ -583,41 +583,15 @@ type max_context_source =
   | Provider_override_clamped_by_capability
   | Binding_override_clamped_by_capability
 
-let max_context_source_to_string = function
-  | Provider_override -> "provider_override"
-  | Binding_override -> "binding_override"
-  | Provider_override_clamped_by_capability -> "provider_override_clamped_by_capability"
-  | Binding_override_clamped_by_capability -> "binding_override_clamped_by_capability"
-  | Override -> "override"
-  | Capability -> "capability"
-  | Override_clamped_by_capability -> "override_clamped_by_capability"
-;;
+let max_context_source_to_string = Runtime_context_window.source_name
 
-(* Effective input context window and the source that produced it.
-   Binding declarations override provider defaults, then model defaults.
-   [None] means neither a scoped declaration nor the AGENT_CORE capability
-   catalog declares a positive context window for this
-   binding — [validate_runtime_max_context] rejects such a runtime at load
-   (fail-closed; Unknown->Permissive anti-pattern, not a silent default). *)
+(* The declaration and the independent runtime capability are observed
+   separately. Client-managed executions have no Agent Core capability. *)
 let resolve_max_context_of_runtime (rt : t) : (int * max_context_source) option =
-  let capability_cap =
-    match capabilities_for_runtime rt with
-    | Some caps ->
-      (match caps.Llm_provider.Capabilities.max_context_tokens with
-       | Some c when c > 0 -> Some c
-       | Some _ | None -> None)
-    | None -> None
+  let selected =
+    Runtime_context_window.declared ~binding:rt.binding ~provider:rt.provider ~model:rt.model
   in
-  let declared = match rt.binding.max_context, rt.provider.max_context, rt.model.max_context with
-    | Some tokens, _, _ -> Some (tokens, Binding_override, Binding_override_clamped_by_capability)
-    | None, Some tokens, _ -> Some (tokens, Provider_override, Provider_override_clamped_by_capability)
-    | None, None, Some tokens -> Some (tokens, Override, Override_clamped_by_capability)
-    | None, None, None -> None in
-  match declared, capability_cap with
-  | Some (tokens, _, clamped), Some cap when tokens > cap -> Some (cap, clamped)
-  | Some (tokens, source, _), _ -> Some (tokens, source)
-  | None, Some cap -> Some (cap, Capability)
-  | None, None -> None
+  Runtime_context_window.effective selected (capabilities_for_runtime rt)
 ;;
 
 let max_context_of_runtime (rt : t) : int =

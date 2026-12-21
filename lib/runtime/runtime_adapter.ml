@@ -858,30 +858,22 @@ let anthropic_thinking_control_override_of_model_spec
    [Provider_config.capabilities_for_config_model] will resolve it for the
    built config: the computed override when present, otherwise the catalog
    row for the same wire/provider/model triple. *)
-let effective_max_context_of_model_spec
+let effective_context_override ~provider_id ~model_id
       ~(catalog_capabilities : Llm_provider.Capabilities.capabilities option)
       ~(model_capabilities_override : Llm_provider.Capabilities.capabilities option)
-      (spec : Runtime_schema.model_spec)
-  =
-  match spec.max_context with
-  | None -> None
-  | Some declared ->
-    let capability_cap =
-      let capabilities =
-        match model_capabilities_override with
-        | Some _ as found -> found
-        | None -> catalog_capabilities
-      in
-      match capabilities with
-      | Some caps ->
-        (match caps.max_context_tokens with
-         | Some cap when cap > 0 -> Some cap
-         | Some _ | None -> None)
-      | None -> None
+      selected =
+  match selected with
+  | None -> Ok None (* Leave catalog-only resolution to Agent Core. *)
+  | Some _ ->
+    let capabilities =
+      match model_capabilities_override with
+      | Some _ as found -> found
+      | None -> catalog_capabilities
     in
-    (match capability_cap with
-     | Some cap when declared > cap -> Some cap
-     | Some _ | None -> Some declared)
+    (match Runtime_context_window.effective selected capabilities with
+     | Some (tokens, _) -> Ok (Some tokens)
+     | None ->
+       Error (Printf.sprintf "binding %s.%s has an invalid max-context" provider_id model_id))
 ;;
 
 (* --- provider × model spec → Provider_config.t --- *)
@@ -1153,10 +1145,10 @@ let provider_config_from_declared_provider ?person_account ?binding_max_context 
   (* Resolve deployment scope before synthesizing custom-model capabilities:
      their max_context is this declaration, not a second independent hard cap.
      Known catalog rows remain unchanged and still clamp the selected value. *)
-  let max_context = match binding_max_context, provider.max_context with
-    | Some tokens, _ | None, Some tokens -> Some tokens
-    | None, None -> spec.max_context in
-  let spec = { spec with max_context } in
+  let selected_context =
+    Runtime_context_laws.declared binding_max_context provider.max_context spec.max_context
+  in
+  let spec = { spec with max_context = Option.map snd selected_context } in
   (* The provider's run limit orders the queue for its permits. A binding
      without [max-concurrent] runs outside that queue, so it carries no run
      limit; runtime_toml refuses a run limit that no binding can use. *)
@@ -1266,11 +1258,9 @@ let provider_config_from_declared_provider ?person_account ?binding_max_context 
            ~request_policy
            spec
        in
-       let max_context =
-         effective_max_context_of_model_spec
-           ~catalog_capabilities
-           ~model_capabilities_override
-           spec
+       let* max_context =
+         effective_context_override ~provider_id:provider.id ~model_id:spec.id
+           ~catalog_capabilities ~model_capabilities_override selected_context
        in
        let* api_key, admission =
          match person_account with

@@ -7269,15 +7269,20 @@ default = "scoped.shared"
     provider_context model_context binding_context
 ;;
 
-let scoped_context_runtime text =
-  let config = match Runtime_toml.parse_string text with
-    | Ok config -> config
-    | Error errors -> failf "scoped context parse: %s" (render_parse_errors errors) in
+let parse_scoped_context text =
+  match Runtime_toml.parse_string text with
+  | Ok config -> config
+  | Error errors -> failf "scoped context parse: %s" (render_parse_errors errors)
+;;
+
+let materialize_scoped_context (config : Runtime_schema.config) =
   match Runtime_instance.of_binding config (List.hd config.bindings) with
   | Ok runtime -> runtime
   | Error reason -> failf "scoped context binding must materialize: %s"
       (Runtime_config_error.string_of_drop_reason reason)
 ;;
+
+let scoped_context_runtime text = materialize_scoped_context (parse_scoped_context text)
 
 let test_context_declaration_precedence_and_http_agreement () =
   List.iter (fun http ->
@@ -7350,17 +7355,85 @@ let test_context_scopes_preserve_genuine_catalog_cap () =
   with_model_catalog_content
     "[[models]]\nmodel_id = \"scoped-context-fixture\"\nprovider_name = \"scoped\"\nbase = \"openai_chat\"\nmax_context_tokens = 500000\n"
     (fun () ->
-      List.iter (fun (provider_context, binding_context, provenance) ->
-        let runtime = scoped_context_runtime
+      (* A direct caller can supply an OCaml record without the TOML parser.
+         A malformed binding must not silently acquire the catalog window. *)
+      let cfg = parse_scoped_context (scoped_context_config ~http:true ()) in
+      let binding = List.hd cfg.bindings in
+      List.iter (fun value ->
+        match provider_config_for_binding cfg { binding with max_context = Some value } with
+        | Error _ -> ()
+        | Ok config ->
+          failf "override %d reached admission with context %s" value
+            (match Llm_provider.Provider_config.context_window config with
+             | Some n -> string_of_int n
+             | None -> "unknown"))
+        [0; -1];
+      List.iter (fun (provider_context, binding_context, scope, declared, effective, provenance) ->
+        let config = parse_scoped_context
           (scoped_context_config ~http:true ~provider_context ~binding_context ()) in
-        check (option (pair int string)) "real catalog limit still clamps"
-          (Some (500000, provenance))
+        let runtime = materialize_scoped_context config in
+        let projection = match Runtime_config_models.of_config config with
+          | Ok {bindings = [row]; _} -> row
+          | Ok _ -> fail "expected one binding"
+          | Error message -> fail message in
+        check bool "config projection retains the winning declaration" true
+          (projection.context = Some (scope, declared));
+        let row = Yojson.Safe.Util.(Runtime_wizard_inventory.to_json config
+          |> member "runtimes" |> index 0) in
+        check int "the editing form keeps the declared value" declared
+          Yojson.Safe.Util.(row |> member "max_context" |> to_int);
+        check (option (pair int string)) "the runtime reports the effective value and its source"
+          (Some (effective, provenance))
           (Runtime_instance.resolve_max_context_of_runtime runtime
            |> Option.map (fun (tokens, source) -> tokens, Runtime_instance.max_context_source_to_string source));
-        check (option int) "HTTP adapter applies the real cap" (Some 500000)
+        check (option int) "HTTP admission agrees with runtime resolution" (Some effective)
           (agent_core_provider_config runtime).max_context)
-        ["max-context = 1000000", "", "provider_override_clamped_by_capability";
-         "max-context = 400000", "max-context = 1000000", "binding_override_clamped_by_capability"])
+        [ "", "", Model, 272000, 272000, "override"
+        ; "max-context = 1000000", "", Provider, 1000000, 500000, "provider_override_clamped_by_capability"
+        ; "max-context = 400000", "max-context = 1000000", Binding, 1000000, 500000, "binding_override_clamped_by_capability"
+        ; "max-context = 400000", "max-context = 500000", Binding, 500000, 500000, "binding_override"
+        ; "max-context = 1000000", "max-context = 128000", Binding, 128000, 128000, "binding_override" ])
+;;
+
+let test_reselect_inherited_context () =
+  let catalog = {|[[models]]
+provider_name = "scoped"
+model_id = "profile-model"
+base = "anthropic"
+|} in
+  with_model_catalog_content catalog @@ fun () ->
+  let config = parse_scoped_context {|
+[providers.scoped]
+protocol = "messages-http"
+kind = "anthropic"
+endpoint = "https://fixture.invalid"
+[models.scoped-example]
+api-name = "profile-model"
+tools-support = true
+streaming = true
+[scoped.scoped-example]
+max-context = 400000
+|} in
+  let runtime = materialize_scoped_context config in
+  let limit = Runtime_instance.max_context_of_runtime runtime in
+  check bool "the selected model inherits a smaller window" true (limit < 400000);
+  let matches context =
+    let json = `Assoc [
+      "choice", `String "messages"; "provider_kind", `String "anthropic";
+      "provider_id", `String "scoped"; "provider_display_name", `String "scoped";
+      "provider_declared", `Bool true; "model_key", `String "example";
+      "endpoint", `String "https://fixture.invalid"; "model", `String "profile-model";
+      "max_context", `Int context; "tools", `Bool true; "streaming", `Bool true
+    ] in
+    let spec = match Result.bind (Runtime_setup_spec.of_json json)
+      (fun spec -> Runtime_setup_spec.resolve_provider spec config.providers) with
+      | Ok spec -> spec
+      | Error e -> fail (Runtime_setup_spec.error_message e) in
+    check string "reselects the existing binding" runtime.id (Runtime_setup_spec.render spec).runtime_id;
+    Runtime_setup_spec.matches_existing_selection spec config
+  in
+  check bool "accept the materialized window" true (matches limit);
+  check bool "reject an uncapped declaration as a different selection" false (matches 400000)
 ;;
 
 let test_context_scope_survives_config_edit () =
@@ -7930,6 +8003,8 @@ let () =
             test_context_declarations_reject_nonpositive_and_wrong_type;
           test_case "scoped declarations retain real catalog context caps" `Quick
             test_context_scopes_preserve_genuine_catalog_cap;
+          test_case "named selections inherit the same model context as execution" `Quick
+            test_reselect_inherited_context;
           test_case "scoped context declarations survive config edits" `Quick
             test_context_scope_survives_config_edit;
           test_case "runtime.json is not a repo config source" `Quick

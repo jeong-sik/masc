@@ -3,7 +3,7 @@ import { ChevronRight, Repeat2 } from 'lucide-react'
 import { html } from '../../lib/html'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { clock, ServiceMark } from './connector-timeline-event'
-import type { TimelineCall, TimelineReceipt } from './connector-timeline-model'
+import { receiptStatus, type TimelineCall, type TimelineReceipt } from './connector-timeline-model'
 import type { ChatGroup, TurnGroup } from './connector-timeline-turns'
 import './connector-timeline-turn.css'
 
@@ -73,24 +73,27 @@ export function TurnRow({ group, names, repeats, open, toggle, children }: {
   </div>`
 }
 
-// Keep the newest message visible. Expanding never makes a reader leave
+// Keep the first message in the selected sort order visible. Expanding never makes a reader leave
 // this stream, and does not issue a second read of a private channel.
 export function ConversationRow({ group, open, toggle, render }: {
   group: ChatGroup; open: boolean; toggle: () => void; render: (row: TimelineReceipt) => ReactNode
 }) {
   const id = useId()
-  const [current, ...prior] = group.rows
-  const count = prior.length
+  const [current, ...others] = group.rows
+  const unconfirmed = others.filter(row => row.receipt.state === 'unconfirmed').length
+  const notSent = others.filter(row => row.receipt.state === 'not_sent').length
   const scope = group.scope === 'thread' ? '스레드' : '대화'
   return html`<section className="ct-conversation" aria-label=${scope + ' ' + group.rows.length + '건'}>
     ${render(current)}
     <button type="button" className="ct-conversation-toggle" aria-controls=${id} aria-expanded=${open}
       onClick=${toggle}>
       <${ChevronRight} size=${14} aria-hidden="true" />
-      ${open ? scope + ' 접기' : '이 ' + scope + '의 이전 메시지 ' + count + '건'}
+      ${open ? scope + ' 접기' : '이 ' + scope + '의 다른 메시지 ' + others.length + '건'}
+      ${!open && unconfirmed > 0 && html`<span className="ct-outcome" data-state="unsettled">${receiptStatus.unconfirmed} ${unconfirmed}건</span>`}
+      ${!open && notSent > 0 && html`<span className="ct-outcome" data-state="failed">${receiptStatus.not_sent} ${notSent}건</span>`}
     </button>
     <div className="ct-conversation-history" hidden=${!open} id=${id}>
-      ${open && prior.map(row => render(row))}
+      ${open && others.map(row => render(row))}
     </div>
   </section>`
 }

@@ -14,9 +14,17 @@ type 'client sealed =
   | Captured of 'client Runtime_official_account.t
   | Person_account of 'client person_sealed
 
+(* An unnamed call and a known person differ in a single-caller process.
+   The host client only names a refusal. It cannot change this decision. *)
+type host_caller =
+  | Unnamed
+  | Personal
+  | Operator
+  | Operator_keeper of { keeper_name : string; runtime_id : string option }
+
 type 'client authorized =
   { account : 'client Runtime_official_account.t
-  ; for_person : bool
+  ; caller : host_caller
   }
 
 let seal account = Captured account
@@ -603,8 +611,8 @@ let trusted_engine_keeper_admission (trusted : Authz_zone.trusted) engine_name =
       else Owner_disabled { owner; keeper_id }
 ;;
 
-let engine_keeper_admission engine_name =
-  match Atomic.get state with
+let engine_keeper_admission_in publication engine_name =
+  match publication with
   | Unpublished | Published (Host_tool _) -> Unregistered_keeper
   | Test_operator _ -> Registered_operator_keeper
   | Published (Multi_account { zone; base_path = _; now = _ }) ->
@@ -612,6 +620,8 @@ let engine_keeper_admission engine_name =
      | Error (_ : Authz_zone.uncertain) -> Authz_uncertain
      | Ok trusted -> trusted_engine_keeper_admission trusted engine_name)
 ;;
+
+let engine_keeper_admission engine_name = engine_keeper_admission_in (Atomic.get state) engine_name
 
 let active_authz_keeper_names () =
   match Atomic.get state with
@@ -654,6 +664,21 @@ let is_person_declared_home ~base_path claim =
   || Option.fold ~none:false ~some:(Layout.under_persons ~base_path) claim.key_file
 ;;
 
+(* An Operator Keeper has one ownership rule for turn admission, captured
+   accounts, host clients and native tools. Check any captured home only
+   after confirming the keeper's owner in this snapshot. *)
+let check_operator_keeper ?home ~keeper_name ~runtime_id zone =
+  on_trusted zone (fun trusted state ->
+    match trusted_engine_keeper_admission trusted keeper_name with
+    | Active_person_keeper _ | Owner_disabled _ | Unregistered_keeper | Authz_uncertain ->
+      Error (No_operator_keeper keeper_name)
+    | Registered_operator_keeper ->
+      (match home with
+       | Some (base_path, claim) when is_person_declared_home ~base_path claim ->
+         Error Operator_cannot_use_person_home
+       | None | Some _ -> check_not_person_runtime state runtime_id))
+;;
+
 (* The account a decided turn runs on: the one the log gives the turn, under
    the root of the person whose Runtime it is. *)
 let decided_turn_account ~base_path state (turn : Authz_keeper_turn.turn) claim =
@@ -694,13 +719,7 @@ let multi_account ~zone ~base_path ~now request claim =
         own_key ~runtime_root state provider_account_id claim)
       else Error (Not_active user_id))
   | Operator_keeper_turn { keeper_name; runtime_id } ->
-    on_trusted (fun (_ : Authz_zone.trusted) state ->
-      match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper_name with
-      | None | Some (Authz_keeper_state.Person _) -> Error (No_operator_keeper keeper_name)
-      | Some Authz_keeper_state.Operator ->
-        if is_person_declared_home ~base_path claim
-        then Error Operator_cannot_use_person_home
-        else check_not_person_runtime state runtime_id)
+    check_operator_keeper ~home:(base_path, claim) ~keeper_name ~runtime_id zone
   | Keeper_turn { owner; keeper_id; channel; stored_scope; pat; runtime_id } ->
     on_trusted (fun trusted state ->
       Result.bind
@@ -758,10 +777,7 @@ let admit request =
       |> Result.map (fun (_ : Authz_keeper_turn.turn) -> ()))
   | ( Published (Multi_account { zone; base_path = _; now = _ })
     , Operator_keeper_turn { keeper_name; runtime_id } ) ->
-    on_trusted zone (fun (_ : Authz_zone.trusted) state ->
-      match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper_name with
-      | Some Authz_keeper_state.Operator -> check_not_person_runtime state runtime_id
-      | Some (Authz_keeper_state.Person _) | None -> Error (No_operator_keeper keeper_name))
+    check_operator_keeper ~keeper_name ~runtime_id zone
   | Published (Multi_account { zone = _; base_path = _; now = _ }), (Own_account _ | Operator_call)
   | ( Test_operator _
     , (Keeper_turn _ | Guest_walk _ | Operator_keeper_turn _ | Own_account _ | Operator_call) )
@@ -955,93 +971,66 @@ let authorize_person request (person : _ person_sealed) =
            (fun turn -> decided_turn_person_account ~base_path state turn person)))
 ;;
 
-let request_is_person = function
-  | Keeper_turn _ | Guest_walk _ | Own_account _ -> true
-  | Operator_keeper_turn _ | Operator_call -> false
+let host_caller = function
+  | Keeper_turn _ | Guest_walk _ | Own_account _ -> Personal
+  | Operator_call -> Operator
+  | Operator_keeper_turn { keeper_name; runtime_id } -> Operator_keeper { keeper_name; runtime_id }
 ;;
 
 let authorize request = function
   | Captured sealed ->
     judge request (official_claim sealed)
-    |> Result.map (fun () -> { account = sealed; for_person = request_is_person request })
+    |> Result.map (fun () -> { account = sealed; caller = host_caller request })
   | Person_account person ->
     authorize_person request person
-    |> Result.map (fun account -> { account; for_person = true })
+    |> Result.map (fun account -> { account; caller = Personal })
 ;;
 
 type host_refusal =
   | Host_unpublished
   | Host_not_shared
 
+type host_denial =
+  | Unavailable of host_refusal
+  | Denied of refusal
+
+let host_root publication caller =
+  let checked base_path = function
+    | Ok () -> Ok base_path
+    | Error reason -> Error (Denied reason)
+  in
+  match publication, caller with
+  | Unpublished, _ -> Error (Unavailable Host_unpublished)
+  | (Published _ | Test_operator _), Personal
+  | Published (Multi_account _), Unnamed -> Error (Unavailable Host_not_shared)
+  | Published (Host_tool { base_path }), (Unnamed | Operator)
+  | Test_operator { base_path }, (Unnamed | Operator | Operator_keeper _) -> Ok base_path
+  | Published (Host_tool _), Operator_keeper { keeper_name; runtime_id = _ } ->
+    Error (Denied (No_operator_keeper keeper_name))
+  | Published (Multi_account { zone; base_path; now = _ }), Operator ->
+    checked base_path (on_trusted zone (fun _ _ -> Ok ()))
+  | Published (Multi_account { zone; base_path; now = _ }), Operator_keeper { keeper_name; runtime_id } ->
+    checked base_path (check_operator_keeper ~keeper_name ~runtime_id zone)
+;;
+
 let host_access_for request =
-  match Atomic.get state with
-  | Unpublished -> Error Host_unpublished
-  | Published (Host_tool _) ->
-    (match request with
-     | Keeper_turn _ | Guest_walk _ | Own_account _ | Operator_keeper_turn _ ->
-       Error Host_not_shared
-     | Operator_call -> Ok Shared_by_host)
-  | Test_operator _ ->
-    (match request with
-     | Keeper_turn _ | Guest_walk _ | Own_account _ -> Error Host_not_shared
-     | Operator_keeper_turn _ | Operator_call -> Ok Shared_by_host)
-  | Published (Multi_account { zone; base_path = _; now = _ }) ->
-    (match request with
-     | Keeper_turn _ | Guest_walk _ | Own_account _ -> Error Host_not_shared
-     | Operator_call ->
-       (match Authz_zone.read zone with
-        | Ok (_ : Authz_zone.trusted) -> Ok Shared_by_host
-        | Error (_ : Authz_zone.uncertain) -> Error Host_not_shared)
-     | Operator_keeper_turn { keeper_name; runtime_id } ->
-       (match Authz_zone.read zone with
-        | Error (_ : Authz_zone.uncertain) -> Error Host_not_shared
-        | Ok trusted ->
-          let authz_state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-          (match Authz_keeper_state.engine_owner authz_state.Authz_state.keepers keeper_name with
-           | None | Some (Authz_keeper_state.Person _) -> Error Host_not_shared
-           | Some Authz_keeper_state.Operator ->
-             (match check_not_person_runtime authz_state runtime_id with
-              | Ok () -> Ok Shared_by_host
-              | Error (_ : refusal) -> Error Host_not_shared))))
+  match host_root (Atomic.get state) (host_caller request) with
+  | Ok _ -> Ok Shared_by_host
+  | Error (Unavailable reason) -> Error reason
+  | Error (Denied _) -> Error Host_not_shared
 ;;
 
-let authorize_host_for request client =
-  match Atomic.get state with
-  | Unpublished -> Error Not_published
-  | Published (Host_tool _) ->
-    (match request with
-     | Keeper_turn _ | Guest_walk _ | Own_account _ -> Error (Host_account client)
-     | Operator_keeper_turn { keeper_name; runtime_id = _ } ->
-       Error (No_operator_keeper keeper_name)
-     | Operator_call -> Ok Shared_by_host)
-  | Test_operator _ ->
-    (match request with
-     | Keeper_turn _ | Guest_walk _ | Own_account _ -> Error (Host_account client)
-     | Operator_keeper_turn _ | Operator_call -> Ok Shared_by_host)
-  | Published (Multi_account { zone; base_path = _; now = _ }) ->
-    (match request with
-     | Keeper_turn _ | Guest_walk _ | Own_account _ -> Error (Host_account client)
-     | Operator_call ->
-       on_trusted zone (fun (_ : Authz_zone.trusted) (_ : Authz_state.t) -> Ok Shared_by_host)
-     | Operator_keeper_turn { keeper_name; runtime_id } ->
-       on_trusted zone (fun (_ : Authz_zone.trusted) state ->
-         match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper_name with
-         | None | Some (Authz_keeper_state.Person _) -> Error (No_operator_keeper keeper_name)
-         | Some Authz_keeper_state.Operator ->
-           Result.map (fun () -> Shared_by_host) (check_not_person_runtime state runtime_id)))
+let authorize_host caller client =
+  match host_root (Atomic.get state) caller with
+  | Ok _ -> Ok Shared_by_host
+  | Error (Unavailable Host_unpublished) -> Error Not_published
+  | Error (Unavailable Host_not_shared) -> Error (Host_account client)
+  | Error (Denied reason) -> Error reason
 ;;
 
+let authorize_host_for request client = authorize_host (host_caller request) client
 let keeper_tool_request ~keeper_name = Operator_keeper_turn { keeper_name; runtime_id = None }
-
-(* A call that names no request cannot be told apart from a person's, so
-   only a process with one caller shares the host with it: a multi-account
-   process cannot say whose call spends it. *)
-let authorize_host_without_request client =
-  match Atomic.get state with
-  | Unpublished -> Error Not_published
-  | Published (Host_tool _) | Test_operator _ -> Ok Shared_by_host
-  | Published (Multi_account { zone = _; base_path = _; now = _ }) -> Error (Host_account client)
-;;
+let authorize_host_without_request client = authorize_host Unnamed client
 
 (* An API provider of the runtime table sends with the
    credential its operator declared, an account of the host (plan D4). A person
@@ -1235,33 +1224,44 @@ type native_refusal =
       ; unread : Unix.error
       }
 
+let person_homes_path = Filename.concat Common.masc_dirname Layout.accounts_dir
+
+let isolated_client_guidance =
+  Printf.sprintf
+    "Use a client that can disable native tools and set keeper.tools.native = %S in the Keeper profile."
+    (Runtime_native_tools.to_string Native_none)
+;;
+
+let person_homes_present =
+  Printf.sprintf
+    "Native tools are unavailable while %s exists. A client running as the server user could \
+     read personal logins there. %s"
+    person_homes_path isolated_client_guidance
+;;
+
+let person_homes_unread unread =
+  Printf.sprintf "Cannot inspect %s (%s). Native tools remain unavailable."
+    person_homes_path (Unix.error_message unread)
+;;
+
+let person_homes_notice = function
+  | Ok false -> None
+  | Ok true -> Some person_homes_present
+  | Error unread -> Some (person_homes_unread unread)
+;;
+
 let native_refusal_to_string = function
   | Native_unpublished ->
     "this process has not published whether a model turn may use the native tools of its CLI"
   | Native_tools_reach_other_homes posture ->
-    Printf.sprintf
-      "a multi-account process runs a model turn only without native tools, and this turn \
-       asks for the native posture %S: the CLI runs as the user of the server process, so \
-       its own tools could read the account homes of other people. A Keeper whose client \
-       supports the posture none runs here with keeper.tools.native = \"none\" in its \
-       profile; a client without it runs no model turn here"
-      (Runtime_native_tools.to_string posture)
+    Printf.sprintf "This request has no host access for native posture %S. %s"
+      (Runtime_native_tools.to_string posture) isolated_client_guidance
   | Native_tools_reach_person_homes posture ->
-    Printf.sprintf
-      "this workspace keeps .masc/accounts, where the runtime roots of persons are, and a \
-       model turn runs beside it only without native tools. This turn asks for the native \
-       posture %S: the CLI runs as the user of the server process, so its own tools could \
-       read the logins kept there. A Keeper whose client supports the posture none runs \
-       with keeper.tools.native = \"none\" in its profile; the other turns run once \
-       .masc/accounts is removed, which deletes the CLI logins that those persons made there"
-      (Runtime_native_tools.to_string posture)
+    Printf.sprintf "Requested native posture %S. %s"
+      (Runtime_native_tools.to_string posture) person_homes_present
   | Person_homes_unread { posture; unread } ->
-    Printf.sprintf
-      "whether .masc/accounts, where the runtime roots of persons are, remains could not \
-       be read (%s), so no model turn with native tools starts, and this turn asks for the \
-       native posture %S"
-      (Unix.error_message unread)
-      (Runtime_native_tools.to_string posture)
+    Printf.sprintf "Requested native posture %S. %s"
+      (Runtime_native_tools.to_string posture) (person_homes_unread unread)
 ;;
 
 let authorize_native_when_no_person_homes ~base_path posture =
@@ -1271,86 +1271,48 @@ let authorize_native_when_no_person_homes ~base_path posture =
   | Error unread -> Error (Person_homes_unread { posture; unread })
 ;;
 
+let native_access publication caller posture =
+  match publication, posture with
+  | Unpublished, _ -> Error Native_unpublished
+  | (Published _ | Test_operator _), Runtime_native_tools.Native_none -> Ok ()
+  | (Published _ | Test_operator _), (Runtime_native_tools.Native_read | Native_full) ->
+    (match host_root publication caller with
+     | Ok base_path -> authorize_native_when_no_person_homes ~base_path posture
+     | Error (Unavailable Host_unpublished) -> Error Native_unpublished
+     | Error (Unavailable Host_not_shared | Denied _) ->
+       Error (Native_tools_reach_other_homes posture))
+;;
+
 let authorize_native_for request posture =
-  match Atomic.get state, posture with
-  | Unpublished, (Runtime_native_tools.Native_none | Native_read | Native_full) ->
-    Error Native_unpublished
-  | ( (Published (Host_tool _) | Published (Multi_account _) | Test_operator _)
-    , Runtime_native_tools.Native_none ) -> Ok ()
-  | Published (Host_tool { base_path }), (Runtime_native_tools.Native_read | Native_full) ->
-    (match request with
-     | Keeper_turn _ | Guest_walk _ | Own_account _ | Operator_keeper_turn _ ->
-       Error (Native_tools_reach_other_homes posture)
-     | Operator_call -> authorize_native_when_no_person_homes ~base_path posture)
-  | Test_operator { base_path }, (Runtime_native_tools.Native_read | Native_full) ->
-    (match request with
-     | Keeper_turn _ | Guest_walk _ | Own_account _ ->
-       Error (Native_tools_reach_other_homes posture)
-     | Operator_keeper_turn _ | Operator_call ->
-       authorize_native_when_no_person_homes ~base_path posture)
-  | ( Published (Multi_account { zone; base_path; now = _ })
-    , (Runtime_native_tools.Native_read | Native_full) ) ->
-    (match request with
-     | Keeper_turn _ | Guest_walk _ | Own_account _ ->
-       Error (Native_tools_reach_other_homes posture)
-     | Operator_call ->
-       (match Authz_zone.read zone with
-        | Error (_ : Authz_zone.uncertain) -> Error (Native_tools_reach_other_homes posture)
-        | Ok (_ : Authz_zone.trusted) -> authorize_native_when_no_person_homes ~base_path posture)
-     | Operator_keeper_turn { keeper_name; runtime_id = _ } ->
-       (match Authz_zone.read zone with
-        | Error (_ : Authz_zone.uncertain) -> Error (Native_tools_reach_other_homes posture)
-        | Ok trusted ->
-          let authz = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-          (match Authz_keeper_state.engine_owner authz.Authz_state.keepers keeper_name with
-           | Some Authz_keeper_state.Operator ->
-             authorize_native_when_no_person_homes ~base_path posture
-           | Some (Authz_keeper_state.Person _) | None ->
-             Error (Native_tools_reach_other_homes posture))))
+  native_access (Atomic.get state) (host_caller request) posture
 ;;
 
 let authorize_native_for_account (authorized : _ authorized) posture =
-  if authorized.for_person
-  then (
-    match Atomic.get state, posture with
-    | Unpublished, (Runtime_native_tools.Native_none | Native_read | Native_full) ->
-      Error Native_unpublished
-    | (Published _ | Test_operator _), Runtime_native_tools.Native_none -> Ok ()
-    | (Published _ | Test_operator _), (Runtime_native_tools.Native_read | Native_full) ->
-      Error (Native_tools_reach_other_homes posture))
-  else authorize_native_for Operator_call posture
+  native_access (Atomic.get state) authorized.caller posture
 ;;
 
-(* Request-blind fallback: fails closed in Multi_account for Native_read/full. *)
-let authorize_native posture =
-  match Atomic.get state, posture with
-  | Unpublished, (Runtime_native_tools.Native_none | Native_read | Native_full) ->
-    Error Native_unpublished
-  | ( (Published (Host_tool _) | Published (Multi_account _) | Test_operator _)
-    , Runtime_native_tools.Native_none ) -> Ok ()
-  | (Published (Host_tool { base_path }) | Test_operator { base_path }), (Runtime_native_tools.Native_read | Native_full) ->
-    authorize_native_when_no_person_homes ~base_path posture
-  | ( Published (Multi_account { zone = _; base_path = _; now = _ })
-    , (Runtime_native_tools.Native_read | Native_full) ) ->
-    Error (Native_tools_reach_other_homes posture)
-;;
+let authorize_native posture = native_access (Atomic.get state) Unnamed posture
 
-let person_homes_notice = function
-  | Ok false -> None
-  | Ok true ->
-    Some
-      "this workspace keeps .masc/accounts, where the runtime roots of persons are. A model \
-       turn that uses the native tools of its CLI is refused while it is there: the CLI runs \
-       as the user of the server process, so its own tools could read the logins kept there. \
-       A Keeper whose client supports the posture none runs with keeper.tools.native = \
-       \"none\" in its profile; the other turns run once .masc/accounts is removed, which \
-       deletes the CLI logins that those persons made there"
-  | Error unread ->
-    Some
-      (Printf.sprintf
-         "whether .masc/accounts, where the runtime roots of persons are, remains could not be \
-          read (%s), so no model turn that uses the native tools of its CLI starts"
-         (Unix.error_message unread))
+(* Admission for the engine has no runtime binding or captured account
+   yet. In a multi-account process its owner and the refusal must refer
+   to the same trusted read. The launcher still checks its own binding. *)
+let authorize_native_for_keeper ~keeper_name posture =
+  let publication = Atomic.get state in
+  match publication with
+  | Unpublished | Published (Host_tool _) | Test_operator _ ->
+    native_access publication Unnamed posture
+    |> Result.map_error (fun reason -> engine_keeper_admission_in publication keeper_name, reason)
+  | Published (Multi_account { base_path; _ }) ->
+    (match posture with
+     | Runtime_native_tools.Native_none -> Ok ()
+     | Native_read | Native_full ->
+       let admission = engine_keeper_admission_in publication keeper_name in
+       match admission with
+       | Registered_operator_keeper ->
+         authorize_native_when_no_person_homes ~base_path posture
+         |> Result.map_error (fun reason -> admission, reason)
+       | Active_person_keeper _ | Owner_disabled _ | Unregistered_keeper | Authz_uncertain ->
+         Error (admission, Native_tools_reach_other_homes posture))
 ;;
 
 module For_testing = struct

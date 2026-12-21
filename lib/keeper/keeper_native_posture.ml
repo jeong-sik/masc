@@ -104,23 +104,6 @@ let effective ~keeper_name { label = client_label; default; none_supported } dec
        Ok (effective, Some (declared, reason)))
 ;;
 
-let authorize ~keeper_name posture =
-  let admission = Runtime_account_access.engine_keeper_admission keeper_name in
-  let decision =
-    match admission with
-    | Runtime_account_access.Registered_operator_keeper ->
-      Runtime_account_access.authorize_native_for
-        (Runtime_account_access.Operator_keeper_turn { keeper_name; runtime_id = None })
-        posture
-    | Runtime_account_access.Active_person_keeper _
-    | Runtime_account_access.Owner_disabled _
-    | Runtime_account_access.Unregistered_keeper
-    | Runtime_account_access.Authz_uncertain ->
-      Runtime_account_access.authorize_native posture
-  in
-  Result.map_error (fun refusal -> admission, refusal) decision
-;;
-
 (* Only a known isolation policy can make a client's minimum surface the
    cause. An unidentified owner in multi-account mode is not a host tool. *)
 type isolation = Operator | Person | Workspace
@@ -141,7 +124,7 @@ let isolation ~admission refusal =
 ;;
 
 let read_limit ~keeper_name =
-  match authorize ~keeper_name Runtime_native_tools.Native_read with
+  match Runtime_account_access.authorize_native_for_keeper ~keeper_name Runtime_native_tools.Native_read with
   | Ok () -> None
   | Error (admission, refusal) ->
     Option.map (fun limit -> limit, refusal) (isolation ~admission refusal)
@@ -234,7 +217,7 @@ let check_projected_account ~keeper_name ~runtime_id execution = function
    check remains in force even when admission succeeded. *)
 let decide ?projection ~keeper_name client declaration =
   let* (posture, change) = effective ~keeper_name client declaration in
-  match authorize ~keeper_name posture with
+  match Runtime_account_access.authorize_native_for_keeper ~keeper_name posture with
   | Ok () -> Ok (posture, change)
   | Error (admission, refusal) ->
     let limit = isolation ~admission refusal in

@@ -279,12 +279,36 @@ exclude_actor = false
       effects
     |> List.sort compare
   in
+  let held effects =
+    List.filter_map
+      (function
+        | Patchbay_engine.Withheld_from_keeper { keeper_name; held; _ } ->
+            Some
+              ( keeper_name,
+                match held with
+                | Patchbay_engine.Awaits_reading -> "awaits a reading"
+                | Patchbay_engine.Withheld R.Operator_patch_required ->
+                    "operator patch required"
+                | Patchbay_engine.Withheld R.Owner_mismatch -> "owner mismatch"
+                | Patchbay_engine.Withheld R.Patch_owner_inactive -> "owner inactive" )
+        | _ -> None)
+      effects
+    |> List.sort compare
+  in
   Alcotest.(check (list (pair string bool)))
     "an active owner's patch wakes their Keeper vouched and an operator's unvouched"
     [ ("alices", true); ("ops", false) ]
     (woke (route R.Active));
+  Alcotest.(check (list (pair string string)))
+    "and is held from another person's Keeper as theirs"
+    [ ("bobs", "owner mismatch") ]
+    (held (route R.Active));
   Alcotest.(check (list (pair string bool)))
-    "an inactive owner's patch wakes no one" [] (woke (route R.Inactive))
+    "an inactive owner's patch wakes no one" [] (woke (route R.Inactive));
+  Alcotest.(check (list (pair string string)))
+    "and says the owner is inactive at each Keeper"
+    [ ("alices", "owner inactive"); ("bobs", "owner inactive"); ("ops", "owner inactive") ]
+    (held (route R.Inactive))
 
 let () =
   Alcotest.run "patchbay_patch_owner"

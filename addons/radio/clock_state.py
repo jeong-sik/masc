@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
 from functools import cache
 import math
 from pathlib import Path
@@ -20,13 +19,13 @@ import panel_fill
 from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Regime, Slot, World, action_of
 from models import PanelQueue, PlaybackMode, PlayPurpose, QueueRemoval, ReportUse, SegmentKind, SlotFormat, SegmentStatus
 from song_rotation import used_in_rotation
-from station_breaks import timed_slot
+from station_breaks import next_timed_minute, timed_slot
 from voice import voice_stamp
 
 if TYPE_CHECKING:
     from air import AirEngine
     from models import ChannelConfig, StationConfig, ShowSlot
-    from station_breaks import StationBreaks
+    from station_breaks import Booking, StationBreaks
 
 
 def elapsed(seg: dict, now: float) -> bool:
@@ -214,7 +213,8 @@ def _candidate(air: AirEngine, ch: ChannelConfig, st: StationConfig, key: str | 
 @dataclass(frozen=True, slots=True)
 class _Booking:
     reel: StationBreaks
-    slot: int
+    slot: int | None
+    bookings: tuple[Booking, ...]
     last: float | None
     recent: frozenset[str]
     remaining: float | None
@@ -222,45 +222,43 @@ class _Booking:
     def occurrence(self, ch: ChannelConfig, st: StationConfig, now: float) -> Occurrence | None:
         """Check the files after releasing the queue snapshot. An ID cut to a handover is not a whole notice."""
         reel = self.reel
-        spots = reel.due_spots(ch.id, remaining=self.remaining, now=now, tz=st.tz(), window=st.timed_window_seconds,
-                               last_slot=self.last, recent=self.recent)
-        if any(reel.can_supply(clip.filename) for clip in spots):
-            return Occurrence(self.slot, True)
+        # A station window is identified by the same minute as "served",
+        # even when an offset change lets a prior campaign finish late.
+        # With only per-clip minutes report the oldest open booking. The
+        # actual rotation choice is recorded only when playout starts.
+        openings = self.bookings if self.slot is not None else sorted(self.bookings, key=lambda entry: entry.slot)
+        for entry in openings:
+            if (entry.due(remaining=self.remaining, last_slot=self.last, recent=self.recent)
+                    and reel.can_supply(entry.clip.filename)):
+                return Occurrence(entry.slot if self.slot is None else self.slot, True)
+        if self.slot is None:
+            return None
         notices = reel.notices(ch.id, now, st.tz(), remaining=self.remaining, observe=True)
         return Occurrence(self.slot, False) if any(notices) else None
 
 
 def _booking(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float, slot_end: int, *,
-             slot: float | None, queued: bool, skipped: list[str], panel_lead: float | None) -> tuple[int, _Booking | None]:
+             slot: int | None, bookings: tuple[Booking, ...], queued: bool, skipped: list[str],
+             panel_lead: float | None) -> tuple[int, _Booking | None]:
     """Read the booking, queue reservation and starts at the same cut (§3.5)."""
     store = air.store
     last = store.last_station_slot(ch.id)
     served = int(last) if last is not None else 0
     reel = air.breaks
-    if slot is None or reel is None or reel.suspended:
+    if (slot is None and not bookings) or reel is None or reel.suspended:
         return served, None
     # A start at the first instant counts as service. A rest ends at its exact endpoint.
-    before = math.nextafter(slot, -math.inf)
     cutoff = now - st.timed_rest_seconds
+    before = math.nextafter(slot, -math.inf) if slot is not None else cutoff
     starts = store.recent_timed_starts(ch.id, min(before, cutoff))
-    if any(at >= slot for at in starts.values()) or store.recent_notices(ch.id, before):
-        served = max(served, int(slot))
+    if slot is not None and (any(at >= slot for at in starts.values()) or store.recent_notices(ch.id, before)):
+        served = max(served, slot)
     recent = frozenset(name for name, at in starts.items() if at > cutoff)
     # A panel lead already reserves the queued conversation and handover.
     room = panel_lead
     if room is None:
         room = air._booking_room(ch, now, slot_end, queued=queued, skipped=skipped)
-    return served, _Booking(reel, int(slot), last, recent, room)
-
-
-def _next_timed_minute(st: StationConfig, now: float) -> float | None:
-    """The first timed minute after `now`. Every one is a window: a notice airs when no ad is due (RFC §4)."""
-    if not st.timed_minutes:
-        return None
-    second = math.floor(now)
-    wall = datetime.fromtimestamp(second, st.tz())
-    hour_start = second - wall.minute * 60 - wall.second
-    return min(slot if slot > now else slot + 3600 for slot in (hour_start + minute * 60 for minute in st.timed_minutes))
+    return served, _Booking(reel, slot, bookings, last, recent, room)
 
 
 def _song(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float) -> int | None:
@@ -347,7 +345,9 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
     # Preserve all IDs to classify the actual start, but the lines _next_air
     # would discard before its first playable item reserve no airtime.
     slot = timed_slot(st.timed_minutes, now, tz, st.timed_window_seconds) if st.timed_minutes else None
-    keep_prefix = (slot is not None and bool(ch.shows)) or air.prepare_panel
+    bookings = (tuple(air.breaks.bookings(ch.id, now, tz, st.timed_window_seconds))
+                if air.breaks and (slot is not None or not st.timed_minutes) else ())
+    keep_prefix = ((slot is not None or bool(bookings)) and bool(ch.shows)) or air.prepare_panel
     skipped = []
     withdrawn = set()
     with air.store.observe_queue(ch.id) as (queued, segments):
@@ -367,8 +367,8 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
             if candidate is not None and (not offer or first is not None):
                 break
         head, panel, window, asked_ahead = candidate or (Head.NONE, Panel.NONE, None, False)
-        served, booking = _booking(air, ch, st, now, slot_end, slot=slot, queued=candidate is not None,
-                                   skipped=skipped, panel_lead=window)
+        served, booking = _booking(air, ch, st, now, slot_end, slot=slot, bookings=bookings,
+                                   queued=candidate is not None, skipped=skipped, panel_lead=window)
     occurrence = booking.occurrence(ch, st, now) if booking is not None else None
     opening = _opening(air, ch, *offer, slot_start, slot_end, now, first) if offer else None
     if head is Head.NONE and _chime_follows(air, ch, ended, host, slot_start, slot_end, now):
@@ -381,7 +381,11 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
     deadlines: list[tuple[float, Deadline]] = [(st.broadcast_day(now)[1], Deadline.DAY_END)]
     if ch.shows:
         deadlines.append((slot_end, Deadline.SLOT_END))
-    if (timed := _next_timed_minute(st, now)) is not None:
+    timed = next_timed_minute(st.timed_minutes, now, tz) if st.timed_minutes else None
+    if not st.timed_minutes and air.breaks:
+        timed = air.breaks.next_timed_at(ch.id, now, tz, st.timed_window_seconds,
+                                         until=min(at for at, _ in deadlines))
+    if timed is not None:
         deadlines.append((timed, Deadline.TIMED_MINUTE))
     if window is not None:
         deadlines.append((now + window, Deadline.ANSWER_WINDOW))

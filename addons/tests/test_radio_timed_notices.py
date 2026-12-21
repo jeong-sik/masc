@@ -561,11 +561,108 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.assertIs(reading.world.head, Head.READY)
         self.assertFalse(reading.asked_ahead)
 
+    async def test_individual_booking_uses_the_clip_minute_and_recorded_start(self):
+        self.configure(before_panel=True)
+        await self.waiting_panel(timed=False)
+        reading = self.observe()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["audio_file"], "campaign.mp3")
+        self.assertTrue(reading.world.occurrence.paid)
+        self.assertEqual(reading.world.occurrence.slot, self.store.last_station_slot("main"))
+        self.assertIsNone(self.observe().world.occurrence)
+
+    def test_individual_booking_does_not_create_a_notice_window(self):
+        self.use(timed_minutes=[])
+        self.reel()
+        self.campaign()
+        self.now = _kst_ts(16, 30) - 10
+        reading = self.observe()
+        self.assertEqual(reading.bound, Deadline.TIMED_MINUTE)
+        self.assertEqual(reading.world.left, 10)
+        self.assertIsNone(reading.world.occurrence)
+        self.now += 10
+        self.assertTrue(self.observe().world.occurrence.paid)
+        (self.store.audio_dir / "campaign.mp3").unlink()
+        self.assertIsNone(self.observe().world.occurrence)
+
+    def test_individual_bookings_report_the_first_outstanding_minute_without_a_draw(self):
+        self.use(timed_minutes=[])
+        self.now = _kst_ts(16, 31)
+        self.reel()
+        self.campaign(minute=31)
+        self.add_clip(StationClip("A", "A", "station-spot-a.mp3", 10, None, Rotation("ad", minute=30)))
+        with patch("station_breaks.secrets.choice", wraps=secrets.choice) as draw:
+            reading = self.observe()
+        self.assertEqual(reading.world.occurrence.slot, _kst_ts(16, 30))
+        draw.assert_not_called()
+        self.assertFalse(self.air.breaks.recent)
+
+    def test_individual_booking_starts_at_the_first_valid_hour(self):
+        self.use(timed_minutes=[])
+        self.reel()
+        self.now = _kst_ts(16, 30) - 10
+        self.add_clip(StationClip("A", "A", "station-ad.mp3", 10, None,
+                                  Rotation("ad", start=_kst_ts(17, 0), end=_kst_ts(20, 0), minute=30)))
+        self.assertEqual(self.observe().world.left, _kst_ts(17, 30) - self.now)
+        self.add_clip(StationClip("B", "B", "station-ad-b.mp3", 10, None,
+                                  Rotation("ad", start=_kst_ts(17, 0), end=_kst_ts(20, 0), minute=0)))
+        self.assertEqual(self.observe().world.left, _kst_ts(17, 0) - self.now)
+
+    def test_individual_booking_stops_after_the_first_available_clip_in_the_slot(self):
+        self.use(timed_minutes=[30])
+        self.now = _kst_ts(16, 30)
+        self.reel()
+        self.campaign()
+        self.add_clip(StationClip("A", "A", "station-other.mp3", 10, None, Rotation("ad", minute=30)))
+        (self.store.audio_dir / "station-other.mp3").unlink()
+        reel = self.air.breaks
+        with patch.object(reel, "_master", wraps=reel._master) as check:
+            self.assertTrue(self.observe().world.occurrence.paid)
+        check.assert_not_called()
+
+    def test_overlapping_local_minutes_keep_the_station_window_independent_of_clip_order(self):
+        self.use(timed_minutes=[30, 59])
+        path = self.home / "station.toml"
+        path.write_text(path.read_text().replace("Asia/Seoul", "Australia/Lord_Howe"))
+        self.config.reload_strict()
+        now = datetime(2026, 10, 4, 2, 30, 5, tzinfo=self.config.station.tz())
+        self.now = now.timestamp()
+        self.reel()
+        self.campaign(minute=30)
+        self.add_clip(StationClip("A", "A", "station-spot-a.mp3", 9, None, Rotation("ad", minute=59)))
+        reel = self.air.breaks
+        self.assertEqual(len(list(reel.bookings("main", self.now, now.tzinfo,
+                                               self.config.station.timed_window_seconds))), 2)
+        for clips in [reel.short, list(reversed(reel.short))]:
+            self.air.breaks = StationBreaks(self.store.audio_dir, clips + reel.music)
+            reading = self.observe()
+            self.assertEqual(reading.world.occurrence.slot, now.replace(second=0).timestamp())
+            self.assertTrue(reading.world.occurrence.paid)
+        # A spot booked for the earlier minute can start inside the newer
+        # window. That start has served the station window as well.
+        play = self.store.enqueue_segment(kind=SegmentKind.SPOT, speaker="station", duration=9,
+                                          audio_file="station-spot-a.mp3", now=self.now)
+        earlier = now.replace(hour=1, minute=59, second=0).timestamp()
+        self.store.record_station_play(self.store.start_segment(play["id"], self.now), "ad", earlier, None)
+        self.assertEqual(self.observe().served, now.replace(second=0).timestamp())
+
+    def test_individual_bookings_only_count_the_fitting_occurrence(self):
+        self.use(timed_minutes=[])
+        self.now = _kst_ts(23, 59) + 51
+        self.reel()
+        self.add_clip(StationClip("A", "A", "station-spot-a.mp3", 10, None, Rotation("ad", minute=58)))
+        self.campaign(minute=59)
+        self.assertTrue(self.air.breaks.cached("station-spot-a.mp3"))
+        self.assertEqual(self.observe().world.occurrence.slot, _kst_ts(23, 59))
+        self.now += 0.01
+        self.assertIsNone(self.observe().world.occurrence)
+
     async def test_private_panel_releases_the_single_song_slot_after_a_lost_introduction(self):
         self.configure(before_panel=True)
         await self.waiting_panel(missing=6, paired=296, timed=False)
         reading = self.observe()
         self.assertTrue(self.air.scripts.next_song_reserved("main"))
+        self.assertTrue(reading.world.occurrence.paid)
         await self.air.tick()
         self.assertEqual(self.store.current_segment()["audio_file"], "campaign.mp3")
         self.assertIs(reading.world.head, Head.NONE)

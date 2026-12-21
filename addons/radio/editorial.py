@@ -7,7 +7,7 @@ from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
-from models import PlaybackMode, SignalKind, identity, programme_window
+from models import PlaybackMode, SignalKind, identity, programme_window, scheduled_times
 
 
 def _first_slot(clip, channel, begin, end, tz, window, scheduled, *, continuous):
@@ -58,17 +58,6 @@ def _material(clip, tz, dates, prior):
         "last_playable_on": dates[1] if dates else None,
         "new": bool(dates and clip.filename not in prior),
     }
-
-
-def _scheduled_times(day, minute, tz):
-    # Folded hours can have two starts. Nonexistent local times have none.
-    instants = set()
-    for hour in range(24):
-        wall = datetime.combine(day, time(hour, minute), tz)
-        for at in {wall.timestamp(), wall.replace(fold=1).timestamp()}:
-            if datetime.fromtimestamp(at, tz) == wall:
-                instants.add(at)
-    return sorted(instants)
 
 
 def _timed_shortages(ch, tz, window, rest, scheduled, slots, timed, recent, shortages):
@@ -128,7 +117,7 @@ def _preview(ch, tz, window, rest, today, library, available):
         while day < end:
             midnight = datetime.combine(day, time(), tz)
             slots = [programme_window(midnight, a, b) for a, b in periods]
-            scheduled = {minute: _scheduled_times(day, minute, tz) for minute in timed}
+            scheduled = {minute: scheduled_times(day, minute, tz) for minute in timed}
             kinds = set()
             for clip in candidates:
                 if any(_first_slot(clip, ch.id, a, b, tz, window, scheduled, continuous=not ch.shows)

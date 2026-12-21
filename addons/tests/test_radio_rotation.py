@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 from editorial import _preview
 from models import TIMED_REST_SECONDS, TIMED_WINDOW_SECONDS
-from station_breaks import Rotation, StationClip
+from station_breaks import Rotation, StationBreaks, StationClip, next_timed_minute, timed_slot
 
 
 class TimedRotationTests(unittest.TestCase):
@@ -82,6 +82,35 @@ class TimedRotationTests(unittest.TestCase):
         hit, = november["timed_shortages"]
         self.assertEqual((hit["first_slot"], hit["last_slot"]),
                          ("2026-11-01T01:00:00-04:00", "2026-11-01T01:00:00-05:00"))
+
+    def test_playout_and_forecast_share_real_minutes_across_clock_changes(self):
+        tz = ZoneInfo("Australia/Lord_Howe")
+        for day, minute, expected in [(date(2026, 10, 4), 10, (3, 10, 0)),
+                                      (date(2026, 10, 4), 40, (2, 40, 0)),
+                                      (date(2026, 4, 5), 10, (2, 10, 0)),
+                                      (date(2026, 4, 5), 40, (1, 40, 1))]:
+            with self.subTest(day=day, minute=minute):
+                start = datetime(2026, day.month, day.day, 1, 55, tzinfo=tz)
+                now = start.timestamp()
+                hour, wall_minute, fold = expected
+                opens = start.replace(hour=hour, minute=wall_minute, fold=fold).timestamp()
+                clip = self.clip("local", minute=minute, start=now, end=start.replace(hour=4).timestamp())
+                reel = StationBreaks(Path("."), [clip, StationClip("Song", "", "song.mp3", 60, 2)])
+                self.assertEqual(reel.next_timed_at("main", now, tz, TIMED_WINDOW_SECONDS), opens)
+                self.assertEqual(next_timed_minute((minute,), now, tz), opens)
+                self.assertEqual(timed_slot((minute,), opens, tz, TIMED_WINDOW_SECONDS), opens)
+                self.assertEqual(clip.rotation.due_at(opens, tz, TIMED_WINDOW_SECONDS), opens)
+                self.assertGreater(next_timed_minute((minute,), opens, tz), opens)
+
+    def test_the_window_crosses_a_gap_without_inventing_a_missing_local_minute(self):
+        tz = ZoneInfo("Australia/Lord_Howe")
+        now = datetime(2026, 10, 4, 2, 30, 5, tzinfo=tz).timestamp()
+        first = datetime(2026, 10, 4, 1, 59, tzinfo=tz).timestamp()
+        self.assertEqual(timed_slot((59,), now, tz, TIMED_WINDOW_SECONDS), first)
+        self.assertEqual(Rotation(minute=59).due_at(now, tz, TIMED_WINDOW_SECONDS), first)
+        self.assertIsNone(timed_slot((29,), now, tz, TIMED_WINDOW_SECONDS))
+        self.assertIsNone(Rotation(minute=29).due_at(now, tz, TIMED_WINDOW_SECONDS))
+        self.assertIsNone(timed_slot((59,), first + TIMED_WINDOW_SECONDS, tz, TIMED_WINDOW_SECONDS))
 
     def test_inventory_and_shortage_use_the_same_local_minutes_after_a_half_hour_change(self):
         tz = ZoneInfo("Australia/Lord_Howe")

@@ -543,7 +543,22 @@ let positive_number ~path value =
   else Error (Unexpected_value { path; expected = greater_than_zero })
 ;;
 
-let fraction_of_counts ~used ~limit = Fraction (Float.of_int used /. Float.of_int limit)
+(* Reading back the projection must not turn the last available unit into
+   a refusal. Conversion or subtraction can round a value strictly below
+   the limit up to the limit. In that case use its closest lower float. *)
+let project_usage ~has_room ~limit used =
+  if has_room && Float.equal used limit then Float.pred limit else used
+;;
+
+let fraction_of_counts ~used ~limit =
+  Fraction
+    (project_usage ~has_room:(used < limit) ~limit:1.0 (Float.of_int used /. Float.of_int limit))
+;;
+
+let fraction_of_remaining ~total remaining =
+  Fraction
+    (project_usage ~has_room:(remaining > 0.0) ~limit:1.0 ((total -. remaining) /. total))
+;;
 
 let within ~path ~expected ~low ~high value =
   if Float.compare value low >= 0 && Float.compare value high <= 0
@@ -554,13 +569,9 @@ let within ~path ~expected ~low ~high value =
 (* A count of [limit]: [used] or [remaining] outside 0..limit would read as a
    fraction below 0 or above 1. *)
 let count_within_limit ~path ~limit value =
-  within
-    ~path
-    ~expected:(Printf.sprintf "within 0..%d" limit)
-    ~low:0.0
-    ~high:(Float.of_int limit)
-    (Float.of_int value)
-  |> Result.map (fun (_ : float) -> value)
+  if value >= 0 && value <= limit
+  then Ok value
+  else Error (Unexpected_value { path; expected = Printf.sprintf "within 0..%d" limit })
 ;;
 
 let equal_window_kind left right =
@@ -675,7 +686,11 @@ let openrouter_credit_window ~path fields =
          ; model_group = None
          ; kind = Provider_label "API key credit limit"
          ; role = Gates_model_calls
-         ; utilization = Usd { used = limit -. remaining; limit = Some limit }
+         ; utilization =
+             Usd
+               { used = project_usage ~has_room:(remaining > 0.0) ~limit (limit -. remaining)
+               ; limit = Some limit
+               }
          ; resets_at
          })
 ;;
@@ -913,7 +928,7 @@ let kimi_used ~path ~limit fields =
     Ok (limit - remaining)
   | Some used, Some remaining ->
     let* used = count_within_limit ~path:used_path ~limit used in
-    if used + remaining = limit
+    if remaining = limit - used
     then Ok used
     else
       Error
@@ -1126,7 +1141,7 @@ let ollama_balance_window ~path ~kind ~role name fields =
          ; model_group = None
          ; kind
          ; role
-         ; utilization = Fraction ((100.0 -. remaining) /. 100.0)
+         ; utilization = fraction_of_remaining ~total:100.0 remaining
          ; resets_at
          })
 ;;
@@ -1402,7 +1417,7 @@ let antigravity_bucket ~group ~path json =
          ; model_group = Some group
          ; kind
          ; role = Gates_model_calls
-         ; utilization = Fraction (1.0 -. remaining)
+         ; utilization = fraction_of_remaining ~total:1.0 remaining
          ; resets_at
          })
 ;;
@@ -1564,8 +1579,6 @@ let rec mark_record_observer_failure at =
 
 let report_shape = Observations.report_shape
 
-(* [used] reached its limit. Count windows are decoded as [used / limit]
-   ([fraction_of_counts]), which is exactly 1.0 when the two are equal. *)
 (* Keep the provider's integer on the report for inspection. Only
    timestamps within the calendar MASC can read back can hold a scope.
    In particular, a millisecond epoch in a seconds field is no date. *)

@@ -1,3 +1,4 @@
+import { receiptDocumentSearch } from './connector-message-data'
 import { accountNameProblem } from '../../lib/oauth-account'
 import type { TimelineDecision } from './connector-decision-model'
 import { canAccessAdmin, type AuthSession } from '../../core/auth'
@@ -168,6 +169,7 @@ export function receiptRow(receipt: Receipt): TimelineReceipt {
     githubEvent && 'GitHub', githubEvent, keeper ?? '공용 워크스페이스', label, operation, message?.author,
     message?.writer === 'operator' ? '운영자 operator' : undefined, message?.text,
     ...(message?.files ?? []).map(file => file.name),
+    ...(message ? receiptDocumentSearch(message) : []),
     receiptLabel(receipt), detailLabel, direction === 'in' ? '수신 inbound' : '발신 outbound',
     service === 'webhook' ? receipt.installation : receipt.tenantId, http === null ? '' : 'HTTP ' + http]
   return {

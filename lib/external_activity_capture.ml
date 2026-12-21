@@ -1,7 +1,9 @@
 module A = External_activity
 
 type payload =
-  | Traffic of { event : A.event; source : A.chat_source option; webhook_run : string option }
+  | Traffic of
+      { event : A.event; source : A.chat_source option
+      ; uploads : Connector_upload.t list; webhook_run : string option }
   | Gate_identity of { provider_id : string; remote_name : string }
   | Settlement of {
       tool : string;
@@ -21,8 +23,8 @@ type observation = {
 
 let write { base_path; owner; key; at; receipt_id; detail; event } =
   match event with
-  | Traffic { event; source; webhook_run } ->
-      A.observe ~base_path ~owner ~key ~at ?receipt_id ?detail ?source ?webhook_run event
+  | Traffic { event; source; uploads; webhook_run } ->
+      A.observe ~base_path ~owner ~key ~at ?receipt_id ?detail ?source ~uploads ?webhook_run event
   | Gate_identity { provider_id; remote_name } ->
     (* Auto-resolution may already have published its Gate event. Refresh
        that same projection once its service label is actually readable. *)
@@ -120,13 +122,13 @@ let decision ~base_path ~keeper ~approval_id ~tool =
 
 let chat ~base_path ~keeper ?room ?key channel =
   let owner = owner_of keeper in
-  fun ?source interaction ->
+  fun ?source ?(uploads = []) interaction ->
     Option.iter (fun owner ->
       observe (fun () ->
         let key = match key with Some id -> id | None -> Random_id.uuid_v7 () in
         { base_path; owner; key; at = Time_compat.now ();
           receipt_id = None; detail = None;
-          event = Traffic { event = A.Chat { channel; room; interaction }; source; webhook_run = None } })) owner
+          event = Traffic { event = A.Chat { channel; room; interaction }; source; uploads; webhook_run = None } })) owner
 
 let webhook ~base_path ~(connection : Lane_webhook_binding.connection) ~key ~at
     ?receipt_id ?detail delivery =
@@ -137,5 +139,5 @@ let webhook ~base_path ~(connection : Lane_webhook_binding.connection) ~key ~at
     let installation = connection.installation_id and binding = connection.binding_id in
     let key = Yojson.Safe.to_string (`List [`String installation; `String binding; `String key]) in
     { base_path; owner; key; at; receipt_id; detail;
-      event = Traffic { event = A.Webhook { installation; binding; delivery }; source = None;
+      event = Traffic { event = A.Webhook { installation; binding; delivery }; source = None; uploads = [];
         webhook_run = Some connection.run_id } })

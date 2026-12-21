@@ -14,6 +14,26 @@ const decode = (entries: unknown[], next: unknown = null) =>
   decodeActivity({ schema: 'masc.external_activity.v1', entries, next })
 
 describe('External activity contract', () => {
+  it('limits file delivery counts and identifiers to valid outbound activity', () => {
+    const group = { state: 'confirmed', required: true, count: 1 }
+    const post = { ...incoming, kind: 'post', state: 'confirmed', uploads: [group] }
+    expect(decode([post]).entries[0]).toMatchObject({ uploads: { total: 1, counts: { confirmed: 1 } } })
+    for (const input of [incoming, webhook, { ...post, service: 'telegram' }]) {
+      expect(() => decode([{ ...input, uploads: [group] }])).toThrow()
+    }
+    for (const uploads of [null, [], [null], [{ ...group, count: 0 }], [{ ...group, count: 0.5 }],
+      [{ ...group, count: Number.MAX_SAFE_INTEGER }, group], [{ ...group, required: 0 }],
+      [{ ...group, state: 'received' }], [{ ...group, remote_ids: [] }],
+      [{ ...group, count: 2, remote_ids: ['F1', 'F1'] }], [{ ...group, remote_ids: ['F2', 'F3'] }],
+      [{ ...group, remote_ids: ['https://files.invalid/path'] }], [{ ...group, remote_ids: [' F1 '] }],
+      [{ ...group, state: 'unconfirmed', remote_ids: ['F3'] }]]) {
+      expect(() => decode([{ ...post, uploads }])).toThrow()
+    }
+    for (const ids of [['18446744073709551616'], [123], ['0'], ['1', '2'], ['F1']]) {
+      expect(() => decode([{ ...post, service: 'discord', uploads: [{ ...group, remote_ids: ids }] }])).toThrow()
+    }
+  })
+
   it('does not mistake a truncated page or conflicting outcomes for a complete summary', () => {
     const latest = { schema: 'masc.external_activity.latest.v1', entries: [incoming, webhook], next: null }
     expect(decodeLatest(latest).map(row => row.id)).toEqual([incoming.id, webhook.id])

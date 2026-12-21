@@ -54,11 +54,15 @@ val keeper : string -> owner option
 
 val observe :
   base_path:string -> owner:owner -> key:string -> at:float ->
-  ?receipt_id:string -> ?detail:detail_code -> ?source:chat_source -> ?webhook_run:string -> event -> unit
+  ?receipt_id:string -> ?detail:detail_code -> ?source:chat_source ->
+  ?uploads:Connector_upload.t list -> ?webhook_run:string -> event -> unit
 (** Best effort after admission or an actual transport result. The key is
     hashed with its scope and direction, and retries retain the first row.
     [receipt_id] is accepted only on inbound webhook receipts and names the
     RBAC-protected receipt event ID, never payload bytes or secrets.
+    [uploads] belongs only on outbound Slack and Discord rows of the
+    matching service. It retains typed outcomes and opaque references even
+    when a partial send has no readable text.
     [source] belongs only on a Keeper's Discord or Slack row of the matching
     kind: [Attention] for a message or ambient observation, [Operation_reply]
     for a reply that a turn answered, and [Posted_message] for a post or for

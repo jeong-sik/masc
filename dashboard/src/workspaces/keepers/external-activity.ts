@@ -5,6 +5,7 @@ import { isCloudEventProtocol } from '../runtime/webhook-protocols'
 import { parseDisplayJson } from '../../lib/display-json'
 import { isRecord } from '../../lib/type-guards'
 import { decodeReceiptDocument, receiptLines, type ReceiptDocument } from './connector-message-data'
+import { decodeUploads, type UploadReport, type DeliveryState } from './connector-upload-report'
 import { slackText } from './connector-slack-text'
 import { sanitizeConnectorLabel, sanitizeConnectorText } from './keepers-api'
 
@@ -38,7 +39,7 @@ export function isTenantChannel(service: unknown) {
 }
 
 type Inbound = { readonly kind: 'message' | 'ambient' | 'webhook_in'; readonly state: 'received' }
-type Outbound = { readonly kind: 'post' | 'reply' | 'webhook_out'; readonly state: 'confirmed' | 'not_sent' | 'unconfirmed' }
+type Outbound = { readonly kind: 'post' | 'reply' | 'webhook_out'; readonly state: DeliveryState }
 
 export const ACTIVITY_DETAIL_LABELS = {
   signature_invalid: '서명 불일치',
@@ -91,7 +92,7 @@ export type Receipt = Common & (
     )
   | { readonly service: Channel; readonly keeper: string; readonly http: null; readonly tenantId: string | null
       readonly message?: ChatMessage }
-    & ((Inbound & { kind: 'message' | 'ambient' }) | (Outbound & { kind: 'post' | 'reply' }))
+    & ((Inbound & { kind: 'message' | 'ambient' }) | (Outbound & { kind: 'post' | 'reply'; readonly uploads?: UploadReport }))
 )
 
 export interface WebhookDelivery {
@@ -261,6 +262,7 @@ function decodeReceipt(value: unknown, presentation: Presentation): Receipt {
   if (!isRecord(value)) return invalid()
   const { ts, service, kind, keeper, state, installation, http_status: http } = value
   if (typeof ts !== 'number' || seconds(ts) <= 0) return invalid()
+  if (value.uploads !== undefined && kind !== 'reply' && kind !== 'post') return invalid()
   if (value.delivery !== undefined && (service !== 'webhook' || kind !== 'webhook_in')) return invalid()
   if (keeper !== null && (typeof keeper !== 'string' || !keeper.trim())) return invalid()
   const base = { id: id(value.id), ts, label: value.label === null ? null : label(value.label) }
@@ -299,7 +301,9 @@ function decodeReceipt(value: unknown, presentation: Presentation): Receipt {
     ...(value.message === undefined ? {} : { message: decodeMessage(value.message, service, presentation) }) }
   if ((kind === 'message' || kind === 'ambient') && state === 'received') return { ...chat, kind, state }
   if ((kind === 'post' || kind === 'reply') && (state === 'confirmed' || state === 'not_sent' || state === 'unconfirmed')) {
-    return { ...chat, kind, state }
+    if (value.uploads === undefined) return { ...chat, kind, state }
+    if (service !== 'slack' && service !== 'discord') return invalid()
+    return { ...chat, kind, state, uploads: decodeUploads(service, value.uploads) ?? invalid() }
   }
   return invalid()
 }

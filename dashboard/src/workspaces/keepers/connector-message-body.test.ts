@@ -232,6 +232,44 @@ describe('Connector message documents', () => {
     expect(view.getByText('요약 3')).toBeTruthy()
   })
 
+  it('keeps a partial file delivery attached to the answer, even inside a folded thread', () => {
+    const first = { state: 'confirmed', count: 2, required: true, remote_ids: ['FILE1', 'FILE2'] }
+    const missing = { state: 'not_sent', count: 1, required: false }
+    const unknown = { state: 'unconfirmed', count: 10, required: true }
+    const feed = rows(item(1, 'a'), { ...item(2, 'a'), state: 'unconfirmed', uploads: [first, unknown, missing] },
+      { ...item(3, 'b'), uploads: [missing] })
+    expect(feed.map(row => row.outcome)).toEqual(['succeeded', 'unsettled', 'failed'])
+    expect(feed[1]?.search).toContain(normalizeActivity('FILE1'))
+    expect(feed[2]?.receipt.state).toBe('confirmed')
+    const page = render(html`<${ConnectorTimeline} sources=${[]} rows=${feed} sourcesReady renderResult=${() => null} />`)
+    expect(page.getByText('답변 확인 · 첨부 누락')).toBeTruthy()
+    const toggle = page.getByRole('button', { name: /다른 메시지 1건.*첨부 확인 필요 1건/ })
+    expect(page.queryByText('FILE1')).toBeNull()
+    fireEvent.click(toggle)
+    const counts = page.getByText('첨부 13개 중 2개 확인', { selector: 'summary' })
+    expect(counts.textContent).toContain('미확인 10개')
+    expect(counts.textContent).toContain('미발신 1개')
+    fireEvent.click(counts)
+    const groups = within(counts.parentElement!).getAllByRole('listitem')
+    expect(groups).toHaveLength(3)
+    expect(groups[0]?.textContent).toContain('파일 ID')
+    expect(groups[0]?.textContent).toContain('FILE1')
+    expect(groups[1]?.textContent).toContain('필수 파일 10개')
+    expect(groups[2]?.textContent).toContain('보충 파일 1개')
+    expect(groups[2]?.querySelector('code')).toBeNull()
+  })
+
+  it('shows confirmed Discord file batches without requiring a readable answer source', () => {
+    const id = '18446744073709551615'
+    const feed = rows({ ...item(1, 'c'), message: undefined, service: 'discord', tenant_id: '123',
+      uploads: [{ state: 'confirmed', required: false, count: 9, remote_ids: [id] }] })
+    expect(feed[0]?.outcome).toBe('succeeded')
+    const page = render(html`<${ConnectorTimeline} sources=${[]} rows=${feed} sourcesReady renderResult=${() => null} />`)
+    fireEvent.click(page.getByText('첨부 9개 중 9개 확인'))
+    expect(page.getByText('메시지 ID')).toBeTruthy()
+    expect(page.getByText(id).closest('a')).toBeNull()
+  })
+
   it('exposes hidden send problems and follows the selected sort order in both directions', () => {
     const feed = rows(
       { ...item(1, 'a', { writer: 'sender' }), kind: 'message', state: 'received' },

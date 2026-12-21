@@ -155,6 +155,15 @@ function timestamp(row: TimelineRow) {
 
 export type Flow = TimelineRow['flow']
 
+export function receiptHeadline(receipt: Receipt): string {
+  if ((receipt.kind === 'reply' || receipt.kind === 'post') && receipt.state === 'confirmed' && receipt.uploads) {
+    const { unconfirmed, not_sent: notSent } = receipt.uploads.counts
+    if (unconfirmed) return '답변 확인 · 첨부 미확인'
+    if (notSent) return '답변 확인 · 첨부 누락'
+  }
+  return receiptStatus[receipt.state]
+}
+
 export function receiptRow(receipt: Receipt): TimelineReceipt {
   const { ts, keeper, kind, service, state, label, http } = receipt
   const providerLabel = providers[service]
@@ -165,18 +174,23 @@ export function receiptRow(receipt: Receipt): TimelineReceipt {
   const githubEvent = receipt.kind === 'webhook_in' ? receipt.delivery?.githubEvent : undefined
   const message = service !== 'webhook' && receipt.message?.status === 'shown' ? receipt.message : undefined
   const detailLabel = service === 'webhook' && receipt.detail ? ACTIVITY_DETAIL_LABELS[receipt.detail] : ''
+  const uploads = kind === 'reply' || kind === 'post' ? receipt.uploads : undefined
+  const uncertain = state === 'unconfirmed' || uploads?.counts.unconfirmed
+  const missing = state === 'not_sent' || state === 'rejected' || uploads?.counts.not_sent
   const search = [providerLabel, providerAliases[service], event && 'CloudEvents', event?.type, event?.source,
     githubEvent && 'GitHub', githubEvent, keeper ?? '공용 워크스페이스', label, operation, message?.author,
     message?.writer === 'operator' ? '운영자 operator' : undefined, message?.text,
     ...(message?.files ?? []).map(file => file.name),
     ...(message ? receiptDocumentSearch(message) : []),
+    ...(uploads ? ['첨부', receiptHeadline(receipt), ...uploads.groups.flatMap(group =>
+      [receiptStatus[group.state], ...(group.state === 'confirmed' ? group.remoteIds ?? [] : [])])] : []),
     receiptStatus[state], detailLabel, direction === 'in' ? '수신 inbound' : '발신 outbound',
     service === 'webhook' ? receipt.installation : receipt.tenantId, http === null ? '' : 'HTTP ' + http]
   return {
     id: 'receipt:' + receipt.id, receipt, ts, flow: direction, instant, day: calendarDay(instant),
     scopes: receiptScopes(receipt),
     connection: { providerId: service, providerLabel }, operation, search: normalizeActivity(search.join(' ')),
-    outcome: state === 'unconfirmed' ? 'unsettled' : (state === 'not_sent' || state === 'rejected') ? 'failed' : 'succeeded',
+    outcome: uncertain ? 'unsettled' : missing ? 'failed' : 'succeeded',
   }
 }
 

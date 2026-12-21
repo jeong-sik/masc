@@ -515,8 +515,10 @@ MASC checks `event.user`, the envelope workspace and the current app. The
 registered owner can stop only their own messages in that workspace,
 channel and thread, up to Slack's `event_ts`. The server cancels queued
 requests before interrupting the running one, checking access again for
-each change. Work with missing sender coordinates stays in place. A later
-request in the same thread continues. A stopped turn restores `active`.
+each change. A shared execution stops only if every member qualifies.
+An unknown sender or a later request preserves the whole batch. If an
+interrupted execution goes back to the queue, the owner checks it again
+before admitting another turn. A stopped turn restores `active`.
 
 **Live text streaming & plan updates**: A Slack reply is one stream message
 (`chat.startStream`, `chat.appendStream`, `chat.stopStream`; scope `chat:write`,

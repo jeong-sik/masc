@@ -1124,6 +1124,15 @@ let pause_running_operation ?expected_control_token ~base_path ~keeper_name oper
     Keeper_owner.pause_and_interrupt ?expected_control_token owner (Keeper_owner.Direct_operation operation_id))
 ;;
 
+let stop_matching_operations ~base_path ~keeper_name ~matches ~authorize =
+  let open Result.Syntax in
+  let* pending = with_chat_admission_command ~base_path ~keeper_name (fun owner _ ->
+    Keeper_owner.begin_operation_stop owner ~matches ~authorize) in
+  (* A child can need this same lifecycle lock to finish. *)
+  Keeper_owner.await_operation_stop pending
+  |> Result.map_error (fun error -> Command_rejected error)
+;;
+
 let run_next_operation ?priority_predecessors ~base_path ~keeper_name ~operation_id ~interrupt_token () =
   with_chat_admission_command ~base_path ~keeper_name (fun owner _entry ->
     let observed = Option.map (fun interrupt_token ->

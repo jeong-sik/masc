@@ -485,6 +485,18 @@ type input_origin =
   | From_string of string  (** feed the child a string this process holds *)
   | Read_from of { path : string }  (** the child reads the file itself *)
 
+val run_argv_with_redirects_observed :
+  ?timeout_sec:float ->
+  ?env:string array ->
+  ?cwd:string ->
+  stdin:input_origin ->
+  stdout:output_destination ->
+  stderr:output_destination ->
+  string list ->
+  (completion * string * string, string) result
+(** Preserve the completion of a command with file redirections. [Error]
+    names a failure in setting up or running the command. *)
+
 val run_argv_with_redirects :
   ?timeout_sec:float ->
   ?env:string array ->
@@ -544,6 +556,17 @@ type pipeline_stage = {
 val plumbed_stage :
   argv:string list -> env:string array option -> cwd:string option -> pipeline_stage
 (** A stage whose three streams all follow the pipeline's plumbing. *)
+
+val run_pipeline_observed :
+  ?timeout_sec:float ->
+  ?on_stdout_chunk:(string -> unit) ->
+  ?on_stderr_chunk:(string -> unit) ->
+  first:pipeline_stage ->
+  pipeline_stage list ->
+  (completion * string * string, string) result
+(** Run [first] and the remaining stages. [Child_status] carries the
+    rightmost failing status, or exit zero when all stages succeeded.
+    [Deadline_expired] concerns the pipeline as a whole. *)
 
 val run_argv_pipeline_with_status_split :
   ?timeout_sec:float ->

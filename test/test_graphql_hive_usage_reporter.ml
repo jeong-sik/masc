@@ -449,10 +449,12 @@ let test_cancelled_preparation_keeps_items () =
 ;;
 
 (* [prepare] raising on an item loses nothing either: the record made
-   before it waits in order, and that item and the rest go back. *)
+   before it waits in order, and that item and the rest go back. The status
+   read follows: nothing stays "being prepared". *)
 let test_raising_preparation_keeps_items () =
   let raise_on = ref (Some 2) in
   let sent = ref [] in
+  let clock = ref 0. in
   match
     R.create ~capacity:10 ~max_bytes:10 ~yield:ignore
       ~prepare:(fun id ->
@@ -464,20 +466,28 @@ let test_raising_preparation_keeps_items () =
         sent := !sent @ [ ids ];
         counted ~accepted:(List.length ids) ~rejected:0)
       ~request_id:(fun () -> "req")
-      ~now:(fun () -> 0.)
+      ~now:(fun () -> !clock)
   with
   | Error reason -> Alcotest.fail reason
   | Ok reporter ->
-    List.iter (R.add reporter ~bytes:1) [ 1; 2; 3 ];
+    List.iter
+      (fun id ->
+         clock := float_of_int id;
+         R.add reporter ~bytes:1 id)
+      [ 1; 2; 3 ];
     (match R.tick reporter with
      | Some _ | None -> Alcotest.fail "the exception is kept"
      | exception Failure _ -> ());
     Alcotest.(check int) "nothing sent" 0 (List.length !sent);
     Alcotest.(check int) "all kept" 3 (R.buffered reporter);
     check_conserved reporter ~added:3;
+    Alcotest.(check (option (float 0.))) "the oldest is the first added" (Some 1.)
+      (R.status reporter).oldest_unsent_at;
     raise_on := None;
     ignore (R.tick reporter);
-    Alcotest.check Alcotest.(list ints) "in order" [ [ 1; 2; 3 ] ] !sent
+    Alcotest.check Alcotest.(list ints) "in order" [ [ 1; 2; 3 ] ] !sent;
+    Alcotest.(check (option (float 0.))) "nothing left unsent" None
+      (R.status reporter).oldest_unsent_at
 ;;
 
 (* A map entry counts once per batch: 30 records sharing a 1 MB entry fit

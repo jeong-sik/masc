@@ -209,6 +209,7 @@ let slack_delivery ~app ~bot_user_id ~conversation ~is_app_mention ~team_id ~cha
     (fun continuation_channel ->
        { Gate_keeper_backend.continuation_channel
        ; fork_candidate
+       ; authored_content = None
        ; surface =
            Surface_ref.Slack
              { team_id
@@ -1715,6 +1716,7 @@ let accept_reaction ~(app : gateway_app) ~team_id ~dispatch_for_delivery ~base_d
   let delivery =
     { Gate_keeper_backend.continuation_channel
     ; fork_candidate = None
+    ; authored_content = None
     ; surface = Surface_ref.Slack { team_id; channel_id; channel_name; thread_ts }
     ; conversation_id = Some conversation_id
     ; external_message_id = None

@@ -15,6 +15,27 @@ let int key value =
   | Some _ | None -> None
 ;;
 
+let absent key = function
+  | `Assoc fields -> not (List.mem_assoc key fields)
+  | _ -> false
+;;
+
+let flags node =
+  if absent "flags" node then Some 0 else int "flags" node
+;;
+
+let visible node =
+  absent "spoiler" node || Wire.field "spoiler" node = Some (`Bool false)
+;;
+
+(* IS_THUMBNAIL is for the channel grid only. IS_SPOILER stays hidden even
+   when the component itself was not marked as a spoiler. *)
+let message_attachment node =
+  let thumbnail = 1 lsl 1 and spoiler = 1 lsl 3 in
+  Option.exists (fun n -> n land (thumbnail lor spoiler) = 0) (flags node)
+  && List.for_all (fun key -> Option.is_some (Wire.string key node)) [ "id"; "filename"; "url" ]
+;;
+
 let append ~content = function
   | [] -> content
   | parts ->
@@ -23,15 +44,22 @@ let append ~content = function
 
 (* These contexts are distinct in Discord's schema. A layout can hold a
    group of text displays, but a button, a select and a modal submission
-   are never traversed as content. Neither are arbitrary nested objects. *)
+   are never traversed as content. Keep each upload reference with its
+   component's alt text until the attachment flags are known. *)
+type part = Paragraph of string | Upload of string * string option
+let paragraphs lines = List.map (fun line -> Paragraph line) lines
+
 let display node =
-  if int "type" node = Some text_display then text "content" node else []
+  if int "type" node = Some text_display then paragraphs (text "content" node) else []
 ;;
 
 let alt node =
-  match Wire.field "spoiler" node with
-  | Some (`Bool true) -> []
-  | _ -> text "description" node
+  if not (visible node) then []
+  else sub "media" (fun media ->
+    match Wire.optional "attachment_id" media with
+    | Some (Some id) -> [ Upload (id, Wire.string "description" node) ]
+    | Some None -> paragraphs (text "description" node)
+    | None -> []) node
 ;;
 
 let thumbnail node =
@@ -43,6 +71,8 @@ let content_component node =
   | Some 9 ->
     List.concat_map display (items "components" node) @ sub "accessory" thumbnail node
   | Some 12 -> List.concat_map alt (items "items" node)
+  | Some 13 when visible node ->
+    sub "file" (fun file -> List.map (fun id -> Upload (id, None)) (text "attachment_id" file)) node
   | _ -> display node
 ;;
 
@@ -51,7 +81,7 @@ let heading key node =
 ;;
 
 let item node =
-  heading "label" node @ text "description" node
+  paragraphs (heading "label" node @ text "description" node)
   @ List.concat_map content_component (items "components" node)
 ;;
 
@@ -63,10 +93,7 @@ let group node =
 
 let component node =
   match int "type" node with
-  | Some 17 ->
-    (match Wire.field "spoiler" node with
-     | Some (`Bool true) -> []
-     | _ -> List.concat_map group (items "components" node))
+  | Some 17 -> if visible node then List.concat_map group (items "components" node) else []
   | _ -> group node
 ;;
 
@@ -131,14 +158,27 @@ let poll node =
 ;;
 
 let read message =
-  let components =
-    match int "flags" message with
-    | Some flags when flags land components_v2 <> 0 ->
-      List.concat_map component (items "components" message)
-    | Some _ | None -> []
+  let files = List.filter message_attachment (items "attachments" message) in
+  let body, attachments =
+    match flags message with
+    | Some n when n land components_v2 <> 0 ->
+      let parts = List.concat_map component (items "components" message) in
+      let exposed file =
+        List.exists (function
+          | Paragraph _ -> false
+          | Upload (id, _) -> Wire.string "id" file = Some id) parts
+      in
+      let attachments = List.filter exposed files in
+      let line = function
+        | Paragraph s -> Some s
+        | Upload (id, description) ->
+          if List.exists (fun file -> Wire.string "id" file = Some id) attachments
+          then description else None
+      in
+      List.filter_map line parts, attachments
+    | Some _ ->
+      List.concat_map embed (items "embeds" message) @ sub "poll" poll message, files
+    | None -> [], []
   in
-  components
-  @ List.concat_map embed (items "embeds" message)
-  @ sub "poll" poll message
-  @ List.concat_map (text "description") (items "attachments" message)
+  body @ List.concat_map (text "description") attachments, attachments
 ;;

@@ -2751,27 +2751,69 @@ let test_message_document () =
         {"type":9,"components":[{"type":10,"content":"본문 <@333>"}],
          "accessory":{"type":11,"description":"지도","media":{"url":"https://example.org/preview?secret"}}},
         {"type":24,"items":[{"label":"자료","components":[{"type":10,"content":"수치"}]}]},
-        {"type":12,"items":[{"description":"분기별 실적"},{"spoiler":true,"description":"감춘 설명"}]},
+        {"type":12,"items":[
+          {"description":"분기별 실적","media":{"attachment_id":"1","url":"attachment://slide.png"}},
+          {"spoiler":true,"description":"감춘 설명","media":{"attachment_id":"2","url":"attachment://hidden.png"}}]},
         {"type":1,"components":[{"type":2,"custom_id":"hidden_button","label":"버튼"}]}
       ]},{"type":17,"spoiler":true,"components":[{"type":10,"content":"비공개"}]},
       {"type":9876,"content":"unknown"}],
-    "attachments":[{"id":"1","filename":"slide.png","description":"한 장","size":7}]
+    "attachments":[
+      {"id":"1","filename":"slide.png","description":"한 장","size":7,"url":"https://cdn.example/slide.png"},
+      {"id":"2","filename":"hidden.png","description":"감춘 파일","size":7,"url":"https://cdn.example/hidden.png"},
+      {"id":"3","filename":"extra.png","description":"연결 없음","size":7,"url":"https://cdn.example/extra.png"}]
   }|} in
   match S.decode_dispatch ~bot_user_id:(Some "333") ~event_name:"MESSAGE_CREATE" ~payload with
-  | Ok (S.Message_create { rich_content; raw_content; explicit_mentions_bot; resolved_mentions; _ }) ->
+  | Ok (S.Message_create { rich_content; raw_content; attachments; explicit_mentions_bot; resolved_mentions; _ }) ->
     check string "no authored command" "" raw_content;
     check bool "no command or ping from displayed data" false explicit_mentions_bot;
     check int "no structured mention" 0 (List.length resolved_mentions);
+    check (list string) "only the displayed upload is eligible for download"
+      [ "1" ] (List.map (fun file -> file.S.ia_id) attachments);
     check string "only visible components"
       "본문 <@333>\n\n지도\n\n#### 자료\n\n수치\n\n분기별 실적\n\n한 장"
       (Discord_message_body.append ~content:raw_content rich_content)
   | Ok _ | Error _ -> fail "component message was not decoded"
 ;;
 
+let test_attachment_visibility () =
+  let file id flags =
+    let name = id ^ ".png" in
+    `Assoc [ "id", `String id; "filename", `String name; "url", `String ("https://cdn.example/" ^ name)
+           ; "description", `String ("caption " ^ id); "size", `Int 7; "flags", `Int flags ]
+  in
+  let read extra files =
+    let payload = `Assoc ([ "id", `String "99"; "channel_id", `String "222"
+                          ; "author", `Assoc [ "id", `String "111" ]; "content", `String ""
+                          ; "attachments", `List files ] @ extra)
+    in
+    match S.decode_dispatch ~bot_user_id:None ~event_name:"MESSAGE_CREATE" ~payload with
+    | Ok (S.Message_create { attachments; rich_content; _ }) ->
+      Discord_message_body.append ~content:"" rich_content,
+      List.map (fun attachment -> attachment.S.ia_id) attachments
+    | Ok _ | Error _ -> fail "expected a message with attachments"
+  in
+  check (pair string (list string)) "a spoiler or a grid thumbnail is not a message attachment"
+    ("caption 1", ["1"]) (read [] [file "1" 32; file "2" 40; file "3" 2]);
+  let components = Yojson.Safe.from_string {|[
+    {"type":9,"components":[{"type":10,"content":"Map"}],
+     "accessory":{"type":11,"media":{"attachment_id":"1"},"description":"city"}},
+    {"type":24,"items":[{"label":"Plans","components":[{"type":13,"file":{"attachment_id":"2"}}]}]},
+    {"type":17,"spoiler":true,"components":[{"type":13,"file":{"attachment_id":"3"}}]},
+    {"type":13,"spoiler":true,"file":{"attachment_id":"4"}},
+    {"type":12,"items":[{"media":{"attachment_id":"5"},"description":"hidden by attachment flags"}]},
+    {"type":9,"components":[{"type":10,"content":"End"}],
+     "accessory":{"type":11,"spoiler":true,"media":{"attachment_id":"6"},"description":"hidden thumbnail"}}
+  ]|} in
+  check (pair string (list string)) "V2 respects ancestry, file, thumbnail and attachment spoilers"
+    ("Map\n\ncity\n\n#### Plans\n\nEnd\n\ncaption 1\n\ncaption 2", ["1"; "2"])
+    (read [ "flags", `Int Discord_message_body.components_v2; "components", components ]
+       [file "1" 0; file "2" 0; file "3" 0; file "4" 0; file "5" 8; file "6" 0])
+;;
+
 let test_embed_and_poll () =
   let render json =
-    Discord_message_body.read (Yojson.Safe.from_string json)
-    |> Discord_message_body.append ~content:"요약"
+    let rich_content, _ = Discord_message_body.read (Yojson.Safe.from_string json) in
+    Discord_message_body.append ~content:"요약" rich_content
   in
   check string "preserve the table while ignoring previews and action URLs"
     "요약\n\n#### 표\n\n| 항목 | 값 |\n| --- | --- |\n| a\\|b | 001 |\n\n합계"
@@ -2972,6 +3014,7 @@ let () =
   run "discord_gateway_state"
     [ ( "question controls"
       , [ test_case "visible components independent of triggers" `Quick test_message_document
+        ; test_case "attachment visibility controls file IDs and captions" `Quick test_attachment_visibility
         ; test_case "embed fields and actual poll counts" `Quick test_embed_and_poll
         ; test_case "native overflow menu actions" `Quick test_overflow
         ; test_case "interaction is off the dispatch queue" `Quick test_question_dispatch

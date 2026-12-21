@@ -341,6 +341,7 @@ let test_durable_accept_precedes_delivery_handoff () =
        ; external_message_id
        ; workspace_id
        ; attachments = []
+       ; authored_content = _
        ; fork_candidate
        } ->
      check string "Discord delivery channel" "C123" channel_id;
@@ -1024,6 +1025,56 @@ let test_passive_row_records_and_queues_nothing () =
       (List.length redelivered)
   | other -> failf "expected one chat row, got %d" (List.length other)
 
+let test_rich_mentions_stay_display_only () =
+  let message = Yojson.Safe.from_string {|{
+    "id":"9301","type":0,"channel_id":"C123","guild_id":"G123",
+    "content":"hello @teammate","author":{"id":"900000000000000007","username":"operator"},
+    "embeds":[{"type":"rich","description":"@luna"}],
+    "attachments":[
+      {"id":"9302","filename":"graph.png","description":"@caption","size":7,"url":"https://cdn.example/graph.png"},
+      {"id":"9303","filename":"secret.png","description":"hidden","size":7,"url":"https://cdn.example/secret.png","flags":8}]
+  }|} in
+  let event = match Discord_gateway_state.decode_dispatch ~bot_user_id:(Some discord_bot_id)
+                      ~event_name:"MESSAGE_CREATE" ~payload:message with
+    | Ok event -> event
+    | Error detail -> fail detail
+  in
+  let display = "hello @teammate\n\n@luna\n\n@caption\n[file] graph.png · 7 bytes" in
+  let check_stored stance expected_mentions =
+    with_bound_luna ~rows:[row ~unmentioned:stance (Channel "C123")] @@ fun ~base_dir ingress ->
+    G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn event;
+    fun () ->
+      let rows = Keeper_chat_store.load ~base_dir ~keeper_name:"luna" in
+      match rows with
+      | [stored] ->
+        check string "visible content survives storage" display stored.content;
+        check (list string) "only authored addresses can be reactive" expected_mentions
+          (List.map Keeper_identity.Keeper_id.to_string stored.mentions);
+        check int "the embed creates no pending mention" 0
+          (List.length (Keeper_world_observation_message_scope.pending_messages_of_messages
+                          ~targets:["luna"] rows))
+      | _ -> fail "expected the ambient message"
+  in
+  check_stored Channel_gate_discord_binding.Wake ["teammate"];
+  check_stored Channel_gate_discord_binding.Passive [];
+  with_bound_luna @@ fun ~base_dir ingress ->
+  let delivered = ref false in
+  let dispatch_for_delivery (delivery : Gate_keeper_backend.connector_delivery)
+      ~channel:_ ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
+      ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content =
+    check string "display reaches the queued turn" display content;
+    check (option string) "only the authored text supplies mention tokens"
+      (Some "hello @teammate") delivery.authored_content;
+    check bool "the spoiler is not submitted for download" true
+      (delivery.attachments = Keeper_chat_operation_payload.discord_files ["9302"]);
+    delivered := true;
+    Gate_protocol.Reply { content = ""; structured = None; stats = None; message_request = None }
+  in
+  G.For_testing.submit_triggered_event ~deliver:(fun () -> ()) ingress
+    ~dispatch_for_delivery ~base_dir event;
+  fun () -> check bool "a triggered event reached admission" true !delivered
+;;
+
 (* One reaction by the account [plain_message] writes as. *)
 let reaction_event ?(guild = true) ?(emoji = "👍")
     ?(user_id = "900000000000000007") ?message_author_id ~channel_id ~message_id
@@ -1606,12 +1657,12 @@ let test_discord_documents_sound_video_and_replay_scope () =
             ; "url", `String (url id name) ]
             @ (match media_type with None -> [] | Some mime -> [ "content_type", `String mime ]))
   in
-  let original () = Ok (`Assoc
-    [ "id", `String message_id; "channel_id", `String channel_id
+  let original ~extra () = Ok (`Assoc
+    (extra @ [ "id", `String message_id; "channel_id", `String channel_id
     ; "author", `Assoc [ "id", `String author_id ]
-    ; "attachments", `List (List.map attachment raw) ]) in
-  let read ?(bound = fun () -> true) ?(after_download = fun () -> ()) requested =
-    Media.For_testing.resolve ~base_path ~max_bytes:1024 ~is_bound:bound ~fetch_original:original
+    ; "attachments", `List (List.map attachment raw) ])) in
+  let read ?(extra = []) ?(bound = fun () -> true) ?(after_download = fun () -> ()) requested =
+    Media.For_testing.resolve ~base_path ~max_bytes:1024 ~is_bound:bound ~fetch_original:(original ~extra)
       ~fetch_bytes:(fun ~max_bytes request ->
           let _, _, _, bytes =
             List.find (fun (id, name, _, _) -> String.equal request (url id name)) raw
@@ -1632,6 +1683,21 @@ let test_discord_documents_sound_video_and_replay_scope () =
     (loaded.failures = [ "804", Media.Invalid_attachment; "805", Media.Duplicate_file "803" ]);
   check bool "an old image-only operation cannot gain audio" true
     ((read [ "803", Payload.Image_only ]).failures = [ "803", Media.Invalid_attachment ]);
+  let downloads = ref 0 in
+  let extra =
+    [ "flags", `Int Discord_message_body.components_v2
+    ; "components", Yojson.Safe.from_string {|[
+        {"type":13,"file":{"attachment_id":"802"}},
+        {"type":13,"spoiler":true,"file":{"attachment_id":"803"}}
+      ]|} ]
+  in
+  let edited = read ~extra ~after_download:(fun () -> incr downloads)
+      [ "801", Payload.Supported_file; "802", Payload.Supported_file; "803", Payload.Supported_file ] in
+  check int "edited visibility is checked before downloading" 1 !downloads;
+  check (list string) "only the currently exposed file is retained" ["cost.csv"]
+    (List.map (fun (file : Keeper_chat_store.attachment) -> file.name) edited.files);
+  check bool "both newly hidden attachments are unavailable" true
+    (edited.failures = ["801", Media.Attachment_missing; "803", Media.Attachment_missing]);
   let active = ref true in
   let held = read ~bound:(fun () -> !active) ~after_download:(fun () -> active := false)
       [ "803", Payload.Supported_file ] in
@@ -1752,6 +1818,7 @@ let () =
             test_own_bot_mention_reads_as_the_bound_keeper
         ; test_case "ambient own bot mention reads as the bound Keeper" `Quick
             test_ambient_own_bot_mention_reads_as_the_bound_keeper
+        ; test_case "rich text has no mention authority" `Quick test_rich_mentions_stay_display_only
         ; test_case "the row's stance decides an unmentioned message" `Quick
             test_row_stance_decides_an_unmentioned_message
         ; test_case "Discord menu controls never wake a Keeper" `Quick

@@ -35,7 +35,8 @@ let referenced_by ~author_id ~content =
     ; "author", `Assoc [ "id", `String author_id; "global_name", `String "민수" ]
     ; "content", `String content
     ; "mentions", `List []
-    ; "attachments", `List [ `Assoc [ "filename", `String "plan.pdf" ] ]
+    ; "attachments", `List [ `Assoc [ "id", `String "1"; "filename", `String "plan.pdf"
+                                  ; "url", `String "https://cdn.example/plan.pdf" ] ]
     ]
 ;;
 
@@ -73,11 +74,25 @@ let test_components_in_quoted_reply () =
       ; "flags", `Int Discord_message_body.components_v2
       ; "components", `List [
           `Assoc [ "type", `Int 10; "content", `String "요약\n다음 줄" ];
-          `Assoc [ "type", `Int 2; "custom_id", `String "hidden" ] ] ]
+          `Assoc [ "type", `Int 2; "custom_id", `String "hidden" ];
+          `Assoc [ "type", `Int 13; "file", `Assoc [ "attachment_id", `String "1" ] ];
+          `Assoc [ "type", `Int 13; "spoiler", `Bool true; "file", `Assoc [ "attachment_id", `String "2" ] ] ]
+      ; "attachments", Yojson.Safe.from_string {|[
+          {"id":"1","filename":"plan.pdf","description":"회의 자료","url":"https://cdn.example/plan.pdf"},
+          {"id":"2","filename":"hidden.pdf","description":"숨김","url":"https://cdn.example/hidden.pdf"},
+          {"id":"3","filename":"extra.pdf","description":"미표시","url":"https://cdn.example/extra.pdf"}
+        ]|} ]
   in
   let rendered = lines (read ~referenced ()) in
-  check (list string) "quote text display even without a content field"
-    [ "> 요약"; "> 다음 줄" ] (List.drop 1 rendered)
+  check (list string) "only exposed captions and filenames accompany the quoted text"
+    [ "> 요약"; "> 다음 줄"; "> "; "> 회의 자료"; "> [attached: plan.pdf]" ] (List.drop 1 rendered);
+  let referenced = Yojson.Safe.from_string {|{
+    "author":{"id":"500000000000000005"},"attachments":[
+      {"id":"1","filename":"public.png","description":"보임","url":"https://cdn.example/public.png"},
+      {"id":"2","filename":"secret.png","description":"비공개","flags":8,"url":"https://cdn.example/secret.png"}]
+  }|} in
+  check (list string) "a regular attachment spoiler has no quote or filename"
+    [ "> 보임"; "> [attached: public.png]" ] (List.drop 1 (lines (read ~referenced ())))
 ;;
 
 let test_reply_is_quoted_line_by_line () =

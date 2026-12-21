@@ -115,7 +115,11 @@ export function parseChartFenceJson(source: string): ChatChartBlock | null {
 function formatTickValue(value: number): string {
   if (!Number.isFinite(value)) return '0'
   if (value !== 0 && (Math.abs(value) < 0.1 || Math.abs(value) >= 1e6)) {
-    return String(Number(value.toPrecision(3)))
+    const rounded = value.toPrecision(3)
+    const n = Number(rounded)
+    // Rounding MAX_VALUE to three digits gives a valid label beyond
+    // Number's range. Keep the printable digits instead of Infinity.
+    return Number.isFinite(n) ? String(n) : rounded
   }
   if (Math.abs(value) >= 1000) return `${(value / 1000).toFixed(1)}k`
   if (Number.isInteger(value)) return String(value)
@@ -278,16 +282,23 @@ export function StructuredChartView({ block, tickLabels }: {
     `
   }
 
-  const allValues = block.series.flatMap(s => s.values).filter((v): v is number => v !== null)
-  const rawMin = allValues.length > 0 ? Math.min(...allValues) : 0
-  const rawMax = allValues.length > 0 ? Math.max(...allValues) : 1
-  const minVal = chartType === 'bar' ? Math.min(0, rawMin) : Math.min(0, rawMin)
-  let maxVal = block.yMax !== undefined ? Math.max(block.yMax, rawMax) : Math.max(0, rawMax)
-  if (maxVal === minVal) {
-    maxVal = minVal + 1
+  // Zero belongs to the scale even for an all-negative series with
+  // an explicit maximum. Do not spread a large data array onto the stack.
+  let minVal = 0
+  let maxVal = Math.max(0, block.yMax ?? 0)
+  let maxPoints = 1
+  for (const line of block.series) {
+    maxPoints = Math.max(maxPoints, line.values.length)
+    for (const value of line.values) {
+      if (value === null) continue
+      minVal = Math.min(minVal, value)
+      maxVal = Math.max(maxVal, value)
+    }
   }
-
-  const maxPoints = Math.max(...block.series.map((s) => s.values.length), 1)
+  if (maxVal === minVal) maxVal = minVal + 1
+  const magnitude = Math.max(Math.abs(minVal), maxVal)
+  const normalizedMin = minVal / magnitude
+  const normalizedRange = maxVal / magnitude - normalizedMin
   const k = box.labelPx / BASE_LABEL_PX
   const w = box.width
   const padR = 14
@@ -295,12 +306,12 @@ export function StructuredChartView({ block, tickLabels }: {
   const padB = (block.labels && block.labels.length > 0 ? 35.5 : 22) * k
   // A narrow chart keeps a plot area; the 440:190 shape alone would leave it none.
   const h = Math.min(Math.max(Math.round(w * BASE_HEIGHT / BASE_WIDTH), Math.round(padT + padB + MIN_PLOT_PX)), box.maxHeight)
-  const yTicks = [...new Set([minVal, minVal + (maxVal - minVal) * 0.5, maxVal])]
+  const yTicks = [...new Set([minVal, minVal * 0.5 + maxVal * 0.5, maxVal])]
   const padL = Math.max(44, ...yTicks.map(tick => formatTickValue(tick).length * 6 * k + 8))
   const innerW = Math.max(1, w - padL - padR)
   const innerH = Math.max(1, h - padT - padB)
 
-  const yAt = (v: number): number => padT + innerH - ((v - minVal) / (maxVal - minVal)) * innerH
+  const yAt = (v: number): number => padT + innerH - ((v / magnitude - normalizedMin) / normalizedRange) * innerH
   const baselineY = yAt(Math.max(minVal, Math.min(0, maxVal)))
   const xAtIndex = (i: number): number => {
     if (chartType === 'bar') {
@@ -341,7 +352,7 @@ export function StructuredChartView({ block, tickLabels }: {
         <div className="chat-block-chart-title">${block.title}</div>
         <div className="chat-block-chart-legend">
           ${block.series.map((s, si) => html`
-            <span key=${s.label} className="chat-block-chart-legend-item">
+            <span key=${si} className="chat-block-chart-legend-item">
               <span className="chat-block-chart-dot" style=${{ background: seriesColor(s, si) }} />
               ${s.label}
             </span>

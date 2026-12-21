@@ -368,6 +368,27 @@
 
 /* ─── Structured Chart Enhancements ─── */
 
+.chat-block-chart-head, .chat-block-chart-legend, .chat-block-chart-legend-item {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.chat-block-chart-head { justify-content: space-between; padding-bottom: var(--sp-2); }
+.chat-block-chart-title { font-weight: 600; }
+.chat-block-chart-legend { color: var(--fg-2); font-size: var(--fs-12); }
+.chat-block-chart-legend-item { display: inline-flex; gap: var(--sp-1); }
+.chat-block-chart-dot {
+  display: inline-block;
+  flex: none;
+  width: 0.75em;
+  height: 0.75em;
+  border-radius: 50%;
+  outline: 1px solid var(--line-1);
+}
+
 .chat-block-chart-type {
   font-size: var(--fs-10);
   font-weight: 700;

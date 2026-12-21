@@ -1,0 +1,34 @@
+From MascRadioRecording Require Import RadioRecordingLaws.
+
+Print Assumptions editions_compatible_refl.
+Print Assumptions editions_compatible_sym.
+Print Assumptions editions_compatible_trans.
+Print Assumptions derivative_only_excludes_unplugged_equiv.
+Print Assumptions feat_always_beats_channel.
+Print Assumptions feat_selected_when_repair_gated.
+Print Assumptions topic_or_non_noise_never_repairs.
+Print Assumptions same_script_never_cross_script.
+Print Assumptions cross_script_pair_sym.
+Print Assumptions abs_diff_sym.
+Print Assumptions abs_diff_eq_zero_iff.
+Print Assumptions accepted_is_playable_nonexcluded_and_measured.
+Print Assumptions repaired_derivative_always_rejected.
+Print Assumptions isrc_mismatch_always_rejected.
+Print Assumptions preferred_isrc_promoted_within_threshold.
+Print Assumptions cross_script_alias_capped_to_tier2.
+Print Assumptions swapped_credit_is_tier_swapped.
+Print Assumptions tier_isrc_beats_all_other_tiers.
+Print Assumptions tier1_beats_tier2.
+Print Assumptions preferred_isrc_breaks_same_tier_tie.
+Print Assumptions has_isrc_breaks_same_rank_tie.
+Print Assumptions better_or_equal_refl.
+Print Assumptions better_or_equal_total.
+Print Assumptions better_or_equal_trans.
+Print Assumptions select_winner_sound.
+Print Assumptions select_winner_complete.
+Print Assumptions select_winner_optimal.
+
+From MascRadioRecording Require Import Composition.
+Print Assumptions verified_recording_clock_song_fits.
+Print Assumptions recording_shadow_accepted_iff.
+Print Assumptions recording_shadow_accepted_sound.

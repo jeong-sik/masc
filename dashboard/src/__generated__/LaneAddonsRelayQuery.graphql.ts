@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<fc32ddd9b82bea5f60bffa7cfa26689e>>
+ * @generated SignedSource<<45bd3945b19812b304fdf9c93cc1a473>>
+ * @relayHash 8ba08804cb2b787b08a9d39521c64bf4
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 8535ff4d4dd7c3d9bc6ec41219211c4fee88f06aec8ff1e968ad07602e9200af
 
 import { ConcreteRequest } from 'relay-runtime';
 export type LaneAddonApplicationKind = "APPLIED" | "CLEANING" | "FAILED" | "INACTIVE" | "STARTING" | "UNKNOWN" | "%future added value";
@@ -522,12 +525,11 @@ return {
     "selections": (v8/*:: as any*/)
   },
   "params": {
-    "cacheID": "8ba08804cb2b787b08a9d39521c64bf4",
-    "id": null,
+    "id": "8535ff4d4dd7c3d9bc6ec41219211c4fee88f06aec8ff1e968ad07602e9200af",
     "metadata": {},
     "name": "LaneAddonsRelayQuery",
     "operationKind": "query",
-    "text": "query LaneAddonsRelayQuery(\n  $includeRetained: Boolean\n) {\n  laneAddons(includeRetained: $includeRetained) {\n    __typename\n    ... on LaneAddonsSnapshot {\n      configuration {\n        directory\n        complete\n        issues {\n          sourcePath\n          declarationId\n          message\n        }\n        declarations {\n          declarationId\n          sourcePath\n          enabled\n          title\n          runId\n          sourceRevision\n          desiredRevision\n          appliedRevision\n          instanceId\n          uiCategory\n          application {\n            kind\n            instanceId\n            messages\n          }\n          webhookOutputs\n          webhookActions\n          packageJson\n          visibilityJson\n          bindingJson\n        }\n      }\n      instances {\n        rawJson\n      }\n      rows {\n        rowId\n        laneId\n        kind\n        title\n        observedAt\n        subjectId\n        clock {\n          domain\n          value\n        }\n        actor\n        fieldsJson\n        evidence {\n          uri\n          sha256\n        }\n        relatedIds\n      }\n      coverage {\n        sourceId\n        incarnation\n        cursor\n        complete\n        detail\n      }\n    }\n    ... on LaneAddonsUnavailable {\n      detail\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

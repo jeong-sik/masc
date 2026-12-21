@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<c59ce731b116f50294d7fcaa4cccb35c>>
+ * @generated SignedSource<<c67687a31df128e53222e09bb427d6e5>>
+ * @relayHash c5c702ee1fdfd8afe37b4ace2c49e772
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 0a2fe1a3edf3cc66c2ff91978a553ae4a3f4618a88826f17c153b00c2b766f13
 
 import { ConcreteRequest } from 'relay-runtime';
 export type RuntimeCredentialState = "CLIENT_MANAGED" | "CONFIGURED" | "MISSING" | "NOT_REQUIRED" | "PERSON_SCOPED" | "UNCONFIGURED" | "%future added value";
@@ -616,12 +619,11 @@ return {
     "selections": (v5/*:: as any*/)
   },
   "params": {
-    "cacheID": "c5c702ee1fdfd8afe37b4ace2c49e772",
-    "id": null,
+    "id": "0a2fe1a3edf3cc66c2ff91978a553ae4a3f4618a88826f17c153b00c2b766f13",
     "metadata": {},
     "name": "OperatorAccountsReadRuntimeAccountsQuery",
     "operationKind": "query",
-    "text": "query OperatorAccountsReadRuntimeAccountsQuery {\n  runtimeAccounts {\n    label\n    scopeId\n    credentialSource {\n      __typename\n      ... on RuntimeAccountCredentialEnv {\n        name\n      }\n      ... on RuntimeAccountCredentialFile {\n        path\n      }\n      ... on RuntimeAccountCredentialOfficialClientHome {\n        client\n        home\n      }\n      ... on RuntimeAccountCredentialProviderRow {\n        provider\n      }\n    }\n    runtimeIds\n    credentialState\n    providers {\n      providerId\n      displayName\n    }\n    usage {\n      __typename\n      ... on RuntimeAccountUsageNotReported {\n        since\n      }\n      ... on RuntimeAccountUsageReportedNoWindows {\n        source\n        observedAt\n      }\n      ... on RuntimeAccountUsageReported {\n        windows {\n          limitId\n          modelGroup {\n            index\n            count\n          }\n          window {\n            __typename\n            ... on UsageWindowKindNamed {\n              name\n            }\n            ... on UsageWindowKindMinutes {\n              minutes\n            }\n            ... on UsageWindowKindLabel {\n              label\n            }\n          }\n          utilization {\n            __typename\n            ... on UsageUtilizationFraction {\n              fraction\n            }\n            ... on UsageUtilizationPercent {\n              percent\n            }\n            ... on UsageUtilizationUsd {\n              used\n              limit\n            }\n            ... on UsageUtilizationCreditBalance {\n              currency\n              total\n              remaining\n            }\n            ... on UsageUtilizationCreditMark {\n              mark\n            }\n            ... on UsageUtilizationCreditOverage {\n              inUse\n            }\n          }\n          resetsAt\n          observedAt\n          source\n          role\n        }\n      }\n    }\n    standing {\n      state\n      cause\n      until {\n        at\n        by\n      }\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

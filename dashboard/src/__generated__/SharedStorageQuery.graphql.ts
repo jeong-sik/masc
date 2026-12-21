@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<ad97da5e4ae48000a562de44a706aa86>>
+ * @generated SignedSource<<b8eadc222719a1e0eb4b25bfa98bef4b>>
+ * @relayHash 2e524842d303d5f6ec6e95dbb38bed18
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID ad77d530688e9d21eb4b87c408cbca33fce02f52a8d64b1896bfcc4e521c0a47
 
 import { ConcreteRequest } from 'relay-runtime';
 export type SharedStorageAccess = "READ" | "READ_WRITE" | "%future added value";
@@ -378,12 +381,11 @@ return {
     "selections": (v4/*:: as any*/)
   },
   "params": {
-    "cacheID": "2e524842d303d5f6ec6e95dbb38bed18",
-    "id": null,
+    "id": "ad77d530688e9d21eb4b87c408cbca33fce02f52a8d64b1896bfcc4e521c0a47",
     "metadata": {},
     "name": "SharedStorageQuery",
     "operationKind": "query",
-    "text": "query SharedStorageQuery {\n  sharedStorage {\n    name\n    path\n    backend\n    s3 {\n      provider\n      endpoint\n      region\n      bucket\n      prefix\n      pathStyle\n      accessKeyHint\n    }\n    revision\n    directoryVerified\n    grants {\n      keeperName\n      access\n      identity\n    }\n    laneGrants {\n      installationId\n      workerRevision\n      access\n    }\n    volume {\n      totalBytes\n      availableBytes\n      usedPercent\n      level\n      sharesWorkspaceDisk\n    }\n  }\n  sharedStorageAddons {\n    installationId\n    workerRevision\n  }\n  sharedStoragePresets {\n    presetId: id\n    provider\n    accountLabel\n    defaultName\n    targetPath\n    directoryExists\n    registeredName\n    defaultNameTaken\n  }\n}\n"
+    "text": null
   }
 };
 })();

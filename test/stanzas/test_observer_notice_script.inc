@@ -12,6 +12,7 @@
   ../dashboard/src/__generated__/KeeperToolApprovalsQuery.graphql.ts
   ../dashboard/src/__generated__/DashboardGateQueueQuery.graphql.ts
   ../dashboard/src/__generated__/PulseDataKeepersQuery.graphql.ts
-  ../dashboard/src/__generated__/PatchbayRelayQuery.graphql.ts)
+  ../dashboard/src/__generated__/PatchbayRelayQuery.graphql.ts
+  ../dashboard/src/__generated__/persisted-documents.json)
  (libraries alcotest masc.keeper_approval masc.patchbay masc.patchbay_stage
   masc_test_deps))

@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<b6383448ace21182dc409b4e9db9606f>>
+ * @generated SignedSource<<a01ec4cb00e7866ab9603e5423b197ea>>
+ * @relayHash bb3f890f76233384fe788f621e4a0d5f
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID c17fce320828973d4ba60278579f45fdf112d5beae49e3b37ac45335c94ec1d6
 
 import { ConcreteRequest } from 'relay-runtime';
 export type ProviderUsageUtilizationUnit = "CREDIT_BALANCE" | "CREDIT_OVERAGE" | "CREDIT_UNLIMITED" | "FRACTION" | "PERCENT" | "USD" | "%future added value";
@@ -270,12 +273,11 @@ return {
     "selections": (v3/*:: as any*/)
   },
   "params": {
-    "cacheID": "bb3f890f76233384fe788f621e4a0d5f",
-    "id": null,
+    "id": "c17fce320828973d4ba60278579f45fdf112d5beae49e3b37ac45335c94ec1d6",
     "metadata": {},
     "name": "ProviderUsageHistoryReadQuery",
     "operationKind": "query",
-    "text": "query ProviderUsageHistoryReadQuery(\n  $days: Int\n) {\n  providerUsageHistory(days: $days) {\n    __typename\n    ... on ProviderUsageHistoryUnavailable {\n      reason\n    }\n    ... on ProviderUsageHistoryReady {\n      days\n      generatedAt\n      sampling\n      unreadableReports\n      reportedNoWindows {\n        scopeId\n        observedAt\n      }\n      points {\n        scopeId\n        source\n        kind\n        limitId\n        observedAt\n        resetsAt\n        unit\n        value\n        limit\n        currency\n        total\n        remaining\n        inUse\n      }\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

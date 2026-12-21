@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<bee909777bba8de1a9fe5fcdd223d925>>
+ * @generated SignedSource<<226e49163e338abf7d60113341a94d0d>>
+ * @relayHash 7213cca18ac93978bdcf96c42f109974
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID b5f37adddb43cef9756b1ac93889fbde85b3fc6e3d03c7222c9d8540edbff7fb
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -308,12 +311,11 @@ return {
     ]
   },
   "params": {
-    "cacheID": "7213cca18ac93978bdcf96c42f109974",
-    "id": null,
+    "id": "b5f37adddb43cef9756b1ac93889fbde85b3fc6e3d03c7222c9d8540edbff7fb",
     "metadata": {},
     "name": "WikiPageDetailQuery",
     "operationKind": "query",
-    "text": "query WikiPageDetailQuery(\n  $slug: String!\n) {\n  wikiPage(slug: $slug) {\n    ...WikiPageDetail_page\n    ...WikiPageDetail_inline\n    id\n  }\n}\n\nfragment WikiPageDetail_inline on WikiPage {\n  id\n  slug\n  file\n  title\n  summary\n  source\n  author\n  created\n  updated\n  revision\n  tags\n  sha256\n  detail {\n    bodyMarkdown\n    outgoingLinks {\n      text\n      kind\n      target\n      raw\n      line\n      exists\n      shape\n    }\n    backlinks\n    lintFindings {\n      kind\n      subject\n      page\n      file\n      line\n      target\n      form\n      reason\n    }\n  }\n}\n\nfragment WikiPageDetail_page on WikiPage {\n  id\n  slug\n  file\n  title\n  summary\n  source\n  author\n  created\n  updated\n  revision\n  tags\n  sha256\n  detail {\n    bodyMarkdown\n    outgoingLinks {\n      text\n      kind\n      target\n      raw\n      line\n      exists\n      shape\n    }\n    backlinks\n    lintFindings {\n      kind\n      subject\n      page\n      file\n      line\n      target\n      form\n      reason\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

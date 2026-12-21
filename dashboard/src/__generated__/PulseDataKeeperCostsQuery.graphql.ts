@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<b78ce85242551858d16e088bf5c8f085>>
+ * @generated SignedSource<<4428d06ac50120bfde59c3d22442af76>>
+ * @relayHash 15bf846191551c86e47166a8d1d9a55f
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 4e69b2650a007c033727f5ca31a07ae13d3555b47efbae183951d277994f0145
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PulseDataKeeperCostsQuery$variables = {
@@ -139,12 +142,11 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
-    "cacheID": "15bf846191551c86e47166a8d1d9a55f",
-    "id": null,
+    "id": "4e69b2650a007c033727f5ca31a07ae13d3555b47efbae183951d277994f0145",
     "metadata": {},
     "name": "PulseDataKeeperCostsQuery",
     "operationKind": "query",
-    "text": "query PulseDataKeeperCostsQuery(\n  $windowMinutes: Int!\n) {\n  keeperCosts(windowMinutes: $windowMinutes) {\n    keepers {\n      keeperName\n      totalCostUsd\n      totalTokens\n      sampleCount\n      costSamples {\n        reported\n        unreported\n      }\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

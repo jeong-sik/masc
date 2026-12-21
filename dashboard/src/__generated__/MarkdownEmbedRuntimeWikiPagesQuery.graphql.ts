@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<6fe3397fe3922d934178be7fdca3a793>>
+ * @generated SignedSource<<b6d986093709633b65ffd6b8dc41d26e>>
+ * @relayHash d5cf8ebd963eb1d1b48c8f3fce8f9393
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 5ecf248baec7b90eaf619e03b2738e191c7c8d99f5f971d4a3da7e30fda39bcd
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -130,12 +133,11 @@ return {
     ]
   },
   "params": {
-    "cacheID": "d5cf8ebd963eb1d1b48c8f3fce8f9393",
-    "id": null,
+    "id": "5ecf248baec7b90eaf619e03b2738e191c7c8d99f5f971d4a3da7e30fda39bcd",
     "metadata": {},
     "name": "MarkdownEmbedRuntimeWikiPagesQuery",
     "operationKind": "query",
-    "text": "query MarkdownEmbedRuntimeWikiPagesQuery(\n  $slugs: [String!]!\n) {\n  wikiPages(slugs: $slugs) {\n    ...WikiEmbedCard_page\n    id\n  }\n}\n\nfragment WikiEmbedCard_page on WikiPage {\n  slug\n  title\n  summary\n  revision\n}\n"
+    "text": null
   }
 };
 })();

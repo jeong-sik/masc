@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<700acfa45fdf55ad8c2f128a547666cf>>
+ * @generated SignedSource<<61d98a18e668c5a1df2f4cb24b5480f0>>
+ * @relayHash 896a6ad674966a3189fb37ab8eac3f97
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 72eb2dd16213816c1bc8f6c6003825cc7faab45cf0cd1e428c374c2924308e34
 
 import { ConcreteRequest } from 'relay-runtime';
 export type SharedStorageGrantAction = "ALLOW_READ" | "ALLOW_READ_WRITE" | "REVOKE" | "%future added value";
@@ -116,12 +119,11 @@ return {
     "selections": (v5/*:: as any*/)
   },
   "params": {
-    "cacheID": "896a6ad674966a3189fb37ab8eac3f97",
-    "id": null,
+    "id": "72eb2dd16213816c1bc8f6c6003825cc7faab45cf0cd1e428c374c2924308e34",
     "metadata": {},
     "name": "StorageGrantsAddonMutation",
     "operationKind": "mutation",
-    "text": "mutation StorageGrantsAddonMutation(\n  $storage: String!\n  $expectedRevision: String!\n  $installationId: String!\n  $action: SharedStorageGrantAction!\n  $workerRevision: String\n) {\n  changeSharedStorageAddonGrant(storage: $storage, expectedRevision: $expectedRevision, installationId: $installationId, action: $action, workerRevision: $workerRevision)\n}\n"
+    "text": null
   }
 };
 })();

@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<c35daeb920a00b1c7e518ca4a2995cfd>>
+ * @generated SignedSource<<8c9e5696f58c1dc9eb939c0468e4b528>>
+ * @relayHash 030b404bbe428dfec8aa13b8ea248559
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 8b8a03a1c35f8a8bdd30209d1b4278cfbe27ce0b8662a7a803e703ce7c36791a
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperAddonSubscriptionsQuery$variables = Record<PropertyKey, never>;
@@ -90,12 +93,11 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "030b404bbe428dfec8aa13b8ea248559",
-    "id": null,
+    "id": "8b8a03a1c35f8a8bdd30209d1b4278cfbe27ce0b8662a7a803e703ce7c36791a",
     "metadata": {},
     "name": "KeeperAddonSubscriptionsQuery",
     "operationKind": "query",
-    "text": "query KeeperAddonSubscriptionsQuery {\n  keeperAddonSubscriptions {\n    keeperName\n    installationId\n    runId\n    outputId\n    wake\n  }\n}\n"
+    "text": null
   }
 };
 })();

@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<c45a9a41d64ba9cf4bf70a19f60ba7bf>>
+ * @generated SignedSource<<252630e4a2d7017992541ca238b3742f>>
+ * @relayHash 268c53a629adb566c69c9b430ae0af64
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 1bb825cdbdcf6f6fb58cd6e35a69ee3502af702dba0ad3972b83fa7d6fd4e794
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PublishedArtifactFormat = "HTML" | "MARKDOWN" | "%future added value";
@@ -379,12 +382,11 @@ return {
     "selections": (v15/*:: as any*/)
   },
   "params": {
-    "cacheID": "268c53a629adb566c69c9b430ae0af64",
-    "id": null,
+    "id": "1bb825cdbdcf6f6fb58cd6e35a69ee3502af702dba0ad3972b83fa7d6fd4e794",
     "metadata": {},
     "name": "PublishedArtifactDetailQuery",
     "operationKind": "query",
-    "text": "query PublishedArtifactDetailQuery(\n  $artifactId: String!\n  $revision: Int\n  $expectedBasePath: String\n  $expectedMascRoot: String\n) {\n  publishedArtifact(artifactId: $artifactId, revision: $revision, expectedBasePath: $expectedBasePath, expectedMascRoot: $expectedMascRoot) {\n    __typename\n    ... on PublishedArtifactDocument {\n      artifact {\n        artifactId\n        url\n        revision\n        title\n        summary\n        format\n        author\n        createdAt\n        body {\n          sha256\n          bytes\n        }\n        taskId\n        goalId\n      }\n      content\n      mediaRefs\n      revisions {\n        revision\n        title\n        summary\n        format\n        author\n        createdAt\n        body {\n          sha256\n          bytes\n        }\n        taskId\n        goalId\n      }\n      shared\n      shareVersion\n      workspaceMatched\n    }\n    ... on PublishedArtifactNotFound {\n      artifactId\n    }\n    ... on PublishedArtifactInvalidRequest {\n      message\n    }\n    ... on PublishedArtifactWorkspaceMismatch {\n      message\n    }\n    ... on PublishedArtifactUnavailable {\n      message\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

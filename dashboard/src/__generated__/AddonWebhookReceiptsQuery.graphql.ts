@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<012a2a670491adc8db171e3f887d43e1>>
+ * @generated SignedSource<<e8b881cc71bb448f2820d1bb9f53265a>>
+ * @relayHash d1ff0e8695ffbc4fdfdec53cefff9e9c
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID b9c63b0bd391c5f256c5efbdb96303a221608bec32b7b5212db1dbeb34257419
 
 import { ConcreteRequest } from 'relay-runtime';
 export type AddonWebhookReceiptsQuery$variables = {
@@ -108,12 +111,11 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
-    "cacheID": "d1ff0e8695ffbc4fdfdec53cefff9e9c",
-    "id": null,
+    "id": "b9c63b0bd391c5f256c5efbdb96303a221608bec32b7b5212db1dbeb34257419",
     "metadata": {},
     "name": "AddonWebhookReceiptsQuery",
     "operationKind": "query",
-    "text": "query AddonWebhookReceiptsQuery(\n  $installationId: String!\n  $runId: String!\n) {\n  laneAddonWebhookReceipts(installationId: $installationId, runId: $runId) {\n    observedAt\n    direction\n    status\n    httpStatus\n  }\n}\n"
+    "text": null
   }
 };
 })();

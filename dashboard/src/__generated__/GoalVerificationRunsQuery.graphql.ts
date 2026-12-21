@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<3e5e12348bff87a47787edc11024abe9>>
+ * @generated SignedSource<<cfb0a08da5f5734b4a313e0fb85a6105>>
+ * @relayHash 9487b67b09add343ed304c5910450453
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 7c00d806b8d58af3022e1da6482817f1fdd7fa780f01c74daf2b2e99ee1b7704
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -364,12 +367,11 @@ return {
     ]
   },
   "params": {
-    "cacheID": "9487b67b09add343ed304c5910450453",
-    "id": null,
+    "id": "7c00d806b8d58af3022e1da6482817f1fdd7fa780f01c74daf2b2e99ee1b7704",
     "metadata": {},
     "name": "GoalVerificationRunsQuery",
     "operationKind": "query",
-    "text": "query GoalVerificationRunsQuery(\n  $id: ID!\n) {\n  node(id: $id) {\n    __typename\n    ...GoalVerificationRunsList_goal\n    id\n  }\n}\n\nfragment GoalVerificationRunsList_goal on Goal {\n  verificationRuns(first: 5) {\n    totalCount\n    edges {\n      node {\n        id\n        ...GoalVerificationRunsRow_run\n        __typename\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  id\n}\n\nfragment GoalVerificationRunsRow_run on GoalVerificationReviewRun {\n  runId\n  authorityActor\n  state {\n    __typename\n    ... on GoalVerificationRunRunning {\n      running\n    }\n    ... on GoalVerificationRunCompleted {\n      evaluatorRuntime\n      evaluatedVerdict {\n        decision\n        reason\n      }\n      outcome {\n        __typename\n        ... on GoalVerificationOutcomeReviewed {\n          reviewed\n        }\n        ... on GoalVerificationOutcomeCommitted {\n          committed\n        }\n        ... on GoalVerificationOutcomeDeferred {\n          detail\n        }\n        ... on GoalVerificationOutcomeRaised {\n          detail\n        }\n        ... on GoalVerificationOutcomeSuperseded {\n          detail\n        }\n        ... on GoalVerificationOutcomeReviewCancelled {\n          detail\n        }\n      }\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

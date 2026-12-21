@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<9cb21e963dabb62b3c4d0aa83d9d315c>>
+ * @generated SignedSource<<1748623fa949fa9352620976b7cd1690>>
+ * @relayHash 283c52ac1f5791bcf65f9d0d7b6092cb
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 384b19645326671bc3a9a734cb2668cb84bae79c75d2bbbbac8305431c462a5d
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperAskResolutionQuery$variables = {
@@ -214,12 +217,11 @@ return {
     "selections": (v3/*:: as any*/)
   },
   "params": {
-    "cacheID": "283c52ac1f5791bcf65f9d0d7b6092cb",
-    "id": null,
+    "id": "384b19645326671bc3a9a734cb2668cb84bae79c75d2bbbbac8305431c462a5d",
     "metadata": {},
     "name": "KeeperAskResolutionQuery",
     "operationKind": "query",
-    "text": "query KeeperAskResolutionQuery(\n  $keeper: String!\n) {\n  keeperAsks(includeResolved: true, keeper: $keeper) {\n    __typename\n    ... on KeeperAsksList {\n      asks {\n        askId\n        resolution {\n          __typename\n          ... on KeeperAskOpen {\n            open\n          }\n          ... on KeeperAskAnswered {\n            answeredAt\n          }\n          ... on KeeperAskWithdrawn {\n            withdrawnAt\n            reason\n          }\n        }\n      }\n    }\n    ... on KeeperAsksNotFound {\n      detail\n    }\n    ... on KeeperAsksUnavailable {\n      detail\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

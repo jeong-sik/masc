@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<2002713c88d82020adc3843ef127b658>>
+ * @generated SignedSource<<398d0a0799de7cc180efa2b144bfca0c>>
+ * @relayHash 2c44c8e7dad5fc2c96d25d17e91d3271
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID efda9a1227a354eab3095229eb200e903a07fd9c363773ea34652f5d34162050
 
 import { ConcreteRequest } from 'relay-runtime';
 export type WebPushDeviceListQuery$variables = Record<PropertyKey, never>;
@@ -98,12 +101,11 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "2c44c8e7dad5fc2c96d25d17e91d3271",
-    "id": null,
+    "id": "efda9a1227a354eab3095229eb200e903a07fd9c363773ea34652f5d34162050",
     "metadata": {},
     "name": "WebPushDeviceListQuery",
     "operationKind": "query",
-    "text": "query WebPushDeviceListQuery {\n  webPushKey\n  webPushSubscriptions {\n    id\n    origin\n    account\n    savedAt\n    endpointDigest\n  }\n}\n"
+    "text": null
   }
 };
 })();

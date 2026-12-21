@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<8a126fd180fb108fc2051d0a4e87cc23>>
+ * @generated SignedSource<<7f5679598d34646daf4727269116aa01>>
+ * @relayHash 5ac2ca5da3693410c6a1efecbc96dd91
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 6e6e9c1b4209d7e44cb8bae55bf8d67a4a073e3081b46a1e324f6883c2c9a0c7
 
 import { ConcreteRequest } from 'relay-runtime';
 export type VerificationReviewState = "APPROVED" | "CANCELLED" | "COMMIT_FAILED" | "EXECUTION_PENDING" | "EXECUTION_REPAIR_REQUIRED" | "FAILED" | "NOT_REVIEWED" | "REJECTED" | "RUNNING" | "SUPERSEDED" | "UNAVAILABLE" | "UNOBSERVED" | "%future added value";
@@ -187,12 +190,11 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "5ac2ca5da3693410c6a1efecbc96dd91",
-    "id": null,
+    "id": "6e6e9c1b4209d7e44cb8bae55bf8d67a4a073e3081b46a1e324f6883c2c9a0c7",
     "metadata": {},
     "name": "ShellVerificationRequestsQuery",
     "operationKind": "query",
-    "text": "query ShellVerificationRequestsQuery {\n  verificationRequests(view: AWAITING) {\n    truncated\n    backlogError\n    backlogRecovery\n    awaitingUnresolvedTotal\n    unreadableTotal\n    requests {\n      requestId\n      taskId\n      taskTitle\n      createdAt\n      submittedBy\n      review {\n        state\n        detail\n        actor\n      }\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

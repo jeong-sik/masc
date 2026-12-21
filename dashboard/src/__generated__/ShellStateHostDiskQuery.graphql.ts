@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<90cdab4700610c79db9a6866d3eb0881>>
+ * @generated SignedSource<<dbe0915a018e7a79a8e9727575a8f04e>>
+ * @relayHash 07b9a3d258c8dbc00fe1ba8bca1bf0e4
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 4de5a377a95bb63d59c658527ad20d1107c5b22f9262e268f431cc532ae78671
 
 import { ConcreteRequest } from 'relay-runtime';
 export type DashboardShellDiskHealthStatus = "CRITICAL_SPACE" | "EXHAUSTED_ENOSPC" | "HEALTHY" | "LOW_SPACE" | "PROBE_UNAVAILABLE" | "%future added value";
@@ -133,12 +136,11 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "07b9a3d258c8dbc00fe1ba8bca1bf0e4",
-    "id": null,
+    "id": "4de5a377a95bb63d59c658527ad20d1107c5b22f9262e268f431cc532ae78671",
     "metadata": {},
     "name": "ShellStateHostDiskQuery",
     "operationKind": "query",
-    "text": "query ShellStateHostDiskQuery {\n  hostDisk {\n    status\n    healthStatus\n    exhaustionTotal\n    filesystem {\n      __typename\n      ... on DashboardShellDiskFilesystemMeasured {\n        capacityPercent\n      }\n      ... on DashboardShellDiskFilesystemProbeError {\n        error\n      }\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

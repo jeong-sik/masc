@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<fd7506799753051d0f4b368bc8e55c33>>
+ * @generated SignedSource<<736d061bae90e665431e7ef28ac2ce41>>
+ * @relayHash c274d7531f4f4d6fe00b810a9abdc2e3
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID a788749d7056f2f980a7497edc0446d6214c7c86cadd3d46dfd5015d18c711da
 
 import { ConcreteRequest } from 'relay-runtime';
 export type SkillCatalogUnreadyState = "INVALID_WORKSPACE" | "NOT_REGISTERED" | "UNINITIALIZED" | "%future added value";
@@ -243,12 +246,11 @@ return {
     "selections": (v4/*:: as any*/)
   },
   "params": {
-    "cacheID": "c274d7531f4f4d6fe00b810a9abdc2e3",
-    "id": null,
+    "id": "a788749d7056f2f980a7497edc0446d6214c7c86cadd3d46dfd5015d18c711da",
     "metadata": {},
     "name": "ToolsTabSkillsQuery",
     "operationKind": "query",
-    "text": "query ToolsTabSkillsQuery {\n  skills {\n    __typename\n    ... on SkillCatalogReady {\n      snapshotRevision\n      surfaces {\n        __typename\n        ... on SkillInstructionSurface {\n          reference {\n            identity {\n              sourceId\n              packageId\n              name\n            }\n            contentRevision\n          }\n          bodyBytes\n        }\n        ... on SkillUnavailableSurface {\n          reference {\n            identity {\n              sourceId\n              packageId\n              name\n            }\n            contentRevision\n          }\n          error\n        }\n      }\n      rejections {\n        sourceId\n        packageId\n        kind\n      }\n    }\n    ... on SkillCatalogUnready {\n      state\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<31b9656a49734fdac736f29e8ed02975>>
+ * @generated SignedSource<<531b7bd0c4c1e40629d9b4ac7f114c7d>>
+ * @relayHash 657e867538f17c73c68f6928ab36025e
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 055d1d9fe2583b74d694448d2efe72b2358bc70927505a8b6f6ae8bfa5968f88
 
 import { ConcreteRequest } from 'relay-runtime';
 export type VerificationReviewState = "APPROVED" | "CANCELLED" | "COMMIT_FAILED" | "EXECUTION_PENDING" | "EXECUTION_REPAIR_REQUIRED" | "FAILED" | "NOT_REVIEWED" | "REJECTED" | "RUNNING" | "SUPERSEDED" | "UNAVAILABLE" | "UNOBSERVED" | "%future added value";
@@ -237,12 +240,11 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "657e867538f17c73c68f6928ab36025e",
-    "id": null,
+    "id": "055d1d9fe2583b74d694448d2efe72b2358bc70927505a8b6f6ae8bfa5968f88",
     "metadata": {},
     "name": "GoalsTabReadsVerificationRequestsQuery",
     "operationKind": "query",
-    "text": "query GoalsTabReadsVerificationRequestsQuery {\n  verificationRequests(view: AWAITING, limit: 50, offset: 0) {\n    truncated\n    backlogError\n    backlogRecovery\n    awaitingUnresolvedTotal\n    unreadableTotal\n    requests {\n      requestId\n      taskId\n      taskTitle\n      createdAt\n      submittedBy\n      completionContract\n      requiredArtifacts\n      submittedEvidence\n      submittedEvidenceError\n      evidenceProjectionError\n      review {\n        state\n        detail\n        actor\n      }\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

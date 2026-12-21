@@ -69,14 +69,11 @@ type inbound_attachment =
   { ia_id : string
   ; ia_filename : string
   ; ia_size : int
-  ; ia_url : string
   ; ia_content_type : string option
   }
-(** A file Discord says came with a message. [id], [filename], [size] and
-    [url] are required by the Attachment object; [content_type] is optional and
-    is left absent rather than guessed from the filename. The bytes are not
-    here -- [url] is where they live, and fetching them is a separate decision
-    with its own size and trust questions. *)
+(** Metadata carried into a turn. Discord CDN URLs expire. The
+    attachment ID lets a bound turn fetch a fresh URL from the original
+    message without putting the signed URL in the prompt or the ledger. *)
 
 (* The readable body of a message: its text, plus one line per attachment.
    Discord sends [content] empty when a file is posted with no caption, so
@@ -84,10 +81,6 @@ type inbound_attachment =
    Nonblank content is preserved verbatim before the file lines. *)
 val content_with_attachments :
   content:string -> attachments:inbound_attachment list -> string
-
-val content_with_attachments_hiding_urls :
-  hide_urls_for:string list -> content:string -> attachments:inbound_attachment list -> string
-(** For attachments admitted by ID, keep the readable name and omit the signed URL. *)
 
 type resolved_mention =
   { mention_id : string

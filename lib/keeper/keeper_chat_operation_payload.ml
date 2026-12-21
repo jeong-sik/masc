@@ -29,8 +29,12 @@ type slack_file =
   ; url : string option
   }
 
+type discord_file_scope =
+  | Supported_file
+  | Image_only  (** An already admitted image must still be an image on replay. *)
+
 type connector_attachment =
-  | Discord_image of { attachment_id : string }
+  | Discord_file of { attachment_id : string; scope : discord_file_scope }
   | Slack_file of slack_file
 
 type discord_selection =
@@ -515,6 +519,17 @@ let source_to_json ~submitted_by ~thread_id ~continuation_channel ~surface
 let canonical_discord_id id =
   id <> "" && id.[0] <> '0' && String.for_all Char.Ascii.is_digit id
 
+let discord_files ids =
+  let rec loop seen acc = function
+    | [] -> List.rev acc
+    | id :: rest ->
+      if not (canonical_discord_id id) || List.mem id seen then loop seen acc rest
+      else loop (id :: seen) (Discord_file { attachment_id = id; scope = Supported_file } :: acc) rest
+  in
+  loop [] [] ids
+
+let discord_file_kind = function Supported_file -> "discord_file" | Image_only -> "discord_image"
+
 let slack_file_kind = "slack_file"
 
 
@@ -545,9 +560,15 @@ let decode_connector_attachments ~continuation_channel ~external_message_id json
         ~expected:[ "kind"; "attachment_id" ] value in
       let* kind = string_field ~context:"Connector attachment" fields "kind" in
       let* id = string_field ~context:"Connector attachment" fields "attachment_id" in
-      if kind <> "discord_image" || not (canonical_discord_id id) || List.mem id seen
-      then Error "Connector attachment kind or ID is invalid or duplicated"
-      else loop (id :: seen) (Discord_image { attachment_id = id } :: acc) rest
+      let* scope =
+        match List.find_opt (fun scope -> String.equal kind (discord_file_kind scope))
+                [ Supported_file; Image_only ] with
+        | Some scope -> Ok scope
+        | None -> Error "Unknown Discord attachment kind"
+      in
+      if not (canonical_discord_id id) || List.mem id seen
+      then Error "Connector attachment ID is invalid or duplicated"
+      else loop (id :: seen) (Discord_file { attachment_id = id; scope } :: acc) rest
     in
     loop [] [] values
   | Keeper_continuation_channel.Slack _, Some original, `List (_ :: _ as values)
@@ -797,8 +818,8 @@ let with_connector_attachments ~source attachments =
     let refs =
       List.map
         (function
-          | Discord_image { attachment_id } ->
-            `Assoc [ "kind", `String "discord_image"; "attachment_id", `String attachment_id ]
+          | Discord_file { attachment_id; scope } ->
+            `Assoc [ "kind", `String (discord_file_kind scope); "attachment_id", `String attachment_id ]
           | Slack_file { file_id; name; mimetype; size; url } ->
             let nullable = function None -> `Null | Some value -> `String value in
             `Assoc

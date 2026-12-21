@@ -672,25 +672,6 @@ let normalize_media_payload ~kind ~attachment_id ~declared_media_type data =
     in
     Ok (media_type, data)
 
-let attachment_of_store_meta ?(fallback_name = "") (meta : Attachment_store.meta)
-  : Keeper_chat_store.attachment
-  =
-  let name =
-    match meta.filename with
-    | Some f when String.trim f <> "" -> f
-    | Some _ | None ->
-      if String.trim fallback_name <> "" then fallback_name else meta.id
-  in
-  { Keeper_chat_store.id = meta.id
-  ; att_type = meta.kind
-  ; name
-  ; size = meta.bytes
-  ; mime_type = meta.mime_type
-  ; data = Attachment_store.url_of_id meta.id
-  ; width = meta.width
-  ; height = meta.height
-  }
-
 let load_from_attachment_store ?base_path ~kind (media : user_media_block)
   : (Keeper_chat_store.attachment * Attachment_store.media_kind * string * string, string) result
   =
@@ -726,7 +707,7 @@ let load_from_attachment_store ?base_path ~kind (media : user_media_block)
                 media.attachment_id
                 (Attachment_store.get_error_to_string err))
        in
-       let att = attachment_of_store_meta ~fallback_name:media.name meta in
+       let att = Keeper_chat_attachment.of_meta ~name:(Some media.name) meta in
        (* Never load or base64-inline raw 50MB video binaries into LLM provider prompts. *)
        match meta.kind with
        | Attachment_store.Video -> Ok (att, Attachment_store.Video, meta.mime_type, "")
@@ -786,7 +767,7 @@ let hydrate_attachments ~base_path ~attachments blocks =
       (match Attachment_store.get_meta store ~id:(String.trim id) with
        | Ok (Some meta) ->
          ignore (Attachment_store.promote_to_durable store ~id:meta.id);
-         Ok (Some (attachment_of_store_meta ~fallback_name meta))
+         Ok (Some (Keeper_chat_attachment.of_meta ~name:(Some fallback_name) meta))
        | Ok None ->
          Error (Printf.sprintf "attachment %S not found in attachment store" id)
        | Error err ->

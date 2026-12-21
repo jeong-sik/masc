@@ -20,10 +20,14 @@ val operator : keeper_name:string -> bool
 
 val slack :
   base_path:string -> keeper_name:string -> app_team_id:string -> bot_user_id:string option ->
-  role:Connector_laws.role -> now:float -> Slack_ask_choice.press -> outcome
+  role:(unit -> (Connector_laws.role, unit) result) -> now:float -> Slack_ask_choice.press -> outcome
+(** [role] reads the current installation and presser. The queue owner
+    calls it again after acquiring the intake lock. An uncertain result
+    keeps the question open. *)
 
 val discord :
-  base_path:string -> keeper_name:string -> now:float ->
+  base_path:string -> keeper_name:string -> bound:(unit -> (bool, unit) result) -> now:float ->
   Discord_question.submission -> outcome
 (** The active channel binding determines [keeper_name]. The saved
-    Discord origin alone determines whether this user may answer. *)
+    Discord origin alone determines whether this user may answer.
+    [bound] rechecks that the route still resolves to this Keeper. *)

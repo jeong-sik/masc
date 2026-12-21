@@ -599,8 +599,10 @@ let test_slack_answer_requires_the_original_post () =
                         ; "thread_ts", `String "1765960000.000100" ]
     ; "actions", `List [ action ] ]) |> Option.get in
   let module A = Keeper_ask_interaction in
-  let submit ?(bot = "UBOT") role =
+  let press_as ?(bot = "UBOT") role =
     A.slack ~base_path ~keeper_name ~app_team_id:"T1" ~bot_user_id:(Some bot) ~role ~now:200. press
+  in
+  let submit ?bot role = press_as ?bot (fun () -> Ok role)
   in
   let remember message_id =
     Keeper_ask_store.remember_delivery ~base_path ~keeper_name ~ask_id ~message_id |> Result.get_ok
@@ -612,6 +614,16 @@ let test_slack_answer_requires_the_original_post () =
   check bool "other bot" true (submit ~bot:"UOTHER" Owner = Not_this_message);
   check bool "code guests cannot decide" true (submit Code_guest = Not_authorized);
   check bool "no approval for an outsider" true (submit Outside = Not_authorized);
+  let change_before_admission next =
+    let current = ref (Ok Connector_laws.Owner) in
+    press_as (fun () -> let before = !current in current := next; before)
+  in
+  check bool "revoked while waiting for intake" true
+    (change_before_admission (Ok Outside) = Not_authorized);
+  check bool "unreadable while waiting for intake" true
+    (change_before_admission (Error ()) = Retry);
+  check int "withdrawn authority leaves the question open" 1
+    (Keeper_ask_store.open_ask_count ~base_path ~keeper_name);
   check int "no pointer yet" 0 (List.length (pending_asks ~base_path ~keeper_name));
   check bool "first owner answer" true (submit Owner = Recorded);
   check bool "duplicate" true (submit Owner = Already_answered);
@@ -1055,7 +1067,7 @@ let test_discord_click_has_one_author_and_one_answer () =
   let components = field "components" input in
   let button = List.nth (items components) 1 |> field "components" |> items |> List.hd in
   let message_id = "7777" in
-  let submit ?(guild = "523456789012345678") actor =
+  let submit ?(guild = "523456789012345678") ?(bound = fun () -> Ok true) actor =
     let payload = `Assoc [
       "type", `Int 3; "guild_id", `String guild; "channel_id", `String discord_channel_id
     ; "member", `Assoc [ "user", `Assoc [ "id", `String actor ] ]
@@ -1063,13 +1075,22 @@ let test_discord_click_has_one_author_and_one_answer () =
     ; "message", `Assoc [ "id", `String message_id; "channel_id", `String discord_channel_id
                         ; "author", `Assoc [ "id", `String "333" ]; "components", components ] ] in
     match Discord_question.parse ~bot_user_id:"333" payload with
-    | Some (Defer s) -> Keeper_ask_interaction.discord ~base_path ~keeper_name ~now:200. s
+    | Some (Defer s) -> Keeper_ask_interaction.discord ~base_path ~keeper_name ~bound ~now:200. s
     | _ -> fail "message not recognized"
   in
   check bool "unposted" true (submit discord_asker = Not_this_message);
   Keeper_ask_store.remember_delivery ~base_path ~keeper_name ~ask_id ~message_id |> Result.get_ok;
   check bool "not the opener" true (submit "999" = Not_authorized);
   check bool "different guild" true (submit ~guild:"999" discord_asker = Not_this_message);
+  let rebound next =
+    let state = ref (Ok true) in
+    let bound () = let previous = !state in state := next; previous in
+    submit ~bound discord_asker
+  in
+  check bool "rebound while waiting for intake" true (rebound (Ok false) = Not_this_message);
+  check bool "lost binding while waiting for intake" true (rebound (Error ()) = Retry);
+  check int "a stale route cannot answer" 1
+    (Keeper_ask_store.open_ask_count ~base_path ~keeper_name);
   check int "no premature pointer" 0 (List.length (pending_asks ~base_path ~keeper_name));
   check bool "accepted" true (submit discord_asker = Recorded);
   check bool "repeat" true (submit discord_asker = Already_answered);

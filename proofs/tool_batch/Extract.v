@@ -13,6 +13,12 @@ Extract Inlined Constant PeanoNat.Nat.eqb => "(=)".
 Extract Inlined Constant PeanoNat.Nat.leb => "(<=)".
 Extract Inlined Constant PeanoNat.Nat.max => "Stdlib.Int.max".
 Extract Inlined Constant PeanoNat.Nat.min => "Stdlib.Int.min".
+Extract Inlined Constant PeanoNat.Nat.div2 => "(fun n -> n lsr 1)".
+Extract Inlined Constant PeanoNat.Nat.even => "(fun n -> n land 1 = 0)".
+Extract Inlined Constant PeanoNat.Nat.odd => "(fun n -> n land 1 <> 0)".
+Extract Inlined Constant PeanoNat.Nat.testbit =>
+  "(fun key bit -> bit < Sys.int_size && (key lsr bit) land 1 <> 0)".
+Extract Inlined Constant tabulate => "Stdlib.List.init".
 Extract Inlined Constant List.length => "Stdlib.List.length".
 Extract Inlined Constant List.rev => "Stdlib.List.rev".
 Extract Inlined Constant List.map => "Stdlib.List.map".
@@ -29,4 +35,5 @@ Extraction "tool_batch_laws.ml"
   create
   batch_values
   plan_values
+  count_offset
   compute_batch_sizes.

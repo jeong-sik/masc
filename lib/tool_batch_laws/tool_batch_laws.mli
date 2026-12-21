@@ -9,8 +9,6 @@ module Nat :
  sig
  end
 
-val seq : int -> int -> int list
-
 val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list
 
 
@@ -54,6 +52,23 @@ val build_nodes_rev :
 val max_offset : ('a1, 'a2) scoped_node list -> int
 
 val count_offset : int -> ('a1, 'a2) scoped_node list -> int
+
+module Slots :
+ sig
+  type 'x t =
+  | Empty
+  | Branch of int * 'x * 'x t * 'x t
+
+  val get : 'a1 -> int -> int -> 'a1 t -> 'a1
+
+  val change : 'a1 -> int -> int -> ('a1 -> 'a1) -> 'a1 t -> 'a1 t
+ end
+
+val count_wave : int Slots.t -> ('a1, 'a2) scoped_node -> int Slots.t
+
+val count_runs :
+  ('a1, 'a2) scoped_node list -> int -> int -> (int * int) list ->
+  (int * int) list option
 
 val compute_batch_sizes : ('a1, 'a2) scoped_node list -> (int * int) list
 

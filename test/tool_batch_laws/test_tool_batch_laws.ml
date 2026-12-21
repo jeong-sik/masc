@@ -88,6 +88,23 @@ let test_empty_scoped_group_has_no_wave () =
     (compute_batch_sizes group.nodes)
 ;;
 
+let test_wave_membership () =
+  let sizes offsets =
+    List.mapi
+      (fun local_index batch_offset ->
+         { local_index; value = (); predecessors = []; batch_offset; node_scopes = [] })
+      offsets
+    |> compute_batch_sizes
+  in
+  let expected = [ 0, 2; 1, 1; 2, 3; 3, 1 ] in
+  let check_sizes = check (list (pair int int)) in
+  check_sizes "repeated and adjacent" expected (sizes [ 0; 0; 1; 2; 2; 2; 3 ]);
+  check_sizes "independent chain returns to an earlier wave"
+    expected (sizes [ 0; 1; 2; 3; 0; 2; 2 ]);
+  check_sizes "offsets stay directly addressable across unused slots"
+    [ 0, 0; 1, 1; 2, 2; 3, 0; 4, 1 ] (sizes [ 2; 1; 4; 2 ])
+;;
+
 let test_execution_batches_and_terminal_admission () =
   let batches = execution_batches conflict resource_scopes execution_mode_of
       [ "scoped"; "plain"; "serial"; "sibling" ] in
@@ -138,6 +155,7 @@ let () =
       ; test_case "empty_scoped_group_has_no_wave" `Quick test_empty_scoped_group_has_no_wave
       ; test_case "ordered asymmetric conflicts" `Quick test_ordered_asymmetric_conflicts
       ; test_case "scoped_group_dag_and_offsets" `Quick test_scoped_group_dag_and_offsets
+      ; test_case "wave membership in provider order" `Quick test_wave_membership
       ; test_case "execution_batches_and_terminal_admission" `Quick
           test_execution_batches_and_terminal_admission
       ; test_case "terminal admission precedes resource planning" `Quick

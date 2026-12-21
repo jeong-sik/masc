@@ -237,13 +237,12 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
         ~credential_kind:(credential_kind_of provider.credentials)
         ?choice ?command (fields @ credential @ account_fields ~include_credential_references provider.account_home @ http_fields provider)) config.providers
   in
-  let declared id =
-    List.exists (fun (provider : Runtime_schema.provider) -> String.equal provider.id id)
-      config.providers
-  in
+  let occupied = Hashtbl.create (List.length configured + List.length catalog) in
+  let reserve (row : integration) = Hashtbl.replace occupied row.id row in
+  List.iter reserve configured;
   let prototypes =
     catalog |> List.filter_map (fun (entry : Catalog_binding.t) ->
-      if declared entry.id then None else
+      if Hashtbl.mem occupied entry.id then None else
       let protocol = protocol_of_catalog_kind entry.kind in
       let task = catalog_entry_task entry in
       let supported = protocol <> None && task = None in
@@ -257,6 +256,7 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
            ; "provider_kind", `String (Llm_provider.Provider_config.string_of_provider_kind entry.kind)
            ])))
   in
+  List.iter reserve prototypes;
   (* Product integration identities declare transport only. Actual server model
      identity, capabilities and running context still come from discovery. *)
   let client id label choice =
@@ -267,20 +267,24 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
   let local id label =
     id, label, Runtime_setup_spec.protocol Openai_compatible, None, None
   in
-  (* Product launchers are not provider declarations. A configured
-     account may take a launcher's usual name with a different driver.
-     A dot is outside the provider id alphabet and valid in an integration. *)
-  let product_id id choice command =
-    let matches (row : integration) = String.equal id row.id in
-    let existing =
-      match List.find_opt matches configured with
-      | Some _ as row -> row
-      | None -> List.find_opt matches prototypes
+  (* Native account creation needs an undeclared row even when the
+     operator named an account after its own client. Dotted ids separate
+     launchers from runtime providers, but catalogs can also occupy them. *)
+  let fresh_id selected =
+    let base = "client." ^ Runtime_setup_spec.choice_name selected in
+    let rec next candidate suffix =
+      if Hashtbl.mem occupied candidate then
+        next (base ^ "." ^ string_of_int suffix) (succ suffix)
+      else candidate
     in
-    match existing, choice, command with
+    next base 2
+  in
+  let product_id id choice command =
+    match Hashtbl.find_opt occupied id, choice, command with
     | None, _, _ -> Some id
-    | Some row, Some selected, Some _ when row.choice <> choice ->
-      Some ("client." ^ Runtime_setup_spec.choice_name selected)
+    | Some row, Some selected, Some _
+      when row.choice <> choice || selected = Codex || selected = Claude_code ->
+      Some (fresh_id selected)
     | Some _, _, _ -> None
   in
   let clients =
@@ -297,9 +301,11 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
     ]
     |> List.filter_map (fun (id, display_name, protocol, choice, command) ->
       Option.map (fun id ->
-        make_integration config ~id ~display_name ~protocol:(Some protocol) ?choice ?command
-          ~origin:Masc_integration ~supported:true ~verification_supported:true
-          ~api_key_writable:false ~http_catalog_models_available:false [])
+        let row = make_integration config ~id ~display_name ~protocol:(Some protocol)
+          ?choice ?command ~origin:Masc_integration ~supported:true ~verification_supported:true
+          ~api_key_writable:false ~http_catalog_models_available:false [] in
+        reserve row;
+        row)
         (product_id id choice command))
   in
   configured @ prototypes @ clients

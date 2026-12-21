@@ -192,6 +192,30 @@ max-context = 128000
        | Ok _ -> ()
        | Error err -> Alcotest.fail ("repaired runtime.toml must not serve cached error: " ^ Actions.error_message err)))))
 
+let test_native_account_and_new_login_have_distinct_identities () =
+  let config = Runtime_toml.parse_string
+    {|[providers.codex]
+protocol = "codex-app-server"
+command = "codex"
+account-home = "/home/selected/codex"
+[providers.claude-code]
+protocol = "claude-code"
+command = "claude"
+|} |> Result.get_ok in
+  List.iter (fun (native, declared, client) ->
+    match Actions.client_row_of_config config native with
+    | None -> Alcotest.failf "lost the new %s account launcher" declared
+    | Some id ->
+      Alcotest.(check bool) "separate account creation" true (not (String.equal declared id));
+      let target identity =
+        Actions.login_declaration_of_config config ~integration_id:identity |> Result.get_ok |> fst
+      in
+      Alcotest.(check bool) "both select the intended client" true
+        (target id = client && target declared = client))
+    [Runtime_setup_login_client.Codex_home, "codex", Runtime_setup_login_client.Codex;
+     Claude_home, "claude-code", Claude]
+;;
+
 let test_declared_name_does_not_hide_another_client () =
   let config = Runtime_toml.parse_string
     {|[providers.kimi_acp]
@@ -199,9 +223,37 @@ protocol = "acp"
 driver = "antigravity"
 command = "/opt/setup/vibe"
 |} |> Result.get_ok in
+  let module Snapshot = Llm_provider.Catalog_snapshot in
+  let previous = Snapshot.current () in
+  Fun.protect ~finally:(fun () -> Snapshot.publish previous) @@ fun () ->
+  let catalog = Llm_provider.Model_catalog.of_toml_string ~source:"launcher-clash"
+    {|[[providers]]
+id = "client.kimi_acp.2"
+kind = "openai_compat"
+base_url = "https://second.invalid/v1"
+request_path = "/chat/completions"
+auth = "api-key"
+capabilities_base = "openai_chat"
+[[providers]]
+id = "client.kimi_acp"
+kind = "openai_compat"
+base_url = "https://fixture.invalid/v1"
+request_path = "/chat/completions"
+auth = "api-key"
+capabilities_base = "openai_chat"
+[[models]]
+model_id = "fixture"
+provider_name = "client.kimi_acp"
+base = "openai_chat"
+|} |> Result.get_ok in
+  (match Snapshot.of_catalogs ~models:(Some catalog) ~providers:None with
+   | Ok current -> Snapshot.publish current
+   | Error e -> Alcotest.fail (Snapshot.error_to_string e));
   let module Inventory = Runtime_wizard_inventory in
   let rows = Inventory.integrations ~include_credential_references:false config in
   let ids = List.map (fun (r : Inventory.integration) -> r.id) rows in
+  Alcotest.(check bool) "external catalog occupies both alternatives" true
+    (List.mem "client.kimi_acp" ids && List.mem "client.kimi_acp.2" ids);
   Alcotest.(check int) "all integration ids are distinct"
     (List.length rows) (List.length (List.sort_uniq String.compare ids));
   let login id = Actions.login_declaration_of_config config ~integration_id:id in
@@ -223,5 +275,6 @@ command = "/opt/setup/vibe"
 let () = Alcotest.run "setup actions" ["runtime.toml and login",[
   Alcotest.test_case "unusable runtime.toml keeps its reason behind one sentence" `Quick test_unread_configuration_keeps_its_reason;
   Alcotest.test_case "single-source inventory & login for Gemini, Vertex, and ACP drivers" `Quick test_inventory_and_login_single_source_gemini_vertex_acp;
+  Alcotest.test_case "an account and its new-account launcher stay addressable" `Quick test_native_account_and_new_login_have_distinct_identities;
   Alcotest.test_case "a provider name cannot mask a different driver" `Quick test_declared_name_does_not_hide_another_client;
   Alcotest.test_case "settled runtime config observation and parsed config cache" `Quick test_config_observation_and_parse_settled_cache]]

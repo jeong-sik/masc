@@ -1690,6 +1690,29 @@ let test_unconfirmed_preview_is_not_reposted () =
     (run ~append:(ended_after_one_append ())
        (tool_call 0 "Read" @ [ said 1 "Done. "; reply_details "Done."; run_finished ]))
 
+let test_unconfirmed_append_and_delete () =
+  let lost = Slack_rest_client.Other "unanswered append" in
+  let run ~delete ~settles =
+    let appends = ref 0 and seen = ref [] in
+    let calls = stream_calls_of_run
+        ~append:(fun ~ts:_ ->
+          incr appends;
+          if !appends = 1 then Ok () else Error (Slack_chat_stream.Transport lost))
+        ~delete ~settles ~on_visible_reply:(fun ~answer:_ result -> seen := result :: !seen)
+        (tool_call 0 "Read" @ [said 1 "Done. "; reply_details ~terminal_stream_scope:1 "Done."; run_finished])
+    in
+    check int "attempted text append" 2 !appends;
+    check bool "old stream deletion attempted" true (List.mem "delete: s1" calls);
+    calls, !seen
+  in
+  let calls, results = run ~delete:(fun ~ts:_ -> Error lost) ~settles:(Error lost) in
+  check bool "no second copy after uncertain cleanup" false
+    (List.exists (fun call -> String.starts_with ~prefix:"start: text" call
+                           || String.starts_with ~prefix:"send blocks:" call) calls);
+  check bool "retained prefix evidence" true (results = [Error Connector_laws.Possibly_visible]);
+  let _, results = run ~delete:(fun ~ts:_ -> Ok ()) ~settles:(Ok ()) in
+  check bool "confirmed deletion allows a replacement" true (results = [Ok ()])
+
 let test_unconfirmed_intro_keeps_table_pages () =
   let lost = Slack_rest_client.Other "lost preview acknowledgement" in
   let values = List.init 201 string_of_int in
@@ -2646,7 +2669,7 @@ let test_local_media_delivery () =
        let voice_token = Voice_bridge_core.fresh_audio_token () in
        let audio_file = Filename.concat audio_dir (voice_token ^ ".mp3") in
        Fs_compat.save_file audio_file audio_bytes;
-       let run_with ?base_url ?on_visible_reply ?(send_plain = fun ~content:_ -> Ok ()) ~upload_files events =
+       let run_with ?base_url ?on_visible_reply ?(send_plain = fun ~content:_ -> Ok ()) ?stream_transport ~upload_files events =
          let sent_blocks = ref [] in
          let outcomes = ref [] in
          let stream = Masc.Keeper_chat_events.create () in
@@ -2656,7 +2679,7 @@ let test_local_media_delivery () =
            ~send_blocks:(fun ~content:_ ~blocks ->
              sent_blocks := blocks @ !sent_blocks;
              Ok ())
-           ~base_path ~upload_files ?base_url ?on_visible_reply
+           ~base_path ~upload_files ?stream_transport ?base_url ?on_visible_reply
            ~on_send_result:(fun r -> outcomes := r :: !outcomes)
            ();
          (!sent_blocks, List.rev !outcomes)
@@ -2738,36 +2761,100 @@ let test_local_media_delivery () =
                  ~expected:(Error Connector_laws.Nothing_visible) one_group : string list list);
        ignore (check_grouped ~fail_at:(1, R.Sharing_failed lost)
                  ~expected:(Error Connector_laws.Possibly_visible) one_group : string list list);
-       let cancel_at ~batch ~signals expected =
-         let receipts = ref [] and attempts = ref 0 in
+       let interrupt run expected =
+         let receipts = ref [] in
          let pending, mark = Eio.Promise.create () in
-         let upload_files ~on_sharing files =
-           incr attempts;
-           if !attempts < batch then accept_files ignore ~on_sharing files
-           else (
-             List.iter on_sharing signals;
-             Eio.Promise.resolve mark ();
-             Eio.Fiber.await_cancel ())
+         let notify () = Eio.Promise.resolve mark () in
+         let on_visible_reply ~answer r =
+           Eio.Fiber.check ();
+           receipts := (answer, r) :: !receipts
          in
          (match Eio.Switch.run (fun sw ->
               Eio.Fiber.fork ~sw (fun () ->
-                ignore (run_with ~upload_files
-                  ~on_visible_reply:(fun ~answer r ->
-                    Eio.Fiber.check ();
-                    receipts := (answer, r) :: !receipts) grouped_events));
+                ignore (run ~notify ~on_visible_reply);
+                fail "the adapter missed the interruption point");
               Eio.Promise.await pending;
               Eio.Switch.fail sw Exit) with
           | () -> fail "the interrupted turn returned"
           | exception Exit -> ());
-         check int "no subsequent attempt" batch !attempts;
          check bool "one protected receipt for the interrupted reply" true
-           (!receipts = [None, Error expected])
+           (!receipts = [None, expected])
+       in
+       let cancel_at ?stream_transport ?(events = grouped_events) ~batch ~signals expected =
+         let attempts = ref 0 in
+         interrupt (fun ~notify ~on_visible_reply ->
+           let upload_files ~on_sharing files =
+             incr attempts;
+             if !attempts < batch then accept_files ignore ~on_sharing files
+             else (
+               List.iter on_sharing signals;
+               notify ();
+               Eio.Fiber.await_cancel ())
+           in
+           run_with ?stream_transport ~upload_files ~on_visible_reply events) (Error expected);
+         check int "no subsequent attempt" batch !attempts
        in
        cancel_at ~batch:1 ~signals:[] Connector_laws.Nothing_visible;
        cancel_at ~batch:1 ~signals:[In_flight] Connector_laws.Possibly_visible;
        cancel_at ~batch:1 ~signals:[In_flight; Rejected_429] Connector_laws.Nothing_visible;
        cancel_at ~batch:2 ~signals:[] Connector_laws.Possibly_visible;
        cancel_at ~batch:2 ~signals:[In_flight; Rejected_429] Connector_laws.Possibly_visible;
+       let transport ?(start = Ok "s1") ?(append = fun ~ts:_ ~chunks:_ -> Ok ())
+           ?(stop = fun () -> Ok ()) ?(delete = fun () -> Ok ()) () =
+         { S.start_stream = (fun ~chunks:_ -> start)
+         ; append_stream = append
+         ; stop_stream = (fun ~wait:_ ~ts:_ ~chunks:_ ~blocks:_ ~session_status:_ -> stop ())
+         ; delete_stream = (fun ~ts:_ -> delete ())
+         }
+       in
+       let cancel_with_preview ?start ?append ?(scope = 0) ?(signals = []) preview answer expected =
+         let events =
+           started :: preview @ [made named; reply_details ~terminal_stream_scope:scope answer; run_finished]
+         in
+         cancel_at ~stream_transport:(transport ?start ?append ()) ~events ~batch:1 ~signals expected
+       in
+       let done_text = [said 0 "Done. "] in
+       let uncertain = Error (Slack_chat_stream.Transport lost) in
+       cancel_with_preview done_text "Done." Connector_laws.Possibly_visible;
+       cancel_with_preview ~start:uncertain done_text "Done." Connector_laws.Possibly_visible;
+       cancel_with_preview ~signals:[In_flight; Rejected_429] done_text "Done. More follows."
+         Connector_laws.Possibly_visible;
+       cancel_with_preview done_text "Different." Connector_laws.Nothing_visible;
+       cancel_with_preview ~scope:1 done_text "Done." Connector_laws.Nothing_visible;
+       cancel_with_preview ~start:uncertain ~scope:1 done_text "Done." Connector_laws.Nothing_visible;
+       cancel_with_preview (tool_call 0 "Read") "Done." Connector_laws.Nothing_visible;
+       let attempted = ref 0 in
+       let append ~ts:_ ~chunks =
+         if List.exists (function
+           | Slack_chat_stream.Markdown_text _ -> true
+           | Task_update _ | Plan_update _ -> false) chunks
+         then (incr attempted; uncertain)
+         else Ok ()
+       in
+       let appended = tool_call 0 "Read" @ [said 1 "Done. "] in
+       cancel_with_preview ~append ~scope:1 appended "Done." Connector_laws.Possibly_visible;
+       cancel_with_preview ~append ~scope:2 appended "Done." Connector_laws.Nothing_visible;
+       cancel_with_preview ~append ~scope:1 appended "Another." Connector_laws.Nothing_visible;
+       check int "each unacknowledged append was attempted" 3 !attempted;
+       let cancel_cleanup point ~fail_first expected =
+         let attempts = ref 0 in
+         interrupt (fun ~notify ~on_visible_reply ->
+           let pause () = notify (); Eio.Fiber.await_cancel () in
+           let stream_transport = transport
+               ~stop:(fun () -> if point = `Stop then pause () else Ok ())
+               ~delete:(fun () -> if point = `Delete then pause () else Ok ()) () in
+           let upload_files ~on_sharing files =
+             incr attempts;
+             if fail_first && !attempts = 1 then Error (R.Staging_failed lost)
+             else accept_files ignore ~on_sharing files
+           in
+           run_with ~stream_transport ~upload_files ~on_visible_reply
+             (started :: tool_call 0 "Read" @ media @ [media_only; run_finished])) expected;
+         check int "all file groups attempted before cleanup" (List.length full) !attempts
+       in
+       cancel_cleanup `Stop ~fail_first:false (Ok ());
+       cancel_cleanup `Delete ~fail_first:false (Ok ());
+       cancel_cleanup `Stop ~fail_first:true (Error Connector_laws.Possibly_visible);
        let no_upload ~on_sharing:_ _ = fail "unexpected upload" in
        let base_url = "https://masc.example.com" in
        let uploads = ref [] in
@@ -4079,6 +4166,8 @@ let () =
             test_unconfirmed_preview_is_not_reposted
         ; test_case "an unconfirmed introduction still delivers missing table pages" `Quick
             test_unconfirmed_intro_keeps_table_pages
+        ; test_case "lost append and delete cannot duplicate selected text" `Quick
+            test_unconfirmed_append_and_delete
         ; test_case "an unconfirmed start only counts for its text" `Quick
             test_unconfirmed_start_only_counts_for_its_text
         ; test_case "a refused stop reports cleanup and visible fallback separately" `Quick

@@ -504,7 +504,7 @@ let test_the_loop_closes_on_another_apps_hello () =
   let not_closed () = None in
   let label = function
     | S.Identity_rejected Slack_app.App_id_mismatch -> "rejected: app id mismatch"
-    | S.Identity_rejected (Slack_app.Same_app_as { keeper_name }) ->
+    | S.Identity_rejected (Slack_app.Same_app_as { keeper_name; _ }) ->
       "rejected: same as " ^ keeper_name
     | S.Identity_rejected Slack_app.Hello_without_app_id -> "rejected: other"
     | S.Envelope_received _ -> "envelope"
@@ -517,7 +517,7 @@ let test_the_loop_closes_on_another_apps_hello () =
   let connected = full_connect () in
   check string "an open app takes its input" "envelope"
     (label (to_step ~closed_by_other:not_closed ~claim_hello:no_claim connected queued));
-  let closed_by_other () = Some (Slack_app.Same_app_as { keeper_name = "other" }) in
+  let closed_by_other () = Some (Slack_app.Same_app_as { keeper_name = "other"; app_id = "A1" }) in
   let rejected = to_step ~closed_by_other ~claim_hello:no_claim connected queued in
   check string "another app's hello replaces the input" "rejected: same as other" (label rejected);
   let closed, effects = S.step connected ~now_mono:0.0 rejected in
@@ -554,7 +554,7 @@ let test_the_loop_closes_on_another_apps_hello () =
 
 module Apps = Slack_apps
 
-let same_as name = Slack_app.Same_app_as { keeper_name = name }
+let same_as name = Slack_app.Same_app_as { keeper_name = name; app_id = "A1" }
 let bot app_id = { Slack_app.bot_user_id = "UBOT"; team_id = "T1"; bot_app_id = app_id; bot_name = None; team_name = None }
 
 let entry_label name =
@@ -608,6 +608,70 @@ let test_two_keeper_apps_on_one_app_both_close () =
   check string "a later hello of the first stays closed"
     (verdict_label (Error (same_as "second")))
     (verdict_label (Apps.claim_keeper_hello ~keeper_name:"first" ~bot:(bot "A1") ~app_id:(Some "A1")))
+
+let test_later_keepers_cannot_reopen_a_contested_app () =
+  let claim name id = Apps.claim_keeper_hello ~keeper_name:name ~bot:(bot id) ~app_id:(Some id) in
+  let is_conflict = function
+    | Error (Slack_app.Same_app_as _) -> true
+    | Error (Slack_app.Hello_without_app_id | Slack_app.App_id_mismatch) | Ok () -> false
+  in
+  fresh_table [ "alpha"; "beta"; "gamma"; "unrelated" ];
+  check bool "first opens" true (Result.is_ok (claim "alpha" "A1"));
+  check bool "second closes both" true (is_conflict (claim "beta" "A1"));
+  check bool "a third file cannot become the sole owner" true (is_conflict (claim "gamma" "A1"));
+  List.iter (fun keeper_name ->
+    check bool (keeper_name ^ " is refused") true (is_conflict (claim keeper_name "A1"));
+    check bool "no connected bot" false (Apps.connected_for_keeper ~keeper_name))
+    [ "alpha"; "beta"; "gamma" ];
+  check bool "another ID opens" true (Result.is_ok (claim "unrelated" "A2"));
+  Apps.remove_keeper_app ~keeper_name:"alpha";
+  Apps.upsert_keeper_app ~keeper_name:"beta" (Apps.Starting { bot_token = "replacement" });
+  check bool "remaining claimant keeps the ID contested" true (is_conflict (claim "beta" "A1"));
+  Apps.remove_keeper_app ~keeper_name:"gamma";
+  Apps.upsert_keeper_app ~keeper_name:"beta" (Apps.Starting { bot_token = "only" });
+  check bool "single remaining file may be reloaded" true (Result.is_ok (claim "beta" "A1"))
+
+let test_three_keepers_claim_simultaneously () =
+  let names = [ "first"; "second"; "third" ] in
+  fresh_table names;
+  let gate = Atomic.make false in
+  let claim keeper_name =
+    while not (Atomic.get gate) do Domain.cpu_relax () done;
+    Apps.claim_keeper_hello ~keeper_name ~bot:(bot "A") ~app_id:(Some "A")
+  in
+  let left = Domain.spawn (fun () -> claim "first") in
+  let right = Domain.spawn (fun () -> claim "second") in
+  Atomic.set gate true;
+  let here = claim "third" in
+  let results = [ here; Domain.join left; Domain.join right ] in
+  check int "only the first claim could open" 1 (List.length (List.filter Result.is_ok results));
+  List.iter (fun keeper_name ->
+    (* The previous connection may announce itself between the other
+       socket committing its hello and the closed loop observing it. *)
+    Apps.set_connection ~keeper_name S.Connected;
+    check bool "each socket is told to close" true
+      (Option.is_some (Apps.closed_by_other ~keeper_name))) names;
+  let slots = (Apps.snapshot ()).keepers in
+  check int "all three retained" 3 (List.length slots);
+  List.iter (fun (slot : Apps.keeper_app_snapshot) ->
+    match slot.entry, slot.gateway_state with
+    | Started (Closed (Identity (Same_app_as peer))), S.Failed (Identity (Same_app_as failed)) ->
+      check string "same conflicting file" peer.keeper_name failed.keeper_name;
+      check bool "different peer" true (not (String.equal peer.keeper_name slot.keeper_name));
+      check string "claimed ID" "A" failed.app_id
+    | _ -> fail "a slot or socket reopened after a concurrent claim") slots
+
+let test_a_reconnect_cannot_switch_bot_identity () =
+  let keeper_name = "fixed" in
+  let open_as bot = Apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) in
+  List.iter (fun changed ->
+    fresh_table [ keeper_name ];
+    check bool "first hello" true (Result.is_ok (open_as (bot "A")));
+    check bool "a rename preserves identity" true
+      (Result.is_ok (open_as { (bot "A") with bot_name = Some "renamed" }));
+    check string "reconfigure to change identity"
+      (verdict_label (Error Slack_app.App_id_mismatch)) (verdict_label (open_as changed)))
+    [ bot "B"; { (bot "A") with team_id = "T2" }; { (bot "A") with bot_user_id = "U2" } ]
 
 let test_a_keeper_app_follows_its_connection () =
   fresh_table [ "follower" ];
@@ -2165,6 +2229,12 @@ let () =
       , [ test_case "hello checks run in order" `Quick test_hello_checks_run_in_order
         ; test_case "two Keeper apps on one app both close" `Quick
             test_two_keeper_apps_on_one_app_both_close
+        ; test_case "a third Keeper cannot take a contested app" `Quick
+            test_later_keepers_cannot_reopen_a_contested_app
+        ; test_case "simultaneous claims close every socket" `Quick
+            test_three_keepers_claim_simultaneously
+        ; test_case "reconnect keeps the verified bot" `Quick
+            test_a_reconnect_cannot_switch_bot_identity
         ; test_case "a Keeper app follows its connection" `Quick
             test_a_keeper_app_follows_its_connection
         ; test_case "the loop closes on another app's hello" `Quick

@@ -27,7 +27,7 @@
   margin-block: var(--sp-2);
 }
 .ct-bullets li { white-space: pre-wrap; }
-.ct-cell-muted { color: var(--ct-muted); }
+.ct-cell-muted, .ct-data th[data-muted] .dtable-sort-label { color: var(--ct-muted); }
 .ct-callout {
   --ct-note: var(--info-fg);
   border-inline-start: 3px solid var(--ct-note);

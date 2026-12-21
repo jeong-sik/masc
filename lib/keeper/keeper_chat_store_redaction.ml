@@ -225,18 +225,21 @@ let redact_trace_step redaction = function
       ; agent_core_block_index
       }
 
+let redact_escaped_text redaction =
+  Keeper_chat_blocks.redact_escaped_text ~redact:(redact_string redaction)
+
 let redact_block redaction = function
   | Keeper_chat_blocks.Text { html } ->
-    Keeper_chat_blocks.Text { html = redact_string redaction html }
+    Keeper_chat_blocks.Text { html = redact_escaped_text redaction html }
   | Keeper_chat_blocks.Heading { html } ->
-    Keeper_chat_blocks.Heading { html = redact_string redaction html }
+    Keeper_chat_blocks.Heading { html = redact_escaped_text redaction html }
   | Keeper_chat_blocks.Unordered_list { items } ->
     Keeper_chat_blocks.Unordered_list
-      { items = List.map (redact_string redaction) items }
+      { items = List.map (redact_escaped_text redaction) items }
   | Keeper_chat_blocks.Callout { severity; html } ->
     (* Severity is a closed three-word set; it carries no text to redact. *)
     Keeper_chat_blocks.Callout
-      { severity; html = redact_string redaction html }
+      { severity; html = redact_escaped_text redaction html }
   | Keeper_chat_blocks.Table { head; rows } ->
     Keeper_chat_blocks.Table
       { head = List.map (redact_table_cell redaction) head

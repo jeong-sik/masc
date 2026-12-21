@@ -443,6 +443,7 @@ let test_keeper_management_projection_is_explicit () =
     ; "masc_keeper_status"
     ; "masc_keeper_down"
     ; "masc_keeper_up"
+    ; "masc_keeper_runtime_assign"
     ]
 ;;
 
@@ -1834,6 +1835,7 @@ let cluster_projection_table =
   ; "masc_keeper_down", "tool_masc_keeper_dispatch"
   ; "masc_keeper_delegate", "tool_masc_keeper_dispatch"
   ; "masc_keeper_up", "tool_masc_keeper_dispatch"
+  ; "masc_keeper_runtime_assign", "tool_masc_keeper_dispatch"
     (* The ask family rides the misc dispatcher: its schemas live in
        [Tool_schemas_misc.schemas], so the descriptor and the in-process route
        are the misc cluster's. *)
@@ -1977,6 +1979,23 @@ let test_keeper_dispatch_ref_reaches_every_keeper_descriptor () =
         "Keeper_dispatch_ref.dispatch returned None for %d keeper descriptor(s): %s"
         (List.length unreachable)
         (String.concat ", " unreachable);
+    (* RFC operator-keeper-runtime-over-mcp D1: a Keeper turn reaches the
+       runtime assignment tool only to be refused. *)
+    (match
+       !Keeper_dispatch_ref.dispatch
+          ~config
+          ~caller
+          ~publication_recovery_provider:publication_recovery.provider
+          ~name:"masc_keeper_runtime_assign"
+          ~args:(`Assoc [ "name", `String agent_name; "runtime_id", `String "openai.gpt" ])
+          ()
+     with
+     | Some result ->
+       Alcotest.(check bool)
+         "a Keeper turn is refused masc_keeper_runtime_assign"
+         false
+         (Tool_result.is_success result)
+     | None -> Alcotest.fail "masc_keeper_runtime_assign has no Keeper-turn answer");
     let surface_ctx : _ Keeper_tool_surface.context =
       { config
       ; agent_name

@@ -1,0 +1,27 @@
+name = "masc_keeper_runtime_assign"
+domain = "keepers"
+description = """
+Give one operator Keeper the runtime its turns run on, by writing its \
+[runtime.assignments] entry in runtime.toml. The answer is JSON: keeper, \
+previous (null when it had no entry of its own), runtime_id, and applied \
+(false when it already had that runtime). A runtime_id this Keeper cannot \
+run on is refused with unknown_runtime and the ids it can take, or with \
+runtime_unavailable when the id is declared but its model is not in the \
+catalog; nothing is written then. A person's Keeper is answered as one that \
+is not there; use masc_my_keeper_assign for those."""
+
+[[params]]
+name = "name"
+type = "string"
+required = true
+min_length = 1
+pattern = "^.*\\S.*$"
+description = "The operator Keeper's handle."
+
+[[params]]
+name = "runtime_id"
+type = "string"
+required = true
+min_length = 1
+pattern = "^.*\\S.*$"
+description = "A runtime id or a lane id that [runtime.assignments] accepts."

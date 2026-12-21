@@ -439,6 +439,34 @@ let test_person_side_table () =
               (match Runtime.resolve_assignment_for_keeper ~keeper_name:"op-side-table" runtime_id_str with
                | `Missing -> true
                | `Lane _ | `Unavailable _ -> false);
+            (* RFC operator-keeper-runtime-over-mcp D2: the MCP tool refuses a
+               person's runtime to an operator Keeper and does not offer it. *)
+            let before_assign = In_channel.with_open_bin toml_path In_channel.input_all in
+            (match
+               Masc.Keeper_runtime_assign.assign
+                 ~runtime_config_path:toml_path
+                 ~keeper_name:"op-side-table"
+                 ~runtime_id:runtime_id_str
+             with
+             | Masc.Keeper_runtime_assign.Unknown_runtime { choices; _ } ->
+               Alcotest.(check bool)
+                 "the assign tool does not offer a person runtime to an operator keeper"
+                 false
+                 (List.mem runtime_id_str choices);
+               Alcotest.(check bool)
+                 "the assign tool offers the host default route"
+                 true
+                 (List.mem (Runtime.get_default_route ()) choices)
+             | Masc.Keeper_runtime_assign.Committed _
+             | Masc.Keeper_runtime_assign.Unchanged _
+             | Masc.Keeper_runtime_assign.Runtime_unavailable _
+             | Masc.Keeper_runtime_assign.Not_read _
+             | Masc.Keeper_runtime_assign.Write_failed _ ->
+               Alcotest.fail "the assign tool must refuse a person runtime to an operator keeper");
+            Alcotest.(check string)
+              "the refused assignment leaves runtime.toml as it was"
+              before_assign
+              (In_channel.with_open_bin toml_path In_channel.input_all);
             let ordered_ids =
               Masc.Keeper_effective_tool_surface.For_testing.candidate_ids
             in

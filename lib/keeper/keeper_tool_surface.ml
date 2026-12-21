@@ -698,6 +698,15 @@ let dispatch ?invocation_ref ?judged_keeper ?keeper_caller ctx ~name ~args : too
            ~tool_name:name
            (handle_keeper_audit ctx args))
     | Keeper_tool_name.Keeper_reset -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_reset ?judged_keeper ctx args))
+    | Keeper_tool_name.Keeper_runtime_assign ->
+      Some
+        (tool_result_with_tool_name
+           ~tool_name:name
+           (Keeper_runtime_assign.handle
+              ~judged_keeper
+              ~config:ctx.config
+              ~agent_name:ctx.agent_name
+              args))
     | Keeper_tool_name.Keeper_clear -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_clear ?judged_keeper ctx args))
     | Keeper_tool_name.Keeper_sandbox_start ->
       Some
@@ -921,6 +930,23 @@ let () =
             Some (tool_result_with_tool_name ~tool_name:name (keeper_clear_body ?judged_keeper ~config args)))
         | Keeper_tool_name.Keeper_reset ->
           Some (tool_result_with_tool_name ~tool_name:name (keeper_reset_body ?judged_keeper ~config args))
+        (* MCP clients only (RFC operator-keeper-runtime-over-mcp D1): an
+           operator Keeper's turn passes Operator_admin on every operator
+           Keeper, so a turn could move any of them onto another paid account.
+           Its descriptor is Operator_only, so the model is never offered it;
+           a turn that names it anyway is refused before anything is read. *)
+        | Keeper_tool_name.Keeper_runtime_assign ->
+          Some
+            (tool_result_error_data
+               ~tool_name:name
+               ~effect_disposition:Tool_result.Proven_pre_effect
+               ~class_:Tool_result.Policy_rejection
+               (`Assoc
+                  [ ( "error"
+                    , `String
+                        "masc_keeper_runtime_assign is for an operator's MCP client; a \
+                         Keeper turn cannot change runtime assignments" )
+                  ]))
         | Keeper_tool_name.Keeper_audit ->
           Some
             (tool_result_with_tool_name

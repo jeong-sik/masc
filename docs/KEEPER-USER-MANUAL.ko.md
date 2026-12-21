@@ -919,6 +919,14 @@ Keeper–런타임 연결이 정해지는 곳은 이 표 하나뿐입니다. 다
 있으면 레인이 먼저입니다. 적어 둔 id 가 실제로 도는 그 id 가 맞는지, 동명 레인이
 있는지 먼저 확인하세요.
 
+MCP 클라이언트는 운영자 Keeper 한 명의 줄을
+`masc_keeper_runtime_assign(name="reviewer", runtime_id="<provider>.<model>")` 로
+씁니다. Admin 브라우저 세션이나, 주인이 Admin 이고 범위에 `use_tool`·
+`manage_operator_keeper`·`manage_own_keeper` 를 적은 PAT 로 됩니다. 범위가 `all`
+인 PAT 는 거절됩니다. 그 Keeper 가 쓸 수 없는 id 는 쓸 수 있는 id 목록과 함께
+거절되고, 아무것도 쓰지 않습니다. 사람의 Keeper 는 `masc_my_keeper_assign` 으로
+런타임을 받습니다.
+
 ### 레인에 후보를 하나만 두지 마세요
 
 위 런타임에서 8월 한 달 동안 턴 27,136개가 종료됐습니다. 21,365개는 끝났고

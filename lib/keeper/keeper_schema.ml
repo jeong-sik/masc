@@ -18,6 +18,7 @@ let schema_for : Keeper_tool_name.t -> tool_schema = function
   | Keeper_tool_name.Keeper_list -> Keeper_schema_toml.list
   | Keeper_tool_name.Keeper_msg -> Keeper_schema_toml.msg
   | Keeper_tool_name.Keeper_reset -> Keeper_schema_toml.reset
+  | Keeper_tool_name.Keeper_runtime_assign -> Keeper_schema_toml.runtime_assign
   | Keeper_tool_name.Keeper_sandbox_start -> Keeper_schema_toml.sandbox_start
   | Keeper_tool_name.Keeper_sandbox_stop -> Keeper_schema_toml.sandbox_stop
   | Keeper_tool_name.Keeper_status -> Keeper_schema_toml.status

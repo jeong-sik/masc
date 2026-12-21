@@ -46,7 +46,8 @@ let keeper =
     | Kname.Keeper_delegate | Kname.Keeper_delegate_cancel | Kname.Keeper_msg
     | Kname.Keeper_up | Kname.Keeper_down ->
       known L.Hands_off nothing
-    | Kname.Keeper_clear | Kname.Keeper_reset -> known L.Persists nothing
+    | Kname.Keeper_clear | Kname.Keeper_reset | Kname.Keeper_runtime_assign ->
+      known L.Persists nothing
     | Kname.Keeper_sandbox_start | Kname.Keeper_sandbox_stop -> known L.Runs_code nothing)
 ;;
 

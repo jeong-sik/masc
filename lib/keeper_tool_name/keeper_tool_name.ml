@@ -21,6 +21,7 @@ type t =
   | Keeper_list
   | Keeper_msg
   | Keeper_reset
+  | Keeper_runtime_assign
   | Keeper_sandbox_start
   | Keeper_sandbox_stop
   | Keeper_status
@@ -40,6 +41,7 @@ let to_string = function
   | Keeper_list -> "masc_keeper_list"
   | Keeper_msg -> "masc_keeper_msg"
   | Keeper_reset -> "masc_keeper_reset"
+  | Keeper_runtime_assign -> "masc_keeper_runtime_assign"
   | Keeper_sandbox_start -> "masc_keeper_sandbox_start"
   | Keeper_sandbox_stop -> "masc_keeper_sandbox_stop"
   | Keeper_status -> "masc_keeper_status"
@@ -63,6 +65,7 @@ let is_destructive = function
   | Keeper_list
   | Keeper_msg
   | Keeper_reset
+  | Keeper_runtime_assign
   | Keeper_sandbox_start
   | Keeper_sandbox_stop
   | Keeper_status

@@ -294,6 +294,10 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("masc_keeper_waiting_inventory", Carries_keepers, read_state_tool);
     ("masc_keeper_up", Names_keeper { argument = "name"; scope = Operator_admin }, admin_tool);
     ("masc_keeper_down", Names_keeper { argument = "name"; scope = Sandbox_or_stop }, admin_tool);
+    (* RFC operator-keeper-runtime-over-mcp D1: the Keeper judgment, not
+       CanAdmin, gates this write, so the operator's own PAT (Admin owner,
+       manage_operator_keeper) reaches it and nothing reaches a person's Keeper. *)
+    ("masc_keeper_runtime_assign", Names_keeper { argument = "name"; scope = Operator_admin }, broadcast_tool);
     ("masc_keeper_clear", Names_keeper { argument = "name"; scope = Operator_admin }, admin_tool);
     ("masc_keeper_reset", Names_keeper { argument = "name"; scope = Operator_admin }, reset_tool);
     ("masc_plan_get_task", No_keeper, read_state_tool);

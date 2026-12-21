@@ -4251,6 +4251,7 @@
 (include stanzas/test_graphql_dashboard_gate.inc)
 (include stanzas/test_graphql_keepers.inc)
 (include stanzas/test_graphql_sandboxes.inc)
+(include stanzas/test_keeper_runtime_assign_access.inc)
 (include stanzas/test_graphql_query_limits.inc)
 (include stanzas/test_graphql_board.inc)
 (include stanzas/test_graphql_published_artifacts.inc)

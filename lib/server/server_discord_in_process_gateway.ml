@@ -140,7 +140,7 @@ let discord_conversation ~guild_id ~channel_id ~channel_name ~parent_channel_id 
 
 let discord_delivery ~(conversation : Keeper_external_attention.conversation_ref)
     ~guild_id ~channel_id ~parent_channel_id ~thread_id ~message_id ~author_id
-    ~bot_user_id ~matched_by ~source_has_attachments ~attachments :
+    ~bot_user_id ~matched_by ~source_has_attachments ~authored_content ~attachments :
     (Gate_keeper_backend.connector_delivery, string) result =
   let ( let* ) = Result.bind in
   let binding =
@@ -165,6 +165,7 @@ let discord_delivery ~(conversation : Keeper_external_attention.conversation_ref
     (fun continuation_channel ->
        { Gate_keeper_backend.continuation_channel
        ; fork_candidate
+       ; authored_content = Some authored_content
        ; surface = conversation.surface
        ; conversation_id = Some conversation.conversation_id
        ; external_message_id = Some message_id
@@ -842,7 +843,8 @@ let accept_message_create
       else []
     in
     let render = render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions in
-    let text = Discord_message_body.append ~content:(render raw_content) rich_content in
+    let authored_content = render raw_content in
+    let text = Discord_message_body.append ~content:authored_content rich_content in
     let content =
       Discord_gateway_state.content_with_attachments ~content:text ~attachments
     in
@@ -929,6 +931,7 @@ let accept_message_create
         discord_delivery ~conversation ~guild_id ~channel_id ~parent_channel_id
           ~thread_id ~message_id ~author_id ~bot_user_id ~matched_by:resolution.State.matched_by
           ~source_has_attachments:(attachments <> [])
+          ~authored_content
           ~attachments:input_files
       with
       | Error detail -> Some (Error (Channel_gate.Internal detail), Ordinary_turn)
@@ -970,7 +973,7 @@ let accept_message_create
                 { question_message_id; preferred = choice }
               in
               submit (Model_control (Model_menu.notice_posted menu))
-                ~dispatch:(select ~model_choice ~delivery)
+                ~dispatch:(select ~model_choice ~delivery:{ delivery with authored_content = Some question })
                 ~content:question ~text:question
     in
     let post = match models with Some routing -> routing.post | None -> post_reply in
@@ -1078,6 +1081,7 @@ let accept_control_event (ev : Gw.gateway_event) =
    read the same way whatever the row then does with it. *)
 type unmentioned_message =
   { content : string
+  ; authored_content : string
   ; text : string
       (** [content] before the file lines, for the timeline. *)
   ; conversation : Keeper_external_attention.conversation_ref
@@ -1093,10 +1097,10 @@ let read_unmentioned_message ~(resolution : State.keeper_binding_resolution)
     (* A photo with no caption is a message. Trimming the text alone read it
        as empty and dropped it, so a file posted without words never reached
        the Keeper at all. *)
-    let text =
-      let content = render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions raw_content in
-      Discord_message_body.append ~content rich_content
+    let authored_content =
+      render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions raw_content
     in
+    let text = Discord_message_body.append ~content:authored_content rich_content in
     let content = Discord_gateway_state.content_with_attachments ~content:text ~attachments in
     if String.equal (String.trim content) "" then
       Error Discord_observability.Ambient_dropped_empty
@@ -1115,7 +1119,7 @@ let read_unmentioned_message ~(resolution : State.keeper_binding_resolution)
           ~parent_channel_id:resolution.parent_channel_id
       in
       let display_name = message_author_name ~author_name guild_nickname in
-      Ok { content; text; conversation; thread_id; display_name }
+      Ok { content; authored_content; text; conversation; thread_id; display_name }
     end
 
 let external_speaker ~author_id ~display_name =
@@ -1144,7 +1148,7 @@ let handle_ambient ~(resolution : State.keeper_binding_resolution) ~base_dir
         ~resolved_mentions ~bot_user_id ~attachments
     with
     | Error outcome -> Discord_observability.record_ambient outcome
-    | Ok { content; text; conversation; thread_id; display_name } ->
+    | Ok { content; authored_content; text; conversation; thread_id; display_name } ->
       let parent_channel_id = resolution.parent_channel_id in
       let attention_event_id =
         record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id ~conversation
@@ -1153,7 +1157,7 @@ let handle_ambient ~(resolution : State.keeper_binding_resolution) ~base_dir
           ~urgency:Keeper_external_attention.Ambient
       in
       Keeper_chat_store.append_user_message
-        ~base_dir ~keeper_name ~content
+        ~base_dir ~keeper_name ~content ~authored_content
         ~surface:conversation.surface
         ~conversation_id:conversation.conversation_id
         ~external_message_id:message_id
@@ -1210,7 +1214,7 @@ let retain_passive ~(resolution : State.keeper_binding_resolution) ~base_dir
     | Error outcome ->
       Discord_observability.record_ambient outcome;
       None
-    | Ok { content; text; conversation; thread_id = _; display_name } ->
+    | Ok { content; authored_content = _; text; conversation; thread_id = _; display_name } ->
       let record_attention ~content =
         try
           ignore (record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id

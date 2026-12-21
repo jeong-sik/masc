@@ -142,7 +142,8 @@ type dispatched_event =
         (** Nonblank [member.nick] observed in this guild. It is a label for
             this message's author in this guild. [author_id] is unchanged. *)
       ; attachments : inbound_attachment list
-        (** Files Discord says came with the message. Required fields per the
+        (** Visible files, excluding spoilers and unreferenced V2 uploads.
+            Required fields per the
             Attachment object are [id], [filename], [size], [url] and
             [proxy_url]; [content_type] is optional and stays [None] rather
             than being guessed from the name.

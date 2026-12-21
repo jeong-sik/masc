@@ -28,7 +28,7 @@ let without_team lab ~channel_id ~message =
   let continuation_channel = require (Channel.slack ~team_id:None ~channel_id ~thread_ts
       ~user_id ~sender_team_id:None) in
   let delivery : Gate_keeper_backend.connector_delivery =
-    { continuation_channel; fork_candidate=None; workspace_id=None; attachments=[]
+    { continuation_channel; fork_candidate=None; workspace_id=None; attachments=[]; authored_content=None
     ; surface=Surface_ref.Slack {team_id=None;channel_id;channel_name=None;thread_ts}
     ; conversation_id=Some (Keeper_fork_channel.slack_conversation_id ~channel_id)
     ; external_message_id=Some message } in

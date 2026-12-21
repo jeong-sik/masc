@@ -25,7 +25,7 @@ let reason = function
   | Discord_unconfigured -> "Discord bot is not configured"
   | Original_unavailable -> "the original Discord message could not be read"
   | Original_mismatch -> "Discord returned a different message or author"
-  | Attachment_missing -> "the attachment is no longer present on the original message"
+  | Attachment_missing -> "the attachment is no longer visible on the original message"
   | Invalid_attachment -> "the file did not match its attachment metadata"
   | Unsupported_format -> "the file format is unsupported or encrypted"
   | Duplicate_file id -> "the same bytes as " ^ id
@@ -82,7 +82,10 @@ let resolve_impl ~store ~budget ~is_bound ~fetch_original ~fetch_bytes
          || observed_author <> Some author_id then Error Original_mismatch
       else
         match field "attachments" message with
-        | Some (`List attachments) -> Ok attachments
+        | Some (`List _) ->
+          (* An edit may have hidden a file since the initial dispatch. *)
+          let _, attachments = Discord_message_body.read message in
+          Ok attachments
         | _ -> Error Original_mismatch
   in
   match original with

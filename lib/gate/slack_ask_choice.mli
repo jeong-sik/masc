@@ -48,6 +48,7 @@ type press = private {
 
 val decode : Yojson.Safe.t -> press option
 (** A single [block_actions] submission. Changing a multi-select or
-    deselecting a single option commits nothing. *)
+    deselecting a single option commits nothing. Pressing submit with an
+    empty selection decodes so {!matches} can refuse it with a private notice. *)
 
 val matches : press -> multiple:bool -> labels:string list -> bool

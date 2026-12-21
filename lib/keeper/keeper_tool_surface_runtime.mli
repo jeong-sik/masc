@@ -178,6 +178,7 @@ module Make (_ : GATE) : sig
       meta:keeper_meta ->
       ?turn_ref:Ids.Turn_ref.t ->
       ?continuation_channel:Keeper_continuation_channel.t ->
+      ?gate_grant:Keeper_gate.cycle_grant ->
       ?discord_send:
         (channel_id:string ->
          content:string ->
@@ -192,7 +193,7 @@ module Make (_ : GATE) : sig
          content:string ->
          blocks:Yojson.Safe.t list ->
          mention_user_ids:string list ->
-         (unit, Keeper_chat_slack.error) result) ->
+         (string option, Keeper_chat_slack.error) result) ->
       ?slack_files_send:
         (channel_id:string ->
          thread_ts:string option ->

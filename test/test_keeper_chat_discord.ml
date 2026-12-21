@@ -1358,16 +1358,18 @@ let test_labels_use_the_policy_at_settlement () =
   let value = "pearl-fixture" and keeper_name = "atlas" in
   let id = save Model_generated ("late-" ^ value ^ ".txt") "text/plain" "report" in
   let sha = Attachment_store.parse_id id |> Result.get_ok in
+  let second = save Model_generated "second.txt" "text/plain" "second" in
+  let attach ?title batch token =
+    M.collect batch ~token (M.reply_attachment ~batch ~base_path ~keeper_name ~title token)
+  in
   let unavailable t token = M.collect t ~token (Unavailable "missing") in
-  let pending = unavailable (unavailable M.empty sha) id in
+  let pending = unavailable (unavailable M.empty id) sha in
   check (list string) "one unavailable file before recovery" ["missing"] (M.refusals pending);
   let excluded = M.collect pending ~token:sha Excluded in
   check (list string) "no refusal after policy exclusion" [] (M.refusals excluded);
-  let batch =
-    let resolved = M.reply_attachment ~batch:pending ~base_path ~keeper_name
-        ~title:(Some ("caption " ^ value)) id in
-    M.collect pending ~token:id resolved
-  in
+  let recovered = attach (attach pending second) sha in
+  let batch = attach ~title:("caption " ^ value) recovered id in
+  check int "the repeated attachment adds no file" 2 (M.count batch);
   check (list string) "a successful lookup supersedes the earlier refusal" [] (M.refusals batch);
   check (list string) "a later missing alias does not duplicate a ready file"
     [] (M.refusals (unavailable batch sha));
@@ -1375,10 +1377,49 @@ let test_labels_use_the_policy_at_settlement () =
     (Keeper_secret_projection.set_env_entry ~base_path ~keeper_name
        ~scope:Keeper_secret ~name:"REPORT_CODE" ~value);
   match M.items ~base_path ~keeper_name batch with
-  | [file] ->
+  | [file; other] ->
+    check string "the later file stays second after recovery" "second.txt" other.filename;
     check string "name at settlement" "late-[REDACTED].txt" file.filename;
     check (option string) "caption at settlement" (Some "caption [REDACTED]") file.title
-  | _ -> fail "one file should remain"
+  | _ -> fail "two distinct files should remain"
+;;
+
+let test_recovered_voice_clip () =
+  let open Masc in
+  let module M = Keeper_chat_reply_media in
+  with_saved_media @@ fun ~base_path ~store:_ ~save ->
+  let keeper_name = "atlas" and token = Voice_bridge_core.fresh_audio_token () in
+  let voice batch =
+    M.collect batch ~token
+      (M.load_local_audio_clip ~batch ~base_path ~keeper_name ~message_text:"voice" token)
+  in
+  let attach batch token =
+    M.collect batch ~token (M.reply_attachment ~batch ~base_path ~keeper_name ~title:None token)
+  in
+  let second = save Model_generated "second.txt" "text/plain" "second" in
+  let pending = attach (voice M.empty) second in
+  check int "the clip has not been written yet" 1 (List.length (M.refusals pending));
+  let bytes = "ID3\x03\x00\x00\x00\x00\x00\x00spoken words" in
+  let dir = Filename.concat (Common.masc_dir_from_base_path ~base_path)
+      Voice_bridge_core.audio_dirname in
+  Fs_compat.mkdir_p dir;
+  Fs_compat.save_file (Filename.concat dir (token ^ ".mp3")) bytes;
+  let id = save Tool_capture "capture.mp3" "audio/mpeg" bytes in
+  let recovered = attach (voice pending) id in
+  check int "the clip and its hash count once" 2 (M.count recovered);
+  check (list string) "the recovered clip keeps the first position"
+    ["voice.mp3"; "second.txt"]
+    (List.map (fun (file : M.item) -> file.filename)
+       (M.items ~base_path ~keeper_name recovered));
+  check (list string) "the clip is available now" [] (M.refusals recovered);
+  (* The authorized clip fits by itself. The second file already occupies
+     part of the reply, and the separate tool capture is excluded. *)
+  let key = Env_config_runtime.Attachments.max_video_bytes_env in
+  Masc_test_deps.with_file_owned_values [key, string_of_int (String.length bytes)] @@ fun () ->
+  let refused = attach (voice pending) id in
+  check int "only the second file was admitted" 1 (M.count refused);
+  check (list string) "the excluded capture preserves the clip refusal"
+    ["reply files exceed the local byte limit"] (M.refusals refused)
 ;;
 
 let test_generated_labels_and_metadata () =
@@ -3029,6 +3070,8 @@ let () =
             test_final_derived_embed_affects_settlement
         ; test_case "mask generated labels with the final policy" `Quick
             test_labels_use_the_policy_at_settlement
+        ; test_case "voice recovery preserves order and byte refusals" `Quick
+            test_recovered_voice_clip
         ; test_case "mask generated labels and verify stored metadata" `Quick
             test_generated_labels_and_metadata
         ; test_case "generated files stay scoped to the Keeper" `Quick

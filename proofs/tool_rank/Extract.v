@@ -11,6 +11,8 @@ Extract Inlined Constant Init.Nat.mul => "( * )".
 Extract Inlined Constant Init.Nat.div => "(/)".
 Extract Inlined Constant Init.Nat.modulo => "(mod)".
 Extract Inlined Constant Init.Nat.ltb => "(<)".
+(* Keep the bounded bias internal to the three proved callers. *)
+Extraction Inline position.
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.

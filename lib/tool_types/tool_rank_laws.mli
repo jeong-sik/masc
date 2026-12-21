@@ -13,8 +13,6 @@ val half : int
 
 val percent : percentile -> int
 
-val position : percentile -> int -> int -> int
-
 val rounded : percentile -> int -> int
 
 val rank : percentile -> int -> int option

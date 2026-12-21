@@ -33,16 +33,11 @@ let percent = function
     (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))
 | P99 -> (fun x y -> if x <= y then 0 else x - y) scale (Stdlib.Int.succ 0)
 
-(** val position : percentile -> int -> int -> int **)
-
-let position p last bias =
-  (+) (( * ) ((/) last scale) (percent p))
-    ((/) ((+) (( * ) ((mod) last scale) (percent p)) bias) scale)
-
 (** val rounded : percentile -> int -> int **)
 
 let rounded p last =
-  position p last half
+  (+) (( * ) ((/) last scale) (percent p))
+    ((/) ((+) (( * ) ((mod) last scale) (percent p)) half) scale)
 
 (** val rank : percentile -> int -> int option **)
 
@@ -55,8 +50,12 @@ let rank p population =
 (** val coverage : percentile -> int -> int **)
 
 let coverage p last =
-  position p last
-    ((fun x y -> if x <= y then 0 else x - y) (percent p) (Stdlib.Int.succ 0))
+  (+) (( * ) ((/) last scale) (percent p))
+    ((/)
+      ((+) (( * ) ((mod) last scale) (percent p))
+        ((fun x y -> if x <= y then 0 else x - y) (percent p)
+          (Stdlib.Int.succ 0)))
+      scale)
 
 (** val nearest_rank : percentile -> int -> int option **)
 
@@ -76,7 +75,10 @@ let fraction p last =
 let linear_rank p population =
   (fun z s n -> if n <= 0 then z () else s (n - 1))
     (fun _ -> None)
-    (fun last -> Some ((position p last 0), (fraction p last)))
+    (fun last -> Some
+    (((+) (( * ) ((/) last scale) (percent p))
+       ((/) ((+) (( * ) ((mod) last scale) (percent p)) 0) scale)),
+    (fraction p last)))
     population
 
 type targets =

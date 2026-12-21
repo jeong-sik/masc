@@ -584,64 +584,12 @@ end
    its limit is spent until its stated reset. Only that answer rests the
    scope; the status alone rests nothing. *)
 
-type account_refusal_read =
+type account_refusal_read = Runtime_provider_usage_limits.Refusal.t =
   | Spent_until of float
   | Spent_without_reset
   | No_window_spent
 
-(* Every value, or [None] when one of them is missing. *)
-let all_stated values =
-  List.fold_right
-    (fun value acc ->
-       match value, acc with
-       | Some value, Some values -> Some (value :: values)
-       | None, (Some _ | None) | Some _, None -> None)
-    values
-    (Some [])
-;;
-
-(* How long a refused call stays refused, from the spent gating windows.
-   Within one limit every spent window refuses calls until it resets, so the
-   limit has room again at the latest of their resets. A refusal that does not
-   name its limit (a Codex spent-usage refusal: the read lists every metered
-   limit of [rateLimitsByLimitId]) was refused by one of the spent limits, so
-   it has room again no later than the earliest of those times. Resting until
-   then never holds the scope past the refused limit's own reset: a limit
-   spent for a week does not hold a call whose limit resets in an hour. A
-   spent window that states no reset leaves that bound unknown, and the scope
-   rests on the hard-quota fallback. *)
-let account_refusal_read_of_report (report : Runtime_provider_usage_window.report) =
-  let spent =
-    List.filter
-      (fun (window : Runtime_provider_usage_window.window) ->
-         Runtime_provider_usage_window.gates_model_calls window
-         && Runtime_provider_usage_window.window_is_spent window)
-      report.windows
-  in
-  let room_of_limit limit_id =
-    let resets =
-      List.filter_map
-        (fun (window : Runtime_provider_usage_window.window) ->
-           if Option.equal String.equal window.limit_id limit_id
-           then Some (Runtime_provider_usage_window.reset_for_routing window.resets_at)
-           else None)
-        spent
-    in
-    match all_stated resets with
-    | None | Some [] -> None
-    | Some (first :: rest) -> Some (Float.of_int (List.fold_left Int.max first rest))
-  in
-  match
-    List.sort_uniq
-      (Option.compare String.compare)
-      (List.map (fun (window : Runtime_provider_usage_window.window) -> window.limit_id) spent)
-  with
-  | [] -> No_window_spent
-  | _ :: _ as limit_ids ->
-    (match all_stated (List.map room_of_limit limit_ids) with
-     | None | Some [] -> Spent_without_reset
-     | Some (first :: rest) -> Spent_until (List.fold_left Float.min first rest))
-;;
+let account_refusal_read_of_report = Runtime_provider_usage_limits.Refusal.of_report
 
 let account_refusal_read_to_string = function
   | Spent_until resets_at -> Printf.sprintf "a gating window is spent until %.0f" resets_at

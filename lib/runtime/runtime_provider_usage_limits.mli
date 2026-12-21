@@ -1,0 +1,40 @@
+(** Decisions from provider-reported limits. This module holds no account state. *)
+
+open Runtime_provider_usage_types
+
+val reset_for_routing : int option -> int option
+val gates_model_calls : window -> bool
+val window_is_spent : window -> bool
+
+type scope_room =
+  | No_gating_window
+  | Room_left
+  | Spent_until of float
+  | Spent_without_reset
+
+type gate_coverage =
+  | One_spent_window_refuses
+  | Every_window_must_be_spent
+  | Every_model_group_must_be_spent
+
+val gate_coverage : source -> gate_coverage option
+val scope_room : coverage:gate_coverage -> now:float -> recorded list -> scope_room
+(** A refusal inferred from a complete report requires coverage of all
+    alternatives. An unknown reset stays unknown. *)
+
+val latest_spent_reset :
+  now:float -> applies:(recorded -> bool) -> scope_state -> float option
+(** A known model can be held by any of its applicable limits with a
+    stated reset still ahead. Other undated windows do not shorten it. *)
+
+module Refusal : sig
+  type t =
+    | Spent_until of float
+    | Spent_without_reset
+    | No_window_spent
+
+  val of_report : report -> t
+  (** After a refusal that did not identify the limit, take the first
+      reopening among spent limits only. The caller checks the resulting
+      date against observation time. *)
+end

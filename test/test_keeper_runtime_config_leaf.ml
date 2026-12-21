@@ -210,6 +210,133 @@ let test_shutdown_cleanup_timeout_allows_zero () =
          (Env_config_runtime.Shutdown.cleanup_timeout_sec ()))
 ;;
 
+let test_shipped_runtime_toml_supplies_promoted_and_extracted_keys () =
+  check int "transport.max_body_bytes" (20 * 1024 * 1024)
+    (Shipped_runtime_toml.int "transport.max_body_bytes");
+  check int "transport.ws_max_inbound_frame_bytes" 1_048_576
+    (Shipped_runtime_toml.int "transport.ws_max_inbound_frame_bytes");
+  check int "transport.ws_max_inbound_message_bytes" 2_097_152
+    (Shipped_runtime_toml.int "transport.ws_max_inbound_message_bytes");
+  check int "metrics.telemetry_max_bytes" 52_428_800
+    (Shipped_runtime_toml.int "metrics.telemetry_max_bytes");
+  check int "attachments.max_bytes" (20 * 1024 * 1024)
+    (Shipped_runtime_toml.int "attachments.max_bytes");
+  check int "attachments.max_video_bytes" (50 * 1024 * 1024)
+    (Shipped_runtime_toml.int "attachments.max_video_bytes");
+  check int "maintenance.runtime_manifest_retention_days" 0
+    (Shipped_runtime_toml.int "maintenance.runtime_manifest_retention_days");
+  check int "maintenance.terminal_schedule_retention_days" 7
+    (Shipped_runtime_toml.int "maintenance.terminal_schedule_retention_days");
+  check string "sandbox.seccomp_profile" ""
+    (Shipped_runtime_toml.string "sandbox.seccomp_profile");
+  check bool "sandbox.require_rootless" false
+    (Shipped_runtime_toml.bool "sandbox.require_rootless");
+  check bool "sandbox.require_userns" false
+    (Shipped_runtime_toml.bool "sandbox.require_userns");
+  check bool "sandbox.preflight_enabled" true
+    (Shipped_runtime_toml.bool "sandbox.preflight_enabled");
+  check (float 0.0) "shutdown.notify_delay_sec" 0.2
+    (Shipped_runtime_toml.float "shutdown.notify_delay_sec");
+  check (float 0.0) "shutdown.cleanup_timeout_sec" 3.0
+    (Shipped_runtime_toml.float "shutdown.cleanup_timeout_sec");
+  check (float 0.0) "shutdown.force_timeout_sec" 10.0
+    (Shipped_runtime_toml.float "shutdown.force_timeout_sec");
+  check (float 0.0) "operator.refresh_interval_sec" 60.0
+    (Shipped_runtime_toml.float "operator.refresh_interval_sec");
+  check (float 0.0) "operator.keeper_list_cache_ttl_sec" 2.0
+    (Shipped_runtime_toml.float "operator.keeper_list_cache_ttl_sec");
+  check bool "web_search.searxng_image is pinned and non-empty" true
+    (let image = Shipped_runtime_toml.string "web_search.searxng_image" in
+     String.trim image <> "" && String.contains image '@')
+;;
+
+let test_shipped_runtime_toml_validates_cleanly () =
+  match Embedded_config.read "runtime.toml" with
+  | None -> fail "embedded config/runtime.toml is missing"
+  | Some source ->
+    (match K.validate_source_text source with
+     | Error detail -> failf "shipped config/runtime.toml failed to parse: %s" detail
+     | Ok report ->
+       check int "shipped config/runtime.toml has zero issues" 0
+         (List.length report.K.issues))
+;;
+
+let test_out_of_range_promoted_keys_fail_validation () =
+  let cases =
+    [ "transport.max_body_bytes", "[transport]\nmax_body_bytes = 0\n"
+    ; "transport.ws_max_inbound_frame_bytes", "[transport]\nws_max_inbound_frame_bytes = -1\n"
+    ; "transport.ws_max_inbound_message_bytes", "[transport]\nws_max_inbound_message_bytes = -1\n"
+    ; "metrics.telemetry_max_bytes", "[metrics]\ntelemetry_max_bytes = -1\n"
+    ; "attachments.max_bytes", "[attachments]\nmax_bytes = 0\n"
+    ; "attachments.max_video_bytes", "[attachments]\nmax_video_bytes = 0\n"
+    ; "maintenance.runtime_manifest_retention_days", "[maintenance]\nruntime_manifest_retention_days = -1\n"
+    ; "maintenance.terminal_schedule_retention_days", "[maintenance]\nterminal_schedule_retention_days = 0\n"
+    ; "shutdown.notify_delay_sec", "[shutdown]\nnotify_delay_sec = -0.1\n"
+    ; "shutdown.cleanup_timeout_sec", "[shutdown]\ncleanup_timeout_sec = -0.1\n"
+    ; "shutdown.force_timeout_sec", "[shutdown]\nforce_timeout_sec = 0.0\n"
+    ; "operator.refresh_interval_sec", "[operator]\nrefresh_interval_sec = 5.0\n"
+    ; "operator.refresh_interval_sec", "[operator]\nrefresh_interval_sec = 601.0\n"
+    ; "operator.keeper_list_cache_ttl_sec", "[operator]\nkeeper_list_cache_ttl_sec = -1.0\n"
+    ; "web_search.searxng_image", "[web_search]\nsearxng_image = \" \"\n"
+    ]
+  in
+  List.iter
+    (fun (key, source) ->
+       match K.validate_source_text source with
+       | Error detail -> failf "%s failed to parse: %s" key detail
+       | Ok report ->
+         (match report.K.issues with
+          | [ issue ] ->
+            check string "issue key" key issue.K.key;
+            check bool "issue is Out_of_range" true (issue.K.kind = K.Out_of_range);
+            check bool "issue severity is Error" true (issue.K.severity = K.Error)
+          | issues ->
+            failf "%s produced %d issues instead of 1" key (List.length issues)))
+    cases
+;;
+
+let test_boot_overrides_update_effective_readers () =
+  Fun.protect ~finally:Config_boot_overrides.reset_for_tests (fun () ->
+    Config_boot_overrides.reset_for_tests ();
+    Config_boot_overrides.declare_file_owned Keeper_runtime_setting_registry.file_owned_env_names;
+    Config_boot_overrides.set_typed_batch
+      [ Env_config_runtime.Transport.max_body_bytes_env, Config_boot_overrides.Int 4096
+      ; Env_config_runtime.Transport.ws_max_inbound_frame_bytes_env, Config_boot_overrides.Int 0
+      ; Env_config_runtime.Transport.ws_max_inbound_message_bytes_env, Config_boot_overrides.Int 8192
+      ; Env_config_runtime_services.Telemetry.max_bytes_env, Config_boot_overrides.Int 12345
+      ; Env_config_runtime.Attachments.max_bytes_env, Config_boot_overrides.Int 2048
+      ; Env_config_runtime.Attachments.max_video_bytes_env, Config_boot_overrides.Int 8192
+      ; Env_config_runtime_services.Maintenance.runtime_manifest_retention_days_env, Config_boot_overrides.Int 14
+      ; Env_config_runtime_services.Maintenance.terminal_schedule_retention_days_env, Config_boot_overrides.Int 21
+      ; Env_config_sandbox.Hardening.seccomp_profile_env, Config_boot_overrides.String "/etc/seccomp.json"
+      ; Env_config_sandbox.Hardening.require_rootless_env, Config_boot_overrides.Bool true
+      ; Env_config_sandbox.Hardening.require_userns_env, Config_boot_overrides.Bool true
+      ; Env_config_runtime_services.Operator.refresh_interval_env, Config_boot_overrides.Float 30.0
+      ; Env_config_runtime_services.Operator.keeper_list_cache_ttl_env, Config_boot_overrides.Float 5.5
+      ; Env_config_runtime.Tools.web_search_searxng_image_env, Config_boot_overrides.String "ghcr.io/searxng/searxng:pinned"
+      ];
+    check int "max_body_bytes" 4096 (Env_config_runtime.Transport.max_body_bytes ());
+    check int "ws_max_inbound_frame_bytes" 0 (Env_config_runtime.Transport.ws_max_inbound_frame_bytes ());
+    check int "ws_max_inbound_message_bytes" 8192 (Env_config_runtime.Transport.ws_max_inbound_message_bytes ());
+    check int "telemetry_max_bytes" 12345 (Env_config_runtime_services.Telemetry.max_bytes ());
+    check int "attachments.max_bytes" 2048 (Env_config_runtime.Attachments.max_bytes ());
+    check int "attachments.max_video_bytes" 8192 (Env_config_runtime.Attachments.max_video_bytes ());
+    check bool "runtime_manifest_retention_days" true
+      (Env_config_runtime_services.Maintenance.runtime_manifest_retention_days ()
+       = Env_config_core.Prune_after_days 14);
+    check int "terminal_schedule_retention_days" 21
+      (Env_config_runtime_services.Maintenance.terminal_schedule_retention_days ());
+    check string "seccomp_profile" "/etc/seccomp.json" (Env_config_sandbox.Hardening.seccomp_profile ());
+    check bool "require_rootless" true (Env_config_sandbox.Hardening.require_rootless ());
+    check bool "require_userns" true (Env_config_sandbox.Hardening.require_userns ());
+    check (float 0.0) "refresh_interval_sec" 30.0
+      (Env_config_runtime_services.Operator.refresh_interval_sec ());
+    check (float 0.0) "keeper_list_cache_ttl_sec" 5.5
+      (Env_config_runtime_services.Operator.keeper_list_cache_ttl_sec ());
+    check string "web_search.searxng_image" "ghcr.io/searxng/searxng:pinned"
+      (Env_config_runtime.Tools.web_search_searxng_image ()))
+;;
+
 let () =
   run
     "Keeper_runtime_config"
@@ -238,6 +365,14 @@ let () =
             test_toml_rows_prove_a_consumer
         ; test_case "web-search credentials are registered env-only" `Quick
             test_web_search_credentials_are_registered_env_only
+        ; test_case "shipped runtime.toml supplies promoted and extracted keys" `Quick
+            test_shipped_runtime_toml_supplies_promoted_and_extracted_keys
+        ; test_case "shipped runtime.toml validates cleanly" `Quick
+            test_shipped_runtime_toml_validates_cleanly
+        ; test_case "out-of-range promoted keys fail validation" `Quick
+            test_out_of_range_promoted_keys_fail_validation
+        ; test_case "boot overrides update effective readers" `Quick
+            test_boot_overrides_update_effective_readers
         ] )
     ]
 ;;

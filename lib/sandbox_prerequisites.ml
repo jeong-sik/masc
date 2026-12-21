@@ -87,7 +87,8 @@ let whisper_model_url =
    pulls are rate limited (docs.searxng.org, Docker installation). *)
 let searxng_container_name = "masc-searxng"
 let searxng_image =
-  "ghcr.io/searxng/searxng:2026.10.13-22c64b8d3@sha256:9b61996edcc679fb6665290f95fda15389a14eda6060e41a25c63ab2758f2436"
+  Shipped_runtime_toml.string Env_config_runtime.Tools.web_search_searxng_image_toml_key
+let current_searxng_image () = Env_config_runtime.Tools.web_search_searxng_image ()
 let searxng_container_port = 8080
 let searxng_settings_file = "settings.yml"
 let searxng_settings_path config_dir = Filename.concat config_dir searxng_settings_file
@@ -184,7 +185,7 @@ let searxng_binding_issue ~url container =
   in
   Option.bind url (fun url -> Option.bind (searxng_address_of_url url) (render url))
 
-let searxng_pull = ["docker"; "pull"; searxng_image]
+let searxng_pull () = ["docker"; "pull"; current_searxng_image ()]
 (* [--cap-drop ALL --security-opt no-new-privileges]: the entrypoint chowns
    its mounts (failures on this read-only one are ignored noise) and execs
    granian as the same uid, so no capability or privilege transition is
@@ -197,8 +198,8 @@ let searxng_run ~config_dir ~address =
    "--security-opt"; "no-new-privileges:true";
    "--publish"; Printf.sprintf "%s:%d:%d" (Ipaddr.V4.to_string address.host)
                   address.port searxng_container_port;
-   "--volume"; config_dir ^ ":/etc/searxng:ro"; searxng_image]
-let searxng_run_steps ~config_dir ~address = [searxng_pull; searxng_run ~config_dir ~address]
+   "--volume"; config_dir ^ ":/etc/searxng:ro"; current_searxng_image ()]
+let searxng_run_steps ~config_dir ~address = [searxng_pull (); searxng_run ~config_dir ~address]
 let searxng_start_steps ~container_id = [["docker"; "start"; container_id]]
 
 let open_action ?(kind = Catalog_action) ~host ~id ~label ~detail ~source_url url =
@@ -390,7 +391,7 @@ let rec catalog ?model_dir ?(apple_builder=Builder_unchecked)
      | Some address, Searxng_absent ->
        [{id = "searxng_docker_run"; kind = Catalog_action; label = "Run SearXNG in a Docker container";
          detail = Printf.sprintf "Writes %s if it is not there (JSON output on, a generated secret key, no request limiter), then pulls %s and starts a container named %s that Docker restarts whenever it starts, until it is stopped (--restart unless-stopped). The port is published on %s:%d only, and the settings directory is mounted read-only. The image also declares a cache volume, which Docker creates anonymously. Docker must be running."
-                    (searxng_settings_path config_dir) searxng_image searxng_container_name
+                    (searxng_settings_path config_dir) (current_searxng_image ()) searxng_container_name
                     (Ipaddr.V4.to_string address.host) address.port;
          source_url = searxng_docker_source; requires_admin = false;
          action_effect = Run_searxng {config_dir; address};

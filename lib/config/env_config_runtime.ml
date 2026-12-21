@@ -597,6 +597,21 @@ module Tools = struct
         web_search_cache_ttl_env
     in
     if v < 0.0 then 0.0 else v
+
+  let web_search_searxng_image_env = "MASC_SEARXNG_IMAGE"
+  let web_search_searxng_image_toml_key = "web_search.searxng_image"
+
+  let validate_searxng_image value =
+    if String.equal (String.trim value) ""
+    then Error "expected a non-empty SearXNG container image reference"
+    else Ok ()
+  ;;
+
+  let web_search_searxng_image () =
+    get_string
+      ~default:(Shipped_runtime_toml.string web_search_searxng_image_toml_key)
+      web_search_searxng_image_env
+  ;;
   end
 
 (** {1 OpenTelemetry Configuration} *)

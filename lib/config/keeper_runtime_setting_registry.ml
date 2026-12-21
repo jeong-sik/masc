@@ -1508,6 +1508,19 @@ let all =
       ~range:(int_range ~min:1 ())
       ~effective:
         (Reader
+           (fun () ->
+              display_int
+                (Env_config_runtime_services.Maintenance.terminal_schedule_retention_days ())))
+      ~env_name:Env_config_runtime_services.Maintenance.terminal_schedule_retention_days_env
+      ~toml_key:Env_config_runtime_services.Maintenance.terminal_schedule_retention_days_toml_key
+      ~value_kind:(Integer Number_unit.Days)
+      ~consumers:[ "Runtime_settings.schedule_terminal_retention_days"; "Server_bootstrap_maintenance" ]
+      ~category:Maintenance
+      "Days a finished schedule stays in the ledger after the wake that ended it"
+  ; shipped_file_setting
+      ~range:(int_range ~min:1 ())
+      ~effective:
+        (Reader
            (fun () -> display_int (Env_config_runtime_services.RateLimit.max_entries ())))
       ~env_name:Env_config_runtime_services.RateLimit.max_entries_env
       ~toml_key:Env_config_runtime_services.RateLimit.max_entries_toml_key
@@ -2127,6 +2140,15 @@ let all =
       ~consumers:[ "Env_config_runtime.Inference"; "Tool_misc_web_search" ]
       ~category:Web_search
       "Web-search result cache TTL in seconds"
+  ; shipped_file_setting
+      ~meaning:Env_config_runtime.Tools.validate_searxng_image
+      ~effective:(Reader Env_config_runtime.Tools.web_search_searxng_image)
+      ~env_name:Env_config_runtime.Tools.web_search_searxng_image_env
+      ~toml_key:Env_config_runtime.Tools.web_search_searxng_image_toml_key
+      ~value_kind:String
+      ~consumers:[ "Sandbox_prerequisites.searxng_image"; "scripts/searxng-local.sh" ]
+      ~category:Web_search
+      "Pinned SearXNG container image reference used by sandbox setup and scripts/searxng-local.sh"
   ; shipped_setting
       ~effective:(Reader (fun () -> display_bool (Env_config_runtime.Otel.enabled ())))
       ~env_name:Env_config_runtime.Otel.enabled_env

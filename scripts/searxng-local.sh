@@ -6,7 +6,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-IMAGE="${MASC_SEARXNG_IMAGE:-searxng/searxng:latest}"
+IMAGE="${MASC_SEARXNG_IMAGE:-}"
 CONTAINER="${MASC_SEARXNG_CONTAINER:-masc-searxng}"
 HOST="${MASC_SEARXNG_HOST:-127.0.0.1}"
 case "$HOST" in
@@ -38,7 +38,7 @@ Environment:
   MASC_SEARXNG_PORT         Host port. Defaults to 8888.
   MASC_SEARXNG_HOST         Docker bind address. Defaults to 127.0.0.1.
   MASC_SEARXNG_CONTAINER    Container name. Defaults to masc-searxng.
-  MASC_SEARXNG_IMAGE        Docker image. Defaults to searxng/searxng:latest.
+  MASC_SEARXNG_IMAGE        Docker image. Defaults to web_search.searxng_image in config/runtime.toml.
 EOF
 }
 
@@ -205,11 +205,33 @@ require_binding() {
   die "$CONTAINER does not map $(format_host "$HOST"):$PORT to $CONTAINER_PORT/tcp. Check docker inspect $CONTAINER and set MASC_SEARXNG_HOST and MASC_SEARXNG_PORT to its binding."
 }
 
+default_searxng_image() {
+  local toml="$REPO_ROOT/config/runtime.toml"
+  if [ -f "$toml" ]; then
+    awk '
+      /^\[web_search\][[:space:]]*$/ { in_ws = 1; next }
+      /^\[/ { in_ws = 0 }
+      in_ws && /^searxng_image[[:space:]]*=/ {
+        sub(/^[^"]*"/, "")
+        sub(/".*$/, "")
+        if ($0 != "") {
+          print
+          found = 1
+          exit
+        }
+      }
+      END { if (!found) exit 1 }
+    ' "$toml" && return 0
+  fi
+  die "MASC_SEARXNG_IMAGE is required (could not read web_search.searxng_image from $toml)"
+}
+
 cmd_start() {
-  local inspected_container_id
+  local inspected_container_id image
   CONFIG_DIR="$(config_dir)"
   require_docker
   resolve_ports
+  image="${IMAGE:-$(default_searxng_image)}"
 
   if container_exists; then
     if container_running; then
@@ -235,7 +257,7 @@ cmd_start() {
       --security-opt no-new-privileges:true \
       -p "$(format_host "$HOST"):$PORT:$CONTAINER_PORT" \
       -v "$CONFIG_DIR:/etc/searxng:ro" \
-      "$IMAGE" >/dev/null
+      "$image" >/dev/null
     echo "[searxng-local] started new container: $CONTAINER"
   fi
 

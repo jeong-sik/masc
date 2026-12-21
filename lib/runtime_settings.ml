@@ -369,7 +369,8 @@ let keeper_chat_redact_identity_scalars =
 let schedule_terminal_retention_days =
   register_int
     ~key:"schedule.terminal_retention_days"
-    ~default:(fun () -> Schedule_store.terminal_schedule_retention_days)
+    ~default:(fun () ->
+      Env_config_runtime_services.Maintenance.terminal_schedule_retention_days ())
     ~min:1 ~max:365
     ~meta:{ description =
               "끝난 스케줄을 원장에 며칠 더 두는지. 그동안 아무 것도 더 \

@@ -96,6 +96,13 @@ module Maintenance : sig
   val runtime_manifest_retention_days : unit -> Env_config_core.retention
   (** [maintenance.runtime_manifest_retention_days]: days of Keeper runtime
       manifest JSONL trace files kept; [0] retains everything forever. *)
+
+  val terminal_schedule_retention_days_env : string
+  val terminal_schedule_retention_days_toml_key : string
+
+  val terminal_schedule_retention_days : unit -> int
+  (** [maintenance.terminal_schedule_retention_days]: days a finished schedule
+      stays in the ledger after the wake that ended it, floored at 1. *)
 end
 
 (** {1 Telemetry} *)

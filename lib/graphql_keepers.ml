@@ -415,7 +415,7 @@ let attention_of_reading = function
   | Keeper_status_bridge_blocker.Attention_blocked summary ->
       { att_state = Attention_blocked; att_summary = Some (Lazy.force summary) }
 
-let finite (value : Keeper_roster_row.Finite.t) = (value :> float)
+let finite (value : Finite_float.t) = (value :> float)
 
 let path_rest_of_reading = function
   | Keeper_roster_row.Path_serving { runtime_id } ->

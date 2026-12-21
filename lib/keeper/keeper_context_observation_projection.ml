@@ -67,7 +67,10 @@ let context_fields_unavailable
       unavailable
   =
   let provenance_wire = `String (context_provenance_to_string provenance) in
-  let estimated_json = Json_util.float_opt_to_json estimated_ratio in
+  let estimated_json =
+    Json_util.float_opt_to_json
+      (Option.map (fun (ratio : Finite_float.t) -> (ratio :> float)) estimated_ratio)
+  in
   let context =
     `Assoc
       [ "source", `Null
@@ -219,7 +222,7 @@ let observed_context_fields (record : Turn_record.t) =
    [Context_observed] record passed every check above. *)
 type unobserved = {
   provenance : context_provenance;
-  estimated_ratio : float option;
+  estimated_ratio : Finite_float.t option;
   reason : string;
   usage_scope : string option;
   raw_input_tokens : int option;
@@ -276,7 +279,8 @@ let view = function
     ; maximum = None
     ; source = None
     ; view_provenance = u.provenance
-    ; view_estimated_ratio = u.estimated_ratio
+    ; view_estimated_ratio =
+        Option.map (fun (ratio : Finite_float.t) -> (ratio :> float)) u.estimated_ratio
     ; unavailable_reason = Some u.reason
     ; observed_at = None
     ; absolute_turn = None
@@ -335,8 +339,8 @@ let context_observation ~config ~keeper_name ~current_trace_id =
          | Some Turn_input_provenance.Context_estimate ->
            let estimated_ratio =
              match window with
-             | Some maximum when maximum > 0 && tokens >= 0 && tokens <= maximum ->
-               Some (float_of_int tokens /. float_of_int maximum)
+             | Some maximum when tokens >= 0 && tokens <= maximum ->
+               Finite_float.ratio ~numerator:tokens ~denominator:maximum
              | Some _ | None -> None
            in
            unmeasured ~provenance:Provenance_estimated ?estimated_ratio reason_input_estimate

@@ -406,12 +406,12 @@ let ready_row ~runtime_class ~now config (meta : keeper_meta) ~group
           { Keeper_roster_row.cause = keeper_failure_cause reason
           ; at_unix =
               Option.bind entry.Keeper_registry.last_failure_at
-                Keeper_roster_row.Finite.of_float
+                Finite_float.of_float
           }
       | None, Some heartbeat ->
         Some
           { Keeper_roster_row.cause = "heartbeat"
-          ; at_unix = Keeper_roster_row.Finite.of_float heartbeat.Keeper_registry.last_failed_at
+          ; at_unix = Finite_float.of_float heartbeat.Keeper_registry.last_failed_at
           }
       | None, None -> None)
   in
@@ -422,7 +422,7 @@ let ready_row ~runtime_class ~now config (meta : keeper_meta) ~group
     | Some
         { Keeper_registry.Lifecycle_reading.phase = Running
         ; failure = Keeper_registry.Failure_observed { since = Some at }
-        } -> Keeper_roster_row.Finite.of_float at
+        } -> Finite_float.of_float at
     | Some
         { Keeper_registry.Lifecycle_reading.phase = Running
         ; failure =
@@ -448,7 +448,7 @@ let ready_row ~runtime_class ~now config (meta : keeper_meta) ~group
         ; turn_failure_streak = Some { count; since }
         ; _
         } ->
-      Some { Keeper_roster_row.count; since = Option.bind since Keeper_roster_row.Finite.of_float }
+      Some { Keeper_roster_row.count; since = Option.bind since Finite_float.of_float }
     | Some { Keeper_registry.phase = Running; turn_failure_streak = None; _ }
     | Some
         { Keeper_registry.phase =

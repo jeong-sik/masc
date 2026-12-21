@@ -277,6 +277,17 @@ let new_accumulator () =
   }
 ;;
 
+(* Counts, sizes and durations are nonnegative. Every subset in a builder
+   receives its samples in the same order as [overall]. Its running sum
+   cannot exceed the overall sum, even with rounded floating addition.
+   Check the full addition before mutating any slot or inserting a key. *)
+let check_totals ~calls ~ms ~bytes ~more_calls ~more_ms ~more_bytes =
+  if calls > max_int - more_calls then Error "tool call count overflow"
+  else if bytes > max_int - more_bytes then Error "tool result size overflow"
+  else if not (Float.is_finite (ms +. more_ms)) then Error "tool duration overflow"
+  else Ok ()
+;;
+
 let record accumulator (sample : sample) =
   accumulator.calls <- accumulator.calls + 1;
   (match sample.disposition with
@@ -459,6 +470,11 @@ let add builder (sample : sample) =
          sample.tool_name
          sample.ts)
   else (
+    let all = builder.overall in
+    let* () =
+      check_totals ~calls:all.calls ~ms:all.sum_ms ~bytes:all.sum_bytes ~more_calls:1
+        ~more_ms:sample.duration_ms ~more_bytes:(Option.value sample.result_bytes ~default:0)
+    in
     let slot =
       bucket_index
         ~width_s:(seconds_of_width shape.width)

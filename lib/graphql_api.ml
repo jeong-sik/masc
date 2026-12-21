@@ -1782,6 +1782,7 @@ let node_root_field = function
   | Graphql_node_ref.Board_post_node | Graphql_node_ref.Board_comment_node ->
       "boardPost"
   | Graphql_node_ref.Board_sub_board_node -> "boardSubBoards"
+  | Graphql_node_ref.Keeper_ask_node -> "keeperAsks"
 
 (* The type check of a Node type whose read context is the request itself:
    the permission row of its root field. *)
@@ -15590,15 +15591,28 @@ let board_sub_board_node =
   make_board_node_entry Graphql_node_ref.Board_sub_board_node
     ~load:Graphql_board.load_sub_board board_bundle.sub_board_typ
 
-let gate_query_fields =
-  Graphql_gate.make_fields ~authorize:(fun ctx ~parent ~field ->
-    match authorize_entry ctx ~parent ~field with
-    | Error msg -> Error msg
-    | Ok live ->
-        Ok
-          { Graphql_gate.config = live.workspace_config
-          ; reads_keeper = live.reads_keeper
-          })
+let authorize_gate ctx ~parent ~field =
+  match authorize_entry ctx ~parent ~field with
+  | Error msg -> Error msg
+  | Ok live ->
+      Ok
+        { Graphql_gate.config = live.workspace_config
+        ; reads_keeper = live.reads_keeper
+        }
+
+let gate_bundle = Graphql_gate.make_bundle ~authorize:authorize_gate
+
+let keeper_ask_node =
+  {
+    typ = gate_bundle.keeper_ask_typ;
+    as_node = Schema.add_type node_typ gate_bundle.keeper_ask_typ;
+    authorize =
+      (fun ctx ->
+        authorize_gate ctx ~parent:"Query"
+          ~field:(node_root_field Graphql_node_ref.Keeper_ask_node));
+    load = Graphql_gate.load_keeper_ask;
+  }
+
 let published_artifacts_query_fields =
   Graphql_published_artifacts.make_fields ~authorize:(fun ctx ~parent ~field ->
     match authorize_entry ctx ~parent ~field with
@@ -15781,6 +15795,7 @@ let refetch_node ctx = function
       answer_node ctx board_comment_node comment_id
   | Graphql_node_ref.Board (Graphql_node_ref.Sub_board sub_board_id) ->
       answer_node ctx board_sub_board_node sub_board_id
+  | Graphql_node_ref.Keeper_ask ask -> answer_node ctx keeper_ask_node ask
 
 let execution =
   Graphql_execution.create ~introspection:Introspection_only
@@ -17362,7 +17377,7 @@ let execution =
       ]
     @ storage_candidate_fields
     @ board_bundle.query_fields
-    @ gate_query_fields
+    @ gate_bundle.query_fields
     @ published_artifacts_query_fields
     @ dashboard_gate_fields
     @ sandboxes_query_fields

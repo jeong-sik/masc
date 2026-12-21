@@ -839,6 +839,9 @@ type loaded_state =
        Consecutive configurations share this index so even a first
        materialization finishing across reload can share its observation.
        Only an exact binding match can donate one. *)
+  ; materialized : person_runtime_entry Person_bindings.t Atomic.t
+    (* Only this generation writes this map. Late first lookups keep their
+       materialized result even after a newer binding owns [person_bindings]. *)
   ; startup_degradation : startup_degradation option
   ; exact_slots : exact_slot_degradation
         (* Exact slots this file declares on a provider without
@@ -866,6 +869,7 @@ let empty_loaded_state : loaded_state =
   ; source_config = None
   ; source_config_version = 0
   ; person_bindings = Atomic.make Person_bindings.empty
+  ; materialized = Atomic.make Person_bindings.empty
   ; startup_degradation = None
   ; exact_slots = { gaps = []; emptied_lane_ids = [] }
   ; turned_off_ids = []
@@ -990,8 +994,8 @@ let current_person_runtime (state : loaded_state) ~integration_id = function
   | Some _ | None -> None
 ;;
 
-let rec publish_person_runtime (state : loaded_state) key ~integration_id built =
-  let entries = Atomic.get state.person_bindings in
+let rec publish_person_runtime (state : loaded_state) key ~integration_id index built =
+  let entries = Atomic.get index in
   let previous = Person_bindings.find_opt key entries in
   match current_person_runtime state ~integration_id previous with
   | Some runtime -> runtime
@@ -1009,11 +1013,11 @@ let rec publish_person_runtime (state : loaded_state) key ~integration_id built 
      | Some _ | None ->
        let entry = { integration_id; version = state.source_config_version; runtime } in
        let updated = Person_bindings.add key entry entries in
-       if Atomic.compare_and_set state.person_bindings entries updated then runtime
-       else publish_person_runtime state key ~integration_id built)
+       if Atomic.compare_and_set index entries updated then runtime
+       else publish_person_runtime state key ~integration_id index built)
 ;;
 
-let lookup_person_runtime_in_trusted ?retained ~base_path (state : loaded_state) (trusted : Authz_zone.trusted) (id : string)
+let lookup_person_runtime_in_trusted ~base_path (state : loaded_state) (trusted : Authz_zone.trusted) (id : string)
   : t option
   =
   match state.source_config, Authz_types.Runtime_id.of_string id with
@@ -1057,14 +1061,9 @@ let lookup_person_runtime_in_trusted ?retained ~base_path (state : loaded_state)
           | None -> None
           | Some plan ->
             let key = rt_rec.provider_account_id, rt_id in
-            let from entries =
-              Person_bindings.find_opt key entries
-              |> current_person_runtime state ~integration_id
-            in
             let cached =
-              match Option.bind retained from with
-              | Some _ as materialized -> materialized
-              | None -> from (Atomic.get state.person_bindings)
+              Person_bindings.find_opt key (Atomic.get state.materialized)
+              |> current_person_runtime state ~integration_id
             in
             match cached with
             | Some rt -> Some rt
@@ -1101,7 +1100,11 @@ let lookup_person_runtime_in_trusted ?retained ~base_path (state : loaded_state)
                     (Runtime_person_template.error_to_string err);
                   None
                 | Ok built ->
-                  Some (publish_person_runtime state key ~integration_id built)
+                  (* Concurrent builders in any generation agree on an
+                     observation before this publication fixes its own
+                     physical instance. Neither CAS retries the filesystem work. *)
+                  let publish = publish_person_runtime state key ~integration_id in
+                  Some (built |> publish state.person_bindings |> publish state.materialized)
 ;;
 
 let is_registered_person_runtime (authz : Authz_state.t) (id : string) =
@@ -1148,6 +1151,7 @@ let set_loaded
         (match previous.source_config with
          | Some _ -> previous.person_bindings
          | None -> Atomic.make Person_bindings.empty)
+    ; materialized = Atomic.make Person_bindings.empty
     ; startup_degradation
     ; exact_slots =
         exact_slot_degradation_of
@@ -1848,7 +1852,7 @@ let lsp_servers () : Lsp_process_manager.language -> string * string list =
    unknown id returns [None] so the driver fails fast (no silent substitution).
    In multi-account mode, reads the person side-table rather
    than operator runtime tables. *)
-let get_runtime_by_id_in ?retained (state : loaded_state) (id : string) : t option =
+let get_runtime_by_id_in (state : loaded_state) (id : string) : t option =
   match Runtime_account_access.current () with
   | Some (Runtime_account_access.Multi_account { zone; base_path; now = _ }) ->
     (match Authz_zone.read zone with
@@ -1856,7 +1860,7 @@ let get_runtime_by_id_in ?retained (state : loaded_state) (id : string) : t opti
      | Ok trusted ->
        let authz = (trusted :> Authz_zone.snapshot).Authz_zone.state in
        if is_registered_person_runtime authz id
-       then lookup_person_runtime_in_trusted ?retained ~base_path state trusted id
+       then lookup_person_runtime_in_trusted ~base_path state trusted id
        else Index.find state.runtimes id)
   | Some (Runtime_account_access.Host_tool _) | None ->
     Index.find state.runtimes id
@@ -1898,7 +1902,7 @@ let resolve_host_assignment (state : loaded_state) (assigned_id : string) =
    In multi-account mode, IDs registered in Authz_runtime_state resolve ONLY via
    the person side-table (never falling back to host lanes); non-person IDs
    resolve via host lanes/runtimes. *)
-let resolve_assignment_in ?retained (state : loaded_state) (assigned_id : string) =
+let resolve_assignment_in (state : loaded_state) (assigned_id : string) =
   match Runtime_account_access.current () with
   | Some (Runtime_account_access.Multi_account { zone; base_path; now = _ }) ->
     (match Authz_zone.read zone with
@@ -1907,7 +1911,7 @@ let resolve_assignment_in ?retained (state : loaded_state) (assigned_id : string
        let authz = (trusted :> Authz_zone.snapshot).Authz_zone.state in
        if is_registered_person_runtime authz assigned_id
        then
-         (match lookup_person_runtime_in_trusted ?retained ~base_path state trusted assigned_id with
+         (match lookup_person_runtime_in_trusted ~base_path state trusted assigned_id with
           | Some runtime -> `Lane (Runtime_lane.make ~id:runtime.id [ runtime.id ])
           | None -> `Missing)
        else resolve_host_assignment state assigned_id)
@@ -1920,18 +1924,10 @@ let resolve_assignment (assigned_id : string) =
 ;;
 
 module Routing = struct
-  type snapshot =
-    { state : loaded_state
-    ; retained : person_runtime_entry Person_bindings.t
-    }
-
-  let capture () =
-    let state = runtime_state () in
-    { state; retained = Atomic.get state.person_bindings }
-  ;;
-
-  let resolve_assignment { state; retained } = resolve_assignment_in ~retained state
-  let get_runtime_by_id { state; retained } = get_runtime_by_id_in ~retained state
+  type snapshot = loaded_state
+  let capture = runtime_state
+  let resolve_assignment = resolve_assignment_in
+  let get_runtime_by_id = get_runtime_by_id_in
 end
 
 let resolve_assignment_for_keeper ~keeper_name (assigned_id : string) =
@@ -3751,7 +3747,10 @@ module For_testing = struct
   (* TEL-OK: this module only exposes pure state and validation test helpers. *)
 
   let copy_publication state =
-    { state with person_bindings = Atomic.make (Atomic.get state.person_bindings) }
+    { state with
+      person_bindings = Atomic.make (Atomic.get state.person_bindings)
+    ; materialized = Atomic.make (Atomic.get state.materialized)
+    }
   ;;
 
   let snapshot () =

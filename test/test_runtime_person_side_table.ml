@@ -391,6 +391,9 @@ let test_person_side_table () =
                through it must not replace the active generation's cell. *)
             Runtime_candidate_backpressure.note_rate_limit
               ~candidate:rt3.candidate_backpressure ~retry_after:(Some 42.0);
+            let again = Option.get (Runtime.Routing.get_runtime_by_id first_route runtime_id_str) in
+            Alcotest.(check bool) "a snapshot initially empty retains its first binding" true
+              (again == delayed);
             let old_runtime = Option.get (old_lookup runtime_id_str) in
             Alcotest.(check bool) "previous turn keeps its materialized binding" true
               (old_runtime == rt2);

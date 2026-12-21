@@ -311,6 +311,9 @@ let status a =
             Say.make ~ko:"Keeper의 Discord 연결이 바뀌어 전송하지 못했습니다" ~en:"Keeper’s Discord binding changed"
         | Reply.Discord_unconfigured ->
             Say.make ~ko:"Discord 연결을 사용할 수 없습니다" ~en:"Discord connection is unavailable"
+        | Reply.Local_request_refused ->
+            Say.make ~ko:"MASC가 답장을 검증하지 못해 Discord로 보내지 않았습니다"
+              ~en:"MASC could not validate the reply and did not send it to Discord"
         | Reply.Discord_rejected ->
             Say.make ~ko:"Discord가 답장을 거절했습니다" ~en:"Discord rejected the reply"
       in

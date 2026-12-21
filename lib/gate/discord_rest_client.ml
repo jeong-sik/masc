@@ -72,14 +72,15 @@ let next_request_id operation =
   let sequence = Atomic.fetch_and_add request_sequence 1 in
   Printf.sprintf "discord-%s-%d" operation sequence
 
-type snowflake = Snowflake of string
+type snowflake = Discord_wire.Snowflake.t
 
 let snowflake_of_string value =
-  if value = "" || not (String.for_all (fun c -> c >= '0' && c <= '9') value)
-  then Error "Discord snowflake must be a non-empty decimal string"
-  else Ok (Snowflake value)
+  match Discord_wire.Snowflake.of_string value with
+  | Some id -> Ok id
+  | None -> Error "Discord snowflake must be a positive unsigned 64-bit ID in canonical decimal form"
 
-let snowflake_to_string (Snowflake value) = value
+let snowflake_to_string = Discord_wire.Snowflake.to_string
+let is_canonical_snowflake = Discord_wire.Snowflake.is_valid
 
 type reaction_emoji = Reaction_emoji of string
 
@@ -119,8 +120,7 @@ let reaction_emoji_of_string source =
   in
   match String.split_on_char ':' value with
   | [ name; id ] ->
-    if is_custom_emoji_name name && id <> ""
-       && String.for_all (fun c -> c >= '0' && c <= '9') id
+    if is_custom_emoji_name name && is_canonical_snowflake id
     then Ok (Reaction_emoji value)
     else unusable
   | [ _ ] ->
@@ -207,7 +207,7 @@ let fresh_nonce () = Nonce (Random_id.hex ~bytes:nonce_random_bytes)
 (* Discord text-message content limit, in Unicode scalar units.
    Messages longer than this must be split into multiple payloads. *)
 let message_content_limit = 2000
-let max_files_per_message = 10
+let max_files_per_message = Discord_wire.max_files_per_message
 let max_message_request_bytes = 25 * 1024 * 1024
 
 (* Discord takes the API version in the request path. Built from the
@@ -441,7 +441,7 @@ let parse_response ?request_id ~status ~body () =
              })
     | Ok json ->
         (match Gate_rest_json.string_field "id" json with
-         | Some id when Result.is_ok (snowflake_of_string id) -> Ok id
+         | Some id when is_canonical_snowflake id -> Ok id
          | Some _ | None ->
            Error
              (Other

@@ -72,10 +72,13 @@ val api_base : string
 val user_agent : string
 
 type snowflake
-(** Validated Discord identifier: a non-empty decimal string. *)
+(** A positive unsigned 64-bit Discord ID in canonical decimal form. *)
 
 val snowflake_of_string : string -> (snowflake, string) result
 val snowflake_to_string : snowflake -> string
+
+val is_canonical_snowflake : string -> bool
+(** Uses the same validation as {!snowflake_of_string}. *)
 
 type reaction_emoji
 (** What Create Reaction names: one Unicode emoji, or a server emoji as
@@ -762,7 +765,7 @@ val parse_response :
   unit ->
   (string, error) result
 (** Classifies a Discord HTTP response:
-    - 2xx with [id] as a decimal {!snowflake} string → [Ok id]
+    - 2xx with [id] satisfying {!is_canonical_snowflake} → [Ok id]
     - 2xx with body shape mismatch                 → [Error (Other _)]
     - non-2xx with Discord error envelope          → [Error (Discord_api _)]
     - non-2xx without that envelope                → [Error (Http_status _)] *)

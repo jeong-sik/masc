@@ -74,9 +74,7 @@ let valid_slack_channel_id value =
   && (value.[0] = 'C' || value.[0] = 'D' || value.[0] = 'G')
   && String.for_all is_ascii_upper_or_digit value
 
-let valid_discord_user_id value =
-  value <> ""
-  && String.for_all (function '0' .. '9' -> true | _ -> false) value
+let valid_discord_user_id = Discord_wire.Snowflake.is_valid
 
 let user_mentions_of_args ~surface args =
   let values =

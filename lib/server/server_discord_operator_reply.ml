@@ -28,7 +28,7 @@ type sent = {
   blocks : Keeper_chat_blocks.chat_block list option;
 }
 
-type refusal = Binding_changed | Discord_unconfigured | Discord_rejected
+type refusal = Binding_changed | Discord_unconfigured | Local_request_refused | Discord_rejected
 type outcome = Delivered of string | Refused of refusal | Unknown
 
 type admission = {
@@ -47,9 +47,7 @@ let unavailable = "Discord reply receipt is unavailable"
 let invalid_receipt = Error unavailable
 let sha256 text = Agent_core_sha256.(digest_string text |> to_hex)
 
-let canonical_snowflake value =
-  not (String.starts_with ~prefix:"0" value)
-  && Result.is_ok (Discord_rest_client.snowflake_of_string value)
+let canonical_snowflake = Discord_rest_client.is_canonical_snowflake
 
 let string_field name fields =
   match List.assoc_opt name fields with
@@ -133,7 +131,8 @@ let origin_from_chat ~chat_id (row : Keeper_chat_store.chat_message) =
         | None -> thread_id = None
         | Some parent -> canonical_snowflake parent && parent <> channel_id && thread_id = Some channel_id
       in
-      if canonical_snowflake channel_id && canonical_snowflake message_id && valid_thread
+      if canonical_snowflake channel_id && canonical_snowflake message_id
+         && Option.for_all canonical_snowflake guild_id && valid_thread
       then
         Some
           ( { channel_id; message_id; parent_channel_id }
@@ -174,6 +173,7 @@ let admission_line admitted =
 let refusal_code = function
   | Binding_changed -> "binding_changed"
   | Discord_unconfigured -> "discord_unconfigured"
+  | Local_request_refused -> "local_request_refused"
   | Discord_rejected -> "discord_rejected"
 
 let terminal_line = function
@@ -211,6 +211,8 @@ let decode_outcome = function
     Ok (Refused Binding_changed)
   | `Assoc [ "state", `String "refused"; "reason", `String "discord_unconfigured" ] ->
     Ok (Refused Discord_unconfigured)
+  | `Assoc [ "state", `String "refused"; "reason", `String "local_request_refused" ] ->
+    Ok (Refused Local_request_refused)
   | `Assoc [ "state", `String "refused"; "reason", `String "discord_rejected" ] ->
     Ok (Refused Discord_rejected)
   | `Assoc [ "state", `String "outcome_unknown" ] -> Ok Unknown
@@ -293,7 +295,7 @@ let outcome_of_send = function
   | Ok id when canonical_snowflake id -> Delivered id
   | Error Discord_rest_client.Delivery_withdrawn -> Refused Binding_changed
   | Error Discord_rest_client.Delivery_unverified -> Unknown
-  | Error (Discord_rest_client.Request_refused _) -> Refused Discord_rejected
+  | Error (Discord_rest_client.Request_refused _) -> Refused Local_request_refused
   | Error error when Discord_rest_client.rejected_before_effect error ->
     Refused Discord_rejected
   | Ok _

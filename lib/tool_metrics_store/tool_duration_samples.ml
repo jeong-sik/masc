@@ -19,11 +19,11 @@ let add t value =
   if n = 0 then (
     t.minimum <- value;
     t.maximum <- value)
-  else if value <> t.minimum || t.minimum <> t.maximum then (
+  else if Values.length t.values <> 0 || value <> t.minimum then (
     if n >= Values.length t.values then (
       let capacity = min Sys.max_floatarray_length (2 * n) in
       let grown =
-        if t.minimum = t.maximum then Values.make capacity t.minimum
+        if Values.length t.values = 0 then Values.make capacity t.minimum
         else (
           let data = Values.create capacity in
           Values.blit t.values 0 data 0 n;
@@ -31,8 +31,8 @@ let add t value =
       in
       t.values <- grown);
     Values.set t.values n value;
-    if value < t.minimum then t.minimum <- value;
-    if value > t.maximum then t.maximum <- value);
+    if value < t.minimum then t.minimum <- value
+    else if value > t.maximum then t.maximum <- value);
   t.count <- n + 1
 
 type summary = { median : float; tail : float; maximum : float }

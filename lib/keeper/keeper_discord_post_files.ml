@@ -191,3 +191,47 @@ let promoted ~base_path files =
   | Keeper_surface_post.Files (first, rest) ->
     each_attachment (attachment_promoted store) (first :: rest)
   | Keeper_surface_post.Voice_message id -> attachment_promoted store id
+
+(* A component references a filename. Give each approved ID a distinct
+   URL-safe name even when two senders supplied the same filename. Do not
+   include the local ID or a path. The client still sees the original
+   filename in the attachment description. *)
+let document_uploads ~base_path document f =
+  let store = Attachment_store.create ~base_path in
+  let open Result.Syntax in
+  let rec loop index acc = function
+    | [] -> Ok (List.rev acc)
+    | id :: rest ->
+      let* meta = match Attachment_store.get_meta store ~id with
+        | Error detail -> Error (attachment_store_error id detail)
+        | Ok None -> Error (attachment_not_held id)
+        | Ok (Some meta) -> Ok meta
+      in
+      let extension = Attachment_store.mime_of_string meta.mime_type
+        |> Option.fold ~none:".bin" ~some:Attachment_store.extension_of_mime in
+      let filename = Printf.sprintf "file-%d%s" index extension in
+      let* item = f ~store ~id ~filename meta in
+      loop (index + 1) (item :: acc) rest
+  in
+  loop 1 [] (Discord_document.attachment_ids document)
+;;
+
+let validate_document ~base_path document =
+  let open Result.Syntax in
+  let* uploads = document_uploads ~base_path document
+    (fun ~store:_ ~id ~filename meta -> Ok (id, filename, meta.mime_type)) in
+  let* _fields = Discord_document.fields document ~uploads in
+  Ok ()
+;;
+
+let prepare_document ~base_path ~channel_id ?reply_to_message_id document =
+  let open Result.Syntax in
+  let* uploads = document_uploads ~base_path document (fun ~store ~id ~filename meta ->
+    let* bytes = stored_bytes store id in
+    let* file = Discord_rest_client.upload ~filename ~media_type:meta.mime_type
+      ?description:meta.filename bytes in
+    Ok (id, file)) in
+  let* request =
+    Discord_rest_client.prepare_document ~channel_id ?reply_to_message_id ~uploads document in
+  Ok (request, List.map snd uploads)
+;;

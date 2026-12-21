@@ -4,26 +4,14 @@ type committed_receipt = {
   actor : string;
   payload_sha256 : string;
   result_json : Yojson.Safe.t;
-}
-
-type cached_ledger = {
-  mutable base_path : string;
-  mutable replayed_lines : int;
-  mutable exchange : Candle_exchange.t;
-  mutable known_corps : string list;
-  receipts : (string, committed_receipt) Hashtbl.t;
+  founded_corp : string option;
 }
 
 let ledger_mutex = Stdlib.Mutex.create ()
 
-let cache : cached_ledger =
-  {
-    base_path = "";
-    replayed_lines = 0;
-    exchange = Candle_exchange.empty;
-    known_corps = [];
-    receipts = Hashtbl.create 64;
-  }
+let with_ledger f =
+  Eio_guard.run_in_systhread ~label:"corporation-exchange-journal" (fun () ->
+    Stdlib.Mutex.protect ledger_mutex f)
 
 let journal_path ~base_path =
   Filename.concat
@@ -35,23 +23,15 @@ let ensure_parent_dir path =
   if not (Sys.file_exists dir) then
     try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
 
-let read_all_lines path =
-  if not (Sys.file_exists path) then Ok []
-  else
-    try
-      let ic = open_in_bin path in
-      Fun.protect
-        ~finally:(fun () -> close_in_noerr ic)
-        (fun () ->
-          let rec loop acc =
-            match input_line ic with
-            | line ->
-                let trimmed = String.trim line in
-                if trimmed = "" then loop acc else loop (trimmed :: acc)
-            | exception End_of_file -> List.rev acc
-          in
-          Ok (loop []))
-    with Sys_error msg -> Error msg
+let journal_io f =
+  try f () with
+  | Sys_error msg -> Error msg
+  | Unix.Unix_error (err, fn, arg) ->
+      Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message err))
+
+let with_fd path flags f =
+  let fd = Unix.openfile path (Unix.O_CLOEXEC :: flags) 0o600 in
+  Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> f fd)
 
 let canonical_payload_digest ~tool_name (args : Yojson.Safe.t) =
   let canonical =
@@ -67,32 +47,47 @@ let row_body_digest ~request_id ~tool_name ~actor ~payload_sha256 =
 let append_event_line ~base_path ~request_id ~tool_name ~actor ~payload_sha256
     (args : Yojson.Safe.t) =
   let path = journal_path ~base_path in
-  try
+  journal_io (fun () ->
     ensure_parent_dir path;
-    let row_sha256 =
-      row_body_digest ~request_id ~tool_name ~actor ~payload_sha256
+    let row =
+      `Assoc
+        [
+          ("request_id", `String request_id);
+          ("tool_name", `String tool_name);
+          ("actor", `String actor);
+          ("payload_sha256", `String payload_sha256);
+          ("row_sha256",
+           `String (row_body_digest ~request_id ~tool_name ~actor ~payload_sha256));
+          ("args", args);
+        ]
     in
-    let oc =
-      open_out_gen [ Open_wronly; Open_creat; Open_append; Open_binary ] 0o600 path
-    in
-    Fun.protect
-      ~finally:(fun () -> close_out_noerr oc)
-      (fun () ->
-        let row =
-          `Assoc
-            [
-              ("request_id", `String request_id);
-              ("tool_name", `String tool_name);
-              ("actor", `String actor);
-              ("payload_sha256", `String payload_sha256);
-              ("row_sha256", `String row_sha256);
-              ("args", args);
-            ]
-        in
-        output_string oc (Yojson.Safe.to_string row ^ "\n");
-        flush oc;
-        Ok ())
-  with Sys_error msg -> Error msg
+    let bytes = Yojson.Safe.to_string row ^ "\n" in
+    with_fd path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_APPEND ] (fun fd ->
+      let original_length = (Unix.fstat fd).Unix.st_size in
+      let rec write offset =
+        if offset < String.length bytes then (
+          let n = Unix.write_substring fd bytes offset (String.length bytes - offset) in
+          if n = 0 then raise (Sys_error "journal write made no progress");
+          write (offset + n))
+      in
+      match
+        journal_io (fun () ->
+          write 0;
+          Unix.fsync fd;
+          let dir = Filename.dirname path in
+          Keeper_fs_durable_directory.fsync_directory dir;
+          Keeper_fs_durable_directory.fsync_directory (Filename.dirname dir);
+          Ok ())
+      with
+      | Ok () -> Ok ()
+      | Error failure ->
+          (match journal_io (fun () ->
+             Unix.ftruncate fd original_length;
+             Unix.fsync fd;
+             Ok ()) with
+           | Ok () -> Error failure
+           | Error rollback ->
+               Error (failure ^ "; journal rollback failed: " ^ rollback))))
 
 let find_non_empty_str fields key =
   match List.assoc_opt key fields with
@@ -126,6 +121,14 @@ let req_json_field fields key =
   | Some v -> Ok v
   | None -> Error ("corrupt_journal_row: missing required field " ^ key)
 
+(* This simulation has no director directory. A committed incorporation by
+   its authenticated founder is the only recorded director affiliation. *)
+let founded_corp ~actor ~tool_name = function
+  | `Assoc fields when String.equal tool_name "masc_corp_incorporate"
+                       && find_non_empty_str fields "founder_id" = Some actor ->
+      find_non_empty_str fields "symbol"
+  | _ -> None
+
 let apply_journal_line ~receipts (exch, corps) raw_line =
   let ( let* ) = Result.bind in
   match Yojson.Safe.from_string raw_line with
@@ -150,69 +153,82 @@ let apply_journal_line ~receipts (exch, corps) raw_line =
             Hashtbl.replace
               receipts
               request_id
-              { actor; payload_sha256; result_json };
+              { actor; payload_sha256; result_json; founded_corp = founded_corp ~actor ~tool_name args };
             Ok (exch', track_corp_from_args corps ~tool_name args)
         | Error detail -> Error detail)
   | _ -> Error "corrupt_journal_row: journal line must be a JSON object"
   | exception Yojson.Json_error msg ->
-      Error ("corrupt_journal_row: torn or invalid JSON (" ^ msg ^ ")")
+      Error ("corrupt_journal_row: invalid JSON (" ^ msg ^ ")")
 
 let load_synced_locked ~base_path =
   let path = journal_path ~base_path in
-  match read_all_lines path with
-  | Error msg -> Error msg
-  | Ok lines ->
-      let total = List.length lines in
-      let start_idx, init_exch, init_corps =
-        if String.equal cache.base_path base_path && total >= cache.replayed_lines
-        then (cache.replayed_lines, cache.exchange, cache.known_corps)
-        else (
-          Hashtbl.clear cache.receipts;
-          (0, Candle_exchange.empty, []))
-      in
-      let rec drop n xs =
-        if n <= 0 then xs
-        else match xs with [] -> [] | _ :: tl -> drop (n - 1) tl
-      in
-      let delta = drop start_idx lines in
-      let rec replay state = function
-        | [] -> Ok state
-        | line :: tl ->
-            (match apply_journal_line ~receipts:cache.receipts state line with
-             | Ok state' -> replay state' tl
-             | Error e -> Error e)
-      in
-      (match replay (init_exch, init_corps) delta with
-       | Error e -> Error e
-       | Ok (exch', corps') ->
-           cache.base_path <- base_path;
-           cache.replayed_lines <- total;
-           cache.exchange <- exch';
-           cache.known_corps <- corps';
-           Ok (exch', corps'))
+  let receipts = Hashtbl.create 64 in
+  let empty = Candle_exchange.empty, [], receipts in
+  journal_io (fun () ->
+    match Unix.openfile path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok empty
+    | fd ->
+        let ic = Unix.in_channel_of_descr fd in
+        let bytes =
+          Fun.protect ~finally:(fun () -> close_in_noerr ic)
+            (fun () -> In_channel.input_all ic)
+        in
+        (* A newline terminates a committed row. Only an unterminated suffix
+           can be discarded automatically, after validating the complete prefix. *)
+        let rec replay state offset line_number =
+          match String.index_from_opt bytes offset '\n' with
+          | None ->
+              if offset < String.length bytes then
+                with_fd path [ Unix.O_WRONLY ] (fun fd ->
+                  Unix.ftruncate fd offset;
+                  Unix.fsync fd);
+              let exchange, corps = state in
+              Ok (exchange, corps, receipts)
+          | Some eol ->
+              let line = String.sub bytes offset (eol - offset) |> String.trim in
+              let next =
+                if line = "" then Ok state
+                else apply_journal_line ~receipts state line
+              in
+              (match next with
+               | Ok state -> replay state (eol + 1) (line_number + 1)
+               | Error detail ->
+                   Error (Printf.sprintf "journal_corruption: complete row %d: %s"
+                            line_number detail))
+        in
+        replay (Candle_exchange.empty, []) 0 1)
 
 let is_read_only_corp_tool = function
   | "masc_corp_governance_check" | "masc_corp_exchange_snapshot" -> true
   | _ -> false
 
-let resolve_projection_role ~agent_name request =
-  match Server_utils.query_param request "lens" with
-  | Some "public" -> Rbac_projection.Public_spectator
-  | Some "shareholder" ->
-      let holder_id =
-        Option.value
-          (Server_utils.query_param request "holder_id")
-          ~default:agent_name
-      in
-      Rbac_projection.Shareholder_observer { holder_id }
+let resolve_projection_role ~agent_name ~exchange ~corps ~receipts request =
+  let param = Server_utils.query_param request in
+  match param "lens" with
+  | Some "shareholder"
+    when Option.value (param "holder_id") ~default:agent_name = agent_name
+         && List.exists
+              (fun corp_id ->
+                Z.sign (Candle_exchange.share_balance ~corp_id ~holder_id:agent_name exchange) > 0
+                || List.exists
+                     (fun (order : Candle_exchange.resting_order) ->
+                       String.equal order.trader_id agent_name
+                       && order.side = Candle_exchange.Ask
+                       && Z.sign order.remaining_shares > 0)
+                     (Candle_exchange.resting_orders_for ~corp_id exchange))
+              corps ->
+      Rbac_projection.Shareholder_observer { holder_id = agent_name }
   | Some "director" ->
-      let corporation_id =
-        Option.value
-          (Server_utils.query_param request "corp_id")
-          ~default:"default-corp"
-      in
-      Rbac_projection.Corp_director { corporation_id }
-  | Some _ | None -> Rbac_projection.Farm_governor
+      (match param "corp_id" with
+       | Some corporation_id
+         when Hashtbl.fold
+                (fun _ receipt found ->
+                  found || (String.equal receipt.actor agent_name
+                            && receipt.founded_corp = Some corporation_id))
+                receipts false ->
+           Rbac_projection.Corp_director { corporation_id }
+       | _ -> Rbac_projection.Public_spectator)
+  | _ -> Rbac_projection.Public_spectator
 
 let build_corp_views corps =
   List.map
@@ -278,11 +294,7 @@ let add_routes router =
        "/api/v2/corporation-farm/snapshot"
        (fun state agent_name request reqd ->
          let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
-         let role = resolve_projection_role ~agent_name request in
-         let synced =
-           Stdlib.Mutex.protect ledger_mutex (fun () ->
-             load_synced_locked ~base_path)
-         in
+         let synced = with_ledger (fun () -> load_synced_locked ~base_path) in
          match synced with
          | Error detail ->
              Server_auth.respond_json_value_with_cors
@@ -290,7 +302,8 @@ let add_routes router =
                request
                reqd
                (`Assoc [ ("ok", `Bool false); ("error", `String detail) ])
-         | Ok (exchange, corps) ->
+         | Ok (exchange, corps, receipts) ->
+             let role = resolve_projection_role ~agent_name ~exchange ~corps ~receipts request in
              let corporations = build_corp_views corps in
              let projected =
                Rbac_projection.project_dashboard_view ~role ~exchange ~corporations
@@ -355,13 +368,13 @@ let add_routes router =
                         canonical_payload_digest ~tool_name args
                       in
                       let outcome =
-                        Stdlib.Mutex.protect ledger_mutex (fun () ->
+                        with_ledger (fun () ->
                           match load_synced_locked ~base_path with
                           | Error detail -> Error (`Service_unavailable, detail)
-                          | Ok (exch, corps) ->
+                          | Ok (exch, _, receipts) ->
                               (match req_id_opt with
-                               | Some rid when Hashtbl.mem cache.receipts rid ->
-                                   let prior = Hashtbl.find cache.receipts rid in
+                               | Some rid when Hashtbl.mem receipts rid ->
+                                   let prior = Hashtbl.find receipts rid in
                                    if
                                      String.equal prior.actor agent_name
                                      && String.equal prior.payload_sha256 payload_sha256
@@ -378,7 +391,7 @@ let add_routes router =
                                         ~args
                                     with
                                     | Error detail -> Error (`Bad_request, detail)
-                                    | Ok (exch', result_json) ->
+                                    | Ok (_, result_json) ->
                                         if is_read_only_corp_tool tool_name then
                                           Ok (false, result_json)
                                         else
@@ -394,24 +407,7 @@ let add_routes router =
                                            with
                                            | Error io_err ->
                                                Error (`Service_unavailable, io_err)
-                                           | Ok () ->
-                                               Hashtbl.replace
-                                                 cache.receipts
-                                                 rid
-                                                 {
-                                                   actor = agent_name;
-                                                   payload_sha256;
-                                                   result_json;
-                                                 };
-                                               cache.replayed_lines <-
-                                                 cache.replayed_lines + 1;
-                                               cache.exchange <- exch';
-                                               cache.known_corps <-
-                                                 track_corp_from_args
-                                                   corps
-                                                   ~tool_name
-                                                   args;
-                                               Ok (false, result_json)))))
+                                           | Ok () -> Ok (false, result_json)))))
                       in
                       (match outcome with
                        | Error (status, detail) ->

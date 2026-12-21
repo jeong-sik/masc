@@ -538,6 +538,64 @@ let () =
   check "a receipt without captured walk does not claim an empty walk" (not_observed=`Null)
 ;;
 
+let () =
+  let module Evidence = Keeper_runtime_walk_evidence in
+  let module Refusal = Keeper_account_refusal in
+  let module Blocker = Masc.Keeper_status_bridge_blocker in
+  let module Unified = Masc.Keeper_unified_turn_types in
+  let local = Refusal.Client_needs_native_tools in
+  let declared = Refusal.Native_posture_not_permitted in
+  let runtime_id = "incompatible.client" and attempt = 1 in
+  let error = Refusal.core_error local in
+  let failure = Evidence.observe_failure ~runtime_id ~attempt
+      ~dispatch:Rejected_before_dispatch error in
+  let spare = {Evidence.runtime_id = "spare.model"; until = 1800000000.} in
+  let walk ?(rejected = failure) ?(terminal = local) held =
+    Some {Evidence.failures = [rejected];
+          terminal = Evidence.observe_terminal ~runtime_id ~attempt ~held
+                       (Refusal.core_error terminal)}
+  in
+  let probe name refusal runtime_lane_evidence ~action_required =
+    let core_error = Refusal.core_error refusal in
+    let receipt =
+      {base_receipt with terminal_reason = Tr.Failed core_error; runtime_lane_evidence;
+                        runtime_lane_attempt_count = 2; runtime_outcome = R.Runtime_failed}
+    in
+    let disposition = R.receipt_operator_disposition (R.to_json receipt) in
+    let expected =
+      if action_required then R.Disp_operator_action_required, R.Reason_config_invalid
+      else R.Disp_retry_later, R.Reason_provider_runtime_error
+    in
+    check (name ^ " receipt disposition") (disposition = Some expected);
+    check (name ^ " operator notification")
+      (R.needs_operator_broadcast (fst (R.operator_disposition receipt)) = action_required);
+    let raw_error = "opaque" in
+    let terminal = Masc.Keeper_turn_terminal.of_failure ~raw_error core_error in
+    let reason = Unified.registry_failure_reason_of_terminal_reason ~core_error terminal
+        ~raw_error ~terminal_error_origin:(Unified.Terminal_error_from {runtime_id;attempt})
+        |> Option.get in
+    let blocker = Blocker.runtime_blocker_surface_of_failure_reason
+        ~latest_receipt:(fun () -> R.No_receipt) reason in
+    check (name ^ " attention")
+      (match Blocker.attention_of_blocker ~disposition ~wakes_on_its_own:true blocker with
+       | Attention_blocked _ -> action_required
+       | Attention_retrying -> not action_required
+       | Attention_clear -> false)
+  in
+  probe "another candidate held by its provider" local (walk [spare]) ~action_required:false;
+  probe "no alternative" local (walk []) ~action_required:true;
+  probe "no observation" local None ~action_required:true;
+  probe "same client" local (walk [{spare with runtime_id}]) ~action_required:true;
+  probe "different terminal" local (walk ~terminal:declared [spare]) ~action_required:true;
+  probe "different attempt" local (walk ~rejected:{failure with attempt = 0} [spare])
+    ~action_required:true;
+  probe "client was invoked" local (walk ~rejected:{failure with dispatch = Dispatched} [spare])
+    ~action_required:true;
+  probe "declaration refused" declared
+    (walk ~terminal:declared ~rejected:(Evidence.observe_failure ~runtime_id ~attempt
+       ~dispatch:Rejected_before_dispatch (Refusal.core_error declared)) [spare])
+    ~action_required:true
+;;
 
 let () =
   let disposition_of ?(runtime_outcome = base_receipt.runtime_outcome) wire =

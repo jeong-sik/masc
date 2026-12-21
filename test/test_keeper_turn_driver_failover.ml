@@ -923,8 +923,9 @@ max-context = 400000
   in
   with_model_catalog_content spare_run_catalog @@ fun () ->
   with_runtime_config (toml ()) @@ fun () ->
-  let run ?official_client_continuation ?on_request_execution_ready ~walk_owner ~runtime_id ~expected ~answered () =
-    let errors = ref [] in
+  let run ?official_client_continuation ?on_request_execution_ready ?(held = [])
+        ~walk_owner ~runtime_id ~expected ~answered () =
+    let errors = ref [] and terminal = ref None in
     let before = Exact_output_fixture.post_count server in
     let result =
       Driver.run_named
@@ -939,8 +940,15 @@ max-context = 400000
         ~agent_core_tools:[] ~sw ~net:env#net
         ~on_runtime_attempt_error:(fun ~runtime_id ~attempt ~dispatch error ->
           errors := (runtime_id, attempt, dispatch, error) :: !errors)
+        ~on_runtime_lane_terminal_error:(fun record -> terminal := Some record)
         ()
     in
+    (match !terminal with
+     | Some {origin_runtime_id; origin_attempt = 0; held = observed; _} when not answered ->
+       Alcotest.(check string) "admission refusal origin" runtime_id origin_runtime_id;
+       Alcotest.(check bool) "actual provider holds on the terminal" true (held = observed)
+     | None when answered -> ()
+     | _ -> Alcotest.fail "unexpected admission refusal terminal");
     (match List.rev !errors with
      | [(id, 0, Masc.Keeper_attempt_dispatch.Rejected_before_dispatch, err)]
        when id = runtime_id && Keeper_account_refusal.of_core_error err = Some expected -> ()
@@ -999,6 +1007,14 @@ max-context = 400000
   in
   declare "none";
   run ~walk_owner ~expected ~answered:true ();
+  Fun.protect ~finally:Runtime_quota_window.reset_for_testing (fun () ->
+    let runtime_id = "spare_c.wide_model" in
+    let scope = Runtime.quota_scope_of_runtime_id runtime_id |> Option.get in
+    let until = Unix.gettimeofday () +. spare_run_rest_s in
+    Runtime_quota_window.note_exhausted ~scope ~source:Provider_quota_refused ~resets_at:until;
+    run ~held:[{Keeper_runtime_walk_evidence.runtime_id; until}] ~walk_owner ~expected
+      ~answered:false ();
+    run ~official_client_continuation ~walk_owner ~expected ~answered:false ());
   (* A non-rotating account denial takes precedence over client capability. *)
   let account_home = Filename.concat accounts "fixture/codex" in
   Fs_compat.mkdir_p account_home;

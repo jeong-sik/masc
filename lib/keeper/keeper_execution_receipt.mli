@@ -174,8 +174,9 @@ type operator_disposition_reason =
   | Reason_config_invalid
   (** A setting the runtime rejected before provider dispatch
       ({!Keeper_terminal_reason.Config_invalid}). Paired with
-      [Disp_operator_action_required]; the operator edits the runtime's toml.
-      The receipt does not claim a fallback that did not happen. *)
+      [Disp_operator_action_required] when no observed alternative can
+      resolve it. A client-local refusal with another candidate on a
+      provider-stated hold uses [Reason_provider_runtime_error]. *)
   | Reason_authorization_refused
   (** The provider refused the request under authorization before the turn
       could proceed ({!Keeper_terminal_reason.Authorization_refused}). Paired

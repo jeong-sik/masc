@@ -741,7 +741,7 @@ let attention_attachments ~author_is_user_message attachments =
        let file =
          Keeper_external_attention.attachment ~name:(Some attachment.ia_filename)
            ~media_type:attachment.ia_content_type
-           ~bytes:(if attachment.ia_size > 0 then Some attachment.ia_size else None)
+           ~bytes:attachment.ia_size
        in
        if author_is_user_message
        then Keeper_external_attention.with_file_id attachment.ia_id file

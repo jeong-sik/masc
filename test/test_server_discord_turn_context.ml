@@ -86,6 +86,15 @@ let test_components_in_quoted_reply () =
   let rendered = lines (read ~referenced ()) in
   check (list string) "only exposed captions and filenames accompany the quoted text"
     [ "> 요약"; "> 다음 줄"; "> "; "> 회의 자료"; "> [attached: plan.pdf]" ] (List.drop 1 rendered);
+  let component = Yojson.Safe.from_string {|{
+    "author":{"id":"500000000000000005"},"channel_id":"300000000000000001",
+    "attachments":[],"flags":32768,"components":[{"type":12,"items":[
+      {"media":{"attachment_id":"49","content_type":"image/png",
+        "url":"https://cdn.discordapp.com/attachments/300000000000000001/49/pic.png?hm=temporary"},
+       "description":"저녁 풍경"}]}]
+  }|} in
+  check (list string) "component media quote retains name and text only"
+    [ "> 저녁 풍경"; "> [attached: pic.png]" ] (List.drop 1 (lines (read ~referenced:component ())));
   let referenced = Yojson.Safe.from_string {|{
     "author":{"id":"500000000000000005"},"attachments":[
       {"id":"1","filename":"public.png","description":"보임","url":"https://cdn.example/public.png"},

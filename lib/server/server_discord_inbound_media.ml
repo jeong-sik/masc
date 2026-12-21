@@ -34,31 +34,8 @@ let reason = function
   | Download_failed -> "Discord could not deliver the file bytes"
   | Deadline_exceeded -> "the Discord file read timed out"
 
-let field name = function
-  | `Assoc fields -> List.assoc_opt name fields
-  | _ -> None
-
-let string_field name value =
-  match field name value with Some (`String value) -> Some value | _ -> None
-
-let attachment_url ~channel_id ~attachment_id url =
-  let uri = Uri.of_string url in
-  let path = Uri.path uri in
-  let exact_path =
-    match String.split_on_char '/' path with
-    | [ ""; "attachments"; channel; attachment; filename ] ->
-      let filename = Uri.pct_decode filename in
-      String.equal channel channel_id && String.equal attachment attachment_id
-      && filename <> "" && filename <> "." && filename <> ".."
-      && not (String.contains filename '/' || String.contains filename '\\')
-    | _ -> false
-  in
-  String.for_all (fun c -> Char.code c > 32 && Char.code c <> 127) url
-  && Uri.scheme uri = Some "https"
-  && Uri.host uri = Some "cdn.discordapp.com"
-  && (Uri.port uri = None || Uri.port uri = Some 443)
-  && Uri.userinfo uri = None && Uri.fragment uri = None && exact_path
-;;
+let field = Connector_choice.Wire.field
+let string_field = Connector_choice.Wire.string
 
 let unavailable requested failure =
   { files = []; failures = List.map (fun (id, _) -> id, failure) requested }
@@ -93,31 +70,37 @@ let resolve_impl ~store ~budget ~is_bound ~fetch_original ~fetch_bytes
   | Ok attachments ->
     let prepare (id, scope) =
       let* attachment =
-        match List.filter (fun a -> string_field "id" a = Some id) attachments with
+        match List.filter (fun a -> (Discord_attachment.metadata a).ia_id = id) attachments with
         | [] -> Error Attachment_missing
         | [ item ] -> Ok item
         | _ -> Error Invalid_attachment
       in
-      let* name, size, url =
-        match string_field "filename" attachment, field "size" attachment, string_field "url" attachment with
-        | Some name, Some (`Int size), Some url
-          when String.trim name <> "" && size > 0 && attachment_url ~channel_id ~attachment_id:id url ->
-          Ok (name, size, url)
-        | _ -> Error Invalid_attachment
-      in
-      let declared_mime = string_field "content_type" attachment in
+      let* url, extent = Discord_attachment.download ~channel_id attachment
+        |> Option.to_result ~none:Invalid_attachment in
+      let { Discord_attachment.ia_filename = name; ia_content_type = declared_mime; _ } =
+        Discord_attachment.metadata attachment in
       let* expected = Option.to_result ~none:Unsupported_format (File.expected declared_mime) in
       Ok (expected, fun budget ->
+        let available = File.left_for budget expected in
+        let ceiling = match extent with
+          | Discord_attachment.Exact count -> count
+          | Within_budget -> available
+        in
         let* () =
-          if size > File.left_for budget expected then Error Byte_budget_exceeded
+          if ceiling <= 0 || ceiling > available then Error Byte_budget_exceeded
           else if not (is_bound ()) then Error Binding_changed
           else Ok ()
         in
-        let* bytes = fetch_bytes ~max_bytes:size url in
+        let* bytes = fetch_bytes ~max_bytes:ceiling url in
+        let size = String.length bytes in
         let* () =
-          if String.length bytes <> size then Error Invalid_attachment
-          else if not (is_bound ()) then Error Binding_changed
-          else Ok ()
+          if not (is_bound ()) then Error Binding_changed
+          else match extent with
+            | Exact count when size <> count -> Error Invalid_attachment
+            | Exact _ | Within_budget ->
+              if size = 0 then Error Invalid_attachment
+              else if size > ceiling then Error Byte_budget_exceeded
+              else Ok ()
         in
         let* held = Option.to_result ~none:Unsupported_format (File.observed bytes) in
         let* () =

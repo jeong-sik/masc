@@ -132,7 +132,7 @@ let reply_of_referenced ~recall ~referenced ~message_id ~bot_user_id ~keeper_nam
                     (Discord_gateway_state.resolved_mentions_of_message referenced))
                raw_content
              |> (fun content -> Discord_message_body.append ~content rich_content)
-         ; attachment_names = List.filter_map (string_field "filename") files
+         ; attachment_names = List.map (fun file -> (Discord_attachment.metadata file).ia_filename) files
          })
 ;;
 

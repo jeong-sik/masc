@@ -12514,6 +12514,26 @@ test("browser resolveBrowserAppleSong v3: oficial, Single Version / Mono, 『』
               { id: "9099", attributes: { name: "Far Song", artistName: "ThirdPartyChannel", durationInMillis: 290000, playParams: { id: "9099" } } },
             ] } } } };
           }
+          if (term === "Mad World Mad World" || term === "ThirdPartyChannel Mad World") {
+            return { data: { results: { songs: { data: [
+              { id: "9098", attributes: { name: "Mad World", artistName: "ThirdPartyChannel", durationInMillis: 190000, playParams: { id: "9098" } } },
+            ] } } } };
+          }
+          if (term === "너드커넥션 먼 노래" || term === "NERD CONNECTION 먼 노래") {
+            return { data: { results: { songs: { data: [
+              { id: "9097", attributes: { name: "먼 노래", artistName: "Nerd Connection", durationInMillis: 290000, playParams: { id: "9097" } } },
+            ] } } } };
+          }
+          if (term === "한국아티스트 우선노래") {
+            return { data: { results: { songs: { data: [
+              { id: "9096", attributes: { name: "우선노래", artistName: "KoreanArtist", durationInMillis: 200000, playParams: { id: "9096" } } },
+            ] } } } };
+          }
+          if (term === "KoreanArtist 우선노래") {
+            return { data: { results: { songs: { data: [
+              { id: "9010", attributes: { name: "우선노래", artistName: "한국아티스트", durationInMillis: 205000, playParams: { id: "9010" } } },
+            ] } } } };
+          }
           if (path === "/v1/catalog/us/search" && term === "BridgeArtist BridgeSong") {
             return { data: { results: { songs: { data: [
               { id: "999000111", attributes: { name: "BridgeSong", artistName: "BridgeArtist", durationInMillis: 163000, isrc: "USRC18904293", playParams: { id: "999000111" } } },
@@ -12590,35 +12610,56 @@ test("browser resolveBrowserAppleSong v3: oficial, Single Version / Mono, 『』
   await flush(); await flush(); await flush(); await flush();
   assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932"]);
 
-  // 5. channel artist alias (5cvg1qPoOXM)
+  // 4a. P1-2: explicit feat_artist takes precedence over channel_artist on pure-noise repair
+  const beforeFeatPrio = calls.length;
+  r.radio.sync(track("mad-feat-prio-seg", { source: "youtube", video: "F".repeat(11), artist: '"Mad World" (feat. Gary Jules)', title: "Official Music Video", seconds: 190, channel: "Some Random Channel" }));
+  await flush(); await flush(); await flush(); await flush();
+  const featPrioTerms = calls.slice(beforeFeatPrio).map(c => c.params?.term).filter(Boolean);
+  assert.ok(featPrioTerms.every(term => term.startsWith("Gary Jules ")));
+  assert.ok(featPrioTerms.every(term => !term.includes("Some Random Channel")));
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "208118932"]);
+
+  // 5. cross-script channel artist alias (5cvg1qPoOXM) resolves via tier2
   r.radio.sync(track("nerd-seg", { source: "youtube", video: "5".repeat(11), artist: "너드커넥션", title: "좋은 밤 좋은 꿈", seconds: 258, channel: "NERD CONNECTION" }));
   await flush(); await flush(); await flush(); await flush();
-  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "1738889871"]);
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "208118932", "1738889871"]);
 
-  // 5b. Negative guard: channel alias MUST NOT match Tier-2 (delta 32s > 15s, <= 45s)
+  // 5a. Negative guard: same-script third-party channel alias must NOT match even at delta 0s
+  r.radio.sync(track("same-script-chan-seg", { source: "youtube", video: "W".repeat(11), artist: "Mad World", title: "Mad World", seconds: 190, channel: "ThirdPartyChannel" }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "208118932", "1738889871"]);
+
+  // 5b. Negative guard: cross-script channel alias MUST NOT match 32s delta (> 15s, <= 45s)
   r.radio.sync(track("chan-t2-seg", { source: "youtube", video: "6".repeat(11), artist: "GhostArtist", title: "Far Song", seconds: 258, channel: "ThirdPartyChannel" }));
   await flush(); await flush(); await flush(); await flush();
-  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "1738889871"]);
+  r.radio.sync(track("xscript-far-seg", { source: "youtube", video: "X".repeat(11), artist: "너드커넥션", title: "먼 노래", seconds: 258, channel: "NERD CONNECTION" }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "208118932", "1738889871"]);
+
+  // 5c. Primary-artist tier1 hit on a later query beats cross-script channelAlias tier2 hit at delta 0s
+  r.radio.sync(track("xscript-prio-seg", { source: "youtube", video: "Y".repeat(11), artist: "한국아티스트", title: "우선노래", seconds: 200, channel: "KoreanArtist" }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "208118932", "1738889871", "9010"]);
 
   // 6. US -> target storefront ISRC bridge
   r.radio.sync(track("bridge-seg", { source: "youtube", video: "7".repeat(11), artist: "BridgeArtist", title: "BridgeSong", seconds: 164, channel: "BridgeArtist Official" }));
   await flush(); await flush(); await flush(); await flush();
-  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "1738889871", "306677750"]);
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "208118932", "1738889871", "9010", "306677750"]);
 
   // 6b. Negative guard: US hit absent in target storefront must NOT commit US song ID
   r.radio.sync(track("usonly-seg", { source: "youtube", video: "8".repeat(11), artist: "USOnlyArtist", title: "USOnlySong", seconds: 180, channel: "USOnlyArtist Official" }));
   await flush(); await flush(); await flush(); await flush();
-  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "1738889871", "306677750"]);
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "208118932", "1738889871", "9010", "306677750"]);
 
   // 6c. Negative guard: target filter[isrc] item missing attrs.isrc must be rejected (matches search.py)
   r.radio.sync(track("misisrc-seg", { source: "youtube", video: "P".repeat(11), artist: "MissingIsrcArtist", title: "MissingIsrcSong", seconds: 180, channel: "MissingIsrcArtist Official" }));
   await flush(); await flush(); await flush(); await flush();
-  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "1738889871", "306677750"]);
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "208118932", "1738889871", "9010", "306677750"]);
 
   // 4b. Negative guard: "From Me to You" must NOT be treated as pure noise
   r.radio.sync(track("from-seg", { source: "youtube", video: "9".repeat(11), artist: "The Beatles", title: "From Me to You", seconds: 118, channel: "ClassicRock" }));
   await flush(); await flush(); await flush(); await flush();
-  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "1738889871", "306677750", "9007"]);
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "208118932", "1738889871", "9010", "306677750", "9007"]);
 
   // 4c. Negative guard: repaired derivative-only title (Cover) must skip resolution
   const beforeCov = calls.length;

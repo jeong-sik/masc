@@ -702,6 +702,17 @@
     return pc.some(part => pr.has(part));
   }
 
+  function isCrossScriptAlias(primary, alias) {
+    const pNorm = normKey(primary);
+    const aNorm = normKey(alias);
+    if (!pNorm || !aNorm || pNorm === aNorm) return false;
+    const pCjk = CJK_HANGUL_RE.test(pNorm);
+    const aCjk = CJK_HANGUL_RE.test(aNorm);
+    const pAscii = /^[\x00-\x7f]+$/.test(pNorm);
+    const aAscii = /^[\x00-\x7f]+$/.test(aNorm);
+    return (pCjk && aAscii) || (aCjk && pAscii);
+  }
+
   function hasAppleSong(seg) {
     if (!seg?.track) return false;
     const list = [seg.track, ...(Array.isArray(seg.track.alternatives) ? seg.track.alternatives : [])];
@@ -778,10 +789,10 @@
           const featArtist = extractFeatArtist(refArtist);
           if (channelArtist || featArtist) {
             refTitle = unwrapLeadingQuotedTitle(refArtist);
-            refArtist = channelArtist || featArtist;
+            refArtist = featArtist || channelArtist;
           }
         }
-        const channelAlias = (channelArtist && normKey(channelArtist) !== normKey(refArtist)) ? channelArtist : "";
+        const channelAlias = (channelArtist && isCrossScriptAlias(refArtist, channelArtist)) ? channelArtist : "";
         if (refArtist && refTitle && segSeconds !== null && !DERIVATIVE_ONLY_RE.test(refTitle)) {
           const effectiveTitle = stripLeadingArtist(refArtist, refTitle);
           const [artistWithoutBrackets, aliases] = splitArtistBrackets(refArtist);
@@ -840,14 +851,16 @@
               const isrc = typeof attrs.isrc === "string" ? attrs.isrc.replace(/-/g, "").trim().toUpperCase() : "";
               const delta = Math.abs(attrs.durationInMillis / 1000 - segSeconds);
               const primaryArtistMatch = artistMatches(refArtist, attrs.artistName || "");
-              const channelArtistMatch = !primaryArtistMatch && Boolean(channelAlias) && artistMatches(channelAlias, attrs.artistName || "");
+              const channelArtistMatch = !primaryArtistMatch && Boolean(channelAlias)
+                && isCrossScriptAlias(refArtist, channelAlias)
+                && artistMatches(channelAlias, attrs.artistName || "");
               if (editionsCompatible(refTitle, candTitle) && (primaryArtistMatch || channelArtistMatch)) {
                 const candExact = stripTitleNoise(candTitle);
                 const candCore = coreTitleKey(candTitle);
                 const candInner = extractBilingualInnerTitle(candTitle);
                 const exactTitle = Boolean((refExact && candExact === refExact) || (refEffectiveExact && candExact === refEffectiveExact));
                 if (delta <= YOUTUBE_CATALOG_MAX_DELTA_SECONDS && exactTitle) {
-                  tier1.push({ rank: 0, delta, id: sid, seconds, isrc });
+                  (primaryArtistMatch ? tier1 : tier2).push({ rank: 0, delta, id: sid, seconds, isrc });
                   continue;
                 }
                 if (delta <= CROSS_SERVICE_MAX_DELTA_SECONDS) {
@@ -857,7 +870,7 @@
                     || (candInner && (refExact === stripTitleNoise(candInner) || refEffectiveExact === stripTitleNoise(candInner)))
                   );
                   if (coreMatch || innerMatch) {
-                    tier1.push({ rank: 1, delta, id: sid, seconds, isrc });
+                    (primaryArtistMatch ? tier1 : tier2).push({ rank: 1, delta, id: sid, seconds, isrc });
                     continue;
                   }
                 }

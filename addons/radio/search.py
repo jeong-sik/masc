@@ -646,6 +646,18 @@ def _artist_matches(ref: str, cand: str) -> bool:
     return bool(pr & pc)
 
 
+def _is_cross_script_alias(primary: str, alias: str) -> bool:
+    p_norm = _norm_key(primary)
+    a_norm = _norm_key(alias)
+    if not p_norm or not a_norm or p_norm == a_norm:
+        return False
+    p_cjk = bool(_CJK_HANGUL_RE.search(p_norm))
+    a_cjk = bool(_CJK_HANGUL_RE.search(a_norm))
+    p_ascii = p_norm.isascii()
+    a_ascii = a_norm.isascii()
+    return (p_cjk and a_ascii) or (a_cjk and p_ascii)
+
+
 def _title_matches(ref: str, cand: str) -> bool:
     nr, nc = _strip_title_noise(ref), _strip_title_noise(cand)
     return bool(nr and nc and nr == nc)
@@ -722,7 +734,7 @@ def _split_artist_title(raw_title: str, uploader: str) -> tuple[str, str]:
                     feat_artist = _extract_feat_artist(left_s)
                     if uploader_artist or feat_artist:
                         recovered_title = _unwrap_leading_quoted_title(left_s)
-                        recovered_artist = uploader_artist or feat_artist or "Unknown Artist"
+                        recovered_artist = feat_artist or uploader_artist or "Unknown Artist"
                         return recovered_artist[:120], recovered_title[:180]
                 return left_s[:120], right_s[:180]
     return (cleaned_uploader or "Unknown Artist")[:120], raw_title.strip()[:180]
@@ -1824,14 +1836,14 @@ class TrackSearcher:
                 cand["artist"], cand["title"], cand.get("seconds"),
                 ref_raw_title=ref_raw_title,
             )
-            if tier_info is None and alt_artist:
+            if tier_info is None and alt_artist and _is_cross_script_alias(ref_artist, alt_artist):
                 alt_tier_info = TrackSearcher._match_tier_rank(
                     alt_artist, ref_title, ref_sec,
                     cand["artist"], cand["title"], cand.get("seconds"),
                     ref_raw_title=ref_raw_title,
                 )
                 if alt_tier_info is not None and alt_tier_info[0] == 1:
-                    tier_info = alt_tier_info
+                    tier_info = (2, alt_tier_info[1])
             if tier_info is None:
                 continue
             tier, title_rank = tier_info
@@ -2050,10 +2062,10 @@ class TrackSearcher:
                         self.store.record_resolution(track_id, "single_source")
                         return [track]
                     raw_title = repaired_title
-                    artist_q = channel_artist or feat_artist
+                    artist_q = feat_artist or channel_artist
             channel_alias = (
                 channel_artist
-                if (channel_artist and _norm_key(channel_artist) != _norm_key(artist_q))
+                if (channel_artist and _is_cross_script_alias(artist_q, channel_artist))
                 else ""
             )
             effective_title = _strip_leading_artist(artist_q, raw_title)

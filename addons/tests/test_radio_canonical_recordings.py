@@ -37,6 +37,7 @@ from search import (
     _extract_bilingual_inner_title,
     _extract_feat_artist,
     _extract_youtube_meta,
+    _is_cross_script_alias,
     _is_pure_title_noise,
     _matches_cross_service,
     _split_artist_title,
@@ -1131,6 +1132,31 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             res_mad = await self.search.resolve_track_bundle_async("etSbOs3aUqI", country="KR")
         self.assertIn("apple:208118932", [t["id"] for t in res_mad])
 
+        self.assertEqual(
+            _split_artist_title('"Mad World" (feat. Gary Jules) - Official Music Video', "Some Random Channel"),
+            ("Gary Jules", "Mad World (feat. Gary Jules)"),
+        )
+        self.store.upsert_track(
+            track_id="FEATPRIO001", source=TrackSource.YOUTUBE,
+            artist='"Mad World" (feat. Gary Jules)', title="Official Music Video",
+            seconds=190, channel="Some Random Channel",
+        )
+        feat_prio_queries: list[str] = []
+
+        def fake_ap_feat_prio(q_term, _lim, _cc, **_kwargs):
+            feat_prio_queries.append(q_term)
+            return [ap_mad] if q_term == "Gary Jules Mad World" else []
+
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", side_effect=fake_ap_feat_prio),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+            patch.object(self.search, "_lookup_spotify_by_isrc_sync", return_value=[]),
+        ):
+            res_feat_prio = await self.search.resolve_track_bundle_async("FEATPRIO001", country="KR")
+        self.assertIn("apple:208118932", [t["id"] for t in res_feat_prio])
+        self.assertTrue(all(q.startswith("Gary Jules ") for q in feat_prio_queries))
+        self.assertFalse(any("Some Random Channel" in q for q in feat_prio_queries))
+
         # Repaired derivative-only title (Cover) must still skip resolution.
         self.store.upsert_track(
             track_id="COVNOISE001", source=TrackSource.YOUTUBE,
@@ -1187,11 +1213,52 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             res_nerd_far = await self.search.resolve_track_bundle_async("CHANTIER201", country="KR")
         self.assertEqual([t["id"] for t in res_nerd_far], ["CHANTIER201"])
 
-        # Query cap is 5 (1 primary + 4 fallbacks) so channel alias isn't displaced
+        # Negative guard: same-script third-party channel alias must NOT match even at delta 0s.
+        self.assertTrue(_is_cross_script_alias("너드커넥션", "NERD CONNECTION"))
+        self.assertTrue(_is_cross_script_alias("NERD CONNECTION", "너드커넥션"))
+        self.assertFalse(_is_cross_script_alias("Mad World", "ThirdPartyChannel"))
+        self.assertFalse(_is_cross_script_alias("가나다", "라마바"))
+        cand_third_party = {
+            "id": "apple:1738889899", "apple_song": "1738889899", "source": "apple_music",
+            "artist": "ThirdPartyChannel", "title": "Mad World",
+            "seconds": 190, "album": "Single", "release_year": 2020, "isrc": "US3RD2000099",
+            "url": "https://music.apple.com/kr/song/1738889899", "duration_measured": True,
+        }
+        self.assertIsNone(
+            TrackSearcher._pick_catalog_match(
+                "Mad World", "Mad World", 190, [cand_third_party], alt_artist="ThirdPartyChannel"
+            )
+        )
+        # Cross-script alias is capped at tier2 so primary-artist tier1 always wins.
+        cand_alias_exact = {**ap_nerd, "id": "apple:1738889881", "apple_song": "1738889881", "seconds": 258}
+        cand_primary_t1 = {
+            **ap_nerd, "id": "apple:1738889882", "apple_song": "1738889882",
+            "artist": "너드커넥션", "seconds": 263,
+        }
+        self.assertEqual(
+            TrackSearcher._pick_catalog_match(
+                "너드커넥션", "좋은 밤 좋은 꿈", 258,
+                [cand_alias_exact, cand_primary_t1], alt_artist="NERD CONNECTION",
+            )["id"],
+            "apple:1738889882",
+        )
+        self.store.upsert_track(
+            track_id="THIRDPARTY1", source=TrackSource.YOUTUBE,
+            artist="Mad World", title="Mad World",
+            seconds=190, channel="ThirdPartyChannel",
+        )
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", return_value=[cand_third_party]),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+        ):
+            res_third_party = await self.search.resolve_track_bundle_async("THIRDPARTY1", country="KR")
+        self.assertEqual([t["id"] for t in res_third_party], ["THIRDPARTY1"])
+
+        # Query cap is 5 (1 primary + 4 fallbacks) so cross-script channel alias isn't displaced
         self.store.upsert_track(
             track_id="QCAP0000001", source=TrackSource.YOUTUBE,
             artist="Alpha & Beta", title="Alpha Beta Meaning of you (너의 의미 (feat. 김창완))",
-            seconds=200, channel="Gamma Official",
+            seconds=200, channel="감마 Official",
         )
         cap_queries: list[str] = []
 
@@ -1206,7 +1273,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         ):
             await self.search.resolve_track_bundle_async("QCAP0000001", country="KR")
         self.assertEqual(len(cap_queries), 5)
-        self.assertTrue(any(q.startswith("Gamma ") for q in cap_queries))
+        self.assertTrue(any(q.startswith("감마 ") for q in cap_queries))
 
         # 6. Apple US -> target storefront ISRC bridge (CYcSiHRPYKA) + exact-storefront guard
         self.store.upsert_track(

@@ -99,6 +99,15 @@ class RecordingContractTests(unittest.TestCase):
             "winner": {**match_obj, "tier": "tier_9"},
             "evaluations": [],
         })))
+        self.assertIsNone(decode_plan_response('{"plan":{"effective_artist":"IU","effective_title":"Palette",'
+                                               '"channel_alias":null,"swapped_credit":null,"queries":[NaN],'
+                                               '"us_bridge_query":null}}'))
+        self.assertIsNone(decode_select_response('{"winner":null,"evaluations":[{"id":"x","accepted":NaN}]}'))
+        # Guard parse_constant=_invalid_number directly (would otherwise accept NaN/Infinity as float).
+        from radio.recording_decider import _parse_json_object
+        self.assertIsNone(_parse_json_object('{"a":NaN}'))
+        self.assertIsNone(_parse_json_object('{"a":Infinity}'))
+        self.assertIsNone(_parse_json_object('{"a":-Infinity}'))
 
 
 class RecordingDeciderProcessTests(unittest.IsolatedAsyncioTestCase):

@@ -2044,6 +2044,63 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         mock_seed_checked.assert_called_once()
         self.assertEqual(self.store.get_resolution(sp_seed["id"])["status"], "error")
 
+    async def test_python_fallback_isrc_and_tier_order_parity(self):
+        # 1. Matching ref_isrc exceeding ISRC_MAX_DELTA_SECONDS (15s) is strictly rejected (no Tier-2 fallthrough).
+        cand_same_isrc_far = {
+            "id": "apple:901", "apple_song": "901", "source": "apple_music",
+            "artist": "IU", "title": "Palette", "seconds": 240, "isrc": "KRA381700001",
+            "duration_measured": True,
+        }
+        self.assertIsNone(
+            TrackSearcher._pick_catalog_match(
+                "IU", "Palette", 217, [cand_same_isrc_far], ref_isrc="KRA381700001"
+            )
+        )
+
+        # 2. Swapped fallback enforces ref_isrc conflict rejection.
+        cand_swapped_conflict = {
+            "id": "apple:902", "apple_song": "902", "source": "apple_music",
+            "artist": "Beach House", "title": "Space Song", "seconds": 321,
+            "isrc": "USWRONG00001", "duration_measured": True,
+        }
+        self.assertIsNone(
+            TrackSearcher._pick_swapped_catalog_match(
+                "Beach House", "Space Song", 321, [cand_swapped_conflict], ref_isrc="USRIGHT00001"
+            )
+        )
+
+        # 3. Per-query Python fallback must NOT short-circuit on Tier_2 before a later query returns Tier_1.
+        t_tier = self.store.upsert_track(
+            track_id="TIERORD0001", source=TrackSource.YOUTUBE,
+            artist="IU", title="Palette (Official MV)", seconds=240, channel="IU Official",
+        )
+        ap_tier2 = {
+            "id": "apple:903", "apple_song": "903", "source": "apple_music",
+            "artist": "IU", "title": "Palette", "seconds": 218, "isrc": "KRA381700903",
+            "url": "https://music.apple.com/kr/song/903", "duration_measured": True,
+        }
+        ap_tier1 = {
+            "id": "apple:904", "apple_song": "904", "source": "apple_music",
+            "artist": "IU", "title": "Palette", "seconds": 238, "isrc": "KRA381700904",
+            "url": "https://music.apple.com/kr/song/904", "duration_measured": True,
+        }
+        calls = 0
+
+        def fake_two_step(_q, _lim, _cc, **_kwargs):
+            nonlocal calls
+            calls += 1
+            return [ap_tier2] if calls == 1 else [ap_tier1]
+
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", side_effect=fake_two_step),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+            patch.object(self.search, "_lookup_spotify_by_isrc_sync", return_value=[]),
+        ):
+            res_tier = await self.search.resolve_track_bundle_async(t_tier["id"], country="KR")
+        self.assertEqual(calls, 2)
+        self.assertIn("apple:904", [t["id"] for t in res_tier])
+        self.assertNotIn("apple:903", [t["id"] for t in res_tier])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -309,6 +309,37 @@ let test_isrc_mismatch_and_exclusions () =
     (R.evaluate_candidate ref_t ~excluded_ids:[] (cand ~id:"c4" ~playable:false ~artist:"A" ~title:"T" 180))
     Not_playable
 
+let test_apple_and_spotify_catalog_plan () =
+  List.iter
+    (fun source ->
+      let ref_t =
+        {
+          (yt ~artist:"IU (아이유)" ~title:"Palette (feat. G-DRAGON)" 217) with
+          source;
+          channel = None;
+        }
+      in
+      match R.derive_search_plan ref_t with
+      | Error _ -> Alcotest.fail "expected valid catalog plan for streaming seed"
+      | Ok plan ->
+          Alcotest.(check bool)
+            "primary query has no YouTube Topic suffix"
+            true
+            (match plan.queries with
+             | q :: _ ->
+                 String.equal q "IU (아이유) Palette (feat. G-DRAGON)"
+                 && not (String.ends_with ~suffix:" Topic" q)
+             | [] -> false);
+          Alcotest.(check bool)
+            "no query appends Topic"
+            true
+            (List.for_all (fun q -> not (String.ends_with ~suffix:" Topic" q)) plan.queries);
+          Alcotest.(check (option string))
+            "us_bridge_query populated for storefront ISRC bridge"
+            (Some "아이유 Palette")
+            plan.us_bridge_query)
+    [ R.Apple_music; R.Spotify ]
+
 let () =
   Alcotest.run "radio_recording"
     [
@@ -320,5 +351,6 @@ let () =
           Alcotest.test_case "P1-2 repair and guards" `Quick test_p1_2_repair_and_guards;
           Alcotest.test_case "adversarial brackets" `Quick test_adversarial_brackets;
           Alcotest.test_case "isrc mismatch and exclusions" `Quick test_isrc_mismatch_and_exclusions;
+          Alcotest.test_case "apple and spotify catalog plans" `Quick test_apple_and_spotify_catalog_plan;
         ] );
     ]

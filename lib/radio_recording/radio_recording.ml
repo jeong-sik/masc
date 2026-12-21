@@ -1758,6 +1758,79 @@ let is_youtube_source = function
   | Youtube -> true
   | Apple_music | Spotify | Soundcloud | Local | Vault -> false
 
+let build_catalog_queries
+    ~artist_q
+    ~raw_title
+    ~effective_title
+    ~channel_alias
+    ~swapped_credit =
+  let without_brackets, aliases = split_artist_brackets artist_q in
+  let clean_artist_base =
+    let c = clean_artist_label without_brackets in
+    if not (String.equal c "") then c else clean_artist_label artist_q
+  in
+  let alias_or_artist =
+    match aliases with
+    | a :: _ -> a
+    | [] -> if not (String.equal clean_artist_base "") then clean_artist_base else artist_q
+  in
+  let primary_query = trim_unicode (artist_q ^ " " ^ raw_title) in
+  let clean_title = clean_fallback_title effective_title in
+  let inner_title =
+    match extract_bilingual_inner_title raw_title with
+    | Some _ as hit -> hit
+    | None -> extract_bilingual_inner_title effective_title
+  in
+  let base_t = first_non_empty [ clean_title; effective_title; raw_title ] in
+  let raw_fallbacks = ref [] in
+  let push q =
+    let t = trim_unicode q in
+    if not (String.equal t "") then raw_fallbacks := t :: !raw_fallbacks
+  in
+  if not (String.equal clean_title "") then push (alias_or_artist ^ " " ^ clean_title);
+  (match inner_title with
+   | Some it -> push (alias_or_artist ^ " " ^ it)
+   | None -> ());
+  if (not (String.equal effective_title "")) && not (String.equal effective_title raw_title)
+  then push (alias_or_artist ^ " " ^ effective_title);
+  (match channel_alias with
+   | Some ca -> push (ca ^ " " ^ base_t)
+   | None -> ());
+  let parts = split_artist_tokens clean_artist_base in
+  (match parts with
+   | first :: (_ :: _ as rest) -> (
+       match List.rev rest with
+       | last :: _ ->
+           push (last ^ " " ^ base_t);
+           push (first ^ " " ^ base_t)
+       | [] -> ())
+   | [] | [ _ ] -> ());
+  (match swapped_credit with
+   | Some (sa, st) -> push (sa ^ " " ^ st)
+   | None -> ());
+  let seen = Hashtbl.create 8 in
+  Hashtbl.replace seen (query_fold_key primary_query) ();
+  let fallbacks = ref [] in
+  let count = ref 0 in
+  List.iter
+    (fun fq ->
+      if !count < 4 then
+        let k = query_fold_key fq in
+        if (not (String.equal k "")) && not (Hashtbl.mem seen k) then (
+          Hashtbl.add seen k ();
+          fallbacks := fq :: !fallbacks;
+          incr count))
+    (List.rev !raw_fallbacks);
+  let queries =
+    (if String.equal primary_query "" then [] else [ primary_query ])
+    @ List.rev !fallbacks
+  in
+  let us_bridge_query =
+    let uq = trim_unicode (alias_or_artist ^ " " ^ base_t) in
+    if String.equal uq "" then None else Some uq
+  in
+  (queries, us_bridge_query)
+
 let derive_internal_plan (ref_track : reference_track) : (internal_plan, rejection_reason) result =
   match ref_track.source with
   | Youtube ->
@@ -1819,16 +1892,6 @@ let derive_internal_plan (ref_track : reference_track) : (internal_plan, rejecti
             else None
           in
           let effective_title = strip_leading_artist ~artist:artist_q raw_title in
-          let without_brackets, aliases = split_artist_brackets artist_q in
-          let clean_artist_base =
-            let c = clean_artist_label without_brackets in
-            if not (String.equal c "") then c else clean_artist_label artist_q
-          in
-          let alias_or_artist =
-            match aliases with
-            | a :: _ -> a
-            | [] -> if not (String.equal clean_artist_base "") then clean_artist_base else artist_q
-          in
           let swapped_credit =
             if is_topic then None
             else
@@ -1841,60 +1904,13 @@ let derive_internal_plan (ref_track : reference_track) : (internal_plan, rejecti
               then Some (sa, st)
               else None
           in
-          let primary_query = trim_unicode (artist_q ^ " " ^ raw_title) in
-          let clean_title = clean_fallback_title effective_title in
-          let inner_title =
-            match extract_bilingual_inner_title raw_title with
-            | Some _ as hit -> hit
-            | None -> extract_bilingual_inner_title effective_title
-          in
-          let base_t = first_non_empty [ clean_title; effective_title; raw_title ] in
-          let raw_fallbacks = ref [] in
-          let push q =
-            let t = trim_unicode q in
-            if not (String.equal t "") then raw_fallbacks := t :: !raw_fallbacks
-          in
-          if not (String.equal clean_title "") then push (alias_or_artist ^ " " ^ clean_title);
-          (match inner_title with
-           | Some it -> push (alias_or_artist ^ " " ^ it)
-           | None -> ());
-          if (not (String.equal effective_title "")) && not (String.equal effective_title raw_title)
-          then push (alias_or_artist ^ " " ^ effective_title);
-          (match channel_alias with
-           | Some ca -> push (ca ^ " " ^ base_t)
-           | None -> ());
-          let parts = split_artist_tokens clean_artist_base in
-          (match parts with
-           | first :: (_ :: _ as rest) -> (
-               match List.rev rest with
-               | last :: _ ->
-                   push (last ^ " " ^ base_t);
-                   push (first ^ " " ^ base_t)
-               | [] -> ())
-           | [] | [ _ ] -> ());
-          (match swapped_credit with
-           | Some (sa, st) -> push (sa ^ " " ^ st)
-           | None -> ());
-          let seen = Hashtbl.create 8 in
-          Hashtbl.replace seen (query_fold_key primary_query) ();
-          let fallbacks = ref [] in
-          let count = ref 0 in
-          List.iter
-            (fun fq ->
-              if !count < 4 then
-                let k = query_fold_key fq in
-                if (not (String.equal k "")) && not (Hashtbl.mem seen k) then (
-                  Hashtbl.add seen k ();
-                  fallbacks := fq :: !fallbacks;
-                  incr count))
-            (List.rev !raw_fallbacks);
-          let queries =
-            (if String.equal primary_query "" then [] else [ primary_query ])
-            @ List.rev !fallbacks
-          in
-          let us_bridge_query =
-            let uq = trim_unicode (alias_or_artist ^ " " ^ base_t) in
-            if String.equal uq "" then None else Some uq
+          let queries, us_bridge_query =
+            build_catalog_queries
+              ~artist_q
+              ~raw_title
+              ~effective_title
+              ~channel_alias
+              ~swapped_credit
           in
           Ok
             {
@@ -1910,18 +1926,19 @@ let derive_internal_plan (ref_track : reference_track) : (internal_plan, rejecti
               raw_title;
               repaired_editions;
             }
-  | Apple_music | Spotify | Soundcloud | Local | Vault ->
+  | Apple_music | Spotify ->
       if ref_track.duration_s <= 0 then Error Unmeasured_reference_duration
       else
         let effective_artist = trim_unicode ref_track.artist in
-        let effective_title = trim_unicode ref_track.title in
-        let queries =
-          match ref_track.source with
-          | Apple_music | Spotify ->
-              let q = trim_unicode (effective_artist ^ " " ^ effective_title ^ " Topic") in
-              if String.equal q "" then [] else [ q ]
-          | Soundcloud | Local | Vault -> []
-          | Youtube -> []
+        let raw_title = trim_unicode ref_track.title in
+        let effective_title = strip_leading_artist ~artist:effective_artist raw_title in
+        let queries, us_bridge_query =
+          build_catalog_queries
+            ~artist_q:effective_artist
+            ~raw_title
+            ~effective_title
+            ~channel_alias:None
+            ~swapped_credit:None
         in
         Ok
           {
@@ -1932,6 +1949,25 @@ let derive_internal_plan (ref_track : reference_track) : (internal_plan, rejecti
                 channel_alias = None;
                 swapped_credit = None;
                 queries;
+                us_bridge_query;
+              };
+            raw_title;
+            repaired_editions = None;
+          }
+  | Soundcloud | Local | Vault ->
+      if ref_track.duration_s <= 0 then Error Unmeasured_reference_duration
+      else
+        let effective_artist = trim_unicode ref_track.artist in
+        let effective_title = trim_unicode ref_track.title in
+        Ok
+          {
+            public =
+              {
+                effective_artist;
+                effective_title;
+                channel_alias = None;
+                swapped_credit = None;
+                queries = [];
                 us_bridge_query = None;
               };
             raw_title = ref_track.title;

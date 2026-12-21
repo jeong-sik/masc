@@ -4,6 +4,7 @@
 import { useEffect, useId, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import { setRuntimeParam } from '../../api/dashboard-runtime'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { isDiscordSnowflake } from '../../lib/discord-wire'
 import { html } from '../../lib/html'
 import { pushShellToast } from '../../shell/shell-state'
 import { DiscordPolicyPreview, SlackPolicyPreview } from './connector-previews'
@@ -37,10 +38,10 @@ const SLACK_COPY: ConnectorPolicyCopy = {
   liveHint: '왼쪽 옵션을 누르면 오른쪽 Slack 미리보기가 바로 바뀝니다.',
   radioGroupLabel: 'Slack 응답 조건',
   displayName: 'Slack',
-  userIdLabel: '관리자 Slack ID',
+  userIdLabel: '응답을 받을 Slack 멤버 ID',
   userIdPlaceholder: 'U0123ABCDEF',
   userIdHelp: 'Slack 프로필 → ⋮ → 멤버 ID 복사',
-  missingUserIdError: '관리자 Slack ID를 입력하세요. (예: U0123ABCDEF)',
+  missingUserIdError: 'Slack 프로필에서 복사한 멤버 ID를 입력하세요.',
   options: [
     {
       mode: 'mention_or_thread',
@@ -50,17 +51,17 @@ const SLACK_COPY: ConnectorPolicyCopy = {
     {
       mode: 'mention_only',
       title: '@멘션했을 때만 응답',
-      description: '스레드 안에서도 꼭 @봇이름을 불러야만 답장합니다.',
+      description: '채널과 스레드에서는 멘션이 필요합니다. 앱에 보낸 DM도 받습니다.',
     },
     {
       mode: 'all',
-      title: '연결된 채널의 모든 글에 응답',
-      description: '멘션 없이 올라온 모든 메시지에 바로 답장합니다.',
+      title: '멘션 없이 응답',
+      description: '앱이 참여한 채널에서도 주인과 등록된 손님의 메시지에 답합니다.',
     },
     {
       mode: 'user_only',
-      title: '지정한 관리자 1명만 응답',
-      description: '지정한 1명이 쓴 메시지와 @봇을 부른 메시지에만 응답합니다.',
+      title: '지정한 한 사람에게만 응답',
+      description: '지정한 멤버가 쓴 글만 받습니다. 다른 사람이 멘션해도 답하지 않습니다.',
     },
   ],
 }
@@ -70,30 +71,30 @@ const DISCORD_COPY: ConnectorPolicyCopy = {
   liveHint: '왼쪽 옵션을 누르면 오른쪽 Discord 미리보기가 바로 바뀝니다.',
   radioGroupLabel: 'Discord 기본 응답 조건',
   displayName: 'Discord',
-  userIdLabel: '관리자 Discord ID',
+  userIdLabel: '응답을 받을 Discord 사용자 ID',
   userIdPlaceholder: '123456789012345678',
   userIdHelp: 'Discord 설정 → 고급 → 개발자 모드 → 프로필 우클릭 → 사용자 ID 복사',
-  missingUserIdError: '관리자 Discord ID를 입력하세요. (예: 123456789012345678)',
+  missingUserIdError: 'Discord에서 복사한 사용자 숫자 ID를 입력하세요.',
   options: [
     {
       mode: 'mention_or_thread',
-      title: '@멘션하거나 참여 중인 스레드 (추천)',
-      description: '@봇을 부르거나, 이미 대화 중인 스레드에 답글이 달릴 때 응답합니다.',
+      title: '@멘션 또는 스레드',
+      description: '멘션하거나 봇의 글에 알림을 보내는 답글, 스레드 안의 글에 응답합니다.',
     },
     {
       mode: 'mention_only',
       title: '@멘션했을 때만 응답',
-      description: '스레드 안에서도 꼭 @봇이름을 불러야만 답장합니다.',
+      description: '스레드에서도 멘션 또는 봇의 글에 알림을 보내는 답글이 필요합니다.',
     },
     {
       mode: 'all',
       title: '연결된 채널의 모든 글에 응답',
-      description: '멘션 없이 올라온 모든 메시지에 바로 답장합니다.',
+      description: '연결된 채널에서 사람이 쓴 글에 멘션 없이 답합니다.',
     },
     {
       mode: 'user_only',
-      title: '지정한 관리자 1명만 응답',
-      description: '지정한 1명의 Discord 사용자 ID가 보낸 메시지에만 응답합니다.',
+      title: '지정한 한 사람에게만 응답',
+      description: '이 ID가 보낸 글만 받습니다. 다른 사람이 멘션해도 답하지 않습니다.',
     },
   ],
 }
@@ -136,6 +137,7 @@ export function ConnectorPolicyEditor({
   const saveSeqRef = useRef(0)
 
   const formattedDraft = formatTriggerPolicy(mode, userId)
+  const invalidDiscordId = connector === 'discord' && mode === 'user_only' && !isDiscordSnowflake(userId.trim())
   const isDirty = formattedDraft === null
     ? true
     : !knownCurrent || formattedDraft !== trimmedCurrent
@@ -184,7 +186,7 @@ export function ConnectorPolicyEditor({
 
   const handleSave = async (ev: SyntheticEvent) => {
     ev.preventDefault()
-    if (!canAdmin || saving || pendingSaveRef.current) return
+    if (!canAdmin || saving || pendingSaveRef.current || invalidDiscordId) return
 
     const wireValue = formatTriggerPolicy(mode, userId)
     if (wireValue === null) {
@@ -256,6 +258,11 @@ export function ConnectorPolicyEditor({
         </div>
       `}
 
+      <p className="conn-muted" data-testid="connector-policy-access">
+        ${connector === 'slack'
+          ? 'Keeper마다 Slack 앱 하나를 연결합니다. 주인과 초대 코드로 등록한 손님에게만 답합니다. 응답 조건을 바꿔도 손님의 도구 권한은 그대로입니다.'
+          : '이 설정은 메시지에 답할 조건만 정합니다. 서버나 채널에서 따로 지정한 조건이 우선하며, 사용자에게 관리 권한을 부여하지 않습니다.'}
+      </p>
       <div className="policy-split">
         <div className="policy-stack" role="radiogroup" aria-label=${copy.radioGroupLabel}>
           ${copy.options.map((opt) => html`
@@ -287,6 +294,7 @@ export function ConnectorPolicyEditor({
                 type="text"
                 className="ap-input mono"
                 data-testid="policy-operator-id-input"
+                aria-invalid=${invalidDiscordId}
                 placeholder=${copy.userIdPlaceholder}
                 value=${userId}
                 disabled=${!canAdmin || saving}
@@ -296,6 +304,9 @@ export function ConnectorPolicyEditor({
                 }}
               />
               <span className="conn-muted">${copy.userIdHelp}</span>
+              ${invalidDiscordId && userId.trim() !== '' && html`
+                <small role="alert" className="ap-error">${copy.missingUserIdError}</small>
+              `}
             </div>
           `}
         </div>
@@ -320,7 +331,7 @@ export function ConnectorPolicyEditor({
             type="submit"
             className="btn-primary btn-sm"
             data-testid="connector-policy-save-btn"
-            disabled=${saving || !isDirty}
+            disabled=${saving || !isDirty || invalidDiscordId}
           >
             ${saving ? '저장 중…' : '저장 · 즉시 적용'}
           </button>

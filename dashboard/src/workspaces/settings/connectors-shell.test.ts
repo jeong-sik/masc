@@ -429,7 +429,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(triggerPolicyLabelKo('mention_or_thread')).toBe('@멘션 + 스레드')
     expect(triggerPolicyLabelKo('mention_only')).toBe('@멘션만')
     expect(triggerPolicyLabelKo('all')).toBe('모든 글')
-    expect(triggerPolicyLabelKo('user_only:U0123ABC')).toBe('지정 관리자만 (U0123ABC)')
+    expect(triggerPolicyLabelKo('user_only:U0123ABC')).toBe('지정 사용자만 (U0123ABC)')
     expect(triggerPolicyLabelKo('custom_policy')).toBe('custom_policy')
     expect(triggerPolicyLabelKo(null)).toBe('미설정')
   })

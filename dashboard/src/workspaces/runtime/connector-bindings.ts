@@ -4,6 +4,7 @@
 // channel id. Slack keeps no rows: each Keeper answers through its own app.
 
 import { html } from '../../lib/html'
+import { isDiscordSnowflake } from '../../lib/discord-wire'
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { fetchGateConnectorNamesPageGql } from '../../api/gate-connectors-read'
 import type { GateConnectorNameMapping } from '../../api/schemas/gate-connector-names'
@@ -89,8 +90,11 @@ export function emptyBindForm(row: Pick<GateConnectorRow, 'connector_id' | 'targ
 }
 
 export function canSubmitBind(form: BindForm): boolean {
-  if (form.trigger === 'user_only' && form.triggerUserId.trim() === '') return false
-  return form.targetId.trim() !== '' && form.keeperName.trim() !== ''
+  if (form.keeperName.trim() === '') return false
+  const id = form.targetId.trim()
+  if (form.shape === 'channel_only') return id !== ''
+  return isDiscordSnowflake(id)
+    && (form.trigger !== 'user_only' || isDiscordSnowflake(form.triggerUserId.trim()))
 }
 
 // The trigger as the server reads it, or null when the row inherits the

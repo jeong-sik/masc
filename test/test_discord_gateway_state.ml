@@ -82,7 +82,11 @@ let test_parse_trigger_policy_accepts () =
     cases
 
 let test_parse_trigger_policy_rejects () =
-  let bad = [ "mention"; "user_only:"; "USER_ONLY:123"; "everything"; ""; "all "  ] in
+  let bad =
+    [ "mention"; "user_only:"; "USER_ONLY:123"; "everything"; ""; "all "
+    ; "user_only:0"; "user_only:01"; "user_only: 1"; "user_only:U123"
+    ; "user_only:18446744073709551616" ]
+  in
   List.iter
     (fun input ->
       match S.parse_trigger_policy input with
@@ -1350,11 +1354,11 @@ let test_policy_mention_only_reaction_is_record_only () =
 let test_policy_user_only_message_matching_author_passes () =
   let m =
     connected_with_policy
-      ~policy:(S.User_only "VINCENT") ~bot_user_id:"BOT"
+      ~policy:(S.User_only "101") ~bot_user_id:"BOT"
   in
   let payload =
     message_create_payload
-      ~id:"M3" ~channel_id:"C1" ~author_id:"VINCENT" ~content:"hello"
+      ~id:"M3" ~channel_id:"C1" ~author_id:"101" ~content:"hello"
       ~mention_ids:[] ()
   in
   let _, effects =
@@ -1368,7 +1372,7 @@ let test_policy_user_only_message_matching_author_passes () =
 let test_policy_user_only_message_other_author_filtered () =
   let m =
     connected_with_policy
-      ~policy:(S.User_only "VINCENT") ~bot_user_id:"BOT"
+      ~policy:(S.User_only "101") ~bot_user_id:"BOT"
   in
   let payload =
     message_create_payload
@@ -1387,7 +1391,7 @@ let test_policy_user_only_message_other_author_filtered () =
     false (has_emit_event effects)
 
 let test_policy_user_only_reaction_is_record_only () =
-  check_reaction_is_record_only ~policy:(S.User_only "VINCENT") ~user_id:"VINCENT"
+  check_reaction_is_record_only ~policy:(S.User_only "101") ~user_id:"101"
 
 let test_policy_all_emits_messages_and_reactions () =
   let m = connected_with_policy ~policy:S.All ~bot_user_id:"BOT" in
@@ -1502,7 +1506,7 @@ let test_ambient_absent_when_policy_passes () =
 
 let test_ambient_user_only_other_author () =
   let m =
-    connected_with_policy ~policy:(S.User_only "VINCENT") ~bot_user_id:"BOT"
+    connected_with_policy ~policy:(S.User_only "101") ~bot_user_id:"BOT"
   in
   let effects = step_message m ~author_id:"STRANGER" () in
   check bool "no turn for other author" false (has_emit_event effects);
@@ -1543,11 +1547,11 @@ let test_self_message_suppressed_when_user_only_targets_bot_id () =
      Without the self-skip guard this would loop. *)
   let m =
     connected_with_policy
-      ~policy:(S.User_only "BOT") ~bot_user_id:"BOT"
+      ~policy:(S.User_only "102") ~bot_user_id:"102"
   in
   let payload =
     message_create_payload
-      ~id:"SELF2" ~channel_id:"C1" ~author_id:"BOT" ~content:"loop?"
+      ~id:"SELF2" ~channel_id:"C1" ~author_id:"102" ~content:"loop?"
       ~mention_ids:[] ()
   in
   let _, effects =
@@ -1884,11 +1888,11 @@ let test_bot_passes_when_user_only_targets_it () =
   (* Explicit per-snowflake opt-in: operator points User_only at a
      webhook/bot id on purpose. That intent is honored. *)
   let m =
-    connected_with_policy ~policy:(S.User_only "OTHERBOT") ~bot_user_id:"BOT"
+    connected_with_policy ~policy:(S.User_only "103") ~bot_user_id:"BOT"
   in
   let payload =
     message_create_payload
-      ~id:"UO1" ~channel_id:"C1" ~author_id:"OTHERBOT"
+      ~id:"UO1" ~channel_id:"C1" ~author_id:"103"
       ~content:"alert" ~mention_ids:[] ~author_bot:true ()
   in
   let _, effects =

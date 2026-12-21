@@ -114,7 +114,7 @@ afterEach(() => {
 })
 
 describe('connector-previews', () => {
-  it('switches SlackPolicyPreview cleanly across all 4 modes including user_only approval buttons', () => {
+  it('switches SlackPolicyPreview cleanly across all 4 modes and shows a user question without granting approval rights', () => {
     const view = render(html`<${SlackPolicyPreview} policyMode="mention_or_thread" />`)
     expect(view.getByTestId('slack-policy-preview').textContent).toContain('답장 안 함')
     expect(view.getByTestId('slack-policy-preview').textContent).toContain('PR 목록 조회 완료 · 3건')
@@ -128,12 +128,12 @@ describe('connector-previews', () => {
 
     view.rerender(html`<${SlackPolicyPreview} policyMode="user_only" operatorId="U0123ADMIN" />`)
     const userOnlyText = view.getByTestId('slack-policy-preview').textContent ?? ''
-    expect(userOnlyText).toContain('무시됨 (지정 관리자 아님)')
+    expect(userOnlyText).toContain('답장 안 함 (지정한 사용자만)')
     expect(userOnlyText).toContain('U0123ADMIN')
-    expect(userOnlyText).toContain('도구 실행 승인 요청')
-    expect(userOnlyText).toContain('✓ 승인')
-    expect(userOnlyText).toContain('✕ 거절')
-    expect(view.container.querySelector('.capprove-card')).not.toBeNull()
+    expect(userOnlyText).toContain('차트로 보기')
+    expect(userOnlyText).toContain('표로 보기')
+    expect(userOnlyText).not.toContain('도구 실행 승인 요청')
+    expect(view.container.querySelectorAll('.conn-preview-choices > span')).toHaveLength(2)
   })
 
   it('renders neutral DiscordPolicyPreview and DiscordStancePreview without fictional names', () => {
@@ -141,6 +141,7 @@ describe('connector-previews', () => {
     expect(discordPolicy.container.querySelectorAll('.cmsg-av.discord').length).toBeGreaterThan(0)
     const discordText = discordPolicy.getByTestId('discord-policy-preview').textContent ?? ''
     expect(discordText).toContain('998877')
+    expect(discordText).not.toContain('관리자')
     expect(discordText).toContain('# 채널')
     expect(discordText).toContain('@keeper')
     expect(discordText).not.toMatch(/sangsu|luna|sol|민수|지훈|MASC Lab|dev-masc/)
@@ -162,6 +163,24 @@ describe('connector-previews', () => {
 })
 
 describe('ConnectorPolicyEditor', () => {
+  it('requires a Discord snowflake before writing the user policy', async () => {
+    const view = render(html`
+      <${ConnectorPolicyEditor} connector="discord" currentPolicy="all" canAdmin=${true} onSaved=${vi.fn()} />
+    `)
+    fireEvent.click(view.getByTestId('policy-radio-user_only'))
+    const input = view.getByTestId('policy-operator-id-input')
+    const save = view.getByTestId('connector-policy-save-btn') as HTMLButtonElement
+    for (const value of ['0', 'U0123', '18446744073709551616']) {
+      fireEvent.change(input, { target: { value } })
+      expect(save.disabled).toBe(true)
+      fireEvent.submit(view.getByTestId('connector-policy-editor-discord'))
+      expect(mockSetRuntimeParam).not.toHaveBeenCalled()
+    }
+    fireEvent.change(input, { target: { value: ' 18446744073709551615 ' } })
+    fireEvent.click(save)
+    await waitFor(() => expect(mockSetRuntimeParam).toHaveBeenCalledWith('discord.trigger_policy', 'user_only:18446744073709551615'))
+  })
+
   it.each(['slack', 'discord'] as const)('updates a clean %s policy and preview on refresh', (connector) => {
     const onSaved = vi.fn()
     const editor = (policy: string) => html`

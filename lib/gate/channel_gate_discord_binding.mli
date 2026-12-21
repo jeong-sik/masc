@@ -13,8 +13,7 @@ type unmentioned =
   | Ignore  (** A message that does not start a turn is not recorded. *)
   | Passive
       (** It is recorded as conversation the Keeper was not asked to answer:
-          nothing is queued and nothing wakes. The bind request does not accept
-          it yet, so only a row written into the store file can hold it. *)
+          nothing is queued and nothing wakes. *)
   | Wake  (** It is recorded and queued for the Keeper to judge. *)
 
 type stance =
@@ -37,11 +36,16 @@ val target_kind : target -> string
 (** ["channel"] or ["server"], as stored. *)
 
 val target_id : target -> string
+
+val validate_bind_target : target -> (unit, string) result
+(** Require a channel or guild snowflake on creation and replacement. Reads
+    and removals can still name any target already in the store. *)
+
 val equal_target : target -> target -> bool
 val unmentioned_to_string : unmentioned -> string
 
 val unmentioned_of_string : string -> unmentioned option
-(** The stored spelling: ["ignore"] or ["wake"]. *)
+(** The stored spelling: ["ignore"], ["passive"] or ["wake"]. *)
 
 val channel_bindings : row list -> Channel_gate_binding_store.binding list
 (** The channel rows as the shared binding record. A server row names no

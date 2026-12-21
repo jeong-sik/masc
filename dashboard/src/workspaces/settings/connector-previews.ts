@@ -26,11 +26,11 @@ const SLACK_POLICY_META: Readonly<Record<TriggerPolicyMode, PolicyScenarioMeta>>
   },
   all: {
     tag: '미리보기 · 모든 글 응답',
-    foot: '채널에 사람이 올리는 모든 메시지에 @멘션 없이 바로 답장합니다. 전용 1:1/업무 채널에 추천합니다.',
+    foot: '주인과 코드로 등록한 손님에게만 멘션 없이 답합니다.',
   },
   user_only: {
-    tag: '미리보기 · 관리자 1명',
-    foot: '지정한 관리자의 메시지에 응답합니다. Operator Keeper는 응답 조건과 상관없이 위험한 도구 실행 전 [승인] [거절] 버튼을 띄웁니다.',
+    tag: '미리보기 · 지정한 한 사람',
+    foot: '주인이 질문에 답하는 예시입니다. 응답 대상을 바꿔도 주인과 도구 승인 권한은 그대로입니다.',
   },
 }
 
@@ -174,19 +174,19 @@ function renderSlackPolicyMessages(policyMode: TriggerPolicyMode, operatorDispla
             <div className="cmsg-head">
               <span className="cmsg-name">다른 팀원</span>
               <span className="cmsg-time">14:04</span>
-              <span className="cmsg-outcome">무시됨 (지정 관리자 아님)</span>
+              <span className="cmsg-outcome">답장 안 함 (지정한 사용자만)</span>
             </div>
-            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 서버 재시작해줘</div>
+            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 이번 주 주문량 정리해 줘</div>
           </div>
         </div>
         <div className="cmsg">
-          <span className="cmsg-av" style=${OPERATOR_AVATAR_STYLE} aria-hidden="true">관</span>
+          <span className="cmsg-av" style=${OPERATOR_AVATAR_STYLE} aria-hidden="true">지</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
-              <span className="cmsg-name">관리자 (${operatorDisplay})</span>
+              <span className="cmsg-name">지정 사용자 (${operatorDisplay})</span>
               <span className="cmsg-time">14:05</span>
             </div>
-            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 배포 스크립트 실행해줘</div>
+            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 이번 주 주문량 정리해 줘</div>
           </div>
         </div>
         <div className="cthread">
@@ -197,14 +197,12 @@ function renderSlackPolicyMessages(policyMode: TriggerPolicyMode, operatorDispla
                 <span className="cmsg-name">Keeper</span>
                 <span className="cmsg-app">APP</span>
                 <span className="cmsg-time">14:05</span>
-                <span className="cmsg-outcome warn">승인 대기 중</span>
+                <span className="cmsg-outcome info">응답 형식 선택</span>
               </div>
-              <div className="capprove-card">
-                <div><strong>도구 실행 승인 요청</strong> · <code>deploy.sh</code></div>
-                <div className="capprove-btns">
-                  <span className="capprove-yes">✓ 승인</span>
-                  <span className="capprove-no">✕ 거절</span>
-                </div>
+              <div className="cmsg-text">날짜별 주문량을 어떻게 보여 드릴까요?</div>
+              <div className="conn-preview-choices" aria-label="선택지 예시">
+                <span>표로 보기</span>
+                <span>차트로 보기</span>
               </div>
             </div>
           </div>
@@ -239,11 +237,11 @@ export function SlackPolicyPreview({
 const DISCORD_POLICY_META: Readonly<Record<TriggerPolicyMode, PolicyScenarioMeta>> = {
   mention_or_thread: {
     tag: '미리보기 · @멘션 + 스레드',
-    foot: '일반 잡담에는 끼어들지 않고, @부른 스레드에서는 매번 멘션 없이 자연스럽게 이어서 답합니다.',
+    foot: '스레드 안에서는 멘션을 생략해도 답합니다.',
   },
   mention_only: {
     tag: '미리보기 · @멘션만 응답',
-    foot: '스레드 안에서도 @keeper 를 직접 부르지 않으면 답장하지 않습니다.',
+    foot: '멘션하거나 Keeper에게 알림을 보내는 답글에 응답합니다.',
   },
   all: {
     tag: '미리보기 · 모든 글 응답',
@@ -251,7 +249,7 @@ const DISCORD_POLICY_META: Readonly<Record<TriggerPolicyMode, PolicyScenarioMeta
   },
   user_only: {
     tag: '미리보기 · 지정 사용자 1명만 응답',
-    foot: '지정한 Discord 사용자 ID가 보낸 메시지에만 응답하고, 다른 팀원 메시지는 무시합니다.',
+    foot: '이 사용자가 쓴 글에만 답합니다. 이 선택은 서버 관리 권한에 영향을 주지 않습니다.',
   },
 }
 
@@ -389,19 +387,19 @@ function renderDiscordPolicyMessages(policyMode: TriggerPolicyMode, operatorDisp
             <div className="cmsg-head">
               <span className="cmsg-name">다른 팀원</span>
               <span className="cmsg-time">14:04</span>
-              <span className="cmsg-outcome">무시됨 (지정 관리자 아님)</span>
+              <span className="cmsg-outcome">답장 안 함 (지정한 사용자만)</span>
             </div>
-            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 서버 재시작해줘</div>
+            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 이번 주 주문량 정리해 줘</div>
           </div>
         </div>
         <div className="cmsg">
-          <span className="cmsg-av discord" style=${OPERATOR_AVATAR_STYLE} aria-hidden="true">관</span>
+          <span className="cmsg-av discord" style=${OPERATOR_AVATAR_STYLE} aria-hidden="true">지</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
-              <span className="cmsg-name">관리자 (${operatorDisplay})</span>
+              <span className="cmsg-name">지정 사용자 (${operatorDisplay})</span>
               <span className="cmsg-time">14:05</span>
             </div>
-            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 오늘 배포 상태 정리해줘</div>
+            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 이번 주 주문량 정리해 줘</div>
           </div>
         </div>
         <div className="cmsg">
@@ -411,9 +409,9 @@ function renderDiscordPolicyMessages(policyMode: TriggerPolicyMode, operatorDisp
               <span className="cmsg-name">Keeper</span>
               <span className="cmsg-app">APP</span>
               <span className="cmsg-time">14:05</span>
-              <span className="cmsg-outcome ok">지정 관리자 요청에 응답</span>
+              <span className="cmsg-outcome ok">지정 사용자 요청에 응답</span>
             </div>
-            <div className="cmsg-text">최근 배포 체크리스트와 테스트 결과를 정리했습니다.</div>
+            <div className="cmsg-text">월요일 12건, 화요일 18건으로 지금까지 30건입니다.</div>
           </div>
         </div>
       `
@@ -476,7 +474,7 @@ function renderDiscordStanceMessages(stance: DiscordStance): ReactElement {
           </div>
         </div>
         <div className="cmsg">
-          <span className="cmsg-av discord" style=${OPERATOR_AVATAR_STYLE} aria-hidden="true">관</span>
+          <span className="cmsg-av discord" style=${OPERATOR_AVATAR_STYLE} aria-hidden="true">지</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
               <span className="cmsg-name">관리자</span>
@@ -537,7 +535,7 @@ function renderDiscordStanceMessages(stance: DiscordStance): ReactElement {
           </div>
         </div>
         <div className="cmsg">
-          <span className="cmsg-av discord" style=${OPERATOR_AVATAR_STYLE} aria-hidden="true">관</span>
+          <span className="cmsg-av discord" style=${OPERATOR_AVATAR_STYLE} aria-hidden="true">지</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
               <span className="cmsg-name">관리자</span>

@@ -80,7 +80,7 @@ export function triggerPolicyLabelKo(raw: string | null | undefined): string {
     case 'all':
       return '모든 글'
     case 'user_only':
-      return `지정 관리자만 (${parsed.userId})`
+      return `지정 사용자만 (${parsed.userId})`
   }
 }
 

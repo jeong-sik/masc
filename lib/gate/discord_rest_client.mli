@@ -472,7 +472,8 @@ val preflight_document :
   uploads:(string * upload_metadata) list ->
   Discord_document.t -> (unit, string) result
 (** Check the destination, media placement and exact encoded size, including
-    the nonce and multipart framing, without reading file contents. *)
+    the nonce and multipart framing, without reading file contents or
+    consuming random bytes. *)
 
 type document
 (** One validated Discord Create Message request. No token is
@@ -498,13 +499,20 @@ val preflight_files :
   ?allowed_user_mentions:string list -> files:upload_metadata * upload_metadata list ->
   unit -> (unit, string) result
 (** Validate the final file-bearing part from metadata, including UTF-8
-    content, framing and a fresh nonce. No body is assembled. *)
+    content, framing and the encoded nonce size. No random bytes are
+    consumed and no body is assembled. *)
 
 val prepare_files :
   channel_id:string -> ?content:string -> ?reply_to_message_id:string ->
   ?allowed_user_mentions:string list -> ?nonce:nonce ->
   files:upload * upload list -> unit -> (document, string) result
 (** Assemble one upload before sending its preceding text. *)
+
+val post_prepared_files :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> ?timeout_sec:float ->
+  token:string -> document -> (string, error) result
+(** One attempt. The caller controls authorization and pacing, including
+    reuse of the prepared body on a 429. *)
 
 val send_files :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->

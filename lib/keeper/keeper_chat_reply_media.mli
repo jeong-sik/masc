@@ -14,10 +14,11 @@ type batch
 type limit = File_count | Total_bytes
 val empty : batch
 val count : batch -> int
-val add : max_files:int -> batch -> item -> (batch, limit) result
+val add : ?max_files:int -> batch -> item -> (batch, limit) result
 val items : batch -> item list
 (** Ordered by first appearance. Repeated content can add a missing title.
-    File and total-byte limits are enforced before retaining. *)
+    [add] enforces the total-byte limit before retaining, plus a file
+    count when [max_files] is supplied for a single remote request. *)
 
 type resolution = Ready of item | Excluded | Unavailable of string
 (** An [Excluded] file is private and never announced. An [Unavailable]

@@ -3,11 +3,18 @@
 type coverage = Complete_text | Table_in_upload
 (** [Table_in_upload] means the text alone omits rows of the answer. *)
 
-type answer =
+type 'file projection =
   { content : string
-  ; files : Discord_rest_client.upload list
-  ; coverage : coverage
-  }
+  ; files : 'file list }
+
+type answer = Discord_rest_client.upload projection
+
+val project_reply :
+  reply_to_message_id:string option -> filenames:string list ->
+  available_bytes:int -> string -> (coverage * Discord_rest_client.upload) projection
+(** Generated replies may span multiple messages. [None] means no reply
+    reference. Keep each upload's contribution to the answer with that
+    upload. If a figure cannot fit on its own, preserve the source. *)
 
 val project :
   filenames:string list -> available_bytes:int -> string -> answer

@@ -22,6 +22,7 @@ type connector_post_replay = Keeper_connector_post_replay.connector_post_replay 
       ; mention_user_ids : string list
       ; document : Discord_document.t option
       ; files : Keeper_surface_post.discord_files
+      ; approved : Keeper_post_uploads.t
       ; reply_to_message_id : string option
       }
   | Replay_discord_ask_post of
@@ -40,6 +41,7 @@ type connector_post_replay = Keeper_connector_post_replay.connector_post_replay 
       ; blocks : Yojson.Safe.t list
       ; mention_user_ids : string list
       ; files : Keeper_surface_post.slack_files
+      ; approved : Keeper_post_uploads.t
       }
 
 module type GATE = sig

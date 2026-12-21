@@ -8,6 +8,7 @@ type connector_post_replay =
       ; mention_user_ids : string list
       ; document : Discord_document.t option
       ; files : Keeper_surface_post.discord_files
+      ; approved : Keeper_post_uploads.t
       ; reply_to_message_id : string option
       }
   | Replay_discord_ask_post of
@@ -31,6 +32,7 @@ type connector_post_replay =
       ; blocks : Yojson.Safe.t list
       ; mention_user_ids : string list
       ; files : Keeper_surface_post.slack_files
+      ; approved : Keeper_post_uploads.t
       }
 
 val discord_document_of_args :
@@ -46,10 +48,11 @@ val connector_post_gate_input :
   connector:string -> channel_id:string -> content:string ->
   mention_user_ids:string list -> ?thread_ts:string -> ?ask_id:string ->
   ?blocks:Yojson.Safe.t list -> ?reply_to_message_id:string ->
-  ?document:Discord_document.t ->
+  ?document:Discord_document.t -> ?approved:Keeper_post_uploads.t ->
   ?discord_files:Keeper_surface_post.discord_files ->
   ?slack_files:Keeper_surface_post.slack_files -> unit -> Yojson.Safe.t
-(** The approved input of one connector post. [discord_files] / [slack_files]
+(** The approved input of one connector post. [approved] binds ordinary
+    upload names and attributes to the approved attachment order. [discord_files] / [slack_files]
     add the fields {!Keeper_surface_post.discord_files_to_fields} /
     {!Keeper_surface_post.slack_files_to_fields} name; a text-only post has
     none. [document] carries just the declared presentation. The wire

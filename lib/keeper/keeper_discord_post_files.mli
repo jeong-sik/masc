@@ -2,7 +2,7 @@
     the operator's reply both read them here, so both accept the same files. *)
 
 val validate_uploads :
-  base_path:string -> content:string -> ?reply_to_message_id:string ->
+  approved:Keeper_post_uploads.t -> base_path:string -> content:string -> ?reply_to_message_id:string ->
   mention_user_ids:string list -> Keeper_surface_post.discord_files -> (unit, string) result
 (** Check the complete caption and ordinary file metadata before promotion.
     A voice clip is checked against the request limit after transcoding and
@@ -22,10 +22,11 @@ val prepare_document :
     request and the visible ID/upload pairs for local history. *)
 
 val prepare :
-  base_path:string ->
+  approved:Keeper_post_uploads.t -> base_path:string ->
   Keeper_surface_post.discord_files ->
   (Channel_gate_discord_state.post_attachments option, string) result
-(** Reads the files and builds what the post uploads: [Ok None] for
+(** Read the bytes and check metadata against the approval. The wire names
+    come from [approved], including on a later Gate replay. [Ok None] for
     [Text_only]. A voice message's source is transcoded here. [Error] names the
     attachment that is absent, unreadable, refused as an upload, or, for a voice
     message, not audio MASC can transcode. Nothing is sent. *)

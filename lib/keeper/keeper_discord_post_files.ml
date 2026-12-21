@@ -1,19 +1,7 @@
 (* The stored attachments a Discord post carries, checked and made ready to
    send. The Keeper's post tool and the operator's reply both use it. *)
 
-let format_extension media_type =
-  Attachment_store.mime_of_string media_type
-  |> Option.fold ~none:".bin" ~some:Attachment_store.extension_of_mime
-;;
-
-(* Both sizing and delivery must use exactly the same part headers. *)
-let ordinary_filename (meta : Attachment_store.meta) =
-  match meta.filename with
-  | Some name -> name
-  | None -> meta.sha256 ^ format_extension meta.mime_type
-;;
-
-let discord_upload_of_attachment store id =
+let discord_upload_of_attachment ~approved ~index store id =
   match
     Attachment_store.get_meta store ~id, Attachment_store.get_bytes store ~id
   with
@@ -24,22 +12,22 @@ let discord_upload_of_attachment store id =
   | Ok None, _ | _, Ok None ->
     Error (Printf.sprintf "attachment %s is not in the attachment store" id)
   | Ok (Some (meta : Attachment_store.meta)), Ok (Some bytes) ->
-    let filename = ordinary_filename meta in
+    let open Result.Syntax in
+    let* filename = Keeper_post_uploads.filename approved ~index meta in
     Discord_rest_client.upload ~filename ~media_type:meta.mime_type bytes
     |> Result.map_error (Printf.sprintf "attachment %s: %s" id)
 
-let discord_uploads store (first, rest) =
+let map_files f (first, rest) =
   let open Result.Syntax in
-  let* first = discord_upload_of_attachment store first in
-  let* rest =
-    List.fold_right
-      (fun id acc ->
-         let* acc = acc in
-         let* upload = discord_upload_of_attachment store id in
-         Ok (upload :: acc))
-      rest (Ok [])
+  let* first = f ~index:1 first in
+  let rec loop index acc = function
+    | [] -> Ok (first, List.rev acc)
+    | id :: ids ->
+      let* upload = f ~index id in
+      loop (index + 1) (upload :: acc) ids
   in
-  Ok (first, rest)
+  loop 2 [] rest
+;;
 
 let stored_bytes store id =
   match Attachment_store.get_bytes store ~id with
@@ -75,13 +63,13 @@ let voice_source_format id bytes =
 
 (* What a post carries besides its text, read and made ready. Any failure here
    comes before anything is sent. *)
-let prepare ~base_path files =
+let prepare ~approved ~base_path files =
   let store = Attachment_store.create ~base_path in
   let open Result.Syntax in
   match files with
   | Keeper_surface_post.Text_only -> Ok None
   | Keeper_surface_post.Files (first, rest) ->
-    let* first, rest = discord_uploads store (first, rest) in
+    let* first, rest = map_files (discord_upload_of_attachment ~approved store) (first, rest) in
     Ok (Some (Channel_gate_discord_state.Uploads (first, rest)))
   | Keeper_surface_post.Voice_message id ->
     let* bytes = stored_bytes store id in
@@ -198,7 +186,7 @@ let promoted ~base_path files =
     each_attachment (attachment_promoted store) (first :: rest)
   | Keeper_surface_post.Voice_message id -> attachment_promoted store id
 
-let validate_uploads ~base_path ~content ?reply_to_message_id ~mention_user_ids files =
+let validate_uploads ~approved ~base_path ~content ?reply_to_message_id ~mention_user_ids files =
   let open Result.Syntax in
   match files with
   | Keeper_surface_post.Text_only | Voice_message _ ->
@@ -206,19 +194,16 @@ let validate_uploads ~base_path ~content ?reply_to_message_id ~mention_user_ids 
     else Error "Discord content must be valid UTF-8"
   | Files (first, rest) ->
     let store = Attachment_store.create ~base_path in
-    let metadata id =
+    let metadata ~index id =
       match Attachment_store.get_meta store ~id with
       | Error detail -> Error (attachment_store_error id detail)
       | Ok None -> Error (attachment_not_held id)
       | Ok (Some meta) ->
-        Discord_rest_client.upload_metadata ~filename:(ordinary_filename meta)
+        let* filename = Keeper_post_uploads.filename approved ~index meta in
+        Discord_rest_client.upload_metadata ~filename
           ~media_type:meta.mime_type meta.bytes
     in
-    let* first = metadata first in
-    let* rest = List.fold_right (fun id acc ->
-      let* file = metadata id in
-      let* files = acc in
-      Ok (file :: files)) rest (Ok []) in
+    let* first, rest = map_files metadata (first, rest) in
     Channel_gate_discord_state.preflight_files ~content ?reply_to_message_id
       ~mention_user_ids ~files:(first, rest) ()
 ;;
@@ -237,8 +222,7 @@ let document_uploads ~base_path document f =
         | Ok None -> Error (attachment_not_held id)
         | Ok (Some meta) -> Ok meta
       in
-      let extension = format_extension meta.mime_type in
-      let filename = Printf.sprintf "file-%d%s" index extension in
+      let* filename = Keeper_post_uploads.filename Keeper_post_uploads.positional ~index meta in
       let* item = f ~store ~id ~filename ~media_type:meta.mime_type ~byte_size:meta.bytes in
       loop (index + 1) ((id, item) :: acc) rest
   in

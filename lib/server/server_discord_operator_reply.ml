@@ -334,9 +334,11 @@ let send_once ~clock ~content ~attachments origin =
 let prepare_files ~base_path ~reply_to_message_id (request : request) =
   let files = request.files in
   let* () = Keeper_discord_post_files.held ~base_path ~keeper:request.keeper_name files in
-  let* () = Keeper_discord_post_files.validate_uploads ~base_path ~content:request.content
+  let* approved = Keeper_post_uploads.capture ~base_path ~redact:Observability_redact.redact_text
+    (Keeper_post_uploads.discord_ids files) in
+  let* () = Keeper_discord_post_files.validate_uploads ~approved ~base_path ~content:request.content
     ~reply_to_message_id ~mention_user_ids:[] files in
-  let* attachments = Keeper_discord_post_files.prepare ~base_path files in
+  let* attachments = Keeper_discord_post_files.prepare ~approved ~base_path files in
   let* () = match attachments with
     | Some (Channel_gate_discord_state.Voice clip) ->
       Discord_rest_client.preflight_voice_message ~reply_to_message_id clip

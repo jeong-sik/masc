@@ -587,4 +587,113 @@ describe('Runtime → Prompts', () => {
       expect(container.querySelectorAll('[role="listitem"] button')[1]?.getAttribute('aria-current')).toBe('true')
     })
   })
+
+  it('clears search then blurs on Escape, ignoring IME composing Escape', async () => {
+    serve([prompt('keeper.alpha'), prompt('keeper.beta')], () => jsonResponse({}))
+    mount()
+    await vi.waitFor(() => expect(listKeys()).toEqual(['keeper.alpha', 'keeper.beta']))
+
+    const searchInput = container.querySelector<HTMLInputElement>('input[type="search"][data-shortcut-search="true"][aria-label="프롬프트 검색"]')!
+    searchInput.focus()
+    searchInput.value = 'beta'
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+    await vi.waitFor(() => expect(listKeys()).toEqual(['keeper.beta']))
+
+    // IME composing Escape must not clear or blur.
+    searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true }))
+    await flushUi()
+    expect(searchInput.value).toBe('beta')
+    expect(document.activeElement).toBe(searchInput)
+
+    // First Escape clears the query and keeps focus.
+    searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await vi.waitFor(() => expect(listKeys()).toEqual(['keeper.alpha', 'keeper.beta']))
+    expect(searchInput.value).toBe('')
+    expect(document.activeElement).toBe(searchInput)
+
+    // Second Escape blurs the search input.
+    searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await flushUi()
+    expect(document.activeElement).not.toBe(searchInput)
+  })
+
+  it('surfaces issue, moved, missing, and drafted fragment prompts via prompts-attention-only', async () => {
+    serve([
+      prompt('keeper.clean'),
+      prompt('keeper.moved', { overrideDefaultMoved: true, source: 'OVERRIDE', overrideValue: 'v', hasOverride: true }),
+      prompt('keeper.world.issue_fragment', {
+        operatorSurface: 'FRAGMENT',
+        authoringIssues: [{ code: 'INVALID_OPERATOR_SURFACE', field: 'operator_surface', value: 'bad', sourceFile: 'keeper.md' }],
+      }),
+      prompt('keeper.world.draft_fragment', { operatorSurface: 'FRAGMENT' }),
+      prompt('keeper.world.missing_fragment', { operatorSurface: 'FRAGMENT', source: 'MISSING', fileExists: false }),
+      prompt('keeper.world.clean_fragment', { operatorSurface: 'FRAGMENT' }),
+    ], () => jsonResponse({}))
+    const rowKeys = () => Array.from(container.querySelectorAll('[role="listitem"] button')).map(b => b.querySelector('.mono')?.textContent)
+    mount()
+    await vi.waitFor(() => expect(rowKeys()).toEqual(['keeper.clean', 'keeper.moved']))
+
+    const attentionBtn = container.querySelector<HTMLButtonElement>('[data-testid="prompts-attention-only"]')!
+    expect(attentionBtn.textContent?.trim()).toBe('주의 · 이슈 (3)')
+    expect(attentionBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(attentionBtn.disabled).toBe(false)
+
+    // Show fragments briefly to create a draft on keeper.world.draft_fragment, then hide fragments again.
+    const fragmentToggle = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+    fragmentToggle.click()
+    await pick('keeper.world.draft_fragment')
+    click('[data-view="edit"]')
+    await flushUi()
+    await type('unsaved fragment draft')
+    expect(attentionBtn.textContent?.trim()).toBe('주의 · 이슈 (4)')
+    fragmentToggle.click()
+    await vi.waitFor(() => expect(rowKeys()).toEqual(['keeper.clean', 'keeper.moved']))
+
+    // Enabling attention-only automatically surfaces matching fragments even while fragments toggle is off.
+    attentionBtn.click()
+    await vi.waitFor(() => {
+      expect(rowKeys()).toEqual([
+        'keeper.moved',
+        'keeper.world.issue_fragment',
+        'keeper.world.draft_fragment',
+        'keeper.world.missing_fragment',
+      ])
+    })
+    expect(attentionBtn.getAttribute('aria-pressed')).toBe('true')
+
+    // Toggling off restores the default primary-only list.
+    attentionBtn.click()
+    await vi.waitFor(() => expect(rowKeys()).toEqual(['keeper.clean', 'keeper.moved']))
+    expect(attentionBtn.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('moves the keyboard cursor to first/last prompt with unmodified Home and End', async () => {
+    serve([prompt('keeper.first'), prompt('keeper.middle'), prompt('keeper.last')], () => jsonResponse({}))
+    mount()
+    await vi.waitFor(() => expect(listKeys()).toEqual(['keeper.first', 'keeper.middle', 'keeper.last']))
+
+    const buttons = () => Array.from(container.querySelectorAll<HTMLButtonElement>('[role="listitem"] button'))
+
+    // End jumps to the last item and renders a visible cursor indicator.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))
+    await vi.waitFor(() => expect(buttons()[2]?.getAttribute('data-kbd-cursor')).toBe('true'))
+    expect(buttons()[2]?.style.outline).not.toBe('')
+
+    // Home jumps back to the first item.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }))
+    await vi.waitFor(() => expect(buttons()[0]?.getAttribute('data-kbd-cursor')).toBe('true'))
+    expect(buttons()[2]?.getAttribute('data-kbd-cursor')).toBeNull()
+
+    // Modified Home/End and editable Home/End must be ignored.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', shiftKey: true, bubbles: true, cancelable: true }))
+    await flushUi()
+    expect(buttons()[0]?.getAttribute('data-kbd-cursor')).toBe('true')
+
+    const searchInput = container.querySelector<HTMLInputElement>('input[type="search"][data-shortcut-search="true"]')!
+    searchInput.focus()
+    searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))
+    await flushUi()
+    expect(buttons()[0]?.getAttribute('data-kbd-cursor')).toBe('true')
+    searchInput.blur()
+  })
 })

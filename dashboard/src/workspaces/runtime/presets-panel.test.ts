@@ -688,5 +688,29 @@ describe('Runtime → Prompts → 프리셋', () => {
 
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyK', key: 'k', bubbles: true }))
     await vi.waitFor(() => expect(current()).toBe('default'))
+
+    // ArrowDown, End, ArrowUp, and Home navigate across visible presets.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+    await vi.waitFor(() => expect(current()).toBe('_autosave'))
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))
+    await vi.waitFor(() => expect(current()).toBe('night'))
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }))
+    await vi.waitFor(() => expect(current()).toBe('_autosave'))
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }))
+    await vi.waitFor(() => expect(current()).toBe('default'))
+
+    // Editable target and modified keys must not hijack ArrowDown/End.
+    filter.focus()
+    filter.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))
+    await flushUi()
+    expect(current()).toBe('default')
+    filter.blur()
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true, bubbles: true, cancelable: true }))
+    await flushUi()
+    expect(current()).toBe('default')
   })
 })

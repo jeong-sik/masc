@@ -10,16 +10,16 @@
  */
 
 import { html } from '../../lib/html'
-import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
-import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 
 const KBD_INTERACTIVE_ENTER_SELECTOR =
   'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'
 const KBD_NAV_CONTAINER_SELECTOR =
   '[role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], [role="dialog"], dialog[open], [aria-modal="true"]'
 
-function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
+function listNavDelta(event: KeyboardEvent): -1 | 1 | 'home' | 'end' | 'enter' | null {
   if (event.defaultPrevented || isImeComposing(event)) return null
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null
   if (isEditableTarget(event.target)) return null
@@ -29,6 +29,8 @@ function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
   if (event.target instanceof Element && event.target.closest(KBD_NAV_CONTAINER_SELECTOR)) return null
   if (event.code === 'KeyJ' || event.key === 'ArrowDown') return 1
   if (event.code === 'KeyK' || event.key === 'ArrowUp') return -1
+  if (event.key === 'Home') return 'home'
+  if (event.key === 'End') return 'end'
   if (event.key === 'Enter') {
     if (event.target instanceof Element && event.target.closest(KBD_INTERACTIVE_ENTER_SELECTOR)) return null
     return 'enter'
@@ -146,9 +148,13 @@ export function ReposTab(props: WorkspaceViewProps) {
         btn.click()
         return
       }
-      const nextIdx = currentIdx < 0
+      const nextIdx = action === 'home'
         ? 0
-        : Math.max(0, Math.min(rowBtns.length - 1, currentIdx + action))
+        : action === 'end'
+          ? rowBtns.length - 1
+          : currentIdx < 0
+            ? 0
+            : Math.max(0, Math.min(rowBtns.length - 1, currentIdx + action))
       event.preventDefault()
       kbdCursorRef.current = nextIdx
       rowBtns.forEach((btn, idx) => {
@@ -360,6 +366,17 @@ export function ReposTab(props: WorkspaceViewProps) {
             onInput=${(e: SyntheticEvent) => {
               kbdCursorRef.current = null
               setQuery((e.currentTarget as HTMLInputElement).value)
+            }}
+            onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
+              if (!isDismissEscape(e)) return
+              e.preventDefault()
+              e.stopPropagation()
+              if (query !== '') {
+                kbdCursorRef.current = null
+                setQuery('')
+              } else {
+                e.currentTarget.blur()
+              }
             }}
             style=${{ flex: '0 1 20rem', minWidth: 0 }}
           />

@@ -30,16 +30,16 @@
  */
 
 import { html } from '../../lib/html'
-import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
-import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 
 const KBD_INTERACTIVE_ENTER_SELECTOR =
   'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'
 const KBD_NAV_CONTAINER_SELECTOR =
   '[role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], [role="dialog"], dialog[open], [aria-modal="true"]'
 
-function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
+function listNavDelta(event: KeyboardEvent): -1 | 1 | 'home' | 'end' | 'enter' | null {
   if (event.defaultPrevented || isImeComposing(event)) return null
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null
   if (isEditableTarget(event.target)) return null
@@ -49,6 +49,8 @@ function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
   if (event.target instanceof Element && event.target.closest(KBD_NAV_CONTAINER_SELECTOR)) return null
   if (event.code === 'KeyJ' || event.key === 'ArrowDown') return 1
   if (event.code === 'KeyK' || event.key === 'ArrowUp') return -1
+  if (event.key === 'Home') return 'home'
+  if (event.key === 'End') return 'end'
   if (event.key === 'Enter') {
     if (event.target instanceof Element && event.target.closest(KBD_INTERACTIVE_ENTER_SELECTOR)) return null
     return 'enter'
@@ -254,6 +256,13 @@ function matchesSearch(entry: PromptEntry, needle: string): boolean {
   return entry.key.toLowerCase().includes(needle) || entry.description.toLowerCase().includes(needle)
 }
 
+function needsPromptAttention(entry: PromptEntry, drafts: ReadonlyMap<string, string>): boolean {
+  return entry.authoring_issues.length > 0
+    || entry.override_default_moved
+    || entry.source === 'missing'
+    || drafts.has(entry.key)
+}
+
 
 export function PromptsTab(_props: WorkspaceViewProps) {
   const session = authSession.value
@@ -265,6 +274,7 @@ export function PromptsTab(_props: WorkspaceViewProps) {
   const [category, setCategory] = useState('')
   const [withFragments, setWithFragments] = useState(false)
   const [onlyOverrides, setOnlyOverrides] = useState(false)
+  const [onlyAttention, setOnlyAttention] = useState(false)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [kbdCursorIndex, setKbdCursorIndex] = useState<number | null>(null)
   const kbdCursorRef = useRef<number | null>(null)
@@ -285,6 +295,10 @@ export function PromptsTab(_props: WorkspaceViewProps) {
 
 
   const catalog = catalogObs.kind === 'value' ? catalogObs.data : null
+  const attentionCount = useMemo(
+    () => (catalog === null ? 0 : catalog.prompts.filter(p => needsPromptAttention(p, drafts)).length),
+    [catalog, drafts],
+  )
   const categories = useMemo(
     () => (catalog === null ? [] : [...new Set(catalog.prompts.map(p => p.category))].sort()),
     [catalog],
@@ -293,11 +307,12 @@ export function PromptsTab(_props: WorkspaceViewProps) {
     if (catalog === null) return []
     const needle = search.trim().toLowerCase()
     return catalog.prompts.filter(p =>
-      (withFragments || p.operator_surface === 'primary')
+      (onlyAttention || withFragments || p.operator_surface === 'primary')
+      && (!onlyAttention || needsPromptAttention(p, drafts))
       && (category === '' || p.category === category)
       && (!onlyOverrides || p.source === 'override')
       && matchesSearch(p, needle))
-  }, [catalog, search, category, withFragments, onlyOverrides])
+  }, [catalog, search, category, withFragments, onlyOverrides, onlyAttention, drafts])
   const selected = catalog?.prompts.find(p => p.key === selectedKey) ?? null
   rowsRef.current = rows
 
@@ -327,9 +342,13 @@ export function PromptsTab(_props: WorkspaceViewProps) {
         setSelectedKey(entry.key)
         return
       }
-      const nextIdx = currentIdx < 0
+      const nextIdx = action === 'home'
         ? 0
-        : Math.max(0, Math.min(items.length - 1, currentIdx + action))
+        : action === 'end'
+          ? items.length - 1
+          : currentIdx < 0
+            ? 0
+            : Math.max(0, Math.min(items.length - 1, currentIdx + action))
       event.preventDefault()
       setKbdCursorIndex(nextIdx)
       const rowBtn = rowBtns[nextIdx]
@@ -402,6 +421,16 @@ export function PromptsTab(_props: WorkspaceViewProps) {
           placeholder="키 / 설명 검색…"
           value=${search}
           onInput=${(e: SyntheticEvent) => setSearch((e.currentTarget as HTMLInputElement).value)}
+          onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
+            if (!isDismissEscape(e)) return
+            e.preventDefault()
+            e.stopPropagation()
+            if (search !== '') {
+              setSearch('')
+            } else {
+              e.currentTarget.blur()
+            }
+          }}
           style=${{ ...fieldStyle, flex: '1 1 12rem', minWidth: 0 }}
         />
         <select className="ap-select" aria-label="카테고리" value=${category} onChange=${(e: SyntheticEvent) => setCategory((e.currentTarget as HTMLSelectElement).value)}>
@@ -409,9 +438,19 @@ export function PromptsTab(_props: WorkspaceViewProps) {
           ${categories.map(c => html`<option key=${c} value=${c}>${c}</option>`)}
         </select>
       </div>
-      <div style=${{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap', fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
+      <div style=${{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap', alignItems: 'center', fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
         <label className="ap-touch-label"><input type="checkbox" checked=${withFragments} onChange=${() => setWithFragments(v => !v)} /> 조각까지 보기</label>
         <label className="ap-touch-label"><input type="checkbox" checked=${onlyOverrides} onChange=${() => setOnlyOverrides(v => !v)} /> override 만</label>
+        <button
+          type="button"
+          className="btn-ghost btn-compact"
+          data-testid="prompts-attention-only"
+          aria-pressed=${onlyAttention}
+          disabled=${attentionCount === 0 && !onlyAttention}
+          onClick=${() => setOnlyAttention(v => !v)}
+        >
+          주의 · 이슈 (${attentionCount})
+        </button>
       </div>
       ${catalogObs.kind === 'failed' && html`<div role="alert" className="ap-error">프롬프트 목록을 읽지 못했어요: ${catalogObs.error.message}</div>`}
       ${catalog !== null && catalog.held_back.length > 0 && html`
@@ -453,6 +492,8 @@ export function PromptsTab(_props: WorkspaceViewProps) {
                     width: '100%',
                     textAlign: 'left',
                     background: p.key === selectedKey ? 'var(--bg-4)' : undefined,
+                    outline: index === kbdCursorIndex && p.key !== selectedKey ? '1px solid var(--focus)' : undefined,
+                    outlineOffset: index === kbdCursorIndex && p.key !== selectedKey ? '-1px' : undefined,
                   }}
                 >
                   <span style=${{ display: 'flex', gap: 'var(--sp-1)', alignItems: 'center', flexWrap: 'wrap' }}>

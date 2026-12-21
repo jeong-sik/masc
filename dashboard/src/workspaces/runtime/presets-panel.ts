@@ -206,12 +206,22 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
         return
       }
       if (!isUnmodifiedKeyDown(event) || visiblePresets.length === 0) return
-      if (event.code !== 'KeyJ' && event.code !== 'KeyK') return
+      const inNavContainer = event.target instanceof Element
+        && event.target.closest('[role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], .vlist') !== null
+      const isDown = event.code === 'KeyJ' || (!inNavContainer && event.key === 'ArrowDown')
+      const isUp = event.code === 'KeyK' || (!inNavContainer && event.key === 'ArrowUp')
+      const isHome = !inNavContainer && event.key === 'Home'
+      const isEnd = !inNavContainer && event.key === 'End'
+      if (!isDown && !isUp && !isHome && !isEnd) return
       event.preventDefault()
       const currentIdx = selected === null ? -1 : visiblePresets.findIndex((p) => p.name === selected)
-      const nextIdx = event.code === 'KeyJ'
-        ? (currentIdx === -1 ? 0 : Math.min(visiblePresets.length - 1, currentIdx + 1))
-        : (currentIdx === -1 ? visiblePresets.length - 1 : Math.max(0, currentIdx - 1))
+      const nextIdx = isHome
+        ? 0
+        : isEnd
+          ? visiblePresets.length - 1
+          : isDown
+            ? (currentIdx === -1 ? 0 : Math.min(visiblePresets.length - 1, currentIdx + 1))
+            : (currentIdx === -1 ? visiblePresets.length - 1 : Math.max(0, currentIdx - 1))
       const nextPreset = visiblePresets[nextIdx]
       if (!nextPreset || nextPreset.name === selected) return
       setSelected(nextPreset.name)

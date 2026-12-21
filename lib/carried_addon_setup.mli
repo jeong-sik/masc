@@ -63,6 +63,10 @@ type outcome = {
           [Skip_host_packages] left them out. *)
   unread : Lane_addon_config.issue list;
       (** With [Declared], the declarations whose package choice was not read. *)
+  pruned : string list;
+      (** Sorted absolute paths of superseded carried package folders removed
+          after this run. Empty when any protection source cannot be read
+          completely (fail-closed). *)
 }
 
 type error =
@@ -91,3 +95,6 @@ val not_requested_line : Lane_addon_carried.id -> string
     written. *)
 
 val unread_line : Lane_addon_config.issue -> string
+
+val pruned_line : string -> string
+(** One line naming a superseded carried package folder that was removed. *)

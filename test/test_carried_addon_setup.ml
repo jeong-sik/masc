@@ -196,7 +196,7 @@ let declared_installs_what_the_declarations_name () =
   declare "broken.toml" "package = 1\n";
   match Setup.run ~base_path ~docker ~scope:Setup.Declared ~host_packages:Setup.Skip_host_packages with
   | Error error -> fail (Setup.error_message error)
-  | Ok { Setup.reports; unread; not_requested = _ } ->
+  | Ok { Setup.reports; unread; not_requested = _; pruned = _ } ->
       check (list string) "the container package a declaration names, and the four every install writes"
         (Carried.name Carried.Candle_appraiser :: every_install)
         (List.map (fun (report : Setup.report) -> Carried.name report.package) reports);
@@ -214,7 +214,7 @@ let declared_writes_the_worker_packages_with_no_declaration () =
   let written () =
     match Setup.run ~base_path ~docker ~scope:Setup.Declared ~host_packages:Setup.Skip_host_packages with
     | Error error -> fail (Setup.error_message error)
-    | Ok { Setup.reports; unread; not_requested } ->
+    | Ok { Setup.reports; unread; not_requested; pruned = _ } ->
         check int "nothing is unread" 0 (List.length unread);
         check (list string) "no DOS or MSX package is selected" [] (List.map Carried.name not_requested);
         List.iter (fun report -> ignore (installed report)) reports;
@@ -329,6 +329,136 @@ let operator_registration () = with_workspace (fun ~base_path ~docker:_ ~state -
   Unix.symlink executable command;
   refused (run executable wanted))
 
+let nested_dirs_and_files_keep_readable_permissions_under_restrictive_umask () =
+  with_workspace (fun ~base_path ~docker:_ ~state:_ ->
+  let prev_umask = Unix.umask 0o077 in
+  Fun.protect
+    ~finally:(fun () -> ignore (Unix.umask prev_umask : int))
+    (fun () ->
+       let packages = Config_dir_resolver.packages_dir ~base_path in
+       match Carried.install ~packages Carried.Operator_quiz with
+       | Error err -> fail (Carried.install_error_to_string Carried.Operator_quiz err)
+       | Ok (manifest_path, _) ->
+         let folder = Filename.dirname manifest_path in
+         let schemas_dir = Filename.concat folder "schemas" in
+         check int "package folder is 0o755" 0o755 (Unix.lstat folder).Unix.st_perm;
+         check int "nested schemas dir is 0o755" 0o755 (Unix.lstat schemas_dir).Unix.st_perm;
+         let rec check_tree dir =
+           Array.iter (fun name ->
+               let path = Filename.concat dir name in
+               let stat = Unix.lstat path in
+               match stat.Unix.st_kind with
+               | Unix.S_DIR ->
+                 check int ("dir mode 0o755: " ^ name) 0o755 stat.Unix.st_perm;
+                 check_tree path
+               | Unix.S_REG ->
+                 check int ("file mode 0o644: " ^ name) 0o644 stat.Unix.st_perm
+               | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
+                 fail ("unexpected non-regular entry in carried package: " ^ path))
+             (Sys.readdir dir)
+         in
+         check_tree folder))
+
+let prunes_superseded_carried_folders_and_fails_closed () =
+  with_workspace (fun ~base_path ~docker ~state:_ ->
+  let packages = Config_dir_resolver.packages_dir ~base_path in
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  let decl_dir = Lane_addon_config.directory ~config_root in
+  Fs_compat.mkdir_p packages;
+  Fs_compat.mkdir_p decl_dir;
+  Fs_compat.mkdir_p (Config_dir_resolver.keepers_dir_for_base_path ~base_path);
+  let old_quiz = Filename.concat packages "operator-quiz-0.3.1-8cc7dba8005c" in
+  let old_quiz_schemas = Filename.concat old_quiz "schemas" in
+  let old_quiz_schema = Filename.concat old_quiz_schemas "request.json" in
+  let old_quiz_manifest = Filename.concat old_quiz "lane.toml" in
+  let non_carried = Filename.concat packages "custom-addon-0.1.0-0123456789ab" in
+  let staged = Filename.concat packages ".operator-quiz-0.3.1-8cc7dba8005c.deadbeef.staged" in
+  let pinned_webhook = Filename.concat packages "webhook-0.1.0-111111111111" in
+  let active_camera = Filename.concat packages "camera-0.1.0-222222222222" in
+  let current_dos =
+    match Carried.folder ~packages Carried.Dos_machine_host with
+    | Ok path -> path
+    | Error detail -> fail detail
+  in
+  let current_quiz =
+    match Carried.folder ~packages Carried.Operator_quiz with
+    | Ok path -> path
+    | Error detail -> fail detail
+  in
+  List.iter Fs_compat.mkdir_p
+    [ old_quiz_schemas; non_carried; staged; pinned_webhook; active_camera; current_dos ];
+  write old_quiz_manifest "id = \"operator-quiz\"\n";
+  write old_quiz_schema "{}";
+  write (Filename.concat pinned_webhook "lane.toml") "id = \"webhook\"\n";
+  write (Filename.concat decl_dir "pinned.toml")
+    "id = \"pinned\"\nrun_id = \"r\"\nmanifest_path = \"../../packages/webhook-0.1.0-111111111111/lane.toml\"\n[binding]\nsources = []\n";
+  let masc_dir = Common.masc_dir_from_base_path ~base_path in
+  let store = Lane_addon_store.create ~root:(Lane_addon_store.directory ~masc_dir) in
+  let save_camera_binding phase =
+    let binding =
+      `Assoc
+        [ "instance_id", `String "camera-inst"
+        ; "observation_seq", `Int 0
+        ; "phase", Lane_addon_types.phase_to_json phase
+        ; "package", `Assoc [ "directory", `String active_camera ]
+        ]
+    in
+    match Lane_addon_store.save_binding store ~instance_id:"camera-inst" binding with
+    | Ok () -> ()
+    | Error detail -> fail detail
+  in
+  save_camera_binding Lane_addon_types.Attached;
+  Unix.chmod old_quiz_manifest 0o444;
+  Unix.chmod old_quiz_schema 0o444;
+  Unix.chmod old_quiz_schemas 0o555;
+  Unix.chmod old_quiz 0o555;
+  Fun.protect
+    ~finally:(fun () ->
+      List.iter (fun path -> if Sys.file_exists path then Unix.chmod path 0o755)
+        [ old_quiz; old_quiz_schemas ])
+    (fun () ->
+       let run_declared () =
+         match Setup.run ~base_path ~docker ~scope:Setup.Declared ~host_packages:Setup.Skip_host_packages with
+         | Ok outcome -> outcome
+         | Error error -> fail (Setup.error_message error)
+       in
+       let first = run_declared () in
+       check (list string) "only superseded read-only operator-quiz is pruned" [ old_quiz ] first.Setup.pruned;
+       check bool "old read-only operator-quiz removed" false (Sys.file_exists old_quiz);
+       check bool "current operator-quiz kept" true (Sys.file_exists current_quiz);
+       check bool "current dos-machine-host kept even when skipped" true (Sys.file_exists current_dos);
+       check bool "non-carried folder kept" true (Sys.file_exists non_carried);
+       check bool "staged dir kept" true (Sys.file_exists staged);
+       check bool "manifest_path-referenced superseded folder kept" true (Sys.file_exists pinned_webhook);
+       check bool "active binding superseded folder kept" true (Sys.file_exists active_camera);
+       save_camera_binding Lane_addon_types.Detached;
+       let second = run_declared () in
+       check (list string) "detached binding superseded folder is pruned" [ active_camera ] second.Setup.pruned;
+       check bool "detached camera folder removed" false (Sys.file_exists active_camera);
+       check bool "manifest_path-referenced folder still kept" true (Sys.file_exists pinned_webhook);
+       check bool "non-carried folder still kept" true (Sys.file_exists non_carried);
+       let pending_signal = Filename.concat packages "signal-triggers-0.1.0-333333333333" in
+       Fs_compat.mkdir_p pending_signal;
+       let bindings_dir =
+         Filename.concat (Lane_addon_store.directory ~masc_dir) Lane_addon_store.bindings_directory
+       in
+       Fs_compat.mkdir_p bindings_dir;
+       let corrupt_binding = Filename.concat bindings_dir "corrupt.json" in
+       write corrupt_binding "{not-json";
+       let corrupt_binding_run = run_declared () in
+       check (list string) "corrupt binding fails closed" [] corrupt_binding_run.Setup.pruned;
+       check bool "signal folder preserved on corrupt binding" true (Sys.file_exists pending_signal);
+       Sys.remove corrupt_binding;
+       let corrupt_toml = Filename.concat decl_dir "corrupt.toml" in
+       write corrupt_toml "[[[ invalid";
+       let corrupt_toml_run = run_declared () in
+       check (list string) "broken TOML declaration fails closed" [] corrupt_toml_run.Setup.pruned;
+       check bool "signal folder preserved on broken TOML" true (Sys.file_exists pending_signal);
+       Sys.remove corrupt_toml;
+       let repaired_run = run_declared () in
+       check (list string) "repaired metadata allows pruning superseded signal folder"
+         [ pending_signal ] repaired_run.Setup.pruned;
+       check bool "signal folder removed after repair" false (Sys.file_exists pending_signal)))
 let () =
   run "Carried_addon_setup"
     [ ( "setup",
@@ -342,6 +472,10 @@ let () =
             declared_installs_what_the_declarations_name;
           test_case "declared writes the worker packages with no declaration" `Quick
             declared_writes_the_worker_packages_with_no_declaration;
+          test_case "nested dirs and files keep readable permissions under restrictive umask" `Quick
+            nested_dirs_and_files_keep_readable_permissions_under_restrictive_umask;
+          test_case "prunes superseded carried folders and fails closed" `Quick
+            prunes_superseded_carried_folders_and_fails_closed;
           test_case "a relative base path is refused" `Quick a_relative_base_path_is_refused;
           test_case "the installed binary refreshes its private registered workspace" `Quick
             operator_registration ] ) ]

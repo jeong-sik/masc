@@ -275,12 +275,42 @@ type install_error =
 
 (* Readable by the container's user, as the folders operators copied by hand. *)
 let folder_permissions = 0o755
+let file_permissions = 0o644
+
+let rec ensure_subdir ~root dir =
+  if String.equal dir root then ()
+  else
+    let parent = Filename.dirname dir in
+    if String.equal parent dir then ()
+    else
+      let within_root =
+        if String.equal root Filename.dir_sep
+        then String.starts_with ~prefix:Filename.dir_sep dir
+        else String.starts_with ~prefix:(root ^ Filename.dir_sep) dir
+      in
+      if not within_root then
+        raise (Sys_error (Printf.sprintf "carried package directory %s escapes %s" dir root))
+      else (
+        ensure_subdir ~root parent;
+        (match Unix.mkdir dir folder_permissions with
+         | () -> ()
+         | exception Unix.Unix_error (Unix.EEXIST, _, _) ->
+           let stat = Unix.lstat dir in
+           if stat.Unix.st_kind <> Unix.S_DIR then
+             raise (Sys_error (dir ^ " is not a directory")));
+        Unix.chmod dir folder_permissions)
 
 let write_files root files =
+  let root =
+    if String.length root > 1 && Filename.check_suffix root Filename.dir_sep
+    then String.sub root 0 (String.length root - 1)
+    else root
+  in
   List.iter (fun file ->
       let path = Filename.concat root file.path in
-      Fs_compat.mkdir_p (Filename.dirname path);
-      Out_channel.with_open_bin path (fun channel -> Out_channel.output_string channel file.contents))
+      ensure_subdir ~root (Filename.dirname path);
+      Out_channel.with_open_bin path (fun channel -> Out_channel.output_string channel file.contents);
+      Unix.chmod path file_permissions)
     files
 
 let leave_behind staged =
@@ -316,6 +346,7 @@ let install ~packages id =
           match
             Fs_compat.mkdir_p packages;
             Unix.mkdir staged folder_permissions;
+            Unix.chmod staged folder_permissions;
             write_files staged (package_files id);
             Unix.rename staged folder
           with

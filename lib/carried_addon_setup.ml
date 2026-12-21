@@ -25,6 +25,7 @@ type outcome = {
   reports : report list;
   not_requested : Lane_addon_carried.id list;
   unread : Lane_addon_config.issue list;
+  pruned : string list;
 }
 
 type error =
@@ -156,15 +157,319 @@ let selected ~base_path = function
     (List.filter (fun id -> written_by_every_install id || List.mem id declared) Lane_addon_carried.all,
      unread)
 
+let normalize_dir path =
+  if String.length path > 1 && Filename.check_suffix path Filename.dir_sep
+  then String.sub path 0 (String.length path - 1)
+  else path
+
+let collapse_lexical path =
+  let is_abs = String.length path > 0 && path.[0] = '/' in
+  let parts = String.split_on_char '/' path in
+  let stack =
+    List.fold_left
+      (fun acc seg ->
+         match seg with
+         | "" | "." -> acc
+         | ".." ->
+           (match acc with
+            | top :: rest when not (String.equal top "..") -> rest
+            | _ -> if is_abs then acc else ".." :: acc)
+         | seg -> seg :: acc)
+      []
+      parts
+    |> List.rev
+  in
+  if is_abs then "/" ^ String.concat "/" stack
+  else if stack = [] then "."
+  else String.concat "/" stack
+
+let realpath_opt path =
+  match Unix.realpath path with
+  | resolved -> Some (normalize_dir resolved)
+  | exception Unix.Unix_error _ -> None
+
+let with_realpath path =
+  let p = normalize_dir path in
+  match realpath_opt p with
+  | None -> [ p ]
+  | Some r -> if String.equal r p then [ p ] else [ p; r ]
+
+let path_is_equal_or_prefix ~dir path =
+  String.equal path dir || String.starts_with ~prefix:(dir ^ Filename.dir_sep) path
+
+let is_hex12 s =
+  String.length s = 12
+  && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) s
+
+let is_carried_package_folder_name entry =
+  entry <> "" && entry.[0] <> '.'
+  && not (String.contains entry '/')
+  && List.exists
+       (fun id ->
+          let prefix = Lane_addon_carried.name id ^ "-" in
+          if not (String.starts_with ~prefix entry) then false
+          else
+            let plen = String.length prefix in
+            let rest = String.sub entry plen (String.length entry - plen) in
+            match String.rindex_opt rest '-' with
+            | None -> false
+            | Some idx ->
+              let rev = String.sub rest 0 idx in
+              let hex = String.sub rest (idx + 1) (String.length rest - idx - 1) in
+              rev <> "" && is_hex12 hex)
+       Lane_addon_carried.all
+
+let read_toml_file_nofollow path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error _ -> None
+  | stat ->
+    (match stat.Unix.st_kind with
+     | Unix.S_REG ->
+       (try
+          let fd = Unix.openfile path [ Unix.O_RDONLY; Unix.O_NONBLOCK; Unix.O_CLOEXEC ] 0 in
+          let channel = Unix.in_channel_of_descr fd in
+          Fun.protect
+            ~finally:(fun () -> close_in_noerr channel)
+            (fun () ->
+               let fstat = Unix.fstat fd in
+               if fstat.Unix.st_kind <> Unix.S_REG
+                  || fstat.Unix.st_dev <> stat.Unix.st_dev
+                  || fstat.Unix.st_ino <> stat.Unix.st_ino
+               then None
+               else Some (In_channel.input_all channel))
+        with
+        | Unix.Unix_error _ | Sys_error _ | End_of_file -> None)
+     | Unix.S_DIR | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> None)
+
+let parse_toml_table bytes =
+  match Otoml.Parser.from_string_result bytes with
+  | Ok (Otoml.TomlTable fields) -> Some fields
+  | Ok
+      ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
+      | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+      | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlInlineTable _
+      | Otoml.TomlTableArray _ ) -> None
+  | Error _ -> None
+  | exception Otoml.Duplicate_key _ -> None
+
+let collect_current_folders ~packages =
+  let rec loop acc = function
+    | [] -> Some acc
+    | id :: rest ->
+      (match Lane_addon_carried.folder ~packages id with
+       | Error _ -> None
+       | Ok folder -> loop (with_realpath folder @ acc) rest)
+  in
+  loop [] Lane_addon_carried.all
+
+let collect_manifest_protected ~base_path =
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  let decl_dir = Lane_addon_config.directory ~config_root in
+  match Unix.lstat decl_dir with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Some ([], [])
+  | exception Unix.Unix_error _ -> None
+  | stat ->
+    (match stat.Unix.st_kind with
+     | Unix.S_DIR ->
+       (match Sys.readdir decl_dir with
+        | exception (Sys_error _ | Unix.Unix_error _) -> None
+        | entries ->
+          let rec loop dirs prefixes = function
+            | [] -> Some (dirs, prefixes)
+            | name :: rest ->
+              if not (Filename.check_suffix name ".toml") then loop dirs prefixes rest
+              else
+                let path = Filename.concat decl_dir name in
+                (match read_toml_file_nofollow path with
+                 | None -> None
+                 | Some bytes ->
+                   (match parse_toml_table bytes with
+                    | None -> None
+                    | Some fields ->
+                      (match List.assoc_opt "manifest_path" fields with
+                       | None -> loop dirs prefixes rest
+                       | Some (Otoml.TomlString raw_path) when String.trim raw_path <> "" ->
+                         let resolved =
+                           if Filename.is_relative raw_path
+                           then Filename.concat decl_dir raw_path
+                           else raw_path
+                         in
+                         let collapsed = collapse_lexical resolved in
+                         let real_dir =
+                           match realpath_opt resolved with
+                           | Some r -> [ Filename.dirname r ]
+                           | None -> []
+                         in
+                         let dirs =
+                           with_realpath (Filename.dirname resolved)
+                           @ with_realpath (Filename.dirname collapsed)
+                           @ real_dir @ dirs
+                         in
+                         let prefixes =
+                           with_realpath resolved @ with_realpath collapsed @ prefixes
+                         in
+                         loop dirs prefixes rest
+                       | Some _ -> None)))
+          in
+          loop [] [] (Array.to_list entries))
+     | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> None)
+
+let collect_binding_protected ~base_path =
+  let masc_dir = Common.masc_dir_from_base_path ~base_path in
+  let store = Lane_addon_store.create ~root:(Lane_addon_store.directory ~masc_dir) in
+  match Lane_addon_store.bindings store with
+  | Error _ -> None
+  | Ok records ->
+    let rec loop acc = function
+      | [] -> Some acc
+      | record :: rest ->
+        (match record with
+         | `Assoc fields ->
+           (match List.assoc_opt "phase" fields with
+            | None -> None
+            | Some phase_json ->
+              (match Lane_addon_types.phase_of_json phase_json with
+               | Error _ -> None
+               | Ok Lane_addon_types.Detached -> loop acc rest
+               | Ok
+                   ( Lane_addon_types.Attached
+                   | Lane_addon_types.Observing
+                   | Lane_addon_types.Failed _
+                   | Lane_addon_types.Detaching ) ->
+                 (match List.assoc_opt "package" fields with
+                  | Some (`Assoc pkg_fields) ->
+                    (match List.assoc_opt "directory" pkg_fields with
+                     | Some (`String dir) when String.trim dir <> "" ->
+                       loop (with_realpath dir @ with_realpath (collapse_lexical dir) @ acc) rest
+                     | None
+                     | Some
+                         ( `Null | `Bool _ | `Int _ | `Intlit _ | `Float _
+                         | `String _ | `Assoc _ | `List _ ) -> None)
+                  | None
+                  | Some
+                      ( `Null | `Bool _ | `Int _ | `Intlit _ | `Float _
+                      | `String _ | `List _ ) -> None)))
+         | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None)
+    in
+    loop [] records
+
+let rec validate_removable_subtree ~expected_uid path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error _ -> false
+  | stat when stat.Unix.st_uid <> expected_uid -> false
+  | stat ->
+    (match stat.Unix.st_kind with
+     | Unix.S_REG -> true
+     | Unix.S_DIR ->
+       (match Sys.readdir path with
+        | exception (Sys_error _ | Unix.Unix_error _) -> false
+        | entries ->
+          Array.for_all
+            (fun name -> validate_removable_subtree ~expected_uid (Filename.concat path name))
+            entries)
+     | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> false)
+
+let rec remove_validated_tree ~expected_uid path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> true
+  | exception Unix.Unix_error _ -> false
+  | stat when stat.Unix.st_uid <> expected_uid -> false
+  | stat ->
+    (match stat.Unix.st_kind with
+     | Unix.S_REG ->
+       (match Unix.unlink path with
+        | () -> true
+        | exception Unix.Unix_error (Unix.ENOENT, _, _) -> true
+        | exception Unix.Unix_error _ -> false)
+     | Unix.S_DIR ->
+       let writable = stat.Unix.st_perm lor 0o700 in
+       let chmod_ok =
+         if stat.Unix.st_perm = writable then true
+         else
+           (try Unix.chmod path writable; true
+            with Unix.Unix_error _ -> false)
+       in
+       if not chmod_ok then false
+       else
+         (match Sys.readdir path with
+          | exception (Sys_error _ | Unix.Unix_error _) -> false
+          | entries ->
+            let children_ok =
+              Array.for_all
+                (fun name -> remove_validated_tree ~expected_uid (Filename.concat path name))
+                entries
+            in
+            if not children_ok then false
+            else
+              (match Unix.rmdir path with
+               | () -> true
+               | exception Unix.Unix_error (Unix.ENOENT, _, _) -> true
+               | exception Unix.Unix_error _ -> false))
+     | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> false)
+
+let prune_superseded_carried_packages ~base_path ~packages =
+  let packages = normalize_dir packages in
+  match Unix.lstat packages with
+  | exception Unix.Unix_error _ -> []
+  | stat ->
+    (match stat.Unix.st_kind with
+     | Unix.S_DIR ->
+       (match
+          collect_current_folders ~packages,
+          collect_manifest_protected ~base_path,
+          collect_binding_protected ~base_path
+        with
+        | Some current_dirs, Some (manifest_dirs, manifest_paths), Some binding_dirs ->
+          let protected_dirs = current_dirs @ manifest_dirs in
+          let protected_prefixes = manifest_paths @ binding_dirs in
+          (match Sys.readdir packages with
+           | exception (Sys_error _ | Unix.Unix_error _) -> []
+           | entries ->
+             let expected_uid = Unix.geteuid () in
+             Array.fold_left
+               (fun removed entry ->
+                  if not (is_carried_package_folder_name entry) then removed
+                  else
+                    let cand_path = Filename.concat packages entry in
+                    match Unix.lstat cand_path with
+                    | exception Unix.Unix_error _ -> removed
+                    | cstat ->
+                      (match cstat.Unix.st_kind with
+                       | Unix.S_DIR when cstat.Unix.st_uid = expected_uid ->
+                         let cand_variants = with_realpath cand_path in
+                         let protected =
+                           List.exists
+                             (fun cv -> List.exists (String.equal cv) protected_dirs)
+                             cand_variants
+                           || List.exists
+                                (fun cv ->
+                                   List.exists
+                                     (fun target -> path_is_equal_or_prefix ~dir:cv target)
+                                     protected_prefixes)
+                                cand_variants
+                         in
+                         if protected then removed
+                         else if validate_removable_subtree ~expected_uid cand_path
+                                 && remove_validated_tree ~expected_uid cand_path
+                         then cand_path :: removed
+                         else removed
+                       | Unix.S_DIR | Unix.S_REG | Unix.S_LNK | Unix.S_CHR
+                       | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> removed))
+               []
+               entries
+             |> List.sort String.compare)
+        | None, _, _ | _, None, _ | _, _, None -> [])
+     | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> [])
+
 let run ~base_path ~docker ~scope ~host_packages =
   if Filename.is_relative base_path then Error (Base_path_not_absolute base_path)
   else
     let chosen, unread = selected ~base_path scope in
     let skipped, written = List.partition (not_requested ~host_packages) chosen in
     let packages = Config_dir_resolver.packages_dir ~base_path in
-    Ok { reports = List.map (fun id -> { package = id; result = install ~docker ~packages id }) written;
-         not_requested = skipped;
-         unread }
+    let reports = List.map (fun id -> { package = id; result = install ~docker ~packages id }) written in
+    let pruned = prune_superseded_carried_packages ~base_path ~packages in
+    Ok { reports; not_requested = skipped; unread; pruned }
 
 let error_message = function
   | Base_path_not_absolute path -> "the base path is not absolute: " ^ path
@@ -279,3 +584,6 @@ let not_requested_line id =
 
 let unread_line (issue : Lane_addon_config.issue) =
   Printf.sprintf "%s was not read: %s" issue.source_path issue.message
+
+let pruned_line path =
+  Printf.sprintf "pruned superseded carried package: %s" path

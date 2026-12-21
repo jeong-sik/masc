@@ -117,6 +117,8 @@ sibling_targets(rt):
       label   = rt.provider.id ^ "." ^ model
 ```
 
+- 행은 runtime 의 wire kind 로 닿을 수 있어야 한다. 행의 `kind` 나 `identity_kinds` 에 그 kind 가 있어야 한다. sibling 요청은 원래 runtime 의 kind 와 인증 헤더를 그대로 쓰기 때문이다. 같은 `api.z.ai` 의 Anthropic wire endpoint(`/api/anthropic`)나 Gemini host 의 OpenAI 호환 endpoint(`/v1beta/openai`)는 이 조건으로 빠진다. Z.AI 이미지 행 둘은 `identity_kinds = ["glm", "openai_compat"]` 를 선언한다. 지금 운영의 `glm-coding` 이 OpenAI 호환 wire 로 Z.AI 이미지를 부르기 때문이다.
+- Codex·ACP in-turn 계약(`In_turn_codex_item`, `In_turn_acp_chunk`)은 그 host 안의 기능이라 HTTP sibling 이 되지 않는다.
 - HTTPS origin 은 scheme, 정규화한 host, 유효 포트로 비교한다. 이 비교는 카탈로그 후보를 찾는다. 자격 증명은 원래 runtime 의 설정에 묶고, 카탈로그 행의 base URL 로 옮기지 않는다.
 - 요청 경로 규칙은 둘이다. runtime base 에 경로가 있으면 카탈로그 행의 `request_path` 를 그대로 쓴다. runtime base 에 경로가 없으면 카탈로그 행 base 의 경로와 `request_path` 를 합친다. 원래 runtime base URL 에 이 경로를 한 번 붙인다. 이 규칙이 §1.4 의 `/v1` 누락을 고친다.
 - Z.AI coding endpoint(`/api/coding/paas/v4`)는 경로가 있으므로 `/images/generations` 를 붙인다. 지금 코드가 만드는 URL 과 같다. 별도 매핑 칸은 두지 않는다.

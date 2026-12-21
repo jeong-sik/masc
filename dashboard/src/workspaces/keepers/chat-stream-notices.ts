@@ -28,11 +28,11 @@ export function acceptedReplyState(state: string): { readonly delivery: ChatDeli
     case 'Succeeded':
       return { delivery: 'Delivered', detail: null }
     case 'Failed':
-      return { delivery: 'Failed', detail: '작업이 실패로 끝났어요.' }
+      return { delivery: 'Failed', detail: '작업이 실패로 끝났습니다.' }
     case 'Cancelled':
-      return { delivery: 'Failed', detail: '작업이 취소됐어요.' }
+      return { delivery: 'Failed', detail: '작업이 취소되었습니다.' }
     default:
-      return { delivery: 'Failed', detail: `알 수 없는 상태예요: ${state}` }
+      return { delivery: 'Failed', detail: `알 수 없는 상태입니다: ${state}` }
   }
 }
 

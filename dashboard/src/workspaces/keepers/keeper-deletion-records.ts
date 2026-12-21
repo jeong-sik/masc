@@ -79,7 +79,7 @@ export function KeeperDeletionRecords({ revision }: KeeperDeletionRecordsProps) 
     setRetrying(null)
     if (!isEpochCurrent(startEpoch)) return
     if (result.ok) {
-      pushShellToast(`${operation.keeperName}: 남은 정리를 다시 시작했어요.`, 'success')
+      pushShellToast(`${operation.keeperName}: 남은 정리를 다시 시작했습니다.`, 'success')
     } else {
       pushShellToast(`${operation.keeperName}: 정리 재시도 실패 · ${result.error.message}`, 'error')
     }
@@ -108,11 +108,11 @@ export function KeeperDeletionRecords({ revision }: KeeperDeletionRecordsProps) 
           </div>
         `}
         ${inventory?.configurationErrors.map((error, index) => html`
-          <div className="ap-error" role="alert" key=${`configuration:${index}`}>설정 삭제 기록을 읽지 못했어요: ${error}</div>
+          <div className="ap-error" role="alert" key=${`configuration:${index}`}>설정 삭제 기록을 읽지 못했습니다: ${error}</div>
         `)}
         ${inventory?.errors.map((row) => html`
           <div className="ap-error" role="alert" key=${`error:${row.operationId}`} title=${row.operationId}>
-            ${row.keeperName}: 삭제 기록을 읽지 못했어요. ${row.error}
+            ${row.keeperName}: 삭제 기록을 읽지 못했습니다. ${row.error}
           </div>
         `)}
         ${inventory && inventory.operations.length > 0 && html`

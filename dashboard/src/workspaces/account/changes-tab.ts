@@ -189,7 +189,7 @@ export function ChangesTab(): ReactElement {
       ${loading
         ? html`<p className="ap-muted">활동 기록을 불러오는 중…</p>`
         : changes.length === 0
-          ? (error || !loadedOnce ? null : html`<p className="ap-muted">접근을 바꾼 기록이 아직 없어요.</p>`)
+          ? (error || !loadedOnce ? null : html`<p className="ap-muted">접근을 바꾼 기록이 아직 없습니다.</p>`)
           : filteredChanges.length === 0
             ? html`<p className="ap-muted">검색 조건에 맞는 활동 기록이 없습니다.</p>`
             : html`
@@ -210,7 +210,7 @@ export function ChangesTab(): ReactElement {
         </button>
       `}
       ${!loading && older && !more && html`
-        <p className="ap-muted" data-testid="account-changes-older">이보다 오래된 기록은 서버의 authz.jsonl 에 있어요</p>
+        <p className="ap-muted" data-testid="account-changes-older">이보다 오래된 기록은 서버의 authz.jsonl 에 있습니다</p>
       `}
       ${!loading && head !== null && html`
         <p className="ap-muted mono" data-testid="account-changes-head">기록 머리 #${head.seq} · ${head.hash}</p>

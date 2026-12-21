@@ -965,7 +965,7 @@ export function DiscordConnectorSection({
         `}
 
         <p className="conn-desc">
-          Discord 봇이 초대된 서버와 채널 목록을 자동으로 읽어옵니다. 긴 숫자 ID를 외우지 않고 이름으로 검색해 Keeper를 연결할 수 있어요.
+          Discord 봇이 초대된 서버와 채널 목록을 자동으로 읽어옵니다. 긴 숫자 ID를 외우지 않고 이름으로 검색해 Keeper를 연결할 수 있습니다.
         </p>
 
         ${extraRowError !== '' && html`
@@ -1119,7 +1119,7 @@ export function DiscordConnectorSection({
 
         <details className="ap-disclosure" data-testid="discord-setup-checklist">
           <summary className="ap-disclosure-trigger">
-            <span>Discord 봇이 안 보이나요? Agent 필수 권한·초대 URL 체크리스트</span>
+            <span>Discord 봇이 보이지 않습니까? Agent 필수 권한·초대 URL 체크리스트</span>
             <span className="conn-muted" aria-hidden="true">펼치기 ▾</span>
           </summary>
           <div className="ap-disclosure-body">
@@ -1359,7 +1359,7 @@ export function DiscordConnectorSection({
                             setTargetId((e.currentTarget as HTMLInputElement).value)
                           }
                         />
-                        <small>Discord 개발자 모드를 켜고 ${scopeWord} 우클릭 → ID 복사로 확인할 수 있어요.</small>
+                        <small>Discord 개발자 모드를 켜고 ${scopeWord} 우클릭 → ID 복사로 확인할 수 있습니다.</small>
                       `
                     : html`
                         <input
@@ -1428,7 +1428,7 @@ export function DiscordConnectorSection({
                           <div className="conn-row-actions">
                             ${activeDirectory.mappings.length === 0 && html`
                               <span className="conn-muted">
-                                읽어온 ${scopeWord} 목록이 없습니다. [ID 직접 입력]으로 숫자 ID를 입력할 수 있어요.
+                                읽어온 ${scopeWord} 목록이 없습니다. [ID 직접 입력]으로 숫자 ID를 입력할 수 있습니다.
                               </span>
                             `}
                             <button

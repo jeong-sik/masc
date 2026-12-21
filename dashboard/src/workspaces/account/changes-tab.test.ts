@@ -26,8 +26,8 @@ function urlOf(input: RequestInfo | URL): string {
   return typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
 }
 
-const EMPTY_TEXT = '접근을 바꾼 기록이 아직 없어요.'
-const OLDER_TEXT = '이보다 오래된 기록은 서버의 authz.jsonl 에 있어요'
+const EMPTY_TEXT = '접근을 바꾼 기록이 아직 없습니다.'
+const OLDER_TEXT = '이보다 오래된 기록은 서버의 authz.jsonl 에 있습니다'
 
 describe('Account → Activity Log tab', () => {
   let container: HTMLDivElement

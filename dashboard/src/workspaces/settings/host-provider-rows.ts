@@ -153,7 +153,7 @@ export function HostProviderRows(props: HostProviderRowsProps): ReactElement {
         <h4 id=${declaredHeading} className="set-provider-group">
           runtime.toml 에 선언된 제공자 ${count(declared.length, declaredAll.length)}개${declaredOff > 0 && ` · 비활성 ${declaredOff}개`}
         </h4>
-        ${list(declared, searching ? '찾는 제공자가 없어요.' : '선언된 제공자가 없어요.')}
+        ${list(declared, searching ? '찾는 제공자가 없습니다.' : '선언된 제공자가 없습니다.')}
       </section>
       ${availableAll.length > 0 && (searching
         ? html`
@@ -161,7 +161,7 @@ export function HostProviderRows(props: HostProviderRowsProps): ReactElement {
             <h4 id=${availableHeading} className="set-provider-group">
               더 연결할 수 있는 제공자 ${count(available.length, availableAll.length)}개
             </h4>
-            ${list(available, '찾는 제공자가 없어요.')}
+            ${list(available, '찾는 제공자가 없습니다.')}
           </section>
         `
         : html`

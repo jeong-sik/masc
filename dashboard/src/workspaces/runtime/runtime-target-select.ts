@@ -38,12 +38,12 @@ export const NO_RUNTIME_ASSIGNMENT_LABEL = '배정 없음 (기본 라우트)'
 
 /** Said while a field shows runtime standing from an earlier read because the
  *  latest read failed. */
-export const RUNTIME_REFRESH_FAILED_NOTICE = '런타임 상태를 새로 읽지 못해 이전에 읽은 상태로 보여요.'
+export const RUNTIME_REFRESH_FAILED_NOTICE = '런타임 상태를 새로 읽지 못해 이전에 읽은 상태로 보입니다.'
 
 /** Said when no lane or runtime is known to answer, so the select offers
  *  nothing to pick. The server keeps answers in process memory, so this is
  *  what a field shows after a restart until a runtime is called. */
-export const NOTHING_ANSWERED_NOTICE = '아직 응답이 확인된 레인·런타임이 없어요. Keeper 가 한 번 부르면 여기에 나와요.'
+export const NOTHING_ANSWERED_NOTICE = '아직 응답이 확인된 레인·런타임이 없습니다. Keeper 가 한 번 부르면 여기에 나옵니다.'
 
 export type RuntimeControlLabel = Pick<HTMLAttributes<HTMLElement>, 'id' | 'aria-labelledby' | 'aria-describedby' | 'aria-invalid'>
 
@@ -86,7 +86,7 @@ export function RuntimeTargetSelect(props: RuntimeTargetSelectProps) {
   )
   const notice =
     resolved.kind === 'failed'
-      ? '런타임 상태를 읽지 못해 상태 없이 보여요.'
+      ? '런타임 상태를 읽지 못해 상태 없이 보입니다.'
       : resolved.kind === 'value' && resolved.refreshError !== undefined
         ? RUNTIME_REFRESH_FAILED_NOTICE
         : offer !== null && offer.lanes.length === 0 && offer.runtimes.length === 0

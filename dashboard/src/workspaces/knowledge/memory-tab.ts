@@ -1476,7 +1476,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
         <p className="kn-notice" role="status" data-testid="world-memory-link-unavailable">
           ${linkedKind === 'keeper'
             ? '이 Keeper의 공개 월드 메모리 기여가 없습니다.'
-            : '현재 공개 월드 메모리에서 링크의 기억을 찾을 수 없어요.'}
+            : '현재 공개 월드 메모리에서 링크의 기억을 찾을 수 없습니다.'}
         </p>
       `}
 

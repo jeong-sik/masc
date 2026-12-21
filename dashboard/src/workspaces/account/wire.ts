@@ -663,11 +663,11 @@ function sortUniqueAscii(items: readonly string[]): readonly string[] {
 export function serializePermissionSetDraft(draft: PermissionSetDraft): PermissionSetWirePayload {
   const name = draft.name.trim()
   if (name.length === 0) throw new Error('권한 묶음 이름을 입력해 주세요.')
-  if (hasAsciiControlChar(name)) throw new Error('권한 묶음 이름에는 제어 문자를 넣을 수 없어요.')
+  if (hasAsciiControlChar(name)) throw new Error('권한 묶음 이름에는 제어 문자를 넣을 수 없습니다.')
 
   const seenPerms = new Set<PermissionName>()
   for (const raw of draft.permissions) {
-    if (!PERMISSION_ORDER.has(raw)) throw new Error(`알 수 없는 권한 이름이에요: ${raw}`)
+    if (!PERMISSION_ORDER.has(raw)) throw new Error(`알 수 없는 권한 이름입니다: ${raw}`)
     seenPerms.add(raw as PermissionName)
   }
   const permissions = [...seenPerms].sort(
@@ -681,7 +681,7 @@ export function serializePermissionSetDraft(draft: PermissionSetDraft): Permissi
     const cleaned = draft.runtimes.map((item) => item.trim()).filter((item) => item.length > 0)
     for (const id of cleaned) {
       if (id === '.' || id === '..' || !SAFE_AUTHZ_ID_RE.test(id)) {
-        throw new Error(`유효하지 않은 Runtime ID예요: ${id}`)
+        throw new Error(`유효하지 않은 Runtime ID입니다: ${id}`)
       }
     }
     runtimes = sortUniqueAscii(cleaned)
@@ -693,7 +693,7 @@ export function serializePermissionSetDraft(draft: PermissionSetDraft): Permissi
   } else {
     for (const effect of draft.allowedEffects) {
       if (!KNOWN_EFFECTS.has(effect)) {
-        throw new Error(`알 수 없는 Effect예요: ${effect}`)
+        throw new Error(`알 수 없는 Effect입니다: ${effect}`)
       }
     }
     allowedEffects = sortUniqueAscii(draft.allowedEffects)

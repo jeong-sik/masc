@@ -33,9 +33,9 @@ export type PromptWriteEnd = Exclude<PromptWrite, { readonly kind: 'sending' }>
 export function writeEndText(end: PromptWriteEnd): string {
   switch (end.kind) {
     case 'refused':
-      return `${end.action === 'set' ? '저장하지' : 'override 를 지우지'} 못했어요: ${end.why}`
+      return `${end.action === 'set' ? '저장하지' : 'override 를 지우지'} 못했습니다: ${end.why}`
     case 'unknown':
-      return `결과를 알 수 없어요 (${end.why}).`
+      return `결과를 알 수 없습니다 (${end.why}).`
   }
 }
 
@@ -43,19 +43,19 @@ function curatorRefreshNote(refresh: CuratorRefresh | null): string | null {
   if (refresh === null) return null
   switch (refresh.status) {
     case 'queued':
-      return 'Workspace Memory 큐레이터가 새 텍스트로 다시 읽도록 대기열에 넣었어요.'
+      return 'Workspace Memory 큐레이터가 새 텍스트로 다시 읽도록 대기열에 넣었습니다.'
     case 'no_owner':
-      return 'Workspace Memory 큐레이터를 맡은 Keeper 가 없어서 다시 읽기를 넣지 않았어요.'
+      return 'Workspace Memory 큐레이터를 맡은 Keeper 가 없어서 다시 읽기를 넣지 않았습니다.'
     case 'unavailable':
-      return `Workspace Memory 큐레이터 다시 읽기를 넣지 못했어요: ${refresh.detail}`
+      return `Workspace Memory 큐레이터 다시 읽기를 넣지 못했습니다: ${refresh.detail}`
   }
 }
 
 /** What the operator reads about a request the server applied. */
 export function appliedToast(request: PromptOverrideRequest, applied: OverrideApplied): string {
   const head = request.action === 'set'
-    ? `${applied.key} override 를 저장했어요.`
-    : `${applied.key} override 를 지웠어요. 지금은 ${applied.source} 텍스트를 써요.`
+    ? `${applied.key} override 를 저장했습니다.`
+    : `${applied.key} override 를 지웠습니다. 지금은 ${applied.source} 텍스트를 씁니다.`
   const curator = curatorRefreshNote(applied.curator_refresh)
   return curator === null ? head : `${head} ${curator}`
 }
@@ -73,7 +73,7 @@ sessionEpoch.subscribe(epoch => {
   const before = edits.peek()
   if (before.epoch === epoch) return
   if ([...before.writes.values()].some(w => w.kind === 'sending')) {
-    pushShellToast('세션이 바뀌어서 보내던 프롬프트 요청의 결과를 확인하지 못했어요. 목록을 다시 확인해 주세요.', 'warning')
+    pushShellToast('세션이 바뀌어서 보내던 프롬프트 요청의 결과를 확인하지 못했습니다. 목록을 다시 확인해 주세요.', 'warning')
   }
   edits.value = emptyEdits(epoch)
 })

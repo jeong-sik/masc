@@ -129,7 +129,7 @@ describe('HostProviderRows', () => {
     const view = draw()
     search(view, 'MIS')
     expect(view.getByTestId('host-provider-declared').querySelector('h4')!.textContent?.trim()).toBe('runtime.toml 에 선언된 제공자 0/3개')
-    expect(view.getByTestId('host-provider-declared').textContent).toContain('찾는 제공자가 없어요.')
+    expect(view.getByTestId('host-provider-declared').textContent).toContain('찾는 제공자가 없습니다.')
     expect(view.queryByTestId('host-provider-available')).toBeNull()
     const found = view.getByTestId('host-provider-available-found')
     expect(found.textContent).toContain('더 연결할 수 있는 제공자 1/2개')

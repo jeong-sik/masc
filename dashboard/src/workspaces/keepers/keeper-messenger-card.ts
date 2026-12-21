@@ -189,8 +189,8 @@ export function KeeperMessengerCard({ keeperName, routeSection }: KeeperMessenge
               <div className="kp-empty kp-messenger-empty" data-testid="keeper-messenger-empty">
                 <p>
                   ${canAdmin
-                    ? '아직 연결된 메신저가 없습니다. Slack 전용 봇이나 Discord 채널을 연결하면 채팅방에서 바로 대화할 수 있어요.'
-                    : '아직 연결된 메신저가 없습니다. 메신저 연결 추가·변경은 관리자가 설정할 수 있어요.'}
+                    ? '아직 연결된 메신저가 없습니다. Slack 전용 봇이나 Discord 채널을 연결하면 채팅방에서 바로 대화할 수 있습니다.'
+                    : '아직 연결된 메신저가 없습니다. 메신저 연결 추가·변경은 관리자가 설정할 수 있습니다.'}
                 </p>
                 <a className="btn-ghost btn-sm" href=${allConnectorsHref}>
                   ${canAdmin ? '메신저 연결하러 가기 →' : '커넥터 상태 보기 →'}

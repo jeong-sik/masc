@@ -286,7 +286,7 @@ describe('Runtime → Prompts', () => {
     await flushUi()
     await type('<world>maybe</world>')
     click('[data-testid="prompt-save"]')
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="prompt-refusal"]')?.textContent).toContain('결과를 알 수 없어요'))
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="prompt-refusal"]')?.textContent).toContain('결과를 알 수 없습니다'))
     expect(server.catalogReads()).toBe(2)
     expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('<world>maybe</world>')
   })
@@ -361,7 +361,7 @@ describe('Runtime → Prompts', () => {
     click('[data-testid="prompts-held-back-clear"]')
     await vi.waitFor(() => expect(lastToast()?.message).toContain('SERVER-REASON'))
     expect(lastToast()?.tone).toBe('error')
-    expect(lastToast()?.message).toContain('override 를 지우지 못했어요')
+    expect(lastToast()?.message).toContain('override 를 지우지 못했습니다')
   })
 
   it('tells an unknown outcome in a toast when the catalog cannot be read again either', async () => {
@@ -383,9 +383,9 @@ describe('Runtime → Prompts', () => {
     await flushUi()
     await type('<world>maybe</world>')
     click('[data-testid="prompt-save"]')
-    await vi.waitFor(() => expect(lastToast()?.message).toContain('결과를 알 수 없어요'))
+    await vi.waitFor(() => expect(lastToast()?.message).toContain('결과를 알 수 없습니다'))
     expect(lastToast()?.tone).toBe('warning')
-    expect(lastToast()?.message).toContain('목록도 다시 읽지 못했어요')
+    expect(lastToast()?.message).toContain('목록도 다시 읽지 못했습니다')
   })
 
   it('keeps an earlier save going until a later save replaces its catalog read and that read answers', async () => {

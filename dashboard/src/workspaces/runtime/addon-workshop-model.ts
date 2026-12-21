@@ -63,11 +63,11 @@ export function isReviewScope(value: unknown): boolean {
   return typeof value === 'string' && value.startsWith('external_review_')
 }
 
-export const costNote = '질문과 검토 자료가 외부 모델로 전달될 수 있고 사용료가 발생할 수 있어요. 정확한 비용은 작업량에 따라 달라요.'
+export const costNote = '질문과 검토 자료가 외부 모델로 전달될 수 있고 사용료가 발생할 수 있습니다. 정확한 비용은 작업량에 따라 다릅니다.'
 export function submissionNote(scope: Scope): string {
   return scope === 'external_review_and_submit'
-    ? '서비스에 질문과 결과물을 제출하며, 결과물이 공개될 수 있어요.'
-    : '이번 요청은 외부 서비스에 결과물을 제출하거나 게시하지 않아요.'
+    ? '서비스에 질문과 결과물을 제출하며, 결과물이 공개될 수 있습니다.'
+    : '이번 요청은 외부 서비스에 결과물을 제출하거나 게시하지 않습니다.'
 }
 
 export const steps = ['intake', 'plan', 'make', 'review', 'result'] as const
@@ -121,11 +121,11 @@ function publicLink(value: unknown): string | null {
 // declared result code on both the observed row and the retained receipt.
 function failureTitle(status: unknown): string | null {
   switch (status) {
-    case 'gate-fail': return '자동 검사를 통과하지 못했어요'
-    case 'review-fail': return '검수를 통과하지 못했어요'
-    case 'agent-fail': return '담당자가 작업을 마치지 못했어요'
-    case 'runner-error': return '실행 중 오류로 작업이 멈췄어요'
-    case 'held': return '확인이 필요해 작업이 보류됐어요'
+    case 'gate-fail': return '자동 검사를 통과하지 못했습니다'
+    case 'review-fail': return '검수를 통과하지 못했습니다'
+    case 'agent-fail': return '담당자가 작업을 마치지 못했습니다'
+    case 'runner-error': return '실행 중 오류로 작업이 멈췄습니다'
+    case 'held': return '확인이 필요해 작업이 보류되었습니다'
     default: return null
   }
 }
@@ -186,11 +186,11 @@ export type QuestionReceipt =
 
 function rejection(raw: unknown) {
   switch (raw) {
-    case 'scope_changed': return '제출 설정이 바뀌었어요. 설정을 새로 읽고 확인해 주세요.'
-    case 'already_in_progress_or_submitted': return '다른 대화에서 같은 작업을 진행했어요. 원래 대화에서 확인해 주세요.'
+    case 'scope_changed': return '제출 설정이 바뀌었습니다. 설정을 새로 읽고 확인해 주세요.'
+    case 'already_in_progress_or_submitted': return '다른 대화에서 같은 작업을 진행했습니다. 원래 대화에서 확인해 주세요.'
     case 'invalid_topic': return '질문 길이와 내용을 확인해 주세요.'
-    case 'invalid_space': return '페이지를 만들 공간이 설정되지 않았어요. 플러그인 설정을 확인하세요.'
-    default: return '요청을 시작하지 못했어요. 플러그인 연결과 실행 기록을 확인해 주세요.'
+    case 'invalid_space': return '페이지를 만들 공간이 설정되지 않았습니다. 플러그인 설정을 확인하세요.'
+    default: return '요청을 시작하지 못했습니다. 플러그인 연결과 실행 기록을 확인해 주세요.'
   }
 }
 

@@ -386,7 +386,7 @@ const REFRESH_KEPT_EDITS_NOTICE = '목록을 다시 읽었습니다. 저장하�
 const VIEW_MODE_EDIT_NOTE = '보기 중입니다. 연결을 바꾸려면 「편집 시작」을 누르세요.'
 
 /** Why a jack nothing rings shows no 통과 미리보기: a signal from it cannot happen. */
-const SILENT_PULSE_NOTE = `${SILENT_JACK_REASON}. 통과 미리보기도 없어요.`
+const SILENT_PULSE_NOTE = `${SILENT_JACK_REASON}. 통과 미리보기도 없습니다.`
 
 type NewPatchForm = { readonly suggestion: string; readonly slug: string }
 
@@ -424,13 +424,13 @@ type PendingMove =
 function pendingMoveQuestion(move: PendingMove, patchName: string): string {
   switch (move.kind) {
     case 'revert':
-      return `${patchName} 의 변경을 버리고 저장된 패치로 되돌릴까요?`
+      return `${patchName} 의 변경을 버리고 저장된 패치로 되돌리시겠습니까?`
     case 'open':
-      return `${patchName} 에 저장하지 않은 변경이 있습니다. 다른 패치를 열기 전에 어떻게 할까요?`
+      return `${patchName} 에 저장하지 않은 변경이 있습니다. 다른 패치를 열기 전에 어떻게 하시겠습니까?`
     case 'new':
-      return `${patchName} 에 저장하지 않은 변경이 있습니다. 새 패치를 만들기 전에 어떻게 할까요?`
+      return `${patchName} 에 저장하지 않은 변경이 있습니다. 새 패치를 만들기 전에 어떻게 하시겠습니까?`
     case 'template':
-      return `${patchName} 에 저장하지 않은 변경이 있습니다. 템플릿을 새 패치로 열기 전에 어떻게 할까요?`
+      return `${patchName} 에 저장하지 않은 변경이 있습니다. 템플릿을 새 패치로 열기 전에 어떻게 하시겠습니까?`
   }
 }
 
@@ -6004,7 +6004,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                   className="pb-seg-item"
                   data-testid="pb-view-shelf"
                   aria-pressed=${rackView === 'shelf'}
-                  title="모듈 선반에서 잭을 이어요"
+                  title="모듈 선반에서 잭을 잇습니다"
                   onClick=${() => setRackView('shelf')}
                 >
                   선반
@@ -6014,7 +6014,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                   className="pb-seg-item"
                   data-testid="pb-view-stage"
                   aria-pressed=${rackView === 'stage'}
-                  title="신호가 지나는 순서대로 모듈을 한 장씩 봐요"
+                  title="신호가 지나는 순서대로 모듈을 한 장씩 봅니다"
                   onClick=${() => {
                     // A cable held over the shelf has no socket to land on here.
                     setArmedOutJack(null)
@@ -6030,7 +6030,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                   className="pb-seg-item"
                   data-testid="pb-view-diagram"
                   aria-pressed=${rackView === 'diagram'}
-                  title="같은 단을 상자와 화살표로 그린 흐름도로 봐요"
+                  title="같은 단을 상자와 화살표로 그린 흐름도로 봅니다"
                   onClick=${() => {
                     // The picture marks no cable, so a cable picked elsewhere is put down.
                     setArmedOutJack(null)
@@ -6073,7 +6073,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
               ref=${fullscreenButton}
               data-testid="pb-fullscreen-toggle"
               aria-pressed=${fullscreen}
-              title=${fullscreen ? '랙 전체화면을 닫아요 (Esc)' : '랙만 화면 가득 보여요 (Esc 로 닫아요)'}
+              title=${fullscreen ? '랙 전체화면을 닫습니다 (Esc)' : '랙만 화면 가득 보입니다 (Esc 로 닫습니다)'}
               onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
                 e.stopPropagation()
                 setFullscreen((on) => !on)
@@ -6496,9 +6496,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
           onPokeWebhookBlur=${disarmCanvasPoke}
           connectBlockedReason=${editBlockedReason
             ?? (activePreset !== null
-              ? '프리셋 미리보기에서는 선반에서 이어요.'
+              ? '프리셋 미리보기에서는 선반에서 잇습니다.'
               : inWalkthrough
-                ? '따라해보기에서는 선반에서 이어요.'
+                ? '따라해보기에서는 선반에서 잇습니다.'
                 : null)}
           onDocked=${(patch: PatchbayPatch, what: string) => {
             const next = clonePatch(patch)

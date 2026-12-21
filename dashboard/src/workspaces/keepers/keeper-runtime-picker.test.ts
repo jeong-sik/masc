@@ -346,7 +346,7 @@ describe('KeeperRuntimePicker', () => {
     await waitFor(() => expect(reads).toBe(2))
     await waitFor(() => expect(picker.offered()).toEqual([]))
     expect(document.activeElement).toBe(search)
-    expect(picker.view.getByRole('status').textContent).toContain('응답이 확인된 레인·런타임이 없어요.')
+    expect(picker.view.getByRole('status').textContent).toContain('응답이 확인된 레인·런타임이 없습니다.')
   })
 
   it.each([false, true])('preserves focus when replacing the fallback select (moved away=%s)', async (moved) => {
@@ -377,7 +377,7 @@ describe('KeeperRuntimePicker', () => {
       <${KeeperRuntimePicker} fullKey="runtime.assignments.runtime" choices=${CHOICES} value="team" saved="team" onPick=${onPick} />
     `)
 
-    await view.findByText('런타임 상태를 읽지 못해 상태 없이 보여요.')
+    await view.findByText('런타임 상태를 읽지 못해 상태 없이 보입니다.')
     fireEvent.change(view.getByLabelText('runtime.assignments.runtime'), { target: { value: 'ghost' } })
     expect(onPick).toHaveBeenCalledWith('ghost')
   })

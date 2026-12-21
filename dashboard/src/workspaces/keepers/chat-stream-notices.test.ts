@@ -29,7 +29,7 @@ describe('keeper chat stream notices', () => {
   it('does not call an unrecognized operation state delivered', () => {
     expect(acceptedReplyState('FutureState')).toEqual({
       delivery: 'Failed',
-      detail: '알 수 없는 상태예요: FutureState',
+      detail: '알 수 없는 상태입니다: FutureState',
     })
     expect(acceptedReplyState('').delivery).toBe('Failed')
   })

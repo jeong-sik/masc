@@ -795,7 +795,7 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
     fireEvent.keyDown(input, { key: 'Enter' })
 
     await waitFor(() => {
-      expect(container.textContent).toContain('작업이 취소됐어요.')
+      expect(container.textContent).toContain('작업이 취소되었습니다.')
       const card = container.querySelector('[data-testid="chat-tool-card"]')
       expect(card).not.toBeNull()
       const tones = Array.from(card!.querySelectorAll('summary .kp-pill')).map(pill => pill.getAttribute('data-tone'))

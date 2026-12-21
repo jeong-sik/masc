@@ -1208,7 +1208,7 @@ export function formatPersonalKeeperError(
     case 'account_call_running':
       return '이 런타임 계정에서 다른 호출이 진행 중입니다. 완료된 뒤 다시 시도하세요.'
     case 'conversation_changed':
-      return '대화가 바뀌었어요. 현재 대화를 확인한 뒤 다시 보내 주세요.'
+      return '대화가 바뀌었습니다. 현재 대화를 확인한 뒤 다시 보내 주세요.'
     case 'conversation_on_other_subscription':
       return '현재 대화가 다른 공급자 계정에서 시작되었습니다. 새 대화를 시작해 이어가세요.'
     case 'runtime_reassigned':

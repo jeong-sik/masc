@@ -196,7 +196,7 @@ describe('KeeperGroupSettings', () => {
     fireEvent.click(view.getByTestId('kgb-settings-save'))
 
     expect((await view.findByTestId('kgb-settings-status')).textContent)
-      .toBe('다른 곳에서 이 그룹 파일이 바뀌었어요. 다시 읽은 뒤 덮어쓰세요.')
+      .toBe('다른 곳에서 이 그룹 파일이 바뀌었습니다. 다시 읽은 뒤 덮어쓰세요.')
     expect((view.getByTestId('kgb-settings-name') as HTMLInputElement).value).toBe('Review crew')
 
     fireEvent.click(view.getByTestId('kgb-settings-reload'))
@@ -210,7 +210,7 @@ describe('KeeperGroupSettings', () => {
     const view = render(html`<${KeeperGroupSettings} groupId="ghost" transport=${server.transport} />`)
 
     expect((await view.findByTestId('kgb-settings-error')).textContent)
-      .toBe('그룹 설정을 읽지 못했어요: group config ghost not found')
+      .toBe('그룹 설정을 읽지 못했습니다: group config ghost not found')
     expect(server.loadCalls()).toBe(1)
     expect(view.queryByTestId('kgb-settings')).toBeNull()
   })

@@ -60,7 +60,7 @@ describe('TokensSection keyboard search and error filtering', () => {
   it('focuses search on `/`, finds a runtime hidden inside ranks.rest, and restores the fold on Escape', () => {
     draw(readyMetrics(), (id) => (id === 'z-hidden.gemini-flash' ? 'Gemini Flash (숨김)' : id))
 
-    expect(host.textContent).toContain('이 서버는 시간당 기록을 보내지 않아요.')
+    expect(host.textContent).toContain('이 서버는 시간당 기록을 보내지 않습니다.')
     expect(host.querySelector('[data-testid="qo-runtime-rest"]')).not.toBeNull()
     expect(host.querySelector('[data-testid="qo-runtime-z-hidden.gemini-flash"]')).toBeNull()
 

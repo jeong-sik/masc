@@ -123,14 +123,14 @@ function WorldHistoryReadout({ source }: { readonly source: HistorySource }) {
 
   if (read.kind === 'loading') return html`<p className="kpt-formation-note" role="status">형성 기록을 불러오는 중…</p>`
   if (read.kind === 'failed') return html`
-    <p className="kpt-formation-note" role="status">형성 기록을 읽지 못했어요.</p>
+    <p className="kpt-formation-note" role="status">형성 기록을 읽지 못했습니다.</p>
     ${read.retryable && html`<button type="button" className="btn-ghost kpt-formation-trigger" onClick=${() => {
       setRead({ kind: 'loading' })
       setAttempt(value => value + 1)
     }}>다시 시도</button>`}
   `
   if (read.history.status === 'unavailable') {
-    return html`<p className="kpt-formation-note" role="status">이 기억의 형성 기록을 확인할 수 없어요.</p>`
+    return html`<p className="kpt-formation-note" role="status">이 기억의 형성 기록을 확인할 수 없습니다.</p>`
   }
 
   let previousDay: string | null = null

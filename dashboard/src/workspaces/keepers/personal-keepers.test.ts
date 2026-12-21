@@ -1183,7 +1183,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     fireEvent.input(textarea, { target: { value: draft } })
     fireEvent.click(view.getByTestId('ma-send-turn-btn'))
     await waitFor(() => {
-      expect(view.getByTestId('ma-turn-action-error').textContent).toContain('대화가 바뀌었어요')
+      expect(view.getByTestId('ma-turn-action-error').textContent).toContain('대화가 바뀌었습니다')
       expect(view.getByTestId('ma-conversation-error')).toBeTruthy()
     })
     const send = view.getByTestId('ma-send-turn-btn') as HTMLButtonElement

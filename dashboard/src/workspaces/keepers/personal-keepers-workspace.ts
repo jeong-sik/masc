@@ -469,8 +469,8 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
     const shared = res.value.readers === 'shared_pool'
     pushShellToast(
       res.value.record === 'existing'
-        ? `${res.value.keeper_id}: ${shared ? '이미 공유 풀에 있어요.' : '이미 나만 읽어요.'}`
-        : `${res.value.keeper_id}: ${shared ? '공유 풀에 넣었어요.' : '공유 풀에서 뺐어요.'}`,
+        ? `${res.value.keeper_id}: ${shared ? '이미 공유 풀에 있습니다.' : '이미 나만 읽습니다.'}`
+        : `${res.value.keeper_id}: ${shared ? '공유 풀에 넣었습니다.' : '공유 풀에서 뺐습니다.'}`,
       'success',
     )
   }
@@ -821,16 +821,16 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                       data-readers=${activeKeeper.readers}
                     >
                       <div className="kp-card-head">
-                        <h3>누가 읽나요</h3>
+                        <h3>누가 읽습니까</h3>
                       </div>
                       <p className="kp-roster-sub kp-wrap-text" data-testid="ma-readers-state">
                         ${activeKeeper.readers === 'shared_pool'
-                          ? '공유 풀에 들어 있어요. Workspace 상태를 읽을 수 있는 모두가 이 Keeper를 읽어요.'
-                          : '나만 읽어요.'}
+                          ? '공유 풀에 들어 있습니다. Workspace 상태를 읽을 수 있는 모두가 이 Keeper를 읽습니다.'
+                          : '나만 읽습니다.'}
                       </p>
                       <p className="kp-roster-sub kp-wrap-text">
-                        공유 풀에 넣으면 Workspace 상태를 읽을 수 있는 모두가 이 Keeper의 대화, trace, 도구 결과, 기억을 원문 그대로 읽어요.
-                        도구 결과에 비밀값이 섞여 있으면 그것도 보여요. 공유 풀은 읽기만 해요. 턴은 계속 나만 보내요.
+                        공유 풀에 넣으면 Workspace 상태를 읽을 수 있는 모두가 이 Keeper의 대화, trace, 도구 결과, 기억을 원문 그대로 읽습니다.
+                        도구 결과에 비밀값이 섞여 있으면 그것도 보입니다. 공유 풀은 읽기만 합니다. 턴은 계속 나만 보냅니다.
                       </p>
                       <div className="kp-lifecycle-bar">
                         <button
@@ -1198,11 +1198,11 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
           </label>
 
           ${props.menu.kind === 'empty' && !menu.connect && html`
-            <div className="kp-notice" data-tone="info" role="note">${menu.placeholder}. 런타임은 만든 뒤에 연결해요.</div>
+            <div className="kp-notice" data-tone="info" role="note">${menu.placeholder}. 런타임은 만든 뒤에 연결합니다.</div>
           `}
           ${menu.connect && html`
             <div className="kp-notice" data-tone="info" role="note">
-              ${menu.placeholder}. 만든 뒤 <strong>Account → 제공자 계정</strong>에서 계정을 연결하고 검증해요.
+              ${menu.placeholder}. 만든 뒤 <strong>Account → 제공자 계정</strong>에서 계정을 연결하고 검증합니다.
               <button
                 type="button"
                 className="btn-ghost"

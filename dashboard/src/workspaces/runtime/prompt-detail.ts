@@ -114,12 +114,12 @@ export function PromptDetail({ entry, canEdit, draft, onDraft, write, onSend }: 
       `}
       ${entry.override_default_moved && html`
         <div role="status" className="wka-card" style=${{ borderColor: 'var(--warn-border)', background: 'var(--warn-soft)', color: 'var(--warn-fg)', fontSize: 'var(--fs-12)' }}>
-          이 override 를 저장한 뒤 파일의 기본 텍스트나 자리 이름이 바뀌었어요. override 는 그대로 쓰이고 있어요. 「파일과 비교」에서 확인하세요.
+          이 override 를 저장한 뒤 파일의 기본 텍스트나 자리 이름이 바뀌었습니다. override 는 그대로 쓰이고 있습니다. 「파일과 비교」에서 확인하세요.
         </div>
       `}
       ${entry.authoring_issues.map(issue => html`
         <div key=${`${issue.source_file}:${issue.value}`} role="alert" className="ap-error">
-          ${issue.source_file} 의 ${issue.field} 값 「${issue.value}」을 읽지 못했어요.
+          ${issue.source_file} 의 ${issue.field} 값 「${issue.value}」을 읽지 못했습니다.
         </div>
       `)}
 

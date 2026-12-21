@@ -103,7 +103,7 @@ function buildSourceSpec(kind: NonLaneSourceKind, draft: SourceDraft): { readonl
     case 'snapshot_file': {
       const path = draft.path.trim()
       if (path === '') return { reason: '스냅샷 파일 경로를 적어 주세요.' }
-      if (!path.startsWith('/')) return { reason: 'snapshot_file 경로는 / 로 시작하는 절대 경로여야 해요.' }
+      if (!path.startsWith('/')) return { reason: 'snapshot_file 경로는 / 로 시작하는 절대 경로여야 합니다.' }
       return { spec: { kind: 'snapshot_file', path } }
     }
     case 'fusion_run': {
@@ -120,7 +120,7 @@ function buildSourceSpec(kind: NonLaneSourceKind, draft: SourceDraft): { readonl
       const requestId = draft.requestId.trim()
       if (installationId === '') return { reason: '브라우저 설치 id 를 적어 주세요.' }
       if (clientId === '') return { reason: '브라우저 client_id (UUID) 를 적어 주세요.' }
-      if (tabId === null) return { reason: 'tab_id 는 0 이상의 정수여야 해요.' }
+      if (tabId === null) return { reason: 'tab_id 는 0 이상의 정수여야 합니다.' }
       if (targetId === '') return { reason: 'target_id 를 적어 주세요.' }
       if (environment === '') return { reason: 'environment 를 적어 주세요.' }
       if (requestId === '') return { reason: 'request_id 를 적어 주세요.' }
@@ -158,12 +158,12 @@ export function AddonInputsSection({ rows, candidates, visibility = null, locked
   if (rows === null) {
     return html`
       <div className="dtable-absent" data-testid="addon-inputs-unread">
-        서버가 이 선언을 읽지 못해서 입력을 여기서 고칠 수 없어요. 「열기」로 글을 고쳐 주세요.
+        서버가 이 선언을 읽지 못해서 입력을 여기서 고칠 수 없습니다. 「열기」로 글을 고쳐 주세요.
       </div>
     `
   }
   if (!rows.ok) {
-    return html`<div className="rack-reason" data-testid="addon-inputs-unread">입력을 읽지 못했어요: ${rows.error}</div>`
+    return html`<div className="rack-reason" data-testid="addon-inputs-unread">입력을 읽지 못했습니다: ${rows.error}</div>`
   }
   const inFile = rows.value.filter((row) => row.standing !== 'worker_only')
   const taken = inFile.map((row) => row.input.sourceId)
@@ -176,7 +176,7 @@ export function AddonInputsSection({ rows, candidates, visibility = null, locked
   const heldByAnotherKind = held !== null && held.input.kind !== 'lane_output'
   const ready = candidate !== null && sourceId !== '' && !heldByAnotherKind
   const blocked = locked
-    ?? (heldByAnotherKind ? '그 id 는 다른 종류의 입력이 쓰고 있어요.'
+    ?? (heldByAnotherKind ? '그 id 는 다른 종류의 입력이 쓰고 있습니다.'
       : candidate !== null && sourceId === '' ? '입력 id 를 적어 주세요.'
       : undefined)
 
@@ -187,7 +187,7 @@ export function AddonInputsSection({ rows, candidates, visibility = null, locked
   const built = buildSourceSpec(sourceKind, draft)
   const sourceReady = trimmedSourceId !== '' && !heldByAnotherSourceKind && 'spec' in built
   const sourceBlocked = locked
-    ?? (heldByAnotherSourceKind ? '그 id 는 다른 종류의 입력이 쓰고 있어요.'
+    ?? (heldByAnotherSourceKind ? '그 id 는 다른 종류의 입력이 쓰고 있습니다.'
       : trimmedSourceId === '' ? '소스 id 를 적어 주세요.'
       : 'reason' in built ? built.reason
       : undefined)
@@ -214,7 +214,7 @@ export function AddonInputsSection({ rows, candidates, visibility = null, locked
     setSourceEditorOpen(true)
     if (spec === null || spec.kind === 'lane_output') {
       setDraft(EMPTY_DRAFT)
-      setEditHint('이 항목의 필드를 읽지 못했어요. 「열기」로 원문을 고쳐 주세요.')
+      setEditHint('이 항목의 필드를 읽지 못했습니다. 「열기」로 원문을 고쳐 주세요.')
       return
     }
     setEditHint(null)
@@ -400,7 +400,7 @@ const EMPTY_RECORD_DRAFT: RecordDraft = {
   pathsText: '',
 }
 
-const UNREADABLE_RECORD_HINT = '이 항목의 필드를 읽지 못했어요. 「열기」로 원문을 고쳐 주세요.'
+const UNREADABLE_RECORD_HINT = '이 항목의 필드를 읽지 못했습니다. 「열기」로 원문을 고쳐 주세요.'
 
 function readsRecord(row: RecordRow): string {
   const spec = recordSpecFromEntry(row.entry)
@@ -450,7 +450,7 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
   const idListId = useId()
 
   if (!rows.ok) {
-    return html`<div className="rack-reason" data-testid="addon-records-unread">기록 권한을 읽지 못했어요: ${rows.error}</div>`
+    return html`<div className="rack-reason" data-testid="addon-records-unread">기록 권한을 읽지 못했습니다: ${rows.error}</div>`
   }
 
   const inFile = rows.value.filter((row) => row.standing !== 'worker_only')
@@ -463,7 +463,7 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
   const built = buildRecordSpec(recordKind, draft)
   const ready = sourceId !== '' && !heldByAnotherKind && !heldUnreadable && 'spec' in built
   const blocked = locked
-    ?? (heldByAnotherKind ? '그 id 는 다른 종류의 기록 권한이 쓰고 있어요.'
+    ?? (heldByAnotherKind ? '그 id 는 다른 종류의 기록 권한이 쓰고 있습니다.'
       : heldUnreadable ? UNREADABLE_RECORD_HINT
       : sourceId === '' ? '기록 권한 id 를 적어 주세요.'
       : 'reason' in built ? built.reason

@@ -44,10 +44,10 @@ export function Chip(props: { readonly tone: ChipTone; readonly children: ReactN
 export function SourceChip(props: { readonly source: PromptSource }) {
   switch (props.source) {
     case 'override':
-      return html`<${Chip} tone="brass" title="운영자가 저장한 텍스트가 파일 텍스트 대신 쓰여요">override</${Chip}>`
+      return html`<${Chip} tone="brass" title="운영자가 저장한 텍스트가 파일 텍스트 대신 쓰입니다">override</${Chip}>`
     case 'file':
-      return html`<${Chip} tone="neutral" title="config/prompts 파일의 텍스트를 그대로 써요">file</${Chip}>`
+      return html`<${Chip} tone="neutral" title="config/prompts 파일의 텍스트를 그대로 씁니다">file</${Chip}>`
     case 'missing':
-      return html`<${Chip} tone="bad" title="파일에도 override 에도 텍스트가 없어요">missing</${Chip}>`
+      return html`<${Chip} tone="bad" title="파일에도 override 에도 텍스트가 없습니다">missing</${Chip}>`
   }
 }

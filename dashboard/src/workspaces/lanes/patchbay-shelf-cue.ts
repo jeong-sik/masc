@@ -97,7 +97,7 @@ export function ShelfMoreCue(props: { readonly edge: ShelfEdge }) {
           type="button"
           className="pb-shelf-more"
           data-testid=${`pb-shelf-more-${edge}`}
-          aria-label=${edge === 'end' ? `오른쪽에 카드 ${count}개 더 있어요` : `왼쪽에 카드 ${count}개 더 있어요`}
+          aria-label=${edge === 'end' ? `오른쪽에 카드 ${count}개 더 있습니다` : `왼쪽에 카드 ${count}개 더 있습니다`}
           onClick=${scrollToward}
         >
           ${shelfCueLabel(edge, count)}

@@ -555,15 +555,19 @@ let () =
           terminal = Evidence.observe_terminal ~runtime_id ~attempt ~held
                        (Refusal.core_error terminal)}
   in
-  let probe name refusal runtime_lane_evidence ~action_required =
+  let probe ?degraded_retry_deferred ?degraded_retry_applied
+        name refusal runtime_lane_evidence ~action_required =
     let core_error = Refusal.core_error refusal in
     let receipt =
       {base_receipt with terminal_reason = Tr.Failed core_error; runtime_lane_evidence;
+                        degraded_retry_deferred; degraded_retry_applied;
                         runtime_lane_attempt_count = 2; runtime_outcome = R.Runtime_failed}
     in
     let disposition = R.receipt_operator_disposition (R.to_json receipt) in
     let expected =
       if action_required then R.Disp_operator_action_required, R.Reason_config_invalid
+      else if Option.is_some degraded_retry_deferred || Option.is_some degraded_retry_applied
+      then R.Disp_fail_open_next_runtime, R.Reason_degraded_retry
       else R.Disp_retry_later, R.Reason_provider_runtime_error
     in
     check (name ^ " receipt disposition") (disposition = Some expected);
@@ -583,6 +587,32 @@ let () =
        | Attention_clear -> false)
   in
   probe "another candidate held by its provider" local (walk [spare]) ~action_required:false;
+  let waiting = KIE.Provider_paths_waiting {runtime_id = spare.runtime_id; release_at = spare.until} in
+  let typed = KIE.core_error_of_masc_internal_error waiting in
+  let reason = EC.recoverable_runtime_failure_reason ~deferred_to:spare.runtime_id in
+  check "a held path needs its actual deferral"
+    (EC.recoverable_runtime_failure_reason typed = None);
+  check "a hold does not describe another target"
+    (EC.recoverable_runtime_failure_reason ~deferred_to:runtime_id typed = None);
+  let message =
+    match typed with
+    | Agent_core.Error.Internal_carried {message; _} -> message
+    | _ -> failwith "expected the provider wait carrier"
+  in
+  check "the serialized message alone cannot authorize a wait label"
+    (reason (Agent_core.Error.Internal message) = None);
+  let retry = {EC.next_runtime = spare.runtime_id; fallback_reason = Option.get (reason typed)} in
+  probe "reschedule an earlier probe" ~degraded_retry_deferred:retry local (walk [])
+    ~action_required:false;
+  probe "inbound retry alone" ~degraded_retry_applied:retry local (walk []) ~action_required:true;
+  probe "inbound retry with a held alternative" ~degraded_retry_applied:retry local (walk [spare])
+    ~action_required:false;
+  probe "retry on same client" ~degraded_retry_deferred:{retry with next_runtime = runtime_id}
+    local (walk []) ~action_required:true;
+  probe "unspecified deferral" ~degraded_retry_deferred:{retry with fallback_reason = Deferred_runtime_lane}
+    local (walk []) ~action_required:true;
+  probe "rescheduled without matching admission" ~degraded_retry_deferred:retry
+    local None ~action_required:true;
   probe "no alternative" local (walk []) ~action_required:true;
   probe "no observation" local None ~action_required:true;
   probe "same client" local (walk [{spare with runtime_id}]) ~action_required:true;

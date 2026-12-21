@@ -129,21 +129,26 @@ let receipt_operator_disposition receipt_json =
 ;;
 
 (* A client admission failure alone says nothing about the rest of the
-   assignment. The walk may have left a different candidate uncalled until
-   its provider's stated release. Require the terminal and its actual
-   pre-dispatch failure to agree; the receipt's runtime_id can name the
-   original assignment instead of the failed candidate. *)
-let client_refused_with_held_alternative err evidence =
+   assignment. A different candidate can be waiting without a call, or
+   already probed and scheduled for release by this turn. An incoming
+   retry says nothing about a future wait. Require the terminal and its
+   actual pre-dispatch failure to agree. The receipt's runtime_id can name
+   the original assignment instead of the failed candidate. *)
+let client_refused_with_held_alternative err (receipt : t) =
   let module Refusal = Keeper_account_refusal in
   let open Keeper_runtime_walk_evidence in
-  match Refusal.of_core_error err, evidence with
+  match Refusal.of_core_error err, receipt.runtime_lane_evidence with
   | None, _ | Some _, None | Some _, Some { terminal = Terminal_not_observed; _ } -> false
   | Some refusal, Some { failures; terminal = Candidate_terminal
       { runtime_id; attempt; failure; held } } ->
     let cause = Keeper_request_failure.Account_refused refusal in
+    let other id = not (String.equal id runtime_id) in
     Refusal.candidate_local refusal
     && failure.cause = cause
-    && List.exists (fun (other : held) -> not (String.equal other.runtime_id runtime_id)) held
+    && (List.exists (fun (candidate : held) -> other candidate.runtime_id) held
+        || match receipt.degraded_retry_deferred with
+           | None -> false
+           | Some retry -> retry.fallback_reason = Provider_release_wait && other retry.next_runtime)
     && List.exists
          (fun (observed : failure) ->
             observed.attempt = attempt
@@ -307,8 +312,11 @@ let operator_disposition (receipt : t)
      | Keeper_terminal_reason.Runtime_exhausted ->
        Disp_fail_open_next_runtime, Reason_runtime_exhausted
      | Keeper_terminal_reason.Config_invalid ->
-       if client_refused_with_held_alternative err receipt.runtime_lane_evidence
-       then Disp_retry_later, Reason_provider_runtime_error
+       if client_refused_with_held_alternative err receipt
+       then (
+         if degraded_retry_on_the_receipt
+         then Disp_fail_open_next_runtime, Reason_degraded_retry
+         else Disp_retry_later, Reason_provider_runtime_error)
        else Disp_operator_action_required, Reason_config_invalid
      | Keeper_terminal_reason.Authorization_refused ->
        (* The error says the provider refused under authorization and nothing

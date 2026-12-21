@@ -424,24 +424,16 @@ let run (ctx : ctx)
           checkpoint_observed;
       match !deferred_runtime_lane_ref with
       | Some hint ->
-        let reason =
-          (match
-             Keeper_error_classify.recoverable_runtime_failure_reason
-               hint.failure
-           with
-           | Some reason -> reason
-           | None -> Keeper_error_classify.Deferred_runtime_lane)
-          |> Keeper_error_classify.degraded_retry_reason_to_string
-        in
+        let retry = Keeper_error_classify.degraded_retry_of_deferred_lane hint in
         Log.Keeper.info
           ~keeper_name:meta.name
           "%s: deferred frozen runtime lane suffix after checkpoint \
            failed_runtime=%s next_runtime=%s remaining=%d reason=%s"
           meta.name
           hint.failed_runtime_id
-          hint.next_runtime_id
+          retry.next_runtime
           (List.length hint.later_runtime_ids)
-          reason;
+          (Keeper_error_classify.degraded_retry_reason_to_string retry.fallback_reason);
         mark_terminal_error err;
         Error err, turn_state
       | None when Option.is_some deferred_runtime_lane ->

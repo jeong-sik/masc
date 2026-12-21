@@ -9287,6 +9287,45 @@ let test_probe_wait_expires_while_reporting () =
     | _ -> Alcotest.fail "an elapsed wait must still leave the checkpoint claimable")
 ;;
 
+let test_client_refusal_after_dated_probe () =
+  let module EC = Masc.Keeper_error_classify in
+  with_quota_lane_rests_reset (fun () ->
+    let primary = "shared_a.test_model" and other = "other.test_model" in
+    let quota = Agent_core.Error.Api
+        (Agent_core.Retry.RateLimited { retry_after = Some 60.; message = "limit" }) in
+    let refusal = Keeper_account_refusal.core_error Client_needs_native_tools in
+    let operation_id = Keeper_operation_id.of_string "kmsg-probe-client" |> Result.get_ok in
+    let deferred = ref [] and terminal = ref None in
+    let retry_deferral =
+      collecting_deferral
+        (Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry })
+        deferred
+    in
+    let result =
+      Driver.For_testing.attempt_runtime_candidates
+        ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+        ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
+        ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+        ~on_lane_terminal_error:(fun record -> terminal := Some record)
+        ~composed_request_of:(fun ~attempt ->
+          if attempt = 0 then Driver.Scope_probe_only else Driver.Not_composed)
+        ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
+          if String.equal runtime_id primary then attempt_without_effect (Error quota) None
+          else if String.equal runtime_id other then attempt_rejected_before_dispatch refusal
+          else unexpected_candidate runtime_id)
+        [primary; other]
+    in
+    Alcotest.(check bool) "keep the final client refusal" true (result = Error refusal);
+    match !terminal, !deferred with
+    | Some {origin_runtime_id; held = []; _}, [lane] ->
+      Alcotest.(check string) "the terminal client differs from the wait" other origin_runtime_id;
+      let retry = EC.degraded_retry_of_deferred_lane lane in
+      Alcotest.(check string) "resume on the candidate already probed" primary retry.next_runtime;
+      Alcotest.(check string) "the receipt preserves the wait" Keeper_internal_error.provider_paths_waiting_kind
+        (EC.degraded_retry_reason_to_string retry.fallback_reason)
+    | _ -> Alcotest.fail "the probed path belongs in the deferral, not the uncalled candidates")
+;;
+
 let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
   let primary = "shared_a.test_model" and sibling = "shared_b.test_model"
   and other = "other.test_model" in
@@ -12934,6 +12973,8 @@ let () =
                (Agent_core.Retry.RateLimited { retry_after = Some 60.; message = "limit" })));
           Alcotest.test_case "a probe wait can elapse while its failure is reported" `Quick
             test_probe_wait_expires_while_reporting;
+          Alcotest.test_case "client admission preserves an earlier scope probe wait" `Quick
+            test_client_refusal_after_dated_probe;
           Alcotest.test_case "an unsent final candidate keeps earlier and waiting-rest waits" `Quick
             test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits;
           Alcotest.test_case "K3 stated wait and K4 undated budget fallback (#58306)" `Quick

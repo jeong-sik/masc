@@ -31,37 +31,13 @@ let test_writes_runtime_toml () =
   check bool "prompts present" true
     (Sys.is_directory (Filename.concat dst "prompts"))
 
-(* The seed is filtered because the repo's own keeper examples autoboot into
-   a sandbox the host may not have. Since #34310 a fresh workspace still gets a
-   roster: exactly the manifests [keepers-default/] holds, landing under
-   [keepers/], and every one of them waits for an operator to start it. The expected names come from the
-   embedded listing through the same mapping the seeder uses, so a manifest
-   added to the default set is covered without editing this case. *)
-let test_writes_the_default_roster_with_autoboot_off () =
+(* A fresh workspace declares no Keeper: the first one is made on the
+   Patchbay. A manifest under any name, the repo's own examples among them,
+   fails the case. *)
+let test_writes_no_keeper () =
   let dst = fresh_dst () in
   ignore (Seed.seed_missing_from_embedded ~dst : int);
-  let expected =
-    Embedded_config.file_list
-    |> List.filter_map Common.fresh_config_root_keeper_seed_target
-    |> List.map Filename.basename
-    |> List.sort_uniq String.compare
-  in
-  check bool "the default roster names at least one Keeper" true (expected <> []);
-  let keepers = Filename.concat dst "keepers" in
-  check (list string) "exactly the default roster" expected
-    (List.sort String.compare (entries_of keepers));
-  List.iter
-    (fun name ->
-       match Keeper_toml_loader.parse_toml (read_file (Filename.concat keepers name)) with
-       | Error detail -> fail (name ^ " did not parse: " ^ detail)
-       | Ok doc ->
-         (* #34392 retired [autoboot_enabled] and [proactive_enabled] for
-            [activation_mode], so the bool read answered [None] for every
-            manifest and this case could no longer be won. "Waits to be
-            started" is [manual]. *)
-         check (option string) (name ^ " waits to be started") (Some "manual")
-           (Keeper_toml_loader.toml_string_opt doc "keeper.activation_mode"))
-    expected
+  check (list string) "no Keeper manifest" [] (entries_of (Filename.concat dst "keepers"))
 
 let test_writes_no_dune_file () =
   let dst = fresh_dst () in
@@ -299,15 +275,6 @@ let test_seeded_files_keep_0644 () =
       check int ("seeded prompt " ^ name ^ " mode is 0644") 0o644
         (Unix.stat path).st_perm)
     prompt_files;
-  let keepers_dir = Filename.concat dst "keepers" in
-  let keeper_files = entries_of keepers_dir in
-  check bool "at least one keeper manifest seeded" true (keeper_files <> []);
-  List.iter
-    (fun name ->
-      let path = Filename.concat keepers_dir name in
-      check int ("seeded keeper " ^ name ^ " mode is 0644") 0o644
-        (Unix.stat path).st_perm)
-    keeper_files;
   (* Filesystem copy seed also preserves 0644 and never overwrites an existing file. *)
   let copy_dst = fresh_dst () in
   Fs_compat.mkdir_p (Filename.concat copy_dst "prompts");
@@ -332,8 +299,7 @@ let () =
     ; ( "seed_missing_from_embedded"
       , [ test_case "writes runtime.toml and prompts" `Quick
             test_writes_runtime_toml
-        ; test_case "writes the default roster with autoboot off" `Quick
-            test_writes_the_default_roster_with_autoboot_off
+        ; test_case "writes no Keeper" `Quick test_writes_no_keeper
         ; test_case "writes no dune file" `Quick test_writes_no_dune_file
         ; test_case "does not seed managed identity dirs" `Quick
             test_does_not_seed_managed_identity_dirs

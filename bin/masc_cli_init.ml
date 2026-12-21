@@ -11,16 +11,13 @@ type init_tally = { written : int; skipped : int; failed : int }
    review are still printed. *)
 type init_report = Every_line | Summary
 
-(* [rel] keys the embedded tree and [dest_rel] names where it lands. They are
-   the same string for every asset but the fresh-install roster, which is
-   authored under [keepers-default/] and seeds as [keepers/]. *)
-let seed_one ~report ~target_root ~force tally (rel, dest_rel) =
+let seed_one ~report ~target_root ~force tally rel =
   match Embedded_config.read rel with
   | None ->
     Printf.eprintf "init: missing embedded asset: %s\n" rel;
     { tally with failed = tally.failed + 1 }
   | Some content ->
-    let dest = Filename.concat target_root dest_rel in
+    let dest = Filename.concat target_root rel in
     Fs_compat.mkdir_p (Filename.dirname dest);
     if Fs_compat.file_exists dest && not force then begin
       (match report with
@@ -124,14 +121,7 @@ let init_cmd_exit_with ~report base_path force scope record_default =
       List.fold_left
         (seed_one ~report ~target_root ~force)
         { written = 0; skipped = 0; failed = 0 }
-        (List.filter_map
-           (fun rel ->
-             if Common.seeds_into_fresh_config_root rel
-             then Some (rel, rel)
-             else
-               Common.fresh_config_root_keeper_seed_target rel
-               |> Option.map (fun dest_rel -> rel, dest_rel))
-           Embedded_config.file_list))
+        (List.filter Common.seeds_into_fresh_config_root Embedded_config.file_list))
   in
   let skills = match scope with
     | Config_only -> { changed = 0; skill_failed = false }

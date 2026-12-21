@@ -897,9 +897,7 @@ let test_created_root_populated_before_lock_is_not_fresh_seeded () =
   with_temp_dir "startup-populated-created-root" (fun dir ->
     let repo = Filename.concat dir "repo" in
     mkdir_p repo;
-    let seed = make_config_root repo in
-    mkdir_p (Filename.concat seed "keepers-default");
-    write_file (Filename.concat seed "keepers-default/default-imp.toml") "[keeper]";
+    ignore (make_config_root repo : string);
     let base_path = Filename.concat dir "base" in
     let config_root = Filename.concat base_path ".masc/config" in
     mkdir_p (Filename.dirname config_root);
@@ -914,23 +912,15 @@ let test_created_root_populated_before_lock_is_not_fresh_seeded () =
        Server_runtime_config_root_bootstrap.bootstrap_initial_config_root ~base_path ~created:true;
        Ok ()) with
      | Ok () -> () | Error detail -> Alcotest.fail detail);
-    Alcotest.(check string) "competing writer bytes survive" "# operator configuration" (read_file runtime_path);
-    Alcotest.(check bool) "populated root does not receive a fresh default roster" false
-      (Sys.file_exists (Filename.concat config_root "keepers/default-imp.toml")))
+    Alcotest.(check string) "competing writer bytes survive" "# operator configuration" (read_file runtime_path))
 
-(* The boot of a multi-account installation asks for [Refilled]: a root it
-   made gets what a root that was there gets, and no Keeper definition. The
-   same seed gives a single-user boot its default roster, so the absence
-   below is of the request and not of the seed. The refilled directory of
-   definitions is empty: a definition under any name, the default roster
-   this build embeds among them, fails the case. *)
+(* Neither kind of fresh root declares a Keeper: the first one is made on the
+   Patchbay. A definition under any name fails the case. *)
 let test_fresh_config_root_is_filled_as_asked () =
   with_temp_dir "startup-fresh-root-as-asked" (fun dir ->
     let repo = Filename.concat dir "repo" in
     mkdir_p repo;
-    let seed = make_config_root repo in
-    mkdir_p (Filename.concat seed "keepers-default");
-    write_file (Filename.concat seed "keepers-default/default-imp.toml") "[keeper]";
+    ignore (make_config_root repo : string);
     with_cwd repo @@ fun () ->
     let definitions_after fresh_root name =
       let base_path = Filename.concat dir name in
@@ -946,9 +936,8 @@ let test_fresh_config_root_is_filled_as_asked () =
       List.sort String.compare
         (Array.to_list (Sys.readdir (Filename.concat config_root "keepers")))
     in
-    Alcotest.(check bool) "a seeded root receives the default roster" true
-      (List.mem "default-imp.toml"
-         (definitions_after Server_bootstrap_maintenance.Seeded "seeded"));
+    Alcotest.(check (list string)) "a seeded root receives no Keeper definition" []
+      (definitions_after Server_bootstrap_maintenance.Seeded "seeded");
     Alcotest.(check (list string)) "a refilled root receives no Keeper definition" []
       (definitions_after Server_bootstrap_maintenance.Refilled "refilled"))
 

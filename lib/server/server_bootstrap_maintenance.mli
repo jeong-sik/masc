@@ -60,8 +60,7 @@ val recover_keeper_config_journal_on_startup :
 (** What a boot gives a config root it has just made. *)
 type fresh_config_root =
   | Seeded
-      (** The seed of a single-user workspace, the default Keeper definitions
-          among it
+      (** The whole seed of a single-user workspace, with no Keeper definition
           ({!Server_runtime_config_root_bootstrap.bootstrap_initial_config_root}). *)
   | Refilled
       (** What a root that was there gets: the scaffold, the missing prompts

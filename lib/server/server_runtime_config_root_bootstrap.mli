@@ -8,10 +8,8 @@ val seed_missing_from_embedded : dst:string -> int
     already hold, and return how many were written. Used when no filesystem
     [config/] source exists — a release install away from its repo — so a fresh
     base path still gets a runtime.toml instead of failing startup. The repo's
-    own [keepers/] is excluded ({!Common.seeds_into_fresh_config_root}); the
-    [keepers-default/] roster lands under [keepers/] instead
-    ({!Common.fresh_config_root_keeper_seed_target}), and an existing file is
-    never overwritten. *)
+    own [keepers/] is excluded ({!Common.seeds_into_fresh_config_root}), so a
+    fresh root declares no Keeper, and an existing file is never overwritten. *)
 
 val backfill_startup_required_from_embedded : config_root:string -> int
 (** Write [runtime.toml] into an existing config root from the embedded assets

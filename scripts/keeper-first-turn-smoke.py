@@ -857,14 +857,6 @@ def run(args, transition=None, expected_guest=None):
                 provisioned = command([bootstrap, '--base-path', str(base), '--endpoint', endpoint_name,
                                        '--shim', shim, '--keeper', keeper], env)
                 (output / 'ssh-bootstrap.txt').write_text(provisioned)
-            keepers = config / 'keepers'
-            keepers.mkdir(exist_ok=True)
-            if sorted(path.name for path in keepers.iterdir()) != ['imp.toml']:
-                raise SmokeError('fresh init must seed exactly the first Keeper manifest imp.toml')
-            with (keepers / 'imp.toml').open('rb') as source:
-                manifest = tomllib.load(source)
-            if manifest.get('keeper', {}).get('activation_mode') != 'manual':
-                raise SmokeError('first Keeper must wait for manual start (activation_mode = "manual")')
             with socket.socket() as sock:
                 sock.bind(('127.0.0.1', 0))
                 port = sock.getsockname()[1]

@@ -53,19 +53,6 @@ let msx_dirname = "msx"
    string (e.g. to "runtime/keepers"). *)
 let keepers_runtime_dirname = "keepers"
 
-(* What a fresh runtime config root may take from the distribution, keyed by an
-   asset path relative to the embedded [config/] tree (or a bare top-level entry
-   name). Keeper manifests are excluded: a workspace's roster is the operator's
-   to declare, and the shipped examples autoboot into a sandbox the host may not
-   have. The server's config-root seed has always dropped them; [masc init] did
-   not, and on 2026-09-05 that produced four keepers that could not boot on a
-   host without Docker and a hand-built sandbox image. [dune] is a build input
-   ocaml-crunch swept up with the tree, not runtime config. [keeper.env] is
-   the retired deploy-time credential file: a gitignored copy left in an
-   upgraded checkout would otherwise be crunched into the binary and seeded
-   into fresh roots with its API keys. *)
-let default_keepers_dirname = "keepers-default"
-
 (* A workspace's desired HTTP port, and the shipped copy masc reads when a
    workspace has none. The shipped copy is read in place, never seeded: a
    workspace's own file records a port that was chosen for it. *)
@@ -94,6 +81,17 @@ let first_path_segment rel =
   | Some i -> String.sub rel 0 i
   | None -> rel
 
+(* What a fresh runtime config root may take from the distribution, keyed by an
+   asset path relative to the embedded [config/] tree (or a bare top-level entry
+   name). Keeper manifests are excluded: a workspace's roster is the operator's
+   to declare, and its first Keeper is made on the Patchbay. The server's
+   config-root seed has always dropped them; [masc init] did not, and on
+   2026-09-05 that produced four keepers that could not boot on a host without
+   Docker and a hand-built sandbox image. [dune] is a build input ocaml-crunch
+   swept up with the tree, not runtime config. [keeper.env] is the retired
+   deploy-time credential file: a gitignored copy left in an upgraded checkout
+   would otherwise be crunched into the binary and seeded into fresh roots with
+   its API keys. *)
 let seeds_into_fresh_config_root rel =
   let first_segment = first_path_segment rel in
   (not (String.equal (Filename.basename rel) "dune"))
@@ -103,28 +101,7 @@ let seeds_into_fresh_config_root rel =
   && (not (String.equal first_segment slack_templates_dirname))
   && (not (String.equal first_segment identity_dirname))
   && (not (String.equal first_segment identity_client_setup_dirname))
-  && (not (String.equal first_segment keepers_runtime_dirname))
-  && not (String.equal first_segment default_keepers_dirname)
-
-(* The exception the exclusion above leaves room for. An empty roster is not
-   neutral: it gives an operator a running server and nobody to start, and the
-   first thing they must do is author a manifest before they have seen one.
-   [keepers-default/] holds what a fresh workspace does get, and it lands under
-   [keepers_runtime_dirname] rather than copying verbatim -- which is why the
-   directory is excluded above and rewritten here instead.
-
-   Neither reason for excluding the repo's own [keepers/] applies to it. It
-   autoboots nothing, so the 2026-09-05 shape cannot repeat; and one Keeper
-   whose text says to edit it is a starting point rather than someone else's
-   team imported into this workspace.
-
-   Naming a directory instead of a Keeper is deliberate: adding, renaming or
-   removing what ships never edits OCaml source. *)
-let fresh_config_root_keeper_seed_target rel =
-  if String.equal (first_path_segment rel) default_keepers_dirname
-     && Filename.check_suffix rel ".toml"
-  then Some (Filename.concat keepers_runtime_dirname (Filename.basename rel))
-  else None
+  && not (String.equal first_segment keepers_runtime_dirname)
 
 let masc_dir_from_base_path ~base_path =
   Filename.concat base_path masc_dirname

@@ -243,7 +243,7 @@ jobs:
 
       # The announcer holds the workspace lease and announces a port, so the
       # kernel names the HTTP stand-in of the test as the workspace's server.
-      - name: First conversation setup CLI
+      - name: Setup opens the Patchbay
         run: |
           python3 test/test_setup_cli.py --binary "$MASC_BIN_DIR"/main_eio.exe \
             --announcer "$MASC_TEST_BIN_DIR"/hold_workspace_announcement.exe

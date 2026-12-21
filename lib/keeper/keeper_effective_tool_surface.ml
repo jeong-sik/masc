@@ -384,8 +384,10 @@ let resolve_runtime_and_posture ~base_path ~keeper_name
        the binding this keeper opens first is the route's entry candidate — the
        same rule [Keeper_unified_turn_pre_dispatch.build_runtime_execution]
        uses to size the turn. When the workspace requires [native = "none"]
-       and the profile allows fallback (unset or explicit ["none"]), skip an
-       unclosed head candidate to match turn-driver failover. *)
+       and the profile allows fallback (unset or explicit ["none"]), skip
+       unclosed candidates before calling [resolve_native_posture] so no
+       misleading degradation warning/event or gate mutation fires for a
+       skipped candidate. *)
     let runtime_not_concrete () =
       Error
         ( "runtime_not_concrete"
@@ -393,56 +395,59 @@ let resolve_runtime_and_posture ~base_path ~keeper_name
             "runtime assignment %S resolves to no materialized binding; no exact official-client posture can be projected"
             route )
     in
+    let is_unclosed (runtime : Runtime_instance.t) =
+      not
+        (Runtime_execution.own_tools_closed
+           (Runtime_execution.own_tools ~measured:None runtime.execution))
+    in
     (match ordered_candidate_ids_of_route ~keeper_name route with
      | [] -> runtime_not_concrete ()
      | head_id :: rest_ids ->
        (match Runtime.get_runtime_by_id head_id with
         | None -> runtime_not_concrete ()
         | Some head_runtime ->
-          (match resolve_native_posture ~base_path ~keeper_name head_runtime with
-           | Ok native_posture -> Ok (head_id, head_runtime, native_posture)
-           | Error head_error ->
-             let profile_allows_fallback =
-               match profile_defaults.native_tool_posture with
-               | None | Some Runtime_native_tools.Native_none -> true
-               | Some
-                   ( Runtime_native_tools.Native_read
-                   | Runtime_native_tools.Native_full ) -> false
-             in
-             let head_unclosed =
-               not
-                 (Runtime_execution.own_tools_closed
-                    (Runtime_execution.own_tools ~measured:None head_runtime.execution))
-             in
-             if
-               head_unclosed
-               && profile_allows_fallback
-               && Keeper_official_client_host.workspace_requires_native_none ~keeper_name
-             then (
-               let rec find_fallback = function
-                 | [] ->
-                   Error
-                     ( "native_posture_rejected"
-                     , Agent_core.Error.to_string head_error )
-                 | candidate_id :: remaining ->
-                   (match Runtime.get_runtime_by_id candidate_id with
-                    | None -> find_fallback remaining
-                    | Some candidate_runtime ->
-                      (match
-                         resolve_native_posture
-                           ~base_path
-                           ~keeper_name
-                           candidate_runtime
-                       with
-                       | Ok native_posture ->
-                         Ok (candidate_id, candidate_runtime, native_posture)
-                       | Error _ -> find_fallback remaining))
-               in
-               find_fallback rest_ids)
-             else
-               Error
-                 ( "native_posture_rejected"
-                 , Agent_core.Error.to_string head_error ))))
+          let profile_allows_fallback =
+            match profile_defaults.native_tool_posture with
+            | None | Some Runtime_native_tools.Native_none -> true
+            | Some
+                ( Runtime_native_tools.Native_read
+                | Runtime_native_tools.Native_full ) -> false
+          in
+          let try_head () =
+            match resolve_native_posture ~base_path ~keeper_name head_runtime with
+            | Ok native_posture -> Ok (head_id, head_runtime, native_posture)
+            | Error head_error ->
+              Error
+                ( "native_posture_rejected"
+                , Agent_core.Error.to_string head_error )
+          in
+          if
+            is_unclosed head_runtime
+            && profile_allows_fallback
+            && Keeper_official_client_host.workspace_requires_native_none ~keeper_name
+          then (
+            let rec find_fallback = function
+              | [] -> try_head ()
+              | candidate_id :: remaining ->
+                (match Runtime.get_runtime_by_id candidate_id with
+                 | None -> find_fallback remaining
+                 | Some candidate_runtime ->
+                   if is_unclosed candidate_runtime
+                   then find_fallback remaining
+                   else
+                     (match
+                        resolve_native_posture
+                          ~base_path
+                          ~keeper_name
+                          candidate_runtime
+                      with
+                      | Ok native_posture ->
+                        Ok (candidate_id, candidate_runtime, native_posture)
+                      | Error _ -> find_fallback remaining))
+            in
+            find_fallback rest_ids)
+          else
+            try_head ()))
 ;;
 
 let runtime_tool_delivery (runtime : Runtime_instance.t) =

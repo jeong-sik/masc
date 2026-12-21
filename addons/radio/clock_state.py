@@ -195,15 +195,13 @@ def _candidate(air: AirEngine, ch: ChannelConfig, st: StationConfig, key: str | 
     panel stays `none` and the window is a deadline: the station fills what fits in
     it (RFC #60381 §3.5, §6.1). `waiting` is a question already on air.
     """
-    until = slot_end if ch.shows else None
     window = None
     if host and key and seg["thread_id"] and not seg["is_panel"]:
         window = air._panel_window(ch, st, seg, host, key, now, slot_end,
                                    skipped=skipped, observe=True).seconds or None
         if window is not None and not air._answer_ready(seg, ch, key, now, now, slot_end, observe=True):
             return Head.NONE, Panel.NONE, window, True
-    if (air.head_cut(seg, ch, key, now, slot_end, slot_start, observe=True) is not None
-            or air.scripts.start_refused(seg, now, until=until)):
+    if air.skipped_at_cut(seg, ch, key, now, slot_end, slot_start):
         return None
     head = Head.CONTINUES if _continues(air, seg, now) else Head.READY
     return head, Panel.ANSWER_READY if seg["is_panel"] else Panel.NONE, window, False

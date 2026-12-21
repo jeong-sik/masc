@@ -420,7 +420,7 @@ let host_maintenance_loops ~multi_account =
   else [ `Keeper_build; `Volume_reclaim; `Sandbox_gc_report ]
 ;;
 
-let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_state) =
+let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server_state) =
   let config = Mcp_server.workspace_config state in
   Server_dashboard_snapshot_sources.install ~state ~sw ~clock
     ~mono_clock:(Eio.Stdenv.mono_clock env)
@@ -456,7 +456,7 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
   Server_provider_usage_history.install config;
   Lane_addon_runtime.register_skill_export_handler
     Server_skill_snapshot_runtime.publish_lane_skills;
-  Server_lane_addon_sampling.register ~config ~net:env#net;
+  Server_lane_addon_sampling.register ~config ~net;
   Lane_addon_runtime.register_exact_runner
     ~authorize_request:(Server_lane_addon_exact.authorize_request ~base_path:config.base_path)
     (Server_lane_addon_exact.runner ~base_path:config.base_path);
@@ -659,7 +659,7 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
       Runtime_provider_usage_read.watch_declared
         ~mgr:(Posix_spawn_process_mgr.foreground_mgr ~clock
           ~grace_seconds:Process_eio.child_exit_grace_seconds)
-        ~net:env#net
+        ~net
         ~clock
         ~cwd:Eio.Path.(Eio.Stdenv.fs env / config.base_path));
   (* Metrics flush fiber: drains write queue every 500ms, batches file appends.
@@ -828,7 +828,7 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
      let tracer = Agent_core.Otel_tracer.tracer_of_instance instance in
      Runtime_agent_context.set_agent_core_tracer tracer;
      let (_state : Agent_core.Otel_export.t) =
-       Agent_core.Otel_export.start_daemon ~sw ~clock:env#clock ~net:env#net ~config instance
+       Agent_core.Otel_export.start_daemon ~sw ~clock:env#clock ~net ~config instance
      in
      Log.Server.info "AGENT_CORE OTLP exporter daemon started (endpoint=%s)" endpoint
    | None ->

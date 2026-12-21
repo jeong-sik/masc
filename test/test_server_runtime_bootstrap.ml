@@ -5857,6 +5857,60 @@ let test_startup_state_json_includes_runtime_resolution () =
     (json |> member "config_resolution" |> member "config_root" |> member "path"
    |> to_string)
 
+(* What the kernel is told to do with a quiet connection, as another program
+   reads it from the same socket: probe or not, the seconds before the first
+   probe, the seconds between two, and how many may go unanswered. *)
+let keepalive_of socket =
+  let script =
+    {|
+import socket
+peer = socket.socket(fileno=0)
+tcp = socket.IPPROTO_TCP
+quiet = socket.TCP_KEEPIDLE if hasattr(socket, "TCP_KEEPIDLE") else socket.TCP_KEEPALIVE
+print(int(peer.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE) != 0),
+      peer.getsockopt(tcp, quiet),
+      peer.getsockopt(tcp, socket.TCP_KEEPINTVL),
+      peer.getsockopt(tcp, socket.TCP_KEEPCNT))
+|}
+  in
+  let program = "python3" in
+  let answer, stdout = Unix.pipe ~cloexec:true () in
+  let pid =
+    Eio_unix.Fd.use_exn "keepalive_of" (Option.get (Eio_unix.Resource.fd_opt socket))
+      (fun stdin ->
+         Unix.create_process program [| program; "-c"; script |] stdin stdout Unix.stderr)
+  in
+  Unix.close stdout;
+  let line = In_channel.input_all (Unix.in_channel_of_descr answer) in
+  ignore (Unix.waitpid [] pid : int * Unix.process_status);
+  Scanf.sscanf line "%d %d %d %d" (fun probed quiet_s interval_s probes ->
+    probed = 1, quiet_s, interval_s, probes)
+
+(* A model that is thinking and one that can no longer be reached are both
+   silent. Only a probed connection ends for the second, and it has to end
+   before the bound on a silent stream does it for both. *)
+let test_runtime_net_probes_a_quiet_connection () =
+  with_temp_dir "runtime-net" @@ fun dir ->
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let _clock, _mono_clock, net, _domain_mgr, _proc_mgr, _fs =
+    Server_runtime_bootstrap.init_runtime_context env
+  in
+  let connect address =
+    let listener = Eio.Net.listen ~sw ~backlog:1 (Eio.Stdenv.net env) address in
+    Eio.Net.connect ~sw net (Eio.Net.listening_addr listener)
+  in
+  let probed, quiet_s, interval_s, probes =
+    keepalive_of (connect (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)))
+  in
+  Alcotest.(check bool) "a quiet connection is probed" true probed;
+  Alcotest.(check bool) "it ends before the bound on a silent stream" true
+    (quiet_s > 0 && interval_s > 0
+     && float_of_int (quiet_s + (probes * interval_s))
+        < Keeper_runtime_resolved.stream_idle_timeout_sec ());
+  (* A Unix socket has no such options and still opens. *)
+  Eio.Resource.close (connect (`Unix (Filename.concat dir "peer.sock")))
+
 let test_create_server_state_records_runtime_resolution () =
   with_server_state_dir "startup-create-state" (fun dir ->
       let repo = Filename.concat dir "repo" in
@@ -7583,6 +7637,9 @@ let () =
             test_created_root_populated_before_lock_is_not_fresh_seeded;
           Alcotest.test_case "fresh config root is filled as asked" `Quick
             test_fresh_config_root_is_filled_as_asked;
+          Alcotest.test_case
+            "the runtime network probes a quiet connection"
+            `Quick test_runtime_net_probes_a_quiet_connection;
           Alcotest.test_case
             "create_server_state records runtime resolution"
             `Quick test_create_server_state_records_runtime_resolution;

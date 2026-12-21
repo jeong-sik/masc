@@ -56,7 +56,7 @@ let retryable_stream_failure = function
   | Error.Api (Llm_provider.Retry.Connect_failed
       { kind = Connection_refused | Dns_failure | Unreachable | Timeout; _ })
   | Error.Api (Llm_provider.Retry.NetworkError
-      { kind = Connection_reset | End_of_file; _ })
+      { kind = Connection_reset | End_of_file | Timeout; _ })
   | Error.Api (Llm_provider.Retry.Timeout
       { phase = Some (First_token | Stream_body | Stream_idle _); _ })
   | Error.Provider (Llm_provider.Error.Timeout

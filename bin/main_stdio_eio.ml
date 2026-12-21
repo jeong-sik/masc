@@ -269,6 +269,7 @@ let run_cmd cli_base_path =
     (Server_runtime_bootstrap.start_post_ready_owner_lanes
        ~sw
        ~clock
+       ~net
        ~env
        ~access
        state);

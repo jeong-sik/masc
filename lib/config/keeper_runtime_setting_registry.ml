@@ -702,9 +702,11 @@ let all =
       ~default:
         (* Unset, the resolved layer uses this fail-safe floor. *)
         (display_file_float Env_config_keeper.KeeperKeepalive.stream_idle_failsafe_floor_sec)
-      ~consumers:[ "Keeper_runtime_resolved"; "Runtime_agent_context" ]
+      ~consumers:
+        [ "Keeper_runtime_resolved"; "Runtime_agent_context"; "Server_runtime_bootstrap" ]
       ~category:Turn
-      "Streaming provider inter-line idle timeout"
+      "Streaming provider inter-line idle timeout; a connection whose peer cannot be reached \
+       ends within two thirds of it, before the first line too"
   ; setting
       ~range:
         (float_above ~max:Env_config_keeper.KeeperKeepalive.provider_call_deadline_max_sec 0.0)

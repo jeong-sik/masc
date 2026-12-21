@@ -337,8 +337,51 @@ let test_agent_run_stream () =
   | Exit -> ()
 ;;
 
+(* [net], except that the peer of its second connection is gone once
+   [delivered] resolves: the read ends the way the kernel ends a connection
+   whose probes nobody acknowledged. *)
+let losing_the_second_peer (net : Eio_unix.Net.t) ~delivered : Eio_unix.Net.t =
+  let module Lost = struct
+    type tag = [ `Generic | `Unix ]
+    type t = tag Eio.Net.stream_socket_ty Eio.Resource.t
+
+    let read_methods = []
+
+    let single_read _ _ =
+      Eio.Promise.await delivered;
+      raise (Eio.Exn.create (Eio.Exn.X (Eio_unix.Unix_error (Unix.ETIMEDOUT, "readv", ""))))
+
+    let single_write t = Eio.Flow.single_write t
+    let copy t ~src = Eio.Flow.Pi.simple_copy ~single_write t ~src
+    let shutdown t = Eio.Flow.shutdown t
+    let close t = Eio.Resource.close t
+  end in
+  let connections = ref 0 in
+  let module Network = struct
+    type tag = [ `Generic | `Unix ]
+    type t = Eio_unix.Net.t
+
+    let connect t ~sw address =
+      incr connections;
+      let socket = Eio.Net.connect ~sw t address in
+      if !connections = 2
+      then Eio.Resource.T (socket, Eio.Net.Pi.stream_socket (module Lost))
+      else socket
+
+    let listen t ~reuse_addr ~reuse_port ~backlog ~sw address =
+      Eio.Net.listen t ~reuse_addr ~reuse_port ~backlog ~sw address
+
+    let datagram_socket t ~reuse_addr ~reuse_port ~sw address =
+      Eio.Net.datagram_socket t ~reuse_addr ~reuse_port ~sw address
+
+    let getaddrinfo t ~service host = Eio.Net.getaddrinfo t ~service host
+    let getnameinfo t address = Eio.Net.getnameinfo t address
+  end in
+  Eio.Resource.T (net, Eio.Net.Pi.network (module Network))
+;;
+
 let test_model_round_retry ?(partial = false) ?(failover = false)
-      ?(decline_alternate = false) ~allowed () =
+      ?(decline_alternate = false) ?(unreachable = false) ~allowed () =
   Eio_main.run @@ fun env ->
   try
     Eio.Switch.run @@ fun sw ->
@@ -355,11 +398,13 @@ let test_model_round_retry ?(partial = false) ?(failover = false)
     let execution_store = Agent.execution_store ~runtime ~dir () in
     let bodies = ref [] in
     let paths = ref [] in
+    let delivered, set_delivered = Eio.Promise.create () in
     let headers = Cohttp.Header.of_list [ "content-type", "text/event-stream" ] in
     let handler _conn req body =
       let body = Eio.Buf_read.(of_flow ~max_size:max_int body |> take_all) in
       bodies := body :: !bodies;
       paths := Cohttp.Request.resource req :: !paths;
+      if List.length !bodies = 2 then Eio.Promise.resolve set_delivered ();
       if partial && List.length !bodies = 2 then
         let prefix = Eio.Flow.string_source
           "data: {\"id\":\"partial\",\"model\":\"mock\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"published\"},\"finish_reason\":null}]}\n\n"
@@ -411,8 +456,12 @@ data: [DONE]
         let input = Agent.one_request wire in
         { input with narrower = [fun _ -> fail "transient retry used an overflow projection"] })
     in
-    let agent = make_agent ~net:env#net ~tools:[tool] ~native_streaming:true ~project_input
-        ~first_event_timeout_s:0.25 ~stream_idle_timeout_s:0.25 (Printf.sprintf "http://127.0.0.1:%d" port) in
+    (* A lost peer has to end the round by itself, long before the timer. *)
+    let net, first_event_timeout_s =
+      if unreachable then losing_the_second_peer env#net ~delivered, 60. else env#net, 0.25
+    in
+    let agent = make_agent ~net ~tools:[tool] ~native_streaming:true ~project_input
+        ~first_event_timeout_s ~stream_idle_timeout_s:0.25 (Printf.sprintf "http://127.0.0.1:%d" port) in
     let selected = ref None in
     let retry_attempts = ref 0 in
     let model_retry_failover : Agent.Advanced.model_retry_failover option =
@@ -1213,6 +1262,8 @@ let () =
       , [ test_case "run_stream" `Quick test_agent_run_stream
         ; test_case "model round retry reuses tool results" `Quick
             (test_model_round_retry ~allowed:true)
+        ; test_case "model round retry follows a lost connection" `Quick
+            (test_model_round_retry ~unreachable:true ~allowed:true)
         ; test_case "model round retry stops when checkpoint is refused" `Quick
             (test_model_round_retry ~allowed:false)
         ; test_case "model round retry stops after published text" `Quick

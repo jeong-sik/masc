@@ -93,6 +93,7 @@ val latest_keeper_msg_recovery_observation :
 val start_background_maintenance :
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  net:Eio_context.eio_net ->
   env:Eio_unix.Stdenv.base ->
   Mcp_server.server_state -> string * string
 

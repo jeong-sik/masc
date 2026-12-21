@@ -4303,6 +4303,7 @@ describe('workspaces/runtime', () => {
   })
 
   it('attaches a previewed package with the binding written in its input, starting again from no sources for each preview, and sends nothing for text that is not a JSON object (#56654)', async () => {
+    await import('./addons-tab')
     const attachBodies: Record<string, unknown>[] = []
     let addonsReads = 0
     const manifestPath = '/w/.masc/packages/workspace-curator-0.1.7/lane.toml'
@@ -4464,10 +4465,26 @@ describe('workspaces/runtime', () => {
     await bindingInput()
     ;(await button('패키지 탐색')).click()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-attach-binding"]')).toBeNull())
+    // The worker may already have started when only the response goes missing.
+    // The uncertain launch must not leave its old approval ready to fire again.
+    const readsBeforeLoss = addonsReads
+    let loseReply!: (error: Error) => void
+    delayedAttachment = new Promise((_resolve, reject) => { loseReply = reject })
+    ;(await button('미리보기')).click()
+    const launchBeforeLoss = await button('등록 없이 실행')
+    launchBeforeLoss.click()
+    await vi.waitFor(() => expect(attachBodies).toHaveLength(4))
+    loseReply(new TypeError('response lost after dispatch'))
+    await vi.waitFor(() => expect(container.textContent).toContain('실행 결과를 확인하지 못했습니다'))
+    await vi.waitFor(() => expect(addonsReads).toBeGreaterThan(readsBeforeLoss))
+    expect(container.querySelector('[data-testid="addon-attach-binding"]')).toBeNull()
+    launchBeforeLoss.click()
+    expect(attachBodies).toHaveLength(4)
+
     delayedAttachment = new Promise(resolve => { finishAttachment = resolve })
     ;(await button('미리보기')).click()
     ;(await button('등록 없이 실행')).click()
-    await vi.waitFor(() => expect(attachBodies).toHaveLength(4))
+    await vi.waitFor(() => expect(attachBodies).toHaveLength(5))
     const history = container.querySelectorAll<HTMLButtonElement>('.la-views button')[2]!
     history.focus()
     await act(async () => { fireEvent.click(history) })

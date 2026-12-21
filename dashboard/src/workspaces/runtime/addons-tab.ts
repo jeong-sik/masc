@@ -824,25 +824,29 @@ export function AddonsTab(props: WorkspaceViewProps) {
       })
       if (!mountedRef.current || !isEpochCurrent(epoch) || attachingRef.current !== token || !hasAdminAddonAccess()) return
       const current = context === launchContext.current && controller === previewAbortRef.current && !controller?.signal.aborted
-      if (!res.ok) {
-        const message = `${target.package.title} 실행 실패 · ${res.error.message}`
+      const rejected = !res.ok && ['unauthorized', 'forbidden', 'csrf_rejected', 'validation', 'not_found', 'conflict_cas'].includes(res.error.kind)
+      const newInstanceId = res.ok ? attachedInstanceId(res.value) : null
+      // A new Attach allocates a new instance. Never reuse the approval after
+      // losing a reply, even when the user has since opened another preview.
+      if (!rejected && verifiedPreview.current === target) {
+        verifiedPreview.current = null
+        setPreview(null)
+      }
+      if (newInstanceId === null) {
+        const message = rejected
+          ? `${target.package.title} 실행 거절 · ${res.error.message}`
+          : `${target.package.title} 실행 결과를 확인하지 못했습니다. 다시 실행하기 전에 워커 목록을 확인하세요.`
         if (current) setBanner({ kind: 'err', text: message })
         else pushShellToast(message, 'error')
+        if (!rejected) void loadAddons('manual')
         return
       }
       if (current) {
         setBanner(null)
-        const newInstanceId = attachedInstanceId(res.value)
-        if (newInstanceId !== null) {
-          setSelectedModuleId(null)
-          setSelectedId(null)
-          setCreatedSelectSourcePath(null)
-          setAttachedSelectId(newInstanceId)
-        }
-      }
-      if (verifiedPreview.current === target) {
-        verifiedPreview.current = null
-        setPreview(null)
+        setSelectedModuleId(null)
+        setSelectedId(null)
+        setCreatedSelectSourcePath(null)
+        setAttachedSelectId(newInstanceId)
       }
       pushShellToast(`${target.package.title} 실행을 요청했습니다.`, 'success')
       void loadAddons('manual')

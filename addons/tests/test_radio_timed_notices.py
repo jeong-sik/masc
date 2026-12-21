@@ -561,11 +561,59 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.assertIs(reading.world.head, Head.READY)
         self.assertFalse(reading.asked_ahead)
 
+    async def test_individual_booking_uses_the_clip_minute_and_recorded_start(self):
+        self.configure(before_panel=True)
+        await self.waiting_panel(timed=False)
+        reading = self.observe()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["audio_file"], "campaign.mp3")
+        self.assertTrue(reading.world.occurrence.paid)
+        self.assertEqual(reading.world.occurrence.slot, self.store.last_station_slot("main"))
+        self.assertIsNone(self.observe().world.occurrence)
+
+    def test_individual_booking_does_not_create_a_notice_window(self):
+        self.use(timed_minutes=[])
+        self.reel()
+        self.campaign()
+        self.now = _kst_ts(16, 30) - 10
+        reading = self.observe()
+        self.assertEqual(reading.bound, Deadline.TIMED_MINUTE)
+        self.assertEqual(reading.world.left, 10)
+        self.assertIsNone(reading.world.occurrence)
+        self.now += 10
+        self.assertTrue(self.observe().world.occurrence.paid)
+        (self.store.audio_dir / "campaign.mp3").unlink()
+        self.assertIsNone(self.observe().world.occurrence)
+
+    def test_individual_bookings_report_the_first_outstanding_minute_without_a_draw(self):
+        self.use(timed_minutes=[])
+        self.now = _kst_ts(16, 31)
+        self.reel()
+        self.campaign(minute=31)
+        self.add_clip(StationClip("A", "A", "station-spot-a.mp3", 10, None, Rotation("ad", minute=30)))
+        with patch("station_breaks.secrets.choice", wraps=secrets.choice) as draw:
+            reading = self.observe()
+        self.assertEqual(reading.world.occurrence.slot, _kst_ts(16, 30))
+        draw.assert_not_called()
+        self.assertFalse(self.air.breaks.recent)
+
+    def test_individual_bookings_only_count_the_fitting_occurrence(self):
+        self.use(timed_minutes=[])
+        self.now = _kst_ts(23, 59) + 51
+        self.reel()
+        self.add_clip(StationClip("A", "A", "station-spot-a.mp3", 10, None, Rotation("ad", minute=58)))
+        self.campaign(minute=59)
+        self.assertTrue(self.air.breaks.cached("station-spot-a.mp3"))
+        self.assertEqual(self.observe().world.occurrence.slot, _kst_ts(23, 59))
+        self.now += 0.01
+        self.assertIsNone(self.observe().world.occurrence)
+
     async def test_private_panel_releases_the_single_song_slot_after_a_lost_introduction(self):
         self.configure(before_panel=True)
         await self.waiting_panel(missing=6, paired=296, timed=False)
         reading = self.observe()
         self.assertTrue(self.air.scripts.next_song_reserved("main"))
+        self.assertTrue(reading.world.occurrence.paid)
         await self.air.tick()
         self.assertEqual(self.store.current_segment()["audio_file"], "campaign.mp3")
         self.assertIs(reading.world.head, Head.NONE)

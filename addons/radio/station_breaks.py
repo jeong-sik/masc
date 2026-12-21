@@ -23,12 +23,24 @@ from spot_mix import probe_audio_duration
 from voice import HandoverTone, MAX_MP3_BYTES, _atomic_write_mp3, voice_stamp
 
 
-def timed_slot(minutes: tuple[int, ...], now: float, tz, window: int) -> float | None:
-    """When the booked window open at `now` began, or None between windows of `window` seconds."""
+def _hourly_slot(minute: int, second: int, wall: datetime) -> int:
+    """Most recent occurrence of a minute, including this second."""
+    return second - ((wall.minute - minute) % 60) * 60 - wall.second
+
+
+def timed_slot(minutes: tuple[int, ...], now: float, tz, window: int) -> int | None:
+    """When the current station window began."""
     second = math.floor(now)
-    local = datetime.fromtimestamp(second, tz)
-    elapsed = min(((local.minute - minute) % 60) * 60 + local.second for minute in minutes)
-    return second - elapsed if elapsed < window else None
+    wall = datetime.fromtimestamp(second, tz)
+    slot = max((_hourly_slot(minute, second, wall) for minute in minutes), default=None)
+    return slot if slot is not None and second - slot < window else None
+
+
+def next_timed_minute(minutes: tuple[int, ...], now: float, tz) -> int | None:
+    """The next station minute, whether or not a campaign is available."""
+    second = math.floor(now)
+    wall = datetime.fromtimestamp(second, tz)
+    return min((_hourly_slot(minute, second, wall) + 3600 for minute in minutes), default=None)
 
 
 def _instant(value: str) -> float:
@@ -108,17 +120,16 @@ class Rotation:
                 return False
         return True
 
-    def due_at(self, now: float, tz, window: int) -> float | None:
+    def due_at(self, now: float, tz, window: int) -> int | None:
         """The slot this rule's minute opened, while its window of `window` seconds is open."""
         if self.minute is None:
             return None
         # Use the same whole second for the local minute and the slot key.
         second = math.floor(now)
         local = datetime.fromtimestamp(second, tz)
-        elapsed = ((local.minute - self.minute) % 60) * 60 + local.second
-        if elapsed >= window:
+        slot = _hourly_slot(self.minute, second, local)
+        if second - slot >= window:
             return None
-        slot = second - elapsed
         # A late handoff cannot backdate an ad into the previous campaign.
         if self.start is not None and slot < self.start:
             return None
@@ -137,6 +148,17 @@ class StationClip:
     music_after: float | None
     rotation: Rotation = Rotation()
     original_sha256: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Booking:
+    slot: int
+    clip: StationClip
+
+    def due(self, *, remaining: float | None, last_slot: float | None, recent: Collection[str]) -> bool:
+        return ((last_slot is None or self.slot > last_slot)
+                and (remaining is None or self.clip.duration <= remaining)
+                and self.clip.filename not in recent)
 
 
 @dataclass(frozen=True)
@@ -179,6 +201,7 @@ class StationBreaks:
 
         self.short = [c for c in clips if c.music_after is None]
         self.music = [c for c in clips if c.music_after is not None]
+        self._hourly = tuple(c for c in self.short if c.rotation.minute is not None)
         if not self.short or not self.music:
             raise ValueError("Provide both station notices and announced music")
         self.recent: dict[tuple[str, bool], list[str]] = {}
@@ -255,15 +278,19 @@ class StationBreaks:
                 if self.available(clip.filename):
                     yield clip
 
+    def bookings(self, channel: str, now: float, tz, window: int) -> Iterator[Booking]:
+        """Open campaigns in reel order, including stations with only per-clip minutes."""
+        if not self.suspended:
+            for clip in self._hourly:
+                slot = clip.rotation.due_at(now, tz, window)
+                if slot is not None and clip.rotation.eligible(channel, now, tz, clip.duration):
+                    yield Booking(slot, clip)
+
     def due_spots(self, channel: str, *, remaining: float | None, now: float, tz, window: int,
                   last_slot: float | None, recent: Collection[str]) -> Iterator[StationClip]:
-        """Hourly bookings, in reel order. Never shorten a campaign or ad."""
-        for clip in self.scheduled(channel, now, tz, music=False):
-            if (remaining is not None and clip.duration > remaining) or clip.filename in recent:
-                continue
-            slot = clip.rotation.due_at(now, tz, window)
-            if slot is not None and (last_slot is None or slot > last_slot):
-                yield clip
+        for booking in self.bookings(channel, now, tz, window):
+            if booking.due(remaining=remaining, last_slot=last_slot, recent=recent):
+                yield booking.clip
 
     def choose_spot(self, channel: str, spots: Iterable[StationClip],
                     preferred: StationClip | None = None) -> StationClip | None:
@@ -298,14 +325,9 @@ class StationBreaks:
             return None
         second = math.floor(after)
         local = datetime.fromtimestamp(second, tz)
-        hour_start = second - local.minute * 60 - local.second
         slots = []
-        for clip in self.short + self.music:
-            if clip.rotation.minute is None:
-                continue
-            slot = hour_start + clip.rotation.minute * 60
-            if slot <= after:
-                slot += 3600
+        for clip in self._hourly:
+            slot = _hourly_slot(clip.rotation.minute, second, local) + 3600
             if clip.rotation.due_at(slot, tz, window) == slot and clip.rotation.eligible(channel, slot, tz, clip.duration):
                 slots.append(slot)
         return min(slots, default=None)

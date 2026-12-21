@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
@@ -187,6 +188,59 @@ for _raw in sys.stdin:
 """)
         decider = RecordingDecider(script)
         self.addAsyncCleanup(decider.close)
+        self.assertIsNone(await decider.plan(REF))
+
+
+@unittest.skipUnless(shutil.which("masc-radio-recording"), "masc-radio-recording binary not on PATH")
+class RecordingDeciderBinaryE2ETests(unittest.IsolatedAsyncioTestCase):
+    async def test_live_binary_plan_derivative_and_transitive_editions(self):
+        binary = shutil.which("masc-radio-recording")
+        assert binary is not None
+        decider = RecordingDecider(binary)
+        self.addAsyncCleanup(decider.close)
+
+        plan = await decider.plan(REF)
+        self.assertIsNotNone(plan)
+        self.assertIn("plan", plan)
+        self.assertTrue(plan["plan"]["queries"])
+
+        rejected = await decider.plan({**REF, "title": "Palette (Cover)"})
+        self.assertEqual(rejected, {"rejected": "derivative_only_reference"})
+
+        live_ref = {
+            "source": "youtube",
+            "artist": "Nirvana",
+            "title": "The Man Who Sold The World (Live)",
+            "channel": "Nirvana Official",
+            "duration_s": 218,
+            "isrc": None,
+        }
+        cands = [
+            {
+                "id": "apple:101",
+                "artist": "Nirvana",
+                "title": "The Man Who Sold The World",
+                "duration_s": 218,
+                "isrc": "USSTU9400101",
+                "playable": True,
+            },
+            {
+                "id": "apple:102",
+                "artist": "Nirvana",
+                "title": "The Man Who Sold The World (Live Acoustic)",
+                "duration_s": 218,
+                "isrc": "USEEE9400102",
+                "playable": True,
+            },
+        ]
+        sel = await decider.select(live_ref, cands, excluded_ids=[], preferred_isrc=None)
+        self.assertIsNotNone(sel)
+        self.assertEqual(sel["winner"]["id"], "apple:102")
+        evals = {item["id"]: item for item in sel["evaluations"]}
+        self.assertEqual(evals["apple:101"]["rejected"], "edition_incompatible")
+        self.assertIn("accepted", evals["apple:102"])
+
+        await decider.close()
         self.assertIsNone(await decider.plan(REF))
 
 

@@ -325,15 +325,12 @@ pulse_interval_sec = 60.0
 # the server starts.
 repo_sync_interval_sec = 300.0
 # Seconds a single /health?full=1 cache refresh attempt may take, at least 1.
-# MASC_FULL_HEALTH_REFRESH_TIMEOUT_SEC in the environment comes first.
 full_health_refresh_timeout_sec = 20.0
 # Consecutive /health?full=1 refresh failures before the critical counter
-# fires, at least 1. MASC_FULL_HEALTH_CRITICAL_FAILURE_THRESHOLD in the
-# environment comes first.
+# fires, at least 1.
 full_health_critical_failure_threshold = 5
 # Seconds between schedule runner due-row polls, at least 1. Stale detection
-# is derived as four times this interval. MASC_SCHEDULE_RUNNER_INTERVAL_SEC
-# in the environment comes first.
+# is derived as four times this interval.
 schedule_runner_interval_sec = 15.0
 # Days of Keeper runtime manifest JSONL trace files kept, 0 or more; 0 keeps
 # everything forever, and 1 or more prunes files older than that many days.
@@ -356,15 +353,13 @@ cache_stale_grace_factor = 3.0
 # environment comes first.
 cache_background_revalidate = true
 # Shared Eio executor worker-domain count override, 0 or more; 0 keeps the
-# host-aware recommendation. MASC_EXECUTOR_DOMAIN_COUNT in the environment
-# comes first.
+# host-aware recommendation.
 executor_domain_count = 0
 # OCaml GC space_overhead the server applies at boot when OCAMLRUNPARAM is
 # unset, 0 or more. MASC_GC_SPACE_OVERHEAD in the environment comes first.
 gc_space_overhead = 100
 # Maximum bytes the IDE workspace file endpoint serves or accepts in one
-# request, at least 1. MASC_WORKSPACE_FILE_MAX_READ_BYTES in the environment
-# comes first.
+# request, at least 1.
 workspace_file_max_read_bytes = 1048576
 # Failure-only retry cadence for operator snapshot and digest loops, in
 # seconds, from 10 to 600.
@@ -487,8 +482,7 @@ agent_rate_burst = 50
 # Every rate_limit_cleanup_interval_sec seconds, buckets unused for
 # rate_limit_entry_max_age_sec seconds are dropped. A dropped bucket starts
 # full at its next request, so with a rate above zero dropping it changes
-# memory, not the limit. MASC_RATE_LIMIT_CLEANUP_INTERVAL_SEC and
-# MASC_RATE_LIMIT_ENTRY_MAX_AGE_SEC in the environment come before these keys.
+# memory, not the limit.
 rate_limit_cleanup_interval_sec = 300.0
 rate_limit_entry_max_age_sec = 3600.0
 # One limiter holds at most rate_limit_max_entries buckets. A new client

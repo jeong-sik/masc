@@ -538,7 +538,7 @@ let all =
       ~consumers:[ "Operator_control_snapshot_cache" ]
       ~category:Operator
       "Serve stale operator snapshots while refreshing in the background instead of blocking"
-  ; shipped_setting
+  ; shipped_file_setting
       ~range:(int_range ~min:0 ())
       ~effective:
         (Reader
@@ -569,7 +569,7 @@ let all =
       ~consumers:[ "Env_config_runtime.Server_gc"; "Server_runtime_bootstrap" ]
       ~category:Operator
       "OCaml GC space_overhead the server sets at boot when OCAMLRUNPARAM is unset"
-  ; shipped_setting
+  ; shipped_file_setting
       ~range:(int_range ~min:1 ())
       ~effective:
         (Reader (fun () -> display_int (Env_config_runtime.Workspace_file.max_read_bytes_live ())))
@@ -1365,7 +1365,7 @@ let all =
       ~consumers:[ "Rate_limit.create_agent_of_config" ]
       ~category:Transport
       "Burst capacity of one resolved agent's or token's bucket"
-  ; shipped_setting
+  ; shipped_file_setting
       ~range:(float_above 0.0)
       ~effective:
         (Reader
@@ -1378,7 +1378,7 @@ let all =
       ~consumers:[ "Rate_limit.start_global_cleanup_loop" ]
       ~category:Transport
       "Seconds between the passes that drop stale rate limit buckets"
-  ; shipped_setting
+  ; shipped_file_setting
       ~range:(float_range ~min:0.0 ())
       ~effective:
         (Reader
@@ -1445,7 +1445,7 @@ let all =
       ~consumers:[ "Server_bootstrap_maintenance repo_sync" ]
       ~category:Maintenance
       "Seconds between two passes that sync the auto_sync repositories whose own interval has passed"
-  ; shipped_setting
+  ; shipped_file_setting
       ~range:(float_range ~min:1.0 ())
       ~effective:
         (Reader
@@ -1458,7 +1458,7 @@ let all =
       ~consumers:[ "Env_config_runtime.Dashboard"; "Server_routes_http_runtime" ]
       ~category:Maintenance
       "Timeout for a /health?full=1 cache refresh in seconds; floored at 1s"
-  ; shipped_setting
+  ; shipped_file_setting
       ~range:(int_range ~min:1 ())
       ~effective:
         (Reader
@@ -1473,7 +1473,7 @@ let all =
       ~consumers:[ "Env_config_runtime.Dashboard"; "Server_routes_http_runtime" ]
       ~category:Maintenance
       "Consecutive /health?full=1 refresh failures before the critical counter fires; floored at 1"
-  ; shipped_setting
+  ; shipped_file_setting
       ~range:(float_range ~min:1.0 ())
       ~effective:
         (Reader

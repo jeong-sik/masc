@@ -99,9 +99,9 @@ module Executor : sig
   val domain_count_override : unit -> int option
   (** Optional override for the shared Eio executor domain count.
 
-      Reads [MASC_EXECUTOR_DOMAIN_COUNT].  Unset, non-integer, zero, and
-      negative values return [None], letting {!Domain_pool} choose its
-      recommended count. *)
+      TOML [operator.executor_domain_count] (file-owned once boot load runs).
+      Unset, non-integer, zero, and negative values return [None], letting
+      {!Domain_pool} choose its recommended count. *)
 end
 
 (** {1 Voice bridge} *)

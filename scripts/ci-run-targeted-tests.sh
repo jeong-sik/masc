@@ -4,56 +4,18 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "${repo_root}"
 : "${TARGET_SUITES:=}"
-: "${TARGET_SUITE_TIMEOUT_SEC:=600}"
-: "${TARGET_SUITE_KILL_GRACE_SEC:=30}"
+# One suite's budget. A suite that needs more than ten minutes alone is the
+# finding, not a run to wait out (#33200).
+suite_timeout_sec=600
+# TERM first, KILL after the grace, in case the suite handles TERM itself.
+suite_kill_grace_sec=30
 if [ -z "${CI_TEST_LOG_FILE:-}" ]; then
   CI_TEST_LOG_FILE=$(mktemp "${TMPDIR:-/tmp}/masc-targeted-tests.XXXXXX")
 fi
 log() { printf '%s\n' "$*" | tee -a "${CI_TEST_LOG_FILE}"; }
 DUNE_SOURCEROOT="${repo_root}"
 export DUNE_SOURCEROOT
-if [ -n "${TARGET_EIO_BACKEND:-}" ]; then
-  export EIO_BACKEND="${TARGET_EIO_BACKEND:-}"
-fi
 suite_tool="${repo_root}/scripts/ci/targeted_suites.py"
-# Shard support: SHARD_COUNT + SHARD_INDEX split the full behavioural
-# suite across workflow matrix jobs. The nightly measured one job growing
-# _build/<hash>/default/test by ~24G to 97% disk (run 43858983604), and
-# between-suite cleanup cannot help inside a single sequential job, so
-# the split itself is the fix. With both vars set and no explicit
-# TARGET_SUITES, suites are enumerated via scripts/ci/targeted_suites.py from
-# Dune's declared `(test)`/`(tests)` stanzas (preserving subdirectory paths and
-# evaluating `(enabled_if ...)` predicates) plus the `runtest-<name>` rules
-# referenced by `test/dune`'s `(alias (name runtest))` bundles — never raw
-# helper `.ml`/`.py` files or bare directory names — then filtered by a stable
-# checksum so every runner assigns every suite identically. Explicit
-# TARGET_SUITES always wins, so the pull-request gate and targeted dispatches
-# are untouched.
-if [ -n "${SHARD_COUNT:-}" ] && [ -n "${SHARD_INDEX:-}" ] && [ -z "${TARGET_SUITES}" ]; then
-  case "${SHARD_COUNT}" in *[!0-9]*|"") log "[targeted] FAIL - shard: SHARD_COUNT is not a number"; exit 2;; esac
-  case "${SHARD_INDEX}" in *[!0-9]*|"") log "[targeted] FAIL - shard: SHARD_INDEX is not a number"; exit 2;; esac
-  if [ "${SHARD_COUNT}" -lt 1 ] || [ "${SHARD_INDEX}" -ge "${SHARD_COUNT}" ]; then
-    log "[targeted] FAIL - shard: need SHARD_COUNT >= 1 and SHARD_INDEX in [0,SHARD_COUNT)"
-    exit 2
-  fi
-  shard_enum_output="$(python3 "${suite_tool}" enumerate --repo-root "${repo_root}")"
-  shard_list=""
-  shard_n=0
-  while IFS= read -r name; do
-    [ -n "${name}" ] || continue
-    if [ "$(( $(printf '%s' "${name}" | cksum | cut -d' ' -f1) % SHARD_COUNT ))" -eq "${SHARD_INDEX}" ]; then
-      shard_list="${shard_list:+${shard_list},}${name}"
-      shard_n=$((shard_n + 1))
-    fi
-  done <<< "${shard_enum_output}"
-  if [ "${shard_n}" -eq 0 ]; then
-    log "[targeted] FAIL - shard ${SHARD_INDEX}/${SHARD_COUNT}: enumeration matched nothing"
-    exit 2
-  fi
-  TARGET_SUITES="${shard_list}"
-  log "[targeted] shard ${SHARD_INDEX}/${SHARD_COUNT}: ${shard_n} suites"
-fi
-
 # Every suite runs as a Dune alias. aliases[i] is what `dune build` runs;
 # alias_dirs[i] and alias_names[i] name the dune file and the suite the
 # prebuild reader looks up for it.
@@ -220,7 +182,7 @@ else
   log "[targeted] FAIL - GNU timeout is required (timeout or gtimeout)"
   exit 2
 fi
-log "[targeted] EIO_BACKEND=${EIO_BACKEND:-<unset>} timeout=${TARGET_SUITE_TIMEOUT_SEC}s per suite"
+log "[targeted] timeout=${suite_timeout_sec}s per suite"
 status="${resolution_status}"
 # Compile selected OCaml executables before starting their alias budgets.
 if [ "${#alias_exes[@]}" -gt 0 ]; then
@@ -281,7 +243,7 @@ for suite in "${aliases[@]}"; do
   log "[targeted] ${suite}: start $(date -u +%Y-%m-%dT%H:%M:%SZ) (dune alias)"
   started=$(date +%s)
   rc=0
-  "${timeout_command}" -s TERM -k "${TARGET_SUITE_KILL_GRACE_SEC}" "${TARGET_SUITE_TIMEOUT_SEC}" \
+  "${timeout_command}" -s TERM -k "${suite_kill_grace_sec}" "${suite_timeout_sec}" \
     env ALCOTEST_VERBOSE=1 opam exec -- dune build --root . --force --no-buffer --verbose -j 1 "${suite}" \
     2>&1 | tee -a "${CI_TEST_LOG_FILE}" || rc=$?
   elapsed=$(( $(date +%s) - started ))

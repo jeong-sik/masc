@@ -222,7 +222,7 @@ gh stack 으로 쌓는다. 맨 아래만 main 이 base 다.
 
 - 1a: 실패 턴이 `outcome = error` 와 원인을 쓰고, 쉰 턴이 `outcome = rested` 와 원인을 쓴다. seed 가 `rested` 줄을 쉼으로 센다. 알 수 없는 `failure_cause` 는 거절한다. `test_keeper_turn_pulse`, `test_keeper_terminal_reason_typed`.
 - 1b: `keeperFailedTurns` 가 창 안의 `error` 줄만 돌려준다. 원인 없는 줄, 해석 못 한 줄, 읽을 수 없는 Keeper 를 각각 센다. `.1` 에 있는 줄도 읽는다. `test_graphql_api`.
-- 대상 실행: `gh workflow run test.yml -R jeong-sik/masc --ref <branch> -f suite=test_keeper_turn_pulse,test_keeper_terminal_reason_typed,test_graphql_api -f minimal=true`. 1a 는 모델 추론 지표 묶음의 기존 시험도 대상에 넣는다.
+- 대상 실행: `gh workflow run test.yml -R jeong-sik/masc --ref <branch> -f suite=test_keeper_turn_pulse,test_keeper_terminal_reason_typed,test_graphql_api`. 1a 는 모델 추론 지표 묶음의 기존 시험도 대상에 넣는다.
 - 2: PR 의 `dashboard` 검사(relay:check, typecheck, check:unreached, oxlint, vitest related). 화면 문구·배치 시험은 만들지 않는다.
 - 운영 확인: 배포 하루 뒤 reviewer 칩을 눌러, 원인 개수 합과 「기록 없는 실패」를 더한 값이 칩 숫자와 같은지 본다.
 

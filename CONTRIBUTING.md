@@ -163,10 +163,9 @@ The operator-authorized main minimal build runs on each push to main and every
 30 minutes, reusing successful build receipts and caches; it does not replace
 review or release checks.
 
-The MASC leader selects current source-approved heads, prepares a combined
-candidate, then selects CI scopes. `leader-ci.yml` is dispatched on main with
-the exact candidate SHA and preparation receipt; general compile/test runners
-are reusable only. Release candidates retain explicit full verification.
+Behavior suites run through `test.yml`, dispatched with explicit suites or
+called by `pr-type-check.yml` for the suites a pull request's changes select.
+Release candidates retain explicit full verification.
 See [the workflow](docs/CI-REVIEW-WORKFLOW.md).
 
 Prefer short, focused checks: the constitution's "about two minutes"

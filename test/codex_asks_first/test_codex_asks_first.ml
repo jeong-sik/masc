@@ -3,11 +3,12 @@
    layers 1b and 3a): the conditions admit a model that puts its tools inside
    [exec] and refuse one that declares a tool search.
 
-   The executable is the one MASC_TEST_CODEX_CLI names. Without the variable
-   the cases are skipped: no Codex is installed where the suites usually run.
-   With it, an executable that cannot be started fails the case. No model is
-   called and no login of the machine is read: the provider is a stand-in on
-   loopback, and the one login a run uses is made up there.
+   The executable is the `codex` MASC itself would start
+   ([Measure.pinned_codex]). Without one that prints the pinned version the
+   cases are skipped, with the reason on stderr; a targeted run of the test
+   workflow installs that version. No model is called and no login of the
+   machine is read: the provider is a stand-in on loopback, and the one login
+   a run uses is made up there.
 
    The model names are the catalog names of codex-cli 0.179.0, the version
    the test workflow installs for this suite. *)
@@ -16,7 +17,6 @@ open Alcotest
 module Judge = Runtime_codex_asks_first
 module Measure = Codex_asks_first_measure
 
-let codex_cli_variable = "MASC_TEST_CODEX_CLI"
 let code_mode_model = "gpt-6.2-sol"
 let top_level_model = "gpt-5.5"
 
@@ -72,9 +72,9 @@ let probe_program () =
 ;;
 
 let judged model =
-  match Sys.getenv_opt codex_cli_variable with
-  | None -> skip ()
-  | Some cli_path ->
+  match Measure.pinned_codex () with
+  | Error why -> prerr_endline why; skip ()
+  | Ok cli_path ->
     with_directory (fun directory ->
       let setting : Measure.setting =
         { probe_program = probe_program ()

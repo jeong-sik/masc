@@ -38,3 +38,18 @@ val measure :
     outside every call, tools that changed between two requests or two
     turns, a file left behind that could not be read. Such a candidate is
     not judged at all. *)
+
+val pinned_codex_version : string
+(** The codex-cli version the suites' records were read from: the catalog
+    model names and the global names of [exec]. It is read from
+    [codex-cli-version] beside this file, the file whose version the test
+    workflow's step "Install the Codex CLI for the real-Codex measurements"
+    installs. *)
+
+val pinned_codex : unit -> (string, string) result
+(** The [codex] MASC itself would start
+    ([Runtime_official_cli_install.executable]: the first one on PATH, else
+    the vendor installer's directory), by its path, when its [--version]
+    prints [codex-cli] {!pinned_codex_version}. [Error] says why there is
+    nothing to measure: no [codex], a [--version] that did not run or did not
+    exit 0, or another version. A suite skips its cases then. *)

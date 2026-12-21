@@ -306,3 +306,28 @@ let measure ~env setting candidate =
     ; login
     }
 ;;
+
+let pinned_codex_version = Codex_asks_first_cli_version.pinned
+
+let pinned_codex () =
+  match Runtime_official_cli_install.executable Runtime_official_cli_install.Codex with
+  | None -> Error "no codex on PATH or in the installer's directory"
+  | Some path ->
+    let expected = "codex-cli " ^ pinned_codex_version in
+    (match Unix.open_process_args_in path [| path; "--version" |] with
+     | exception Unix.Unix_error (error, _, _) ->
+       Error
+         (Printf.sprintf "%s --version did not start (%s); expected %S" path
+            (Unix.error_message error) expected)
+     | channel ->
+       let printed = String.trim (In_channel.input_all channel) in
+       (match Unix.close_process_in channel with
+        | Unix.WEXITED 0 when String.equal printed expected -> Ok path
+        | Unix.WEXITED 0 -> Error (Printf.sprintf "%s prints %S; expected %S" path printed expected)
+        | Unix.WEXITED code ->
+          Error (Printf.sprintf "%s --version exited %d; expected %S" path code expected)
+        | Unix.WSIGNALED signal | Unix.WSTOPPED signal ->
+          Error
+            (Printf.sprintf "%s --version stopped by signal %d; expected %S" path signal
+               expected)))
+;;

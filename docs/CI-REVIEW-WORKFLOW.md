@@ -1,4 +1,4 @@
-# Source review and leader-selected CI
+# Source review and CI
 
 The operator's policy in `docs/constitution.xml` owns this workflow. Work proceeds
 in stacked PRs: each later PR targets the preceding branch. Native Stack metadata
@@ -64,23 +64,8 @@ A dispatch from any branch other than main is a proof run: it exercises the
 whole pipeline but writes no commit status, so only the workflow file on main
 can mint that commit status.
 
-For an explicitly selected
-approved combination, use [the selection commands](../scripts/review/APPROVED-CI-SELECTION.md)
-to prepare the candidate and receipt. Dispatch `leader-ci.yml` from main with the
-exact candidate SHA, receipt and chosen scopes. Main's verifier rechecks source
-approvals and reconstructs that candidate before build or test jobs begin.
-Preparation and runner rechecks read current GitHub review states through
-`github-reviews.py`, require an accepted approval on each selected head and
-reject outstanding formal change requests. They also recheck the selected PR
-identities and candidate. GitHub review records alone do not prove the reviewed
-session's independence or the base and complete diff actually inspected. Review
-the actual change and any outstanding comments. This read-only
-review lookup does not consult the selected run's own CI pin, so a pending or
-failed pin cannot prevent verification or an explicitly requested retry. It cannot
-publish approval or admit a release. A pending or failed selected run remains
-visible as its actual status when considering integration.
-Ordinary compile builds only `lib/masc.cmxa` for the stack bottom. Ordinary behavior
-verification requires explicit suites. Prefer short, lightweight checks; about
+Ordinary behavior verification dispatches `test.yml` with explicit suites.
+Prefer short, lightweight checks; about
 two minutes is an example of their size, not a fixed cap, job timeout or pass/fail
 boundary. Existing stalled-job and runner hang guards are separate resource
 safeguards. Incomplete or skipped coverage is never a successful build or test
@@ -120,10 +105,19 @@ scenario is `detail-ownership`; `workspace-files` packages its matching server
 and checks Git file discovery, workspace ownership and file confidentiality.
 See [native TUI proof](guides/NATIVE-TUI-PROOF.md) for the exact targets and
 receipt scope. It has no PR, push or scheduled trigger. Request it deliberately
-when that coverage is needed; it is separate from leader-selected candidate
-verification and does not grant merge permission.
+when that coverage is needed; it does not grant merge permission.
 
-`ci.yml` and `test.yml` are reusable components.
+`test.yml` runs on explicit dispatch and as the optional `targeted-ocaml` job of
+`pr-type-check.yml`, which passes the suites a pull request's changes select.
+An empty `suite` runs the full root `@runtest`; named suites run on the targeted
+path. Both paths install the native media tools, the presentation verification
+inputs and pnpm. Only targeted runs install the Codex CLI: in run 50627606397 a
+failing Codex suite left `/tmp/.git`, and unrelated suites that share `/tmp`
+then failed. Without the pinned codex-cli on PATH the two Codex suites skip
+their cases.
+The full path always builds the Keeper sandbox image. A targeted run builds it
+only when a selected suite's source names `live_sandbox_image_tag` or
+`MASC_TEST_ALLOW_REAL_DOCKER` (`scripts/ci/targeted_suites.py needs-sandbox`).
 
 Full type checking, release
 profile, dashboard, behavioral suites and distribution/installation
@@ -144,7 +138,8 @@ The receipt records the profile, exact suite list and manifest SHA-256; publicat
 rejects a missing or different selection even when the behavior job is green.
 There is no known-failure exemption list. Every selected suite must pass.
 The behavior lane runs product suites. CI/review, build-checker and evidence-validator self-tests are not part of the test suite. The optional credential check runs the scanner directly against the tracked tree.
-Presentation tools and the broad sandbox image are prepared only for explicitly requested full regression runs. The dashboard is
+The release behavior lane prepares neither presentation tools nor the broad
+sandbox image; `test.yml` prepares them as described above. The dashboard is
 built once with the production configuration and shared by all native targets;
 type checks and dashboard payload-consumer tests stay in their own job. That
 job exercises Goal, schedule, turn-record, verification, portrait, lifecycle and
@@ -159,16 +154,12 @@ The behavior lane prepares its sandbox image directly from the checked-in recipe
 before testing; it does not build the server just to print that recipe. BuildKit
 reuses the sandbox's document/media package layers through an architecture-scoped
 GitHub Actions cache. Recipe or resolved base-image changes rebuild affected
-layers; `pull` checks the base tag on every run. The full lane reuses its shim
-Buildx builder, while targeted non-minimal runs set one up without preparing the
-shim. Minimal runs prepare neither image.
+layers; `pull` checks the base tag on every run. The full path reuses its shim
+Buildx builder, while a targeted run that builds the sandbox image sets one up
+without preparing the shim.
 Native PDF, presentation and video suites still need host tools. Those packages
 are installed separately with `--no-install-recommends`; this omits optional
-packages, not required dependencies. Minimal runs that explicitly select
-`test_verification_authority_tools` (bare or repository-relative) install only
-`poppler-utils` and `ffmpeg` for that suite's actual PDF/MP4 checks; they still
-omit presentation preparation and sandbox images. All real media checks remain
-enabled. The installation lane still tests the embedded recipe through the release CLI.
+packages, not required dependencies. All real media checks remain enabled. The installation lane still tests the embedded recipe through the release CLI.
 The dashboard build helper owns dependency installation, so its caller does not
 install the same dependencies a second time.
 Behavior and Linux installation share the static shim builder recipe and its
@@ -217,16 +208,6 @@ rule or test stanza carries is such a failure; it is not read as a stanza withou
 deps. If the preparation build itself fails, the run ends non-zero and every
 alias still runs inside its own budget. A misread can only move compile time
 into or out of the budget, because Dune still evaluates the action.
-To check this runner boundary without an OCaml build, run
-`python3 -m unittest discover -s scripts/ci/tests -p test_targeted_stanza_isolation.py -v`.
-The Test workflow runs it after checkout, before the toolchain is set up.
-Its shell-runner fixture substitutes the build command; it is not a product
-test result. Keep this focused CI self-check separate from product behavior
-suites. The pin step's
-and the dependency install step's choice between asking apt and not asking it
-is checked the same way: run
-`python3 -m unittest discover -s scripts/ci/tests -p test_install_ocaml_deps.py -v`;
-its stub `opam` and `sudo` record the commands and nothing is installed.
 
 Reading a run's own log needs a writable cache directory. `gh run view RUN --log`
 writes under `$HOME/.cache/gh`, so on a lane whose home is read-only it fails with
@@ -246,8 +227,8 @@ TUI screen text, layout and row order are not release behavior, so the selection
 contains no PTY scenario.
 
 DOS/Play, voice, presentation generation and the remaining broad feature/visual
-regressions remain available through explicit `workflow_dispatch` on the full Test path (`suite` empty,
-`minimal: false` in `test.yml`). They are not silently skipped inside a run that
+regressions remain available through explicit `workflow_dispatch` on the full Test path (`suite` empty
+in `test.yml`). They are not silently skipped inside a run that
 claims full coverage. Reproduce a behavior failure locally, fix it and pass the
 same scenario before submitting another candidate; RC is the integration check,
 not the first debugging loop. Historical receipts retain their original scope.
@@ -256,10 +237,8 @@ Prefer short, focused checks: the constitution's "about two minutes"
 describes their intended scale, not a timeout or a pass/fail threshold.
 Only an actual successful completion is build evidence.
 
-A combined candidate receipt names that candidate and selected coverage. It does
-not become an individual PR's check, an independent source approval or merge
-permission. A source review does not establish a CI result; Release admission
-still requires its current-head full verification evidence.
+A source review does not establish a CI result; Release admission still
+requires its current-head full verification evidence.
 
 CI catches concrete functional, compilation, schema, credential or resource
 failures. Bulk source-style lints, prose rules, byte inventories, historical counts

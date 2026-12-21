@@ -398,6 +398,9 @@ type upload
 (** One file for a Create Message request: name, media type, optional alt
     text and bytes, each already checked for the multipart wire. *)
 
+val upload_description_limit : int
+(** Maximum length of a file description in characters. *)
+
 val upload :
   filename:string ->
   media_type:string ->

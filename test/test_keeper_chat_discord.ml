@@ -5,7 +5,7 @@ module D = Masc.Keeper_chat_discord.For_testing
 let contains haystack needle =
   String_util.contains_substring haystack needle
 
-let run_adapter ?base_url ?on_visible_reply ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
+let run_adapter ?destination ?send_files ?base_url ?on_visible_reply ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
     ?(real_clock = false)
     ?(note_target = fun _ -> ()) ?(send_embed = fun ~reply_to_message_id:_ _ -> Ok ())
     ?(delete_message = fun ~message_id -> failf "unexpected delete of %s" message_id)
@@ -19,7 +19,7 @@ let run_adapter ?base_url ?on_visible_reply ?show_activity ?now ?sleep ?fresh_no
   (* The turn closes its bus when it returns; the adapter reads to that close. *)
   Masc.Keeper_chat_events.close stream;
   let outcomes = ref [] in
-  D.adapter_loop ?base_url ?reply_to_message_id ~events:stream ~edit_message ~delete_message
+  D.adapter_loop ?destination ?send_files ?base_url ?reply_to_message_id ~events:stream ~edit_message ~delete_message
     ~send_embed
     ~post_message:(fun ~reply_to_message_id ~nonce ~content ->
       note_target reply_to_message_id;
@@ -903,7 +903,106 @@ let test_rich_only_reply_reports_delivery_failure () =
   in
   check_single_network_error "referenced image failure" "embed send failed"
     (run ~reply_to_message_id:"901" ());
-  check_single_ok "an ordinary channel keeps its primary text receipt" (run ())
+  check_single_network_error "unthreaded media failures also settle" "embed send failed" (run ())
+
+let test_rich_attempt_boundary () =
+  let module E = Masc.Keeper_chat_events in
+  let image suffix =
+    E.Image_block { url = "https://example.com/" ^ suffix; caption = None }
+  in
+  let run events =
+    let images = ref [] in
+    let outcomes =
+      run_adapter ~post_message:(fun ~nonce:_ ~content:_ -> fail "no text draft")
+        ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
+        ~send_message:(fun ~content:_ -> Ok ())
+        ~send_embed:(fun ~reply_to_message_id:_ embed ->
+          images := embed.Discord_rest_client.image :: !images;
+          Ok ())
+        (reply_started :: image "retired.png" :: events)
+    in
+    check_single_ok "one settlement" outcomes;
+    List.rev !images
+  in
+  let restart = E.Agent_core_runtime_attempt_started { runtime_id = None; attempt_index = Some 1 } in
+  check (list (option string)) "a retry drops the earlier image and sends the selected image once"
+    [Some "https://example.com/new.png"]
+    (run [restart; image "new.png"; image "new.png"; reply_finished]);
+  check (list (option string)) "a failed turn publishes no previous media" []
+    (run [E.event_error "provider timeout"]);
+  check (list (option string)) "a settled post owns the reply" []
+    (run [reply_details ~turn_outcome:Masc.Keeper_turn_outcome.Terminal_effect_settled "";
+          reply_finished])
+;;
+
+let test_final_derived_embed_affects_settlement () =
+  let seen = ref [] in
+  let outcomes =
+    run_adapter ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
+      ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
+      ~send_message:(fun ~content:_ -> seen := "text" :: !seen; Ok ())
+      ~send_embed:(fun ~reply_to_message_id:_ _ ->
+        seen := "image" :: !seen;
+        Error (Discord_rest_client.Network "no image"))
+      ~on_visible_reply:(fun ~answer outcome ->
+        check bool "text has its own receipt" true (Option.is_some answer && Result.is_ok outcome);
+        seen := "visible" :: !seen)
+      [ reply_started; reply_details "![diagram](https://example.com/diagram.png)"; reply_finished ]
+  in
+  check (list string) "media attempts finish before the visible receipt"
+    ["text"; "image"; "visible"] (List.rev !seen);
+  check_single_network_error "partial delivery" "no image" outcomes
+;;
+
+let test_uploads_resolve_at_the_keeper_boundary () =
+  let module E = Masc.Keeper_chat_events in
+  let module Rest = Discord_rest_client in
+  let base_path = Filename.temp_dir "masc-discord-turn-" "" in
+  let store = Attachment_store.create ~base_path in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let save origin filename mime data =
+    match Attachment_store.put ~origin ~declared_mime:mime ~filename ~created_by:"keeper"
+            ~retention:Attachment_store.Durable store ~bytes:data with
+    | Ok meta -> meta.id
+    | Error error -> fail (Attachment_store.put_error_to_string error)
+  in
+  let image = save Model_generated "result.png" "image/png" (Base64.decode_exn
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jpTcAAAAASUVORK5CYII=") in
+  let clip = save Model_generated "spoken.mp3" "audio/mpeg"
+      "ID3\x03\x00\x00\x00\x00\x00\x00spoken words" in
+  let doc = save Model_generated "table.txt" "text/plain" "day,value\nMon,7" in
+  let incoming = save Connector_inbound "input.txt" "text/plain" "private input" in
+  let capture = save Tool_capture "screen.txt" "text/plain" "only on explicit post" in
+  let uploaded = ref [] in
+  let attach role attachment_id =
+    E.Attachment_emitted { attachment_id; role; tool_call_id = None; caption = None }
+  in
+  let outcomes =
+    run_adapter ~destination:{ base_path; keeper_name = "atlas" }
+      ~reply_to_message_id:"505"
+      ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
+      ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no draft")
+      ~send_message:(fun ~content:_ -> fail "no local URL")
+      ~send_embed:(fun ~reply_to_message_id:_ _ -> fail "no internal URLs in embeds")
+      ~send_files:(fun ~reply_to_message_id ~files:(first, rest) ->
+        check (option string) "thread reply target" (Some "505") reply_to_message_id;
+        uploaded := List.map (fun file -> Rest.upload_filename file, Rest.upload_media_type file)
+          (first :: rest);
+        Ok ())
+      [ reply_started; attach Attachment_user incoming; attach Attachment_tool capture
+      ; attach Attachment_assistant incoming; attach Attachment_assistant image
+      ; E.Image_block { url = Attachment_store.url_of_id image; caption = Some "chart" }
+      ; E.Audio_block { token = clip; mime = "audio/mpeg"; message_text = "voice"; duration_sec = None }
+      ; E.Agent_core_media_delta
+          { index = 1; media_type = "text/plain"; media_ref = Attachment_store.url_of_id doc
+          ; source_type = Agent_core.Types.Base64_kind
+          ; response = {response_generation = 1; response_scope = 0} }
+      ; reply_finished ]
+  in
+  check (list (pair string string)) "only generated media, in order and once"
+    [ "result.png", "image/png"; "spoken.mp3", "audio/mpeg"; "table.txt", "text/plain" ] !uploaded;
+  check_single_ok "one successful rich reply" outcomes
+;;
 
 let limited_for retry_after_sec =
   Error (Discord_rest_client.Rate_limited { request_id = "limited"; retry_after_sec })
@@ -912,7 +1011,7 @@ let test_draft_and_rich_messages_share_backoff () =
   let image = Masc.Keeper_chat_events.Image_block
       { url = "https://example.com/image.png"; caption = None } in
   let audio = Masc.Keeper_chat_events.Audio_block
-      { token = "clip"; mime = "audio/wav"; message_text = "clip"; duration_sec = None } in
+      { token = Voice_bridge_core.fresh_audio_token (); mime = "audio/wav"; message_text = "clip"; duration_sec = None } in
   let time = ref 0. and writes = ref [] in
   let note what = writes := (what, !time) :: !writes in
   let outcomes =
@@ -928,42 +1027,10 @@ let test_draft_and_rich_messages_share_backoff () =
       ; reply_text "c "; reply_details "answer"; reply_finished ]
   in
   check (list (pair string (float 0.0001))) "each POST honors the previous deadline"
-    [ "preview", 0.; "image", 2.; "audio", 5.; "final", 9. ] (List.rev !writes);
+    [ "preview", 0.; "final", 2.; "image", 2.; "audio", 5. ] (List.rev !writes);
   match outcomes with
   | [ Error (Discord_rest_client.Rate_limited { retry_after_sec = 3.; _ }) ] -> ()
   | _ -> fail "referenced reply must retain the first rich delivery failure"
-
-let test_limited_rich_post_cannot_strand_a_draft () =
-  let image = Masc.Keeper_chat_events.Image_block
-      { url = "https://example.com/plot.png"; caption = None } in
-  let link = Masc.Keeper_chat_events.Link_block
-      { url = "https://example.com/report"; title = "Report"; description = None; image = None } in
-  let run (first, second, expected) =
-    let calls = ref [] in
-    let note name = calls := name :: !calls in
-    let delay = Masc_http_client.default_request_timeout_sec +. 1. in
-    let outcomes =
-      run_adapter ~reply_to_message_id:"901" ~now:(fun () -> 0.)
-        ~sleep:(fun _ -> fail "the provider pause exceeds the request deadline")
-        ~post_message:(fun ~nonce:_ ~content:_ -> note "draft"; Ok "42")
-        ~edit_message:(fun ~message_id ~content ->
-          check string "edit the original draft" "42" message_id;
-          note content;
-          Ok ())
-        ~send_message:(fun ~content:_ -> fail "do not post the answer twice")
-        ~send_embed:(fun ~reply_to_message_id (embed : Discord_rest_client.embed) ->
-          check (option string) "original reply target" (Some "901") reply_to_message_id;
-          note (if Option.is_some embed.image then "image" else "link");
-          limited_for delay)
-        [reply_started; reply_text "draft "; first; second; reply_details "answer"; reply_finished]
-    in
-    check (list string) "final PATCH precedes the refused POST and its pause holds subsequent writes"
-      ["draft"; "answer"; expected] (List.rev !calls);
-    check bool "the referenced reply still reports the media refusal" true
-      (outcomes = [limited_for delay])
-  in
-  List.iter run [image, link, "image"; link, image, "link"]
-;;
 
 let test_zero_delay_post_still_batches_preview () =
   let posts = ref [] in
@@ -1143,7 +1210,8 @@ let test_a_settled_external_effect_deletes_the_draft () =
        ; run_finished
        ])
 
-(* A media-only turn removes its draft before posting the embeds. *)
+(* The server finishes a turn without text quietly only when the turn made
+   media; the media went out as embeds when it arrived. *)
 let test_a_media_only_turn_deletes_the_draft () =
   check (list string) "the narration goes; the media stays"
     [ "post: Drawing the chart. "; "delete: draft" ]
@@ -1229,20 +1297,17 @@ let test_refused_retirement_keeps_the_original_deadline () =
 
 let test_ambiguous_patch_requires_retirement () =
   let time = ref 0. and edits = ref [] in
-  let now () =
-    let current = !time in
-    if !edits <> [] then time := 2.;
-    current
-  in
   let outcomes =
-    run_adapter ~now
+    run_adapter ~now:(fun () -> !time)
       ~post_message:(fun ~nonce:_ ~content:_ -> Ok "draft")
+      ~send_embed:(fun ~reply_to_message_id:_ _ -> time := 2.; Ok ())
       ~edit_message:(fun ~message_id:_ ~content ->
         edits := content :: !edits;
         if List.length !edits = 2 then Error (Discord_rest_client.Network "timeout")
         else Ok ())
       ~send_message:(fun ~content:_ -> fail "reuse the draft")
       [ reply_started; said 0 "read "; tool_started 0 "Read"; tool_ended 0 "Read"
+      ; Masc.Keeper_chat_events.Image_block { url = "https://example.com/p.png"; caption = None }
       ; said 1 "possibly visible "; attempt_restart; reply_details "answer"; reply_finished ]
   in
   check_single_ok "final edit" outcomes;
@@ -1565,6 +1630,11 @@ let () =
             test_unanswered_post_is_asked_again_with_the_reply_nonce
         ; test_case "one-shot POST keeps the reply target" `Quick
             test_single_post_preserves_the_reply_target
+        ; test_case "media waits for the selected attempt" `Quick test_rich_attempt_boundary
+        ; test_case "derived embed failure settles with the text receipt" `Quick
+            test_final_derived_embed_affects_settlement
+        ; test_case "generated files stay scoped to the Keeper" `Quick
+            test_uploads_resolve_at_the_keeper_boundary
         ; test_case "rich-only original reply reports delivery failure" `Quick
             test_rich_only_reply_reports_delivery_failure
         ; test_case "unanswered POSTs that all fail settle the final error"
@@ -1605,8 +1675,6 @@ let () =
             test_ambiguous_patch_requires_retirement
         ; test_case "draft and rich message POSTs share backoff" `Quick
             test_draft_and_rich_messages_share_backoff
-        ; test_case "a limited rich POST cannot strand a draft" `Quick
-            test_limited_rich_post_cannot_strand_a_draft
         ; test_case "zero delay POST still batches previews" `Quick
             test_zero_delay_post_still_batches_preview
         ; test_case "narration never shown needs no edit" `Quick

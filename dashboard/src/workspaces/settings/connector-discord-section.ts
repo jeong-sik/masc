@@ -28,6 +28,7 @@ import { pushShellToast } from '../../shell/shell-state'
 import {
   bindRequestBody,
   canSubmitBind,
+  discordBindingIdLabel,
   unbindRequestBody,
   type BindForm,
   type TriggerChoice,
@@ -38,6 +39,7 @@ import { ConnectorPolicyEditor } from './connector-policy-editor'
 import { DiscordStancePreview } from './connector-previews'
 import { DiscordModelPractice } from './connector-discord-model-practice'
 import {
+  invalidStoredDiscordUser,
   triggerPolicyLabelKo,
   useConnectorAudit,
   useConnectorNameDirectory,
@@ -105,17 +107,17 @@ const DISCORD_STANCE_META: Readonly<
 > = {
   passive: {
     formLabel: '대화 맥락만 기억하기 (추천)',
-    rowPillLabel: '멘션 없는 글: 맥락만 기억',
+    rowPillLabel: '조건에 맞지 않는 글은 맥락만 기억',
     tone: 'info',
   },
   wake: {
     formLabel: '중요한 글이면 스스로 깨어나기',
-    rowPillLabel: '멘션 없는 글: 중요하면 스스로 깨어남',
+    rowPillLabel: '조건에 맞지 않는 글은 중요하면 스스로 깨어남',
     tone: 'ok',
   },
   ignore: {
     formLabel: '무시하기',
-    rowPillLabel: '멘션 없는 글: 무시하기',
+    rowPillLabel: '조건에 맞지 않는 글은 무시하기',
   },
 }
 
@@ -125,7 +127,7 @@ const DISCORD_TRIGGER_OVERRIDE_OPTIONS: readonly {
   readonly value: TriggerChoice
   readonly label: string
 }[] = [
-  { value: '', label: '위 기본 설정 따름' },
+  { value: '', label: '기본 설정 따름 (DM은 사람이 쓴 글마다 응답)' },
   { value: 'mention_or_thread', label: '@멘션하거나 스레드' },
   { value: 'mention_only', label: '@멘션했을 때만' },
   { value: 'all', label: '모든 글' },
@@ -1251,13 +1253,16 @@ export function DiscordConnectorSection({
                 const resolvedRaw = target.target_kind === 'server'
                   ? serverNameById.get(target.target_id)
                   : channelNameById.get(target.target_id)
+                const idLabel = discordBindingIdLabel(target.target_id)
                 const displayName = resolvedRaw
                   ? formatResolvedTargetName(target.target_kind, resolvedRaw)
-                  : `${scopeWordKo(target.target_kind)} ${target.target_id}`
+                  : `${scopeWordKo(target.target_kind)} ${idLabel}`
                 const stanceInfo = DISCORD_STANCE_META[target.unmentioned]
-                const triggerLabel = target.trigger
-                  ? triggerPolicyLabelKo(target.trigger)
-                  : '위 기본 설정 따름'
+                const triggerLabel = target.trigger === null
+                  ? '기본 설정 따름 (연결된 DM은 사람이 쓴 글마다 응답)'
+                  : invalidStoredDiscordUser(target.trigger)
+                    ? '저장된 사용자 ID 오류 · 조건에 맞는 사용자 없음'
+                    : triggerPolicyLabelKo(target.trigger)
                 const isUnbinding = unbindingKey === rowKey
                 return html`
                   <div key=${rowKey} className="conn-row" data-testid="discord-target-row">
@@ -1267,7 +1272,7 @@ export function DiscordConnectorSection({
                           <span className="kp-pill">서버 전체</span>
                         `}
                         ${resolvedRaw
-                          ? html`<strong>${displayName}</strong><span className="conn-muted mono">${target.target_id}</span>`
+                          ? html`<strong>${displayName}</strong><span className="conn-muted mono">${idLabel}</span>`
                           : html`<strong className="mono">${displayName}</strong>`}
                         <span>→ <strong>${target.keeper_name}</strong></span>
                         <span className="kp-pill" data-tone=${stanceInfo.tone}>
@@ -1529,11 +1534,11 @@ export function DiscordConnectorSection({
                 </div>
 
                 <div className="conn-field">
-                  <label htmlFor="discord-stance-select">멘션 없이 올라온 글 처리</label>
+                  <label htmlFor="discord-stance-select">응답 조건에 맞지 않는 글 처리</label>
                   <select
                     id="discord-stance-select"
                     className="ap-select"
-                    aria-label="멘션 없이 올라온 글 처리"
+                    aria-label="응답 조건에 맞지 않는 글 처리"
                     data-testid="discord-stance-select"
                     value=${unmentioned}
                     disabled=${busy}

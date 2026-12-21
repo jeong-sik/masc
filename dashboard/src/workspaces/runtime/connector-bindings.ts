@@ -144,6 +144,13 @@ export function unbindRequestBody(row: GateConnectorBinding | GateConnectorTarge
   return { channel_id: row.channel_id, keeper_name: row.keeper_name }
 }
 
+// Keep otherwise invisible differences visible when choosing a row to remove.
+// Only the label is escaped. The request always carries the stored target_id.
+export function discordBindingIdLabel(id: string): string {
+  if (isDiscordSnowflake(id)) return id
+  return JSON.stringify(id).replace(/\s/g, ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`)
+}
+
 export function targetLabel(kind: TargetKind, id: string): string {
   switch (kind) {
     case 'channel':
@@ -360,7 +367,7 @@ export function ConnectorBindingRows(
   }[] = targets !== null
     ? targets.map((t) => ({
         key: `${t.target_kind}:${t.target_id}`,
-        label: targetLabel(t.target_kind, t.target_id),
+        label: targetLabel(t.target_kind, discordBindingIdLabel(t.target_id)),
         keeper: t.keeper_name,
         stance: stanceLabel(t),
         source: t,

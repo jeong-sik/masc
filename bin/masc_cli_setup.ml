@@ -395,7 +395,8 @@ let prepare_sandbox ~config_root ~prepare_image sandbox =
   | Some Sandbox.Remote_ssh ->
     print_endline "Sandbox: remote SSH. The server verifies each Keeper's endpoint when it boots; \
                    no image is built here."
-  | Some backend ->
+  | Some (Sandbox.Docker | Sandbox.Apple_container | Sandbox.Nerdctl_kata
+         | Sandbox.Microsandbox as backend) ->
     let host = Sandbox.detect_host ~run:Sandbox.system_runner in
     let readiness = Sandbox.probe ~host ~run:Sandbox.system_runner
         ~require_rootless:(Env_config_sandbox.Hardening.require_rootless ())

@@ -35,3 +35,10 @@ val enrich_page : base_path:string -> Yojson.Safe.t -> Yojson.Safe.t
     A row without a source stays as it was. So does every row of a Keeper whose
     record cannot be read now: the failure is logged and the next read tries
     again. Rows, their order and the cursor never change. *)
+
+val full_message :
+  id:string -> base_path:string -> readers:External_activity.owner list ->
+  (Yojson.Safe.t, External_activity.error) result
+(** Read the single visible receipt and its current source. The text has
+    the same masks as the feed, with original spacing and no preview cut.
+    No media, blocks or other rows are hydrated by this text-only read. *)

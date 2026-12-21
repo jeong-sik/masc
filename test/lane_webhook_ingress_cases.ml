@@ -732,6 +732,20 @@ sources=[]
     check int "a member can open an owned receipt" 200 (fst (mine ("?from_id=" ^ mine_id) worker));
     check int "an administrator cannot open it as a personal receipt" 400 (fst (mine ("?from_id=" ^ mine_id) admin));
     let pat = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+    let detail = "?message_for=" ^ mine_id in
+    let status, body = mine detail worker in
+    check int "owned transcript" 200 status;
+    check (list string) "only the selected message" [mine_id]
+      Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "entries" |> to_list
+        |> List.map (fun row -> member "id" row |> to_string));
+    check int "no shared timeline for a worker" 403 (fst (workspace detail worker));
+    check int "no implicit admin ownership" 400 (fst (mine detail admin));
+    check int "no personal token for transcript" 403 (fst (mine detail pat));
+    List.iter (fun query -> check int "invalid transcript selection" 400 (fst (mine query worker)))
+      [ "?message_for="; detail ^ "&before=" ^ mine_id; detail ^ "&webhooks=hidden"
+      ; detail ^ "&from_id=" ^ mine_id; detail ^ "&message_for=" ^ mine_id; "/latest" ^ detail ];
+    check int "webhook bodies stay on their own route" 400
+      (fst (workspace ("?message_for=" ^ Yojson.Safe.Util.(member "id" receipt |> to_string)) admin));
     if protocol = Config.Masc_v1 then
       check_answer_scope ~base_path ~workspace ~mine ~worker ~admin ~pat ~target ~stranger;
     let latest ?(path="/latest") get headers =

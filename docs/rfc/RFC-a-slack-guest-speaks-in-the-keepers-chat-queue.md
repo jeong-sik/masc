@@ -35,7 +35,7 @@ related: ["a-keeper-answers-its-slack-guests", "a-keeper-uses-slack-to-the-full"
 - 손님 턴의 주인공(principal)은 `Nobody` 다. 주인공은 Rocq suite `outside_text` 의 `principal_of` 가 정한다. 그 suite 는 바꾸지 않는다.
 - 턴을 열지는 Rocq 로 증명한 판정이 정한다. 함수는 Keeper 종류마다 하나다(§3.4). 서버가 턴을 준비할 때 한 번 판정하고, 말한 사람·주인공·계정 요청이 그 값을 같이 쓴다. 기다리는 사이 손님의 허락이 취소되고 다른 허락도 그 채널을 덮지 않으면, 그 말은 어느 Keeper 에서도 턴이 되지 않는다. 개인 Keeper 의 손님 턴은 주인 자신의 런타임에서만 돈다(12-14 결정을 턴으로 옮긴다).
 - 게이트는 채널 자리의 팀을 턴 시작과 같은 게이트웨이 팀으로 쓴다. 그래서 게이트가 받은 손님은 허락이 바뀌지 않는 한 턴 시작에서도 손님이다(§3.1).
-- 손님 말은 늘 Keeper 턴이 된다. 손님 말과 그 턴의 답은 Patchbay 잭을 하나씩 지난다(RFC `a-slack-guest-turn-passes-through-patchbay-jacks`). 길의 모양은 그 RFC 의 규칙이 닫는다. 손님 턴도 Keeper 턴이라 턴 끝남·승인 요청 같은 기존 Keeper 잭이 그대로 울린다.
+- 손님 말은 Keeper 채팅 큐에만 들어간다. 손님 말과 손님 대화로 가는 답은 Patchbay 잭을 하나씩 지난다(RFC `a-slack-guest-turn-passes-through-patchbay-jacks`). 길의 모양은 그 RFC 의 규칙이 닫는다. 손님 턴도 Keeper 턴이라 턴 끝남·승인 요청 같은 기존 Keeper 잭이 그대로 울린다.
 - 손님 턴을 어떻게 대할지는 Patchbay 에서 정한다(사용자 12-21). 이 RFC 는 길을 하나로 만들고, 규칙이 맞춰 볼 사실(말한 사람 `guest`, 주인공 `Nobody`, 세션 글쓴이)을 턴에 싣는다.
   - 첫 규칙은 RFC `a-turn-that-read-others-text-asks-before-acting-outward` 의 패치 `[[outside_text]]` 줄이다. 손님 글이 든 세션이 밖으로 나가는 일 전에 묻는다. 그 줄은 아직 main 에 없다.
   - 손님 말을 씻는 walk 와 답을 보는 검토는 RFC `a-slack-guest-turn-passes-through-patchbay-jacks` 가 손님 잭 사이에 둔다(사용자 12-21).
@@ -209,7 +209,7 @@ type person =
     - 나머지 `match` 는 모두 `Person_keeper_turn` 과 같은 무리에 둔다. `Guest_walk` 자리를 이름만 바꾸면 틀린다: 턴 주인 판정(`keeper_agent_run.ml:697-706`)이 거절하고, 입력 짝(`walk_input_pairing`, `keeper_turn_driver.ml:2526-2545`)이 Slack 손님 출처만 받는다. 실패 기록(:1372-1383), 이어짐(:2761-2767), `fresh_walk_of`(:307-315), masc 도구, 내장 도구 등급, 예비 lane, 좌석도 `Person_keeper_turn` 을 따른다.
   - 운영 Keeper `Run ()`·`Run_guest_turn`: 지금처럼 `Fleet_keeper_turn`. 둘의 차이는 말한 사람 종류(§3.2)뿐이다.
 - 거절된 말은 operation 실패라 ❌ 만 달린다. 안내는 없다. 기다리는 사이 연결이 풀린 주인의 말이 지금 받는 대우와 같다.
-- 승인 버튼은 지금처럼 손님이 누르지 못한다(`presser_of_decision`, `server_slack_sender_gate.ml:417-427`). 손님 DM 에 뜬 승인과 `masc_ask` 질문은 주인이 대시보드에서 푼다.
+- 승인 버튼은 지금처럼 손님이 누르지 못한다(`presser_of_decision`, `server_slack_sender_gate.ml:417-427`). 손님 턴의 승인과 `masc_ask` 질문은 주인이 대시보드에서 푼다. 손님 잭 RFC 의 J4 부터 승인 버튼은 손님 대화에 뜨지 않는다.
 - Rocq 가 덮는 것은 이 판정뿐이다. 판정 입력을 만드는 배관(게이트웨이, 자리, 이름, 반응)은 §6 의 시험과 운영 실측이 덮는다.
 
 ### 3.5 손님을 등록할 때 이름을 적는다
@@ -278,7 +278,7 @@ type person =
   - 운영 Keeper 의 위임·배포 승인처럼 안내문으로만 지키던 규칙도 손님 턴에서는 Patchbay 규칙이 막는다(§4). 프롬프트에 손님 규칙을 더하지 않는다.
 - 운영 Keeper 의 손님 턴은 운영 턴이라 Keeper 기억을 읽고(`keeper_agent_run.ml:991-992`), 막히면 예비 lane 으로 넘친다(`keeper_turn_driver.ml:364-368`).
 - 손님이 올린 파일도 도구가 있는 턴에 들어간다.
-- 손님 턴의 `masc_ask` 질문과 승인은 손님 DM 에 뜨지만 누를 사람이 없다. 주인이 대시보드에서 푼다(§3.4).
+- 손님 턴의 `masc_ask` 질문과 승인은 손님이 누르지 못한다. 주인이 대시보드에서 푼다(§3.4). 손님 잭 RFC 의 J4 전까지는 승인 버튼이 모델이 쓴 인자와 함께 손님 DM 에 뜬다.
 - 운영 Keeper 의 손님 턴이 `masc_ask` 로 묻고 주인이 대시보드에서 답하면, 자율 턴이 손님 대화의 continuation 으로 깬다(`lib/mcp_tool_runtime_ask.ml:119-137`). 그 턴은 판정하지 않는다(§3.4). 말한 사람은 `Host_prompt`(`Autonomous_wake`, `keeper_unified_prompt.ml:867-875`)라 `guest` 가 아니다. 도구를 다 쓰고, 답은 손님 DM 으로 간다. 답을 고른 사람이 주인이라 받아들인다.
   - 손님 거르기 RFC(§4)는 이 턴을 `speaker=guest` 로 찾지 못한다. 세션 글쓴이(그 대화에 손님 글이 들었다는 사실)로 맞춰야 한다.
 - 손님 턴은 Keeper 큐에 쌓인 사건 줄을 읽는다. 패치의 `Wake_carry` 줄은 다음에 열리는 턴을 기다리고(`patchbay_runtime.mli:248-254`), 그 턴이 손님 턴일 수 있다. 대화를 이어받는 것과 같은 값이다.

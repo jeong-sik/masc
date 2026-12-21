@@ -212,7 +212,9 @@ val top_caller_limit : int
 
 val finish : ?max_callers:int option -> builder -> t
 (** Finalize [builder] into an immutable series. [max_callers] defaults to
-    [Some top_caller_limit]; pass [None] to retain every observed caller. *)
+    [Some top_caller_limit]; pass [None] to retain every observed caller.
+    The two requested ranks share a partition. Their scratch space belongs
+    to this read, so the builder remains available for further samples. *)
 
 val to_json
   :  generated_at:float

@@ -90,6 +90,7 @@ type running =
   | Not_started
   | No_stamped_commit
   | Started of (unit -> status option)
+  | Ended of Graphql_hive_fiber.ended
 
 let current_running : running Atomic.t = Atomic.make Not_started
 let install_running running = Atomic.set current_running running

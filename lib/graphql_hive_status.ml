@@ -13,6 +13,7 @@ type off_reason =
 type publish =
   | Off of off_reason
   | Status of P.status
+  | Ended of Graphql_hive_fiber.ended
 
 type usage_off_reason =
   | Usage_settings_off
@@ -23,6 +24,7 @@ type usage =
   | Usage_off of usage_off_reason
   | Usage_token_unread of string
   | Usage_running of R.status
+  | Usage_ended of Graphql_hive_fiber.ended
 
 type snapshot =
   { settings : S.t option
@@ -43,7 +45,8 @@ let publish_of settings running =
      | P.Started read ->
        (match read () with
         | None -> Off Not_started
-        | Some status -> Status status))
+        | Some status -> Status status)
+     | P.Ended ended -> Ended ended)
 ;;
 
 let usage_of settings running =
@@ -53,7 +56,8 @@ let usage_of settings running =
     (match running with
      | R.Not_started -> Usage_off Usage_not_started
      | R.Token_unread reason -> Usage_token_unread reason
-     | R.Started read -> Usage_running (read ()))
+     | R.Started read -> Usage_running (read ())
+     | R.Ended ended -> Usage_ended ended)
 ;;
 
 let snapshot () =
@@ -220,9 +224,18 @@ let enum name name_of all =
 let req typ = Schema.non_null typ
 let field name typ resolve = Schema.field name ~typ ~args:[] ~resolve:(fun _ v -> resolve v)
 
-(* Layer 3 (RFC §3.4 "상태"): off, no token at start, or the buffer's
-   counts and times. In a stop or a retry, [lastFailure] is the answer that
-   put it there. *)
+(* A layer's fiber that died: when, and the exception. Each union has its own
+   member, as GraphQL types belong to one union's reading. *)
+let ended_type name =
+  Schema.obj name
+    ~fields:
+      [ field "at" (req Schema.float) (fun (ended : Graphql_hive_fiber.ended) -> ended.at)
+      ; field "detail" (req Schema.string) (fun (ended : Graphql_hive_fiber.ended) -> ended.error) ]
+;;
+
+(* Layer 3 (RFC §3.4 "상태"): off, no token at start, the buffer's
+   counts and times, or the fiber's end. In a stop or a retry,
+   [lastFailure] is the answer that put it there. *)
 let usage_type () =
   let off_reason_type =
     enum "GraphqlHiveUsageOffReason" usage_off_reason_name all_of_usage_off_reason
@@ -274,11 +287,13 @@ let usage_type () =
            ; field "lastSuccessAt" Schema.float (fun (s : R.status) -> s.last_success_at)
            ; field "lastFailure" failure_type (fun (s : R.status) -> s.last_failure) ])
   in
+  let as_ended = Schema.add_type usage_type (ended_type "GraphqlHiveUsageEnded") in
   ( usage_type
   , function
     | Usage_off reason -> as_off reason
     | Usage_token_unread reason -> as_token_unread reason
-    | Usage_running status -> as_running status )
+    | Usage_running status -> as_running status
+    | Usage_ended ended -> as_ended ended )
 ;;
 
 let status_type () =
@@ -335,6 +350,7 @@ let status_type () =
            ; field "detail" (req Schema.string) (fun (_, reason) ->
                W.stop_reason_to_string reason) ])
   in
+  let as_ended = Schema.add_type publish_type (ended_type "GraphqlHivePublishEnded") in
   let usage_union, wrap_usage = usage_type () in
   let wrap = function
     | Off reason -> as_off reason
@@ -344,6 +360,7 @@ let status_type () =
       as_published (at, initial, valid, link, pair_write_error)
     | Status (P.Retrying { at; reason; next_in_seconds }) -> as_retrying (at, reason, next_in_seconds)
     | Status (P.Stopped { at; reason }) -> as_stopped (at, reason)
+    | Ended ended -> as_ended ended
   in
   Schema.obj "GraphqlHiveStatus"
     ~fields:

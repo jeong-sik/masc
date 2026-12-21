@@ -10,5 +10,5 @@
  (wrapped false)
  (flags
   (:standard -w +4))
- (libraries digestif unix yojson masc.http_client masc.fs_compat masc.string_util
+ (libraries digestif eio unix yojson masc.http_client masc.fs_compat masc.string_util
   masc.graphql_hive_settings))

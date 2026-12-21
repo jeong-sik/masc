@@ -100,6 +100,9 @@ type running =
   | Not_started  (** the engine is not ready yet, or publish is off *)
   | No_stamped_commit  (** the binary carries no commit, so layer 1 is off *)
   | Started of (unit -> status option)
+  | Ended of Graphql_hive_fiber.ended
+      (** the publish fiber died by an exception; nothing publishes until a
+          restart *)
 
 val install_running : running -> unit
 val running : unit -> running

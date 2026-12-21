@@ -2429,7 +2429,12 @@ type GoalsSnapshot {
   rollup: GoalRollup!
 }
 
-union GraphqlHivePublish = GraphqlHivePublishOff | GraphqlHivePublishPublished | GraphqlHivePublishRetrying | GraphqlHivePublishSkipped | GraphqlHivePublishStopped | GraphqlHivePublishWaiting
+union GraphqlHivePublish = GraphqlHivePublishEnded | GraphqlHivePublishOff | GraphqlHivePublishPublished | GraphqlHivePublishRetrying | GraphqlHivePublishSkipped | GraphqlHivePublishStopped | GraphqlHivePublishWaiting
+
+type GraphqlHivePublishEnded {
+  at: Float!
+  detail: String!
+}
 
 type GraphqlHivePublishOff {
   offReason: GraphqlHivePublishOffReason!
@@ -2505,7 +2510,12 @@ enum GraphqlHiveStopReason {
   NOT_SENT
 }
 
-union GraphqlHiveUsage = GraphqlHiveUsageOff | GraphqlHiveUsageRunning | GraphqlHiveUsageTokenUnread
+union GraphqlHiveUsage = GraphqlHiveUsageEnded | GraphqlHiveUsageOff | GraphqlHiveUsageRunning | GraphqlHiveUsageTokenUnread
+
+type GraphqlHiveUsageEnded {
+  at: Float!
+  detail: String!
+}
 
 type GraphqlHiveUsageFailure {
   at: Float!

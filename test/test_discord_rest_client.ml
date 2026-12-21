@@ -470,7 +470,16 @@ let test_only_proven_refusals_are_safe () =
   check bool "429" true (refused (R.Rate_limited { request_id = "t"; retry_after_sec = 1.0 }));
   check bool "408" false (refused (api 408));
   check bool "502" false (refused (api 502));
-  check bool "network" false (refused (R.Network "reset"))
+  check bool "network" false (refused (R.Network "reset"));
+  check bool "only confirmation provides a remote id" true
+    (R.post_status (Ok "123") = Connector_laws.Shared "123");
+  List.iter (fun error ->
+      let expected =
+        if refused error then Connector_laws.Unshared else Connector_laws.Share_unknown in
+      check bool "a missing upload response cannot promote the group" true
+        (R.post_status (Error error) = expected))
+    [R.Delivery_withdrawn; api 403; api 408; api 502; R.Network "reset";
+     R.Rate_limited { request_id = "t"; retry_after_sec = 2. }]
 
 let expect_local_refusal label = function
   | Error (R.Request_refused _ as error) ->
@@ -1103,7 +1112,8 @@ let test_document_json () =
   check bool "no attachment field" false (List.mem_assoc "attachments" fields);
   let _, _, next = R.build_document_request ~token:"second" post in
   check string "same payload and nonce" body next;
-  match R.post_document ~authorize:(fun () -> Error R.Withdrawn) ~token:"unused" post with
+  let on_post _ = fail "a withdrawn request has not been issued" in
+  match R.post_document ~on_post ~authorize:(fun () -> Error R.Withdrawn) ~token:"unused" post with
   | Error R.Delivery_withdrawn -> ()
   | Error _ | Ok _ -> fail "a changed destination must stop the request"
 ;;

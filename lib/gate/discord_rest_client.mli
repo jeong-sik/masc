@@ -114,6 +114,9 @@ val permission : bool -> (unit, denial) result
 (** A definite change of recipient or token is a withdrawal. Failed
     evidence reads return [Error Unverifiable] instead. Neither sends. *)
 
+val post_status : (string, error) result -> string Connector_laws.upload_status
+(** Only a confirmed message can supply the group's reference. *)
+
 val if_authorized :
   authorize:authorization -> (unit -> ('a, error) result) -> ('a, error) result
 (** Recheck the live destination immediately before a transport request. *)
@@ -492,9 +495,12 @@ val prepare_document :
     the multipart body. No HTTP request is made. *)
 
 val post_document :
+  ?on_post:(string Connector_laws.upload_status -> unit) ->
   authorize:authorization -> ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   token:string -> document -> (string, error) result
-(** One JSON or multipart POST. The same request may be retried after an
+(** One JSON or multipart POST. [on_post] tracks the current request
+    after authorization and after each response, including a 429 before
+    the retry wait. It must not yield. The same request may be retried after an
     explicit rate-limit response, subject to fresh authorization. *)
 
 val preflight_files :

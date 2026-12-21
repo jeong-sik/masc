@@ -63,6 +63,7 @@ val effect_disposition : error -> Tool_result.failure_effect_disposition
     {!Tool_result.Effect_outcome_unknown}. *)
 
 val post_message_with_blocks_ts :
+  ?on_post:(Slack_rest_client.post_state -> unit) ->
   ?authorize:(unit -> bool) ->
   ?wait:Slack_rest_client.rate_limit_wait ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->

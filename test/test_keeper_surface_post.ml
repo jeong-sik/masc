@@ -2775,6 +2775,40 @@ let test_blocks_args_decode () =
 
 (* A question button under words the Keeper chose would record an answer to a
    question its reader never saw. *)
+let test_nested_block_limits_and_replay () =
+  let module R = Masc.Keeper_connector_post_replay in
+  let direct blocks = SP.blocks_of_args ~surface:"slack" (`Assoc ["blocks", `List blocks]) in
+  let replay ?ask_id blocks =
+    R.connector_post_gate_input ~connector:"slack" ~channel_id:"CFILES" ~content:"분기 매출"
+      ~mention_user_ids:[] ?ask_id ~blocks ()
+    |> R.connector_post_replay_of_gate_input in
+  let container children =
+    `Assoc ["type", `String "container";
+            "title", `Assoc ["type", `String "plain_text"; "text", `String "결과"];
+            "child_blocks", `List children] in
+  let divider = block ~block_type:"divider" () in
+  let full = List.init (SP.max_rich_blocks - 2) (fun _ -> divider) @ [container [divider]] in
+  let over = divider :: full in
+  let same name expected blocks =
+    check bool (name ^ " direct") expected (Result.is_ok (direct blocks));
+    check bool (name ^ " file comment") expected (Result.is_ok (SP.slack_file_message_blocks_fit blocks));
+    check bool (name ^ " approval replay") expected (Result.is_ok (replay blocks)) in
+  same "exact fit" true full;
+  same "nested overflow" false over;
+  let controls id =
+    let button = `Assoc ["type", `String "button"; "action_id", `String id] in
+    [container [`Assoc ["type", `String "actions"; "elements", `List [button]]]] in
+  let ask_id = "ask0123456789abcdef" in
+  let question = controls (Slack_ask_choice.action_id 1) in
+  check bool "no custom question" true (Result.is_error (direct question));
+  check bool "no custom question on replay" true (Result.is_error (replay question));
+  List.iter (fun id ->
+    let blocks = controls id in
+    check bool "native control is reserved" true (Result.is_error (direct blocks));
+    check bool "replay cannot introduce a native control" true (Result.is_error (replay blocks));
+    check bool "an ask cannot become a tool approval" true (Result.is_error (replay ~ask_id blocks)))
+    [Slack_feedback.action_id; Slack_tool_approval.approve_action_id; Slack_tool_approval.deny_action_id]
+
 let test_blocks_args_refuse_question_buttons () =
   let button action_id =
     `Assoc
@@ -3215,6 +3249,8 @@ let () =
             test_thread_ts_args_decode;
           test_case "blocks decode closes its domain" `Quick
             test_blocks_args_decode;
+          test_case "nested blocks and reserved controls on replay" `Quick
+            test_nested_block_limits_and_replay;
           test_case "blocks cannot carry question buttons" `Quick
             test_blocks_args_refuse_question_buttons;
           test_case "question button positions round trip" `Quick

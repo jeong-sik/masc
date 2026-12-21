@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import sys
 
-from targeted_suites import enumerate_suite_sources
+from targeted_suites import _skip_dir, enumerate_suite_sources
 
 
 MODULE_ROOTS = {"bin", "lib", "packages", "test", "tools"}
@@ -48,8 +48,27 @@ def changed_module(path):
     return name[0].upper() + name[1:]
 
 
+def _load_non_test_sources(repo_root, excluded_files):
+    sources = []
+    for top in sorted(MODULE_ROOTS):
+        top_path = repo_root / top
+        if not top_path.is_dir():
+            continue
+        for current, dirnames, filenames in os.walk(top_path):
+            dirnames[:] = sorted(d for d in dirnames if not _skip_dir(d))
+            current_path = Path(current)
+            for filename in sorted(filenames):
+                path = current_path / filename
+                if path.suffix not in OCAML_SUFFIXES:
+                    continue
+                rel = path.relative_to(repo_root)
+                if rel in excluded_files or rel.with_suffix(".ml") in excluded_files:
+                    continue
+                sources.append((changed_module(rel), path.read_text(encoding="utf-8", errors="ignore")))
+    return sources
+
+
 def select_suites(repo_root, changed_paths):
-    # Match module names directly in suite sources without walking dependencies.
     changed = set(changed_paths)
     modules = {
         changed_module(path)
@@ -59,27 +78,83 @@ def select_suites(repo_root, changed_paths):
     if not modules and not any(path.suffix in OCAML_SUFFIXES for path in changed):
         return {}
 
+    suite_sources = enumerate_suite_sources(repo_root, system="linux")
     declared = {
         suite: module
         for module in modules
         for suite in INTEGRATION_DEPENDENCIES.get(module, ())
     }
-    selected = {}
-    for suite, sources in enumerate_suite_sources(repo_root, system="linux").items():
+    selected_reasons = {}
+    suite_ref_index = {}
+    covered_modules = set()
+    for suite, sources in suite_sources.items():
         reasons = set()
         if suite in declared:
             reasons.add(f"{declared[suite]} (declared integration dependency)")
+        refs = set()
         for source in sources:
             if source in changed or source.with_suffix(".mli") in changed:
                 reasons.add("changed test")
             absolute_source = repo_root / source
             if modules and absolute_source.is_file():
-                reasons.update(modules.intersection(module_references(
+                source_refs = set(module_references(
                     absolute_source.read_text(encoding="utf-8")
-                )))
+                ))
+                refs.update(source_refs)
+                direct = modules.intersection(source_refs)
+                reasons.update(direct)
+                covered_modules.update(direct)
+        if modules:
+            suite_ref_index[suite] = refs
         if reasons:
-            selected[suite] = sorted(reasons)
-    return selected
+            selected_reasons[suite] = reasons
+
+    suite_files = {source for sources in suite_sources.values() for source in sources}
+    suite_module_names = {changed_module(source) for source in suite_files}
+    uncovered = modules - covered_modules - set(INTEGRATION_DEPENDENCIES) - suite_module_names
+    if uncovered:
+        non_test_sources = _load_non_test_sources(repo_root, suite_files)
+        for seed in sorted(uncovered):
+            visited = {seed}
+            chains = {seed: seed}
+            while chains:
+                frontier = set(chains)
+                best_via = {}
+                for caller_mod, text in non_test_sources:
+                    if caller_mod in visited:
+                        continue
+                    if not any(target in text for target in frontier):
+                        continue
+                    refs = frontier.intersection(module_references(text))
+                    if refs:
+                        via = min(refs)
+                        prev = best_via.get(caller_mod)
+                        if prev is None or via < prev:
+                            best_via[caller_mod] = via
+                if not best_via:
+                    break
+                next_chains = {
+                    caller_mod: f"{chains[via]} -> {caller_mod}"
+                    for caller_mod, via in best_via.items()
+                }
+                matched_any = False
+                for suite, s_refs in suite_ref_index.items():
+                    hits = s_refs.intersection(next_chains)
+                    if hits:
+                        matched_any = True
+                        reasons = selected_reasons.setdefault(suite, set())
+                        for hit in hits:
+                            reasons.add(next_chains[hit])
+                if matched_any:
+                    break
+                visited.update(next_chains)
+                chains = next_chains
+
+    return {
+        suite: sorted(selected_reasons[suite])
+        for suite in suite_sources
+        if suite in selected_reasons
+    }
 
 
 def main():

@@ -123,6 +123,86 @@ let _ = {tag|Keeper_invocation_contract|tag}
         self.assertNotIn("lib/unused.ml", warning)
         self.assertNotIn("README.md", warning)
 
+    def test_selects_one_and_two_hop_callers_for_uncovered_modules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "lib" / "board").mkdir(parents=True)
+            (root / "test").mkdir()
+            (root / "test" / "dune").write_text(
+                "(tests (names test_board_rest_routes test_facade test_unrelated))\n",
+                encoding="utf-8",
+            )
+            (root / "lib" / "board" / "board_voting.ml").write_text(
+                "let vote () = ()\n", encoding="utf-8"
+            )
+            (root / "lib" / "board" / "board_votes.ml").write_text(
+                "let run () = Board_voting.vote ()\n", encoding="utf-8"
+            )
+            (root / "lib" / "leaf.ml").write_text("let x = 1\n", encoding="utf-8")
+            (root / "lib" / "mid.ml").write_text("let y = Leaf.x\n", encoding="utf-8")
+            (root / "lib" / "facade.ml").write_text("let z = Mid.y\n", encoding="utf-8")
+            (root / "test" / "test_board_rest_routes.ml").write_text(
+                "let _ = Board_votes.run ()\n", encoding="utf-8"
+            )
+            (root / "test" / "test_facade.ml").write_text(
+                "let _ = Facade.z\n", encoding="utf-8"
+            )
+            (root / "test" / "test_unrelated.ml").write_text("let () = ()\n", encoding="utf-8")
+
+            selected = select_suites(root, [
+                Path("lib/board/board_voting.ml"),
+                Path("lib/leaf.ml"),
+            ])
+            self.assertEqual(selected, {
+                "test_board_rest_routes": ["Board_voting -> Board_votes"],
+                "test_facade": ["Leaf -> Mid -> Facade"],
+            })
+
+    def test_directly_covered_module_does_not_expand_to_transitive_callers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "lib").mkdir()
+            (root / "test").mkdir()
+            (root / "test" / "dune").write_text(
+                "(tests (names test_direct test_caller))\n", encoding="utf-8"
+            )
+            (root / "lib" / "core.ml").write_text("let v = 1\n", encoding="utf-8")
+            (root / "lib" / "wrapper.ml").write_text("let w = Core.v\n", encoding="utf-8")
+            (root / "test" / "test_direct.ml").write_text(
+                "let _ = Core.v\n", encoding="utf-8"
+            )
+            (root / "test" / "test_caller.ml").write_text(
+                "let _ = Wrapper.w\n", encoding="utf-8"
+            )
+
+            self.assertEqual(
+                select_suites(root, [Path("lib/core.ml")]),
+                {"test_direct": ["Core"]},
+            )
+
+    def test_cyclic_uncovered_modules_and_comment_mentions_return_empty(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "lib").mkdir()
+            (root / "test").mkdir()
+            (root / "test" / "dune").write_text(
+                "(tests (names test_commented))\n", encoding="utf-8"
+            )
+            (root / "lib" / "cycle_a.ml").write_text(
+                "let f () = Cycle_b.g ()\n", encoding="utf-8"
+            )
+            (root / "lib" / "cycle_b.ml").write_text(
+                "let g () = Cycle_a.f ()\n", encoding="utf-8"
+            )
+            (root / "lib" / "ignored_caller.ml").write_text(
+                '(* Cycle_a *) let s = "Cycle_b"\n', encoding="utf-8"
+            )
+            (root / "test" / "test_commented.ml").write_text(
+                "let _ = Ignored_caller.s\n", encoding="utf-8"
+            )
+
+            self.assertEqual(select_suites(root, [Path("lib/cycle_a.ml")]), {})
+
 
 if __name__ == "__main__":
     unittest.main()

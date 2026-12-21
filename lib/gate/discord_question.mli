@@ -14,8 +14,13 @@ val fields : t -> (string * Yojson.Safe.t) list
 (** [flags] and [components] only. The REST layer supplies allowed_mentions,
     an optional message reference and a nonce. *)
 
+val notice_fits : body:string -> notice:string -> bool
+(** Whether a nonblank notice fits alongside the original question within
+    Discord's combined 4,000-character limit for Text Displays. *)
+
 val settled : body:string -> notice:string -> (string * Yojson.Safe.t) list
-(** A Components V2 edit must keep the V2 flag and remove the controls. *)
+(** Keep the V2 flag and the full question body, removing every control.
+    Include the notice only when {!notice_fits} allows it. *)
 
 type answer =
   | Button of Connector_choice.selection

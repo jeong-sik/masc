@@ -1234,7 +1234,8 @@ let handle_dispatch t (frame : frame) =
     let action =
       match state, t.application_id, t.config.bot_user_id with
       | (Connected _ | Resuming), Some application_id, Some bot_user_id ->
-        Discord_interaction.receive ~application_id ~bot_user_id frame.d
+        Discord_interaction.receive ~application_id ~bot_user_id
+          ~parent_of_channel:(fun channel -> StringMap.find_opt channel t.thread_parents) frame.d
       | (Connected _ | Resuming), (Some _ | None), (Some _ | None)
       | (Disconnected | Awaiting_hello | Identifying | Reconnect_pending _ | Failed _), _, _ -> None
     in

@@ -20,6 +20,7 @@ let modal_submit = 5
 let choice_id = "masc_ask_choice"
 let menu_id = "masc_ask_select"
 let write_id = "masc_ask_write"
+let write_label = "글로 답하기"
 let modal_id = "masc_ask_modal"
 let input_id = "masc_answer"
 let id parts = String.concat ":" parts
@@ -39,8 +40,11 @@ let layout ~multiple ~free_text ~labels =
   let actions = count + Bool.to_int free_text in
   let rows = (actions + max_buttons - 1) / max_buttons in
   let unique = actions > 0 && actions < max_components && Connector_choice.distinct labels in
+  let write_collision =
+    free_text && List.exists (fun label -> String.equal (String.trim label) write_label) labels
+  in
   let buttons = unique && 1 + rows + actions <= max_components
-                && List.for_all (fits button_limit) labels in
+                && not write_collision && List.for_all (fits button_limit) labels in
   let menu = unique && count > 0 && count <= max_options
              && List.for_all (fits option_limit) labels in
   Connector_laws.draw (multiple && count > 0) buttons menu
@@ -51,7 +55,14 @@ let body t = t.content
 let components t = display t.content :: t.controls
 let fields_of elements = [ "flags", `Int components_v2; "components", `List elements ]
 let fields t = fields_of (components t)
-let settled ~body ~notice = fields_of [ display body; display notice ]
+
+(* Discord counts every Text Display in one message together. *)
+let notice_fits ~body ~notice = fits (text_limit - String_util.utf8_length body) notice
+
+let settled ~body ~notice =
+  let extra = if notice_fits ~body ~notice then [ display notice ] else [] in
+  fields_of (display body :: extra)
+;;
 
 let rec rows = function
   | [] -> []
@@ -61,7 +72,7 @@ let rec rows = function
 let make ~ask_id ~opener ~body ~multiple ~free_text ~labels =
   let write = id [ write_id; ask_id; opener ] in
   let choice n = id [ choice_id; ask_id; string_of_int n ] in
-  let write_button = if free_text then [ button write "글로 답하기" ] else [] in
+  let write_button = if free_text then [ button write write_label ] else [] in
   if not (valid_part ask_id && valid_part opener && fits text_limit body)
      || (free_text && (not (fits id_limit write) || not (fits id_limit (id [ modal_id; ask_id ]))))
   then None

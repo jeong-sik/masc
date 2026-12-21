@@ -11,10 +11,10 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import MULTI_CHANNEL_TOML, _kst_ts
 import test_radio_reserve
-from clock_model import Head
+from clock_model import Deadline, Head
 from clock_state import world
 from models import SegmentKind, SegmentStatus, TrackSource
-from script_desk import Verdict
+from script_desk import State, Verdict
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
 
@@ -424,8 +424,9 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.now += 1
         self.assertTrue(self.observe().world.occurrence.paid)
 
-    async def waiting_panel(self, *, missing=0, hour=16, minute=30):
-        self.use(timed_minutes=[minute], panel_buffer_seconds=60, panel_ask_timeout_seconds=900)
+    async def waiting_panel(self, *, missing=0, hour=16, minute=30, review=False):
+        options = dict(review_prepared_replies="true", panel_review_seconds=240) if review else {}
+        self.use(timed_minutes=[minute], panel_buffer_seconds=60, panel_ask_timeout_seconds=900, **options)
         self.reel()
         self.campaign(minute=minute)
         self.now = _kst_ts(hour, minute)
@@ -437,9 +438,24 @@ class TimedNotices(test_radio_reserve.ReserveStation):
                                        programme_key=song["programme_key"], now=self.now,
                                        text="안녕", audio_file="unavailable.mp3")
         self.air.prepare_panel = True
-        await self.air.speak(actor="host-a", text="파도가 왜 그렇게 들릴까요?", ask_guest="guest-c", consent=True)
+        words = dict(actor="host-a", text="파도가 왜 그렇게 들릴까요?", ask_guest="guest-c", consent=True)
+        submission = None
+        if review:
+            draft = await self.air.speak(**words, delivery="scripted")
+            event, = self.store.db.execute("SELECT review_event_id FROM radio_script_versions WHERE script_id=?",
+                                           (draft["script_id"],)).fetchone()
+            await self.air.scripts.review("editor", draft["script_id"], 1, Verdict.APPROVE,
+                                          "파도 소리에 관한 질문입니다.", None, event, None)
+            line, = self.store.db.execute("SELECT voice_segment_id FROM radio_scripts WHERE script_id=?",
+                                          (draft["script_id"],)).fetchone()
+            ask = self.store.question_for_segment(line)
+            submission = await self.air.panel_reply(actor="guest-c", ask_id=ask["id"], decision="accept", consent=True,
+                                                    submit_for_review=True, text="눈을 감으면 파도가 더 가까워요.")
+        else:
+            await self.air.speak(**words)
         self.now += 51
         self.store.finish_segment(song["id"], now=self.now)
+        return submission
 
     async def test_observed_panel_deadline_survives_a_lost_recording(self):
         await self.waiting_panel(missing=6)
@@ -467,8 +483,36 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.now += 0.01
         self.assertIsNone(self.observe().world.occurrence)
 
+    async def test_lost_recording_does_not_withdraw_submitted_reply_at_reconciliation(self):
+        reply = await self.waiting_panel(missing=302, hour=23, minute=54, review=True)
+        self.now += 1
+        reading = self.observe()
+        self.assertEqual(reading.bound, Deadline.ANSWER_WINDOW)
+        self.assertTrue(reading.world.occurrence.paid)
+        await self.air.tick()
+        state, = self.store.db.execute("SELECT state FROM radio_scripts WHERE script_id=?",
+                                       (reply["script_id"],)).fetchone()
+        self.assertEqual(state, State.REVIEW)
+
+    async def test_restored_recording_still_displaces_a_late_reply_before_handover(self):
+        reply = await self.waiting_panel(missing=302, hour=23, minute=54, review=True)
+        self.now += 1
+        (self.store.audio_dir / "unavailable.mp3").write_bytes(b"ID3" + bytes(512))
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["audio_file"], "unavailable.mp3")
+        state, = self.store.db.execute("SELECT state FROM radio_scripts WHERE script_id=?",
+                                       (reply["script_id"],)).fetchone()
+        self.assertEqual(state, State.CANCELLED)
+
     async def test_observing_panel_room_leaves_the_playing_notice_cache_alone(self):
         await self.waiting_panel()
+        self.check_playing_notice(9)
+
+    async def test_observing_panel_room_preserves_the_cache_during_review(self):
+        await self.waiting_panel(review=True)
+        self.check_playing_notice(189)
+
+    def check_playing_notice(self, left):
         audio = b"ID3" + bytes(512)
         digest = hashlib.sha256(audio).hexdigest()
         masters = self.home / "station-breaks"
@@ -482,7 +526,7 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.store.start_segment(current["id"], self.now)
         self.assertFalse(reel.cached(spot.filename))
         reading = self.observe()
-        self.assertEqual(reading.world.left, 9)
+        self.assertEqual(reading.world.left, left)
         self.assertFalse(reel.cached(spot.filename))
         self.assertEqual(self.air.current_air(self.member, self.now)["id"], current["id"])
         self.assertTrue(reel.cached(spot.filename))

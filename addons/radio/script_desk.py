@@ -15,8 +15,8 @@ import airplay
 import reserve_desk
 from inputs import Refusal, fields
 from models import (
-    AIR_TICK_SECONDS, AskState, Delivery, NewsroomKind, NewsroomStatus, PlaybackMode, ReplyDecision, RequestStatus,
-    SegmentKind, SegmentStatus, SignalKind,
+    AIR_TICK_SECONDS, LIVE_QUEUE, AskState, Delivery, NewsroomKind, NewsroomStatus, PanelQueue, PlaybackMode,
+    ReplyDecision, RequestStatus, SegmentKind, SegmentStatus, SignalKind,
     binding_id, identity, plain, spoken, token,
 )
 from news_wire import active_sources, selected_article
@@ -412,7 +412,7 @@ class ScriptDesk:
                 # station tick. Forget the previous revision's mic call now.
                 self.air._clear_host_deadlines(row["channel"])
 
-    def _current(self, row: dict, now: float) -> bool:
+    def _current(self, row: dict, now: float, *, view: PanelQueue = LIVE_QUEUE) -> bool:
         try:
             copy = json.loads(row["copy_json"])
             if reply := copy.get("panel_reply"):
@@ -423,13 +423,8 @@ class ScriptDesk:
                 if row["state"] == State.QUEUED:
                     if (ask["state"] != AskState.ANSWERED or ask["reply_segment_id"] != row["voice_segment_id"]):
                         return False
-                elif ask["state"] != AskState.OPEN:
+                elif not self.air._queued_panel_current(ask, now, view=view):
                     return False
-                else:
-                    ch = self.air.config.station.channel(row["channel"])
-                    line = self.air._check_guest_duty(self.air.config.station, ch, ask, now)
-                    if line["status"] != SegmentStatus.QUEUED or not self.air._question_can_air(ch, line, now):
-                        return False
                 current, _ = self._reply_programme(ask, now)
             else:
                 current, _ = self._programme(row["channel"], row["author"], now, "newsroom" in copy)
@@ -598,14 +593,14 @@ class ScriptDesk:
         ).fetchone()
         return dict(row) if row else None
 
-    def awaiting_reply_review(self, ask: dict, now: float, *, until: float) -> bool:
+    def awaiting_reply_review(self, ask: dict, now: float, *, until: float, view: PanelQueue) -> bool:
         """A review slot alone is not a submission. A failed delivery cannot hold the programme."""
         draft = self._reply_draft(ask)
         if not draft:
             return False
         delivery = self._delivery(draft, until=until)
         return bool(delivery and delivery["status"] in (DeliveryState.PENDING, DeliveryState.RETAINED)
-                    and self._current(self._get(draft["script_id"]), now))
+                    and self._current(self._get(draft["script_id"]), now, view=view))
 
     def _presenter_window(self, ch: ChannelConfig, actor: str, now: float) -> tuple[int, int, str] | None:
         station = self.air.config.station

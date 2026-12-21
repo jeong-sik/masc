@@ -103,6 +103,16 @@ class SegmentKind(StrEnum):
     SPOT = "spot"
 
 
+@dataclass(frozen=True, slots=True)
+class PanelQueue:
+    """The queue prefix already discarded by the clock and its media read policy."""
+    skipped: tuple[str, ...] = ()
+    observe: bool = False
+
+
+LIVE_QUEUE = PanelQueue()
+
+
 class ReportUse(Enum):
     """Only playout requests new reporting. The shadow observes without reconciling desk state."""
     PLAYOUT = auto()

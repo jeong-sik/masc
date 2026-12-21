@@ -38,6 +38,7 @@ from editorial import Preview, awaiting_refresh, editorial_current
 from models import (
     AIR_TICK_SECONDS,
     HANDOVER_SECONDS,
+    LIVE_QUEUE,
     AskState,
     BreakState,
     ChannelConfig,
@@ -47,6 +48,7 @@ from models import (
     LiveConfig,
     NewsroomKind,
     NewsroomStatus,
+    PanelQueue,
     PlayPurpose,
     PlaybackMode,
     ReplyDecision,
@@ -299,16 +301,6 @@ class HeadCut(Enum):
     RECORDING = auto()  # no playable recording
     TRACK = auto()  # the song lost its introduction or its reserve place
     REPLY = auto()  # a prepared question whose answer is not ready
-
-
-@dataclass(frozen=True, slots=True)
-class _PanelQueue:
-    """The same queue and media policy for the window and its guest checks."""
-    skipped: Sequence[str] = ()
-    observe: bool = False
-
-
-_LIVE_QUEUE = _PanelQueue()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1488,7 +1480,7 @@ class AirEngine:
         return [offer for offer in rows if self.standby_current(offer, now)]
 
     def _question_can_air(self, ch: ChannelConfig, line: dict, now: float, *,
-                          view: _PanelQueue = _LIVE_QUEUE) -> bool:
+                          view: PanelQueue = LIVE_QUEUE) -> bool:
         """A guest is needed only while the queued question still has an airtime."""
         if not self._voice_ready(line, observe=view.observe):
             return False
@@ -1638,10 +1630,10 @@ class AirEngine:
     def question_preparing(self, ask: dict, now: float) -> bool:
         return self._preparation_wired(ask["guest"]) and self.queued_panel_ask(ask, now)
 
-    def queued_panel_ask(self, ask: dict, now: float, *, view: _PanelQueue = _LIVE_QUEUE) -> bool:
+    def queued_panel_ask(self, ask: dict, now: float, *, view: PanelQueue = LIVE_QUEUE) -> bool:
         return self.store.mode() == PlaybackMode.LIVE and self._queued_panel_current(ask, now, view=view)
 
-    def _queued_panel_current(self, ask: dict, now: float, *, view: _PanelQueue = _LIVE_QUEUE) -> bool:
+    def _queued_panel_current(self, ask: dict, now: float, *, view: PanelQueue = LIVE_QUEUE) -> bool:
         if ask["state"] != AskState.OPEN:
             return False
         st = self.config.station
@@ -2266,7 +2258,7 @@ class AirEngine:
                 and (until is None or start + duration <= until))
 
     def _check_panel_room(self, ch: ChannelConfig, line: dict, now: float, *,
-                          view: _PanelQueue = _LIVE_QUEUE):
+                          view: PanelQueue = LIVE_QUEUE):
         """Use playout order, including a timely answer moving ahead of a paired song."""
         st = self.config.station
         # A live queue can still move forward by the time a guest goes on
@@ -2287,10 +2279,19 @@ class AirEngine:
             return
         inserted = None
         skipped = frozenset(view.skipped)
+        # Review reconciliation runs before the clock discards missing
+        # media. At an idle cut, an unplayable prefix cannot displace a
+        # queued question. Never speculate beyond the first playable item
+        # or shorten a reservation when admitting a new panel reply.
+        before_head = not view.observe and current is None and not line["is_panel"]
         with self.store.playout_queue(ch.id) as queue:
             for seg in queue:
                 if seg["id"] in skipped:
                     continue
+                if before_head:
+                    if seg["id"] != line["id"] and not self._audio_ready(seg, observe=True):
+                        continue
+                    before_head = False
                 cut += seg["duration"]
                 if inserted is not None:
                     # Only protect requests which would have finished on time
@@ -2350,7 +2351,7 @@ class AirEngine:
         if (not budget or elapsed >= max(budget, st.panel_review_seconds)
                 or (ch.shows and end - now <= st.handover_seconds)):
             return _PanelWindow()
-        view = _PanelQueue(skipped, observe) if observe or skipped else _LIVE_QUEUE
+        view = PanelQueue(tuple(skipped), observe) if observe or skipped else LIVE_QUEUE
         queue = self.store.queued_ownership(ch.id, excluding=view.skipped)
         ordinary = budget - elapsed
         if not followup and st.panel_idle_seconds:
@@ -2445,7 +2446,8 @@ class AirEngine:
                     return False
             return True
 
-        if left > ordinary and self.scripts.awaiting_reply_review(opening, now, until=now + left) and fits(left):
+        if (left > ordinary and self.scripts.awaiting_reply_review(opening, now, until=now + left, view=view)
+                and fits(left)):
             return _PanelWindow(left)
         normal_wait = min(left, ordinary)
         if normal_wait > 0 and fits(normal_wait):

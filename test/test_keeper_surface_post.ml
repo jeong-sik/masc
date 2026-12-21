@@ -414,6 +414,28 @@ let test_assistant_message_persists_with_typed_surface () =
         (Option.map Masc.Surface_ref.lane_label m.Store.surface);
       check bool "no speaker on keeper output" true (m.Store.speaker = None))
 
+let assert_post_group ~base_path ~keeper ~service ~expected ~count ids =
+  let readers = Option.to_list (Masc.External_activity.keeper keeper) in
+  let open Yojson.Safe.Util in
+  let rows = match Masc.External_activity.page ~base_path ~readers ~before:None with
+    | Error _ -> fail "unable to read posted file receipts"
+    | Ok page -> member "entries" page |> to_list in
+  match List.find_opt (fun row ->
+      member "kind" row = `String "post" && member "service" row = `String service) rows with
+  | None -> fail "missing post receipt"
+  | Some row ->
+    match member "uploads" row with
+    | `List [group] ->
+      check string "current upload result" expected (member "state" group |> to_string);
+      check int "the actual number in the request" count (member "count" group |> to_int);
+      check bool "approved files are required" true (member "required" group |> to_bool);
+      let observed = match member "remote_ids" group with
+        | `Null -> []
+        | values -> List.map to_string (to_list values) in
+      check (list string) "file references follow the send order" ids observed
+    | _ -> fail "expected a single group for one file post"
+;;
+
 let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
   let base_path = Filename.temp_dir "surface-post-replay-coords-" "" in
   (* The cleanup calls [Channel_gate_discord_state.unregister_thread], which
@@ -535,9 +557,11 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
               | Some (Channel_gate_discord_state.Voice _) ->
                 fail "a file post was sent as a voice message"
               | None -> fail "a file post was sent without its files");
-             Ok "discord-msg-2")
+             Ok "2177")
            (file_replay ~approved ~content:file_content (SP.Files (png_id, [ midi_id ])))
        in
+       assert_post_group ~base_path ~keeper:meta.name ~service:"discord"
+         ~expected:"confirmed" ~count:3 ["2177"];
        check bool "file post completed" true
          (file_result.disposition = Tool_result.Completed ());
        check (option (list string)) "stored files sent by name, in order"
@@ -598,6 +622,8 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
         | Tool_result.Failed _, Tool_result.Effect_outcome_unknown -> ()
         | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
           fail "a voice message that failed after its text is a partial post");
+       assert_post_group ~base_path ~keeper:meta.name ~service:"discord"
+         ~expected:"unconfirmed" ~count:1 [];
        check bool "the Keeper is told the text's id" true
          (Astring.String.is_infix ~affix:"discord-text-7" half_sent.raw_output);
        let first_chunk_only =
@@ -2179,6 +2205,8 @@ let replay_approved_document ~config ~base_path ~meta ~hidden_id ~attachment_id 
   (match result.disposition with
    | Tool_result.Completed () -> ()
    | Tool_result.Failed _ | Tool_result.Deferred () -> fail result.raw_output);
+  assert_post_group ~base_path ~keeper:"alice" ~service:"discord"
+    ~expected:"confirmed" ~count:2 ["377700000000000001"];
   check bool "the exact grant was consumed" true
     (Approval.approved_resolution_state ~base_path ~id = Ok Masc.Keeper_approval_queue_result.Resolution_consumed);
   ignore (post ());
@@ -2337,6 +2365,8 @@ let staged_post ~rich () =
           | Tool_result.Deferred () | Tool_result.Failed _ -> fail result.raw_output);
          check (list (triple string string string)) "Discord keeps approved names and opaque MIME"
            ["file-1.png", "file-2.bin", "application/octet-stream"] !sent;
+         assert_post_group ~base_path ~keeper:"alice" ~service:"discord"
+           ~expected:"confirmed" ~count:2 ["377700000000000002"];
          check (list string) "Discord timeline records the approved names" ["file-1.png"; "file-2.bin"]
            (List.concat_map uploaded_names (confirmed_uploads ~base_path)))
        else (
@@ -2772,13 +2802,15 @@ let test_slack_files_args_and_replay () =
           ~slack_files_send:(fun ~channel_id:_ ~thread_ts:_ ~message:_ ~files ->
             received := List.map (fun (file : Slack_rest_client.upload_file_spec) ->
               file.filename, file.title, file.bytes) files;
-            Ok ["F_REPORT"; "F_BINARY"]) request in
+            Ok ["FREPORT"; "FBINARY"]) request in
        (match posted.disposition with
         | Tool_result.Completed () -> ()
         | Tool_result.Failed _ | Tool_result.Deferred () -> fail posted.raw_output);
        check (list (triple string (option string) string)) "Slack preserves names, titles and bytes"
          ["file-1.txt", Some "file-1.txt", "report"; "report.bin", Some "report.bin", opaque_bytes]
          !received;
+       assert_post_group ~base_path ~keeper:"alice" ~service:"slack"
+         ~expected:"confirmed" ~count:2 ["FREPORT"; "FBINARY"];
        check (list string) "Slack timeline records the approved names" ["file-1.txt"; "report.bin"]
          (List.concat_map uploaded_names (confirmed_uploads ~base_path));
        (* A replay executes an approved post, but this one carries no one-shot
@@ -2851,6 +2883,18 @@ let test_slack_files_args_and_replay () =
         | { surface = Some (Masc.Surface_ref.Slack { thread_ts; _ }); _ } :: _ ->
           check (option string) "an upload ID is not a message timestamp" None thread_ts
         | _ -> fail "missing Slack file receipt");
+       assert_post_group ~base_path ~keeper:meta.name ~service:"slack" ~expected:"confirmed" ~count:1 [];
+       List.iter (fun (failure, expected) ->
+         let failed =
+           Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+             ~config ~meta ~continuation_channel:slack_cont
+             ~slack_files_send:(fun ~channel_id:_ ~thread_ts:_ ~message:_ ~files:_ -> Error failure)
+             (replay (SP.Slack_files (png_id, []))) in
+         check bool "Slack declined or lost the request" true
+           (match failed.disposition with Tool_result.Failed _ -> true | _ -> false);
+         assert_post_group ~base_path ~keeper:meta.name ~service:"slack" ~expected ~count:1 [])
+         [Slack_rest_client.refusal_of_code "invalid_blocks", "not_sent";
+          Slack_rest_client.Other "response lost", "unconfirmed"];
        let missing_res =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:slack_cont
@@ -2858,6 +2902,7 @@ let test_slack_files_args_and_replay () =
              fail "missing file must fail before calling Slack")
            (replay (SP.Slack_files (id 'e', [])))
        in
+       assert_post_group ~base_path ~keeper:meta.name ~service:"slack" ~expected:"not_sent" ~count:1 [];
        (match missing_res.disposition, missing_res.failure_effect_disposition with
         | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
         | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->

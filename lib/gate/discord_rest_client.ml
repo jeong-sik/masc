@@ -39,6 +39,11 @@ let rejected_before_effect = function
     status >= 400 && status < 500 && status <> http_request_timeout
   | Network _ | Other _ -> false
 
+let post_status = function
+  | Ok id -> Connector_laws.Shared id
+  | Error error when rejected_before_effect error -> Unshared
+  | Error _ -> Share_unknown
+
 let if_authorized ~authorize send =
   if authorize () then send () else Error Delivery_withdrawn
 
@@ -1285,10 +1290,13 @@ let post_prepared ?clock ?timeout_sec ~token ~request_kind document =
     ~request_id:(next_request_id request_kind) parse_response
 ;;
 
-let post_document ~authorize ?clock ~token document =
+let post_document ?(on_post = ignore) ~authorize ?clock ~token document =
   with_rate_limit_wait ~authorize ?clock (fun () ->
     let clock = match document.body with Json _ -> clock | Multipart _ -> None in
-    post_prepared ?clock ~token ~request_kind:"document" document)
+    on_post Connector_laws.Share_unknown;
+    let result = post_prepared ?clock ~token ~request_kind:"document" document in
+    on_post (post_status result);
+    result)
 ;;
 
 let file_payload ~content ~reply_to_message_id ~allowed_user_mentions ~nonce

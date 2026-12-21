@@ -20,6 +20,14 @@ val discord :
   (string, Discord_rest_client.error) result -> t
 (** One message id for the entire request, even after a rate-limit wait. *)
 
+val discord_reports :
+  required:bool -> files:'a list -> string Connector_laws.upload_status -> t list
+(** The document or voice message that carries these files can follow
+    several text-only writes. An empty list produces no file receipt. *)
+
+val before_post : provider -> files:'a list -> t list
+(** Files an explicit post must deliver as a unit, before dispatch. *)
+
 val refused : provider -> required:bool -> t
 (** One local file that could not be included in a request. *)
 

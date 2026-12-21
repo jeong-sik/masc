@@ -313,6 +313,7 @@ val send_question :
   (string, send_error) result
 
 val send_document :
+  ?on_file_post:(string Connector_laws.upload_status -> unit) ->
   authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   Discord_rest_client.document -> (string, send_error) result
@@ -353,6 +354,7 @@ val preflight_files :
     final part before posting a prefix. *)
 
 val send_files :
+  ?on_file_post:(string Connector_laws.upload_status -> unit) ->
   authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   channel_id:string ->
@@ -386,6 +388,7 @@ type post_error =
 val pp_post_error : Format.formatter -> post_error -> unit
 
 val send_voice_message :
+  ?on_file_post:(string Connector_laws.upload_status -> unit) ->
   authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   channel_id:string ->

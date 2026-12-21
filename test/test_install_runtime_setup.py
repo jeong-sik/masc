@@ -1150,7 +1150,25 @@ class ModelReleaseSelection(unittest.TestCase):
             self.assertIn('release date unknown', SETUP.model_choice_label(row))
         self.assertIn('model catalog', origin)
         # An explicit gateway is not an official publisher identity.
-        self.assertIsNone(SETUP.release_metadata(dict(source, endpoint='https://gateway.example'), 'exact-recent'))
+        self.assertEqual(SETUP.releases_by_id(dict(source, endpoint='https://gateway.example')), {})
+        release_catalog['models'].extend([release_catalog['models'][0]] * 2)
+        self.assertIsNone(SETUP.releases_by_id(source)['exact-recent'])
+
+    def test_merge_preserves_distinct_bindings_and_first_observation(self):
+        declared = [dict(id='account.' + model, model='same', max_context=window)
+                    for model, window in [('m1', 15), ('m2', 25)]]
+        source = dict(choice='openai_compatible', rows=declared)
+        observed = [dict(id='same', label='Same', context=None),
+                    dict(id='new', label='New', context=55, supports_image_input=False),
+                    dict(id='new', label='New', context=60, supports_image_input=True)]
+        curated = [dict(id='new', max_context=100)]
+        rows = SETUP.merge_model_suggestions(source, observed, curated)
+        self.assertEqual([r['existing'] for r in rows], [*declared, None])
+        self.assertEqual([r['context'] for r in rows], [15, 25, 55])
+        self.assertFalse(rows[-1]['supports_image_input'])
+        replaced = SETUP.merge_model_suggestions(dict(source, credential_replaced=True), [], curated)
+        self.assertEqual([r['id'] for r in replaced], ['new', 'same'])
+        self.assertTrue(all(r['existing'] is None for r in replaced))
 
     def test_limited_release_is_visible_without_general_release_recommendation(self):
         row = dict(id='limited', label='Limited', release=dict(status='official_release',
@@ -2491,6 +2509,14 @@ class AcpAndGeminiWizardFlows(unittest.TestCase):
             with patch.object(SETUP.subprocess, 'run', return_value=result):
                 models, _ = SETUP.source_models('/fixture', source, 1)
                 self.assertEqual([m['existing'] for m in models], [existing])
+
+    def test_named_gemini_discovery_and_selection_use_the_same_catalog_read(self):
+        source = dict(choice='gemini', provider_id='gemini', rows=[], catalog_provider=dict(declared=True))
+        row = dict(id='model', max_context=64, supports_tools=True)
+        with patch.object(SETUP, 'provider_catalog_models', return_value=[row]) as catalog:
+            models, _ = SETUP.source_models('/fixture', source, 1)
+        catalog.assert_called_once_with('/fixture', 'gemini')
+        self.assertEqual([m['catalog'] for m in models], [row])
 
     def test_acp_and_gemini_source_models_never_call_native_discover_models(self):
         for choice in ('mistral_vibe', 'kimi_acp', 'antigravity_acp'):

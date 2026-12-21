@@ -46,7 +46,6 @@ let capabilities_of_role = function
       [
         Cap_view_public_summary;
         Cap_view_order_book;
-        Cap_view_own_portfolio;
         Cap_view_keeper_queues;
         Cap_mutate_keeper_lifecycle;
         Cap_propose_dividend_or_ipo;
@@ -56,7 +55,6 @@ let capabilities_of_role = function
       [
         Cap_view_public_summary;
         Cap_view_order_book;
-        Cap_view_own_portfolio;
         Cap_view_keeper_queues;
         Cap_mutate_keeper_lifecycle;
         Cap_propose_dividend_or_ipo;
@@ -315,7 +313,8 @@ let classify_dashboard_route raw_path =
           sunset_note =
             "flat agent list superseded by Corporation x Salience-Queue Keeper matrix";
         }
-  | other -> Canonical_v2_surface other
+  | other ->
+      Purged_messy_surface { legacy_path = other; reason = "unrecognized dashboard route" }
 
 let route_disposition_to_yojson = function
   | Canonical_v2_surface p ->

@@ -271,11 +271,11 @@ let test_single_message () =
   confirmed ~question:"sky" ~choice:(Some "short") (send menu "13" "/선택 2")
 ;;
 
-let plain ~external_id =
-  let channel_id = "91" and user_id = "93" in
+let plain ?(user_id = "93") ?(reply_to_message_id = "11") ~external_id () =
+  let channel_id = "91" in
   let continuation_channel =
     Keeper_continuation_channel.discord ~guild_id:None ~channel_id ~parent_channel_id:None
-      ~thread_id:None ~reply_to_message_id:"11" ~user_id () |> require
+      ~thread_id:None ~reply_to_message_id ~user_id () |> require
   in
   Payload.source_to_json ~submitted_by:"discord-author" ~thread_id:"keeper:luna"
     ~continuation_channel
@@ -287,8 +287,30 @@ let plain ~external_id =
     ~user_row_origin:Keeper_chat_store.Needs_append |> require
 ;;
 
+let test_durable_snowflakes () =
+  let max_id = "18446744073709551615" and overflow = "18446744073709551616" in
+  let original id = plain ~reply_to_message_id:id ~external_id:id () in
+  let choice source question_message_id =
+    Payload.with_model_choice ~source { question_message_id; preferred = None }
+  in
+  let attachment source attachment_id =
+    Payload.with_connector_attachments ~source
+      [Payload.Discord_file { attachment_id; scope = Supported_file }]
+  in
+  let source = original "11" in
+  check bool "full-width question ID" true (Result.is_ok (choice source max_id));
+  check bool "overflowing question ID" true (Result.is_error (choice source overflow));
+  check bool "overflowing confirmation ID" true (Result.is_error (choice (original overflow) "10"));
+  check bool "overflowing speaker ID" true
+    (Result.is_error (choice (plain ~user_id:overflow ~external_id:"11" ()) "10"));
+  check bool "full-width original and attachment IDs" true
+    (Result.is_ok (attachment (original max_id) "9223372036854775808"));
+  check bool "overflowing attachment ID" true (Result.is_error (attachment source overflow));
+  check bool "overflowing original ID" true (Result.is_error (attachment (original overflow) "94"))
+;;
+
 let test_durable_message () =
-  let source = plain ~external_id:"11" in
+  let source = plain ~external_id:"11" () in
   let selection : Payload.discord_selection = { question_message_id = "10"; preferred = Some blue } in
   let selected = Payload.with_model_choice ~source selection |> require in
   let automatic = Payload.with_model_choice ~source { selection with preferred = None } |> require in
@@ -304,7 +326,7 @@ let test_durable_message () =
   check bool "plain messages carry no preference" true
     ((require (Payload.source_of_json source)).model_choice = None);
   check bool "different continuation" true
-    (Result.is_error (Payload.with_model_choice ~source:(plain ~external_id:"12") selection));
+    (Result.is_error (Payload.with_model_choice ~source:(plain ~external_id:"12" ()) selection));
   check bool "never load the confirmation as question context" true
     (Result.is_error (Payload.with_model_choice ~source { selection with question_message_id = "11" }));
   check bool "cannot override an earlier selection" true
@@ -347,5 +369,7 @@ let () =
       ; test_case "a concurrent cancellation wins at most once" `Quick test_competing_replies
       ; test_case "only numbered models in a single reply can be chosen" `Quick test_single_message
       ; test_case "replacement, binding changes and expiry" `Quick test_stale_menu ]
-    ; "queue", [test_case "round trip, strict IDs and batch ownership" `Quick test_durable_message] ]
+    ; "queue",
+      [ test_case "unsigned IDs for choices and attachments" `Quick test_durable_snowflakes
+      ; test_case "round trip, strict IDs and batch ownership" `Quick test_durable_message ] ]
 ;;

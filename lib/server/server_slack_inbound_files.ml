@@ -273,10 +273,8 @@ let load_files ~base_path ~clock ~keeper_name (source : Payload.decoded_source) 
          let remaining = Lazy.force deadline -. Eio.Time.now clock in
          if remaining <= 0. then Error Deadline_exceeded else request ~timeout_sec:remaining
        in
-       let authorize token () =
-         Slack_apps.permits_delivery ~keeper_name ~token (fun ~app_workspace ->
-           Slack_sender_access.may_post_reply (Runtime_account_access.keeper_access_environment ())
-             ~keeper:keeper_name ~app_workspace:(Some app_workspace) source.continuation_channel)
+       let authorize token =
+         Slack_sender_access.authorize_reply ~keeper:keeper_name ~token source.continuation_channel
        in
        let describe ~token ~file_id =
          within_deadline (fun ~timeout_sec ->

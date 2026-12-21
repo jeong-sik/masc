@@ -176,3 +176,12 @@ val may_post_approval
   -> bool
 (** Tool approval details can be posted only in the registered owner's DM
     with this Operator Keeper's live app. Check anew at prompt time. *)
+
+val authorize_reply
+  :  keeper:string
+  -> token:string
+  -> Keeper_continuation_channel.t
+  -> unit
+  -> bool
+(** Re-read the installation and the speaker's access before each attempt.
+    Applies to progress marks, files and the reply itself. *)

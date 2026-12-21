@@ -299,7 +299,10 @@ Qed.
 Inductive delivery :=
   | Ordinary_answer
   | Isolated_answer (same_grant : bool)
-  | Approval_prompt (operator private_room : bool).
+  | Approval_prompt (operator private_room : bool)
+  | Approval_update (operator : bool)
+  | Question_receipt
+  | Home_suggestions.
 
 Definition permit_delivery (who : role) (current_app : bool) (what : delivery) : bool :=
   if current_app then
@@ -311,6 +314,17 @@ Definition permit_delivery (who : role) (current_app : bool) (what : delivery) :
       end
     | Isolated_answer fresh => resume_guest who fresh
     | Approval_prompt op dm => show_approval who op dm
+    | Approval_update op =>
+      match route_for who Management with
+      | Owner_turn => op
+      | Isolated_reply | Decline => false
+      end
+    | Question_receipt => may_answer (SlackActor who)
+    | Home_suggestions =>
+      match route_for who Observation with
+      | Owner_turn => true
+      | Isolated_reply | Decline => false
+      end
     end
   else false.
 
@@ -335,3 +349,38 @@ Proof. destruct who, app, op, dm; simpl; intuition discriminate. Qed.
 Theorem no_authority_after_revocation : forall app what,
   permit_delivery Outside app what = false.
 Proof. destruct app, what; reflexivity. Qed.
+
+(** A refusal only tells a caller how to obtain access. An acknowledgement
+    of a decision or a suggestion derived from private Keeper state instead
+    requires the speaker to retain access when the work is issued. *)
+Theorem decision_authority : forall who app op,
+  permit_delivery who app (Approval_update op) = true <->
+  who = Owner /\ app = true /\ op = true.
+Proof. destruct who, app, op; simpl; intuition discriminate. Qed.
+
+Theorem receipt_authority : forall who app,
+  permit_delivery who app Question_receipt = true <-> who = Owner /\ app = true.
+Proof. destruct who, app; simpl; intuition discriminate. Qed.
+
+Theorem suggestions_authority : forall who app,
+  permit_delivery who app Home_suggestions = true <-> who = Owner /\ app = true.
+Proof. destruct who, app; simpl; intuition discriminate. Qed.
+
+(** A failed multipart reply can be called unsent only if none of its
+    requests is known or suspected to have reached the conversation. *)
+Inductive failed_reply := Nothing_visible | Possibly_visible.
+Definition failure_after (prior : effect_evidence) : failed_reply :=
+  match prior with
+  | No_evidence => Nothing_visible
+  | Uncertain | Committed => Possibly_visible
+  end.
+
+Theorem nothing_visible_exact : forall prior current,
+  failure_after (combine_effect prior current) = Nothing_visible <->
+  prior = No_evidence /\ current = No_evidence.
+Proof. destruct prior, current; simpl; intuition discriminate. Qed.
+
+Theorem preserve_partial : forall prior current,
+  failure_after prior = Possibly_visible ->
+  failure_after (combine_effect prior current) = Possibly_visible.
+Proof. destruct prior, current; simpl; intuition discriminate. Qed.

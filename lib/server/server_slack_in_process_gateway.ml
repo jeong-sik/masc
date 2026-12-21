@@ -469,6 +469,7 @@ type accepted_inbound =
   { channel_id : string
   ; message_ts : string
   ; keeper_name : string
+  ; reaction_target : Server_slack_turn_reactions.target option
   ; attention_event_id : (Keeper_external_attention.item, string) result
   ; operation_id : string
   ; outcome : (Channel_gate.outbound_message, Channel_gate.gate_error) result
@@ -584,7 +585,26 @@ let read_keeper_prompt_hints ~base_dir ~keeper_name =
      | Ok (Some meta) -> hints_of_meta meta
      | Ok None | Error _ -> (None, []))
 
-let schedule_suggested_prompts ~(app : gateway_app) ?set_suggested_prompts ~ingress ~clock
+(* A refusal can explain how to obtain access without disclosing a
+   Keeper decision. Private follow-ups also require a fresh speaker check.
+   Neither callback can undo the decision already recorded on disk. *)
+let same_installation (app : gateway_app) check () =
+  Slack_apps.permits_delivery ~keeper_name:app.keeper_name ~token:app.bot_token
+    (fun ~app_workspace -> String.equal app_workspace app.team_id && check ())
+
+let refusal_notice app = same_installation app (fun () -> true)
+
+let private_follow_up (app : gateway_app) ~sender_team_id ~user_id what =
+  same_installation app (fun () ->
+    let { Slack_sender_access.decision; operator_keeper } =
+      Slack_sender_access.decide_presser (Runtime_account_access.keeper_access_environment ())
+        ~keeper:app.keeper_name ~sender_team_id ~sender_user_id:user_id
+    in
+    Connector_laws.permit_delivery (Slack_sender_access.role decision)
+      (Option.equal String.equal sender_team_id (Some app.team_id))
+      (what ~operator_keeper))
+
+let schedule_suggested_prompts ~(app : gateway_app) ~authorize ?set_suggested_prompts ~ingress ~clock
     ~base_dir ~channel_id ~keeper_name ~context_entities () =
   let token = app.bot_token in
   let send =
@@ -592,7 +612,7 @@ let schedule_suggested_prompts ~(app : gateway_app) ?set_suggested_prompts ~ingr
     | Some fn -> fn
     | None ->
       fun ~token ~channel_id ~title ~prompts ->
-        Slack_chat_stream.set_suggested_prompts ~clock
+        Slack_chat_stream.set_suggested_prompts ~authorize ~clock
           ~wait:Slack_chat_stream.Return_at_once ~token ~channel_id ?title
           ~prompts ()
   in
@@ -732,8 +752,8 @@ let accept_inbound ~(app : gateway_app) ~bot_user_id ~context_cache ~dispatch_fo
       ~mentions_bot:(mentions_bot || is_app_mention) ~route:"triggered"
       ~urgency
   in
-  let refused detail = msg.idempotency_key, Error (Channel_gate.Internal detail) in
-  let operation_id, outcome =
+  let refused detail = msg.idempotency_key, None, Error (Channel_gate.Internal detail) in
+  let operation_id, reaction_target, outcome =
     match attention_event_id with
     | Error detail -> refused detail
     | Ok original ->
@@ -770,14 +790,16 @@ let accept_inbound ~(app : gateway_app) ~bot_user_id ~context_cache ~dispatch_fo
              ~channel_name:stored_channel_name ~reply_to_thread_ts
              ~user_id:stored_user ~sender_team_id ~ts:stored_message
              ~source_has_attachments:(files <> []) ~attachments with
-           | Error detail -> msg.idempotency_key, Error (Channel_gate.Internal detail)
+           | Error detail -> msg.idempotency_key, None, Error (Channel_gate.Internal detail)
            | Ok delivery ->
              msg.idempotency_key,
+             Server_slack_turn_reactions.target ~message_ts:stored_message delivery.continuation_channel,
              Channel_gate.handle_inbound ~dispatch:(dispatch_for_delivery delivery) msg)
   in
   { channel_id
   ; message_ts = ts
   ; keeper_name
+  ; reaction_target
   ; attention_event_id
   ; operation_id
   ; outcome
@@ -819,7 +841,7 @@ let send_ephemeral ~authorize ~keeper_name ~clock ~channel_id ~user_id ~thread_t
    off (Server_slack_turn_reactions). The Owner answers this read in the
    order it claims: a read after the claim sees the turn started, and a
    read before it means the turn's projection comes after 👀 landed. *)
-let take_back_receipt_if_started ~clock ~token ~name ~base_dir accepted =
+let take_back_receipt_if_started ~authorize ~clock ~token ~name ~base_dir accepted =
   let { channel_id; message_ts; keeper_name; operation_id; _ } = accepted in
   let started =
     match Keeper_chat_operation.Operation_id.of_string operation_id with
@@ -842,7 +864,7 @@ let take_back_receipt_if_started ~clock ~token ~name ~base_dir accepted =
     | Error detail -> Error detail
     | Ok false -> Ok ()
     | Ok true ->
-      Slack_rest_client.remove_reaction ~clock ~token ~channel_id ~timestamp:message_ts ~name ()
+      Slack_rest_client.remove_reaction ~authorize ~clock ~token ~channel_id ~timestamp:message_ts ~name ()
       |> Result.map (fun (_ : Slack_rest_client.removal_outcome) -> ())
       |> Result.map_error (Format.asprintf "%a" Slack_rest_client.pp_add_reaction_error)
   in
@@ -860,11 +882,16 @@ let take_back_receipt_if_started ~clock ~token ~name ~base_dir accepted =
 let mark_receipt ~(app : gateway_app) ~clock ~base_dir accepted =
   let { channel_id; message_ts; keeper_name; operation_id; _ } = accepted in
   let token = app.bot_token in
+  let authorize () =
+    match accepted.reaction_target with
+    | None -> false
+    | Some target -> Slack_sender_access.authorize_reply ~keeper:keeper_name ~token target.route ()
+  in
   let marked =
     match receipt_reaction with
     | Error detail -> Error detail
     | Ok name ->
-      Slack_rest_client.add_reaction ~clock ~token ~channel_id ~timestamp:message_ts
+      Slack_rest_client.add_reaction ~authorize ~clock ~token ~channel_id ~timestamp:message_ts
         ~name ()
       |> Result.map (fun outcome -> token, name, outcome)
       |> Result.map_error (Format.asprintf "%a" Slack_rest_client.pp_add_reaction_error)
@@ -872,7 +899,7 @@ let mark_receipt ~(app : gateway_app) ~clock ~base_dir accepted =
   match marked with
   | Ok (token, name, (Slack_rest_client.Reaction_added | Slack_rest_client.Reaction_already_present)) ->
     Slack_observability.record_inbound_dispatch Slack_observability.Receipt_reacted;
-    take_back_receipt_if_started ~clock ~token ~name ~base_dir accepted
+    take_back_receipt_if_started ~authorize ~clock ~token ~name ~base_dir accepted
   | Error detail ->
     Slack_observability.record_inbound_dispatch
       Slack_observability.Receipt_reaction_error;
@@ -1108,12 +1135,12 @@ let remember_joined_thread ~base_dir ~keeper_name (ev : Gw.slack_event) =
   | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _ | Gw.App_context_changed _
   | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> ()
 
-let default_edit_message ~(app : gateway_app) ~clock ~channel_id ~ts ~text ~blocks =
-  Slack_rest_client.edit_message ~clock ~token:app.bot_token ~channel_id ~ts ~text ~blocks ()
+let default_edit_message ~(app : gateway_app) ~authorize ~clock ~channel_id ~ts ~text ~blocks =
+  Slack_rest_client.edit_message ~authorize ~clock ~token:app.bot_token ~channel_id ~ts ~text ~blocks ()
   |> Result.map_error (Format.asprintf "slack rest error: %a" Slack_rest_client.pp_error)
 
-let default_post_ephemeral ~(app : gateway_app) ~clock ~channel_id ~user_id ?thread_ts ~text () =
-  Slack_rest_client.post_ephemeral ~clock ~token:app.bot_token ~channel_id ~user_id ?thread_ts
+let default_post_ephemeral ~(app : gateway_app) ~authorize ~clock ~channel_id ~user_id ?thread_ts ~text () =
+  Slack_rest_client.post_ephemeral ~authorize ~clock ~token:app.bot_token ~channel_id ~user_id ?thread_ts
     ~text ()
   |> Result.map_error (Format.asprintf "slack rest error: %a" Slack_rest_client.pp_error)
 
@@ -1827,10 +1854,11 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
     ?approval_operator_keeper_authorized
     ?edit_message ?post_ephemeral ?reaction_reads ingress
     ~dispatch_for_delivery ~clock ~base_dir (ev : Gw.slack_event) =
-  let post_ephemeral =
-    match post_ephemeral with
-    | Some fn -> fn
-    | None -> default_post_ephemeral ~app ~clock
+  let ephemeral authorize =
+    Option.value post_ephemeral ~default:(default_post_ephemeral ~app ~authorize ~clock)
+  in
+  let edit authorize =
+    Option.value edit_message ~default:(default_edit_message ~app ~authorize ~clock)
   in
   (* A writer's name is looked up and written down only for an event the
      sender gate admits, so nothing of a writer turned away is kept. *)
@@ -1909,7 +1937,7 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
         Ok receipt
     in
     let tell =
-      tell_sender ~ingress ~post_ephemeral ~keeper_name ~channel_id ~thread_ts ~event_id ~user_id
+      tell_sender ~ingress ~post_ephemeral:(ephemeral (refusal_notice app)) ~keeper_name ~channel_id ~thread_ts ~event_id ~user_id
     in
     let place =
       guest_place ~app ~conversation ~event_team_id ~gateway_team_id:team_id ~channel_id
@@ -1984,14 +2012,24 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
           ~role:(Slack_sender_access.role decision) ~now:(Eio.Time.now clock) press
     in
     let text = Answer.notice outcome in
+    let authorize =
+      private_follow_up app ~sender_team_id:(Some press.user_team_id) ~user_id:press.user_id
+        (fun ~operator_keeper:_ -> Connector_laws.Question_receipt)
+    in
     let notify () =
+      let post_ephemeral =
+        match outcome with
+        | Answer.Not_authorized -> ephemeral (refusal_notice app)
+        | Recorded | Already_answered | Withdrawn | Not_this_message | Invalid_answer
+        | Retry | Unconfirmed -> ephemeral authorize
+      in
       match post_ephemeral ~channel_id:press.channel_id ~user_id:press.user_id
               ?thread_ts:press.thread_ts ~text () with
       | Ok () -> ()
       | Error _ -> Log.Server.warn "Slack question notice unavailable keeper=%s" keeper_name
     in
     if Answer.closed outcome then (
-      let edit = Option.value edit_message ~default:(default_edit_message ~app ~clock) in
+      let edit = edit authorize in
       let section value =
         `Assoc [ "type", `String "section"; "text",
           `Assoc [ "type", `String "plain_text"; "text", `String value; "emoji", `Bool false ] ]
@@ -2020,11 +2058,6 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
       | Some store -> store
       | None -> Keeper_late_approval.shared ()
     in
-    let edit_message =
-      match edit_message with
-      | Some fn -> fn
-      | None -> default_edit_message ~app ~clock
-    in
     let* { Server_slack_sender_gate.presser; operator_keeper } =
       Server_slack_sender_gate.judge_presser ~keeper_name:payload_keeper ~user_team_id ~user_id
     in
@@ -2033,9 +2066,19 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
       | Some authorized -> authorized
       | None -> operator_keeper
     in
+    let authorize =
+      private_follow_up app ~sender_team_id:user_team_id ~user_id
+        (fun ~operator_keeper -> Connector_laws.Approval_update operator_keeper)
+    in
+    let post_ephemeral =
+      match Slack_tool_approval.authorize_actor ~presser ~operator_keeper_authorized
+              ~clicking_user_id:user_id with
+      | Authorized -> ephemeral authorize
+      | Unauthorized _ -> ephemeral (refusal_notice app)
+    in
     handle_tool_approval_action ~app ~ingress ~clock ~base_dir
       ~approval_registry ~approval_late_store ~presser
-      ~operator_keeper_authorized ~edit_message ~post_ephemeral ~channel_id
+      ~operator_keeper_authorized ~edit_message:(edit authorize) ~post_ephemeral ~channel_id
       ~message_ts ~thread_ts ~user_id ~keeper_name:payload_keeper ~approval_id ~decision
   | Gw.App_home_opened { channel_id; user_id; tab; context_entities; team_id = event_team_id } ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
@@ -2050,6 +2093,8 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
        && not (String.equal (String.trim channel_id) "")
     then
       schedule_suggested_prompts ~app ?set_suggested_prompts ~ingress ~clock
+        ~authorize:(private_follow_up app ~sender_team_id:event_team_id ~user_id
+          (fun ~operator_keeper:_ -> Connector_laws.Home_suggestions))
         ~base_dir ~channel_id ~keeper_name ~context_entities ();
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
   | Gw.App_context_changed { user_id; context_entities; team_id = event_team_id } ->
@@ -2225,11 +2270,6 @@ let submit_thread_message ~(app : gateway_app) ?deliver ?team_id ?user_directory
   | Gw.Message_create
       { channel_id; thread_ts = Some root_ts; parent_user_id; mentioned_user_ids; conversation
       ; team_id = event_team_id; bot_id = None; user_id; sender_team_id; _ } -> (
-    let post_ephemeral =
-      match post_ephemeral with
-      | Some fn -> fn
-      | None -> default_post_ephemeral ~app ~clock
-    in
     let opened_by_this_bot =
       match bot_user_id, parent_user_id with
       | Some bot, Some parent -> String.equal bot parent
@@ -2245,7 +2285,7 @@ let submit_thread_message ~(app : gateway_app) ?deliver ?team_id ?user_directory
     let keeper_name = app.keeper_name in
     let turn () =
       submit_event ~app ?deliver ?team_id ?user_directory ?bot_user_id
-        ~context_cache ~post_ephemeral ingress ~dispatch_for_delivery ~clock ~base_dir ev
+        ~context_cache ?post_ephemeral ingress ~dispatch_for_delivery ~clock ~base_dir ev
     in
     let ambient () =
       submit_ambient_event ~app ?team_id ?user_directory ?bot_user_id

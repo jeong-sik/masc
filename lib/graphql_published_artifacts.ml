@@ -62,6 +62,16 @@ type summary_view =
   ; sv_revision : Published_artifact.revision
   }
 
+(* One artifact as [PublishedArtifact] gives it on every path (RFC
+   every-entity-is-a-node §3.2 row 2): the id and URL, which do not change,
+   and the latest revision in its listing form, whose body preview is empty.
+   A [revision:] argument does not change it. *)
+type artifact_view =
+  { av_artifact_id : string
+  ; av_url : string
+  ; av_latest_revision : Published_artifact.revision
+  }
+
 type listing_view =
   { lv_artifacts : summary_view list
   ; lv_diagnostics : (string * string) list
@@ -73,6 +83,7 @@ type listing_result =
 
 type document_view =
   { dv_artifact : summary_view
+  ; dv_published_artifact : artifact_view
   ; dv_content : string
   ; dv_media_refs : string list
   ; dv_revisions : Published_artifact.revision list
@@ -126,6 +137,19 @@ let summary_view_of_json = function
   | `String _
   | `List _ ->
       Error "published artifact listing entry must be a JSON object"
+
+(* The latest revision as the listing carries it: the store clears the body
+   preview of each listed revision ([Published_artifact.list_summary_to_json]). *)
+let listing_revision (revision : Published_artifact.revision) =
+  { revision with
+    body = Tool_output.with_preview revision.Published_artifact.body ""
+  }
+
+let artifact_view_of_summary (s : summary_view) =
+  { av_artifact_id = s.sv_artifact_id
+  ; av_url = s.sv_url
+  ; av_latest_revision = listing_revision s.sv_revision
+  }
 
 let decode_listing_artifacts rows =
   let rec loop acc = function
@@ -226,7 +250,24 @@ let read_published_artifact ~(auth : authorized) ~artifact_id ~revision
                   (Doc_unavailable
                      "Authentication required unless external sharing is \
                       enabled for this artifact.")
-            | Ok (`Allowed (snapshot, artifact, selected, content)) ->
+            | Ok (`Allowed (_, { Published_artifact.revisions = []; _ }, _, _))
+              ->
+                Ok
+                  (Doc_unavailable
+                     (Printf.sprintf "artifact %s has no revisions" artifact_id))
+            | Ok
+                (`Allowed
+                   ( snapshot
+                   , ({ Published_artifact.revisions = latest :: _; _ } as
+                      artifact)
+                   , selected
+                   , content )) ->
+                let dv_published_artifact =
+                  { av_artifact_id = artifact.Published_artifact.id
+                  ; av_url = Published_artifact.url artifact.Published_artifact.id
+                  ; av_latest_revision = listing_revision latest
+                  }
+                in
                 let dv_artifact =
                   { sv_artifact_id = artifact.Published_artifact.id
                   ; sv_url = Published_artifact.url artifact.Published_artifact.id
@@ -240,6 +281,7 @@ let read_published_artifact ~(auth : authorized) ~artifact_id ~revision
                 Ok
                   (Doc_ok
                      { dv_artifact
+                     ; dv_published_artifact
                      ; dv_content = content
                      ; dv_media_refs
                      ; dv_revisions = artifact.Published_artifact.revisions
@@ -387,6 +429,27 @@ let make_fields ~authorize =
             ~resolve:(fun _ (r : Published_artifact.revision) -> r.goal_id)
         ]
   in
+  let artifact_typ =
+    Schema.obj "PublishedArtifact"
+      ~doc:
+        "One published artifact: its id and URL, which do not change, and \
+         its latest revision. Every path gives the same values; the latest \
+         revision's body preview is empty, as in the listing."
+      ~fields:
+        [ Schema.field "artifactId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (a : artifact_view) -> a.av_artifact_id)
+        ; Schema.field "url"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (a : artifact_view) -> a.av_url)
+        ; Schema.field "latestRevision"
+            ~typ:(Schema.non_null revision_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (a : artifact_view) -> a.av_latest_revision)
+        ]
+  in
   let diagnostic_typ =
     Schema.obj "PublishedArtifactDiagnostic"
       ~fields:
@@ -411,6 +474,11 @@ let make_fields ~authorize =
             ~typ:(Schema.non_null (Schema.list (Schema.non_null diagnostic_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (l : listing_view) -> l.lv_diagnostics)
+        ; Schema.field "publishedArtifacts"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null artifact_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (l : listing_view) ->
+              List.map artifact_view_of_summary l.lv_artifacts)
         ]
   in
   let listing_unavailable_typ =
@@ -462,6 +530,20 @@ let make_fields ~authorize =
             ~typ:(Schema.non_null Schema.bool)
             ~args:Arg.[]
             ~resolve:(fun _ (d : document_view) -> d.dv_workspace_matched)
+        ; Schema.field "publishedArtifact"
+            ~doc:
+              "The artifact this document belongs to, with its latest \
+               revision. The revision argument does not change it."
+            ~typ:(Schema.non_null artifact_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (d : document_view) -> d.dv_published_artifact)
+        ; Schema.field "selectedRevision"
+            ~doc:
+              "The revision the revision argument chose, or the latest one \
+               without it. content holds its bytes."
+            ~typ:(Schema.non_null revision_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (d : document_view) -> d.dv_artifact.sv_revision)
         ]
   in
   let not_found_typ =

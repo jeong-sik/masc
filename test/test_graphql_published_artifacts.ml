@@ -505,6 +505,62 @@ let test_workspace_preconditions_error_unions_and_unavailable_withholding () =
     "artifact store unavailable"
     (worker_unavail |> member "message" |> to_string)
 
+(* One artifact read through the listing and through publishedArtifact, with
+   and without a revision argument, is the same PublishedArtifact (RFC
+   every-entity-is-a-node §3.2 row 2). The argument moves selectedRevision
+   only. *)
+let test_published_artifact_is_the_same_on_every_path () =
+  with_workspace @@ fun ~base_path ~config ->
+  let open Yojson.Safe.Util in
+  let v1, _ =
+    publish_fixture ~base_path ~format:"markdown" ~title:"Plan" ~summary:"v1"
+      "# Plan v1\n"
+  in
+  let artifact_id = v1.A.id in
+  let _ =
+    publish_fixture ~base_path ~id:artifact_id ~expected_revision:1
+      ~format:"markdown" ~title:"Plan v2" ~summary:"v2" "# Plan v2\n"
+  in
+  let artifact_fields =
+    {|artifactId url latestRevision { revision title summary format author createdAt body { sha256 bytes mime preview } taskId goalId }|}
+  in
+  let listing =
+    exec_ok ~config
+      (Printf.sprintf
+         {|{ publishedArtifacts { ... on PublishedArtifactsListing { publishedArtifacts { %s } } } }|}
+         artifact_fields)
+  in
+  Alcotest.(check (list string)) "listing has no error" []
+    (error_messages listing);
+  let listed =
+    match
+      List.find_opt
+        (fun a -> String.equal (a |> member "artifactId" |> to_string) artifact_id)
+        (listing |> member "data" |> member "publishedArtifacts"
+         |> member "publishedArtifacts" |> to_list)
+    with
+    | Some a -> a
+    | None -> Alcotest.failf "artifact %s is not listed" artifact_id
+  in
+  Alcotest.(check int) "the latest revision is 2" 2
+    (listed |> member "latestRevision" |> member "revision" |> to_int);
+  List.iter
+    (fun (label, revision_arg, selected) ->
+      let document =
+        exec_ok ~config
+          (Printf.sprintf
+             {|{ publishedArtifact(artifactId: %S%s) { ... on PublishedArtifactDocument { publishedArtifact { %s } selectedRevision { revision } } } }|}
+             artifact_id revision_arg artifact_fields)
+        |> member "data" |> member "publishedArtifact"
+      in
+      Alcotest.(check string)
+        (label ^ ": the listing's PublishedArtifact")
+        (Yojson.Safe.to_string listed)
+        (Yojson.Safe.to_string (document |> member "publishedArtifact"));
+      Alcotest.(check int) (label ^ ": selectedRevision") selected
+        (document |> member "selectedRevision" |> member "revision" |> to_int))
+    [ ("no revision argument", "", 2); ("revision 1", ", revision: 1", 1) ]
+
 let () =
   Alcotest.run "GraphQL published artifacts (B2f)"
     [ ( "published_artifacts"
@@ -519,5 +575,8 @@ let () =
             "workspace preconditions, error unions, and storage-failure withholding"
             `Quick
             test_workspace_preconditions_error_unions_and_unavailable_withholding
+        ; Alcotest.test_case
+            "PublishedArtifact is the same on the listing and the document"
+            `Quick test_published_artifact_is_the_same_on_every_path
         ] )
     ]

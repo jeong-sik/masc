@@ -72,7 +72,7 @@ type observation =
   ; text : string
   }
 
-type result =
+type result = private
   { runtime_id : string
   ; selected_model : string
     (** Requested configured API identity; never inferred from a vendor alias. *)
@@ -123,7 +123,10 @@ val of_json : Yojson.Safe.t -> (report, string) Stdlib.result
     naming the reason, a document with another schema, a missing or extra key,
     a failure code this module does not write, a detail that the code never
     carries (or a missing one it always carries), a status that disagrees with
-    the failure, or a roundtrip that disagrees with it. [failure.message] is
+    the failure, or checks that could not yield the reported result. Success
+    requires an answer, a reported identity and consumption of the result
+    of the actual tool call. A provider failure can follow a tool call.
+    [failure.message] is
     presentation derived from the code and is required to be a string but not
     compared, so wording can change without invalidating a report. *)
 val report_to_json : report -> Yojson.Safe.t

@@ -10,6 +10,7 @@
   masc.sandbox_tenancy
   ; The proved runtime standing the Quotas now tab shows (runtime_standing.ml).
   masc.runtime_standing_laws
+  masc.runtime_verification_contract
   ; The proved test of which client a run that takes every tool from MASC
   ; may run on (runtime_execution.ml).
   masc.patch_walk_laws

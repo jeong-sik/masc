@@ -35,6 +35,7 @@
   keeper_board_attention_candidate_wire
   keeper_microvm_build_plan
   keeper_connector_post_replay
+  keeper_tool_surface_runtime
   keeper_memory_search_verification
   keeper_memory_search_match
   keeper_tool_memory_validation

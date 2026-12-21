@@ -18,12 +18,10 @@ let pp_error = Discord_rest_client.pp_error
 let send_message ~authorize ?clock ~token ~channel_id ?reply_to_message_id ~content () =
   let content = Observability_redact.redact_text content in
   let limit = Discord_rest_client.message_content_limit in
-  let rec send rest =
-    if String.equal rest "" then Ok ()
-    else
-      let chunk, remaining =
-        Discord_rest_client.split_at_codepoint rest ~limit
-      in
+  let rec send chunks =
+    match chunks () with
+    | Seq.Nil -> Ok ()
+    | Seq.Cons (chunk, remaining) ->
       match Discord_rest_client.with_rate_limit_wait ~authorize ?clock (fun () ->
         Discord_rest_client.send_message ?clock ~token ~channel_id
           ?reply_to_message_id ~content:chunk ()) with
@@ -33,7 +31,7 @@ let send_message ~authorize ?clock ~token ~channel_id ?reply_to_message_id ~cont
             (Format.asprintf "%a" Discord_rest_client.pp_error err);
           Error err
   in
-  send content
+  send (Discord_rest_client.chunks content ~limit)
 
 let redacted_http_url_opt url =
   Keeper_chat_blocks.redacted_http_url_opt
@@ -81,15 +79,10 @@ let live_content ~preview ~trail =
 (* A trail carried separately is supplementary. Losing it should surface
    in diagnostics without retracting a receipt for the entire answer. *)
 let final_parts ~text ~trail =
-  let rec chunks acc rest =
-    if String.equal rest "" then List.rev acc
-    else
-      let head, tail =
-        Discord_rest_client.split_at_codepoint rest ~limit:content_limit
-      in
-      chunks (head :: acc) tail
+  let text_chunks =
+    Discord_rest_client.chunks (Observability_redact.redact_text text) ~limit:content_limit
+    |> List.of_seq
   in
-  let text_chunks = chunks [] (Observability_redact.redact_text text) in
   match trail with
   | None -> text_chunks, None
   | Some block ->
@@ -257,7 +250,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
     | Rate_limited { retry_after_sec; _ } ->
       limited := Some error;
       Pacing.defer pacing ~seconds:retry_after_sec
-    | Delivery_withdrawn | Delivery_unverified | Network _ | Http_status _ | Discord_api _ | Other _ -> ()
+    | Request_refused _ | Delivery_withdrawn | Delivery_unverified | Network _ | Http_status _ | Discord_api _ | Other _ -> ()
   in
   (* A required write must either wait for the provider or return the
      refusal. It cannot bypass a long Retry-After or block without bound. *)
@@ -421,7 +414,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
       | Error (Rest.Delivery_withdrawn | Delivery_unverified) as outcome ->
         may_tell := false;
         combine_delivery_results result outcome, missing
-      | Error (Rest.Network _ | Http_status _ | Discord_api _
+      | Error (Rest.Request_refused _ | Network _ | Http_status _ | Discord_api _
               | Rate_limited _ | Other _ as error) as outcome ->
         match item with
         | Rich.Embed _ -> combine_delivery_results result outcome, missing
@@ -504,7 +497,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
           let message =
             match error with
             | Rest.Rate_limited _ -> Pacing.sent pacing; message
-            | Delivery_withdrawn | Delivery_unverified | Network _ | Http_status _ | Discord_api _ | Other _ ->
+            | Request_refused _ | Delivery_withdrawn | Delivery_unverified | Network _ | Http_status _ | Discord_api _ | Other _ ->
               if Rest.rejected_before_effect error then refused else Unanswered uncertain
           in
           continue ~ownership ~draft ~message ()

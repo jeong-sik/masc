@@ -697,15 +697,10 @@ type outbound_message =
   }
 
 let text_chunks ~limit content =
-  let rec split acc rest =
-    if String.equal rest "" then List.rev acc
-    else
-      let chunk, remaining = Discord_rest_client.split_at_codepoint rest ~limit in
-      split (chunk :: acc) remaining
-  in
-  match split [] content with
+  match List.of_seq (Discord_rest_client.chunks content ~limit) with
   | [] -> [ "" ]
   | chunks -> chunks
+;;
 
 let mention_messages ~limit mention_user_ids =
   let flush content ids acc =
@@ -732,7 +727,7 @@ let message_chunks_with_mentions ~limit ~content ~mention_user_ids =
     |> List.map (fun content -> { content; allowed_user_mentions = [] })
   | user_ids ->
     let combined = Discord_components.with_mentions ~user_ids content in
-    if String.length combined <= limit
+    if String_util.utf8_length combined <= limit
     then [ { content = combined; allowed_user_mentions = user_ids } ]
     else
       mention_messages ~limit user_ids
@@ -801,38 +796,56 @@ let send_message ~authorize ?clock ~channel_id ~content ?reply_to_message_id
     in
     send_chunks true [] messages
 
-(* The files ride on the last text chunk, so they sit under the end of the
-   text they illustrate; earlier chunks go out as [send_message] does. *)
+(* Only the final chunk carries uploads. Prepare that request before
+   dispatching any prefix so known validation failures leave no partial
+   message. A multi-part reply references the original on its first part. *)
+let file_parts ~content ~reply_to_message_id ~mention_user_ids finish =
+  let limit = Discord_rest_client.message_content_limit in
+  match List.rev (message_chunks_with_mentions ~limit ~content ~mention_user_ids) with
+  | [] -> Error "missing Discord file message"
+  | last :: prior ->
+    let content = if last.content = "" then None else Some last.content in
+    let reference = match prior with [] -> reply_to_message_id | _ :: _ -> None in
+    finish ~content ~reference ~mentions:last.allowed_user_mentions
+    |> Result.map (fun request -> List.rev prior, request)
+;;
+
+let preflight_files ~content ?reply_to_message_id ~mention_user_ids ~files () =
+  file_parts ~content ~reply_to_message_id ~mention_user_ids
+    (fun ~content ~reference ~mentions ->
+      Discord_rest_client.preflight_files ?content ?reply_to_message_id:reference
+        ~allowed_user_mentions:mentions ~files ())
+  |> Result.map snd
+;;
+
 let send_files ~authorize ?clock ~channel_id ~content ?reply_to_message_id
     ?(mention_user_ids = []) ?(on_posted = ignore) ~files () =
+  let module R = Discord_rest_client in
   match bot_token_opt () with
   | None -> Error Missing_token
   | Some token ->
-    let limit = Discord_rest_client.message_content_limit in
-    let rec send first posted = function
-      | [] -> Error (no_chunk_error ())
-      | [ (last : outbound_message) ] ->
-        (* No request timeout for an upload: its duration grows with the
-           files, and a cancelled upload leaves the outcome unknown. The clock
-           is only for a rate limit's wait. *)
-        Discord_rest_client.with_rate_limit_wait ~authorize:(check_post token authorize) ?clock (fun () ->
-          Discord_rest_client.send_files ~token ~channel_id
-            ?content:(match last.content with "" -> None | text -> Some text)
-            ?reply_to_message_id:(if first then reply_to_message_id else None)
-            ~allowed_user_mentions:last.allowed_user_mentions ~files ())
-        |> Result.map_error (fun e -> after_posted posted (Rest_error e))
-      | message :: rest ->
-        (match
-           rest_chunk ~authorize ?clock ~token ~channel_id
-             ?reply_to_message_id:(if first then reply_to_message_id else None)
-             message
-         with
-         | Ok message_id ->
-           on_posted message.content;
-           send false (message_id :: posted) rest
-         | Error error -> Error (after_posted posted error))
-    in
-    send true [] (message_chunks_with_mentions ~limit ~content ~mention_user_ids)
+    let plan = file_parts ~content ~reply_to_message_id ~mention_user_ids
+      (fun ~content ~reference ~mentions ->
+        R.prepare_files ~channel_id ?content ?reply_to_message_id:reference
+          ~allowed_user_mentions:mentions ~files ()) in
+    match plan with
+    | Error reason -> Error (Rest_error (R.Request_refused reason))
+    | Ok (prior, request) ->
+      let rec send posted = function
+        | [] ->
+          R.post_document ~authorize:(check_post token authorize) ?clock ~token request
+          |> Result.map_error (fun e -> after_posted posted (Rest_error e))
+        | message :: rest ->
+          (match rest_chunk ~authorize ?clock ~token ~channel_id
+             ?reply_to_message_id:(if posted = [] then reply_to_message_id else None) message
+           with
+           | Ok id ->
+             on_posted message.content;
+             send (id :: posted) rest
+           | Error error -> Error (after_posted posted error))
+      in
+      send [] prior
+;;
 
 type post_error =
   | Send_failed of send_error
@@ -875,20 +888,24 @@ let send_voice_message ~authorize ?clock ~channel_id ~content ?reply_to_message_
   match bot_token_opt () with
   | None -> Error (Send_failed Missing_token)
   | Some token ->
-    let send_text ~first (message : outbound_message) =
-      rest_chunk ~authorize ?clock ~token ~channel_id
-        ?reply_to_message_id:(if first then reply_to_message_id else None)
-        message
+    let module R = Discord_rest_client in
+    let chunks =
+      if String.equal content "" && mention_user_ids = [] then []
+      else message_chunks_with_mentions ~limit:R.message_content_limit ~content ~mention_user_ids
     in
-    let send_voice () =
-      (* As for files: no request timeout on an upload. *)
-      Discord_rest_client.with_rate_limit_wait ~authorize:(check_post token authorize) ?clock (fun () ->
-        Discord_rest_client.send_voice_message ~token ~channel_id ~clip ())
-      |> Result.map_error (fun e -> Rest_error e)
-    in
-    post_text_then_voice ~on_posted ~send_text ~send_voice
-      (message_chunks_with_mentions ~limit:Discord_rest_client.message_content_limit
-         ~content ~mention_user_ids)
+    let reference = if chunks = [] then reply_to_message_id else None in
+    match R.prepare_voice_message ~channel_id ?reply_to_message_id:reference clip with
+    | Error detail -> Error (Send_failed (Rest_error (R.Request_refused detail)))
+    | Ok request ->
+      let send_text ~first message =
+        rest_chunk ~authorize ?clock ~token ~channel_id
+          ?reply_to_message_id:(if first then reply_to_message_id else None) message
+      in
+      let send_voice () =
+        R.post_document ~authorize:(check_post token authorize) ?clock ~token request
+        |> Result.map_error (fun e -> Rest_error e)
+      in
+      post_text_then_voice ~on_posted ~send_text ~send_voice chunks
 
 module For_testing = struct
   type nonrec outbound_message = outbound_message =

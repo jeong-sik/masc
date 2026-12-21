@@ -10,10 +10,15 @@ type building =
   }
 type t = { published : publication option; building : building option }
 type observation = Missing | Current of summary | Stale of summary
+type key = string * string
+
+(* A source beside its key, so a batch names its entries without hashing them
+   again. *)
+type entry = { key : key; source : source }
 type batch =
   { state : t
-  ; selected : source list
-  ; remaining : source list
+  ; selected : entry list
+  ; remaining : entry list
   ; input : Yojson.Safe.t
   ; rendered_prompt : string
   }
@@ -40,7 +45,9 @@ let compare_source_key (id1, h1) (id2, h2) =
   if c <> 0 then c else String.compare h1 h2
 let source_key source =
   source.id, Agent_core_sha256.(digest_string (Yojson.Safe.to_string (source_json source)) |> to_hex)
-let source_keys sources = List.map source_key sources |> List.sort_uniq compare_source_key
+let entry source = { key = source_key source; source }
+let keys_of entries = List.map (fun entry -> entry.key) entries |> List.sort_uniq compare_source_key
+let source_keys sources = keys_of (List.map entry sources)
 module Keys = Set.Make (struct type t = string * string let compare = compare_source_key end)
 let subset left right = Keys.subset (Keys.of_list left) (Keys.of_list right)
 let summary (publication : publication) =
@@ -59,9 +66,8 @@ let input batch = batch.input
 let rendered_prompt batch = batch.rendered_prompt
 let selected_count batch = List.length batch.selected
 let remaining_count (batch : batch) = List.length batch.remaining
-type key = string * string
 let equal_key (id1, h1) (id2, h2) = String.equal id1 id2 && String.equal h1 h2
-let selected_keys batch = List.map source_key batch.selected
+let selected_keys batch = List.map (fun entry -> entry.key) batch.selected
 let prepared_state batch = batch.state
 
 let validate_sources sources =
@@ -78,17 +84,19 @@ let validate_sources sources =
 let pass_is_current ~keys ~contract (building : building) =
   String.equal building.contract contract && subset building.target keys
 
+let publishes ~keys ~contract t =
+  match t.published with
+  | None -> false
+  | Some published -> String.equal published.contract contract && published.keys = keys
+
 let needs_refresh ~sources ~contract t =
   match sources with
   | [] -> false
   | _ :: _ ->
-    (match validate_sources sources, t.published with
-     | Ok (), Some published ->
-       not (String.equal published.contract contract && source_keys sources = published.keys)
-     | Error _, _ | Ok (), None -> true)
+    Result.is_error (validate_sources sources)
+    || not (publishes ~keys:(source_keys sources) ~contract t)
 
-let start_pass ~sources ~contract (published : publication option) =
-  let target = source_keys sources in
+let start_pass ~entries ~target ~contract (published : publication option) =
   let previous = match published with
     | Some previous when String.equal previous.contract contract
                          && subset previous.keys target -> Some previous
@@ -96,14 +104,17 @@ let start_pass ~sources ~contract (published : publication option) =
   let previous_keys = match previous with
     | None -> Keys.empty | Some previous -> Keys.of_list previous.keys in
   { target
-  ; remaining = List.filter (fun source -> not (Keys.mem (source_key source) previous_keys)) sources
+  ; remaining =
+      List.filter_map
+        (fun { key; source } -> if Keys.mem key previous_keys then None else Some source)
+        entries
   ; text = Option.map (fun (previous : publication) -> previous.text) previous
   ; contract
   }
 
 let model_input previous selected = `Assoc
   ["previous_summary", (match previous with None -> `Null | Some text -> `String text);
-   "entries", `List (List.map source_json selected)]
+   "entries", `List (List.map (fun entry -> source_json entry.source) selected)]
 
 let render_batch ~render ~state ~selected ~remaining =
   match state.building with
@@ -115,28 +126,35 @@ let render_batch ~render ~state ~selected ~remaining =
     let* rendered_prompt = render input in
     Ok { state; selected; remaining; input; rendered_prompt }
 
-let prepare ~sources ~contract ~render t =
-  let* () = validate_sources sources in
-  if not (needs_refresh ~sources ~contract t) then
-    match sources, t.building with
+let prepare ~sources ~contract ~render =
+  let checked = validate_sources sources in
+  let entries =
+    List.sort (fun (a : source) b -> String.compare a.id b.id) sources |> List.map entry in
+  let keys = keys_of entries in
+  fun t ->
+    let* () = checked in
+    match entries, t.building with
     | [], _ -> Ok (if is_empty t then Unchanged else Cleanup empty)
-    | _ :: _, Some _ -> Ok (Cleanup { t with building = None })
-    | _ :: _, None -> Ok Unchanged
-  else if not (nonblank contract) then Error "briefing contract must be nonblank"
-  else
-    let sources = List.sort (fun (a : source) b -> String.compare a.id b.id) sources in
-    let keys = source_keys sources in
-    let building = match t.building with
-      | Some building when pass_is_current ~keys ~contract building -> building
-      | Some _ -> start_pass ~sources ~contract None
-      | None -> start_pass ~sources ~contract t.published in
-    let state = { t with building = Some building } in
-    let* batch = render_batch ~render ~state ~selected:building.remaining ~remaining:[] in
-    Ok (Prepared batch)
+    | _ :: _, Some _ when publishes ~keys ~contract t -> Ok (Cleanup { t with building = None })
+    | _ :: _, None when publishes ~keys ~contract t -> Ok Unchanged
+    | _ :: _, (Some _ | None) ->
+      if not (nonblank contract) then Error "briefing contract must be nonblank"
+      else
+        let start published = start_pass ~entries ~target:keys ~contract published in
+        let building = match t.building with
+          | Some building when pass_is_current ~keys ~contract building -> building
+          | Some _ -> start None
+          | None -> start t.published in
+        let state = { t with building = Some building } in
+        let* batch =
+          render_batch ~render ~state ~selected:(List.map entry building.remaining) ~remaining:[] in
+        Ok (Prepared batch)
 
 let select ~render batch ~count =
-  if count < 1 || count > List.length batch.selected
+  let available = List.length batch.selected in
+  if count < 1 || count > available
   then Error "a briefing batch selects between one and all of its entries"
+  else if count = available then Ok batch
   else
     render_batch ~render ~state:batch.state ~selected:(List.take count batch.selected)
       ~remaining:(List.drop count batch.selected @ batch.remaining)
@@ -174,7 +192,9 @@ let accept batch ~text =
   | Some building ->
     if batch.remaining = [] then
       Ok { published = Some { keys = building.target; text; contract = building.contract }; building = None }
-    else Ok { batch.state with building = Some { building with remaining = batch.remaining; text = Some text } }
+    else
+      let remaining = List.map (fun entry -> entry.source) batch.remaining in
+      Ok { batch.state with building = Some { building with remaining; text = Some text } }
 
 (* State encoding retains only source identities and not-yet-consumed entries.
    Completed raw prose is represented by the model's semantic summary. *)
@@ -267,8 +287,9 @@ let batch_of_json ~render json =
   match state.building, List.assoc "selected_count" fields with
   | None, _ -> Error "briefing batch snapshot has no active pass"
   | Some building, `Int count when count >= 1 && count <= List.length building.remaining ->
-    render_batch ~render ~state ~selected:(List.take count building.remaining)
-      ~remaining:(List.drop count building.remaining)
+    let entries = List.map entry building.remaining in
+    render_batch ~render ~state ~selected:(List.take count entries)
+      ~remaining:(List.drop count entries)
   | Some _, _ -> Error "briefing batch snapshot must select between one and all unconsumed entries"
 
 let path ~directory = Filename.concat directory "briefing.json"

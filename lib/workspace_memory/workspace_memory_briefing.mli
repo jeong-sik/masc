@@ -90,7 +90,12 @@ val prepare
     no write or model work. [Cleanup state] must be saved without model work:
     it discards an obsolete pass while retaining the current publication, or
     clears all state when all sources disappear. Only [Prepared batch] renders
-    model input and needs inference. *)
+    model input and needs inference.
+
+    Every entry is encoded and hashed, and a shared ledger holds thousands.
+    [prepare ~sources ~contract ~render] does that once; the function it gives
+    only compares the keys with the state it is applied to. A caller that
+    prepares twice from one read of the ledger applies that function twice. *)
 
 val narrow
   : render:(Yojson.Safe.t -> (string, string) result)

@@ -62,8 +62,8 @@ On an Apple Silicon Mac, follow the release from download to the first Keeper tu
 | N+1 | Resolve the release tag, read `SHA256SUMS`, and verify the bundled runtime archive. Run the bundled Python for the rest of the install. | Missing or mismatched checksums, archive extraction, or Python startup. This path needs no Homebrew, Xcode command-line tools, system Python, opam, OCaml, or Node.js. |
 | N+2 | Verify and stage the server, TUI, companion executables, and dashboard. Check the workspace, seed configuration and the manual-start Keeper `imp`, then check `masc --version` and commit the installation. | Missing release assets, unreadable existing state, or a failed configuration write or executable check. |
 | N+3 | In `masc setup`, select a model connection and check its response and tool call. Use a supported CLI login, API access, or a reachable local model server. | Authentication, usage limits, or a connection or tool-call failure. Choosing to finish later keeps the installed files. |
-| N+4 | Check the sandbox service and prepare its image. Start or connect to the workspace server, establish local operator access, apply the model settings, start `imp`, and open the TUI. | A stopped Docker engine, Apple Container requirements, a failed image build, or an occupied port. |
-| N+5 | In Keeper chat, confirm a reply, the output of `pwd` and `ls`, and a Board post and Task that you can find in the workspace. | A rejected tool call or a pending approval can hold up the first request. Check completion verification, model fallback, and continuity after a restart through their own workflows. |
+| N+4 | Check the sandbox service and prepare its image. Start or connect to the workspace server, establish local operator access, apply the model settings, leave the server running, and open the dashboard on the Patchbay. | A stopped Docker engine, Apple Container requirements, a failed image build, or an occupied port. |
+| N+5 | Create the first Keeper on the Patchbay. In its chat, confirm a reply, the output of `pwd` and `ls`, and a Board post and Task that you can find in the workspace. | A rejected tool call or a pending approval can hold up the first request. Check completion verification, model fallback, and continuity after a restart through their own workflows. |
 
 ## Platforms and prerequisites
 
@@ -242,7 +242,7 @@ bash /tmp/masc-install.sh --version "$TAG" \
   --base-path "$HOME/masc-workspace" --wizard
 ```
 
-`masc setup` checks the selected model before preparing imp's sandbox. A
+`masc setup` checks the selected model before preparing the sandbox. A
 scripted install with `--provider` checks connectivity for that provider.
 `--dry-run` previews the selection, and `MASC_INSTALL_NO_PING=1` skips that
 connectivity check on a non-interactive install. `--sandbox` is used with
@@ -335,10 +335,10 @@ Each selected model must complete an actual response and tool check before savin
 The sandbox screen shows service observations, missing prerequisites and advanced
 choices. Choosing a service that is not ready opens the installation and startup
 actions available for this computer; `masc prerequisite-actions <service>` lists
-the same actions as JSON. A running service still needs image preparation and imp boot. The quick
-path permits internet access for guest commands when choosing a new backend.
-Selecting the currently configured backend preserves its network policy; Advanced
-setup can explicitly change it. Disabling guest networking affects sandbox commands.
+the same actions as JSON. A running service still needs image preparation. Setup
+chooses no network policy: it belongs to each Keeper's file, and a Keeper that
+names none takes its sandbox profile's default. Disabling guest networking
+affects sandbox commands.
 MASC model connections and WebFetch use separate server-side network controls.
 
 Apple Container builds images in a VM that uses Rosetta unless its configuration

@@ -28,8 +28,7 @@
   masc.masc_goal
   masc.goal_measure
   masc.keeper_types_profile_sandbox
-  ; setup writes imp's sandbox_profile into its keeper TOML, and the line
-  ; editor is what keeps the seed's comments above that key.
+  ; the browser lane setup prints the TOML line an operator writes by hand.
   masc.toml_line_editor
   masc_front_door
   masc.server_lifecycle

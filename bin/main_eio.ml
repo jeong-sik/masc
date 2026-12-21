@@ -3345,12 +3345,11 @@ let doctor_cmd =
   Cmd.v (Cmd.info "doctor" ~doc:"Show workspace, model and sandbox preparation without starting models or changing files.")
     Term.(const inspect $ run_base_path $ json)
 
-(* cmdliner cannot fail a flag on the value of another flag, so the pairing
-   rule (a backend only means something under microvm) is checked here and
-   reported as a usage error rather than being silently ignored. *)
 (* The sandbox backend setup checks and builds the base image for, from its
-   two flags. A microvm profile names its backend: setup does not choose one
-   on the operator's behalf, and the catalog rows' setup_args name it. *)
+   two flags. cmdliner cannot fail a flag on the value of another, so the
+   pairing is checked here: a backend only means something under microvm,
+   and a microvm profile names its backend, since setup does not choose one
+   on the operator's behalf (the catalog rows' setup_args name it). *)
 let setup_sandbox_selection sandbox_profile microvm_backend =
   let module Sandbox = Masc.Sandbox_readiness in
   let microvm_backends = String.concat ", " Keeper_microvm_backend.valid_strings in

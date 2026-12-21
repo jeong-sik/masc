@@ -137,7 +137,7 @@ let test_an_apple_builder_that_cannot_start_is_not_ready () =
   check bool "an absent service is not one either" false
     (S.apple_container_needs_rosetta ~run:(run_fixture [no_rosetta]));
   check bool "a Mac whose builder needs Rosetta is not steered to Apple Container" true
-    (S.recommend ~host:mac ~configured:None
+    (S.recommend ~host:mac
        [probe mac needs_rosetta S.Apple_container; probe mac (docker []) S.Docker] = Some S.Docker)
 
 (* The same service with Rosetta settled but no default kernel configured:
@@ -173,7 +173,7 @@ let test_an_apple_builder_without_a_default_kernel_is_not_ready () =
        ~run:(run_fixture [["container";"list";"-a";"--format";"json"], Error S.Command_failed;
                           no_kernel ~rosetta:false]));
   check bool "a Mac that boots no kernel is not steered to Apple Container" true
-    (S.recommend ~host:mac ~configured:None
+    (S.recommend ~host:mac
        [probe mac [apple_inventory; rosetta_receipt, Ok "package-id: com.apple.pkg.RosettaUpdateAuto\n";
                    no_kernel ~rosetta:false] S.Apple_container;
         probe mac (docker []) S.Docker] = Some S.Docker)
@@ -227,7 +227,7 @@ let () = run "sandbox readiness" ["selection",[
   test_case "catalog selection boundary" `Quick test_catalog_selection_boundary;
   test_case "catalog probes only the requested backend" `Quick test_catalog_probes_only_the_requested_backend;
   test_case "hardening requirements" `Quick test_hardening;
-  test_case "OS recommendation and configured preference" `Quick test_recommendation;
+  test_case "OS recommendation" `Quick test_recommendation;
   test_case "a builder without a default kernel" `Quick test_an_apple_builder_without_a_default_kernel_is_not_ready;
   test_case "Kata prerequisites" `Quick test_kata_prerequisites;
   test_case "catalog rows name the backend for setup" `Quick test_catalog_rows_name_the_backend_for_setup;

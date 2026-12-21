@@ -930,9 +930,9 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
            a Keeper save in flight ([Keeper_turn_up_config_persistence] holds
            the same lock across its declaration write) is seen whole or not
            yet. That save checks the endpoint name before it takes the lock,
-           and two writers hold no runtime.toml lock for a declaration: the
-           config editor, for a patch that leaves the assignment alone, and
-           [Sandbox_readiness]. So a declaration written beside this step can
+           and one writer holds no runtime.toml lock for a declaration: the
+           config editor, for a patch that leaves the assignment alone. So a
+           declaration written beside this step can
            still name the endpoint removed here. That Keeper then names an
            undeclared endpoint, which the config editor can already write and
            dispatch refuses as [remote_ssh_endpoint_unknown].

@@ -447,11 +447,16 @@ let run_with_selection ~base_path ~port ~initialize ~prepare_image ~validate_run
           (Host_address.loopback_origin ~port) (Filename.quote base_path)));
         print_endline "Next, create your first Keeper on the Patchbay.";
         Option.iter print_endline (ssh_forward_line ~port);
-        if open_browser then require_ok "Opening the Patchbay" open_patchbay
-        else
-          Printf.printf "Open it with: masc dashboard --page patchbay --base-path %s --port %d\n%!"
-            (Filename.quote base_path) port;
-        0
+        let open_command =
+          Printf.sprintf "masc dashboard --page patchbay --base-path %s --port %d"
+            (Filename.quote base_path) port in
+        if not open_browser then (Printf.printf "Open it with: %s\n%!" open_command; 0)
+        else if open_patchbay () = 0 then 0
+        else (
+          (* The dashboard said why above. The server is up, so the next try
+             is the dashboard alone, not setup again. *)
+          Printf.eprintf "The Patchbay did not open. Try again with: %s\n%!" open_command;
+          1)
       with
       | Model_check_failed ->
         Log.Misc.error "setup: the model check failed; choose another connection and run setup again";

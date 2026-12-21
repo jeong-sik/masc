@@ -1168,7 +1168,17 @@ let test_action_before_repeat_walk ~sampling () =
                           "action", `Assoc ["step", `Int 1]]
       in
       check string "an admitted action is still queued" "queued" (text "state" (act ()));
+      (* Finishing an action requests a walk too. Establish the older
+         request before releasing either peer, while no action can run. *)
+      let coalesced () =
+        snapshot config |> member "instances" |> Yojson.Safe.Util.to_list
+        |> List.find (fun row -> text "instance_id" row = instance.instance_id)
+        |> member "coalesced_wakes" |> Yojson.Safe.Util.to_int
+      in
+      let before = coalesced () in
       publish_lane_change ();
+      publish_lane_change ();
+      check bool "a repeat walk is already pending" true (coalesced () > before);
       Eio.Promise.resolve release_first ();
       if sampling then (
         await clock (fun () -> List.length !(worker.delivered) = 1);

@@ -9,6 +9,8 @@
   masc.agent_core.digest
   masc.mcp_transport_protocol
   masc.http_client
+  masc.build_commit
+  masc.graphql_hive_usage
   masc.sse_event
   masc.sse_wire
   masc.server_lifecycle

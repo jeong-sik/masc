@@ -3,8 +3,10 @@ type client =
   ; version : string
   }
 
-let client_name_headers = [ "x-graphql-client-name"; "graphql-client-name" ]
-let client_version_headers = [ "x-graphql-client-version"; "graphql-client-version" ]
+let client_name_header = "x-graphql-client-name"
+let client_version_header = "x-graphql-client-version"
+let client_name_headers = [ client_name_header; "graphql-client-name" ]
+let client_version_headers = [ client_version_header; "graphql-client-version" ]
 
 let client_of_headers header =
   let first names = List.find_map header names in

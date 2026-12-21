@@ -63,6 +63,13 @@ let test_encode_writes_the_existing_format () =
   Alcotest.(check string)
     "padded standard Base64" "VGFzazphYg=="
     Graphql_node_ref.(encode (Task "ab"));
+  Alcotest.(check string)
+    "standard alphabet writes + and /" "R29hbDo+Pz4/"
+    Graphql_node_ref.(encode (Goal ">?>?"));
+  Alcotest.(check (option node_ref))
+    "standard alphabet reads + and /"
+    (Some (Graphql_node_ref.Goal ">?>?"))
+    (Graphql_node_ref.decode "R29hbDo+Pz4/");
   List.iter
     (fun (r, text) ->
       Alcotest.(check string) text (Base64.encode_string text)

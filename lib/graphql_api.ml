@@ -16027,7 +16027,7 @@ let wiki_page_detail_typ =
       ]
 
 let wiki_page_typ =
-  Schema.obj "WikiPage"
+  Schema.obj (Graphql_node_ref.type_name Graphql_node_ref.Wiki_page_node)
     ~fields:
       [ Schema.field "id"
           ~typ:(Schema.non_null Schema.guid)

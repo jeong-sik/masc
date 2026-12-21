@@ -17927,10 +17927,69 @@ let error_http_response status message : http_response =
     has_errors = true;
   }
 
+(* RFC the-registry-knows-who-reads-each-field §3.4: layer 3 usage. The
+   server installs a sink only when layer 3 is on; without one a request does
+   no usage work. The entry cache takes the document validation cache's
+   bounds, as the RFC fixes them. *)
+type usage_sink = {
+  usage_entries : Graphql_hive_usage_entries.t;
+  usage_add : Graphql_hive_usage_report.record -> unit;
+}
+
+let usage_sink : usage_sink option Atomic.t = Atomic.make None
+
+let install_usage_sink add =
+  Atomic.set usage_sink
+    (Some
+       {
+         usage_entries =
+           Graphql_hive_usage_entries.create
+             ~max_entries:validated_doc_cache_max_entries
+             ~max_query_bytes:validated_doc_cache_max_query_bytes
+             (Graphql_schema_meta.coordinate_schema schema_meta);
+         usage_add = add;
+       })
+
+(* [has_errors] decides; the count comes from the body when it has a list. *)
+let response_errors_total (response : http_response) =
+  if not response.has_errors then 0
+  else
+    match response.http_payload with
+    | Response_json (`Assoc fields) -> (
+        match List.assoc_opt "errors" fields with
+        | Some (`List (_ :: _ as errors)) -> List.length errors
+        | Some (`List [] | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Null | `String _)
+        | None ->
+            1)
+    | Response_json (`Bool _ | `Float _ | `Int _ | `List _ | `Null | `String _)
+    | Response_preencoded _ | Response_error_body _ ->
+        1
+
+let ms_per_second = 1000.
+
+let observe_usage ~started ~query ~operation_name ~raw_vars doc response =
+  match Atomic.get usage_sink with
+  | None -> ()
+  | Some sink -> (
+      let duration_ns = Int64.to_int (Mtime.Span.to_uint64_ns (Mtime_clock.count started)) in
+      let timestamp_ms = Float.to_int (Time_compat.now () *. ms_per_second) in
+      match
+        Graphql_hive_usage_entries.entry sink.usage_entries ~query ~operation_name
+          ~variables:raw_vars doc
+      with
+      | Ok entry ->
+          sink.usage_add
+            (Graphql_hive_usage_report.record entry ~timestamp_ms ~duration_ns
+               ~errors_total:(response_errors_total response) ~client:None)
+      | Error problem ->
+          Log.Server.warn "graphql_hive: usage not recorded: %s"
+            (Graphql_hive_usage_entries.problem_to_string problem))
+
 let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
     ?tool_series ?models_metrics ?reads_keeper
     ?board_reader ?authz_state ?observer_instance_id ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
     http_response =
+  let started = Mtime_clock.counter () in
   let operation_name = normalize_operation_name operation_name in
   match parse_raw_variables variables_json with
   | Error msg -> error_http_response `Bad_request msg
@@ -17938,6 +17997,9 @@ let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_p
       (match parse_and_validate_cached ~allow_mutations ?operation_name query with
        | Error err -> error_http_response `Bad_request err
        | Ok { document = doc; operation = op; plan } ->
+           (* Counted: every request past parsing and validation, whatever
+              body follows (RFC §3.4 "세는 것"). *)
+           let response =
            (match
               Graphql_schema_meta.validate_variables schema_meta op
                 raw_vars
@@ -18045,7 +18107,10 @@ let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_p
                             http_payload = Response_json err_json;
                             has_data;
                             has_errors = true;
-                          }))))
+                          })))
+           in
+           observe_usage ~started ~query ~operation_name ~raw_vars doc response;
+           response)
 
 let response_of_http (r : http_response) : response =
   let body =

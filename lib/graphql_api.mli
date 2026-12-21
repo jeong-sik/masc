@@ -178,6 +178,12 @@ val with_lane_cover_generator_for_test :
 (** Temporarily override the Patchbay lane cover image generator for offline
     tests, restoring the previous override via [Fun.protect]. *)
 
+val install_usage_sink : (Graphql_hive_usage_report.record -> unit) -> unit
+(** Layer 3 of RFC the-registry-knows-who-reads-each-field (§3.4): from now
+    on every request that passes parsing and validation hands one usage
+    record to the sink once its response is decided. The sink must not
+    wait. Without a call no request does usage work. *)
+
 val handle_query :
   config:Workspace.config ->
   caller:Auth_gate.authenticated ->

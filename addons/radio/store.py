@@ -19,7 +19,7 @@ Patchbay outbox:
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -2049,14 +2049,24 @@ class RadioStore:
         # Each occurrence owns its decoded track, even if a request repeats the same song.
         return [{**seg, "track": self._row_to_track(tracks.get(seg["track_id"]))} for seg in segments]
 
+    @staticmethod
+    def _queued(channel: str, excluding: Sequence[str] = ()) -> tuple[str, tuple[str, ...]]:
+        """The same surviving queue for ownership and reserved airtime."""
+        where = "WHERE channel=? AND status=?"
+        args: tuple[str, ...] = (channel, SegmentStatus.QUEUED.value)
+        if excluding:
+            where += " AND id NOT IN (SELECT value FROM json_each(?))"
+            args += (json.dumps(excluding),)
+        return where, args
+
     @contextmanager
     def observe_queue(self, channel: str) -> Iterator[tuple[frozenset[str], Iterator[dict]]]:
         """Read membership and the inspected prefix in one SQLite snapshot, without catalog hydration."""
         cid = slug(channel, "channel")
         self.db.execute("SAVEPOINT clock_queue")
         try:
-            ids = frozenset(row[0] for row in self.db.execute(
-                "SELECT id FROM segments WHERE channel = ? AND status = ?", (cid, SegmentStatus.QUEUED.value)))
+            where, args = self._queued(cid)
+            ids = frozenset(row[0] for row in self.db.execute("SELECT id FROM segments " + where, args))
             if not ids:
                 yield ids, iter(())
                 return
@@ -2101,12 +2111,12 @@ class RadioStore:
              f"panel_reserve_song:{cid}", *bounds),
         )
 
-    def queued_ownership(self, channel: str) -> list[dict]:
+    def queued_ownership(self, channel: str, *, excluding: Sequence[str] = ()) -> list[dict]:
         """Read the queue in admission order without audio, text or track metadata."""
+        where, args = self._queued(slug(channel, "channel"), excluding)
         rows = self.db.execute(
-            """SELECT id, kind, programme_key, created_at, speaker, is_panel, thread_id, status
-               FROM segments WHERE channel = ? AND status = ? ORDER BY rowid""",
-            (slug(channel, "channel"), SegmentStatus.QUEUED.value),
+            f"""SELECT id, kind, programme_key, created_at, speaker, is_panel, thread_id, status
+                FROM segments {where} ORDER BY rowid""", args,
         )
         return [dict(row) for row in rows]
 
@@ -2681,11 +2691,9 @@ class RadioStore:
             "SELECT max(slot) FROM station_plays WHERE channel=?", (channel,),
         ).fetchone()[0]
 
-    def reserved_seconds(self, channel: str) -> float:
-        return self.db.execute(
-            "SELECT coalesce(sum(duration), 0) FROM segments WHERE channel=? AND status=?",
-            (channel, SegmentStatus.QUEUED.value),
-        ).fetchone()[0]
+    def reserved_seconds(self, channel: str, *, excluding: Sequence[str] = ()) -> float:
+        where, args = self._queued(channel, excluding)
+        return self.db.execute("SELECT coalesce(sum(duration), 0) FROM segments " + where, args).fetchone()[0]
 
     def recent_notices(self, channel: str, since: float) -> set[str]:
         """Count starts on the station clock, even if a notice was skipped."""

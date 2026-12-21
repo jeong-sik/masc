@@ -1,4 +1,5 @@
 From MascLaneHostProgress Require Import LaneHostProgressLaws.
+From MascLaneHostProgress Require Composition.
 
 Print Assumptions interim_rows_do_not_refresh_dependents.
 Print Assumptions only_the_last_walk_refreshes_dependents.
@@ -14,3 +15,7 @@ Print Assumptions another_walk_waits_for_publication.
 Print Assumptions completion_does_not_invent_a_walk.
 Print Assumptions a_live_accepted_result_stays_visible.
 Print Assumptions retirement_absorbs_every_event.
+Print Assumptions Composition.dispatch_guard.
+Print Assumptions Composition.interim_publications_leave_queued.
+Print Assumptions Composition.first_queued_dispatch.
+Print Assumptions Composition.retired_before_dequeue.

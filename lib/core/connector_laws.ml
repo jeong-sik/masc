@@ -605,3 +605,27 @@ let add_upload check groups file =
 
 let group_uploads check files =
   rev_append (fold_left (add_upload check) files []) []
+
+type 'r upload_status =
+| Unshared
+| Share_unknown
+| Shared of 'r
+
+(** val upload_effect : 'a1 upload_status -> effect_evidence **)
+
+let upload_effect = function
+| Unshared -> No_evidence
+| Share_unknown -> Uncertain
+| Shared _ -> Committed
+
+(** val interrupted_upload : bool -> 'a1 upload_status **)
+
+let interrupted_upload = function
+| true -> Share_unknown
+| false -> Unshared
+
+(** val record_upload :
+    bool -> reply_receipt -> 'a1 upload_status -> reply_receipt **)
+
+let record_upload required prior report =
+  if required then record_part prior (upload_effect report) else prior

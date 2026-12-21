@@ -66,3 +66,10 @@ Print Assumptions section_shape.
 Print Assumptions decreasing_layout_rank.
 Print Assumptions upload_order_exact.
 Print Assumptions upload_decisions_exact.
+Print Assumptions upload_reference_exact.
+Print Assumptions interrupted_never_confirms.
+Print Assumptions interrupt_in_flight.
+Print Assumptions interrupt_between_requests.
+Print Assumptions supplementary_preserves_answer.
+Print Assumptions complete_uploads_exact.
+Print Assumptions unshared_uploads_exact.

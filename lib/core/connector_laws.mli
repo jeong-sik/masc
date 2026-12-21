@@ -245,3 +245,15 @@ val add_upload :
 
 val group_uploads :
   ('a1 -> 'a1 list -> 'a2 option) -> 'a1 list -> ('a1, 'a2) upload_group list
+
+type 'r upload_status =
+| Unshared
+| Share_unknown
+| Shared of 'r
+
+val upload_effect : 'a1 upload_status -> effect_evidence
+
+val interrupted_upload : bool -> 'a1 upload_status
+
+val record_upload :
+  bool -> reply_receipt -> 'a1 upload_status -> reply_receipt

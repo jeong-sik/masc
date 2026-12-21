@@ -162,6 +162,7 @@ end
 module Slack_team_id = Slack_id ()
 module Slack_user_id = Slack_id ()
 module Slack_channel_id = Slack_id ()
+module Slack_file_id = Slack_id ()
 
 module Key_generation = struct
   type t = int

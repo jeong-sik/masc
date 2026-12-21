@@ -259,8 +259,9 @@ Definition admission {U} (same : U -> U -> bool) (standing_of : U -> standing)
 
 - 입구 판정은 GraphQL 과 같은 조건을 이름으로 둔다. 부르는 쪽이 사람이고(`Principal.Human`),
   `Auth_gate.holds caller CanBroadcast`(읽기는 `CanReadState`)가 참이어야 한다.
-  그다음 `Graphql_patchbay.save_patch`·`delete_patch` 를 `Person <사람 id>` 와,
-  `patchbay_read_access_of_live` 와 같은 규칙으로 만든 접근 값을 넘겨 부른다.
+  그다음 `Patchbay_patch_store.save`·`delete` 를 `Person <사람 id>` 와 함께 부른다.
+  GraphQL `savePatch`·`deletePatch` 도 이 두 함수를 부른다.
+  접근 값은 `patchbay_read_access_of_live` 와 같은 규칙으로 만든다.
 - 지금 `with_body` 는 글자 인자만 받는다(`server_person_mcp.ml:148-163`). `create_only` 는 bool 해석을 따로 둔다.
 - 잭 목록은 패치베이 화면이 읽는 스냅샷을 같은 접근 값으로 좁혀 낸다.
   자기 Keeper 는 `masc_my_keepers` 가 주는 `engine_name` 으로 `keeper:<engine_name>` 이 된다.
@@ -356,3 +357,5 @@ L2a 를 처음 순서(L3)에서 L2b 아래로 내렸다. 처음 순서대로 L2b
   받는 쪽 타입은 `receiver` 다. 주인 상태는 함수 `standing_of` 로 받아 `Owned u` 일 때만 읽는다.
 - 2026-12-21: L1 병합 뒤 순서를 고쳤다. 주인 상태 읽기와 통과 기록 까닭을 L2a 로 내려 주인 적기(L2b)보다 먼저 둔다.
   GraphQL 보기는 L2c 로 나눴다. GraphQL 은 필드 없는 object type 을 받지 않아 union 대신 `editable` 을 가진 interface 로 한다.
+- 2026-12-21: 사용자 결정으로 저장·지우기 본체를 GraphQL 모듈 밖 `Patchbay_patch_store` 로 뺐다.
+  `Graphql_patchbay` 는 GraphQL 전용 비공개 모듈이라 MCP 가 부를 수 없다. MCP 와 GraphQL 은 같은 `save`·`delete` 를 부른다.

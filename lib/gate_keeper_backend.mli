@@ -12,17 +12,21 @@
 
 (** {1 Connector delivery} *)
 
+type mention_source =
+  | Message_body
+  | Authored_text of string
+  | Recorded_mentions of Keeper_identity.Keeper_id.t list
+
 type connector_delivery =
   { continuation_channel : Keeper_continuation_channel.t
   ; surface : Surface_ref.t
   ; conversation_id : string option
   ; external_message_id : string option
   ; workspace_id : string option
-  ; authored_content : string option
-    (** [Some text] supplies the author's rendered words before display-only
-        additions. The Gate records mentions from the redacted words, even
-        when [text] is empty. [None] means the complete message can be
-        parsed for mentions. See {!Keeper_chat_operation_payload.mention_policy}. *)
+  ; mention_source : mention_source
+    (** Use [Message_body] only for a plain message. Supply [Authored_text]
+        before adding display content (including the empty string) or
+        [Recorded_mentions] when replaying a durable first observation. *)
   ; attachments : Keeper_chat_operation_payload.connector_attachment list
   ; fork_candidate : Keeper_fork_dialogue.address option
   }

@@ -308,13 +308,7 @@ let encode_line ~(role : Role.t) ~content ~ts ?message_id ?attachments ?tool_cal
     match mentions with
     | None -> []
     | Some ids ->
-        [ ( "mentions",
-            `List
-              (List.map
-                 (fun id ->
-                   `String (Keeper_identity.Keeper_id.to_string id))
-                 ids) )
-        ]
+        [ "mentions", Keeper_lane_mentions.ids_to_json ids ]
   in
   let attachment_fields =
     match attachments with

@@ -1890,6 +1890,7 @@ read_timeout_sec = 15.0
 # usage_url = "https://app.graphql-hive.com/usage"
 # usage_interval_seconds = 60
 # usage_buffer_records = 50000
+# usage_buffer_bytes = 67108864
 # usage_timeout_seconds = 10
 # cdn_timeout_seconds = 5
 # cdn_found_entries = 256

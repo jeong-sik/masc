@@ -134,7 +134,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   (Say.make ~ko:"컨텍스트 · 캐시" ~en:"Context Window & Cache")
             | Nav.Drawer_schedules ->
                 Say.resolve lang
-                  (Say.make ~ko:"일정 (Schedules)" ~en:"Schedules")
+                  (Say.make ~ko:"일정" ~en:"Schedules")
           in
           let is_act = Nav.equal_queue_context_tab t active_tab in
           if is_act then begin
@@ -195,10 +195,14 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               List.iter
                 (fun (entry : Attention.entry) ->
                   let kind_tag =
-                    match entry.kind with
-                    | Health.Held_tool_approval _ -> "[TOOL]"
-                    | Health.Pending_ask _ -> "[ASK]"
-                    | Health.Goal_confirmation _ -> "[GOAL]"
+                    Say.resolve lang
+                      (match entry.kind with
+                       | Health.Held_tool_approval _ ->
+                           Say.make ~ko:"[도구]" ~en:"[TOOL]"
+                       | Health.Pending_ask _ ->
+                           Say.make ~ko:"[질문]" ~en:"[ASK]"
+                       | Health.Goal_confirmation _ ->
+                           Say.make ~ko:"[목표]" ~en:"[GOAL]")
                   in
                   let in_flight =
                     Attention.is_in_flight ~id:entry.id model.attention
@@ -291,10 +295,14 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               List.iter
                 (fun (tx : Drafts.pending_message) ->
                   let mode_s =
-                    match tx.mode with
-                    | Drafts.Mode_direct -> "[Direct]"
-                    | Drafts.Mode_steer -> "[Steer]"
-                    | Drafts.Mode_follow_up -> "[FollowUp]"
+                    Say.resolve lang
+                      (match tx.mode with
+                       | Drafts.Mode_direct ->
+                           Say.make ~ko:"[직접]" ~en:"[Direct]"
+                       | Drafts.Mode_steer ->
+                           Say.make ~ko:"[조향]" ~en:"[Steer]"
+                       | Drafts.Mode_follow_up ->
+                           Say.make ~ko:"[후속]" ~en:"[FollowUp]")
                   in
                   let st_s, st_style =
                     match tx.state with
@@ -317,7 +325,9 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                         let lbl =
                           match Drafts.tx_state_label tx.state with
                           | Some s -> Say.resolve lang s
-                          | None -> "Active"
+                          | None ->
+                              Say.resolve lang
+                                (Say.make ~ko:"진행 중" ~en:"Active")
                         in
                         (lbl, attn_st)
                   in
@@ -634,18 +644,26 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                  (* Cost comes from keeper-costs over its trailing window. *)
                  let cost_label =
                    match Runtime_store.keeper_costs_window_label model.runtime with
-                   | Some w -> "Cost " ^ w
-                   | None -> "Cost"
+                   | Some w -> say ~ko:("비용 " ^ w) ~en:("Cost " ^ w)
+                   | None -> say ~ko:"비용" ~en:"Cost"
                  in
                  let cost = Runtime_store.keeper_cost_usd ~keeper model.runtime in
+                 let turns_s =
+                   Format_val.format_observed Format_val.Count
+                     (Observed.map float_of_int k.total_turns)
+                     ~lang
+                 in
+                 let cost_s =
+                   Format_val.format_observed Format_val.Usd cost ~lang
+                 in
                  put_body_line ~style:struct_st
-                   (Printf.sprintf "Runtime: %s · Turns: %s · %s: %s"
-                      k.runtime_id
-                      (Format_val.format_observed Format_val.Count
-                         (Observed.map float_of_int k.total_turns)
-                         ~lang)
-                      cost_label
-                      (Format_val.format_observed Format_val.Usd cost ~lang))
+                   (say
+                      ~ko:
+                        (Printf.sprintf "런타임: %s · 턴: %s · %s: %s"
+                           k.runtime_id turns_s cost_label cost_s)
+                      ~en:
+                        (Printf.sprintf "Runtime: %s · Turns: %s · %s: %s"
+                           k.runtime_id turns_s cost_label cost_s))
              | None -> ());
             if Option.is_some eff_row && Option.is_some turn_entry then
               draw_turn_composition ();
@@ -654,13 +672,19 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                  let diag =
                    match reading.outcome with
                    | Keeper_cache_outcome_reading.Turn_not_in_ledger ->
-                       "Cache: turn not in ledger"
+                       say ~ko:"캐시: 원장에 이 턴 기록 없음"
+                         ~en:"Cache: turn not in ledger"
                    | Keeper_cache_outcome_reading.Ledger_row_unreadable e ->
-                       "Cache: ledger err " ^ e
+                       say ~ko:("캐시: 원장 오류 " ^ e)
+                         ~en:("Cache: ledger err " ^ e)
                    | Keeper_cache_outcome_reading.Not_per_request req ->
-                       Printf.sprintf "Cache: %s (%s)"
-                         (Say.resolve lang (Keeper_context_usage.scope_label req.scope))
-                         req.runtime_id
+                       let scope_s =
+                         Say.resolve lang
+                           (Keeper_context_usage.scope_label req.scope)
+                       in
+                       say
+                         ~ko:(Printf.sprintf "캐시: %s (%s)" scope_s req.runtime_id)
+                         ~en:(Printf.sprintf "Cache: %s (%s)" scope_s req.runtime_id)
                    | Keeper_cache_outcome_reading.First_request { request; earlier; _ } -> (
                        match earlier with
                        | Keeper_cache_outcome_reading.No_earlier_request
@@ -687,11 +711,11 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                                  } -> (
                                  match check with
                                  | Keeper_cache_outcome_reading.Within ->
-                                     "TTL Within"
+                                     say ~ko:"TTL 내" ~en:"TTL Within"
                                  | Keeper_cache_outcome_reading.Outlived ->
-                                     "TTL Outlived"
+                                     say ~ko:"TTL 만료" ~en:"TTL Outlived"
                                  | Keeper_cache_outcome_reading.Undecided ->
-                                     "TTL Undecided")
+                                     say ~ko:"TTL 미정" ~en:"TTL Undecided")
                              | Keeper_cache_outcome_reading.Idle
                                  {
                                    lifetime =
@@ -738,7 +762,9 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                              | Keeper_cache_outcome_reading.Not_compared _ ->
                                  say ~ko:"미비교" ~en:"uncompared"
                            in
-                           Printf.sprintf "Cache: %s · %s" ttl_s pref_s)
+                           say
+                             ~ko:(Printf.sprintf "캐시: %s · %s" ttl_s pref_s)
+                             ~en:(Printf.sprintf "Cache: %s · %s" ttl_s pref_s))
                  in
                  put_body_line ~style:acc_st diag
              | None -> ());
@@ -862,7 +888,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                    (Printf.sprintf "%s%s%s" compaction Typography.sep_dot
                       (say
                          ~ko:
-                           (Printf.sprintf "기록 리셋 %d회%s"
+                           (Printf.sprintf "이력 초기화 %d회%s"
                               data.canonical_turns.history_resets_count reset_age)
                          ~en:
                            (Printf.sprintf "History resets %d%s"

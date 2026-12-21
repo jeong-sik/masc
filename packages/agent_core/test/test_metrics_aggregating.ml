@@ -125,6 +125,33 @@ let test_aggregating_on_streaming_latency () =
   check int "inter_chunk_ms_count" 2 entry.M.inter_chunk_ms_count
 ;;
 
+let test_duration_samples () =
+  let agg = Agg.create () in
+  let hooks = Agg.to_hooks agg in
+  let provider = "p" and model_id = "m" in
+  List.iter (fun latency_ms -> hooks.on_request_end ~provider ~model_id ~latency_ms)
+    [ None; Some (-1); Some 0; Some 3 ];
+  List.iteri
+    (fun chunk_index ms ->
+      hooks.on_streaming_first_chunk ~provider ~model_id ~ttfrc_ms:ms;
+      hooks.on_streaming_chunk ~provider ~model_id ~chunk_index ~inter_chunk_ms:ms)
+    [ Float.nan; Float.infinity; Float.neg_infinity; -1.; 0.; 2.5 ];
+  let row = List.hd (Agg.snapshot agg) in
+  check (pair int int) "measured request sum and count" (3, 2)
+    (row.latency_ms_sum, row.latency_ms_count);
+  let measured = check (pair (float 0.) int) in
+  measured "first sum and count" (2.5, 2) (row.ttfrc_ms_sum, row.ttfrc_ms_count);
+  measured "gap sum and count" (2.5, 2) (row.inter_chunk_ms_sum, row.inter_chunk_ms_count);
+  List.iter
+    (fun _ ->
+      hooks.on_streaming_first_chunk ~provider ~model_id ~ttfrc_ms:Float.max_float;
+      hooks.on_streaming_chunk ~provider ~model_id ~chunk_index:7 ~inter_chunk_ms:Float.max_float)
+    [ (); () ];
+  let row = List.hd (Agg.snapshot agg) in
+  measured "saturated first sum" (Float.max_float, 4) (row.ttfrc_ms_sum, row.ttfrc_ms_count);
+  measured "saturated gap sum" (Float.max_float, 4) (row.inter_chunk_ms_sum, row.inter_chunk_ms_count)
+;;
+
 let test_aggregating_reset () =
   let agg = Agg.create () in
   let hooks = Agg.to_hooks agg in
@@ -372,6 +399,7 @@ let () =
     [ "create", [ test_case "empty snapshot" `Quick test_aggregating_create_empty ]
     ; ( "counters"
       , [ test_case "on_request_start" `Quick test_aggregating_on_request_start
+        ; test_case "duration sample validity" `Quick test_duration_samples
         ; test_case "on_retry" `Quick test_aggregating_on_retry
         ; test_case "on_token_usage" `Quick test_aggregating_on_token_usage
         ; test_case "on_tool_calls" `Quick test_aggregating_on_tool_calls

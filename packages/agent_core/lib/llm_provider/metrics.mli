@@ -17,6 +17,17 @@ type error_reason =
 
 val error_reason_to_string : error_reason -> string
 
+(** A measured interval can be zero at the clock's resolution. Keep
+    unavailable observations outside the sample count. *)
+module Duration : sig
+  type t
+  type error = Negative | Not_finite
+
+  val of_ms : float -> (t, error) result
+  val seconds : t -> float
+  val error_label : error -> string
+end
+
 type streaming_chunk_observer =
   provider:string -> model_id:string -> chunk_index:int -> inter_chunk_ms:float -> unit
 
@@ -109,7 +120,9 @@ val get_global : unit -> t
 (** Immutable snapshot of accumulated counters for a single provider/model
     pair. Suitable for OTLP/Prometheus export or structured logging.
     [latency_ms_sum] and [latency_ms_count] include measured latency samples
-    only; completions with unknown latency still increment [request_total].
+    only. Non-finite and negative intervals do not enter the totals.
+    A measured zero contributes one sample. Sums and counts saturate at
+    their largest finite representation.
 
     @since 0.188.0 *)
 type provider_snapshot =

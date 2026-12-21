@@ -13,13 +13,16 @@
 (** What kind of transport failure it was. *)
 type transport_failure =
   | Payload_timed_out
-      (** The payload ran past its time budget and the endpoint stopped it
-          (the remote shim's [timed_out]). A host-side budget that ran out
-          before the endpoint answered is a stalled lane, not this. *)
+      (** The endpoint reported stopping the payload at its deadline. *)
+  | Runner_deadline of Timeout_origin.t
+      (** The local runner expired. This does not establish whether the
+          payload started or stopped inside the container. *)
   | Lane_unavailable
       (** The lane never delivered the command's own result: unreachable
           endpoint, refused request, unreadable reply, or a lane that cannot
           run this request. *)
+
+val transport_timed_out : transport_failure -> bool
 
 (** The status a caller that needs one gives a transport failure: a timeout
     is {!Process_eio.timed_out_status}, the status a host run that timed out
@@ -31,8 +34,7 @@ val status_of_transport_failure : transport_failure -> Unix.process_status
     transport failed before/instead of producing one ([Transport_failed]).
     The remote lane used to report both as [WEXITED 1], so a lane that was
     down read as grep's real "no match" and Grep returned an empty result
-    that never ran. A local docker/host exec has no transport that can fail
-    before an exit, so its runner is always [Ran]. *)
+    that never ran. The Docker runner can also fail to deliver a result. *)
 type run_outcome =
   | Ran of {
       status : Unix.process_status;

@@ -1206,6 +1206,7 @@ case \"$1\" in\n\
     ;;\n\
   exec)\n\
     case \"$*\" in\n\
+      *real-124*) exit 124 ;;\n\
       *slow-timeout*)\n\
         sleep 2\n\
         printf 'late\\n'\n\
@@ -3395,8 +3396,8 @@ let test_turn_runtime_reuses_single_container () =
   Alcotest.(check bool) "turn run mounts /tmp noexec" true
     (String_util.contains_substring run_line "/tmp:rw,nosuid,nodev,noexec,size=")
 
-let test_typed_guest_target_leaves_image_preflight_to_runtime_creation () =
-  with_fake_docker fake_docker_turn_runtime_script @@ fun () ->
+let with_typed_docker script f =
+  with_fake_docker script @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE" "" @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS" "false" @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_REQUIRE_USERNS" "false" @@ fun () ->
@@ -3413,7 +3414,7 @@ let test_typed_guest_target_leaves_image_preflight_to_runtime_creation () =
       Keeper_sandbox_factory.cleanup factory;
       cleanup_dir base)
   @@ fun () ->
-  let run_once () =
+  let target ~timeout_sec ~capture =
     let binding =
       match Keeper_sandbox_factory.resolve factory ~cwd:host_root with
       | Runtime binding -> binding
@@ -3425,12 +3426,21 @@ let test_typed_guest_target_leaves_image_preflight_to_runtime_creation () =
         ~binding
         ~meta
         ~cwd:host_root
-        ~timeout_sec:60.0
+        ~timeout_sec
+        ?capture_dir:(if capture then Some (Filename.concat base "capture") else None)
         ~base_path:base
         ()
     with
     | Error error -> Alcotest.fail error.message
-    | Ok { target = Masc_exec.Sandbox_target.Docker { runner; _ }; _ } ->
+    | Ok guest -> guest.target
+  in
+  f target log_path
+
+let test_typed_guest_target_leaves_image_preflight_to_runtime_creation () =
+  with_typed_docker fake_docker_turn_runtime_script @@ fun target log_path ->
+  let run_once () =
+    match target ~timeout_sec:60.0 ~capture:false with
+    | Masc_exec.Sandbox_target.Docker { runner; _ } ->
       let status, _stdout, stderr =
         Masc_exec.Sandbox_target.status_tuple
           (runner
@@ -3444,7 +3454,7 @@ let test_typed_guest_target_leaves_image_preflight_to_runtime_creation () =
       (match status with
        | Unix.WEXITED 0 -> ()
        | _ -> Alcotest.failf "typed target execution failed: %s" stderr)
-    | Ok _ -> Alcotest.fail "Docker factory produced a non-Docker target"
+    | _ -> Alcotest.fail "Docker factory produced a non-Docker target"
   in
   run_once ();
   run_once ();
@@ -3458,6 +3468,35 @@ let test_typed_guest_target_leaves_image_preflight_to_runtime_creation () =
     "only runtime creation inspects the image"
     1
     image_inspects
+
+let test_guest_runner_deadline () =
+  with_typed_docker fake_docker_streaming_script @@ fun target _ ->
+  let module Target = Masc_exec.Sandbox_target in
+  let run ~pipeline ~capture ~timeout_sec command =
+    match target ~timeout_sec ~capture with
+    | Target.Docker { runner; pipeline_runner = Some pipeline_runner; _ } ->
+      if pipeline then
+        let stage : Target.pipeline_stage = { argv = [command]; env = [||]; cwd = None } in
+        pipeline_runner ~on_stdout_chunk:None ~on_stderr_chunk:None
+          ~stdin_content:None ~stages:[stage;stage]
+      else
+        runner ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content:None
+          ~argv:[command] ~env:[||] ~cwd:None
+    | _ -> Alcotest.fail "expected Docker runners"
+  in
+  List.iter (fun (pipeline, capture) ->
+    let invoke = run ~pipeline ~capture in
+    (match invoke ~timeout_sec:5.0 "real-124" with
+     | Target.Ran {status = Unix.WEXITED 124; _} -> ()
+     | _ -> Alcotest.fail "lost a real program exit");
+    match invoke ~timeout_sec:0.2 "slow-timeout" with
+    | Target.Transport_failed {failure = Runner_deadline _ as failure; output_files; _} ->
+      Alcotest.(check bool) "status-only adapter preserves the timeout" true
+        (Target.status_of_transport_failure failure = Process_eio.timed_out_status);
+      Alcotest.(check bool) "retained requested file receipts" capture
+        (Option.is_some output_files)
+    | _ -> Alcotest.fail "a stalled runner reported a program exit")
+    [false, false; false, true; true, false]
 
 type submission = Buffered | Streamed | Captured | Pipeline
 type after_effect = Container_absent | Container_stopped | Probe_unavailable
@@ -4509,6 +4548,8 @@ let run_tests ~clock ~fs ~net ~restore () =
           Alcotest.test_case
             "typed target leaves image preflight to runtime creation"
             `Quick test_typed_guest_target_leaves_image_preflight_to_runtime_creation;
+          Alcotest.test_case "Docker runner deadlines and child exits"
+            `Quick test_guest_runner_deadline;
           Alcotest.test_case "buffered exec recovers an absent container before the next call"
             `Quick (test_container_recovery ~after:Container_absent ~status:127 Buffered);
           Alcotest.test_case "streamed exec recovers a stopped container before the next call"

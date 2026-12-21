@@ -1670,7 +1670,7 @@ let test_a_full_endpoint_withholds_a_request_at_its_deadline () =
    | Masc_exec.Sandbox_target.Transport_failed
        { failure = Masc_exec.Sandbox_target.Lane_unavailable; _ } -> ()
    | Masc_exec.Sandbox_target.Transport_failed
-       { failure = Masc_exec.Sandbox_target.Payload_timed_out; _ }
+       { failure = (Masc_exec.Sandbox_target.Payload_timed_out | Runner_deadline _); _ }
    | Masc_exec.Sandbox_target.Ran _ ->
      fail "a request that had no slot in time was started");
   (match !receipts with

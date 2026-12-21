@@ -396,6 +396,19 @@ val exec_argv :
     Exactly what {!run_exec_with_status_split} blocks on, handed over instead
     of run: the same container, the same uid, the same rewritten paths. *)
 
+val run_exec_observed :
+  ?stdin_content:string ->
+  ?on_stdout_chunk:(string -> unit) ->
+  ?on_stderr_chunk:(string -> unit) ->
+  ?timeout_sec:float ->
+  ?capture_dir:string ->
+  t ->
+  cwd:string ->
+  command_argv:string list ->
+  (Process_eio.completion * string * string * Process_output_capture.files option, string) result
+(** One submission. A deadline denotes expiry of the local transport,
+    without asserting that the payload stopped in the guest. *)
+
 val run_exec_with_status_split :
   ?stdin_content:string ->
   ?on_stdout_chunk:(string -> unit) ->
@@ -427,6 +440,17 @@ type exec_pipeline_stage = {
   command_argv : string list;
   cwd : string option;
 }
+
+val run_exec_pipeline_observed :
+  ?stdin_content:string ->
+  ?on_stdout_chunk:(string -> unit) ->
+  ?on_stderr_chunk:(string -> unit) ->
+  ?timeout_sec:float ->
+  t ->
+  cwd:string ->
+  stages:exec_pipeline_stage list ->
+  (Process_eio.completion * string * string, string) result
+(** Retain the transport completion of a non-empty Docker pipeline. *)
 
 val run_exec_pipeline_with_status :
   ?stdin_content:string ->

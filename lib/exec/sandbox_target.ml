@@ -23,31 +23,29 @@
    no runner closure.  [Exec_dispatch] routes [Host] directly to
    [Process_eio], and guest / SSH targets via the carried [runner]. *)
 
-(* What kind of transport failure: the payload ran past its time budget and
-   the endpoint stopped it, or the lane never delivered the command's own
-   result (including a host budget that ran out before the endpoint answered). *)
 type transport_failure =
   | Payload_timed_out
+  | Runner_deadline of Timeout_origin.t
   | Lane_unavailable
+
+let transport_timed_out = function
+  | Payload_timed_out | Runner_deadline _ -> true
+  | Lane_unavailable -> false
 
 (* The status a caller that needs one gives a transport failure. A timeout
    takes the timeout status a host run takes ([Process_eio.timed_out_status],
    124), so a remote timeout reads as a timeout everywhere a host one does.
    A lane that delivered nothing still reads as [WEXITED 1] (#38890 types
    that case in the Execute result). *)
-let status_of_transport_failure = function
-  | Payload_timed_out -> Process_eio.timed_out_status
-  | Lane_unavailable -> Unix.WEXITED 1
+let status_of_transport_failure failure =
+  if transport_timed_out failure then Process_eio.timed_out_status else Unix.WEXITED 1
 
 (* Whether a runner delivered the command's own result, or the transport
    failed before/instead of producing one. Keeping the two apart at the type
    level is what stops a lane failure -- which the remote runner used to
    report as [WEXITED 1] -- from reading as grep's real "no match" (exit 1).
    That conflation is how a guest/SSH lane that was down returned
-   [{ok:true, matches:[]}] to Grep: an empty result that never ran. A local
-   docker/host exec has no transport that can fail before producing an exit,
-   so its runner is always [Ran]; only the remote lane raises
-   [Transport_failed]. *)
+   [{ok:true, matches:[]}] to Grep: an empty result that never ran. *)
 type run_outcome =
   | Ran of {
       status : Unix.process_status;

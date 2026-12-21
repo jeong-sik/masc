@@ -397,6 +397,9 @@ let classify_response ?retry_after_s ep ~status ~body =
               | Wire_common.Validation_failed | Wire_common.Sandbox_probe_pending | Wire_common.Store_unavailable
               | Wire_common.Workspace_precondition_failed | Wire_common.Server_booting
               | Wire_common.Authorization_zone_uncertain
+              | Wire_common.Turn_refused | Wire_common.Native_tools_refused
+              | Wire_common.Conversation_changed | Wire_common.Answer_unrecorded
+              | Wire_common.Conversation_not_deleted | Wire_common.Deletion_refused
               | Wire_common.Other_code _ );
             _;
           } )

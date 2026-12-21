@@ -2347,7 +2347,7 @@ let test_ma_personal_keepers_loopback_http () =
                              Some
                                {
                                  Masc_tui_protocol.Wire_common.code =
-                                   Masc_tui_protocol.Wire_common.Other_code "conversation_not_deleted";
+                                   Masc_tui_protocol.Wire_common.Conversation_not_deleted;
                                  _;
                                };
                            _;

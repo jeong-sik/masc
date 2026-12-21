@@ -615,6 +615,12 @@ type api_error_code =
   | Authorization_zone_uncertain
   | Validation_failed
   | Store_unavailable
+  | Turn_refused
+  | Native_tools_refused
+  | Conversation_changed
+  | Answer_unrecorded
+  | Conversation_not_deleted
+  | Deletion_refused
   | Other_code of string
 
 type api_error = {
@@ -639,6 +645,12 @@ let api_error_code_of_string = function
   | "authorization_zone_uncertain" -> Authorization_zone_uncertain
   | "validation_failed" -> Validation_failed
   | "store_unavailable" -> Store_unavailable
+  | "turn_refused" -> Turn_refused
+  | "native_tools_refused" -> Native_tools_refused
+  | "conversation_changed" -> Conversation_changed
+  | "answer_unrecorded" -> Answer_unrecorded
+  | "conversation_not_deleted" -> Conversation_not_deleted
+  | "deletion_refused" -> Deletion_refused
   | other -> Other_code other
 
 let api_error_code_to_string = function
@@ -654,7 +666,38 @@ let api_error_code_to_string = function
   | Authorization_zone_uncertain -> "authorization_zone_uncertain"
   | Validation_failed -> "validation_failed"
   | Store_unavailable -> "store_unavailable"
+  | Turn_refused -> "turn_refused"
+  | Native_tools_refused -> "native_tools_refused"
+  | Conversation_changed -> "conversation_changed"
+  | Answer_unrecorded -> "answer_unrecorded"
+  | Conversation_not_deleted -> "conversation_not_deleted"
+  | Deletion_refused -> "deletion_refused"
   | Other_code s -> s
+
+let api_error_code_tag = function
+  | Invalid_param -> 0
+  | Unauthorized -> 1
+  | Not_found -> 2
+  | Sandbox_telemetry_missing -> 3
+  | Sandbox_probe_pending -> 4
+  | Conflict_cas -> 5
+  | Workspace_mismatch -> 6
+  | Workspace_precondition_failed -> 7
+  | Server_booting -> 8
+  | Authorization_zone_uncertain -> 9
+  | Validation_failed -> 10
+  | Store_unavailable -> 11
+  | Turn_refused -> 12
+  | Native_tools_refused -> 13
+  | Conversation_changed -> 14
+  | Answer_unrecorded -> 15
+  | Conversation_not_deleted -> 16
+  | Deletion_refused -> 17
+  | Other_code _ -> 18
+
+let equal_api_error_code a b =
+  Int.equal (api_error_code_tag a) (api_error_code_tag b)
+  && String.equal (api_error_code_to_string a) (api_error_code_to_string b)
 
 let decode_api_error json =
   let* target =

@@ -116,27 +116,67 @@ function explicitProviderDisplayName(scope: ProviderUsageScope): string | null {
   return names.length > 0 ? names.join(' · ') : null
 }
 
-function readEmailLabel(
+const PLAN_PROVIDER_PREFIXES: Readonly<Record<string, string>> = {
+  claude_max: 'max',
+  claude_team: 'team',
+  claude_pro: 'pro',
+  claude_enterprise: 'enterprise',
+  chatgpt_plus: 'plus',
+  chatgpt_pro: 'pro',
+  chatgpt_team: 'team',
+}
+
+function normalizePlanTag(tag: string): string {
+  return PLAN_PROVIDER_PREFIXES[tag] ?? tag
+}
+
+function formatPlanSummary(
+  planTags: readonly string[],
+  disambiguationOrdinal: number | null,
+): string | null {
+  if (planTags.length === 0) return null
+  const normalized = planTags.map(normalizePlanTag)
+  if (disambiguationOrdinal !== null) {
+    const last = normalized.length - 1
+    normalized[last] = `${normalized[last]} #${disambiguationOrdinal}`
+  }
+  return normalized.join(' · ')
+}
+
+interface ReadAccountIdentity {
+  readonly email: string
+  readonly planTags: readonly string[]
+}
+
+function readAccountIdentity(
   scope: ProviderUsageScope,
   accountEmails: ReadonlyMap<string, SetupAccountEmail>,
-): string | null {
+): ReadAccountIdentity | null {
   for (const p of scope.providers) {
     const entry = accountEmails.get(p.id)
     if (entry?.state === 'read') {
       const email = entry.email.trim()
       if (email.length > 0) {
-        const parts = [email, ...(entry.plan ?? []).filter((tag) => tag.trim().length > 0)]
-        return parts.join(' · ')
+        const planTags = (entry.plan ?? []).map((tag) => tag.trim()).filter((tag) => tag.length > 0)
+        return { email, planTags }
       }
     }
   }
   return null
 }
 
+function formatAccountIdentityText(identity: ReadAccountIdentity): string {
+  return [identity.email, ...identity.planTags].join(' · ')
+}
+
 export interface CanonicalScopeNaming {
   readonly scopeId: string
   readonly poolId: string
   readonly poolTitle: string
+  /** Primary identity rendered ahead of `planSummary` (e.g. `'alice@example.com'`, `'계정 #1 · 로그인'`). */
+  readonly primaryLabel: string
+  /** Normalized plan tags rendered alongside `primaryLabel`, or null when the account has no plan tags. */
+  readonly planSummary: string | null
   /** Short identity inside `poolTitle` (e.g. `'계정 #1'`, `'alice@example.com · max'`). */
   readonly memberLabel: string
   /** Account row label inside `ProviderPoolRow.accounts` (e.g. `'계정 #1 · 로그인'`). */
@@ -167,18 +207,22 @@ function resolveCanonicalScopeNamings(
     if (allItems.length === 1) {
       const scope = allItems[0]!.scope
       const kind = credentialKindLabel(scope.credential_source)
-      const email = readEmailLabel(scope, accountEmails)
+      const accountIdentity = readAccountIdentity(scope, accountEmails)
       const explicit = explicitProviderDisplayName(scope)
       const poolTitle = identity.isOfficialClient && explicit !== null ? explicit : identity.title
-      if (email !== null) {
+      if (accountIdentity !== null) {
+        const emailText = formatAccountIdentityText(accountIdentity)
+        const planSummary = formatPlanSummary(accountIdentity.planTags, null)
         byScopeId.set(scope.scope_id, {
           scopeId: scope.scope_id,
           poolId,
           poolTitle,
-          memberLabel: email,
-          accountLabel: email,
-          silentLabel: `${poolTitle} · ${email}`,
-          providerTitle: `${poolTitle} (${email})`,
+          primaryLabel: accountIdentity.email,
+          planSummary,
+          memberLabel: emailText,
+          accountLabel: emailText,
+          silentLabel: `${poolTitle} · ${emailText}`,
+          providerTitle: `${poolTitle} (${emailText})`,
         })
       } else {
         const hasDistinctExplicit = explicit !== null && explicit !== poolTitle
@@ -192,6 +236,8 @@ function resolveCanonicalScopeNamings(
           scopeId: scope.scope_id,
           poolId,
           poolTitle,
+          primaryLabel: accountLabel,
+          planSummary: null,
           memberLabel,
           accountLabel,
           silentLabel: accountLabel,
@@ -206,16 +252,28 @@ function resolveCanonicalScopeNamings(
     const drafts = allItems.map((item) => {
       const scope = item.scope
       const kind = credentialKindLabel(scope.credential_source)
-      const email = readEmailLabel(scope, accountEmails)
-      if (email !== null) {
-        return { scopeId: scope.scope_id, rawMember: email, needsKind: false, kind }
+      const accountIdentity = readAccountIdentity(scope, accountEmails)
+      if (accountIdentity !== null) {
+        return {
+          scopeId: scope.scope_id,
+          rawMember: formatAccountIdentityText(accountIdentity),
+          accountIdentity,
+          needsKind: false,
+          kind,
+        }
       }
       const explicit = explicitProviderDisplayName(scope)
       if (explicit !== null && explicit !== poolTitle) {
-        return { scopeId: scope.scope_id, rawMember: explicit, needsKind: false, kind }
+        return { scopeId: scope.scope_id, rawMember: explicit, accountIdentity: null, needsKind: false, kind }
       }
       unnamedOrdinal += 1
-      return { scopeId: scope.scope_id, rawMember: `계정 #${unnamedOrdinal}`, needsKind: true, kind }
+      return {
+        scopeId: scope.scope_id,
+        rawMember: `계정 #${unnamedOrdinal}`,
+        accountIdentity: null,
+        needsKind: true,
+        kind,
+      }
     })
 
     // Disambiguate colliding emails or explicit names once across the whole pool.
@@ -224,17 +282,25 @@ function resolveCanonicalScopeNamings(
     const seen = new Map<string, number>()
 
     for (const draft of drafts) {
+      let ordinal: number | null = null
       let memberLabel = draft.rawMember
       if ((totals.get(draft.rawMember) ?? 0) >= 2) {
-        const n = (seen.get(draft.rawMember) ?? 0) + 1
-        seen.set(draft.rawMember, n)
-        memberLabel = `${draft.rawMember} #${n}`
+        ordinal = (seen.get(draft.rawMember) ?? 0) + 1
+        seen.set(draft.rawMember, ordinal)
+        memberLabel = `${draft.rawMember} #${ordinal}`
       }
       const accountLabel = draft.needsKind ? `${memberLabel} · ${draft.kind}` : memberLabel
+      const hasPlanTags = draft.accountIdentity !== null && draft.accountIdentity.planTags.length > 0
+      const primaryLabel = hasPlanTags ? draft.accountIdentity!.email : accountLabel
+      const planSummary = hasPlanTags
+        ? formatPlanSummary(draft.accountIdentity!.planTags, ordinal)
+        : null
       byScopeId.set(draft.scopeId, {
         scopeId: draft.scopeId,
         poolId,
         poolTitle,
+        primaryLabel,
+        planSummary,
         memberLabel,
         accountLabel,
         silentLabel: `${poolTitle} · ${accountLabel}`,
@@ -300,18 +366,46 @@ export function windowLengthLabel(kind: ProviderUsageWindowKind): string {
   }
 }
 
-/** A window by its length. Its limit id joins the length only to tell it
- *  apart from another window of the same account and the same length. */
-function windowLabel(window: ProviderUsageWindow, accountWindows: readonly ProviderUsageWindow[]): string {
+const RAW_WINDOW_LABELS: Readonly<Record<string, string>> = {
+  seven_day_overage_included: '7일 추가 한도',
+  five_hour_overage_included: '5시간 추가 한도',
+  monthly: '월간',
+  weekly: '주간',
+  daily: '일간',
+  'free model requests, daily': '무료 모델 일간 요청',
+  '1 x unit 5': '단위 한도 (1×5)',
+}
+
+function windowDisplayBaseLabel(kind: ProviderUsageWindowKind): string {
+  if (kind.kind === 'provider_label') {
+    return RAW_WINDOW_LABELS[kind.label] ?? kind.label
+  }
+  return windowLengthLabel(kind)
+}
+
+/** A window by its raw canonical label and human display label. Its limit id joins
+ *  each label only to tell it apart from another window of the same account and length. */
+function windowLabels(
+  window: ProviderUsageWindow,
+  accountWindows: readonly ProviderUsageWindow[],
+): { readonly label: string; readonly displayLabel: string } {
   const length = windowLengthLabel(window.window)
+  const displayBase = windowDisplayBaseLabel(window.window)
   const sameLength = accountWindows.filter((other) => windowLengthLabel(other.window) === length).length
-  return window.limit_id === null || sameLength < 2 ? length : `${length} (${window.limit_id})`
+  if (window.limit_id === null || sameLength < 2) {
+    return { label: length, displayLabel: displayBase }
+  }
+  return {
+    label: `${length} (${window.limit_id})`,
+    displayLabel: `${displayBase} (${window.limit_id})`,
+  }
 }
 
 export type AccountWindowChip =
   | {
       readonly kind: 'gating_pct'
       readonly label: string
+      readonly displayLabel: string
       /** When the provider last reported this window (unix seconds). */
       readonly observedAt: number
       readonly isProviderLabel: boolean
@@ -326,6 +420,7 @@ export type AccountWindowChip =
   | {
       readonly kind: 'reset_elapsed'
       readonly label: string
+      readonly displayLabel: string
       readonly text: string
       readonly observedAt: number
       /** The window gates model calls (`role = gates_model_calls`). */
@@ -336,6 +431,7 @@ export type AccountWindowChip =
   | {
       readonly kind: 'credit_or_note'
       readonly label: string
+      readonly displayLabel: string
       readonly text: string
       readonly isCredit: boolean
       /** A balance with nothing left: it says why calls cannot spend it,
@@ -361,6 +457,8 @@ export interface AccountQuotaRow {
   readonly scopeId: string
   readonly poolId: string
   readonly label: string
+  readonly primaryLabel: string
+  readonly planSummary: string | null
   readonly memberLabel: string
   readonly providerTitle: string
   readonly credentialKind: string
@@ -371,6 +469,7 @@ export interface AccountQuotaRow {
    *  `null` for credit/note/reset-ready/0-window rows so non-percentage rows never draw a `0%` bar. */
   readonly effectiveRemainingPct: number | null
   readonly bottleneckLabel: string | null
+  readonly bottleneckDisplayLabel: string | null
   readonly bottleneckResetAt: number | null
   readonly soonestRecoveryAt: number | null
   readonly windows: readonly AccountWindowChip[]
@@ -457,6 +556,7 @@ function oldestObservation(chips: readonly AccountWindowChip[]): RowObservation 
 function noteChip(
   window: ProviderUsageWindow,
   label: string,
+  displayLabel: string,
   nowUnix: number,
 ): AccountWindowChip {
   const observedAt = window.observed_at
@@ -466,6 +566,7 @@ function noteChip(
     return {
       kind: 'reset_elapsed',
       label,
+      displayLabel,
       text: RESET_WITHOUT_OBSERVATION,
       observedAt,
       gatesCalls: window.role === 'gates_model_calls',
@@ -480,6 +581,7 @@ function noteChip(
       return {
         kind: 'credit_or_note',
         label,
+        displayLabel,
         text: `${pctLabel(used ?? 0)} 사용${roleNoteSuffix(window.role)}`,
         isCredit: false,
         exhausted: false,
@@ -496,6 +598,7 @@ function noteChip(
       return {
         kind: 'credit_or_note',
         label,
+        displayLabel,
         text: u.limit !== null ? `${formatUsd(u.value)} / ${formatUsd(u.limit)} 사용` : `${formatUsd(u.value)} 사용`,
         isCredit: true,
         exhausted: u.limit !== null && u.value >= u.limit,
@@ -505,24 +608,26 @@ function noteChip(
       return {
         kind: 'credit_or_note',
         label,
+        displayLabel,
         text: `잔액 ${formatCreditBalance(u.remaining, u.total, u.currency)}`,
         isCredit: true,
         exhausted: u.remaining <= 0,
         observedAt,
       }
     case 'credit_unlimited':
-      return { kind: 'credit_or_note', label, text: '무제한 크레딧', isCredit: true, exhausted: false, observedAt }
+      return { kind: 'credit_or_note', label, displayLabel, text: '무제한 크레딧', isCredit: true, exhausted: false, observedAt }
     case 'credit_overage':
       return {
         kind: 'credit_or_note',
         label,
+        displayLabel,
         text: u.in_use ? '추가 크레딧 사용 중' : '추가 크레딧 활성',
         isCredit: true,
         exhausted: false,
         observedAt,
       }
     case 'credit_retracted':
-      return { kind: 'credit_or_note', label, text: '잔액 보고 철회', isCredit: false, exhausted: false, observedAt }
+      return { kind: 'credit_or_note', label, displayLabel, text: '잔액 보고 철회', isCredit: false, exhausted: false, observedAt }
   }
 }
 
@@ -540,7 +645,7 @@ function buildAccountRow(
   const { scope } = item
   const groups = modelGroupLimits(scope.windows, nowUnix)
   const rawChips: AccountWindowChip[] = scope.windows.map((window) => {
-    const chipLabel = windowLabel(window, scope.windows)
+    const { label: chipLabel, displayLabel } = windowLabels(window, scope.windows)
     const u = window.utilization
     if (
       window.role === 'gates_model_calls'
@@ -553,6 +658,7 @@ function buildAccountRow(
         return {
           kind: 'gating_pct',
           label: chipLabel,
+          displayLabel,
           isProviderLabel: window.window.kind === 'provider_label',
           remainingPct,
           spent: remainingPct <= 0,
@@ -564,7 +670,7 @@ function buildAccountRow(
         }
       }
     }
-    return noteChip(window, chipLabel, nowUnix)
+    return noteChip(window, chipLabel, displayLabel, nowUnix)
   })
 
   const gatingChips = rawChips.filter(
@@ -716,6 +822,8 @@ function buildAccountRow(
     scopeId: scope.scope_id,
     poolId: naming.poolId,
     label: naming.accountLabel,
+    primaryLabel: naming.primaryLabel,
+    planSummary: naming.planSummary,
     memberLabel: naming.memberLabel,
     providerTitle: naming.providerTitle,
     credentialKind: credentialKindLabel(scope.credential_source),
@@ -724,6 +832,7 @@ function buildAccountRow(
     statusLabel,
     effectiveRemainingPct,
     bottleneckLabel: displayedLimit?.label ?? null,
+    bottleneckDisplayLabel: displayedLimit?.displayLabel ?? null,
     bottleneckResetAt: displayedLimit?.resetsAt ?? null,
     soonestRecoveryAt,
     windows,

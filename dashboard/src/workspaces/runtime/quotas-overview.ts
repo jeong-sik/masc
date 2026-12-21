@@ -380,63 +380,6 @@ function ObservedTag(props: { readonly observed: RowObservation; readonly nowUni
   return html`<span style=${{ whiteSpace: 'nowrap' }} title=${title}>${`· ${text}`}</span>`
 }
 
-const RAW_WINDOW_LABELS: Readonly<Record<string, string>> = {
-  seven_day_overage_included: '7일 추가 한도',
-  five_hour_overage_included: '5시간 추가 한도',
-  monthly: '월간',
-  weekly: '주간',
-  daily: '일간',
-  'free model requests, daily': '무료 모델 일간 요청',
-  '1 x unit 5': '단위 한도 (1×5)',
-}
-
-function humanWindowDisplayLabel(rawLabel: string): string {
-  const direct = RAW_WINDOW_LABELS[rawLabel]
-  if (direct !== undefined) return direct
-  const parenIdx = rawLabel.indexOf(' (')
-  if (parenIdx > 0 && rawLabel.endsWith(')')) {
-    const mapped = RAW_WINDOW_LABELS[rawLabel.slice(0, parenIdx)]
-    if (mapped !== undefined) return `${mapped}${rawLabel.slice(parenIdx)}`
-  }
-  return rawLabel
-}
-
-const PLAN_PROVIDER_PREFIXES: Readonly<Record<string, string>> = {
-  claude_max: 'max',
-  claude_team: 'team',
-  claude_pro: 'pro',
-  claude_enterprise: 'enterprise',
-  chatgpt_plus: 'plus',
-  chatgpt_pro: 'pro',
-  chatgpt_team: 'team',
-}
-
-function normalizePlanPart(part: string): string {
-  const direct = PLAN_PROVIDER_PREFIXES[part]
-  if (direct !== undefined) return direct
-  const hashIdx = part.indexOf(' #')
-  if (hashIdx > 0) {
-    const mapped = PLAN_PROVIDER_PREFIXES[part.slice(0, hashIdx)]
-    if (mapped !== undefined) return `${mapped}${part.slice(hashIdx)}`
-  }
-  return part
-}
-
-function splitAccountDisplayLabel(rawLabel: string): {
-  readonly primary: string
-  readonly planSuffix: string | null
-} {
-  const sep = rawLabel.indexOf(' · ')
-  if (sep <= 0) return { primary: rawLabel, planSuffix: null }
-  const primary = rawLabel.slice(0, sep)
-  const suffix = rawLabel.slice(sep + 3)
-  const parts = suffix.split(' · ')
-  if (primary.includes('@') || parts.some((part) => part in PLAN_PROVIDER_PREFIXES)) {
-    return { primary, planSuffix: parts.map(normalizePlanPart).join(' · ') }
-  }
-  return { primary: rawLabel, planSuffix: null }
-}
-
 function rowCurrentObservation(
   summaryObserved: RowObservation | null,
   chips: readonly AccountWindowChip[],
@@ -462,7 +405,7 @@ function WindowChipView(props: {
   readonly rowObservedClock?: string | null
 }) {
   const { chip, accountUsable, nowUnix } = props
-  const displayLabel = humanWindowDisplayLabel(chip.label)
+  const displayLabel = chip.displayLabel
   const titleLabel = displayLabel !== chip.label ? `${displayLabel} (${chip.label})` : chip.label
   const obs: RowObservation = { at: chip.observedAt, lastBeforeReset: chip.kind === 'reset_elapsed' }
   const obsText = observationText(obs, nowUnix)
@@ -591,7 +534,7 @@ function SingleAccountPoolRow(props: {
           ${acc.effectiveRemainingPct !== null
             ? html`
                 ${acc.bottleneckLabel !== null && html`
-                  <span className="qo-limit-window" title=${acc.bottleneckLabel}>${humanWindowDisplayLabel(acc.bottleneckLabel)}</span>
+                  <span className="qo-limit-window" title=${acc.bottleneckLabel}>${acc.bottleneckDisplayLabel ?? acc.bottleneckLabel}</span>
                 `}
                 <span className="qo-meter" aria-hidden="true">
                   <span
@@ -726,7 +669,7 @@ function MultiAccountPoolRow(props: {
           ${pool.accounts.map((acc) => {
             const targetReset = acc.isUsable ? acc.bottleneckResetAt : acc.soonestRecoveryAt
             const resetPrefix = acc.isUsable ? '리셋' : '복구'
-            const { primary, planSuffix } = splitAccountDisplayLabel(acc.label)
+            const { primaryLabel: primary, planSummary: planSuffix } = acc
             const acctObs = rowCurrentObservation(null, acc.windows)
             const acctObsText = acctObs !== null ? observationText(acctObs, nowUnix) : null
             const rowObservedClock = acctObsText?.text ?? null
@@ -814,8 +757,7 @@ function accountTableColumns(nowUnix: number): readonly DataTableColumn<FlatAcco
       accessor: (r) =>
         r.account.windows
           .map((w) => {
-            const displayLabel = humanWindowDisplayLabel(w.label)
-            const label = displayLabel !== w.label ? `${displayLabel} (${w.label})` : w.label
+            const label = w.displayLabel !== w.label ? `${w.displayLabel} (${w.label})` : w.label
             return w.kind === 'gating_pct'
               ? `${label} ${windowAllowance(w)}`
               : `${label} ${w.text}`

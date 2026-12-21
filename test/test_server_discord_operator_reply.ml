@@ -78,6 +78,24 @@ let test_duplicate_during_send () =
       check string "terminal replay" "delivered" (submit ~sw ~root ~send " 한글\n" |> state 200));
     check int "one network effect" 1 !calls)
 
+let test_operator_chart_follows_its_receipt () =
+  with_root (fun root ->
+    let source = "```chart\n{\"title\":\"응답 시간\",\"series\":[{\"label\":\"p95\",\"values\":[1,2]}]}\n```" in
+    let calls = ref [] in
+    let send ~channel_id:_ ~message_id:_ ~content ~attachments =
+      calls := (content, attachments) :: !calls;
+      Ok "330"
+    in
+    Eio.Switch.run (fun sw -> check_status 202 (submit ~sw ~root ~send source));
+    Eio.Switch.run (fun sw ->
+      check string "same source reuses the receipt" "delivered" (submit ~sw ~root ~send source |> state 200));
+    match !calls with
+    | [ (content, Some (Channel_gate_discord_state.Uploads (file, []))) ] ->
+      check bool "preserve the chart label" true (String.starts_with ~prefix:"응답 시간" content);
+      check string "chart file" "image/png" (Discord_rest_client.upload_media_type file)
+    | _ -> fail "expected just one image post")
+;;
+
 let test_unknown_does_not_resend () =
   with_root (fun root ->
     let calls = ref 0 in
@@ -433,6 +451,7 @@ let () =
       ; test_case "persisted external row establishes route" `Quick test_stored_origin
       ; test_case "stopped switch rejects with 503" `Quick
           test_cancelled_switch_returns_503_without_stranding_sending
+      ; test_case "operator chart reuses the receipt" `Quick test_operator_chart_follows_its_receipt
       ; test_case "a settled reply is announced" `Quick test_settlement_is_announced
       ; test_case "a delivered reply joins the conversation" `Quick
           test_delivered_reply_joins_the_conversation ] ]

@@ -493,6 +493,24 @@ let test_rate_limited_request_is_sent_once_more () =
 (* embed_to_json                                                     *)
 (* ---------------------------------------------------------------- *)
 
+let test_embed_budgets () =
+  let make n = R.image_embed ~url:"https://example.com/chart.png"
+    ~caption:(Some (String.concat "" (List.init n (fun _ -> "한")))) in
+  let item = make (R.embed_description_limit + 1) in
+  check bool "cut between scalar values" true
+    (Option.fold ~none:false ~some:(fun text ->
+       String_util.is_valid_utf8 text &&
+       String_util.utf8_length text = R.embed_description_limit &&
+       String.ends_with ~suffix:"…" text) item.description);
+  let valid items = Result.is_ok (R.validate_embeds items) in
+  check bool "two descriptions at shared maximum" true (valid [make 2995;make 2995]);
+  check bool "shared budget includes titles" false (valid [make 2996;make 2995]);
+  check bool "too many fields" false
+    (valid [{item with fields = List.init 26 (fun _ -> ("name", "value", false))}]);
+  check bool "oversize field" false
+    (valid [{item with fields = ["x", String.make 1025 'z', false]}])
+;;
+
 let test_embed_to_json_minimal () =
   let embed : R.embed =
     { title = "Tool"
@@ -1053,7 +1071,8 @@ let () =
             test_build_edit_request_short_content_not_truncated
         ] )
     ; ( "embed_to_json"
-      , [ test_case "minimal embed (no description/fields)" `Quick
+      , [ test_case "embed budgets include all text and fields" `Quick test_embed_budgets
+        ; test_case "minimal embed (no description/fields)" `Quick
             test_embed_to_json_minimal
         ; test_case "full embed (description + fields)" `Quick
             test_embed_to_json_full

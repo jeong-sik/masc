@@ -38,6 +38,9 @@ let speaker ~(walk_owner : Keeper_turn_driver.walk_owner)
      | Keeper_input_speaker.Person Keeper_input_speaker.Owner -> Laws.Dashboard (Some owner, false)
      | Keeper_input_speaker.Person (Keeper_input_speaker.External _) ->
        Laws.Linked_channel_person owner
+     (* A guest is no person of the account log that this turn may act
+        for, whatever its link: the turn has nobody to act for. *)
+     | Keeper_input_speaker.Person (Keeper_input_speaker.Guest _) -> Laws.Unverified_channel_person
      | Keeper_input_speaker.Person (Keeper_input_speaker.Keeper _) -> Laws.Keeper_sender Laws.Nobody
      | Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session _) -> Laws.Agent_session)
   | Keeper_turn_driver.Fleet_keeper_turn _ | Keeper_turn_driver.Fork_walk _
@@ -56,6 +59,7 @@ let speaker ~(walk_owner : Keeper_turn_driver.walk_owner)
        (match channel_person () with
         | Some person -> Laws.Linked_channel_person person
         | None -> Laws.Unverified_channel_person)
+     | Keeper_input_speaker.Person (Keeper_input_speaker.Guest _) -> Laws.Unverified_channel_person
      | Keeper_input_speaker.Person (Keeper_input_speaker.Keeper _) -> Laws.Keeper_sender Laws.Nobody
      | Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session _) -> Laws.Agent_session)
 ;;

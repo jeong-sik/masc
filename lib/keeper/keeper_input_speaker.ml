@@ -8,6 +8,7 @@ type person =
   | Owner
   | Keeper of Keeper_identity.Keeper_id.t
   | External of external_speaker
+  | Guest of external_speaker
   | Agent_session of string
 
 type host_prompt =
@@ -24,19 +25,24 @@ type classification =
   | Invalid of string
   | Duplicate
 
+let equal_external_speaker left right =
+  String.equal left.channel right.channel
+  && Option.equal String.equal left.user_id right.user_id
+  && Option.equal String.equal left.user_name right.user_name
+;;
+
 let equal_person left right =
   match left, right with
   | Owner, Owner -> true
   | Keeper left, Keeper right -> Keeper_identity.Keeper_id.equal left right
-  | External left, External right ->
-    String.equal left.channel right.channel
-    && Option.equal String.equal left.user_id right.user_id
-    && Option.equal String.equal left.user_name right.user_name
+  | External left, External right -> equal_external_speaker left right
+  | Guest left, Guest right -> equal_external_speaker left right
   | Agent_session left, Agent_session right -> String.equal left right
-  | Owner, (Keeper _ | External _ | Agent_session _)
-  | Keeper _, (Owner | External _ | Agent_session _)
-  | External _, (Owner | Keeper _ | Agent_session _)
-  | Agent_session _, (Owner | Keeper _ | External _) -> false
+  | Owner, (Keeper _ | External _ | Guest _ | Agent_session _)
+  | Keeper _, (Owner | External _ | Guest _ | Agent_session _)
+  | External _, (Owner | Keeper _ | Guest _ | Agent_session _)
+  | Guest _, (Owner | Keeper _ | External _ | Agent_session _)
+  | Agent_session _, (Owner | Keeper _ | External _ | Guest _) -> false
 ;;
 
 let equal left right =
@@ -56,6 +62,15 @@ let string_option_to_json = function
   | Some value -> `String value
 ;;
 
+let external_speaker_to_json ~kind { channel; user_id; user_name } =
+  `Assoc
+    [ "kind", `String kind
+    ; "channel", `String channel
+    ; "user_id", string_option_to_json user_id
+    ; "user_name", string_option_to_json user_name
+    ]
+;;
+
 let person_to_json = function
   | Owner -> `Assoc [ "kind", `String "owner" ]
   | Keeper keeper_id ->
@@ -63,13 +78,8 @@ let person_to_json = function
       [ "kind", `String "keeper"
       ; "keeper_id", `String (Keeper_identity.Keeper_id.to_string keeper_id)
       ]
-  | External { channel; user_id; user_name } ->
-    `Assoc
-      [ "kind", `String "external"
-      ; "channel", `String channel
-      ; "user_id", string_option_to_json user_id
-      ; "user_name", string_option_to_json user_name
-      ]
+  | External speaker -> external_speaker_to_json ~kind:"external" speaker
+  | Guest speaker -> external_speaker_to_json ~kind:"guest" speaker
   | Agent_session name ->
     `Assoc [ "kind", `String "agent_session"; "name", `String name ]
 ;;
@@ -145,6 +155,14 @@ let list_field name fields =
     Error (Printf.sprintf "input speaker %s must be a list" name)
 ;;
 
+let external_speaker_of_json json =
+  let* fields = fields_exactly [ "kind"; "channel"; "user_id"; "user_name" ] json in
+  let* channel = string_field "channel" fields in
+  let* user_id = string_option_field "user_id" fields in
+  let* user_name = string_option_field "user_name" fields in
+  Ok { channel; user_id; user_name }
+;;
+
 let person_of_json json =
   let* kind = kind_of json in
   match kind with
@@ -159,11 +177,11 @@ let person_of_json json =
        Ok (Keeper keeper_id)
      | Some _ | None -> Error "input speaker keeper_id is not a canonical Keeper id")
   | "external" ->
-    let* fields = fields_exactly [ "kind"; "channel"; "user_id"; "user_name" ] json in
-    let* channel = string_field "channel" fields in
-    let* user_id = string_option_field "user_id" fields in
-    let* user_name = string_option_field "user_name" fields in
-    Ok (External { channel; user_id; user_name })
+    let* speaker = external_speaker_of_json json in
+    Ok (External speaker)
+  | "guest" ->
+    let* speaker = external_speaker_of_json json in
+    Ok (Guest speaker)
   | "agent_session" ->
     let* fields = fields_exactly [ "kind"; "name" ] json in
     let* name = string_field "name" fields in
@@ -199,7 +217,7 @@ let of_json json =
        in
        Ok (Host_prompt (Autonomous_wake { answered_asks }))
      | other -> Error (Printf.sprintf "input speaker host prompt %S is unknown" other))
-  | "owner" | "keeper" | "external" | "agent_session" ->
+  | "owner" | "keeper" | "external" | "guest" | "agent_session" ->
     let* person = person_of_json json in
     Ok (Person person)
   | other -> Error (Printf.sprintf "input speaker kind %S is unknown" other)
@@ -233,21 +251,26 @@ let of_ask_responder (responder : Keeper_ask.responder) =
       }
 ;;
 
+let external_speaker_header_value ~kind { channel; user_id; user_name } =
+  let optional name = function
+    | None -> []
+    | Some value -> [ Printf.sprintf "%s=%S" name value ]
+  in
+  Printf.sprintf
+    "%s{%s}"
+    kind
+    (String.concat
+       ","
+       ((Printf.sprintf "channel=%S" channel :: optional "user_id" user_id)
+        @ optional "user_name" user_name))
+;;
+
 let person_header_value = function
   | Owner -> "owner"
   | Keeper keeper_id ->
     Printf.sprintf "keeper:%S" (Keeper_identity.Keeper_id.to_string keeper_id)
-  | External { channel; user_id; user_name } ->
-    let optional name = function
-      | None -> []
-      | Some value -> [ Printf.sprintf "%s=%S" name value ]
-    in
-    Printf.sprintf
-      "external{%s}"
-      (String.concat
-         ","
-         ((Printf.sprintf "channel=%S" channel :: optional "user_id" user_id)
-          @ optional "user_name" user_name))
+  | External speaker -> external_speaker_header_value ~kind:"external" speaker
+  | Guest speaker -> external_speaker_header_value ~kind:"guest" speaker
   | Agent_session name -> Printf.sprintf "agent_session:%S" name
 ;;
 

@@ -777,7 +777,8 @@ module Inbox = Masc.Keeper_discord_passive_inbox
 
 let ok = function Ok value -> value | Error detail -> fail detail
 
-let try_retain_passive ?(current_owner = fun () -> true) ?(record_attention = fun ~content:_ -> ()) ~base_path ~message_id content =
+let try_retain_passive ?(current_owner = fun () -> true) ?(record_attention = Result.ok)
+      ~base_path ~message_id content =
   let source = discord_source ~trigger_message_id:message_id in
   let conversation_id =
     match source.conversation_id with
@@ -847,7 +848,7 @@ let admit_in_child ~base_path mode =
     Unix.create_process exe [| exe; "--passive-inbox-fixture"; base_path; mode |]
       Unix.stdin Unix.stdout Unix.stderr
   in
-  match Unix.waitpid [] pid with
+  match Safe_ops.waitpid_nointr pid with
   | _, Unix.WEXITED 0 -> ()
   | _, (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) ->
     fail "passive inbox fixture process failed"
@@ -898,13 +899,43 @@ let test_purge_removes_retained_receipts () =
       (List.length (Store.load ~base_dir:base_path ~keeper_name)))
 ;;
 
+let test_passive_requires_original_attention () =
+  with_transcript "discord-passive-attention" (fun base_path ->
+    let admit = try_retain_passive ~base_path ~message_id:"102" in
+    let stale = admit ~current_owner:(fun () -> false)
+        ~record_attention:(fun _ -> fail "a stale owner attempted admission") "stale" in
+    check bool "a stale owner cannot claim attention" true (Result.is_error stale);
+    let refused = admit ~record_attention:(fun _ -> Error "attention unavailable") "retry" in
+    check bool "the attention failure is returned" true (Result.is_error refused);
+    check (list string) "no durable or waiting payload without attention" []
+      (ok (Inbox.pending_keepers ~base_path));
+    let surface = Masc.Surface_ref.Discord
+        { guild_id = Some "100"; channel_id; channel_name = Some "original room"
+        ; parent_channel_id = None; thread_id = None } in
+    let record_attention _ =
+      Ok { Inbox.surface; display_name = Some "first speaker"; content = "first body" }
+    in
+    ignore (ok (admit ~record_attention "edited body") : Inbox.receipt);
+    ok (Inbox.replay ~base_path ~keeper_name ~scope:All);
+    match Store.load ~base_dir:base_path ~keeper_name with
+    | [stored] ->
+      check string "the first body reached the transcript" "first body" stored.content;
+      check bool "the first room was retained" true (stored.surface = Some surface);
+      check (option string) "the first speaker was retained" (Some "first speaker")
+        (Option.bind stored.speaker (fun speaker -> speaker.speaker_name))
+    | _ -> fail "expected a single passive message")
+;;
+
 let test_admission_retries_after_storage_recovers () =
   with_transcript "discord-passive-admission-retry" (fun base_path ->
     let inbox = Inbox.For_testing.path ~base_path in
     Fs_compat.mkdir_p inbox;
     let attention = ref [] in
-    let admit text = try_retain_passive ~base_path ~message_id:"102"
-        ~record_attention:(fun ~content -> attention := content :: !attention) text in
+    let record_attention (message : Inbox.message) =
+      attention := message.content :: !attention;
+      Ok message
+    in
+    let admit text = try_retain_passive ~base_path ~message_id:"102" ~record_attention text in
     check bool "the unavailable database cannot confirm admission" true
       (Result.is_error (admit "original payload"));
     check bool "a duplicate cannot confirm it either" true
@@ -1332,6 +1363,8 @@ let () =
         ; test_case "failed batches resume without losing or duplicating payloads" `Quick
             test_failed_batches_resume_without_losing_or_duplicating_payloads
         ; test_case "purge invalidates an unstored admission" `Quick test_purge_invalidates_an_unstored_admission
+        ; test_case "passive retention requires the original attention" `Quick
+            test_passive_requires_original_attention
         ; test_case "admission retries after storage recovers" `Quick test_admission_retries_after_storage_recovers
         ; test_case "passive receipt survives process exit" `Quick
             test_passive_receipt_survives_process_exit

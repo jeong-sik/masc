@@ -2,6 +2,9 @@ From MascLaneHostProgress Require Import LaneHostProgressLaws.
 
 Print Assumptions only_requested_can_start.
 Print Assumptions actions_wait_for_the_walk.
+Print Assumptions no_second_start_during_a_walk.
+Print Assumptions sampling_does_not_publish_per_answer.
+Print Assumptions sampling_drains_owed_walks_before_reading.
 Print Assumptions requests_coalesce.
 Print Assumptions an_accepted_result_can_publish.
 Print Assumptions observing_consumes_the_signal_once.

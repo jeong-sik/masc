@@ -9,7 +9,9 @@
     The owner takes a decision and installs its successor before yielding.
     [again] records a request for one more walk. [dirty] records the need
     to read rows again, including a result received during publication.
-    These obligations are independent. *)
+    These obligations are independent. A [Batching] walk may cause model
+    calls on observation, directly or via a dependent. Its owner waits for
+    it and coalesces reads across consecutive walks. *)
 
 From Stdlib Require Import Bool List.
 
@@ -17,11 +19,13 @@ Inductive state :=
   | Quiet
   | Requested
   | Walking (again dirty : bool)
+  | Batching (again : bool)
   | Finishing (again : bool)
   | Retired.
 
 Inductive event :=
   | Request
+  | Begin_walk (batch : bool)
   | Accepted
   | Walk_ended
   | Retire.
@@ -33,17 +37,24 @@ Definition advance (s : state) (e : event) : state :=
       | Quiet => Requested
       | Requested => Requested
       | Walking _ dirty => Walking true dirty
+      | Batching _ => Batching true
       | Finishing _ => Finishing true
       | Retired => Retired
+      end
+  | Begin_walk batch =>
+      match s with
+      | Requested => if batch then Batching false else Walking false false
+      | Quiet | Walking _ _ | Batching _ | Finishing _ | Retired => s
       end
   | Accepted =>
       match s with
       | Walking again _ => Walking again true
-      | Quiet | Requested | Finishing _ | Retired => s
+      | Quiet | Requested | Batching _ | Finishing _ | Retired => s
       end
   | Walk_ended =>
       match s with
       | Walking again _ => Finishing again
+      | Batching again => if again then Requested else Quiet
       | Quiet | Requested | Finishing _ | Retired => s
       end
   | Retire => Retired
@@ -55,32 +66,47 @@ Definition advance (s : state) (e : event) : state :=
 Inductive decision :=
   | Wait
   | Act
-  | Start (next : state)
+  | Start
   | Publish (next : state).
 
 Definition take (s : state) (queued : bool) : decision :=
   match s with
   | Quiet => if queued then Act else Wait
-  | Requested => if queued then Act else Start (Walking false false)
+  | Requested => if queued then Act else Start
   | Walking again dirty =>
       if dirty then Publish (Walking again false) else Wait
+  | Batching _ => Wait
   | Finishing again => Publish (if again then Requested else Quiet)
   | Retired => Wait
   end.
 
-Theorem only_requested_can_start : forall s queued next,
-  take s queued = Start next ->
-  s = Requested /\ queued = false /\ next = Walking false false.
+Theorem only_requested_can_start : forall s queued,
+  take s queued = Start <-> s = Requested /\ queued = false.
 Proof.
-  intros [| |a d|a|] q n; destruct q; try destruct d;
-    cbn; intros H; inversion H; auto.
+  intros [| |a d|a|a|] q; destruct q; try destruct d; cbn; intuition discriminate.
 Qed.
 
 Theorem actions_wait_for_the_walk : forall s queued,
   take s queued = Act <-> queued = true /\ (s = Quiet \/ s = Requested).
 Proof.
-  intros [| |a d|a|] q; destruct q; try destruct d; cbn; intuition discriminate.
+  intros [| |a d|a|a|] q; destruct q; try destruct d; cbn; intuition discriminate.
 Qed.
+
+Theorem no_second_start_during_a_walk : forall batch queued,
+  take (advance (advance Requested (Begin_walk batch)) Request) queued = Wait.
+Proof. destruct batch; reflexivity. Qed.
+
+Theorem sampling_does_not_publish_per_answer : forall again queued,
+  advance Requested (Begin_walk true) = Batching false /\
+  advance (Batching again) Accepted = Batching again /\
+  take (advance (Batching again) Accepted) queued = Wait.
+Proof. repeat split; reflexivity. Qed.
+
+Theorem sampling_drains_owed_walks_before_reading :
+  take (advance (Batching true) Walk_ended) false = Start /\
+  take (advance (Batching true) Walk_ended) true = Act /\
+  advance (Batching false) Walk_ended = Quiet.
+Proof. repeat split; reflexivity. Qed.
 
 Theorem requests_coalesce : forall s,
   advance (advance s Request) Request = advance s Request.
@@ -113,7 +139,7 @@ Proof. reflexivity. Qed.
 Definition owed (s : state) : Prop :=
   match s with
   | Walking _ true | Finishing _ => True
-  | Quiet | Requested | Walking _ false | Retired => False
+  | Quiet | Requested | Walking _ false | Batching _ | Retired => False
   end.
 
 Lemma owed_preserved : forall events s,
@@ -126,6 +152,7 @@ Proof.
     + destruct s; exact pending.
     + destruct s; cbn in *; tauto.
     + destruct s; cbn in *; tauto.
+    + destruct s; cbn in *; tauto.
     + exfalso. apply live. left. reflexivity.
 Qed.
 
@@ -136,7 +163,7 @@ Theorem a_live_accepted_result_stays_visible : forall events again dirty queued,
 Proof.
   intros events a d q live.
   pose proof (owed_preserved events (advance (Walking a d) Accepted) live I) as due.
-  destruct (fold_left advance events (advance (Walking a d) Accepted)) as [| |b c|b|];
+  destruct (fold_left advance events (advance (Walking a d) Accepted)) as [| |b c|b|b|];
     try destruct c; cbn in *; try contradiction; eauto.
 Qed.
 

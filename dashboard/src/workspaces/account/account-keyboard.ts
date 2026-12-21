@@ -20,9 +20,9 @@ import {
   type KeyEvent,
   isDismissEscape,
   isEditableTarget,
-  isImeComposing,
   isUnmodifiedKeyDown,
 } from '../../lib/keyboard'
+import { useShortcutSearchInput } from '../../lib/shortcut-search'
 
 const COMPOSITE_WIDGET_SELECTOR = [
   '[role="combobox"]',
@@ -99,22 +99,7 @@ export function useAccountSlashSearchFocus(
   inputRef: RefObject<HTMLInputElement | null>,
   enabled = true,
 ): void {
-  useEffect(() => {
-    if (!enabled) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isImeComposing(event)) return
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-      if (event.key !== '/') return
-      if (isBlockedContext(event.target)) return
-      const input = inputRef.current
-      if (!input || input.disabled) return
-      event.preventDefault()
-      input.focus()
-      input.select()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [inputRef, enabled])
+  useShortcutSearchInput(inputRef, enabled, { ignoreTargetSelector: COMPOSITE_WIDGET_SELECTOR })
 }
 
 export interface UseAccountListNavOptions {

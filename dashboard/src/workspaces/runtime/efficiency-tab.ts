@@ -26,7 +26,8 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react'
-import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape } from '../../lib/keyboard'
+import { listNavDelta as sharedListNavDelta } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import {
   RelayEnvironmentProvider,
@@ -194,26 +195,9 @@ export function humanCacheEntryStateLabel(state: CacheEntryState): string {
 
 type KeeperQuickFilter = 'all' | 'errors' | 'spend'
 
-const KBD_INTERACTIVE_ENTER_SELECTOR =
-  'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'
-const KBD_NAV_CONTAINER_SELECTOR =
-  '[role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], [role="dialog"], dialog[open], [aria-modal="true"]'
-
 function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
-  if (event.defaultPrevented || isImeComposing(event)) return null
-  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null
-  if (isEditableTarget(event.target)) return null
-  if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) {
-    return null
-  }
-  if (event.target instanceof Element && event.target.closest(KBD_NAV_CONTAINER_SELECTOR)) return null
-  if (event.code === 'KeyJ' || event.key === 'j' || event.key === 'ArrowDown') return 1
-  if (event.code === 'KeyK' || event.key === 'k' || event.key === 'ArrowUp') return -1
-  if (event.key === 'Enter') {
-    if (event.target instanceof Element && event.target.closest(KBD_INTERACTIVE_ENTER_SELECTOR)) return null
-    return 'enter'
-  }
-  return null
+  const action = sharedListNavDelta(event)
+  return action === 'home' || action === 'end' ? null : action
 }
 
 function cacheEntryRowKey(

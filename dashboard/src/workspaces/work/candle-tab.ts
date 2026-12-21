@@ -39,7 +39,8 @@ import { noticeNamesFor } from '../../core/observer-notice'
 import { observedAbsent, observedValue, resourceCache } from '../../core/resource-cache'
 import { apiMutate } from '../../core/transport'
 import { formatRelativeTime } from '../../lib/format-time'
-import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { isImeComposing } from '../../lib/keyboard'
+import { listNavDelta as sharedListNavDelta } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { keeperPath } from '../../routes/paths'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -60,26 +61,9 @@ import {
   type WorkspaceViewProps,
 } from './types'
 
-const KBD_INTERACTIVE_ENTER_SELECTOR =
-  'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'
-const KBD_NAV_CONTAINER_SELECTOR =
-  '[role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], [role="dialog"], dialog[open], [aria-modal="true"]'
-
 function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
-  if (event.defaultPrevented || isImeComposing(event)) return null
-  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null
-  if (isEditableTarget(event.target)) return null
-  if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) {
-    return null
-  }
-  if (event.target instanceof Element && event.target.closest(KBD_NAV_CONTAINER_SELECTOR)) return null
-  if (event.code === 'KeyJ' || event.key === 'j' || event.key === 'ArrowDown') return 1
-  if (event.code === 'KeyK' || event.key === 'k' || event.key === 'ArrowUp') return -1
-  if (event.key === 'Enter') {
-    if (event.target instanceof Element && event.target.closest(KBD_INTERACTIVE_ENTER_SELECTOR)) return null
-    return 'enter'
-  }
-  return null
+  const action = sharedListNavDelta(event)
+  return action === 'home' || action === 'end' ? null : action
 }
 
 export function humanPolicyConfigLabel(cfg: string): string {

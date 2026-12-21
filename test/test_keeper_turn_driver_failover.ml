@@ -9082,6 +9082,52 @@ let test_probe_retry_after ?(during_attempt = ignore) ~refusal ~expect_wait () =
   run Driver.Not_composed [other] false
 ;;
 
+let test_preflight_limit_keeps_runtime_retry () =
+  let primary = "shared_a.test_model" and other = "other.test_model" in
+  let check_wait later =
+    with_quota_lane_rests_reset (fun () ->
+      let now = Unix.gettimeofday () in
+      let operation_id = Keeper_operation_id.of_string "kmsg-model-preflight" |> Result.get_ok in
+      let deferred = ref [] and attempted = ref [] in
+      let retry_deferral =
+        collecting_deferral
+          (Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry })
+          deferred
+      in
+      List.iter (fun id ->
+        Runtime_quota_window.note_exhausted
+          ~scope:(Option.get (Runtime.quota_scope_of_runtime_id id))
+          ~source:Payment_refused ~resets_at:(now +. 300.)) later;
+      let refusal = Agent_core.Error.Provider (Llm_provider.Error.RateLimit
+        { provider = "acp"; retry_after = Some 60.; detail = "model group spent" }) in
+      let result =
+        Driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+          ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
+          ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+          ~composed_request_of:(fun ~attempt:_ -> Driver.Not_composed)
+          ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
+            attempted := runtime_id :: !attempted;
+            attempt_rejected_before_dispatch refusal)
+          (primary :: later)
+      in
+      Alcotest.(check bool) "the preflight did not answer the turn" true (result = Error refusal);
+      Alcotest.(check (list string)) "only the callable candidate" [primary] !attempted;
+      match !deferred with
+      | [lane] ->
+        Alcotest.(check string) "earliest release" primary lane.Driver.next_runtime_id;
+        Alcotest.(check (list string)) "retain the resting sibling" later lane.later_runtime_ids;
+        (match Masc.Keeper_direct_runtime_continuation.For_testing.retry_start ~now lane with
+         | After_path_rest at ->
+           Alcotest.(check bool) "keep the preflight's release" true
+             (at >= now +. 60. && at <= Unix.gettimeofday () +. 60.)
+         | _ -> Alcotest.fail "expected a dated retry")
+      | _ -> Alcotest.fail "resume the checkpoint exactly once")
+  in
+  check_wait [];
+  check_wait [other]
+;;
+
 let test_probe_concurrent_release ~refusal () =
   (* A sibling learns the provider's reset after admission, while the
      probe is in flight. The refusal itself gives no retry time. *)
@@ -12766,6 +12812,8 @@ let () =
           Alcotest.test_case "a probe's dated 429 preserves the pending checkpoint" `Quick
             (test_probe_retry_after ~expect_wait:true ~refusal:(Agent_core.Error.Api
                (Agent_core.Retry.RateLimited { retry_after = Some 60.; message = "limit" })));
+          Alcotest.test_case "a dated preflight refusal keeps an unsent retry" `Quick
+            test_preflight_limit_keeps_runtime_retry;
           Alcotest.test_case "a probe wait can elapse while its failure is reported" `Quick
             test_probe_wait_expires_while_reporting;
           Alcotest.test_case "an unsent final candidate keeps earlier and waiting-rest waits" `Quick

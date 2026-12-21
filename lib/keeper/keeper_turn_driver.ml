@@ -1563,6 +1563,14 @@ let attempt_runtime_candidates
                }
            , Scope_probe_only ) ->
            probe_release retry_after
+         | ( Route.Retry_after_observed
+               { retry_class = Route.Rate_limited; retry_after = Some delay }
+           , Not_composed )
+           when dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch ->
+           (* A dated preflight refusal left the pending input unsent.
+              Not_composed alone does not prove that the host was never called. *)
+           Option.bind (Route.usable_retry_after (Some delay))
+             (fun seconds -> probe_release (Some seconds))
          | Route.Rotate_now _, Scope_probe_only
            when Keeper_scope_probe.refused_without_reason error ->
            probe_release None
@@ -3798,8 +3806,18 @@ let run_named
         in
         let run_acp () =
           let request = account_request walk_owner ~runtime_id:attempt_runtime_id in
+          let admission =
+            let* host =
+              Keeper_turn_account.authorize_host request (Runtime_account_access.Acp_client config.driver)
+            in
+            let* () =
+              Runtime_acp_admission.check_quota ~now:(Time_compat.now ())
+                ~scope:(Runtime_instance.quota_scope_of_runtime runtime) config
+            in
+            Ok host
+          in
           match
-            ( Keeper_turn_account.authorize_host request (Runtime_account_access.Acp_client config.driver)
+            ( admission
             , Keeper_turn_driver_try_provider.input_limit_of_runtime (Some runtime) )
           with
           | Error error, (Some _ | None) ->

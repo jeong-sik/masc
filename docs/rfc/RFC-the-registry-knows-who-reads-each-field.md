@@ -84,6 +84,7 @@ usage_url = "https://app.graphql-hive.com/usage"
 usage_interval_seconds = 60
 usage_buffer_records = 50000
 usage_buffer_bytes = 67108864
+usage_client_max_bytes = 256
 usage_timeout_seconds = 10
 cdn_url = "https://cdn.graphql-hive.com/artifacts/v1"
 cdn_timeout_seconds = 5
@@ -102,7 +103,8 @@ cdn_missing_entries = 1024
 | `usage_url` | 3 | usage API 주소. target 을 뒤에 붙인다. 3b 가 이 키를 읽기에 더하고 검사한다. 그 전에는 3층 키가 다 있어도 3층이 켜지지 않는다 |
 | `usage_interval_seconds` | 3 | 보내기 주기 |
 | `usage_buffer_records` | 3 | 버퍼 크기(기록 수) |
-| `usage_buffer_bytes` | 3 | 버퍼가 붙잡는 글의 상한(바이트). 요청은 제 문서·operation 이름·값이 있는 변수 이름의 길이로, 정리한 기록은 제 operation 과 맵 항목의 크기로 센다. 기록 여럿이 나눠 가진 맵 항목도 기록마다 센다 |
+| `usage_buffer_bytes` | 3 | 버퍼가 붙잡는 글의 상한(바이트). 요청은 제 문서·operation 이름·값이 있는 변수 이름·클라이언트 이름과 버전의 길이로, 정리한 기록은 제 operation 과 맵 항목의 크기로 센다. 기록 여럿이 나눠 가진 맵 항목도 기록마다 센다 |
+| `usage_client_max_bytes` | 3 | 기록이 받는 클라이언트 이름과 버전 각각의 최대 길이(바이트). source identity(최대 90바이트)보다 커야 masc 의 클라이언트가 이름을 남긴다 |
 | `usage_timeout_seconds` | 3 | 보내기 timeout |
 | `cdn_url` | 4 의 CDN 찾기 | CDN 주소. target 을 뒤에 붙인다. 4b 가 이 키를 읽기에 더하고 검사한다. 그 전에는 CDN 찾기가 켜지지 않는다 |
 | `cdn_timeout_seconds` | 4 의 CDN 찾기 | CDN 에서 문서를 받는 timeout |
@@ -184,7 +186,7 @@ cdn_missing_entries = 1024
 | `timestamp` | 응답 본문을 정한 시각(밀리초) |
 | `execution.duration` | 파싱부터 응답 본문을 정할 때까지(나노초) |
 | `execution.ok`, `errorsTotal` | 응답 `errors` 가 없는지, 그 개수. Hive 는 `errorsTotal` 을 65535 까지 받아서, 넘으면 65535 로 보낸다 |
-| `metadata.client` | 헤더 `x-graphql-client-name` 또는 `graphql-client-name`, 버전도 같은 꼴. 이름과 버전이 다 있을 때만 넣는다(참조 구현 `usage.js:437-445`, Hive JSON Schema 가 둘 다 요구) |
+| `metadata.client` | 헤더 `x-graphql-client-name` 또는 `graphql-client-name`, 버전도 같은 꼴. 이름과 버전이 다 있을 때만 넣는다(참조 구현 `usage.js:437-445`, Hive JSON Schema 가 둘 다 요구). 둘 중 하나라도 `usage_client_max_bytes` 보다 길거나, UTF-8 이 아니거나, 제어 문자(0x00~0x1F, 0x7F)가 있으면 둘 다 넣지 않는다. 헤더는 요청마다 오는 남의 글이라서, 버퍼에 붙잡히는 크기를 운영자 값으로 묶는다 |
 | `persistedDocumentHash` | 4층 뒤. 요청의 document id(§3.5 의 `masc-dashboard~<묶음 해시>~<문서 해시>`) |
 
 `handle_query_http` 는 지금 헤더와 document id 를 모른다. 라우트가 그 둘을 인자로 넘긴다.
@@ -218,8 +220,8 @@ cdn_missing_entries = 1024
 세부 규칙:
 
 - **켜기.** `target` 과 3층 키 다섯이 다 있고 맞으며, `hive_usage` 기록이 있을 때만 모은다. 없으면 버퍼를 만들지 않는다.
-- **설정.** `usage_url`, `usage_interval_seconds`, `usage_buffer_records`, `usage_buffer_bytes`, `usage_timeout_seconds` 다(§3.1 의 규칙). 버퍼는 기록 수와 글 바이트 둘 다로 묶는다. 파싱한 문서는 글의 여러 배를 차지하므로 버퍼에 넣지 않는다. 정리한 기록은 좌표가 붙어 원문보다 크므로 제 크기로 다시 센다. 맵 항목은 같은 모양의 기록이 나눠 갖지만 기록마다 세므로, 센 값은 실제보다 클 수 있고 작지는 않다. 그래서 요청 본문 한도(`[transport] max_body_bytes`)에 닿는 문서가 이어 와도 버퍼가 드는 글은 바이트 상한을 넘지 않는다. 넘치면 가장 오래된 기록부터 버리고 「버퍼 참」에 센다. 버퍼 크기는 운영자가 정한다. 첫 값은 어림이고, 3b 가 잰 하루 operation 수로 다시 정한다.
-- **모으기.** 응답을 정한 뒤 요청이 이미 가진 것(문서 글, operation 이름, 값이 있는 변수 이름, 시각, 걸린 시간, 오류 수)만 버퍼에 넣는다. 글을 다시 파싱해 좌표를 세고 정규화하고 키를 만드는 일은 보내기 fiber 가 주기마다 한다. 그래서 응답은 사용량 계산을 기다리지 않는다. 문서 글은 다음 주기까지 버퍼에 남는다. 버퍼가 차면 가장 오래된 기록을 버리고 「버퍼 참」 수에 센다. 오래된 기록부터 버려서, 보내기가 오래 멈춰도 다시 보낼 때는 최근 기록이 남아 있다. Hive 는 `timestamp` 가 요금제의 보존 기간 안이어야 받는다(문서에 기간은 없다). 오래 멈춘 뒤 보낸 기록은 200 의 `rejected` 로 셀 수 있고, 따로 장치를 두지 않는다.
+- **설정.** `usage_url`, `usage_interval_seconds`, `usage_buffer_records`, `usage_buffer_bytes`, `usage_client_max_bytes`, `usage_timeout_seconds` 다(§3.1 의 규칙). 버퍼는 기록 수와 글 바이트 둘 다로 묶는다. 파싱한 문서는 글의 여러 배를 차지하므로 버퍼에 넣지 않는다. 정리한 기록은 좌표가 붙어 원문보다 크므로 제 크기로 다시 센다. 맵 항목은 같은 모양의 기록이 나눠 갖지만 기록마다 세므로, 센 값은 실제보다 클 수 있고 작지는 않다. 그래서 요청 본문 한도(`[transport] max_body_bytes`)에 닿는 문서가 이어 와도 버퍼가 드는 글은 바이트 상한을 넘지 않는다. 넘치면 가장 오래된 기록부터 버리고 「버퍼 참」에 센다. 버퍼 크기는 운영자가 정한다. 첫 값은 어림이고, 3b 가 잰 하루 operation 수로 다시 정한다.
+- **모으기.** 응답을 정한 뒤 요청이 이미 가진 것(문서 글, operation 이름, 값이 있는 변수 이름, 클라이언트 이름과 버전, 시각, 걸린 시간, 오류 수)만 버퍼에 넣는다. 글을 다시 파싱해 좌표를 세고 정규화하고 키를 만드는 일은 보내기 fiber 가 주기마다 한다. 그래서 응답은 사용량 계산을 기다리지 않는다. 문서 글은 다음 주기까지 버퍼에 남는다. 버퍼가 차면 가장 오래된 기록을 버리고 「버퍼 참」 수에 센다. 오래된 기록부터 버려서, 보내기가 오래 멈춰도 다시 보낼 때는 최근 기록이 남아 있다. Hive 는 `timestamp` 가 요금제의 보존 기간 안이어야 받는다(문서에 기간은 없다). 오래 멈춘 뒤 보낸 기록은 200 의 `rejected` 로 셀 수 있고, 따로 장치를 두지 않는다.
 - **보내기.** 보내기 fiber 가 주기마다 버퍼에서 오래된 기록부터 꺼내 묶음을 만들고, 그 묶음을 들고 보낸다. 묶음은 Hive 의 한도(15 MB)보다 작게 자른다.
   - 200 이면 그 묶음을 버린다. 본문은 `{ id, operations: { accepted, rejected } }` 다(Hive usage 문서, 2026-12-21). 닫힌 record 로 읽어 `accepted` 는 보낸 수에, `rejected` 는 「Hive 거절」 수에 세고 계속 보낸다. 문서는 거절 까닭을 적지 않는다.
     - 본문이 이 꼴이 아니거나 `accepted + rejected` 가 묶음의 기록 수와 다르면 묶음은 버리되(Hive 는 받았다) 그 기록 수를 「결과 모름」에 센다. 응답은 「마지막 실패」에 두고 「마지막 성공」은 바꾸지 않는다. 그리고 멈춘다.

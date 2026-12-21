@@ -11,6 +11,7 @@
     usage_interval_seconds = 60
     usage_buffer_records = 50000
     usage_buffer_bytes = 67108864
+    usage_client_max_bytes = 256
     usage_timeout_seconds = 10
     cdn_timeout_seconds = 5
     cdn_found_entries = 256
@@ -61,6 +62,7 @@ type key =
   | Usage_interval_seconds
   | Usage_buffer_records
   | Usage_buffer_bytes
+  | Usage_client_max_bytes
   | Usage_timeout_seconds
   | Cdn_timeout_seconds
   | Cdn_found_entries
@@ -104,9 +106,13 @@ type usage =
   ; buffer_records : int
   ; buffer_bytes : int
       (** The most bytes of text the usage buffer holds. A request counts the
-          length of its document, operation name and set variable names; once
-          it is made into a record, the size of its operation and map entry.
-          Records that share an entry each count it. *)
+          length of its document, operation name and set variable names, and
+          of its client name and version; once it is made into a record, the
+          size of its operation and map entry. Records that share an entry
+          each count it. *)
+  ; client_max_bytes : int
+      (** The longest client name, and the longest client version, a record
+          keeps; a longer one leaves the record without a client. *)
   ; send_timeout_seconds : int
   }
 

@@ -600,6 +600,7 @@ let settings_text ?(drop = "") () =
     ; "usage_interval_seconds", "60"
     ; "usage_buffer_records", "50000"
     ; "usage_buffer_bytes", "67108864"
+    ; "usage_client_max_bytes", "256"
     ; "usage_timeout_seconds", "10"
     ; "cdn_timeout_seconds", "5"
     ; "cdn_found_entries", "256"
@@ -633,6 +634,7 @@ let test_enabled () =
     ; "usage_interval_seconds"
     ; "usage_buffer_records"
     ; "usage_buffer_bytes"
+    ; "usage_client_max_bytes"
     ; "usage_timeout_seconds"
     ];
   let zero =
@@ -746,12 +748,13 @@ let test_add_does_not_wait_on_a_send () =
 ;;
 
 (* The reference's header order: the x- name first, then the plain one; a
-   client only with both. *)
+   client only with both. Each value is at most the bound, valid UTF-8, and
+   without a control byte, or there is no client. *)
 let test_client_of_headers () =
   let read headers =
     Option.map
       (fun { Report.name; version } -> name, version)
-      (Report.client_of_headers (fun name -> List.assoc_opt name headers))
+      (Report.client_of_headers ~max_bytes:8 (fun name -> List.assoc_opt name headers))
   in
   let check label expected headers =
     Alcotest.(check (option (pair string string))) label expected (read headers)
@@ -770,7 +773,20 @@ let test_client_of_headers () =
     [ "x-graphql-client-name", "tui"; "graphql-client-version", "1" ];
   check "name only" None [ "x-graphql-client-name", "tui" ];
   check "version only" None [ "graphql-client-version", "1" ];
-  check "none" None []
+  check "none" None [];
+  let with_version version = [ "x-graphql-client-name", "tui"; "x-graphql-client-version", version ] in
+  let with_name name = [ "x-graphql-client-name", name; "x-graphql-client-version", "1" ] in
+  check "at the bound" (Some ("tui", "12345678")) (with_version "12345678");
+  check "over the bound" None (with_version "123456789");
+  check "a name over the bound" None (with_name "123456789");
+  check "NUL" None (with_version "1\0002");
+  check "a control byte in the name" None (with_name "t\nui");
+  check "DEL" None (with_version "1\127");
+  check "invalid UTF-8" None (with_name "\xff");
+  check "UTF-8 is kept" (Some ("\xed\x95\x9c", "1")) (with_name "\xed\x95\x9c");
+  (* The first header present decides; a bad one does not fall back. *)
+  check "a bad x- value is not replaced by the plain one" None
+    [ "x-graphql-client-name", "t\001"; "graphql-client-name", "tui"; "graphql-client-version", "1" ]
 ;;
 
 let failure_name = function
@@ -844,7 +860,11 @@ let test_report_shape () =
       (Option.map
          (fun entry ->
            Report.record entry ~timestamp_ms:3 ~duration_ns:5 ~errors_total:2
-             ~client:(Some { Report.name = "masc-dashboard"; version = "abc" }))
+             ~client:
+               (Report.client_of_headers ~max_bytes:32 (function
+                  | "x-graphql-client-name" -> Some "masc-dashboard"
+                  | "x-graphql-client-version" -> Some "abc"
+                  | _ -> None)))
          (Report.entry ~request_operation_name:None ~document ~coordinates:[ "Query.ping"; "Query.x" ]))
   in
   let body = Report.body [ record 1; record 2; other ] in

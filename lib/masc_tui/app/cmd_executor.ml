@@ -2234,7 +2234,9 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_runtime_accounts
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_provider_usage_windows)
+                   ~decode:
+                     (Wire_runtime.decode_provider_usage_windows_at
+                        ~now_unix:(Eio.Time.now t.clock)))
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_runtime_resolved ->

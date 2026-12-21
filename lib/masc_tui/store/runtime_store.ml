@@ -1502,10 +1502,9 @@ let valid_now_unix = function
   | Some _ | None -> None
 
 let is_window_reset_elapsed ~now_unix (w : Wire_runtime.usage_window) =
-  match (now_unix, w.resets_at_unix) with
-  | Some now, Some r when Float.is_finite r && r > 0.0 ->
-      Float.compare r now <= 0 && Float.compare w.observed_at_unix r < 0
-  | Some _, Some _ | Some _, None | None, _ -> false
+  match now_unix with
+  | Some now -> Wire_runtime.is_window_reset_elapsed ~now_unix:now w
+  | None -> false
 
 let is_window_spent_at ~now_unix (w : Wire_runtime.usage_window) =
   let raw_spent =

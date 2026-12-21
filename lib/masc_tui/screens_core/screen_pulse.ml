@@ -2670,11 +2670,9 @@ let pulse_window_short_label = function
           Grapheme.truncate_to_width ~max_width:6 (String.trim raw))
 
 let pulse_is_window_stale ~now_unix (w : Wire_runtime.usage_window) =
-  match (now_unix, w.resets_at_unix) with
-  | Some now, Some rst when Float.is_finite rst && rst > 0.0 ->
-      Float.compare rst now <= 0
-      && Float.compare w.observed_at_unix rst < 0
-  | Some _, Some _ | Some _, None | None, _ -> false
+  match now_unix with
+  | Some now -> Wire_runtime.is_window_reset_elapsed ~now_unix:now w
+  | None -> false
 
 let pulse_runtime_metric ~lang ~now_unix ~(rt : Runtime_store.t)
     (acct : Wire_runtime.account_usage) =

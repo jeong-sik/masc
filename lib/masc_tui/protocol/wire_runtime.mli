@@ -218,7 +218,12 @@ val spent_gating_windows :
 (** Spent limits affecting the entire account. Each Antigravity group must
     have a spent limit. Reports without groups retain the all-windows rule. *)
 
-val classify_account_cost_state : account_usage_state -> Format_val.cost_state
+val is_window_reset_elapsed : now_unix:float -> usage_window -> bool
+(** [true] when a window states a finite reset time that has already passed
+    relative to [now_unix] and the observation was taken before that reset. *)
+
+val classify_account_cost_state :
+  ?now_unix:float -> account_usage_state -> Format_val.cost_state
 (** Classify account billing/quota state strictly into {!Format_val.cost_state}:
     - An explicit gating [Util_usd] cap reached ([used >= limit]) maps to
       [Exhausted_zero] (["$0 Exhausted"]).
@@ -240,6 +245,12 @@ val decode_provider_usage_windows :
 (** Decode the answer of {!runtime_accounts_path}. An enum value or a union
     member this client does not know is an error, and so is an answer with no
     [runtimeAccounts]. *)
+
+val decode_provider_usage_windows_at :
+  now_unix:float -> Yojson.Safe.t -> (provider_usage_windows, string) result
+(** Like {!decode_provider_usage_windows}, passing [now_unix] to
+    {!classify_account_cost_state} so windows whose reset has already elapsed
+    do not keep reporting stale exhaustion. *)
 
 type keeper_cost_row = {
   keeper_name : string;

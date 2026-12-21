@@ -94,8 +94,20 @@ let find_non_empty_str fields key =
   | Some (`String s) when String.trim s <> "" -> Some (String.trim s)
   | Some _ | None -> None
 
+let is_incorporate_tool tool_name =
+  match Candle_exchange_mcp.tool_of_string tool_name with
+  | Some Candle_exchange_mcp.Incorporate -> true
+  | Some
+      ( Candle_exchange_mcp.Fund_wallet
+      | Candle_exchange_mcp.Order_place
+      | Candle_exchange_mcp.Order_cancel
+      | Candle_exchange_mcp.Dividend_distribute
+      | Candle_exchange_mcp.Governance_check
+      | Candle_exchange_mcp.Exchange_snapshot )
+  | None -> false
+
 let track_corp_from_args known_corps ~tool_name (args : Yojson.Safe.t) =
-  if not (String.equal tool_name "masc_corp_incorporate") then known_corps
+  if not (is_incorporate_tool tool_name) then known_corps
   else
     match args with
     | `Assoc fields ->
@@ -124,7 +136,7 @@ let req_json_field fields key =
 (* This simulation has no director directory. A committed incorporation by
    its authenticated founder is the only recorded director affiliation. *)
 let founded_corp ~actor ~tool_name = function
-  | `Assoc fields when String.equal tool_name "masc_corp_incorporate"
+  | `Assoc fields when is_incorporate_tool tool_name
                        && find_non_empty_str fields "founder_id" = Some actor ->
       find_non_empty_str fields "symbol"
   | _ -> None
@@ -198,9 +210,11 @@ let load_synced_locked ~base_path =
         in
         replay (Candle_exchange.empty, []) 0 1)
 
-let is_read_only_corp_tool = function
-  | "masc_corp_governance_check" | "masc_corp_exchange_snapshot" -> true
-  | _ -> false
+let is_read_only_corp_tool tool_name =
+  Option.fold
+    ~none:false
+    ~some:Candle_exchange_mcp.is_read_only
+    (Candle_exchange_mcp.tool_of_string tool_name)
 
 let resolve_projection_role ~agent_name ~exchange ~corps ~receipts request =
   let param = Server_utils.query_param request in
@@ -453,9 +467,7 @@ let add_routes router =
                reqd
                (`Assoc [ ("ok", `Bool false); ("error", `String detail) ])
          | Ok bundle ->
-             let bundle_json =
-               Yojson.Safe.from_string (World_pack.encode_bundle_json bundle)
-             in
+             let bundle_json = World_pack.bundle_to_yojson bundle in
              Server_auth.respond_json_value_with_cors
                ~status:`OK
                request

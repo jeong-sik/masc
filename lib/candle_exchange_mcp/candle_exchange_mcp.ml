@@ -1,13 +1,41 @@
-let tool_names =
+type tool =
+  | Fund_wallet
+  | Incorporate
+  | Order_place
+  | Order_cancel
+  | Dividend_distribute
+  | Governance_check
+  | Exchange_snapshot
+
+let all_tools =
   [
-    "masc_corp_fund_wallet";
-    "masc_corp_incorporate";
-    "masc_corp_order_place";
-    "masc_corp_order_cancel";
-    "masc_corp_dividend_distribute";
-    "masc_corp_governance_check";
-    "masc_corp_exchange_snapshot";
+    Fund_wallet;
+    Incorporate;
+    Order_place;
+    Order_cancel;
+    Dividend_distribute;
+    Governance_check;
+    Exchange_snapshot;
   ]
+
+let tool_to_string = function
+  | Fund_wallet -> "masc_corp_fund_wallet"
+  | Incorporate -> "masc_corp_incorporate"
+  | Order_place -> "masc_corp_order_place"
+  | Order_cancel -> "masc_corp_order_cancel"
+  | Dividend_distribute -> "masc_corp_dividend_distribute"
+  | Governance_check -> "masc_corp_governance_check"
+  | Exchange_snapshot -> "masc_corp_exchange_snapshot"
+
+let tool_of_string name =
+  List.find_opt (fun t -> String.equal (tool_to_string t) name) all_tools
+
+let is_read_only = function
+  | Governance_check | Exchange_snapshot -> true
+  | Fund_wallet | Incorporate | Order_place | Order_cancel | Dividend_distribute ->
+      false
+
+let tool_names = List.map tool_to_string all_tools
 
 let get_assoc = function
   | `Assoc fields -> Ok fields
@@ -79,8 +107,8 @@ let escrowed_milli_for_actor ex ~corp_id ~actor_id =
 let dispatch_tool ex ~tool_name ~args =
   let ( let* ) = Result.bind in
   let* fields = get_assoc args in
-  match tool_name with
-  | "masc_corp_fund_wallet" ->
+  match tool_of_string tool_name with
+  | Some Fund_wallet ->
       let* actor_id = req_string fields "actor_id" in
       let* amount_mc = req_z fields "amount_mc" in
       let* ex' =
@@ -102,7 +130,7 @@ let dispatch_tool ex ~tool_name ~args =
               ("available_mc", `String (Z.to_string avail));
               ("escrowed_mc", `String (Z.to_string escrow));
             ] )
-  | "masc_corp_incorporate" ->
+  | Some Incorporate ->
       let* symbol = req_string fields "symbol" in
       let* founder_id = req_string fields "founder_id" in
       let* initial_capital_mc = req_z fields "initial_capital_mc" in
@@ -132,7 +160,7 @@ let dispatch_tool ex ~tool_name ~args =
                 ("treasury_mc", `String (Z.to_string initial_capital_mc));
                 ("quorum_bps", `Int quorum_bps);
               ] )
-  | "masc_corp_order_place" ->
+  | Some Order_place ->
       let* order_id = req_string fields "order_id" in
       let* actor_id = req_string fields "actor_id" in
       let* symbol = req_string fields "symbol" in
@@ -172,7 +200,7 @@ let dispatch_tool ex ~tool_name ~args =
               ("resting_qty", `String resting_qty);
               ("actor_escrowed_mc", `String (Z.to_string escrowed_mc));
             ] )
-  | "masc_corp_order_cancel" ->
+  | Some Order_cancel ->
       let* order_id = req_string fields "order_id" in
       let* ex' = map_ex_err (Candle_exchange.cancel_order ~order_id ex) in
       Ok
@@ -182,7 +210,7 @@ let dispatch_tool ex ~tool_name ~args =
               ("ok", `Bool true);
               ("cancelled_order_id", `String order_id);
             ] )
-  | "masc_corp_dividend_distribute" ->
+  | Some Dividend_distribute ->
       let* symbol = req_string fields "symbol" in
       let* total_payout_mc = req_z fields "total_payout_mc" in
       let* ex', payouts =
@@ -209,7 +237,7 @@ let dispatch_tool ex ~tool_name ~args =
               ("total_distributed_mc", `String (Z.to_string distributed));
               ("recipient_count", `Int (List.length payouts));
             ] )
-  | "masc_corp_governance_check" ->
+  | Some Governance_check ->
       let* symbol = req_string fields "symbol" in
       let* yes_votes_by_holder = parse_votes fields in
       let* corp = map_ex_err (Candle_exchange.get_corporation ~corp_id:symbol ex) in
@@ -232,7 +260,7 @@ let dispatch_tool ex ~tool_name ~args =
               ("required_bps", `Int quorum_bps);
               ("passed", `Bool passed);
             ] )
-  | "masc_corp_exchange_snapshot" ->
+  | Some Exchange_snapshot ->
       let* circulating = map_ex_err (Candle_exchange.verify_trial_balance ex) in
       let entries =
         Candle_exchange.journal_entries ex
@@ -247,7 +275,7 @@ let dispatch_tool ex ~tool_name ~args =
               ("journal_count", `Int (List.length entries));
               ("journal", `List entries);
             ] )
-  | unknown -> Error (Printf.sprintf "unknown corporate exchange tool %S" unknown)
+  | None -> Error (Printf.sprintf "unknown corporate exchange tool %S" tool_name)
 
 type telemetry_sample = {
   corporation_id : string;

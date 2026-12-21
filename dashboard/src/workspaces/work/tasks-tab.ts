@@ -72,7 +72,8 @@ import { TaskHistorySection } from './task-history-section'
 import { fetchTaskVerifications, type TaskVerificationReport } from './task-verifications-read'
 import { orderTasksForChip, TaskRejectionBadge, TaskStateAge } from './task-state-age'
 import { ROUTE, connectorTimelinePath, entityPath } from '../../routes/paths'
-import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { TASK_STATUS_COPY } from '../../lib/copy'
 
 interface TaskReadOwner {
@@ -373,6 +374,8 @@ export interface TasksTabProps extends WorkspaceViewProps {
 
 export function TasksTab(props: TasksTabProps) {
   const epoch = sessionEpoch.value
+  const rootRef = useRef<HTMLDivElement>(null)
+  useShortcutSearchTarget(rootRef)
   const routeViewParam = props.route.query.view
   const [chip, setChip] = useState<TaskFilterChip>(() => routedTaskFilter(routeViewParam) ?? 'active')
   const planningObs = resourceCache.observe<PlanningTasks>(planningKey).value
@@ -396,6 +399,16 @@ export function TasksTab(props: TasksTabProps) {
     if (named !== null) setChip(named)
   }, [routeViewParam])
   const [query, setQuery] = useState('')
+  const handleSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (!isDismissEscape(e)) return
+    if (query !== '') {
+      e.preventDefault()
+      e.stopPropagation()
+      setQuery('')
+    } else {
+      e.currentTarget.blur()
+    }
+  }
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(props.entityId ?? null)
 
   useEffect(() => {
@@ -873,6 +886,7 @@ export function TasksTab(props: TasksTabProps) {
             placeholder=${mobile ? 'Task 검색' : 'Task 제목, ID, 담당 Keeper, Goal ID 검색…'}
             value=${query}
             onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
+            onKeyDown=${handleSearchKeyDown}
             aria-label="Task 검색"
           />
           ${mobile && headButtons}
@@ -1059,6 +1073,18 @@ export function TasksTab(props: TasksTabProps) {
         event.preventDefault()
         const next = filteredTasks[currentIdx <= 0 ? 0 : currentIdx - 1]
         if (next) setSelectedTaskId(next.id)
+        return
+      }
+      if (event.key === 'Home') {
+        event.preventDefault()
+        const first = filteredTasks[0]
+        if (first) setSelectedTaskId(first.id)
+        return
+      }
+      if (event.key === 'End') {
+        event.preventDefault()
+        const last = filteredTasks[filteredTasks.length - 1]
+        if (last) setSelectedTaskId(last.id)
         return
       }
       if (event.key === 'Enter' && selectedTask
@@ -1470,16 +1496,18 @@ export function TasksTab(props: TasksTabProps) {
         : null
 
   return html`
-    <${MasterDetail}
-      splitId="work-tasks"
-      master=${masterPane}
-      detail=${detailPane}
-      hasSelection=${selectedTask !== null || unlistedTaskId !== null}
-      selectionKey=${selectedTaskId}
-      linkedKey=${props.entityId ?? null}
-      masterLabel="Task 목록"
-      detailLabel="Task 상세"
-      emptyDetail=${html`<div className="wk-detail-pad"><span className="dtable-absent">항목을 선택하세요.</span></div>`}
-    />
+    <div ref=${rootRef} className="wk-pane-grow">
+      <${MasterDetail}
+        splitId="work-tasks"
+        master=${masterPane}
+        detail=${detailPane}
+        hasSelection=${selectedTask !== null || unlistedTaskId !== null}
+        selectionKey=${selectedTaskId}
+        linkedKey=${props.entityId ?? null}
+        masterLabel="Task 목록"
+        detailLabel="Task 상세"
+        emptyDetail=${html`<div className="wk-detail-pad"><span className="dtable-absent">항목을 선택하세요.</span></div>`}
+      />
+    </div>
   `
 }

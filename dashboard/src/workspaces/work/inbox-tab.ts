@@ -10,7 +10,8 @@
  */
 
 import { html } from '../../lib/html'
-import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import {
   Fragment,
   useCallback,
@@ -19,6 +20,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type SyntheticEvent,
 } from 'react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
@@ -754,8 +756,110 @@ function canDecideInboxSource(_source: InboxSource, session: AuthSession): boole
   return canAccessAdmin(session)
 }
 
+function matchesSearchText(fields: readonly (string | null | undefined)[], normalizedSearch: string): boolean {
+  return fields.some((field) => field != null && field.toLowerCase().includes(normalizedSearch))
+}
+
+function inboxEntryMatchesSearch(entry: InboxEntry, normalizedSearch: string): boolean {
+  switch (entry.kind) {
+    case 'tool_approval':
+      return matchesSearchText([
+        entry.item.keeper,
+        entry.item.tool,
+        entry.item.approvalId,
+        entry.item.toolCallId,
+        entry.item.question,
+        entry.item.because,
+        entry.item.argsPreview,
+        'tool approval',
+        '도구 승인',
+      ], normalizedSearch)
+    case 'keeper_ask':
+      return matchesSearchText([
+        entry.item.keeper,
+        entry.item.askId,
+        entry.item.context,
+        'keeper ask',
+        '질문',
+        ...entry.item.questions.flatMap((q) => [
+          q.questionId,
+          q.header,
+          q.prompt,
+          q.freeTextHint,
+          ...q.choices.flatMap((c) => [c.label, c.description]),
+        ]),
+      ], normalizedSearch)
+    case 'channel_gate':
+      return matchesSearchText([
+        entry.item.id,
+        entry.item.keeper,
+        entry.item.toolName,
+        entry.item.taskId,
+        entry.item.goalId,
+        entry.item.summaryText,
+        entry.item.rationale,
+        entry.item.inputPreview,
+        gatePhaseLabel(entry.item.phase),
+        gateDispositionText(entry.item.disposition),
+        'channel gate',
+        ...entry.item.keyQuestions,
+      ], normalizedSearch)
+    case 'goal_confirmation':
+      return matchesSearchText([
+        entry.goal.id,
+        entry.goal.title,
+        entry.goal.measureText,
+        entry.goal.procedure,
+        'goal confirm',
+        '목표 완료 확인',
+        'verifier',
+      ], normalizedSearch)
+    case 'schedule_failure':
+      return matchesSearchText([
+        entry.item.scheduleId,
+        entry.item.scheduleInstanceId,
+        entry.item.attemptId,
+        entry.item.summary,
+        entry.item.target,
+        entry.item.error,
+        entry.item.failureLabel,
+        'schedule failure',
+        '예약 전달 실패',
+        'schedule_runner',
+      ], normalizedSearch)
+  }
+}
+
+function auditRowMatchesSearch(row: GateResolvedAuditRow, normalizedSearch: string): boolean {
+  return matchesSearchText([
+    row.id,
+    row.keeper,
+    row.toolName,
+    row.actor,
+    row.reason,
+    row.decision,
+    gateDecisionLabel(row.decision),
+    row.decisionSource,
+    decisionSourceBadge(row.decisionSource)?.label,
+  ], normalizedSearch)
+}
+
 export function InboxTab(props: WorkspaceViewProps) {
   const epoch = sessionEpoch.value
+  const inboxRootRef = useRef<HTMLDivElement>(null)
+  useShortcutSearchTarget(inboxRootRef)
+  const [searchQuery, setSearchQuery] = useState('')
+  const normalizedSearch = searchQuery.trim().toLowerCase()
+  const handleSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (!isDismissEscape(e)) return
+    if (searchQuery !== '') {
+      e.preventDefault()
+      e.stopPropagation()
+      setSearchQuery('')
+    } else {
+      e.currentTarget.blur()
+    }
+  }
   const session = authSession.value
   const canReadMember = canAccessMemberWorkspace(session)
   const canDecideAdmin = canAccessAdmin(session)
@@ -960,11 +1064,21 @@ export function InboxTab(props: WorkspaceViewProps) {
   }, [approvals, asks, gates, goals, scheduleFailures, gateReadAtMs])
   entryKeysRef.current = useMemo(() => new Set(entries.map((e) => e.key)), [entries])
 
-  const filteredEntries = useMemo(() => {
+  const baseEntries = useMemo(() => {
     if (filter === 'all') return entries
     if (filter === 'audit') return []
     return entries.filter((e) => e.kind === filter)
   }, [entries, filter])
+
+  const filteredEntries = useMemo(() => {
+    if (normalizedSearch === '') return baseEntries
+    return baseEntries.filter((e) => inboxEntryMatchesSearch(e, normalizedSearch))
+  }, [baseEntries, normalizedSearch])
+
+  const filteredAudit = useMemo(() => {
+    if (normalizedSearch === '') return audit
+    return audit.filter((r) => auditRowMatchesSearch(r, normalizedSearch))
+  }, [audit, normalizedSearch])
 
   useEffect(() => {
     // The linked item supplies its own selection until the reader returns to the list.
@@ -1454,6 +1568,11 @@ export function InboxTab(props: WorkspaceViewProps) {
     ? html`<div className="wk-notice wk-notice--err" role="alert">${feedback.message}</div>`
     : null
 
+  const mobile = isMobileViewport.value
+  const filterCountLabel = filter === 'audit'
+    ? `${filteredAudit.length} / ${audit.length}`
+    : `${filteredEntries.length} / ${baseEntries.length}`
+
   const chipsBar = html`
     <div className="wk-toolbar">
       <div className="wk-chips" role="group" aria-label="인박스 필터">
@@ -1464,8 +1583,25 @@ export function InboxTab(props: WorkspaceViewProps) {
         `)}
       </div>
       <div className="wk-toolbar-end">
+        <input
+          type="search"
+          data-shortcut-search="true"
+          data-testid="inbox-search"
+          className="wk-input wk-filter-search"
+          aria-label="인박스 검색"
+          placeholder=${mobile ? '인박스 검색' : 'Keeper · 도구 · 질문 · 목표 · 사유 검색…'}
+          value=${searchQuery}
+          onInput=${(e: SyntheticEvent) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
+          onKeyDown=${handleSearchKeyDown}
+          style=${mobile ? undefined : { maxWidth: '18rem' }}
+        />
+        ${normalizedSearch !== '' && html`
+          <span className="mono tnum" data-testid="inbox-filter-count" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', whiteSpace: 'nowrap' }}>
+            ${filterCountLabel}
+          </span>
+        `}
         ${decisionPill}
-        <${RefreshButton} onRefresh=${refreshVisibleSources} icon=${refreshIcon(isMobileViewport.value)} />
+        <${RefreshButton} onRefresh=${refreshVisibleSources} icon=${refreshIcon(mobile)} />
       </div>
     </div>
   `
@@ -1503,6 +1639,18 @@ export function InboxTab(props: WorkspaceViewProps) {
         if (next) pick(next)
         return
       }
+      if (event.key === 'Home') {
+        event.preventDefault()
+        const first = filteredEntries[0]
+        if (first) pick(first)
+        return
+      }
+      if (event.key === 'End') {
+        event.preventDefault()
+        const last = filteredEntries[filteredEntries.length - 1]
+        if (last) pick(last)
+        return
+      }
       if (event.key === 'Enter' && selectedEntry
         && !(event.target instanceof Element && event.target.closest('button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'))) {
         event.preventDefault()
@@ -1518,7 +1666,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       { label: 'Channel Gate 결정 이력', observation: gateObs, late: lateReads.channel_gate, problem: gate?.auditError },
     ])
     return html`
-      <div className="wk-scroll-body">
+      <div ref=${inboxRootRef} className="wk-scroll-body">
         ${chipsBar}
         ${decisionErrorNotice}
         <div className="wk-pane-head">
@@ -1533,12 +1681,14 @@ export function InboxTab(props: WorkspaceViewProps) {
         `}
         ${(shown.audit || audit.length > 0) && html`
           <${DataTable}
-            data=${audit}
+            data=${filteredAudit}
             columns=${auditColumns}
             initialSort=${{ id: 'resolvedAt', desc: true }}
             getRowId=${(r: GateResolvedAuditRow) => `${r.id}-${r.resolvedAt}`}
             caption="최근 24시간 HITL 결정 감사 로그"
-            emptyLabel=${gate?.auditPartial ? '조회된 범위에 결정 기록이 없습니다.' : '최근 24시간 내 처리된 결정 기록이 없습니다.'}
+            emptyLabel=${normalizedSearch !== '' && audit.length > 0
+              ? '검색 조건에 맞는 결정 기록이 없습니다.'
+              : gate?.auditPartial ? '조회된 범위에 결정 기록이 없습니다.' : '최근 24시간 내 처리된 결정 기록이 없습니다.'}
           />
         `}
       </div>
@@ -1555,7 +1705,6 @@ export function InboxTab(props: WorkspaceViewProps) {
     })),
   )
   // A phone names the list by its tab above; the sync state keeps a line only when it has one.
-  const mobile = isMobileViewport.value
   const queueCount = filterShown ? filteredEntries.length : '—'
   const syncSlot = html`
     <div className="wk-pane-status-slot" data-testid="inbox-queue-sync-slot">
@@ -1586,7 +1735,9 @@ export function InboxTab(props: WorkspaceViewProps) {
         keyboardNavigation=${true}
         getItemKey=${(e: InboxEntry) => e.key}
         empty=${filterShown
-          ? html`<div className="wk-detail-pad"><span className="dtable-absent">처리가 필요한 항목이 없습니다.</span></div>`
+          ? html`<div className="wk-detail-pad"><span className="dtable-absent">${normalizedSearch !== '' && baseEntries.length > 0
+              ? '검색 조건에 맞는 항목이 없습니다.'
+              : '처리가 필요한 항목이 없습니다.'}</span></div>`
           : null}
         renderItem=${(entry: InboxEntry) => {
           const badgeLabel = entry.kind === 'tool_approval'
@@ -2074,7 +2225,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     : null
 
   return html`
-    <div className="wk-inbox-shell">
+    <div ref=${inboxRootRef} className="wk-inbox-shell">
       ${chipsBar}
       ${accessNotice}
       ${gateAdminControls}

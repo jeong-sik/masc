@@ -1,5 +1,5 @@
 /** Work → 예약. The route owns the scope, the list owns its pagination. */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { signal } from '@preact/signals-react'
 import { pruneSchedules } from '../../api/dashboard-schedule'
 import { InlineSpinner } from '../../components/common/inline-spinner'
@@ -15,7 +15,8 @@ import { useLateRead } from '../../core/late-read'
 import { markViewSynced } from '../../core/observer'
 import { resourceCache, type FetchReason } from '../../core/resource-cache'
 import { html } from '../../lib/html'
-import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { routedScheduleScope, schedulesRoute, type ScheduleViewScope } from '../../routes/work-tasks-view'
 import type { WorkspaceViewProps } from '../types'
 import { ShellIcon } from '../../shell/icons'
@@ -48,6 +49,22 @@ function matches(row: Selection, selected: Selection): boolean {
   return row.scheduleId === selected.scheduleId && row.scheduleInstanceId === selected.scheduleInstanceId
 }
 
+function scheduleMatchesSearch(row: ScheduleRow, normalizedSearch: string): boolean {
+  const fields = [
+    row.summary,
+    row.scheduleId,
+    row.scheduleInstanceId,
+    row.keeperName,
+    row.target,
+    row.message,
+    scheduleRepeatLabel(row),
+    scheduleStatus(row.status)[0],
+    runStatus(row.lastWake, row.queueStatus)[0],
+    row.lastWake?.error,
+  ]
+  return fields.some((field) => field != null && field.toLowerCase().includes(normalizedSearch))
+}
+
 export function SchedulesTab({ onNavigate, route }: WorkspaceViewProps) {
   const { entityId, query } = route
   const scope = routedScheduleScope(query)
@@ -73,6 +90,20 @@ function ScheduleLedger({ scope, link, onNavigate }: {
 }) {
   const epoch = sessionEpoch.value
   const lateWrite = lateScheduleWrites.value
+  const rootRef = useRef<HTMLDivElement>(null)
+  useShortcutSearchTarget(rootRef)
+  const [searchQuery, setSearchQuery] = useState('')
+  const normalizedSearch = searchQuery.trim().toLowerCase()
+  const handleSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (!isDismissEscape(e)) return
+    if (searchQuery !== '') {
+      e.preventDefault()
+      e.stopPropagation()
+      setSearchQuery('')
+    } else {
+      e.currentTarget.blur()
+    }
+  }
   const schedulePayloadRef = useRef<HTMLDivElement>(null)
   const { activeOnly: schedulesActiveOnly, keeper: scheduleKeeper } = scope
   const [scheduleCursors, setScheduleCursors] = useState<readonly (string | null)[]>([null])
@@ -144,6 +175,9 @@ function ScheduleLedger({ scope, link, onNavigate }: {
   // The linked instance may be on a later page. A missing or replaced
   // instance must never select the first row or another run with the same ID.
   const rows = schedules?.state === 'available' ? schedules.rows : []
+  const filteredRows = normalizedSearch === ''
+    ? rows
+    : rows.filter((s) => scheduleMatchesSearch(s, normalizedSearch))
   const selectedSchedule = selection ? rows.find(row => matches(row, selection)) ?? null : rows[0] ?? null
   const target = selection ?? selectedSchedule
   // A newly inserted first row must not take over the detail being read.
@@ -331,6 +365,22 @@ function ScheduleLedger({ scope, link, onNavigate }: {
             <option value="">모든 대상</option>
             ${[...keeperTargets].sort().map(name => html`<option key=${name} value=${name}>${name}</option>`)}
           </select>
+          <input
+            type="search"
+            data-shortcut-search="true"
+            data-testid="schedules-search"
+            className="wk-input wk-filter-search"
+            aria-label="예약 검색"
+            placeholder=${mobile ? '예약 검색' : '예약 제목 · ID · 대상 · 주기 · 상태 검색…'}
+            value=${searchQuery}
+            onInput=${(e: SyntheticEvent) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
+            onKeyDown=${handleSearchKeyDown}
+          />
+          ${normalizedSearch !== '' && html`
+            <span className="mono tnum" data-testid="schedules-filter-count" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', whiteSpace: 'nowrap' }}>
+              ${filteredRows.length} / ${rows.length}
+            </span>
+          `}
           ${mobile && headButtons}
         </div>
         ${mobile && syncSlot}
@@ -350,21 +400,23 @@ function ScheduleLedger({ scope, link, onNavigate }: {
         <${VirtualList}
           scrollParent=${isPhoneOnItsSide.value}
           key=${scheduleUrl}
-          items=${schedules.rows}
+          items=${filteredRows}
           estimateSize=${104}
           height="100%"
           ariaLabel="예약 자동화 목록"
           keyboardNavigation=${true}
           getItemKey=${scheduleKey}
           empty=${schedulesCurrent
-            ? html`<div className="wk-detail-pad"><span className="dtable-absent">${schedules.totalCount > 0
-                ? '이 페이지에 표시할 예약이 없습니다. 이전 페이지를 확인해 주세요.'
-                : schedulesActiveOnly ? '활성 예약이 없습니다.' : '기록된 예약 이력이 없습니다.'}</span></div>`
+            ? html`<div className="wk-detail-pad"><span className="dtable-absent">${normalizedSearch !== '' && rows.length > 0 && filteredRows.length === 0
+                ? '검색 조건에 맞는 예약이 없습니다.'
+                : schedules.totalCount > 0
+                  ? '이 페이지에 표시할 예약이 없습니다. 이전 페이지를 확인해 주세요.'
+                  : schedulesActiveOnly ? '활성 예약이 없습니다.' : '기록된 예약 이력이 없습니다.'}</span></div>`
             : null}
           renderItem=${(s: ScheduleRow, index: number) => {
             const at = s.nextDueAt ?? s.dueAt
             const day = scheduleDate(at)
-            const previous = schedules.rows[index - 1]
+            const previous = filteredRows[index - 1]
             const previousDay = scheduleDate(previous?.nextDueAt ?? previous?.dueAt ?? null)
             const repeat = scheduleRepeatLabel(s)
             return html`
@@ -412,27 +464,38 @@ function ScheduleLedger({ scope, link, onNavigate }: {
     </div>
   `
 
-  const scheduleRows = schedules?.state === 'available' ? schedules.rows : []
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isImeComposing(event)) return
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
       if (isEditableTarget(event.target)) return
       if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
-      if (scheduleRows.length === 0) return
+      if (filteredRows.length === 0) return
 
-      const currentIdx = selectedSchedule ? scheduleRows.findIndex((s) => matches(s, selectedSchedule)) : -1
+      const currentIdx = selectedSchedule ? filteredRows.findIndex((s) => matches(s, selectedSchedule)) : -1
       const inList = event.target instanceof Element && Boolean(event.target.closest('.vlist'))
       if (event.code === 'KeyJ' || (!inList && event.key === 'ArrowDown')) {
         event.preventDefault()
-        const next = scheduleRows[Math.min(scheduleRows.length - 1, currentIdx + 1)]
+        const next = filteredRows[Math.min(filteredRows.length - 1, currentIdx + 1)]
         if (next) select({ scheduleId: next.scheduleId, scheduleInstanceId: next.scheduleInstanceId })
         return
       }
       if (event.code === 'KeyK' || (!inList && event.key === 'ArrowUp')) {
         event.preventDefault()
-        const next = scheduleRows[currentIdx <= 0 ? 0 : currentIdx - 1]
+        const next = filteredRows[currentIdx <= 0 ? 0 : currentIdx - 1]
         if (next) select({ scheduleId: next.scheduleId, scheduleInstanceId: next.scheduleInstanceId })
+        return
+      }
+      if (event.key === 'Home') {
+        event.preventDefault()
+        const first = filteredRows[0]
+        if (first) select({ scheduleId: first.scheduleId, scheduleInstanceId: first.scheduleInstanceId })
+        return
+      }
+      if (event.key === 'End') {
+        event.preventDefault()
+        const last = filteredRows[filteredRows.length - 1]
+        if (last) select({ scheduleId: last.scheduleId, scheduleInstanceId: last.scheduleInstanceId })
         return
       }
       if (event.key === 'Enter' && selectedSchedule
@@ -443,7 +506,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [scheduleRows, selectedSchedule, select])
+  }, [filteredRows, selectedSchedule, select])
 
   const scheduleViewRow = scheduleDetail?.request ?? selectedSchedule
   const actionsDisabled = busyAction !== null || !schedulesCurrent || !scheduleDetailCurrent || !detailInstance
@@ -507,24 +570,26 @@ function ScheduleLedger({ scope, link, onNavigate }: {
       `
 
   return html`
-    ${scheduleDialog
-      && ((scheduleDialog.kind === 'delete' || scheduleDialog.kind === 'prune') ? canPruneSchedules : canWriteSchedules)
-      && html`
-      <${ScheduleActionDialog} dialog=${scheduleDialog} keepers=${[...keeperTargets].sort()}
-        defaultKeeper=${scheduleKeeper} busy=${busyAction !== null} error=${scheduleActionError}
-        onSubmit=${handleScheduleAction} onClose=${() => setScheduleDialog(null)} />
-    `}
-    <${MasterDetail}
-      splitId="work-schedules"
-      className="wk-schedule-split"
-      master=${masterPane}
-      detail=${detailPane}
-      hasSelection=${target !== null}
-      selectionKey=${detailInstance ?? detailId}
-      linkedKey=${link?.scheduleInstanceId ?? null}
-      masterLabel="예약 목록"
-      detailLabel="예약 상세"
-      emptyDetail=${html`<div className="wk-detail-pad"><span className="dtable-absent">항목을 선택하세요.</span></div>`}
-    />
+    <div ref=${rootRef} className="wk-pane-grow">
+      ${scheduleDialog
+        && ((scheduleDialog.kind === 'delete' || scheduleDialog.kind === 'prune') ? canPruneSchedules : canWriteSchedules)
+        && html`
+        <${ScheduleActionDialog} dialog=${scheduleDialog} keepers=${[...keeperTargets].sort()}
+          defaultKeeper=${scheduleKeeper} busy=${busyAction !== null} error=${scheduleActionError}
+          onSubmit=${handleScheduleAction} onClose=${() => setScheduleDialog(null)} />
+      `}
+      <${MasterDetail}
+        splitId="work-schedules"
+        className="wk-schedule-split"
+        master=${masterPane}
+        detail=${detailPane}
+        hasSelection=${target !== null}
+        selectionKey=${detailInstance ?? detailId}
+        linkedKey=${link?.scheduleInstanceId ?? null}
+        masterLabel="예약 목록"
+        detailLabel="예약 상세"
+        emptyDetail=${html`<div className="wk-detail-pad"><span className="dtable-absent">항목을 선택하세요.</span></div>`}
+      />
+    </div>
   `
 }

@@ -1744,6 +1744,18 @@ class MultipleSelection(unittest.TestCase):
     def test_model_labels_cannot_inject_terminal_escape_sequences(self):
         self.assertNotIn('\x1b', SETUP.terminal_text('model\x1b[2J'))
 
+    def test_existing_client_without_tools_cannot_be_recreated_as_tool_enabled(self):
+        for choice in ('codex', 'claude_code'):
+            with self.subTest(choice=choice):
+                row = dict(id='custom.alpha', model='alpha', max_context=8192,
+                           reasoning_effort='high', tools=False)
+                source = dict(choice=choice, command='client', rows=[row])
+                model, = SETUP.merge_model_suggestions(source, [], [])
+                with patch.object(SETUP, 'render') as render:
+                    with self.assertRaises(SETUP.SetupError):
+                        SETUP.resolve_model_spec(source, model, 1)
+                    render.assert_not_called()
+
     def test_distinct_existing_bindings_for_same_model_remain_selectable(self):
         source = dict(choice='openai_compatible', endpoint='http://localhost:8080/v1', api_key_env='', rows=[
             dict(id='provider.small', model='same-model', max_context=8192, tools=True),

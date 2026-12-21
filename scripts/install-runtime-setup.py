@@ -1505,6 +1505,8 @@ def resolve_model_spec(source, model, timeout, binary=None, base_path=None):
     # model/tool capability is verified before it can become the workspace default.
     if existing and existing.get('tools') is True and choice != 'ollama':
         return existing['id'], None
+    if existing and existing.get('tools') is False and choice in OFFICIAL_CLIENTS:
+        raise SetupError('This binding has tool support disabled. Choose a tool-enabled model.')
     if source.get('credential_kind', 'none') not in ('none', 'env') and not source.get('credential_file'):
         raise SetupError('this connection uses a protected credential reference; select an existing tool-enabled model or add an environment-authenticated connection')
     if choice is None:

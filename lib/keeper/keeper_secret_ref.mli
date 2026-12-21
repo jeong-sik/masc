@@ -16,7 +16,8 @@ module One_password_ref : sig
   (** [op://vault/item/field] or [op://vault/item/section/field], each part
       letters, digits, ['-'], ['_'], ['.'] or spaces, with an optional
       [?key=value] query such as [?attribute=otp]. Anything else is an
-      [Error] that quotes the text: a reference names a place, not a value. *)
+      [Error] that never repeats the text: an operator may have pasted the
+      secret itself where its reference belongs. *)
 
   val to_string : t -> string
   val equal : t -> t -> bool
@@ -27,8 +28,8 @@ val refs_file_name : string
 val parse_refs_table :
   table:string -> file:string -> string -> ((string * One_password_ref.t) list, string) result
 (** The [[table]] of a references file, in file order; [file] names it in an
-    [Error]. Another table or a value that is not a reference is an [Error].
-    The caller checks the names. *)
+    [Error]. Another table or a value that is not a reference is an [Error]
+    that names the key, never the value. The caller checks the names. *)
 
 val parse_refs_file : string -> ((string * One_password_ref.t) list, string) result
 (** {!parse_refs_table} of the [[env]] table of a scope's [refs.toml]. *)

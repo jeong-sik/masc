@@ -81,6 +81,7 @@ let test_scope_classifies_all_added_root_entries () =
     ; Web_push_file.dir_name
     ; Common.connectors_dirname
     ; Common.cache_dirname
+    ; Masc.Install_secret_store.dirname
     ]
   in
   List.iter (fun name -> write (Filename.concat masc_dir name) "") files;

@@ -88,6 +88,8 @@ let test_target_refusals () =
     [ {|target = "acme/project/production"|}
     ; {|target = "0b6c0a4e8f0e4f7a9d1c3e2b1a0f9c8d"|}
     ; {|target = "0b6c0a4e-8f0e-4f7a-9d1c-3e2b1a0f9c8g"|}
+      (* 36 characters, all hex or '-', four hyphens, each one place off *)
+    ; {|target = "0b6c0a4e8-f0e4-f7a9-d1c3-e2b1a0f9c8d"|}
     ; {|target = " 0b6c0a4e-8f0e-4f7a-9d1c-3e2b1a0f9c8d"|}
     ; {|target = ""|}
     ; "target = 1"

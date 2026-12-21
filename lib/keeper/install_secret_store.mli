@@ -28,6 +28,10 @@
       scope's references are read ({!Keeper_secret_ref}). A changed value in
       1Password is read at the next start.
 
+    {b A value} is visible ASCII, ['!'] through ['~'], because it goes into
+    an HTTP header. A space, a line break, a control character or a byte past
+    ASCII refuses the record. No refusal repeats the value.
+
     No environment variable is read. *)
 
 type record =
@@ -67,15 +71,16 @@ type read =
       { record : record
       ; place : string
       }
-      (** No file and no reference, or a value that is blank. *)
+      (** No file and no reference, or an empty value. *)
   | Read_failed of
       { record : record
       ; place : string
       ; reason : string
       }
       (** The file or [refs.toml] could not be read or is refused, the record
-          is both a file and a reference, or its reference was not read or
-          failed. *)
+          is both a file and a reference, its reference was not read or
+          failed, or its value is not visible ASCII. [reason] names the file
+          or the reference, never the value. *)
 
 val read : base_path:string -> record -> read
 (** The record now. A [Local] record is read from disk on each call. A
@@ -88,8 +93,9 @@ val read_refs_at_start :
   (Keeper_secret_ref.read_summary, string) result
 (** Reads every reference of [refs.toml] once with [op read], as
     {!Keeper_secret_ref.read_scopes} does for Keeper scopes. The server calls
-    it when it starts. [Error] when [refs.toml] does not load; then no record
-    with a reference reads. *)
+    it when it starts. A record that also has a file is not read: {!read}
+    refuses it whatever op answers. [Error] when [refs.toml] does not load;
+    then no record with a reference reads. *)
 
 val redaction_files : base_path:string -> string list
 (** The [Local] record files, for the output redaction of every Keeper. The

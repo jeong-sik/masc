@@ -51,9 +51,10 @@ let with_putenv name value f =
 let keeper = "keeper-a"
 let token = "test-token-0123456789"
 
-(* The fake op answers [value-for-<last part>] and fails for a field named
-   [fail]. It writes the reference, the token it saw and a variable the
-   server holds but must not pass on. *)
+(* The fake op answers [value-for-<last part>], nothing for a field named
+   [empty], a value with a space for [spaced], and fails for [fail]. It
+   writes the reference, the token it saw and a variable the server holds
+   but must not pass on. *)
 let fake_op ~dir =
   let calls = Filename.concat dir "calls" in
   let op = Filename.concat dir "op" in
@@ -64,6 +65,8 @@ let fake_op ~dir =
         case \"$3\" in\n\
         */fail) echo '[ERROR] could not read secret' >&2; exit 1;;\n\
         */echo-token) echo \"[ERROR] rejected token $OP_SERVICE_ACCOUNT_TOKEN\" >&2; exit 1;;\n\
+        */empty) ;;\n\
+        */spaced) printf 'pasted value';;\n\
         *) printf 'value-for-%%s' \"${3##*/}\";;\n\
         esac\n"
        (Filename.quote calls));
@@ -131,7 +134,13 @@ let test_parse_refs_file () =
   in
   refused "[files]\nA = \"op://v/i/f\"\n";
   refused (refs "A = 1\n");
-  refused (refs "A = \"plain value\"\n")
+  refused (refs "A = \"plain value\"\n");
+  (* A secret pasted where its reference belongs is named by its key only. *)
+  match Ref.parse_refs_file (refs "PASTED = \"pasted-secret-0123456789\"\n") with
+  | Ok _ -> fail "a value that is not a reference must be refused"
+  | Error reason ->
+    check bool "names the key" true (contains ~sub:"PASTED" reason);
+    check bool "never repeats the value" false (contains ~sub:"pasted-secret-0123456789" reason)
 ;;
 
 let test_read_once_then_never_on_prepare () =
@@ -303,7 +312,7 @@ let test_bad_refs_file_is_reported_and_refuses () =
   check (list string) "the scope is reported" [ scope ]
     (List.map (fun e -> e.Projection.scope_root) errors);
   check int "op never ran" 0 (List.length (lines calls));
-  refused_with ~sub:"only an [env] table" (entries ~base_path)
+  refused_with ~sub:"only the [env] table" (entries ~base_path)
 ;;
 
 let test_env_write_over_a_reference_is_refused () =
@@ -410,6 +419,39 @@ let test_store_local_record () =
   | None -> fail "a record others can read must be refused"
 ;;
 
+(* A value goes into an HTTP header in layer 1b. After one final newline,
+   anything but visible ASCII is refused, and the reason never repeats it. *)
+let test_store_value_must_be_visible_ascii () =
+  let base_path = temp_dir "install-store-" in
+  List.iter
+    (fun content ->
+       write_record ~base_path Store.Hive_usage content;
+       match failed_reason (Store.read ~base_path Store.Hive_usage) with
+       | Some reason -> check bool (String.escaped content ^ " is not repeated") false (contains ~sub:"pasted" reason)
+       | None -> fail (String.escaped content ^ " must be refused"))
+    [ "pasted value\n"; "pasted\tvalue"; "pasted-value\n\n"; "pasted-value\r\r\n"; "pasted-v\xc3\xa4lue"; " \n" ];
+  write_record ~base_path Store.Hive_usage "pasted-value\r\n";
+  match Store.read ~base_path Store.Hive_usage with
+  | Store.Value { value; source = Store.Local _ } -> check string "one final CRLF is not the value" "pasted-value" value
+  | Store.Value { source = Store.One_password _; value = _ } | Store.Not_configured _ | Store.Read_failed _ ->
+    fail "expected the file's value"
+;;
+
+let test_store_refuses_linked_records () =
+  let base_path = temp_dir "install-store-" in
+  let outside = temp_dir "install-store-target-" in
+  let target = Filename.concat outside "token" in
+  write_file target "linked-token-0123";
+  ensure_dir (Store.place ~base_path);
+  Unix.symlink target (Store.record_path ~base_path Store.Hive_registry);
+  check bool "a symlink is refused" true
+    (Option.is_some (failed_reason (Store.read ~base_path Store.Hive_registry)));
+  write_record ~base_path Store.Hive_cdn "cdn-key-0123";
+  Unix.link (Store.record_path ~base_path Store.Hive_cdn) (Filename.concat (Store.place ~base_path) "cdn-copy");
+  check bool "a file with a second link is refused" true
+    (Option.is_some (failed_reason (Store.read ~base_path Store.Hive_cdn)))
+;;
+
 let test_store_refuses_a_file_and_a_reference () =
   let base_path = temp_dir "install-store-" in
   write_record ~base_path Store.Hive_usage "usage-token-0123";
@@ -453,47 +495,109 @@ let test_store_reference_is_read_once_and_masked () =
   check bool "the file's value is masked" false (contains ~sub:"usage-file-token-0123" shown)
 ;;
 
-(* RFC §3: no host path a Keeper guest mounts covers the store, and the store
-   covers none of them. The Docker argv is checked end to end in
-   test_keeper_sandbox_docker_route; these are the host paths a microVM guest
-   mounts: the config root, the shim and its config, the GitHub identity. *)
-let mount_sources args =
-  let rec loop acc = function
-    | ("-v" | "--volume") :: spec :: rest ->
-      (match String.index_opt spec ':' with
-       | Some i -> loop (String.sub spec 0 i :: acc) rest
-       | None -> loop acc rest)
-    | _ :: rest -> loop acc rest
-    | [] -> List.rev acc
-  in
-  loop [] args
+let test_store_bad_refs_file_reads_nothing_at_start () =
+  with_eio @@ fun () ->
+  let base_path, _scope, op, calls, token_file = setup () in
+  store_refs ~base_path "[records]\nhive_usage = \"pasted-value-0123\"\n";
+  with_settings ~op ~token_file @@ fun () ->
+  (match Store.read_refs_at_start ~base_path ~on_read:ignore with
+   | Ok _ -> fail "a refs.toml that does not load must be an Error"
+   | Error reason ->
+     check bool "names the key" true (contains ~sub:"hive_usage" reason);
+     check bool "never repeats the value" false (contains ~sub:"pasted-value-0123" reason));
+  check int "op never ran" 0 (List.length (lines calls))
 ;;
 
+(* Op answers nothing: the record is not configured. Op answers a space: the
+   record is refused. A record that also has a file: op is not run for it. *)
+let test_store_reference_edge_values () =
+  with_eio @@ fun () ->
+  let base_path, _scope, op, calls, token_file = setup () in
+  store_refs ~base_path
+    "[records]\n\
+     hive_registry = \"op://masc/hive/empty\"\n\
+     hive_cdn = \"op://masc/hive/spaced\"\n\
+     hive_usage = \"op://masc/hive/usage\"\n";
+  write_record ~base_path Store.Hive_usage "usage-file-token-0123\n";
+  with_settings ~op ~token_file @@ fun () ->
+  (match Store.read_refs_at_start ~base_path ~on_read:ignore with
+   | Ok summary -> check int "read" 2 summary.Ref.read
+   | Error reason -> fail reason);
+  check bool "op never ran for the record with a file" false
+    (List.exists (contains ~sub:"op://masc/hive/usage") (lines calls));
+  check (option string) "an empty value names the place" (Some (Store.place ~base_path))
+    (not_configured_place (Store.read ~base_path Store.Hive_registry));
+  (match failed_reason (Store.read ~base_path Store.Hive_cdn) with
+   | Some reason -> check bool "the value is not repeated" false (contains ~sub:"pasted" reason)
+   | None -> fail "a value with a space must be refused");
+  match failed_reason (Store.read ~base_path Store.Hive_usage) with
+  | Some reason -> check bool "says both" true (contains ~sub:"both" reason)
+  | None -> fail "a record held twice must be refused"
+;;
+
+(* RFC §3: no host path a microVM guest mounts covers the store, and the
+   store covers none of them. The mounts are the Apple boot plan the runtime
+   builds; the config mount and the identity folder are the two values its
+   caller passes in. The Docker argv is checked end to end in
+   test_keeper_sandbox_docker_route. *)
 let path_within ~dir path = String.equal path dir || String.starts_with ~prefix:(dir ^ "/") path
+
+let apple_guest_meta () : Keeper_meta_contract.keeper_meta =
+  match
+    Masc_test_deps.meta_of_json_fixture
+      (`Assoc [ "name", `String keeper; "trace_id", `String ("trace-" ^ keeper) ])
+  with
+  | Ok meta ->
+    { meta with
+      sandbox_profile = Keeper_types_profile_sandbox.Micro_vm
+    ; microvm_backend = Some Keeper_microvm_backend.Apple_container
+    ; sandbox_image = Some "base"
+    }
+  | Error reason -> fail reason
+;;
+
+let small_guest () =
+  match Keeper_microvm_guest_size.memory_of_string "2g", Keeper_microvm_guest_size.cpus_of_int 2 with
+  | Ok memory, Ok cpus -> { Keeper_microvm_guest_size.memory; cpus }
+  | Error detail, (Ok _ | Error _) | Ok _, Error detail -> fail detail
+;;
 
 let test_store_is_apart_from_microvm_mounts () =
   with_eio @@ fun () ->
   let base_path = temp_dir "install-store-" in
   ensure_dir (Config_dir_resolver.config_root_path_for_base_path ~base_path);
   let place = Store.place ~base_path in
-  let sources =
-    mount_sources
-      (Keeper_sandbox_runtime.docker_config_mount_args ~base_path ~container_root:"/workspace/keeper-a"
-       @ Keeper_sandbox_microvm.shim_mount_args
-           ~host_dir:(Config_dir_resolver.microvm_shim_dir ~base_path)
-           ~config_host_dir:
-             (Filename.concat (Config_dir_resolver.microvm_shim_config_dir ~base_path) "base"))
-    @ [ Keeper_microvm_github_identity.host_path ~base_path ~keeper_name:keeper
-          ~backend:Keeper_microvm_backend.Apple_container
-          ~network_mode:Keeper_types_profile_sandbox.Network_none
-      ]
+  let runtime =
+    Keeper_turn_sandbox_runtime_record.create ~config:(Workspace.default_config base_path)
+      ~meta:(apple_guest_meta ()) ~image:(Ok "fixture:image") ()
   in
-  check int "config, shim, shim config, identity" 4 (List.length sources);
-  List.iter
-    (fun source ->
-       check bool (source ^ " and the store are apart") false
-         (path_within ~dir:source place || path_within ~dir:place source))
-    sources
+  let plan =
+    Keeper_turn_sandbox_runtime_start_failure.requested_apple_plan runtime ~image:"fixture:image"
+      ~guest_size:(small_guest ())
+      ~identity_host_dir:
+        (Keeper_microvm_github_identity.host_path ~base_path ~keeper_name:keeper
+           ~backend:Keeper_microvm_backend.Apple_container ~network_mode:runtime.network_mode)
+      ~environment:[]
+      ~config_mount:
+        (Keeper_sandbox_runtime_setup.config_mount ~base_path ~container_root:runtime.container_root)
+      ~stable_labels:[]
+  in
+  match plan with
+  | Error failure -> fail (Keeper_turn_sandbox_runtime_start_failure.microvm_start_failure_message failure)
+  | Ok plan ->
+    let sources =
+      List.filter_map
+        (function
+          | Keeper_microvm_boot_plan.Host_dir { source; destination = _; read_only = _ } -> Some source
+          | Keeper_microvm_boot_plan.Named_volume _ | Keeper_microvm_boot_plan.Tmpfs _ -> None)
+        plan.Keeper_microvm_boot_plan.mounts
+    in
+    check int "config, identity, shim, shim config" 4 (List.length sources);
+    List.iter
+      (fun source ->
+         check bool (source ^ " and the store are apart") false
+           (path_within ~dir:source place || path_within ~dir:place source))
+      sources
 ;;
 
 let () =
@@ -534,10 +638,16 @@ let () =
       , [ test_case "an empty record names the place" `Quick
             test_store_empty_record_is_not_configured
         ; test_case "a file record" `Quick test_store_local_record
+        ; test_case "a value is visible ASCII" `Quick test_store_value_must_be_visible_ascii
+        ; test_case "a linked record is refused" `Quick test_store_refuses_linked_records
         ; test_case "a file and a reference are refused" `Quick
             test_store_refuses_a_file_and_a_reference
         ; test_case "a reference is read once and masked" `Quick
             test_store_reference_is_read_once_and_masked
+        ; test_case "a bad refs.toml reads nothing at start" `Quick
+            test_store_bad_refs_file_reads_nothing_at_start
+        ; test_case "empty, spaced and doubly held references" `Quick
+            test_store_reference_edge_values
         ; test_case "the place is apart from microVM mounts" `Quick
             test_store_is_apart_from_microvm_mounts
         ] )

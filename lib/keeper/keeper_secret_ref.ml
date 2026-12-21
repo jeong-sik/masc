@@ -29,12 +29,12 @@ module One_password_ref = struct
       | _ -> false)
   ;;
 
+  (* The text is not quoted: an operator who pastes the secret itself where
+     the reference belongs would otherwise see it in the start log. *)
   let parse text =
     let shape_error =
-      Printf.sprintf
-        "%S is not a 1Password reference; write op://vault/item/field or \
-         op://vault/item/section/field"
-        text
+      "not a 1Password reference; write op://vault/item/field or \
+       op://vault/item/section/field"
     in
     if not (String.starts_with ~prefix:scheme text)
     then Error shape_error
@@ -68,7 +68,9 @@ let parse_refs_table ~table ~file content =
   let entry (name, value) =
     match value with
     | Otoml.TomlString text ->
-      Result.map (fun reference -> name, reference) (One_password_ref.parse text)
+      (match One_password_ref.parse text with
+       | Ok reference -> Ok (name, reference)
+       | Error reason -> Error (Printf.sprintf "[%s] %s in %s is %s" table name file reason))
     | Otoml.TomlTable _ | Otoml.TomlInlineTable _ | Otoml.TomlArray _ | Otoml.TomlTableArray _
     | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
     | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ ->
@@ -85,7 +87,7 @@ let parse_refs_table ~table ~file content =
   | Error _ -> Error (Printf.sprintf "%s is not valid TOML" file)
   | Ok (Otoml.TomlTable top | Otoml.TomlInlineTable top) ->
     (match List.find_opt (fun (key, _) -> not (String.equal key table)) top with
-     | Some (key, _) -> Error (Printf.sprintf "%s holds only a [%s] table, not %S" file table key)
+     | Some (key, _) -> Error (Printf.sprintf "%s holds only the [%s] table, not %S" file table key)
      | None ->
        (match List.assoc_opt table top with
         | None -> Ok []

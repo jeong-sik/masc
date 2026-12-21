@@ -87,16 +87,33 @@ let load_refs ~base_path =
        typed [] refs)
 ;;
 
-let blank value = String.equal (String.trim value) ""
+(* Visible ASCII runs from '!' to '~'. A value goes into an HTTP header, where
+   a space, a line break, a control byte or a byte past ASCII would end the
+   header or break it. *)
+let first_visible = '!'
+let last_visible = '~'
+let visible_ascii c = Char.compare c first_visible >= 0 && Char.compare c last_visible <= 0
+
+(* [shown] names where the value came from. A reason never holds the value. *)
+let checked ~record ~place ~failed ~shown ~source value =
+  if String.equal value ""
+  then Not_configured { record; place }
+  else if String.for_all visible_ascii value
+  then Value { value; source }
+  else
+    failed
+      (Printf.sprintf
+         "%s holds a space, a line break, a control character or a byte past ASCII; a \
+          value is visible ASCII only"
+         shown)
+;;
 
 let local ~record ~place ~failed ~path ({ content; snapshot } : Fs_compat.owned_regular_file_contents) =
   if snapshot.Fs_compat.permissions land shared_permission_bits <> 0
   then failed (Printf.sprintf "%s may be read by other users; chmod 600 it" path)
-  else (
-    let value = Secret_text.strip_one_final_newline content in
-    if blank value
-    then Not_configured { record; place }
-    else Value { value; source = Local snapshot })
+  else
+    checked ~record ~place ~failed ~shown:path ~source:(Local snapshot)
+      (Secret_text.strip_one_final_newline content)
 ;;
 
 let reread_hint = "the masc server reads references when it starts"
@@ -104,8 +121,8 @@ let reread_hint = "the masc server reads references when it starts"
 let referenced ~record ~place ~failed reference =
   let shown = Keeper_secret_ref.One_password_ref.to_string reference in
   match Keeper_secret_ref.lookup ~root:place ~name:(record_name record) reference with
-  | Keeper_secret_ref.Value value when blank value -> Not_configured { record; place }
-  | Keeper_secret_ref.Value value -> Value { value; source = One_password reference }
+  | Keeper_secret_ref.Value value ->
+    checked ~record ~place ~failed ~shown ~source:(One_password reference) value
   | Keeper_secret_ref.Not_read ->
     failed (Printf.sprintf "%s has not been read; %s" shown reread_hint)
   | Keeper_secret_ref.Read_failed reason ->
@@ -132,14 +149,23 @@ let read ~base_path record =
      | Ok None, Some reference -> referenced ~record ~place ~failed reference)
 ;;
 
+(* [read] refuses a record whose file is there or is refused, whatever op
+   would answer, so op is not run for it. *)
+let file_absent ~base_path record =
+  match owned_read ~base_path (record_path ~base_path record) with
+  | Ok None -> true
+  | Ok (Some _) | Error _ -> false
+;;
+
 let read_refs_at_start ~base_path ~on_read =
   Result.map
     (fun refs ->
+       let readable = List.filter (fun (record, _) -> file_absent ~base_path record) refs in
        Keeper_secret_ref.read_scopes
          ~base_path
          ~secrets_dir:(Filename.concat (masc_dir ~base_path) Keeper_secret_projection.secrets_dirname)
          ~on_read
-         [ place ~base_path, List.map (fun (record, reference) -> record_name record, reference) refs ])
+         [ place ~base_path, List.map (fun (record, reference) -> record_name record, reference) readable ])
     (load_refs ~base_path)
 ;;
 

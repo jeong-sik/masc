@@ -61,12 +61,17 @@ export interface ChatFile {
   readonly bytes: number | null
 }
 
+/** Who wrote a shown message: the sender an inbound row names, the Keeper, or
+ * an operator who replied from the Dashboard on the Keeper's account. */
+export type ChatWriter = 'sender' | 'keeper' | 'operator'
+
 /** Who said what, read from the Keeper's own record with the page. `missing`:
  * the record no longer holds it. `withheld`: the record names another place.
  * `files` is present only where the record lists what was sent. */
 export type ChatMessage =
   | { readonly status: 'shown'; readonly author: string | null; readonly authorId: string | null
-      readonly text: string; readonly truncated: boolean; readonly files?: readonly ChatFile[] }
+      readonly text: string; readonly truncated: boolean; readonly writer: ChatWriter
+      readonly files?: readonly ChatFile[] }
   | { readonly status: 'missing' | 'withheld' }
 
 interface Common {
@@ -235,13 +240,15 @@ function decodeMessage(raw: unknown, service: Channel): ChatMessage {
   if (!isRecord(raw)) return invalid()
   if (raw.status === 'missing' || raw.status === 'withheld') return { status: raw.status }
   if (raw.status !== 'shown' || typeof raw.text !== 'string' || typeof raw.truncated !== 'boolean') return invalid()
+  const writer = raw.writer
+  if (writer !== 'sender' && writer !== 'keeper' && writer !== 'operator') return invalid()
   const name = sender(raw.author)
   const authorId = sender(raw.author_id)
   const plain = service === 'slack' ? slackText({ text: raw.text }, false).excerpt ?? raw.text : raw.text
   // A line break is a control character too: turn it into a space first.
   const line = sanitizeConnectorText(plain.replaceAll(colour, '').replaceAll(/\s+/g, ' ')).trim()
   const text = line.replaceAll(invisible, '') ? line : ''
-  return { status: 'shown', author: name ?? authorId, authorId, text, truncated: raw.truncated,
+  return { status: 'shown', author: name ?? authorId, authorId, text, truncated: raw.truncated, writer,
     ...decodeFiles(raw.attachments) }
 }
 

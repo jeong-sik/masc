@@ -165,7 +165,8 @@ export function receiptRow(receipt: Receipt): TimelineReceipt {
   const message = service !== 'webhook' && receipt.message?.status === 'shown' ? receipt.message : undefined
   const detailLabel = service === 'webhook' && receipt.detail ? ACTIVITY_DETAIL_LABELS[receipt.detail] : ''
   const search = [providerLabel, providerAliases[service], event && 'CloudEvents', event?.type, event?.source,
-    githubEvent && 'GitHub', githubEvent, keeper ?? '공용 워크스페이스', label, operation, message?.author, message?.text,
+    githubEvent && 'GitHub', githubEvent, keeper ?? '공용 워크스페이스', label, operation, message?.author,
+    message?.writer === 'operator' ? '운영자 operator' : undefined, message?.text,
     ...(message?.files ?? []).map(file => file.name),
     receiptStatus[state], detailLabel, direction === 'in' ? '수신 inbound' : '발신 outbound',
     service === 'webhook' ? receipt.installation : receipt.tenantId, http === null ? '' : 'HTTP ' + http]

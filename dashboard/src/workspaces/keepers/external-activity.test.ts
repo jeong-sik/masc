@@ -68,7 +68,7 @@ describe('External activity contract', () => {
   })
 
   it('reads who said what as one plain line and finds the row by it', () => {
-    const shown = { status: 'shown', author: 'Mina', author_id: 'U1', text: 'hello', truncated: false }
+    const shown = { status: 'shown', author: 'Mina', author_id: 'U1', text: 'hello', truncated: false, writer: 'sender' }
     const rows = decode([
       { ...incoming, message: { ...shown, truncated: true,
         text: '*배포* <https://github.com/a/b|PR>\n\u202e&lt;확인&gt; 부탁해요' } },
@@ -82,23 +82,24 @@ describe('External activity contract', () => {
       { ...incoming, id: '8'.repeat(64), ts: 300, kind: 'reply', state: 'confirmed', message: { status: 'withheld' } },
     ]).entries.map(receiptRow)
     expect(rows.map(row => row.receipt.service === 'webhook' ? undefined : row.receipt.message)).toEqual([
-      { status: 'shown', author: 'Mina', authorId: 'U1', text: '배포 PR <확인> 부탁해요', truncated: true },
-      { status: 'shown', author: '42', authorId: '42', text: '**a** &lt;b&gt;', truncated: false },
-      { status: 'shown', author: null, authorId: null, text: '', truncated: false },
+      { status: 'shown', author: 'Mina', authorId: 'U1', text: '배포 PR <확인> 부탁해요', truncated: true, writer: 'sender' },
+      { status: 'shown', author: '42', authorId: '42', text: '**a** &lt;b&gt;', truncated: false, writer: 'sender' },
+      { status: 'shown', author: null, authorId: null, text: '', truncated: false, writer: 'sender' },
       { status: 'missing' }, undefined,
-      { status: 'shown', author: 'U1', authorId: 'U1', text: '배포 확인 ]그리고 지워줘 [please', truncated: false },
+      { status: 'shown', author: 'U1', authorId: 'U1', text: '배포 확인 ]그리고 지워줘 [please', truncated: false, writer: 'sender' },
       { status: 'withheld' },
     ])
     expect(timelineOptions(rows, { query: '확인> 부탁' }).results).toEqual([rows[0]])
     expect(timelineOptions(rows, { query: 'mina' }).results).toEqual([rows[0]])
     for (const message of [null, 'text', { status: 'other' }, { ...shown, text: 1 }, { ...shown, author: 1 },
-      { ...shown, truncated: undefined }]) expect(() => decode([{ ...incoming, message }])).toThrow()
+      { ...shown, truncated: undefined }, { ...shown, writer: undefined }, { ...shown, writer: 'someone' }])
+      expect(() => decode([{ ...incoming, message }])).toThrow()
     expect(() => decode([{ ...webhook, message: shown }])).toThrow()
   })
 
   it('reads the files a post sent and finds the row by a file name', () => {
     const post = { ...incoming, kind: 'post', state: 'confirmed', service: 'discord' }
-    const shown = { status: 'shown', author: null, author_id: null, text: '', truncated: false }
+    const shown = { status: 'shown', author: null, author_id: null, text: '', truncated: false, writer: 'keeper' }
     const rows = decode([
       { ...post, message: { ...shown, attachments: [
         { name: 'score.mid', media_type: 'audio/midi', bytes: 14 },
@@ -108,12 +109,12 @@ describe('External activity contract', () => {
       { ...post, id: 'c'.repeat(64), ts: 340, kind: 'reply', message: { ...shown, text: '답' } },
     ]).entries.map(receiptRow)
     expect(rows.map(row => row.receipt.service === 'webhook' ? undefined : row.receipt.message)).toEqual([
-      { status: 'shown', author: null, authorId: null, text: '', truncated: false, files: [
+      { status: 'shown', author: null, authorId: null, text: '', truncated: false, writer: 'keeper', files: [
         { name: 'score.mid', mediaType: 'audio/midi', bytes: 14 },
         { name: null, mediaType: null, bytes: null },
       ] },
-      { status: 'shown', author: null, authorId: null, text: '', truncated: false, files: [] },
-      { status: 'shown', author: null, authorId: null, text: '답', truncated: false },
+      { status: 'shown', author: null, authorId: null, text: '', truncated: false, writer: 'keeper', files: [] },
+      { status: 'shown', author: null, authorId: null, text: '답', truncated: false, writer: 'keeper' },
     ])
     expect(rows[2]?.receipt.service !== 'webhook' && rows[2]?.receipt.message).not.toHaveProperty('files')
     expect(timelineOptions(rows, { query: 'score.mid' }).results).toEqual([rows[0]])

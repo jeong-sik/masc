@@ -254,6 +254,7 @@ let session =
 let return_label = function
   | T.Slack_link.Page -> "page"
   | T.Slack_link.Dashboard -> "dashboard"
+  | T.Slack_link.Keeper engine -> "keeper/" ^ Authz_types.Engine_name.to_string engine
 ;;
 
 let open_label = function
@@ -282,7 +283,10 @@ let a_link_opens_for_the_person_and_session_that_started_it () =
         Alcotest.(check string) "person" "person-a" (Authz_types.User_id.to_string taken.person);
         Alcotest.(check string) "session" "session-a" (Authz_types.Session_id.to_string taken.session);
         Alcotest.(check string) "return" (return_label return_to) (return_label taken.return_to))
-    [ T.Slack_link.Page; T.Slack_link.Dashboard ]
+    [ T.Slack_link.Page; T.Slack_link.Dashboard
+    ; T.Slack_link.Keeper (Result.get_ok (Authz_types.Engine_name.of_string "alpha"))
+    ; T.Slack_link.Keeper (Result.get_ok (Authz_types.Engine_name.of_string "beta"))
+    ]
 ;;
 
 let a_link_and_a_login_do_not_open_each_other () =

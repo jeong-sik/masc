@@ -1,5 +1,7 @@
 From MascLaneHostProgress Require Import LaneHostProgressLaws.
 
+Print Assumptions interim_rows_do_not_refresh_dependents.
+Print Assumptions only_the_last_walk_refreshes_dependents.
 Print Assumptions only_requested_can_start.
 Print Assumptions actions_wait_for_the_walk.
 Print Assumptions no_second_start_during_a_walk.

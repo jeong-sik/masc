@@ -68,3 +68,13 @@ let take s queued =
   | Batching _ -> Wait
   | Finishing again -> Publish (if again then Requested else Quiet)
   | Retired -> Wait
+
+(** val refresh_dependents : state -> bool **)
+
+let refresh_dependents = function
+| Quiet -> true
+| Requested -> false
+| Walking (_, _) -> false
+| Batching _ -> false
+| Finishing _ -> false
+| Retired -> false

@@ -23,3 +23,5 @@ type decision =
 | Publish of state
 
 val take : state -> bool -> decision
+
+val refresh_dependents : state -> bool

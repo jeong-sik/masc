@@ -9,9 +9,10 @@
     The owner takes a decision and installs its successor before yielding.
     [again] records a request for one more walk. [dirty] records the need
     to read rows again, including a result received during publication.
-    These obligations are independent. A [Batching] walk may cause model
-    calls on observation, directly or via a dependent. Its owner waits for
-    it and coalesces reads across consecutive walks. *)
+    These obligations are independent. A [Batching] walk may cause a model
+    call on observation. Its owner waits for it and coalesces reads across
+    consecutive walks. Connected readers can also sample. Intermediate
+    rows are visible to Patchbay without triggering automatic source reads. *)
 
 From Stdlib Require Import Bool List.
 
@@ -79,6 +80,25 @@ Definition take (s : state) (queued : bool) : decision :=
   | Finishing again => Publish (if again then Requested else Quiet)
   | Retired => Wait
   end.
+
+(** Consult the installed successor before starting the read. This choice
+    travels with the observation through persistence. An add-on can connect
+    while the binding is being written, even through another reader. *)
+Definition refresh_dependents (s : state) : bool :=
+  match s with
+  | Quiet => true
+  | Requested | Walking _ _ | Batching _ | Finishing _ | Retired => false
+  end.
+
+Theorem interim_rows_do_not_refresh_dependents : forall again dirty queued next,
+  take (advance (Walking again dirty) Accepted) queued = Publish next ->
+  refresh_dependents next = false.
+Proof. intros a d q s H. cbn in H. inversion H. reflexivity. Qed.
+
+Theorem only_the_last_walk_refreshes_dependents : forall again queued next,
+  take (Finishing again) queued = Publish next ->
+  refresh_dependents next = negb again.
+Proof. intros [] q s H; cbn in H; inversion H; reflexivity. Qed.
 
 Theorem only_requested_can_start : forall s queued,
   take s queued = Start <-> s = Requested /\ queued = false.

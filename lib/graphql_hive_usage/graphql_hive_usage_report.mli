@@ -16,33 +16,42 @@ type client =
   ; version : string
   }
 
+type entry
+(** A map entry: what a document read, under its key. *)
+
 type record
 (** One executed operation, ready to report. *)
 
-val record :
+val entry :
   request_operation_name:string option ->
   document:Graphql_parser.document ->
   coordinates:string list ->
-  timestamp_ms:int ->
-  duration_ns:int ->
-  errors_total:int ->
-  client:client option ->
-  record option
+  entry option
 (** [None] when [coordinates] is empty: Hive refuses a map entry without
     fields, and a valid operation selects at least one field.
 
     The map entry is {!Graphql_hive_normalize.document}, the operation name
     and [coordinates]. The name is the request's, else the first operation's
-    in the document, else ["anonymous"] ([usage.js:179-180]). The operation
-    is [ok] when [errors_total] is [0]. Hive takes [errorsTotal] up to
-    {!max_errors_total}; a larger count is sent as that bound.
+    in the document, else ["anonymous"] ([usage.js:179-180]). An entry
+    depends on these three only, so a cache can keep it.
 
     The map key is the SHA-1 hex of the entry itself (normalized text, name
     and sorted coordinates). The reference client hashes the document AST
     and keeps the first request's coordinates ([usage.js:407-408]); masc
     counts [!] coordinates per request, so one document can have several
-    entries and the key has to tell them apart. Within a report the key only
+    entries and the key has to tell them apart. Within a report the key
     joins an operation to its map entry. *)
+
+val record :
+  entry ->
+  timestamp_ms:int ->
+  duration_ns:int ->
+  errors_total:int ->
+  client:client option ->
+  record
+(** The operation is [ok] when [errors_total] is [0]. Hive takes
+    [errorsTotal] up to {!max_errors_total}; a larger count is sent as that
+    bound. *)
 
 val timestamp_ms : record -> int
 val max_errors_total : int

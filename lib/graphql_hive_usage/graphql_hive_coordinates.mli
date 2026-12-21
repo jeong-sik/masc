@@ -71,6 +71,9 @@ val variables : (string * Yojson.Safe.t) list -> variables
     [Object.prototype] members: there an unbound [$constructor], [$toString]
     or [$__proto__] counts as set. *)
 
+val set_names : variables -> string list
+(** The names of the set variables, sorted. *)
+
 type error =
   | No_parent_type of string
       (** A field is selected where the enclosing type is not an object,

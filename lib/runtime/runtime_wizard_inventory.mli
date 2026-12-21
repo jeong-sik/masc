@@ -2,6 +2,9 @@
     credential or executable is unavailable. Credential values and file paths
     are omitted by default; credential values are never projected. Undeclared context limits stay null.
 
+    ACP runtime rows retain [model] verbatim and expose the normalized
+    [wire_model], null when the client chooses its own default.
+
     [default_runtime_selection] contains concrete candidates of the configured
     default lane in declared order, or the concrete default itself. The separate
     [default_runtime_id] preserves the route name; unrelated enabled bindings

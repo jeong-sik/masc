@@ -494,6 +494,15 @@ enabled = false
   let rows client = Runtime_wizard_inventory.acp_model_rows ~client config |> to_list in
   let fields key rows = List.map (fun row -> member key row) rows in
   let ids rows = List.map to_string (fields "id" rows) in
+  let runtimes = Runtime_wizard_inventory.to_json config |> member "runtimes" |> to_list in
+  let identity id =
+    let row = List.find (fun row -> row |> member "id" |> to_string = id) runtimes in
+    row |> member "model" |> to_string, row |> member "wire_model" |> to_string_option
+  in
+  Alcotest.(check (pair string (option string))) "original and explicit wire name"
+    (" same ", Some "same") (identity "kimi.bounded");
+  Alcotest.(check (pair string (option string))) "dynamic model has no wire id"
+    ("Default", None) (identity "kimi.inherit");
   let selected = rows Antigravity in
   Alcotest.(check (list string)) "driver and enabled bindings"
     ["kimi.wide"; "kimi.bounded"] (ids selected);

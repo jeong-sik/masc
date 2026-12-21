@@ -24,14 +24,20 @@ let filter_map (config : Runtime_schema.config) f =
     config.bindings
 ;;
 
+let acp_wire_model (model : Runtime_schema.model_spec) =
+  match Runtime_acp_client.model_selection_of_string model.api_name with
+  | Keep_cli_default -> None
+  | Explicit_model name -> Some name
+;;
+
 let suggestions ~client config =
   filter_map config (fun binding provider model ~context ~choice ->
       if provider.api_format <> Runtime_schema.Acp_runtime
          || Option.bind choice Runtime_setup_spec.official_client <> Some client
       then None
-      else match Runtime_acp_client.model_selection_of_string model.api_name, context with
-      | Keep_cli_default, _ | Explicit_model _, None -> None
-      | Explicit_model api_name, Some (tokens, source) ->
+      else match acp_wire_model model, context with
+      | None, _ | Some _, None -> None
+      | Some api_name, Some (tokens, source) ->
         let image =
           Option.bind model.capabilities (fun c -> c.Runtime_schema.supports_image_input)
         in

@@ -294,7 +294,10 @@ module FileSystem = struct
      Every write owns its staging inode exclusively. The usual sibling
      remains the ordinary staging location. If another writer already
      owns it, choose a fresh sibling. Never follow a stage link or replace
-     a directory. *)
+     a directory. Cooperating writers leave each other's reserved names
+     alone. The final identity check detects a changed name up to that
+     check. It cannot bind a subsequent rename or unlink to an inode if
+     an outside writer changes the entry inside the system call. *)
   let publish ?input ~mode ~capture_version ~key ~parent ~leaf value =
     let path = Eio.Path.(parent / leaf) in
     let commit stage tmp version =
@@ -308,7 +311,8 @@ module FileSystem = struct
           | () -> Ok version
           | exception Unix.Unix_error (Unix.EEXIST, _, _) -> Error (AlreadyExists key)
     in
-    let rec attempt stage =
+    let rec attempt ~short =
+      let stage = if short then private_stage () else leaf ^ Key.staging_suffix in
       let tmp = Eio.Path.(parent / stage) in
       let opened = ref false in
       let write flow =
@@ -334,10 +338,17 @@ module FileSystem = struct
       | result -> result
       | exception Eio.Io (Eio.Fs.E (Eio.Fs.Already_exists _), _) when not !opened ->
           (match Eio.Path.kind ~follow:false tmp with
-           | `Regular_file | `Not_found -> attempt (private_stage ())
+           | `Regular_file | `Not_found -> attempt ~short:true
            | _ -> Error (IOError "reserved staging path is not a regular file"))
+      | exception exn
+        when not !opened && not short &&
+          System_error_class.errno_of_exn exn =
+            Some (System_error_class.errno_of_unix_error Unix.ENAMETOOLONG) ->
+          (* A legal leaf plus its sidecar can fit where the staging
+             suffix does not. Retry only the open, never the transform. *)
+          attempt ~short:true
     in
-    attempt (if capture_version then private_stage () else leaf ^ Key.staging_suffix)
+    attempt ~short:capture_version
 
   let open_parent ~sw parent =
     match Eio.Path.open_dir ~sw parent with

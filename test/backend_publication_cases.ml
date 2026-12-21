@@ -155,21 +155,62 @@ let test_stage_replaced ~fail_rename () =
   with_store @@ fun ~fs ~config first ->
   Store.set first "entry" "original" |> require;
   let root = config.backend_config.base_path in
-  let replacement = ref None in
-  let writing name =
-    let staged = Filename.concat root (Filename.basename name) in
+  let stage = ref None and replaced = ref false in
+  let replace () =
+    let staged = Option.get !stage in
     Unix.rename staged (Filename.concat root "moved");
     Out_channel.with_open_bin staged (fun c -> output_string c "different writer");
-    replacement := Some staged
+    replaced := true
   in
-  let publishing path = if fail_rename then raise (Unix.Unix_error (Unix.ENOSPC, "rename", path)) in
+  let writing name =
+    stage := Some (Filename.concat root (Filename.basename name));
+    if not fail_rename then replace ()
+  in
+  let publishing path =
+    if fail_rename then begin
+      replace ();
+      raise (Unix.Unix_error (Unix.ENOSPC, "rename", path))
+    end
+  in
   let db = Store.create ~fs:(observe_fs ~writing ~publishing fs) config.backend_config in
   (match Store.set_with_file_version db "entry" "mine" with
    | Error (Backend.IOError _) -> ()
    | _ -> Alcotest.fail "reported a version for a different file");
   Alcotest.(check string) "original retained" "original" (require (Store.get first "entry"));
+  Alcotest.(check bool) "replacement ran" true !replaced;
   Alcotest.(check string) "foreign stage untouched" "different writer"
-    (In_channel.with_open_bin (Option.get !replacement) In_channel.input_all)
+    (In_channel.with_open_bin (Option.get !stage) In_channel.input_all)
+
+let test_long_storage_leaf () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs:_ ~config db ->
+  let root = config.backend_config.base_path in
+  (* Ask this directory which component lengths it accepts. *)
+  let fits n =
+    let path = Filename.concat root (String.make n 'w') in
+    match Unix.openfile path [Unix.O_CREAT; Unix.O_EXCL; Unix.O_WRONLY; Unix.O_CLOEXEC] 0o600 with
+    | fd -> Unix.close fd; Unix.unlink path; true
+    | exception Unix.Unix_error (Unix.ENAMETOOLONG, _, _) -> false
+  in
+  let rec upper n = if fits n then upper (n * 2) else n in
+  let rec maximum lo hi =
+    if hi = lo + 1 then lo
+    else let mid = lo + (hi - lo) / 2 in
+      if fits mid then maximum mid hi else maximum lo mid
+  in
+  let length = maximum 0 (upper 1) in
+  let key = String.make (length - String.length Storage_lock_path.suffix) 'k' in
+  let path = Filename.concat root key in
+  Out_channel.with_open_bin path (fun ch -> output_string ch "previous");
+  let calls = ref 0 in
+  let transform value = incr calls; Option.get value ^ "+1" in
+  Alcotest.(check string) "lock and original both fit" "previous+1"
+    (require (Store.atomic_update db key ~f:transform));
+  Alcotest.(check int) "one transform" 1 !calls;
+  Store.set db key "next" |> require;
+  Alcotest.(check string) "long replace" "next" (require (Store.get db key));
+  Store.delete db key |> require;
+  Alcotest.(check bool) "long create" true (require (Store.set_if_not_exists db key "last"))
 
 let test_update_requires_write_access () =
   let module Store = Backend.FileSystem in
@@ -212,6 +253,7 @@ let cases =
     Alcotest.test_case "detect replacement during transform" `Quick test_existing_update_detects_replacement;
     Alcotest.test_case "check ownership before publication" `Quick (test_stage_replaced ~fail_rename:false);
     Alcotest.test_case "check ownership before cleanup" `Quick (test_stage_replaced ~fail_rename:true);
+    Alcotest.test_case "long leaf and sidecar" `Quick test_long_storage_leaf;
     Alcotest.test_case "existing value must allow write access" `Quick test_update_requires_write_access;
     Alcotest.test_case "create cannot replace" `Quick test_create_cannot_overwrite;
     Alcotest.test_case "failed rename preserves original and cleans stage" `Quick test_publish_failure_preserves_original;

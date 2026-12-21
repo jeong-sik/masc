@@ -706,6 +706,15 @@ val append_user_message_once :
   unit ->
   (append_once_result, string) result
 
+val confirm_user_append :
+  base_dir:string ->
+  keeper_name:string ->
+  delivery_key:Keeper_chat_delivery_identity.delivery_key ->
+  append_once_result -> (unit, string) result
+(** [Appended] is already durable. For [Already_present], check under the
+    transcript lock that the same row ID still names a unique user row of
+    this delivery, then sync it before acting on the connector receipt. *)
+
 (** [chat_dir base_dir] is the directory holding one transcript file per
     keeper. *)
 val chat_dir : string -> string

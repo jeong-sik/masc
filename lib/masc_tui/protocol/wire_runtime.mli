@@ -1177,6 +1177,7 @@ type setup_integration = {
   enabled : bool;
   credential_kind : string option;
   host_login : Setup_inventory_graphql_t.setup_host_login;
+  api_key_writable : bool;
   configured_runtime_ids : string list;
 }
 

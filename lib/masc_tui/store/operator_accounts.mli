@@ -29,31 +29,18 @@ val selected : Model.t -> Wire_runtime.account_usage option
 (** The operator account under the cursor, on its row or in its open detail;
     [None] on an own account row. *)
 
-(** Where [u] puts an operator account's API key. [/api/v1/setup/credential]
-    writes one provider's key, so the target is a provider. *)
-type key_target =
-  | Key_for_provider of string
-      (** the first provider on the account; the form lets the admin change it *)
-  | Key_by_login
-      (** the account signs in through an official client and has no key *)
-  | Key_without_provider  (** the account names no provider *)
+type credential_actions = {
+  key_provider : string option;
+  login_integration : string option;
+}
 
-val key_target : Wire_runtime.account_usage -> key_target
-
-(** What [o] signs in for an operator account, through the admin host login
-    route. *)
-type login_target =
-  | Login_integration of string
-      (** the first setup integration that configures one of its runtimes *)
-  | Login_by_key  (** the account holds an API key, which [u] changes *)
-  | Login_inventory_not_loaded  (** the setup inventory is not read yet *)
-  | Login_without_integration
-      (** no setup integration configures its runtimes *)
-
-val login_target :
+val credential_actions :
   inventory:Wire_runtime.setup_inventory option ->
   Wire_runtime.account_usage ->
-  login_target
+  credential_actions option
+(** [None] until the setup inventory has been read. [u] edits a writable
+    provider of this account. [o] signs in to a configured integration for
+    its runtimes. A file may hold either an API key or a client's session. *)
 
 (** Which runtime.toml provider [d] removes for an operator account, through
     [/api/v1/setup/accounts/removal] and [remove]. Only an official client

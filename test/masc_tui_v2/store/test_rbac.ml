@@ -1108,6 +1108,7 @@ let setup_integration ~id ~configured_runtime_ids :
     enabled = true;
     credential_kind = None;
     host_login = SIGN_IN;
+    api_key_writable = false;
     configured_runtime_ids;
   }
 
@@ -1350,6 +1351,17 @@ let test_operator_account_key_in_account_overlay () =
                   });
          })
   in
+  let pending, _ = Update.step ~now:t0 m (Msg.Key_event (char_key "u")) in
+  Alcotest.(check bool) "wait for the inventory before offering key replacement" false
+    (form_open pending);
+  let key_row =
+    { (setup_integration ~id:"kimi" ~configured_runtime_ids:[ "rt-a" ]) with
+      host_login = UNAVAILABLE; api_key_writable = true }
+  in
+  let inventory : Wire_runtime.setup_inventory =
+    { default_runtime_id = None; integrations = [key_row]; account_emails = [] } in
+  let m = { m with runtime =
+      Runtime_store.apply_setup_inventory ~observed_at:t0 inventory m.runtime } in
   (* [u] on a keyed account opens the admin key form for its provider. *)
   let m_form, form_cmds = Update.step ~now:t0 m (Msg.Key_event (char_key "u")) in
   Alcotest.(check bool) "[u] on an operator account opens the setup key form" true
@@ -1510,6 +1522,23 @@ let test_operator_account_login_in_account_overlay () =
     "[o] starts the operator login for the configuring integration"
     [ ("claude", "/api/v1/setup/host-accounts/login?auth_hints=1") ]
     (started m);
+  let from_file =
+    { login with credential_source = Wire_runtime.Source_file "/fixture/cli/credential";
+                 providers = [ { id = "claude"; display_name = "client" } ] }
+  in
+  let file_model =
+    let runtime = Runtime_store.apply_usage_windows ~observed_at:t0
+        { accounts = [ from_file; keyed ] } m.runtime in
+    { m with runtime }
+  in
+  Alcotest.(check (list (pair string string)))
+    "an explicit host file still signs in through the official client"
+    [ ("claude", "/api/v1/setup/host-accounts/login?auth_hints=1") ] (started file_model);
+  let key_modal model =
+    let after, _ = Update.step ~now:t0 model (Msg.Key_event (char_key "u")) in
+    Option.is_some after.inline_modal
+  in
+  Alcotest.(check bool) "the client file cannot take an API key" false (key_modal file_model);
   List.iter (fun host_login ->
     let integrations = List.map (fun (row : Wire_runtime.setup_integration) ->
         { row with host_login }) inventory.integrations in
@@ -1517,7 +1546,12 @@ let test_operator_account_login_in_account_overlay () =
         { inventory with integrations } m.runtime in
     Alcotest.(check (list (pair string string)))
       "an unrelated store or new-account action cannot reauthenticate this account"
-      [] (started { m with runtime }))
+      [] (started { m with runtime });
+    let runtime = Runtime_store.apply_setup_inventory ~observed_at:t0
+        { inventory with integrations } file_model.runtime in
+    let private_file = { file_model with runtime } in
+    Alcotest.(check bool) "a private client file has neither action" true
+      (started private_file = [] && not (key_modal private_file)))
     [ Setup_inventory_graphql_t.UNAVAILABLE; ADD_ACCOUNT ];
   (* The receipt keeps its owner, so the poll and the cancel use its route. *)
   let receipt status : Wire_runtime.setup_login_receipt =

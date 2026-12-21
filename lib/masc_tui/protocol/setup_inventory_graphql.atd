@@ -44,6 +44,7 @@ type setup_integration = {
   enabled : bool nullable;
   credential_kind <json name="credentialKind"> : setup_credential_kind nullable;
   host_login <json name="hostLogin"> : setup_host_login;
+  api_key_writable <json name="apiKeyWritable"> : bool;
   configured_runtime_ids <json name="configuredRuntimeIds"> : string list;
 }
 

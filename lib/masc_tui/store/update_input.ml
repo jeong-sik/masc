@@ -986,6 +986,16 @@ let dispatch_account_overlay_key ~now (m : Model.t)
         if is_clear_key then m
         else { m with account = Account_store.disarm_clear_token m.account }
       in
+      let credential_actions account =
+        Operator_accounts.credential_actions
+          ~inventory:(Observed.to_option m.runtime.setup_inventory) account
+      in
+      let inventory_pending () =
+        let message = Say.make
+          ~ko:"계정 설정을 아직 읽지 못했습니다. [r]로 새로고침하세요."
+          ~en:"Account settings have not loaded. Press [r] to refresh." in
+        (Model.with_toast ~now ~level:Model.Toast_warning message m, [])
+      in
       (* An operator account's key goes through the admin Setup route
          ([/api/v1/setup/credential]) for one provider; RFC
          operator-quota-under-accounts §4.3. *)
@@ -1001,16 +1011,14 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                 (Rbac.deny_reason_say reason) m
             , [] )
         | Rbac.Allowed -> (
-            match Operator_accounts.key_target acct with
-            | Operator_accounts.Key_for_provider provider_id ->
+            match credential_actions acct with
+            | None -> inventory_pending ()
+            | Some { key_provider = Some provider_id; _ } ->
                 Update_action_modals.open_setup_account_key_modal m
                   ~integration_default:provider_id ~expected_scope_id:acct.scope_id ()
-            | Operator_accounts.Key_by_login ->
-                warn ~ko:"로그인 계정에는 API 키를 넣지 않습니다"
-                  ~en:"A login account takes no API key"
-            | Operator_accounts.Key_without_provider ->
-                warn ~ko:"이 계정에는 키를 넣을 provider 가 없습니다"
-                  ~en:"This account names no provider to put a key on")
+            | Some { key_provider = None; _ } ->
+                warn ~ko:"이 계정의 API 키는 여기서 변경할 수 없습니다"
+                  ~en:"This account has no provider that accepts an API key here")
       in
       (* An operator account signs in through the admin host login route
          ([/api/v1/setup/host-accounts/login]); RFC
@@ -1019,11 +1027,9 @@ let dispatch_account_overlay_key ~now (m : Model.t)
         let warn ~ko ~en =
           (Model.with_toast ~now ~level:Model.Toast_warning (Say.make ~ko ~en) m, [])
         in
-        match
-          Operator_accounts.login_target
-            ~inventory:(Observed.to_option m.runtime.setup_inventory) acct
-        with
-        | Operator_accounts.Login_integration integration_id -> (
+        match credential_actions acct with
+        | None -> inventory_pending ()
+        | Some { login_integration = Some integration_id; _ } -> (
             let attempt, runtime = Runtime_store.begin_setup_login m.runtime in
             let req =
               Cmd.Post_setup_login_start
@@ -1048,15 +1054,12 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                        ~en:("Starting operator login for " ^ integration_id))
                     { m with runtime }
                 , [ Cmd.Http_post { epoch = m.epoch; req } ] ))
-        | Operator_accounts.Login_by_key ->
-            warn ~ko:"API 키 계정은 로그인하지 않습니다 ([u] 운영자 키)"
-              ~en:"An API key account does not sign in (use [u] for its key)"
-        | Operator_accounts.Login_inventory_not_loaded ->
-            warn ~ko:"setup inventory 를 아직 읽지 못했습니다 ([r] 새로고침)"
-              ~en:"The setup inventory is not loaded yet ([r] to refresh)"
-        | Operator_accounts.Login_without_integration ->
-            warn ~ko:"이 계정의 runtime 을 설정한 로그인 integration 이 없습니다"
-              ~en:"No setup integration configures this account's runtimes"
+        | Some { login_integration = None; key_provider = Some _ } ->
+            warn ~ko:"[u]로 이 계정의 API 키를 변경할 수 있습니다"
+              ~en:"Use [u] to change this account’s API key"
+        | Some { login_integration = None; key_provider = None } ->
+            warn ~ko:"이 계정은 여기서 로그인할 수 없습니다"
+              ~en:"Sign-in is unavailable for this account"
       in
       (* An operator account is removed from runtime.toml in two steps:
          [/api/v1/setup/accounts/removal] answers what the removal changes at

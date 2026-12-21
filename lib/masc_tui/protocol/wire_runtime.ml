@@ -4427,6 +4427,7 @@ type setup_integration = {
   enabled : bool;
   credential_kind : string option;
   host_login : Setup_inventory_graphql_t.setup_host_login;
+  api_key_writable : bool;
   configured_runtime_ids : string list;
 }
 
@@ -4496,6 +4497,7 @@ let decode_setup_integration (row : Setup_inventory_graphql_t.setup_integration)
       credential_kind =
         Option.map setup_credential_kind_word row.credential_kind;
       host_login = row.host_login;
+      api_key_writable = row.api_key_writable;
       configured_runtime_ids = row.configured_runtime_ids;
     }
 

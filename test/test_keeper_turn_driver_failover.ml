@@ -9289,9 +9289,13 @@ let test_probe_wait_expires_while_reporting () =
 
 let test_client_refusal_after_dated_probe () =
   let module EC = Masc.Keeper_error_classify in
-  let exercise continuation ~rescheduled =
+  let primary = "other.test_model" and sent = "shared_a.test_model"
+  and other = "shared_b.test_model" in
+  let exercise candidates continuation ~rescheduled =
     with_quota_lane_rests_reset (fun () ->
-      let primary = "shared_a.test_model" and other = "other.test_model" in
+      let attempted = ref [] in
+      let busy = Agent_core.Error.Api
+        (Agent_core.Retry.ServerError { status = 503; message = "down" }) in
       let quota = Agent_core.Error.Api
           (Agent_core.Retry.RateLimited { retry_after = Some 60.; message = "limit" }) in
       let refusal = Keeper_account_refusal.core_error Client_needs_native_tools in
@@ -9305,13 +9309,19 @@ let test_client_refusal_after_dated_probe () =
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
           ~on_lane_terminal_error:(fun record -> terminal := Some record)
           ~composed_request_of:(fun ~attempt ->
-            if attempt = 0 then Driver.Scope_probe_only else Driver.Not_composed)
+            let id = List.nth candidates attempt in
+            if String.equal id sent then Driver.Composed { transmitted_bytes = 20 }
+            else if String.equal id primary then Driver.Scope_probe_only
+            else Driver.Not_composed)
           ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
+            attempted := runtime_id :: !attempted;
             if String.equal runtime_id primary then attempt_without_effect (Error quota) None
+            else if String.equal runtime_id sent then attempt_without_effect (Error busy) None
             else if String.equal runtime_id other then attempt_rejected_before_dispatch refusal
             else unexpected_candidate runtime_id)
-          [primary; other]
+          candidates
       in
+      Alcotest.(check (list string)) "the walk attempted each path in order" candidates (List.rev !attempted);
       Alcotest.(check bool) "keep the final client refusal" true (result = Error refusal);
       (match !terminal with
        | Some { origin_runtime_id; held = []; checked_waits = [{runtime_id; until}]; _ } ->
@@ -9331,9 +9341,11 @@ let test_client_refusal_after_dated_probe () =
   in
   let operation_id = Keeper_operation_id.of_string "kmsg-probe-client" |> Result.get_ok in
   let resume = Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry } in
-  exercise resume ~rescheduled:true;
-  exercise resume_chat_operation ~rescheduled:false;
-  exercise Driver.Restart_cycle ~rescheduled:false
+  exercise [primary; other] resume ~rescheduled:true;
+  exercise [sent; primary; other] resume ~rescheduled:false;
+  exercise [primary; sent; other] resume ~rescheduled:false;
+  exercise [primary; other] resume_chat_operation ~rescheduled:false;
+  exercise [primary; other] Driver.Restart_cycle ~rescheduled:false
 ;;
 
 let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =

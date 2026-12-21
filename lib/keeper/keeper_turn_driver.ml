@@ -1047,9 +1047,10 @@ let read_runtime_usage_after_account_refusal runtime =
 ;;
 
 (* Only a walk which never sent the input can resume from its original
-   checkpoint after a scope check. The held checks are in reverse order. *)
+   checkpoint after a scope check. Checking another candidate can still
+   reveal a wait after dispatch, so the evidence travels separately. *)
 type turn_dispatch =
-  | Turn_not_sent of Keeper_runtime_walk_evidence.held list
+  | Turn_not_sent
   | Turn_may_have_been_sent
 
 type 'candidate attempt_owner =
@@ -1194,19 +1195,21 @@ let attempt_runtime_candidates
       ~(observed_overflow : lane_terminal_error option)
       ~(untried : untried_progress)
       ~turn_dispatch
+      ~checked_waits_rev
       idx
     = function
     | [] ->
       (match observed_overflow with
-       | Some overflow -> lane_terminal overflow
+       | Some overflow -> lane_terminal { overflow with checked_waits = List.rev checked_waits_rev }
        | None ->
          Error
            (Agent_core.Error.Internal
               (Printf.sprintf
                  "runtime lane %S exhausted all candidates"
                  runtime_id)))
-    | candidate :: rest -> attempt ~observed_overflow ~untried ~turn_dispatch idx candidate rest
-  and attempt ~observed_overflow ~untried ~turn_dispatch idx candidate rest =
+    | candidate :: rest ->
+      attempt ~observed_overflow ~untried ~turn_dispatch ~checked_waits_rev idx candidate rest
+  and attempt ~observed_overflow ~untried ~turn_dispatch ~checked_waits_rev idx candidate rest =
     (* A candidate inside a stated wait is not one the walk can go on to
        (K2): counted as remaining, it would make this attempt give up a busy
        account at once for a sibling the walk then does not call. *)
@@ -1729,15 +1732,21 @@ let attempt_runtime_candidates
                }
            else None
        in
-       let this_candidate lane_error =
+       let checked_waits_rev =
+         match check_wait with
+         | None -> checked_waits_rev
+         | Some until ->
+           { Keeper_runtime_walk_evidence.runtime_id = attempt_runtime_id; until } :: checked_waits_rev
+       in
+       let this_candidate ?(held = []) lane_error =
          { origin_runtime_id = attempt_runtime_id
          ; origin_attempt = idx
          ; lane_error
          ; failure_release_at = (if effect_retry_admitted then failure_release_at else None)
          ; checkpoint_after
          ; last_composed_request
-         ; held = []
-         ; checked_waits = []
+         ; held
+         ; checked_waits = List.rev checked_waits_rev
          }
        in
        (* A chat operation whose last callable candidate failed goes back to
@@ -1857,9 +1866,8 @@ let attempt_runtime_candidates
        let next_turn_dispatch =
          match turn_dispatch, check_wait with
          | Turn_may_have_been_sent, (Some _ | None) -> Turn_may_have_been_sent
-         | Turn_not_sent earlier, Some until ->
-           Turn_not_sent ({ Keeper_runtime_walk_evidence.runtime_id = attempt_runtime_id; until } :: earlier)
-         | Turn_not_sent _, None ->
+         | Turn_not_sent, Some _ -> Turn_not_sent
+         | Turn_not_sent, None ->
            (match last_composed_request, dispatch with
             | Scope_probe_only, (Keeper_attempt_dispatch.Dispatched | Rejected_before_dispatch)
             | (Not_composed | Composed _), Keeper_attempt_dispatch.Rejected_before_dispatch ->
@@ -1875,28 +1883,30 @@ let attempt_runtime_candidates
           telemetry already published each candidate's own error. *)
        let end_on_this_candidate ~held =
          match observed_overflow with
-         | Some overflow -> lane_terminal { overflow with held }
+         | Some overflow ->
+           lane_terminal { overflow with held; checked_waits = List.rev checked_waits_rev }
          | None ->
-           (match next_turn_dispatch, callable_rest with
-            | Turn_not_sent checked_waits, []
-              when (not (tool_results_saved ()))
-                   && not (Keeper_runtime_failure_route.route_connection_not_opened route) ->
-              (match release_wait ~checked_waits:(List.rev checked_waits) ~held with
-               | Some wait ->
-                 let probe_failure =
-                   match route with
-                   | Keeper_runtime_failure_route.Wait_for_stated_release _ -> None
-                   | Retry_after_observed _ | Rotate_now _ | Exhausted_visible_alive _ ->
-                     Some (this_candidate error)
-                 in
-                 wait_for_release ?probe_failure ~idx wait
-               | None ->
-                 defer_to_the_failed_path ();
-                 lane_terminal { (this_candidate error) with held })
-            | Turn_not_sent _, ([] | _ :: _)
-            | Turn_may_have_been_sent, ([] | _ :: _) ->
+           let terminal = this_candidate ~held error in
+           let release =
+             match next_turn_dispatch, callable_rest with
+             | Turn_not_sent, []
+               when not (tool_results_saved ())
+                    && not (Keeper_runtime_failure_route.route_connection_not_opened route) ->
+               release_wait ~checked_waits:terminal.checked_waits ~held
+             | Turn_not_sent, ([] | _ :: _)
+             | Turn_may_have_been_sent, ([] | _ :: _) -> None
+           in
+           (match release with
+            | Some wait ->
+              let probe_failure =
+                match route with
+                | Keeper_runtime_failure_route.Wait_for_stated_release _ -> None
+                | Retry_after_observed _ | Rotate_now _ | Exhausted_visible_alive _ -> Some terminal
+              in
+              wait_for_release ?probe_failure ~idx wait
+            | None ->
               defer_to_the_failed_path ();
-              lane_terminal { (this_candidate error) with held })
+              lane_terminal terminal)
        in
        if not request_retry_admitted
        then lane_terminal (this_candidate error)
@@ -1921,7 +1931,8 @@ let attempt_runtime_candidates
        then (
          match callable_rest, waiting_rest with
          | _ :: _, _ | [], [] ->
-           loop ~observed_overflow ~untried ~turn_dispatch:next_turn_dispatch (idx + 1) rest
+           loop ~observed_overflow ~untried ~turn_dispatch:next_turn_dispatch
+             ~checked_waits_rev (idx + 1) rest
          | [], (_ :: _ as waiting) ->
            (* K5: every candidate left is inside a stated wait, so this
               candidate ends the walk as its last candidate would. [is_last]
@@ -2044,7 +2055,7 @@ let attempt_runtime_candidates
          }
      | None -> ());
     match probe_failure with
-    | Some terminal -> lane_terminal { terminal with held; checked_waits }
+    | Some terminal -> lane_terminal terminal
     | None ->
       let waiting = Lazy.force waiting_ids in
       Log.Keeper.info
@@ -2079,21 +2090,16 @@ let attempt_runtime_candidates
   in
   (* RFC-provider-path-rest §6.1 (K1, K3). At entry a lane with no callable
      candidate waits for the earliest stated release without making a call. *)
+  let start = loop ~observed_overflow:None ~untried:No_untried_attempted
+      ~turn_dispatch:Turn_not_sent ~checked_waits_rev:[] 0 in
   match split_by_stated_wait candidates with
   | [], waiting ->
     (match release_wait ~checked_waits:[] ~held:(List.map provider_wait waiting) with
      | Some wait -> wait_for_release ~idx:0 wait
-     | None ->
-       loop ~observed_overflow:None ~untried:No_untried_attempted ~turn_dispatch:(Turn_not_sent []) 0 [])
-  | (_ :: _ as callable), [] ->
-    loop ~observed_overflow:None ~untried:No_untried_attempted ~turn_dispatch:(Turn_not_sent []) 0 callable
+     | None -> start [])
+  | (_ :: _ as callable), [] -> start callable
   | (_ :: _ as callable), (_ :: _ as waiting) ->
-    loop
-      ~observed_overflow:None
-      ~untried:No_untried_attempted
-      ~turn_dispatch:(Turn_not_sent [])
-      0
-      (callable @ List.map fst waiting)
+    start (callable @ List.map fst waiting)
 
 (* A candidate a reload removed is a binding that cannot serve, not an
    internal defect: typed as the provider's own NotFound, the lane walk

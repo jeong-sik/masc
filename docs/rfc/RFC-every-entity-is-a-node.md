@@ -304,7 +304,7 @@ type KeeperRosterPage {
 층 2 의 첫 PR 이 115개를 이 두 갈래와 「빼는 필드」로 나눈 표를 PR 본문에 적는다. 표에는 이름을 비워야 하는 필드인지도 적는다. 간선은 Dashboard 가 읽는 것부터 묶어서 단다.
 
 1. Task 상태 넷의 `assignee`, `Goal.linkedKeeperNames`, `GoalActivityObserved.latestKeeperRef`
-2. 그룹: `KeeperGroup.keepers`, `PatchbayGroupMember.name`, `GroupHasMembers.members`. 셋 다 Keeper 이름이고 선언만 있는 Keeper 도 든다(`graphql_patchbay.ml:2128-2156,2993-3016`). 12-09 RFC 열린 질문 5의 답이다
+2. 그룹: `KeeperGroup.keepers`, `PatchbayGroupMember.name`, `GroupHasMembers.members`. 셋 다 Keeper 이름이고 선언만 있는 Keeper 도 든다(`graphql_patchbay.ml:2128-2156,2993-3016`). 12-09 RFC 열린 질문 5의 답이다 이 묶음은 층 4 에서 ④ 와 함께 단다. 세 필드가 모두 ④ 가 합칠 타입에 있어서, 층 2 에서 달면 같은 query 를 층 4 에서 다시 옮긴다(§3.2 표 아래).
 3. 승인과 질문: `KeeperToolApproval.keeper`, `KeeperAsk.keeper`, `McpClient.keeperName`, DashboardGate 넷
 4. 그 밖: Patchbay, Schedule, Candle, WorldMemory, Sandbox, Gate 커넥터, 저장소
 
@@ -355,9 +355,9 @@ type KeeperRosterPage {
 |---|---|---|---|
 | 0 | `node_ref`·`node_type`·`type_of_ref`·`encode`·`decode`, `node(id:)` 의 `node_ref` 위 match(Node 줄 여덟 지우기, `Query.node` 권한 줄, 간선 9곳, 시험 둘 바꾸기), Node 타입마다 `authorize` 와 타입 만들기 함수(`{ typ; as_node; authorize; load }`), Keeper roster 타입을 entity graph `Schema.fix` 로 옮기기 | | `node_ref` 왕복 시험. 기존 Node 8개의 `node(id:)` 시험과 간선 시험이 그대로 통과한다. SDL 시험(`test/test_graphql_api.ml:108-112`)이 바이트로 같다. 루트 권한과 지금 Node 줄이 다른 곳의 표 |
 | 1 | §3.2 의 ①②(③④⑤ 는 층 4). 층 0 에서 권한 차이는 나오지 않았다(`test_node_answers_like_its_root`). 하나에 PR 하나. 타입을 나누는 것은 §3.6 순서 | 0 | 고친 실체마다 두 길로 읽은 값이 같다 |
-| 2 | Keeper: 행 레코드 → `Keeper` Node 와 `KeeperRosterPage` 의 새 필드 → 읽는 곳 옮기기 → 옛 `keepers` 지우기 → 간선 묶음 1~4. 간선 이름을 비워야 하는 필드는 §3.6 의 세 단계 | 0 | REST 응답 JSON 이 옮기기 전과 바이트로 같다. 세 관측이 union 의 다른 멤버로 온다. 하나를 가리키는 간선은 지운 Keeper 가 `null`, 목록 간선은 그 Keeper 를 뺀다. 진행 중인 턴을 거절하면 실패 멤버, 판정이 없으면 오류 |
+| 2 | Keeper: 행 레코드 → `Keeper` Node 와 `KeeperRosterPage` 의 새 필드 → 읽는 곳 옮기기 → 옛 `keepers` 지우기 → 간선 묶음 1·3·4(묶음 2 는 ④ 와 함께 층 4). 간선 이름을 비워야 하는 필드는 §3.6 의 세 단계 | 0 | REST 응답 JSON 이 옮기기 전과 바이트로 같다. 세 관측이 union 의 다른 멤버로 온다. 하나를 가리키는 간선은 지운 Keeper 가 `null`, 목록 간선은 그 Keeper 를 뺀다. 진행 중인 턴을 거절하면 실패 멤버, 판정이 없으면 오류 |
 | 3 | Board·콘텐츠 9개, Repository 이름 바꾸기 | 0, 1 | Node 마다 §3.1 의 4 시험 |
-| 4 | Patchbay·Lane·예약·저장소 11개(Group 은 ④ 로 `KeeperGroup` 과 합친다), Patchbay 타입의 `id` 이름 바꾸기(§3.6), §3.2 의 ③④⑤(§3.2 표 아래의 순서), Patchbay Environment 지우기 | 0, 1 | Node 마다 §3.1 의 4 시험. 합친 Node 와 합친 Group 은 필드 검사 시험과 §3.1 의 4 시험. ⑤ 는 TASK·GOAL_VERIFICATION 실행을 옛 `LaneRun` 길과 union 길로 읽은 값이 같다. Patchbay 화면이 기본 Environment 에서 그룹·패치를 같은 레코드로 읽는다. SDL 시험: 저장 안 된 패치를 내는 필드(draft·dock·reseat·template)는 `id` 없는 `PatchbayPatchDraft` 만 낸다 |
+| 4 | Patchbay·Lane·예약·저장소 11개(Group 은 ④ 로 `KeeperGroup` 과 합친다), Patchbay 타입의 `id` 이름 바꾸기(§3.6), §3.2 의 ③④⑤(§3.2 표 아래의 순서), §3.5 의 간선 묶음 2(④ 와 함께), Patchbay Environment 지우기 | 0, 1 | Node 마다 §3.1 의 4 시험. 합친 Node 와 합친 Group 은 필드 검사 시험과 §3.1 의 4 시험. ⑤ 는 TASK·GOAL_VERIFICATION 실행을 옛 `LaneRun` 길과 union 길로 읽은 값이 같다. Patchbay 화면이 기본 Environment 에서 그룹·패치를 같은 레코드로 읽는다. SDL 시험: 저장 안 된 패치를 내는 필드(draft·dock·reseat·template)는 `id` 없는 `PatchbayPatchDraft` 만 낸다 |
 | 5 | Keeper·계정·런타임의 나머지 7개, WebPushSubscription 과 §3.6 의 Node 가 아닌 다섯 이름 바꾸기(§6 의 4번이 「다르다」면 SetupIntegration 까지 여섯), PersonalKeeper 간선 | 2 | Node 마다 §3.1 의 4 시험 |
 | 6 | §6 에서 정한 것 | 그 답 | |
 

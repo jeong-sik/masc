@@ -120,11 +120,7 @@ let telemetry_store_cache : (string, Dated_jsonl.t) Hashtbl.t = Hashtbl.create 4
 let telemetry_store_cache_mu = Eio.Mutex.create ()
 
 let telemetry_max_bytes () =
-  let value =
-    Env_config_core.get_int
-      ~default:(Shipped_runtime_toml.int Env_config_runtime_services.Telemetry.max_bytes_toml_key)
-      Env_config_runtime_services.Telemetry.max_bytes_env
-  in
+  let value = Env_config_runtime_services.Telemetry.max_bytes () in
   if value > 0 then Some value else None
 
 let get_telemetry_store config : Dated_jsonl.t =

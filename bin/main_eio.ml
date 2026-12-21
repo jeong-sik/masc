@@ -522,7 +522,7 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
      Printf.eprintf "%s\n" message;
      exit 1);
   Log.init_from_env ();
-  let shutdown_cfg =
+  let initial_shutdown_cfg =
     match Masc.Shutdown.config_from_env_result () with
     | Ok config -> config
     | Error error ->
@@ -688,6 +688,15 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
             Eio.Time.sleep clock 0.05;
             await_shutdown_signal ()
         | Some signal ->
+            let shutdown_cfg =
+              match Masc.Shutdown.config_from_env_result () with
+              | Ok cfg -> cfg
+              | Error error ->
+                  Log.Server.warn
+                    "[Shutdown] Invalid live shutdown configuration (%s); using startup fallback"
+                    (Masc.Shutdown.config_error_to_string error);
+                  initial_shutdown_cfg
+            in
             let force_timeout = shutdown_cfg.force_timeout_s in
             let t_shutdown_start = Unix.gettimeofday () in
             let signal_name = Masc.Shutdown.signal_name signal in

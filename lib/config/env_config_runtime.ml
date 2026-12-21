@@ -231,6 +231,20 @@ module Voice = struct
          audio_test_tone_timeout_env)
 end
 
+let positive_int ~env_name ~toml_key =
+  let value = get_int ~default:(Shipped_runtime_toml.int toml_key) env_name in
+  if value > 0
+  then value
+  else
+    raise
+      (Config_error
+         (Printf.sprintf
+            "invalid config %s (%s)=%d (expected positive int)"
+            env_name
+            toml_key
+            value))
+;;
+
 (** {1 Transport Configuration} *)
 
 module Transport = struct
@@ -422,19 +436,6 @@ module Transport = struct
     | None -> Shipped_runtime_toml.string host_toml_key
   ;;
 
-  let positive_int ~env_name ~toml_key =
-    let value = get_int ~default:(Shipped_runtime_toml.int toml_key) env_name in
-    if value > 0
-    then value
-    else
-      raise
-        (Config_error
-           (Printf.sprintf
-              "malformed env %s=%d (expected positive int)"
-              env_name
-              value))
-  ;;
-
   let max_body_bytes_env = "MASC_MAX_BODY_BYTES"
   let max_body_bytes_toml_key = "transport.max_body_bytes"
 
@@ -464,19 +465,6 @@ end
 (** {1 Attachments} *)
 
 module Attachments = struct
-  let positive_int ~env_name ~toml_key =
-    let value = get_int ~default:(Shipped_runtime_toml.int toml_key) env_name in
-    if value > 0
-    then value
-    else
-      raise
-        (Config_error
-           (Printf.sprintf
-              "malformed env %s=%d (expected positive int)"
-              env_name
-              value))
-  ;;
-
   let max_bytes_env = "MASC_ATTACHMENT_MAX_BYTES"
   let max_bytes_toml_key = "attachments.max_bytes"
 
@@ -503,8 +491,9 @@ module Shutdown = struct
       raise
         (Config_error
            (Printf.sprintf
-              "malformed env %s=%g (expected positive finite float)"
+              "invalid config %s (%s)=%g (expected positive finite float)"
               env_name
+              toml_key
               value))
   ;;
 

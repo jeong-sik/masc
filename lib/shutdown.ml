@@ -61,19 +61,34 @@ let config_error_to_string = function
         (config_field_env_name field) value
 
 let config_from_env_result () =
+  let validate_float field ~positive value =
+    if not (Float.is_finite value) then
+      Error (Non_finite_config_duration { field; value })
+    else if positive && value <= 0.0 then
+      Error (Non_positive_config_duration { field; value })
+    else if value < 0.0 then
+      Error (Negative_config_duration { field; value })
+    else
+      Ok value
+  in
+  let parse_raw field ~positive raw_value =
+    match float_of_string_opt raw_value with
+    | None -> Error (Invalid_config_number { field; raw_value })
+    | Some value -> validate_float field ~positive value
+  in
   let get_duration field ~positive =
-    match Env_config_core.raw_value_opt (config_field_env_name field) with
-    | None -> Ok (Shipped_runtime_toml.float (config_field_toml_key field))
-    | Some raw_value ->
-        (match float_of_string_opt raw_value with
-         | None -> Error (Invalid_config_number { field; raw_value })
-         | Some value when not (Float.is_finite value) ->
-             Error (Non_finite_config_duration { field; value })
-         | Some value when positive && value <= 0.0 ->
-             Error (Non_positive_config_duration { field; value })
-         | Some value when value < 0.0 ->
-             Error (Negative_config_duration { field; value })
-         | Some value -> Ok value)
+    match Env_config_core.resolve_value (config_field_env_name field) with
+    | Env_config_core.Unset ->
+        Ok (Shipped_runtime_toml.float (config_field_toml_key field))
+    | Env_config_core.From_toml (Config_boot_overrides.Float value) ->
+        validate_float field ~positive value
+    | Env_config_core.From_toml (Config_boot_overrides.Int n) ->
+        validate_float field ~positive (float_of_int n)
+    | Env_config_core.From_toml
+        ((Config_boot_overrides.String _ | Config_boot_overrides.Bool _) as tv) ->
+        parse_raw field ~positive (Config_boot_overrides.typed_value_to_string tv)
+    | Env_config_core.From_env raw_value ->
+        parse_raw field ~positive raw_value
   in
   let open Result.Syntax in
   let* notify_delay_s = get_duration Notify_delay ~positive:false in

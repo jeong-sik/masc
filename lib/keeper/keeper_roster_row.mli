@@ -2,17 +2,11 @@
     HTTP route write them as JSON with {!page_to_json}; GraphQL reads them.
 
     Every row names its Keeper: a runtime row by the name it was listed under,
-    a declaration by the name it declares. *)
+    a declaration by the name it declares.
 
-(** A float that is neither infinite nor NaN. Every float a row carries is
-    one, read once when the row is built, so no writer of a row can send
-    [Infinity] or [NaN]. *)
-module Finite : sig
-  type t = private float
-
-  val of_float : float -> t option
-  (** [None] for an infinite or NaN value. *)
-end
+    Every float a row writes is finite: its times are {!Finite_float.t},
+    read once when the row is built, and its context ratios divide two
+    counts by a positive window. *)
 
 (** [runtime_path_rest]: whether the Keeper's next dispatch waits on a
     resting runtime path. [release_at] is [None] only when the walk's release
@@ -21,7 +15,7 @@ type path_rest =
   | Path_serving of { runtime_id : string }
   | Path_resting of {
       runtime_id : string;
-      release_at : Finite.t option;
+      release_at : Finite_float.t option;
       release_basis : Keeper_turn_driver.release_basis;
     }
 
@@ -30,7 +24,7 @@ val path_rest_of_walk : Keeper_turn_driver.walk_rest -> path_rest
 (** A Keeper's turn pulse. A pulse whose [known_since] is not finite is not
     a reading, and the row carries no pulse. *)
 type turn_pulse = {
-  known_since : Finite.t;
+  known_since : Finite_float.t;
   slots : Keeper_turn_pulse.slot list;
 }
 
@@ -50,7 +44,7 @@ type short = {
 
 type last_failure = {
   cause : string;
-  at_unix : Finite.t option;
+  at_unix : Finite_float.t option;
 }
 
 (** The run of failed turns behind a failing row. [since] is [None] when the
@@ -58,7 +52,7 @@ type last_failure = {
     count and not the start. *)
 type failure_streak = {
   count : int;
-  since : Finite.t option;
+  since : Finite_float.t option;
 }
 
 (** Everything a Keeper pane shows for a Keeper whose metadata was read. *)
@@ -86,7 +80,7 @@ type ready = {
     (Keeper_execution_receipt.operator_disposition_kind
     * Keeper_execution_receipt.operator_disposition_reason)
     option;
-  failing_since : Finite.t option;
+  failing_since : Finite_float.t option;
   turn_failure_streak : failure_streak option;
   recent_turns : turn_pulse option;
   keepalive_running : bool;

@@ -1,14 +1,8 @@
-module Finite = struct
-  type t = float
-
-  let of_float value = if Float.is_finite value then Some value else None
-end
-
 type path_rest =
   | Path_serving of { runtime_id : string }
   | Path_resting of {
       runtime_id : string;
-      release_at : Finite.t option;
+      release_at : Finite_float.t option;
       release_basis : Keeper_turn_driver.release_basis;
     }
 
@@ -17,19 +11,19 @@ let path_rest_of_walk = function
   | Keeper_turn_driver.Walk_waits_until { release_at; release_basis; resting_runtime_id } ->
     Path_resting
       { runtime_id = resting_runtime_id
-      ; release_at = Finite.of_float release_at
+      ; release_at = Finite_float.of_float release_at
       ; release_basis
       }
 
 type turn_pulse = {
-  known_since : Finite.t;
+  known_since : Finite_float.t;
   slots : Keeper_turn_pulse.slot list;
 }
 
 let turn_pulse_of_pulse (pulse : Keeper_turn_pulse.pulse) =
   Option.map
     (fun known_since -> { known_since; slots = pulse.slots })
-    (Finite.of_float pulse.known_since)
+    (Finite_float.of_float pulse.known_since)
 
 type short = {
   name : string;
@@ -42,12 +36,12 @@ type short = {
 
 type last_failure = {
   cause : string;
-  at_unix : Finite.t option;
+  at_unix : Finite_float.t option;
 }
 
 type failure_streak = {
   count : int;
-  since : Finite.t option;
+  since : Finite_float.t option;
 }
 
 type ready = {
@@ -69,7 +63,7 @@ type ready = {
     (Keeper_execution_receipt.operator_disposition_kind
     * Keeper_execution_receipt.operator_disposition_reason)
     option;
-  failing_since : Finite.t option;
+  failing_since : Finite_float.t option;
   turn_failure_streak : failure_streak option;
   recent_turns : turn_pulse option;
   keepalive_running : bool;
@@ -157,7 +151,7 @@ let brief_meta_to_json (meta : Keeper_meta_contract.keeper_meta) =
    path holding a rate limit and a quota window releases at the later of the
    two. [release_basis] is who set that time on the path that owns it. *)
 let float_opt_json = function
-  | Some (value : Finite.t) -> `Float value
+  | Some (value : Finite_float.t) -> `Float (value :> float)
   | None -> `Null
 
 let path_rest_to_json = function
@@ -171,7 +165,7 @@ let path_rest_to_json = function
        release time is left out, not written as null. *)
     let release =
       match release_at with
-      | Some (at : Finite.t) -> [ "release_at", `Float (at :> float) ]
+      | Some (at : Finite_float.t) -> [ "release_at", `Float (at :> float) ]
       | None -> []
     in
     `Assoc

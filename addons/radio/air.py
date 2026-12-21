@@ -2267,7 +2267,7 @@ class AirEngine:
         reserve_guest = line["is_panel"] and (st.panel_buffer_seconds or st.panel_followup_seconds)
         if not ch.shows and not reserve_guest:
             return
-        end = ch.current_show(now, st.tz())[2] if ch.shows else math.inf
+        _, start, end = ch.current_show(now, st.tz()) if ch.shows else (None, now, math.inf)
         current = self.current_air(ch, now, observe=view.observe)
         cut = self.music.next_handoff(current, now)
         # Only walk the actual queue when the total could reach a handover.
@@ -2284,13 +2284,17 @@ class AirEngine:
         # queued question. Never speculate beyond the first playable item
         # or shorten a reservation when admitting a new panel reply.
         before_head = not view.observe and current is None and not line["is_panel"]
+        key = self._programme_key(ch, now) if before_head else None
         with self.store.playout_queue(ch.id) as queue:
             for seg in queue:
                 if seg["id"] in skipped:
                     continue
                 if before_head:
-                    if seg["id"] != line["id"] and not self._audio_ready(seg, observe=True):
-                        continue
+                    if seg["id"] != line["id"]:
+                        reason = self.head_cut(seg, ch, key, now, end, start, observe=True)
+                        # An unanswered invitation can still own a private wait.
+                        if reason is not None and reason != HeadCut.REPLY:
+                            continue
                     before_head = False
                 cut += seg["duration"]
                 if inserted is not None:

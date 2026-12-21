@@ -424,7 +424,7 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.now += 1
         self.assertTrue(self.observe().world.occurrence.paid)
 
-    async def waiting_panel(self, *, missing=0, hour=16, minute=30, review=False):
+    async def waiting_panel(self, *, missing=0, paired=0, hour=16, minute=30, review=False):
         options = dict(review_prepared_replies="true", panel_review_seconds=240) if review else {}
         self.use(timed_minutes=[minute], panel_buffer_seconds=60, panel_ask_timeout_seconds=900, **options)
         self.reel()
@@ -434,9 +434,14 @@ class TimedNotices(test_radio_reserve.ReserveStation):
                                           speaker="host-a", programme_key=self.air._programme_key(self.member, self.now))
         self.store.start_segment(song["id"], self.now)
         if missing:
-            self.store.enqueue_segment(kind=SegmentKind.VOICE, duration=missing, speaker="host-a",
-                                       programme_key=song["programme_key"], now=self.now,
-                                       text="안녕", audio_file="unavailable.mp3")
+            intro = self.store.enqueue_segment(kind=SegmentKind.VOICE, duration=missing, speaker="host-a",
+                                               programme_key=song["programme_key"], now=self.now,
+                                               text="안녕", audio_file="unavailable.mp3")
+            if paired:
+                track = self.store.enqueue_segment(kind=SegmentKind.TRACK, duration=paired, speaker="host-a",
+                                                   programme_key=song["programme_key"], now=self.now,
+                                                   track_id=self.track["id"])
+                self.store.attach_intro(track["id"], intro["id"])
         self.air.prepare_panel = True
         words = dict(actor="host-a", text="파도가 왜 그렇게 들릴까요?", ask_guest="guest-c", consent=True)
         submission = None
@@ -484,6 +489,7 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.assertIsNone(self.observe().world.occurrence)
 
     async def test_lost_recording_does_not_withdraw_submitted_reply_at_reconciliation(self):
+        self.configure(before_panel=True)
         reply = await self.waiting_panel(missing=302, hour=23, minute=54, review=True)
         self.now += 1
         reading = self.observe()
@@ -494,7 +500,20 @@ class TimedNotices(test_radio_reserve.ReserveStation):
                                        (reply["script_id"],)).fetchone()
         self.assertEqual(state, State.REVIEW)
 
+    async def test_lost_recording_releases_its_paired_song_before_review_reconciliation(self):
+        self.configure(before_panel=True)
+        reply = await self.waiting_panel(missing=6, paired=296, hour=23, minute=54, review=True)
+        self.now += 7
+        reading = self.observe()
+        self.assertTrue(reading.world.occurrence.paid)
+        await self.air.tick()
+        state, = self.store.db.execute("SELECT state FROM radio_scripts WHERE script_id=?",
+                                       (reply["script_id"],)).fetchone()
+        self.assertEqual(state, State.REVIEW)
+        self.assertEqual(self.store.current_segment()["audio_file"], "campaign.mp3")
+
     async def test_restored_recording_still_displaces_a_late_reply_before_handover(self):
+        self.configure(before_panel=True)
         reply = await self.waiting_panel(missing=302, hour=23, minute=54, review=True)
         self.now += 1
         (self.store.audio_dir / "unavailable.mp3").write_bytes(b"ID3" + bytes(512))

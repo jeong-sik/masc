@@ -1,0 +1,13 @@
+(include_subdirs no)
+
+; Stage 3a of RFC the-registry-knows-who-reads-each-field (§3.4): the schema
+; coordinates an operation touches and the document text Hive's usage report
+; expects. Pure: no I/O, no clock. test/test_graphql_hive_usage.ml compares
+; both with Hive's own implementation through committed fixtures.
+(library
+ (name graphql_hive_usage)
+ (public_name masc.graphql_hive_usage)
+ (wrapped false)
+ (flags
+  (:standard -w +4))
+ (libraries graphql_parser yojson))

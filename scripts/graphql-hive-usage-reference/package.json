@@ -1,0 +1,10 @@
+{
+  "name": "masc-graphql-hive-usage-reference",
+  "private": true,
+  "type": "module",
+  "description": "Runs Hive's own coordinate collector and normalizer to write test/fixtures/graphql_hive_usage",
+  "dependencies": {
+    "@graphql-hive/core": "0.24.0",
+    "graphql": "16.15.0"
+  }
+}

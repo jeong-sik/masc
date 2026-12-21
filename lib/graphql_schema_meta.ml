@@ -493,6 +493,43 @@ let of_introspection_response json =
   { types; query_type; mutation_type; subscription_type }
 
 (* ------------------------------------------------------------------------- *)
+(* Schema for Hive usage coordinates                                         *)
+(* ------------------------------------------------------------------------- *)
+
+let rec coordinate_type_ref : type_ref -> Graphql_hive_coordinates.type_ref =
+  function
+  | Ref_named name -> Named name
+  | Ref_list inner -> List (coordinate_type_ref inner)
+  | Ref_non_null inner -> Non_null (coordinate_type_ref inner)
+
+let coordinate_input (arg : arg_meta) : Graphql_hive_coordinates.input_value =
+  { input_name = arg.arg_name; input_type = coordinate_type_ref arg.arg_type }
+
+let coordinate_field (field : field_meta) : Graphql_hive_coordinates.field =
+  {
+    field_name = field.field_name;
+    arguments = List.map coordinate_input field.field_args;
+    field_type = coordinate_type_ref field.field_type;
+  }
+
+let coordinate_named_type (meta : type_meta) :
+    Graphql_hive_coordinates.named_type =
+  match meta.type_kind with
+  | Kind_scalar -> Scalar
+  | Kind_enum -> Enum meta.type_enum_values
+  | Kind_input_object ->
+      Input_object (List.map coordinate_input meta.type_input_fields)
+  | Kind_object -> Object (List.map coordinate_field meta.type_fields)
+  | Kind_interface -> Interface (List.map coordinate_field meta.type_fields)
+  | Kind_union -> Union
+
+let coordinate_schema (schema : t) =
+  Graphql_hive_coordinates.schema ~query:schema.query_type
+    ~mutation:schema.mutation_type ~subscription:schema.subscription_type
+    (StringMap.bindings schema.types
+    |> List.map (fun (name, meta) -> (name, coordinate_named_type meta)))
+
+(* ------------------------------------------------------------------------- *)
 (* Canonical SDL printer                                                     *)
 (* ------------------------------------------------------------------------- *)
 

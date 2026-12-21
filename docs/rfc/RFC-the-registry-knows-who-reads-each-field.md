@@ -234,6 +234,10 @@ cdn_missing_entries = 1024
     - 묶음 내용이 원인이면 고칠 곳은 코드다. 상태에 남은 응답이 그 근거가 된다.
 - **정상 종료.** 보내기 fiber 가 들고 있던 묶음은 먼저 버퍼에 되돌린다. 멈춘 상태나 429 기다림이 아니면 `usage_timeout_seconds` 안에 한 번 보낸다. 못 보낸 기록 수는 종료 로그 한 줄로 남긴다.
 - **상태.** Dashboard 의 GraphQL 로 읽는다. 모으기 시작 시각, 보낸 수, 「버퍼 참」 수, 「Hive 거절」 수, 「결과 모름」 수, 아직 Hive 에 없는 가장 오래된 기록의 시각(보내는 중인 묶음 포함, 없으면 「없음」), 마지막 성공, 마지막 실패와 그 응답, 멈춘 까닭이다. 수는 재시작하면 0 부터 센다. 시작 시각을 같이 보여서, 리뷰어가 그 앞은 모른다는 것을 안다.
+  - 1c 의 `Query.graphqlHiveStatus` 에 `usage` union 을 더한다. 권한 칸도 1c 와 같다. 꺼짐(`GraphqlHiveUsageOff`: 설정 `SETTINGS`, 엔진 준비 전 `NOT_STARTED`), 시작 때 `hive_usage` 기록을 못 읽음(`GraphqlHiveUsageTokenUnread`, 까닭 글), 모으는 중(`GraphqlHiveUsageRunning`) 셋이다.
+  - 모으는 중에는 위 값과 지금 들고 있는 기록 수, 보내기 상태(닫힌 enum `GraphqlHiveUsageMode`)가 보인다. 토큰 기다림이면 그 까닭도 보인다.
+  - 기록의 시각은 버퍼에 들어온 때다. 버퍼는 들어온 차례로 내보낸다. 그래서 보내는 중인 묶음, 되돌린 기록, 만든 기록, 만드는 중인 항목, 새 항목 순으로 처음 있는 것이 가장 오래됐다.
+  - 마지막 실패는 시각, 닫힌 enum 까닭, HTTP 상태, 서버가 자른 응답 글이다. 다시 보내기·429·멈춤 상태에서는 그 상태를 만든 응답이다. 멈춘 동안에는 보내지 않아서다. 그래서 멈춘 까닭은 마지막 실패로 읽는다.
 - 주소는 `https://app.graphql-hive.com/usage/<target UUID>`, 헤더는 `X-Usage-API-Version: 2` 와 `X-Request-Id` 다. 2026-12-21 에 Hive usage 문서(Usage Report JSON Schema / Specification)에서 읽었다. 3b 가 2026-12-22 에 다시 읽었다(`the-guild.dev/graphql/hive/docs/api-reference/usage-reports`). 맵 항목의 `fields` 는 하나 이상이어야 하고, `metadata.client` 는 `name` 과 `version` 이 둘 다 있어야 한다. 좌표가 없는 기록은 만들지 않는다. 문서 검증을 지난 operation 은 필드를 하나 이상 고른다.
 
 **Dashboard 와 TUI.** 요청 헤더로 이름과 버전을 보낸다. 버전은 source identity 다. Dashboard 는 지금 자기 identity 를 모른다(§1). 그래서 3b 가 빌드를 시작할 때 읽은 identity 를 JS 코드에 넣는다. 빌드 중에 source 가 바뀌면 빌드 표시 파일은 `null` 을 적지만 JS 값은 그대로 남는다(`dashboard/vite.config.ts:164-168`). 그래서 이 값은 헤더에만 쓴다. 문서 id 의 버전 칸과 묶음 안 문서 찾기에는 쓰지 않는다(§3.5). 값이 없으면 버전 헤더를 보내지 않는다.

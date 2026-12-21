@@ -68,6 +68,35 @@ type counts =
   ; result_unknown : int
   }
 
+type failure =
+  | Will_retry of retry
+  | Quota_exceeded
+  | Stopped of stop
+
+type failed =
+  { at : float
+  ; failure : failure
+  }
+
+type status =
+  { started_at : float
+  ; mode : unit mode
+  ; counts : counts
+  ; buffered : int
+  ; oldest_unsent_at : float option
+  ; last_success_at : float option
+  ; last_failure : failed option
+  }
+
+type running =
+  | Not_started
+  | Token_unread of string
+  | Started of (unit -> status)
+
+let current_running : running Atomic.t = Atomic.make Not_started
+let install_running running = Atomic.set current_running running
+let running () = Atomic.get current_running
+
 let http_ok = 200
 let http_too_large = 413
 let http_too_many_requests = 429
@@ -83,9 +112,11 @@ let cut text =
 
 module String_set = Set.Make (String)
 
-(* A queued value and the document bytes it is counted with. *)
+(* A queued value, the document bytes it is counted with and when it
+   entered the buffer. *)
 type 'a weighed =
   { weight : int
+  ; added_at : float
   ; value : 'a
   }
 
@@ -101,8 +132,15 @@ type ('item, 'stamp) t =
   ; mutable bytes : int  (** their weights *)
   ; mutable held : Report.record weighed list
         (** the records of the batch being sent that Hive has not taken *)
+  ; mutable preparing_since : float option
+        (** when the oldest item being prepared entered; between [ready] and
+            [raw] in age *)
   ; mutable mode : 'stamp mode
   ; mutable counts : counts
+  ; started_at : float
+  ; mutable last_success_at : float option
+  ; mutable last_failure : failed option
+  ; now : unit -> float
   ; prepare : 'item -> Report.record option
   ; yield : unit -> unit
   ; read_token : unit -> 'stamp Graphql_hive_publisher.token
@@ -114,7 +152,7 @@ type ('item, 'stamp) t =
   ; request_id : unit -> string
   }
 
-let create ~capacity ~max_bytes ~prepare ~yield ~read_token ~same_stamp ~post ~request_id =
+let create ~capacity ~max_bytes ~prepare ~yield ~read_token ~same_stamp ~post ~request_id ~now =
   match read_token () with
   | Graphql_hive_publisher.No_token reason -> Error reason
   | Graphql_hive_publisher.Token _ ->
@@ -128,8 +166,13 @@ let create ~capacity ~max_bytes ~prepare ~yield ~read_token ~same_stamp ~post ~r
       ; length = 0
       ; bytes = 0
       ; held = []
+      ; preparing_since = None
       ; mode = Sending
       ; counts = { sent = 0; buffer_full = 0; hive_rejected = 0; result_unknown = 0 }
+      ; started_at = now ()
+      ; last_success_at = None
+      ; last_failure = None
+      ; now
       ; prepare
       ; yield
       ; read_token
@@ -140,7 +183,9 @@ let create ~capacity ~max_bytes ~prepare ~yield ~read_token ~same_stamp ~post ~r
 ;;
 
 let locked t f = Mutex.protect t.lock f
-let weight_of values = List.fold_left (fun sum { weight; value = _ } -> sum + weight) 0 values
+let weight_of values =
+  List.fold_left (fun sum { weight; added_at = _; value = _ } -> sum + weight) 0 values
+;;
 
 (* The functions below up to [take_batch] run with the lock held. They count
    and move values; nothing here serializes or waits. *)
@@ -176,7 +221,10 @@ let pop_record t =
 let drop_oldest t =
   (match pop_record t with
    | Some _ -> ()
-   | None -> Option.iter (fun { weight; value = _ } -> count_out t [ { weight; value = () } ]) (Queue.take_opt t.raw));
+   | None ->
+     Option.iter
+       (fun { weight; added_at; value = _ } -> count_out t [ { weight; added_at; value = () } ])
+       (Queue.take_opt t.raw));
   t.counts <- { t.counts with buffer_full = t.counts.buffer_full + 1 }
 ;;
 
@@ -199,7 +247,7 @@ let take_batch t =
   let rec take acc keys bytes =
     match peek_record t with
     | None -> List.rev acc
-    | Some ({ value = record; weight = _ } as weighed) ->
+    | Some ({ value = record; weight = _; added_at = _ } as weighed) ->
       let key = Report.key record in
       let entry_bytes = if String_set.mem key keys then 0 else Report.entry_bytes record in
       let bytes = bytes + Report.operation_bytes record + entry_bytes in
@@ -217,11 +265,12 @@ let take_batch t =
 (* An item larger than the whole byte bound would push out every older
    record and then itself: it alone is dropped. *)
 let add t ~bytes item =
+  let added_at = t.now () in
   locked t (fun () ->
     if bytes > t.max_bytes
     then t.counts <- { t.counts with buffer_full = t.counts.buffer_full + 1 }
     else (
-      let weighed = { weight = bytes; value = item } in
+      let weighed = { weight = bytes; added_at; value = item } in
       Queue.push weighed t.raw;
       count_in t [ weighed ];
       drop_overflow t))
@@ -239,6 +288,10 @@ let prepare_added t =
       let items = List.of_seq (Queue.to_seq t.raw) in
       Queue.clear t.raw;
       count_out t items;
+      t.preparing_since
+      <- (match items with
+          | { added_at; weight = _; value = _ } :: _ -> Some added_at
+          | [] -> None);
       items)
   in
   let settle made remaining =
@@ -250,18 +303,20 @@ let prepare_added t =
       Queue.transfer t.raw raw;
       t.raw <- raw;
       count_in t remaining;
+      t.preparing_since <- None;
       drop_overflow t)
   in
   let rec go made = function
     | [] -> settle made []
-    | ({ weight; value } :: rest) as remaining ->
+    | ({ weight; added_at; value } :: rest) as remaining ->
       (match
          t.yield ();
          t.prepare value
        with
        | prepared ->
          let made =
-           Option.fold prepared ~none:made ~some:(fun record -> { weight; value = record } :: made)
+           Option.fold prepared ~none:made ~some:(fun record ->
+             { weight; added_at; value = record } :: made)
          in
          go made rest
        | exception exn ->
@@ -310,13 +365,14 @@ let rec send_chunks t ~token chunks =
   | [] -> Delivered
   | chunk :: rest ->
     let records = List.length chunk in
-    let gone update =
+    let gone ~success update =
       locked t (fun () ->
         t.counts <- update t.counts;
-        t.held <- List.concat rest)
+        t.held <- List.concat rest;
+        Option.iter (fun at -> t.last_success_at <- Some at) success)
     in
     let unknown stop =
-      gone (fun c -> { c with result_unknown = c.result_unknown + records });
+      gone ~success:None (fun c -> { c with result_unknown = c.result_unknown + records });
       Stop_until_restart stop
     in
     let by_status status ~answered ~refused =
@@ -332,14 +388,14 @@ let rec send_chunks t ~token chunks =
     (match
        t.post
          ~headers:(Report.request_headers ~token ~request_id:(t.request_id ()))
-         ~body:(Report.body (List.map (fun { value; weight = _ } -> value) chunk))
+         ~body:(Report.body (List.map (fun { value; weight = _; added_at = _ } -> value) chunk))
      with
      | Ok { status; body; headers = _ } ->
        by_status status
          ~answered:(fun () ->
            match Report.read_answer body with
            | Report.Counted { accepted; rejected } when accepted + rejected = records ->
-             gone (fun c ->
+             gone ~success:(Some (t.now ())) (fun c ->
                { c with sent = c.sent + accepted; hive_rejected = c.hive_rejected + rejected });
              send_chunks t ~token rest
            | Report.Counted { accepted; rejected } ->
@@ -369,15 +425,19 @@ let send_one t ~token ~stamp =
   | batch ->
     (match send_chunks t ~token [ batch ] with
      | outcome ->
+       let mode, failure =
+         match outcome with
+         | Delivered -> Sending, None
+         | Retry retry -> Retrying retry, Some (Will_retry retry)
+         | Too_many_requests -> Rate_limited, Some Quota_exceeded
+         | Stop_until_new_record stop -> Stopped_until_new_record { stamp; stop }, Some (Stopped stop)
+         | Stop_until_restart stop -> Stopped_until_restart stop, Some (Stopped stop)
+       in
+       let at = t.now () in
        locked t (fun () ->
          return_held t;
-         t.mode
-         <- (match outcome with
-             | Delivered -> Sending
-             | Retry retry -> Retrying retry
-             | Too_many_requests -> Rate_limited
-             | Stop_until_new_record stop -> Stopped_until_new_record { stamp; stop }
-             | Stop_until_restart stop -> Stopped_until_restart stop))
+         t.mode <- mode;
+         Option.iter (fun failure -> t.last_failure <- Some { at; failure }) failure)
      | exception exn ->
        let backtrace = Printexc.get_raw_backtrace () in
        locked t (fun () -> return_held t);
@@ -442,6 +502,46 @@ let shutdown t =
 let counts t = locked t (fun () -> t.counts)
 let buffered t = locked t (fun () -> t.length + List.length t.held)
 
+let without_stamp : 'stamp mode -> unit mode = function
+  | Sending -> Sending
+  | Retrying retry -> Retrying retry
+  | Rate_limited -> Rate_limited
+  | Waiting_for_token reason -> Waiting_for_token reason
+  | Stopped_until_new_record { stamp = _; stop } -> Stopped_until_new_record { stamp = (); stop }
+  | Stopped_until_restart stop -> Stopped_until_restart stop
+;;
+
+(* Records leave in the order they came: the batch being sent, the returned
+   records, the prepared ones, the items being prepared, then the newest. So
+   the first that is there is the oldest. *)
+let oldest_unsent_at t =
+  let head = function
+    | { added_at; weight = _; value = _ } :: _ -> Some added_at
+    | [] -> None
+  in
+  let queue_head queue = Option.map (fun { added_at; _ } -> added_at) (Queue.peek_opt queue) in
+  List.find_map
+    (fun read -> read ())
+    [ (fun () -> head t.held)
+    ; (fun () -> head t.front)
+    ; (fun () -> queue_head t.ready)
+    ; (fun () -> t.preparing_since)
+    ; (fun () -> queue_head t.raw)
+    ]
+;;
+
+let status t =
+  locked t (fun () ->
+    { started_at = t.started_at
+    ; mode = without_stamp t.mode
+    ; counts = t.counts
+    ; buffered = t.length + List.length t.held
+    ; oldest_unsent_at = oldest_unsent_at t
+    ; last_success_at = t.last_success_at
+    ; last_failure = t.last_failure
+    })
+;;
+
 let stop_to_string = function
   | Refused { status; body } -> Printf.sprintf "HTTP %d: %s" status body
   | Answer_too_large { status; limit } ->
@@ -450,6 +550,13 @@ let stop_to_string = function
   | Unreadable_answer { body; reason } -> Printf.sprintf "200 that does not read (%s): %s" reason body
   | Count_mismatch { accepted; rejected; records } ->
     Printf.sprintf "200 counted %d accepted and %d rejected for %d records" accepted rejected records
+;;
+
+let failure_to_string = function
+  | Will_retry (No_response failure) -> "no answer: " ^ Masc_http_client.failure_to_string failure
+  | Will_retry (Server_error status) -> Printf.sprintf "HTTP %d" status
+  | Quota_exceeded -> "HTTP 429: over the monthly quota"
+  | Stopped stop -> stop_to_string stop
 ;;
 
 let mode_to_string = function

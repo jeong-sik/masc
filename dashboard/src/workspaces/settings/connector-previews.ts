@@ -240,7 +240,7 @@ const DISCORD_POLICY_META: Readonly<Record<TriggerPolicyMode, PolicyScenarioMeta
     foot: '스레드 안에서는 멘션을 생략해도 답합니다.',
   },
   mention_only: {
-    tag: '미리보기 · @멘션만 응답',
+    tag: '미리보기 · @멘션 또는 알림이 가는 답글',
     foot: '멘션하거나 Keeper에게 알림을 보내는 답글에 응답합니다.',
   },
   all: {
@@ -248,8 +248,8 @@ const DISCORD_POLICY_META: Readonly<Record<TriggerPolicyMode, PolicyScenarioMeta
     foot: '연결된 채널에 사람이 올리는 모든 메시지에 @멘션 없이 바로 답장합니다.',
   },
   user_only: {
-    tag: '미리보기 · 지정 사용자 1명만 응답',
-    foot: '이 사용자가 쓴 글에만 답합니다. 이 선택은 서버 관리 권한에 영향을 주지 않습니다.',
+    tag: '미리보기 · 지정 사용자에게 바로 응답',
+    foot: '지정한 사용자의 글에 바로 응답합니다. 다른 사람의 글은 연결별 설정에 따라 처리합니다.',
   },
 }
 
@@ -263,7 +263,7 @@ function renderDiscordPolicyMessages(policyMode: TriggerPolicyMode, operatorDisp
             <div className="cmsg-head">
               <span className="cmsg-name">팀원</span>
               <span className="cmsg-time">14:02</span>
-              <span className="cmsg-outcome">답장 안 함</span>
+              <span className="cmsg-outcome">조건에 맞지 않음</span>
             </div>
             <div className="cmsg-text">오늘 배포 오후 4시 맞나요?</div>
           </div>
@@ -347,7 +347,7 @@ function renderDiscordPolicyMessages(policyMode: TriggerPolicyMode, operatorDisp
               <div className="cmsg-head">
                 <span className="cmsg-name">팀원</span>
                 <span className="cmsg-time">14:06</span>
-                <span className="cmsg-outcome">답장 안 함 (@멘션 필요)</span>
+                <span className="cmsg-outcome">조건에 맞지 않음</span>
               </div>
               <div className="cmsg-text">리뷰 안 끝난 것만 골라줘</div>
             </div>
@@ -387,7 +387,7 @@ function renderDiscordPolicyMessages(policyMode: TriggerPolicyMode, operatorDisp
             <div className="cmsg-head">
               <span className="cmsg-name">다른 팀원</span>
               <span className="cmsg-time">14:04</span>
-              <span className="cmsg-outcome">답장 안 함 (지정한 사용자만)</span>
+              <span className="cmsg-outcome">조건에 맞지 않음</span>
             </div>
             <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 이번 주 주문량 정리해 줘</div>
           </div>
@@ -454,7 +454,7 @@ const DISCORD_STANCE_META: Readonly<Record<DiscordStance, PolicyScenarioMeta>> =
   },
   ignore: {
     tag: '미리보기 · 무시하기',
-    foot: '@멘션 없는 일반 메시지는 아예 읽지 않고 지나갑니다. (컨텍스트 절약)',
+    foot: '응답 조건에 맞지 않는 글은 무시합니다.',
   },
 }
 
@@ -474,7 +474,7 @@ function renderDiscordStanceMessages(stance: DiscordStance): ReactElement {
           </div>
         </div>
         <div className="cmsg">
-          <span className="cmsg-av discord" style=${OPERATOR_AVATAR_STYLE} aria-hidden="true">지</span>
+          <span className="cmsg-av discord" style=${OPERATOR_AVATAR_STYLE} aria-hidden="true">관</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
               <span className="cmsg-name">관리자</span>
@@ -535,7 +535,7 @@ function renderDiscordStanceMessages(stance: DiscordStance): ReactElement {
           </div>
         </div>
         <div className="cmsg">
-          <span className="cmsg-av discord" style=${OPERATOR_AVATAR_STYLE} aria-hidden="true">지</span>
+          <span className="cmsg-av discord" style=${OPERATOR_AVATAR_STYLE} aria-hidden="true">관</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
               <span className="cmsg-name">관리자</span>
@@ -567,7 +567,7 @@ export function DiscordStancePreview({
 }): ReactElement {
   const meta = DISCORD_STANCE_META[stance]
   return html`
-    <div className="chat-preview" data-testid="discord-stance-preview" data-stance=${stance} aria-label="Discord 멘션 없는 글 동작 미리보기">
+    <div className="chat-preview" data-testid="discord-stance-preview" data-stance=${stance} aria-label="Discord 응답 조건에 맞지 않는 글 처리 미리보기">
       <div className="chat-preview-bar">
         <span className="chat-preview-chan"><span aria-hidden="true">#</span> 채널</span>
         <span className="chat-preview-tag">${meta.tag}</span>

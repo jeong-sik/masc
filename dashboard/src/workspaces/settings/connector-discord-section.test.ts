@@ -416,20 +416,20 @@ describe('DiscordConnectorSection', () => {
     expect(targetRows[0]?.textContent).toContain('#dev-masc')
     expect(targetRows[0]?.textContent).toContain('1001')
     expect(targetRows[0]?.textContent).toContain('sangsu')
-    expect(targetRows[0]?.textContent).toContain('멘션 없는 글: 맥락만 기억')
-    expect(targetRows[0]?.textContent).toContain('응답 조건: 위 기본 설정 따름')
+    expect(targetRows[0]?.textContent).toContain('조건에 맞지 않는 글은 맥락만 기억')
+    expect(targetRows[0]?.textContent).toContain('응답 조건: 기본 설정 따름')
 
     // Server 2001 resolves via server directory to MASC Lab with wake stance pill & trigger override
     expect(targetRows[1]?.textContent).toContain('서버 전체')
     expect(targetRows[1]?.textContent).toContain('MASC Lab')
     expect(targetRows[1]?.textContent).toContain('2001')
-    expect(targetRows[1]?.textContent).toContain('멘션 없는 글: 중요하면 스스로 깨어남')
+    expect(targetRows[1]?.textContent).toContain('조건에 맞지 않는 글은 중요하면 스스로 깨어남')
     expect(targetRows[1]?.textContent).toContain('응답 조건: @멘션만')
 
     // Unresolved channel 9999 keeps numeric ID cleanly without duplicating it
     expect(targetRows[2]?.textContent).toContain('채널 9999')
     expect(targetRows[2]?.textContent).not.toContain('채널 99999999')
-    expect(targetRows[2]?.textContent).toContain('멘션 없는 글: 무시하기')
+    expect(targetRows[2]?.textContent).toContain('조건에 맞지 않는 글은 무시하기')
     expect(targetRows[2]?.textContent).toContain('응답 조건: 지정 사용자만 (555000)')
   })
 

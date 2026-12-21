@@ -190,6 +190,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     check: (body: unknown) => Promise<Response>,
     records: (path: string) => Response,
     connectors = () => jsonResponse(gqlGateConnectorsEnvelope(SAMPLE_CONNECTORS)),
+    mutate?: (path: string, body: unknown) => Response,
   ) {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
@@ -198,6 +199,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         expect(init?.method).toBe('POST')
         return check(JSON.parse(String(init?.body)))
       }
+      if (mutate && init?.method === 'POST') return mutate(url.pathname + url.search, JSON.parse(String(init.body)))
       if (url.pathname.startsWith('/api/v1/external-activity')) return records(url.pathname)
       if (isKeepersRosterGqlUrl(url.pathname + url.search)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
       if (url.pathname.endsWith('/status')) return jsonResponse({ recent_audit: [] })
@@ -1305,6 +1307,57 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(tile.textContent).toContain(summary)
     if (!readable) expect(tile.textContent).not.toContain('0개')
   })
+
+  it('unbinds only the selected stored Discord target when the same Keeper also owns its trimmed ID', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-admin' })
+    const stored = '123\u00a0'
+    const targets = ['123', stored].map(target_id => ({
+      target_kind: 'channel', target_id, keeper_name: 'sol', trigger: null, unmentioned: 'passive',
+    }))
+    const mutate = vi.fn(() => jsonResponse({ ok: true }))
+    wireChecks(async () => jsonResponse({}, 404), () => latest([]), () => jsonResponse(gqlGateConnectorsEnvelope(
+      SAMPLE_CONNECTORS.map(row => row.connector_id === 'discord' ? { ...row, configured_targets: targets } : row),
+    )), mutate)
+
+    const view = render(html`<${ConnectorsPanel} connector="discord" />`)
+    const [canonical, padded] = await view.findAllByTestId('discord-unbind-btn')
+    expect(canonical!.getAttribute('aria-label')).not.toEqual(padded!.getAttribute('aria-label'))
+    fireEvent.click(padded!)
+    await waitFor(() => expect(mutate).toHaveBeenCalledWith('/api/v1/gate/connector/unbind?name=discord', {
+      target_kind: 'channel', target_id: stored, keeper_name: 'sol',
+    }))
+    expect(mutate).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['user_only:123 ', 'user_only:123\u00a0', 'user_only:   '])(
+    'shows an invalid persisted Discord policy %j and writes a correction directly',
+    async (stored) => {
+      authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-admin' })
+      let policy = stored
+      const mutate = vi.fn(() => {
+        policy = 'user_only:123'
+        return jsonResponse({ ok: true })
+      })
+      wireChecks(async () => jsonResponse({}, 404), () => latest([]), () => jsonResponse(gqlGateConnectorsEnvelope(
+        SAMPLE_CONNECTORS.map(row => row.connector_id === 'discord' ? { ...row, trigger_policy: policy } : row),
+      )), mutate)
+
+      const view = render(html`<${ConnectorsPanel} connector="discord" />`)
+      await view.findByTestId('connector-policy-invalid-stored-user')
+      const input = view.getByTestId('policy-operator-id-input') as HTMLInputElement
+      const save = view.getByTestId('connector-policy-save-btn') as HTMLButtonElement
+      expect(save.disabled).toBe(input.value === '')
+      fireEvent.change(input, { target: { value: '123' } })
+      expect(save.disabled).toBe(false)
+      fireEvent.click(save)
+      await waitFor(() => expect(mutate).toHaveBeenCalledWith('/api/v1/runtime/params/set', {
+        param_key: 'discord.trigger_policy', value: 'user_only:123',
+      }))
+      await waitFor(() => expect(view.queryByTestId('connector-policy-invalid-stored-user')).toBeNull())
+      expect(save.disabled).toBe(true)
+      expect(mutate).toHaveBeenCalledTimes(1)
+    },
+  )
 
   it('invalidates shared data without reloading a closed panel after Discord unbinds', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-admin' })

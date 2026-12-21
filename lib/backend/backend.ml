@@ -176,24 +176,6 @@ module FileSystem = struct
   let run_blocking_file_op f =
     Systhread_host.run ~label:"backend-blocking-io" f
 
-  let with_locked_rw_fd ?clock path_str f =
-    let canonical_path =
-      run_blocking_file_op (fun () -> File_lock_eio.canonical_table_key path_str)
-    in
-    let rec open_data_no_eintr () =
-      try
-        Unix.openfile canonical_path
-          [ Unix.O_RDWR; Unix.O_CREAT; Unix.O_CLOEXEC ] 0o600
-      with
-      | Unix.Unix_error (Unix.EINTR, _, _) -> open_data_no_eintr ()
-    in
-    File_lock_eio.with_lock_canonical_observed ?clock ~caller:"backend_eio" canonical_path
-      (fun () ->
-        let data_fd = open_data_no_eintr () in
-        Fun.protect
-          ~finally:(fun () -> try Unix.close data_fd with Unix.Unix_error _ -> ())
-          (fun () -> f data_fd))
-
   (** Write all bytes to fd, retrying on partial writes and EINTR.
       Raises [Unix.Unix_error] if a zero-length write occurs (disk full). *)
   let write_all_substring fd s ofs len =
@@ -240,10 +222,6 @@ module FileSystem = struct
              with Unix.Unix_error _ -> None)
           else None))
 
-  let save_payload path content =
-    Eio.Path.with_open_out ~create:(`Or_truncate 0o600) path (fun flow ->
-      ignore (write_payload ~capture_version:false flow content))
-
   let next_replacement = Atomic.make 0
 
   let is_legacy_file path =
@@ -269,16 +247,8 @@ module FileSystem = struct
         Eio.Fiber.check ();
         result
 
-  (** Get value by key.
-
-      Ordinary payload reads run lock-free. Writers in this module go through a sibling
-      [.tmp-atomic] file and [Eio.Path.rename] into place (see [set] and
-      [set_if_not_exists] below). Because POSIX rename is atomic, a
-      concurrent reader either observes the old inode or the new one —
-      never a partial/truncated payload. Holding [t.mutex] here would only
-      serialise readers against unrelated writers without buying any extra
-      atomicity, and would queue dashboard reads behind every keeper's
-      write cycle. *)
+  (* Ordinary readers need no stripe mutex. Each publication leaves
+     previously opened descriptors on the previous, complete payload. *)
   let get t key =
     let* path = key_to_path ~access:Read t key in
     let read () = Ok (Eio.Path.load path) in
@@ -294,68 +264,103 @@ module FileSystem = struct
     | exn ->
         Error (IOError (Printexc.to_string exn))
 
-  (** Set value.
+  type publication = Replace | Create
 
-      Writes go through a sibling [.tmp-atomic] file and are then
-      [Eio.Path.rename]d into place. Without this indirection a reader
-      that opens the target file while [Eio.Path.save ~Or_truncate] is
-      still streaming bytes observes a truncated payload — that was the
-      source of the [JSON parse error: Unexpected end of input] storm
-      on [backlog.json] (62 occurrences in one hour, 2026-04-18) that
-      dropped the stale-claims GC into its read-failure skip branch
-      and blocked claim lifecycle transitions.
+  let private_stage () =
+    Printf.sprintf ".%d-%d%s" (Unix.getpid ())
+      (Atomic.fetch_and_add next_replacement 1) Key.staging_suffix
 
-      The mutex inside [t] already serialises writers against each
-      other; this change adds atomicity against concurrent readers. *)
-  let set_payload ~capture_version t key value =
-    with_observed_mutex ~op:"set" ~key t (fun () ->
-      let* safe_key = validate_key key in
-      let path_part = Key.relative_path safe_key in
-      let path = Eio.Path.(t.fs / path_part) in
-      let rec replace () =
-        (* Separate backend instances may write the same key. The version
-           receipt must identify a file only this writer supplied bytes to. *)
-        let tmp, create =
-          if capture_version then
-            let name = Printf.sprintf ".%d-%d%s" (Unix.getpid ())
-                (Atomic.fetch_and_add next_replacement 1) Key.staging_suffix in
-            Filename.concat (Filename.dirname path_part) name, `Exclusive 0o600
-          else path_part ^ Key.staging_suffix, `Or_truncate 0o600
-        in
-        let tmp_path = Eio.Path.(t.fs / tmp) in
-        let opened = ref false in
-        match
-          let version = Eio.Path.with_open_out ~create tmp_path (fun flow ->
-            opened := true;
-            write_payload ~capture_version flow value) in
-          Eio.Path.rename tmp_path path;
-          version
-        with
-        | version -> version
-        | exception Eio.Io (Eio.Fs.E (Eio.Fs.Already_exists _), _)
-          when capture_version && not !opened -> replace ()
-        | exception exn ->
-          let bt = Printexc.get_raw_backtrace () in
-          if !opened then
-            Eio.Cancel.protect (fun () ->
-              try Eio.Path.unlink tmp_path with
-              | Eio.Cancel.Cancelled _ as e -> raise e
-              | cleanup -> Log.Backend.warn "backend atomic write: unlink tmp failed: %s"
-                             (Printexc.to_string cleanup));
-          Printexc.raise_with_backtrace exn bt
-      in
-      try
-        _ensure_parent_dir ~log_errors:true path;
-        let version = replace () in
-        Ok version
-      with
+  let checked_leaf name =
+    match Fs_compat_internal.Capability_leaf.of_string name with
+    | Some leaf -> leaf
+    | None -> invalid_arg "invalid backend leaf"
+
+  let remove_stage path =
+    Eio.Cancel.protect (fun () ->
+      try Eio.Path.unlink path with
+      | Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) -> ()
       | Eio.Cancel.Cancelled _ as exn -> raise exn
-      | exn -> Error (IOError (Printexc.to_string exn)))
+      | exn -> Log.Backend.warn "backend: cannot remove stage: %s" (Printexc.to_string exn))
+
+  (* The per-handle mutex cannot exclude other handles or processes.
+     Every write owns its staging inode exclusively. The usual sibling
+     remains the ordinary staging location. If another writer already
+     owns it, choose a fresh sibling. Never follow a stage link or replace
+     a directory. *)
+  let publish ~mode ~capture_version ~key ~parent ~leaf value =
+    let path = Eio.Path.(parent / leaf) in
+    let rec attempt stage =
+      let tmp = Eio.Path.(parent / stage) in
+      let opened = ref false in
+      match
+        let version = Eio.Path.with_open_out ~create:(`Exclusive 0o600) tmp (fun flow ->
+          opened := true;
+          write_payload ~capture_version flow value)
+        in
+        Eio.Fiber.check ();
+        match mode with
+        | Replace ->
+            Eio.Path.rename tmp path;
+            Ok version
+        | Create ->
+            (match Fs_compat_internal.Atomic_write.publish_staged_sibling_exclusive
+                     ~parent ~staging:(checked_leaf stage) ~target:(checked_leaf leaf) with
+             | () -> Ok version
+             | exception Unix.Unix_error (Unix.EEXIST, _, _) -> Error (AlreadyExists key))
+      with
+      | Ok _ as result -> result
+      | Error _ as error -> remove_stage tmp; error
+      | exception Eio.Io (Eio.Fs.E (Eio.Fs.Already_exists _), _) when not !opened ->
+          (match Eio.Path.kind ~follow:false tmp with
+           | `Regular_file | `Not_found -> attempt (private_stage ())
+           | _ -> Error (IOError "reserved staging path is not a regular file"))
+      | exception exn ->
+          let bt = Printexc.get_raw_backtrace () in
+          if !opened then remove_stage tmp;
+          Printexc.raise_with_backtrace exn bt
+    in
+    attempt (if capture_version then private_stage () else leaf ^ Key.staging_suffix)
+
+  let open_parent ~sw parent =
+    match Eio.Path.open_dir ~sw parent with
+    | directory -> directory
+    | exception Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) ->
+        Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 parent;
+        Eio.Path.open_dir ~sw parent
+
+  let with_destination ~access ~mode t key f =
+    let* path = key_to_path ~access t key in
+    try
+      (* A positive lookup avoids setup. Only the no-replace operation
+         can turn a negative lookup into a successful creation. *)
+      if mode = Create && Eio.Path.kind ~follow:false path <> `Not_found
+      then Error (AlreadyExists key)
+      else match Eio.Path.split path with
+      | None -> Error (InvalidKey "missing storage leaf")
+      | Some (parent, leaf) ->
+          Eio.Switch.run (fun sw ->
+            let parent = open_parent ~sw parent in
+            f ~parent ~leaf)
+    with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | exn -> Error (IOError (Printexc.to_string exn))
+
+  let set_payload ~mode ~capture_version t key value =
+    let op = match mode with Create -> "set_if_not_exists" | Replace -> "set" in
+    with_observed_mutex ~op ~key t (fun () ->
+      with_destination ~access:Write ~mode t key (fun ~parent ~leaf ->
+        publish ~mode ~capture_version ~key ~parent ~leaf value))
 
   let set t key value =
-    Stdlib.Result.map (fun _ -> ()) (set_payload ~capture_version:false t key value)
+    let* _ = set_payload ~mode:Replace ~capture_version:false t key value in
+    Ok ()
 
-  let set_with_file_version t key value = set_payload ~capture_version:true t key value
+  let set_with_file_version t key value =
+    set_payload ~mode:Replace ~capture_version:true t key value
+
+  let set_if_not_exists t key value =
+    let* _ = set_payload ~mode:Create ~capture_version:false t key value in
+    Ok true
 
   (** Delete key *)
   let delete t key =
@@ -452,55 +457,6 @@ module FileSystem = struct
          with
          | Eio.Cancel.Cancelled _ as e -> raise e
          | _ -> false)
-
-  (** Set if not exists (atomic) *)
-  let set_if_not_exists t key value =
-    with_observed_mutex ~op:"set_if_not_exists" ~key t (fun () ->
-      let* safe_key = validate_key key in
-      let path_part = Key.relative_path safe_key in
-      let path = Eio.Path.(t.fs / path_part) in
-      let tmp_path =
-        Eio.Path.(t.fs / (path_part ^ Key.staging_suffix))
-      in
-      let cleanup_tmp () =
-        try Eio.Path.unlink tmp_path
-        with
-        | Eio.Cancel.Cancelled _ as exn -> raise exn
-        | exn ->
-            Log.Backend.warn
-              "backend atomic set_if_not_exists: unlink tmp failed: %s"
-              (Printexc.to_string exn)
-      in
-      let publish_new () =
-        try
-          _ensure_parent_dir ~log_errors:true path;
-          save_payload tmp_path value;
-          Eio.Path.rename tmp_path path;
-          Ok true
-        with
-        | Eio.Cancel.Cancelled _ as exn ->
-            cleanup_tmp ();
-            raise exn
-        | Eio.Io (Eio.Fs.E (Eio.Fs.Already_exists _), _) ->
-            cleanup_tmp ();
-            Error (AlreadyExists key)
-        | exn ->
-            cleanup_tmp ();
-            Error (IOError (Printexc.to_string exn))
-      in
-      try
-        (* Check if exists first *)
-        match Eio.Path.kind ~follow:true path with
-        | `Regular_file -> Error (AlreadyExists key)
-        | _ -> publish_new ()
-      with
-      | Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) -> publish_new ()
-      | Eio.Io (Eio.Fs.E (Eio.Fs.Already_exists _), _) ->
-          Error (AlreadyExists key)
-      | Eio.Cancel.Cancelled _ as exn -> raise exn
-      | exn ->
-          Error (IOError (Printexc.to_string exn))
-    )
 
   (** {2 Lock Operations} *)
 
@@ -713,50 +669,27 @@ module FileSystem = struct
       | Some info -> Ok (Error { holder = Some info.owner })
       | None -> Ok (Error { holder = None }))
 
-  (** {2 Atomic Operations (Cross-Process Safe)} *)
-
-  (** Atomically update a file with a transform function.
-      The transform receives [Some content] if file exists, [None] if not.
-      Returns [Ok new_content] on success.
-
-      This is safe for multiple processes accessing the same file.
-      Uses non-blocking descriptor locks to avoid blocking Eio's event loop.
-  *)
+  (* Never create or truncate the input to a transform. The sidecar
+     serializes cooperating updates across processes. Publish only after
+     the transform and the entire write have succeeded. *)
   let atomic_update t key ~f =
-    let* path = key_to_path ~access:Atomic_update t key in
-    try
-      (* Ensure parent directory exists *)
-      (match Eio.Path.split path with
-       | Some (parent, _) ->
-           (try Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 parent
-            with Eio.Cancel.Cancelled _ as e -> raise e
-               | e ->
-                   Log.legacy_traceln ~level:Log.Warn ~module_name:"Backend"
-                     (Printf.sprintf "[WARN] mkdirs failed: %s"
-                        (Printexc.to_string e)))
-       | None -> ());
-
-      let path_str = Eio.Path.native_exn path in
-      with_locked_rw_fd ?clock:t.clock path_str @@ fun fd ->
-      let _ = Unix.lseek fd 0 Unix.SEEK_SET in
-      let stat = Unix.fstat fd in
-      let size = stat.Unix.st_size in
-      let current =
-        if size = 0 then None
-        else begin
-          let buf = Bytes.create size in
-          let n = Unix.read fd buf 0 size in
-          if n = 0 then None
-          else Some (Bytes.sub_string buf 0 n)
-        end
+    with_destination ~access:Atomic_update ~mode:Replace t key (fun ~parent ~leaf ->
+      let path = Eio.Path.(parent / leaf) in
+      let native = Eio.Path.native_exn path in
+      let canonical =
+        run_blocking_file_op (fun () -> File_lock_eio.canonical_table_key native)
       in
-      let new_content = f current in
-      let _ = Unix.lseek fd 0 Unix.SEEK_SET in
-      Unix.ftruncate fd 0;
-      write_all_substring fd new_content 0 (String.length new_content);
-      Ok new_content
-    with Eio.Cancel.Cancelled _ as e -> raise e | exn ->
-      Error (IOError (Printf.sprintf "atomic_update failed: %s" (Printexc.to_string exn)))
+      File_lock_eio.with_lock_canonical_observed ?clock:t.clock
+        ~caller:"backend_eio" canonical (fun () ->
+          let* previous =
+            match Eio.Path.kind ~follow:false path with
+            | `Not_found -> Ok None
+            | `Regular_file -> Ok (Some (Eio.Path.load path))
+            | _ -> Error (InvalidKey "update requires a regular file")
+          in
+          let next = f previous in
+          let* _ = publish ~mode:Replace ~capture_version:false ~key ~parent ~leaf next in
+          Ok next))
 
   (** {2 Health Check} *)
 

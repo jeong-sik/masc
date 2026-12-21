@@ -5,6 +5,15 @@
     belongs to [Atomic_replace]; orphan inventory and preservation belong to
     [Atomic_orphan_cleanup]. *)
 
+val publish_staged_sibling_exclusive
+  :  parent:Eio.Fs.dir_ty Eio.Path.t
+  -> staging:Capability_leaf.t
+  -> target:Capability_leaf.t
+  -> unit
+(** Atomically move a staged entry to an absent sibling. Both leaves use
+    the same open parent. Raises [Unix.Unix_error (EEXIST, _, _)] on a
+    conflict. Callers own their staging lifecycle and durability policy. *)
+
 type capability_publication_target
 type capability_publication_target_error
 

@@ -331,14 +331,15 @@ let sign_out t cookie =
 
 (* ---- the cases ---- *)
 
+let app app_id workspace =
+  Some { Oidc_login_transaction.Slack_link.app_id; team_id = get_ok (Slack_team_id.of_string workspace) }
+;;
+
 let owner_checks_the_installation () =
   with_installation (fun t ->
     let keeper = get_ok (Engine_name.of_string "luna") in
     get_ok (Authz_keeper.register_operator t.zone ~author:Author.Local_operator keeper);
     let body = {|{"keeper":"luna"}|} in
-    let app app_id workspace =
-      Some { Oidc_login_transaction.Slack_link.app_id; team_id = get_ok (Slack_team_id.of_string workspace) }
-    in
     let current = ref None in
     let t = { t with routes = { t.routes with S.installation = (fun _ -> !current) } } in
     let start body = S.start t.routes (request (Some t.admin)) ~body |> code in
@@ -369,17 +370,66 @@ let owner_checks_the_installation () =
       (code (came_back t transaction)))
 ;;
 
+let owner_rechecks_before_writing () =
+  with_installation (fun t ->
+    let keeper = get_ok (Engine_name.of_string "luna") in
+    get_ok (Authz_keeper.register_operator t.zone ~author:Author.Local_operator keeper);
+    let body = {|{"keeper":"luna"}|} in
+    let current = ref None in
+    let installation _ = !current in
+    let read_file path = In_channel.with_open_bin path In_channel.input_all in
+    let attempt ~zone ~draw =
+      current := app "A1" team;
+      let login = { t.routes.login with R.zone; draw } in
+      let t = { t with zone; routes = { t.routes with login; installation } } in
+      let transaction = started ~body t t.admin in
+      let log = read_file t.log_path and store = read_file t.store_path in
+      let before = accounts t t.admin in
+      Alcotest.(check int) "app changed before registration" 503 (code (came_back t transaction));
+      Alcotest.(check bool) "no reserved owner" true
+        (Option.is_none (Authz_slack_link_state.registration (Z.snapshot zone).state.slack_links keeper));
+      Alcotest.(check (list string)) "links unchanged" before (accounts t t.admin);
+      Alcotest.(check bool) "no record" true (String.equal log (read_file t.log_path));
+      Alcotest.(check bool) "no intent" true (String.equal store (read_file t.store_path))
+    in
+    attempt ~zone:t.zone ~draw:(fun () -> current := app "A2" "T0OTHER"; draw ());
+    (* Reusing a personal link draws no new ID. Change the installation
+       when the writer reads its clock, after acquiring both locks. *)
+    Alcotest.(check int) "personal link" 200 (code (came_back t (started t t.admin)));
+    let now_ms () = current := None; !(t.clock) in
+    let zone = get_ok (Z.open_at_start ~changes:None ~now_ms ~log_path:t.log_path ~store_path:t.store_path) in
+    attempt ~zone ~draw:(fun () -> Alcotest.fail "an existing link needs no new id"))
+;;
+
 let scoped_oauth_owns_only_the_requested_keeper () =
   with_installation (fun t ->
     let engine_name = get_ok (Engine_name.of_string "luna") in
-    get_ok (Authz_keeper.register_operator t.zone ~author:Author.Local_operator engine_name);
+    let other = get_ok (Engine_name.of_string "sol") in
+    List.iter
+      (fun engine -> get_ok (Authz_keeper.register_operator t.zone ~author:Author.Local_operator engine))
+      [ engine_name; other ];
+    let other_app = ref (app "A2" "T0OTHER") in
+    let queried = ref Engine_name.Set.empty in
+    let installation engine =
+      queried := Engine_name.Set.add engine !queried;
+      if Engine_name.equal engine engine_name then app "A1" team
+      else if Engine_name.equal engine other then !other_app
+      else None
+    in
+    let t = { t with routes = { t.routes with installation } } in
     let owner () = Authz_state.slack_owner (Z.snapshot t.zone).state engine_name in
     let body = {|{"keeper":"luna"}|} in
     Alcotest.(check int) "member cannot start on an operator Keeper" 403
       (code (S.start t.routes (request (Some t.member)) ~body));
     Alcotest.(check int) "account link" 200 (code (came_back t (started t t.admin)));
     Alcotest.(check bool) "no implicit registration" true (Option.is_none (owner ()));
-    Alcotest.(check int) "scoped callback" 200 (code (came_back t (started ~body t t.admin)));
+    let transaction = started ~body t t.admin in
+    other_app := app "A3" "T0NEW";
+    Alcotest.(check int) "the other app may change" 200 (code (came_back t transaction));
+    Alcotest.(check bool) "only the requested Keeper was queried" true
+      (Engine_name.Set.equal (Engine_name.Set.singleton engine_name) !queried);
+    Alcotest.(check bool) "the other Keeper has no registration" true
+      (Option.is_none (Authz_slack_link_state.registration (Z.snapshot t.zone).state.slack_links other));
     let _, first = Option.get (owner ()) in
     Alcotest.(check string) "verified account" user (Slack_user_id.to_string first.slack_user_id);
     t.slack.slack_user <- "U0FIXTURE2";
@@ -747,6 +797,7 @@ let () =
     "slack_link_routes"
     [ ( "link"
       , [ Alcotest.test_case "owner OAuth is bound to a verified app and workspace" `Quick owner_checks_the_installation
+        ; Alcotest.test_case "owner OAuth rechecks the app at the write" `Quick owner_rechecks_before_writing
         ; Alcotest.test_case "Keeper OAuth registration and replay" `Quick scoped_oauth_owns_only_the_requested_keeper
         ; Alcotest.test_case "a person links their Slack account" `Quick a_person_links_their_slack_account
         ; Alcotest.test_case "an account linked already is refused" `Quick an_account_linked_already_is_refused

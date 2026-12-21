@@ -351,6 +351,14 @@ val error_detail : error -> string
     written to the log, and neither is an exception that leaves this call. *)
 val commit : t -> draft -> (committed, error) result
 
+(** Like {!commit}, with a final check of a condition outside the log.
+    [guard] runs under both writer locks, after any previous settlement
+    and just before this record's first write. It must only read local
+    state without blocking, yielding or taking locks. [Ok None] means
+    the condition failed and neither this intent nor this record was
+    written. Replay never consults [guard]. *)
+val commit_if : t -> guard:(unit -> bool) -> draft -> (committed option, error) result
+
 (** Appends the first record of a log with the steps of {!commit}, for
     {!Authz_bootstrap}. [log] and [store] are handles that the caller opened
     and does not write through while the call runs. The call takes the lock of

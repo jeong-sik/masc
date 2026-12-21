@@ -18,16 +18,19 @@ let error_to_string = function
 
 let attempts = 3
 
-let commit zone ~person event =
+let draft ~person event =
   let* body =
     Result.map_error (fun error -> Body_not_built error) (Authz_slack_link_event.to_body event)
   in
-  let draft =
+  Ok
     { Authz_zone.author = Author.Authenticated (Principal.Human person)
     ; kind = Authz_record.Kind.Slack_link
     ; body
     }
-  in
+;;
+
+let commit zone ~person event =
+  let* draft = draft ~person event in
   Result.map_error (fun error -> Commit_failed error) (Authz_zone.commit zone draft)
 ;;
 
@@ -55,7 +58,7 @@ let link zone ~person ~draw account =
   go attempts
 ;;
 
-let register_owner zone ~person ~engine_name ~draw identity =
+let register_owner zone ~person ~engine_name ~installation_matches ~draw identity =
   let team_id = Oidc_slack.team_id identity in
   let slack_user_id = Oidc_slack.slack_user_id identity in
   (* A prior account link can be reused only by the same verified author.
@@ -70,7 +73,12 @@ let register_owner zone ~person ~engine_name ~draw identity =
   let event =
     Authz_slack_link_event.Registered { engine_name; link_id; user_id = person; team_id; slack_user_id }
   in
-  Result.map (fun (_ : Authz_zone.committed) -> link_id) (commit zone ~person event)
+  let* draft = draft ~person event in
+  let* committed =
+    Authz_zone.commit_if zone ~guard:installation_matches draft
+    |> Result.map_error (fun error -> Commit_failed error)
+  in
+  Ok (Option.map (fun (_ : Authz_zone.committed) -> link_id) committed)
 ;;
 
 let unlink zone ~person link_id =

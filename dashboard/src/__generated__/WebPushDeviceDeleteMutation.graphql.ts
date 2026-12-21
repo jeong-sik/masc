@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<04bd9e2d79b91412073c303cdb7f158b>>
+ * @generated SignedSource<<d8279a8e134186ee71fb90dbeca70f3b>>
  * @relayHash f61a99fff0d5f2fd6010f5a37507db65
  * @lightSyntaxTransform
  */
@@ -63,11 +63,12 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
+    "cacheID": "f61a99fff0d5f2fd6010f5a37507db65",
     "id": "ea33bb72aaa9159bc2cc7ab0b77d5a3ca3525a9ec6ef4016e1836968f5c50638",
     "metadata": {},
     "name": "WebPushDeviceDeleteMutation",
     "operationKind": "mutation",
-    "text": null
+    "text": "mutation WebPushDeviceDeleteMutation(\n  $id: String!\n) {\n  deleteWebPushSubscription(id: $id)\n}\n"
   }
 };
 })();

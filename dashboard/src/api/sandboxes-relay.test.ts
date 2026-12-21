@@ -1,16 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import sandboxesRelayFleetArtifact from '../__generated__/SandboxesRelayFleetQuery.graphql'
-import sandboxesRelayKeeperArtifact from '../__generated__/SandboxesRelayKeeperQuery.graphql'
 import {
   decodeKeeperSandboxResult,
   fetchKeeperSandbox,
   fetchSandboxFleet,
+  sandboxesRelayFleetQuery,
+  sandboxesRelayKeeperQuery,
   type KeeperSandboxRelayResult,
 } from './sandboxes-relay'
-import { compactGraphqlQuery, GRAPHQL_GET_URL_LIMIT } from '../core/graphql-request'
-import { resetRelayEnvironmentForTest } from '../core/relay-environment'
+import {
+  compactGraphqlQuery,
+  GRAPHQL_GET_URL_LIMIT,
+  resetRelayEnvironmentForTest,
+} from '../core/relay-environment'
 import { setServerBoot } from '../core/server-boot'
-import { persistedText } from '../test-support/persisted-documents'
 import {
   isKeeperSandboxGqlUrl,
   isSandboxesFleetGqlUrl,
@@ -30,6 +32,15 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
+function queryTextOf(node: unknown): string {
+  const rec = node as { readonly params?: { readonly text?: string | null } }
+  const text = rec.params?.text
+  if (typeof text !== 'string' || text.trim() === '') {
+    throw new Error('Expected compiled Relay query text')
+  }
+  return text
+}
+
 afterEach(() => {
   resetRelayEnvironmentForTest()
   setServerBoot({ kind: 'serving' })
@@ -39,10 +50,10 @@ afterEach(() => {
 describe('sandboxes-relay queries', () => {
   it('stay well below the 7,500B GET URL limit and select zero bare id fields', () => {
     for (const [label, node, vars] of [
-      ['SandboxesRelayFleetQuery', sandboxesRelayFleetArtifact, {}],
-      ['SandboxesRelayKeeperQuery', sandboxesRelayKeeperArtifact, { keeper: 'alpha-keeper' }],
+      ['SandboxesRelayFleetQuery', sandboxesRelayFleetQuery, {}],
+      ['SandboxesRelayKeeperQuery', sandboxesRelayKeeperQuery, { keeper: 'alpha-keeper' }],
     ] as const) {
-      const text = persistedText(node)
+      const text = queryTextOf(node)
       expect(text, `${label} must not select bare id`).not.toMatch(/\bid\b/)
       const compacted = compactGraphqlQuery(text)
       const url = `/graphql?query=${encodeURIComponent(compacted)}&variables=${encodeURIComponent(JSON.stringify(vars))}`

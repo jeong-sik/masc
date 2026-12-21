@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<f9935007f36ecf5b6ac139f716a258f7>>
+ * @generated SignedSource<<9a3965f08f9a4aa7e13b04def63aca20>>
  * @relayHash 9e2149f7d430861fbd93a8db43f9e858
  * @lightSyntaxTransform
  */
@@ -302,11 +302,12 @@ return {
     ]
   },
   "params": {
+    "cacheID": "9e2149f7d430861fbd93a8db43f9e858",
     "id": "a4cb0b0fa0405a665d3a3a50d1f16b26e3922ba7c78dea3b3f474b533068eb37",
     "metadata": {},
     "name": "FeedTasksQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query FeedTasksQuery {\n  tasks {\n    __typename\n    ... on TasksSnapshot {\n      currentTasks {\n        taskId\n        title\n        lastTransitionAt\n        lifecycle {\n          __typename\n          ... on TaskTodo {\n            todo\n          }\n          ... on TaskClaimed {\n            assignee\n          }\n          ... on TaskInProgress {\n            assignee\n          }\n          ... on TaskAwaitingVerification {\n            assignee\n          }\n          ... on TaskDone {\n            assignee\n          }\n          ... on TaskCancelled {\n            cancelledBy\n          }\n        }\n        unansweredRejection {\n          committedAt\n          delivery\n        }\n        id\n      }\n    }\n    ... on TasksBacklogUnavailable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();

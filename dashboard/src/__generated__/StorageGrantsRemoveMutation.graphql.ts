@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<b8e710d335f061d3075c48e6a0248954>>
+ * @generated SignedSource<<ccdd0c18165cdfb46d0aa4e70004d54e>>
  * @relayHash 3c5a4516dec19664c04c27c94691da13
  * @lightSyntaxTransform
  */
@@ -79,11 +79,12 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
+    "cacheID": "3c5a4516dec19664c04c27c94691da13",
     "id": "6b0e4c0645d84d37da276314659f69393ab62101ea2c7a6ae9c0cfc220eb753f",
     "metadata": {},
     "name": "StorageGrantsRemoveMutation",
     "operationKind": "mutation",
-    "text": null
+    "text": "mutation StorageGrantsRemoveMutation(\n  $storage: String!\n  $expectedRevision: String!\n) {\n  removeSharedStorage(storage: $storage, expectedRevision: $expectedRevision)\n}\n"
   }
 };
 })();

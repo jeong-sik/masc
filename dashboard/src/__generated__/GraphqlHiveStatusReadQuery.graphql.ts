@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<320d776e1822bd9bb0ba21832cb1c657>>
+ * @generated SignedSource<<b981eb393313db1feb2d75f35613f04d>>
  * @relayHash 84aea636678acddaa95b9fef1353b2a0
  * @lightSyntaxTransform
  */
@@ -448,11 +448,12 @@ return {
     "selections": (v6/*:: as any*/)
   },
   "params": {
+    "cacheID": "84aea636678acddaa95b9fef1353b2a0",
     "id": "7510cae4de9e61196ac8ed7e713313866799e20e5044a9d5af3a768c7f2b8630",
     "metadata": {},
     "name": "GraphqlHiveStatusReadQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query GraphqlHiveStatusReadQuery {\n  graphqlHiveStatus {\n    settings\n    target\n    settingsProblems\n    publish {\n      __typename\n      ... on GraphqlHivePublishOff {\n        offReason\n      }\n      ... on GraphqlHivePublishWaiting {\n        at\n        detail\n      }\n      ... on GraphqlHivePublishSkipped {\n        sdlSha256\n      }\n      ... on GraphqlHivePublishPublished {\n        at\n        initial\n        valid\n        link\n        pairWriteError\n      }\n      ... on GraphqlHivePublishRetrying {\n        at\n        retryReason\n        httpStatus\n        nextInSeconds\n        detail\n      }\n      ... on GraphqlHivePublishStopped {\n        at\n        stopReason\n        httpStatus\n        detail\n      }\n      ... on GraphqlHivePublishEnded {\n        at\n        detail\n      }\n    }\n    usage {\n      __typename\n      ... on GraphqlHiveUsageOff {\n        offReason\n      }\n      ... on GraphqlHiveUsageTokenUnread {\n        detail\n      }\n      ... on GraphqlHiveUsageRunning {\n        startedAt\n        mode\n        waitingReason\n        sent\n        bufferFull\n        hiveRejected\n        resultUnknown\n        buffered\n        oldestUnsentAt\n        lastSuccessAt\n        lastFailure {\n          at\n          failureReason\n          httpStatus\n          detail\n        }\n      }\n      ... on GraphqlHiveUsageEnded {\n        at\n        detail\n      }\n    }\n  }\n}\n"
   }
 };
 })();

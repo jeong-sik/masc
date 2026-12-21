@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e593982bbf833fddc20b4d7010135aa0>>
+ * @generated SignedSource<<6924ab03aab8cc52af67ab0a58c7a9f6>>
  * @relayHash 4e0c562d9ab3ee624b6a6602a2b410e7
  * @lightSyntaxTransform
  */
@@ -417,11 +417,12 @@ return {
     "selections": (v7/*:: as any*/)
   },
   "params": {
+    "cacheID": "4e0c562d9ab3ee624b6a6602a2b410e7",
     "id": "3fb342bdacc5fe30d32a13a65f188f1a334bb6f8ba326da7ab7ba2249723b60a",
     "metadata": {},
     "name": "TasksTabVerificationEvidenceQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query TasksTabVerificationEvidenceQuery(\n  $taskId: String!\n  $verificationId: String!\n) {\n  verificationEvidence(taskId: $taskId, verificationId: $verificationId) {\n    taskId\n    verificationId\n    producer\n    authorityKind\n    authorityActor\n    access {\n      __typename\n      ... on VerificationEvidenceAvailable {\n        items {\n          __typename\n          ... on VerificationEvidenceNote {\n            content\n          }\n          ... on VerificationEvidenceArtifact {\n            reference\n            content\n            bytes\n          }\n          ... on VerificationEvidenceStoredBody {\n            reference\n            bytes\n            sha256\n          }\n          ... on VerificationEvidenceBinary {\n            reference\n            bytes\n            sha256\n            format\n            body\n          }\n          ... on VerificationEvidenceCheck {\n            reference\n            run\n            submittedFiles\n            uncheckedFiles\n            uncomparedFile {\n              reference\n              reason\n            }\n          }\n          ... on VerificationEvidenceCollaboration {\n            reference\n            content\n            sha256\n          }\n          ... on VerificationEvidenceUnreadable {\n            reference\n            code\n            detail\n            cap\n            atLeast\n          }\n          ... on VerificationEvidenceInvalidReference {\n            invalidReference\n          }\n        }\n      }\n      ... on VerificationEvidenceUnavailable {\n        reason\n      }\n    }\n  }\n}\n"
   }
 };
 })();

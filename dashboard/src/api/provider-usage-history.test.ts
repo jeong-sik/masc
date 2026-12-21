@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import providerUsageHistoryArtifact from '../__generated__/ProviderUsageHistoryReadQuery.graphql'
 import {
   decodeProviderUsageHistoryResult,
   fetchProviderUsageHistory,
+  providerUsageHistoryReadQuery,
   type ProviderUsageHistoryRelayResult,
 } from './provider-usage-history'
-import { compactGraphqlQuery, GRAPHQL_GET_URL_LIMIT } from '../core/graphql-request'
-import { resetRelayEnvironmentForTest } from '../core/relay-environment'
-import { persistedText } from '../test-support/persisted-documents'
+import {
+  compactGraphqlQuery,
+  GRAPHQL_GET_URL_LIMIT,
+  resetRelayEnvironmentForTest,
+} from '../core/relay-environment'
 import {
   isProviderUsageHistoryGqlUrl,
   providerUsageHistoryFromLegacy,
@@ -115,7 +117,7 @@ describe('decodeProviderUsageHistoryResult', () => {
 
 describe('fetchProviderUsageHistory', () => {
   it('stays well under 7,500B GET URL limit, selects zero bare id, and handles Ready/Unavailable/FORBIDDEN', async () => {
-    const text = persistedText(providerUsageHistoryArtifact)
+    const text = (providerUsageHistoryReadQuery as unknown as { params: { text: string } }).params.text
     expect(text).not.toMatch(/\bid\b/)
     const url = `/graphql?query=${encodeURIComponent(compactGraphqlQuery(text))}&variables=${encodeURIComponent(JSON.stringify({ days: 14 }))}`
     expect(url.length).toBeLessThanOrEqual(GRAPHQL_GET_URL_LIMIT)

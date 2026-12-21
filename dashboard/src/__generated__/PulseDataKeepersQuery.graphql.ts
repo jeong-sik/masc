@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e7b359ed38feb7fdc014649bfe2df765>>
+ * @generated SignedSource<<afc81729da5de89b83f1e1b85f93d04c>>
  * @relayHash a903d0b66de2eb27087937430bb6afb2
  * @lightSyntaxTransform
  */
@@ -599,11 +599,12 @@ return {
     "selections": (v8/*:: as any*/)
   },
   "params": {
+    "cacheID": "a903d0b66de2eb27087937430bb6afb2",
     "id": "27751c56a4e93cfdd62c9efb8f6fefeb5fb913e3079cd60c4b569f3666801562",
     "metadata": {},
     "name": "PulseDataKeepersQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query PulseDataKeepersQuery(\n  $fresh: Boolean\n) {\n  keepers(fresh: $fresh) {\n    keepers {\n      __typename\n      ... on KeeperRosterReady {\n        name\n        status\n        phase\n        health\n        paused\n        keepaliveRunning\n        runtimeId\n        meta {\n          sandboxProfile\n        }\n        context {\n          contextRatio\n          contextTokens\n          contextMax\n          provenance\n          estimatedContextRatio\n          metricsUnavailableReason\n        }\n        nextAction\n        attention {\n          state\n          summary\n        }\n        runtimeBlockerSummary\n        runtimeBlockerSignature\n        runtimePathRest {\n          status\n          runtimeId\n          releaseAt\n          releaseBasis\n        }\n        operatorDisposition\n        operatorDispositionReason\n        failingSince\n        turnFailureStreak {\n          count\n          since\n        }\n        runtimeLaneObservationJson\n        lastFailure {\n          cause\n          atUnix\n        }\n        recentTurns {\n          knownSince\n          slots {\n            startsAt\n            ok\n            rested\n            failed\n            scheduled\n            reacted\n            chat\n            own\n            unknown\n          }\n        }\n      }\n      ... on KeeperRosterDeclared {\n        name\n        status\n        phase\n        keepaliveRunning\n        attention {\n          state\n          summary\n        }\n      }\n      ... on KeeperRosterUnreadable {\n        name\n        keepaliveRunning\n        effectiveMetaError {\n          message\n        }\n        persistedMeta {\n          sandboxProfile\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();

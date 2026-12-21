@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<1a5d08b06f297038b7b931997f18ecae>>
+ * @generated SignedSource<<08738f35ddfa64060bad0edc4a8caf91>>
  * @relayHash e3c37bdb2d9382ab6a2009bdbdd43da1
  * @lightSyntaxTransform
  */
@@ -88,11 +88,12 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
+    "cacheID": "e3c37bdb2d9382ab6a2009bdbdd43da1",
     "id": "90ecefc999f9aede66a78990dd0ecbdbefd72130f5f5a81e0231cfaab5ab9893",
     "metadata": {},
     "name": "DashboardShellPathsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query DashboardShellPathsQuery {\n  dashboardShell(light: true) {\n    paths {\n      effectiveBasePath\n      effectiveMascRoot\n    }\n  }\n}\n"
   }
 };
 })();

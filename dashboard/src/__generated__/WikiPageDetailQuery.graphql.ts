@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<226e49163e338abf7d60113341a94d0d>>
+ * @generated SignedSource<<274d9b12a437cee78505f06ac4537bd8>>
  * @relayHash 7213cca18ac93978bdcf96c42f109974
  * @lightSyntaxTransform
  */
@@ -311,11 +311,12 @@ return {
     ]
   },
   "params": {
+    "cacheID": "7213cca18ac93978bdcf96c42f109974",
     "id": "b5f37adddb43cef9756b1ac93889fbde85b3fc6e3d03c7222c9d8540edbff7fb",
     "metadata": {},
     "name": "WikiPageDetailQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query WikiPageDetailQuery(\n  $slug: String!\n) {\n  wikiPage(slug: $slug) {\n    ...WikiPageDetail_page\n    ...WikiPageDetail_inline\n    id\n  }\n}\n\nfragment WikiPageDetail_inline on WikiPage {\n  id\n  slug\n  file\n  title\n  summary\n  source\n  author\n  created\n  updated\n  revision\n  tags\n  sha256\n  detail {\n    bodyMarkdown\n    outgoingLinks {\n      text\n      kind\n      target\n      raw\n      line\n      exists\n      shape\n    }\n    backlinks\n    lintFindings {\n      kind\n      subject\n      page\n      file\n      line\n      target\n      form\n      reason\n    }\n  }\n}\n\nfragment WikiPageDetail_page on WikiPage {\n  id\n  slug\n  file\n  title\n  summary\n  source\n  author\n  created\n  updated\n  revision\n  tags\n  sha256\n  detail {\n    bodyMarkdown\n    outgoingLinks {\n      text\n      kind\n      target\n      raw\n      line\n      exists\n      shape\n    }\n    backlinks\n    lintFindings {\n      kind\n      subject\n      page\n      file\n      line\n      target\n      form\n      reason\n    }\n  }\n}\n"
   }
 };
 })();

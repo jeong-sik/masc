@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<0bb4be9f59395420c4211e390aa0c148>>
+ * @generated SignedSource<<5f94a8a1006b51178e30cc4e08f0f170>>
  * @relayHash bf15f0065a4f39ef24cca864ab2d0334
  * @lightSyntaxTransform
  */
@@ -141,11 +141,12 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
+    "cacheID": "bf15f0065a4f39ef24cca864ab2d0334",
     "id": "b92b84482a4a2cd30594a72e05d1dcbac00c9ef6f766db98e14b77d42a10d3a7",
     "metadata": {},
     "name": "PulseDataWorldMemoryQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query PulseDataWorldMemoryQuery {\n  worldMemory {\n    state\n    digest {\n      text\n      wikiCount\n      artifactCount\n    }\n    claims {\n      claimId\n    }\n    conflicts {\n      fromFactId\n    }\n  }\n}\n"
   }
 };
 })();

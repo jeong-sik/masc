@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<061e27694a4d0ad759fbd8c5ea3732c5>>
+ * @generated SignedSource<<ee1aee97324e03c607ea3c1f13534355>>
  * @relayHash 6f8a85c091e925a582ba298141faaef2
  * @lightSyntaxTransform
  */
@@ -380,11 +380,12 @@ return {
     ]
   },
   "params": {
+    "cacheID": "6f8a85c091e925a582ba298141faaef2",
     "id": "95f6619a91f30ed462b5cef2bc5192dda70d9a21109d0d99f8ecabaea8064987",
     "metadata": {},
     "name": "GoalVerificationRunsListPaginationQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query GoalVerificationRunsListPaginationQuery(\n  $count: Int = 5\n  $cursor: String\n  $id: ID!\n) {\n  node(id: $id) {\n    __typename\n    ...GoalVerificationRunsList_goal_1G22uz\n    id\n  }\n}\n\nfragment GoalVerificationRunsList_goal_1G22uz on Goal {\n  verificationRuns(first: $count, after: $cursor) {\n    totalCount\n    edges {\n      node {\n        id\n        ...GoalVerificationRunsRow_run\n        __typename\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  id\n}\n\nfragment GoalVerificationRunsRow_run on GoalVerificationReviewRun {\n  runId\n  authorityActor\n  state {\n    __typename\n    ... on GoalVerificationRunRunning {\n      running\n    }\n    ... on GoalVerificationRunCompleted {\n      evaluatorRuntime\n      evaluatedVerdict {\n        decision\n        reason\n      }\n      outcome {\n        __typename\n        ... on GoalVerificationOutcomeReviewed {\n          reviewed\n        }\n        ... on GoalVerificationOutcomeCommitted {\n          committed\n        }\n        ... on GoalVerificationOutcomeDeferred {\n          detail\n        }\n        ... on GoalVerificationOutcomeRaised {\n          detail\n        }\n        ... on GoalVerificationOutcomeSuperseded {\n          detail\n        }\n        ... on GoalVerificationOutcomeReviewCancelled {\n          detail\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();

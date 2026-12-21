@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e0232415749154c0022c4d73eba1b8e1>>
+ * @generated SignedSource<<5b2503bcef6237fabbe8225cce314da6>>
  * @relayHash dd2d91d5952a63eb3eb1f69eb6073feb
  * @lightSyntaxTransform
  */
@@ -228,11 +228,12 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
+    "cacheID": "dd2d91d5952a63eb3eb1f69eb6073feb",
     "id": "53ece7516ae9cb951aa2bcb050560c4e2e3f6c9fd8aa281369dd6251abb2450b",
     "metadata": {},
     "name": "KeeperSandboxLogsReadQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query KeeperSandboxLogsReadQuery(\n  $keeper: String!\n  $tail: Int\n) {\n  keeperSandboxLogs(keeper: $keeper, tail: $tail) {\n    __typename\n    ... on KeeperSandboxLogsSnapshot {\n      backend\n      state\n      reason\n      reasonCode\n      instances {\n        instanceId\n        instanceName\n        running\n        stdout\n        stderr\n        error\n      }\n    }\n    ... on KeeperSandboxLogsNotFound {\n      message\n    }\n    ... on KeeperSandboxLogsMetaReadFailed {\n      message\n    }\n    ... on KeeperSandboxLogsBackendFailed {\n      message\n    }\n  }\n}\n"
   }
 };
 })();

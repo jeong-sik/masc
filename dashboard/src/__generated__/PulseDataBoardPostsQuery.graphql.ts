@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<149f0dfc685c80a9ab9c0ab78d77b626>>
+ * @generated SignedSource<<a3b27b6d366d7a585c456ba774bad1cf>>
  * @relayHash fd203dab8b892b074c2fb3d13eab88b1
  * @lightSyntaxTransform
  */
@@ -192,11 +192,12 @@ return {
     ]
   },
   "params": {
+    "cacheID": "fd203dab8b892b074c2fb3d13eab88b1",
     "id": "d875008293d8118d87ed099e5c0dc259180e733841110049dda3b2f6dc4deba3",
     "metadata": {},
     "name": "PulseDataBoardPostsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query PulseDataBoardPostsQuery {\n  boardPosts(sortBy: RECENT, limit: 24, excludeSystem: true) {\n    posts {\n      postId\n      title\n      body\n      author\n      hearth\n      createdAtIso\n      replyCount\n      metaJson\n      id\n    }\n  }\n}\n"
   }
 };
 })();

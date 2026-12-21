@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<4fde512c8779417fb36ef8b9b1043e79>>
+ * @generated SignedSource<<9c7de5035c0f7359b27d3365f47f13d9>>
  * @relayHash 1569a2432454dc4537528d908b6cd435
  * @lightSyntaxTransform
  */
@@ -86,11 +86,12 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
+    "cacheID": "1569a2432454dc4537528d908b6cd435",
     "id": "73e3049426825eff236b4af6afe3f73b01b73f7a158e38096bb5edf5e8619cee",
     "metadata": {},
     "name": "PersonalKeepersWireListQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query PersonalKeepersWireListQuery {\n  personalKeepers {\n    keeperId\n    engineName\n    runtimeId\n    readers\n  }\n}\n"
   }
 };
 })();

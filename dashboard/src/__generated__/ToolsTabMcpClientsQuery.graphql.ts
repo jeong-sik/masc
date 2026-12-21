@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<58e4f01d53d2f389599a5a7cf3008ef0>>
+ * @generated SignedSource<<bc86401064ca0f2f293e93d3cf7138ac>>
  * @relayHash 27749be37edaac2613755283d947a49b
  * @lightSyntaxTransform
  */
@@ -172,11 +172,12 @@ const node: ConcreteRequest = {
     ]
   },
   "params": {
+    "cacheID": "27749be37edaac2613755283d947a49b",
     "id": "3a6616f360b992af315bcfcd236f5bc02e854fa26755387c9ee6519862f945d8",
     "metadata": {},
     "name": "ToolsTabMcpClientsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query ToolsTabMcpClientsQuery {\n  mcpClients {\n    ...ToolsTabMcpClients_snapshot\n  }\n}\n\nfragment ToolsTabMcpClientRow_client on McpClient {\n  id\n  name\n  agentType\n  keeperName\n  keeperId\n  status\n  source\n  currentTask\n  sessionBoundAt\n  lastSeen\n  capabilities\n}\n\nfragment ToolsTabMcpClients_snapshot on McpClientsSnapshot {\n  generatedAt\n  readFailures\n  clients {\n    id\n    name\n    ...ToolsTabMcpClientRow_client\n  }\n}\n"
   }
 };
 

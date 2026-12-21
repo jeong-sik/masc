@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<273f1b133938c4bcb636d3509bfc6772>>
+ * @generated SignedSource<<bdd1f816686a2f0a0749de083840e14f>>
  * @relayHash fa759aa35e616e8418b015bf8f78f2a9
  * @lightSyntaxTransform
  */
@@ -220,11 +220,12 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
+    "cacheID": "fa759aa35e616e8418b015bf8f78f2a9",
     "id": "fd244ac1d9b512963f027b01d154a8d24f5817d52775ba61b778121ff5ac6460",
     "metadata": {},
     "name": "DashboardGateQueueQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query DashboardGateQueueQuery {\n  dashboardGate {\n    approvalQueue {\n      __typename\n      ... on DashboardGateApprovalQueueReady {\n        items {\n          approvalId\n          keeperName\n          toolName\n          sequence\n          requestedAt\n          waitingSec\n          phase\n          waitsForPerson\n          pushedToOperator\n        }\n      }\n      ... on DashboardGateApprovalQueueUnavailable {\n        code\n        title\n        operatorDetail\n        severity\n        icon\n      }\n    }\n  }\n}\n"
   }
 };
 })();

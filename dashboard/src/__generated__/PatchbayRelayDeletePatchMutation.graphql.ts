@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<37eac7ef305638fcdec62238f3363e5b>>
+ * @generated SignedSource<<7768fb556d83321b509f3414d0332f3e>>
  * @relayHash 8f137261bb90454e289049de50516bb9
  * @lightSyntaxTransform
  */
@@ -141,11 +141,12 @@ return {
     "selections": (v3/*:: as any*/)
   },
   "params": {
+    "cacheID": "8f137261bb90454e289049de50516bb9",
     "id": "d505d6ff0dd9f06983f5b023575d103cd209eab8e882c48650fc5e5a5d135fe5",
     "metadata": {},
     "name": "PatchbayRelayDeletePatchMutation",
     "operationKind": "mutation",
-    "text": null
+    "text": "mutation PatchbayRelayDeletePatchMutation(\n  $id: String!\n) {\n  deletePatch(id: $id) {\n    __typename\n    ... on DeletePatchSuccess {\n      id\n    }\n    ... on PatchNotFound {\n      id\n    }\n    ... on PatchAuthorityDenied {\n      reason\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n    ... on PatchStorageFailure {\n      reason\n    }\n  }\n}\n"
   }
 };
 })();

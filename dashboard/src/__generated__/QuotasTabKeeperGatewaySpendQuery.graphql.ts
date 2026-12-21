@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<613fd17ef1539d73c2c5d0b44dba5800>>
+ * @generated SignedSource<<acbafb8f086496a8273b3b0633bf638d>>
  * @relayHash 7b8818fc31b60d245d4e771210eda304
  * @lightSyntaxTransform
  */
@@ -145,11 +145,12 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
+    "cacheID": "7b8818fc31b60d245d4e771210eda304",
     "id": "9773511ecf008beffd18cc9d34945a5a8189ac2c5408ebe70eb1139df4edeb81",
     "metadata": {},
     "name": "QuotasTabKeeperGatewaySpendQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query QuotasTabKeeperGatewaySpendQuery(\n  $days: Int!\n) {\n  keeperGatewaySpend(days: $days) {\n    firstDay\n    lastDay\n    daysWithRows\n    rows {\n      keeperName\n      billingSource\n      requests\n      requestsWithAllowance\n      allowanceUsd\n    }\n  }\n}\n"
   }
 };
 })();

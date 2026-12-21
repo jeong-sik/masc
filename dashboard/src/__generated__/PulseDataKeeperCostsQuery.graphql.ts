@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<4428d06ac50120bfde59c3d22442af76>>
+ * @generated SignedSource<<3beee84b2a0b32ff070463bdcf8d1871>>
  * @relayHash 15bf846191551c86e47166a8d1d9a55f
  * @lightSyntaxTransform
  */
@@ -142,11 +142,12 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
+    "cacheID": "15bf846191551c86e47166a8d1d9a55f",
     "id": "4e69b2650a007c033727f5ca31a07ae13d3555b47efbae183951d277994f0145",
     "metadata": {},
     "name": "PulseDataKeeperCostsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query PulseDataKeeperCostsQuery(\n  $windowMinutes: Int!\n) {\n  keeperCosts(windowMinutes: $windowMinutes) {\n    keepers {\n      keeperName\n      totalCostUsd\n      totalTokens\n      sampleCount\n      costSamples {\n        reported\n        unreported\n      }\n    }\n  }\n}\n"
   }
 };
 })();

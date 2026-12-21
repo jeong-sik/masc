@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<7928710a7b006392bf473723025ab580>>
+ * @generated SignedSource<<858cc054e03dfec491a353e96969174f>>
  * @relayHash 3075200e6c5e3a41cfce64cedbb5367e
  * @lightSyntaxTransform
  */
@@ -475,11 +475,12 @@ return {
     "selections": (v9/*:: as any*/)
   },
   "params": {
+    "cacheID": "3075200e6c5e3a41cfce64cedbb5367e",
     "id": "a962bfd7b56d9d701cbab0bcff5684b477f3b7446731a093b89112f945447857",
     "metadata": {},
     "name": "PresetDetailQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query PresetDetailQuery(\n  $name: String!\n) {\n  preset(name: $name) {\n    __typename\n    ... on PresetDetailFound {\n      directory\n      preset {\n        name\n        description\n        createdAt\n        preservedLaneSettings {\n          lane\n          setting\n        }\n        skippedLanes {\n          lane\n          reason\n        }\n        promptOverrides {\n          key\n          value\n          bytes\n          templateVariables\n        }\n        instructions {\n          keeperFile\n          bytes\n          text\n        }\n        assignments {\n          keeper\n          runtime\n        }\n        lanes {\n          laneId\n          available\n          enabled\n          slots\n          maxOutputTokens {\n            state\n            value\n          }\n          thinking {\n            state\n            value\n          }\n        }\n      }\n      savedSettings {\n        status\n        reason\n      }\n      defaultPrompts {\n        status\n        changes {\n          key\n          savedSha256\n          currentSha256\n        }\n      }\n    }\n    ... on PresetDetailNotFound {\n      name\n    }\n    ... on PresetDetailUnavailable {\n      name\n      reason\n    }\n  }\n}\n"
   }
 };
 })();

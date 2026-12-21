@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<7f5679598d34646daf4727269116aa01>>
+ * @generated SignedSource<<559c240c54aaf9a1d5461ed7fb70b922>>
  * @relayHash 5ac2ca5da3693410c6a1efecbc96dd91
  * @lightSyntaxTransform
  */
@@ -190,11 +190,12 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
+    "cacheID": "5ac2ca5da3693410c6a1efecbc96dd91",
     "id": "6e6e9c1b4209d7e44cb8bae55bf8d67a4a073e3081b46a1e324f6883c2c9a0c7",
     "metadata": {},
     "name": "ShellVerificationRequestsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query ShellVerificationRequestsQuery {\n  verificationRequests(view: AWAITING) {\n    truncated\n    backlogError\n    backlogRecovery\n    awaitingUnresolvedTotal\n    unreadableTotal\n    requests {\n      requestId\n      taskId\n      taskTitle\n      createdAt\n      submittedBy\n      review {\n        state\n        detail\n        actor\n      }\n    }\n  }\n}\n"
   }
 };
 })();

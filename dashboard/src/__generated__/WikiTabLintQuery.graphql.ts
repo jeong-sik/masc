@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<aba2dc5d3b050980cb58c07f520b56f3>>
+ * @generated SignedSource<<3c0e29c17fe352586c011fb206f545cf>>
  * @relayHash b21d05c94c6add7d81cf7f12f4295423
  * @lightSyntaxTransform
  */
@@ -230,11 +230,12 @@ return {
     ]
   },
   "params": {
+    "cacheID": "b21d05c94c6add7d81cf7f12f4295423",
     "id": "bf97b50989537b9231ea04e7b3fd9f219072b14fef88990c0958a2d97dc5aab4",
     "metadata": {},
     "name": "WikiTabLintQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query WikiTabLintQuery {\n  wikiIndex {\n    lint {\n      ...WikiLintPanel_lint\n    }\n  }\n}\n\nfragment WikiLintPanel_lint on WikiLint {\n  totalFindings\n  counts {\n    kind\n    count\n  }\n  duplicateTitleCandidates {\n    pageA\n    titleA\n    pageB\n    titleB\n    reason\n  }\n  findings {\n    kind\n    subject\n    page\n    file\n    line\n    target\n    form\n    reason\n  }\n}\n"
   }
 };
 })();

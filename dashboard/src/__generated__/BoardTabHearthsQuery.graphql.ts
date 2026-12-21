@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<52ee26815c0ca01531f2f12eae70a72c>>
+ * @generated SignedSource<<6002ac2b2b3c83e0954a5e58c6f00eb4>>
  * @relayHash 3135192b0226ab8afc07c868685a7f6a
  * @lightSyntaxTransform
  */
@@ -69,11 +69,12 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
+    "cacheID": "3135192b0226ab8afc07c868685a7f6a",
     "id": "0a9b7d04460994c9f6acc12352759a3b503c10ac00d3129218ef39d511070c45",
     "metadata": {},
     "name": "BoardTabHearthsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query BoardTabHearthsQuery {\n  boardHearths {\n    name\n    count\n  }\n}\n"
   }
 };
 })();

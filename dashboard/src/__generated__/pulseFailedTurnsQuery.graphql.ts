@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<ff5ca3362efdf54cf38f251129862e6b>>
+ * @generated SignedSource<<f4691efe8e6e4b9c07b9d5fec77ddfa6>>
  * @relayHash ceefaa22171bdc5d4ef79bba15d5c259
  * @lightSyntaxTransform
  */
@@ -202,11 +202,12 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
+    "cacheID": "ceefaa22171bdc5d4ef79bba15d5c259",
     "id": "d385486c27486d030f4be6596f4e434051dc0ee0080870df43a7e2b996a35733",
     "metadata": {},
     "name": "pulseFailedTurnsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query pulseFailedTurnsQuery(\n  $keepers: [String!]!\n) {\n  keeperFailedTurns(keepers: $keepers) {\n    windowStart\n    turns {\n      keeper\n      at\n      traceId\n      turnId\n      cause\n      executedRuntimeId\n      error\n    }\n    unreadableRows\n    failedRowsWithoutCause\n    pulseFailedTurns\n    knownSince {\n      keeper\n      knownSince\n    }\n    hiddenKeepers\n  }\n}\n"
   }
 };
 })();

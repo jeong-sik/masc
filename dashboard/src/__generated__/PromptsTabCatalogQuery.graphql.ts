@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e89a2f2de34f4b6c5d75fb2325f551b6>>
+ * @generated SignedSource<<37ca7840b6d6e08d67a0b153cdc9ae7b>>
  * @relayHash ffddbd838087d416f4f8051ab92143a8
  * @lightSyntaxTransform
  */
@@ -266,11 +266,12 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
+    "cacheID": "ffddbd838087d416f4f8051ab92143a8",
     "id": "a45513492d7e76723671b7f60f9fb853c40b721f2459fa4ff0317e92bfe60fbe",
     "metadata": {},
     "name": "PromptsTabCatalogQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query PromptsTabCatalogQuery {\n  prompts {\n    prompts {\n      key\n      overrideDefaultMoved\n      category\n      operatorSurface\n      authoringIssues {\n        code\n        field\n        value\n        sourceFile\n      }\n      description\n      effective\n      fileValue\n      overrideValue\n      filePath\n      fileExists\n      source\n      hasOverride\n      charCount\n      requiredFile\n      templateVariables\n    }\n    heldBack {\n      key\n      bytes\n      reason\n    }\n  }\n}\n"
   }
 };
 })();

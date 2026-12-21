@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<c442d37b659e912567366bf68630081c>>
+ * @generated SignedSource<<1f8705d5722664b0dcf3d56eed3d6d81>>
  * @relayHash 9c162fad79ba84a9f10cc69dd89cabc1
  * @lightSyntaxTransform
  */
@@ -172,11 +172,12 @@ return {
     ]
   },
   "params": {
+    "cacheID": "9c162fad79ba84a9f10cc69dd89cabc1",
     "id": "c09b1ce476a92b78ca7a9165fbe731fd9589a0912bc708a5f4c5dd959207b03f",
     "metadata": {},
     "name": "DashboardShellGroupsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query DashboardShellGroupsQuery {\n  keeperGroups {\n    __typename\n    ... on KeeperGroupsSnapshot {\n      groups {\n        name\n        keepers\n        id\n      }\n      configuredKeeperNames\n    }\n    ... on KeeperGroupsUnavailable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();

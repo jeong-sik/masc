@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<fc4f09a8545677880840858eac150af7>>
+ * @generated SignedSource<<ea21dff6f77e10c1785a3b2a3e4035c6>>
  * @relayHash 21467607d38a72ce15f089b46191e6d5
  * @lightSyntaxTransform
  */
@@ -174,11 +174,12 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
+    "cacheID": "21467607d38a72ce15f089b46191e6d5",
     "id": "d1e2b8e53bd69c2ce6305a2c210ab72b062c5d6d91c2f67f9b8e3a3bc89d6549",
     "metadata": {},
     "name": "QuotasTabKeeperCostsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query QuotasTabKeeperCostsQuery(\n  $windowMinutes: Int!\n) {\n  keeperCosts(windowMinutes: $windowMinutes) {\n    windowMinutes\n    generatedAt\n    keepers {\n      keeperName\n      sampleCount\n      totalTokens\n      totalCostUsd\n      tokensSamples {\n        reported\n      }\n      costSamples {\n        reported\n        unreported\n      }\n    }\n  }\n}\n"
   }
 };
 })();

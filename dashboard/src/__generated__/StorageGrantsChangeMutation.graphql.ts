@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<239517669bd324ba94aa954b11e33437>>
+ * @generated SignedSource<<4b6311e8d553cf79e06c5fbf3ddf3351>>
  * @relayHash 034fb3869d41258ebd183394b094bc7b
  * @lightSyntaxTransform
  */
@@ -119,11 +119,12 @@ return {
     "selections": (v5/*:: as any*/)
   },
   "params": {
+    "cacheID": "034fb3869d41258ebd183394b094bc7b",
     "id": "588a1bf4d3d5f86f6ddeb99512ab8fe8c463f16e343d57bab5776c16cdbda6e2",
     "metadata": {},
     "name": "StorageGrantsChangeMutation",
     "operationKind": "mutation",
-    "text": null
+    "text": "mutation StorageGrantsChangeMutation(\n  $storage: String!\n  $expectedRevision: String!\n  $keeperName: String!\n  $action: SharedStorageGrantAction!\n  $keeperRevision: String\n) {\n  changeSharedStorageGrant(storage: $storage, expectedRevision: $expectedRevision, keeperName: $keeperName, action: $action, keeperRevision: $keeperRevision)\n}\n"
   }
 };
 })();

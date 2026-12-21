@@ -1,9 +1,11 @@
 /**
  * Epoch-scoped Relay Environment backed by `core/transport.ts`.
  *
- * - Read queries travel as `GET /graphql?query=...` (weak ETag / 304
+ * - Read queries travel as `GET /graphql?...` (weak ETag / 304
  *   revalidation via `apiGet` + `BROWSER_REVALIDATED_PATHS`), falling back to
  *   `POST /graphql` (`apiMutate`) only when the encoded URL exceeds 7,500 chars.
+ * - A build names the document by id and sends its text when the server
+ *   refuses the id (`./graphql-document`).
  * - Pre-boot `503 server_booting` is handled honestly by `core/transport.ts`
  *   (`ServerBootCard` / `ServerBootPill`), never substituted with an empty payload.
  * - A fresh `Environment` (`RecordSource` + `Store`) is created whenever
@@ -35,15 +37,16 @@ import {
   scheduleForbiddenRoleRecheck,
 } from './auth'
 import { GRAPHQL_CLIENT_HEADERS } from './graphql-client'
-import {
-  buildGraphqlGetPath,
-  DOCUMENT_SOURCE,
-  GRAPHQL_GET_URL_LIMIT,
-  graphqlDocument,
-  graphqlPostBody,
-} from './graphql-request'
+import { BUNDLE_HASH, documentIdOf, sendDocument, type GraphqlDocument } from './graphql-document'
 import { apiGet, apiMutate, type ApiError } from './transport'
-import { isUnknownDocumentAnswer, reloadOnceForUnknownDocument } from './unknown-document'
+
+/**
+ * Maximum encoded GET `/graphql?...` path length before falling back to POST.
+ * Over HTTP/1.1 the server reads each request line into `[transport]
+ * h1_read_buffer_size` bytes (config/runtime.toml), so this path must fit
+ * in it. HTTP/2 does not use that key.
+ */
+export const GRAPHQL_GET_URL_LIMIT = 7_500
 
 export class RelayTransportError extends Error {
   readonly apiError: ApiError
@@ -53,6 +56,103 @@ export class RelayTransportError extends Error {
     this.name = 'RelayTransportError'
     this.apiError = apiError
   }
+}
+
+/**
+ * Strips `#` line comments and collapses non-semantic whitespace outside both
+ * `"..."` quoted strings and `"""..."""` GraphQL block strings so multi-fragment
+ * queries stay well within GET URL length limits for weak ETag 304.
+ */
+export function compactGraphqlQuery(query: string): string {
+  const out: string[] = []
+  let plain = ''
+  const flushPlain = () => {
+    if (!plain) return
+    out.push(
+      plain
+        .replace(/\s+/g, ' ')
+        .replace(/\s*([{}():,])\s*/g, '$1'),
+    )
+    plain = ''
+  }
+
+  let i = 0
+  const len = query.length
+  while (i < len) {
+    const ch = query[i]
+    // GraphQL line comment (# ... until CR/LF)
+    if (ch === '#') {
+      plain += ' '
+      i += 1
+      while (i < len && query[i] !== '\n' && query[i] !== '\r') i += 1
+      continue
+    }
+    // GraphQL block string literal (""" ... """ with \""" escape)
+    if (ch === '"' && query[i + 1] === '"' && query[i + 2] === '"') {
+      flushPlain()
+      const start = i
+      i += 3
+      while (i < len) {
+        if (query[i] === '\\' && query[i + 1] === '"' && query[i + 2] === '"' && query[i + 3] === '"') {
+          i += 4
+          continue
+        }
+        if (query[i] === '"' && query[i + 1] === '"' && query[i + 2] === '"') {
+          i += 3
+          break
+        }
+        i += 1
+      }
+      out.push(query.slice(start, i))
+      continue
+    }
+    // Single-line string literal ("..." with backslash escapes)
+    if (ch === '"') {
+      flushPlain()
+      const start = i
+      i += 1
+      while (i < len) {
+        if (query[i] === '\\' && i + 1 < len) {
+          i += 2
+          continue
+        }
+        if (query[i] === '"') {
+          i += 1
+          break
+        }
+        i += 1
+      }
+      out.push(query.slice(start, i))
+      continue
+    }
+    plain += ch
+    i += 1
+  }
+  flushPlain()
+  return out.join('').trim()
+}
+
+export function buildGraphqlGetPath(
+  query: string,
+  variables: Variables,
+  operationName?: string | null,
+): string {
+  return graphqlGetPath({ query: compactGraphqlQuery(query) }, variables, operationName)
+}
+
+function graphqlGetPath(
+  document: { readonly query: string } | { readonly documentId: string },
+  variables: Variables,
+  operationName?: string | null,
+): string {
+  const params = new URLSearchParams(document)
+  if (Object.keys(variables).length > 0) {
+    params.set('variables', JSON.stringify(variables))
+  }
+  if (operationName && operationName.length > 0) {
+    params.set('operationName', operationName)
+  }
+  return `/graphql?${params.toString()}`
 }
 
 function timeoutFromCacheConfig(cacheConfig: CacheConfig): number | undefined {
@@ -175,14 +275,14 @@ function executeGraphqlOperation(
   cacheConfig: CacheConfig,
 ): Observable<GraphQLResponse> {
   return Observable.create((sink) => {
-    const document = DOCUMENT_SOURCE.ok ? graphqlDocument(params, DOCUMENT_SOURCE.value) : DOCUMENT_SOURCE
-    if (!document.ok) {
+    const queryText = params.text
+    if (!queryText) {
       sink.error(
         new RelayTransportError({
           kind: 'decode',
           status: null,
-          code: 'missing_document',
-          message: document.error,
+          code: 'missing_query_text',
+          message: `Relay artifact ${params.name} has no query text.`,
           retryable: false,
         }),
       )
@@ -201,32 +301,39 @@ function executeGraphqlOperation(
     const operationName = params.name || undefined
 
     const isQuery = params.operationKind === 'query'
-    const getPath = isQuery ? buildGraphqlGetPath(document.value, variables, operationName) : null
-    const resolvedGetLength = getPath !== null ? resolveWorkspaceUrl(getPath).length : Number.POSITIVE_INFINITY
-    const useGet = getPath !== null && resolvedGetLength <= GRAPHQL_GET_URL_LIMIT
+    const send = (document: GraphqlDocument) => {
+      const getPath = !isQuery
+        ? null
+        : document.kind === 'id'
+          ? graphqlGetPath({ documentId: document.documentId }, variables, operationName)
+          : buildGraphqlGetPath(document.text, variables, operationName)
+      const resolvedGetLength = getPath !== null ? resolveWorkspaceUrl(getPath).length : Number.POSITIVE_INFINITY
+      const useGet = getPath !== null && resolvedGetLength <= GRAPHQL_GET_URL_LIMIT
 
-    const request = useGet
-      ? apiGet<unknown>(getPath, {
-          cache: noStore ? 'no-store' : 'no-cache',
-          headers: GRAPHQL_CLIENT_HEADERS,
-          signal: controller.signal,
-          timeoutMs,
-          fetchImpl,
-        })
-      : apiMutate<unknown>(
-          'POST',
-          '/graphql',
-          graphqlPostBody(document.value, variables, operationName),
-          { headers: GRAPHQL_CLIENT_HEADERS, signal: controller.signal, timeoutMs, fetchImpl },
-        )
+      return useGet
+        ? apiGet<unknown>(getPath, {
+            cache: noStore ? 'no-store' : 'no-cache',
+            headers: GRAPHQL_CLIENT_HEADERS,
+            signal: controller.signal,
+            timeoutMs,
+            fetchImpl,
+          })
+        : apiMutate<unknown>(
+            'POST',
+            '/graphql',
+            {
+              ...(document.kind === 'id' ? { documentId: document.documentId } : { query: document.text }),
+              variables,
+              ...(operationName ? { operationName } : {}),
+            },
+            { headers: GRAPHQL_CLIENT_HEADERS, signal: controller.signal, timeoutMs, fetchImpl },
+          )
+    }
 
-    void request.then(
+    void sendDocument(documentIdOf(params, BUNDLE_HASH), queryText, send).then(
       (result) => {
         if (!active) return
         if (!result.ok) {
-          if (result.error.status === 400 && isUnknownDocumentAnswer(result.error.body)) {
-            reloadOnceForUnknownDocument()
-          }
           const gqlMsg = firstGraphqlErrorMessage(result.error.body)
           const enriched: ApiError =
             gqlMsg !== null && result.error.status === 400

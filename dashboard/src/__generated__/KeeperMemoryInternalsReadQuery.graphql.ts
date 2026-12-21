@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<28c09b120943c9fa79c23e4cada128f9>>
+ * @generated SignedSource<<d1d1d35cab67f06b48c1aa155f7a91d9>>
  * @relayHash 73113f364deaba1315af20e3ef9cbc83
  * @lightSyntaxTransform
  */
@@ -328,11 +328,12 @@ return {
     "selections": (v3/*:: as any*/)
   },
   "params": {
+    "cacheID": "73113f364deaba1315af20e3ef9cbc83",
     "id": "5782829224f0f3bbc5ae7076aa99d5ed7d3b572ce7a4adf31a4f622eae943e61",
     "metadata": {},
     "name": "KeeperMemoryInternalsReadQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query KeeperMemoryInternalsReadQuery(\n  $keeper: String!\n) {\n  keeperMemoryOsInternals(keeper: $keeper) {\n    keeper\n    compaction {\n      present\n      epochCount\n      archivedTurnsCount\n      anchorBytes\n      latestEpochId\n      observationsCount\n      coversThroughTurn\n      archivedEpochsThrough\n      readError\n    }\n    canonicalTurns {\n      present\n      turnCount\n      latestTurnId\n      compactionWatermarkSeq\n      compactionWatermarkEpoch\n      historyResetsCount\n      readError\n    }\n    memoryDigest {\n      present\n      revision\n      digestSha256\n      bytes\n      factCount\n      derivedCount\n    }\n    librarianMolt {\n      writerKind\n      writerState\n      pendingMoltJson\n      pendingMoltCategories\n      availableActs\n    }\n  }\n}\n"
   }
 };
 })();

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<a01ec4cb00e7866ab9603e5423b197ea>>
+ * @generated SignedSource<<f139244fb726a67056d76c7c8432ae4f>>
  * @relayHash bb3f890f76233384fe788f621e4a0d5f
  * @lightSyntaxTransform
  */
@@ -273,11 +273,12 @@ return {
     "selections": (v3/*:: as any*/)
   },
   "params": {
+    "cacheID": "bb3f890f76233384fe788f621e4a0d5f",
     "id": "c17fce320828973d4ba60278579f45fdf112d5beae49e3b37ac45335c94ec1d6",
     "metadata": {},
     "name": "ProviderUsageHistoryReadQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query ProviderUsageHistoryReadQuery(\n  $days: Int\n) {\n  providerUsageHistory(days: $days) {\n    __typename\n    ... on ProviderUsageHistoryUnavailable {\n      reason\n    }\n    ... on ProviderUsageHistoryReady {\n      days\n      generatedAt\n      sampling\n      unreadableReports\n      reportedNoWindows {\n        scopeId\n        observedAt\n      }\n      points {\n        scopeId\n        source\n        kind\n        limitId\n        observedAt\n        resetsAt\n        unit\n        value\n        limit\n        currency\n        total\n        remaining\n        inUse\n      }\n    }\n  }\n}\n"
   }
 };
 })();

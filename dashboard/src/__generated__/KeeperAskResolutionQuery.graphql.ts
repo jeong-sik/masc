@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<2b805f737f1cd6a12b59484c3e3f859a>>
+ * @generated SignedSource<<fe93254b4f85ee68e84107025ca11a3c>>
  * @relayHash deb4ba86a7ae6d24400b1d7ce0b0afb1
  * @lightSyntaxTransform
  */
@@ -263,11 +263,12 @@ return {
     ]
   },
   "params": {
+    "cacheID": "deb4ba86a7ae6d24400b1d7ce0b0afb1",
     "id": "458b6aa44a2687cf08b8f9c3abd5933602301df2d7d4fb5610e713c6288be4a2",
     "metadata": {},
     "name": "KeeperAskResolutionQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query KeeperAskResolutionQuery(\n  $keeper: String!\n) {\n  keeperAsks(includeResolved: true, keeper: $keeper) {\n    __typename\n    ... on KeeperAsksList {\n      asks {\n        askId\n        resolution {\n          __typename\n          ... on KeeperAskOpen {\n            open\n          }\n          ... on KeeperAskAnswered {\n            answeredAt\n          }\n          ... on KeeperAskWithdrawn {\n            withdrawnAt\n            reason\n          }\n        }\n        id\n      }\n    }\n    ... on KeeperAsksNotFound {\n      detail\n    }\n    ... on KeeperAsksUnavailable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d47e4825d6f0303e03323cfa6402cdb6>>
+ * @generated SignedSource<<9a6f85c815cca409a30d8c2576f6ae9c>>
  * @relayHash dddaa1b2b2c93b3405da3b4540db0974
  * @lightSyntaxTransform
  */
@@ -252,11 +252,12 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
+    "cacheID": "dddaa1b2b2c93b3405da3b4540db0974",
     "id": "5aa4cf9bb605b755390cc0ffe9fd765e4915f073af2153350a2b5929ed4891b8",
     "metadata": {},
     "name": "ConnectorPatchActivityQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query ConnectorPatchActivityQuery {\n  patchbay {\n    refusedPatches {\n      idOrFile\n    }\n    passageRecord {\n      readError\n      unreadQueues\n    }\n    patches {\n      id\n      name\n      cables {\n        id\n        fromJack\n        toJack\n        lastFiredAt\n        passage {\n          undelivered {\n            reason\n            count\n            lastAt\n          }\n          waiting {\n            rowCount\n            oldestAt\n          }\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();

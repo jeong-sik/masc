@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<9d3787ba91a07ba00ad14b2dbc838c1b>>
+ * @generated SignedSource<<c0669b81cdfb79c81a210e4084456d2f>>
  * @relayHash 80d19e8913f75667f27bf970ee553a57
  * @lightSyntaxTransform
  */
@@ -396,11 +396,12 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
+    "cacheID": "80d19e8913f75667f27bf970ee553a57",
     "id": "469ee9591481dcbe33a43b5074b9c126a1dcbb0a20050f6429d7e45edf0567ac",
     "metadata": {},
     "name": "KeeperCandleLedgerQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query KeeperCandleLedgerQuery(\n  $keeper: String\n  $limit: Int\n) {\n  candleLedger(keeper: $keeper, limit: $limit) {\n    __typename\n    ... on CandleLedgerReady {\n      ledgerState\n      totalEvents\n      balanceError\n      policy {\n        configuration\n        disabledReason\n        pricingMode\n        halfLife {\n          mode\n          halfLifeHours\n        }\n      }\n      supply {\n        issuedMilli\n        burnedMilli\n        circulatingMilli\n      }\n      balances {\n        keeper\n        balanceMilli\n        decayedMilli\n        lastEventUnix\n        ownedItems\n      }\n      recentEvents {\n        seq\n        atUnix\n        atRfc3339\n        kind\n        item\n        slot\n        choice\n        equipped\n        goalId\n        amountMilli\n        reason\n      }\n    }\n    ... on CandleLedgerUnavailable {\n      reason\n    }\n  }\n}\n"
   }
 };
 })();

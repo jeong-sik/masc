@@ -317,6 +317,14 @@ let test_both_routes_run_a_found_text_and_nothing_else () =
     (post ~headers:write_headers [ ("documentId", missing) ]);
   check "POST refuses query and documentId together" both ~ran:0
     (post ~headers:write_headers [ ("query", "{ __typename }"); ("documentId", known) ]);
+  (* The Dashboard sends a request answered 400 once more, as text
+     (dashboard/src/core/graphql-document.ts), so one that ran must not answer
+     400. A worker may not delete a subscription: the operation runs and
+     answers no data. *)
+  check "a mutation that ran and failed answers 200" (200, None, Some "FORBIDDEN") ~ran:1
+    (post
+       ~headers:(Masc_test_rbac_fixture.worker_headers ~origin:"http://localhost:8935" ~unsafe:true fx)
+       [ ("query", {|mutation { deleteWebPushSubscription(id: "x") }|}) ]);
   install_file ~assets (file_of [ (sha256_hex probe, other) ]);
   check "a refused file answers no id" refused_documents ~ran:0
     (get ~headers:read_headers [ ("documentId", known) ])

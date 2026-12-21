@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<531b7bd0c4c1e40629d9b4ac7f114c7d>>
+ * @generated SignedSource<<049ee830cec4e5bf2c6ec74ae13ed592>>
  * @relayHash 657e867538f17c73c68f6928ab36025e
  * @lightSyntaxTransform
  */
@@ -240,11 +240,12 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
+    "cacheID": "657e867538f17c73c68f6928ab36025e",
     "id": "055d1d9fe2583b74d694448d2efe72b2358bc70927505a8b6f6ae8bfa5968f88",
     "metadata": {},
     "name": "GoalsTabReadsVerificationRequestsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query GoalsTabReadsVerificationRequestsQuery {\n  verificationRequests(view: AWAITING, limit: 50, offset: 0) {\n    truncated\n    backlogError\n    backlogRecovery\n    awaitingUnresolvedTotal\n    unreadableTotal\n    requests {\n      requestId\n      taskId\n      taskTitle\n      createdAt\n      submittedBy\n      completionContract\n      requiredArtifacts\n      submittedEvidence\n      submittedEvidenceError\n      evidenceProjectionError\n      review {\n        state\n        detail\n        actor\n      }\n    }\n  }\n}\n"
   }
 };
 })();

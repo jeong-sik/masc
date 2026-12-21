@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<9c125696786c4b6525dc968ed5c798f1>>
+ * @generated SignedSource<<e310cba2bbec1ecfbe99a716a2d29e60>>
  * @relayHash 084b300d9c4721b6ccaba4497f02f2ff
  * @lightSyntaxTransform
  */
@@ -302,11 +302,12 @@ return {
     ]
   },
   "params": {
+    "cacheID": "084b300d9c4721b6ccaba4497f02f2ff",
     "id": "ae7d3e5b3c1208cd476c556a4ed96e60abe8da0ab91019e2236c22234c2212fc",
     "metadata": {},
     "name": "PublishedArtifactsListQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query PublishedArtifactsListQuery {\n  publishedArtifacts {\n    __typename\n    ... on PublishedArtifactsListing {\n      publishedArtifacts {\n        artifactId\n        url\n        latestRevision {\n          revision\n          title\n          summary\n          format\n          author\n          createdAt\n          body {\n            sha256\n            bytes\n          }\n          taskId\n          goalId\n        }\n        id\n      }\n      diagnostics {\n        file\n        error\n      }\n    }\n    ... on PublishedArtifactsUnavailable {\n      message\n    }\n  }\n}\n"
   }
 };
 })();

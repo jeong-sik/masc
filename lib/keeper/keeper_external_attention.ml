@@ -803,7 +803,19 @@ let activity_text item =
   List.assoc_opt activity_masked_key item.metadata
   |> Option.value ~default:item.content_preview
 
-let with_activity_facts ?slack_activity_team_id ?activity_text ~base_path item =
+(* Keep just the IDs at admission. Replaying an item never parses
+   filenames, generated tables or a different body from a retry. *)
+let authored_mentions_key = "authored_mentions"
+
+let authored_mentions (item : item) =
+  match List.filter (fun (key, _) -> String.equal key authored_mentions_key) item.metadata with
+  | [] | _ :: _ :: _ -> []
+  | [ _, encoded ] ->
+    (match Yojson.Safe.from_string encoded with
+     | json -> Keeper_lane_mentions.ids_of_json json |> Result.value ~default:[]
+     | exception Yojson.Json_error _ -> [])
+
+let with_activity_facts ?slack_activity_team_id ?activity_text ?authored_text ~base_path item =
   let team = match item.conversation.surface, slack_activity_team_id with
     | Slack { team_id; _ }, Some observed when team_id <> Some observed -> [activity_team_key, observed]
     | (Slack _ | Discord _ | Dashboard _ | Webhook _ | Agent | Broadcast | Gate _), (Some _ | None) -> [] in
@@ -820,10 +832,25 @@ let with_activity_facts ?slack_activity_team_id ?activity_text ~base_path item =
     Option.map (List.map (fun (file : attachment) ->
       { file with name = mask file.name; media_type = mask file.media_type }))
       item.attachments in
-  { item with metadata = item.metadata @ team @ masked; attachments }
+  let mentions =
+    match authored_text with
+    | None -> []
+    | Some input ->
+      let ids =
+        Keeper_secret_redaction.redact_text redaction input
+        |> Keeper_chat_store_turn_append.user_line_mentions ~extra_mentions:[]
+      in
+      match ids with
+      | [] -> []
+      | _ ->
+        let encoded = Keeper_lane_mentions.ids_to_json ids in
+        [authored_mentions_key, Yojson.Safe.to_string encoded]
+  in
+  let metadata = List.filter (fun (key, _) -> key <> authored_mentions_key) item.metadata in
+  { item with metadata = metadata @ team @ masked @ mentions; attachments }
 
-let record ?slack_activity_team_id ?activity_text ~base_path item =
-  match with_activity_facts ?slack_activity_team_id ?activity_text ~base_path item with
+let record ?slack_activity_team_id ?activity_text ?authored_text ~base_path item =
+  match with_activity_facts ?slack_activity_team_id ?activity_text ?authored_text ~base_path item with
   | exception (Eio.Cancel.Cancelled _ as cancellation) -> raise cancellation
   (* Without the masked text the item would read as holding no secret, so it
      is refused like any other failed write. *)

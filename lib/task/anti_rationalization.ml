@@ -733,10 +733,127 @@ type candidate_failure =
   | Model_absent
   | Producer_must_act
 
+let is_local_resource_exhaustion = function
+  | Agent_core.Error.Api
+      ( Llm_provider.Retry.NetworkError
+          { kind = Llm_provider.Http_client.Local_resource_exhaustion; _ }
+      | Llm_provider.Retry.Connect_failed
+          { kind = Llm_provider.Http_client.Local_resource_exhaustion; _ } )
+  | Agent_core.Error.Provider
+      ( Llm_provider.Error.NetworkError
+          { kind = Llm_provider.Http_client.Local_resource_exhaustion; _ }
+      | Llm_provider.Error.Connect_failed
+          { kind = Llm_provider.Http_client.Local_resource_exhaustion; _ } ) -> true
+  | Agent_core.Error.Api
+      ( Llm_provider.Retry.NetworkError _
+      | Llm_provider.Retry.Connect_failed _
+      | Llm_provider.Retry.RateLimited _
+      | Llm_provider.Retry.Overloaded _
+      | Llm_provider.Retry.ServerError _
+      | Llm_provider.Retry.AuthError _
+      | Llm_provider.Retry.AuthorizationError _
+      | Llm_provider.Retry.PaymentRequired _
+      | Llm_provider.Retry.InvalidRequest _
+      | Llm_provider.Retry.NotFound _
+      | Llm_provider.Retry.ContextOverflow _
+      | Llm_provider.Retry.InputCapacity _
+      | Llm_provider.Retry.Timeout _ )
+  | Agent_core.Error.Provider
+      ( Llm_provider.Error.NetworkError _
+      | Llm_provider.Error.Connect_failed _
+      | Llm_provider.Error.RateLimit _
+      | Llm_provider.Error.HardQuota _
+      | Llm_provider.Error.CapacityExhausted _
+      | Llm_provider.Error.AuthError _
+      | Llm_provider.Error.AuthorizationError _
+      | Llm_provider.Error.ServerError _
+      | Llm_provider.Error.Timeout _
+      | Llm_provider.Error.InvalidRequest _
+      | Llm_provider.Error.NotFound _
+      | Llm_provider.Error.EmptyCompletion _
+      | Llm_provider.Error.InvalidConfig _
+      | Llm_provider.Error.ParseError _
+      | Llm_provider.Error.UnknownVariant _
+      | Llm_provider.Error.ProviderUnavailable _
+      | Llm_provider.Error.ProviderTerminal _
+      | Llm_provider.Error.ProviderReportedError _
+      | Llm_provider.Error.ProviderWireError _ )
+  | Agent_core.Error.Agent _
+  | Agent_core.Error.Mcp _
+  | Agent_core.Error.Config _
+  | Agent_core.Error.Serialization _
+  | Agent_core.Error.Io _
+  | Agent_core.Error.Orchestration _
+  | Agent_core.Error.Media _
+  | Agent_core.Error.Internal _
+  | Agent_core.Error.Internal_carried _ -> false
+;;
+
+(* Permanent credential, configuration, or non-retryable request failures
+   require a person or producer to act regardless of any quota reset recorded
+   on the same runtime scope: time alone will not sign in a logged-out CLI,
+   replace a rejected key, or fix an invalid request. [AuthorizationError]
+   (HTTP 403) intentionally stays outside this set because a 403 may record a
+   spent usage window rest in [provider_rest] that recovers when it resets. *)
+let is_permanent_producer_action error =
+  match Keeper_provider_refusal.of_core_error error with
+  | Some (Keeper_provider_refusal.Key_refused _) -> true
+  | Some (Keeper_provider_refusal.Spawn_refused _ | Keeper_provider_refusal.Account_busy _) ->
+    false
+  | None ->
+    (match error with
+     | Agent_core.Error.Config _
+     | Agent_core.Error.Provider (Llm_provider.Error.InvalidConfig _)
+     | Agent_core.Error.Api (Llm_provider.Retry.AuthError _)
+     | Agent_core.Error.Provider (Llm_provider.Error.AuthError _) -> true
+     | Agent_core.Error.Api (Llm_provider.Retry.InvalidRequest _)
+     | Agent_core.Error.Provider (Llm_provider.Error.InvalidRequest _) ->
+       not (Agent_core.Error.is_retryable error)
+     | Agent_core.Error.Api
+         ( Llm_provider.Retry.RateLimited _
+         | Llm_provider.Retry.Overloaded _
+         | Llm_provider.Retry.ServerError _
+         | Llm_provider.Retry.AuthorizationError _
+         | Llm_provider.Retry.PaymentRequired _
+         | Llm_provider.Retry.NotFound _
+         | Llm_provider.Retry.ContextOverflow _
+         | Llm_provider.Retry.InputCapacity _
+         | Llm_provider.Retry.NetworkError _
+         | Llm_provider.Retry.Connect_failed _
+         | Llm_provider.Retry.Timeout _ )
+     | Agent_core.Error.Provider
+         ( Llm_provider.Error.ParseError _
+         | Llm_provider.Error.UnknownVariant _
+         | Llm_provider.Error.ProviderUnavailable _
+         | Llm_provider.Error.NetworkError _
+         | Llm_provider.Error.Connect_failed _
+         | Llm_provider.Error.Timeout _
+         | Llm_provider.Error.RateLimit _
+         | Llm_provider.Error.HardQuota _
+         | Llm_provider.Error.CapacityExhausted _
+         | Llm_provider.Error.AuthorizationError _
+         | Llm_provider.Error.ServerError _
+         | Llm_provider.Error.NotFound _
+         | Llm_provider.Error.EmptyCompletion _
+         | Llm_provider.Error.ProviderTerminal _
+         | Llm_provider.Error.ProviderReportedError _
+         | Llm_provider.Error.ProviderWireError _ )
+     | Agent_core.Error.Agent _
+     | Agent_core.Error.Mcp _
+     | Agent_core.Error.Serialization _
+     | Agent_core.Error.Io _
+     | Agent_core.Error.Orchestration _
+     | Agent_core.Error.Media _
+     | Agent_core.Error.Internal _
+     | Agent_core.Error.Internal_carried _ -> false)
+;;
+
 let candidate_failure ~provider_rest ~runtime_id error =
   if Keeper_runtime_failure_route.core_error_is_model_absent error
   then Model_absent
-  else if Agent_core.Error.is_retryable error
+  else if is_permanent_producer_action error
+  then Producer_must_act
+  else if is_local_resource_exhaustion error || Agent_core.Error.is_retryable error
   then Reviews_again
   else (
     match provider_rest runtime_id with
@@ -1172,8 +1289,9 @@ let run_with_execution_policy ~execution_policy
             | [] ->
               let exhausted_retryable = retryable_runtimes <> [] in
               task_warn
-                "evaluator unavailable runtime=%s retryable=%b; no verdict committed: %s"
+                "evaluator unavailable runtime=%s retryable=%b lane_retryable=%b; no verdict committed: %s"
                 slot
+                retryable
                 exhausted_retryable
                 detail;
               emit

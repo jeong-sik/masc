@@ -91,6 +91,14 @@ export type RuntimeAlertRow =
     readonly releaseRuntimeId: string
     readonly keepers: NonEmptyNames
   }
+  | {
+    readonly kind: 'verifier_lane_blocked'
+    readonly laneId: string
+    readonly slotIds: NonEmptyNames
+    /** Epoch milliseconds: the earliest stated release when one is known. */
+    readonly releaseAt: number | null
+    readonly releaseRuntimeId: string | null
+  }
 
 export interface RuntimeAlertsFeed {
   /** Which server and workspace the list is about; a new one is a new list. */
@@ -141,6 +149,7 @@ function runtimeAlertSubject(alert: RuntimeAlertRow): string {
   switch (alert.kind) {
     case 'account_needs_person': return `account:${alert.scopeId}`
     case 'no_callable_candidate': return `assignment:${alert.assignmentId}`
+    case 'verifier_lane_blocked': return `verifier_lane:${alert.laneId}`
   }
 }
 
@@ -161,7 +170,8 @@ function formatRuntimeRelease(epochMs: number): string {
 function runtimeAlertHref(alert: RuntimeAlertRow): string {
   switch (alert.kind) {
     case 'account_needs_person': return ROUTE.runtimeQuotas
-    case 'no_callable_candidate': return ROUTE.runtimeLanes
+    case 'no_callable_candidate':
+    case 'verifier_lane_blocked': return ROUTE.runtimeLanes
   }
 }
 
@@ -169,6 +179,7 @@ function runtimeAlertTitle(alert: RuntimeAlertRow): string {
   switch (alert.kind) {
     case 'account_needs_person': return `계정 확인 필요 · ${alert.runtimeIds.join(', ')}`
     case 'no_callable_candidate': return `부를 후보 없음 · ${alert.assignmentId}`
+    case 'verifier_lane_blocked': return `판정 레인 막힘 · ${alert.laneId}`
   }
 }
 
@@ -177,6 +188,10 @@ function runtimeAlertBody(alert: RuntimeAlertRow): string {
     case 'account_needs_person': return RUNTIME_ACCOUNT_CAUSE_TEXT[alert.cause]
     case 'no_callable_candidate':
       return `모든 후보가 쉽니다. 기다리는 Keeper: ${alert.keepers.join(', ')}. 먼저 풀리는 후보: ${alert.releaseRuntimeId} (${formatRuntimeRelease(alert.releaseAt)})`
+    case 'verifier_lane_blocked':
+      return alert.releaseAt !== null && alert.releaseRuntimeId !== null
+        ? `모든 슬롯이 막혔습니다: ${alert.slotIds.join(', ')}. 먼저 풀리는 후보: ${alert.releaseRuntimeId} (${formatRuntimeRelease(alert.releaseAt)})`
+        : `모든 슬롯이 막혔습니다: ${alert.slotIds.join(', ')}. 자동 해제 시각이 없어 자격·한도 확인이 필요합니다.`
   }
 }
 
@@ -185,6 +200,7 @@ function runtimeAlertClearedTitle(alert: RuntimeAlertRow): string {
   switch (alert.kind) {
     case 'account_needs_person': return `계정 알림 풀림 · ${alert.runtimeIds.join(', ')}`
     case 'no_callable_candidate': return `배정 알림 풀림 · ${alert.assignmentId}`
+    case 'verifier_lane_blocked': return `판정 레인 알림 풀림 · ${alert.laneId}`
   }
 }
 

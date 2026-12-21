@@ -159,7 +159,7 @@ let map_load_error = function
   | O.Load_store_unavailable detail -> Persistence_unavailable detail
   | O.Corrupt_original detail -> Original_corrupt detail
 
-let run_attempt_with ~advance_events ?prepare_observer_registration ?on_verdict ?on_tool_result ?sw ~store ~verification_id ~attempt
+let run_attempt_with ~advance_events ?prepare_observer_registration ?on_verdict ?on_tool_result ?(on_execution : AR.execution_observation -> unit = fun _ -> ()) ?sw ~store ~verification_id ~attempt
     ~installation_id ~package_id ~prepare_notes ~base_path ~prepare_authority ~provider_rest () =
   let expected_store = Lane_addon_store.create
     ~root:(Lane_addon_store.directory ~masc_dir:(Common.masc_dir_from_base_path ~base_path)) in
@@ -282,7 +282,10 @@ let run_attempt_with ~advance_events ?prepare_observer_registration ?on_verdict 
     let observations = ref [] in
     let failed_candidates = ref [] in
     let execution_bound = ref false in
-    let on_execution = function
+    let on_execution_observer = on_execution in
+    let on_execution obs =
+      on_execution_observer obs;
+      match obs with
       | AR.Admission_refused -> observations := `Assoc ["fact",`String "admission_refused"] :: !observations
       | Reply_received {runtime_id;report} -> provider_reached := true;
         observations := `Assoc ["fact",`String "reply_received";"runtime_id",`String runtime_id] :: !observations;

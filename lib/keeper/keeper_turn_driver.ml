@@ -3462,22 +3462,29 @@ let run_named
         admission |> Result.map_error (fun detail -> Agent_core.Error.Config
           (Agent_core.Error.InvalidConfig { field = "verifier.runtime"; detail }))
       in
+      let official_owner_bound = ref false in
       let bind_official_owner () =
-        match runtime.Runtime_instance.execution,on_request_execution_ready with
-        | Runtime_execution.Agent_core _, _
-        | (Codex_app_server _ | Claude_code _ | Acp _), None -> Ok ()
-        | (Codex_app_server _ | Claude_code _ | Acp _), Some ready ->
-          ready ~runtime_id:attempt_runtime_id ~execution:Types_core.Official_session
-          |> Result.map_error (fun detail -> Agent_core.Error.Config
-            (Agent_core.Error.InvalidConfig {field="review.execution_owner";detail}))
+        if !official_owner_bound
+        then Ok ()
+        else
+          match runtime.Runtime_instance.execution, on_request_execution_ready with
+          | Runtime_execution.Agent_core _, _
+          | (Codex_app_server _ | Claude_code _ | Acp _), None ->
+            official_owner_bound := true;
+            Ok ()
+          | (Codex_app_server _ | Claude_code _ | Acp _), Some ready ->
+            ready ~runtime_id:attempt_runtime_id ~execution:Types_core.Official_session
+            |> Result.map (fun () -> official_owner_bound := true)
+            |> Result.map_error (fun detail ->
+              Agent_core.Error.Config
+                (Agent_core.Error.InvalidConfig { field = "review.execution_owner"; detail }))
       in
       let admission =
         Result.bind verifier_ready (fun () ->
         Result.bind source_reader_ready (fun () ->
-          let tools_ready = Keeper_required_tools.check_surface tool_requirement
+          Keeper_required_tools.check_surface tool_requirement
             ~runtime_id:attempt_runtime_id ~surface_enabled ~has_tools
-            |> Result.map_error Keeper_required_tools.to_core_error in
-          Result.bind tools_ready bind_official_owner)) in
+            |> Result.map_error Keeper_required_tools.to_core_error)) in
       (match admission with
        | Error failure ->
          Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
@@ -3749,7 +3756,7 @@ let run_named
                  observe ~runtime_id:attempt_runtime_id ~tools ~transmitted)
               on_request_attribution
           in
-          Keeper_codex_runtime.run ?continuation_channel ~on_guidance_prepared ~input_source ~media_store ?on_native_tool_completion ?on_native_tool_progress
+          Keeper_codex_runtime.run ?continuation_channel ~on_guidance_prepared ~on_official_execution_ready:bind_official_owner ~input_source ~media_store ?on_native_tool_completion ?on_native_tool_progress
             ?argument_source:official_argument_source
             ?on_memory_capacity_refusal
             ?on_tool_execution
@@ -3949,7 +3956,7 @@ let run_named
                    observe ~runtime_id:attempt_runtime_id ~tools ~transmitted)
                 on_request_attribution
             in
-            Keeper_acp_runtime.run ?continuation_channel ~on_guidance_prepared ~input_limit ~input_source ~media_store
+            Keeper_acp_runtime.run ?continuation_channel ~on_guidance_prepared ~on_official_execution_ready:bind_official_owner ~input_limit ~input_source ~media_store
               ~keeper_turn_ref
               ~input_speaker:(canonical_input_speaker goal_metadata)
               ~on_history_ready:(fun update -> pending_history := Some update)
@@ -4106,7 +4113,7 @@ let run_named
           in
           let native_attempt : Runtime_native_tasks.attempt =
             { routing_run_id; runtime_id = attempt_runtime_id; lane_attempt_index = idx } in
-          Keeper_claude_code_runtime.run ?continuation_channel ~on_guidance_prepared ~input_source ~media_store ?on_native_tool_progress ?on_native_tool_completion
+          Keeper_claude_code_runtime.run ?continuation_channel ~on_guidance_prepared ~on_official_execution_ready:bind_official_owner ~input_source ~media_store ?on_native_tool_progress ?on_native_tool_completion
             ~autocompact_window:(Some autocompact_window)
             ~configured_reasoning_effort:runtime.model.reasoning_effort
             ?argument_source:official_argument_source

@@ -2653,6 +2653,7 @@ let run_without_lifecycle
       ~response_clock
       ~continuation_channel
       ~on_guidance_prepared
+      ~on_official_execution_ready
       ~on_input_never_sent
       ~input_started
       ~result_scope
@@ -3611,6 +3612,14 @@ let run_without_lifecycle
         if resumed then Host.Held_by_client_session
         else Host.Whole_input_transmitted transmitted_messages
       in
+      let* () =
+        match on_official_execution_ready () with
+        | Ok () -> Ok ()
+        | Error error ->
+          if not !input_started then on_input_never_sent ();
+          recovery_failure := Session_store.Pre_dispatch_failed;
+          Error error
+      in
       let record_input () =
         input_started := true;
         results.record_delivery transmitted;
@@ -4411,6 +4420,7 @@ let compact_once_for_overflow
 let run
       ?continuation_channel
       ?(on_guidance_prepared = fun () -> Ok ())
+      ?(on_official_execution_ready = fun () -> Ok ())
       ~input_limit
       ~input_source
       ~keeper_turn_ref
@@ -4561,6 +4571,7 @@ let run
              ~response_clock
              ~continuation_channel
              ~on_guidance_prepared
+             ~on_official_execution_ready
              ~on_input_never_sent
              ~input_started
              ~result_scope

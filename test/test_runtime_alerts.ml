@@ -92,7 +92,7 @@ let accounts_needing_a_person ~config =
   |> List.filter_map (function
     | Server_runtime_alerts.Account_needs_person { scope_id; runtime_ids; cause } ->
       Some (scope_id, (runtime_ids, cause_name cause))
-    | No_callable_candidate _ -> None)
+    | No_callable_candidate _ | Verifier_lane_blocked _ -> None)
 ;;
 
 (* Each assignment with the candidate whose stated release comes first. *)
@@ -102,7 +102,7 @@ let assignments_with_nothing_to_call ~config =
     | Server_runtime_alerts.No_callable_candidate
         { assignment_id; release_runtime_id; keepers; release_at = (_ : float) } ->
       Some (assignment_id, release_runtime_id, keepers)
-    | Account_needs_person _ -> None)
+    | Account_needs_person _ | Verifier_lane_blocked _ -> None)
 ;;
 
 let observed_refusal scope =
@@ -329,6 +329,8 @@ let alert_name = function
   | No_callable_candidate
       { assignment_id; keepers; release_at = (_ : float); release_runtime_id = (_ : string) } ->
     Printf.sprintf "assignment %s [%s]" assignment_id (String.concat "," keepers)
+  | Verifier_lane_blocked { lane_id; slot_ids; release_at = (_ : float option); release_runtime_id = (_ : string option) } ->
+    Printf.sprintf "verifier_lane %s [%s]" lane_id (String.concat "," slot_ids)
 ;;
 
 let change_name = function
@@ -379,6 +381,122 @@ let test_the_first_read_since_start_tells_what_already_holds_once () =
   check int "nothing else is told" 0 (Eio.Stream.length told)
 ;;
 
+let test_verifier_lane_blocked_wire_and_changes () =
+  let blocked_no_release =
+    Server_runtime_alerts.Verifier_lane_blocked
+      { lane_id = "verifier_exact"
+      ; slot_ids = [ "claude.a"; "openai.b" ]
+      ; release_at = None
+      ; release_runtime_id = None
+      }
+  in
+  let blocked_with_release =
+    Server_runtime_alerts.Verifier_lane_blocked
+      { lane_id = "verifier_exact"
+      ; slot_ids = [ "claude.a"; "openai.b" ]
+      ; release_at = Some 1797897600.0
+      ; release_runtime_id = Some "claude.a"
+      }
+  in
+  check bool "distinct release states are not equal" false
+    (Server_runtime_alerts.equal blocked_no_release blocked_with_release);
+  check int "same lane subject produces no duplicate raise/clear" 0
+    (List.length
+       (Server_runtime_alerts.changes
+          ~before:[ blocked_no_release ]
+          ~after:[ blocked_with_release ]));
+  let json = Server_runtime_alerts.to_json ~instance_id:"inst-v" [ blocked_no_release ] in
+  (match Yojson.Safe.Util.member "alerts" json with
+   | `List [ `Assoc fields ] ->
+     check (option string) "kind" (Some "verifier_lane_blocked")
+       (match List.assoc_opt "kind" fields with Some (`String s) -> Some s | _ -> None);
+     check bool "release_at is null" true (List.assoc_opt "release_at" fields = Some `Null);
+     check bool "release_runtime_id is null" true
+       (List.assoc_opt "release_runtime_id" fields = Some `Null)
+   | _ -> fail "expected single verifier_lane_blocked JSON alert");
+  (match Server_runtime_alerts.changes ~before:[] ~after:[ blocked_no_release ] with
+   | [ Server_runtime_alerts.Raised alert ] ->
+     check string "raised name" "verifier_lane verifier_exact [claude.a,openai.b]" (alert_name alert)
+   | _ -> fail "expected single Raised verifier_lane_blocked change")
+;;
+
+let test_verifier_lane_blocked_when_observed_exhausted () =
+  let saved = Runtime.For_testing.snapshot () in
+  let base_path = Unix.realpath (Filename.temp_dir "runtime-alerts-verifier-" "") in
+  Fun.protect
+    ~finally:(fun () ->
+      Completion_authority_agent.clear_verifier_lane_blocked ();
+      ignore (Runtime.unpublish_exact_output_registry ());
+      Runtime.For_testing.restore saved;
+      Fs_compat.remove_tree base_path)
+    (fun () ->
+      load_runtime (Filename.concat base_path "runtime.toml");
+      let config = Workspace.default_config base_path in
+      let catalog_toml =
+        {|
+[[providers]]
+id = "own_a"
+kind = "openai_compat"
+base_url = "http://127.0.0.1:1"
+request_path = "/v1/chat/completions"
+auth = "none"
+capabilities_base = "openai_chat_extended"
+
+[[models]]
+model_id = "wide-model"
+provider_name = "own_a"
+max_context_tokens = 200000
+max_output_tokens = 4096
+supports_response_format_json = true
+supports_structured_output = false
+input_per_million = 1.0
+
+[[targets]]
+id = "own_a.wide_model"
+provider_ref = "own_a"
+model_id = "wide-model"
+|}
+      in
+      (match
+         Agent_core.Exact_output.load_resolver_snapshot
+           ~target_binding_policy:Agent_core.Exact_output.Exclude_unbound_targets
+           ~catalog:
+             (Agent_core.Exact_output.Full_replacement
+                { source = "alerts-test"; contents = catalog_toml })
+           ()
+       with
+       | Error _ -> fail "verifier alerts catalog should load"
+       | Ok snapshot ->
+         (match
+            Runtime.publish_exact_output_registry
+              ~cli_runtime_ids:[]
+              ~lanes:
+                [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Verifier
+                  ; enabled = true
+                  ; slot_ids = [ "own_a.wide_model" ]
+                  ; max_output_tokens = Some 4096
+                  ; thinking = None
+                  }
+                ]
+              snapshot
+          with
+          | Error detail -> failf "publish exact output registry failed: %s" detail
+          | Ok _ -> ()));
+      let verifier_alerts () =
+        current_alerts ~config
+        |> List.filter_map (function
+          | Server_runtime_alerts.Verifier_lane_blocked { lane_id; slot_ids; _ } ->
+            Some (lane_id, slot_ids)
+          | Account_needs_person _ | No_callable_candidate _ -> None)
+      in
+      check (list (pair string (list string))) "healthy lane raises no alert" [] (verifier_alerts ());
+      Completion_authority_agent.set_verifier_lane_blocked_for_testing (Some [ "own_a.wide_model" ]);
+      check (list (pair string (list string))) "exhausted lane raises alert"
+        [ "verifier_exact", [ "own_a.wide_model" ] ] (verifier_alerts ());
+      Completion_authority_agent.clear_verifier_lane_blocked ();
+      check (list (pair string (list string))) "cleared lane drops alert" [] (verifier_alerts ()))
+;;
+
 let () =
   run
     "runtime_alerts"
@@ -403,6 +521,12 @@ let () =
             test_an_assignment_alerts_while_nothing_can_be_called_and_stops_when_its_keepers_move
         ; test_case "the first read since the start tells what already holds, once" `Quick
             test_the_first_read_since_start_tells_what_already_holds_once
+        ] )
+    ; ( "verifier_lane"
+      , [ test_case "verifier_lane_blocked wire JSON and subject changes" `Quick
+            test_verifier_lane_blocked_wire_and_changes
+        ; test_case "verifier_exact alerts while observed exhausted and clears" `Quick
+            test_verifier_lane_blocked_when_observed_exhausted
         ] )
     ]
 ;;

@@ -1138,7 +1138,7 @@ let provider_http_failure_status (error : Runtime_claude_code.error) =
   | Unhandled_exception _ | Timeout _ -> None
 ;;
 
-let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~input_write_started ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~autocompact_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
+let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~input_write_started ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~autocompact_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
     ~pre_tool_rejects ~base_path ~goal ~goal_blocks ~system_prompt
     ~tools ~loading_plan ~initial_messages ~model_input_projection_for
     ~on_transmitted_model_input ~hooks ~context_injector
@@ -1356,6 +1356,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     let* () =
       Runtime_claude_code.validate_turn_inputs ~dynamic_tools ~images
       |> Result.map_error (claude_error_to_core_error ~account)
+      |> Keeper_official_client_attempt.before_input
+           ~input_started:!input_write_started ~on_input_never_sent
     in
     (* A signed-out home cannot take this input. Check it after the host
        has validated the hook result, before projecting history or loading
@@ -1395,16 +1397,18 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       ~grace_seconds:Process_eio.child_exit_grace_seconds) in
     let process_cwd = Eio.Path.(Eio.Stdenv.fs env / native_cwd) in
     let* admitted_subscription =
-      match
-        Runtime_claude_code.probe_subscription
-          ~mgr:process_mgr
-          ~clock
-          ~cwd:process_cwd
-          ~account
-          process_config
-      with
-      | Ok subscription -> Ok subscription
-      | Error error -> Error (admission_probe_error_to_core_error ~account error)
+      (match
+         Runtime_claude_code.probe_subscription
+           ~mgr:process_mgr
+           ~clock
+           ~cwd:process_cwd
+           ~account
+           process_config
+       with
+       | Ok subscription -> Ok subscription
+       | Error error -> Error (admission_probe_error_to_core_error ~account error))
+      |> Keeper_official_client_attempt.before_input
+           ~input_started:!input_write_started ~on_input_never_sent
     in
     let* prepared =
       Host.project_turn_history
@@ -1533,6 +1537,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     let* () =
       Runtime_claude_code.validate_prompt client_config ~session_mode ~prompt
       |> Result.map_error (claude_error_to_core_error ~account)
+      |> Keeper_official_client_attempt.before_input
+           ~input_started:!input_write_started ~on_input_never_sent
     in
     (* Claude Code owns the native vocabulary. The prepared intent reaches
        that admission directly, independent of a bare HTTP catalog row.
@@ -1975,6 +1981,12 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         in
         let prompt_sent_at = ref None in
         let terminal_received_at = ref None in
+        match on_official_execution_ready () with
+        | Error error ->
+          if not !input_write_started then on_input_never_sent ();
+          recovery_failure := Session_store.Pre_dispatch_failed;
+          Error error
+        | Ok () ->
         let client_result =
            Runtime_claude_code.run_turn
              ?authorize_input:(Keeper_request_source.before_fork_write input_source on_guidance_prepared)
@@ -2281,7 +2293,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       Error final_error
 ;;
 
-let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?argument_source ?on_memory_capacity_refusal ?official_task_reference ?composed_context ~accepts_image_input ?required_native_posture ?official_client_continuation ~runtime_id ~autocompact_window ~configured_reasoning_effort ~keeper_name ?keeper_turn_id ~pre_tool_rejects ~base_path ~outbox_viewer ~read_retained_media ~goal ~goal_blocks ~system_prompt
+let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_official_execution_ready = fun () -> Ok ()) ~input_source ~media_store ?argument_source ?on_memory_capacity_refusal ?official_task_reference ?composed_context ~accepts_image_input ?required_native_posture ?official_client_continuation ~runtime_id ~autocompact_window ~configured_reasoning_effort ~keeper_name ?keeper_turn_id ~pre_tool_rejects ~base_path ~outbox_viewer ~read_retained_media ~goal ~goal_blocks ~system_prompt
     ~tools ?(loading_plan = Keeper_official_client_host.All_on_demand) ~initial_messages ~model_input_projection
     ~on_transmitted_model_input ~hooks ~context_injector
     ~context
@@ -2405,7 +2417,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_s
               capacity_bytes)
         ~attempt:(fun ~capacity:capacity_bytes ->
           Keeper_official_client_attempt.Response_clock.restart response_clock;
-          run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~on_failed_execution ~input_write_started ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation
+          run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~on_failed_execution ~input_write_started ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation
             ~configured_reasoning_effort
           ~required_native_posture
             ~runtime_id

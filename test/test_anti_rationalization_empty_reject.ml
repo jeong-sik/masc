@@ -212,6 +212,126 @@ let test_rate_limit_failure_stays_retryable () =
          result.retryable_runtimes)
 ;;
 
+(* AuthError ("not signed in"), Key_refused, and Config errors require a
+   person or producer to act even when provider_rest reports a stated reset on
+   the same runtime scope: time alone does not sign in a logged-out CLI or
+   repair a rejected credential. *)
+let test_auth_and_config_failures_stay_non_retryable_even_with_provider_rest () =
+  let cases =
+    [ ( "api_auth_error"
+      , Agent_core.Error.Api (Llm_provider.Retry.AuthError { message = "not signed in" }) )
+    ; ( "provider_auth_error"
+      , Agent_core.Error.Provider
+          (Llm_provider.Error.AuthError { provider = "claude_code"; detail = "not signed in" }) )
+    ; ( "key_refused"
+      , Keeper_provider_refusal.core_error
+          (Keeper_provider_refusal.Key_refused { provider = "openai"; detail = "invalid key" }) )
+    ; ( "invalid_config"
+      , Agent_core.Error.Config
+          (Agent_core.Error.InvalidConfig { field = "runtime"; detail = "missing" }) )
+    ]
+  in
+  List.iter
+    (fun (label, err) ->
+       with_reviewer
+         (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_ ~prompt:_
+              ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
+              ~attempt_continuation:_ ~on_runtime_attempt_error:_ () -> Error err)
+         (fun () ->
+            let result =
+              AR.review
+                ~evaluator_runtime:"task-reviewer"
+                ~question:
+                  { AR.completion_contract = None
+                  ; required_evidence = []
+                  ; evidence_posture = AR.Note_only
+                  ; few_shot_block = ""
+                  ; confirmation = None
+                  }
+                ~lookup
+                ~lookup_root
+                ~provider_rest:(fun _ -> AR.Rests_until_stated_end)
+                ~base_path:(Filename.get_temp_dir_name ())
+                request
+            in
+            Alcotest.(check (list string))
+              (label ^ " must not schedule retry despite provider rest")
+              []
+              result.retryable_runtimes))
+    cases
+;;
+
+(* Ephemeral host socket exhaustion (EADDRNOTAVAIL / EMFILE / ENFILE / ENOBUFS)
+   is marked non-retryable for tight intra-call loops, but passes across
+   maintenance-pulse intervals (task-2964). *)
+let test_local_resource_exhaustion_stays_retryable () =
+  with_reviewer
+    (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_ ~prompt:_
+         ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
+         ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
+       Error
+         (Agent_core.Error.Api
+            (Llm_provider.Retry.NetworkError
+               { kind = Llm_provider.Http_client.Local_resource_exhaustion
+               ; message = "Can't assign requested address"
+               })))
+    (fun () ->
+       let result = review () in
+       Alcotest.(check (list string))
+         "local resource exhaustion retries at maintenance pulse"
+         [ "task-reviewer" ]
+         result.retryable_runtimes)
+;;
+
+(* The final-slot warning logs slot-local retryable separately from
+   lane_retryable so an auth refusal on the last slot is not logged as
+   retryable=true. *)
+let test_final_slot_warning_distinguishes_slot_and_lane_retryable () =
+  let saved_slots = Atomic.get Workspace_hooks.get_verifier_exact_lane_slots_fn in
+  let warns = ref [] in
+  Fun.protect
+    ~finally:(fun () -> Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn saved_slots)
+    (fun () ->
+       Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn (fun () ->
+         Ok [ "slot-rate", Types_core.Catalog_slot; "slot-auth", Types_core.Catalog_slot ]);
+       with_reviewer
+         (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime ~candidate_kind:_ ~prompt:_
+              ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
+              ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
+            if String.equal evaluator_runtime "slot-rate"
+            then
+              Error
+                (Agent_core.Error.Api
+                   (Llm_provider.Retry.RateLimited { retry_after = None; message = "429" }))
+            else
+              Error
+                (Agent_core.Error.Provider
+                   (Llm_provider.Error.AuthError
+                      { provider = "claude_code"; detail = "not signed in" })))
+         (fun () ->
+            let result =
+              AR.run
+                ~log_info:ignore
+                ~log_warn:(fun line -> warns := line :: !warns)
+                ~render_prompt:(fun () -> Ok "prompt")
+                ~lookup
+                ~provider_rest:(fun _ -> AR.No_stated_rest)
+                ~base_path:(Filename.get_temp_dir_name ())
+                ()
+            in
+            Alcotest.(check (list string))
+              "earlier retryable slot remains in retryable_runtimes"
+              [ "slot-rate" ]
+              result.retryable_runtimes;
+            let final_line = List.hd !warns in
+            Alcotest.(check bool)
+              "final warning reports retryable=false lane_retryable=true"
+              true
+              (String_util.contains_substring
+                 final_line
+                 "runtime=slot-auth retryable=false lane_retryable=true")))
+;;
+
 (* What a review that holds no verdict yet makes of one [report_review_verdict]
    call: the verdict, or the refusal text. *)
 let verdict_of_first_call args =
@@ -853,6 +973,18 @@ let () =
             "rate limit failure stays retryable"
             `Quick
             test_rate_limit_failure_stays_retryable
+        ; Alcotest.test_case
+            "auth and config failures stay non-retryable even with provider rest"
+            `Quick
+            test_auth_and_config_failures_stay_non_retryable_even_with_provider_rest
+        ; Alcotest.test_case
+            "local resource exhaustion stays retryable"
+            `Quick
+            test_local_resource_exhaustion_stays_retryable
+        ; Alcotest.test_case
+            "final slot warning distinguishes slot and lane retryable"
+            `Quick
+            test_final_slot_warning_distinguishes_slot_and_lane_retryable
         ; Alcotest.test_case
             "reject without reason is malformed"
             `Quick

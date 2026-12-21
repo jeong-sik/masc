@@ -1084,6 +1084,13 @@ val install_config_commit_observer : (runtime_config_path:string -> unit) -> uni
     raise. Only a process that installs one reports; a CLI or a TUI that
     commits in its own process reports nothing. *)
 
+val add_config_commit_observer : (runtime_config_path:string -> unit) -> unit
+(** Register an additional observer notified after every
+    {!commit_config_text_locked} attempt, alongside the observer installed by
+    {!install_config_commit_observer}. Must not yield; exceptions other than
+    cancellation are logged and do not prevent subsequent observers from
+    running. *)
+
 val commit_config_text_locked :
   ?replace_file:(string -> string -> (unit, Fs_compat.atomic_replace_failure) result) ->
   runtime_config_path:string ->

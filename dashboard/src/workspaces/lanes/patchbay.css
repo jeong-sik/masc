@@ -1567,7 +1567,7 @@
 .pb-install-links a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* A long name does not widen its card; it is cut with an ellipsis and read whole in the module summary.
-   An empty card (제어 모듈, walk) has no summary, so its short lines still set its width. */
+   An empty card (제어 모듈, walk, 개인 Keeper) has no summary, so its short lines still set its width. */
 .pb-strip-card:not(.pb-strip-card--empty) .pb-strip-title,
 .pb-strip-card:not(.pb-strip-card--empty) .pb-strip-sub {
   contain: inline-size;
@@ -1583,7 +1583,7 @@
   background: transparent;
 }
 
-/* The empty walk card starts a walk. Its button keeps its own width under the lines above it; the column would stretch it. */
+/* An empty card's button (walk, 개인 Keeper) keeps its own width under the lines above it; the column would stretch it. */
 .pb-strip-card--empty .pb-btn {
   align-self: flex-start;
   margin-top: 6px;

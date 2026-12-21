@@ -22,6 +22,8 @@ import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/run
 import { keeperFieldCopy } from './keeper-config-copy'
 import { keeperBootProblems, type KeeperFieldDraft } from './keeper-config-value'
 import { useKeeperCreateFocus } from './use-keeper-create-focus'
+// The Patchbay opens this dialog too, and the Keepers page that loads these rules may not have been visited.
+import './keepers.css'
 
 export interface CreateKeeperModalProps {
   readonly onClose: () => void

@@ -883,12 +883,24 @@ let enter_setup_required ~reason () =
 
 let runtime_ids runtimes = List.map (fun (rt : t) -> rt.id) runtimes
 
+(* A model group says which usage report to consult. Changing it does
+   not replace the target that received the request. A provider's own
+   Retry-After therefore survives a change in that declaration. *)
+let same_dispatch_binding left right =
+  let target (binding : Runtime_schema.binding) =
+    match binding.antigravity_quota_pool with
+    | None -> binding
+    | Some _ -> { binding with antigravity_quota_pool = None }
+  in
+  Runtime_schema.equal_binding (target left) (target right)
+;;
+
 let preserve_candidate previous (runtime : t) =
     match List.find_opt (fun (old : t) ->
       String.equal old.id runtime.id
       && Runtime_schema.equal_provider old.provider runtime.provider
       && Runtime_schema.equal_model_spec old.model runtime.model
-      && Runtime_schema.equal_binding old.binding runtime.binding
+      && same_dispatch_binding old.binding runtime.binding
       && Runtime_execution.same_account_selection old.execution runtime.execution
       && Runtime_candidate_backpressure.same_candidate_binding
            old.candidate_backpressure runtime.candidate_backpressure) previous with

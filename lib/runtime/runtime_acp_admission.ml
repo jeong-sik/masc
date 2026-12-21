@@ -16,19 +16,14 @@ let bucket_pool (row : Usage.recorded) : Pool.t option =
     | Some _ | None -> None
 ;;
 
-let check_pool ~now ~scope pool =
+let check_pool ~now ~scope ~runtime_id pool =
   let applies row = bucket_pool row = Some pool in
   match Runtime_provider_usage_limits.latest_spent_reset ~now ~applies (Usage.state ~scope) with
   | None -> Ok ()
-  | Some reset ->
-    (* HardQuota would rest the account, including the other pool. *)
+  | Some release_at ->
     Error
-      (Agent_core.Error.Provider
-         (Llm_provider.Error.RateLimit
-            { provider = "acp"
-            ; retry_after = Some (reset -. now)
-            ; detail = "Antigravity reports no remaining quota for this model group"
-            }))
+      (Keeper_internal_error.core_error_of_masc_internal_error
+         (Provider_paths_waiting { runtime_id; release_at }))
 ;;
 
 let check_quota ~now (runtime : Runtime_instance.t) =
@@ -39,7 +34,8 @@ let check_quota ~now (runtime : Runtime_instance.t) =
        (match config.model, runtime.binding.antigravity_quota_pool with
         | Keep_cli_default, _ | Explicit_model _, None -> Ok ()
         | Explicit_model _, Some pool ->
-          check_pool ~now ~scope:(Runtime_instance.quota_scope_of_runtime runtime) pool)
+          check_pool ~now ~scope:(Runtime_instance.quota_scope_of_runtime runtime)
+            ~runtime_id:runtime.id pool)
      | Antigravity, None
      | (Kimi_code | Mistral_vibe | Muse_code | Grok_build), _ -> Ok ())
   | Codex_app_server _ | Claude_code _ | Agent_core _ -> Ok ()

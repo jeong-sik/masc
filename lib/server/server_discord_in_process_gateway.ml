@@ -170,7 +170,7 @@ let discord_delivery ~(conversation : Keeper_external_attention.conversation_ref
     (fun continuation_channel ->
        { Gate_keeper_backend.continuation_channel
        ; fork_candidate
-       ; authored_content = Some authored_content
+       ; mention_source = Gate_keeper_backend.Authored_text authored_content
        ; surface = conversation.surface
        ; conversation_id = Some conversation.conversation_id
        ; external_message_id = Some message_id
@@ -980,7 +980,7 @@ let accept_message_create
                 { question_message_id; preferred = choice }
               in
               submit (Model_control (Model_menu.notice_posted menu))
-                ~dispatch:(select ~model_choice ~delivery:{ delivery with authored_content = Some question })
+                ~dispatch:(select ~model_choice ~delivery:{ delivery with mention_source = Gate_keeper_backend.Authored_text question })
                 ~content:question ~text:question ~rich_omitted:false
     in
     let post = match models with Some routing -> routing.post | None -> post_reply in

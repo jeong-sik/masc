@@ -274,14 +274,15 @@ let test_startup_error_is_operator_visible () =
            Yojson.Safe.Util.(status |> member "error" |> to_string)))
 ;;
 
-let slack_message ?(user_name = Some "operator") ?(conversation = None) ?(files = []) ~ts () =
+let slack_message ?(user_name = Some "operator") ?(conversation = None) ?(files = [])
+    ?(text = "wake the keeper") ?(figures = []) ~ts () =
   Slack_gateway_state.Message_create
     { channel_id = "C123"
     ; thread_ts = None
     ; user_id = "U123"
     ; user_name
-    ; text = "wake the keeper"
-    ; figures = []
+    ; text
+    ; figures
     ; ts
     ; parent_user_id = None
     ; mentioned_user_ids = []
@@ -1683,6 +1684,46 @@ let test_both_lanes_record_the_files_of_a_message () =
     "a mention and an ambient message keep the text and the file apart"
     [ written; written ] recorded
 
+let test_only_authored_mentions_survive_enrichment_and_retry () =
+  with_luna_app @@ fun env sw base ->
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let clock = Eio.Stdenv.clock env in
+  let dispatch, _ = recording_dispatch () in
+  let names ids = List.map Keeper_identity.Keeper_id.to_string ids in
+  let captures = ref [] in
+  let dispatch_for_delivery (d : Gate_keeper_backend.connector_delivery) =
+    (match d.mention_source with
+     | Recorded_mentions ids -> captures := names ids :: !captures
+     | Authored_text _ | Message_body -> fail "Slack must reuse the original mention decision");
+    dispatch
+  in
+  let trigger = G.For_testing.submit_event ~context_cache:(fresh_context_cache ())
+      ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ()) ingress
+      ~dispatch_for_delivery ~clock ~base_dir:base in
+  let file =
+    { Gw.if_id = "F_PDF"; if_name = Some "@filename"
+    ; if_mimetype = Some "application/pdf"; if_size = Some 40
+    ; if_permalink = None; if_access = Some Gw.Visible
+    ; if_url_private = None; if_url_private_download = None; if_preview_url = None }
+  in
+  let message ~ts text =
+    slack_message ~ts ~text ~figures:["차트 값 @caption"] ~files:[file] ()
+  in
+  let first = message ~ts:"1710000020.000101" in
+  expect_ingress (trigger (first "안녕 @teammate"));
+  expect_ingress (trigger (first "retry @someone"));
+  check (list (list string)) "the retry cannot change who was addressed"
+    [ ["teammate"]; ["teammate"] ] !captures;
+  let ambient = ambient_admit env sw base ~team_id:"T123" in
+  expect_ingress (ambient (message ~ts:"1710000020.000102" "안녕 @teammate"));
+  expect_ingress (ambient (message ~ts:"1710000020.000103" ""));
+  let rows = Keeper_chat_store.load_all ~base_dir:base ~keeper_name:"luna" in
+  check (list (list string)) "captions and filenames can never create a mention"
+    [ ["teammate"]; [] ] (List.map (fun row -> names row.Keeper_chat_store.mentions) rows);
+  List.iter (fun (row : Keeper_chat_store.chat_message) ->
+    check bool "the figure remains readable" true
+      (String_util.contains_substring row.content "@caption")) rows
+
 let test_ambient_workspace_does_not_rewrite_attention () =
   with_luna_app @@ fun env sw base ->
   let event = direct_message ~conversation:Gw.Public_channel ~channel_id:"C123"
@@ -3057,6 +3098,8 @@ let () =
             test_ambient_workspace_does_not_rewrite_attention
         ; test_case "both lanes record a message's files" `Quick
             test_both_lanes_record_the_files_of_a_message
+        ; test_case "only the original author's words produce mentions" `Quick
+            test_only_authored_mentions_survive_enrichment_and_retry
         ; test_case "a DM reaches the app's Keeper" `Quick
             test_a_direct_message_reaches_the_apps_keeper
         ; test_case "a DM recovered from the ambient lane stays a DM" `Quick

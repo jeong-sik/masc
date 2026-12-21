@@ -13,6 +13,17 @@ let parse content =
 
 (* ── 1. Parser goldens ── *)
 
+let test_mention_codec () =
+  let names = List.filter_map Kid.of_string [ "B"; "A" ] in
+  let roundtrip = Lane.ids_of_json (Lane.ids_to_json names) in
+  check (result ids string) "order and canonical name" (Ok [ "b"; "a" ])
+    (Result.map (List.map Kid.to_string) roundtrip);
+  List.iter (fun json ->
+    check bool "refuse an invalid address list" true
+      (Result.is_error (Lane.ids_of_json json)))
+    [ `Null; `List [ `String "A"; `String " a " ]; `List [ `String " " ];
+      `List [ `String "B"; `Int 1 ] ]
+
 let test_parser_goldens () =
   check ids "plain mention" [ "alice" ] (parse "hey @alice look");
   check ids "different token" [ "alicex" ] (parse "ping @alicex now");
@@ -143,7 +154,8 @@ let () =
   run "keeper_lane_mentions"
     [
       ( "parser",
-        [ test_case "goldens" `Quick test_parser_goldens;
+        [ test_case "address list codec" `Quick test_mention_codec;
+          test_case "goldens" `Quick test_parser_goldens;
           test_case "effective address projection" `Quick test_effective_targets_share_the_routing_fallback;
           test_case "closed explicit address" `Quick
             test_explicit_address_is_closed;

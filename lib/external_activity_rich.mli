@@ -12,7 +12,8 @@ val document :
     source needs no blocks. Keep a distinct visible body even if it is all
     text, as with a Slack section and its notification summary. Lists and
     callouts carry escaped text only. No HTML or private block renderer is
-    needed on the public timeline. *)
+    needed on the public timeline. An address with a query or a fragment
+    is a paragraph that stops before it, not a link. *)
 
 val media :
   base_path:string -> keeper:string -> Keeper_chat_store.chat_message ->

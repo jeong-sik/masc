@@ -27,11 +27,18 @@ let context ~keeper ?message_id surface =
 ;;
 
 (* Render all text as text. Never hand control payloads, operator traces,
-   HTML/SVG markup, signed CDN addresses or playback tokens to the renderer. *)
-let reference url =
-  Option.bind (B.redacted_http_url_opt url) (fun url ->
-    let uri = Uri.of_string url in
-    if Uri.query uri = [] && Uri.fragment uri = None then Some url else None)
+   HTML/SVG markup, signed CDN addresses or playback tokens to the renderer.
+
+   A query or a fragment can hold such a token. The address is then no link
+   but a line of text that ends where the token could begin. *)
+let reference url ~link =
+  Option.map (fun url ->
+    match Seq.find (fun (_, c) -> c = '?' || c = '#') (String.to_seqi url) with
+    | None -> true, link url
+    | Some (i, _) ->
+      let shown = String.sub url 0 (i + 1) ^ "…" in
+      false, `Assoc ["t", `String "p"; "text", `String (B.escape_html shown)])
+    (B.redacted_http_url_opt url)
 ;;
 
 let public_block = function
@@ -49,13 +56,12 @@ let public_block = function
   | Mermaid { source; _ } ->
     Some (true, `Assoc ["t", `String "code"; "text", `String source; "label", `String "mermaid"])
   | Link { title; url; _ } ->
-    Option.map (fun url ->
-      true, `Assoc ["t", `String "link"; "url", `String url; "label", `String title])
-      (reference url)
+    reference url ~link:(fun url ->
+      `Assoc ["t", `String "link"; "url", `String url; "label", `String title])
   | Image { src; cap; _ } ->
-    Option.map (fun url ->
-      true, `Assoc (["t", `String "image"; "url", `String url]
-        @ Json_util.string_field_if_present "label" cap)) (reference src)
+    reference src ~link:(fun url ->
+      `Assoc (["t", `String "image"; "url", `String url]
+        @ Json_util.string_field_if_present "label" cap))
   | Code { source = None; _ } | Voice _ | Attach _
   | Svg _ | Trace _ | Thinking _ | Status _ | Fusion _ -> None
 ;;

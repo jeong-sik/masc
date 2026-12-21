@@ -1088,7 +1088,10 @@ let outgoing_messages () =
                     { severity = Some Severity_warn; html = escaped ^ " &amp;lt; &lt;b&gt; later&amp;key" }
                :: Keeper_chat_blocks.Text { html = escaped }
                :: Keeper_chat_blocks.Heading { html = "later&amp;key" }
-               :: blocks in
+               :: blocks
+               @ List.map (fun url -> Keeper_chat_blocks.Link { url; title = "example.org"; meta = "" })
+                   [ "https://example.org/a&b?sig=do-not-show"; "https://example.org/run#L10";
+                     "https://example.org/plan" ] in
   let enriched channel_id at =
     let id = post ~blocks (thread channel_id) "summary" in
     add id at (A.Posted_message {message_id=id}) (Post Confirmed)
@@ -1115,7 +1118,8 @@ let outgoing_messages () =
    | different :: first :: second :: _ ->
      check string "same actual thread" (route first) (route second);
      check bool "same channel label alone cannot join threads" false (route first = route different);
-     check (list string) "public content in order" ["ul";"callout";"p";"h4";"chart";"table"]
+     check (list string) "public content in order"
+       ["ul";"callout";"p";"h4";"chart";"table";"p";"p";"link"]
        (member "blocks" first |> to_list |> List.map (fun block -> member "t" block |> to_string));
      let block i = first |> member "blocks" |> index i in
      check (list string) "raw, escaped, already masked and newly protected list items"
@@ -1127,6 +1131,9 @@ let outgoing_messages () =
      check string "paragraph masked at write" "[REDACTED]" (block 2 |> member "text" |> to_string);
      check string "heading masked at read" "[REDACTED]" (block 3 |> member "text" |> to_string);
      check string "redacted chart" "[REDACTED]" (block 4 |> member "title" |> to_string);
+     check (list string) "an address keeps its line without the query or fragment"
+       [ "https://example.org/a&amp;b?…"; "https://example.org/run#…" ]
+       (List.map (fun i -> block i |> member "text" |> to_string) [ 6; 7 ]);
      check string "verified local file" meta.id (first |> member "media" |> index 0 |> member "id" |> to_string);
      check bool "no private reasoning" false
        (String_util.contains_substring (Yojson.Safe.to_string first) "do-not-")

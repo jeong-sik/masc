@@ -1783,6 +1783,42 @@ let test_sync_observed_status ~injected () =
   | Exit -> ()
 ;;
 
+let test_sync_status_after_admission ~injected () =
+  Eio_main.run
+  @@ fun env ->
+  try
+    Eio.Switch.run
+    @@ fun sw ->
+    let clock = Eio_mock.Clock.make () in
+    let url = start_mock_server ~sw ~net:env#net ~status:`Created (anthropic_response "ok") in
+    let config = { (make_config url) with max_concurrent_requests = Some 1 } in
+    let transport =
+      if injected then Some (Complete.make_http_transport ~sw ~net:env#net ~clock ()) else None
+    in
+    let active = ref [] in
+    let metrics : Metrics.t =
+      { Metrics.noop with
+        on_http_status = (fun ~provider:_ ~model_id:_ ~status ->
+          let snapshot = Option.get (Provider_admission.snapshot_for ~config) in
+          active := (status, snapshot.active) :: !active;
+          Eio.Fiber.fork ~sw (fun () ->
+            Eio.Fiber.yield ();
+            Eio_mock.Clock.set_time clock 1.;
+            Eio.Fiber.yield ();
+            Eio_mock.Clock.set_time clock 2.);
+          Eio.Time.sleep clock 2.)
+      }
+    in
+    let outcome =
+      Complete.complete ~sw ~net:env#net ~clock ~config ~messages ?transport
+        ~metrics ~body_timeout_s:1. ~call_timeout_s:1. ()
+    in
+    check bool "delayed exporter preserves completion" true (Result.is_ok outcome.result);
+    check (list (pair int int)) "permit released before delivery" [ 201, 0 ] !active;
+    Eio.Switch.fail sw Exit
+  with Exit -> ()
+;;
+
 let test_custom_transport_explicit_status () =
   Eio_main.run
   @@ fun env ->
@@ -1792,21 +1828,25 @@ let test_custom_transport_explicit_status () =
   let statuses = ref [] in
   let metrics : Metrics.t =
     { Metrics.noop with
-      on_http_status = (fun ~provider:_ ~model_id:_ ~status -> statuses := status :: !statuses)
+      on_http_status = (fun ~provider:_ ~model_id:_ ~status ->
+        statuses := status :: !statuses;
+        if status = 429 then failwith "export unavailable")
     }
   in
   let transport = make_transport (Ok (mock_transport_response "custom")) in
   let transport : Llm_transport.t =
     { transport with invoke_sync = (fun request ->
         Option.iter
-          (fun emit -> emit ~provider:"openai_compat" ~model_id:config.model_id ~status:202)
+          (fun emit ->
+             emit ~provider:"openai_compat" ~model_id:config.model_id ~status:429;
+             emit ~provider:"openai_compat" ~model_id:config.model_id ~status:202)
           request.observe_http_status;
         transport.invoke_sync request)
     }
   in
   let outcome = Complete.complete ~sw ~net:env#net ~transport ~config ~messages ~metrics () in
   check bool "custom completion succeeds" true (Result.is_ok outcome.result);
-  check (list int) "only reported status" [ 202 ] !statuses
+  check (list int) "only reported statuses, in order" [ 429; 202 ] (List.rev !statuses)
 ;;
 
 (* ── Global metrics registry ──────────────────────────── *)
@@ -4366,13 +4406,21 @@ let test_complete_injected_transport_timeout_is_typed () =
   @@ fun env ->
   Eio.Switch.run
   @@ fun sw ->
+  let observed = ref [] in
+  let metrics : Metrics.t =
+    { Metrics.noop with on_http_status = (fun ~provider:_ ~model_id:_ ~status ->
+        observed := status :: !observed) }
+  in
   let calls = ref 0 in
   let response = mock_transport_response "must time out" in
   let transport =
     { (make_transport (Ok response)) with
       invoke_sync =
-        (fun _ ->
+        (fun request ->
           incr calls;
+          Option.iter
+            (fun emit -> emit ~provider:"anthropic" ~model_id:"test-model" ~status:200)
+            request.observe_http_status;
           Eio.Time.sleep env#clock 1.0;
           Completion_outcome.external_unobserved
             { Llm_transport.response = Ok response; latency_ms = Some 1 })
@@ -4383,7 +4431,7 @@ let test_complete_injected_transport_timeout_is_typed () =
       ~sw
       ~net:env#net
       ~clock:env#clock
-      ~transport
+      ~transport ~metrics
       ~config:(make_config "")
       ~messages
       ~body_timeout_s:0.01
@@ -4397,7 +4445,8 @@ let test_complete_injected_transport_timeout_is_typed () =
       "body_timeout_s deadline exceeded after 0.01s (Complete.complete injected sync \
        transport)"
       message;
-    check int "expired injected transport call count" 1 !calls
+    check int "expired injected transport call count" 1 !calls;
+    check (list int) "headers observed before body expiry" [ 200 ] !observed
   | Ok _ -> fail "slow injected transport escaped body_timeout_s"
   | Error _ -> fail "injected expiry returned the wrong typed error"
 ;;
@@ -6935,6 +6984,10 @@ let () =
             test_complete_injected_http_transport_preserves_stream_status_metrics
         ; test_case "direct sync status" `Quick (test_sync_observed_status ~injected:false)
         ; test_case "injected sync status" `Quick (test_sync_observed_status ~injected:true)
+        ; test_case "direct status after permit release" `Quick
+            (test_sync_status_after_admission ~injected:false)
+        ; test_case "injected status after permit release" `Quick
+            (test_sync_status_after_admission ~injected:true)
         ; test_case "custom sync status" `Quick test_custom_transport_explicit_status
         ; test_case "global metric callbacks" `Quick test_metrics_global_callbacks
         ; test_case

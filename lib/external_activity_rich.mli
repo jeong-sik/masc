@@ -10,7 +10,9 @@ val document :
   (string * Yojson.Safe.t) list
 (** Use only after the read-time mask. Plain text matching the preview's
     source needs no blocks. Keep a distinct visible body even if it is all
-    text, as with a Slack section and its notification summary. *)
+    text, as with a Slack section and its notification summary. Lists and
+    callouts carry escaped text only. No HTML or private block renderer is
+    needed on the public timeline. *)
 
 val media :
   base_path:string -> keeper:string -> Keeper_chat_store.chat_message ->

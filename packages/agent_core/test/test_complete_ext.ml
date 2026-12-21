@@ -384,6 +384,7 @@ let test_complete_stream_injected_transport_rejects_typed_empty () =
   let config = make_config ~model_id:"injected-stream-empty" () in
   List.iter
     (fun stop_reason ->
+       let probe = metric_probe () in
        let response = make_response ~stop_reason ~content:[] () in
        let transport =
          transport_of_sync (fun () ->
@@ -395,9 +396,13 @@ let test_complete_stream_injected_transport_rejects_typed_empty () =
          ~transport
          ~config
          ~messages:[ Types.user_msg "hello" ]
+         ~metrics:(metrics_of_probe probe)
          ~on_event:(fun _ -> ())
          ()).Llm_provider.Completion_outcome.result
-       |> check_typed_empty_completion stop_reason)
+       |> check_typed_empty_completion stop_reason;
+       check int "started" 1 probe.starts;
+       check int "no success" 0 probe.ends;
+       check int "one rejection" 1 (List.length probe.errors))
     empty_failure_stops
 ;;
 
@@ -432,6 +437,9 @@ let test_complete_stream_reports_token_usage () =
    with
    | Ok _ -> ()
    | Error err -> failf "stream failed: %s" (string_of_http_error err));
+  check int "one streaming start" 1 probe.starts;
+  check int "one streaming completion" 1 probe.ends;
+  check (list string) "no streaming error" [] probe.errors;
   check (list (pair int int)) "streamed token usage" [ 11, 5 ] probe.token_usage
 ;;
 
@@ -567,7 +575,7 @@ let test_complete_cached_terminal_outcomes () =
     content_free_terminal_stops
 ;;
 
-let test_shared_model_provider_outcomes () =
+let test_shared_model_provider_outcomes ~stream () =
   Eio_main.run
   @@ fun env ->
   Eio.Switch.run
@@ -579,10 +587,15 @@ let test_shared_model_provider_outcomes () =
     let config = make_config ~kind ~model_id () in
     let transport = transport_of_sync (fun () ->
       { Llm_transport.response; latency_ms = Some 7 }) in
-    let result =
-      (Complete.complete ~sw ~net:(Eio.Stdenv.net env) ~transport ~config
-         ~messages:[ Types.user_msg "hello" ] ~metrics ()).Completion_outcome.result
+    let net = Eio.Stdenv.net env in
+    let messages = [ Types.user_msg "hello" ] in
+    let outcome =
+      if stream then
+        Complete.complete_stream
+          ~sw ~net ~transport ~config ~messages ~metrics ~on_event:ignore ()
+      else Complete.complete ~sw ~net ~transport ~config ~messages ~metrics ()
     in
+    let result = outcome.Completion_outcome.result in
     check bool "transport result" (Result.is_ok response) (Result.is_ok result);
     Provider_registry.provider_name_of_config config
   in
@@ -597,11 +610,35 @@ let test_shared_model_provider_outcomes () =
       String.equal s.provider provider && String.equal s.model_id model_id) rows in
     check int "one attempt" 1 row.request_total;
     check int "errors" errors row.error_total;
-    check int "measured successful latency" latency row.latency_ms_sum;
+    if not stream then check int "successful latency" latency row.latency_ms_sum;
+    if errors > 0 then check int "no success sample" 0 row.latency_ms_count;
     check int "tokens" tokens row.output_tokens_total
   in
   verify good 0 7 7;
   verify failed 1 0 0
+;;
+
+let test_stream_preflight_and_cancellation () =
+  Eio_main.run
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  let probe = metric_probe () in
+  let metrics = metrics_of_probe probe in
+  let cancelled = Eio.Cancel.Cancelled (Failure "stream stopped") in
+  let transport = transport_of_sync (fun () -> raise cancelled) in
+  let call ?admission_timeout_s () =
+    Complete.complete_stream
+      ~sw ~net:(Eio.Stdenv.net env) ~transport ~metrics ~config:(make_config ())
+      ~messages:[ Types.user_msg "hello" ] ~on_event:ignore ?admission_timeout_s ()
+  in
+  let invalid = call ~admission_timeout_s:(-1.) () in
+  check bool "rejected before admission" true (Result.is_error invalid.result);
+  check int "no preflight start" 0 probe.starts;
+  check_raises "transport cancellation propagates" cancelled (fun () -> ignore (call ()));
+  check int "one admitted call" 1 probe.starts;
+  check int "no fabricated completion" 0 probe.ends;
+  check (list string) "no provider error" [] probe.errors
 ;;
 
 let test_complete_transport_failure_is_one_shot () =
@@ -903,8 +940,12 @@ let () =
             "provider failure is one shot"
             `Quick
             test_complete_transport_failure_is_one_shot
+        ; test_case "stream preflight and cancellation" `Quick
+            test_stream_preflight_and_cancellation
         ; test_case "shared model, separate provider outcomes" `Quick
-            test_shared_model_provider_outcomes
+            (test_shared_model_provider_outcomes ~stream:false)
+        ; test_case "shared model, separate streaming outcomes" `Quick
+            (test_shared_model_provider_outcomes ~stream:true)
         ; test_case
             "injected sync rejects typed empty"
             `Quick

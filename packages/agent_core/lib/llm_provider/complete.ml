@@ -140,6 +140,61 @@ let deferred_sync_status (metrics : Metrics.t) =
   observe, run
 ;;
 
+let request_metrics = function
+  | Some sink -> sink
+  | None -> Metrics.get_global ()
+;;
+
+(* One lifecycle per uncached completion, including a wait for admission.
+   The transport owns HTTP statuses and raw streaming observations. Keep
+   its provenance while checking the final result exactly once here. *)
+let start_completion
+      ~(metrics : Metrics.t)
+      ~model_identity
+      (request : Llm_transport.completion_request)
+  =
+  let { Llm_transport.config; messages; tools; _ } = request in
+  let provider = Provider_registry.provider_name_of_config config in
+  let model_id = config.model_id in
+  metrics.on_request_start ~provider ~model_id;
+  fun ~latency_ms result ->
+    match ensure_nonempty_completion result with
+    | Error err ->
+      let reason, message =
+        match err with
+        | Http_client.HttpError { code; _ } ->
+          (if code = 429 then Metrics.Rate_limit else Metrics.Unknown),
+          Printf.sprintf "HTTP %d" code
+        | Http_client.TimeoutError { message; _ } -> Metrics.Timeout, message
+        | Http_client.AcceptRejected { reason } -> Metrics.Unknown, reason
+        | Http_client.NetworkError { message; _ }
+        | Http_client.Connect_failed { message; _ }
+        | Http_client.ProviderTerminal { message; _ } -> Metrics.Unknown, message
+        | Http_client.ProviderFailure { kind; message } ->
+          Metrics.Unknown, Http_client.provider_failure_to_string ~kind ~message
+      in
+      metrics.on_error ~provider ~model_id ~message ~reason;
+      Error err
+    | Ok response ->
+      let response =
+        Pricing.annotate_response_cost ~source:(Provider_config.pricing_source config) response
+      in
+      let reasoning_prefix =
+        Backend_anthropic.transmitted_reasoning_prefix
+          ~config ~messages ~tools ~response_content:response.Types.content ()
+      in
+      let patched = patch_telemetry response ~config ~reasoning_prefix latency_ms in
+      let response =
+        match model_identity with
+        | Reported_model -> { patched with model = response.model }
+        | Configured_model_fallback -> patched
+      in
+      metrics.on_request_end ~provider ~model_id ~latency_ms;
+      emit_tool_call_metrics metrics ~provider ~model_id response;
+      emit_token_usage_metrics metrics ~provider ~model_id response;
+      Ok response
+;;
+
 let complete_prepared_sync
       ~sw
       ~net
@@ -225,13 +280,8 @@ let complete_prepared_sync
   | Error err -> preserve_prepared_body ~transport ~admitted_body
       ~unobserved:Completion_outcome.before_serialization (Error err)
   | Ok (body_deadline, call_window, admitted_body, cache_key) ->
-    let m =
-      match metrics with
-      | Some m -> m
-      | None -> Metrics.get_global ()
-    in
+    let m = request_metrics metrics in
     let model_id = config.model_id in
-    let request_config = config in
     (* Reuse both the admitted body and its key for lookup, dispatch and store. *)
     let cached =
       match cache, cache_key, admitted_body with
@@ -274,8 +324,7 @@ let complete_prepared_sync
      | Some (result, request) ->
        Completion_outcome.cache_reused ~request (ensure_nonempty_completion result)
      | None ->
-       let provider = Provider_registry.provider_name_of_config config in
-       m.on_request_start ~provider ~model_id;
+       let finish = start_completion ~metrics:m ~model_identity request in
        let on_http_status, with_status_delivery = deferred_sync_status m in
        let dispatch () =
          match transport with
@@ -320,7 +369,7 @@ let complete_prepared_sync
                ?capture_id:request.capture_id
                ?request_wire_observer:request.request_wire_observer
                ?admitted_body
-               ~config:request_config
+               ~config
                ~messages
                ~tools
                ()
@@ -338,7 +387,7 @@ let complete_prepared_sync
             and names its own knob. *)
          match call_window with
          | Deadline_window.Unbounded ->
-           Provider_admission.with_admission ~config:request_config dispatch
+           Provider_admission.with_admission ~config dispatch
          | Deadline_window.Bounded
              { clock = call_clock; timeout_s = call_timeout_s; deadline_at } ->
            let call_deadline_exceeded ~wrap ~phase ~stage =
@@ -360,7 +409,7 @@ let complete_prepared_sync
                 ?wait:permit_wait
                 ~clock:call_clock
                 ~deadline_at
-                ~config:request_config
+                ~config
                 dispatch
             with
             | Ok transport_result -> transport_result
@@ -386,68 +435,22 @@ let complete_prepared_sync
                 ~stage:"during the provider round trip")
        in
        let transport_outcome = with_status_delivery admitted_dispatch in
-       let { Llm_transport.response = result; latency_ms } =
-         transport_outcome.Completion_outcome.result in
-       let result = ensure_nonempty_completion result in
-       Completion_outcome.map_result (fun _ ->
-       match result with
-        | Ok resp ->
-          let resp =
-            Pricing.annotate_response_cost ~source:(Provider_config.pricing_source config) resp
-          in
-          let reported_model = resp.Types.model in
-          let reasoning_prefix =
-            Backend_anthropic.transmitted_reasoning_prefix
-              ~config
-              ~messages
-              ~tools
-              ~response_content:resp.Types.content
-              ()
-          in
-          let resp = patch_telemetry resp ~config ~reasoning_prefix latency_ms in
-          let resp = match model_identity with
-            | Reported_model -> {resp with model=reported_model}
-            | Configured_model_fallback -> resp in
-          m.on_request_end ~provider ~model_id ~latency_ms;
-          emit_tool_call_metrics m ~provider ~model_id resp;
-          emit_token_usage_metrics m ~provider ~model_id resp;
-          (* Cache store — reuse pre-computed key *)
-          (match cache, cache_key with
-           | Some c, Some key ->
-             let json = Cache.response_to_json resp in
-             (try c.set ~key ~ttl_sec:Constants.Cache.default_ttl_sec json with
-              | (Eio.Io _ | Sys_error _) as exn ->
-                Diag.warn
-                  "complete"
-                  "cache set failed for key %s: %s"
-                  key
-                  (Printexc.to_string exn))
-           | _, _ -> ());
-          Ok resp
-        | Error err ->
-          let metric_error_reason =
-            match err with
-            | Http_client.HttpError { code = 429; _ } -> Metrics.Rate_limit
-            | Http_client.TimeoutError _ -> Metrics.Timeout
-            | Http_client.HttpError _
-            | Http_client.AcceptRejected _
-            | Http_client.NetworkError _ | Http_client.Connect_failed _
-            | Http_client.ProviderTerminal _
-            | Http_client.ProviderFailure _ -> Metrics.Unknown
-          in
-          let err_str =
-            match err with
-            | Http_client.HttpError { code; _ } -> Printf.sprintf "HTTP %d" code
-            | Http_client.AcceptRejected { reason } -> reason
-            | Http_client.NetworkError { message; _ } -> message
-            | Http_client.Connect_failed { message; _ } -> message
-            | Http_client.TimeoutError { message; _ } -> message
-            | Http_client.ProviderTerminal { message; _ } -> message
-            | Http_client.ProviderFailure { kind; message } ->
-              Http_client.provider_failure_to_string ~kind ~message
-          in
-          m.on_error ~provider ~model_id ~message:err_str ~reason:metric_error_reason;
-          Error err) transport_outcome)
+       Completion_outcome.map_result
+         (fun { Llm_transport.response; latency_ms } ->
+           let result = finish ~latency_ms response in
+           (match result, cache, cache_key with
+            | Ok resp, Some c, Some key ->
+              let json = Cache.response_to_json resp in
+              (try c.set ~key ~ttl_sec:Constants.Cache.default_ttl_sec json with
+               | (Eio.Io _ | Sys_error _) as exn ->
+                 Diag.warn
+                   "complete"
+                   "cache set failed for key %s: %s"
+                   key
+                   (Printexc.to_string exn))
+            | Error _, _, _ | Ok _, None, _ | Ok _, Some _, None -> ());
+           result)
+         transport_outcome)
 ;;
 
 let complete
@@ -594,9 +597,8 @@ let complete_prepared_stream
       ~unobserved:Completion_outcome.before_serialization (Error err)
   | Ok admission_window ->
     let on_event = emit_stream_event on_event in
-    let request_config = config in
     let latency_counter_ref = ref None in
-    let metrics = Option.value metrics ~default:(Metrics.get_global ()) in
+    let metrics = request_metrics metrics in
     let on_telemetry_with_metrics evt =
       record_streaming_metrics metrics evt;
       match on_telemetry with
@@ -683,12 +685,13 @@ let complete_prepared_stream
           ?on_telemetry
           ~metrics
           ?connection_cache
-          ~config:request_config
+          ~config
           ~messages
           ~tools
           ~on_event
           ()
     in
+    let finish = start_completion ~metrics ~model_identity:Configured_model_fallback request in
     let transport_outcome =
       (* The permit spans the entire stream: the provider holds the
          connection open until the final SSE event, so concurrency
@@ -698,7 +701,7 @@ let complete_prepared_stream
          queue ends the wait as [Queue] with nothing sent. *)
       match admission_window with
       | Deadline_window.Unbounded ->
-        Provider_admission.with_admission ~config:request_config dispatch
+        Provider_admission.with_admission ~config dispatch
       | Deadline_window.Bounded
           { clock = admission_clock; timeout_s = admission_timeout_s; deadline_at } ->
         (match
@@ -706,7 +709,7 @@ let complete_prepared_stream
              ?wait:permit_wait
              ~clock:admission_clock
              ~deadline_at
-             ~config:request_config
+             ~config
              dispatch
          with
          | Ok stream_result -> stream_result
@@ -714,7 +717,7 @@ let complete_prepared_stream
            (* The waiter has left the queue. These are the endpoint's current
               process-local counts, not a reconstruction of the expired wait. *)
            let admission_snapshot =
-             match Provider_admission.snapshot_for ~config:request_config with
+             match Provider_admission.snapshot_for ~config with
              | None -> " admission_snapshot=unavailable"
              | Some snapshot ->
                Printf.sprintf
@@ -734,41 +737,15 @@ let complete_prepared_stream
                 ; phase = Http_client.Queue
                 })))
     in
-    Completion_outcome.map_result (fun result ->
-    Result.map
-      (fun resp ->
-         let latency_ms =
-           match !latency_counter_ref with
-           | Some counter -> latency_ms_int counter
-           | None -> None
-         in
-         let resp = Pricing.annotate_response_cost ~source:(Provider_config.pricing_source config) resp in
-         let existing_telemetry = resp.telemetry in
-         let ttfrc_ms = Option.bind existing_telemetry (fun t -> t.ttfrc_ms) in
-         let prefill_ms = Option.bind existing_telemetry (fun t -> t.prefill_ms) in
-         let reasoning_prefix =
-           Backend_anthropic.transmitted_reasoning_prefix
-             ~config
-             ~messages
-             ~tools
-             ~response_content:resp.Types.content
-             ()
-         in
-         let resp =
-           patch_telemetry resp ~config ~ttfrc_ms ~prefill_ms ~reasoning_prefix latency_ms
-         in
-         emit_tool_call_metrics
-           metrics
-           ~provider:(Provider_registry.provider_name_of_config config)
-           ~model_id:config.model_id
-           resp;
-         emit_token_usage_metrics
-           metrics
-           ~provider:(Provider_registry.provider_name_of_config config)
-           ~model_id:config.model_id
-           resp;
-         resp)
-      (ensure_nonempty_completion result)) transport_outcome
+    Completion_outcome.map_result
+      (fun result ->
+        let latency_ms =
+          match result, !latency_counter_ref with
+          | Ok _, Some counter -> latency_ms_int counter
+          | Error _, _ | Ok _, None -> None
+        in
+        finish ~latency_ms result)
+      transport_outcome
 ;;
 
 let complete_stream

@@ -214,12 +214,17 @@ let take_batch t =
   batch
 ;;
 
+(* An item larger than the whole byte bound would push out every older
+   record and then itself: it alone is dropped. *)
 let add t ~bytes item =
   locked t (fun () ->
-    let weighed = { weight = bytes; value = item } in
-    Queue.push weighed t.raw;
-    count_in t [ weighed ];
-    drop_overflow t)
+    if bytes > t.max_bytes
+    then t.counts <- { t.counts with buffer_full = t.counts.buffer_full + 1 }
+    else (
+      let weighed = { weight = bytes; value = item } in
+      Queue.push weighed t.raw;
+      count_in t [ weighed ];
+      drop_overflow t))
 ;;
 
 (* Turns what requests added into records, outside the lock, yielding

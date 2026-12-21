@@ -409,17 +409,18 @@ let test_client_failures () =
 
 
 (* The buffer is bounded in document bytes as well as in records: past the
-   bytes the oldest goes, and one item over the bound alone goes at once. *)
+   bytes the oldest goes. One item over the whole bound goes alone and
+   pushes out nothing. *)
 let test_byte_bound_drops_oldest () =
   let hive, reporter = make ~max_bytes:10 () in
   add_ids ~bytes:4 reporter [ 1; 2; 3 ];
   Alcotest.(check int) "one dropped for bytes" 1 (R.counts reporter).buffer_full;
   add_ids ~bytes:11 reporter [ 4 ];
-  Alcotest.(check int) "an item over the bound goes too" 4 (R.counts reporter).buffer_full;
-  add_ids ~bytes:4 reporter [ 5; 6 ];
+  Alcotest.(check int) "an item over the bound goes alone" 2 (R.counts reporter).buffer_full;
+  Alcotest.(check int) "older records stay" 2 (R.buffered reporter);
   tick reporter;
-  Alcotest.check ints "newest kept" [ 5; 6 ] (last_sent hive);
-  check_conserved reporter ~added:6
+  Alcotest.check ints "2 and 3 sent" [ 2; 3 ] (last_sent hive);
+  check_conserved reporter ~added:4
 ;;
 
 (* A cancel at a yield while preparing loses nothing and keeps the order. *)

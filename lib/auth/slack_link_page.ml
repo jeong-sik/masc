@@ -23,7 +23,7 @@ let dashboard_path = "/dashboard#/account/slack"
 let return_path = function
   | T.Slack_link.Page -> page_path
   | T.Slack_link.Dashboard -> dashboard_path
-  | T.Slack_link.Keeper name ->
+  | T.Slack_link.Keeper (name, _) ->
     "/dashboard#/keepers/" ^ Uri.pct_encode (Authz_types.Engine_name.to_string name) ^ "/config?section=connections"
 ;;
 

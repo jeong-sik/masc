@@ -6,6 +6,8 @@ module Flow = Slack_link_flow
 
 type t =
   | Bad_request
+  | Keeper_app_unavailable
+  | Workspace_differs
   | Not_finished
   | Signed_out
   | Another_person
@@ -20,6 +22,8 @@ type t =
   | Unavailable
 
 let status = function
+  | Keeper_app_unavailable -> R.Service_unavailable_503
+  | Workspace_differs -> R.Forbidden_403
   | Bad_request -> R.Bad_request_400
   | Not_finished | Signed_out -> R.Unauthorized_401
   | Another_person | Several_sessions | Not_allowed -> R.Forbidden_403
@@ -31,6 +35,8 @@ let status = function
 ;;
 
 let sentence = function
+  | Keeper_app_unavailable -> "이 Keeper의 Slack 앱 연결을 확인한 뒤 주인 등록을 다시 시작해 주세요."
+  | Workspace_differs -> "이 Keeper의 Slack 앱을 설치한 워크스페이스로 로그인해 주세요."
   | Bad_request -> "Slack에서 돌아온 요청을 읽을 수 없어요."
   | Not_finished -> "Slack 계정 연결이 끝나지 않았어요. 처음부터 다시 해 주세요."
   | Signed_out -> "연결을 시작한 로그인이 끝났어요. 다시 로그인한 뒤 처음부터 해 주세요."
@@ -161,6 +167,8 @@ let of_exchange_error : Oidc_slack_exchange.error -> t = function
 ;;
 
 let of_callback_error = function
+  | Flow.Installation_changed -> Keeper_app_unavailable
+  | Flow.Workspace_differs -> Workspace_differs
   | Flow.Refused_at_slack -> Not_finished
   | Flow.Zone_uncertain (_ : Authz_zone.uncertain) -> Unavailable
   | Flow.Not_bound unbound -> of_unbound unbound

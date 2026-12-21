@@ -85,12 +85,16 @@ type answer =
 
 type callback_error =
   | Refused_at_slack
+  | Installation_changed
+  | Workspace_differs
   | Zone_uncertain of Authz_zone.uncertain
   | Not_bound of unbound
   | Exchange_failed of Exchange.error
   | Link_refused of Authz_slack_link.error
 
 let callback_error_to_string = function
+  | Installation_changed -> "the verified Keeper app changed or is unavailable"
+  | Workspace_differs -> "the sign-in workspace differs from the Keeper app"
   | Refused_at_slack -> "Slack did not sign the person in"
   | Zone_uncertain uncertain -> Authz_zone.uncertain_detail uncertain
   | Not_bound unbound -> unbound_to_string unbound
@@ -115,6 +119,7 @@ type opened =
 
 (* What a callback does once its transaction opened. *)
 let link
+  ~installation
   ~get
   ~post
   cache
@@ -142,23 +147,34 @@ let link
      person when it writes the link, and not the session, so the session is
      judged again here: one that ended meanwhile writes no link. *)
   let* () = still_bound zone ~now_ms:(ms_of (now ())) taken ~browser in
+  let record result =
+    Result.map_error (fun error -> Link_refused error) result
+  in
   let* (_ : Authz_types.Slack_link_id.t) =
-    (match taken.return_to with
-     | Transaction.Slack_link.Keeper engine_name ->
-       Authz_slack_link.register_owner zone ~person:taken.person ~engine_name ~draw identity
-     | Transaction.Slack_link.Page | Transaction.Slack_link.Dashboard ->
-       Authz_slack_link.link zone ~person:taken.person ~draw (Slack_account.of_id_token identity))
-    |> Result.map_error (fun error -> Link_refused error)
+    match taken.return_to with
+    | Transaction.Slack_link.Keeper (engine_name, expected) ->
+      let* () =
+        match installation engine_name with
+        | Some (current : Transaction.Slack_link.installation)
+          when String.equal current.app_id expected.app_id
+               && Authz_types.Slack_team_id.equal current.team_id expected.team_id ->
+          check (Authz_types.Slack_team_id.equal expected.team_id (Oidc_slack.team_id identity))
+            Workspace_differs
+        | Some _ | None -> Error Installation_changed
+      in
+      record (Authz_slack_link.register_owner zone ~person:taken.person ~engine_name ~draw identity)
+    | Transaction.Slack_link.Page | Transaction.Slack_link.Dashboard ->
+      record (Authz_slack_link.link zone ~person:taken.person ~draw (Slack_account.of_id_token identity))
   in
   Ok ()
 ;;
 
-let callback ~get ~post cache transactions zone client ~now ~draw ~browser sealed ~state answer =
+let callback ~installation ~get ~post cache transactions zone client ~now ~draw ~browser sealed ~state answer =
   let instant = now () in
   let now_ms = ms_of instant in
   Transaction.Slack_link.open_ transactions ~now_ms sealed ~state
   |> Result.map (fun (taken : Transaction.Slack_link.taken) ->
     { return_to = taken.return_to
-    ; linked = link ~get ~post cache zone client ~now ~draw ~browser ~instant ~now_ms taken answer
+    ; linked = link ~installation ~get ~post cache zone client ~now ~draw ~browser ~instant ~now_ms taken answer
     })
 ;;

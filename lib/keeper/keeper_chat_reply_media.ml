@@ -14,15 +14,21 @@ type pending =
 
 module By_id = Map.Make (String)
 
+type reference_result = Resolved | Missing of string
+
 type batch =
   { entries : pending By_id.t
   ; order_rev : string list
   ; total_bytes : int
+  ; references : reference_result By_id.t
+  ; references_rev : string list
   }
 
 type limit = Total_bytes
 
-let empty = { entries = By_id.empty; order_rev = []; total_bytes = 0 }
+let empty =
+  { entries = By_id.empty; order_rev = []; total_bytes = 0
+  ; references = By_id.empty; references_rev = [] }
 
 let count batch = By_id.cardinal batch.entries
 
@@ -60,13 +66,48 @@ let add batch incoming =
     let size = String.length incoming.bytes in
     if size > Attachment_store.max_video_bytes () - batch.total_bytes then Error Total_bytes
     else Ok
-      { entries = By_id.add id incoming batch.entries
+      { batch with entries = By_id.add id incoming batch.entries
       ; order_rev = id :: batch.order_rev
       ; total_bytes = batch.total_bytes + size }
 
 let local_media_url_prefix = "/api/v1/media/"
 
 type resolution = Ready of pending | Excluded | Unavailable of string
+
+(* Keep a failed read provisional. A repeated event may arrive after a
+   successful store write. Even a voice clip and its separately published
+   attachment have one content identity once the bytes are available. *)
+let collect batch ~token resolution =
+  let reference =
+    let token = String.trim token in
+    match Attachment_store.parse_id_or_sha256 token with
+    | Ok sha -> sha
+    | Error _ -> "local:" ^ Agent_core_sha256.(to_hex (digest_string token))
+  in
+  let record batch key outcome =
+    let references_rev =
+      if By_id.mem key batch.references then batch.references_rev
+      else key :: batch.references_rev in
+    { batch with references = By_id.add key outcome batch.references; references_rev }
+  in
+  match resolution with
+  | Excluded -> record batch reference Resolved
+  | Unavailable reason ->
+    if By_id.mem reference batch.references then batch
+    else record batch reference (Missing reason)
+  | Ready item ->
+    let id = item.dedup_key in
+    let batch = if String.equal reference id then batch else record batch reference Resolved in
+    match add batch item with
+    | Ok next -> record next id Resolved
+    | Error Total_bytes -> record batch id (Missing "reply files exceed the local byte limit")
+
+let refusals batch =
+  List.fold_left (fun acc key ->
+      match By_id.find_opt key batch.references with
+      | Some (Missing reason) -> reason :: acc
+      | Some Resolved | None -> acc)
+    [] batch.references_rev
 
 (* Why a file the reply could carry stays behind. *)
 type withheld =

@@ -36,22 +36,15 @@ let once t key f =
     t.seen <- Seen.add key t.seen;
     f ())
 
-let add_file t item =
-  match Media.add t.files item with
-  | Ok files -> t.files <- files; t.prepared <- None
-  | Error Total_bytes -> queue t (refuse "reply files exceed the local byte limit")
-
-let resolve_file t load =
-  match t.destination with
-  | None -> queue t (refuse "reply attachment store unavailable")
-  | Some { base_path; keeper_name } ->
-    match load ~base_path ~keeper_name with
-    | Media.Ready file -> add_file t file
-    | Excluded -> ()
-    | Unavailable reason -> queue t (refuse reason)
+let resolve_file t ~token load =
+  let resolution = match t.destination with
+    | None -> Media.Unavailable "reply attachment store unavailable"
+    | Some { base_path; keeper_name } -> load ~base_path ~keeper_name in
+  t.files <- Media.collect t.files ~token resolution;
+  t.prepared <- None
 
 let attachment t ~attachment_id ~caption =
-  resolve_file t (fun ~base_path ~keeper_name ->
+  resolve_file t ~token:attachment_id (fun ~base_path ~keeper_name ->
     Media.reply_attachment ~batch:t.files ~base_path ~keeper_name ~title:caption attachment_id)
 
 let safe_url url =
@@ -84,7 +77,7 @@ let generated t ~media_type ~media_ref =
     | None -> ()
 
 let audio t ~token ~message_text =
-  resolve_file t (fun ~base_path ~keeper_name ->
+  resolve_file t ~token (fun ~base_path ~keeper_name ->
     Media.load_local_audio_clip ~batch:t.files ~base_path ~keeper_name ~message_text token)
 
 (* A reference in Markdown can display an external image. Only the typed
@@ -177,5 +170,7 @@ let finish t ~reply_to_message_id =
       | Ok (file, files) -> Upload (coverage, file, files)
       | Error reason -> refuse ~coverage reason
   in
-  List.rev_append t.writes_rev (List.map write (Connector_laws.group_uploads check candidates))
+  let files = List.map write (Connector_laws.group_uploads check candidates) in
+  let missed = List.map (fun reason -> refuse reason) (Media.refusals t.files) in
+  List.rev_append t.writes_rev (missed @ files)
 ;;

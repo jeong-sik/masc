@@ -1249,40 +1249,25 @@ let adapter_loop_with_transport
   let draft = ref Keeper_chat_reply_draft.empty in
   let acc_blocks = ref [] in
   let acc_media = ref Reply_media.empty in
-  let refused_files = ref 0 in
   let media_error = ref None in
   let remember_media_error error =
     if Option.is_none !media_error then media_error := Some error
   in
-  let file_unavailable detail =
-    incr refused_files;
-    remember_media_error (Other detail)
-  in
   let drop_pending_media ~because =
-    refused_files := 0;
     let count = Reply_media.count !acc_media in
     if count > 0 then
       Log.Keeper.info "keeper_chat_slack: %s drops %d reply files: %s" keeper_name count because;
     acc_media := Reply_media.empty;
     media_error := None
   in
-  let queue_media item =
-    match Reply_media.add !acc_media item with
-    | Ok batch -> acc_media := batch
-    | Error Reply_media.Total_bytes ->
-      file_unavailable "Slack reply exceeded its total file budget"
-  in
-  let resolve_file load =
-    match base_path with
-    | None -> file_unavailable "reply attachment store unavailable"
-    | Some base_path ->
-      match load ~base_path with
-      | Reply_media.Ready item -> queue_media item
-      | Excluded -> ()
-      | Unavailable reason -> file_unavailable reason
+  let resolve_file ~token load =
+    let resolution = match base_path with
+      | None -> Reply_media.Unavailable "reply attachment store unavailable"
+      | Some base_path -> load ~base_path in
+    acc_media := Reply_media.collect !acc_media ~token resolution
   in
   let attachment ~title token =
-    resolve_file (fun ~base_path ->
+    resolve_file ~token (fun ~base_path ->
       Reply_media.reply_attachment ~batch:!acc_media ~base_path ~keeper_name ~title token)
   in
   let queue_media_url ~url ~title ~external_block =
@@ -1299,8 +1284,9 @@ let adapter_loop_with_transport
       evidence := Upload.record_visibility !evidence report;
       on_upload report
     in
-    for _ = 1 to !refused_files do record (Upload.refused Slack ~required) done;
-    refused_files := 0;
+    List.iter (fun reason ->
+      remember_media_error (Other reason);
+      record (Upload.refused Slack ~required)) (Reply_media.refusals !acc_media);
     let items =
       match base_path with
       | None -> []
@@ -2792,7 +2778,7 @@ let adapter_loop_with_transport
            {!Keeper_chat_blocks.connector_projection}. *)
         loop ()
     | Audio_block { token; message_text; _ } ->
-        resolve_file (fun ~base_path ->
+        resolve_file ~token (fun ~base_path ->
           Reply_media.load_local_audio_clip ~batch:!acc_media ~base_path ~keeper_name
             ~message_text token);
         loop ()

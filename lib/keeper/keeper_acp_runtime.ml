@@ -193,10 +193,6 @@ let hydrate_start_list ?(appended_nudges = []) ~keepers_dir ~keeper_id ~prefer_h
       Start_from_turn messages)
 ;;
 
-let runtime_label_of_driver driver =
-  "ACP(" ^ Acp.driver_to_string driver ^ ")"
-;;
-
 (* One table for a provider refusal, whether the host answered the request with
    a JSON-RPC error or recorded the failure in its own session record. *)
 let core_error_of_refusal ~detail ~overflow_message ~unclassified = function
@@ -2697,7 +2693,8 @@ let run_without_lifecycle
       ~(config : Runtime_execution.acp_client)
   : (Runtime_agent.run_result, Agent_core.Error.t) result
   =
-  let runtime_label = runtime_label_of_driver config.driver in
+  let native_client = Keeper_native_posture.acp config in
+  let runtime_label = Keeper_native_posture.label native_client in
   let profile = Acp.profile_of_driver config.driver in
   let hooks = Option.value hooks ~default:Agent_core.Hooks.empty in
   let receipts =
@@ -2744,15 +2741,8 @@ let run_without_lifecycle
     match required_native_posture with
     | Some posture -> Ok posture
     | None ->
-      Host.resolve_native_posture
-        ~posture_source:Runtime_native_tools.Declared_on_disk
-        ~base_path
-        ~keeper_name
-        ~client_label:runtime_label
-        ~default:Runtime_native_tools.Native_none
-        ~none_supported:
-          (Runtime_execution.own_tools_closed
-             (Runtime_execution.own_tools ~measured:None (Runtime_execution.Acp config)))
+      Keeper_native_posture.resolve ~base_path ~keeper_name
+        ~posture_source:Runtime_native_tools.Declared_on_disk native_client
   in
   (* Built-in reads do not pass masc: their writers go on the session
      record before the turn runs (RFC a-turn-that-read-others-text-asks-before-acting-outward §3.5).

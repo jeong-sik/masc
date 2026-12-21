@@ -1,0 +1,186 @@
+open Result.Syntax
+
+let config_error = Keeper_official_client_context_projection.config_error
+
+type client =
+  { label : string
+  ; default : Runtime_native_tools.posture
+  ; none_supported : bool
+  }
+
+let supports_none execution =
+  Runtime_execution.own_tools_closed (Runtime_execution.own_tools ~measured:None execution)
+;;
+
+let client label default execution = { label; default; none_supported = supports_none execution }
+
+let codex config =
+  client "Codex" Runtime_native_tools.codex_default (Runtime_execution.Codex_app_server config)
+;;
+
+let claude_code config =
+  client "Claude Code" Runtime_native_tools.claude_code_default (Runtime_execution.Claude_code config)
+;;
+
+let acp (config : Runtime_execution.acp_client) =
+  let label = "ACP(" ^ Runtime_acp_client.driver_to_string config.driver ^ ")" in
+  client label Runtime_native_tools.Native_none (Runtime_execution.Acp config)
+;;
+
+let label client = client.label
+
+let admit_native_posture ~posture ~approval_mode ~none_supported ~client_label =
+  match (posture : Runtime_native_tools.posture), none_supported with
+  | Native_none, false ->
+    Error
+      (Printf.sprintf
+         "%s cannot disable its built-in tools; declare native = \"read\" or \
+          \"full\""
+         client_label)
+  | Native_full, _ ->
+    (match (approval_mode : Keeper_tool_approval_mode.mode) with
+     | Yolo -> Ok ()
+     | Auto ->
+       Error
+         (Printf.sprintf
+            "native = \"full\" runs %s built-in effects outside the approval \
+             gate; set the keeper's tool-approval mode to yolo first"
+            client_label))
+  | Native_none, true | Native_read, _ -> Ok ()
+;;
+
+(* A profile contradiction changes when the assignment or declaration
+   changes, whereas approval is a per-turn choice (#30408). Publish the
+   former once until an honoring resolution re-arms it. Never call the
+   event bus under the lock. *)
+let contradictions = Hashtbl.create 16
+let gate = Mutex.create ()
+
+let report_degradation ~keeper_name ~client_label ~declared ~effective ~reason =
+  let publish =
+    match (declared : Runtime_native_tools.posture) with
+    | Native_none ->
+      Mutex.protect gate (fun () ->
+        let key = keeper_name, client_label in
+        if Hashtbl.mem contradictions key then false
+        else (Hashtbl.add contradictions key (); true))
+    | Native_read | Native_full -> true
+  in
+  if publish then (
+    if declared = Native_none then
+      Log.Keeper.warn
+        "%s: profile declares native = \"none\" but %s cannot disable its built-in tools. \
+         Account admission still applies to its \"read\" floor"
+        keeper_name client_label;
+    Keeper_event_publisher.publish_native_posture_degraded
+      ~keeper_name ~client_label
+      ~declared:(Runtime_native_tools.to_string declared)
+      ~effective:(Runtime_native_tools.to_string effective)
+      ~reason)
+;;
+
+type declaration =
+  | Required of Runtime_native_tools.posture
+  | Profile of Runtime_native_tools.posture option
+
+let effective ~keeper_name { label = client_label; default; none_supported } declaration =
+  let declared =
+    match declaration with
+    | Required posture -> posture
+    | Profile value -> Option.value value ~default
+  in
+  let approval_mode =
+    Keeper_tool_approval_mode.resolve (Keeper_tool_approval_mode.shared ()) ~keeper_name
+  in
+  match admit_native_posture ~posture:declared ~approval_mode ~none_supported ~client_label with
+  | Ok () ->
+    Mutex.protect gate (fun () -> Hashtbl.remove contradictions (keeper_name, client_label));
+    Ok declared
+  | Error reason ->
+    (match declaration with
+     | Required _ -> Error (config_error ~field:"required_native_posture" reason)
+     | Profile _ ->
+       let effective =
+         Runtime_native_tools.degrade_on_admission ~posture:declared ~none_supported ()
+       in
+       report_degradation ~keeper_name ~client_label ~declared ~effective ~reason;
+       Ok effective)
+;;
+
+let authorize_keeper_native_posture ~keeper_name posture
+    : (unit, Runtime_account_access.native_refusal) result =
+  match Runtime_account_access.engine_keeper_admission keeper_name with
+  | Runtime_account_access.Registered_operator_keeper ->
+    Runtime_account_access.authorize_native_for
+      (Runtime_account_access.Operator_keeper_turn { keeper_name; runtime_id = None })
+      posture
+  | Runtime_account_access.Active_person_keeper _
+  | Runtime_account_access.Owner_disabled _
+  | Runtime_account_access.Unregistered_keeper
+  | Runtime_account_access.Authz_uncertain ->
+    Runtime_account_access.authorize_native posture
+;;
+
+let workspace_requires_native_none ~keeper_name =
+  match
+    authorize_keeper_native_posture
+      ~keeper_name
+      Runtime_native_tools.Native_read
+  with
+  | Ok () | Error Runtime_account_access.Native_unpublished -> false
+  | Error
+      ( Runtime_account_access.Native_tools_reach_other_homes _
+      | Runtime_account_access.Native_tools_reach_person_homes _
+      | Runtime_account_access.Person_homes_unread _ ) -> true
+;;
+
+let allows_none = function
+  | None | Some Runtime_native_tools.Native_none -> true
+  | Some (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full) -> false
+;;
+
+let profile_allows_native_none_fallback ~base_path ~keeper_name =
+  match Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path ~base_path keeper_name with
+  | Error _ -> false
+  | Ok profile -> allows_none profile.native_tool_posture
+;;
+
+(* This judgment precedes the session claim. The launcher's own account
+   check remains in force even when admission succeeded. *)
+let decide ~keeper_name client declaration =
+  let* posture = effective ~keeper_name client declaration in
+  match authorize_keeper_native_posture ~keeper_name posture with
+  | Ok () -> Ok posture
+  | Error refusal ->
+    Error (config_error ~field:"keeper.tools.native"
+             (Runtime_account_access.native_refusal_to_string refusal))
+;;
+
+let resolve ~base_path ~keeper_name ~posture_source client =
+  match (posture_source : Runtime_native_tools.posture_source) with
+  | Program_defined declared -> decide ~keeper_name client (Required declared)
+  | Declared_on_disk ->
+    (match
+       Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
+         ~base_path keeper_name
+     with
+     | Error error ->
+       Error (config_error ~field:"keeper.tools.native"
+                (Keeper_types_profile.keeper_toml_load_error_to_string error))
+     | Ok profile -> decide ~keeper_name client (Profile profile.native_tool_posture))
+;;
+
+let surface ~keeper_name ~declared execution =
+  let project client =
+    decide ~keeper_name client (Profile declared) |> Result.map Option.some
+  in
+  match execution with
+  | Runtime_execution.Agent_core _ -> Ok None
+  | Codex_app_server config -> project (codex config)
+  | Claude_code config -> project (claude_code config)
+  | Acp config -> project (acp config)
+;;
+
+module For_testing = struct
+  let admit_native_posture = admit_native_posture
+end

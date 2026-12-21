@@ -3299,17 +3299,15 @@ let run_named
         else if not native_ready then Error (Agent_core.Error.Internal
           "native recovery requires its saved Agent Core runtime")
         else if
-          not
-            (Runtime_execution.own_tools_closed
-               (Runtime_execution.own_tools ~measured:None runtime.Runtime_instance.execution))
+          not (Keeper_native_posture.supports_none runtime.Runtime_instance.execution)
           &&
           (match required_native_posture with
            | Some Runtime_native_tools.Native_none -> true
            | Some (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full) ->
              false
            | None ->
-             Keeper_official_client_host.workspace_requires_native_none ~keeper_name
-             && Keeper_official_client_host.profile_allows_native_none_fallback
+             Keeper_native_posture.workspace_requires_native_none ~keeper_name
+             && Keeper_native_posture.profile_allows_native_none_fallback
                   ~base_path
                   ~keeper_name)
         then

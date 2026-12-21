@@ -1002,17 +1002,17 @@ let test_upload_request_refuses_a_boundary_inside_a_part () =
   | Ok _ -> ()
   | Error R.Boundary_in_payload -> fail "a non-delimiter was refused"
 
-let document_request ?(uploads = []) source =
-  let ok = function Ok value -> value | Error detail -> fail detail in
-  let doc = Discord_document.make ~content:"분기" ~mention_user_ids:["7"]
-    ~attachment_ids:(List.map fst uploads) (Yojson.Safe.from_string source) |> ok in
-  R.prepare_document ~channel_id:"123" ~reply_to_message_id:"42" ~uploads doc |> ok
+let prepare_document ?(uploads = []) source =
+  let open Result.Syntax in
+  let* doc = Discord_document.make ~content:"분기" ~mention_user_ids:["7"]
+    ~attachment_ids:(List.map fst uploads) (Yojson.Safe.from_string source) in
+  R.prepare_document ~channel_id:"123" ~reply_to_message_id:"42" ~uploads doc
 ;;
 
-let render_document boundary document =
-  match R.build_document_request ~token:"unused" ~boundary:(test_boundary boundary) document with
-  | Ok result -> result
-  | Error R.Boundary_in_payload -> fail "boundary collision"
+let document_request ?uploads source =
+  match prepare_document ?uploads source with
+  | Ok post -> post
+  | Error detail -> fail detail
 ;;
 
 let check_document_body body =
@@ -1036,12 +1036,12 @@ let check_document_body body =
 
 let test_document_json () =
   let post = document_request {|[{"type":10,"content":"42"}]|} in
-  let url, headers, body = render_document "first-boundary" post in
+  let url, headers, body = R.build_document_request ~token:"first" post in
   check string "channel" (R.api_base ^ "/channels/123/messages") url;
   check string "json" "application/json" (List.assoc "Content-Type" headers);
   let fields = check_document_body body |> Yojson.Safe.Util.to_assoc in
   check bool "no attachment field" false (List.mem_assoc "attachments" fields);
-  let _, _, next = render_document "another-boundary" post in
+  let _, _, next = R.build_document_request ~token:"second" post in
   check string "same payload and nonce" body next;
   match R.post_document ~authorize:(fun () -> false) ~token:"unused" post with
   | Error R.Delivery_withdrawn -> ()
@@ -1053,8 +1053,16 @@ let test_document_files () =
   let sound = test_upload ~filename:"clip.ogg" ~media_type:"audio/ogg" "ogg" in
   let post = document_request ~uploads:["a",picture; "b",sound]
       {|[{"type":12,"items":[{"media":{"url":"attachment://a"}}]}]|} in
-  let boundary = "test-doc-boundary" in
-  let _, _, body = render_document boundary post in
+  let _, headers, body = R.build_document_request ~token:"first" post in
+  let _, next_headers, next_body = R.build_document_request ~token:"second" post in
+  let content_type = header_value headers "Content-Type" in
+  check string "replay keeps boundary" content_type (header_value next_headers "Content-Type");
+  check string "replay keeps payload, nonce and files" body next_body;
+  check string "replay uses current token" "Bot second" (header_value next_headers "Authorization");
+  let prefix = "multipart/form-data; boundary=" in
+  let media, boundary = String.cut_first (String.length prefix) content_type in
+  check string "multipart" prefix media;
+  ignore (test_boundary boundary);
   match multipart_parts ~boundary body with
   | [ (_, payload); (_, bytes); (_, audio) ] ->
     let open Yojson.Safe.Util in
@@ -1072,11 +1080,39 @@ let test_document_files () =
   | _ -> fail "wanted a single JSON payload and two uploads"
 ;;
 
+let test_document_request_size () =
+  let source = {|[{"type":10,"content":"첨부\n\"파일\""}]|} in
+  let uploads shared last =
+    let file filename bytes =
+      test_upload ~filename ~media_type:"application/octet-stream"
+        ~description:"기록\n\"원본\"" bytes
+    in
+    [ "a", file "첫째.bin" shared; "b", file "second.bin" shared; "c", file "last.bin" last ]
+  in
+  let encoded_size uploads =
+    let post = document_request ~uploads source in
+    let _, _, body = R.build_document_request ~token:"unused" post in
+    String.length body
+  in
+  (* Measure the wire overhead, including the fixed-width random boundary
+     and nonce, without duplicating the client's encoding or size formula. *)
+  let overhead = encoded_size (uploads "" "") in
+  let available = R.max_message_request_bytes - overhead in
+  let shared = String.make (available / 3) '\000' in
+  let last = String.make (available - (2 * String.length shared)) '\255' in
+  check int "25 MiB including JSON and framing fits" (25 * 1024 * 1024)
+    (encoded_size (uploads shared last));
+  match prepare_document ~uploads:(uploads shared (last ^ "!")) source with
+  | Error _ -> ()
+  | Ok _ -> fail "accepted one extra byte across three uploads"
+;;
+
 let () =
   run "discord_rest_client"
     [ ( "component documents"
       , [ test_case "JSON, reply, mentions, nonce and withdrawal" `Quick test_document_json
-        ; test_case "multipart gallery and audio" `Quick test_document_files ] )
+        ; test_case "multipart gallery and audio" `Quick test_document_files
+        ; test_case "complete multipart request size" `Quick test_document_request_size ] )
     ; ( "build_upload_request"
       , [ test_case "payload_json then files[n] in order, bytes unchanged"
             `Quick test_upload_request_is_payload_json_then_files_in_order

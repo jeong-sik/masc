@@ -167,6 +167,10 @@ val clip_of_path : string -> (string * clip_format) option
     answer. Handing back the token alone left that to a guess, and the guess
     was wrong for every [say] clip. *)
 
+val fresh_audio_token : unit -> string
+val is_audio_token : string -> bool
+(** The clip writer and HTTP and connector readers share this token format. *)
+
 val voice_audio_path_prefix : string
 (** ["/api/v1/voice/audio/"] — the prefix of the route serving a synthesized
     clip by its token, the name {!clip_of_path} reads back.

@@ -229,8 +229,10 @@ let add t ~bytes item =
 
 (* Turns what requests added into records, outside the lock, yielding
    between items so other fibers run. Items added meanwhile stay in [raw],
-   newer than these. If the fiber is cancelled at a yield, the records made
-   so far join [ready] and the rest go back to the front of [raw]. *)
+   newer than these. If the fiber is cancelled at a yield, or [prepare]
+   raises, the records made so far join [ready] and the rest, the item being
+   prepared included, go back to the front of [raw] before the exception
+   goes on. *)
 let prepare_added t =
   let items =
     locked t (fun () ->
@@ -253,11 +255,13 @@ let prepare_added t =
   let rec go made = function
     | [] -> settle made []
     | ({ weight; value } :: rest) as remaining ->
-      (match t.yield () with
-       | () ->
+      (match
+         t.yield ();
+         t.prepare value
+       with
+       | prepared ->
          let made =
-           Option.fold (t.prepare value) ~none:made ~some:(fun record ->
-             { weight; value = record } :: made)
+           Option.fold prepared ~none:made ~some:(fun record -> { weight; value = record } :: made)
          in
          go made rest
        | exception exn ->

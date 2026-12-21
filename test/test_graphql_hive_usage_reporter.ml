@@ -444,6 +444,37 @@ let test_cancelled_preparation_keeps_items () =
   Alcotest.check ints "in order" [ 1; 2; 3; 4 ] (last_sent hive)
 ;;
 
+(* [prepare] raising on an item loses nothing either: the record made
+   before it waits in order, and that item and the rest go back. *)
+let test_raising_preparation_keeps_items () =
+  let raise_on = ref (Some 2) in
+  let sent = ref [] in
+  match
+    R.create ~capacity:10 ~max_bytes:10 ~yield:ignore
+      ~prepare:(fun id ->
+        if Option.equal Int.equal !raise_on (Some id) then failwith "prepare" else Some (record id))
+      ~read_token:(fun () -> P.Token { value = "secret"; stamp = 1 })
+      ~same_stamp:Int.equal
+      ~post:(fun ~headers:_ ~body ->
+        let ids = ids_of_body body in
+        sent := !sent @ [ ids ];
+        counted ~accepted:(List.length ids) ~rejected:0)
+      ~request_id:(fun () -> "req")
+  with
+  | Error reason -> Alcotest.fail reason
+  | Ok reporter ->
+    List.iter (R.add reporter ~bytes:1) [ 1; 2; 3 ];
+    (match R.tick reporter with
+     | Some _ | None -> Alcotest.fail "the exception is kept"
+     | exception Failure _ -> ());
+    Alcotest.(check int) "nothing sent" 0 (List.length !sent);
+    Alcotest.(check int) "all kept" 3 (R.buffered reporter);
+    check_conserved reporter ~added:3;
+    raise_on := None;
+    ignore (R.tick reporter);
+    Alcotest.check Alcotest.(list ints) "in order" [ [ 1; 2; 3 ] ] !sent
+;;
+
 (* A map entry counts once per batch: 30 records sharing a 1 MB entry fit
    one report. *)
 let test_shared_entry_counts_once () =
@@ -768,6 +799,8 @@ let () =
         ; Alcotest.test_case "client failures are judged by status" `Quick test_client_failures
         ; Alcotest.test_case "a shared entry counts once" `Quick test_shared_entry_counts_once
         ; Alcotest.test_case "prepare gives nothing" `Quick test_prepare_none
+        ; Alcotest.test_case "a raising preparation keeps the items" `Quick
+            test_raising_preparation_keeps_items
         ; Alcotest.test_case "the byte bound drops the oldest" `Quick test_byte_bound_drops_oldest
         ; Alcotest.test_case "a cancelled preparation keeps the items" `Quick
             test_cancelled_preparation_keeps_items

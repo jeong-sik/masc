@@ -201,7 +201,8 @@ let verify_file_bot ~keeper_name ~bot_token ~identify =
        if publish (fun current ->
          { current with keepers = Name_map.add keeper_name verified current.keepers })
        then Some checked else None)
-  | Some (With_app _ | Without_app _) | None -> None
+  | Some (With_app { state = Slack_app.Verifying | Slack_app.Open _ | Slack_app.Closed _; _ }
+          | Without_app _) | None -> None
 
 let with_open_bot keepers ~keeper_name ~bot_token ~bot ~connected =
   let state = Slack_app.Open { bot; connected } in

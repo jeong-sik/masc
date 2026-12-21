@@ -2464,17 +2464,18 @@ let reconnect_waits () : Gw.reconnect_waits =
    retried in the app's own fiber. The scopes Slack names for the token are
    written before [bots.info]: without [users:read] that call closes the app,
    and its card should still say what the token holds. *)
-let keeper_bot_identity ~clock ~keeper_name ~bot_token =
+let keeper_bot_identity ~clock ~bot_token ~on_scopes =
   let sleep = Eio.Time.sleep clock in
   let waits = reconnect_waits () in
   Server_slack_open_call.identify
-    ~on_scopes:(Slack_apps.set_granted_scopes ~keeper_name)
+    ~on_scopes
     ~auth_test:(fun () ->
       Server_slack_open_call.until_settled ~what:"auth.test" ~waits ~sleep ~call:(fun () ->
         Slack_rest_client.auth_test ~clock ~token:bot_token ()))
     ~bots_info:(fun ~bot_id ->
       Server_slack_open_call.until_settled ~what:"bots.info" ~waits ~sleep ~call:(fun () ->
         Slack_rest_client.bots_info ~clock ~token:bot_token ~bot_id ()))
+  |> Result.map (fun bot -> bot.Server_slack_open_call.identity)
 
 module For_testing = struct
   let wake_guest_inbox = wake_guest_inbox
@@ -2649,19 +2650,21 @@ let run_keeper_gateway_on_switch ~is_stopped ~sw ~env ~state ~ingress ~clock
     let checked =
       match launch with
       | From_file _ ->
-        Result.map (fun bot -> bot.Server_slack_open_call.identity, None)
-          (keeper_bot_identity ~clock ~keeper_name ~bot_token:tokens.bot_token)
-      | From_save checked -> Ok (checked.bot.identity, Some checked.opening)
+        Slack_apps.verify_file_bot ~keeper_name ~bot_token:tokens.bot_token
+          ~identify:(keeper_bot_identity ~clock)
+        |> Option.map (Result.map (fun bot -> bot, None))
+      | From_save checked -> Some (Ok (checked.bot.identity, Some checked.opening))
     in
     match checked with
-    | Error error ->
+    | None -> ()
+    | Some (Error error) ->
       if not (is_stopped ()) then begin
         (* RFC §3.3: a failure that does not pass closes the app. *)
         Slack_apps.set_connection ~keeper_name (Gw.Failed (Slack_app.Rejected error));
         Log.Server.error "Slack app of keeper=%s closed before opening: %s" keeper_name
           (Slack_app.call_error_to_string error)
       end
-    | Ok (bot, initial) ->
+    | Some (Ok (bot, initial)) ->
       if not (is_stopped ()) then begin
         Slack_apps.set_workspace_id ~keeper_name (Some bot.team_id);
         learn_channel_names ~sw ~clock ~keeper_name ~bot_token:tokens.bot_token;

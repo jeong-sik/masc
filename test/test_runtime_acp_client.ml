@@ -7215,6 +7215,15 @@ for line in sys.stdin:
                     "sessionId": sid, "update": {"sessionUpdate": "config_option_update",
                     "configOptions": options}}})
             update(model("served"))
+            if sid in ("replay-moved", "replay-alias", "replay-effort", "replay-swapped"):
+                effort = {"id": "thought_level", "category": "thought_level",
+                          "currentValue": "medium", "options": [{"value": "medium"}, {"value": "high"}]}
+                reply = {"models": {"currentModelId": "current",
+                                    "availableModels": [{"modelId": "current"}, {"modelId": "next"}]}}
+                if sid != "replay-moved":
+                    reply["configOptions"] = model("served") + [effort]
+                send({"jsonrpc": "2.0", "id": req_id, "result": reply})
+                continue
             if sid == "replay-blank":
                 update(model(" "))
             update([])
@@ -7251,7 +7260,11 @@ for line in sys.stdin:
     elif m == "session/set_config_option":
         state["set_opts"].append((params.get("configId"), params.get("value")))
         flush_state()
-        send({"jsonrpc": "2.0", "id": req_id, "result": {}})
+        sid = params.get("sessionId")
+        reply = {}
+        if params.get("configId") == "thought_level" and sid in ("replay-effort", "replay-swapped"):
+            reply = {"configOptions": model("" if sid == "replay-effort" else "other")}
+        send({"jsonrpc": "2.0", "id": req_id, "result": reply})
     elif m == "session/close":
         state["closed"].append(params.get("sessionId"))
         flush_state()
@@ -7445,6 +7458,36 @@ for line in sys.stdin:
           ignore (replay ~resume "replay-config" (Some "configured"));
           ignore (replay ~resume "replay-current" (Some "current")))
           [false; true];
+        let module A = Runtime_acp_client in
+        let unwrap = function Ok s -> s | Error e -> fail (A.error_to_string e) in
+        let load id model =
+          unwrap (A.load_session client ~session_id:id ~cwd:iso_cwd
+                    ~model:(A.model_selection_of_string model) ()) in
+        let switch info model =
+          unwrap (A.reconfigure_session client info ~model:(A.model_selection_of_string model) ()) in
+        let option_calls () =
+          Yojson.Safe.from_file log_file |> member "set_opts" |> to_list |> List.length in
+        let count = option_calls () in
+        let moved = load "replay-moved" "served" in
+        check int "a replayed current value cannot skip a switch after the response changed models"
+          (count + 1) (option_calls ());
+        check (option string) "the acknowledged switch still lacks a report"
+          None moved.reported_model_id;
+        let alias = load "replay-alias" "served" in
+        check int "a model alias in the same reply is current" (count + 1) (option_calls ());
+        check (option string) "a current alias retains the session model" (Some "current")
+          alias.reported_model_id;
+        let changed = switch alias "next" in
+        check (option string) "set_model ack cannot report the prior alias" None changed.reported_model_id;
+        ignore (switch changed "served");
+        check int "a new selection invalidates stale config values" (count + 2) (option_calls ());
+        List.iter (fun (id, expected) ->
+            let initial = load id "default" in
+            let next = unwrap (A.reconfigure_session client initial
+                ~effort:Llm_provider.Reasoning_effort.High ()) in
+            check (option string) (id ^ " selected after effort update") expected next.current_model_id;
+            check (option string) (id ^ " observed after effort update") expected next.reported_model_id)
+          ["replay-effort", None; "replay-swapped", Some "other"];
         (* close_session sends session/close *)
         (match Runtime_acp_client.close_session ~timeout_s:2.0 client ~session_id:loaded.session_id with
          | Ok () -> ()

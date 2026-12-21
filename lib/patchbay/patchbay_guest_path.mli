@@ -4,20 +4,27 @@
     The engine routes no event through the guest jacks. For each guest message
     the host reads the patches and follows the one cable that carries it. *)
 
-type cable = {
-  patch : Patchbay_toml.patch_doc;  (** The enabled patch that holds it. *)
-  cable : Patchbay_signal.cable;
-}
+type message_path =
+  | Carried of {
+      patch : Patchbay_toml.patch_doc;  (** The enabled patch that holds it. *)
+      cable : Patchbay_signal.cable;
+    }
+  | Turned_off of Patchbay_toml.patch_doc
+      (** Only patches that are off wire a guest jack of the Keeper
+          ({!Patchbay_toml.guest_path_keepers}). The first of them. *)
+  | Not_wired  (** No patch wires one. *)
 
-val message_cable :
-  keeper_name:string -> Patchbay_toml.scan_result -> cable option
-(** The cable out of [keeper:<keeper_name>.out.guest_message]. [None] when no
-    enabled patch of the scan has one: the Keeper takes no guest message then.
+val message_path :
+  keeper_name:string -> Patchbay_toml.patch_doc list -> message_path
+(** The cable out of [keeper:<keeper_name>.out.guest_message] in the
+    [active_patches] of a scan. The Keeper takes no guest message unless an
+    enabled one has it.
 
-    A scan holds at most one, and it ends in the same Keeper's
-    [in.guest_turn]. {!Patchbay_toml.scan_dir} sets aside a patch whose cables
-    break either law, and [checked_guest_messages_reach_their_turn_once] of
-    [proofs/patch_walk] proves both for the patches it leaves. *)
+    The enabled patches of a scan hold at most one, and it ends in the same
+    Keeper's [in.guest_turn]. {!Patchbay_toml.scan_dir} sets aside a patch
+    whose cables break either law, and
+    [checked_guest_messages_reach_their_turn_once] of [proofs/patch_walk]
+    proves both for the patches it leaves. *)
 
 val message_event :
   keeper_name:string -> operation_id:string -> Patchbay_signal.trigger_envelope

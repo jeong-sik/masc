@@ -116,14 +116,16 @@ val verdict
     or [Guest_refused] with [Not_a_guest]), is read as a guest code (user
     decision 2026-12-18): when its trimmed text is a live code of
     {!Server_slack_guest_codes.store} for [keeper_name], the code is spent,
-    the writer's account is granted as a guest of the Keeper with the code's
-    taker as the author ({!Authz_slack_guest.grant}), the writer is told
-    whether it was, and the verdict is [Turned_away] with
-    {!Slack_gateway_state.Guest_code_sent}. Their next message reaches the
-    Keeper as a guest's. Any other text is judged as before. Neither the
-    text nor a code is logged. *)
+    the Keeper's guest path is opened in the workspace of [base_path]
+    ({!Server_slack_guest_patch.open_path}), the writer's account is granted
+    as a guest of the Keeper with the code's taker as the author
+    ({!Authz_slack_guest.grant}), the writer is told whether it was, and the
+    verdict is [Turned_away] with {!Slack_gateway_state.Guest_code_sent}.
+    Their next message reaches the Keeper as a guest's. Any other text is
+    judged as before. Neither the text nor a code is logged. *)
 val gate
   :  path:'paths path
+  -> base_path:string
   -> tell:(string -> unit)
   -> keeper_name:string
   -> channel_id:string

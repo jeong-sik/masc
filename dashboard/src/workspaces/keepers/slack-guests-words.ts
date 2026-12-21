@@ -74,9 +74,15 @@ const NOT_FOUND_WORDS: Readonly<Record<SlackGuestAct, string>> = Object.freeze({
 const UNAVAILABLE = '지금은 서버가 요청을 받을 수 없습니다. 잠시 뒤에 다시 해 보세요.'
 const UNREACHABLE = '서버에 닿지 못했습니다. 잠시 뒤에 다시 해 보세요.'
 
+/** The server's code for a guest path it did not open. Nobody was let in. */
+const PATCHES_REFUSED_CODE = 'guest_path_patches_refused'
+const PATCHES_REFUSED =
+  '읽지 못한 패치에 이 Keeper의 손님 길이 있을 수 있습니다. 패치베이의 「설정 오류」에 나온 패치를 고친 뒤 다시 해 보세요.'
+
 /** One sentence for a failed request of the card, by what the server answered. */
 export function slackGuestFailureWords(act: SlackGuestAct, error: ApiError): string {
   const lead = ACT_WORDS[act]
+  if (error.code === PATCHES_REFUSED_CODE) return `${lead}. ${PATCHES_REFUSED}`
   switch (error.kind) {
     case 'unauthorized':
       return SIGNED_OUT

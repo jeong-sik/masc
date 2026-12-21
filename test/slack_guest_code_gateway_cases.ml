@@ -54,11 +54,41 @@ let a_stranger_becomes_a_guest_by_sending_a_code () =
   check int "no turn" 0 !(rig.turns);
   check (list string) "told they are a guest" [ welcomed ] !(rig.ephemerals);
   check bool "the code is spent" false (still_live code);
+  check bool "the Keeper's guest path is open" true
+    (match
+       Patchbay_runtime.follow_guest_message
+         ~config:(Workspace.default_config (Env_config_core.base_path ()))
+         ~keeper_name:Rig.keeper ~arrived:[]
+     with
+     | Ok () -> true
+     | Error (_ : Patchbay_runtime.guest_path_shut) -> false);
   check string "the next message is a guest's" "durable"
     (sent rig ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000802");
   rig.drain ();
   check (list string) "a turn of the Keeper's queue" [ "안녕하세요" ]
     (List.map (fun (asked : Rig.asked) -> asked.content) !(rig.asked))
+;;
+
+(* The path is opened before the grant is written. A patch nobody can read may
+   be the path, so none is made and nobody is let in. *)
+let a_code_lets_nobody_in_while_the_path_is_shut () =
+  Rig.with_rig @@ fun rig ->
+  let patches =
+    Filename.concat
+      (Config_dir_resolver.config_root_path_for_base_path ~base_path:(Env_config_core.base_path ()))
+      "patches"
+  in
+  Fs_compat.mkdir_p patches;
+  (match Fs_compat.save_file_atomic (Filename.concat patches "unread.toml") "[patch" with
+   | Ok () -> ()
+   | Error detail -> fail detail);
+  let code = take_code rig.fixture.admin_user_id in
+  check string "acknowledged, no turn" "guest_code_sent"
+    (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000809");
+  rig.drain ();
+  check (list string) "told it failed" [ not_welcomed ] !(rig.ephemerals);
+  check string "still no guest" "sender_not_linked"
+    (sent rig ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000810")
 ;;
 
 let a_code_of_another_keeper_is_not_read () =
@@ -160,6 +190,8 @@ let a_turned_away_writer_is_told_whom_to_ask () =
 let cases =
   [ test_case "a stranger becomes a guest by sending a code" `Quick
       a_stranger_becomes_a_guest_by_sending_a_code
+  ; test_case "a code lets nobody in while the path is shut" `Quick
+      a_code_lets_nobody_in_while_the_path_is_shut
   ; test_case "a code of another Keeper is not read" `Quick a_code_of_another_keeper_is_not_read
   ; test_case "a code whose taker may not change the Keeper grants nothing" `Quick
       a_code_whose_taker_may_not_change_the_keeper_grants_nothing

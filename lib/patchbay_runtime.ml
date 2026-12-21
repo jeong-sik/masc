@@ -2153,10 +2153,10 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
 (* A Slack guest's message                                                   *)
 (* ------------------------------------------------------------------------- *)
 
-type guest_message_path =
-  | Into_guest_turn
-  | No_guest_path
-  | Guest_path_closed of {
+type guest_path_shut =
+  | Guest_path_not_wired
+  | Guest_path_off of { patch_id : string }
+  | Guest_path_not_vouched of {
       patch_id : string;
       reason : Patchbay_passage.not_delivered;
     }
@@ -2165,7 +2165,7 @@ type guest_message_path =
    same, but whose Keeper it is and whether the patch's owner is active can
    change after it. An operator's patch opens every Keeper, and the accounts
    are not read for one. *)
-let guest_path_shut (patch : Patchbay_toml.patch_doc) ~keeper_name =
+let withheld_from_guests (patch : Patchbay_toml.patch_doc) ~keeper_name =
   let reading = lazy (Runtime_account_access.read_once ()) in
   match
     Patchbay_toml.admission
@@ -2178,21 +2178,37 @@ let guest_path_shut (patch : Patchbay_toml.patch_doc) ~keeper_name =
   | Withhold reason -> Some (fst (withheld_because reason))
   | Await -> Some Patchbay_passage.Keeper_owner_unread
 
+let guest_path ~keeper_name patches =
+  match Patchbay_guest_path.message_path ~keeper_name patches with
+  | Patchbay_guest_path.Not_wired -> Error Guest_path_not_wired
+  | Turned_off patch -> Error (Guest_path_off { patch_id = patch.id })
+  | Carried { patch; cable } ->
+      Ok (patch, cable, withheld_from_guests patch ~keeper_name)
+
+let not_vouched (patch : Patchbay_toml.patch_doc) reason =
+  Guest_path_not_vouched { patch_id = patch.id; reason }
+
+let guest_path_shut ~keeper_name patches =
+  match guest_path ~keeper_name patches with
+  | Error shut -> Some shut
+  | Ok (patch, (_ : Patchbay_signal.cable), withheld) ->
+      Option.map (not_vouched patch) withheld
+
 let follow_guest_message ~(config : Workspace.config) ~keeper_name ~arrived =
   match
-    Patchbay_guest_path.message_cable ~keeper_name
+    guest_path ~keeper_name
       (Patchbay_toml.scan_dir ~config_root:(config_root_of config))
+        .active_patches
   with
-  | None -> No_guest_path
-  | Some { patch; cable } ->
-      let shut = guest_path_shut patch ~keeper_name in
+  | Error shut -> Error shut
+  | Ok (patch, cable, withheld) ->
       let now = Time_compat.now () in
       let record operation_id =
         record_passage ~config ~now ~patch_id:patch.id ~cable_id:cable.id
           ~ends:(Patchbay_signal.ends_of_cable cable)
           ~envelope:(Patchbay_guest_path.message_event ~keeper_name ~operation_id)
           ~receiver:(Patchbay_passage.Guest_turn { keeper = keeper_name })
-          (match shut with
+          (match withheld with
           | None -> Patchbay_passage.Delivered { row_id = Some operation_id }
           | Some reason -> Patchbay_passage.Not_delivered reason)
       in
@@ -2201,9 +2217,9 @@ let follow_guest_message ~(config : Workspace.config) ~keeper_name ~arrived =
       | _ :: _ ->
           List.iter record arrived;
           Workspace_dataset_event.announce Workspace_dataset_event.Patchbay);
-      (match shut with
-      | None -> Into_guest_turn
-      | Some reason -> Guest_path_closed { patch_id = patch.id; reason })
+      (match withheld with
+      | None -> Ok ()
+      | Some reason -> Error (not_vouched patch reason))
 
 (* ------------------------------------------------------------------------- *)
 (* Lifecycle hook wiring                                                     *)

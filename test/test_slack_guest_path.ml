@@ -197,17 +197,29 @@ type vouched_by =
   | Operator
   | Owner of string
 
-let save_patch keeper ~name ?(enabled = true) ?(of_keeper = keeper_name) ?(by = Operator) () =
+let patches_dir keeper =
+  Filename.concat
+    (Config_dir_resolver.config_root_path_for_base_path ~base_path:keeper.config.base_path)
+    "patches"
+;;
+
+let save_patch keeper ~name ?(enabled = true) ?(message = true) ?(of_keeper = keeper_name)
+    ?(by = Operator) () =
   let vouched =
     match by with
     | Operator -> "operator_authority = true"
     | Owner person -> Printf.sprintf "owner = %S" person
   in
-  let dir =
-    Filename.concat
-      (Config_dir_resolver.config_root_path_for_base_path ~base_path:keeper.config.base_path)
-      "patches"
+  let message_cable =
+    Printf.sprintf
+      {|[[cables]]
+id = "message-to-turn"
+from = "keeper:%s.out.guest_message"
+to = "keeper:%s.in.guest_turn"
+|}
+      of_keeper of_keeper
   in
+  let dir = patches_dir keeper in
   Fs_compat.mkdir_p dir;
   let toml =
     Printf.sprintf
@@ -216,18 +228,14 @@ name = "Slack guests"
 enabled = %b
 %s
 
-[[cables]]
-id = "message-to-turn"
-from = "keeper:%s.out.guest_message"
-to = "keeper:%s.in.guest_turn"
-
+%s
 [[cables]]
 id = "answer-to-reply"
 from = "keeper:%s.out.guest_answer"
 to = "keeper:%s.in.guest_reply"
 review = ""
 |}
-      enabled vouched of_keeper of_keeper of_keeper of_keeper
+      enabled vouched (if message then message_cable else "") of_keeper of_keeper
   in
   match Fs_compat.save_file_atomic (Filename.concat dir (name ^ ".toml")) toml with
   | Ok () -> ()
@@ -314,9 +322,10 @@ let arrives ?(at = keeper_name) keeper =
     Patchbay_runtime.follow_guest_message ~config:keeper.config ~keeper_name:at
       ~arrived:[ "message-1" ]
   with
-  | Patchbay_runtime.Into_guest_turn -> "into the turn"
-  | Patchbay_runtime.No_guest_path -> "no path"
-  | Patchbay_runtime.Guest_path_closed { patch_id; reason } ->
+  | Ok () -> "into the turn"
+  | Error Patchbay_runtime.Guest_path_not_wired -> "no path"
+  | Error (Guest_path_off { patch_id }) -> patch_id ^ " is off"
+  | Error (Guest_path_not_vouched { patch_id; reason }) ->
     Printf.sprintf "%s is closed: %s" patch_id (Patchbay_passage.not_delivered_to_string reason)
 ;;
 
@@ -324,9 +333,9 @@ let only_an_enabled_patch_of_the_keeper_is_a_path () =
   with_keeper (fun keeper ->
     check string "no patch" "no path" (arrives keeper);
     save_patch keeper ~name:"off" ~enabled:false ();
-    check string "a patch that is off" "no path" (arrives keeper);
+    check string "a patch that is off" "off is off" (arrives keeper);
     save_patch keeper ~name:"another" ~of_keeper:"nova" ();
-    check string "another Keeper's patch" "no path" (arrives keeper);
+    check string "another Keeper's patch" "off is off" (arrives keeper);
     save_patch keeper ~name:"guests" ();
     check string "its own, turned on" "into the turn" (arrives keeper);
     check (list string) "one line, on its own cable"
@@ -334,7 +343,7 @@ let only_an_enabled_patch_of_the_keeper_is_a_path () =
       (passages keeper "guests");
     check (list string) "none on the others" [] (passages keeper "another" @ passages keeper "off");
     save_patch keeper ~name:"guests" ~enabled:false ();
-    check string "turned off again" "no path" (arrives keeper))
+    check string "turned off again" "guests is off" (arrives keeper))
 ;;
 
 (* A save judged the patch, and whose Keeper it is or who the patch's owner is
@@ -416,6 +425,105 @@ let another_writer_s_turn_is_asked_nothing () =
        | Ok () | Error (Path.No_guest_path (_ : string)) -> false))
 ;;
 
+(* ---- the patch made when a guest is let in ---- *)
+
+let stored keeper =
+  let ({ active_patches; refused_patches = _ } : Patchbay_toml.scan_result) =
+    Patchbay_toml.scan_dir ~config_root:(Filename.dirname (patches_dir keeper))
+  in
+  List.map
+    (fun (patch : Patchbay_toml.patch_doc) ->
+      Printf.sprintf "%s %s, of %s" patch.id
+        (if patch.enabled then "on" else "off")
+        (match patch.authority with
+         | Patchbay_toml.Operator_authority -> "the operator"
+         | Owned owner -> Patchbay_toml.Owner.to_string owner
+         | Shared -> "nobody"))
+    active_patches
+;;
+
+let open_path ?(at = keeper_name) keeper ~author =
+  match
+    Server_slack_guest_patch.open_path ~base_path:keeper.config.base_path ~zone:keeper.fx.zone
+      ~author
+      (get (Authz_types.Engine_name.of_string at))
+  with
+  | Ok () -> "open"
+  | Error Slack_guest_routes.Not_the_granter -> "not the granter"
+  | Error Slack_guest_routes.Patches_refused -> "a patch was refused"
+  | Error Slack_guest_routes.Patch_not_saved -> "not saved"
+;;
+
+let a_keeper_without_a_path_gets_the_template_s () =
+  with_keeper (fun keeper ->
+    let admin = keeper.fx.admin_user_id and person = keeper.fx.worker_user_id in
+    F.create_person_keeper keeper.fx ~owner:person ~keeper_id:"nova-keeper" ~engine_name:"nova";
+    F.create_person_keeper keeper.fx ~owner:person ~keeper_id:"dotted-keeper"
+      ~engine_name:"nova.of_two";
+    check string "an operator's Keeper" "open" (open_path keeper ~author:admin);
+    check string "takes its guests' messages" "into the turn" (arrives keeper);
+    check string "a person's Keeper" "open" (open_path ~at:"nova" keeper ~author:person);
+    check string "takes them too" "into the turn" (arrives ~at:"nova" keeper);
+    let owned = Authz_types.User_id.to_string person in
+    let made =
+      [ "slack-guest-path-luna on, of the operator"; "slack-guest-path-nova on, of " ^ owned ]
+    in
+    check (list string) "one patch each, of who saved it" made (stored keeper);
+    check (list string) "the next guest makes no other" [ "open"; "open" ]
+      [ open_path keeper ~author:admin; open_path ~at:"nova" keeper ~author:person ];
+    check (list string) "the same patches" made (stored keeper);
+    check string "a name no patch id takes" "open"
+      (open_path ~at:"nova.of_two" keeper ~author:person);
+    check string "takes them as well" "into the turn" (arrives ~at:"nova.of_two" keeper))
+;;
+
+let a_path_turned_off_stays_off () =
+  with_keeper (fun keeper ->
+    let stays label =
+      check string label "open" (open_path keeper ~author:keeper.fx.admin_user_id);
+      check (list string) "nothing is made beside it" [ "guests off, of the operator" ]
+        (stored keeper);
+      check string "and it is still off" "guests is off" (arrives keeper)
+    in
+    save_patch keeper ~name:"guests" ~enabled:false ();
+    stays "it is there";
+    (* What the screen calls off and what the next guest leaves alone are the
+       same patches, down to one that wires the answer only. *)
+    save_patch keeper ~name:"guests" ~enabled:false ~message:false ();
+    stays "so is one half drawn")
+;;
+
+(* Whoever saves patches can save one under the id the path would take. *)
+let an_id_another_patch_holds_keeps_nobody_out () =
+  with_keeper (fun keeper ->
+    save_patch keeper ~name:"slack-guest-path-luna" ~of_keeper:"another" ();
+    let held = stored keeper in
+    check string "the path takes another id" "open"
+      (open_path keeper ~author:keeper.fx.admin_user_id);
+    check string "and carries the guests' messages" "into the turn" (arrives keeper);
+    check (list string) "the patch that holds the id is as it was" held
+      (List.filter (fun patch -> List.mem patch held) (stored keeper)))
+;;
+
+let a_path_that_cannot_be_made_leaves_nothing () =
+  with_keeper (fun keeper ->
+    let admin = keeper.fx.admin_user_id in
+    F.create_person_keeper keeper.fx ~owner:keeper.fx.worker_user_id ~keeper_id:"nova-keeper"
+      ~engine_name:"nova";
+    check (list string) "by someone who may not let guests in"
+      [ "not the granter"; "not the granter" ]
+      [ open_path keeper ~author:keeper.fx.worker_user_id; open_path ~at:"nova" keeper ~author:admin ];
+    check (list string) "nothing is made" [] (stored keeper);
+    Fs_compat.mkdir_p (patches_dir keeper);
+    Fs_compat.save_file_atomic (Filename.concat (patches_dir keeper) "unread.toml") "[patch"
+    |> require Fun.id;
+    check string "a patch nobody can read may be the path" "a patch was refused"
+      (open_path keeper ~author:admin);
+    check (list string) "nothing is made then either" [] (stored keeper);
+    save_patch keeper ~name:"guests" ();
+    check string "a path that stands needs none" "open" (open_path keeper ~author:admin))
+;;
+
 let () =
   run "slack_guest_path"
     [ ( "queue"
@@ -435,6 +543,15 @@ let () =
             a_turn_that_goes_on_is_asked_again_and_leaves_no_line
         ; test_case "another writer's turn is asked nothing" `Quick
             another_writer_s_turn_is_asked_nothing
+        ] )
+    ; ( "patch"
+      , [ test_case "a Keeper without a path gets the template's" `Quick
+            a_keeper_without_a_path_gets_the_template_s
+        ; test_case "a path turned off stays off" `Quick a_path_turned_off_stays_off
+        ; test_case "an id another patch holds keeps nobody out" `Quick
+            an_id_another_patch_holds_keeps_nobody_out
+        ; test_case "a path that cannot be made leaves nothing" `Quick
+            a_path_that_cannot_be_made_leaves_nothing
         ] )
     ]
 ;;

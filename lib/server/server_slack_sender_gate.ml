@@ -241,10 +241,22 @@ let link_by_code
 
 (* ---- a guest code sent by direct message (user decision 2026-12-18) ---- *)
 
+(* Why a spent code let nobody in. *)
+type not_let_in =
+  | Path_not_open of Slack_guest_routes.path_refusal
+  | Not_granted of Authz_slack_guest.error
+
+let not_let_in_to_string = function
+  | Path_not_open refusal -> Slack_guest_routes.path_refusal_to_string refusal
+  | Not_granted error -> Authz_slack_guest.error_to_string error
+;;
+
 (* [Some] when [text] was a live guest code of [keeper_name]: the code is
    spent, whether or not the grant is then written, and the zone judges
-   whether its taker may still change the Keeper. [None] leaves the message
-   to the decision. The code itself is never logged. *)
+   whether its taker may still change the Keeper. The Keeper's guest path is
+   opened before the grant is written, as on the card
+   ({!Slack_guest_routes.grant}). [None] leaves the message to the decision.
+   The code itself is never logged. *)
 let guest_by_code
   : type paths.
     paths path
@@ -255,9 +267,10 @@ let guest_by_code
     -> text:string option
     -> sender_team_id:string option
     -> user_id:string
-    -> (Authz_types.User_id.t * (Authz_types.Slack_guest_grant_id.t, Authz_slack_guest.error) result) option
+    -> base_path:string
+    -> (Authz_types.User_id.t * (Authz_types.Slack_guest_grant_id.t, not_let_in) result) option
   =
-  fun path environment decision ~keeper_name ~place ~text ~sender_team_id ~user_id ->
+  fun path environment decision ~keeper_name ~place ~text ~sender_team_id ~user_id ~base_path ->
   let ( let* ) = Option.bind in
   let* () =
     match path, place with
@@ -282,12 +295,16 @@ let guest_by_code
   in
   Some
     ( author
-    , Authz_slack_guest.grant
-        zone
-        ~author
-        ~engine_name
-        ~subject:(Authz_slack_guest_event.Person { team_id; slack_user_id })
-        ~draw:(fun () -> Random_id.hex ~bytes:record_id_bytes) )
+    , match Server_slack_guest_patch.open_path ~base_path ~zone ~author engine_name with
+      | Error refusal -> Error (Path_not_open refusal)
+      | Ok () ->
+        Authz_slack_guest.grant
+          zone
+          ~author
+          ~engine_name
+          ~subject:(Authz_slack_guest_event.Person { team_id; slack_user_id })
+          ~draw:(fun () -> Random_id.hex ~bytes:record_id_bytes)
+        |> Result.map_error (fun error -> Not_granted error) )
 ;;
 
 let code_sent ~tell notice reason =
@@ -348,6 +365,7 @@ let judged
 let gate
   : type paths.
     path:paths path
+    -> base_path:string
     -> tell:(string -> unit)
     -> keeper_name:string
     -> channel_id:string
@@ -358,7 +376,7 @@ let gate
     -> text:string option
     -> paths verdict
   =
-  fun ~path ~tell ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place ~text ->
+  fun ~path ~base_path ~tell ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place ~text ->
   let environment = Runtime_account_access.keeper_access_environment () in
   let decision =
     Access.decide environment ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id ~place
@@ -387,7 +405,10 @@ let gate
     in
     code_sent ~tell notice Gw.Link_code_sent
   | None ->
-    (match guest_by_code path environment decision ~keeper_name ~place ~text ~sender_team_id ~user_id with
+    (match
+       guest_by_code path environment decision ~keeper_name ~place ~text ~sender_team_id ~user_id
+         ~base_path
+     with
      | Some (author, granted) ->
        let notice =
          match granted with
@@ -406,7 +427,7 @@ let gate
              keeper_name channel_id user_id
              (Option.value sender_team_id ~default:"(none)")
              (Authz_types.User_id.to_string author)
-             event_id (Authz_slack_guest.error_to_string error);
+             event_id (not_let_in_to_string error);
            guest_code_failed_notice
        in
        code_sent ~tell notice Gw.Guest_code_sent

@@ -490,7 +490,7 @@ let session_caller state { Authz_browser_session.user_id; session_id; expires_at
     }
 ;;
 
-let slack_guest_routes login =
+let slack_guest_routes ~base_path (login : R.t) =
   { Slack_guest_routes.login
   ; may_change =
       (fun state signed_in engine_name ->
@@ -501,6 +501,7 @@ let slack_guest_routes login =
           ~keeper:(Authz_types.Engine_name.to_string engine_name))
   ; codes = Server_slack_guest_codes.store
   ; reach = Server_slack_guest_reach.of_keeper
+  ; open_path = Server_slack_guest_patch.open_path ~base_path ~zone:login.zone
   }
 ;;
 

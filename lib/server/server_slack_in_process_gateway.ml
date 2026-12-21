@@ -1483,7 +1483,7 @@ let judge_reaction ~(app : gateway_app) ~team_id ~user_directory ~clock ~base_di
           Keeper by writing to it, and a notice for an emoji is noise. *)
        (match
           Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Ambient ~tell:ignore ~text:None
-            ~keeper_name ~channel_id ~event_id:event_ts ~user_id
+            ~base_path:base_dir ~keeper_name ~channel_id ~event_id:event_ts ~user_id
             ~sender_team_id:(Some reactor_team_id)
             ~place:
               (guest_place ~conversation ~gateway_team_id:team_id ~channel_id)
@@ -1745,8 +1745,8 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
     in
     let place = guest_place ~conversation ~gateway_team_id:team_id ~channel_id in
     match
-      Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Turn ~tell ~keeper_name
-        ~channel_id ~event_id ~user_id ~sender_team_id ~place ~text:(Some text)
+      Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Turn ~base_path:base_dir ~tell
+        ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place ~text:(Some text)
     with
     | Server_slack_sender_gate.Admitted -> admit Fork_may_answer
     | Server_slack_sender_gate.Guest_admitted grant_id ->
@@ -1851,7 +1851,7 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
     let opener_admitted =
       match
         Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Home ~tell:ignore ~text:None
-          ~keeper_name ~channel_id ~event_id:("app_home:" ^ channel_id) ~user_id
+          ~base_path:base_dir ~keeper_name ~channel_id ~event_id:("app_home:" ^ channel_id) ~user_id
           ~sender_team_id:event_team_id ~place:Slack_sender_access.Direct_message
       with
       | Server_slack_sender_gate.Admitted -> true
@@ -1918,7 +1918,7 @@ let handle_ambient ~(app : gateway_app) ~recover_triggered ?user_directory ?bot_
   let keeper_name = app.keeper_name in
   (match
      Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Ambient ~tell:ignore ~text:None
-       ~keeper_name ~channel_id ~event_id:ts ~user_id ~sender_team_id
+       ~base_path:base_dir ~keeper_name ~channel_id ~event_id:ts ~user_id ~sender_team_id
        ~place:(guest_place ~conversation ~gateway_team_id:team_id ~channel_id)
    with
    | Server_slack_sender_gate.Turned_away { receipt; notice = _ } -> receipt

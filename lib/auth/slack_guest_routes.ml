@@ -17,11 +17,17 @@ type reach =
   | Not_reached
   | Unreadable
 
+type path_refusal =
+  | Not_the_granter
+  | Patches_refused
+  | Patch_not_saved
+
 type t =
   { login : Login_routes.t
   ; may_change : Authz_state.t -> Authz_browser_session.signed_in -> Engine_name.t -> bool
   ; codes : Slack_guest_codes.store
   ; reach : Engine_name.t -> reach
+  ; open_path : author:User_id.t -> Engine_name.t -> (unit, path_refusal) result
   }
 
 let path = "/api/v1/auth/keepers/slack-guests"
@@ -43,11 +49,13 @@ let reach_member = "reach"
 let state_member = "state"
 let channels_member = "channels"
 let name_member = "name"
+let error_member = "error"
+let patches_refused_code = "guest_path_patches_refused"
 
 (* ---- answers ---- *)
 
 let no_store = "cache-control", "no-store"
-let refused status text = R.json status [ "error", `String text ]
+let refused status text = R.json status [ error_member, `String text ]
 
 let not_allowed engine_name =
   "this person may not change the Keeper " ^ Engine_name.to_string engine_name
@@ -152,6 +160,28 @@ let error_answer error =
 let failed error =
   let status, text = error_answer error in
   refused status text
+;;
+
+let path_refusal_to_string = function
+  | Not_the_granter -> "the person may not let guests in to this Keeper"
+  | Patches_refused ->
+    "no patch wires the Keeper's guest path, and a patch that was refused may hold it"
+  | Patch_not_saved ->
+    "the patch that opens the Keeper to its guests was not saved; the server log says why"
+;;
+
+let path_refused engine_name refusal =
+  match refusal with
+  | Not_the_granter -> refused R.Forbidden_403 (not_allowed engine_name)
+  (* A grant that is already there is a 409 too, so the card tells the two
+     apart by the code. *)
+  | Patches_refused ->
+    R.json
+      R.Conflict_409
+      [ error_member, `String (path_refusal_to_string refusal)
+      ; code_member, `String patches_refused_code
+      ]
+  | Patch_not_saved -> refused R.Internal_error_500 (path_refusal_to_string refusal)
 ;;
 
 (* ---- reading a request ---- *)
@@ -311,21 +341,30 @@ let list t request ~query =
 
 (* ---- the grant ---- *)
 
+(* The path comes first: a grant is a record of a hash chain and cannot be
+   taken back, and a guest with no path is answered by nobody. *)
+let with_path t ~author engine_name let_in =
+  match t.open_path ~author engine_name with
+  | Error refusal -> path_refused engine_name refusal
+  | Ok () -> let_in ()
+;;
+
 let grant t request ~body =
   match acting_on t request ~parse:(fun () -> grant_request body) with
   | Error answer -> answer
   | Ok ({ Bs.user_id; session_id = _; expires_at_ms = _ }, (_ : S.t), engine_name, subject) ->
-    (match
-       Authz_slack_guest.grant
-         t.login.R.zone
-         ~author:user_id
-         ~engine_name
-         ~subject
-         ~draw:t.login.R.draw
-     with
-     | Ok grant_id ->
-       R.json R.Ok_200 [ grant_id_member, `String (Slack_guest_grant_id.to_string grant_id) ]
-     | Error error -> failed error)
+    with_path t ~author:user_id engine_name (fun () ->
+      match
+        Authz_slack_guest.grant
+          t.login.R.zone
+          ~author:user_id
+          ~engine_name
+          ~subject
+          ~draw:t.login.R.draw
+      with
+      | Ok grant_id ->
+        R.json R.Ok_200 [ grant_id_member, `String (Slack_guest_grant_id.to_string grant_id) ]
+      | Error error -> failed error)
 ;;
 
 (* ---- a guest code ---- *)
@@ -337,12 +376,15 @@ let code t request ~body =
   match acting_on t request ~parse:(fun () -> code_request body) with
   | Error answer -> answer
   | Ok ({ Bs.user_id; session_id = _; expires_at_ms = _ }, (_ : S.t), engine_name, ()) ->
-    let now = t.login.R.now () in
-    let guest_code = Slack_guest_codes.issue t.codes ~now ~author:user_id ~engine_name in
-    let expires_at_ms =
-      R.ms_of now + Float.to_int (Ptime.Span.to_float_s Slack_guest_codes.lifetime *. 1000.)
-    in
-    R.json R.Ok_200 [ code_member, `String guest_code; expires_at_ms_member, `Int expires_at_ms ]
+    with_path t ~author:user_id engine_name (fun () ->
+      let now = t.login.R.now () in
+      let guest_code = Slack_guest_codes.issue t.codes ~now ~author:user_id ~engine_name in
+      let expires_at_ms =
+        R.ms_of now + Float.to_int (Ptime.Span.to_float_s Slack_guest_codes.lifetime *. 1000.)
+      in
+      R.json
+        R.Ok_200
+        [ code_member, `String guest_code; expires_at_ms_member, `Int expires_at_ms ])
 ;;
 
 (* ---- the revocation ---- *)

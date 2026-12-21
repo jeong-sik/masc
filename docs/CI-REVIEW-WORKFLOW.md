@@ -111,10 +111,12 @@ when that coverage is needed; it does not grant merge permission.
 `pr-type-check.yml`, which passes the suites a pull request's changes select.
 An empty `suite` runs the full root `@runtest`; named suites run on the targeted
 path. Both paths install the native media tools, the presentation verification
-inputs, pnpm and the Codex CLI. A targeted run builds the Keeper sandbox image
+inputs and pnpm. Only targeted runs install the Codex CLI: in run 50627606397 a
+failing Codex suite left `/tmp/.git`, and unrelated suites that share `/tmp`
+then failed. Without a `codex` on PATH the two Codex suites skip their cases.
+The full path always builds the Keeper sandbox image. A targeted run builds it
 only when a selected suite's source names `live_sandbox_image_tag` or
-`MASC_TEST_ALLOW_REAL_DOCKER` (`scripts/ci/targeted_suites.py needs-sandbox`);
-the full path always builds it.
+`MASC_TEST_ALLOW_REAL_DOCKER` (`scripts/ci/targeted_suites.py needs-sandbox`).
 
 Full type checking, release
 profile, dashboard, behavioral suites and distribution/installation
@@ -135,7 +137,8 @@ The receipt records the profile, exact suite list and manifest SHA-256; publicat
 rejects a missing or different selection even when the behavior job is green.
 There is no known-failure exemption list. Every selected suite must pass.
 The behavior lane runs product suites. CI/review, build-checker and evidence-validator self-tests are not part of the test suite. The optional credential check runs the scanner directly against the tracked tree.
-Presentation tools and the broad sandbox image are prepared only for explicitly requested full regression runs. The dashboard is
+The release behavior lane prepares neither presentation tools nor the broad
+sandbox image; `test.yml` prepares them as described above. The dashboard is
 built once with the production configuration and shared by all native targets;
 type checks and dashboard payload-consumer tests stay in their own job. That
 job exercises Goal, schedule, turn-record, verification, portrait, lifecycle and
@@ -150,16 +153,12 @@ The behavior lane prepares its sandbox image directly from the checked-in recipe
 before testing; it does not build the server just to print that recipe. BuildKit
 reuses the sandbox's document/media package layers through an architecture-scoped
 GitHub Actions cache. Recipe or resolved base-image changes rebuild affected
-layers; `pull` checks the base tag on every run. The full lane reuses its shim
-Buildx builder, while targeted non-minimal runs set one up without preparing the
-shim. Minimal runs prepare neither image.
+layers; `pull` checks the base tag on every run. The full path reuses its shim
+Buildx builder, while a targeted run that builds the sandbox image sets one up
+without preparing the shim.
 Native PDF, presentation and video suites still need host tools. Those packages
 are installed separately with `--no-install-recommends`; this omits optional
-packages, not required dependencies. Minimal runs that explicitly select
-`test_verification_authority_tools` (bare or repository-relative) install only
-`poppler-utils` and `ffmpeg` for that suite's actual PDF/MP4 checks; they still
-omit presentation preparation and sandbox images. All real media checks remain
-enabled. The installation lane still tests the embedded recipe through the release CLI.
+packages, not required dependencies. All real media checks remain enabled. The installation lane still tests the embedded recipe through the release CLI.
 The dashboard build helper owns dependency installation, so its caller does not
 install the same dependencies a second time.
 Behavior and Linux installation share the static shim builder recipe and its

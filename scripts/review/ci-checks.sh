@@ -15,14 +15,6 @@ ci_gh_object() {
   "$GH" api "$1" --jq "$2"
 }
 
-# Newest row of a paginated oldest-first collection: the last non-empty line
-# across pages, not one line per page.
-ci_gh_last_row() {
-  local out
-  out=$(ci_gh_json "$1" "$2") || return 1
-  printf '%s\n' "$out" | awk '$0 != "" { row = $0 } END { if (row != "") print row }'
-}
-
 read_current_pr() {
   local row
   row=$(ci_gh_object "repos/$repo/pulls/$pr" '[.state, (.draft|tostring), .base.ref, .head.sha, (.merged|tostring), .head.ref, .user.login, .base.sha, ((.stack // null)|tojson)] | @tsv') || return 1

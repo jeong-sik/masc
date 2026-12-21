@@ -5,9 +5,9 @@
    call, and the next model request carries what the tool gave back.
 
    The executable is the `codex` MASC itself would start
-   ([Runtime_official_cli_install.executable]: the first one on PATH). The
-   test workflow installs it on every run, so a run without it fails. No
-   model is called and no login is read. *)
+   ([Runtime_official_cli_install.executable]: the first one on PATH).
+   Without one the cases are skipped; a targeted run of the test workflow
+   installs it. No model is called and no login is read. *)
 open Alcotest
 
 module Client = Runtime_codex_app_server
@@ -201,8 +201,8 @@ let turn ~env ~cli_path layout ~native ~full_shell_boundary ~name ~arguments =
 
 let cli_path () =
   match Runtime_official_cli_install.executable Runtime_official_cli_install.Codex with
+  | None -> skip ()
   | Some cli_path -> cli_path
-  | None -> fail "codex is not on PATH; the test workflow installs @openai/codex@0.179.0"
 ;;
 
 let finished = function

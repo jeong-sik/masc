@@ -675,3 +675,45 @@ module Exact =
   | [] -> false
   | _ :: _ -> forallb rests passed
  end
+
+module ModelPool =
+ struct
+  type purpose =
+  | Display
+  | Admission
+
+  (** val active : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> 'a1 option **)
+
+  let active lt now reset = match reset with
+  | Some t -> if lt now t then reset else None
+  | None -> None
+
+  (** val project :
+      ('a1 -> 'a1 -> bool) -> purpose -> 'a1 -> 'a1 scope_rest option -> 'a1
+      option -> 'a1 scope_rest option **)
+
+  let project lt use now account reset =
+    match active lt now reset with
+    | Some t ->
+      let keep =
+        match scope_rest_at lt now account with
+        | Some r ->
+          (match use with
+           | Display -> lt t r.sr_until
+           | Admission ->
+             (match r.sr_by with
+              | By_provider -> lt t r.sr_until
+              | By_masc -> false))
+        | None -> false
+      in
+      if keep
+      then account
+      else Some { sr_until = t; sr_by = By_provider; sr_cause = Scope_window }
+    | None -> account
+
+  (** val next :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> 'a1 option -> 'a1 option **)
+
+  let next lt now previous reset =
+    earlier lt previous (active lt now reset)
+ end

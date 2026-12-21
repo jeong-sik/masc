@@ -107,7 +107,6 @@ let groups_of (runtimes : Runtime_instance.t list) : group list =
    against the same account facts and rest. A scope with no runtime left (only
    recorded windows) has none. *)
 let standing_of ~now ~(runtimes : Runtime_instance.t list) (group : group)
-  : Runtime_standing.standing option
   =
   let reading =
     Runtime_standing.read_scope ~now
@@ -126,14 +125,13 @@ let standing_of ~now ~(runtimes : Runtime_instance.t list) (group : group)
            (List.find_opt (fun (rt : Runtime_instance.t) -> String.equal rt.id id) runtimes))
       group.members
   in
-  Runtime_standing.account ~now reading standings
+  Runtime_standing.account ~now reading standings, Runtime_standing.usage reading
 ;;
 
-(* The standing is read before the usage, as the JSON read has always done:
-   both read process state, and a record literal fixes no order. *)
+(* A model's standing and the usage rows it is derived from belong to
+   the same provider report, even when a fresh read arrives mid-response. *)
 let account_of ~now ~runtimes index (group : group) : account =
-  let standing = standing_of ~now ~runtimes group in
-  let usage = Usage.state ~scope:group.scope in
+  let standing, usage = standing_of ~now ~runtimes group in
   { label = Printf.sprintf "account:%d" (index + 1)
   ; scope_id = Runtime_quota_window.scope_id group.scope
   ; scope = group.scope

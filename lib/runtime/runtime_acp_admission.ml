@@ -16,27 +16,29 @@ let bucket_pool (row : Usage.recorded) : Pool.t option =
     | Some _ | None -> None
 ;;
 
-let check_pool ~now ~scope ~runtime_id pool =
+let pool_reset ~now ~usage pool =
   let applies row = bucket_pool row = Some pool in
-  match Runtime_provider_usage_limits.latest_spent_reset ~now ~applies (Usage.state ~scope) with
+  Runtime_provider_usage_limits.latest_spent_reset ~now ~applies usage
+;;
+
+let reset_in ~now ~usage candidate =
+  match Runtime_candidate_backpressure.antigravity_pool candidate with
+  | None -> None
+  | Some pool -> pool_reset ~now ~usage pool
+;;
+
+let reset_at ~now ~scope candidate =
+  match Runtime_candidate_backpressure.antigravity_pool candidate with
+  | None -> None
+  | Some pool -> pool_reset ~now ~usage:(Usage.state ~scope) pool
+;;
+
+let check_quota ~now (runtime : Runtime_instance.t) =
+  let scope = Runtime_instance.quota_scope_of_runtime runtime in
+  match reset_at ~now ~scope runtime.candidate_backpressure with
   | None -> Ok ()
   | Some release_at ->
     Error
       (Keeper_internal_error.core_error_of_masc_internal_error
-         (Provider_paths_waiting { runtime_id; release_at }))
-;;
-
-let check_quota ~now (runtime : Runtime_instance.t) =
-  match runtime.execution with
-  | Acp config ->
-    (match config.driver, config.oauth_source with
-     | Antigravity, Some _ ->
-       (match config.model, runtime.binding.antigravity_quota_pool with
-        | Keep_cli_default, _ | Explicit_model _, None -> Ok ()
-        | Explicit_model _, Some pool ->
-          check_pool ~now ~scope:(Runtime_instance.quota_scope_of_runtime runtime)
-            ~runtime_id:runtime.id pool)
-     | Antigravity, None
-     | (Kimi_code | Mistral_vibe | Muse_code | Grok_build), _ -> Ok ())
-  | Codex_app_server _ | Claude_code _ | Agent_core _ -> Ok ()
+         (Provider_paths_waiting { runtime_id = runtime.id; release_at }))
 ;;

@@ -936,6 +936,55 @@ Proof.
   intros Future Later Live. rewrite (W.future_reset lt _ _ _ Future).
   now apply W.release_extends.
 Qed.
+(** An observed account refusal can have a longer local fallback
+    than the reset stated for one model. The candidate stays deferred
+    for display, its provider hold ends at the stated time, and the
+    other candidates retain their original admission. *)
+Theorem local_rest_and_model_reset now stamp fallback usage reset :
+  lt now fallback = true -> lt now reset = true -> lt reset fallback = true ->
+  let scope := account now (Q.Active (Q.Observed stamp fallback usage)) in
+  let shown := L.ModelPool.project lt L.ModelPool.Display now scope (Some reset) in
+  let admission := L.ModelPool.project lt L.ModelPool.Admission now scope (Some reset) in
+  let sibling := L.ModelPool.project lt L.ModelPool.Admission now scope None in
+  shown = scope /\
+  L.Exact.scope_hold lt now admission = Some reset /\
+  L.Exact.scope_hold lt now sibling = None /\
+  L.ModelPool.next lt now (Some fallback) (Some reset) = Some reset.
+Proof.
+  intros Local Stated Before scope shown admission sibling.
+  unfold shown, admission, sibling, scope, account, Q.read.
+  simpl. rewrite Local. simpl.
+  unfold L.ModelPool.project, L.ModelPool.next, L.ModelPool.active,
+    L.Exact.scope_hold, L.scope_rest_at, L.earlier.
+  simpl. rewrite ?Local, ?Stated, ?Before. simpl.
+  rewrite ?Local, ?Stated, ?Before. repeat split.
+Qed.
+
+(** The same empty account at the beginning of a walk: the
+    selected model is held before an attempt, and the other slot
+    remains ready without waiting for a failed prompt. *)
+Theorem model_only_hold (rest : L.rate_limit T -> T) now reset :
+  lt now reset = true ->
+  let scope := account now Q.Clear in
+  let project := fun use => L.ModelPool.project lt use now scope in
+  let c := L.empty_cell T unit in
+  let selected := project L.ModelPool.Admission (Some reset) in
+  let shown := project L.ModelPool.Display (Some reset) in
+  let standing := L.runtime_standing T lt unit rest now L.no_account_facts shown c in
+  L.Exact.place lt rest now selected c = L.Exact.Held reset /\
+  L.Exact.place lt rest now (project L.ModelPool.Admission None) c = L.Exact.Ready /\
+  L.st_state T standing = L.Deferred /\
+  L.st_cause T standing = Some L.Cause_window /\
+  L.st_until T standing = Some (reset, L.By_provider).
+Proof.
+  intros Future scope project c selected shown standing.
+  unfold standing, selected, shown, project, scope, account.
+  unfold L.ModelPool.project, L.ModelPool.active. rewrite Future. simpl.
+  unfold L.Exact.place, L.Exact.stated, L.Exact.scope_hold, L.Exact.rate_hold,
+    L.runtime_standing, L.deferral, L.scope_rest_at, L.rate_rest_at.
+  unfold c. simpl. rewrite ?Future. repeat split.
+Qed.
+
 End Projection.
 
 (** Days since the response. A bound valid for a retry delay would let

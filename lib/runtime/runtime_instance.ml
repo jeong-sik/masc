@@ -437,6 +437,24 @@ let effective_media_capabilities (rt : t) : Llm_provider.Capabilities.media_capa
     ~execution:rt.execution
 ;;
 
+let candidate_binding (binding : binding) (execution : Runtime_execution.t) =
+  let open Runtime_candidate_backpressure in
+  match execution with
+  | Agent_core sealed ->
+    (match Runtime_account_access.api_binding_identity sealed with
+     | Ok identity -> Resolved_http_binding identity
+     | Error reason -> Http_binding_unavailable reason)
+  | Codex_app_server _ | Claude_code _ -> Official_client_binding
+  | Acp { driver; oauth_source; model; _ } ->
+    (match driver, oauth_source, model, binding.antigravity_quota_pool with
+     | Antigravity, Some _, Explicit_model _, Some pool -> Antigravity_pool_binding pool
+     | Antigravity, Some _, Explicit_model _, None
+     | Antigravity, Some _, Keep_cli_default, _
+     | Antigravity, None, _, _
+     | (Kimi_code | Mistral_vibe | Muse_code | Grok_build), _, _, _ ->
+       Official_client_binding)
+;;
+
 let materialize_binding_with
     ~materialize_execution
     ~construction
@@ -477,17 +495,8 @@ let materialize_binding_with
            ; binding = b
            ; execution
            ; credential_admission
-           ; candidate_backpressure = (
-               let binding = match execution with
-                 | Runtime_execution.Agent_core sealed ->
-                     (match Runtime_account_access.api_binding_identity sealed with
-                      | Ok binding -> Runtime_candidate_backpressure.Resolved_http_binding binding
-                      | Error reason -> Runtime_candidate_backpressure.Http_binding_unavailable reason)
-                 | Runtime_execution.Codex_app_server _
-                 | Runtime_execution.Claude_code _
-                 | Runtime_execution.Acp _ -> Runtime_candidate_backpressure.Official_client_binding
-               in
-               Runtime_candidate_backpressure.create_candidate ~binding)
+           ; candidate_backpressure =
+               Runtime_candidate_backpressure.create_candidate ~binding:(candidate_binding b execution)
            ; quota_scope
            ; has_catalog_model_row = selected.has_catalog_model_row
            ; media_capabilities

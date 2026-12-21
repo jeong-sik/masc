@@ -19,14 +19,22 @@ let law_walk_start = function
   | Fresh_walk_by recorder -> L.Fresh_walk_by recorder
   | Every_mark_demotes -> L.Every_mark_demotes
 
-let with_inputs decide ~now ~quota_scope_of ~candidate_backpressure_of candidate =
+let path_rest purpose ~now ~scope candidate =
+  let account = Window.standing_at ~now ~scope in
+  let reset = Runtime_acp_admission.reset_at ~now ~scope candidate in
+  L.ModelPool.project lt purpose now account reset
+
+let with_inputs purpose decide ~now ~quota_scope_of ~candidate_backpressure_of candidate =
+  let scope = quota_scope_of candidate in
+  let pressure = candidate_backpressure_of candidate in
   let rest =
-    match quota_scope_of candidate with
-    | None -> None
-    | Some scope -> Window.standing_at ~now ~scope
+    match scope, pressure with
+    | None, _ -> None
+    | Some scope, None -> Window.standing_at ~now ~scope
+    | Some scope, Some candidate -> path_rest purpose ~now ~scope candidate
   in
   let cell =
-    match candidate_backpressure_of candidate with
+    match pressure with
     | None -> L.empty_cell
     | Some candidate ->
       match Backpressure.candidate_backpressure ~now ~candidate with
@@ -54,15 +62,17 @@ let rate_end (limit : float L.rate_limit) =
 
 let path_release ~now ~scope ~candidate =
   let rate = Backpressure.rate_deadline ~now ~candidate ~rest_sec:rate_limit_rest_sec in
-  L.path_release lt (Window.standing_at ~now ~scope) rate
+  L.path_release lt (path_rest Display ~now ~scope candidate) rate
 
 let next_path_change ~now ~scope ~candidate =
   let limits = Backpressure.rate_limits ~now ~candidate in
   let quota = Option.map (fun r -> r.L.sr_until) (Window.standing_at ~now ~scope) in
+  let reset = Runtime_acp_admission.reset_at ~now ~scope candidate in
+  let first = L.ModelPool.next lt now quota reset in
   List.fold_left (fun next limit ->
     let cell = State.rate_cell (Some limit) in
     let expiry = Option.map fst (L.rate_rest_at lt rate_end now cell) in
-    L.earlier lt next expiry) quota limits
+    L.earlier lt next expiry) first limits
 
 let order ~now ~policy ~quota_scope_of ~candidate_backpressure_of candidates =
   let (Keeper_walk { start = walk; rest_sec }) = policy in
@@ -72,7 +82,7 @@ let order ~now ~policy ~quota_scope_of ~candidate_backpressure_of candidates =
     L.demotion_at lt Backpressure.same_recorder rate_end now law_walk rest cell
   in
   let demotion candidate =
-    with_inputs decide ~now ~quota_scope_of ~candidate_backpressure_of candidate
+    with_inputs Display decide ~now ~quota_scope_of ~candidate_backpressure_of candidate
   in
   L.CandidateOrder.order demotion candidates
 
@@ -89,10 +99,10 @@ type 'a exact_order =
   }
 
 (* The time the provider stated for [candidate] while it is still ahead at
-   [now]: its quota scope's stated reset, or the end of its own usable
-   Retry-After, whichever is later. A rest MASC chose states no time. *)
+   [now]: the latest stated reset of its account or model, or the
+   end of its own usable Retry-After, whichever is later. A rest MASC chose states no time. *)
 let stated_until ~now ~quota_scope_of ~candidate_backpressure_of candidate =
-  with_inputs (L.Exact.stated lt) ~now ~quota_scope_of ~candidate_backpressure_of candidate
+  with_inputs Admission (L.Exact.stated lt) ~now ~quota_scope_of ~candidate_backpressure_of candidate
 
 type 'a exact_split =
   { ready : 'a list
@@ -106,7 +116,7 @@ type 'a exact_split =
 let split_exact ~now ~quota_scope_of ~candidate_backpressure_of candidates =
   let place = L.Exact.place lt rate_end in
   let classify candidate =
-    with_inputs place ~now ~quota_scope_of ~candidate_backpressure_of candidate in
+    with_inputs Admission place ~now ~quota_scope_of ~candidate_backpressure_of candidate in
   let rec split ready resting held = function
     | [] -> { ready = List.rev ready; resting = List.rev resting; held = List.rev held }
     | c :: tail ->

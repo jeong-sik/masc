@@ -45,6 +45,7 @@ type candidate_binding =
   | Resolved_http_binding of Agent_core.Binding_identity.t
   | Http_binding_unavailable of string
   | Official_client_binding
+  | Antigravity_pool_binding of Runtime_schema.Antigravity_pool.t
 
 type answered =
   { started_at : float option
@@ -85,15 +86,30 @@ let create_candidate ~binding =
   { binding; observation = Atomic.make
       { backpressure = State.empty; waits = []; cleared_before = None; answered = None } }
 
+let antigravity_pool candidate =
+  match candidate.binding with
+  | Antigravity_pool_binding pool -> Some pool
+  | Resolved_http_binding _ | Http_binding_unavailable _ | Official_client_binding -> None
+
 let same_candidate_binding left right =
   match left.binding, right.binding with
   | Resolved_http_binding left, Resolved_http_binding right ->
-      Agent_core.Binding_identity.equal left right
+    Agent_core.Binding_identity.equal left right
   | Official_client_binding, Official_client_binding -> true
-  | Resolved_http_binding _, (Http_binding_unavailable _ | Official_client_binding)
-  | Http_binding_unavailable _,
-      (Resolved_http_binding _ | Http_binding_unavailable _ | Official_client_binding)
-  | Official_client_binding, (Resolved_http_binding _ | Http_binding_unavailable _) -> false
+  | Antigravity_pool_binding a, Antigravity_pool_binding b ->
+    Runtime_schema.Antigravity_pool.equal a b
+  | ( Resolved_http_binding _ | Http_binding_unavailable _ | Official_client_binding
+    | Antigravity_pool_binding _ ), _ -> false
+
+let preserve_observation ~previous ~current =
+  if same_candidate_binding previous current then previous
+  else
+    match previous.binding, current.binding with
+    | (Official_client_binding | Antigravity_pool_binding _),
+      (Official_client_binding | Antigravity_pool_binding _) ->
+      { current with observation = previous.observation }
+    | ( Resolved_http_binding _ | Http_binding_unavailable _ | Official_client_binding
+      | Antigravity_pool_binding _ ), _ -> current
 
 let rec update_candidate candidate transition =
   let current = Atomic.get candidate.observation in

@@ -48,6 +48,7 @@ type candidate_binding =
   | Resolved_http_binding of Agent_core.Binding_identity.t
   | Http_binding_unavailable of string
   | Official_client_binding
+  | Antigravity_pool_binding of Runtime_schema.Antigravity_pool.t
 (** HTTP identity construction failure retains its reason separately from a
     native official client, which has no HTTP identity by design. *)
 
@@ -60,12 +61,18 @@ val create_candidate : binding:candidate_binding -> candidate
     not introduce a dispatch gate, but cannot prove continuity on reload. *)
 
 val same_candidate_binding : candidate -> candidate -> bool
-(** Compare only frozen authoritative identities. An HTTP identity that could
-    not be built never establishes equality. An official client has no HTTP
-    identity: its dispatch is built from the provider and model alone, so two
-    official-client candidates are the same binding here and the caller's
-    provider, model and binding equality decides. Used at catalog publication
-    to preserve unchanged rows. *)
+(** Equality includes the candidate's frozen model pool. Unresolved HTTP
+    identities never establish continuity. Official-client dispatch also
+    depends on the caller's provider, account, model and binding checks. *)
+
+val antigravity_pool : candidate -> Runtime_schema.Antigravity_pool.t option
+(** The declared pool of an explicit model on an authenticated Antigravity
+    host. All other candidates lack this source of model-specific limits. *)
+
+val preserve_observation : previous:candidate -> current:candidate -> candidate
+(** Called only after the catalog checks that the dispatch target and
+    account match. Keep real host observations across model pool edits,
+    while each attempt retains the pool it was assigned. *)
 
 val note_rate_limit : candidate:candidate -> retry_after:float option -> unit
 (** Record coarse HTTP/Provider rate-limit evidence for this attempted runtime

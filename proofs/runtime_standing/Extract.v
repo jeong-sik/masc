@@ -45,4 +45,5 @@ Extraction "runtime_standing_laws.ml"
   Publication.quota_deadline
   Publication.eligible Publication.extend Publication.latest Publication.release Publication.floor_released
   Waits.add Waits.active Waits.clear Waits.project Waits.display
-  Exact.stated Exact.place Exact.all_resting.
+  Exact.stated Exact.place Exact.all_resting
+  ModelPool.project ModelPool.next.

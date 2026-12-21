@@ -1687,3 +1687,92 @@ Proof.
 Qed.
 
 End Exact.
+
+(** A dated limit on one model restricts that candidate. Its account
+    and every sibling keep the original account observation. The path
+    waits for the last rest. A dispatch barrier must also retain an
+    earlier provider deadline when a local rest would hide it. *)
+Module ModelPool.
+Inductive purpose := Display | Admission.
+
+Section Projection.
+Context {T : Type} (lt : T -> T -> bool).
+
+Definition active (now : T) (reset : option T) :=
+  match reset with
+  | Some t => if lt now t then reset else None
+  | None => None
+  end.
+
+Definition project (use : purpose) (now : T) (account : option (scope_rest T))
+    (reset : option T) :=
+  match active now reset with
+  | None => account
+  | Some t =>
+      let keep :=
+        match scope_rest_at T lt now account with
+        | Some r =>
+            match use, sr_by T r with
+            | Admission, By_masc => false
+            | _, _ => lt t (sr_until T r)
+            end
+        | None => false
+        end in
+      if keep then account else Some (Build_scope_rest T t By_provider Scope_window)
+  end.
+
+Theorem elapsed use now account t :
+  lt now t = false -> project use now account (Some t) = account.
+Proof. intros E. unfold project, active. now rewrite E. Qed.
+
+Theorem visible now account reset :
+  option_map (sr_until T) (scope_rest_at T lt now (project Display now account reset))
+  = Publication.extend lt
+      (option_map (sr_until T) (scope_rest_at T lt now account))
+      (active now reset).
+Proof.
+  destruct reset as [t|], account as [[u owner why]|];
+    unfold project, active, scope_rest_at, Publication.extend; simpl;
+    repeat match goal with
+    | |- context [if ?b then _ else _] => destruct b eqn:?; simpl
+    end; simpl in *; congruence.
+Qed.
+
+Theorem provider_hold now account reset :
+  Exact.scope_hold lt now (project Admission now account reset)
+  = Publication.extend lt (Exact.scope_hold lt now account) (active now reset).
+Proof.
+  destruct reset as [t|], account as [[u [|] why]|];
+    unfold project, active, Exact.scope_hold, scope_rest_at, Publication.extend; simpl;
+    repeat match goal with
+    | |- context [if ?b then _ else _] => destruct b eqn:?; simpl
+    end; simpl in *; congruence.
+Qed.
+
+Theorem callable {R : Type} (rest : rate_limit T -> T) now account reset (c : cell T R) :
+  let placement := Exact.place lt rest now (project Admission now account reset) c in
+  (placement = Exact.Ready \/ placement = Exact.Resting) <->
+  Exact.scope_hold lt now account = None /\ active now reset = None /\
+  Exact.rate_hold lt now c = None.
+Proof.
+  cbn zeta. rewrite Exact.callable_iff, provider_hold. unfold Publication.extend.
+  destruct (Exact.scope_hold lt now account), (active now reset); simpl;
+    try destruct (lt t0 t); intuition discriminate.
+Qed.
+
+Definition next (now : T) (previous reset : option T) :=
+  earlier T lt previous (active now reset).
+
+Hypothesis trans : forall a b c, lt a b = true -> lt b c = true -> lt a c = true.
+Hypothesis cotrans : forall a b c, lt a c = true -> lt a b = true \/ lt b c = true.
+
+Theorem before_next now previous reset t :
+  (match next now previous reset with Some n => lt t n = true | None => True end) ->
+  (forall x, previous = Some x -> lt t x = true) /\
+  (forall y, active now reset = Some y -> lt t y = true).
+Proof.
+  unfold next. apply earlier_bounds; assumption.
+Qed.
+
+End Projection.
+End ModelPool.

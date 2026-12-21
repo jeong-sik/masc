@@ -2776,6 +2776,98 @@ let test_model_group_preflight () =
   | _ -> fail "an unsent turn became a provider error"
 ;;
 
+let test_pool_changes_the_selected_path () =
+  let module Candidate = Runtime_candidate_standing in
+  let module Standing = Runtime_standing_laws in
+  let fixture = Masc_test_deps.antigravity_oauth_fixture in
+  with_temp_file ~suffix:".json" (fixture "usage-pool-path") @@ fun oauth_file ->
+  with_temp_file ~suffix:".json" (fixture "usage-pool-path-other") @@ fun other_file ->
+  let toml = acp_catalog ~oauth_file ~other_file ~pool:"3p" in
+  with_runtimes ~toml @@ fun () ->
+  let selected = require_runtime "usage_pool.opus" in
+  let sibling = require_runtime "usage_pool.neon" in
+  let scope = Runtime_instance.quota_scope_of_runtime selected in
+  let candidate = selected.candidate_backpressure in
+  let now = room_now and reset = 1790581227. in
+  let observe observed_at body =
+    let report = decode_ok (Usage.decode_antigravity_usage (Yojson.Safe.from_string body)) in
+    Usage.record ~scope ~observed_at report
+  in
+  let scope_of rt = Some (Runtime_instance.quota_scope_of_runtime rt) in
+  let pressure_of (rt : Runtime_instance.t) = Some rt.candidate_backpressure in
+  let stated now =
+    Candidate.stated_until ~now ~quota_scope_of:scope_of ~candidate_backpressure_of:pressure_of
+  in
+  let rest_sec = Keeper_turn_driver.rate_limit_rest_sec in
+  let order now =
+    let policy = Candidate.Keeper_walk { start = Every_mark_demotes; rest_sec } in
+    Candidate.order ~now ~policy ~quota_scope_of:scope_of ~candidate_backpressure_of:pressure_of
+      [ selected; sibling; selected ]
+    |> List.map (fun (rt : Runtime_instance.t) -> rt.id)
+  in
+  let view now rt = Runtime_resolved_view.runtime_of ~now rt in
+  observe now antigravity_usage_response;
+  check bool "the preflight refuses the spent model" true
+    (Result.is_error (Runtime_acp_admission.check_quota ~now selected));
+  check (option (float 0.)) "model hold before the first attempt" (Some reset)
+    (stated now selected);
+  check (option (float 0.)) "another pool still serves" None (stated now sibling);
+  check (list string) "promote the usable sibling and keep every occurrence"
+    [ sibling.id; selected.id; selected.id ] (order now);
+  let split =
+    Candidate.split_exact ~now ~quota_scope_of:scope_of ~candidate_backpressure_of:pressure_of
+      [ selected; sibling ]
+  in
+  check bool "Exact holds only the constrained model" true
+    (match split.ready, split.resting, split.held with
+     | [ ready ], [], [ held, until ] -> ready == sibling && held == selected && until = reset
+     | _ -> false);
+  let row = view now selected in
+  check bool "the model's wait is visible without resting the whole account" true
+    (row.quota_rest = None && row.standing.st_state = Standing.Deferred
+     && row.standing.st_cause = Some Cause_window
+     && row.standing.st_until = Some (reset, By_provider));
+  check bool "no derived hold on sibling" true ((view now sibling).standing.st_until = None);
+  check (option (float 0.)) "expiry triggers a new read" (Some reset)
+    (Runtime_standing.next_change ~now ~rest_sec ~scope candidate);
+  check bool "release time comes from the model" true
+    (Candidate.path_release ~now ~scope ~candidate = Some (reset, By_provider));
+  check (option (float 0.)) "exact provider boundary" None (stated reset selected);
+  check (list string) "declaration order returns at the boundary"
+    [ selected.id; sibling.id; selected.id ] (order reset);
+  let reading = Runtime_standing.reader ~now ~rest_sec in
+  let read candidate = reading ~key_missing:false ~scope candidate in
+  ignore (read sibling.candidate_backpressure);
+  let cleared = antigravity_answer [ {|{"id":"3p-weekly","window":"weekly","remaining_fraction":1}|} ] in
+  observe (now +. 1.) cleared;
+  check bool "one response retains the usage snapshot of the first sibling" true
+    ((read candidate).standing.st_until = Some (reset, By_provider));
+  check (option (float 0.)) "fresh usage releases the model before the old deadline"
+    None (stated (now +. 1.) selected);
+  check bool "the derived wait did not become a candidate refusal" true
+    ((view (now +. 1.) selected).standing.st_until = None);
+  (* A later local backoff sets the displayed rest, but cannot erase an
+     earlier stated model hold or turn a local estimate into an Exact gate. *)
+  let at = Float.pred reset in
+  observe at antigravity_usage_response;
+  Runtime_quota_window.note_observed_exhausted_at ~now:at ~scope ~source:Payment_refused;
+  let local =
+    match Runtime_quota_window.standing_at ~now:at ~scope with
+    | Some { sr_by = By_masc; sr_until; _ } when sr_until > reset -> sr_until
+    | Some _ | None -> fail "missing account observation"
+  in
+  check (option (float 0.)) "the provider still holds just this model" (Some reset)
+    (stated at selected);
+  check (option (float 0.)) "local estimate does not gate a sibling" None (stated at sibling);
+  check bool "last rest wins for the displayed path" true
+    ((view at selected).standing.st_until = Some (local, By_masc)
+     && Candidate.path_release ~now:at ~scope ~candidate = Some (local, By_masc));
+  check (option (float 0.)) "first change includes the earlier model reset"
+    (Some reset) (Candidate.next_path_change ~now:at ~scope ~candidate);
+  check (option (float 0.)) "the local estimate alone no longer forbids dispatch"
+    None (stated reset selected)
+;;
+
 let test_acp_pool_declaration () =
   let declarations ?(driver = "antigravity") ?(model = "gemini-4-neon-medium")
       ?(second = "") first =
@@ -3046,6 +3138,7 @@ driver = "antigravity"
 command = "/usr/bin/true"|})
         ; test_case "a new group reading supersedes a preflight wait" `Quick
             test_model_group_preflight
+        ; test_case "pool changes the selected path" `Quick test_pool_changes_the_selected_path
         ; test_case "ACP quota pool declarations" `Quick test_acp_pool_declaration
         ; test_case "ACP refuses only the spent model group" `Quick test_acp_model_admission
         ; test_case "model groups survive restart" `Quick test_antigravity_history_groups

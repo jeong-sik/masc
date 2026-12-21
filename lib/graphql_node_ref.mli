@@ -16,6 +16,7 @@ type node_type =
   | Goal_verification_review_run_node
   | Keeper_tool_approval_node
   | Wiki_page_node
+  | Board_post_node
   | Board_sub_board_node
 [@@deriving enumerate]
 
@@ -42,7 +43,9 @@ module Keeper_group_ref : sig
 end
 
 (** One Board object that implements [Node]. *)
-type board = Sub_board of Board_types.Sub_board_id.t
+type board =
+  | Post of Board_types.Post_id.t
+  | Sub_board of Board_types.Sub_board_id.t
 
 (** One object that implements [Node]: its type and its domain id.
     [node(id:)] matches on this type, so a new constructor needs its refetch
@@ -72,10 +75,10 @@ val decode : string -> node_ref option
     is everything after that [':']: it may hold [':'] and ['/'], and nothing in
     it is unescaped. An empty field is refused. A [KeeperGroup] field is
     ["ungrouped"] or ["named:<name>"] with a non-empty name; any other field
-    is refused. A [BoardSubBoard] field is an id
-    {!Board_types.Sub_board_id.of_string} accepts. An id whose Base64 is not
-    the one {!encode} writes, such as unused padding bits that are set, is
-    refused. *)
+    is refused. The field of a Board object is an id the parser of its type
+    accepts ({!Board_types.Post_id}, {!Board_types.Sub_board_id}). An id whose
+    Base64 is not the one {!encode} writes, such as unused padding bits that
+    are set, is refused. *)
 
 (** What a Node type's [load] answers for one domain id, after the type's
     [authorize] admitted the caller. [node(id:)] answers [Found] with the
@@ -87,7 +90,9 @@ val decode : string -> node_ref option
     - A Task in the archive is [Found]. [tasks] reads only the backlog and
       leaves it out; [taskInspection] finds it.
     - A WikiPage whose file cannot be read is [Failed]. [wikiPages] reads the
-      wiki index, which holds only readable pages, and answers [null]. *)
+      wiki index, which holds only readable pages, and answers [null].
+    - A BoardPost whose comments cannot be read is [Found]. [boardPost] gives
+      the thread with the post, so it answers [BoardPostUnavailable]. *)
 type 'a loaded =
   | Found of 'a  (** The object the id names. *)
   | Hidden

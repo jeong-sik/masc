@@ -218,7 +218,8 @@ type BoardHearth {
   count: Int!
 }
 
-type BoardPost {
+type BoardPost implements Node {
+  id: ID!
   postId: String!
   author: String!
   authorKarma: Int!

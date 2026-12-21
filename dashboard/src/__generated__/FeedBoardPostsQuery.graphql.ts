@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<7d503112cab2b4938fa037ac1dbc08c8>>
+ * @generated SignedSource<<e78d595e0fdb7cb19e3db5852967d36d>>
  * @lightSyntaxTransform
  */
 
@@ -31,105 +31,112 @@ export type FeedBoardPostsQuery = {
 const node: ConcreteRequest = (function(){
 var v0 = [
   {
-    "alias": null,
-    "args": [
-      {
-        "kind": "Literal",
-        "name": "excludeSystem",
-        "value": true
-      },
-      {
-        "kind": "Literal",
-        "name": "limit",
-        "value": 50
-      },
-      {
-        "kind": "Literal",
-        "name": "signalOnly",
-        "value": true
-      },
-      {
-        "kind": "Literal",
-        "name": "sortBy",
-        "value": "RECENT"
-      }
-    ],
-    "concreteType": "BoardPostsPage",
-    "kind": "LinkedField",
-    "name": "boardPosts",
-    "plural": false,
-    "selections": [
-      {
-        "alias": null,
-        "args": null,
-        "concreteType": "BoardPost",
-        "kind": "LinkedField",
-        "name": "posts",
-        "plural": true,
-        "selections": [
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "postId",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "title",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "body",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "author",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "replyCount",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "createdAtIso",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "postKind",
-            "storageKey": null
-          }
-        ],
-        "storageKey": null
-      }
-    ],
-    "storageKey": "boardPosts(excludeSystem:true,limit:50,signalOnly:true,sortBy:\"RECENT\")"
+    "kind": "Literal",
+    "name": "excludeSystem",
+    "value": true
+  },
+  {
+    "kind": "Literal",
+    "name": "limit",
+    "value": 50
+  },
+  {
+    "kind": "Literal",
+    "name": "signalOnly",
+    "value": true
+  },
+  {
+    "kind": "Literal",
+    "name": "sortBy",
+    "value": "RECENT"
   }
-];
+],
+v1 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "postId",
+  "storageKey": null
+},
+v2 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "title",
+  "storageKey": null
+},
+v3 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "body",
+  "storageKey": null
+},
+v4 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "author",
+  "storageKey": null
+},
+v5 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "replyCount",
+  "storageKey": null
+},
+v6 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "createdAtIso",
+  "storageKey": null
+},
+v7 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "postKind",
+  "storageKey": null
+};
 return {
   "fragment": {
     "argumentDefinitions": [],
     "kind": "Fragment",
     "metadata": null,
     "name": "FeedBoardPostsQuery",
-    "selections": (v0/*:: as any*/),
+    "selections": [
+      {
+        "alias": null,
+        "args": (v0/*:: as any*/),
+        "concreteType": "BoardPostsPage",
+        "kind": "LinkedField",
+        "name": "boardPosts",
+        "plural": false,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "BoardPost",
+            "kind": "LinkedField",
+            "name": "posts",
+            "plural": true,
+            "selections": [
+              (v1/*:: as any*/),
+              (v2/*:: as any*/),
+              (v3/*:: as any*/),
+              (v4/*:: as any*/),
+              (v5/*:: as any*/),
+              (v6/*:: as any*/),
+              (v7/*:: as any*/)
+            ],
+            "storageKey": null
+          }
+        ],
+        "storageKey": "boardPosts(excludeSystem:true,limit:50,signalOnly:true,sortBy:\"RECENT\")"
+      }
+    ],
     "type": "Query",
     "abstractKey": null
   },
@@ -138,15 +145,52 @@ return {
     "argumentDefinitions": [],
     "kind": "Operation",
     "name": "FeedBoardPostsQuery",
-    "selections": (v0/*:: as any*/)
+    "selections": [
+      {
+        "alias": null,
+        "args": (v0/*:: as any*/),
+        "concreteType": "BoardPostsPage",
+        "kind": "LinkedField",
+        "name": "boardPosts",
+        "plural": false,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "BoardPost",
+            "kind": "LinkedField",
+            "name": "posts",
+            "plural": true,
+            "selections": [
+              (v1/*:: as any*/),
+              (v2/*:: as any*/),
+              (v3/*:: as any*/),
+              (v4/*:: as any*/),
+              (v5/*:: as any*/),
+              (v6/*:: as any*/),
+              (v7/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "id",
+                "storageKey": null
+              }
+            ],
+            "storageKey": null
+          }
+        ],
+        "storageKey": "boardPosts(excludeSystem:true,limit:50,signalOnly:true,sortBy:\"RECENT\")"
+      }
+    ]
   },
   "params": {
-    "cacheID": "cdb8a4c85b94682f02e19f0d28d07838",
+    "cacheID": "550c8d8993db132db2adf3718a2d39ea",
     "id": null,
     "metadata": {},
     "name": "FeedBoardPostsQuery",
     "operationKind": "query",
-    "text": "query FeedBoardPostsQuery {\n  boardPosts(sortBy: RECENT, limit: 50, signalOnly: true, excludeSystem: true) {\n    posts {\n      postId\n      title\n      body\n      author\n      replyCount\n      createdAtIso\n      postKind\n    }\n  }\n}\n"
+    "text": "query FeedBoardPostsQuery {\n  boardPosts(sortBy: RECENT, limit: 50, signalOnly: true, excludeSystem: true) {\n    posts {\n      postId\n      title\n      body\n      author\n      replyCount\n      createdAtIso\n      postKind\n      id\n    }\n  }\n}\n"
   }
 };
 })();

@@ -4,12 +4,15 @@
 
 open Masc
 
-let sub_board_id text =
-  match Board_types.Sub_board_id.of_string text with
+let board_id of_string text =
+  match of_string text with
   | Ok id -> id
   | Error error ->
-      Alcotest.failf "fixture sub-board id %S: %s" text
+      Alcotest.failf "fixture Board id %S: %s" text
         (Board_types.show_board_error error)
+
+let post_id = board_id Board_types.Post_id.of_string
+let sub_board_id = board_id Board_types.Sub_board_id.of_string
 
 let describe (node_ref : Graphql_node_ref.node_ref) =
   let open Graphql_node_ref in
@@ -23,6 +26,7 @@ let describe (node_ref : Graphql_node_ref.node_ref) =
     | Keeper_tool_approval id
     | Wiki_page id -> id
     | Keeper_group group -> Keeper_group_ref.to_field group
+    | Board (Post id) -> Board_types.Post_id.to_string id
     | Board (Sub_board id) -> Board_types.Sub_board_id.to_string id
   in
   Printf.sprintf "%s %S" (type_name (type_of_ref node_ref)) field
@@ -45,6 +49,7 @@ let written_ids : (Graphql_node_ref.node_ref * string) list =
       , "GoalVerificationReviewRun:run-1" )
     ; (Keeper_tool_approval "approval-1", "KeeperToolApproval:approval-1")
     ; (Wiki_page "home", "WikiPage:home")
+    ; (Board (Post (post_id "p-1")), "BoardPost:p-1")
     ; (Board (Sub_board (sub_board_id "sb-1")), "BoardSubBoard:sb-1")
     ]
 
@@ -102,8 +107,12 @@ let test_decode_reads_back_every_constructor () =
             ; Wiki_page value
             ])
         values
-    @ List.map
-        (fun value -> Graphql_node_ref.(Board (Sub_board (sub_board_id value))))
+    @ List.concat_map
+        (fun value ->
+          Graphql_node_ref.
+            [ Board (Post (post_id value))
+            ; Board (Sub_board (sub_board_id value))
+            ])
         [ "plain"; "a-b_C"; String.make 64 'a' ]
   in
   List.iter
@@ -150,6 +159,9 @@ let test_decode_refuses_other_text () =
       , Base64.encode_string "KeeperGroup:other" )
     ; ( "KeeperGroup tag without its colon"
       , Base64.encode_string "KeeperGroup:named" )
+    ; ("BoardPost with a slash", Base64.encode_string "BoardPost:a/b")
+    ; ( "BoardPost with a space after the id"
+      , Base64.encode_string "BoardPost:p-1 " )
     ; ("BoardSubBoard with an empty id", Base64.encode_string "BoardSubBoard:")
     ; ("BoardSubBoard with a slash", Base64.encode_string "BoardSubBoard:a/b")
     ; ( "BoardSubBoard with a space before the id"

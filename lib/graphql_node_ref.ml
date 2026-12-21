@@ -7,6 +7,7 @@ type node_type =
   | Goal_verification_review_run_node
   | Keeper_tool_approval_node
   | Wiki_page_node
+  | Board_post_node
   | Board_sub_board_node
 [@@deriving enumerate]
 
@@ -19,6 +20,7 @@ let type_name = function
   | Goal_verification_review_run_node -> "GoalVerificationReviewRun"
   | Keeper_tool_approval_node -> "KeeperToolApproval"
   | Wiki_page_node -> "WikiPage"
+  | Board_post_node -> "BoardPost"
   | Board_sub_board_node -> "BoardSubBoard"
 
 module Keeper_group_ref = struct
@@ -47,7 +49,9 @@ module Keeper_group_ref = struct
     else None
 end
 
-type board = Sub_board of Board_types.Sub_board_id.t
+type board =
+  | Post of Board_types.Post_id.t
+  | Sub_board of Board_types.Sub_board_id.t
 
 type node_ref =
   | Goal of string
@@ -69,6 +73,7 @@ let type_of_ref = function
   | Goal_verification_review_run _ -> Goal_verification_review_run_node
   | Keeper_tool_approval _ -> Keeper_tool_approval_node
   | Wiki_page _ -> Wiki_page_node
+  | Board (Post _) -> Board_post_node
   | Board (Sub_board _) -> Board_sub_board_node
 
 let field_of_ref = function
@@ -80,6 +85,7 @@ let field_of_ref = function
   | Keeper_tool_approval id
   | Wiki_page id -> id
   | Keeper_group group -> Keeper_group_ref.to_field group
+  | Board (Post id) -> Board_types.Post_id.to_string id
   | Board (Sub_board id) -> Board_types.Sub_board_id.to_string id
 
 let separator = ':'
@@ -103,6 +109,9 @@ let ref_of_field node_type field =
       Some (Goal_verification_review_run field)
   | Keeper_tool_approval_node -> Some (Keeper_tool_approval field)
   | Wiki_page_node -> Some (Wiki_page field)
+  | Board_post_node ->
+      Option.map (fun id -> Board (Post id))
+        (Result.to_option (Board_types.Post_id.of_string field))
   | Board_sub_board_node ->
       Option.map (fun id -> Board (Sub_board id))
         (Result.to_option (Board_types.Sub_board_id.of_string field))

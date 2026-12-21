@@ -2,7 +2,7 @@
     - [Query.boardSubBoards]
     - [Query.boardPost]
     - [Query.boardPosts]
-    - [Node] resolution for [BoardSubBoard]
+    - [Node] resolution for [BoardPost] and [BoardSubBoard]
 
     Every read enforces {!Masc_board_handlers.Board_access.reader} visibility
     (including [Direct] post privacy) and requires an authorized active human
@@ -17,10 +17,21 @@ type authorized = {
           project [currentVote] and per-emoji [reacted] flags. *)
 }
 
+type post_row
+(** One post with what the caller's vote, reactions and place in a succession
+    chain add to it. *)
+
 type 'ctx bundle = {
   query_fields : ('ctx, unit) Gql_field_error.Schema.field list;
+  post_typ : ('ctx, post_row option) Gql_field_error.Schema.typ;
   sub_board_typ : ('ctx, Board.sub_board option) Gql_field_error.Schema.typ;
 }
+
+val load_post :
+  authorized -> Board_types.Post_id.t -> post_row Graphql_node_ref.loaded
+(** The post [boardPost] gives for this id and reader, without its comments.
+    [Hidden] when there is no such post or it is a [Direct] post the reader
+    cannot see. [Failed] when the stored posts could not all be read. *)
 
 val load_sub_board :
   authorized ->

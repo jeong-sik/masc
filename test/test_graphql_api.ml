@@ -6740,6 +6740,8 @@ let test_node_answers_like_its_root () =
         "{ keeperToolApprovals { __typename } }"
     | Graphql_node_ref.Wiki_page_node ->
         {|{ wikiPages(slugs: ["no-such-page"]) { __typename } }|}
+    | Graphql_node_ref.Board_post_node ->
+        {|{ boardPost(id: "p-no-such-post") { __typename } }|}
     | Graphql_node_ref.Board_sub_board_node ->
         "{ boardSubBoards { __typename } }"
   in
@@ -6759,6 +6761,10 @@ let test_node_answers_like_its_root () =
         Graphql_node_ref.Keeper_tool_approval "no-such-approval"
     | Graphql_node_ref.Wiki_page_node ->
         Graphql_node_ref.Wiki_page "no-such-page"
+    | Graphql_node_ref.Board_post_node ->
+        Graphql_node_ref.Board
+          (Graphql_node_ref.Post
+             (board_id_or_fail (Masc.Board.Post_id.of_string "p-no-such-post")))
     | Graphql_node_ref.Board_sub_board_node ->
         Graphql_node_ref.Board
           (Graphql_node_ref.Sub_board

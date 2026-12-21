@@ -1027,11 +1027,15 @@ let same_https_origin a b =
     b
 ;;
 
+let rec trim_trailing_slashes path =
+  if String.ends_with ~suffix:"/" path
+  then trim_trailing_slashes (String.sub path 0 (String.length path - 1))
+  else path
+;;
+
 let base_url_path base_url =
-  match Uri.path (Uri.of_string (String.trim base_url)) with
-  | "" | "/" -> None
-  | path when String.ends_with ~suffix:"/" path ->
-    Some (String.sub path 0 (String.length path - 1))
+  match trim_trailing_slashes (Uri.path (Uri.of_string (String.trim base_url))) with
+  | "" -> None
   | path -> Some path
 ;;
 
@@ -1058,17 +1062,30 @@ let catalog_image_default ~catalog (row : Llm_provider.Model_catalog.provider_en
     (match Model_identifiers.Model_id.of_string raw with
      | Error _ -> None
      | Ok model_id ->
-       (match Model_catalog.lookup_for_provider catalog ~provider_name:row.id ~model_id with
-        | Some
-            { Model_catalog.task = Some Capability_vocab.Image_generation
-            ; image_output = Some contract
-            ; _
-            } -> Some (raw, contract)
-        | Some _ | None -> None))
+       (match Model_catalog.lookup_model_for_provider_entry catalog ~provider:row ~model_id with
+        | None -> None
+        | Some entry ->
+          (match entry.Model_catalog.task with
+           | Some Capability_vocab.Image_generation ->
+             Option.map (fun contract -> raw, contract) entry.image_output
+           | Some
+               ( Capability_vocab.Transcription
+               | Capability_vocab.Speech
+               | Capability_vocab.Video_generation )
+           | None -> None)))
+;;
+
+(* A sibling request keeps the runtime's wire kind and auth headers, so a row
+   is reachable only over a kind it declares. The Z.AI image rows declare both
+   glm and openai_compat; an Anthropic-wire endpoint on the same host is not a
+   way to that row. *)
+let row_serves_kind (row : Llm_provider.Model_catalog.provider_entry) kind =
+  List.mem kind (row.kind :: row.identity_kinds)
 ;;
 
 (* Image siblings come from catalog data: every catalog provider row on the
-   runtime's HTTPS origin whose default model is an image-generation model.
+   runtime's HTTPS origin, reachable over the runtime's wire kind, whose
+   default model is an image-generation model.
    The request keeps the runtime's own base URL and credentials; only the model,
    provider identity and, for an images endpoint, the request path change. *)
 let derived_sibling_image_targets_of_runtime (rt : Runtime_instance.t)
@@ -1088,7 +1105,8 @@ let derived_sibling_image_targets_of_runtime (rt : Runtime_instance.t)
       | Some _, Some catalog ->
         Llm_provider.Model_catalog.provider_entries catalog
         |> List.filter (fun (row : Llm_provider.Model_catalog.provider_entry) ->
-             same_https_origin origin (https_origin row.base_url))
+             same_https_origin origin (https_origin row.base_url)
+             && row_serves_kind row cfg.kind)
         |> List.filter_map (fun (row : Llm_provider.Model_catalog.provider_entry) ->
              Option.bind (catalog_image_default ~catalog row) (fun (model_id, contract) ->
                let label = rt.provider.id ^ "." ^ model_id in
@@ -1105,12 +1123,14 @@ let derived_sibling_image_targets_of_runtime (rt : Runtime_instance.t)
                       })
                | ( Llm_provider.Capabilities.In_turn_gemini_modalities
                  | Llm_provider.Capabilities.In_turn_openai_responses_tool
-                 | Llm_provider.Capabilities.In_turn_openai_chat_modalities
-                 | Llm_provider.Capabilities.In_turn_codex_item
-                 | Llm_provider.Capabilities.In_turn_acp_chunk ) as contract ->
+                 | Llm_provider.Capabilities.In_turn_openai_chat_modalities ) as contract ->
                  Some
                    (Derived_sibling_in_turn
                       { source_runtime = rt; model_id; provider_id = row.id; contract; label })
+               (* A sibling is an HTTP Agent Core request; the Codex and ACP
+                  contracts live inside those hosts and cannot be borrowed. *)
+               | Llm_provider.Capabilities.In_turn_codex_item
+               | Llm_provider.Capabilities.In_turn_acp_chunk
                | Llm_provider.Capabilities.No_image_output -> None)))
   | Runtime_execution.Codex_app_server _
   | Runtime_execution.Claude_code _
@@ -1148,7 +1168,7 @@ let image_generator_candidates_of
         | Some t -> [ t ]
         | None -> derived_sibling_image_targets_of_runtime rt)
      | None ->
-       (* Also match a derived sibling label such as "openai.gpt-image-2.6-sunburst". *)
+       (* Also match a derived sibling label: "<provider id>.<catalog image model>". *)
        runtimes
        |> List.concat_map derived_sibling_image_targets_of_runtime
        |> List.filter (fun t -> String.equal (image_generator_target_label t) req_id)

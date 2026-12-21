@@ -1405,16 +1405,16 @@ supports-image-input = true
   check bool "xyz.ai does NOT derive Z.AI sibling" false
     (List.exists (fun l -> String_util.contains_substring l "xyz_ai") labels)
 
-(* Image siblings are catalog data: the provider row on the runtime's HTTPS
-   origin names the model, and the final request URL keeps the API version
-   even when the runtime endpoint is a bare origin. *)
+(* Image siblings are catalog data: a provider row on the runtime's HTTPS
+   origin, reachable over the runtime's wire kind, names the model. The URL is
+   the one the sibling request sends, so a bare-origin endpoint keeps its API
+   version and an endpoint of another wire on the same host gets nothing. *)
 let test_image_siblings_come_from_the_catalog () =
-  let credentials name =
-    Printf.sprintf "[providers.%s.credentials]\ntype = \"inline\"\nvalue = \"fixture-%s-key\"\n" name name
-  in
   let provider name protocol endpoint =
-    Printf.sprintf "[providers.%s]\nprotocol = %S\nendpoint = %S\n%s\n" name protocol endpoint
-      (credentials name)
+    Printf.sprintf
+      "[providers.%s]\nprotocol = %S\nendpoint = %S\n\
+       [providers.%s.credentials]\ntype = \"inline\"\nvalue = \"fixture-%s-key\"\n\n"
+      name protocol endpoint name name
   in
   let toml =
     String.concat ""
@@ -1422,8 +1422,14 @@ let test_image_siblings_come_from_the_catalog () =
       ; provider "openai_bare" "openai-compatible-http" "https://api.openai.com"
       ; provider "openai_v1" "openai-compatible-http" "https://api.openai.com/v1"
       ; provider "openai_other_port" "openai-compatible-http" "https://api.openai.com:8443/v1"
+      ; provider "zai_coding" "openai-compatible-http" "https://api.z.ai/api/coding/paas/v4"
       ; provider "zai_cn" "openai-compatible-http" "https://open.bigmodel.cn/api/paas/v4"
+      ; provider "zai_anthropic" "messages-http" "https://api.z.ai/api/anthropic"
       ; provider "gemini" "gemini-http" "https://generativelanguage.googleapis.com/v1beta"
+      ; provider
+          "gemini_openai"
+          "openai-compatible-http"
+          "https://generativelanguage.googleapis.com/v1beta/openai"
       ; {|[models.chat]
 api-name = "gpt-4o"
 max-context = 128000
@@ -1435,8 +1441,11 @@ max-context = 1000000
 [openai_bare.chat]
 [openai_v1.chat]
 [openai_other_port.chat]
+[zai_coding.chat]
 [zai_cn.chat]
+[zai_anthropic.chat]
 [gemini.flash]
+[gemini_openai.flash]
 |}
       ]
   in
@@ -1452,24 +1461,32 @@ max-context = 1000000
     List.find_map
       (function
         | Runtime_agent.Derived_sibling_images_endpoint
-            { label = found; source_runtime; request_path; dialect; _ }
+            { label = found; source_runtime; model_id; provider_id; request_path; dialect }
           when String.equal found label ->
-          let base_url =
-            match source_runtime.Runtime_instance.execution with
-            | Runtime_execution.Agent_core sealed ->
-              (Runtime_account_access.api_declaration sealed).base_url
-            | Runtime_execution.Codex_app_server _
-            | Runtime_execution.Claude_code _
-            | Runtime_execution.Acp _ -> ""
-          in
-          Some
-            ( Uri.path (Uri.of_string (base_url ^ request_path))
-            , Llm_provider.Capability_vocab.images_api_dialect_to_string dialect )
+          (match source_runtime.Runtime_instance.execution with
+           | Runtime_execution.Agent_core sealed ->
+             let config =
+               Keeper_generate_image.sibling_provider_config
+                 (Runtime_account_access.api_declaration sealed)
+                 ~model_id
+                 ~provider_id
+                 ~request_path
+                 ()
+             in
+             Some
+               ( Uri.path (Uri.of_string (Llm_provider.Image_gen.request_url ~dialect ~config))
+               , Llm_provider.Capability_vocab.images_api_dialect_to_string dialect )
+           | Runtime_execution.Codex_app_server _
+           | Runtime_execution.Claude_code _
+           | Runtime_execution.Acp _ -> None)
         | Runtime_agent.Derived_sibling_images_endpoint _
         | Runtime_agent.Derived_sibling_in_turn _
         | Runtime_agent.Runtime_images_endpoint _
         | Runtime_agent.Runtime_in_turn _ -> None)
       targets
+  in
+  let from_runtime runtime =
+    List.exists (String.starts_with ~prefix:(runtime ^ ".")) labels
   in
   let url_path = option (pair string string) in
   check url_path "a bare OpenAI origin keeps /v1 in the image URL"
@@ -1479,10 +1496,15 @@ max-context = 1000000
     (Some ("/v1/images/generations", "openai_images_v1"))
     (endpoint "openai_v1.gpt-image-2.6-sunburst");
   check bool "another port on the catalog host is not that origin" false
-    (List.exists (String.starts_with ~prefix:"openai_other_port.") labels);
+    (from_runtime "openai_other_port");
+  check url_path "the Z.AI coding endpoint keeps its own path"
+    (Some ("/api/coding/paas/v4/images/generations", "zai_images_v4"))
+    (endpoint "zai_coding.glm-image");
   check url_path "the mainland Z.AI endpoint derives glm-image"
     (Some ("/api/paas/v4/images/generations", "zai_images_v4"))
     (endpoint "zai_cn.glm-image");
+  check bool "an Anthropic-wire endpoint on the Z.AI host gets no sibling" false
+    (from_runtime "zai_anthropic");
   check bool "a Gemini runtime keeps its in-turn image sibling" true
     (List.exists
        (function
@@ -1492,8 +1514,11 @@ max-context = 1000000
          | Runtime_agent.Runtime_images_endpoint _
          | Runtime_agent.Runtime_in_turn _ -> false)
        targets);
-  check bool "a Gemini runtime keeps its Imagen sibling" true
-    (Option.is_some (endpoint "gemini.imagen-4.0-generate-001"))
+  check url_path "a Gemini runtime keeps its Imagen sibling"
+    (Some ("/v1beta/models/imagen-4.0-generate-001:predict", "gemini_imagen_predict"))
+    (endpoint "gemini.imagen-4.0-generate-001");
+  check bool "an OpenAI-wire endpoint on the Gemini host gets no Gemini sibling" false
+    (from_runtime "gemini_openai")
 
 let test_multi_keeper_identical_ephemeral_capture_isolation () =
   with_temp_dir "multi-keeper-ephem-" @@ fun base_dir ->

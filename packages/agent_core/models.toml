@@ -2896,6 +2896,7 @@ capabilities_base = "glm"
 [[providers]]
 id = "zai-image"
 kind = "glm"
+identity_kinds = ["glm", "openai_compat"]
 base_url = "https://api.z.ai/api/paas/v4"
 request_path = "/images/generations"
 auth = "api-key"
@@ -2906,6 +2907,7 @@ default_model = "glm-image"
 [[providers]]
 id = "zai-image-cn"
 kind = "glm"
+identity_kinds = ["glm", "openai_compat"]
 base_url = "https://open.bigmodel.cn/api/paas/v4"
 request_path = "/images/generations"
 auth = "api-key"

@@ -3463,6 +3463,7 @@
 (include stanzas/test_server_state_product.inc)
 
 (include stanzas/test_server_discord_trigger_policy.inc)
+(include stanzas/test_discord_model_choice.inc)
 
 (include stanzas/test_server_discord_turn_context.inc)
 

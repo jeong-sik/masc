@@ -18,11 +18,12 @@ type t =
   ; base_url : string option
   ; mutable figures : (Visual.coverage * Discord.upload) list
   ; mutable files : Media.batch
+  ; mutable prepared : Media.item list option
   ; mutable seen : Seen.t
   ; mutable writes_rev : write list }
 
 let create ?destination ?base_url () =
-  { destination; base_url; files = Media.empty
+  { destination; base_url; files = Media.empty; prepared = None
   ; figures = []; seen = Seen.empty; writes_rev = [] }
 
 let refuse ?(coverage = Visual.Complete_text) reason =
@@ -37,7 +38,7 @@ let once t key f =
 
 let add_file t item =
   match Media.add t.files item with
-  | Ok files -> t.files <- files
+  | Ok files -> t.files <- files; t.prepared <- None
   | Error File_count -> queue t (refuse "file count exceeds the Discord message limit")
   | Error Total_bytes -> queue t (refuse "reply files exceed the local byte limit")
 
@@ -51,9 +52,8 @@ let resolve_file t load =
     | Unavailable reason -> queue t (refuse reason)
 
 let attachment t ~attachment_id ~caption =
-  let title = Option.map Observability_redact.redact_text caption in
   resolve_file t (fun ~base_path ~keeper_name ->
-    Media.reply_attachment ~batch:t.files ~base_path ~keeper_name ~title attachment_id)
+    Media.reply_attachment ~batch:t.files ~base_path ~keeper_name ~title:caption attachment_id)
 
 let safe_url url =
   Keeper_chat_blocks.redacted_http_url_opt
@@ -114,8 +114,19 @@ let upload (item : Media.item) =
   in
   Discord.upload ~filename:item.filename ~media_type:item.content_type ?description item.bytes
 
+(* Table planning and the payload must see exactly the same filenames.
+   A media-only reply can finish without calling [project]. *)
+let prepared_files t =
+  match t.prepared, t.destination with
+  | Some items, _ -> items
+  | None, None -> []
+  | None, Some { base_path; keeper_name } ->
+    let items = Media.items ~base_path ~keeper_name t.files in
+    t.prepared <- Some items;
+    items
+
 let project t ~reply_to_message_id text =
-  let items = Media.items t.files in
+  let items = prepared_files t in
   let filenames = List.map (fun (file : Media.item) -> file.filename) items in
   let available_bytes =
     List.fold_left (fun n (file : Media.item) -> n - String.length file.bytes)
@@ -132,7 +143,7 @@ let project t ~reply_to_message_id text =
 let finish t ~reply_to_message_id =
   let candidates =
     List.rev_append
-      (List.rev_map (fun item -> Visual.Complete_text, upload item) (Media.items t.files))
+      (List.rev_map (fun item -> Visual.Complete_text, upload item) (prepared_files t))
       (List.map (fun (coverage, file) -> coverage, Ok file) t.figures)
   in
   let rec collect rev = function

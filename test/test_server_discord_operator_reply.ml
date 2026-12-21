@@ -225,6 +225,48 @@ let test_files_reply () =
     check (list (pair string (list string))) "one send, with the file"
       [ "", [ "cat.png" ] ] !sent)
 
+let test_inline_table_at_upload_limit () =
+  let module R = Discord_rest_client in
+  let ok = function Ok value -> value | Error detail -> fail detail in
+  with_root (fun root ->
+    let source = "| Product | Qty |\n| --- | --- |\n| A | 1 |\n| Long product name | 2 |" in
+    let filename = "cat.png" and media_type = "image/png" in
+    let reply_to_message_id = "220" in
+    (* Measure the framing with an empty file, then size both candidate
+       captions from metadata. Only the actual reply needs a stored file. *)
+    let empty = ok (R.upload ~filename ~media_type "") in
+    let request = ok (R.prepare_files ~channel_id:"110" ~reply_to_message_id
+      ~content:source ~files:(empty, []) ()) in
+    let _, _, body = R.build_document_request ~token:"unused" request in
+    let size = R.max_message_request_bytes - String.length body in
+    let meta = ok (R.upload_metadata ~filename ~media_type size) in
+    let fits content = R.preflight_files ~reply_to_message_id ~content ~files:(meta, []) () in
+    ok (fits source);
+    let projected = Keeper_chat_discord_visuals.project ~filenames:[filename]
+      ~available_bytes:0 source in
+    check bool "the table is inline" true (projected.files = []);
+    check bool "padding alone overflows the request" true (Result.is_error (fits projected.content));
+    let stored = store_png ~base_path:root ~max_bytes:size
+      ~bytes:(tiny_png ^ String.make (size - String.length tiny_png) '\000') () in
+    let json = reply_with [ text_field "content" source; attachment_ids [stored.id] ] in
+    let calls = ref [] in
+    let send ~channel_id:_ ~message_id ~content ~attachments =
+      match (attachments : Channel_gate_discord_state.post_attachments option) with
+      | Some (Uploads (file, [])) ->
+        calls := (content, R.upload_filename file, R.upload_byte_size file) :: !calls;
+        R.preflight_files ~reply_to_message_id:message_id ~content
+          ~files:(R.metadata_of_upload file, []) ()
+        |> Result.map (fun () -> "330")
+        |> Result.map_error (fun detail -> R.Request_refused detail)
+      | Some (Uploads (_, _ :: _) | Voice _) | None -> fail "expected the original file"
+    in
+    Eio.Switch.run (fun sw -> check_status 202 (submit_json ~sw ~root ~send json));
+    Eio.Switch.run (fun sw ->
+      check string "the successful receipt is reused" "delivered"
+        (submit_json ~sw ~root ~send json |> state 200));
+    check (list (triple string string int)) "one send with the source and explicit file"
+      [source, filename, size] !calls)
+
 let test_refused_files_record_nothing () =
   with_root (fun root ->
     let id = (store_png ~base_path:root ()).id in
@@ -464,6 +506,8 @@ let () =
       ; test_case "binding changes before dispatch" `Quick test_rebinding_before_dispatch
       ; test_case "invalid text and forged route" `Quick test_invalid_payload
       ; test_case "a file reply is one send" `Quick test_files_reply
+      ; test_case "inline table fits only as source beside the upload" `Quick
+          test_inline_table_at_upload_limit
       ; test_case "a refused file records nothing" `Quick test_refused_files_record_nothing
       ; test_case "another keeper's ephemeral file is refused" `Quick
           test_ephemeral_file_of_another_keeper

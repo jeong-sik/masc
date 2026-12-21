@@ -2793,6 +2793,13 @@ module Make (Gate : GATE) = struct
         ~class_:Tool_result.Policy_rejection
         ~effect_disposition:Tool_result.Proven_pre_effect
         (Keeper_surface_post.error_json "content is required and must be non-empty.")
+    else if Keeper_continuation_channel.kind_of_channel_word surface
+            = Keeper_continuation_channel.Kind_discord
+            && not (String.is_valid_utf_8 content) then
+      fail
+        ~class_:Tool_result.Policy_rejection
+        ~effect_disposition:Tool_result.Proven_pre_effect
+        (Keeper_surface_post.error_json "Discord content must be valid UTF-8")
     else match Keeper_surface_post.user_mentions_of_args ~surface args with
     | Error message ->
       fail

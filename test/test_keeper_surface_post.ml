@@ -2215,33 +2215,32 @@ let staged_post ~rich () =
          | Error error -> fail (Attachment_store.put_error_to_string error)
        in
        let id = (put ~declared_mime:"image/png" tiny_png).id in
-       let post ?(ids = [id]) fields =
+       let post ~ids ?(content = "그림이에요") fields =
          Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome ~config ~meta
            ~args:
              (`Assoc
                 ([ "surface", `String "discord"
-                 ; "content", `String "그림이에요"
+                 ; "content", `String content
                  ; "attachment_ids", `List (List.map (fun id -> `String id) ids)
                  ]
                  @ fields))
            ()
        in
-       let retention () =
+       let retention id =
          match Attachment_store.get_meta store ~id with
          | Ok (Some (stored : Attachment_store.meta)) -> stored.retention
          | Ok None -> fail "the file vanished"
          | Error error -> fail (Attachment_store.get_error_to_string error)
        in
-       let refused ?ids label ~reason fields =
-         let result = post ?ids fields in
+       let refused ?(attachment = id) ?(others = []) ?content label ~reason fields =
+         let result = post ~ids:(attachment :: others) ?content fields in
          (match result.disposition, result.failure_effect_disposition with
           | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
           | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
             failf "%s: not refused before any effect: %s" label result.raw_output);
          check bool (label ^ ": refused by that check") true
            (Astring.String.is_infix ~affix:reason result.raw_output);
-         check bool (label ^ ": the file stays ephemeral") true
-           (retention () = Attachment_store.Ephemeral { keeper = "alice" })
+         check bool (label ^ ": the file stays ephemeral") true (retention attachment = ephemeral)
        in
        refused "a channel not bound to the Keeper" ~reason:"is not bound to this keeper"
          [ "channel_id", `String "999999999999999999" ];
@@ -2262,15 +2261,24 @@ let staged_post ~rich () =
             failf "a post that passed every check did not wait at the gate: %s"
               waiting.raw_output);
          check bool "a post waiting at the gate holds a durable file" true
-           (retention () = Attachment_store.Durable)
+           (retention id = Attachment_store.Durable)
        in
-       if not rich then stage [id] [] else (
+       if not rich then (
+         let chunk = String.make Discord_rest_client.message_content_limit 'a' in
+         let wav = put ~declared_mime:"audio/wav" tiny_wav in
+         refused ~content:("\xff" ^ chunk) "invalid first chunk with a file" ~reason:"UTF-8" [];
+         refused ~attachment:wav.id ~content:(chunk ^ "\xe2\x82") "truncated voice caption"
+           ~reason:"UTF-8" [ "as_voice_message", `Bool true ];
+         check bool "neither caption requested approval" true
+           (Masc.Keeper_approval_queue.list_pending_entries_for_workspace ~base_path = Ok []);
+         stage [id] [])
+       else (
          (* The raw files fit exactly, leaving no room for JSON or framing. *)
          let padding = Discord_rest_client.max_message_request_bytes - 2 * String.length tiny_png in
          let large = put ~retention:Attachment_store.Durable ~declared_mime:"image/png"
            (tiny_png ^ String.make padding '\000') in
-         refused ~ids:[id; large.id] "oversized ordinary post" ~reason:"25 MiB" [];
-         refused ~ids:[id; large.id] "oversized presentation" ~reason:"25 MiB"
+         refused ~others:[large.id] "oversized ordinary post" ~reason:"25 MiB" [];
+         refused ~others:[large.id] "oversized presentation" ~reason:"25 MiB"
            [ "components", `List [Discord_components.display "사진"] ];
          check bool "oversized document never requested approval" true
            (Masc.Keeper_approval_queue.list_pending_entries_for_workspace ~base_path = Ok []);

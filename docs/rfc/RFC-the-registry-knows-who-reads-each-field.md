@@ -75,8 +75,9 @@ target 은 운영자의 `runtime.toml` 에 적는다. 저장소에는 적지 않
 
 ```toml
 [graphql_hive]
-target = "<organization>/<project>/<target>"   # 또는 target UUID
-publish_retry_seconds = 300      # 아래 값은 모두 예시다. 운영자가 정한다
+target = "<target UUID>"
+# 아래 숫자는 모두 예시다. 운영자가 정한다
+publish_retry_seconds = 300
 usage_interval_seconds = 60
 usage_buffer_records = 50000
 usage_timeout_seconds = 10
@@ -89,8 +90,8 @@ cdn_missing_entries = 1024
 
 | 키 | 층 | 뜻 |
 |---|---|---|
-| `target` | 전부 | Hive target |
-| `publish_retry_seconds` | 1, 4 의 올리기 | 다시 올리기와 snapshot 확인 주기. 4층 올리기도 같은 fiber 가 같은 주기로 한다 |
+| `target` | 전부 | Hive target 의 UUID. CDN 주소에 그대로 들어가서 `<조직>/<프로젝트>/<target>` 꼴은 받지 않는다. 0단계에서 Hive 화면의 target 설정에서 읽는다 |
+| `publish_retry_seconds` | 1, 4 의 올리기 | 다시 올리기와 비밀값 기록 snapshot 확인 주기. 4층 올리기도 같은 fiber 가 같은 주기로 한다 |
 | `usage_interval_seconds` | 3 | 보내기 주기 |
 | `usage_buffer_records` | 3 | 버퍼 크기(기록 수) |
 | `usage_timeout_seconds` | 3 | 보내기 timeout |
@@ -98,7 +99,8 @@ cdn_missing_entries = 1024
 | `cdn_found_entries` | 4 의 CDN 찾기 | 찾은 문서를 기억하는 개수 상한 |
 | `cdn_missing_entries` | 4 의 CDN 찾기 | 「없음」을 기억하는 개수 상한 |
 
-- `[graphql_hive]` 는 있는데 `target` 이 없거나 꼴이 틀리면 Hive 연결 전부가 꺼지고, Hive 상태에 `target` 오류가 보인다.
+- `[graphql_hive]` 는 서버를 시작할 때 한 번 읽는다. 바꾸면 서버를 재시작한다.
+- `[graphql_hive]` 는 있는데 `target` 이 없거나 UUID 꼴이 아니면 Hive 연결 전부가 꺼지고, Hive 상태에 `target` 오류가 보인다.
 - 기능의 키가 하나라도 없거나 양의 정수가 아니면 그 기능만 꺼지고, Hive 상태에 설정 오류와 키 이름이 보인다(헌법 `strict_parse_no_default`).
 - 기능 사이에는 의존이 하나 있다. 4층 올리기는 1층 publish 를 확인한 뒤에 돈다. 그래서 1층이 꺼지거나 멈추면 4층 올리기도 기다리고, Hive 상태에 그 까닭을 1층 상태로 보인다.
 - 묶음 안에서 문서를 찾는 일(§3.5 찾기 2단계)은 Hive 설정과 상관없이 돈다. Hive 가 꺼져도 운영 Dashboard 는 id 로 문서를 보낸다.
@@ -132,7 +134,8 @@ cdn_missing_entries = 1024
 - **실패.** 실패의 종류와 시각을 기록에 남기고 Dashboard 의 Hive 상태에 보인다. 서버는 계속 돈다.
   - 네트워크 오류, timeout, 5xx 는 `publish_retry_seconds` 주기로 다시 올린다.
   - 429 는 응답이 알려 주는 때까지, 알려 주지 않으면 다음 주기까지 기다린다.
-  - 401·403 은 토큰 문제, 400·404 는 target 이나 API 꼴 문제다. 멈추고 응답을 기록에 남긴다. 주기마다 `hive_registry` 기록과 `[graphql_hive]` 의 snapshot 을 보고, 바뀌었으면 다시 올린다.
+  - 401·403 은 토큰 문제, 400·404 는 target 이나 API 꼴 문제다. 목록에 없는 응답도 같다. 멈추고 응답을 기록에 남긴다. 주기마다 `hive_registry` 기록의 snapshot 을 보고, 바뀌었으면 다시 올린다. target 을 고치면 재시작한다.
+  - 200 이어도 결과가 오류일 수 있다(GraphQL 응답의 `errors`, mutation 의 오류 결과). 결과는 닫힌 variant 로 읽고, 성공이 아니면 위처럼 멈춘다. 모르는 결과도 멈춤이다. target 과 SDL digest 의 짝은 성공 결과를 받았을 때만 쓴다.
 - **어떻게.** 1b 의 첫 일은 Hive Public GraphQL API 에 schema publish 와 app deployment mutation 이 있는지 확인하는 것이다. 콘솔이 Access Token 을 그 API 에 쓴다고 적으니 있을 가능성이 높다. 없으면 서버가 Hive CLI 를 자식 프로세스로 부르게 이 절을 고친다. 그때 Node 가 없는 릴리스 설치는 1층을 쓰지 못한다.
 
 ### 3.3 2층: PR 이 스키마를 견준다
@@ -146,8 +149,8 @@ cdn_missing_entries = 1024
   - 3층이 들어간 뒤 보관 기간이 지나기 전에는 창이 다 차지 않는다.
   - 사용량이 없는 필드는 그 창에서 아무도 안 읽은 것으로 판정된다. 서버가 버리거나 잃은 사용량(§3.4)은 이 판정에 빠진다.
   - job 은 GitHub runner 에서 돌아 운영 서버에 닿지 못한다. 그래서 job 은 Hive 가 아는 것(검사 결과와 그 기간)만 적는다.
-  - 리뷰어는 Dashboard 의 Hive 상태에서 모으기 시작 시각, 「버퍼 참」 수, 마지막 성공, 버퍼에서 가장 오래된 기록의 시각, 멈춘 까닭을 읽어 그 PR 의 판정에 함께 적는다.
-  - 버퍼에서 가장 오래된 기록의 시각 뒤 기록은 아직 Hive 에 없을 수 있다. 시작 시각 앞, 곧 재시작 전에 잃은 양은 알 수 없다. 판정에 둘 다 적는다.
+  - 리뷰어는 Dashboard 의 Hive 상태에서 모으기 시작 시각, 「버퍼 참」 수, 마지막 성공, 아직 Hive 에 없는 가장 오래된 기록의 시각, 멈춘 까닭을 읽어 그 PR 의 판정에 함께 적는다.
+  - 그 시각 뒤 기록은 아직 Hive 에 없을 수 있다. 시작 시각 앞, 곧 재시작 전에 잃은 양은 알 수 없다. 판정에 둘 다 적는다.
 - **fork PR.** 검사 토큰을 읽지 못한다. job 조건(PR 의 head 저장소가 이 저장소인가)이 거짓이라 job 결과가 `skipped` 로 보인다.
 
 ### 3.4 3층: 서버가 사용량을 보낸다
@@ -199,8 +202,8 @@ cdn_missing_entries = 1024
 
 세부 규칙:
 
-- **켜기.** `target` 과 3층 키 셋, `hive_usage` 기록이 다 있을 때만 모은다. 없으면 버퍼를 만들지 않는다.
-- **설정.** `usage_interval_seconds`, `usage_buffer_records`, `usage_timeout_seconds` 다(§3.1 의 규칙). 버퍼 크기는 운영자가 정하고, 3b 가 잰 하루 operation 수가 그 근거다.
+- **켜기.** `target` 과 3층 키 셋이 다 있고 맞으며, `hive_usage` 기록이 있을 때만 모은다. 없으면 버퍼를 만들지 않는다.
+- **설정.** `usage_interval_seconds`, `usage_buffer_records`, `usage_timeout_seconds` 다(§3.1 의 규칙). 버퍼 크기는 운영자가 정한다. 첫 값은 어림이고, 3b 가 잰 하루 operation 수로 다시 정한다.
 - **모으기.** 응답을 정한 뒤 기록을 버퍼에 넣는다. 기다리지 않는다. 버퍼가 차면 가장 오래된 기록을 버리고 「버퍼 참」 수에 센다. 오래된 기록부터 버려서, 보내기가 오래 멈춰도 다시 보낼 때는 최근 기록이 남아 있다.
 - **보내기.** 보내기 fiber 가 주기마다 버퍼에서 오래된 기록부터 꺼내 묶음을 만들고, 그 묶음을 들고 보낸다. 묶음은 Hive 의 한도(15 MB)보다 작게 자른다.
   - 200 이면 그 묶음을 버린다. 보낸 수에 센다.
@@ -208,11 +211,11 @@ cdn_missing_entries = 1024
   - 429 는 한도를 넘었다는 뜻이다. 묶음을 되돌리고, Hive 가 알려 주는 때까지 보내지 않는다. 알려 주지 않으면 다음 주기까지다. 그때를 어디서 읽는지는 3b 가 Hive 문서로 확인한다.
   - 413 이면 묶음을 반으로 나눠 앞쪽부터 보낸다. 한쪽이 실패하거나 멈추면 아직 안 보낸 반쪽도 순서대로 버퍼 앞에 되돌린다.
   - 401·403·404·400, 기록 하나만 남은 413, 그리고 위에 없는 응답은 멈춘다. 묶음을 되돌리고, 응답을 상태에 둔다. 응답 글로 원인을 가르지 않는다(헌법 `string_matching`).
-    - 주기마다 `hive_usage` 기록과 `[graphql_hive]` 의 snapshot 을 보고, 바뀌었으면 다시 보낸다.
+    - 주기마다 `hive_usage` 기록의 snapshot 을 보고, 바뀌었으면 다시 보낸다. target 을 고치면 재시작한다.
     - 멈춘 동안 버퍼가 차면 위처럼 센다.
     - 묶음 내용이 원인이면 고칠 곳은 코드다. 상태에 남은 응답이 그 근거가 된다.
 - **정상 종료.** 보내기 fiber 가 들고 있던 묶음은 먼저 버퍼에 되돌린다. 멈춘 상태나 429 기다림이 아니면 `usage_timeout_seconds` 안에 한 번 보낸다. 못 보낸 기록 수는 종료 로그 한 줄로 남긴다.
-- **상태.** Dashboard 의 GraphQL 로 읽는다. 모으기 시작 시각, 보낸 수, 「버퍼 참」 수, 버퍼에서 가장 오래된 기록의 시각, 마지막 성공, 마지막 실패와 그 응답, 멈춘 까닭이다. 수는 재시작하면 0 부터 센다. 시작 시각을 같이 보여서, 리뷰어가 그 앞은 모른다는 것을 안다.
+- **상태.** Dashboard 의 GraphQL 로 읽는다. 모으기 시작 시각, 보낸 수, 「버퍼 참」 수, 아직 Hive 에 없는 가장 오래된 기록의 시각(보내는 중인 묶음 포함, 없으면 「없음」), 마지막 성공, 마지막 실패와 그 응답, 멈춘 까닭이다. 수는 재시작하면 0 부터 센다. 시작 시각을 같이 보여서, 리뷰어가 그 앞은 모른다는 것을 안다.
 - usage API 의 주소 꼴(target 을 경로에 싣는지)과 `X-Usage-API-Version` 값은 3b 에서 Hive API 문서로 확인한다. 2026-12-21 에 읽은 문서에 주소 꼴이 둘 나온다.
 
 **Dashboard 와 TUI.** 요청 헤더로 이름과 버전을 보낸다. 버전은 source identity 다. Dashboard 는 지금 자기 identity 를 모른다(§1). 그래서 3b 가 빌드를 시작할 때 읽은 identity 를 JS 코드에 넣는다. 빌드 중에 source 가 바뀌면 빌드 표시 파일은 `null` 을 적지만 JS 값은 그대로 남는다(`dashboard/vite.config.ts:164-168`). 그래서 이 값은 헤더와 CDN 버전에만 쓰고, 묶음 안 문서 찾기에는 쓰지 않는다(§3.5). 값이 없으면 버전 헤더를 보내지 않는다.
@@ -241,7 +244,7 @@ cdn_missing_entries = 1024
 
 1. 앱 이름이 `masc-dashboard` 가 아니면 「모르는 문서」 오류다.
 2. 버전과 상관없이, 서버 옆에 깔린 묶음의 해시 파일에서 해시로 찾는다. 해시는 문서의 SHA-256 이라서, 찾으면 그 문서가 맞다. 묶음을 디스크에서 읽는 실행(unbound)은 해시 파일도 자산과 같은 때에 다시 읽는다.
-3. 없으면 Hive CDN 에서 그 버전의 문서를 받는다. 설치 전에 열어 둔 탭이 보낸 것이다. `target`, CDN 찾기 키 셋, `hive_cdn` 기록이 다 있을 때만 이 길을 쓴다. 버전 칸이 빈 id 는 이 길을 쓰지 않는다.
+3. 없으면 Hive CDN 에서 그 버전의 문서를 받는다. 설치 전에 열어 둔 탭이 보낸 것이다. `target` 과 CDN 찾기 키 셋이 다 있고 맞으며, `hive_cdn` 기록이 있을 때만 이 길을 쓴다. 버전 칸이 빈 id 는 이 길을 쓰지 않는다.
    - 버전은 CDN 주소의 한 칸이 된다. source identity 에는 `/` 가 들어서 percent-encoding 해서 넣는다. Hive 가 app deployment 버전 이름에 허용하는 글자는 4b 가 확인하고, 허용하지 않는 글자가 있으면 같은 규칙으로 바꿔 올리고 찾는다.
    - 받은 문서의 SHA-256 이 id 의 해시와 같을 때만 쓴다.
    - 404 는 「없음」이다. 다른 실패(네트워크, timeout, 403, 5xx)는 「잠시 찾지 못함」 오류로 답하고 기억하지 않는다.
@@ -269,14 +272,14 @@ cdn_missing_entries = 1024
 
 | 단계 | 하는 일 | 먼저 | 확인 |
 |---|---|---|---|
-| 0 | 운영자가 Hive Cloud 에 조직·프로젝트(Single)·target 을 만들고 비밀값 넷을 만든다. target 의 조건부 깨는 변경을 정한다(운영 target 의 사용량, 보관 기간 안의 날 수). 저장소 secret `HIVE_CHECK_TOKEN`·`HIVE_CHECK_TARGET` 을 넣는다 | | 값마다 권한과 target 범위를 Hive 화면에서 확인한다 |
-| 1a | 설치 저장소 기록(비밀값 RFC 층 3 의 첫 종류)과 `[graphql_hive]` 읽기 | 0 | 기록이 비면 「Hive 설정 안 됨」과 기록 이름이 나온다. `target` 이 없으면 전부, 기능 키가 없거나 0·음수·문자열이면 그 기능만 꺼지고 키 이름이 나온다. Hive 가 꺼져도 묶음 안 문서 찾기는 돈다. 자리가 Docker·microVM `-v` 원본 밖이다. 가리기 출처에 서버가 읽는 Hive 값 셋이 든다 |
-| 1b | 공개 API 확인, 서버의 publish 와 다시 올리기, Hive 상태 읽기 | 1a | 운영 재시작 뒤 Hive 최신 버전의 SDL 이 그 서버의 `Graphql_api.sdl ()` 과 같다. 401 뒤 기록을 바꾸면 다시 올린다. `publish_retry_seconds` 가 없으면 1층이 꺼지고 4층 올리기가 그 까닭으로 기다린다 |
+| 0 | 운영자가 Hive Cloud 에 조직·프로젝트(Single)·target 을 만들고 target UUID 를 적어 두고 비밀값 넷을 만든다. target 의 조건부 깨는 변경을 정한다(운영 target 의 사용량, 보관 기간 안의 날 수). 저장소 secret `HIVE_CHECK_TOKEN`·`HIVE_CHECK_TARGET` 을 넣는다 | | 값마다 권한과 target 범위를 Hive 화면에서 확인한다 |
+| 1a | 설치 저장소 기록(비밀값 RFC 층 3 의 첫 종류)과 `[graphql_hive]` 읽기 | 0 | 기록이 비면 「Hive 설정 안 됨」과 기록 이름이 나온다. `target` 이 없거나 UUID 꼴이 아니면 전부, 기능 키가 없거나 0·음수·문자열이면 그 기능만 꺼지고 키 이름이 나온다. 자리가 Docker·microVM `-v` 원본 밖이다. 가리기 출처에 서버가 읽는 Hive 값 셋이 든다 |
+| 1b | 공개 API 확인, 서버의 publish 와 다시 올리기, Hive 상태 읽기 | 1a | 운영 재시작 뒤 Hive 최신 버전의 SDL 이 그 서버의 `Graphql_api.sdl ()` 과 같다. 401 뒤 기록을 바꾸면 다시 올린다. 200 안의 오류 결과에서 멈추고 짝 기록을 쓰지 않는 시험 |
 | 2 | `graphql-schema-check` job 과 헌법 문단 | 0, 1b | 필드 하나를 지운 시험 가지에서 job 이 돌고, Hive 가 그 삭제를 변경 목록에 적는다. 사용량으로 깨는 변경을 판정하는지는 3b 뒤에 Dashboard 가 읽는 필드로 다시 확인한다 |
 | 3a | `schema_coordinates`, 정규화, 참조 구현 대조 시험 | | 대조 fixture 전부에서 좌표 집합과 정규화한 문서가 같다 |
 | 3b | 켜기 조건과 설정 읽기, 메모리 버퍼와 보내기, 상태 읽기, 라우트의 헤더 넘기기, Dashboard JS 에 source identity 넣기, Dashboard·TUI 헤더 | 1a, 3a | 운영 Hive 화면에 operation 이 클라이언트별로 보인다. 버퍼가 차면 가장 오래된 기록을 버리고 세며 응답이 기다리지 않는 시험. 보내는 중인 묶음이 버퍼 참으로 두 번 세이지 않는 시험. 5xx·429 뒤 같은 기록을 다시 보내는 시험. 400·401 에서 멈추고 기록을 바꾸면 다시 보내는 시험. 413 나누기와 기록 하나 413·목록 밖 응답의 멈춤 시험. 413 반쪽 하나가 실패하면 남은 반쪽까지 순서대로 되돌리는 시험. 정상 종료 때 들고 있던 묶음을 되돌리고, 멈춤·429 기다림이 아니면 한 번 보내 남은 수를 로그에 적는 시험. 3층 키 하나가 없거나 0 이면 3층만 꺼지는 시험. Hive 설정이 없는 설치에 버퍼가 없는 시험. 일주일 동안 하루 operation 수와 「버퍼 참」 수를 적는다 |
-| 4a | `persistConfig`, 해시 파일을 묶음에 싣기, Dashboard `documentId`, dev 전문 길, 라우트의 id 받기, 묶음 해시 파일 찾기, 전문을 읽던 시험과 dune 의존 옮기기 | 3a, 3b | `relay:check`. 아는 id 실행 시험, 모르는 id 오류 시험, `query` 와 `documentId` 를 함께 보내면 400. 3a 대조 시험, query 한도 시험, `observer_notice_computed` 가 해시 파일로 돈다. `pnpm dev` 로 새 문서를 실행한다 |
-| 4b | 서버의 app deployment 올리기, CDN 찾기(해시 대조·상한·「없음」 캐시·동시 요청 한 번), 사용량의 `persistedDocumentHash` | 1b, 3b, 4a | Hive 화면에 app deployment 와 그 문서의 사용량이 보인다. 해시가 다른 CDN 문서를 거절하는 시험. CDN 실패를 「없음」으로 기억하지 않는 시험. CDN 찾기 키가 없으면 CDN 찾기만 꺼지고 묶음 안 문서 찾기는 도는 시험 |
+| 4a | `persistConfig`, 해시 파일을 묶음에 싣기, Dashboard `documentId`, dev 전문 길, 라우트의 id 받기, 묶음 해시 파일 찾기, 전문을 읽던 시험과 dune 의존 옮기기 | 3a, 3b | `relay:check`. 아는 id 실행 시험, 모르는 id 오류 시험, `query` 와 `documentId` 를 함께 보내면 400. 3a 대조 시험, query 한도 시험, `observer_notice_computed` 가 해시 파일로 돈다. `pnpm dev` 로 새 문서를 실행한다. Hive 설정이 없어도 묶음 안 문서 찾기가 도는 시험 |
+| 4b | 서버의 app deployment 올리기, CDN 찾기(해시 대조·상한·「없음」 캐시·동시 요청 한 번), 사용량의 `persistedDocumentHash` | 1b, 3b, 4a | Hive 화면에 app deployment 와 그 문서의 사용량이 보인다. 해시가 다른 CDN 문서를 거절하는 시험. CDN 실패를 「없음」으로 기억하지 않는 시험. CDN 찾기 키가 없으면 CDN 찾기만 꺼지고 묶음 안 문서 찾기는 도는 시험. 1층이 꺼지거나 멈추면 올리기가 그 까닭으로 기다리는 시험. 올리기의 5xx 재시도와 401 멈춤 시험 |
 
 1a 와 3a 는 서로 기다리지 않는다. 4a 는 3a 와 3b 뒤다. 3a 의 대조 입력이 생성물 전문이라서 4a 가 그 입력을 해시 파일로 옮기고, 4a 의 `documentId` 는 3b 가 JS 에 넣은 source identity 를 쓴다. 2 는 1b 가 기준 버전을 올린 뒤에 확인할 수 있다.
 

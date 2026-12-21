@@ -77,12 +77,14 @@ const markdownEmbedRuntimeArtifactsQuery = graphql`
     publishedArtifacts {
       __typename
       ... on PublishedArtifactsListing {
-        artifacts {
+        publishedArtifacts {
           artifactId
-          title
-          summary
-          format
-          revision
+          latestRevision {
+            title
+            summary
+            format
+            revision
+          }
         }
       }
       ... on PublishedArtifactsUnavailable {
@@ -95,7 +97,7 @@ const markdownEmbedRuntimeArtifactsQuery = graphql`
 type RelayEmbedArtifactFormat = Extract<
   MarkdownEmbedRuntimeArtifactsQuery['response']['publishedArtifacts'],
   { readonly __typename: 'PublishedArtifactsListing' }
->['artifacts'][number]['format']
+>['publishedArtifacts'][number]['latestRevision']['format']
 
 function formatEmbedArtifactLabel(format: RelayEmbedArtifactFormat): string | null {
   switch (format) {
@@ -125,15 +127,16 @@ async function loadArtifactIndexMetaMap(signal: AbortSignal): Promise<Result<Map
   switch (listing.__typename) {
     case 'PublishedArtifactsListing': {
       const map = new Map<string, EmbedMetadata>()
-      for (const row of listing.artifacts) {
+      for (const row of listing.publishedArtifacts) {
         const id = nonEmptyStr(row.artifactId)
         if (!id) continue
-        const format = formatEmbedArtifactLabel(row.format)
+        const latest = row.latestRevision
+        const format = formatEmbedArtifactLabel(latest.format)
         if (!format) continue
-        const title = nonEmptyStr(row.title) ?? id
-        const summary = nonEmptyStr(row.summary)
-        const rev = typeof row.revision === 'number' && Number.isFinite(row.revision)
-          ? `rev ${row.revision}`
+        const title = nonEmptyStr(latest.title) ?? id
+        const summary = nonEmptyStr(latest.summary)
+        const rev = typeof latest.revision === 'number' && Number.isFinite(latest.revision)
+          ? `rev ${latest.revision}`
           : null
         const meta = rev ? `${format} · ${rev}` : format
         map.set(id, { status: 'found', title, summary, meta })

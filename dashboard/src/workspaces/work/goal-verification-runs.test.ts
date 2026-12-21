@@ -185,7 +185,7 @@ async function renderGoals(goals: readonly Fixture[], goalId: string, answers: R
           data: {
             publishedArtifacts: {
               __typename: 'PublishedArtifactsListing',
-              artifacts: [],
+              publishedArtifacts: [],
               diagnostics: [],
             },
           },

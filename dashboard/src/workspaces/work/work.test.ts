@@ -204,7 +204,7 @@ function gqlPublishedArtifacts() {
     data: {
       publishedArtifacts: {
         __typename: 'PublishedArtifactsListing',
-        artifacts: [],
+        publishedArtifacts: [],
         diagnostics: [],
       },
     },
@@ -4200,10 +4200,12 @@ describe('workspaces/work', () => {
         }
         if (isPublishedArtifactsRead(url, init)) {
           await materialsHeld
-          return jsonResponse({ data: { publishedArtifacts: { __typename: 'PublishedArtifactsListing', artifacts: [{
-            artifactId: 'art-1', url: '/a/art-1', revision: 1, title: 'Linked material', summary: '', format: 'MARKDOWN',
-            author: 'keeper', createdAt: '', body: { sha256: 'x', bytes: 1 },
-            taskId: tab === 'tasks' ? 'task-1' : null, goalId: tab === 'goals' ? 'goal-1' : null,
+          return jsonResponse({ data: { publishedArtifacts: { __typename: 'PublishedArtifactsListing', publishedArtifacts: [{
+            artifactId: 'art-1', url: '/a/art-1', latestRevision: {
+              revision: 1, title: 'Linked material', summary: '', format: 'MARKDOWN',
+              author: 'keeper', createdAt: '', body: { sha256: 'x', bytes: 1 },
+              taskId: tab === 'tasks' ? 'task-1' : null, goalId: tab === 'goals' ? 'goal-1' : null,
+            },
           }], diagnostics: [] } } })
         }
         return jsonResponse({})

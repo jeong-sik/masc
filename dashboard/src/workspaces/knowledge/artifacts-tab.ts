@@ -367,32 +367,32 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       setDocError(res.error.message)
       return
     }
-    const rawArtifact = res.value.artifact
-    const artifactId = asNonEmptyString(rawArtifact?.artifactId)
-    const title = asNonEmptyString(rawArtifact?.title)
-    if (!rawArtifact || !artifactId || !title) {
+    const docRevision = res.value.selectedRevision
+    const artifactId = asNonEmptyString(res.value.publishedArtifact?.artifactId)
+    const title = asNonEmptyString(docRevision?.title)
+    if (!docRevision || !artifactId || !title) {
       setDocError('아티팩트 메타데이터를 해석하지 못했습니다.')
       return
     }
     let format: 'markdown' | 'html'
     try {
-      format = mapPublishedArtifactFormat(rawArtifact.format)
+      format = mapPublishedArtifactFormat(docRevision.format)
     } catch (error) {
       setDocError(error instanceof Error ? error.message : '아티팩트 메타데이터를 해석하지 못했습니다.')
       return
     }
     const artifact: PublishedArtifactItem = {
       id: artifactId,
-      revision: asSafeInt(rawArtifact.revision) ?? 1,
+      revision: asSafeInt(docRevision.revision) ?? 1,
       title,
-      summary: asString(rawArtifact.summary, ''),
+      summary: asString(docRevision.summary, ''),
       format,
-      author: asString(rawArtifact.author, 'unknown'),
-      createdAt: asString(rawArtifact.createdAt, ''),
-      sha256: asNonEmptyString(rawArtifact.body?.sha256) ?? '',
-      bytes: asSafeInt(rawArtifact.body?.bytes),
-      taskId: asNonEmptyString(rawArtifact.taskId),
-      goalId: asNonEmptyString(rawArtifact.goalId),
+      author: asString(docRevision.author, 'unknown'),
+      createdAt: asString(docRevision.createdAt, ''),
+      sha256: asNonEmptyString(docRevision.body?.sha256) ?? '',
+      bytes: asSafeInt(docRevision.body?.bytes),
+      taskId: asNonEmptyString(docRevision.taskId),
+      goalId: asNonEmptyString(docRevision.goalId),
     }
     const content = asString(res.value.content, '')
     const revisions: ArtifactDocumentData['revisions'][number][] = []

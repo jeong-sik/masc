@@ -26,13 +26,14 @@ export async function fetchPublishedArtifactsList(signal: AbortSignal): Promise<
   if (!res.ok) return res
   const artifacts: PublishedArtifactItem[] = []
   const diagnostics: { id: string; error: string }[] = []
-  for (const row of res.value.artifacts) {
+  for (const row of res.value.publishedArtifacts) {
     const id = asNonEmptyString(row.artifactId)
-    const title = asNonEmptyString(row.title)
+    const latest = row.latestRevision
+    const title = asNonEmptyString(latest.title)
     if (!id || !title) continue
     let format: 'markdown' | 'html'
     try {
-      format = mapPublishedArtifactFormat(row.format)
+      format = mapPublishedArtifactFormat(latest.format)
     } catch (cause) {
       return err({
         kind: 'decode',
@@ -44,16 +45,16 @@ export async function fetchPublishedArtifactsList(signal: AbortSignal): Promise<
     }
     artifacts.push({
       id,
-      revision: asSafeInt(row.revision) ?? 1,
+      revision: asSafeInt(latest.revision) ?? 1,
       title,
-      summary: asString(row.summary, ''),
+      summary: asString(latest.summary, ''),
       format,
-      author: asString(row.author, 'unknown'),
-      createdAt: asString(row.createdAt, ''),
-      sha256: asNonEmptyString(row.body?.sha256) ?? '',
-      bytes: asSafeInt(row.body?.bytes),
-      taskId: asNonEmptyString(row.taskId),
-      goalId: asNonEmptyString(row.goalId),
+      author: asString(latest.author, 'unknown'),
+      createdAt: asString(latest.createdAt, ''),
+      sha256: asNonEmptyString(latest.body?.sha256) ?? '',
+      bytes: asSafeInt(latest.body?.bytes),
+      taskId: asNonEmptyString(latest.taskId),
+      goalId: asNonEmptyString(latest.goalId),
     })
   }
   for (const d of res.value.diagnostics) {

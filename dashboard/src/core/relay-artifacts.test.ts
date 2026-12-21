@@ -372,7 +372,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
             data: {
               publishedArtifacts: {
                 __typename: 'PublishedArtifactsListing',
-                artifacts: [],
+                publishedArtifacts: [],
                 diagnostics: [],
               },
             },

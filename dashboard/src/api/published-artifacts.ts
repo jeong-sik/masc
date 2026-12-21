@@ -13,21 +13,23 @@ export const publishedArtifactsListQuery = graphql`
     publishedArtifacts {
       __typename
       ... on PublishedArtifactsListing {
-        artifacts {
+        publishedArtifacts {
           artifactId
           url
-          revision
-          title
-          summary
-          format
-          author
-          createdAt
-          body {
-            sha256
-            bytes
+          latestRevision {
+            revision
+            title
+            summary
+            format
+            author
+            createdAt
+            body {
+              sha256
+              bytes
+            }
+            taskId
+            goalId
           }
-          taskId
-          goalId
         }
         diagnostics {
           file
@@ -56,9 +58,11 @@ export const publishedArtifactDetailQuery = graphql`
     ) {
       __typename
       ... on PublishedArtifactDocument {
-        artifact {
+        publishedArtifact {
           artifactId
           url
+        }
+        selectedRevision {
           revision
           title
           summary
@@ -266,12 +270,7 @@ export async function setPublishedArtifactShared(operation: ArtifactShareOperati
 type RelayPublishedArtifactFormat = Extract<
   PublishedArtifactsListQuery['response']['publishedArtifacts'],
   { readonly __typename: 'PublishedArtifactsListing' }
->['artifacts'][number]['format']
-
-export type RelayPublishedArtifactSummary = Extract<
-  PublishedArtifactsListQuery['response']['publishedArtifacts'],
-  { readonly __typename: 'PublishedArtifactsListing' }
->['artifacts'][number]
+>['publishedArtifacts'][number]['latestRevision']['format']
 
 export type RelayPublishedArtifactDocument = Extract<
   PublishedArtifactDetailQuery['response']['publishedArtifact'],
@@ -330,38 +329,34 @@ function parseRevisionVariable(revision: string | undefined): Result<number | nu
   return ok(parsed)
 }
 
-function mapSummaryToWire(row: RelayPublishedArtifactSummary) {
+type RelayPublishedArtifactRevision = RelayPublishedArtifactDocument['revisions'][number]
+
+function mapRevisionToWire(r: RelayPublishedArtifactRevision) {
   return {
-    id: row.artifactId,
-    url: row.url,
-    revision: row.revision,
-    title: row.title,
-    summary: row.summary,
-    format: mapPublishedArtifactFormat(row.format),
-    author: row.author,
-    created_at: row.createdAt,
-    body: { _blob: { sha256: row.body.sha256 } },
-    task_id: row.taskId ?? null,
-    goal_id: row.goalId ?? null,
+    revision: r.revision,
+    title: r.title,
+    summary: r.summary,
+    format: mapPublishedArtifactFormat(r.format),
+    author: r.author,
+    created_at: r.createdAt,
+    body: { _blob: { sha256: r.body.sha256 } },
+    task_id: r.taskId ?? null,
+    goal_id: r.goalId ?? null,
   }
+}
+
+// The REST-shaped artifact row: the artifact's id and URL with one revision's
+// values, the latest in the listing and the selected one in a document.
+function mapArtifactToWire(artifact: { readonly artifactId: string; readonly url: string }, revision: RelayPublishedArtifactRevision) {
+  return { id: artifact.artifactId, url: artifact.url, ...mapRevisionToWire(revision) }
 }
 
 function mapDocumentToWire(doc: RelayPublishedArtifactDocument) {
   return {
-    artifact: mapSummaryToWire(doc.artifact),
+    artifact: mapArtifactToWire(doc.publishedArtifact, doc.selectedRevision),
     content: doc.content,
     ...(Array.isArray(doc.mediaRefs) ? { media_refs: [...doc.mediaRefs] } : {}),
-    revisions: doc.revisions.map((r) => ({
-      revision: r.revision,
-      title: r.title,
-      summary: r.summary,
-      format: mapPublishedArtifactFormat(r.format),
-      author: r.author,
-      created_at: r.createdAt,
-      body: { _blob: { sha256: r.body.sha256 } },
-      task_id: r.taskId ?? null,
-      goal_id: r.goalId ?? null,
-    })),
+    revisions: doc.revisions.map(mapRevisionToWire),
     ...(typeof doc.shared === 'boolean' ? { shared: doc.shared } : {}),
     ...(typeof doc.shareVersion === 'number' ? { share_version: doc.shareVersion } : {}),
   }
@@ -492,7 +487,7 @@ export async function fetchPublishedArtifactGql(
 export async function fetchPublishedArtifacts(signal?: AbortSignal): Promise<ArtifactList> {
   const listing = unwrapTransport('GET', '/graphql', await fetchPublishedArtifactsGql(signal))
   return Schema.decodeUnknownSync(ListSchema)({
-    artifacts: listing.artifacts.map(mapSummaryToWire),
+    artifacts: listing.publishedArtifacts.map((row) => mapArtifactToWire(row, row.latestRevision)),
     diagnostics: listing.diagnostics.map((d) => ({ id: d.file, error: d.error })),
   })
 }

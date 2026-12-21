@@ -612,13 +612,15 @@ describe('MarkdownContent workspace media & rich embeds', () => {
           data: {
             publishedArtifacts: {
               __typename: 'PublishedArtifactsListing',
-              artifacts: [
+              publishedArtifacts: [
                 {
                   artifactId: artId,
-                  title: 'Latency Benchmark',
-                  summary: 'p99 under 12ms',
-                  format: 'HTML',
-                  revision: 3,
+                  latestRevision: {
+                    title: 'Latency Benchmark',
+                    summary: 'p99 under 12ms',
+                    format: 'HTML',
+                    revision: 3,
+                  },
                 },
               ],
             },
@@ -679,7 +681,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
           data: {
             publishedArtifacts: {
               __typename: 'PublishedArtifactsListing',
-              artifacts: [{ artifactId: artId, title: 'Member Report', summary: '', format: 'MARKDOWN', revision: 1 }],
+              publishedArtifacts: [{ artifactId: artId, latestRevision: { title: 'Member Report', summary: '', format: 'MARKDOWN', revision: 1 } }],
             },
           },
         }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
@@ -728,10 +730,10 @@ describe('MarkdownContent workspace media & rich embeds', () => {
       }
       if (url.startsWith('/graphql') && url.includes('MarkdownEmbedRuntimeArtifactsQuery')) {
         const artifacts = includeNewItems
-          ? [{ artifactId: artId, title: 'Fresh Artifact', summary: 'Just published', format: 'MARKDOWN', revision: 1 }]
+          ? [{ artifactId: artId, latestRevision: { title: 'Fresh Artifact', summary: 'Just published', format: 'MARKDOWN', revision: 1 } }]
           : []
         return Promise.resolve(new Response(JSON.stringify({
-          data: { publishedArtifacts: { __typename: 'PublishedArtifactsListing', artifacts } },
+          data: { publishedArtifacts: { __typename: 'PublishedArtifactsListing', publishedArtifacts: artifacts } },
         }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },

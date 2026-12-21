@@ -9,7 +9,7 @@ import {
   makePublishedArtifactDocumentGqlEnvelope,
   makePublishedArtifactsListingGqlEnvelope,
   parseGqlVariables,
-  toGqlPublishedArtifactSummary,
+  toGqlPublishedArtifact,
 } from '../test-support/published-artifacts-graphql'
 import nativeInventory from './fixtures/published-artifacts-native.json'
 import { get, getPublic, post } from './core'
@@ -258,15 +258,15 @@ describe('published artifact native wire contract', () => {
   })
 
   it('refuses an invalid body digest in GraphQL listing payload', async () => {
-    const badSummary = {
-      ...toGqlPublishedArtifactSummary(nativeInventory.artifacts[0]!),
-      body: { sha256: 'invalid-digest', bytes: 12 },
-    }
+    const badArtifact = toGqlPublishedArtifact({
+      ...nativeInventory.artifacts[0]!,
+      body: { _blob: { sha256: 'invalid-digest', bytes: 12 } },
+    })
     vi.stubGlobal('fetch', vi.fn(async () => gqlJsonResponse({
       data: {
         publishedArtifacts: {
           __typename: 'PublishedArtifactsListing',
-          artifacts: [badSummary],
+          publishedArtifacts: [badArtifact],
           diagnostics: [],
         },
       },

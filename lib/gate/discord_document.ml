@@ -10,9 +10,10 @@ type usage =
   { nodes : int
   ; characters : int
   ; actions : int
-  ; refs : (string * placement) list }
+  ; refs : (string * placement) list
+  ; visible_ids : string list }
 
-let empty = { nodes = 0; characters = 0; actions = 0; refs = [] }
+let empty = { nodes = 0; characters = 0; actions = 0; refs = []; visible_ids = [] }
 let error detail = Error ("Discord components: " ^ detail)
 let ensure ok detail = if ok then Ok () else error detail
 
@@ -22,7 +23,8 @@ let merge a b =
     (Printf.sprintf "at most %d components, including the message and files" C.max_components) in
   let* () = ensure (characters <= C.text_limit)
     (Printf.sprintf "Text Displays including content exceed %d characters" C.text_limit) in
-  Ok { nodes; characters; actions = a.actions + b.actions; refs = b.refs @ a.refs }
+  Ok { nodes; characters; actions = a.actions + b.actions; refs = b.refs @ a.refs
+     ; visible_ids = b.visible_ids @ a.visible_ids }
 ;;
 
 let within ~limit text =
@@ -95,6 +97,13 @@ let attachment_id url =
   else None
 ;;
 
+(* A hidden reference still participates in approval, MIME checks and
+   delivery. A visible sibling may refer to the same file. *)
+let apply_spoiler node used =
+  if W.field "spoiler" node = Some (`Bool true) then { used with visible_ids = [] }
+  else used
+;;
+
 let media_ref use key node =
   match W.field key node with
   | None -> error ("missing " ^ key)
@@ -102,7 +111,7 @@ let media_ref use key node =
     let* () = shape [ "url" ] media in
     let* url = string "url" media in
     match attachment_id url with
-    | Some id -> Ok { empty with refs = [ id, use ] }
+    | Some id -> Ok (apply_spoiler node { empty with refs = [ id, use ]; visible_ids = [id] })
     | None ->
       let* () = ensure (use <> File && https url)
         "use attachment://<attachment_id> for files, or HTTPS for public media" in
@@ -178,7 +187,8 @@ and body kind node =
     let* () = optional "accent_color"
       (function `Null -> true | n -> integer 0 0xffffff n) node in
     let* () = boolean "spoiler" node in
-    children "components" node (inspect In_container)
+    let* used = children "components" node (inspect In_container) in
+    Ok (apply_spoiler node used)
   | Collapsible ->
     let* () = fields [ "items" ] in
     children ~limit:10 "items" node (fun item ->
@@ -205,11 +215,15 @@ type t =
   ; nodes : Yojson.Safe.t list
   ; ids : string list
   ; users : string list
+  ; visible_ids : string list
   ; placements : (string * placement) list }
 
 let authored t = t.authored
 let attachment_ids t = t.ids
 let mention_user_ids t = t.users
+let visible_uploads t uploads =
+  List.filter (fun (id, _) -> List.mem id t.visible_ids) uploads
+;;
 
 let text t =
   let body, _attachments = Discord_message_body.read (`Assoc (C.fields_of t.nodes)) in
@@ -233,12 +247,11 @@ let make ~content ~mention_user_ids:users ~attachment_ids:ids components =
   let* () = ensure (List.for_all (fun (id, _) -> List.mem id ids) used.refs)
     "a referenced attachment must appear in attachment_ids" in
   (* V2 hides attachments unless a component references them. *)
-  let files =
-    ids |> List.filter (fun id -> not (List.mem_assoc id used.refs))
-    |> List.map (fun id -> C.file ~url:(attachment ^ id))
-  in
+  let implicit = List.filter (fun id -> not (List.mem_assoc id used.refs)) ids in
+  let files = List.map (fun id -> C.file ~url:(attachment ^ id)) implicit in
   let* _total = merge used { empty with nodes = List.length files } in
-  Ok { authored; nodes = lead :: (authored @ files); ids; users; placements = used.refs }
+  Ok { authored; nodes = lead :: (authored @ files); ids; users; placements = used.refs
+     ; visible_ids = implicit @ used.visible_ids }
 ;;
 
 let fits placement mime =

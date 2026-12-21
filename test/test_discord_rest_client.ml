@@ -1002,10 +1002,14 @@ let test_upload_request_refuses_a_boundary_inside_a_part () =
   | Ok _ -> ()
   | Error R.Boundary_in_payload -> fail "a non-delimiter was refused"
 
+let document_for_uploads uploads source =
+  Discord_document.make ~content:"분기" ~mention_user_ids:["7"]
+    ~attachment_ids:(List.map fst uploads) (Yojson.Safe.from_string source)
+;;
+
 let prepare_document ?(uploads = []) source =
   let open Result.Syntax in
-  let* doc = Discord_document.make ~content:"분기" ~mention_user_ids:["7"]
-    ~attachment_ids:(List.map fst uploads) (Yojson.Safe.from_string source) in
+  let* doc = document_for_uploads uploads source in
   R.prepare_document ~channel_id:"123" ~reply_to_message_id:"42" ~uploads doc
 ;;
 
@@ -1082,12 +1086,15 @@ let test_document_files () =
 
 let test_document_request_size () =
   let source = {|[{"type":10,"content":"첨부\n\"파일\""}]|} in
-  let uploads shared last =
-    let file filename bytes =
-      test_upload ~filename ~media_type:"application/octet-stream"
-        ~description:"기록\n\"원본\"" bytes
-    in
+  let media_type = "application/octet-stream" and description = "기록\n\"원본\"" in
+  let files file shared last =
     [ "a", file "첫째.bin" shared; "b", file "second.bin" shared; "c", file "last.bin" last ]
+  in
+  let uploads = files (fun filename -> test_upload ~filename ~media_type ~description) in
+  let metadata filename size =
+    match R.upload_metadata ~filename ~media_type ~description size with
+    | Ok meta -> meta
+    | Error detail -> fail detail
   in
   let encoded_size uploads =
     let post = document_request ~uploads source in
@@ -1100,6 +1107,18 @@ let test_document_request_size () =
   let available = R.max_message_request_bytes - overhead in
   let shared = String.make (available / 3) '\000' in
   let last = String.make (available - (2 * String.length shared)) '\255' in
+  let preflight last_size =
+    let open Result.Syntax in
+    let uploads = files metadata (String.length shared) last_size in
+    let* doc = document_for_uploads uploads source in
+    R.preflight_document ~channel_id:"123" ~reply_to_message_id:"42" ~uploads doc
+  in
+  check (result unit string) "metadata admits the exact wire boundary" (Ok ())
+    (preflight (String.length last));
+  check bool "metadata refuses one byte more" true
+    (Result.is_error (preflight (String.length last + 1)));
+  check bool "large metadata counts do not wrap" true
+    (Result.is_error (preflight max_int));
   check int "25 MiB including JSON and framing fits" (25 * 1024 * 1024)
     (encoded_size (uploads shared last));
   match prepare_document ~uploads:(uploads shared (last ^ "!")) source with

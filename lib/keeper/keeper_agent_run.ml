@@ -659,6 +659,7 @@ let run_turn
       ?native_continuation
       ?official_task_reference
       ?on_gate_evidence_admitted
+      ?model_choice
       ?deferred_runtime_lane
       ?runtime_retry_deferral
       ?on_runtime_attempt_failed
@@ -1991,6 +1992,7 @@ let run_turn
                              ~site:"runtime_runtime"
                              config
                              manifest)
+                      ?model_choice
                       ?deferred_runtime_lane
                       ?runtime_retry_deferral
                       ~checkpoint_progress:(Keeper_turn_checkpoint.progress checkpoints)

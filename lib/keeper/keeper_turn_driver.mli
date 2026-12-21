@@ -733,6 +733,7 @@ val run_named :
   ?carried_front_seed:Keeper_carried_front.seed_reader ->
   ?runtime_manifest_context:Keeper_runtime_manifest.turn_context ->
   ?runtime_manifest_append:(Keeper_runtime_manifest.t -> unit) ->
+  ?model_choice:Keeper_model_choice.t ->
   ?deferred_runtime_lane:deferred_runtime_lane ->
   ?on_memory_capacity_refusal:Keeper_memory_delivery_reprojection.t ->
   ?fork_history:Keeper_request_tool_access.fork_history ->

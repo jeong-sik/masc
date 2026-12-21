@@ -2545,6 +2545,7 @@ let run_named
     ?carried_front_seed
     ?runtime_manifest_context
     ?runtime_manifest_append
+    ?model_choice
     ?deferred_runtime_lane
     ?on_memory_capacity_refusal
     ?fork_history
@@ -2879,6 +2880,7 @@ let run_named
          Error (Runtime_agent_core_runner.runtime_catalog_error_to_core_error
            ("Capability catalog entry unavailable: " ^ Runtime.missing_catalog_model_to_string missing))
        | `Lane lane ->
+         let* lane = Keeper_model_choice.for_request ~keeper_name:walk_keeper_name model_choice lane in
          let walk = lane_walk lane in
          Ok (Some walk, Runtime_lane.walk_ids walk |> demote_quota_exhausted)))
   in

@@ -675,6 +675,12 @@ let run_keeper_invocation_turn_admitted_inner
           ~turn_ref:(Some turn_ref)
           (Keeper_request_failure.Runtime_selection_failed { detail })
       | Ok turn_runtime_id ->
+      (* The preference is scoped to this original direct input. A saved
+         operation's continuation always owns the path it resumes on. *)
+      let model_choice = match native_resume, direct_resume with
+        | None, None -> source.model_choice
+        | Some _, _ | None, Some _ -> None
+      in
       (* The recent conversation is read once here, so the lines the prompt
          shows are the lines whose writers go on the record. *)
       let recent_direct_lines =
@@ -699,7 +705,8 @@ let run_keeper_invocation_turn_admitted_inner
       let trajectory_acc = Keeper_turn_helpers.create_trajectory_acc ~config:ctx.config ~meta in
       Progress.Tracker.step turn_tracker ~message:"Building turn prompt" ();
       (match
-         Keeper_unified_turn_pre_dispatch.build_runtime_execution
+         Keeper_unified_turn_pre_dispatch.build_direct_runtime_execution
+           ~model_choice
            ~meta
            ~runtime_id:turn_runtime_id
            ~deferred_runtime_lane:resume_lane
@@ -930,6 +937,7 @@ let run_keeper_invocation_turn_admitted_inner
                                           ~checkpoint admission)
                                         (Option.bind gate_resume (fun admission ->
                                           Option.map (fun _ -> admission) (Keeper_direct_gate_continuation.checkpoint admission))))
+                                      ?model_choice
                                       ?deferred_runtime_lane:resume_lane
                                       ~runtime_retry_deferral:
                                         { Keeper_turn_driver.continuation =

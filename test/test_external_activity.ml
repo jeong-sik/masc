@@ -91,6 +91,19 @@ let upload_evidence () =
   check bool "a broken detail never hides the activity or shows unchecked ids" true
     (List.for_all (fun row -> J.member "uploads" row = `Null) (entries (page ()))
      && List.length (entries (page ())) = 6);
+  List.iter (fun (service, limit) ->
+      let set count =
+        let json = Printf.sprintf {|[{"state":"confirmed","required":true,"count":%d}]|} count in
+        ignore (sql ("UPDATE upload_receipts SET batches='" ^ json
+                     ^ "' WHERE activity_id IN (SELECT id FROM activity WHERE service='"
+                     ^ service ^ "')") : string option list);
+        entries (page ()) |> List.exists (fun row ->
+          field "service" row = service && J.member "uploads" row <> `Null)
+      in
+      check bool "provider limit is valid" true (set limit);
+      check bool "an oversized group never reaches the reader" false (set (limit + 1)))
+    [ "slack", Slack_rest_client.max_files_per_upload
+    ; "discord", Discord_rest_client.max_files_per_message ];
   check bool "prune original receipts" true (A.prune ~base_path ~retention_days:1 = Ok 6);
   check (list (option string)) "cascade to batches" [Some "0"]
     (sql "SELECT count(*) FROM upload_receipts")

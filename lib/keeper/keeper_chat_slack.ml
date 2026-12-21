@@ -1189,9 +1189,8 @@ let adapter_loop_with_transport
   in
   let send_plain ~content = observe_post (send_plain ~content) in
   let send_blocks ~content ~blocks = observe_post (send_blocks ~content ~blocks) in
-  (* From the first upload until the visible receipt, remember what an
-     interruption of the current request would mean. A fresh reservation
-     and a rejected 429 cannot retract a previously shared batch. *)
+  (* File reports are buffered until the visible receipt. Even a local
+     refusal needs that receipt if the next send or cleanup is interrupted. *)
   let pending_upload = ref None in
   let report_interrupted_upload () =
     match !pending_upload with

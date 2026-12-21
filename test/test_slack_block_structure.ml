@@ -9,9 +9,10 @@ let plain text = `Assoc ["type", `String "plain_text"; "text", `String text]
 let section text = `Assoc ["type", `String "section"; "text", plain text]
 let slot width block = `Assoc ["width", `String width; "block", block]
 let row items = `Assoc ["items", `List items]
-let layout rows =
-  `Assoc ["type", `String "layout"; "label", `String "분기"; "is_label_visible", `Bool true;
-          "rows", `List rows; "fallback", `List [section "fallback copy"]]
+let layout ?fallback rows =
+  `Assoc (["type", `String "layout"; "label", `String "분기"; "is_label_visible", `Bool true;
+           "rows", `List rows]
+          @ Option.to_list (Option.map (fun value -> "fallback", value) fallback))
 let container children =
   `Assoc ["type", `String "container"; "title", plain "매출"; "child_blocks", `List children]
 
@@ -20,18 +21,22 @@ let chart = json {|{"type":"data_visualization","title":"Sales","chart":{"type":
 let table = json {|{"type":"data_table","caption":"확인","rows":[[{"type":"raw_text","text":"결과"}],
     [{"type":"raw_number","text":"1,000","value":1000}]]}|}
 
-let wire blocks =
+let wire ?(text = "") blocks =
   `Assoc ["channel", `String "C1"; "ts", `String "12.01"; "user", `String "U1";
-          "text", `String ""; "blocks", `List blocks]
+          "text", `String text; "blocks", `List blocks]
+
+let notification item = Yojson.Safe.Util.(item |> member "text" |> to_string)
 
 let incoming event_type payload =
   match Gateway.decode_event ~bot_user_id:(Some "UBOT") ~team_id:None ~event_type ~payload with
   | Ok (Gateway.Message_create m) ->
-    check string "wire input stays empty" "" m.text;
+    check string "wire input preserved" (notification payload) m.text;
     check (list string) "no earned mentions" [] m.mentioned_user_ids;
     check bool "no mention in a supplement" false m.mentions_bot;
     m.figures
-  | Ok (Gateway.App_mention m) -> m.figures
+  | Ok (Gateway.App_mention m) ->
+    check string "mention text preserved" (notification payload) m.text;
+    m.figures
   | Ok _ -> fail "lost message"
   | Error reason -> fail reason
 
@@ -40,13 +45,16 @@ let history item =
     Yojson.Safe.to_string (`Assoc ["ok", `Bool true; "has_more", `Bool false;
                                  "messages", `List [item]]) in
   match Slack_rest_client.parse_channel_messages_response ~status:200 ~body with
-  | Ok { messages = [row]; _ } -> row.message.figures
+  | Ok { messages = [row]; _ } ->
+    check string "history text preserved" (notification item) row.message.text;
+    row.message.figures
   | Ok _ -> fail "missing history item"
   | Error error -> failf "history: %a" Slack_rest_client.pp_error error
 
 let test_nested_blocks () =
   let grid =
-    layout [ row [slot "narrow" (section "2026"); slot "wide" chart];
+    layout ~fallback:(`List [section "fallback copy"])
+           [ row [slot "narrow" (section "2026"); slot "wide" chart];
              row [slot "standard" table] ] in
   let blocks = [container [grid]] in
   check (result int string) "both group headers and three children" (Ok 5)
@@ -82,6 +90,58 @@ let test_invalid_tree () =
   invalid "repeating the same group" (single (single (section "depth")));
   check string "an unreadable group does not discard siblings" "앞\n\n뒤"
     (Text.document [section "앞"; layout []; section "뒤"])
+
+let test_group_fields () =
+  let grid fallback =
+    layout ~fallback [row [slot "standard" (section "primary")]] in
+  let invalid name block =
+    check bool name true (Result.is_error (Tree.message_block_count [block])) in
+  let fallback kind = `Assoc ["type", `String kind] in
+  let stable = List.map fallback
+      ["context"; "divider"; "header"; "image"; "rich_text"; "section"; "table"; "video"] in
+  List.iter (fun items ->
+    check (result int string) "only the layout and its visible child count"
+      (Ok 2) (Tree.message_block_count [grid (`List items)])) [ []; stable ];
+  invalid "fallback must be an array" (grid (`String "copy"));
+  invalid "fallback items must be blocks" (grid (`List [`String "copy"]));
+  invalid "a child layout is not a fallback" (grid (`List [grid (`List [])]));
+  invalid "markdown is not a fallback" (grid (`List [fallback "markdown"]));
+  let panel fields = `Assoc (["type", `String "container";
+                              "child_blocks", `List [section "body"]] @ fields) in
+  let mrkdwn = json {|{"type":"mrkdwn","text":"*summary*"}|} in
+  invalid "plain title requires type" (panel ["title", `Assoc ["text", `String "title"]]);
+  invalid "mrkdwn title" (panel ["title", mrkdwn]);
+  invalid "non-text subtitle"
+    (panel ["title", plain "title"; "subtitle", json {|{"type":"image","text":"x"}|}]);
+  invalid "rich title needs elements" (panel ["rich_text_title", fallback "rich_text"]);
+  let rich = json {|{"type":"rich_text","elements":[{"type":"rich_text_section",
+    "elements":[{"type":"text","text":"headline"}]}]}|} in
+  let blocks = [panel ["title", plain "title"; "rich_text_title", rich; "subtitle", mrkdwn]] in
+  check (result int string) "rich title and mrkdwn subtitle" (Ok 2)
+    (Tree.message_block_count blocks);
+  check (list string) "rich title takes precedence" ["headline"; "*summary*"; "body"]
+    (history (wire blocks))
+
+let test_plain_tables () =
+  let table rows = `Assoc ["type", `String "table";
+                            "rows", `List (List.map (fun cells -> `List cells) rows)] in
+  let text value = `Assoc ["type", `String "raw_text"; "text", `String value] in
+  let number = json {|{"type":"raw_number","text":"1,234","value":1234}|} in
+  let blocks = [table [[text "A|B"; text "C"]]; table [[text "D"]; [text "E"; number]]] in
+  let expected = ["A\\|B | C"; "D\nE | 1,234"] in
+  check (result int string) "header-only and uneven plain tables fit" (Ok 2)
+    (Tree.message_block_count blocks);
+  check string "posted rows survive" (String.concat "\n\n" expected) (Text.document blocks);
+  check (list string) "incoming rows survive" expected (incoming "message" (wire blocks));
+  check (list string) "history rows survive" expected (history (wire blocks));
+  let malformed = table [[text "D"]; [text "E"; json {|{"type":"raw_number","text":"missing"}|}]] in
+  let nested = container [section "intro"; layout [row [slot "standard" malformed]]] in
+  match Tree.message_block_count [section "start"; nested] with
+  | Error reason ->
+    check string "the invalid number is located at the exact nested cell"
+      "blocks[1].child_blocks[1].rows[0].items[0].block.rows[1][1].value"
+      (List.hd (String.split_on_char ' ' reason))
+  | Ok _ -> fail "accepted a malformed nested number"
 
 let test_cumulative_limits () =
   let valid name blocks =
@@ -130,8 +190,22 @@ let test_styled_text () =
   ]}|} in
   let expected = "**강조** ``a`b``\n5. 하나\n  - @UBOT\n> one\n> two\n    a\n    b" in
   check (list string) "block-only rich message" [expected] (incoming "message" (wire [rich]));
-  check (list string) "Slack's generated text mirror is not repeated" []
-    (Text.figures (`Assoc ["text", `String "wire body"; "blocks", `List [rich]]))
+  let payload = wire ~text:"notification" [rich] in
+  List.iter (fun read -> check (list string) "rich body distinct from notification" [expected]
+    (read payload)) [incoming "message"; incoming "app_mention"; history];
+  let mirror = json {|{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[
+    {"type":"user","user_id":"UBOT"},{"type":"text","text":" A & B "},
+    {"type":"text","text":"중요","style":{"bold":true}},
+    {"type":"link","url":"https://example.org","text":"자료"}]}]}|} in
+  let text = "<@UBOT|bot> A &amp; B *중요*<https://example.org|자료>" in
+  let payload = wire ~text [mirror; rich] in
+  check (list string) "only the actual mirror is hidden in history" [expected] (history payload);
+  match Gateway.decode_event ~bot_user_id:(Some "UBOT") ~team_id:None ~event_type:"message" ~payload with
+  | Ok (Gateway.Message_create m) ->
+    check string "raw wire formatting survives" text m.text;
+    check (list string) "wire mention survives" ["UBOT"] m.mentioned_user_ids;
+    check (list string) "only the actual mirror is hidden on receipt" [expected] m.figures
+  | Ok _ | Error _ -> fail "lost a message with an authored mention"
 
 let test_media_and_controls () =
   let content = json {|{"type":"carousel","elements":[{"type":"card",
@@ -161,6 +235,8 @@ let () =
     [ "structure",
       [ test_case "nested message" `Quick test_nested_blocks
       ; test_case "invalid layout" `Quick test_invalid_tree
+      ; test_case "layout fallback and container headings" `Quick test_group_fields
+      ; test_case "plain table rows and nested error paths" `Quick test_plain_tables
       ; test_case "shared message budgets" `Quick test_cumulative_limits
       ; test_case "styled text" `Quick test_styled_text
       ; test_case "media and controls" `Quick test_media_and_controls ] ]

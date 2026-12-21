@@ -46,14 +46,19 @@ let code_span text =
                    && String.trim text <> "") then " " else "" in
   fence ^ pad ^ text ^ pad ^ fence
 
-let style item text =
-  match field "style" item with
-  | None -> text
-  | Some style ->
+type rich_format = Markdown | Slack_mrkdwn | Plain
+
+let style format item text =
+  match format, field "style" item with
+  | Plain, _ | (Markdown | Slack_mrkdwn), None -> text
+  | (Markdown | Slack_mrkdwn), Some style ->
     let has key = field key style = Some (`Bool true) in
     let wrap key marker s = if has key then marker ^ s ^ marker else s in
-    (if has "code" then code_span text else text)
-    |> wrap "bold" "**" |> wrap "italic" "*" |> wrap "strike" "~~"
+    let text = if has "code" then code_span text else text in
+    if format = Slack_mrkdwn then
+      text |> wrap "bold" "*" |> wrap "italic" "_" |> wrap "strike" "~"
+    else
+      text |> wrap "bold" "**" |> wrap "italic" "*" |> wrap "strike" "~~"
 
 let date item =
   match string "fallback" item, field "timestamp" item with
@@ -85,9 +90,9 @@ let inline item =
     get_text item
   | Some _ | None -> None
 
-let section ~styled item =
+let section format item =
   list "elements" item |> List.filter_map (fun item ->
-    if styled then Option.map (style item) (inline item) else inline item)
+    Option.map (style format item) (inline item))
   |> String.concat ""
 
 let prefix_lines prefix text =
@@ -96,7 +101,7 @@ let prefix_lines prefix text =
 let nonnegative key item =
   match field key item with Some (`Int n) when n >= 0 -> n | Some _ | None -> 0
 
-let rich_text ?(styled = true) item =
+let rich_text ?(format = Markdown) item =
   let row index part =
     match string "type" part with
     | Some "rich_text_list" ->
@@ -110,12 +115,14 @@ let rich_text ?(styled = true) item =
         let marker = if ordered then
             Int64.(to_string (add (of_int offset) (of_int (i+1)))) ^ ". "
           else "- " in
-        indent ^ marker ^ section ~styled item)
+        indent ^ marker ^ section format item)
       |> String.concat "\n" |> nonempty
-    | Some "rich_text_quote" -> nonempty (section ~styled part) |> Option.map (prefix_lines "> ")
+    | Some "rich_text_quote" -> nonempty (section format part) |> Option.map (prefix_lines "> ")
     | Some "rich_text_preformatted" ->
-      nonempty (section ~styled:false part) |> Option.map (prefix_lines "    ")
-    | Some "rich_text_section" -> nonempty (section ~styled part)
+      nonempty (section Plain part)
+      |> Option.map (fun text ->
+        if format = Slack_mrkdwn then "```" ^ text ^ "```" else prefix_lines "    " text)
+    | Some "rich_text_section" -> nonempty (section format part)
     | Some _ | None -> None
   in
   list "elements" item |> List.mapi row |> List.filter_map Fun.id |> String.concat "\n"
@@ -178,7 +185,7 @@ let chart item =
 let cell item =
   match string "type" item with
   | Some ("raw_text" | "raw_number") -> get_text item
-  | Some "rich_text" -> Some (rich_text ~styled:false item)
+  | Some "rich_text" -> Some (rich_text ~format:Plain item)
   | Some "action_cell" ->
     Option.map (fun action -> Option.value (get_text action) ~default:"") (field "element" item)
   | Some _ | None -> None
@@ -188,7 +195,16 @@ let table item =
   let* rows = map_all row (list "rows" item) in
   match rows with
   | header :: rows ->
-    let* table = Connector_markdown.table ~header ~rows in
+    let* table =
+      match Connector_markdown.table ~header ~rows with
+      | Some _ as table -> table
+      | None when string "type" item = Some "table" ->
+        (* Slack permits header-only and uneven plain tables. Keep the
+           exact rows instead of adding invented cells to a pipe table. *)
+        let line cells = String.concat " | " (List.map Connector_markdown.escape_cell cells) in
+        List.map line (header :: rows) |> String.concat "\n" |> nonempty
+      | None -> None
+    in
     (match Option.bind (string "caption" item) nonempty with
      | None -> Some table
      | Some caption -> Some (caption ^ "\n\n" ^ table))
@@ -270,7 +286,7 @@ let leaf projection item =
 
 let rec parts projection (node : Slack_block_structure.t) =
   match node with
-  | Leaf item -> leaf projection item
+  | Leaf { block; _ } -> leaf projection block
   | Layout { label; children } ->
     Option.to_list label @ List.concat_map (parts projection) children
   | Container { title; subtitle; children } ->
@@ -282,15 +298,33 @@ let document blocks =
   Slack_block_structure.read blocks |> List.concat_map (parts Posted)
   |> List.filter_map nonempty |> String.concat "\n\n"
 
+(* Compare the notification text with the composer block using the same
+   identifiers and link labels as [inline]. This projection never supplies
+   mentions or control codes to the sender gate. *)
+let comparable_wire_text text =
+  Slack_wire_text.pieces text |> List.map (function
+    | Slack_wire_text.Text text | Unknown_special text -> text
+    | User_mention { user_id; _ } -> "@" ^ user_id
+    | Channel_mention { channel_id; _ } -> "#" ^ channel_id
+    | Usergroup_mention { usergroup_id; _ } -> "@" ^ usergroup_id
+    | Broadcast Here -> "@here"
+    | Broadcast Channel_members -> "@channel"
+    | Broadcast Everyone -> "@everyone"
+    | Date { fallback } -> fallback
+    | Link { url; label = None } -> url
+    | Link { url; label = Some label } -> label ^ " (" ^ url ^ ")")
+  |> String.concat ""
+
 let figures item =
-  (* Slack synthesizes a top-level rich_text copy for a person's text.
-     Keep that wire text for the sender gate and mention resolver. Nested
-     rich text belongs to its document, even when a fallback is present. *)
   let authored = Option.bind (string "text" item) nonempty in
+  let wire = Option.map comparable_wire_text authored in
   let supplementary (block : Slack_block_structure.t) =
-    match block with
-    | Leaf item when Option.is_some authored && string "type" item = Some "rich_text" -> []
-    | Leaf _ | Layout _ | Container _ -> parts Received block in
+    match block, wire with
+    | Leaf { block = rich; _ }, Some text
+      when string "type" rich = Some "rich_text"
+           && (String.equal text (rich_text ~format:Slack_mrkdwn rich)
+               || String.equal text (rich_text ~format:Plain rich)) -> []
+    | (Leaf _ | Layout _ | Container _), _ -> parts Received block in
   let attachments = list "attachments" item |> List.concat_map (fun attachment ->
     list "blocks" attachment |> Slack_block_structure.read |> List.concat_map (parts Received)) in
   let body = list "blocks" item |> Slack_block_structure.read |> List.concat_map supplementary in

@@ -795,6 +795,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
           selectedKeeper=${activeKeeper?.name ?? null}
           onSelectKeeper=${handleSelectKeeper}
           onCreatedKeeper=${handleCreatedKeeper}
+          collapsed=${!mobile && rosterCollapsed}
           onCollapseRoster=${!mobile ? toggleRosterCollapsed : undefined}
         />
 

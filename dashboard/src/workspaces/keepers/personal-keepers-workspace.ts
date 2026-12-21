@@ -15,7 +15,8 @@
 import { KeeperDetailTabs } from './keeper-detail-tabs'
 import { useKeeperCreateFocus } from './use-keeper-create-focus'
 import { html } from '../../lib/html'
-import { focusNavigationControl } from '../../lib/keyboard'
+import { focusNavigationControl, isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import {
   type ReactNode,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -125,6 +126,8 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   const [conversationRefreshTick, setConversationRefreshTick] = useState(0)
 
   const mountedRef = useRef(true)
+  const rosterRef = useRef<HTMLElement>(null)
+  useShortcutSearchTarget(rosterRef)
   // Read by the observer subscription, which outlives a render.
   const keeperIdOfEngineRef = useRef<ReadonlyMap<string, string>>(new Map())
   const activeKeeperIdRef = useRef<string | null>(null)
@@ -320,6 +323,56 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
     },
     [props, activeTab],
   )
+
+  const entityId = props.entityId
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isImeComposing(event)) return
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+      if (isEditableTarget(event.target)) return
+      if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]') !== null) return
+      if (filteredKeepers.length === 0) return
+      const root = rosterRef.current
+      if (!root) return
+      if (typeof window.getComputedStyle === 'function' && window.getComputedStyle(root).display === 'none') return
+      if (isMobileViewport.peek() && Boolean(entityId)) return
+      if (event.target instanceof Element && event.target.closest('[role="tablist"], [role="toolbar"], [role="menu"], [role="listbox"], [role="radiogroup"]') !== null) return
+      const inRosterList = event.target instanceof Element && Boolean(event.target.closest('.kp-roster-list'))
+      const currentIdx = activeKeeper ? filteredKeepers.findIndex((k) => k.keeper_id === activeKeeper.keeper_id) : -1
+      const selectAndScroll = (keeperId: string) => {
+        event.preventDefault()
+        handleSelectKeeper(keeperId)
+        for (const btn of root.querySelectorAll<HTMLElement>('[data-keeper]')) {
+          if (btn.getAttribute('data-keeper') === keeperId) {
+            btn.scrollIntoView?.({ block: 'nearest' })
+            break
+          }
+        }
+      }
+      if (event.code === 'KeyJ' || event.key === 'j' || (!inRosterList && event.key === 'ArrowDown')) {
+        const next = filteredKeepers[currentIdx < 0 ? 0 : Math.min(filteredKeepers.length - 1, currentIdx + 1)]
+        if (next) selectAndScroll(next.keeper_id)
+        return
+      }
+      if (event.code === 'KeyK' || event.key === 'k' || (!inRosterList && event.key === 'ArrowUp')) {
+        const next = filteredKeepers[currentIdx <= 0 ? 0 : currentIdx - 1]
+        if (next) selectAndScroll(next.keeper_id)
+        return
+      }
+      if (event.key === 'Home') {
+        const first = filteredKeepers[0]
+        if (first) selectAndScroll(first.keeper_id)
+        return
+      }
+      if (event.key === 'End') {
+        const last = filteredKeepers[filteredKeepers.length - 1]
+        if (last) selectAndScroll(last.keeper_id)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [filteredKeepers, activeKeeper, entityId, handleSelectKeeper])
 
   const handleSelectTab = useCallback(
     (tab: KeeperEntityTab) => {
@@ -557,14 +610,31 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   `
   // The count is unknown until the first read lands, and after a failed one.
   const count = (keepersLoading && keepers.length === 0) || keepersError ? null : keepers.length
+  const handleSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (!isDismissEscape(e)) return
+    if (query !== '') {
+      e.preventDefault()
+      e.stopPropagation()
+      setQuery('')
+    } else {
+      e.currentTarget.blur()
+    }
+  }
+  const matchCount = query.trim() !== '' && count !== null && html`
+    <div className="mono tnum" data-testid="personal-keeper-match-count" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+      ${filteredKeepers.length} / ${count}
+    </div>
+  `
   const search = (placeholder: string) => html`
     <input
       type="search"
       className="kp-input"
+      data-shortcut-search="true"
       placeholder=${placeholder}
       aria-label="개인 Keeper 검색"
       value=${query}
       onInput=${(e: SyntheticEvent) => setQuery((e.currentTarget as HTMLInputElement).value)}
+      onKeyDown=${handleSearchKeyDown}
     />
   `
 
@@ -578,7 +648,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       data-testid="ma-personal-keepers-workspace"
     >
       <!-- Left 260px Personal Keeper Roster -->
-      <aside className="kp-roster" aria-label="개인 Keeper 목록" tabIndex="-1">
+      <aside ref=${rosterRef} className="kp-roster" aria-label="개인 Keeper 목록" tabIndex="-1">
         <div className="kp-roster-head">
           ${props.scopeSlot}
           ${mobile ? html`
@@ -587,6 +657,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
               ${search(count !== null ? `개인 Keeper ${count}개 검색` : '개인 Keeper 검색')}
               ${createButton}
             </div>
+            ${matchCount}
           ` : html`
             <div className="kp-roster-top">
               <h2 className="kp-roster-title">
@@ -604,6 +675,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
             </div>
 
             ${search('개인 Keeper, 런타임 검색…')}
+            ${matchCount}
           `}
         </div>
 

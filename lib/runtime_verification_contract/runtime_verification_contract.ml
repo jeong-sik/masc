@@ -64,8 +64,8 @@ let classification = function
   | Some Tool_not_called -> Failed, Laws.Answered No_call
   | Some Tool_result_not_consumed -> Failed, Laws.Answered Unconsumed
   | Some (Missing_credential | Invalid_credential | Unsupported_runtime | Tools_not_declared
-         | Invalid_configuration | Client_not_authenticated | Client_not_started
-         | Account_not_authorized) -> Unavailable, Laws.Interrupted
+         | Client_not_started | Account_not_authorized) -> Unavailable, Laws.Before_call
+  | Some (Invalid_configuration | Client_not_authenticated) -> Unavailable, Laws.Interrupted
   | Some (Rate_limited | Quota_exhausted | Provider_overloaded | Provider_auth_refused
          | Key_refused | Provider_unreachable | Model_not_found | Provider_rejected | Timed_out) ->
     Failed, Laws.Interrupted

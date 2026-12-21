@@ -38,10 +38,14 @@ let fake ?(verify=verified_report) base binary action =
   save binary (Printf.sprintf {|#!%s
 import json,pathlib,sys,tomllib
 base=pathlib.Path(%s)
-def report(runtime_id,status='verified',failure=None,model='fixture-model'):
+def report(runtime_id,status='verified',failure=None,model=None):
+    if model is None:
+        staged=tomllib.loads((config/'runtime.toml').read_text())
+        model,=[row['api-name'] for name,row in staged['models'].items()
+                for provider in staged['providers'] if provider+'.'+name==a[3]]
     ok=failure is None
     return json.dumps({'schema':'masc.runtime_verification.v1','runtime_id':runtime_id,'model':model,
-      'observed_model':model if ok else None,'status':status,'checks':{'response':ok,'tool_called':ok,'tool_roundtrip':ok},'failure':failure})
+      'observed_model':'served-alias' if ok else None,'status':status,'checks':{'response':ok,'tool_called':ok,'tool_roundtrip':ok},'failure':failure})
 a=sys.argv[1:]
 assert a[1]=='--base-path'
 stage=pathlib.Path(a[2]); config=stage/'.masc/config'
@@ -377,6 +381,8 @@ let test_contradictory_probe () = fixture (fun base runtime binary spec original
     "print(report(a[3],status='failed',failure={'code':'quota_exhausted','message':'m','detail':'fixture'}),flush=True); " in
   let success patch =
     check ("d=json.loads(report(a[3])); " ^ patch ^ "; print(json.dumps(d))") in
+  success "d['model']='different-request'";
+  check "print(report(a[3],model='other',status='failed',failure={'code':'quota_exhausted','message':'m','detail':'fixture'})); sys.exit(1)";
   success "d['checks']['response']=False";
   success "d['checks']['tool_called']=False";
   success "d['observed_model']=None";
@@ -386,7 +392,11 @@ let test_contradictory_probe () = fixture (fun base runtime binary spec original
   check (limited ^ "sys.exit(0)");
   check (limited ^ "import os,signal; os.kill(os.getpid(),signal.SIGTERM)");
   check "print(report(a[3])); sys.exit(1)";
-  check (unavailable_probe id ~exit:1))
+  check (unavailable_probe id ~exit:1);
+  fake ~verify:"print(report(a[3])); (config/'runtime.toml').write_text('changed during probe')" base binary "pass";
+  Alcotest.check Alcotest.bool "a changed stage is refused" true
+    (apply base binary [selected] [id] revision true = Error Batch.Changed_configuration);
+  Alcotest.check Alcotest.string "no unverified bytes were published" original (text runtime))
 
 (* A spent quota or a rate limit is the provider declining for the account's
    usage, not a wrong selection: the runtime is published and named as

@@ -31,7 +31,8 @@ type error = Invalid_selection | Invalid_configuration | Changed_configuration
           through {!Runtime_verification.of_json}. *)
   | Verification_unreadable of { runtime_id : string; completion : Process_eio.completion; stderr : string; reason : string }
       (** The verification child produced no report this module can read, or
-          a report without its matching process exit. Neither a signal nor
+          a report for another binding or without its matching process exit.
+          Neither a signal nor
           a runner failure can authorize publishing a usage-limited runtime. *)
   | Write_failed of string
       (** Storage failed before rename. The prior configuration remains visible;
@@ -96,6 +97,9 @@ val configure : binary:string -> base_path:string -> expected_revision:revision 
     selecting a saved runtime ID without a spec keeps ordinary reuse semantics.
     Existing provider and unrelated settings bytes are retained. The source is
     compared again after stage validation under the runtime writer lock.
+    For each probe the requested model must match the validated stage,
+    including a saved binding promoted without a new spec. The reported
+    model may be an alias. A stage changed during a probe cannot publish.
     Publication validates and atomically replaces runtime.toml through the
     runtime commit path. Before-rename failure preserves the prior file and
     registry. After-rename durability uncertainty keeps the visible file and

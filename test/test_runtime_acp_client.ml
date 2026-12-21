@@ -2652,7 +2652,7 @@ let test_acp_session_owns_its_context () =
   let module Session = Keeper_acp_session in
   let info session_id replayed_context_used : Runtime_acp_client.session_info =
     { session_id; replayed_context_used; current_mode_id = None; available_modes = []
-    ; current_model_id = None; available_models = []; config_options = []
+    ; current_model_id = None; reported_model_id = None; available_models = []; config_options = []
     ; antigravity_tier = None; replayed_context_size = None }
   in
   let prior session = Session.prior_context_used (Session.baseline session) in
@@ -2709,7 +2709,15 @@ let test_acp_session_owns_its_context () =
   reject_start ();
   check (list string) "the previous vendor session closed once" ["old"] !closed;
   Session.completed old (Some 1);
-  Session.observe_metadata old (Mode_updated "old-mode");
+  Session.observe_metadata ~driver:Antigravity old (Mode_updated "old-mode");
+  let reported : Runtime_acp_client.config_option =
+    { id = "model"; name = "Model"; category = Some "model"; current_value = "replacement";
+      available_values = ["replacement"; "previous"] } in
+  Session.observe_metadata ~driver:Antigravity old (Config_options_updated [reported]);
+  check (option string) "the next turn sees the new active selection" (Some "replacement")
+    (Session.info old).current_model_id;
+  check (option string) "the report follows the same session" (Some "replacement")
+    (Session.info old).reported_model_id;
   List.iter (fun replayed ->
     let restored = resume "old" replayed in
     check (option int) "same ID recovers the count at detach" (Some 9400) (prior restored);
@@ -4213,6 +4221,13 @@ for line in sys.stdin:
                      "options": [{"value": "low"}, {"value": "medium"}, {"value": "high"}]}
                 ]
             }})
+        elif m == "session/set_mode":
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": params["sessionId"], "update": {
+                    "sessionUpdate": "config_option_update",
+                    "configOptions": [{"id": "model", "category": "model",
+                                       "currentValue": "gemini-4-neon-medium"}]}}})
+            send({"jsonrpc": "2.0", "id": req_id, "result": {}})
         elif m == "session/set_model":
             mid = params.get("modelId")
             sid = params.get("sessionId")
@@ -4233,6 +4248,12 @@ for line in sys.stdin:
                         ]
                     }
                 }})
+                # Some clients then send an update for effort only.
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": sid, "update": {
+                        "sessionUpdate": "config_option_update",
+                        "configOptions": [{"id": "thought_level", "category": "thought_level",
+                                           "currentValue": "medium"}]}}})
             send({"jsonrpc": "2.0", "id": req_id, "result": {}})
         elif m == "session/set_config_option":
             state["set_config_options"].append((params.get("configId"), params.get("value")))
@@ -4361,6 +4382,8 @@ for line in sys.stdin:
         check (option string) "current_model_id updated by session/set_model"
           (Some "gemini-4-neon-medium")
           session.current_model_id;
+        check (option string) "the config update, not the effort-qualified request, identifies the model"
+          (Some "gemini-4-neon") session.reported_model_id;
         check (list string) "available_models parsed"
           [ "gemini-4-neon-high"; "gemini-4-neon-medium" ]
           session.available_models;
@@ -4474,7 +4497,10 @@ for line in sys.stdin:
              ~effort:Llm_provider.Reasoning_effort.High
              ()
          with
-         | Ok _ -> ()
+         | Ok changed ->
+           check (option string) "a model switch without a fresh observation clears the old report"
+             None changed.reported_model_id;
+           check bool "an explicit empty reply retires the old options" true (changed.config_options = [])
          | Error err -> failf "second new_session failed: %s" (Runtime_acp_client.error_to_string err));
         let stale_state = Yojson.Safe.from_file log_file in
         let set_opts =
@@ -4490,6 +4516,40 @@ for line in sys.stdin:
           "stale effort after set_model without config_option_update dispatches set_config_option"
           [ "thought_level", "high" ]
           set_opts;
+        let module A = Runtime_acp_client in
+        let open_checked ?mode name =
+          A.new_session client ~cwd:tmp ?mode ~model:(A.model_selection_of_string name)
+            ~require_model:true () in
+        let expect_open ?mode name =
+          match open_checked ?mode name with
+          | Ok s -> s
+          | Error err -> fail (A.error_to_string err)
+        in
+        (match open_checked "not-advertised" with
+         | Error (A.Protocol_error { stage = "session/set_model"; _ }) -> ()
+         | Error err -> fail (A.error_to_string err)
+         | Ok _ -> fail "the previous model cannot verify an unsupported selection");
+        let implicit = expect_open "default" in
+        check (option string) "default retains the reported model"
+          (Some "gemini-4-neon-high") implicit.reported_model_id;
+        let current = expect_open "gemini-4-neon-high" in
+        check (option string) "already selected"
+          implicit.reported_model_id current.reported_model_id;
+        let option_current = expect_open "gemini-4-neon" in
+        check (option string) "the configured option is already active"
+          (Some "gemini-4-neon") option_current.current_model_id;
+        let changed = expect_open ~mode:"default" "gemini-4-neon-high" in
+        check (option string) "a mode switch invalidates the prior selection"
+          None changed.reported_model_id;
+        let calls = Yojson.Safe.from_file log_file |> member "set_models" |> to_list |> List.map to_string in
+        check (list string) "only explicit switches are sent, including after a mode change"
+          [ "gemini-4-neon-medium"; "gemini-4-neon-medium"; "gemini-4-neon-high" ] calls;
+        let clear : A.config_option =
+          { id = "model"; name = "Model"; category = Some "model"; current_value = " ";
+            available_values = [] } in
+        check (option string) "an explicitly cleared model erases prior evidence" None
+          (A.session_after_event ~driver:A.Antigravity implicit
+             (A.Config_options_updated [clear])).reported_model_id;
         Runtime_acp_client.close client)))
 ;;
 
@@ -7145,8 +7205,37 @@ for line in sys.stdin:
                  "currentValue": "medium", "options": [{"value": "low"}, {"value": "medium"}, {"value": "high"}]}
             ]
         }})
-    elif m == "session/load":
+    elif m in ("session/load", "session/resume"):
         sid = params.get("sessionId")
+        if sid.startswith("replay-"):
+            def model(value):
+                return [{"id": "model", "category": "model", "currentValue": value}]
+            def update(options):
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": sid, "update": {"sessionUpdate": "config_option_update",
+                    "configOptions": options}}})
+            update(model("served"))
+            if sid in ("replay-moved", "replay-alias", "replay-effort", "replay-swapped", "replay-declined"):
+                effort = {"id": "thought_level", "category": "thought_level",
+                          "currentValue": "medium", "options": [{"value": "medium"}, {"value": "high"}]}
+                reply = {"models": {"currentModelId": "current",
+                                    "availableModels": [{"modelId": "current"}, {"modelId": "next"}]}}
+                if sid != "replay-moved":
+                    reply["configOptions"] = model("served") + [effort]
+                send({"jsonrpc": "2.0", "id": req_id, "result": reply})
+                continue
+            if sid == "replay-blank":
+                update(model(" "))
+            update([])
+            reply = {
+                "replay-empty": {"configOptions": []},
+                "replay-reset": {"configOptions": model("")},
+                "replay-config": {"configOptions": model("configured")},
+                "replay-current": {"models": {"currentModelId": "current"},
+                                   "configOptions": model("configured")}
+            }.get(sid, {})
+            send({"jsonrpc": "2.0", "id": req_id, "result": reply})
+            continue
         send({"jsonrpc": "2.0", "method": "session/update", "params": {
             "sessionId": sid,
             "update": {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "replayed user turn"}}
@@ -7171,7 +7260,13 @@ for line in sys.stdin:
     elif m == "session/set_config_option":
         state["set_opts"].append((params.get("configId"), params.get("value")))
         flush_state()
-        send({"jsonrpc": "2.0", "id": req_id, "result": {"configOptions": []}})
+        sid = params.get("sessionId")
+        reply = {}
+        if params.get("configId") == "thought_level" and sid in ("replay-effort", "replay-swapped"):
+            reply = {"configOptions": model("" if sid == "replay-effort" else "other")}
+        if sid == "replay-declined":
+            reply = {"configOptions": model("served")}
+        send({"jsonrpc": "2.0", "id": req_id, "result": reply})
     elif m == "session/close":
         state["closed"].append(params.get("sessionId"))
         flush_state()
@@ -7290,7 +7385,7 @@ for line in sys.stdin:
           (List.length (state_after_noop |> member "set_opts" |> to_list));
         check string "child started in isolated cwd via ~fs" iso_cwd
           (state_after_noop |> member "cwd" |> to_string);
-        (* Reconfigure effort delta updates config_options in place even when server returns [] *)
+        (* An acknowledgement without a snapshot keeps the menu. *)
         let info3 =
           match
             Runtime_acp_client.reconfigure_session
@@ -7304,7 +7399,7 @@ for line in sys.stdin:
           | Ok s -> s
           | Error err -> failf "effort reconfigure failed: %s" (Runtime_acp_client.error_to_string err)
         in
-        check int "config_options preserved when server returns []" 1
+        check int "config_options preserved on acknowledgement" 1
           (List.length info3.config_options);
         check string "effort current_value updated in place" "high"
           (List.hd info3.config_options).current_value;
@@ -7343,6 +7438,67 @@ for line in sys.stdin:
          | Error err -> failf "prompt failed: %s" (Runtime_acp_client.error_to_string err)
          | Ok res ->
            check string "only session-attributed update delivered" "ATTRIBUTED" res.text);
+        (* Replayed model reports have a different lifetime from option menus.
+           Load and resume may reply with a new snapshot or just acknowledge. *)
+        let replay ~resume session_id expected =
+          let attach =
+            if resume then Runtime_acp_client.resume_session else Runtime_acp_client.load_session
+          in
+          let model = Runtime_acp_client.model_selection_of_string "default" in
+          let result = attach client ~session_id ~cwd:iso_cwd ~model () in
+          match result with
+          | Error err -> failf "%s failed: %s" session_id (Runtime_acp_client.error_to_string err)
+          | Ok info ->
+            check (option string) (session_id ^ " reported") expected info.reported_model_id;
+            check (option string) (session_id ^ " selected") expected info.current_model_id;
+            info.config_options in
+        List.iter (fun resume ->
+          List.iter (fun (id, expected) ->
+            check bool (id ^ " cleared the menu") true (replay ~resume id expected = []))
+            ["replay-ack", Some "served"; "replay-empty", Some "served"; "replay-blank", None];
+          ignore (replay ~resume "replay-reset" None);
+          ignore (replay ~resume "replay-config" (Some "configured"));
+          ignore (replay ~resume "replay-current" (Some "current")))
+          [false; true];
+        let module A = Runtime_acp_client in
+        let unwrap = function Ok s -> s | Error e -> fail (A.error_to_string e) in
+        let load id model =
+          unwrap (A.load_session client ~session_id:id ~cwd:iso_cwd
+                    ~model:(A.model_selection_of_string model) ()) in
+        let switch info model =
+          unwrap (A.reconfigure_session client info ~model:(A.model_selection_of_string model) ()) in
+        let option_calls () =
+          Yojson.Safe.from_file log_file |> member "set_opts" |> to_list |> List.length in
+        let count = option_calls () in
+        let moved = load "replay-moved" "served" in
+        check int "a replayed current value cannot skip a switch after the response changed models"
+          (count + 1) (option_calls ());
+        check (option string) "the acknowledged switch still lacks a report"
+          None moved.reported_model_id;
+        let alias = load "replay-alias" "served" in
+        check int "a model alias in the same reply is current" (count + 1) (option_calls ());
+        check (option string) "a current alias retains the session model" (Some "current")
+          alias.reported_model_id;
+        let changed = switch alias "next" in
+        check (option string) "set_model ack cannot report the prior alias" None changed.reported_model_id;
+        ignore (switch changed "served");
+        check int "a new selection invalidates stale config values" (count + 2) (option_calls ());
+        List.iter (fun (id, expected) ->
+            let initial = load id "default" in
+            let next = unwrap (A.reconfigure_session client initial
+                ~effort:Llm_provider.Reasoning_effort.High ()) in
+            check (option string) (id ^ " selected after effort update") expected next.current_model_id;
+            check (option string) (id ^ " observed after effort update") expected next.reported_model_id)
+          ["replay-effort", None; "replay-swapped", Some "other"];
+        let prior = option_calls () in
+        let refused = load "replay-declined" "requested" in
+        check (option string) "a declined option keeps the actual current model"
+          (Some "served") refused.current_model_id;
+        check (option string) "the current choice came from the session"
+          (Some "served") refused.reported_model_id;
+        ignore (switch refused "requested");
+        check int "the prior refusal does not suppress a later request"
+          (prior + 2) (option_calls ());
         (* close_session sends session/close *)
         (match Runtime_acp_client.close_session ~timeout_s:2.0 client ~session_id:loaded.session_id with
          | Ok () -> ()

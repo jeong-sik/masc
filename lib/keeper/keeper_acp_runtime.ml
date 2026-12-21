@@ -3582,7 +3582,7 @@ let run_without_lifecycle
           ~receipts
           ~observe_effect_attempted
           ~observe_activity:(fun () -> Atomic.set response_or_tool_activity true)
-          ~on_session_meta_updated:(Session.observe_metadata session)
+          ~on_session_meta_updated:(Session.observe_metadata ~driver:config.driver session)
           ~on_native_action
           ~on_native_tool_completion
           ~on_usage_report

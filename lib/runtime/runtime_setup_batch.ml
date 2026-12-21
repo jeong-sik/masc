@@ -127,7 +127,7 @@ let usage_limit (failure : Runtime_verification.failure) =
 type probe = Probe_verified | Probe_usage_limited of usage_limited
 (* A report can reach the pipe before its writer dies. In particular, a usage
    limit permits publication only after the verifier itself finishes normally. *)
-let verification ~binary ~base id =
+let verification ~binary ~base ~requested_model id =
   let* completion, stdout, stderr = run ~binary ["runtime-verify";"--base-path";base;id] in
   let unreadable reason =
     Error (Verification_unreadable { runtime_id = id; completion; stderr; reason }) in
@@ -139,6 +139,9 @@ let verification ~binary ~base id =
   | Ok (Runtime_verification.Measured { runtime_id; _ } | Runtime_verification.Unmeasured { runtime_id; _ })
     when not (String.equal runtime_id id) ->
     unreadable (Printf.sprintf "the report names runtime %S" runtime_id)
+  | Ok (Runtime_verification.Measured result)
+    when not (String.equal result.selected_model requested_model) ->
+    unreadable "the report was for a different model selection"
   | Ok report when completion <> Process_eio.Child_status (Unix.WEXITED (Runtime_verification.report_exit_code report)) ->
     unreadable "the verifier did not exit as reported"
   | Ok (Runtime_verification.Measured { Runtime_verification.failure = None; _ }) -> Ok Probe_verified
@@ -167,10 +170,37 @@ let with_stage action =
    sits in the selected chain: its result would not change what this save
    writes. Two kinds are probed: runtimes this save adds, and the runtime that
    becomes the chain's first call when it was not the first call before. *)
-let needs_probe ~existing ~previous_primary ~primary selected =
-  List.filter (fun id ->
-    not (List.mem id existing)
+module Ids = Set.Make (String)
+
+let probes ~existing ~previous_primary ~primary selected =
+  let saved = Ids.of_list existing in
+  List.partition (fun id ->
+    not (Ids.mem id saved)
     || (String.equal id primary && previous_primary <> Some id)) selected
+
+(* Resolve the verifier's input from the same validated bytes the writer
+   publishes. Runtime ids include the binding key, which may have expanded
+   from an effort list and need not contain the model's API name. *)
+let probe_models staged ids =
+  let module Index = Runtime_declaration_index in
+  let* config = Runtime_toml.parse_string (content staged)
+    |> Result.map_error (fun _ -> Invalid_configuration) in
+  let providers = Index.make ~key:(fun (p : Runtime_schema.provider) -> p.id) config.providers
+  and models = Index.make ~key:(fun (m : Runtime_schema.model_spec) -> m.id) config.models in
+  let bindings = Index.make ~key:Runtime_schema.binding_key config.bindings in
+  let resolve id =
+    match Index.matching bindings id with
+    | [binding] when binding.enabled ->
+      (match Index.matching providers binding.provider_id, Index.matching models binding.model_id with
+       | [provider], [model] when provider.enabled -> Ok (id, Runtime_verification.selected_model ~provider ~model)
+       | _ -> Error Invalid_configuration)
+    | _ -> Error Invalid_selection
+  in
+  let rec collect acc = function
+    | [] -> Ok (List.rev acc)
+    | id :: rest -> let* target = resolve id in collect (target :: acc) rest
+  in
+  collect [] ids
 
 (* What a save writes, decided from the text it starts from: the revision is
    compared, the selection resolved against the text's providers and rendered. *)
@@ -287,21 +317,29 @@ let stage_validated ~binary ~verify ~selected { runtime_text; specs = _; existin
       let args = ["runtime-default-set";"--base-path";stage;primary;"--setup-lanes"]
         @ List.concat_map (fun id -> ["--fallback-runtime";id]) fallbacks in
       let* () = validate ~binary args in
-      let rec probes limited = function
+      let* staged = snapshot stage in
+      if not verify then Ok (content staged, Not_probed) else
+      let to_probe, not_rechecked = probes ~existing ~previous_primary ~primary selected in
+      let rec check limited = function
         | [] -> Ok (List.rev limited)
-        | id::tail ->
-          let* probe = verification ~binary ~base:stage id in
-          probes (match probe with Probe_verified -> limited | Probe_usage_limited row -> row :: limited) tail in
-      let* readiness =
-        if not verify then Ok Not_probed else
-        let to_probe = needs_probe ~existing ~previous_primary ~primary selected in
-        let not_rechecked = List.filter (fun id -> not (List.mem id to_probe)) selected in
-        let* limited = probes [] to_probe in
-        Ok (match limited, not_rechecked with
-          | [], [] -> Verified
-          | first :: rest, [] -> Usage_limited (first, rest)
-          | _, _ :: _ -> Partly_checked { limited; not_rechecked }) in
-      let* files = snapshot stage in Ok (content files, readiness))
+        | (id, requested_model) :: tail ->
+          let* probe = verification ~binary ~base:stage ~requested_model id in
+          check (match probe with Probe_verified -> limited | Probe_usage_limited row -> row :: limited) tail
+      in
+      let* limited = match to_probe with
+        | [] -> Ok []
+        | _ :: _ ->
+          let* targets = probe_models staged to_probe in
+          let* limited = check [] targets in
+          let* current = snapshot stage in
+          if same staged current then Ok limited else Error Changed_configuration
+      in
+      let readiness = match limited, not_rechecked with
+        | [], [] -> Verified
+        | first :: rest, [] -> Usage_limited (first, rest)
+        | _, _ :: _ -> Partly_checked { limited; not_rechecked }
+      in
+      Ok (content staged, readiness))
 
 let receipt_of ~specs ~selected ~readiness commit =
   match selected with

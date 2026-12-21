@@ -218,6 +218,7 @@ type session_info =
   ; current_mode_id : string option
   ; available_modes : string list
   ; current_model_id : string option
+  ; reported_model_id : string option
   ; available_models : string list
   ; config_options : config_option list
   ; antigravity_tier : string option
@@ -831,11 +832,11 @@ let parse_config_option json =
   | _ -> None
 ;;
 
-let parse_config_options json =
-  match json_list_opt "configOptions" json with
-  | None -> []
-  | Some items -> List.filter_map parse_config_option items
+let config_snapshot json =
+  Option.map (List.filter_map parse_config_option) (json_list_opt "configOptions" json)
 ;;
+
+let parse_config_options json = Option.value (config_snapshot json) ~default:[]
 
 let is_allowed_mcp_kind = function
   | None | Some (Tool_vendor_mcp | Tool_other) -> true
@@ -1999,7 +2000,7 @@ let parse_session_update_with ~driver ?managed_schema_root ?mcp_server_name ?mer
   | Some "current_mode_update" ->
     Option.map (fun m -> Mode_updated m) (json_string_opt "currentModeId" update)
   | Some "config_option_update" ->
-    Some (Config_options_updated (parse_config_options update))
+    Option.map (fun options -> Config_options_updated options) (config_snapshot update)
   | _ -> None
 ;;
 
@@ -2108,25 +2109,26 @@ let parse_antigravity_tier result_json =
   |> json_string_opt "tier"
 ;;
 
+let session_fields ~session_id json =
+  let current_mode_id, available_modes = parse_session_modes json in
+  let current_model_id, available_models = parse_session_models json in
+  { session_id
+  ; current_mode_id
+  ; available_modes
+  ; current_model_id
+  ; reported_model_id = trim_nonempty_opt current_model_id
+  ; available_models
+  ; config_options = parse_config_options json
+  ; antigravity_tier = parse_antigravity_tier json
+  ; replayed_context_used = None
+  ; replayed_context_size = None
+  }
+;;
+
 let parse_session_info result_json =
   match json_string_opt "sessionId" result_json with
   | None -> Error "session/new response missing sessionId"
-  | Some session_id ->
-    let current_mode_id, available_modes = parse_session_modes result_json in
-    let current_model_id, available_models = parse_session_models result_json in
-    let config_options = parse_config_options result_json in
-    let antigravity_tier = parse_antigravity_tier result_json in
-    Ok
-      { session_id
-      ; current_mode_id
-      ; available_modes
-      ; current_model_id
-      ; available_models
-      ; config_options
-      ; antigravity_tier
-      ; replayed_context_used = None
-      ; replayed_context_size = None
-      }
+  | Some session_id -> Ok (session_fields ~session_id result_json)
 ;;
 
 let mcp_server_to_acp_json (srv : mcp_http_server) : Yojson.Safe.t =
@@ -3318,7 +3320,7 @@ let dispatch_incoming_message t msg =
        | None )
      , (Some _ | None) -> ());
     (match event_opt with
-     | Some (Config_options_updated (_ :: _ as opts))
+     | Some (Config_options_updated opts)
        when matches_observer || matches_active ->
        with_state_lock t (fun () -> t.cached_config_options <- opts)
      | Some
@@ -4161,7 +4163,7 @@ let set_model t ~session_id ~model_id =
     ~decoder:{ decode = (fun _ -> Ok ()) }
 ;;
 
-let set_config_option t ~session_id ~config_id ~value =
+let send_config_option t ~session_id ~config_id ~value =
   let params =
     `Assoc
       [ "sessionId", `String session_id
@@ -4173,7 +4175,12 @@ let set_config_option t ~session_id ~config_id ~value =
     t
     ~method_name:"session/set_config_option"
     ~params
-    ~decoder:{ decode = (fun json -> Ok (parse_config_options json)) }
+    ~decoder:{ decode = (fun json -> Ok (config_snapshot json)) }
+;;
+
+let set_config_option t ~session_id ~config_id ~value =
+  send_config_option t ~session_id ~config_id ~value
+  |> Result.map (Option.value ~default:[])
 ;;
 
 (* A close is best effort on a session the caller is leaving, so the caller
@@ -4203,30 +4210,36 @@ let with_session_observer t ~session_id ~on_event f =
     f
 ;;
 
-let merge_with_cached_session_catalog t (info : session_info) : session_info =
+(* Keep advertised choices for the next request without answering a
+   current-value comparison from an earlier selection or session. *)
+let option_menu options =
+  List.map (fun (opt : config_option) -> { opt with current_value = "" }) options
+;;
+
+(* Some hosts reply to load/resume with just [{}]. Only an omitted
+   field on such a reply can reuse a menu. An explicit empty menu revokes
+   the choices, and cached options cannot attest to an active value. *)
+let session_catalog t ?reattached ?replayed_options (info : session_info) =
+  let omitted field =
+    match reattached with
+    | None -> false
+    | Some json -> Option.is_none (json_field field json)
+  in
   with_state_lock t (fun () ->
-    if info.available_modes <> [] then t.cached_available_modes <- info.available_modes;
-    if info.available_models <> [] then t.cached_available_models <- info.available_models;
-    if info.config_options <> [] then t.cached_config_options <- info.config_options;
-    (* When a driver returns empty [configOptions] (e.g. [{}] on [session/load] or
-       [session/resume]), reuse cached option schemas/allowed values ONLY while
-       clearing [current_value] so a prior session's active value never causes
-       [apply_session_options] to silently skip [session/set_config_option]. *)
-    let config_options =
-      if info.config_options <> []
-      then info.config_options
-      else
-        List.map
-          (fun (opt : config_option) -> { opt with current_value = "" })
-          t.cached_config_options
+    let available_modes =
+      if omitted "modes" then t.cached_available_modes else info.available_modes
+    and available_models =
+      if omitted "models" then t.cached_available_models else info.available_models
+    and config_options =
+      if not (omitted "configOptions") then info.config_options
+      else match replayed_options with
+        | Some options -> options
+        | None -> option_menu t.cached_config_options
     in
-    { info with
-      available_modes =
-        if info.available_modes <> [] then info.available_modes else t.cached_available_modes
-    ; available_models =
-        if info.available_models <> [] then info.available_models else t.cached_available_models
-    ; config_options
-    })
+    t.cached_available_modes <- available_modes;
+    t.cached_available_models <- available_models;
+    t.cached_config_options <- config_options;
+    { info with available_modes; available_models; config_options })
 ;;
 
 let is_effort_category = function
@@ -4281,8 +4294,7 @@ let resolve_model_option_value ~driver ~(requested : model_selection) ~(option :
    disables thinking (positive effort -> None_/off); if no matching effort <=
    requested exists, logs a warning and returns [None] so the CLI keeps its
    active default. *)
-let resolve_effort_option_value_with
-      ~force_when_current_stale
+let resolve_effort_option_value
       ~driver
       ~(requested : Llm_provider.Reasoning_effort.t)
       ~(option : config_option)
@@ -4359,21 +4371,94 @@ let resolve_effort_option_value_with
              Some wire))
   in
   match candidate with
-  | Some value
-    when force_when_current_stale || not (String.equal value option.current_value) ->
-    Some value
+  | Some value when not (String.equal value option.current_value) -> Some value
   | Some _ | None -> None
 ;;
 
-let resolve_effort_option_value ~driver ~requested ~option =
-  resolve_effort_option_value_with
-    ~force_when_current_stale:false
-    ~driver
-    ~requested
-    ~option
+let find_option options id =
+  List.find_opt (fun (opt : config_option) -> String.equal opt.id id) options
+;;
+
+let find_model_option ~driver options =
+  match find_option options (profile_of_driver driver).model_config_id with
+  | Some _ as found -> found
+  | None ->
+    List.find_opt (fun (opt : config_option) ->
+        Option.equal String.equal opt.category (Some "model")) options
+;;
+
+let option_model (option : config_option) =
+  trim_nonempty_opt (Some option.current_value)
+;;
+
+(* No model entry leaves the observation alone. A model entry with
+   no value explicitly withdraws it. A snapshot always replaces the menu. *)
+let model_report ~driver options =
+  Option.map option_model (find_model_option ~driver options)
+;;
+
+let session_after_event ~driver (info : session_info) = function
+  | Mode_updated id -> { info with current_mode_id = Some id }
+  | Config_options_updated config_options ->
+    (match model_report ~driver config_options with
+     | None -> { info with config_options }
+     | Some model ->
+       { info with config_options; current_model_id = model; reported_model_id = model })
+  | Text_delta _ | Thought_delta _ | Media_output _ | Tool_call_started _
+  | Tool_call_updated _ | Usage_updated _ -> info
+;;
+
+let initial_session ~driver ?replayed_model (info : session_info) =
+  let model = match info.current_model_id with
+    | Some _ -> info.reported_model_id
+    | None ->
+      Option.value (model_report ~driver info.config_options) ~default:replayed_model in
+  { info with current_model_id = model; reported_model_id = model }
+;;
+
+(* Keep the latest option list for the next request, and independently
+   track the last actual report of the model. Some drivers follow a model
+   notification with only the effort options. An explicitly blank model
+   clears the observation. The reply, if present, follows the notifications. *)
+let observe_options_during ?required_choice t (info : session_info) f =
+  (* An option can disappear between mode selection and the effort reply.
+     Preserve its last explicit setting separately from the current menu.
+     When checking a named option, only that ID can resolve the choice. *)
+  let observed = Atomic.make (None, None) in
+  let update options =
+    let previous, choice = Atomic.get observed in
+    let next = session_after_event ~driver:t.driver (Option.value previous ~default:info)
+        (Config_options_updated options) in
+    let latest = match required_choice with
+      | None -> find_model_option ~driver:t.driver options
+      | Some (id, _) -> find_option options id
+    in
+    let choice = match latest with
+      | Some option -> Some (option.id, option_model option)
+      | None -> choice
+    in
+    Atomic.set observed (Some next, choice)
+  in
+  let* reply =
+    with_session_observer t ~session_id:info.session_id
+      ~on_event:(function
+        | Config_options_updated options -> update options
+        | Text_delta _ | Thought_delta _ | Media_output _ | Tool_call_started _
+        | Tool_call_updated _ | Usage_updated _ | Mode_updated _ -> ())
+      f
+  in
+  Option.iter update reply;
+  let latest, choice = Atomic.get observed in
+  match required_choice, choice with
+  | Some (_, expected), Some (_, actual) when actual <> Some expected ->
+    Error (Protocol_error
+      { stage = "session/set_config_option"
+      ; detail = "the session did not keep the requested model option" })
+  | Some _, Some _ | Some _, None | None, _ -> Ok (latest, choice)
 ;;
 
 let apply_session_options
+      ?(require_model = false)
       t
       (info : session_info)
       ~mode
@@ -4381,153 +4466,122 @@ let apply_session_options
       ~(effort : Llm_provider.Reasoning_effort.t option)
   =
   let profile = profile_of_driver t.driver in
-  let* current_mode_id =
-    match mode with
-    | None -> Ok info.current_mode_id
-    | Some raw_desired ->
-      let desired = String.trim raw_desired in
-      if desired = ""
-      then Ok info.current_mode_id
-      else if Option.equal String.equal info.current_mode_id (Some desired)
-      then Ok info.current_mode_id
-      else if info.available_modes = [] || List.mem desired info.available_modes
-      then
-        let* () = set_mode t ~session_id:info.session_id ~mode_id:desired in
-        Ok (Some desired)
-      else
+  let initial_choice =
+    Option.map (fun (option : config_option) -> option.id, option_model option)
+      (find_model_option ~driver:t.driver info.config_options) in
+  let* info, active_choice =
+    match Option.map String.trim mode with
+    | None | Some "" -> Ok (info, initial_choice)
+    | Some desired when info.current_mode_id = Some desired -> Ok (info, initial_choice)
+    | Some desired when info.available_modes = [] || List.mem desired info.available_modes ->
+      let* updated, choice =
+        observe_options_during t info (fun () ->
+          let* () = set_mode t ~session_id:info.session_id ~mode_id:desired in
+          Ok None) in
+      let info = Option.value updated ~default:info in
+      let active = match choice with Some _ -> choice | None -> initial_choice in
+      Ok ({ info with current_mode_id = Some desired }, active)
+    | Some desired ->
+      Error
+        (Protocol_error
+           { stage = "session/set_mode"
+           ; detail = Printf.sprintf
+               "requested ACP mode %S is not advertised by %s (available: [%s])"
+               desired (driver_to_string t.driver) (String.concat ", " info.available_modes)
+           })
+  in
+  let send_option ~config_id ~value () =
+    send_config_option t ~session_id:info.session_id ~config_id ~value
+  in
+  let require_choice id value =
+    if require_model then Some (id, value) else None in
+  let select_model ?option_id id send =
+    (* The requested protocol ID may include effort while the host reports
+       a shorter alias. Only a new snapshot can attest to the new identity. *)
+    let selected = { info with current_model_id = Some id; reported_model_id = None } in
+    let required_choice = Option.bind option_id (fun key -> require_choice key id) in
+    let* update, _ = observe_options_during ?required_choice t selected send in
+    let next = match update, option_id with
+      | None, _ -> { selected with config_options = option_menu info.config_options }
+      | Some state, Some _ -> state
+      | Some state, None ->
+        (* Only a protocol ID can differ from the accompanying option.
+           An explicit clear still withdraws the selection. *)
+        { state with current_model_id = Option.map (fun _ -> id) state.current_model_id }
+    in
+    Ok (next, required_choice)
+  in
+  let* selected, required_choice =
+    let unchanged = Ok (info, None) in
+    let unavailable requested =
+      if require_model then
         Error
           (Protocol_error
-             { stage = "session/set_mode"
-             ; detail =
-                 Printf.sprintf
-                   "requested ACP mode %S is not advertised by %s (available: [%s])"
-                   desired
-                   (driver_to_string t.driver)
-                   (String.concat ", " info.available_modes)
-             })
-  in
-  let find_option options opt_id =
-    List.find_opt (fun (opt : config_option) -> String.equal opt.id opt_id) options
-  in
-  let find_model_option options =
-    match find_option options profile.model_config_id with
-    | Some _ as found -> found
-    | None ->
-      List.find_opt
-        (fun (opt : config_option) ->
-           Option.equal String.equal opt.category (Some "model"))
-        options
-  in
-  let update_option_current_value options ~config_id ~value =
-    List.map
-      (fun (opt : config_option) ->
-         if String.equal opt.id config_id then { opt with current_value = value } else opt)
-      options
-  in
-  let* current_model_id, config_options, effort_current_stale =
+             { stage = "session/set_model"
+             ; detail = Printf.sprintf "cannot select requested ACP model %S for %s"
+                 requested (driver_to_string t.driver) })
+      else unchanged
+    in
     match model with
-    | None | Some Keep_cli_default -> Ok (info.current_model_id, info.config_options, false)
-    | Some (Explicit_model raw_model) ->
-      let m = String.trim raw_model in
-      if m = ""
-      then Ok (info.current_model_id, info.config_options, false)
-      else if List.mem m info.available_models
-      then (
-        (* Protocol-level ACP [models.availableModels] selection via
-           [session/set_model] (supports effort-qualified model IDs without
-           parsing model names). *)
-        if Option.equal String.equal info.current_model_id (Some m)
-        then Ok (info.current_model_id, info.config_options, false)
-        else (
-          let observed_config_options = Atomic.make None in
-          let* () =
-            with_session_observer
-              t
-              ~session_id:info.session_id
-              ~on_event:(function
-                | Config_options_updated opts ->
-                  Atomic.set observed_config_options (Some opts)
-                | Text_delta _
-                | Thought_delta _
-                | Media_output _
-                | Tool_call_started _
-                | Tool_call_updated _
-                | Usage_updated _
-                | Mode_updated _ -> ())
-              (fun () -> set_model t ~session_id:info.session_id ~model_id:m)
-          in
-          match Atomic.get observed_config_options with
-          | Some (_ :: _ as updated) -> Ok (Some m, updated, false)
-          | Some [] | None -> Ok (Some m, info.config_options, true)))
-      else (
-        match find_model_option info.config_options with
-        | Some option ->
-          (match
-             resolve_model_option_value
-               ~driver:t.driver
-               ~requested:(Explicit_model m)
-               ~option
-           with
-           | Some value ->
-             let* updated =
-               set_config_option
-                 t
-                 ~session_id:info.session_id
-                 ~config_id:option.id
-                 ~value
-             in
-             (match updated with
-              | _ :: _ -> Ok (Some value, updated, false)
-              | [] ->
-                Ok
-                  ( Some value
-                  , update_option_current_value info.config_options ~config_id:option.id ~value
-                  , true ))
-           | None -> Ok (info.current_model_id, info.config_options, false))
-        | None ->
-          if info.available_models <> []
-          then
-            Log.Runtime_agent.warn
-              "skipping unsupported ACP model %S for %s (availableModels: [%s])"
-              m
-              (driver_to_string t.driver)
-              (String.concat ", " info.available_models);
-          Ok (info.current_model_id, info.config_options, false))
+    | None | Some Keep_cli_default -> unchanged
+    | Some (Explicit_model m) when info.current_model_id = Some m ->
+      (match active_choice with
+       | Some (id, Some value) when String.equal m value -> Ok (info, require_choice id m)
+       | Some _ | None -> unchanged)
+    | Some (Explicit_model m) when List.mem m info.available_models ->
+      select_model m (fun () ->
+        let* () = set_model t ~session_id:info.session_id ~model_id:m in
+        Ok None)
+    | Some (Explicit_model m as requested) ->
+      (match active_choice with
+       | Some (id, Some value) when String.equal m value ->
+         Ok ({ info with current_model_id = Some m }, require_choice id m)
+       | None | Some _ ->
+         (* A retired option can describe the current selection, but only
+            a live menu can authorize a different selection. *)
+         match find_model_option ~driver:t.driver info.config_options with
+         | Some option ->
+           (match resolve_model_option_value ~driver:t.driver ~requested ~option with
+            | Some value ->
+              select_model ~option_id:option.id value (send_option ~config_id:option.id ~value)
+            | None -> unavailable m)
+         | None ->
+           if info.available_models <> [] && not require_model then
+             Log.Runtime_agent.warn
+               "skipping unsupported ACP model %S for %s (availableModels: [%s])"
+               m (driver_to_string t.driver) (String.concat ", " info.available_models);
+           unavailable m)
   in
-  let* config_options =
+  let* session =
     match effort with
-    | Some eff ->
-      let effort_opt =
-        match Option.bind profile.effort_config_id (find_option config_options) with
+    | None -> Ok selected
+    | Some requested ->
+      let options = selected.config_options in
+      let option =
+        match Option.bind profile.effort_config_id (find_option options) with
         | Some _ as found -> found
-        | None ->
-          List.find_opt
-            (fun (opt : config_option) -> is_effort_category opt.category)
-            config_options
+        | None -> List.find_opt (fun (opt : config_option) -> is_effort_category opt.category) options
       in
-      (match effort_opt with
+      (match option with
+       | None -> Ok selected
        | Some option ->
-         (match
-            resolve_effort_option_value_with
-              ~force_when_current_stale:effort_current_stale
-              ~driver:t.driver
-              ~requested:eff
-              ~option
-          with
+         (match resolve_effort_option_value ~driver:t.driver ~requested ~option with
+          | None -> Ok selected
           | Some value ->
-            let* updated =
-              set_config_option t ~session_id:info.session_id ~config_id:option.id ~value
+            let* update, _ =
+              observe_options_during ?required_choice t selected
+                (send_option ~config_id:option.id ~value)
             in
-            (match updated with
-             | _ :: _ -> Ok updated
-             | [] -> Ok (update_option_current_value config_options ~config_id:option.id ~value))
-          | None -> Ok config_options)
-       | None -> Ok config_options)
-    | None -> Ok config_options
+            match update with
+            | Some state -> Ok state
+            | None ->
+              let config_options = List.map (fun (item : config_option) ->
+                  if String.equal item.id option.id then { item with current_value = value }
+                  else item) options in
+              Ok { selected with config_options }))
   in
-  if config_options <> []
-  then with_state_lock t (fun () -> t.cached_config_options <- config_options);
-  Ok { info with current_mode_id; current_model_id; config_options }
+  with_state_lock t (fun () -> t.cached_config_options <- session.config_options);
+  Ok session
 ;;
 
 let check_requested_effort t effort =
@@ -4537,8 +4591,7 @@ let check_requested_effort t effort =
 
 let reconfigure_session t info ?mode ?model ?effort () =
   let* () = check_requested_effort t effort in
-  let merged = merge_with_cached_session_catalog t info in
-  apply_session_options t merged ~mode ~model ~effort
+  apply_session_options t info ~mode ~model ~effort
 ;;
 
 let mcp_servers_param_for_driver driver mcp_server =
@@ -4568,6 +4621,7 @@ let new_session
       ?(additional_directories = [])
       ?mode
       ?model
+      ?(require_model = false)
       ?effort
       ()
   =
@@ -4603,23 +4657,8 @@ let new_session
       ~params
         ~decoder:{ decode = parse_session_info }
   in
-  let merged = merge_with_cached_session_catalog t info in
-  apply_session_options t merged ~mode ~model ~effort
-;;
-
-let fallback_session_info ~session_id json =
-  let current_mode_id, available_modes = parse_session_modes json in
-  let current_model_id, available_models = parse_session_models json in
-  { session_id
-  ; current_mode_id
-  ; available_modes
-  ; current_model_id
-  ; available_models
-  ; config_options = parse_config_options json
-  ; antigravity_tier = parse_antigravity_tier json
-  ; replayed_context_used = None
-  ; replayed_context_size = None
-  }
+  let merged = session_catalog t (initial_session ~driver:t.driver info) in
+  apply_session_options ~require_model t merged ~mode ~model ~effort
 ;;
 
 (* What a Muse session holds after a model request, as the provider counted
@@ -4654,13 +4693,15 @@ let attach_existing_session
        @ extra_dir_fields)
   in
   let replayed_mode = Atomic.make None in
-  let replayed_config_options = Atomic.make None in
+  let replayed_config = Atomic.make (None, None) in
   let replayed_used = Atomic.make None in
   let replayed_size = Atomic.make None in
   let on_replay_event = function
     | Mode_updated m -> Atomic.set replayed_mode (Some m)
-    | Config_options_updated (_ :: _ as opts) ->
-      Atomic.set replayed_config_options (Some opts)
+    | Config_options_updated options ->
+      let _, previous = Atomic.get replayed_config in
+      let model = Option.value (model_report ~driver:t.driver options) ~default:previous in
+      Atomic.set replayed_config (Some options, model)
     | Usage_updated { used; size; _ } ->
       (match used with Some _ as u -> Atomic.set replayed_used u | None -> ());
       (match size with Some _ as s -> Atomic.set replayed_size s | None -> ())
@@ -4668,32 +4709,31 @@ let attach_existing_session
     | Thought_delta _
     | Media_output _
     | Tool_call_started _
-    | Tool_call_updated _
-    | Config_options_updated [] -> ()
+    | Tool_call_updated _ -> ()
   in
   let decoder =
     { decode =
         (fun json ->
-           match parse_session_info json with
-           | Ok info -> Ok info
-           | Error _ -> Ok (fallback_session_info ~session_id json))
+           let id = Option.value (json_string_opt "sessionId" json) ~default:session_id in
+           Ok (json, session_fields ~session_id:id json))
     }
   in
-  let* raw_info =
+  let* reattached, raw_info =
     with_session_observer t ~session_id ~on_event:on_replay_event (fun () ->
       rpc_call_decoded t ~method_name ~params ~decoder)
   in
+  let replayed_options, replayed_model = Atomic.get replayed_config in
+  (* The reply may supersede a replayed model without sending a menu.
+     Its own options, if present, still describe the same selection. *)
+  let replayed_options = match raw_info.current_model_id with
+    | None -> replayed_options
+    | Some _ -> Option.map option_menu replayed_options in
   let with_replay =
     { raw_info with
       current_mode_id =
         (match raw_info.current_mode_id with
          | Some _ as m -> m
          | None -> Atomic.get replayed_mode)
-    ; config_options =
-        (match raw_info.config_options, Atomic.get replayed_config_options with
-         | _ :: _, _ -> raw_info.config_options
-         | [], Some opts -> opts
-         | [], None -> [])
     ; replayed_context_used =
         (match t.usage_journal with
          | No_usage_journal -> Atomic.get replayed_used
@@ -4716,7 +4756,8 @@ let attach_existing_session
     ; replayed_context_size = Atomic.get replayed_size
     }
   in
-  let merged = merge_with_cached_session_catalog t with_replay in
+  let selected = initial_session ~driver:t.driver ?replayed_model with_replay in
+  let merged = session_catalog t ~reattached ?replayed_options selected in
   apply_session_options t merged ~mode ~model ~effort
 ;;
 

@@ -1673,6 +1673,12 @@
  (alias runtest-test_fusion_claude_effort_authority)
  (action (run %{exe:test_fusion_official_client_panel.exe} test "Claude native effort authority")))
 
+(test
+ (name test_runtime_verification_acp)
+ (modules test_runtime_verification_acp)
+ (deps fixtures/verification_acp.py (source_tree %{workspace_root}/config/prompts))
+ (libraries alcotest masc_test_host_access masc.runtime masc.fs_compat eio eio_main unix))
+
 (rule
  (alias runtest-test_claude_probe_effort_authority)
  (action (run %{exe:test_runtime_verification.exe} test "Claude native effort authority")))

@@ -2,6 +2,48 @@ import Foundation
 import AVFoundation
 import CoreAudio
 
+// macOS 27 puts a node's audio unit behind a borrowing closure and lets
+// connecting, tapping and playing report failure. Each Mac compiles these
+// sources at install. An SDK before macOS 27 (its AVFAudio module version is
+// below 794) or an older running system keeps the earlier calls, which act on
+// the same device and unit.
+private func deviceID(of node: AVAudioNode) -> AudioDeviceID {
+#if canImport(AVFAudio, _version: 794)
+    if #available(macOS 27.0, *) { return node.withAUAudioUnit { $0.deviceID } }
+    else { return node.auAudioUnit.deviceID }
+#else
+    return node.auAudioUnit.deviceID
+#endif
+}
+
+private func setDevice(_ device: AudioDeviceID, of node: AVAudioNode) throws {
+#if canImport(AVFAudio, _version: 794)
+    if #available(macOS 27.0, *) { try node.withAUAudioUnit { try $0.setDeviceID(device) } }
+    else { try node.auAudioUnit.setDeviceID(device) }
+#else
+    try node.auAudioUnit.setDeviceID(device)
+#endif
+}
+
+private func connect(_ engine: AVAudioEngine, _ source: AVAudioNode, to destination: AVAudioNode,
+                     format: AVAudioFormat?) throws {
+#if canImport(AVFAudio, _version: 794)
+    if #available(macOS 27.0, *) { try engine.connectNode(source, to: destination, format: format) }
+    else { engine.connect(source, to: destination, format: format) }
+#else
+    engine.connect(source, to: destination, format: format)
+#endif
+}
+
+private func maximumFramesToRender(_ node: AVAudioNode) -> AUAudioFrameCount {
+#if canImport(AVFAudio, _version: 794)
+    if #available(macOS 27.0, *) { return node.withAUAudioUnit { $0.maximumFramesToRender } }
+    else { return node.auAudioUnit.maximumFramesToRender }
+#else
+    return node.auAudioUnit.maximumFramesToRender
+#endif
+}
+
 private func checked(_ status: OSStatus, _ message: String) throws {
     guard status == noErr else { throw PcmFailure("\(message): OSStatus \(status)") }
 }
@@ -89,7 +131,7 @@ private final class PcmOutput {
         device = try selectedDevice(output)
         uid = try deviceString(device, kAudioDevicePropertyDeviceUID)
         name = try deviceString(device, kAudioObjectPropertyName)
-        try engine.outputNode.auAudioUnit.setDeviceID(device)
+        try setDevice(device, of: engine.outputNode)
         let destination = engine.outputNode.outputFormat(forBus: 0)
         rate = destination.sampleRate
         channels = destination.channelCount
@@ -99,7 +141,7 @@ private final class PcmOutput {
               let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2) else { throw PcmFailure("selected output has no supported PCM format") }
         // Double buffering limits queued live latency; reserve the AU's maximum
         // render quantum too, so callback memory always covers its API bound.
-        ring = try PcmRing(capacity: 2 * Int(max(frames, engine.outputNode.auAudioUnit.maximumFramesToRender)))
+        ring = try PcmRing(capacity: 2 * Int(max(frames, maximumFramesToRender(engine.outputNode))))
         // A suspended DispatchSource traps when released during init unwind.
         // Create it after throwing validation, activate before any later path
         // can release it, and never resume it a second time in start().
@@ -125,13 +167,13 @@ private final class PcmOutput {
             return noErr
         }
         engine.attach(node)
-        engine.connect(node, to: engine.mainMixerNode, format: format)
+        try connect(engine, node, to: engine.mainMixerNode, format: format)
     }
     func check() throws {
         guard try deviceNumber(device, kAudioDevicePropertyDeviceIsAlive) != 0,
               try deviceString(device, kAudioDevicePropertyDeviceUID) == uid,
               try deviceNumber(device, kAudioDevicePropertyBufferFrameSize) == frames,
-              engine.outputNode.auAudioUnit.deviceID == device,
+              deviceID(of: engine.outputNode) == device,
               engine.outputNode.outputFormat(forBus: 0).sampleRate == rate,
               engine.outputNode.outputFormat(forBus: 0).channelCount == channels else { throw PcmFailure("selected PCM output changed or disappeared") }
         try checkRender()

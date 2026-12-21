@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, within } from '@testing-library/react'
+import * as clipboard from '../../components/common/copyable-code'
 import { html } from '../../lib/html'
 import { decodeActivity, type ChatMessage } from './external-activity'
 import { MessageBody } from './connector-message-body'
@@ -34,9 +35,57 @@ function body(message: Extract<ChatMessage, { status: 'shown' }>) {
   return render(html`<${MessageBody} message=${message} author="atelier" compact=${false} />`)
 }
 
-afterEach(cleanup)
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('Connector message documents', () => {
+  it('copies tab-indented code and TSV without hidden controls or lost line breaks', () => {
+    const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(false)
+    const page = body(shown({ blocks: [
+      { t: 'code', text: 'run:\r\n\tmake\u0000 build\r\n' },
+      { t: 'code', text: 'a\tb\tc\n1\t\t\u202e3\u007f\n' },
+    ] }))
+    for (const button of page.getAllByTestId('rich-code-copy-btn')) fireEvent.click(button)
+    expect(copy.mock.calls).toEqual([['run:\n\tmake build\n'], ['a\tb\tc\n1\t\t3\n']])
+  })
+
+  it('retains the summary when some blocks are malformed and the rest describe different content', () => {
+    const blocks = [chart, { t: 'p', text: null }, table, { ...table, rows: [['incomplete']] }]
+    const feed = rows(item(1, 'a', { text: '결산 요약', truncated: true, blocks }))
+    const page = render(html`<${ConnectorTimeline} sources=${[]} rows=${feed} sourcesReady renderResult=${() => null} />`)
+    fireEvent.click(page.getByRole('button', { name: '목록' }))
+    expect(page.getByText('결산 요약…').closest('.ct-message')).toBeTruthy()
+    expect(page.queryByRole('figure')).toBeNull()
+    fireEvent.click(page.getByRole('button', { name: '차트 · 표 보기' }))
+    fireEvent.click(page.getByText('메시지 미리보기'))
+    expect(page.getByText('결산 요약…').closest('details')?.open).toBe(true)
+    expect(page.getByRole('figure', { name: '회수율' })).toBeTruthy()
+    expect(page.getByRole('table', { name: '메시지 표' })).toBeTruthy()
+    expect(page.queryByText('incomplete')).toBeNull()
+  })
+
+  it('keeps native playback keys with focused controls while a conversation has the timeline cursor', () => {
+    const feed = rows(item(1, 'a'), item(2, 'a'), item(3, 'b'))
+    const controls = html`<div><audio controls tabIndex=${0} /><video controls tabIndex=${0} /></div>`
+    const page = render(html`<${ConnectorTimeline} sources=${[]} rows=${feed} sourcesReady
+      notice=${controls} renderResult=${() => null} />`)
+    fireEvent.keyDown(window, { key: 'j', code: 'KeyJ' })
+    fireEvent.keyDown(window, { key: 'Enter', code: 'Enter' })
+    const toggle = page.getByRole('button', { name: '스레드 접기' })
+    for (const control of [page.container.querySelector('audio')!, page.container.querySelector('video')!, toggle]) {
+      control.focus()
+      const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter'].map(key => ({ key, code: key }))
+      for (const event of [...keys, { key: ' ', code: 'Space' }, { key: 'j', code: 'KeyJ' }, { key: 'k', code: 'KeyK' },
+        { key: 'f', code: 'KeyF' }, { key: 'ArrowDown', code: 'ArrowDown', altKey: true }]) {
+        expect(fireEvent.keyDown(control, event)).toBe(true)
+      }
+      expect(toggle.getAttribute('aria-expanded')).toBe('true')
+      expect(toggle.closest('[data-kbd-cursor="true"]')).toBeTruthy()
+    }
+    toggle.blur()
+    fireEvent.keyDown(window, { key: ' ', code: 'Space' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  })
+
   it('keeps visible data searchable even outside the preview and offers a keyboard-readable chart table', () => {
     const blocks = [{ t: 'p', text: '&lt;개요&gt; &amp;lt;' }, chart, table]
     const row = rows(item(1, 'a', { blocks }))[0]!
@@ -81,6 +130,46 @@ describe('Connector message documents', () => {
     expect(graph.querySelectorAll('.chat-block-chart-dot')).toHaveLength(2)
   })
 
+  it('reads missing chart cells only in the table and keeps them after numeric values in both sort orders', () => {
+    const missing = vi.fn()
+    const values = new Proxy([12, -7, 0], {
+      get(target, key, receiver) {
+        if (key === '3') missing()
+        return Reflect.get(target, key, receiver)
+      },
+    })
+    const blocks = [{ ...chart, series: [{ label: '완료', values }, { label: '전체', values: [1, 2, 3, 4] }] }]
+    const page = body(shown({ blocks }))
+    expect(missing).not.toHaveBeenCalled()
+    fireEvent.click(page.getByRole('button', { name: '원본 값' }))
+    const grid = within(page.getByRole('table'))
+    const button = grid.getByRole('button', { name: '완료' })
+    const column = () => grid.getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[1]?.textContent)
+    expect(column()).toEqual(['12', '-7', '0', ''])
+    for (let i = 0; i < 2; i++) {
+      fireEvent.click(button)
+      const descending = button.closest('th')?.getAttribute('aria-sort') === 'descending'
+      expect(column()).toEqual(descending ? ['12', '0', '-7', ''] : ['-7', '0', '12', ''])
+    }
+    fireEvent.input(page.getByRole('searchbox'), { target: { value: '0' } })
+    expect(column()).toEqual(['0'])
+  })
+
+  it('rerenders independent bar series with identical labels without leaving stale bars', () => {
+    const errors = vi.spyOn(console, 'error')
+    const bars = (labels: string[]) => {
+      const series = labels.map((label, index) => ({ label, values: [index + 1] }))
+      const message = shown({ blocks: [{ ...chart, series }] })
+      return html`<${MessageBody} message=${message} author="atelier" compact=${false} />`
+    }
+    const page = render(bars(['완료', '완료']))
+    const titles = () => Array.from(page.container.querySelectorAll('rect title'), node => node.textContent)
+    expect(titles()).toEqual(['완료 (1분기): 1', '완료 (1분기): 2'])
+    page.rerender(bars(['대기']))
+    expect(titles()).toEqual(['대기 (1분기): 1'])
+    expect(errors).not.toHaveBeenCalled()
+  })
+
   it('keeps same-size uploads distinct from the receipts with matching metadata', () => {
     const file = { media_type: 'audio/wav', bytes: 123, name: 'memo.wav' }
     const feed = rows(item(1, 'a', { media: [{ ...file, id: 'att_' + 'f'.repeat(64) }], attachments: [file, file] }))
@@ -104,8 +193,25 @@ describe('Connector message documents', () => {
     const view = render(html`<${ConnectorTimeline} sources=${[]} rows=${feed} sourcesReady renderResult=${() => null} />`)
     expect(view.getByText('요약 1')).toBeTruthy()
     expect(view.queryByText('요약 3')).toBeNull()
-    fireEvent.click(view.getByRole('button', { name: /이 스레드의 이전 메시지 1건/ }))
+    fireEvent.click(view.getByRole('button', { name: /이 스레드의 다른 메시지 1건/ }))
     expect(view.getByText('요약 3')).toBeTruthy()
+  })
+
+  it('exposes hidden send problems and follows the selected sort order in both directions', () => {
+    const feed = rows(
+      { ...item(1, 'a', { writer: 'sender' }), kind: 'message', state: 'received' },
+      { ...item(2, 'a'), state: 'unconfirmed' }, { ...item(3, 'a'), state: 'not_sent' },
+    )
+    const page = render(html`<${ConnectorTimeline} sources=${[]} rows=${feed} sourcesReady renderResult=${() => null} />`)
+    const messages = () => page.getAllByText(/^요약 \d$/).map(node => node.textContent)
+    expect(messages()).toEqual(['요약 1'])
+    fireEvent.click(page.getByRole('button', { name: /다른 메시지 2건.*전송 미확인 1건.*발신 안 됨 1건/ }))
+    expect(messages()).toEqual(['요약 1', '요약 2', '요약 3'])
+    fireEvent.click(page.getByRole('button', { name: '스레드 접기' }))
+    fireEvent.click(page.getByRole('button', { name: '최신순' }))
+    expect(messages()).toEqual(['요약 3'])
+    fireEvent.click(page.getByRole('button', { name: '이 스레드의 다른 메시지 2건 전송 미확인 1건' }))
+    expect(messages()).toEqual(['요약 3', '요약 2', '요약 1'])
   })
 
   it('keeps a channel in order across other conversations and does not group missing records', () => {

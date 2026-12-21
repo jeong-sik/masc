@@ -53,7 +53,15 @@ for line in sys.stdin:
         server = message['params']['mcpServers'][0]
         choices = ['served', 'chosen']
         result = dict(sessionId='probe')
-        if scenario in ('options', 'empty'):
+        if scenario in ('effort-changed', 'effort-kept', 'effort-after-selection'):
+            def options(model, effort):
+                return [dict(id='model', category='model', currentValue=model,
+                             options=[dict(value=name) for name in choices]),
+                        dict(id='thinking', category='thinking', currentValue=effort,
+                             options=[dict(value='low'), dict(value='high')])]
+            current = 'served' if scenario == 'effort-after-selection' else 'chosen'
+            result['configOptions'] = options(current, 'low')
+        elif scenario in ('options', 'empty', 'accepted', 'declined', 'revoked'):
             result['configOptions'] = [dict(id='model', category='model', currentValue='served',
                                             options=[dict(value=name) for name in choices])]
         else:
@@ -63,6 +71,23 @@ for line in sys.stdin:
         update(sessionUpdate='config_option_update',
                configOptions=[] if scenario == 'empty' else
                [dict(id='thinking', category='thinking', currentValue='off')])
+    elif method == 'session/set_config_option' and scenario in ('accepted', 'declined', 'revoked'):
+        assert message['params']['configId'] == 'model'
+        assert message['params']['value'] == 'chosen'
+        current = {'accepted': 'chosen', 'declined': 'served', 'revoked': ''}[scenario]
+        update(sessionUpdate='config_option_update',
+               configOptions=[dict(id='model', category='model', currentValue=current,
+                                   options=[dict(value=name) for name in choices])])
+        result = dict(configOptions=[])
+    elif method == 'session/set_config_option' and scenario.startswith('effort-'):
+        if message['params']['configId'] == 'model':
+            assert message['params']['value'] == 'chosen'
+            result = dict(configOptions=options('chosen', 'low'))
+        else:
+            assert message['params']['configId'] == 'thinking'
+            assert message['params']['value'] == 'high'
+            current = 'chosen' if scenario == 'effort-kept' else 'served'
+            result = dict(configOptions=options(current, 'high'))
     elif method == 'session/prompt':
         text = challenge(server)
         if scenario == 'alias':

@@ -7215,7 +7215,7 @@ for line in sys.stdin:
                     "sessionId": sid, "update": {"sessionUpdate": "config_option_update",
                     "configOptions": options}}})
             update(model("served"))
-            if sid in ("replay-moved", "replay-alias", "replay-effort", "replay-swapped"):
+            if sid in ("replay-moved", "replay-alias", "replay-effort", "replay-swapped", "replay-declined"):
                 effort = {"id": "thought_level", "category": "thought_level",
                           "currentValue": "medium", "options": [{"value": "medium"}, {"value": "high"}]}
                 reply = {"models": {"currentModelId": "current",
@@ -7264,6 +7264,8 @@ for line in sys.stdin:
         reply = {}
         if params.get("configId") == "thought_level" and sid in ("replay-effort", "replay-swapped"):
             reply = {"configOptions": model("" if sid == "replay-effort" else "other")}
+        if sid == "replay-declined":
+            reply = {"configOptions": model("served")}
         send({"jsonrpc": "2.0", "id": req_id, "result": reply})
     elif m == "session/close":
         state["closed"].append(params.get("sessionId"))
@@ -7488,6 +7490,15 @@ for line in sys.stdin:
             check (option string) (id ^ " selected after effort update") expected next.current_model_id;
             check (option string) (id ^ " observed after effort update") expected next.reported_model_id)
           ["replay-effort", None; "replay-swapped", Some "other"];
+        let prior = option_calls () in
+        let refused = load "replay-declined" "requested" in
+        check (option string) "a declined option keeps the actual current model"
+          (Some "served") refused.current_model_id;
+        check (option string) "the current choice came from the session"
+          (Some "served") refused.reported_model_id;
+        ignore (switch refused "requested");
+        check int "the prior refusal does not suppress a later request"
+          (prior + 2) (option_calls ());
         (* close_session sends session/close *)
         (match Runtime_acp_client.close_session ~timeout_s:2.0 client ~session_id:loaded.session_id with
          | Ok () -> ()

@@ -5,7 +5,7 @@ module Verify = Runtime_verification
 
 let test_acp_verification_identity () =
   let script = Unix.realpath "fixtures/verification_acp.py" in
-  let probe api_name scenario =
+  let probe ?(effort = "") api_name scenario =
     let source = Printf.sprintf {|
 [runtime]
 default = "local.requested"
@@ -18,8 +18,9 @@ args = [%S, %S]
 api-name = %S
 max-context = 65536
 tools-support = true
+%s
 [local.requested]
-|} script scenario api_name in
+|} script scenario api_name effort in
     let config = match Runtime_toml.parse_string source with
       | Ok config -> config
       | Error errors ->
@@ -60,6 +61,17 @@ tools-support = true
   in
   refused (probe "chosen" "options");
   refused (probe "chosen" "empty");
+  let accepted = probe "chosen" "accepted" in
+  check bool "the selected option survived a later empty menu" true
+    (accepted.failure = None && accepted.observed_model = Some "chosen");
+  refused (probe "chosen" "declined");
+  refused (probe "chosen" "revoked");
+  let check_effort = probe ~effort:{|reasoning-effort = "high"|} "chosen" in
+  let stable = check_effort "effort-kept" in
+  check bool "effort kept the selected choice" true
+    (stable.failure = None && stable.observed_model = Some "chosen");
+  refused (check_effort "effort-changed");
+  refused (check_effort "effort-after-selection");
   refused (probe "unavailable" "unsupported")
 ;;
 

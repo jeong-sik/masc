@@ -4420,12 +4420,23 @@ let initial_session ~driver ?replayed_model (info : session_info) =
    track the last actual report of the model. Some drivers follow a model
    notification with only the effort options. An explicitly blank model
    clears the observation. The reply, if present, follows the notifications. *)
-let observe_options_during t (info : session_info) f =
-  let observed = Atomic.make None in
+let observe_options_during ?required_choice t (info : session_info) f =
+  (* A protocol model ID can have an alias. Two values of one config ID
+     are distinct choices. Keep its last explicit answer even when a later
+     menu omits the item. *)
+  let observed = Atomic.make (None, true) in
   let update options =
-    let previous = Option.value (Atomic.get observed) ~default:info in
-    let next = session_after_event ~driver:t.driver previous (Config_options_updated options) in
-    Atomic.set observed (Some next)
+    let previous, accepted = Atomic.get observed in
+    let next = session_after_event ~driver:t.driver (Option.value previous ~default:info)
+        (Config_options_updated options) in
+    let accepted = match required_choice with
+      | None -> accepted
+      | Some (id, value) ->
+        (match find_option options id with
+         | None -> accepted
+         | Some option -> option_model option = Some value)
+    in
+    Atomic.set observed (Some next, accepted)
   in
   let* reply =
     with_session_observer t ~session_id:info.session_id
@@ -4436,7 +4447,12 @@ let observe_options_during t (info : session_info) f =
       f
   in
   Option.iter update reply;
-  Ok (Atomic.get observed)
+  match Atomic.get observed with
+  | latest, true -> Ok latest
+  | _, false ->
+    Error (Protocol_error
+      { stage = "session/set_config_option"
+      ; detail = "the session did not keep the requested model option" })
 ;;
 
 let apply_session_options
@@ -4471,20 +4487,26 @@ let apply_session_options
   let send_option ~config_id ~value () =
     send_config_option t ~session_id:info.session_id ~config_id ~value
   in
-  let select_model id send =
+  let require_choice id value =
+    if require_model then Some (id, value) else None in
+  let select_model ?option_id id send =
     (* The requested protocol ID may include effort while the host reports
        a shorter alias. Only a new snapshot can attest to the new identity. *)
     let selected = { info with current_model_id = Some id; reported_model_id = None } in
-    let* update = observe_options_during t selected send in
-    match update with
-    | None -> Ok { selected with config_options = option_menu info.config_options }
-    | Some state ->
-      (* Preserve a qualified selection, except when the session has
-         explicitly cleared it during the switch. *)
-      Ok { state with current_model_id = Option.map (fun _ -> id) state.current_model_id }
+    let required_choice = Option.bind option_id (fun key -> require_choice key id) in
+    let* update = observe_options_during ?required_choice t selected send in
+    let next = match update, option_id with
+      | None, _ -> { selected with config_options = option_menu info.config_options }
+      | Some state, Some _ -> state
+      | Some state, None ->
+        (* Only a protocol ID can differ from the accompanying option.
+           An explicit clear still withdraws the selection. *)
+        { state with current_model_id = Option.map (fun _ -> id) state.current_model_id }
+    in
+    Ok (next, required_choice)
   in
-  let* selected =
-    let unchanged = Ok info in
+  let* selected, required_choice =
+    let unchanged = Ok (info, None) in
     let unavailable requested =
       if require_model then
         Error
@@ -4496,7 +4518,10 @@ let apply_session_options
     in
     match model with
     | None | Some Keep_cli_default -> unchanged
-    | Some (Explicit_model m) when info.current_model_id = Some m -> unchanged
+    | Some (Explicit_model m) when info.current_model_id = Some m ->
+      (match find_model_option ~driver:t.driver info.config_options with
+       | Some option when option_model option = Some m -> Ok (info, require_choice option.id m)
+       | Some _ | None -> unchanged)
     | Some (Explicit_model m) when List.mem m info.available_models ->
       select_model m (fun () ->
         let* () = set_model t ~session_id:info.session_id ~model_id:m in
@@ -4504,10 +4529,11 @@ let apply_session_options
     | Some (Explicit_model m as requested) ->
       (match find_model_option ~driver:t.driver info.config_options with
        | Some option when option_model option = Some m ->
-         Ok { info with current_model_id = Some m }
+         Ok ({ info with current_model_id = Some m }, require_choice option.id m)
        | Some option ->
          (match resolve_model_option_value ~driver:t.driver ~requested ~option with
-          | Some value -> select_model value (send_option ~config_id:option.id ~value)
+          | Some value ->
+            select_model ~option_id:option.id value (send_option ~config_id:option.id ~value)
           | None -> unavailable m)
        | None ->
          if info.available_models <> [] && not require_model then
@@ -4533,7 +4559,8 @@ let apply_session_options
           | None -> Ok selected
           | Some value ->
             let* update =
-              observe_options_during t selected (send_option ~config_id:option.id ~value)
+              observe_options_during ?required_choice t selected
+                (send_option ~config_id:option.id ~value)
             in
             match update with
             | Some state -> Ok state

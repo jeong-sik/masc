@@ -51,11 +51,14 @@ val at_place : facts -> place:Slack_sender_access.place -> facts
 val account_fact :
   facts -> team:string -> user:string -> person Outside_text_laws.account_fact
 (** What the snapshot says of one Slack account.
-    - A live link whose person may act: [Linked (person, true)].
+    - The exact active owner registration: [Linked (person, true)].
     - A live link whose unlink is held, or whose person is disabled or has a
       held revocation: [Linked (person, false)].
-    - No link, and a guest grant of the Keeper admits the account in the
-      place: [Admitted_guest].
+    - A current invitation for another account, including one linked to
+      the same person as the owner: [Admitted_guest].
+    - Otherwise, a personal link gives [Linked (person, true)] for a
+      colleague, [Linked (person, false)] for an account that cannot act
+      as the registered owner.
     - No link and no grant, and ids no link or grant can hold: [No_grant].
     - No snapshot: [Not_read]. *)
 

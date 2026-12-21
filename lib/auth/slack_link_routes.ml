@@ -257,6 +257,7 @@ let unlink t request ~body =
              | Failure.Several_sessions
              | Failure.Not_allowed
              | Failure.Not_configured
+             | Failure.Unlink_pending
              | Failure.Already_linked
              | Failure.Internal_error
              | Failure.Bad_gateway

@@ -16,6 +16,8 @@ let of_id_token identity =
 
 module Link_codes = struct
   let code_bytes = 16
+  let prefix = "masc-link-"
+  let is_link_code text = String.starts_with ~prefix (String.trim text)
   let lifetime = Ptime.Span.of_int_s (10 * 60)
 
   type redeemed =
@@ -70,7 +72,7 @@ module Link_codes = struct
   ;;
 
   let issue store ~now ~person =
-    let code = Random_id.hex ~bytes:code_bytes in
+    let code = prefix ^ Random_id.hex ~bytes:code_bytes in
     let entry = { person; issued_at = now } in
     Mutex.protect store.mutex (fun () ->
       let codes = swept ~now store.codes in

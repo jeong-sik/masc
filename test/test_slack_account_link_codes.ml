@@ -124,10 +124,11 @@ let an_unknown_text_is_no_code () =
   check (option string) "the code still" (Some "alice T0WORK1/U0OWNER") (redeemed store ~now:(at 2.) code)
 ;;
 
-let a_code_is_32_lowercase_hex () =
+let control_codes_are_distinct () =
   let code = issue (Codes.create ()) alice in
-  check int "length" 32 (String.length code);
-  check bool "alphabet" true (String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) code)
+  check bool "reserved even in a pasted message" true (Codes.is_link_code (" " ^ code ^ "\n"));
+  check bool "not an invitation" false (Slack_guest_codes.is_invitation code);
+  check bool "ordinary ID stays a message" false (Codes.is_link_code (String.make 32 'a'))
 ;;
 
 let two_redeems_at_once_use_it_once () =
@@ -152,7 +153,7 @@ let () =
         ; test_case "one per person" `Quick a_new_code_ends_the_one_before
         ; test_case "other people" `Quick other_people_keep_their_codes
         ; test_case "unknown text" `Quick an_unknown_text_is_no_code
-        ; test_case "the shape" `Quick a_code_is_32_lowercase_hex
+        ; test_case "the shape" `Quick control_codes_are_distinct
         ; test_case "two redeems at once" `Quick two_redeems_at_once_use_it_once
         ] )
     ]

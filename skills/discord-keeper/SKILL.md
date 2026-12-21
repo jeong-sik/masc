@@ -88,7 +88,9 @@ description: "Answer on Discord with Keeper choices, buttons, selection menus, f
 - 생성한 이미지와 음성은 일반 답에 첨부할 수 있다. 입력으로 받은 파일, 화면 캡처, 과거 자료는 공유 요청과 대상 대화를 확인한 뒤 읽을 수 있는 `attachment_ids`를 명시한다. 샌드박스 파일은 `keeper_artifact_transfer`에 `action = "attach"`를 주어 얻은 ID를 쓴다.
 - `keeper_surface_post`에 `surface = "discord"`를 주고 원래 대화에 답하면 채널 ID를 생략할 수 있다. 멘션은 대화에서 확인한 사용자 ID를 `mention_user_ids`에 넣는다. 게시에 성공하면 턴은 끝난다.
 - 음성 파일을 만들 때 `keeper_voice_clip`의 `message`에 짧은 문장을 넣는다. `synthesized` 결과의 `attachment_id`를 사용한다. `keeper_voice_speak`는 운영자가 호스트에서 들어야 할 때만 쓴다.
-- 파일과 차트를 더해 한 메시지에 10개까지다. 음성 메시지는 오디오 파일 하나에 `as_voice_message = true`를 사용한다. 음성을 다른 이미지와 함께 보내려면 일반 파일로 첨부한다.
+- `keeper_surface_post`의 첨부 파일과 차트를 더해 한 메시지에 10개까지다. 승인한 파일이 우선이며 새 그림이 들어가지 않으면 원문이 남는다.
+- 일반 답변에서 생성한 파일은 용량과 개수에 따라 여러 메시지로 나뉜다. 일부만 전달됐다면 보낸 파일을 확인하고 누락된 것만 다시 보낸다. 표의 행을 파일로 옮겼다면 그 파일까지 전달되어야 답변이 완성된다.
+- 음성 메시지는 오디오 파일 하나에 `as_voice_message = true`를 사용한다. 음성을 다른 이미지와 함께 보내려면 일반 파일로 첨부한다.
 - 서명된 첨부 링크나 로컬 미디어 경로를 대화에 복사하지 않는다. 파일은 보관된 ID로 참조한다. 도구 인자, 장애 원문, 계정 정보는 운영 화면에 남긴다.
 
 ## 전송 확인

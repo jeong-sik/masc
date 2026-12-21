@@ -5,7 +5,7 @@ module D = Masc.Keeper_chat_discord.For_testing
 let contains haystack needle =
   String_util.contains_substring haystack needle
 
-let run_adapter ?authorize ?destination ?send_files ?base_url ?on_visible_reply ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
+let run_adapter ?authorize ?destination ?send_files ?prepare_files ?base_url ?on_visible_reply ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
     ?(real_clock = false)
     ?(note_target = fun _ -> ()) ?(send_embed = fun ~reply_to_message_id:_ _ -> Ok ())
     ?(delete_message = fun ~message_id -> failf "unexpected delete of %s" message_id)
@@ -19,7 +19,12 @@ let run_adapter ?authorize ?destination ?send_files ?base_url ?on_visible_reply 
   (* The turn closes its bus when it returns; the adapter reads to that close. *)
   Masc.Keeper_chat_events.close stream;
   let outcomes = ref [] in
-  D.adapter_loop ?authorize ?destination ?send_files ?base_url ?reply_to_message_id ~events:stream ~edit_message ~delete_message
+  let prepare_files = match send_files with
+    | None -> prepare_files
+    | Some post -> Some (fun ~reply_to_message_id ~files ->
+        Ok (fun () -> post ~reply_to_message_id ~files))
+  in
+  D.adapter_loop ?authorize ?destination ?prepare_files ?base_url ?reply_to_message_id ~events:stream ~edit_message ~delete_message
     ~send_embed
     ~post_message:(fun ~reply_to_message_id ~nonce ~content ->
       note_target reply_to_message_id;
@@ -1077,9 +1082,7 @@ let test_final_derived_embed_affects_settlement () =
   check_single_network_error "partial delivery" "no image" outcomes
 ;;
 
-let test_uploads_resolve_at_the_keeper_boundary () =
-  let module E = Masc.Keeper_chat_events in
-  let module Rest = Discord_rest_client in
+let with_saved_media test =
   let base_path = Filename.temp_dir "masc-discord-turn-" "" in
   let store = Attachment_store.create ~base_path in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
@@ -1089,6 +1092,113 @@ let test_uploads_resolve_at_the_keeper_boundary () =
     | Ok meta -> meta.id
     | Error error -> fail (Attachment_store.put_error_to_string error)
   in
+  test ~base_path ~store ~save
+;;
+
+let media_event attachment_id =
+  Masc.Keeper_chat_events.Attachment_emitted
+    { attachment_id; role = Attachment_assistant; tool_call_id = None; caption = None }
+
+let media_only_reply = reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply ""
+
+let run_generated ?(real_clock = false) ?(authorize = fun () -> true)
+    ~base_path ?(answer = media_only_reply) ~prepare_files files =
+  let receipts = ref [] in
+  let result = run_adapter ~real_clock ~authorize
+    ~destination:{ base_path; keeper_name = "atlas" } ~reply_to_message_id:"505"
+    ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
+    ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
+    ~send_message:(fun ~content:_ -> Ok ())
+    ~prepare_files:(fun ~reply_to_message_id ~files:(first, rest) ->
+      check (option string) "reply reference for every part" (Some "505") reply_to_message_id;
+      prepare_files (List.map Discord_rest_client.upload_filename (first :: rest)))
+    ~on_visible_reply:(fun ~answer outcome ->
+      receipts := (Option.is_some answer, outcome) :: !receipts)
+    (reply_started :: List.map media_event files @ [answer; reply_finished])
+  in
+  result, !receipts
+;;
+
+let test_upload_groups () =
+  let module R = Discord_rest_client in
+  with_saved_media @@ fun ~base_path ~store:_ ~save ->
+  let count = R.max_files_per_message in
+  let names = List.init (2 * count + 1) (fun i -> Printf.sprintf "result-%d.txt" i) in
+  let ids = List.map (fun name -> save Model_generated name "text/plain" name) names in
+  let prepared = ref [] and attempts = ref [] in
+  let prepare_files files =
+    prepared := files :: !prepared;
+    let part = List.length !prepared in
+    Ok (fun () ->
+      let retry = part = 2 && !attempts = [1] in
+      attempts := part :: !attempts;
+      if retry then Error (R.Rate_limited { request_id = "busy"; retry_after_sec = 0. })
+      else Ok ())
+  in
+  let outcome, receipts = run_generated ~real_clock:true ~base_path ~prepare_files (ids @ ids) in
+  check_single_ok "complete in three requests" outcome;
+  check (list int) "only the second request is repeated" [1;2;2;3] (List.rev !attempts);
+  check (list int) "one preparation per distinct batch" [count;count;1]
+    (List.rev_map List.length !prepared);
+  check (list string) "first occurrence across all batches" names (List.concat (List.rev !prepared));
+  check bool "media-only delivery confirmed" true (receipts = [false, Ok ()]);
+  let live = ref true and sent = ref 0 in
+  let prepare_files _ = Ok (fun () -> incr sent; live := false; Ok ()) in
+  let outcome, receipts = run_generated ~base_path ~authorize:(fun () -> !live) ~prepare_files ids in
+  check int "a rebind retires every unsent batch" 1 !sent;
+  check bool "withdrawn is not a transport error" true (outcome = [Error R.Delivery_withdrawn]);
+  check bool "retain the first posted batch on partial failure" true
+    (receipts = [false, Error Connector_laws.Possibly_visible])
+;;
+
+let test_group_upload_bytes () =
+  let module R = Discord_rest_client in
+  with_saved_media @@ fun ~base_path ~store:_ ~save ->
+  let half = R.max_message_request_bytes / 2 in
+  let file name c = save Model_generated name "text/plain" (String.make half c) in
+  let left = file "left.txt" 'a' in
+  let right = file "right.txt" 'b' in
+  let last = save Model_generated "last.txt" "text/plain" "end" in
+  let batches = ref [] in
+  let prepare_files files = Ok (fun () -> batches := files :: !batches; Ok ()) in
+  let result, _ = run_generated ~base_path ~prepare_files [left; right; last] in
+  check_single_ok "two individually deliverable large uploads" result;
+  check (list (list string)) "framing forces a split and the next file still fits"
+    [["left.txt"]; ["right.txt"; "last.txt"]] (List.rev !batches)
+;;
+
+let test_group_table_receipt () =
+  let module R = Discord_rest_client in
+  with_saved_media @@ fun ~base_path ~store:_ ~save ->
+  let ids = List.init R.max_files_per_message (fun i ->
+    let name = Printf.sprintf "file-%d.txt" i in
+    save Model_generated name "text/plain" name)
+  in
+  let table = "| A | B |
+| --- | --- |
+| " ^ String.make R.message_content_limit 'x' ^ " | 1 |" in
+  let run ~fail_batch expected =
+    let batches = ref [] in
+    let prepare_files files = Ok (fun () ->
+      batches := files :: !batches;
+      if List.length !batches = fail_batch then Error (R.Network "upload failed")
+      else Ok ())
+    in
+    let result, receipts = run_generated ~base_path ~answer:(reply_details table) ~prepare_files ids in
+    check_single_network_error "failed part notified" "upload failed" result;
+    check (list int) "required table follows generated files" [R.max_files_per_message;1]
+      (List.rev_map List.length !batches);
+    check bool "only a missing table invalidates the answer" true (receipts = [expected])
+  in
+  run ~fail_batch:1 (true, Ok ());
+  run ~fail_batch:2 (false, Error Connector_laws.Possibly_visible)
+;;
+
+
+let test_uploads_resolve_at_the_keeper_boundary () =
+  let module E = Masc.Keeper_chat_events in
+  let module Rest = Discord_rest_client in
+  with_saved_media @@ fun ~base_path ~store ~save ->
   let image = save Model_generated "result.png" "image/png" (Base64.decode_exn
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jpTcAAAAASUVORK5CYII=") in
   (* An existing deduplicated clip can still carry its playback name. *)
@@ -1187,7 +1297,7 @@ let test_uploads_resolve_at_the_keeper_boundary () =
           [event; details]
       in
       check bool "unavailable media fails the complete delivery" true
-        (match results with [Error (Rest.Other _)] -> true | _ -> false);
+        (match results with [Error (Rest.Request_refused _)] -> true | _ -> false);
       check (list (pair bool bool)) "only a delivered body has an answer receipt"
         [body, body] !receipts)
       [media_only, [], false; reply_details "Here.", ["Here."], true])
@@ -2095,6 +2205,9 @@ let () =
         ; test_case "tables, chart images and bounded fallback" `Quick test_discord_figures
         ; test_case "negative bars and areas retain zero" `Quick test_negative_chart_baseline
         ; test_case "tables reserve all figure text" `Quick test_combined_figure_lengths
+        ; test_case "automatic uploads reuse requests and recheck ownership" `Quick test_upload_groups
+        ; test_case "automatic uploads respect encoded bytes" `Quick test_group_upload_bytes
+        ; test_case "table delivery tracks just its own batch" `Quick test_group_table_receipt
         ; test_case "a table file carries part of the answer" `Quick test_table_upload_is_part_of_answer
         ; test_case "settled chart uploads exactly once" `Quick test_chart_delivery_uses_the_settled_answer
         ; test_case "derived embed failure settles with the text receipt" `Quick

@@ -72,3 +72,5 @@ Print Assumptions links_in_controls.
 Print Assumptions top_level_groups.
 Print Assumptions section_shape.
 Print Assumptions decreasing_layout_rank.
+Print Assumptions upload_order_exact.
+Print Assumptions upload_decisions_exact.

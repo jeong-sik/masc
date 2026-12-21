@@ -1,4 +1,31 @@
 
+(** val app : 'a1 list -> 'a1 list -> 'a1 list **)
+
+let app x =
+  let rec app0 l m =
+    match l with
+    | [] -> m
+    | a :: l1 -> a :: (app0 l1 m)
+  in app0 x
+
+(** val rev_append : 'a1 list -> 'a1 list -> 'a1 list **)
+
+let rev_append l =
+  let rec rev_append0 l0 l' =
+    match l0 with
+    | [] -> l'
+    | a :: l1 -> rev_append0 l1 (a :: l')
+  in rev_append0 l
+
+(** val fold_left : ('a1 -> 'a2 -> 'a1) -> 'a2 list -> 'a1 -> 'a1 **)
+
+let fold_left f =
+  let rec fold_left0 l a0 =
+    match l with
+    | [] -> a0
+    | b :: l0 -> fold_left0 l0 (f a0 b)
+  in fold_left0
+
 type socket_identity =
 | No_socket_app
 | Wrong_socket_app
@@ -591,3 +618,38 @@ let can_place slot = function
    | In_menu -> true)
 | Callback -> false
 | Unsupported -> false
+
+type ('f, 'e) upload_group =
+| Upload_batch of 'f * 'f list
+| Upload_refused of 'f * 'e
+
+(** val start_upload :
+    ('a1 -> 'a1 list -> 'a2 option) -> 'a1 -> ('a1, 'a2) upload_group **)
+
+let start_upload check file =
+  match check file [] with
+  | Some reason0 -> Upload_refused (file, reason0)
+  | None -> Upload_batch (file, [])
+
+(** val add_upload :
+    ('a1 -> 'a1 list -> 'a2 option) -> ('a1, 'a2) upload_group list -> 'a1 ->
+    ('a1, 'a2) upload_group list **)
+
+let add_upload check groups file =
+  match groups with
+  | [] -> (start_upload check file) :: groups
+  | u :: earlier ->
+    (match u with
+     | Upload_batch (first, rest) ->
+       let next = app rest (file :: []) in
+       (match check first next with
+        | Some _ -> (start_upload check file) :: groups
+        | None -> (Upload_batch (first, next)) :: earlier)
+     | Upload_refused (_, _) -> (start_upload check file) :: groups)
+
+(** val group_uploads :
+    ('a1 -> 'a1 list -> 'a2 option) -> 'a1 list -> ('a1, 'a2) upload_group
+    list **)
+
+let group_uploads check files =
+  rev_append (fold_left (add_upload check) files []) []

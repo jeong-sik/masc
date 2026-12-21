@@ -1,4 +1,10 @@
 
+val app : 'a1 list -> 'a1 list -> 'a1 list
+
+val rev_append : 'a1 list -> 'a1 list -> 'a1 list
+
+val fold_left : ('a1 -> 'a2 -> 'a1) -> 'a2 list -> 'a1 -> 'a1
+
 type socket_identity =
 | No_socket_app
 | Wrong_socket_app
@@ -243,3 +249,17 @@ type component_kind =
 | Unsupported
 
 val can_place : component_slot -> component_kind -> bool
+
+type ('f, 'e) upload_group =
+| Upload_batch of 'f * 'f list
+| Upload_refused of 'f * 'e
+
+val start_upload :
+  ('a1 -> 'a1 list -> 'a2 option) -> 'a1 -> ('a1, 'a2) upload_group
+
+val add_upload :
+  ('a1 -> 'a1 list -> 'a2 option) -> ('a1, 'a2) upload_group list -> 'a1 ->
+  ('a1, 'a2) upload_group list
+
+val group_uploads :
+  ('a1 -> 'a1 list -> 'a2 option) -> 'a1 list -> ('a1, 'a2) upload_group list

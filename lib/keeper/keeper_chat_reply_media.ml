@@ -22,7 +22,7 @@ let empty = { entries = By_id.empty; order_rev = []; total_bytes = 0 }
 
 let items batch = List.rev_map (fun key -> By_id.find key batch.entries) batch.order_rev
 
-let add ~max_files batch incoming =
+let add ?max_files batch incoming =
   let id = incoming.dedup_key in
   match By_id.find_opt id batch.entries with
   | Some item ->
@@ -32,7 +32,7 @@ let add ~max_files batch incoming =
       | None -> { item with title = incoming.title }
     in
     Ok { batch with entries = By_id.add id item batch.entries }
-  | None when By_id.cardinal batch.entries >= max_files -> Error File_count
+  | None when Option.exists (fun limit -> By_id.cardinal batch.entries >= limit) max_files -> Error File_count
   | None ->
     let size = String.length incoming.bytes in
     if size > Attachment_store.max_video_bytes () - batch.total_bytes then Error Total_bytes

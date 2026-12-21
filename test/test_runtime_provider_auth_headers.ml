@@ -61,6 +61,7 @@ let runpod_provider =
   ; admission_account = None
   ; shared_dispatch = None
   ; admission_priority_run_limit = None
+  ; max_concurrent = None
   ; acp = None
   ; account_home = None
   ; usage_read = None
@@ -115,6 +116,7 @@ let runpod_binding =
   ; repeat_last_n = None
   ; return_progress = None
   ; effort = None
+  ; spec = None
   }
 
 let runtime_toml_with_credentials ?(provider_extra = "") ?(model_extra = "") credentials =
@@ -1059,7 +1061,7 @@ let test_runtime_adapter_file_credentials () =
       ; models = [ qwen_model ]
       ; bindings = [ runpod_binding ]
       ; default_runtime_id = Some "runpod_mtp.qwen"
-      ; keeper_assignments = []; media = Runtime_schema.empty_media_overrides; lane_decls = []
+      ; keeper_assignments = []; media = Runtime_schema.empty_media_overrides; lane_decls = []; orders = Runtime_schema.no_orders
       ; exact_output_lane_decls = []; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; spare_lane_id = None; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
       ; egress_allowlists = []; lsp_servers = []
       }
@@ -1109,7 +1111,7 @@ let test_runtime_adapter_keeps_auth_out_of_headers () =
     ; default_runtime_id = Some "runpod_mtp.qwen"
     ; keeper_assignments = []
     ; media = Runtime_schema.empty_media_overrides
-    ; lane_decls = []
+    ; lane_decls = []; orders = Runtime_schema.no_orders
     ; exact_output_lane_decls = []
     ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; spare_lane_id = None; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
     ; egress_allowlists = []
@@ -1144,7 +1146,7 @@ let test_runtime_adapter_filters_toml_auth_headers () =
     ; default_runtime_id = Some "runpod_mtp.qwen"
     ; keeper_assignments = []
     ; media = Runtime_schema.empty_media_overrides
-    ; lane_decls = []
+    ; lane_decls = []; orders = Runtime_schema.no_orders
     ; exact_output_lane_decls = []
     ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; spare_lane_id = None; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
     ; egress_allowlists = []
@@ -1180,7 +1182,7 @@ let provider_cfg () =
     ; default_runtime_id = Some "runpod_mtp.qwen"
     ; keeper_assignments = []
     ; media = Runtime_schema.empty_media_overrides
-    ; lane_decls = []
+    ; lane_decls = []; orders = Runtime_schema.no_orders
     ; exact_output_lane_decls = []
     ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; spare_lane_id = None; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
     ; egress_allowlists = []
@@ -1380,7 +1382,7 @@ thinking_control_format = "ollama_think"
          ; default_runtime_id = Some "runpod_mtp.qwen"
          ; keeper_assignments = []
          ; media = Runtime_schema.empty_media_overrides
-         ; lane_decls = []
+         ; lane_decls = []; orders = Runtime_schema.no_orders
          ; exact_output_lane_decls = []
          ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; spare_lane_id = None; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
          ; egress_allowlists = []
@@ -1422,7 +1424,7 @@ let glm_vision_binding_config ?(model_id = "glm-unlisted") ~runtime_caps () =
   let cfg =
     { Runtime_schema.providers = [ provider ]; models = [ model ]
     ; bindings = [ binding ]; default_runtime_id = Some ("glm-coding." ^ model_id)
-    ; keeper_assignments = []; media = Runtime_schema.empty_media_overrides; lane_decls = []
+    ; keeper_assignments = []; media = Runtime_schema.empty_media_overrides; lane_decls = []; orders = Runtime_schema.no_orders
     ; exact_output_lane_decls = []; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; spare_lane_id = None; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
     ; egress_allowlists = []; lsp_servers = [] }
   in
@@ -1470,7 +1472,7 @@ let uncatalogued_effort_binding ~runtime_caps =
   let cfg =
     { Runtime_schema.providers = [ provider ]; models = [ model ]
     ; bindings = [ binding ]; default_runtime_id = Some "opencode_go.opencode-go-uncatalogued-model"
-    ; keeper_assignments = []; media = Runtime_schema.empty_media_overrides; lane_decls = []
+    ; keeper_assignments = []; media = Runtime_schema.empty_media_overrides; lane_decls = []; orders = Runtime_schema.no_orders
     ; exact_output_lane_decls = []; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []
     ; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; spare_lane_id = None; media_readers = []
     ; typesafeai = Masc_test_deps.shipped_typesafeai ()
@@ -1677,7 +1679,7 @@ let runtime_or_fail ?(provider = runpod_provider) () =
     ; default_runtime_id = Some "runpod_mtp.qwen"
     ; keeper_assignments = []
     ; media = Runtime_schema.empty_media_overrides
-    ; lane_decls = []
+    ; lane_decls = []; orders = Runtime_schema.no_orders
     ; exact_output_lane_decls = []
     ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; spare_lane_id = None; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
     ; egress_allowlists = []
@@ -1897,7 +1899,7 @@ let test_runtime_of_binding_preserves_failure_reason () =
     ; default_runtime_id = Some "runpod_mtp.qwen"
     ; keeper_assignments = []
     ; media = Runtime_schema.empty_media_overrides
-    ; lane_decls = []
+    ; lane_decls = []; orders = Runtime_schema.no_orders
     ; exact_output_lane_decls = []
     ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; spare_lane_id = None; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
     ; egress_allowlists = []
@@ -2226,7 +2228,7 @@ let test_dashboard_runtime_probe_groups_models_by_provider () =
     ; default_runtime_id = Some "runpod_mtp.qwen"
     ; keeper_assignments = []
     ; media = Runtime_schema.empty_media_overrides
-    ; lane_decls = []
+    ; lane_decls = []; orders = Runtime_schema.no_orders
     ; exact_output_lane_decls = []
     ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; spare_lane_id = None; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
     ; egress_allowlists = []

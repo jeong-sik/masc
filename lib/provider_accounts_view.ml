@@ -94,7 +94,7 @@ let model_of ~config ~integration id (runtime : Authz_runtime_state.runtime) =
      with
      | Error error -> Unread (unread_of_error error)
      | Ok binding ->
-       (match Runtime_schema.model_of_id config binding.model_id with
+       (match Runtime_schema.model_of_binding config binding with
         | Some _ -> Model binding.model_id
         | None -> Unread Unread_not_materialized))
 ;;

@@ -421,7 +421,7 @@ let to_json ?(include_credential_references=false) (config : Runtime_schema.conf
              match List.find_opt
                (fun (lane : Runtime_schema.lane_decl) -> String.equal lane.id primary)
                config.lane_decls with
-               | None -> [primary] | Some lane -> lane.candidate_ids)))
+               | None -> [primary] | Some lane -> Runtime_schema.lane_runtime_ids lane)))
     ; "model_release_catalog", Model_release_evidence.default_catalog_json ()
     ; "runtimes", `List runtimes
     ; "integrations", `List (List.map integration_to_json

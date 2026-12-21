@@ -234,6 +234,7 @@ let fanout_provider ~id ~url =
   ; admission_account = None
   ; shared_dispatch = None
   ; admission_priority_run_limit = None
+  ; max_concurrent = None
   ; acp = None
   ; usage_read = None
   ; store = None
@@ -287,6 +288,7 @@ let fanout_binding ~provider_id ~is_default =
   ; repeat_last_n = None
   ; return_progress = None
   ; effort = None
+  ; spec = None
   }
 
 let fanout_runtimes () =
@@ -303,6 +305,7 @@ let fanout_runtimes () =
     ; keeper_assignments = []
     ; media = Runtime_schema.empty_media_overrides
     ; lane_decls = []
+    ; orders = Runtime_schema.no_orders
     ; exact_output_lane_decls = []
     ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; spare_lane_id = None; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
     ; egress_allowlists = []

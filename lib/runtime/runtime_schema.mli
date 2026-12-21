@@ -205,6 +205,9 @@ type provider =
   ; credentials : credential option
   ; max_context : int option
     (** Provider context default; a binding override takes precedence, then the model default. *)
+  ; max_concurrent : int option
+    (** How many calls this account may have running at once. A binding that
+        declares its own [max-concurrent] keeps it. *)
   ; account_home : string option
     (** Absolute, operator-owned CLI state directory for Claude Code or Codex;
         when omitted they resolve their native account environment. *)
@@ -268,6 +271,9 @@ val catalog_provider_id : provider -> string
     scope, runtime ids and rest cells keep [id], so two accounts of one
     catalog row stay apart (RFC account-provider-speaks-as-a-catalog-row
     §3.2). *)
+
+val service_of_provider : provider -> Runtime_service.t
+(** The service an account answers for. *)
 
 (** {1 Layer 2: Model} *)
 
@@ -525,6 +531,10 @@ type binding =
         Overrides [model_spec.reasoning_effort] when set, allowing one model
         declaration to serve multiple effort levels without duplicating
         [[models.<m>-<effort>]] triples. *)
+  ; spec : model_spec option
+    (** The model a step of an order made this binding for. [None] for a
+        binding table, whose model is the row [model_id] names. Read it
+        through {!model_of_binding}. *)
   }
 [@@deriving show, eq]
 
@@ -536,10 +546,96 @@ type binding =
 
 type lane_decl =
   { id : string
-  ; candidate_ids : string list
-  ; order : Runtime_lane.order
+  ; steps : Runtime_lane.step list
   }
 [@@deriving show, eq]
+
+val lane_runtime_ids : lane_decl -> string list
+(** Every runtime id the lane names, in the order it names them. *)
+
+(** {1 Orders}
+
+    [\[runtime.orders.<id>\]] — which model answers first, and which one next
+    when it cannot. A step names a service and a model; the accounts of the
+    service answer it one after another. *)
+
+(** A value a step sends with its request, as runtime.toml spells it. *)
+type request_value =
+  | Text of string
+  | Whole of int
+  | Fraction of float
+  | Flag of bool
+  | Texts of string list
+[@@deriving show, eq]
+
+type order_step =
+  { service : Runtime_service.t
+  ; model : string  (** The name the service calls the model. *)
+  ; effort : Llm_provider.Reasoning_effort.t option
+    (** [None] leaves the depth to the service. *)
+  ; thinking : bool option
+    (** The on/off switch of an HTTP model that has one. [None] sends none. *)
+  ; accounts : string list option
+    (** The accounts this step alone uses, in order. [None] uses the
+        service's own order ({!service}). *)
+  ; request : (string * request_value) list
+    (** The other values the step sends, by key. *)
+  ; start : Runtime_lane.order
+    (** Which account a walk starts the step from. *)
+  ; runtime_ids : string list
+    (** The runtime of each account, in the order a walk calls them. Empty
+        when no account answers for the service yet. *)
+  }
+[@@deriving show, eq]
+
+(** A turn carries one conversation down its steps, so the narrowest window
+    among them sizes the turn: a window is the order's to state, not a
+    step's. *)
+type order =
+  { id : string
+  ; steps : order_step list
+  ; max_context : int option
+    (** The most this order takes up, in place of the cap of all orders. *)
+  }
+[@@deriving show, eq]
+
+(** A model the catalog does not describe: one on the operator's own server,
+    one an ACP client serves, or one newer than the catalog. It is described
+    once for the service, since each of its accounts answers with the same
+    model. *)
+type service_model =
+  { spec : model_spec
+  ; price_input : float option
+  ; price_output : float option
+  }
+[@@deriving show, eq]
+
+(** [\[runtime.services.<service>\]] — the accounts every step of the service
+    uses, in order. An account left out answers only the steps that name it.
+    A service one account answers for needs no table. *)
+type service =
+  { name : Runtime_service.t
+  ; accounts : string list
+  ; start : Runtime_lane.order
+  ; models : service_model list
+    (** [\[runtime.services.<service>.models."<name>"\]]. *)
+  }
+[@@deriving show, eq]
+
+type orders =
+  { declared : order list
+  ; services : service list
+    (** Every service an account answers for or a table names. *)
+  ; context_cap : int option
+    (** [\[runtime\].max-context] — the window an order stays within unless it
+        states its own. *)
+  }
+[@@deriving show, eq]
+
+val no_orders : orders
+
+val lane_of_order : order -> lane_decl
+(** The lane a walk of the order takes: one lane step for each of its steps. *)
 
 (** Who owns an exact-output lane. The owner, not a free string, names the
     lane's table under [runtime] and its registry key, so a reader that needs
@@ -711,8 +807,10 @@ type config =
   ; media_readers : media_reader_decl list
     (** [\[\[media_readers\]\]] — complete declarations in source order.
         Absence and an explicit empty list both mean no declared readers. *)
+  ; orders : orders
   ; lane_decls : lane_decl list
-    (** [\[runtime.lanes.<id>\]] — ordered failover candidate lists.
+    (** [\[runtime.lanes.<id>\]] — ordered failover candidate lists — and the
+        lane each order of [orders] walks as.
         Declarations are resolved against materialized runtimes at load time;
         an unknown candidate id is rejected like [\[runtime\].default]. *)
   ; exact_output_lane_decls : exact_output_lane_decl list
@@ -756,6 +854,10 @@ type config =
 
 val provider_of_id : config -> string -> provider option
 val model_of_id : config -> string -> model_spec option
+
+val model_of_binding : config -> binding -> model_spec option
+(** The model a binding runs: the one its step stated, else the [\[models\]]
+    row it names. *)
 
 (** Registry lookup by [\[exec.ssh.endpoints.<name>\]] key. *)
 val exec_ssh_endpoint : config -> string -> Exec_ssh_endpoint.t option

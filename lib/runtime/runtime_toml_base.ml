@@ -121,6 +121,28 @@ let partition_results
   if errs <> [] then Error (List.concat errs) else Ok oks
 ;;
 
+let dotted parts = String.concat "." parts
+
+let no_errors = function
+  | [] -> Ok ()
+  | errors -> Error errors
+;;
+
+let table_fields ~path ~what = function
+  | Otoml.TomlTable fields | Otoml.TomlInlineTable fields -> Ok fields
+  | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
+  | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+  | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ ->
+    Error (error path (what ^ " must be a table"))
+;;
+
+let only_keys ~path expected fields = no_errors (unknown_table_keys ~path ~expected fields)
+
+let single_row ~path = function
+  | [ row ] -> Ok row
+  | [] | _ :: _ :: _ -> Error (error path "states one row")
+;;
+
 (* --- Protocol string -> Runtime_schema.api_format --- *)
 
 type editor_transport = Runtime_protocol.editor_transport = Endpoint | Command

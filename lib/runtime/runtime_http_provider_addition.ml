@@ -154,7 +154,7 @@ let declared_model_api_names (config : Runtime_schema.config) ~provider_id =
         if not (String.equal binding.provider_id provider_id)
         then seen, acc
         else (
-          match Runtime_schema.model_of_id config binding.model_id with
+          match Runtime_schema.model_of_binding config binding with
           | None -> seen, acc
           | Some model ->
             if String_set.mem model.api_name seen
@@ -375,7 +375,7 @@ let append t text =
                if not (String.equal b.provider_id binding.id)
                then None
                else (
-                 match Runtime_schema.model_of_id config b.model_id with
+                 match Runtime_schema.model_of_binding config b with
                  | Some m when String.equal m.api_name api_name ->
                    Some (Runtime_schema.binding_key b)
                  | Some _ | None -> None))

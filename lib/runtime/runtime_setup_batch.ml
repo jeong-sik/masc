@@ -185,14 +185,13 @@ let probe_models staged ids =
   let module Index = Runtime_declaration_index in
   let* config = Runtime_toml.parse_string (content staged)
     |> Result.map_error (fun _ -> Invalid_configuration) in
-  let providers = Index.make ~key:(fun (p : Runtime_schema.provider) -> p.id) config.providers
-  and models = Index.make ~key:(fun (m : Runtime_schema.model_spec) -> m.id) config.models in
+  let providers = Index.make ~key:(fun (p : Runtime_schema.provider) -> p.id) config.providers in
   let bindings = Index.make ~key:Runtime_schema.binding_key config.bindings in
   let resolve id =
     match Index.matching bindings id with
     | [binding] when binding.enabled ->
-      (match Index.matching providers binding.provider_id, Index.matching models binding.model_id with
-       | [provider], [model] when provider.enabled -> Ok (id, Runtime_verification.selected_model ~provider ~model)
+      (match Index.matching providers binding.provider_id, Runtime_schema.model_of_binding config binding with
+       | [provider], Some model when provider.enabled -> Ok (id, Runtime_verification.selected_model ~provider ~model)
        | _ -> Error Invalid_configuration)
     | _ -> Error Invalid_selection
   in

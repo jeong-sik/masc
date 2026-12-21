@@ -15,12 +15,12 @@
     zero calls and no latency when nothing ran in it. A bucket with no calls
     has no p50, p95 or max, because there is no call to take them from.
 
-    A percentile uses the rule of [Tool_metrics]: the sample at rank
+    A percentile follows {!Tool_measurement.rank}, selecting the sample at rank
     [round ((n - 1) * p)] of the ascending durations. The retained snapshot's
     top-20 table and this series therefore agree on the same calls. *)
 
 (** How a call ended, as recorded in the store's [disposition] column. *)
-type disposition =
+type disposition = Tool_measurement.disposition =
   | Completed
   | Deferred
   | Failed

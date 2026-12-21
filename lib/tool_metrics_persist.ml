@@ -43,14 +43,7 @@ let rec claim_due_maintenance ~base_path ~now =
   | Some _ | None -> None
 
 let sample_of_row (row : Tool_metrics_store.row) =
-  let disposition =
-    match row.disposition with
-    | "completed" -> Ok Tool_metrics.Completed
-    | "deferred" -> Ok Tool_metrics.Deferred
-    | "failed" -> Ok Tool_metrics.Failed
-    | value -> Error ("unknown persisted tool metric disposition: " ^ value)
-  in
-  let* disposition = disposition in
+  let* disposition = Tool_measurement.disposition_of_string row.disposition in
   Ok
     { Tool_metrics.tool_name = row.tool_name
     ; disposition

@@ -853,6 +853,10 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
   useShortcutSearchTarget(rootRef)
   const keeperTableWrapRef = useRef<HTMLDivElement>(null)
   const pendingFocusKeeperRef = useRef<string | null>(null)
+  const sortedKeepersRef = useRef<readonly JoinedKeeperSpendRow[]>([])
+  const handleSortedKeepersChange = useCallback((rows: readonly JoinedKeeperSpendRow[]) => {
+    sortedKeepersRef.current = rows
+  }, [])
   const [keeperQuery, setKeeperQuery] = useState('')
   const [keeperFilter, setKeeperFilter] = useState<KeeperQuickFilter>('all')
   const [selectedKeeper, setSelectedKeeper] = useState<string | null>(null)
@@ -1195,6 +1199,9 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
   }, [joinedKeepers, keeperFilter, normalizedKeeperQuery])
 
   useEffect(() => {
+    if (filteredKeepers.length === 0) {
+      sortedKeepersRef.current = []
+    }
     if (selectedKeeper !== null && !filteredKeepers.some((r) => r.keeper === selectedKeeper)) {
       setSelectedKeeper(null)
       pendingFocusKeeperRef.current = null
@@ -1203,31 +1210,43 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
 
   useEffect(() => {
     if (selectedKeeper === null || pendingFocusKeeperRef.current !== selectedKeeper) return
-    pendingFocusKeeperRef.current = null
-    const rowEl = keeperTableWrapRef.current?.querySelector<HTMLTableRowElement>('tbody tr[data-selected="true"]')
-    if (!rowEl) return
-    rowEl.scrollIntoView?.({ block: 'nearest' })
-    rowEl.focus({ preventScroll: true })
+    const focusSelected = () => {
+      const rowEl = keeperTableWrapRef.current?.querySelector<HTMLTableRowElement>('tbody tr[data-selected="true"]')
+      if (!rowEl) return false
+      pendingFocusKeeperRef.current = null
+      rowEl.scrollIntoView?.({ block: 'nearest' })
+      rowEl.focus({ preventScroll: true })
+      return true
+    }
+    if (focusSelected()) return
+    const frameId = window.requestAnimationFrame(() => {
+      if (pendingFocusKeeperRef.current !== selectedKeeper) return
+      focusSelected()
+    })
+    return () => window.cancelAnimationFrame(frameId)
   }, [selectedKeeper])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const action = listNavDelta(event)
       if (action === null || filteredKeepers.length === 0) return
+      const activeRows = sortedKeepersRef.current.length === filteredKeepers.length
+        ? sortedKeepersRef.current
+        : filteredKeepers
       if (action === 'enter') {
         if (selectedKeeper === null) return
-        if (!filteredKeepers.some((r) => r.keeper === selectedKeeper)) return
+        if (!activeRows.some((r) => r.keeper === selectedKeeper)) return
         event.preventDefault()
         onNavigate(keeperPath(selectedKeeper, 'chat'))
         return
       }
       const currentIdx = selectedKeeper === null
         ? -1
-        : filteredKeepers.findIndex((r) => r.keeper === selectedKeeper)
+        : activeRows.findIndex((r) => r.keeper === selectedKeeper)
       const nextIdx = currentIdx < 0
         ? 0
-        : Math.max(0, Math.min(filteredKeepers.length - 1, currentIdx + action))
-      const nextKeeper = filteredKeepers[nextIdx]?.keeper
+        : Math.max(0, Math.min(activeRows.length - 1, currentIdx + action))
+      const nextKeeper = activeRows[nextIdx]?.keeper
       if (nextKeeper === undefined) return
       event.preventDefault()
       if (nextKeeper === selectedKeeper) {
@@ -1553,6 +1572,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
             columns=${keeperColumns}
             getRowId=${(r: JoinedKeeperSpendRow) => r.keeper}
             selectedRowId=${selectedKeeper}
+            onSortedRowsChange=${handleSortedKeepersChange}
             onRowClick=${(r: JoinedKeeperSpendRow) => onNavigate(keeperPath(r.keeper, 'chat'))}
             virtualizeThreshold=${30}
             maxHeight=${420}

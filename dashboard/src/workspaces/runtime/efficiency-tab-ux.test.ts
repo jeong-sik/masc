@@ -567,4 +567,138 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
     expect(onNavigate).toHaveBeenCalledTimes(2)
     expect(onNavigate).toHaveBeenLastCalledWith(keeperPath('alpha-spend-err', 'chat'))
   })
+
+  it('follows column sort order for j/k/ArrowDown/ArrowUp and Enter navigation', async () => {
+    mockEfficiencyResponses()
+    const onNavigate = vi.fn()
+    render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${onNavigate} onInspect=${vi.fn()} />`, { container })
+
+    const keeperRows = () => Array.from(container.querySelectorAll<HTMLTableRowElement>('.dtable-wrap tbody tr'))
+    const rowNames = () => keeperRows().map((row) => row.querySelector('td')?.textContent?.trim() ?? '')
+    const findSortButton = (label: string) =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.dtable-wrap thead button.dtable-sort-btn'))
+        .find((btn) => btn.querySelector('.dtable-sort-label')?.textContent?.trim() === label) ?? null
+    const selectedIndex = () => keeperRows().findIndex((row) => row.getAttribute('data-selected') === 'true')
+
+    await waitFor(() => {
+      expect(keeperRows()).toHaveLength(3)
+    })
+
+    const sortBySpend = findSortButton('비용 (24h USD)')
+    const sortByErrors = findSortButton('월간 도구 실패')
+    expect(sortBySpend).not.toBeNull()
+    expect(sortByErrors).not.toBeNull()
+
+    const initialOrder = rowNames()
+    expect(initialOrder).toHaveLength(3)
+
+    const spendHeader = sortBySpend!.closest('th')!
+    const errorsHeader = sortByErrors!.closest('th')!
+
+    // Sort by 비용 (24h USD) — verify both descending and ascending visual orders
+    fireEvent.click(sortBySpend!)
+    await waitFor(() => {
+      expect(spendHeader.getAttribute('aria-sort')).toBe('descending')
+    })
+    const spendDescOrder = rowNames()
+    expect(spendDescOrder[0]).toContain('alpha-spend-err')
+    expect(spendDescOrder[1]).toContain('beta-free-clean')
+    expect(spendDescOrder[2]).toContain('gamma-unreported-err')
+
+    fireEvent.keyDown(window, { key: 'j' })
+    await waitFor(() => {
+      expect(selectedIndex()).toBe(0)
+    })
+    fireEvent.keyDown(window, { key: 'ArrowDown' })
+    await waitFor(() => {
+      expect(selectedIndex()).toBe(1)
+    })
+    fireEvent.keyDown(window, { key: 'j' })
+    await waitFor(() => {
+      expect(selectedIndex()).toBe(2)
+    })
+    fireEvent.keyDown(window, { key: 'k' })
+    await waitFor(() => {
+      expect(selectedIndex()).toBe(1)
+    })
+    fireEvent.keyDown(window, { key: 'ArrowUp' })
+    await waitFor(() => {
+      expect(selectedIndex()).toBe(0)
+    })
+    fireEvent.keyDown(window, { key: 'Enter' })
+    expect(onNavigate).toHaveBeenLastCalledWith(keeperPath('alpha-spend-err', 'chat'))
+
+    // Toggle 비용 (24h USD) to ascending
+    fireEvent.click(sortBySpend!)
+    await waitFor(() => {
+      expect(spendHeader.getAttribute('aria-sort')).toBe('ascending')
+    })
+    const spendAscOrder = rowNames()
+    expect(spendAscOrder[0]).toContain('gamma-unreported-err')
+    expect(spendAscOrder[1]).toContain('beta-free-clean')
+    expect(spendAscOrder[2]).toContain('alpha-spend-err')
+
+    // Selected keeper 'alpha-spend-err' moved from index 0 to index 2 after sort toggle
+    fireEvent.keyDown(window, { key: 'k' })
+    await waitFor(() => {
+      expect(selectedIndex()).toBe(1)
+    })
+    fireEvent.keyDown(window, { key: 'ArrowUp' })
+    await waitFor(() => {
+      expect(selectedIndex()).toBe(0)
+    })
+    fireEvent.keyDown(window, { key: 'Enter' })
+    expect(onNavigate).toHaveBeenLastCalledWith(keeperPath('gamma-unreported-err', 'chat'))
+
+    // Sort by 월간 도구 실패 — descending (2, 1, 0)
+    fireEvent.click(sortByErrors!)
+    await waitFor(() => {
+      expect(errorsHeader.getAttribute('aria-sort')).toBe('descending')
+    })
+    const errorsDescOrder = rowNames()
+    expect(errorsDescOrder[0]).toContain('alpha-spend-err')
+    expect(errorsDescOrder[1]).toContain('gamma-unreported-err')
+    expect(errorsDescOrder[2]).toContain('beta-free-clean')
+
+    // Selected keeper 'gamma-unreported-err' is now at index 1
+    fireEvent.keyDown(window, { key: 'j' })
+    await waitFor(() => {
+      expect(selectedIndex()).toBe(2)
+    })
+    fireEvent.keyDown(window, { key: 'ArrowUp' })
+    await waitFor(() => {
+      expect(selectedIndex()).toBe(1)
+    })
+    fireEvent.keyDown(window, { key: 'ArrowDown' })
+    await waitFor(() => {
+      expect(selectedIndex()).toBe(2)
+    })
+    fireEvent.keyDown(window, { key: 'Enter' })
+    expect(onNavigate).toHaveBeenLastCalledWith(keeperPath('beta-free-clean', 'chat'))
+
+    // Toggle 월간 도구 실패 to ascending (0, 1, 2)
+    fireEvent.click(sortByErrors!)
+    await waitFor(() => {
+      expect(errorsHeader.getAttribute('aria-sort')).toBe('ascending')
+    })
+    const errorsAscOrder = rowNames()
+    expect(errorsAscOrder[0]).toContain('beta-free-clean')
+    expect(errorsAscOrder[1]).toContain('gamma-unreported-err')
+    expect(errorsAscOrder[2]).toContain('alpha-spend-err')
+
+    fireEvent.keyDown(window, { key: 'ArrowDown' })
+    await waitFor(() => {
+      expect(selectedIndex()).toBe(1)
+    })
+    fireEvent.keyDown(window, { key: 'k' })
+    await waitFor(() => {
+      expect(selectedIndex()).toBe(0)
+    })
+    fireEvent.keyDown(window, { key: 'j' })
+    await waitFor(() => {
+      expect(selectedIndex()).toBe(1)
+    })
+    fireEvent.keyDown(window, { key: 'Enter' })
+    expect(onNavigate).toHaveBeenLastCalledWith(keeperPath('gamma-unreported-err', 'chat'))
+  })
 })

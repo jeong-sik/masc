@@ -1694,6 +1694,21 @@ let test_run_argv_with_status_split_streaming_invokes_callbacks () =
   check bool "streaming stdout callback invoked" true (List.length !stdout_chunks > 0);
   check bool "streaming stderr callback invoked" true (List.length !stderr_chunks > 0)
 
+let test_deadline_during_callback_preserves_the_chunk () =
+  with_runtime_reset @@ fun () ->
+  let received = ref "" in
+  let on_stdout_chunk bytes =
+    received := bytes;
+    Eio.Fiber.await_cancel ()
+  in
+  match Process_eio.run_argv_observed ~timeout_sec:0.5 ~on_stdout_chunk [ "/bin/echo"; "done" ] with
+  | Ok (Deadline_expired Command, stdout, _) ->
+    check string "callback received the chunk" "done\n" !received;
+    check string "retained before callback" !received stdout
+  | Ok _ -> fail "expected the deadline to cancel the callback"
+  | Error refusal -> fail (Process_eio.spawn_refusal_to_string refusal)
+;;
+
 let test_run_argv_pipeline_streaming_timeout_preserves_stderr () =
   Eio_main.run @@ fun env ->
   let proc_mgr = Eio.Stdenv.process_mgr env in
@@ -2539,6 +2554,8 @@ let () =
              "run_argv_pipeline_with_status_split-timeout-preserves-stderr"
              `Quick
              test_run_argv_pipeline_streaming_timeout_preserves_stderr;
+           test_case "deadline during callback keeps bytes" `Quick
+             test_deadline_during_callback_preserves_the_chunk;
            test_case
              "run_argv_with_status_split_streaming-fallback-invokes-callbacks"
              `Quick

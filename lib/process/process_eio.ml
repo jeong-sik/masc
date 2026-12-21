@@ -601,6 +601,14 @@ let output_for_status = Process_eio_stderr.output_for_status
 let process_error_output = Process_eio_stderr.process_error_output
 let reason_of_exn_for_output = Process_eio_stderr.reason_of_exn_for_output
 
+(* A deadline is reported separately from the streams. Keep the diagnostic
+   for a silent run, without replacing any captured bytes. *)
+let timeout_stderr ~label ~timeout_sec ~stdout ~stderr =
+  if stdout = "" && stderr = "" then
+    process_error_output ~label ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec) ()
+  else stderr
+;;
+
 let child_exit_grace_seconds = Eio_process_capture.child_exit_grace_seconds
 
 type output_destination =
@@ -695,9 +703,7 @@ let run_unix_stages ~budget ~capture_stderr ~first ~rest =
         | None -> stderr
         | Some { seconds = timeout_sec; _ } ->
           observe_process_timeout argv ~timeout_sec ~origin;
-          if String.trim (stdout_preview stdout) = "" && String.trim stderr = "" then
-            process_error_output ~label ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec) ()
-          else stderr
+          timeout_stderr ~label ~timeout_sec ~stdout:(stdout_preview stdout) ~stderr
       in
       Ok (Deadline_expired origin, stdout, stderr)
 ;;
@@ -856,9 +862,7 @@ let run_split ?timeout_sec ?env ?cwd ?stdin_content
       note_explicit_timeout argv ~timeout_sec ~origin:!phase_ref ~label;
       let stdout = captured_stdout stdout_buf and stderr = Exec_buffer.render stderr_buf in
       let stderr =
-        if String.trim (stdout_preview stdout) = "" && String.trim stderr = "" then
-          process_error_output ~label ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec) ()
-        else stderr
+        timeout_stderr ~label ~timeout_sec ~stdout:(stdout_preview stdout) ~stderr
       in
       Ok (Deadline_expired !phase_ref, stdout, stderr)
     | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -972,13 +976,7 @@ let run_argv_with_stdin_held_open_and_status_split
         note_explicit_timeout argv ~timeout_sec ~origin:!phase_ref ~label;
         let stdout = Exec_buffer.render stdout_buf in
         let stderr = Exec_buffer.render stderr_buf in
-        let stderr =
-          if String.trim stdout = "" && String.trim stderr = ""
-          then
-            process_error_output ~label
-              ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec) ()
-          else stderr
-        in
+        let stderr = timeout_stderr ~label ~timeout_sec ~stdout ~stderr in
         timed_out_status, stdout, stderr
       | Eio.Cancel.Cancelled _ as exn -> raise exn
       | exn when not (in_spawn_phase phase_ref) && Eio_process_capture.is_downstream_pipe_closed exn ->
@@ -1034,7 +1032,7 @@ type closable_source = [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Resour
 
 type output_plumbing = {
   child_flow : closable_sink;
-  drain : (closable_source * Exec_buffer.t) option;
+  reader : closable_source option;
 }
 
 let output_plumbing ~sw ~fs ~budget pm destination =
@@ -1044,18 +1042,16 @@ let output_plumbing ~sw ~fs ~budget pm destination =
     let reader, writer = Eio.Process.pipe ~sw pm in
     Ok
       { child_flow = (writer :> closable_sink)
-      ; drain = Some ((reader :> closable_source), create_capture ())
+      ; reader = Some (reader :> closable_source)
       }
   | Written_to { path; append } ->
     Result.map
-      (fun sink -> { child_flow = (sink :> closable_sink); drain = None })
+      (fun sink -> { child_flow = (sink :> closable_sink); reader = None })
       (open_sink ~sw ~fs ~path ~append)
 ;;
 
-let rendered_output { drain; _ } =
-  match drain with
-  | None -> ""
-  | Some (_, buf) -> Exec_buffer.render buf
+let drain_output output buffer () =
+  Option.iter (fun reader -> Eio_process_capture.drain_to_eof reader buffer) output.reader
 ;;
 
 let run_argv_with_redirects_observed ?timeout_sec ?env ?cwd ~stdin ~stdout ~stderr
@@ -1068,6 +1064,7 @@ let run_argv_with_redirects_observed ?timeout_sec ?env ?cwd ~stdin ~stdout ~stde
       let effective_cwd = effective_cwd fs cwd in
       let label = String.concat " " (List.map Filename.quote argv) in
       let phase_ref = ref Timeout_origin.Spawn in
+      let stdout_buf = create_capture () and stderr_buf = create_capture () in
       (try
          Eio.Switch.run (fun sw ->
            let budget = start_budget timeout_sec in
@@ -1085,8 +1082,8 @@ let run_argv_with_redirects_observed ?timeout_sec ?env ?cwd ~stdin ~stdout ~stde
            in
            let* out = output_plumbing ~sw ~fs ~budget pm stdout in
            let* err = output_plumbing ~sw ~fs ~budget pm stderr in
-           let run () =
-             check_budget budget;
+           check_budget budget;
+           let unix_status =
              let proc =
                Eio.Process.spawn ~sw
                  (Posix_spawn_process_mgr.foreground_mgr ~clock:clk
@@ -1108,30 +1105,27 @@ let run_argv_with_redirects_observed ?timeout_sec ?env ?cwd ~stdin ~stdout ~stde
                    ~sources:
                      (List.filter_map
                         (fun (name, plumbing) ->
-                           Option.map (fun (reader, _) -> name, reader) plumbing.drain)
+                           Option.map (fun reader -> name, reader) plumbing.reader)
                         [ "stdout", out; "stderr", err ]))
                (fun () ->
-                  Eio.Fiber.both
-                    (fun () ->
-                       Option.iter
-                         (fun (reader, buf) -> Eio_process_capture.drain_to_eof reader buf)
-                         out.drain)
-                    (fun () ->
-                       Option.iter
-                         (fun (reader, buf) -> Eio_process_capture.drain_to_eof reader buf)
-                         err.drain);
+                  Eio.Fiber.both (drain_output out stdout_buf) (drain_output err stderr_buf);
                   let s = Eio.Process.await proc in
                   status := Some s;
                   s)
              |> Eio_process_capture.unix_status_of_eio_status
            in
-           let unix_status = run () in
-           Ok (Child_status unix_status, rendered_output out, rendered_output err))
+           Ok (Child_status unix_status, Exec_buffer.render stdout_buf, Exec_buffer.render stderr_buf))
        with
        | Explicit_process_timeout timeout_sec ->
          note_explicit_timeout argv ~timeout_sec ~origin:!phase_ref ~label;
-         Ok (Deadline_expired !phase_ref, "", process_error_output ~label
-               ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec) ())
+         let stdout = Exec_buffer.render stdout_buf in
+         let stderr =
+           match stderr with
+           | Written_to _ -> ""
+           | Captured ->
+             timeout_stderr ~label ~timeout_sec ~stdout ~stderr:(Exec_buffer.render stderr_buf)
+         in
+         Ok (Deadline_expired !phase_ref, stdout, stderr)
        | Eio.Cancel.Cancelled _ as exn -> raise exn
        | exn -> Error (Printf.sprintf "%s: %s" label (Printexc.to_string exn))))
 ;;
@@ -1318,15 +1312,9 @@ let run_pipeline_observed ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk
          note_explicit_timeout
            first.argv
            ~timeout_sec ~origin:!phase_ref ~label;
-         let streamed_stderr = stderr_contents () in
-         let stderr =
-           if String.trim streamed_stderr = "" then
-             process_error_output ~label
-               ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec)
-               ()
-           else streamed_stderr
-         in
-         Ok (Deadline_expired !phase_ref, Exec_buffer.render stdout_buf, stderr)
+         let stdout = Exec_buffer.render stdout_buf in
+         let stderr = timeout_stderr ~label ~timeout_sec ~stdout ~stderr:(stderr_contents ()) in
+         Ok (Deadline_expired !phase_ref, stdout, stderr)
      | Eio.Cancel.Cancelled _ as exn -> raise exn
      | Initial_pipe_unavailable cause ->
          log_pipe_fallback ~label cause;

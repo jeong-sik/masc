@@ -10,6 +10,7 @@ radio web tests in the `changes` job are gated the same way by `radio-web`.
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import os
@@ -107,6 +108,7 @@ class RadioWebInputs(unittest.TestCase):
         for path in (
             "addons/trpg-table/rules.py",
             "addons/tests/test_radio_broadcast_station.py",
+            "addons/tests/radio_weather.test.cjs",
             "addons/records.py",
             "lib/radio.ml",
             "scripts/install-trpg.py",
@@ -114,6 +116,46 @@ class RadioWebInputs(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 self.assertFalse(SOURCES.needs_radio_web_check([path]))
+
+    def test_radio_test_imports_are_covered_by_radio_inputs(self) -> None:
+        discovered: set[str] = set()
+        queue = ["addons/tests/test_radio_web.py", "addons/tests/test_radio_receiver_version.py"]
+        visited: set[str] = set()
+        while queue:
+            test_rel = queue.pop(0)
+            if test_rel in visited:
+                continue
+            visited.add(test_rel)
+            tree = ast.parse((ROOT / test_rel).read_text(encoding="utf-8"), filename=test_rel)
+            for node in ast.walk(tree):
+                names: list[str] = []
+                if isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                    names = [node.module]
+                elif (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id == "_load_script"
+                    and node.args
+                    and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str)
+                ):
+                    script_rel = f"scripts/{node.args[0].value}"
+                    if (ROOT / script_rel).is_file():
+                        discovered.add(script_rel)
+                for mod in names:
+                    top = mod.split(".", 1)[0]
+                    for base in ("addons/radio", "addons", "addons/tests"):
+                        candidate = f"{base}/{top}.py"
+                        if (ROOT / candidate).is_file():
+                            discovered.add(candidate)
+                            if base == "addons/tests" and candidate not in visited:
+                                queue.append(candidate)
+        self.assertTrue(discovered, "expected local imports from radio web tests")
+        for rel_path in sorted(discovered):
+            with self.subTest(path=rel_path):
+                self.assertTrue(SOURCES.needs_radio_web_check([rel_path]))
 
 
 class RocqAnswer(unittest.TestCase):
@@ -185,6 +227,13 @@ class RocqAnswer(unittest.TestCase):
         merge = self.commit("addons/radio/web.py", "x = 1\n")
         stack = json.dumps({"number": 1, "position": 1, "size": 2})
         self.assertEqual(self.answer(merge, stack, answer="radio-web"), "false")
+
+    def test_a_top_stack_layer_answers_true_for_radio_web(self) -> None:
+        self.run_git("remote", "add", "origin", self.git)
+        base = self.run_git("rev-parse", "HEAD")
+        merge = self.commit("addons/radio/web.py", "x = 1\n")
+        stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": {"sha": base}})
+        self.assertEqual(self.answer(merge, stack, answer="radio-web"), "true")
 
 
 if __name__ == "__main__":

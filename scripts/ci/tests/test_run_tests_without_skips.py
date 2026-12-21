@@ -55,6 +55,11 @@ class RunnerTests(unittest.TestCase):
         run = self.run_suite(SUITE.replace("pass", "self.fail('broken')"), "Sample.test_skips")
         self.assertEqual(run.returncode, 1, run.stderr)
 
+    def test_zero_tests_fails(self) -> None:
+        run = self.run_suite("VALUE = 1\n")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("no tests ran in", run.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

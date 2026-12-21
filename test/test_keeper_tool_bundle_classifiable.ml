@@ -134,35 +134,15 @@ value = { file_path = "fixture.txt", content = "written" }
 ;;
 
 let instruction_document =
-  "---\nname: gate-instruction\ndescription: what the gate reads\n---\n\nbody\n"
+  "---\nname: gate-instruction\ndescription: what the gate reads\n---\n\ndistinctive gate-instruction body\n"
 ;;
 
-(* [skills_lines] are written under [skills], above the source table. *)
-let skill_snapshot_and_catalog ?(deferred = false) ?(skills_lines = "") () =
-  let source_config =
-    match
-      Skill_source_config.parse_text
-        (Printf.sprintf
-           "[skills]\nresource-read-max-bytes = 16384\n%s[[skills.sources]]\nid = \"bundle-fixture\"\nanchor = \"base-path\"\npath = \"skills\"\naccess = \"read-only\"\n"
-           skills_lines)
-    with
-    | Ok config -> config
-    | Error _ -> fail "bundle Skill source config was rejected"
-  in
-  let source =
-    match source_config.sources with
-    | [ source ] -> source
-    | _ -> fail "bundle Skill source count changed"
-  in
-  let resolved =
-    Skill_source_config.resolve ~base_path:"/workspace" ~user_home:None source
-  in
-  let documents =
-    [ "gate-inline", composition_skill ~deferred ~name:"gate-inline" ~execution:"inline"
-    ; "gate-async", composition_skill ~deferred ~name:"gate-async" ~execution:"async"
-    ; "gate-instruction", instruction_document
-    ; "gate-mixed", mixed_composition_document
-    ] @ if deferred then ["gate-result", {|---
+let skill_snapshot_documents ~deferred =
+  [ "gate-inline", composition_skill ~deferred ~name:"gate-inline" ~execution:"inline"
+  ; "gate-async", composition_skill ~deferred ~name:"gate-async" ~execution:"async"
+  ; "gate-instruction", instruction_document
+  ; "gate-mixed", mixed_composition_document
+  ] @ if deferred then ["gate-result", {|---
 name: gate-result
 description: Read a selected original job result.
 ---
@@ -187,6 +167,26 @@ kind = "param"
 name = "job_id"
 ```
 |}] else []
+;;
+
+let build_skill_snapshot ?(skills_lines = "") documents =
+  let source_config =
+    match
+      Skill_source_config.parse_text
+        (Printf.sprintf
+           "[skills]\nresource-read-max-bytes = 16384\n%s[[skills.sources]]\nid = \"bundle-fixture\"\nanchor = \"base-path\"\npath = \"skills\"\naccess = \"read-only\"\n"
+           skills_lines)
+    with
+    | Ok config -> config
+    | Error _ -> fail "bundle Skill source config was rejected"
+  in
+  let source =
+    match source_config.sources with
+    | [ source ] -> source
+    | _ -> fail "bundle Skill source count changed"
+  in
+  let resolved =
+    Skill_source_config.resolve ~base_path:"/workspace" ~user_home:None source
   in
   let scan : Skill_catalog_snapshot.source_scan =
     { source = resolved
@@ -202,11 +202,14 @@ name = "job_id"
           documents
     }
   in
-  let snapshot =
-    match Skill_catalog_snapshot.configured ~config:source_config [ scan ] with
-    | Ok snapshot -> snapshot
-    | Error _ -> fail "bundle Skill snapshot was rejected"
-  in
+  match Skill_catalog_snapshot.configured ~config:source_config [ scan ] with
+  | Ok snapshot -> snapshot
+  | Error _ -> fail "bundle Skill snapshot was rejected"
+;;
+
+(* [skills_lines] are written under [skills], above the source table. *)
+let skill_snapshot_and_catalog ?(deferred = false) ?(skills_lines = "") () =
+  let snapshot = build_skill_snapshot ~skills_lines (skill_snapshot_documents ~deferred) in
   match Keeper_skill_catalog.of_snapshot snapshot with
   | catalog, [] -> snapshot, catalog
   | _, _ :: _ -> fail "bundle Skill snapshot projection was rejected"
@@ -294,6 +297,7 @@ let with_bundle_tools
       ?(agent_core = false)
       ?(deferred_compositions = false)
       ?skills_lines
+      ?(extra_inventory_documents = [])
       ?(skill_names = None)
       ?(current_task_id = None)
       ?(tool_deny = [])
@@ -323,6 +327,13 @@ let with_bundle_tools
        let meta = {meta with current_task_id} in
        let skill_snapshot, skill_catalog =
          skill_snapshot_and_catalog ~deferred:deferred_compositions ?skills_lines ()
+       in
+       let inventory_snapshot =
+         match extra_inventory_documents with
+         | [] -> skill_snapshot
+         | extra ->
+           build_skill_snapshot ?skills_lines
+             (skill_snapshot_documents ~deferred:deferred_compositions @ extra)
        in
        let trace_id = meta.runtime.trace_id in
        let session_dir =
@@ -362,7 +373,7 @@ let with_bundle_tools
            ~sandbox_profile:Masc.Keeper_types_profile.Docker
            ~skill_names
            ~global_skill_catalog:skill_catalog
-           ~skill_inventory:(Keeper_skill_inventory.of_snapshot skill_snapshot)
+           ~skill_inventory:(Keeper_skill_inventory.of_snapshot inventory_snapshot)
        in
        let receipt_context = Keeper_context_core.agent_core_context_of_context ctx_snapshot in
        let load_receipts =
@@ -1060,7 +1071,7 @@ let test_the_skill_tool_serves_the_body () =
       let reference = instruction_reference () in
       let served = run_tool tool (Skill_reference.to_yojson reference) in
       check bool "asking by exact reference returns the body" true
-        (contains ~needle:"body" served);
+        (contains ~needle:"distinctive gate-instruction body" served);
       let served_again =
         run_tool
           ~tool_use_id:"bundle-instruction-activation-second"
@@ -1068,7 +1079,7 @@ let test_the_skill_tool_serves_the_body () =
           (Skill_reference.to_yojson reference)
       in
       check bool "second invocation also returns the body" true
-        (contains ~needle:"body" served_again);
+        (contains ~needle:"distinctive gate-instruction body" served_again);
       let stale =
         Skill_reference.make
           ~identity:reference.identity
@@ -1107,7 +1118,7 @@ let test_the_bundle_reads_a_skill_outside_the_selection_by_name () =
            run_tool tool (`Assoc [ "identity", `Assoc [ "name", `String "gate-instruction" ] ])
          in
          check bool "the bundle tool reads it by its exact name" true
-           (contains ~needle:"body" served);
+           (contains ~needle:"distinctive gate-instruction body" served);
          check bool "and does not refuse it" false
            (contains ~needle:"outside this keeper" served);
          let absent =
@@ -1115,6 +1126,35 @@ let test_the_bundle_reads_a_skill_outside_the_selection_by_name () =
          in
          check bool "a name no Skill holds is still refused" true
            (contains ~needle:"no Skill of the catalog is named" absent))
+;;
+
+let test_the_bundle_reports_non_executable_and_invalid_skill_rows () =
+  with_bundle_tools
+    ~extra_inventory_documents:
+      [ ( "gate-uninvocable"
+        , "---\nname: gate-uninvocable\ndescription: valid in inventory only\n---\n\nuninvocable body\n" )
+      ; "gate-broken", "---\nname: gate-broken\n---\nbody\n"
+      ]
+    ~skill_names:
+      (Some [ "gate-instruction"; "gate-uninvocable"; "gate-broken"; "gate-missing" ])
+    (fun _config _meta _snapshot () _surface tools ->
+       match
+         List.find_opt
+           (fun (tool : Agent_core.Tool.t) ->
+              String.equal tool.schema.name Keeper_instruction_skill.skill_tool_name)
+           tools
+       with
+       | None -> fail "the selected Skills put no keeper_skill tool on the surface"
+       | Some tool ->
+         let ask name =
+           run_tool tool (`Assoc [ "identity", `Assoc [ "name", `String name ] ])
+         in
+         check bool "Not_model_invocable row reports it cannot execute" true
+           (contains ~needle:"cannot execute it" (ask "gate-uninvocable"));
+         check bool "Invalid_definition row reports its definition does not load" true
+           (contains ~needle:"its definition does not load" (ask "gate-broken"));
+         check bool "Missing_configured_skill row reports no source holds it" true
+           (contains ~needle:"that no source holds" (ask "gate-missing")))
 ;;
 
 let test_a_revisionless_ask_is_taught_the_exact_reference () =
@@ -1317,6 +1357,8 @@ let () =
             test_a_revisionless_ask_is_taught_the_exact_reference
         ; test_case "the bundle reads a Skill outside the selection by name" `Quick
             test_the_bundle_reads_a_skill_outside_the_selection_by_name
+        ; test_case "the bundle reports non-executable and invalid Skill rows" `Quick
+            test_the_bundle_reports_non_executable_and_invalid_skill_rows
         
 ] )
     ; ( "the approval policy"

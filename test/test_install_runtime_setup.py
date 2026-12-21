@@ -1877,6 +1877,44 @@ class InstalledModelCatalog(unittest.TestCase):
 
 @unittest.skipUnless(BINARY, 'actual binary is supplied by targeted CI')
 class CompiledRuntimeSetup(unittest.TestCase):
+    def test_acp_cli_default_is_reused_once_beside_an_explicit_model_in_the_same_window(self):
+        with tempfile.TemporaryDirectory(prefix='runtime-acp-default-') as tmp:
+            base = Path(tmp)
+            config = base / '.masc/config'
+            config.mkdir(parents=True)
+            fixture = ROOT / 'scripts/fixtures/release-evidence/runtime.toml'
+            source = dict(choice='kimi_acp', command='kimi', rows=[])
+            catalog, _ = SETUP.source_models(BINARY, source, 1)
+            explicit = next(row for row in catalog if row.get('wizard_default'))
+            (config / 'runtime.toml').write_text(fixture.read_text() + f"""
+[providers.mine]
+display-name = "Local ACP"
+protocol = "acp"
+driver = "kimi_code"
+command = "kimi"
+args = ["acp"]
+
+[models.automatic]
+api-name = "default"
+max-context = {explicit['context']}
+tools-support = true
+[mine.automatic]
+
+[models.pinned]
+api-name = {json.dumps(explicit['api_name'])}
+max-context = {explicit['context']}
+tools-support = true
+[mine.pinned]
+""")
+            inventory = SETUP.configured_inventory(BINARY, base)
+            source['rows'] = [r for r in inventory['runtimes'] if r['provider_id'] == 'mine']
+            self.assertEqual({r['id']: r['wire_model'] for r in source['rows']},
+                             {'mine.automatic': None, 'mine.pinned': explicit['api_name']})
+            rows, _ = SETUP.source_models(BINARY, source, 1)
+            self.assertEqual(len(rows), len(catalog) + 1)
+            self.assertCountEqual([SETUP.resolve_model_spec(source, row, 1) for row in rows if row['existing']],
+                                  [('mine.automatic', None), ('mine.pinned', None)])
+
     def test_acp_aliases_round_trip_as_separate_windows(self):
         with tempfile.TemporaryDirectory(prefix='runtime-acp-') as tmp:
             base = Path(tmp)

@@ -424,16 +424,16 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.now += 1
         self.assertTrue(self.observe().world.occurrence.paid)
 
-    async def waiting_panel(self, *, missing=False):
-        self.use(timed_minutes=[30], panel_buffer_seconds=60, panel_ask_timeout_seconds=900)
+    async def waiting_panel(self, *, missing=0, hour=16, minute=30):
+        self.use(timed_minutes=[minute], panel_buffer_seconds=60, panel_ask_timeout_seconds=900)
         self.reel()
-        self.campaign()
-        self.now = _kst_ts(16, 30)
+        self.campaign(minute=minute)
+        self.now = _kst_ts(hour, minute)
         song = self.store.enqueue_segment(kind=SegmentKind.TRACK, duration=51, now=self.now, track_id=self.track["id"],
                                           speaker="host-a", programme_key=self.air._programme_key(self.member, self.now))
         self.store.start_segment(song["id"], self.now)
         if missing:
-            self.store.enqueue_segment(kind=SegmentKind.VOICE, duration=6, speaker="host-a",
+            self.store.enqueue_segment(kind=SegmentKind.VOICE, duration=missing, speaker="host-a",
                                        programme_key=song["programme_key"], now=self.now,
                                        text="안녕", audio_file="unavailable.mp3")
         self.air.prepare_panel = True
@@ -442,8 +442,18 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.store.finish_segment(song["id"], now=self.now)
 
     async def test_observed_panel_deadline_survives_a_lost_recording(self):
-        await self.waiting_panel(missing=True)
+        await self.waiting_panel(missing=6)
         self.now += 0.01
+        reading = self.observe()
+        self.assertEqual(len(reading.queued), 2)
+        self.assertEqual(reading.world.left, 8)
+        self.assertIsNone(reading.world.occurrence)
+
+    async def test_lost_recording_cannot_push_a_pending_question_past_handover(self):
+        # The missing line and six-second question fit at admission. One
+        # second after the song, only the real queue still has room.
+        await self.waiting_panel(missing=302, hour=23, minute=54)
+        self.now += 1
         reading = self.observe()
         self.assertEqual(len(reading.queued), 2)
         self.assertEqual(reading.world.left, 8)
@@ -456,6 +466,26 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.assertTrue(reading.world.occurrence.paid)
         self.now += 0.01
         self.assertIsNone(self.observe().world.occurrence)
+
+    async def test_observing_panel_room_leaves_the_playing_notice_cache_alone(self):
+        await self.waiting_panel()
+        audio = b"ID3" + bytes(512)
+        digest = hashlib.sha256(audio).hexdigest()
+        masters = self.home / "station-breaks"
+        masters.mkdir()
+        (masters / f"{digest}.mp3").write_bytes(audio)
+        spot = StationClip("Notice", "News", f"station-{digest}.mp3", 5, None, Rotation("bumper"))
+        reel = self.air.breaks = StationBreaks(self.store.audio_dir, [spot, *self.air.breaks.music], masters=masters)
+        key = self.air._programme_key(self.member, self.now)
+        current = self.store.enqueue_segment(kind=SegmentKind.SPOT, speaker="station", now=self.now,
+                                             programme_key=key, duration=spot.duration, audio_file=spot.filename)
+        self.store.start_segment(current["id"], self.now)
+        self.assertFalse(reel.cached(spot.filename))
+        reading = self.observe()
+        self.assertEqual(reading.world.left, 9)
+        self.assertFalse(reel.cached(spot.filename))
+        self.assertEqual(self.air.current_air(self.member, self.now)["id"], current["id"])
+        self.assertTrue(reel.cached(spot.filename))
 
     def test_checking_for_a_notice_does_not_take_a_rotation_turn(self):
         self.use(timed_minutes=[30])

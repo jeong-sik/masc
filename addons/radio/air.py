@@ -302,6 +302,16 @@ class HeadCut(Enum):
 
 
 @dataclass(frozen=True, slots=True)
+class _PanelQueue:
+    """The same queue and media policy for the window and its guest checks."""
+    skipped: Sequence[str] = ()
+    observe: bool = False
+
+
+_LIVE_QUEUE = _PanelQueue()
+
+
+@dataclass(frozen=True, slots=True)
 class _PanelWindow:
     """A ready exchange yields only to a timed booking that fits the original window."""
     seconds: float = 0
@@ -1477,12 +1487,13 @@ class AirEngine:
         rows = self.store.open_standby_offers(channel=channel, relief_host=relief_host, active_at=now, limit=limit)
         return [offer for offer in rows if self.standby_current(offer, now)]
 
-    def _question_can_air(self, ch: ChannelConfig, line: dict, now: float) -> bool:
+    def _question_can_air(self, ch: ChannelConfig, line: dict, now: float, *,
+                          view: _PanelQueue = _LIVE_QUEUE) -> bool:
         """A guest is needed only while the queued question still has an airtime."""
-        if not self._voice_ready(line):
+        if not self._voice_ready(line, observe=view.observe):
             return False
         try:
-            self._check_panel_room(ch, line, now)
+            self._check_panel_room(ch, line, now, view=view)
         except ValueError:
             return False
         return True
@@ -1627,10 +1638,10 @@ class AirEngine:
     def question_preparing(self, ask: dict, now: float) -> bool:
         return self._preparation_wired(ask["guest"]) and self.queued_panel_ask(ask, now)
 
-    def queued_panel_ask(self, ask: dict, now: float) -> bool:
-        return self.store.mode() == PlaybackMode.LIVE and self._queued_panel_current(ask, now)
+    def queued_panel_ask(self, ask: dict, now: float, *, view: _PanelQueue = _LIVE_QUEUE) -> bool:
+        return self.store.mode() == PlaybackMode.LIVE and self._queued_panel_current(ask, now, view=view)
 
-    def _queued_panel_current(self, ask: dict, now: float) -> bool:
+    def _queued_panel_current(self, ask: dict, now: float, *, view: _PanelQueue = _LIVE_QUEUE) -> bool:
         if ask["state"] != AskState.OPEN:
             return False
         st = self.config.station
@@ -1641,7 +1652,7 @@ class AirEngine:
             return False
         return bool(ch.enabled and line["status"] == SegmentStatus.QUEUED
                     and line["started_at"] is None
-                    and self._question_can_air(ch, line, now))
+                    and self._question_can_air(ch, line, now, view=view))
 
     def inbox_history(self, ask: dict, now: float, *, preparing: bool,
                       limit: int = THREAD_HISTORY_TURNS, voices_only: bool = False) -> list[dict]:
@@ -1997,14 +2008,14 @@ class AirEngine:
             return self.breaks.can_supply(name) if observe else self.breaks.available(name)
         return bool(name and voice_stamp(self.store.audio_dir, name) is not None)
 
-    def current_air(self, ch: ChannelConfig, now: float) -> dict | None:
+    def current_air(self, ch: ChannelConfig, now: float, *, observe: bool = False) -> dict | None:
         if self.store.mode() != PlaybackMode.LIVE:
             return None
-        return self._scheduled_segment(ch, now)
+        return self._scheduled_segment(ch, now, observe=observe)
 
-    def _scheduled_segment(self, ch: ChannelConfig, now: float) -> dict | None:
+    def _scheduled_segment(self, ch: ChannelConfig, now: float, *, observe: bool = False) -> dict | None:
         cur = self.store.current_segment(ch.id)
-        if (playing_at(cur, now) and self._audio_ready(cur)
+        if (playing_at(cur, now) and self._audio_ready(cur, observe=observe)
                 and self._matches_programme(cur, ch, self._programme_key(ch, now), now)):
             return cur
         return None
@@ -2254,7 +2265,8 @@ class AirEngine:
         return ((deadline is None or start + duration <= deadline)
                 and (until is None or start + duration <= until))
 
-    def _check_panel_room(self, ch: ChannelConfig, line: dict, now: float):
+    def _check_panel_room(self, ch: ChannelConfig, line: dict, now: float, *,
+                          view: _PanelQueue = _LIVE_QUEUE):
         """Use playout order, including a timely answer moving ahead of a paired song."""
         st = self.config.station
         # A live queue can still move forward by the time a guest goes on
@@ -2264,18 +2276,21 @@ class AirEngine:
         if not ch.shows and not reserve_guest:
             return
         end = ch.current_show(now, st.tz())[2] if ch.shows else math.inf
-        current = self.current_air(ch, now)
+        current = self.current_air(ch, now, observe=view.observe)
         cut = self.music.next_handoff(current, now)
         # Only walk the actual queue when the total could reach a handover.
         # A timely answer can still fit ahead of a reserved song.
-        horizon = cut + self.store.reserved_seconds(ch.id)
+        horizon = cut + self.store.reserved_seconds(ch.id, excluding=view.skipped)
         if horizon + AIR_TICK_SECONDS < end and not (
             reserve_guest and self._scheduled_conflict(line["speaker"], ch.id, int(cut), math.ceil(horizon))
         ):
             return
         inserted = None
+        skipped = frozenset(view.skipped)
         with self.store.playout_queue(ch.id) as queue:
             for seg in queue:
+                if seg["id"] in skipped:
+                    continue
                 cut += seg["duration"]
                 if inserted is not None:
                     # Only protect requests which would have finished on time
@@ -2335,7 +2350,8 @@ class AirEngine:
         if (not budget or elapsed >= max(budget, st.panel_review_seconds)
                 or (ch.shows and end - now <= st.handover_seconds)):
             return _PanelWindow()
-        queue = self.store.queued_ownership(ch.id, excluding=skipped)
+        view = _PanelQueue(skipped, observe) if observe or skipped else _LIVE_QUEUE
+        queue = self.store.queued_ownership(ch.id, excluding=view.skipped)
         ordinary = budget - elapsed
         if not followup and st.panel_idle_seconds:
             expired = (self.store.get_meta(f"panel_idle_expired:{ch.id}") or "").split()
@@ -2361,7 +2377,7 @@ class AirEngine:
             left = max(left, st.panel_review_seconds - elapsed)
         if left <= 0:
             return _PanelWindow()
-        voice_seconds = self.store.reserved_seconds(ch.id, excluding=skipped)
+        voice_seconds = self.store.reserved_seconds(ch.id, excluding=view.skipped)
         reserved = voice_seconds + (len(queue) + 1) * AIR_TICK_SECONDS
         if ch.shows:
             left = min(left, end - now - reserved, end - now - st.handover_seconds)
@@ -2395,7 +2411,7 @@ class AirEngine:
             if ask["turn_index"] > latest["turn_index"]:
                 latest = ask
             if ask["state"] == AskState.OPEN:
-                if not self.question_preparing(ask, now):
+                if not self.queued_panel_ask(ask, now, view=view):
                     return _PanelWindow()
                 pending.append(ask)
             else:

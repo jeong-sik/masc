@@ -90,7 +90,7 @@ let request_trust_policy =
     Alcotest.fail (Server_request_authority.trust_policy_error_to_string error)
 ;;
 
-let dispatch router request =
+let dispatch ?(body = "") router request =
   let response_buf = Buffer.create 1024 in
   let conn =
     Httpun.Server_connection.create (fun reqd ->
@@ -114,8 +114,9 @@ let dispatch router request =
       request.Httpun.Request.target
       (Httpun.Headers.to_string request.Httpun.Request.headers)
   in
+  let wire = request_head ^ body in
   let bytes =
-    Bigstringaf.of_string ~off:0 ~len:(String.length request_head) request_head
+    Bigstringaf.of_string ~off:0 ~len:(String.length wire) wire
   in
   let rec feed off =
     let remaining = Bigstringaf.length bytes - off in
@@ -437,6 +438,82 @@ let test_hit_returns_envelope () =
                  (String.length payload) n
            | _ -> Alcotest.fail "bytes field missing"))
 
+let test_corporation_farm_http () =
+  let module Farm = Server_routes_http_routes_corp_farm in
+  with_temp_base_path (fun base_path ->
+    Masc_test_rbac_fixture.with_fixture_eio ~base_path (fun fx ->
+      let saved = Server_auth.For_testing.snapshot_server_state () in
+      Fun.protect
+        ~finally:(fun () -> Server_auth.For_testing.restore_server_state saved)
+        (fun () ->
+          let state = Masc.Mcp_server.For_testing.create_state ~base_path in
+          Server_auth.For_testing.restore_server_state (Some state);
+          let router = Farm.add_routes (Http.Router.create ()) in
+          let actor = Masc_test_rbac_fixture.admin_actor fx in
+          let journal =
+            Filename.concat
+              (Masc.Workspace.masc_dir (Masc.Mcp_server.workspace_config state))
+              "corporation-exchange-events.jsonl"
+          in
+          let read () = In_channel.with_open_bin journal In_channel.input_all in
+          let write bytes = Out_channel.with_open_bin journal (fun oc -> output_string oc bytes) in
+          let rpc ?(expected = 200) request_id tool_name args =
+            let body = Yojson.Safe.to_string
+                (`Assoc [ "request_id", `String request_id;
+                          "tool_name", `String tool_name; "args", `Assoc args ]) in
+            let headers =
+              Masc_test_rbac_fixture.admin_headers ~origin:"http://localhost" ~unsafe:true fx
+              @ [ "host", "localhost"; "content-type", "application/json";
+                  "content-length", string_of_int (String.length body) ] in
+            let request = Httpun.Request.create ~headers:(Httpun.Headers.of_list headers)
+                `POST "/api/v2/corporation-farm/rpc" in
+            let response = dispatch ~body router request in
+            Alcotest.(check int) response expected (status_of_response response);
+            Yojson.Safe.from_string (snd (headers_and_body response))
+          in
+          let snapshot ?(expected = 200) query =
+            let path = "/api/v2/corporation-farm/snapshot" ^ query in
+            let headers = Masc_test_rbac_fixture.admin_headers fx in
+            let response = dispatch router (http_request ~path ~headers ()) in
+            Alcotest.(check int) response expected (status_of_response response);
+            Yojson.Safe.from_string (snd (headers_and_body response))
+          in
+          let role query expected =
+            assert_json_field "principal_role" expected
+              (Yojson.Safe.Util.member "projection" (snapshot query))
+          in
+          let check_replay expected json =
+            Alcotest.(check bool) "idempotent replay" expected
+              (Yojson.Safe.Util.member "idempotent_replay" json |> Yojson.Safe.Util.to_bool)
+          in
+          let fund amount = [ "actor_id", `String actor; "amount_mc", `Int amount ] in
+          role "?lens=shareholder" "public_spectator";
+          check_replay false (rpc "fund" "masc_corp_fund_wallet" (fund 100));
+          ignore (rpc "inc" "masc_corp_incorporate"
+            [ "symbol", `String "CORP"; "founder_id", `String actor;
+              "initial_capital_mc", `Int 10; "authorized_shares", `Int 10;
+              "quorum_bps", `Int 5000 ]);
+          role "" "public_spectator";
+          role "?lens=unknown" "public_spectator";
+          role "?lens=shareholder&holder_id=someone-else" "public_spectator";
+          role "?lens=shareholder" "shareholder_observer";
+          role "?lens=director&corp_id=unknown" "public_spectator";
+          role "?lens=director&corp_id=CORP" "corp_director";
+          let prefix = read () in
+          write (prefix ^ "{\"request_id\":");
+          check_replay true (rpc "fund" "masc_corp_fund_wallet" (fund 100));
+          Alcotest.(check string) "only torn suffix removed" prefix (read ());
+          ignore (rpc ~expected:409 "fund" "masc_corp_fund_wallet" (fund 101));
+          check_replay false (rpc "fund2" "masc_corp_fund_wallet" (fund 5));
+          let damaged = "{broken}\n" ^ read () in
+          write damaged;
+          let error = snapshot ~expected:503 "" |> Yojson.Safe.Util.member "error"
+              |> Yojson.Safe.Util.to_string in
+          Alcotest.(check bool) "interior corruption includes row number" true
+            (String.starts_with ~prefix:"journal_corruption: complete row 1:" error);
+          Alcotest.(check string) "interior corruption preserved" damaged (read ()))))
+;;
+
 let () =
   Alcotest.run "artifacts_endpoint"
     [
@@ -451,6 +528,9 @@ let () =
         ; Alcotest.test_case "generated media checks Origin and read authority" `Quick
             test_generated_media_cors_and_read_authority
         ] );
+      ( "corporation farm HTTP",
+        [ Alcotest.test_case "role admission and journal round trip" `Quick
+            test_corporation_farm_http ] );
       ( "blob_response",
         [
           Alcotest.test_case "not found" `Quick test_not_found;

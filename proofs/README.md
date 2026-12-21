@@ -68,7 +68,7 @@ the product.
 
 | Suite | Consumer or comparison |
 | --- | --- |
-| [`connector`](connector/) | Slack registration, invitation admission, message routing, grant rechecks, Slack/Discord question controls, stream pacing and retirement in `lib/auth`, `lib/gate`, `lib/keeper` and `lib/server`. |
+| [`connector`](connector/) | Slack registration, invitation admission, message routing, grant rechecks, Slack/Discord question controls, stream pacing, retirement and public effect notices in `lib/auth`, `lib/gate`, `lib/keeper` and `lib/server`. |
 | [`goal_phase`](goal_phase/) | `lib/goal/goal_phase.ml` |
 | [`sandbox_profile`](sandbox_profile/) | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` |
 | [`task_lifecycle`](task_lifecycle/) | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` |

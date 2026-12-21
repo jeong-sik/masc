@@ -214,7 +214,12 @@ let keeper_chat_event_to_json event =
       "external_effect_completed"
       [ "target", Keeper_surface_post.delivery_target_to_yojson target ]
   | Run_finished { run_id } -> type_tag "run_finished" [ "run_id", `String run_id ]
-  | Event_error { message } -> type_tag "event_error" [ "message", `String message ]
+  | Event_error { message; issue } ->
+    let extra =
+      if issue = Keeper_chat_notice.unspecified then []
+      else [ "issue", `String (Keeper_chat_notice.to_wire issue) ]
+    in
+    type_tag "event_error" (("message", `String message) :: extra)
   | Reply_details { reply; turn_outcome; turn_ref; terminal_stream_scope } ->
     type_tag
       "reply_details"
@@ -445,7 +450,16 @@ let keeper_chat_event_of_json json =
     | "run_finished" ->
       Ok (Run_finished { run_id = json |> member "run_id" |> to_string })
     | "event_error" ->
-      Ok (Event_error { message = json |> member "message" |> to_string })
+      let* issue =
+        match List.assoc_opt "issue" fields with
+        | None -> Ok Keeper_chat_notice.unspecified
+        | Some (`String code) ->
+          (match Keeper_chat_notice.of_wire code with
+           | Some issue -> Ok issue
+           | None -> Error "unknown terminal issue")
+        | Some _ -> Error "invalid terminal issue"
+      in
+      Ok (event_error ~issue (json |> member "message" |> to_string))
     | "reply_details" ->
       let outcome_label = json |> member "turn_outcome" |> to_string in
       let* turn_outcome =
@@ -1233,7 +1247,7 @@ let same_operation_settlement left right =
 
 let existing_terminal_error { event; seq; ts } =
   match Keeper_chat_run_signal.of_event event with
-  | Keeper_chat_run_signal.Failed message ->
+  | Keeper_chat_run_signal.Failed { message; _ } ->
     Some (Existing_terminal_error { seq; ts; message })
   | Keeper_chat_run_signal.Closed
   | Keeper_chat_run_signal.Reply _
@@ -1339,7 +1353,7 @@ let record_terminal_error_from_journal ~segment journal ~ts ~message =
       | Operation_settlement settlement -> Some settlement
     in
     let* () =
-      append_journaled_result ?operation_settlement journal ~seq ~ts (Event_error {message})
+      append_journaled_result ?operation_settlement journal ~seq ~ts (event_error message)
     in
     Ok (Recorded_terminal_error {seq;ts})
 ;;

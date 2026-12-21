@@ -79,7 +79,8 @@ let all_events : E.keeper_chat_event list =
       }
   ; E.External_effect_completed { target = Surface.Delivered_to_dashboard }
   ; E.Run_finished { run_id = "run-1" }
-  ; E.Event_error { message = "boom" }
+  ; E.event_error "boom"
+  ; E.event_error ~issue:Masc.Keeper_chat_notice.interrupted "halted"
   ; E.Reply_details
       { terminal_stream_scope = Some 3; reply = "done"
       ; turn_outcome = Outcome.Visible_reply
@@ -1007,7 +1008,7 @@ let test_an_interrupted_turn_records_everything_it_published () =
        Eio.Promise.resolve let_disk_go ();
        Eio.Cancel.protect (fun () ->
          Masc.Keeper_chat_events.publish bus (piece "after the interrupt");
-         Masc.Keeper_chat_events.publish bus (E.Event_error { message = "interrupted" });
+         Masc.Keeper_chat_events.publish bus (E.event_error ~issue:Masc.Keeper_chat_notice.interrupted "interrupted");
          Masc.Keeper_chat_events.publish bus (piece "for the close to record");
          Masc.Keeper_chat_events.close bus))
    with

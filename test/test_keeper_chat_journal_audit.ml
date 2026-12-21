@@ -360,7 +360,7 @@ let test_audit_reply_followed_by_settled_failure () =
      | Ok (Store.Already_present _) -> Alcotest.fail "failure was replaced by the earlier answer"
      | Error detail -> Alcotest.fail detail);
     write_journal ~base_dir ~keeper_name ~operation_id
-      (match_events @ [E.Event_error {message="host rejected completion"}]);
+      (match_events @ [E.event_error "host rejected completion"]);
     Alcotest.(check verdict) "reply text and accepted failure agree independently"
       Audit.Match (Audit.audit_operation ~base_dir ~keeper_name ~operation_id))
 
@@ -409,7 +409,7 @@ let test_audit_batched_follower_interrupted_after_tools () =
       ; E.Batch_bound { operation_id = operation_id_of follower_op; execution_id = operation_id_of leader_op }
       ; E.Text_message_start { message_id = "keeper-operation-message-" ^ follower_op; role = E.Assistant }
       ; E.Tool_result_ready { occurrence; tool_call_id = Some "tc-1"; execution_id; is_error = None }
-      ; E.Event_error { message = "the server restarted before this request finished." }
+      ; E.event_error "the server restarted before this request finished."
       ]
     in
     write_journal ~base_dir ~keeper_name ~operation_id:follower_op follower_events;
@@ -477,7 +477,7 @@ let test_audit_resumed_operation_native_tool_rows () =
     let events =
       [ E.Run_started { run_id = "run-resumed"; thread_id = "keeper:" ^ keeper_name }
       ; E.Tool_result_ready { occurrence; tool_call_id = Some "tc-1"; execution_id; is_error = None }
-      ; E.Event_error { message = "resumed attempt failed" }
+      ; E.event_error "resumed attempt failed"
       ]
     in
     write_journal ~base_dir ~keeper_name ~operation_id:op_str events;

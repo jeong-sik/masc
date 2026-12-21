@@ -440,7 +440,7 @@ let test_private_errors_never_reach_channel () =
   let outcomes =
     run_adapter ~on_visible_reply:(fun ~answer:_ r -> visible := Result.is_ok r :: !visible)
       [ Masc.Keeper_chat_events.Agent_core_stream_protocol_error protocol_error
-      ; Masc.Keeper_chat_events.Event_error { message = diagnostic }
+      ; Masc.Keeper_chat_events.event_error diagnostic
       ]
       ~send_plain:(fun ~content -> sends := content :: !sends; Ok ())
       ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "diagnostics need no blocks")
@@ -466,8 +466,7 @@ let test_a_settled_adapter_delivers_nothing_the_turn_publishes_after_it () =
       ; Masc.Keeper_chat_events.Text_message_end
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-late" }
       ; Masc.Keeper_chat_events.Text_delta {text="published after the terminal"; response=Server_text}
-      ; Masc.Keeper_chat_events.Event_error
-          { message = "published after the terminal" }
+      ; Masc.Keeper_chat_events.event_error "published after the terminal"
       ]
       ~send_plain:(fun ~content ->
         sends := content :: !sends;
@@ -1176,7 +1175,7 @@ let test_the_answer_carries_feedback_buttons () =
   ignore
     (stream_calls_of_run ~stop:capture
        [ tool_started 0 "Read"
-       ; Masc.Keeper_chat_events.Event_error { message = "provider down" }
+       ; Masc.Keeper_chat_events.event_error "provider down"
        ]);
   check int "a notice carries no buttons" 0 (List.length !stopped_blocks)
 
@@ -1220,7 +1219,7 @@ let test_an_error_fails_the_open_cards_and_ends_the_stream () =
        [ said 0 "thinking out loud "
        ; tool_started 0 "Read"
        ; reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply ""
-       ; Masc.Keeper_chat_events.Event_error { message = "no visible reply" }
+       ; Masc.Keeper_chat_events.event_error "no visible reply"
        ]);
   check (list string) "pre-error streamed preview is deleted before sending notice"
     [ "start: text first step"
@@ -1231,7 +1230,7 @@ let test_an_error_fails_the_open_cards_and_ends_the_stream () =
     (stream_calls_of_run
        [ said 0 "first step "
        ; Masc.Keeper_chat_events.Text_message_end
-       ; Masc.Keeper_chat_events.Event_error { message = "Prompt is too long" }
+       ; Masc.Keeper_chat_events.event_error "Prompt is too long"
        ])
 
 (* The attempt that opened a card is gone, so the card ends as an error. The
@@ -1695,7 +1694,7 @@ let test_awaiting_gate_approval_suspends_agent_session () =
           ; question = "allow?"
           ; because = "policy"
           }
-      ; Masc.Keeper_chat_events.Event_error { message = "turn failed" }
+      ; Masc.Keeper_chat_events.event_error "turn failed"
       ]
       ~send_plain:(fun ~content:_ -> Ok ())
       ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
@@ -1973,7 +1972,7 @@ let test_unavailable_stream_error_notice_goes_plain_without_restarting () =
        (tool_call 0 "Read"
         @ [ said 1 "Narration "
           ; tool_started 1 "Grep"
-          ; Masc.Keeper_chat_events.Event_error { message = "boom" }
+          ; Masc.Keeper_chat_events.event_error "boom"
           ]));
   check int "start_stream not retried after becoming Unavailable" 2 !starts
 
@@ -2840,7 +2839,7 @@ let test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrup
       ~events:
         [ Masc.Keeper_chat_events.Run_started { run_id = "r-err"; thread_id = "t" }
         ; make_req "err"
-        ; Masc.Keeper_chat_events.Event_error { message = "boom" }
+        ; Masc.Keeper_chat_events.event_error "boom"
         ]
   in
   check int "Event_error updates stale approval prompt" 1

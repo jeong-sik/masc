@@ -224,3 +224,45 @@ Proof. destruct trail; discriminate. Qed.
 Theorem retirement_not_dropped : forall trail limited cooling,
   retire true trail <> No_change /\ pace Retire limited cooling <> Coalesce.
 Proof. destruct trail, limited, cooling; split; discriminate. Qed.
+
+(** Public errors carry a category, never provider diagnostics. Where an
+    effect may already have landed, checking it takes priority over any
+    advice to change the request. A known commit is stronger than an
+    uncertain attempt. *)
+Inductive reason :=
+  | Timeout | Conversation_full | Input_limit | Busy | Interrupted
+  | Unavailable | No_answer | Unspecified.
+Inductive effect_evidence := No_evidence | Uncertain | Committed.
+Inductive issue := Explain (why : reason) | Check_effect | Already_done.
+
+Definition notice (why : reason) (prior : effect_evidence) : issue :=
+  match prior with
+  | No_evidence => Explain why
+  | Uncertain => Check_effect
+  | Committed => Already_done
+  end.
+
+Definition combine_effect (outer inner : effect_evidence) : effect_evidence :=
+  match outer, inner with
+  | Committed, _ | _, Committed => Committed
+  | Uncertain, _ | _, Uncertain => Uncertain
+  | No_evidence, No_evidence => No_evidence
+  end.
+
+Theorem no_replay_advice : forall why prior cause,
+  notice why prior = Explain cause -> prior = No_evidence /\ why = cause.
+Proof. destruct prior; simpl; intros; now inversion H. Qed.
+
+Theorem preserve_commit : forall cause prior,
+  notice cause (combine_effect prior Committed) = Already_done /\
+  notice cause (combine_effect Committed prior) = Already_done.
+Proof. destruct prior; split; reflexivity. Qed.
+
+Theorem effects_associate : forall a b c,
+  combine_effect a (combine_effect b c) = combine_effect (combine_effect a b) c.
+Proof. destruct a, b, c; reflexivity. Qed.
+
+Theorem no_uncertainty_loss : forall prior,
+  combine_effect prior Uncertain <> No_evidence /\
+  combine_effect Uncertain prior <> No_evidence.
+Proof. destruct prior; split; discriminate. Qed.

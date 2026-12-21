@@ -65,8 +65,10 @@ val adapter_loop :
       clips use a multipart upload. The turn reports any failed part,
       including on an unthreaded channel.
 
-    [base_url] is used to build public voice-audio URLs; when omitted the
-    configured {!Env_config_core.masc_http_base_url} is used.
+    [base_url] identifies the local server for attachment URLs. The default
+    is {!Env_config_core.masc_http_base_url}. An image merely quoted in
+    answer text cannot authorize a local upload. Restarts, status-only
+    turns and a terminal external post suppress pending rich messages.
 
     [reply_to_message_id] binds text, retries, overflow, rich blocks and
     error notices to the original message in the routed channel or thread.
@@ -90,9 +92,9 @@ val adapter_loop :
     status, a rich message alone and an error notice carry [None].
     [on_send_result] is invoked once at terminal delivery. The primary reply
     must deliver its final text or error, including any overflow, or delete
-    its draft. When [reply_to_message_id] is present, [Run_finished] also
-    includes the results of typed rich blocks. Final text previews are sent
-    after settlement. The callback defaults to a no-op.
+    its draft. At [Run_finished], rich messages and uploads are sent
+    before settlement, with or without [reply_to_message_id]. The callback
+    includes any failures and defaults to a no-op.
 
     The loop exits after one turn; the caller must restart it for
     subsequent turns. *)
@@ -110,10 +112,6 @@ module For_testing : sig
   (** Redacted final bodies in order. Only [text] is split at Discord's
       limit; the fenced [trail] joins the last piece when it fits and is a
       message of its own otherwise. *)
-
-  val public_voice_audio_url : ?base_url:string -> string -> string
-  (** [public_voice_audio_url ?base_url token] returns the public URL for
-      an audio clip. Exposed for testing. *)
 
   val rich_embeds_of_text : string -> Discord_rest_client.embed list
   (** Project text-derived server chat blocks into Discord embeds. Text,

@@ -1,27 +1,24 @@
 let redact = Observability_redact.redact_text
 
-let public_voice_audio_url ?base_url token =
-  let base =
-    match base_url with
-    | Some b -> b
-    | None -> Env_config_core.masc_http_base_url ()
-  in
-  Host_address.normalize_loopback_base_url base
-  ^ Voice_bridge_core.voice_audio_path token
+type disposition = Include_media | Omit_media
 
-type 'a item =
+let disposition = function
+  | Keeper_turn_outcome.Visible_reply | No_visible_reply -> Include_media
+  | Input_restart | Terminal_effect_settled | Continuation_checkpoint
+  | Awaiting_gate_approval -> Omit_media
+
+type item =
   { dedup_key : string
   ; filename : string
   ; title : string option
   ; content_type : string
   ; bytes : string
-  ; fallback_block : 'a option
   }
 
 module By_id = Map.Make (String)
 
-type 'a batch =
-  { entries : 'a item By_id.t
+type batch =
+  { entries : item By_id.t
   ; order_rev : string list
   ; total_bytes : int
   }
@@ -36,12 +33,7 @@ let add ~max_files batch incoming =
   let id = incoming.dedup_key in
   match By_id.find_opt id batch.entries with
   | Some item ->
-    let first prior next = match prior with Some _ -> prior | None -> next in
-    let item =
-      { item with
-        title = first item.title incoming.title
-      ; fallback_block = first item.fallback_block incoming.fallback_block }
-    in
+    let item = match item.title with Some _ -> item | None -> { item with title = incoming.title } in
     Ok { batch with entries = By_id.add id item batch.entries }
   | None when By_id.cardinal batch.entries >= max_files -> Error File_count
   | None ->
@@ -53,6 +45,8 @@ let add ~max_files batch incoming =
       ; total_bytes = batch.total_bytes + size }
 
 let local_media_url_prefix = "/api/v1/media/"
+
+type resolution = Ready of item | Excluded | Unavailable of string
 
 (* Why a file the reply could carry stays behind. *)
 type withheld =
@@ -135,18 +129,6 @@ let resolved_base_url_opt ?base_url () =
   match base_url with
   | Some b when String.trim b <> "" -> Some (String.trim b)
   | Some _ | None -> resolved_env_base_url_opt ()
-
-let public_audio_url ?base_url token =
-  if not (Voice_bridge_core.is_audio_token token) then None
-  else
-    match resolved_base_url_opt ?base_url () with
-    | None -> None
-    | Some base ->
-      let url = public_voice_audio_url ~base_url:base token in
-      let uri = Uri.of_string url in
-      if Uri.scheme uri = Some "https" && Option.is_some (Uri.host uri)
-         && Uri.userinfo uri = None
-      then Some url else None
 
 let effective_port uri =
   match Uri.port uri with
@@ -259,7 +241,13 @@ let load_local_attachment ~base_path ~keeper_name ~title token =
                 | Ok (Some bytes) ->
                   let filename =
                     match meta.filename with
-                    | Some name when String.trim name <> "" -> name
+                    | Some name when String.trim name <> "" ->
+                      (* Deduplication keeps the first stored filename, which
+                         may still name a playable clip on the server. *)
+                      (match Voice_bridge_core.clip_of_path name with
+                       | Some (token, format) when Voice_bridge_core.is_audio_token token ->
+                         Voice_bridge_core.clip_attachment_filename format
+                       | Some _ | None -> name)
                     | Some _ | None ->
                       meta.sha256
                       ^ (match Attachment_store.mime_of_string meta.mime_type with
@@ -272,19 +260,24 @@ let load_local_attachment ~base_path ~keeper_name ~title token =
                     ; title
                     ; content_type = meta.mime_type
                     ; bytes
-                    ; fallback_block = None
                     })))
      | Error error -> Error (Store_failed (Attachment_store.get_error_to_string error))
      | Ok None -> Error Not_stored)
 
-(* The file the reply carries, or [None] with the reason logged. *)
+(* Never copy a store path or a playback token into the delivery error. *)
 let read_attachment ~base_path ~keeper_name ~title token =
   match Systhread_host.run ~label:__FUNCTION__ (fun () ->
     load_local_attachment ~base_path ~keeper_name ~title token) with
-  | Ok item -> Some item
+  | Ok item -> Ready item
   | Error withheld ->
     log_withheld ~keeper_name ~token withheld;
-    None
+    (match withheld with
+     | Kept_for_explicit_post _ | Not_readable_by_keeper -> Excluded
+     | Not_an_attachment _ -> Unavailable "invalid reply attachment id"
+     | Empty_file -> Unavailable "empty reply attachment"
+     | Too_large _ -> Unavailable "reply attachment exceeds the local byte limit"
+     | Store_failed _ -> Unavailable "failed to read reply attachment"
+     | Not_stored -> Unavailable "reply attachment is no longer stored")
 
 (* A provider can emit a media delta, a typed attachment and an image
    block for the same file. Reuse this attempt's authorized bytes. *)
@@ -295,7 +288,7 @@ let reply_attachment ~batch ~base_path ~keeper_name ~title token =
     | Error _ -> None
   in
   match existing with
-  | Some found -> Some { found with title }
+  | Some found -> Ready { found with title }
   | None -> read_attachment ~base_path ~keeper_name ~title token
 
 let load_local_audio_clip ~batch ~base_path ~keeper_name ~message_text token =
@@ -307,11 +300,11 @@ let load_local_audio_clip ~batch ~base_path ~keeper_name ~message_text token =
   if not (Voice_bridge_core.is_audio_token token) then
     match Attachment_store.parse_id_or_sha256 token with
     | Ok _ -> reply_attachment ~batch ~base_path ~keeper_name ~title token
-    | Error _ -> None
+    | Error _ -> Unavailable "invalid voice clip reference"
   else
     let dedup_key = "audio:" ^ token in
     match By_id.find_opt dedup_key batch.entries with
-    | Some found -> Some { found with title }
+    | Some found -> Ready { found with title }
     | None ->
       let dir =
         Filename.concat
@@ -319,12 +312,15 @@ let load_local_audio_clip ~batch ~base_path ~keeper_name ~message_text token =
           Voice_bridge_core.audio_dirname
       in
       Systhread_host.run ~label:__FUNCTION__ (fun () ->
-        Option.bind (Voice_bridge_core.find_clip ~dir ~token) (fun (path, format) ->
-          Option.map (fun bytes ->
-            { dedup_key
-            ; filename = "voice" ^ Voice_bridge_core.clip_extension format
-            ; title
-            ; content_type = Voice_bridge_core.clip_content_type format
-            ; bytes
-            ; fallback_block = None })
-            (load_bounded_regular_file ~max_bytes:(Attachment_store.max_bytes ()) path)))
+        match Voice_bridge_core.find_clip ~dir ~token with
+        | None -> Unavailable "voice clip is no longer stored"
+        | Some (path, format) ->
+          match load_bounded_regular_file ~max_bytes:(Attachment_store.max_bytes ()) path with
+          | None -> Unavailable "failed to read voice clip within the local byte limit"
+          | Some bytes ->
+            Ready
+              { dedup_key
+              ; filename = Voice_bridge_core.clip_attachment_filename format
+              ; title
+              ; content_type = Voice_bridge_core.clip_content_type format
+              ; bytes })

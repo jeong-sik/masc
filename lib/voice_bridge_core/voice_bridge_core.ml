@@ -505,6 +505,8 @@ let clip_extension = function
   | Mp3 -> ".mp3"
   | Wav -> ".wav"
 
+let clip_attachment_filename format = "voice" ^ clip_extension format
+
 let audio_dirname = "audio"
 
 let clip_content_type = function

@@ -150,6 +150,8 @@ val clip_formats : clip_format list
 
 val clip_extension : clip_format -> string
 val clip_content_type : clip_format -> string
+val clip_attachment_filename : clip_format -> string
+(** The name shown to recipients, without the clip's playback token. *)
 
 val audio_dir : unit -> string
 (** [<masc_base_dir>/audio] -- where clips are written and served from. *)

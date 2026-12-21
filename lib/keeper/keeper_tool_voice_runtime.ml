@@ -105,8 +105,12 @@ let with_clip_attachment ~base_dir ~keeper ~audio_file fields =
       ("attachment_error", `String ("clip read failed: " ^ detail)), []
     | bytes ->
       let store = Attachment_store.create ~base_path:base_dir in
+      let filename =
+        Option.map (fun (_, format) -> Voice_bridge_core.clip_attachment_filename format)
+          (Voice_bridge_core.clip_of_path audio_file)
+      in
       (match
-         Attachment_store.put ~filename:(Filename.basename audio_file)
+         Attachment_store.put ?filename
            ~origin:Attachment_store.Model_generated ~created_by:keeper
            ~retention:(Attachment_store.Ephemeral { keeper }) store ~bytes
        with

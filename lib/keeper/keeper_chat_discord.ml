@@ -126,7 +126,7 @@ let truncate_to ~max_len s =
 (* ── Rich block delivery helpers ─────────────────────────────────── *)
 
 module Rich = Keeper_chat_discord_media
-let public_voice_audio_url = Keeper_chat_reply_media.public_voice_audio_url
+module Reply_media = Keeper_chat_reply_media
 
 let truncate_embed_desc s =
   let max_len = 3900 in
@@ -283,15 +283,14 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
   in
   let fresh_payload () = Rich.create ?destination ?base_url () in
   let payload = ref (fresh_payload ()) in
-  let settled_by_effect = ref false in
+  let media_disposition = ref Reply_media.Omit_media in
   let reset_payload () =
     payload := fresh_payload ();
-    settled_by_effect := false
+    media_disposition := Reply_media.Omit_media
   in
   let flush_payload () =
     let write = function
       | Rich.Embed embed -> finally_write (fun () -> send_embed ~reply_to_message_id embed)
-      | Audio_link content -> send_reply ~content
       | Refused error -> Error error
       | Upload (first, rest) ->
         (match send_files with
@@ -539,11 +538,13 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         (* No rich write escapes a retired attempt. Materialize derived
            blocks only once, after the final answer reached Discord. *)
         let sent_rich, rich_delivery =
-          if !settled_by_effect || (visible && Result.is_error text_result) then false, Ok ()
-          else (
+          match !media_disposition with
+          | Reply_media.Omit_media -> false, Ok ()
+          | Include_media when visible && Result.is_error text_result -> false, Ok ()
+          | Include_media ->
             Option.iter (fun text ->
               List.iter (Rich.embed !payload) (rich_embeds_of_text text)) reply_text;
-            flush_payload ())
+            flush_payload ()
         in
         let final_result = combine_delivery_results text_result rich_delivery in
         on_send_result final_result;
@@ -598,8 +599,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         show ~wait_for_turn:held_narration ~ownership
           ~draft:(Keeper_chat_reply_draft.attempt_restarted draft) ()
     | Reply_details details ->
-        settled_by_effect := Keeper_turn_outcome.equal details.turn_outcome
-          Keeper_turn_outcome.Terminal_effect_settled;
+        media_disposition := Reply_media.disposition details.turn_outcome;
         continue ~draft:(Keeper_chat_reply_draft.settle draft details) ()
     | Provider_retry_observed _ -> continue ()
     | Text_message_start _ -> continue ()
@@ -672,8 +672,8 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
            same outcome, and {!Keeper_chat_blocks.connector_projection} already
            turned that outcome into the status this run delivers. *)
         continue ()
-    | Audio_block { token = audio_token; mime = _; message_text; duration_sec } ->
-        Rich.audio !payload ~token:audio_token ~message_text ~duration_sec;
+    | Audio_block { token; message_text; _ } ->
+        Rich.audio !payload ~token ~message_text;
         continue ()
   in
   let run () =
@@ -723,7 +723,6 @@ module For_testing = struct
   let streaming_patch_content = streaming_patch_content
   let live_content = live_content
   let final_messages = final_messages
-  let public_voice_audio_url = public_voice_audio_url
   let rich_embeds_of_text = rich_embeds_of_text
   let adapter_loop = adapter_loop_with_transport
 end

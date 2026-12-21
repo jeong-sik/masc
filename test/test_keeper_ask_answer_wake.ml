@@ -838,7 +838,7 @@ let test_slack_owner_submission_uses_the_posted_message () =
       ~edit_message:(fun ~channel_id ~ts ~text:_ ~blocks ->
         edits := (channel_id, ts, Slack_ask_choice.first_action_id (`List blocks)) :: !edits;
         Ok ())
-      ~post_ephemeral:(fun ~channel_id ~user_id ?thread_ts ~text () ->
+      ~post_ephemeral:(fun ~authorize:_ ~channel_id ~user_id ?thread_ts ~text () ->
         notices := (channel_id, user_id, thread_ts, text) :: !notices;
         Ok ())
       ingress ~dispatch_for_delivery:(fun _ -> fail "the submission started a new chat")

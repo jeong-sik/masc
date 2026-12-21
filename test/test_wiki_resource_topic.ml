@@ -776,18 +776,42 @@ let test_wiki_body_artifact_roundtrip_and_rejections () =
        let body_v1 = make_large_markdown ~marker:"alpha-v1" in
        let body_v2 = make_large_markdown ~marker:"beta-v2" in
        let bad_utf8 = "\xff\xfeinvalid-utf8" in
+       let max_page_bytes = 512 * 1024 in
        let sha_v1 = put_blob dir body_v1 in
        let sha_v2 = put_blob dir body_v2 in
        let sha_bad = put_blob dir bad_utf8 in
+       let sha_empty = put_blob dir "" in
+       let sha_oversized = put_blob dir (String.make (max_page_bytes + 1) 'x') in
+       let sha_rendered_overflow = put_blob dir (String.make max_page_bytes 'x') in
        let missing_sha = String.make 64 'a' in
-       let dispatch name fields =
-         match Lib.Tool_wiki.dispatch ctx ~name ~args:(`Assoc fields) with
+       let dispatch ?(can_read_artifact_blob = true) name fields =
+         match
+           Lib.Tool_wiki.dispatch ~can_read_artifact_blob ctx ~name ~args:(`Assoc fields)
+         with
          | Some r -> r
          | None -> failf "%s not dispatched" name
        in
        let sha256_hex s = Agent_core_sha256.(digest_string s |> to_hex) in
        let page_file = Lib.Tool_wiki.page_path ~base_path:dir "artifact-page" in
        let log_file = Filename.concat (Lib.Tool_wiki.wiki_root ~base_path:dir) "log.md" in
+       (* Default dispatch denies body_artifact without leaking blob existence or mutating wiki. *)
+       let unauthorized =
+         dispatch
+           ~can_read_artifact_blob:false
+           "masc_wiki_create"
+           [ "page", `String "artifact-page"
+           ; "title", `String "Artifact Page"
+           ; "summary", `String "Exact summary"
+           ; "source", `String "observation"
+           ; "body_artifact", `String sha_v1
+           ]
+       in
+       check bool "unauthorized body_artifact is refused" false
+         (Tool_result.is_success unauthorized);
+       check bool "unauthorized body_artifact creates no page" false
+         (Sys.file_exists page_file);
+       check bool "unauthorized body_artifact creates no log" false
+         (Sys.file_exists log_file);
        (* Pre-write rejections leave no page and no log. *)
        List.iter
          (fun (label, fields) ->
@@ -830,8 +854,57 @@ let test_wiki_body_artifact_roundtrip_and_rejections () =
              ; "source", `String "observation"
              ; "body_artifact", `String sha_bad
              ] )
+         ; ( "create with empty body and body_artifact"
+           , [ "page", `String "artifact-page"
+             ; "title", `String "Artifact Page"
+             ; "summary", `String "Exact summary"
+             ; "source", `String "observation"
+             ; "body", `String ""
+             ; "body_artifact", `String sha_v1
+             ] )
+         ; ( "create with non-string body_artifact"
+           , [ "page", `String "artifact-page"
+             ; "title", `String "Artifact Page"
+             ; "summary", `String "Exact summary"
+             ; "source", `String "observation"
+             ; "body_artifact", `Int 123
+             ] )
+         ; ( "create with empty artifact"
+           , [ "page", `String "artifact-page"
+             ; "title", `String "Artifact Page"
+             ; "summary", `String "Exact summary"
+             ; "source", `String "observation"
+             ; "body_artifact", `String sha_empty
+             ] )
+         ; ( "create with oversized artifact"
+           , [ "page", `String "artifact-page"
+             ; "title", `String "Artifact Page"
+             ; "summary", `String "Exact summary"
+             ; "source", `String "observation"
+             ; "body_artifact", `String sha_oversized
+             ] )
+         ; ( "create with oversized rendered page"
+           , [ "page", `String "artifact-page"
+             ; "title", `String "Artifact Page"
+             ; "summary", `String "Exact summary"
+             ; "source", `String "observation"
+             ; "body_artifact", `String sha_rendered_overflow
+             ] )
          ];
-       (* Create from ~70 KB artifact: exact byte length, SHA-256, clean summary, log prefix. *)
+       (* Oversized rejection does not expose the internal tool_blobs path. *)
+       let oversized_res =
+         dispatch
+           "masc_wiki_create"
+           [ "page", `String "artifact-page"
+           ; "title", `String "Artifact Page"
+           ; "summary", `String "Exact summary"
+           ; "source", `String "observation"
+           ; "body_artifact", `String sha_oversized
+           ]
+       in
+       check bool "oversized error hides tool_blobs path" false
+         (String_util.contains_substring (Tool_result.message oversized_res) "tool_blobs");
+       (* Create from ~70 KB artifact with body: null treated as absent. *)
        let created =
          dispatch
            "masc_wiki_create"
@@ -839,6 +912,7 @@ let test_wiki_body_artifact_roundtrip_and_rejections () =
            ; "title", `String "Artifact Page"
            ; "summary", `String "Exact summary"
            ; "source", `String "observation"
+           ; "body", `Null
            ; "body_artifact", `String sha_v1
            ]
        in
@@ -907,7 +981,33 @@ let test_wiki_body_artifact_roundtrip_and_rejections () =
              ; "note", `String "bad utf8"
              ; "body_artifact", `String sha_bad
              ] )
-         ])
+         ; ( "update oversized rendered page"
+           , [ "page", `String "artifact-page"
+             ; "base_revision", `Int 2
+             ; "note", `String "overflow"
+             ; "body_artifact", `String sha_rendered_overflow
+             ] )
+         ];
+       (* Inline body without trailing LF keeps the default trailing newline behavior. *)
+       let inline_created =
+         dispatch
+           "masc_wiki_create"
+           [ "page", `String "inline-page"
+           ; "title", `String "Inline Page"
+           ; "summary", `String "Inline summary"
+           ; "source", `String "observation"
+           ; "body", `String "inline without trailing newline"
+           ]
+       in
+       check bool "inline create succeeded" true (Tool_result.is_success inline_created);
+       let inline_body =
+         Lib.Tool_wiki.page_path ~base_path:dir "inline-page"
+         |> read_file_raw
+         |> Lib.Wiki_page.page_body
+       in
+       check string "inline body still ends with LF"
+         "inline without trailing newline\n"
+         inline_body)
 ;;
 
 let () =

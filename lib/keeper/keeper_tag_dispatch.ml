@@ -188,6 +188,7 @@ let dispatch
          run_misc ())
     | Mod_wiki ->
       Tool_wiki.dispatch
+        ~can_read_artifact_blob:true
         { Tool_wiki.base_path = config.base_path; agent_name }
         ~name
         ~args

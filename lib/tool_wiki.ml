@@ -590,7 +590,7 @@ let preserve_exact_of_source = function
   | Inline_body _ -> false
   | Artifact_body _ -> true
 
-let resolve_body_source ctx args
+let resolve_body_source ~can_read_artifact_blob ctx args
   : (body_source, [ `Workflow of string | `Runtime of string ]) result
   =
   match raw_optional_string args "body", raw_optional_string args "body_artifact" with
@@ -601,6 +601,8 @@ let resolve_body_source ctx args
     Error (`Workflow "either body or body_artifact is required")
   | Ok (Some ""), Ok None -> Error (`Workflow "body is required")
   | Ok (Some body), Ok None -> Ok (Inline_body body)
+  | Ok None, Ok (Some _) when not can_read_artifact_blob ->
+    Error (`Workflow "body_artifact requires an Admin or Keeper credential")
   | Ok None, Ok (Some sha256) ->
     (match Tool_blob_store.validate_sha256 sha256 with
      | Error problem ->
@@ -622,20 +624,26 @@ let resolve_body_source ctx args
             (`Workflow
                (sprintf "invalid body_artifact digest: %s"
                   (Tool_blob_store.invalid_sha256_to_string problem)))
-        | Error (Tool_blob_store.Too_large _ as err) ->
+        | Error (Tool_blob_store.Too_large { actual; maximum; path = _ } as err) ->
+          Log.Misc.error
+            "wiki body_artifact too large sha256=%s cause=%s"
+            sha256
+            (Tool_blob_store.fetch_error_to_string err);
           Error
             (`Workflow
-               (sprintf "body_artifact exceeds %d-byte wiki page limit: %s"
-                  max_page_bytes
-                  (Tool_blob_store.fetch_error_to_string err)))
+               (sprintf "body_artifact %s exceeds %d-byte wiki page limit (%d bytes)"
+                  sha256
+                  maximum
+                  actual))
         | Error
             (( Tool_blob_store.Owned_read_failed _
              | Tool_blob_store.Invalid_max_bytes _
              | Tool_blob_store.Integrity_mismatch _ ) as err) ->
-          Error
-            (`Runtime
-               (sprintf "body_artifact read failed: %s"
-                  (Tool_blob_store.fetch_error_to_string err)))))
+          Log.Misc.error
+            "wiki body_artifact read failed sha256=%s cause=%s"
+            sha256
+            (Tool_blob_store.fetch_error_to_string err);
+          Error (`Runtime (sprintf "body_artifact %s could not be read" sha256))))
 
 let log_note_for_body (note : Line.t) = function
   | Inline_body _ -> Ok note
@@ -651,7 +659,7 @@ let log_note_for_body (note : Line.t) = function
 (* Create page.
    TEL-OK: the change is written to log.md by [write_page] and handed back to
    the caller; a second line here would restate it. *)
-let handle_create ~tool_name ~start_time ctx args : Tool_result.result =
+let handle_create ~can_read_artifact_blob ~tool_name ~start_time ctx args : Tool_result.result =
   let text name = Json_util.get_string args name |> Option.value ~default:"" in
   let raw_page = text "page" in
   let open Result.Syntax in
@@ -688,7 +696,7 @@ let handle_create ~tool_name ~start_time ctx args : Tool_result.result =
   match sent with
   | Error message -> workflow_err ~tool_name ~start_time message
   | Ok (page, title, summary, author, source, tags) ->
-    (match resolve_body_source ctx args with
+    (match resolve_body_source ~can_read_artifact_blob ctx args with
      | Error (`Workflow message) -> workflow_err ~tool_name ~start_time message
      | Error (`Runtime message) -> runtime_err ~tool_name ~start_time message
      | Ok body_source ->
@@ -754,7 +762,7 @@ let stale_revision ~tool_name ~start_time ~page ~base_revision ~current_revision
 (* Update page.
    TEL-OK: as [handle_create]; a refused update is returned to the caller with
    the current revision. *)
-let handle_update ~tool_name ~start_time ctx args : Tool_result.result =
+let handle_update ~can_read_artifact_blob ~tool_name ~start_time ctx args : Tool_result.result =
   let raw_page = Json_util.get_string args "page" |> Option.value ~default:"" in
   let open Result.Syntax in
   (* A title or summary the caller left out keeps the current one. One that
@@ -798,7 +806,7 @@ let handle_update ~tool_name ~start_time ctx args : Tool_result.result =
   match sent with
   | Error message -> workflow_err ~tool_name ~start_time message
   | Ok (page, base_revision, note, editor, new_title, new_summary, new_tags) ->
-    (match resolve_body_source ctx args with
+    (match resolve_body_source ~can_read_artifact_blob ctx args with
      | Error (`Workflow message) -> workflow_err ~tool_name ~start_time message
      | Error (`Runtime message) -> runtime_err ~tool_name ~start_time message
      | Ok body_source ->
@@ -1117,7 +1125,7 @@ let find_operation name =
   |> Option.map (fun (definition : Tool_schemas_wiki.definition) ->
        definition.operation)
 
-let dispatch ctx ~name ~args : Tool_result.result option =
+let dispatch ?(can_read_artifact_blob = false) ctx ~name ~args : Tool_result.result option =
   let start = Tool_timing.start () in
   let lift r = Some r in
   try match find_operation name with
@@ -1127,9 +1135,9 @@ let dispatch ctx ~name ~args : Tool_result.result option =
   | Some Tool_schemas_wiki.Read_page ->
     lift (handle_read ~tool_name:name ~start_time:start ctx args)
   | Some Tool_schemas_wiki.Create_page ->
-    lift (handle_create ~tool_name:name ~start_time:start ctx args)
+    lift (handle_create ~can_read_artifact_blob ~tool_name:name ~start_time:start ctx args)
   | Some Tool_schemas_wiki.Update_page ->
-    lift (handle_update ~tool_name:name ~start_time:start ctx args)
+    lift (handle_update ~can_read_artifact_blob ~tool_name:name ~start_time:start ctx args)
   | Some Tool_schemas_wiki.Search_pages ->
     lift (handle_search ~tool_name:name ~start_time:start ctx args)
   | Some Tool_schemas_wiki.Lint_pages ->

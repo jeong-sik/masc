@@ -917,13 +917,17 @@ max-context = 400000
   in
   with_model_catalog_content spare_run_catalog @@ fun () ->
   with_runtime_config toml @@ fun () ->
-  let run ~walk_owner ~runtime_id ~expected ~answered =
+  let run ?official_client_continuation ~walk_owner ~runtime_id ~expected ~answered () =
     let errors = ref [] in
     let before = Exact_output_fixture.post_count server in
     let result =
       Driver.run_named
         ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "native-probe" })
         ~raw_trace:None ~walk_owner ~runtime_id ~keeper_name ~base_path
+        ?official_client_continuation
+        ~runtime_retry_deferral:
+          { Driver.continuation = Driver.Restart_cycle
+          ; on_deferred = (fun _ -> Alcotest.fail "this turn cannot defer another candidate") }
         ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
         ~system_prompt:"Test candidate admission." ~goal:"Answer from an admitted candidate."
         ~agent_core_tools:[] ~sw ~net:env#net
@@ -954,19 +958,43 @@ max-context = 400000
   let walk_owner = Driver.Fleet_keeper_turn test_fleet_turn in
   let expected = Keeper_account_refusal.Client_needs_native_tools in
   (* A spare with a smaller context than the assignment remains ineligible. *)
-  run ~walk_owner ~runtime_id:"codex.wide_primary" ~expected ~answered:false;
+  run ~walk_owner ~runtime_id:"codex.wide_primary" ~expected ~answered:false ();
   let run = run ~runtime_id:"codex.codex" in
-  run ~walk_owner:Driver.One_shot_walk ~expected ~answered:false;
-  run ~walk_owner ~expected ~answered:true;
+  run ~walk_owner:Driver.One_shot_walk ~expected ~answered:false ();
+  (* A continuation belongs to this client alone. Even a callable spare
+     cannot replace its refusal or carry the retained checkpoint. *)
+  let official_client_continuation : Keeper_semantic_execution.official_client_checkpoint =
+    { client_kind = Codex; runtime_id = "codex.codex"
+    ; session_id = "retained-session"; turn_id = "retained-turn"
+    ; tool_surface_sha256 = Masc.Keeper_official_client_session_store.tool_surface_sha256
+        ~native_posture:Runtime_native_tools.Native_read []
+    ; frame = Keeper_repetition_snapshot.empty }
+  in
+  run ~official_client_continuation ~walk_owner ~expected ~answered:false ();
+  let absent = {official_client_continuation with runtime_id = "unassigned.client"} in
+  (match Driver.run_named
+           ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "absent" })
+           ~walk_owner ~runtime_id:"codex.codex" ~keeper_name ~base_path
+           ~official_client_continuation:absent
+           ~on_runtime_attempt_error:(fun ~runtime_id:_ ~attempt:_ ~dispatch:_ _ ->
+             Alcotest.fail "a missing retained runtime must not probe a different one")
+           ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
+           ~system_prompt:"Test continuation admission." ~goal:"Resume." ~agent_core_tools:[]
+           ~raw_trace:None ~sw ~net:env#net () with
+   | Error err when Keeper_official_client_session_refusal.of_core_error err
+       = Some Keeper_official_client_session_refusal.Continuation_on_other_runtime -> ()
+   | Error err -> Alcotest.fail (Agent_core.Error.to_string err)
+   | Ok _ -> Alcotest.fail "the retained runtime was outside the assignment");
+  run ~walk_owner ~expected ~answered:true ();
   let profile = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper_name in
   let declare native =
     write_file profile (Printf.sprintf
       "[keeper]\ninstructions = \"fixture\"\n[keeper.tools]\nnative = %S\n" native)
   in
   declare "none";
-  run ~walk_owner ~expected ~answered:true;
+  run ~walk_owner ~expected ~answered:true ();
   declare "read";
-  run ~walk_owner ~expected:Keeper_account_refusal.Native_posture_not_permitted ~answered:false
+  run ~walk_owner ~expected:Keeper_account_refusal.Native_posture_not_permitted ~answered:false ()
 ;;
 
 (* Every own candidate rests until a time its provider stated, and a spare

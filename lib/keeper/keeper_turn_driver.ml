@@ -952,9 +952,8 @@ let runtime_failed_decision ~idx ~runtime_id error =
     ]
 
 (* An official-client Gate or checkpoint continuation resumes the vendor
-   session of one runtime. Another lane candidate is refused before its
-   adapter runs, with a refusal the walk moves past, so the continuation's own
-   runtime is still tried when it comes later in the lane (#38402). The
+   session of one runtime. Check the resolved execution again at the adapter
+   boundary even after selecting its retained id from the lane (#38402). The
    continuation's runtime id resolving to a non-official execution is a
    changed definition of that runtime, which no other candidate repairs. *)
 let official_continuation_admission ~continuation_runtime_id ~attempt_runtime_id
@@ -2872,6 +2871,27 @@ let run_named
          let walk = lane_walk lane in
          Ok (Some walk, Runtime_lane.walk_ids walk |> demote_quota_exhausted)))
   in
+  (* A Gate or checkpoint can resume only its retained client. Intersect
+     with the admitted lane before media routing, provider waits, and suffix
+     deferral. A spare cannot take that session, and its own refusal would
+     overwrite the failure of the one client that can. *)
+  let continuation_runtime_id =
+    Option.map
+      (fun (checkpoint : Keeper_semantic_execution.official_client_checkpoint) ->
+         checkpoint.runtime_id)
+      official_client_continuation
+  in
+  let* lane_candidate_ids =
+    match continuation_runtime_id with
+    | None -> Ok lane_candidate_ids
+    | Some id ->
+      (match List.find_opt (String.equal id) lane_candidate_ids with
+       | Some admitted -> Ok [admitted]
+       | None ->
+         Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
+         Error (Keeper_official_client_session_refusal.core_error
+                  Keeper_official_client_session_refusal.Continuation_on_other_runtime))
+  in
   if lane_candidate_ids = []
   then
     Error
@@ -3311,13 +3331,9 @@ let run_named
               Keeper_official_client_session_refusal.Guest_sessions_in_server_home)
           else
             official_continuation_admission
-            ~continuation_runtime_id:
-              (Option.map
-                 (fun (checkpoint : Keeper_semantic_execution.official_client_checkpoint) ->
-                    checkpoint.runtime_id)
-                 official_client_continuation)
-            ~attempt_runtime_id
-            ~checkpoint_owner:(Runtime_execution.checkpoint_owner runtime.Runtime_instance.execution) in
+              ~continuation_runtime_id
+              ~attempt_runtime_id
+              ~checkpoint_owner:(Runtime_execution.checkpoint_owner runtime.Runtime_instance.execution) in
       let has_tools, surface_enabled = match runtime.Runtime_instance.execution with
         | Runtime_execution.Agent_core _ -> agent_core_tools <> [], true
         | Runtime_execution.Codex_app_server _ -> tools <> [], true

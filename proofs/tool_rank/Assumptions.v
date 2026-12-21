@@ -16,3 +16,15 @@ Print Assumptions positions_preserved.
 Print Assumptions subranges_decrease.
 Print Assumptions Composition.measured_ranks_after_batching.
 Print Assumptions Composition.no_observation_no_rank.
+Print Assumptions position_spec.
+Print Assumptions position_bound.
+Print Assumptions position_fits_machine.
+Print Assumptions coverage_bracket.
+Print Assumptions coverage_in_range.
+Print Assumptions nearest_rank_spec.
+Print Assumptions nearest_rank_empty.
+Print Assumptions coverage_ordered.
+Print Assumptions linear_position.
+Print Assumptions linear_rank_spec.
+Print Assumptions linear_upper_in_range.
+Print Assumptions Composition.observed_coverage_after_batching.

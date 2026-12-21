@@ -20,3 +20,10 @@ Theorem no_observation_no_rank
   R.rank p (length (filter observed (flat_map B.batch_values
     (@B.execution_batches A Resource conflict scopes mode calls)))) = None.
 Proof. intro H. rewrite measured_ranks_after_batching, H. reflexivity. Qed.
+
+Theorem observed_coverage_after_batching
+    A Resource conflict scopes mode (calls : list A) (observed : A -> bool) p :
+  R.nearest_rank p (length (filter observed (flat_map B.batch_values
+    (@B.execution_batches A Resource conflict scopes mode calls)))) =
+  R.nearest_rank p (length (filter observed calls)).
+Proof. rewrite B.execution_batches_values. reflexivity. Qed.

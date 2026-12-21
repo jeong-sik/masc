@@ -1,7 +1,7 @@
 (** The common vocabulary and ranks of live and retained tool calls. *)
 
 type disposition = Completed | Deferred | Failed
-type percentile = Tool_rank_laws.percentile = P50 | P95 | P99
+type percentile = Tool_rank_laws.percentile = P50 | P90 | P95 | P99
 
 val disposition : ('ok, 'later, 'error) Tool_result.disposition -> disposition
 val disposition_of_string : string -> (disposition, string) result

@@ -330,14 +330,32 @@ let test_extracted_tool_ranks () =
         let tail = last / divisor + Bool.to_int (last mod divisor > divisor / 2) in
         Some (last - tail)
     in
-    Alcotest.(check (option int)) "ascending rank" expected (rank percentile count)
+    Alcotest.(check (option int)) "ascending rank" expected (rank percentile count);
+    (* For p = 1 - 1/d the first sample covering p of a population
+       of n has floor(n/d) samples strictly to the right of its index. *)
+    let coverage =
+      if count <= 0 then None else Some (count - 1 - (count / divisor))
+    in
+    let adjacent =
+      if count <= 0 then None
+      else
+        let last = count - 1 in
+        let upper = last - (last / divisor) in
+        let remainder = last mod divisor in
+        if remainder = 0 then Some (upper, 0)
+        else Some (upper - 1, 100 - (remainder * (100 / divisor)))
+    in
+    Alcotest.(check (option int)) "empirical CDF" coverage (nearest_rank percentile count);
+    Alcotest.(check (option (pair int int))) "interpolation bracket" adjacent
+      (linear_rank percentile count)
   in
   List.iter (fun (p, divisor) ->
-    for residue = 0 to divisor do
+    check_rank p divisor min_int;
+    for residue = 0 to 100 do
       check_rank p divisor residue;
       check_rank p divisor (max_int - residue)
     done)
-    [P50, 2; P95, 20; P99, 100];
+    [P50, 2; P90, 10; P95, 20; P99, 100];
   let cut = max_int - 1 in
   Alcotest.(check bool) "both positions precede the boundary" true
     (route 0 (cut - 1) cut = Lower);

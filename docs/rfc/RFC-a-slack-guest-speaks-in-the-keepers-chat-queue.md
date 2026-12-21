@@ -38,7 +38,7 @@ related: ["a-keeper-answers-its-slack-guests", "a-keeper-uses-slack-to-the-full"
 - 손님 말은 Keeper 채팅 큐에만 들어간다. 손님 말과 손님 대화로 가는 답은 Patchbay 잭을 하나씩 지난다(RFC `a-slack-guest-turn-passes-through-patchbay-jacks`). 길의 모양은 그 RFC 의 규칙이 닫는다. 손님 턴도 Keeper 턴이라 턴 끝남·승인 요청 같은 기존 Keeper 잭이 그대로 울린다.
 - 손님 턴을 어떻게 대할지는 Patchbay 에서 정한다(사용자 12-21). 이 RFC 는 길을 하나로 만들고, 규칙이 맞춰 볼 사실(말한 사람 `guest`, 주인공 `Nobody`, 세션 글쓴이)을 턴에 싣는다.
   - 첫 규칙은 RFC `a-turn-that-read-others-text-asks-before-acting-outward` 의 패치 `[[outside_text]]` 줄이다. 손님 글이 든 세션이 밖으로 나가는 일 전에 묻는다. 그 줄은 아직 main 에 없다.
-  - 손님 말을 씻는 walk 와 답을 보는 검토는 RFC `a-slack-guest-turn-passes-through-patchbay-jacks` 가 손님 잭 사이에 둔다(사용자 12-21).
+  - 손님 대화로 갈 답을 보는 검토는 RFC `a-slack-guest-turn-passes-through-patchbay-jacks` 가 손님 잭 사이에 둔다(사용자 12-21). 손님 말을 씻는 walk 는 그 뒤의 RFC 다.
 - 손님을 등록할 때 Slack 이름을 읽어 이미 있는 Slack 이름 기록에 적는다. 대시보드 손님 목록이 이름을 보인다.
 - 손님 말은 지금 다른 Slack·Discord 사람의 말처럼 Keeper 대화와 일반 기억에 들어간다. Slack 사람별 기억(개인 기억)은 다음 RFC 다(§4).
 - 👀⏳✅❌ 는 채팅 operation 의 반응 표시(RFC `a-keeper-uses-slack-to-the-full` E1)가 그대로 단다.

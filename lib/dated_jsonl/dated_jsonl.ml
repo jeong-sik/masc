@@ -2403,6 +2403,21 @@ let fold_range_appended t ~since ~until ~cursors ~init ~f =
 
 type append_cursor = (string * Unix.stats * int) list
 
+let rec check_append_cursor = function
+  | [] -> Ok ()
+  | (path, captured, _) :: rest ->
+    let open Result.Syntax in
+    let* current = inspect_path_result path in
+    match non_regular_file_kind_of_stats current with
+    | Some kind -> Error (Non_regular_file { path; kind })
+    | None ->
+      if Fs_compat.jsonl_append_only_successor captured current
+      then check_append_cursor rest
+      else
+        Error (Io_error { operation = Inspect; path;
+                          detail = "dated file changed after incremental read" })
+;;
+
 type 'a appended_read =
   | Appended of 'a * append_cursor
   | Cursor_invalidated

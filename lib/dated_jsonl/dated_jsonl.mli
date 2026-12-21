@@ -519,6 +519,12 @@ type append_cursor
 (** File identities, observed sizes and complete-line boundaries from one
     successful strict incremental read. Owned by this module. *)
 
+val check_append_cursor : append_cursor -> (unit, read_error) result
+(** Reinspect the paths behind a completed read before publishing a group
+    of file cursors. A later append is compatible. Replacement, shrinkage,
+    a same-size edit or an inspection failure invalidates the observation.
+    No rows are decoded or replayed. *)
+
 type 'a appended_read =
   | Appended of 'a * append_cursor
   | Cursor_invalidated

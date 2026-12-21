@@ -139,6 +139,58 @@ let test_a_rotated_file_is_not_counted_twice () =
       [ {|{"n":1}|}; {|{"n":2}|} ]
       (List.sort String.compare (rows second)))
 
+let test_rotation_while_folding_an_earlier_file () =
+  with_store (fun location store ->
+    let earlier = fixed_now -. Kept.seconds_per_day in
+    write_line location ~ts:earlier "1";
+    write_line location ~ts:fixed_now "2";
+    let days = Kept.days_between ~since:earlier ~until:fixed_now in
+    let current = Dated_jsonl.Store.dated_path location ~ts:fixed_now in
+    let day_prefix = Dated_jsonl.Layout.day_number_of_day_file_name current.day_file in
+    let segment = Dated_jsonl.Layout.rotated_segment_name ~day_prefix ~sequence:1 in
+    let segment_path = Filename.concat (Filename.dirname current.path) segment in
+    let folded_first = ref 0 in
+    let rotate rows entry =
+      (match entry with
+       | Dated_jsonl.Parsed (`Int 1) -> incr folded_first
+       | Dated_jsonl.Parsed _ | Dated_jsonl.Malformed_json _ -> ());
+      if not (Sys.file_exists segment_path) then (
+        Unix.rename current.path segment_path;
+        write_line location ~ts:fixed_now "3");
+      collect rows entry
+    in
+    let complete = [ "1"; "2"; "3" ] in
+    (match Kept.refresh store ~days ~init:[] ~f:rotate Kept.empty with
+     | Ok _ -> fail "the read must detect the changed list of day files"
+     | Error (Dated_jsonl.Io_error { operation = Dated_jsonl.List_directory; _ }) -> ()
+     | Error err -> fail (Dated_jsonl.read_error_to_string err));
+    check int "the fold is not replayed on failure" 1 !folded_first;
+    check (list string) "a new read sees the complete sequence" complete
+      (rows (refresh store ~days Kept.empty)))
+
+let test_earlier_file_replaced_during_fold () =
+  with_store (fun location store ->
+    let earlier = fixed_now -. Kept.seconds_per_day in
+    write_line location ~ts:earlier "1";
+    write_line location ~ts:fixed_now "2";
+    let days = Kept.days_between ~since:earlier ~until:fixed_now in
+    let first = (Dated_jsonl.Store.dated_path location ~ts:earlier).path in
+    let replace rows entry =
+      (match entry with
+       | Dated_jsonl.Parsed (`Int 2) ->
+         let tmp = first ^ ".new" in
+         Out_channel.with_open_bin tmp (fun oc -> output_string oc "4\n");
+         Unix.rename tmp first
+       | Dated_jsonl.Parsed _ | Dated_jsonl.Malformed_json _ -> ());
+      collect rows entry
+    in
+    (match Kept.refresh store ~days ~init:[] ~f:replace Kept.empty with
+     | Error (Dated_jsonl.Io_error { operation = Dated_jsonl.Inspect; _ }) -> ()
+     | Error err -> fail (Dated_jsonl.read_error_to_string err)
+     | Ok _ -> fail "file replacement must invalidate the earlier cursor");
+    check (list string) "replacement visible on a new read" [ "4"; "2" ]
+      (rows (refresh store ~days Kept.empty)))
+
 let test_days_left_out_are_dropped () =
   with_store (fun location store ->
     let yesterday = fixed_now -. Kept.seconds_per_day in
@@ -162,6 +214,8 @@ let () =
             test_a_file_is_read_whole_once_then_only_what_it_gained
         ; test_case "a rotated file is not counted twice" `Quick
             test_a_rotated_file_is_not_counted_twice
+        ; test_case "rotation between two days" `Quick test_rotation_while_folding_an_earlier_file
+        ; test_case "a later fold replaces an earlier file" `Quick test_earlier_file_replaced_during_fold
         ; test_case "days left out are dropped" `Quick test_days_left_out_are_dropped
         ] )
     ]

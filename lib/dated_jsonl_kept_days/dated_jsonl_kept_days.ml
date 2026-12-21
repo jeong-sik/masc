@@ -83,7 +83,7 @@ module Months = Map.Make (String)
 (* Request each selected month once. A sparse list of dates must not
    inspect directories for the intervening months. Layout owns all day
    and rotation syntax, including the order of numbered segments. *)
-let paths_by_date store days =
+let paths_by_date store ~refresh days =
   let open Result.Syntax in
   let rec group months = function
     | [] -> Ok months
@@ -104,7 +104,7 @@ let paths_by_date store days =
   let rec list_months = function
     | [] -> Ok by_date
     | (month, (since, until)) :: rest ->
-      let* paths = Dated_jsonl.range_day_file_paths_result store ~since ~until in
+      let* paths = Dated_jsonl.range_day_file_paths_result ~refresh store ~since ~until in
       (* Prepend from the newest file so that each day keeps store order. *)
       List.iter
         (fun path ->
@@ -116,6 +116,22 @@ let paths_by_date store days =
       list_months rest
   in
   list_months (Months.bindings months)
+;;
+
+let selected_files store ~refresh days =
+  let open Result.Syntax in
+  match days with
+  | [] -> Ok []
+  | [ day ] ->
+    let* paths =
+      Dated_jsonl.range_day_file_paths_result ~refresh store ~since:day.date ~until:day.date
+    in
+    Ok [ day, paths ]
+  | _ :: _ :: _ ->
+    let* by_date = paths_by_date store ~refresh days in
+    Ok
+      (List.map (fun day ->
+         day, Option.value (Hashtbl.find_opt by_date day.date) ~default:[]) days)
 ;;
 
 let previous_files = function
@@ -137,28 +153,36 @@ let refresh store ~days ~init ~f kept =
        | Error _ as error -> error
        | Ok (cursor, value) -> over_files day ({ path; day; cursor; value } :: acc) rest)
   in
-  let* files_rev =
-    match days with
-    | [] -> Ok []
-    | [ day ] ->
-      (* No regrouping by date is necessary for a single day. *)
-      let* paths =
-        Dated_jsonl.range_day_file_paths_result store ~since:day.date ~until:day.date
-      in
-      over_files day [] paths
-    | _ :: _ :: _ ->
-      let* by_date = paths_by_date store days in
-      let rec over_days acc = function
-        | [] -> Ok acc
-        | (day : day) :: rest ->
-          let paths = Option.value (Hashtbl.find_opt by_date day.date) ~default:[] in
-          let* acc = over_files day acc paths in
-          over_days acc rest
-      in
-      over_days [] days
+  let rec over_days acc = function
+    | [] -> Ok (List.rev acc)
+    | (day, paths) :: rest ->
+      let* acc = over_files day acc paths in
+      over_days acc rest
   in
-  let next = List.rev files_rev in
-  if same_kept_files next kept then Ok kept else Ok next
+  let* selected = selected_files store ~refresh:false days in
+  let* next = over_days [] selected in
+  if same_kept_files next kept then Ok kept
+  else (
+    (* A rotation between two reads can change which rows a current
+       filename holds. Check the ordered membership independently before
+       publishing any new cursors. Never replay [f] on a failed read. *)
+    let* after = selected_files store ~refresh:true days in
+    if List.equal (fun (_, a) (_, b) -> List.equal String.equal a b) selected after
+    then (
+      let rec check = function
+        | [] -> Ok next
+        | file :: rest ->
+          let* () = Dated_jsonl.check_append_cursor file.cursor in
+          check rest
+      in
+      check next)
+    else
+      Error
+        (Dated_jsonl.Io_error
+           { operation = Dated_jsonl.List_directory
+           ; path = Dated_jsonl.base_dir store
+           ; detail = "selected day files changed during incremental read"
+           }))
 ;;
 
 let fold kept ~init ~f =

@@ -44,7 +44,10 @@ val refresh :
     day. [f] sees every physical row of a file once, a malformed one as
     {!Dated_jsonl.Malformed_json}. A store that does not exist is empty.
     Refresh lists only months containing requested days. Unselected days
-    are never opened, even within a selected month. *)
+    are never opened, even within a selected month. If the selected files
+    change during a fold, [Io_error] tells the caller to discard its
+    partial result. [f] can run before an error and must leave previously
+    returned accumulators unchanged. *)
 
 val fold : 'a t -> init:'b -> f:('b -> day -> 'a -> 'b) -> 'b
 (** Every kept file's fold with its day, oldest day first. *)

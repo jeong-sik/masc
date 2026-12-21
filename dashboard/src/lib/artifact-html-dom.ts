@@ -25,3 +25,7 @@ export function keepLeadingNewlines(root: Document | DocumentFragment): void {
     keepLeadingNewlines(content)
   }
 }
+
+export function isInsideSynthesizedChart(el: Element): boolean {
+  return el.closest('.masc-chart-wrap, [data-masc-chart-preview]') !== null
+}

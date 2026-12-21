@@ -566,4 +566,58 @@ describe('display-only usage provenance', () => {
     expect(account.summaryText).toContain('40%')
     expect(account.summaryObserved).toEqual({ at: NOW - 30, lastBeforeReset: false })
   })
+
+  it('exposes structured primaryLabel, planSummary, and window displayLabel without re-parsing', () => {
+    const scopes = [
+      scope('cc-a', {
+        credential_source: { kind: 'official_client_home', client: 'claude-code', home: '/a' },
+        providers: [{ id: 'cc_a', display_name: 'cc_a' }],
+        windows: [
+          window({
+            limit_id: 'tier_a',
+            window: { kind: 'provider_label', label: 'seven_day_overage_included' },
+            utilization: { unit: 'percent', value: 20 },
+          }),
+          window({
+            limit_id: 'tier_b',
+            window: { kind: 'provider_label', label: 'seven_day_overage_included' },
+            utilization: { unit: 'percent', value: 40 },
+          }),
+        ],
+      }),
+      scope('cc-b', {
+        credential_source: { kind: 'official_client_home', client: 'claude-code', home: '/b' },
+        providers: [{ id: 'cc_b', display_name: 'cc_b' }],
+        windows: [window({ utilization: { unit: 'percent', value: 10 } })],
+      }),
+      scope('cc-c', {
+        credential_source: { kind: 'official_client_home', client: 'claude-code', home: '/c' },
+        providers: [{ id: 'cc_c', display_name: 'cc_c' }],
+        windows: [window({ utilization: { unit: 'percent', value: 15 } })],
+      }),
+    ]
+    const accountEmails = new Map<string, SetupAccountEmail>([
+      ['cc_a', { integration_id: 'cc_a', state: 'read', email: 'alice@example.com', plan: ['claude_max'] }],
+      ['cc_b', { integration_id: 'cc_b', state: 'read', email: 'alice@example.com', plan: ['claude_max'] }],
+      ['cc_c', { integration_id: 'cc_c', state: 'read', email: 'solo@example.com', plan: [] }],
+    ])
+    const view = buildProviderPoolView(enrich(scopes, { accountEmails }), accountEmails, NOW)
+    const accounts = view.pools[0]!.accounts
+    const byId = new Map(accounts.map((acc) => [acc.scopeId, acc]))
+
+    expect(byId.get('cc-a')).toMatchObject({
+      primaryLabel: 'alice@example.com',
+      planSummary: 'max #1',
+      bottleneckLabel: 'seven_day_overage_included (tier_b)',
+      bottleneckDisplayLabel: '7일 추가 한도 (tier_b)',
+    })
+    expect(byId.get('cc-b')).toMatchObject({
+      primaryLabel: 'alice@example.com',
+      planSummary: 'max #2',
+    })
+    expect(byId.get('cc-c')).toMatchObject({
+      primaryLabel: 'solo@example.com',
+      planSummary: null,
+    })
+  })
 })

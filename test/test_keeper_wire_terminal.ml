@@ -1606,9 +1606,16 @@ let test_classified_turn_survives_owner_settlement () =
         (Some (Stream.Failed { kind = Transcript_persist_failed; detail }))
     in
     Events.close events;
-    Stream.For_testing.operation_execution_of_outcome ~failure_issue
-      ~operation_state:(fun () -> Ok operation.Keeper_chat_operation.state)
-      ~pending_continuation:(fun () -> Ok None) ~outcome ~delivery:(Error detail)
+    let resolve_outcome state =
+      Stream.For_testing.operation_execution_of_outcome ~failure_issue
+        ~operation_state:(fun () -> state)
+        ~pending_continuation:(fun () -> Ok None) ~outcome ~delivery:(Error detail)
+    in
+    (match resolve_outcome (Error "state unavailable") with
+     | Owner.Operation_failed { kind = Store_unavailable; issue = Some Already_done; _ } -> ()
+     | Owner.Operation_failed _ | Owner.Operation_succeeded _ | Owner.Operation_deferred ->
+       fail "state read failure lost the published effect");
+    resolve_outcome (Ok operation.Keeper_chat_operation.state)
   in
   let on_execution_settled ~keeper_name ~claimed_operation_id ~operations ~execution =
     Stream.For_testing.on_operation_execution_settled

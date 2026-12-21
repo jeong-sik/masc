@@ -431,11 +431,13 @@ let request_path_for_http_provider ~(provider : Runtime_schema.provider) ~declar
 
 (* --- Model capability projection --- *)
 
-let http_protocol_metadata provider =
+let http_protocol_metadata ?declarations provider =
   match provider.Runtime_schema.transport with
   | Cli _ -> Error "An HTTP connection is required"
   | Http base_url ->
-    let declarations = Declarations.current () in
+    let declarations =
+      match declarations with Some selected -> selected | None -> Declarations.current ()
+    in
     (match catalog_declaration declarations provider with
      | Error refusal -> Error (catalog_row_refusal_text provider refusal)
      | Ok declaration ->

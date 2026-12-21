@@ -23,9 +23,12 @@ val is_auth_header_key : string -> bool
     from its deployment block (#37435), in declared order. *)
 val dropped_capability_key_names : Runtime_schema.model_capabilities -> string list
 
-val http_protocol_metadata : Runtime_schema.provider ->
+val http_protocol_metadata :
+  ?declarations:Llm_provider.Catalog_snapshot.t -> Runtime_schema.provider ->
   ((Llm_provider.Provider_config.provider_kind * string), string) result
-(** Resolve the actual HTTP kind and request path without a model or credential. *)
+(** Resolve the HTTP kind and request path without a model or credential.
+    Supplying [declarations] keeps a multi-step selection on one snapshot.
+    Otherwise the current publication is used. *)
 
 val http_model_declares_tools : Runtime_schema.provider -> Runtime_schema.model_spec -> (bool, string) result
 (** Whether [spec] on HTTP [provider] resolves [supports_tools = true] through

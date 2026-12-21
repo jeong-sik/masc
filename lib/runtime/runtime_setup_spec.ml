@@ -19,7 +19,7 @@ type transport =
   | Client of {command:string; oauth:string option; account_home:string option}
 type named_origin = Existing_named_provider | New_named_provider
 type named_provider = {id:string; display_name:string; model_key:string; origin:named_origin;
-  reasoning_effort:Llm_provider.Reasoning_effort.t option; wizard_default:bool option}
+  wizard_default:bool option}
 type t = {choice:choice; model:string; context:int; tools:bool; streaming:bool;
   supports_image_input:bool option;
   reasoning_effort:Llm_provider.Reasoning_effort.t option;
@@ -197,7 +197,7 @@ let[@warning "+9"] canonical_spec_of
     @ (match named_provider with
        | Some named -> ["provider_id", `String named.id;
            "model_key", `String named.model_key;
-           "reasoning_effort", (match named.reasoning_effort with None -> `Null
+           "reasoning_effort", (match reasoning_effort with None -> `Null
              | Some effort -> `String (Llm_provider.Reasoning_effort.to_string effort))]
        | None ->
            (match reasoning_effort with
@@ -252,7 +252,7 @@ let of_json ?home_dir = function
       let* wizard_default = match List.assoc_opt "wizard_default" fields with
         | None -> Ok None | Some (`Bool value) -> Ok (Some value)
         | Some _ -> invalid "wizard_default" in
-      Ok (Some {id;display_name;model_key;reasoning_effort;wizard_default;
+      Ok (Some {id;display_name;model_key;wizard_default;
         origin=(if declared then Existing_named_provider else New_named_provider)})) in
     let* requested_provider_id = optional fields "existing_provider_id" in
     let* model = required fields "model" in
@@ -417,7 +417,7 @@ let same_selection left right =
     | None, None -> true
     | Some a, Some b ->
       a.id=b.id && a.display_name=b.display_name && a.model_key=b.model_key
-      && a.reasoning_effort=b.reasoning_effort && a.wizard_default=b.wizard_default
+      && a.wizard_default=b.wizard_default
     | None, Some _ | Some _, None -> false
   in
   left.canonical_spec=right.canonical_spec
@@ -575,11 +575,9 @@ let render ?include_provider ?wizard_default spec =
     | Some (File_reference path) -> table [Runtime_toml_namespace.(key Providers);provider;"credentials"] ["type",`String "file";"path",`String path]
     | Some (Env_reference name) -> table [Runtime_toml_namespace.(key Providers);provider;"credentials"] ["type",`String "env";"key",`String name]
     | None -> "") in
-  let effective_effort = match spec.named_provider with
-    | Some {reasoning_effort = Some _ as effort; _} -> effort
-    | None | Some {reasoning_effort = None; _} -> spec.reasoning_effort in
-  let reasoning = match effective_effort with
-    | Some effort -> ["thinking-support",`Bool true;
+  let reasoning = match spec.reasoning_effort with
+    | Some effort ->
+      [ "thinking-support", `Bool (not (Llm_provider.Reasoning_effort.equal effort None_));
         "reasoning-effort",`String (Llm_provider.Reasoning_effort.to_string effort)]
     | None -> [] in
   let model_fields = ["api-name",`String spec.model;"tools-support",`Bool spec.tools;"streaming",`Bool spec.streaming]
@@ -601,7 +599,7 @@ let render ?include_provider ?wizard_default spec =
 let matches_existing_selection spec (config:Runtime_schema.config) =
   match spec.named_provider with
   | None -> true
-  | Some named ->
+  | Some _ ->
     let runtime_id = (render spec).runtime_id in
     (match List.find_opt (fun (binding:Runtime_schema.binding) ->
         Runtime_schema.binding_key binding=runtime_id) config.bindings with
@@ -661,8 +659,8 @@ let matches_existing_selection spec (config:Runtime_schema.config) =
           && model.streaming=spec.streaming
           (* An unspecified operator setting reuses the saved value rather
              than refusing the match, as the interface documents. *)
-          && (named.reasoning_effort=None
-              || Runtime_binding_effort.declared binding model = named.reasoning_effort)
+          && (spec.reasoning_effort=None
+              || Runtime_binding_effort.declared binding model = spec.reasoning_effort)
           && matches_image_input))
 let render_json value = `Assoc ["runtime_id",`String value.runtime_id;"runtime_toml",`String value.runtime_toml]
 

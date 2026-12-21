@@ -21,7 +21,7 @@ let matches_http (provider : Runtime_schema.provider)
   if (not provider.enabled) || not (Runtime_setup_credentials.accepts_api_key provider)
   then false
   else (
-    match Runtime_adapter.http_protocol_metadata provider with
+    match Runtime_adapter.http_protocol_metadata ~declarations:binding.declarations provider with
     | Error _ -> false
     | Ok (configured_kind, configured_path) ->
       let endpoint =
@@ -81,9 +81,7 @@ let default_effort declarations id (entry : Catalog.model_entry) =
   | (_, Some effort) :: rest, Some accepted
     when List.for_all (fun (_, value) -> Option.equal Effort.equal value (Some effort)) rest
          && List.mem (Effort.to_string effort) accepted ->
-    if Effort.equal effort None_
-       && entry.thinking_control_format = Some Llm_provider.Capability_vocab.Reasoning_effort_default_on
-    then None else Some effort
+    Some effort
   | [], _ | _ :: _, _ -> None
 ;;
 

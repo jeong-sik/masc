@@ -227,6 +227,7 @@ let with_usage =
 usage_interval_seconds = 60
 usage_buffer_records = 50000
 usage_buffer_bytes = 67108864
+usage_client_max_bytes = 256
 usage_timeout_seconds = 10
 |}
 ;;

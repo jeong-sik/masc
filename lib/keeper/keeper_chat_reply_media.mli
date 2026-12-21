@@ -2,25 +2,27 @@
     Inbound files, user uploads and tool captures require a separate,
     authorized post. Loading never fetches an external URL. *)
 
-type item =
-  { dedup_key : string
-  ; filename : string
+type pending
+(** An authorized local file. Its name and title have not yet been masked. *)
+
+type item = private
+  { filename : string
   ; title : string option
   ; content_type : string
-  ; bytes : string
-  }
+  ; bytes : string }
 
 type batch
 type limit = File_count | Total_bytes
 val empty : batch
+val add : ?max_files:int -> batch -> pending -> (batch, limit) result
 val count : batch -> int
-val add : ?max_files:int -> batch -> item -> (batch, limit) result
-val items : batch -> item list
-(** Ordered by first appearance. Repeated content can add a missing title.
+val items : base_path:string -> keeper_name:string -> batch -> item list
+(** Apply the Keeper's current masking policy once per batch at settlement.
+    Ordered by first appearance. Repeated content can add a missing title.
     [add] enforces the total-byte limit before retaining, plus a file
     count when [max_files] is supplied for a single remote request. *)
 
-type resolution = Ready of item | Excluded | Unavailable of string
+type resolution = Ready of pending | Excluded | Unavailable of string
 (** An [Excluded] file is private and never announced. An [Unavailable]
     file must be accounted for if its attempt settles. *)
 

@@ -1216,6 +1216,28 @@ let test_group_table_receipt () =
 ;;
 
 
+let test_labels_use_the_policy_at_settlement () =
+  let open Masc in
+  let module M = Keeper_chat_reply_media in
+  with_saved_media @@ fun ~base_path ~store:_ ~save ->
+  let value = "pearl-fixture" and keeper_name = "atlas" in
+  let id = save Model_generated ("late-" ^ value ^ ".txt") "text/plain" "report" in
+  let batch =
+    match M.reply_attachment ~batch:M.empty ~base_path ~keeper_name
+            ~title:(Some ("caption " ^ value)) id with
+    | M.Ready file -> M.add M.empty file |> Result.get_ok
+    | Excluded | Unavailable _ -> fail "the model-generated file should be admitted"
+  in
+  check (result unit string) "masking changed while the stream was open" (Ok ())
+    (Keeper_secret_projection.set_env_entry ~base_path ~keeper_name
+       ~scope:Keeper_secret ~name:"REPORT_CODE" ~value);
+  match M.items ~base_path ~keeper_name batch with
+  | [file] ->
+    check string "name at settlement" "late-[REDACTED].txt" file.filename;
+    check (option string) "caption at settlement" (Some "caption [REDACTED]") file.title
+  | _ -> fail "one file should remain"
+;;
+
 let test_generated_labels_and_metadata () =
   let module E = Masc.Keeper_chat_events in
   let module Rest = Discord_rest_client in
@@ -2283,6 +2305,8 @@ let () =
         ; test_case "settled chart uploads exactly once" `Quick test_chart_delivery_uses_the_settled_answer
         ; test_case "derived embed failure settles with the text receipt" `Quick
             test_final_derived_embed_affects_settlement
+        ; test_case "mask generated labels with the final policy" `Quick
+            test_labels_use_the_policy_at_settlement
         ; test_case "mask generated labels and verify stored metadata" `Quick
             test_generated_labels_and_metadata
         ; test_case "generated files stay scoped to the Keeper" `Quick

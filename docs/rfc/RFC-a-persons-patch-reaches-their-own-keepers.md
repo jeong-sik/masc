@@ -138,8 +138,10 @@ TOML 은 지금 키를 그대로 두고 `owner` 하나를 더한다. 파서가 �
 
 지금 디스크에 있는 패치 파일은 `owner` 가 없으므로 그대로 읽힌다. 옮기는 코드도, 다시 쓰는 일도 없다.
 
-GraphQL `Patch` 의 `operatorAuthority: Boolean!` 은 union `authority` 로 바꾼다.
-`OperatorPatch`, `OwnedPatch { owner, mine }`, `SharedPatch` 셋이다. 부르는 쪽이 고칠 수 있는지는 `editable` 로 준다.
+GraphQL `Patch` 의 `operatorAuthority: Boolean!` 은 interface `authority: PatchbayPatchAuthority!` 로 바꾼다.
+구현 타입은 `PatchbayOperatorPatch`, `PatchbayOwnedPatch { owner, mine }`, `PatchbaySharedPatch` 셋이다.
+부르는 쪽이 고칠 수 있는지는 셋이 같이 가진 `editable` 로 준다. GraphQL 은 필드 없는 object type 을 받지 않아 union 으로 하지 않는다.
+편집기가 보내는 초안은 `owner` 줄이 없다. 초안의 권한은 저장된 같은 id 의 패치에 대어 저장 법칙으로 정한다.
 
 ### 2.2 누가 무엇을 저장하고 지우나
 

@@ -179,25 +179,6 @@ let target_is_openable_here ~(sandbox : Sandbox_target.t) target =
     Redirect_scope.In_command_namespace _ ->
     false
 
-(* A sandbox runner hands back what the container wrote as a string: this
-   process never holds the container's pipe, so it cannot give the child a
-   descriptor. The capture happens either way, so writing it out here costs
-   nothing over returning it -- and the bytes stop travelling back to the
-   caller, which is the point of redirecting them. *)
-let deliver_capture destination text =
-  match destination with
-  | Process_eio.Captured -> Ok text
-  | Process_eio.Written_to { path; append } ->
-    (try
-       let flags =
-         [ Open_wronly; Open_creat; (if append then Open_append else Open_trunc) ]
-       in
-       let oc = open_out_gen flags 0o644 path in
-       Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc text);
-       Ok ""
-     with
-     | Sys_error message -> Error (Printf.sprintf "cannot write %s: %s" path message))
-
 let unresolved_target_message ~sandbox target =
   let path = Path_scope.raw (Redirect_scope.target_as_written target) in
   match sandbox with
@@ -287,10 +268,11 @@ let redirect_target_output plan attachments outcome =
   then apply_redirect_plan plan result
   else
     match
-      deliver_capture attachments.stdout_to result.stdout,
-      deliver_capture attachments.stderr_to result.stderr
+      Exec_output_redirect.deliver
+        ~stdout_to:attachments.stdout_to ~stderr_to:attachments.stderr_to
+        ~stdout:result.stdout ~stderr:result.stderr ~output_files:result.output_files
     with
-    | Error message, _ | _, Error message ->
+    | Error message ->
       if not (timed_out result.status) then unsupported_redirect_result message
       else
         (* A redirected stream may already have reached its file. Its
@@ -305,8 +287,8 @@ let redirect_target_output plan attachments outcome =
           if visible.stderr = "" then message else visible.stderr ^ "\n" ^ message
         in
         { visible with stderr }
-    | Ok stdout, Ok stderr ->
-      apply_redirect_plan plan { result with output_files = None; stdout; stderr }
+    | Ok (stdout, stderr, output_files) ->
+      apply_redirect_plan plan { result with output_files; stdout; stderr }
 ;;
 
 (* Stream completed substitutions before their parent can write. Only

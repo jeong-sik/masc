@@ -4,6 +4,10 @@
 
 type source =
   | Complete_file of { path : string; byte_length : int }
+  | Redirected_file of { path : string; byte_length : int }
+      (** The complete capture was delivered to a separate destination.
+          [path] still identifies the private source for release. There
+          are no bytes left to publish from this stream. *)
   | Incomplete_file of { path : string; byte_length : int }
   | Capture_failed of { path : string option; message : string; limit_exceeded : bool }
 
@@ -20,6 +24,22 @@ val with_capture :
     [Capture_failed] and never prevent [f] from running or the pipe draining.
     Limits must be nonnegative; the default leaves a stream unbounded.
     The caller must eventually publish or remove the returned files. *)
+
+module Checked_file : sig
+  type t
+
+  val with_open : ?expected_bytes:int -> string -> (t -> 'a) -> 'a
+  (** Open a regular file once and check the optional EOF count. The
+      descriptor is valid only inside the callback. This and {!copy} are
+      synchronous operations for a blocking I/O worker. *)
+
+  val aliases : t -> Unix.file_descr -> bool
+  (** Compare device and inode on the two open descriptors. *)
+
+  val copy : t -> (string -> unit) -> unit
+  (** Emit the original extent once in bounded chunks. A short read,
+      a change in size, or a change in file metadata raises [Sys_error]. *)
+end
 
 type stdout_error =
   | Stdout_incomplete

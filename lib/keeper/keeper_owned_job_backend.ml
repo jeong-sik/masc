@@ -733,7 +733,7 @@ let shared_presence_inventory (route : Presence_route.t) =
              completed_files := (path,contents.snapshot) :: !completed_files;
              Ok contents.content
          | Some _ | None -> Error (Response_rejected {operation;detail="complete inventory capture changed or disappeared"}))
-    | Incomplete_file _ | Capture_failed _ ->
+    | Redirected_file _ | Incomplete_file _ | Capture_failed _ ->
         Error (Response_rejected {operation;detail="inventory capture did not establish complete pipe EOF"}) in
   let* stdout = complete files.stdout in
   let* _ = complete files.stderr in
@@ -948,6 +948,8 @@ let capture_directory_unchanged prepared expected =
 
 let complete_log_file ~stream = function
   | Process_output_capture.Complete_file {path; byte_length} -> Ok (path, byte_length)
+  | Redirected_file {path; _} ->
+    Error (Log_capture_failed {stream; path=Some path; detail="log stream was redirected"})
   | Incomplete_file {path; byte_length} -> Error (Log_capture_incomplete {stream; path; byte_length})
   | Capture_failed {path; message; _} -> Error (Log_capture_failed {stream; path; detail=message})
 

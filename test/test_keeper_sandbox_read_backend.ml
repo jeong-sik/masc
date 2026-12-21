@@ -3539,7 +3539,7 @@ let test_container_recovery ~after ~status submission () =
           runtime ~cwd:host_root ~command_argv:["commit"] in
       let read = function
         | Process_output_capture.Complete_file {path;_} -> read_file path
-        | Incomplete_file _ | Capture_failed _ -> Alcotest.fail "capture incomplete" in
+        | Redirected_file _ | Incomplete_file _ | Capture_failed _ -> Alcotest.fail "capture incomplete" in
       let observed = Result.map (fun (exit, out, err, files) ->
         let files : Process_output_capture.files = Option.get files in
         Alcotest.(check string) "original file stdout" "delivered\n" (read files.stdout);

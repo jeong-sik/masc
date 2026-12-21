@@ -1644,7 +1644,7 @@ let with_uninitialized_eio_only_fixture run =
           check int (name ^ " capture remains empty") 0 (Unix.stat path).st_size
         | Process_output_capture.Capture_failed _
         | Process_output_capture.Complete_file _
-        | Process_output_capture.Incomplete_file _ ->
+        | Process_output_capture.Redirected_file _ | Process_output_capture.Incomplete_file _ ->
           fail (name ^ " was not marked unavailable without output")
       in
       check_unavailable "stdout" files.stdout;

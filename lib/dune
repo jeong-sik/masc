@@ -341,6 +341,7 @@
   masc_cancel_safe
   masc.keeper_tool_call_index
   masc_process
+  fresh_file_write
   masc.masc_exec
   masc.masc_exec_command_gate
   exec_ssh_protocol

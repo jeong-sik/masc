@@ -1,5 +1,6 @@
 type source =
   | Complete_file of { path : string; byte_length : int }
+  | Redirected_file of { path : string; byte_length : int }
   | Incomplete_file of { path : string; byte_length : int }
   | Capture_failed of { path : string option; message : string; limit_exceeded : bool }
 
@@ -139,7 +140,7 @@ let unavailable_named t ~message =
       close_state ~complete:false state;
       match source_of_state state with
       | Capture_failed _ -> ()
-      | Complete_file { path; _ } | Incomplete_file { path; _ } ->
+      | Complete_file { path; _ } | Redirected_file { path; _ } | Incomplete_file { path; _ } ->
         state := Closed (Capture_failed { path = Some path; message; limit_exceeded = false })
     in
     invalidate t.stdout;
@@ -152,6 +153,54 @@ let close t =
 
 let files t : files =
   { stdout = source_of_state t.stdout; stderr = source_of_state t.stderr }
+
+module Checked_file = struct
+  type t = { channel : in_channel; before : Unix.stats }
+
+  let with_open ?expected_bytes path use =
+    let fd = Unix.openfile path [ Unix.O_RDONLY; Unix.O_NONBLOCK; Unix.O_CLOEXEC ] 0 in
+    let channel =
+      match Unix.in_channel_of_descr fd with
+      | channel -> channel
+      | exception exn ->
+        let backtrace = Printexc.get_raw_backtrace () in
+        (try Unix.close fd with Unix.Unix_error _ -> ());
+        Printexc.raise_with_backtrace exn backtrace
+    in
+    Fun.protect ~finally:(fun () -> close_in_noerr channel) (fun () ->
+      let before = Unix.fstat fd in
+      if before.st_kind <> Unix.S_REG then
+        raise (Sys_error "captured output is not a regular file");
+      (match expected_bytes with
+       | Some expected when expected <> before.st_size ->
+         raise (Sys_error "captured output size differs from its EOF receipt")
+       | Some _ | None -> ());
+      let result = use { channel; before } in
+      close_in channel;
+      result)
+  ;;
+
+  let same_file before after =
+    before.Unix.st_dev = after.Unix.st_dev && before.st_ino = after.st_ino
+  ;;
+
+  let aliases t fd = same_file t.before (Unix.fstat fd)
+
+  let copy { channel; before } emit =
+    let rec loop remaining =
+      if remaining > 0 then (
+        let length = min Sys.io_buffer_size remaining in
+        emit (really_input_string channel length);
+        loop (remaining - length))
+    in
+    (try loop before.st_size with
+     | End_of_file -> raise (Sys_error "captured output ended before its EOF receipt"));
+    let after = Unix.fstat (Unix.descr_of_in_channel channel) in
+    if not (same_file before after) || before.st_size <> after.st_size
+       || before.st_mtime <> after.st_mtime || before.st_ctime <> after.st_ctime
+    then raise (Sys_error "captured output changed while copying")
+  ;;
+end
 
 type stdout_error =
   | Stdout_incomplete

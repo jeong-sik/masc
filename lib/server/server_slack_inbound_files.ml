@@ -155,7 +155,8 @@ let reading_of_declared = function
 (* Slack's own error code, never a response body: a failed request can
    answer with a whole web page. *)
 let request_error = function
-  | Slack_rest_client.Network detail -> "network: " ^ detail
+  | Slack_rest_client.Network failure ->
+    "network: " ^ Masc_http_client.failure_to_string failure
   | Slack_rest_client.Http_status { code; body = _ } -> Printf.sprintf "http %d" code
   | Slack_rest_client.Slack_api { error; _ } -> "slack api: " ^ error
   | Slack_rest_client.Other detail -> detail

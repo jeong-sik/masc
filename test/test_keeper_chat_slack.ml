@@ -732,7 +732,9 @@ let test_unproven_slack_failures_stay_unknown () =
   check disposition_testable "network"
     unknown
     (Masc.Keeper_chat_slack.effect_disposition
-       (Masc.Keeper_chat_slack.Network "connection reset"));
+       (Masc.Keeper_chat_slack.Network
+          (Masc_http_client.Request_failed
+             (Masc_http_client.Pool.Exchange_failed "connection reset"))));
   check disposition_testable "http status"
     unknown
     (Masc.Keeper_chat_slack.effect_disposition

@@ -85,7 +85,10 @@ let a_failed_lookup_is_a_retryable_refusal () =
   let failing =
     Slack_user_directory.create
       ~success_ttl_sec:3600.0 ~failure_ttl_sec:300.0
-      ~fetch:(fun ~user_id:_ -> Error (Slack_rest_client.Network "connection reset"))
+      ~fetch:(fun ~user_id:_ -> Error
+          (Slack_rest_client.Network
+             (Masc_http_client.Request_failed
+                (Masc_http_client.Pool.Exchange_failed "connection reset"))))
       ~now:(fun () -> 0.0) ()
   in
   match rig.resolve (Some failing) (no_workspace ~user_id:linked ~ts:"1710000000.000407") with

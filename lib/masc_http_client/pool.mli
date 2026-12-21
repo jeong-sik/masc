@@ -125,14 +125,18 @@ type invalid_request =
     holds, so a caller can say once what happened without parsing text. *)
 type request_error =
   | Connect_failed of { origin : origin; failure : connect_failure; retry : retry }
-      (** This request tried to connect and [failure] is why it did not. *)
+      (** This request tried to connect and [failure] is why it did not. No
+          byte of the request was written: the request goes out only on a
+          client that connected, TLS included. *)
   | Connect_held_back of
       { origin : origin; failure : connect_failure; retry_in_seconds : float }
       (** An earlier request to [origin] failed with [failure]; this one
           opened no socket and the origin is refused for
           [retry_in_seconds] more. *)
   | Timed_out of { after_seconds : float }
-      (** The request window passed before any response finished. *)
+      (** The request window passed before any response finished. The
+          window covers the connect as well, so the request may or may not
+          have been written. *)
   | Idle_timed_out of { after_seconds : float }
       (** A streamed response body produced no chunk for [after_seconds]. *)
   | Body_limit_exceeded of { status : int; limit : int }

@@ -32,14 +32,9 @@ let compose ~base_path ~keeper (address : D.address) raw =
 
 let slack_failure (error : Slack_rest_client.error) =
   let detail = Format.asprintf "%a" Slack_rest_client.pp_error error in
-  match error with
-  (* Slack answers 429 before it runs the method. *)
-  | Http_status { code; _ } when code = Slack_rest_client.http_too_many_requests ->
-    Runner.Not_applied detail
-  | Network _ | Http_status _ | Slack_api _ | Other _ ->
-    match Keeper_chat_slack.effect_disposition error with
-    | Proven_pre_effect -> Runner.Not_applied detail
-    | Proven_post_effect | Effect_outcome_unknown -> Runner.Unconfirmed detail
+  match Keeper_chat_slack.effect_disposition error with
+  | Proven_pre_effect -> Runner.Not_applied detail
+  | Proven_post_effect | Effect_outcome_unknown -> Runner.Unconfirmed detail
 ;;
 
 let discord_failure (error : Discord.send_error) =

@@ -2,7 +2,7 @@
    auth.test, users.info, files.info, conversations.info,
    conversations.history and conversations.replies).
 
-   Thin wrapper over {!Masc_http_client.post_response_sync}, mirroring
+   Thin wrapper over {!Masc_http_client.request}, mirroring
    {!Discord_rest_client}. Slack uses a bot token ([xoxb-...]) for outbound
    REST, distinct from the app token ([xapp-...]) the Socket Mode client
    ({!Slack_socket_client}) uses for [apps.connections.open].
@@ -14,10 +14,11 @@
 
 type refusal_outcome =
   | Applied_nothing
+  | Refused_request
   | May_have_applied
 
 type error =
-  | Network of string
+  | Network of Masc_http_client.failure
   | Http_status of { code : int; body : string }
   | Slack_api of
       { error : string
@@ -27,16 +28,31 @@ type error =
   | Other of string
 
 let pp_error fmt = function
-  | Network msg -> Format.fprintf fmt "network: %s" msg
+  | Network failure ->
+    Format.fprintf fmt "network: %s" (Masc_http_client.failure_to_string failure)
   | Http_status { code; body } -> Format.fprintf fmt "http %d: %s" code body
   | Slack_api { error; _ } -> Format.fprintf fmt "slack api: %s" error
   | Other msg -> Format.fprintf fmt "other: %s" msg
 
 (* Slack's own rule: of all [ok=false] codes, only these two may leave a call
-   partly applied. Slack's codes are an open set, so this is the one place a
-   code becomes a typed fact. *)
+   partly applied. Of the rest, the codes below say what is wrong is the
+   request's own arguments or encoding, so the same request is refused again
+   whatever the token, the channel or Slack's state; they are taken from the
+   chat.postMessage error table (https://docs.slack.dev/reference/methods/chat.postMessage,
+   read 2026-12-21). Every other code, an unknown one included, refused this
+   time for a cause outside the request. Slack's codes are an open set, so
+   this is the one place a code becomes a typed fact. *)
 let refusal_outcome_of_code = function
   | "fatal_error" | "internal_error" -> May_have_applied
+  | "agent_prompt_display_not_allowed" | "attachment_payload_limit_exceeded"
+  | "cannot_reply_to_message" | "invalid_arg_name" | "invalid_arguments"
+  | "invalid_array_arg" | "invalid_blocks" | "invalid_blocks_format"
+  | "invalid_charset" | "invalid_form_data" | "invalid_metadata_format"
+  | "invalid_metadata_schema" | "invalid_post_type" | "markdown_text_conflict"
+  | "metadata_too_large" | "missing_argument" | "missing_post_type"
+  | "msg_blocks_too_long" | "no_text" | "too_many_attachments"
+  | "too_many_contact_cards" ->
+    Refused_request
   | _ -> Applied_nothing
 
 (* Slack's sentences add to its code and never replace it, so an answer
@@ -60,7 +76,7 @@ let refusal_of_answer json =
   | Some code -> refusal_of_code ~messages:(response_messages json) code
   | None -> Other "ok=false without an error code"
 
-(* Default outbound-request timeout. [Masc_http_client.post_response_sync] applies a
+(* Default outbound-request timeout. [Masc_http_client.request] applies a
    deadline only when a clock {b and} [timeout_sec > 0.0] are both supplied, so
    this default takes effect once a caller threads [~clock] (the in-process
    gateway does); clock-less callers keep the prior unbounded behavior. The
@@ -93,6 +109,24 @@ let parse_json_safe s = Gate_rest_json.parse ~context:"slack_rest_client" s
    call's. *)
 
 let http_too_many_requests = 429
+
+type send_effect =
+  | Not_sent
+  | Maybe_sent
+  | Refused of { code : string }
+
+let send_effect = function
+  | Network failure ->
+    (match Masc_http_client.reach_of_failure failure with
+     | Masc_http_client.Not_sent -> Not_sent
+     | Masc_http_client.Maybe_sent -> Maybe_sent)
+  | Http_status { code; body = _ } ->
+    (* Slack answers 429 before it runs the method. *)
+    if code = http_too_many_requests then Not_sent else Maybe_sent
+  | Slack_api { outcome = Applied_nothing; _ } -> Not_sent
+  | Slack_api { outcome = Refused_request; error = code; messages = _ } -> Refused { code }
+  | Slack_api { outcome = May_have_applied; _ } -> Maybe_sent
+  | Other _ -> Maybe_sent
 
 (* Retry-After holds whole seconds. *)
 let retry_after_sec headers =
@@ -147,8 +181,8 @@ let send ?clock ~wait ~timeout_sec (url, headers, body) =
             { now = (fun () -> Eio.Time.now clock); sleep = Eio.Time.sleep clock })
          clock)
     (fun ~timeout_sec ->
-       Masc_http_client.post_response_sync ?clock ~timeout_sec ~url ~headers ~body ())
-  |> Result.map_error (fun message -> Network message)
+       Masc_http_client.request ?clock ~timeout_sec ~method_:`POST ~url ~headers ~body ())
+  |> Result.map_error (fun failure -> Network failure)
 ;;
 
 (* Every method below waits once; a parse reads Slack's answer. *)
@@ -954,7 +988,7 @@ let parse_reaction_response ~already ~changed ~unchanged
        | (Some false | None), Some error ->
          (match refusal_outcome_of_code error with
           | May_have_applied -> Error (Server_error { error })
-          | Applied_nothing ->
+          | Applied_nothing | Refused_request ->
             Error (Rejected { error; messages = response_messages json }))
        | (Some false | None), None -> Error (Transport (Other "ok=false without an error code")))
 
@@ -1241,8 +1275,14 @@ let download_private_file ?clock ?(timeout_sec = default_http_timeout_sec)
           match clock, deadline with
           | Some c, Some dl ->
             let remaining = dl -. Eio.Time.now c in
+            (* The download's own deadline, across redirects: the next hop
+               is not sent. *)
             if remaining <= 0.0 then
-              Error (Network "Slack file download deadline exceeded")
+              Error
+                (Other
+                   (Printf.sprintf
+                      "the Slack file download deadline of %gs passed before the next request"
+                      timeout_sec))
             else Ok remaining
           | Some _, None | None, (Some _ | None) -> Ok timeout_sec
         in
@@ -1250,11 +1290,11 @@ let download_private_file ?clock ?(timeout_sec = default_http_timeout_sec)
         | Error _ as err -> err
         | Ok hop_timeout_sec ->
           (match
-             Masc_http_client.get_response_sync ?clock ~timeout_sec:hop_timeout_sec
-               ~max_body_bytes:max_bytes ~url:current_url
+             Masc_http_client.request ?clock ~timeout_sec:hop_timeout_sec
+               ~max_body_bytes:max_bytes ~method_:`GET ~url:current_url
                ~headers:(auth_headers ~token) ()
            with
-           | Error msg -> Error (Network msg)
+           | Error failure -> Error (Network failure)
            | Ok response ->
              if is_redirect_status response.status then
                if remaining_redirects <= 0 then

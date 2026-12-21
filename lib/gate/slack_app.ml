@@ -23,7 +23,7 @@ type slack_call_error =
   | Malformed_response of string
 
 let call_error_of_rest : Slack_rest_client.error -> slack_call_error = function
-  | Network detail -> Network detail
+  | Network failure -> Network (Masc_http_client.failure_to_string failure)
   | Http_status { code; body = _ } when code = Slack_rest_client.http_too_many_requests ->
     Rate_limited
   | Http_status { code; body = _ } when code >= 500 && code <= 599 -> Server_error code

@@ -43,6 +43,18 @@ type failure =
 val failure_to_string : failure -> string
 (** The text the string helpers below return. *)
 
+(** Whether a failed request may have reached its server. *)
+type reach =
+  | Not_sent
+      (** No byte of the request was written: no pool, a request the pool
+          refused, or a connect that failed or was held back. Sending it
+          again cannot apply it twice. *)
+  | Maybe_sent
+      (** The request may have been written and acted on: its window passed,
+          or the exchange failed after the connect. *)
+
+val reach_of_failure : failure -> reach
+
 val request :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->

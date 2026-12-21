@@ -188,7 +188,8 @@ let test_opening_call_errors_decide_a_retry () =
   let decoded error = A.call_error_of_rest error in
   let retries error = A.retryable (decoded error) in
   let slack name = R.refusal_of_code name in
-  check bool "a network failure retries" true (retries (R.Network "reset"));
+  check bool "a network failure retries" true (retries
+       (R.Network (Masc_http_client.Request_failed (Masc_http_client.Pool.Exchange_failed "reset"))));
   check bool "HTTP 429 retries" true
     (decoded (R.Http_status { code = 429; body = "" }) = A.Rate_limited
      && retries (R.Http_status { code = 429; body = "" }));
@@ -976,6 +977,40 @@ let status_of = function
   | Ok (response : Masc_http_client.response) -> response.status
   | Error message -> failf "transport failed: %s" message
 
+(* What a failed send proved decides whether it may go again: a request
+   that never left is not sent, one Slack refuses for its own content is
+   refused with Slack's code, and anything after the request may have left
+   is maybe sent. *)
+let test_a_failed_send_says_whether_it_left () =
+  let effect_name = function
+    | R.Not_sent -> "not sent"
+    | R.Maybe_sent -> "maybe sent"
+    | R.Refused { code } -> "refused " ^ code
+  in
+  let origin = { Masc_http_client.Pool.scheme = "https"; host = "slack.com"; port = 443 } in
+  let pool failure = R.Network (Masc_http_client.Request_failed failure) in
+  List.iter
+    (fun (label, error, expected) ->
+       check string label expected (effect_name (R.send_effect error)))
+    [ ( "a connect that timed out"
+      , pool
+          (Masc_http_client.Pool.Connect_failed
+             { origin; failure = Establishment_timeout; retry = Retry_unblocked })
+      , "not sent" )
+    ; "a request window that ran out", pool (Masc_http_client.Pool.Timed_out { after_seconds = 5. }), "maybe sent"
+    ; "a reset exchange", pool (Masc_http_client.Pool.Exchange_failed "reset"), "maybe sent"
+    ; "HTTP 429", R.Http_status { code = 429; body = "" }, "not sent"
+    ; "HTTP 503", R.Http_status { code = 503; body = "" }, "maybe sent"
+    ; "a content code", R.refusal_of_code "no_text", "refused no_text"
+    ; "a blocks code", R.refusal_of_code "msg_blocks_too_long", "refused msg_blocks_too_long"
+    ; "a token code", R.refusal_of_code "invalid_auth", "not sent"
+    ; "a channel code", R.refusal_of_code "channel_not_found", "not sent"
+    ; "a code Slack has not listed", R.refusal_of_code "a_future_code", "not sent"
+    ; "an internal error", R.refusal_of_code "internal_error", "maybe sent"
+    ; "an unread answer", R.Other "unreadable", "maybe sent"
+    ]
+;;
+
 let test_a_rate_limit_that_fits_waits_once () =
   let waits, pause, tick = clock ~post_takes:1.0 in
   let asked, post =
@@ -1127,6 +1162,11 @@ let () =
             test_parse_users_info_blank_names_are_absent;
           test_case "failures are typed" `Quick
             test_parse_users_info_failures_are_typed;
+        ] );
+      ( "send_effect",
+        [
+          test_case "a failed send says whether it left" `Quick
+            test_a_failed_send_says_whether_it_left;
         ] );
       ( "rate_limit",
         [

@@ -65,6 +65,20 @@ let failure_to_string = function
      Server_runtime_bootstrap.create_server_state)."
   | Request_failed error -> Pool.request_error_to_string error
 
+type reach =
+  | Not_sent
+  | Maybe_sent
+
+let reach_of_failure = function
+  | Pool_unavailable -> Not_sent
+  | Request_failed
+      (Pool.Connect_failed _ | Pool.Connect_held_back _ | Pool.Invalid_request _) ->
+    Not_sent
+  | Request_failed
+      ( Pool.Timed_out _ | Pool.Idle_timed_out _ | Pool.Body_limit_exceeded _
+      | Pool.Exchange_failed _ ) ->
+    Maybe_sent
+
 (* Registry of all created pools, for metrics aggregation.
    Stdlib.Mutex protected because writes (pool creation) and reads
    (metrics snapshots) happen on different domains.  This mutex is

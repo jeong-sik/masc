@@ -974,7 +974,10 @@ let test_an_opening_call_retries_only_what_may_pass () =
   (match
      Server_slack_open_call.until_settled ~what:"auth.test" ~waits ~sleep
        ~call:(answers
-                [ Error (Slack_rest_client.Network "reset")
+                [ Error
+                    (Slack_rest_client.Network
+                       (Masc_http_client.Request_failed
+                          (Masc_http_client.Pool.Exchange_failed "reset")))
                 ; Error (Slack_rest_client.refusal_of_code "ratelimited")
                 ; Ok "U0BOT" ])
    with

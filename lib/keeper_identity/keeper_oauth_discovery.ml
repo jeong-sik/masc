@@ -116,20 +116,10 @@ type ask_outcome =
 type ask = url:string -> ask_outcome
 
 let ask_outcome_of_failure (failure : Masc_http_client.failure) : ask_outcome =
-  match failure with
-  | Masc_http_client.Pool_unavailable ->
+  match Masc_http_client.reach_of_failure failure with
+  | Masc_http_client.Not_sent ->
     Origin_unreachable (Masc_http_client.failure_to_string failure)
-  | Masc_http_client.Request_failed err ->
-    (match err with
-     | Masc_http_client.Pool.Connect_failed _
-     | Masc_http_client.Pool.Connect_held_back _
-     | Masc_http_client.Pool.Invalid_request _ ->
-       Origin_unreachable (Masc_http_client.failure_to_string failure)
-     | Masc_http_client.Pool.Timed_out _
-     | Masc_http_client.Pool.Idle_timed_out _
-     | Masc_http_client.Pool.Body_limit_exceeded _
-     | Masc_http_client.Pool.Exchange_failed _ ->
-       Unanswered)
+  | Masc_http_client.Maybe_sent -> Unanswered
 
 let http_ask ?user_agent ~clock ~timeout_sec () : ask =
   let headers = discovery_headers user_agent in

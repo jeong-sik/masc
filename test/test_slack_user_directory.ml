@@ -71,7 +71,7 @@ let test_failure_is_cached_on_its_own_ttl () =
    remembers must not drop the event Slack sends again. *)
 let test_user_info_shares_names_and_asks_again_after_a_failure () =
   let now_ref = ref 1000.0 in
-  let answers = ref [ Error (R.Network "timeout"); Ok (info ~display_name:"Vincent" "U1") ] in
+  let answers = ref [ Error (R.Network (Masc_http_client.Request_failed (Masc_http_client.Pool.Timed_out { after_seconds = 5. }))); Ok (info ~display_name:"Vincent" "U1") ] in
   let t =
     D.create ~success_ttl_sec ~failure_ttl_sec
       ~fetch:(fun ~user_id:_ ->

@@ -28,7 +28,7 @@ type session_status = Slack_chat_stream.session_status =
   | Session_closed
 
 type error = Slack_rest_client.error =
-  | Network of string
+  | Network of Masc_http_client.failure
   | Http_status of { code : int; body : string }
   | Slack_api of
       { error : string
@@ -52,11 +52,13 @@ val keeper_reason : error -> string
 
 val effect_disposition : error -> Tool_result.failure_effect_disposition
 (** [effect_disposition error] states what the Slack transport proves about
-    the requested send. A [Slack_api] refusal whose outcome is
-    [Applied_nothing] is a request Slack fully received and declined to act
-    on, so it is {!Tool_result.Proven_pre_effect} and stays correctable inside
-    the provider turn. [May_have_applied] ([fatal_error], [internal_error]),
-    a network failure, a non-2xx status and an unreadable answer are
+    the requested send, by {!Slack_rest_client.send_effect}. A request that
+    never left (a connect that failed or was held back), an HTTP 429, and a
+    [Slack_api] refusal that applied nothing are
+    {!Tool_result.Proven_pre_effect}: the send stays correctable inside the
+    provider turn. [May_have_applied] ([fatal_error], [internal_error]), a
+    timeout or an exchange that failed after the connect, any other non-2xx
+    status and an unreadable answer are
     {!Tool_result.Effect_outcome_unknown}. *)
 
 val send_message_with_blocks :

@@ -1,6 +1,6 @@
 (** Slack_rest_client — outbound Slack Web API.
 
-    Thin wrapper over {!Masc_http_client.post_response_sync}, mirroring
+    Thin wrapper over {!Masc_http_client.request}, mirroring
     {!Discord_rest_client}. The bot token ([xoxb-...]) for outbound REST is
     distinct from the app token ([xapp-...]) the inbound Socket Mode client
     ({!Slack_socket_client}) uses for [apps.connections.open].
@@ -12,14 +12,20 @@
 (** What an [ok=false] answer says about the call. *)
 type refusal_outcome =
   | Applied_nothing
-      (** Every [ok=false] code but two: Slack applied none of the call, so it
-          can be corrected and sent again. *)
+      (** Slack applied none of the call, for a cause outside the request
+          itself: a token, a scope, a channel, a limit or Slack's own state.
+          The same call may be taken later. Unknown codes are here. *)
+  | Refused_request
+      (** Slack applied none of the call and refuses its own arguments or
+          encoding, such as [no_text] or [invalid_blocks]: the same call is
+          refused again. *)
   | May_have_applied
       (** [fatal_error] or [internal_error]: Slack says part of the call may
           have been applied, so sending it again may repeat it. *)
 
 type error =
-  | Network of string
+  | Network of Masc_http_client.failure
+      (** No answer from Slack; the case says whether the request left. *)
   | Http_status of { code : int; body : string }
   | Slack_api of
       { error : string  (** Slack's [error] code. *)
@@ -35,6 +41,21 @@ val pp_error : Format.formatter -> error -> unit
 
 val refusal_outcome_of_code : string -> refusal_outcome
 (** The one place an [ok=false] code becomes a typed fact. *)
+
+(** What a failed write call did in Slack. *)
+type send_effect =
+  | Not_sent
+      (** Nothing reached Slack, or Slack applied nothing for a cause outside
+          the request: the same call may be sent again, and cannot apply
+          twice. *)
+  | Maybe_sent  (** It may have reached Slack and been applied. *)
+  | Refused  (** Slack applied nothing and refuses the same call again. *)
+
+val send_effect : error -> send_effect
+(** [Network] by {!Masc_http_client.reach_of_failure}; HTTP 429, which Slack
+    answers before it runs a method, is [Not_sent] and any other status
+    [Maybe_sent]; [Slack_api] by its {!refusal_outcome}; [Other], an answer
+    this client could not read, is [Maybe_sent]. *)
 
 val refusal_of_code : ?messages:string list -> string -> error
 (** The [Slack_api] error for one of Slack's codes, with its
@@ -64,8 +85,8 @@ val retry_after_sec : (string * string) list -> float option
 
 val default_http_timeout_sec : float
 (** Default deadline (seconds) for the outbound calls below. Effective only
-    when the caller also threads [~clock] ({!Masc_http_client.post_response_sync}
-    needs both); clock-less callers stay unbounded. *)
+    when the caller also threads [~clock] ({!Masc_http_client.request} needs
+    both); clock-less callers stay unbounded. *)
 
 (** What a call does when Slack answers HTTP 429. Slack applies nothing of a
     call it refused that way (https://docs.slack.dev/apis/web-api/rate-limits),

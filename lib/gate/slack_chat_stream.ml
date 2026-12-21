@@ -98,7 +98,8 @@ let classify_refusal ~retry_after_sec ~messages = function
   | error ->
     (match Slack_rest_client.refusal_outcome_of_code error with
      | Slack_rest_client.May_have_applied -> Server_error { error }
-     | Slack_rest_client.Applied_nothing -> Rejected { error; messages })
+     | Slack_rest_client.Applied_nothing | Slack_rest_client.Refused_request ->
+       Rejected { error; messages })
 
 (* [Ok json] is Slack's [ok=true] answer. *)
 let parse_response (response : Masc_http_client.response) =

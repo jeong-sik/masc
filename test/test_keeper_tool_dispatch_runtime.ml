@@ -908,7 +908,11 @@ let test_slack_thread_read_rest_errors_map_to_codes () =
       check string label expected
         (Tool_args.error_code_to_string
            (Masc.Keeper_slack_thread_read.error_code_of_rest_error error)))
-    [ "network", Rest.Network "dns", "external_service_unavailable"
+    [ ( "network"
+      , Rest.Network
+          (Masc_http_client.Request_failed
+             (Masc_http_client.Pool.Exchange_failed "dns"))
+      , "external_service_unavailable" )
     ; "HTTP 429", Rest.Http_status { code = 429; body = "" }, "rate_limited"
     ; "HTTP 500", Rest.Http_status { code = 500; body = "" }, "external_service_unavailable"
     ; "Slack refusal", Rest.refusal_of_code "not_in_channel", "precondition_failed"

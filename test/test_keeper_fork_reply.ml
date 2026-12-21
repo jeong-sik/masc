@@ -99,8 +99,17 @@ let failures () =
     (slack (Slack_rest_client.Http_status {code=429; body=""}));
   check "Slack refused the post"
     (slack (Slack_rest_client.Slack_api {error="channel_not_found"; messages=[]; outcome=Applied_nothing}));
+  (* 12-21: the connect to Slack timed out, so no byte of the post left. *)
+  let origin = { Masc_http_client.Pool.scheme = "https"; host = "slack.com"; port = 443 } in
+  check "the connect timed out"
+    (slack (Slack_rest_client.Network
+              (Masc_http_client.Request_failed
+                 (Masc_http_client.Pool.Connect_failed
+                    { origin; failure = Establishment_timeout; retry = Retry_unblocked }))));
   List.iter (fun error -> check "Slack may have posted" (not (slack error)))
-    Slack_rest_client.[ Network "timeout"; Http_status {code=502; body=""}; Other "no ts"
+    Slack_rest_client.[ Network (Masc_http_client.Request_failed
+                                   (Masc_http_client.Pool.Timed_out {after_seconds = 30.}))
+                      ; Http_status {code=502; body=""}; Other "no ts"
                       ; Slack_api {error="fatal_error"; messages=[]; outcome=May_have_applied} ];
   let discord error = nothing_posted (Channel.discord_failure error) in
   check "no Discord token" (discord Channel_gate_discord_state.Missing_token);

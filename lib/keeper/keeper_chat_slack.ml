@@ -1,7 +1,7 @@
 (** Keeper_chat_slack — Slack delivery adapter for keeper chat events. *)
 
 type error = Slack_rest_client.error =
-  | Network of string
+  | Network of Masc_http_client.failure
   | Http_status of { code : int; body : string }
   | Slack_api of
       { error : string
@@ -12,7 +12,8 @@ type error = Slack_rest_client.error =
 
 (* One line, code only: log lines and delivery records read this. *)
 let pp_error fmt = function
-  | Network msg -> Format.fprintf fmt "Network: %s" msg
+  | Network failure ->
+    Format.fprintf fmt "Network: %s" (Masc_http_client.failure_to_string failure)
   | Http_status { code; body } ->
       Format.fprintf fmt "HTTP %d: %s" code body
   | Slack_api { error; _ } -> Format.fprintf fmt "Slack API error: %s" error
@@ -26,28 +27,22 @@ let keeper_reason = function
   | Slack_api { messages; outcome; _ } as error ->
     let outcome_line =
       match outcome with
-      | Slack_rest_client.Applied_nothing -> []
+      | Slack_rest_client.Applied_nothing | Slack_rest_client.Refused_request -> []
       | Slack_rest_client.May_have_applied ->
         [ "Slack says part of the call may have been applied." ]
     in
     String.concat "\n" ((Format.asprintf "%a" pp_error error :: messages) @ outcome_line)
   | (Network _ | Http_status _ | Other _) as error -> Format.asprintf "%a" pp_error error
 
-let effect_disposition = function
-  | Slack_api { outcome = Slack_rest_client.May_have_applied; _ } ->
-    Tool_result.Effect_outcome_unknown
-  | Slack_api { outcome = Slack_rest_client.Applied_nothing; _ } ->
-    Tool_result.Proven_pre_effect
-  | Network _ | Http_status _ -> Tool_result.Effect_outcome_unknown
-  | Other _ ->
-    (* [Other] carries two facts the wire type does not separate: a
-       non-JSON response (nothing proven) and [ok=true] with no [ts]
-       (the message was posted). Reporting the weaker
-       [Effect_outcome_unknown] is sound for both — it only ever
-       withholds correction, never permits a retry of a committed send.
-       Separating them belongs with a split of the [Other] constructor in
-       {!Slack_rest_client}. *)
-    Tool_result.Effect_outcome_unknown
+(* [Other] carries two facts the wire type does not separate: a non-JSON
+   response (nothing proven) and [ok=true] with no [ts] (the message was
+   posted). {!Slack_rest_client.send_effect} reads it as [Maybe_sent], which
+   is sound for both: it only withholds correction, never permits a retry of
+   a committed send. *)
+let effect_disposition error =
+  match Slack_rest_client.send_effect error with
+  | Slack_rest_client.Not_sent | Slack_rest_client.Refused -> Tool_result.Proven_pre_effect
+  | Slack_rest_client.Maybe_sent -> Tool_result.Effect_outcome_unknown
 ;;
 
 let slack_message_limit = 4000

@@ -22,7 +22,7 @@ Extraction "patchbay_loop_laws.ml"
   continues
   reached_from
   hold
-  Recipients.admission Recipients.admitted Recipients.awaits Recipients.unowned
+  Recipients.admission Recipients.admitted Recipients.awaits
   Recipients.targets Recipients.assign Recipients.allocate
   Source.combine Source.after
   Recipients.enough Cable.hearing Cable.route Cable.restrict

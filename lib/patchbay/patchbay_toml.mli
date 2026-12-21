@@ -11,12 +11,31 @@ type lane_archetype =
 val parse_lane_archetype : string -> (lane_archetype, string) result
 val lane_archetype_to_string : lane_archetype -> string
 
+(** The person a patch belongs to: the text of an account's user id, as the
+    server writes it in [[patch].owner]. The parser refuses an empty owner; a
+    hand-written owner that names no active person reaches no one. *)
+module Owner : sig
+  type t = private string
+
+  val of_string : string -> t
+  val to_string : t -> string
+  val equal : t -> t -> bool
+end
+
+(** Whose patch it is. [operator_authority = true] reads as
+    [Operator_authority], an [owner] as [Owned], neither as [Shared]; both
+    together are refused. *)
+type authority =
+  | Operator_authority  (** The operator vouched for it. *)
+  | Owned of Owner.t  (** One person's own patch. *)
+  | Shared  (** No owner. *)
+
 type patch_doc = {
   id : string;
   name : string;
   description : string;
   enabled : bool;
-  operator_authority : bool;
+  authority : authority;
   archetype : lane_archetype option;
   cover : string option;
   mounted : Patchbay_first_class.module_addr list;
@@ -32,6 +51,10 @@ type patch_doc = {
           declares any walk is an Operator's ({!needs_operator_authority}). *)
   cables : Patchbay_signal.cable list;
 }
+
+val has_operator_authority : patch_doc -> bool
+(** The patch is an operator's. Only such a patch wires operator parts, opens
+    a Fusion seat or runs a walk; a person's own patch is not one. *)
 
 val validate_patch_id : string -> (string, string) result
 (** Validate a lowercase ASCII slug matching [[a-z0-9]+(-[a-z0-9]+)*] up to 64
@@ -84,40 +107,56 @@ val to_toml_string : patch_doc -> string
 (** Render a canonical TOML 1.0 document that round-trips through
     {!parse_toml}. *)
 
+(** Who saves or deletes a patch. *)
 type caller =
-  | Operator
-  | Keeper of string
+  | Operator of Owner.t  (** A browser session that holds CanAdmin. *)
+  | Person of Owner.t
+      (** A person without CanAdmin; an Admin who uses a PAT is one. *)
+  | Service  (** A service account. *)
 
 type auth_error =
   | Operator_authority_required of string
   | Protected_patch_immutable_by_keeper of string
+  | Owned_by_another of string
+      (** The patch with this id belongs to another person. *)
+  | Owner_set_by_server of string
+      (** The request names an owner the server would not write. *)
 
 val auth_error_to_string : auth_error -> string
 
 val operator_parts_need_operator : auth_error
-(** The refusal of a [Keeper _] caller whose candidate
+(** The refusal of a [Person _] or [Service] caller whose candidate
     {!needs_operator_authority}. *)
 
 val authorize_write :
   caller:caller ->
   existing:patch_doc option ->
   candidate:patch_doc ->
-  (unit, auth_error) result
-(** Enforce 2-tier authority:
-    - [Keeper _] cannot modify a patch whose [existing] version has
-      [operator_authority = true], Fusion seats, or
-      {!needs_operator_authority};
-    - [Keeper _] cannot set [operator_authority = true] or save a candidate
-      that {!needs_operator_authority} ({!operator_parts_need_operator});
-    - any caller (including [Operator]) must set [operator_authority = true]
-      when {!needs_operator_authority} [candidate]. *)
+  (patch_doc, auth_error) result
+(** The [candidate] as it is written, with the authority the server settles
+    ([RFC-a-persons-patch-reaches-their-own-keepers] §2.2):
+    - a [Person p]'s new patch is [Owned p]; a [Service]'s is [Shared]; the
+      [Operator]'s is [Operator_authority] or [Shared] as sent;
+    - an [Owned] patch keeps its owner and only that person or an operator
+      who is that person edits it ({!Owned_by_another});
+    - a request may name only the owner the server writes
+      ({!Owner_set_by_server});
+    - only the [Operator] edits a patch with operator authority, Fusion
+      seats or {!needs_operator_authority}, or sets
+      [operator_authority = true];
+    - any caller must set [operator_authority = true] when
+      {!needs_operator_authority} [candidate].
+    Settling a settled patch again gives the same patch. *)
 
 val authorize_delete :
   caller:caller ->
   existing:patch_doc ->
   (unit, auth_error) result
-(** Refuse [Keeper _] deletion when [existing.operator_authority] is [true],
-    [existing] has Fusion seats, or {!needs_operator_authority} [existing]. *)
+(** The [Operator] deletes any patch, another person's too. A [Person]
+    deletes their own patch and a [Shared] one; a [Service] a [Shared] one.
+    Neither deletes a [Shared] or operator patch with operator authority,
+    Fusion seats or {!needs_operator_authority}; an owned patch has none of
+    these, since the parser and {!authorize_write} refuse them on one. *)
 
 val patches_dir : config_root:string -> string
 val patch_file_path : config_root:string -> id:string -> string

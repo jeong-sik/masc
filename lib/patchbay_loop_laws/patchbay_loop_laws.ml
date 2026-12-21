@@ -469,12 +469,6 @@ module Recipients =
   | Await -> true
   | Withhold _ -> false
 
-  (** val unowned : bool -> 'a1 authority **)
-
-  let unowned = function
-  | true -> Operator
-  | false -> Shared
-
   (** val eligible :
       ('a1 -> bool) -> ('a1 -> bool) -> 'a1 list -> 'a1 list **)
 

@@ -42,7 +42,9 @@ let patch_doc ?(enabled = true) ?(operator_authority = false)
       name = id;
       description = "";
       enabled;
-      operator_authority;
+      authority =
+        (if operator_authority then Patchbay_toml.Operator_authority
+         else Patchbay_toml.Shared);
       archetype = None;
       walks = [];
       cover = None;

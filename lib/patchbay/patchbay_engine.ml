@@ -537,9 +537,14 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
      Keeper, waits for a reading, or is withheld, and whether it vouches for
      the turn. Only an owned patch reads its owner's standing. *)
   let verdict (patch : Patchbay_toml.patch_doc) name =
+    let authority : string Patchbay_loop_laws.Recipients.authority =
+      match patch.authority with
+      | Patchbay_toml.Operator_authority -> Operator
+      | Owned owner -> Owned (Patchbay_toml.Owner.to_string owner)
+      | Shared -> Shared
+    in
     Patchbay_loop_laws.Recipients.admission String.equal owner_standing
-      (Patchbay_loop_laws.Recipients.unowned patch.operator_authority)
-      (fun () -> receiver name)
+      authority (fun () -> receiver name)
   in
   let can_wake patch name = Patchbay_loop_laws.Recipients.admitted (verdict patch name) in
   let awaits patch name = Patchbay_loop_laws.Recipients.awaits (verdict patch name) in
@@ -904,7 +909,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
                 };
             ]
         | Patchbay_first_class.In_addon_act action_id ->
-            if not patch.operator_authority then []
+            if not (Patchbay_toml.has_operator_authority patch) then []
             else
               let revision_digest =
                 Patchbay_signal.envelope_revision_digest env
@@ -942,7 +947,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
     | Patchbay_first_class.Mod_fusion preset -> (
         match cable.to_jack.port with
         | Patchbay_first_class.In_fusion_deliberate ->
-            if not patch.operator_authority then []
+            if not (Patchbay_toml.has_operator_authority patch) then []
             else
               [
                 Trigger_fusion_deliberate
@@ -1102,7 +1107,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
     | Patchbay_first_class.Mod_walk walk_id -> (
         match cable.to_jack.port with
         | Patchbay_first_class.In_walk_run ->
-            if not patch.operator_authority then []
+            if not (Patchbay_toml.has_operator_authority patch) then []
             else
               List.filter_map
                 (fun (walk : Patchbay_walks.walk) ->

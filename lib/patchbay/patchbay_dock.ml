@@ -59,11 +59,16 @@ let cable_edge (cable : Patchbay_signal.cable) : BL.cable_edge =
 let walk_decl (walk : Patchbay_walks.walk) : SD.walk_decl =
   { walk_id = walk.id; host_keeper = walk.keeper }
 
+(* An owned patch never becomes an operator's, so on one the operator gets
+   no operator choices: the dock offers only what the save takes. *)
 let context ~is_admin ~catalog ~peers (doc : Patchbay_toml.patch_doc) :
     SD.patch_context =
   { patch_id = doc.id
-  ; is_admin
-  ; operator_authority = doc.operator_authority
+  ; is_admin =
+      (match doc.authority with
+       | Patchbay_toml.Owned _ -> false
+       | Patchbay_toml.Operator_authority | Patchbay_toml.Shared -> is_admin)
+  ; operator_authority = Patchbay_toml.has_operator_authority doc
   ; utilities = List.map utility_decl doc.utilities
   ; walks = List.map walk_decl doc.walks
   ; mounted = doc.mounted
@@ -180,6 +185,14 @@ let cable_after ~(doc : Patchbay_toml.patch_doc) ~(commit : SD.dock_commit)
             ; gate
             })
 
+(* The dock turns the operator flag on or off; an owner stays when it is off.
+   An owned patch the dock turns operator is refused when it is saved. *)
+let authority_after (before : Patchbay_toml.authority) operator =
+  match operator, before with
+  | true, (Operator_authority | Owned _ | Shared) -> Patchbay_toml.Operator_authority
+  | false, Operator_authority -> Shared
+  | false, ((Owned _ | Shared) as kept) -> kept
+
 (* Read back through the parser, so a document the parser would refuse is
    never handed out as docked. *)
 let apply (doc : Patchbay_toml.patch_doc) (commit : SD.dock_commit) =
@@ -187,7 +200,7 @@ let apply (doc : Patchbay_toml.patch_doc) (commit : SD.dock_commit) =
   let* cables = collect (cable_after ~doc ~commit) commit.cables in
   let next =
     { doc with
-      operator_authority = commit.operator_authority
+      authority = authority_after doc.authority commit.operator_authority
     ; mounted = commit.mounted
     ; bays = commit.bays
     ; utilities

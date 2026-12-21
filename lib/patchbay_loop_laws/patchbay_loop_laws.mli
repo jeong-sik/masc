@@ -143,8 +143,6 @@ module Recipients :
 
   val awaits : verdict -> bool
 
-  val unowned : bool -> 'a1 authority
-
   val eligible : ('a1 -> bool) -> ('a1 -> bool) -> 'a1 list -> 'a1 list
 
   val targets :

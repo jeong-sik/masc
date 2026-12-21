@@ -21,12 +21,25 @@ let lane_archetype_to_string = function
   | Archetype_watch -> "watch"
   | Archetype_solo -> "solo"
 
+module Owner = struct
+  type t = string
+
+  let of_string text = text
+  let to_string owner = owner
+  let equal = String.equal
+end
+
+type authority =
+  | Operator_authority
+  | Owned of Owner.t
+  | Shared
+
 type patch_doc = {
   id : string;
   name : string;
   description : string;
   enabled : bool;
-  operator_authority : bool;
+  authority : authority;
   archetype : lane_archetype option;
   cover : string option;
   mounted : Patchbay_first_class.module_addr list;
@@ -35,6 +48,14 @@ type patch_doc = {
   walks : Patchbay_walks.walk list;
   cables : Patchbay_signal.cable list;
 }
+
+(* Only an operator's patch may wire operator parts, open a Fusion seat or
+   run a walk. A person's own patch is no operator's. *)
+let authority_is_operator = function
+  | Operator_authority -> true
+  | Owned _ | Shared -> false
+
+let has_operator_authority (doc : patch_doc) = authority_is_operator doc.authority
 
 let walk_ids (walks : Patchbay_walks.walk list) =
   List.map (fun (walk : Patchbay_walks.walk) -> walk.id) walks
@@ -464,11 +485,23 @@ let map_layout_err res =
     res
 
 let parse_header entries =
-  let rec walk name desc enabled op_auth archetype cover mounted = function
+  let rec walk name desc enabled op_auth owner archetype cover mounted = function
     | [] -> (
-        match name with
-        | None -> Error (Invalid_schema "missing required key [patch].name")
-        | Some raw_name ->
+        let authority =
+          match Option.value op_auth ~default:false, owner with
+          | true, None -> Ok Operator_authority
+          | false, None -> Ok Shared
+          | false, Some person -> Ok (Owned person)
+          | true, Some _ ->
+              Error
+                (Invalid_schema
+                   "[patch].owner cannot be set on a patch with \
+                    operator_authority = true")
+        in
+        match name, authority with
+        | _, (Error _ as err) -> err
+        | None, Ok _ -> Error (Invalid_schema "missing required key [patch].name")
+        | Some raw_name, Ok authority ->
             let trimmed = String.trim raw_name in
             if String.equal trimmed "" then
               Error (Invalid_schema "[patch].name must not be blank")
@@ -477,7 +510,7 @@ let parse_header entries =
                 ( trimmed,
                   Option.value desc ~default:"",
                   Option.value enabled ~default:true,
-                  Option.value op_auth ~default:false,
+                  authority,
                   archetype,
                   cover,
                   Option.value mounted ~default:[] ))
@@ -492,27 +525,37 @@ let parse_header entries =
               Error (Invalid_schema "duplicate key [patch].name")
             else
               Result.bind (expect_string ~ctx:"[patch].name" value) (fun v ->
-                  walk (Some v) desc enabled op_auth archetype cover mounted rest)
+                  walk (Some v) desc enabled op_auth owner archetype cover mounted rest)
         | "description" ->
             if Option.is_some desc then
               Error (Invalid_schema "duplicate key [patch].description")
             else
               Result.bind (expect_string ~ctx:"[patch].description" value)
                 (fun v ->
-                  walk name (Some v) enabled op_auth archetype cover mounted rest)
+                  walk name (Some v) enabled op_auth owner archetype cover mounted rest)
         | "enabled" ->
             if Option.is_some enabled then
               Error (Invalid_schema "duplicate key [patch].enabled")
             else
               Result.bind (expect_bool ~ctx:"[patch].enabled" value) (fun v ->
-                  walk name desc (Some v) op_auth archetype cover mounted rest)
+                  walk name desc (Some v) op_auth owner archetype cover mounted rest)
         | "operator_authority" ->
             if Option.is_some op_auth then
               Error (Invalid_schema "duplicate key [patch].operator_authority")
             else
               Result.bind (expect_bool ~ctx:"[patch].operator_authority" value)
                 (fun v ->
-                  walk name desc enabled (Some v) archetype cover mounted rest)
+                  walk name desc enabled (Some v) owner archetype cover mounted rest)
+        | "owner" ->
+            if Option.is_some owner then
+              Error (Invalid_schema "duplicate key [patch].owner")
+            else
+              Result.bind (expect_string ~ctx:"[patch].owner" value) (fun raw ->
+                  if String.equal raw "" then
+                    Error (Invalid_schema "[patch].owner must not be empty")
+                  else
+                    walk name desc enabled op_auth (Some (Owner.of_string raw))
+                      archetype cover mounted rest)
         | "archetype" ->
             if Option.is_some archetype then
               Error (Invalid_schema "duplicate key [patch].archetype")
@@ -523,7 +566,7 @@ let parse_header entries =
                     (map_schema_err ~ctx:"[patch].archetype"
                        (parse_lane_archetype raw))
                     (fun arch ->
-                      walk name desc enabled op_auth (Some arch) cover mounted rest))
+                      walk name desc enabled op_auth owner (Some arch) cover mounted rest))
         | "cover" ->
             if Option.is_some cover then
               Error (Invalid_schema "duplicate key [patch].cover")
@@ -532,7 +575,7 @@ let parse_header entries =
                   Result.bind
                     (map_schema_err ~ctx:"[patch].cover" (validate_cover raw))
                     (fun cov ->
-                      walk name desc enabled op_auth archetype (Some cov) mounted rest))
+                      walk name desc enabled op_auth owner archetype (Some cov) mounted rest))
         | "mounted" ->
             if Option.is_some mounted then
               Error (Invalid_schema "duplicate key [patch].mounted")
@@ -540,14 +583,14 @@ let parse_header entries =
               Result.bind
                 (map_layout_err (Patchbay_bay_layout.mounted_of_toml value))
                 (fun addrs ->
-                  walk name desc enabled op_auth archetype cover (Some addrs)
+                  walk name desc enabled op_auth owner archetype cover (Some addrs)
                     rest)
         | unknown ->
             Error
               (Invalid_schema
                  (Printf.sprintf "unknown key '%s' in [patch]" unknown)))
   in
-  walk None None None None None None None entries
+  walk None None None None None None None None entries
 
 let parse_switch_branch ~ctx raw =
   match split_once '=' raw with
@@ -985,10 +1028,11 @@ let parse_toml ~id content =
                     ( name,
                       description,
                       enabled,
-                      operator_authority,
+                      authority,
                       archetype,
                       cover,
                       mounted ) -> (
+                    let operator_authority = authority_is_operator authority in
                     let utilities = Option.value utilities ~default:[] in
                     let walks = Option.value walks ~default:[] in
                     let cables = Option.value cables ~default:[] in
@@ -1025,7 +1069,7 @@ let parse_toml ~id content =
                                   name;
                                   description;
                                   enabled;
-                                  operator_authority;
+                                  authority;
                                   archetype;
                                   cover;
                                   mounted;
@@ -1154,7 +1198,12 @@ let to_toml_string (doc : patch_doc) =
        "[patch]\nname = %s\ndescription = %s\nenabled = %b\noperator_authority = %b\n"
        (quote_toml_string doc.name)
        (quote_toml_string doc.description)
-       doc.enabled doc.operator_authority);
+       doc.enabled (has_operator_authority doc));
+  (match doc.authority with
+  | Owned person ->
+      Buffer.add_string buf
+        (Printf.sprintf "owner = %s\n" (quote_toml_string (Owner.to_string person)))
+  | Operator_authority | Shared -> ());
   (match doc.archetype with
   | None -> ()
   | Some arch ->
@@ -1229,12 +1278,15 @@ let to_toml_string (doc : patch_doc) =
   Buffer.contents buf
 
 type caller =
-  | Operator
-  | Keeper of string
+  | Operator of Owner.t
+  | Person of Owner.t
+  | Service
 
 type auth_error =
   | Operator_authority_required of string
   | Protected_patch_immutable_by_keeper of string
+  | Owned_by_another of string
+  | Owner_set_by_server of string
 
 let auth_error_to_string = function
   | Operator_authority_required reason ->
@@ -1243,21 +1295,84 @@ let auth_error_to_string = function
       Printf.sprintf
         "protected_patch_immutable_by_keeper: patch '%s' requires Operator authority"
         id
+  | Owned_by_another id ->
+      Printf.sprintf "owned_by_another: patch '%s' belongs to another person" id
+  | Owner_set_by_server id ->
+      Printf.sprintf
+        "owner_set_by_server: patch '%s' names an owner the server does not \
+         write for this caller"
+        id
 
 let operator_parts_need_operator =
   Operator_authority_required
     (Printf.sprintf "declaring %s requires Operator (CanAdmin)" operator_parts)
 
+let operator_flag_needs_operator =
+  Operator_authority_required
+    "setting operator_authority = true requires Operator (CanAdmin)"
+
 let is_protected (doc : patch_doc) =
-  doc.operator_authority || Patchbay_fusion_wiring.presets ~utilities:doc.utilities <> []
+  has_operator_authority doc
+  || Patchbay_fusion_wiring.presets ~utilities:doc.utilities <> []
   || needs_operator_authority doc
 
+(* The authority a save writes. The server writes [owner]: a request may name
+   only the owner the server would write. A person's new patch is theirs; a
+   person or the operator keeps their own patch's owner; nobody but the
+   operator edits an operator's patch, and nobody edits another person's. *)
+let settle_authority ~caller ~(existing : patch_doc option)
+    ~(candidate : patch_doc) =
+  let id = candidate.id in
+  let keep_owner ~operator_flag person =
+    match candidate.authority with
+    | Shared -> Ok (Owned person)
+    | Owned requested ->
+        if Owner.equal requested person then Ok (Owned person)
+        else Error (Owner_set_by_server id)
+    | Operator_authority -> Error operator_flag
+  in
+  let unowned ~operator =
+    match candidate.authority with
+    | Owned _ -> Error (Owner_set_by_server id)
+    | Operator_authority ->
+        if operator then Ok Operator_authority
+        else Error operator_flag_needs_operator
+    | Shared -> Ok Shared
+  in
+  let owned_patch_flag =
+    Operator_authority_required
+      "an owned patch cannot set operator_authority = true; save an \
+       operator patch under another id"
+  in
+  match existing with
+  | Some { authority = Owned holder; _ } -> (
+      match caller with
+      | Operator me | Person me ->
+          if Owner.equal me holder then
+            keep_owner ~operator_flag:owned_patch_flag holder
+          else Error (Owned_by_another id)
+      | Service -> Error (Owned_by_another id))
+  | Some ({ authority = Operator_authority | Shared; _ } as prev) -> (
+      match caller with
+      | Operator _ -> unowned ~operator:true
+      | Person _ | Service ->
+          if is_protected prev then
+            Error (Protected_patch_immutable_by_keeper prev.id)
+          else unowned ~operator:false)
+  | None -> (
+      match caller with
+      | Operator _ -> unowned ~operator:true
+      | Person me -> keep_owner ~operator_flag:operator_flag_needs_operator me
+      | Service -> unowned ~operator:false)
+
 let authorize_write ~caller ~existing ~(candidate : patch_doc) =
-  if Patchbay_fusion_wiring.presets ~utilities:candidate.utilities <> [] && not candidate.operator_authority then
+  if Patchbay_fusion_wiring.presets ~utilities:candidate.utilities <> []
+     && not (has_operator_authority candidate)
+  then
     Error (Operator_authority_required "Fusion seats require operator_authority = true")
   else if
     needs_operator_authority candidate
-    && not candidate.operator_authority
+    && not (has_operator_authority candidate)
   then
     Error
       (Operator_authority_required
@@ -1265,30 +1380,21 @@ let authorize_write ~caller ~existing ~(candidate : patch_doc) =
             "patches declaring %s must set operator_authority = true"
             operator_parts))
   else
-    match caller with
-    | Operator -> Ok ()
-    | Keeper _ -> (
-        match existing with
-        | Some prev when is_protected prev ->
-            Error (Protected_patch_immutable_by_keeper prev.id)
-        | Some _ | None ->
-            if candidate.operator_authority then
-              Error
-                (Operator_authority_required
-                   "setting operator_authority = true requires Operator (CanAdmin)")
-            else if needs_operator_authority candidate then
-              Error operator_parts_need_operator
-            else
-              Ok ())
+    Result.map
+      (fun authority -> { candidate with authority })
+      (settle_authority ~caller ~existing ~candidate)
 
 let authorize_delete ~caller ~(existing : patch_doc) =
-  match caller with
-  | Operator -> Ok ()
-  | Keeper _ ->
+  match existing.authority, caller with
+  | (Operator_authority | Owned _ | Shared), Operator _ -> Ok ()
+  | Owned holder, Person me ->
+      if Owner.equal holder me then Ok ()
+      else Error (Owned_by_another existing.id)
+  | Owned _, Service -> Error (Owned_by_another existing.id)
+  | (Operator_authority | Shared), (Person _ | Service) ->
       if is_protected existing then
         Error (Protected_patch_immutable_by_keeper existing.id)
-      else
-        Ok ()
+      else Ok ()
 
 let patches_dir ~config_root = Filename.concat config_root "patches"
 
@@ -1727,7 +1833,7 @@ let save_atomic ~config_root ~caller ~existing ~group_members ~is_operator_keepe
       else
         match authorize_write ~caller ~existing ~candidate:doc with
         | Error err -> Error (Save_rejected (auth_error_to_string err))
-        | Ok () -> (
+        | Ok doc -> (
             match
               Patchbay_signal.validate_graph ~patch_id:valid_id
                 ~utilities:doc.utilities ~walks:(walk_ids doc.walks)

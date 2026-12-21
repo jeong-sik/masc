@@ -93,7 +93,7 @@ type asks =
   | Asked of (FC.module_addr * string) list
 
 let acts_asked_by (patch : Patchbay_toml.patch_doc) =
-  if not patch.operator_authority then []
+  if not (Patchbay_toml.has_operator_authority patch) then []
   else
     List.filter_map
       (fun (cable : S.cable) ->

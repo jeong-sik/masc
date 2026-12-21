@@ -836,26 +836,6 @@ End Admission.
 Definition admitted v := match v with Allow _ => true | Await | Withhold _ => false end.
 Definition awaits v := match v with Await => true | Allow _ | Withhold _ => false end.
 
-(** A patch with no owner admits as before owners existed: by its
-    operator flag, or at an unrestricted Keeper. The row carries the flag. *)
-Definition unowned {U} (declared : bool) : authority U :=
-  if declared then Operator else Shared.
-
-Theorem unowned_iff {U} same standing_of declared (r : unit -> receiver U) :
-  admitted (admission same standing_of (unowned declared) r) = true <->
-    declared = true \/ r tt = Open.
-Proof.
-  unfold unowned, admission, admitted. destruct declared; [tauto|].
-  destruct (r tt); intuition discriminate.
-Qed.
-
-Theorem unowned_vouched {U} same standing_of declared (r : unit -> receiver U) vouched :
-  admission same standing_of (unowned declared) r = Allow vouched -> vouched = declared.
-Proof.
-  unfold unowned, admission. destruct declared; [congruence|].
-  destruct (r tt); congruence.
-Qed.
-
 Section Members.
 Context {A : Type}.
 Variables can_receive continues : A -> bool.

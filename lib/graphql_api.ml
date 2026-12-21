@@ -15366,12 +15366,18 @@ let patchbay_read_access_of_live (live : live_ctx) : Lane_addon_sources.access =
       (Authz_types.Pat_binding.Not_pat | Authz_types.Pat_binding.Pat _) ) ->
       Lane_addon_sources.Unauthenticated
 
+(* A person's account id names the patches they own. A service account owns
+   none: its new patches are shared. *)
 let patchbay_caller_of_live (live : live_ctx) : Patchbay_toml.caller =
-  match Auth_gate.holds live.caller Masc_domain.CanAdmin with
-  | Ok _ -> Patchbay_toml.Operator
-  | Error _ ->
-      Patchbay_toml.Keeper
-        (Auth_gate.actor_of_principal live.caller.Auth_gate.principal)
+  match live.caller.Auth_gate.principal with
+  | Authz_types.Principal.Service _ -> Patchbay_toml.Service
+  | Authz_types.Principal.Human user_id -> (
+      let owner =
+        Patchbay_toml.Owner.of_string (Authz_types.User_id.to_string user_id)
+      in
+      match Auth_gate.holds live.caller Masc_domain.CanAdmin with
+      | Ok _ -> Patchbay_toml.Operator owner
+      | Error _ -> Patchbay_toml.Person owner)
 
 let patchbay_query_fields, patchbay_mutation_fields =
   Graphql_patchbay.make_fields

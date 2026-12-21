@@ -385,7 +385,7 @@ let fusion_template id validated =
   let* edges = inner 1 graph in
   let doc : Patchbay_toml.patch_doc =
     {id; name="Fusion · " ^ preset.name; description="";
-     enabled=false;operator_authority=true;archetype=Some Patchbay_toml.Archetype_pipeline;
+     enabled=false;authority=Patchbay_toml.Operator_authority;archetype=Some Patchbay_toml.Archetype_pipeline;
      cover=None;mounted=[FC.Mod_fusion slug];bays=[];
      utilities=List.map (fun (key, seat) -> key, `Fusion_seat seat) seats;
      walks=[]; cables=ingress :: edges} in

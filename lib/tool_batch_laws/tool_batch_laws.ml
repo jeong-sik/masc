@@ -211,7 +211,9 @@ module Posting =
       'a2) scoped_node list **)
 
   let combine left right =
-    if subsumes left right then left else union_rev left right []
+    if subsumes left right
+    then left
+    else if subsumes right left then right else union_rev left right []
 
   (** val carry :
       ('a1, 'a2) scoped_node list -> ('a1, 'a2) scoped_node list list ->
@@ -514,6 +516,26 @@ module Resource =
        (&&) (m.writes primary)
          (Stdlib.List.for_all (same_primary_writer m primary) rest))
 
+  (** val single_claim : 'a1 list -> bool **)
+
+  let single_claim = function
+  | [] -> true
+  | _ :: l -> (match l with
+               | [] -> true
+               | _ :: _ -> false)
+
+  (** val linear_pair : ('a2 * 'a1 list) list -> bool **)
+
+  let linear_pair = function
+  | [] -> false
+  | x :: l ->
+    (match l with
+     | [] -> false
+     | y :: l0 ->
+       (match l0 with
+        | [] -> (||) (single_claim (snd x)) (single_claim (snd y))
+        | _ :: _ -> false))
+
   (** val group :
       ('a1, 'a2) model -> ('a3 * 'a1 list) list -> ('a3, 'a1) scoped_group **)
 
@@ -522,18 +544,14 @@ module Resource =
   | _ :: l ->
     (match l with
      | [] -> build_scoped_group (conflict m) calls
-     | _ :: l0 ->
-       (match l0 with
-        | [] -> build_scoped_group (conflict m) calls
-        | _ :: _ ->
-          if Stdlib.List.for_all (fun c -> readers m (snd c)) calls
-          then let planned = read_nodes 0 [] calls in
-               { nodes = planned; batch_sizes =
-               (compute_batch_sizes planned) }
-          else if common_writer m calls
-               then build_scoped_group (conflict m) calls
-               else build_indexed_group (conflict m) (publish m) (request m)
-                      calls))
+     | _ :: _ ->
+       if Stdlib.List.for_all (fun c -> readers m (snd c)) calls
+       then let planned = read_nodes 0 [] calls in
+            { nodes = planned; batch_sizes = (compute_batch_sizes planned) }
+       else if (||) (linear_pair calls) (common_writer m calls)
+            then build_scoped_group (conflict m) calls
+            else build_indexed_group (conflict m) (publish m) (request m)
+                   calls)
  end
 
 (** val take_scoped :

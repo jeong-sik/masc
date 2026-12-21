@@ -188,6 +188,10 @@ module Resource :
 
   val common_writer : ('a1, 'a2) model -> ('a3 * 'a1 list) list -> bool
 
+  val single_claim : 'a1 list -> bool
+
+  val linear_pair : ('a2 * 'a1 list) list -> bool
+
   val group :
     ('a1, 'a2) model -> ('a3 * 'a1 list) list -> ('a3, 'a1) scoped_group
  end

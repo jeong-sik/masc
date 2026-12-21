@@ -7,6 +7,7 @@
     registry_url = "https://api.graphql-hive.com/graphql"
     publish_retry_seconds = 300
     publish_timeout_seconds = 55
+    usage_url = "https://app.graphql-hive.com/usage"
     usage_interval_seconds = 60
     usage_buffer_records = 50000
     usage_timeout_seconds = 10
@@ -55,6 +56,7 @@ type key =
   | Registry_url
   | Publish_retry_seconds
   | Publish_timeout_seconds
+  | Usage_url
   | Usage_interval_seconds
   | Usage_buffer_records
   | Usage_timeout_seconds
@@ -92,9 +94,11 @@ type publish =
   ; timeout_seconds : int
   }
 
-(** Layer 3: usage reports. *)
+(** Layer 3: usage reports. The report goes to [usage_url] with the target
+    appended as one more path segment. *)
 type usage =
-  { interval_seconds : int
+  { usage_url : Http_url.t
+  ; interval_seconds : int
   ; buffer_records : int
   ; send_timeout_seconds : int
   }

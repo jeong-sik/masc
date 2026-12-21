@@ -45,6 +45,7 @@ type key =
   | Registry_url
   | Publish_retry_seconds
   | Publish_timeout_seconds
+  | Usage_url
   | Usage_interval_seconds
   | Usage_buffer_records
   | Usage_timeout_seconds
@@ -57,6 +58,7 @@ let key_name = function
   | Registry_url -> "registry_url"
   | Publish_retry_seconds -> "publish_retry_seconds"
   | Publish_timeout_seconds -> "publish_timeout_seconds"
+  | Usage_url -> "usage_url"
   | Usage_interval_seconds -> "usage_interval_seconds"
   | Usage_buffer_records -> "usage_buffer_records"
   | Usage_timeout_seconds -> "usage_timeout_seconds"
@@ -86,7 +88,8 @@ type publish =
   }
 
 type usage =
-  { interval_seconds : int
+  { usage_url : Http_url.t
+  ; interval_seconds : int
   ; buffer_records : int
   ; send_timeout_seconds : int
   }
@@ -167,10 +170,11 @@ let publish entries =
 
 let usage entries =
   feature
-    (let+ interval_seconds = positive entries Usage_interval_seconds
+    (let+ usage_url = http_url entries Usage_url
+     and+ interval_seconds = positive entries Usage_interval_seconds
      and+ buffer_records = positive entries Usage_buffer_records
      and+ send_timeout_seconds = positive entries Usage_timeout_seconds in
-     { interval_seconds; buffer_records; send_timeout_seconds })
+     { usage_url; interval_seconds; buffer_records; send_timeout_seconds })
 ;;
 
 let cdn_lookup entries =

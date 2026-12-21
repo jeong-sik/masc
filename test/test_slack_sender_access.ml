@@ -122,9 +122,13 @@ let with_installation f =
     link t ~person:t.worker_user_id ~account:"U0MEMBER1";
     link t ~person:t.player_user_id ~account:"U0PLAYER1";
     let register keeper person account =
-      ignore (get (Authz_slack_link.register_owner t.zone ~person
-        ~engine_name:(get (Authz_types.Engine_name.of_string keeper))
-        ~draw:(fun () -> "owner-link") (proof account)))
+      let registration =
+        get (Authz_slack_link.register_owner t.zone ~person
+          ~engine_name:(get (Authz_types.Engine_name.of_string keeper))
+          ~installation_matches:(Fun.const true)
+          ~draw:(fun () -> "owner-link") (proof account))
+      in
+      check bool "registered with the verified app" true (Option.is_some registration)
     in
     register operator_keeper t.admin_user_id "U0ADMIN1";
     register person_keeper t.worker_user_id "U0MEMBER1";
@@ -507,6 +511,7 @@ let operator_slack_turn_rechecks_owner () =
     check bool "the first registration stays reserved" true
       (Result.is_error (Authz_slack_link.register_owner t.zone ~person:t.admin_user_id
         ~engine_name:(get (Authz_types.Engine_name.of_string operator_keeper))
+        ~installation_matches:(Fun.const true)
         ~draw:(fun () -> "another-link") (proof "U0ALSOADMIN"))))
 ;;
 

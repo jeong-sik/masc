@@ -50,14 +50,18 @@ val link
   -> (Authz_types.Slack_link_id.t, error) result
 
 (** Atomic first ownership of this Keeper through the verified Slack OIDC
-    callback. A generic account link or a DM linking code cannot claim it. *)
+    callback. A generic account link or a DM linking code cannot claim it.
+    [installation_matches] is a nonblocking check of the sealed installation
+    under the writer locks ({!Authz_zone.commit_if}). [Ok None] means that
+    the installation changed and no registration or link was written. *)
 val register_owner
   :  Authz_zone.t
   -> person:Authz_types.User_id.t
   -> engine_name:Authz_types.Engine_name.t
+  -> installation_matches:(unit -> bool)
   -> draw:(unit -> string)
   -> Oidc_slack.verified_identity
-  -> (Authz_types.Slack_link_id.t, error) result
+  -> (Authz_types.Slack_link_id.t option, error) result
 
 (** [unlink zone ~person link_id] ends a live link of [person], as the human
     principal [person]. *)

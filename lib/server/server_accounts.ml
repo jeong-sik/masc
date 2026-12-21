@@ -135,15 +135,15 @@ let readiness ~engine zone (_ : Httpun.Request.t) reqd =
     | Error (_ : Authz_zone.uncertain) -> not_ready ())
 ;;
 
-(* The owner signs in using the server's OpenID client. The Keeper
-   determines the app and team, both at start and after the exchange. *)
+(* The owner signs in using the server's OpenID client. Only the app and
+   team from a currently available Keeper bot enter the transaction. *)
 let slack_installation engine =
   let keeper_name = Authz_types.Engine_name.to_string engine in
-  match Slack_apps.keeper_app ~keeper_name with
-  | Some (Slack_app.Started (Open { bot; connected = _ })) when bot.bot_app_id <> "" ->
+  match Slack_apps.open_keeper_bot ~keeper_name with
+  | Some (bot, _) when bot.bot_app_id <> "" ->
     Authz_types.Slack_team_id.of_string bot.team_id |> Result.to_option
     |> Option.map (fun team_id -> { Oidc_login_transaction.Slack_link.app_id = bot.bot_app_id; team_id })
-  | Some (Slack_app.Started (Open _ | Closed _ | Verifying) | Not_started _) | None -> None
+  | Some _ | None -> None
 ;;
 
 let add_routes_of_people login ~slack ~sw ~env ~base_path ~observer_cursor router =

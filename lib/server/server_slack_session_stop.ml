@@ -12,38 +12,36 @@ let queued_page_size = 100
    Slack gateway writes every source it submits through the same codec. A
    Slack source without its message's ts cannot be placed before the press,
    so it is not stopped. *)
-let answers_session ~channel_id ~thread_ts ~pressed_at source =
+let answers_session ~team_id ~user_id ~channel_id ~thread_ts ~pressed_at source =
   match Keeper_chat_operation_payload.source_of_json source with
   | Error _ -> false
   | Ok { Keeper_chat_operation_payload.continuation_channel; external_message_id; _ } ->
-    let same_thread =
-      match continuation_channel with
-      | Keeper_continuation_channel.Slack
-          { channel_id = source_channel; thread_ts = Some source_thread; _ } ->
-        String.equal source_channel channel_id && String.equal source_thread thread_ts
-      | Keeper_continuation_channel.Slack { thread_ts = None; _ }
-      | Keeper_continuation_channel.Dashboard _
-      | Keeper_continuation_channel.Discord _
-      | Keeper_continuation_channel.Telegram _
-      | Keeper_continuation_channel.Imessage _
-      | Keeper_continuation_channel.Gate _
-      | Keeper_continuation_channel.Keeper _
-      | Keeper_continuation_channel.Unrouted _ -> false
-    in
-    same_thread
-    &&
-    match
-      Option.bind external_message_id (fun id -> Result.to_option (Slack_ts.of_string id))
-    with
-    | Some posted_at -> Slack_ts.compare posted_at pressed_at <= 0
-    | None -> false
+    match continuation_channel with
+    | Keeper_continuation_channel.Slack
+        { channel_id = channel; thread_ts = Some thread; user_id = actor; sender_team_id
+        ; direct_messages_team_id; team_id = envelope; _ } ->
+      let same_actor =
+        String.equal actor user_id
+        && Slack_sender_access.same_workspace ~workspace:team_id ~sender_team_id
+             ~direct_messages_team_id ~team_id:envelope
+      in
+      let same_thread = String.equal channel_id channel && String.equal thread_ts thread in
+      let not_later =
+        match Option.bind external_message_id (fun id -> Result.to_option (Slack_ts.of_string id)) with
+        | Some posted_at -> Slack_ts.compare posted_at pressed_at <= 0
+        | None -> false
+      in
+      Connector_laws.stop_target same_actor same_thread not_later
+    | Keeper_continuation_channel.Slack { thread_ts = None; _ }
+    | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
+      false
 ;;
 
 let command_error result =
   Result.map_error Keeper_owner_registry.command_error_to_string result
 ;;
 
-let interrupt_running ~base_path ~keeper_name ~answers =
+let interrupt_running ~base_path ~keeper_name ~answers ~authorize =
   let* projection =
     Keeper_owner_registry.operation_projection ~base_path ~keeper_name
     |> Result.map_error Keeper_owner_registry.lookup_error_to_string
@@ -60,24 +58,27 @@ let interrupt_running ~base_path ~keeper_name ~answers =
      | Some operation when not (answers operation.Keeper_chat_operation.source) ->
        Ok false
      | Some _ ->
-       let* result, _control_token =
-         Keeper_owner_registry.pause_running_operation ~base_path ~keeper_name
-           operation_id
-         |> command_error
-       in
-       (match result with
-        | Keeper_owner.Interrupt_result Keeper_owner.Operation_interrupt_signalled
-        | Keeper_owner.Pending_admission_paused -> Ok true
-        | Keeper_owner.Interrupt_result
-            ( Keeper_owner.Operation_not_current _
-            | Keeper_owner.Operation_settling
-            | Keeper_owner.Operation_maintenance_running
-            | Keeper_owner.Operation_slot_held_by_autonomous_turn ) ->
-          (* The operation finished or moved on between the read and the
-             interrupt: nothing of this thread is running any more. *)
-          Ok false
-        | Keeper_owner.Interrupt_result (Keeper_owner.Operation_interrupt_failed detail) ->
-          Error detail))
+       let* allowed = authorize () in
+       if not allowed then Ok false
+       else
+         let* result, _control_token =
+           Keeper_owner_registry.pause_running_operation ~base_path ~keeper_name
+             operation_id
+           |> command_error
+         in
+         (match result with
+          | Keeper_owner.Interrupt_result Keeper_owner.Operation_interrupt_signalled
+          | Keeper_owner.Pending_admission_paused -> Ok true
+          | Keeper_owner.Interrupt_result
+              ( Keeper_owner.Operation_not_current _
+              | Keeper_owner.Operation_settling
+              | Keeper_owner.Operation_maintenance_running
+              | Keeper_owner.Operation_slot_held_by_autonomous_turn ) ->
+            (* The operation finished or moved on between the read and the
+               interrupt: nothing of this thread is running any more. *)
+            Ok false
+          | Keeper_owner.Interrupt_result (Keeper_owner.Operation_interrupt_failed detail) ->
+            Error detail))
 ;;
 
 let rec queued_answering ~base_path ~keeper_name ~answers ~after_sequence found =
@@ -123,26 +124,28 @@ let cancel_queued ~base_path ~keeper_name operation_id =
      | None -> Ok false)
 ;;
 
-let stop ~base_path ~keeper_name ~channel_id ~thread_ts ~pressed_at =
+let stop ~base_path ~keeper_name ~team_id ~user_id ~authorize ~channel_id ~thread_ts ~pressed_at =
   let* pressed_at =
     match Slack_ts.of_string pressed_at with
     | Ok pressed_at -> Ok pressed_at
     | Error _ -> Error (Printf.sprintf "stop event_ts %S is not a Slack timestamp" pressed_at)
   in
-  let answers = answers_session ~channel_id ~thread_ts ~pressed_at in
+  let answers = answers_session ~team_id ~user_id ~channel_id ~thread_ts ~pressed_at in
   (* Queued work goes first: interrupting first frees the slot, and the Owner
      would claim the next queued turn of this thread before its cancel. *)
   let* queued =
     queued_answering ~base_path ~keeper_name ~answers ~after_sequence:None []
   in
-  let* cancelled =
-    List.fold_left
-      (fun cancelled operation_id ->
-         let* cancelled = cancelled in
-         let* was_cancelled = cancel_queued ~base_path ~keeper_name operation_id in
-         Ok (if was_cancelled then cancelled + 1 else cancelled))
-      (Ok 0) queued
+  let rec cancel cancelled = function
+    | [] ->
+      let* interrupted = interrupt_running ~base_path ~keeper_name ~answers ~authorize in
+      Ok { interrupted; cancelled }
+    | operation_id :: rest ->
+      let* allowed = authorize () in
+      if not allowed then Ok { interrupted = false; cancelled }
+      else
+        let* changed = cancel_queued ~base_path ~keeper_name operation_id in
+        cancel (if changed then cancelled + 1 else cancelled) rest
   in
-  let* interrupted = interrupt_running ~base_path ~keeper_name ~answers in
-  Ok { interrupted; cancelled }
+  cancel 0 queued
 ;;

@@ -450,7 +450,11 @@ let test_corporation_farm_http () =
           Server_auth.For_testing.restore_server_state (Some state);
           let router = Farm.add_routes (Http.Router.create ()) in
           let actor = Masc_test_rbac_fixture.admin_actor fx in
-          let journal = Farm.journal_path ~base_path in
+          let journal =
+            Filename.concat
+              (Masc.Workspace.masc_dir (Masc.Mcp_server.workspace_config state))
+              "corporation-exchange-events.jsonl"
+          in
           let read () = In_channel.with_open_bin journal In_channel.input_all in
           let write bytes = Out_channel.with_open_bin journal (fun oc -> output_string oc bytes) in
           let rpc ?(expected = 200) request_id tool_name args =

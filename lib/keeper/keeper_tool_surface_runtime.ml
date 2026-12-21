@@ -1419,7 +1419,9 @@ module Make (Gate : GATE) = struct
          (match
             record_post ~ask_id:(Option.map fst question) ~message_id:(Some message_id)
               ~observe (fun () ->
-              record_posted_text ?blocks:(Keeper_chat_blocks.with_sent_files content sent) content)
+              record_posted_text
+                ?blocks:(Keeper_chat_blocks.with_sent_files
+                  ~attachment_ids:(Keeper_discord_post_files.attachment_ids files) content sent) content)
           with
           | Error detail ->
             fail_after_effect Keeper_surface_post.discord_label detail
@@ -1628,10 +1630,15 @@ module Make (Gate : GATE) = struct
                            ()
                        in
                        let stored_blocks =
-                         match Slack_block_text.document blocks with
-                         | "" -> Keeper_chat_blocks.with_sent_files content sent
-                         | document ->
-                           Some (Keeper_chat_blocks.parse_text_to_blocks document @ sent)
+                         let attachment_ids = match files with
+                           | Keeper_surface_post.Slack_text_only -> []
+                           | Slack_files (first, other) -> first :: other
+                         in
+                         match Slack_block_text.document blocks, sent with
+                         | "", _ -> Keeper_chat_blocks.with_sent_files ~attachment_ids content sent
+                         | document, [] -> Some (Keeper_chat_blocks.parse_text_to_blocks document)
+                         | document, _ :: _ ->
+                           Keeper_chat_blocks.with_sent_files ~attachment_ids document sent
                        in
                        Keeper_chat_store.append_assistant_message_result
                          ~base_dir:config.Workspace.base_path

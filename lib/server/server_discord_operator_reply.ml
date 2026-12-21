@@ -467,7 +467,8 @@ let send_response ~sw ~root ~base_path ~actor ~operator ~resolve_origin ~is_curr
          let sent =
            { operator; content = request.content
            ; blocks =
-               Keeper_chat_blocks.with_sent_files request.content
+               Keeper_chat_blocks.with_sent_files
+                 ~attachment_ids:(Keeper_discord_post_files.attachment_ids request.files) request.content
                  (Option.fold ~none:[] ~some:sent_file_blocks wire_attachments) }
          in
          let admission =

@@ -844,6 +844,29 @@ let test_markdown_tables_roundtrip_without_flattening_links () =
     ; "| A | B |\n| - | - |\n| C | D |\n| - | - |\n| 1 | 2 |" ]
 ;;
 
+let test_slack_native_figures_use_the_chat_codec () =
+  let chart = Yojson.Safe.from_string
+    {|{"type":"data_visualization","title":"Sales","chart":{"type":"line",
+       "axis_config":{"categories":["Jan","Feb"],"y_label":"orders"},
+       "series":[{"name":"A","data":[{"label":"Feb","value":7},{"label":"Jan","value":5}]}]}}|} in
+  let table = Yojson.Safe.from_string
+    {|{"type":"table","rows":[[{"type":"raw_text","text":"출처"}],
+         [{"type":"rich_text","elements":[{"type":"rich_text_section",
+            "elements":[{"type":"text","text":"A|B"}]}]}]]}|} in
+  let hidden = Yojson.Safe.from_string
+    {|{"type":"actions","elements":[{"type":"button","action_id":"do-it","value":"secret",
+       "text":{"type":"plain_text","text":"보기"}}]}|} in
+  let source = Slack_block_text.document [chart;table;hidden] in
+  match B.parse_text_to_blocks source with
+  | [ B.Chart { labels = Some ["Jan"; "Feb"]; series = [{values=[first; second];_}];
+                y_label = Some "orders";_};
+      Table { rows = [[cell]];_ }; Text {html} ] ->
+    Alcotest.(check (pair (float 0.) (float 0.))) "order follows axis" (5.,7.) (first,second);
+    Alcotest.(check string) "escaped column separator" "A|B" (B.table_cell_text cell);
+    Alcotest.(check string) "only the public label survives" "보기" html
+  | _ -> Alcotest.failf "unusable block content %s" source
+;;
+
 let test_chart_fence_parse_and_roundtrip () =
   let md =
     String.concat "\n"
@@ -1002,6 +1025,8 @@ let () =
             test_commonmark_fences_and_diagram_tags;
           Alcotest.test_case "pipe tables retain their data and preserve unsupported source" `Quick
             test_markdown_tables_roundtrip_without_flattening_links;
+          Alcotest.test_case "native Slack figures have one chat representation" `Quick
+            test_slack_native_figures_use_the_chat_codec;
           Alcotest.test_case "chart fence parses and roundtrips" `Quick
             test_chart_fence_parse_and_roundtrip;
           Alcotest.test_case "invalid chart fence falls back to code block" `Quick

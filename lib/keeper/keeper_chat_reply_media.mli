@@ -16,7 +16,8 @@ val empty : batch
 val count : batch -> int
 val items : base_path:string -> keeper_name:string -> batch -> item list
 (** Apply the Keeper's current masking policy once per batch at settlement.
-    Ordered by first appearance. Repeated content can add a missing title.
+    Ordered by first appearance across aliases, even when a later read
+    recovers a missing file. Repeated content can add a missing title.
     Each transport enforces its own file count per request. *)
 
 type resolution = Ready of pending | Excluded | Unavailable of string
@@ -25,8 +26,9 @@ type resolution = Ready of pending | Excluded | Unavailable of string
 
 val collect : batch -> token:string -> resolution -> batch
 (** Within a single attempt one attachment can arrive by ID, hash, local
-    URL and tool event. Count an unavailable file once. A successful later
-    read or an intentional exclusion supersedes the earlier failure.
+    URL, voice clip and tool event. Count an unavailable file once. A later
+    read or policy exclusion clears a provisional lookup failure. An excluded
+    reference cannot erase a byte-limit refusal for authorized content.
     The byte limit applies across all requests in the reply. *)
 
 val refusals : batch -> string list

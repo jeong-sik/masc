@@ -244,7 +244,6 @@ let fanout_provider ~id ~url =
 let fanout_model =
   { Runtime_schema.id = "qwen"
   ; table_id = "qwen"
-  ; antigravity_quota_pool = None
   ; api_name = "qwen"
   ; tools_support = true
   ; max_context = Some 160000
@@ -272,6 +271,7 @@ let fanout_binding ~provider_id ~is_default =
   ; enabled = true
   ; is_default
   ; wizard_default = false
+  ; antigravity_quota_pool = None
   ; max_context = None
   ; max_concurrent = None
   ; disable_parallel_tool_use = false

@@ -386,10 +386,6 @@ type model_spec =
         there expands one table into several ids ([base-low], [base-high]);
         each keeps the table's key. Equal to [id] when nothing expanded it. *)
   ; api_name : string
-  ; antigravity_quota_pool : Antigravity_pool.t option
-    (** Effective group for this exact ACP model ID. An explicit workspace
-        declaration applies to all its aliases before the bundled catalog.
-        Only the Antigravity driver uses it. *)
   ; tools_support : bool
   ; max_context : int option
       (** Shared model default, below binding and provider declarations.
@@ -466,6 +462,10 @@ type binding =
         [enabled] in TOML defaults to [true]. *)
   ; is_default : bool
   ; wizard_default : bool
+  ; antigravity_quota_pool : Antigravity_pool.t option
+    (** The Antigravity binding's effective group for this explicit API
+        model. A workspace declaration applies to its Antigravity aliases
+        before the bundled group. Other drivers never carry a pool. *)
   ; max_context : int option
     (** Context override for this provider/model binding, before provider and model defaults. *)
   ; max_concurrent : int option

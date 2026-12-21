@@ -585,26 +585,9 @@ let reasoning_effort_list_opt_field ~(path : string) ~(key : string) (tbl : Otom
     loop [] [] raw_values
 ;;
 
-module Pool = Runtime_schema.Antigravity_pool
-
-let antigravity_quota_pool ~path tbl =
-  let open Result.Syntax in
-  let* raw = exact_non_empty_string_opt_field ~path tbl Pool.key in
-  match raw with
-  | None -> Ok None
-  | Some name ->
-    (match List.find_opt (fun pool -> String.equal name (Pool.name pool)) Pool.all with
-     | Some _ as pool -> Ok pool
-     | None ->
-       Error
-         (error (path ^ "." ^ Pool.key)
-            (Printf.sprintf "expected one of %s" (String.concat ", " (List.map Pool.name Pool.all)))))
-;;
-
 let model_keys =
   [ "api-name"
   ; "model-name"
-  ; Pool.key
   ; Runtime_number_key.(name Max_context)
   ; "tools-support"
   ; "thinking-support"
@@ -731,7 +714,6 @@ let parse_model (id : string) (tbl : Otoml.t)
     in
     let ( let* ) = Result.bind in
     let* api_name = api_name_result in
-    let* antigravity_quota_pool = antigravity_quota_pool ~path tbl in
     let* tools_support = tools_support_result in
     let* thinking_support = thinking_support_result in
     let* preserve_thinking = preserve_thinking_result in
@@ -785,7 +767,6 @@ let parse_model (id : string) (tbl : Otoml.t)
         { Runtime_schema.id
         ; table_id = id
         ; api_name
-        ; antigravity_quota_pool
         ; tools_support
         ; max_context
         ; thinking_support
@@ -822,7 +803,7 @@ let parse_model (id : string) (tbl : Otoml.t)
 
 module Names = Set.Make (String)
 
-let model_tables (toml : Otoml.t)
+let parse_models (toml : Otoml.t)
   : (Runtime_schema.model_spec list, parse_error list) result
   =
   match Otoml.find_opt toml Fun.id [ Ns.(key Models) ] with
@@ -862,71 +843,4 @@ let model_tables (toml : Otoml.t)
         else check_unique (Names.add m.id seen) rest
     in
     check_unique Names.empty models
-;;
-
-(* Quota belongs to the API model used by the driver. Different table
-   names and effort or context variants can refer to the same model. *)
-module Pools = Map.Make (String)
-
-let declared_pools models =
-  let rec gather pools = function
-    | [] -> Ok pools
-    | (m : Runtime_schema.model_spec) :: rest ->
-      (match m.antigravity_quota_pool with
-       | None -> gather pools rest
-       | Some pool ->
-         let reject detail = Error (error (Ns.(path Models) m.table_id ^ "." ^ Pool.key) detail) in
-         match Runtime_acp_client.model_selection_of_string m.api_name with
-         | Keep_cli_default -> reject "the CLI default has no fixed model ID"
-         | Explicit_model name ->
-           (match Pools.find_opt name pools with
-            | Some prior when not (Pool.equal pool prior) ->
-              reject (Printf.sprintf "conflicting quota pools for API model %S" name)
-            | Some _ -> gather pools rest
-            | None -> gather (Pools.add name pool pools) rest))
-  in
-  gather Pools.empty models
-;;
-
-(* Workspaces created before the pool declaration still know the models
-   shipped with this build. Cache only the immutable embedded catalog. *)
-let bundled_pools =
-  let cache = Atomic.make None in
-  fun () ->
-    match Atomic.get cache with
-    | Some result -> result
-    | None ->
-      let load () =
-        let open Result.Syntax in
-        let* document =
-          Shipped_runtime_toml.document ()
-          |> Result.map_error (fun detail -> error "config/runtime.toml" detail)
-        in
-        let* models = model_tables document in
-        declared_pools models
-      in
-      let result = load () in
-      Atomic.set cache (Some result);
-      result
-;;
-
-let parse_models toml =
-  let open Result.Syntax in
-  let* models = model_tables toml in
-  let* declared = declared_pools models in
-  let* bundled = bundled_pools () in
-  let inherit_pool (model : Runtime_schema.model_spec) =
-    match model.antigravity_quota_pool, Runtime_acp_client.model_selection_of_string model.api_name with
-    | Some _, (Keep_cli_default | Explicit_model _) | None, Keep_cli_default -> model
-    | None, Explicit_model name ->
-      let pool =
-        match Pools.find_opt name declared with
-        | Some _ as pool -> pool
-        | None -> Pools.find_opt name bundled
-      in
-      match pool with
-      | None -> model
-      | Some _ -> { model with antigravity_quota_pool = pool }
-  in
-  Ok (List.map inherit_pool models)
 ;;

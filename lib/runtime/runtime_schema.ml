@@ -440,7 +440,6 @@ type model_spec =
   { id : string
   ; table_id : string
   ; api_name : string
-  ; antigravity_quota_pool : Antigravity_pool.t option
   ; tools_support : bool
   ; max_context : int option
       (** Shared model default, below binding and provider declarations.
@@ -572,6 +571,7 @@ type binding =
         [enabled] in TOML defaults to [true]. *)
   ; is_default : bool
   ; wizard_default : bool
+  ; antigravity_quota_pool : Antigravity_pool.t option
   ; max_context : int option
     (** Context override for this provider/model binding, before provider and model defaults. *)
   ; max_concurrent : int option

@@ -36,7 +36,7 @@ let check_quota ~now (runtime : Runtime_instance.t) =
   | Acp config ->
     (match config.driver, config.oauth_source with
      | Antigravity, Some _ ->
-       (match config.model, runtime.model.antigravity_quota_pool with
+       (match config.model, runtime.binding.antigravity_quota_pool with
         | Keep_cli_default, _ | Explicit_model _, None -> Ok ()
         | Explicit_model _, Some pool ->
           check_pool ~now ~scope:(Runtime_instance.quota_scope_of_runtime runtime) pool)

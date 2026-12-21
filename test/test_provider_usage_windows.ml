@@ -2604,7 +2604,6 @@ max-context = 8000
 [models.wide]
 api-name = "operator-model"
 max-context = 128000
-antigravity-quota-pool = %S
 
 [usage_pool.opus]
 [usage_pool.sonnet]
@@ -2613,6 +2612,7 @@ antigravity-quota-pool = %S
 [usage_pool.unknown]
 [usage_pool.narrow]
 [usage_pool.wide]
+antigravity-quota-pool = %S
 [usage_other.opus]
 [usage_unsigned.opus]
 [usage_muse.opus]
@@ -2698,40 +2698,82 @@ let test_acp_model_admission () =
 ;;
 
 let test_acp_pool_declaration () =
-  let pool raw = "antigravity-quota-pool = " ^ raw in
-  let reject ~id declarations =
-    let expected = "models." ^ id ^ ".antigravity-quota-pool" in
-    match Runtime_toml.parse_string declarations with
+  let declarations ?(driver = "antigravity") ?(model = "gemini-4-neon-medium")
+      ?(second = "") first =
+    Printf.sprintf
+      {|[providers.host]
+protocol = "acp"
+driver = %S
+command = "/usr/bin/true"
+[models.a]
+api-name = %S
+[models.b]
+api-name = %S
+[host.a]
+antigravity-quota-pool = %s
+[host.b]
+%s
+|} driver model model first second
+  in
+  let reject ~id text =
+    let expected = "host." ^ id ^ ".antigravity-quota-pool" in
+    match Runtime_toml.parse_string text with
     | Ok _ -> failf "invalid pool at %s was accepted" expected
     | Error errors ->
       check bool "refusal identifies the pool declaration" true
         (List.exists (fun (e : Runtime_toml.parse_error) -> String.equal e.path expected) errors)
   in
-  List.iter (fun raw -> reject ~id:"m" ("[models.m]\n" ^ pool raw))
+  List.iter (fun raw -> reject ~id:"a" (declarations raw))
     [ "false"; {|""|}; {|"future"|}; {|"3p "|} ];
-  reject ~id:"m" ("[models.m]\napi-name = \"DEFAULT\"\n" ^ pool {|"3p"|});
+  reject ~id:"a" (declarations ~model:"DEFAULT" {|"3p"|});
+  reject ~id:"a" (declarations ~driver:"muse_code" {|"3p"|});
   reject ~id:"b"
-    {|[models.a]
-api-name = "same"
-antigravity-quota-pool = "gemini"
-[models.b]
-api-name = "same"
-antigravity-quota-pool = "3p"
-|};
-  let override =
-    {|[models.changed]
-api-name = "gemini-4-neon-medium"
-antigravity-quota-pool = "3p"
-[models.other]
-api-name = "gemini-4-neon-medium"
-|}
-  in
-  match Runtime_toml.parse_string override with
+    (declarations ~second:{|antigravity-quota-pool = "3p"|} {|"gemini"|});
+  match Runtime_toml.parse_string (declarations {|"3p"|}) with
   | Error _ -> fail "the workspace may update a bundled model's pool"
   | Ok config ->
-    let alias = Option.get (Runtime_schema.model_of_id config "other") in
+    let alias = List.find (fun (b : Runtime_schema.binding) -> b.model_id = "b") config.bindings in
     check bool "workspace pool wins for the other alias" true
       (alias.antigravity_quota_pool = Some Third_party)
+;;
+
+let test_pool_does_not_rebind_http () =
+  let toml =
+    {|[runtime]
+default = "primary.one"
+[providers.primary]
+protocol = "openai-compatible-http"
+endpoint = "https://example.invalid/v1"
+[models.one]
+api-name = "shared-api"
+max-context = 128000
+[primary.one]
+|}
+  in
+  let changed =
+    toml ^ {|[providers.another]
+protocol = "acp"
+driver = "antigravity"
+command = "/usr/bin/true"
+[models.other]
+api-name = "shared-api"
+max-context = 8192
+[another.other]
+antigravity-quota-pool = "3p"
+|}
+  in
+  with_runtimes ~toml @@ fun () ->
+  let candidate () = (require_runtime "primary.one").candidate_backpressure in
+  let now = Unix.gettimeofday () in
+  let module Pressure = Runtime_candidate_backpressure in
+  Pressure.note_rate_limit_at ~candidate:(candidate ()) ~noted_at:now ~retry_after:(Some 600.);
+  let before = Pressure.rate_limits ~now ~candidate:(candidate ()) in
+  check bool "provider wait recorded" true (before <> []);
+  with_runtimes ~toml:changed (fun () ->
+    check bool "HTTP retains its own provider wait on reload" true
+      (Pressure.rate_limits ~now ~candidate:(candidate ()) = before);
+    check bool "no ACP group on HTTP" true
+      ((require_runtime "primary.one").binding.antigravity_quota_pool = None))
 ;;
 
 let test_record_rests_a_scope_by_its_source () =
@@ -2918,6 +2960,7 @@ let () =
       , [ test_case "antigravity-usage" `Quick test_antigravity_usage
         ; test_case "complete model groups" `Quick test_model_group_coverage
         ; test_case "interleaved refused limits" `Quick test_interleaved_refused_limits
+        ; test_case "pool edits preserve HTTP waits" `Quick test_pool_does_not_rebind_http
         ; test_case "ACP quota pool declarations" `Quick test_acp_pool_declaration
         ; test_case "ACP refuses only the spent model group" `Quick test_acp_model_admission
         ; test_case "model groups survive restart" `Quick test_antigravity_history_groups

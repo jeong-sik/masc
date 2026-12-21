@@ -5,7 +5,18 @@
  */
 
 import { html } from '../../lib/html'
-import { useMemo, useState, type SyntheticEvent } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type SyntheticEvent,
+} from 'react'
+import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { KeeperBadge } from '../../components/keeper-badge'
 import {
   filterRoutingRows,
@@ -20,6 +31,32 @@ import './runtime-info-clarity.css'
 import './routing-overview.css'
 
 const FOLDED_HOP_LIMIT = 4
+const KBD_INTERACTIVE_ENTER_SELECTOR =
+  'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'
+const KBD_NAV_CONTAINER_SELECTOR =
+  '[role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], [role="dialog"], dialog[open], [aria-modal="true"]'
+
+function isAttentionRoutingRow(row: RoutingOverviewRow): boolean {
+  return row.isBroken || row.failoverPromoted || row.tone === 'bad' || row.tone === 'warn'
+}
+
+function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
+  if (event.defaultPrevented || isImeComposing(event)) return null
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null
+  if (isEditableTarget(event.target)) return null
+  if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) {
+    return null
+  }
+  if (event.target instanceof Element && event.target.closest(KBD_NAV_CONTAINER_SELECTOR)) return null
+  if (event.code === 'KeyJ' || event.key === 'j' || event.key === 'ArrowDown') return 1
+  if (event.code === 'KeyK' || event.key === 'k' || event.key === 'ArrowUp') return -1
+  if (event.key === 'Enter') {
+    if (event.repeat) return null
+    if (event.target instanceof Element && event.target.closest(KBD_INTERACTIVE_ENTER_SELECTOR)) return null
+    return 'enter'
+  }
+  return null
+}
 
 const SCOPE_OPTIONS: readonly { readonly key: RoutingScopeFilter; readonly label: string }[] = [
   { key: 'all', label: '전체' },
@@ -177,15 +214,35 @@ function renderHopsCell(
 
 export function RoutingOverviewTable(props: RoutingOverviewTableProps) {
   const { model, loading, failed = false, onQuickEdit } = props
+  const sectionRef = useRef<HTMLElement>(null)
+  const pendingFocusKeyRef = useRef<string | null>(null)
+  useShortcutSearchTarget(sectionRef)
+
   const [scopeFilter, setScopeFilter] = useState<RoutingScopeFilter>('all')
+  const [attentionOnly, setAttentionOnly] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(() => new Set())
   const [defaultKeepersOpen, setDefaultKeepersOpen] = useState(false)
+  const [selectedRowKey, setSelectedRowKey] = useState<string | null>(null)
 
   const filteredRows = useMemo(
     () => filterRoutingRows(model, scopeFilter, searchQuery),
     [model, scopeFilter, searchQuery],
   )
+  const totalAttentionRows = useMemo(
+    () => model.rows.filter(isAttentionRoutingRow).length,
+    [model.rows],
+  )
+  const displayedRows = useMemo(
+    () => (attentionOnly ? filteredRows.filter(isAttentionRoutingRow) : filteredRows),
+    [filteredRows, attentionOnly],
+  )
+  const hasActiveFilter = searchQuery.trim() !== '' || scopeFilter !== 'all' || attentionOnly
+
+  const effectiveSelectedKey = useMemo(() => {
+    if (selectedRowKey === null) return null
+    return displayedRows.some((row) => row.key === selectedRowKey) ? selectedRowKey : null
+  }, [displayedRows, selectedRowKey])
 
   const matchingDefaultKeepers = useMemo(() => {
     const needle = searchQuery.trim().toLowerCase()
@@ -196,17 +253,108 @@ export function RoutingOverviewTable(props: RoutingOverviewTableProps) {
   const showDefaultKeepersFold =
     matchingDefaultKeepers.length > 0 && (scopeFilter === 'all' || scopeFilter === 'keeper_assignment')
 
-  const toggleRow = (key: string) => {
+  const toggleRow = useCallback((key: string) => {
     setExpandedRows((prev) => {
       const next = new Set(prev)
       if (next.has(key)) next.delete(key)
       else next.add(key)
       return next
     })
+  }, [])
+
+  const canActivateRow = useCallback(
+    (row: RoutingOverviewRow): boolean =>
+      (onQuickEdit !== undefined && row.quickEdit !== null) || row.hops.length > FOLDED_HOP_LIMIT,
+    [onQuickEdit],
+  )
+
+  const activateRow = useCallback((row: RoutingOverviewRow): void => {
+    if (onQuickEdit !== undefined && row.quickEdit !== null) {
+      onQuickEdit(row.quickEdit)
+    } else if (row.hops.length > FOLDED_HOP_LIMIT) {
+      toggleRow(row.key)
+    }
+  }, [onQuickEdit, toggleRow])
+
+  useEffect(() => {
+    if (selectedRowKey !== null && effectiveSelectedKey === null) {
+      setSelectedRowKey(null)
+      pendingFocusKeyRef.current = null
+    }
+  }, [selectedRowKey, effectiveSelectedKey])
+
+  useEffect(() => {
+    if (effectiveSelectedKey === null || pendingFocusKeyRef.current !== effectiveSelectedKey) return
+    const focusSelected = () => {
+      const rowEl = sectionRef.current?.querySelector<HTMLTableRowElement>('tbody tr[data-selected="true"]')
+      if (!rowEl) return false
+      pendingFocusKeyRef.current = null
+      rowEl.scrollIntoView?.({ block: 'nearest' })
+      rowEl.focus({ preventScroll: true })
+      return true
+    }
+    if (focusSelected()) return
+    const frameId = window.requestAnimationFrame(() => {
+      if (pendingFocusKeyRef.current !== effectiveSelectedKey) return
+      focusSelected()
+    })
+    return () => window.cancelAnimationFrame(frameId)
+  }, [effectiveSelectedKey])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const action = listNavDelta(event)
+      if (action === null || displayedRows.length === 0) return
+      if (action === 'enter') {
+        if (effectiveSelectedKey === null) return
+        const selectedRow = displayedRows.find((row) => row.key === effectiveSelectedKey)
+        if (!selectedRow || !canActivateRow(selectedRow)) return
+        event.preventDefault()
+        activateRow(selectedRow)
+        return
+      }
+      const currentIdx = effectiveSelectedKey === null
+        ? -1
+        : displayedRows.findIndex((row) => row.key === effectiveSelectedKey)
+      const nextIdx = currentIdx < 0
+        ? 0
+        : Math.max(0, Math.min(displayedRows.length - 1, currentIdx + action))
+      const nextRow = displayedRows[nextIdx]
+      if (!nextRow) return
+      event.preventDefault()
+      if (nextRow.key === effectiveSelectedKey) {
+        const rowEl = sectionRef.current?.querySelector<HTMLTableRowElement>('tbody tr[data-selected="true"]')
+        rowEl?.scrollIntoView?.({ block: 'nearest' })
+        rowEl?.focus({ preventScroll: true })
+        return
+      }
+      pendingFocusKeyRef.current = nextRow.key
+      setSelectedRowKey(nextRow.key)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [displayedRows, effectiveSelectedKey, canActivateRow, activateRow])
+
+  const handleRowClick = (rowKey: string, ev: ReactMouseEvent<HTMLTableRowElement>) => {
+    if (ev.target instanceof Element && ev.target.closest(KBD_INTERACTIVE_ENTER_SELECTOR)) return
+    setSelectedRowKey(rowKey)
+  }
+
+  const handleRowKeyDown = (row: RoutingOverviewRow, ev: ReactKeyboardEvent<HTMLTableRowElement>) => {
+    if (ev.defaultPrevented || isImeComposing(ev) || ev.repeat) return
+    if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return
+    if (ev.key !== 'Enter') return
+    if (ev.target instanceof Element && ev.target.closest(KBD_INTERACTIVE_ENTER_SELECTOR)) return
+    if (!canActivateRow(row)) return
+    ev.preventDefault()
+    ev.stopPropagation()
+    setSelectedRowKey(row.key)
+    activateRow(row)
   }
 
   return html`
     <section
+      ref=${sectionRef}
       className="wka-card rt-routing-section"
       data-testid="routing-overview-section"
       aria-label="라우팅 정보 표"
@@ -239,28 +387,54 @@ export function RoutingOverviewTable(props: RoutingOverviewTableProps) {
       </div>
 
       <div className="rt-routing-controls">
-        <div className="rt-routing-filters" role="group" aria-label="라우팅 범위 필터">
-          ${SCOPE_OPTIONS.map((option) => html`
-            <button
-              key=${option.key}
-              type="button"
-              className="rt-routing-filter-btn"
-              data-testid=${`routing-filter-${option.key}`}
-              aria-pressed=${scopeFilter === option.key}
-              onClick=${() => setScopeFilter(option.key)}
-            >
-              ${option.label}
-            </button>
-          `)}
+        <div className="rt-routing-filter-bar">
+          <div className="rt-routing-filters" role="group" aria-label="라우팅 범위 필터">
+            ${SCOPE_OPTIONS.map((option) => html`
+              <button
+                key=${option.key}
+                type="button"
+                className="rt-routing-filter-btn"
+                data-testid=${`routing-filter-${option.key}`}
+                aria-pressed=${scopeFilter === option.key}
+                onClick=${() => setScopeFilter(option.key)}
+              >
+                ${option.label}
+              </button>
+            `)}
+          </div>
+          <button
+            type="button"
+            className="rt-routing-filter-btn"
+            data-testid="routing-filter-attention"
+            aria-pressed=${attentionOnly}
+            onClick=${() => setAttentionOnly((v) => !v)}
+          >
+            주의 · 페일오버 (${totalAttentionRows})
+          </button>
         </div>
-        <input
-          type="search"
-          className="rt-routing-search"
-          aria-label="라우팅 표 검색"
-          placeholder="레인 · 모델 · 제공자 · Keeper 검색"
-          value=${searchQuery}
-          onInput=${(ev: SyntheticEvent) => setSearchQuery((ev.target as HTMLInputElement).value)}
-        />
+        <div className="rt-routing-search-group">
+          ${hasActiveFilter && html`
+            <span className="rt-routing-sub mono tnum" data-testid="routing-active-count">
+              ${displayedRows.length} / ${model.rows.length}
+            </span>
+          `}
+          <input
+            type="search"
+            className="rt-routing-search"
+            data-shortcut-search="true"
+            aria-label="라우팅 표 검색"
+            placeholder="레인 · 모델 · 제공자 · Keeper 검색"
+            value=${searchQuery}
+            onInput=${(ev: SyntheticEvent) => setSearchQuery((ev.target as HTMLInputElement).value)}
+            onKeyDown=${(ev: ReactKeyboardEvent<HTMLInputElement>) => {
+              if (isDismissEscape(ev) && searchQuery !== '') {
+                ev.preventDefault()
+                ev.stopPropagation()
+                setSearchQuery('')
+              }
+            }}
+          />
+        </div>
       </div>
 
       ${model.exactLanesUnavailableReason !== null && html`
@@ -280,7 +454,7 @@ export function RoutingOverviewTable(props: RoutingOverviewTableProps) {
             </tr>
           </thead>
           <tbody>
-            ${filteredRows.length === 0
+            ${displayedRows.length === 0
               ? html`
                   <tr>
                     <td colSpan="4" className="dtable-absent">
@@ -292,12 +466,16 @@ export function RoutingOverviewTable(props: RoutingOverviewTableProps) {
                     </td>
                   </tr>
                 `
-              : filteredRows.map((row) => html`
+              : displayedRows.map((row) => html`
                   <tr
                     key=${row.key}
                     data-testid=${`routing-row-${row.key}`}
                     data-broken=${row.isBroken ? 'true' : undefined}
                     data-failover=${row.failoverPromoted ? 'true' : undefined}
+                    data-selected=${effectiveSelectedKey === row.key ? 'true' : undefined}
+                    tabIndex=${0}
+                    onClick=${(ev: ReactMouseEvent<HTMLTableRowElement>) => handleRowClick(row.key, ev)}
+                    onKeyDown=${(ev: ReactKeyboardEvent<HTMLTableRowElement>) => handleRowKeyDown(row, ev)}
                   >
                     <td data-label="구분 · 대상">
                       <div className="rt-routing-cell-target">

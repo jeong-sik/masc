@@ -403,4 +403,225 @@ describe('RoutingOverviewTable UI & LanesTab integration', () => {
     expect(view.getByTestId('lane-config-toggle').getAttribute('aria-expanded')).toBe('true')
     expect(view.getByTestId('lane-editor-form')).not.toBeNull()
   })
+
+  it('targets search on /, clears non-empty query on IME-safe Escape, filters attention rows, and shows active count', () => {
+    const healthy = rt('alpha.healthy', { provider: 'Alpha', model: 'alpha-1', standing: standingOf('verified') })
+    const deferred = rt('beta.deferred', { provider: 'Beta', model: 'beta-1', standing: standingOf('deferred', 'rate', NOW + 60) })
+    const backup = rt('gamma.backup', { provider: 'Gamma', model: 'gamma-1', standing: standingOf('verified') })
+    const resolved: RuntimeResolvedPayload = {
+      config_path: '/cfg/runtime.toml',
+      default_route: 'healthy-lane',
+      spare_lane: null,
+      default_runtime: healthy,
+      runtimes: [healthy, deferred, backup],
+      lanes: [
+        { id: 'healthy-lane', declared: true, runtime_ids: [healthy.id], order: 'fixed' },
+        { id: 'promoted-lane', declared: true, runtime_ids: [deferred.id, backup.id], order: 'fixed' },
+        { id: 'empty-lane', declared: true, runtime_ids: [], order: 'fixed' },
+      ],
+      exact_lanes: { state: 'read', lanes: [] },
+      assignments: [],
+    }
+    const model = buildRoutingOverviewModel(resolved, null)
+    const attentionCount = model.rows.filter(
+      (row) => row.isBroken || row.failoverPromoted || row.tone === 'bad' || row.tone === 'warn',
+    ).length
+    expect(attentionCount).toBe(2)
+
+    const view = render(html`<${RoutingOverviewTable} model=${model} loading=${false} />`)
+    const searchInput = view.getByLabelText('라우팅 표 검색') as HTMLInputElement
+    expect(searchInput.getAttribute('data-shortcut-search')).toBe('true')
+    expect(view.queryByTestId('routing-active-count')).toBeNull()
+
+    // `/` focuses and selects the search input
+    fireEvent.input(searchInput, { target: { value: 'healthy' } })
+    searchInput.blur()
+    expect(document.activeElement).not.toBe(searchInput)
+    fireEvent.keyDown(window, { key: '/' })
+    expect(document.activeElement).toBe(searchInput)
+    expect(searchInput.selectionStart).toBe(0)
+    expect(searchInput.selectionEnd).toBe('healthy'.length)
+
+    // Active count appears when search is active; attention badge count stays stable
+    const attentionBtn = view.getByTestId('routing-filter-attention')
+    expect(attentionBtn.textContent?.trim()).toBe(`주의 · 페일오버 (${attentionCount})`)
+    expect(attentionBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(view.getByTestId('routing-active-count').textContent?.trim()).toBe(`2 / ${model.rows.length}`)
+
+    // IME-composing Escape does NOT clear search (isComposing and legacy keyCode 229)
+    fireEvent.keyDown(searchInput, { key: 'Escape', isComposing: true })
+    expect(searchInput.value).toBe('healthy')
+    const legacyEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    Object.defineProperty(legacyEsc, 'keyCode', { value: 229 })
+    searchInput.dispatchEvent(legacyEsc)
+    expect(searchInput.value).toBe('healthy')
+
+    // Committed Escape clears non-empty search and stops propagation
+    const docKeySpy = vi.fn()
+    document.addEventListener('keydown', docKeySpy)
+    fireEvent.keyDown(searchInput, { key: 'Escape' })
+    document.removeEventListener('keydown', docKeySpy)
+    expect(searchInput.value).toBe('')
+    expect(docKeySpy).not.toHaveBeenCalled()
+    expect(view.queryByTestId('routing-active-count')).toBeNull()
+
+    // Empty search Escape does not preventDefault
+    const emptyEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    searchInput.dispatchEvent(emptyEsc)
+    expect(emptyEsc.defaultPrevented).toBe(false)
+
+    // Toggle `주의 · 페일오버` quick filter
+    fireEvent.click(attentionBtn)
+    expect(attentionBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(attentionBtn.textContent?.trim()).toBe(`주의 · 페일오버 (${attentionCount})`)
+    expect(view.queryByTestId('routing-row-failover:healthy-lane')).toBeNull()
+    expect(view.queryByTestId('routing-row-failover:promoted-lane')).not.toBeNull()
+    expect(view.queryByTestId('routing-row-failover:empty-lane')).not.toBeNull()
+    expect(view.getByTestId('routing-active-count').textContent?.trim()).toBe(`2 / ${model.rows.length}`)
+
+    // Badge count stays stable even under scope filter narrowing
+    fireEvent.click(view.getByTestId('routing-filter-system'))
+    expect(attentionBtn.textContent?.trim()).toBe(`주의 · 페일오버 (${attentionCount})`)
+    expect(view.getByTestId('routing-active-count').textContent?.trim()).toBe(`0 / ${model.rows.length}`)
+  })
+
+  it('supports IME-safe j/k/ArrowDown/ArrowUp row navigation, stale reset, row click, and Enter activation', async () => {
+    const runtimes = ['r1', 'r2', 'r3', 'r4', 'r5'].map((id) =>
+      rt(`${id}.model-${id}`, { standing: standingOf('verified') }),
+    )
+    const resolved: RuntimeResolvedPayload = {
+      config_path: '/cfg/runtime.toml',
+      default_route: 'long-lane',
+      spare_lane: null,
+      default_runtime: runtimes[0]!,
+      runtimes,
+      lanes: [
+        { id: 'long-lane', declared: true, runtime_ids: runtimes.map((x) => x.id), order: 'fixed' },
+        { id: 'short-lane', declared: true, runtime_ids: [runtimes[0]!.id], order: 'fixed' },
+      ],
+      exact_lanes: { state: 'read', lanes: [] },
+      assignments: [],
+    }
+    const model = buildRoutingOverviewModel(resolved, null)
+    const onQuickEdit = vi.fn()
+
+    const view = render(html`<${RoutingOverviewTable} model=${model} loading=${false} onQuickEdit=${onQuickEdit} />`)
+    const rows = () => Array.from(view.container.querySelectorAll<HTMLTableRowElement>('.rt-routing-table tbody tr[data-testid]'))
+    const selectedKey = () => rows().find((row) => row.getAttribute('data-selected') === 'true')?.getAttribute('data-testid') ?? null
+    const searchInput = view.getByLabelText('라우팅 표 검색') as HTMLInputElement
+
+    expect(rows()).toHaveLength(3)
+    expect(selectedKey()).toBeNull()
+
+    // Ignored inside editable targets, IME composition, modifiers, open dialogs, and tablists
+    fireEvent.keyDown(searchInput, { key: 'j', code: 'KeyJ' })
+    expect(selectedKey()).toBeNull()
+
+    fireEvent.keyDown(window, { key: 'ㅓ', code: 'KeyJ', isComposing: true })
+    expect(selectedKey()).toBeNull()
+
+    const legacyNav = new KeyboardEvent('keydown', { key: 'j', code: 'KeyJ', bubbles: true, cancelable: true })
+    Object.defineProperty(legacyNav, 'keyCode', { value: 229 })
+    window.dispatchEvent(legacyNav)
+    expect(selectedKey()).toBeNull()
+
+    fireEvent.keyDown(window, { key: 'j', code: 'KeyJ', ctrlKey: true })
+    expect(selectedKey()).toBeNull()
+
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    dialog.setAttribute('aria-modal', 'true')
+    document.body.appendChild(dialog)
+    fireEvent.keyDown(window, { key: 'j', code: 'KeyJ' })
+    expect(selectedKey()).toBeNull()
+    dialog.remove()
+
+    const tablist = document.createElement('div')
+    tablist.setAttribute('role', 'tablist')
+    const tab = document.createElement('button')
+    tablist.appendChild(tab)
+    document.body.appendChild(tablist)
+    fireEvent.keyDown(tab, { key: 'j', code: 'KeyJ' })
+    expect(selectedKey()).toBeNull()
+    tablist.remove()
+
+    // j -> ㅓ -> ArrowDown -> k -> ㅏ -> ArrowUp move selection and focus rows
+    fireEvent.keyDown(window, { key: 'j', code: 'KeyJ' })
+    await waitFor(() => expect(selectedKey()).toBe('routing-row-system:default'))
+    expect(document.activeElement).toBe(rows()[0])
+
+    fireEvent.keyDown(window, { key: 'ㅓ', code: 'KeyJ' })
+    await waitFor(() => expect(selectedKey()).toBe('routing-row-failover:long-lane'))
+    expect(document.activeElement).toBe(rows()[1])
+
+    fireEvent.keyDown(window, { key: 'ArrowDown' })
+    await waitFor(() => expect(selectedKey()).toBe('routing-row-failover:short-lane'))
+
+    fireEvent.keyDown(window, { key: 'k', code: 'KeyK' })
+    await waitFor(() => expect(selectedKey()).toBe('routing-row-failover:long-lane'))
+
+    fireEvent.keyDown(window, { key: 'ㅏ', code: 'KeyK' })
+    await waitFor(() => expect(selectedKey()).toBe('routing-row-system:default'))
+
+    fireEvent.keyDown(window, { key: 'ArrowDown' })
+    await waitFor(() => expect(selectedKey()).toBe('routing-row-failover:long-lane'))
+
+    fireEvent.keyDown(window, { key: 'ArrowUp' })
+    await waitFor(() => expect(selectedKey()).toBe('routing-row-system:default'))
+
+    // Enter on focused editable row invokes onQuickEdit exactly once
+    fireEvent.keyDown(rows()[0]!, { key: 'Enter' })
+    expect(onQuickEdit).toHaveBeenCalledTimes(1)
+    expect(onQuickEdit).toHaveBeenLastCalledWith({ kind: 'default_route' })
+
+    // Enter from window with selected editable row invokes onQuickEdit once more
+    fireEvent.keyDown(window, { key: 'Enter' })
+    expect(onQuickEdit).toHaveBeenCalledTimes(2)
+    expect(onQuickEdit).toHaveBeenLastCalledWith({ kind: 'default_route' })
+
+    // Enter on an inner button does NOT trigger row-level activation (no double-fire)
+    const editBtn = view.getByTestId('routing-edit-failover:long-lane')
+    fireEvent.keyDown(editBtn, { key: 'Enter' })
+    expect(onQuickEdit).toHaveBeenCalledTimes(2)
+
+    // Clicking an inner button does NOT change selected row; clicking the row itself selects it
+    fireEvent.click(editBtn)
+    expect(onQuickEdit).toHaveBeenCalledTimes(3)
+    expect(selectedKey()).toBe('routing-row-system:default')
+
+    fireEvent.click(rows()[2]!)
+    await waitFor(() => expect(selectedKey()).toBe('routing-row-failover:short-lane'))
+
+    // Stale selection clears when filtered out and does not resurrect when cleared
+    fireEvent.input(searchInput, { target: { value: 'long-lane' } })
+    await waitFor(() => {
+      expect(rows()).toHaveLength(2)
+      expect(view.queryByTestId('routing-row-failover:short-lane')).toBeNull()
+      expect(selectedKey()).toBeNull()
+    })
+    fireEvent.keyDown(searchInput, { key: 'Escape' })
+    await waitFor(() => {
+      expect(rows()).toHaveLength(3)
+      expect(selectedKey()).toBeNull()
+    })
+
+    // Read-only mode: Enter on a row with > 4 hops toggles hop expansion
+    cleanup()
+    const readOnlyView = render(html`<${RoutingOverviewTable} model=${model} loading=${false} />`)
+    const expandBtn = readOnlyView.getByTestId('routing-expand-hops-failover:long-lane')
+    const longRow = readOnlyView.getByTestId('routing-row-failover:long-lane')
+    expect(expandBtn.getAttribute('aria-expanded')).toBe('false')
+
+    fireEvent.click(longRow)
+    await waitFor(() => expect(longRow.getAttribute('data-selected')).toBe('true'))
+    fireEvent.keyDown(longRow, { key: 'Enter' })
+    expect(expandBtn.getAttribute('aria-expanded')).toBe('true')
+
+    fireEvent.keyDown(window, { key: 'Enter' })
+    expect(expandBtn.getAttribute('aria-expanded')).toBe('false')
+
+    // Enter on inner expand button does NOT toggle via row handler
+    fireEvent.keyDown(expandBtn, { key: 'Enter' })
+    expect(expandBtn.getAttribute('aria-expanded')).toBe('false')
+  })
 })

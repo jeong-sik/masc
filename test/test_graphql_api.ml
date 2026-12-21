@@ -6924,7 +6924,7 @@ let test_patchbay_query () =
           refusedGroups { idOrFile reason detail }
           unresolvedKeepers { keeperName rawGroup status detail }
           patches {
-            id name description enabled operatorAuthority toml
+            id name description enabled authority { __typename editable } toml
             utilities {
               id kind gate
               branches { branch whenFilter }
@@ -7353,7 +7353,8 @@ let test_patchbay_save_and_delete_patch_authority () =
           __typename
           ... on SavePatchSuccess {
             patch {
-              id name enabled operatorAuthority toml
+              id name enabled toml
+              authority { __typename editable ... on PatchbayOwnedPatch { owner mine } }
               cables { id fromJack toJack wake whenFilter excludeActor }
             }
           }
@@ -7399,6 +7400,97 @@ let test_patchbay_save_and_delete_patch_authority () =
   Alcotest.(check string)
     "saved patch id" "worker-wire"
     (gql_string (gql_member "id" (gql_member "patch" r_ok)));
+  (* A worker's new patch is theirs (RFC-a-persons-patch-reaches-their-own-keepers
+     2.2): they edit it, the operator reads it as another person's and only
+     deletes it. *)
+  let owned = gql_member "authority" (gql_member "patch" r_ok) in
+  Alcotest.(check (pair string (pair bool bool)))
+    "a worker's new patch is theirs to edit"
+    ("PatchbayOwnedPatch", (true, true))
+    ( gql_string (gql_member "__typename" owned),
+      (gql_bool (gql_member "mine" owned), gql_bool (gql_member "editable" owned)) );
+  (* [admin] shares the worker's user id; another person and the test
+     operator read the patch as someone else's. *)
+  let other_person =
+    { worker with
+      Auth_gate.principal =
+        Authz_types.Principal.Human
+          (id_or_fail "user_id" (Authz_types.User_id.of_string "user-gql-2"))
+    }
+  in
+  let read_by ?caller () =
+    exec_ok ~config ?caller
+      "{ patchbay { patches { id authority { editable ... on PatchbayOwnedPatch { mine } } } } }"
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "patches"
+    |> gql_list
+    |> List.find (fun patch -> gql_member "id" patch = `String "worker-wire")
+    |> gql_member "authority"
+  in
+  List.iter
+    (fun (label, read) ->
+      Alcotest.(check (pair bool bool)) label (false, false)
+        (gql_bool (gql_member "mine" read), gql_bool (gql_member "editable" read)))
+    [
+      ("another person reads it as not theirs to edit", read_by ~caller:other_person ());
+      ("the operator reads it as not theirs to edit", read_by ());
+    ];
+  Alcotest.(check (list string))
+    "another person's save and the operator's save over it are refused"
+    [ "PatchAuthorityDenied"; "PatchAuthorityDenied" ]
+    (List.map
+       (fun save -> gql_string (gql_member "__typename" (save ())))
+       [
+         (fun () -> run_save ~caller:other_person ~id:"worker-wire" ~toml:normal_toml);
+         (fun () ->
+           exec_ok ~config
+             ~variables_json:
+               (`Assoc [ ("id", `String "worker-wire"); ("toml", `String normal_toml) ])
+             save_mut
+           |> gql_member "data" |> gql_member "savePatch");
+       ]);
+  (* The editor sends its document without an owner line; the draft reads
+     with the authority a save by its reader would store. *)
+  let draft_by ?caller () =
+    exec_ok ~config ?caller
+      ~variables_json:
+        (`Assoc [ ("id", `String "worker-wire"); ("toml", `String normal_toml) ])
+      {|query($id: String!, $toml: String!) {
+          patchbayDraft(patchId: $id, toml: $toml) {
+            ... on PatchbayDraftView {
+              patch { authority { __typename editable ... on PatchbayOwnedPatch { mine } } }
+            }
+          }
+        }|}
+    |> gql_member "data" |> gql_member "patchbayDraft" |> gql_member "patch"
+    |> gql_member "authority"
+  in
+  List.iter
+    (fun (label, expected, read) ->
+      Alcotest.(check (pair string (pair bool bool))) label expected
+        ( gql_string (gql_member "__typename" read),
+          (gql_bool (gql_member "mine" read), gql_bool (gql_member "editable" read)) ))
+    [
+      ( "the owner's draft without an owner line is still theirs to edit",
+        ("PatchbayOwnedPatch", (true, true)), draft_by ~caller:worker () );
+      ( "another person's draft of it is the owner's and not theirs to edit",
+        ("PatchbayOwnedPatch", (false, false)), draft_by ~caller:other_person () );
+      ( "the operator's draft of it is the owner's and not theirs to edit",
+        ("PatchbayOwnedPatch", (false, false)), draft_by () );
+    ];
+  let service =
+    { worker with
+      Auth_gate.principal =
+        Authz_types.Principal.Service
+          (id_or_fail "service_id" (Authz_types.Service_id.of_string "svc-gql-1"))
+    }
+  in
+  Alcotest.(check string)
+    "a service's new patch is shared" "PatchbaySharedPatch"
+    (gql_string
+       (gql_member "__typename"
+          (gql_member "authority"
+             (gql_member "patch"
+                (run_save ~caller:service ~id:"service-wire" ~toml:normal_toml)))));
   let tool_refresh_toml =
     "[patch]\nname = \"Tool Refresh Wire\"\ndescription = \"read-only refresh\"\n\
      enabled = true\noperator_authority = false\n\n\
@@ -7526,9 +7618,12 @@ let test_patchbay_save_and_delete_patch_authority () =
   Alcotest.(check string)
     "admin allowed on operator_authority" "SavePatchSuccess"
     (gql_string (gql_member "__typename" r_admin));
-  Alcotest.(check bool)
-    "operatorAuthority is true" true
-    (gql_bool (gql_member "operatorAuthority" (gql_member "patch" r_admin)));
+  Alcotest.(check (pair string bool))
+    "the operator's patch reads as one the operator may edit"
+    ("PatchbayOperatorPatch", true)
+    (let authority = gql_member "authority" (gql_member "patch" r_admin) in
+     ( gql_string (gql_member "__typename" authority),
+       gql_bool (gql_member "editable" authority) ));
   let r_overwrite_denied =
     run_save ~caller:worker ~id:"op-guard" ~toml:normal_toml
   in
@@ -9870,7 +9965,7 @@ let test_patchbay_archetype_and_cover_roundtrip () =
         savePatch(id: $id, toml: $toml) {
           __typename
           ... on SavePatchSuccess {
-            patch { id archetype cover operatorAuthority toml }
+            patch { id archetype cover authority { __typename } toml }
           }
           ... on PatchValidationFailure { reason }
           ... on PatchAuthorityDenied { reason }

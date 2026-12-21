@@ -507,8 +507,9 @@ let test_workspace_preconditions_error_unions_and_unavailable_withholding () =
 
 (* One artifact read through the listing and through publishedArtifact, with
    and without a revision argument, is the same PublishedArtifact (RFC
-   every-entity-is-a-node §3.2 row 2). The argument moves selectedRevision
-   only. *)
+   every-entity-is-a-node §3.2 row 2). Its latest revision is the same as the
+   document's revisions entry for that revision, body preview included. The
+   argument moves selectedRevision only. *)
 let test_published_artifact_is_the_same_on_every_path () =
   with_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
@@ -521,8 +522,20 @@ let test_published_artifact_is_the_same_on_every_path () =
     publish_fixture ~base_path ~id:artifact_id ~expected_revision:1
       ~format:"markdown" ~title:"Plan v2" ~summary:"v2" "# Plan v2\n"
   in
+  let revision_fields =
+    {|revision title summary format author createdAt body { sha256 bytes mime preview } taskId goalId|}
+  in
   let artifact_fields =
-    {|artifactId url latestRevision { revision title summary format author createdAt body { sha256 bytes mime preview } taskId goalId }|}
+    Printf.sprintf {|artifactId url latestRevision { %s }|} revision_fields
+  in
+  let revision_numbered n document =
+    match
+      List.find_opt
+        (fun r -> r |> member "revision" |> to_int = n)
+        (document |> member "revisions" |> to_list)
+    with
+    | Some r -> Yojson.Safe.to_string r
+    | None -> Alcotest.failf "revisions has no revision %d" n
   in
   let listing =
     exec_ok ~config
@@ -542,23 +555,35 @@ let test_published_artifact_is_the_same_on_every_path () =
     | Some a -> a
     | None -> Alcotest.failf "artifact %s is not listed" artifact_id
   in
+  let listed_latest = listed |> member "latestRevision" in
   Alcotest.(check int) "the latest revision is 2" 2
-    (listed |> member "latestRevision" |> member "revision" |> to_int);
+    (listed_latest |> member "revision" |> to_int);
+  Alcotest.(check bool) "the listed latest revision has its preview" true
+    (listed_latest |> member "body" |> member "preview" |> to_string <> "");
   List.iter
     (fun (label, revision_arg, selected) ->
       let document =
         exec_ok ~config
           (Printf.sprintf
-             {|{ publishedArtifact(artifactId: %S%s) { ... on PublishedArtifactDocument { publishedArtifact { %s } selectedRevision { revision } } } }|}
-             artifact_id revision_arg artifact_fields)
+             {|{ publishedArtifact(artifactId: %S%s) { ... on PublishedArtifactDocument { publishedArtifact { %s } selectedRevision { %s } revisions { %s } } } }|}
+             artifact_id revision_arg artifact_fields revision_fields
+             revision_fields)
         |> member "data" |> member "publishedArtifact"
       in
       Alcotest.(check string)
         (label ^ ": the listing's PublishedArtifact")
         (Yojson.Safe.to_string listed)
         (Yojson.Safe.to_string (document |> member "publishedArtifact"));
+      Alcotest.(check string)
+        (label ^ ": latestRevision is the revisions entry")
+        (revision_numbered 2 document)
+        (Yojson.Safe.to_string listed_latest);
       Alcotest.(check int) (label ^ ": selectedRevision") selected
-        (document |> member "selectedRevision" |> member "revision" |> to_int))
+        (document |> member "selectedRevision" |> member "revision" |> to_int);
+      Alcotest.(check string)
+        (label ^ ": selectedRevision is the revisions entry")
+        (revision_numbered selected document)
+        (Yojson.Safe.to_string (document |> member "selectedRevision")))
     [ ("no revision argument", "", 2); ("revision 1", ", revision: 1", 1) ]
 
 let () =

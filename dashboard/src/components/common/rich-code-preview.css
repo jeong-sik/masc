@@ -707,7 +707,8 @@
 
 .masc-media-lightbox-portal[data-mobile="true"] button,
 .ap-shell[data-mobile="true"] .att-card-actions :is(button, a),
-.ap-shell[data-mobile="true"] .rich-code-btn {
+.ap-shell[data-mobile="true"] .rich-code-btn,
+.ap-shell[data-mobile="true"] .rich-code-expand-bar {
   min-height: var(--mobile-touch-target-min, 44px);
   min-width: var(--mobile-touch-target-min, 44px);
   touch-action: manipulation;
@@ -743,6 +744,31 @@
 .rich-code-pre code {
   display: block;
   min-width: max-content;
+}
+
+.rich-code-expand-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: var(--sp-2) var(--sp-3);
+  border: 0;
+  border-top: 1px solid var(--line-1);
+  background: var(--bg-1);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rich-code-expand-bar:hover {
+  background: var(--bg-3);
+  color: var(--fg-1);
+}
+
+.rich-code-expand-bar:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 .rich-code-block.is-wrapped .rich-code-pre code {

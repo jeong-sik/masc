@@ -55,4 +55,56 @@ describe('code-highlighter', () => {
     expect(rows[2]?.[0]).toEqual({ text: '+', kind: 'diff_add' })
     expect(rows[2]?.some((t) => t.kind === 'number' && t.text === '2')).toBe(true)
   })
+
+  it('parses and tokenizes rocq/coq/gallina/v including nested comments, vernacular, tactics, types, and diff:rocq', () => {
+    for (const tag of ['rocq', 'coq', 'gallina', 'v']) {
+      expect(parseCodeLanguageTag(tag)).toEqual({ kind: 'base', lang: 'rocq' })
+    }
+    expect(parseCodeLanguageTag('diff:rocq')).toEqual({ kind: 'diff', inner: 'rocq' })
+
+    const rows = tokenizeCodeLines(
+      '(* outer (* inner *) *)\nTheorem add_0_r : forall n : nat, n + 0 = n.\nProof. intros n. reflexivity. Qed.',
+      parseCodeLanguageTag('rocq'),
+    )
+    expect(rows).toHaveLength(3)
+    expect(rows[0]).toEqual([{ text: '(* outer (* inner *) *)', kind: 'comment' }])
+    expect(rows[1]?.some((t) => t.kind === 'keyword' && t.text === 'Theorem')).toBe(true)
+    expect(rows[1]?.some((t) => t.kind === 'keyword' && t.text === 'forall')).toBe(true)
+    expect(rows[1]?.some((t) => t.kind === 'type' && t.text === 'nat')).toBe(true)
+    expect(rows[1]?.some((t) => t.kind === 'number' && t.text === '0')).toBe(true)
+    expect(rows[2]?.some((t) => t.kind === 'keyword' && t.text === 'Proof')).toBe(true)
+    expect(rows[2]?.some((t) => t.kind === 'keyword' && t.text === 'intros')).toBe(true)
+    expect(rows[2]?.some((t) => t.kind === 'keyword' && t.text === 'reflexivity')).toBe(true)
+    expect(rows[2]?.some((t) => t.kind === 'keyword' && t.text === 'Qed')).toBe(true)
+
+    const diffRows = tokenizeCodeLines(
+      '@@ -1,1 +1,1 @@\n-Admitted.\n+Qed.',
+      parseCodeLanguageTag('diff:rocq'),
+    )
+    expect(diffRows[0]?.[0]?.kind).toBe('diff_hunk')
+    expect(diffRows[1]?.[0]).toEqual({ text: '-', kind: 'diff_del' })
+    expect(diffRows[1]?.some((t) => t.kind === 'keyword' && t.text === 'Admitted')).toBe(true)
+    expect(diffRows[2]?.[0]).toEqual({ text: '+', kind: 'diff_add' })
+    expect(diffRows[2]?.some((t) => t.kind === 'keyword' && t.text === 'Qed')).toBe(true)
+  })
+
+  it('parses and tokenizes html/htm/xml/svg comments, tags, attributes, and quoted values', () => {
+    for (const tag of ['html', 'htm', 'xml', 'svg']) {
+      expect(parseCodeLanguageTag(tag)).toEqual({ kind: 'base', lang: 'html' })
+    }
+
+    const rows = tokenizeCodeLines(
+      '<!-- diag -->\n<svg viewBox="0 0 100 40">\n  <text x="10">Hi</text>\n</svg>',
+      parseCodeLanguageTag('svg'),
+    )
+    expect(rows).toHaveLength(4)
+    expect(rows[0]).toEqual([{ text: '<!-- diag -->', kind: 'comment' }])
+    expect(rows[1]?.some((t) => t.kind === 'keyword' && t.text === 'svg')).toBe(true)
+    expect(rows[1]?.some((t) => t.kind === 'json_key' && t.text === 'viewBox')).toBe(true)
+    expect(rows[1]?.some((t) => t.kind === 'string' && t.text === '"0 0 100 40"')).toBe(true)
+    expect(rows[2]?.some((t) => t.kind === 'keyword' && t.text === 'text')).toBe(true)
+    expect(rows[2]?.some((t) => t.kind === 'json_key' && t.text === 'x')).toBe(true)
+    expect(rows[2]?.some((t) => t.kind === 'string' && t.text === '"10"')).toBe(true)
+    expect(rows[3]?.some((t) => t.kind === 'keyword' && t.text === 'svg')).toBe(true)
+  })
 })

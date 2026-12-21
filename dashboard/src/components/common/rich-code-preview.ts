@@ -11,12 +11,12 @@
  * - Structured ```` ```chart ```` JSON blocks (`<StructuredChartView>` for
  *   line, bar, area, and pie charts).
  *
- * - Syntax-highlighted code fences across all 11 languages (`ocaml`, `bash`,
- *   `json`, `diff[:lang]`, `yaml`, `toml`, `sql`, `c_like`, `python`, `css`,
- *   `markdown`) with line numbers, Copy, and Wrap toggle.
+ * - Syntax-highlighted code fences across supported languages (`ocaml`, `rocq`,
+ *   `bash`, `json`, `diff[:lang]`, `yaml`, `toml`, `sql`, `c_like`, `python`,
+ *   `css`, `html`, `markdown`) with line numbers, Copy, and Wrap toggle.
  *
  * Exported both as a component (`<RichCodePreviewCard>`) AND as
- * `enhanceRichCode(root)` for HTML-rendered Markdown (`MarkdownContent`).
+ * `enhanceRichCode(root, options)` for HTML-rendered Markdown (`MarkdownContent`).
  */
 
 import { formatByteSize } from '../../workspaces/keepers/tool-result-state'
@@ -96,15 +96,22 @@ export function resolvePeleThemeVars(host: HTMLElement | null): Record<string, s
     return resolveCssColorToRgba(raw || fallback, fallback)
   }
 
+  const pickRaw = (token: string, fallback: string): string => {
+    const raw = cs?.getPropertyValue(token).trim()
+    return (raw || fallback).replace(/[;{}]/g, '').trim()
+  }
+
   const vars: Record<string, string> = {
     '--pele-fg': pick('--fg-1', light ? '#1c1a17' : '#ebe6dd'),
-    '--pele-bg': pick('--bg-2', light ? '#f6f3ed' : '#1b1a18'),
-    '--pele-line': pick('--fg-3', light ? '#6d665c' : '#9c9487'),
+    '--pele-bg': pick('--bg-1', light ? '#fdfbf7' : '#14171f'),
+    '--pele-line': pick('--fg-2', light ? '#565047' : '#b7afa3'),
     '--pele-muted': pick('--fg-2', light ? '#565047' : '#b7afa3'),
     '--pele-border': pick('--line-2', light ? '#cfc8bc' : '#413d37'),
     '--pele-surface': pick('--bg-3', light ? '#ece8df' : '#252320'),
     '--pele-surface-alt': pick('--bg-1', light ? '#ffffff' : '#141311'),
     '--pele-accent': pick('--accent-brass-bright', light ? '#9a6b1b' : '#dfb160'),
+    '--pele-font': pickRaw('--font-sans', 'Pretendard, system-ui, sans-serif'),
+    '--pele-font-mono': pickRaw('--font-mono', 'JetBrains Mono, ui-monospace, monospace'),
     '--pele-fg-on-dark': '#f5f2eb',
     '--pele-fg-on-light': '#191714',
   }
@@ -152,10 +159,6 @@ export function isValidSvgDocument(svg: string): boolean {
  * `style=`/`xmlns=`), and re-serializes cleanly.
  */
 export function injectPeleThemeIntoSvg(svg: string, vars: Record<string, string>): string {
-  const rawDecl = Object.entries(vars)
-    .map(([k, v]) => `${k}:${v}`)
-    .join(';')
-
   const doc = parseSvgDocument(svg)
   if (doc && typeof XMLSerializer !== 'undefined') {
     const serializer = new XMLSerializer()
@@ -172,7 +175,12 @@ export function injectPeleThemeIntoSvg(svg: string, vars: Record<string, string>
       targetNode = root
     }
     const prevStyle = (root.getAttribute('style') ?? '').trim().replace(/;+$/, '')
-    const mergedStyle = prevStyle ? (rawDecl ? `${prevStyle};${rawDecl}` : prevStyle) : rawDecl
+    const declParts = Object.entries(vars).map(([k, v]) => `${k}:${v}`)
+    if (vars['--pele-fg'] && !/(?:^|;)\s*color\s*:/i.test(prevStyle)) {
+      declParts.push('color:var(--pele-fg)')
+    }
+    const mergedDecl = declParts.join(';')
+    const mergedStyle = prevStyle ? (mergedDecl ? `${prevStyle};${mergedDecl}` : prevStyle) : mergedDecl
     if (mergedStyle) {
       root.setAttribute('style', mergedStyle)
     }
@@ -451,13 +459,15 @@ function classifyDiffLineRow(line: string, isDiff: boolean): 'add' | 'del' | 'hu
 
 const CODE_FOLD_LINES = 12
 const CODE_FOLD_BYTES = 1024
+const DOC_CODE_FOLD_LINES = 48
+const DOC_CODE_FOLD_BYTES = 4096
 const codeEncoder = new TextEncoder()
 
 /**
  * Syntax-highlighted code with a line-number gutter, copy, wrap, and a fold
- * past {@link CODE_FOLD_LINES} lines. `firstLine` numbers the first row
- * (default 1); `null` leaves the gutter blank for text whose place in its
- * file is unknown.
+ * past {@link CODE_FOLD_LINES} lines (or {@link DOC_CODE_FOLD_LINES} in
+ * document mode). `firstLine` numbers the first row (default 1); `null` leaves
+ * the gutter blank for text whose place in its file is unknown.
  */
 export function HighlightedCodeBlock({
   source,
@@ -465,6 +475,7 @@ export function HighlightedCodeBlock({
   firstLine = 1,
   highlightLine = null,
   fold = true,
+  document = false,
 }: {
   readonly source: string
   readonly rawLang: string
@@ -474,11 +485,15 @@ export function HighlightedCodeBlock({
   readonly highlightLine?: number | null
   /** Fold a long block. A whole file opened to be read is not folded. */
   readonly fold?: boolean
+  /** Use the higher fold threshold appropriate for wiki/document pages. */
+  readonly document?: boolean
 }) {
   const normalized = useMemo(() => source.replace(/\r\n/g, '\n'), [source])
   const plainLines = useMemo(() => normalized.split('\n'), [normalized])
   const bytes = useMemo(() => codeEncoder.encode(source).length, [source])
-  const foldable = fold && (plainLines.length > CODE_FOLD_LINES || bytes > CODE_FOLD_BYTES)
+  const foldLineLimit = document ? DOC_CODE_FOLD_LINES : CODE_FOLD_LINES
+  const foldByteLimit = document ? DOC_CODE_FOLD_BYTES : CODE_FOLD_BYTES
+  const foldable = fold && (plainLines.length > foldLineLimit || bytes > foldByteLimit)
   const [expanded, setExpanded] = useState(false)
   const targetRow =
     highlightLine !== null && firstLine !== null
@@ -563,6 +578,17 @@ export function HighlightedCodeBlock({
           </span>
         `
       })}</code></pre>
+      ${foldable && !expanded && html`
+        <button
+          type="button"
+          className="rich-code-expand-bar"
+          aria-expanded="false"
+          data-testid="md-code-expand-bar"
+          onClick=${() => setExpanded(true)}
+        >
+          ${`전체 코드 펼치기 (${plainLines.length}줄)`}
+        </button>
+      `}
     </div>
   `
 }
@@ -573,7 +599,11 @@ export function HighlightedCodeBlock({
  * - Enhanced syntax-highlighted code blocks with line numbers, Copy, and Wrap
  * Returns a cleanup callback that removes every tree it mounted.
  */
-export function enhanceRichCode(root: HTMLElement): () => void {
+export function enhanceRichCode(
+  root: HTMLElement,
+  options?: { readonly document?: boolean },
+): () => void {
+  const isDocument = options?.document ?? false
   const mounted: Array<{ readonly host: HTMLElement; readonly pre: HTMLElement; readonly island: Island }> = []
 
   const codes = root.querySelectorAll('pre > code')
@@ -614,7 +644,7 @@ export function enhanceRichCode(root: HTMLElement): () => void {
     host.dataset.kind = 'code'
     pre.insertAdjacentElement('beforebegin', host)
     const island = createIsland(host)
-    island.render(html`<${HighlightedCodeBlock} source=${rawText} rawLang=${lang} />`)
+    island.render(html`<${HighlightedCodeBlock} source=${rawText} rawLang=${lang} document=${isDocument} />`)
     mounted.push({ host, pre, island })
   }
 

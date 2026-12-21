@@ -181,10 +181,13 @@ describe('Pele 33-type diagram support & theme variables', () => {
     expect(richCodeKind('typescript')).toBeNull()
   })
 
-  it('resolves all Pele theme CSS variables including --pele-accent and --pele-series-1..8', () => {
+  it('resolves all Pele theme CSS variables including --pele-accent, fonts, and --pele-series-1..8', () => {
     const vars = resolvePeleThemeVars(document.createElement('div'))
     expect(vars['--pele-fg']).toBeTruthy()
     expect(vars['--pele-bg']).toBeTruthy()
+    expect(vars['--pele-line']).toBeTruthy()
+    expect(vars['--pele-font']).toBeTruthy()
+    expect(vars['--pele-font-mono']).toBeTruthy()
     expect(vars['--pele-accent']).toBeTruthy()
     for (let i = 1; i <= 8; i += 1) {
       expect(vars[`--pele-series-${i}`]).toBeTruthy()
@@ -227,7 +230,7 @@ describe('Pele 33-type diagram support & theme variables', () => {
     expect(complexRoot.getAttribute('data-style')).toBe('keep')
     expect(complexRoot.getAttribute('data-xmlns')).toBe('custom')
     expect(complexRoot.getAttribute('data-note')).toBe('a>b style="fake" xmlns="fake"')
-    expect(complexRoot.getAttribute('style')).toBe('max-width:100%;--pele-fg:#111;--pele-note:a&b<c>"\'')
+    expect(complexRoot.getAttribute('style')).toBe('max-width:100%;--pele-fg:#111;--pele-note:a&b<c>"\';color:var(--pele-fg)')
 
     // Rejects malformed XML, non-SVG roots, and foreign XML namespaces
     expect(isValidSvgDocument('<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>')).toBe(true)
@@ -254,6 +257,9 @@ describe('Pele 33-type diagram support & theme variables', () => {
       expect(openTag.match(/\bstyle=/g)).toHaveLength(1)
       expect(new DOMParser().parseFromString(decodedSvg, 'image/svg+xml').querySelector('parsererror')).toBeNull()
       expect(decodedSvg).toContain('--pele-accent:')
+      expect(decodedSvg).toContain('--pele-font:')
+      expect(decodedSvg).toContain('--pele-font-mono:')
+      expect(decodedSvg).toMatch(/color:var\(--(?:pele-fg|_fg)\)/)
       expect(decodedSvg).toContain('--pele-series-1:')
       expect(decodedSvg).toContain('--pele-series-8:')
     }, { timeout: 10000 })

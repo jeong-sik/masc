@@ -1050,51 +1050,67 @@ describe('Markdown rich media extensions (callouts, math, YouTube, non-image emb
 })
 
 describe('MarkdownContent collapsible long code blocks', () => {
-  it('folds fenced code blocks > 12 lines with byte/line badge and expand/collapse toggle while leaving short blocks untouched', async () => {
-    const longLines = Array.from({ length: 34 }, (_, idx) => `const line_${idx + 1} = "extreme-payload-check-${idx + 1}";`).join('\n')
+  it('uses higher fold threshold in document mode, keeps chat at 12 lines, and renders bottom expand bar', async () => {
+    const midLines = Array.from({ length: 34 }, (_, idx) => `const line_${idx + 1} = "extreme-payload-check-${idx + 1}";`).join('\n')
+    const docLongLines = Array.from({ length: 56 }, (_, idx) => `Theorem t_${idx + 1} : True. Proof. exact I. Qed.`).join('\n')
     const shortLines = 'const shortVal = 42\nconsole.log(shortVal)'
-    const md = `\`\`\`ts\n${longLines}\n\`\`\`\n\n\`\`\`js\n${shortLines}\n\`\`\``
+    const chatMd = `\`\`\`ts\n${midLines}\n\`\`\`\n\n\`\`\`js\n${shortLines}\n\`\`\``
+    const docMd = `\`\`\`ts\n${midLines}\n\`\`\`\n\n\`\`\`rocq\n${docLongLines}\n\`\`\``
 
     const container = document.createElement('div')
     document.body.append(container)
     try {
-      // Each code block is a tree of its own, drawn in the microtask after the render.
+      // Chat mode folds > 12 lines / 1024 bytes and shows bottom expand bar
       await act(async () => {
-        render(h(MarkdownContent, { document: true, text: md }), { container })
+        render(h(MarkdownContent, { document: false, text: chatMd }), { container })
       })
 
-      const folds = container.querySelectorAll<HTMLElement>('.rich-code-block[data-collapsed]')
-      expect(folds).toHaveLength(1)
-      const fold = folds[0]!
-      expect(fold.getAttribute('data-collapsed')).toBe('true')
-      expect(fold.dataset.lang).toBe('ts')
-      const meta = fold.querySelector('.rich-code-line-count')
-      expect(meta?.textContent).toContain('34줄')
-      expect(meta?.textContent).toMatch(/KB|B/)
+      const chatFolds = container.querySelectorAll<HTMLElement>('.rich-code-block[data-collapsed]')
+      expect(chatFolds).toHaveLength(1)
+      const chatFold = chatFolds[0]!
+      expect(chatFold.getAttribute('data-collapsed')).toBe('true')
+      expect(chatFold.dataset.lang).toBe('ts')
+      const chatMeta = chatFold.querySelector('.rich-code-line-count')
+      expect(chatMeta?.textContent).toContain('34줄')
+      expect(chatMeta?.textContent).toMatch(/KB|B/)
 
-      const toggleBtn = fold.querySelector<HTMLButtonElement>('[data-testid="md-code-toggle"]')!
+      const toggleBtn = chatFold.querySelector<HTMLButtonElement>('[data-testid="md-code-toggle"]')!
       expect(toggleBtn.getAttribute('aria-expanded')).toBe('false')
       expect(toggleBtn.textContent).toBe('펼치기')
+      const expandBar = chatFold.querySelector<HTMLButtonElement>('[data-testid="md-code-expand-bar"]')!
+      expect(expandBar.textContent).toBe('전체 코드 펼치기 (34줄)')
 
-      // Expand
-      fireEvent.click(toggleBtn)
-      expect(fold.getAttribute('data-collapsed')).toBe('false')
+      // Expand via bottom bar
+      fireEvent.click(expandBar)
+      expect(chatFold.getAttribute('data-collapsed')).toBe('false')
       expect(toggleBtn.getAttribute('aria-expanded')).toBe('true')
       expect(toggleBtn.textContent).toBe('접기')
+      expect(chatFold.querySelector('[data-testid="md-code-expand-bar"]')).toBeNull()
 
       // Collapse again
       fireEvent.click(toggleBtn)
-      expect(fold.getAttribute('data-collapsed')).toBe('true')
+      expect(chatFold.getAttribute('data-collapsed')).toBe('true')
       expect(toggleBtn.getAttribute('aria-expanded')).toBe('false')
+      expect(chatFold.querySelector('[data-testid="md-code-expand-bar"]')).not.toBeNull()
 
       // Short code block remains unwrapped
       const codeCards = container.querySelectorAll('.rich-code-block')
       expect(codeCards).toHaveLength(2)
       expect(codeCards[1]!.hasAttribute('data-collapsed')).toBe(false)
 
+      // Document mode leaves 34-line block unfolded and folds 56-line Rocq block
+      await act(async () => {
+        render(h(MarkdownContent, { document: true, text: docMd }), { container })
+      })
+      const docFolds = container.querySelectorAll<HTMLElement>('.rich-code-block[data-collapsed]')
+      expect(docFolds).toHaveLength(1)
+      expect(docFolds[0]!.dataset.lang).toBe('rocq')
+      expect(docFolds[0]!.querySelector('[data-testid="md-code-expand-bar"]')?.textContent).toBe('전체 코드 펼치기 (56줄)')
+      expect(container.querySelectorAll('.rich-code-block')[0]!.hasAttribute('data-collapsed')).toBe(false)
+
       // Streaming mode leaves long code blocks unfolded until complete
       act(() => {
-        render(h(MarkdownContent, { document: false, streaming: true, text: md }), { container })
+        render(h(MarkdownContent, { document: false, streaming: true, text: chatMd }), { container })
       })
       expect(container.querySelector('.rich-code-block[data-collapsed]')).toBeNull()
     } finally {

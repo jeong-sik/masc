@@ -268,10 +268,30 @@
 }
 
 .kn-md-panel {
-  padding: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
   border: 1px solid var(--line-1);
   border-radius: var(--radius-md);
-  background: var(--bg-2);
+  background: var(--bg-1);
+  font-size: var(--fs-14);
+  line-height: 1.7;
+}
+
+.kn-md-panel .markdown-content > :is(h1, h2) {
+  margin-block: var(--sp-5) var(--sp-2);
+  padding-bottom: var(--sp-2);
+  border-bottom: 1px solid var(--line-1);
+}
+
+.kn-md-panel .markdown-content > :is(h1, h2):first-child {
+  margin-block-start: 0;
+}
+
+.kn-md-panel .markdown-content > h3 {
+  margin-block: var(--sp-4) var(--sp-2);
+}
+
+.kn-md-panel .markdown-content > :where(p, ul, ol, pre, blockquote, .markdown-table-scroll, .rich-code-preview) {
+  margin-block: var(--sp-3);
 }
 
 
@@ -832,5 +852,9 @@
 :where(:root:has(.ap-shell[data-mobile="true"])) {
   .kn-root {
     padding: var(--ws-pad, var(--sp-2));
+  }
+
+  .kn-md-panel {
+    padding: var(--sp-3);
   }
 }

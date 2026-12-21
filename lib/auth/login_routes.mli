@@ -134,7 +134,7 @@ val local_login_path : string
 val local_login_links_path : string
 
 (** ["/auth/local"], the page a code of {!local_login_link} opens as
-    [/auth/local#<code>]. *)
+    {!Dashboard_page.link_path}, [/auth/local?page=<page>#<code>]. *)
 val local_link_page_path : string
 
 (** Whether loopback local-operator login is currently enabled for [base_path]:
@@ -176,7 +176,7 @@ val local_login
 
 (** [POST /api/v1/auth/local-login-links]. The terminal of the local operator
     turns [local-operator.key] into a one-time code that a browser opens as
-    [/auth/local#<code>] (RFC sign-in-after-rbac 3.1).
+    {!Dashboard_page.link_path} (RFC sign-in-after-rbac 3.1).
 
     Takes the requests and the [{"key": ...}] body that {!local_login} takes,
     with the same refusals. The answer is a 200

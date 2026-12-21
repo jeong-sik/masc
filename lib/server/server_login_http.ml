@@ -873,14 +873,27 @@ let home (t : R.t) ~base_path request reqd =
   page (Auth_preview.home_page ~local_operator) t request reqd
 ;;
 
-let local_link_page (_ : R.t) (_ : Httpun.Request.t) reqd =
+(* The link names its dashboard page in the query; a value no page has, or
+   two values, get the 400 page rather than a guess. *)
+let local_link_page (_ : R.t) (request : Httpun.Request.t) reqd =
+  let named =
+    List.filter_map
+      (fun (key, value) ->
+         if String.equal key Dashboard_page.query_key then Some value else None)
+      (query_of request)
+  in
+  let nonce = Csp_nonce.draw () in
   respond
     reqd
-    (Auth_preview.local_link_page
-       ?cookie_transport:
-         (Option.map cookie_transport_of_authority (Server_request_authority.current ()))
-       ~nonce:(Csp_nonce.draw ())
-       ())
+    (match Dashboard_page.of_query named with
+     | Some page ->
+       Auth_preview.local_link_page
+         ?cookie_transport:
+           (Option.map cookie_transport_of_authority (Server_request_authority.current ()))
+         ~page
+         ~nonce
+         ()
+     | None -> Auth_preview.unknown_dashboard_page ~nonce ())
 ;;
 
 let add_person_routes t ~sw ~env ~base_path ~observer_cursor router =

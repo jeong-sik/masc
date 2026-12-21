@@ -12,7 +12,10 @@
     ({!Authz_local_operator.write_link_page}), never the link itself, which
     the arguments of the opener would show to every account of the computer.
 
+    The link signs the browser in and then opens [page]
+    ({!Dashboard_page.path}).
+
     Returns [0] when the server gave a link, whether or not a browser opened
     (the printed link is then the way in), and [1] with the reason on stderr
     when it gave none. *)
-val run : base_path:string -> port:int -> int
+val run : base_path:string -> port:int -> page:Dashboard_page.t -> int

@@ -27,13 +27,14 @@ masc dashboard
 ```
 
 Add `--base-path` and `--port` when the workspace or the port is not the
-default one.
+default one. `--page patchbay` opens the Patchbay instead of the first page.
 
 1. The command asks the kernel which server owns the workspace. It sends the
    key only to that server.
 2. The server answers with a sign-in link that works once, for two minutes.
 3. The command prints the link and opens it in your browser. The page signs
-   the browser in and moves on to `/dashboard`.
+   the browser in and moves on to `/dashboard`, or to the Patchbay with
+   `--page patchbay`.
 
 If no dashboard appears, open the printed link yourself in Chrome or Firefox
 on this computer. After two minutes, run `masc dashboard` again.

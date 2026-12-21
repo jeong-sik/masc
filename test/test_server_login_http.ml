@@ -1118,6 +1118,51 @@ let the_preview_follows_a_login () =
       "the page of a sign-in link"
       200
       (send (fresh_browser ()) router ~meth:"GET" ~path:Login_routes.local_link_page_path).status;
+    (* The link names its dashboard page in the query (RFC
+       setup-ends-at-the-patchbay-without-a-default-keeper 2.5). No query is
+       the home page. A value no page has, or two values, get the 400 page:
+       no sign-in script, so a link cannot send a signed-in browser to an
+       address it names. *)
+    List.iter
+      (fun (query, page) ->
+         let answer =
+           send (fresh_browser ()) router ~meth:"GET"
+             ~path:(Login_routes.local_link_page_path ^ query)
+         in
+         Alcotest.(check int) ("the page of a link with " ^ query) 200 answer.status;
+         Alcotest.(check bool)
+           (Printf.sprintf "a link with %s goes on to %s" query (Dashboard_page.name page))
+           true
+           (contains
+              ~sub:
+                (Printf.sprintf
+                   "location.replace(%s)"
+                   (Yojson.Safe.to_string (`String (Dashboard_page.path page))))
+              answer.body))
+      [ "", Dashboard_page.Home
+      ; "?page=home", Dashboard_page.Home
+      ; "?page=patchbay", Dashboard_page.Patchbay
+      ];
+    List.iter
+      (fun query ->
+         let answer =
+           send (fresh_browser ()) router ~meth:"GET"
+             ~path:(Login_routes.local_link_page_path ^ query)
+         in
+         Alcotest.(check int) ("no page for " ^ query) 400 answer.status;
+         Alcotest.(check bool)
+           ("no sign-in from " ^ query)
+           false
+           (contains ~sub:Login_routes.local_login_path answer.body))
+      [ "?page=elsewhere"
+      ; "?page=https%3A%2F%2Fexample.com"
+      ; "?page=home&page=patchbay"
+      ; "?page="
+      ];
+    Alcotest.(check string)
+      "the link of masc dashboard --page patchbay"
+      "/auth/local?page=patchbay#c"
+      (Dashboard_page.link_path Dashboard_page.Patchbay ~code:"c");
     Alcotest.(check int)
       "no sign-in link for a peer off this computer"
       403

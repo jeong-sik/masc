@@ -19,6 +19,8 @@ import {
 } from '../../api/config-schema'
 import { err, ok, type Result } from '../../lib/result'
 import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/runtime-target-select'
+import { keeperFieldCopy } from './keeper-config-copy'
+import { keeperBootProblems, type KeeperFieldDraft } from './keeper-config-value'
 import { useKeeperCreateFocus } from './use-keeper-create-focus'
 
 export interface CreateKeeperModalProps {
@@ -26,15 +28,109 @@ export interface CreateKeeperModalProps {
   readonly onCreated: (name: string) => void
 }
 
-// Creating a Keeper asks two things: its name and what it runs on. The server
-// needs only the name: it takes `keeper_name` and writes `keeper.name` from it.
-// The runtime is the one schema field shown here. Every other Keeper setting
-// is changed later in the Keeper's Config tab.
+// Creating a Keeper asks its name, what it runs on and where its commands run.
+// The server takes `keeper_name` and writes `keeper.name` from it. It refuses a
+// create without the sandbox facts boot needs: a profile, and for a profile
+// that starts a container, an image name. Nothing is picked for the operator:
+// an image chosen by nobody once left Keepers without the toolchain their
+// instructions used. Every other setting is changed later in the Config tab.
 const RUNTIME_FIELD_KEY = 'runtime.assignments.runtime'
+const SANDBOX_PROFILE_KEY = 'keeper.sandbox_profile'
+const SANDBOX_IMAGE_KEY = 'keeper.sandbox_image'
+const REMOTE_ENDPOINT_KEY = 'keeper.remote_endpoint'
+const MICROVM_BACKEND_KEY = 'keeper.microvm_backend'
 const RUNTIME_LABEL = '런타임'
+const SANDBOX_PROFILE_LABEL = '실행 환경'
+const SANDBOX_IMAGE_LABEL = '샌드박스 이미지'
+const REMOTE_ENDPOINT_LABEL = '원격 SSH 연결'
+const MICROVM_BACKEND_LABEL = 'microVM 런타임'
+const CHOOSE_ONE = '골라 주세요'
+const MICROVM_BACKEND_UNSET = '미지정 (macOS만 기본값 제공)'
 const RUNTIME_NOT_OFFERED = '여기서는 런타임을 고를 수 없습니다. 만든 뒤 Config 탭에서 골라 주세요.'
+const NOT_OFFERED = '여기서는 고를 수 없습니다.'
+const PROFILE_REQUIRED = '실행 환경을 골라 주세요.'
 const LATER_IN_CONFIG = '나머지 설정은 만든 뒤 Config 탭에서 바꿀 수 있습니다.'
 const DIALOG_TITLE = '새 Keeper 만들기'
+
+// Which further fields each profile shows. Whether a shown field may stay
+// empty is the Config tab's boot check (`keeperBootProblems`); a microVM
+// runtime left unset is the host's to supply, and the server refuses where
+// there is none.
+interface ProfileFields {
+  readonly image: boolean
+  readonly endpoint: boolean
+  readonly microvmBackend: boolean
+}
+
+function fieldsForProfile(profile: string): ProfileFields {
+  switch (profile) {
+    case 'docker': return { image: true, endpoint: false, microvmBackend: false }
+    case 'microvm': return { image: true, endpoint: false, microvmBackend: true }
+    case 'remote_ssh': return { image: false, endpoint: true, microvmBackend: false }
+    default: return { image: false, endpoint: false, microvmBackend: false }
+  }
+}
+
+function writableField(schema: ConfigSchemaData | null, key: string): ConfigFieldSpec | null {
+  const found = schema?.categories
+    .flatMap((c) => c.fields)
+    .find((f) => f.full_key === key && f.writable && !f.secret)
+  return found ?? null
+}
+
+// A sandbox field opens with nothing chosen. The shipped image names arrive as
+// a list; a server that could not read its image catalog sends a plain line,
+// and the operator types the name. `unsetLabel` makes leaving it empty a
+// choice of its own.
+function renderSandboxEditor(
+  field: ConfigFieldSpec,
+  id: string,
+  value: string,
+  disabled: boolean,
+  update: (value: string) => void,
+  unsetLabel?: string,
+) {
+  const kind = field.kind
+  switch (kind.type) {
+    case 'enum':
+      return html`
+        <select
+          id=${id}
+          className="kp-input"
+          value=${value}
+          disabled=${disabled}
+          onChange=${(e: SyntheticEvent) => update((e.currentTarget as HTMLSelectElement).value)}
+        >
+          <option value="" disabled=${unsetLabel === undefined}>${unsetLabel ?? CHOOSE_ONE}</option>
+          ${kind.values.map((v) => html`<option key=${v} value=${v}>${v}</option>`)}
+        </select>
+      `
+    case 'string':
+      return html`
+        <input
+          id=${id}
+          type="text"
+          className="kp-input"
+          value=${value}
+          disabled=${disabled}
+          onInput=${(e: SyntheticEvent) => update((e.currentTarget as HTMLInputElement).value)}
+        />
+      `
+    case 'boolean':
+    case 'integer':
+    case 'float':
+    case 'text':
+    case 'runtime_target':
+    case 'string_list':
+    case 'structured':
+    case 'secret':
+      return html`<div className="kp-roster-sub">${NOT_OFFERED}</div>`
+    default: {
+      const unhandled: never = kind
+      return unhandled
+    }
+  }
+}
 
 function renderRuntimeEditor(
   field: ConfigFieldSpec,
@@ -86,6 +182,10 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
   const [error, setError] = useState<string | null>(null)
   const [keeperName, setKeeperName] = useState('')
   const [runtimeValue, setRuntimeValue] = useState('')
+  const [profileValue, setProfileValue] = useState('')
+  const [imageValue, setImageValue] = useState('')
+  const [endpointValue, setEndpointValue] = useState('')
+  const [backendValue, setBackendValue] = useState('')
   const [busy, setBusy] = useState(false)
   const invalidName = Boolean(schema && error && !keeperName.trim())
   const busyRef = useRef(false)
@@ -143,23 +243,67 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
     return () => { active = false }
   }, [])
 
-  const runtimeField = useMemo((): ConfigFieldSpec | null => {
-    const found = schema?.categories
-      .flatMap((c) => c.fields)
-      .find((f) => f.full_key === RUNTIME_FIELD_KEY && f.writable && !f.secret)
-    return found ?? null
-  }, [schema])
+  const runtimeField = useMemo(() => writableField(schema, RUNTIME_FIELD_KEY), [schema])
+  const profileField = useMemo(() => writableField(schema, SANDBOX_PROFILE_KEY), [schema])
+  const imageField = useMemo(() => writableField(schema, SANDBOX_IMAGE_KEY), [schema])
+  const endpointField = useMemo(() => writableField(schema, REMOTE_ENDPOINT_KEY), [schema])
+  const backendField = useMemo(() => writableField(schema, MICROVM_BACKEND_KEY), [schema])
+  const shown = fieldsForProfile(profileValue.trim())
 
   const updateRuntime = (value: string) => {
     setRuntimeValue(value)
     setError(null)
   }
+  const updateProfile = (value: string) => {
+    setProfileValue(value)
+    setError(null)
+  }
+  const updateImage = (value: string) => {
+    setImageValue(value)
+    setError(null)
+  }
+  const updateEndpoint = (value: string) => {
+    setEndpointValue(value)
+    setError(null)
+  }
+  const updateBackend = (value: string) => {
+    setBackendValue(value)
+    setError(null)
+  }
 
+  // A schema without the sandbox fields leaves the decision to the server,
+  // which names what is missing.
   const buildChanges = (): Result<ConfigPatchChange[], string> => {
-    const raw = runtimeValue.trim()
-    if (!runtimeField || !raw) return ok([])
-    const change = patchOpForField(runtimeField, raw)
-    return change ? ok([change]) : err(`${RUNTIME_LABEL} 값을 다시 골라 주세요.`)
+    const changes: ConfigPatchChange[] = []
+    const runtimeRaw = runtimeValue.trim()
+    if (runtimeField && runtimeRaw) {
+      const change = patchOpForField(runtimeField, runtimeRaw)
+      if (!change) return err(`${RUNTIME_LABEL} 값을 다시 골라 주세요.`)
+      changes.push(change)
+    }
+    if (!profileField) return ok(changes)
+    const profile = profileValue.trim()
+    if (!profile) return err(PROFILE_REQUIRED)
+    // The shown fields with what the operator entered; a field the profile
+    // does not show is not sent.
+    const entered: Array<readonly [ConfigFieldSpec | null, boolean, string]> = [
+      [profileField, true, profile],
+      [imageField, shown.image, imageValue.trim()],
+      [endpointField, shown.endpoint, endpointValue.trim()],
+      [backendField, shown.microvmBackend, backendValue.trim()],
+    ]
+    const sent = entered.flatMap(([field, isShown, text]) => (field && isShown ? [{ field, text }] : []))
+    const drafts: Record<string, KeeperFieldDraft> = {}
+    for (const { field, text } of sent) drafts[field.full_key] = { text, remove: false }
+    const problem = keeperBootProblems(sent.map(({ field }) => field), drafts)[0]
+    if (problem) return err(problem.message)
+    for (const { field, text } of sent) {
+      if (!text) continue
+      const change = patchOpForField(field, text)
+      if (!change) return err(`${keeperFieldCopy(field).label} 값을 다시 골라 주세요.`)
+      changes.push(change)
+    }
+    return ok(changes)
   }
 
   const create = async () => {
@@ -252,7 +396,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
           </label>
 
           ${loading
-            ? html`<div className="kp-empty" role="status">런타임 목록을 불러오는 중입니다…</div>`
+            ? html`<div className="kp-empty" role="status">선택지를 불러오는 중입니다…</div>`
             : schema && html`
                 <div>
                   <div className="kp-field-row">
@@ -263,6 +407,30 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
                       ? renderRuntimeEditor(runtimeField, id, runtimeValue, busy, updateRuntime)
                       : html`<div className="kp-roster-sub">${RUNTIME_NOT_OFFERED}</div>`}
                   </div>
+                  ${profileField && html`
+                    <div className="kp-field-row">
+                      <label className="kp-roster-name" htmlFor=${`${id}-sandbox`}>${SANDBOX_PROFILE_LABEL}</label>
+                      ${renderSandboxEditor(profileField, `${id}-sandbox`, profileValue, busy, updateProfile)}
+                    </div>
+                  `}
+                  ${shown.image && imageField && html`
+                    <div className="kp-field-row">
+                      <label className="kp-roster-name" htmlFor=${`${id}-image`}>${SANDBOX_IMAGE_LABEL}</label>
+                      ${renderSandboxEditor(imageField, `${id}-image`, imageValue, busy, updateImage)}
+                    </div>
+                  `}
+                  ${shown.microvmBackend && backendField && html`
+                    <div className="kp-field-row">
+                      <label className="kp-roster-name" htmlFor=${`${id}-backend`}>${MICROVM_BACKEND_LABEL}</label>
+                      ${renderSandboxEditor(backendField, `${id}-backend`, backendValue, busy, updateBackend, MICROVM_BACKEND_UNSET)}
+                    </div>
+                  `}
+                  ${shown.endpoint && endpointField && html`
+                    <div className="kp-field-row">
+                      <label className="kp-roster-name" htmlFor=${`${id}-endpoint`}>${REMOTE_ENDPOINT_LABEL}</label>
+                      ${renderSandboxEditor(endpointField, `${id}-endpoint`, endpointValue, busy, updateEndpoint)}
+                    </div>
+                  `}
                   <div id=${`${id}-detail`} className="kp-roster-sub">${LATER_IN_CONFIG}</div>
                 </div>
               `}

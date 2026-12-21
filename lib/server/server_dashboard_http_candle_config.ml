@@ -1455,6 +1455,20 @@ let sync_runtime_connector_hot_reload ~base_path ~actor ~ops ~commit_order commi
       | errs -> Error (String.concat "; " errs))
 ;;
 
+(* A Keeper made here starts on its first boot: a create is refused for any
+   sandbox fact boot refuses it for, in boot's words
+   ([Keeper_meta_contract.sandbox_profile_admission]). An edit of an existing
+   Keeper still saves a profile staged over several patches; boot and keeper
+   up judge it later. *)
+let create_boot_sandbox_error ~target ~keeper_name defaults =
+  match target with
+  | Target_runtime | Target_keeper _ | Target_group _ -> None
+  | Target_keeper_create ->
+    (match Keeper_meta_contract.sandbox_profile_admission ~keeper_name defaults with
+     | Ok (_ : Keeper_types_profile.sandbox_profile) -> None
+     | Error reason -> Some reason)
+;;
+
 let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
     ~config ~config_root ~stores_group ~ops =
   (* Step 1: Parse TOML 1.0 syntax strictly with Otoml *)
@@ -1514,10 +1528,11 @@ let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
                        "keeper.name %S must match target keeper %S"
                        trimmed
                        expected)
-                else Ok ()
+                else Ok trimmed
               | Some (Keeper_toml_loader.Toml_string actual_name), None ->
-                if Keeper_config.validate_name (String.trim actual_name)
-                then Ok ()
+                let trimmed = String.trim actual_name in
+                if Keeper_config.validate_name trimmed
+                then Ok trimmed
                 else Error (Printf.sprintf "invalid keeper.name %S" actual_name)
               | ( Some
                     ( Keeper_toml_loader.Toml_int _
@@ -1542,10 +1557,13 @@ let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
             in
             match name_check with
             | Error msg -> Error msg
-            | Ok () ->
+            | Ok keeper_name ->
               (match Keeper_types_profile.profile_defaults_of_toml doc with
                | Error msg -> Error ("keeper profile validation failed: " ^ msg)
                | Ok defaults ->
+                 match create_boot_sandbox_error ~target ~keeper_name defaults with
+                 | Some msg -> Error msg
+                 | None ->
                  (* A [keeper.group] this patch stores has to name a group
                     file that exists and reads, like one stored by any other
                     Keeper write. *)

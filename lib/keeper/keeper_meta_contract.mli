@@ -169,6 +169,16 @@ val effective_meta_result :
     Rejects a keeper with no profile source at all: the placeholder the
     decoder fills in is not an answer, and since #32078 there is no host arm
     for it to mean. *)
+val sandbox_profile_admission :
+  keeper_name:string ->
+  Keeper_types_profile.keeper_profile_defaults ->
+  (Keeper_types_profile.sandbox_profile, string) result
+(** The sandbox profile a Keeper's TOML declares, or the reason boot refuses
+    it: no profile, [remote_ssh] without [remote_endpoint], [microvm] with no
+    runtime on this host, or a container profile without [sandbox_image].
+    {!effective_meta_of_profile_defaults} asks this first; the dashboard's
+    create asks it before writing a new Keeper. *)
+
 val effective_meta_of_profile_defaults :
      Keeper_types_profile.keeper_profile_defaults
   -> keeper_meta

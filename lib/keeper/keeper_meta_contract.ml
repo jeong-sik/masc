@@ -216,24 +216,18 @@ let microvm_backend_of_profile_defaults
 
 ;;
 
-let effective_meta_of_profile_defaults
+(* The profile facts boot refuses a Keeper without, in boot's order: a
+   profile; for [Remote_ssh], the endpoint it dispatches to; for [Micro_vm], a
+   runtime on this host; for a profile that starts a container, an image
+   name. The dashboard's create asks the same, so a Keeper it writes boots. *)
+let sandbox_profile_admission ~keeper_name
     (defaults : Keeper_types_profile.keeper_profile_defaults)
-    (meta : keeper_meta) : (keeper_meta, string) result =
+  : (Keeper_types_profile.sandbox_profile, string) result =
   let open Keeper_types_profile in
-  let has_profile_source = Option.is_some defaults.manifest_path in
-  let target_sandbox_profile =
-    match defaults.sandbox_profile, defaults.manifest_path with
-    | Some profile, _ -> Ok profile
-    (* [meta.sandbox_profile] is the JSON decoder's placeholder, not a
-       declaration, so a keeper with no declared profile has no profile. *)
-    | None, None | None, Some _ ->
-      Error
-        (missing_required_sandbox_profile_error
-           ~keeper_name:meta.name
-           defaults)
-  in
-  match target_sandbox_profile with
-  | Error _ as err -> err
+  match defaults.sandbox_profile with
+  (* [meta.sandbox_profile] is the JSON decoder's placeholder, not a
+     declaration, so a keeper with no declared profile has no profile. *)
+  | None -> Error (missing_required_sandbox_profile_error ~keeper_name defaults)
   (* Phase 1 SSH lane: [Remote_ssh] is the intended new lane, so the local
      gate must NOT reject it — but it is undispatchable without the
      [remote_endpoint] naming its [exec.ssh.endpoints.<name>] registry
@@ -242,7 +236,7 @@ let effective_meta_of_profile_defaults
      or whitespace-only value counts as missing (same trim idiom as
      [runtime_id] below). The masc_keeper_up tool-arg side of this check
      is Phase 1 task 9. *)
-  | Ok Remote_ssh
+  | Some Remote_ssh
     when (match defaults.remote_endpoint with
           | None -> true
           | Some endpoint -> String.trim endpoint = "") ->
@@ -251,29 +245,36 @@ let effective_meta_of_profile_defaults
            "keeper %s rejected: remote_ssh_endpoint_missing: sandbox_profile \
             \"remote_ssh\" requires remote_endpoint = \"<name>\" in the keeper \
             TOML (registry: [exec.ssh.endpoints.<name>] in runtime config)"
-           meta.name)
+           keeper_name)
   (* RFC-0405. Micro_vm says the tree sits on a guest behind a hypervisor; a
      runtime has to supply one. macOS has an assumed answer, other hosts do
      not, and a keeper whose TOML names none there would otherwise boot into
      a dispatch that can only error. Refusing names both ways out — declare a
      backend, or use a profile this host can serve — rather than handing the
      keeper an isolation weaker than the one it asked for. *)
-  | Ok Micro_vm
+  | Some Micro_vm
     when Option.is_none (microvm_backend_of_profile_defaults defaults) ->
       Error
         (Printf.sprintf
            "keeper %s rejected: microvm_backend_unresolved: sandbox_profile \
             \"microvm\" has no runtime on this host. Set microvm_backend to \
             one of: %s, or declare a sandbox_profile this host can serve"
-           meta.name
+           keeper_name
            (String.concat ", " Keeper_microvm_backend.valid_strings))
-  | Ok ((Docker | Micro_vm | Remote_ssh) as sandbox_profile) ->
-    match
-      missing_required_sandbox_image_error ~keeper_name:meta.name
-        sandbox_profile defaults
-    with
-    | Some reason -> Error reason
-    | None ->
+  | Some ((Docker | Micro_vm | Remote_ssh) as sandbox_profile) ->
+    (match missing_required_sandbox_image_error ~keeper_name sandbox_profile defaults with
+     | Some reason -> Error reason
+     | None -> Ok sandbox_profile)
+;;
+
+let effective_meta_of_profile_defaults
+    (defaults : Keeper_types_profile.keeper_profile_defaults)
+    (meta : keeper_meta) : (keeper_meta, string) result =
+  let open Keeper_types_profile in
+  let has_profile_source = Option.is_some defaults.manifest_path in
+  match sandbox_profile_admission ~keeper_name:meta.name defaults with
+  | Error _ as err -> err
+  | Ok sandbox_profile ->
       let default_network_mode =
         if has_profile_source then default_network_mode_for_profile sandbox_profile
         else meta.network_mode

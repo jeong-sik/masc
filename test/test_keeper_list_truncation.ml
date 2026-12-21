@@ -928,8 +928,6 @@ let labelled label : Keeper_roster_row.short_body Keeper_roster_row.page =
   ; total = 1
   ; limit = 1
   ; truncated = false
-  ; window = None
-  ; name = None
   }
 
 let label_of (page : Keeper_roster_row.short_body Keeper_roster_row.page) =

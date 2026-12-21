@@ -640,7 +640,12 @@ let read_keepers_page ~(auth : authorized) ~fresh ~limit ~name ~offset =
     | Error message -> Error (Gql_field_error.Keeper_roster_unavailable message)
     | Ok { page = detailed; portrait; cache_bypassed } ->
         let page = Keeper_roster_row.page_of_detailed detailed in
-        let rows = page.body in
+        let rows = page.body.listed_rows in
+        let window, name =
+          match page.body.scope with
+          | Keeper_roster_row.Detailed_named name -> None, Some name
+          | Detailed_listed window -> window, None
+        in
         let candle_balance =
           match candle_obs with
           | None -> fun ~keeper:_ -> None
@@ -651,7 +656,6 @@ let read_keepers_page ~(auth : authorized) ~fresh ~limit ~name ~offset =
           | None -> fun ~keeper:_ -> None
           | Some obs -> Candle_observe.account_revision_reader obs
         in
-        let window = page.window in
         Ok
           { rp_observer_instance_id = instance
           ; rp_keepers =
@@ -677,7 +681,7 @@ let read_keepers_page ~(auth : authorized) ~fresh ~limit ~name ~offset =
                     ~authz_head:(current_authz_head auth.authz_state)
                     window.roster_revision)
                 window
-          ; rp_name = Option.map Keeper_id.Keeper_name.to_string page.name
+          ; rp_name = Option.map Keeper_id.Keeper_name.to_string name
           ; rp_projection_cache_bypassed = cache_bypassed
           ; rp_candle = Option.map Candle_observe.summary candle_obs
           ; rp_candle_decay = Option.bind candle_obs candle_decay_of_observation

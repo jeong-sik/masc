@@ -23,7 +23,7 @@
 #     https://openrouter.ai/docs/api-reference/errors
 # - OpenCode Go usage-limit error type (GoUsageLimitError)
 # - llama.cpp server error type (exceed_context_size_error)
-# - Muse ACP MSP TurnErrorKind (contextOverflow; observed on muse acp 1.4.25)
+# - Muse ACP MSP TurnErrorKind (contextOverflow, inputTooLarge: -32602 {"kind":"inputTooLarge","limitBytes":10485760}; observed on muse acp 1.4.25)
 #
 # Invariants enforced fail-closed by [Vendor_error_catalog.parse_toml]:
 # - Every required section and list must exist and be non-empty.
@@ -77,9 +77,10 @@ structured_codes = [
   "3200",
 ]
 
-# Includes Muse ACP MSP TurnErrorKind "contextOverflow" (normalized lowercase).
+# Includes Muse ACP MSP TurnErrorKind "contextOverflow" and "inputTooLarge" (normalized lowercase).
 structured_types = [
   "contextoverflow",
+  "inputtoolarge",
   "context_overflow",
   "context_length_exceeded",
   "context_window_exceeded",
@@ -100,6 +101,7 @@ structured_reasons = [
 # Exact case-sensitive ASCII-boundary machine wire tokens for plain-text RPC/CLI errors.
 machine_wire_tokens = [
   "contextOverflow",
+  "inputTooLarge",
   "CONTEXT_OVERFLOW",
   "context_length_exceeded",
   "CONTEXT_LENGTH_EXCEEDED",

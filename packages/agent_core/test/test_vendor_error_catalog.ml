@@ -405,6 +405,28 @@ let test_vendor_tokens_classify_identically () =
   (match Retry.classify_machine_tokens "turn failed: contextOverflow" with
    | Some (Retry.Signal_context_overflow _) -> ()
    | _ -> fail "Muse contextOverflow machine token must classify as Signal_context_overflow");
+  (* Muse ACP inputTooLarge *)
+  check bool "Muse inputTooLarge exact machine wire token" true
+    (Catalog.is_exact_machine_wire_token "inputTooLarge");
+  check bool "Muse inputTooLarge structured type" true
+    (Catalog.is_structured_context_overflow_type "inputTooLarge");
+  (match
+     Retry.classify_structured_json
+       (parse {|{"kind":"inputTooLarge","limitBytes":10485760}|})
+   with
+   | Some (Retry.Signal_context_overflow { message = ""; limit = None }) -> ()
+   | _ -> fail "Muse inputTooLarge JSON must classify as Signal_context_overflow");
+  (match
+     Retry.classify_structured_json
+       ~fallback_message:"Invalid params"
+       (parse {|{"kind":"inputTooLarge","limitBytes":10485760}|})
+   with
+   | Some (Retry.Signal_context_overflow { message = "Invalid params"; limit = None }) -> ()
+   | _ ->
+     fail "Muse inputTooLarge JSON with fallback must preserve fallback message");
+  (match Retry.classify_machine_tokens "rpc -32602: inputTooLarge" with
+   | Some (Retry.Signal_context_overflow _) -> ()
+   | _ -> fail "Muse inputTooLarge machine token must classify as Signal_context_overflow");
   (* Ordinary English prose words must NOT be exact machine wire tokens *)
   List.iter
     (fun word ->

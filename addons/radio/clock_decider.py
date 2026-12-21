@@ -9,6 +9,7 @@ than clock_model is never asked: it was built from another version.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Coroutine
 import contextlib
 import logging
 
@@ -30,30 +31,44 @@ class Decider:
         # Set once and kept: another version or a missing program will not change by retrying.
         self._refused: Unanswered | None = None
 
-    async def ask(self, request: Request, timeout: float) -> Action | Refusal | Unanswered:
-        """Write one state and read one answer, both within `timeout` seconds."""
-        async with self._lock:
-            if self._refused is not None:
-                return self._refused
-            process = self._process
-            if process is None:
-                if self._starting is None or self._starting.done():
-                    self._starting = asyncio.create_task(self.start())
-                return Unanswered.STARTING
-            try:
-                line = await asyncio.wait_for(_exchange(process, request.line()), timeout)
-            except TimeoutError:
-                LOG.warning("masc-radio-decide did not answer within %.3fs. Starting it again.", timeout)
-                await self._stop()
-                return Unanswered.LATE
-            # A closed pipe, or an answer longer than the stream's line limit.
-            except (BrokenPipeError, ConnectionResetError, ValueError):
-                line = b""
-            if not line:
-                LOG.warning("masc-radio-decide stopped answering. Starting it again.")
-                await self._stop()
-                return Unanswered.EXITED
-            return answer(line.decode("utf-8", "replace"))
+    def ask(self, request: Request, timeout: float) -> Coroutine[object, object, Action | Refusal | Unanswered]:
+        """Anchor the budget at submission, before the station can run more work in the same tick."""
+        return self._ask_until(request, asyncio.get_running_loop().time() + timeout)
+
+    async def _ask_until(self, request: Request, deadline: float) -> Action | Refusal | Unanswered:
+        loop = asyncio.get_running_loop()
+        try:
+            async with asyncio.timeout_at(deadline):
+                async with self._lock:
+                    if self._refused is not None:
+                        return self._refused
+                    if loop.time() >= deadline:
+                        return Unanswered.LATE
+                    process = self._process
+                    if process is None:
+                        if self._starting is None or self._starting.done():
+                            self._starting = asyncio.create_task(self.start())
+                        return Unanswered.STARTING
+                    try:
+                        line = await _exchange(process, request.line())
+                    except asyncio.CancelledError:
+                        # There are no request IDs. Only the owner of an interrupted
+                        # exchange must discard its pipe before releasing the lock.
+                        await self._stop()
+                        raise
+                    except (OSError, ValueError):
+                        line = b""
+                    if not line.endswith(b"\n"):
+                        LOG.warning("masc-radio-decide stopped answering. Starting it again.")
+                        await self._stop()
+                        return Unanswered.EXITED
+                    if loop.time() >= deadline:
+                        # A whole reply was consumed even if the event loop resumed late.
+                        return Unanswered.LATE
+                    return answer(line.decode("utf-8", "replace"))
+        except TimeoutError:
+            LOG.warning("Radio clock deadline expired while waiting for a reply.")
+            return Unanswered.LATE
 
     async def start(self) -> None:
         """Run the program and read its names. Questions asked meanwhile are answered STARTING."""
@@ -106,5 +121,6 @@ async def _exchange(process: asyncio.subprocess.Process, line: str) -> bytes:
 
 async def _end(process: asyncio.subprocess.Process) -> None:
     if process.returncode is None:
-        process.kill()
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
     await process.wait()

@@ -1,9 +1,11 @@
 """The worker's side of masc-radio-decide: the line it writes and how it treats the process."""
 
+import asyncio
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 from clock_decider import Decider
@@ -52,7 +54,9 @@ class ClockModelTests(unittest.TestCase):
 
 class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.dir = Path(tempfile.mkdtemp())
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.dir = Path(work.name)
 
     def program(self, body: str) -> str:
         path = self.dir / f"decide-{len(list(self.dir.iterdir()))}"
@@ -63,6 +67,68 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
     ANSWERS = ("print(NAMES, flush=True)\n"
                "for line in sys.stdin:\n"
                "    print('{\"action\":\"song\"}', flush=True)")
+
+    BY_STATE = ("import json\nprint(NAMES, flush=True)\n"
+                "for line in sys.stdin:\n"
+                "    action = 'song' if json.loads(line)['served'] == 0 else 'silence'\n"
+                "    print(json.dumps({'action':action}), flush=True)")
+
+    async def paused_question(self):
+        decider = Decider(self.program(self.BY_STATE))
+        self.addAsyncCleanup(decider.close)
+        await decider.start()
+        sent = asyncio.Event()
+        resume = asyncio.Event()
+
+        async def pause_after_write(process, line):
+            process.stdin.write((line + "\n").encode())
+            await process.stdin.drain()
+            sent.set()
+            await resume.wait()
+            return await process.stdout.readline()
+
+        with patch("clock_decider._exchange", pause_after_write):
+            first = asyncio.create_task(decider.ask(Request(0, world()), TIMEOUT))
+            await asyncio.wait_for(sent.wait(), TIMEOUT)
+        return decider, first, resume
+
+    async def test_a_question_can_expire_before_the_observer_task_first_runs(self):
+        decider = Decider(self.program(self.BY_STATE))
+        self.addAsyncCleanup(decider.close)
+        await decider.start()
+        loop = asyncio.get_running_loop()
+        # Advance the monotonic clock between submission and the first scheduler turn.
+        with patch.object(loop, "time", return_value=loop.time() - TIMEOUT):
+            question = decider.ask(Request(0, world()), 0.1)
+        with patch("clock_decider._exchange", return_value=b'{"action":"song"}\n') as write:
+            self.assertIs(await question, Unanswered.LATE)
+            write.assert_not_awaited()
+        self.assertIs(await decider.ask(Request(1, world()), TIMEOUT), Action.SILENCE)
+
+    async def test_cancelled_writer_cannot_donate_its_answer_to_another_channel(self):
+        decider, first, _ = await self.paused_question()
+        first.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await first
+        await decider.start()
+        self.assertIs(await decider.ask(Request(1, world()), TIMEOUT), Action.SILENCE)
+
+    async def test_a_channel_can_expire_in_the_queue_without_interrupting_the_writer(self):
+        decider, first, resume = await self.paused_question()
+        try:
+            late = await asyncio.wait_for(decider.ask(Request(1, world()), 0.01), TIMEOUT)
+            self.assertIs(late, Unanswered.LATE)
+        finally:
+            resume.set()
+        self.assertIs(await first, Action.SONG)
+        self.assertIs(await decider.ask(Request(1, world()), TIMEOUT), Action.SILENCE)
+
+    async def test_a_truncated_reply_does_not_count_as_a_complete_record(self):
+        body = "print(NAMES, flush=True)\nsys.stdin.readline()\nsys.stdout.write('{\"action\":\"song\"}')"
+        decider = Decider(self.program(body))
+        self.addAsyncCleanup(decider.close)
+        await decider.start()
+        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.EXITED)
 
     async def test_the_answer_comes_back_after_the_names(self):
         decider = Decider(self.program(self.ANSWERS))

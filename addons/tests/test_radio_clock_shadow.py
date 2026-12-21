@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
@@ -158,7 +158,7 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         station = self.air.config.station
         channel = next(ch for ch in station.channels if ch.id == "main")
         reading = world(self.air, channel, station, self.now, None, None)
-        with patch.object(shadow.decider, "ask", return_value=Action.REPORT):
+        with patch.object(shadow.decider, "ask", new_callable=AsyncMock, return_value=Action.REPORT):
             for left in (199, 198, 200, 201):
                 state = replace(reading.world, left=left, song=200, report=30)
                 tick = replace(reading, world=state, bound=Deadline.TIMED_MINUTE, asked_ahead=False)

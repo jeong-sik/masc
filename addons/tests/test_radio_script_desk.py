@@ -9832,7 +9832,7 @@ frequency = "FM 98.7"
                                            programme_key="prior", now=self.now)
         shadow = ClockShadow(Decider("unused"), self.root / "state")
         self.air.shadow = shadow
-        with patch.object(shadow.decider, "ask", return_value=Action.SILENCE):
+        with patch.object(shadow.decider, "ask", new_callable=AsyncMock, return_value=Action.SILENCE):
             self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
             await shadow.settled()
         self.assertEqual(self.store.get_segment(stale["id"])["status"], SegmentStatus.CANCELLED)

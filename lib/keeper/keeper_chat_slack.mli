@@ -143,7 +143,7 @@ val adapter_loop :
   ?thread_ts:string ->
   ?recipient:Slack_chat_stream.recipient ->
   ?initial_session_title:string ->
-  ?interactive_tool_approval:bool ->
+  ?interactive_tool_approval:(unit -> bool) ->
   keeper_name:string ->
   mentionable:string list ->
   ?extra_mentionable:(unit -> string list) ->
@@ -183,10 +183,9 @@ val adapter_loop :
     turn without an answer carries none.
 
     When a mid-turn [Tool_approval_requested] arrives, the adapter moves the
-    session to [suspended]. Only when [interactive_tool_approval = true] (an
-    Operator Keeper) does it post an interactive Block Kit Approve/Deny prompt
-    ({!Slack_tool_approval}) in the thread; otherwise clickable buttons are
-    suppressed and approval falls back to the Dashboard or TUI. When
+    session to [suspended]. [interactive_tool_approval] rechecks the
+    current owner, app and DM before preparing the private Block Kit
+    prompt. Otherwise approval stays on the Dashboard or TUI. When
     [Tool_approval_settled] arrives — or when the run ends, errors, restarts,
     closes, or is interrupted — the adapter removes buttons via [chat.update]
     unless the Slack gateway already claimed the single settlement update, and

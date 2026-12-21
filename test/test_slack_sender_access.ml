@@ -574,7 +574,7 @@ let guest_rules_read_the_recorded_writers_standing () =
       grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject user);
       let facts =
         W.read_facts (Runtime_account_access.Multi_account_zone t.zone)
-          ~keeper:operator_keeper ~place:in_general
+          ~keeper:operator_keeper
       in
       let fact team user = W.account_fact facts ~team ~user in
       let equal = Authz_types.User_id.equal in

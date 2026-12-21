@@ -568,7 +568,7 @@ print_install_summary() {
     printf 'Open this workspace or continue setup:\n  '
     print_workspace_command
   else
-    printf 'Next: choose a model and sandbox, then meet imp:\n  '
+    printf 'Next: choose a model and sandbox, then open the Patchbay:\n  '
     print_workspace_command setup
   fi
   printf '\nSetup guides CLI sign-in or API credentials and sandbox preparation.\n'

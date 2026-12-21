@@ -1739,7 +1739,7 @@ class WorkspaceFromCurrentDirectory(unittest.TestCase):
             self.assertEqual(json.loads(doctor.stdout)['base_path'], os.path.realpath(workspace))
             nowhere = self.run_masc(home, elsewhere, 'doctor', '--json')
             self.assertIsNone(json.loads(nowhere.stdout)['base_path'])
-            setup = self.run_masc(home, elsewhere, 'setup', '--no-tui')
+            setup = self.run_masc(home, elsewhere, 'setup', '--no-browser')
             self.assertNotEqual(setup.returncode, 0)
             self.assertIn('No MASC workspace was found', setup.stderr)
 
@@ -1857,7 +1857,7 @@ class CompiledRuntimeSetup(unittest.TestCase):
                     SETUP.configure_many(BINARY, base, [spec()], expected_revision=original_selection['setup_revision'])
                 self.assertEqual(before, runtime.read_bytes())
 
-    def test_multiple_models_bind_imp_and_reselection_preserves_both_connections(self):
+    def test_multiple_models_and_reselection_preserve_both_connections(self):
         import tomllib
         fixture = ROOT / 'scripts/fixtures/release-evidence'
         with tempfile.TemporaryDirectory(prefix='runtime-multiple-cli-') as tmp:
@@ -1872,13 +1872,16 @@ class CompiledRuntimeSetup(unittest.TestCase):
                 SETUP.configure_many(BINARY,base,models,ids,default_id=ids[1])
                 configured = tomllib.loads((config / 'runtime.toml').read_text())
                 self.assertEqual(configured['runtime']['default'],ids[1])
-                self.assertEqual(configured['runtime']['assignments']['imp'],ids[1])
+                # Saving a model binds no Keeper to it: the first Keeper is
+                # created on the Patchbay and picks its runtime there.
+                self.assertNotIn('assignments', configured['runtime'])
                 self.assertEqual(configured['runtime']['lanes'][ids[1]]['candidates'],[ids[1],ids[0]])
                 SETUP.configure_many(BINARY,base,[],[ids[0]])
                 inventory = SETUP.configured_inventory(BINARY,base)
                 self.assertTrue(set(ids) <= {row['id'] for row in inventory['runtimes']})
                 configured = tomllib.loads((config / 'runtime.toml').read_text())
-                self.assertEqual(configured['runtime']['assignments']['imp'],ids[0])
+                self.assertEqual(configured['runtime']['default'],ids[0])
+                self.assertNotIn('assignments', configured['runtime'])
 
     def test_seed_workspace_saves_connections_and_points_the_librarian_lane_at_the_default(self):
         # The shipped seed, not the release-evidence fixture: the seed already

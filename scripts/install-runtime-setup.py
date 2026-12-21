@@ -14,7 +14,6 @@ import os
 from pathlib import Path
 import re
 import select
-import shlex
 import shutil
 import stat
 import sys
@@ -23,7 +22,6 @@ import tempfile
 import termios
 import time
 import tty
-from typing import Optional
 from urllib.parse import urlsplit
 from urllib.error import URLError
 
@@ -551,45 +549,32 @@ def ask_text(label):
     return answer.strip()
 
 
-def pick(title, labels, multiple=False, defaults=(), allow_empty=False):
+def pick(title, labels, multiple=False):
     """TTY arrows/Space picker with type-to-filter; numbered input for accessible/scripted terminals.
 
     A multiple pick returns the row under the cursor when nothing is marked,
     because a caller that cannot act on "nothing" would otherwise get no
-    answer. A caller that can asks for allow_empty: Enter then returns the
-    marks as they are on the screen, none included, and the numbered input
-    shows the marks and takes 0 for "none".
+    answer.
     """
     if not labels:
         raise SetupError('there are no options to select')
-    selected = set(defaults)
-    current = min(selected) if selected else 0
+    selected = set()
+    current = 0
     interactive = sys.stdin.isatty() and sys.stderr.isatty() and os.environ.get('TERM') != 'dumb'
     if not interactive:
         print('\n' + paint(terminal_text(title), 'title'), file=sys.stderr)
         for index, label in enumerate(labels, 1):
-            mark = ('[x] ' if index - 1 in selected else '[ ] ') if allow_empty else ''
-            print('  {}) {}{}'.format(index, mark, terminal_text(label)), file=sys.stderr)
+            print('  {}) {}'.format(index, terminal_text(label)), file=sys.stderr)
         while True:
-            if allow_empty:
-                prompt = 'Numbers separated by commas choose exactly those rows; Enter keeps the marked rows; 0 skips all; q cancels'
-            else:
-                prompt = 'Numbers separated by commas; Enter selects marked choices or option 1; q cancels' if multiple else 'Number; Enter selects {}'.format(current + 1)
+            prompt = 'Numbers separated by commas; Enter selects option 1; q cancels' if multiple else 'Number; Enter selects {}'.format(current + 1)
             answer = ask_text(prompt)
             if not answer:
-                if not multiple:
-                    return [current]
-                if selected or allow_empty:
-                    return sorted(selected)
                 return [current]
-            elif allow_empty and answer == '0':
-                return []
-            else:
-                parts = answer.split(',')
-                if all(part.strip().isascii() and part.strip().isdigit() for part in parts):
-                    indexes = list(dict.fromkeys(int(part.strip()) - 1 for part in parts))
-                    if all(0 <= index < len(labels) for index in indexes) and (multiple or len(indexes) == 1):
-                        return indexes
+            parts = answer.split(',')
+            if all(part.strip().isascii() and part.strip().isdigit() for part in parts):
+                indexes = list(dict.fromkeys(int(part.strip()) - 1 for part in parts))
+                if all(0 <= index < len(labels) for index in indexes) and (multiple or len(indexes) == 1):
+                    return indexes
             print('Choose displayed numbers' + (' separated by commas.' if multiple else '.'), file=sys.stderr)
     fd = sys.stdin.fileno()
     original = termios.tcgetattr(fd)
@@ -687,7 +672,7 @@ def pick(title, labels, multiple=False, defaults=(), allow_empty=False):
                     continue
                 if not multiple:
                     return [current]
-                if selected or allow_empty:
+                if selected:
                     return sorted(selected)
                 return [current]
             elif key == b'\x7f':
@@ -935,8 +920,8 @@ def docker_account_action(binary, base_path, port, action):
     return True
 
 
-# The wire spells tool readiness with exactly these two words, for PDF tools,
-# presentation tools and the browser program (ego-browser) alike.
+# The wire spells tool readiness with exactly these two words, for PDF tools
+# and presentation tools alike.
 # Naming them once is what keeps the call sites from each carrying their own
 # copy of the literal, where a renamed or added word would change what the
 # installer does without anything here failing.
@@ -1025,111 +1010,6 @@ def show_presentation_readiness(readiness):
             print(terminal_text(detail), file=sys.stderr)
 
 
-# ego lite's command, by the name the prerequisite catalog takes.
-EGO_PROGRAM = 'ego-browser'
-BROWSER_TOOL_NAMES = {EGO_PROGRAM: 'ego-browser'}
-
-
-@dataclass(frozen=True)
-class BrowserToolReadiness:
-    """MASC's answer about one program a browser lane starts, already read.
-    [path] is where the program that answered lives, and only then."""
-    program: str
-    available: bool
-    path: Optional[str]
-
-
-def decode_browser_tools_readiness(value, program):
-    if (not isinstance(value, dict) or value.get('schema') != 'masc.browser_tools_readiness.v1'
-            or value.get('program') != program
-            or value.get('status') not in (TOOLS_AVAILABLE, TOOLS_UNAVAILABLE)
-            or value.get('scope') != 'current_process_environment'
-            or value.get('lane') != 'not_checked'):
-        raise SetupError('MASC returned unreadable ' + BROWSER_TOOL_NAMES.get(program, program) + ' readiness')
-    checks = value.get('checks')
-    if (not isinstance(checks, list) or len(checks) != 1 or not isinstance(checks[0], dict)
-            or checks[0].get('status') not in ('missing', 'started', 'failed')):
-        raise SetupError('MASC did not check ' + BROWSER_TOOL_NAMES[program])
-    row = checks[0]
-    started = row['status'] == 'started'
-    if started != (value['status'] == TOOLS_AVAILABLE):
-        raise SetupError('MASC returned inconsistent ' + BROWSER_TOOL_NAMES[program] + ' readiness')
-    path = row.get('path')
-    if started and not (isinstance(path, str) and os.path.isabs(path)):
-        raise SetupError('MASC did not say where ' + BROWSER_TOOL_NAMES[program] + ' runs')
-    return BrowserToolReadiness(program=program, available=started, path=path if started else None)
-
-
-# The container `masc prerequisite-actions searxng` runs, and its readiness
-# answer. `url` is the workspace's web_search.searxng_url, null when it is not
-# set, and `endpoint` is null with it: MASC asks no address it was not given.
-# `endpoint` is "answers" when a JSON search answered, which is what the search
-# tool asks for.
-SEARXNG_DEPENDENCY = 'searxng'
-SEARXNG_CONTAINER_STATES = ('absent', 'stopped', 'running', 'paused', 'restarting', 'unusable')
-# `Sandbox_prerequisites.searxng_container_name`; what `docker logs` is asked for.
-SEARXNG_CONTAINER_NAME = 'masc-searxng'
-SEARXNG_ENDPOINT_STATES = ('answers', 'refuses_json', 'unreachable')
-# A link a person could type: no whitespace and no control characters, so
-# nothing the binary sent can move the cursor or end the printed command.
-SEARXNG_URL_SHAPE = re.compile(r'(?ai:https?)://[^\s\x00-\x1f\x7f]+')
-# The address the wizard offers when the workspace names none. MASC keeps no
-# SearXNG address of its own: this is the wizard's suggestion, saved to
-# web_search.searxng_url before the start, and the start publishes the container
-# on it. 8888 is the host port SearXNG's Docker guide publishes; 127.0.0.1 and
-# not localhost, which may name [::1] first, where another program can answer.
-SEARXNG_PROPOSED_URL = 'http://127.0.0.1:8888'
-# Ids the catalog uses: lowercase words joined by underscores.
-CATALOG_ACTION_ID = re.compile(r'[a-z0-9_]+')
-
-
-@dataclass(frozen=True)
-class SearxngReadiness:
-    """MASC's answer about SearXNG, already read. [url] is the workspace's
-    web_search.searxng_url and [endpoint] what answered there; both are None
-    when the key is not set."""
-    docker: bool
-    container: str
-    endpoint: Optional[str]
-    url: Optional[str]
-    # Docker's own word, kept only for a container in a state with no name here.
-    docker_status: str = ''
-    container_binding_issue: Optional[str] = None
-
-    @property
-    def available(self):
-        return self.endpoint == 'answers'
-
-
-def decode_searxng_readiness(value):
-    if (not isinstance(value, dict) or value.get('schema') != 'masc.searxng_readiness.v2'
-            or value.get('status') not in ('ready', 'unavailable')
-            or value.get('docker') not in ('ready', 'unavailable')
-            or value.get('container') not in SEARXNG_CONTAINER_STATES
-            or 'endpoint' not in value or 'url' not in value
-            or (value['endpoint'] is not None and value['endpoint'] not in SEARXNG_ENDPOINT_STATES)
-            or (value['url'] is not None and (not isinstance(value['url'], str)
-                                              or not SEARXNG_URL_SHAPE.fullmatch(value['url'])))):
-        raise SetupError('MASC returned unreadable SearXNG readiness')
-    # An address and what answered there come together: the binary asks only
-    # the address it was given.
-    if ((value['url'] is None) != (value['endpoint'] is None)
-            or (value['status'] == 'ready') != (value['endpoint'] == 'answers')):
-        raise SetupError('MASC returned inconsistent SearXNG readiness')
-    # The binary only asks Docker about a container when Docker answers, and
-    # only an unusable container carries Docker's own word for it.
-    docker_status = value.get('docker_status')
-    binding_issue = value.get('container_binding_issue')
-    if (value['docker'] == 'unavailable' and value['container'] != 'absent') or (
-            (value['container'] == 'unusable') != (isinstance(docker_status, str) and docker_status != '')
-            or (docker_status is not None and not isinstance(docker_status, str))
-            or (binding_issue is not None and not isinstance(binding_issue, str))):
-        raise SetupError('MASC returned inconsistent SearXNG readiness')
-    return SearxngReadiness(docker=value['docker'] == 'ready', container=value['container'],
-                            endpoint=value['endpoint'], url=value['url'], docker_status=docker_status or '',
-                            container_binding_issue=binding_issue)
-
-
 def prerequisite_catalog(binary, dependency, workspace_args=()):
     result = subprocess.run([str(binary), 'prerequisite-actions', dependency] + list(workspace_args),
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -1214,18 +1094,6 @@ def execute_prerequisite(binary, dependency, action_id, workspace_args=(), base_
                 raise ValueError('inconsistent PDF recheck')
             if state == 'commands_completed' and not pdf.available:
                 raise ValueError('PDF tools were not available after installation')
-        elif dependency == EGO_PROGRAM and readiness in (TOOLS_AVAILABLE, TOOLS_UNAVAILABLE):
-            browser = decode_browser_tools_readiness(receipt.get('dependency_readiness'), dependency)
-            if (readiness == TOOLS_AVAILABLE) != browser.available:
-                raise ValueError('inconsistent browser tool recheck')
-            if state == 'commands_completed' and not browser.available:
-                raise ValueError('browser tool was not available after installation')
-        elif dependency == SEARXNG_DEPENDENCY and readiness in (TOOLS_AVAILABLE, TOOLS_UNAVAILABLE):
-            searxng = decode_searxng_readiness(receipt.get('dependency_readiness'))
-            if (readiness == TOOLS_AVAILABLE) != searxng.available:
-                raise ValueError('inconsistent SearXNG recheck')
-            if state == 'commands_completed' and not searxng.available:
-                raise ValueError('SearXNG was not answering after the start')
         elif dependency == 'presentation-tools':
             presentation = decode_presentation_tools_readiness(receipt.get('dependency_readiness'), base_path)
             if readiness not in (TOOLS_AVAILABLE, TOOLS_UNAVAILABLE) or (readiness == TOOLS_AVAILABLE) != presentation.available:
@@ -1236,12 +1104,6 @@ def execute_prerequisite(binary, dependency, action_id, workspace_args=(), base_
             raise ValueError('invalid readiness')
         if dependency == 'pdf-tools' and state == 'commands_completed' and readiness != TOOLS_AVAILABLE:
             raise ValueError('PDF installation was not rechecked')
-        if (dependency == EGO_PROGRAM and state == 'commands_completed'
-                and readiness not in (TOOLS_AVAILABLE, TOOLS_UNAVAILABLE)):
-            raise ValueError('browser installation was not rechecked')
-        if (dependency == SEARXNG_DEPENDENCY and state == 'commands_completed'
-                and readiness not in (TOOLS_AVAILABLE, TOOLS_UNAVAILABLE)):
-            raise ValueError('SearXNG start was not rechecked')
     except (KeyError, TypeError, ValueError):
         raise SetupError('Installation action did not return a readable result; recheck the prerequisite')
     if dependency == 'presentation-tools':
@@ -1259,10 +1121,6 @@ def execute_prerequisite(binary, dependency, action_id, workspace_args=(), base_
         print('The selected presentation component is ready. Install the remaining component shown above, then refresh detection.', file=sys.stderr)
     elif dependency == 'pdf-tools' and state == 'commands_completed':
         print('PDF tools installed and both commands started successfully. Original PDF inspection runs when a document is read.', file=sys.stderr)
-    elif dependency == EGO_PROGRAM and state == 'commands_completed':
-        print(BROWSER_TOOL_NAMES[dependency] + ' is installed and starts.', file=sys.stderr)
-    elif dependency == SEARXNG_DEPENDENCY and state == 'commands_completed':
-        print('SearXNG answers JSON searches at ' + terminal_text(searxng.url) + '.', file=sys.stderr)
     elif state == 'external_step_pending':
         print('Complete the vendor installation window, then choose Refresh detection.', file=sys.stderr)
     elif state == 'commands_completed_recheck_required':
@@ -1603,7 +1461,7 @@ def resolve_model_spec(source, model, timeout, binary=None, base_path=None):
     existing = model.get('existing')
     choice = source['choice']
     # Preserve every setting on an operator's existing connection. Its actual
-    # model/tool capability is verified before it can become imp's default.
+    # model/tool capability is verified before it can become the workspace default.
     if existing and existing.get('tools') is True and choice != 'ollama':
         return existing['id'], None
     if source.get('credential_kind', 'none') not in ('none', 'env') and not source.get('credential_file'):
@@ -1659,7 +1517,7 @@ def resolve_model_spec(source, model, timeout, binary=None, base_path=None):
     if choice == 'ollama':
         details = native_serving_context(binary, source, model['id'], timeout, load=True)
         if details['tools'] is False:
-            raise SetupError('this Ollama model reports no tool support; select a tool-capable model for imp')
+            raise SetupError('this Ollama model reports no tool support; select a tool-capable model')
         context = details['context']
         if image_input is None:
             image_input = details.get('supports_image_input')
@@ -1873,7 +1731,7 @@ def wizard_with_credentials(binary, base_path, timeout, credentials, quick_model
                 selected, specs, names = select_connections(binary, inventory, timeout, credentials, base_path=base_path)
                 if not selected:
                     return dict(configured=False, readiness='deferred', base_path=str(base_path))
-                primary = pick('Which connection should imp use first?', [names[value] for value in selected])[0]
+                primary = pick('Which connection should this workspace use first?', [names[value] for value in selected])[0]
                 ordered = [selected.pop(primary)]
                 if len(selected) > 1:
                     print('Fallback order:\n' + '\n'.join('  {}. {}'.format(index, terminal_text(names[value]))
@@ -1967,10 +1825,12 @@ def workspace_check(binary, base_path):
         base = candidate
 
 
-# The document decides whether imp's persisted conversation opens directly,
-# and whether the workspace is one the journey prepares at all;
-# the journey never re-derives that from check condition strings.
-ONBOARDING_OPENINGS = ('open_existing_history', 'needs_journey', 'refused_by_boot')
+# The document decides whether a Keeper's persisted conversation opens
+# directly, whether a workspace with a model and no Keeper history goes
+# straight to the Patchbay once its saved model passes a check, and whether
+# the workspace is one the journey prepares at all; the journey never
+# re-derives that from check condition strings.
+ONBOARDING_OPENINGS = ('open_existing_history', 'verify_then_patchbay', 'needs_journey', 'refused_by_boot')
 
 
 def onboarding_status(binary, base_path=None):
@@ -2239,12 +2099,20 @@ def select_setup_server(binary, base_path, port, require_new_owner=False, resume
         port = suggested
         termination_requested = False
         refused_by = None
+
+
+SANDBOX_STEP = '3 · Prepare a sandbox'
 SANDBOX_NAMES = {'docker': 'Docker', 'apple_container': 'Apple Container', 'nerdctl_kata': 'Kata (nerdctl)',
                  'microsandbox': 'microsandbox', 'remote_ssh': 'Remote SSH'}
 
 
-def sandbox_catalog(binary, base_path, *, backend=None):
-    argv = [str(binary), 'sandbox-catalog', '--base-path', str(base_path)]
+def sandbox_catalog(binary, *, backend=None):
+    """The sandbox backends of this computer, as `masc sandbox-catalog` reads them.
+
+    The catalog reads no workspace: a sandbox is chosen when a Keeper is
+    created, so this only says which backends could run one here.
+    """
+    argv = [str(binary), 'sandbox-catalog']
     if backend is not None:
         argv.extend(['--backend', backend])
     response = subprocess.run(argv,
@@ -2262,23 +2130,19 @@ def select_sandbox(binary, base_path, port=8945):
     advanced = False
     names = SANDBOX_NAMES
     document_tools = (('pdf-tools', 'PDF document inspection'), ('presentation-tools', 'Presentation tools'))
-    catalog = sandbox_catalog(binary, base_path)
+    catalog = sandbox_catalog(binary)
     while True:
-        error = catalog.get('configuration_error')
-        if error is not None:
-            # {kind, detail}: kind is the closed reason class, detail the OS or parse message.
-            print(terminal_text(error['kind'] + ': ' + error['detail']), file=sys.stderr)
         rows = [row for row in catalog['candidates'] if advanced or not row['advanced']]
         rows.sort(key=lambda row: not row['recommended'])
         labels = [names.get(row['id'], row['id']) + (' · recommended' if row['recommended'] else '')
                   + ' — ' + ('service found; guest still needs preparation' if row['state'] == 'service_ready' else row['reason'])
                   for row in rows]
-        action = pick('4 · Prepare imp’s workspace', labels + [
+        action = pick(SANDBOX_STEP, labels + [
             'Refresh after installing or starting a service',
             'Show common choices' if advanced else 'Advanced sandbox choices',
             *(label for _, label in document_tools), 'Finish later'])[0]
         if action == len(rows):
-            catalog = sandbox_catalog(binary, base_path)
+            catalog = sandbox_catalog(binary)
             continue
         if action == len(rows) + 1:
             advanced = not advanced
@@ -2297,178 +2161,18 @@ def select_sandbox(binary, base_path, port=8945):
         if row['state'] != 'service_ready':
             print(terminal_text(row['reason']), file=sys.stderr)
             prerequisite_menu(binary, row['id'], base_path=base_path, port=port)
-            catalog = sandbox_catalog(binary, base_path)
+            catalog = sandbox_catalog(binary)
             continue
-        arguments = list(row['setup_args'])
-        configured = catalog.get('configured_selection')
-        same_backend = isinstance(configured, dict) and configured.get('backend') == row['id']
-        modes = row['capabilities']['network_modes']
-        if same_backend and not advanced:
-            print('Keeping the configured guest network policy. MASC model connections and WebFetch have separate server-side controls.', file=sys.stderr)
-            return arguments
-        if advanced:
-            # A declared policy can be kept; creating a new one also needs its
-            # destination configuration, so it is not synthesized here.
-            modes = [mode for mode in modes if mode in ('inherit', 'none')]
-            modes.sort(key=lambda mode: mode != 'inherit')
-            labels = [('Allow internet access for guest commands' if mode == 'inherit'
-                       else 'Disable networking for guest commands') for mode in modes]
-            if same_backend:
-                labels.insert(0, 'Keep configured guest network policy (' + terminal_text(configured['network_mode']) + ')')
-            print('Guest networking controls sandbox commands. MASC model connections and WebFetch run through separate server-side controls.', file=sys.stderr)
-            choice = pick('Sandbox guest network access', labels)[0]
-            if same_backend:
-                if choice == 0:
-                    return arguments
-                choice -= 1
-            mode = modes[choice]
-        else:
-            if 'inherit' not in modes:
-                raise SetupError('This sandbox needs advanced network configuration for the first conversation.')
-            mode = 'inherit'
-            print('The new sandbox allows internet access for guest commands. MASC model connections and WebFetch have separate server-side controls; Advanced choices can disable guest networking.', file=sys.stderr)
-        return arguments + ['--network-mode', mode]
-
-
-def local_voices(binary, base):
-    """The voices this machine has, as `say` prints them.
-
-    The list is not a convenience. `say` does not fail on a voice it does not
-    have -- it exits 0 and speaks in the system voice -- so a name typed from
-    memory is silently a different voice, and a name that exists in several
-    languages picks one of them. Measured on macOS 26: "Eddy" read Korean in
-    English at 4.7KB where "Eddy (한국어(한국))" gave 72KB.
-    """
-    # Give the native command the workspace chosen in this setup session.
-    result = subprocess.run([str(binary), 'voice-local-setup', '--base-path', base, '--list-voices'],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    if result.returncode != 0:
-        lines = [line for line in (result.stderr or '').splitlines() if line.strip()]
-        detail = lines[-1] if lines else 'exit {}'.format(result.returncode)
-        raise SetupError('Could not list the voices on this computer: ' + detail)
-    try:
-        listing = json.loads(result.stdout)
-    except ValueError as error:
-        raise SetupError('MASC returned an invalid voice list.') from error
-    voices = listing.get('voices') if isinstance(listing, dict) else None
-    if not isinstance(voices, list) or any(
-            not isinstance(voice, dict) or not isinstance(voice.get('id'), str) or not voice['id']
-            for voice in voices):
-        raise SetupError('MASC returned an invalid voice list.')
-    return voices
-
-
-def whisper_model_path(binary):
-    """Where the prerequisite catalog puts the model, read from the catalog.
-
-    The voice section has to name the file the download actually wrote, so the
-    path is taken from the action that writes it rather than spelled twice.
-    A computer whose catalog only links the downloads page has no such action,
-    and the reader is asked for the path instead.
-    """
-    result = subprocess.run([str(binary), 'prerequisite-actions', 'whisper'],
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-    if result.returncode != 0 or not result.stdout:
-        return None
-    try:
-        catalog = json.loads(result.stdout)
-    except ValueError:
-        return None
-    # The download says where it leaves the model, as `writes`. This used to
-    # take curl's -o argument, and when the fetch moved to a .part beside the
-    # final path that argument named a file that never exists once the download
-    # succeeds -- so hearing was never configured through this step. Measured
-    # 2026-09-13: this function returned ".../ggml-large-v3-turbo.bin.part".
-    for action in catalog.get('actions') or []:
-        if action.get('id') == 'whisper_model_download':
-            writes = action.get('writes')
-            return writes if isinstance(writes, str) and writes else None
-    return None
-
-
-def preferred_language():
-    for name in ('LC_ALL', 'LC_MESSAGES', 'LANG'):
-        value = os.environ.get(name)
-        if value and value not in ('C', 'POSIX'):
-            return value.split('.')[0].split('_')[0].lower()
-    return 'en'
-
-
-def select_local_voice(binary, base, port):
-    """Continue to the sandbox if the optional voice step stops."""
-    try:
-        ask_local_voice(binary, base, port)
-    except (SetupError, OSError) as error:
-        print(terminal_text(str(error)) + '\nContinuing with sandbox setup.', file=sys.stderr)
-
-
-def ask_local_voice(binary, base, port):
-    """Turn on voice, which on a fresh mac needs nothing downloaded to speak.
-
-    `say` is in the base system and runs once per utterance, so speaking is a
-    setting rather than a service: there is no port, no process to keep alive
-    and nothing to install. Hearing needs whisper-cli and a model, which is
-    why it is asked separately and only after the answer to the first is yes.
-    """
-    if pick('3 · Give imp a voice (optional)', ['Skip voice setup', 'Choose a local voice'])[0] == 0:
-        return
-    voices = local_voices(binary, base)
-    if not voices:
-        print('No local voices are available. Continuing with sandbox setup.', file=sys.stderr)
-        return
-    language = preferred_language()
-    mine = [voice for voice in voices if str(voice.get('language', '')).lower().startswith(language)]
-    shortlist = mine or voices[:12]
-    while True:
-        labels = [terminal_text(voice.get('name') or voice.get('id')) + ' — ' + terminal_text(voice.get('language', ''))
-                  for voice in shortlist]
-        extra = ['Show every voice on this computer ({})'.format(len(voices))] if len(shortlist) < len(voices) else []
-        choice = pick('Choose a local voice', labels + extra + ['Skip voice setup'])[0]
-        if choice == len(labels) + len(extra):
-            return
-        if extra and choice == len(labels):
-            shortlist = voices
-            continue
-        voice = shortlist[choice]
-        break
-    command = [str(binary), 'voice-local-setup', '--base-path', base, '--port', str(port)]
-    arguments = ['--voice', voice['id']]
-    # Hearing is the half that needs a download, so it is a separate question
-    # rather than a consequence of answering the first one.
-    if pick('Let imp hear you too? whisper-cli transcribes locally; the model it reads is 1.6GB.',
-            ['Speak to imp as well', 'Speaking only for now'])[0] == 0:
-        while prerequisite_menu(binary, 'whisper'):
-            pass
-        model = whisper_model_path(binary)
-        if model is None:
-            model = ask_text('Path to the whisper model file')
-        if model and Path(model).is_file() and shutil.which('whisper-cli'):
-            arguments += ['--model', model]
-            # Transcribing is configured either way: a device that posts audio
-            # needs nothing else. But masc's own capture records with sox's
-            # rec, and without it the first capture in the TUI is where the
-            # reader finds out. The menu above offers sox; this is for a reader
-            # who left it without taking that step.
-            if not shutil.which('rec'):
-                print('imp can transcribe audio sent to it, but masc records from the microphone with '
-                      "sox's rec, which is not installed. Install sox (masc prerequisite-actions whisper "
-                      'names the command) before speaking into the TUI.', file=sys.stderr)
-        else:
-            print('Listening needs both whisper-cli and a model file. To add listening later, run:\n  '
-                  + terminal_text(shlex.join(command + ['--model'])) + ' <file>', file=sys.stderr)
-    result = subprocess.run(command + arguments, stdout=sys.stderr)
-    if result.returncode != 0:
-        print('Voice settings could not be saved. Retry with:\n  '
-              + terminal_text(shlex.join(command + arguments)), file=sys.stderr)
+        return list(row['setup_args'])
 
 
 # Quick setup's model when Claude Code is on this computer. Chosen 2026-09-16:
-# a first conversation and its tool check answer quickly on it, and a
-# subscription spends less of its allowance than on the larger models.
+# its reply and tool check answer quickly, and a subscription spends less of
+# its allowance than on the larger models.
 QUICK_MODEL = 'claude-sonnet-5-5'
 
 # The order quick setup takes Apple Container's own actions in. Each runs at
-# most once, so a service that never becomes ready ends in the step 4 screen
+# most once, so a service that never becomes ready ends in the step 3 screen
 # instead of a loop. An installed client is started before it is reinstalled.
 # The default kernel is set once the service is up: the kernel download goes
 # through the running service, and every image build after it boots one.
@@ -2478,20 +2182,19 @@ QUICK_APPLE_MISSING_ORDER = ('apple_container_build_without_rosetta', 'apple_con
                              'apple_container_start', 'apple_container_kernel_set')
 
 
-def quick_plan(binary, base_path):
+def quick_plan(binary):
     """What quick setup would do here, or None when there is no plan to offer.
 
     A plan needs a model to go straight to (Claude Code where the runtime
     will find it) and a sandbox observation to choose from. Without either,
     the journey opens at step 1 as it always did. This only reads:
-    `runtime-client-path` and `sandbox-catalog` change nothing, even for a
-    workspace that does not exist yet.
+    `runtime-client-path` and `sandbox-catalog` change nothing.
     """
     try:
         if not official_client_path(binary, 'claude_code', 'claude'):
             return None
         for backend in ('apple_container', 'docker'):
-            catalog = sandbox_catalog(binary, base_path, backend=backend)
+            catalog = sandbox_catalog(binary, backend=backend)
             row = next((row for row in catalog.get('candidates', [])
                         if isinstance(row, dict) and row.get('id') == backend), None)
             if row is None:
@@ -2507,7 +2210,7 @@ def quick_plan(binary, base_path):
 
 def quick_plan_text(plan, base_path):
     if plan['sandbox'] is None:
-        sandbox = 'chosen in step 4 (no ready sandbox was found)'
+        sandbox = 'chosen in step 3 (no ready sandbox was found)'
     elif plan['sandbox_ready']:
         sandbox = SANDBOX_NAMES[plan['sandbox']]
     else:
@@ -2516,30 +2219,24 @@ def quick_plan_text(plan, base_path):
     return ('\nQuick setup\n'
             '  Workspace   ' + terminal_text(base_path) + '\n'
             '  Model       Claude Code / ' + plan['model'] + ' (checked with a real reply before saving)\n'
-            '  Voice       text only\n'
             '  Sandbox     ' + sandbox)
 
 
-def quick_sandbox(binary, base_path, backend):
+def quick_sandbox(binary, backend):
     """Arguments for `masc setup`, preparing Apple Container on the way.
 
-    None hands the choice back to the step 4 screen: the backend is not in the
+    None hands the choice back to the step 3 screen: the backend is not in the
     catalog, a step failed, or the actions ran out before the service was ready.
     """
     ran = set()
     while True:
-        catalog = sandbox_catalog(binary, base_path, backend=backend)
+        catalog = sandbox_catalog(binary, backend=backend)
         row = next((row for row in catalog['candidates'] if row['id'] == backend), None)
         if row is None:
             return None
         if row['state'] == 'service_ready':
             print('Sandbox: ' + SANDBOX_NAMES.get(backend, backend), file=sys.stderr)
-            configured = catalog.get('configured_selection')
-            if isinstance(configured, dict) and configured.get('backend') == backend:
-                return list(row['setup_args'])
-            if 'inherit' not in row['capabilities']['network_modes']:
-                return None
-            return list(row['setup_args']) + ['--network-mode', 'inherit']
+            return list(row['setup_args'])
         if backend != 'apple_container':
             return None
         print(terminal_text(row['reason']), file=sys.stderr)
@@ -2553,592 +2250,33 @@ def quick_sandbox(binary, base_path, backend):
             return None
 
 
-# What imp can use once setup ends, offered as one checklist.
-# The web search and
-# GitHub rows start marked; the browser route, which acts with the reader's
-# own logins, does not. Nothing
-# is installed or written until the reader confirms the list, and a quick
-# setup only prints it.
-#
-# The browser key is also the `--mode` name of `masc browser-lane-setup`, so a
-# confirmed row is the argument the command takes.
-EGO_TOOL = 'ego'
-BROWSER_MODES = (EGO_TOOL,)
-WEB_SEARCH_TOOL = 'web-search'
-ZAI_TOOL = 'zai'
-# The value `web_search.provider` takes for z.ai, and what `--provider` is given.
-ZAI_PROVIDER = 'zai'
-SEARXNG_TOOL = 'searxng'
-# The variable the glm-coding model provider reads, and the one the zai search
-# provider reads. Only whether it is set is looked at here, never its value.
-ZAI_KEY_VARIABLE = 'ZAI_API_KEY'
-GITHUB_TOOL = 'github'
-IMP_KEEPER = 'imp'
-GITHUB_HOST = 'github.com'
-# `gh auth status` asks GitHub whether the token works, so it answers as slowly
-# as the network does. A login that cannot be confirmed in this time is not
-# offered, and imp signs in with a code instead.
-GH_PROBE_TIMEOUT_SECONDS = 20
+# The exit status of `masc setup` when the workspace's model did not pass its
+# check. The reason is already on screen. Any other failure exits 1.
+SETUP_MODEL_FAILED = 3
 
 
-@dataclass(frozen=True)
-class HostGithubLogin:
-    """The login `gh` holds on this computer, as `gh auth status` describes it.
-    The token is not part of it: it is read only at the moment it is handed over."""
-    login: str
-    scopes: str
-    source: str
+def native_setup(binary, base, port, sandbox_args):
+    """Run `masc setup` on the workspace and return its exit status.
 
-
-@dataclass(frozen=True)
-class ToolRow:
-    """One line of the checklist: what it gives imp, and the command a quick
-    setup prints instead of running it. [checked] says whether it starts
-    marked and has no default: a row that forgot to say would start marked, and
-    the rows that open a port or copy a token must be the ones that never do.
-    [notice] describes the option. [host_login] is set when offering a
-    specific GitHub account for the reader to confirm."""
-    key: str
-    label: str
-    command: str
-    checked: bool
-    notice: str = ''
-    host_login: Optional[HostGithubLogin] = None
-
-
-def token_comes_from_environment(source):
-    """`gh` names an environment variable (GH_TOKEN, GITHUB_TOKEN, ...) as the token's source.
-
-    `gh auth token --user` finds only a stored login, so an environment token
-    has to be read without it. That token cannot change while the wizard runs:
-    it is the wizard's own environment, so there is no account to switch.
+    It checks the workspace's model, builds the sandbox image when a backend
+    is named, signs in and leaves the server running. --no-browser leaves the
+    Patchbay to open_patchbay, which runs only once setup has finished, and
+    keeps setup from entering this journey again.
     """
-    return re.fullmatch(r'[A-Z][A-Z0-9_]*_TOKEN', source) is not None
+    return subprocess.run([str(binary), 'setup', '--base-path', base, '--port', str(port), '--no-browser']
+                          + list(sandbox_args), stdout=sys.stderr).returncode
 
 
-def token_argv(login):
-    argv = ['gh', 'auth', 'token', '--hostname', GITHUB_HOST]
-    if not token_comes_from_environment(login.source):
-        argv += ['--user', login.login]
-    return argv
+def open_patchbay(binary, base, port):
+    """Open the dashboard on the Patchbay with a one-time sign-in link, and return the exit status."""
+    return subprocess.run([str(binary), 'dashboard', '--base-path', base, '--port', str(port),
+                           '--page', 'patchbay'], stdout=sys.stderr).returncode
 
 
-def browser_lane_command(base, modes, port=None):
-    """The `masc browser-lane-setup` line for [modes].
-
-    The command orders the routes itself, whatever order it is given. [modes]
-    is passed in a fixed order (BROWSER_MODES) so the line the reader sees is
-    the same each time. With no mode the command writes nothing and prints
-    what is set up.
-    """
-    words = ['MASC_HTTP_PORT=' + str(port)] if port is not None else []
-    words += ['masc', 'browser-lane-setup'] + ['--mode ' + mode for mode in modes]
-    return ' '.join(words + ['--base-path', shlex.quote(str(base))])
-
-
-def web_search_argv(binary, base, *options, port=None):
-    # The wizard already chose the workspace server port. Pass it explicitly
-    # because the native resolver reads MASC_HTTP_PORT ahead of the saved one.
-    argv = [str(binary), 'web-search-setup', *options, '--base-path', str(base)]
-    if port is not None:
-        argv.extend(['--port', str(port)])
-    return argv
-
-
-def web_search_command(base, *options, port=None):
-    return shlex.join(web_search_argv('masc', base, *options, port=port))
-
-
-def zai_command(base, port=None):
-    """Names z.ai as the provider tried first; `masc web-search-setup` then
-    prints the state and says whether a running server must restart."""
-    return web_search_command(base, '--provider', ZAI_PROVIDER, port=port)
-
-
-def searxng_initialize_command(base, port=None):
-    return web_search_command(base, '--searxng-url-if-unset', SEARXNG_PROPOSED_URL, port=port)
-
-
-def github_command(base, login):
-    """The command that gives imp its login: the host's token for [login], or a one-time code."""
-    options = ' '.join(['--keeper', IMP_KEEPER, '--hostname', GITHUB_HOST, '--base-path', shlex.quote(str(base))])
-    if login is None:
-        return 'masc keeper-github login ' + options
-    return '{} | masc keeper-github set-token {}'.format(' '.join(shlex.quote(word) for word in token_argv(login)), options)
-
-
-def ego_row(base, port=None):
-    notice = ('\nThe ego lite route has MASC open a task space of its own in your ego lite. imp sees '
-              'only the tabs in that space, and clicks and types only on the pages it opened there. Those pages '
-              'share the cookies of your ego lite profile, so imp reads and acts as you on the sites you are '
-              'logged in to.')
-    return ToolRow(EGO_TOOL, 'Your ego lite, in a task space of its own for imp · uses your ego lite logins',
-                   browser_lane_command(base, (EGO_TOOL,), port), checked=False, notice=notice)
-
-
-def host_github_login():
-    """The github.com login `gh` holds on this computer, or None when there is none to offer.
-
-    `gh auth status --json` names the account, its scopes and where the token
-    lives, and never prints the token. Only an active account that GitHub
-    accepts is offered: a token GitHub refuses reads as `state: error` with no
-    account name, and handing imp a token that does not work helps nobody.
-    """
-    if shutil.which('gh') is None:
-        return None
-    try:
-        result = subprocess.run(['gh', 'auth', 'status', '--active', '--hostname', GITHUB_HOST, '--json', 'hosts'],
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                timeout=GH_PROBE_TIMEOUT_SECONDS)
-        hosts = json.loads(result.stdout)['hosts']
-        accounts = hosts.get(GITHUB_HOST, [])
-    except subprocess.TimeoutExpired:
-        print('gh did not answer in time.', file=sys.stderr)
-        return None
-    except OSError:
-        print('gh could not be started.', file=sys.stderr)
-        return None
-    except (ValueError, KeyError, TypeError, AttributeError):
-        print("Could not read gh's login (gh auth status --json).", file=sys.stderr)
-        return None
-    for account in accounts if isinstance(accounts, list) else []:
-        if (isinstance(account, dict) and account.get('active') is True and account.get('state') == 'success'
-                and isinstance(account.get('login'), str) and account['login']):
-            return HostGithubLogin(login=account['login'], scopes=str(account.get('scopes', '')),
-                                   source=str(account.get('tokenSource', '')))
-    return None
-
-
-def github_row(base, login=None):
-    if login is None:
-        return ToolRow(GITHUB_TOOL, 'Connect imp to GitHub · one-time code or a login from gh',
-                       github_command(base, None), checked=True)
-    notice = ("\nimp can use the GitHub login on this computer: account {} on {}, token from {}, scopes {}.\n"
-              'imp then pushes and opens pull requests as {}. With the workflow scope it can change workflow files too.\n'
-              'imp gets a copy of the token, so revoking or refreshing it on this computer disconnects imp.\n'
-              'Only imp gets it: other keepers are not given this token.').format(
-                  terminal_text(login.login), GITHUB_HOST, terminal_text(login.source), terminal_text(login.scopes),
-                  terminal_text(login.login))
-    return ToolRow(GITHUB_TOOL, 'Let imp use the GitHub login on this computer · account ' + terminal_text(login.login),
-                   github_command(base, login), checked=True, notice=notice, host_login=login)
-
-
-def choose_github_login(base):
-    device = github_row(base)
-    if shutil.which('gh') is None:
-        return device
-    choice = pick('Connect imp to GitHub', ['Use a one-time code', 'Use a login from gh', 'Skip GitHub'])[0]
-    if choice != 1:
-        return device if choice == 0 else None
-    login = host_github_login()
-    if login is None:
-        print('No active GitHub login is available from gh.', file=sys.stderr)
-        choice = pick('Sign in to GitHub', ['Use a one-time code', 'Skip GitHub'])[0]
-        return device if choice == 0 else None
-    offered = github_row(base, login)
-    print(offered.notice, file=sys.stderr)
-    choice = pick('Share this GitHub login with imp?', [
-        'Use a one-time code', 'Share the login for ' + terminal_text(login.login), 'Skip GitHub'])[0]
-    return (device, offered, None)[choice]
-
-
-def web_search_row(base, port=None):
-    # "writes nothing" comes first: the picker cuts a line at the terminal width,
-    # and a row that starts marked must not read as one that writes.
-    return ToolRow(WEB_SEARCH_TOOL, 'Web search check (writes nothing) · shows which providers have a key',
-                   web_search_command(base, port=port), checked=True)
-
-
-# Both choices write a key under [web_search] that may already hold something
-# the operator wrote, and an explicit order outranks both. The wizard cannot
-# read runtime.toml (no TOML parser in the Python it targets), so the screen
-# says it instead of leaving the reader to find out from the table after.
-PROVIDER_ORDER_SENTENCE = ('If web_search.provider_order is set it decides the order and this choice changes '
-                           'nothing.')
-# Where SearXNG stands once its address is saved: first among the providers
-# MASC tries without being told, and behind one named in web_search.provider.
-SEARXNG_ORDER_SENTENCE = ('SearXNG is then tried before the providers that need a key, and behind a provider '
-                          'named in web_search.provider (z.ai, if you choose it too). ' + PROVIDER_ORDER_SENTENCE)
-SEARXNG_NOTICE = ('\nSearXNG needs no key. Connect an HTTP(S) URL that answers JSON searches, or choose to start '
-                  'a local instance. Setup saves the address in web_search.searxng_url. ' + SEARXNG_ORDER_SENTENCE)
-
-
-def zai_row(base, port=None):
-    """Offered only when ZAI_API_KEY is set where the wizard runs: the key the
-    GLM models use, so the reader's own plan is what a search would spend."""
-    if not os.environ.get(ZAI_KEY_VARIABLE, '').strip():
-        return None
-    notice = ('\nz.ai web search uses the GLM Coding Plan key in ' + ZAI_KEY_VARIABLE
-              + ', the same key the GLM models use. A search spends that plan\'s search allowance. '
-              'The key is not stored; use this only when the server runs in an environment that sees '
-              + ZAI_KEY_VARIABLE + '. '
-              'Choosing it sets web_search.provider to z.ai, replacing a provider set there: z.ai is tried '
-              'first and the others follow it in their usual order. ' + PROVIDER_ORDER_SENTENCE)
-    return ToolRow(ZAI_TOOL, 'z.ai web search through your GLM Coding Plan key · tried first',
-                   zai_command(base, port), checked=False, notice=notice)
-
-
-def searxng_plan(binary, base):
-    """What MASC says about the local SearXNG: its readiness and the id of the
-    one action that would start it, or None when there is nothing to start."""
-    catalog = prerequisite_catalog(binary, SEARXNG_DEPENDENCY, ['--base-path', str(base)])
-    readiness = decode_searxng_readiness(catalog.get('dependency_readiness'))
-    actions = [row for row in catalog['actions'] if isinstance(row, dict) and isinstance(row.get('id'), str)]
-    action_id = actions[0]['id'] if actions else None
-    if action_id is not None and not CATALOG_ACTION_ID.fullmatch(action_id):
-        raise SetupError('MASC returned an unreadable SearXNG action id')
-    return readiness, action_id
-
-
-def say_container_state(readiness):
-    """Explain why the local Docker route has no action to offer."""
-    name = SEARXNG_CONTAINER_NAME
-    if readiness.container_binding_issue:
-        print(terminal_text(readiness.container_binding_issue), file=sys.stderr)
-    elif readiness.container == 'running':
-        print('A SearXNG container is running but does not answer JSON searches at '
-              + terminal_text(readiness.url) + '. Look at its logs (docker logs ' + name + ').',
-              file=sys.stderr)
-    elif readiness.container == 'paused':
-        print('The SearXNG container is paused. Run docker unpause ' + name + ', then set this up again.',
-              file=sys.stderr)
-    elif readiness.container == 'restarting':
-        print('The SearXNG container keeps restarting. Look at its logs (docker logs ' + name + ').',
-              file=sys.stderr)
-    elif readiness.container == 'unusable':
-        print('The SearXNG container is in a state Docker will not start from'
-              + (' (' + terminal_text(readiness.docker_status) + ')' if readiness.docker_status else '')
-              + '. Look at it with docker inspect ' + name + '.', file=sys.stderr)
-    elif readiness.url is not None:
-        # An absent or stopped container has a start only on an address of
-        # this computer, so a saved address with none is somewhere else.
-        print('SearXNG does not answer JSON searches at ' + terminal_text(readiness.url)
-              + '. MASC starts SearXNG only on an http address of this computer (127.0.0.0/8) that '
-              'writes its port out and has no path, so there is nothing to start for that address.',
-              file=sys.stderr)
-
-
-def searxng_proposal_fits(port):
-    if port != urlsplit(SEARXNG_PROPOSED_URL).port:
-        return True
-    print(f'This setup selected port {port} for MASC. To run SearXNG, save an address on a separate port '
-          'with masc web-search-setup --searxng-url.', file=sys.stderr)
-    return False
-
-
-def searxng_row(base, port=None):
-    return ToolRow(SEARXNG_TOOL, 'SearXNG · connect a search URL',
-                   web_search_command(base, '--searxng-url', '<url>', port=port),
-                   checked=False, notice=SEARXNG_NOTICE)
-
-
-def imp_tool_rows(base, port=None):
-    rows = [ego_row(base, port), github_row(base), web_search_row(base, port)]
-    zai = zai_row(base, port)
-    if zai is not None:
-        rows.append(zai)
-    rows.append(searxng_row(base, port))
-    return rows
-
-
-def prepare_browser_lane(binary, base, modes, port=None):
-    """Let the native command read the workspace and connect its selected browser."""
-    command = browser_lane_command(base, modes, port)
-    argv = [str(binary), 'browser-lane-setup']
-    for mode in modes:
-        argv += ['--mode', mode]
-    env = dict(os.environ)
-    if port is not None:
-        env['MASC_HTTP_PORT'] = str(port)
-    while True:
-        result = subprocess.run(argv + ['--base-path', str(base)], stdout=sys.stderr, env=env)
-        if result.returncode == 0:
-            return
-        print("imp's browser could not be set up. Run " + terminal_text(command) + ' to try again.',
-              file=sys.stderr)
-        choice = pick('ego lite setup', ['Continue setup', 'Install or update ego lite'])[0]
-        if choice == 0 or not prerequisite_menu(binary, EGO_PROGRAM, base_path=base):
-            return
-
-
-def check_web_search(binary, base, port=None):
-    """Show which web search providers have a key.
-
-    The command gets no write options and creates no key. Keys are read from
-    the environment that starts the server, which `masc setup` inherits from
-    this process. A failure only means
-    the reader did not get to look, so it does not end the journey.
-    """
-    if not run_web_search_setup(binary, base, port=port):
-        print('Web search was not checked. Run ' + terminal_text(web_search_command(base, port=port))
-              + ' to look again.', file=sys.stderr)
-
-
-def run_web_search_setup(binary, base, options=(), *, port=None):
-    """Run `masc web-search-setup`, optionally writing `[web_search]` keys.
-    True when it exited 0. The command says what it wrote and whether a running
-    server must restart, so only a failure is added to."""
-    try:
-        return subprocess.run(web_search_argv(binary, base, *options, port=port),
-                              stdout=sys.stderr).returncode == 0
-    except OSError as error:
-        print(terminal_text(str(error)), file=sys.stderr)
-        return False
-
-
-def choose_zai(binary, base, port=None):
-    if not run_web_search_setup(binary, base, ['--provider', ZAI_PROVIDER], port=port):
-        print('z.ai was not chosen. Run ' + terminal_text(zai_command(base, port))
-              + ' to try again.', file=sys.stderr)
-
-
-def searxng_look_command(base):
-    """What the binary offers now. Its action id changes with the container, so
-    a retry names this and not the id the row was built with."""
-    return 'masc prerequisite-actions ' + SEARXNG_DEPENDENCY + ' --base-path ' + shlex.quote(str(base))
-
-
-def searxng_unset_command(base, port=None):
-    return web_search_command(base, '--unset', 'searxng-url', port=port)
-
-
-def initialize_searxng_url(binary, base, port=None):
-    """Read the address kept or saved by the conditional writer."""
-    completed = subprocess.run(web_search_argv(binary, base, '--searxng-url-if-unset',
-                                               SEARXNG_PROPOSED_URL, port=port),
-                               stdout=subprocess.PIPE, text=True)
-    if completed.returncode != 0:
-        return None
-    try:
-        receipt = json.loads(completed.stdout)
-    except ValueError:
-        raise SetupError('MASC returned an unreadable SearXNG address save receipt')
-    if (not isinstance(receipt, dict)
-            or receipt.get('schema') != 'masc.searxng_initial_address.v1'
-            or receipt.get('status') not in ('saved', 'already_configured')
-            or not isinstance(receipt.get('url'), str) or not SEARXNG_URL_SHAPE.fullmatch(receipt['url'])
-            or (receipt['status'] == 'saved' and receipt['url'] != SEARXNG_PROPOSED_URL)):
-        raise SetupError('MASC returned an unreadable SearXNG address save receipt')
-    return receipt['status'], receipt['url']
-
-
-def start_searxng(binary, base, port=None):
-    """Save the proposed address when the workspace names none, then start the
-    container there unless it already answers.
-
-    Read the local Docker plan when the reader selects this route. MASC starts
-    SearXNG where web_search.searxng_url says it answers. The writer
-    fills it only if still unset, and the start follows a fresh look after the
-    writer's receipt.
-    """
-    saved_now = ''
-    try:
-        readiness, action_id = searxng_plan(binary, base)
-        if readiness.url is None and readiness.docker:
-            if not searxng_proposal_fits(port):
-                return
-            initial = initialize_searxng_url(binary, base, port)
-            if initial is None:
-                print('The SearXNG address could not be confirmed, so nothing was started. Run '
-                      + terminal_text(searxng_initialize_command(base, port)) + ', then '
-                      + terminal_text(searxng_look_command(base)) + '.', file=sys.stderr)
-                return
-            status, address = initial
-            if status == 'saved':
-                print('Saved web_search.searxng_url as ' + terminal_text(address) + '.', file=sys.stderr)
-            else:
-                print('Kept the SearXNG address already set at ' + terminal_text(address) + '.',
-                      file=sys.stderr)
-            readiness, action_id = searxng_plan(binary, base)
-            if status == 'saved' and readiness.url == address:
-                saved_now = ' To remove that address, run ' + terminal_text(searxng_unset_command(base, port)) + '.'
-        if readiness.available:
-            print('SearXNG answers JSON searches at ' + terminal_text(readiness.url) + '.', file=sys.stderr)
-            return
-        # The catalog lists its action while Docker is down, so the action
-        # alone does not say a start can work.
-        if not readiness.docker or action_id is None:
-            if readiness.docker:
-                say_container_state(readiness)
-            print('There is nothing to start for SearXNG on this computer now' +
-                  ('' if readiness.docker else ' because Docker is not running') +
-                  '. Run ' + terminal_text(searxng_look_command(base)) + ' to see why.', file=sys.stderr)
-            print('SearXNG was not started.' + saved_now, file=sys.stderr)
-            return
-        state = execute_prerequisite(binary, SEARXNG_DEPENDENCY, action_id, ['--base-path', str(base)], base)
-        if state != 'commands_completed':
-            # The container may exist now, and then the action that built the
-            # row is no longer offered: say where to look, not an id.
-            print('SearXNG did not come up. Run ' + terminal_text(searxng_look_command(base))
-                  + ' to see what is offered now, and docker logs ' + SEARXNG_CONTAINER_NAME
-                  + ' to see why.' + saved_now, file=sys.stderr)
-    except (SetupError, OSError, subprocess.SubprocessError) as error:
-        print(terminal_text(str(error)) + '\nCould not tell whether SearXNG started. Run '
-              + terminal_text(searxng_look_command(base)) + ' to see where it stands.' + saved_now,
-              file=sys.stderr)
-
-
-def check_searxng_connection(binary, base, port):
-    completed = subprocess.run(web_search_argv(binary, base, '--check-searxng', port=port),
-                               stdout=subprocess.PIPE, text=True)
-    if completed.returncode != 0:
-        raise SetupError('Could not check the SearXNG address')
-    try:
-        connection = json.loads(completed.stdout)
-    except ValueError:
-        raise SetupError('MASC returned an unreadable SearXNG connection check')
-    if (not isinstance(connection, dict) or connection.get('schema') != 'masc.searxng_connection.v1'
-            or 'url' not in connection or 'endpoint' not in connection):
-        raise SetupError('MASC returned an unreadable SearXNG connection check')
-    url, endpoint = connection['url'], connection['endpoint']
-    if url is None and endpoint is None:
-        print('No SearXNG address is saved.', file=sys.stderr)
-        return
-    if (not isinstance(url, str) or not SEARXNG_URL_SHAPE.fullmatch(url)
-            or endpoint not in (*SEARXNG_ENDPOINT_STATES, 'engines_unavailable')):
-        raise SetupError('MASC returned an unreadable SearXNG connection check')
-    address = terminal_text(url)
-    if endpoint == 'answers':
-        print('SearXNG answers JSON searches at ' + address + '.', file=sys.stderr)
-    elif endpoint == 'engines_unavailable':
-        print('SearXNG answered at ' + address + ', but its search engines were unavailable.', file=sys.stderr)
-    elif endpoint == 'refuses_json':
-        print('SearXNG did not return JSON search results at ' + address + '.', file=sys.stderr)
-    else:
-        print('SearXNG did not answer a search at ' + address + '.', file=sys.stderr)
-
-
-def choose_searxng(binary, base, port):
-    try:
-        choice = pick('Connect SearXNG', ['Use an HTTP(S) URL',
-                                         'Start a local Docker instance (downloads an image if needed)',
-                                         'Skip SearXNG'])[0]
-        if choice == 1:
-            start_searxng(binary, base, port)
-        elif choice == 0:
-            url = ask_text('SearXNG base URL (Enter to check the saved address)')
-            if not url or run_web_search_setup(binary, base, ['--searxng-url', url], port=port):
-                check_searxng_connection(binary, base, port)
-    except (SetupError, OSError, subprocess.SubprocessError) as error:
-        print(terminal_text(str(error)), file=sys.stderr)
-
-
-def choose_imp_tools(base, port=None):
-    """The rows the reader leaves marked. Nothing runs here."""
-    rows = imp_tool_rows(base, port)
-    for row in rows:
-        if row.notice:
-            print(row.notice, file=sys.stderr)
-    print('\nThe marked rows are the ones recommended. To skip this step, unmark all of them '
-          '(type 0 on a numbered list).', file=sys.stderr)
-    # allow_empty: with every mark removed, Enter must confirm nothing. The
-    # default would confirm the row under the cursor, which for the GitHub row
-    # is a copy of the reader's token after they had said no.
-    chosen = pick('5 · Give imp tools (optional)', [row.label for row in rows], multiple=True,
-                  defaults=[index for index, row in enumerate(rows) if row.checked], allow_empty=True)
-    return tuple(rows[index] for index in chosen)
-
-
-def read_host_github_token(login):
-    """The token `gh` holds for [login] on github.com, read at the moment it is handed over.
-
-    A named account stays selected if another terminal changes the active
-    gh login after the reader confirms it.
-    """
-    result = subprocess.run(token_argv(login),
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                            timeout=GH_PROBE_TIMEOUT_SECONDS)
-    token = result.stdout.strip()
-    if result.returncode != 0 or not token:
-        raise SetupError('gh did not give the GitHub token of ' + terminal_text(login.login))
-    return token
-
-
-def connect_imp_github(binary, base, row):
-    """Give imp its GitHub login, once imp exists.
-
-    imp is created by `masc setup`, and `keeper-github` refuses a keeper that
-    does not exist yet, so this runs after it. The token goes to the command on
-    its standard input, never in an argument another process could read, and is
-    not printed.
-    """
-    options = ['--keeper', IMP_KEEPER, '--hostname', GITHUB_HOST, '--base-path', str(base)]
-    if row.host_login is None:
-        result = subprocess.run([str(binary), 'keeper-github', 'login'] + options, stdout=sys.stderr)
-    else:
-        result = subprocess.run([str(binary), 'keeper-github', 'set-token'] + options,
-                                input=read_host_github_token(row.host_login), text=True, stdout=sys.stderr)
-    if result.returncode != 0:
-        # The command already said why. GitHub is optional, so this does not end setup.
-        print("imp's GitHub login was not saved. Everything else is. Run " + github_command(base, None)
-              + ' to sign in with a one-time code.', file=sys.stderr)
-
-
-def finish_imp_tools(binary, base, confirmed):
-    """What the reader confirmed that needs imp to exist. Never ends the journey."""
-    for row in confirmed:
-        if row.key == GITHUB_TOOL:
-            try:
-                chosen = choose_github_login(base)
-                if chosen is not None:
-                    connect_imp_github(binary, base, chosen)
-            except (SetupError, OSError, subprocess.SubprocessError) as error:
-                print(terminal_text(str(error)) + "\nimp's GitHub login was not saved. Run "
-                      + github_command(base, None) + ' to sign in with a one-time code.', file=sys.stderr)
-
-
-def remind_imp_tools(confirmed):
-    """For a reader who leaves before imp exists: the GitHub login they confirmed is still to do."""
-    for row in confirmed:
-        if row.key == GITHUB_TOOL:
-            print("imp's GitHub login is not set up yet. Once imp is running, run: " + terminal_text(row.command),
-                  file=sys.stderr)
-
-
-def select_imp_tools(binary, base, port=None):
-    """Ask what imp may use, and never take the journey down with it.
-
-    The same rule as the voice question: the workspace and the model are saved
-    and the first conversation is still ahead, so a cancel or a failure here
-    means "not this", not "abandon setup". The browser is prepared on its own
-    footing, so a failure there cannot take the confirmed GitHub login with it.
-    """
-    try:
-        confirmed = choose_imp_tools(base, port)
-    except SetupError as error:
-        print(terminal_text(str(error)) + '\nContinuing without them. Later: ' + browser_lane_command(base, ())
-              + ' shows the routes that give imp a browser, ' + web_search_command(base, port=port)
-              + ' shows which web search providers have a key, and '
-              + github_command(base, None) + ' signs it into GitHub.', file=sys.stderr)
-        return ()
-    # The choices that write `[web_search]` keys come first, so the check that
-    # follows shows the order they made.
-    if any(row.key == ZAI_TOOL for row in confirmed):
-        choose_zai(binary, base, port)
-    if any(row.key == SEARXNG_TOOL for row in confirmed):
-        choose_searxng(binary, base, port)
-    if any(row.key == WEB_SEARCH_TOOL for row in confirmed):
-        check_web_search(binary, base, port)
-    modes = tuple(mode for mode in BROWSER_MODES if any(row.key == mode for row in confirmed))
-    if modes:
-        try:
-            prepare_browser_lane(binary, base, modes, port)
-        except (SetupError, OSError, subprocess.SubprocessError) as error:
-            print(terminal_text(str(error)) + "\nimp's browser was not set up. Run "
-                  + terminal_text(browser_lane_command(base, modes, port)) + ' once the problem is resolved.',
-                  file=sys.stderr)
-    return confirmed
-
-
-def show_imp_tools(base, port=None):
-    """Print quick setup's optional tools and their commands."""
-    rows = imp_tool_rows(base, port)
-    print("\n5 · imp's tools (quick setup leaves them for later; each line is followed by its command)\n"
-          "[x] would start marked in the full setup, [ ] would start unmarked. Nothing here has been run.",
-          file=sys.stderr)
-    for row in rows:
-        print('  ' + ('[x] ' if row.checked else '[ ] ') + terminal_text(row.label)
-              + '\n      ' + terminal_text(row.command), file=sys.stderr)
+def retry_setup():
+    """Whether the reader runs setup again after it stopped. Nothing saved is undone either way."""
+    return pick('Setup did not finish. Your workspace and model connection are saved.',
+                ['Retry setup', 'Finish later'])[0] == 0
 
 
 def journey(binary, base_path, port, timeout, resume=False):
@@ -3157,10 +2295,14 @@ def journey(binary, base_path, port, timeout, resume=False):
             print('\n' + check['id'] + ': ' + terminal_text(check['message']), file=sys.stderr)
     # Persistence permits opening existing history, never a readiness badge.
     # The TUI observes/reconnects the server and reports current execution.
-    # Which invalid checks hold that history closed is decided by the binary
+    # A workspace with a model and no Keeper history goes to the Patchbay
+    # once its saved model passes a check made now: the doctor calls no
+    # model, so the document cannot say the model answers.
+    # Which invalid checks hold either way closed is decided by the binary
     # (Onboarding_status.opening); an advisory one such as a drifted browser
     # lane is printed above and does not send the operator back into setup.
-    if resume and state.get('base_path') and state['opening'] == 'open_existing_history':
+    opening = state['opening']
+    if resume and state.get('base_path') and opening in ('open_existing_history', 'verify_then_patchbay'):
         base = state['base_path']
         try:
             saved_port = workspace_port(binary, base, port)
@@ -3168,7 +2310,11 @@ def journey(binary, base_path, port, timeout, resume=False):
             print(terminal_text(str(error)) + '\nChoose a workspace to continue.', file=sys.stderr)
         else:
             selected_port = select_setup_server(binary, base, saved_port, resume_existing=True)
-            return 1 if selected_port is None else open_workspace(binary, base, selected_port)
+            if selected_port is None:
+                return 1
+            if opening == 'open_existing_history':
+                return open_workspace(binary, base, selected_port)
+            return verify_then_patchbay(binary, base, selected_port, timeout)
     described = state.get('base_path')
     proposed = described or str(Path.home() / 'MASC')
     if described is None:
@@ -3178,9 +2324,10 @@ def journey(binary, base_path, port, timeout, resume=False):
         ended = workspace_refused_at(binary, proposed, port)
         if ended is not None:
             return ended
-    print('\nWelcome. Let’s make a home for you and imp.\n'
+    print('\nWelcome. Setup makes a workspace, connects a model and prepares a sandbox.\n'
+          'Then the Patchbay opens, where you create your first Keeper.\n'
           'Choose with arrows and Enter; Space selects several connections.', file=sys.stderr)
-    plan = quick_plan(binary, proposed)
+    plan = quick_plan(binary)
     quick = False
     if plan is not None:
         print(quick_plan_text(plan, proposed), file=sys.stderr)
@@ -3215,8 +2362,14 @@ def journey(binary, base_path, port, timeout, resume=False):
                       stdout=sys.stderr).returncode != 0:
         raise SetupError('Workspace initialization stopped. Existing files were preserved; run masc setup to resume.')
     workspace_port(binary, base, port, save=True)
+    return connect_model(binary, base, port, timeout, quick_model=plan['model'] if quick else None,
+                         quick_backend=plan['sandbox'] if quick else None)
+
+
+def connect_model(binary, base, port, timeout, quick_model=None, quick_backend=None):
+    """Step 2 and the steps after it, in a workspace that is initialized and has its port."""
     print('\n2 · Connect a model\nA subscription or API credit may be required by your provider.', file=sys.stderr)
-    configured = wizard(binary, base, timeout, quick_model=plan['model'] if quick else None)
+    configured = wizard(binary, base, timeout, quick_model=quick_model)
     if configured.get('readiness') == 'failed':
         # The reason is already on screen, printed where it was raised. Naming
         # a cause here would be a guess: this path is reached by an unreadable
@@ -3227,14 +2380,28 @@ def journey(binary, base_path, port, timeout, resume=False):
     if configured.get('readiness') not in ('verified', 'usage_limited', 'partly_checked'):
         print('Your workspace is saved. Run masc to continue from here.', file=sys.stderr)
         return 0
-    # Before the sandbox rather than after it: voice needs no guest and no
-    # service, so a reader who leaves at the sandbox step still leaves with a
-    # keeper that can speak.
-    if quick:
-        print('imp stays text only. Run masc voice-local-setup to give it a voice later.', file=sys.stderr)
-    else:
-        select_local_voice(binary, base, port)
-    return sandbox_journey(binary, base, port, quick_backend=plan['sandbox'] if quick else None, quick=quick)
+    return sandbox_journey(binary, base, port, quick_backend=quick_backend)
+
+
+def verify_then_patchbay(binary, base, port, timeout):
+    """Check the saved model of a workspace with no Keeper history, then open the Patchbay.
+
+    Nothing is asked first. The check runs on every open, because a model
+    that answered once may not answer now. A model that fails it sends the
+    journey to step 2 in the same workspace.
+    """
+    print('\nChecking the saved model of ' + terminal_text(base) + ' before the Patchbay opens.',
+          file=sys.stderr)
+    while True:
+        code = native_setup(binary, base, port, ())
+        if code == 0:
+            return open_patchbay(binary, base, port)
+        if code == SETUP_MODEL_FAILED:
+            print('The saved model did not pass the check. Choose a model connection for this workspace.',
+                  file=sys.stderr)
+            return connect_model(binary, base, port, timeout)
+        if not retry_setup():
+            return code
 
 
 def sandbox_step(binary, base, port):
@@ -3245,7 +2412,7 @@ def sandbox_step(binary, base, port):
     return sandbox_journey(binary, base, port, refresh_owner=True)
 
 
-def sandbox_journey(binary, base, port, refresh_owner=False, quick_backend=None, quick=False):
+def sandbox_journey(binary, base, port, refresh_owner=False, quick_backend=None):
     if port is None:
         port = workspace_port(binary, base)
     if refresh_owner:
@@ -3254,8 +2421,8 @@ def sandbox_journey(binary, base, port, refresh_owner=False, quick_backend=None,
             return 1
     sandbox_args = None
     if quick_backend is not None:
-        print('\n4 · Prepare imp’s workspace', file=sys.stderr)
-        sandbox_args = quick_sandbox(binary, base, quick_backend)
+        print('\n' + SANDBOX_STEP, file=sys.stderr)
+        sandbox_args = quick_sandbox(binary, quick_backend)
         if sandbox_args is None:
             print('Quick setup could not prepare ' + SANDBOX_NAMES.get(quick_backend, quick_backend)
                   + ' on its own. Choose how to continue.', file=sys.stderr)
@@ -3264,28 +2431,12 @@ def sandbox_journey(binary, base, port, refresh_owner=False, quick_backend=None,
     if sandbox_args is None:
         print('Your model connection is saved. Run masc setup to prepare the sandbox later.', file=sys.stderr)
         return 0
-    # After the sandbox and before the first conversation: the server reads the
-    # browser table when it starts, and `masc setup` below starts one when none
-    # is running (select_imp_tools says so when one already is).
-    confirmed = ()
-    if quick:
-        show_imp_tools(base, port)
-    else:
-        confirmed = select_imp_tools(binary, base, port)
-    print('\n6 · Open your first conversation', file=sys.stderr)
+    print('\n4 · Open the Patchbay', file=sys.stderr)
     while True:
-        # Native setup owns staging, image preparation, server/operator login,
-        # and imp boot. --no-tui avoids re-entering this interactive journey.
-        code = subprocess.run([str(binary), 'setup', '--base-path', base, '--port', str(port),
-                               '--no-tui'] + sandbox_args, stdout=sys.stderr).returncode
+        code = native_setup(binary, base, port, sandbox_args)
         if code == 0:
-            # imp exists now, which the GitHub login needs.
-            finish_imp_tools(binary, base, confirmed)
-            return open_workspace(binary, base, port)
-        action = pick('imp is not running yet. Keep your workspace and continue when ready.',
-                      ['Retry preparation', 'Finish later'])[0]
-        if action == 1:
-            remind_imp_tools(confirmed)
+            return open_patchbay(binary, base, port)
+        if not retry_setup():
             return code
 
 

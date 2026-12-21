@@ -121,8 +121,8 @@ Task and Goal verification can inspect PDF text and rendered pages when the MASC
 host has Poppler's `pdftotext` and `pdftoppm`. Poppler is a host dependency; the
 portable release archive does not include it.
 
-Open `masc setup`, then choose **PDF document inspection** in **Prepare imp’s
-workspace**. Setup shows whether both commands can start and offers an explicit
+Open `masc setup`, then choose **PDF document inspection** in **3 · Prepare a
+sandbox**. Setup shows whether both commands can start and offers an explicit
 installation action. On macOS this uses an existing Homebrew installation
 ([`brew install poppler`](https://formulae.brew.sh/formula/poppler)); on Debian and
 Ubuntu it uses `sudo apt-get` to install

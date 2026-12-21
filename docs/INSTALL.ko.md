@@ -117,7 +117,7 @@ MASC 호스트에 Poppler의 `pdftotext`와 `pdftoppm`이 있으면 Task·Goal �
 PDF 텍스트와 렌더링된 페이지를 읽을 수 있습니다. Poppler는 호스트 의존성이며
 portable 릴리스 파일에는 포함되지 않습니다.
 
-`masc setup`의 **Prepare imp’s workspace** 화면에서 **PDF document inspection**을
+`masc setup`의 **3 · Prepare a sandbox** 화면에서 **PDF document inspection**을
 선택하세요. 두 명령의 실행 가능 여부를 표시하고, 사용자가 선택하면 설치합니다.
 macOS에서는 기존 Homebrew의
 [`brew install poppler`](https://formulae.brew.sh/formula/poppler)를 사용하고,

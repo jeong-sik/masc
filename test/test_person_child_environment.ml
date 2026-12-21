@@ -106,7 +106,19 @@ let test_codex_projection_enforces_strict_denylist () =
       ; "GH_TOKEN", "ghp_secret"
       ; "GITHUB_TOKEN", "ghp_secret2"
       ; "ANTHROPIC_API_KEY", "sk-ant-secret"
+      ; "CLAUDE_API_KEY", "sk-claude-secret"
       ; "GEMINI_API_KEY", "AIza-secret"
+      ; "ZAI_API_KEY", "zai-secret"
+      ; "GLM_API_KEY", "glm-secret"
+      ; "KIMI_API_KEY", "kimi-secret"
+      ; "OPENROUTER_API_KEY", "or-secret"
+      ; "MISTRAL_API_KEY", "mistral-secret"
+      ; "OLLAMA_API_KEY", "ollama-secret"
+      ; "DEEPSEEK_API_KEY", "sk-deepseek-secret"
+      ; "XAI_API_KEY", "xai-secret"
+      ; "GROQ_API_KEY", "gsk-secret"
+      ; "MINIMAX_API_KEY", "mm-secret"
+      ; "COHERE_API_KEY", "co-secret"
       ; "NODE_OPTIONS", "--require=/tmp/evil.js"
       ; "BASH_FUNC_EXPLOIT", "() { evil; }"
       ; "BASH_FUNC_x%%", "() { evil; }"
@@ -143,6 +155,18 @@ h10 = "GEMINI_API_KEY"
 h11 = "NODE_OPTIONS"
 h12 = "BASH_FUNC_EXPLOIT"
 h13 = "CUSTOM_SAFE_KEY"
+h14 = "DEEPSEEK_API_KEY"
+h15 = "XAI_API_KEY"
+h16 = "GROQ_API_KEY"
+h17 = "MINIMAX_API_KEY"
+h18 = "COHERE_API_KEY"
+h19 = "CLAUDE_API_KEY"
+h20 = "ZAI_API_KEY"
+h21 = "GLM_API_KEY"
+h22 = "KIMI_API_KEY"
+h23 = "OPENROUTER_API_KEY"
+h24 = "MISTRAL_API_KEY"
+h25 = "OLLAMA_API_KEY"
 |}
          in
          Out_channel.with_open_bin config_path (fun oc -> Out_channel.output_string oc toml);
@@ -171,7 +195,19 @@ h13 = "CUSTOM_SAFE_KEY"
              ; "GH_TOKEN"
              ; "GITHUB_TOKEN"
              ; "ANTHROPIC_API_KEY"
+             ; "CLAUDE_API_KEY"
              ; "GEMINI_API_KEY"
+             ; "ZAI_API_KEY"
+             ; "GLM_API_KEY"
+             ; "KIMI_API_KEY"
+             ; "OPENROUTER_API_KEY"
+             ; "MISTRAL_API_KEY"
+             ; "OLLAMA_API_KEY"
+             ; "DEEPSEEK_API_KEY"
+             ; "XAI_API_KEY"
+             ; "GROQ_API_KEY"
+             ; "MINIMAX_API_KEY"
+             ; "COHERE_API_KEY"
              ; "NODE_OPTIONS"
              ; "BASH_FUNC_EXPLOIT"
              ; "BASH_FUNC_x%%"
@@ -283,6 +319,104 @@ max-concurrent = 4
      | bindings -> Alcotest.failf "expected one binding, got %d" (List.length bindings))
 ;;
 
+let test_codex_projection_dynamic_catalog_and_safe_os_keys () =
+  on_a_person_home (fun account_home ->
+    let make_entry ~id ~auth : Llm_provider.Provider_catalog.entry =
+      { id
+      ; aliases = []
+      ; kind = Llm_provider.Provider_kind.OpenAI_compat
+      ; base_url = "https://example.invalid"
+      ; request_path = "/v1/chat/completions"
+      ; auth
+      ; default_model = None
+      ; discovery_timeout_s = None
+      ; max_context = None
+      ; capabilities = None
+      ; credential_scope = None
+      }
+    in
+    let providers =
+      match
+        Llm_provider.Provider_catalog.of_entries
+          [ make_entry ~id:"acme-proxy"
+              ~auth:(Llm_provider.Provider_catalog.Api_key_env "SPECIAL_UPSTREAM_SECRET")
+          ; make_entry ~id:"ssl-proxy" ~auth:Llm_provider.Provider_catalog.No_auth
+          ]
+      with
+      | Ok catalog -> catalog
+      | Error detail -> Alcotest.failf "Provider_catalog.of_entries failed: %s" detail
+    in
+    let snapshot =
+      match Llm_provider.Catalog_snapshot.of_catalogs ~models:None ~providers:(Some providers) with
+      | Ok s -> s
+      | Error err ->
+        Alcotest.failf "Catalog_snapshot.of_catalogs failed: %s"
+          (Llm_provider.Catalog_snapshot.error_to_string err)
+    in
+    let env_pairs =
+      [ "SSL_CERT_FILE", "/etc/ssl/cert.pem"
+      ; "ACME_TOKEN", "secret-acme"
+      ; "SPECIAL_UPSTREAM_SECRET", "secret-special"
+      ; "CLAUDE_API_KEY", "secret-claude"
+      ; "GEMINI_API_KEY", "secret-gemini"
+      ; "DEEPSEEK_API_KEY", "secret-deepseek"
+      ; "ZAI_API_KEY", "secret-zai"
+      ; "CUSTOM_SAFE_KEY", "keep-me"
+      ]
+    in
+    let saved = List.map (fun (k, _) -> k, Sys.getenv_opt k) env_pairs in
+    List.iter (fun (k, v) -> Unix.putenv k v) env_pairs;
+    let config_path = Filename.concat account_home "config.toml" in
+    let toml =
+      {|[model_providers.dynamic]
+env_key = "ACME_TOKEN"
+
+[model_providers.dynamic.env_http_headers]
+h1 = "SPECIAL_UPSTREAM_SECRET"
+h2 = "CLAUDE_API_KEY"
+h3 = "GEMINI_API_KEY"
+h4 = "DEEPSEEK_API_KEY"
+h5 = "ZAI_API_KEY"
+h6 = "CUSTOM_SAFE_KEY"
+|}
+    in
+    Out_channel.with_open_bin config_path (fun oc -> Out_channel.output_string oc toml);
+    Fun.protect
+      ~finally:(fun () ->
+        Llm_provider.Catalog_snapshot.reset ();
+        List.iter
+          (fun (k, prev) ->
+             match prev with
+             | Some v -> Unix.putenv k v
+             | None -> Unix.unsetenv k)
+          saved)
+      (fun () ->
+         Llm_provider.Catalog_snapshot.publish snapshot;
+         match
+           Runtime_official_account.capture
+             ~client:Runtime_official_account.Codex
+             ~declaration:(Some account_home)
+         with
+         | Error detail -> Alcotest.failf "Codex capture failed: %s" detail
+         | Ok account ->
+           let projected = Array.to_list (Runtime_official_account.environment account) in
+           let names = List.map name_of projected in
+           List.iter
+             (fun denied ->
+                Alcotest.(check bool) ("blocks " ^ denied) false (List.mem denied names))
+             [ "ACME_TOKEN"
+             ; "SPECIAL_UPSTREAM_SECRET"
+             ; "CLAUDE_API_KEY"
+             ; "GEMINI_API_KEY"
+             ; "DEEPSEEK_API_KEY"
+             ; "ZAI_API_KEY"
+             ];
+           List.iter
+             (fun kept ->
+                Alcotest.(check bool) ("preserves " ^ kept) true (List.mem kept names))
+             [ "PATH"; "SSL_CERT_FILE"; "CUSTOM_SAFE_KEY" ]))
+;;
+
 let () =
   Alcotest.run
     "person_child_environment"
@@ -297,6 +431,10 @@ let () =
             "Codex environment projection blocks denied keys even when configured"
             `Quick
             test_codex_projection_enforces_strict_denylist
+        ; Alcotest.test_case
+            "Codex environment projection derives dynamic catalog rules and preserves OS/TLS keys"
+            `Quick
+            test_codex_projection_dynamic_catalog_and_safe_os_keys
         ; Alcotest.test_case
             "Runtime_adapter strips extended credential headers"
             `Quick

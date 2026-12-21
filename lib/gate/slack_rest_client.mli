@@ -55,8 +55,9 @@ type send_effect =
 
 val send_effect : error -> send_effect
 (** [Network] by {!Masc_http_client.reach_of_failure}; HTTP 429 is
-    [Not_sent], since a Web API method answers 429 before it runs, and any
-    other status [Maybe_sent]; [Slack_api] by its {!refusal_outcome};
+    [Not_sent], since a Web API method answers 429 before it runs and an
+    upload URL's 429 shares no file (only [files.completeUploadExternal]
+    shares one), and any other status [Maybe_sent]; [Slack_api] by its {!refusal_outcome};
     [Other] is [Maybe_sent], since this client gives it both for an answer
     it could not read and for a call it stopped before sending. *)
 

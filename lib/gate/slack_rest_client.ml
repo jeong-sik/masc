@@ -1275,11 +1275,14 @@ let download_private_file ?clock ?(timeout_sec = default_http_timeout_sec)
           match clock, deadline with
           | Some c, Some dl ->
             let remaining = dl -. Eio.Time.now c in
+            (* The download's own deadline, across redirects: the next hop
+               is not sent. *)
             if remaining <= 0.0 then
               Error
-                (Network
-                   (Masc_http_client.Request_failed
-                      (Masc_http_client.Pool.Timed_out { after_seconds = timeout_sec })))
+                (Other
+                   (Printf.sprintf
+                      "the Slack file download deadline of %gs passed before the next request"
+                      timeout_sec))
             else Ok remaining
           | Some _, None | None, (Some _ | None) -> Ok timeout_sec
         in

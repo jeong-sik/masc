@@ -26,3 +26,7 @@ val positive : int option -> int option
 val effective : (scope * int) option -> int option -> (int * source) option
 
 val requested : int -> int option -> int * int
+
+val tighter : ('a1 -> int) -> 'a1 -> 'a1 -> 'a1
+
+val admits_spare : int -> int option -> bool

@@ -48,7 +48,7 @@ type post_turn_lifecycle = Keeper_post_turn.post_turn_lifecycle = {
 
 type max_context_resolution = {
   requested_override : int option;
-  primary_budget : int;
+  budget_runtime_id : string;
   runtime_budget : int;
   (* Where [runtime_budget] came from: the AGENT_CORE capability catalog, a
      runtime.toml override, or that override clamped by the capability.
@@ -91,9 +91,7 @@ let context_budget_source_to_string = function
   | Requested_override_clamped_to_provider ->
     "requested_override_clamped_to_provider"
 
-let context_budget_json_of_resolution
-    ~(runtime_id : string)
-    (resolution : max_context_resolution) : Yojson.Safe.t =
+let budget_fields (resolution : max_context_resolution) =
   let context_budget_source =
     resolution
     |> context_budget_source_of_resolution
@@ -108,18 +106,19 @@ let context_budget_json_of_resolution
   let runtime_budget_source =
     Runtime_instance.max_context_source_to_string resolution.runtime_budget_source
   in
-  `Assoc
-    [ ("runtime_id", `String runtime_id)
-    ; ("provider_context_window", `Int resolution.primary_budget)
-    ; ("budget_source", `String context_budget_source)
-    ; ("runtime_budget_source", `String runtime_budget_source)
-    ; ("requested_override", Json_util.int_opt_to_json resolution.requested_override)
-    ; ("primary_budget", `Int resolution.primary_budget)
-    ; ("runtime_budget", `Int resolution.runtime_budget)
-    ; ("requested_context_window", `Int resolution.requested_context_window)
-    ; ("effective_budget", `Int resolution.effective_budget)
-    ]
+  [ ("runtime_id", `String resolution.budget_runtime_id)
+  ; ("provider_context_window", `Int resolution.runtime_budget)
+  ; ("budget_source", `String context_budget_source)
+  ; ("runtime_budget_source", `String runtime_budget_source)
+  ; ("requested_override", Json_util.int_opt_to_json resolution.requested_override)
+  ; ("primary_budget", `Int resolution.runtime_budget)
+  ; ("runtime_budget", `Int resolution.runtime_budget)
+  ; ("requested_context_window", `Int resolution.requested_context_window)
+  ; ("effective_budget", `Int resolution.effective_budget)
+  ]
 ;;
+
+let context_budget_json_of_resolution resolution = `Assoc (budget_fields resolution)
 
 let apply_post_turn_lifecycle = Keeper_post_turn.apply_post_turn_lifecycle
 
@@ -180,7 +179,7 @@ let resolve_max_context_resolution_for_runtime
        in
        Ok
          { requested_override
-         ; primary_budget = runtime_budget
+         ; budget_runtime_id = runtime.id
          ; runtime_budget
          ; runtime_budget_source
          ; requested_context_window
@@ -188,39 +187,79 @@ let resolve_max_context_resolution_for_runtime
          })
 ;;
 
-let resolve_max_context_resolution_for_runtime_id
-      ~requested_override
-      ~runtime_id
-  =
-  match Runtime.get_runtime_by_id runtime_id with
+let resolve_from lookup ~requested_override runtime_id =
+  match lookup runtime_id with
   | None -> Error (Runtime_context_window_unavailable { runtime_id })
   | Some runtime ->
     resolve_max_context_resolution_for_runtime ~requested_override runtime
+;;
 
-let resolve_max_context_resolution_for_route_with ?keeper_name ~requested_override route =
+let resolve_max_context_resolution_for_runtime_id ~requested_override ~runtime_id =
+  resolve_from Runtime.get_runtime_by_id ~requested_override runtime_id
+;;
+
+type lane_budget =
+  { entry : max_context_resolution
+  ; limiting : max_context_resolution
+  ; unresolved_candidates : string list
+  }
+
+let resolve_lane_budget ~lookup ~requested_override ~entry_runtime_id ~remaining_ids =
+  let open Result.Syntax in
+  let resolve = resolve_from lookup ~requested_override in
+  let* entry = resolve entry_runtime_id in
+  let module Seen = Set_util.StringSet in
+  let size resolution = resolution.effective_budget in
+  let rec walk seen limiting missing = function
+    | [] -> Ok { entry; limiting; unresolved_candidates = List.rev missing }
+    | id :: rest when Seen.mem id seen -> walk seen limiting missing rest
+    | id :: rest ->
+      let seen = Seen.add id seen in
+      (match resolve id with
+       | Ok candidate ->
+         walk seen (Runtime_context_laws.tighter size limiting candidate) missing rest
+       | Error (Runtime_context_window_unavailable _) ->
+         walk seen limiting (id :: missing) rest
+       | Error (Invalid_requested_context_override _ as error) -> Error error)
+  in
+  walk (Seen.singleton entry_runtime_id) entry [] remaining_ids
+;;
+
+let route_candidates ?keeper_name route =
   let route = String.trim route in
-  if String.equal route "" then
-    Error (Runtime_context_window_unavailable { runtime_id = route })
+  let missing runtime_id = Error (Runtime_context_window_unavailable { runtime_id }) in
+  if String.equal route "" then missing route
   else
-    match Runtime.resolve_assignment route with
+    let assignment, lookup = Runtime.resolve_assignment_with_bindings route in
+    match assignment with
     | `Lane lane ->
       (match Runtime_lane.ordered_candidates_for ?keeper_name lane with
-       | first :: _ ->
-         resolve_max_context_resolution_for_runtime_id
-           ~requested_override
-           ~runtime_id:first
-         |> Result.map (fun resolution -> first, resolution)
-       | [] ->
-         Error (Runtime_context_window_unavailable { runtime_id = route }))
-    | `Unavailable missing ->
-      Error
-        (Runtime_context_window_unavailable
-           { runtime_id = missing.Runtime.runtime_id })
-    | `Missing ->
-      Error (Runtime_context_window_unavailable { runtime_id = route })
+       | first :: rest -> Ok (lookup, first, rest)
+       | [] -> missing route)
+    | `Unavailable model -> missing model.Runtime.runtime_id
+    | `Missing -> missing route
+;;
+
+let resolve_max_context_resolution_for_route_with ?keeper_name ~requested_override route =
+  let open Result.Syntax in
+  let* lookup, first, _ = route_candidates ?keeper_name route in
+  let* entry = resolve_from lookup ~requested_override first in
+  Ok (first, entry)
+;;
 
 let resolve_max_context_resolution_for_route ~requested_override ~route =
   resolve_max_context_resolution_for_route_with ~requested_override route
 
 let resolve_max_context_resolution_for_keeper_route ~keeper_name ~requested_override ~route =
   resolve_max_context_resolution_for_route_with ~keeper_name ~requested_override route
+
+let context_budget_for_keeper_route ~keeper_name ~requested_override ~route =
+  let open Result.Syntax in
+  let* lookup, entry_runtime_id, remaining_ids = route_candidates ~keeper_name route in
+  let* { entry; limiting; unresolved_candidates } =
+    resolve_lane_budget ~lookup ~requested_override ~entry_runtime_id ~remaining_ids
+  in
+  let missing = `List (List.map (fun id -> `String id) unresolved_candidates) in
+  let limit = `Assoc (("unresolved_candidates", missing) :: budget_fields limiting) in
+  Ok (`Assoc (("lane_limit", limit) :: budget_fields entry))
+;;

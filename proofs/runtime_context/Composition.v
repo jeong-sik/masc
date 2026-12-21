@@ -65,3 +65,56 @@ Proof.
 Qed.
 
 End Lane.
+
+Section Prompt.
+Context {A : Type}.
+Variable classify : A -> R.demotion.
+Variable size : A -> nat.
+Variable limit : option nat.
+
+Definition grant x := snd (C.requested (size x) limit).
+Definition admitted first rest spare :=
+  filter (fun x => C.admits_spare (size (C.lowest size first rest)) (Some (size x))) spare.
+Definition dispatch first rest spare :=
+  R.CandidateOrder.order classify ((first :: rest) ++ admitted first rest spare).
+
+(** The binding that set the prompt budget really occurs in the walk. *)
+Theorem witness_preserved first rest spare :
+  In (C.lowest grant first rest) (dispatch first rest spare).
+Proof.
+  unfold dispatch.
+  apply (Permutation_in _ (R.CandidateOrder.keeps_every_occurrence _ _)).
+  apply in_or_app. left. apply C.lowest_is_present.
+Qed.
+
+(** After filtering spare candidates and reordering for availability, the
+    very same prompt still fits every known candidate's declared window.
+    [size] is defined on the candidates with a resolved context. *)
+Theorem fits_every_candidate first rest spare x :
+  In x (dispatch first rest spare) ->
+  grant (C.lowest grant first rest) <= grant x.
+Proof.
+  unfold dispatch. intros Present.
+  apply (Permutation_in _ (Permutation_sym
+    (R.CandidateOrder.keeps_every_occurrence classify _))) in Present.
+  apply in_app_or in Present. destruct Present as [Own | Extra].
+  - now apply C.lowest_is_bound.
+  - unfold admitted in Extra. apply filter_In in Extra as [_ Accept].
+    cbn [C.admits_spare] in Accept. apply Nat.leb_le in Accept.
+    eapply Nat.le_trans.
+    + exact (C.lowest_is_bound grant rest first _
+        (C.lowest_is_present size rest first)).
+    + unfold grant. now apply C.request_monotone.
+Qed.
+
+Theorem budget_unchanged first rest spare head tail :
+  dispatch first rest spare = head :: tail ->
+  grant (C.lowest grant head tail) = grant (C.lowest grant first rest).
+Proof.
+  intros Order. apply Nat.le_antisymm.
+  - apply C.lowest_is_bound. rewrite <- Order. apply witness_preserved.
+  - apply (fits_every_candidate first rest spare).
+    rewrite Order. apply C.lowest_is_present.
+Qed.
+
+End Prompt.

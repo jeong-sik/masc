@@ -1107,7 +1107,7 @@ let run_keeper_cycle
                     "%s: keeper cycle %s runtime=%s lane=%s error_origin=%s \
                      attempts=%s deferred_next_runtime=%s \
                      max_context=%d context_budget=%d \
-                     primary_budget=%d requested_override=%s system_and_user_bytes=%s \
+                     budget_runtime=%s runtime_budget=%d requested_override=%s system_and_user_bytes=%s \
                      transmitted_bytes=%s cycle_latency=%dms%s error=%s"
                     meta.name
                     cycle_end
@@ -1120,7 +1120,8 @@ let run_keeper_cycle
                     runtime_attribution.deferred_next_runtime_id
                     final_execution.max_context
                     final_execution.max_context_resolution.effective_budget
-                    final_execution.max_context_resolution.primary_budget
+                    final_execution.max_context_resolution.budget_runtime_id
+                    final_execution.max_context_resolution.runtime_budget
                     (match
                        final_execution.max_context_resolution.requested_override
                      with

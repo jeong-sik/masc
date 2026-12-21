@@ -1675,6 +1675,7 @@ is-default = true
 max-concurrent = 1
 
 [fallback.test_model]
+max-context = 4096
 max-concurrent = 1
 |}
     keeper_name
@@ -1738,7 +1739,14 @@ let test_status_resolves_declared_lane_context_budget () =
         (Some 8192)
         (match json_field "effective_budget" context_budget with
          | Some (`Int value) -> Some value
-         | Some _ | None -> None))
+         | Some _ | None -> None);
+      let limit = json_assoc_field "lane_limit" context_budget in
+      Alcotest.(check (option string)) "narrow binding bounds the shared prompt"
+        (Some "fallback.test_model") (json_string_field "runtime_id" limit);
+      Alcotest.(check bool) "effective budget accounts for failover" true
+        (json_field "effective_budget" limit = Some (`Int 4096));
+      Alcotest.(check bool) "all candidate windows were resolved" true
+        (json_field "unresolved_candidates" limit = Some (`List [])))
 
 let test_config_snapshot_does_not_fallback_to_raw_meta () =
   with_config_dir @@ fun ~base ~config_dir:_ ~keepers_dir ->

@@ -1866,8 +1866,7 @@ let lsp_servers () : Lsp_process_manager.language -> string * string list =
    unknown id returns [None] so the driver fails fast (no silent substitution).
    In multi-account mode, reads the person side-table rather
    than operator runtime tables. *)
-let get_runtime_by_id (id : string) : t option =
-  let state = runtime_state () in
+let get_runtime_by_id_in (state : loaded_state) (id : string) : t option =
   match Runtime_account_access.current () with
   | Some (Runtime_account_access.Multi_account { zone; base_path; now = _ }) ->
     (match Authz_zone.read zone with
@@ -1880,6 +1879,8 @@ let get_runtime_by_id (id : string) : t option =
   | Some (Runtime_account_access.Host_tool _) | None ->
     Index.find state.runtimes id
 ;;
+
+let get_runtime_by_id id = get_runtime_by_id_in (runtime_state ()) id
 
 let verifier_exact_slot_admission ~candidate_kind ~runtime_id =
   match candidate_kind with
@@ -1934,6 +1935,11 @@ let resolve_assignment_in (state : loaded_state) (assigned_id : string) =
 
 let resolve_assignment (assigned_id : string) =
   resolve_assignment_in (runtime_state ()) assigned_id
+;;
+
+let resolve_assignment_with_bindings assigned_id =
+  let state = runtime_state () in
+  resolve_assignment_in state assigned_id, get_runtime_by_id_in state
 ;;
 
 let resolve_assignment_for_keeper ~keeper_name (assigned_id : string) =
@@ -2011,7 +2017,7 @@ let lane_walk_in (state : loaded_state) ~person_runtime ?keeper_name ~spill lane
            match window runtime_id, floor with
            | None, (Some _ | None) -> floor
            | Some size, None -> Some size
-           | Some size, Some smallest -> Some (min size smallest))
+           | Some size, Some smallest -> Some (Runtime_context_laws.tighter Fun.id smallest size))
         None
         (Runtime_lane.ordered_candidates lane)
     in
@@ -2019,9 +2025,7 @@ let lane_walk_in (state : loaded_state) ~person_runtime ?keeper_name ~spill lane
      | None, (Some _ | None) | Some _, None -> Runtime_lane.own_walk ?keeper_name lane
      | Some floor, Some is_person_runtime ->
        Runtime_lane.with_spare ?keeper_name lane ~spare ~admit:(fun runtime_id ->
-         (match window runtime_id with
-          | Some size -> size >= floor
-          | None -> false)
+         Runtime_context_laws.admits_spare floor (window runtime_id)
          && not (is_person_runtime runtime_id)))
 ;;
 

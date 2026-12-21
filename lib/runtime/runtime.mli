@@ -892,6 +892,15 @@ val resolve_assignment :
     the person side-table (never falling back to the host table); non-person
     IDs resolve via host lanes/runtimes. *)
 
+val resolve_assignment_with_bindings :
+  string ->
+  [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
+  * (string -> t option)
+(** Like {!resolve_assignment}, with a lookup over the same publication of
+    runtime.toml. A single prompt can inspect every candidate across a
+    concurrent reload. The lookup still checks the current account zone
+    on each use. *)
+
 val resolve_assignment_for_keeper :
   keeper_name:string ->
   string ->

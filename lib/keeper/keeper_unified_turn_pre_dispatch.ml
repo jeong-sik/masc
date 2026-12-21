@@ -69,8 +69,9 @@ let build_direct_runtime_execution
     Error (Agent_core.Error.Internal "runtime_id must be non-empty")
   else
   let open Result.Syntax in
+  let assignment, lookup = Runtime.resolve_assignment_with_bindings runtime_id in
   let* assignment =
-    match Runtime.resolve_assignment runtime_id with
+    match assignment with
     | `Unavailable missing ->
         Error (Runtime_agent_core_runner.runtime_catalog_error_to_core_error
           ("Capability catalog entry unavailable: " ^ Runtime.missing_catalog_model_to_string missing))
@@ -105,15 +106,7 @@ let build_direct_runtime_execution
               (Keeper_turn_driver.resumed_head hint)
               runtime_id))
     | Some hint ->
-      Ok
-        (List.fold_left
-           (fun ids candidate_id ->
-              if String.equal candidate_id entry_runtime_id
-                 || List.exists (String.equal candidate_id) ids
-              then ids
-              else ids @ [ candidate_id ])
-           remaining_context_ids
-           (Keeper_turn_driver.resumed_walk_ids hint))
+      Ok (remaining_context_ids @ Keeper_turn_driver.resumed_walk_ids hint)
   in
   let log_pre_dispatch_error ~site detail =
     Log.Keeper.error
@@ -125,9 +118,11 @@ let build_direct_runtime_execution
       detail
   in
   match
-    Keeper_context_runtime.resolve_max_context_resolution_for_runtime_id
+    Keeper_context_runtime.resolve_lane_budget
+      ~lookup
       ~requested_override:meta.max_context_override
-      ~runtime_id:entry_runtime_id
+      ~entry_runtime_id
+      ~remaining_ids:remaining_context_ids
   with
   | Error error ->
     let detail =
@@ -138,57 +133,24 @@ let build_direct_runtime_execution
       (Agent_core.Error.Config
          (Agent_core.Error.InvalidConfig
             { field = "runtime.context_window"; detail }))
-  | Ok entry_resolution ->
-    (* #28765: the prompt is shaped once per turn, but in-turn failover
-       means any candidate in the entry point's lane can end up serving
-       that same prompt. The only single budget no serving candidate can
-       overflow is the minimum across the lane's candidates — and a minimum
-       is order-independent. A runtime outside any lane
-       keeps its own resolution. A lane's entry resolution belongs to its
-       first candidate, because its ID is a routing label and can shadow a
-       runtime binding. The lane is resolved once through the same
-       [Runtime.resolve_assignment] SSOT used by the driver. A candidate without a
-       resolvable context window is excluded from the minimum with a
-       warning — it would serve a prompt shaped without its window
-       either way, which is exactly the pre-#28765 behavior. *)
-    let max_context_resolution =
-      List.fold_left
-        (fun (smallest : Keeper_context_runtime.max_context_resolution)
-          candidate_id ->
-          if String.equal candidate_id entry_runtime_id
-          then smallest
-          else (
-            match
-              Keeper_context_runtime
-              .resolve_max_context_resolution_for_runtime_id
-                ~requested_override:meta.max_context_override
-                ~runtime_id:candidate_id
-            with
-            | Error error ->
-              Log.Keeper.warn
-                ~keeper_name:meta.name
-                "%s: pre_dispatch: lane candidate %s has no resolvable \
-                 context window (%s); it does not bound the turn budget"
-                meta.name
-                candidate_id
-                (Keeper_context_runtime.max_context_resolution_error_to_string
-                   error);
-              smallest
-            | Ok resolution ->
-              if resolution.effective_budget < smallest.effective_budget
-              then resolution
-              else smallest))
-        entry_resolution
-        remaining_context_ids
-    in
+  | Ok { entry = entry_resolution; limiting = max_context_resolution; unresolved_candidates } ->
+    (* #28765: the same prompt travels with the walk. The lane label
+       can shadow a binding. Only concrete candidates bound the turn. *)
+    List.iter
+      (fun id ->
+        Log.Keeper.warn ~keeper_name:meta.name
+          "%s: pre_dispatch: lane candidate %s has no resolvable context window; \
+           it does not bound the turn budget" meta.name id)
+      unresolved_candidates;
     if max_context_resolution.effective_budget < entry_resolution.effective_budget
     then
       Log.Keeper.info
         ~keeper_name:meta.name
         "%s: pre_dispatch: lane %s turn budget bound by a smaller sibling \
-         window: entry effective=%d lane-min effective=%d"
+         window: binding=%s entry effective=%d lane-min effective=%d"
         meta.name
         runtime_id
+        max_context_resolution.budget_runtime_id
         entry_resolution.effective_budget
         max_context_resolution.effective_budget;
     let max_context =

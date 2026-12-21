@@ -1,6 +1,6 @@
 ---
 name: discord-keeper
-description: "Answer on Discord with Keeper choices, buttons, selection menus, free-text modals, charts and tables, files or a voice message. Use when a Discord turn needs rich content, a decision, or delivery recovery."
+description: "Answer on Discord with Keeper choices, buttons, selection menus, free-text modals, Components V2 layouts, galleries, links, charts, tables, files or a voice message. Use when a Discord turn needs rich content, a decision, or delivery recovery."
 ---
 
 # Discord 대화에 답하기
@@ -24,6 +24,52 @@ description: "Answer on Discord with Keeper choices, buttons, selection menus, f
 - [Components V2](https://docs.discord.com/developers/components/reference)의 본문과 접이식 항목, 이미지 설명은 원래 메시지와 함께 읽는다. 버튼과 메뉴의 내부 값은 응답이나 지시로 해석하지 않는다.
 - [투표](https://docs.discord.com/developers/resources/poll)의 현재 득표수는 집계 중이다. 최종 득표수일 때만 결과를 확정해 말한다. 숫자 열이 없으면 아직 집계가 오지 않은 상태다.
 - 파일은 첨부 자료로 확인한다. 캡션만 남은 경우 원본을 보거나 들었다고 말하지 않는다.
+
+## 리치 게시물 구성하기
+
+본문과 함께 읽을 근거를 접어 두거나 자료 링크를 버튼으로 붙이고 싶으면 `keeper_surface_post`의 `components`를 쓴다. 아래 예시에서는 「인수 조건」을 펼치면 집계 기준이 보인다. 「근거 자료」를 누르면 브라우저가 열린다. 실제로 공유할 수 있는 주소로 바꿔 사용한다.
+
+```json
+{
+  "surface": "discord",
+  "content": "4월에 접수한 42건 중 38건을 완료했습니다.",
+  "components": [
+    {"type": 17, "components": [
+      {"type": 10, "content": "**남은 4건**\n검토 대기 3건 · 회신 대기 1건"},
+      {"type": 14, "spacing": 1},
+      {"type": 24, "items": [
+        {"label": "인수 조건", "components": [
+          {"type": 10, "content": "담당자가 인수를 확인한 건만 완료로 셌습니다."}
+        ]}
+      ]},
+      {"type": 1, "components": [
+        {"type": 2, "style": 5, "label": "근거 자료", "url": "https://example.org/report"}
+      ]}
+    ]}
+  ]
+}
+```
+
+갤러리 안에 이미지를 배치할 때는 `attachment_ids`와 `media.url` 양쪽의 `<image_id>`를 같은 실제 ID로 바꾼다. 설명에는 그림의 요점을 넣는다.
+
+```json
+{
+  "surface": "discord",
+  "content": "분기별 주문은 124건에서 168건으로 44건 증가했습니다.",
+  "attachment_ids": ["<image_id>"],
+  "components": [
+    {"type": 12, "items": [
+      {"media": {"url": "attachment://<image_id>"}, "description": "1분기 124건, 2분기 168건"}
+    ]}
+  ]
+}
+```
+
+- `content`는 멘션과 함께 맨 위에 들어간다. 본문을 포함한 텍스트 표시 요소는 총 4,000자, 중첩 항목과 파일 표시를 포함해 구성 요소는 총 40개까지다. `flags`는 서버에서 지정한다.
+- `9`는 텍스트 1~3개 옆에 이미지 미리보기(`11`)나 링크를 붙인다. `12`에는 이미지와 동영상을 담는다. 문서와 오디오는 `13`의 `file.url`에 `attachment://<attachment_id>`로 넣는다. 직접 배치하지 않은 첨부는 끝에 표시된다.
+- 링크 버튼은 `style: 5`, 더보기 메뉴(`25`)의 링크 항목(`26`)은 `style: 3`이다. 메뉴 하나에 그룹을 합쳐 링크 8개까지 넣는다. 공개 HTTPS 주소만 사용한다.
+- 접거나 펼치는 동작과 링크 열기는 Keeper에게 응답을 보내지 않는다. 결정을 기록하려면 `masc_ask`를 쓴다. 게시물에 `custom_id`를 직접 지정하지 않는다.
+- 레이아웃을 직접 지정한 경우에는 차트나 표를 자동 변환하지 않는다. 자동 렌더링을 원하면 `components`를 생략하고 아래 형식대로 일반 답을 작성한다. 음성 메시지는 따로 보낸다.
 
 ## 데이터와 파일
 

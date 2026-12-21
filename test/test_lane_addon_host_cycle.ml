@@ -71,6 +71,7 @@ type worker = {
   delivered : Yojson.Safe.t list ref;
   consume : bool ref;  (** Whether a delivery removes the request and answers accepted. *)
   observations : int ref;
+  observe_rows : (unit -> Lane_addon_types.row list) ref;
   on_deliver : (Yojson.Safe.t -> unit) ref;  (** What the package does with a delivered result. *)
 }
 
@@ -124,13 +125,15 @@ let port ?deliver_reply ?(during_delivery=fun _ -> ()) ?(before_listing = fun _ 
     | Some reply -> reply arguments));
 }
 
-let backend ?deliver_reply ?during_delivery ?before_listing ?page ?exported_tool ?(before_stop = fun () -> ()) worker : Runtime.For_testing.backend = {
-  start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id:_ ~package:_ ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
+let backend ?deliver_reply ?during_delivery ?before_listing ?page ?exported_tool ?reader_observed ?(before_stop = fun () -> ()) worker : Runtime.For_testing.backend = {
+  start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id ~package:_ ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
     let connection : Runtime.For_testing.connection = {browser=None;
         await_exit = (fun () -> Eio.Fiber.await_cancel ());
         resolved_image = (match Lane_addon_engine.image_of_inspect Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
           | Ok image -> Some image | Error detail -> Alcotest.fail detail);
-      observe = (fun ~binding:_ ~sources:_ -> incr worker.observations; Ok { rows = []; coverage = [] });
+      observe = (fun ~binding:_ ~sources:_ ->
+        incr worker.observations;
+        Ok { rows = !(worker.observe_rows) (); coverage = [] });
       exported_tools = (fun () -> match exported_tool with
         | None -> [] | Some (tool, _) -> [tool]);
       call_exported_tool = (fun ~on_result ~on_dispatch ~authorize:_ ~principal:_ ~name:_ ~arguments ->
@@ -149,6 +152,11 @@ let backend ?deliver_reply ?during_delivery ?before_listing ?page ?exported_tool
         { engine = Lane_addon_lifecycle.Docker_engine "fixture-engine"; container_id = Some instance_id }));
       resource = Lane_addon_lifecycle.Container_resource instance_id;
       host = Some (port ?deliver_reply ?during_delivery ?before_listing ?page worker) } in
+    let connection = match reader_observed with
+      | Some observed when installation_id <> "quiz" ->
+          { connection with host = None; observe = (fun ~binding:_ ~sources:_ ->
+              observed installation_id; Ok { rows = []; coverage = [] }) }
+      | Some _ | None -> connection in
     ignore (on_authority (Lane_addon_lifecycle.Container_authority
       { runtime = Lane_addon_types.Docker; engine = Lane_addon_lifecycle.Docker_engine "fixture-engine" }));
     on_created connection; Ok connection);
@@ -167,10 +175,12 @@ let backend ?deliver_reply ?during_delivery ?before_listing ?page ?exported_tool
   condition_met = (fun ~runtime:_ _ -> true);
   sweep = (fun ~runtime:_ ~is_live_instance:_ -> Ok []) }
 
+let snapshot config =
+  Runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Runtime.Inspect (`Assoc [])
+  |> Result.map_error Runtime.error_to_string |> unwrap
+
 let host_requests config =
-  match
-    Runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Runtime.Inspect (`Assoc [])
-    |> Result.map_error Runtime.error_to_string |> unwrap
+  match snapshot config
     |> member "instances" |> Yojson.Safe.Util.to_list
     |> List.filter (fun item -> text "kind" (member "phase" item) <> "detached")
   with
@@ -186,7 +196,7 @@ let permit : Exact.execution_authority = fun ~store:_ ~declaration_id:_ ~package
   Ok {Exact.admission_class=Agent_core.Llm_provider.Admission_class.Standard;
       before_dispatch=(fun () -> Ok ()); with_execution=(fun run -> run ()); validate_output=(fun _ -> Ok ())}
 
-let with_installation ?deliver_reply ?during_delivery ?owner_setup ?before_listing ?page ?before_stop ?exported_tool ?(make_runner = runner) ?(authorize_request = permit) ?(manifest = manifest) ?(declaration = declaration) ?(listing = []) ?(mode = Answer (`Assoc [ "question", `String "Q?" ])) ?(consume = true) f =
+let with_installation ?deliver_reply ?during_delivery ?owner_setup ?before_listing ?page ?before_stop ?exported_tool ?reader_observed ?(make_runner = runner) ?(authorize_request = permit) ?(manifest = manifest) ?(declaration = declaration) ?(listing = []) ?(mode = Answer (`Assoc [ "question", `String "Q?" ])) ?(consume = true) f =
   let root = Filename.temp_dir "lane-host-cycle-" "" |> Unix.realpath in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     let config_root = Filename.concat root ".masc/config" in
@@ -203,7 +213,7 @@ let with_installation ?deliver_reply ?during_delivery ?owner_setup ?before_listi
               ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
                 Runtime.For_testing.reset ();
                 let worker = { listing = ref listing; delivered = ref []; consume = ref consume; observations = ref 0
-                             ; on_deliver = ref ignore } in
+                             ; observe_rows = ref (fun () -> []); on_deliver = ref ignore } in
                 Board.reset_global_for_test ();
                 Board_dispatch.reset_for_test ();
                 Result.get_ok (Board_dispatch.init_jsonl
@@ -212,7 +222,7 @@ let with_installation ?deliver_reply ?during_delivery ?owner_setup ?before_listi
                 let state = { mode = ref mode; resolutions = ref 0 } in
                 Runtime.register_exact_runner ~authorize_request (make_runner state);
                 let config = Workspace.default_config root in
-                Runtime.For_testing.with_backend (backend ?deliver_reply ?during_delivery ?before_listing ?page ?before_stop ?exported_tool worker) (fun () ->
+                Runtime.For_testing.with_backend (backend ?deliver_reply ?during_delivery ?before_listing ?page ?before_stop ?exported_tool ?reader_observed worker) (fun () ->
                   let unsubscribe=match owner_setup with None -> (fun () -> ()) | Some setup -> setup clock config in
                   Fun.protect ~finally:unsubscribe (fun () ->
                   ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
@@ -993,6 +1003,229 @@ let test_requests_of_two_pages_run_side_by_side () =
       check int "the request of the third page waits for a free place" 2 !(state.resolutions);
       Eio.Promise.resolve release ();
       await clock (fun () -> List.length !(worker.delivered) = 3))
+
+let held_pair ?third () =
+  let ready, both_started = Eio.Promise.create () in
+  let first, release_first = Eio.Promise.create () in
+  let second, release_second = Eio.Promise.create () in
+  let entered = ref 0 in
+  let make_runner state ~before_dispatch:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+    incr state.resolutions;
+    Ok (fun ~validate ->
+      incr entered;
+      if !entered = 2 then Eio.Promise.resolve both_started ();
+      Eio.Promise.await (match !entered, third with
+        | 1, _ -> first | 2, _ -> second | 3, Some last -> last
+        | _, _ -> fail "an unexpected request started");
+      answered ~validate) in
+  make_runner, ready, release_first, release_second
+
+let result_row lane_id id fields =
+  { Lane_addon_types.id; lane_id; kind = Value;
+    title = "Ready"; observed_at = 1.; subject_id = id;
+    clock = None; actor = None; fields; evidence = []; related_ids = [] }
+
+let delivered_rows worker =
+  List.map (fun result ->
+    let id = text "request_id" result in
+    result_row "ready" id ["request", `String id]) !(worker.delivered)
+
+let published_requests config =
+  member "rows" (snapshot config) |> Yojson.Safe.Util.to_list
+  |> List.filter_map (fun row ->
+    Yojson.Safe.Util.to_string_option (member "request" (member "fields" row)))
+  |> List.sort String.compare
+
+(* Read the committed rows a downstream subscriber can see. The second
+   request cannot finish until the first row is visible. A callback that
+   only announces receipt without publishing the row cannot pass. *)
+let test_committed_result_precedes_a_blocked_peer () =
+  let make_runner, ready, release_first, release_second = held_pair () in
+  let announcements = ref [] in
+  let owner_setup _clock _config =
+    Runtime.install_observation_committed_observer
+      (fun ~base_path:_ ~run_id:_ ~installation_id ~instance_id:_ ~seq ~output_ids ->
+        if installation_id = "quiz" then announcements := (seq, output_ids) :: !announcements);
+    fun () -> Runtime.install_observation_committed_observer
+      (fun ~base_path:_ ~run_id:_ ~installation_id:_ ~instance_id:_ ~seq:_ ~output_ids:_ -> ()) in
+  let manifest = paged_manifest ^ {|
+[world.outputs]
+ready={lanes=["ready"]}
+settled={lanes=["settled"]}
+|} in
+  with_installation ~make_runner ~manifest ~page:(pages_of 1) ~owner_setup
+    ~declaration:side_by_side_declaration ~listing:[exact "a"; exact "b"]
+    (fun clock config worker state _root ->
+      Eio.Promise.await ready;
+      (* A separate port changes only on the final read. Its callback
+         proves that the row comparison for that read actually finished. *)
+      worker.observe_rows := (fun () ->
+        let rows = delivered_rows worker in
+        if cycles config < 2 then rows
+        else result_row "settled" "done" [] :: rows);
+      let published () = published_requests config in
+      Eio.Promise.resolve release_first ();
+      await clock (fun () -> List.length (published ()) = 1 && !announcements <> []);
+      check (list (list string)) "the Patchbay callback received the changed port"
+        [["ready"]] (List.map snd !announcements);
+      check int "the first walk is still open" 0 (cycles config);
+      check (list string) "the visible row is the delivered request"
+        (List.map (text "request_id") !(worker.delivered)) (published ());
+      publish_lane_change ();
+      publish_lane_change ();
+      Eio.Promise.resolve release_second ();
+      await clock (fun () -> List.exists (fun (_, ids) -> List.mem "settled" ids) !announcements);
+      check (list (list string)) "the final read rings only its own port"
+        [["ready"]; ["ready"]; ["settled"]] (List.rev_map snd !announcements);
+      check (list string) "both results are visible" ["a"; "b"] (published ());
+      check int "the two later signals coalesced" 2 (cycles config);
+      check int "publication has not run either request again" 2 !(state.resolutions);
+      check int "each accepted result was delivered once" 2 (List.length !(worker.delivered)))
+
+(* A second result arrives after a reader captured the first row but
+   before it returned. The third request holds the walk open, so only
+   a fresh read of the worker can make both rows visible. *)
+let test_acceptance_during_a_read_remains_due () =
+  let third, release_third = Eio.Promise.create () in
+  let make_runner, ready, release_first, release_second = held_pair ~third () in
+  with_installation ~make_runner ~manifest:paged_manifest ~page:(pages_of 1)
+    ~declaration:side_by_side_declaration ~listing:[exact "a"; exact "b"; exact "c"]
+    (fun clock config worker state _root ->
+      Eio.Promise.await ready;
+      let captured, capture = Eio.Promise.create () in
+      let resume, return = Eio.Promise.create () in
+      worker.observe_rows := (fun () ->
+        let rows = delivered_rows worker in
+        if List.length rows = 1 then (
+          worker.observe_rows := (fun () -> delivered_rows worker);
+          Eio.Promise.resolve capture ();
+          Eio.Promise.await resume);
+        rows);
+      Eio.Promise.resolve release_first ();
+      Eio.Promise.await captured;
+      Eio.Promise.resolve release_second ();
+      await clock (fun () -> List.length !(worker.delivered) = 2);
+      Eio.Promise.resolve return ();
+      await clock (fun () -> List.length (published_requests config) = 2);
+      check int "no final read has run" 0 (cycles config);
+      Eio.Promise.resolve release_third ();
+      await clock (fun () -> published_requests config = ["a"; "b"; "c"]);
+      check int "no duplicate invocation" 3 !(state.resolutions))
+
+let sampling_interface = "[interface]\nmodel_access=\"host_sampling\"\n"
+let sampling_owner _clock _config =
+  Runtime.register_sampling_factory (fun ~sw:_ ~store ~instance_id ~package ~binding:_ ->
+    Lane_addon_sampling.create ~store ~package ~instance_id ~route:"fixture"
+      ~invoke:(fun ~route:_ ~request:_ _ -> Error "unexpected model call") ());
+  fun () -> ()
+
+let test_sampling_preserves_one_read_across_walks () =
+  let make_runner, ready, release_first, release_second = held_pair () in
+  with_installation ~make_runner ~manifest:(paged_manifest ^ sampling_interface)
+    ~owner_setup:sampling_owner ~page:(pages_of 1) ~declaration:side_by_side_declaration
+    ~listing:[exact "a"; exact "b"] (fun clock config worker state _root ->
+      Eio.Promise.await ready;
+      publish_lane_change ();
+      publish_lane_change ();
+      Eio.Promise.resolve release_first ();
+      await clock (fun () -> List.length !(worker.delivered) = 1);
+      check int "no extra sampling observation during the walk" 0 !(worker.observations);
+      Eio.Promise.resolve release_second ();
+      await clock (fun () -> cycles config >= 2 && !(worker.observations) > 0);
+      check int "the two walks share one observation" 1 !(worker.observations);
+      check int "repeated signals coalesced" 2 (cycles config);
+      check int "each request ran once" 2 !(state.resolutions))
+
+let test_sampling_reader ~join () =
+  let make_runner, ready, release_first, release_second = held_pair () in
+  let readers = ref [] in
+  let reader_observed id = readers := id :: !readers in
+  with_installation ~make_runner ~manifest:paged_manifest ~page:(pages_of 1)
+    ~owner_setup:sampling_owner ~reader_observed ~declaration:side_by_side_declaration
+    (fun clock config worker state root ->
+      let installed id view =
+        member "instances" view |> Yojson.Safe.Util.to_list
+        |> List.find_opt (fun item ->
+          member "id" (member "configuration" item) = `String id)
+        |> Option.value ~default:`Null in
+      let seq view id = member "observation_seq" (installed id view)
+        |> Yojson.Safe.Util.to_int_option |> Option.value ~default:0 in
+      let settled view id =
+        let item = installed id view in
+        seq view id > 0 && member "kind" (member "phase" item) = `String "attached"
+        && member "observation_pending" item = `Bool false in
+      await clock (fun () -> cycles config = 1 && settled (snapshot config) "quiz");
+      let directory = Filename.concat root ".masc/config/lane-addons" in
+      let declare name interface upstream =
+        write (Filename.concat root (".masc/" ^ name ^ ".toml"))
+          (Printf.sprintf {|id="%s-package"
+revision="1"
+title="Read output"
+contributions=["observe"]
+image="fixture/image"
+command=["fixture"]
+[resources]
+cpus=0.5
+memory_bytes=67108864
+pids=16
+max_reply_bytes=4096
+%s|} name interface);
+        let sources = match upstream with
+          | None -> "[]"
+          | Some id -> Printf.sprintf
+              {|[{source_id="upstream",kind="lane_output",installation_id=%S,selection="latest_completed"}]|} id in
+        let file = Filename.concat directory (name ^ ".toml") in
+        write file (Printf.sprintf {|id=%S
+run_id="quiz-world"
+manifest_path="../../%s.toml"
+[binding]
+sources=%s
+|} name name sources);
+        file in
+      let attach name interface source =
+        let file = declare name interface source in
+        ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+        await clock (fun () -> settled (snapshot config) name);
+        file in
+      let bridge = attach "bridge" "" (Some "quiz") in
+      let attach_viewer () =
+        attach "viewer" sampling_interface
+          (match join with `Unrelated -> None | `Early | `During_read -> Some "bridge") in
+      let viewer = if join = `During_read then None else Some (attach_viewer ()) in
+      let initial = seq (snapshot config) "quiz" in
+      worker.listing := [exact "a"; exact "b"];
+      publish_lane_change ();
+      Eio.Promise.await ready;
+      let entered, enter = Eio.Promise.create () and released, release = Eio.Promise.create () in
+      worker.observe_rows := (fun () ->
+        worker.observe_rows := (fun () -> []);
+        Eio.Promise.resolve enter ();
+        Eio.Promise.await released;
+        []);
+      Eio.Promise.resolve release_first ();
+      Eio.Promise.await entered;
+      let viewer = match viewer with Some path -> path | None -> attach_viewer () in
+      let before = snapshot config in
+      readers := [];
+      Eio.Promise.resolve release ();
+      await clock (fun () -> seq (snapshot config) "quiz" > initial);
+      check (list string) "progress did not trigger source reads" [] !readers;
+      Eio.Promise.resolve release_second ();
+      let expected = if join = `Unrelated then ["bridge"] else ["viewer"; "bridge"] in
+      await clock (fun () ->
+        let view = snapshot config in
+        List.for_all (settled view) ["quiz"; "bridge"; "viewer"] &&
+        member "cycles" (member "host_requests" (installed "quiz" view)) = `Int 2 &&
+        List.for_all (fun id -> seq view id > seq before id) expected);
+      let after = snapshot config in
+      List.iter (fun id ->
+        check int ("committed reads for " ^ id)
+          (if List.mem id expected then 1 else 0) (seq after id - seq before id))
+        ["bridge"; "viewer"];
+      check (list string) "only the final read wakes the connected readers" expected !readers;
+      check int "each request ran once" 2 !(state.resolutions);
+      Sys.remove viewer;
+      Sys.remove bridge)
 
 let test_a_page_that_does_not_rise_above_its_cursor_ends_the_cycle () =
   let listings = ref 0 in
@@ -2210,6 +2443,18 @@ let () =
             test_a_waiting_request_does_not_take_the_turn_of_the_next_page
         ; test_case "requests of two pages run side by side" `Quick
             test_requests_of_two_pages_run_side_by_side
+        ; test_case "a committed result is visible while a peer is blocked" `Quick
+            test_committed_result_precedes_a_blocked_peer
+        ; test_case "sampling shares one read across consecutive walks" `Quick
+            test_sampling_preserves_one_read_across_walks
+        ; test_case "an indirect sampling reader receives only the final refresh" `Quick
+            (test_sampling_reader ~join:`Early)
+        ; test_case "a sampling reader can join during an early read" `Quick
+            (test_sampling_reader ~join:`During_read)
+        ; test_case "an unrelated sampling reader permits publication" `Quick
+            (test_sampling_reader ~join:`Unrelated)
+        ; test_case "acceptance during a read remains due" `Quick
+            test_acceptance_during_a_read_remains_due
         ; test_case "a page that does not rise above its cursor ends the cycle" `Quick
             test_a_page_that_does_not_rise_above_its_cursor_ends_the_cycle
         ; test_case "a result larger than the frame is delivered as its size" `Quick

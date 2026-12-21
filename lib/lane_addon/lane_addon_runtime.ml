@@ -1,5 +1,6 @@
 open Lane_addon_types
 module Fleet_ledger = Lane_addon_broadcast_delivery
+module Host_progress = Lane_host_progress_laws
 module Lifecycle = Lane_addon_lifecycle
 module String_set = Set.Make (String)
 open Result.Syntax
@@ -224,6 +225,13 @@ let patchbay_action_requester = "patchbay_runtime"
    the request stays true until the entry is gone and nothing clears it.
    [held_by] is why the last pass that could have stopped the worker did not. *)
 type restart_request = { requested_at : float; held_by : string option }
+type held_observation = {
+  sequence : int;
+  rows_output : output;
+  changed_ports : string list;
+  refresh_dependents : bool;
+  settle : Lifecycle.state -> Lifecycle.state;
+}
 type entry = {
   instance_id : string; run_id : string; package : package; binding : Yojson.Safe.t;
   mutable state : Lifecycle.state; mutable authority : Lifecycle.authority option;
@@ -233,8 +241,9 @@ type entry = {
      yet, with how its commit settles the lane state. It is never rewritten,
      and it is published only when a binding write names it (RFC
      lane-addon-observation-commits-at-the-binding). With it go the output
-     ports whose rows it changes and the settle its commit applies. *)
-  mutable held : (int * output * string list * (Lifecycle.state -> Lifecycle.state)) option;
+     ports whose rows it changes, the refresh decision and the settle
+     its commit applies. *)
+  mutable held : held_observation option;
   mutable connection : owned_connection option; mutable stopping : bool;
   mutable cleanup_running : bool; changed : Eio.Condition.t; mutable wake : unit Eio.Promise.t;
   mutable resolver : unit Eio.Promise.u; mutable pending : observation_request;
@@ -263,12 +272,13 @@ type entry = {
   webhook_outputs : string list;
   action_queue : queued_action Queue.t;
   mutable current_action : current_action option;
-  mutable host_due : bool;
+  mutable host_progress : Host_progress.state;
   mutable host_status : host_status;
   mutable host_cycle_resolved_asks : String_set.t option;
 }
 let retire_admission e =
   e.stopping <- true;
+  e.host_progress <- Host_progress.advance e.host_progress Retire;
   (* Every running exact call is cancelled even when one cancel raises. The
      first such exception is raised after the last cancel. *)
   let first =
@@ -738,10 +748,11 @@ let leaves_no_record ~seq ~resource = function
       seq=0 && Option.is_none resource
   | Lifecycle.Detached (Lifecycle.Native_retained _)
   | Lifecycle.Attached | Lifecycle.Observing | Lifecycle.Failed _ | Lifecycle.Detaching _ -> false
-(* [e.wake] is resolved exactly while [e.pending <> Idle || e.host_due]. *)
-let signalled e = e.pending<>Idle || e.host_due
+(* The owner consumes the notification before acting. A second event may
+   add a different obligation without resolving the same promise twice. *)
+let signal e =
+  if not (Eio.Promise.is_resolved e.wake) then Eio.Promise.resolve e.resolver ()
 let wake ?(request=Observe_now) e =
-  let was_signalled = signalled e in
   let previous = e.pending in
   e.pending <- (match previous,request with
     | Observe_now,_ | _,Observe_now -> Observe_now
@@ -749,18 +760,26 @@ let wake ?(request=Observe_now) e =
     | Run_actions,_ | _,Run_actions -> Run_actions
     | Idle,Idle -> Idle);
   if previous<>Idle then e.coalesced_wakes <- e.coalesced_wakes + 1
-  else if not was_signalled && e.pending<>Idle then Eio.Promise.resolve e.resolver ()
-(* One of the five host events (RFC operator-quiz §4.4). An event that arrives
-   during a cycle becomes one more cycle. *)
-let wake_host e =
-  if e.host_due then e.coalesced_wakes <- e.coalesced_wakes + 1
-  else (
-    let was_signalled = signalled e in
-    e.host_due <- true;
-    if not was_signalled then Eio.Promise.resolve e.resolver ())
+  else if e.pending<>Idle then signal e
+
+(* An event can owe a publication, another walk, or both. Consult the
+   action queue here too so a drained walk releases a waiting action. *)
+let host_decision e = Host_progress.take e.host_progress (not (Queue.is_empty e.action_queue))
+let set_host_progress e state =
+  e.host_progress <- state;
+  match host_decision e with
+  | Host_progress.Wait -> ()
+  | Host_progress.Start | Host_progress.Act -> signal e
+  | Host_progress.Publish _ -> wake e
+let host_event e event =
+  let next = Host_progress.advance e.host_progress event in
+  if next=e.host_progress && event=Host_progress.Request then
+    e.coalesced_wakes <- e.coalesced_wakes + 1;
+  set_host_progress e next
+let wake_host e = host_event e Host_progress.Request
 let clear_wake e =
   let promise, resolver = Eio.Promise.create () in
-  e.wake <- promise; e.resolver <- resolver; e.pending <- Idle; e.host_due <- false
+  e.wake <- promise; e.resolver <- resolver; e.pending <- Idle
 let entries m = Hashtbl.to_seq_values m.entries |> List.of_seq
   |> List.sort (fun a b -> String.compare a.instance_id b.instance_id)
 (* Whether an entry can serve exports now. [Gone] is a detached entry: it no
@@ -877,6 +896,7 @@ let depends_on ~(consumer : entry) ~(producer : entry) =
         Lane_addon_sources.reads_browser_installation consumer.refresh_interest owner.id
     | Browser_service _, None | Mcp_tools, (Some _ | None) -> false in
   lane_changed || machine_changed || browser_changed
+
 let machine_ready (e : entry) =
   e.state = Lifecycle.Attached && e.started && not e.stopping && e.seq > 0
   && e.pending = Idle && e.active_tool_calls = 0 && Option.is_none e.current_action
@@ -965,10 +985,10 @@ let binding_writer_key : binding_writer Eio.Fiber.key = Eio.Fiber.create_key ()
    A write that fails after its rename is visible and commits too: the staged
    writer's contract converges memory before propagating [After_rename].
    Whichever write commits, the commit converges, applies the held settle to
-   the state current at that moment and wakes dependents before this mutex
-   is released, with no yield in between. So no reader sees the commit
-   without its wake, no later write names an earlier sequence, and a state
-   change made while the write was in flight is not overwritten. *)
+   the state current at that moment and issues any source wakes before this
+   mutex is released. Progress commits notify Patchbay and the dashboard.
+   The last read wakes other workers, including readers that connected
+   while the write was in flight. *)
 let machine_live_changed ~previous ~current =
   match previous with
   | None -> true
@@ -986,10 +1006,11 @@ let announce_machine m e machine exported_tool =
         end
     | [] | _ :: _ :: _ -> ()
 
-let notify_commit m e =
+let notify_commit ~refresh_dependents m e =
   notify_inventory m Observation_commit;
-  announce_machine m e Machine_lane.Msx "masc_msx_screen";
-  announce_machine m e Machine_lane.Dos "masc_dos_screen";
+  if refresh_dependents then (
+    announce_machine m e Machine_lane.Msx "masc_msx_screen";
+    announce_machine m e Machine_lane.Dos "masc_dos_screen");
   Workspace_dataset_event.announce_lane_addon
     ~instance_id:e.instance_id ~visibility:(visibility_to_json e.visibility)
 
@@ -1037,25 +1058,27 @@ let persist ?(attaching = false) m e =
      [release_detached] takes the entry out. *)
   if not (attaching || holds m e) then Ok () else
   let held = e.held in
-  let seq, output = match held with Some (seq, output, _, _) -> seq, output | None -> e.seq, e.output in
+  let seq, output, refresh_dependents = match held with
+    | Some row -> row.sequence, row.rows_output, row.refresh_dependents
+    | None -> e.seq, e.output, true in
   if leaves_no_record ~seq ~resource:(Option.map (fun c -> c.worker.resource) e.connection) e.state
   then offload (fun () -> Lane_addon_store.remove_binding m.store ~instance_id:e.instance_id)
   else
     let proposed = match held with
-      | Some (_, _, _, settle) when not e.stopping -> settle e.state
+      | Some row when not e.stopping -> row.settle e.state
       | Some _ | None -> e.state in
     let json = `Assoc (entry_fields_with ~state:proposed ~seq ~output
       ~action_schema:(advertised_action_schema e) e) in
     let write = match Eio.Fiber.get binding_writer_key with
       | Some write -> write
       | None -> (fun ~store ~instance_id json -> Lane_addon_store.save_binding_staged store ~instance_id json) in
-    let commit ~unconfirmed = Option.iter (fun (seq, output, output_ids, settle) ->
+    let commit ~unconfirmed = Option.iter (fun row ->
       e.seq <- seq; e.output <- output; e.held <- None;
-      if not e.stopping then e.state <- unconfirmed (settle e.state);
-      wake_dependents m e;
-      committed := Some (seq, output_ids)) held in
+      if not e.stopping then e.state <- unconfirmed (row.settle e.state);
+      if refresh_dependents then wake_dependents m e;
+      committed := Some (seq, row.changed_ports)) held in
     match offload (fun () -> write ~store:m.store ~instance_id:e.instance_id json) with
-    | Ok () -> commit ~unconfirmed:Fun.id; notify_commit m e; Ok ()
+    | Ok () -> commit ~unconfirmed:Fun.id; notify_commit ~refresh_dependents m e; Ok ()
     | Error (Lane_addon_store.Binding_rejected detail) -> Error detail
     | Error (Lane_addon_store.Binding_publication_failed failure) ->
         let detail = Fs_compat.atomic_replace_failure_to_string failure in
@@ -1066,7 +1089,7 @@ let persist ?(attaching = false) m e =
               commit ~unconfirmed:(fun state -> failed_state state (Lifecycle.Persistence_failed detail));
               detail in
         (match failure.Fs_compat.stage with
-         | Fs_compat.After_rename -> notify_commit m e
+         | Fs_compat.After_rename -> notify_commit ~refresh_dependents m e
          | Fs_compat.Before_rename -> ());
         (match failure.exception_ with
          | Eio.Cancel.Cancelled _ -> Printexc.raise_with_backtrace failure.exception_ failure.backtrace
@@ -1075,9 +1098,11 @@ let persist ?(attaching = false) m e =
      commit's no-yield step. *)
   Option.iter (fun (seq, output_ids) -> notify_observation_committed m e ~seq ~output_ids) !committed;
   result
-let failed m e cause =
+let failed ?(refresh_dependents = true) m e cause =
   if not e.stopping then (e.state <- fail_state e cause; notify_exports m e);
-  match persist m e with Ok () -> wake_dependents m e | Error error ->
+  match persist m e with
+  | Ok () -> if refresh_dependents then wake_dependents m e
+  | Error error ->
     if not e.stopping then
       e.state <- fail_state e (Lifecycle.Persistence_failed (Lifecycle.failure_to_string cause ^ "; binding persistence: " ^ error))
     else Log.Misc.error "Lane stopped binding persistence: %s" error
@@ -1380,7 +1405,7 @@ let finalize_actions m e =
 type observation_writer = store:Lane_addon_store.t -> instance_id:string -> seq:int ->
   sources:Yojson.Safe.t -> output -> (unit, Lane_addon_store.observation_write_error) result
 let observation_writer_key : observation_writer Eio.Fiber.key = Eio.Fiber.create_key ()
-let commit_output m e ~sources output =
+let commit_output ?(refresh_dependents = true) m e ~sources output =
   (* A held observation is committed before another is written, so at most
      one is held and the next sequence follows the committed one. *)
   let* () = match e.held with None -> Ok () | Some _ -> persist m e in
@@ -1412,14 +1437,13 @@ let commit_output m e ~sources output =
     ~instance_id:e.instance_id ~seq ~sources output) in
   (* A renamed file reserves its sequence: it is held, never rewritten, and
      published by the binding write that names it. *)
-  let hold settle = e.held <- Some (seq, output, changed, settle) in
+  let hold settle =
+    e.held <- Some {sequence = seq; rows_output = output; changed_ports = changed;
+                    refresh_dependents; settle} in
   match published with
   | Ok () ->
-    (* Dependents read the entry, not the binding file. The commit settles
-       [Attached], which makes [refreshing] false, and wakes them in the same
-       step, so a reader that saw the producer settled cannot act before its
-       dependents were told. A state set after the hold, such as a failure
-       that arrived during the binding write, is newer and stays. *)
+    (* Commit and the chosen wakes are one step. Preserve a newer state,
+       such as a failure that arrived during the binding write. *)
     let held_from = e.state in
     hold (fun current -> if current = held_from then Lifecycle.Attached else current);
     persist m e
@@ -1435,7 +1459,7 @@ let commit_output m e ~sources output =
       | Fs_compat.After_rename ->
         hold (fun current -> failed_state current (Lifecycle.Persistence_failed detail));
         persist m e in
-    wake_dependents m e;
+    if refresh_dependents then wake_dependents m e;
     (match failure.exception_ with
      | Eio.Cancel.Cancelled _ -> Printexc.raise_with_backtrace failure.exception_ failure.backtrace
      | _ -> match saved with
@@ -1812,6 +1836,9 @@ let run_host_cycle m e (port : host_port) =
       |> Result.map_error (fun detail -> Result_delivery_failed {request_id; detail}) in
     if accepted && not e.stopping && (current_owner ()).authority=owner.authority then (match request with
       | Lane_addon_host_request.Exact_output _ ->
+        (* The worker has committed its result and released the RPC lock.
+           Only signal here. The instance owner remains the sole writer. *)
+        host_event e Host_progress.Accepted;
         publish_owner_event ~root:(Lane_addon_store.root m.store) ~package_id:e.package.id
           (Exact_result_delivered {installation_id=installation_id e;instance_id=e.instance_id;request_id})
       | Lane_addon_host_request.Read_records _ | Read_file _ | Read_result _ | Ask _
@@ -2009,7 +2036,7 @@ let run ~sw ~read_browser_document backend m e =
              | Some _, None | None, (Some _ | None) -> ());
             (* A worker that finished initializing is the first host event. *)
             if Option.is_some c.host then wake_host e;
-            let observe request =
+            let observe ~refresh_dependents request =
               let previous_state = e.state in
               e.observation_failed <- false;
               if request=Observe_now then observing m e;
@@ -2031,9 +2058,25 @@ let run ~sw ~read_browser_document backend m e =
               else (
                 observing m e;
                 let* output = c.observe ~binding:e.binding ~sources in
-                let* () = commit_output m e ~sources output in
+                let* () = commit_output ~refresh_dependents m e ~sources output in
                 e.last_committed_sources <- fingerprint;
                 Ok ())
+            in
+            let publish request =
+              match request with
+              | Idle | Run_actions -> ()
+              | Observe_now | Refresh_sources ->
+                  (* Capture before I/O. A sampling reader can attach during
+                     observation, even behind an ordinary intermediary. *)
+                  let refresh_dependents = Host_progress.refresh_dependents e.host_progress in
+                  (match observe ~refresh_dependents request with
+                   | Ok () -> ()
+                   | Error message ->
+                       failed ~refresh_dependents m e (Lifecycle.Worker_failed message);
+                       e.observation_failed <- true);
+                  (* A command's failure may have arrived during this read.
+                     Wake readers after every attempt, including a failure. *)
+                  Eio.Condition.broadcast e.changed
             in
             let rec loop () =
               if e.stopping then (
@@ -2043,10 +2086,10 @@ let run ~sw ~read_browser_document backend m e =
                 let pending = e.wake in
                 Eio.Promise.await pending;
                 let request = e.pending in
-                let host_due = e.host_due in
                 clear_wake e;
                 if e.stopping then loop () else (
-                  if not (Queue.is_empty e.action_queue) then (
+                  (match host_decision e with
+                  | Host_progress.Act ->
                     let queued = Queue.take e.action_queue in
                     perform_action m e c queued;
                     (* The package result is committed with its own output.
@@ -2058,29 +2101,31 @@ let run ~sw ~read_browser_document backend m e =
                       | (Run_actions | Idle), false -> Some Run_actions
                       | (Run_actions | Idle), true -> None in
                     Option.iter (fun request -> wake ~request e) follow_up;
-                    (* A terminal action receipt is a host event, and a cycle
-                       owed before the action is still owed. *)
-                    if host_due || Option.is_some c.host then wake_host e)
-                  else if host_due then (
-                    Option.iter (run_host_cycle m e) c.host;
-                    (* The cycle ends with one ordinary observation, so the
-                       package's rows show what it received. *)
-                    wake e)
-                  else if request = Run_actions || request = Idle then
-                    (* The queue was drained before this wake was served
-                       (finalize on stop); nothing is owed. *)
-                    ()
-                  else (
-                    let result = observe request in
-                    (match result with Ok () -> () | Error message ->
-                      failed m e (Lifecycle.Worker_failed message);
-                      e.observation_failed <- true);
-                    (* A caller that waits on this installation reads it
-                       now: a failure a command reported is left behind, or
-                       this observation failed and nothing follows it. The
-                       failure may have landed while an observation ran, so
-                       every observation says it ended. *)
-                    Eio.Condition.broadcast e.changed);
+                    if Option.is_some c.host then wake_host e
+                  | Host_progress.Start ->
+                    let batch = match e.package.model_access with
+                      | Host_sampling -> true | Model_disabled -> false in
+                    host_event e (Host_progress.Begin_walk batch);
+                    let walk () =
+                      Option.iter (run_host_cycle m e) c.host;
+                      host_event e Host_progress.Walk_ended
+                    in
+                    if batch then (
+                      (* Preserve the single coalesced read after all queued
+                         actions and walks when reading may call a model. *)
+                      walk ();
+                      if not e.stopping then wake e)
+                    else (
+                      (* One child owns the complete walk. The worker switch
+                         joins it on retirement. Only this loop commits rows. *)
+                      Eio.Fiber.fork ~sw:worker_sw walk;
+                      if not e.stopping then publish request)
+                  | Host_progress.Publish next ->
+                    (* Consume before I/O. A result arriving during this read
+                       schedules a further read even when the walk is busy. *)
+                    set_host_progress e next;
+                    publish Observe_now
+                  | Host_progress.Wait -> publish request);
                   resume_captures m e;
                   loop ()))
             in loop ());
@@ -4524,7 +4569,7 @@ let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_ac
     persistence_mutex = Eio.Mutex.create (); coalesced_wakes = 0;
     observation_failed = false;
     webhook_actions; action_queue = Queue.create (); current_action = None;
-    host_due = false; host_status = { cycles = 0; waiting = []; exact_waiting = []; observed_at = None; issue = None };
+    host_progress = Host_progress.Quiet; host_status = { cycles = 0; waiting = []; exact_waiting = []; observed_at = None; issue = None };
     host_cycle_resolved_asks = None;
     cancel_worker = None; cancel_exact = Hashtbl.create 4; max_exact_in_flight; configuration;
     restart_request = None;

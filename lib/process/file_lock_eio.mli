@@ -220,16 +220,21 @@ end
 
 (** {1 Observability hook} *)
 
-(** Fires after each descriptor acquisition sequence in {!acquire_flock_retry}, {!with_lock},
-    or Eio {!with_durable_lock} / {!with_durable_lock_observed} attempt sequence
-    completes — once per lock acquisition invocation, with
-    [outcome] = ["acquired"] or ["timeout"].
+(** Reports the final outcome of {!acquire_flock_retry}, {!with_lock},
+    or an Eio {!with_durable_lock} or {!with_durable_lock_observed} call.
+    [outcome] is ["acquired"] or ["timeout"]. A rejected file does not
+    generate a successful acquisition. Reopening a stale inode continues
+    the same attempt sequence.
 
-    [retries] is the number of failed lock attempts before the
-    final outcome (0 = succeeded on the first attempt).  [elapsed_s]
-    is the monotonic time spent in the retry loop excluding [openfile].
+    Scoped operations capture the callback and sample at admission or
+    timeout, then deliver after releasing the descriptor and path mutex.
+    A callback failure cannot replace the result of the scoped operation.
+    The low-level function returning an open descriptor reports immediately.
 
-    Default no-op.  Wired at startup ([lib/workspace.ml]) to a Otel_metric_store
+    [retries] counts conflicts and discarded inodes. [elapsed_s] is
+    monotonic time in the retry loop, excluding opens and the body.
+
+    Default no-op.  Wired by [lib/workspace_metric_hooks.ml] to an Otel_metric_store
     counter ([masc_file_lock_retries_total]) and histogram
     ([masc_file_lock_acquire_seconds]) so contention storms surface in
     metrics.  [masc_process] cannot depend on [Otel_metric_store] (sub-library

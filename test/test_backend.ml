@@ -172,11 +172,11 @@ let test_redirected_store () =
   Unix.symlink other path;
   Alcotest.(check (list string)) "same spelling, new target" [ "two" ] (keys ())
 
-let with_lock_observation ~after_lock f =
+let with_lock_observation ?(for_caller="backend_eio") ~after_lock f =
   let hook = File_lock_eio.on_lock_attempt_fn in
   let previous = Atomic.get hook in
   let observe ~caller ~retries:_ ~elapsed_s:_ ~outcome =
-    if String.equal caller "backend_eio" && String.equal outcome "acquired" then after_lock ()
+    if String.equal caller for_caller && String.equal outcome "acquired" then after_lock ()
   in
   Atomic.set hook observe;
   Fun.protect ~finally:(fun () -> Atomic.set hook previous) f
@@ -193,6 +193,11 @@ let test_update_rejects_sidecar_link () =
    | _ -> Alcotest.fail "update trusted a symbolic link for coordination");
   Alcotest.(check bool) "no transform" false !entered;
   Alcotest.(check string) "unchanged" "old" (require (Store.get db "record"))
+
+let probe_sidecar path _ =
+  let fd = Unix.openfile path [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0 in
+  Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
+    if Storage_file_lock.try_lock fd Exclusive then "unprotected" else "protected")
 
 let test_update_rechecks_named_lock () =
   let module Store = Backend.FileSystem in
@@ -217,17 +222,66 @@ let test_update_rechecks_named_lock () =
   let clock = Eio.Resource.T ((), Eio.Time.Pi.clock (module Clock)) in
   let db = Store.create ~fs ~clock config.backend_config in
   let admissions = ref 0 in
-  let transform _ =
-    let fd = Unix.openfile path [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0 in
-    Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
-      if Storage_file_lock.try_lock fd Exclusive then "unprotected" else "protected")
-  in
   let written = with_lock_observation ~after_lock:(fun () -> incr admissions)
-      (fun () -> Store.atomic_update db "record" ~f:transform)
+      (fun () -> Store.atomic_update db "record" ~f:(probe_sidecar path))
   in
   Alcotest.(check bool) "replaced during a real conflict" true !replaced;
   Alcotest.(check string) "held the replacement during transform" "protected" (require written);
   Alcotest.(check int) "one admission for the current inode" 1 !admissions
+
+let test_observer_cannot_invalidate_update () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs:_ ~config db ->
+  let path = File_lock_eio.lock_file_path
+      (Filename.concat config.backend_config.base_path "record") in
+  let observed = ref false in
+  let after_lock () =
+    if not !observed then (
+      observed := true;
+      Unix.unlink path;
+      Out_channel.with_open_bin path ignore)
+  in
+  let result =
+    with_lock_observation ~after_lock (fun () -> Store.atomic_update db "record" ~f:(probe_sidecar path))
+  in
+  Alcotest.(check bool) "observation delivered" true !observed;
+  Alcotest.(check string) "no observer between validation and write"
+    "protected" (require result)
+
+let test_rejected_durable_lock_has_no_admission () =
+  with_store @@ fun ~fs:_ ~config _ ->
+  let file = Filename.concat config.backend_config.base_path "data" in
+  Out_channel.with_open_bin file ignore;
+  let lock_path = File_lock_eio.lock_file_path file in
+  Unix.symlink file lock_path;
+  let entered = ref false in
+  let observed = ref false in
+  let attempt =
+    with_lock_observation ~for_caller:"File_lock_eio.durable"
+      ~after_lock:(fun () -> observed := true)
+      (fun () -> File_lock_eio.with_durable_lock ~lock_path (fun () -> entered := true))
+  in
+  Alcotest.(check bool) "rejected lock" true (Result.is_error attempt);
+  Alcotest.(check bool) "body did not run" false !entered;
+  Alcotest.(check bool) "no acquired sample" false !observed
+
+let test_observer_preserves_outcome () =
+  with_store @@ fun ~fs:_ ~config _ ->
+  let path = Filename.concat config.backend_config.base_path "record" in
+  let lock_path = File_lock_eio.lock_file_path path in
+  let released = ref false in
+  let after_lock () =
+    released := Option.value ~default:false (File_lock_eio.try_with_mutex path (fun () ->
+      String.equal (probe_sidecar lock_path ()) "unprotected"));
+    raise (Eio.Cancel.Cancelled Exit)
+  in
+  with_lock_observation ~for_caller:"File_lock_eio" ~after_lock @@ fun () ->
+  let value = File_lock_eio.with_lock path (fun () -> 42) in
+  Alcotest.(check bool) "callback follows local and OS release" true !released;
+  Alcotest.(check int) "callback cancellation cannot hide result" 42 value;
+  match File_lock_eio.with_lock path (fun () -> raise Not_found) with
+  | exception Not_found -> ()
+  | _ -> Alcotest.fail "body failure was lost"
 
 let test_lease_keys () =
   let module Store = Backend.FileSystem in
@@ -568,6 +622,9 @@ let () =
       Alcotest.test_case "updated records and sidecars" `Quick test_full_read_after_update;
       Alcotest.test_case "directory alias replacement" `Quick test_redirected_store;
       Alcotest.test_case "leases and private fence files" `Quick test_lease_keys;
+      Alcotest.test_case "observers cannot invalidate a write" `Quick test_observer_cannot_invalidate_update;
+      Alcotest.test_case "observer preserves outcome" `Quick test_observer_preserves_outcome;
+      Alcotest.test_case "rejected durable lock has no admission" `Quick test_rejected_durable_lock_has_no_admission;
       Alcotest.test_case "update refuses sidecar links" `Quick test_update_rejects_sidecar_link;
       Alcotest.test_case "update locks the current file" `Quick test_update_rechecks_named_lock;
       Alcotest.test_case "internal keys are not payloads" `Quick test_sidecars_are_not_data;

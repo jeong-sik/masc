@@ -334,6 +334,12 @@ let check_lock_reopens_after_unlinked_inode ~with_lock () =
   let body_ran = ref false in
   let locked_current_inode = ref false in
   let child_saw_contended = ref false in
+  let successes = ref 0 in
+  let observer = File_lock_eio.on_lock_attempt_fn in
+  let previous = Atomic.exchange observer (fun ~caller:_ ~retries:_ ~elapsed_s:_ ~outcome ->
+    if String.equal outcome "acquired" then incr successes)
+  in
+  Fun.protect ~finally:(fun () -> Atomic.set observer previous) @@ fun () ->
   Eio.Fiber.both
     (fun () ->
        Eio.Promise.resolve signal_waiting ();
@@ -373,6 +379,7 @@ let check_lock_reopens_after_unlinked_inode ~with_lock () =
        Eio.Time.sleep clock 0.025;
        Unix.unlink lock_path;
        release_holder ());
+  check int "only a current inode counts as an acquisition" 1 !successes;
   check bool "body ran after stale inode retry" true !body_ran;
   check bool "reopened fresh inode at lock_path" true !locked_current_inode;
   check bool "separate process saw fresh inode locked" true !child_saw_contended

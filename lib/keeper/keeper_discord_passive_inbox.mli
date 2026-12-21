@@ -11,6 +11,12 @@ type scope =
 type receipt = Retained | Already_pending
 type replay_outcome = Replayed | Owner_changed
 
+type message =
+  { surface : Surface_ref.t
+  ; display_name : string option
+  ; content : string
+  }
+
 val event_id : conversation_id:string -> message_id:string -> item -> string
 (** Identity shared by the transcript and ingress replay for this item. *)
 
@@ -22,7 +28,7 @@ val retain :
   base_path:string ->
   keeper_name:string ->
   current_owner:(unit -> bool) ->
-  record_attention:(content:string -> unit) ->
+  record_attention:(message -> (message, string) result) ->
   conversation_id:string ->
   message_id:string ->
   surface:Surface_ref.t ->
@@ -30,9 +36,11 @@ val retain :
   display_name:string option ->
   content:string ->
   (receipt, string) result
-(** Commit the redacted message and its original conversation coordinates.
-    Re-admission keeps the existing pending value for the same message.
-    [current_owner] is checked under the Keeper lifecycle key lock. *)
+(** Check [current_owner] under the Keeper lifecycle and replay locks.
+    [record_attention] receives the redacted candidate and must commit or
+    restore the original message for this author and route. Only the returned
+    message can enter SQLite or its retry queue. A retry of an unstored
+    receipt keeps the first such message. *)
 
 val retain_reaction :
   base_path:string ->

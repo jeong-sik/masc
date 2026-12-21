@@ -486,15 +486,38 @@ let thread_result_json ~body =
 
 let test_thread_control_messages_stay_private () =
   let body =
+    Printf.sprintf
+      {|{"ok":true,"messages":[
+        {"ts":"1700000000.000100","user":"U1","text":"<@U3> masc-link-%s",
+         "reactions":[{"name":"eyes","count":1,"users":["U4"]}]},
+        {"ts":"1700000001.000200","user":"U2","text":"here is masc-guest-%s for <@U5>"}
+      ],"has_more":true,"response_metadata":{"next_cursor":"next"}}|}
+      (String.make 32 'a') (String.make 32 'b')
+  in
+  let json = thread_result_json ~body in
+  check int "no visible rows" 0 (to_int (member "data_count" json));
+  check string "pagination preserved" "next" (to_string_j (member "next_cursor" json));
+  match Rest.parse_conversations_replies_response ~status:200 ~body with
+  | Error error -> failf "page: %a" Rest.pp_error error
+  | Ok page ->
+    let team_of ~user_id:_ = fail "control traffic must not trigger account lookups" in
+    check (list string) "no authors, mentions or reactors" [] (TR.observed_user_ids page);
+    check bool "no writers" true (TR.page_writers ~team_of page = []);
+    check bool "no lookups" true ((TR.with_writer_teams ~team_of page).messages = []);
+    let channel =
+      `Assoc (TR.channel_result_fields ~channel_id:"C123" ~writer ~channel:(fun ~channel_id:_ -> None) page)
+    in
+    check bool "channel reads also omit both rows" true (to_list (member "data" channel) = [])
+
+let test_thread_keeps_ordinary_prefixes () =
+  let body =
     {|{"ok":true,"messages":[
-      {"ts":"1700000000.000100","user":"U1","text":"masc-link-expired"},
-      {"ts":"1700000001.000200","user":"U2","text":" masc-guest-spent "},
-      {"ts":"1700000002.000300","user":"U1","text":"hello"}
+      {"ts":"1700000000.000100","user":"U1","text":"masc-link-flow"},
+      {"ts":"1700000001.000200","user":"U2","text":"masc-guest-walk"}
     ],"has_more":false}|}
   in
   let json = thread_result_json ~body in
-  check int "count" 1 (to_int (member "data_count" json));
-  check (list string) "only conversation" [ "hello" ]
+  check (list string) "ordinary text survives" [ "masc-link-flow"; "masc-guest-walk" ]
     (List.map (fun row -> to_string_j (member "text" row)) (to_list (member "data" json)))
 
 let test_thread_result_keeps_authors_and_cursor () =
@@ -916,6 +939,8 @@ let () =
             test_thread_result_keeps_authors_and_cursor;
           test_case "control messages stay private on history reads" `Quick
             test_thread_control_messages_stay_private;
+          test_case "prefixes alone remain ordinary conversation" `Quick
+            test_thread_keeps_ordinary_prefixes;
           test_case "a message lists its files and reactions" `Quick
             test_thread_result_lists_files_and_reactions;
           test_case "the last page has a null cursor" `Quick

@@ -39,8 +39,9 @@ val issue
   -> engine_name:Authz_types.Engine_name.t
   -> string
 
-(** Identifies the explicit invitation syntax. Also reserve expired,
-    already spent and wrong-Keeper codes so none reaches a conversation. *)
+(** Detect a full invitation anywhere in a message, including expired,
+    already spent and wrong-Keeper codes. A prefix alone is ordinary text.
+    Only a whole-message match may redeem an invitation. *)
 val is_invitation : string -> bool
 
 (** [redeem store ~now ~engine_name text] ends the live code [text] of the

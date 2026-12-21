@@ -85,11 +85,36 @@ val sweep_stale_durable_locks : base_path:string -> stale_lock_sweep_report
     [antigravity-*.prepare.lock], [board_attention_candidates/*.jsonl.lock],
     [board_attention_partitions/*.jsonl.lock],
     [artifact_drafts/*.json.lock], [traces/*.checkpoint.lock],
-    [locks/agents/*.fence], and [locks/runs/<id>] (removing unheld orphan
-    [.fence]/[.lock] files and empty orphan directories when [runs/<id>] is
-    absent) using {!File_lock_eio.unlink_if_unheld}. Never unlinks a held lock
-    or a lock whose target, companion lease record, or declared Keeper still
-    exists. *)
+    [verifications/*.json.lock], [locks/agents/*.fence], and [locks/runs/<id>]
+    (removing unheld orphan [.fence]/[.lock] files and empty orphan
+    directories when [runs/<id>] is absent) using
+    {!File_lock_eio.unlink_if_unheld}. Never unlinks a held lock or a lock
+    whose target, companion lease record, or declared Keeper still exists. *)
+
+type stale_current_task_sweep_report =
+  { removed_legacy_root : bool
+  ; removed_stale_pointers : int
+  ; kept_active_pointers : int
+  ; skipped_backlog_unavailable : bool
+  ; failed : int
+  }
+
+val sweep_stale_current_tasks : base_path:string -> stale_current_task_sweep_report
+(** Remove the retired [<base_path>/.masc/current_task] regular file if owned
+    by the effective UID, and remove
+    [<base_path>/.masc/current_tasks/<64-hex>] regular pointer files owned by
+    the effective UID whose trimmed task ID is empty or not active
+    ([Todo | Claimed | InProgress | AwaitingVerification]) in the primary
+    [<base_path>/.masc/tasks/backlog.json]. Captures candidate pointer
+    identities before reading the backlog so pointers created afterward are
+    never unlinked, serializes each unlink (including the legacy root file)
+    under {!Task.Planning_eio.with_pointer_lock}, and re-verifies regular-file
+    identity ([dev], [ino], [size], [mtime], [ctime]), content, and backlog
+    state immediately before unlinking. Fails closed without unlinking on
+    identity changes, non-regular or unowned entries, or when the primary
+    backlog is absent, non-regular, unowned, unreadable, or undecodable
+    ([skipped_backlog_unavailable = true]). Never follows symlinks and never
+    consults recovery snapshots. *)
 
 type temp_orphan_sweep_report =
   { removed_files : int
@@ -114,8 +139,9 @@ val sweep_stale_temp_orphans :
 
 val startup_sweep_orphan_hygiene : Mcp_server.server_state -> unit
 (** Run boot-time orphan hygiene (atomic staging orphans, stale durable locks,
-    settled shutdown-operation directories, settled verifier execution trees,
-    and dead/aged temp artifacts) off the main Eio domain. *)
+    stale current-task pointers, settled shutdown-operation directories,
+    settled verifier execution trees, and dead/aged temp artifacts) off the
+    main Eio domain. *)
 
 val declared_keeper_names :
   keepers_dir:string -> (string list, string) result

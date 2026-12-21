@@ -926,6 +926,650 @@ let test_sweep_stale_durable_locks_agents_and_runs () =
   Alcotest.(check bool) "held run lock dir kept" true (Sys.file_exists held_run_lock_dir);
   Alcotest.(check bool) "symlink run lock dir untouched" true (Sys.file_exists outside_fence)
 
+let test_sweep_stale_durable_locks_verifications () =
+  let base_path = fresh_dir "masc_stale_verif_locks" in
+  let masc_root = Common.masc_dir_from_base_path ~base_path in
+  let verif_dir =
+    Filename.concat masc_root Workspace_verification_store.verifications_dirname
+  in
+  Fs_compat.mkdir_p verif_dir;
+  let dead_lock = Filename.concat verif_dir "gone.json.lock" in
+  let live_target = Filename.concat verif_dir "live.json" in
+  let live_lock = Filename.concat verif_dir "live.json.lock" in
+  let held_lock = Filename.concat verif_dir "held.json.lock" in
+  let empty_stem_lock = Filename.concat verif_dir ".json.lock" in
+  Fs_compat.save_file dead_lock "";
+  Fs_compat.save_file live_target "{}";
+  Fs_compat.save_file live_lock "";
+  Fs_compat.save_file held_lock "";
+  Fs_compat.save_file empty_stem_lock "";
+  let report =
+    match
+      File_lock_eio.with_durable_lock ~lock_path:held_lock (fun () ->
+        SM.sweep_stale_durable_locks ~base_path)
+    with
+    | Ok r -> r
+    | Error err -> Alcotest.fail (File_lock_eio.durable_lock_error_to_string err)
+  in
+  Alcotest.(check int) "1 unheld target-absent verification lock removed" 1 report.removed;
+  Alcotest.(check int) "1 held verification lock kept" 1 report.kept_held;
+  Alcotest.(check int) "1 target-present verification lock kept" 1 report.kept_target_present;
+  Alcotest.(check int) "0 lock cleanup failures" 0 report.failed;
+  Alcotest.(check bool) "dead verification lock removed" false (Sys.file_exists dead_lock);
+  Alcotest.(check bool) "live verification lock kept" true (Sys.file_exists live_lock);
+  Alcotest.(check bool) "held verification lock kept" true (Sys.file_exists held_lock);
+  Alcotest.(check bool) "empty-stem .json.lock ignored" true (Sys.file_exists empty_stem_lock)
+
+let make_task_fixture ~id ~status : Masc_domain.task =
+  { id
+  ; title = id
+  ; description = id
+  ; task_status = status
+  ; priority = 3
+  ; files = []
+  ; created_at = "2026-01-01T00:00:00Z"
+  ; created_by = None
+  ; predecessor_task_id = None
+  ; contract = None
+  ; execution_links = Masc_domain.no_execution_links
+  ; handoff_context = None
+  ; cycle_count = 0
+  ; flaw_rejections = []
+  }
+
+let save_backlog_fixture ~masc_root tasks =
+  let tasks_dir =
+    Filename.concat masc_root Workspace_utils_paths_backend.tasks_dirname
+  in
+  Fs_compat.mkdir_p tasks_dir;
+  let backlog : Masc_domain.backlog =
+    { tasks
+    ; patchbay_task_inputs = Masc_domain.empty_patchbay_task_inputs
+    ; pending_completion_rejections = []
+    ; delivered_completion_rejections = []
+    ; pending_completion_approvals = []
+    ; task_deletion_receipts = []
+    ; task_creation_receipts = []
+    ; last_updated = "2026-01-01T00:00:00Z"
+    ; version = 1
+    }
+  in
+  Fs_compat.save_file
+    (Filename.concat tasks_dir "backlog.json")
+    (Yojson.Safe.to_string (Masc_domain.backlog_to_yojson backlog))
+
+let test_sweep_stale_current_tasks_fail_closed_and_terminal_cleanup () =
+  let base_path = fresh_dir "masc_current_tasks_sweep" in
+  let outside = fresh_dir "masc_current_tasks_outside" in
+  let masc_root = Common.masc_dir_from_base_path ~base_path in
+  let ct_dir = Filename.concat masc_root Common.current_tasks_dirname in
+  let tasks_dir = Filename.concat masc_root Workspace_utils_paths_backend.tasks_dirname in
+  Fs_compat.mkdir_p ct_dir;
+  Fs_compat.mkdir_p tasks_dir;
+  let legacy_root = Filename.concat masc_root "current_task" in
+  Fs_compat.save_file legacy_root "task-legacy\n";
+  let ptr hex = Filename.concat ct_dir (String.make 64 hex) in
+  let p_todo = ptr '1' in
+  let p_claimed = ptr '2' in
+  let p_in_progress = ptr '3' in
+  let p_awaiting = ptr '4' in
+  let p_done = ptr '5' in
+  let p_cancelled = ptr '6' in
+  let p_unknown = ptr '7' in
+  let p_blank = ptr '8' in
+  let p_symlink = ptr '9' in
+  let p_non_hex = Filename.concat ct_dir "notes.txt" in
+  let outside_target = Filename.concat outside "sentinel" in
+  Fs_compat.save_file outside_target "keep";
+  Fs_compat.save_file p_todo "task-todo\n";
+  Fs_compat.save_file p_claimed "task-claimed\n";
+  Fs_compat.save_file p_in_progress "task-in-progress\n";
+  Fs_compat.save_file p_awaiting "task-awaiting\n";
+  Fs_compat.save_file p_done "task-done\n";
+  Fs_compat.save_file p_cancelled "task-cancelled\n";
+  Fs_compat.save_file p_unknown "task-unknown\n";
+  Fs_compat.save_file p_blank "   \n";
+  Fs_compat.save_file p_non_hex "task-done\n";
+  Unix.symlink outside_target p_symlink;
+  (* Missing primary backlog fails closed while still removing retired legacy root file. *)
+  let missing_report = SM.sweep_stale_current_tasks ~base_path in
+  Alcotest.(check bool) "legacy root file removed" true missing_report.removed_legacy_root;
+  Alcotest.(check bool) "missing backlog skips pointer sweep" true
+    missing_report.skipped_backlog_unavailable;
+  Alcotest.(check int) "no pointer removed when backlog missing" 0
+    missing_report.removed_stale_pointers;
+  Alcotest.(check int) "no failures on missing backlog" 0 missing_report.failed;
+  Alcotest.(check bool) "legacy root gone" false (Sys.file_exists legacy_root);
+  Alcotest.(check bool) "done pointer preserved when backlog missing" true (Sys.file_exists p_done);
+  (* Corrupt primary backlog fails closed. *)
+  Fs_compat.save_file (Filename.concat tasks_dir "backlog.json") "{invalid";
+  let corrupt_report = SM.sweep_stale_current_tasks ~base_path in
+  Alcotest.(check bool) "legacy root already absent" false corrupt_report.removed_legacy_root;
+  Alcotest.(check bool) "corrupt backlog skips pointer sweep" true
+    corrupt_report.skipped_backlog_unavailable;
+  Alcotest.(check int) "no pointer removed when backlog corrupt" 0
+    corrupt_report.removed_stale_pointers;
+  Alcotest.(check bool) "done pointer preserved when backlog corrupt" true (Sys.file_exists p_done);
+  (* Valid primary backlog keeps active pointers and removes terminal/unknown/blank ones. *)
+  save_backlog_fixture ~masc_root
+    [ make_task_fixture ~id:"task-todo" ~status:Masc_domain.Todo
+    ; make_task_fixture ~id:"task-claimed"
+        ~status:(Masc_domain.Claimed { assignee = "k1"; claimed_at = "2026-01-01T00:00:00Z" })
+    ; make_task_fixture ~id:"task-in-progress"
+        ~status:(Masc_domain.InProgress { assignee = "k1"; started_at = "2026-01-01T00:00:00Z" })
+    ; make_task_fixture ~id:"task-awaiting"
+        ~status:
+          (Masc_domain.AwaitingVerification
+             { assignee = "k1"
+             ; started_at = "2026-01-01T00:00:00Z"
+             ; submitted_at = "2026-01-01T00:01:00Z"
+             ; verification_id = "verif-1"
+             })
+    ; make_task_fixture ~id:"task-done"
+        ~status:
+          (Masc_domain.Done
+             { assignee = "k1"; completed_at = "2026-01-01T00:02:00Z"; notes = None })
+    ; make_task_fixture ~id:"task-cancelled"
+        ~status:
+          (Masc_domain.Cancelled
+             { cancelled_by = "k1"; cancelled_at = "2026-01-01T00:02:00Z"; reason = None })
+    ];
+  let report = SM.sweep_stale_current_tasks ~base_path in
+  Alcotest.(check bool) "backlog available" false report.skipped_backlog_unavailable;
+  Alcotest.(check int) "4 active pointers kept" 4 report.kept_active_pointers;
+  Alcotest.(check int) "4 stale pointers removed" 4 report.removed_stale_pointers;
+  Alcotest.(check int) "0 failures" 0 report.failed;
+  List.iter
+    (fun path -> Alcotest.(check bool) ("kept: " ^ path) true (Sys.file_exists path))
+    [ p_todo; p_claimed; p_in_progress; p_awaiting; p_non_hex; p_symlink; outside_target ];
+  List.iter
+    (fun path -> Alcotest.(check bool) ("removed: " ^ path) false (Sys.file_exists path))
+    [ p_done; p_cancelled; p_unknown; p_blank ]
+
+let save_backlog_atomic_result ~masc_root tasks =
+  let tasks_dir =
+    Filename.concat masc_root Workspace_utils_paths_backend.tasks_dirname
+  in
+  Fs_compat.mkdir_p tasks_dir;
+  let backlog : Masc_domain.backlog =
+    { tasks
+    ; patchbay_task_inputs = Masc_domain.empty_patchbay_task_inputs
+    ; pending_completion_rejections = []
+    ; delivered_completion_rejections = []
+    ; pending_completion_approvals = []
+    ; task_deletion_receipts = []
+    ; task_creation_receipts = []
+    ; last_updated = "2026-01-01T00:00:00Z"
+    ; version = 1
+    }
+  in
+  Fs_compat.save_file_atomic_strict
+    (Filename.concat tasks_dir "backlog.json")
+    (Yojson.Safe.to_string (Masc_domain.backlog_to_yojson backlog))
+
+let test_sweep_stale_current_tasks_preserves_concurrent_set_current_task () =
+  let base_path = fresh_dir "masc_current_tasks_concurrent" in
+  let config = Masc.Workspace.default_config base_path in
+  let masc_root = Common.masc_dir_from_base_path ~base_path in
+  let ct_dir = Filename.concat masc_root Common.current_tasks_dirname in
+  Fs_compat.mkdir_p ct_dir;
+  let done_task =
+    make_task_fixture ~id:"task-done-0"
+      ~status:
+        (Masc_domain.Done
+           { assignee = "concurrent-claimer"
+           ; completed_at = "2026-01-01T00:00:00Z"
+           ; notes = None
+           })
+  in
+  let fresh_task =
+    make_task_fixture ~id:"task-fresh-1"
+      ~status:
+        (Masc_domain.Claimed
+           { assignee = "concurrent-claimer"; claimed_at = "2026-01-01T00:01:00Z" })
+  in
+  (match save_backlog_atomic_result ~masc_root [ done_task ] with
+   | Ok () -> ()
+   | Error msg -> Alcotest.fail ("failed to seed backlog.json: " ^ msg));
+  (match
+     Masc.Task.Planning_eio.set_current_task
+       config ~agent_name:"concurrent-claimer" ~task_id:"task-done-0"
+   with
+   | Ok () -> ()
+   | Error msg -> Alcotest.fail ("failed to seed initial pointer: " ^ msg));
+  let stale_paths =
+    List.init 30 (fun i -> Filename.concat ct_dir (Printf.sprintf "dead%060x" i))
+  in
+  let seed_stale_pointers () =
+    List.iter (fun path -> Fs_compat.save_file path "task-done-0\n") stale_paths
+  in
+  seed_stale_pointers ();
+  let stop = Atomic.make false in
+  let claim_succeeded = Atomic.make false in
+  let writer_error = Atomic.make None in
+  let writer =
+    Thread.create
+      (fun () ->
+         try
+           let rec loop () =
+             match save_backlog_atomic_result ~masc_root [ done_task; fresh_task ] with
+             | Error msg -> Atomic.set writer_error (Some msg)
+             | Ok () ->
+               (match
+                  Masc.Task.Planning_eio.set_current_task
+                    config ~agent_name:"concurrent-claimer" ~task_id:"task-fresh-1"
+                with
+                | Error msg -> Atomic.set writer_error (Some msg)
+                | Ok () ->
+                  Atomic.set claim_succeeded true;
+                  if not (Atomic.get stop)
+                  then (
+                    Unix.sleepf 0.001;
+                    loop ()))
+           in
+           loop ()
+         with
+         | Eio.Cancel.Cancelled _ as exn -> raise exn
+         | exn -> Atomic.set writer_error (Some (Printexc.to_string exn)))
+      ()
+  in
+  let sweep_failure =
+    let rec run_sweeps iter =
+      if iter > 15
+      then None
+      else (
+        seed_stale_pointers ();
+        let saw_claim_before_sweep = Atomic.get claim_succeeded in
+        let report = SM.sweep_stale_current_tasks ~base_path in
+        if report.skipped_backlog_unavailable
+        then Some "unexpected skipped_backlog_unavailable during concurrent sweep"
+        else if report.failed <> 0
+        then Some (Printf.sprintf "unexpected sweep failures: %d" report.failed)
+        else if saw_claim_before_sweep
+        then (
+          match
+            Masc.Task.Planning_eio.get_current_task
+              config ~agent_name:"concurrent-claimer"
+          with
+          | Some "task-fresh-1" -> run_sweeps (iter + 1)
+          | Some other ->
+            Some ("concurrent pointer overwritten with unexpected value: " ^ other)
+          | None ->
+            Some "concurrent sweep wiped fresh current_task pointer to None")
+        else run_sweeps (iter + 1))
+    in
+    try run_sweeps 1 with
+    | Eio.Cancel.Cancelled _ as exn ->
+      Atomic.set stop true;
+      Thread.join writer;
+      raise exn
+    | exn -> Some (Printexc.to_string exn)
+  in
+  Atomic.set stop true;
+  Thread.join writer;
+  (match Atomic.get writer_error with
+   | None -> ()
+   | Some msg -> Alcotest.fail ("concurrent writer failed: " ^ msg));
+  (match sweep_failure with
+   | None -> ()
+   | Some msg -> Alcotest.fail msg);
+  Alcotest.(check bool) "writer completed at least one claim" true (Atomic.get claim_succeeded);
+  Alcotest.(check (option string))
+    "concurrent claim pointer preserved after sweep"
+    (Some "task-fresh-1")
+    (Masc.Task.Planning_eio.get_current_task config ~agent_name:"concurrent-claimer")
+
+let test_sweep_stale_current_tasks_handles_concurrent_atomic_backlog_replace () =
+  let base_path = fresh_dir "masc_current_tasks_atomic_backlog" in
+  let masc_root = Common.masc_dir_from_base_path ~base_path in
+  let ct_dir = Filename.concat masc_root Common.current_tasks_dirname in
+  Fs_compat.mkdir_p ct_dir;
+  let done_task =
+    make_task_fixture ~id:"task-done-0"
+      ~status:
+        (Masc_domain.Done
+           { assignee = "atomic-writer"
+           ; completed_at = "2026-01-01T00:00:00Z"
+           ; notes = None
+           })
+  in
+  let active_task =
+    make_task_fixture ~id:"task-active-1"
+      ~status:
+        (Masc_domain.Claimed
+           { assignee = "atomic-writer"; claimed_at = "2026-01-01T00:01:00Z" })
+  in
+  let tasks = [ done_task; active_task ] in
+  (match save_backlog_atomic_result ~masc_root tasks with
+   | Ok () -> ()
+   | Error msg -> Alcotest.fail ("failed to seed backlog.json: " ^ msg));
+  let stale_paths =
+    List.init 10 (fun i -> Filename.concat ct_dir (Printf.sprintf "cafe%060x" i))
+  in
+  let seed_stale_pointers () =
+    List.iter (fun path -> Fs_compat.save_file path "task-done-0\n") stale_paths
+  in
+  seed_stale_pointers ();
+  let stop = Atomic.make false in
+  let writes_completed = Atomic.make 0 in
+  let writer_error = Atomic.make None in
+  let writer =
+    Thread.create
+      (fun () ->
+         try
+           let rec loop () =
+             match save_backlog_atomic_result ~masc_root tasks with
+             | Error msg -> Atomic.set writer_error (Some msg)
+             | Ok () ->
+               ignore (Atomic.fetch_and_add writes_completed 1);
+               if not (Atomic.get stop)
+               then (
+                 Thread.yield ();
+                 loop ())
+           in
+           loop ()
+         with
+         | Eio.Cancel.Cancelled _ as exn -> raise exn
+         | exn -> Atomic.set writer_error (Some (Printexc.to_string exn)))
+      ()
+  in
+  let sweep_failure =
+    Fun.protect
+      ~finally:(fun () ->
+        Atomic.set stop true;
+        Thread.join writer)
+      (fun () ->
+         let rec run_sweeps iter =
+           if iter > 25
+           then None
+           else (
+             seed_stale_pointers ();
+             let report = SM.sweep_stale_current_tasks ~base_path in
+             if report.skipped_backlog_unavailable
+             then
+               Some
+                 "unexpected skipped_backlog_unavailable during concurrent \
+                  atomic backlog replace"
+             else if report.failed <> 0
+             then Some (Printf.sprintf "unexpected sweep failures: %d" report.failed)
+             else run_sweeps (iter + 1))
+         in
+         try run_sweeps 1 with
+         | Eio.Cancel.Cancelled _ as exn -> raise exn
+         | exn -> Some (Printexc.to_string exn))
+  in
+  (match Atomic.get writer_error with
+   | None -> ()
+   | Some msg -> Alcotest.fail ("concurrent atomic backlog writer failed: " ^ msg));
+  (match sweep_failure with
+   | None -> ()
+   | Some msg -> Alcotest.fail msg);
+  Alcotest.(check bool)
+    "writer completed at least one atomic backlog rewrite"
+    true
+    (Atomic.get writes_completed > 0)
+
+let test_sweep_stale_current_tasks_aborts_on_mid_sweep_change () =
+  (* Part A: [with_pointer_lock] serializes a concurrent [set_current_task]
+     updating a Done pointer after [backlog.json] transitions to Claimed. *)
+  let base_a = fresh_dir "masc_current_tasks_lock_serial" in
+  let config_a = Masc.Workspace.default_config base_a in
+  let masc_a = Common.masc_dir_from_base_path ~base_path:base_a in
+  let done_a =
+    make_task_fixture ~id:"task-transition"
+      ~status:
+        (Masc_domain.Done
+           { assignee = "transition-agent"
+           ; completed_at = "2026-01-01T00:00:00Z"
+           ; notes = None
+           })
+  in
+  let claimed_a =
+    make_task_fixture ~id:"task-transition"
+      ~status:
+        (Masc_domain.Claimed
+           { assignee = "transition-agent"; claimed_at = "2026-01-01T00:01:00Z" })
+  in
+  (match save_backlog_atomic_result ~masc_root:masc_a [ done_a ] with
+   | Ok () -> ()
+   | Error msg -> Alcotest.fail ("part A backlog seed failed: " ^ msg));
+  (match
+     Masc.Task.Planning_eio.set_current_task
+       config_a ~agent_name:"transition-agent" ~task_id:"task-transition"
+   with
+   | Ok () -> ()
+   | Error msg -> Alcotest.fail ("part A pointer seed failed: " ^ msg));
+  let ptr_a =
+    Masc.Task.Planning_eio.current_task_file config_a ~agent_name:"transition-agent"
+  in
+  let stat_a_before = Unix.lstat ptr_a in
+  let mu_a = Stdlib.Mutex.create () in
+  let cond_a = Stdlib.Condition.create () in
+  let backlog_updated = ref false in
+  let worker_a_finished = Atomic.make false in
+  let worker_a_error = Atomic.make None in
+  let worker_a = ref None in
+  let saw_blocked_during_lock = ref false in
+  let saw_same_inode_during_lock = ref false in
+  Masc.Task.Planning_eio.with_pointer_lock ptr_a (fun () ->
+    let th =
+      Thread.create
+        (fun () ->
+           try
+             match save_backlog_atomic_result ~masc_root:masc_a [ claimed_a ] with
+             | Error msg -> Atomic.set worker_a_error (Some msg)
+             | Ok () ->
+               Stdlib.Mutex.lock mu_a;
+               backlog_updated := true;
+               Stdlib.Condition.signal cond_a;
+               Stdlib.Mutex.unlock mu_a;
+               (match
+                  Masc.Task.Planning_eio.set_current_task
+                    config_a ~agent_name:"transition-agent" ~task_id:"task-transition"
+                with
+                | Ok () -> ()
+                | Error msg -> Atomic.set worker_a_error (Some msg));
+               Atomic.set worker_a_finished true
+           with
+           | Eio.Cancel.Cancelled _ as exn -> raise exn
+           | exn -> Atomic.set worker_a_error (Some (Printexc.to_string exn)))
+        ()
+    in
+    worker_a := Some th;
+    Stdlib.Mutex.lock mu_a;
+    Fun.protect
+      ~finally:(fun () -> Stdlib.Mutex.unlock mu_a)
+      (fun () ->
+         while not !backlog_updated do
+           Stdlib.Condition.wait cond_a mu_a
+         done);
+    Unix.sleepf 0.02;
+    saw_blocked_during_lock := not (Atomic.get worker_a_finished);
+    let stat_a_during = Unix.lstat ptr_a in
+    saw_same_inode_during_lock :=
+      stat_a_during.Unix.st_dev = stat_a_before.Unix.st_dev
+      && stat_a_during.Unix.st_ino = stat_a_before.Unix.st_ino);
+  (match !worker_a with
+   | None -> Alcotest.fail "part A worker thread was not created"
+   | Some th -> Thread.join th);
+  (match Atomic.get worker_a_error with
+   | None -> ()
+   | Some msg -> Alcotest.fail ("part A worker failed: " ^ msg));
+  Alcotest.(check bool) "set_current_task blocked while pointer lock held" true
+    !saw_blocked_during_lock;
+  Alcotest.(check bool) "pointer inode unchanged while pointer lock held" true
+    !saw_same_inode_during_lock;
+  Alcotest.(check bool) "set_current_task completed after lock release" true
+    (Atomic.get worker_a_finished);
+  let stat_a_after = Unix.lstat ptr_a in
+  Alcotest.(check bool) "atomic replacement changed pointer identity" true
+    (stat_a_after.Unix.st_dev <> stat_a_before.Unix.st_dev
+     || stat_a_after.Unix.st_ino <> stat_a_before.Unix.st_ino);
+  let report_a = SM.sweep_stale_current_tasks ~base_path:base_a in
+  Alcotest.(check bool) "part A backlog available" false report_a.skipped_backlog_unavailable;
+  Alcotest.(check int) "part A active pointer kept" 1 report_a.kept_active_pointers;
+  Alcotest.(check int) "part A zero stale removed" 0 report_a.removed_stale_pointers;
+  Alcotest.(check int) "part A zero failures" 0 report_a.failed;
+  Alcotest.(check (option string))
+    "part A pointer preserved"
+    (Some "task-transition")
+    (Masc.Task.Planning_eio.get_current_task config_a ~agent_name:"transition-agent");
+  (* Part B: sweep snapshots a Done pointer, blocks on [with_pointer_lock],
+     then observes atomic inode replacement and Claimed transition upon lock
+     release and preserves the pointer without unlinking. *)
+  let base_b = fresh_dir "masc_current_tasks_mid_sweep_replace" in
+  let config_b = Masc.Workspace.default_config base_b in
+  let masc_b = Common.masc_dir_from_base_path ~base_path:base_b in
+  let done_b =
+    make_task_fixture ~id:"task-mid-sweep"
+      ~status:
+        (Masc_domain.Done
+           { assignee = "mid-sweep-agent"
+           ; completed_at = "2026-01-01T00:00:00Z"
+           ; notes = None
+           })
+  in
+  let claimed_b =
+    make_task_fixture ~id:"task-mid-sweep"
+      ~status:
+        (Masc_domain.Claimed
+           { assignee = "mid-sweep-agent"; claimed_at = "2026-01-01T00:01:00Z" })
+  in
+  (match save_backlog_atomic_result ~masc_root:masc_b [ done_b ] with
+   | Ok () -> ()
+   | Error msg -> Alcotest.fail ("part B backlog seed failed: " ^ msg));
+  (match
+     Masc.Task.Planning_eio.set_current_task
+       config_b ~agent_name:"mid-sweep-agent" ~task_id:"task-mid-sweep"
+   with
+   | Ok () -> ()
+   | Error msg -> Alcotest.fail ("part B pointer seed failed: " ^ msg));
+  let ptr_b =
+    Masc.Task.Planning_eio.current_task_file config_b ~agent_name:"mid-sweep-agent"
+  in
+  let stat_b_before = Unix.lstat ptr_b in
+  let sweep_b_finished = Atomic.make false in
+  let sweep_b_outcome = Atomic.make None in
+  let sweep_b = ref None in
+  let saw_sweep_b_blocked = ref false in
+  let replace_b_error = ref None in
+  Masc.Task.Planning_eio.with_pointer_lock ptr_b (fun () ->
+    let th =
+      Thread.create
+        (fun () ->
+           let outcome =
+             try Ok (SM.sweep_stale_current_tasks ~base_path:base_b) with
+             | Eio.Cancel.Cancelled _ as exn -> raise exn
+             | exn -> Error (Printexc.to_string exn)
+           in
+           Atomic.set sweep_b_outcome (Some outcome);
+           Atomic.set sweep_b_finished true)
+        ()
+    in
+    sweep_b := Some th;
+    Unix.sleepf 0.05;
+    saw_sweep_b_blocked := not (Atomic.get sweep_b_finished);
+    match save_backlog_atomic_result ~masc_root:masc_b [ claimed_b ] with
+    | Error msg -> replace_b_error := Some msg
+    | Ok () ->
+      (match Fs_compat.save_file_atomic_strict ptr_b "task-mid-sweep" with
+       | Ok () -> ()
+       | Error msg -> replace_b_error := Some msg));
+  (match !sweep_b with
+   | None -> Alcotest.fail "part B sweep thread was not created"
+   | Some th -> Thread.join th);
+  (match !replace_b_error with
+   | None -> ()
+   | Some msg -> Alcotest.fail ("part B mid-sweep replacement failed: " ^ msg));
+  Alcotest.(check bool) "part B sweep waited on pointer lock" true !saw_sweep_b_blocked;
+  let stat_b_after = Unix.lstat ptr_b in
+  Alcotest.(check bool) "part B pointer inode replaced mid-sweep" true
+    (stat_b_after.Unix.st_dev <> stat_b_before.Unix.st_dev
+     || stat_b_after.Unix.st_ino <> stat_b_before.Unix.st_ino);
+  (match Atomic.get sweep_b_outcome with
+   | None -> Alcotest.fail "part B sweep did not record an outcome"
+   | Some (Error msg) -> Alcotest.fail ("part B sweep raised: " ^ msg)
+   | Some (Ok report_b) ->
+     Alcotest.(check bool) "part B backlog available" false report_b.skipped_backlog_unavailable;
+     Alcotest.(check int) "part B replaced pointer kept" 1 report_b.kept_active_pointers;
+     Alcotest.(check int) "part B zero stale removed" 0 report_b.removed_stale_pointers;
+     Alcotest.(check int) "part B zero failures" 0 report_b.failed);
+  Alcotest.(check (option string))
+    "part B pointer preserved"
+    (Some "task-mid-sweep")
+    (Masc.Task.Planning_eio.get_current_task config_b ~agent_name:"mid-sweep-agent");
+  (* Part C: backlog becomes corrupt while sweep waits on [with_pointer_lock];
+     locked backlog re-read fails closed without unlinking the pointer. *)
+  let base_c = fresh_dir "masc_current_tasks_mid_sweep_backlog_corrupt" in
+  let config_c = Masc.Workspace.default_config base_c in
+  let masc_c = Common.masc_dir_from_base_path ~base_path:base_c in
+  let done_c =
+    make_task_fixture ~id:"task-stale-done"
+      ~status:
+        (Masc_domain.Done
+           { assignee = "stale-agent"
+           ; completed_at = "2026-01-01T00:00:00Z"
+           ; notes = None
+           })
+  in
+  (match save_backlog_atomic_result ~masc_root:masc_c [ done_c ] with
+   | Ok () -> ()
+   | Error msg -> Alcotest.fail ("part C backlog seed failed: " ^ msg));
+  (match
+     Masc.Task.Planning_eio.set_current_task
+       config_c ~agent_name:"stale-agent" ~task_id:"task-stale-done"
+   with
+   | Ok () -> ()
+   | Error msg -> Alcotest.fail ("part C pointer seed failed: " ^ msg));
+  let ptr_c =
+    Masc.Task.Planning_eio.current_task_file config_c ~agent_name:"stale-agent"
+  in
+  let backlog_c =
+    Filename.concat
+      (Filename.concat masc_c Workspace_utils_paths_backend.tasks_dirname)
+      "backlog.json"
+  in
+  let sweep_c_finished = Atomic.make false in
+  let sweep_c_outcome = Atomic.make None in
+  let sweep_c = ref None in
+  let corrupt_c_error = ref None in
+  Masc.Task.Planning_eio.with_pointer_lock ptr_c (fun () ->
+    let th =
+      Thread.create
+        (fun () ->
+           let outcome =
+             try Ok (SM.sweep_stale_current_tasks ~base_path:base_c) with
+             | Eio.Cancel.Cancelled _ as exn -> raise exn
+             | exn -> Error (Printexc.to_string exn)
+           in
+           Atomic.set sweep_c_outcome (Some outcome);
+           Atomic.set sweep_c_finished true)
+        ()
+    in
+    sweep_c := Some th;
+    Unix.sleepf 0.05;
+    match Fs_compat.save_file_atomic_strict backlog_c "{corrupt" with
+    | Ok () -> ()
+    | Error msg -> corrupt_c_error := Some msg);
+  (match !sweep_c with
+   | None -> Alcotest.fail "part C sweep thread was not created"
+   | Some th -> Thread.join th);
+  (match !corrupt_c_error with
+   | None -> ()
+   | Some msg -> Alcotest.fail ("part C backlog corruption write failed: " ^ msg));
+  Alcotest.(check bool) "part C sweep finished after lock release" true
+    (Atomic.get sweep_c_finished);
+  (match Atomic.get sweep_c_outcome with
+   | None -> Alcotest.fail "part C sweep did not record an outcome"
+   | Some (Error msg) -> Alcotest.fail ("part C sweep raised: " ^ msg)
+   | Some (Ok report_c) ->
+     Alcotest.(check bool) "part C failed closed when backlog corrupted" true
+       report_c.skipped_backlog_unavailable;
+     Alcotest.(check int) "part C zero stale removed" 0 report_c.removed_stale_pointers;
+     Alcotest.(check int) "part C zero failures" 0 report_c.failed);
+  Alcotest.(check bool) "part C pointer preserved on backlog failure" true
+    (Sys.file_exists ptr_c)
+
 let test_sweep_stale_temp_orphans_pid_and_age_safety () =
   let temp_dir = fresh_dir "masc_temp_sweep" in
   let outside = fresh_dir "masc_temp_outside" in
@@ -1103,6 +1747,22 @@ let test_startup_sweep_orphan_hygiene_runs_in_systhread_without_eio_effects () =
        Fs_compat.mkdir_p traces_dir;
        let dead_trace_lock = Filename.concat traces_dir "dead-session.checkpoint.lock" in
        Fs_compat.save_file dead_trace_lock "";
+       (* 2b. Stale current-task legacy root and pointer *)
+       let legacy_current_task = Filename.concat masc_root "current_task" in
+       Fs_compat.save_file legacy_current_task "task-old\n";
+       let ct_dir = Filename.concat masc_root Common.current_tasks_dirname in
+       Fs_compat.mkdir_p ct_dir;
+       let active_ptr = Filename.concat ct_dir (String.make 64 '1') in
+       let stale_ptr = Filename.concat ct_dir (String.make 64 '2') in
+       Fs_compat.save_file active_ptr "task-active\n";
+       Fs_compat.save_file stale_ptr "task-done\n";
+       save_backlog_fixture ~masc_root
+         [ make_task_fixture ~id:"task-active" ~status:Masc_domain.Todo
+         ; make_task_fixture ~id:"task-done"
+             ~status:
+               (Masc_domain.Done
+                  { assignee = "k1"; completed_at = "2026-01-01T00:00:00Z"; notes = None })
+         ];
        (* 3. Shutdown operations: aged terminal + empty legacy dir + preserved blocked op *)
        let ops_root =
          Filename.concat
@@ -1213,6 +1873,9 @@ let test_startup_sweep_orphan_hygiene_runs_in_systhread_without_eio_effects () =
        Alcotest.(check bool) "phase 2: dead .prepare.lock removed" false (Sys.file_exists dead_agy_lock);
        Alcotest.(check bool) "phase 2: live .prepare.lock kept" true (Sys.file_exists live_agy_lock);
        Alcotest.(check bool) "phase 2: dead .checkpoint.lock removed" false (Sys.file_exists dead_trace_lock);
+       Alcotest.(check bool) "phase 2b: legacy current_task removed" false (Sys.file_exists legacy_current_task);
+       Alcotest.(check bool) "phase 2b: active current_tasks pointer kept" true (Sys.file_exists active_ptr);
+       Alcotest.(check bool) "phase 2b: stale current_tasks pointer removed" false (Sys.file_exists stale_ptr);
        Alcotest.(check bool) "phase 3: aged terminal shutdown op removed" false (Sys.file_exists settled_path);
        Alcotest.(check bool) "phase 3: settled shutdown owner dir removed" false
          (Sys.file_exists (Filename.dirname settled_path));
@@ -1247,6 +1910,18 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
   Fs_compat.mkdir_p traces_dir;
   let dead_trace_lock = Filename.concat traces_dir "raw-dead.checkpoint.lock" in
   Fs_compat.save_file dead_trace_lock "";
+  let legacy_current_task = Filename.concat masc_root "current_task" in
+  Fs_compat.save_file legacy_current_task "task-old\n";
+  let ct_dir = Filename.concat masc_root Common.current_tasks_dirname in
+  Fs_compat.mkdir_p ct_dir;
+  let stale_ptr = Filename.concat ct_dir (String.make 64 '3') in
+  Fs_compat.save_file stale_ptr "task-done\n";
+  save_backlog_fixture ~masc_root
+    [ make_task_fixture ~id:"task-done"
+        ~status:
+          (Masc_domain.Done
+             { assignee = "k1"; completed_at = "2026-01-01T00:00:00Z"; notes = None })
+    ];
   let ops_root =
     Filename.concat
       (Masc.Workspace.keepers_runtime_dir config)
@@ -1296,6 +1971,7 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
            try
              let atomic = SM.sweep_atomic_orphans ~base_path in
              let locks = SM.sweep_stale_durable_locks ~base_path in
+             let current_tasks = SM.sweep_stale_current_tasks ~base_path in
              let shutdown_res =
                Masc.Keeper_shutdown_store.prune_terminal_and_empty_dirs
                  ~now
@@ -1314,7 +1990,7 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
                  ~now
                  ()
              in
-             Ok (atomic, locks, shutdown_res, verifier_res, temp)
+             Ok (atomic, locks, current_tasks, shutdown_res, verifier_res, temp)
            with
            | Eio.Cancel.Cancelled _ as exn -> raise exn
            | exn -> Error (Printexc.to_string exn)
@@ -1327,11 +2003,16 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
   | None -> Alcotest.fail "raw OS systhread did not record an outcome"
   | Some (Error detail) ->
     Alcotest.fail ("orphan hygiene raised inside raw OS systhread: " ^ detail)
-  | Some (Ok (atomic, locks, shutdown_res, verifier_res, temp)) ->
+  | Some (Ok (atomic, locks, current_tasks, shutdown_res, verifier_res, temp)) ->
     Alcotest.(check int) "atomic stage deleted" 1 atomic.deleted;
     Alcotest.(check int) "0 atomic failures" 0 (List.length atomic.failures);
     Alcotest.(check int) "2 stale locks removed (.prepare.lock + .checkpoint.lock)" 2 locks.removed;
     Alcotest.(check int) "0 lock failures" 0 locks.failed;
+    Alcotest.(check bool) "legacy current_task removed" true current_tasks.removed_legacy_root;
+    Alcotest.(check int) "1 stale current_tasks pointer removed" 1 current_tasks.removed_stale_pointers;
+    Alcotest.(check int) "0 current_tasks failures" 0 current_tasks.failed;
+    Alcotest.(check bool) "legacy current_task gone" false (Sys.file_exists legacy_current_task);
+    Alcotest.(check bool) "stale current_tasks pointer gone" false (Sys.file_exists stale_ptr);
     (match shutdown_res with
      | Error err -> Alcotest.fail (Masc.Keeper_shutdown_store.error_to_string err)
      | Ok report ->
@@ -1366,6 +2047,16 @@ let () =
             test_sweep_stale_durable_locks_board_attention_partitions;
           Alcotest.test_case "stale durable locks prune orphan agent fences and run lock dirs" `Quick
             test_sweep_stale_durable_locks_agents_and_runs;
+          Alcotest.test_case "stale durable locks sweep orphan verification locks" `Quick
+            test_sweep_stale_durable_locks_verifications;
+          Alcotest.test_case "stale current_tasks sweep fails closed and removes terminal pointers" `Quick
+            test_sweep_stale_current_tasks_fail_closed_and_terminal_cleanup;
+          Alcotest.test_case "stale current_tasks sweep preserves concurrent Planning_eio.set_current_task writes" `Quick
+            test_sweep_stale_current_tasks_preserves_concurrent_set_current_task;
+          Alcotest.test_case "stale current_tasks sweep handles concurrent atomic backlog.json rewrites" `Quick
+            test_sweep_stale_current_tasks_handles_concurrent_atomic_backlog_replace;
+          Alcotest.test_case "stale current_tasks sweep aborts unlink when pointer or backlog changes mid-sweep" `Quick
+            test_sweep_stale_current_tasks_aborts_on_mid_sweep_change;
           Alcotest.test_case "stale temp orphans respect live pids, age barrier, and symlinks" `Quick
             test_sweep_stale_temp_orphans_pid_and_age_safety;
           Alcotest.test_case "startup_sweep_orphan_hygiene completes inside Systhread_host.run without Eio effects" `Quick

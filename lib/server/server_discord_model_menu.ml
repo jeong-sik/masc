@@ -13,11 +13,12 @@ type response =
   | Ordinary
   | Notice of string
   | Menu of { content : string; posted : string -> unit }
-  | Confirmed of { question : string; choice : Choice.t option }
+  | Confirmed of { question : string; question_message_id : string; choice : Choice.t option }
   | Ignore
 
 type prompt =
   { origin : origin
+  ; question_message_id : string
   ; created : float
   ; question : string
   ; options : Choice.t list
@@ -135,7 +136,7 @@ let stale = Notice "이 선택지는 사용할 수 없어요. 봇을 멘션하�
 let text_only = Notice "모델 선택은 글만 지원해요. 첨부가 있으면 일반 멘션으로 보내세요."
 let invalid = Notice "선택지에 표시된 번호를 사용해 원래 목록에 `/선택 번호`로 답장하세요."
 
-let ask t origin question =
+let ask t origin question_message_id question =
   let current = t.capture ~keeper_name:origin.keeper in
   let models = t.available ~keeper_name:origin.keeper in
   let content, options = menu_text ~question models in
@@ -146,7 +147,7 @@ let ask t origin question =
         t.pending <- others;
         Notice "현재 선택할 수 있는 모델이 없어요. 일반 멘션으로 질문할 수 있어요."
     | _ :: _ ->
-        let prompt = { origin; created = now; question; options; current; sent = None } in
+        let prompt = { origin; question_message_id; created = now; question; options; current; sent = None } in
         t.pending <- prompt :: List.take (cache_capacity - 1) others;
         let posted id =
           under_lock t (fun _ ->
@@ -192,7 +193,7 @@ let answer t origin reply_message args render =
         if options <> prompt.options || not (prompt.current ()) then consume prompt stale
         else
           let question = if prompt.question = "" then render extra else prompt.question in
-          consume prompt (Confirmed { question; choice })
+          consume prompt (Confirmed { question; question_message_id = prompt.question_message_id; choice })
 ;;
 
 let handle t ~origin ~author_is_user_message ~message_id ~reply_channel ~reply_author ~reply_message
@@ -211,7 +212,7 @@ let handle t ~origin ~author_is_user_message ~message_id ~reply_channel ~reply_a
   | (Ask _ | Select _)
     when not author_is_user_message || Option.is_none origin.bot || duplicate () -> Ignore
   | (Ask _ | Select _) when has_attachments -> text_only
-  | Ask args -> ask t origin (if args = "" then "" else render args)
+  | Ask args -> ask t origin message_id (if args = "" then "" else render args)
   | Select args ->
     (match reply_message with
      | Some id when reply_author = origin.bot && reply_channel = Some origin.channel ->

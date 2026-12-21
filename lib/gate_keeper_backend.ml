@@ -491,7 +491,8 @@ let accept_connector ~delivery =
   accept_connector_source ~model_choice:None ~delivery
 
 let accept_connector_with_model ~model_choice ~delivery =
-  accept_connector_source ~model_choice ~delivery:{ delivery with fork_candidate = None }
+  accept_connector_source ~model_choice:(Some model_choice)
+    ~delivery:{ delivery with fork_candidate = None }
 
 (* [Channel_gate.handle_inbound_with] records every dispatch outcome and
    duration through [Channel_gate_metrics.record_attempt]. TEL-OK: recording

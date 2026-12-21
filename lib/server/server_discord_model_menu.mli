@@ -15,7 +15,8 @@ type response =
   | Ordinary
   | Notice of string
   | Menu of { content : string; posted : string -> unit }
-  | Confirmed of { question : string; choice : Keeper_model_choice.t option }
+  | Confirmed of
+      { question : string; question_message_id : string; choice : Keeper_model_choice.t option }
   | Ignore
 
 val create :

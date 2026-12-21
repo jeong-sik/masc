@@ -801,7 +801,7 @@ let react_with_receipt ~channel_id ~message_id =
    said, and splitting them here would hide half of it. *)
 type model_routing =
   { menu : Model_menu.t
-  ; select : model_choice:Keeper_model_choice.t option ->
+  ; select : model_choice:Keeper_chat_operation_payload.discord_selection ->
       delivery:Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn
   }
 
@@ -951,8 +951,11 @@ let accept_message_create
             | Ignore -> None
             | Notice content -> local content ignore
             | Menu { content; posted } -> local content posted
-            | Confirmed { question; choice } ->
-              submit ~dispatch:(select ~model_choice:choice ~delivery)
+            | Confirmed { question; question_message_id; choice } ->
+              let model_choice : Keeper_chat_operation_payload.discord_selection =
+                { question_message_id; preferred = choice }
+              in
+              submit ~dispatch:(select ~model_choice ~delivery)
                 ~content:question ~text:question
     in
     match outcome with

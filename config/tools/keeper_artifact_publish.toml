@@ -69,10 +69,16 @@ type = "string"
 required = true
 description = """
 Complete Markdown or self-contained HTML source text, preserved exactly. The text itself, not a file path. \
-For HTML artifacts, prefer visual structuring matched to the subject: use @layer masc-foundation tokens and \
-semantic primitives (.masc-doc, .masc-hero, .masc-grid, .masc-split, .masc-kpi, .masc-badge, .masc-callout, \
-.masc-bar, .masc-timeline/.masc-step, .masc-kv, .masc-diagram), inline <svg viewBox> diagrams, and <details> \
-for drill-down evidence (see html-artifact-design skill). \
+For HTML artifacts, prefer visual structuring matched to the subject: declare <html lang="ko" data-masc-foundation="on">, \
+use @layer masc-foundation tokens and semantic primitives (.masc-doc, .masc-hero, .masc-grid, .masc-split, .masc-kpi, \
+.masc-badge, .masc-callout, .masc-bar, .masc-timeline/.masc-step, .masc-kv, .masc-diagram, .masc-code-block/.masc-code-head/.masc-code-lang), \
+inline <svg viewBox> diagrams, and <details> for drill-down evidence (see html-artifact-design skill). \
+For theme-safe inline SVG legibility, never omit fill on <text>/<tspan> when <svg> has no fill, never place fill="none" on the root <svg> \
+around text (put fill="none" on shape elements only), and never hardcode near-black colors (#000/#111/#222/#333/black) on dark or transparent \
+surfaces; use fill="var(--fg-1)" (or --fg-2/--fg-3) or currentColor instead. \
+For formal proofs, binary relations, finite-state machines (FSMs), or technical lectures, pair inline <code> and fenced \
+<pre><code class="language-..."> blocks (e.g. rocq, ocaml, html) with a structured property/state-transition <table> and either a \
+theme-safe inline <svg viewBox> or a figure[data-masc-chart]. \
 For automatic zero-JS SVG chart previews in the dashboard (Dashboard preview only; \
 Word/HWPX exports apply to Markdown drafts, not HTML publications), \
 publish HTML with figure data-masc-chart set to column, bar, line or pie. \

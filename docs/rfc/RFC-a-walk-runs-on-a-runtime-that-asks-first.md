@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-18
 updated: 2026-12-19
 author: claude
-related: ["a-patch-cable-runs-a-named-keeper-walk", "a-keeper-answers-its-slack-guests", "vibe-holds-the-native-posture-with-its-own-tool-allowlist"]
+related: ["a-patch-cable-runs-a-named-keeper-walk", "a-slack-guest-speaks-in-the-keepers-chat-queue", "vibe-holds-the-native-posture-with-its-own-tool-allowlist"]
 ---
 
 # RFC: 먼저 묻는 런타임에서도 walk 가 돈다
@@ -234,7 +234,7 @@ codex-cli 0.179.0 에서 훅 기능 스위치와 목록을 다시 쟀다. 로그
 | 홈의 `AGENTS.md` | 도구 호출 없이 첫 요청에 실린다. `project_doc_max_bytes=0` 으로도 빠지지 않았다 |
 | 홈의 스킬 하나 | 이름과 홈의 절대 경로가 첫 요청에 실린다. 설명은 실리지 않았다 |
 
-- 홈의 지시문은 훅이 볼 수 없는 길로 모델에게 간다. 운영자가 쓰는 홈이면 운영자의 지시문이 손님 walk 의 프롬프트에 들어간다.
+- 홈의 지시문은 훅이 볼 수 없는 길로 모델에게 간다. 운영자가 쓰는 홈이면 운영자의 지시문이 fork·패치 walk 의 프롬프트에 들어간다.
 - MASC 는 지금 작업 폴더 쪽 `AGENTS.md` 만 막는다(`project_root_markers=[]`).
 - 빈 홈에서도 홈 경로와 Codex 가 스스로 푸는 스킬의 이름은 첫 요청에 실린다. walk 전용 홈에서도 같다.
 
@@ -396,8 +396,8 @@ walk 를 맡은 Codex 실행은 아래를 모두 갖춘다.
 - 계정 홈에 `auth.json` 이 없으면 링크를 두지 않는다. 계정 홈이 로그인을 OS 키링에 두면 walk 전용 홈에도 검증용 홈에도 로그인이 없다.
 - 5번은 「신뢰 기록이 없으면 조용히 안 돈다」와 「훅 기능이 꺼져 있다」를 스레드를 열기 전에 잡는다. 7번은 턴 도중에 잡는다.
 - 6번은 walk 입력을 디스크에 적지 않게 한다(§3.5). 홈을 지우기 전에 프로세스가 죽어도 남는 것이 없다. `store` 로 둔 값도 스레드와 같이 사라진다.
-- 1번과 6번이 `sessions_stay_in_server_home` 이 Codex 에 「남지 않는다」고 답하는 근거다. 두 곳이 따로 정하면 어긋난다. 그래서 홈과 스레드 종류는 턴이 요구한 자세에서 나오는 함수 하나로 정한다. 프로그램이 `Native_none` 을 요구한 턴은 walk 전용 홈과 일회용 스레드, 그 밖은 지금처럼 계정 홈과 남는 스레드다. 그런 턴은 넷이다. sessionless 손님, fork, 패치 walk, 과제 완료 리뷰어다. 리뷰어를 Codex 에 맡길지는 §8 에서 정한다.
-- `sessions_stay_in_server_home` 은 입력 종류를 읽고, 홈과 스레드는 요구한 자세를 읽는다. 둘이 맞으려면 손님·fork·패치 walk 가 늘 `Native_none` 을 요구해야 한다. fork 와 패치 walk 는 드라이버가 강제한다. 손님은 지금 부르는 쪽이 넘긴다. 층 3b 에서 손님도 드라이버가 강제한다.
+- 1번과 6번이 `sessions_stay_in_server_home` 이 Codex 에 「남지 않는다」고 답하는 근거다. 두 곳이 따로 정하면 어긋난다. 그래서 홈과 스레드 종류는 턴이 요구한 자세에서 나오는 함수 하나로 정한다. 프로그램이 `Native_none` 을 요구한 턴은 walk 전용 홈과 일회용 스레드, 그 밖은 지금처럼 계정 홈과 남는 스레드다. 그런 턴은 셋이다. fork, 패치 walk, 과제 완료 리뷰어다. 리뷰어를 Codex 에 맡길지는 §8 에서 정한다.
+- `sessions_stay_in_server_home` 은 입력 종류를 읽고, 홈과 스레드는 요구한 자세를 읽는다. 둘이 맞으려면 fork·패치 walk 가 늘 `Native_none` 을 요구해야 한다. 둘은 드라이버가 강제한다. 손님 말은 Keeper 턴이라 sessionless 입력이 아니다(`RFC-a-slack-guest-speaks-in-the-keepers-chat-queue`).
 - 훅의 `timeout` 은 운영 값이라 TOML 에 둔다.
 
 ### 4.3 훅은 MASC 에게 묻는다
@@ -546,7 +546,7 @@ walk 를 맡은 Codex 실행은 아래를 모두 갖춘다.
 | `keeper_codex_runtime.ml` 의 `resolve_native_posture` | `none` 을 `read` 로 낮춘다 | 프로그램이 요구한 `none` 만 지킨다. Keeper TOML 에 적은 `none` 은 지금처럼 `read` 다 |
 | `keeper_claude_code_runtime.ml`, `keeper_acp_runtime.ml`, `keeper_effective_tool_surface.ml` 의 같은 호출 | `none` 을 지킨다 | 바뀌지 않는다 |
 
-- fork 와 손님 입력도 같은 판정을 쓴다. 셋은 지금도 한 함수(`sessions_stay_in_server_home`, 후보 판정)로 같이 다뤄진다. walk 만 따로 갈래를 두면 같은 질문에 답이 둘이 된다.
+- fork 입력도 같은 판정을 쓴다. 둘은 지금도 한 함수(`sessions_stay_in_server_home`, 후보 판정)로 같이 다뤄진다. walk 만 따로 갈래를 두면 같은 질문에 답이 둘이 된다.
 - 과제 완료 리뷰어 턴도 프로그램이 `Native_none` 을 요구한다. 요구만 보면 측정을 통과한 Codex 후보가 리뷰어 턴도 통과한다.
 - 그런데 훅은 walk 도구의 닫힌 합만 안다(§4.3). 리뷰어의 보고 도구와 조회 도구는 그 합에 없다. 훅이 모두 거절하고 리뷰어는 판정을 내지 못한다.
 - 그래서 층 3b 는 리뷰어 턴에서 Codex 후보를 거른다. 후보를 고른 자리 한 곳에서 입력 종류(`Sessionless Completion_review`)로 가른다. 리뷰어는 지금처럼 다음 후보로 넘어간다. 맡길지는 §8 에서 정한다.

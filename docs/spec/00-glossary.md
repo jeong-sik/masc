@@ -3777,7 +3777,7 @@ status: reference
   복원한다. Memory 재투영과 이번 turn의 도구 결과 강등은 typed 크기 거절
   (`ContextOverflow`·`Request_body_refused_by_provider`)에만 답한다
   (`is_size_refusal`). 효과·checkpoint 재시도 권한은 각 경로에서 따로 확인한다.
-  세션 기록이 없는 입력(`Sessionless`: 프로그램 소유 완료 검토, Slack 손님 walk)은 원래 입력을 줄이지 않고 한 번 보낸다. 한도를 넘으면 크기 거절로 끝나므로, 부르는 쪽이 넣는 양을 묶는다.
+  세션 기록이 없는 입력(`Sessionless`: 프로그램 소유 완료 검토, fork walk, 패치 walk)은 원래 입력을 줄이지 않고 한 번 보낸다. 한도를 넘으면 크기 거절로 끝나므로, 부르는 쪽이 넣는 양을 묶는다.
   위치는 번호와 digest의 쌍이라, 손에 든 History가 같은 번호를 같은 Message로
   열 때만 쓴다(`for_history`). History의 Atom 개수는 비교하지 않는다.
   RFC 코퍼스는 이 자리를 **씨앗**이라 부른다. 이 사전은 뜻이 드러나게 시작 위치 근거라고 풀어 쓴다.

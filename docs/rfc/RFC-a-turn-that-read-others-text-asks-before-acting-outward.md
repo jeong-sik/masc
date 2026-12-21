@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-17
 updated: 2026-12-17
 author: claude
-related: ["a-keeper-uses-slack-to-the-full", "a-keeper-answers-its-slack-guests", "a-patch-cable-runs-a-named-keeper-walk", "a-keeper-reads-a-slack-thread-from-slack"]
+related: ["a-keeper-uses-slack-to-the-full", "a-slack-guest-speaks-in-the-keepers-chat-queue", "a-patch-cable-runs-a-named-keeper-walk", "a-keeper-reads-a-slack-thread-from-slack"]
 ---
 
 # RFC: 남이 쓴 글을 읽은 턴은 밖으로 나가는 일 전에 묻는다
@@ -51,7 +51,7 @@ Keeper 는 스레드를 `keeper_surface_read` 로 읽는다. 결과에는 글마
 ### 1.1 누가 말을 걸 수 있는지는 코드가 정한다
 
 - Slack 게이트웨이는 보낸 사람마다 `Slack_sender_access.decide`(`lib/slack_sender_access.mli:108`)로 판정한다. 결과는 닫힌 합이다(`:48`).
-- 계정을 쓰는 설치에서는 연결 안 된 사람이 말을 걸어도 턴이 열리지 않는다. 손님은 도구 없는 손님 walk 로 답을 받는다(`lib/keeper/keeper_slack_guest_walk.ml:187`).
+- 계정을 쓰는 설치에서는 연결 안 된 사람이 말을 걸어도 턴이 열리지 않는다. 손님으로 허락된 사람의 말은 Keeper 턴이 된다. 그 턴의 말한 사람은 `guest`, 주인공은 `Nobody` 다(RFC `a-slack-guest-speaks-in-the-keepers-chat-queue` §3.2, §3.3).
 - 계정 없이 도는 설치(`Links_not_in_force`)에서는 누구나 턴을 연다(`lib/slack_sender_access.mli:72-75`).
 
 ### 1.2 무엇을 따를지는 안내문만 정한다
@@ -287,7 +287,7 @@ type effect_kind =
 - 큐 줄: 위임, Keeper 메시지, 위임 완료(B 의 결과가 A 에게 돌아갈 때 B 의 세션 기록).
 - 저장소 줄: Board 글, Task, 기억, 헌장 규범, 스킬, 위키, 예약과 예약 메시지, Add-on 동작 예약.
 - 패치 배달: Keeper 출력 잭에서 나간 사건이 다른 Keeper 받은편지함에 닿으면 보낸 Keeper 의 세션 기록. walk 출력은 walk 를 깨운 사건의 기록과 walk 가 쓴 검색 결과의 도메인.
-- 보낸 글 기록: 이 Keeper 가 보통 턴에서 Slack·Discord 로 보낸 글. 손님 walk 가 같은 앱으로 보낸 답은 그 손님의 신원을 적는다. 여러 Keeper 가 한 앱을 쓰므로, 다시 읽은 글은 그 글의 `ts` 가 이 Keeper 의 보낸 글 기록에 있을 때만 그 기록을 쓴다. 없으면 `Bot` 이다.
+- 보낸 글 기록: 이 Keeper 가 보통 턴에서 Slack·Discord 로 보낸 글. 여러 Keeper 가 한 앱을 쓰므로, 다시 읽은 글은 그 글의 `ts` 가 이 Keeper 의 보낸 글 기록에 있을 때만 그 기록을 쓴다. 없으면 `Bot` 이다.
 - 작업 공간 파일에는 기록 칸이 없다. 그래서 다시 읽으면 `Workspace` 다. `Write`·`Edit` 는 `Persists` 로 묻는 칸에 걸린다. 네트워크가 열린 명령이 받아 적은 파일도 다음 세션에서는 `Workspace` 다(§5).
 
 저장 형식: 줄에 기록 칸을 더한다. 이 RFC 뒤에 쓴 줄은 칸을 꼭 가진다. 칸이 없는 줄은 `{Unknown}` 으로 읽는다. 옛 줄을 바꾸는 migration 도, 옛 형식 reader 도 만들지 않는다. 기록하지 않았다는 사실을 그대로 읽는다.
@@ -478,7 +478,7 @@ Rocq suite `proofs/outside_text` 에서 증명하고 `ExtrOcamlBasic` 으로 `li
   - 단점: 스레드 요약 같은 보통 일까지 멈춘다.
 - 격리 읽기(Dual LLM, [Willison 2023](https://simonwillison.net/2023/Apr/25/dual-llm-pattern/))
   - 남의 글은 도구 없는 모델만 읽고, 도구를 쥔 모델은 참조만 받는다.
-  - 장점: 주입이 도구까지 가지 못한다. masc 에서는 도구 없는 손님 walk 가 이 모양이다.
+  - 장점: 주입이 도구까지 가지 못한다. masc 에서는 도구를 모두 끈 fork walk 가 이 모양이다.
   - 단점: 「이 스레드 보고 버그 고쳐」처럼 글을 읽고 일하는 부탁을 하지 못한다.
 - CaMeL([Debenedetti 외, arXiv:2503.18813](https://arxiv.org/abs/2503.18813))
   - 말한 사람의 부탁에서 계획을 먼저 코드로 뽑고, 읽은 값마다 출처를 달아 정책으로 막는다.
@@ -497,7 +497,7 @@ Rocq suite `proofs/outside_text` 에서 증명하고 `ExtrOcamlBasic` 으로 `li
 - 네트워크가 열린 명령이 받아 적은 파일을 다음 세션이 읽는 길. 작업 공간 파일에는 기록 칸이 없어서 `Workspace` 로 읽힌다. 파일마다 기록을 달려면 샌드박스 파일 시스템을 감싸야 한다. 그래서 이 RFC 밖에 둔다. 이 길을 막으려는 운영자는 줄의 `writers` 에 `workspace_file` 을 넣는다.
 - 격리 읽기 walk.
 - Slack 검색(W2).
-- 손님 walk. 지금도 도구가 없다.
+- 손님 턴의 도구 거르기. RFC `a-slack-guest-speaks-in-the-keepers-chat-queue` 다음 RFC 가 Patchbay 에 둔다.
 
 ## 6. 순서
 

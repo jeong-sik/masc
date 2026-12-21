@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-19
 updated: 2026-12-20
 author: claude
-related: ["a-keeper-takes-every-waiting-message-in-one-turn", "backlog-never-preempts-a-running-turn", "a-turn-closes-at-a-typed-end", "a-turn-that-read-others-text-asks-before-acting-outward", "a-keeper-answers-its-slack-guests"]
+related: ["a-keeper-takes-every-waiting-message-in-one-turn", "backlog-never-preempts-a-running-turn", "a-turn-closes-at-a-typed-end", "a-turn-that-read-others-text-asks-before-acting-outward", "a-slack-guest-speaks-in-the-keepers-chat-queue"]
 ---
 
 # RFC: Keeper 에게 오는 입력은 입력함 하나에 쌓이고, 턴은 거기서만 가져간다
@@ -65,7 +65,7 @@ Agent Core 런타임이면 「4 chat request(s) are queued」 한 줄을 받는�
 - `RFC-backlog-never-preempts-a-running-turn`(Draft): 「쌓인 대기열은 도는 턴을 멈추지 않는다」를 지킨다. 도는 턴을 끊는 것은 운영자의 끊기 명령뿐이다(§4.5).
 - `RFC-a-turn-closes-at-a-typed-end`(Draft): 겹치지 않는다. 도중에 받은 건까지 다룬 뒤 끝을 알리는 통로가 그 RFC 다.
 - `RFC-a-turn-that-read-others-text-asks-before-acting-outward`: 턴마다 주인공을 정한다. 이 RFC 에서 주인공은 턴을 연 건이 정하고 그 실행 동안 바뀌지 않는다. 다른 글쓴이의 건이 섞이면 바깥 동작은 그 RFC 의 규칙대로 묻는다(§4.3). 도중에 들어간 건의 글쓴이를 기록하는 길은 그 RFC 의 스택(#60744, #60764)이 만든다. 층 6 은 그 뒤에 온다.
-- `RFC-a-keeper-answers-its-slack-guests`: 손님 대화를 Keeper 턴과 떼어 둔다. 이 RFC 는 그 분리를 지킨다(§7-6).
+- `RFC-a-slack-guest-speaks-in-the-keepers-chat-queue`: 손님 말도 채팅 큐에 들어가 Keeper 턴이 된다. 손님 입력함은 없어진다(§7-6).
 - `RFC-discord-server-binding-and-passive-reading`: Discord passive 글은 입력이 아니라 맥락이다(§6). 읽은 범위 계산의 근거는 채팅 작업 성공에서 입력함의 `Settled` 로 바뀐다.
 
 ## 2. 지금 모양
@@ -354,7 +354,7 @@ Agent Core 런타임이면 「4 chat request(s) are queued」 한 줄을 받는�
 3. **패치베이 steer 케이블.** 끊기 명령으로 바꿀지, 일반 건으로 둘지. 일반 건이면 §4.4 로 이미 도는 턴에 들어간다.
 4. **바꾸는 날 기다리던 입력.** hard cut 이므로 옛 큐와 옛 표의 대기 건은 옮기지 않는다. 운영자가 비운 뒤 넘어간다.
 5. **공식 클라이언트에 user 메시지로 넣는 길.** Claude Code, Codex app-server, ACP 각각에서 도는 턴에 user 메시지를 넣을 수 있는지, 자체 도구 사이에도 되는지 공식 문서로 확인해야 한다(확인 필요). 층 6 전에 확인한다. 안 되는 런타임은 다음 턴으로 간다.
-6. **Slack 손님 입력함.** 손님 글도 입력함의 건으로 두고 가져가는 쪽만 손님 걸음으로 정할지(손님 건은 Keeper 턴이 절대 가져가지 않는다), 따로 된 기록으로 둘지. 앞쪽이 기준 원본 하나에 맞는다. 손님 대화 분리는 어느 쪽이든 지킨다.
+6. **Slack 손님 입력함.** 닫혔다. 손님 말은 주인 말과 같은 채팅 작업 표에 들어가고, 손님 입력함은 없어졌다(`RFC-a-slack-guest-speaks-in-the-keepers-chat-queue`).
 
 ## 8. 검증
 

@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-15
 updated: 2026-12-17
 author: claude
-related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-first-class-modules-across-bays", "a-keeper-answers-its-slack-guests"]
+related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-first-class-modules-across-bays", "a-slack-guest-speaks-in-the-keepers-chat-queue"]
 ---
 
 # RFC: 패치 케이블이 이름 붙은 Keeper walk 를 부른다

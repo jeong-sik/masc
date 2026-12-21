@@ -7,7 +7,7 @@ updated: 2026-12-18
 author: claude
 supersedes: []
 superseded_by: null
-related: ["a-keeper-has-its-own-slack-app", "a-keeper-answers-its-slack-guests", "sign-in-after-rbac"]
+related: ["a-keeper-has-its-own-slack-app", "a-slack-guest-speaks-in-the-keepers-chat-queue", "sign-in-after-rbac"]
 ---
 
 # 로그인 앱이 없는 워크스페이스의 Slack 계정은 대시보드가 준 코드를 Keeper 앱 DM 으로 보내 연결한다

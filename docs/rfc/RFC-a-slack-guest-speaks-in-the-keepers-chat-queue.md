@@ -162,7 +162,7 @@ type person =
 ### 3.3 손님 턴의 주인공은 Nobody 다
 
 - `Keeper_turn_principal.speaker`(`keeper_turn_principal.ml:28-58`)에서 `Guest _` 는 Keeper 종류와 상관없이 `Laws.Unverified_channel_person` 이다. 주인공은 `Nobody` 다.
-- 개인 Keeper 의 `External _` 은 지금처럼 `Linked_channel_person owner` 다(:39-40). 개인 Keeper 에서 `External` 턴은 판정이 `Allowed p` 일 때만 열리고, 그 `p` 는 주인이다(§3.4 정리 3). 그래서 이 갈래는 지금도 맞고 앞으로도 맞다.
+- 개인 Keeper 의 `External _` 은 지금처럼 `Linked_channel_person owner` 다(:39-40). 개인 Keeper 에서 `External` 턴은 판정이 `Allowed p` 일 때만 열린다(§3.4 정리 3). `p` 가 주인인지는 정리가 아니라 지금 코드가 본다. 영역 한 번 읽기 안에서는 `Private_mutate` 가 주인만 받고(`keeper_access.ml:149`), 두 읽기 사이에서는 턴 주인 판정이 `p` 를 주인과 다시 비교한다(`keeper_agent_run.ml:579`). 배선은 이 비교를 지우지 않는다. 그래서 이 갈래는 지금도 맞고 앞으로도 맞다.
 - Rocq `outside_text` suite 는 바꾸지 않는다. 바뀌는 것은 OCaml 에서 `speaker` 를 고르는 곳뿐이다.
 - 이 RFC 는 손님 턴을 막지 않는다. 막거나 묻는 규칙은 Patchbay 에 둔다. 지금 설계된 것은 바깥 글 RFC 의 패치 `[[outside_text]]` 줄이다. 쓰기 전에 알 것:
   - 그 줄은 아직 main 에 없다.
@@ -201,7 +201,7 @@ type person =
   2. `Run_guest_turn` 은 입력이 `Guest` 일 때뿐이고, `Guest` 는 언제나 `Run_guest_turn` 이다. 손님이 아닌 사람이 손님 턴으로 돌지 않는다.
   3. 개인 Keeper 에서 `Run p` 는 입력이 `Allowed p` 일 때뿐이다. 손님, 거절된 사람, Slack 밖 채널의 말이 주인으로 돌지 않는다.
   4. 개인 Keeper 의 판정이 지금 표와 다른 칸은 `Guest` 뿐이다.
-  5. 운영 Keeper 의 판정이 지금 표(모두 `Run ()`)와 다른 칸은 `Guest`, `Refused`, `Zone_unreadable` 뿐이다.
+  5. 운영 Keeper 의 판정이 지금 표(모두 `Run ()`)와 다른 칸은 `Guest`, `Refused`, `Zone_unreadable` 뿐이다. 판정하는 턴은 `Direct` 뿐이라, 배선은 운영 Keeper 갈래에서도 턴 종류를 본다(지금 :518-523 은 보지 않는다).
   6. `Refuse Authorization_uncertain` 은 판정을 읽지 못했을 때뿐이다: `Zone_unreadable`, 그리고 개인 Keeper 의 `No_environment`.
 - 결과가 정하는 턴 주인(`Keeper_turn_driver.walk_owner`)
   - 개인 Keeper `Run p`: 지금처럼 `Person_keeper_turn`, 계정 판정의 부른 사람은 `p` 다.

@@ -2843,6 +2843,7 @@
 (include stanzas/test_patchbay_producer.inc)
 (include stanzas/test_patchbay_jack_rings.inc)
 (include stanzas/test_patchbay_loop.inc)
+(include stanzas/test_patchbay_patch_owner.inc)
 (include stanzas/test_patchbay_stateless_routing.inc)
 (include stanzas/test_graphql_patchbay_jack_parts.inc)
 (include stanzas/test_patchbay_templates.inc)

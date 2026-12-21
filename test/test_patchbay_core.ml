@@ -1346,7 +1346,7 @@ let test_patchbay_toml_round_trip () =
       name = "빌드-리뷰 루프";
       description = "Full round-trip with \"quotes\"\nand newline";
       enabled = true;
-      operator_authority = true;
+      authority = Patchbay_toml.Operator_authority;
       archetype = None;
       walks = [];
       cover = None;
@@ -1549,7 +1549,7 @@ let test_patchbay_two_tier_authority () =
       name = "Group patch";
       description = "";
       enabled = true;
-      operator_authority = false;
+      authority = Patchbay_toml.Shared;
       archetype = None;
       walks = [];
       cover = None;
@@ -1566,20 +1566,20 @@ let test_patchbay_two_tier_authority () =
         ];
     }
   in
-  let protected_doc = { base_doc with operator_authority = true } in
-  let keeper = Patchbay_toml.Keeper "alice" in
-  let op = Patchbay_toml.Operator in
+  let protected_doc = { base_doc with authority = Patchbay_toml.Operator_authority } in
+  let keeper = Patchbay_toml.Person (Patchbay_toml.Owner.of_string "alice") in
+  let op = Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator") in
   (match
      Patchbay_toml.authorize_write ~caller:keeper ~existing:None
        ~candidate:base_doc
    with
-  | Ok () -> ()
+  | Ok (_ : Patchbay_toml.patch_doc) -> ()
   | Error e ->
       Alcotest.failf "keeper should save ordinary patch: %s"
         (Patchbay_toml.auth_error_to_string e));
   (match
      Patchbay_toml.authorize_write ~caller:keeper ~existing:None
-       ~candidate:{ base_doc with operator_authority = true }
+       ~candidate:{ base_doc with authority = Patchbay_toml.Operator_authority }
    with
   | Error (Patchbay_toml.Operator_authority_required _) -> ()
   | _ -> Alcotest.fail "keeper must not set operator_authority = true");
@@ -1587,7 +1587,7 @@ let test_patchbay_two_tier_authority () =
      Patchbay_toml.authorize_write ~caller:op ~existing:None
        ~candidate:protected_doc
    with
-  | Ok () -> ()
+  | Ok (_ : Patchbay_toml.patch_doc) -> ()
   | Error e ->
       Alcotest.failf "operator should save an operator_authority patch: %s"
         (Patchbay_toml.auth_error_to_string e));
@@ -1616,7 +1616,7 @@ let test_patchbay_two_tier_authority () =
   in
   let unauth_act_doc = { base_doc with cables = [ act_cable ] } in
   let auth_act_doc =
-    { base_doc with operator_authority = true; cables = [ act_cable ] }
+    { base_doc with authority = Patchbay_toml.Operator_authority; cables = [ act_cable ] }
   in
   Alcotest.(check bool)
     "base doc has no addon act cable" false
@@ -1648,7 +1648,7 @@ let test_patchbay_two_tier_authority () =
      Patchbay_toml.authorize_write ~caller:op ~existing:None
        ~candidate:auth_act_doc
    with
-  | Ok () -> ()
+  | Ok (_ : Patchbay_toml.patch_doc) -> ()
   | Error e ->
       Alcotest.failf "operator should save in.act patch with authority: %s"
         (Patchbay_toml.auth_error_to_string e));
@@ -2313,7 +2313,7 @@ exclude_actor = false
       name = "Programmatic tool target";
       description = "";
       enabled = true;
-      operator_authority = false;
+      authority = Patchbay_toml.Shared;
       archetype = None;
       walks = [];
       cover = None;
@@ -2385,7 +2385,7 @@ wake = "now"
           name = "Bad cover";
           description = "";
           enabled = true;
-          operator_authority = false;
+          authority = Patchbay_toml.Shared;
           archetype = None;
           walks = [];
           cover = Some "https://evil.example/x.png";
@@ -2396,7 +2396,7 @@ wake = "now"
         }
       in
       match
-        save_atomic ~config_root ~caller:Patchbay_toml.Operator
+        save_atomic ~config_root ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator"))
           ~existing:None bad_cover_doc
       with
       | Error (Patchbay_toml.Save_rejected msg) ->
@@ -2444,7 +2444,7 @@ let test_save_atomic_storage_failure_is_not_a_rejection () =
           name = "Disk";
           description = "";
           enabled = true;
-          operator_authority = false;
+          authority = Patchbay_toml.Shared;
           archetype = None;
           walks = [];
           cover = None;
@@ -2463,7 +2463,7 @@ let test_save_atomic_storage_failure_is_not_a_rejection () =
         (fun (enabled, expected) ->
           match
             save_atomic ~config_root
-              ~caller:Patchbay_toml.Operator ~existing:None
+              ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator")) ~existing:None
               { doc with enabled }
           with
           | Error (Patchbay_toml.Save_storage_failed { step; detail = _ }) ->
@@ -2505,7 +2505,7 @@ let test_save_atomic_write_failure_names_the_write_step () =
           name = "Disk";
           description = "";
           enabled = false;
-          operator_authority = false;
+          authority = Patchbay_toml.Shared;
           archetype = None;
           walks = [];
           cover = None;
@@ -2516,7 +2516,7 @@ let test_save_atomic_write_failure_names_the_write_step () =
         }
       in
       (match
-         save_atomic ~config_root ~caller:Patchbay_toml.Operator
+         save_atomic ~config_root ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator"))
            ~existing:None doc
        with
       | Error
@@ -2561,7 +2561,7 @@ let test_cross_patch_union_save_scan_and_engine () =
       name = "P1 a to b";
       description = "";
       enabled = true;
-      operator_authority = false;
+      authority = Patchbay_toml.Shared;
       archetype = None;
       walks = [];
       cover = None;
@@ -2582,7 +2582,7 @@ let test_cross_patch_union_save_scan_and_engine () =
       name = "P2 b to a";
       description = "";
       enabled = true;
-      operator_authority = false;
+      authority = Patchbay_toml.Shared;
       archetype = None;
       walks = [];
       cover = None;
@@ -2603,7 +2603,7 @@ let test_cross_patch_union_save_scan_and_engine () =
       name = "P3 healthy";
       description = "";
       enabled = true;
-      operator_authority = false;
+      authority = Patchbay_toml.Shared;
       archetype = None;
       walks = [];
       cover = None;
@@ -2620,7 +2620,7 @@ let test_cross_patch_union_save_scan_and_engine () =
         ];
     }
   in
-  let keeper = Patchbay_toml.Keeper "alice" in
+  let keeper = Patchbay_toml.Person (Patchbay_toml.Owner.of_string "alice") in
   with_temp_dir (fun config_root ->
       (match
          save_atomic ~config_root ~caller:keeper ~existing:None p1
@@ -2752,7 +2752,7 @@ let test_cross_patch_union_save_scan_and_engine () =
     {
       p3 with
       id = "unflagged";
-      operator_authority = false;
+      authority = Patchbay_toml.Shared;
       cables =
         [
           make_cable ~id:"bad-act"
@@ -2884,7 +2884,8 @@ let test_patchbay_toml_archetype_and_cover () =
       in
       let doc = must_parse_patch ~id:"decorated" raw in
       Alcotest.(check bool)
-        "operator_authority stays false" false doc.operator_authority;
+        "operator_authority stays false" false
+        (Patchbay_toml.has_operator_authority doc);
       Alcotest.(check (option string))
         "archetype string" (Some arch_s)
         (Option.map Patchbay_toml.lane_archetype_to_string doc.archetype);
@@ -2895,10 +2896,10 @@ let test_patchbay_toml_archetype_and_cover () =
         "canonical toml round-trip" rendered
         (Patchbay_toml.to_toml_string reparsed);
       match
-        Patchbay_toml.authorize_write ~caller:(Patchbay_toml.Keeper "alice")
+        Patchbay_toml.authorize_write ~caller:(Patchbay_toml.Person (Patchbay_toml.Owner.of_string "alice"))
           ~existing:None ~candidate:doc
       with
-      | Ok () -> ()
+      | Ok (_ : Patchbay_toml.patch_doc) -> ()
       | Error e ->
           Alcotest.failf "keeper should set archetype/cover: %s"
             (Patchbay_toml.auth_error_to_string e))
@@ -3004,11 +3005,15 @@ let test_first_class_modules_parse_and_route () =
         (Patchbay_toml.parse_error_to_string other)
   | Ok _ -> Alcotest.fail "in.deliberate without operator authority must fail");
   (match
-     Patchbay_toml.authorize_write ~caller:(Patchbay_toml.Keeper "alice")
+     Patchbay_toml.authorize_write ~caller:(Patchbay_toml.Person (Patchbay_toml.Owner.of_string "alice"))
        ~existing:None ~candidate:patch
    with
   | Error (Patchbay_toml.Operator_authority_required _) -> ()
-  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper _) | Ok () ->
+  | Error
+      ( Patchbay_toml.Protected_patch_immutable_by_keeper _
+      | Patchbay_toml.Owned_by_another _
+      | Patchbay_toml.Owner_set_by_server _ )
+  | Ok _ ->
       Alcotest.fail "a Keeper must not wire in.deliberate");
   let patches = [ patch ] in
   let owner_of_subject ~subject_key:_ = None in
@@ -3570,7 +3575,9 @@ let test_save_atomic_refuses_unproduced_cables () =
       name = "Dead cable check";
       description = "";
       enabled = true;
-      operator_authority;
+      authority =
+        (if operator_authority then Patchbay_toml.Operator_authority
+         else Patchbay_toml.Shared);
       archetype = None;
       walks = [];
       cover = None;
@@ -3630,7 +3637,7 @@ let test_save_atomic_refuses_unproduced_cables () =
       let called_doc = make_doc ~id:"dead-tool" [ called_cable ] in
       expect_unproduced ~label:"tool:X.out.called refused"
         [ ("c-tool-called", "tool:masc_transition.out.called") ]
-        (save_atomic ~config_root ~caller:Patchbay_toml.Operator
+        (save_atomic ~config_root ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator"))
            ~existing:None called_doc);
       Alcotest.(check bool)
         "dead-tool.toml not created on disk" false
@@ -3649,7 +3656,7 @@ let test_save_atomic_refuses_unproduced_cables () =
       in
       (match
          save_atomic ~config_root
-           ~caller:(Patchbay_toml.Keeper "alice") ~existing:None unauth_act_dead
+           ~caller:(Patchbay_toml.Person (Patchbay_toml.Owner.of_string "alice")) ~existing:None unauth_act_dead
        with
       | Error (Patchbay_toml.Save_rejected _) -> ()
       | Error (Patchbay_toml.Save_walk_refused refusals) ->
@@ -3687,7 +3694,7 @@ let test_save_atomic_refuses_unproduced_cables () =
       let before = In_channel.with_open_bin legacy_path In_channel.input_all in
       expect_unproduced ~label:"disabling while keeping dead cable refused"
         [ ("c-tool-called", "tool:masc_transition.out.called") ]
-        (save_atomic ~config_root ~caller:Patchbay_toml.Operator
+        (save_atomic ~config_root ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator"))
            ~existing:(Some on_disk) { on_disk with enabled = false });
       Alcotest.(check string)
         "pre-existing file bytes unchanged after refusal" before
@@ -3700,7 +3707,7 @@ let test_save_atomic_refuses_unproduced_cables () =
         }
       in
       (match
-         save_atomic ~config_root ~caller:Patchbay_toml.Operator
+         save_atomic ~config_root ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator"))
            ~existing:(Some on_disk)
            { on_disk with enabled = false; cables = [ fixed_cable ] }
        with
@@ -3736,7 +3743,7 @@ let test_save_atomic_refuses_unproduced_cables () =
           @ board_cables)
       in
       match
-        save_atomic ~config_root ~caller:Patchbay_toml.Operator
+        save_atomic ~config_root ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator"))
           ~existing:None live_doc
       with
       | Ok () -> ()
@@ -3820,7 +3827,7 @@ let test_save_atomic_sees_enabled_peers_in_quarantine () =
       name = id;
       description = "";
       enabled = true;
-      operator_authority = false;
+      authority = Patchbay_toml.Shared;
       archetype = None;
       walks = [];
       cover = None;
@@ -3865,7 +3872,7 @@ let test_save_atomic_sees_enabled_peers_in_quarantine () =
       in
       (match
          save_atomic ~config_root
-           ~caller:(Patchbay_toml.Keeper "alice") ~existing:None p4
+           ~caller:(Patchbay_toml.Person (Patchbay_toml.Owner.of_string "alice")) ~existing:None p4
        with
       | Error (Patchbay_toml.Save_rejected msg) ->
           Alcotest.(check bool)
@@ -3905,7 +3912,7 @@ let test_save_atomic_sees_enabled_peers_in_quarantine () =
       in
       (match
          save_atomic ~config_root
-           ~caller:(Patchbay_toml.Keeper "alice") ~existing:None p5
+           ~caller:(Patchbay_toml.Person (Patchbay_toml.Owner.of_string "alice")) ~existing:None p5
        with
       | Ok () -> ()
       | Error (Patchbay_toml.Save_rejected msg) ->
@@ -4379,7 +4386,7 @@ let test_a_cable_asks_for_the_walk_its_patch_declares () =
   let doc = must_parse_patch ~id:"p1" (walk_head ^ guest_walk ^ cables) in
   with_temp_dir (fun config_root ->
       (match
-         Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
+         Patchbay_toml.save_atomic ~config_root ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator"))
            ~existing:None
            ~group_members:(fun (_ : Patchbay_first_class.slug) -> [])
            ~is_operator_keeper:(String.equal "imp") doc
@@ -4436,7 +4443,7 @@ let test_a_cable_asks_for_the_walk_its_patch_declares () =
        ]);
   Alcotest.(check (list string))
     "a patch without operator authority runs no walk" []
-    (asked [ { doc with operator_authority = false } ])
+    (asked [ { doc with authority = Patchbay_toml.Shared } ])
 
 (* The walk laws refuse an enabled patch's walk. Each walk is the law's as
    (patch id, walk id), so a peer's walk of the same id is another walk, and
@@ -4451,7 +4458,7 @@ let test_saving_runs_the_walk_laws () =
                enabled walks)
         in
         match
-          Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
+          Patchbay_toml.save_atomic ~config_root ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator"))
             ~existing:None
             ~group_members:(fun (_ : Patchbay_first_class.slug) -> [])
             ~is_operator_keeper:(String.equal "imp") doc
@@ -4563,7 +4570,7 @@ let test_saving_holds_guest_cables_to_the_laws () =
             ^ text)
         in
         match
-          Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
+          Patchbay_toml.save_atomic ~config_root ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator"))
             ~existing:None
             ~group_members:(fun (_ : Patchbay_first_class.slug) -> [])
             ~is_operator_keeper:(fun name -> List.mem name [ "imp"; "ana" ])
@@ -4741,27 +4748,35 @@ let test_scanning_runs_the_walk_laws () =
    with an in.act cable is. *)
 let test_a_patch_with_walks_is_an_operators () =
   let walk_doc = must_parse_patch ~id:"p" (walk_head ^ guest_walk) in
-  let unflagged = { walk_doc with operator_authority = false } in
+  let unflagged = { walk_doc with authority = Patchbay_toml.Shared } in
   let plain = must_parse_patch ~id:"p" "[patch]\nname = \"x\"\n" in
-  let keeper = Patchbay_toml.Keeper "alice" in
+  let keeper = Patchbay_toml.Person (Patchbay_toml.Owner.of_string "alice") in
   let expect_authority_required label result =
     match result with
     | Error (Patchbay_toml.Operator_authority_required (_ : string)) -> ()
-    | Error (Patchbay_toml.Protected_patch_immutable_by_keeper id) ->
-        Alcotest.failf "%s: refused as the protected patch %s" label id
-    | Ok () -> Alcotest.failf "%s: accepted" label
+    | Error
+        (( Patchbay_toml.Protected_patch_immutable_by_keeper _
+         | Patchbay_toml.Owned_by_another _
+         | Patchbay_toml.Owner_set_by_server _ ) as err) ->
+        Alcotest.failf "%s: refused as %s" label
+          (Patchbay_toml.auth_error_to_string err)
+    | Ok _ -> Alcotest.failf "%s: accepted" label
   in
   let expect_protected label result =
     match result with
     | Error (Patchbay_toml.Protected_patch_immutable_by_keeper id) ->
         Alcotest.(check string) label "p" id
-    | Error (Patchbay_toml.Operator_authority_required reason) ->
-        Alcotest.failf "%s: refused as %s, not as a protected patch" label reason
-    | Ok () -> Alcotest.failf "%s: accepted" label
+    | Error
+        (( Patchbay_toml.Operator_authority_required _
+         | Patchbay_toml.Owned_by_another _
+         | Patchbay_toml.Owner_set_by_server _ ) as err) ->
+        Alcotest.failf "%s: refused as %s, not as a protected patch" label
+          (Patchbay_toml.auth_error_to_string err)
+    | Ok _ -> Alcotest.failf "%s: accepted" label
   in
   let expect_allowed label result =
     match result with
-    | Ok () -> ()
+    | Ok _ -> ()
     | Error err ->
         Alcotest.failf "%s: %s" label (Patchbay_toml.auth_error_to_string err)
   in
@@ -4780,10 +4795,10 @@ let test_a_patch_with_walks_is_an_operators () =
   (* An Operator declares a walk only in a patch that says it is an
      Operator's. *)
   expect_authority_required "an Operator saves a walk without operator_authority"
-    (Patchbay_toml.authorize_write ~caller:Patchbay_toml.Operator ~existing:None
+    (Patchbay_toml.authorize_write ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator")) ~existing:None
        ~candidate:unflagged);
   expect_allowed "an Operator saves a walk with operator_authority"
-    (Patchbay_toml.authorize_write ~caller:Patchbay_toml.Operator ~existing:None
+    (Patchbay_toml.authorize_write ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator")) ~existing:None
        ~candidate:walk_doc);
   (match
      Patchbay_toml.parse_toml ~id:"p" ("[patch]\nname = \"x\"\n" ^ guest_walk)
@@ -4809,7 +4824,7 @@ let test_a_patch_with_walks_is_an_operators () =
   expect_allowed "a Keeper deletes a patch with no walk"
     (Patchbay_toml.authorize_delete ~caller:keeper ~existing:plain);
   expect_allowed "an Operator deletes a walk patch"
-    (Patchbay_toml.authorize_delete ~caller:Patchbay_toml.Operator
+    (Patchbay_toml.authorize_delete ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator"))
        ~existing:walk_doc);
   (* The save asks the same question and writes nothing. *)
   let expected =
@@ -4818,7 +4833,7 @@ let test_a_patch_with_walks_is_an_operators () =
         ~candidate:walk_doc
     with
     | Error err -> Patchbay_toml.auth_error_to_string err
-    | Ok () -> Alcotest.fail "a Keeper's walk passed authorize_write"
+    | Ok (_ : Patchbay_toml.patch_doc) -> Alcotest.fail "a Keeper's walk passed authorize_write"
   in
   with_temp_dir (fun config_root ->
       match save_atomic ~config_root ~caller:keeper ~existing:None walk_doc with

@@ -1408,7 +1408,7 @@ let project_patch ~installed ~all_patches ~(passages : passages) ~loop_of
     patch_name = doc.name;
     patch_description = doc.description;
     patch_enabled = doc.enabled;
-    operator_authority = doc.operator_authority;
+    operator_authority = Patchbay_toml.has_operator_authority doc;
     toml = Patchbay_toml.to_toml_string doc;
     utilities;
     walks = doc.walks;
@@ -1884,8 +1884,8 @@ let storage_failure_reason ~mutation ~(caller : Patchbay_toml.caller)
       (match outcome with `Saved -> "saved" | `Deleted -> "deleted")
   in
   match caller with
-  | Patchbay_toml.Operator -> sentence ^ ": " ^ failure.detail
-  | Patchbay_toml.Keeper _ -> sentence
+  | Patchbay_toml.Operator _ -> sentence ^ ": " ^ failure.detail
+  | Patchbay_toml.Person _ | Patchbay_toml.Service -> sentence
 
 let sanitize_refused ~base_path ~config_root ~access ~dir_label
     (item : refused_file_view) : refused_file_view =
@@ -2621,8 +2621,8 @@ let save_patch ~(config : Workspace_utils.config)
                       if create_only then Error `Already_exists
                       else
                         match caller with
-                        | Patchbay_toml.Operator -> Ok None
-                        | Patchbay_toml.Keeper _ ->
+                        | Patchbay_toml.Operator _ -> Ok None
+                        | Patchbay_toml.Person _ | Patchbay_toml.Service ->
                             Error
                               (`Authority
                                 (unparsable_stored_patch_reason ~id:valid_id
@@ -2639,13 +2639,14 @@ let save_patch ~(config : Workspace_utils.config)
                     match Patchbay_toml.parse_toml ~id:valid_id toml with
                     | Error (Patchbay_toml.Invalid_schema _ as err) -> (
                         match caller with
-                        | Patchbay_toml.Keeper _ when toml_declares_operator_parts toml
-                          ->
+                        | (Patchbay_toml.Person _ | Patchbay_toml.Service)
+                          when toml_declares_operator_parts toml ->
                             Error
                               (Save_patch_authority_denied
                                  (Patchbay_toml.auth_error_to_string
                                     Patchbay_toml.operator_parts_need_operator))
-                        | Patchbay_toml.Keeper _ | Patchbay_toml.Operator ->
+                        | Patchbay_toml.Person _ | Patchbay_toml.Service
+                        | Patchbay_toml.Operator _ ->
                             Error
                               (Save_patch_validation_failure
                                  (Patchbay_toml.parse_error_to_string err)))
@@ -2664,7 +2665,7 @@ let save_patch ~(config : Workspace_utils.config)
                             Error
                               (Save_patch_authority_denied
                                  (Patchbay_toml.auth_error_to_string auth_err))
-                        | Ok () -> (
+                        | Ok candidate -> (
                             let checked = check_enabled_fusion_wiring ~base_path:config.base_path candidate
                               |> Result.map_error (fun detail -> Patchbay_toml.Save_rejected detail) in
                             match Result.bind checked (fun () ->
@@ -2813,8 +2814,8 @@ let dock_ground ~(config : Workspace_utils.config)
         dock_others;
         dock_is_admin =
           (match caller with
-           | Patchbay_toml.Operator -> true
-           | Patchbay_toml.Keeper _ -> false);
+           | Patchbay_toml.Operator _ -> true
+           | Patchbay_toml.Person _ | Patchbay_toml.Service -> false);
         dock_catalog =
           dock_catalog ~config ~access ~visible ~installed:dock_installed;
         dock_installed;
@@ -2982,9 +2983,9 @@ let delete_patch ~(config : Workspace_utils.config)
                 | Error (Patch_io_error detail) -> storage Read_patch_file detail
                 | Error (Patch_parse_error _) -> (
                     match caller with
-                    | Patchbay_toml.Operator ->
+                    | Patchbay_toml.Operator _ ->
                         unlink_patch_file ~config_root ~id:valid_id
-                    | Patchbay_toml.Keeper _ ->
+                    | Patchbay_toml.Person _ | Patchbay_toml.Service ->
                         Delete_patch_authority_denied
                           (unparsable_stored_patch_reason ~id:valid_id
                              ~action:"delete"))

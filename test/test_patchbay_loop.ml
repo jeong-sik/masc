@@ -476,7 +476,7 @@ let contains ~needle haystack =
 let test_saving_refuses_the_patch_that_closes_a_loop () =
   with_temp_dir (fun config_root ->
       let save doc =
-        Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
+        Patchbay_toml.save_atomic ~config_root ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator"))
           ~existing:None ~group_members:apart
           ~is_operator_keeper:(fun (_ : string) -> false) doc
       in

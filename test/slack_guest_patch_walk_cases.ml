@@ -53,7 +53,7 @@ let save ~base_path ~enabled =
   match
     Patchbay_toml.save_atomic
       ~config_root:(Config_dir_resolver.config_root_path_for_base_path ~base_path)
-      ~caller:Patchbay_toml.Operator
+      ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator"))
       ~existing:None
       ~group_members:(fun (_ : Patchbay_first_class.slug) -> [])
       ~is_operator_keeper:(String.equal engine_name)

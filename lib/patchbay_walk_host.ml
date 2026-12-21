@@ -520,7 +520,8 @@ let dispatch_run ~ground ~(config : Workspace.config) ~exits ~headline
 let declared_now ~ground patch (key : K.t) =
   match patch with
   | None -> Ok None
-  | Some (patch : Patchbay_toml.patch_doc) when not patch.operator_authority ->
+  | Some (patch : Patchbay_toml.patch_doc)
+    when not (Patchbay_toml.has_operator_authority patch) ->
       Ok None
   | Some (patch : Patchbay_toml.patch_doc) -> (
       match

@@ -284,7 +284,7 @@ let test_an_act_cable_asks_an_admin_to_promote_and_refuses_anyone_else () =
          ~answers:[ ("confirm_operator_authority", SD.Ans_bool true) ])
   in
   Alcotest.check Alcotest.bool "and the patch is promoted with the cable" true
-    ((stored doc).operator_authority && List.length doc.cables = 1)
+    (Patchbay_toml.has_operator_authority (stored doc) && List.length doc.cables = 1)
 
 (* The parser asks a patch that declares a walk for operator authority. *)
 let walk_patch =

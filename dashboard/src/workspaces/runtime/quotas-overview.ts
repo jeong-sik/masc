@@ -550,14 +550,18 @@ function SingleAccountPoolRow(props: {
   const rowObs = rowCurrentObservation(acc.summaryObserved, extraWindows)
   const rowObsText = rowObs !== null ? observationText(rowObs, nowUnix) : null
   const rowObservedClock = rowObs !== null && !rowObs.lastBeforeReset && rowObsText !== null ? rowObsText.text : null
-  const duplicateStatusSummary = acc.effectiveRemainingPct === null && pool.primarySummary === pool.statusLabel
-  const meteredExtraCount = duplicateStatusSummary ? extraWindows.filter(isMeteredChip).length : 0
-  const textSummary = duplicateStatusSummary
+  const hasInlineNoteSummary = acc.windows.some(
+    (w) => !isMeteredChip(w) && (w.kind === 'credit_or_note' || w.kind === 'reset_elapsed'),
+  )
+  const replaceNoteOnlyFallback =
+    acc.status === 'note_only' && acc.effectiveRemainingPct === null && !hasInlineNoteSummary
+  const meteredExtraCount = replaceNoteOnlyFallback ? extraWindows.filter(isMeteredChip).length : 0
+  const textSummary = replaceNoteOnlyFallback
     ? meteredExtraCount > 0
       ? `차단 여부 미확인 · ${meteredExtraCount}개 창`
       : '한도 수치 미보고'
     : pool.primarySummary
-  const isCreditText = !duplicateStatusSummary && (acc.status === 'credit' || acc.windows.some((w) => w.kind === 'credit_or_note' && w.isCredit))
+  const isCreditText = !replaceNoteOnlyFallback && (acc.status === 'credit' || acc.windows.some((w) => w.kind === 'credit_or_note' && w.isCredit))
 
   return html`
     <div
@@ -598,7 +602,7 @@ function SingleAccountPoolRow(props: {
                 <span className="qo-limit-left mono tnum">${formatRemainingPct(acc.effectiveRemainingPct)} 남음</span>
               `
             : html`
-                <span className=${`qo-provider-text ${duplicateStatusSummary ? 'qo-provider-text-muted' : ''} ${isCreditText ? 'mono tnum' : ''}`}>${textSummary}</span>
+                <span className=${`qo-provider-text ${replaceNoteOnlyFallback ? 'qo-provider-text-muted' : ''} ${isCreditText ? 'mono tnum' : ''}`}>${textSummary}</span>
               `}
         </div>
 
@@ -810,7 +814,8 @@ function accountTableColumns(nowUnix: number): readonly DataTableColumn<FlatAcco
       accessor: (r) =>
         r.account.windows
           .map((w) => {
-            const label = humanWindowDisplayLabel(w.label)
+            const displayLabel = humanWindowDisplayLabel(w.label)
+            const label = displayLabel !== w.label ? `${displayLabel} (${w.label})` : w.label
             return w.kind === 'gating_pct'
               ? `${label} ${windowAllowance(w)}`
               : `${label} ${w.text}`

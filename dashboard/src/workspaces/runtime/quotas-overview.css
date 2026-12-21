@@ -242,7 +242,7 @@
 }
 .qo-pool-expander:hover .qo-provider-title { text-decoration: underline; text-underline-offset: 2px; }
 .qo-chevron { color: var(--fg-3); width: 10px; flex-shrink: 0; }
-.qo-provider-title { flex-shrink: 0; font-weight: 600; color: var(--fg-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qo-provider-title { flex-shrink: 0; max-width: 100%; font-weight: 600; color: var(--fg-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qo-provider-meta { color: var(--fg-3); font-size: var(--fs-11); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
 .qo-provider-gauge {

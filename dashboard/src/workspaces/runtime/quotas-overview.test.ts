@@ -7,6 +7,7 @@ import { QuotasLimitsOverview, QuotasUsageOverview } from './quotas-overview'
 import type { OverviewRead } from './quotas-overview-parts'
 import type { ProviderUsageScope, RuntimeResolution, RuntimeResolvedPayload, SetupAccountEmail } from './types'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
+import { standingShortLabel } from './standing-view'
 
 const NOW = 1_700_000_000
 const DAY = 86_400
@@ -714,5 +715,96 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
     // Bob: oldest clock lives in .qo-acct-meta; divergent newer chip keeps inline · 관측.
     const bobChips = Array.from(bobItem.querySelectorAll('.qo-wchip'))
     expect(bobChips.filter((c) => c.textContent?.includes('관측'))).toHaveLength(1)
+  })
+
+  it('preserves standing summary on single-account held_back and no_runtime pools and keeps raw labels in table view', () => {
+    // (a) deferred rate hold with metered unclassified_limit windows (effectiveRemainingPct === null)
+    const rateHeld = standingOf('deferred', 'rate', NOW + 60)
+    const rateHeldRow = renderRow(
+      [meter({ kind: 'five_hour' }, 30), meter({ kind: 'seven_day' }, 40)],
+      rateHeld,
+    )
+    expect(gaugeText(rateHeldRow)).toBe(standingShortLabel(rateHeld))
+    expect(gaugeText(rateHeldRow)).not.toContain('차단 여부 미확인')
+    expect(gaugeText(rateHeldRow)).not.toContain('한도 수치 미보고')
+
+    // (b) indefinite payment block with room left:
+    // - without a gating window (unclassified_limit at 40% used), effectiveRemainingPct is null so gauge preserves standingShortLabel
+    const paymentBlocked = standingOf('blocked', 'payment', null)
+    const paymentUnmeteredRow = renderRow(
+      [meter({ kind: 'five_hour' }, 40)],
+      paymentBlocked,
+    )
+    expect(gaugeText(paymentUnmeteredRow)).toBe(standingShortLabel(paymentBlocked))
+    expect(gaugeText(paymentUnmeteredRow)).not.toContain('차단 여부 미확인')
+    expect(gaugeText(paymentUnmeteredRow)).not.toContain('한도 수치 미보고')
+
+    // - with a gating window at 40% used, quotas-overview-model sets effectiveRemainingPct = 0, so pill keeps standingShortLabel and gauge renders 0% 남음
+    const paymentGatedRow = renderRow(
+      [{
+        limit_id: null,
+        window: { kind: 'five_hour' },
+        utilization: { unit: 'percent', value: 40 },
+        resets_at: NOW + 5 * HOUR,
+        observed_at: NOW - 60,
+        source: 'opencode_go.usage',
+        role: 'gates_model_calls',
+      }],
+      paymentBlocked,
+    )
+    expect(paymentGatedRow.querySelector('.qo-pill')?.textContent?.trim()).toBe(standingShortLabel(paymentBlocked))
+    expect(gaugeText(paymentGatedRow)).toBe('0% 남음')
+    expect(gaugeText(paymentGatedRow)).not.toContain('차단 여부 미확인')
+    expect(gaugeText(paymentGatedRow)).not.toContain('한도 수치 미보고')
+
+    // (2) no_runtime pool (runtime_ids: [], standing: null) preserves '런타임 없음'
+    const noRuntimeScopes: ProviderUsageScope[] = [{
+      scope: 'account:no-rt',
+      scope_id: 'no-rt-1',
+      credential_source: { kind: 'env', name: 'NO_RT_KEY' },
+      runtime_ids: [],
+      credential_state: 'configured',
+      providers: [{ id: 'no_rt', display_name: 'Orphan Provider' }],
+      standing: null,
+      state: 'not_reported_since_start',
+      windows: [],
+    }]
+    const noRuntimeEnriched = enrichQuotaScopes({
+      scopes: noRuntimeScopes,
+      accountEmails: new Map(),
+      runtimes: [],
+      lanes: [],
+      assignments: [],
+      history: null,
+      nowUnix: NOW,
+    })
+    act(() => {
+      render(html`
+        <${QuotasLimitsOverview}
+          resolved=${resolved([])}
+          accounts=${{ kind: 'ready', data: noRuntimeEnriched }}
+          accountEmails=${new Map()}
+          metrics=${{ kind: 'loading' }}
+          keeperCosts=${null}
+          nowUnix=${NOW}
+          onInspect=${() => {}}
+          onOpenAccount=${() => {}}
+        />
+      `, { container: host })
+    })
+    const noRuntimeRow = host.querySelector('[data-testid="qo-limit-row"]')!
+    expect(gaugeText(noRuntimeRow)).toBe('런타임 없음')
+    expect(gaugeText(noRuntimeRow)).not.toContain('한도 수치 미보고')
+
+    // (3) Flat table toggle keeps raw wire identifier in parens when humanized
+    renderRow([
+      meter({ kind: 'five_hour' }, 30),
+      meter({ kind: 'provider_label', label: 'monthly' }, 50),
+    ])
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="qo-limits-table-toggle"]')!.click())
+    const tableText = host.querySelector('table')?.textContent ?? ''
+    expect(tableText).toContain('월간 (monthly)')
+    expect(tableText).toContain('5시간 30% 사용')
+    expect(tableText).not.toContain('5시간 (5시간)')
   })
 })

@@ -1020,17 +1020,20 @@ let held_pair ?third () =
       answered ~validate) in
   make_runner, ready, release_first, release_second
 
+let result_row lane_id id fields =
+  { Lane_addon_types.id; lane_id; kind = Value;
+    title = "Ready"; observed_at = 1.; subject_id = id;
+    clock = None; actor = None; fields; evidence = []; related_ids = [] }
+
 let delivered_rows worker =
   List.map (fun result ->
     let id = text "request_id" result in
-    { Lane_addon_types.id; lane_id = "ready"; kind = Value;
-      title = "Ready"; observed_at = 1.; subject_id = id;
-      clock = None; actor = None; fields = ["request", `String id];
-      evidence = []; related_ids = [] }) !(worker.delivered)
+    result_row "ready" id ["request", `String id]) !(worker.delivered)
 
 let published_requests config =
   member "rows" (snapshot config) |> Yojson.Safe.Util.to_list
-  |> List.map (fun row -> text "request" (member "fields" row))
+  |> List.filter_map (fun row ->
+    Yojson.Safe.Util.to_string_option (member "request" (member "fields" row)))
   |> List.sort String.compare
 
 (* Read the committed rows a downstream subscriber can see. The second
@@ -1045,12 +1048,21 @@ let test_committed_result_precedes_a_blocked_peer () =
         if installation_id = "quiz" then announcements := (seq, output_ids) :: !announcements);
     fun () -> Runtime.install_observation_committed_observer
       (fun ~base_path:_ ~run_id:_ ~installation_id:_ ~instance_id:_ ~seq:_ ~output_ids:_ -> ()) in
-  let manifest = paged_manifest ^ "\n[world.outputs]\nready={all_lanes=true}\n" in
+  let manifest = paged_manifest ^ {|
+[world.outputs]
+ready={lanes=["ready"]}
+settled={lanes=["settled"]}
+|} in
   with_installation ~make_runner ~manifest ~page:(pages_of 1) ~owner_setup
     ~declaration:side_by_side_declaration ~listing:[exact "a"; exact "b"]
     (fun clock config worker state _root ->
       Eio.Promise.await ready;
-      worker.observe_rows := (fun () -> delivered_rows worker);
+      (* A separate port changes only on the final read. Its callback
+         proves that the row comparison for that read actually finished. *)
+      worker.observe_rows := (fun () ->
+        let rows = delivered_rows worker in
+        if cycles config < 2 then rows
+        else result_row "settled" "done" [] :: rows);
       let published () = published_requests config in
       Eio.Promise.resolve release_first ();
       await clock (fun () -> List.length (published ()) = 1 && !announcements <> []);
@@ -1062,9 +1074,10 @@ let test_committed_result_precedes_a_blocked_peer () =
       publish_lane_change ();
       publish_lane_change ();
       Eio.Promise.resolve release_second ();
-      await clock (fun () ->
-        cycles config >= 2 && published () = ["a"; "b"] && List.length !announcements >= 2);
-      check int "unchanged final rows never ring a third time" 2 (List.length !announcements);
+      await clock (fun () -> List.exists (fun (_, ids) -> List.mem "settled" ids) !announcements);
+      check (list (list string)) "the final read rings only its own port"
+        [["ready"]; ["ready"]; ["settled"]] (List.rev_map snd !announcements);
+      check (list string) "both results are visible" ["a"; "b"] (published ());
       check int "the two later signals coalesced" 2 (cycles config);
       check int "publication has not run either request again" 2 !(state.resolutions);
       check int "each accepted result was delivered once" 2 (List.length !(worker.delivered)))
@@ -1130,13 +1143,18 @@ let test_sampling_reader ~join () =
   with_installation ~make_runner ~manifest:paged_manifest ~page:(pages_of 1)
     ~owner_setup:sampling_owner ~reader_observed ~declaration:side_by_side_declaration
     (fun clock config worker state root ->
-      let observed id =
-        snapshot config |> member "instances" |> Yojson.Safe.Util.to_list
-        |> List.find_map (fun item ->
-          if member "id" (member "configuration" item) = `String id then
-            Yojson.Safe.Util.to_int_option (member "observation_seq" item)
-          else None) |> Option.value ~default:0 in
-      await clock (fun () -> cycles config = 1 && observed "quiz" >= 1);
+      let installed id view =
+        member "instances" view |> Yojson.Safe.Util.to_list
+        |> List.find_opt (fun item ->
+          member "id" (member "configuration" item) = `String id)
+        |> Option.value ~default:`Null in
+      let seq view id = member "observation_seq" (installed id view)
+        |> Yojson.Safe.Util.to_int_option |> Option.value ~default:0 in
+      let settled view id =
+        let item = installed id view in
+        seq view id > 0 && member "kind" (member "phase" item) = `String "attached"
+        && member "observation_pending" item = `Bool false in
+      await clock (fun () -> cycles config = 1 && settled (snapshot config) "quiz");
       let directory = Filename.concat root ".masc/config/lane-addons" in
       let declare name interface upstream =
         write (Filename.concat root (".masc/" ^ name ^ ".toml"))
@@ -1167,14 +1185,14 @@ sources=%s
       let attach name interface source =
         let file = declare name interface source in
         ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
-        await clock (fun () -> observed name > 0);
+        await clock (fun () -> settled (snapshot config) name);
         file in
       let bridge = attach "bridge" "" (Some "quiz") in
       let attach_viewer () =
         attach "viewer" sampling_interface
           (match join with `Unrelated -> None | `Early | `During_read -> Some "bridge") in
       let viewer = if join = `During_read then None else Some (attach_viewer ()) in
-      let initial = observed "quiz" in
+      let initial = seq (snapshot config) "quiz" in
       worker.listing := [exact "a"; exact "b"];
       publish_lane_change ();
       Eio.Promise.await ready;
@@ -1187,14 +1205,23 @@ sources=%s
       Eio.Promise.resolve release_first ();
       Eio.Promise.await entered;
       let viewer = match viewer with Some path -> path | None -> attach_viewer () in
+      let before = snapshot config in
       readers := [];
       Eio.Promise.resolve release ();
-      await clock (fun () -> observed "quiz" > initial);
+      await clock (fun () -> seq (snapshot config) "quiz" > initial);
       check (list string) "progress did not trigger source reads" [] !readers;
       Eio.Promise.resolve release_second ();
       let expected = if join = `Unrelated then ["bridge"] else ["viewer"; "bridge"] in
-      await clock (fun () -> List.length !(worker.delivered) = 2 &&
-        List.length !readers >= List.length expected);
+      await clock (fun () ->
+        let view = snapshot config in
+        List.for_all (settled view) ["quiz"; "bridge"; "viewer"] &&
+        member "cycles" (member "host_requests" (installed "quiz" view)) = `Int 2 &&
+        List.for_all (fun id -> seq view id > seq before id) expected);
+      let after = snapshot config in
+      List.iter (fun id ->
+        check int ("committed reads for " ^ id)
+          (if List.mem id expected then 1 else 0) (seq after id - seq before id))
+        ["bridge"; "viewer"];
       check (list string) "only the final read wakes the connected readers" expected !readers;
       check int "each request ran once" 2 !(state.resolutions);
       Sys.remove viewer;

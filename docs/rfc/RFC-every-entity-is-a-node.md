@@ -210,7 +210,8 @@ val decode : string -> node_ref option
 | ScheduleWake | 예약이 가진 시도 기록. `attemptId` 가 없는 행이 있다 |
 | SharedStoragePreset | 저장되지 않는 등록 후보 |
 | PatchbayTemplateGroup | 템플릿 안의 그룹 모양. 저장된 그룹이 아니다 |
-| GateConnectorNameMapping, GateConnectorTarget | 커넥터 설정의 한 줄. 커넥터 없이는 뜻이 없다. `GateConnector` 의 하위 필드로 남는다 |
+| GateConnectorNameMapping | 커넥터가 본 사람·채널 이름 기록의 한 줄(`lib/keeper/keeper_connector_names.mli:1-5`). `gateConnectorNames` 결과 안에 남는다 |
+| GateConnectorTarget | 커넥터 설정의 한 줄. 커넥터 없이는 뜻이 없다. `GateConnector.bindings` 아래 남는다 |
 | PromptCaptureIndexBlock | 프롬프트 기록 하나 안의 블록 색인 |
 | WorkspaceMemoryLedgerEntry | 작업공간 기억 판정 안의 주장·충돌 한 줄 |
 | LaneAddonDeclarationDocument | 선언 파일 하나를 `sourcePath` 로 읽은 것이다. `installationId` 가 nullable 이라(`schema.graphql:4515`) id 없는 파일도 있다. id 가 있으면 `declaration` 간선을 단다 |
@@ -349,7 +350,7 @@ Dashboard 가 새 Node 를 쓰는 일(refetchable fragment, 투영 타입 지우
 1. **`chatControlToken` 을 GraphQL 에 둘까.** 12-09 RFC 는 옮기지 않기로 했다. Relay store 에 들어가면 Keeper 레코드를 읽는 화면 코드가 모두 볼 수 있다는 이유였다. #59551 이 옮겼다. 받는 사람은 REST 와 같다(`reads_keeper`). 채팅 시작·중단을 mutation 으로 옮기면 서버가 안에서 쓰고 화면은 토큰을 들 필요가 없다.
 2. **`keepers` 의 권한.** 목록은 `CanBroadcast` 세션에 소유와 상관없이 막힘 상세와 마지막 실패까지 준다. 턴은 `reads_keeper` 로 거른다. 12-09 RFC 의 열린 질문 1과 같다.
 3. **ProviderRuntime 과 Runtime 은 같은 실체인가.** id 공간이 같은지 확인하지 못했다.
-4. **PersonIntegration 과 SetupIntegration 은 같은 실체인가.** 같다면 한 타입으로 합친 뒤 Node 로 올린다.
+4. **PersonIntegration 과 SetupIntegration 은 같은 실체인가.** 같다면 한 타입으로 합친 뒤 Node 로 올린다. 다르면 SetupIntegration 은 Node 가 아닌 것(§3.4)에 더하고, 층 5 에서 다른 다섯과 같이 `id` 이름을 바꾼다.
 5. **턴의 id.** `KeeperFailedTurn` 의 `traceId`·`turnId` 는 nullable 이고 `KeeperTurnRecords` 는 `absoluteTurn` 을 쓴다. 턴은 실체지만 id 가 하나가 아니다.
 6. **AsyncRequest 를 누가 읽나.** 루트는 관리자, 저장소는 제출자만 허용한다.
 7. **FusionRun.** 실체지만 GraphQL 타입과 읽기 권한이 없다. `EvidenceFusionRun.runId`, `BoardPostOrigin.fusionRunId` 가 가리킨다.

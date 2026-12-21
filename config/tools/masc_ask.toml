@@ -6,7 +6,7 @@ Ask the operator a question with named choices.
 Records the question and returns; continue independent work while waiting. Recorded answers
 arrive in a separate wake with the original questions, context and supplied
 Task/Goal IDs and the calling execution when observed by the host. Use for missing external decisions. Tool approvals use the Gate.
-Asked in a Slack conversation, the question is also posted there as your message, where everyone in it can read it: do not post it again. `slack_post` in the result says whether it was.
+Everyone in the Slack conversation can read the question. Check `slack_post` and do not repost it. MASC can render a single choice question as buttons or a menu for the registered Slack owner. Multiple selections require submit. The dashboard remains available.
 Asked in a Discord conversation, masc posts the question in that channel, where everyone in it can read it: do not post it again. `discord_post` in the result says whether it was. The operator answers on the dashboard, and the woken turn continues in that channel."""
 # 지연 판단은 호출 수가 아니라 그 도구가 필요했던 서로 다른 턴 수로 한다
 # (masc #32062): 실으면 스키마 x 요청 수, 지연하면 필요했던 턴 수 x 표면 바이트다.

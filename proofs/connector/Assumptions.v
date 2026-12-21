@@ -10,3 +10,7 @@ Print Assumptions no_outside.
 Print Assumptions no_guest_management.
 Print Assumptions exact_grant.
 Print Assumptions Composition.guest_writer.
+Print Assumptions no_partial_multi.
+Print Assumptions buttons_exact.
+Print Assumptions record_exact.
+Print Assumptions guest_cannot_answer.

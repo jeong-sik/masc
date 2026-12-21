@@ -122,6 +122,25 @@ test('the page plays the unsaved edits, parts and mix that the host would export
   }
 })
 
+test('every melodic track of a large score plays its own instrument', async t => {
+  const { run } = await setup(t)
+  const programs = [24, 25, 26, 27, 28, 29, 30, 33, 34, 35, 36, 37]
+  const { score } = readScore(programs.map((program, index) => `\\track "T${index}" \\instrument ${program} :4 3.3 r r r`).join(' '))
+  const data = Buffer.from(new alphaTab.exporter.Gp7Exporter().export(score)).toString('base64')
+  const song = await run({ op: 'import', name: 'large.gp', data })
+  const exported = await run({ op: 'export', id: song.id, format: 'midi' })
+  const host = midiSourcePattern(importMidiSource(Buffer.from(exported.data, 'base64')))
+  const page = await played(song, { audibleTracks: song.tracks.slice(1).map(track => track.id) })
+  const route = event => event.port * 16 + (event.bytes[0] & 15)
+  for (const [performance, tracks] of [[host, programs.map((_, index) => index)], [page, programs.map((_, index) => index).slice(1)]]) {
+    assert.deepEqual(performance.notes.map(note => note.track), tracks)
+    for (const { track, port, channel } of performance.notes) {
+      const heard = performance.events.filter(event => event.bytes?.[0] >> 4 === 0xc && route(event) === port * 16 + channel)
+      assert.deepEqual(new Set(heard.map(event => event.bytes[1])), new Set([programs[track]]), 'track ' + track)
+    }
+  }
+})
+
 test('edits of different notes are one change, so notes can trade places on one key', async t => {
   const { run } = await setup(t)
   // Moved alone, the longer note would cover the other one on its key.

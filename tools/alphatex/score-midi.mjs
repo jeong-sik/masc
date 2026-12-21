@@ -90,7 +90,7 @@ function performance(score, settings) {
       noteNow = undefined
     }
   }
-  new Generator(score, settings, {
+  const generator = new Generator(score, settings, {
     addTickShift(ticks) { shift = ticks },
     addTimeSignature(tick, numerator, denominator) { conductor.push(meta(at(tick), 0x58, meterBytes({ numerator, denominator }))) },
     addTempo(tick, bpm) { conductor.push(meta(at(tick), 0x51, tempoBytes(bpm))) },
@@ -127,8 +127,12 @@ function performance(score, settings) {
       tracks[track].controls.push({ tick: at(tick), channel, type: type.program, data: [program] })
     },
     finishTrack(track, tick) { end = Math.max(end, at(tick)) },
-  }).generate()
-  return { tracks, conductor, end }
+  })
+  generator.generate()
+  // Grace notes before the first beat sound in the first bar.
+  const bars = generator.tickLookup.masterBars.map((bar, index) =>
+    ({ tick: index ? at(bar.start) : 0, end: at(bar.end), index: bar.masterBar.index }))
+  return { tracks, conductor, end, bars }
 }
 
 // The pitch wheel a note hears while it sounds, as [tick, value] steps; none
@@ -209,7 +213,10 @@ function selected(tracks, count) {
 // The MIDI source document of a score, alphaTex or a Guitar Pro file. `tracks`
 // keeps only those tracks' notes: the whole score is still played through, as a
 // pickup or a grace note of one part moves the others.
-export function scoreMidi(source, { tracks, notation } = {}) {
+export const scoreMidi = (source, options) => playScore(source, options).midi
+
+// The score with its MIDI source document, and its bars in the order they play.
+export function playScore(source, { tracks, notation } = {}) {
   const { score, settings } = readScore(source)
   const sounds = selected(tracks, score.tracks.length)
   const isDrums = track => track.staves.some(staff => staff.isPercussion)
@@ -242,8 +249,9 @@ export function scoreMidi(source, { tracks, notation } = {}) {
   const lists = parts.map(({ controls }, index) => trackEvents({ controls, lanes: lanes[index], routes: routes[index] }))
   lists[0] = [...played.conductor, ...lists[0]].sort((a, b) => a.tick - b.tick)
   const end = parts.flatMap(part => part.notes).reduce((end, note) => Math.max(end, note.off), played.end)
-  return midiSourceFromTracks(lists.map((events, index) => {
+  const midi = midiSourceFromTracks(lists.map((events, index) => {
     const name = score.tracks[index].name
     return [...(name ? [meta(0, 0x03, [...Buffer.from(name)])] : []), ...events, meta(end, 0x2f, [])]
   }), { ppq: ticksPerQuarter, name: score.title.trim() || 'Score', notation })
+  return { score, midi, bars: played.bars }
 }

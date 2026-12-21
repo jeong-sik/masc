@@ -24,8 +24,11 @@ function smf(channel: number, key: number, setup: readonly number[] = []): Uint8
   ])
 }
 
-/** Renders the start of the file through the real synth with a sample sink for output. */
-function render(bytes: Uint8Array): number[] {
+/**
+ * Renders the start of the file through the real synth with a sample sink for
+ * output. `loadedBefore` is a file the same synth was given first.
+ */
+function render(bytes: Uint8Array, loadedBefore?: Uint8Array): number[] {
   const emitter = () => {
     const listeners = new Set<(value?: unknown) => void>()
     return {
@@ -53,6 +56,7 @@ function render(bytes: Uint8Array): number[] {
   }
   const synth = new alphaTab.synth.AlphaSynth(output as unknown as alphaTab.synth.ISynthOutput, 320)
   synth.loadSoundFont(soundFont, false)
+  if (loadedBefore) synth.loadMidiFile(parseSmfBytes(alphaTab, loadedBefore).midiFile)
   synth.loadMidiFile(parseSmfBytes(alphaTab, bytes).midiFile)
   expect(synth.play()).toBe(true)
   for (let i = 0; i < 8; i += 1) output.sampleRequest.trigger()
@@ -93,6 +97,22 @@ describe('parseSmfBytes playback', () => {
 
   it('is audible on the percussion channel when the file names no kit', () => {
     expectAudible(render(smf(9, 38)))
+  })
+
+  it('keeps the instruments of two MIDI ports apart and plays every drum channel on the kit', () => {
+    const port = (number: number) => [0x00, 0xff, 0x21, 0x01, number]
+    const violin = render(smf(0, 69, [0x00, 0xc0, 40]))
+    // Port 0 names a tuba on the same channel number just after the violin.
+    const ported = render(smf(0, 69, [...port(1), 0x00, 0xc0, 40, ...port(0), 0x00, 0xc0, 58, ...port(1)]))
+    expect(sameSound(ported, violin)).toBe(true)
+    expect(sameSound(render(smf(9, 38, port(1))), render(smf(9, 38)))).toBe(true)
+  })
+
+  it('plays the channels and ports an edited song adds while its player is open', () => {
+    const before = smf(0, 69)
+    expect(sameSound(render(smf(1, 69), before), render(smf(1, 69)))).toBe(true)
+    const secondPort = smf(0, 69, [0x00, 0xff, 0x21, 0x01, 1])
+    expect(sameSound(render(secondPort, before), render(secondPort))).toBe(true)
   })
 
   it('plays a channel at the General MIDI volume when the file names none', () => {

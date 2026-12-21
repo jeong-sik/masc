@@ -558,7 +558,75 @@ let test_file_sources_follow_the_returned_streams () =
   assert (combined.output_files = None);
   assert (!calls = 5)
 
+(* An incomplete dispatch is not a command's negative answer. In particular,
+   losing the result of a write must not submit a fallback write, feed
+   partial bytes to another command or turn them into a substitution. *)
+let test_interrupted_dispatch () =
+  let open Masc_exec in
+  let open Shell_ir in
+  let check failure =
+    let submitted = ref [] in
+    let runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~argv ~env:_ ~cwd:_ =
+      submitted := argv :: !submitted;
+      match argv with
+      | [ "first" ] -> Sandbox_target.Transport_failed
+          { failure; reason = "lost"; stdout = "partial"; stderr = "diagnostic"; output_files = None }
+      | _ -> Sandbox_target.Ran
+          { status = Unix.WEXITED 0; stdout = "next"; stderr = ""; output_files = None }
+    in
+    let sandbox = Sandbox_target.docker ~image:"fixture" ~runner () in
+    let first = Simple (simple ~sandbox "first" []) in
+    let next = simple ~sandbox "next" [] in
+    let parent = Simple { next with args = [Concat [lit "pre"; Subst first]; Subst (Simple next)] } in
+    let sequence connector = Sequence { head = first; tail = [connector, Simple next] } in
+    List.iter (fun stages ->
+      submitted := [];
+      let result = Exec_dispatch.dispatch_observed (Pipeline stages) in
+      assert (!submitted = []);
+      assert (result.status = Exec_dispatch.Dispatch_failure 1))
+      [[parent]; [parent; Pipeline [first; first]]];
+    List.iter (fun (ir, visible) ->
+      submitted := [];
+      let stdout = Buffer.create 16 and stderr = Buffer.create 16 in
+      let on_output_chunk = function
+        | `Stdout bytes -> Buffer.add_string stdout bytes
+        | `Stderr bytes -> Buffer.add_string stderr bytes in
+      let result = Exec_dispatch.dispatch_observed ~on_output_chunk ir in
+      assert (!submitted = [["first"]]);
+      assert (result.status = Exec_dispatch.Transport_failure failure);
+      assert (result.stderr = "diagnostic" && result.stderr = Buffer.contents stderr);
+      assert (result.stdout = visible && result.stdout = Buffer.contents stdout))
+      [ sequence Or_if, "partial"; sequence Seq, "partial"
+      ; Pipeline [first; Simple next], "partial"
+      ; parent, ""; Pipeline [parent; Simple next], ""
+      ; Simple { next with env = ["KEY", Subst first]; args = [Subst (Simple next)] }, "" ]
+  in
+  List.iter check Sandbox_target.[Lane_unavailable; Payload_timed_out; Runner_deadline Timeout_origin.Command]
+
+let test_child_negative_answer () =
+  let open Masc_exec in
+  let open Shell_ir in
+  let runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~argv ~env:_ ~cwd:_ =
+    let code, stdout = match argv with
+      | [ "first" ] -> 124, "a"
+      | [ "second" ] -> 127, "b"
+      | [ "last"; "a" ] -> 0, "c"
+      | _ -> fail "unexpected command" in
+    Sandbox_target.Ran
+      { status = Unix.WEXITED code; stdout; stderr = stdout; output_files = None }
+  in
+  let sandbox = Sandbox_target.docker ~image:"fixture" ~runner () in
+  let first = Simple (simple ~sandbox "first" []) in
+  let last = Simple { (simple ~sandbox "last" []) with args = [Subst first] } in
+  let result = Exec_dispatch.dispatch_observed
+      (Sequence { head = first; tail = [And_if, last; Or_if, Simple (simple ~sandbox "second" []); Or_if, last] })
+  in
+  assert (result.status = Exec_dispatch.Target_status (Unix.WEXITED 0));
+  assert (result.stdout = "abc" && result.stderr = "abac")
+
 let () =
+  test_interrupted_dispatch ();
+  test_child_negative_answer ();
   test_runner_deadline_follows_output_redirects_with_or_without_input ();
   test_file_sources_follow_the_returned_streams ();
   test_docker_simple_runner_callback_is_live ();

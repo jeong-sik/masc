@@ -1,9 +1,12 @@
 module B = Keeper_chat_blocks
 module Rest = Discord_rest_client
 
+type coverage = Complete_text | Table_in_upload
+
 type answer =
   { content : string
   ; files : Rest.upload list
+  ; coverage : coverage
   }
 
 (* The preview follows an open chart only to the opening fence. Closed
@@ -73,62 +76,91 @@ let next_name names ~prefix ~extension =
   in
   choose 1
 
+type edit =
+  { first : int
+  ; stop : int
+  ; replacement : string
+  ; file : Rest.upload option
+  }
+
+type plan =
+  { edits : edit list
+  ; names : string list
+  ; remaining : int
+  ; characters : int
+  ; coverage : coverage
+  }
+
 let render ~filenames ~available_bytes source =
+  let length = String_util.utf8_length in
+  (* Chart summaries may grow beyond the length of the JSON, even after
+     a table. Fit inline fences against all summaries and all prior edits,
+     then emit text and attachments in their original order. *)
+  let charts, tables = List.partition (function
+    | B.Open_chart _ | Closed_chart _ -> true
+    | Pipe_table _ -> false) (B.visual_spans source) in
+  let plan_span plan span =
+    let capacity = plan.remaining > 0 && List.length plan.names < Rest.max_files_per_message in
+    let projected ~first ~stop replacement =
+      plan.characters - length (String.sub source first (stop-first)) + length replacement
+    in
+    let attach ~first ~stop ~prefix ~extension ~media_type ~summary ~coverage bytes =
+      let size = String.length bytes in
+      if size > plan.remaining then plan
+      else
+        let filename = next_name plan.names ~prefix ~extension in
+        let description, _ = Rest.split_at_codepoint summary ~limit:Rest.upload_description_limit in
+        match Rest.upload ~filename ~media_type ~description bytes with
+        | Error _ -> plan
+        | Ok upload ->
+          { edits = { first; stop; replacement = summary; file = Some upload } :: plan.edits
+          ; names = filename :: plan.names
+          ; remaining = plan.remaining - size
+          ; characters = projected ~first ~stop summary
+          ; coverage }
+    in
+    match span with
+    | B.Open_chart _ | Closed_chart { chart = None; _ } | Pipe_table { table = None; _ } -> plan
+    | Closed_chart { first; stop; chart = Some chart } ->
+      if not capacity then plan
+      else
+        (match Keeper_chat_plot.draw chart with
+         | Error _ -> plan
+         | Ok { png; summary } ->
+           attach ~first ~stop ~prefix:"chart" ~extension:"png" ~media_type:"image/png"
+             ~summary ~coverage:plan.coverage png)
+    | Pipe_table { first; stop; table = Some table } ->
+      let inline =
+        if stop - first <= 4 * Rest.message_content_limit then inline_table table else None
+      in
+      match inline with
+      | Some replacement when projected ~first ~stop replacement <= Rest.message_content_limit ->
+        { plan with edits = { first; stop; replacement; file = None } :: plan.edits
+                  ; characters = projected ~first ~stop replacement }
+      | Some _ | None when capacity ->
+        let heading = List.map B.table_cell_text table.head |> String.concat " · " in
+        let summary = Printf.sprintf "%s (%d)" heading (List.length table.rows) in
+        attach ~first ~stop ~prefix:"table" ~extension:"txt" ~media_type:"text/plain"
+          ~summary ~coverage:Table_in_upload (String.sub source first (stop-first))
+      | Some _ | None -> plan
+  in
+  let initial =
+    { edits = []; names = filenames; remaining = available_bytes
+    ; characters = length source; coverage = Complete_text }
+  in
+  let plan = List.fold_left plan_span (List.fold_left plan_span initial charts) tables in
+  let edits = List.sort (fun a b -> Int.compare a.first b.first) plan.edits in
   let text = Buffer.create (String.length source) in
   let copy start stop = Buffer.add_substring text source start (stop-start) in
-  let rec walk cursor names remaining files = function
-    | [] ->
-      copy cursor (String.length source);
-      { content = Buffer.contents text; files = List.rev files }
-    | span :: rest ->
-      let keep () = walk cursor names remaining files rest in
-      let substitute ~first ~stop replacement =
-        copy cursor first;
-        Buffer.add_string text replacement;
-        walk stop names remaining files rest
-      in
-      let capacity = remaining > 0 && List.length names < Rest.max_files_per_message in
-      let attach ~first ~stop ~prefix ~extension ~media_type ~summary bytes =
-        if String.length bytes > remaining then keep ()
-        else
-          let filename = next_name names ~prefix ~extension in
-          let description, _ = Rest.split_at_codepoint summary ~limit:Rest.upload_description_limit in
-          match Rest.upload ~filename ~media_type ~description bytes with
-          | Error _ -> keep ()
-          | Ok upload ->
-            copy cursor first;
-            Buffer.add_string text summary;
-            walk stop (filename::names) (remaining - String.length bytes) (upload::files) rest
-      in
-      (match span with
-       | B.Open_chart _ | Closed_chart { chart = None; _ } | Pipe_table { table = None; _ } -> keep ()
-       | Closed_chart { first; stop; chart = Some chart } ->
-         if not capacity then keep ()
-         else
-           (match Keeper_chat_plot.draw chart with
-            | Error _ -> keep ()
-            | Ok { png; summary } ->
-              attach ~first ~stop ~prefix:"chart" ~extension:"png" ~media_type:"image/png" ~summary png)
-       | Pipe_table { first; stop; table = Some table } ->
-         let inline =
-           if String.length source <= 4 * Rest.message_content_limit
-           then inline_table table else None
-         in
-         (match inline with
-          | Some value when String_util.utf8_length source + String_util.utf8_length value
-                            - String_util.utf8_length (String.sub source first (stop-first))
-                            <= Rest.message_content_limit ->
-            substitute ~first ~stop value
-          | Some _ | None when capacity ->
-            let heading = List.map B.table_cell_text table.head |> String.concat " · " in
-            let summary = Printf.sprintf "%s (%d)" heading (List.length table.rows) in
-            attach ~first ~stop ~prefix:"table" ~extension:"txt" ~media_type:"text/plain"
-              ~summary (String.sub source first (stop-first))
-          | Some _ | None -> keep ()))
-  in
-  walk 0 filenames available_bytes [] (B.visual_spans source)
+  let cursor = List.fold_left (fun cursor edit ->
+    copy cursor edit.first;
+    Buffer.add_string text edit.replacement;
+    edit.stop) 0 edits in
+  copy cursor (String.length source);
+  { content = Buffer.contents text; files = List.filter_map (fun edit -> edit.file) edits
+  ; coverage = plan.coverage }
 
 let project ~filenames ~available_bytes source =
   if has_fence source || String.contains source '|' then
     Systhread_host.run ~label:__FUNCTION__ (fun () -> render ~filenames ~available_bytes source)
-  else { content = source; files = [] }
+  else { content = source; files = []; coverage = Complete_text }

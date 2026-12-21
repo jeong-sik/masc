@@ -9,7 +9,8 @@ type destination =
 
 type write =
   | Embed of Discord_rest_client.embed
-  | Upload of Discord_rest_client.upload * Discord_rest_client.upload list
+  | Upload of Keeper_chat_discord_visuals.coverage
+              * Discord_rest_client.upload * Discord_rest_client.upload list
   | Refused of Discord_rest_client.error
 
 val create : ?destination:destination -> ?base_url:string -> unit -> t

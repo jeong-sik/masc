@@ -92,7 +92,18 @@ let test_operator_chart_follows_its_receipt () =
     match !calls with
     | [ (content, Some (Channel_gate_discord_state.Uploads (file, []))) ] ->
       check bool "preserve the chart label" true (String.starts_with ~prefix:"응답 시간" content);
-      check string "chart file" "image/png" (Discord_rest_client.upload_media_type file)
+      check string "chart file" "image/png" (Discord_rest_client.upload_media_type file);
+      (match Keeper_chat_store.load_all_result ~base_dir:root ~keeper_name:keeper with
+       | Ok [ (row : Keeper_chat_store.chat_message) ] ->
+         check string "operator history preserves the approved source" source row.content;
+         (match row.blocks with
+          | Some [ Chart _; Attach attachment ] ->
+            check string "history includes the uploaded chart" (Discord_rest_client.upload_filename file)
+              attachment.name;
+            check (option int) "history includes its wire size"
+              (Some (Discord_rest_client.upload_byte_size file)) attachment.size_bytes
+          | _ -> fail "missing chart or sent file metadata")
+       | Ok _ | Error _ -> fail "expected one operator history entry")
     | _ -> fail "expected just one image post")
 ;;
 

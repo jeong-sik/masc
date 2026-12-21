@@ -7355,6 +7355,19 @@ let test_context_scopes_preserve_genuine_catalog_cap () =
   with_model_catalog_content
     "[[models]]\nmodel_id = \"scoped-context-fixture\"\nprovider_name = \"scoped\"\nbase = \"openai_chat\"\nmax_context_tokens = 500000\n"
     (fun () ->
+      (* A direct caller can supply an OCaml record without the TOML parser.
+         A malformed binding must not silently acquire the catalog window. *)
+      let cfg = parse_scoped_context (scoped_context_config ~http:true ()) in
+      let binding = List.hd cfg.bindings in
+      List.iter (fun value ->
+        match provider_config_for_binding cfg { binding with max_context = Some value } with
+        | Error _ -> ()
+        | Ok config ->
+          failf "override %d reached admission with context %s" value
+            (match Llm_provider.Provider_config.context_window config with
+             | Some n -> string_of_int n
+             | None -> "unknown"))
+        [0; -1];
       List.iter (fun (provider_context, binding_context, scope, declared, effective, provenance) ->
         let config = parse_scoped_context
           (scoped_context_config ~http:true ~provider_context ~binding_context ()) in
@@ -7380,6 +7393,47 @@ let test_context_scopes_preserve_genuine_catalog_cap () =
         ; "max-context = 400000", "max-context = 1000000", Binding, 1000000, 500000, "binding_override_clamped_by_capability"
         ; "max-context = 400000", "max-context = 500000", Binding, 500000, 500000, "binding_override"
         ; "max-context = 1000000", "max-context = 128000", Binding, 128000, 128000, "binding_override" ])
+;;
+
+let test_reselect_inherited_context () =
+  let catalog = {|[[models]]
+provider_name = "scoped"
+model_id = "profile-model"
+base = "anthropic"
+|} in
+  with_model_catalog_content catalog @@ fun () ->
+  let config = parse_scoped_context {|
+[providers.scoped]
+protocol = "messages-http"
+kind = "anthropic"
+endpoint = "https://fixture.invalid"
+[models.scoped-example]
+api-name = "profile-model"
+tools-support = true
+streaming = true
+[scoped.scoped-example]
+max-context = 400000
+|} in
+  let runtime = materialize_scoped_context config in
+  let limit = Runtime_instance.max_context_of_runtime runtime in
+  check bool "the selected model inherits a smaller window" true (limit < 400000);
+  let matches context =
+    let json = `Assoc [
+      "choice", `String "messages"; "provider_kind", `String "anthropic";
+      "provider_id", `String "scoped"; "provider_display_name", `String "scoped";
+      "provider_declared", `Bool true; "model_key", `String "example";
+      "endpoint", `String "https://fixture.invalid"; "model", `String "profile-model";
+      "max_context", `Int context; "tools", `Bool true; "streaming", `Bool true
+    ] in
+    let spec = match Result.bind (Runtime_setup_spec.of_json json)
+      (fun spec -> Runtime_setup_spec.resolve_provider spec config.providers) with
+      | Ok spec -> spec
+      | Error e -> fail (Runtime_setup_spec.error_message e) in
+    check string "reselects the existing binding" runtime.id (Runtime_setup_spec.render spec).runtime_id;
+    Runtime_setup_spec.matches_existing_selection spec config
+  in
+  check bool "accept the materialized window" true (matches limit);
+  check bool "reject an uncapped declaration as a different selection" false (matches 400000)
 ;;
 
 let test_context_scope_survives_config_edit () =
@@ -7949,6 +8003,8 @@ let () =
             test_context_declarations_reject_nonpositive_and_wrong_type;
           test_case "scoped declarations retain real catalog context caps" `Quick
             test_context_scopes_preserve_genuine_catalog_cap;
+          test_case "named selections inherit the same model context as execution" `Quick
+            test_reselect_inherited_context;
           test_case "scoped context declarations survive config edits" `Quick
             test_context_scope_survives_config_edit;
           test_case "runtime.json is not a repo config source" `Quick

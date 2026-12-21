@@ -614,22 +614,22 @@ let matches_existing_selection spec (config:Runtime_schema.config) =
        (match List.find_opt (fun (model:Runtime_schema.model_spec) -> model.id=binding.model_id) config.models with
         | None -> false
         | Some model ->
-          let catalog_provider =
-            let id = Option.fold provider ~none:binding.provider_id ~some:Runtime_schema.catalog_provider_id in
-            Llm_provider.Model_catalog.Declared_provider id
+          let snapshot = Llm_provider.Catalog_snapshot.current () in
+          let provider_id_for_catalog =
+            Option.fold provider ~none:binding.provider_id ~some:Runtime_schema.catalog_provider_id
           in
-          let catalog_model =
-            match Llm_provider.Catalog_snapshot.model_catalog_for_provider
-                    (Llm_provider.Catalog_snapshot.current ()) catalog_provider,
-                  Llm_provider.Model_identifiers.Model_id.of_string model.api_name with
-            | Some catalog, Ok model_id -> Some (catalog, model_id)
-            | None, _ | Some _, Error _ -> None
+          let wire = match spec.transport with
+            | Http connection -> Some (schema_kind connection.kind)
+            | Client _ -> None
           in
-          let catalog_context =
-            Option.bind catalog_model (fun (catalog, model_id) ->
-                let entry = Llm_provider.Model_catalog.lookup_model_for_provider catalog
-                    ~provider:catalog_provider ~model_id in
-                Option.bind entry (fun row -> row.Llm_provider.Model_catalog.max_context_tokens))
+          (* A model row may inherit its window from the selected base.
+             A provider preset alone is no evidence about this model. *)
+          let capabilities = Option.bind wire (fun wire ->
+            let policy = Llm_provider.Capabilities.resolve_snapshot_request_policy
+              ~snapshot ~wire ~provider_id:provider_id_for_catalog ~model_id:model.api_name in
+            match Llm_provider.Capabilities.request_policy_catalog_answer policy with
+            | Model_row caps -> Some caps
+            | Provider_preset _ | No_catalog_answer -> None)
           in
           let matches_image_input =
             match spec.supports_image_input with
@@ -639,12 +639,13 @@ let matches_existing_selection spec (config:Runtime_schema.config) =
                 match Option.bind model.capabilities (fun caps -> caps.Runtime_schema.supports_image_input) with
                 | Some _ as declared -> declared
                 | None ->
-                  Option.bind catalog_model (fun (catalog, model_id) ->
-                      let wire = match spec.transport with
-                        | Http connection -> Some (schema_kind connection.kind)
-                        | Client _ -> None in
-                      Llm_provider.Capabilities.declared_image_input_for_provider_model
-                        ~catalog ~wire ~provider:catalog_provider ~model_id)
+                  let provider = Llm_provider.Model_catalog.Declared_provider provider_id_for_catalog in
+                  (match Llm_provider.Catalog_snapshot.model_catalog_for_provider snapshot provider,
+                         Llm_provider.Model_identifiers.Model_id.of_string model.api_name with
+                   | Some catalog, Ok model_id ->
+                     Llm_provider.Capabilities.declared_image_input_for_provider_model
+                       ~catalog ~wire ~provider ~model_id
+                   | None, _ | Some _, Error _ -> None)
               in
               effective_image_input = requested
           in
@@ -652,7 +653,7 @@ let matches_existing_selection spec (config:Runtime_schema.config) =
             Runtime_context_laws.declared binding.max_context
               (Option.bind provider (fun p -> p.Runtime_schema.max_context)) model.max_context
           in
-          let effective_context = Runtime_context_laws.effective selected catalog_context |> Option.map fst in
+          let effective_context = Runtime_context_window.effective selected capabilities |> Option.map fst in
           binding.enabled && binding.provider_id=provider_id spec
           && effective_context=Some spec.context
           && (spec.choice<>Ollama || binding.num_ctx=Some spec.context)

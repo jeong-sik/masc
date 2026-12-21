@@ -858,19 +858,22 @@ let anthropic_thinking_control_override_of_model_spec
    [Provider_config.capabilities_for_config_model] will resolve it for the
    built config: the computed override when present, otherwise the catalog
    row for the same wire/provider/model triple. *)
-let effective_context_override
+let effective_context_override ~provider_id ~model_id
       ~(catalog_capabilities : Llm_provider.Capabilities.capabilities option)
       ~(model_capabilities_override : Llm_provider.Capabilities.capabilities option)
       selected =
   match selected with
-  | None -> None (* Leave catalog-only resolution to Agent Core. *)
+  | None -> Ok None (* Leave catalog-only resolution to Agent Core. *)
   | Some _ ->
     let capabilities =
       match model_capabilities_override with
       | Some _ as found -> found
       | None -> catalog_capabilities
     in
-    Runtime_context_window.effective selected capabilities |> Option.map fst
+    (match Runtime_context_window.effective selected capabilities with
+     | Some (tokens, _) -> Ok (Some tokens)
+     | None ->
+       Error (Printf.sprintf "binding %s.%s has an invalid max-context" provider_id model_id))
 ;;
 
 (* --- provider × model spec → Provider_config.t --- *)
@@ -1255,8 +1258,9 @@ let provider_config_from_declared_provider ?person_account ?binding_max_context 
            ~request_policy
            spec
        in
-       let max_context =
-         effective_context_override ~catalog_capabilities ~model_capabilities_override selected_context
+       let* max_context =
+         effective_context_override ~provider_id:provider.id ~model_id:spec.id
+           ~catalog_capabilities ~model_capabilities_override selected_context
        in
        let* api_key, admission =
          match person_account with

@@ -17,3 +17,7 @@ val acp_model_rows :
 
 val installed_acp_model_rows :
   client:Runtime_official_cli_install.client -> (Yojson.Safe.t, string) result
+
+val model_slug : string -> string
+(** A named catalog model's key component. Empty if there is no ASCII
+    letter or digit. Different API names can have the same component. *)

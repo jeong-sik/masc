@@ -195,96 +195,13 @@ def native_setup_command(binary, command, payload=None, arguments=(), progress=N
     return receipt
 
 
-def text(spec, key):
-    value = spec.get(key)
-    if not isinstance(value, str) or not value or value != value.strip() or any(ord(c) < 32 for c in value):
-        raise SetupError(key + ' must be a nonempty single-line string without surrounding whitespace')
-    return value
-
-
-def toml(value):
-    return json.dumps(value, ensure_ascii=False)
-
-
-def table(path, fields, array=False):
-    header = '.'.join(toml(part) for part in path)
-    return '\n' + ('[[' + header + ']]' if array else '[' + header + ']') + '\n' + ''.join(
-        toml(key) + ' = ' + toml(value) + '\n' for key, value in fields.items())
-
-
 def render(spec, binary=None, base_path=None):
     if not isinstance(spec, dict):
         raise SetupError('spec must be a JSON object')
-    named = 'provider_id' in spec
-    if named:
-        choice = text(spec, 'choice')
-        if choice not in CHOICES:
-            raise SetupError('unsupported runtime choice')
-        protocol, default_command = CHOICES[choice]
-        if default_command is not None:
-            raise SetupError('a named catalog provider is an HTTP connection')
-        allowed = {'choice', 'model', 'max_context', 'tools', 'streaming',
-                   'endpoint', 'api_key_env', 'credential_file', 'provider_kind',
-                   'provider_id', 'provider_display_name', 'model_key', 'provider_declared',
-                   'reasoning_effort', 'wizard_default', 'supports_image_input'}
-        if set(spec) - allowed:
-            raise SetupError('unexpected setup fields: ' + ', '.join(sorted(set(spec) - allowed)))
-        model = text(spec, 'model')
-        context = spec.get('max_context')
-        if type(context) is not int or context <= 0:
-            raise SetupError('max_context must be a positive integer supplied by the operator')
-        for key in ('tools', 'streaming', 'provider_declared'):
-            if type(spec.get(key)) is not bool:
-                raise SetupError(key + ' must be an explicitly declared boolean')
-        if 'wizard_default' in spec and type(spec['wizard_default']) is not bool:
-            raise SetupError('wizard_default must be a boolean when declared')
-        if 'supports_image_input' in spec and type(spec['supports_image_input']) is not bool:
-            raise SetupError('supports_image_input must be a boolean when declared')
-        endpoint = text(spec, 'endpoint')
-        try:
-            url = urlsplit(endpoint)
-            valid = url.scheme in ('http', 'https') and url.hostname and not (url.username or url.password or url.query or url.fragment)
-            _ = url.port
-        except ValueError:
-            valid = False
-        if not valid:
-            raise SetupError('endpoint must be an HTTP(S) URL without embedded credentials, query or fragment')
-        key = spec.get('api_key_env', '')
-        credential_file = spec.get('credential_file')
-        if not isinstance(key, str) or (key and not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', key)):
-            raise SetupError('api_key_env must name an environment variable, not a credential value')
-        if 'credential_file' in spec and (not isinstance(credential_file, str) or not credential_file
-                or credential_file != credential_file.strip()
-                or any(ord(c) < 32 or ord(c) == 127 for c in credential_file)
-                or not os.path.isabs(credential_file)):
-            raise SetupError('credential_file must be an absolute nonempty path')
-        if key and credential_file is not None:
-            raise SetupError('a named catalog provider cannot declare both api_key_env and credential_file')
-        if not key and credential_file is None:
-            raise SetupError('a named catalog provider needs api_key_env or an absolute credential_file')
-        provider = text(spec, 'provider_id')
-        model_key = provider + '-' + text(spec, 'model_key')
-        runtime = ''
-        if spec.get('provider_declared') is not True:
-            runtime += table(('providers', provider), {'display-name': text(spec, 'provider_display_name'),
-                                                       'protocol': protocol, 'endpoint': endpoint})
-            runtime += table(('providers', provider, 'healthcheck'),
-                             {'path': '/api/tags' if choice == 'ollama' else '/models'})
-            credential = {'type': 'env', 'key': key} if key else {'type': 'file', 'path': credential_file}
-            runtime += table(('providers', provider, 'credentials'), credential)
-        model_fields = {'api-name': model, 'tools-support': spec['tools'], 'streaming': spec['streaming']}
-        if spec.get('reasoning_effort'):
-            model_fields.update(**{'thinking-support': True, 'reasoning-effort': text(spec, 'reasoning_effort')})
-        runtime += table(('models', model_key), model_fields)
-        if 'supports_image_input' in spec:
-            runtime += table(('models', model_key, 'capabilities'),
-                             {'supports-image-input': spec['supports_image_input']})
-        binding = {'wizard-default': True} if spec.get('wizard_default') is True else {}
-        runtime += table((provider, model_key), binding)
-        return provider + '.' + model_key, runtime.encode()
-
-    if not binary:
-        raise SetupError('Runtime setup requires the installed MASC executable')
+    # The installer offers named connections through an API key. The
+    # native parser also serves non-interactive, keyless provider setups.
+    if 'provider_id' in spec and not (spec.get('api_key_env') or spec.get('credential_file')):
+        raise SetupError('a named catalog provider needs api_key_env or an absolute credential_file')
     rendered = native_setup_command(binary, 'runtime-setup-render', spec,
         arguments=['--base-path', str(base_path)] if base_path is not None else ())
     if (not model_text(rendered.get('runtime_id'))
@@ -447,10 +364,6 @@ def installed_models(binary, choice):
     origin = ('Installed MASC model catalog (suggestions; model response is not yet verified)' if rows
               else 'Installed model list unavailable. Refresh or select a configured model.')
     return rows, origin
-
-
-def model_slug(model_id):
-    return re.sub(r'[^A-Za-z0-9-]+', '-', model_id).strip('-').lower()
 
 
 def provider_catalog_models(binary, provider_id):
@@ -1446,12 +1359,13 @@ def merge_model_suggestions(source, observed, curated):
             first_observation.setdefault(item['id'], item)
         for row in curated:
             discovered = first_observation.get(row['id'])
-            context = (discovered['context'] if discovered and positive_integer(discovered.get('context'))
-                       else row.get('max_context'))
+            context = row.get('max_context')
+            if discovered and positive_integer(discovered.get('context')):
+                context = min(context, discovered['context']) if positive_integer(context) else discovered['context']
             model = dict(id=row['id'], label=row.get('label') or row['id'],
                          context=context, existing=None, catalog=row)
             if discovered is not None:
-                for key in ('supported_reasoning_efforts', 'default_reasoning_effort', 'supports_image_input'):
+                for key in ('supported_reasoning_efforts', 'default_reasoning_effort', 'supports_image_input', 'tools'):
                     if key in discovered:
                         model[key] = discovered[key]
             rows.append(model)
@@ -1503,6 +1417,45 @@ def merge_model_suggestions(source, observed, curated):
     return rows
 
 
+def named_model_spec(source, model):
+    """Describe a tool-capable catalog selection for the native renderer."""
+    catalog = model.get('catalog')
+    if not catalog:
+        raise SetupError(model['id'] + ' is not in the installed catalog for this provider; '
+                         'choose a curated model or use "Add another server URL" for arbitrary endpoints')
+    if not positive_integer(catalog.get('max_context')):
+        raise SetupError(model['id'] + ' declares no context in the installed catalog')
+    if catalog.get('supports_tools') is not True or model.get('tools') is False:
+        # Refuse early with the real reason: a toolless row would pass
+        # configuration and only fail live verification later.
+        raise SetupError(model['id'] + ' declares no tool support at the endpoint or in the installed catalog; '
+                         'select a tool-capable model')
+    if not model_text(catalog.get('model_key')) or catalog.get('id') != model['id']:
+        raise SetupError('The selected model has no matching key in the installed catalog')
+    context = model.get('context')
+    spec = dict(choice=source['choice'], model=model['id'],
+                max_context=context if positive_integer(context) else catalog['max_context'],
+                tools=True,
+                streaming=catalog.get('supports_streaming') is True,
+                endpoint=source['endpoint'],
+                provider_id=source['provider_id'], provider_display_name=source['label'],
+                model_key=catalog['model_key'],
+                provider_declared=source['catalog_provider'].get('declared') is True)
+    spec.update({key: source[key] for key in ('provider_kind', 'request_path') if source.get(key)})
+    if source['api_key_env'] != '':
+        spec['api_key_env'] = source['api_key_env']
+    if source.get('credential_file') is not None:
+        spec['credential_file'] = source['credential_file']
+    image_input = model.get('supports_image_input')
+    if image_input is None:
+        image_input = catalog.get('supports_image_input')
+    if type(image_input) is bool:
+        spec['supports_image_input'] = image_input
+    if catalog.get('default_reasoning_effort'):
+        spec['reasoning_effort'] = catalog['default_reasoning_effort']
+    return spec
+
+
 def resolve_model_spec(source, model, timeout, binary=None, base_path=None):
     image_input = model.get('supports_image_input')
     if image_input is not None and type(image_input) is not bool:
@@ -1518,39 +1471,7 @@ def resolve_model_spec(source, model, timeout, binary=None, base_path=None):
     if choice is None:
         raise SetupError('this connection needs runtime-specific configuration; choose an existing tool-enabled runtime')
     if source.get('catalog_provider'):
-        # A named catalog source writes named provider sections that resolve
-        # against the installed catalog. A served id the catalog does not
-        # curate cannot resolve an exact-output target, so it is refused here
-        # rather than written as a binding that quietly cannot dispatch.
-        catalog = model.get('catalog')
-        if not catalog:
-            raise SetupError(model['id'] + ' is not in the installed catalog for this provider; '
-                             'choose a curated model or use "Add another server URL" for arbitrary endpoints')
-        if not positive_integer(catalog.get('max_context')):
-            raise SetupError(model['id'] + ' declares no context in the installed catalog')
-        if catalog.get('supports_tools') is not True:
-            # Refuse early with the real reason: a toolless row would pass
-            # configuration and only fail live verification later.
-            raise SetupError(model['id'] + ' declares no tool support in the installed catalog; '
-                             'select a tool-capable model')
-        spec = dict(choice=choice, model=model['id'], max_context=catalog['max_context'],
-                    tools=catalog.get('supports_tools') is True,
-                    streaming=catalog.get('supports_streaming') is True,
-                    endpoint=source['endpoint'],
-                    provider_id=source['provider_id'], provider_display_name=source['label'],
-                    model_key=model_slug(model['id']),
-                    provider_declared=source['catalog_provider'].get('declared') is True)
-        if source['api_key_env'] != '':
-            spec['api_key_env'] = source['api_key_env']
-        if source.get('credential_file') is not None:
-            spec['credential_file'] = source['credential_file']
-        image_input = model.get('supports_image_input', catalog.get('supports_image_input'))
-        if image_input is None:
-            image_input = catalog.get('supports_image_input')
-        if type(image_input) is bool:
-            spec['supports_image_input'] = image_input
-        if catalog.get('default_reasoning_effort'):
-            spec['reasoning_effort'] = catalog['default_reasoning_effort']
+        spec = named_model_spec(source, model)
         return render(spec, binary, base_path=base_path)[0], spec
     context = model.get('context')
     if not positive_integer(context) and binary and source.get('provider_id') and choice != 'ollama' and not is_acp(choice):

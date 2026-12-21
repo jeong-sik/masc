@@ -96,27 +96,7 @@ let display_name_of_catalog_id = function
   | id -> id
 ;;
 
-let model_slug model_id =
-  let len = String.length model_id in
-  let buf = Buffer.create len in
-  let pending_dash = ref false in
-  for i = 0 to len - 1 do
-    match model_id.[i] with
-    | ('a' .. 'z' | '0' .. '9') as c ->
-      if !pending_dash && Buffer.length buf > 0 then Buffer.add_char buf '-';
-      pending_dash := false;
-      Buffer.add_char buf c
-    | 'A' .. 'Z' as c ->
-      if !pending_dash && Buffer.length buf > 0 then Buffer.add_char buf '-';
-      pending_dash := false;
-      Buffer.add_char buf (Char.lowercase_ascii c)
-    | '-' ->
-      if Buffer.length buf > 0 then pending_dash := true
-    | _ ->
-      if Buffer.length buf > 0 then pending_dash := true
-  done;
-  Buffer.contents buf
-;;
+let model_slug = Runtime_setup_bindings.model_slug
 
 let choice_of_catalog_kind :
     Llm_provider.Provider_config.provider_kind -> Runtime_setup_spec.choice = function

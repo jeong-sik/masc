@@ -77,7 +77,7 @@ def spec(choice='vllm'):
 def named_spec(model_id, provider='openrouter', endpoint='https://openrouter.ai/api/v1', key='OPENROUTER_API_KEY'):
     result = dict(choice='openai_compatible', model=model_id, max_context=1000000, tools=True, streaming=True,
                   endpoint=endpoint, api_key_env=key, provider_id=provider,
-                  provider_display_name=provider, model_key=SETUP.model_slug(model_id),
+                  provider_display_name=provider, model_key='chosen-key',
                   provider_declared=False, reasoning_effort='high')
     return result
 
@@ -500,6 +500,16 @@ class RuntimeSetupAdapter(unittest.TestCase):
         self.assertFalse(self.requests[0][0].exists())
         with self.assertRaises(SETUP.SetupError):
             SETUP.render(spec(), None)
+
+    def test_named_render_uses_the_same_native_identity_and_private_transport(self):
+        selection = named_spec('vendor/model')
+        with patch.object(SETUP.subprocess, 'run', side_effect=self.native):
+            self.assertEqual(SETUP.render(selection, '/fixture/masc', self.base),
+                             ('native.vendor/model', b'native runtime'))
+        self.assertEqual(self.requests[0][1], selection)
+        self.assertFalse(self.requests[0][0].exists())
+        with self.assertRaises(SETUP.SetupError):
+            SETUP.render(selection)
 
     def test_multi_selection_uses_original_revision_and_native_default_order(self):
         first, second = spec(), dict(spec(), model='other-model')
@@ -1239,12 +1249,30 @@ class NamedCatalogSources(unittest.TestCase):
     def test_an_older_binary_without_integrations_yields_no_catalog_sources(self):
         self.assertEqual(self.catalog_sources({'runtimes': []}), [])
 
+    @unittest.skipUnless(BINARY, 'native TOML rendering')
     def test_render_skips_the_provider_section_the_workspace_config_declares(self):
         _, runtime = SETUP.render(dict(named_spec('z-ai/glm-5.3'), provider_declared=True,
-                                      reasoning_effort=None))
-        self.assertNotIn(b'"providers"', runtime)
-        self.assertNotIn(b'reasoning-effort', runtime)
-        self.assertNotIn(b'wizard-default', runtime)
+                                      reasoning_effort=None), BINARY)
+        config = tomllib.loads(runtime.decode())
+        self.assertNotIn('providers', config)
+        self.assertNotIn('reasoning-effort', config['models']['openrouter-chosen-key'])
+        self.assertNotIn('wizard-default', config['openrouter']['openrouter-chosen-key'])
+
+    def test_declared_and_observed_windows_bound_the_selection(self):
+        source = self.catalog_sources(self.INVENTORY)[0]
+        catalog = dict(id='vendor/selected-model', model_key='server-key', max_context=100,
+                       supports_tools=True, supports_streaming=False)
+        for observed, expected in [(55, 55), (150, 100), (None, 100)]:
+            with self.subTest(observed=observed):
+                row = dict(id=catalog['id'], context=observed)
+                merged, = SETUP.merge_model_suggestions(source, [row], [catalog])
+                spec = SETUP.named_model_spec(source, merged)
+                self.assertEqual((merged['context'], spec['max_context']), (expected, expected))
+                self.assertFalse(spec['streaming'])
+        row = dict(id=catalog['id'], tools=False)
+        merged, = SETUP.merge_model_suggestions(source, [row], [catalog])
+        with self.assertRaises(SETUP.SetupError):
+            SETUP.named_model_spec(source, merged)
 
     def test_resolve_rejects_a_served_id_the_catalog_does_not_curate(self):
         source = self.catalog_sources(self.INVENTORY)[0]
@@ -1263,31 +1291,29 @@ class NamedCatalogSources(unittest.TestCase):
     def test_named_provider_render_preserves_catalog_image_declaration(self):
         source = self.catalog_sources(self.INVENTORY)[0]
         for declared in (True, False, None):
-            catalog = dict(id='vendor/selected-model', max_context=8192,
+            catalog = dict(id='vendor/selected-model', model_key='server-key', max_context=8192,
                            supports_tools=True, supports_streaming=True)
             if declared is not None:
                 catalog['supports_image_input'] = declared
             with self.subTest(declared=declared):
-                _, selected = SETUP.resolve_model_spec(
-                    source, dict(id=catalog['id'], catalog=catalog), 1)
+                selected = SETUP.named_model_spec(source, dict(id=catalog['id'], catalog=catalog))
                 self.assertEqual(selected.get('supports_image_input'), declared)
-                _, rendered = SETUP.render(selected)
-                if declared is None:
-                    self.assertNotIn(b'supports-image-input', rendered)
-                else:
+                if BINARY:
+                    _, rendered = SETUP.render(selected, BINARY)
                     models = tomllib.loads(rendered.decode())['models']
-                    self.assertEqual(next(iter(models.values()))['capabilities']['supports-image-input'], declared)
+                    capabilities = next(iter(models.values())).get('capabilities', {})
+                    self.assertIs(capabilities.get('supports-image-input'), declared)
 
     def test_named_provider_keeps_explicit_endpoint_image_metadata(self):
         source = self.catalog_sources(self.INVENTORY)[0]
-        catalog = dict(id='vendor/selected-model', max_context=8192,
+        catalog = dict(id='vendor/selected-model', model_key='server-key', max_context=8192,
                        supports_tools=True, supports_streaming=True, supports_image_input=None)
-        _, selected = SETUP.resolve_model_spec(
-            source, dict(id=catalog['id'], catalog=catalog, supports_image_input=True), 1)
+        selected = SETUP.named_model_spec(
+            source, dict(id=catalog['id'], catalog=catalog, supports_image_input=True))
         self.assertIs(selected['supports_image_input'], True)
         catalog['supports_image_input'] = True
-        _, selected = SETUP.resolve_model_spec(
-            source, dict(id=catalog['id'], catalog=catalog, supports_image_input=False), 1)
+        selected = SETUP.named_model_spec(
+            source, dict(id=catalog['id'], catalog=catalog, supports_image_input=False))
         self.assertIs(selected['supports_image_input'], False)
 
     def test_source_models_preserves_endpoint_images_through_selection_and_rendering(self):
@@ -1295,7 +1321,7 @@ class NamedCatalogSources(unittest.TestCase):
         for catalog_image, endpoint_image, expected in [
                 (True, False, False), (False, True, True),
                 (True, None, True), (None, None, None), (None, False, False)]:
-            catalog = dict(id='vendor/selected-model', label='Selected', max_context=8192,
+            catalog = dict(id='vendor/selected-model', model_key='server-key', label='Selected', max_context=8192,
                            supports_tools=True, supports_streaming=True,
                            supports_image_input=catalog_image)
             observed = dict(id=catalog['id'], label='Selected endpoint model', context=8192,
@@ -1307,14 +1333,16 @@ class NamedCatalogSources(unittest.TestCase):
                 selected = next(row for row in rows if row['id'] == catalog['id'])
                 self.assertIn('supports_image_input', selected)
                 self.assertIs(selected['supports_image_input'], endpoint_image)
-                _, spec = SETUP.resolve_model_spec(source, selected, 1)
-                _, rendered = SETUP.render(spec)
-                model = next(iter(tomllib.loads(rendered.decode())['models'].values()))
+                spec = SETUP.named_model_spec(source, selected)
                 self.assertIs(spec.get('supports_image_input'), expected)
-                self.assertIs(model.get('capabilities', {}).get('supports-image-input'), expected)
                 if expected is None:
                     self.assertNotIn('supports_image_input', spec)
-                    self.assertNotIn('supports-image-input', model.get('capabilities', {}))
+                if BINARY:
+                    _, rendered = SETUP.render(spec, BINARY)
+                    model = next(iter(tomllib.loads(rendered.decode())['models'].values()))
+                    self.assertIs(model.get('capabilities', {}).get('supports-image-input'), expected)
+                    if expected is None:
+                        self.assertNotIn('supports-image-input', model.get('capabilities', {}))
 
     def test_a_failed_catalog_read_is_an_error_not_an_empty_list(self):
         failure = subprocess.CompletedProcess([], 1, '', 'provider listing exploded')
@@ -1325,12 +1353,11 @@ class NamedCatalogSources(unittest.TestCase):
 
     def test_resolve_builds_a_named_spec_from_the_catalog_row(self):
         source = self.catalog_sources(self.INVENTORY)[0]
-        catalog = {'id': 'anthropic/claude-opus-5', 'label': 'anthropic/claude-opus-5', 'max_context': 1000000,
+        catalog = {'id': 'anthropic/claude-opus-5', 'model_key': 'server-key', 'label': 'anthropic/claude-opus-5', 'max_context': 1000000,
                    'accepted_reasoning_efforts': ['none', 'high'], 'default_reasoning_effort': 'high',
                    'supports_tools': True, 'supports_streaming': True}
-        runtime_id, spec = SETUP.resolve_model_spec(
-            source, dict(id=catalog['id'], label='x', context=None, existing=None, catalog=catalog), 1)
-        self.assertEqual(runtime_id, 'openrouter.openrouter-anthropic-claude-opus-5')
+        spec = SETUP.named_model_spec(source, dict(id=catalog['id'], catalog=catalog))
+        self.assertEqual(spec['model_key'], 'server-key')
         self.assertEqual(spec['max_context'], 1000000)
         self.assertTrue(spec['tools'])
         self.assertEqual(spec['reasoning_effort'], 'high')
@@ -1339,39 +1366,43 @@ class NamedCatalogSources(unittest.TestCase):
         source = self.catalog_sources(self.INVENTORY)[0]
         source.update(api_key_env='', credential_kind='file',
                       credential_file='/private/owned-api-key')
-        catalog = dict(id='vendor/selected-model', max_context=8192,
+        catalog = dict(id='vendor/selected-model', model_key='server-key', max_context=8192,
                        supports_tools=True, supports_streaming=True)
-        _, selected = SETUP.resolve_model_spec(source, dict(id=catalog['id'], catalog=catalog), 1)
+        selected = SETUP.named_model_spec(source, dict(id=catalog['id'], catalog=catalog))
         self.assertNotIn('api_key_env', selected)
-        _, runtime = SETUP.render(selected)
-        credential = tomllib.loads(runtime.decode())['providers']['openrouter']['credentials']
-        self.assertEqual(credential, dict(type='file', path='/private/owned-api-key'))
+        self.assertEqual(selected['credential_file'], '/private/owned-api-key')
+        if BINARY:
+            _, runtime = SETUP.render(selected, BINARY)
+            credential = tomllib.loads(runtime.decode())['providers']['openrouter']['credentials']
+            self.assertEqual(credential, dict(type='file', path='/private/owned-api-key'))
 
+    @unittest.skipUnless(BINARY, 'native credential reference validation')
     def test_catalog_selection_does_not_hide_invalid_file_references(self):
         source = self.catalog_sources(self.INVENTORY)[0]
-        catalog = dict(id='vendor/selected-model', max_context=8192,
+        catalog = dict(id='vendor/selected-model', model_key='server-key', max_context=8192,
                        supports_tools=True, supports_streaming=True)
         for invalid in ['', False, 0]:
             with self.subTest(credential_file=invalid):
                 source['credential_file'] = invalid
                 with self.assertRaises(SETUP.SetupError):
                     SETUP.resolve_model_spec(
-                        source, dict(id=catalog['id'], catalog=catalog), 1)
+                        source, dict(id=catalog['id'], catalog=catalog), 1, binary=BINARY)
 
+    @unittest.skipUnless(BINARY, 'native credential reference validation')
     def test_named_render_validates_each_credential_reference(self):
         base = named_spec('vendor/selected-model')
         file_spec = dict(base, api_key_env='', credential_file='/private/owned-api-key')
-        _, runtime = SETUP.render(file_spec)
+        _, runtime = SETUP.render(file_spec, BINARY)
         credential = tomllib.loads(runtime.decode())['providers']['openrouter']['credentials']
         self.assertEqual(credential, dict(type='file', path='/private/owned-api-key'))
         for invalid in [None, False, 0, ' ']:
             with self.subTest(api_key_env=invalid), self.assertRaises(SETUP.SetupError):
-                SETUP.render(dict(file_spec, api_key_env=invalid))
+                SETUP.render(dict(file_spec, api_key_env=invalid), BINARY)
         for invalid in [None, False, '', 'relative/key']:
             with self.subTest(credential_file=invalid), self.assertRaises(SETUP.SetupError):
-                SETUP.render(dict(file_spec, credential_file=invalid))
+                SETUP.render(dict(file_spec, credential_file=invalid), BINARY)
         with self.assertRaises(SETUP.SetupError):
-            SETUP.render(dict(base, credential_file='/private/owned-api-key'))
+            SETUP.render(dict(base, credential_file='/private/owned-api-key'), BINARY)
 
     def test_source_models_leads_with_curated_rows_and_keeps_discovery_extras(self):
         source = self.catalog_sources(self.INVENTORY)[0]
@@ -2367,7 +2398,25 @@ base_url = "https://voice.fixture.invalid/v1"
             self.assertEqual(runtime.read_bytes(), before)
 
 
+@unittest.skipUnless(BINARY, 'native TOML rendering')
 class NamedRenderValidation(unittest.TestCase):
+    def test_server_key_and_context_survive_canonical_provider_rendering(self):
+        source = dict(choice='openai_compatible', provider_id='OpenRouter', label='Chosen',
+                      endpoint='https://openrouter.ai/api/v1', api_key_env='OPENROUTER_API_KEY',
+                      catalog_provider=dict(declared=False), rows=[])
+        catalog = SETUP.provider_catalog_models(BINARY, 'openrouter')
+        row = next(r for r in catalog if r['id'] == 'deepseek/deepseek-v4-flash')
+        selection, = SETUP.merge_model_suggestions(source, [dict(id=row['id'], context=123456)], [row])
+        runtime_id, spec = SETUP.resolve_model_spec(source, selection, 1, BINARY)
+        identity, runtime = SETUP.render(spec, BINARY)
+        key = 'openrouter-' + row['model_key']
+        self.assertEqual(runtime_id, 'openrouter.' + key)
+        self.assertEqual(identity, runtime_id)
+        config = tomllib.loads(runtime.decode())
+        self.assertEqual(config['models'][key]['api-name'], row['id'])
+        self.assertEqual(config['openrouter'][key]['max-context'], 123456)
+        self.assertGreater(config['providers']['openrouter']['exact-body-timeout-s'], 0)
+
     def test_named_render_validates_booleans_and_rejects_dual_credentials(self):
         base = named_spec('openai/gpt-5')
         for field, bad_value in [
@@ -2380,10 +2429,10 @@ class NamedRenderValidation(unittest.TestCase):
             with self.subTest(field=field, bad_value=bad_value):
                 invalid = dict(base, **{field: bad_value})
                 with self.assertRaises(SETUP.SetupError):
-                    SETUP.render(invalid)
+                    SETUP.render(invalid, BINARY)
         dual_creds = dict(base, credential_file='/private/owned-api-key')
-        with self.assertRaisesRegex(SETUP.SetupError, 'cannot declare both'):
-            SETUP.render(dual_creds)
+        with self.assertRaises(SETUP.SetupError):
+            SETUP.render(dual_creds, BINARY)
 
 
 class AcpAndGeminiWizardFlows(unittest.TestCase):

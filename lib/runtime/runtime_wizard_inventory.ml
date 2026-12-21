@@ -569,12 +569,11 @@ let provider_model_rows (provider_id : string) : (Yojson.Safe.t, string) result 
          |> List.filter_map (fun (entry : Llm_provider.Model_catalog.model_entry) ->
               match entry.max_context_tokens with
               | Some context when context > 0 ->
+                let id = Llm_provider.Model_identifiers.Model_id.to_string entry.model_id in
                 (match
                    Llm_provider.Capabilities.resolve_snapshot_request_policy
                      ~snapshot ~wire:provider.kind ~provider_id:provider.id
-                     ~model_id:
-                       (Llm_provider.Model_identifiers.Model_id.to_string
-                          entry.model_id)
+                     ~model_id:id
                    |> Llm_provider.Capabilities.request_policy_capabilities
                  with
                  | None -> None
@@ -613,17 +612,11 @@ let provider_model_rows (provider_id : string) : (Yojson.Safe.t, string) result 
                    in
                    Some
                      (`Assoc
-                        [ ( "id"
-                          , `String
-                              (Llm_provider.Model_identifiers.Model_id.to_string
-                                 entry.model_id) )
-                        ; ( "label"
-                          , `String
-                              (match entry.base_label with
-                               Some preset -> Llm_provider.Capability_preset.to_string preset
-                               | None ->
-                                 Llm_provider.Model_identifiers.Model_id.to_string
-                                   entry.model_id) )
+                        [ "id", `String id
+                        ; "model_key", `String (Runtime_setup_bindings.model_slug id)
+                        ; "label", `String (match entry.base_label with
+                            | Some preset -> Llm_provider.Capability_preset.to_string preset
+                            | None -> id)
                         ; ("max_context", `Int context)
                         ; ( "accepted_reasoning_efforts"
                           , (match entry.accepted_reasoning_efforts with

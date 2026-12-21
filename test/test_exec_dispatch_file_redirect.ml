@@ -460,6 +460,10 @@ let test_redirect_error_keeps_deadline_and_does_not_replay () =
   Alcotest.(check bool) "redirect diagnostic" true (result.stderr <> "")
 ;;
 
+let captured_bytes () =
+  String.init (Sys.io_buffer_size + 1) (fun i -> Char.chr (i land 255))
+;;
+
 let with_captured_redirect ?(stderr = "report") f =
   with_runtime (fun () ->
     let module Capture = Process_output_capture in
@@ -469,7 +473,7 @@ let with_captured_redirect ?(stderr = "report") f =
       Unix.rmdir dir) @@ fun () ->
     let output = Filename.concat dir "output" in
     let diagnostic = Filename.concat dir "diagnostic" in
-    let bytes = String.init (Sys.io_buffer_size + 1) (fun i -> Char.chr (i land 255)) in
+    let bytes = captured_bytes () in
     let (), files =
       Capture.with_capture ~capture_dir:dir (fun capture ->
         Capture.append capture ~stream:Stdout bytes;
@@ -477,14 +481,15 @@ let with_captured_redirect ?(stderr = "report") f =
         Capture.end_of_stream capture ~stream:Stdout;
         Capture.end_of_stream capture ~stream:Stderr)
     in
-    let run ?(files = files) ?(mode = E.Redirect_scope.Write) ?(both = false) () =
+    let run ?(files = files) ?(mode = E.Redirect_scope.Write) ?(both = false)
+        ?(err_mode = mode) ?(err_path = diagnostic) () =
       let runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~argv:_ ~env:_ ~cwd:_ =
         E.Sandbox_target.Ran
           { output_files = Some files; status = Unix.WEXITED 0
           ; stdout = "preview"; stderr }
       in
-      let sink fd path = E.Redirect_scope.File {fd; target = host_target path; mode} in
-      let redirects = sink 1 output :: (if both then [sink 2 diagnostic] else []) in
+      let sink fd path mode = E.Redirect_scope.File {fd; target = host_target path; mode} in
+      let redirects = sink 1 output mode :: (if both then [sink 2 err_path err_mode] else []) in
       dispatch (simple ~sandbox:(E.Sandbox_target.docker ~image:"fixture" ~runner ())
         ~redirects "cat" [])
     in
@@ -531,6 +536,35 @@ let test_aliases_are_truncated_before_either_transfer () =
     (read_file diagnostic = bytes)
 ;;
 
+(* Use a real child that flushes stdout first. A sandbox receives separate
+   streams and can only reproduce this ordering, not arbitrary interleaving. *)
+let test_alias_offsets_match_host () =
+  with_captured_redirect ~stderr:"XY" @@ fun ~run ~files:_ ~output ~diagnostic ~bytes ->
+  let open E.Redirect_scope in
+  write_file output "old";
+  Unix.link output diagnostic;
+  let dest path mode = Process_eio.Written_to {path; append = mode = Append} in
+  let overwritten = "XY" ^ String.sub bytes 2 (String.length bytes - 2) in
+  List.iter (fun err_path ->
+    List.iter (fun (mode, err_mode, expected) ->
+      write_file output "old";
+      (match Process_eio.run_argv_with_redirects ~stdin:Plumbed
+          ~stdout:(dest output mode) ~stderr:(dest err_path err_mode)
+          [Unix.realpath Sys.executable_name; "--alias-ordered-writes"] with
+       | Ok (Unix.WEXITED 0, "", "") -> ()
+       | Ok _ -> Alcotest.fail "host child did not write both files"
+       | Error error -> Alcotest.fail error);
+      let host = read_file output in
+      Alcotest.(check bool) "independent open positions" true (host = expected);
+      write_file output "old";
+      let result = run ~both:true ~mode ~err_mode ~err_path () in
+      Alcotest.(check bool) "captured pair delivered" true (exited_zero result);
+      Alcotest.(check bool) "same bytes as host" true (read_file err_path = host))
+      [ Write, Write, overwritten; Append, Write, overwritten
+      ; Write, Append, bytes ^ "XY"; Append, Append, "old" ^ bytes ^ "XY" ])
+    [output; diagnostic]
+;;
+
 let test_redirect_cannot_overwrite_a_capture () =
   with_captured_redirect @@ fun ~run ~files ~output ~diagnostic:_ ~bytes:_ ->
   let source = match files.Process_output_capture.stderr with
@@ -562,12 +596,13 @@ let test_unavailable_runner_leaves_destination_alone () =
 (* Run under Bash's one-KiB soft limit in a child only. An unchecked write
    beyond it could signal the entire process. *)
 let redirect_limit_probe out =
-  let invoke ?(path = out) ?also mode stdout =
+  let invoke ?(path = out) ?also ?err_mode mode stdout =
     let runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~argv:_ ~env:_ ~cwd:_ =
       E.Sandbox_target.Ran { status = Unix.WEXITED 0; stdout; stderr = "d"; output_files = None }
     in
-    let sink fd path = E.Redirect_scope.File {fd; target=host_target path; mode} in
-    let redirects = sink 1 path :: (match also with None -> [] | Some target -> [sink 2 target]) in
+    let sink fd path mode = E.Redirect_scope.File {fd; target=host_target path; mode} in
+    let redirects = sink 1 path mode ::
+      (match also with None -> [] | Some target -> [sink 2 target (Option.value err_mode ~default:mode)]) in
     dispatch (simple ~sandbox:(E.Sandbox_target.docker ~image:"fixture" ~runner ())
         ~redirects "cat" [])
   in
@@ -581,6 +616,15 @@ let redirect_limit_probe out =
   then (
     let alias = out ^ ".second" in
     Unix.link out alias;
+    (* A separate truncating fd writes at zero even when stdout reaches
+       the limit. An append would exceed it and must fail before truncation. *)
+    List.iter (fun mode ->
+      if not (exited_zero (invoke ~also:alias ~err_mode:Write mode full))
+         || read_file out <> "d" ^ String.make 1023 'a'
+      then exit 4) [Write; Append];
+    if exited_zero (invoke ~also:alias ~err_mode:Append Write full)
+       || read_file out <> "d" ^ String.make 1023 'a'
+    then exit 5;
     let almost = String.make 1023 'a' in
     write_file out almost;
     if exited_zero (invoke ~also:alias Append "1") || read_file out <> almost then exit 2;
@@ -640,6 +684,12 @@ let test_sandboxed_missing_stdin_redirect_fails_closed () =
 let () =
   (match Sys.argv with
    | [|_; "--redirect-size-probe"; out|] -> redirect_limit_probe out
+   | [|_; "--alias-ordered-writes"|] ->
+     output_string stdout (captured_bytes ());
+     flush stdout;
+     output_string stderr "XY";
+     flush stderr;
+     exit 0
    | _ -> ());
   (try Sys.mkdir temp_dir 0o700 with Sys_error _ -> ());
   Alcotest.run
@@ -670,6 +720,8 @@ let () =
             test_redirect_respects_inherited_limit
         ; Alcotest.test_case "same file truncated before transfers" `Quick
             test_aliases_are_truncated_before_either_transfer
+        ; Alcotest.test_case "same path and hard-link offsets match the host" `Quick
+            test_alias_offsets_match_host
         ; Alcotest.test_case "stdout_lands_on_disk" `Quick test_stdout_lands_on_disk
         ; Alcotest.test_case "append_adds_to_the_file" `Quick test_append_adds_to_the_file
         ; Alcotest.test_case

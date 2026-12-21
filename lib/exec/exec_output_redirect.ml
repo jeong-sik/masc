@@ -60,42 +60,33 @@ let with_sinks out err use =
   acquire (List.sort_uniq String.compare keys)
 ;;
 
+let size sink = (Unix.LargeFile.fstat sink.fd).st_size
+
+let check_at input position =
+  let length = length input in
+  Fresh_file_write.check_extent ~position ~length;
+  Int64.add position (Int64.of_int length)
+;;
+
 let prepare out out_fd err err_fd =
-  let shared =
-    match out_fd, err_fd with
-    | Some a, Some b -> String.equal a.key b.key
-    | None, _ | Some _, None -> false
-  in
-  let check input destination ~start =
-    match destination with
-    | None -> 0L
-    | Some {fd; append; _} ->
-      let position =
-        if not append then 0L
-        else match start with
-          | Some position -> position
-          | None -> (Unix.LargeFile.fstat fd).st_size
-      in
-      let length = length input in
-      Fresh_file_write.check_extent ~position ~length;
-      Int64.add position (Int64.of_int length)
-  in
-  (* Both opens and truncations precede either write. If they share an
-     inode, a truncating open also resets the first append position and
-     the second append follows the full extent of the first transfer. *)
-  let start =
-    match err_fd with
-    | Some {append = false; _} when shared -> Some 0L
-    | Some _ | None -> None
-  in
-  let after_out = check out out_fd ~start in
-  ignore (check err err_fd ~start:(if shared then Some after_out else None));
-  let truncate = function
-    | Some {fd; append = false; _} -> Unix.ftruncate fd 0
-    | Some {append = true; _} | None -> ()
-  in
-  truncate out_fd;
-  truncate err_fd
+  match out_fd, err_fd with
+  | Some first, Some second when String.equal first.key second.key ->
+    (* Separate opens have separate offsets even for the same inode.
+       Either truncation empties the file before stdout starts. Only an
+       appending stderr follows stdout. A plain write starts at zero. *)
+    let keep = first.append && second.append in
+    let after_out = check_at out (if keep then size first else 0L) in
+    ignore (check_at err (if second.append then after_out else 0L));
+    if not keep then Unix.ftruncate (if first.append then second.fd else first.fd) 0
+  | None, _ | Some _, None | Some _, Some _ ->
+    let check input sink =
+      ignore (check_at input (if sink.append then size sink else 0L))
+    in
+    let truncate sink = if not sink.append then Unix.ftruncate sink.fd 0 in
+    Option.iter (check out) out_fd;
+    Option.iter (check err) err_fd;
+    Option.iter truncate out_fd;
+    Option.iter truncate err_fd
 ;;
 
 let transfer input preview = function

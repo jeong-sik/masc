@@ -151,8 +151,7 @@ let test_list_follows_the_callers_keeper_read_right () =
          (row |> member "because" |> to_string);
        Alcotest.(check string)
          "the global id names the node type and the approval id"
-         (Graphql_api.encode_global_id Graphql_api.Keeper_tool_approval_node
-            mine.approval_id)
+         Graphql_node_ref.(encode (Keeper_tool_approval mine.approval_id))
          (row |> member "id" |> to_string)
    | _ -> Alcotest.fail "expected exactly one row");
   let all_rows =
@@ -190,8 +189,7 @@ let test_node_refetch_follows_the_same_right () =
   with_open_waits ~clock (List.map (in_workspace config) [ mine; other ]) @@ fun () ->
   let open Yojson.Safe.Util in
   let id_of (h : held) =
-    Graphql_api.encode_global_id Graphql_api.Keeper_tool_approval_node
-      h.approval_id
+    Graphql_node_ref.(encode (Keeper_tool_approval h.approval_id))
   in
   let node json = json |> member "data" |> member "node" in
   let mine_node =
@@ -236,8 +234,7 @@ let test_a_wait_of_another_workspace_is_not_listed () =
   let refetched =
     run_query ~config ~reads_keeper:(fun _ -> true)
       (node_query
-         (Graphql_api.encode_global_id Graphql_api.Keeper_tool_approval_node
-            elsewhere.approval_id))
+         Graphql_node_ref.(encode (Keeper_tool_approval elsewhere.approval_id)))
   in
   Alcotest.(check int) "refetching it raises no error" 0
     (List.length (errors_of refetched));

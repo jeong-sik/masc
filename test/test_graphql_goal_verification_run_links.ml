@@ -5,6 +5,7 @@
     newer than the runs that test pushes out. *)
 
 module Graphql_api = Masc.Graphql_api
+module Graphql_node_ref = Masc.Graphql_node_ref
 module Workspace = Masc.Workspace
 module Gvrr = Masc.Goal_verification_run_registry
 
@@ -143,11 +144,10 @@ let record_proven config (goal : Goal_store.goal) ~verification_run_id =
   | Error detail -> Alcotest.fail detail
 
 let goal_gid (goal : Goal_store.goal) =
-  Graphql_api.encode_global_id Graphql_api.Goal_node goal.id
+  Graphql_node_ref.(encode (Goal goal.id))
 
 let run_gid run_id =
-  Graphql_api.encode_global_id Graphql_api.Goal_verification_review_run_node
-    run_id
+  Graphql_node_ref.(encode (Goal_verification_review_run run_id))
 
 let newer_runs_base = 1_800_000_000.0
 

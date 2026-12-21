@@ -3530,6 +3530,7 @@
 
 (include stanzas/test_graphql_goal_verification_run_links.inc)
 (include stanzas/test_graphql_gate.inc)
+(include stanzas/test_graphql_node_ref.inc)
 
 (test
  (name test_tui_graphql_planning)

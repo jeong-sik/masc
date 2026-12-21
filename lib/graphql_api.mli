@@ -114,39 +114,6 @@ val field_permissions : (string * string * field_gate) list
     [(parent_or_interface_name, field_or_member_name, gate)]. Enforced on the
     caller every request names. *)
 
-(** {1 Global Relay Node identifiers} *)
-
-(** The object types that implement [Node]. [node(id:)] matches on this type,
-    so a new constructor needs its refetch branch before it compiles. *)
-type node_type =
-  | Goal_node
-  | Mcp_client_node
-  | Task_node
-  | Verification_run_node
-  | Keeper_group_node
-  | Goal_verification_review_run_node
-  | Keeper_tool_approval_node
-  | Wiki_page_node
-
-val all_node_types : node_type list
-
-val node_type_name : node_type -> string
-(** The GraphQL type name, also the prefix inside the type's global ids. *)
-
-val encode_global_id : node_type -> string -> string
-(** [encode_global_id node_type raw_id] returns
-    Base64(["<node_type_name node_type>:<raw_id>"]). *)
-
-val keeper_group_node_id : string option -> string
-(** Canonical [Node.id] for a [KeeperGroup]: encodes ["named:<name>"] for a
-    named group and ["ungrouped"] for [None], avoiding collisions with an
-    explicit group literally named ["ungrouped"]. *)
-
-val decode_global_id : string -> (node_type * string) option
-(** [decode_global_id encoded] reverses {!encode_global_id}. [None] when the
-    text is not Base64, has no [':'], names a type outside {!node_type}, or
-    carries an empty domain id. *)
-
 (** {1 Runtime observables metric coverage} *)
 
 val runtime_observable_served_metric_names : string list

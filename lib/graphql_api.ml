@@ -256,76 +256,6 @@ let field_permissions : (string * string * field_gate) list =
   ]
 
 (* ------------------------------------------------------------------------- *)
-(* Global Relay Node identifiers                                             *)
-(* ------------------------------------------------------------------------- *)
-
-(* The object types that implement [Node]. [node(id:)] matches on this type,
-   so a new constructor does not compile until it has a refetch branch. *)
-type node_type =
-  | Goal_node
-  | Mcp_client_node
-  | Task_node
-  | Verification_run_node
-  | Keeper_group_node
-  | Goal_verification_review_run_node
-  | Keeper_tool_approval_node
-  | Wiki_page_node
-[@@deriving enumerate]
-
-let all_node_types = all_of_node_type
-
-(* The GraphQL type name, which is also the prefix inside the global id: an
-   id names the [__typename] that [node(id:)] returns for it. *)
-let node_type_name = function
-  | Goal_node -> "Goal"
-  | Mcp_client_node -> "McpClient"
-  | Task_node -> "Task"
-  | Verification_run_node -> "VerificationRun"
-  | Keeper_group_node -> "KeeperGroup"
-  | Goal_verification_review_run_node -> "GoalVerificationReviewRun"
-  | Keeper_tool_approval_node -> "KeeperToolApproval"
-  | Wiki_page_node -> "WikiPage"
-
-let encode_global_id node_type raw_id =
-  Base64.encode_string (node_type_name node_type ^ ":" ^ raw_id)
-
-let keeper_group_domain_id = function
-  | Some name -> "named:" ^ name
-  | None -> "ungrouped"
-
-let parse_keeper_group_domain_id raw =
-  if String.equal raw "ungrouped" then Some None
-  else if String.starts_with ~prefix:"named:" raw then
-    let name = String.sub raw 6 (String.length raw - 6) in
-    if String.length name > 0 then Some (Some name) else None
-  else None
-
-let keeper_group_node_id group_name =
-  encode_global_id Keeper_group_node (keeper_group_domain_id group_name)
-
-let decode_global_id encoded =
-  match Base64.decode encoded with
-  | Error _ -> None
-  | Ok decoded ->
-      (match String.index_opt decoded ':' with
-       | None -> None
-       | Some idx ->
-           let type_name = String.sub decoded 0 idx in
-           let raw_id =
-             String.sub decoded (idx + 1) (String.length decoded - idx - 1)
-           in
-           (match
-              List.find_opt
-                (fun node_type ->
-                  String.equal (node_type_name node_type) type_name)
-                all_node_types
-            with
-            | None -> None
-            | Some node_type ->
-                if String.length raw_id > 0 then Some (node_type, raw_id)
-                else None))
-
-(* ------------------------------------------------------------------------- *)
 (* Payload-free enum projections                                             *)
 (*                                                                           *)
 (* graphql 0.14.0 compares enum values with physical equality (==), so every *)
@@ -3744,7 +3674,9 @@ let entity_graph : entity_graph_types =
                 ~resolve:(fun info (v : task_awaiting_verification_view) ->
                   match
                     authorize_entry info.ctx ~parent:"Node"
-                      ~field:(node_type_name Verification_run_node)
+                      ~field:
+                        (Graphql_node_ref.type_name
+                           Graphql_node_ref.Verification_run_node)
                   with
                   | Error msg -> Error msg
                   | Ok live ->
@@ -3794,12 +3726,14 @@ let entity_graph : entity_graph_types =
               }
       in
       let eg_task_typ =
-        recurse.obj (node_type_name Task_node) ~fields:(fun self ->
+        recurse.obj
+          (Graphql_node_ref.type_name Graphql_node_ref.Task_node)
+          ~fields:(fun self ->
             [ Schema.field "id"
                 ~typ:(Schema.non_null Schema.guid)
                 ~args:Arg.[]
                 ~resolve:(fun _ (t : Masc_domain.task) ->
-                  encode_global_id Task_node t.id)
+                  Graphql_node_ref.encode (Graphql_node_ref.Task t.id))
             ; Schema.field "taskId"
                 ~typ:(Schema.non_null Schema.string)
                 ~args:Arg.[]
@@ -3854,7 +3788,7 @@ let entity_graph : entity_graph_types =
                 ~resolve:(fun info (t : Masc_domain.task) ->
                   match
                     authorize_entry info.ctx ~parent:"Node"
-                      ~field:(node_type_name Goal_node)
+                      ~field:(Graphql_node_ref.type_name Graphql_node_ref.Goal_node)
                   with
                   | Error msg -> Error msg
                   | Ok live ->
@@ -3943,13 +3877,15 @@ let entity_graph : entity_graph_types =
               ~page_info_typ ~total_count_doc:"Count of tasks in this backlog snapshot." ())
       in
       let eg_goal_verification_review_run_typ =
-        recurse.obj (node_type_name Goal_verification_review_run_node)
+        recurse.obj
+          (Graphql_node_ref.type_name Graphql_node_ref.Goal_verification_review_run_node)
           ~fields:(fun self ->
             [ Schema.field "id"
                 ~typ:(Schema.non_null Schema.guid)
                 ~args:Arg.[]
                 ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
-                  encode_global_id Goal_verification_review_run_node r.run_id)
+                  Graphql_node_ref.encode
+                    (Graphql_node_ref.Goal_verification_review_run r.run_id))
             ; Schema.field "runId"
                 ~typ:(Schema.non_null Schema.string)
                 ~args:Arg.[]
@@ -4009,7 +3945,7 @@ let entity_graph : entity_graph_types =
                 ~resolve:(fun info (r : Goal_verification_run_registry.run) ->
                   match
                     authorize_entry info.ctx ~parent:"Node"
-                      ~field:(node_type_name Goal_node)
+                      ~field:(Graphql_node_ref.type_name Graphql_node_ref.Goal_node)
                   with
                   | Error msg -> Error msg
                   | Ok live ->
@@ -4066,7 +4002,9 @@ let entity_graph : entity_graph_types =
                 ~resolve:(fun info (v : Goal_verification.verdict) ->
                   match
                     authorize_entry info.ctx ~parent:"Node"
-                      ~field:(node_type_name Goal_verification_review_run_node)
+                      ~field:
+                        (Graphql_node_ref.type_name
+                           Graphql_node_ref.Goal_verification_review_run_node)
                   with
                   | Error msg -> Error msg
                   | Ok live ->
@@ -4288,12 +4226,14 @@ let entity_graph : entity_graph_types =
           goal_verification_ledger_error_typ
       in
       let eg_goal_typ =
-        recurse.obj (node_type_name Goal_node) ~fields:(fun self ->
+        recurse.obj
+          (Graphql_node_ref.type_name Graphql_node_ref.Goal_node)
+          ~fields:(fun self ->
             [ Schema.field "id"
                 ~typ:(Schema.non_null Schema.guid)
                 ~args:Arg.[]
                 ~resolve:(fun _ (g : Goal_store.goal) ->
-                  encode_global_id Goal_node g.id)
+                  Graphql_node_ref.encode (Graphql_node_ref.Goal g.id))
             ; Schema.field "goalId"
                 ~typ:(Schema.non_null Schema.string)
                 ~args:Arg.[]
@@ -4410,7 +4350,7 @@ let entity_graph : entity_graph_types =
                 ~resolve:(fun info (g : Goal_store.goal) ->
                   match
                     authorize_entry info.ctx ~parent:"Node"
-                      ~field:(node_type_name Task_node)
+                      ~field:(Graphql_node_ref.type_name Graphql_node_ref.Task_node)
                   with
                   | Error msg -> Error msg
                   | Ok live ->
@@ -4437,7 +4377,7 @@ let entity_graph : entity_graph_types =
                 ~resolve:(fun info (g : Goal_store.goal) first after last before ->
                   match
                     authorize_entry info.ctx ~parent:"Node"
-                      ~field:(node_type_name Task_node)
+                      ~field:(Graphql_node_ref.type_name Graphql_node_ref.Task_node)
                   with
                   | Error msg -> Error msg
                   | Ok live ->
@@ -4476,7 +4416,9 @@ let entity_graph : entity_graph_types =
                 ~resolve:(fun info (g : Goal_store.goal) first after ->
                   match
                     authorize_entry info.ctx ~parent:"Node"
-                      ~field:(node_type_name Goal_verification_review_run_node)
+                      ~field:
+                        (Graphql_node_ref.type_name
+                           Graphql_node_ref.Goal_verification_review_run_node)
                   with
                   | Error msg -> Error msg
                   | Ok live ->
@@ -4507,12 +4449,15 @@ let entity_graph : entity_graph_types =
             ])
       in
       let eg_verification_run_typ =
-        recurse.obj (node_type_name Verification_run_node) ~fields:(fun self ->
+        recurse.obj
+          (Graphql_node_ref.type_name Graphql_node_ref.Verification_run_node)
+          ~fields:(fun self ->
             [ Schema.field "id"
                 ~typ:(Schema.non_null Schema.guid)
                 ~args:Arg.[]
                 ~resolve:(fun _ (r : Verification_run_registry.run) ->
-                  encode_global_id Verification_run_node r.verification_id)
+                  Graphql_node_ref.encode
+                    (Graphql_node_ref.Verification_run r.verification_id))
             ; Schema.field "verificationId"
                 ~typ:(Schema.non_null Schema.string)
                 ~args:Arg.[]
@@ -4565,7 +4510,7 @@ let entity_graph : entity_graph_types =
                 ~resolve:(fun info (r : Verification_run_registry.run) ->
                   match
                     authorize_entry info.ctx ~parent:"Node"
-                      ~field:(node_type_name Task_node)
+                      ~field:(Graphql_node_ref.type_name Graphql_node_ref.Task_node)
                   with
                   | Error msg -> Error msg
                   | Ok live ->
@@ -4837,18 +4782,21 @@ let goals_as_snapshot =
   Schema.add_type goals_result_typ goals_snapshot_typ
 
 let keeper_group_typ =
-  Schema.obj (node_type_name Keeper_group_node)
+  Schema.obj (Graphql_node_ref.type_name Graphql_node_ref.Keeper_group_node)
     ~fields:
       [ Schema.field "id"
           ~typ:(Schema.non_null Schema.guid)
           ~args:Arg.[]
           ~resolve:(fun _ (g : keeper_group_row) ->
-            keeper_group_node_id g.group_name)
+            Graphql_node_ref.encode
+              (Graphql_node_ref.Keeper_group
+                 (Graphql_node_ref.Keeper_group_ref.of_group_name g.group_name)))
       ; Schema.field "groupId"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (g : keeper_group_row) ->
-            keeper_group_domain_id g.group_name)
+            Graphql_node_ref.Keeper_group_ref.to_field
+              (Graphql_node_ref.Keeper_group_ref.of_group_name g.group_name))
       ; Schema.field "name"
           ~typ:Schema.string
           ~args:Arg.[]
@@ -6824,13 +6772,13 @@ let mcp_client_source_typ =
    Workspace_state holds workspace start time and Keeper_registry holds the read
    time, so both project null for sessionBoundAt and lastSeen. *)
 let mcp_client_typ =
-  Schema.obj (node_type_name Mcp_client_node)
+  Schema.obj (Graphql_node_ref.type_name Graphql_node_ref.Mcp_client_node)
     ~fields:
       [ Schema.field "id"
           ~typ:(Schema.non_null Schema.guid)
           ~args:Arg.[]
           ~resolve:(fun _ ((a : Masc_domain.agent), _) ->
-            encode_global_id Mcp_client_node a.name)
+            Graphql_node_ref.encode (Graphql_node_ref.Mcp_client a.name))
       ; Schema.field "name"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
@@ -6887,7 +6835,7 @@ let mcp_client_typ =
           ~resolve:(fun info ((a : Masc_domain.agent), _) ->
             match
               authorize_entry info.ctx ~parent:"Node"
-                ~field:(node_type_name Keeper_group_node)
+                ~field:(Graphql_node_ref.type_name Graphql_node_ref.Keeper_group_node)
             with
             | Error msg -> Error msg
             | Ok live ->
@@ -7025,13 +6973,14 @@ let mcp_clients_snapshot_typ =
    global id carries [approval_id], the id the answering POST takes, so a
    client that holds the id can refetch the wait while it is open. *)
 let keeper_tool_approval_typ =
-  Schema.obj (node_type_name Keeper_tool_approval_node)
+  Schema.obj (Graphql_node_ref.type_name Graphql_node_ref.Keeper_tool_approval_node)
     ~fields:
       [ Schema.field "id"
           ~typ:(Schema.non_null Schema.guid)
           ~args:Arg.[]
           ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
-            encode_global_id Keeper_tool_approval_node p.approval_id)
+            Graphql_node_ref.encode
+              (Graphql_node_ref.Keeper_tool_approval p.approval_id))
       ; Schema.field "approvalId"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
@@ -16093,12 +16042,14 @@ let wiki_page_detail_typ =
       ]
 
 let wiki_page_typ =
-  Schema.obj "WikiPage"
+  Schema.obj (Graphql_node_ref.type_name Graphql_node_ref.Wiki_page_node)
     ~fields:
       [ Schema.field "id"
           ~typ:(Schema.non_null Schema.guid)
           ~args:Arg.[]
-          ~resolve:(fun _ view -> encode_global_id Wiki_page_node (wiki_page_slug view))
+          ~resolve:(fun _ view ->
+            Graphql_node_ref.encode
+              (Graphql_node_ref.Wiki_page (wiki_page_slug view)))
       ; Schema.field "slug"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
@@ -17687,17 +17638,19 @@ let execution =
           match authorize_entry info.ctx ~parent:"Query" ~field:"node" with
           | Error msg -> Error msg
           | Ok live ->
-              (match decode_global_id raw_id with
+              (match Graphql_node_ref.decode raw_id with
                | None -> Ok None
-               | Some (node_type, domain_id) ->
+               | Some node_ref ->
                    (match
                       authorize_entry info.ctx ~parent:"Node"
-                        ~field:(node_type_name node_type)
+                        ~field:
+                          (Graphql_node_ref.type_name
+                             (Graphql_node_ref.type_of_ref node_ref))
                     with
                     | Error msg -> Error msg
                     | Ok _ ->
-                        (match node_type with
-                         | Goal_node ->
+                        (match node_ref with
+                         | Graphql_node_ref.Goal domain_id ->
                              (match load_goals_memoized live with
                               | Ok mg ->
                                   Ok
@@ -17708,7 +17661,7 @@ let execution =
                                     (Gql_field_error.Failed
                                        (Goal_store.unavailable_to_string
                                           unavailable)))
-                         | Mcp_client_node ->
+                         | Graphql_node_ref.Mcp_client domain_id ->
                              let rows, read_failures =
                                Domain_pool_ref.submit_io_or_inline
                                  ~name:__FUNCTION__ (fun () ->
@@ -17729,7 +17682,7 @@ let execution =
                                        Error
                                          (Gql_field_error.Failed
                                             (String.concat "; " failures))))
-                         | Task_node ->
+                         | Graphql_node_ref.Task domain_id ->
                              (match load_tasks_memoized live with
                               | Error detail -> Error (Gql_field_error.Failed detail)
                               | Ok mt ->
@@ -17759,28 +17712,26 @@ let execution =
                                             | Workspace_query.Task_deletion_recorded _ ->
                                                 None)
                                        |> Result.map_error Gql_field_error.failed))
-                         | Verification_run_node ->
+                         | Graphql_node_ref.Verification_run domain_id ->
                              let vr = load_verification_runs_memoized live in
                              Ok
                                (Option.map verification_run_as_node
                                   (StringMap.find_opt domain_id vr.mvr_by_id))
-                         | Keeper_group_node ->
-                             (match parse_keeper_group_domain_id domain_id with
-                              | None -> Ok None
-                              | Some group_name_opt ->
-                                  let kg = load_keeper_groups_memoized live in
-                                  let found =
-                                    match group_name_opt with
-                                    | Some name ->
-                                        StringMap.find_opt name kg.mkg_named
-                                    | None -> kg.mkg_ungrouped
-                                  in
-                                  Ok (Option.map keeper_group_as_node found))
-                         | Goal_verification_review_run_node ->
+                         | Graphql_node_ref.Keeper_group group ->
+                             let kg = load_keeper_groups_memoized live in
+                             let found =
+                               match group with
+                               | Graphql_node_ref.Keeper_group_ref.Named name ->
+                                   StringMap.find_opt name kg.mkg_named
+                               | Graphql_node_ref.Keeper_group_ref.Ungrouped ->
+                                   kg.mkg_ungrouped
+                             in
+                             Ok (Option.map keeper_group_as_node found)
+                         | Graphql_node_ref.Goal_verification_review_run domain_id ->
                              Ok
                                (Option.map goal_verification_review_run_as_node
                                   (retained_review_run live ~run_id:domain_id))
-                         | Wiki_page_node ->
+                         | Graphql_node_ref.Wiki_page domain_id ->
                              (match
                                 Domain_pool_ref.submit_io_or_inline
                                   ~name:"Graphql_api.node.wiki_page_lookup"
@@ -17804,7 +17755,7 @@ let execution =
                                   (( Wiki_detail_page.Unreadable _
                                    | Wiki_detail_page.Unavailable _ ) as refused) ->
                                   Error (wiki_page_error refused))
-                         | Keeper_tool_approval_node ->
+                         | Graphql_node_ref.Keeper_tool_approval domain_id ->
                              (match
                                 find_keeper_tool_approval domain_id live
                               with

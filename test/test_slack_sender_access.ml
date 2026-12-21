@@ -507,6 +507,53 @@ let the_principal_decides_who_stands_where () =
       (writers t ~keeper:operator_keeper L.Nobody thread))
 ;;
 
+(* Guest admission describes who may talk to this Keeper. A rule reads
+   the standing of the recorded writer, which still consults the live link.
+   Exercise the extracted decision under the guest speaker premise used by
+   Composition.Guest. This does not enable approval enforcement on a lane. *)
+let guest_rules_read_the_recorded_writers_standing () =
+  with_installation (fun t ->
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper general_subject;
+    let facts =
+      W.read_facts (Runtime_account_access.Multi_account_zone t.zone)
+        ~keeper:operator_keeper ~place:in_general
+    in
+    let fact team user = W.account_fact facts ~team ~user in
+    let equal = Authz_types.User_id.equal in
+    let resumed = L.principal_of (L.Resumed (L.principal_of L.Unverified_channel_person)) in
+    let exercise user ~linked ~standing =
+      (match decide t ~keeper:operator_keeper user with
+       | A.Guest guest -> check bool "guest link at admission" linked guest.linked
+       | other -> failf "expected guest admission, got %s" (code other));
+      let session_dir = Filename.concat t.base_path user in
+      let who = W.slack_writer ~team_id:(Some team) ~user_id:(Some user) ~bot_id:None in
+      let decision rules action =
+        L.decide equal String.equal operator_keeper rules
+          (Keeper_session_record.record ~session_dir) fact resumed action
+      in
+      let asks label expected rules =
+        check bool label expected (decision rules L.Hands_off = L.Ask)
+      in
+      asks "no record" true L.Rules_unread;
+      get (Keeper_session_record.append ~session_dir Started);
+      asks "empty record" false L.Rules_unread;
+      get (Keeper_session_record.enter ~session_dir [who]);
+      asks "writer on disk" true L.Rules_unread;
+      check bool "answering here is not outward" true
+        (decision L.Rules_unread L.Answers_here = L.Run);
+      check bool "standing seen by the reader" true
+        (W.writer facts resumed who = W.Standing standing);
+      let rules writer =
+        L.Rules_read
+          [{rule_keeper = operator_keeper; rule_writers = [writer]; rule_ask = [L.Hands_off]}]
+      in
+      asks "guest row" (not linked) (rules L.Guest);
+      asks "linked row" linked (rules L.Linked_person)
+    in
+    exercise "U0STRANGER" ~linked:false ~standing:L.Guest;
+    exercise "U0MEMBER1" ~linked:true ~standing:L.Linked_person)
+;;
+
 let names_person facts ~user person =
   match W.account_fact facts ~team ~user with
   | L.Linked (named, false) -> Authz_types.User_id.equal named person
@@ -962,6 +1009,8 @@ let () =
     ; ( "writer"
       , [ test_case "a mixed thread" `Quick a_mixed_thread_names_each_writer
         ; test_case "the principal decides" `Quick the_principal_decides_who_stands_where
+        ; test_case "guest admission and recorded writer standing" `Quick
+            guest_rules_read_the_recorded_writers_standing
         ; test_case "a link that may not act" `Quick a_link_that_may_not_act_is_a_stranger
         ; test_case "without accounts" `Quick without_accounts_every_account_is_unknown
         ; test_case "a Slack message's writer" `Quick a_slack_message_names_its_writer

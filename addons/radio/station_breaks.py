@@ -336,6 +336,20 @@ class StationBreaks:
                 self.notice_order.setdefault(channel, order)
         return self.notice_order.setdefault(channel, {})
 
+    def choose_notice(self, channel: str, valid: list[StationClip], preferred: StationClip | None = None,
+                      *, for_start: bool = False) -> StationClip | None:
+        if not valid:
+            return None
+        order = self._notices(channel, retry=for_start)
+        choices = [c for c in valid if c.filename not in order]
+        if not choices:
+            # Keep variety after the first pass without immediately
+            # repeating either member of a two-clip reel.
+            by_name = {c.filename: c for c in valid}
+            oldest = [by_name[name] for name in order if name in by_name]
+            choices = oldest[:2] if len(oldest) > 2 else oldest[:1]
+        return preferred if preferred in choices else secrets.choice(choices)
+
     def select(self, channel: str, *, music: bool, remaining: float | None,
                now: float, tz, preferred: StationClip | None = None,
                recent_notices: set[str] | None = None,
@@ -344,17 +358,7 @@ class StationBreaks:
         if not music:
             valid = list(self.notices(channel, now, tz, remaining=remaining, recent=recent_notices,
                                       opening=opening, allow_cut=True))
-            if not valid:
-                return None
-            order = self._notices(channel, retry=for_start)
-            choices = [c for c in valid if c.filename not in order]
-            if not choices:
-                # Keep variety after the first pass without immediately
-                # repeating either member of a two-clip reel.
-                by_name = {c.filename: c for c in valid}
-                oldest = [by_name[name] for name in order if name in by_name]
-                choices = oldest[:2] if len(oldest) > 2 else oldest[:1]
-            return preferred if preferred in choices else secrets.choice(choices)
+            return self.choose_notice(channel, valid, preferred, for_start=for_start)
         valid = []
         for clip in self.scheduled(channel, now, tz, music=True):
             if clip.rotation.minute is not None or (remaining is not None and clip.duration > remaining):

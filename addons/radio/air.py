@@ -31,6 +31,7 @@ import sqlite3
 import time
 from typing import TYPE_CHECKING, assert_never
 
+import panel_fill
 import reserve_desk
 from inputs import Refusal
 from media_vault import MediaVault
@@ -51,6 +52,7 @@ from models import (
     PanelQueue,
     PlayPurpose,
     PlaybackMode,
+    QueueRemoval,
     ReplyDecision,
     ReportUse,
     RequestStatus,
@@ -301,6 +303,10 @@ class HeadCut(Enum):
     RECORDING = auto()  # no playable recording
     TRACK = auto()  # the song lost its introduction or its reserve place
     REPLY = auto()  # a prepared question whose answer is not ready
+
+    @property
+    def status(self) -> SegmentStatus:
+        return SegmentStatus.FAILED if self is HeadCut.RECORDING else SegmentStatus.CANCELLED
 
 
 @dataclass(frozen=True, slots=True)
@@ -2292,7 +2298,7 @@ class AirEngine:
                 if before_head:
                     # At a cut where the prefix plus this question cannot
                     # fit, the whole exchange cannot have a private window.
-                    if seg["id"] != line["id"] and self.skipped_at_cut(seg, ch, key, now, end, start):
+                    if seg["id"] != line["id"] and self.removal_at_cut(seg, ch, key, now, end, start):
                         continue
                     before_head = False
                 cut += seg["duration"]
@@ -2332,8 +2338,7 @@ class AirEngine:
         return None
 
     def _panel_window(self, ch: ChannelConfig, st: StationConfig, first: dict, host: str,
-                      key: str, now: float, end: int, *, skipped: Sequence[str] = (),
-                      observe: bool = False) -> _PanelWindow:
+                      key: str, now: float, end: int, *, view: PanelQueue = LIVE_QUEUE) -> _PanelWindow:
         """Bound the time available before the exchange has to start."""
         if (not (st.panel_buffer_seconds or st.panel_followup_seconds)
                 or not self.prepare_panel or not self.breaks
@@ -2354,7 +2359,6 @@ class AirEngine:
         if (not budget or elapsed >= max(budget, st.panel_review_seconds)
                 or (ch.shows and end - now <= st.handover_seconds)):
             return _PanelWindow()
-        view = PanelQueue(tuple(skipped), observe) if observe or skipped else LIVE_QUEUE
         queue = self.store.queued_ownership(ch.id, excluding=view.skipped)
         ordinary = budget - elapsed
         if not followup and st.panel_idle_seconds:
@@ -2402,7 +2406,7 @@ class AirEngine:
             if self.store.has_pending_request(ch.id, line["id"], songs_only=own_comment):
                 return _PanelWindow()
             source = self.store.get_segment(line["id"])
-            if not source or not self._voice_ready(source, observe=observe):
+            if not source or not self._voice_ready(source, observe=view.observe):
                 return _PanelWindow()
             if line["is_panel"]:
                 continue
@@ -2552,24 +2556,25 @@ class AirEngine:
                             return fill, False
                         if not window.ready and self._review_waits_for_notice(ch, st, seg, now, window.wait):
                             return None, missed_answer
-                match self.head_cut(seg, ch, key, now, end, start):
+                reason = self.head_cut(seg, ch, key, now, end, start)
+                match reason:
                     case HeadCut.PROGRAMME:
                         missed_answer = missed_answer or self._closed_reviewed_question(seg, key)
-                        self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                        self.store.finish_segment(seg["id"], reason.status, now)
                         self.scripts.cancel_unplayed(seg["id"], "programme_changed", now)
                         continue
                     case HeadCut.NEWS:
                         self.store.expire_bulletin(seg["id"], now)
                         continue
                     case HeadCut.RECORDING:
-                        self.store.finish_segment(seg["id"], SegmentStatus.FAILED, now)
+                        self.store.finish_segment(seg["id"], reason.status, now)
                         self.scripts.cancel_unplayed(seg["id"], "recording_unavailable", now)
                         continue
                     case HeadCut.TRACK:
-                        self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                        self.store.finish_segment(seg["id"], reason.status, now)
                         continue
                     case HeadCut.REPLY:
-                        self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                        self.store.finish_segment(seg["id"], reason.status, now)
                         self.scripts.cancel_unplayed(seg["id"], "reply_not_ready", now)
                         missed_answer = True
                         continue
@@ -2590,11 +2595,13 @@ class AirEngine:
                 return started, False
         return None, missed_answer
 
-    def skipped_at_cut(self, seg: dict, ch: ChannelConfig, key: str | None, now: float,
-                       end: float, start: float) -> bool:
+    def removal_at_cut(self, seg: dict, ch: ChannelConfig, key: str | None, now: float,
+                       end: float, start: float) -> QueueRemoval | None:
         """Both admission steps of _next_air after any private panel hold, without side effects."""
-        return (self.head_cut(seg, ch, key, now, end, start, observe=True) is not None
-                or self.scripts.start_refused(seg, now, until=end if ch.shows else None))
+        if reason := self.head_cut(seg, ch, key, now, end, start, observe=True):
+            return (QueueRemoval.WITHDRAW_INVITATION if reason.status == SegmentStatus.CANCELLED
+                    else QueueRemoval.KEEP_INVITATION)
+        return self.scripts.start_refusal(seg, now, until=end if ch.shows else None)
 
     def head_cut(self, seg: dict, ch: ChannelConfig, key: str | None, now: float, end: float,
                  start: float, *, observe: bool = False) -> HeadCut | None:
@@ -2769,13 +2776,20 @@ class AirEngine:
             return self.music.lookup(ch.id, excluded=used)
         return cue
 
-    def _signal(self, ch, st, now, end, key, panel_lead):
+    def _signal_plan(self, ch, st, now, end, key, panel_lead):
         if self.config.last_error or self.breaks_error or self.breaks.suspended:
             return None
         cue = self._available_signal(ch, st, now, key, preparing=panel_lead > 0)
         if cue is None:
             return None
         limit = self._music_deadline(ch, st, now, end, cue, panel_lead)
+        return (cue, limit) if limit > now else None
+
+    def _signal(self, ch, st, now, end, key, panel_lead):
+        plan = self._signal_plan(ch, st, now, end, key, panel_lead)
+        if not plan:
+            return None
+        cue, limit = plan
         return self.music.start(cue, now=now, until=limit, programme=key, station=st.name)
 
     def _gap_song(self, ch, st, now, end, key):
@@ -4263,29 +4277,13 @@ class AirEngine:
             return None
         # Recheck the actual time, programme and rotation rules at the boundary.
         if panel_lead:
-            # The remaining preparation time already excludes the reserved
-            # exchange and handover. Never renew it to accommodate a report.
-            clip = None
-            if (queued and not reading and not reel.suspended
-                    and not self.listener_has_priority(ch, now, for_fill=True)):
-                clip = self.reserve.panel_booking(self, ch, now, panel_lead)
-                if not timed_only and not clip and self._late_panel_report(ch, key, now, preparing=queued):
-                    clip = self._report(ch, now, panel_lead)
-            if timed_only and not clip:
-                return None
-
-            def fitting_notice():
-                notice = reel.select(ch.id, music=False, remaining=panel_lead, now=now, tz=tz,
-                                     recent_notices=self._recent_notices(ch, st, now), for_start=True)
-                return notice if notice and notice.duration <= panel_lead else None
-
-            if not clip and self._notice_due(ch, st, now):
-                clip = fitting_notice()
-            if not clip and not reading and (reserve := self.reserve.hint(self, ch.id, now)):
-                if started := self._take_reserve(ch, key, now, reserve):
+            for clip in panel_fill.offers(self, ch, st, now, key, queued, panel_lead,
+                                          timed_only=timed_only, reading=reading):
+                if clip.rotation.kind != "reserve":
+                    break
+                if started := self._take_reserve(ch, key, now, clip):
                     return started
-            clip = clip or fitting_notice()
-            if clip and clip.duration > panel_lead:
+            else:
                 clip = None
         else:
             clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key, timed_only=timed_only,

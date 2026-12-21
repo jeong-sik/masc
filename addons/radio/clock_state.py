@@ -1,10 +1,8 @@
 """The channel state the broadcast clock decides on, read from the station without writing.
 
-Stage 1 of the radio core RFC (#60381 §3.5). Each field reads the material
-the station has now, not the conditions the Python clock adds before it
-starts something: those conditions are the expected differences of §6.1.
-The queue head goes through `AirEngine.head_cut` and `ScriptDesk.start_refused`,
-the same checks `_next_air` runs before it starts an item.
+Stage 1 of the radio core RFC (#60381 §3.5). Scheduled occurrences are
+independent of Python's before_panel setting (§6.1). The queue head reflects
+the presenter's current private wait and the items _next_air would discard.
 """
 from __future__ import annotations
 
@@ -18,8 +16,9 @@ import tomllib
 from types import MappingProxyType
 from typing import TYPE_CHECKING, NamedTuple
 
+import panel_fill
 from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Regime, Slot, World, action_of
-from models import PlaybackMode, PlayPurpose, ReportUse, SegmentKind, SlotFormat, SegmentStatus
+from models import PanelQueue, PlaybackMode, PlayPurpose, QueueRemoval, ReportUse, SegmentKind, SlotFormat, SegmentStatus
 from song_rotation import used_in_rotation
 from station_breaks import timed_slot
 from voice import voice_stamp
@@ -188,8 +187,8 @@ def _chime_follows(air: AirEngine, ch: ChannelConfig, ended: dict | None, host: 
 
 def _candidate(air: AirEngine, ch: ChannelConfig, st: StationConfig, key: str | None, host: str | None,
                slot_start: int, slot_end: int, now: float, seg: dict, *,
-               skipped: list[str]) -> tuple[Head, Panel, float | None, bool] | None:
-    """Whether this item blocks or starts playout. Return None to try the next item.
+               skipped: list[str], withdrawn: set[str]) -> tuple[Head, Panel, float | None, bool] | QueueRemoval:
+    """Whether this item blocks or starts playout, or how it leaves the queue.
 
     A presenter's question asked of the panel in advance is not on air yet, so the
     panel stays `none` and the window is a deadline: the station fills what fits in
@@ -197,12 +196,17 @@ def _candidate(air: AirEngine, ch: ChannelConfig, st: StationConfig, key: str | 
     """
     window = None
     if host and key and seg["thread_id"] and not seg["is_panel"]:
-        window = air._panel_window(ch, st, seg, host, key, now, slot_end,
-                                   skipped=skipped, observe=True).seconds or None
-        if window is not None and not air._answer_ready(seg, ch, key, now, now, slot_end, observe=True):
-            return Head.NONE, Panel.NONE, window, True
-    if air.skipped_at_cut(seg, ch, key, now, slot_end, slot_start):
-        return None
+        view = PanelQueue(tuple(skipped), frozenset(withdrawn), observe=True)
+        panel = air._panel_window(ch, st, seg, host, key, now, slot_end, view=view)
+        window = panel.seconds or None
+        if window is not None:
+            # A recorded question can go straight to air when nothing
+            # fits the wait, unless a required reply is still outstanding.
+            if (not air._answer_ready(seg, ch, key, now, now, slot_end, observe=True)
+                    or (panel.wait and panel_fill.can_cover(air, ch, st, now, key, slot_end, seg, panel.wait, view))):
+                return Head.NONE, Panel.NONE, window, True
+    if removal := air.removal_at_cut(seg, ch, key, now, slot_end, slot_start):
+        return removal
     head = Head.CONTINUES if _continues(air, seg, now) else Head.READY
     return head, Panel.ANSWER_READY if seg["is_panel"] else Panel.NONE, window, False
 
@@ -345,14 +349,21 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
     slot = timed_slot(st.timed_minutes, now, tz, st.timed_window_seconds) if st.timed_minutes else None
     keep_prefix = (slot is not None and bool(ch.shows)) or air.prepare_panel
     skipped = []
+    withdrawn = set()
     with air.store.observe_queue(ch.id) as (queued, segments):
         for seg in segments:
             if offer and first is None and air._belongs_to_programme(seg, ch, key, now):
                 first = seg
             if candidate is None:
-                candidate = _candidate(air, ch, st, key, host, slot_start, slot_end, now, seg, skipped=skipped)
-                if candidate is None and keep_prefix:
-                    skipped.append(seg["id"])
+                result = _candidate(air, ch, st, key, host, slot_start, slot_end, now, seg,
+                                    skipped=skipped, withdrawn=withdrawn)
+                if isinstance(result, QueueRemoval):
+                    if keep_prefix:
+                        skipped.append(seg["id"])
+                        if result is QueueRemoval.WITHDRAW_INVITATION and seg["thread_id"]:
+                            withdrawn.add(seg["id"])
+                else:
+                    candidate = result
             if candidate is not None and (not offer or first is not None):
                 break
         head, panel, window, asked_ahead = candidate or (Head.NONE, Panel.NONE, None, False)

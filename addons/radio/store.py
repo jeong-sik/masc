@@ -1992,11 +1992,12 @@ class RadioStore:
             (json.dumps(ids),),
         )}
 
-    def queued_song(self, channel: str, *, station_songs: bool = True) -> bool:
+    def queued_song(self, channel: str, *, station_songs: bool = True, excluding: Sequence[str] = ()) -> bool:
+        where, args = self._queued(channel, excluding)
         return self.db.execute(
-            f"""SELECT 1 FROM segments s WHERE s.channel=? AND s.status=? AND s.kind=?
+            f"""SELECT 1 FROM segments s {where} AND s.kind=?
                    AND (? OR NOT {self._STATION_SONG}) LIMIT 1""",
-            (channel, SegmentStatus.QUEUED, SegmentKind.TRACK, station_songs),
+            (*args, SegmentKind.TRACK, station_songs),
         ).fetchone() is not None
 
     def playout_identity(self, channel: str, *, station_songs: bool = True) -> list[tuple]:

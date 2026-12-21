@@ -23,7 +23,7 @@ related:
 지금 `Node` 는 8개다. 남은 영역 셋(Board·콘텐츠, Patchbay·Lane·예약, Keeper·계정·런타임)을 쟀다.
 
 - **Node 로 올린다**: 실체 28개(§3.3). 그중 Group 은 기존 Node `KeeperGroup` 과 합치는 것이다.
-- **먼저 고친다**: 같은 실체가 길마다 다른 값이나 다른 타입으로 나오는 곳이 다섯이다(§3.2). 이대로 `Node` 를 붙이면 Relay store 에서 한 레코드가 다른 값으로 덮인다.
+- **먼저 고친다**: 같은 실체가 길마다 다른 값이나 다른 타입으로 나오는 곳이 다섯이다(§3.2). 이대로 `Node` 를 붙이면 Relay store 에서 한 레코드가 다른 값으로 덮인다. ③ 은 Patchbay Environment 를 지운 뒤에야 덮이므로 층 4 에서 고친다(§3.2 표 아래).
 - **공통 장치를 먼저 만든다**(§3.1). 지금 Node 권한은 루트 읽기와 따로 적은 줄이다. 다른 모듈은 `Node` 를 구현할 길이 없고, 모듈을 가로지르는 간선을 만들 길도 없다.
 - **스키마는 더하고 옮기고 지우는 순서로 바꾼다**(§3.6). 옛 문서가 검증에 실패하거나 같은 이름을 다른 뜻으로 읽는 변경이 이 RFC 에 여럿 있다.
 - **Keeper** 는 12-09 RFC(`keeper-is-a-node-in-the-graph`)가 정한 2단계를 #59551(12-15)이 `Node` 없이 다르게 구현했다. 그 RFC 의 남은 결정을 이 RFC 의 §3.5 로 옮기고 그 RFC 를 지운다.
@@ -50,7 +50,7 @@ related:
 ## 2. 고장
 
 1. **화면이 실체 하나를 다시 읽지 못한다.** 루트 필드는 영역의 목록이나 snapshot 을 준다. 글 하나, 패치 하나를 고친 뒤에도 그 영역을 통째로 다시 읽는다.
-2. **같은 실체가 길마다 다르다.** 같은 id 에 다른 값이 오거나(§3.2 의 ①②③), 같은 실체가 다른 타입으로 온다(④⑤). Relay store 는 id 로 레코드를 합친다. 그래서 늦게 온 값이 먼저 온 값을 덮고, 두 타입은 끝내 이어지지 않는다.
+2. **같은 실체가 길마다 다르다.** 같은 id 에 다른 값이 오거나(§3.2 의 ①②③), 같은 실체가 다른 타입으로 온다(④⑤). Relay store 는 id 로 레코드를 합친다. 그래서 늦게 온 값이 먼저 온 값을 덮고, 두 타입은 끝내 이어지지 않는다. ③ 은 예외다. 패치를 읽는 Patchbay Environment 는 id 로 합치지 않아서, 그 Environment 를 지운 뒤부터 덮인다(§3.2 표 아래).
 3. **문자열로 가리킨다.** Task 의 담당자, 승인 요청의 Keeper, 예약의 대상이 문자열이다. 화면은 그 이름으로 다른 읽기를 또 부른다.
 4. **Node 권한이 루트 권한과 따로 논다.** Node 줄은 루트 필드 줄과 별개로 적는다. Board 처럼 모듈이 덧붙이는 검사는 Node 줄로 적을 수 없다. Board 글을 Node 로 올리면서 Node 줄만 적으면, 루트가 사람 멤버 검사로 막는 호출자가 `node(id:)` 로 글을 읽는다.
 5. **Keeper roster 가 REST JSON 을 다시 읽는다.** GraphQL 이 REST 가 만든 JSON 을 파싱한다(`lib/graphql_keepers.ml:632-671`).
@@ -147,10 +147,11 @@ val decode : string -> node_ref option
 | ④ Group | 같은 묶음이 `KeeperGroup`(Node)과 `PatchbayGroup` 으로 온다. `saveKeeperGroup` 은 `PatchbayGroup` 을 돌려준다 | 한 타입으로 합친다. 파일 없는 선언, `ungrouped`, 멤버 없는 파일을 모두 담는 id 규칙을 먼저 정한다 | `schema.graphql:2964,5397,7439-7441` |
 | ⑤ 실행 | `LaneRun` 은 `runKind` 를 가진 객체 하나다. TASK·GOAL_VERIFICATION 실행이 `LaneRun` 으로 읽으면 `CanAdmin` 이고, `VerificationRun`·`GoalVerificationReviewRun` 으로 읽으면 `CanReadState` 다. 세 레지스트리의 `runId` 는 서로 겹칠 수 있다 | `LaneRun` 을 실행 종류별 union 으로 나눈다. TASK·GOAL_VERIFICATION 은 기존 Node 둘, EXACT_OUTPUT 은 새 `ExactLaneRun` 이다. `inputJson` 같은 원문은 관리자 필드로 남긴다 | `schema.graphql:4734`, `lib/graphql_api.ml:135-137,227,229`, `lib/retained_lane_runs.ml:52-55,288-300` |
 
-**③ 은 층 4 에서 한다.** 저장 안 된 패치가 저장본을 덮는 일은 아직 없다.
-- Dashboard 에서 Patchbay 패치를 읽는 문서는 모두 Patchbay Environment 로 간다(`dashboard/src/workspaces/lanes/patchbay-relay.ts:1175,1232,1431,1441,1457,1479,1490`, `dashboard/src/workspaces/keepers/connector-patch-activity.ts:128`). `patchbay-dock.ts` 의 query 둘도 `patchbay-relay.ts:1448,1471` 에서 이 Environment 로 실행된다.
-- 이 Environment 는 id 로 레코드를 합치지 않는다(`dashboard/src/workspaces/lanes/patchbay-environment.ts:24`). TUI 는 Patchbay 를 읽지 않는다.
-- 덮는 일은 층 4 가 이 Environment 를 지울 때 생긴다. 층 4 는 같은 query 들에서 `PatchbayPatch` 의 `id` 이름도 바꾼다(§3.6). ③ 을 그 세 단계에 넣으면 Dashboard 는 이 query 들을 한 번만 옮긴다(`5a688d9a562` 기준).
+**③ 은 층 4 에서 한다.** 지금 고칠 고장이 없어서다. 저장 안 된 패치가 저장본을 덮는 일은 아직 없다.
+- Dashboard 에서 Patchbay 패치를 읽는 문서는 모두 Patchbay Environment 에서 실행된다(`dashboard/src/workspaces/lanes/patchbay-relay.ts:1175,1232,1431,1441,1457`, `dashboard/src/workspaces/keepers/connector-patch-activity.ts:128`).
+- 이 Environment 는 id 로 레코드를 합치지 않는다(`dashboard/src/workspaces/lanes/patchbay-environment.ts:24`). TUI 는 Patchbay 패치를 GraphQL 로 읽지 않는다.
+- 덮는 일은 층 4 가 이 Environment 를 지운 뒤에야 생길 수 있다. 그래서 순서를 지킨다. ③ 의 2단계(읽는 곳 옮기기)는 Environment 를 지우기 전에 병합한다. ③ 의 3단계는 `PatchbayPatch implements Node` 보다 늦지 않는다(§3.3 「③ 뒤」).
+- 층 4 에서 하면 `PatchbayRelayQuery` 의 templates 를 한 번만 옮긴다. 층 4 가 그 query 에서 `PatchbayPatch` 의 `id` 이름도 바꾸기 때문이다(§3.6). PR 하나에 고칠 것 하나라는 §5 의 규칙은 그대로다.
 
 ### 3.3 Node 로 올릴 것
 
@@ -344,7 +345,7 @@ type KeeperRosterPage {
 | 1 | §3.2 의 ①②④⑤(③ 은 층 4), 층 0 표에서 나온 권한 차이. 하나에 PR 하나. 타입을 나누거나 합치는 것은 §3.6 순서 | 0 | 고친 실체마다 두 길로 읽은 값이 같다. 합친 Group 은 §3.1 의 4 시험 |
 | 2 | Keeper: 행 레코드 → `Keeper` Node 와 `KeeperRosterPage` 의 새 필드 → 읽는 곳 옮기기 → 옛 `keepers` 지우기 → 간선 묶음 1~4. 간선 이름을 비워야 하는 필드는 §3.6 의 세 단계 | 0 | REST 응답 JSON 이 옮기기 전과 바이트로 같다. 세 관측이 union 의 다른 멤버로 온다. 하나를 가리키는 간선은 지운 Keeper 가 `null`, 목록 간선은 그 Keeper 를 뺀다. 진행 중인 턴을 거절하면 실패 멤버, 판정이 없으면 오류 |
 | 3 | Board·콘텐츠 9개, Repository 이름 바꾸기 | 0, 1 | Node 마다 §3.1 의 4 시험 |
-| 4 | Patchbay·Lane·예약·저장소 11개 가운데 Group 을 뺀 10개(Group 은 ④ 와 함께 층 1), 층 1 에 들지 않은 Patchbay 타입의 `id` 이름 바꾸기(§3.6), ③ 의 `PatchbayPatchDraft` 나누기(`PatchbayPatch` 의 `id` 이름 바꾸기와 같은 세 단계), Patchbay Environment 지우기 | 0, 1 | Node 마다 §3.1 의 4 시험. 합친 Node 는 필드 검사 시험. Patchbay 화면이 기본 Environment 에서 그룹·패치를 같은 레코드로 읽는다. 저장 안 된 패치는 저장본 레코드를 덮지 않는다 |
+| 4 | Patchbay·Lane·예약·저장소 11개 가운데 Group 을 뺀 10개(Group 은 ④ 와 함께 층 1), 층 1 에 들지 않은 Patchbay 타입의 `id` 이름 바꾸기(§3.6), ③ 의 `PatchbayPatchDraft` 나누기(§3.2 표 아래의 순서), Patchbay Environment 지우기 | 0, 1 | Node 마다 §3.1 의 4 시험. 합친 Node 는 필드 검사 시험. Patchbay 화면이 기본 Environment 에서 그룹·패치를 같은 레코드로 읽는다. SDL 시험: 저장 안 된 패치를 내는 필드(draft·dock·reseat·template)는 `id` 없는 `PatchbayPatchDraft` 만 낸다 |
 | 5 | Keeper·계정·런타임의 나머지 7개, WebPushSubscription 과 §3.6 의 Node 가 아닌 다섯 이름 바꾸기(§6 의 4번이 「다르다」면 SetupIntegration 까지 여섯), PersonalKeeper 간선 | 2 | Node 마다 §3.1 의 4 시험 |
 | 6 | §6 에서 정한 것 | 그 답 | |
 
@@ -376,6 +377,7 @@ Dashboard 가 새 Node 를 쓰는 일(refetchable fragment, 투영 타입 지우
 - 실행 조회: `lib/retained_lane_runs.ml:288-300`
 - Patchbay store: `dashboard/src/workspaces/lanes/patchbay-environment.ts:21-25`
 - §3.2 ①~⑤ 의 출처 줄, `lib/graphql_keepers.ml:357,632-671,1072-1075`
+- §3.2 표 아래 ③ 문단: 2026-12-22, `5a688d9a562` 의 `dashboard/src/workspaces/lanes/patchbay-relay.ts`, `dashboard/src/workspaces/lanes/patchbay-environment.ts`, `dashboard/src/workspaces/keepers/connector-patch-activity.ts`
 - 지운 12-09 RFC: `git show 5e43cab0f0c:docs/rfc/RFC-keeper-is-a-node-in-the-graph.md` §3.1, §3.4, §3.5, §6
 
 그 밖의 출처:

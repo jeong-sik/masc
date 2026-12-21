@@ -269,17 +269,9 @@ let reraise_current exn =
 
 let read_exact_file_descriptor ~path fd length =
   try
-    let bytes = Bytes.create length in
-    let rec read offset =
-      if offset = length
-      then Ok (Bytes.unsafe_to_string bytes)
-      else
-        match Unix.read fd bytes offset (length - offset) with
-        | 0 -> owned_file_error (Filesystem_identity_changed { path })
-        | count -> read (offset + count)
-        | exception Unix.Unix_error (Unix.EINTR, _, _) -> read offset
-    in
-    read 0
+    match Fd_read_exact.read fd ~length with
+    | Some contents -> Ok contents
+    | None -> owned_file_error (Filesystem_identity_changed { path })
   with
   | Eio.Cancel.Cancelled _ as cancellation -> reraise_current cancellation
   | cause -> owned_file_operation_error ~path Read_contents cause

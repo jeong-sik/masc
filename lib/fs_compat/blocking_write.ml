@@ -6,7 +6,7 @@ type failure =
       ; bytes_written : int
       }
 
-let write_string ~label resource content =
+let write_with ~after_write ~label resource content =
   match Eio_unix.Resource.fd_opt resource with
   | None -> Error Open_file_posix_descriptor_unavailable
   | Some fd ->
@@ -18,7 +18,7 @@ let write_string ~label resource content =
             ~write:(fun ~offset ~length ->
               Unix.single_write_substring unix_fd content offset length)
         with
-        | Ok () -> Ok ()
+        | Ok () -> Ok (after_write unix_fd)
         | Error (Fd_write_all.No_progress { bytes_written }) ->
           Error
             (Open_file_operation_failed
@@ -43,4 +43,15 @@ let write_string ~label resource content =
           Error
             (Open_file_operation_failed
                { exception_; backtrace; bytes_written })))
+;;
+
+let write_string ~label resource content =
+  write_with ~after_write:ignore ~label resource content
+;;
+
+let write_string_and_stat ~label resource content =
+  let after_write fd =
+    try Some (Unix.fstat fd) with Unix.Unix_error _ -> None
+  in
+  write_with ~after_write ~label resource content
 ;;

@@ -25,19 +25,6 @@ let load_canonical_bytes_strict path =
       ; detail = "canonical checkpoint changed while it was read: " ^ path
       }
   in
-  let read_exact fd size =
-    let bytes = Bytes.create size in
-    let rec fill offset =
-      if offset = size
-      then Some (Bytes.unsafe_to_string bytes)
-      else
-        match Unix.read fd bytes offset (size - offset) with
-        | 0 -> None
-        | count -> fill (offset + count)
-        | exception Unix.Unix_error (Unix.EINTR, _, _) -> fill offset
-    in
-    fill 0
-  in
   let read () =
     match Unix.lstat path with
     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
@@ -56,7 +43,7 @@ let load_canonical_bytes_strict path =
            then Error (changed_while_read ())
            else (
              let identity = canonical_identity_of_stats opened in
-             match read_exact fd identity.size with
+             match Fd_read_exact.read fd ~length:identity.size with
              | None -> Error (changed_while_read ())
              | Some content ->
                if canonical_identity_equal identity (canonical_identity_of_stats (Unix.fstat fd))

@@ -15,3 +15,12 @@ val write_string
   -> _ Eio.Resource.t
   -> string
   -> (unit, failure) result
+
+(** As [write_string], with a best-effort measurement on the same pinned
+    descriptor before returning from the worker. [Ok None] means that the
+    write completed and the descriptor stat was unavailable. *)
+val write_string_and_stat
+  :  label:string
+  -> _ Eio.Resource.t
+  -> string
+  -> (Unix.stats option, failure) result

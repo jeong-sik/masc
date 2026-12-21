@@ -74,6 +74,12 @@
   (names fresh_file_write_stubs)))
 
 (library
+ (name fd_read_exact)
+ (package masc)
+ (modules fd_read_exact)
+ (libraries unix))
+
+(library
  (name directory_entries)
  (package masc)
  (modules directory_entries)
@@ -125,6 +131,7 @@
   (:standard -w +4))
  (libraries
   fs_compat_internal
+  fd_read_exact
   masc_storage_locking
   eio
   eio.unix

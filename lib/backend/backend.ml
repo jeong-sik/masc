@@ -175,19 +175,6 @@ module FileSystem = struct
   let run_blocking_file_op f =
     Systhread_host.run ~label:"backend-blocking-io" f
 
-  (** Write all bytes to fd, retrying on partial writes and EINTR.
-      Raises [Unix.Unix_error] if a zero-length write occurs (disk full). *)
-  let write_all_substring fd s ofs len =
-    let rec loop ofs remaining =
-      if remaining > 0 then
-        match Unix.write_substring fd s ofs remaining with
-        | 0 ->
-            raise (Unix.Unix_error (Unix.EIO, "write_all_substring", "zero-length write"))
-        | written -> loop (ofs + written) (remaining - written)
-        | exception Unix.Unix_error (Unix.EINTR, _, _) -> loop ofs remaining
-    in
-    loop ofs len
-
   (** {2 Core Operations} *)
 
   let _ensure_parent_dir ?(log_errors = false) path =
@@ -204,22 +191,48 @@ module FileSystem = struct
                 raise exn)
     | None -> ()
 
-  (* eio_posix issues regular-file writev on the calling scheduler thread.
-     Keep path resolution and lifetime under the original capability/switch,
-     but pin its descriptor while the blocking payload write runs elsewhere.
-     Systhread_host.run joins the job before returning; no descriptor, rename
-     or temporary-file cleanup can race an abandoned payload writer. *)
+  type identity = { dev : int64; ino : int64 }
+
+  let native_identity (stat : Unix.stats) =
+    { dev = Int64.of_int stat.st_dev; ino = Int64.of_int stat.st_ino }
+
+  let open_identity flow =
+    let stat = Eio.File.stat flow in
+    { dev = stat.dev; ino = stat.ino }
+
+  (* The descriptor stays open through publication. Its identity is
+     immutable, but each name must be checked again at the point of use. *)
   let write_payload ~capture_version flow content =
+    let module Write = Fs_compat_internal.Blocking_write in
+    match Write.write_string_and_stat ~label:"backend-save-payload" flow content with
+    | Ok (Some stat) ->
+        let version =
+          if capture_version then Some (File_version_cache.version_of_stats stat)
+          else None
+        in
+        native_identity stat, version
+    | Ok None -> open_identity flow, None
+    | Error Open_file_posix_descriptor_unavailable ->
+        Eio.Flow.copy_string content flow;
+        open_identity flow, None
+    | Error (Open_file_operation_failed { exception_; backtrace; _ }) ->
+        Printexc.raise_with_backtrace exception_ backtrace
+
+  let read_payload flow =
     match Eio_unix.Resource.fd_opt flow with
-    | None -> Eio.Flow.copy_string content flow; None
+    | None ->
+        let identity = open_identity flow in
+        let content = Eio.Buf_read.parse_exn ~max_size:Sys.max_string_length
+            Eio.Buf_read.take_all flow in
+        Ok (identity, content)
     | Some fd ->
-      Systhread_host.run ~label:"backend-save-payload" (fun () ->
-        Eio_unix.Fd.use_exn "backend-save-payload" fd (fun unix_fd ->
-          write_all_substring unix_fd content 0 (String.length content);
-          if capture_version then
-            (try Some (File_version_cache.version_of_stats (Unix.fstat unix_fd))
-             with Unix.Unix_error _ -> None)
-          else None))
+        run_blocking_file_op (fun () ->
+          Eio_unix.Fd.use_exn "backend-read-payload" fd (fun unix_fd ->
+            let stat = Unix.fstat unix_fd in
+            if stat.st_kind <> Unix.S_REG then Error (IOError "expected a regular file")
+            else match Fd_read_exact.read unix_fd ~length:stat.st_size with
+              | Some content -> Ok (native_identity stat, content)
+              | None -> Error (IOError "short read of backend payload")))
 
   let is_legacy_file path =
     let stat = Eio.Path.stat ~follow:false path in
@@ -248,7 +261,11 @@ module FileSystem = struct
      previously opened descriptors on the previous, complete payload. *)
   let get t key =
     let* path = key_to_path ~access:Read t key in
-    let read () = Ok (Eio.Path.load path) in
+    let read () =
+      Eio.Path.with_open_in path (fun flow ->
+        let* _, content = read_payload flow in
+        Ok content)
+    in
     try
       match View.lookup ~root:t.fs ~key path with
       | Legacy_sidecar -> read_sidecar path read
@@ -269,8 +286,7 @@ module FileSystem = struct
     | Some leaf -> leaf
     | None -> invalid_arg "invalid backend leaf"
 
-  let still_names_file flow path =
-    let held = Eio.File.stat flow in
+  let still_names_file held path =
     match Eio.Path.stat ~follow:false path with
     | actual ->
         actual.kind = `Regular_file && actual.dev = held.dev && actual.ino = held.ino
@@ -279,7 +295,7 @@ module FileSystem = struct
 
   let remove_stage flow path =
     Eio.Cancel.protect (fun () ->
-      try if still_names_file flow path then Eio.Path.unlink path with
+      try if still_names_file (open_identity flow) path then Eio.Path.unlink path with
       | Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) -> ()
       | Eio.Cancel.Cancelled _ as exn -> raise exn
       | exn -> Log.Backend.warn "backend: cannot remove stage: %s" (Printexc.to_string exn))
@@ -350,9 +366,9 @@ module FileSystem = struct
         let committed = ref false in
         Fun.protect ~finally:(fun () -> if not !committed then remove_stage flow tmp)
           (fun () ->
-            let version = write_payload ~capture_version flow value in
+            let stage_identity, version = write_payload ~capture_version flow value in
             Eio.Fiber.check ();
-            if not (still_names_file flow tmp) then
+            if not (still_names_file stage_identity tmp) then
               Error (IOError "backend stage changed during write")
             else if Option.fold ~none:false
                 ~some:(fun held -> not (still_names_file held path)) input then
@@ -736,9 +752,8 @@ module FileSystem = struct
               (* Keep the original read/write access check. [Never] opens
                  without creating or truncating the file. *)
               Eio.Path.with_open_out ~create:`Never path (fun flow ->
-                let previous = Eio.Buf_read.parse_exn ~max_size:Sys.max_string_length
-                    Eio.Buf_read.take_all flow in
-                if still_names_file flow path then apply ~input:flow Replace (Some previous)
+                let* input, previous = read_payload flow in
+                if still_names_file input path then apply ~input Replace (Some previous)
                 else Error (IOError "backend value changed during read"))
           | _ -> Error (InvalidKey "update requires a regular file")))
 

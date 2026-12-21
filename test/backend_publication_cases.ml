@@ -264,6 +264,30 @@ let test_stage_replaced ~fail_rename () =
   Alcotest.(check string) "foreign stage untouched" "different writer"
     (In_channel.with_open_bin (Option.get !stage) In_channel.input_all)
 
+let test_descriptor_boundaries () =
+  let input, output = Unix.pipe ~cloexec:true () in
+  Fun.protect ~finally:(fun () -> Unix.close input) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Unix.close output) (fun () ->
+    let data = "a\000bc" in
+    Alcotest.(check int) "pipe input" (String.length data)
+      (Unix.write_substring output data 0 (String.length data)));
+  let read length = Fd_read_exact.read input ~length in
+  Alcotest.(check (option string)) "zero preserves position" (Some "") (read 0);
+  Alcotest.(check (option string)) "read exactly" (Some "a\000") (read 2);
+  Alcotest.(check (option string)) "truncated input" None (read 3);
+  Alcotest.(check (option string)) "EOF" None (read 1)
+
+let test_large_payload_snapshot () =
+  let module Store = Backend.FileSystem in
+  with_eio_env @@ fun db ->
+  let bytes = Bytes.init 262151 (fun i -> Char.chr (i land 255)) |> Bytes.unsafe_to_string in
+  let reverse data = String.init (String.length data) (fun i -> data.[String.length data - 1 - i]) in
+  Store.set db "large" bytes |> require;
+  Alcotest.(check bool) "full contents" true (String.equal bytes (require (Store.get db "large")));
+  let transformed = require (Store.atomic_update db "large" ~f:(fun old -> reverse (Option.get old))) in
+  Alcotest.(check bool) "complete transform" true (String.equal (reverse bytes) transformed);
+  Alcotest.(check bool) "complete replacement" true (String.equal transformed (require (Store.get db "large")))
+
 let test_long_storage_leaf () =
   let module Store = Backend.FileSystem in
   with_store @@ fun ~fs:_ ~config db ->
@@ -342,6 +366,8 @@ let cases =
     Alcotest.test_case "detect replacement during transform" `Quick test_existing_update_detects_replacement;
     Alcotest.test_case "check ownership before publication" `Quick (test_stage_replaced ~fail_rename:false);
     Alcotest.test_case "check ownership before cleanup" `Quick (test_stage_replaced ~fail_rename:true);
+    Alcotest.test_case "short reads and EOF" `Quick test_descriptor_boundaries;
+    Alcotest.test_case "complete binary inputs" `Quick test_large_payload_snapshot;
     Alcotest.test_case "long leaf and sidecar" `Quick test_long_storage_leaf;
     Alcotest.test_case "existing value must allow write access" `Quick test_update_requires_write_access;
     Alcotest.test_case "create cannot replace" `Quick test_create_cannot_overwrite;

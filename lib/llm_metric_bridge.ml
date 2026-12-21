@@ -234,11 +234,16 @@ let emit_retry ~provider ~model_id ~attempt =
       ]
 ;;
 
-let emit_token_usage ~provider ~model_id ~input_tokens ~output_tokens =
+let emit_reported_tokens ~provider ~model_id ~input_tokens ~output_tokens =
   let labels = provider_model_labels ~provider ~model_id in
-  observe_tokens ~provider ~model_id ~labels Input input_tokens;
-  observe_tokens ~provider ~model_id ~labels Output output_tokens;
-  emit_usage_details ~provider ~model_id ~input_tokens ~output_tokens ()
+  Option.iter (observe_tokens ~provider ~model_id ~labels Input) input_tokens;
+  Option.iter (observe_tokens ~provider ~model_id ~labels Output) output_tokens;
+  emit_usage_details ~provider ~model_id ?input_tokens ?output_tokens ()
+;;
+
+let emit_token_usage ~provider ~model_id ~input_tokens ~output_tokens =
+  emit_reported_tokens ~provider ~model_id
+    ~input_tokens:(Some input_tokens) ~output_tokens:(Some output_tokens)
 ;;
 
 let emit_tool_calls ~provider ~model_id ~count =
@@ -319,7 +324,7 @@ let make_sink () : Metrics.t =
   ; on_http_status = emit_http_status
   ; on_capability_drop = emit_capability_drop
   ; on_retry = emit_retry
-  ; on_token_usage = emit_token_usage
+  ; on_token_usage = emit_reported_tokens
   ; on_tool_calls = emit_tool_calls
   ; on_streaming_first_chunk = emit_streaming_first_chunk
   ; on_streaming_chunk = emit_streaming_chunk

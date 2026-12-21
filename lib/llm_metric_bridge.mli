@@ -27,6 +27,7 @@ val emit_error
   -> message:string
   -> reason:Llm_provider.Metrics.error_reason
   -> unit
+
 (** A reported zero is a token sample. Invalid directions are omitted independently. *)
 val emit_token_usage
   :  provider:string

@@ -47,7 +47,11 @@ type t =
     (** Fired when a request is retried due to a retryable error.
       @since 0.185.0 *)
   ; on_token_usage :
-      provider:string -> model_id:string -> input_tokens:int -> output_tokens:int -> unit
+      provider:string
+      -> model_id:string
+      -> input_tokens:int option
+      -> output_tokens:int option
+      -> unit
     (** Fired when a response carries usage tokens.
       @since 0.185.0 *)
   ; on_tool_calls : provider:string -> model_id:string -> count:int -> unit
@@ -343,13 +347,16 @@ module Aggregating = struct
              become an extra zero sample in a downstream histogram. *)
           deliver (fun () ->
             agg.hooks.on_token_usage ~provider ~model_id ~input_tokens ~output_tokens);
-          if input_tokens >= 0 || output_tokens >= 0
+          let valid = function Some n -> n >= 0 | None -> false in
+          let add total = function
+            | Some n -> Json_util.saturating_add_non_negative total n
+            | None -> total
+          in
+          if valid input_tokens || valid output_tokens
           then
             with_state agg (key ~provider ~model_id) (fun s ->
-              s.input_tokens_total
-              <- Json_util.saturating_add_non_negative s.input_tokens_total input_tokens;
-              s.output_tokens_total
-              <- Json_util.saturating_add_non_negative s.output_tokens_total output_tokens))
+              s.input_tokens_total <- add s.input_tokens_total input_tokens;
+              s.output_tokens_total <- add s.output_tokens_total output_tokens))
     ; on_tool_calls =
         (fun ~provider ~model_id ~count ->
           deliver (fun () -> agg.hooks.on_tool_calls ~provider ~model_id ~count);

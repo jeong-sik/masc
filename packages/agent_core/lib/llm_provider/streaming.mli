@@ -110,9 +110,11 @@ val openai_sse_parse_result_to_events
     based: output text, reasoning summaries, and function call arguments each
     have their own event family. [on_terminal] receives the original terminal
     data when the event, status and ID agree with the stream's created response.
-    With this callback, a terminal without that evidence yields a parse failure. *)
+    With this callback, a terminal without that evidence yields a parse failure.
+    [on_usage_json] receives the decoded response used for the terminal usage. *)
 val responses_sse_to_events
-  :  ?on_terminal:(string -> unit)
+  :  ?on_usage_json:(Yojson.Safe.t -> unit)
+  -> ?on_terminal:(string -> unit)
   -> openai_stream_state
   -> string option
   -> string

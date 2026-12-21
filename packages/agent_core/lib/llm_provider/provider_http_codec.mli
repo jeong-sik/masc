@@ -44,3 +44,21 @@ val json_schema_wire
 
 (** Whether this wire codec has a concrete JSON-mode serializer. *)
 val supports_json_mode : t -> bool
+
+(** Presence of unambiguous provider counters, independent of the historical
+    zero-filled [api_usage] representation. *)
+module Token_usage : sig
+  type observation
+
+  val empty : observation
+
+  (** Observe one decoded response or usage-bearing stream frame. Cumulative
+      deltas replace only fields that appeared on the wire. *)
+  val observe : t -> observation -> Yojson.Safe.t -> observation
+
+  (** Use the codec's inclusive accounting only for directions with evidence. *)
+  val attach : t -> observation -> Types.api_response -> Types.api_response
+
+  (** A visit subtotal requires both directions and a valid price, if any. *)
+  val subtotal : Types.api_response -> Types.api_usage option
+end

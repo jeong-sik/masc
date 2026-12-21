@@ -92,6 +92,11 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
       ~provider_kind
       body
   =
+  let project json response =
+    let module Usage = Provider_http_codec.Token_usage in
+    let observed = Usage.observe http_codec Usage.empty json in
+    project json (Usage.attach http_codec observed response)
+  in
   let without_observation = function
     | Ok response -> Ok (response, None)
     | Error error -> Error (error, None)

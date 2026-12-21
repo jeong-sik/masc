@@ -589,6 +589,11 @@ let complete_stream_http
         | Some f -> f evt
         | None -> ()
       in
+      let module Usage = Provider_http_codec.Token_usage in
+      let observed_usage = ref Usage.empty in
+      let on_usage_json json =
+        observed_usage := Usage.observe http_codec !observed_usage json
+      in
       let ollama_usage = ref None in
       let stream_timings = ref None in
       let stream_upstream_provider = ref None in
@@ -1069,7 +1074,7 @@ let complete_stream_http
                        ?body_timeout:body_timeout_s
                        ~reader
                        ~on_line:(fun line ->
-                         let parsed = Ollama_wire.parse_ollama_ndjson_chunk line in
+                         let parsed = Ollama_wire.parse_ollama_ndjson_chunk ~on_usage_json line in
                          (match parsed with
                           | Ollama_wire.Ollama_chunk chunk
                             when chunk.oll_is_done
@@ -1134,32 +1139,10 @@ let complete_stream_http
                            let events =
                              match http_codec with
                              | Provider_http_codec.Anthropic_messages ->
-                               (match Streaming.parse_sse_events event_type data with
-                                | (Types.MessageStart _ :: _) as parsed ->
-                                  Result.iter
-                                    Backend_anthropic.observe_input_transformations
-                                    (Json_util.from_string_bounded data);
-                                  parsed, None
-                                | ( ( Types.ContentBlockStart _
-                                    | Types.ContentBlockDelta _
-                                    | Types.ContentBlockStop _
-                                    | Types.MessageDelta _
-                                    | Types.MessageStop
-                                    | Types.Ping
-                                    | Types.SSEError _
-                                    | Types.NDJSONError _
-                                    | Types.SSEParseFailed _
-                                    | Types.SSEUndeclaredReasoningMember _
-                                    | Types.NDJSONParseFailed _
-                                    | Types.SSEUnknownEventType _
-                                    | Types.SSEUnsupportedPart _
-                                    | Types.SSEUnsupportedResponse _
-                                    | Types.InlineContentReplay _
-                                    | Types.ResponsesOutputItems _ | Types.PromptProgress _
-                                    | Types.Connected
-                                    | Types.Timeout _
-                                    | Types.StreamIncomplete _ )
-                                    :: _ ) as parsed -> parsed, None
+                               (match Anthropic_stream.parse_events
+                                        ~on_start:Backend_anthropic.observe_input_transformations
+                                        ~on_usage_json event_type data with
+                                | _ :: _ as parsed -> parsed, None
                                 | [] ->
                                   ( [ Types.SSEParseFailed
                                         { raw = data
@@ -1169,13 +1152,13 @@ let complete_stream_http
                                     ]
                                   , None ))
                              | Provider_http_codec.Openai_responses ->
-                               let events = Streaming.responses_sse_to_events
+                               let events = Streaming.responses_sse_to_events ~on_usage_json
                                  ?on_terminal:on_responses_terminal (get_state ()) event_type data in
                                observe_wire_chunk data;
                                events
-                             | Provider_http_codec.Openai_chat ->
+                             | Provider_http_codec.Openai_chat | Provider_http_codec.Glm_chat ->
                                let parsed =
-                                 Openai_wire.parse_openai_sse_chunk
+                                 Openai_wire.parse_openai_sse_chunk ~on_usage_json
                                    ~streaming_reasoning
                                    data
                                in
@@ -1196,7 +1179,7 @@ let complete_stream_http
                                  (get_state ())
                                  parsed
                              | Provider_http_codec.Gemini_generate_content ->
-                               (match Gemini_wire.parse_gemini_sse_chunk data with
+                               (match Gemini_wire.parse_gemini_sse_chunk ~on_usage_json data with
                                 | Gemini_wire.Gemini_chunk chunk ->
                                   (match !stream_total_token_mismatch with
                                    | Some _ -> ()
@@ -1245,28 +1228,6 @@ let complete_stream_http
                                         }
                                     ]
                                   , None ))
-                             | Provider_http_codec.Glm_chat ->
-                               let parsed =
-                                 Backend_glm.parse_stream_chunk
-                                   ~streaming_reasoning
-                                   data
-                               in
-                               (match parsed with
-                                | Openai_wire.Openai_chunk chunk ->
-                                  (match chunk.chunk_timings with
-                                   | Some _ as t -> stream_timings := t
-                                   | None -> ());
-                                  (match chunk.chunk_upstream_provider with
-                                   | Some _ as p -> stream_upstream_provider := p
-                                   | None -> ())
-                                | Openai_wire.Openai_done
-                                | Openai_wire.Openai_empty
-                                | Openai_wire.Openai_provider_error _
-                                | Openai_wire.Openai_parse_failed _
-                                | Openai_wire.Openai_undeclared_reasoning_member _ -> ());
-                               Streaming.openai_sse_parse_result_to_events
-                                 (get_state ())
-                                 parsed
                              | Provider_http_codec.Ollama_chat ->
                                [], None (* unreachable: handled above *)
                            in
@@ -1585,6 +1546,7 @@ let complete_stream_http
             ~response_content:resp.Types.content
             ()
         in
+        let resp = Usage.attach http_codec !observed_usage resp in
         Ok
           (patch_telemetry
              resp

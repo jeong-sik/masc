@@ -152,7 +152,7 @@ let test_sink_records_agent_core_callbacks () =
     ~reason:Llm_provider.Metrics.Unknown;
   sink.on_retry ~provider ~model_id ~attempt:2;
   sink.on_token_usage
-    ~provider ~model_id ~input_tokens:17 ~output_tokens:23;
+    ~provider ~model_id ~input_tokens:(Some 17) ~output_tokens:(Some 23);
   sink.on_tool_calls ~provider ~model_id ~count:3;
   sink.on_streaming_first_chunk ~provider ~model_id ~ttfrc_ms:25.0;
   sink.on_streaming_chunk ~provider ~model_id ~chunk_index:1 ~inter_chunk_ms:7.5;

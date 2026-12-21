@@ -847,6 +847,14 @@ type reported_model =
   | Provider_model_not_reported
 [@@deriving show, yojson]
 
+(** Per-direction evidence, after the provider's normal cache or reasoning
+    accounting. A reported zero is distinct from an unavailable counter. *)
+type reported_token_usage =
+  { reported_input_tokens : int option
+  ; reported_output_tokens : int option
+  }
+[@@deriving show, yojson]
+
 type reported_cache_usage =
   { cache_creation_input_tokens : int option
   ; cache_read_input_tokens : int option
@@ -872,6 +880,10 @@ type inference_telemetry =
     (** Captured by the raw response parser before model fallback. [None]
         means no such capture exists; it never licenses a model inference
         from [api_response.model] or the configured request model. *)
+  ; reported_token_usage : reported_token_usage option [@default None]
+    (** Present on decoded HTTP exchanges, even when neither count was
+        reported. Typed transports can supply a complete [api_usage] directly.
+        Absent on older telemetry. *)
   ; reported_cache_usage : reported_cache_usage option [@default None]
     (** Captured by the raw response parser before [api_usage] normalizes
         absent cache token fields to [0]. [None] means no parser capture exists;

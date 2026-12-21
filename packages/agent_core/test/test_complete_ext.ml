@@ -55,7 +55,7 @@ type metric_probe =
   ; mutable ends : int
   ; mutable errors : string list
   ; mutable statuses : int list
-  ; mutable token_usage : (int * int) list
+  ; mutable token_usage : (int option * int option) list
   ; mutable tool_calls : int list
   ; mutable streaming_first_chunks : float list
   }
@@ -321,7 +321,7 @@ let test_complete_transport_bypasses_cache_with_metrics_and_trace_headers () =
   check int "request start twice" 2 probe.starts;
   check int "request end twice" 2 probe.ends;
   check (list int) "custom result has no observed HTTP status" [] (List.rev probe.statuses);
-  check (list (pair int int)) "usage" [ 11, 7; 11, 7 ] (List.rev probe.token_usage);
+  check (list (pair (option int) (option int))) "usage" [ Some 11, Some 7; Some 11, Some 7 ] (List.rev probe.token_usage);
   check (list int) "tool calls" [ 1; 1 ] (List.rev probe.tool_calls)
 ;;
 
@@ -440,7 +440,7 @@ let test_complete_stream_reports_token_usage () =
   check int "one streaming start" 1 probe.starts;
   check int "one streaming completion" 1 probe.ends;
   check (list string) "no streaming error" [] probe.errors;
-  check (list (pair int int)) "streamed token usage" [ 11, 5 ] probe.token_usage
+  check (list (pair (option int) (option int))) "streamed token usage" [ Some 11, Some 5 ] probe.token_usage
 ;;
 
 (* One call, no text, arguments not one JSON object: content is empty, but the

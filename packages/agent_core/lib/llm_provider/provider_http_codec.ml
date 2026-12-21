@@ -115,3 +115,132 @@ let%test "kind owns codec; path and model strings do not infer it" =
        && json_schema_wire actual = schema_wire)
     cases
 ;;
+
+module Token_usage = struct
+  type 'a field = Absent | Invalid | Reported of 'a
+
+  type observation =
+    { input : int field
+    ; output : int field
+    ; reasoning : int field
+    }
+
+  let empty = { input = Absent; output = Absent; reasoning = Absent }
+  let invalid = { input = Invalid; output = Invalid; reasoning = Invalid }
+
+  (* A duplicate key is ambiguous even when its two values agree. Distinct
+     aliases may coexist when they report exactly the same count. *)
+  let member key = function
+    | `Assoc fields ->
+      let rec loop found = function
+        | [] -> found
+        | (name, value) :: rest ->
+          if String.equal name key then
+            (match found with
+             | Absent -> loop (Reported value) rest
+             | Reported _ | Invalid -> Invalid)
+          else loop found rest
+      in
+      loop Absent fields
+    | _ -> Invalid
+  ;;
+
+  let count json name =
+    match member name json with
+    | Reported (`Int n) when n >= 0 -> Reported n
+    | Absent -> Absent
+    | Invalid | Reported _ -> Invalid
+  ;;
+
+  let aliases json first second =
+    match count json first, count json second with
+    | Absent, value | value, Absent -> value
+    | Reported a, Reported b when a = b -> Reported a
+    | Invalid, _ | _, Invalid | Reported _, Reported _ -> Invalid
+  ;;
+
+  let details json name =
+    match member name json with
+    | Absent -> Absent
+    | Invalid -> Invalid
+    | Reported fields -> count fields "reasoning_tokens"
+  ;;
+
+  let replace previous = function Absent -> previous | (Reported _ | Invalid) as n -> n
+
+  let observe codec previous json =
+    let envelope =
+      match codec with
+      | Openai_chat | Glm_chat ->
+        (match json with `List (first :: _) -> first | _ -> json)
+      | Anthropic_messages | Openai_responses | Ollama_chat | Gemini_generate_content -> json
+    in
+    let usage = match codec with
+      | Gemini_generate_content -> member "usageMetadata" envelope
+      | Ollama_chat -> Reported envelope
+      | Openai_chat | Glm_chat | Anthropic_messages | Openai_responses ->
+        member "usage" envelope
+    in
+    match usage with
+    | Absent | Reported `Null -> previous
+    | Invalid -> invalid
+    | Reported fields ->
+      (match codec with
+       | Openai_chat | Glm_chat ->
+         { input = replace previous.input (aliases fields "prompt_tokens" "input_tokens")
+         ; output = replace previous.output (aliases fields "completion_tokens" "output_tokens")
+         ; reasoning = replace previous.reasoning (details fields "completion_tokens_details")
+         }
+       | Anthropic_messages | Openai_responses ->
+         { input = replace previous.input (count fields "input_tokens")
+         ; output = replace previous.output (count fields "output_tokens")
+         ; reasoning = replace previous.reasoning (details fields "output_tokens_details")
+         }
+       | Gemini_generate_content ->
+         { input = count fields "promptTokenCount"
+         ; output = count fields "candidatesTokenCount"
+         ; reasoning = count fields "thoughtsTokenCount"
+         }
+       | Ollama_chat ->
+         let input = count fields "prompt_eval_count" and output = count fields "eval_count" in
+         (match input, output with
+          | Absent, Absent -> previous
+          | (Invalid | Reported _), _ | Absent, (Invalid | Reported _) ->
+            { input; output; reasoning = Absent }))
+  ;;
+
+  let attach codec observed (response : Types.api_response) =
+    let measured field get =
+      match field, response.usage with
+      | Reported _, Some usage -> let n = get usage in if n >= 0 then Some n else None
+      (* Ollama leaves the compatibility usage empty for an all-zero frame. *)
+      | Reported 0, None when codec = Ollama_chat -> Some 0
+      | (Invalid | Absent), _ | Reported _, None -> None
+    in
+    let reported_token_usage : Types.reported_token_usage =
+      { reported_input_tokens = measured observed.input (fun u -> u.input_tokens)
+      ; reported_output_tokens = measured observed.output (fun u -> u.output_tokens)
+      }
+    in
+    let base = Option.value response.telemetry ~default:Types.default_inference_telemetry in
+    let reasoning_tokens = match observed.reasoning with
+      | Reported n -> Some n
+      | Invalid | Absent -> None
+    in
+    { response with telemetry =
+        Some { base with reported_token_usage = Some reported_token_usage; reasoning_tokens } }
+  ;;
+
+  let subtotal (response : Types.api_response) =
+    match response.telemetry with
+    | Some { reported_token_usage =
+               Some { reported_input_tokens = Some input; reported_output_tokens = Some output }; _ } ->
+      (match response.usage with
+       | Some usage when usage.cache_creation_input_tokens >= 0 && usage.cache_read_input_tokens >= 0
+                      && Option.fold ~none:true ~some:(fun cost -> Float.is_finite cost && cost >= 0.) usage.cost_usd ->
+         Some usage
+       | None when input = 0 && output = 0 -> Some Types.zero_api_usage
+       | Some _ | None -> None)
+    | Some _ | None -> None
+  ;;
+end

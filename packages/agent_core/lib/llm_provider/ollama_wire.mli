@@ -95,5 +95,10 @@ val response_measurements : Yojson.Safe.t -> Types.api_usage option * Types.infe
     records into an absent chunk. The Ollama error envelope is a provider
     fact; missing or incorrectly typed data fields are wire failures. When a
     provider error object omits [message], [message] stays empty and the
-    original payload remains available only through [raw]. *)
-val parse_ollama_ndjson_chunk : string -> ollama_ndjson_parse_result
+    original payload remains available only through [raw].
+    [on_usage_json] observes the already decoded payload when it can
+    contribute to usage, before the decoder fills any missing counters. *)
+val parse_ollama_ndjson_chunk
+  :  ?on_usage_json:(Yojson.Safe.t -> unit)
+  -> string
+  -> ollama_ndjson_parse_result

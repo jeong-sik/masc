@@ -44,13 +44,13 @@ let test_aggregating_on_token_usage () =
   hooks.on_token_usage
     ~provider:"anthropic"
     ~model_id:"claude-3"
-    ~input_tokens:100
-    ~output_tokens:50;
+    ~input_tokens:(Some 100)
+    ~output_tokens:(Some 50);
   hooks.on_token_usage
     ~provider:"anthropic"
     ~model_id:"claude-3"
-    ~input_tokens:200
-    ~output_tokens:75;
+    ~input_tokens:(Some 200)
+    ~output_tokens:(Some 75);
   let snap = Agg.snapshot agg in
   let entry = List.hd snap in
   check int "input_tokens_total" 300 entry.M.input_tokens_total;
@@ -67,11 +67,12 @@ let test_token_evidence_through_aggregation () =
   in
   let agg = Agg.create ~inner () in
   let record = (Agg.to_hooks agg).on_token_usage ~provider:"test" in
-  record ~model_id:"invalid" ~input_tokens:(-1) ~output_tokens:(-2);
-  record ~model_id:"partial" ~input_tokens:(-3) ~output_tokens:4;
-  record ~model_id:"partial" ~input_tokens:0 ~output_tokens:0;
-  check (list (pair int int)) "the inner sink can distinguish invalid and measured zero"
-    [ -1, -2; -3, 4; 0, 0 ] (List.rev !observed);
+  record ~model_id:"invalid" ~input_tokens:(Some (-1)) ~output_tokens:(Some (-2));
+  record ~model_id:"partial" ~input_tokens:(Some (-3)) ~output_tokens:(Some 4);
+  record ~model_id:"partial" ~input_tokens:(Some 0) ~output_tokens:(Some 0);
+  record ~model_id:"partial" ~input_tokens:(Some 0) ~output_tokens:None;
+  check (list (pair (option int) (option int))) "the inner sink retains token evidence"
+    [ Some (-1), Some (-2); Some (-3), Some 4; Some 0, Some 0; Some 0, None ] (List.rev !observed);
   check (list (triple string int int)) "valid directions accumulate independently"
     [ "partial", 0, 4 ]
     (List.map (fun s -> s.M.model_id, s.M.input_tokens_total, s.M.output_tokens_total)
@@ -231,8 +232,8 @@ let test_aggregating_multiple_providers () =
   hooks.on_token_usage
     ~provider:"anthropic"
     ~model_id:"claude"
-    ~input_tokens:50
-    ~output_tokens:25;
+    ~input_tokens:(Some 50)
+    ~output_tokens:(Some 25);
   hooks.on_request_start ~provider:"openai" ~model_id:"local";
   let snap = Agg.snapshot agg in
   check int "three entries" 3 (List.length snap)
@@ -351,8 +352,8 @@ let test_aggregating_save_snapshot_json () =
   hooks.on_token_usage
     ~provider:"openai"
     ~model_id:"gpt-4.1"
-    ~input_tokens:10
-    ~output_tokens:4;
+    ~input_tokens:(Some 10)
+    ~output_tokens:(Some 4);
   let dir =
     Filename.concat
       (Filename.get_temp_dir_name ())

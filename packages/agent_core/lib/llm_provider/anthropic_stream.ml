@@ -23,7 +23,7 @@ type frame =
 
 let single event = { event; cache_write_lifetime = None; cache_write_breakdown = None }
 
-let parse_frame event_type data_str =
+let parse_frame ?on_start ?on_usage_json event_type data_str =
   let open Yojson.Safe.Util in
   try
     let json = Json_util.from_string_bounded_exn data_str in
@@ -33,6 +33,8 @@ let parse_frame event_type data_str =
       (match evt_type with
        | "message_start" ->
          let msg = json |> member "message" in
+         Option.iter (fun observe -> observe json) on_start;
+         Option.iter (fun observe -> observe msg) on_usage_json;
          let id = msg |> member "id" |> to_string in
          let model = msg |> member "model" |> to_string in
          let usage, cache_write_lifetime, cache_write_breakdown =
@@ -141,6 +143,7 @@ let parse_frame event_type data_str =
            |> to_string_option
            |> Option.map stop_reason_of_string
          in
+         Option.iter (fun observe -> observe json) on_usage_json;
          let usage : Types.delta_usage option =
            let u = json |> member "usage" in
            if u = `Null
@@ -223,8 +226,8 @@ let parse_frame event_type data_str =
 
 let parse_event event_type raw = (parse_frame event_type raw).event
 
-let parse_events event_type raw =
-  let frame = parse_frame event_type raw in
+let parse_events ?on_start ?on_usage_json event_type raw =
+  let frame = parse_frame ?on_start ?on_usage_json event_type raw in
   match frame.cache_write_lifetime, frame.cache_write_breakdown with
   | None, None -> [ frame.event ]
   | _ ->

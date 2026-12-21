@@ -1390,6 +1390,12 @@ type reported_model =
   | Provider_model_not_reported
 [@@deriving show, yojson]
 
+type reported_token_usage =
+  { reported_input_tokens : int option
+  ; reported_output_tokens : int option
+  }
+[@@deriving show, yojson]
+
 type reported_cache_usage =
   { cache_creation_input_tokens : int option
   ; cache_read_input_tokens : int option
@@ -1406,6 +1412,7 @@ type inference_telemetry =
   ; reasoning_effort : string option
   ; canonical_model_id : string option
   ; reported_model : reported_model option [@default None]
+  ; reported_token_usage : reported_token_usage option [@default None]
   ; reported_cache_usage : reported_cache_usage option [@default None]
   ; reported_gateway_spend : reported_gateway_spend option [@default None]
   ; reasoning_source : Reasoning_source.t option
@@ -1442,6 +1449,7 @@ let default_inference_telemetry : inference_telemetry =
   ; reasoning_effort = None
   ; canonical_model_id = None
   ; reported_model = None
+  ; reported_token_usage = None
   ; reported_cache_usage = None
   ; reported_gateway_spend = None
   ; reasoning_source = None

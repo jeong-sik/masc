@@ -797,7 +797,7 @@ let gemini_provider_error_of_json ~raw json =
        Openai_error_envelope.of_error_value)
 ;;
 
-let parse_gemini_sse_chunk data_str : gemini_sse_parse_result =
+let parse_gemini_sse_chunk ?on_usage_json data_str : gemini_sse_parse_result =
   match Json_util.from_string_bounded_exn data_str with
   | exception Yojson.Json_error message ->
     Gemini_parse_failed { raw = data_str; reason = "json_error: " ^ message }
@@ -808,7 +808,9 @@ let parse_gemini_sse_chunk data_str : gemini_sse_parse_result =
      | Some provider_error -> provider_error
      | None ->
        (match parse_gemini_json json with
-        | Ok chunk -> Gemini_chunk chunk
+        | Ok chunk ->
+          if Option.is_some chunk.gem_usage then Option.iter (fun observe -> observe json) on_usage_json;
+          Gemini_chunk chunk
         | Error (Gemini_payload_malformed reason) ->
           Gemini_parse_failed { raw = data_str; reason }
         | Error (Gemini_payload_unsupported_part part) ->

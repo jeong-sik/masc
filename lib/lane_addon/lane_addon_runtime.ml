@@ -761,7 +761,7 @@ let set_host_progress e state =
   e.host_progress <- state;
   match host_decision e with
   | Host_progress.Wait -> ()
-  | Host_progress.Start _ | Host_progress.Act -> signal e
+  | Host_progress.Start | Host_progress.Act -> signal e
   | Host_progress.Publish _ -> wake e
 let host_event e event =
   let next = Host_progress.advance e.host_progress event in
@@ -888,6 +888,31 @@ let depends_on ~(consumer : entry) ~(producer : entry) =
         Lane_addon_sources.reads_browser_installation consumer.refresh_interest owner.id
     | Browser_service _, None | Mcp_tools, (Some _ | None) -> false in
   lane_changed || machine_changed || browser_changed
+
+(* An observation can let a worker ask the host for a model call. A
+   dependent can do so too, even through a chain of ordinary readers.
+   Decide against the connected installations at the start of the walk.
+   Use the same edges as [wake_dependents], including implicit sources. *)
+let observation_may_sample m producer =
+  let samples (e : entry) = match e.package.model_access with
+    | Host_sampling -> true
+    | Model_disabled -> false in
+  let live e = e.running && not e.stopping in
+  if samples producer then true
+  else if not (Hashtbl.to_seq_values m.entries |> Seq.exists (fun e -> live e && samples e))
+  then false
+  else
+    let nodes = List.filter live (entries m) in
+    let seen = Hashtbl.create 8 in
+    let rec reaches (producer : entry) =
+      if Hashtbl.mem seen producer.instance_id then false
+      else (
+        Hashtbl.add seen producer.instance_id ();
+        samples producer ||
+        List.exists (fun consumer -> depends_on ~consumer ~producer && reaches consumer) nodes)
+    in
+    reaches producer
+
 let machine_ready (e : entry) =
   e.state = Lifecycle.Attached && e.started && not e.stopping && e.seq > 0
   && e.pending = Idle && e.active_tool_calls = 0 && Option.is_none e.current_action
@@ -2086,14 +2111,23 @@ let run ~sw ~read_browser_document backend m e =
                       | (Run_actions | Idle), true -> None in
                     Option.iter (fun request -> wake ~request e) follow_up;
                     if Option.is_some c.host then wake_host e
-                  | Host_progress.Start next ->
-                    (* One child owns the complete walk. The worker switch
-                       joins it on retirement. Only this loop commits rows. *)
-                    set_host_progress e next;
-                    Eio.Fiber.fork ~sw:worker_sw (fun () ->
+                  | Host_progress.Start ->
+                    let batch = observation_may_sample m e in
+                    host_event e (Host_progress.Begin_walk batch);
+                    let walk () =
                       Option.iter (run_host_cycle m e) c.host;
-                      host_event e Host_progress.Walk_ended);
-                    if not e.stopping then publish request
+                      host_event e Host_progress.Walk_ended
+                    in
+                    if batch then (
+                      (* Preserve the single coalesced read after all queued
+                         actions and walks when reading may call a model. *)
+                      walk ();
+                      if not e.stopping then wake e)
+                    else (
+                      (* One child owns the complete walk. The worker switch
+                         joins it on retirement. Only this loop commits rows. *)
+                      Eio.Fiber.fork ~sw:worker_sw walk;
+                      if not e.stopping then publish request)
                   | Host_progress.Publish next ->
                     (* Consume before I/O. A result arriving during this read
                        schedules a further read even when the walk is busy. *)

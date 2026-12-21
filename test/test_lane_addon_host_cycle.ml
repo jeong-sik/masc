@@ -125,8 +125,8 @@ let port ?deliver_reply ?(during_delivery=fun _ -> ()) ?(before_listing = fun _ 
     | Some reply -> reply arguments));
 }
 
-let backend ?deliver_reply ?during_delivery ?before_listing ?page ?exported_tool ?(before_stop = fun () -> ()) worker : Runtime.For_testing.backend = {
-  start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id:_ ~package:_ ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
+let backend ?deliver_reply ?during_delivery ?before_listing ?page ?exported_tool ?reader_observed ?(before_stop = fun () -> ()) worker : Runtime.For_testing.backend = {
+  start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id ~package:_ ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
     let connection : Runtime.For_testing.connection = {browser=None;
         await_exit = (fun () -> Eio.Fiber.await_cancel ());
         resolved_image = (match Lane_addon_engine.image_of_inspect Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
@@ -152,6 +152,11 @@ let backend ?deliver_reply ?during_delivery ?before_listing ?page ?exported_tool
         { engine = Lane_addon_lifecycle.Docker_engine "fixture-engine"; container_id = Some instance_id }));
       resource = Lane_addon_lifecycle.Container_resource instance_id;
       host = Some (port ?deliver_reply ?during_delivery ?before_listing ?page worker) } in
+    let connection = match reader_observed with
+      | Some observed when installation_id <> "quiz" ->
+          { connection with host = None; observe = (fun ~binding:_ ~sources:_ ->
+              observed installation_id; Ok { rows = []; coverage = [] }) }
+      | Some _ | None -> connection in
     ignore (on_authority (Lane_addon_lifecycle.Container_authority
       { runtime = Lane_addon_types.Docker; engine = Lane_addon_lifecycle.Docker_engine "fixture-engine" }));
     on_created connection; Ok connection);
@@ -191,7 +196,7 @@ let permit : Exact.execution_authority = fun ~store:_ ~declaration_id:_ ~package
   Ok {Exact.admission_class=Agent_core.Llm_provider.Admission_class.Standard;
       before_dispatch=(fun () -> Ok ()); with_execution=(fun run -> run ()); validate_output=(fun _ -> Ok ())}
 
-let with_installation ?deliver_reply ?during_delivery ?owner_setup ?before_listing ?page ?before_stop ?exported_tool ?(make_runner = runner) ?(authorize_request = permit) ?(manifest = manifest) ?(declaration = declaration) ?(listing = []) ?(mode = Answer (`Assoc [ "question", `String "Q?" ])) ?(consume = true) f =
+let with_installation ?deliver_reply ?during_delivery ?owner_setup ?before_listing ?page ?before_stop ?exported_tool ?reader_observed ?(make_runner = runner) ?(authorize_request = permit) ?(manifest = manifest) ?(declaration = declaration) ?(listing = []) ?(mode = Answer (`Assoc [ "question", `String "Q?" ])) ?(consume = true) f =
   let root = Filename.temp_dir "lane-host-cycle-" "" |> Unix.realpath in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     let config_root = Filename.concat root ".masc/config" in
@@ -217,7 +222,7 @@ let with_installation ?deliver_reply ?during_delivery ?owner_setup ?before_listi
                 let state = { mode = ref mode; resolutions = ref 0 } in
                 Runtime.register_exact_runner ~authorize_request (make_runner state);
                 let config = Workspace.default_config root in
-                Runtime.For_testing.with_backend (backend ?deliver_reply ?during_delivery ?before_listing ?page ?before_stop ?exported_tool worker) (fun () ->
+                Runtime.For_testing.with_backend (backend ?deliver_reply ?during_delivery ?before_listing ?page ?before_stop ?exported_tool ?reader_observed worker) (fun () ->
                   let unsubscribe=match owner_setup with None -> (fun () -> ()) | Some setup -> setup clock config in
                   Fun.protect ~finally:unsubscribe (fun () ->
                   ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
@@ -999,10 +1004,7 @@ let test_requests_of_two_pages_run_side_by_side () =
       Eio.Promise.resolve release ();
       await clock (fun () -> List.length !(worker.delivered) = 3))
 
-(* Read the committed rows a downstream subscriber can see. The second
-   request cannot finish until the first row is visible. A callback that
-   only announces receipt without publishing the row cannot pass. *)
-let test_committed_result_precedes_a_blocked_peer () =
+let held_pair () =
   let ready, both_started = Eio.Promise.create () in
   let first, release_first = Eio.Promise.create () in
   let second, release_second = Eio.Promise.create () in
@@ -1014,6 +1016,13 @@ let test_committed_result_precedes_a_blocked_peer () =
       if !entered = 2 then Eio.Promise.resolve both_started ();
       Eio.Promise.await (if !entered = 1 then first else second);
       answered ~validate) in
+  make_runner, ready, release_first, release_second
+
+(* Read the committed rows a downstream subscriber can see. The second
+   request cannot finish until the first row is visible. A callback that
+   only announces receipt without publishing the row cannot pass. *)
+let test_committed_result_precedes_a_blocked_peer () =
+  let make_runner, ready, release_first, release_second = held_pair () in
   with_installation ~make_runner ~manifest:paged_manifest ~page:(pages_of 1)
     ~declaration:side_by_side_declaration ~listing:[exact "a"; exact "b"]
     (fun clock config worker state _root ->
@@ -1041,6 +1050,86 @@ let test_committed_result_precedes_a_blocked_peer () =
       check int "the two later signals coalesced" 2 (cycles config);
       check int "publication has not run either request again" 2 !(state.resolutions);
       check int "each accepted result was delivered once" 2 (List.length !(worker.delivered)))
+
+let sampling_interface = "[interface]\nmodel_access=\"host_sampling\"\n"
+let sampling_owner _clock _config =
+  Runtime.register_sampling_factory (fun ~sw:_ ~store ~instance_id ~package ~binding:_ ->
+    Lane_addon_sampling.create ~store ~package ~instance_id ~route:"fixture"
+      ~invoke:(fun ~route:_ ~request:_ _ -> Error "unexpected model call") ());
+  fun () -> ()
+
+let test_sampling_preserves_one_read_across_walks () =
+  let make_runner, ready, release_first, release_second = held_pair () in
+  with_installation ~make_runner ~manifest:(paged_manifest ^ sampling_interface)
+    ~owner_setup:sampling_owner ~page:(pages_of 1) ~declaration:side_by_side_declaration
+    ~listing:[exact "a"; exact "b"] (fun clock config worker state _root ->
+      Eio.Promise.await ready;
+      publish_lane_change ();
+      publish_lane_change ();
+      Eio.Promise.resolve release_first ();
+      await clock (fun () -> List.length !(worker.delivered) = 1);
+      check int "no extra sampling observation during the walk" 0 !(worker.observations);
+      Eio.Promise.resolve release_second ();
+      await clock (fun () -> cycles config >= 2 && !(worker.observations) > 0);
+      check int "the two walks share one observation" 1 !(worker.observations);
+      check int "repeated signals coalesced" 2 (cycles config);
+      check int "each request ran once" 2 !(state.resolutions))
+
+let test_sampling_reader ~connected () =
+  let make_runner, ready, release_first, release_second = held_pair () in
+  let readers = ref [] in
+  let reader_observed id = readers := id :: !readers in
+  with_installation ~make_runner ~manifest:paged_manifest ~page:(pages_of 1)
+    ~owner_setup:sampling_owner ~reader_observed ~declaration:side_by_side_declaration
+    (fun clock config worker state root ->
+      await clock (fun () -> cycles config = 1 && !(worker.observations) > 0);
+      let directory = Filename.concat root ".masc/config/lane-addons" in
+      let declare name interface upstream =
+        write (Filename.concat root (".masc/" ^ name ^ ".toml"))
+          (Printf.sprintf {|id="%s-package"
+revision="1"
+title="Read output"
+contributions=["observe"]
+image="fixture/image"
+command=["fixture"]
+[resources]
+cpus=0.5
+memory_bytes=67108864
+pids=16
+max_reply_bytes=4096
+%s|} name interface);
+        let sources = match upstream with
+          | None -> "[]"
+          | Some id -> Printf.sprintf
+              {|[{source_id="upstream",kind="lane_output",installation_id=%S,selection="latest_completed"}]|} id in
+        let file = Filename.concat directory (name ^ ".toml") in
+        write file (Printf.sprintf {|id=%S
+run_id="quiz-world"
+manifest_path="../../%s.toml"
+[binding]
+sources=%s
+|} name name sources);
+        file in
+      let bridge = declare "bridge" "" (Some "quiz") in
+      let viewer = declare "viewer" sampling_interface (if connected then Some "bridge" else None) in
+      ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+      await clock (fun () -> List.mem "viewer" !readers && List.mem "bridge" !readers);
+      let initial = !(worker.observations) in
+      worker.listing := [exact "a"; exact "b"];
+      publish_lane_change ();
+      Eio.Promise.await ready;
+      Eio.Promise.resolve release_first ();
+      await clock (fun () -> List.length !(worker.delivered) = 1);
+      if connected then
+        check int "the indirect sampling reader prevents an early read" initial !(worker.observations)
+      else
+        await clock (fun () -> !(worker.observations) > initial);
+      Eio.Promise.resolve release_second ();
+      await clock (fun () -> List.length !(worker.delivered) = 2 &&
+        !(worker.observations) >= initial + (if connected then 1 else 2));
+      check int "each request ran once" 2 !(state.resolutions);
+      Sys.remove viewer;
+      Sys.remove bridge)
 
 let test_a_page_that_does_not_rise_above_its_cursor_ends_the_cycle () =
   let listings = ref 0 in
@@ -2260,6 +2349,12 @@ let () =
             test_requests_of_two_pages_run_side_by_side
         ; test_case "a committed result is visible while a peer is blocked" `Quick
             test_committed_result_precedes_a_blocked_peer
+        ; test_case "sampling shares one read across consecutive walks" `Quick
+            test_sampling_preserves_one_read_across_walks
+        ; test_case "an indirect sampling reader defers publication" `Quick
+            (test_sampling_reader ~connected:true)
+        ; test_case "an unrelated sampling reader permits publication" `Quick
+            (test_sampling_reader ~connected:false)
         ; test_case "a page that does not rise above its cursor ends the cycle" `Quick
             test_a_page_that_does_not_rise_above_its_cursor_ends_the_cycle
         ; test_case "a result larger than the frame is delivered as its size" `Quick

@@ -303,13 +303,14 @@ describe('Relay schema, artifacts, and transport contract', () => {
   })
 
   it('falls back to POST /graphql when the encoded GET path exceeds GRAPHQL_GET_URL_LIMIT', async () => {
-    const calls: Array<{ url: string; method: string; body: unknown }> = []
+    const calls: Array<{ url: string; method: string; body: unknown; headers: Headers }> = []
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       calls.push({
         url,
         method: init?.method ?? 'GET',
         body: typeof init?.body === 'string' ? JSON.parse(init.body) : null,
+        headers: new Headers(init?.headers),
       })
       return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
     })
@@ -334,6 +335,9 @@ describe('Relay schema, artifacts, and transport contract', () => {
     expect(calls[0]?.method).toBe('POST')
     expect(calls[0]?.url).toBe('/graphql')
     expect((calls[0]?.body as { operationName?: string })?.operationName).toBe('OversizedPlanningQuery')
+    // A POST names the client too (graphql-client.ts); tests build with no version.
+    expect(calls[0]?.headers.get('x-graphql-client-name')).toBe('masc-dashboard')
+    expect(calls[0]?.headers.has('x-graphql-client-version')).toBe(false)
   })
 
   it('renders degraded core Goals in a single Relay Query.goals request on GoalTaskLinksUnavailable', async () => {

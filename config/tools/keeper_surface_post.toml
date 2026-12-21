@@ -38,9 +38,11 @@ name = "content"
 type = "string"
 required = true
 description = """
-Standard Markdown message to deliver. Discord renders it natively; Slack \
-renders it through the official Block Kit markdown block. When blocks is \
-provided, content is only the Slack notification fallback text. Use readable \
+Standard Markdown message to deliver. Discord renders it natively. Slack \
+renders Markdown, supported pipe tables and chart fences. With custom blocks \
+and no files, content is the Slack notification and screen reader fallback. \
+With attachment_ids, content precedes custom blocks or serves as the file \
+comment when no blocks are supplied. Use readable \
 prose with natural word spacing (including Korean) and paragraph breaks in \
 both content and authored block text. Shorten sentences instead of removing \
 spaces. Preserve quoted text, code, paths, and identifiers exactly."""

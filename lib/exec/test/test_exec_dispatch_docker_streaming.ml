@@ -469,6 +469,25 @@ let test_target_status_alone_does_not_stop_a_pipeline () =
   assert (result.status = Exec_dispatch.Target_status (Unix.WEXITED 124));
   assert (result.stdout = "delivered")
 
+let test_raising_pipeline_is_not_retried_as_separate_commands () =
+  let open Masc_exec in
+  let attempts = ref 0 and individual_calls = ref 0 in
+  let runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~argv:_ ~env:_ ~cwd:_ =
+    incr individual_calls;
+    fail "unexpected command replay"
+  in
+  let pipeline_runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stages:_ =
+    incr attempts;
+    fail "unable to deliver pipeline"
+  in
+  let sandbox = Sandbox_target.docker ~image:"fixture" ~runner ~pipeline_runner () in
+  let stage = Shell_ir.Simple (simple ~sandbox "cat" []) in
+  let result = Exec_dispatch.dispatch_observed (Shell_ir.Pipeline [stage; stage]) in
+  assert (!attempts = 1);
+  assert (!individual_calls = 0);
+  assert (result.status = Exec_dispatch.Dispatch_failure 1);
+  assert (result.stderr <> "")
+
 let test_file_sources_follow_the_returned_streams () =
   (* Synthetic producer receipts test dispatch provenance. The Keeper suite
      separately writes real process output and reads its durable artifacts. *)
@@ -523,4 +542,5 @@ let () =
   test_docker_pipeline_runner_captured_output_is_streamed ();
   test_docker_decomposed_timeout_stdout_is_streamed ();
   test_target_status_alone_does_not_stop_a_pipeline ();
+  test_raising_pipeline_is_not_retried_as_separate_commands ();
   print_endline "exec_dispatch_docker_streaming: ok"

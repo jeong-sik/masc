@@ -1008,6 +1008,18 @@ let test_a_table_streams_the_prose_after_it () =
   let table = List.find (fun block -> block |> member "type" |> to_string = "data_table") !stopped in
   check int "the stop includes every row" 131 (table |> member "rows" |> to_list |> List.length)
 
+let test_table_pages_never_stream_as_markdown () =
+  let check_pages rows first_page_rows =
+    let answer = table_of_values rows ^ "\n\n다음 문단" in
+    check (list string) "no provisional table or paragraph to retract"
+      [ "send blocks: " ^ table_of_values (List.take first_page_rows rows)
+      ; "send blocks: " ^ table_of_values (List.drop first_page_rows rows)
+      ; "send blocks: \n\n다음 문단" ]
+      (stream_calls_of_run [said 0 (answer ^ " "); reply_details answer; run_finished])
+  in
+  check_pages (List.init 201 string_of_int) 200;
+  check_pages (List.init 100 (fun _ -> String.make 100 '&')) 79
+
 let test_an_answer_without_tools_is_one_stream () =
   check (list string) "the answer starts the stream and the run stops it"
     [ "start: text Hello."; "stop s1 active:  +1 blocks" ]
@@ -3585,6 +3597,8 @@ let () =
             test_long_tables_reach_the_post_body_intact
         ; test_case "the paragraph after a table streams immediately" `Quick
             test_a_table_streams_the_prose_after_it
+        ; test_case "a paginated table never streams as Markdown" `Quick
+            test_table_pages_never_stream_as_markdown
         ; test_case "a refused table keeps its accessible fallback" `Quick
             test_a_refused_table_keeps_its_accessible_text
         ; test_case "a streamed answer mentions only mentionable people" `Quick

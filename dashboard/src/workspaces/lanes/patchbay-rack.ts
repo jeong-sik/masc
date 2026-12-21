@@ -274,6 +274,7 @@ import {
   walkKey,
   wiredOutPortsFor,
   type BayPort,
+  type GateBuilderOptions,
   type GroupForm,
   type NewPatchForm,
   type OpenPopover,
@@ -3146,7 +3147,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const renderGateBuilder = (
     rawGate: string | null,
     onChange: (next: string | null) => void,
-    opts: { readonly idPrefix: string; readonly optional: boolean; readonly disabled: boolean; readonly compact: boolean },
+    opts: GateBuilderOptions,
   ) =>
     renderPatchbayGateBuilder(
       rawGate,

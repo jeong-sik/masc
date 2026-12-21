@@ -34,7 +34,7 @@ import {
   type PatchbayToolPort,
 } from './patchbay-model'
 
-export const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩', '⑪', '⑫'] as const
+const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩', '⑪', '⑫'] as const
 export const VISIBLE_FLOW_CHIPS_DEFAULT = 4
 
 export const CATEGORY_TABS: readonly { readonly id: PatchbayCategoryFilter; readonly label: string }[] = [
@@ -85,7 +85,7 @@ export const FILTER_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedFilter
   { kind: 'goal', label: '특정 목표' },
 ]
 
-export const GATE_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedGateKind, 'custom'>; readonly label: string }[] = [
+const GATE_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedGateKind, 'custom'>; readonly label: string }[] = [
   { kind: 'always_open', label: '항상 통과' },
   { kind: 'group_has_idle', label: GROUP_HAS_IDLE_LABEL },
   { kind: 'approval_clear', label: APPROVAL_CLEAR_LABEL },
@@ -93,7 +93,7 @@ export const GATE_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedGateKind
   { kind: 'always_closed', label: '항상 차단' },
 ]
 
-export const CABLE_GATE_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedGateKind, 'custom'>; readonly label: string }[] = [
+const CABLE_GATE_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedGateKind, 'custom'>; readonly label: string }[] = [
   { kind: 'always_open', label: '조건 없음' },
   { kind: 'group_has_idle', label: GROUP_HAS_IDLE_LABEL },
   { kind: 'approval_clear', label: APPROVAL_CLEAR_LABEL },
@@ -479,7 +479,7 @@ export function filterBayPorts(
   }
 }
 
-export function isParsedGateKind(raw: string): raw is ParsedGateKind {
+function isParsedGateKind(raw: string): raw is ParsedGateKind {
   return (
     raw === 'always_open'
     || raw === 'always_closed'
@@ -505,7 +505,7 @@ export function isParsedFilterKind(raw: string): raw is ParsedFilterKind {
   )
 }
 
-export interface GateBuilderContext {
+interface GateBuilderContext {
   readonly groups: readonly PatchbayGroup[]
   readonly goalFilterIds: readonly string[]
   readonly goalTitleById: ReadonlyMap<string, string>

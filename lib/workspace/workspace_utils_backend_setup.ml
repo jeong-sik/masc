@@ -99,12 +99,14 @@ let normalize_base_path path =
     Filename.concat (Config_dir_resolver.current_working_dir ()) trimmed
   else trimmed
 
-let running_under_test_executable () =
-  Host_config.is_test_mode (Host_config.host ()).test_mode
+let running_under_test_executable = Env_config_core.running_under_test_executable
+
+(* The executable name is immutable. Selecting a workspace is not. *)
+let test_executable = running_under_test_executable ()
 
 let adopt_for_test_executable resolved_path =
-  if running_under_test_executable () then
-    match (Host_config.from_env ()).base_path with
+  if test_executable then
+    match Adopted_workspace.root () with
     | Some current when String.equal current resolved_path -> ()
     | _ ->
         Adopted_workspace.adopt resolved_path;
@@ -172,15 +174,15 @@ let log_base_path_source source chosen =
       ignored unless it names the requested directory: a test names the
       workspace it measures
     - otherwise resolve the requested path to its git root *)
-let resolve_masc_base_path path =
+let resolve_ambient ~report path =
   match Env_config_core.base_path_source_opt () with
-  | Some (source, chosen) when not (running_under_test_executable ()) ->
-      log_base_path_source source chosen;
+  | Some (source, chosen) when not test_executable ->
+      if report then log_base_path_source source chosen;
       chosen
   | Some (source, chosen) ->
       let requested = resolve_requested_base_path path in
       if same_directory chosen requested then begin
-        log_base_path_source source chosen;
+        if report then log_base_path_source source chosen;
         chosen
       end else begin
         log_once_info
@@ -188,49 +190,44 @@ let resolve_masc_base_path path =
           chosen path;
         requested
       end
-  | None when running_under_test_executable () -> resolve_requested_base_path path
+  | None when test_executable -> resolve_requested_base_path path
   | None ->
       Log.Backend.error "%s" (Env_config_core.base_path_not_set_message ());
       exit 1
 
-let resolve_server_default_base_path path = resolve_masc_base_path path
+let resolve_masc_base_path path =
+  resolve_ambient ~report:true path
 
-(* task-351: quarantine escape guard.
-   A test-harness Workspace.init with a temp-dir base request must never
-   touch a live base path. Whatever path makes a temp-dir base request
-   resolve outside temp, the resolution is refused and the scratch dir is
-   kept, so a temp-shaped base request can never resolve to a non-temp
-   base — whatever executable makes it, test-named or not.
-   The guard fires on the only branch that can still do this: a
-   non-test-named binary whose adopted workspace or recorded default is
-   outside temp. test_-prefixed executables keep temp on every branch
-   already; scratch dirs outside the four temp roots (e.g. a fixture dir
-   inside the repo) are not covered by this predicate — that is a separate
-   concern. *)
+let resolve_server_default_base_path = resolve_masc_base_path
+
+(* task-351. Keep an ambient request for a temporary directory from
+   resolving to a live non-temporary store, including after a link moves.
+   Dedicated scratch writers use [with_scratch_config] for exact ownership. *)
 let temp_dir_roots =
   [ Filename.get_temp_dir_name (); "/tmp"; "/var/tmp"; "/dev/shm" ]
 
+let physical_path path =
+  match Unix.realpath path with
+  | path -> path
+  | exception Unix.Unix_error _ -> Fs_compat.realpath_lenient path
+
 let is_temp_scratch_dir path =
-  (* Resolve symlinks (e.g. /var -> /private/var on macOS) on both the input
-     and the roots. A leaf that does not exist yet cannot be realpath'd, so
-     walk up to the nearest existing ancestor, realpath it, and re-append the
-     remaining components. *)
-  let rec realpath_or_parent p =
-    try Unix.realpath p
-    with Unix.Unix_error _ ->
-      let dir = Filename.dirname p in
-      if String.equal dir p then p
-      else Filename.concat (realpath_or_parent dir) (Filename.basename p)
+  let path = physical_path path in
+  let contains root =
+    let n = String.length root in
+    String.equal root path
+    || (n > 0 && String.length path > n && path.[n] = '/'
+        && String.starts_with ~prefix:root path)
   in
-  let path = realpath_or_parent path in
-  List.exists
-    (fun root ->
-      let root = realpath_or_parent root in
-      String.equal root path || String.starts_with ~prefix:(root ^ "/") path)
-    temp_dir_roots
+  (* [path] is already physical. If it has an exact root component, the
+     root cannot introduce another alias. Resolve the roots only to check
+     alternate spellings such as /var and /private/var. *)
+  List.exists contains temp_dir_roots
+  || List.exists (fun root -> contains (physical_path root)) temp_dir_roots
 
 let resolved_base_escapes_temp_request requested resolved =
-  is_temp_scratch_dir requested && not (is_temp_scratch_dir resolved)
+  not (String.equal requested resolved)
+  && is_temp_scratch_dir requested && not (is_temp_scratch_dir resolved)
 
 let keep_runtime_base_path_inside_request base_path resolved =
   match resolved with
@@ -245,13 +242,12 @@ type base_path_source =
   | Explicit of string
   | Ambient of string
 
-let runtime_base_path source =
-  let base_path, resolved =
-    match source with
-    | Explicit base_path -> base_path, resolve_requested_base_path base_path
-    | Ambient base_path -> base_path, resolve_masc_base_path base_path
-  in
-  keep_runtime_base_path_inside_request base_path resolved
+let ambient_base_path path =
+  keep_runtime_base_path_inside_request path (resolve_ambient ~report:false path)
+
+let runtime_base_path = function
+  | Explicit path -> keep_runtime_base_path_inside_request path (resolve_requested_base_path path)
+  | Ambient path -> ambient_base_path path
 
 (* ============================================ *)
 (* Backend creation                             *)
@@ -313,7 +309,7 @@ let backend_config_for base_path =
 let memory_backend_fallback (cfg : Backend_types.config) =
   Memory (Backend.Memory.get_or_create ~base_path:cfg.Backend_types.base_path)
 
-let create_backend cfg =
+let create_backend_on filesystem cfg =
   let filesystem_fallback reason =
     Log.Backend.warn "%s Falling back to Memory backend." reason;
     Ok (memory_backend_fallback cfg)
@@ -325,7 +321,7 @@ let create_backend cfg =
     with
     | Stdlib.Effect.Unhandled _ -> false
   in
-  match Fs_compat.get_fs_opt () with
+  match filesystem with
   | Some fs when fs_usable fs ->
       Ok (FileSystem (Backend.FileSystem.create ~fs cfg))
   | Some _fs ->
@@ -338,32 +334,21 @@ let create_backend cfg =
          Fall back to shared Memory backend for the same base path. *)
       filesystem_fallback "No Eio fs context for FileSystem backend;"
 
+let create_backend cfg = create_backend_on (Fs_compat.get_fs_opt ()) cfg
+
 let backend_name_of_storage = function
   | Memory _ -> "Memory"
   | FileSystem _ -> "FileSystem"
 
-(* #10919: per-call Backend init was producing 1745 inits / 2 days
-   (~83 inits per server lifetime against an expected 1) plus 3490
-   INFO log lines.  Hot callers — [Workspace.default_config] from every
-   MCP tool dispatch — were paying both filesystem resolution and a fresh
-   Backend handshake per invocation.
+(* Keep the configured backend for each request only while the effective
+   workspace and the filesystem capability still agree. A previous selection
+   must not override the current adopted root, recorded default or checkout. *)
+type cached_config =
+  { fs : Eio.Fs.dir_ty Eio.Path.t
+  ; config : config
+  }
 
-   The returned [config] is an immutable record and the underlying
-   storage is already deduplicated upstream:
-
-   - [Backend.Memory.shared_instances] keys by base_path (line 685),
-     so two Memory backends for the same path were already pointing
-     at identical hashtable state — the wrapper [config] was the
-     duplicate.
-   - FileSystem backends are pointers to on-disk state; multiple
-     handles for the same directory share the underlying files.
-
-   Caching [config] keyed by the input [base_path] therefore avoids
-   1744 redundant inits without changing observable semantics.  Tests
-   that need a fresh config (e.g. resetting filesystem state between
-   cases) call [reset_default_config_cache] from outside this module
-   when needed. *)
-let default_config_cache : (string, config) Hashtbl.t = Hashtbl.create 4
+let default_config_cache : (string, cached_config) Hashtbl.t = Hashtbl.create 4
 
 (* A cache miss builds the config with this lock held, and the build suspends
    the calling fiber: [create_backend] stats the filesystem through Eio, which
@@ -462,11 +447,9 @@ let with_scratch_config ?temp_dir ~fs f =
     in
     f (config_for ~workspace_path:base_path ~base_path ~make_backend))
 
-let build_default_config ?(on_backend_ready = fun _ -> ()) workspace_path =
-  let base_path = runtime_base_path (Ambient workspace_path) in
-  adopt_for_test_executable base_path;
+let build_default_config ?(on_backend_ready = fun _ -> ()) ~base_path ~filesystem workspace_path =
   let make_backend cfg =
-    match create_backend cfg with
+    match create_backend_on filesystem cfg with
     | Ok backend ->
         Log.Backend.debug "Backend initialized: %s" (backend_name_of_storage backend);
         on_backend_ready backend;
@@ -478,26 +461,32 @@ let build_default_config ?(on_backend_ready = fun _ -> ()) workspace_path =
   in
   config_for ~workspace_path ~base_path ~make_backend
 
-let default_config base_path =
+let default_config workspace_path =
   with_default_config_cache_lock (fun () ->
-    match Hashtbl.find_opt default_config_cache base_path with
-    | Some cfg -> cfg
-    | None ->
-        let cfg = build_default_config base_path in
-        (* Never memoize a degraded [Memory] fallback produced when called
-           outside an Eio scheduler or before [Fs_compat.set_fs]; otherwise
-           later Eio fibers would stay pinned to in-memory storage instead of
-           the live [FileSystem] backend. *)
-        (match cfg.backend with
-         | FileSystem _ -> Hashtbl.replace default_config_cache base_path cfg
-         | Memory _ -> ());
-        cfg)
+    let base_path = ambient_base_path workspace_path in
+    adopt_for_test_executable base_path;
+    let filesystem = Fs_compat.get_fs_opt () in
+    match Hashtbl.find_opt default_config_cache workspace_path, filesystem with
+    | Some cached, Some fs
+      when cached.fs == fs && String.equal cached.config.base_path base_path ->
+        cached.config
+    | (None | Some _), (None | Some _) ->
+        let config = build_default_config ~base_path ~filesystem workspace_path in
+        (match config.backend, filesystem with
+         | FileSystem _, Some fs ->
+             Hashtbl.replace default_config_cache workspace_path { fs; config }
+         | FileSystem _, None | Memory _, _ -> ());
+        config)
 
 (** Create config bypassing the {!default_config} cache; a test executable
     adopts the resolved path.
     [on_backend_ready] is called after backend creation, allowing callers
     to initialize dependent systems (e.g., Board) without Workspace depending on them. *)
-let default_config_uncached = build_default_config
+let default_config_uncached ?on_backend_ready workspace_path =
+  let base_path = runtime_base_path (Ambient workspace_path) in
+  adopt_for_test_executable base_path;
+  let filesystem = Fs_compat.get_fs_opt () in
+  build_default_config ?on_backend_ready ~base_path ~filesystem workspace_path
 
 (* ============================================ *)
 (* Path utilities                               *)

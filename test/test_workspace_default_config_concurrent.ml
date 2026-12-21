@@ -58,6 +58,64 @@ let test_other_base_path_waits_instead_of_raising () =
           config.Workspace.workspace_path)
       [ first; second ] configs)
 
+let test_restored_request_restores_test_scope () =
+  with_cold_cache (fun ~first ~second ->
+    Adopted_workspace.with_adopted None @@ fun () ->
+    let old = Workspace.default_config first in
+    ignore (Workspace.default_config second);
+    let again = Workspace.default_config first in
+    check bool "same store still reusable" true (old == again);
+    check (option string) "implicit reads follow selected config" (Some again.base_path)
+      (Adopted_workspace.root ()))
+
+let test_request_follows_checkout () =
+  with_cold_cache (fun ~first ~second:_ ->
+    Adopted_workspace.with_adopted None @@ fun () ->
+    let nested = Filename.concat first "work" in
+    Unix.mkdir nested 0o700;
+    let original = Workspace.default_config nested in
+    check string "initial root" nested original.base_path;
+    let git = Filename.concat first ".git" in
+    Unix.mkdir git 0o700;
+    Out_channel.with_open_bin (Filename.concat git "HEAD") (fun _ -> ());
+    let current = Workspace.default_config nested in
+    check string "requested directory retained" nested current.workspace_path;
+    check string "now shares checkout state" first current.base_path;
+    check string "backend follows revived checkout"
+      (Filename.concat first Common.masc_dirname) current.backend_config.base_path)
+
+let test_temporary_request_follows_link_changes () =
+  with_cold_cache (fun ~first ~second ->
+    (* Classification only. No workspace is opened on either target. *)
+    let request = Filename.concat first "request" in
+    let outside = Filename.dir_sep in
+    let escapes () = Workspace.resolved_base_escapes_temp_request request outside in
+    Unix.symlink outside request;
+    check bool "outside link" false (escapes ());
+    Unix.unlink request;
+    Unix.symlink second request;
+    check bool "link now names temporary storage" true (escapes ());
+    Unix.unlink request;
+    check bool "missing child under temporary parent" true (escapes ()))
+
+let test_cache_lifetime_follows_filesystem () =
+  with_cold_cache (fun ~first ~second:_ ->
+    Adopted_workspace.with_adopted None @@ fun () ->
+    let fs = Option.get (Fs_compat.get_fs_opt ()) in
+    let original = Workspace.default_config first in
+    Fs_compat.clear_fs ();
+    let no_fs = Workspace.default_config first in
+    (match no_fs.backend with
+     | Workspace.Memory _ -> ()
+     | Workspace.FileSystem _ -> fail "reused an uninstalled filesystem");
+    Fs_compat.set_fs fs;
+    let restored = Workspace.default_config first in
+    (match restored.backend with
+     | Workspace.FileSystem _ -> ()
+     | Workspace.Memory _ -> fail "retained a degraded backend");
+    check string "store restored" original.base_path restored.base_path;
+    check bool "warm configuration reused" true (restored == Workspace.default_config first))
+
 let in_scratch ~parent f =
   let fs = Option.get (Fs_compat.get_fs_opt ()) in
   Workspace.with_scratch_config ~fs ~temp_dir:parent f
@@ -180,6 +238,14 @@ let () =
             test_waiters_share_the_first_build
         ; test_case "another base path waits instead of raising" `Quick
             test_other_base_path_waits_instead_of_raising
+        ; test_case "cached store restores its test workspace" `Quick
+            test_restored_request_restores_test_scope
+        ; test_case "cached request follows the current Git root" `Quick
+            test_request_follows_checkout
+        ; test_case "classify a replaced link before reuse" `Quick
+            test_temporary_request_follows_link_changes
+        ; test_case "do not retain an uninstalled filesystem" `Quick
+            test_cache_lifetime_follows_filesystem
         ] )
     ; ( "scratch store"
       , [ test_case "writes stay in the allocated directory" `Quick

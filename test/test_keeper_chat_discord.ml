@@ -596,10 +596,8 @@ let test_private_errors_never_reach_channel () =
   in
   check_single_ok "terminal error delivery settles once" outcomes;
   check (list bool) "only the terminal notice is a visible reply" [true] !visible;
-  check (list string) "typed public diagnostic and fixed terminal message"
-    [ "Keeper stream protocol: media_persist_failed | index=7 | tool_call_id=actual-tool-call | The stream event could not be used. | raw_bytes=19"
-    ; "Keeper error: The Keeper turn failed."
-    ] (List.rev !sends);
+  check (list string) "only fixed terminal message reaches Discord"
+    [ "Keeper error: The Keeper turn failed." ] (List.rev !sends);
   List.iter (fun content ->
     check bool "non-prefix secret absent" false (contains content secret);
     check bool "private base path absent" false (contains content base_path))

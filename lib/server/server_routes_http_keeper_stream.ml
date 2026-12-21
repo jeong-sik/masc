@@ -3426,7 +3426,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                (match Env_config_discord.bot_token_opt () with
                 | Some token ->
                   fork_adapter (fun () ->
-                    Keeper_chat_discord.adapter_loop
+                    Keeper_chat_discord.adapter_loop ~base_path ~keeper_name
                       ~on_visible_reply:(observe_reply (Discord { guild_id }))
                       ~clock
                       ~token

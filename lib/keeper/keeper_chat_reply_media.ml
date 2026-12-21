@@ -1,0 +1,330 @@
+let redact = Observability_redact.redact_text
+
+let public_voice_audio_url ?base_url token =
+  let base =
+    match base_url with
+    | Some b -> b
+    | None -> Env_config_core.masc_http_base_url ()
+  in
+  Host_address.normalize_loopback_base_url base
+  ^ Voice_bridge_core.voice_audio_path token
+
+type 'a item =
+  { dedup_key : string
+  ; filename : string
+  ; title : string option
+  ; content_type : string
+  ; bytes : string
+  ; fallback_block : 'a option
+  }
+
+module By_id = Map.Make (String)
+
+type 'a batch =
+  { entries : 'a item By_id.t
+  ; order_rev : string list
+  ; total_bytes : int
+  }
+
+type limit = File_count | Total_bytes
+
+let empty = { entries = By_id.empty; order_rev = []; total_bytes = 0 }
+
+let items batch = List.rev_map (fun key -> By_id.find key batch.entries) batch.order_rev
+
+let add ~max_files batch incoming =
+  let id = incoming.dedup_key in
+  match By_id.find_opt id batch.entries with
+  | Some item ->
+    let first prior next = match prior with Some _ -> prior | None -> next in
+    let item =
+      { item with
+        title = first item.title incoming.title
+      ; fallback_block = first item.fallback_block incoming.fallback_block }
+    in
+    Ok { batch with entries = By_id.add id item batch.entries }
+  | None when By_id.cardinal batch.entries >= max_files -> Error File_count
+  | None ->
+    let size = String.length incoming.bytes in
+    if size > Attachment_store.max_video_bytes () - batch.total_bytes then Error Total_bytes
+    else Ok
+      { entries = By_id.add id incoming batch.entries
+      ; order_rev = id :: batch.order_rev
+      ; total_bytes = batch.total_bytes + size }
+
+let local_media_url_prefix = "/api/v1/media/"
+
+(* Why a file the reply could carry stays behind. *)
+type withheld =
+  | Not_an_attachment of string
+  | Kept_for_explicit_post of Attachment_store.origin
+  | Empty_file
+  | Too_large of { bytes : int; limit : int }
+  | Not_readable_by_keeper
+  | Store_failed of string
+  | Not_stored
+
+let log_withheld ~keeper_name ~token = function
+  | Kept_for_explicit_post origin ->
+    (* Tool captures, uploads and inbound files leave only through an
+       explicit keeper_surface_post. *)
+    Log.Keeper.info
+      "keeper_chat_reply_media: %s reply keeps %s behind: a %s file is sent only by keeper_surface_post"
+      keeper_name token (Attachment_store.origin_to_string origin)
+  | Not_an_attachment detail ->
+    Log.Keeper.warn "keeper_chat_reply_media: %s reply skips %s: not an attachment id: %s"
+      keeper_name token detail
+  | Empty_file ->
+    Log.Keeper.warn "keeper_chat_reply_media: %s reply skips %s: the file is empty" keeper_name token
+  | Too_large { bytes; limit } ->
+    Log.Keeper.warn
+      "keeper_chat_reply_media: %s reply skips %s: %d bytes is over the %d byte reply limit"
+      keeper_name token bytes limit
+  | Not_readable_by_keeper ->
+    Log.Keeper.warn "keeper_chat_reply_media: %s reply skips %s: the Keeper may not read it"
+      keeper_name token
+  | Store_failed detail ->
+    Log.Keeper.warn "keeper_chat_reply_media: %s reply skips %s: %s" keeper_name token detail
+  | Not_stored ->
+    Log.Keeper.warn "keeper_chat_reply_media: %s reply skips %s: the file is no longer stored"
+      keeper_name token
+
+let load_bounded_regular_file ~max_bytes path =
+  let rec stat_fd fd =
+    match Unix.fstat fd with
+    | stat -> Some stat
+    | exception Unix.Unix_error (Unix.EINTR, _, _) -> stat_fd fd
+    | exception Unix.Unix_error (_, _, _) -> None
+  in
+  match
+    Fs_compat.with_regular_file_opt path (fun fd ->
+      match stat_fd fd with
+      | None -> None
+      | Some stat ->
+        if stat.Unix.st_size <= 0 || stat.Unix.st_size > max_bytes then None
+        else
+          let buf = Buffer.create stat.Unix.st_size in
+          let chunk = Bytes.create (min 65536 (max 1 (max_bytes + 1))) in
+          let rec drain total =
+            let remaining = max_bytes + 1 - total in
+            if remaining <= 0 then None
+            else
+              let to_read = min (Bytes.length chunk) remaining in
+              match Unix.read fd chunk 0 to_read with
+              | 0 -> if total = 0 then None else Some (Buffer.contents buf)
+              | n ->
+                if total + n > max_bytes then None
+                else (
+                  Buffer.add_subbytes buf chunk 0 n;
+                  drain (total + n))
+              | exception Unix.Unix_error (Unix.EINTR, _, _) -> drain total
+              | exception Unix.Unix_error (_, _, _) -> None
+          in
+          drain 0)
+  with
+  | Ok (Some (Some bytes)) -> Some bytes
+  | Ok (Some None) | Ok None | Error _ -> None
+
+let resolved_env_base_url_opt () =
+  match Env_config_core.masc_http_base_url_result () with
+  | Ok env_base when String.trim env_base <> "" -> Some (String.trim env_base)
+  | Ok _ | Error _ -> None
+  | exception Env_config_core.Config_error _ -> None
+
+let resolved_base_url_opt ?base_url () =
+  match base_url with
+  | Some b when String.trim b <> "" -> Some (String.trim b)
+  | Some _ | None -> resolved_env_base_url_opt ()
+
+let public_audio_url ?base_url token =
+  if not (Voice_bridge_core.is_audio_token token) then None
+  else
+    match resolved_base_url_opt ?base_url () with
+    | None -> None
+    | Some base ->
+      let url = public_voice_audio_url ~base_url:base token in
+      let uri = Uri.of_string url in
+      if Uri.scheme uri = Some "https" && Option.is_some (Uri.host uri)
+         && Uri.userinfo uri = None
+      then Some url else None
+
+let effective_port uri =
+  match Uri.port uri with
+  | Some _ as p -> p
+  | None ->
+    (match Option.map String.lowercase_ascii (Uri.scheme uri) with
+     | Some "http" -> Some 80
+     | Some "https" -> Some 443
+     | Some _ | None -> None)
+
+let opt_string_ci_eq a b =
+  match a, b with
+  | Some x, Some y ->
+    String.equal (String.lowercase_ascii x) (String.lowercase_ascii y)
+  | Some _, None | None, (Some _ | None) -> false
+
+let same_url_origin a b =
+  opt_string_ci_eq (Uri.scheme a) (Uri.scheme b)
+  && opt_string_ci_eq (Uri.host a) (Uri.host b)
+  &&
+  match effective_port a, effective_port b with
+  | Some pa, Some pb -> Int.equal pa pb
+  | Some _, None | None, (Some _ | None) -> false
+
+let extract_local_media_token_from_url ?base_url raw_url =
+  let trimmed = String.trim raw_url in
+  if String.equal trimmed "" then None
+  else
+    let uri = Uri.of_string trimmed in
+    let origin_allowed =
+      match Uri.scheme uri, Uri.host uri with
+      | None, None ->
+        String.starts_with ~prefix:"/" trimmed
+        && not (String.starts_with ~prefix:"//" trimmed)
+      | Some _, Some _ ->
+        (match resolved_base_url_opt ?base_url () with
+         | Some raw_base ->
+           let normalized_uri =
+             Uri.of_string (Host_address.normalize_loopback_base_url trimmed)
+           in
+           let normalized_base =
+             Uri.of_string (Host_address.normalize_loopback_base_url raw_base)
+           in
+           same_url_origin uri (Uri.of_string raw_base)
+           || same_url_origin normalized_uri normalized_base
+         | None -> false)
+      | Some _, None | None, Some _ -> false
+    in
+    if not origin_allowed then None
+    else
+      let path = Uri.path uri in
+      let strip_exact_segment prefix =
+        if String.starts_with ~prefix path then
+          let rest =
+            String.sub path (String.length prefix)
+              (String.length path - String.length prefix)
+          in
+          if String.contains rest '/' then None
+          else
+            let token = String.trim rest in
+            if String.equal token "" then None else Some token
+        else None
+      in
+      match strip_exact_segment Attachment_store.url_prefix with
+      | Some token when Result.is_ok (Attachment_store.parse_id token) ->
+        Some token
+      | Some _ | None ->
+        (match strip_exact_segment local_media_url_prefix with
+         | Some token when Result.is_ok (Attachment_store.parse_id_or_sha256 token) ->
+           Some token
+         | Some _ | None -> None)
+
+let load_local_attachment ~base_path ~keeper_name ~title token =
+  match Attachment_store.parse_id_or_sha256 (String.trim token) with
+  | Error detail -> Error (Not_an_attachment detail)
+  | Ok sha256 ->
+    let store = Attachment_store.create ~base_path in
+    (match Attachment_store.get_meta_by_sha256 store ~sha256 with
+     | Ok (Some (meta : Attachment_store.meta)) ->
+       (* Implicit reply-stream uploads may only ship model-generated artifacts
+          readable by this keeper. Tool captures, user uploads, and inbound
+          connector images stay behind explicit gated [keeper_surface_post] calls so
+          private screenshots and inbound images are never silently uploaded. *)
+       (match meta.origin with
+        | (Attachment_store.User_upload
+          | Attachment_store.Tool_capture
+          | Attachment_store.Connector_inbound) as origin ->
+          Error (Kept_for_explicit_post origin)
+        | Attachment_store.Model_generated ->
+          let limit =
+            match meta.kind with
+            | Attachment_store.Video -> Attachment_store.max_video_bytes ()
+            | Image | Audio | Document -> Attachment_store.max_bytes ()
+          in
+          if meta.bytes <= 0 then Error Empty_file
+          else if meta.bytes > limit then Error (Too_large { bytes = meta.bytes; limit })
+          else
+            (match
+               Attachment_store.can_keeper_read store ~keeper:keeper_name
+                 ~id_or_sha256:meta.sha256
+             with
+             | Error error -> Error (Store_failed (Attachment_store.get_error_to_string error))
+             | Ok false -> Error Not_readable_by_keeper
+             | Ok true ->
+               (match Attachment_store.get_bytes_by_sha256 store ~sha256:meta.sha256 with
+                | Error error ->
+                  Error (Store_failed (Attachment_store.get_error_to_string error))
+                | Ok None -> Error Not_stored
+                | Ok (Some bytes) when String.length bytes = 0 -> Error Empty_file
+                | Ok (Some bytes) ->
+                  let filename =
+                    match meta.filename with
+                    | Some name when String.trim name <> "" -> name
+                    | Some _ | None ->
+                      meta.sha256
+                      ^ (match Attachment_store.mime_of_string meta.mime_type with
+                         | Some mime -> Attachment_store.extension_of_mime mime
+                         | None -> "")
+                  in
+                  Ok
+                    { dedup_key = "att:" ^ meta.sha256
+                    ; filename
+                    ; title
+                    ; content_type = meta.mime_type
+                    ; bytes
+                    ; fallback_block = None
+                    })))
+     | Error error -> Error (Store_failed (Attachment_store.get_error_to_string error))
+     | Ok None -> Error Not_stored)
+
+(* The file the reply carries, or [None] with the reason logged. *)
+let read_attachment ~base_path ~keeper_name ~title token =
+  match Systhread_host.run ~label:__FUNCTION__ (fun () ->
+    load_local_attachment ~base_path ~keeper_name ~title token) with
+  | Ok item -> Some item
+  | Error withheld ->
+    log_withheld ~keeper_name ~token withheld;
+    None
+
+(* A provider can emit a media delta, a typed attachment and an image
+   block for the same file. Reuse this attempt's authorized bytes. *)
+let reply_attachment ~batch ~base_path ~keeper_name ~title token =
+  let existing =
+    match Attachment_store.parse_id_or_sha256 (String.trim token) with
+    | Ok sha -> By_id.find_opt ("att:" ^ sha) batch.entries
+    | Error _ -> None
+  in
+  match existing with
+  | Some found -> Some { found with title }
+  | None -> read_attachment ~base_path ~keeper_name ~title token
+
+let load_local_audio_clip ~batch ~base_path ~keeper_name ~message_text token =
+  let token = String.trim token in
+  let title =
+    let trimmed = String.trim message_text in
+    if String.equal trimmed "" then None else Some (redact trimmed)
+  in
+  if not (Voice_bridge_core.is_audio_token token) then
+    match Attachment_store.parse_id_or_sha256 token with
+    | Ok _ -> reply_attachment ~batch ~base_path ~keeper_name ~title token
+    | Error _ -> None
+  else
+    let dedup_key = "audio:" ^ token in
+    match By_id.find_opt dedup_key batch.entries with
+    | Some found -> Some { found with title }
+    | None ->
+      let dir =
+        Filename.concat
+          (Common.masc_dir_from_base_path ~base_path)
+          Voice_bridge_core.audio_dirname
+      in
+      Systhread_host.run ~label:__FUNCTION__ (fun () ->
+        Option.bind (Voice_bridge_core.find_clip ~dir ~token) (fun (path, format) ->
+          Option.map (fun bytes ->
+            { dedup_key
+            ; filename = "voice" ^ Voice_bridge_core.clip_extension format
+            ; title
+            ; content_type = Voice_bridge_core.clip_content_type format
+            ; bytes
+            ; fallback_block = None })
+            (load_bounded_regular_file ~max_bytes:(Attachment_store.max_bytes ()) path)))

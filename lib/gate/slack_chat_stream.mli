@@ -86,6 +86,7 @@ type rate_limit_wait = Slack_rest_client.rate_limit_wait =
   | Return_at_once
 
 val start :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   wait:rate_limit_wait ->
@@ -102,6 +103,7 @@ val start :
     Returns the stream message's [ts]. *)
 
 val append :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   wait:rate_limit_wait ->
@@ -114,6 +116,7 @@ val append :
 (** [chat.appendStream] onto the stream message [ts]. *)
 
 val stop :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   wait:rate_limit_wait ->
@@ -130,6 +133,7 @@ val stop :
     [session_status]. *)
 
 val set_session_status :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   wait:rate_limit_wait ->

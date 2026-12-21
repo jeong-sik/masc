@@ -154,6 +154,15 @@ val decide_presser
   -> sender_user_id:string
   -> presser
 
+val may_post_reply
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> app_workspace:string option
+  -> Keeper_continuation_channel.t
+  -> bool
+(** A regular reply, preview or file is for the current owner on the
+    Keeper's installation. Guests have a separate delivery path. *)
+
 val may_post_approval
   :  Runtime_account_access.keeper_access_environment
   -> keeper:string

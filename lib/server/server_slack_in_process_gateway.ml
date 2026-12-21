@@ -797,18 +797,20 @@ let reply_failure_to_string = function
 
 (* The bot token of the Keeper's own app: a Keeper whose app is gone or not
    open has none, and nothing else stands in for it. *)
-let send_reply ~keeper_name ~clock ~channel_id ~thread_ts ~text =
+let send_reply ~authorize ~keeper_name ~clock ~channel_id ~thread_ts ~text =
   match Slack_apps.bot_token_for ~keeper_name with
   | Error error -> Error (Reply_app_unreachable error)
   | Ok token ->
-    Slack_rest_client.send_message ~clock ~token ~channel_id ~text ~thread_ts ()
+    let current () = Slack_apps.permits_delivery ~keeper_name ~token authorize in
+    Slack_rest_client.send_message ~authorize:current ~clock ~token ~channel_id ~text ~thread_ts ()
     |> Result.map_error (fun error -> Reply_not_sent error)
 
-let send_ephemeral ~keeper_name ~clock ~channel_id ~user_id ~thread_ts ~text =
+let send_ephemeral ~authorize ~keeper_name ~clock ~channel_id ~user_id ~thread_ts ~text =
   match Slack_apps.bot_token_for ~keeper_name with
   | Error error -> Error (Reply_app_unreachable error)
   | Ok token ->
-    Slack_rest_client.post_ephemeral ~clock ~token ~channel_id ~user_id ?thread_ts ~text ()
+    let current () = Slack_apps.permits_delivery ~keeper_name ~token authorize in
+    Slack_rest_client.post_ephemeral ~authorize:current ~clock ~token ~channel_id ~user_id ?thread_ts ~text ()
     |> Result.map_error (fun error -> Reply_not_sent error)
 
 (* The receipt runs on the ingress lane, so the Owner may claim the turn

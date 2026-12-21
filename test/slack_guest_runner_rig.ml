@@ -152,12 +152,12 @@ let host =
 let answer_of text = "answer to " ^ text
 let reply_ts = Atomic.make 0
 
-let recording_send rig ~keeper_name ~channel_id ~thread_ts ~text =
+let recording_send rig ~authorize:_ ~keeper_name ~channel_id ~thread_ts ~text =
   record rig (Reply { keeper = keeper_name; channel = channel_id; thread = thread_ts; text });
   Ok (Printf.sprintf "1800000000.%06d" (Atomic.fetch_and_add reply_ts 1))
 ;;
 
-let recording_ephemeral rig ~keeper_name ~channel_id ~user_id ~thread_ts ~text =
+let recording_ephemeral rig ~authorize:_ ~keeper_name ~channel_id ~user_id ~thread_ts ~text =
   record rig
     (Ephemeral { keeper = keeper_name; channel = channel_id; user = user_id; thread = thread_ts; text });
   Ok ()

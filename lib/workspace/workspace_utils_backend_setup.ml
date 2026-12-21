@@ -507,12 +507,20 @@ let reset_default_config_cache = Config_cache.reset
 
 let default_config workspace_path =
   let base_path = ambient_base_path workspace_path in
-  adopt_for_test_executable base_path;
-  match Fs_compat.get_fs_opt () with
-  | Some fs -> Config_cache.get fs ~base_path ~workspace_path
-  | None ->
-      let backend_config = backend_config_for base_path in
-      build_default_config ~base_path ~backend_config ~filesystem:None workspace_path
+  let config =
+    match Fs_compat.get_fs_opt () with
+    | Some fs when Fs_compat.execution_context () = Fs_compat.Eio_fiber ->
+        Config_cache.get fs ~base_path ~workspace_path
+    | filesystem ->
+        (* A global capability may still be installed on a system thread.
+           Probe that caller's capabilities without waiting on a fiber
+           whose setup may itself need this worker. *)
+        let backend_config = backend_config_for base_path in
+        build_default_config ~base_path ~backend_config ~filesystem workspace_path
+  in
+  (* A cold build can yield while a different test selects its own root. *)
+  adopt_for_test_executable config.base_path;
+  config
 
 (** Create config bypassing the {!default_config} cache; a test executable
     adopts the resolved path.

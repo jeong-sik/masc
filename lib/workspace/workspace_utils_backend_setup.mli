@@ -74,9 +74,10 @@ val reset_default_config_cache : unit -> unit
     callers may still finish. Intended for tests that relocate state. *)
 
 val default_config : string -> config
-(** Resolve the current ambient workspace. Callers using the same filesystem
-    and store directory share the backend and its write locks. The caller's
-    [workspace_path] is retained even when the adopted root replaces it.
+(** Resolve the current ambient workspace. Fibers using the same filesystem
+    capability and store directory spelling share the backend and its write
+    locks. Outside Eio the filesystem is probed as for an uncached request.
+    The caller's [workspace_path] survives a change of the adopted root.
     Use {!with_scratch_config} for temporary writers and benchmarks. *)
 
 val default_config_uncached :

@@ -142,7 +142,7 @@ let with_observed_fs f =
     f ~sw ~first ~second ~ready ~intercept)
 
 let with_suspended_build f =
-    with_observed_fs (fun ~sw ~first ~second ~ready ~intercept ->
+  with_observed_fs (fun ~sw ~first ~second ~ready ~intercept ->
     let resume, release = Eio.Promise.create () in
     intercept := Some (fun () -> Eio.Promise.await resume);
     let building = Eio.Fiber.fork_promise ~sw (fun () -> Workspace.default_config first) in
@@ -154,7 +154,7 @@ let with_suspended_build f =
     observation (Eio.Promise.await_exn building))
 
 let test_cancelled_setup_does_not_strand_waiters () =
-  with_observed_fs (fun ~sw ~first ~second:_ ~ready:_ ~intercept ->
+  with_observed_fs (fun ~sw ~first ~second:_ ~ready ~intercept ->
     let started, publish = Eio.Promise.create () in
     intercept := Some (fun () -> Eio.Fiber.await_cancel ());
     let building =
@@ -166,8 +166,11 @@ let test_cancelled_setup_does_not_strand_waiters () =
     let context = Eio.Promise.await started in
     let next = Eio.Fiber.fork_promise ~sw (fun () -> Workspace.default_config first) in
     let waiting = not (Eio.Promise.is_resolved next) in
+    let during_setup = Adopted_workspace.root () in
     Eio.Cancel.cancel context Exit;
     check bool "second call waits for this store" true waiting;
+    check (option string) "unfinished setup keeps the previous selection"
+      (Some ready.base_path) during_setup;
     (match Eio.Promise.await building with
      | Error (Eio.Cancel.Cancelled _) -> ()
      | Error exn -> raise exn
@@ -179,7 +182,9 @@ let test_hot_store_during_cold_build () =
   with_suspended_build (fun ~sw ~first:_ ~second ~ready ->
     let read = Eio.Fiber.fork_promise ~sw (fun () -> Workspace.default_config second) in
     let served = Eio.Promise.is_resolved read in
-    fun _ ->
+    fun (finished : Workspace_utils_backend_setup.config) ->
+      check (option string) "implicit scope follows the returning caller"
+        (Some finished.base_path) (Adopted_workspace.root ());
       check bool "same ready store" true (Eio.Promise.await_exn read == ready);
       check bool "no wait on unrelated store" true served)
 
@@ -215,6 +220,27 @@ let test_temporary_request_follows_link_changes () =
         (Fs_compat.realpath_lenient "absent/../new");
       check bool "missing relative child below the temporary working directory"
         true (Workspace.resolved_base_escapes_temp_request "new" outside)))
+
+let test_worker_sees_usable_store () =
+  with_cold_cache (fun ~first ~second:_ ->
+    let git = Filename.concat first ".git" in
+    Unix.mkdir git 0o700;
+    Out_channel.with_open_bin (Filename.concat git "HEAD") (fun _ -> ());
+    let nested = Filename.concat first "child" in
+    Unix.mkdir nested 0o700;
+    let hot = Workspace.default_config first in
+    let kind (config : Workspace_utils_backend_setup.config) =
+      match config.backend with Memory _ -> "memory" | FileSystem _ -> "file"
+    in
+    let same, cached, fresh = Eio_unix.run_in_systhread (fun () ->
+      let same = Workspace.default_config first in
+      let cached = Workspace.default_config nested in
+      let fresh = Workspace_utils_backend_setup.default_config_uncached nested in
+      kind same, kind cached, kind fresh)
+    in
+    check string "worker with a warm request" fresh same;
+    check string "worker with a new request for that store" fresh cached;
+    check bool "worker lookup preserves fiber store" true (Workspace.default_config first == hot))
 
 let test_cache_lifetime_follows_filesystem () =
   with_cold_cache (fun ~first ~second:_ ->
@@ -369,6 +395,7 @@ let () =
         ; test_case "reset detaches an incomplete setup" `Quick test_reset_during_cold_build
         ; test_case "classify a replaced link before reuse" `Quick
             test_temporary_request_follows_link_changes
+        ; test_case "worker lookup checks ambient capabilities" `Quick test_worker_sees_usable_store
         ; test_case "do not retain an uninstalled filesystem" `Quick
             test_cache_lifetime_follows_filesystem
         ] )

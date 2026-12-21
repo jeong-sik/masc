@@ -35,14 +35,14 @@ related: ["a-keeper-answers-its-slack-guests", "a-keeper-uses-slack-to-the-full"
 - 손님 턴의 주인공(principal)은 `Nobody` 다. 주인공은 Rocq suite `outside_text` 의 `principal_of` 가 정한다. 그 suite 는 바꾸지 않는다.
 - 턴을 열지는 Rocq 로 증명한 판정이 정한다. 함수는 Keeper 종류마다 하나다(§3.4). 서버가 턴을 준비할 때 한 번 판정하고, 말한 사람·주인공·계정 요청이 그 값을 같이 쓴다. 기다리는 사이 손님의 허락이 취소되고 다른 허락도 그 채널을 덮지 않으면, 그 말은 어느 Keeper 에서도 턴이 되지 않는다. 개인 Keeper 의 손님 턴은 주인 자신의 런타임에서만 돈다(12-14 결정을 턴으로 옮긴다).
 - 게이트는 채널 자리의 팀을 턴 시작과 같은 게이트웨이 팀으로 쓴다. 그래서 게이트가 받은 손님은 허락이 바뀌지 않는 한 턴 시작에서도 손님이다(§3.1).
-- 손님 말이 지나는 길은 하나다. 케이블로 손님 말의 길을 고르지 않는다(사용자 12-21 「분명하게 동작하면 됨」). 손님 턴도 Keeper 턴이라 턴 끝남·승인 요청 같은 기존 Keeper 잭이 그대로 울린다.
+- 손님 말은 늘 Keeper 턴이 된다. 손님 말과 그 턴의 답은 Patchbay 잭을 하나씩 지난다(RFC `a-slack-guest-turn-passes-through-patchbay-jacks`). 길의 모양은 그 RFC 의 규칙이 닫는다. 손님 턴도 Keeper 턴이라 턴 끝남·승인 요청 같은 기존 Keeper 잭이 그대로 울린다.
 - 손님 턴을 어떻게 대할지는 Patchbay 에서 정한다(사용자 12-21). 이 RFC 는 길을 하나로 만들고, 규칙이 맞춰 볼 사실(말한 사람 `guest`, 주인공 `Nobody`, 세션 글쓴이)을 턴에 싣는다.
   - 첫 규칙은 RFC `a-turn-that-read-others-text-asks-before-acting-outward` 의 패치 `[[outside_text]]` 줄이다. 손님 글이 든 세션이 밖으로 나가는 일 전에 묻는다. 그 줄은 아직 main 에 없다.
-  - 손님 턴에 줄 masc 도구를 거르는 규칙은 다음 RFC 로 Patchbay 에 둔다(§4).
+  - 손님 말을 씻는 walk 와 답을 보는 검토는 RFC `a-slack-guest-turn-passes-through-patchbay-jacks` 가 손님 잭 사이에 둔다(사용자 12-21).
 - 손님을 등록할 때 Slack 이름을 읽어 이미 있는 Slack 이름 기록에 적는다. 대시보드 손님 목록이 이름을 보인다.
 - 손님 말은 지금 다른 Slack·Discord 사람의 말처럼 Keeper 대화와 일반 기억에 들어간다. Slack 사람별 기억(개인 기억)은 다음 RFC 다(§4).
 - 👀⏳✅❌ 는 채팅 operation 의 반응 표시(RFC `a-keeper-uses-slack-to-the-full` E1)가 그대로 단다.
-- 지우는 것: 손님 받은편지함, 손님 대화, 손님 walk, runner, 손님 프롬프트, `[slack_guests]` 설정, 패치베이 손님 잭.
+- 지우는 것: 손님 받은편지함, 손님 대화, 손님 walk, runner, 손님 프롬프트, `[slack_guests]` 설정. 패치베이 손님 잭은 지우지 않고 RFC `a-slack-guest-turn-passes-through-patchbay-jacks` 가 고쳐 쓴다.
 - 막는 장치는 기본으로 두지 않는다(헌장 `<gates>`). 손님 턴은 주인 턴과 같은 도구를 쓴다. 이 값은 §3.8 에 적는다.
 
 ## 1. 지금 모양
@@ -245,7 +245,6 @@ type person =
 | runner 와 처리 | `lib/server/server_slack_guest_{runner,message,host,patch_walk,notice}.ml(i)`, 기동 단계 `Slack_guest_runner`, 게이트웨이의 `guest_runner`·`guest_received`·`guest_joined_thread`·`receive_guest`·`guest_or_ambient`·`send_reply`·`send_ephemeral` |
 | 프롬프트 | `config/prompts/keeper.slack_guest.md`, `Prompt_names.keeper_slack_guest` |
 | 설정 | `runtime.toml` `[slack_guests]`, `Env_config_keeper.KeeperSlackGuests`, `Runtime_toml_namespace.Slack_guests` |
-| 패치베이 손님 잭 | `Out_guest_message`·`In_guest_reply`, `Patch_walk_laws` 의 손님 법칙과 Rocq 정리(`proofs/patch_walk/PatchWalkLaws.v`, `proofs/patch_walk/Assumptions.v`, `proofs/suites.tsv` 의 patch_walk 정리 수), GraphQL `GUEST_MESSAGE`·`GUEST_REPLY` 와 손님 법칙 8개(`graphql_patchbay.ml:558-565`, :578-585, :597-604: `GUEST_MESSAGE_*`, `GUEST_WALK_*`, `GUEST_ANSWER_*`, `REPLY_NOT_FROM_GUEST_WALK`), `schema.graphql` 의 같은 enum 값, 대시보드 랙과 `patchbay-walk-law.ts`, `Patchbay_walks.guest_walk`(`lib/patchbay/patchbay_walks.ml:521`)와 `Patchbay_runtime.guest_walk`(`lib/patchbay_runtime.ml:2002`), 예시 `docs/examples/slack-guest-answer-patch.toml` 과 그것을 읽는 시험 갈래(`test_patchbay_example_patches` 의 `test_the_slack_guest_example_answers_once_turned_on`, `test/dune` 의 deps 줄) |
 | 문서 | 옛 RFC, `docs/guides/slack-keeper-app.ko.md` §7 의 walk 설명, `docs/guides/patchbay-walkthrough.md` 의 손님 잭, 용어집과 `RUNTIME-TOML-REFERENCE.md` 의 손님 walk 줄 |
 | 시험 | 위 모듈의 시험과 rig. 게이트 시험은 새 길로 고쳐 쓴다 |
 
@@ -256,7 +255,7 @@ type person =
 | RFC `every-keeper-input-lands-in-one-inbox` (:68, :357) | 「Keeper 턴은 손님 입력을 받지 않는다」 |
 | RFC `a-keeper-reads-a-slack-thread-from-slack` (:76) | 스레드 읽기 도구를 손님에게 주지 않는다는 줄. 손님 턴은 Keeper 도구를 쓴다 |
 | RFC `a-walk-runs-on-a-runtime-that-asks-first` (:399-400, :549) | 손님이 `Native_none` 으로 돈다는 가정 |
-| RFC `a-patch-cable-runs-a-named-keeper-walk` | 손님 잭 절(§3.9) |
+| RFC `a-patch-cable-runs-a-named-keeper-walk` | 손님 잭 절(§3.9). RFC `a-slack-guest-turn-passes-through-patchbay-jacks` 의 J1 이 고친다 |
 | RFC `a-turn-that-read-others-text-asks-before-acting-outward` (:54, :290, :347) | 손님이 Keeper 턴에 오지 않는다는 안전 논증. §3.3 이 이 RFC 에 기댄다 |
 | RFC `a-keeper-uses-slack-to-the-full` (:138, :250, :429, :465) | 손님 글은 손님 walk 로 간다는 줄 |
 | RFC `a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told` (:166, :312, :333) | 손님 walk 는 예비 lane 으로 넘치지 않는다는 줄. 운영 Keeper 손님 턴은 넘친다 |
@@ -290,8 +289,8 @@ type person =
 
 ## 4. 하지 않는 것
 
-- 패치베이 케이블로 손님 말의 길(Keeper 턴, 검토 walk)을 고르는 일. 길이 둘이면 이름, 반응, 멘션 없는 글, 보내기 실패를 길마다 따로 맞춰야 한다. 사용자 결정(12-21): 「분명하게 동작하면 됨」.
-- 손님 턴의 게이팅(도구 거르기, 손님 글 씻기). 이 RFC 밖, 다음 RFC 로 Patchbay 에 둔다(사용자 12-21: Patchbay 의 거르기 같은 여러 방법으로 다룬다. 프롬프트로 억지로 막지 않고 Patchbay 게이팅으로 한다). 그 RFC 가 지킬 것:
+- 손님 말을 Keeper 턴이 아닌 길(답하는 walk)로 보내는 일. 길이 둘이면 이름, 반응, 멘션 없는 글, 보내기 실패를 길마다 따로 맞춰야 한다. 사용자 결정(12-21): 「분명하게 동작하면 됨」.
+- 손님 턴의 게이팅. 이 RFC 밖, Patchbay 에 둔다(사용자 12-21: 프롬프트로 억지로 막지 않고 Patchbay 게이팅으로 한다). 손님 말과 답은 RFC `a-slack-guest-turn-passes-through-patchbay-jacks` 의 잭이, 턴 안의 도구 호출은 바깥 글 RFC 층 4·5 의 `writers = ["guest"]` 줄이 다룬다. 지킬 것:
   - 거르는 대상은 masc 도구다. 맞춰 볼 사실은 이 RFC 가 싣는다(말한 사람 `guest`, 주인공 `Nobody`, 세션 글쓴이).
   - 내장 도구 등급은 턴마다 바꾸지 않는다. 바꾸면 ACP Keeper 는 작업 폴더가 바뀌어(`keeper_acp_runtime.mli:145-153`) 대화가 이어지지 않는다.
   - `Native_full` Keeper 의 내장 도구 일은 masc 가 보지 못해 거를 수 없다. 그런 Keeper 는 Keeper 선언의 등급으로 정한다.
@@ -317,11 +316,11 @@ native stack 하나로 간다. 맨 위 PR 로 한 번에 병합한다.
 | L1 | Rocq suite `slack_turn_admission`(§3.4)과 추출. 아직 부르는 곳은 없다 | `rocq-proofs` 통과, 정리 여섯 |
 | L1b | 말한 사람 `Guest`(§3.2)와 주인공(§3.3), 턴 열기를 L1 함수로 바꾸기, `App_mention` 이름. 손님은 아직 큐에 오지 않는다. 개인 Keeper 의 `Run_guest_turn` 은 받을 턴 주인 갈래가 아직 없어 지금처럼 `Invocation_not_allowed` 로 거절한다 | 시험 2·9·13·14, 시험 3 의 운영 Keeper 쪽. 운영 Keeper 의 새 거절 둘(`Refused`, `Zone_unreadable`) 밖의 주인 턴은 지금과 같다 |
 | L2a | 게이트웨이가 손님을 `admit ()` 로, 게이트웨이의 손님 갈래(`receive_guest`, `guest_received`, `guest_joined_thread`, `guest_or_ambient`) 지우기, 게이트 채널 자리의 팀, Fork 후보 빼기(§3.1), 새 턴 주인 갈래와 `Guest_turn` 요청(§3.4) | 시험 1·3(개인 Keeper 쪽)·4·5·6·8·10·11·12 |
-| L2b | 손님 길 지우기(§3.7, 패치베이 손님 잭 줄 제외)와 옛 RFC·안내서·주석 고치기 | `type-check` 통과, 지운 모듈을 부르는 곳 0 |
-| L3 | 패치베이 손님 잭 지우기(§3.7 의 패치베이 손님 잭 줄): Rocq 정리, 추출, GraphQL, 대시보드, `guest_walk` 둘, 예시 패치와 그 시험 갈래 | `rocq-proofs`·`dashboard` 검사 통과 |
+| L2b | 손님 길 지우기(§3.7)와 옛 RFC·안내서·주석 고치기 | `type-check` 통과, 지운 모듈을 부르는 곳 0 |
+| L3 | 패치베이 손님 잭 고쳐 쓰기: RFC `a-slack-guest-turn-passes-through-patchbay-jacks` 의 J1~J4 | 그 RFC §5 |
 | L4 | 등록할 때 이름 적기와 대시보드 목록(§3.5) | 시험 7, 대시보드 스크린샷 |
 
-L2a 와 L2b 는 같은 스택에서 같이 병합한다. L2a 만 들어가면 손님 길이 닿지 않는 코드로 남는다.
+L2a·L2b·L3 은 같은 스택에서 같이 병합한다. L2a 만 들어가면 손님 길이 닿지 않는 코드로 남는다. L3 없이 들어가면 손님 말이 잭 없이 바로 큐에 들어간다.
 
 게이트 채널 자리의 팀은 L2a 에서 바꾼다. L1b 에서 바꾸면 아직 남은 손님 runner 가 받은편지함 줄의 이벤트 팀으로 다시 판정한다. 그러면 Slack Connect 채널에서 게이트는 받고 runner 는 거절한다. L2a 에서는 손님 말이 큐로 가므로 두 번째 판정은 턴 시작 하나뿐이다.
 
@@ -349,8 +348,8 @@ L2a 와 L2b 는 같은 스택에서 같이 병합한다. L2a 만 들어가면 �
 - 대시보드 손님 목록에 이름이 보인다.
 
 운영자가 할 일:
-- L2b 를 배포하기 전에 손님 잭(`out.guest_message`, `in.guest_reply`)을 쓰는 패치를 지운다. 손님 길이 사라지면 그 케이블은 울리지 않고, L3 뒤에는 읽히지 않는 패치가 된다.
-- L2b 를 배포하기 전에 설치한 `runtime.toml` 의 `[slack_guests]` 표를 지운다. 지운 설정 줄의 키는 부팅 검사에서 모르는 키가 되어(`keeper_runtime_setting_registry.ml:257-259`) 남아 있으면 서버가 뜨지 않는다. L2b 는 changelog 의 Fresh-state 항목에 이 일을 적는다.
+- 옛 모양의 손님 패치(손님 말 → 검토 있는 walk → 답장 잭)는 L3 의 새 규칙에서 저장이 거절된다. 배포 전에 지우거나 새 모양으로 고친다(손님 잭 RFC §5).
+- 설치한 `runtime.toml` 의 `[slack_guests]` 표는 지운다. 남아 있어도 서버는 그 표를 읽지 않고 무시한다. 설정 검사는 등록된 줄이 없는 이름공간을 건너뛴다(`Keeper_runtime_config.validate_doc`). L2b 는 changelog 의 Upgrade notes 에 이 일을 적는다.
 - 배포 전에 `<base>/.masc/keepers/*/slack-guests/inbox.jsonl` 에서 닫히지 않은 줄(`received` 뒤에 `answered`·`failed` 가 없는 줄)을 본다. 있으면 그 손님에게 다시 보내 달라고 알린다.
 - 배포 뒤 `<base>/.masc/keepers/*/slack-guests/` 폴더를 지운다. 서버는 더 읽지 않는다.
 - 손님 walk 는 임시 Keeper 이름 `slack-guest-<hex>`(`keeper_isolated_walk.ml:47`)로 공식 클라이언트를 돌렸다. 그 클라이언트가 서버 계정 홈에 남긴 세션 기록도 서버가 더 읽지 않으니 지운다.

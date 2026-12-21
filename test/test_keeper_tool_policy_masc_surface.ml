@@ -101,6 +101,7 @@ let test_model_surface_exposes_delegation_not_keeper_administration () =
     ; "masc_keeper_status"
     ; "masc_keeper_down"
     ; "masc_keeper_up"
+    ; "masc_keeper_runtime_assign"
     ]
 
 let () =

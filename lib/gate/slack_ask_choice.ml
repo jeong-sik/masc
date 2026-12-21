@@ -127,7 +127,7 @@ let selected payload block_id action =
     let* menu = W.field multi_id row in
     let* () = guard (W.string "type" menu = Some "multi_static_select") in
     let* options = W.items "selected_options" menu in
-    let* () = guard (options <> [] && List.length options <= max_options) in
+    let* () = guard (List.length options <= max_options) in
     let* selection = W.traverse pick options in
     Some (Connector_laws.Menu, true, selection)
   | _, (Some _ | None) -> None

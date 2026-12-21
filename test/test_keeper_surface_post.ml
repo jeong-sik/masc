@@ -672,7 +672,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
            ~continuation_channel:slack_cont
            ~slack_send:
              (fun ~thread_ts:_ ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
-               Ok ())
+               Ok None)
            slack_replay
        in
        check bool "Slack replay completed" true
@@ -1718,7 +1718,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
              (fun ~thread_ts:_ ~channel ~content:_ ~blocks:_ ~mention_user_ids:_ ->
                check string "own-app replay targets COTHER99" "COTHER99" channel;
                sent_while_own_app := true;
-               Ok ())
+               Ok None)
            replay
        in
        check bool "own-app replay completed" true
@@ -1743,7 +1743,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
            ~slack_send:
              (fun ~thread_ts:_ ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
                sent_after_switch := true;
-               Ok ())
+               Ok None)
            replay
        in
        check bool "replay without an app does not send" false !sent_after_switch;
@@ -1774,7 +1774,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
            ~slack_send:
              (fun ~thread_ts:_ ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
                sent_while_verifying := true;
-               Ok ())
+               Ok None)
            replay
        in
        check bool "Verifying own-app replay does not send" false !sent_while_verifying;

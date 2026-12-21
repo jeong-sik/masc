@@ -1916,8 +1916,9 @@ let test_multiple_selection_requires_submit () =
     send ~state:(`Assoc [ "values", values ]) submit
   in
   check bool "editing is not a submission" true (Option.is_none (Slack_ask_choice.decode (send menu)));
-  check bool "empty is not a submission" true
-    (Option.is_none (Slack_ask_choice.decode (submit_selection [])));
+  let empty = question_press (submit_selection []) in
+  check bool "explicit empty submit needs a private refusal" false
+    (Slack_ask_choice.matches empty ~multiple:true ~labels);
   let press = question_press (submit_selection [ first; last ]) in
   check bool "complete selection" true (Slack_ask_choice.matches press ~multiple:true ~labels);
   check (list int) "positions" [ 1; 3 ]

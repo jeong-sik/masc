@@ -16,6 +16,9 @@ let xai_api_key_env = "XAI_API_KEY"
 
 let mistral_key_env = "MISTRAL_API_KEY"
 
+let antigravity_host_credential ~home =
+  Filename.concat home ".gemini/antigravity-cli/antigravity-oauth-token"
+
 let profile_of_driver driver =
   let default_command = Runtime_official_cli_install.name (install_client_of_driver driver) in
   match driver with

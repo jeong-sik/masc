@@ -102,6 +102,21 @@ let valid_endpoint value =
 let reference_path path =
   let prefix = if String.starts_with ~prefix:"//" path && not (String.starts_with ~prefix:"///" path) then "//" else "/" in
   prefix ^ String.concat "/" (List.filter (fun part -> part <> "" && part <> ".") (String.split_on_char '/' path))
+let same_reference left right =
+  not (Filename.is_relative left || Filename.is_relative right)
+  && String.equal (reference_path left) (reference_path right)
+
+let supports_official_login ~credentials choice =
+  match official_client choice, credentials with
+  | None, _ -> false
+  | Some _, None -> true
+  | Some client, Some (Runtime_schema.File path) ->
+    client = Runtime_official_cli_install.Antigravity
+    && (match Sys.getenv_opt "HOME" with
+        | None -> false
+        | Some home -> same_reference path (Runtime_acp_profile.antigravity_host_credential ~home))
+  | Some _, Some (Runtime_schema.Env _ | Runtime_schema.Inline _) -> false
+
 (* The operator's endpoint is one AGENT_CORE has no provider row for, so the
    deployment has to name the dialect itself; [protocol] only names the request
    shape. Same spellings as the catalog's own [kind]. *)
@@ -397,7 +412,7 @@ let connection_matches spec (provider : Runtime_schema.provider) =
   let credential_matches expected = match expected, provider.credentials with
     | None, None -> true
     | Some (Env_reference name), Some (Runtime_schema.Env configured) -> name=configured
-    | Some (File_reference path), Some (Runtime_schema.File configured) -> path=configured
+    | Some (File_reference path), Some (Runtime_schema.File configured) -> same_reference path configured
     | None, Some (Runtime_schema.Env _ | Runtime_schema.File _ | Runtime_schema.Inline _)
     | Some (Env_reference _), (None | Some (Runtime_schema.File _ | Runtime_schema.Inline _))
     | Some (File_reference _), (None | Some (Runtime_schema.Env _ | Runtime_schema.Inline _))

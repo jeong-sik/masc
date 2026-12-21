@@ -116,12 +116,18 @@ let login_declaration (row : Runtime_wizard_inventory.integration) =
   let+ command = text row.command in
   client, command
 
-let login_declaration_of_config config ~integration_id =
+let integration_of_config config ~integration_id =
   let rows = Runtime_wizard_inventory.integrations ~include_credential_references:false config in
   let named (row : Runtime_wizard_inventory.integration) = String.equal row.id integration_id in
   match List.filter named rows with
-  | [row] -> login_declaration row
+  | [row] -> Ok row
   | [] | _ :: _ :: _ -> Error Invalid_request
+
+(* A person binds their own account to a provider template. The client's
+   identity survives even when operator sign-in cannot update that file. *)
+let login_declaration_of_config config ~integration_id =
+  let* row = integration_of_config config ~integration_id in
+  login_declaration row
 
 (* The inventory row a login makes a new account of [native] through: a
    Codex or Claude Code row no provider of runtime.toml declares, first in
@@ -157,5 +163,8 @@ let resolve_login_target client ~command =
   {client; cli_path = command; spawn_path}
 
 let login_target_of_config config ~integration_id =
-  let* client, command = login_declaration_of_config config ~integration_id in
-  resolve_login_target client ~command
+  let* row = integration_of_config config ~integration_id in
+  if not row.official_login then Error Unsupported_connection
+  else
+    let* client, command = login_declaration row in
+    resolve_login_target client ~command

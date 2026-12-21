@@ -2289,6 +2289,32 @@ class AcpAndGeminiWizardFlows(unittest.TestCase):
         row.pop('setup_choice')
         self.assertIsNone(SETUP.login_command('/fixture', row['id'], [], inventory))
 
+    def test_selected_credential_survives_adding_a_model_without_host_login(self):
+        credential = '/fixture/selected/account'
+        row = dict(id='art.first', provider_id='art', display_name='Design', protocol='acp',
+                   command='/opt/clients/agy', credential_kind='file', credential_file=credential,
+                   setup_choice='antigravity_acp', official_login=False, model='first', tools=True, max_context=8192)
+        integration = dict(row, id='art', origin='runtime_config', setup_support='existing_binding')
+        inventory = dict(runtimes=[row], integrations=[integration])
+        with patch.object(SETUP, 'official_client_path', return_value=None):
+            source = SETUP.connection_sources('/fixture', inventory)[0]
+        with patch.object(SETUP, 'render', return_value=('art.second', '')):
+            runtime_id, spec = SETUP.resolve_model_spec(source, dict(id='second', context=8192), 1, binary='/fixture')
+            self.assertEqual(spec.get('credential_file'), credential)
+            self.assertEqual(spec['existing_provider_id'], 'art')
+            self.assertIsNone(SETUP.login_command('/fixture', row['id'], [], inventory))
+            self.assertIsNone(SETUP.login_command('/fixture', runtime_id, [spec], inventory))
+            row.pop('credential_file')
+            self.assertIsNone(SETUP.login_command('/fixture', row['id'], [], inventory))
+            integration['official_login'] = True
+            integration['credential_file'] = '/fixture/changed'
+            self.assertIsNone(SETUP.login_command('/fixture', runtime_id, [spec], inventory))
+            integration['credential_file'] = credential
+            self.assertTrue(SETUP.selected_login_available(spec, inventory))
+            integration.pop('official_login')
+            self.assertFalse(SETUP.selected_login_available(spec, inventory))
+        self.assertFalse(SETUP.selected_login_available(dict(account_configured=True), inventory))
+
     def test_acp_prepare_connection_skips_native_account_selection(self):
         for choice, cmd in [
             ('mistral_vibe', 'vibe-acp'),

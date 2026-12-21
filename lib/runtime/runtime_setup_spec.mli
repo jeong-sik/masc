@@ -24,6 +24,10 @@ val protocol : choice -> string
 val official_client : choice -> Runtime_official_cli_install.client option
 (** The client whose installation and default command implement this choice.
     HTTP selections have no client. *)
+val supports_official_login : credentials:Runtime_schema.credential option -> choice -> bool
+(** Can signing into the official client update the selected credential
+    location? Independent of installation, readiness and ownership checks. *)
+
 val http : choice -> bool
 (** HTTP endpoint connections; the others are product client commands. *)
 val choice_of_provider : Runtime_schema.provider -> choice option

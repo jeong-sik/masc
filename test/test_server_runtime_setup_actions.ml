@@ -192,6 +192,66 @@ max-context = 128000
        | Ok _ -> ()
        | Error err -> Alcotest.fail ("repaired runtime.toml must not serve cached error: " ^ Actions.error_message err)))))
 
+let test_antigravity_credential_locations () =
+  let previous = Sys.getenv_opt "HOME" in
+  Fun.protect ~finally:(fun () -> match previous with
+      | None -> Unix.unsetenv "HOME" | Some value -> Unix.putenv "HOME" value) @@ fun () ->
+  Unix.putenv "HOME" "/fixture/operator";
+  let config = Runtime_toml.parse_string
+    {|[providers.antigravity_acp]
+protocol = "acp"
+driver = "antigravity"
+command = "agy"
+[providers.antigravity_acp.credentials]
+type = "file"
+path = "/fixture/agent/./tokens//account"
+[providers.shared]
+protocol = "acp"
+driver = "antigravity"
+command = "agy"
+[providers.shared.credentials]
+type = "file"
+path = "~/.gemini/antigravity-cli/antigravity-oauth-token"
+|} |> Result.get_ok in
+  let module Spec = Runtime_setup_spec in
+  let matches path =
+    let spec = Spec.of_json (`Assoc [
+      "choice", `String "antigravity_acp"; "model", `String "second";
+      "max_context", `Int 8192; "tools", `Bool true; "streaming", `Bool true;
+      "credential_file", `String path;
+      "existing_provider_id", `String "antigravity_acp"]) |> Result.get_ok in
+    match Spec.resolve_provider spec config.providers with
+    | Ok selected -> Spec.provider_id selected = "antigravity_acp"
+    | Error _ -> false
+  in
+  Alcotest.(check bool) "same file keeps the selected account" true
+    (matches "/fixture/agent/tokens/account");
+  List.iter (fun path ->
+    Alcotest.(check bool) "different location refuses reuse" false (matches path))
+    [ "/fixture/agent/tokens/other"; "//fixture/agent/tokens/account";
+      "/fixture/agent/child/../tokens/account" ];
+  let can_login integration_id =
+    Result.is_ok (Actions.login_target_of_config config ~integration_id)
+  in
+  Alcotest.(check bool) "the client remains identifiable independently" true
+    (Result.is_ok (Actions.login_declaration_of_config config ~integration_id:"antigravity_acp"));
+  Alcotest.(check bool) "a host login cannot replace a private file" false
+    (can_login "antigravity_acp");
+  Alcotest.(check bool) "the shipped host location can sign in" true (can_login "shared");
+  let open Yojson.Safe.Util in
+  let rows = Runtime_wizard_inventory.to_json config |> member "integrations" |> to_list in
+  let loginable = List.filter_map (fun row ->
+    let id = row |> member "id" |> to_string in
+    if row |> member "setup_choice" = `String "antigravity_acp" then (
+      Alcotest.(check bool) "reference stays private" true (row |> member "credential_file" = `Null);
+      Alcotest.(check bool) "launcher reflects the typed sign-in decision"
+        (can_login id) (row |> member "official_login" |> to_bool);
+      if can_login id then Some id else None)
+    else None) rows in
+  Alcotest.(check int) "private account leaves the official launcher available"
+    2 (List.length loginable)
+;;
+
 let test_native_account_and_new_login_have_distinct_identities () =
   let config = Runtime_toml.parse_string
     {|[providers.codex]
@@ -275,6 +335,7 @@ base = "openai_chat"
 let () = Alcotest.run "setup actions" ["runtime.toml and login",[
   Alcotest.test_case "unusable runtime.toml keeps its reason behind one sentence" `Quick test_unread_configuration_keeps_its_reason;
   Alcotest.test_case "single-source inventory & login for Gemini, Vertex, and ACP drivers" `Quick test_inventory_and_login_single_source_gemini_vertex_acp;
+  Alcotest.test_case "file-based sign-in stays on the selected account" `Quick test_antigravity_credential_locations;
   Alcotest.test_case "an account and its new-account launcher stay addressable" `Quick test_native_account_and_new_login_have_distinct_identities;
   Alcotest.test_case "a provider name cannot mask a different driver" `Quick test_declared_name_does_not_hide_another_client;
   Alcotest.test_case "settled runtime config observation and parsed config cache" `Quick test_config_observation_and_parse_settled_cache]]

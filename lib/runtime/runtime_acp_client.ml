@@ -2670,9 +2670,7 @@ let prepare_antigravity_gemini_dir ~oauth_source ~mcp_server ~cwd ~native_postur
         (match Sys.getenv_opt "HOME" with
          | None -> Ok None
          | Some home ->
-           let token_file =
-             Filename.concat home ".gemini/antigravity-cli/antigravity-oauth-token"
-           in
+           let token_file = Runtime_acp_profile.antigravity_host_credential ~home in
            (match Unix.lstat token_file with
             | _ ->
               (match read_private_oauth_file ~strict_mode:false token_file with

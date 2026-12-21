@@ -36,18 +36,25 @@ type list_error =
 
 (** One list answer. [portrait] reads the response's equipment ledger once,
     on first use. *)
-type list_answer = {
-  page : Keeper_roster_row.page;
+type 'page list_answer = {
+  page : 'page;
   portrait : string -> Keeper_portrait_equipment.reading;
   cache_bypassed : bool;
 }
 
-(** {!observer_list} before it is written as a tool result. *)
-val observer_page :
+type list_request = {
+  fresh : bool;
+  named : Keeper_id.Keeper_name.t option;
+  limit : int;
+}
+
+(** The detailed page {!observer_list} answers for [detailed = true].
+    [Error] carries why the Keeper census could not be read. *)
+val observer_detailed_page :
   ?candle:Candle_observe.t Lazy.t ->
   ?offset:Keeper_roster_page.offset ->
-  instance:string -> config:Workspace.config -> Yojson.Safe.t ->
-  (list_answer, list_error) result
+  instance:string -> config:Workspace.config -> list_request ->
+  (Keeper_roster_row.detailed list_answer, string) result
 
 (** Read the Keeper list for an HTTP observer's captured workspace. Its
     projection cache belongs to that instance, including after a replacement
@@ -83,7 +90,9 @@ module For_testing : sig
   val reset_keeper_list_cache : unit -> unit
   val keeper_list_cache_entry_count : unit -> int
   val cached_keeper_list_data :
-    key:string -> ttl_s:float -> (unit -> Keeper_roster_row.page) -> Keeper_roster_row.page
+    key:string -> ttl_s:float ->
+    (unit -> Keeper_roster_row.short_body Keeper_roster_row.page) ->
+    Keeper_roster_row.short_body Keeper_roster_row.page
   val invalidate_keeper_list_cache : unit -> unit
 
 end

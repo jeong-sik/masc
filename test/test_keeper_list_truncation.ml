@@ -921,10 +921,10 @@ let test_shared_roster_omits_currency () =
           check bool "no other keeper balance" true (Json_util.assoc_member_opt "candle_balance_milli" row = None);
           check bool "no other keeper account revision" true (Json_util.assoc_member_opt "candle_account_revision" row = None)) rows)) [false; true]
 
-(* The cache holds roster pages. A page whose short roster lists one name
-   stands for a distinct publication. *)
-let labelled label : Keeper_roster_row.page =
-  { body = Short_roster { names = [ label ]; rows = [] }
+(* The cache holds short roster pages. A page that lists one name stands
+   for a distinct publication. *)
+let labelled label : Keeper_roster_row.short_body Keeper_roster_row.page =
+  { body = { names = [ label ]; short_rows = [] }
   ; total = 1
   ; limit = 1
   ; truncated = false
@@ -932,10 +932,10 @@ let labelled label : Keeper_roster_row.page =
   ; name = None
   }
 
-let label_of (page : Keeper_roster_row.page) =
-  match page.body with
-  | Short_roster { names = [ label ]; rows = [] } -> label
-  | Short_roster _ | Named_detail _ | Detailed _ -> fail "cache fixture lost its label"
+let label_of (page : Keeper_roster_row.short_body Keeper_roster_row.page) =
+  match page.body.names, page.body.short_rows with
+  | [ label ], [] -> label
+  | ([] | _ :: _ :: _), _ | [ _ ], _ :: _ -> fail "cache fixture lost its label"
 
 let with_empty_roster_cache f =
   Keeper_tool_surface.For_testing.reset_keeper_list_cache ();

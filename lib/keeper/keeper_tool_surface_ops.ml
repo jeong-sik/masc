@@ -59,12 +59,19 @@ let empty_cache () =
   { generation = Atomic.fetch_and_add cache_generation 1
   ; entries = Cache_map.empty
   }
-let keeper_list_cache : Keeper_roster_row.page cache Atomic.t = Atomic.make (empty_cache ())
+(* One cache per page type: a short and a detailed read never share a
+   slot, and a named read is never cached. *)
+let short_list_cache : Keeper_roster_row.short_body Keeper_roster_row.page cache Atomic.t =
+  Atomic.make (empty_cache ())
+let detailed_list_cache : Keeper_roster_row.detailed cache Atomic.t =
+  Atomic.make (empty_cache ())
 let keeper_list_cache_ttl_s () =
   Env_config_runtime_services.Operator.keeper_list_cache_ttl_sec ()
 let invalidate_cache cache_ref =
   Atomic.set cache_ref (empty_cache ())
-let invalidate_keeper_list_cache () = invalidate_cache keeper_list_cache
+let invalidate_keeper_list_cache () =
+  invalidate_cache short_list_cache;
+  invalidate_cache detailed_list_cache
 type cache_publication = Cache_published | Cache_superseded | Cache_invalidated
 
 let rec remove_pending_cache_entry cache_ref ~generation ~key ~ticket =
@@ -137,12 +144,14 @@ let rec cached_by_key cache_ref ~key ~ttl_s compute =
 
 module For_testing = struct
   let reset_keeper_list_cache () =
-    Atomic.set keeper_list_cache (empty_cache ())
+    Atomic.set short_list_cache (empty_cache ());
+    Atomic.set detailed_list_cache (empty_cache ())
   let invalidate_keeper_list_cache = invalidate_keeper_list_cache
   let cached_keeper_list_data ~key ~ttl_s compute =
-    cached_by_key keeper_list_cache ~key ~ttl_s compute
+    cached_by_key short_list_cache ~key ~ttl_s compute
   let keeper_list_cache_entry_count () =
-    Cache_map.cardinal (Atomic.get keeper_list_cache).entries
+    Cache_map.cardinal (Atomic.get short_list_cache).entries
+    + Cache_map.cardinal (Atomic.get detailed_list_cache).entries
 end
 let annotate_keeper_json ~runtime_class json =
   match json with
@@ -370,7 +379,7 @@ let read_runtime ~now config (meta : keeper_meta) ~path_rest =
     | Some p -> Keeper_state_machine.phase_to_string p
     | None -> "offline"
   in
-  let path_rest = path_rest () in
+  let path_rest = Keeper_roster_row.path_rest_of_walk (path_rest ()) in
   { registry_entry
   ; lifecycle
   ; diagnostic
@@ -393,9 +402,17 @@ let ready_row ~runtime_class ~now config (meta : keeper_meta) ~group
     Option.bind registry_entry (fun entry ->
       match entry.Keeper_registry.last_failure_reason, entry.Keeper_registry.heartbeat_failure with
       | Some reason, (Some _ | None) ->
-        Some { Keeper_roster_row.cause = keeper_failure_cause reason; at_unix = entry.Keeper_registry.last_failure_at }
+        Some
+          { Keeper_roster_row.cause = keeper_failure_cause reason
+          ; at_unix =
+              Option.bind entry.Keeper_registry.last_failure_at
+                Keeper_roster_row.Finite.of_float
+          }
       | None, Some heartbeat ->
-        Some { Keeper_roster_row.cause = "heartbeat"; at_unix = Some heartbeat.Keeper_registry.last_failed_at }
+        Some
+          { Keeper_roster_row.cause = "heartbeat"
+          ; at_unix = Keeper_roster_row.Finite.of_float heartbeat.Keeper_registry.last_failed_at
+          }
       | None, None -> None)
   in
   (* Shown exactly while health reads failing: the Running phase and a
@@ -405,7 +422,7 @@ let ready_row ~runtime_class ~now config (meta : keeper_meta) ~group
     | Some
         { Keeper_registry.Lifecycle_reading.phase = Running
         ; failure = Keeper_registry.Failure_observed { since = Some at }
-        } -> Some at
+        } -> Keeper_roster_row.Finite.of_float at
     | Some
         { Keeper_registry.Lifecycle_reading.phase = Running
         ; failure =
@@ -430,7 +447,8 @@ let ready_row ~runtime_class ~now config (meta : keeper_meta) ~group
         { Keeper_registry.phase = Running
         ; turn_failure_streak = Some { count; since }
         ; _
-        } -> Some { Keeper_roster_row.count; since }
+        } ->
+      Some { Keeper_roster_row.count; since = Option.bind since Keeper_roster_row.Finite.of_float }
     | Some { Keeper_registry.phase = Running; turn_failure_streak = None; _ }
     | Some
         { Keeper_registry.phase =
@@ -441,7 +459,9 @@ let ready_row ~runtime_class ~now config (meta : keeper_meta) ~group
     | None -> None
   in
   let recent_turns =
-    Keeper_turn_pulse.get ~base_path:config.Workspace.base_path ~keeper_name:meta.name
+    Option.bind
+      (Keeper_turn_pulse.get ~base_path:config.Workspace.base_path ~keeper_name:meta.name)
+      Keeper_roster_row.turn_pulse_of_pulse
   in
   let runtime_blocker =
     (match

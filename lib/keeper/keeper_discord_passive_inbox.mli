@@ -29,6 +29,7 @@ val retain :
   keeper_name:string ->
   current_owner:(unit -> bool) ->
   record_attention:(message -> (message, string) result) ->
+  confirm_attention:(unit -> (unit, string) result) ->
   conversation_id:string ->
   message_id:string ->
   surface:Surface_ref.t ->
@@ -39,8 +40,9 @@ val retain :
 (** Check [current_owner] under the Keeper lifecycle and replay locks.
     [record_attention] receives the redacted candidate and must commit or
     restore the original message for this author and route. Only the returned
-    message can enter SQLite or its retry queue. A retry of an unstored
-    receipt keeps the first such message. *)
+    message can enter SQLite or its retry queue. A redelivery of an unstored
+    receipt must pass [confirm_attention] under the same locks. This verifies
+    the original author and route without recording the event again. *)
 
 val retain_reaction :
   base_path:string ->

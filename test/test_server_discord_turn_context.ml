@@ -778,6 +778,7 @@ module Inbox = Masc.Keeper_discord_passive_inbox
 let ok = function Ok value -> value | Error detail -> fail detail
 
 let try_retain_passive ?(current_owner = fun () -> true) ?(record_attention = Result.ok)
+      ?(confirm_attention = fun () -> Ok ())
       ~base_path ~message_id content =
   let source = discord_source ~trigger_message_id:message_id in
   let conversation_id =
@@ -785,7 +786,7 @@ let try_retain_passive ?(current_owner = fun () -> true) ?(record_attention = Re
     | Some id -> id
     | None -> fail "Discord source has no conversation"
   in
-  Inbox.retain ~base_path ~keeper_name ~current_owner ~record_attention
+  Inbox.retain ~base_path ~keeper_name ~current_owner ~record_attention ~confirm_attention
     ~conversation_id ~message_id
     ~surface:source.surface ~author_id:"500000000000000005"
     ~display_name:(Some "speaker") ~content
@@ -942,6 +943,13 @@ let test_admission_retries_after_storage_recovers () =
       (Result.is_error (admit "different duplicate"));
     check (list string) "attention recorded once while SQLite is unavailable" ["original payload"] !attention;
     Unix.rmdir inbox;
+    let refused =
+      try_retain_passive ~base_path ~message_id:"102"
+        ~record_attention:(fun _ -> fail "a waiting message was readmitted")
+        ~confirm_attention:(fun () -> Error "original no longer matches") "mismatched retry"
+    in
+    check bool "a waiting receipt requires confirmation" true (Result.is_error refused);
+    check bool "failed confirmation leaves the receipt unstored" false (Sys.file_exists inbox);
     check (list string) "maintenance discovers the unstored message" [keeper_name]
       (ok (Inbox.pending_keepers ~base_path));
     ok (Inbox.replay ~base_path ~keeper_name ~scope:(Before { conversation_id; trigger_message_id = "101" }));

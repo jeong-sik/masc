@@ -3464,6 +3464,7 @@
 (include stanzas/test_keeper_purge_inherited_stores.inc)
 (include stanzas/test_runtime_gc_scope_and_purge.inc)
 (include stanzas/test_keeper_portrait_http.inc)
+(include stanzas/test_keeper_roster_wire.inc)
 
 (include stanzas/test_log_file_sink_self_heal.inc)
 

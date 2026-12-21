@@ -3,7 +3,7 @@
     Builds Slack Block Kit prompts with unique [action_id]s per button, encodes
     and strictly decodes compact button [value] payloads, renders buttonless
     settled replacements for [chat.update], enforces fail-closed operator
-    authorization (requiring an explicit [User_only] Slack operator AND an
+    authorization (requiring the registered Slack owner and an
     Operator Keeper), and tracks in-flight and recently-timed-out Slack
     approval prompts in memory so clicks are verified against the exact posted
     message and settled with a single [chat.update] owner. *)
@@ -86,11 +86,8 @@ val settled_fallback_text :
 
 (** {1 Authorization guard} *)
 
-(** Result of checking whether a clicking Slack user may settle an approval
-    prompt. Strictly fail-closed: requires an Operator Keeper
-    ([operator_keeper_authorized = true]), and a presser that the Slack link
-    of their account allows or, where links are not in force, the explicitly
-    configured [User_only] Slack operator. *)
+(** Only the active OAuth owner of an Operator Keeper may settle a
+    request. Trigger policies never confer approval authority. *)
 type refusal =
   | Not_an_operator_keeper
       (** A Person Keeper, or an authorization zone that could not be read:
@@ -99,10 +96,6 @@ type refusal =
   | Presser_not_allowed of string
       (** Links are in force and the presser's account does not act for a
           person who may change the Keeper; the text is a code for the log. *)
-  | No_user_only_operator
-      (** Links are not in force and no [User_only] operator is configured. *)
-  | Blank_user_only_operator  (** The configured [User_only] id is blank. *)
-  | Not_the_user_only_operator of { clicking : string; operator_id : string }
 
 type authorization =
   | Authorized
@@ -114,9 +107,6 @@ val refusal_to_string : refusal -> string
 (** Who pressed the button, as the host judged their Slack account against
     the Slack links of the installation (user decision 2026-12-14). *)
 type presser =
-  | Links_not_in_force
-      (** The installation does not link Slack accounts: the configured
-          [User_only] operator decides. *)
   | Linked_and_allowed
       (** A live link names the presser's account, and its masc person may
           change this Keeper. *)
@@ -126,19 +116,11 @@ type presser =
 
 val authorize_actor :
   presser:presser ->
-  only_user_id:string option ->
   operator_keeper_authorized:bool ->
   clicking_user_id:string ->
   authorization
-(** Enforce fail-closed operator authority:
-    - If [operator_keeper_authorized] is [false] (Person Keeper or unresolved
-      authz zone), returns [Unauthorized].
-    - [Linked_and_allowed] is [Authorized] and [Not_allowed] is not,
-      whatever [only_user_id] says.
-    - Under [Links_not_in_force], if [only_user_id] is [None] (default
-      [Mention_or_thread], [Mention_only], or [All]), returns [Unauthorized]
-      so external Slack users can never self-approve held tool calls; when
-      [only_user_id = Some op], only [op] is [Authorized]. *)
+(** The sender gate resolves the account. A missing user or a Person
+    Keeper always refuses. *)
 
 (** {1 In-process active prompt registry} *)
 

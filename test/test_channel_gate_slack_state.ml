@@ -657,65 +657,6 @@ let test_an_app_row_carries_the_scopes_slack_named () =
              check bool "a new token starts with no scopes" true
                (U.member "granted_scopes" (sol_row ()) = `Null)))
 
-(* The guest card of a Keeper's owner reads where the Keeper meets Slack:
-   the workspace of the Keeper's own app, and the channels that app's bot is
-   in, by name. Another Keeper's channels are not shown, a Keeper with no
-   open app is not reached, and the operator's connector name store is not
-   read. *)
-let test_guest_reach_names_the_channels_of_the_keepers_own_app () =
-  let engine keeper_name =
-    match Authz_types.Engine_name.of_string keeper_name with
-    | Ok engine_name -> engine_name
-    | Error _ -> fail ("engine name refused: " ^ keeper_name)
-  in
-  let shown keeper_name =
-    match Server_slack_guest_reach.of_keeper (engine keeper_name) with
-    | Slack_guest_routes.Reached { team_id; channels } ->
-      Authz_types.Slack_team_id.to_string team_id
-      :: List.map
-           (fun (channel_id, name) -> Authz_types.Slack_channel_id.to_string channel_id ^ "=" ^ name)
-           channels
-    | Slack_guest_routes.Not_reached -> [ "not reached" ]
-    | Slack_guest_routes.Unreadable -> [ "unreadable" ]
-  in
-  let forget keeper_name =
-    Keeper_slack_channel_names.learn ~keeper_name ~fetch_page:(fun ~types:_ ~cursor:_ ->
-      Ok { Slack_rest_client.channels = []; next_cursor = None })
-  in
-  let own = "sol-guest-reach" in
-  let other = "mars-guest-reach" in
-  let no_app = "luna-guest-reach" in
-  with_temp_base (fun () ->
-    Fun.protect
-      ~finally:(fun () ->
-        forget own;
-        forget other;
-        Slack_apps.set_keeper_apps ~folder_problems:[] [])
-      (fun () ->
-         Keeper_connector_names.remember ~base_dir:(Env_config_core.base_path ())
-           ~connector:State.channel ~scope:Keeper_connector_names.Channel ~id:"C9DECOY"
-           ~name:"operator-only" ();
-         Slack_apps.set_keeper_apps ~folder_problems:[]
-           [ own, Slack_apps.Starting { bot_token = "xoxb-sol" } ];
-         check (list string) "an own app still opening reaches nobody" [ "not reached" ] (shown own);
-         let bot : Slack_app.bot_identity =
-           { bot_user_id = "USOL"; team_id = "TSOL"; bot_app_id = "ASOL"; bot_name = None; team_name = None }
-         in
-         (match Slack_apps.claim_keeper_hello ~keeper_name:own ~bot ~app_id:(Some "ASOL") with
-          | Ok () -> ()
-          | Error _ -> fail "expected the hello to open the own app");
-         Keeper_slack_channel_names.remember ~keeper_name:own ~channel_id:"C2RANDOM" ~name:"random";
-         Keeper_slack_channel_names.remember ~keeper_name:own ~channel_id:"C1DEV" ~name:"dev";
-         Keeper_slack_channel_names.remember ~keeper_name:other ~channel_id:"C4HR" ~name:"hr";
-         check (list string) "the own app's workspace and every channel its bot is in, by name"
-           [ "TSOL"; "C1DEV=dev"; "C2RANDOM=random" ] (shown own);
-         check (list string) "a Keeper with no app file is not reached" [ "not reached" ]
-           (shown no_app);
-         Keeper_slack_channel_names.remember ~keeper_name:own ~channel_id:"c5lower" ~name:"lower";
-         check (list string) "a channel id that does not parse is said, not dropped" [ "unreadable" ]
-           (shown own)))
-;;
-
 let () =
   run "channel_gate_slack_state"
     [ ( "availability"
@@ -755,8 +696,6 @@ let () =
             test_write_and_delete_keeper_app_file_0600_and_redaction
         ; test_case "an app row carries the scopes Slack named" `Quick
             test_an_app_row_carries_the_scopes_slack_named
-        ; test_case "the guest card names the channels of the Keeper's own app" `Quick
-            test_guest_reach_names_the_channels_of_the_keepers_own_app
         ] )
     ]
 ;;

@@ -2,11 +2,7 @@
    2026-12-18), against a real zone ({!Slack_sender_gate_rig}): a writer the
    Keeper does not answer becomes its guest, with the person who took the
    code as the author, and runs no turn; their next message reaches the
-   guest inbox. A code of another Keeper, a code in a channel, a code past
-   its day and a code from a writer the Keeper answers are judged as any
-   other message, and a code whose taker may not change the Keeper is spent
-   and grants nothing. A writer the Keeper turns away is told whom to ask
-   for a code. *)
+   guest inbox. A reserved invitation never becomes conversational text. *)
 
 open Alcotest
 open Masc
@@ -25,7 +21,8 @@ let engine_name name =
 ;;
 
 let take_code ?(keeper = Rig.keeper) ?(now = Ptime_clock.now ()) author =
-  Codes.issue Server_slack_guest_codes.store ~now ~author ~engine_name:(engine_name keeper)
+  let owner_link = Result.get_ok (Authz_types.Slack_link_id.of_string "link-u0admin1") in
+  Codes.issue Server_slack_guest_codes.store ~now ~owner_link ~author ~engine_name:(engine_name keeper)
 ;;
 
 (* Whether [code] of [keeper] is still live: spent here. *)
@@ -64,7 +61,7 @@ let a_stranger_becomes_a_guest_by_sending_a_code () =
 let a_code_of_another_keeper_is_not_read () =
   Rig.with_rig @@ fun rig ->
   let code = take_code ~keeper:Rig.other_keeper rig.fixture.admin_user_id in
-  check string "turned away" "sender_not_linked"
+  check string "reserved invitation" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000803");
   check bool "the code is live for its Keeper" true (still_live ~keeper:Rig.other_keeper code)
 ;;
@@ -85,7 +82,7 @@ let a_code_whose_taker_may_not_change_the_keeper_grants_nothing () =
 let a_code_in_a_channel_is_not_read () =
   Rig.with_rig @@ fun rig ->
   let code = take_code rig.fixture.admin_user_id in
-  check string "turned away" "sender_not_linked"
+  check string "reserved invitation" "guest_code_sent"
     (Rig.receipt_label (rig.submit (Rig.message ~user_id:stranger ~text:code ~ts:"1710000000.000806" ())));
   check bool "the code is live" true (still_live code)
 ;;
@@ -98,14 +95,14 @@ let a_code_past_its_day_is_not_read () =
     | None -> fail "the clock is before the epoch"
   in
   let code = take_code ~now:a_day_and_a_second_ago rig.fixture.admin_user_id in
-  check string "turned away" "sender_not_linked"
+  check string "reserved invitation" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000807")
 ;;
 
-let a_linked_writer_s_code_is_a_turn () =
+let a_linked_writer_s_code_stays_private () =
   Rig.with_rig @@ fun rig ->
   let code = take_code rig.fixture.admin_user_id in
-  check string "admitted" "durable" (sent rig ~user_id:"U0ADMIN1" ~text:code ~ts:"1710000000.000808");
+  check string "never published" "guest_code_sent" (sent rig ~user_id:"U0ADMIN1" ~text:code ~ts:"1710000000.000808");
   check bool "the code is live" true (still_live code)
 ;;
 
@@ -165,7 +162,7 @@ let cases =
       a_code_whose_taker_may_not_change_the_keeper_grants_nothing
   ; test_case "a code in a channel is not read" `Quick a_code_in_a_channel_is_not_read
   ; test_case "a code past its day is not read" `Quick a_code_past_its_day_is_not_read
-  ; test_case "a linked writer's code is a turn" `Quick a_linked_writer_s_code_is_a_turn
+  ; test_case "a linked writer's code stays private" `Quick a_linked_writer_s_code_stays_private
   ; test_case "a turned-away writer is told whom to ask" `Quick a_turned_away_writer_is_told_whom_to_ask
   ]
 ;;

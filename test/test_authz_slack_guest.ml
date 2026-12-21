@@ -71,6 +71,7 @@ let granted_refusal result = state_refusal (Result.map (fun (_ : Slack_guest_gra
 let guest_refusal refusal = Authz_state.refusal_to_string (Authz_state.Slack_guest refusal)
 
 let subject_name = function
+  | E.By_code { team_id; slack_user_id; _ }
   | E.Person { team_id; slack_user_id } ->
     Printf.sprintf "person %s/%s" (Slack_team_id.to_string team_id) (Slack_user_id.to_string slack_user_id)
   | E.Channel { team_id; channel_id } ->
@@ -268,10 +269,6 @@ let a_deleted_owner_ends_the_grants () =
          (G.grant t.zone ~author:t.admin_user_id ~engine_name:workers ~subject:person ~draw:(drawing [ "guest-3" ]))))
 ;;
 
-(* The people the zone lets write a grant, whom a refused Slack writer is
-   told to ask: the owner of a Person Keeper while active, every active
-   Admin on an Operator Keeper, and nobody on a Keeper the state does not
-   know. *)
 let the_granters_are_those_the_zone_lets_grant () =
   with_installation (fun t ->
     let granters keeper =
@@ -279,6 +276,9 @@ let the_granters_are_those_the_zone_lets_grant () =
       | Error uncertain -> Alcotest.failf "the zone is uncertain: %s" (uncertain_name uncertain)
       | Ok trusted -> List.map User_id.to_string (G.granters trusted ~engine_name:keeper)
     in
+    Alcotest.(check (list string)) "unregistered" [] (granters luna);
+    ignore (F.register_slack_owner t ~keeper:operator_keeper ~owner:t.admin_user_id ~team:"T0TEAM1" ~user:"UADMIN");
+    ignore (F.register_slack_owner t ~keeper:person_keeper ~owner:t.worker_user_id ~team:"T0TEAM1" ~user:"UWORKER");
     Alcotest.(check (list string)) "the owner" [ User_id.to_string t.worker_user_id ] (granters workers);
     Alcotest.(check (list string)) "the Admin" [ User_id.to_string t.admin_user_id ] (granters luna);
     Alcotest.(check (list string)) "a Keeper nobody made" [] (granters nowhere);

@@ -30,7 +30,7 @@ let recheck (received : Line.received) : Message.recheck =
   | Access.Zone_uncertain uncertain -> Message.Undecided (Authz_zone.uncertain_to_string uncertain)
   | Access.No_access_environment -> Message.Undecided "the process published no access to judge with"
   | Access.Linked_and_allowed (_ : Authz_types.User_id.t)
-  | Access.Links_not_in_force
+  | Access.Test_operator
   | Access.Guest { grant = _; linked = _ }
   | Access.Not_linked
   | Access.Linked_not_allowed (_ : Access.refusal)
@@ -38,8 +38,12 @@ let recheck (received : Line.received) : Message.recheck =
     let asked = Gate.asked ~environment ~keeper_name:engine_name ~sender_team_id ~place in
     let verdict = Gate.verdict ~path:Gate.Turn ~asked decision in
     (match verdict with
-     | Gate.Admitted | Gate.Guest_admitted (_ : Authz_types.Slack_guest_grant_id.t) ->
+     | Gate.Guest_admitted grant
+       when Connector_laws.resume_guest (Access.role decision)
+              (Authz_types.Slack_guest_grant_id.equal grant received.grant_id) ->
        Message.Still_admitted
+     | Gate.Admitted | Gate.Guest_admitted _ ->
+       Message.Refused { notice = None; detail = "the admitted guest grant changed" }
      | Gate.Turned_away { notice = _; receipt = _ } ->
        Message.Refused
          { notice = Server_slack_guest_notice.turned_away verdict

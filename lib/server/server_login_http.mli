@@ -80,7 +80,7 @@ val add_slack_link_routes
     are {!Server_slack_guest_codes.store}, which the Slack gateway redeems. *)
 val slack_guest_routes : Login_routes.t -> Slack_guest_routes.t
 
-(** Registers [GET] and [POST] of {!Slack_guest_routes.path}, [DELETE]
+(** Registers [GET] of {!Slack_guest_routes.path}, [DELETE]
     under {!Slack_guest_routes.entry_prefix} and [POST] of
     {!Slack_guest_routes.code_path}, each as
     [Self_authenticated Browser_session]. *)

@@ -1,9 +1,4 @@
-(* The Slack guest routes against the writer zone on real files, judged as the
-   server judges them (Server_login_http.slack_guest_routes): an installation
-   with an Admin, a member, a Player, the Operator Keeper [luna] and the
-   member's Person Keeper, whose browser sessions grant, list and revoke the
-   Slack guests of a Keeper. No network. *)
-
+(* Browser sessions, scoped invitations and revocation against a real writer zone. *)
 module F = Masc_test_rbac_fixture
 module Q = Authz_browser_request
 module Bs = Authz_browser_session
@@ -14,9 +9,6 @@ module Http = Masc.Http_server_eio
 let operator_keeper = "luna"
 let person_keeper = "worker-keeper"
 
-(* The list asks where the Keeper meets Slack, which reads the Slack binding
-   store of the workspace: the fixture's base path is that workspace, as a
-   server's is. *)
 let with_routes f =
   F.with_fixture_eio ~operator_keepers:[ operator_keeper ] (fun t ->
     Masc_test_deps.with_workspace t.F.base_path (fun () ->
@@ -44,263 +36,53 @@ let person_body ?(keeper = person_keeper) ?(user = "U0GUEST1") () =
   Printf.sprintf {|{"keeper":%S,"kind":"person","team_id":"T0TEAM1","slack_user_id":%S}|} keeper user
 ;;
 
-let channel_body ?(keeper = person_keeper) ?(channel = "C0GENERAL") () =
-  Printf.sprintf {|{"keeper":%S,"kind":"channel","team_id":"T0TEAM1","channel_id":%S}|} keeper channel
+let operator_body = Printf.sprintf {|{"keeper":%S}|} operator_keeper
+let registered (t : F.t) =
+  F.register_slack_owner t ~keeper:operator_keeper ~owner:t.admin_user_id ~team:"T0TEAM1" ~user:"UADMIN"
 ;;
 
-(* Grants as the person of [cookie] and gives the id the route answered. *)
-let granted routes cookie body =
-  let answer = G.grant routes (request (Some cookie)) ~body in
-  Alcotest.(check int) ("granted: " ^ answer.R.body) 200 (code answer);
-  match Yojson.Safe.from_string answer.R.body with
-  | `Assoc [ ("grant_id", `String grant_id) ] -> grant_id
-  | _ -> Alcotest.failf "no grant id in %S" answer.R.body
-;;
-
-(* The grants of [keeper] as the person of [cookie] sees them, in order. *)
-let listed routes cookie keeper =
-  let answer = G.list routes (read (Some cookie)) ~query:[ "keeper", keeper ] in
-  Alcotest.(check int) ("listed: " ^ answer.R.body) 200 (code answer);
-  match Yojson.Safe.from_string answer.R.body with
-  | `Assoc [ ("grants", `List grants); ("reach", (_ : Yojson.Safe.t)) ] ->
-    List.map Yojson.Safe.to_string grants
-  | _ -> Alcotest.failf "no list in %S" answer.R.body
-;;
-
-(* The reach of [keeper] as the person of [cookie] sees it in the list. *)
-let listed_reach routes cookie keeper =
-  let answer = G.list routes (read (Some cookie)) ~query:[ "keeper", keeper ] in
-  Alcotest.(check int) ("listed: " ^ answer.R.body) 200 (code answer);
-  match Yojson.Safe.from_string answer.R.body with
-  | `Assoc [ ("grants", (_ : Yojson.Safe.t)); ("reach", reach) ] -> Yojson.Safe.to_string reach
-  | _ -> Alcotest.failf "no reach in %S" answer.R.body
-;;
-
-let parsed of_string text =
-  match of_string text with
-  | Ok id -> id
-  | Error error -> Alcotest.failf "%s does not parse: %s" text (Authz_id.error_to_string error)
-;;
-
-let person_entry ?(pending = false) grant_id user =
-  Printf.sprintf
-    {|{"grant_id":"%s","kind":"person","team_id":"T0TEAM1","slack_user_id":"%s","revocation_pending":%b}|}
-    grant_id
-    user
-    pending
-;;
-
-let channel_entry ?(pending = false) grant_id channel =
-  Printf.sprintf
-    {|{"grant_id":"%s","kind":"channel","team_id":"T0TEAM1","channel_id":"%s","revocation_pending":%b}|}
-    grant_id
-    channel
-    pending
-;;
-
-let in_id_order entries = List.map snd (List.sort (fun (a, _) (b, _) -> String.compare a b) entries)
-let read_file path = In_channel.with_open_bin path In_channel.input_all
-
-(* ---- the cases ---- *)
-
-let the_owner_grants_lists_and_revokes () =
+let only_the_registered_owner_issues_codes () =
   with_routes (fun t routes ->
-    let person = granted routes t.worker_session (person_body ()) in
-    let channel = granted routes t.worker_session (channel_body ()) in
-    Alcotest.(check (list string))
-      "the grants of the Keeper"
-      (in_id_order [ person, person_entry person "U0GUEST1"; channel, channel_entry channel "C0GENERAL" ])
-      (listed routes t.worker_session person_keeper);
-    Alcotest.(check string)
-      "no Slack app reaches the Keeper"
-      {|{"state":"not_reached"}|}
-      (listed_reach routes t.worker_session person_keeper);
-    let revoked =
-      G.revoke routes (request (Some t.worker_session)) ~grant_id:person ~query:[ "keeper", person_keeper ]
+    let issue cookie = G.code routes (request cookie) ~body:operator_body |> code in
+    Alcotest.(check int) "requires a browser session" 401 (issue None);
+    Alcotest.(check int) "registration is required" 403 (issue (Some t.admin_session));
+    let owner = registered t in
+    Alcotest.(check int) "a member has no right" 403 (issue (Some t.worker_session));
+    Alcotest.(check int) "csrf is required" 403
+      (code (G.code routes (request ~csrf:false (Some t.admin_session)) ~body:operator_body));
+    Alcotest.(check int) "active" 200 (issue (Some t.admin_session));
+    ignore (Result.get_ok (Authz_slack_link.unlink t.zone ~person:t.admin_user_id owner));
+    Alcotest.(check int) "suspended" 403 (issue (Some t.admin_session)))
+;;
+
+let list_and_revoke () =
+  with_routes (fun t routes ->
+    let open Authz_types in
+    let engine_name = Result.get_ok (Engine_name.of_string operator_keeper) in
+    let owner_link = registered t in
+    let team_id = Result.get_ok (Slack_team_id.of_string "T0TEAM1") in
+    let slack_user_id = Result.get_ok (Slack_user_id.of_string "U0GUEST") in
+    let grant subject id =
+      Result.get_ok (Authz_slack_guest.grant t.zone ~author:t.admin_user_id ~engine_name ~subject
+        ~draw:(fun () -> id))
     in
-    Alcotest.(check int) ("revoked: " ^ revoked.R.body) 204 (code revoked);
-    Alcotest.(check (list string))
-      "the channel stays"
-      [ channel_entry channel "C0GENERAL" ]
-      (listed routes t.worker_session person_keeper);
-    Alcotest.(check int)
-      "revoked again"
-      404
-      (code (G.revoke routes (request (Some t.worker_session)) ~grant_id:person ~query:[ "keeper", person_keeper ]));
-    let again = granted routes t.worker_session (person_body ()) in
-    Alcotest.(check bool) "granted again under a new id" false (String.equal again person))
-;;
-
-let an_admin_grants_on_an_operator_keeper () =
-  with_routes (fun t routes ->
-    let channel = granted routes t.admin_session (channel_body ~keeper:operator_keeper ()) in
-    Alcotest.(check (list string))
-      "the grants of the Operator Keeper"
-      [ channel_entry channel "C0GENERAL" ]
-      (listed routes t.admin_session operator_keeper);
-    Alcotest.(check int)
-      "revoked by the Admin"
-      204
-      (code (G.revoke routes (request (Some t.admin_session)) ~grant_id:channel ~query:[ "keeper", operator_keeper ])))
-;;
-
-(* A Keeper the person may not change is a 403, whether it is there or not,
-   and nothing is written. *)
-let a_keeper_the_person_may_not_change_is_refused () =
-  with_routes (fun t routes ->
-    let operator_grant = granted routes t.admin_session (person_body ~keeper:operator_keeper ()) in
-    let log = read_file t.log_path in
-    let cases =
-      [ "an Admin grants on another person's Keeper", G.grant routes (request (Some t.admin_session)) ~body:(person_body ())
-      ; ( "a member grants on an Operator Keeper"
-        , G.grant routes (request (Some t.worker_session)) ~body:(person_body ~keeper:operator_keeper ()) )
-      ; ( "a Player grants on an Operator Keeper"
-        , G.grant routes (request (Some t.player_session)) ~body:(person_body ~keeper:operator_keeper ()) )
-      ; ( "a Keeper nobody made"
-        , G.grant routes (request (Some t.admin_session)) ~body:(person_body ~keeper:"nowhere" ()) )
-      ; ( "an Admin lists another person's Keeper"
-        , G.list routes (read (Some t.admin_session)) ~query:[ "keeper", person_keeper ] )
-      ; ( "a member lists an Operator Keeper"
-        , G.list routes (read (Some t.worker_session)) ~query:[ "keeper", operator_keeper ] )
-      ; ( "a member revokes on an Operator Keeper"
-        , G.revoke
-            routes
-            (request (Some t.worker_session))
-            ~grant_id:operator_grant ~query:[ "keeper", operator_keeper ] )
-      ]
+    ignore (grant (Person { team_id; slack_user_id }) "direct");
+    let id = grant (By_code { team_id; slack_user_id; owner_link }) "invited" in
+    let query = [ "keeper", operator_keeper ] in
+    let grants () =
+      let answer = G.list routes (read (Some t.admin_session)) ~query in
+      let open Yojson.Safe.Util in
+      Yojson.Safe.from_string answer.R.body |> member "grants" |> to_list
+      |> List.map (fun row -> member "grant_id" row |> to_string)
     in
-    List.iter (fun (name, answer) -> Alcotest.(check int) (name ^ ": " ^ answer.R.body) 403 (code answer)) cases;
-    Alcotest.(check bool) "the log is as it was" true (String.equal log (read_file t.log_path)))
-;;
-
-let a_guest_granted_twice_is_a_conflict () =
-  with_routes (fun t routes ->
-    let (_ : string) = granted routes t.worker_session (person_body ()) in
-    let again = G.grant routes (request (Some t.worker_session)) ~body:(person_body ()) in
-    Alcotest.(check int) ("the same person: " ^ again.R.body) 409 (code again);
-    let other = granted routes t.worker_session (person_body ~user:"U0OTHER1" ()) in
-    Alcotest.(check bool) "another person is granted" true (String.length other > 0))
-;;
-
-(* A grant of another Keeper is answered as one that is not there. *)
-let a_grant_of_another_keeper_is_not_found () =
-  with_routes (fun t routes ->
-    let operator_grant = granted routes t.admin_session (person_body ~keeper:operator_keeper ()) in
-    let (_ : string) = granted routes t.admin_session (person_body ~keeper:operator_keeper ~user:"U0OTHER1" ()) in
-    let worker_grant = granted routes t.worker_session (person_body ()) in
-    List.iter
-      (fun (name, grant_id) ->
-        let answer =
-          G.revoke routes (request (Some t.worker_session)) ~grant_id ~query:[ "keeper", person_keeper ]
-        in
-        Alcotest.(check int) (name ^ ": " ^ answer.R.body) 404 (code answer))
-      [ "a grant of the Operator Keeper", operator_grant; "a grant never made", "guest-never" ];
-    Alcotest.(check int)
-      "an Admin names their Keeper and the member's grant"
-      404
-      (code
-         (G.revoke
-            routes
-            (request (Some t.admin_session))
-            ~grant_id:worker_grant ~query:[ "keeper", operator_keeper ]));
-    Alcotest.(check int)
-      "both grants stay"
-      2
-      (List.length (listed routes t.admin_session operator_keeper)))
-;;
-
-(* A revocation whose record cannot be appended: the log is read-only while
-   the zone writes it. The next start holds the block of the grant (design
-   8.3), which stays live and is listed as pending, so its owner sees it and
-   revokes it again from the list, which closes the block. *)
-let a_held_grant_is_listed_as_pending () =
-  if Unix.geteuid () = 0 then Alcotest.skip ();
-  with_routes (fun t routes ->
-    let person = granted routes t.worker_session (person_body ()) in
-    let channel = granted routes t.worker_session (channel_body ()) in
-    Unix.chmod t.log_path 0o400;
-    let blocked =
-      Fun.protect
-        ~finally:(fun () -> Unix.chmod t.log_path 0o600)
-        (fun () ->
-          G.revoke routes (request (Some t.worker_session)) ~grant_id:person ~query:[ "keeper", person_keeper ])
+    let revoke session =
+      G.revoke routes (request (Some session)) ~grant_id:(Slack_guest_grant_id.to_string id) ~query |> code
     in
-    Alcotest.(check int) ("the blocked revocation: " ^ blocked.R.body) 503 (code blocked);
-    let zone =
-      match
-        Authz_zone.open_at_start
-          ~changes:None
-          ~now_ms:t.now_ms
-          ~log_path:t.log_path
-          ~store_path:t.store_path
-      with
-      | Ok zone -> zone
-      | Error error -> Alcotest.failf "zone not reopened: %s" (Authz_zone.open_error_to_string error)
-    in
-    let routes = Server_login_http.slack_guest_routes { t.login_routes with R.zone } in
-    Alcotest.(check (list string))
-      "the held grant is marked"
-      (in_id_order
-         [ person, person_entry ~pending:true person "U0GUEST1"; channel, channel_entry channel "C0GENERAL" ])
-      (listed routes t.worker_session person_keeper);
-    let again =
-      G.revoke routes (request (Some t.worker_session)) ~grant_id:person ~query:[ "keeper", person_keeper ]
-    in
-    Alcotest.(check int) ("revoked again: " ^ again.R.body) 204 (code again);
-    Alcotest.(check (list string))
-      "the block is closed"
-      [ channel_entry channel "C0GENERAL" ]
-      (listed routes t.worker_session person_keeper))
-;;
-
-let refused_requests_write_nothing () =
-  with_routes (fun t routes ->
-    let log = read_file t.log_path in
-    let status name expected answer = Alcotest.(check int) (name ^ ": " ^ answer.R.body) expected (code answer) in
-    status "a grant with no session" 401 (G.grant routes (request None) ~body:(person_body ()));
-    status "a list with no session" 401 (G.list routes (read None) ~query:[ "keeper", person_keeper ]);
-    status
-      "a revocation with no session"
-      401
-      (G.revoke routes (request None) ~grant_id:"guest-1" ~query:[ "keeper", person_keeper ]);
-    status
-      "a grant without the CSRF token"
-      403
-      (G.grant routes (request ~csrf:false (Some t.worker_session)) ~body:(person_body ()));
-    List.iter
-      (fun body -> status body 400 (G.grant routes (request (Some t.worker_session)) ~body))
-      [ "not json"
-      ; "{}"
-      ; {|{"keeper":"worker-keeper","kind":"person","team_id":"T0TEAM1"}|}
-      ; {|{"kind":"person","keeper":"worker-keeper","team_id":"T0TEAM1","slack_user_id":"U0GUEST1"}|}
-      ; {|{"keeper":"worker-keeper","kind":"person","team_id":"T0TEAM1","channel_id":"C0GENERAL"}|}
-      ; {|{"keeper":"worker-keeper","kind":"channel","team_id":"T0TEAM1","slack_user_id":"U0GUEST1"}|}
-      ; {|{"keeper":"worker-keeper","kind":"group","team_id":"T0TEAM1","slack_user_id":"U0GUEST1"}|}
-      ; {|{"keeper":"worker-keeper","kind":"person","team_id":"t0team1","slack_user_id":"U0GUEST1"}|}
-      ; {|{"keeper":"worker-keeper","kind":"channel","team_id":"T0TEAM1","channel_id":"#general"}|}
-      ; {|{"keeper":"","kind":"person","team_id":"T0TEAM1","slack_user_id":"U0GUEST1"}|}
-      ; {|{"keeper":"worker-keeper","kind":"person","team_id":"T0TEAM1","slack_user_id":1}|}
-      ; {|{"keeper":"worker-keeper","kind":"person","team_id":"T0TEAM1","slack_user_id":"U0GUEST1","extra":"x"}|}
-      ];
-    List.iter
-      (fun (name, grant_id, query) ->
-        status name 400 (G.revoke routes (request (Some t.worker_session)) ~grant_id ~query))
-      [ "no grant id", "", [ "keeper", person_keeper ]
-      ; "a grant id with a slash", "guest-1/more", [ "keeper", person_keeper ]
-      ; "a grant id that is a path segment", "..", [ "keeper", person_keeper ]
-      ; "no query", "guest-1", []
-      ; "an empty Keeper", "guest-1", [ "keeper", "" ]
-      ; "another parameter", "guest-1", [ "keeper", person_keeper; "grant_id", "guest-2" ]
-      ];
-    List.iter
-      (fun (name, query) -> status name 400 (G.list routes (read (Some t.worker_session)) ~query))
-      [ "no query", []
-      ; "two Keepers", [ "keeper", person_keeper; "keeper", person_keeper ]
-      ; "another parameter", [ "keeper", person_keeper; "page", "2" ]
-      ; "an empty Keeper", [ "keeper", "" ]
-      ];
-    Alcotest.(check bool) "the log is as it was" true (String.equal log (read_file t.log_path));
-    Alcotest.(check (list string)) "no grant" [] (listed routes t.worker_session person_keeper))
+    Alcotest.(check (list string)) "only the invitation" [ "invited" ] (grants ());
+    Alcotest.(check int) "other user" 403 (revoke t.worker_session);
+    Alcotest.(check int) "owner" 204 (revoke t.admin_session);
+    Alcotest.(check (list string)) "revoked" [] (grants ());
+    Alcotest.(check int) "already revoked" 404 (revoke t.admin_session))
 ;;
 
 let method_name = function
@@ -315,6 +97,7 @@ let method_name = function
    that person as the author of the grant. *)
 let a_person_who_may_change_the_keeper_takes_a_code () =
   with_routes (fun t routes ->
+    ignore (registered t);
     let taken cookie body = G.code routes (request (Some cookie)) ~body in
     let keeper_body keeper = Printf.sprintf {|{"keeper":%S}|} keeper in
     let answer = taken t.admin_session (keeper_body operator_keeper) in
@@ -337,7 +120,7 @@ let a_person_who_may_change_the_keeper_takes_a_code () =
       "the Admin's code of the Keeper"
       (Some (Authz_types.User_id.to_string t.admin_user_id))
       (Option.map
-         Authz_types.User_id.to_string
+         (fun (id, _) -> Authz_types.User_id.to_string id)
          (Slack_guest_codes.redeem routes.G.codes ~now:(routes.G.login.R.now ()) ~engine_name guest_code));
     List.iter
       (fun (label, cookie, body, status) ->
@@ -349,7 +132,7 @@ let a_person_who_may_change_the_keeper_takes_a_code () =
       ])
 ;;
 
-(* The server registers the list, the grant and the revocation on one path
+(* The server registers the list and the revocation on one path
    and the guest code on another, each behind the browser session. *)
 let the_route_table () =
   with_routes (fun (_ : F.t) routes ->
@@ -357,11 +140,11 @@ let the_route_table () =
     let entries = Http.Router.routes router in
     Alcotest.(check (list string))
       "the paths"
-      [ G.code_path; G.path; G.path; G.entry_prefix ]
+      [ G.code_path; G.path; G.entry_prefix ]
       (List.sort String.compare (List.map (fun route -> route.Http.Router.path) entries));
     Alcotest.(check (list string))
       "the methods"
-      [ "DELETE"; "GET"; "POST"; "POST" ]
+      [ "DELETE"; "GET"; "POST" ]
       (List.sort
          String.compare
          (List.concat_map
@@ -376,71 +159,12 @@ let the_route_table () =
       entries)
 ;;
 
-(* The list says where the Keeper meets Slack, so the card picks a channel
-   by name. It asks only for a Keeper the person may change. *)
-let the_list_carries_the_reach_of_the_keeper () =
-  with_routes (fun t routes ->
-    let asked = ref [] in
-    let reached =
-      G.Reached
-        { team_id = parsed Authz_types.Slack_team_id.of_string "T0TEAM1"
-        ; channels =
-            [ parsed Authz_types.Slack_channel_id.of_string "C0DEV", "dev"
-            ; parsed Authz_types.Slack_channel_id.of_string "C0RANDOM", "random"
-            ]
-        }
-    in
-    let answering reach =
-      { routes with
-        G.reach =
-          (fun engine_name ->
-            asked := Authz_types.Engine_name.to_string engine_name :: !asked;
-            reach)
-      }
-    in
-    Alcotest.(check string)
-      "reached"
-      {|{"state":"reached","team_id":"T0TEAM1","channels":[{"channel_id":"C0DEV","name":"dev"},{"channel_id":"C0RANDOM","name":"random"}]}|}
-      (listed_reach (answering reached) t.worker_session person_keeper);
-    Alcotest.(check (list string)) "asked for the listed Keeper" [ person_keeper ] !asked;
-    Alcotest.(check string)
-      "not reached"
-      {|{"state":"not_reached"}|}
-      (listed_reach (answering G.Not_reached) t.worker_session person_keeper);
-    Alcotest.(check string)
-      "unreadable, with no reason that names a path of the server"
-      {|{"state":"unreadable"}|}
-      (listed_reach (answering G.Unreadable) t.worker_session person_keeper);
-    asked := [];
-    let refused =
-      G.list (answering reached) (read (Some t.admin_session)) ~query:[ "keeper", person_keeper ]
-    in
-    Alcotest.(check int) ("refused: " ^ refused.R.body) 403 (code refused);
-    Alcotest.(check (list string)) "not asked for a Keeper the person may not change" [] !asked)
-;;
-
 let () =
-  Alcotest.run
-    "slack_guest_routes"
-    [ ( "grants"
-      , [ Alcotest.test_case "the owner grants, lists and revokes" `Quick the_owner_grants_lists_and_revokes
-        ; Alcotest.test_case "an Admin on an Operator Keeper" `Quick an_admin_grants_on_an_operator_keeper
-        ; Alcotest.test_case "a guest granted twice" `Quick a_guest_granted_twice_is_a_conflict
-        ; Alcotest.test_case "a held grant is listed" `Quick a_held_grant_is_listed_as_pending
-        ; Alcotest.test_case "the list carries the reach" `Quick the_list_carries_the_reach_of_the_keeper
-        ] )
-    ; ( "refused"
-      , [ Alcotest.test_case
-            "a Keeper the person may not change"
-            `Quick
-            a_keeper_the_person_may_not_change_is_refused
-        ; Alcotest.test_case "a grant of another Keeper" `Quick a_grant_of_another_keeper_is_not_found
-        ; Alcotest.test_case "refused requests write nothing" `Quick refused_requests_write_nothing
-        ] )
-    ; ( "codes"
-      , [ Alcotest.test_case "a person who may change the Keeper takes a code" `Quick
-            a_person_who_may_change_the_keeper_takes_a_code
-        ] )
-    ; "server", [ Alcotest.test_case "the route table" `Quick the_route_table ]
-    ]
+  Alcotest.run "slack_guest_routes"
+    [ "guest invitations",
+      [ Alcotest.test_case "owner and session" `Quick only_the_registered_owner_issues_codes
+      ; Alcotest.test_case "list and revoke" `Quick list_and_revoke
+      ; Alcotest.test_case "code scope" `Quick a_person_who_may_change_the_keeper_takes_a_code
+      ; Alcotest.test_case "no direct grant endpoint" `Quick the_route_table
+      ] ]
 ;;

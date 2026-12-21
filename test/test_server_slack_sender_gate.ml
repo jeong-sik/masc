@@ -214,8 +214,7 @@ let approval_click ?(channel_id = Rig.channel) ?(keeper_name = Rig.keeper) ~user
 let refusal_notices =
   List.map Gate.approval_refusal_notice
     [ A.Not_an_operator_keeper; A.No_clicking_user; A.Presser_not_allowed "any"
-    ; A.No_user_only_operator; A.Blank_user_only_operator
-    ; A.Not_the_user_only_operator { clicking = "U0A"; operator_id = "U0B" } ]
+    ]
 ;;
 
 let a_presser_is_judged_by_their_link () =

@@ -221,6 +221,7 @@ module Slack_link : sig
   type return_to =
     | Page  (** The server page of Slack links. *)
     | Dashboard  (** The Slack tab of the dashboard's Account workspace. *)
+    | Keeper of Authz_types.Engine_name.t  (** Register this Keeper's owner. *)
 
   type taken =
     { nonce : string  (** The nonce the ID token must carry. *)

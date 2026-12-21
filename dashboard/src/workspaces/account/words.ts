@@ -223,7 +223,7 @@ export function authorWords(author: ChangeAuthor): AuthorWords {
 /** The words of Account → Slack. Statements end in 「~니다」 and requests in 「~세요」. */
 export const SLACK_LINK_WORDS = Object.freeze({
   title: 'Slack 계정',
-  lead: 'Slack 계정을 내 계정에 연결하면, Slack에서 Keeper에게 말을 걸 때 내 계정으로 답합니다.',
+  lead: '내 Slack 계정을 연결합니다. 주인 인증은 해당 Keeper의 설정에서 진행하세요.',
   connect: 'Slack 연결',
   connecting: 'Slack으로 가는 중…',
   reload: '새로 읽기',

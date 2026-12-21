@@ -127,6 +127,7 @@ let error_name : E.error -> string = function
   | E.Invalid_link_id error -> "invalid link id: " ^ id_error_name error
   | E.Invalid_user_id error -> "invalid user id: " ^ id_error_name error
   | E.Invalid_team_id error -> "invalid team id: " ^ id_error_name error
+  | E.Invalid_keeper error -> "invalid keeper: " ^ id_error_name error
   | E.Invalid_slack_user_id error -> "invalid slack user id: " ^ id_error_name error
 ;;
 

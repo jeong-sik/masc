@@ -76,7 +76,7 @@ let list t request =
 
 (* ---- the start ---- *)
 
-let start_shape = {|the body is not {} with an optional "return": "dashboard"|}
+let start_shape = {|expected {}, {"return":"dashboard"} or {"keeper":"<name>"}|}
 
 (* The screen to return to, named once at most. A return that is not the
    dashboard is refused, not read as the page: a client that names a screen
@@ -85,6 +85,10 @@ let start_request body =
   match Yojson.Safe.from_string body with
   | exception Yojson.Json_error (_ : string) -> Error "the body is not JSON"
   | `Assoc [] -> Ok T.Slack_link.Page
+  | `Assoc [ "keeper", `String keeper ] ->
+    Authz_types.Engine_name.of_string keeper
+    |> Result.map (fun engine -> T.Slack_link.Keeper engine)
+    |> Result.map_error (fun (_ : Authz_id.error) -> start_shape)
   | `Assoc [ (name, `String label) ] when String.equal name return_member ->
     if String.equal label dashboard_return
     then Ok T.Slack_link.Dashboard
@@ -97,12 +101,15 @@ let start t request ~body =
   match t.slack with
   | None -> json_failure Failure.Not_configured
   | Some { client; cache = _ } ->
-    (match R.acting t.login request with
+    (match R.acting_reading t.login request with
      | Error answer -> answer
-     | Ok ((_ : Bs.Cookie.t), { Bs.user_id; session_id; expires_at_ms = _ }) ->
+     | Ok ({ Bs.user_id; session_id; expires_at_ms = _ }, state) ->
        (match start_request body with
         | Error text -> refused R.Bad_request_400 text
-        | Ok return_to ->
+        | Ok (T.Slack_link.Keeper engine)
+          when not (S.slack_manager state user_id engine) ->
+          json_failure Failure.Not_allowed
+        | Ok ((T.Slack_link.Page | T.Slack_link.Dashboard | T.Slack_link.Keeper _) as return_to) ->
           (match
              Flow.start
                t.login.R.transactions

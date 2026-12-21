@@ -143,7 +143,11 @@ let link
      judged again here: one that ended meanwhile writes no link. *)
   let* () = still_bound zone ~now_ms:(ms_of (now ())) taken ~browser in
   let* (_ : Authz_types.Slack_link_id.t) =
-    Authz_slack_link.link zone ~person:taken.person ~draw (Slack_account.of_id_token identity)
+    (match taken.return_to with
+     | Transaction.Slack_link.Keeper engine_name ->
+       Authz_slack_link.register_owner zone ~person:taken.person ~engine_name ~draw identity
+     | Transaction.Slack_link.Page | Transaction.Slack_link.Dashboard ->
+       Authz_slack_link.link zone ~person:taken.person ~draw (Slack_account.of_id_token identity))
     |> Result.map_error (fun error -> Link_refused error)
   in
   Ok ()

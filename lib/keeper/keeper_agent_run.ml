@@ -478,7 +478,7 @@ let person_of_slack_route ~keeper_name
       | Slack_sender_access.Not_linked
       | Slack_sender_access.Linked_not_allowed (_ : Slack_sender_access.refusal)
       | Slack_sender_access.Guest_refused { linked = _; refusal = _ }
-      | Slack_sender_access.Links_not_in_force )
+      | Slack_sender_access.Test_operator )
   | None -> refused_turn Authz_decision.Invocation_not_allowed
 ;;
 
@@ -497,7 +497,13 @@ let resolve_turn_walk_owner
        Error
          (Keeper_turn_driver.account_refused
             (Runtime_account_access.No_operator_keeper keeper_name))
-     | None -> Ok (Keeper_turn_driver.Fleet_keeper_turn { keeper_name }))
+     | None ->
+       let fleet = Keeper_turn_driver.Fleet_keeper_turn { keeper_name } in
+       (match continuation_channel with
+        | Some (Keeper_continuation_channel.Slack _) ->
+          Result.map (fun _ -> fleet) (person_of_slack_route ~keeper_name continuation_channel)
+        | Some (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _)
+        | None -> Ok fleet))
   | Runtime_account_access.Owner_disabled _ ->
     Error
       (Keeper_turn_driver.account_refused

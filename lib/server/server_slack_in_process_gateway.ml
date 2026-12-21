@@ -1135,16 +1135,10 @@ let tool_approval_late_outcome_label = function
    2. The clicked [(keeper_name, approval_id, channel_id, message_ts)] must
       match an active or recently timed-out prompt MASC actually posted into
       Slack (blocks forged button payloads and arbitrary message overwrites).
-   3. Clicking [user_id] must pass {!Slack_tool_approval.authorize_actor}:
-      an Operator Keeper ([operator_keeper_authorized = true], blocking
-      Person Keepers), AND a [presser] whose Slack link names a masc person
-      who may change the Keeper, or, where links are not in force (a test
-      with operator access), an explicitly configured [User_only] Slack
-      operator. Other Slack users
-      can never self-approve held tool calls; they receive an ephemeral
-      refusal while any shared prompt remains untouched. *)
+   3. Only the registered owner of an Operator Keeper may settle the
+      exact prompt. Message triggers never grant this authority. *)
 let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir
-    ~approval_registry ~approval_late_store ~trigger_policy ~presser
+    ~approval_registry ~approval_late_store ~presser
     ~operator_keeper_authorized ~edit_message ~post_ephemeral ~channel_id
     ~message_ts ~thread_ts ~user_id ~keeper_name ~approval_id ~decision =
   Slack_observability.record_gateway_event ~route:Slack_observability.Control
@@ -1173,11 +1167,6 @@ let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir
           "Slack tool approval ephemeral notice failed keeper=%s approval_id=%s channel=%s: %s"
           keeper_name approval_id channel_id detail)
   in
-  let only_user_id =
-    match trigger_policy with
-    | Gw.User_only id -> Some id
-    | Gw.Mention_only | Gw.Mention_or_thread | Gw.All -> None
-  in
   let expired_notice = "이미 처리되었거나 만료된 도구 승인 요청입니다." in
   let now = Eio.Time.now clock in
   if not (String.equal app.keeper_name keeper_name) then begin
@@ -1195,7 +1184,7 @@ let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir
          keeper_name approval_id channel_id;
        let notice =
          match
-           Slack_tool_approval.authorize_actor ~presser ~only_user_id
+           Slack_tool_approval.authorize_actor ~presser
              ~operator_keeper_authorized ~clicking_user_id:user_id
          with
          | Slack_tool_approval.Unauthorized refusal ->
@@ -1233,7 +1222,7 @@ let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir
            | None -> prompt.thread_ts
          in
          match
-           Slack_tool_approval.authorize_actor ~presser ~only_user_id
+           Slack_tool_approval.authorize_actor ~presser
              ~operator_keeper_authorized ~clicking_user_id:user_id
          with
          | Slack_tool_approval.Unauthorized refusal ->
@@ -1823,7 +1812,7 @@ let with_sender_team ~clock ?user_directory (ev : Gw.slack_event) =
 let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_user_id
     ~context_cache ?set_suggested_prompts
     ?approval_registry ?approval_late_store
-    ?approval_trigger_policy ?approval_operator_keeper_authorized
+    ?approval_operator_keeper_authorized
     ?edit_message ?post_ephemeral ?reaction_reads ingress
     ~dispatch_for_delivery ~clock ~base_dir (ev : Gw.slack_event) =
   let post_ephemeral =
@@ -1962,11 +1951,6 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
       | Some store -> store
       | None -> Keeper_late_approval.shared ()
     in
-    let trigger_policy =
-      match approval_trigger_policy with
-      | Some policy -> policy
-      | None -> current_trigger_policy ()
-    in
     let edit_message =
       match edit_message with
       | Some fn -> fn
@@ -1981,7 +1965,7 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
       | None -> operator_keeper
     in
     handle_tool_approval_action ~app ~ingress ~clock ~base_dir
-      ~approval_registry ~approval_late_store ~trigger_policy ~presser
+      ~approval_registry ~approval_late_store ~presser
       ~operator_keeper_authorized ~edit_message ~post_ephemeral ~channel_id
       ~message_ts ~thread_ts ~user_id ~keeper_name:payload_keeper ~approval_id ~decision
   | Gw.App_home_opened { channel_id; user_id; tab; context_entities; team_id = event_team_id } ->
@@ -2238,7 +2222,7 @@ let submit_thread_message ~(app : gateway_app) ?deliver ?team_id ?user_directory
       | Slack_sender_access.Not_linked
       | Slack_sender_access.Linked_not_allowed (_ : Slack_sender_access.refusal)
       | Slack_sender_access.Guest_refused { linked = _; refusal = _ }
-      | Slack_sender_access.Links_not_in_force
+      | Slack_sender_access.Test_operator
       | Slack_sender_access.Zone_uncertain (_ : Authz_zone.uncertain)
       | Slack_sender_access.No_access_environment -> ambient ()
     in

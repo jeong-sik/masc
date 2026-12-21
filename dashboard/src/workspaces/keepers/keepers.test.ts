@@ -4076,7 +4076,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (isScheduledAutomationPageRead(url)) return json({ data: gqlScheduledAutomationPageData([]) })
       if (url.endsWith('/webhooks')) return json({ keeper: 'code-reviewer-sister', complete: true, connections: [] })
       if (url.includes('/graphql')) return json({ data: { gateConnectors: [] } })
-      if (url.includes('/auth/keepers/slack-guests')) return json({ grants: [], reach: { state: 'not_reached' } })
+      if (url.includes('/auth/keepers/slack-guests')) return json({ grants: [], owner: { state: 'unregistered' } })
       return json({ entries: [], turns: [] })
     })
     vi.stubGlobal('fetch', mockFetch)

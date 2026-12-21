@@ -44,6 +44,7 @@ import {
   type GraphqlDocument,
 } from './graphql-request'
 import { apiGet, apiMutate, type ApiError } from './transport'
+import { isUnknownDocumentAnswer, reloadOnceForUnknownDocument } from './unknown-document'
 
 export class RelayTransportError extends Error {
   readonly apiError: ApiError
@@ -225,6 +226,9 @@ function executeGraphqlOperation(
       (result) => {
         if (!active) return
         if (!result.ok) {
+          if (result.error.status === 400 && isUnknownDocumentAnswer(result.error.body)) {
+            reloadOnceForUnknownDocument()
+          }
           const gqlMsg = firstGraphqlErrorMessage(result.error.body)
           const enriched: ApiError =
             gqlMsg !== null && result.error.status === 400

@@ -40,6 +40,8 @@ import {
 import type { WizardPatchActionOutcome, WizardPatchActionTarget, WizardPatchTarget, WizardWireOutcome } from './patchbay-trigger-wizard'
 import { addonSettingsPath, entityPath, ROUTE, type PatchbayPractice, type PatchbayTriggersRequest } from '../../routes/paths'
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useId,
@@ -336,6 +338,11 @@ export interface PatchbayRackProps {
 }
 
 type PortTone = 'orange' | 'blue' | 'ochre' | 'green'
+
+// The Keepers page's dialog. A workspace starts with no Keeper and setup ends here, so the shelf makes the first one.
+const LazyCreateKeeperModal = lazy(async () => ({
+  default: (await import('../keepers/create-keeper-modal')).CreateKeeperModal,
+}))
 
 /** The key of a group member's status card. */
 const memberCardKey = (groupId: string, name: string) => `${groupId}:${name}`
@@ -862,6 +869,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const [groupForm, setGroupForm] = useState<GroupForm | null>(null)
   // The id of the patch whose new-walk form is open. Opening a stored patch, going back to 보기 and Esc close it.
   const [walkFormFor, setWalkFormFor] = useState<string | null>(null)
+  const [keeperCreateOpen, setKeeperCreateOpen] = useState(false)
   const walkFormOpen = draft !== null && walkFormFor === draft.id
   // The walk laws the last save was refused for, with the draft that was sent. They are about that draft
   // only: once it is edited or another patch is opened, no strip shows them.
@@ -3508,6 +3516,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
     && draft !== null && !viewing && !startingWalk
   const shelfGroups = onShelf(rackMode, shelfScope, groups, (g) => moduleAddrKey({ kind: 'group', id: g.id }))
   const shelfKeepers = onShelf(rackMode, shelfScope, directKeepers, (k) => keeperKey(k.name))
+  // With no Keeper anywhere the rack reads one (a declaration, a group, a cable, the roster), the 개인 Keeper card
+  // is not drawn, and the shelf offers a place to make the first one. A snapshot not read yet names no Keeper, so
+  // the place waits for it. Making a Keeper writes the workspace's configuration: an operator who administers it.
+  const firstKeeperSlot = props.isAdmin && !viewing && !handoffOnly
+    && (category === 'all' || category === 'groups')
+    && snapshot !== null && !loading && directKeepers.length === 0
   const unusedCard = (keys: readonly string[]) => (unusedOnShelf(rackMode, shelfScope, keys) ? 'true' : 'false')
   const domainOnShelf = showDomain && (shelfSources.length > 0 || shelfGoalSources.length > 0)
   // In 편집 the tools card stays when no tool matches the search, to say so.
@@ -6667,12 +6681,30 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
         <div className="pb-shelf pb-shelf--bot" data-pb-shelf-scroll="bot" aria-label="그룹 · Keeper">
           <${ShelfMoreCue} edge="start" />
-          ${((showGroups && shelfGroups.length > 0) || (showPlugins && shelfBotAddons.length > 0) || renderKeepers) && html`
+          ${((showGroups && shelfGroups.length > 0) || (showPlugins && shelfBotAddons.length > 0) || renderKeepers
+            || firstKeeperSlot) && html`
             <div className="pb-zone pb-zone--bot pb-zone--voices" data-testid="pb-zone-voices">
               <div className="pb-zone-cards">
                 ${showGroups && shelfGroups.map(renderGroupStrip)}
                 ${showPlugins && shelfBotAddons.map((a) => renderUnifiedAddonStrip(a, 'bot'))}
                 ${renderKeepers && renderKeepersStrip()}
+                ${firstKeeperSlot && html`
+                  <div className="pb-strip-card pb-strip-card--bot pb-strip-card--empty" data-testid="pb-keeper-blank">
+                    <div className="pb-strip-body" data-pb-zone="bot-voice">
+                      <span className="pb-kicker">개인 Keeper</span>
+                      <h2 className="pb-strip-title">비어 있음</h2>
+                      <p className="pb-strip-sub">만든 Keeper가 여기 놓이고, 케이블로 일을 받습니다</p>
+                      <button
+                        type="button"
+                        className="pb-btn pb-btn--sm"
+                        data-testid="pb-keeper-blank-create"
+                        onClick=${() => setKeeperCreateOpen(true)}
+                      >
+                        + Keeper 만들기
+                      </button>
+                    </div>
+                  </div>
+                `}
               </div>
               <div className="pb-zone-head pb-zone-head--bot">
                 <span>그룹 · Keeper</span>
@@ -6706,6 +6738,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
           onHoverCable=${setHoveredCableId}
         />
       </div>
+      `}
+      ${keeperCreateOpen && html`
+        <${Suspense} fallback=${null}>
+          <${LazyCreateKeeperModal}
+            onClose=${() => setKeeperCreateOpen(false)}
+            onCreated=${() => setKeeperCreateOpen(false)}
+          />
+        <//>
       `}
       <${ModuleSummaryLayer}
         shown=${moduleSummary.shown}

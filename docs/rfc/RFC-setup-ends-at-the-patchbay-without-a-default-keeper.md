@@ -197,6 +197,13 @@ type page = Home | Patchbay
 모르는 값이면 링크 페이지를 그리지 않고 400으로 답한다.
 임의 경로를 받지 않으므로 로그인 뒤 바깥 주소로 보내는 길이 생기지 않는다.
 
+패치베이는 Keeper가 하나도 없을 때 「그룹 · Keeper」 선반에 빈 칸을 그린다.
+빈 칸의 「+ Keeper 만들기」는 Keepers 화면과 같은 만들기 창을 연다.
+칸은 패치베이가 Keeper 선언을 읽은 뒤에만 그린다.
+읽기 전에 그리면 Keeper가 있는 작업 공간에서도 잠깐 비었다고 말하기 때문이다.
+만들기는 작업 공간 설정을 쓰므로, 관리 권한이 있는 운영자에게만 칸이 보인다.
+만들기 창은 자기 스타일을 직접 불러온다. Keepers 화면을 열기 전에는 그 스타일이 아직 없다.
+
 브라우저를 열 수 없는 곳에서는 지금처럼 링크만 출력한다.
 SSH로 들어간 Linux에서는 링크가 서버 컴퓨터의 브라우저에서만 열린다(1.4).
 setup은 이때 포트 전달 명령 한 줄을 같이 출력한다.
@@ -298,10 +305,14 @@ doctor의 샌드박스 확인은 imp 파일 대신 이 컴퓨터의 백엔드를
    - 마법사: `ONBOARDING_OPENINGS`에 새 값, 질문 없는 확인 길, 목소리와 도구 단계 삭제, 질문 문구.
    → 확인: `test_setup_cli.py`, `test_runtime_setup_batch`, `test_onboarding_status`,
      `test_onboarding_journey.py`, `test_install_runtime_setup.py`.
-4. `config/keepers-default/imp.toml`과 심는 길 삭제, smoke와 릴리스 단계.
+4. 패치베이의 빈 Keeper 칸(2.5).
+   imp가 없으면 첫 Keeper를 패치베이에서 만들어야 하므로 5단계보다 먼저 병합한다.
+   → 확인: `patchbay.test.ts`의 빈 작업 공간 시험.
+5. `config/keepers-default/imp.toml`과 심는 길 삭제, smoke와 릴리스 단계.
    3단계가 setup의 imp.toml 읽기(`bin/masc_cli_setup.ml:400`)를 먼저 지운다.
-   → 확인: `release-build.yml`의 바뀐 단계를 가지에서 돌린다.
-5. 문서와 README.
+   → 확인: 바뀐 릴리스 단계와 `install-smoke.sh`는 `release-candidate.yml`에서만 돈다.
+   그 workflow는 `release/v*` 가지와 버전 태그에서만 돌므로, 다음 릴리스 후보에서 처음 확인한다.
+6. 문서와 README.
 
 ## 6. 열린 질문
 

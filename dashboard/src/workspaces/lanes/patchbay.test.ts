@@ -10072,3 +10072,64 @@ function parseCanonicalExamplePatchToml(id: string, raw: string): PatchbayPatch 
     cables,
   }
 }
+
+describe('the first Keeper of an empty workspace', () => {
+  let container: HTMLDivElement
+  const notCalled = async (): Promise<never> => { throw new Error('the slot saves nothing on the rack') }
+  const emptyWorkspace = (configuredKeeperNames: readonly string[] = []): PatchbaySnapshot => ({
+    ...makeFixtureSnapshot(), groups: [], patches: [], unresolvedKeepers: [], configuredKeeperNames,
+  })
+  const transportOf = (snapshot: PatchbaySnapshot): PatchbayTransport => ({
+    loadSnapshot: vi.fn(async () => ok(snapshot)),
+    savePatch: notCalled,
+    deletePatch: notCalled,
+    saveGroup: notCalled,
+    deleteGroup: notCalled,
+  })
+  const mount = async (snapshot: PatchbaySnapshot, isAdmin: boolean) => {
+    await act(async () => {
+      render(h(PatchbayRack, { isAdmin, canWrite: true, initialSnapshot: snapshot, transport: transportOf(snapshot) }), {
+        container,
+      })
+    })
+  }
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="새 Keeper 만들기"]')
+
+  beforeEach(() => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    // The dialog asks the server for the fields it shows; the answer does not matter here.
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise<Response>(() => {}))
+  })
+
+  afterEach(() => {
+    render(null, { container })
+    container.remove()
+    vi.restoreAllMocks()
+  })
+
+  it('offers an operator a place on the shelf that opens the Keeper create dialog', async () => {
+    await mount(emptyWorkspace(), true)
+    const slot = within(container.querySelector<HTMLElement>('[data-testid="pb-zone-voices"]')!)
+      .getByTestId('pb-keeper-blank')
+    expect(slot.textContent).toContain('비어 있음')
+
+    await act(async () => { fireEvent.click(within(slot).getByTestId('pb-keeper-blank-create')) })
+    await waitFor(() => expect(dialog()).not.toBeNull())
+
+    // A click on the backdrop closes the dialog, and the place stays until a Keeper exists.
+    await act(async () => { fireEvent.click(dialog()!) })
+    expect(dialog()).toBeNull()
+    expect(container.querySelector('[data-testid="pb-keeper-blank"]')).not.toBeNull()
+  })
+
+  it('offers no place to someone who cannot administer the workspace', async () => {
+    await mount(emptyWorkspace(), false)
+    expect(container.querySelector('[data-testid="pb-keeper-blank"]')).toBeNull()
+  })
+
+  it('offers no place once the workspace declares a Keeper', async () => {
+    await mount(emptyWorkspace(['first']), true)
+    expect(container.querySelector('[data-testid="pb-keeper-blank"]')).toBeNull()
+  })
+})

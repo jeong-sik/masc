@@ -6,7 +6,7 @@
     https://docs.slack.dev/reference/block-kit/blocks/container-block/ *)
 
 type t = private
-  | Leaf of Yojson.Safe.t
+  | Leaf of { path : string; block : Yojson.Safe.t }
   | Layout of { label : string option; children : t list }
   | Container of { title : Yojson.Safe.t; subtitle : Yojson.Safe.t option; children : t list }
 
@@ -16,7 +16,8 @@ val read : Yojson.Safe.t list -> t list
 
 val message_block_count : Yojson.Safe.t list -> (int, string) result
 (** Validate the message structure before enqueue or file upload. The
-    count includes group headers and all nested blocks. Also check the
+    count includes group headers and all nested blocks. Check fallback
+    block types without counting this alternative view. Also check the
     shared text and chart budgets across blocks. Slack remains authoritative
     for each leaf's remaining fields. *)
 

@@ -65,7 +65,7 @@ import {
   type TimelineLevel,
   type WorkspaceViewProps,
 } from './types'
-import { isImeComposing } from '../../lib/keyboard'
+import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { MergedActivityPanel } from './merged-activity-panel'
 
 type LevelFilter = 'ALL' | TimelineLevel
@@ -544,6 +544,38 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
     })
   }
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isImeComposing(event)) return
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+      if (isEditableTarget(event.target)) return
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      if (filtered.length === 0) return
+
+      const currentIdx = selectedEntry ? filtered.findIndex((item) => item.id === selectedEntry.id) : -1
+      const inList = event.target instanceof Element && Boolean(event.target.closest('.vlist'))
+      if (event.code === 'KeyJ' || (!inList && event.key === 'ArrowDown')) {
+        event.preventDefault()
+        const nextItem = filtered[Math.min(filtered.length - 1, currentIdx + 1)]
+        if (nextItem) setSelectedEntry(nextItem)
+        return
+      }
+      if (event.code === 'KeyK' || (!inList && event.key === 'ArrowUp')) {
+        event.preventDefault()
+        const nextItem = filtered[currentIdx <= 0 ? 0 : currentIdx - 1]
+        if (nextItem) setSelectedEntry(nextItem)
+        return
+      }
+      if (event.key === 'Enter' && selectedEntry
+        && !(event.target instanceof Element && event.target.closest('button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'))) {
+        event.preventDefault()
+        openInspector(selectedEntry)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [filtered, selectedEntry])
+
   return html`
     <div className="v2-logs-surface" data-testid="infra-logs-tab">
       <header className="ov-head">
@@ -643,6 +675,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
 
           <input
             type="search"
+            data-shortcut-search="true"
             aria-label="로그 검색"
             placeholder="모듈 / Keeper / 메시지 검색…"
             value=${query}

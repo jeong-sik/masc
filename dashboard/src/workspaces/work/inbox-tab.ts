@@ -10,6 +10,7 @@
  */
 
 import { html } from '../../lib/html'
+import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import {
   Fragment,
   useCallback,
@@ -1474,6 +1475,43 @@ export function InboxTab(props: WorkspaceViewProps) {
     : !canDecideAdmin
       ? html`<div className="wk-notice wk-notice--info" data-testid="inbox-admin-locked" role="status">HITL 승인·거절·답변·확정 결정은 관리자 전용입니다.</div>`
       : null
+
+  useEffect(() => {
+    if (filter === 'audit') return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isImeComposing(event)) return
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+      if (isEditableTarget(event.target)) return
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      if (filteredEntries.length === 0) return
+
+      const currentIdx = selectedKey ? filteredEntries.findIndex((e) => e.key === selectedKey) : -1
+      const inList = event.target instanceof Element && Boolean(event.target.closest('.vlist'))
+      const pick = (entry: InboxEntry) => {
+        if (linkedKey) props.onNavigate(inboxItemPath(entry.kind, inboxEntryId(entry)))
+        else setSelectedKey(entry.key)
+      }
+      if (event.code === 'KeyJ' || (!inList && event.key === 'ArrowDown')) {
+        event.preventDefault()
+        const next = filteredEntries[Math.min(filteredEntries.length - 1, currentIdx + 1)]
+        if (next) pick(next)
+        return
+      }
+      if (event.code === 'KeyK' || (!inList && event.key === 'ArrowUp')) {
+        event.preventDefault()
+        const next = filteredEntries[currentIdx <= 0 ? 0 : currentIdx - 1]
+        if (next) pick(next)
+        return
+      }
+      if (event.key === 'Enter' && selectedEntry
+        && !(event.target instanceof Element && event.target.closest('button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'))) {
+        event.preventDefault()
+        pick(selectedEntry)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [filter, filteredEntries, selectedKey, selectedEntry, linkedKey, props.onNavigate])
 
   if (filter === 'audit') {
     const auditSyncPill = renderSourceSyncPill([

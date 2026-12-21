@@ -15,6 +15,7 @@ import { useLateRead } from '../../core/late-read'
 import { markViewSynced } from '../../core/observer'
 import { resourceCache, type FetchReason } from '../../core/resource-cache'
 import { html } from '../../lib/html'
+import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { routedScheduleScope, schedulesRoute, type ScheduleViewScope } from '../../routes/work-tasks-view'
 import type { WorkspaceViewProps } from '../types'
 import { ShellIcon } from '../../shell/icons'
@@ -410,6 +411,39 @@ function ScheduleLedger({ scope, link, onNavigate }: {
       `}
     </div>
   `
+
+  const scheduleRows = schedules?.state === 'available' ? schedules.rows : []
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isImeComposing(event)) return
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+      if (isEditableTarget(event.target)) return
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      if (scheduleRows.length === 0) return
+
+      const currentIdx = selectedSchedule ? scheduleRows.findIndex((s) => matches(s, selectedSchedule)) : -1
+      const inList = event.target instanceof Element && Boolean(event.target.closest('.vlist'))
+      if (event.code === 'KeyJ' || (!inList && event.key === 'ArrowDown')) {
+        event.preventDefault()
+        const next = scheduleRows[Math.min(scheduleRows.length - 1, currentIdx + 1)]
+        if (next) select({ scheduleId: next.scheduleId, scheduleInstanceId: next.scheduleInstanceId })
+        return
+      }
+      if (event.code === 'KeyK' || (!inList && event.key === 'ArrowUp')) {
+        event.preventDefault()
+        const next = scheduleRows[currentIdx <= 0 ? 0 : currentIdx - 1]
+        if (next) select({ scheduleId: next.scheduleId, scheduleInstanceId: next.scheduleInstanceId })
+        return
+      }
+      if (event.key === 'Enter' && selectedSchedule
+        && !(event.target instanceof Element && event.target.closest('button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'))) {
+        event.preventDefault()
+        select(selectedSchedule)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [scheduleRows, selectedSchedule, select])
 
   const scheduleViewRow = scheduleDetail?.request ?? selectedSchedule
   const actionsDisabled = busyAction !== null || !schedulesCurrent || !scheduleDetailCurrent || !detailInstance

@@ -6,8 +6,8 @@ import {
   BellRing, ChartColumn, Columns3, PanelsLeftBottom, PanelTopClose, PanelTopOpen, ListChecks, ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Cable, Check, ChevronDown, Clock3, FileCode2, Layers3, List, ListFilter, PanelsTopLeft, Search, Users, Webhook, Wrench, X,
 } from 'lucide-react'
 import { html } from '../../lib/html'
+import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import type { ConnectorTimelineTarget } from '../../routes/paths'
-import { isMobileViewport } from '../../shell/shell-state'
 import { changeRecovery, serviceKey, type ConnectorChanges } from './connector-change-feed'
 import { ChangeManager } from './connector-change-panel'
 import { flows, outcomes } from './connector-timeline-labels'
@@ -30,6 +30,21 @@ import './connector-timeline.css'
 import './connector-timeline-results.css'
 import './connector-timeline-message.css'
 import './connector-timeline-phone.css'
+import './connector-timeline-ux.css'
+
+function isPlainTimelineKeyCode(event: KeyboardEvent, code: string): boolean {
+  return !event.defaultPrevented
+    && !isImeComposing(event)
+    && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
+    && !isEditableTarget(event.target)
+    && !document.querySelector('[role="dialog"][aria-modal="true"]')
+    && event.code === code
+}
+
+function isInteractiveControl(target: EventTarget | null): boolean {
+  return target instanceof Element
+    && Boolean(target.closest('button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'))
+}
 
 const flowIcons = {
   in: ArrowDownLeft, out: ArrowUpRight, tool: Wrench, patch: Cable, decision: ListChecks, change: BellRing,
@@ -95,7 +110,7 @@ function timelineEntry(target?: ConnectorTimelineTarget): { filters: TimelineFil
 }
 
 const receiptOutcomes = new Set<string>(['succeeded', 'failed', 'unsettled'] satisfies TimelineOutcome[])
-const batch = 12
+const batch = 40
 
 // A call opened before its turn folded keeps the turn open, so loading more
 // rows never hides what the reader opened.
@@ -177,12 +192,22 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     const saved = preferences?.view.filters ?? empty
     return saved.recentDays ? { ...saved, ...recentRange(saved.recentDays) } : saved
   })
-  // A phone opens the feed with its filters folded, one tap from unfolding them. A link or
-  // a saved filter keeps them open, so what was picked shows.
-  const [focused, setFocused] = useState(() => !target && !hasFilters(filters) && isMobileViewport.peek())
+  // Compact 1-line header is the default on both desktop and phone unless a
+  // link, an active filter without explicit preference, or the user opened the
+  // full multi-facet bar. Explicit user toggles persist in preferences.
+  const [focused, setFocusedState] = useState(() => {
+    if (target || hasFilters(filters)) return false
+    if (preferences?.view.focused !== undefined) return preferences.view.focused
+    return true
+  })
+  const setFocused = (next: boolean) => {
+    setFocusedState(next)
+    preferences?.update({ focused: next })
+  }
   const [panel, setPanel] = useState<Panel | null>(null)
   const [needle, setNeedle] = useState('')
   const [limit, setLimit] = useState(batch)
+  const [cursorIndex, setCursorIndex] = useState(-1)
   const [expanded, toggleRow, setExpanded] = useExpandedRows()
   const toggleTurn = (group: TurnGroup) => setExpanded(prev => {
     const next = new Set(prev)
@@ -209,6 +234,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const returnToStart = () => {
     pendingScroll.current = true
     setLimit(batch)
+    setCursorIndex(-1)
   }
   useLayoutEffect(() => {
     // Keep the picker still during multi-select. Move the list once it
@@ -221,7 +247,6 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     else if (node && node.getBoundingClientRect().top < 0) node.scrollIntoView?.({ block: 'start' })
   }, [filters, panel, timeBasis, preferences?.view.webhooks, preferences?.view.patches, preferences?.view.rawTools])
   const patch = (values: TimelineFilters, { stayOnLink = false } = {}) => {
-    if (focused) setFocused(false)
     setBeforeWaiting(null)
     const updated = {
       ...filters,
@@ -379,6 +404,96 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const folded = useMemo(() => new Set(items?.flatMap(item =>
     item.kind === 'turn' && !turnOpen(expanded, item) ? item.rows.map(row => row.id) : []) ?? []), [items, expanded])
   useLayoutEffect(() => setLimit(batch), [selectionKey])
+  const remaining = matching.length - shown.length
+  const navCount = mode === 'stream' ? (items?.length ?? 0) : shown.length
+  useEffect(() => {
+    if (cursorIndex < 0) return
+    const node = start.current?.querySelector<HTMLElement>(`[data-ct-nav-index="${cursorIndex}"]`)
+    node?.scrollIntoView?.({ block: 'nearest' })
+  }, [cursorIndex, navCount])
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isImeComposing(event)) return
+      if (isEditableTarget(event.target)) return
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+
+      // Alt+ArrowUp / Alt+ArrowDown jumps between sticky day headers.
+      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+        && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+        const headers = Array.from(start.current?.querySelectorAll<HTMLElement>('.ct-day') ?? [])
+        if (headers.length === 0) return
+        event.preventDefault()
+        const pane = start.current?.closest('.ct-pane')
+        const anchorTop = pane ? pane.getBoundingClientRect().top : 0
+        const forward = event.key === 'ArrowDown'
+        const targetDay = forward
+          ? headers.find((el) => el.getBoundingClientRect().top > anchorTop + 4) ?? headers[headers.length - 1]
+          : [...headers].reverse().find((el) => el.getBoundingClientRect().top < anchorTop - 4) ?? headers[0]
+        targetDay?.scrollIntoView?.({ block: 'start' })
+        return
+      }
+
+      if (isPlainTimelineKeyCode(event, 'KeyF')) {
+        event.preventDefault()
+        setFocused(!focused)
+        close()
+        return
+      }
+
+      if (navCount === 0) return
+
+      if (isPlainTimelineKeyCode(event, 'KeyJ') || isPlainTimelineKeyCode(event, 'ArrowDown')) {
+        event.preventDefault()
+        const nextIdx = Math.min(navCount - 1, cursorIndex + 1)
+        setCursorIndex(nextIdx)
+        if (remaining > 0 && nextIdx >= navCount - 3) {
+          setLimit((n) => n + batch)
+        }
+        return
+      }
+
+      if (isPlainTimelineKeyCode(event, 'KeyK') || isPlainTimelineKeyCode(event, 'ArrowUp')) {
+        event.preventDefault()
+        setCursorIndex((prev) => (prev <= 0 ? 0 : prev - 1))
+        return
+      }
+
+      if (isPlainTimelineKeyCode(event, 'Home')) {
+        event.preventDefault()
+        setCursorIndex(0)
+        return
+      }
+
+      if (isPlainTimelineKeyCode(event, 'End')) {
+        event.preventDefault()
+        const endIdx = navCount - 1
+        setCursorIndex(endIdx)
+        if (remaining > 0) setLimit((n) => n + batch)
+        return
+      }
+
+      if ((event.key === ' ' || event.key === 'Enter')
+        && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
+        && cursorIndex >= 0 && cursorIndex < navCount
+        && !isInteractiveControl(event.target)) {
+        event.preventDefault()
+        if (mode === 'stream' && items) {
+          const entryItem = items[cursorIndex]
+          if (!entryItem) return
+          if (entryItem.kind === 'turn') toggleTurn(entryItem)
+          else if (entryItem.row.flow === 'in') toggleReceipt(entryItem.row.id)
+          else toggleRow(entryItem.row.id)
+        } else {
+          const row = shown[cursorIndex]
+          if (!row) return
+          if (row.flow === 'in') toggleReceipt(row.id)
+          else toggleRow(row.id)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [focused, navCount, remaining, cursorIndex, mode, items, shown])
   useEffect(() => {
     if (!openReceipts.size) return
     const visible = new Set(shown.map(row => row.id))
@@ -397,7 +512,6 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     lastChoice.current = { later, timeBasis, group: selectionKey, compact, expanded }
     onFilter(visible)
   }, [later, timeBasis, compact, expanded, shown, folded, onFilter, busy, selectionKey])
-  const remaining = matching.length - shown.length
   useEffect(() => {
     if (remaining <= 0 || !next.current || typeof IntersectionObserver !== 'function') return
     const observer = new IntersectionObserver(entries => {
@@ -522,10 +636,14 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
                 ${lead.instant ? dateLabel.format(lead.instant) : '시각 미기록'}
                 ${lead.instant && html`<small>${displayZone}</small>`}
               </h3>`}
-              ${item.kind === 'row' ? renderEvent(item.row) : html`<${TurnRow} group=${item} names=${accounts?.personal}
-                repeats=${repeats} open=${turnOpen(expanded, item)} toggle=${() => toggleTurn(item)}>
-                ${item.rows.map(row => renderEvent(row))}
-              <//>`}
+              <div
+                data-ct-nav-index=${i}
+                data-kbd-cursor=${cursorIndex === i ? 'true' : undefined}>
+                ${item.kind === 'row' ? renderEvent(item.row) : html`<${TurnRow} group=${item} names=${accounts?.personal}
+                  repeats=${repeats} open=${turnOpen(expanded, item)} toggle=${() => toggleTurn(item)}>
+                  ${item.rows.map(row => renderEvent(row))}
+                <//>`}
+              </div>
             </div>`
           })}
         </div>
@@ -568,15 +686,17 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               preferred=${pickedScopes.length === 1 ? pickedScopes[0]?.account : undefined} />`}
             ${actions}
             <button className="ct-focus" type="button" aria-pressed=${focused} data-filtered=${focused && active}
-              title=${focused && active ? '필터 적용 중 · 필터 펼치기' : focused ? '필터 펼치기' : '필터 접기'}
+              title=${focused && active ? '상세 필터 적용 중 · 펼치기 (f)' : focused ? '상세 필터 펼치기 (f)' : '상세 필터 접기 (f)'}
               aria-label=${focused ? '필터 펼치기' : '필터 접기'}
               onClick=${() => { setFocused(!focused); close() }}>
               <${focused ? PanelTopOpen : PanelTopClose} size=${16} aria-hidden="true" />
+              <span className="ct-focus-label">필터</span>
+              <kbd className="ct-focus-key" aria-hidden="true">f</kbd>
             </button>
           </div>
         </div>
         <div className="ct-display">
-          <div className="ct-flows" role="group" aria-label="활동 유형">
+          <div className="ct-flows ap-scroll-shadow-x" role="group" aria-label="활동 유형">
             <button type="button" aria-label="전체 활동" aria-pressed=${!filters.flow} onClick=${() => patch({ flow: undefined })}>
               전체 <small>${Object.values(directions).reduce((sum, n) => sum + n, 0).toLocaleString()}</small>
             </button>
@@ -634,7 +754,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         <div className="ct-options">
           <label className="ct-search">
             <${Search} size=${16} aria-hidden="true" />
-            <input type="search" aria-label=${linked ? '수발신 검색' : 'Keeper, 서비스, 작업 검색'}
+            <input type="search" data-shortcut-search="true" aria-label=${linked ? '수발신 검색' : 'Keeper, 서비스, 작업 검색'}
               placeholder=${linked ? 'Keeper, 채널, 상태 검색' : '서비스, 채널, 작업, 질문과 결정 검색'}
               value=${filters.query ?? ''} onChange=${(e: ChangeEvent<HTMLInputElement>) => patch({ query: input(e) })} />
           </label>
@@ -735,7 +855,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
           returnToStart()
         }} />`}
       ${counts.size > 1 && html`
-        <nav className="ct-services" ref=${rail} aria-label="서비스별 활동">
+        <nav className="ct-services ap-scroll-shadow-x" ref=${rail} aria-label="서비스별 활동">
           <button type="button" aria-pressed=${!filters.services?.length} onClick=${() => patch({ services: [] })}>
             모든 서비스 <small>${total.toLocaleString()}</small>
           </button>

@@ -72,7 +72,7 @@ import { TaskHistorySection } from './task-history-section'
 import { fetchTaskVerifications, type TaskVerificationReport } from './task-verifications-read'
 import { orderTasksForChip, TaskRejectionBadge, TaskStateAge } from './task-state-age'
 import { ROUTE, connectorTimelinePath, entityPath } from '../../routes/paths'
-import { isImeComposing } from '../../lib/keyboard'
+import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { TASK_STATUS_COPY } from '../../lib/copy'
 
 interface TaskReadOwner {
@@ -868,6 +868,7 @@ export function TasksTab(props: TasksTabProps) {
           </select>
           <input
             type="search"
+            data-shortcut-search="true"
             className="wk-input wk-filter-search"
             placeholder=${mobile ? 'Task 검색' : 'Task 제목, ID, 담당 Keeper, Goal ID 검색…'}
             value=${query}
@@ -1037,6 +1038,38 @@ export function TasksTab(props: TasksTabProps) {
         />
     </div>
   `
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isImeComposing(event)) return
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+      if (isEditableTarget(event.target)) return
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      if (filteredTasks.length === 0) return
+
+      const currentIdx = selectedTask ? filteredTasks.findIndex((t) => t.id === selectedTask.id) : -1
+      const inList = event.target instanceof Element && Boolean(event.target.closest('.vlist'))
+      if (event.code === 'KeyJ' || (!inList && event.key === 'ArrowDown')) {
+        event.preventDefault()
+        const next = filteredTasks[Math.min(filteredTasks.length - 1, currentIdx + 1)]
+        if (next) setSelectedTaskId(next.id)
+        return
+      }
+      if (event.code === 'KeyK' || (!inList && event.key === 'ArrowUp')) {
+        event.preventDefault()
+        const next = filteredTasks[currentIdx <= 0 ? 0 : currentIdx - 1]
+        if (next) setSelectedTaskId(next.id)
+        return
+      }
+      if (event.key === 'Enter' && selectedTask
+        && !(event.target instanceof Element && event.target.closest('button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'))) {
+        event.preventDefault()
+        setSelectedTaskId(selectedTask.id)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [filteredTasks, selectedTask])
 
   const detailPane =
     selectedTask

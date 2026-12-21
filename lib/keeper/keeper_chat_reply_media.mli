@@ -12,19 +12,25 @@ type item = private
   ; bytes : string }
 
 type batch
-type limit = Total_bytes
 val empty : batch
-val add : batch -> pending -> (batch, limit) result
 val count : batch -> int
 val items : base_path:string -> keeper_name:string -> batch -> item list
 (** Apply the Keeper's current masking policy once per batch at settlement.
     Ordered by first appearance. Repeated content can add a missing title.
-    [add] enforces the total-byte limit across all batches of the reply.
     Each transport enforces its own file count per request. *)
 
 type resolution = Ready of pending | Excluded | Unavailable of string
 (** An [Excluded] file is private and never announced. An [Unavailable]
     file must be accounted for if its attempt settles. *)
+
+val collect : batch -> token:string -> resolution -> batch
+(** Within a single attempt one attachment can arrive by ID, hash, local
+    URL and tool event. Count an unavailable file once. A successful later
+    read or an intentional exclusion supersedes the earlier failure.
+    The byte limit applies across all requests in the reply. *)
+
+val refusals : batch -> string list
+(** Outstanding file failures in first-observed order, without identifiers. *)
 
 val extract_local_media_token_from_url : ?base_url:string -> string -> string option
 val reply_attachment :

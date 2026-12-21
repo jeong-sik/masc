@@ -49,7 +49,9 @@ type send_effect =
           the request: the same call may be sent again, and cannot apply
           twice. *)
   | Maybe_sent  (** It may have reached Slack and been applied. *)
-  | Refused  (** Slack applied nothing and refuses the same call again. *)
+  | Refused of { code : string }
+      (** Slack applied nothing and refuses the same call again; [code] is
+          Slack's. *)
 
 val send_effect : error -> send_effect
 (** [Network] by {!Masc_http_client.reach_of_failure}; HTTP 429, which Slack

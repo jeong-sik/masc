@@ -41,7 +41,8 @@ let keeper_reason = function
    a committed send. *)
 let effect_disposition error =
   match Slack_rest_client.send_effect error with
-  | Slack_rest_client.Not_sent | Slack_rest_client.Refused -> Tool_result.Proven_pre_effect
+  | Slack_rest_client.Not_sent | Slack_rest_client.Refused { code = _ } ->
+    Tool_result.Proven_pre_effect
   | Slack_rest_client.Maybe_sent -> Tool_result.Effect_outcome_unknown
 ;;
 

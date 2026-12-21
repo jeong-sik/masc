@@ -114,7 +114,7 @@ let http_too_many_requests = 429
 type send_effect =
   | Not_sent
   | Maybe_sent
-  | Refused
+  | Refused of { code : string }
 
 let send_effect = function
   | Network failure ->
@@ -125,7 +125,7 @@ let send_effect = function
     (* Slack answers 429 before it runs the method. *)
     if code = http_too_many_requests then Not_sent else Maybe_sent
   | Slack_api { outcome = Applied_nothing; _ } -> Not_sent
-  | Slack_api { outcome = Refused_request; _ } -> Refused
+  | Slack_api { outcome = Refused_request; error = code; messages = _ } -> Refused { code }
   | Slack_api { outcome = May_have_applied; _ } -> Maybe_sent
   | Other _ -> Maybe_sent
 

@@ -1214,7 +1214,7 @@ module Make (Gate : GATE) = struct
 
   type discord_delivery =
     | Ordinary of string * Channel_gate_discord_state.post_attachments option
-    | Presentation of Discord_rest_client.document * Discord_rest_client.upload list
+    | Presentation of Discord_rest_client.document * (string * Discord_rest_client.upload) list
 
   let prepare_discord_delivery ~base_path ~channel_id ~reply_to_message_id
       ~content ~files replay =
@@ -1476,9 +1476,10 @@ module Make (Gate : GATE) = struct
               (detail ^ "; local chat persistence of the text also failed: " ^ persist_detail)
           | Ok () -> fail_partial Keeper_surface_post.discord_label detail)
        | Ok message_id ->
-         let uploads = match delivery with
-           | Presentation (_, uploads) -> uploads
+         let attachment_ids, uploads = match delivery with
+           | Presentation (_, visible) -> List.split visible
            | Ordinary (_, attachments) ->
+             Keeper_discord_post_files.attachment_ids files,
              Option.fold ~none:[] ~some:Keeper_discord_post_files.sent_files attachments
          in
          let sent =
@@ -1492,8 +1493,7 @@ module Make (Gate : GATE) = struct
             record_post ~ask_id:(Option.map fst question) ~message_id:(Some message_id)
               ~observe (fun () ->
               record_posted_text
-                ?blocks:(Keeper_chat_blocks.with_sent_files
-                  ~attachment_ids:(Keeper_discord_post_files.attachment_ids files) content sent) content)
+                ?blocks:(Keeper_chat_blocks.with_sent_files ~attachment_ids content sent) content)
           with
           | Error detail ->
             fail_after_effect Keeper_surface_post.discord_label detail
@@ -2939,8 +2939,6 @@ module Make (Gate : GATE) = struct
           ~redact:(Keeper_secret_redaction.redact_json redaction) args in
         let* () = Keeper_discord_post_files.held ~base_path ~keeper:meta.name discord_files in
         let* () = slack_files_held ~base_path ~keeper:meta.name slack_files in
-        let* () = Option.fold ~none:(Ok ())
-          ~some:(Keeper_discord_post_files.validate_document ~base_path) document in
         Ok document
       with
       | Error message ->
@@ -3183,7 +3181,11 @@ module Make (Gate : GATE) = struct
                (Keeper_surface_post.ok_json ~surface ()))
            | Keeper_surface_post.To_discord { channel_id } ->
         (match
-          Keeper_discord_post_files.promoted ~base_path:config.Workspace.base_path discord_files
+          let open Result.Syntax in
+          let* () = Option.fold ~none:(Ok ())
+            ~some:(Keeper_discord_post_files.validate_document ~base_path ~channel_id
+                     ?reply_to_message_id) document in
+          Keeper_discord_post_files.promoted ~base_path discord_files
         with
         | Error message ->
           fail

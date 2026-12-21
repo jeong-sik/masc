@@ -449,6 +449,21 @@ val upload_filename : upload -> string
 val upload_media_type : upload -> string
 val upload_byte_size : upload -> int
 
+type upload_metadata
+
+val upload_metadata :
+  filename:string -> media_type:string -> ?description:string ->
+  int -> (upload_metadata, string) result
+(** The same wire fields as {!upload}, with a nonnegative byte count in
+    place of file contents. *)
+
+val preflight_document :
+  channel_id:string -> ?reply_to_message_id:string ->
+  uploads:(string * upload_metadata) list ->
+  Discord_document.t -> (unit, string) result
+(** Check the destination, media placement and exact encoded size, including
+    the nonce and multipart framing, without reading file contents. *)
+
 type document
 (** One validated Components V2 Create Message request. No token is
     captured. Repeated attempts reuse its destination, encoded body, nonce

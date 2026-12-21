@@ -98,18 +98,18 @@ cdn_missing_entries = 1024
 | `registry_url` | 1, 4 의 올리기 | Hive registry GraphQL API 주소. publish 와 app deployment 를 여기로 보낸다 |
 | `publish_retry_seconds` | 1, 4 의 올리기 | 다시 올리기와 `hive_registry` 기록 snapshot 확인 주기. 4층 올리기도 같은 fiber 가 같은 주기로 한다 |
 | `publish_timeout_seconds` | 1, 4 의 올리기 | 요청 하나의 timeout. 공식 CLI 는 55초를 쓴다(Hive gateway 가 60초에 끊는다) |
-| `usage_url` | 3 | usage API 주소. target 을 뒤에 붙인다 |
+| `usage_url` | 3 | usage API 주소. target 을 뒤에 붙인다. 3b 가 이 키를 읽기에 더하고 검사한다. 그 전에는 3층 키가 다 있어도 3층이 켜지지 않는다 |
 | `usage_interval_seconds` | 3 | 보내기 주기 |
 | `usage_buffer_records` | 3 | 버퍼 크기(기록 수) |
 | `usage_timeout_seconds` | 3 | 보내기 timeout |
-| `cdn_url` | 4 의 CDN 찾기 | CDN 주소. target 을 뒤에 붙인다 |
+| `cdn_url` | 4 의 CDN 찾기 | CDN 주소. target 을 뒤에 붙인다. 4b 가 이 키를 읽기에 더하고 검사한다. 그 전에는 CDN 찾기가 켜지지 않는다 |
 | `cdn_timeout_seconds` | 4 의 CDN 찾기 | CDN 에서 문서를 받는 timeout |
 | `cdn_found_entries` | 4 의 CDN 찾기 | 찾은 문서를 기억하는 개수 상한 |
 | `cdn_missing_entries` | 4 의 CDN 찾기 | 「없음」을 기억하는 개수 상한 |
 
 - `[graphql_hive]` 는 서버를 시작할 때 한 번 읽는다. 바꾸면 서버를 재시작한다.
 - `[graphql_hive]` 는 있는데 `target` 이 없거나 UUID 꼴이 아니면 Hive 연결 전부가 꺼지고, Hive 상태에 `target` 오류가 보인다.
-- 기능의 키가 하나라도 없거나 양의 정수가 아니면(주소 키는 host 가 있는 http·https 주소가 아니면) 그 기능만 꺼지고, Hive 상태에 설정 오류와 키 이름이 보인다(헌법 `strict_parse_no_default`).
+- 기능의 키가 하나라도 없거나 양의 정수가 아니면(주소 키는 host 가 있는 https 주소가 아니면. http 는 이 장비의 loopback 주소만 받는다. 토큰이 헤더에 실리기 때문이다) 그 기능만 꺼지고, Hive 상태에 설정 오류와 키 이름이 보인다(헌법 `strict_parse_no_default`).
 - 기능 사이에는 의존이 하나 있다. 4층 올리기는 1층 publish 를 확인한 뒤에 돈다. 그래서 1층이 꺼지거나 멈추면 4층 올리기도 기다리고, Hive 상태에 그 까닭을 1층 상태로 보인다.
 - 묶음 안에서 문서를 찾는 일(§3.5 찾기 2단계)은 Hive 설정과 상관없이 돈다. Hive 가 꺼져도 운영 Dashboard 는 id 로 문서를 보낸다.
 
@@ -138,11 +138,13 @@ cdn_missing_entries = 1024
   - 릴리스 설치에는 Node 가 없다. 공식 CLI 를 쓸 수 없다.
 - **무엇을.** `Graphql_api.sdl ()` 이다. 지금 도는 프로세스가 내는 바로 그 스키마다. publish 에 붙이는 커밋 값은 바이너리에 찍힌 커밋이다. 커밋이 찍히지 않은 바이너리는 1층이 꺼지고, Hive 상태에 그 까닭이 보인다.
 - **같으면 건너뛴다.** 마지막으로 올린 target 과 SDL digest 의 짝을 `<base-path>/.masc` 아래 기록에 남긴다. 짝이 같으면 부르지 않고, 이미 올린 것으로 본다. target 을 바꾸면 짝이 달라서 다시 올린다.
-- **깨는 변경.** 이 서버는 이미 그 스키마로 돈다. 그래서 깨는 변경이 있어도 받아들이게 올린다.
-- **실패.** 실패의 종류와 시각은 메모리에만 두고 Hive 상태 읽기로 보인다. 디스크에는 쓰지 않는다. 재시작하면 어차피 다시 올린다. 서버는 계속 돈다.
+- **깨는 변경.** 이 서버는 이미 그 스키마로 돈다. 그래서 깨는 변경이 있어도 받아들이게 올린다. input 의 `experimental_acceptBreakingChanges` 는 CLI 0.70.2 에서 deprecated 다. 대신하는 필드는 없다. 「새로 만든 프로젝트에는 기본으로 켜져 있다」고 적혀 있다(`gql/graphql.d.ts:149-152`). 0단계가 새로 만드는 프로젝트에는 이 필드가 없어도 된다. 그 전에 만든 프로젝트를 위해 보낸다. CLI 도 아직 보낸다.
+- **실패.** 실패의 종류와 시각, 멈춘 응답은 메모리에만 둔다. 디스크에는 쓰지 않는다. 재시작하면 어차피 다시 올린다. 서버는 계속 돈다. 병합된 이 RFC 는 「기록에 남기고 Dashboard 의 Hive 상태에 보인다」였다. 1b 가 그것을 메모리로 바꾼다.
+- **상태.** 1c 가 운영자용 Hive 상태 읽기를 만든다. 그 전까지 아래의 상태(멈춘 까닭, 다시 올리기, 토큰 기다림, 유효하지 않다는 판정, 찍힌 커밋 없음)는 서버 로그에만 남는다. 상태가 바뀔 때마다 한 줄이다. GraphQL 오류 문구는 로그에 열 개까지, 하나에 240바이트까지 적는다.
   - 네트워크 오류, timeout, 5xx 는 `publish_retry_seconds` 주기로 다시 올린다.
-  - 429 는 응답이 알려 주는 때까지, 알려 주지 않으면 다음 주기까지 기다린다.
-  - 401·403 은 토큰 문제, 400·404 는 target 이나 API 꼴 문제다. 목록에 없는 응답도 같다. 멈추고 응답을 기록에 남긴다. 주기마다 `hive_registry` 기록의 snapshot 을 보고, 바뀌었으면 다시 올린다. target 을 고치면 재시작한다. 1Password 출처는 1Password 쪽 값만 바뀌면 기록이 그대로라서(비밀값 RFC 의 「정해진 때에만 읽는다」) 재시작해야 다시 읽는다.
+  - 429 는 응답의 `Retry-After` 초가 양수면 그때까지 기다린다. 없거나 0·음수·날짜 꼴이면 다음 주기까지 기다린다.
+  - 응답 본문은 256 KiB 까지 받는다. 넘으면 멈춘다. 같은 요청은 같은 답을 받는다.
+  - 401·403 은 토큰 문제, 400·404 는 target 이나 API 꼴 문제다. 목록에 없는 응답도 같다. 멈추고 그 응답을 메모리의 상태에 둔다. 주기마다 `hive_registry` 기록의 snapshot 을 보고, 바뀌었으면 다시 올린다. 바뀐 기록을 읽을 수 없으면(예: 권한 0644) 그 까닭이 멈춘 까닭을 대신하고, 다음에 읽히는 기록으로 다시 올린다. target 을 고치면 재시작한다. 1Password 출처는 1Password 쪽 값만 바뀌면 기록이 그대로라서(비밀값 RFC 의 「정해진 때에만 읽는다」) 재시작해야 다시 읽는다.
   - 200 이어도 결과가 오류일 수 있다(GraphQL 응답의 `errors`, mutation 의 오류 결과). 결과는 닫힌 variant 로 읽고, 성공이 아니면 위처럼 멈춘다. 모르는 결과도 멈춤이다. target 과 SDL digest 의 짝은 성공 결과를 받았을 때만 쓴다.
   - 성공 결과의 `valid` 가 거짓이어도 Hive 는 그 버전을 저장했다. 짝을 쓰고, Hive 상태에 「Hive 가 유효하지 않다고 봤다」를 보인다. 같은 SDL 은 같은 답을 받으니 다시 올리지 않는다.
 - **어떻게.** Hive Console GraphQL API(`registry_url`)의 `schemaPublish` mutation 이다. 요청은 `POST` JSON 과 `Authorization: Bearer <hive_registry>` 다. input 은 `target: {byId}`, `author`, `commit`, `schema: {sdl}`, `supportsRetry`, `experimental_acceptBreakingChanges` 다. 결과 union 은 일곱이다: `SchemaPublishSuccess`, `SchemaPublishError`, `SchemaPublishMissingServiceError`, `SchemaPublishMissingUrlError`, `SchemaPublishRetry`, `GitHubSchemaPublishSuccess`, `GitHubSchemaPublishError`. `SchemaPublishRetry` 는 레지스트리의 publish 잠금이 바쁘다는 뜻이라 다시 올린다. 성공이 아닌 나머지는 멈춘다. 레지스트리는 틀린 토큰을 401 이 아니라 200 의 `errors` 로도 답한다. app deployment 도 같은 API 의 mutation 이다(`CreateAppDeployment`, `AddDocumentsToAppDeployment`, `ActivateAppDeployment`, `RetireAppDeployment`). 그래서 서버가 Hive CLI 를 부를 일이 없다.
@@ -290,7 +292,8 @@ cdn_missing_entries = 1024
 |---|---|---|---|
 | 0 | 운영자가 Hive Cloud 에 조직·프로젝트(Single)·target 을 만들고 target UUID 를 적어 두고 비밀값 넷을 만든다. target 의 조건부 깨는 변경을 정한다(운영 target 의 사용량, 보관 기간 안의 날 수). 저장소 secret `HIVE_CHECK_TOKEN`·`HIVE_CHECK_TARGET` 을 넣는다 | | 값마다 권한과 target 범위를 Hive 화면에서 확인한다 |
 | 1a | 설치 저장소 기록(비밀값 RFC 층 3 의 첫 종류)과 `[graphql_hive]` 읽기 | 0 | 기록이 비면 「Hive 설정 안 됨」과 기록 이름이 나온다. `target` 이 없거나 UUID 꼴이 아니면 전부, 기능 키가 없거나 0·음수·문자열이면 그 기능만 꺼지고 키 이름이 나온다. 자리가 Docker·microVM `-v` 원본 밖이다. 가리기 출처에 서버가 읽는 Hive 값 셋이 든다 |
-| 1b | 공개 API 확인, 서버의 publish 와 다시 올리기, Hive 상태 읽기 | 1a | 운영 재시작 뒤 Hive 최신 버전의 SDL 이 그 서버의 `Graphql_api.sdl ()` 과 같다. 401 뒤 기록을 바꾸면 다시 올린다. 200 안의 오류 결과에서 멈추고 짝 기록을 쓰지 않는 시험. 5xx 를 다시 올리고, 목록 밖 응답에서 멈추는 시험 |
+| 1b | 공개 API 확인, 서버의 publish 와 다시 올리기. 상태는 로그로만 | 1a | 운영 재시작 뒤 Hive 최신 버전의 SDL 이 그 서버의 `Graphql_api.sdl ()` 과 같다. 401 뒤 기록을 바꾸면 다시 올린다. 200 안의 오류 결과에서 멈추고 짝 기록을 쓰지 않는 시험. 5xx 를 다시 올리고, 목록 밖 응답에서 멈추는 시험 |
+| 1c | Hive 상태 읽기: 운영자용 GraphQL 읽기와 Dashboard 표시 | 1b | 운영자만 읽는다. 설정 오류와 키 이름, 1층의 멈춘 까닭·다시 올리기·토큰 기다림·「Hive 가 유효하지 않다고 봤다」·찍힌 커밋 없음이 보인다. 운영자가 아닌 호출은 거절된다 |
 | 2 | `graphql-schema-check` job 과 헌법 문단 | 0, 1b | 필드 하나를 지운 시험 가지에서 job 이 돌고, Hive 가 그 삭제를 변경 목록에 적는다. 사용량으로 깨는 변경을 판정하는지는 3b 뒤에 Dashboard 가 읽는 필드로 다시 확인한다 |
 | 3a | `schema_coordinates`, 정규화, 참조 구현 대조 시험 | | 대조 fixture 전부에서 좌표 집합과 정규화한 문서가 같다 |
 | 3b | 켜기 조건과 설정 읽기, 메모리 버퍼와 보내기, 상태 읽기, 라우트의 헤더 넘기기, Dashboard JS 에 source identity 넣기, Dashboard·TUI 헤더 | 1a, 3a | 운영 Hive 화면에 operation 이 클라이언트별로 보인다. 버퍼가 차면 가장 오래된 기록을 버리고 세며 응답이 기다리지 않는 시험. 보내는 중인 묶음이 버퍼 참으로 두 번 세이지 않는 시험. 5xx·429 뒤 같은 기록을 다시 보내는 시험. 400·401 에서 멈추고 기록을 바꾸면 다시 보내는 시험. 413 나누기와 기록 하나 413·목록 밖 응답의 멈춤 시험. 413 반쪽 하나가 실패하면 남은 반쪽까지 순서대로 되돌리는 시험. 정상 종료 때 들고 있던 묶음을 되돌리고, 멈춤·429 기다림이 아니면 한 번 보내 남은 수를 로그에 적는 시험. 3층 키 하나가 없거나 0 이면 3층만 꺼지는 시험. Hive 설정이 없는 설치에 버퍼가 없는 시험. 일주일 동안 하루 operation 수와 「버퍼 참」 수를 적는다. 200 본문의 `rejected` 를 「Hive 거절」에 세고 계속 보내는 시험. 꼴이 다르거나 합이 맞지 않는 200 본문을 「결과 모름」에 세고 멈추며, 그 묶음을 다시 보내지 않고, `hive_usage` 기록을 바꿔도 멈춤이 풀리지 않는 시험 |

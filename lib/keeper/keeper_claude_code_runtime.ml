@@ -1185,10 +1185,10 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     let claim_plan =
       Session_store.reconcile_tool_surface claim_plan ~tool_surface_sha256
     in
-    (* A sessionless input (a completion review, a Slack guest walk) sends
+    (* A sessionless input (a completion review, a fork or patch walk) sends
        its seed whole every time and is never resumed, so the client keeps
-       no transcript of it: a guest walk's would hold the guest's words in
-       the account home. It starts even when the store holds a settled
+       no transcript of it: a walk's would hold its input in the account
+       home. It starts even when the store holds a settled
        session under this base path and name: a sessionless input continues
        no earlier session. It settles nothing either ([Claim.Unsaved]), so
        that session stays for the next Keeper history input. *)

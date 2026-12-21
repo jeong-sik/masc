@@ -136,9 +136,8 @@ let granted_channel = function
        -> None)
 ;;
 
-(* RFC a-keeper-answers-its-slack-guests §3.1: the guest grants, read on the
-   snapshot the link was judged on. A Keeper name or an account a grant
-   cannot hold is no guest. *)
+(* The guest grants, read on the snapshot the link was judged on. A Keeper
+   name or an account a grant cannot hold is no guest. *)
 let judge_guest trusted ~linked ~keeper ~sender_team_id ~sender_user_id ~place =
   match Authz_types.Engine_name.of_string keeper, account ~sender_team_id ~sender_user_id with
   | Error (_ : Authz_id.error), (Some (_ : Authz_types.Slack_team_id.t * Authz_types.Slack_user_id.t) | None)

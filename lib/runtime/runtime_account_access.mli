@@ -217,9 +217,8 @@ type request =
       ; runtime_id : string  (** The Runtime of the runtime table that runs the turn. *)
       }
       (** A turn of a person's Keeper that a Slack guest of its owner
-          opened, or a guest walk of that Keeper. The log judges it as a
-          Slack turn of the Keeper: the [Direct] channel and no personal
-          access token. It runs only on a Runtime of the owner's own: on one
+          opened. The log judges it as a Slack turn of the Keeper: the
+          [Direct] channel and no personal access token. It runs only on a Runtime of the owner's own: on one
           another person lent the owner it is {!Runtime_lent}. *)
   | Operator_keeper_turn of
       { keeper_name : string  (** The name of its TOML. *)

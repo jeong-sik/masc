@@ -262,11 +262,10 @@ let fall_through ?(setup = fun (_ : F.t) -> ()) ?held ~account ~absent ~present 
   check string (label ^ ", granted") present (run ~granted:true)
 ;;
 
-(* RFC a-keeper-answers-its-slack-guests §3.1: only an account no link names
-   and a linked person the Keeper refuses become guests. A held unlink, a
-   disabled person, a held revocation of the person and a person without the
-   turn permission stay refused though a grant names them; a person the
-   Keeper answers stays theirs. *)
+(* Only an account no link names and a linked person the Keeper refuses become
+   guests. A held unlink, a disabled person, a held revocation of the person
+   and a person without the turn permission stay refused though a grant names
+   them; a person the Keeper answers stays theirs. *)
 let only_two_refusals_fall_through_to_a_guest_grant () =
   fall_through ~account:"U0STRANGER" ~absent:"guest_refused_not_a_guest" ~present:"guest"
     "not linked";

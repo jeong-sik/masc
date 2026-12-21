@@ -60,7 +60,7 @@ let account_refusal_to_typed = function
   | Runtime_account_access.Not_the_assigned_runtime _ ->
     Keeper_account_refusal.Runtime_reassigned
   | Runtime_account_access.Runtime_lent ->
-    (* The grant another person gave the owner does not cover a guest walk. *)
+    (* The grant another person gave the owner does not cover a guest's turn. *)
     Keeper_account_refusal.Scope_or_grant_refused
   | Runtime_account_access.Not_active _ | Runtime_account_access.No_membership _ ->
     Keeper_account_refusal.Owner_inactive

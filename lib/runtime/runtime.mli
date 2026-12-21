@@ -919,8 +919,8 @@ val resolve_assignment_for_keeper :
 
 (** Whether a walk goes on into [\[runtime\].spare] after its assignment's
     candidates. Only an operator Keeper's turn does; a person's Keeper turn, a
-    guest walk, a one-shot walk and Lane Add-on sampling keep to their
-    assignment. *)
+    guest's turn of one, a fork or patch walk, a one-shot walk and Lane Add-on
+    sampling keep to their assignment. *)
 type spill =
   | Own_assignment_only
   | Operator_keeper_spill

@@ -5489,7 +5489,7 @@ let test_toolless_launch_passes_a_strict_empty_mcp_set () =
 ;;
 
 (* A start that is never resumed keeps no transcript in the account home: a
-   Slack guest walk's would hold the guest's words there. It still names its
+   sessionless walk's would hold its input there. It still names its
    session, which the result frames carry. A saved start and a resume keep
    theirs, so a later launch can resume them. *)
 let test_unsaved_start_passes_no_session_persistence () =

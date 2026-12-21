@@ -567,11 +567,14 @@ let test_field_permissions_introspection_coverage () =
        (List.map Masc.Graphql_node_ref.type_name
           Masc.Graphql_node_ref.all_of_node_type))
 
+let no_document_ids id = Alcotest.failf "this request names no document id: %s" id
+
 (* 5. POST /graphql request JSON envelope checks *)
 let test_handle_request_envelope () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let assert_bad label body =
-    let resp = Graphql_api.handle_request ~config ~caller:(Masc_test_deps.operator_caller ()) body in
+    let resp = Graphql_api.handle_request ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~find_document:no_document_ids body in
     Alcotest.(check bool)
       (label ^ " rejected with Bad_request")
       true (resp.status = `Bad_request)
@@ -581,18 +584,24 @@ let test_handle_request_envelope () =
   assert_bad "missing query" "{}";
   assert_bad "null query" {|{"query": null}|};
   assert_bad "non-string query" {|{"query": 42}|};
+  (* RFC the-registry-knows-who-reads-each-field §3.5: text or id, not both. *)
+  assert_bad "query and documentId together"
+    {|{"query": "{ __typename }", "documentId": "masc-dashboard~v~h"}|};
+  assert_bad "non-string documentId" {|{"documentId": 42}|};
   assert_bad "non-string operationName"
     {|{"query": "{ __typename }", "operationName": 123}|};
   assert_bad "non-object extensions"
     {|{"query": "{ __typename }", "extensions": [1]}|};
   let ok_resp =
     Graphql_api.handle_request ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~find_document:no_document_ids
       {|{"query": "{ __typename }", "operationName": null, "extensions": null}|}
   in
   Alcotest.(check bool) "null operationName and extensions accepted" true
     (ok_resp.status = `OK);
   let ok_ext_resp =
     Graphql_api.handle_request ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~find_document:no_document_ids
       {|{"query": "{ __typename }", "extensions": {"persistedQuery": {"version": 1}}}|}
   in
   Alcotest.(check bool) "object extensions accepted" true

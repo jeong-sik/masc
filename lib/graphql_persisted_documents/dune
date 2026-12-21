@@ -1,0 +1,12 @@
+(include_subdirs no)
+
+; Stage 4a of RFC the-registry-knows-who-reads-each-field (§3.5): the
+; Dashboard's persisted documents and the document ids it sends. Pure: the
+; caller hands in the bytes of the file and the id of a request.
+(library
+ (name graphql_persisted_documents)
+ (public_name masc.graphql_persisted_documents)
+ (wrapped false)
+ (flags
+  (:standard -w +4))
+ (libraries digestif yojson))

@@ -2581,7 +2581,7 @@ let test_tool_made_files_go_with_the_reply () =
        check (list string) "only the file the model made goes with the reply"
          [ "generated-0.png" ] (List.rev !uploads))
 
-let test_local_media_delivery () =
+let with_generated_image run =
   let tiny_png =
     Base64.decode_exn
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jpTcAAAAASUVORK5CYII="
@@ -2604,6 +2604,53 @@ let test_local_media_delivery () =
          | Ok meta -> meta
          | Error err -> fail (Attachment_store.put_error_to_string err)
        in
+       run ~base_path ~store ~tiny_png meta)
+
+let test_supplementary_file_before_refused_text () =
+  let module E = Masc.Keeper_chat_events in
+  let module R = Slack_rest_client in
+  with_generated_image @@ fun ~base_path ~store:_ ~tiny_png:_ (meta : Attachment_store.meta) ->
+  let refusal = R.refusal_of_code "invalid_blocks" in
+  let run ~upload_files ~status expected =
+    let events = E.create () in
+    List.iter (E.publish events)
+      [ E.Run_started { run_id = "run-answer"; thread_id = "thread" }
+      ; E.Attachment_emitted
+          { attachment_id = meta.id; role = Attachment_assistant
+          ; tool_call_id = None; caption = None }
+      ; reply_details "Here is the chart."
+      ; run_finished ];
+    E.close events;
+    let reports = ref [] and receipts = ref [] and outcomes = ref [] in
+    let posts = ref 0 in
+    S.adapter_loop ~keeper_name:feedback_keeper ~events ~base_path ~upload_files
+      ~on_upload:(fun (report : Masc.Connector_upload.t) ->
+        reports := (report.required, report.status) :: !reports)
+      ~send_plain:(fun ~content:_ -> fail "unexpected plain send")
+      ~send_blocks:(fun ~content:_ ~blocks:_ ->
+        incr posts;
+        check bool "supplementary file settled before the text post" true
+          (!reports = [false, status]);
+        Error refusal)
+      ~on_visible_reply:(fun ~answer result -> receipts := (answer, result) :: !receipts)
+      ~on_send_result:(fun result -> outcomes := result :: !outcomes)
+      ();
+    check int "one text post, no preview" 1 !posts;
+    check bool "text refusal survives file settlement" true (!outcomes = [Error refusal]);
+    check bool "no answer reference, retain conversation visibility" true
+      (!receipts = [None, Error expected])
+  in
+  run ~upload_files:(fun ~on_sharing:_ _ -> Error (R.Staging_failed R.Delivery_withdrawn))
+    ~status:Connector_laws.Unshared Connector_laws.Nothing_visible;
+  run ~upload_files:(fun ~on_sharing _ ->
+      on_sharing R.In_flight;
+      Error (R.Sharing_failed (R.Other "share response lost")))
+    ~status:Connector_laws.Share_unknown Connector_laws.Possibly_visible;
+  run ~upload_files:(accept_files ignore)
+    ~status:(Connector_laws.Shared (Some ["F1"])) Connector_laws.Possibly_visible
+
+let test_local_media_delivery () =
+  with_generated_image (fun ~base_path ~store ~tiny_png (meta : Attachment_store.meta) ->
        let audio_dir =
          Filename.concat
            (Common.masc_dir_from_base_path ~base_path)
@@ -3716,6 +3763,8 @@ let () =
             test_message_body_preserves_reply_thread
         ; test_case "settled media uses file uploads and reports unavailable files" `Quick
             test_local_media_delivery
+        ; test_case "a supplementary file may remain visible after Slack refuses the answer" `Quick
+            test_supplementary_file_before_refused_text
         ; test_case "a tool's model-made files go with the reply" `Quick
             test_tool_made_files_go_with_the_reply
         ] )

@@ -1296,7 +1296,7 @@ let adapter_loop_with_transport
   let flush_pending_media ~required ~preview =
     let module Upload = Connector_upload in
     let record report =
-      remember (Upload.evidence report);
+      evidence := Upload.record_visibility !evidence report;
       on_upload report
     in
     for _ = 1 to !refused_files do record (Upload.refused Slack ~required) done;

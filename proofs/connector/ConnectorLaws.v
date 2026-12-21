@@ -840,6 +840,11 @@ Section UploadReceipts.
   Definition record_upload (required : bool) prior (report : upload_status R) :=
     if required then record_part prior (upload_effect report) else prior.
 
+  (** Slack can share files before the answer. If a later write fails,
+      replaying the conversation could duplicate even a supplementary file. *)
+  Definition record_upload_visibility prior (report : upload_status R) :=
+    combine_effect prior (upload_effect report).
+
   Theorem upload_reference_exact (report : upload_status R) :
     upload_effect report = Committed <-> exists id, report = Shared id.
   Proof.
@@ -863,6 +868,23 @@ Section UploadReceipts.
   Theorem supplementary_preserves_answer prior report :
     record_upload false prior report = prior.
   Proof. reflexivity. Qed.
+
+  Theorem nothing_visible_after_upload_exact prior report later :
+    failure_after (combine_effect (record_upload_visibility prior report) later)
+      = Nothing_visible <->
+    prior = No_evidence /\ report = Unshared /\ later = No_evidence.
+  Proof.
+    rewrite nothing_visible_exact.
+    destruct prior, report; simpl; intuition discriminate.
+  Qed.
+
+  Theorem supplementary_before_refusal (report : upload_status R) :
+    report <> Unshared ->
+    record_part (record_upload false No_receipt report) No_evidence =
+      Reply_failed Nothing_visible /\
+    failure_after (combine_effect (record_upload_visibility No_evidence report) No_evidence) =
+      Possibly_visible.
+  Proof. destruct report; simpl; intuition discriminate. Qed.
 
   Definition take_report (prior : reply_receipt) (entry : bool * upload_status R) :=
     record_upload (fst entry) prior (snd entry).

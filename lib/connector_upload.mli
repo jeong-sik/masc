@@ -26,9 +26,15 @@ val refused : provider -> required:bool -> t
 val interrupted :
   provider -> required:bool -> files:('a * 'a list) -> in_flight:bool -> t
 
-val evidence : t -> Connector_laws.effect_evidence
 val record : Connector_laws.reply_receipt -> t -> Connector_laws.reply_receipt
-(** Only a required group may change the receipt of the answer. *)
+(** Only a required group can change the answer receipt. A supplementary file
+    cannot complete the answer or invalidate text already delivered. *)
+
+val record_visibility :
+  Connector_laws.effect_evidence -> t -> Connector_laws.effect_evidence
+(** Accumulate evidence for the whole conversation write. If a later request
+    fails, even a supplementary file may already be visible. This evidence
+    alone cannot establish that the answer succeeded. *)
 
 val checked_references : provider -> count:int -> string list -> string list option
 (** Only service identifiers of the expected kind and quantity. This

@@ -1240,7 +1240,7 @@ let test_refused_middle_upload () =
     (receipts = [false, Error Connector_laws.Possibly_visible])
 ;;
 
-let test_group_table_receipt () =
+let with_generated_files_and_table test =
   let module R = Discord_rest_client in
   with_saved_media @@ fun ~base_path ~store:_ ~save ->
   let ids = List.init R.max_files_per_message (fun i ->
@@ -1250,6 +1250,12 @@ let test_group_table_receipt () =
   let table = "| A | B |
 | --- | --- |
 | " ^ String.make R.message_content_limit 'x' ^ " | 1 |" in
+  test ~base_path ~ids ~table
+;;
+
+let test_group_table_receipt () =
+  let module R = Discord_rest_client in
+  with_generated_files_and_table @@ fun ~base_path ~ids ~table ->
   let run ~fail_batch expected =
     let batches = ref [] in
     let prepare_files files = Ok (fun () ->
@@ -1607,6 +1613,67 @@ let run_finished = Masc.Keeper_chat_events.Run_finished { run_id = "run-answer" 
 
 let refused_write =
   Error (Discord_rest_client.Http_status { request_id = "refused"; code = 403; body_bytes = 0 })
+
+let test_withheld_uploads_after_text_failure () =
+  let module R = Discord_rest_client in
+  let module U = Masc.Connector_upload in
+  let open Connector_laws in
+  with_generated_files_and_table @@ fun ~base_path ~ids ~table ->
+  let run ~failure ~expected =
+    let reports = ref [] and receipts = ref [] and sends = ref 0 in
+    let text = String.make R.message_content_limit 'x' ^ "\n\n" ^ table in
+    let authorize () =
+      match failure with
+      | `Before_send -> raise (Eio.Cancel.Cancelled Exit)
+      | `Before_retry when !sends > 0 -> raise (Eio.Cancel.Cancelled Exit)
+      | `Refused | `Overflow_refused | `In_flight | `Before_retry -> true
+    in
+    let send_message ~content:_ =
+      incr sends;
+      match failure with
+      | `Before_send -> fail "unauthorized send"
+      | `Before_retry -> limited_for 0.
+      | `In_flight -> raise (Eio.Cancel.Cancelled Exit)
+      | `Overflow_refused when !sends = 1 -> Ok ()
+      | `Refused | `Overflow_refused -> refused_write
+    in
+    let run () =
+      run_adapter ~real_clock:true ~authorize ~destination:{ base_path; keeper_name = "atlas" }
+        ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
+        ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
+        ~send_message
+        ~prepare_files:(fun ~reply_to_message_id:_ ~files:_ -> fail "withheld multipart request")
+        ~on_upload:(fun (group : U.t) ->
+          check bool "group reported before reply settlement" true (!receipts = []);
+          reports := (group.provider, group.required, group.count, group.status) :: !reports)
+        ~on_visible_reply:(fun ~answer result -> receipts := (answer, result) :: !receipts)
+        (reply_started :: List.map media_event ids @ [reply_details text; reply_finished])
+    in
+    (match failure with
+     | `Refused | `Overflow_refused ->
+       check bool "original text refusal" true (run () = [refused_write])
+     | `Before_send | `Before_retry | `In_flight ->
+       (match run () with
+        | exception Eio.Cancel.Cancelled Exit -> ()
+        | _ -> fail "text cancellation did not propagate"));
+    check int "text stops at failure"
+      (match failure with
+       | `Before_send -> 0
+       | `Refused | `Before_retry | `In_flight -> 1
+       | `Overflow_refused -> 2)
+      !sends;
+    check bool "generated files and required table were never sent" true
+      (List.rev !reports =
+       [U.Discord, false, R.max_files_per_message, Unshared; U.Discord, true, 1, Unshared]);
+    check bool "withheld table cannot erase text evidence or confirm the answer" true
+      (!receipts = [None, Error expected])
+  in
+  run ~failure:`Refused ~expected:Nothing_visible;
+  run ~failure:`Overflow_refused ~expected:Possibly_visible;
+  run ~failure:`Before_send ~expected:Nothing_visible;
+  run ~failure:`Before_retry ~expected:Nothing_visible;
+  run ~failure:`In_flight ~expected:Possibly_visible
+;;
 
 let check_receipt ~expected ~answer ?now ?(post = fun ~nonce:_ ~content:_ -> fail "unexpected preview")
     ?(patch = fun ~message_id:_ ~content:_ -> fail "unexpected edit")
@@ -2357,6 +2424,7 @@ let () =
         ; test_case "negative bars and areas retain zero" `Quick test_negative_chart_baseline
         ; test_case "tables reserve all figure text" `Quick test_combined_figure_lengths
         ; test_case "upload interruption preserves confirmed groups" `Quick test_discord_upload_interruption
+        ; test_case "text failure reports withheld uploads" `Quick test_withheld_uploads_after_text_failure
         ; test_case "automatic uploads reuse requests and recheck ownership" `Quick test_upload_groups
         ; test_case "automatic uploads respect encoded bytes" `Quick test_group_upload_bytes
         ; test_case "a refused upload preserves its neighbors" `Quick test_refused_middle_upload

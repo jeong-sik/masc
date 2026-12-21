@@ -14,6 +14,8 @@ let metric_after_turn_hook = Otel_metric_store_core.declare_counter "masc_after_
 let metric_after_turn_telemetry_missing = Otel_metric_store_core.declare_counter "masc_after_turn_telemetry_missing_total"
 let metric_after_turn_response_content_empty = Otel_metric_store_core.declare_counter "masc_after_turn_response_content_empty_total"
 let metric_after_turn_telemetry_zero_latency = Otel_metric_store_core.declare_counter "masc_after_turn_telemetry_zero_latency_total"
+let metric_after_turn_latency_unavailable =
+  Otel_metric_store_core.declare_counter "masc_after_turn_latency_unavailable_total"
 let metric_tasks = Otel_metric_store_core.declare_counter "masc_tasks_total"
 let metric_errors = Otel_metric_store_core.declare_counter "masc_errors_total"
 let metric_error_events = Otel_metric_store_core.declare_counter "masc_error_events_total"

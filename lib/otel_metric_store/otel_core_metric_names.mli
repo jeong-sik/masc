@@ -25,6 +25,12 @@ val metric_after_turn_hook : string
 val metric_after_turn_telemetry_missing : string
 val metric_after_turn_response_content_empty : string
 val metric_after_turn_telemetry_zero_latency : string
+(** A measured duration equal to zero at millisecond resolution. *)
+
+val metric_after_turn_latency_unavailable : string
+(** One reason per hook without a usable duration, including missing
+    telemetry, a missing latency field and an invalid measurement. *)
+
 val metric_tasks : string
 val metric_errors : string
 val metric_error_events : string

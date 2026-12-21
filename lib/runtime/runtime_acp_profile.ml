@@ -14,10 +14,14 @@ let vibe_enabled_tools_env = "VIBE_ENABLED_TOOLS"
 (* The API key Grok Build falls back to when it has no session token. *)
 let xai_api_key_env = "XAI_API_KEY"
 
-let profile_of_driver = function
+let mistral_key_env = "MISTRAL_API_KEY"
+
+let profile_of_driver driver =
+  let default_command = Runtime_official_cli_install.name (install_client_of_driver driver) in
+  match driver with
   | Antigravity ->
     { driver = Antigravity
-    ; default_command = "agy"
+    ; default_command
     ; default_args = [ "acp" ]
     ; env_set = [ "AGY_CLI_DISABLE_AUTO_UPDATE", "true" ]
     ; default_strip_env = []
@@ -57,7 +61,7 @@ let profile_of_driver = function
     }
   | Kimi_code ->
     { driver = Kimi_code
-    ; default_command = "kimi"
+    ; default_command
     ; default_args = [ "acp" ]
     ; env_set = []
     ; default_strip_env = []
@@ -90,13 +94,13 @@ let profile_of_driver = function
     }
   | Mistral_vibe ->
     { driver = Mistral_vibe
-    ; default_command = "vibe-acp"
+    ; default_command
     ; default_args = []
     ; env_set = []
     (* Strip MISTRAL_API_KEY so vibe-acp uses the operator's OS-keyring
        Pro subscription rather than a budget-capped API key. Strip the
        tool allowlist too: the posture alone sets it. *)
-    ; default_strip_env = [ "MISTRAL_API_KEY"; vibe_enabled_tools_env ]
+    ; default_strip_env = [ mistral_key_env; vibe_enabled_tools_env ]
     ; default_strip_env_prefixes = []
     ; mcp_wiring = Session_new_http_mcp
     ; bridge_naming = Shared_name bridge_name_stem
@@ -133,7 +137,7 @@ let profile_of_driver = function
     }
   | Muse_code ->
     { driver = Muse_code
-    ; default_command = "muse"
+    ; default_command
     ; default_args = [ "acp" ]
     (* The launcher script checks for a release and replaces the installed
        binary in the background (muse launcher v4, [MUSE_NO_AUTO_UPDATE]).
@@ -238,7 +242,7 @@ let profile_of_driver = function
     }
   | Grok_build ->
     { driver = Grok_build
-    ; default_command = "grok"
+    ; default_command
     (* [--no-auto-update] keeps a Keeper child from replacing the installed
        binary under its siblings; the operator updates through [grok update]. *)
     ; default_args = [ "--no-auto-update"; "agent"; "stdio" ]

@@ -3511,14 +3511,6 @@ let cancel t ~session_id =
     ignore (send_json_bounded t ~timeout_s:cancel_write_timeout_s notif : (unit, error) result))
 ;;
 
-let install_client_of_driver = function
-  | Antigravity -> Runtime_official_cli_install.Antigravity
-  | Kimi_code -> Runtime_official_cli_install.Kimi_code
-  | Mistral_vibe -> Runtime_official_cli_install.Mistral_vibe
-  | Muse_code -> Runtime_official_cli_install.Muse_code
-  | Grok_build -> Runtime_official_cli_install.Grok_build
-;;
-
 (* ── Lifecycle: spawn + initialize ────────────────────────────────────────── *)
 
 (* muse acp 1.4.25 ends a turn with one more model run for its bundled

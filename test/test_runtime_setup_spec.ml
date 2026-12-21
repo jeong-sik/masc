@@ -404,6 +404,48 @@ account-home = "/fixture/account-a"
   Alcotest.(check bool) "identical operator accounts require explicit choice" true
     (Result.is_error (Runtime_setup_spec.resolve_provider spec [provider; {provider with id="other"}]))
 
+let test_inventory_identifies_clients_from_their_driver () =
+  let config =
+    match Runtime_toml.parse_string
+      {|[runtime]
+default = "kimi_acp.product"
+[providers.kimi_acp]
+protocol = "acp"
+driver = "antigravity"
+command = "vibe"
+[providers.lab]
+protocol = "acp"
+driver = "kimi_code"
+command = "/opt/setup/wrapper"
+[providers.manual]
+protocol = "acp"
+driver = "muse_code"
+command = "agy"
+[models.product]
+api-name = "selected"
+max-context = 8192
+[kimi_acp.product]
+[lab.product]
+[manual.product]
+|} with
+    | Ok config -> config
+    | Error _ -> Alcotest.fail "declared clients must parse"
+  in
+  let inventory = Runtime_wizard_inventory.to_json config in
+  let open Yojson.Safe.Util in
+  let find section key value =
+    inventory |> member section |> to_list
+    |> List.find (fun r -> r |> member key |> to_string = value)
+    |> member "setup_choice" |> to_string_option
+  in
+  List.iter (fun (id, expected) ->
+    Alcotest.(check (option string)) "runtime selection" expected (find "runtimes" "provider_id" id);
+    Alcotest.(check (option string)) "integration selection" expected (find "integrations" "id" id))
+    ["kimi_acp", Some "antigravity_acp"; "lab", Some "kimi_acp"; "manual", None];
+  Alcotest.(check (option string)) "built-in launcher uses the same driver selection"
+    (Some "mistral_vibe") (find "integrations" "id" "vibe_acp")
+;;
+
 let test_inventory_groups_existing_account_providers () =
   let source = {|
 [providers.first]
@@ -702,6 +744,7 @@ let () = Alcotest.run "native runtime setup spec" ["contract",[
   Alcotest.test_case "generated CLI provider is executable and reused" `Quick test_cli_generated_provider_is_executable;
   Alcotest.test_case "HTTP request surface survives setup" `Quick test_http_request_surface;
   Alcotest.test_case "existing and disabled account identity" `Quick test_configured_account_resolution;
+  Alcotest.test_case "a declared driver owns setup and login" `Quick test_inventory_identifies_clients_from_their_driver;
   Alcotest.test_case "inventory groups existing account providers without renaming" `Quick test_inventory_groups_existing_account_providers;
   Alcotest.test_case "image declaration survives native save" `Quick test_image_declaration_survives_native_save;
   Alcotest.test_case "catalog image declaration provenance survives discovery and save" `Quick test_catalog_image_declarations_survive_discovery_and_save;

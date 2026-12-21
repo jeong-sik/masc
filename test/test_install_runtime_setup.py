@@ -1190,10 +1190,7 @@ class NamedCatalogSources(unittest.TestCase):
         by_id = {source['provider_id']: source['choice'] for source in sources}
         self.assertEqual(by_id['kimi_coding_anthropic'], 'messages')
         self.assertEqual(by_id['gemini'], 'gemini')
-        self.assertEqual(SETUP.choice_for_protocol('acp', 'vibe_acp', 'vibe-acp'), 'mistral_vibe')
-        self.assertEqual(SETUP.choice_for_protocol('acp', 'kimi_acp', 'kimi'), 'kimi_acp')
-        self.assertEqual(SETUP.choice_for_protocol('acp', 'antigravity_acp', 'agy'), 'antigravity_acp')
-        self.assertEqual(SETUP.choice_for_protocol('vertex-gemini', 'vertex_gemini'), 'vertex_gemini')
+        self.assertEqual(SETUP.inventory_choice({'protocol': 'vertex-gemini'}), 'vertex_gemini')
         self.assertEqual(SETUP.OFFICIAL_CLIENTS['mistral_vibe'], 'mistral-vibe')
         self.assertEqual(SETUP.OFFICIAL_CLIENTS['kimi_acp'], 'kimi-code')
         self.assertEqual(SETUP.OFFICIAL_CLIENTS['antigravity_acp'], 'antigravity')
@@ -2262,13 +2259,35 @@ class NamedRenderValidation(unittest.TestCase):
 
 
 class AcpAndGeminiWizardFlows(unittest.TestCase):
-    def test_protocol_choices_include_messages_http_gemini_and_acp(self):
+    def test_protocol_choices_distinguish_http_and_ambiguous_acp(self):
         self.assertEqual(SETUP.PROTOCOL_CHOICES['messages-http'], 'messages')
         self.assertEqual(SETUP.PROTOCOL_CHOICES['gemini-http'], 'gemini')
         self.assertEqual(SETUP.PROTOCOL_CHOICES['vertex-gemini'], 'vertex_gemini')
-        self.assertEqual(SETUP.choice_for_protocol('acp', 'vibe_acp', 'vibe-acp'), 'mistral_vibe')
-        self.assertEqual(SETUP.choice_for_protocol('acp', 'kimi_acp', 'kimi'), 'kimi_acp')
-        self.assertEqual(SETUP.choice_for_protocol('acp', 'antigravity_acp', 'agy'), 'antigravity_acp')
+
+        self.assertIsNone(SETUP.inventory_choice(dict(protocol='acp', command='vibe', id='vibe_acp')))
+        self.assertIsNone(SETUP.inventory_choice(dict(protocol='acp', setup_choice='gemini')))
+        for choice in ('mistral_vibe', 'kimi_acp', 'antigravity_acp'):
+            self.assertEqual(SETUP.inventory_choice(dict(protocol='acp', setup_choice=choice)), choice)
+
+    def test_acp_driver_owns_selection_and_login_even_with_a_misleading_command(self):
+        row = dict(id='kimi_acp.custom', provider_id='kimi_acp', display_name='design',
+                   protocol='acp', command='vibe', setup_choice='antigravity_acp',
+                   credential_kind='none', model='custom', tools=True, max_context=1024)
+        inventory = dict(runtimes=[row], integrations=[
+            dict(id='custom', display_name='research', command='/opt/private/current',
+                 protocol='acp', origin='runtime_config', setup_support='new_connection',
+                 setup_choice='kimi_acp'),
+            dict(id='unrecognized', display_name='manual', command='agy',
+                 protocol='acp', origin='runtime_config', setup_support='unsupported',
+                 setup_choice=None)])
+        with patch.object(SETUP, 'official_client_path', return_value=None):
+            choices = {s['provider_id']: s['choice'] for s in SETUP.connection_sources('/fixture', inventory)}
+        self.assertEqual(choices['kimi_acp'], 'antigravity_acp')
+        self.assertEqual(choices['custom'], 'kimi_acp')
+        self.assertIsNone(choices['unrecognized'])
+        self.assertEqual(SETUP.login_command('/fixture', row['id'], [], inventory), ['vibe'])
+        row.pop('setup_choice')
+        self.assertIsNone(SETUP.login_command('/fixture', row['id'], [], inventory))
 
     def test_acp_prepare_connection_skips_native_account_selection(self):
         for choice, cmd in [

@@ -10,6 +10,14 @@ type driver =
 
 let all_drivers = all_of_driver
 
+let install_client_of_driver = function
+  | Antigravity -> Runtime_official_cli_install.Antigravity
+  | Kimi_code -> Runtime_official_cli_install.Kimi_code
+  | Mistral_vibe -> Runtime_official_cli_install.Mistral_vibe
+  | Muse_code -> Runtime_official_cli_install.Muse_code
+  | Grok_build -> Runtime_official_cli_install.Grok_build
+;;
+
 let driver_to_string = function
   | Antigravity -> "antigravity"
   | Kimi_code -> "kimi_code"

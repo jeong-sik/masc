@@ -728,17 +728,14 @@ OFFICIAL_CLIENTS = {
 }
 
 
-def choice_for_protocol(protocol, provider_id=None, command=None):
-    """Map an inventory protocol (and optional ACP driver identity/command) to a CHOICES key."""
-    if protocol == 'acp':
-        if provider_id in ('vibe_acp', 'mistral-vibe') or command in ('vibe-acp', 'vibe'):
-            return 'mistral_vibe'
-        if provider_id in ('kimi_acp', 'kimi-code') or command == 'kimi':
-            return 'kimi_acp'
-        if provider_id == 'antigravity_acp' or command == 'agy':
-            return 'antigravity_acp'
+def inventory_choice(row):
+    """Use the native choice. A protocol alone cannot identify an ACP driver."""
+    if 'setup_choice' in row:
+        choice = row['setup_choice']
+        if isinstance(choice, str) and choice in CHOICES and CHOICES[choice][0] == row.get('protocol'):
+            return choice
         return None
-    return PROTOCOL_CHOICES.get(protocol)
+    return PROTOCOL_CHOICES.get(row.get('protocol'))
 
 
 def official_client_path(binary, choice, command):
@@ -771,7 +768,7 @@ def connection_sources(binary, inventory):
         source = next((item for item in sources if item['provider_id'] == row['provider_id']), None)
         if source is None:
             source = dict(provider_id=row['provider_id'], label=row['display_name'],
-                          choice=choice_for_protocol(row['protocol'], row['provider_id'], row.get('command')),
+                          choice=inventory_choice(row),
                           endpoint=row.get('endpoint') or '',
                           command=row.get('command') or '', api_key_env=row.get('api_key_env') or '',
                           credential_kind=row.get('credential_kind', 'unknown'),
@@ -787,7 +784,7 @@ def connection_sources(binary, inventory):
             existing['origin'] = integration['origin']
             continue
         source = dict(provider_id=integration['id'], label=integration['display_name'],
-                      choice=choice_for_protocol(integration.get('protocol'), integration['id'], integration.get('command')),
+                      choice=inventory_choice(integration),
                       endpoint=integration.get('endpoint') or '', command=integration.get('command') or '',
                       api_key_env=integration.get('api_key_env') or '',
                       requires_api_key=bool(integration.get('requires_api_key')),
@@ -1817,7 +1814,7 @@ def login_command(binary, runtime_id, specs, inventory, base_path=None):
         row = next((row for row in inventory['runtimes'] if row['id'] == runtime_id), None)
         if row is None:
             return None
-        choice, command = choice_for_protocol(row['protocol'], row.get('provider_id'), row.get('command')), row.get('command')
+        choice, command = inventory_choice(row), row.get('command')
     if choice in ('mistral_vibe', 'kimi_acp', 'antigravity_acp') and command:
         acp_args = {'mistral_vibe': ['--setup'], 'kimi_acp': ['login'], 'antigravity_acp': []}[choice]
         return [command] + acp_args

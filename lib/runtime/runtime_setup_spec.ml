@@ -42,6 +42,17 @@ let protocol = function Ollama -> "ollama-http" | Messages -> "messages-http"
 let http = function
   | Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini -> true
   | Claude_code | Codex | Mistral_vibe | Kimi_acp | Antigravity_acp -> false
+(* Product choices currently supported by the installer. The runtime
+   accepts additional ACP drivers edited directly in runtime.toml. *)
+let acp_choices : (choice * Runtime_acp_client.driver) list =
+  [ Mistral_vibe, Mistral_vibe; Kimi_acp, Kimi_code; Antigravity_acp, Antigravity ]
+
+let official_client : choice -> Runtime_official_cli_install.client option = function
+  | Claude_code -> Some Claude
+  | Codex -> Some Codex
+  | (Mistral_vibe | Kimi_acp | Antigravity_acp) as choice ->
+    Option.map Runtime_acp_client.install_client_of_driver (List.assoc_opt choice acp_choices)
+  | Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini -> None
 let choice_of_provider (provider : Runtime_schema.provider) =
   let candidate =
     match provider.api_format with
@@ -53,14 +64,12 @@ let choice_of_provider (provider : Runtime_schema.provider) =
     | Runtime_schema.Codex_app_server_runtime -> Some Codex
     | Runtime_schema.Claude_code_runtime -> Some Claude_code
     | Runtime_schema.Acp_runtime ->
-      (match provider.acp with
-       | Some { driver = Runtime_schema.Mistral_vibe; _ } -> Some Mistral_vibe
-       | Some { driver = Runtime_schema.Kimi_code; _ } -> Some Kimi_acp
-       | Some { driver = Runtime_schema.Antigravity; _ } -> Some Antigravity_acp
-       (* The wizard has no Muse Code or Grok Build choice; a muse_code or
-          grok_build row is edited in runtime.toml. *)
-       | Some { driver = Runtime_schema.Muse_code | Runtime_schema.Grok_build; _ } -> None
-       | None -> None)
+      Option.bind provider.acp (fun acp ->
+        List.find_map
+          (fun (choice, driver) ->
+             if Runtime_acp_client.equal_driver driver acp.Runtime_schema.driver
+             then Some choice else None)
+          acp_choices)
   in
   match candidate with
   | None -> None
@@ -271,16 +280,9 @@ let of_json ?home_dir = function
       Ok (Http {endpoint;credential;kind;request_path}))
     else (
       let* command = if List.mem_assoc "command" fields then required fields "command"
-        else (match choice with
-          | Claude_code -> Ok "claude"
-          | Codex -> Ok "codex"
-          | Antigravity_acp -> Ok "agy"
-          | Mistral_vibe -> Ok "vibe-acp"
-          | Kimi_acp -> Ok "kimi"
-          (* The http-guarded choices return above, so this arm is
-             unreachable; it stays to keep the match exhaustive over future
-             choices instead of silently defaulting them. *)
-          | Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini -> invalid "command") in
+        else (match official_client choice with
+          | Some client -> Ok (Runtime_official_cli_install.name client)
+          | None -> invalid "command") in
       let* account_home =
         if List.mem_assoc "account_home" fields
         then required fields "account_home" |> Result.map Option.some
@@ -404,13 +406,7 @@ let connection_matches spec (provider : Runtime_schema.provider) =
     | Client client, Runtime_schema.Cli command ->
       client.command=command && account_home_matches spec.choice client.account_home provider.account_home
       && credential_matches (Option.map (fun path -> File_reference path) client.oauth)
-      && (match spec.choice, provider.acp with
-          | Mistral_vibe, Some acp -> acp.driver = Runtime_schema.Mistral_vibe
-          | Kimi_acp, Some acp -> acp.driver = Runtime_schema.Kimi_code
-          | Antigravity_acp, Some acp -> acp.driver = Runtime_schema.Antigravity
-          | (Mistral_vibe | Kimi_acp | Antigravity_acp), None -> false
-          | (Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini | Claude_code | Codex), None -> true
-          | (Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini | Claude_code | Codex), Some _ -> false)
+      && choice_of_provider provider = Some spec.choice
     | Http connection, Runtime_schema.Http endpoint ->
       let kind = schema_kind connection.kind in
       connection.endpoint=endpoint && credential_matches connection.credential
@@ -522,21 +518,21 @@ let render ?include_provider ?wizard_default spec =
          Runtime_schema.exact_body_timeout_s_key,`Float setup_exact_body_timeout_s],h.credential
     | Client c ->
       let acp_fields =
-        match spec.choice with
-        | Mistral_vibe ->
-          [ "driver", `String "mistral_vibe"
-          ; "strip-env", `List [ `String "MISTRAL_API_KEY" ]
-          ]
-        | Kimi_acp ->
-          [ "driver", `String "kimi_code"
-          ; "args", `List [ `String "acp" ]
-          ]
-        | Antigravity_acp ->
-          [ "driver", `String "antigravity"
-          ; "args", `List [ `String "acp" ]
-          ]
-        | Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini
-        | Claude_code | Codex -> []
+        match List.assoc_opt spec.choice acp_choices with
+        | None -> []
+        | Some driver ->
+          let profile = Runtime_acp_client.profile_of_driver driver in
+          let arguments = match profile.default_args with
+            | [] -> []
+            | args -> ["args", `List (List.map (fun arg -> `String arg) args)]
+          in
+          let credentials = match driver with
+            | Runtime_acp_client.Mistral_vibe ->
+              ["strip-env", `List [`String Runtime_acp_profile.mistral_key_env]]
+            | Kimi_code | Antigravity | Muse_code | Grok_build -> []
+          in
+          ("driver", `String (Runtime_acp_client.driver_to_string driver))
+          :: arguments @ credentials
       in
       ["command",`String c.command]
       @ acp_fields

@@ -2698,8 +2698,10 @@ let run_named
   if output_contract = Tool_verdict
      && (Option.is_none (Runtime.get_runtime_by_id runtime_id)
          || Option.is_some deferred_runtime_lane) then
-    Error (Agent_core.Error.Config (Agent_core.Error.InvalidConfig
-      { field = "verifier.runtime"; detail = "A verifier slot requires a direct runtime binding without a deferred lane" }))
+    Error
+      (Keeper_review_admission_error.core_error
+         (Verifier_runtime_unsuitable
+            { detail = "A verifier slot requires a direct runtime binding without a deferred lane" }))
   else
   if continue_from_checkpoint && Option.is_none agent_core_checkpoint then
     Error
@@ -3459,8 +3461,10 @@ let run_named
           | Keeper_request_source.(Keeper_history _ | Sessionless (Completion_review | Slack_guest | Fork_snapshot | Patch_walk)), Tool_verdict ->
             Result.bind (Runtime.verifier_runtime_admission runtime) complete_media
         in
-        admission |> Result.map_error (fun detail -> Agent_core.Error.Config
-          (Agent_core.Error.InvalidConfig { field = "verifier.runtime"; detail }))
+        admission
+        |> Result.map_error (fun detail ->
+          Keeper_review_admission_error.core_error
+            (Verifier_runtime_unsuitable { detail }))
       in
       let official_owner_bound = ref false in
       let bind_official_owner () =
@@ -3476,8 +3480,8 @@ let run_named
             ready ~runtime_id:attempt_runtime_id ~execution:Types_core.Official_session
             |> Result.map (fun () -> official_owner_bound := true)
             |> Result.map_error (fun detail ->
-              Agent_core.Error.Config
-                (Agent_core.Error.InvalidConfig { field = "review.execution_owner"; detail }))
+              Keeper_review_admission_error.core_error
+                (Review_execution_owner_unavailable { detail }))
       in
       let admission =
         Result.bind verifier_ready (fun () ->

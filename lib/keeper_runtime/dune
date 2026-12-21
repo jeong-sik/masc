@@ -13,6 +13,7 @@
   keeper_official_client_session_refusal
   keeper_account_refusal
   keeper_provider_refusal
+  keeper_review_admission_error
   keeper_terminal_reason
   keeper_turn_failure_cause
   keeper_runtime_config

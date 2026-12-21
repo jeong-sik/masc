@@ -39,6 +39,7 @@ type internal_cause =
   | Session_refused of Keeper_official_client_session_refusal.t
   | Account_refused of Keeper_account_refusal.t
   | Provider_refused of Keeper_provider_refusal.t
+  | Review_admission_refused of Keeper_review_admission_error.t
   | Masc of Keeper_internal_error.masc_internal_error
   | Opaque_internal
 
@@ -57,9 +58,12 @@ let internal_cause err =
           (match Keeper_provider_refusal.of_core_error err with
            | Some refusal -> Provider_refused refusal
            | None ->
-             (match Keeper_internal_error.classify_masc_internal_error err with
-              | Some error -> Masc error
-              | None -> Opaque_internal))))
+             (match Keeper_review_admission_error.of_core_error err with
+              | Some refusal -> Review_admission_refused refusal
+              | None ->
+                (match Keeper_internal_error.classify_masc_internal_error err with
+                 | Some error -> Masc error
+                 | None -> Opaque_internal)))))
 ;;
 
 (* ------------------------------------------------------------------ *)
@@ -192,6 +196,7 @@ let code_of_core_error = function
        "provider_error_spawn_refused"
      | Provider_refused (Keeper_provider_refusal.Account_busy _) ->
        "provider_error_account_busy"
+     | Review_admission_refused _ -> "config_error"
      | Masc error -> Keeper_internal_error.kind_of_masc_internal_error error
      | Opaque_internal -> "internal_error")
 ;;
@@ -378,6 +383,7 @@ let failure_class = function
        Provider_runtime_failure Persistent
      | Provider_refused (Keeper_provider_refusal.Account_busy _) ->
        Provider_runtime_failure Transient
+     | Review_admission_refused _ -> Config_invalid
      | Masc error -> failure_class_of_masc_internal_error error
      | Opaque_internal -> Internal_error)
 ;;

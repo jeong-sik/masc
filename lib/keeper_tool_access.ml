@@ -19,6 +19,15 @@ let policy_refusal ~tool_name ~start_time message =
     message
 ;;
 
+let validation_refusal ~tool_name ~start_time message =
+  Tool_result.make_err
+    ~tool_name
+    ~class_:Tool_result.Workflow_rejection
+    ~effect_disposition:Tool_result.Proven_pre_effect
+    ~start_time
+    message
+;;
+
 let runtime_refusal ~tool_name ~start_time message =
   Tool_result.make_err
     ~tool_name
@@ -80,7 +89,7 @@ let judge_timeline ~config ~caller ~tool_name ~start_time ~argument ~args =
   match lookup_unique_field argument args with
   | Duplicate ->
     Refused
-      (policy_refusal
+      (validation_refusal
          ~tool_name
          ~start_time
          (Printf.sprintf "duplicate argument %S" argument))
@@ -144,7 +153,7 @@ let judge_tool_call ~config ~caller ~tool_name ~start_time ~args =
     else if has_duplicate_unregistered_flag ~tool_name ~args
     then
       Refused
-        (policy_refusal
+        (validation_refusal
            ~tool_name
            ~start_time
            "duplicate argument \"allow_unregistered_keeper\"")
@@ -152,7 +161,7 @@ let judge_tool_call ~config ~caller ~tool_name ~start_time ~args =
       match lookup_unique_field argument args with
       | Duplicate ->
         Refused
-          (policy_refusal
+          (validation_refusal
              ~tool_name
              ~start_time
              (Printf.sprintf "duplicate argument %S" argument))
@@ -161,7 +170,7 @@ let judge_tool_call ~config ~caller ~tool_name ~start_time ~args =
         (match Keeper_id.Keeper_name.of_string raw with
          | Error detail ->
            Refused
-             (policy_refusal
+             (validation_refusal
                 ~tool_name
                 ~start_time
                 (Printf.sprintf "invalid keeper name %S: %s" raw detail))
@@ -189,7 +198,7 @@ let judge_tool_call ~config ~caller ~tool_name ~start_time ~args =
                    (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper))))
       | Present (`Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
         Refused
-          (policy_refusal
+          (validation_refusal
              ~tool_name
              ~start_time
              (Printf.sprintf "argument %S must be a keeper name string" argument)))

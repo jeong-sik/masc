@@ -801,6 +801,9 @@ let is_local_resource_exhaustion = function
    (HTTP 403) intentionally stays outside this set because a 403 may record a
    spent usage window rest in [provider_rest] that recovers when it resets. *)
 let is_permanent_producer_action error =
+  match Keeper_review_admission_error.of_core_error error with
+  | Some _ -> true
+  | None ->
   match Keeper_provider_refusal.of_core_error error with
   | Some (Keeper_provider_refusal.Key_refused _) -> true
   | Some (Keeper_provider_refusal.Spawn_refused _ | Keeper_provider_refusal.Account_busy _) ->
@@ -901,7 +904,10 @@ let failure_certainty ~dispatch error =
         | CapacityExhausted _ | AuthError _ | AuthorizationError _ | ServerError _
         | NotFound _ | InvalidRequest _ | EmptyCompletion _) -> Definite_refusal
     | Agent_core.Error.Internal_carried _ ->
-      (match Keeper_internal_error.carried_masc_internal_error error with
+      (match Keeper_review_admission_error.of_core_error error with
+       | Some _ -> Before_dispatch
+       | None ->
+       match Keeper_internal_error.carried_masc_internal_error error with
        | Some (Keeper_internal_error.Provider_paths_waiting _) -> Before_dispatch
        | Some
            ( Keeper_internal_error.Official_client_recovery_required _
@@ -1246,10 +1252,14 @@ let run_with_execution_policy ~execution_policy
            let slot_failure =
              if attempt_observed then candidate_failure ~provider_rest ~runtime_id:slot error
              else (
-               let dispatch = match error with
-                 | Agent_core.Error.Config _ -> Runtime_attempt_dispatch.Rejected_before_dispatch
-                 | Agent_core.Error.Api _ | Provider _ | Agent _ | Mcp _ | Serialization _
-                 | Io _ | Orchestration _ | Media _ | Internal _ | Internal_carried _ -> Runtime_attempt_dispatch.Dispatched in
+               let dispatch =
+                 if Option.is_some (Keeper_review_admission_error.of_core_error error)
+                 then Runtime_attempt_dispatch.Rejected_before_dispatch
+                 else
+                   match error with
+                   | Agent_core.Error.Config _ -> Runtime_attempt_dispatch.Rejected_before_dispatch
+                   | Agent_core.Error.Api _ | Provider _ | Agent _ | Mcp _ | Serialization _
+                   | Io _ | Orchestration _ | Media _ | Internal _ | Internal_carried _ -> Runtime_attempt_dispatch.Dispatched in
                observe_failure ~runtime_id:slot ~dispatch error)
            in
            let remaining = if must_preserve_original () then [] else remaining in

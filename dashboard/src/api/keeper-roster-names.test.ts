@@ -3,9 +3,7 @@ import keeperRosterNamesArtifact from '../__generated__/KeeperRosterNamesQuery.g
 import keepersApiRosterArtifact from '../__generated__/KeepersApiRosterQuery.graphql'
 import keepersApiTurnsArtifact from '../__generated__/KeepersApiTurnsQuery.graphql'
 import pulseDataKeepersArtifact from '../__generated__/PulseDataKeepersQuery.graphql'
-import { buildGraphqlGetPath, GRAPHQL_GET_URL_LIMIT } from '../core/graphql-request'
-import { resetRelayEnvironmentForTest } from '../core/relay-environment'
-import { persistedText } from '../test-support/persisted-documents'
+import { buildGraphqlGetPath, GRAPHQL_GET_URL_LIMIT, resetRelayEnvironmentForTest } from '../core/relay-environment'
 import { mapRelayKeeperRosterPage, mapRelayKeeperTurnsSnapshot } from '../workspaces/keepers/keepers-api'
 import { mapRelayPulseKeepers } from '../workspaces/pulse/pulse-data'
 import { fetchKeeperRosterNamesGql, mapRelayKeeperRosterNames } from './keeper-roster-names'
@@ -19,18 +17,18 @@ describe('Keepers & KeeperTurns Relay GraphQL contract', () => {
 
   it('keeps all 4 Keepers/Turns GET query URLs under 7,500B with zero bare id selections', () => {
     const queries = [
-      { name: 'KeeperRosterNamesQuery', text: persistedText(keeperRosterNamesArtifact), vars: { withOwnership: true } },
-      { name: 'PulseDataKeepersQuery', text: persistedText(pulseDataKeepersArtifact), vars: {} },
+      { name: 'KeeperRosterNamesQuery', text: keeperRosterNamesArtifact.params.text ?? '', vars: { withOwnership: true } },
+      { name: 'PulseDataKeepersQuery', text: pulseDataKeepersArtifact.params.text ?? '', vars: {} },
       {
         name: 'KeepersApiRosterQuery',
-        text: persistedText(keepersApiRosterArtifact),
+        text: keepersApiRosterArtifact.params.text ?? '',
         vars: { fresh: true, name: 'code-reviewer-sister', offset: 200 },
       },
-      { name: 'KeepersApiTurnsQuery', text: persistedText(keepersApiTurnsArtifact), vars: {} },
+      { name: 'KeepersApiTurnsQuery', text: keepersApiTurnsArtifact.params.text ?? '', vars: {} },
     ]
     for (const q of queries) {
       expect(q.text.length).toBeGreaterThan(0)
-      const path = buildGraphqlGetPath({ kind: 'text', text: q.text }, q.vars, q.name)
+      const path = buildGraphqlGetPath(q.text, q.vars, q.name)
       expect(path.length).toBeLessThanOrEqual(GRAPHQL_GET_URL_LIMIT)
       expect(q.text).not.toMatch(/\bid\b/)
     }

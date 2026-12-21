@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<9ebe1d2bd794fe81f9251b1a5f8c66d8>>
+ * @generated SignedSource<<6c7a5e3823e0a6b4a4a57d7d989aa136>>
  * @relayHash 7914cbb97f4004a8af8c946b7c363d0e
  * @lightSyntaxTransform
  */
@@ -303,11 +303,12 @@ return {
     ]
   },
   "params": {
+    "cacheID": "7914cbb97f4004a8af8c946b7c363d0e",
     "id": "7c58dcc3583a8680c8a8c32415aa85341de7102373e1f4036673ec101ebe5ea4",
     "metadata": {},
     "name": "TaskHistorySectionNextPageQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query TaskHistorySectionNextPageQuery(\n  $id: ID!\n  $count: Int!\n  $cursor: String!\n) {\n  node(id: $id) {\n    __typename\n    ...TaskHistorySectionList_task_1G22uz\n    id\n  }\n}\n\nfragment TaskHistorySectionList_task_1G22uz on Task {\n  id\n  history(first: $count, after: $cursor) {\n    edges {\n      node {\n        source\n        file\n        offset\n        eventJson\n        __typename\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    problem {\n      __typename\n      ... on TaskHistoryInvalidEvent {\n        file\n        offset\n      }\n      ... on TaskHistoryInvalidLayout {\n        entry\n      }\n      ... on TaskHistorySourceChanged {\n        __typename\n      }\n      ... on TaskHistoryUnavailable {\n        __typename\n      }\n    }\n  }\n}\n"
   }
 };
 })();

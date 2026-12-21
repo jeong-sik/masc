@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<b87853d566970d5860df49203ad75c80>>
+ * @generated SignedSource<<6f34d8cbcd340b0f75c8a3c1227ed7a0>>
  * @relayHash 609eca01d4f3350c99491bf0fb6272ed
  * @lightSyntaxTransform
  */
@@ -246,11 +246,12 @@ return {
     ]
   },
   "params": {
+    "cacheID": "609eca01d4f3350c99491bf0fb6272ed",
     "id": "4571ab55331e1cf46b008210cfa72acb5689da386c06f9c439f7acec8c04a02a",
     "metadata": {},
     "name": "TaskSourcesPlanningQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query TaskSourcesPlanningQuery {\n  planning {\n    __typename\n    ... on PlanningSnapshot {\n      goals {\n        ...TaskSourcesGoal_goal\n        id\n      }\n    }\n    ... on GoalStoreUnavailable {\n      reason\n      field\n      file\n      mirror {\n        status\n        goalCount\n      }\n      resetStep\n    }\n  }\n}\n\nfragment TaskSourcesGoal_goal on Goal {\n  goalId\n  title\n  phase {\n    kind\n  }\n}\n"
   }
 };
 })();

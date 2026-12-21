@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<f2fa56c24ddfe48ebf42ca253040062d>>
+ * @generated SignedSource<<7675861af3365045531b52ce9f0daaf0>>
  * @relayHash 152734572c86e4abf9f9103c0a3b86e1
  * @lightSyntaxTransform
  */
@@ -577,11 +577,12 @@ return {
     ]
   },
   "params": {
+    "cacheID": "152734572c86e4abf9f9103c0a3b86e1",
     "id": "82b85d289992bc1685cc3b95cc09b469e2e7391aed89829c1729c4686e91849a",
     "metadata": {},
     "name": "TaskSourcesExecutionQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query TaskSourcesExecutionQuery {\n  tasks {\n    __typename\n    ... on TasksSnapshot {\n      currentTasks {\n        ...TaskSourcesTask_task\n        id\n      }\n      backlog {\n        todo\n        claimed\n        inProgress\n        awaitingVerification\n        done\n        cancelled\n      }\n    }\n    ... on TasksBacklogUnavailable {\n      detail\n    }\n  }\n}\n\nfragment TaskSourcesTask_task on Task {\n  taskId\n  title\n  description\n  priority\n  createdAt\n  lastTransitionAt\n  goalId\n  lifecycle {\n    __typename\n    ... on TaskTodo {\n      todo\n    }\n    ... on TaskClaimed {\n      assignee\n    }\n    ... on TaskInProgress {\n      assignee\n    }\n    ... on TaskAwaitingVerification {\n      assignee\n      verificationId\n    }\n    ... on TaskDone {\n      assignee\n    }\n    ... on TaskCancelled {\n      cancelledBy\n      reason\n    }\n  }\n  unansweredRejection {\n    committedAt\n    delivery\n  }\n  flawRejections {\n    verificationId\n    authorityKind\n    authorityActor\n    flaws {\n      flawId\n      description\n    }\n    progress {\n      __typename\n      ... on TaskFlawProgressFirst {\n        first\n      }\n      ... on TaskFlawProgressShrunk {\n        shrunk\n      }\n      ... on TaskFlawProgressNotShrinking {\n        previous {\n          flawId\n          description\n        }\n      }\n    }\n    rejectedAt\n  }\n  handoff {\n    __typename\n    ... on TaskHandoffDecoded {\n      summary\n      reason\n      nextStep\n      failureMode\n      evidenceRefs\n      updatedAt\n      updatedBy\n    }\n    ... on TaskHandoffUnreadable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();

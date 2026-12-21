@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<0288c969310aee7791dc19f20cd4370d>>
+ * @generated SignedSource<<d851f0f046ef1e3f4adda76a200e937d>>
  * @relayHash 1193091792952418b3f549eb9f016bd1
  * @lightSyntaxTransform
  */
@@ -253,11 +253,12 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
+    "cacheID": "1193091792952418b3f549eb9f016bd1",
     "id": "a04f5277ec7d615767cef7512cecf9ac873bf6767082832f84824a0a9ebd396f",
     "metadata": {},
     "name": "SetupInventoryReadQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query SetupInventoryReadQuery {\n  setupInventory {\n    defaultRuntimeId\n    integrations {\n      integrationId: id\n      displayName\n      protocol\n      origin\n      setupSupport\n      enabled\n      credentialKind\n      hostLogin\n      configuredRuntimeIds\n      apiKeyWritable\n      httpCatalogModelsAvailable\n    }\n    accountEmails {\n      integrationId\n      account {\n        __typename\n        ... on SetupAccountRead {\n          email\n          plan\n        }\n        ... on SetupAccountNotRead {\n          cause\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();

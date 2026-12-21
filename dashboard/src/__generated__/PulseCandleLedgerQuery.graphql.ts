@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<c46300cba35be3c1b2148a7bb505e770>>
+ * @generated SignedSource<<c85fe47b5e9f83efbebf38668b9c4182>>
  * @relayHash f110e49d4720f4e47284690e2abed028
  * @lightSyntaxTransform
  */
@@ -235,11 +235,12 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
+    "cacheID": "f110e49d4720f4e47284690e2abed028",
     "id": "745492bda38f948e595aa57f319969e5fe216e0769b1769d81aff624219a6b8d",
     "metadata": {},
     "name": "PulseCandleLedgerQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query PulseCandleLedgerQuery(\n  $limit: Int\n) {\n  candleLedger(limit: $limit) {\n    __typename\n    ... on CandleLedgerReady {\n      ledgerState\n      totalEvents\n      policy {\n        configuration\n        disabledReason\n        pricingMode\n        halfLife {\n          mode\n          halfLifeHours\n        }\n      }\n      supply {\n        issuedMilli\n        burnedMilli\n        circulatingMilli\n        activeKeepers\n      }\n    }\n    ... on CandleLedgerUnavailable {\n      reason\n    }\n  }\n}\n"
   }
 };
 })();

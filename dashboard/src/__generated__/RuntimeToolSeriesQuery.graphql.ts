@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<94dfc7e2220e4196d856b34fd67492a8>>
+ * @generated SignedSource<<bf0f1bea8499ee9c9871a95f70221dee>>
  * @relayHash 7622754c376a45563c27155847bd39b3
  * @lightSyntaxTransform
  */
@@ -291,11 +291,12 @@ return {
     ]
   },
   "params": {
+    "cacheID": "7622754c376a45563c27155847bd39b3",
     "id": "1ed7144e8f34f23ed6449c5222aa914a817dcbf9fbbe2f2696b922377f221866",
     "metadata": {},
     "name": "RuntimeToolSeriesQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query RuntimeToolSeriesQuery(\n  $bucket: ToolSeriesWidth!\n  $sinceHours: Int!\n  $utcOffsetMin: Int!\n) {\n  toolSeries(bucket: $bucket, sinceHours: $sinceHours, utcOffsetMin: $utcOffsetMin) {\n    generatedAt\n    windowSince\n    total {\n      ...ToolSeriesStat_stat\n    }\n    buckets {\n      start\n      callCount\n      failureCount\n      deferredCount\n    }\n  }\n}\n\nfragment ToolSeriesStat_stat on ToolSeriesStat {\n  callCount\n  failureCount\n  deferredCount\n  failureUnclassifiedCount\n  failureClasses {\n    dependencyUnavailable\n    policyRejection\n    runtimeFailure\n    workflowRejection\n    operatorCancelled\n  }\n  totalMs\n  p50Ms\n  p95Ms\n  maxMs\n}\n"
   }
 };
 })();

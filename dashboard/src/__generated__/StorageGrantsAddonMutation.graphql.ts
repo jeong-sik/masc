@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<61d98a18e668c5a1df2f4cb24b5480f0>>
+ * @generated SignedSource<<d63d905058cc4d4bda26c2035e8ea602>>
  * @relayHash 896a6ad674966a3189fb37ab8eac3f97
  * @lightSyntaxTransform
  */
@@ -119,11 +119,12 @@ return {
     "selections": (v5/*:: as any*/)
   },
   "params": {
+    "cacheID": "896a6ad674966a3189fb37ab8eac3f97",
     "id": "72eb2dd16213816c1bc8f6c6003825cc7faab45cf0cd1e428c374c2924308e34",
     "metadata": {},
     "name": "StorageGrantsAddonMutation",
     "operationKind": "mutation",
-    "text": null
+    "text": "mutation StorageGrantsAddonMutation(\n  $storage: String!\n  $expectedRevision: String!\n  $installationId: String!\n  $action: SharedStorageGrantAction!\n  $workerRevision: String\n) {\n  changeSharedStorageAddonGrant(storage: $storage, expectedRevision: $expectedRevision, installationId: $installationId, action: $action, workerRevision: $workerRevision)\n}\n"
   }
 };
 })();

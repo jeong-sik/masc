@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<375900bb364f2eb2746981bfd77bb780>>
+ * @generated SignedSource<<b15d1c5e45813d78693b87ce968de90e>>
  * @relayHash cabf3fc4f161cfc585e161c73932234c
  * @lightSyntaxTransform
  */
@@ -560,11 +560,12 @@ return {
     "selections": (v5/*:: as any*/)
   },
   "params": {
+    "cacheID": "cabf3fc4f161cfc585e161c73932234c",
     "id": "cec766c583df6f1c34f4ec73bc4dd2afab1075cf58cce4a4c32b85adc02f78f4",
     "metadata": {},
     "name": "ReposReadsRepositoryPullsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query ReposReadsRepositoryPullsQuery {\n  repositoryPulls {\n    reader {\n      __typename\n      ... on PullsReaderNotDeclared {\n        notDeclared\n      }\n      ... on PullsReaderDeclarationInvalid {\n        reason\n      }\n      ... on PullsReaderTokenUnreadable {\n        error\n      }\n      ... on PullsReaderReady {\n        ready\n      }\n    }\n    keepers {\n      __typename\n      ... on PullsKeepersNotListed {\n        notListed\n      }\n      ... on PullsKeepersListed {\n        listed\n      }\n      ... on PullsKeepersListFailed {\n        reason\n      }\n    }\n    repositoriesError\n    repositories {\n      repositoryId\n      slug\n      pulls {\n        __typename\n        ... on PullsNotRead {\n          notRead\n        }\n        ... on PullsNotGithub {\n          notGithub\n        }\n        ... on PullsRead {\n          observedAt\n          undecodable\n          pulls {\n            number\n            draft\n            checks\n            review\n            mergeable\n            headReview\n            author\n            keeper\n            title\n          }\n        }\n        ... on PullsFailed {\n          observedAt\n          failure {\n            __typename\n            ... on PullsRepositoryNotVisible {\n              notVisible\n            }\n            ... on PullsTokenRejected {\n              rejected\n            }\n            ... on PullsRateLimited {\n              resetAt\n            }\n            ... on PullsForbidden {\n              status\n            }\n            ... on PullsHttpStatus {\n              status\n            }\n            ... on PullsGraphqlErrors {\n              messages\n            }\n            ... on PullsTransportFailed {\n              message\n            }\n            ... on PullsResponseUnreadable {\n              message\n            }\n          }\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();

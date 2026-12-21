@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<01336c7ffa709ccd1112358cec719ab4>>
+ * @generated SignedSource<<8dd9c50cfba2d4e6bdf105e4b22bdabc>>
  * @relayHash 550c8d8993db132db2adf3718a2d39ea
  * @lightSyntaxTransform
  */
@@ -188,11 +188,12 @@ return {
     ]
   },
   "params": {
+    "cacheID": "550c8d8993db132db2adf3718a2d39ea",
     "id": "1b6bfb5fbe9df23924cd57bbaad759c275b71b6346ec921068447f2cb35c90d2",
     "metadata": {},
     "name": "FeedBoardPostsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query FeedBoardPostsQuery {\n  boardPosts(sortBy: RECENT, limit: 50, signalOnly: true, excludeSystem: true) {\n    posts {\n      postId\n      title\n      body\n      author\n      replyCount\n      createdAtIso\n      postKind\n      id\n    }\n  }\n}\n"
   }
 };
 })();

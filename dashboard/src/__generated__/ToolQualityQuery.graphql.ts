@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<aa229b1c4614492de3c26c77dc3c5633>>
+ * @generated SignedSource<<0d6e529848dff0d4d89e70bfba626252>>
  * @relayHash 25ff380f4c4ab045abb87ca9b46cf077
  * @lightSyntaxTransform
  */
@@ -269,11 +269,12 @@ return {
     "selections": (v5/*:: as any*/)
   },
   "params": {
+    "cacheID": "25ff380f4c4ab045abb87ca9b46cf077",
     "id": "47538d8031ea633ca9d2892da33c6fc7699ec3f431edcd794fc0fbf4e5621ed4",
     "metadata": {},
     "name": "ToolQualityQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query ToolQualityQuery(\n  $windowHours: Float\n) {\n  toolQuality(windowHours: $windowHours) {\n    generatedAt\n    sampling\n    total\n    success\n    failure\n    deferred\n    unsettled\n    malformed\n    successRate\n    byTool {\n      name\n      calls\n      successPct\n      avgMs\n      outputTruncatedCount\n      avgOutputChars\n    }\n    byKeeper {\n      name\n      calls\n      successPct\n    }\n    byRuntime {\n      name\n      calls\n      successPct\n    }\n    failureCategories {\n      category\n      count\n    }\n  }\n}\n"
   }
 };
 })();

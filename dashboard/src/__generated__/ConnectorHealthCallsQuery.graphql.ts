@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<880c116b51dca4ffd5347a78e2608334>>
+ * @generated SignedSource<<bd4017ac9bed59b74a9ea4e1d689d262>>
  * @relayHash fa5d2db314e710354e7de79c51a082c6
  * @lightSyntaxTransform
  */
@@ -150,11 +150,12 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
+    "cacheID": "fa5d2db314e710354e7de79c51a082c6",
     "id": "bdd4ac35dc6dc142769592115966063519b2d625c4e5be41e5bbc6e4f89fc17e",
     "metadata": {},
     "name": "ConnectorHealthCallsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query ConnectorHealthCallsQuery(\n  $keeper: String!\n  $limit: Int!\n) {\n  keeperToolCalls(keeper: $keeper, limit: $limit) {\n    keeper\n    health\n    calls {\n      ts\n      tool\n      definitionSource\n      outcome\n      failureClass\n    }\n  }\n}\n"
   }
 };
 })();

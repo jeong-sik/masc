@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<cdb3cec9badeae5ef77d3a3e4dfd6833>>
+ * @generated SignedSource<<198d22608f547a50458c1a4d367cad4f>>
  * @relayHash 726bddd3af120ff3653f0e50e3bc8cea
  * @lightSyntaxTransform
  */
@@ -206,11 +206,12 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
+    "cacheID": "726bddd3af120ff3653f0e50e3bc8cea",
     "id": "a770ed33829f77ae17868c96394a453f41e2bf6cdc3211f763aba383c77a8d25",
     "metadata": {},
     "name": "EfficiencyTabKeeperCostsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query EfficiencyTabKeeperCostsQuery(\n  $windowMinutes: Int!\n) {\n  keeperCosts(windowMinutes: $windowMinutes) {\n    windowMinutes\n    generatedAt\n    keepers {\n      keeperName\n      sampleCount\n      totalTokens\n      totalCostUsd\n      tokensSamples {\n        reported\n      }\n      costSamples {\n        reported\n        unreported\n      }\n      totalInputTokens\n      totalOutputTokens\n      p50LatencyMs\n      p95LatencyMs\n    }\n  }\n}\n"
   }
 };
 })();

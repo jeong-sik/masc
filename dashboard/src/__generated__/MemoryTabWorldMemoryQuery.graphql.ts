@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<1a60c048182f17be2b03363b501c3029>>
+ * @generated SignedSource<<29e23f72487082c68840705924326503>>
  * @relayHash a7104a881ce0706e7a0569f822bc4317
  * @lightSyntaxTransform
  */
@@ -527,11 +527,12 @@ return {
     "selections": (v10/*:: as any*/)
   },
   "params": {
+    "cacheID": "a7104a881ce0706e7a0569f822bc4317",
     "id": "0c0d7789f90ac844710e49e734605faff02a414bd2e510861c466b7ac8bb165f",
     "metadata": {},
     "name": "MemoryTabWorldMemoryQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query MemoryTabWorldMemoryQuery {\n  worldMemory {\n    state\n    indexCount\n    digest {\n      sha256\n      text\n      factCount\n      digestRevision\n      canonicalCount\n      wikiCount\n      artifactCount\n      resourceCount\n    }\n    claims {\n      claimId\n      claim\n      stage\n      supportingKeepers\n      supportCount\n      category\n      scope\n      facets\n      revision\n      proposals {\n        keeperId\n        sourceFactIds\n      }\n    }\n    edges {\n      fromFactId\n      toFactId\n      kind\n      reason\n      createdSeq\n    }\n    conflicts {\n      fromFactId\n      toFactId\n      reason\n      members {\n        claimId\n        claim\n        stage\n        supportingKeepers\n        category\n      }\n    }\n    writers {\n      errorCount\n      warnCount\n      keepers {\n        keeper\n        state\n        stopReason\n        availableActs\n        snapshotFile {\n          kind\n          sha\n          bytes\n        }\n      }\n    }\n    log {\n      __typename\n      ... on WorldMemoryLogAvailable {\n        lastCommittedSeq\n      }\n      ... on WorldMemoryLogUnavailable {\n        error\n      }\n    }\n  }\n}\n"
   }
 };
 })();

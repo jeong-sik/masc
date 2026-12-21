@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<9d4a825437e7364b5225039ae408a57d>>
+ * @generated SignedSource<<7b2104cdd62005b6b22ce2cf57c80706>>
  * @relayHash 6a2a27485512c8c20ac134a35da24ae1
  * @lightSyntaxTransform
  */
@@ -61,11 +61,12 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
+    "cacheID": "6a2a27485512c8c20ac134a35da24ae1",
     "id": "b511f6393e477ccb4368637ace0234315c86da6a9710cc309e24261f60cdc62d",
     "metadata": {},
     "name": "HostProvidersPanelRuntimeConfigRawQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query HostProvidersPanelRuntimeConfigRawQuery {\n  runtimeConfigRaw {\n    sourceRevision\n  }\n}\n"
   }
 };
 })();

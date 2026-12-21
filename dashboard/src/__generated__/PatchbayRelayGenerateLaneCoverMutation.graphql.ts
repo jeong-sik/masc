@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d2d8ddfd59e249facb6d798c83df1b93>>
+ * @generated SignedSource<<974ab6f3143e86838b05afec53a22ece>>
  * @relayHash de174c4e1615f76f2b5f9d20756dc1e5
  * @lightSyntaxTransform
  */
@@ -142,11 +142,12 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
+    "cacheID": "de174c4e1615f76f2b5f9d20756dc1e5",
     "id": "2f8a58dfce5d8183e8d409216bdb0b3108f43e58658e80227a3cad3c1aead5bc",
     "metadata": {},
     "name": "PatchbayRelayGenerateLaneCoverMutation",
     "operationKind": "mutation",
-    "text": null
+    "text": "mutation PatchbayRelayGenerateLaneCoverMutation(\n  $archetype: PatchbayLaneArchetype\n  $title: String!\n) {\n  generateLaneCover(archetype: $archetype, title: $title) {\n    __typename\n    ... on GenerateLaneCoverSuccess {\n      coverUrl\n      runtimeId\n    }\n    ... on LaneCoverGeneratorUnavailable {\n      reason\n    }\n    ... on LaneCoverValidationFailure {\n      reason\n    }\n  }\n}\n"
   }
 };
 })();

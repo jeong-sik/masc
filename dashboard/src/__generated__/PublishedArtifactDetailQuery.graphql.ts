@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d1ad1331773203ff53da373d889be6b9>>
+ * @generated SignedSource<<df790652677258c937d5d4d368921c29>>
  * @relayHash 30cdfda89970e047e9ef60951eff385e
  * @lightSyntaxTransform
  */
@@ -377,11 +377,12 @@ return {
     "selections": (v7/*:: as any*/)
   },
   "params": {
+    "cacheID": "30cdfda89970e047e9ef60951eff385e",
     "id": "442d34e98ec810f6ffdc875b510aab844af7dfb2426d8fd74af29bac65aabab7",
     "metadata": {},
     "name": "PublishedArtifactDetailQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query PublishedArtifactDetailQuery(\n  $artifactId: String!\n  $revision: Int\n  $expectedBasePath: String\n  $expectedMascRoot: String\n) {\n  publishedArtifact(artifactId: $artifactId, revision: $revision, expectedBasePath: $expectedBasePath, expectedMascRoot: $expectedMascRoot) {\n    __typename\n    ... on PublishedArtifactDocument {\n      publishedArtifact {\n        artifactId\n        url\n      }\n      selectedRevision {\n        revision\n        title\n        summary\n        format\n        author\n        createdAt\n        body {\n          sha256\n          bytes\n        }\n        taskId\n        goalId\n      }\n      content\n      mediaRefs\n      revisions {\n        revision\n        title\n        summary\n        format\n        author\n        createdAt\n        body {\n          sha256\n          bytes\n        }\n        taskId\n        goalId\n      }\n      shared\n      shareVersion\n      workspaceMatched\n    }\n    ... on PublishedArtifactNotFound {\n      artifactId\n    }\n    ... on PublishedArtifactInvalidRequest {\n      message\n    }\n    ... on PublishedArtifactWorkspaceMismatch {\n      message\n    }\n    ... on PublishedArtifactUnavailable {\n      message\n    }\n  }\n}\n"
   }
 };
 })();

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<798bd9711f9366e88ff636a8345a0bae>>
+ * @generated SignedSource<<82c37e6cf095c3324d1055172af5b244>>
  * @relayHash 2ed36f327cad3a8d82997fc16b90b4b8
  * @lightSyntaxTransform
  */
@@ -612,11 +612,12 @@ return {
     ]
   },
   "params": {
+    "cacheID": "2ed36f327cad3a8d82997fc16b90b4b8",
     "id": "d85769c22016355c96a9abade060421c64cbd718252fdedf626c3ccb824bfab1",
     "metadata": {},
     "name": "TaskInspectionQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query TaskInspectionQuery(\n  $taskId: String!\n) {\n  taskInspection(taskId: $taskId) {\n    __typename\n    ... on TaskInspectionBacklog {\n      taskId\n      task {\n        ...TaskSourcesTask_task\n        id\n      }\n    }\n    ... on TaskInspectionArchive {\n      taskId\n      task {\n        ...TaskSourcesTask_task\n        id\n      }\n    }\n    ... on TaskInspectionDeletionRecorded {\n      taskId\n      requestedAt\n      cleanup\n    }\n    ... on TaskInspectionNotObserved {\n      taskId\n    }\n    ... on TaskInspectionInvalidRequest {\n      detail\n    }\n    ... on TaskInspectionUnavailable {\n      detail\n    }\n  }\n}\n\nfragment TaskSourcesTask_task on Task {\n  taskId\n  title\n  description\n  priority\n  createdAt\n  lastTransitionAt\n  goalId\n  lifecycle {\n    __typename\n    ... on TaskTodo {\n      todo\n    }\n    ... on TaskClaimed {\n      assignee\n    }\n    ... on TaskInProgress {\n      assignee\n    }\n    ... on TaskAwaitingVerification {\n      assignee\n      verificationId\n    }\n    ... on TaskDone {\n      assignee\n    }\n    ... on TaskCancelled {\n      cancelledBy\n      reason\n    }\n  }\n  unansweredRejection {\n    committedAt\n    delivery\n  }\n  flawRejections {\n    verificationId\n    authorityKind\n    authorityActor\n    flaws {\n      flawId\n      description\n    }\n    progress {\n      __typename\n      ... on TaskFlawProgressFirst {\n        first\n      }\n      ... on TaskFlawProgressShrunk {\n        shrunk\n      }\n      ... on TaskFlawProgressNotShrinking {\n        previous {\n          flawId\n          description\n        }\n      }\n    }\n    rejectedAt\n  }\n  handoff {\n    __typename\n    ... on TaskHandoffDecoded {\n      summary\n      reason\n      nextStep\n      failureMode\n      evidenceRefs\n      updatedAt\n      updatedBy\n    }\n    ... on TaskHandoffUnreadable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d8886c847541bc8e6a0c2afe2a06f0db>>
+ * @generated SignedSource<<cebfa2bdf2a0a9750a8f0a220ef5c034>>
  * @relayHash 1b841b444cd4e7f6cb9e8e32af92ebca
  * @lightSyntaxTransform
  */
@@ -171,11 +171,12 @@ return {
     ]
   },
   "params": {
+    "cacheID": "1b841b444cd4e7f6cb9e8e32af92ebca",
     "id": "7417f18b914a15879a79f5a559e21ea7804eba5d40ff665d2d79b14643f8a62d",
     "metadata": {},
     "name": "KeeperToolApprovalsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query KeeperToolApprovalsQuery {\n  keeperToolApprovals {\n    approvalId\n    toolCallId\n    keeper\n    tool\n    args\n    question\n    because\n    askedAt\n    timeoutSec\n    pushedToOperator\n    id\n  }\n}\n"
   }
 };
 })();

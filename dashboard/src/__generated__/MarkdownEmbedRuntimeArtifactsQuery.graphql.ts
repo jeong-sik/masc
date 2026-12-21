@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<9e1bc513208a78d95614c05a2dc23932>>
+ * @generated SignedSource<<d6ca7248017e61a7cbe1d46f3f22212d>>
  * @relayHash cd45977aedb96e9092b74540383c40b0
  * @lightSyntaxTransform
  */
@@ -156,11 +156,12 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
+    "cacheID": "cd45977aedb96e9092b74540383c40b0",
     "id": "75b863317d908385605a212d302fb2f3462aada9abf312cc2fda8b183c2b8a55",
     "metadata": {},
     "name": "MarkdownEmbedRuntimeArtifactsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query MarkdownEmbedRuntimeArtifactsQuery {\n  publishedArtifacts {\n    __typename\n    ... on PublishedArtifactsListing {\n      publishedArtifacts {\n        artifactId\n        latestRevision {\n          title\n          summary\n          format\n          revision\n        }\n      }\n    }\n    ... on PublishedArtifactsUnavailable {\n      message\n    }\n  }\n}\n"
   }
 };
 })();

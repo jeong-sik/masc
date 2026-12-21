@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<178ef578fb785a617ff36cf93ce74ccf>>
+ * @generated SignedSource<<c629f5f41ef0d4ff715e8aef26d63f1d>>
  * @relayHash 0b547148509123253e1d26bf8f2b272a
  * @lightSyntaxTransform
  */
@@ -437,11 +437,12 @@ return {
     "selections": (v12/*:: as any*/)
   },
   "params": {
+    "cacheID": "0b547148509123253e1d26bf8f2b272a",
     "id": "fedbd69a38de8e16103b7190f0c917af7b814ba8e69a681582ca2a18bc007a16",
     "metadata": {},
     "name": "KeeperMemoryJournalReadQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query KeeperMemoryJournalReadQuery(\n  $keeper: String!\n  $limit: Int\n  $includeActivity: Boolean\n) {\n  keeperMemoryJournal(keeper: $keeper, limit: $limit, includeActivity: $includeActivity) {\n    __typename\n    ... on KeeperMemoryJournalReadError {\n      keeper\n      readError\n    }\n    ... on KeeperMemoryJournalSnapshot {\n      keeper\n      returned\n      undecodableLines\n      entries {\n        __typename\n        ... on KeeperMemoryJournalCommittedEntry {\n          structuralId\n          recordedAt\n          revision\n          source {\n            kind\n          }\n          change {\n            added {\n              memoryId\n              category\n            }\n            removed {\n              memoryId\n              category\n            }\n            retained\n            invalidated {\n              missingPremiseIds\n            }\n          }\n        }\n        ... on KeeperMemoryJournalUndecodableEntry {\n          structuralId\n          error\n        }\n      }\n      activity {\n        events {\n          identity\n          recordedAt\n          revision\n          kind\n          before {\n            memoryId\n            claim\n          }\n          after {\n            memoryId\n            claim\n          }\n          reason\n        }\n        notes\n      }\n    }\n  }\n}\n"
   }
 };
 })();

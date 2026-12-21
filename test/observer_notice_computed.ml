@@ -307,25 +307,19 @@ let computed_reads =
     }
   ]
 
-(* Relay writes an operation's id on one line, as a member of the artifact's
-   object: ["id": "<SHA-256 of the text>"]. The text is the value under that id
-   in the file of persisted documents (RFC the-registry-knows-who-reads-each-field
-   §3.5). *)
-let generated_dir = "../dashboard/src/__generated__"
-
+(* Relay writes an operation's document on one line, as a member of the artifact's
+   object: ["text": "query Name {\n  field\n}\n"]. *)
 let query_text operation =
-  let file = Filename.concat generated_dir (operation ^ ".graphql.ts") in
+  let file = Filename.concat "../dashboard/src/__generated__" (operation ^ ".graphql.ts") in
   let lines = In_channel.with_open_bin file In_channel.input_lines |> List.map String.trim in
-  match List.filter (String.starts_with ~prefix:"\"id\": ") lines with
+  match List.filter (String.starts_with ~prefix:"\"text\": ") lines with
   | [ line ] ->
       let member =
         if String.ends_with ~suffix:"," line then String.sub line 0 (String.length line - 1)
         else line
       in
-      let id = Yojson.Safe.from_string ("{" ^ member ^ "}") |> Json.member "id" |> Json.to_string in
-      Yojson.Safe.from_file (Filename.concat generated_dir "persisted-documents.json")
-      |> Json.member id |> Json.to_string
-  | lines -> failf "%s has %d \"id\" lines" file (List.length lines)
+      Yojson.Safe.from_string ("{" ^ member ^ "}") |> Json.member "text" |> Json.to_string
+  | lines -> failf "%s has %d \"text\" lines" file (List.length lines)
 
 let rec without fields = function
   | `Assoc members ->

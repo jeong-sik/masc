@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<869ce8b8e7197243983d101548c42807>>
+ * @generated SignedSource<<9543af5fabdcd4aae5f3b069959bc348>>
  * @relayHash ee737ebe586a216e2d66dd2983c4ce0b
  * @lightSyntaxTransform
  */
@@ -664,11 +664,12 @@ return {
     "selections": (v9/*:: as any*/)
   },
   "params": {
+    "cacheID": "ee737ebe586a216e2d66dd2983c4ce0b",
     "id": "cd1ac2afecf7e22739d1312805efd9dc259a77f5faf48b5aead07f7e77c20441",
     "metadata": {},
     "name": "KeeperMemoryFactsReadQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query KeeperMemoryFactsReadQuery(\n  $keeper: String!\n) {\n  keeperMemoryFacts(keeper: $keeper) {\n    keeper\n    ordinary {\n      __typename\n      ... on KeeperMemoryOrdinaryAbsent {\n        present\n      }\n      ... on KeeperMemoryOrdinaryReadError {\n        readError\n      }\n      ... on KeeperMemoryOrdinaryPresent {\n        revision\n        snapshotSha256\n        updatedAt\n        facts {\n          memoryId\n          claim\n          category\n          origin\n          firstSeen\n          lastSeen\n          mergedFrom\n          basis {\n            __typename\n            ... on KeeperMemoryBasisObserved {\n              kind\n            }\n            ... on KeeperMemoryBasisObservedBoard {\n              board {\n                postId\n                commentId\n              }\n            }\n            ... on KeeperMemoryBasisPersonal {\n              scope {\n                connector\n                channelId\n              }\n              messageIds\n            }\n            ... on KeeperMemoryBasisDerived {\n              derivations {\n                ruleId\n                premiseIds\n              }\n            }\n          }\n          events {\n            retrievedCount\n            revisedFrom\n            searchTurns {\n              turnRef\n              recordedAt\n              count\n            }\n          }\n        }\n        supportInvalidations {\n          memoryId\n          claim\n          missingPremiseIds\n        }\n      }\n    }\n    sourceBound {\n      __typename\n      ... on KeeperMemorySourceBoundAbsent {\n        present\n      }\n      ... on KeeperMemorySourceBoundReadError {\n        readError\n      }\n      ... on KeeperMemorySourceBoundPresent {\n        revision\n        updatedAt\n        facts {\n          claim\n          firstSeen\n          path\n          sha256\n        }\n        invalidations {\n          sourcePath\n          invalidatedAt\n          reason\n        }\n      }\n    }\n    searchHistory {\n      source\n      scope\n      status\n    }\n    eventsUnreadableLines\n    eventsReadError\n  }\n}\n"
   }
 };
 })();

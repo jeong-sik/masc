@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<f24212d8f0f277467a4ed863ffda67ce>>
+ * @generated SignedSource<<0baac1bf18f17e10868c28e66b32ad8f>>
  * @relayHash 3c4b912d79508a014ff6c1c2238ba737
  * @lightSyntaxTransform
  */
@@ -77,11 +77,12 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
+    "cacheID": "3c4b912d79508a014ff6c1c2238ba737",
     "id": "df38a583ec1f3ee6caaeb1908eb41555650ec5fbb31b003b8a5a5e2be6e7ced9",
     "metadata": {},
     "name": "dashboardRuntimeConfigRawQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query dashboardRuntimeConfigRawQuery {\n  runtimeConfigRaw {\n    path\n    sourceRevision\n    sourceText\n  }\n}\n"
   }
 };
 })();

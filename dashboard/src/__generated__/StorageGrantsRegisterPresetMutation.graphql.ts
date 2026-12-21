@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<2a76028cb073ce020b19f9a4d3c28bd6>>
+ * @generated SignedSource<<c21d76bd18a2dba8e44065bf76532edd>>
  * @relayHash 66e5911c9c5006a9512f42ed16b69e8c
  * @lightSyntaxTransform
  */
@@ -92,11 +92,12 @@ return {
     "selections": (v3/*:: as any*/)
   },
   "params": {
+    "cacheID": "66e5911c9c5006a9512f42ed16b69e8c",
     "id": "9c67ce572b0c387fcb8a2798d09f334ad74c12d19a0a7ce79e9ca75fb0fd4660",
     "metadata": {},
     "name": "StorageGrantsRegisterPresetMutation",
     "operationKind": "mutation",
-    "text": null
+    "text": "mutation StorageGrantsRegisterPresetMutation(\n  $presetId: String!\n  $name: String\n  $subfolder: String\n) {\n  registerSharedStoragePreset(presetId: $presetId, name: $name, subfolder: $subfolder)\n}\n"
   }
 };
 })();

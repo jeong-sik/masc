@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<ba9c2abcf0331ba4d2ffc020516d682f>>
+ * @generated SignedSource<<cdcdde420ff53724b9477562a7ca8afb>>
  * @relayHash 776d0f803b29693546ea42fbd8bf92cc
  * @lightSyntaxTransform
  */
@@ -188,11 +188,12 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
+    "cacheID": "776d0f803b29693546ea42fbd8bf92cc",
     "id": "9623244f7ecd4b22f3c31a186d33103413e4581fd5c7c29e896558ced5268f62",
     "metadata": {},
     "name": "PublishedArtifactChecksQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query PublishedArtifactChecksQuery {\n  publishedArtifactChecks {\n    __typename\n    ... on ArtifactChecksListing {\n      checks {\n        artifactId: id\n        revision\n        bodySha256\n        state\n        changeId\n        changedBy\n        changedAt\n      }\n      diagnostics {\n        file\n        error\n      }\n    }\n    ... on ArtifactChecksUnavailable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();

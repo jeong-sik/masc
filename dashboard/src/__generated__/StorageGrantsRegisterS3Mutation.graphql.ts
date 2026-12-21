@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<769905eefdf1c20b0838d948a84a8f2d>>
+ * @generated SignedSource<<fc9fcec13e8d0872103e78aab524d7cb>>
  * @relayHash 6888f18ace1130b367597d011a8de65e
  * @lightSyntaxTransform
  */
@@ -174,11 +174,12 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
+    "cacheID": "6888f18ace1130b367597d011a8de65e",
     "id": "0ba3263b44bdfcf9def38700fe70411edd730a462df3e0b77fa963ae50d532ed",
     "metadata": {},
     "name": "StorageGrantsRegisterS3Mutation",
     "operationKind": "mutation",
-    "text": null
+    "text": "mutation StorageGrantsRegisterS3Mutation(\n  $accessKeyId: String!\n  $bucket: String!\n  $endpoint: String!\n  $name: String!\n  $pathStyle: Boolean\n  $prefix: String\n  $provider: SharedStorageS3Provider!\n  $region: String!\n  $secretAccessKey: String!\n) {\n  registerSharedStorageS3(accessKeyId: $accessKeyId, bucket: $bucket, endpoint: $endpoint, name: $name, pathStyle: $pathStyle, prefix: $prefix, provider: $provider, region: $region, secretAccessKey: $secretAccessKey) {\n    outcome\n    detail\n  }\n}\n"
   }
 };
 })();

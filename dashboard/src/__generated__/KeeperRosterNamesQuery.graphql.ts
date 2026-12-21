@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<646984630aa06c6cbd960d963b65ecbd>>
+ * @generated SignedSource<<637329b8118d8370b86f0ac105baa13f>>
  * @relayHash 515c84a6b0390c3cc3458f7d1c7d2e93
  * @lightSyntaxTransform
  */
@@ -165,11 +165,12 @@ return {
     "selections": (v3/*:: as any*/)
   },
   "params": {
+    "cacheID": "515c84a6b0390c3cc3458f7d1c7d2e93",
     "id": "47c2c7ee0522b54cd73508befabaa57ba34e26c8319185f17ea60000ef7297ba",
     "metadata": {},
     "name": "KeeperRosterNamesQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query KeeperRosterNamesQuery(\n  $withOwnership: Boolean!\n) {\n  keepers {\n    keepers {\n      __typename\n      ... on KeeperRosterReady {\n        name\n        ownership @include(if: $withOwnership) {\n          kind\n          ownerAccountId\n        }\n      }\n      ... on KeeperRosterDeclared {\n        name\n      }\n      ... on KeeperRosterUnreadable {\n        name\n        ownership @include(if: $withOwnership) {\n          kind\n          ownerAccountId\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e1589e5e6af6c33370a0df21146ed1a6>>
+ * @generated SignedSource<<ea7cbf4ad60561042155e9b084a7defd>>
  * @relayHash cc5361e7f29a16ad2b12262e148ce999
  * @lightSyntaxTransform
  */
@@ -154,11 +154,12 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
+    "cacheID": "cc5361e7f29a16ad2b12262e148ce999",
     "id": "b01caac848cfed00549aa5f7e9526ee54a4589f82936d17d1a94b6fdabfe0c67",
     "metadata": {},
     "name": "PresetsPanelListingQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query PresetsPanelListingQuery {\n  presets {\n    presets {\n      name\n      description\n      createdAt\n      overrideCount\n      overrideKeys\n      keepers\n      assignmentCount\n      laneCount\n    }\n    unreadable {\n      name\n      reason\n    }\n  }\n}\n"
   }
 };
 })();

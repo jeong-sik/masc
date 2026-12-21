@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<11ab62063584045cefa9591ab6ed2dc7>>
+ * @generated SignedSource<<73264f475e189b881a1e95d43cf0149e>>
  * @relayHash e389a6134527578e514356d35d808cca
  * @lightSyntaxTransform
  */
@@ -117,11 +117,12 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
+    "cacheID": "e389a6134527578e514356d35d808cca",
     "id": "e2cd8d51b17f88cf680eeb2ea224ec2393f5dea2c120b9468c10b4d05b8eb638",
     "metadata": {},
     "name": "KeeperSharedStorageSummaryQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query KeeperSharedStorageSummaryQuery {\n  sharedStorage {\n    name\n    backend\n    directoryVerified\n    grants {\n      keeperName\n      access\n      identity\n    }\n  }\n}\n"
   }
 };
 })();

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<b6d986093709633b65ffd6b8dc41d26e>>
+ * @generated SignedSource<<f0dad2c33a5daba5ef062d6479a85c68>>
  * @relayHash d5cf8ebd963eb1d1b48c8f3fce8f9393
  * @lightSyntaxTransform
  */
@@ -133,11 +133,12 @@ return {
     ]
   },
   "params": {
+    "cacheID": "d5cf8ebd963eb1d1b48c8f3fce8f9393",
     "id": "5ecf248baec7b90eaf619e03b2738e191c7c8d99f5f971d4a3da7e30fda39bcd",
     "metadata": {},
     "name": "MarkdownEmbedRuntimeWikiPagesQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query MarkdownEmbedRuntimeWikiPagesQuery(\n  $slugs: [String!]!\n) {\n  wikiPages(slugs: $slugs) {\n    ...WikiEmbedCard_page\n    id\n  }\n}\n\nfragment WikiEmbedCard_page on WikiPage {\n  slug\n  title\n  summary\n  revision\n}\n"
   }
 };
 })();

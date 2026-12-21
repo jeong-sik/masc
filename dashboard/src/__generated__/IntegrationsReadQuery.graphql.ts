@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<64d932e7e351ee008c38ffa9c86a80ad>>
+ * @generated SignedSource<<ae697d155827051bc214d1d535e14d00>>
  * @relayHash e7b2d8ac4e43ee8e73ebd902e1b7cdd9
  * @lightSyntaxTransform
  */
@@ -144,11 +144,12 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
+    "cacheID": "e7b2d8ac4e43ee8e73ebd902e1b7cdd9",
     "id": "baa9e680f7f1f4002d2853ff71229d2dbd47d7fdf56b61e68cf1a2e1fc23a7c3",
     "metadata": {},
     "name": "IntegrationsReadQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query IntegrationsReadQuery {\n  personIntegrations {\n    integrationId\n    displayName\n    connect\n    models\n    calls {\n      __typename\n      ... on PersonIntegrationCallsAllowed {\n        allowed\n      }\n      ... on PersonIntegrationCallsRefused {\n        refusal\n      }\n    }\n  }\n}\n"
   }
 };
 })();

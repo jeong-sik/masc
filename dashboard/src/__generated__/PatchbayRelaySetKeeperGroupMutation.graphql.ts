@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<7b5873540deb1cc7516a700e56cc72bb>>
+ * @generated SignedSource<<7e6bd03c8b77f1ef7a64fcd7ecf2fee9>>
  * @relayHash f7d5386e6777d36e07fd59333af3c9a6
  * @lightSyntaxTransform
  */
@@ -160,11 +160,12 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
+    "cacheID": "f7d5386e6777d36e07fd59333af3c9a6",
     "id": "23dfa2cf61c97b8bf5478c1ec585ffc003c7dc35ac58021ea5a66d81bf4c7a79",
     "metadata": {},
     "name": "PatchbayRelaySetKeeperGroupMutation",
     "operationKind": "mutation",
-    "text": null
+    "text": "mutation PatchbayRelaySetKeeperGroupMutation(\n  $groupId: String\n  $keeperName: String!\n) {\n  setKeeperGroup(groupId: $groupId, keeperName: $keeperName) {\n    __typename\n    ... on SetKeeperGroupSuccess {\n      keeperName\n      groupId\n    }\n    ... on KeeperGroupNotFound {\n      id\n    }\n    ... on KeeperProfileNotFound {\n      keeperName\n    }\n    ... on KeeperGroupValidationFailure {\n      reason\n    }\n  }\n}\n"
   }
 };
 })();

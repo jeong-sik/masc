@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<703f61fed15e51dbd5db1ddf0d20afa0>>
+ * @generated SignedSource<<cef43e994818700d470656410ce84cee>>
  * @relayHash 9c623c54376d69a9b71b08f72aecc5ab
  * @lightSyntaxTransform
  */
@@ -82,11 +82,12 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
+    "cacheID": "9c623c54376d69a9b71b08f72aecc5ab",
     "id": "95b0be21f42d78d72e15e49782be27e3eee2bc1dcd95b37cd7f1d18d623af492",
     "metadata": {},
     "name": "WikiTabLinkedPageQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query WikiTabLinkedPageQuery(\n  $slug: String!\n) {\n  wikiPages(slugs: [$slug]) {\n    id\n  }\n}\n"
   }
 };
 })();

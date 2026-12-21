@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d2dedc3374cf885456f84686f3ce5c5f>>
+ * @generated SignedSource<<6e0a38b90e836239ae5178e91e714ff4>>
  * @relayHash 4068cf5833519cb8215b4b14e18aa4e6
  * @lightSyntaxTransform
  */
@@ -193,11 +193,12 @@ return {
     "selections": (v4/*:: as any*/)
   },
   "params": {
+    "cacheID": "4068cf5833519cb8215b4b14e18aa4e6",
     "id": "777bb0ab1c21a22b8f893a6525efd5c2d89742ab189fd018f026296535bf7f51",
     "metadata": {},
     "name": "PatchbayDockTargetsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query PatchbayDockTargetsQuery(\n  $patchId: String!\n  $toml: String!\n  $subject: PatchbayDockSubjectInput!\n  $targets: [PatchbayDockTargetInput!]!\n) {\n  patchbayDockTargets(patchId: $patchId, toml: $toml, subject: $subject, targets: $targets) {\n    __typename\n    ... on PatchbayDockTargets {\n      checks {\n        refusal\n        detail\n      }\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n  }\n}\n"
   }
 };
 })();

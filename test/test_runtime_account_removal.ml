@@ -127,7 +127,7 @@ let loaded text =
 
 let lane config id =
   match List.find_opt (fun (lane : S.lane_decl) -> lane.id = id) config.S.lane_decls with
-  | Some lane -> lane.candidate_ids
+  | Some lane -> S.lane_runtime_ids lane
   | None -> Alcotest.failf "lane %s is gone" id
 
 let test_the_account_and_what_routes_to_it_go () =

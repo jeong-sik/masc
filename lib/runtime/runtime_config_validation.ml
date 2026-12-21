@@ -133,7 +133,8 @@ let validate_lanes
   let unresolved id = not (runtime_exists id || turned_off ~dropped_bindings id) in
   let rec first_refused = function
     | [] -> None
-    | { Runtime_schema.id = lane_id; candidate_ids; _ } :: rest ->
+    | ({ Runtime_schema.id = lane_id; _ } as lane : Runtime_schema.lane_decl) :: rest ->
+      let candidate_ids = Runtime_schema.lane_runtime_ids lane in
       (match List.find_opt unresolved candidate_ids with
        | Some id -> Some (lane_id, id)
        | None ->
@@ -154,10 +155,10 @@ let validate_lanes
 
 let turned_off_lane_candidates ~dropped_bindings (lane_decls : Runtime_schema.lane_decl list) =
   List.filter_map
-    (fun ({ Runtime_schema.id; candidate_ids; _ } : Runtime_schema.lane_decl) ->
-       match List.filter (turned_off ~dropped_bindings) candidate_ids with
+    (fun (lane : Runtime_schema.lane_decl) ->
+       match List.filter (turned_off ~dropped_bindings) (Runtime_schema.lane_runtime_ids lane) with
        | [] -> None
-       | turned -> Some (id, turned))
+       | turned -> Some (lane.id, turned))
     lane_decls
 ;;
 
@@ -174,8 +175,8 @@ let lanes_of_decls
   let runs id = List.exists (fun (r : t) -> String.equal r.id id) runtimes in
   Ok
     (List.map
-       (fun ({ Runtime_schema.id; candidate_ids; order } : Runtime_schema.lane_decl) ->
-          Runtime_lane.make ~order ~id (List.filter runs candidate_ids))
+       (fun ({ Runtime_schema.id; steps } : Runtime_schema.lane_decl) ->
+          Runtime_lane.filter ~keep:runs (Runtime_lane.of_steps ~id steps))
        lane_decls)
 ;;
 

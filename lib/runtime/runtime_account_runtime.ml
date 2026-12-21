@@ -110,6 +110,7 @@ let materialize_single_runtime
     ; spare_lane_id = None
     ; keeper_assignments = []
     ; media = Runtime_schema.empty_media_overrides
+    ; orders = Runtime_schema.no_orders
     ; lane_decls = []
     ; exact_output_lane_decls = []
     }

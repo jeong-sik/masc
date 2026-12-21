@@ -769,7 +769,7 @@ let matches_existing_selection spec (config:Runtime_schema.config) =
          List.find_opt (fun (p:Runtime_schema.provider) -> p.id=binding.provider_id)
            config.providers
        in
-       (match List.find_opt (fun (model:Runtime_schema.model_spec) -> model.id=binding.model_id) config.models with
+       (match Runtime_schema.model_of_binding config binding with
         | None -> false
         | Some model ->
           let identity_matches =

@@ -1,0 +1,31 @@
+(** Orders: which model answers first, and which one next.
+
+    [\[runtime.orders.<id>\]] lists steps. A step names a service and a model,
+    and this module makes one runtime of it for each account of the service
+    ({!Runtime_toml_services}), so the file states a model once however many
+    accounts answer it. [\[runtime\].max-context] caps the window of every
+    order, and an order's own [max-context] stands in its place. *)
+
+open Runtime_toml_base
+
+val orders_key : string
+
+val max_context_key : string
+(** The [\[runtime\]] key of the cap, and an order's key for its own. *)
+
+type expansion =
+  { orders : Runtime_schema.orders
+  ; bindings : Runtime_schema.binding list
+      (** The runtimes the steps came to, each once and in the order the
+          file asks for them, with the model in [spec]. *)
+  }
+
+val expand :
+  providers:Runtime_schema.provider list ->
+  declared_bindings:Runtime_schema.binding list ->
+  Otoml.t ->
+  (expansion, parse_error list) result
+(** Read the orders of the document. A step whose service has no account yet
+    keeps its place with no runtime; an order left with none at all is
+    refused. An error names the step by its number from 1, as in
+    [runtime.orders.main.steps.2.effort]. *)

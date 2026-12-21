@@ -46,6 +46,23 @@ val required_non_empty_string :
 val partition_results :
   ('a, parse_error list) result list -> ('a list, parse_error list) result
 
+val dotted : string list -> string
+(** The path of a key: its parts joined with dots. *)
+
+val no_errors : parse_error list -> (unit, parse_error list) result
+
+val table_fields :
+  path:string -> what:string -> Otoml.t -> ((string * Otoml.t) list, parse_error list) result
+(** The fields of a table, written as a section or inline. *)
+
+val only_keys :
+  path:string -> string list -> (string * Otoml.t) list -> (unit, parse_error list) result
+(** Refuse every field but the ones listed. *)
+
+val single_row : path:string -> 'a list -> ('a, parse_error list) result
+(** The one row a model or binding table reads as when it lists no
+    [efforts]. *)
+
 type editor_transport = Runtime_protocol.editor_transport = Endpoint | Command
 
 type editor_semantics = Runtime_protocol.editor_semantics = Http_provider | Official_client

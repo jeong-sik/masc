@@ -55,7 +55,8 @@ let turn_profile_and_meta ~base_path ~(entry_meta : keeper_meta) :
      | Error detail ->
        Error (profile_overlay_error detail))
 
-let build_runtime_execution
+let build_direct_runtime_execution
+      ~model_choice
       ~(meta : keeper_meta)
       ~(runtime_id : string)
       ~(deferred_runtime_lane : Keeper_turn_driver.deferred_runtime_lane option)
@@ -79,6 +80,7 @@ let build_runtime_execution
     match assignment with
     | `Missing -> Ok (runtime_id, [])
     | `Lane lane ->
+      let* lane = Keeper_model_choice.for_request ~keeper_name:(Some meta.name) model_choice lane in
       (match Runtime_lane.ordered_candidates_for ~keeper_name:meta.name lane with
        | first :: rest -> Ok (first, rest)
        | [] ->
@@ -205,3 +207,5 @@ let build_runtime_execution
       ; max_context
       ; temperature
       }
+
+let build_runtime_execution = build_direct_runtime_execution ~model_choice:None

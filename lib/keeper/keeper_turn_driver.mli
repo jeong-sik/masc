@@ -399,6 +399,12 @@ val assignment_walk_order :
   string ->
   (walk_order, assignment_refusal) result
 
+val first_request_head :
+  now:float -> walk:walk_start -> spill:Runtime.spill ->
+  model_choice:Keeper_model_choice.t option -> string -> string option
+(** The expected first candidate for prompt reuse. A missing or stale route
+    provides no basis. Admission is rechecked when the turn actually runs. *)
+
 (** The next path or release for this resolved lane, with the same rotation
     and quota ordering as {!assignment_walk_rest}. An empty lane gives [None]. *)
 val resolved_lane_walk_rest :
@@ -733,6 +739,7 @@ val run_named :
   ?carried_front_seed:Keeper_carried_front.seed_reader ->
   ?runtime_manifest_context:Keeper_runtime_manifest.turn_context ->
   ?runtime_manifest_append:(Keeper_runtime_manifest.t -> unit) ->
+  ?model_choice:Keeper_model_choice.t ->
   ?deferred_runtime_lane:deferred_runtime_lane ->
   ?on_memory_capacity_refusal:Keeper_memory_delivery_reprojection.t ->
   ?fork_history:Keeper_request_tool_access.fork_history ->

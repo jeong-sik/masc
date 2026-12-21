@@ -56,6 +56,35 @@ Channel→keeper bindings: `Channel_gate_discord_state.bind` / `unbind` write to
 HTTP routes `/api/v1/gate/connector/bind?name=discord` and
 `/api/v1/gate/connector/unbind?name=discord`, which remain functional.
 
+#### Choosing a model for a Discord message
+
+The [question and reply commands](KEEPER-USER-MANUAL.md#pick-a-model-for-one-discord-question)
+are text in a Discord message. They need no application command registration.
+Both messages must meet the binding's normal trigger. A non-triggering control
+is excluded from passive capture and wake. Only an original human message can
+open or confirm a list. The gateway checks the guild, channel or thread, binding,
+Keeper, author, bot and the Discord ID of the posted list. It discards pending
+menus on restart and keeps a bounded set of recent menu IDs to recognize late
+replies. Use the explicit command on every reply.
+
+The gateway offers model names from the registered operator Keeper's own
+assigned lane. A single runtime offers a single model. To provide more choices,
+assign that Keeper a lane containing multiple eligible models under
+`[runtime.assignments]`. Equal names share one entry in current walk order.
+Account IDs, endpoints and spare candidates stay out of the menu.
+The gateway rechecks the dispatch snapshot before accepting a reply. A queued
+preference is checked against the current Keeper and lane again at execution.
+Ordinary quota ordering, spare admission and continuation ownership still apply.
+
+Upgrade the gateway and operation readers together. Readers understand plain
+v5, attachment v6 and confirmed text v7 sources. A v7 source carries
+`question_message_id` for quoting the original post and `model_choice`
+(null for explicit automatic routing). The confirmation owns idempotency and
+reply delivery. Drain pending v7 operations before rolling back to an older
+reader. The menu writes no binding or runtime configuration.
+
+#### Binding rows
+
 The Discord file is an array of rows. Telegram and iMessage keep their
 channel → keeper object. Slack keeps no rows (see Slack below).
 

@@ -10,7 +10,8 @@ let decode (operation : Operation.t) =
   Ok (source, input)
 
 let same_context (left : Payload.decoded_source) (right : Payload.decoded_source) =
-  left.connector_attachments = [] && right.connector_attachments = []
+  Option.is_none left.model_choice && Option.is_none right.model_choice
+  && left.connector_attachments = [] && right.connector_attachments = []
   && Keeper_continuation_channel.same_route left.continuation_channel right.continuation_channel
   && Payload.equal_person_caller left.person_caller right.person_caller
   && { left with external_message_id = None; person_caller = None }

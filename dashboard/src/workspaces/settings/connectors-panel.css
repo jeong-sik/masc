@@ -617,6 +617,67 @@
   flex-wrap: wrap;
 }
 
+.conn-model-chevron {
+  display: inline-block;
+}
+
+.conn-model-practice[open] .conn-model-chevron {
+  transform: rotate(180deg);
+}
+
+.conn-model-practice .chat-preview-bar {
+  flex-wrap: wrap;
+}
+
+.conn-model-practice .chat-preview-body {
+  container-type: inline-size;
+  gap: var(--sp-3);
+}
+
+.conn-model-practice .cmsg-main {
+  gap: var(--sp-1);
+  overflow-wrap: anywhere;
+}
+
+.conn-model-practice .cmsg-name,
+.conn-model-practice .cmsg-text,
+.conn-model-practice .conn-row-actions button {
+  font-size: var(--fs-13);
+}
+
+.conn-model-practice .conn-row-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+
+@container (min-width: 24rem) {
+  .conn-model-practice .conn-row-actions {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.conn-model-practice .conn-row-actions button {
+  min-height: var(--btn-h, 36px);
+  white-space: normal;
+  transition: none;
+}
+
+.conn-model-practice .cmsg-text code {
+  white-space: normal;
+  user-select: all;
+}
+
+.conn-model-practice [role="status"] code {
+  font-weight: 650;
+  color: var(--fg-1);
+}
+
+.conn-model-practice .chat-preview-foot {
+  line-height: 1.55;
+  font-size: var(--fs-12);
+}
+
 .conn-form {
   display: flex;
   flex-direction: column;

@@ -821,6 +821,109 @@ let route_plain_message ~rows ?guild ?reply_ping ~channel_id () =
     fun () -> recorded := recorded_message_ids ~base_dir);
   !turns, !recorded
 
+let test_model_control_admission () =
+  let channel_id = "710" and guild_id = "720" and user_id = "730" in
+  let event ?reply ?(ping=true) id text =
+    let bot = `Assoc [ "id", `String discord_bot_id; "bot", `Bool true ] in
+    let extra = match reply with
+      | None -> ["type", `Int 0]
+      | Some target ->
+        [ "type", `Int 19
+        ; "message_reference", `Assoc [ "channel_id", `String channel_id; "message_id", `String target ]
+        ; "referenced_message", `Assoc [ "id", `String target; "author", bot ] ]
+    in
+    let content = if ping then "<@" ^ discord_bot_id ^ "> " ^ text else text in
+    let payload =
+      `Assoc ([ "id", `String id; "channel_id", `String channel_id; "guild_id", `String guild_id
+              ; "author", `Assoc [ "id", `String user_id; "username", `String "reader" ]
+              ; "content", `String content; "mentions", `List (if ping then [bot] else []) ] @ extra)
+    in
+    match Discord_gateway_state.decode_dispatch ~bot_user_id:(Some discord_bot_id)
+            ~event_name:"MESSAGE_CREATE" ~payload with
+    | Ok event -> event
+    | Error detail -> fail detail
+  in
+  let test ~reject unmentioned =
+    let rows = [row ~trigger:Mention_only ~unmentioned (Channel channel_id)] in
+    with_bound_luna ~rows @@ fun ~base_dir ingress ->
+    let turns = ref [] and receipts = ref [] in
+    let drain () =
+      let done_, resolve = Eio.Promise.create () in
+      match Connector_ingress_lane.submit ingress ~lane:(Keeper_lane "luna")
+              ~event_id:{ source="test"; opaque_id="menu" }
+              (fun () -> Eio.Promise.resolve resolve ()) with
+      | Ok () -> Eio.Promise.await done_
+      | Error e -> fail (Connector_ingress_lane.submit_error_to_string e)
+    in
+    let menu = Server_discord_model_menu.create ~now:(fun () -> 2.)
+        ~capture:(fun ~keeper_name:_ () -> true)
+        ~available:(fun ~keeper_name ->
+          Keeper_model_choice.For_testing.options ~keeper_name ~name_of:Option.some
+            (Runtime_lane.make ~id:"writing" ["red"; "blue"])) in
+    let post ~channel_id:_ ~reply_to_message_id ~content =
+      if reply_to_message_id = "1104" then (
+        check bool "send an admission notice" true (String.trim content <> "");
+        check bool "internal cause stays private" false (String.contains content '#'));
+      receipts := reply_to_message_id :: !receipts;
+      Ok ("8" ^ reply_to_message_id)
+    in
+    let select ~(model_choice : Keeper_chat_operation_payload.discord_selection)
+        ~(delivery : Gate_keeper_backend.connector_delivery)
+        ~channel:_ ~channel_user_id ~channel_user_name:_ ~channel_workspace_id:_
+        ~keeper_name ~idempotency_key ~metadata:_ ~content =
+      check string "selection belongs to the reader" user_id channel_user_id;
+      check string "selection belongs to the binding" "luna" keeper_name;
+      check string "confirmation owns admission" "discord-msg-1104" idempotency_key;
+      check (option string) "confirmation owns delivery" (Some "1104") delivery.external_message_id;
+      check string "original message owns quoted context" "1101" model_choice.question_message_id;
+      turns := (content, Option.map Keeper_model_choice.label model_choice.preferred) :: !turns;
+      if reject then Gate_protocol.Keeper_error_result "#internal"
+      else Gate_protocol.Reply { content = ""; structured = None; stats = None; message_request = None }
+    in
+    let models : G.model_routing = {menu; select; post} in
+    let dispatch_for_delivery _ = fail "a menu message reached ordinary chat" in
+    let triggered = G.For_testing.submit_triggered_event ~models ingress ~base_dir ~dispatch_for_delivery in
+    let ambient = G.For_testing.submit_ambient_event ~models ingress ~base_dir ~dispatch_for_delivery in
+    ambient (event ~ping:false "1100" "/모델 draft");
+    triggered (event "1101" "/모델 sky");
+    drain ();
+    check (list string) "one menu in the original conversation" ["1101"] !receipts;
+    let reply = "81101" in
+    let oversized = event "1110" ("/모델 " ^ String.make (Channel_gate.max_content_length ()) 'a') in
+    triggered oversized;
+    triggered oversized;
+    ambient (event ~reply ~ping:false "1102" "/선택 취소");
+    triggered (event ~reply ~ping:false "1103" "/선택 1");
+    drain ();
+    check (list string) "controls create no Keeper attention" [] (recorded_message_ids ~base_dir);
+    (* A row-level trigger may admit a reply the connector policy did not.
+       A repeated delivery and a bare reply to the spent menu cannot run. *)
+    ambient (event ~reply "1104" "/선택 3");
+    triggered (event ~reply "1104" "/선택 3");
+    ambient (event ~reply ~ping:false "1105" "3");
+    triggered (event ~reply "1106" "3");
+    drain ();
+    check (list string) "tell the sender once if admission was uncertain"
+      (if reject then ["1104"] else []) (List.filter (String.equal "1104") !receipts);
+    let correction = "81106" in
+    ambient (event ~reply:correction ~ping:false "1107" "2");
+    triggered (event ~reply:correction "1108" "2");
+    triggered (event ~reply:correction "1108" "2");
+    if reject then triggered (event ~reply:"81104" "1109" "1");
+    fun () ->
+      check (list string) "a rejected control gets one notice on replay"
+        ["1110"] (List.filter (String.equal "1110") !receipts);
+      check (list string) "a repeated correction is not answered twice"
+        ["1108"] (List.filter (String.equal "1108") !receipts);
+      check (list (pair string (option string))) "one question, one preferred model"
+        ["sky", Some "blue"] !turns;
+      check (list string) "only the submitted question was recorded" ["1104"]
+        (recorded_message_ids ~base_dir)
+  in
+  List.iter (fun stance -> test ~reject:false stance; test ~reject:true stance)
+    [Channel_gate_discord_binding.Passive; Wake]
+;;
+
 let test_row_stance_decides_an_unmentioned_message () =
   let outcome = check (pair int (list string)) in
   let channel = Channel_gate_discord_binding.Channel "C123" in
@@ -1589,6 +1692,8 @@ let () =
             test_ambient_own_bot_mention_reads_as_the_bound_keeper
         ; test_case "the row's stance decides an unmentioned message" `Quick
             test_row_stance_decides_an_unmentioned_message
+        ; test_case "Discord menu controls never wake a Keeper" `Quick
+            test_model_control_admission
         ; test_case "a passive row records the message and queues nothing" `Quick
             test_passive_row_records_and_queues_nothing
         ; test_case "a turn quotes a passive row while the lane is held" `Quick

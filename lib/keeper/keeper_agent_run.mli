@@ -243,6 +243,7 @@ val run_turn
   -> ?native_continuation:native_continuation
   -> ?official_task_reference:Keeper_official_task_reference.t
   -> ?on_gate_evidence_admitted:(Agent_core.Checkpoint.t -> (unit, string) result)
+  -> ?model_choice:Keeper_model_choice.t
   -> ?deferred_runtime_lane:Keeper_turn_driver.deferred_runtime_lane
   -> ?runtime_retry_deferral:Keeper_turn_driver.runtime_retry_deferral
   -> ?on_runtime_attempt_failed:

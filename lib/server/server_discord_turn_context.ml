@@ -417,7 +417,7 @@ let load
                    ~channel_id
                    ~parent_channel_id
                    ~message_id ))
-            source.external_message_id
+            (Keeper_chat_operation_payload.discord_context_message_id source)
       }
   | Surface_ref.Slack { team_id = _; channel_id; channel_name; thread_ts } ->
     (* A Slack message needs no read back: its ts is the message id that

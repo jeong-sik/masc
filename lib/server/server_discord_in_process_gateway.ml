@@ -2,6 +2,7 @@
 
 module Gw = Discord_gateway_client
 module State = Channel_gate_discord_state
+module Model_menu = Server_discord_model_menu
 
 (* Intents requested at IDENTIFY time. *)
 let default_intents : Gw.intent list =
@@ -787,6 +788,21 @@ let react_with_receipt ~channel_id ~message_id =
   |> Result.map_error (Format.asprintf "%a" State.pp_send_error)
 ;;
 
+type model_routing =
+  { menu : Model_menu.t
+  ; select : model_choice:Keeper_chat_operation_payload.discord_selection ->
+      delivery:Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn
+  ; post : channel_id:string -> reply_to_message_id:string -> content:string ->
+      (string, State.send_error) result
+  }
+
+type reply_purpose = Ordinary_turn | Model_control of (string -> unit)
+
+let post_reply ~channel_id ~reply_to_message_id ~content =
+  State.send_message ?clock:(Eio_context.get_clock_opt ()) ~channel_id
+    ~content ~reply_to_message_id ()
+;;
+
 (* Files, said as references rather than carried as bytes.
 
    Discord gives a url, a name and a size; the bytes live behind that url and
@@ -800,7 +816,7 @@ let react_with_receipt ~channel_id ~message_id =
    said, and splitting them here would hide half of it. *)
 let accept_message_create
       ~(resolution : State.keeper_binding_resolution)
-      ~dispatch_for_delivery
+      ~dispatch_for_delivery ~models
       ~(channel_id : string) ~(message_id : string)
       ~(guild_id : string option)
       ~base_dir
@@ -830,9 +846,8 @@ let accept_message_create
         |> List.sort_uniq String.compare
       else []
     in
-    let text =
-      render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions raw_content
-    in
+    let render = render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions in
+    let text = render raw_content in
     let content =
       Discord_gateway_state.content_with_attachments_hiding_urls ~hide_urls_for:image_ids
         ~content:text ~attachments
@@ -883,13 +898,6 @@ let accept_message_create
         | None -> Keeper_external_attention.Direct_message
         | Some _ -> Keeper_external_attention.Ambient
     in
-    (* Recorded as evidence; this route answers inline rather than queueing, so
-       nothing downstream needs the id. *)
-    let (_ : string option) =
-      record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id ~conversation
-        ~message_id ~author_id ~author_name ~display_name ~content ~text ~attachments
-        ~mentions_bot ~author_is_user_message ~route:"triggered" ~urgency
-    in
     let msg : Channel_gate.inbound_message =
       { channel = State.channel
       ; channel_user_id = author_id
@@ -908,6 +916,20 @@ let accept_message_create
       ; metadata
       }
     in
+    (* Menu drafts and controls must never become Keeper input or attention.
+       Only the confirmed question follows the ordinary admission boundary. *)
+    let submit purpose ~dispatch ~content ~text =
+      let (_ : string option) =
+        record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id ~conversation
+          ~message_id ~author_id ~author_name ~display_name ~content ~text ~attachments
+          ~mentions_bot ~author_is_user_message ~route:"triggered" ~urgency
+      in
+      Some (Channel_gate.handle_inbound ~dispatch { msg with content }, purpose)
+    in
+    let local content posted =
+      Some (Ok { Channel_gate.keeper_name; content; structured = None;
+                 turn_stats = None; message_request = None }, Model_control posted)
+    in
     let outcome =
       match
         discord_delivery ~conversation ~guild_id ~channel_id ~parent_channel_id
@@ -916,46 +938,82 @@ let accept_message_create
           ~attachments:(List.map (fun attachment_id ->
             Keeper_chat_operation_payload.Discord_image { attachment_id }) image_ids)
       with
-      | Error detail -> Error (Channel_gate.Internal detail)
+      | Error detail -> Some (Error (Channel_gate.Internal detail), Ordinary_turn)
       | Ok delivery ->
-        Channel_gate.handle_inbound ~dispatch:(dispatch_for_delivery delivery) msg
+        let ordinary () =
+          submit Ordinary_turn ~dispatch:(dispatch_for_delivery delivery) ~content ~text
+        in
+        match models with
+        | None -> ordinary ()
+        | Some { menu; select; post = _ } ->
+          match Channel_gate.validate msg with
+          | Error err ->
+            let failure = Error (Channel_gate.Validation err) in
+            if author_is_user_message && Option.is_some bot_user_id
+               && Model_menu.reserved menu ~bot:bot_user_id
+                    ~reply_message:message_reference_message_id raw_content
+            then
+              if Model_menu.first_delivery menu ~message_id then
+                Some (failure, Model_control (Model_menu.notice_posted menu))
+              else None
+            else Some (failure, Ordinary_turn)
+          | Ok () ->
+            let origin : Model_menu.origin =
+              { guild = guild_id; channel = channel_id; keeper = keeper_name
+              ; author = author_id; bot = bot_user_id; binding = resolution.bound }
+            in
+            match Model_menu.handle menu ~origin ~author_is_user_message ~message_id
+                    ~reply_channel:message_reference_channel_id
+                    ~reply_message:message_reference_message_id
+                    ~reply_author:referenced_message_author_id
+                    ~has_attachments:(attachments <> []) ~render raw_content with
+            | Ordinary -> ordinary ()
+            | Ignore -> None
+            | Notice content -> local content (Model_menu.notice_posted menu)
+            | Menu { content; posted } -> local content posted
+            | Confirmed { question; question_message_id; choice } ->
+              let model_choice : Keeper_chat_operation_payload.discord_selection =
+                { question_message_id; preferred = choice }
+              in
+              submit (Model_control (Model_menu.notice_posted menu))
+                ~dispatch:(select ~model_choice ~delivery)
+                ~content:question ~text:question
     in
-    Some (fun () ->
+    let post = match models with Some routing -> routing.post | None -> post_reply in
+    match outcome with
+    | None -> None
+    | Some (outcome, purpose) -> Some (fun () ->
+     let posted id = match purpose with
+       | Ordinary_turn -> ()
+       | Model_control receipt -> receipt id
+     in
      match outcome with
      | Error gate_err ->
+       let notify content =
+         match post ~channel_id ~content ~reply_to_message_id:message_id with
+         | Ok id ->
+           posted id;
+           Discord_observability.record_reply Discord_observability.Reply_send_ok
+         | Error e ->
+           Discord_observability.record_reply Discord_observability.Reply_send_failed;
+           Log.Server.error "discord send failure notice failed (channel=%s): %s"
+             channel_id (Format.asprintf "%a" State.pp_send_error e)
+       in
        (match gate_err with
         | Channel_gate.Dispatch_unavailable ->
-          let notice =
-            Printf.sprintf "⚠️ `%s` 오프라인" keeper_name
-          in
-          (match State.send_message ?clock:(Eio_context.get_clock_opt ()) ~channel_id
-                  ~content:notice ~reply_to_message_id:message_id () with
-           | Ok _ ->
-             Discord_observability.record_inbound_dispatch
-               Discord_observability.Dispatch_unavailable;
-             Discord_observability.record_reply
-               Discord_observability.Reply_send_ok
-           | Error e ->
-             Discord_observability.record_inbound_dispatch
-               Discord_observability.Dispatch_unavailable;
-             Discord_observability.record_reply
-               Discord_observability.Reply_send_failed;
-             Log.Server.error
-               "discord send unavailable notice failed (channel=%s): %s"
-               channel_id
-               (Format.asprintf "%a" State.pp_send_error e));
-         Log.Server.info
-           "discord inbound -> keeper unavailable, notice sent (channel=%s keeper=%s)"
-           channel_id keeper_name
-        | Channel_gate.Validation _
-        | Channel_gate.Keeper_error _
-        | Channel_gate.Internal _ ->
-          Discord_observability.record_inbound_dispatch
-            Discord_observability.Gate_error;
-          Log.Server.warn
-            "discord inbound -> keeper failed (channel=%s keeper=%s): %s"
-            channel_id keeper_name
-            (Channel_gate.gate_error_to_string gate_err))
+          Discord_observability.record_inbound_dispatch Discord_observability.Dispatch_unavailable;
+          notify (Printf.sprintf "⚠️ `%s` 오프라인" keeper_name)
+        | Channel_gate.Validation _ | Channel_gate.Keeper_error _ | Channel_gate.Internal _ ->
+          Discord_observability.record_inbound_dispatch Discord_observability.Gate_error;
+          Log.Server.warn "discord inbound -> keeper failed (channel=%s keeper=%s): %s"
+            channel_id keeper_name (Channel_gate.gate_error_to_string gate_err);
+          (* Never re-arm a consumed menu on an ambiguous owner result. *)
+          match purpose, gate_err with
+          | Ordinary_turn, _ | Model_control _, Dispatch_unavailable -> ()
+          | Model_control _, Validation _ ->
+            notify "질문을 접수하지 못했어요. 내용을 확인하고 `/모델`로 다시 시작하세요."
+          | Model_control _, (Keeper_error _ | Internal _) ->
+            notify "질문이 접수됐는지 확인할 수 없어요. 중복 실행을 피하려면 다시 보내기 전에 운영자에게 이 답글을 보여 주세요.")
      | Ok { message_request = Some request; _ } ->
        (* The queue took the message and [content] only says so; the turn posts
           its answer when it runs. The sender's message is marked instead. *)
@@ -977,11 +1035,11 @@ let accept_message_create
        end
        else
          (match
-            State.send_message ?clock:(Eio_context.get_clock_opt ()) ~channel_id
-              ~content:out.content ~reply_to_message_id:message_id ()
+            post ~channel_id ~content:out.content ~reply_to_message_id:message_id
           with
-          | Ok _ ->
-                        Discord_observability.record_inbound_dispatch
+          | Ok id ->
+            posted id;
+            Discord_observability.record_inbound_dispatch
               Discord_observability.Reply_sent;
             Discord_observability.record_reply
               Discord_observability.Reply_send_ok
@@ -1238,7 +1296,7 @@ let submit_ingress ingress ~lane ~event_id run =
 (* A message resolves its binding once, guild included, and that one answer
    decides the turn, the record or the drop. [passed_connector_policy] is the
    state machine's verdict; it also counts a message no row answers for. *)
-let submit_message ?deliver ingress ~dispatch_for_delivery ~passive_owner ~base_dir
+let submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owner ~base_dir
       ~passed_connector_policy (ev : Gw.gateway_event) =
   match ev with
   | Gw.Message_create
@@ -1292,7 +1350,7 @@ let submit_message ?deliver ingress ~dispatch_for_delivery ~passive_owner ~base_
            ~explicit_mentions_bot ~replies_to_bot_with_ping
        then (
          match
-           accept_message_create ~resolution ~dispatch_for_delivery ~channel_id
+           accept_message_create ~resolution ~dispatch_for_delivery ~models ~channel_id
              ~message_id ~author_id ~guild_id ~base_dir ~author_name
              ~guild_nickname ~raw_content ~resolved_mentions ~bot_user_id
              ~attachments ~mentions_bot ~explicit_mentions_bot
@@ -1308,6 +1366,12 @@ let submit_message ?deliver ingress ~dispatch_for_delivery ~passive_owner ~base_
              (* DET-OK: override-vs-admitted delivery, both from one typed
                 admission — deterministic, not an unknown-input default. *)
              (Option.value deliver ~default:accepted_delivery))
+       else if Option.exists (fun { menu; _ } ->
+           Model_menu.reserved menu ~bot:bot_user_id
+             ~reply_message:message_reference_message_id raw_content) models then
+         (* A non-triggering control never wakes a Keeper or enters its
+            passive inbox. Choosing still requires the binding's trigger. *)
+         Discord_observability.record_ambient Discord_observability.Ambient_ignored_by_binding
        else (
          match resolution.stance.Channel_gate_discord_binding.unmentioned with
          | Channel_gate_discord_binding.Ignore ->
@@ -1439,22 +1503,22 @@ let replay_pending_passive ~base_dir =
       keepers
 ;;
 
-let submit_triggered_event ?deliver ~passive_owner ingress ~dispatch_for_delivery ~base_dir ev =
-  submit_message ?deliver ingress ~dispatch_for_delivery ~passive_owner ~base_dir
+let submit_triggered_event ?deliver ~models ~passive_owner ingress ~dispatch_for_delivery ~base_dir ev =
+  submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owner ~base_dir
     ~passed_connector_policy:true ev
 ;;
 
-let submit_ambient_event ?deliver ~passive_owner ingress ~dispatch_for_delivery ~base_dir ev =
-  submit_message ?deliver ingress ~dispatch_for_delivery ~passive_owner ~base_dir
+let submit_ambient_event ?deliver ~models ~passive_owner ingress ~dispatch_for_delivery ~base_dir ev =
+  submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owner ~base_dir
     ~passed_connector_policy:false ev
 ;;
 
 module For_testing = struct
   let receipt_emoji = receipt_emoji
-  let submit_triggered_event ?deliver =
-    submit_triggered_event ?deliver ~passive_owner
-  let submit_ambient_event ?deliver =
-    submit_ambient_event ?deliver ~passive_owner
+  let submit_triggered_event ?deliver ?models =
+    submit_triggered_event ?deliver ~models ~passive_owner
+  let submit_ambient_event ?deliver ?models =
+    submit_ambient_event ?deliver ~models ~passive_owner
   let discord_channel_directory_entry = discord_channel_directory_entry
   let discord_channel_directory_entries = discord_channel_directory_entries
   let discord_member_directory_page = discord_member_directory_page
@@ -1556,6 +1620,19 @@ let start_supervised_gateway (host : host_runtime) ~token =
          gateway judges by is the param, not [configured] alone. *)
       let policy = current_trigger_policy () in
       let ingress = ensure_ingress host in
+      let capture ~keeper_name =
+        let snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name in
+        fun () -> Runtime.same_keeper_dispatch snapshot (Runtime.keeper_dispatch_snapshot ~keeper_name)
+      in
+      let menu = Model_menu.create ~now:(fun () -> Eio.Time.now host.clock)
+                   ~capture ~available:Keeper_model_choice.available in
+      let models_for_config config =
+        let select ~model_choice ~delivery =
+          Gate_keeper_backend.accept_connector_with_model
+            ~model_choice ~delivery ~clock:host.clock ~config
+        in
+        Some { menu; select; post = post_reply }
+      in
       let dispatch_for_config config delivery =
         Gate_keeper_backend.accept_connector ~delivery ~clock:host.clock ~config
       in
@@ -1624,6 +1701,7 @@ let start_supervised_gateway (host : host_runtime) ~token =
                           ~on_event:(fun ev ->
                             let config = Mcp_server.workspace_config host.state in
                             submit_triggered_event
+                              ~models:(models_for_config config)
                               ~passive_owner ingress
                               ~dispatch_for_delivery:(dispatch_for_config config)
                               ~base_dir:config.base_path
@@ -1640,6 +1718,7 @@ let start_supervised_gateway (host : host_runtime) ~token =
                           ~on_ambient:(fun ev ->
                             let config = Mcp_server.workspace_config host.state in
                             submit_ambient_event
+                              ~models:(models_for_config config)
                               ~passive_owner ingress
                               ~dispatch_for_delivery:(dispatch_for_config config)
                               ~base_dir:config.base_path

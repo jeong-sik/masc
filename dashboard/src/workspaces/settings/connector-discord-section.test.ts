@@ -318,6 +318,34 @@ describe('DiscordConnectorSection', () => {
     globalThis.fetch = originalFetch
   })
 
+  it('rehearses one reply on a bound bot without changing a binding or sending a request', () => {
+    const fetchSpy = vi.fn(async () => jsonResponse({ ok: true }, 200))
+    globalThis.fetch = fetchSpy as typeof fetch
+    const onMutated = vi.fn()
+    const view = render(html`
+      <${DiscordConnectorSection}
+        row=${sampleDiscordRow()}
+        canAdmin=${false}
+        keeperNames=${['luna']}
+        refreshNonce=${0}
+        onMutated=${onMutated}
+      />
+    `)
+    const practice = view.container.querySelector<HTMLDetailsElement>('.conn-model-practice')!
+    fireEvent.click(practice.querySelector('summary')!)
+    const command = () => practice.querySelector('[role="status"] code')?.textContent
+    const options = practice.querySelectorAll<HTMLButtonElement>('button')
+    expect(command()).toBe('/선택 1')
+    fireEvent.click(options[2]!)
+    expect(command()).toBe('/선택 3')
+    expect(options[2]!.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(options[3]!)
+    expect(command()).toBe('/선택 취소')
+    expect(options[2]!.getAttribute('aria-pressed')).toBe('false')
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(onMutated).not.toHaveBeenCalled()
+  })
+
   it('renders Step 1 status, directory warnings, checklist, Step 2 editor, and resolved bound targets', () => {
     const row = sampleDiscordRow({
       gateway: {

@@ -137,32 +137,7 @@ let publish_entries state entries =
    on the target file itself so nonexistent paths do not fail and symlinked
    parent directories share one entry; leaf symlinks intentionally lock their
    own logical path (<leaf>.lock) rather than dereferencing the link target. *)
-let canonical_table_key path =
-  let rec strip_trailing_slashes s =
-    let len = String.length s in
-    if len > 1 && Char.equal s.[len - 1] '/'
-    then strip_trailing_slashes (String.sub s 0 (len - 1))
-    else s
-  in
-  let trimmed = strip_trailing_slashes path in
-  if String.equal trimmed "" || String.equal trimmed "/"
-  then trimmed
-  else (
-    let rec resolve_dir dir suffix =
-      match Unix.realpath dir with
-      | real_dir -> List.fold_left Filename.concat real_dir suffix
-      | exception Unix.Unix_error _ ->
-        let parent = Filename.dirname dir in
-        if String.equal parent dir
-        then List.fold_left Filename.concat dir suffix
-        else resolve_dir parent (Filename.basename dir :: suffix)
-    in
-    if String.equal trimmed "." || String.equal trimmed ".."
-    then resolve_dir trimmed []
-    else
-      Filename.concat
-        (resolve_dir (Filename.dirname trimmed) [])
-        (Filename.basename trimmed))
+let canonical_table_key = Storage_lock_path.canonical
 
 (** Reserve the lock entry for an already-canonicalized [path] via a pure CAS
     increment of [active]. *)
@@ -374,7 +349,7 @@ let try_with_mutex path f =
       | Eio_guard.Non_eio -> f ()))
 
 let lock_suffix = Fs_compat.lock_suffix
-let lock_file_path path = path ^ lock_suffix
+let lock_file_path = Storage_lock_path.sidecar
 
 (** Run [f] while holding both the per-path {!Cross_context_mutex} and an
     OS-level flock on [path].lock. The flock uses non-blocking F_TLOCK
@@ -767,100 +742,81 @@ let unlink_if_unheld ~lock_path ~target_absent =
   if not (target_absent ())
   then Stale_lock_kept_target_present
   else (
-    let canonical_lock = canonical_table_key lock_path in
-    let with_optional_target_mutex f =
-      if Filename.check_suffix canonical_lock lock_suffix
-      then (
-        let target_key = Filename.chop_suffix canonical_lock lock_suffix in
-        if String.equal target_key canonical_lock
-        then Some (f ())
-        else try_with_mutex target_key f)
-      else Some (f ())
-    in
-    let attempt =
-      try_with_mutex canonical_lock (fun () ->
-        match
-          with_optional_target_mutex (fun () ->
-            if not (target_absent ())
-            then Stale_lock_kept_target_present
-            else (
-              match Unix.lstat lock_path with
-              | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Stale_lock_already_absent
-              | exception Unix.Unix_error (error, operation, argument) ->
-                Stale_lock_cleanup_failed
-                  (Printf.sprintf "%s(%s): %s" operation argument (Unix.error_message error))
-              | lstat_before when lstat_before.Unix.st_kind <> Unix.S_REG ->
-                Stale_lock_cleanup_failed "lock path is not a regular file"
-              | lstat_before ->
-                (match
-                   openfile_no_eintr lock_path [ Unix.O_WRONLY; Unix.O_CLOEXEC; Unix.O_NONBLOCK ] 0
-                 with
-                 | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Stale_lock_already_absent
-                 | exception Unix.Unix_error (error, operation, argument) ->
-                   Stale_lock_cleanup_failed
-                     (Printf.sprintf "%s(%s): %s" operation argument (Unix.error_message error))
-                 | fd ->
-                   let os_lock_held = ref false in
-                   Fun.protect
-                     ~finally:(fun () ->
-                       if !os_lock_held
-                       then (try unlock_fd_all_raw fd with Unix.Unix_error _ -> ());
-                       try Unix.close fd with Unix.Unix_error _ -> ())
-                     (fun () ->
-                        match Unix.fstat fd with
-                        | exception Unix.Unix_error (error, operation, argument) ->
-                          Stale_lock_cleanup_failed
-                            (Printf.sprintf "%s(%s): %s" operation argument (Unix.error_message error))
-                        | fstat_open
-                          when fstat_open.Unix.st_kind <> Unix.S_REG
-                               || fstat_open.Unix.st_dev <> lstat_before.Unix.st_dev
-                               || fstat_open.Unix.st_ino <> lstat_before.Unix.st_ino ->
-                          Stale_lock_cleanup_failed "lock file identity changed before lock check"
-                        | _ ->
-                          (* Acquire an OS lock that excludes BOTH BSD [flock(2)] (used by
-                             liveness/stage locks) AND POSIX [fcntl]/[lockf(3)] holders
-                             across macOS/BSD and Linux without self-conflicting on BSD
-                             unified vnode lock tables. *)
-                          (match try_lock_fd_exclusive_all_raw fd with
+    Storage_lock_path.with_sidecar_mutexes ~try_with:try_with_mutex
+      ~busy:Stale_lock_kept_held lock_path (fun () ->
+        if not (target_absent ())
+        then Stale_lock_kept_target_present
+        else (
+          match Unix.lstat lock_path with
+          | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Stale_lock_already_absent
+          | exception Unix.Unix_error (error, operation, argument) ->
+            Stale_lock_cleanup_failed
+              (Printf.sprintf "%s(%s): %s" operation argument (Unix.error_message error))
+          | lstat_before when lstat_before.Unix.st_kind <> Unix.S_REG ->
+            Stale_lock_cleanup_failed "lock path is not a regular file"
+          | lstat_before ->
+            (match
+               openfile_no_eintr lock_path [ Unix.O_WRONLY; Unix.O_CLOEXEC; Unix.O_NONBLOCK ] 0
+             with
+             | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Stale_lock_already_absent
+             | exception Unix.Unix_error (error, operation, argument) ->
+               Stale_lock_cleanup_failed
+                 (Printf.sprintf "%s(%s): %s" operation argument (Unix.error_message error))
+             | fd ->
+               let os_lock_held = ref false in
+               Fun.protect
+                 ~finally:(fun () ->
+                   if !os_lock_held
+                   then (try unlock_fd_all_raw fd with Unix.Unix_error _ -> ());
+                   try Unix.close fd with Unix.Unix_error _ -> ())
+                 (fun () ->
+                    match Unix.fstat fd with
+                    | exception Unix.Unix_error (error, operation, argument) ->
+                      Stale_lock_cleanup_failed
+                        (Printf.sprintf "%s(%s): %s" operation argument (Unix.error_message error))
+                    | fstat_open
+                      when fstat_open.Unix.st_kind <> Unix.S_REG
+                           || fstat_open.Unix.st_dev <> lstat_before.Unix.st_dev
+                           || fstat_open.Unix.st_ino <> lstat_before.Unix.st_ino ->
+                      Stale_lock_cleanup_failed "lock file identity changed before lock check"
+                    | _ ->
+                      (* Acquire an OS lock that excludes BOTH BSD [flock(2)] (used by
+                         liveness/stage locks) AND POSIX [fcntl]/[lockf(3)] holders
+                         across macOS/BSD and Linux without self-conflicting on BSD
+                         unified vnode lock tables. *)
+                      (match try_lock_fd_exclusive_all_raw fd with
+                       | exception Unix.Unix_error (error, operation, argument) ->
+                         Stale_lock_cleanup_failed
+                           (Printf.sprintf "%s(%s): %s" operation argument (Unix.error_message error))
+                       | false -> Stale_lock_kept_held
+                       | true ->
+                         os_lock_held := true;
+                         if not (target_absent ())
+                         then Stale_lock_kept_target_present
+                         else (
+                           match Unix.lstat lock_path with
+                           | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+                             Stale_lock_already_absent
                            | exception Unix.Unix_error (error, operation, argument) ->
                              Stale_lock_cleanup_failed
                                (Printf.sprintf "%s(%s): %s" operation argument (Unix.error_message error))
-                           | false -> Stale_lock_kept_held
-                           | true ->
-                             os_lock_held := true;
-                             if not (target_absent ())
-                             then Stale_lock_kept_target_present
-                             else (
-                               match Unix.lstat lock_path with
-                               | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-                                 Stale_lock_already_absent
-                               | exception Unix.Unix_error (error, operation, argument) ->
-                                 Stale_lock_cleanup_failed
-                                   (Printf.sprintf "%s(%s): %s" operation argument (Unix.error_message error))
-                               | lstat_after
-                                 when lstat_after.Unix.st_kind <> Unix.S_REG
-                                      || lstat_after.Unix.st_dev <> lstat_before.Unix.st_dev
-                                      || lstat_after.Unix.st_ino <> lstat_before.Unix.st_ino ->
-                                 Stale_lock_cleanup_failed "lock file identity changed before unlink"
-                               | _ ->
-                                 (match Unix.unlink lock_path with
-                                  | () -> Stale_lock_removed
-                                  | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-                                    Stale_lock_already_absent
-                                  | exception Unix.Unix_error (error, operation, argument) ->
-                                    Stale_lock_cleanup_failed
-                                      (Printf.sprintf
-                                         "%s(%s): %s"
-                                         operation
-                                         argument
-                                         (Unix.error_message error)))))))))
-        with
-        | Some outcome -> outcome
-        | None -> Stale_lock_kept_held)
-    in
-    match attempt with
-    | Some outcome -> outcome
-    | None -> Stale_lock_kept_held)
+                           | lstat_after
+                             when lstat_after.Unix.st_kind <> Unix.S_REG
+                                  || lstat_after.Unix.st_dev <> lstat_before.Unix.st_dev
+                                  || lstat_after.Unix.st_ino <> lstat_before.Unix.st_ino ->
+                             Stale_lock_cleanup_failed "lock file identity changed before unlink"
+                           | _ ->
+                             (match Unix.unlink lock_path with
+                              | () -> Stale_lock_removed
+                              | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+                                Stale_lock_already_absent
+                              | exception Unix.Unix_error (error, operation, argument) ->
+                                Stale_lock_cleanup_failed
+                                  (Printf.sprintf
+                                     "%s(%s): %s"
+                                     operation
+                                     argument
+                                     (Unix.error_message error))))))))))
 ;;
 
 module For_testing = struct

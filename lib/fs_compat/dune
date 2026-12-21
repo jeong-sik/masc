@@ -125,6 +125,7 @@
   (:standard -w +4))
  (libraries
   fs_compat_internal
+  masc_storage_locking
   eio
   eio.unix
   unix

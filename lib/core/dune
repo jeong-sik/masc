@@ -1,5 +1,14 @@
 (include_subdirs no)
 
+; The process and storage libraries share mutex identities below masc_core.
+(library
+ (name masc_storage_locking)
+ (public_name masc.storage_locking)
+ (wrapped false)
+ (modules cross_context_mutex storage_lock_path)
+ (flags (:standard -w +4+33+37))
+ (libraries eio fs_compat_internal threads unix))
+
 (library
  (name masc_core)
  (public_name masc.masc_core)
@@ -19,7 +28,6 @@
   validation
   failure_observation
   failure_effect
-  cross_context_mutex
   fact_cell_laws
   fact_cell
   file_system_named
@@ -52,6 +60,7 @@
   single_flight)
  (libraries
   masc.sample_rank
+  (re_export masc_storage_locking)
   (re_export masc_string_util)
   shared_types
   yojson

@@ -190,14 +190,14 @@ let test_lease_keys () =
   Alcotest.(check (list string)) "no stale lease after release" [] (keys "locks:");
   Alcotest.(check (list string)) "fence files are private" [ "notes:entry.fence" ] (keys "")
 
+let invalid = function
+  | Error (Backend.InvalidKey _) -> ()
+  | Error error -> Alcotest.fail (Backend.show_error error)
+  | Ok _ -> Alcotest.fail "accepted an internal storage key"
+
 let test_sidecars_are_not_data () =
   let module Store = Backend.FileSystem in
   with_store @@ fun ~fs:_ ~config db ->
-  let invalid = function
-    | Error (Backend.InvalidKey _) -> ()
-    | Error error -> Alcotest.fail (Backend.show_error error)
-    | Ok _ -> Alcotest.fail "accepted an internal storage key"
-  in
   let legacy = Filename.concat config.backend_config.base_path "old.lock" in
   Out_channel.with_open_bin legacy (fun channel -> output_string channel "previous");
   Alcotest.(check string) "explicit lookup of legacy data" "previous" (require (Store.get db "old.lock"));
@@ -212,6 +212,128 @@ let test_sidecars_are_not_data () =
   invalid (Store.acquire_lock db ~key:"job.fence" ~owner:"reader" ~ttl_seconds:60);
   Alcotest.(check string) "legacy bytes retained" "previous" (require (Store.get db "old.lock"))
 
+let test_private_fences () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs:_ ~config db ->
+  let path = Config_dir_resolver.config_patch_lock_path ~base_path:config.base_path in
+  Store.set db "locks:job.fence2" "record" |> require;
+  Out_channel.with_open_bin path (fun channel -> output_string channel "marker");
+  invalid (Store.get db "locks:config-patch.lock");
+  invalid (Store.acquire_lock db ~key:"config-patch.lock" ~owner:"reader" ~ttl_seconds:60);
+  Alcotest.(check bool) "not a record" false (Store.exists db "locks:config-patch.lock");
+  List.iter (fun prefix ->
+    Alcotest.(check (list string)) "prefix can end at a reserved suffix"
+      [ "locks:job.fence2" ] (require (Store.list_keys db ~prefix)))
+    [ "locks:"; "locks:job.fence" ];
+  Alcotest.(check string) "config lock remains intact"
+    "marker" (In_channel.with_open_bin path In_channel.input_all)
+
+let expect_busy = function
+  | Error (Backend.IOError _) -> ()
+  | Error error -> Alcotest.fail (Backend.show_error error)
+  | Ok _ -> Alcotest.fail "opened an active lock"
+
+let test_legacy_read_ownership () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs:_ ~config db ->
+  let root = config.backend_config.base_path in
+  let data = Filename.concat root "old" in
+  let path = data ^ ".lock" in
+  Out_channel.with_open_bin path (fun channel -> output_string channel "previous");
+  let read () = Store.get db "old.lock" in
+  List.iter (fun owner ->
+    File_lock_eio.with_mutex owner (fun () -> expect_busy (read ()))) [ data; path ];
+  Unix.link path data;
+  invalid (read ());
+  Unix.unlink data;
+  Unix.symlink path data;
+  Unix.symlink data (Filename.concat root "link.lock");
+  invalid (Store.get db "link.lock");
+  Alcotest.(check bool) "link is not a legacy record" false (Store.exists db "link.lock");
+  Alcotest.(check string) "after both owners released" "previous" (require (read ()))
+
+let test_legacy_read_during_append () =
+  with_store @@ fun ~fs:_ ~config db ->
+  let path = Filename.concat config.backend_config.base_path "old.lock" in
+  let writing, started = Eio.Promise.create () in
+  let finish = Semaphore.Binary.make false in
+  let prepare ~path:_ fd bytes pos len =
+    if not (Eio.Promise.is_resolved writing) then begin
+      Eio.Promise.resolve_ok started ();
+      Semaphore.Binary.acquire finish
+    end;
+    Unix.single_write_substring fd bytes pos len
+  in
+  let read () = Backend.FileSystem.get db "old.lock" in
+  Fs_compat.with_locked_jsonl_write_for_testing ~prepare @@ fun () ->
+  Eio.Fiber.both
+    (fun () ->
+      try Fs_compat.append_jsonl_rows_locked path "1\n" with exn ->
+        if not (Eio.Promise.is_resolved writing) then Eio.Promise.resolve_error started exn;
+        raise exn)
+    (fun () ->
+      Fun.protect ~finally:(fun () -> Semaphore.Binary.release finish) (fun () ->
+        Eio.Promise.await_exn writing;
+        expect_busy (read ())));
+  Alcotest.(check string) "can read after writer closed" "1\n" (require (read ()))
+
+let observe_fs ?(on_read=ignore) ?(input=Fun.id) ?(opened=ignore) fs : Eio.Fs.dir_ty Eio.Path.t =
+  let (Eio.Resource.T (dir, ops), prefix) = fs in
+  let module Dir = (val Eio.Resource.get ops Eio.Fs.Pi.Dir) in
+  let module Observed = struct
+    include Dir
+    let open_in dir ~sw path =
+      let flow = Dir.open_in dir ~sw (input path) in
+      opened path;
+      flow
+    let read_dir dir path =
+      on_read path;
+      Dir.read_dir dir path
+  end in
+  Eio.Resource.T (dir, Eio.Resource.handler
+    [Eio.Resource.H (Eio.Fs.Pi.Dir, (module Observed))]), prefix
+
+let test_cancelled_legacy_read () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs ~config db ->
+  let path = Filename.concat config.backend_config.base_path "old.lock" in
+  Out_channel.with_open_bin path (fun channel -> output_string channel "previous");
+  let interrupted = ref false in
+  let read () =
+    Eio.Cancel.sub @@ fun context ->
+    let opened name =
+      if String.equal name path then Eio.Cancel.cancel context Exit
+    in
+    let other = Store.create ~fs:(observe_fs ~opened fs) config.backend_config in
+    match Store.get other "old.lock" with
+    | exception Eio.Cancel.Cancelled _ -> interrupted := true
+    | _ -> ()
+  in
+  (try read () with Eio.Cancel.Cancelled _ -> ());
+  Alcotest.(check bool) "cancellation reached the caller" true !interrupted;
+  Alcotest.(check string) "both locks released" "previous" (require (Store.get db "old.lock"))
+
+let test_directory_descriptors () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs ~config first ->
+  let root = config.backend_config.base_path in
+  Store.set first "items:one" "A" |> require;
+  Unix.symlink "items/one" (Filename.concat root "leaf");
+  Unix.symlink "items" (Filename.concat root "alias");
+  let native =
+    Eio.Switch.run (fun sw ->
+      match Eio.Path.open_in ~sw Eio.Path.(fs / root / ".") with
+      | exception Eio.Io _ -> false
+      | flow -> Option.is_some (Eio_unix.Resource.fd_opt flow))
+  in
+  let used_fallback = ref false in
+  let observed_fs = observe_fs ~on_read:(fun _ -> used_fallback := true) fs in
+  let second = Store.create ~fs:observed_fs config.backend_config in
+  Alcotest.(check (list string)) "follow directory and leaf links"
+    [ "alias:one"; "items:one"; "leaf" ]
+    (require (Store.list_keys second ~prefix:""));
+  if native then Alcotest.(check bool) "use directory descriptors" false !used_fallback
+
 let test_directory_changes () =
   let module Store = Backend.FileSystem in
   with_store @@ fun ~fs ~config first ->
@@ -220,23 +342,15 @@ let test_directory_changes () =
   Unix.mkdir disappearing 0o700;
   Store.set first "alpha:prefix:keep" "A" |> require;
   Store.set first "beta:row" "B" |> require;
-  let (Eio.Resource.T (dir, ops), prefix) = fs in
-  let module Dir = (val Eio.Resource.get ops Eio.Fs.Pi.Dir) in
   let cancel = ref false in
-  let module Observed = struct
-    include Dir
-    (* A filesystem can support [read_dir] without opening directories as
-       input files. Exercise the portable branch independently of the host. *)
-    let open_in dir ~sw _path =
-      Dir.open_in dir ~sw (Filename.concat root "unavailable-input")
-    let read_dir dir path =
-      if !cancel then raise (Eio.Cancel.Cancelled Exit);
-      if String.equal path disappearing then Unix.rmdir disappearing;
-      Dir.read_dir dir path
-  end in
-  let observed_fs : Eio.Fs.dir_ty Eio.Path.t =
-    Eio.Resource.T (dir, Eio.Resource.handler
-      [Eio.Resource.H (Eio.Fs.Pi.Dir, (module Observed))]), prefix
+  let on_read path =
+    if !cancel then raise (Eio.Cancel.Cancelled Exit);
+    if String.equal path disappearing then Unix.rmdir disappearing
+  in
+  (* A filesystem can support [read_dir] without opening directories as
+     input files. Exercise the portable branch independently of the host. *)
+  let observed_fs =
+    observe_fs ~on_read ~input:(fun _ -> Filename.concat root "unavailable-input") fs
   in
   let second = Store.create ~fs:observed_fs config.backend_config in
   let keys prefix = Store.list_keys second ~prefix |> require in
@@ -358,6 +472,11 @@ let () =
       Alcotest.test_case "directory alias replacement" `Quick test_redirected_store;
       Alcotest.test_case "leases and private fence files" `Quick test_lease_keys;
       Alcotest.test_case "internal keys are not payloads" `Quick test_sidecars_are_not_data;
+      Alcotest.test_case "config and lease coordination" `Quick test_private_fences;
+      Alcotest.test_case "legacy reads respect both process locks" `Quick test_legacy_read_ownership;
+      Alcotest.test_case "legacy reads exclude locked appends" `Quick test_legacy_read_during_append;
+      Alcotest.test_case "cancelled legacy lookup" `Quick test_cancelled_legacy_read;
+      Alcotest.test_case "directory descriptors and links" `Quick test_directory_descriptors;
       Alcotest.test_case "narrowing, disappearance and cancellation" `Quick test_directory_changes;
     ];
     "atomic", [

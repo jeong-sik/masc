@@ -3,8 +3,9 @@ type role = Payload | Lease | Staging | Sidecar | Fence
 
 val classify : string -> role
 (** An ordinary key ending in [.lock] names an update sidecar. In the
-    lease namespace that suffix may be part of a real lease name. Only
-    this namespace uses [.fence] for its private coordination files. *)
+    lease namespace that suffix may be part of a real lease name.
+    The config patch lock and names ending in [.fence] are private
+    coordination files in that namespace. *)
 
 val lease_prefix : string
 val lease : string -> string

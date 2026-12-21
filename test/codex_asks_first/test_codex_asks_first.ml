@@ -3,9 +3,10 @@
    layers 1b and 3a): the conditions admit a model that puts its tools inside
    [exec] and refuse one that declares a tool search.
 
-   The executable is the one MASC_TEST_CODEX_CLI names. Without the variable
-   the cases are skipped: no Codex is installed where the suites usually run.
-   With it, an executable that cannot be started fails the case. No model is
+   The executable is the `codex` MASC itself would start
+   ([Runtime_official_cli_install.executable]: the first one on PATH). The
+   test workflow installs it on every run, so a run without it fails the
+   case, as does an executable that cannot be started. No model is
    called and no login of the machine is read: the provider is a stand-in on
    loopback, and the one login a run uses is made up there.
 
@@ -16,7 +17,6 @@ open Alcotest
 module Judge = Runtime_codex_asks_first
 module Measure = Codex_asks_first_measure
 
-let codex_cli_variable = "MASC_TEST_CODEX_CLI"
 let code_mode_model = "gpt-6.2-sol"
 let top_level_model = "gpt-5.5"
 
@@ -71,21 +71,25 @@ let probe_program () =
   Filename.concat (Filename.dirname own) "codex_asks_first_probe.exe"
 ;;
 
+let codex_cli () =
+  match Runtime_official_cli_install.executable Runtime_official_cli_install.Codex with
+  | Some cli_path -> cli_path
+  | None -> fail "codex is not on PATH; the test workflow installs @openai/codex@0.179.0"
+;;
+
 let judged model =
-  match Sys.getenv_opt codex_cli_variable with
-  | None -> skip ()
-  | Some cli_path ->
-    with_directory (fun directory ->
-      let setting : Measure.setting =
-        { probe_program = probe_program ()
-        ; directory
-        ; account = Masc_test_deps.authorized_account (Masc_test_deps.codex_account ())
-        }
-      in
-      match Eio_main.run (fun env -> Measure.measure ~env setting { cli_path; model }) with
-      | Error detail -> fail ("the measurement did not finish: " ^ detail)
-      | Ok observation ->
-        Judge.admit ~recorded_exec_globals:exec_globals_of_codex_cli_0_179_0 observation)
+  let cli_path = codex_cli () in
+  with_directory (fun directory ->
+    let setting : Measure.setting =
+      { probe_program = probe_program ()
+      ; directory
+      ; account = Masc_test_deps.authorized_account (Masc_test_deps.codex_account ())
+      }
+    in
+    match Eio_main.run (fun env -> Measure.measure ~env setting { cli_path; model }) with
+    | Error detail -> fail ("the measurement did not finish: " ^ detail)
+    | Ok observation ->
+      Judge.admit ~recorded_exec_globals:exec_globals_of_codex_cli_0_179_0 observation)
 ;;
 
 let refusals_to_string refusals =

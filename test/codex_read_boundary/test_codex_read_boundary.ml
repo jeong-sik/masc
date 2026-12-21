@@ -4,15 +4,14 @@
    stand-in provider on loopback answers the first model request with the
    call, and the next model request carries what the tool gave back.
 
-   The executable is the one MASC_TEST_CODEX_CLI names. Without the variable
-   the cases are skipped: no Codex is installed where the suites usually run.
-   No model is called and no login is read. *)
+   The executable is the `codex` MASC itself would start
+   ([Runtime_official_cli_install.executable]: the first one on PATH). The
+   test workflow installs it on every run, so a run without it fails. No
+   model is called and no login is read. *)
 open Alcotest
 
 module Client = Runtime_codex_app_server
 module Provider = Codex_stand_in_provider
-
-let codex_cli_variable = "MASC_TEST_CODEX_CLI"
 
 (* A catalog name of codex-cli 0.179.0, the version the test workflow
    installs. No model answers to it; it only decides what Codex declares. *)
@@ -201,9 +200,9 @@ let turn ~env ~cli_path layout ~native ~full_shell_boundary ~name ~arguments =
 ;;
 
 let cli_path () =
-  match Sys.getenv_opt codex_cli_variable with
-  | None -> skip ()
+  match Runtime_official_cli_install.executable Runtime_official_cli_install.Codex with
   | Some cli_path -> cli_path
+  | None -> fail "codex is not on PATH; the test workflow installs @openai/codex@0.179.0"
 ;;
 
 let finished = function

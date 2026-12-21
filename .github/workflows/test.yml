@@ -2,9 +2,8 @@ name: Test
 
 # Explicit behavior checks on the selected ref. It runs only when someone
 # dispatches it or a caller workflow asks for it. An empty `suite` runs the
-# full root @runtest; named suites run on the targeted path. Either way the
-# run prepares what its suites declare (scripts/ci/targeted_suites.py
-# `needs`), so a suite sees the same environment on both paths.
+# full root @runtest; named suites run on the targeted path. Both paths
+# install the same host tools, so a suite sees the same environment on both.
 on:
   workflow_dispatch:
     inputs:
@@ -55,23 +54,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Each suite declares what it needs from the runner in its Dune stanza,
-      # `(deps (env_var NAME))`; Keeper sandbox suites name the image helper
-      # in their source. The full path reads every suite the root @runtest
-      # runs. A MASC_TEST_ variable no need names stops the run here.
-      - name: Read what the selected suites need
-        id: needs
+      # A targeted run builds the Keeper sandbox image only when a selected
+      # suite's source names the image helper or the real-Docker guard. The
+      # full path always builds it.
+      - name: Detect sandbox requirement for targeted suites
+        id: sandbox
+        if: inputs.suite != ''
         env:
           TARGET_SUITES: ${{ inputs.suite }}
         run: |
           set -euo pipefail
-          if [ -n "${TARGET_SUITES}" ]; then
-            scope=(--suites="${TARGET_SUITES}")
-          else
-            scope=(--full-run)
-          fi
-          python3 scripts/ci/targeted_suites.py needs --repo-root . "${scope[@]}" \
-            | tee -a "${GITHUB_OUTPUT}"
+          needs_sandbox="$(python3 scripts/ci/targeted_suites.py needs-sandbox --repo-root . --suites="${TARGET_SUITES}")"
+          echo "needs_sandbox=${needs_sandbox}" >> "${GITHUB_OUTPUT}"
+          echo "[targeted] needs_sandbox=${needs_sandbox}"
 
       - name: Setup OCaml toolchain
         uses: ./.github/actions/setup-ocaml-toolchain
@@ -97,23 +92,20 @@ jobs:
       # Real PDF, presentation and video inspection run on the host. Keep
       # their dependencies separate from opam and omit optional apt recommends.
       # The preceding dependency action has already refreshed the apt index.
-      - name: Install native media tools
-        if: steps.needs.outputs.media_tools == 'true'
+      - name: Install native media verification tools
         # Normal runs finish this step in 16-141 s. A slow Ubuntu EC2 mirror
         # (10-60 KB/s for 153 MB) once held a run for 4839 s, and only the job
         # limit (180 min) bounded it. apt keeps finished .deb files in
         # /var/cache/apt/archives and resumes partial/ ones, so a killed
         # attempt is not lost: bound each attempt, repair dpkg state, and
         # call the same command again. 3 x (420 s + 30 s kill grace) stays
-        # under the 25 min step limit.
+        # under the 25 min step limit. A first-try success runs one apt-get
+        # with the same arguments as before.
         timeout-minutes: 25
         run: |
           set -uo pipefail
-          packages="poppler-utils ffmpeg imagemagick libreoffice-impress"
           for attempt in 1 2 3; do
-            # shellcheck disable=SC2086
-            if sudo timeout --kill-after=30 420 apt-get install -y --no-install-recommends ${packages}; then
-              echo "MASC_TEST_MEDIA_TOOLS=${packages}" >> "${GITHUB_ENV}"
+            if sudo timeout --kill-after=30 420 apt-get install -y --no-install-recommends poppler-utils ffmpeg imagemagick libreoffice-impress python3-venv; then
               exit 0
             else
               status=$?
@@ -126,13 +118,12 @@ jobs:
 
       # The Codex suites run a real Codex CLI against a stand-in model
       # provider on the loopback address, so no login and no model call leave
-      # the runner. Each reads the CLI's path from MASC_TEST_CODEX_CLI and
-      # skips its cases when it is unset. The package has no install script,
-      # and its only dependencies are the per-platform binaries pinned to the
-      # same version. Under MASC's permissions
-      # profiles Codex loads AGENTS.md through its Linux sandbox, which is
-      # bubblewrap. On ubuntu-24.04 AppArmor keeps bwrap from creating user
-      # namespaces: the bwrap bundled with Codex (run 50500897508) and the OS
+      # the runner. Each starts the `codex` on PATH and fails without one.
+      # The package has no install script, and its only dependencies are the
+      # per-platform binaries pinned to the same version. Under MASC's
+      # permissions profiles Codex loads AGENTS.md through its Linux sandbox,
+      # which is bubblewrap. On ubuntu-24.04 AppArmor keeps bwrap from
+      # creating user namespaces: the bwrap bundled with Codex (run 50500897508) and the OS
       # bubblewrap package alone (run 50502913361) both fail with
       # "loopback: Failed RTM_NEWADDR". Codex's sandbox prerequisites for
       # Ubuntu 24.04 load the bwrap-userns-restrict profile from
@@ -140,7 +131,6 @@ jobs:
       # gone (run 50506412842). The step prints the bwrap profiles the kernel
       # holds, and fails when there are none.
       - name: Install the Codex CLI for the real-Codex measurements
-        if: steps.needs.outputs.codex_cli == 'true'
         timeout-minutes: 10
         env:
           CODEX_CLI_PACKAGE: "@openai/codex@0.179.0"
@@ -153,31 +143,18 @@ jobs:
           sudo grep bwrap /sys/kernel/security/apparmor/profiles
           prefix="${RUNNER_TEMP}/codex-cli"
           npm install --prefix "${prefix}" --ignore-scripts --no-audit --no-fund "${CODEX_CLI_PACKAGE}"
-          cli="${prefix}/node_modules/.bin/codex"
-          "${cli}" --version
-          echo "MASC_TEST_CODEX_CLI=${cli}" >> "${GITHUB_ENV}"
+          "${prefix}/node_modules/.bin/codex" --version
+          echo "${prefix}/node_modules/.bin" >> "${GITHUB_PATH}"
 
-      # scripts/ci/prepare-presentation-verifier.py makes a managed python-pptx
-      # environment, which needs python3-venv, and the PPTX inputs under
-      # $RUNNER_TEMP/masc-presentation-verifier.
       - name: Prepare managed presentation verification inputs
-        if: steps.needs.outputs.presentation_inputs == 'true'
-        run: |
-          set -euo pipefail
-          sudo apt-get install -y --no-install-recommends python3-venv
-          python3 scripts/ci/prepare-presentation-verifier.py
-          echo "MASC_TEST_PRESENTATION_INPUTS=${RUNNER_TEMP}/masc-presentation-verifier" >> "${GITHUB_ENV}"
+        run: python3 scripts/ci/prepare-presentation-verifier.py
 
       # test_run_local_script builds the PATH a dashboard build would run
       # under, from the directories holding node, pnpm, python3, git, mkdir
       # and bash. Every one but pnpm is on the runner. The version is the one
       # release-build.yml builds the SPA with.
-      - name: Make pnpm available
-        if: steps.needs.outputs.pnpm == 'true'
-        run: |
-          set -euo pipefail
-          corepack enable && corepack prepare pnpm@12.26.0 --activate
-          echo "MASC_TEST_PNPM=$(command -v pnpm)" >> "${GITHUB_ENV}"
+      - name: Make pnpm available to the suites that read a dashboard PATH
+        run: corepack enable && corepack prepare pnpm@12.26.0 --activate
 
       - name: Prepare static shim compiler outside the test workers
         if: inputs.suite == ''
@@ -189,7 +166,7 @@ jobs:
       # shim. A targeted run that needs the Keeper sandbox image sets one up
       # for the image cache.
       - name: Set up image cache for targeted suites
-        if: inputs.suite != '' && steps.needs.outputs.sandbox_image == 'true'
+        if: steps.sandbox.outputs.needs_sandbox == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # The release lane exercises the embedded recipe through the shipped CLI.
@@ -198,7 +175,7 @@ jobs:
       # The full path builds it in any case: its creative artifact exercise
       # below runs inside this image.
       - name: Prepare Keeper sandbox image
-        if: inputs.suite == '' || steps.needs.outputs.sandbox_image == 'true'
+        if: inputs.suite == '' || steps.sandbox.outputs.needs_sandbox == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         env:
           DOCKER_BUILD_SUMMARY: 'false'
@@ -217,7 +194,7 @@ jobs:
       # have filled the runner root (#45218), so drop the builder cache and
       # record the disk before the suite starts.
       - name: Drop the image build cache the suite never reads
-        if: inputs.suite == '' || steps.needs.outputs.sandbox_image == 'true'
+        if: inputs.suite == '' || steps.sandbox.outputs.needs_sandbox == 'true'
         run: |
           docker builder prune --all --force
           df -h /
@@ -258,7 +235,7 @@ jobs:
           # output here. The full-path upload step below uses this exact name.
           MASC_TEST_SUITE_LOG_ARTIFACT: test-suite-log
           TARGET_SUITES: ${{ inputs.suite }}
-          NEEDS_SANDBOX_IMAGE: ${{ steps.needs.outputs.sandbox_image }}
+          NEEDS_SANDBOX_IMAGE: ${{ steps.sandbox.outputs.needs_sandbox }}
         # Run the complete root @runtest alias once. The suite wrapper keeps
         # Dune's exit status and full log; the observer emits progress and
         # enforces the outer hang backstop.
@@ -271,7 +248,7 @@ jobs:
         # is what masc_test_deps reads to find config/ and prompts/ inside _build.
         run: |
           set -euo pipefail
-          if [ "${NEEDS_SANDBOX_IMAGE}" = true ]; then
+          if [ -z "${TARGET_SUITES}" ] || [ "${NEEDS_SANDBOX_IMAGE:-false}" = true ]; then
             # Building the image is half of what a sandboxed suite needs. A
             # fixture whose keeper runs a command starts a persistent
             # container through the turn sandbox factory, and

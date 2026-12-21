@@ -35,13 +35,25 @@ import os
 import sys
 
 from targeted_suites import (
+    Sexp,
     StanzaError,
-    declares,
+    atoms,
+    fields,
     included_forms,
     stanza_targets,
+    stanza_test_names,
 )
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def declares(form: Sexp, name: str) -> bool:
+    """Whether FORM is the stanza whose alias runs NAME."""
+    if not isinstance(form, list) or not form:
+        return False
+    if form[0] == "rule":
+        return any(f"runtest-{name}" in atoms(field) for field in fields(form, "alias"))
+    return name in stanza_test_names(form)
 
 
 def prebuild_targets(suite_dir: str, name: str) -> list[str]:

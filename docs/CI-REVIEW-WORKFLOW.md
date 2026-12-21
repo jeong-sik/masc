@@ -110,14 +110,11 @@ when that coverage is needed; it does not grant merge permission.
 `test.yml` runs on explicit dispatch and as the optional `targeted-ocaml` job of
 `pr-type-check.yml`, which passes the suites a pull request's changes select.
 An empty `suite` runs the full root `@runtest`; named suites run on the targeted
-path. Either path prepares what its suites declare in their Dune stanzas as
-`(deps (env_var NAME))`: `MASC_TEST_MEDIA_TOOLS`,
-`MASC_TEST_PRESENTATION_INPUTS`, `MASC_TEST_PNPM` or `MASC_TEST_CODEX_CLI`.
-The workflow exports the variable once it has prepared that need, so a suite
-sees the same environment on both paths. A suite whose source names
-`live_sandbox_image_tag` or `MASC_TEST_ALLOW_REAL_DOCKER` gets the Keeper
-sandbox image. `scripts/ci/targeted_suites.py needs` reads the declarations;
-a stanza that declares a `MASC_TEST_` variable no need names stops the run.
+path. Both paths install the native media tools, the presentation verification
+inputs, pnpm and the Codex CLI. A targeted run builds the Keeper sandbox image
+only when a selected suite's source names `live_sandbox_image_tag` or
+`MASC_TEST_ALLOW_REAL_DOCKER` (`scripts/ci/targeted_suites.py needs-sandbox`);
+the full path always builds it.
 
 Full type checking, release
 profile, dashboard, behavioral suites and distribution/installation

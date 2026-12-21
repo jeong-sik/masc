@@ -30,15 +30,12 @@
   unix
   yojson))
 
-; The Codex executable is named by MASC_TEST_CODEX_CLI. Without it the cases
-; are skipped; a run of the test workflow that selects this suite installs
-; codex-cli and sets it.
+; The Codex executable is the `codex` on PATH, which the test workflow
+; installs on every run.
 (test
  (name test_codex_asks_first)
  (modules test_codex_asks_first)
- (deps
-  codex_asks_first_probe.exe
-  (env_var MASC_TEST_CODEX_CLI))
+ (deps codex_asks_first_probe.exe)
  (libraries
   alcotest
   codex_asks_first_measure

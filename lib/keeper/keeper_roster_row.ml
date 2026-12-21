@@ -1,20 +1,53 @@
+module Finite = struct
+  type t = float
+
+  let of_float value = if Float.is_finite value then Some value else None
+end
+
+type path_rest =
+  | Path_serving of { runtime_id : string }
+  | Path_resting of {
+      runtime_id : string;
+      release_at : Finite.t option;
+      release_basis : Keeper_turn_driver.release_basis;
+    }
+
+let path_rest_of_walk = function
+  | Keeper_turn_driver.Walk_head_serving { runtime_id } -> Path_serving { runtime_id }
+  | Keeper_turn_driver.Walk_waits_until { release_at; release_basis; resting_runtime_id } ->
+    Path_resting
+      { runtime_id = resting_runtime_id
+      ; release_at = Finite.of_float release_at
+      ; release_basis
+      }
+
+type turn_pulse = {
+  known_since : Finite.t;
+  slots : Keeper_turn_pulse.slot list;
+}
+
+let turn_pulse_of_pulse (pulse : Keeper_turn_pulse.pulse) =
+  Option.map
+    (fun known_since -> { known_since; slots = pulse.slots })
+    (Finite.of_float pulse.known_since)
+
 type short = {
   name : string;
   status : string;
   phase : string;
   health : string;
   paused : bool;
-  path_rest : Keeper_turn_driver.walk_rest;
+  path_rest : path_rest;
 }
 
 type last_failure = {
   cause : string;
-  at_unix : float option;
+  at_unix : Finite.t option;
 }
 
 type failure_streak = {
   count : int;
-  since : float option;
+  since : Finite.t option;
 }
 
 type ready = {
@@ -31,14 +64,14 @@ type ready = {
   runtime_blocker_signature : string option;
   attention : Keeper_status_bridge_blocker.attention;
   runtime_lane : Keeper_execution_receipt.runtime_lane_observation option;
-  path_rest : Keeper_turn_driver.walk_rest;
+  path_rest : path_rest;
   disposition :
     (Keeper_execution_receipt.operator_disposition_kind
     * Keeper_execution_receipt.operator_disposition_reason)
     option;
-  failing_since : float option;
+  failing_since : Finite.t option;
   turn_failure_streak : failure_streak option;
-  recent_turns : Keeper_turn_pulse.pulse option;
+  recent_turns : turn_pulse option;
   keepalive_running : bool;
   context : Keeper_context_observation_projection.reading;
 }
@@ -65,13 +98,18 @@ type short_row =
   | Short_ready of short
   | Short_unreadable of unreadable
 
-type body =
-  | Short_roster of { names : string list; rows : short_row list }
-  | Named_detail of { names : string list; rows : row list }
-  | Detailed of row list
+type short_body = {
+  names : string list;
+  short_rows : short_row list;
+}
 
-type page = {
-  body : body;
+type named_body = {
+  listed : string list;
+  rows : row list;
+}
+
+type 'body page = {
+  body : 'body;
   total : int;
   limit : int;
   truncated : bool;
@@ -118,19 +156,25 @@ let brief_meta_to_json (meta : Keeper_meta_contract.keeper_meta) =
    provider stated: a later path the walk promotes can release first, and a
    path holding a rate limit and a quota window releases at the later of the
    two. [release_basis] is who set that time on the path that owns it. *)
-let walk_rest_to_json = function
-  | Keeper_turn_driver.Walk_head_serving { runtime_id } ->
+let float_opt_json = function
+  | Some (value : Finite.t) -> `Float value
+  | None -> `Null
+
+let path_rest_to_json = function
+  | Path_serving { runtime_id } ->
     `Assoc
       [ "status", `String Keeper_turn_driver.walk_rest_serving_wire
       ; "runtime_id", `String runtime_id
       ]
-  | Keeper_turn_driver.Walk_waits_until { release_at; release_basis; resting_runtime_id } ->
+  | Path_resting { runtime_id; release_at; release_basis } ->
     `Assoc
       [ "status", `String Keeper_turn_driver.walk_rest_resting_wire
-      ; "runtime_id", `String resting_runtime_id
-      ; "release_at", `Float release_at
+      ; "runtime_id", `String runtime_id
+      ; "release_at", float_opt_json release_at
       ; "release_basis", `String (Keeper_turn_driver.release_basis_to_wire release_basis)
       ]
+
+let walk_rest_to_json walk = path_rest_to_json (path_rest_of_walk walk)
 
 let short_to_json (short : short) =
   `Assoc
@@ -139,12 +183,8 @@ let short_to_json (short : short) =
     ; "phase", `String short.phase
     ; "health", `String short.health
     ; "paused", `Bool short.paused
-    ; "runtime_path_rest", walk_rest_to_json short.path_rest
+    ; "runtime_path_rest", path_rest_to_json short.path_rest
     ]
-
-let float_opt_json = function
-  | Some value -> `Float value
-  | None -> `Null
 
 let ready_fields (ready : ready) =
   let meta = ready.meta in
@@ -178,7 +218,7 @@ let ready_fields (ready : ready) =
       | Some observation ->
         Keeper_execution_receipt.runtime_lane_observation_to_yojson observation
       | None -> `Null )
-  ; "runtime_path_rest", walk_rest_to_json ready.path_rest
+  ; "runtime_path_rest", path_rest_to_json ready.path_rest
   ; "operator_disposition", operator_disposition
   ; "operator_disposition_reason", operator_disposition_reason
   ; "failing_since", float_opt_json ready.failing_since
@@ -189,7 +229,9 @@ let ready_fields (ready : ready) =
       | None -> `Null )
   ; ( "recent_turns"
     , match ready.recent_turns with
-      | Some pulse -> Keeper_turn_pulse.pulse_to_json pulse
+      | Some { known_since; slots } ->
+        Keeper_turn_pulse.pulse_to_json
+          { Keeper_turn_pulse.known_since = (known_since :> float); slots }
       | None -> `Null )
   ; "keepalive_running", `Bool ready.keepalive_running
   ; "activation_mode", Keeper_activation_mode.to_yojson meta.activation_mode
@@ -240,14 +282,14 @@ let short_row_to_json = function
   | Short_ready short -> short_to_json short
   | Short_unreadable unreadable -> `Assoc (unreadable_fields unreadable)
 
-let page_to_json ~portrait ~cache_bypassed page =
-  (* A whole row leads with the Keeper's portrait; a short roster row carries
-     none, so its answer never reads equipment. *)
-  let with_portrait row =
-    `Assoc
-      (("portrait", Keeper_portrait_equipment.reading_to_json (portrait (row_name row)))
-       :: row_fields row)
-  in
+(* A whole row leads with the Keeper's portrait; a short roster row carries
+   none, so a short answer never reads equipment. *)
+let with_portrait ~portrait row =
+  `Assoc
+    (("portrait", Keeper_portrait_equipment.reading_to_json (portrait (row_name row)))
+     :: row_fields row)
+
+let page_json ~cache_bypassed page body =
   let listing =
     [ "total", `Int page.total; "limit", `Int page.limit; "truncated", `Bool page.truncated ]
     @ Option.fold ~none:[] ~some:Keeper_roster_page.window_fields page.window
@@ -256,21 +298,48 @@ let page_to_json ~portrait ~cache_bypassed page =
     | None -> []
     | Some name -> [ "name", `String (Keeper_id.Keeper_name.to_string name) ]
   in
-  let names_json names = `List (List.map (fun name -> `String name) names) in
-  let body =
-    match page.body with
-    | Short_roster { names; rows } ->
-      [ "count", `Int (List.length names)
-      ; "keepers", names_json names
-      ; "items", `List (List.map short_row_to_json rows)
-      ]
-    | Named_detail { names; rows } ->
-      [ "count", `Int (List.length names)
-      ; "keepers", names_json names
-      ; "items", `List (List.map with_portrait rows)
-      ]
-    | Detailed rows ->
-      [ "count", `Int (List.length rows); "keepers", `List (List.map with_portrait rows) ]
-  in
   let fields = body @ listing in
   `Assoc (if cache_bypassed then ("projection_cache_bypassed", `Bool true) :: fields else fields)
+
+let names_json names = `List (List.map (fun name -> `String name) names)
+
+let short_page_to_json ~cache_bypassed (page : short_body page) =
+  page_json ~cache_bypassed page
+    [ "count", `Int (List.length page.body.names)
+    ; "keepers", names_json page.body.names
+    ; "items", `List (List.map short_row_to_json page.body.short_rows)
+    ]
+
+let named_page_to_json ~portrait ~cache_bypassed (page : named_body page) =
+  page_json ~cache_bypassed page
+    [ "count", `Int (List.length page.body.listed)
+    ; "keepers", names_json page.body.listed
+    ; "items", `List (List.map (with_portrait ~portrait) page.body.rows)
+    ]
+
+(* A detailed page is cached, and writing its rows costs more than the rest
+   of a cache hit (a full turn pulse is 48 slots per row). The rows are
+   written once, beside the page they come from; a response only puts the
+   portrait in front of each. *)
+type detailed = {
+  page : row list page;
+  written : (string * (string * Yojson.Safe.t) list) list;
+}
+
+let detailed page =
+  { page; written = List.map (fun row -> row_name row, row_fields row) page.body }
+
+let page_of_detailed detailed = detailed.page
+
+let detailed_page_to_json ~portrait ~cache_bypassed { page; written } =
+  page_json ~cache_bypassed page
+    [ "count", `Int (List.length written)
+    ; ( "keepers"
+      , `List
+          (List.map
+             (fun (name, fields) ->
+                `Assoc
+                  (("portrait", Keeper_portrait_equipment.reading_to_json (portrait name))
+                   :: fields))
+             written) )
+    ]

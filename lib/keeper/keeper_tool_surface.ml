@@ -13,17 +13,19 @@ type list_error =
   | List_rejected of string
   | Roster_unavailable of string
 
-type list_answer = {
-  page : Keeper_roster_row.page;
+type 'page list_answer = {
+  page : 'page;
   portrait : string -> Keeper_portrait_equipment.reading;
   cache_bypassed : bool;
 }
 
-(* ctx-free body for keeper_dispatch_ref path.  Uses
-   [Workspace.config] only (no Eio fields), letting Keeper_tool_surface register
-   masc_keeper_list with [Keeper_dispatch_ref] at module load. *)
-let keeper_list_page ?observer_instance ?candle ?offset ~(config : Workspace.config) args
-  : (list_answer, list_error) result =
+type list_request = {
+  fresh : bool;
+  named : Keeper_id.Keeper_name.t option;
+  limit : int;
+}
+
+let parse_list_flags args =
   let fresh =
     match args with
     | `Assoc fields ->
@@ -50,157 +52,215 @@ let keeper_list_page ?observer_instance ?candle ?offset ~(config : Workspace.con
   in
   match fresh, named with
   | Error detail, _ | Ok _, Error detail -> Error (List_rejected detail)
-  | Ok fresh, Ok named ->
-  (* A narrowed answer is read for a change that just happened, so it never
-     comes from the list cache and never replaces it. *)
-  let cache_bypassed = fresh || Option.is_some named || Option.is_some offset in
-  (* Read before consulting the projection cache: a previously readable
-     roster cannot certify a directory that has since become unreadable.
-     The census also raises when the roster path cannot even be ensured
-     (e.g. occupied by a file); that failure is typed here, like the
-     fleet-health projections do, instead of escaping the tool. *)
-  let persisted_names_result =
-    try keeper_names_result config with
-    | Eio.Cancel.Cancelled _ as exn -> raise exn
-    | exn -> Error (Printexc.to_string exn)
+  | Ok fresh, Ok named -> Ok (fresh, named)
+
+(* Read before consulting the projection cache: a previously readable
+   roster cannot certify a directory that has since become unreadable.
+   The census also raises when the roster path cannot even be ensured
+   (e.g. occupied by a file); that failure is typed here, like the
+   fleet-health projections do, instead of escaping the tool. *)
+let read_census config =
+  try keeper_names_result config with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn -> Error (Printexc.to_string exn)
+
+(* A narrowed answer is read for a change that just happened, so it never
+   comes from the list cache and never replaces it. *)
+let cache_bypassed ~offset (request : list_request) =
+  request.fresh || Option.is_some request.named || Option.is_some offset
+
+let list_cache_key ?observer_instance ~(config : Workspace.config) ~limit ~detailed () =
+  let path_key = Printf.sprintf "%s:%d:%b" config.base_path limit detailed in
+  match observer_instance with
+  | None -> path_key
+  | Some instance -> instance ^ "\000" ^ path_key
+
+let cached_page cache ~bypassed ~key compute =
+  if bypassed then compute ()
+  else cached_by_key cache ~key ~ttl_s:(keeper_list_cache_ttl_s ()) compute
+
+(* The names a list reads, sorted. A Keeper declared in config that has never
+   started has no registry entry and no metadata, so the runtime names miss
+   it (#55725). A whole-row read lists it by name like the rest, and its row
+   says it has not started and what it still needs. A short roster row is a
+   runtime reading (health, runtime_path_rest) that native clients decode
+   field by field (keeper_chat_wire.atd keeper_roster_row); a declaration has
+   no runtime reading to put in it, so the short roster does not list it. *)
+let listed_names ~(config : Workspace.config) ~named ~with_declarations persisted_names =
+  let registry_names =
+    Keeper_registry.all ~base_path:config.base_path ()
+    |> List.map (fun (entry : Keeper_registry.registry_entry) -> entry.name)
   in
-  match persisted_names_result with
-  | Error detail -> Error (Roster_unavailable detail)
-  | Ok persisted_names ->
-  let limit = max 0 (get_int args "limit" 50) in
-  let detailed = get_bool args "detailed" false in
-  (* A list without [detailed] carries one roster row per Keeper. A read that
-     names a Keeper is a read of that one Keeper, so it keeps the whole row
-     whatever [detailed] says. *)
-  let row_shape = match detailed, named with
-    | false, None -> Roster_row
-    | true, (None | Some _) | false, Some _ -> Detail_row
+  let runtime_names =
+    registry_names
+    @ persisted_names
+    |> List.map String.trim
+    |> List.filter (fun name -> not (String.equal name ""))
+    |> List.sort_uniq String.compare
   in
-  let cache_key =
-    let path_key = Printf.sprintf "%s:%d:%b" config.base_path limit detailed in
-    match observer_instance with
-    | None -> path_key
-    | Some instance -> instance ^ "\000" ^ path_key
+  let declarations =
+    if with_declarations then
+      Keeper_declared_roster.missing ~base_path:config.base_path
+        ~persisted_names:runtime_names
+    else []
   in
-  let compute () : Keeper_roster_row.page =
-        let registry_names =
-          Keeper_registry.all ~base_path:config.base_path ()
-          |> List.map (fun (entry : Keeper_registry.registry_entry) -> entry.name)
-        in
-        let runtime_names =
-          registry_names
-          @ persisted_names
-          |> List.map String.trim
-          |> List.filter (fun name -> not (String.equal name ""))
-          |> List.sort_uniq String.compare
-        in
-        (* A Keeper declared in config that has never started has no
-           registry entry and no metadata, so the runtime names above miss
-           it (#55725). A whole-row read lists it by name like the rest, and
-           its row says it has not started and what it still needs. A short
-           roster row is a runtime reading (health, runtime_path_rest) that
-           native clients decode field by field (keeper_chat_wire.atd
-           keeper_roster_row); a declaration has no runtime reading to put in
-           it, so the short roster does not list it. *)
-        let declarations =
-          match row_shape with
-          | Roster_row -> []
-          | Detail_row ->
-            Keeper_declared_roster.missing ~base_path:config.base_path
-              ~persisted_names:runtime_names
-        in
-        let declaration_of name =
-          List.find_opt
-            (fun (declaration : Keeper_declared_roster.t) ->
-               String.equal declaration.name name)
-            declarations
-        in
-        let listed_names =
-          runtime_names
-          @ List.map (fun (declaration : Keeper_declared_roster.t) -> declaration.name)
-              declarations
-          |> List.sort_uniq String.compare
-        in
-        let all_names = match named with
-          | None -> listed_names
-          | Some named ->
-              List.filter
-                (String.equal (Keeper_id.Keeper_name.to_string named))
-                listed_names
-        in
-        (* [total] is measured before [limit] is applied, so a caller can tell
-           a short answer from a complete one. Without it [count] reports the
-           post-truncation size and reads as "that is all of them" — the shape
-           behind masc#29077, where a 129-keeper workspace answered 50 and the
-           operational keepers, sorting after ~90 benchmark ones, all fell off
-           the end. *)
-        let names, total, truncated, window =
-          match named with
-          | Some _ -> all_names, List.length all_names, false, None
-          | None when detailed && Option.is_some observer_instance ->
-              let page = Keeper_roster_page.select ~offset ~limit all_names in
-              page.names, page.total, page.truncated, page.window
-          | None ->
-              let total = List.length all_names in
-              take limit all_names, total, limit < total, None
-        in
-        (* [truncated] answers "are there names after this page". A whole-row
-           page can hold fewer rows than names when a listed name has no
-           metadata: such a name has nothing to put in a row. *)
-        let rows () =
-          List.filter_map
-            (fun name ->
-               match declaration_of name with
-               | Some declaration -> Some (Keeper_roster_row.Declared declaration)
-               | None -> keeper_detail_list_row ~runtime_class:"keeper" config name)
-            names
-        in
-        let body : Keeper_roster_row.body =
-          match detailed, named with
-          | false, None ->
-              Short_roster
-                { names
-                ; rows =
-                    List.filter_map
-                      (keeper_short_list_row ~runtime_class:"keeper" config)
-                      names
-                }
-          | false, Some _ -> Named_detail { names; rows = rows () }
-          | true, (None | Some _) -> Detailed (rows ())
-        in
-        { body; total; limit; truncated; window; name = named }
+  let listed =
+    runtime_names
+    @ List.map (fun (declaration : Keeper_declared_roster.t) -> declaration.name)
+        declarations
+    |> List.sort_uniq String.compare
   in
-  let page =
-    if cache_bypassed then compute ()
-    else cached_by_key keeper_list_cache ~key:cache_key
-      ~ttl_s:(keeper_list_cache_ttl_s ()) compute
+  let names = match named with
+    | None -> listed
+    | Some named ->
+        List.filter (String.equal (Keeper_id.Keeper_name.to_string named)) listed
   in
-  (* Equipment bypasses the metadata TTL; one immutable ledger read serves
-     all rows, including failures, for this response. A roster row carries no
-     portrait, so the read is lazy and a roster answer never makes it. *)
+  names, declarations
+
+(* A whole-row page can hold fewer rows than names when a listed name has no
+   metadata: such a name has nothing to put in a row. *)
+let whole_rows ~config ~declarations names =
+  List.filter_map
+    (fun name ->
+       match
+         List.find_opt
+           (fun (declaration : Keeper_declared_roster.t) -> String.equal declaration.name name)
+           declarations
+       with
+       | Some declaration -> Some (Keeper_roster_row.Declared declaration)
+       | None -> keeper_detail_list_row ~runtime_class:"keeper" config name)
+    names
+
+(* Equipment bypasses the metadata TTL; one immutable ledger read serves
+   all rows, including failures, for this response. A short page carries no
+   portrait, so the read is lazy and a short answer never makes it. *)
+let portrait_reader ?candle ~(config : Workspace.config) () =
   let equipment = lazy (
     match candle with
     | Some observation -> Candle_observe.equipment (Lazy.force observation)
     | None -> Candle_equipment.reader ~now:Time_compat.now ~base_path:config.base_path ())
   in
-  let portrait keeper =
+  fun keeper ->
     match (Lazy.force equipment) ~keeper with
     | Ok value -> Keeper_portrait_equipment.Ready value
     | Error reason -> Keeper_portrait_equipment.Unavailable reason
-  in
-  Ok { page; portrait; cache_bypassed }
 
+(* [total] is measured before [limit] is applied, so a caller can tell a
+   short answer from a complete one. Without it [count] reports the
+   post-truncation size and reads as "that is all of them" — the shape behind
+   masc#29077, where a 129-keeper workspace answered 50 and the operational
+   keepers, sorting after ~90 benchmark ones, all fell off the end.
+   [truncated] answers "are there names after this page". *)
+let first_names ~limit all_names =
+  let total = List.length all_names in
+  take limit all_names, total, limit < total
+
+let short_page ?observer_instance ?candle ?offset ~config (request : list_request)
+    persisted_names : Keeper_roster_row.short_body Keeper_roster_row.page list_answer =
+  let bypassed = cache_bypassed ~offset request in
+  let compute () : Keeper_roster_row.short_body Keeper_roster_row.page =
+    let all_names, _ = listed_names ~config ~named:None ~with_declarations:false persisted_names in
+    let names, total, truncated = first_names ~limit:request.limit all_names in
+    { body =
+        { names
+        ; short_rows =
+            List.filter_map (keeper_short_list_row ~runtime_class:"keeper" config) names
+        }
+    ; total; limit = request.limit; truncated; window = None; name = None
+    }
+  in
+  let key = list_cache_key ?observer_instance ~config ~limit:request.limit ~detailed:false () in
+  { page = cached_page short_list_cache ~bypassed ~key compute
+  ; portrait = portrait_reader ?candle ~config ()
+  ; cache_bypassed = bypassed
+  }
+
+(* A named read is never cached. *)
+let named_page ?candle ?offset ~config (request : list_request) named persisted_names
+  : Keeper_roster_row.named_body Keeper_roster_row.page list_answer =
+  let names, declarations =
+    listed_names ~config ~named:(Some named) ~with_declarations:true persisted_names
+  in
+  { page =
+      { body = { listed = names; rows = whole_rows ~config ~declarations names }
+      ; total = List.length names; limit = request.limit; truncated = false; window = None
+      ; name = Some named
+      }
+  ; portrait = portrait_reader ?candle ~config ()
+  ; cache_bypassed = cache_bypassed ~offset request
+  }
+
+let detailed_page ?observer_instance ?candle ?offset ~config (request : list_request)
+    persisted_names : Keeper_roster_row.detailed list_answer =
+  let bypassed = cache_bypassed ~offset request in
+  let compute () =
+    let all_names, declarations =
+      listed_names ~config ~named:request.named ~with_declarations:true persisted_names
+    in
+    let names, total, truncated, window =
+      match request.named, observer_instance with
+      | Some _, (Some _ | None) -> all_names, List.length all_names, false, None
+      | None, Some _ ->
+          let page = Keeper_roster_page.select ~offset ~limit:request.limit all_names in
+          page.names, page.total, page.truncated, page.window
+      | None, None ->
+          let names, total, truncated = first_names ~limit:request.limit all_names in
+          names, total, truncated, None
+    in
+    Keeper_roster_row.detailed
+      { body = whole_rows ~config ~declarations names
+      ; total; limit = request.limit; truncated; window; name = request.named
+      }
+  in
+  let key = list_cache_key ?observer_instance ~config ~limit:request.limit ~detailed:true () in
+  { page = cached_page detailed_list_cache ~bypassed ~key compute
+  ; portrait = portrait_reader ?candle ~config ()
+  ; cache_bypassed = bypassed
+  }
+
+(* ctx-free body for keeper_dispatch_ref path.  Uses
+   [Workspace.config] only (no Eio fields), letting Keeper_tool_surface register
+   masc_keeper_list with [Keeper_dispatch_ref] at module load. *)
 let keeper_list_body ?observer_instance ?candle ?offset ~(config : Workspace.config) args : tool_result =
-  match keeper_list_page ?observer_instance ?candle ?offset ~config args with
+  let answer =
+    let open Result.Syntax in
+    let* fresh, named = parse_list_flags args in
+    let* persisted_names =
+      Result.map_error (fun detail -> Roster_unavailable detail) (read_census config)
+    in
+    let limit = max 0 (get_int args "limit" 50) in
+    let request = { fresh; named; limit } in
+    (* A list without [detailed] carries one roster row per Keeper. A read
+       that names a Keeper is a read of that one Keeper, so it keeps the
+       whole row whatever [detailed] says. *)
+    match get_bool args "detailed" false, named with
+    | false, None ->
+        let { page; portrait = _; cache_bypassed } =
+          short_page ?observer_instance ?candle ?offset ~config request persisted_names
+        in
+        Ok (Keeper_roster_row.short_page_to_json ~cache_bypassed page)
+    | false, Some named ->
+        let { page; portrait; cache_bypassed } =
+          named_page ?candle ?offset ~config request named persisted_names
+        in
+        Ok (Keeper_roster_row.named_page_to_json ~portrait ~cache_bypassed page)
+    | true, (None | Some _) ->
+        let { page; portrait; cache_bypassed } =
+          detailed_page ?observer_instance ?candle ?offset ~config request persisted_names
+        in
+        Ok (Keeper_roster_row.detailed_page_to_json ~portrait ~cache_bypassed page)
+  in
+  match answer with
+  | Ok data -> tool_result_ok_data data
   | Error (List_rejected detail) ->
       tool_result_error ~class_:Tool_result.Policy_rejection detail
   | Error (Roster_unavailable detail) ->
       tool_result_error ~class_:Tool_result.Runtime_failure detail
-  | Ok { page; portrait; cache_bypassed } ->
-      tool_result_ok_data (Keeper_roster_row.page_to_json ~portrait ~cache_bypassed page)
 
-let observer_page ?candle ?offset ~instance ~config args =
-  keeper_list_page ~observer_instance:instance ?candle ?offset ~config args
+let observer_detailed_page ?candle ?offset ~instance ~config request =
+  Result.map
+    (detailed_page ~observer_instance:instance ?candle ?offset ~config request)
+    (read_census config)
 
 let observer_list ?candle ?offset ~instance ~config args =
   keeper_list_body ~observer_instance:instance ?candle ?offset ~config args

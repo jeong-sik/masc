@@ -4,6 +4,38 @@
     Every row names its Keeper: a runtime row by the name it was listed under,
     a declaration by the name it declares. *)
 
+(** A float that is neither infinite nor NaN. Every float a row carries is
+    one, read once when the row is built, so no writer of a row can send
+    [Infinity] or [NaN]. *)
+module Finite : sig
+  type t = private float
+
+  val of_float : float -> t option
+  (** [None] for an infinite or NaN value. *)
+end
+
+(** [runtime_path_rest]: whether the Keeper's next dispatch waits on a
+    resting runtime path. [release_at] is [None] only when the walk's release
+    time was not a finite number. *)
+type path_rest =
+  | Path_serving of { runtime_id : string }
+  | Path_resting of {
+      runtime_id : string;
+      release_at : Finite.t option;
+      release_basis : Keeper_turn_driver.release_basis;
+    }
+
+val path_rest_of_walk : Keeper_turn_driver.walk_rest -> path_rest
+
+(** A Keeper's turn pulse. A pulse whose [known_since] is not finite is not
+    a reading, and the row carries no pulse. *)
+type turn_pulse = {
+  known_since : Finite.t;
+  slots : Keeper_turn_pulse.slot list;
+}
+
+val turn_pulse_of_pulse : Keeper_turn_pulse.pulse -> turn_pulse option
+
 (** A short roster row: which Keepers exist and whether each can take work.
     A Running, healthy Keeper whose every path rests cannot dispatch until a
     path releases, and only [path_rest] says so. *)
@@ -13,12 +45,12 @@ type short = {
   phase : string;
   health : string;
   paused : bool;
-  path_rest : Keeper_turn_driver.walk_rest;
+  path_rest : path_rest;
 }
 
 type last_failure = {
   cause : string;
-  at_unix : float option;
+  at_unix : Finite.t option;
 }
 
 (** The run of failed turns behind a failing row. [since] is [None] when the
@@ -26,7 +58,7 @@ type last_failure = {
     count and not the start. *)
 type failure_streak = {
   count : int;
-  since : float option;
+  since : Finite.t option;
 }
 
 (** Everything a Keeper pane shows for a Keeper whose metadata was read. *)
@@ -49,14 +81,14 @@ type ready = {
   attention : Keeper_status_bridge_blocker.attention;
   runtime_lane : Keeper_execution_receipt.runtime_lane_observation option;
       (** [None] when the Keeper has no receipt. *)
-  path_rest : Keeper_turn_driver.walk_rest;
+  path_rest : path_rest;
   disposition :
     (Keeper_execution_receipt.operator_disposition_kind
     * Keeper_execution_receipt.operator_disposition_reason)
     option;
-  failing_since : float option;
+  failing_since : Finite.t option;
   turn_failure_streak : failure_streak option;
-  recent_turns : Keeper_turn_pulse.pulse option;
+  recent_turns : turn_pulse option;
   keepalive_running : bool;
   context : Keeper_context_observation_projection.reading;
 }
@@ -92,16 +124,22 @@ type short_row =
   | Short_ready of short
   | Short_unreadable of unreadable
 
-(** The three answer shapes. A list without [detailed] answers short rows; a
-    list without [detailed] that names a Keeper answers that Keeper's whole
-    row beside the listed names; a detailed list answers whole rows. *)
-type body =
-  | Short_roster of { names : string list; rows : short_row list }
-  | Named_detail of { names : string list; rows : row list }
-  | Detailed of row list
+(** The three answer shapes are three page types. A list without [detailed]
+    answers a [short_body page]; a list without [detailed] that names a
+    Keeper answers a [named_body page], that Keeper's whole row beside the
+    listed names; a detailed list answers a [row list page]. *)
+type short_body = {
+  names : string list;
+  short_rows : short_row list;
+}
 
-type page = {
-  body : body;
+type named_body = {
+  listed : string list;
+  rows : row list;
+}
+
+type 'body page = {
+  body : 'body;
   total : int;  (** Names before [limit] applied. *)
   limit : int;
   truncated : bool;
@@ -122,18 +160,32 @@ val unreadable_terminal_reason : string
 val unreadable_severity : string
 val unreadable_next_action : string
 
+val path_rest_to_json : path_rest -> Yojson.Safe.t
+
 val walk_rest_to_json : Keeper_turn_driver.walk_rest -> Yojson.Safe.t
-(** A row's [runtime_path_rest]. *)
+(** {!path_rest_to_json} of {!path_rest_of_walk}. *)
 
 val short_to_json : short -> Yojson.Safe.t
 val row_to_json : row -> Yojson.Safe.t
 val short_row_to_json : short_row -> Yojson.Safe.t
 
-val page_to_json :
-  portrait:(string -> Keeper_portrait_equipment.reading) ->
-  cache_bypassed:bool ->
-  page ->
-  Yojson.Safe.t
-(** The [masc_keeper_list] payload. Whole rows lead with [portrait] of their
+(** The [masc_keeper_list] payloads. Whole rows lead with [portrait] of their
     Keeper; short rows never ask for one. [projection_cache_bypassed] leads
     when [cache_bypassed]. *)
+
+val short_page_to_json : cache_bypassed:bool -> short_body page -> Yojson.Safe.t
+
+val named_page_to_json :
+  portrait:(string -> Keeper_portrait_equipment.reading) ->
+  cache_bypassed:bool -> named_body page -> Yojson.Safe.t
+
+(** A detailed page with its rows already written. The list cache keeps this,
+    so a cache hit writes no row again; only the response's portraits are new. *)
+type detailed
+
+val detailed : row list page -> detailed
+val page_of_detailed : detailed -> row list page
+
+val detailed_page_to_json :
+  portrait:(string -> Keeper_portrait_equipment.reading) ->
+  cache_bypassed:bool -> detailed -> Yojson.Safe.t

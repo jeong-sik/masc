@@ -13,7 +13,8 @@
    - GraphQL [keepers], every field of the page and the three row types.
 
    A second case reads stored metadata whose [name] is not the listed name,
-   another Keeper's or empty, on the same three surfaces.
+   another Keeper's or empty, on the same three surfaces. A third reads
+   readings that are not finite numbers.
 
    The clock is the global Eio clock [Time_compat] reads, set to a mock clock
    at [fixed_now]. The workspace directory and the observer instance differ
@@ -526,9 +527,97 @@ let test_stored_name_differs () =
   check int "only alpha answers under alpha" 1
     (List.length (List.filter (fun m -> Yojson.Safe.Util.member "name" m = `String "alpha") members))
 
+(* --- Readings that are not finite numbers ------------------------------ *)
+
+let contains ~sub text =
+  let n = String.length sub in
+  let rec go i = i + n <= String.length text && (String.sub text i n = sub || go (i + 1)) in
+  go 0
+
+(* A path whose release time is not finite still rests; the row says it
+   does not know when it releases. *)
+let test_infinite_release_time () =
+  let rest =
+    Keeper_roster_row.walk_rest_to_json
+      (Keeper_turn_driver.Walk_waits_until
+         { release_at = Float.infinity
+         ; release_basis = Keeper_turn_driver.Bounded_by_masc
+         ; resting_runtime_id = "test_provider.test_model"
+         })
+  in
+  let open Yojson.Safe.Util in
+  check string "still resting" Keeper_turn_driver.walk_rest_resting_wire
+    (rest |> member "status" |> to_string);
+  check bool "release time unknown" true (member "release_at" rest = `Null)
+
+(* [beta]'s pulse knows turns since NaN. Before typed rows REST and MCP wrote
+   ["known_since":NaN], which no JSON parser reads, and GraphQL answered
+   [recentTurns: null]. Every surface now answers the pulse as absent. *)
+let test_non_finite_pulse () =
+  let seed ~base_path:_ ~(config : Workspace.config) =
+    Keeper_turn_pulse.record ~base_path:config.base_path ~keeper_name:"beta" ~at:Float.nan
+      ~cause:Keeper_turn_pulse.Chat Keeper_turn_pulse.Turn_ok
+  in
+  with_workspace ~seed @@ fun ~env ~sw ~config ~fx ~instance ~router ->
+  let check_text surface text =
+    List.iter (fun token ->
+      check bool (Printf.sprintf "%s writes no %s" surface token) false (contains ~sub:token text))
+      [ "NaN"; "Infinity" ];
+    let beta = row_named (assoc_list "keepers" (Yojson.Safe.from_string text)) "beta" in
+    check bool (surface ^ " beta has no pulse") true
+      (Yojson.Safe.Util.member "recent_turns" beta = `Null)
+  in
+  let reply =
+    request ~router ~headers:(Masc_test_rbac_fixture.admin_headers fx)
+      "/api/v1/gate/keepers?detailed=true&fresh=true"
+  in
+  check int "REST status" 200 reply.status;
+  check_text "REST" reply.body;
+  let ctx : _ Keeper_tool_surface.context =
+    { config
+    ; agent_name = "roster-wire-test"
+    ; sw
+    ; clock = Eio.Stdenv.clock env
+    ; proc_mgr = None
+    ; net = None
+    ; publication_recovery_provider =
+        Masc_test_deps.non_runtime_publication_recovery_provider
+    }
+  in
+  (match Keeper_tool_surface.dispatch ctx ~name:"masc_keeper_list"
+           ~args:(`Assoc [ "detailed", `Bool true; "fresh", `Bool true ]) with
+   | Some result when Tool_result.is_success result -> check_text "MCP" (Tool_result.message result)
+   | Some result -> failf "masc_keeper_list failed: %s" (Tool_result.message result)
+   | None -> fail "masc_keeper_list is not a Keeper tool");
+  let authz_state =
+    match Authz_zone.read fx.zone with
+    | Ok snapshot -> (snapshot :> Authz_zone.snapshot).Authz_zone.state
+    | Error _ -> fail "Authz_zone.read failed"
+  in
+  let resp =
+    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~authz_state ~observer_instance_id:instance ~allow_mutations:false
+      ~query:{|{ keepers(fresh: true) { keepers { __typename
+        ... on KeeperRosterReady { name recentTurns { knownSince } } } } }|}
+      ()
+  in
+  (match resp.status with
+   | `OK -> ()
+   | `Bad_request -> failf "graphql keepers answered 400: %s" resp.body);
+  let members =
+    Yojson.Safe.Util.(Yojson.Safe.from_string resp.body |> member "data" |> member "keepers")
+    |> assoc_list "keepers"
+  in
+  check bool "GraphQL beta has no pulse" true
+    (Yojson.Safe.Util.member "recentTurns" (row_named members "beta") = `Null)
+
 let () =
   run "keeper_roster_wire"
     [ "wire", [ test_case "REST, MCP and GraphQL roster bytes" `Quick test_wire_bytes ]
     ; "stored name",
       [ test_case "metadata naming another Keeper is an error row everywhere" `Quick
-          test_stored_name_differs ] ]
+          test_stored_name_differs ]
+    ; "finite readings",
+      [ test_case "a rest with an infinite release has no release time" `Quick
+          test_infinite_release_time
+      ; test_case "a pulse known since NaN is absent everywhere" `Quick test_non_finite_pulse ] ]

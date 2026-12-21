@@ -286,6 +286,7 @@ type auth_test_ok = {
 }
 
 val auth_test :
+  ?wait:rate_limit_wait ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -408,6 +409,7 @@ type bots_info_ok = {
 }
 
 val bots_info :
+  ?wait:rate_limit_wait ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->

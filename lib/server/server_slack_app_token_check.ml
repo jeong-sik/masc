@@ -7,22 +7,32 @@ type failure =
   | No_answer of { token : token; error : Slack_app.slack_call_error }
 
 type slack =
-  { ask_bot : bot_token:string -> (unit, Slack_app.slack_call_error) result
-  ; ask_app : app_token:string -> (unit, Slack_app.slack_call_error) result
+  { ask_bot : bot_token:string -> (Server_slack_open_call.checked_bot, Slack_app.slack_call_error) result
+  ; ask_app : app_token:string -> (string, Slack_app.slack_call_error) result
   }
 
+type checked =
+  { keeper_name : string
+  ; tokens : Server_slack_keeper_apps.tokens
+  ; bot : Server_slack_open_call.checked_bot
+  ; opening : Slack_socket_client.opening
+  }
+(** One assignment to save and start. Do not serialize this record.
+    Only the two supplied tokens belong in the existing private app file. *)
+
+type refusal =
+  | Token of failure
+  | Already_assigned of string
+
 let slack_api ~clock =
+  let once result = Result.map_error Slack_app.call_error_of_rest result in
   { ask_bot =
       (fun ~bot_token ->
-        match Slack_rest_client.auth_test ~clock ~token:bot_token () with
-        | Ok (_ : Slack_rest_client.auth_test_ok) -> Ok ()
-        | Error error -> Error (Slack_app.call_error_of_rest error))
-  ; ask_app =
-      (fun ~app_token ->
-        (* The URL is not used: it expires unopened. *)
-        match Slack_socket_client.fetch_wss_url ~clock ~app_token () with
-        | Ok (_ : string) -> Ok ()
-        | Error error -> Error error)
+        Server_slack_open_call.identify ~on_scopes:ignore
+          ~auth_test:(fun () -> once (Slack_rest_client.auth_test ~wait:Return_at_once ~clock ~token:bot_token ()))
+          ~bots_info:(fun ~bot_id ->
+            once (Slack_rest_client.bots_info ~wait:Return_at_once ~clock ~token:bot_token ~bot_id ())))
+  ; ask_app = (fun ~app_token -> Slack_socket_client.fetch_wss_url ~clock ~app_token ())
   }
 ;;
 
@@ -39,13 +49,21 @@ let failure_of ~token (error : Slack_app.slack_call_error) =
     No_answer { token; error }
 ;;
 
-let check slack ~app_token ~bot_token =
-  match slack.ask_bot ~bot_token with
-  | Error error -> Error (failure_of ~token:Bot_token error)
-  | Ok () ->
-    (match slack.ask_app ~app_token with
-     | Error error -> Error (failure_of ~token:App_token error)
-     | Ok () -> Ok ())
+let check slack ~keeper_name (tokens : Server_slack_keeper_apps.tokens) =
+  let ( let* ) = Result.bind in
+  let of_call token result =
+    Result.map_error (fun error -> Token (failure_of ~token error)) result
+  in
+  let* bot = of_call Bot_token (slack.ask_bot ~bot_token:tokens.bot_token) in
+  let available () =
+    match Slack_apps.app_claimant ~except_keeper:keeper_name ~app_id:bot.identity.bot_app_id with
+    | None -> Ok ()
+    | Some other -> Error (Already_assigned other)
+  in
+  let* () = available () in
+  let* url = of_call App_token (slack.ask_app ~app_token:tokens.app_token) in
+  let* () = available () in
+  Ok { keeper_name; tokens; bot; opening = Slack_socket_client.opening url }
 ;;
 
 let token_wire = function

@@ -1,0 +1,71 @@
+(** Relay global ids of the object types that implement [Node].
+
+    A global id is the padded standard-alphabet Base64 text of
+    ["<TypeName>:<field>"]. [<TypeName>] is the GraphQL type name of the object
+    [node(id:)] returns for the id. [<field>] is that object's domain id,
+    written as it is. *)
+
+(** The object types that implement [Node]: {!node_ref} without its value.
+    Tests walk every Node type with it, and {!type_name} names each one. *)
+type node_type =
+  | Goal_node
+  | Mcp_client_node
+  | Task_node
+  | Verification_run_node
+  | Keeper_group_node
+  | Goal_verification_review_run_node
+  | Keeper_tool_approval_node
+  | Wiki_page_node
+[@@deriving enumerate]
+
+val type_name : node_type -> string
+(** The GraphQL type name. It is also the text before the first [':'] inside
+    the type's global ids. *)
+
+(** The group of Keepers one [KeeperGroup] object stands for. *)
+module Keeper_group_ref : sig
+  type t =
+    | Named of string
+        (** The Keepers that declare this group name. The name is not empty;
+            {!decode} gives no [Named ""]. *)
+    | Ungrouped  (** The Keepers that declare no group. *)
+
+  val of_group_name : string option -> t
+  (** [Some name] is [Named name]. [None] is [Ungrouped]. *)
+
+  val to_field : t -> string
+  (** ["named:<name>"] for [Named name], ["ungrouped"] for [Ungrouped]. A
+      [KeeperGroup] serves this text as [groupId] and writes it as the field of
+      its global id. The [named:] tag keeps a group literally named
+      ["ungrouped"] apart from the Keepers that declare no group. *)
+end
+
+(** One object that implements [Node]: its type and its domain id.
+    [node(id:)] matches on this type, so a new constructor needs its refetch
+    branch before it compiles. *)
+type node_ref =
+  | Goal of string
+  | Mcp_client of string
+  | Task of string
+  | Verification_run of string
+  | Keeper_group of Keeper_group_ref.t
+  | Goal_verification_review_run of string
+  | Keeper_tool_approval of string
+  | Wiki_page of string
+
+val type_of_ref : node_ref -> node_type
+
+val encode : node_ref -> string
+(** The object's global id. An empty domain id, or [Named ""], gives an id
+    that {!decode} refuses. *)
+
+val decode : string -> node_ref option
+(** [decode id] is [Some r] only when [encode r] is [id] byte for byte.
+
+    The text decodes as Base64 to ["<TypeName>:<field>"]. [<TypeName>] is the
+    text before the first [':'] and must be one {!type_name} gives. [<field>]
+    is everything after that [':']: it may hold [':'] and ['/'], and nothing in
+    it is unescaped. An empty field is refused. A [KeeperGroup] field is
+    ["ungrouped"] or ["named:<name>"] with a non-empty name; any other field
+    is refused. An id whose Base64 is not the one {!encode} writes, such as
+    unused padding bits that are set, is refused. *)

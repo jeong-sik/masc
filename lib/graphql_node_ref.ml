@@ -1,0 +1,115 @@
+type node_type =
+  | Goal_node
+  | Mcp_client_node
+  | Task_node
+  | Verification_run_node
+  | Keeper_group_node
+  | Goal_verification_review_run_node
+  | Keeper_tool_approval_node
+  | Wiki_page_node
+[@@deriving enumerate]
+
+let type_name = function
+  | Goal_node -> "Goal"
+  | Mcp_client_node -> "McpClient"
+  | Task_node -> "Task"
+  | Verification_run_node -> "VerificationRun"
+  | Keeper_group_node -> "KeeperGroup"
+  | Goal_verification_review_run_node -> "GoalVerificationReviewRun"
+  | Keeper_tool_approval_node -> "KeeperToolApproval"
+  | Wiki_page_node -> "WikiPage"
+
+module Keeper_group_ref = struct
+  type t =
+    | Named of string
+    | Ungrouped
+
+  let named_tag = "named:"
+  let ungrouped_field = "ungrouped"
+
+  let of_group_name = function
+    | Some name -> Named name
+    | None -> Ungrouped
+
+  let to_field = function
+    | Named name -> named_tag ^ name
+    | Ungrouped -> ungrouped_field
+
+  let of_field field =
+    if String.equal field ungrouped_field then Some Ungrouped
+    else if String.starts_with ~prefix:named_tag field then
+      let tag_length = String.length named_tag in
+      match String.sub field tag_length (String.length field - tag_length) with
+      | "" -> None
+      | name -> Some (Named name)
+    else None
+end
+
+type node_ref =
+  | Goal of string
+  | Mcp_client of string
+  | Task of string
+  | Verification_run of string
+  | Keeper_group of Keeper_group_ref.t
+  | Goal_verification_review_run of string
+  | Keeper_tool_approval of string
+  | Wiki_page of string
+
+let type_of_ref = function
+  | Goal _ -> Goal_node
+  | Mcp_client _ -> Mcp_client_node
+  | Task _ -> Task_node
+  | Verification_run _ -> Verification_run_node
+  | Keeper_group _ -> Keeper_group_node
+  | Goal_verification_review_run _ -> Goal_verification_review_run_node
+  | Keeper_tool_approval _ -> Keeper_tool_approval_node
+  | Wiki_page _ -> Wiki_page_node
+
+let field_of_ref = function
+  | Goal id
+  | Mcp_client id
+  | Task id
+  | Verification_run id
+  | Goal_verification_review_run id
+  | Keeper_tool_approval id
+  | Wiki_page id -> id
+  | Keeper_group group -> Keeper_group_ref.to_field group
+
+let separator = ':'
+
+let encode node_ref =
+  Base64.encode_string
+    (type_name (type_of_ref node_ref)
+     ^ String.make 1 separator
+     ^ field_of_ref node_ref)
+
+let ref_of_field node_type field =
+  match node_type with
+  | Goal_node -> Some (Goal field)
+  | Mcp_client_node -> Some (Mcp_client field)
+  | Task_node -> Some (Task field)
+  | Verification_run_node -> Some (Verification_run field)
+  | Keeper_group_node ->
+      Option.map (fun group -> Keeper_group group)
+        (Keeper_group_ref.of_field field)
+  | Goal_verification_review_run_node ->
+      Some (Goal_verification_review_run field)
+  | Keeper_tool_approval_node -> Some (Keeper_tool_approval field)
+  | Wiki_page_node -> Some (Wiki_page field)
+
+let node_type_of_name name =
+  List.find_opt
+    (fun node_type -> String.equal (type_name node_type) name)
+    all_of_node_type
+
+let decode id =
+  let ( let* ) = Option.bind in
+  let* text = Result.to_option (Base64.decode id) in
+  let* at = String.index_opt text separator in
+  let* node_type = node_type_of_name (String.sub text 0 at) in
+  let* node_ref =
+    match String.sub text (at + 1) (String.length text - at - 1) with
+    | "" -> None
+    | field -> ref_of_field node_type field
+  in
+  if String.equal (encode node_ref) id then Some node_ref else None

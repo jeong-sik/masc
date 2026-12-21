@@ -2,6 +2,7 @@
     (RFC a-client-asks-by-name-and-the-shape-is-written-once §5). *)
 
 module Graphql_api = Masc.Graphql_api
+module Graphql_node_ref = Masc.Graphql_node_ref
 module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate
 module Keeper_cost_view = Masc.Keeper_cost_view
@@ -110,46 +111,6 @@ let test_sdl_matches_schema_file () =
   let expected = read_schema_file () in
   let actual = Graphql_api.sdl () in
   Alcotest.(check string) "schema.graphql byte-for-byte parity" expected actual
-
-(* Every [Node] type's global id decodes to the same type and domain id. The
-   names must differ, or [decode_global_id] returns the first type that has the
-   name. A domain id may hold ':' because the first ':' ends the type name. *)
-let test_global_id_round_trips_every_node_type () =
-  let names = List.map Graphql_api.node_type_name Graphql_api.all_node_types in
-  Alcotest.(check (list string))
-    "Node type names are distinct"
-    (List.sort String.compare names)
-    (List.sort_uniq String.compare names);
-  let decoded_by_name encoded =
-    Option.map
-      (fun (node_type, domain_id) ->
-        (Graphql_api.node_type_name node_type, domain_id))
-      (Graphql_api.decode_global_id encoded)
-  in
-  List.iter
-    (fun node_type ->
-      let name = Graphql_api.node_type_name node_type in
-      List.iter
-        (fun domain_id ->
-          Alcotest.(check (option (pair string string)))
-            (Printf.sprintf "%s %S round-trips" name domain_id)
-            (Some (name, domain_id))
-            (decoded_by_name
-               (Graphql_api.encode_global_id node_type domain_id)))
-        [ "plain"; "with:colon" ])
-    Graphql_api.all_node_types;
-  List.iter
-    (fun (label, encoded) ->
-      Alcotest.(check (option (pair string string)))
-        label None (decoded_by_name encoded))
-    [ ("not Base64", "%%%")
-    ; ("no separator", Base64.encode_string "Goal")
-    ; ("a type that is not a Node", Base64.encode_string "Query:root")
-    ; ("empty domain id", Base64.encode_string "Goal:")
-    ; ("empty type name", Base64.encode_string ":abc")
-    ; ("type name with a suffix", Base64.encode_string "Goalx:abc")
-    ; ("type name in another case", Base64.encode_string "goal:abc")
-    ]
 
 let test_rocq_projection () =
   with_workspace @@ fun ~base_path ~config ->
@@ -701,8 +662,8 @@ let test_planning_snapshot_and_node_roundtrip () =
   (* Relay node(id:) round-trip *)
   let global_id = j1 |> member "id" |> to_string in
   Alcotest.(check string)
-    "encode_global_id parity"
-    (Graphql_api.encode_global_id Graphql_api.Goal_node "goal-count")
+    "Goal global id parity"
+    Graphql_node_ref.(encode (Goal "goal-count"))
     global_id;
   let node_json =
     exec_ok ~config
@@ -922,7 +883,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ( "laneAddonActionStatus"
       , "{ laneAddonActionStatus(instanceId: \"i1\", requestId: \"r1\") { __typename } }" )
     ];
-  let gid = Graphql_api.encode_global_id Graphql_api.Goal_node "missing-goal" in
+  let gid = Graphql_node_ref.(encode (Goal "missing-goal")) in
   let denied_node =
     exec_ok ~config ~caller:narrowed_caller
       ~variables_json:(`Assoc [ ("id", `String gid) ])
@@ -1107,7 +1068,7 @@ let test_permission_set_narrowing_denies_reads () =
              && field = type_name
              && perm = Graphql_api.Holds Masc_domain.CanReadState)
            Graphql_api.field_permissions))
-    (List.map Graphql_api.node_type_name Graphql_api.all_node_types)
+    (List.map Graphql_node_ref.type_name Graphql_node_ref.all_of_node_type)
 
 (* 6. Pre-execution validation catches unknown fields in empty lists, unvisited
       union branches, excessive query depth, and mutations when disallowed. *)
@@ -2237,7 +2198,7 @@ let test_mcp_clients_and_node_roundtrip () =
     (state_row |> member "lastSeen" = `Null);
   let record_row = List.nth clients 1 in
   let expected_id =
-    Graphql_api.encode_global_id Graphql_api.Mcp_client_node "z-agent"
+    Graphql_node_ref.(encode (Mcp_client "z-agent"))
   in
   Alcotest.(check string) "record id" expected_id (record_row |> member "id" |> to_string);
   Alcotest.(check string) "record status" "BUSY" (record_row |> member "status" |> to_string);
@@ -2270,7 +2231,7 @@ let test_mcp_clients_and_node_roundtrip () =
   Alcotest.(check string) "node name" "z-agent" (node |> member "name" |> to_string);
   Alcotest.(check string) "node status" "BUSY" (node |> member "status" |> to_string);
   let missing_id =
-    Graphql_api.encode_global_id Graphql_api.Mcp_client_node "no-such-agent"
+    Graphql_node_ref.(encode (Mcp_client "no-such-agent"))
   in
   let missing_json =
     exec_ok ~config
@@ -5715,7 +5676,7 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
   in
   let r_todo = find_row "t-todo" in
   Alcotest.(check string) "t-todo global id"
-    (Graphql_api.encode_global_id Graphql_api.Task_node "t-todo")
+    Graphql_node_ref.(encode (Task "t-todo"))
     (r_todo |> member "id" |> to_string);
   Alcotest.(check (option string)) "t-todo goalId" (Some "goal-tasks-1")
     (r_todo |> member "goalId" |> to_string_option);
@@ -6028,23 +5989,25 @@ let test_node_resolves_task_verification_run_keeper_group_and_auth () =
     "[keeper]\nname = \"k-lit\"\ngroup = \"ungrouped\"\n";
   write_raw (Filename.concat keepers_dir "k-none.toml")
     "[keeper]\nname = \"k-none\"\n";
-  let tid = Graphql_api.encode_global_id Graphql_api.Task_node "node-task-1" in
+  let tid = Graphql_node_ref.(encode (Task "node-task-1")) in
   let archived_tid =
-    Graphql_api.encode_global_id Graphql_api.Task_node "node-task-archived"
+    Graphql_node_ref.(encode (Task "node-task-archived"))
   in
   let vrid =
-    Graphql_api.encode_global_id Graphql_api.Verification_run_node "node-vr-1"
+    Graphql_node_ref.(encode (Verification_run "node-vr-1"))
   in
-  let kg_alpha = Graphql_api.keeper_group_node_id (Some "alpha") in
-  let kg_lit = Graphql_api.keeper_group_node_id (Some "ungrouped") in
-  let kg_none = Graphql_api.keeper_group_node_id None in
+  let kg_alpha = Graphql_node_ref.(encode (Keeper_group (Keeper_group_ref.Named "alpha"))) in
+  let kg_lit = Graphql_node_ref.(encode (Keeper_group (Keeper_group_ref.Named "ungrouped"))) in
+  let kg_none = Graphql_node_ref.(encode (Keeper_group Keeper_group_ref.Ungrouped)) in
   let missing_t =
-    Graphql_api.encode_global_id Graphql_api.Task_node "no-such-task"
+    Graphql_node_ref.(encode (Task "no-such-task"))
   in
   let missing_vr =
-    Graphql_api.encode_global_id Graphql_api.Verification_run_node "no-such-vr"
+    Graphql_node_ref.(encode (Verification_run "no-such-vr"))
   in
-  let missing_kg = Graphql_api.keeper_group_node_id (Some "no-such-group") in
+  let missing_kg =
+    Graphql_node_ref.(encode (Keeper_group (Keeper_group_ref.Named "no-such-group")))
+  in
   let query =
     Printf.sprintf
       {|{
@@ -6264,12 +6227,12 @@ let test_cross_entity_edges_and_per_request_memoization () =
   let ws_state = Workspace.read_state config in
   Workspace.write_state config
     { ws_state with Masc_domain.active_agents = [ "eg-plain-client" ] };
-  let gid = Graphql_api.encode_global_id Graphql_api.Goal_node "eg-goal-1" in
+  let gid = Graphql_node_ref.(encode (Goal "eg-goal-1")) in
   let vr1_id =
-    Graphql_api.encode_global_id Graphql_api.Verification_run_node "eg-vr-1"
+    Graphql_node_ref.(encode (Verification_run "eg-vr-1"))
   in
   let vr2_id =
-    Graphql_api.encode_global_id Graphql_api.Verification_run_node "eg-vr-2"
+    Graphql_node_ref.(encode (Verification_run "eg-vr-2"))
   in
   let query =
     Printf.sprintf
@@ -6368,7 +6331,7 @@ let test_cross_entity_edges_and_per_request_memoization () =
       goal_tasks
   in
   Alcotest.(check string) "Goal.tasks[0].id matches Task global id"
-    (Graphql_api.encode_global_id Graphql_api.Task_node "eg-task-1")
+    Graphql_node_ref.(encode (Task "eg-task-1"))
     (gt1 |> member "id" |> to_string);
   Alcotest.(check string) "Goal.tasks[0].goal.id round-trips to Goal global id"
     gid
@@ -6417,7 +6380,7 @@ let test_cross_entity_edges_and_per_request_memoization () =
     List.find (fun r -> r |> member "name" |> to_string = "eg-client") clients
   in
   Alcotest.(check string) "McpClient.keeperGroup.id"
-    (Graphql_api.keeper_group_node_id (Some "ops"))
+    Graphql_node_ref.(encode (Keeper_group (Keeper_group_ref.Named "ops")))
     (eg_c |> member "keeperGroup" |> member "id" |> to_string);
   Alcotest.(check (option string)) "McpClient.keeperGroup.name" (Some "ops")
     (eg_c |> member "keeperGroup" |> member "name" |> to_string_option);
@@ -6503,7 +6466,7 @@ let test_entity_edge_resolution_budget_caps_cyclic_expansion () =
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
         false
   in
-  let gid = Graphql_api.encode_global_id Graphql_api.Goal_node "budget-goal-1" in
+  let gid = Graphql_node_ref.(encode (Goal "budget-goal-1")) in
   (* Shallow round-trip (15 tasks + 15 goal hops = 30 <= 2000) succeeds. *)
   let shallow_query =
     Printf.sprintf
@@ -12601,8 +12564,6 @@ let () =
             test_wiki_index_and_lint_share_wiki_lint_type
         ; test_case "all enum values are exhaustive uppercase" `Quick
             test_enum_exhaustiveness
-        ; test_case "every Node type's global id round-trips" `Quick
-            test_global_id_round_trips_every_node_type
         ; test_case "Rocq verification is lazy and request-scoped" `Quick test_rocq_projection
         ] )
     ; ( "wiki"

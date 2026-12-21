@@ -452,3 +452,142 @@ let record_part prior part =
         | Uncertain -> Reply_failed Possibly_visible
         | Committed -> Reply_failed Possibly_visible)
      | Possibly_visible -> Reply_failed Possibly_visible)
+
+type component_slot =
+| At_root
+| In_container
+| In_fold
+| In_section
+| As_accessory
+| In_row
+| In_menu
+
+type component_kind =
+| Action_row
+| Section_layout
+| Text_display
+| Thumbnail
+| Media_gallery
+| File_display
+| Separator
+| Container
+| Collapsible
+| Overflow
+| Link_button
+| Link_item
+| Callback
+| Unsupported
+
+(** val can_place : component_slot -> component_kind -> bool **)
+
+let can_place slot = function
+| Action_row ->
+  (match slot with
+   | At_root -> true
+   | In_container -> true
+   | In_fold -> true
+   | In_section -> false
+   | As_accessory -> false
+   | In_row -> false
+   | In_menu -> false)
+| Section_layout ->
+  (match slot with
+   | At_root -> true
+   | In_container -> true
+   | In_fold -> true
+   | In_section -> false
+   | As_accessory -> false
+   | In_row -> false
+   | In_menu -> false)
+| Text_display ->
+  (match slot with
+   | At_root -> true
+   | In_container -> true
+   | In_fold -> true
+   | In_section -> true
+   | As_accessory -> false
+   | In_row -> false
+   | In_menu -> false)
+| Thumbnail ->
+  (match slot with
+   | At_root -> false
+   | In_container -> false
+   | In_fold -> false
+   | In_section -> false
+   | As_accessory -> true
+   | In_row -> false
+   | In_menu -> false)
+| Media_gallery ->
+  (match slot with
+   | At_root -> true
+   | In_container -> true
+   | In_fold -> true
+   | In_section -> false
+   | As_accessory -> false
+   | In_row -> false
+   | In_menu -> false)
+| File_display ->
+  (match slot with
+   | At_root -> true
+   | In_container -> true
+   | In_fold -> true
+   | In_section -> false
+   | As_accessory -> false
+   | In_row -> false
+   | In_menu -> false)
+| Separator ->
+  (match slot with
+   | At_root -> true
+   | In_container -> true
+   | In_fold -> true
+   | In_section -> false
+   | As_accessory -> false
+   | In_row -> false
+   | In_menu -> false)
+| Container ->
+  (match slot with
+   | At_root -> true
+   | In_container -> false
+   | In_fold -> false
+   | In_section -> false
+   | As_accessory -> false
+   | In_row -> false
+   | In_menu -> false)
+| Collapsible ->
+  (match slot with
+   | At_root -> true
+   | In_container -> true
+   | In_fold -> false
+   | In_section -> false
+   | As_accessory -> false
+   | In_row -> false
+   | In_menu -> false)
+| Overflow ->
+  (match slot with
+   | At_root -> false
+   | In_container -> false
+   | In_fold -> false
+   | In_section -> false
+   | As_accessory -> true
+   | In_row -> true
+   | In_menu -> false)
+| Link_button ->
+  (match slot with
+   | At_root -> false
+   | In_container -> false
+   | In_fold -> false
+   | In_section -> false
+   | As_accessory -> true
+   | In_row -> true
+   | In_menu -> false)
+| Link_item ->
+  (match slot with
+   | At_root -> false
+   | In_container -> false
+   | In_fold -> false
+   | In_section -> false
+   | As_accessory -> false
+   | In_row -> false
+   | In_menu -> true)
+| Callback -> false
+| Unsupported -> false

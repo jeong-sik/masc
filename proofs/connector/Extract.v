@@ -3,4 +3,4 @@ From MascConnector Require Import ConnectorLaws.
 Unset Extraction Optimize.
 Extraction Language OCaml.
 Set Extraction Output Directory ".".
-Extraction "connector_laws.ml" settle_hello register select_login may_exchange invitation_scope same_installation guest_permitted code_step route_for admit_control stop_target resume_guest draw answer pace retire notice combine_effect all_issues show_approval permit_delivery failure_after reply_plan retire_settlement record_part.
+Extraction "connector_laws.ml" settle_hello register select_login may_exchange invitation_scope same_installation guest_permitted code_step route_for admit_control stop_target resume_guest draw answer pace retire notice combine_effect all_issues show_approval permit_delivery failure_after reply_plan retire_settlement record_part can_place.

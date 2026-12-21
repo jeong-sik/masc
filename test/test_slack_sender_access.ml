@@ -750,11 +750,12 @@ let the_principal_decides_who_stands_where () =
 ;;
 
 (* Guest admission describes who may talk to this Keeper. A rule reads
-   the standing of the recorded writer, which still consults the live link.
+   the current standing of the recorded writer. An active code grant
+   makes even a linked colleague a guest of this Keeper.
    Exercise the extracted decision under the guest speaker premise used by
    Composition.Guest. This does not enable approval enforcement on a lane. *)
 let guest_rules_read_the_recorded_writers_standing () =
-  let exercise user ~linked ~standing =
+  let exercise user ~linked ~after_revocation =
     with_installation (fun t ->
       grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject user);
       let facts =
@@ -764,9 +765,13 @@ let guest_rules_read_the_recorded_writers_standing () =
       let fact team user = W.account_fact facts ~team ~user in
       let equal = Authz_types.User_id.equal in
       let resumed = L.principal_of (L.Resumed (L.principal_of L.Unverified_channel_person)) in
-      (match decide t ~keeper:operator_keeper user with
-       | A.Guest guest -> check bool "guest link at admission" linked guest.linked
-       | other -> failf "expected guest admission, got %s" (code other));
+      let grant_id =
+        match decide t ~keeper:operator_keeper user with
+        | A.Guest guest ->
+          check bool "guest link at admission" linked guest.linked;
+          guest.grant
+        | other -> failf "expected guest admission, got %s" (code other)
+      in
       let session_dir = Filename.concat t.base_path user in
       let who = W.slack_writer ~team_id:(Some team) ~user_id:(Some user) ~bot_id:None in
       let decision rules action =
@@ -784,16 +789,27 @@ let guest_rules_read_the_recorded_writers_standing () =
       check bool "answering here is not outward" true
         (decision L.Rules_unread L.Answers_here = L.Run);
       check bool "standing seen by the reader" true
-        (W.writer facts resumed who = W.Standing standing);
+        (W.writer facts resumed who = W.Standing L.Guest);
       let rules writer =
         L.Rules_read
           [{rule_keeper = operator_keeper; rule_writers = [writer]; rule_ask = [L.Hands_off]}]
       in
-      asks "guest row" (not linked) (rules L.Guest);
-      asks "linked row" linked (rules L.Linked_person))
+      asks "guest row" true (rules L.Guest);
+      asks "link does not override this Keeper's invitation" false (rules L.Linked_person);
+      get (Authz_slack_guest.revoke t.zone ~author:t.admin_user_id grant_id);
+      let current =
+        W.read_facts (Runtime_account_access.Multi_account_zone t.zone) ~keeper:operator_keeper
+      in
+      check bool "after revocation, only the independent personal link remains" true
+        (W.writer current resumed who = W.Standing after_revocation);
+      check bool "no new turn after revocation" false
+        (match decide t ~keeper:operator_keeper user with
+         | A.Linked_and_allowed _ | Guest _ | Test_operator -> true
+         | Not_linked | Linked_not_allowed _ | Guest_refused _
+         | No_access_environment | Zone_uncertain _ -> false))
   in
-  exercise "U0STRANGER" ~linked:false ~standing:L.Guest;
-  exercise "U0MEMBER1" ~linked:true ~standing:L.Linked_person
+  exercise "U0STRANGER" ~linked:false ~after_revocation:L.Stranger;
+  exercise "U0MEMBER1" ~linked:true ~after_revocation:L.Linked_person
 ;;
 
 let names_person facts ~user person =

@@ -1123,19 +1123,7 @@ let step_context_item ~now (m : Model.t) (dir : Keymap.cycle_dir) =
                        || Runtime_store.equal_tools_subview
                             m.runtime.tools_subview
                             Runtime_store.Tools_quality_gate) ->
-                let keeper_names =
-                  match Observed.to_option m.fleet.keepers with
-                  | Some ks ->
-                      List.map
-                        (fun (k : Wire_fleet.keeper_summary) -> k.name)
-                        ks
-                  | None -> []
-                in
-                let runtime, _ =
-                  Runtime_store.step_tools_surface_keeper ~keeper_names
-                    ~delta m.runtime
-                in
-                let next = { m with runtime } in
+                let next = Model.step_tools_surface_keeper ~delta m in
                 (next, View_fetches.fetches_for_current_view next)
             | Nav.Infra when Infra_store.code_review_active m.infra ->
                 let infra = Infra_store.select_review_change ~delta m.infra in

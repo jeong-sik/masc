@@ -446,16 +446,7 @@ let copy_selected ~now (m : Model.t) =
                               ; "p95_ms", latency s.p95_ms ]))
                           (Observed.to_option slot)
                     | Runtime_store.Tools_keeper_skills ->
-                        let keeper_names =
-                          match Observed.to_option m.fleet.keepers with
-                          | Some ks ->
-                              List.map
-                                (fun (k : Wire_fleet.keeper_summary) -> k.name)
-                                ks
-                          | None -> []
-                        in
-                        Runtime_store.selected_tools_surface_keeper
-                          ~keeper_names m.runtime
+                        Model.tools_surface_keeper m
                     | Runtime_store.Tools_quality_gate -> (
                         match Observed.to_option m.runtime.tool_quality with
                         | Some tq ->

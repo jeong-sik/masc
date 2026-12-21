@@ -179,7 +179,7 @@ type t = {
   browser_screenshot : (int * Wire_runtime.browser_screenshot_meta) Observed.t;
   browser_last_receipt : Wire_runtime.browser_op_receipt Observed.t;
   tool_usage : Tool_usage.t;
-  tools_dashboard : Wire_runtime.tools_dashboard_snapshot Observed.t;
+  tools_dashboard : Tool_dashboard.t;
   tool_quality : Wire_runtime.tool_quality_snapshot Observed.t;
   tool_quality_absent : bool;
   gate_tool_events : Wire_work.gate_tool_events_snapshot Observed.t;
@@ -344,7 +344,7 @@ let empty =
     browser_screenshot = Observed.absent;
     browser_last_receipt = Observed.absent;
     tool_usage = Tool_usage.empty;
-    tools_dashboard = Observed.unreported;
+    tools_dashboard = Tool_dashboard.empty;
     tool_quality = Observed.unreported;
     tool_quality_absent = false;
     gate_tool_events = Observed.unreported;
@@ -506,7 +506,7 @@ let step_tools_surface_keeper ~keeper_names ~delta t =
       {
         t with
         tools_surface_keeper_idx;
-        tools_dashboard = Observed.invalidate t.tools_dashboard;
+        tools_dashboard = Tool_dashboard.select ~keeper:name t.tools_dashboard;
         keeper_waiting_inventory =
           Observed.invalidate t.keeper_waiting_inventory;
         scroll_offset = 0;
@@ -773,7 +773,8 @@ let map_tool_usage f t = { t with tool_usage = f t.tool_usage }
 
 let apply_tools_dashboard ~observed_at
     (snap : Wire_runtime.tools_dashboard_snapshot) t =
-  { t with tools_dashboard = Observed.settle (Observed.answer ~observed_at snap) t.tools_dashboard }
+  let tools_dashboard = Tool_dashboard.apply_snapshot ~observed_at snap t.tools_dashboard in
+  { t with tools_dashboard }
 
 let filtered_skill_surfaces t =
   match Observed.to_option t.skills with
@@ -2320,8 +2321,21 @@ let filtered_lanes t =
         || List.exists (fun rid -> contains_ci ~needle:q rid) l.runtime_ids)
       lanes
 
+let tool_entry ~name t =
+  Option.bind (Observed.to_option (Tool_dashboard.catalog t.tools_dashboard)) (fun dashboard ->
+    List.find_opt (fun (entry : Wire_runtime.tool_catalog_entry) -> String.equal entry.name name)
+      dashboard.entries)
+
+let tool_backend ~name t =
+  match tool_entry ~name t with
+  | Some entry -> entry.backend_name
+  | None -> name
+
+let tool_detail ~name t =
+  Tool_usage.detail ~tool:(tool_backend ~name t) t.tool_usage
+
 let filtered_tool_catalog_entries t =
-  let entries = match Observed.to_option t.tools_dashboard with
+  let entries = match Observed.to_option (Tool_dashboard.catalog t.tools_dashboard) with
     | Some dashboard -> dashboard.entries
     | None -> []
   in
@@ -2443,14 +2457,16 @@ let locate_tool ~index groups =
   in
   domain 0 index groups
 
-let tool_catalog_at t index =
+let tool_catalog_after_move t ~delta =
   let entries = filtered_tool_catalog_entries t in
   let count = List.length entries in
   let groups = group_tools entries in
-  let selected = locate_tool ~index:(clamp_index count index) groups in
-  { groups; count; selected }
+  let current = clamp_index count t.tools_catalog_selected_index in
+  let index = clamp_index count (current + delta) in
+  let selected = locate_tool ~index groups in
+  index, { groups; count; selected }
 
-let tool_catalog t = tool_catalog_at t t.tools_catalog_selected_index
+let tool_catalog t = snd (tool_catalog_after_move t ~delta:0)
 
 let selected_tool_catalog_entry t =
   Option.map (fun selected -> selected.entry) (tool_catalog t).selected
@@ -2992,9 +3008,7 @@ let move_selection ?now_unix ?(pane_index = 0) ?viewport_rows ?max_detail_scroll
           in
           { t with scroll_offset }
       | Tools_catalog_tree ->
-          let index = t.tools_catalog_selected_index + delta in
-          let catalog = tool_catalog_at t index in
-          let tools_catalog_selected_index = clamp_index catalog.count index in
+          let tools_catalog_selected_index, catalog = tool_catalog_after_move t ~delta in
           let header_row, vis_row =
             match catalog.selected with
             | Some item -> item.header_row, item.item_row
@@ -3025,23 +3039,11 @@ let move_selection ?now_unix ?(pane_index = 0) ?viewport_rows ?max_detail_scroll
               match max_detail_scroll with
               | Some ms -> max 0 ms
               | None -> (
-                  match Observed.to_option t.tools_dashboard with
-                  | Some
-                      {
-                        effective_keeper_surface =
-                          Some (Wire_runtime.Keeper_surface_available s);
-                        _;
-                      } ->
+                  match Observed.to_option (Tool_dashboard.current_surface t.tools_dashboard) with
+                  | Some (Wire_runtime.Keeper_surface_available s) ->
                       let vis = max 1 (Option.value viewport_rows ~default:10) in
                       max 0 (List.length s.tools + 8 - vis)
-                  | Some
-                      {
-                        effective_keeper_surface =
-                          Some (Wire_runtime.Keeper_surface_unavailable _) | None;
-                        _;
-                      }
-                  | None ->
-                      0)
+                  | Some (Keeper_surface_unavailable _) | None -> 0)
             in
             let scroll_offset =
               Store_scroll.clamp_scroll ~max_scroll (t.scroll_offset + delta)
@@ -3353,7 +3355,7 @@ let mark_stale_all ~now t =
     browser_screenshot = Observed.invalidate t.browser_screenshot;
     browser_last_receipt = Observed.invalidate t.browser_last_receipt;
     tool_usage = Tool_usage.invalidate ~now t.tool_usage;
-    tools_dashboard = Observed.invalidate t.tools_dashboard;
+    tools_dashboard = Tool_dashboard.invalidate ~now t.tools_dashboard;
     tool_quality = Observed.invalidate t.tool_quality;
     tool_quality_absent = false;
     gate_tool_events = Observed.invalidate t.gate_tool_events;

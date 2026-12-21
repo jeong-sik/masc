@@ -383,6 +383,16 @@ let apply_http_reply ~now (m : Model.t) reply =
       |> Update_nav.sync_config_for_keeper_view
       |> Model.sync_effective_scorecard ~now
     in
+    (* A name can leave and rejoin before its previous GET finishes.
+       Forget its outstanding or settled surface even outside Tools. *)
+    let next =
+      match Tool_dashboard.current_surface next.runtime.tools_dashboard with
+      | Observed.Unreported -> next
+      | Value _ | Loading _ | Absent | Failed _ ->
+          let tools_dashboard = Tool_dashboard.select ~keeper:(Model.tools_surface_keeper next)
+              next.runtime.tools_dashboard in
+          {next with runtime = {next.runtime with tools_dashboard}}
+    in
     (* A roster change can mean a finished turn, which leaves the Context
        tab's turn records stale; the drawer opens over any view. *)
     let cmds =
@@ -399,7 +409,7 @@ let apply_http_reply ~now (m : Model.t) reply =
           then View_fetches.sandbox_detail_fetch next
           else []
         in
-        detail @ View_fetches.overlay_fetches next
+        detail @ View_fetches.tools_roster_reads ~before:m next @ View_fetches.overlay_fetches next
     in
     (next, cmds)
   in
@@ -2983,7 +2993,7 @@ let apply_http_reply ~now (m : Model.t) reply =
         ~source:(Health.Source_runtime "exact") ~ko:"교차 검증 레인 조회"
         ~en:"Exact lanes fetch" err
   | Msg.Reply_tool_series { query; started_at; result } ->
-      let inspector = Model.inspected_tool m in
+      let inspector = Model.inspected_tool_backend m in
       let set usage (runtime : Runtime_store.t) = { runtime with tool_usage = usage } in
       (match Tool_usage.receive ~started_at ~observed_at:now ~inspector query result
                m.runtime.tool_usage with
@@ -2994,67 +3004,44 @@ let apply_http_reply ~now (m : Model.t) reply =
              ~fail:(fun { settle_failed_read } -> on_runtime (set (apply settle_failed_read)))
              ~source:(Health.Source_runtime "tools") ~ko:"도구 시계열 조회"
              ~en:"Tool series fetch" error)
-  | Msg.Reply_tools_dashboard { keeper = req_keeper; result = Ok snap } ->
-      if snap.is_warming then
-        ( {
-            m with
-            runtime =
-              {
-                m.runtime with
-                tools_dashboard =
-                  Observed.settle Observed.answer_not_ready
-                    m.runtime.tools_dashboard;
-              };
-          }
-        , [] )
-      else
-      let keeper_names =
-        match Observed.to_option m.fleet.keepers with
-        | Some ks ->
-            List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) ks
-        | None -> []
+  | Msg.Reply_tools_dashboard { keeper; started_at; result } -> (
+      let selected = Model.tools_surface_keeper m in
+      let receive result =
+        Tool_dashboard.receive ~keeper ~selected ~started_at ~observed_at:now
+          result m.runtime.tools_dashboard
       in
-      let expected_keeper =
-        Runtime_store.selected_tools_surface_keeper ~keeper_names m.runtime
-      in
-      let prev_surf =
-        Option.bind
-          (Observed.to_option m.runtime.tools_dashboard)
-          (fun (d : Wire_runtime.tools_dashboard_snapshot) ->
-            d.effective_keeper_surface)
-      in
-      let guarded_snap =
-        match expected_keeper with
-        | Some exp -> (
-            match req_keeper with
-            | Some rk when String.equal rk exp -> (
-                match snap.effective_keeper_surface with
-                | Some
-                    ( Wire_runtime.Keeper_surface_available { keeper_name; _ }
-                    | Wire_runtime.Keeper_surface_unavailable { keeper_name; _ }
-                    ) ->
-                    if String.equal keeper_name exp then snap
-                    else { snap with effective_keeper_surface = prev_surf }
-                | None -> snap)
-            | Some _ | None ->
-                { snap with effective_keeper_surface = prev_surf })
-        | None -> snap
-      in
-      ( {
-          m with
-          runtime =
-            Runtime_store.apply_tools_dashboard ~observed_at:now guarded_snap
-              m.runtime;
-        }
-      , [] )
-  | Msg.Reply_tools_dashboard { keeper = _; result = Error err } ->
-      read_err_reply
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_runtime (fun (x : Runtime_store.t) ->
-               { x with tools_dashboard = settle_failed_read x.tools_dashboard })))
-        ~source:(Health.Source_runtime "tools") ~ko:"도구 대시보드 조회"
-        ~en:"Tools dashboard fetch" err
+      match result with
+      | Error err ->
+        let ko = "도구 대시보드 조회" and en = "Tools dashboard fetch" in
+        let failure = Msg.read_failure ~request:(Say.make ~ko ~en) ~at:now err in
+        let kind = match err with
+          | Msg.Http_error {status = (401 | 403); _} -> `Denied
+          | Transport _ | Decode_error _ | Http_error _ | Workspace_mismatch _ -> `Failure
+        in
+        let tools_dashboard = receive (Error (failure, kind)) in
+        (* An older response can still invalidate the current session. *)
+        let affects_session = match err with
+          | Msg.Workspace_mismatch _ | Http_error {status = (401 | 403); _} -> true
+          | Transport _ | Decode_error _ | Http_error _ -> false
+        in
+        if not affects_session && tools_dashboard == m.runtime.tools_dashboard then m, []
+        else
+          err_reply ~source:(Health.Source_runtime "tools") ~ko ~en
+            ~fail:(on_runtime (fun rt -> {rt with tools_dashboard})) err
+      | Ok snap ->
+        let runtime = {m.runtime with tools_dashboard = receive (Ok snap)} in
+        let next = { m with runtime } in
+        (* The catalog and an exact-name series can arrive in either order.
+           A new binding invalidates the old slot before the new read is reserved. *)
+        let follow =
+          match Model.inspected_tool_backend m, Model.inspected_tool_backend next with
+          | Some before, Some after when not (String.equal before after) ->
+            (match Tool_usage.for_tool runtime.tool_usage after with
+             | Some query -> [Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_tool_series query }]
+             | None -> [])
+          | _ -> []
+        in
+        next, follow)
   | Msg.Reply_skills (Ok snap) ->
       let next =
         {
@@ -4304,13 +4291,7 @@ let apply_http_reply ~now (m : Model.t) reply =
           when Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_tools_usage
                && Runtime_store.equal_tools_subview m.runtime.tools_subview
                     Runtime_store.Tools_quality_gate ->
-            let keeper_names =
-              match Observed.to_option m.fleet.keepers with
-              | Some ks ->
-                  List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) ks
-              | None -> []
-            in
-            Runtime_store.selected_tools_surface_keeper ~keeper_names m.runtime
+            Model.tools_surface_keeper m
         | Nav.Runtime | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Infra -> None
       in
       let runtime =
@@ -4331,13 +4312,7 @@ let apply_http_reply ~now (m : Model.t) reply =
           when Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_tools_usage
                && Runtime_store.equal_tools_subview m.runtime.tools_subview
                     Runtime_store.Tools_quality_gate ->
-            let keeper_names =
-              match Observed.to_option m.fleet.keepers with
-              | Some ks ->
-                  List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) ks
-              | None -> []
-            in
-            Runtime_store.selected_tools_surface_keeper ~keeper_names m.runtime
+            Model.tools_surface_keeper m
         | Nav.Runtime | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Infra -> None
       in
       let is_expected = Option.equal String.equal expected_keeper (Some keeper) in

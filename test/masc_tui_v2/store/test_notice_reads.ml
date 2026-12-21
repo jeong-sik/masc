@@ -1516,6 +1516,123 @@ let test_rocq_unrequested_reply () =
     (match answered.work.verification_rocq with Observed.Unreported -> true | _ -> false)
 ;;
 
+let test_catalog_keeper_race () =
+  let t n = Clock.Mono.after_ms t0 n in
+  let data ?(warming=false) ?surface total_calls : Wire_runtime.tools_dashboard_snapshot =
+    { is_warming = warming; total_calls; distinct_tools_called = 0; registered_count = 0
+    ; entries = []; volume_gc_summary = None; keeper_cleanup_summary = None
+    ; effective_keeper_surface = Option.map (fun keeper_name ->
+        Wire_runtime.Keeper_surface_unavailable { keeper_name; reason = "paused"; detail = "" })
+        surface }
+  in
+  let start = on_workspace Nav.Runtime in
+  let start, _ = receive start (roster_response t0
+      (roster_body ~total:2 [keeper_record "beta" "b"; keeper_record "alpha" "a"])) in
+  let runtime = start.runtime |> Runtime_store.set_tab Nav.Runtime_tools_usage
+                |> Runtime_store.set_tools_subview Runtime_store.Tools_keeper_skills in
+  let dashboard (m : Model.t) = m.runtime.tools_dashboard in
+  let reply ?keeper n result (m : Model.t) =
+    let reply = Msg.Reply_tools_dashboard { keeper; started_at = t n; result } in
+    fst (Update.step ~now:(Clock.Mono.max m.freshness.last_mono (t n)) m
+      (Msg.Http_reply { epoch = m.epoch; reply }))
+  in
+  let get keeper m =
+    View_fetches.fetches_for_current_view m
+    |> get_count (function Cmd.Get_tools_catalog {keeper = Some name} -> String.equal keeper name
+                          | _ -> false)
+  in
+  let surface keeper m = Tool_dashboard.surface ~keeper (dashboard m) |> Observed.to_option in
+  let has keeper m = Option.is_some (surface keeper m) in
+  let common m = Tool_dashboard.catalog (dashboard m) in
+  let check_catalog label m =
+    Alcotest.(check (option int)) label (Some 4) (Option.map
+      (fun (c : Wire_runtime.tools_dashboard_snapshot) -> c.total_calls)
+      (Observed.to_option (common m)));
+    Alcotest.(check bool) "still current" false (Observed.is_stale (common m))
+  in
+  let boot = on_workspace Nav.Runtime in
+  let first = reply 0 (Ok (data 4)) {boot with runtime} in
+  let waiting, requests = receive first (roster_response (t 1)
+      (roster_body ~total:1 [keeper_record "alpha" "a"])) in
+  Alcotest.(check int) "a later roster starts the first Keeper read" 1
+    (get_count (function Cmd.Get_tools_catalog {keeper = Some "alpha"} -> true | _ -> false)
+       requests);
+  let alpha_get = function Cmd.Get_tools_catalog {keeper = Some "alpha"} -> true | _ -> false in
+  let reappeared prior =
+    let hidden, _ = receive prior (roster_response (t 3) (roster_body ~total:0 [])) in
+    let late = reply ~keeper:"alpha" 2 (Ok (data ~surface:"alpha" 4)) hidden in
+    let _, cmds = receive late (roster_response (t 4)
+        (roster_body ~total:1 [keeper_record "alpha" "new"])) in
+    get_count alpha_get cmds
+  in
+  let recent, _ = receive {start with runtime} (row_response (t 2)
+      (roster_body ~name:"alpha" ~total:1 [keeper_record "alpha" "new"])) in
+  let beta_only n = roster_response (t n) (roster_body ~total:1 [keeper_record "beta" "b"]) in
+  let stale, _ = receive recent (beta_only 1) in
+  Alcotest.(check bool) "a newer named row is absent from the full roster" true
+    (Fleet_store.roster_refresh_required stale.fleet);
+  let _, after = receive stale (beta_only 3) in
+  Alcotest.(check int) "recover the Keeper read after the required roster read" 1
+    (get_count (function Cmd.Get_tools_catalog {keeper = Some "beta"} -> true | _ -> false) after);
+  let m = reply 3 (Ok (data 4)) { start with runtime } in
+  Alcotest.(check int) "the common catalog cannot answer for alpha" 1 (get "alpha" m);
+  let away = {waiting with nav = {waiting.nav with workspace = Nav.Pulse}} in
+  let removed, _ = receive away (roster_response (t 3) (roster_body ~total:0 [])) in
+  let back, _ = receive removed (roster_response (t 4)
+      (roster_body ~total:1 [keeper_record "alpha" "new"])) in
+  let old = reply ~keeper:"alpha" 2 (Ok (data ~surface:"alpha" 4)) back in
+  let entered = {old with nav = waiting.nav} in
+  let malformed = reply ~keeper:"alpha" 2 (Error (Msg.Decode_error "broken publication")) waiting in
+  let retries = get_count alpha_get (snd (observe `Tools malformed)) in
+  Alcotest.(check (pair int int)) "return from a hidden view and recover a broken read" (1,1)
+    (get "alpha" entered, retries);
+  let loading, _ = observe `Tools {start with runtime} in
+  let both = reply ~keeper:"alpha" 2 (Ok (data ~surface:"alpha" 3))
+      (reply 3 (Ok (data 4)) loading) in
+  check_catalog "late alpha cannot roll back the catalog" both;
+  Alcotest.(check bool) "alpha's own read still fills its slot" true (has "alpha" both);
+  Alcotest.(check int) "both parts are current" 0 (get "alpha" both);
+  let err status = Error (Msg.Http_error { status; body = ""; api_error = None }) in
+  List.iter (fun result ->
+    let late = reply ~keeper:"alpha" 1 result both in
+    check_catalog "an older failure or warming response is ignored" late;
+    Alcotest.(check bool) "an older error cannot clear alpha" true (has "alpha" late))
+    [Ok (data ~warming:true 0); err 503; err 403];
+  let selected = Model.step_tools_surface_keeper ~delta:1 both in
+  Alcotest.(check bool) "no cross-Keeper answer" false (has "beta" selected);
+  Alcotest.(check int) "changing selection requests the new Keeper" 1 (get "beta" selected);
+  let selected, _ = observe `Tools selected in
+  let wrong = reply ~keeper:"beta" 4 (Ok (data ~surface:"alpha" 4)) selected in
+  Alcotest.(check int) "a mismatched Keeper still needs a read" 1 (get "beta" wrong);
+  let live = reply ~keeper:"beta" 5 (Ok (data ~surface:"beta" ~warming:true 0)) wrong in
+  Alcotest.(check bool) "a warming catalog may deliver a Keeper answer" true (has "beta" live);
+  Alcotest.(check bool) "the catalog still needs a read" true (Observed.is_stale (common live));
+  let fresh = reply 6 (Ok (data 4)) live in
+  check_catalog "global response is independent" fresh;
+  Alcotest.(check bool) "global success keeps beta" true (has "beta" fresh);
+  let denied = reply ~keeper:"beta" 7 (err 403) fresh in
+  Alcotest.(check bool) "scoped denial discards beta" false (has "beta" denied);
+  let reentry = get "beta" denied in
+  let notice = snd (observe `Tool_metrics denied) in
+  let gets which =
+    get_count (function Cmd.Get_tools_catalog {keeper} -> keeper = which | _ -> false) notice
+  in
+  let reserved, _ = observe `Tool_metrics fresh in
+  let login = reply 0 (err 401) reserved in
+  let logged_out = match login.auth_session with Rbac.Signed_out _ -> true | _ -> false in
+  Alcotest.(check int) "returned Keeper no longer has a pending read" 1 (reappeared waiting);
+  Alcotest.(check int) "returned Keeper needs a fresh surface" 1 (reappeared both);
+  Alcotest.(check int) "ordinary reentry respects the scoped refusal" 0 reentry;
+  Alcotest.(check int) "metrics do not grant access" 0 (gets (Some "beta"));
+  Alcotest.(check int) "metrics still invalidate shared data" 1 (gets None);
+  Alcotest.(check bool) "older 401 still signs out the same session" true logged_out;
+  check_catalog "a Keeper denial has no newer common data" denied;
+  Alcotest.(check bool) "a session gate discards both answers" true
+    (not (has "beta" login) && Option.is_none (Observed.to_option (common login)));
+  let denied = reply 7 (err 403) fresh in
+  Alcotest.(check bool) "global denial discards both" true
+    (not (has "beta" denied) && Option.is_none (Observed.to_option (common denied)))
+
 let test_tool_metric_reads_follow_the_visible_scope () =
   let runtime = on_workspace Nav.Runtime in
   let tab active_tab =
@@ -1806,7 +1923,9 @@ let () =
           Alcotest.test_case "a generation alone cannot start a read" `Quick test_rocq_unrequested_reply ] );
       ( "tool metric notices",
         [ Alcotest.test_case "the visible consumer owns the request" `Quick
-            test_tool_metric_reads_follow_the_visible_scope ] );
+            test_tool_metric_reads_follow_the_visible_scope
+        ; Alcotest.test_case "catalog and Keeper replies may overtake each other" `Quick
+            test_catalog_keeper_race ] );
       ( "gate notices",
         [ Alcotest.test_case "each Gate notice reads what it names" `Quick
             test_gate_notices_read_by_name ] );

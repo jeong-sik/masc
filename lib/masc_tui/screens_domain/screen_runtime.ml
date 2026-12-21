@@ -4256,7 +4256,7 @@ let render_tools_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   let lang = model.lang in
   let rt = model.runtime in
   let catalog = Runtime_store.tool_catalog rt in
-  let dash_opt = Observed.to_option rt.tools_dashboard in
+  let dash_opt = Observed.to_option (Tool_dashboard.catalog rt.tools_dashboard) in
   let sub_s =
     match dash_opt with
     | Some d ->
@@ -4279,7 +4279,7 @@ let render_tools_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   if not (Rect.is_empty inner) then begin
     if catalog.count = 0 then
       H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp inner) ~theme
-        ~lang ~filter_query:rt.filter_query rt.tools_dashboard
+        ~lang ~filter_query:rt.filter_query (Tool_dashboard.catalog rt.tools_dashboard)
     else
       let columns : Table.column list =
         [
@@ -4507,14 +4507,7 @@ let render_tools_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~bp ~(model : Model.t) =
   let lang = model.lang in
   let rt = model.runtime in
-  let keeper_names =
-    match Observed.to_option model.fleet.keepers with
-    | Some ks -> List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) ks
-    | None -> []
-  in
-  let sel_keeper =
-    Runtime_store.selected_tools_surface_keeper ~keeper_names rt
-  in
+  let sel_keeper = Model.tools_surface_keeper model in
   let left_rect, right_rect =
     if Model.is_zoomed_active model then
       (Rect.empty, rect)
@@ -4538,16 +4531,16 @@ let render_tools_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   let lc = H.pad_content ~bp left_inner in
   if not (Rect.is_empty lc) then begin
     let y = ref lc.y and bot = Rect.bottom lc in
-    match Observed.to_option rt.tools_dashboard with
+    match sel_keeper with
     | None ->
-        H.draw_observed_placeholder ~grid ~rect:lc ~theme ~lang rt.tools_dashboard
-    | Some dash -> (
-        (match dash.effective_keeper_surface with
-         | None ->
              H.draw_empty_notice ~grid ~rect:lc ~theme
                (Say.resolve lang
                   (Say.make ~ko:"< / > 키퍼를 선택하면 유효 도구 표면이 조회됩니다"
                      ~en:"Use < / > to select a keeper for effective tool surface"))
+    | Some keeper ->
+        let surface = Tool_dashboard.surface ~keeper rt.tools_dashboard in
+        (match Observed.to_option surface with
+         | None -> H.draw_observed_placeholder ~grid ~rect:lc ~theme ~lang surface
          | Some (Wire_runtime.Keeper_surface_unavailable { keeper_name; reason; detail }) ->
              Card.draw_left_rail ~tone:Theme.Status_attention grid ~x:lc.x ~y:!y
                ~h:(Int.min 2 (bot - !y)) ~theme;
@@ -4616,7 +4609,7 @@ let render_tools_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                     ("Conflicts: " ^ String.concat ", " lane_addon_conflicts));
                incr y
              end;
-             (match (dash.volume_gc_summary, dash.keeper_cleanup_summary) with
+             (match Tool_dashboard.summaries rt.tools_dashboard with
               | Some g, Some c when !y < bot ->
                   put_kv "Maintenance" (g ^ " · " ^ c)
               | Some g, None when !y < bot -> put_kv "Volume GC" g
@@ -4646,7 +4639,6 @@ let render_tools_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                    incr y
                  end)
                (Store_scroll.drop skip tools))
-    )
   end;
   let skill_hotkey =
     if Rbac.is_allowed model.auth_session Rbac.Admin_only then
@@ -4996,15 +4988,7 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
                            (Grapheme.truncate_to_width ~max_width:lc.w line)))
               lines
       end;
-      let keeper_names =
-        match Observed.to_option model.fleet.keepers with
-        | Some ks ->
-            List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) ks
-        | None -> []
-      in
-      let sel_keeper =
-        Runtime_store.selected_tools_surface_keeper ~keeper_names rt
-      in
+      let sel_keeper = Model.tools_surface_keeper model in
       let right_sub =
         match sel_keeper with Some k -> Some ("@" ^ k) | None -> None
       in
@@ -7470,15 +7454,7 @@ let render_inspector
     in
     match target with
     | `Tool tool_name ->
-        let entry_opt =
-          match Observed.to_option rt.tools_dashboard with
-          | Some d ->
-              List.find_opt
-                (fun (e : Wire_runtime.tool_catalog_entry) ->
-                  String.equal e.name tool_name)
-                d.entries
-          | None -> None
-        in
+        let entry_opt = Runtime_store.tool_entry ~name:tool_name rt in
         let top_h = Model.tool_inspector_top_height ~body_h:body.h in
         let meta_rect, series_rect =
           match
@@ -7523,7 +7499,7 @@ let render_inspector
             all_lines
         end;
         if not (Rect.is_empty series_rect) then begin
-          let slot = Tool_usage.detail ~tool:tool_name rt.tool_usage in
+          let slot = Runtime_store.tool_detail ~name:tool_name rt in
           match slot with
           | Observed.Value { data = summary; observed_at; _ } ->
               draw_tool_series_analytics ~table_focused:(Model.pane_focused model 1)

@@ -474,6 +474,7 @@ type http_reply =
     }
   | Reply_tools_dashboard of {
       keeper : string option;
+      started_at : Clock.Mono.t;
       result : (Wire_runtime.tools_dashboard_snapshot, http_error) result;
     }
   | Reply_skills of (Wire_runtime.skills_snapshot, http_error) result

@@ -110,6 +110,9 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
       else Infra_store.clear_lsp { infra with repo_activity = None }
   in
   let runtime =
+    (* Old observations and read reservations belong to the old identity
+       and grants. A reply in the old epoch will no longer settle them. *)
+    let empty = Runtime_store.empty in
     let r1 =
       if Rbac.can_admin session then
         {
@@ -156,6 +159,14 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           browser_scene = Observed.unreported;
           browser_screenshot = Observed.unreported;
         }
+    in
+    let r2 =
+      { r2 with tools_dashboard = empty.tools_dashboard; tool_usage = empty.tool_usage
+      ; tool_quality = empty.tool_quality; tool_quality_absent = empty.tool_quality_absent
+      ; gate_tool_events = empty.gate_tool_events; gate_tool_events_absent = empty.gate_tool_events_absent
+      ; keeper_waiting_inventory = empty.keeper_waiting_inventory
+      ; keeper_waiting_inventory_absent_keepers = empty.keeper_waiting_inventory_absent_keepers
+      ; mcp_tools_list = empty.mcp_tools_list; mcp_call_result = empty.mcp_call_result }
     in
     if keep_setup_login then r2
     else

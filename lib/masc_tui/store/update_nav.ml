@@ -6532,15 +6532,7 @@ let tool_inspector_lines ~width ~theme (m : Model.t) ~tool_name :
   let rt = m.runtime in
   let lang = m.lang in
   let folded = Model.equal_fold_mode m.nav.inspector_fold Model.Fold_compact in
-  let entry_opt =
-    match Observed.to_option rt.tools_dashboard with
-    | Some d ->
-        List.find_opt
-          (fun (e : Wire_runtime.tool_catalog_entry) ->
-            String.equal e.name tool_name)
-          d.entries
-    | None -> None
-  in
+  let entry_opt = Runtime_store.tool_entry ~name:tool_name rt in
   let schema_opt = Runtime_store.mcp_tool_schema_for ~name:tool_name rt in
   let lines = ref [] in
   let push ?(tone = Line_plain) s = lines := styled_line ~tone s :: !lines in
@@ -8195,20 +8187,17 @@ let runtime_tools_keeper_pane0_max_scroll (m : Model.t) =
   let lc = ui_card_inner left_rect |> ui_pad_content ~bp in
   if Rect.is_empty lc then 0
   else
-    match Observed.to_option m.runtime.tools_dashboard with
-    | Some
-        ({
-           effective_keeper_surface =
-             Some (Wire_runtime.Keeper_surface_available s);
-           _;
-         } as dash) ->
+    let data = Option.bind (Model.tools_surface_keeper m) (fun keeper ->
+      Observed.to_option (Tool_dashboard.surface ~keeper m.runtime.tools_dashboard)) in
+    match data with
+    | Some (Wire_runtime.Keeper_surface_available s) ->
         let hdr_rows =
           3
           + (if s.skills_left_out <> [] then 1 else 0)
           + (if s.lane_addon_conflicts <> [] then 1 else 0)
           + (if
-               Option.is_some dash.volume_gc_summary
-               || Option.is_some dash.keeper_cleanup_summary
+               let gc, cleanup = Tool_dashboard.summaries m.runtime.tools_dashboard in
+               Option.is_some gc || Option.is_some cleanup
              then 1
              else 0)
           + (if lc.h >= 8 then 1 else 0)
@@ -8216,14 +8205,7 @@ let runtime_tools_keeper_pane0_max_scroll (m : Model.t) =
         in
         let vis = max 1 (lc.h - hdr_rows) in
         max 0 (List.length s.tools - vis)
-    | Some
-        {
-          effective_keeper_surface =
-            Some (Wire_runtime.Keeper_surface_unavailable _) | None;
-          _;
-        }
-    | None ->
-        0
+    | Some (Keeper_surface_unavailable _) | None -> 0
 
 let runtime_tools_quality_pane0_max_scroll (m : Model.t) =
   let bp = ui_bp m in
@@ -8397,16 +8379,8 @@ let runtime_detail_max_scroll (m : Model.t) =
             | Observed.Unreported ->
                 1
           in
-          let keeper_names =
-            match Observed.to_option m.fleet.keepers with
-            | Some ks ->
-                List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) ks
-            | None -> []
-          in
           let wait_n =
-            match
-              Runtime_store.selected_tools_surface_keeper ~keeper_names m.runtime
-            with
+            match Model.tools_surface_keeper m with
             | None -> 0
             | Some keeper ->
                 2

@@ -733,21 +733,28 @@ type candidate_failure =
   | Model_absent
   | Producer_must_act
 
+let is_local_resource_exhaustion_kind = function
+  | Llm_provider.Http_client.Local_resource_exhaustion -> true
+  | Llm_provider.Http_client.Connection_refused
+  | Llm_provider.Http_client.Dns_failure
+  | Llm_provider.Http_client.Unreachable
+  | Llm_provider.Http_client.Tls_error
+  | Llm_provider.Http_client.Timeout
+  | Llm_provider.Http_client.Connection_reset
+  | Llm_provider.Http_client.End_of_file
+  | Llm_provider.Http_client.Unknown -> false
+;;
+
 let is_local_resource_exhaustion = function
   | Agent_core.Error.Api
-      ( Llm_provider.Retry.NetworkError
-          { kind = Llm_provider.Http_client.Local_resource_exhaustion; _ }
-      | Llm_provider.Retry.Connect_failed
-          { kind = Llm_provider.Http_client.Local_resource_exhaustion; _ } )
+      ( Llm_provider.Retry.NetworkError { kind; _ }
+      | Llm_provider.Retry.Connect_failed { kind; _ } )
   | Agent_core.Error.Provider
-      ( Llm_provider.Error.NetworkError
-          { kind = Llm_provider.Http_client.Local_resource_exhaustion; _ }
-      | Llm_provider.Error.Connect_failed
-          { kind = Llm_provider.Http_client.Local_resource_exhaustion; _ } ) -> true
+      ( Llm_provider.Error.NetworkError { kind; _ }
+      | Llm_provider.Error.Connect_failed { kind; _ } ) ->
+    is_local_resource_exhaustion_kind kind
   | Agent_core.Error.Api
-      ( Llm_provider.Retry.NetworkError _
-      | Llm_provider.Retry.Connect_failed _
-      | Llm_provider.Retry.RateLimited _
+      ( Llm_provider.Retry.RateLimited _
       | Llm_provider.Retry.Overloaded _
       | Llm_provider.Retry.ServerError _
       | Llm_provider.Retry.AuthError _
@@ -759,9 +766,7 @@ let is_local_resource_exhaustion = function
       | Llm_provider.Retry.InputCapacity _
       | Llm_provider.Retry.Timeout _ )
   | Agent_core.Error.Provider
-      ( Llm_provider.Error.NetworkError _
-      | Llm_provider.Error.Connect_failed _
-      | Llm_provider.Error.RateLimit _
+      ( Llm_provider.Error.RateLimit _
       | Llm_provider.Error.HardQuota _
       | Llm_provider.Error.CapacityExhausted _
       | Llm_provider.Error.AuthError _

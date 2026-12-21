@@ -229,8 +229,7 @@ let verifier_lane_alerts ~accounts ~now =
       let release =
         if all_standing_blocked
         then
-          earliest_release
-            (List.filter_map (function Some r -> r | None -> None) states)
+          earliest_release (List.filter_map Fun.id states)
         else None
       in
       let release_runtime_id, release_at =

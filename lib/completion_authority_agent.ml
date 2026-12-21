@@ -1271,9 +1271,14 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                 false
               | None ->
                 (match error with
-                 | Agent_core.Error.Config (Agent_core.Error.InvalidConfig { field; _ }) ->
-                   not (String.equal field "verifier.runtime")
-                 | Agent_core.Error.Config _ -> true
+                 | Agent_core.Error.Config cfg ->
+                   (match cfg with
+                    | Agent_core.Error.InvalidConfig { field; _ } ->
+                      not (String.equal field "verifier.runtime")
+                    | Agent_core.Error.MissingEnvVar _
+                    | Agent_core.Error.UnsupportedProvider _
+                    | Agent_core.Error.CredentialUnavailable _
+                    | Agent_core.Error.SensitiveValueInConfig _ -> true)
                  | Agent_core.Error.Api
                      ( Llm_provider.Retry.AuthError _
                      | Llm_provider.Retry.AuthorizationError _
@@ -1301,7 +1306,23 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                  | Agent_core.Error.Internal_carried _ ->
                    (match Keeper_internal_error.carried_masc_internal_error error with
                     | Some (Keeper_internal_error.Provider_paths_waiting _) -> true
-                    | Some _ | None -> false)
+                    | Some
+                        ( Keeper_internal_error.Official_client_recovery_required _
+                        | Keeper_internal_error.Runtime_exhausted _
+                        | Keeper_internal_error.Resumable_cli_session _
+                        | Keeper_internal_error.Accept_rejected _
+                        | Keeper_internal_error.Internal_unhandled_exception _
+                        | Keeper_internal_error.Internal_bridge_exception _
+                        | Keeper_internal_error.Internal_contract_rejected _
+                        | Keeper_internal_error.Incomplete_tool_transcript _
+                        | Keeper_internal_error.Terminal_effect_failed _
+                        | Keeper_internal_error.Provider_attempt_effect_fenced _
+                        | Keeper_internal_error.Tool_correction_lost _
+                        | Keeper_internal_error.Host_stopped_turn _
+                        | Keeper_internal_error.Runtime_connection_closed _
+                        | Keeper_internal_error.Receipt_persistence_failed _
+                        | Keeper_internal_error.Gate_replay_repair_required _ )
+                    | None -> false)
                  | Agent_core.Error.Api
                      ( Llm_provider.Retry.RateLimited { retry_after = None; _ }
                      | Llm_provider.Retry.ContextOverflow _

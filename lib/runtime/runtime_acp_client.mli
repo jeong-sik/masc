@@ -1067,9 +1067,10 @@ val load_session
   -> ?effort:Llm_provider.Reasoning_effort.t
   -> unit
   -> (session_info, error) result
-(** Load an existing ACP session, capturing the replayed [session/update]
-    notifications' replayed context usage,
-    mode, and config options into the returned {!session_info}. *)
+(** Load an existing ACP session. Load and resume preserve the last
+    reported model independently of the latest option menu. A model
+    explicitly cleared by the session drops the observation. A current
+    model in the response takes precedence over replayed events. *)
 
 val resume_session
   :  t

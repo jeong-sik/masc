@@ -2109,26 +2109,26 @@ let parse_antigravity_tier result_json =
   |> json_string_opt "tier"
 ;;
 
+let session_fields ~session_id json =
+  let current_mode_id, available_modes = parse_session_modes json in
+  let current_model_id, available_models = parse_session_models json in
+  { session_id
+  ; current_mode_id
+  ; available_modes
+  ; current_model_id
+  ; reported_model_id = trim_nonempty_opt current_model_id
+  ; available_models
+  ; config_options = parse_config_options json
+  ; antigravity_tier = parse_antigravity_tier json
+  ; replayed_context_used = None
+  ; replayed_context_size = None
+  }
+;;
+
 let parse_session_info result_json =
   match json_string_opt "sessionId" result_json with
   | None -> Error "session/new response missing sessionId"
-  | Some session_id ->
-    let current_mode_id, available_modes = parse_session_modes result_json in
-    let current_model_id, available_models = parse_session_models result_json in
-    let config_options = parse_config_options result_json in
-    let antigravity_tier = parse_antigravity_tier result_json in
-    Ok
-      { session_id
-      ; current_mode_id
-      ; available_modes
-      ; current_model_id
-      ; reported_model_id = trim_nonempty_opt current_model_id
-      ; available_models
-      ; config_options
-      ; antigravity_tier
-      ; replayed_context_used = None
-      ; replayed_context_size = None
-      }
+  | Some session_id -> Ok (session_fields ~session_id result_json)
 ;;
 
 let mcp_server_to_acp_json (srv : mcp_http_server) : Yojson.Safe.t =
@@ -4213,7 +4213,7 @@ let with_session_observer t ~session_id ~on_event f =
 (* Some hosts reply to load/resume with just [{}]. Only an omitted
    field on such a reply can reuse a menu. An explicit empty menu revokes
    the choices, and cached options cannot attest to an active value. *)
-let session_catalog t ?reattached (info : session_info) =
+let session_catalog t ?reattached ?replayed_options (info : session_info) =
   let omitted field =
     match reattached with
     | None -> false
@@ -4225,10 +4225,12 @@ let session_catalog t ?reattached (info : session_info) =
     and available_models =
       if omitted "models" then t.cached_available_models else info.available_models
     and config_options =
-      if omitted "configOptions" && info.config_options = [] then
-        List.map (fun (opt : config_option) -> { opt with current_value = "" })
-          t.cached_config_options
-      else info.config_options
+      if not (omitted "configOptions") then info.config_options
+      else match replayed_options with
+        | Some options -> options
+        | None ->
+          List.map (fun (opt : config_option) -> { opt with current_value = "" })
+            t.cached_config_options
     in
     t.cached_available_modes <- available_modes;
     t.cached_available_models <- available_models;
@@ -4396,22 +4398,28 @@ let option_model (option : config_option) =
   trim_nonempty_opt (Some option.current_value)
 ;;
 
+(* No model entry leaves the observation alone. A model entry with
+   no value explicitly withdraws it. A snapshot always replaces the menu. *)
+let model_report ~driver options =
+  Option.map option_model (find_model_option ~driver options)
+;;
+
 let session_after_event ~driver (info : session_info) = function
   | Mode_updated id -> { info with current_mode_id = Some id }
   | Config_options_updated config_options ->
-    (match find_model_option ~driver config_options with
+    (match model_report ~driver config_options with
      | None -> { info with config_options }
-     | Some option ->
-       let model = option_model option in
+     | Some model ->
        { info with config_options; current_model_id = model; reported_model_id = model })
   | Text_delta _ | Thought_delta _ | Media_output _ | Tool_call_started _
   | Tool_call_updated _ | Usage_updated _ -> info
 ;;
 
-let initial_session ~driver (info : session_info) =
-  let model = match info.reported_model_id with
-    | Some _ as id -> id
-    | None -> Option.bind (find_model_option ~driver info.config_options) option_model in
+let initial_session ~driver ?replayed_model (info : session_info) =
+  let model = match info.current_model_id with
+    | Some _ -> info.reported_model_id
+    | None ->
+      Option.value (model_report ~driver info.config_options) ~default:replayed_model in
   { info with current_model_id = model; reported_model_id = model }
 ;;
 
@@ -4645,22 +4653,6 @@ let new_session
   apply_session_options ~require_model t merged ~mode ~model ~effort
 ;;
 
-let fallback_session_info ~session_id json =
-  let current_mode_id, available_modes = parse_session_modes json in
-  let current_model_id, available_models = parse_session_models json in
-  { session_id
-  ; current_mode_id
-  ; available_modes
-  ; current_model_id
-  ; reported_model_id = trim_nonempty_opt current_model_id
-  ; available_models
-  ; config_options = parse_config_options json
-  ; antigravity_tier = parse_antigravity_tier json
-  ; replayed_context_used = None
-  ; replayed_context_size = None
-  }
-;;
-
 (* What a Muse session holds after a model request, as the provider counted
    it: that request's input plus its output, the number the other drivers send
    as [usage_update.used]. *)
@@ -4693,13 +4685,15 @@ let attach_existing_session
        @ extra_dir_fields)
   in
   let replayed_mode = Atomic.make None in
-  let replayed_config_options = Atomic.make None in
+  let replayed_config = Atomic.make (None, None) in
   let replayed_used = Atomic.make None in
   let replayed_size = Atomic.make None in
   let on_replay_event = function
     | Mode_updated m -> Atomic.set replayed_mode (Some m)
-    | Config_options_updated opts ->
-      Atomic.set replayed_config_options (Some opts)
+    | Config_options_updated options ->
+      let _, previous = Atomic.get replayed_config in
+      let model = Option.value (model_report ~driver:t.driver options) ~default:previous in
+      Atomic.set replayed_config (Some options, model)
     | Usage_updated { used; size; _ } ->
       (match used with Some _ as u -> Atomic.set replayed_used u | None -> ());
       (match size with Some _ as s -> Atomic.set replayed_size s | None -> ())
@@ -4712,25 +4706,21 @@ let attach_existing_session
   let decoder =
     { decode =
         (fun json ->
-           match parse_session_info json with
-           | Ok info -> Ok (json, info)
-           | Error _ -> Ok (json, fallback_session_info ~session_id json))
+           let id = Option.value (json_string_opt "sessionId" json) ~default:session_id in
+           Ok (json, session_fields ~session_id:id json))
     }
   in
   let* reattached, raw_info =
     with_session_observer t ~session_id ~on_event:on_replay_event (fun () ->
       rpc_call_decoded t ~method_name ~params ~decoder)
   in
+  let replayed_options, replayed_model = Atomic.get replayed_config in
   let with_replay =
     { raw_info with
       current_mode_id =
         (match raw_info.current_mode_id with
          | Some _ as m -> m
          | None -> Atomic.get replayed_mode)
-    ; config_options =
-        (match json_field "configOptions" reattached with
-         | Some _ -> raw_info.config_options
-         | None -> Option.value (Atomic.get replayed_config_options) ~default:[])
     ; replayed_context_used =
         (match t.usage_journal with
          | No_usage_journal -> Atomic.get replayed_used
@@ -4753,7 +4743,8 @@ let attach_existing_session
     ; replayed_context_size = Atomic.get replayed_size
     }
   in
-  let merged = session_catalog t ~reattached (initial_session ~driver:t.driver with_replay) in
+  let selected = initial_session ~driver:t.driver ?replayed_model with_replay in
+  let merged = session_catalog t ~reattached ?replayed_options selected in
   apply_session_options t merged ~mode ~model ~effort
 ;;
 

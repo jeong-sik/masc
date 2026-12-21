@@ -7205,8 +7205,28 @@ for line in sys.stdin:
                  "currentValue": "medium", "options": [{"value": "low"}, {"value": "medium"}, {"value": "high"}]}
             ]
         }})
-    elif m == "session/load":
+    elif m in ("session/load", "session/resume"):
         sid = params.get("sessionId")
+        if sid.startswith("replay-"):
+            def model(value):
+                return [{"id": "model", "category": "model", "currentValue": value}]
+            def update(options):
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": sid, "update": {"sessionUpdate": "config_option_update",
+                    "configOptions": options}}})
+            update(model("served"))
+            if sid == "replay-blank":
+                update(model(" "))
+            update([])
+            reply = {
+                "replay-empty": {"configOptions": []},
+                "replay-reset": {"configOptions": model("")},
+                "replay-config": {"configOptions": model("configured")},
+                "replay-current": {"models": {"currentModelId": "current"},
+                                   "configOptions": model("configured")}
+            }.get(sid, {})
+            send({"jsonrpc": "2.0", "id": req_id, "result": reply})
+            continue
         send({"jsonrpc": "2.0", "method": "session/update", "params": {
             "sessionId": sid,
             "update": {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "replayed user turn"}}
@@ -7403,6 +7423,28 @@ for line in sys.stdin:
          | Error err -> failf "prompt failed: %s" (Runtime_acp_client.error_to_string err)
          | Ok res ->
            check string "only session-attributed update delivered" "ATTRIBUTED" res.text);
+        (* Replayed model reports have a different lifetime from option menus.
+           Load and resume may reply with a new snapshot or just acknowledge. *)
+        let replay ~resume session_id expected =
+          let attach =
+            if resume then Runtime_acp_client.resume_session else Runtime_acp_client.load_session
+          in
+          let model = Runtime_acp_client.model_selection_of_string "default" in
+          let result = attach client ~session_id ~cwd:iso_cwd ~model () in
+          match result with
+          | Error err -> failf "%s failed: %s" session_id (Runtime_acp_client.error_to_string err)
+          | Ok info ->
+            check (option string) (session_id ^ " reported") expected info.reported_model_id;
+            check (option string) (session_id ^ " selected") expected info.current_model_id;
+            info.config_options in
+        List.iter (fun resume ->
+          List.iter (fun (id, expected) ->
+            check bool (id ^ " cleared the menu") true (replay ~resume id expected = []))
+            ["replay-ack", Some "served"; "replay-empty", Some "served"; "replay-blank", None];
+          ignore (replay ~resume "replay-reset" None);
+          ignore (replay ~resume "replay-config" (Some "configured"));
+          ignore (replay ~resume "replay-current" (Some "current")))
+          [false; true];
         (* close_session sends session/close *)
         (match Runtime_acp_client.close_session ~timeout_s:2.0 client ~session_id:loaded.session_id with
          | Ok () -> ()

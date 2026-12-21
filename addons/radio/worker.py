@@ -4072,6 +4072,7 @@ async def run_station(args, sock):
             spotify_toml=args.spotify_toml or config.spotify_path,
             apple_token_file=args.apple_music_token_file,
             apple_origin=apple_origin,
+            recording_bin=args.recording,
         )
         if args.music_dir:
             await search.scan_local_music_async()
@@ -4272,6 +4273,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ffmpeg", type=str)
     parser.add_argument("--decide", type=str,
                         help="masc-radio-decide. The clock records the model's choice beside its own (RFC #60381 stage 1)")
+    parser.add_argument("--recording", type=str,
+                        help="Path to masc-radio-recording. The worker delegates recording search planning and selection to it")
     parser.add_argument("--elevenlabs-key-file", type=Path)
     parser.add_argument("--dialogue-chime", action="store_true",
                         help="Use station chimes for late guest replies and notices too long for a show change")

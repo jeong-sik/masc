@@ -923,6 +923,7 @@ def build_app(
             "last_tick_ms": hb["last_tick_ms"],
             "signals_pending": store.pending_signals_count(),
             "sse_subscribers": broadcaster.subscriber_count,
+            "recording_decider": bool(search.has_recording_decider()) if hasattr(search, "has_recording_decider") else False,
         }
         return web.json_response(payload, status=200 if healthy else 503)
 

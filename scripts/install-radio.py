@@ -941,6 +941,7 @@ def _render_manifest(
     dialogue_chime: bool = False,
     station_socket: Path | None = None,
     decide: str | None = None,
+    recording: str | None = None,
     prepare_panel: bool = False,
 ) -> str:
     parsed = tomllib.loads(source)
@@ -965,6 +966,8 @@ def _render_manifest(
         cmd.extend(["--ffmpeg", ffmpeg])
     if decide is not None:
         cmd.extend(["--decide", decide])
+    if recording is not None:
+        cmd.extend(["--recording", recording])
     if elevenlabs_key_file is not None:
         cmd.extend(["--elevenlabs-key-file", str(elevenlabs_key_file)])
     if dialogue_model is not None:
@@ -1101,6 +1104,8 @@ def install_radio(args) -> dict:
     )
     decide = getattr(args, "decide", None)
     decide_bin = _stable_executable_path(decide, "masc-radio-decide", allow_which=True) if decide else None
+    recording = getattr(args, "recording", None)
+    recording_bin = _stable_executable_path(recording, "masc-radio-recording", allow_which=True) if recording else None
 
     key_file = _validate_regular_no_symlink(args.elevenlabs_key_file, "elevenlabs-key-file", secret=True) if args.elevenlabs_key_file else None
     voice_python = _stable_executable_path(args.voice_python, "voice-python") if args.voice_python else None
@@ -1171,6 +1176,7 @@ def install_radio(args) -> dict:
         origin=origin,
         ffmpeg=ffmpeg_bin,
         decide=decide_bin,
+        recording=recording_bin,
         elevenlabs_key_file=key_file,
         dialogue_model=getattr(args, "dialogue_model", None),
         dialogue_chime=bool(getattr(args, "dialogue_chime", False)),
@@ -1328,6 +1334,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ffmpeg", type=str, help="Path to ffmpeg binary")
     parser.add_argument("--decide", type=str,
                         help="Path to masc-radio-decide. The worker records what it would choose beside its own choice")
+    parser.add_argument("--recording", type=str,
+                        help="Path to masc-radio-recording. The worker delegates recording search planning and selection to it")
     parser.add_argument("--elevenlabs-key-file", type=Path, help="chmod 600 file containing ElevenLabs API key")
     parser.add_argument("--prepare-panel", action="store_true",
                         help="Invite only a directly wired guest to prepare a recorded answer during music")

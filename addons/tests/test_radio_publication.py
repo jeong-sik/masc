@@ -300,6 +300,26 @@ class PublishTests(unittest.TestCase):
         command = tomllib.loads(Path(result["manifest_path"]).read_text())["command"]
         self.assertEqual(command[command.index("--decide") + 1], str(decider.resolve()))
 
+    def test_the_recording_path_reaches_the_worker_command_only_when_it_runs(self):
+        decider = self.base / "bin/masc-radio-decide"
+        recording = self.base / "bin/masc-radio-recording"
+        recording.parent.mkdir(parents=True, exist_ok=True)
+        decider.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        decider.chmod(0o755)
+        recording.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        command = tomllib.loads(Path(self.install()["manifest_path"]).read_text())["command"]
+        self.assertNotIn("--recording", command)
+        recording.chmod(0o644)
+        self.assertIn("masc-radio-recording", self.refusal("--recording", str(recording)))
+        recording.chmod(0o755)
+        plan = self.install("--decide", str(decider), "--recording", str(recording), "--dry-run")
+        result = self.install("--decide", str(decider), "--recording", str(recording), "--publish", plan["publish_id"])
+        command = tomllib.loads(Path(result["manifest_path"]).read_text())["command"]
+        decide_idx = command.index("--decide")
+        self.assertEqual(command[decide_idx + 1], str(decider.resolve()))
+        self.assertEqual(command[decide_idx + 2], "--recording")
+        self.assertEqual(command[decide_idx + 3], str(recording.resolve()))
+
     def test_ffmpeg_preserves_stable_homebrew_bin_path_instead_of_cellar_version(self):
         prefix = self.base / "homebrew"
         cellar_bin = prefix / "Cellar/ffmpeg/8.0.1_4/bin"

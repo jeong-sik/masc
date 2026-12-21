@@ -1314,6 +1314,24 @@ body:has(.ap-shell[data-mobile="true"]) :where(.ct-search, .ct-work-search, .pb-
   min-height: 0;
 }
 
+/* Desktop toolbar compact buttons match the 32px control rhythm while leaving dense
+   inline table actions and the mobile 44px touch-target floor untouched. */
+.ap-shell:not([data-mobile="true"]) :where(
+  .wk-filter-row,
+  .wk-toolbar,
+  .rt-routing-controls,
+  .rt-routing-filter-bar,
+  [role="group"][aria-label="Keeper 비용·효율 필터"],
+  [data-testid="efficiency-cache-stats"] .wka-h,
+  [data-testid="runtime-prompts-tab"]
+) .btn-compact {
+  min-height: var(--btn-h);
+  font-size: var(--fs-12);
+  padding-inline: var(--sp-3);
+  display: inline-flex;
+  align-items: center;
+}
+
 /* A modal dialog on a phone is a sheet of controls: each button and select in it is a 44px
    target, and a button named only by aria-label (an icon, a ✕) is 44px wide as well. */
 body:has(.ap-shell[data-mobile="true"]) [role="dialog"][aria-modal="true"] :where(button, select) {

@@ -2140,7 +2140,7 @@ describe('workspaces/work', () => {
     const target = () => container.querySelector('.md-detail .tla')?.getAttribute('data-request-id')
     await openInbox()
     const gateFilter = [...container.querySelectorAll<HTMLButtonElement>('.wk-chip')]
-      .find((button) => button.textContent?.includes('Channel Gate'))!
+      .find((button) => button.textContent?.includes('채널 게이트'))!
     gateFilter.click()
     await flushUi()
     expect(target()).toBe('gate-a')
@@ -2265,7 +2265,7 @@ describe('workspaces/work', () => {
 
     expect(container.querySelector('[aria-label="통합 HITL 대기열"]')?.textContent).toContain('fixture-tool')
     expect(container.querySelector('[role="status"] [data-inline-spinner]')).not.toBeNull()
-    expect(chip('All Open').textContent).toContain('—')
+    expect(chip('전체 대기').textContent).toContain('—')
     expect(container.querySelector<HTMLButtonElement>('.wk-btn-ok')?.disabled).toBe(false)
 
     finishGate(jsonResponse({
@@ -2284,7 +2284,7 @@ describe('workspaces/work', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Gate queue unavailable')
     expect(container.querySelector('[aria-label="통합 HITL 대기열"]')?.textContent).toContain('fixture-tool')
 
-    chip('24h Decisions').click()
+    chip('24시간 결정').click()
     await flushUi()
     expect(container.textContent).toContain('최근 24시간 내 처리된 결정 기록이 없습니다.')
     expect(container.textContent).not.toContain('Gate queue unavailable')
@@ -2306,7 +2306,7 @@ describe('workspaces/work', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Channel Gate 결정 이력 조회 불가')
     expect(container.textContent).not.toContain('최근 24시간 내 처리된 결정 기록이 없습니다.')
     expect(reads.filter(isKeeperToolApprovalsRead)).toHaveLength(approvalReads)
-    chip('Channel Gate').click()
+    chip('채널 게이트').click()
     await flushUi()
     expect(container.textContent).toContain('처리가 필요한 항목이 없습니다.')
 
@@ -2326,14 +2326,14 @@ describe('workspaces/work', () => {
         },
       }),
     }))
-    chip('24h Decisions').click()
+    chip('24시간 결정').click()
     refresh.click()
     await flushUi()
     expect(container.textContent).toContain('조회된 범위에 결정 기록이 없습니다.')
     expect(container.textContent).not.toContain('최근 24시간 내 처리된 결정 기록이 없습니다.')
 
     approvalBody = { data: { keeperToolApprovals: null } }
-    chip('Tool Approvals').click()
+    chip('도구 승인').click()
     await flushUi()
     refresh.click()
     await flushUi()
@@ -2393,7 +2393,7 @@ describe('workspaces/work', () => {
     )
     await flushUi()
     const chip = [...container.querySelectorAll<HTMLButtonElement>('.wk-chip')]
-      .find((element) => element.textContent?.trim().startsWith('24h Decisions'))!
+      .find((element) => element.textContent?.trim().startsWith('24시간 결정'))!
     chip.click()
     await flushUi()
 
@@ -2762,7 +2762,7 @@ describe('workspaces/work', () => {
     expect(container.querySelector('[data-testid="inbox-member-locked"]')).not.toBeNull()
     // No sources to read are not an empty Inbox.
     expect(container.textContent).not.toContain('처리가 필요한 항목이 없습니다.')
-    expect([...container.querySelectorAll('.wk-chip')].find((chip) => chip.textContent?.trim().startsWith('All Open'))
+    expect([...container.querySelectorAll('.wk-chip')].find((chip) => chip.textContent?.trim().startsWith('전체 대기'))
       ?.querySelector('.wk-chip-count')?.textContent).toBe('—')
   })
 
@@ -3169,7 +3169,7 @@ describe('workspaces/work', () => {
     render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
     ;[...container.querySelectorAll<HTMLButtonElement>('.wk-chip')]
-      .find((element) => element.textContent?.trim().startsWith('24h Decisions'))!.click()
+      .find((element) => element.textContent?.trim().startsWith('24시간 결정'))!.click()
     await flushUi()
 
     const decisions = [...container.querySelectorAll('.wk-badge--ok, .wk-badge--err')].map((badge) => badge.textContent?.trim())
@@ -3443,7 +3443,7 @@ describe('workspaces/work', () => {
     render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
     const allOpen = () => [...container.querySelectorAll<HTMLButtonElement>('.wk-chip')]
-      .find((element) => element.textContent?.trim().startsWith('All Open'))!.querySelector('.wk-chip-count')?.textContent
+      .find((element) => element.textContent?.trim().startsWith('전체 대기'))!.querySelector('.wk-chip-count')?.textContent
     const emptyLine = () => container.textContent?.includes('처리가 필요한 항목이 없습니다.')
     expect(allOpen()).toBe('0')
     expect(emptyLine()).toBe(true)
@@ -3499,7 +3499,7 @@ describe('workspaces/work', () => {
       await flushUi()
     }
     const allOpen = () => [...container.querySelectorAll<HTMLButtonElement>('.wk-chip')]
-      .find((element) => element.textContent?.trim().startsWith('All Open'))!.querySelector('.wk-chip-count')?.textContent
+      .find((element) => element.textContent?.trim().startsWith('전체 대기'))!.querySelector('.wk-chip-count')?.textContent
     const emptyLine = () => container.textContent?.includes('처리가 필요한 항목이 없습니다.')
 
     await openInbox()
@@ -5559,7 +5559,7 @@ describe('workspaces/work', () => {
     render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(8)
     const approvalChip = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.includes('Tool Approvals'))
+      .find((b) => b.textContent?.includes('도구 승인'))
     approvalChip?.click()
     await flushUi(4)
     const refreshBtn = container.querySelector<HTMLButtonElement>('button[aria-label*="새로고침"], button[title*="새로고침"]')
@@ -5798,7 +5798,7 @@ describe('workspaces/work', () => {
     resourceCache.clearAll()
     render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(12)
-    const gateChip = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Channel Gate'))!
+    const gateChip = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('채널 게이트'))!
     gateChip.click()
     await flushUi(8)
     const gateRow = container.querySelector<HTMLButtonElement>('.wk-row-btn')
@@ -5824,7 +5824,7 @@ describe('workspaces/work', () => {
       url: '/api/v1/dashboard/gate/mode',
       body: { mode: 'manual' },
     })
-    expect(container.textContent).toContain('워크스페이스 Gate 모드: 사람이 하나씩 승인해요')
+    expect(container.textContent).toContain('워크스페이스 Gate 모드: 사람이 하나씩 승인합니다')
 
     // Switching to always_allow requires explicit 2-step confirmation
     const modeCallsBefore = calls.filter((c) => c.url === '/api/v1/dashboard/gate/mode').length
@@ -5842,6 +5842,6 @@ describe('workspaces/work', () => {
       url: '/api/v1/dashboard/gate/mode',
       body: { mode: 'always_allow' },
     })
-    expect(container.textContent).toContain('워크스페이스 Gate 모드: 모두 자동으로 허용해요')
+    expect(container.textContent).toContain('워크스페이스 Gate 모드: 모두 자동으로 허용합니다')
   })
 })

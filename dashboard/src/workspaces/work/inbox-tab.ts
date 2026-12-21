@@ -189,9 +189,9 @@ async function readOpenKeeperAsksRelay(signal: AbortSignal): Promise<Result<Keep
 /** A Gate mode in the words a person reads; the server keeps its own name. */
 function gateModeLabel(mode: GateMode): string {
   switch (mode) {
-    case 'manual': return '사람이 하나씩 승인해요'
-    case 'auto_judge': return '판정 모델이 승인할지 정해요'
-    case 'always_allow': return '모두 자동으로 허용해요'
+    case 'manual': return '사람이 하나씩 승인합니다'
+    case 'auto_judge': return '판정 모델이 승인할지 정합니다'
+    case 'always_allow': return '모두 자동으로 허용합니다'
   }
 }
 
@@ -269,7 +269,7 @@ export function mapRelayDashboardGateToInbox(
           const toolName = asNonEmptyString(row?.toolName)
           const sequence = asSafeInt(row?.sequence)
           if (!id || !keeper || !toolName || sequence === null || sequence <= 0) {
-            queueError = '대기 목록에 서버 계약과 다른 줄이 있어요(id·keeper_name·tool_name·sequence).'
+            queueError = '대기 목록에 서버 계약과 다른 줄이 있습니다(id·keeper_name·tool_name·sequence).'
             items.length = 0
             break
           }
@@ -364,7 +364,7 @@ export function mapRelayDashboardGateToInbox(
             ? row.decisionReason === null
             : reason !== null
           if (!id || !keeper || !toolName || decision === null || date === null || Number.isNaN(date.getTime()) || !reasonFits) {
-            auditError = '결정 이력에 서버 계약과 다른 줄이 있어요(id·keeper_name·tool_name·decision_kind·resolved_at).'
+            auditError = '결정 이력에 서버 계약과 다른 줄이 있습니다(id·keeper_name·tool_name·decision_kind·resolved_at).'
             rows.length = 0
             break
           }
@@ -423,7 +423,7 @@ export function mapRelayDashboardGateToInbox(
               || createdAt === null
               || (entry.expiresAt !== null && expiresAt === null)
             ) {
-              rulesError = '승인 규칙에 서버 계약과 다른 줄이 있어요(id·keeper_name·tool_name·request_fingerprint·created_by·source_approval_id·created_at·expires_at).'
+              rulesError = '승인 규칙에 서버 계약과 다른 줄이 있습니다(id·keeper_name·tool_name·request_fingerprint·created_by·source_approval_id·created_at·expires_at).'
               rules.length = 0
               break
             }
@@ -1551,13 +1551,13 @@ export function InboxTab(props: WorkspaceViewProps) {
     return loadInbox('manual', [filter === 'audit' ? 'channel_gate' : filter])
   }
   const chips: readonly { id: InboxFilter; label: string; count: number; ready: boolean }[] = [
-    { id: 'all', label: 'All Open', count: entries.length, ready: allShown },
-    { id: 'tool_approval', label: 'Tool Approvals', count: approvals.length, ready: shown.tool_approval },
-    { id: 'keeper_ask', label: 'Keeper Asks', count: asks.length, ready: shown.keeper_ask },
-    { id: 'channel_gate', label: 'Channel Gate', count: gates.length, ready: shown.channel_gate },
-    { id: 'goal_confirmation', label: 'Goal Confirm', count: goals.length, ready: shown.goal_confirmation },
-    { id: 'schedule_failure', label: 'Schedule Failures', count: scheduleFailures.length, ready: shown.schedule_failure },
-    { id: 'audit', label: '24h Decisions', count: audit.length, ready: shown.audit && !gate?.auditPartial },
+    { id: 'all', label: '전체 대기', count: entries.length, ready: allShown },
+    { id: 'tool_approval', label: '도구 승인', count: approvals.length, ready: shown.tool_approval },
+    { id: 'keeper_ask', label: 'Keeper 질문', count: asks.length, ready: shown.keeper_ask },
+    { id: 'channel_gate', label: '채널 게이트', count: gates.length, ready: shown.channel_gate },
+    { id: 'goal_confirmation', label: '목표 확정', count: goals.length, ready: shown.goal_confirmation },
+    { id: 'schedule_failure', label: '예약 실패', count: scheduleFailures.length, ready: shown.schedule_failure },
+    { id: 'audit', label: '24시간 결정', count: audit.length, ready: shown.audit && !gate?.auditPartial },
   ]
   const decisionPill = busy
     ? html`<span className="wk-status-pill wk-status-pill--info" role="status" title="결정 응답을 기다리는 중…"><${InlineSpinner} /><span className="wk-status-pill-text">결정 응답을 기다리는 중…</span></span>`
@@ -1583,26 +1583,27 @@ export function InboxTab(props: WorkspaceViewProps) {
         `)}
       </div>
       <div className="wk-toolbar-end">
-        <input
-          type="search"
-          data-shortcut-search="true"
-          data-testid="inbox-search"
-          className="wk-input wk-filter-search"
-          aria-label="인박스 검색"
-          placeholder=${mobile ? '인박스 검색' : 'Keeper · 도구 · 질문 · 목표 · 사유 검색…'}
-          value=${searchQuery}
-          onInput=${(e: SyntheticEvent) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
-          onKeyDown=${handleSearchKeyDown}
-          style=${mobile ? undefined : { maxWidth: '18rem' }}
-        />
-        ${normalizedSearch !== '' && html`
-          <span className="mono tnum" data-testid="inbox-filter-count" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', whiteSpace: 'nowrap' }}>
-            ${filterCountLabel}
-          </span>
-        `}
         ${decisionPill}
         <${RefreshButton} onRefresh=${refreshVisibleSources} icon=${refreshIcon(mobile)} />
       </div>
+    </div>
+    <div className="wk-inbox-search-row">
+      <input
+        type="search"
+        data-shortcut-search="true"
+        data-testid="inbox-search"
+        className="wk-input wk-filter-search"
+        aria-label="인박스 검색"
+        placeholder=${mobile ? '인박스 검색' : 'Keeper · 도구 · 질문 · 목표 · 사유 검색…'}
+        value=${searchQuery}
+        onInput=${(e: SyntheticEvent) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
+        onKeyDown=${handleSearchKeyDown}
+      />
+      ${normalizedSearch !== '' && html`
+        <span className="mono tnum" data-testid="inbox-filter-count" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', whiteSpace: 'nowrap' }}>
+          ${filterCountLabel}
+        </span>
+      `}
     </div>
   `
 
@@ -1670,7 +1671,7 @@ export function InboxTab(props: WorkspaceViewProps) {
         ${chipsBar}
         ${decisionErrorNotice}
         <div className="wk-pane-head">
-          <h2 className="wk-pane-title">24h Decisions <span className="wk-chip-count">(${shown.audit && !gate?.auditPartial ? audit.length : '—'})</span></h2>
+          <h2 className="wk-pane-title">24시간 결정 <span className="wk-chip-count">(${shown.audit && !gate?.auditPartial ? audit.length : '—'})</span></h2>
           <div className="wk-pane-status-slot" data-testid="inbox-audit-sync-slot">
             ${auditSyncPill}
           </div>
@@ -1734,6 +1735,7 @@ export function InboxTab(props: WorkspaceViewProps) {
         ariaLabel="통합 HITL 대기열"
         keyboardNavigation=${true}
         getItemKey=${(e: InboxEntry) => e.key}
+        selectedKey=${selectedKey}
         empty=${filterShown
           ? html`<div className="wk-detail-pad"><span className="dtable-absent">${normalizedSearch !== '' && baseEntries.length > 0
               ? '검색 조건에 맞는 항목이 없습니다.'

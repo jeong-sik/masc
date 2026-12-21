@@ -228,6 +228,8 @@ export interface VirtualListProps<T> {
   readonly keyboardNavigation?: boolean
   /** Imperative handle for moving keyboard focus into the list through `rangeExtractor` and `focusMove`. */
   readonly navRef?: RefObject<VirtualListHandle | null>
+  /** External selection key; mounts the selected row via `rangeExtractor` and scrolls it into view when this key changes. */
+  readonly selectedKey?: string | number | null
   /**
    * Scrolls in its parent instead of on its own: what sits above the list in
    * the parent scrolls away with it, and there is one scroller, not one inside
@@ -334,13 +336,16 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
   }
   const focusedIndex = indexOfRow(focusedRow)
   const moveIndex = indexOfRow(focusMove)
+  const selectedIndex = props.selectedKey !== undefined && props.selectedKey !== null && props.items.length > 0
+    ? props.items.findIndex((_, index) => getItemKey(index) === props.selectedKey)
+    : -1
   // Keep the focused button mounted while the viewport scrolls, and mount an
-  // offscreen keyboard destination before handing focus to it.
+  // offscreen keyboard destination or external selected item before scrolling to it.
   const rangeExtractor = useCallback((range: Range) => {
     const indices = defaultRangeExtractor(range)
-    const extra = [focusedIndex, moveIndex].filter(index => index >= 0 && !indices.includes(index))
+    const extra = [focusedIndex, moveIndex, selectedIndex].filter(index => index >= 0 && !indices.includes(index))
     return extra.length === 0 ? indices : [...new Set([...indices, ...extra])].sort((a, b) => a - b)
-  }, [focusedIndex, moveIndex])
+  }, [focusedIndex, moveIndex, selectedIndex])
 
   const { virtualItems, totalSize, scrollToIndex, getScrollOffset, measureElement: measureRowElement } = useVirtualList({
     count: props.items.length,
@@ -349,7 +354,7 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
     overscan: props.overscan,
     initialHeight: typeof props.height === 'number' ? props.height : 480,
     getItemKey: props.getItemKey ? getItemKey : undefined,
-    rangeExtractor: props.keyboardNavigation ? rangeExtractor : undefined,
+    rangeExtractor: (props.keyboardNavigation || props.selectedKey !== undefined) ? rangeExtractor : undefined,
     scrollMargin,
   })
 
@@ -382,6 +387,16 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
       list.scrollTop = Math.max(0, carried - last.margin)
     }
   })
+
+  const prevSelectedKeyRef = useRef<string | number | null | undefined>(props.selectedKey)
+  useLayoutEffect(() => {
+    if (props.selectedKey !== prevSelectedKeyRef.current) {
+      prevSelectedKeyRef.current = props.selectedKey
+      if (props.selectedKey !== undefined && props.selectedKey !== null && selectedIndex >= 0) {
+        scrollToIndex(selectedIndex, { align: 'auto' })
+      }
+    }
+  }, [props.selectedKey, selectedIndex, scrollToIndex])
 
   const list = scrollRef.current
   const ownerDocument = list?.ownerDocument

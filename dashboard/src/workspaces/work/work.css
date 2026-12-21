@@ -335,6 +335,39 @@
   cursor: pointer;
 }
 
+:where(.ap-shell:not([data-mobile="true"])) :where(.wk-filter-row .wk-chip, .wk-toolbar > .wk-chips > .wk-chip) {
+  min-height: var(--btn-h);
+}
+
+.wk-inbox-search-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding-inline: 0;
+}
+
+.wk-inbox-search-row > .wk-filter-search {
+  flex: 1 1 14rem;
+  max-width: 22rem;
+  min-width: 0;
+}
+
+.ap-shell[data-mobile="true"] .wk-inbox-shell:has(> .wk-pane-grow > .md-container > .md-split[data-pane="detail"]) > .wk-inbox-search-row {
+  display: none;
+}
+
+:where(:root:has(.ap-shell[data-mobile="true"])) .wk-inbox-search-row {
+  width: 100%;
+  padding-inline: 0;
+}
+
+:where(:root:has(.ap-shell[data-mobile="true"])) .wk-inbox-search-row > .wk-filter-search {
+  flex: 1 1 auto;
+  max-width: none;
+  min-height: var(--mobile-touch-target-min);
+}
+
 /* A phone keeps a toolbar's filters on one row it can swipe, the toolbar's end
    beside it at full width. Chips that answer a question still wrap. */
 .ap-shell[data-mobile="true"] .wk-toolbar:has(> .wk-chips) {
@@ -392,14 +425,23 @@
 }
 
 .wk-input,
+.wk-select {
+  border-radius: var(--field-radius);
+  font-size: var(--fs-12);
+}
+
+.wk-textarea {
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-13);
+}
+
+.wk-input,
 .wk-select,
 .wk-textarea {
   padding: var(--sp-1) var(--sp-3);
-  border-radius: var(--radius-sm);
   border: 1px solid var(--input-border);
   background: var(--input-bg);
   color: var(--input-fg);
-  font-size: var(--fs-13);
   min-width: 0;
 }
 

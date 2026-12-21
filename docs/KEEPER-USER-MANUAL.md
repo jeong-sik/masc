@@ -1288,6 +1288,30 @@ Skill receiving-turn evidence is read through
 Its coverage describes the retained trace snapshot, not all historical activity.
 Original invocation and later receipt or action remain separate facts.
 
+## Pick a model for one Discord question
+
+A regular mention still starts a question as usual. To choose a model first,
+select the actual bot in Discord wherever the examples say `@bot`.
+
+1. In a connected channel, send `@bot /model Why do we see one side of the Moon?`.
+   The bot lists the Keeper's available choices without starting a model call.
+2. **Reply to that list**. If the model you want is number 2, send `@bot /choose 2`.
+   Use `@bot /choose 1` for automatic routing or `@bot /choose cancel` to stop.
+   When only one model is shown, 1 sends the question to that model first.
+3. If you started with just `@bot /model`, add the question in your reply, such as
+   `@bot /choose 1 Why do we see one side of the Moon?`.
+
+Only the author can use a menu, once in the same conversation within 15 minutes.
+Open a fresh menu after a replacement, a binding change or a server restart.
+Use a regular mention for images and files. The Korean aliases are `/모델`,
+`/선택` and `/선택 취소`.
+
+The choice applies to this Keeper's first attempt on this question. Quota and
+tool restrictions can move another candidate ahead. Future questions and other
+Keepers retain their assignments. Sending a question can incur cost and the
+connected tools retain their configured external delivery and submission behavior.
+Try the example under **Settings → External connections → Discord** without sending anything.
+
 ## Keeper turns with a Lane Add-on
 
 An attached package can contribute tools available to the Keeper and read-only

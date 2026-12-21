@@ -43,11 +43,11 @@ Hive 비밀값은 넷이다(토큰 셋, CDN 접근 키). 각 값은 그 값을 �
 | GraphQL 을 부르는 클라이언트 | Dashboard(Relay 21), TUI(ATD 로 만든 query 75개, `lib/masc_tui/protocol/**/*_graphql_query.ml`) | 호출 코드 |
 | Dashboard 문서 | 149개(query 133, mutation 16). 전문 길이 중앙값 541자, 가장 긴 셋은 8,787·6,338·4,512자 | `dashboard/src/**/__generated__/*.graphql.ts` 의 `text` 를 풀어 셈 |
 | Dashboard 전송 | query 는 공백을 줄여 `GET /graphql?query=…` 로 보내고, 주소가 7,500자를 넘으면 POST 로 바꾼다. 가장 긴 query 의 GET 주소가 6,246자라서 지금 POST 로 가는 query 는 없다. mutation 은 POST 다 | `dashboard/src/core/relay-environment.ts:45,62-145,292-295` |
-| 생성물의 전문을 읽는 곳 | Dashboard 파일 8개(시험 7개), OCaml 시험 둘. OCaml 시험 하나는 Dashboard 문서 전부를 서버 검증기에 넣는다. 보낸 전문을 확인하는 Dashboard 시험도 있다(`connector-catalog.test.ts`, `storage-s3-connect.test.ts` 등) | `params.text` 를 `rg` 로 셈, `test/test_graphql_query_limits.ml:360-400`, `test/observer_notice_computed.ml:312-323` |
-| Dashboard 묶음 | 서버 옆에 깔린 묶음은 `.build-identity.json` 에 source identity(`<commit>/clean` 이나 `<commit>/modified:<digest>`)를 적는다. 그 값은 `null` 일 수 있다. JS 코드는 자기 identity 를 모른다. 설치는 다른 source 의 묶음을 남길 수 있다. unbound 실행은 자산을 요청마다 디스크에서 읽는다 | `dashboard/vite.config.ts:164-176`, `scripts/install-local-build.sh:55-62`, `lib/web_dashboard.ml:222-232` |
+| 생성물의 전문을 읽는 곳 | Dashboard 파일 9개(시험 8개), OCaml 시험 둘. OCaml 시험 하나는 Dashboard 문서 전부를 서버 검증기에 넣는다. 보낸 전문을 확인하는 Dashboard 시험도 있다(`connector-catalog.test.ts`, `storage-s3-connect.test.ts` 등) | `params.text` 를 `rg` 로 셈, `test/test_graphql_query_limits.ml:360-400`, `test/observer_notice_computed.ml:312-323` |
+| Dashboard 묶음 | 서버 옆에 깔린 묶음은 `.build-identity.json` 에 source identity(`<commit>/clean` 이나 `<commit>/modified:<digest>`)를 적는다. 그 값은 `null` 일 수 있다. JS 코드는 3b 부터 빌드가 넣은 상수 `__MASC_SOURCE_IDENTITY__` 로 identity 를 안다(§3.4). 설치는 다른 source 의 묶음을 남길 수 있다. unbound 실행은 자산을 요청마다 디스크에서 읽는다 | `dashboard/vite.config.ts:164-176`, `scripts/install-local-build.sh:55-62`, `lib/web_dashboard.ml:222-232` |
 | 개발 Dashboard | `pnpm dev` 는 `/graphql` 을 이 장비의 운영 서버로 보낸다. 빌드 표시 파일은 dev 에서 만들지 않는다 | `dashboard/package.json:11`, `dashboard/vite.config.ts:254-260` |
 | 설치와 재시작 | 체크아웃 설치(`install-local-build.sh`)는 서버를 재시작하지 않는다. 릴리스 설치(`install.sh`)는 미리 빌드한 묶음을 받고 Node·pnpm 을 쓰지 않는다 | `scripts/install-local-build.sh:44-47`, `scripts/install.sh:1161-1162`(묶음은 python helper 로 푼다. 파일에 node·pnpm·npm·npx 가 0건) |
-| persisted document | 없다. Relay 설정에 `persistConfig` 가 없다 | `dashboard/package.json` 의 `relay` |
+| persisted document | 4a 부터 있다. Relay 가 `dashboard/src/__generated__/persisted-documents.json` 에 문서마다 SHA-256 과 전문을 적는다(§3.5) | `dashboard/package.json` 의 `relay` |
 | Hive | 저장소에 설정·의존성·토큰이 없다. OCaml SDK 는 없다. 참조 구현은 JS 클라이언트 `@graphql-hive/core` 다 | 저장소 `rg`, npm |
 | 밖으로 나가는 HTTP | `Masc_http_client.request`. OCaml Domain 마다 piaf 연결 풀을 쓴다 | `lib/masc_http_client/masc_http_client.mli` |
 | 서버가 쓰는 운영자 비밀값 | 1Password 참조는 Keeper 비밀값 범위에만 있다. 서버 몫 운영자 값을 모으는 설치 저장소(비밀값 RFC 층 3)는 아직 없다 | `lib/keeper/keeper_secret_ref.mli`, `lib/config/env_config_secret_refs.mli` |
@@ -250,15 +250,16 @@ cdn_missing_entries = 1024
 
 **만들기.**
 
-- Relay compiler 의 `persistConfig`(로컬 파일 방식)로 문서마다 해시와 문서를 짝지은 파일을 만든다. 알고리즘은 SHA-256 이다. 생성물에는 전문 대신 해시가 든다. 설정 이름과 지원하는 알고리즘은 4a 에서 Relay 21 문서로 확인한다.
-- 해시 파일은 소스 트리의 Relay 생성물 옆에 생기고, 다른 생성물(지금 192개)처럼 커밋한다. 정확한 경로는 4a 가 정한다. 빌드가 이 파일을 묶음(dist)에 넣고, 릴리스 묶음도 이 파일을 싣는다.
-- 생성물 전문을 읽는 곳과 보낸 전문을 확인하는 Dashboard 시험은 같은 PR 에서 해시 파일을 읽게 옮긴다. 생성물 전문을 읽는 곳은 Dashboard 파일 8개와 OCaml 시험 둘(`test_graphql_query_limits`, `observer_notice_computed`)이다. 3a 의 대조 시험은 문서를 fixture 에 담아 생성물을 읽지 않는다. 3a 의 fixture 생성기(`scripts/graphql-hive-usage-reference/generate.mjs:47,146-148`)는 생성물의 `"text"` 를 읽는다. `persistConfig` 뒤에는 그 값이 null 이라서 생성기도 해시 파일을 읽게 옮긴다. OCaml 시험의 dune 의존(`test/stanzas/test_graphql_query_limits.inc`, `test/stanzas/test_observer_notice_script.inc`)도 해시 파일로 바꾼다. 4a 의 첫 일은 이 목록을 `rg` 로 다시 뽑는 것이다.
-- Dashboard 시험(vitest)은 `import.meta.env.DEV` 가 참이라 그대로 두면 dev 길(전문)을 탄다. id 길을 시험하는 파일은 그 값을 명시해 둔다.
+- Relay compiler 의 `persistConfig`(로컬 파일 방식)로 문서마다 해시와 문서를 짝지은 파일을 만든다. 알고리즘은 SHA-256 이다. 생성물에는 전문 대신 해시가 든다. 설정은 `persistConfig: { file, algorithm: "SHA256" }` 이다. 생성물의 id 는 전문 UTF-8 바이트의 SHA-256 hex 다. vitest 가 150개 모두를 확인한다(`dashboard/src/core/graphql-request.test.ts`).
+- 해시 파일은 `dashboard/src/__generated__/persisted-documents.json` 이다. 다른 생성물(지금 193개)처럼 커밋한다. 빌드가 이 파일을 묶음(dist)에 넣고, 릴리스 묶음도 이 파일을 싣는다.
+- relay-compiler 는 바뀐 생성물의 문서만 파일에 더하고, 낡은 항목은 지우지 않는다. `relay:check` 는 이 파일을 읽지 않는다. 그래서 `pnpm relay` 는 컴파일 뒤 생성물이 가리키는 id 만 남긴다(`dashboard/scripts/prune-persisted-documents.mjs`). 생성물의 id 에 전문이 없으면 실패한다. vitest 는 파일의 id 집합과 생성물의 id 집합이 같은지 본다.
+- 생성물 전문을 읽는 곳과 보낸 전문을 확인하는 Dashboard 시험은 같은 PR 에서 해시 파일을 읽게 옮긴다. 생성물 전문을 읽는 곳은 Dashboard 파일 9개(시험 8개와 `relay-environment.ts`)와 OCaml 시험 둘(`test_graphql_query_limits`, `observer_notice_computed`)이다. 3a 의 대조 시험은 문서를 fixture 에 담아 생성물을 읽지 않는다. 3a 의 fixture 생성기(`scripts/graphql-hive-usage-reference/generate.mjs:47,146-148`)는 생성물의 `"text"` 를 읽는다. `persistConfig` 뒤에는 그 값이 null 이라서 생성기도 해시 파일을 읽게 옮긴다. OCaml 시험의 dune 의존(`test/stanzas/test_graphql_query_limits.inc`, `test/stanzas/test_observer_notice_script.inc`)도 해시 파일로 바꾼다.
+- Dashboard 시험(vitest)은 `vitest.config.ts` 의 define 으로 묶음 해시가 `null` 이라 전문 길을 탄다(3b 의 `__MASC_SOURCE_IDENTITY__` 와 같다). id 길은 `graphql-request.test.ts` 가 묶음 해시를 인자로 넘겨 시험한다. 운영 묶음에 전문이 없는 것은 묶음 시험(`dashboard-bundle-preload.test.ts`)이 본다.
 
 **보내기.** Dashboard network 가 `documentId` 를 보낸다. 값은 `masc-dashboard~<묶음 해시>~<해시>` 다.
 
 - **묶음 해시.** 묶음에 실린 해시 파일 바이트의 SHA-256 을 소문자 hex 64자로 적은 값이다. 빌드가 해시 파일을 묶음에 넣을 때 계산해 JS 에 넣는다. 서버는 옆에 깔린 같은 파일에서 같은 규칙으로 계산한다. 같은 문서 묶음이면 같은 값이라서, 같은 버전에 다른 문서가 오르는 일이 없다.
-- **Hive 꼴.** Hive usage 보고의 `persistedDocumentHash` 는 `^[a-zA-Z0-9_-]{1,64}~[a-zA-Z0-9._-]{1,64}~([A-Za-z]|[0-9]|_){1,128}$` 다(usage-reports 문서의 JSON schema, 2026-12-21 원문). 앱 이름, 묶음 해시(hex 64자), 문서 해시(SHA-256 hex 64자)가 모두 들어간다. app deployment 의 버전도 이 값이라서, 올리기·CDN 주소·usage 가 한 값을 쓴다.
+- **Hive 꼴.** Hive usage 보고의 `persistedDocumentHash` 는 `^[a-zA-Z0-9_-]{1,64}~[a-zA-Z0-9._-]{1,64}~([A-Za-z]|[0-9]|_){1,128}$` 다(usage-reports 문서의 JSON schema, 2026-12-21 원문). 앱 이름, 묶음 해시(hex 64자), 문서 해시(SHA-256 hex 64자)가 모두 들어간다. app deployment 의 버전도 이 값이라서, 올리기·CDN 주소·usage 가 한 값을 쓴다. Hive 의 persisted document 읽기도 id 를 `~` 로 세 칸에 나누고(`@graphql-hive/core` 0.24.0 `cjs/client/persisted-documents.js:13-49`), CDN 주소는 `~` 를 `/` 로 바꾼 `apps/<앱 이름>/<버전>/<해시>` 다(같은 파일 :146). Hive CLI 의 `app:create` 는 앱 이름과 버전을 `--name`, `--version` 으로 받는다(`@graphql-hive/cli` 0.70.2).
 - **source identity 를 쓰지 않는 까닭.** `<commit>/clean`·`<commit>/modified:<digest>` 는 `/` 와 `:` 가 들고, modified 꼴은 64자를 넘는다. 그래서 가운데 칸에 들어가지 않는다. query 는 GET, mutation 은 POST 다.
 
 - `pnpm dev` 의 network 는 id 대신 전문을 보낸다. 전문은 소스 트리의 해시 파일에서 찾는다. 이 길은 dev 에서만 쓰고 운영 묶음에는 싣지 않는다. dev 는 이 장비의 운영 서버로 요청을 보내는데, 운영 서버는 dev 의 새 문서를 모르기 때문이다.
@@ -272,6 +273,7 @@ cdn_missing_entries = 1024
 
 1. 앱 이름이 `masc-dashboard` 가 아니면 「모르는 문서」 오류다.
 2. 버전과 상관없이, 서버 옆에 깔린 묶음의 해시 파일에서 해시로 찾는다. 해시는 문서의 SHA-256 이라서, 찾으면 그 문서가 맞다. 묶음을 디스크에서 읽는 실행(unbound)은 해시 파일도 자산과 같은 때에 다시 읽는다.
+   - 서버는 묶음마다 해시 파일을 한 번 읽고 항목마다 SHA-256 을 확인한다. 하나라도 틀리면 파일 전체를 거절한다. 시작 로그 한 줄이 남고, id 요청은 `DOCUMENTS_UNAVAILABLE` 오류(400)를 받는다. 없는 id 는 `UNKNOWN_DOCUMENT` 오류(400)다. 둘 다 실행하지 않는다.
 3. 없으면 Hive CDN 에서 그 버전의 문서를 받는다. 설치 전에 열어 둔 탭이 보낸 것이다. `target` 과 CDN 찾기 키 셋이 다 있고 맞으며, `hive_cdn` 기록이 있을 때만 이 길을 쓴다. 버전 칸이 소문자 hex 64자가 아닌 id 는 이 길을 쓰지 않는다.
    - 버전은 CDN 주소의 한 칸이 된다. hex 라서 그대로 넣는다.
    - 받은 문서의 SHA-256 이 id 의 해시와 같을 때만 쓴다.
@@ -280,9 +282,9 @@ cdn_missing_entries = 1024
    - 같은 id 를 동시에 여럿 받으면 CDN 은 한 번만 부르고, 나머지는 그 결과를 기다린다.
    - timeout 과 두 상한은 `cdn_timeout_seconds`, `cdn_found_entries`, `cdn_missing_entries` 다(§3.1).
 
-「모르는 문서」를 받은 Dashboard 는 새 묶음을 한 번 다시 읽는다. 다시 읽은 묶음의 묶음 해시가 다시 읽기 전과 같은데 또 「모르는 문서」면, 다시 읽지 않고 오류를 보인다. 같은 일이 끝없이 돌지 않게 하려는 것이다.
+「모르는 문서」를 받은 Dashboard 는 새 묶음을 한 번 다시 읽는다. 다시 읽은 묶음의 묶음 해시가 다시 읽기 전과 같은데 또 「모르는 문서」면, 다시 읽지 않고 오류를 보인다. 같은 일이 끝없이 돌지 않게 하려는 것이다. 다시 읽기 전 묶음 해시는 탭의 sessionStorage 에 둔다(`dashboard/src/core/unknown-document.ts`). 묶음 해시가 없는 탭(`pnpm dev`, vitest)은 전문을 보내서 다시 읽지 않는다.
 
-**올리기.** 1층이 이 서버의 SDL 을 올렸거나 이미 올린 것을 확인한 뒤(§3.2 의 「같으면 건너뛴다」), 1층의 fiber 가 옆에 깔린 묶음의 해시 파일을 app deployment 로 만들고 활성으로 올린다. 실패하면 1층과 같은 응답 규칙과 `publish_retry_seconds` 주기로 다시 한다. 앱 이름은 `masc-dashboard`, 버전은 그 해시 파일의 묶음 해시(§3.5 「보내기」)다. 활성까지 성공한 target 과 버전의 짝은 기록에 남기고, 짝이 기록에 있으면 건너뛴다. target 을 바꾸면 짝이 달라서 새 target 에 다시 올린다. 만들었지만 활성이 실패한 버전은 기록에 없어서 다음 주기에 다시 한다. 이미 만든 deployment 를 다시 만들 때 Hive 가 무엇을 답하는지는 4b 가 확인하고, 그 답도 닫힌 variant 로 읽는다. 해시 파일이 없는 묶음은 올리지 않는다.
+**올리기.** 1층이 이 서버의 SDL 을 올렸거나 이미 올린 것을 확인한 뒤(§3.2 의 「같으면 건너뛴다」), 1층의 fiber 가 옆에 깔린 묶음의 해시 파일을 app deployment 로 만들고 활성으로 올린다. 올리기는 1층 fiber 안이라 `Graphql_hive_fiber.run` 을 함께 쓴다. 올리기가 예외로 끝나면 1층 상태가 `Ended` 가 되고 SDL 올리기도 멈춘다(§3.2). 실패하면 1층과 같은 응답 규칙과 `publish_retry_seconds` 주기로 다시 한다. 앱 이름은 `masc-dashboard`, 버전은 그 해시 파일의 묶음 해시(§3.5 「보내기」)다. 활성까지 성공한 target 과 버전의 짝은 기록에 남기고, 짝이 기록에 있으면 건너뛴다. target 을 바꾸면 짝이 달라서 새 target 에 다시 올린다. 만들었지만 활성이 실패한 버전은 기록에 없어서 다음 주기에 다시 한다. 이미 만든 deployment 를 다시 만들 때 Hive 가 무엇을 답하는지는 4b 가 확인하고, 그 답도 닫힌 variant 로 읽는다. 해시 파일이 없는 묶음은 올리지 않는다.
 
 **전문 query.** TUI, Playground, curl, `pnpm dev` 는 전문을 보낸다. id 만 받도록 닫을지는 6장 3번이다.
 
@@ -307,7 +309,7 @@ cdn_missing_entries = 1024
 | 2 | `graphql-schema-check` job 과 헌법 문단 | 0, 1b | 필드 하나를 지운 시험 가지에서 job 이 돌고, Hive 가 그 삭제를 변경 목록에 적는다. 사용량으로 깨는 변경을 판정하는지는 3b 뒤에 Dashboard 가 읽는 필드로 다시 확인한다 |
 | 3a | `Graphql_hive_coordinates.collect`, `Graphql_hive_normalize.document`, 참조 구현 대조 시험 | | 대조 fixture 전부에서 좌표 집합과 정규화한 문서가 같다 |
 | 3b | 켜기 조건과 설정 읽기, 메모리 버퍼와 보내기, 상태 읽기, 라우트의 헤더 넘기기, Dashboard JS 에 source identity 넣기, Dashboard·TUI 헤더 | 1a, 3a | 운영 Hive 화면에 operation 이 클라이언트별로 보인다. 버퍼가 차면 가장 오래된 기록을 버리고 세며 응답이 기다리지 않는 시험. 보내는 중인 묶음이 버퍼 참으로 두 번 세이지 않는 시험. 5xx·429 뒤 같은 기록을 다시 보내는 시험. 400·401 에서 멈추고 기록을 바꾸면 다시 보내는 시험. 413 나누기와 기록 하나 413·목록 밖 응답의 멈춤 시험. 413 반쪽 하나가 실패하면 남은 반쪽까지 순서대로 되돌리는 시험. 멈춤·429 기다림이 아니면 정상 종료 때 한 번 보내는 시험. 실제 연결 풀로, 서버 switch 가 끝나기 전에 마지막 묶음이 나가고 남은 수가 전해지는 시험. 답이 없는 Hive 가 종료를 붙잡지 않는 시험. 3층 키 하나가 없거나 0 이면 3층만 꺼지는 시험. Hive 설정이 없는 설치에 버퍼가 없는 시험. 일주일 동안 하루 operation 수와 「버퍼 참」 수를 적는다. 200 본문의 `rejected` 를 「Hive 거절」에 세고 계속 보내는 시험. 꼴이 다르거나 합이 맞지 않는 200 본문을 「결과 모름」에 세고 멈추며, 그 묶음을 다시 보내지 않고, `hive_usage` 기록을 바꿔도 멈춤이 풀리지 않는 시험 |
-| 4a | `persistConfig`, 해시 파일을 묶음에 싣기, 묶음 해시를 JS 에 넣기, Dashboard `documentId`, dev 전문 길, 라우트의 id 받기, 묶음 해시 파일 찾기, 전문을 읽던 시험·3a fixture 생성기와 dune 의존 옮기기 | 3a, 3b | `relay:check`. 빌드가 JS 에 넣은 묶음 해시와 서버가 해시 파일에서 계산한 값이 같은 시험. Dashboard 가 보내는 id 가 Hive 의 `persistedDocumentHash` 꼴에 맞는 시험. 아는 id 실행 시험, 모르는 id 오류 시험, `query` 와 `documentId` 를 함께 보내면 400. query 한도 시험, `observer_notice_computed`, 3a fixture 생성기가 해시 파일로 돈다(3a 대조 시험은 Relay 생성물을 읽지 않는다). `pnpm dev` 로 새 문서를 실행한다. Hive 설정이 없어도 묶음 안 문서 찾기가 도는 시험 |
+| 4a | `persistConfig`, 해시 파일을 묶음에 싣기, 묶음 해시를 JS 에 넣기, Dashboard `documentId`, dev 전문 길, 라우트의 id 받기, 묶음 해시 파일 찾기, 「모르는 문서」에 한 번 다시 읽기, 전문을 읽던 시험·3a fixture 생성기와 dune 의존 옮기기 | 3a, 3b | `relay:check`. 빌드가 JS 에 넣은 묶음 해시와 서버가 해시 파일에서 계산한 값이 같은 시험. Dashboard 가 보내는 id 가 Hive 의 `persistedDocumentHash` 꼴에 맞는 시험. 아는 id 실행 시험, 모르는 id 오류 시험, `query` 와 `documentId` 를 함께 보내면 400. query 한도 시험, `observer_notice_computed`, 3a fixture 생성기가 해시 파일로 돈다(3a 대조 시험은 Relay 생성물을 읽지 않는다). `pnpm dev` 로 새 문서를 실행한다. Hive 설정이 없어도 묶음 안 문서 찾기가 도는 시험 |
 | 4b | 서버의 app deployment 올리기, CDN 찾기(해시 대조·상한·「없음」 캐시·동시 요청 한 번), 사용량의 `persistedDocumentHash` | 1b, 3b, 4a | Hive 화면에 app deployment 와 그 문서의 사용량이 보인다. 해시가 다른 CDN 문서를 거절하는 시험. CDN 실패를 「없음」으로 기억하지 않는 시험. CDN 찾기 키가 없으면 CDN 찾기만 꺼지고 묶음 안 문서 찾기는 도는 시험. 1층이 꺼지거나 멈추면 올리기가 그 까닭으로 기다리는 시험. 올리기의 5xx 재시도와 401 멈춤 시험. 활성이 5xx 로 실패한 버전을 다음 주기에 다시 올리고, 401 이나 모르는 결과면 §3.2 처럼 멈추고, target 을 바꾸면 같은 버전도 새 target 에 올리는 시험 |
 
 1a 와 3a 는 서로 기다리지 않는다. 4a 는 3a 와 3b 뒤다. 3a 의 fixture 생성기가 생성물 전문을 읽어서 4a 가 그 생성기를 해시 파일로 옮긴다. 4a 는 3b 가 라우트에서 넘기기 시작한 인자에 document id 를 더한다. 4a 의 `documentId` 버전 칸은 4a 가 만드는 해시 파일의 묶음 해시다. 3b 가 JS 에 넣는 source identity 는 헤더에만 쓰여서, 4b 가 3b·4a 를 다시 열 일이 없다. 2 는 1b 가 기준 버전을 올린 뒤에 확인할 수 있다.

@@ -1,0 +1,30 @@
+(** Standalone GraphQL schema types and Query fields for:
+    - [Query.verificationRequests]
+    - [Query.skills]
+    - [Query.worldMemory]
+
+    Polymorphic in ['ctx] so this module never depends on {!Graphql_api} or
+    [masc.server]. Blocking disk and SQLite reads offload via
+    {!Domain_pool_ref.submit_io_or_inline}. *)
+
+type authorized =
+  { config : Workspace.config
+  ; reads_keeper : (string -> bool) option
+  }
+
+type 'ctx fields =
+  { verification_requests_field : ('ctx, unit) Gql_field_error.Schema.field
+  ; skills_field : ('ctx, unit) Gql_field_error.Schema.field
+  ; world_memory_field : ('ctx, unit) Gql_field_error.Schema.field
+  }
+
+val make_fields :
+  authorize:
+    ('ctx ->
+    parent:string ->
+    field:string ->
+    (authorized, Gql_field_error.t) result) ->
+  'ctx fields
+(** Builds all Verification Requests, World Memory, and Skills Catalog GraphQL
+    types and returns the three [Query] fields individually so {!Graphql_api}
+    can splice each field at its exact canonical schema position. *)

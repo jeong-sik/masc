@@ -91,6 +91,10 @@ val http_error_to_string : http_error -> string
 val build_url : endpoint -> path:string -> string
 val build_origin : endpoint -> string
 
+val graphql_client_headers : (string * string) list
+(** [x-graphql-client-name: masc-tui] and, when this binary knows its source
+    identity, [x-graphql-client-version] with it. *)
+
 val build_headers :
   ?extra:(string * string) list ->
   ?content_type:string ->
@@ -99,7 +103,8 @@ val build_headers :
   (string * string) list
 (** Build sanitized HTTP headers, stripping NUL and ASCII control bytes from
     values, dropping invalid/CTL header names, and automatically injecting
-    [X-Masc-Expected-Instance], [X-Masc-Expected-Workspace], and either
+    {!graphql_client_headers}, [X-Masc-Expected-Instance],
+    [X-Masc-Expected-Workspace], and either
     [Authorization: Bearer ...] (for {!Bearer_token}) or [Cookie] + [Origin]
     (+ [x-masc-csrf-token] when [unsafe = true], for {!Session_cookie}).
     Never emits both [Cookie] and [Authorization] on the same request. *)

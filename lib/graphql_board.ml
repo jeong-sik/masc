@@ -1216,11 +1216,14 @@ let make_fields ~authorize =
                                        post.attachment_ids;
                                    pr_chain =
                                      lazy
-                                       (Hashtbl.find_opt
-                                          (snd
-                                             (read_succession_chains
-                                                ~reader:auth.reader))
-                                          canonical_post_id);
+                                       (Domain_pool_ref.submit_io_or_inline
+                                          ~name:"Graphql_board.boardPost.chain"
+                                          (fun () ->
+                                            Hashtbl.find_opt
+                                              (snd
+                                                 (read_succession_chains
+                                                    ~reader:auth.reader))
+                                              canonical_post_id));
                                  }
                                in
                                let make_comment_row (c : Board.comment) =

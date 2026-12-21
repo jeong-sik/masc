@@ -63,6 +63,13 @@ let woken effects =
 
 let woken_names effects = List.map fst (woken effects)
 
+(* Whose Keeper each name is. One [unread] has an owner not read yet; one
+   [restricted] belongs to a person. The rest are the operator's. *)
+let owned_by ?(unread = fun (_ : string) -> false) restricted name =
+  if unread name then Patchbay_loop_laws.Recipients.Unread
+  else if restricted name then Patchbay_loop_laws.Recipients.Person "person"
+  else Patchbay_loop_laws.Recipients.Open
+
 let short_quorums effects =
   List.filter_map
     (function
@@ -320,7 +327,7 @@ let test_unread_declaration () =
     E.step_trigger ~patches:[doc] ~rosters:[group]
       ~owner_of_subject:(fun ~subject_key:_ -> None) ~eval_gate:(fun ~assuming:_ _ -> E.Gate_opens)
       ~unread_members:["unknown"] ~prior_delivery
-      ~operator_patch_only:(fun name -> restricted && String.equal name "unknown")
+      ~receiver:(owned_by (fun name -> restricted && String.equal name "unknown"))
       (submitted ~actor "ev-kept")
   in
   let retry = function
@@ -350,8 +357,8 @@ let test_incomplete_quorum () =
     E.step_trigger ~patches:[quorum_patch ~exclude_actor:true n]
       ~rosters:[group visible] ~owner_of_subject:(fun ~subject_key:_ -> None)
       ~eval_gate:(fun ~assuming:_ _ -> E.Gate_opens)
-      ~operator_patch_only:(fun name -> List.mem name restricted || List.mem name uncertain)
-      ~owner_unread:(fun name -> List.mem name uncertain)
+      ~receiver:(owned_by ~unread:(fun name -> List.mem name uncertain)
+                   (fun name -> List.mem name restricted))
       ~group_scan:(fun _ ->
         if group_unread then Patchbay_loop_laws.Roles.Unlisted else Listed) ~unread_members:hidden
       (submitted ~actor "ev-possible") in
@@ -446,7 +453,7 @@ exclude_actor = false
       {cable with filter; gate; exclude_actor=exclude}) doc.cables in
     E.step_trigger ~patches:[{doc with cables}] ~rosters ?goal_links
       ~owner_of_subject:(fun ~subject_key:_ -> None) ~eval_gate:(fun ~assuming:_ _ -> E.Gate_unread)
-      ~operator_patch_only:(fun _ -> restricted) ~owner_unread:(fun _ -> unknown)
+      ~receiver:(owned_by ~unread:(fun _ -> unknown) (fun _ -> restricted))
       ~source_unread:(fun gid k -> FC.equal_slug gid group && String.equal k missing)
       envelope in
   let approved = verdict ~producer:" builder " S.Verdict_approved "kept" in
@@ -585,8 +592,8 @@ let test_owner_capacity () =
       hand_over_patch.cables in
     E.step_trigger ~patches:[{hand_over_patch with cables}] ~rosters:[group]
       ~owner_of_subject:(fun ~subject_key:_ -> Some " rev-a ")
-      ~operator_patch_only:(fun name -> name="rev-a" && restricted)
-      ~owner_unread:(fun name -> name="rev-a" && unknown)
+      ~receiver:(owned_by ~unread:(fun name -> name="rev-a" && unknown)
+                   (fun name -> name="rev-a" && restricted))
       ~unread_members:(if visible then [] else ["rev-a"])
       ~eval_gate:(fun ~assuming:_ _ -> gate) (submitted ~actor:" rev-a " "ev-owner") in
   (match route E.Gate_unread, route E.Gate_opens with
@@ -649,8 +656,8 @@ exclude_actor = true
     E.step_trigger ~patches:[doc] ~rosters:[]
       ~group_scan:(fun _ -> Patchbay_loop_laws.Roles.Unlisted)
       ~source_unread:(fun _ name -> name = "builder-a")
-      ~operator_patch_only:(fun name -> name = "builder-a")
-      ~owner_unread:(fun _ -> uncertain)
+      ~receiver:(owned_by ~unread:(fun name -> name = "builder-a" && uncertain)
+                   (fun name -> name = "builder-a"))
       ~owner_of_subject:(fun ~subject_key:_ -> Some owner)
       ~eval_gate:(fun ~assuming:_ _ -> E.Gate_opens)
       (verdict ~producer:"builder-a" S.Verdict_approved "ev-unlisted") in
@@ -723,8 +730,7 @@ let test_idle_owner () =
     E.step_trigger ~patches:[{hand_over_patch with cables}]
       ~rosters:[roster "reviewers" ["rev-b",state]; roster "builders" []]
       ~owner_of_subject:(fun ~subject_key:_ -> Some "rev-a")
-      ~operator_patch_only:(String.equal "rev-a")
-      ~owner_unread:(fun k -> uncertain && k="rev-a")
+      ~receiver:(owned_by ~unread:(fun k -> uncertain && k="rev-a") (String.equal "rev-a"))
       ~unread_members:("rev-a" :: others)
       ~eval_gate:(fun ~assuming:_ _ -> if idle then E.Gate_opens else E.Gate_unread)
       (submitted ~actor:(if excluding then "rev-a" else "worker") "ev-owner-idle") in

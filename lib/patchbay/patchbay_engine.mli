@@ -87,14 +87,16 @@ type dispatched_effect =
               in this step. They merged into this one wake and add no row of
               their own. *)
       operator_authority : bool;
-          (** The cable's patch declares [operator_authority = true]. When
-              several cables to one Keeper merge into one wake, it is true if
-              any of their patches declares it. *)
+          (** The cable's patch vouched for this Keeper's turn
+              ({!Patchbay_loop_laws.Recipients.admission}): a patch that declares
+              [operator_authority = true] does. When several cables to one
+              Keeper merge into one wake, it is true if any of them vouched. *)
     }
   | Withheld_from_keeper of {
-      (** [keeper_name] takes rows only from patches that declare
-          [operator_authority = true] ([step_trigger]'s [operator_patch_only])
-          and this cable's patch does not. Nothing is delivered to it. Named
+      (** This cable's patch is not admitted at [keeper_name]
+          ({!Patchbay_loop_laws.Recipients.admission} with [step_trigger]'s
+          [receiver]): it waits for a reading or is withheld. Nothing is
+          delivered to it. Named
           for a cable into the Keeper's inbox, for each such member of a
           [broadcast], for the subject's owner at [route_owner], and for the
           member an event would have gone to when a group has only such
@@ -266,12 +268,12 @@ val step_trigger :
   owner_of_subject:(subject_key:string -> string option) ->
   eval_gate:(assuming:(Patchbay_first_class.slug * string) option ->
              Patchbay_signal.gate_condition -> gate_reading) ->
-  ?operator_patch_only:(string -> bool) ->
+  ?receiver:(string -> string Patchbay_loop_laws.Recipients.receiver) ->
+  ?owner_standing:(string -> Patchbay_loop_laws.Recipients.standing) ->
   ?prior_delivery:(string -> prior_delivery) ->
   ?unread_members:string list ->
   ?unread_aliases:string list ->
   ?source_unread:(Patchbay_first_class.slug -> string -> bool) ->
-  ?owner_unread:(string -> bool) ->
   ?keeper_absent:(string -> bool) ->
   ?group_scan:(Patchbay_first_class.slug -> string Patchbay_loop_laws.Roles.roster) ->
   ?goal_links:Patchbay_signal.goal_links ->
@@ -323,9 +325,13 @@ val step_trigger :
     passes a utility once on a way. A cable into a Fusion seat delivers
     nothing: a seat only declares a preset's wiring.
 
-    [operator_patch_only keeper] says that [keeper] takes rows only from
-    patches that declare [operator_authority = true]; absent, no Keeper is
-    so restricted. A cable of any other patch into that Keeper's inbox
+    [receiver keeper] says whose Keeper [keeper] is: the operator's
+    ([Open]), a person's ([Person]), one whose owner is disabled, or not
+    read yet ([Unread]); absent, every Keeper is [Open]. [owner_standing]
+    reads the standing of a patch's owner, and only for a patch that has
+    an owner; absent, every owner is [Inactive]. {!Patchbay_loop_laws.Recipients.admission} decides from these
+    and the patch's authority whether the patch's row reaches the Keeper.
+    A cable of a patch that is not admitted into that Keeper's inbox
     answers [Withheld_from_keeper] and delivers nothing. In a group such a
     Keeper is no member for that patch. [dispatch_one] chooses among the
     others, and names the one it would have chosen when none of the others
@@ -356,9 +362,9 @@ val step_trigger :
     awaiting its definition with a known list of declarations naming it,
     and a failed Keeper directory listing. [keeper_absent] rules out a
     retry for a direct receiver only when its file is definitively absent.
-    [owner_unread] identifies temporary access uncertainty among
-    restricted Keepers. When their recovery could fill a short quorum,
-    the source can retry. Broadcasts preserve the known destinations.
+    A Keeper at which the patch's verdict is [Await] may still be
+    admitted once it is read. When such Keepers could fill a short
+    quorum, the source can retry. Broadcasts preserve the known destinations.
     [route_owner] waits for the named owner's missing declaration before
     falling back when a member could still receive. [exclude_actor] rules
     the actor out before this check. Actor and owner comparisons trim
@@ -387,8 +393,8 @@ val step_trigger :
     answers [Withheld_loop] when the end of that work leads back to the turn
     that ended, under the rosters given. A return path must be able to
     wake its receivers under each patch's authority, with enough eligible
-    members for any quorum it needs. [operator_patch_only] must describe
-    the same per-name policy throughout one step. The check is made for
+    members for any quorum it needs. [receiver] and [owner_standing] must
+    give the same answer for a name throughout one step. The check is made for
     each cable and each Keeper it reaches: the other members of a [broadcast] are still told, and
     [dispatch_one] does not choose again. A patch is saved only when it
     closes no such loop ({!Patchbay_toml.save_atomic}); a roster that changes
@@ -426,12 +432,12 @@ val step_walk_end :
   owner_of_subject:(subject_key:string -> string option) ->
   eval_gate:(assuming:(Patchbay_first_class.slug * string) option ->
              Patchbay_signal.gate_condition -> gate_reading) ->
-  ?operator_patch_only:(string -> bool) ->
+  ?receiver:(string -> string Patchbay_loop_laws.Recipients.receiver) ->
+  ?owner_standing:(string -> Patchbay_loop_laws.Recipients.standing) ->
   ?prior_delivery:(string -> prior_delivery) ->
   ?unread_members:string list ->
   ?unread_aliases:string list ->
   ?source_unread:(Patchbay_first_class.slug -> string -> bool) ->
-  ?owner_unread:(string -> bool) ->
   ?keeper_absent:(string -> bool) ->
   ?group_scan:(Patchbay_first_class.slug -> string Patchbay_loop_laws.Roles.roster) ->
   ?goal_links:Patchbay_signal.goal_links ->

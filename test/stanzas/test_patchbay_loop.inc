@@ -5,4 +5,4 @@
 (test
  (name test_patchbay_loop)
  (modules test_patchbay_loop)
- (libraries alcotest masc.patchbay masc.patchbay_stage unix))
+ (libraries alcotest masc.patchbay masc.patchbay_stage masc.patchbay_loop_laws unix))

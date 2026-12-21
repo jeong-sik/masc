@@ -654,13 +654,207 @@ End Reach.
     Keeper may hear a cable as sender even when the same patch cannot
     wake it. Test the quorum after authority and actor exclusion. *)
 Module Recipients.
-Definition allowed (declared : bool) (restricted : unit -> bool) :=
-  if declared then true else negb (restricted tt).
+(** Whose rows a patch may queue at a Keeper. An operator's patch reaches
+    every Keeper and vouches for the turn its row opens. A person's own
+    patch reaches the operator's Keepers and vouches only at that person's
+    Keepers. A shared patch reaches only the operator's Keepers. The patch
+    of a stopped owner reaches no one. What cannot be read yet waits.
+    [vouched] is the flag the row carries to the turn. *)
+Inductive authority (U : Type) := Operator | Owned (u : U) | Shared.
+Inductive standing := Active | Inactive | Unread_owner.
+Inductive receiver (U : Type) := Open | Person (v : U) | Disabled | Unread.
+Inductive withhold := Operator_patch_required | Owner_mismatch | Patch_owner_inactive.
+Inductive verdict := Allow (vouched : bool) | Await | Withhold (w : withhold).
 
-Theorem allowed_iff declared restricted :
-  allowed declared restricted = true <->
-    declared = true \/ restricted tt = false.
-Proof. destruct declared; simpl; [tauto|rewrite negb_true_iff; intuition discriminate]. Qed.
+Arguments Operator {U}. Arguments Owned {U} u. Arguments Shared {U}.
+Arguments Open {U}. Arguments Person {U} v. Arguments Disabled {U}. Arguments Unread {U}.
+
+Section Admission.
+Context {U : Type} (same : U -> U -> bool) (standing_of : U -> standing).
+Hypothesis identity : forall x y, same x y = true <-> x = y.
+
+(** An operator's patch reads neither the owner nor the receiver. A
+    person's patch reads the receiver only while its owner is active. *)
+Definition admission (a : authority U) (r : unit -> receiver U) :=
+  match a with
+  | Operator => Allow true
+  | Shared =>
+      match r tt with
+      | Open => Allow false
+      | Person _ | Disabled => Withhold Operator_patch_required
+      | Unread => Await
+      end
+  | Owned u =>
+      match standing_of u with
+      | Inactive => Withhold Patch_owner_inactive
+      | Unread_owner => Await
+      | Active =>
+          match r tt with
+          | Open => Allow false
+          | Person v => if same u v then Allow true else Withhold Owner_mismatch
+          | Disabled => Withhold Operator_patch_required
+          | Unread => Await
+          end
+      end
+  end.
+
+Theorem allow_iff a r vouched :
+  admission a r = Allow vouched <->
+    (a = Operator /\ vouched = true) \/
+    (r tt = Open /\ vouched = false /\
+       (a = Shared \/ exists u, a = Owned u /\ standing_of u = Active)) \/
+    (exists u, a = Owned u /\ standing_of u = Active /\ r tt = Person u /\ vouched = true).
+Proof.
+  unfold admission. destruct a as [|u|]; [|destruct (standing_of u) eqn:Standing|].
+  - split; [intros [= <-]; auto|].
+    intros [[_ ->]|[[_ [_ [Bad|[w [Bad _]]]]]|[w [Bad _]]]]; easy.
+  - destruct (r tt) as [|v| |] eqn:Reached.
+    + split; [intros [= <-]; right; left; eauto 7|].
+      intros [[Bad _]|[[_ [-> _]]|[w [_ [_ [Bad _]]]]]]; easy.
+    + destruct (same u v) eqn:Same.
+      * apply identity in Same as <-.
+        split; [intros [= <-]; right; right; eauto|].
+        intros [[Bad _]|[[Bad _]|[w [[= <-] [_ [_ ->]]]]]]; easy.
+      * split; [discriminate|].
+        intros [[Bad _]|[[Bad _]|[w [[= <-] [_ [[= ->] _]]]]]];
+          [easy|easy|rewrite (proj2 (identity u u) eq_refl) in Same; discriminate].
+    + split; [discriminate|]. intros [[Bad _]|[[Bad _]|[w [_ [_ [Bad _]]]]]]; easy.
+    + split; [discriminate|]. intros [[Bad _]|[[Bad _]|[w [_ [_ [Bad _]]]]]]; easy.
+  - split; [discriminate|].
+    intros [[Bad _]|[[_ [_ [Bad|[w [[= <-] Active']]]]]|[w [[= <-] [Active' _]]]]];
+      [easy|easy|congruence|congruence].
+  - split; [discriminate|].
+    intros [[Bad _]|[[_ [_ [Bad|[w [[= <-] Active']]]]]|[w [[= <-] [Active' _]]]]];
+      [easy|easy|congruence|congruence].
+  - destruct (r tt) eqn:Reached; split; try discriminate.
+    + intros [= <-]. right; left; auto.
+    + intros [[Bad _]|[[_ [-> _]]|[w [Bad _]]]]; easy.
+    + intros [[Bad _]|[[Bad _]|[w [Bad _]]]]; easy.
+    + intros [[Bad _]|[[Bad _]|[w [Bad _]]]]; easy.
+    + intros [[Bad _]|[[Bad _]|[w [Bad _]]]]; easy.
+Qed.
+
+(** A row that carries the vouched flag, the only row a person's Keeper
+    opens a turn for, came from the operator or from the person whose
+    Keeper receives it. *)
+Theorem vouched_by_owner a r :
+  admission a r = Allow true ->
+  a = Operator \/ exists u, a = Owned u /\ standing_of u = Active /\ r tt = Person u.
+Proof.
+  rewrite allow_iff. intros [[-> _]|[[_ [Bad _]]|[u [-> [Active' [Reached _]]]]]];
+    [left; reflexivity|discriminate|right; eauto].
+Qed.
+
+Theorem await_iff a r :
+  admission a r = Await <->
+    (a = Shared /\ r tt = Unread) \/
+    (exists u, a = Owned u /\
+       (standing_of u = Unread_owner \/ (standing_of u = Active /\ r tt = Unread))).
+Proof.
+  unfold admission. destruct a as [|u|].
+  - split; [discriminate|]. intros [[Bad _]|[u [Bad _]]]; discriminate.
+  - destruct (standing_of u) eqn:Standing.
+    + destruct (r tt) as [|v| |] eqn:Reached;
+        [| destruct (same u v) | |]; split; try discriminate;
+        try (intros [[Bad _]|[w [[= <-] [Unread'|[_ Unread']]]]]; congruence).
+      intros _. right. eauto.
+    + split; [discriminate|].
+      intros [[Bad _]|[w [[= <-] [Unread'|[Active' _]]]]]; congruence.
+    + split; [intros _; right; eauto|reflexivity].
+  - destruct (r tt) eqn:Reached; split; try discriminate;
+      try (intros [[_ Unread']|[w [Bad _]]]; congruence).
+    intros _. left. auto.
+Qed.
+
+(** An active owner's patch is withheld from another person's Keeper. *)
+Theorem mismatch_iff a r :
+  admission a r = Withhold Owner_mismatch <->
+    exists u v, a = Owned u /\ standing_of u = Active /\ r tt = Person v /\ u <> v.
+Proof.
+  unfold admission. destruct a as [|u|].
+  - split; [discriminate|intros (u&v&Bad&_); discriminate].
+  - destruct (standing_of u) eqn:Standing.
+    + destruct (r tt) as [|v| |] eqn:Reached;
+        try (split; [discriminate|intros (w&x&Hw&_&Hx&_); discriminate Hx]).
+      destruct (same u v) eqn:Same.
+      * split; [discriminate|].
+        intros (w&x&Hw&_&Hx&Differ). injection Hw as <-. injection Hx as <-.
+        apply identity in Same. contradiction.
+      * split; [intros _|reflexivity].
+        exists u, v. split; [reflexivity|]. split; [exact Standing|].
+        split; [reflexivity|]. intros Equal. subst v.
+        rewrite (proj2 (identity u u) eq_refl) in Same. discriminate.
+    + split; [discriminate|intros (w&x&Hw&Active'&_); congruence].
+    + split; [discriminate|intros (w&x&Hw&Active'&_); congruence].
+  - destruct (r tt); split; try discriminate; intros (w&x&Bad&_); discriminate.
+Qed.
+
+(** A stopped owner's patch reaches no one, whatever the receiver. *)
+Theorem inactive_iff a r :
+  admission a r = Withhold Patch_owner_inactive <->
+    exists u, a = Owned u /\ standing_of u = Inactive.
+Proof.
+  unfold admission. destruct a as [|u|].
+  - split; [discriminate|intros (u&Bad&_); discriminate].
+  - destruct (standing_of u) eqn:Standing.
+    + split; [|intros (w&Hw&Stopped); injection Hw as <-; congruence].
+      destruct (r tt) as [|v| |]; try discriminate.
+      destruct (same u v); discriminate.
+    + split; [intros _; eauto|reflexivity].
+    + split; [discriminate|intros (w&Hw&Stopped); injection Hw as <-; congruence].
+  - split; [destruct (r tt); discriminate|intros (u&Bad&_); discriminate].
+Qed.
+
+(** A Keeper that is not open to every patch, and is not the patch owner's
+    own, needs an operator's patch. *)
+Theorem operator_required_iff a r :
+  admission a r = Withhold Operator_patch_required <->
+    (a = Shared /\ (r tt = Disabled \/ exists v, r tt = Person v)) \/
+    (exists u, a = Owned u /\ standing_of u = Active /\ r tt = Disabled).
+Proof.
+  unfold admission. destruct a as [|u|].
+  - split; [discriminate|intros [[Bad _]|(u&Bad&_)]; discriminate].
+  - destruct (standing_of u) eqn:Standing.
+    + destruct (r tt) as [|v| |] eqn:Reached.
+      * split; [discriminate|intros [[Bad _]|(w&_&_&Bad)]; discriminate].
+      * split; [destruct (same u v); discriminate|].
+        intros [[Bad _]|(w&_&_&Bad)]; discriminate.
+      * split; [intros _; right; eauto|reflexivity].
+      * split; [discriminate|intros [[Bad _]|(w&_&_&Bad)]; discriminate].
+    + split; [discriminate|intros [[Bad _]|(w&Hw&Active'&_)]; [discriminate|]].
+      injection Hw as <-. congruence.
+    + split; [discriminate|intros [[Bad _]|(w&Hw&Active'&_)]; [discriminate|]].
+      injection Hw as <-. congruence.
+  - destruct (r tt) as [|v| |] eqn:Reached.
+    + split; [discriminate|intros [[_ [Bad|(v&Bad)]]|(u&Bad&_)]; discriminate].
+    + split; [intros _; left; eauto|reflexivity].
+    + split; [intros _; left; auto|reflexivity].
+    + split; [discriminate|intros [[_ [Bad|(v&Bad)]]|(u&Bad&_)]; discriminate].
+Qed.
+End Admission.
+
+Definition admitted v := match v with Allow _ => true | Await | Withhold _ => false end.
+Definition awaits v := match v with Await => true | Allow _ | Withhold _ => false end.
+
+(** A patch with no owner admits as before owners existed: by its
+    operator flag, or at an unrestricted Keeper. The row carries the flag. *)
+Definition unowned {U} (declared : bool) : authority U :=
+  if declared then Operator else Shared.
+
+Theorem unowned_iff {U} same standing_of declared (r : unit -> receiver U) :
+  admitted (admission same standing_of (unowned declared) r) = true <->
+    declared = true \/ r tt = Open.
+Proof.
+  unfold unowned, admission, admitted. destruct declared; [tauto|].
+  destruct (r tt); intuition discriminate.
+Qed.
+
+Theorem unowned_vouched {U} same standing_of declared (r : unit -> receiver U) vouched :
+  admission same standing_of (unowned declared) r = Allow vouched -> vouched = declared.
+Proof.
+  unfold unowned, admission. destruct declared; [congruence|].
+  destruct (r tt); congruence.
+Qed.
 
 Section Members.
 Context {A : Type}.

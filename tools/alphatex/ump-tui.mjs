@@ -9,30 +9,31 @@ import { StatusReader } from './status-reader.mjs'
 const help = [
   ':scope SOURCE GROUP CHANNEL (1–16) selects its first event in the current view; :select PACKET:WORD selects an exact attack',
   ':pitch-absolute 60.5 sets exact MIDI-note units (1/512); :velocity 0–65535; :reset-note restores original fields',
-  ':expressions / :notes switches views; :select-expression PACKET:WORD selects a recorded per-note message',
+  ':expressions / :notes / :clocks / :events switches views; :select-expression / :select-clock / :select-event selects by ID',
   ':value32 0–4294967295 edits its raw data word; :reset-expression restores its original value',
-  ':events shows all original messages; :select-event PACKET:WORD; :time HOST_TICKS edits the selected event',
+  ':select-voice [NOTE_ID] pairs one unambiguous MIDI2 attack, release and per-note controllers/bend/pressure/management',
+  ':voice-shift-ticks / -seconds / -beats OFFSET moves the paired voice and its per-note followers atomically',
+  ':voice-at-ticks / -seconds / -beats START repositions the paired voice; :voice-duration-ticks / -seconds / -beats LEN sets release',
+  ':voice-stretch RATIO scales paired voice distances in BigInt; :remove-voice [NOTE_ID] removes the whole paired voice',
+  ':remove-event [ID...] removes explicit, grouped or selected UMP messages without shifting original packet:word IDs',
+  ':insert-ump[-seconds|-beats] SOURCE TIME WORD... inserts one complete native UMP message (decimal or 0x hex words)',
+  ':insert-note-ticks|-seconds|-beats SOURCE GROUP CHANNEL INDEX PITCH VEL START DUR inserts paired NoteOn/NoteOff',
+  ':insert-expression-ticks|-seconds|-beats SOURCE GROUP CHANNEL INDEX rpn|nrpn CTRL VALUE TIME (or pitch-bend|poly-pressure VALUE TIME)',
+  ':clock-value V, :jr-clock V, :jr-timestamp V, :dctpq V, :delta-clock V edit Type-0 clock utilities; :reset-clock restores original',
+  ':insert-clock KIND SOURCE HOST_TICKS VALUE inserts a clock utility; :strip-clocks [SOURCE] removes them to unlock host-time edits',
+  ':events shows all active messages; :time HOST_TICKS edits the selected event',
   ':select-events ID... replaces an explicit event group; + marks its messages in every view; :deselect-events clears it',
   ':shift-events-ticks N / :shift-events-seconds S / :shift-events-beats B moves the whole group in one Undo',
   ':stretch-events RATIO [ANCHOR_BEATS] scales exact tick distances about the earliest selected event or explicit beat',
-  'Stretch requires whole native ticks; choose attacks, releases and expression explicitly; no association is guessed.',
   ':reset-event-times restores only grouped timestamps; other timing/value edits and original WAV remain intact',
-  ':note-time OFF_ID START_HOST END_HOST edits an explicitly chosen attack/release; no pairing is inferred',
-  ':shift-time SIGNED_TICKS moves the selected event; :duration-ticks OFF_ID TICKS sets the explicit release',
-  ':at-seconds S / :shift-seconds S edit decimal seconds; :note-seconds OFF_ID START_S END_S edits a pair',
-  ':duration-seconds OFF_ID S sets length; seconds round to nearest native tick, half ties away from zero',
-  'Seconds use this asset’s fixed original source zero; * marks authored time; :clock shows exact ticks',
-  ':at-beats B / :shift-beats B / :note-beats OFF_ID START END / :duration-beats OFF_ID B',
-  'Beat inputs accept decimals or fractions (1/3); quarter notes at the opening arrangement tempo, same source zero.',
-  'Beat edits round once to native ticks; later project tempo changes do not retime this captured variant or WAV.',
-  ':reset-time restores selected original time; ticks are exact UInt64; controls and WAV do not follow notes',
-  'Sources containing JR/delta-clock utility messages need an embedded-clock editor before time changes.',
-  'Per-note registered/assignable controllers, pitch bend and poly pressure keep their original note addresses.',
+  ':note-time OFF_ID START_HOST END_HOST edits an explicitly chosen attack/release; :duration-ticks OFF_ID TICKS sets release',
+  ':at-seconds S / :shift-seconds S / :note-seconds / :duration-seconds edit decimal seconds relative to fixed source zero',
+  ':at-beats B / :shift-beats B / :note-beats / :duration-beats edit quarter notes at opening arrangement tempo',
+  ':reset-time restores selected original time; :clock inspects exact current, original and source-zero host ticks',
   ':revoice Cmaj7 drop2 [OCTAVE [INVERSION]] changes the exact-onset group in this source/group/channel',
   ':harmony shows onset candidates; key indices do not resolve MTS/per-note tuning; fractional pitches stay fractional',
-  ':play opens native audition; original WAV is unchanged; choose explicit MIDI outputs in the session viewer',
-  ':export NEW_DIRECTORY writes edited/original UMP, original audio/clock and provenance; no PPQ conversion',
-  'Manufacturer/Profile attributes cannot be overwritten by absolute pitch; velocity edits retain their bytes',
+  ':play opens native audition for capture takes (practice variants play in the arrangement via Space)',
+  ':export NEW_DIRECTORY writes edited/original UMP, provenance and original audio/context; no PPQ conversion',
 ]
 
 // The arrangement lends its terminal. All file/device effects remain owned by
@@ -52,19 +53,26 @@ export async function viewUmpEditor({ asset, packets, tempo, signal, onPreview, 
     const reading = helpReader.render(process.stdout)
     if (reading !== null) { screen.present(reading); return }
     const screenRows = process.stdout.rows || 24
-    const noteView = editor.selection.kind === 'note', eventView = editor.selection.kind === 'event', rows = umpEditorRows(editor)
+    const kind = editor.selection.kind
+    const noteView = kind === 'note', eventView = kind === 'event', clockView = kind === 'clock', rows = umpEditorRows(editor)
     const selected = rows.findIndex(row => row.id === editor.selection.id), height = Math.max(1, screenRows - 6)
     const first = Math.max(0, selected - Math.floor(height / 2))
     const lines = [`Native UMP · ${asset.name} · ${editor.eventSelection.length} grouped events${tempo === undefined ? '' : ` · ${tempo} BPM`} · ${status}`,
-      noteView ? 'Pitch edits explicitly override this attack with Pitch7.9; note indices and per-note addresses stay fixed.'
-        : eventView ? 'Original packet:word IDs survive authored time/order changes; raw words stay native UMP.'
-          : 'Expression values retain note addresses; authored time edits are stored separately from recorded timestamps.',
-      'Up/Down: select · Tab: notes/expressions · :events: all messages · u/y: undo/redo · Space: audition · :command · q: return · Ctrl+C: discard']
-    for (const row of rows.slice(first, first + height)) lines.push(
-      `${row.id === editor.selection.id ? '>' : ' '}${editor.eventSelection.includes(row.id) ? '+' : ' '} ${row.id} ${row.source} g${row.group + 1}/ch${row.channel + 1} t:${captureSecondsAtHost(editor.asset, row.hostTime).toFixed(6)}s${row.hostTime === row.originalHostTime ? '' : '*'} `
-      + (noteView ? `index:${row.index} pitch:${row.pitch / 512} (${row.basis}) vel16:${row.velocity}` : eventView
-        ? row.words.map(word => word.toString(16).padStart(8, '0')).join(' ')
-        : `index:${row.index} ${row.kind}${row.controller === undefined ? '' : ` #${row.controller}`} value32:${row.value}`))
+      noteView ? 'Pitch edits override this attack with Pitch7.9; :select-voice / :voice-* follow paired per-note messages.'
+        : clockView ? 'Type-0 JR/DCTPQ/delta-clock utilities own embedded timing; :strip-clocks unlocks host-time editing.'
+          : eventView ? 'Original packet:word IDs survive inserts/removals/reordering; inserted IDs use ins-N.'
+            : 'Expression values retain note addresses; authored time edits stay separate from recorded timestamps.',
+      'Up/Down: select · Tab: cycle views · u/y: undo/redo · Space: audition · :command · q: return · Ctrl+C: discard']
+    for (const row of rows.slice(first, first + height)) {
+      const marker = `${row.id === editor.selection.id ? '>' : ' '}${editor.eventSelection.includes(row.id) ? '+' : ' '}`
+      const time = `t:${captureSecondsAtHost(editor.asset, row.hostTime).toFixed(6)}s${row.inserted ? '+' : row.hostTime === row.originalHostTime ? '' : '*'}`
+      const scope = clockView ? `${row.source}` : `${row.source} g${row.group + 1}/ch${row.channel + 1}`
+      const body = noteView ? `index:${row.index} pitch:${row.pitch / 512} (${row.basis}) vel16:${row.velocity}`
+        : clockView ? `${row.kind} value:${row.value} (0–${row.max})`
+          : eventView ? row.words.map(word => word.toString(16).padStart(8, '0')).join(' ')
+            : `index:${row.index} ${row.kind}${row.controller === undefined ? '' : ` #${row.controller}`} value32:${row.value}`
+      lines.push(`${marker} ${row.id} ${scope} ${time} ${body}`)
+    }
     const frame = lines.slice(0, Math.max(0, screenRows - 1))
     if (prompt !== null) frame[screenRows - 1] = `:${prompt}`
     screen.present(frame.map(line => fitLine(line, process.stdout.columns || 80)))
@@ -72,10 +80,27 @@ export async function viewUmpEditor({ asset, packets, tempo, signal, onPreview, 
   function enqueue(action) {
     tail = tail.then(action).catch(error => { if (accepting) status = error.message }).finally(draw)
   }
+  function cycleViewCommand() {
+    const order = ['notes', 'expressions', 'clocks']
+    const available = [
+      editor.notes.length > 0,
+      editor.expressions.length > 0,
+      editor.clocks.length > 0,
+    ]
+    if (!available.some(Boolean)) return 'events'
+    const currentIdx = { note: 0, expression: 1, clock: 2 }[editor.selection.kind] ?? -1
+    for (let step = 1; step <= order.length; step++) {
+      const next = (currentIdx + step) % order.length
+      if (available[next]) return order[next]
+    }
+    return 'events'
+  }
   async function command(line) {
     const result = umpEditorCommand(editor, line); editor = result.editor
     if (result.harmony) status = `${result.harmony.kind}: ${result.harmony.candidates.join(', ') || 'no 12-TET chord label'}`
     else if (result.clock) status = `host:${result.clock.hostTime} original:${result.clock.originalHostTime} zero:${result.clock.sourceOrigin}`
+    else if (result.voice) status = `Voice ${result.voice.on.id}..${result.voice.off.id} (${result.voice.memberIds.length} msgs)`
+    else if (result.inserted) status = `Inserted ${result.inserted.join(', ')}`
     else status = 'Edited'
     if (result.effect?.kind === 'help') helpReader.open('Native UMP commands', help.join('\n'))
     if (result.effect?.kind === 'play') {
@@ -104,7 +129,7 @@ export async function viewUmpEditor({ asset, packets, tempo, signal, onPreview, 
     }
     if (key.name === 'q' || key.name === 'escape') { finish(); return }
     if (text === ':') prompt = ''
-    else if (key.name === 'tab') enqueue(() => command(editor.selection.kind === 'note' && editor.expressions.length ? 'expressions' : editor.notes.length ? 'notes' : 'events'))
+    else if (key.name === 'tab') enqueue(() => command(cycleViewCommand()))
     else if (key.name === 'space') enqueue(() => command('play'))
     else if (['up', 'down'].includes(key.name)) enqueue(() => { editor = umpEditorAction(editor, { kind: 'move', direction: key.name === 'up' ? -1 : 1 }) })
     else if (['u', 'y'].includes(key.name)) enqueue(() => command(key.name === 'u' ? 'undo' : 'redo'))

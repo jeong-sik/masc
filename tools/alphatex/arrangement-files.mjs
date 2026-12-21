@@ -9,6 +9,7 @@ import { practiceMidi } from './practice-midi.mjs'
 import { captureMidi } from './capture-midi.mjs'
 import { extractUmpRegion } from './ump-region-midi.mjs'
 import { materializeUmp, umpVariantAsset } from './ump-source.mjs'
+import { nominalMidiFrame } from './render-midi-clock.mjs'
 import { captureRange, captureRegionTime } from './capture-time.mjs'
 import { practicePaths, readPracticeFiles, inspectPracticeAsset } from './practice-source-files.mjs'
 import { readFile, writeFile, rename, open, mkdir, mkdtemp, lstat, link, rm, chmod } from 'node:fs/promises'
@@ -154,7 +155,7 @@ export async function importArrangementPractice(project, input, { projectPath, n
   signal?.throwIfAborted()
   return { project: editArrangement(project, { kind: 'asset-add', asset }), asset: asset.id }
 }
-export async function prepareArrangementPractice(project, assetID, { sourceRoot, directory: parent, signal } = {}) {
+export async function prepareArrangementPractice(project, assetID, { sourceRoot, directory: parent, signal, original = false } = {}) {
   validateArrangement(project); signal?.throwIfAborted()
   const asset = project.assets.find(asset => asset.id === assetID && asset.kind === 'practice')
   if (!asset) throw new Error('Choose a raw practice take')
@@ -170,6 +171,20 @@ export async function prepareArrangementPractice(project, assetID, { sourceRoot,
     }
     const read = await readPracticeFiles(parts, { signal })
     if (!isDeepStrictEqual(read.metadata, asset.metadata)) throw new Error('Practice clock provenance changed during playback preparation')
+    if (asset.ump && !original) {
+      const raw = await readFile(parts.events, { encoding: 'utf8', signal })
+      const packets = raw.trim() ? raw.trimEnd().split('\n').map(line => JSON.parse(line).packet) : []
+      const edited = materializeUmp(packets, asset.ump, asset.parts.events.sha256)
+      await rename(parts.events, join(temporary, 'original-events.jsonl'))
+      const derived = edited.map((packet, index) => JSON.stringify({
+        packet: { ...packet, ordinal: String(index) },
+        nominalFrame: nominalMidiFrame(packet.hostTime, asset.metadata.input.clock, asset.metadata.renderClock),
+      })).join('\n') + '\n'
+      const candidate = join(temporary, 'edited-events.jsonl')
+      await writeFile(candidate, derived, { flag: 'wx', mode: 0o400, signal })
+      signal?.throwIfAborted()
+      await rename(candidate, parts.events)
+    }
     signal?.throwIfAborted()
     return { directory: temporary }
   } catch (error) { await rm(temporary, { recursive: true, force: true }); throw error }
@@ -207,11 +222,14 @@ export async function evaluateArrangementPractice(project, assetID, { pass, wind
   try {
     const asset = project.assets.find(asset => asset.id === assetID), values = {}
     for (const role of ['context', 'events']) {
-      const bytes = await readFile(join(snapshot.directory, practicePartNames[role]), { signal })
+      const verifyName = role === 'events' && asset.ump ? 'original-events.jsonl' : practicePartNames[role]
+      const bytes = await readFile(join(snapshot.directory, verifyName), { signal })
       if (createHash('sha256').update(bytes).digest('hex') !== asset.parts[role].sha256) {
         throw new Error('Practice content changed during evaluation')
       }
-      values[role] = bytes.toString('utf8')
+      values[role] = role === 'events' && asset.ump
+        ? await readFile(join(snapshot.directory, practicePartNames.events), { encoding: 'utf8', signal })
+        : bytes.toString('utf8')
     }
     const packets = values.events.trim() ? values.events.trimEnd().split('\n').map(line => JSON.parse(line).packet) : []
     const result = evaluatePracticeTake(asset, JSON.parse(values.context), packets, { pass, windowBeats })
@@ -224,11 +242,14 @@ export async function importPracticeMidi(project, assetID, { sourceRoot, directo
   try {
     const asset = project.assets.find(asset => asset.id === assetID), values = {}
     for (const role of ['context', 'events']) {
-      const bytes = await readFile(join(snapshot.directory, practicePartNames[role]), { signal })
+      const verifyName = role === 'events' && asset.ump ? 'original-events.jsonl' : practicePartNames[role]
+      const bytes = await readFile(join(snapshot.directory, verifyName), { signal })
       if (createHash('sha256').update(bytes).digest('hex') !== asset.parts[role].sha256) throw new Error('Practice content changed during MIDI derivation')
-      values[role] = bytes.toString('utf8')
+      values[role] = role === 'events' && asset.ump
+        ? await readFile(join(snapshot.directory, practicePartNames.events), { encoding: 'utf8', signal })
+        : bytes.toString('utf8')
     }
-    const packets = values.events.trimEnd().split('\n').map(line => JSON.parse(line).packet)
+    const packets = values.events.trim() ? values.events.trimEnd().split('\n').map(line => JSON.parse(line).packet) : []
     let region
     if (cut) {
       const range = practiceRange(asset), full = practiceRegionTime(asset, { offset: '0', extent: range.extent })
@@ -290,7 +311,7 @@ export async function prepareArrangementCapture(project, assetID, { sourceRoot, 
       await writeFile(candidate, edited.map(packet => JSON.stringify(packet)).join('\n') + '\n', { flag: 'wx', mode: 0o444, signal })
       signal?.throwIfAborted()
       await rename(candidate, join(temporary, capturePartNames.midi))
-      if (asset.ump.timing?.length) {
+      if (asset.ump.timing?.length || asset.ump.removed?.length || asset.ump.inserted?.length) {
         // The portable asset still hashes the unmodified recorded manifest.
         // This owned playback/export snapshot describes the derived packets.
         const span = captureRange(asset)
@@ -307,6 +328,15 @@ export async function prepareArrangementCapture(project, assetID, { sourceRoot, 
 }
 
 export async function readUmpCapture(project, assetID, options) {
+  const asset = project.assets.find(item => item.id === assetID)
+  if (asset?.kind === 'practice') {
+    const snapshot = await prepareArrangementPractice(project, assetID, { ...options, original: true })
+    try {
+      const packets = []
+      for await (const row of jsonLines(join(snapshot.directory, practicePartNames.events), { signal: options?.signal })) packets.push(row.packet)
+      return { asset: structuredClone(asset), packets }
+    } finally { await rm(snapshot.directory, { recursive: true, force: true }) }
+  }
   const snapshot = await prepareArrangementCapture(project, assetID, { ...options, original: true })
   try {
     const packets = []
@@ -321,10 +351,39 @@ export async function importUmpVariant(project, assetID, ump, options) {
   return { project: editArrangement(project, { kind: 'asset-add', asset: variant }), asset: variant.id }
 }
 export async function exportUmpCapture(project, assetID, target, options) {
+  const asset = project.assets.find(item => item.id === assetID)
+  if (asset?.kind === 'practice') {
+    const snapshot = await prepareArrangementPractice(project, assetID, options)
+    let created = false, sealed = false
+    try {
+      const derived = await digestFile(join(snapshot.directory, practicePartNames.events), options)
+      const original = await readFile(join(options.sourceRoot, asset.parts.events.file), { signal: options.signal })
+      if (createHash('sha256').update(original).digest('hex') !== asset.parts.events.sha256) throw new Error('Original practice UMP changed during export')
+      const originalName = 'original-events.jsonl', metaName = 'ump-source.json'
+      const metadata = JSON.stringify({ schemaVersion: 1, kind: 'practice-ump-variant',
+        original: asset.parts, inputClock: asset.metadata.input.clock, renderClock: asset.metadata.renderClock,
+        ump: asset.ump ?? null, derivedEventsSha256: derived }) + '\n'
+      await writeFile(join(snapshot.directory, metaName), metadata, { flag: 'wx', mode: 0o400, signal: options.signal })
+      options.signal?.throwIfAborted()
+      await mkdir(target, { mode: 0o700 }); created = true
+      for (const name of Object.values(practicePartNames)) {
+        await pipeline(createReadStream(join(snapshot.directory, name)),
+          createWriteStream(join(target, name), { flags: 'wx', mode: 0o400 }), { signal: options.signal })
+      }
+      await writeFile(join(target, originalName), original, { flag: 'wx', mode: 0o400, signal: options.signal })
+      await pipeline(createReadStream(join(snapshot.directory, metaName)),
+        createWriteStream(join(target, metaName), { flags: 'wx', mode: 0o400 }), { signal: options.signal })
+      const folder = await open(target, 'r'); try { await folder.sync() } finally { await folder.close() }
+      options.signal?.throwIfAborted(); sealed = true
+      return { directory: target, derivedEventsSha256: derived }
+    } finally {
+      if (created && !sealed) await rm(target, { recursive: true, force: true })
+      await rm(snapshot.directory, { recursive: true, force: true })
+    }
+  }
   const snapshot = await prepareArrangementCapture(project, assetID, options)
   let created = false, sealed = false
   try {
-    const asset = project.assets.find(asset => asset.id === assetID)
     const derived = await digestFile(join(snapshot.directory, capturePartNames.midi), options)
     const original = await readFile(join(options.sourceRoot, asset.parts.midi.file), { signal: options.signal })
     if (createHash('sha256').update(original).digest('hex') !== asset.parts.midi.sha256) throw new Error('Original UMP changed during export')

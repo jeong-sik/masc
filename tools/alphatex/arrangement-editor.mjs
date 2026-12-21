@@ -30,7 +30,7 @@ export const selectedRegion = editor => editor.project.clips.find(clip => clip.i
 // fails. Current file verification is still required before save or playback.
 export function arrangementUmpDraft(editor, source, ump) {
   const original = editor.project.assets.find(asset => asset.id === source.asset.id)
-  if (original?.kind !== 'capture' || !isDeepStrictEqual(original, source.asset)) throw new Error('UMP draft source no longer matches the arrangement')
+  if (!['capture', 'practice'].includes(original?.kind) || !isDeepStrictEqual(original, source.asset)) throw new Error('UMP draft source no longer matches the arrangement')
   const asset = { ...umpVariantAsset(original, source.packets, ump), id: arrangementID(editor.project.assets, 'asset') }
   return arrangementImported(editor, { project: editArrangement(editor.project, { kind: 'asset-add', asset }), asset: asset.id })
 }
@@ -235,7 +235,7 @@ export function arrangementCommand(editor, line) {
     }
     case 'edit-ump': {
       count(0, 1); const asset = args[0] ?? editor.asset
-      if (!editor.project.assets.some(item => item.id === asset && item.kind === 'capture')) throw new Error('Choose a captured UMP source')
+      if (!editor.project.assets.some(item => item.id === asset && ['capture', 'practice'].includes(item.kind))) throw new Error('Choose a captured or practice UMP source')
       return { editor, effect: { kind: command, asset } }
     }
     case 'practice-midi': case 'practice-backing': {

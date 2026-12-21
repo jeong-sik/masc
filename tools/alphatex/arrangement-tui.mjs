@@ -624,6 +624,9 @@ export async function viewArrangement({ path, loaded, initialDocument, root = re
         }
         const edited = await viewUmpEditor({ ...source, tempo: project.tempo, signal: controller.signal,
           onPreview: async (candidate, signal, borrowTerminal) => {
+            if (candidate.kind === 'practice') {
+              throw new Error('Return with q and audition the practice UMP variant via :place and Space in the arrangement')
+            }
             let snapshot
             try {
               snapshot = await io('prepare-take', candidate, signal)

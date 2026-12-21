@@ -83,11 +83,15 @@ struct UmpTimeline: Decodable {
             guard !binding.source.isEmpty, let uid = Int32(binding.destination), String(uid) == binding.destination else { throw MidiFailure("invalid UMP source destination") }
         }
         for packet in packets {
-            guard packet.kind == "midi", packet.protocolID == 2, ["packet", "received", "authored"].contains(packet.timestampOrigin),
+            guard packet.kind == "midi", packet.protocolID == 2, ["packet", "received", "authored", "inserted"].contains(packet.timestampOrigin),
                   let binding = bindings.first(where: { $0.source == packet.source }), !packet.words.isEmpty else { throw MidiFailure("invalid or unbound captured UMP packet") }
             if packet.timestampOrigin == "authored" {
                 guard let recorded = packet.recordedHostTime, let tick = UInt64(recorded), String(tick) == recorded,
-                      let origin = packet.recordedTimestampOrigin, ["packet", "received"].contains(origin) else { throw MidiFailure("invalid authored UMP timestamp provenance") }
+                      let origin = packet.recordedTimestampOrigin, ["packet", "received", "inserted"].contains(origin) else { throw MidiFailure("invalid authored UMP timestamp provenance") }
+            } else if packet.timestampOrigin == "inserted" {
+                guard packet.recordedHostTime == nil, packet.recordedTimestampOrigin == nil else {
+                    throw MidiFailure("inserted UMP packet cannot carry recorded timestamp provenance")
+                }
             }
             let seconds = try clock.seconds(packet.hostTime)
             guard seconds.isFinite, seconds <= duration else { throw MidiFailure("UMP packet lies outside capture duration") }

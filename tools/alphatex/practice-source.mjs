@@ -1,6 +1,7 @@
 import { validateRenderClock } from './render-midi-clock.mjs'
 import { exactSeconds } from './exact-time.mjs'
 import { validateSound } from './project-sound.mjs'
+import { validateUmpEdits } from './ump-source.mjs'
 
 export const practicePartNames = Object.freeze({ receipt: 'take.json', context: 'context.json', arm: 'armed.json', events: 'events.jsonl' })
 export function practiceUnsigned(value, maximum = 0xffffffffffffffffn) {
@@ -32,7 +33,18 @@ export function practiceRange(asset) {
   const n = frames * 1_000_000_000n * BigInt(render.clock.denom), d = BigInt(render.sampleRate) * BigInt(render.clock.numer)
   const renderEnd = anchor + (n + d - 1n) / d
   const midiEnd = meta.midiTime.last === null ? anchor : practiceUnsigned(meta.midiTime.last) + 1n
-  return { origin: String(origin), extent: String((renderEnd > midiEnd ? renderEnd : midiEnd) - origin) }
+  let originBound = origin, after = renderEnd > midiEnd ? renderEnd : midiEnd
+  for (const edit of asset.ump?.timing ?? []) {
+    const tick = practiceUnsigned(edit.hostTime)
+    if (tick < originBound) originBound = tick
+    if (tick + 1n > after) after = tick + 1n
+  }
+  for (const entry of asset.ump?.inserted ?? []) {
+    const tick = practiceUnsigned(entry.hostTime)
+    if (tick < originBound) originBound = tick
+    if (tick + 1n > after) after = tick + 1n
+  }
+  return { origin: String(originBound), extent: String(after - originBound) }
 }
 export function practiceRegionTime(asset, { offset, extent, sourceDivisor }) {
   const range = practiceRange(asset), clock = asset.metadata.renderClock.clock
@@ -62,5 +74,13 @@ export function validatePracticeSource(asset) {
   }
   practiceRange(asset)
   if (asset.metadata.packets === '0') throw new Error('Practice source contains no MIDI packets to arrange')
+  if (asset.ump !== undefined) {
+    validateUmpEdits(asset.ump, asset.parts.events.sha256)
+    for (const entry of asset.ump.inserted ?? []) {
+      if (entry.source !== asset.metadata.input.source.id) {
+        throw new Error('Inserted practice UMP message must keep the recorded input source ID')
+      }
+    }
+  }
   return asset
 }

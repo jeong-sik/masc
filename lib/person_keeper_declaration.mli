@@ -29,8 +29,9 @@
     - [sandbox_profile], [sandbox_image], [network_mode]: the values the
       fresh-install Keeper declaration shipped with when this was written. The
       RFC does not read what a tool-less Keeper needs here (§4, "sandbox"), so
-      this follows that declaration rather than inventing a value. Changing it changes where a person's Keeper runs, and
-      that is a decision, not a detail. *)
+      this follows that declaration rather than inventing a value. Changing
+      it changes where a person's Keeper runs, and that is a decision, not a
+      detail. *)
 
 (** The instructions of a person's Keeper.
 

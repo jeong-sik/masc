@@ -32,8 +32,7 @@ let test_writes_runtime_toml () =
     (Sys.is_directory (Filename.concat dst "prompts"))
 
 (* A fresh workspace declares no Keeper: the first one is made on the
-   Patchbay. A manifest under any name, the repo's own examples among them,
-   fails the case. *)
+   Patchbay. A manifest under any name fails the case. *)
 let test_writes_no_keeper () =
   let dst = fresh_dst () in
   ignore (Seed.seed_missing_from_embedded ~dst : int);

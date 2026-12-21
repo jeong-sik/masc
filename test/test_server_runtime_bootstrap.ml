@@ -897,7 +897,10 @@ let test_created_root_populated_before_lock_is_not_fresh_seeded () =
   with_temp_dir "startup-populated-created-root" (fun dir ->
     let repo = Filename.concat dir "repo" in
     mkdir_p repo;
-    ignore (make_config_root repo : string);
+    let seed = make_config_root repo in
+    (* Only the whole fresh seed copies this; a refill adds prompts and
+       runtime.toml alone. *)
+    write_file (Filename.concat seed "fresh-seed-only.toml") "[fresh]";
     let base_path = Filename.concat dir "base" in
     let config_root = Filename.concat base_path ".masc/config" in
     mkdir_p (Filename.dirname config_root);
@@ -912,7 +915,9 @@ let test_created_root_populated_before_lock_is_not_fresh_seeded () =
        Server_runtime_config_root_bootstrap.bootstrap_initial_config_root ~base_path ~created:true;
        Ok ()) with
      | Ok () -> () | Error detail -> Alcotest.fail detail);
-    Alcotest.(check string) "competing writer bytes survive" "# operator configuration" (read_file runtime_path))
+    Alcotest.(check string) "competing writer bytes survive" "# operator configuration" (read_file runtime_path);
+    Alcotest.(check bool) "populated root does not receive the fresh seed" false
+      (Sys.file_exists (Filename.concat config_root "fresh-seed-only.toml")))
 
 (* Neither kind of fresh root declares a Keeper: the first one is made on the
    Patchbay. A definition under any name fails the case. *)

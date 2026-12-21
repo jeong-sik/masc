@@ -313,6 +313,63 @@ let test_cuts_and_floor () =
   | Ok _ | Error (Keeper_acp_start_fit.Failed _) -> fail "expected a typed refusal"
 ;;
 
+let test_ndjson_line_ceiling () =
+  Eio_main.run @@ fun _ ->
+  check int "NDJSON stdout ceiling raised to 64 MiB" (64 * 1024 * 1024)
+    Acp.For_testing.max_ndjson_line_bytes;
+  let fitting =
+    Eio.Buf_read.of_flow ~max_size:64 (Eio.Flow.string_source "{\"jsonrpc\":\"2.0\"}\n")
+  in
+  (match Acp.For_testing.read_ndjson_line ~max_bytes:64 fitting with
+   | Acp.For_testing.Ndjson_line line ->
+     check string "fitting NDJSON line decoded" "{\"jsonrpc\":\"2.0\"}" line
+   | Acp.For_testing.Ndjson_eof | Acp.For_testing.Ndjson_line_too_long _ ->
+     fail "expected fitting NDJSON line");
+  (match Acp.For_testing.read_ndjson_line ~max_bytes:64 fitting with
+   | Acp.For_testing.Ndjson_eof -> ()
+   | Acp.For_testing.Ndjson_line _ | Acp.For_testing.Ndjson_line_too_long _ ->
+     fail "expected EOF after fitting NDJSON line");
+  let oversized =
+    Eio.Buf_read.of_flow ~max_size:64
+      (Eio.Flow.string_source (String.make 65 'x' ^ "\n"))
+  in
+  (match Acp.For_testing.read_ndjson_line ~max_bytes:64 oversized with
+   | Acp.For_testing.Ndjson_line_too_long { max_bytes } ->
+     check int "reported ceiling matches reader limit" 64 max_bytes
+   | Acp.For_testing.Ndjson_line _ | Acp.For_testing.Ndjson_eof ->
+     fail "expected Ndjson_line_too_long for oversized frame");
+  check string "oversized frame detail"
+    "stdout NDJSON frame exceeded 64-byte ceiling"
+    (Acp.For_testing.ndjson_line_too_long_detail ~max_bytes:64)
+;;
+
+let test_muse_input_too_large_rpc_error () =
+  let data =
+    Some (`Assoc [ "kind", `String "inputTooLarge"; "limitBytes", `Int 10485760 ])
+  in
+  match
+    Acp.rpc_error ~method_name:"session/prompt" ~code:(-32602)
+      ~message:"Invalid params" ~data
+  with
+  | Acp.Rpc_error
+      { refusal =
+          Some
+            (Agent_core.Retry.Signal_context_overflow
+               { message = "Invalid params"; limit = None })
+      ; _
+      } -> ()
+  | Acp.Rpc_error _
+  | Acp.Invalid_config _
+  | Acp.Spawn_refused _
+  | Acp.Protocol_error _
+  | Acp.Timeout _
+  | Acp.Process_exited _
+  | Acp.Host_turn_failed _
+  | Acp.Client_closed
+  | Acp.Message_over_client_limit _ ->
+    fail "expected Muse inputTooLarge RPC error to classify as Signal_context_overflow"
+;;
+
 let () =
   run "ACP retained results"
     [ "prompt",
@@ -327,6 +384,9 @@ let () =
       ; test_case "a failed blob write keeps the results inline" `Quick test_failed_write
       ; test_case "an optional prior yields before history is cut" `Quick test_defer_before_history_cut
       ; test_case "history shrinks after results and the floor is refused" `Quick test_cuts_and_floor
+      ; test_case "stdout NDJSON reader enforces ceiling explicitly" `Quick test_ndjson_line_ceiling
+      ; test_case "Muse inputTooLarge RPC error classifies as context overflow" `Quick
+          test_muse_input_too_large_rpc_error
       ]
     ]
 ;;

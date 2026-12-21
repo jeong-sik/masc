@@ -1262,4 +1262,13 @@ module For_testing : sig
 
   val parse_stop_reason : string -> stop_reason
   val max_prompt_stream_bytes : int
+  val max_ndjson_line_bytes : int
+
+  type ndjson_read =
+    | Ndjson_line of string
+    | Ndjson_eof
+    | Ndjson_line_too_long of { max_bytes : int }
+
+  val read_ndjson_line : max_bytes:int -> Eio.Buf_read.t -> ndjson_read
+  val ndjson_line_too_long_detail : max_bytes:int -> string
 end

@@ -16,6 +16,16 @@ occupies an ancestor of the other. Overlapping claims conflict when either is a
 disjoint siblings to run together. Producers must canonicalize aliases and
 validate their resource authority themselves.
 
+`Tool_contract.Resource_scope.conflicts` and `Agent_tool_batch_plan.plan` use
+the same extracted rule. For each claim the index records who occupies its
+identity and who occupies a descendant of each ancestor. Readers request
+earlier writers. Writers request both readers and writers. A request on an
+ancestor includes its descendants. When looking up a claim's ancestors the
+planner asks only for their occupants, so siblings remain independent.
+Each candidate is checked against the original identities. Hash collisions
+may add work and repeated keys may select the same call several times.
+Each earlier conflicting call appears once, in provider order.
+
 The SDK validates public inputs before preparation, then retains prepared
 resources on a caller-cancellable switch through dispatch and its observers.
 Preparation must not perform the tool effect. `Ok None` uses the original

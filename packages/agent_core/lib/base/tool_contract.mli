@@ -1,8 +1,8 @@
 (** Canonical dependency-leaf contract for one tool invocation.
 
-    This module depends only on JSON and the standard library. Tool handlers,
-    runtime state, providers, and errors must depend on this contract, never the
-    reverse.
+    This contract depends on the standard library, JSON and the pure
+    extracted Tool batch laws. Tool handlers, runtime state, providers
+    and errors depend on the contract.
 
     @stability Evolving
     @since 0.221.0 *)
@@ -15,6 +15,14 @@ module Resource_scope : sig
 
   val identity : namespace:string -> key:string -> (identity, identity_error) result
   val create : access:access -> occupied:identity -> ancestors:identity list -> t
+
+  (** The planner observes access and opaque identities. Only the producer
+      resolves resource names and ancestry. *)
+  val writes : t -> bool
+  val occupied : t -> identity
+  val ancestors : t -> identity list
+  val equal_identity : identity -> identity -> bool
+
   val conflicts : t -> t -> bool
   (** Overlapping claims conflict when either carries [Write]. Two [Read]
       claims may overlap, including an ancestor and its descendant. Overlap

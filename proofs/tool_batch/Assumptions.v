@@ -48,3 +48,8 @@ Print Assumptions create_terminal_with_siblings_rejected.
 Print Assumptions create_values_preserved.
 Print Assumptions Composition.non_executable_response_has_no_plan.
 Print Assumptions Composition.executable_response_uses_batch_plan.
+Print Assumptions Resource.keys_cover_conflicts.
+Print Assumptions Resource.group_exact.
+Print Assumptions partition_batches_ext.
+Print Assumptions plan_resources_exact.
+Print Assumptions Composition.indexed_response_plan.

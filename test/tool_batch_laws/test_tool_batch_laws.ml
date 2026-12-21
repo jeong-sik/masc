@@ -131,6 +131,48 @@ let test_fan_in () =
   check_join (0 :: List.rev_append earlier earlier)
 ;;
 
+let test_resource_plan () =
+  let open Resource in
+  let model =
+    { writes = (fun (access, _, _) -> match access with Read -> false | Write -> true)
+    ; occupied = (fun (_, id, _) -> id)
+    ; ancestors = (fun (_, _, parents) -> parents)
+    ; same = Int.equal
+    ; slot = (fun access relation id -> Hashtbl.hash (access, relation, id))
+    }
+  in
+  let scoped =
+    [ [ Read, 1, [ 0 ] ]
+    ; [ Write, 2, [ 0 ] ]
+    ; [ Read, 0, [] ]
+    ; [ Write, 0, [] ]
+    ; [ Read, 1, [ 0; 0 ]; Read, 2, [ 0 ] ]
+    ]
+  in
+  let scopes = Fun.id in
+  let mode _ = Serial in
+  let calls = List.map Option.some scoped in
+  let check_model m =
+    let run = plan_resources m scopes mode in
+    (match run (Ordinary_calls calls) with
+     | Plan_admitted [ Scoped_batch group ] ->
+       check (list (list int)) "siblings, parent reader, parent writer, mixed reads"
+         [ []; []; [ 1 ]; [ 0; 1; 2 ]; [ 1; 3 ] ]
+         (List.map (fun node -> node.predecessors) group.nodes);
+       check (list (pair int int)) "one wave per longest chain"
+         [ 0, 2; 1, 1; 2, 1; 3, 1 ] group.batch_sizes
+     | _ -> fail "lost scoped calls");
+    let mixed = calls @ (None :: calls) in
+    List.iter (fun admission ->
+      let direct = plan_admission (Resource.conflict m) scopes mode admission in
+      check bool "preserve barriers, terminal admission and every field"
+        true (direct = run admission))
+      [ Ordinary_calls mixed; Isolated_terminal (Some []); Refused_mix mixed ]
+  in
+  check_model model;
+  check_model { model with slot = (fun _ _ _ -> 0) }
+;;
+
 let test_empty_scoped_group_has_no_wave () =
   let group = build_scoped_group conflict [] in
   check int "empty scoped group has no nodes" 0 (List.length group.nodes);
@@ -203,6 +245,7 @@ let () =
     [ "extracted-laws",
       [ test_case "effective_limit" `Quick test_effective_limit
       ; test_case "empty_scoped_group_has_no_wave" `Quick test_empty_scoped_group_has_no_wave
+      ; test_case "read and write claims across barriers" `Quick test_resource_plan
       ; test_case "many incoming claims share one join" `Quick test_fan_in
       ; test_case "index candidates preserve exact edges" `Quick test_indexed_graph
       ; test_case "ordered asymmetric conflicts" `Quick test_ordered_asymmetric_conflicts

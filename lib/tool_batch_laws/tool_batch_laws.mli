@@ -130,12 +130,60 @@ val build_indexed_group :
   ('a2 -> 'a2 -> bool) -> ('a2 -> int list) -> ('a2 -> int list) ->
   ('a1 * 'a2 list) list -> ('a1, 'a2) scoped_group
 
+module Resource :
+ sig
+  type access =
+  | Read
+  | Write
+
+  type relation =
+  | Occupant
+  | Descendant
+
+  type ('r, 'i) model = { writes : ('r -> bool); occupied : ('r -> 'i);
+                          ancestors : ('r -> 'i list);
+                          same : ('i -> 'i -> bool);
+                          slot : (access -> relation -> 'i -> int) }
+
+  val writes : ('a1, 'a2) model -> 'a1 -> bool
+
+  val occupied : ('a1, 'a2) model -> 'a1 -> 'a2
+
+  val ancestors : ('a1, 'a2) model -> 'a1 -> 'a2 list
+
+  val same : ('a1, 'a2) model -> 'a2 -> 'a2 -> bool
+
+  val slot : ('a1, 'a2) model -> access -> relation -> 'a2 -> int
+
+  val claims_conflict :
+    ('a1 -> bool) -> ('a1 -> 'a2) -> ('a1 -> 'a2 list) -> ('a2 -> 'a2 ->
+    bool) -> 'a1 -> 'a1 -> bool
+
+  val conflict : ('a1, 'a2) model -> 'a1 -> 'a1 -> bool
+
+  val access_of : ('a1, 'a2) model -> 'a1 -> access
+
+  val publish : ('a1, 'a2) model -> 'a1 -> int list
+
+  val probe : ('a1, 'a2) model -> access -> 'a1 -> int list
+
+  val request : ('a1, 'a2) model -> 'a1 -> int list
+
+  val group :
+    ('a1, 'a2) model -> ('a3 * 'a1 list) list -> ('a3, 'a1) scoped_group
+ end
+
 val take_scoped :
   ('a1 -> 'a2 list option) -> 'a1 list -> ('a1 * 'a2 list) list * 'a1 list
 
 val take_concurrent :
   ('a1 -> 'a2 list option) -> ('a1 -> execution_mode) -> 'a1 list -> 'a1
   list * 'a1 list
+
+val partition_batches :
+  (('a1 * 'a2 list) list -> ('a1, 'a2) scoped_group) -> ('a1 -> 'a2 list
+  option) -> ('a1 -> execution_mode) -> int -> 'a1 list -> ('a1, 'a2)
+  execution_batch list
 
 val execution_batches_fuel :
   ('a2 -> 'a2 -> bool) -> ('a1 -> 'a2 list option) -> ('a1 -> execution_mode)
@@ -154,9 +202,17 @@ type 'a admission =
 
 val terminal_admission : ('a1 -> bool) -> 'a1 list -> 'a1 admission
 
+val plan_using :
+  (('a1 * 'a2 list) list -> ('a1, 'a2) scoped_group) -> ('a1 -> 'a2 list
+  option) -> ('a1 -> execution_mode) -> 'a1 admission -> ('a1, 'a2) plan
+
 val plan_admission :
   ('a2 -> 'a2 -> bool) -> ('a1 -> 'a2 list option) -> ('a1 -> execution_mode)
   -> 'a1 admission -> ('a1, 'a2) plan
+
+val plan_resources :
+  ('a2, 'a3) Resource.model -> ('a1 -> 'a2 list option) -> ('a1 ->
+  execution_mode) -> 'a1 admission -> ('a1, 'a2) plan
 
 val create :
   ('a2 -> 'a2 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a2 list option) -> ('a1

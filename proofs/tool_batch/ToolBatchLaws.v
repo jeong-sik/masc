@@ -778,6 +778,108 @@ Section Indexed.
   Qed.
 End Indexed.
 
+(** A parent write blocks its descendants, a child write blocks a reader
+    of that parent, and merely sharing ancestry never blocks siblings.
+    The adapter supplies identities. Its slot function need only be stable,
+    and may even put every identity into the same bucket. *)
+Module Resource.
+  Inductive access := Read | Write.
+  Inductive relation := Occupant | Descendant.
+
+  Record model (R I : Type) := {
+    writes : R -> bool;
+    occupied : R -> I;
+    ancestors : R -> list I;
+    same : I -> I -> bool;
+    slot : access -> relation -> I -> nat
+  }.
+  Arguments writes {R I} _ _.
+  Arguments occupied {R I} _ _.
+  Arguments ancestors {R I} _ _.
+  Arguments same {R I} _ _ _.
+  Arguments slot {R I} _ _ _ _.
+
+  (** The leaf contract can call this same rule without importing the
+      planner's model or the index into its public interface. *)
+  Definition claims_conflict {R I : Type}
+      (writer : R -> bool) (identity : R -> I) (parents : R -> list I)
+      (equal : I -> I -> bool) (left right : R) :=
+    if writer left || writer right then
+      let l := identity left in
+      let r := identity right in
+      if equal l r then true
+      else if conflicts_with equal l (parents right) then true
+      else conflicts_with equal r (parents left)
+    else false.
+
+  Section Model.
+    Context {R I : Type} (m : model R I).
+
+    Definition conflict := claims_conflict (writes m) (occupied m) (ancestors m) (same m).
+    Definition access_of (x : R) := if writes m x then Write else Read.
+
+    Definition publish (x : R) :=
+      let mode := access_of x in
+      slot m mode Occupant (occupied m x) ::
+        map (slot m mode Descendant) (ancestors m x).
+
+    Definition probe (mode : access) (x : R) :=
+      slot m mode Occupant (occupied m x) ::
+      slot m mode Descendant (occupied m x) ::
+      map (slot m mode Occupant) (ancestors m x).
+
+    Definition request (x : R) :=
+      match access_of x with
+      | Read => probe Write x
+      | Write => probe Write x ++ probe Read x
+      end.
+
+    Definition sound_identity := forall a b, same m a b = true -> a = b.
+
+    Lemma member :
+      sound_identity -> forall x xs, conflicts_with (same m) x xs = true -> In x xs.
+    Proof.
+      intros H x xs. induction xs as [|y ys IH]; cbn [conflicts_with]; [discriminate|].
+      destruct (same m x y) eqn:E.
+      - intros _. left. symmetry. auto.
+      - intro Hin. right. auto.
+    Qed.
+
+    Lemma requested :
+      forall left right k, writes m left || writes m right = true ->
+      In k (probe (access_of left) right) -> In k (request right).
+    Proof.
+      intros left right k. unfold request, access_of.
+      destruct (writes m left), (writes m right); cbn [orb]; intros H Hin;
+        try discriminate; try assumption; apply in_or_app; auto.
+    Qed.
+
+    Theorem keys_cover_conflicts : sound_identity -> covered conflict publish request.
+    Proof.
+      intros H left right. unfold conflict, claims_conflict.
+      destruct (writes m left || writes m right) eqn:Hw; [|discriminate].
+      destruct (same m (occupied m left) (occupied m right)) eqn:Heq.
+      - intros _. exists (slot m (access_of left) Occupant (occupied m left)). split.
+        + left. reflexivity.
+        + apply (requested left); [exact Hw|]. apply H in Heq. rewrite Heq. left. reflexivity.
+      - destruct (conflicts_with (same m) (occupied m left) (ancestors m right)) eqn:Ha.
+        + intros _. exists (slot m (access_of left) Occupant (occupied m left)). split.
+          * left. reflexivity.
+          * apply (requested left); [exact Hw|]. right. right. apply in_map. apply member; assumption.
+        + intro Hb. exists (slot m (access_of left) Descendant (occupied m right)). split.
+          * right. apply in_map. apply member; assumption.
+          * apply (requested left); [exact Hw|]. right. left. reflexivity.
+    Qed.
+
+    Definition group {A : Type} (calls : list (A * list R)) : scoped_group A R :=
+      build_indexed_group conflict publish request calls.
+
+    Theorem group_exact : sound_identity -> forall A (calls : list (A * list R)),
+      group calls = build_scoped_group conflict calls.
+    Proof. intros H A calls. apply indexed_group_exact. exact (keys_cover_conflicts H). Qed.
+  End Model.
+End Resource.
+
 Fixpoint take_scoped {A R : Type}
     (resource_scopes : A -> option (list R)) (calls : list A)
     : (list (A * list R) * list A) :=
@@ -807,8 +909,8 @@ Fixpoint take_concurrent {A R : Type}
       end
   end.
 
-Fixpoint execution_batches_fuel {A R : Type}
-    (conflict : R -> R -> bool)
+Fixpoint partition_batches {A R : Type}
+    (group : list (A * list R) -> scoped_group A R)
     (resource_scopes : A -> option (list R))
     (execution_mode_of : A -> execution_mode) (fuel : nat) (calls : list A)
     : list (execution_batch A R) :=
@@ -821,19 +923,40 @@ Fixpoint execution_batches_fuel {A R : Type}
           match resource_scopes current, execution_mode_of current with
           | Some _, Concurrent | Some _, Serial =>
               let (scoped, tail) := take_scoped resource_scopes (current :: rest) in
-              Scoped_batch (build_scoped_group conflict scoped) ::
-                execution_batches_fuel conflict resource_scopes execution_mode_of remaining tail
+              Scoped_batch (group scoped) ::
+                partition_batches group resource_scopes execution_mode_of remaining tail
           | None, Concurrent =>
               let (concurrent, tail) :=
                 take_concurrent resource_scopes execution_mode_of (current :: rest) in
               Concurrent_batch concurrent ::
-                execution_batches_fuel conflict resource_scopes execution_mode_of remaining tail
+                partition_batches group resource_scopes execution_mode_of remaining tail
           | None, Serial =>
               Serial_batch current ::
-                execution_batches_fuel conflict resource_scopes execution_mode_of remaining rest
+                partition_batches group resource_scopes execution_mode_of remaining rest
           end
       end
   end.
+
+Definition execution_batches_fuel {A R : Type}
+    (conflict : R -> R -> bool)
+    (resource_scopes : A -> option (list R))
+    (execution_mode_of : A -> execution_mode) (fuel : nat) (calls : list A) :=
+  partition_batches (build_scoped_group conflict) resource_scopes execution_mode_of fuel calls.
+
+Lemma partition_batches_ext :
+  forall A R (first second : list (A * list R) -> scoped_group A R),
+    (forall scoped, first scoped = second scoped) ->
+    forall scopes mode fuel calls,
+      partition_batches first scopes mode fuel calls =
+      partition_batches second scopes mode fuel calls.
+Proof.
+  intros A R first second Hagree scopes mode fuel.
+  induction fuel as [|fuel IH]; intros [|x rest]; try reflexivity.
+  cbn [partition_batches]. destruct (scopes x), (mode x);
+    destruct (take_scoped scopes (x :: rest));
+    destruct (take_concurrent scopes mode (x :: rest));
+    rewrite ?Hagree, IH; reflexivity.
+Qed.
 
 Definition execution_batches {A R : Type}
     (conflict : R -> R -> bool)
@@ -871,15 +994,37 @@ Definition terminal_admission {A : Type} (terminal : A -> bool) (scheduled : lis
   | _, _ => Refused_mix scheduled
   end.
 
-Definition plan_admission {A R : Type}
-    (conflict : R -> R -> bool) (resource_scopes : A -> option (list R))
+Definition plan_using {A R : Type}
+    (group : list (A * list R) -> scoped_group A R)
+    (resource_scopes : A -> option (list R))
     (execution_mode_of : A -> execution_mode) (decision : admission A) : plan A R :=
   match decision with
   | Ordinary_calls calls =>
-      Plan_admitted (execution_batches conflict resource_scopes execution_mode_of calls)
+      Plan_admitted (partition_batches group resource_scopes execution_mode_of (length calls) calls)
   | Isolated_terminal only => Plan_admitted [Serial_batch only]
   | Refused_mix calls => Rejected_terminal_mix calls
   end.
+
+Definition plan_admission {A R : Type}
+    (conflict : R -> R -> bool) (resource_scopes : A -> option (list R))
+    (execution_mode_of : A -> execution_mode) (decision : admission A) : plan A R :=
+  plan_using (build_scoped_group conflict) resource_scopes execution_mode_of decision.
+
+Definition plan_resources {A R I : Type}
+    (m : Resource.model R I) (resource_scopes : A -> option (list R))
+    (execution_mode_of : A -> execution_mode) (decision : admission A) : plan A R :=
+  plan_using (Resource.group m) resource_scopes execution_mode_of decision.
+
+Theorem plan_resources_exact :
+  forall A R I (m : Resource.model R I), Resource.sound_identity m ->
+  forall scopes mode (decision : admission A),
+    plan_resources m scopes mode decision =
+    plan_admission (Resource.conflict m) scopes mode decision.
+Proof.
+  intros A R I m H scopes mode decision. destruct decision; try reflexivity.
+  unfold plan_admission, plan_resources, plan_using.
+  f_equal. apply partition_batches_ext. apply Resource.group_exact. assumption.
+Qed.
 
 Definition create {A R : Type}
     (conflict : R -> R -> bool) (terminal : A -> bool)
@@ -1237,10 +1382,10 @@ Theorem execution_batches_fuel_values :
     flat_map batch_values (@execution_batches_fuel A R conflict resource_scopes execution_mode_of fuel calls) = calls.
 Proof.
   intros A R conflict resource_scopes execution_mode_of fuel.
-  induction fuel as [|fuel IH]; intros calls Hlength.
+  unfold execution_batches_fuel. induction fuel as [|fuel IH]; intros calls Hlength.
   - destruct calls; [reflexivity| simpl in Hlength; lia].
   - destruct calls as [|current rest]; [reflexivity|].
-    cbn [execution_batches_fuel]. destruct (resource_scopes current) as [scopes|] eqn:Scopes;
+    cbn [partition_batches]. destruct (resource_scopes current) as [scopes|] eqn:Scopes;
       destruct (execution_mode_of current) eqn:Mode; simpl.
     + destruct (@take_scoped A R resource_scopes (current :: rest)) as [prefix tail] eqn:Take.
       pose proof Take as Take'. simpl in Take'. rewrite Scopes in Take'.

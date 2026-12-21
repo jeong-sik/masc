@@ -54,10 +54,11 @@ type send_effect =
           Slack's. *)
 
 val send_effect : error -> send_effect
-(** [Network] by {!Masc_http_client.reach_of_failure}; HTTP 429, which Slack
-    answers before it runs a method, is [Not_sent] and any other status
-    [Maybe_sent]; [Slack_api] by its {!refusal_outcome}; [Other], an answer
-    this client could not read, is [Maybe_sent]. *)
+(** [Network] by {!Masc_http_client.reach_of_failure}; HTTP 429 is
+    [Not_sent], since a Web API method answers 429 before it runs, and any
+    other status [Maybe_sent]; [Slack_api] by its {!refusal_outcome};
+    [Other] is [Maybe_sent], since this client gives it both for an answer
+    it could not read and for a call it stopped before sending. *)
 
 val refusal_of_code : ?messages:string list -> string -> error
 (** The [Slack_api] error for one of Slack's codes, with its

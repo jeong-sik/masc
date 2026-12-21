@@ -55,7 +55,6 @@ let refusal_outcome_of_code = function
     Refused_request
   | _ -> Applied_nothing
 
-
 (* Slack's sentences add to its code and never replace it, so an answer
    whose metadata is missing or malformed has none: the code alone stands. *)
 let response_messages json =

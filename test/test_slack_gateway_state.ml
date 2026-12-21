@@ -575,6 +575,36 @@ let fresh_table names =
   Apps.set_keeper_apps ~folder_problems:[]
     (List.map (fun name -> (name, Apps.Starting { bot_token = "xoxb-" ^ name })) names)
 
+let test_file_lookup_cannot_replace_another_registration () =
+  let keeper_name = "file" in
+  let bot_token = "xoxb-file" in
+  let verify = Apps.verify_file_bot ~keeper_name ~bot_token in
+  let claimant app_id = Apps.app_claimant ~except_keeper:"other" ~app_id in
+  fresh_table [ keeper_name ];
+  let replaced = verify ~identify:(fun ~bot_token:_ ~on_scopes ->
+    Apps.upsert_keeper_app ~keeper_name (Apps.Starting { bot_token });
+    on_scopes (Some [ "old" ]);
+    Ok (bot "old"))
+  in
+  check bool "same token, different file slot" true (Option.is_none replaced);
+  check (option string) "no stale reservation" None (claimant "old");
+  (match (Apps.snapshot ()).keepers with
+   | [ slot ] -> check (option (list string)) "no stale scopes" None slot.granted_scopes
+   | _ -> fail "replacement lost");
+  let replaced = verify ~identify:(fun ~bot_token:_ ~on_scopes:_ ->
+    Apps.upsert_keeper_app ~keeper_name (Apps.Bot_checked { bot_token = "replacement"; bot = bot "new" });
+    Ok (bot "old"))
+  in
+  check bool "the stale result starts no socket" true (Option.is_none replaced);
+  check (option string) "the replacement keeps its app" (Some keeper_name) (claimant "new");
+  check bool "the replacement must still match its hello" true
+    (Result.is_error (Apps.claim_keeper_hello ~keeper_name ~bot:(bot "old") ~app_id:(Some "old")));
+  check (option string) "a wrong hello cannot release the checked app" (Some keeper_name) (claimant "new");
+  Apps.upsert_keeper_app ~keeper_name (Apps.Starting { bot_token = "another" });
+  check (option string) "reconfiguration releases the claim" None (claimant "new");
+  check bool "old token cannot verify a fresh slot" true
+    (Option.is_none (verify ~identify:(fun ~bot_token:_ ~on_scopes:_ -> fail "wrong token")))
+
 let test_hello_checks_run_in_order () =
   fresh_table [ "nameless"; "crossed"; "holder" ];
   check string "another Keeper app opens on A2" "open"
@@ -2227,6 +2257,8 @@ let () =
         ] )
     ; ( "app table"
       , [ test_case "hello checks run in order" `Quick test_hello_checks_run_in_order
+        ; test_case "an old file lookup cannot replace a new registration" `Quick
+            test_file_lookup_cannot_replace_another_registration
         ; test_case "two Keeper apps on one app both close" `Quick
             test_two_keeper_apps_on_one_app_both_close
         ; test_case "a third Keeper cannot take a contested app" `Quick

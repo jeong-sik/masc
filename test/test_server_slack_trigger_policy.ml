@@ -1045,6 +1045,48 @@ let test_checked_slack_app_has_one_first_url () =
     Slack_apps.remove_keeper_app ~keeper_name:"other";
     check bool "app released" true (Result.is_ok (save ())))
 
+let test_file_bot_reserves_app_before_hello_and_after_failure () =
+  let module Check = Server_slack_app_token_check in
+  let bot : Slack_app.bot_identity =
+    { bot_app_id = "A"; bot_user_id = "U"; team_id = "T"; bot_name = None; team_name = None }
+  in
+  let scopes = Some [ "users:read" ] in
+  let api : Check.slack =
+    { ask_bot = (fun ~bot_token:_ -> Ok { identity = bot; granted_scopes = scopes })
+    ; ask_app = (fun ~app_token:_ -> fail "opened a second socket for a registered app") }
+  in
+  let keeper_name = "file" in
+  let bot_token = "file-token" in
+  let attempt_save () =
+    let tokens = { Server_slack_keeper_apps.app_token = "new-app"; bot_token = "new-bot" } in
+    match Check.check api ~keeper_name:"live" tokens with
+    | Error (Check.Already_assigned "file") ->
+      check bool "the live app stays connected" true (Slack_apps.connected_for_keeper ~keeper_name:"live")
+    | Ok _ | Error _ -> fail "the file's registration was lost"
+  in
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    [ keeper_name, Starting { bot_token }; "live", Starting { bot_token = "live-token" } ];
+  Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] []) @@ fun () ->
+  Slack_apps.claim_keeper_hello ~keeper_name:"live" ~bot:{ bot with bot_app_id = "B" } ~app_id:(Some "B")
+  |> Result.get_ok;
+  Slack_apps.verify_file_bot ~keeper_name ~bot_token
+    ~identify:(fun ~bot_token:_ ~on_scopes -> on_scopes scopes; Ok bot)
+  |> Option.get |> Result.get_ok |> ignore;
+  Slack_apps.set_connection ~keeper_name Gw.Awaiting_hello;
+  check bool "waiting for hello cannot authorize traffic" false (Slack_apps.connected_for_keeper ~keeper_name);
+  let snapshot = (Slack_apps.snapshot ()).keepers |> List.find (fun row -> row.Slack_apps.keeper_name = keeper_name) in
+  check (option (list string)) "checking the bot preserves scopes" scopes snapshot.granted_scopes;
+  attempt_save ();
+  Slack_apps.set_connection ~keeper_name (Gw.Failed (Slack_app.Rejected Slack_app.Call_withdrawn));
+  attempt_save ();
+  Slack_apps.upsert_keeper_app ~keeper_name (Bot_checked { bot_token; bot });
+  Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some "A") |> Result.get_ok;
+  Slack_apps.set_connection ~keeper_name (Gw.Failed Slack_app.Gateway_unavailable);
+  attempt_save ();
+  Slack_apps.remove_keeper_app ~keeper_name;
+  check (option string) "removal releases the app" None
+    (Slack_apps.app_claimant ~except_keeper:"live" ~app_id:"A")
+
 let test_an_opening_call_retries_only_what_may_pass () =
   let waits : Slack_gateway_state.reconnect_waits =
     { first_wait_sec = 1.0; max_wait_sec = 30.0 }
@@ -3374,6 +3416,8 @@ let () =
         ; test_case "unknown original route refuses ACK" `Quick test_unknown_original_route_refuses_ack
         ; test_case "one app assignment and one first URL per save" `Quick
             test_checked_slack_app_has_one_first_url
+        ; test_case "a checked file blocks duplicate saves before hello and after failure" `Quick
+            test_file_bot_reserves_app_before_hello_and_after_failure
         ; test_case "an opening call retries only what may pass" `Quick
             test_an_opening_call_retries_only_what_may_pass
         ; test_case "a Keeper app's event reaches its Keeper from any channel" `Quick

@@ -1,5 +1,6 @@
 open Lane_addon_types
 module Fleet_ledger = Lane_addon_broadcast_delivery
+module Host_progress = Lane_host_progress_laws
 module Lifecycle = Lane_addon_lifecycle
 module String_set = Set.Make (String)
 open Result.Syntax
@@ -263,12 +264,13 @@ type entry = {
   webhook_outputs : string list;
   action_queue : queued_action Queue.t;
   mutable current_action : current_action option;
-  mutable host_due : bool;
+  mutable host_progress : Host_progress.state;
   mutable host_status : host_status;
   mutable host_cycle_resolved_asks : String_set.t option;
 }
 let retire_admission e =
   e.stopping <- true;
+  e.host_progress <- Host_progress.advance e.host_progress Retire;
   (* Every running exact call is cancelled even when one cancel raises. The
      first such exception is raised after the last cancel. *)
   let first =
@@ -738,10 +740,11 @@ let leaves_no_record ~seq ~resource = function
       seq=0 && Option.is_none resource
   | Lifecycle.Detached (Lifecycle.Native_retained _)
   | Lifecycle.Attached | Lifecycle.Observing | Lifecycle.Failed _ | Lifecycle.Detaching _ -> false
-(* [e.wake] is resolved exactly while [e.pending <> Idle || e.host_due]. *)
-let signalled e = e.pending<>Idle || e.host_due
+(* The owner consumes the notification before acting. A second event may
+   add a different obligation without resolving the same promise twice. *)
+let signal e =
+  if not (Eio.Promise.is_resolved e.wake) then Eio.Promise.resolve e.resolver ()
 let wake ?(request=Observe_now) e =
-  let was_signalled = signalled e in
   let previous = e.pending in
   e.pending <- (match previous,request with
     | Observe_now,_ | _,Observe_now -> Observe_now
@@ -749,18 +752,26 @@ let wake ?(request=Observe_now) e =
     | Run_actions,_ | _,Run_actions -> Run_actions
     | Idle,Idle -> Idle);
   if previous<>Idle then e.coalesced_wakes <- e.coalesced_wakes + 1
-  else if not was_signalled && e.pending<>Idle then Eio.Promise.resolve e.resolver ()
-(* One of the five host events (RFC operator-quiz §4.4). An event that arrives
-   during a cycle becomes one more cycle. *)
-let wake_host e =
-  if e.host_due then e.coalesced_wakes <- e.coalesced_wakes + 1
-  else (
-    let was_signalled = signalled e in
-    e.host_due <- true;
-    if not was_signalled then Eio.Promise.resolve e.resolver ())
+  else if e.pending<>Idle then signal e
+
+(* An event can owe a publication, another walk, or both. Consult the
+   action queue here too so a drained walk releases a waiting action. *)
+let host_decision e = Host_progress.take e.host_progress (not (Queue.is_empty e.action_queue))
+let set_host_progress e state =
+  e.host_progress <- state;
+  match host_decision e with
+  | Host_progress.Wait -> ()
+  | Host_progress.Start _ | Host_progress.Act -> signal e
+  | Host_progress.Publish _ -> wake e
+let host_event e event =
+  let next = Host_progress.advance e.host_progress event in
+  if next=e.host_progress && event=Host_progress.Request then
+    e.coalesced_wakes <- e.coalesced_wakes + 1;
+  set_host_progress e next
+let wake_host e = host_event e Host_progress.Request
 let clear_wake e =
   let promise, resolver = Eio.Promise.create () in
-  e.wake <- promise; e.resolver <- resolver; e.pending <- Idle; e.host_due <- false
+  e.wake <- promise; e.resolver <- resolver; e.pending <- Idle
 let entries m = Hashtbl.to_seq_values m.entries |> List.of_seq
   |> List.sort (fun a b -> String.compare a.instance_id b.instance_id)
 (* Whether an entry can serve exports now. [Gone] is a detached entry: it no
@@ -1812,6 +1823,9 @@ let run_host_cycle m e (port : host_port) =
       |> Result.map_error (fun detail -> Result_delivery_failed {request_id; detail}) in
     if accepted && not e.stopping && (current_owner ()).authority=owner.authority then (match request with
       | Lane_addon_host_request.Exact_output _ ->
+        (* The worker has committed its result and released the RPC lock.
+           Only signal here. The instance owner remains the sole writer. *)
+        host_event e Host_progress.Accepted;
         publish_owner_event ~root:(Lane_addon_store.root m.store) ~package_id:e.package.id
           (Exact_result_delivered {installation_id=installation_id e;instance_id=e.instance_id;request_id})
       | Lane_addon_host_request.Read_records _ | Read_file _ | Read_result _ | Ask _
@@ -2035,6 +2049,19 @@ let run ~sw ~read_browser_document backend m e =
                 e.last_committed_sources <- fingerprint;
                 Ok ())
             in
+            let publish request =
+              match request with
+              | Idle | Run_actions -> ()
+              | Observe_now | Refresh_sources ->
+                  (match observe request with
+                   | Ok () -> ()
+                   | Error message ->
+                       failed m e (Lifecycle.Worker_failed message);
+                       e.observation_failed <- true);
+                  (* A command's failure may have arrived during this read.
+                     Wake readers after every attempt, including a failure. *)
+                  Eio.Condition.broadcast e.changed
+            in
             let rec loop () =
               if e.stopping then (
                 match e.state with Lifecycle.Detached _ -> () | Lifecycle.Attached | Lifecycle.Observing | Lifecycle.Detaching _ | Lifecycle.Failed _ -> let pending = e.wake in
@@ -2043,10 +2070,10 @@ let run ~sw ~read_browser_document backend m e =
                 let pending = e.wake in
                 Eio.Promise.await pending;
                 let request = e.pending in
-                let host_due = e.host_due in
                 clear_wake e;
                 if e.stopping then loop () else (
-                  if not (Queue.is_empty e.action_queue) then (
+                  (match host_decision e with
+                  | Host_progress.Act ->
                     let queued = Queue.take e.action_queue in
                     perform_action m e c queued;
                     (* The package result is committed with its own output.
@@ -2058,29 +2085,21 @@ let run ~sw ~read_browser_document backend m e =
                       | (Run_actions | Idle), false -> Some Run_actions
                       | (Run_actions | Idle), true -> None in
                     Option.iter (fun request -> wake ~request e) follow_up;
-                    (* A terminal action receipt is a host event, and a cycle
-                       owed before the action is still owed. *)
-                    if host_due || Option.is_some c.host then wake_host e)
-                  else if host_due then (
-                    Option.iter (run_host_cycle m e) c.host;
-                    (* The cycle ends with one ordinary observation, so the
-                       package's rows show what it received. *)
-                    wake e)
-                  else if request = Run_actions || request = Idle then
-                    (* The queue was drained before this wake was served
-                       (finalize on stop); nothing is owed. *)
-                    ()
-                  else (
-                    let result = observe request in
-                    (match result with Ok () -> () | Error message ->
-                      failed m e (Lifecycle.Worker_failed message);
-                      e.observation_failed <- true);
-                    (* A caller that waits on this installation reads it
-                       now: a failure a command reported is left behind, or
-                       this observation failed and nothing follows it. The
-                       failure may have landed while an observation ran, so
-                       every observation says it ended. *)
-                    Eio.Condition.broadcast e.changed);
+                    if Option.is_some c.host then wake_host e
+                  | Host_progress.Start next ->
+                    (* One child owns the complete walk. The worker switch
+                       joins it on retirement. Only this loop commits rows. *)
+                    set_host_progress e next;
+                    Eio.Fiber.fork ~sw:worker_sw (fun () ->
+                      Option.iter (run_host_cycle m e) c.host;
+                      host_event e Host_progress.Walk_ended);
+                    if not e.stopping then publish request
+                  | Host_progress.Publish next ->
+                    (* Consume before I/O. A result arriving during this read
+                       schedules a further read even when the walk is busy. *)
+                    set_host_progress e next;
+                    publish Observe_now
+                  | Host_progress.Wait -> publish request);
                   resume_captures m e;
                   loop ()))
             in loop ());
@@ -4524,7 +4543,7 @@ let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_ac
     persistence_mutex = Eio.Mutex.create (); coalesced_wakes = 0;
     observation_failed = false;
     webhook_actions; action_queue = Queue.create (); current_action = None;
-    host_due = false; host_status = { cycles = 0; waiting = []; exact_waiting = []; observed_at = None; issue = None };
+    host_progress = Host_progress.Quiet; host_status = { cycles = 0; waiting = []; exact_waiting = []; observed_at = None; issue = None };
     host_cycle_resolved_asks = None;
     cancel_worker = None; cancel_exact = Hashtbl.create 4; max_exact_in_flight; configuration;
     restart_request = None;

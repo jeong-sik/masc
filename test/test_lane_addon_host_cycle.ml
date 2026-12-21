@@ -71,6 +71,7 @@ type worker = {
   delivered : Yojson.Safe.t list ref;
   consume : bool ref;  (** Whether a delivery removes the request and answers accepted. *)
   observations : int ref;
+  observe_rows : (unit -> Lane_addon_types.row list) ref;
   on_deliver : (Yojson.Safe.t -> unit) ref;  (** What the package does with a delivered result. *)
 }
 
@@ -130,7 +131,9 @@ let backend ?deliver_reply ?during_delivery ?before_listing ?page ?exported_tool
         await_exit = (fun () -> Eio.Fiber.await_cancel ());
         resolved_image = (match Lane_addon_engine.image_of_inspect Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
           | Ok image -> Some image | Error detail -> Alcotest.fail detail);
-      observe = (fun ~binding:_ ~sources:_ -> incr worker.observations; Ok { rows = []; coverage = [] });
+      observe = (fun ~binding:_ ~sources:_ ->
+        incr worker.observations;
+        Ok { rows = !(worker.observe_rows) (); coverage = [] });
       exported_tools = (fun () -> match exported_tool with
         | None -> [] | Some (tool, _) -> [tool]);
       call_exported_tool = (fun ~on_result ~on_dispatch ~authorize:_ ~principal:_ ~name:_ ~arguments ->
@@ -167,10 +170,12 @@ let backend ?deliver_reply ?during_delivery ?before_listing ?page ?exported_tool
   condition_met = (fun ~runtime:_ _ -> true);
   sweep = (fun ~runtime:_ ~is_live_instance:_ -> Ok []) }
 
+let snapshot config =
+  Runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Runtime.Inspect (`Assoc [])
+  |> Result.map_error Runtime.error_to_string |> unwrap
+
 let host_requests config =
-  match
-    Runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Runtime.Inspect (`Assoc [])
-    |> Result.map_error Runtime.error_to_string |> unwrap
+  match snapshot config
     |> member "instances" |> Yojson.Safe.Util.to_list
     |> List.filter (fun item -> text "kind" (member "phase" item) <> "detached")
   with
@@ -203,7 +208,7 @@ let with_installation ?deliver_reply ?during_delivery ?owner_setup ?before_listi
               ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
                 Runtime.For_testing.reset ();
                 let worker = { listing = ref listing; delivered = ref []; consume = ref consume; observations = ref 0
-                             ; on_deliver = ref ignore } in
+                             ; observe_rows = ref (fun () -> []); on_deliver = ref ignore } in
                 Board.reset_global_for_test ();
                 Board_dispatch.reset_for_test ();
                 Result.get_ok (Board_dispatch.init_jsonl
@@ -993,6 +998,49 @@ let test_requests_of_two_pages_run_side_by_side () =
       check int "the request of the third page waits for a free place" 2 !(state.resolutions);
       Eio.Promise.resolve release ();
       await clock (fun () -> List.length !(worker.delivered) = 3))
+
+(* Read the committed rows a downstream subscriber can see. The second
+   request cannot finish until the first row is visible. A callback that
+   only announces receipt without publishing the row cannot pass. *)
+let test_committed_result_precedes_a_blocked_peer () =
+  let ready, both_started = Eio.Promise.create () in
+  let first, release_first = Eio.Promise.create () in
+  let second, release_second = Eio.Promise.create () in
+  let entered = ref 0 in
+  let make_runner state ~before_dispatch:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+    incr state.resolutions;
+    Ok (fun ~validate ->
+      incr entered;
+      if !entered = 2 then Eio.Promise.resolve both_started ();
+      Eio.Promise.await (if !entered = 1 then first else second);
+      answered ~validate) in
+  with_installation ~make_runner ~manifest:paged_manifest ~page:(pages_of 1)
+    ~declaration:side_by_side_declaration ~listing:[exact "a"; exact "b"]
+    (fun clock config worker state _root ->
+      Eio.Promise.await ready;
+      worker.observe_rows := (fun () ->
+        List.map (fun result ->
+          let id = text "request_id" result in
+          { Lane_addon_types.id; lane_id = "ready"; kind = Value;
+            title = "Ready"; observed_at = 1.; subject_id = id;
+            clock = None; actor = None; fields = ["request", `String id];
+            evidence = []; related_ids = [] }) !(worker.delivered));
+      let published () =
+        member "rows" (snapshot config) |> Yojson.Safe.Util.to_list
+        |> List.map (fun row -> text "request" (member "fields" row))
+        |> List.sort String.compare in
+      Eio.Promise.resolve release_first ();
+      await clock (fun () -> List.length (published ()) = 1);
+      check int "the first walk is still open" 0 (cycles config);
+      check (list string) "the visible row is the delivered request"
+        (List.map (text "request_id") !(worker.delivered)) (published ());
+      publish_lane_change ();
+      publish_lane_change ();
+      Eio.Promise.resolve release_second ();
+      await clock (fun () -> cycles config >= 2 && published () = ["a"; "b"]);
+      check int "the two later signals coalesced" 2 (cycles config);
+      check int "publication has not run either request again" 2 !(state.resolutions);
+      check int "each accepted result was delivered once" 2 (List.length !(worker.delivered)))
 
 let test_a_page_that_does_not_rise_above_its_cursor_ends_the_cycle () =
   let listings = ref 0 in
@@ -2210,6 +2258,8 @@ let () =
             test_a_waiting_request_does_not_take_the_turn_of_the_next_page
         ; test_case "requests of two pages run side by side" `Quick
             test_requests_of_two_pages_run_side_by_side
+        ; test_case "a committed result is visible while a peer is blocked" `Quick
+            test_committed_result_precedes_a_blocked_peer
         ; test_case "a page that does not rise above its cursor ends the cycle" `Quick
             test_a_page_that_does_not_rise_above_its_cursor_ends_the_cycle
         ; test_case "a result larger than the frame is delivered as its size" `Quick

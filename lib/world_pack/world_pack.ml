@@ -129,16 +129,18 @@ let asset_to_yojson (a : bundle_asset) : Yojson.Safe.t =
       ("content", `String a.content);
     ]
 
+let bundle_to_yojson (b : world_bundle) : Yojson.Safe.t =
+  `Assoc
+    [
+      ("format_version", `Int b.format_version);
+      ("world_id", `String b.world_id);
+      ("title", `String b.title);
+      ("bundle_sha256", `String b.bundle_sha256);
+      ("assets", `List (List.map asset_to_yojson b.assets));
+    ]
+
 let encode_bundle_json (b : world_bundle) : string =
-  Yojson.Safe.pretty_to_string
-    (`Assoc
-       [
-         ("format_version", `Int b.format_version);
-         ("world_id", `String b.world_id);
-         ("title", `String b.title);
-         ("bundle_sha256", `String b.bundle_sha256);
-         ("assets", `List (List.map asset_to_yojson b.assets));
-       ])
+  Yojson.Safe.pretty_to_string (bundle_to_yojson b)
 
 let req_str fields k =
   match List.assoc_opt k fields with

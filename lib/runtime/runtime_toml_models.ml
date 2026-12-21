@@ -21,68 +21,53 @@ let exact_non_empty_string_opt_field ~(path : string) (tbl : Otoml.t) (key : str
 let parse_thinking_control_format ~(path : string) ~(token : string option) (raw : string)
   : (Runtime_schema.thinking_control_format, parse_error list) result
   =
-  (* Mirrors the AGENT_CORE catalog contract (agent-core boundary): [Chat_template_token]
-     carries its token, so a chat-template-token declaration without a
-     [thinking-control-token] key — or a blank/padded token, or a token on a
-     non-token format — fails the load instead of detonating per request. *)
-  let reject_orphan_token format =
-    match token with
-    | None -> Ok format
-    | Some _ ->
-      Error
-        (error
-           (path ^ "." ^ thinking_control_token_key)
-           (Printf.sprintf
-              "thinking-control-token is only valid with \
-               thinking-control-format = \"chat-template-token\" (got %S)"
-              raw))
+  (* Normalize TOML kebab-case / legacy [no-thinking-control] spellings into
+     the single canonical vocabulary owned by [Llm_provider.Capability_vocab],
+     which validates both the format label and companion [thinking-control-token]. *)
+  let normalized =
+    String.lowercase_ascii (String.trim raw)
+    |> String.map (function '-' -> '_' | c -> c)
   in
-  match String.lowercase_ascii (String.trim raw) with
-  | "" | "none" | "no-thinking-control" | "no_thinking_control" ->
-    reject_orphan_token Runtime_schema.No_thinking_control
-  | "thinking-object" | "thinking_object" ->
-    reject_orphan_token Runtime_schema.Thinking_object
-  | "thinking-object-adaptive" | "thinking_object_adaptive" ->
-    reject_orphan_token Runtime_schema.Thinking_object_adaptive
-  | "thinking-object-only" | "thinking_object_only" ->
-    reject_orphan_token Runtime_schema.Thinking_object_only
-  | "chat-template-kwargs" | "chat_template_kwargs" ->
-    reject_orphan_token Runtime_schema.Chat_template_kwargs
-  | "chat-template-token" | "chat_template_token" ->
-    (match token with
-     | Some t when String.trim t = t && t <> "" ->
-       Ok (Runtime_schema.Chat_template_token t)
-     | Some _ ->
-       Error
-         (error
-            (path ^ "." ^ thinking_control_token_key)
-            "thinking-control-token must be a non-empty string without \
-             leading or trailing whitespace")
-     | None ->
-       Error
-         (error
-            (path ^ ".thinking-control-format")
-            "chat-template-token requires a thinking-control-token key \
-             naming the template token (e.g. \"<|think|>\")"))
-  | "ollama-think" | "ollama_think" -> reject_orphan_token Runtime_schema.Ollama_think
-  | "reasoning-effort" | "reasoning_effort" ->
-    reject_orphan_token Runtime_schema.Reasoning_effort
-  | "reasoning-effort-default-on" | "reasoning_effort_default_on" ->
-    reject_orphan_token Runtime_schema.Reasoning_effort_default_on
-  | "reasoning-enabled" | "reasoning_enabled" ->
-    reject_orphan_token Runtime_schema.Reasoning_enabled
-  | other ->
-    (* Unknown enum members fail the load, mirroring how this parser already
-       rejects unknown protocols / credential types. A silent downgrade to
-       No_thinking_control hid config typos that disable thinking control for a
-       model that needs it. *)
+  let label =
+    match normalized with
+    | "" | "no_thinking_control" -> "none"
+    | other -> other
+  in
+  match Llm_provider.Capability_vocab.decode_thinking_control_format { label; token } with
+  | Ok format -> Ok format
+  | Error (Llm_provider.Capability_vocab.Unknown_label _) ->
+    let kebab_values =
+      List.map
+        (String.map (function '_' -> '-' | c -> c))
+        Llm_provider.Capability_vocab.thinking_control_format_values
+    in
     Error
       (error
          (path ^ ".thinking-control-format")
          (Printf.sprintf
-            "unknown thinking-control-format %S — expected one of \
-             none|thinking-object|thinking-object-adaptive|thinking-object-only|chat-template-kwargs|chat-template-token|ollama-think|reasoning-effort|reasoning-effort-default-on|reasoning-enabled"
-            other))
+            "unknown thinking-control-format %S — expected one of %s"
+            raw
+            (String.concat "|" kebab_values)))
+  | Error Llm_provider.Capability_vocab.Token_required ->
+    Error
+      (error
+         (path ^ ".thinking-control-format")
+         "chat-template-token requires a thinking-control-token key \
+          naming the template token (e.g. \"<|think|>\")")
+  | Error Llm_provider.Capability_vocab.Token_forbidden ->
+    Error
+      (error
+         (path ^ "." ^ thinking_control_token_key)
+         (Printf.sprintf
+            "thinking-control-token is only valid with \
+             thinking-control-format = \"chat-template-token\" (got %S)"
+            raw))
+  | Error (Llm_provider.Capability_vocab.Invalid_token _) ->
+    Error
+      (error
+         (path ^ "." ^ thinking_control_token_key)
+         "thinking-control-token must be a non-empty string without \
+          leading or trailing whitespace")
 ;;
 
 (* Keys under [models.*.capabilities] a released masc once read and no longer

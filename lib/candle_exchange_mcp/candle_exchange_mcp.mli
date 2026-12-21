@@ -1,6 +1,20 @@
 (** MCP Tool Dispatcher for Corporate Equity & Candle Macroeconomy + Statistical
     Token-Efficiency Self-Improvement Engine. *)
 
+type tool =
+  | Fund_wallet
+  | Incorporate
+  | Order_place
+  | Order_cancel
+  | Dividend_distribute
+  | Governance_check
+  | Exchange_snapshot
+
+val all_tools : tool list
+val tool_to_string : tool -> string
+val tool_of_string : string -> tool option
+val is_read_only : tool -> bool
+
 val tool_names : string list
 
 (** Callers must authorize the actor and order ownership before dispatch.

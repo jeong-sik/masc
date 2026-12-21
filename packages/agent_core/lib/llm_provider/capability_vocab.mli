@@ -212,6 +212,7 @@ type thinking_control_format_codec_error =
 val anthropic_thinking_control_values : string list
 val anthropic_thinking_control_of_string : string -> anthropic_thinking_control option
 val canonical_label_of_thinking_control_format : thinking_control_format -> string
+val thinking_control_format_values : string list
 val token_of_thinking_control_format : thinking_control_format -> string option
 
 val encode_thinking_control_format

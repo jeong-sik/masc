@@ -6596,6 +6596,86 @@ let test_account_cost_state_credit_and_quota () =
     (cost [ or_org; or_key_cap ]);
   Alcotest.(check string) "OpenRouter key cap $2/$10 alone -> $8.00" "$8.00"
     (cost [ or_key_cap ]);
+  (* Elapsed reset windows stop claiming stale exhaustion once resets_at <= now_unix. *)
+  let cost_at ~now_unix windows =
+    Format_val.format_cost
+      (Wire_runtime.classify_account_cost_state ~now_unix
+         (Wire_runtime.Account_reported windows))
+      ~lang:Say.Lang_en
+  in
+  let expired_usd_cap =
+    {
+      (window (Wire_runtime.Util_usd { used = 10.0; limit = Some 10.0 })) with
+      observed_at_unix = 1000.0;
+      resets_at_unix = Some 2000.0;
+    }
+  in
+  Alcotest.(check string) "spent USD cap before reset is exhausted" "$0 Exhausted"
+    (cost_at ~now_unix:1500.0 [ expired_usd_cap ]);
+  Alcotest.(check string) "spent USD cap past reset becomes unreported"
+    "? Unreported"
+    (cost_at ~now_unix:2500.0 [ expired_usd_cap ]);
+  let expired_spent_plan =
+    {
+      (window (Wire_runtime.Util_percent 100)) with
+      observed_at_unix = 1000.0;
+      resets_at_unix = Some 2000.0;
+    }
+  in
+  Alcotest.(check string) "spent plan + $0 credit before reset is exhausted"
+    "$0 Exhausted"
+    (cost_at ~now_unix:1500.0 [ expired_spent_plan; credit_zero ]);
+  Alcotest.(check string) "spent plan + $0 credit past reset recovers to $0 Sub"
+    "$0 Sub"
+    (cost_at ~now_unix:2500.0 [ expired_spent_plan; credit_zero ]);
+  (* An Ollama Cloud credit plan: the included credit resets with the period,
+     the purchased credit never does. *)
+  let included ~remaining =
+    {
+      (window
+         (Wire_runtime.Util_credit_balance
+            { currency = "USD"; total = Some 20.0; remaining }))
+      with
+      observed_at_unix = 1000.0;
+      resets_at_unix = Some 2000.0;
+    }
+  in
+  Alcotest.(check string) "included credit before its reset is the amount left"
+    "$12.00"
+    (cost_at ~now_unix:1500.0 [ included ~remaining:12.0; credit_zero ]);
+  Alcotest.(check string) "spent included credit before its reset is exhausted"
+    "$0 Exhausted"
+    (cost_at ~now_unix:1500.0 [ included ~remaining:0.0; credit_zero ]);
+  List.iter
+    (fun remaining ->
+      Alcotest.(check string)
+        (Printf.sprintf "included credit $%.0f past its reset is a refilled plan"
+           remaining)
+        "$0 Sub"
+        (cost_at ~now_unix:2500.0 [ included ~remaining; credit_zero ]))
+    [ 0.0; 12.0 ];
+  Alcotest.(check string) "purchased credit outlives the included credit's reset"
+    "$5.00"
+    (cost_at ~now_unix:2500.0 [ included ~remaining:12.0; ollama_pur ]);
+  let ag_spent_future =
+    {
+      (window (Wire_runtime.Util_percent 100)) with
+      source = Some Wire_runtime.Antigravity_usage;
+      observed_at_unix = 1000.0;
+      resets_at_unix = Some 3000.0;
+    }
+  in
+  let ag_open_elapsed =
+    {
+      (window (Wire_runtime.Util_percent 20)) with
+      source = Some Wire_runtime.Antigravity_usage;
+      observed_at_unix = 1000.0;
+      resets_at_unix = Some 2000.0;
+    }
+  in
+  Alcotest.(check string)
+    "Antigravity mixed future-spent + elapsed-open stays $0 Sub" "$0 Sub"
+    (cost_at ~now_unix:2500.0 [ ag_spent_future; ag_open_elapsed; credit_zero ]);
   (* Credential_state wire decoding (real server schema + strict unknown rejection) *)
   let decoded =
     expect_ok "decode_provider_usage_windows credential_state & credit_overage"

@@ -37,6 +37,8 @@ val export_world_bundle :
   raw_assets:(string * asset_kind * string) list ->
   (world_bundle, string) result
 
+val bundle_to_yojson : world_bundle -> Yojson.Safe.t
+
 val encode_bundle_json : world_bundle -> string
 
 val import_bundle_json : string -> (world_bundle, string) result

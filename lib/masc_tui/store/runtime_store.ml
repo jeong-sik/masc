@@ -1502,10 +1502,9 @@ let valid_now_unix = function
   | Some _ | None -> None
 
 let is_window_reset_elapsed ~now_unix (w : Wire_runtime.usage_window) =
-  match (now_unix, w.resets_at_unix) with
-  | Some now, Some r when Float.is_finite r && r > 0.0 ->
-      Float.compare r now <= 0 && Float.compare w.observed_at_unix r < 0
-  | Some _, Some _ | Some _, None | None, _ -> false
+  match now_unix with
+  | Some now -> Wire_runtime.is_window_reset_elapsed ~now_unix:now w
+  | None -> false
 
 let is_window_spent_at ~now_unix (w : Wire_runtime.usage_window) =
   let raw_spent =
@@ -1774,6 +1773,12 @@ let account_credit_totals_map ~now_unix (acct : Wire_runtime.account_usage) =
   | Wire_runtime.Account_reported_no_windows _ ->
       String_map.empty
   | Wire_runtime.Account_reported ws ->
+      (* A window past its reset says nothing about now, so its amount is in
+         no total, as [Wire_runtime.classify_account_cost_state] leaves it out
+         of the account's line. *)
+      let ws =
+        List.filter (fun w -> not (is_window_reset_elapsed ~now_unix w)) ws
+      in
       let plan_spent =
         List.exists
           (fun (w : Wire_runtime.usage_window) ->

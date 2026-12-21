@@ -269,17 +269,20 @@ let is_display_only_booster_credit (w : usage_window) =
       | Window_five_hour | Window_seven_day | Window_duration_minutes _ -> false)
   | Role_gates_model_calls | Role_unclassified_limit -> false
 
-let has_active_plan_window windows =
+let has_active_plan_window ~is_elapsed windows =
   List.exists
     (fun (w : usage_window) ->
       match w.role with
       | Role_counts_other_use | Role_unclassified_limit -> false
       | Role_gates_model_calls -> (
           match w.utilization with
-          | Util_fraction f -> Float.is_finite f && f < 1.0
-          | Util_percent p -> p < 100
-          | Util_credit_unlimited | Util_credit_overage _
-          | Util_credit_balance _ | Util_usd _ | Util_credit_retracted ->
+          | Util_fraction f -> is_elapsed w || (Float.is_finite f && f < 1.0)
+          | Util_percent p -> is_elapsed w || p < 100
+          (* A credit plan's included credit carries its period's reset. Past
+             it the plan is refilled, whatever the last reading said. *)
+          | Util_credit_balance _ -> is_elapsed w
+          | Util_credit_unlimited | Util_credit_overage _ | Util_usd _
+          | Util_credit_retracted ->
               false))
     windows
 
@@ -332,118 +335,149 @@ let spent_gating_windows ~is_spent windows =
   let spent = List.filter is_spent other in
   spent_model_groups ~is_spent antigravity @ spent
 
-let has_spent_gating_plan_window windows =
+let has_spent_gating_plan_window ~is_elapsed windows =
   let is_spent (w : usage_window) =
-    match w.utilization with
-    | Util_fraction f -> (not (Float.is_finite f)) || f >= 1.0
-    | Util_percent p -> p >= 100
-    | Util_credit_unlimited | Util_credit_overage _
-    | Util_credit_balance _ | Util_usd _ | Util_credit_retracted ->
-        false
+    let raw_spent =
+      match w.utilization with
+      | Util_fraction f -> (not (Float.is_finite f)) || f >= 1.0
+      | Util_percent p -> p >= 100
+      | Util_credit_unlimited | Util_credit_overage _
+      | Util_credit_balance _ | Util_usd _ | Util_credit_retracted ->
+          false
+    in
+    raw_spent && not (is_elapsed w)
   in
   spent_gating_windows ~is_spent windows <> []
 
-let classify_account_cost_state = function
+let is_window_reset_elapsed ~now_unix (w : usage_window) =
+  if not (Float.is_finite now_unix && now_unix > 0.0) then false
+  else
+    match w.resets_at_unix with
+    | Some resets_at when Float.is_finite resets_at && resets_at > 0.0 ->
+        Float.compare resets_at now_unix <= 0
+        && Float.compare w.observed_at_unix resets_at < 0
+    | Some _ | None -> false
+
+let classify_account_cost_state ?now_unix = function
   | Account_not_reported_since_start | Account_reported_no_windows _ ->
       Format_val.Unreported
   | Account_reported [] -> Format_val.Unreported
   | Account_reported windows -> (
+      let is_elapsed w =
+        match now_unix with
+        | None -> false
+        | Some now_unix -> is_window_reset_elapsed ~now_unix w
+      in
       let has_spent_gating_usd_cap =
         List.exists
           (fun (w : usage_window) ->
-            match w.role, w.utilization with
-            | (Role_counts_other_use | Role_unclassified_limit), _ -> false
-            | Role_gates_model_calls, Util_usd { used; limit = Some lim } ->
-                used >= lim
-            | Role_gates_model_calls,
-              ( Util_usd { limit = None; _ }
-              | Util_credit_balance _ | Util_fraction _ | Util_percent _
-              | Util_credit_unlimited | Util_credit_overage _
-              | Util_credit_retracted ) ->
-                false)
+            if is_elapsed w then false
+            else
+              match w.role, w.utilization with
+              | (Role_counts_other_use | Role_unclassified_limit), _ -> false
+              | Role_gates_model_calls, Util_usd { used; limit = Some lim } ->
+                  used >= lim
+              | Role_gates_model_calls,
+                ( Util_usd { limit = None; _ }
+                | Util_credit_balance _ | Util_fraction _ | Util_percent _
+                | Util_credit_unlimited | Util_credit_overage _
+                | Util_credit_retracted ) ->
+                  false)
           windows
       in
-      let plan_spent = has_spent_gating_plan_window windows in
+      let plan_spent = has_spent_gating_plan_window ~is_elapsed windows in
       let positive_credits =
         List.filter_map
           (fun (w : usage_window) ->
-            match w.utilization with
-            | Util_credit_balance { currency; total; remaining }
-              when Float.is_finite remaining && remaining > 0.0 ->
-                if plan_spent && is_display_only_booster_credit w then None
-                else
-                  Some
-                    ( Format_val.canonicalize_currency currency
-                    , total
-                    , remaining )
-            | Util_credit_balance _ | Util_usd _ | Util_fraction _
-            | Util_percent _ | Util_credit_unlimited | Util_credit_overage _
-            | Util_credit_retracted ->
-                None)
+            if is_elapsed w then None
+            else
+              match w.utilization with
+              | Util_credit_balance { currency; total; remaining }
+                when Float.is_finite remaining && remaining > 0.0 ->
+                  if plan_spent && is_display_only_booster_credit w then None
+                  else
+                    Some
+                      ( Format_val.canonicalize_currency currency
+                      , total
+                      , remaining )
+              | Util_credit_balance _ | Util_usd _ | Util_fraction _
+              | Util_percent _ | Util_credit_unlimited | Util_credit_overage _
+              | Util_credit_retracted ->
+                  None)
           windows
       in
       let has_credit_unlimited =
         List.exists
           (fun (w : usage_window) ->
-            match w.utilization with
-            | Util_credit_unlimited -> true
-            | Util_fraction _ | Util_percent _ | Util_usd _
-            | Util_credit_balance _ | Util_credit_overage _
-            | Util_credit_retracted ->
-                false)
+            if is_elapsed w then false
+            else
+              match w.utilization with
+              | Util_credit_unlimited -> true
+              | Util_fraction _ | Util_percent _ | Util_usd _
+              | Util_credit_balance _ | Util_credit_overage _
+              | Util_credit_retracted ->
+                  false)
           windows
       in
       let overage_opt =
         List.fold_left
           (fun acc (w : usage_window) ->
-            match w.utilization with
-            | Util_credit_overage { in_use } -> (
-                match acc with
-                | Some prev -> Some (prev || in_use)
-                | None -> Some in_use)
-            | Util_fraction _ | Util_percent _ | Util_usd _
-            | Util_credit_balance _ | Util_credit_unlimited
-            | Util_credit_retracted ->
-                acc)
+            if is_elapsed w then acc
+            else
+              match w.utilization with
+              | Util_credit_overage { in_use } -> (
+                  match acc with
+                  | Some prev -> Some (prev || in_use)
+                  | None -> Some in_use)
+              | Util_fraction _ | Util_percent _ | Util_usd _
+              | Util_credit_balance _ | Util_credit_unlimited
+              | Util_credit_retracted ->
+                  acc)
           None windows
       in
       let has_zero_credit_balance =
         List.exists
           (fun (w : usage_window) ->
-            match w.utilization with
-            | Util_credit_balance { remaining; _ } -> remaining <= 0.0
-            | Util_usd _ | Util_fraction _ | Util_percent _
-            | Util_credit_unlimited | Util_credit_overage _
-            | Util_credit_retracted ->
-                false)
+            if is_elapsed w then false
+            else
+              match w.utilization with
+              | Util_credit_balance { remaining; _ } -> remaining <= 0.0
+              | Util_usd _ | Util_fraction _ | Util_percent _
+              | Util_credit_unlimited | Util_credit_overage _
+              | Util_credit_retracted ->
+                  false)
           windows
       in
       let best_usd_cap_opt =
         List.fold_left
           (fun acc (w : usage_window) ->
-            match w.utilization with
-            | Util_usd { used; limit = Some lim }
-              when Float.is_finite lim && lim > 0.0 && used < lim -> (
-                let rem = Float.max 0.0 (lim -. used) in
-                match acc with
-                | Some (prev_rem, _) when Float.compare prev_rem rem <= 0 -> acc
-                | Some _ | None -> Some (rem, lim))
-            | Util_usd _ | Util_credit_balance _ | Util_fraction _
-            | Util_percent _ | Util_credit_unlimited | Util_credit_overage _
-            | Util_credit_retracted ->
-                acc)
+            if is_elapsed w then acc
+            else
+              match w.utilization with
+              | Util_usd { used; limit = Some lim }
+                when Float.is_finite lim && lim > 0.0 && used < lim -> (
+                  let rem = Float.max 0.0 (lim -. used) in
+                  match acc with
+                  | Some (prev_rem, _) when Float.compare prev_rem rem <= 0 -> acc
+                  | Some _ | None -> Some (rem, lim))
+              | Util_usd _ | Util_credit_balance _ | Util_fraction _
+              | Util_percent _ | Util_credit_unlimited | Util_credit_overage _
+              | Util_credit_retracted ->
+                  acc)
           None windows
       in
       let unbounded_usd_opt =
         List.find_map
           (fun (w : usage_window) ->
-            match w.utilization with
-            | Util_usd { used; limit = None } -> Some (Format_val.Amount used)
-            | Util_usd { limit = Some _; _ }
-            | Util_credit_balance _ | Util_fraction _
-            | Util_percent _ | Util_credit_unlimited | Util_credit_overage _
-            | Util_credit_retracted ->
-                None)
+            if is_elapsed w then None
+            else
+              match w.utilization with
+              | Util_usd { used; limit = None } -> Some (Format_val.Amount used)
+              | Util_usd { limit = Some _; _ }
+              | Util_credit_balance _ | Util_fraction _
+              | Util_percent _ | Util_credit_unlimited | Util_credit_overage _
+              | Util_credit_retracted ->
+                  None)
           windows
       in
       let has_sub =
@@ -502,13 +536,13 @@ let classify_account_cost_state = function
             else
               match overage_opt with
               | Some in_use
-                when in_use || plan_spent || not (has_active_plan_window windows)
-                ->
+                when in_use || plan_spent
+                     || not (has_active_plan_window ~is_elapsed windows) ->
                   Format_val.Overage { in_use }
               | Some _ -> Format_val.Subscription_zero
               | None ->
                   if has_zero_credit_balance then
-                    if has_active_plan_window windows then
+                    if has_active_plan_window ~is_elapsed windows then
                       Format_val.Subscription_zero
                     else Format_val.Exhausted_zero
                   else
@@ -660,7 +694,7 @@ let standing_of_accounts_graphql (s : Accounts_gql.standing) :
         s.until;
   }
 
-let account_usage_of_accounts_graphql (a : Accounts_gql.account) :
+let account_usage_of_accounts_graphql ?now_unix (a : Accounts_gql.account) :
     account_usage =
   let state = account_usage_state_of_accounts_graphql a.usage in
   {
@@ -676,11 +710,11 @@ let account_usage_of_accounts_graphql (a : Accounts_gql.account) :
           { id = p.provider_id; display_name = p.display_name })
         a.providers;
     state;
-    cost_state = classify_account_cost_state state;
+    cost_state = classify_account_cost_state ?now_unix state;
     standing = Option.map standing_of_accounts_graphql a.standing;
   }
 
-let decode_provider_usage_windows json =
+let decode_provider_usage_windows_impl ?now_unix json =
   let* data = Planning_graphql_normalize.extract_normalized_data json in
   let* (root : Accounts_gql.query_root) =
     try
@@ -693,7 +727,18 @@ let decode_provider_usage_windows json =
     | Yojson.Json_error msg ->
         Error ("runtime accounts GraphQL JSON error: " ^ msg)
   in
-  Ok { accounts = List.map account_usage_of_accounts_graphql root.runtime_accounts }
+  Ok
+    {
+      accounts =
+        List.map
+          (account_usage_of_accounts_graphql ?now_unix)
+          root.runtime_accounts;
+    }
+
+let decode_provider_usage_windows json = decode_provider_usage_windows_impl json
+
+let decode_provider_usage_windows_at ~now_unix json =
+  decode_provider_usage_windows_impl ~now_unix json
 
 type keeper_cost_row = {
   keeper_name : string;

@@ -13,7 +13,7 @@ related:
 
 ## 0. 요약
 
-부모 RFC §3.7 은 그래프 규칙 셋을 정했다.
+부모 RFC §3.7 의 서버 규칙 여섯 중 이 RFC 의 기준은 셋이다.
 
 1. 제 id 로 혼자 다시 찾을 수 있는 것은 `Node` 다. 측정값·판정·집계는 아니다.
 2. 같은 실체는 어느 길로 닿아도 같은 타입, 같은 `id` 다.
@@ -52,7 +52,7 @@ related:
 1. **화면이 실체 하나를 다시 읽지 못한다.** 루트 필드는 영역의 목록이나 snapshot 을 준다. 글 하나, 패치 하나를 고친 뒤에도 그 영역을 통째로 다시 읽는다.
 2. **같은 실체가 길마다 다르다.** 같은 id 에 다른 값이 오거나(§3.2 의 ①②③), 같은 실체가 다른 타입으로 온다(④⑤). Relay store 는 id 로 레코드를 합친다. 그래서 늦게 온 값이 먼저 온 값을 덮고, 두 타입은 끝내 이어지지 않는다.
 3. **문자열로 가리킨다.** Task 의 담당자, 승인 요청의 Keeper, 예약의 대상이 문자열이다. 화면은 그 이름으로 다른 읽기를 또 부른다.
-4. **Node 권한이 루트 권한과 따로 논다.** Node 줄은 루트 필드 줄과 별개로 적는다. Board 처럼 모듈이 덧붙이는 검사는 Node 줄로 적을 수 없다. Board 글을 Node 로 올리면서 Node 줄만 적으면, 루트가 막는 호출자(Player, service)가 `node(id:)` 로 글을 읽는다.
+4. **Node 권한이 루트 권한과 따로 논다.** Node 줄은 루트 필드 줄과 별개로 적는다. Board 처럼 모듈이 덧붙이는 검사는 Node 줄로 적을 수 없다. Board 글을 Node 로 올리면서 Node 줄만 적으면, 루트가 사람 멤버 검사로 막는 호출자가 `node(id:)` 로 글을 읽는다.
 5. **Keeper roster 가 REST JSON 을 다시 읽는다.** GraphQL 이 REST 가 만든 JSON 을 파싱한다(`lib/graphql_keepers.ml:632-671`).
    - `name` 이 없거나 `""` 면 행을 조용히 버린다.
    - `status` 가 없으면 `"unbooted"`, `phase` 가 없으면 `"offline"`, `runtime_class` 가 없으면 `"keeper"` 로 채운다(`string_or`, `:357`). `""` 는 그대로 둔다.
@@ -87,44 +87,49 @@ val encode : node_ref -> string
 val decode : string -> node_ref option
 ```
 
-- 영역마다 하위 합타입을 둔다. 모듈의 `resolve_node` 는 자기 영역의 하위 타입만 받는다. 그래서 모듈 안의 match 에 `_ ->` 가 생기지 않는다.
+- 영역마다 하위 합타입을 둔다. 모듈의 `load` 는 자기 영역의 하위 타입만 받는다. 그래서 모듈 안의 match 에 `_ ->` 가 생기지 않는다.
 - `node_type` 은 값이 없는 꼬리표다. 시험이 모든 Node 를 훑고, 타입 이름을 정하는 데 쓴다. `type_of_ref` 는 전체 함수라서 생성자를 더하면 컴파일러가 빠진 쪽을 알려 준다.
-- 값의 타입: 이미 있는 id 타입은 그것을 쓴다. `Task_id` 는 둘인데(`lib/types/ids.mli:22`, `lib/core/validation.mli:43`), 입력을 검사하는 `Validation.Task_id` 를 쓴다. id 타입이 없는 것은 `string` 으로 두고, 그 id 를 만드는 쪽의 문법 검사를 `decode` 가 다시 부른다. `Keeper_group_ref` 는 층 0 이 새로 만든다.
-- 꼴: `<타입 이름>:<칸>` 을 base64(표준 알파벳, 패딩 있음)로 적는다. 칸이 여럿이면 칸마다 percent-encoding 을 하고 `/` 로 잇는다.
+- 값의 타입: 이미 있는 id 타입은 그것을 쓴다. `Task_id` 는 둘인데(`lib/types/ids.mli:22`, `lib/core/validation.mli:43`), 입력을 검사하는 `Validation.Task_id` 를 쓴다. 다만 그 모듈은 `.mli` 와 구현의 문법이 다르고(`validation.mli:46-49`, `validation.ml:133-145`) 거절할 때마다 기록을 남긴다. 층 0 이 문법을 하나로 맞추고, `decode` 는 기록을 남기지 않는 판을 부른다. id 타입이 없는 것은 `string` 으로 두고, 그 id 를 만드는 쪽의 문법 검사를 `decode` 가 다시 부른다. `Keeper_group_ref` 는 층 0 이 새로 만든다.
+- 꼴: `<타입 이름>:<칸>` 을 base64(표준 알파벳, 패딩 있음)로 적는다. 칸은 하나든 여럿이든 percent-encoding 을 하고, 여럿이면 `/` 로 잇는다.
   - percent-encoding 은 RFC 3986 의 unreserved 글자만 그대로 두고, 나머지는 대문자 hex 로 적는다. 칸 안의 `/` 는 `%2F` 가 된다.
   - 그래서 declaration id 나 ask id 처럼 공백만 아니면 무엇이든 되는 값(`lib/lane_addon/lane_addon_config.ml:103-107`, `lib/lane_addon/lane_addon_asks.mli:21-23`)도 한 가지로만 읽힌다. Keeper 이름(`[a-z0-9._-]`)은 바뀌지 않는다.
 - `decode` 는 base64 를 풀고 칸 수와 각 칸의 문법을 확인한다. 그다음 다시 `encode` 한 base64 문자열이 받은 문자열과 같을 때만 `Some` 이다. 그래서 한 실체의 전역 id 는 하나뿐이다.
-  - 지금 `decode_global_id`(`:306`)는 패딩이 없는 꼴 같은 다른 base64 꼴도 받는다. 층 0 뒤에는 그런 id 가 `null` 이다. 서버가 낸 id 는 정규형이라, 클라이언트가 서버에서 받은 id 는 그대로 통한다.
-- **KeeperGroup.** 층 0 의 `Keeper_group_ref` 는 지금 문자열(`named:<이름>`, `ungrouped`)을 그대로 적는다. 그래서 기존 id 가 바뀌지 않는다. 칸 규칙으로 옮기는 일은 ④ 가 두 타입을 합치며 id 를 바꿀 때 한다.
+  - 지금 `decode_global_id`(`:306`)는 남는 비트만 다른 꼴도 받는다. 예를 들어 `VGFzazphYh==` 를 `Task:ab` 로 푼다. 층 0 뒤에는 그런 id 가 `null` 이다. 서버가 낸 id 는 정규형이라, 클라이언트가 서버에서 받은 id 는 그대로 통한다.
+- **KeeperGroup.** 층 0 의 `Keeper_group_ref` 는 지금 문자열(`named:<이름>`, `ungrouped`)을 그대로 적는다. 그래서 기존 id 가 바뀌지 않는다. 이것은 칸 규칙의 예외이고, `encode`·`decode` 는 이 생성자만 따로 다룬다. 칸 규칙으로 옮기는 일은 ④ 가 두 타입을 합치며 id 를 바꿀 때 한다.
 - 시험: 생성자마다 `decode (encode r) = Some r`. 모르는 타입 이름, 빈 칸, 칸 수가 틀린 id, 정규형이 아닌 base64 나 percent-encoding 은 `None` 이다.
 
 **2. Node 권한은 그 실체를 주는 루트 읽기와 같다.**
 
 - 각 Node 의 루트는 §3.3 의 「권한」 칸에 적은 루트 필드다.
-- Node 를 가진 모듈은 `authorize_node` 를 내놓는다. 이 함수는 루트 필드가 부르는 검사를 그대로 부른다. 그 검사는 권한 줄과, 모듈이 덧붙이는 검사(Board 의 사람 멤버 검사 같은 것)다. 통과하면 그 모듈의 읽기 맥락(Board 의 reader 같은 것)을 돌려준다.
-- `graphql_api.ml` 의 `node_authorize` 는 `node_ref` 위 전체 함수다. 영역마다 그 모듈의 `authorize_node` 를 부르고, `graphql_api.ml` 안의 Node 는 거기서 바로 검사한다.
+- 검사는 두 단계다.
+  - **타입 단위.** 루트 필드가 부르는 검사를 그대로 부른다. 그 검사는 권한 줄과, 모듈이 덧붙이는 검사(Board 의 사람 멤버 검사 같은 것)다. 통과하면 그 영역의 읽기 맥락(Board 의 reader 같은 것)을 돌려준다. 맥락의 타입은 영역마다 다르다. 그래서 `graphql_api.ml` 의 `node_authorize` 는 `node_type` 위 match 이고, 갈래마다 그 영역의 검사 함수를 부른다.
+  - **실체 단위.** 영역의 `load` 가 읽기 맥락과 하위 `node_ref` 를 받아 `option` 을 돌려준다. 못 보는 실체와 없는 실체는 `None` 이다. 루트가 실체 단위로 `Forbidden` 을 주는 경우(못 읽는 Keeper)는 `load` 도 오류를 돌려준다.
+- `node(id:)` 는 타입 단위 검사, `load`, Node 로 감싸기를 차례로 부른다.
+- 간선 9곳은 지금처럼 실체를 고르기 전에 타입 단위 검사만 한 번 부른다(`:3856`, `:4412` 등). 그다음 원소마다 `load` 를 부른다. 이 값은 Node 로 감싸지 않은 값이다.
+  - 하나를 가리키는 간선은 nullable 이고, 못 보면 `null` 이다.
+  - 목록 간선은 못 보는 원소를 뺀다. 루트 목록이 못 보는 원소를 빼는 것과 같다. 그래서 `[Task!]!` 같은 non-null 목록에서 `null` 이 위로 번지지 않는다.
 - `("Node", …)` 줄 여덟을 지운다. `node(id:)` 와 간선 9곳이 `node_authorize` 를 부른다.
-- 시험 둘을 바꾼다. 「모든 Node 줄이 `CanReadState`」 시험은 지운다. 「Node 마다 줄이 있다」 시험은 「Node 마다 그 루트와 같은 답을 준다」 시험(4번)으로 바꾼다.
+- `Query.node` 의 권한 줄(`CanReadState`, `graphql_api.ml:93`)은 루트가 받는 호출자를 먼저 거절한다. `keepers`(PAT 에서는 `Use_tool`)와 `providerAccounts`(`Owns_provider`)가 그렇다(`lib/auth/auth_gate.ml:280-290`). 층 0 은 이 줄이 모든 로그인 호출자를 지나가게 바꾸고, 실제 검사는 타입 단위 검사에 맡긴다. 그 줄을 어떤 gate 로 적을지는 층 0 이 정한다.
+- 시험 둘을 바꾼다. 「모든 Node 줄이 `CanReadState`」 시험은 지운다. 「Node 마다 줄이 있다」 시험은 「Node 마다 그 루트와 같은 답을 준다」 시험(4번)으로 바꾼다. 이 시험은 거절과 허용을 둘 다 본다.
 - 기존 Node 8개의 루트 권한이 지금 Node 줄(`CanReadState`)과 다르면, 층 0 은 지금 답을 지키고 다른 곳을 표로 적는다. 바꾸는 일은 층 1 에서 하나에 PR 하나로 한다.
 - **투영을 합친 Node.** 투영 여럿을 한 Node 로 합치면(§3.3 의 LaneAddonDeclaration, ScheduledAutomation, Preset, Runtime) 루트마다 권한이 다를 수 있다. 예를 들어 `laneAddons` 는 `CanReadState` 이고 `laneAddonDeclaration` 과 `sharedStorage` 는 `CanAdmin` 이다(`lib/graphql_api.ml:164,214,219`).
   - 그런 Node 의 루트는 가장 넓은 루트다. 그 검사를 통과하면 읽게 한다.
+  - 두 루트의 검사가 서로를 포함하지 않으면(PAT 의 `Read_state` 와 `Use_tool` 처럼) 가장 넓은 루트가 없다. 그 Node 를 합치는 PR 이 루트를 먼저 하나로 정한다.
   - 좁은 루트만 주던 필드에는 그 루트의 검사를 필드 단위로 건다.
   - 필드 검사를 받는 필드는 nullable 이다. non-null 이면 거절이 위로 번져 목록 전체가 `null` 이 된다.
 
-**3. 다른 모듈이 `Node` 를 구현한다.**
-
-- 모듈은 `authorize_node` 와 함께 `resolve_node` 를 내놓는다. `resolve_node` 는 `authorize_node` 가 돌려준 읽기 맥락과 자기 영역의 `node_ref` 를 받아, `Schema.add_type node_typ X_typ` 로 감싼 값을 낸다. 모듈 타입 `X_typ` 은 그 모듈 안에서만 보이기 때문이다.
-- `node(id:)` 는 `authorize_node` 와 `resolve_node` 를 차례로 부른다. 간선은 `authorize_node` 만 부른다. 그래서 같은 검사를 두 번 부르지 않는다.
-- `node_ref` 를 둔 모듈은 `graphql_api.ml` 과 각 모듈보다 아래에 있다. 하위 모듈은 상위 소비자의 타입을 참조하지 않는다. facade 는 새로 두지 않는다.
-
-**4. 모듈을 가로지르는 간선은 한 `Schema.fix` 안에서 만든다.**
+**3. 다른 모듈이 `Node` 를 구현하고, 모듈을 가로지르는 간선은 한 `Schema.fix` 안에서 만든다.**
 
 - 간선 `Task.assignee → Keeper` 는 entity graph 의 Task 타입이 `Graphql_keepers` 의 Keeper 타입을 봐야 한다. `Group.keepers ↔ Keeper.group` 같은 양방향 간선은 두 타입이 서로를 봐야 한다. `KeeperAsk.keeper`(Gate), `PatchbayGroupMember` 의 Keeper(Patchbay)도 같다.
-- 그래서 Node 타입을 가진 모듈은 객체 타입을 만드는 함수를 내놓는다. 이 함수는 `node_typ` 과, 간선이 가리키는 다른 Node 타입을 인자로 받는다.
-- `graphql_api.ml` 은 entity graph 의 `Schema.fix` 하나 안에서 이 함수들을 불러 모든 Node 타입을 함께 만든다. 루트 필드는 그렇게 만든 타입을 쓴다.
+- graphql 0.14 의 `Schema.fix` 는 `recurse.obj ~fields:('a -> …)` 꼴이다(`graphql_intf.ml:228-238`). 상대 타입은 fix 가 다 만든 record(`'a`)에서, fields 를 만들 때 꺼낸다.
+- 그래서 Node 타입을 가진 모듈은 타입을 만드는 함수를 내놓는다.
+  - 이 함수는 `recurse`, `node_typ`, 그리고 fix 결과 record 에서 상대 타입을 꺼내는 접근 함수를 받는다.
+  - 이 함수는 `{ typ; as_node; load }` 를 돌려준다. `as_node` 는 이 함수 안에서 `Schema.add_type node_typ typ` 를 한 번 불러 만든다. `add_type` 은 부를 때마다 interface 목록에 덧붙기 때문이다(`graphql_schema.ml:647-653`, `graphql_api.ml:1844-1845`).
+- `graphql_api.ml` 은 entity graph 의 `Schema.fix` 하나 안에서 이 함수들을 불러 모든 Node 타입을 함께 만든다. `node(id:)`, 간선, 루트 필드는 그 결과의 `typ`·`as_node`·`load` 를 쓴다.
+- `node_ref` 를 둔 모듈은 `graphql_api.ml` 과 각 모듈보다 아래에 있다. 하위 모듈은 상위 소비자의 타입을 참조하지 않는다. facade 는 새로 두지 않는다.
 - 층 0 은 스키마를 바꾸지 않고 Keeper roster 타입을 이 꼴로 옮긴다. 층 2 의 간선 묶음 1 이 처음 쓴다.
 
-**5. `node(id:)` 는 그 실체의 루트와 같은 꼴로 답한다.**
+**4. `node(id:)` 는 그 실체의 루트와 같은 꼴로 답한다.**
 
 - 역할 검사에 걸리면 지금처럼 `Forbidden` 오류다.
 - 실체 단위로 못 보는 경우는 루트가 답하는 꼴을 따른다. 루트가 「없음」으로 답하면 `null` 이다. Board 의 Direct 글이 그렇다(`lib/board/board_dispatch.ml:704-707`). 루트가 `Forbidden` 으로 답하면 `Forbidden` 이다. 못 읽는 Keeper 를 받은 `keeperAsks(keeper:)` 가 그렇다(`lib/graphql_gate.ml:1985-1988`).
@@ -136,7 +141,7 @@ val decode : string -> node_ref option
 |---|---|---|---|
 | ① BoardPost | 단건 `boardPost` 는 `chainRoot = None`, `chainDepth = 0` 이다. 목록은 계산한 값을 준다 | 둘 다 같은 계산을 쓴다. 비싸면 그 두 필드만 따로 resolver 로 둔다 | `lib/graphql_board.ml:1210-1211,1429-1430` |
 | ② PublishedArtifact | `PublishedArtifactSummary` 의 title·body 는 `revision:` 인자로 고른 판의 값이다. 같은 artifact id 가 인자마다 다른 값을 낸다 | `PublishedArtifact`(바뀌지 않는 것과 최신 판)와 `PublishedArtifactRevision`(판 하나)으로 나눈다 | `lib/graphql_published_artifacts.ml:228-234` |
-| ③ Patch | 저장 안 된 draft, dock·reseat 결과, template 적용 결과가 저장본과 같은 `PatchbayPatch` 타입, 같은 id 다 | 저장본만 `PatchbayPatch` 다. 저장 안 된 모양은 `Node` 가 아닌 `PatchbayPatchDraft` 로 나눈다 | `lib/graphql_patchbay.ml:2773-2787`, `dashboard/src/workspaces/lanes/patchbay-model.ts:1537` |
+| ③ Patch | 저장 안 된 패치가 저장본과 같은 `PatchbayPatch` 타입, 같은 id 다. `patchbayDraft`·`patchbayDock`·`patchbayReseat` query 의 결과와 `PatchbayTemplate.patch`(`schema.graphql:5663`)가 그렇다 | 저장본만 `PatchbayPatch` 다. 저장 안 된 모양은 `Node` 가 아닌 `PatchbayPatchDraft` 로 나눈다 | `lib/graphql_patchbay.ml:2773-2787`, `dashboard/src/workspaces/lanes/patchbay-model.ts:1537` |
 | ④ Group | 같은 묶음이 `KeeperGroup`(Node)과 `PatchbayGroup` 으로 온다. `saveKeeperGroup` 은 `PatchbayGroup` 을 돌려준다 | 한 타입으로 합친다. 파일 없는 선언, `ungrouped`, 멤버 없는 파일을 모두 담는 id 규칙을 먼저 정한다 | `schema.graphql:2964,5397,7439-7441` |
 | ⑤ 실행 | `LaneRun` 은 `runKind` 를 가진 객체 하나다. TASK·GOAL_VERIFICATION 실행이 `LaneRun` 으로 읽으면 `CanAdmin` 이고, `VerificationRun`·`GoalVerificationReviewRun` 으로 읽으면 `CanReadState` 다. 세 레지스트리의 `runId` 는 서로 겹칠 수 있다 | `LaneRun` 을 실행 종류별 union 으로 나눈다. TASK·GOAL_VERIFICATION 은 기존 Node 둘, EXACT_OUTPUT 은 새 `ExactLaneRun` 이다. `inputJson` 같은 원문은 관리자 필드로 남긴다 | `schema.graphql:4734`, `lib/graphql_api.ml:135-137,227,229`, `lib/retained_lane_runs.ml:52-55,288-300` |
 
@@ -184,7 +189,7 @@ val decode : string -> node_ref option
 | GateConnector | `connectorId` (설치) | `Channel_gate_connector.find` (`channel_gate_connector.mli:357`) | `gateConnectors` | |
 | WebPushSubscription | 서버가 만든 id | 목록을 훑는다 (`web_push_subscription_store.mli:21`) | 그 목록의 루트(`CanAdmin`) | §3.6 |
 | PromptItem | `key` (프로세스 registry) | `resolve_prompt` (`prompt_registry.mli:133`) | `prompts` | |
-| Runtime | `runtimeId` | id 로 `Runtime_instance.t` 를 찾은 뒤 `Runtime_resolved_view.runtime_of` (`runtime_resolved_view.mli:105`) | 투영마다 루트가 다르면 필드 검사 | 투영 타입 6개 이상. ProviderRuntime 과 같은 실체인지가 §6 의 3번 |
+| Runtime | `runtimeId` | id 로 `Runtime_instance.t` 를 찾은 뒤 `Runtime_resolved_view.runtime_of` (`runtime_resolved_view.mli:105`) | 층 5 가 투영마다 루트를 모아 §3.1 의 2 대로 하나를 고른다. 좁은 루트의 필드는 필드 검사 | 투영 타입 6개 이상. ProviderRuntime 과 같은 실체인지가 §6 의 3번 |
 | RuntimeAccount | `scopeId` (설치). 자격 증명 범위의 digest 다. Setup 그룹, Runtime, 사용량 이력이 같은 값을 쓴다 | `Runtime_accounts_view.load` 에서 `scope_id` 로 찾는다 (`runtime_accounts_view.mli:22-23`, `runtime_quota_window.mli:194`) | `runtimeAccounts` (`CanAdmin`) | `label`(`account:N`)은 읽을 때마다 새로 매긴다. id 로 쓰지 않는다. ProviderAccount 와의 관계는 §6 의 11번 |
 
 ### 3.4 Node 가 아닌 것
@@ -218,7 +223,7 @@ val decode : string -> node_ref option
 - **진행 중인 턴**(`active_turn`, `waiting_summary`)은 `reads_keeper` 판정을 따로 받는다.
   - 판정이 거절하면 `null` 이 아니라 읽기 실패 union 멤버로 답한다. `null` 은 「진행 중인 턴이 없다」는 뜻이라서, 가려진 것과 섞으면 안 된다.
   - 판정이 없으면 오류다.
-- **필드를 고른 만큼만 읽는다.** 지금 서버에는 싼 행(`Roster_row`)과 상세 행(`Detail_row`)이 있고, `detailed` 인자가 행 전체의 모양을 정한다. GraphQL 에서는 고른 필드가 읽을 것을 정한다. 이렇게 하려면 부모 RFC §3.6 의 요청 단위 값 공유가 먼저 있어야 한다.
+- **필드를 고른 만큼만 읽는다.** 지금 서버에는 싼 행(`Roster_row`)과 상세 행(`Detail_row`)이 있고, `detailed` 인자가 행 전체의 모양을 정한다. GraphQL 에서는 고른 필드가 읽을 것을 정한다. 이렇게 하려면 부모 RFC §3.7 의 요청 단위 값 공유가 먼저 있어야 한다.
 - **간선에서 빼는 필드.** `authorityActor`, `actor`, `agentName` 은 Keeper 가 아닐 수 있는 에이전트 이름이다. `PatchbayUnresolvedKeeper.keeperName` 은 풀리지 않은 이름을 담는 타입이다.
 - **지우는 것.** `KeeperGroupsSnapshot.configuredKeeperNames` 와 `PatchbaySnapshot.configuredKeeperNames` 는 읽는 곳을 `keepers` 로 옮긴 뒤 지운다. Dashboard 가 목록과 턴을 손으로 맞추는 코드도 지운다.
 
@@ -263,11 +268,17 @@ type KeeperRosterPage {
 - 다른 실체가 Keeper 를 가리키는 필드는 `Keeper` 간선이 된다.
 - 결과가 어느 Keeper 것인지 적는 필드(`KeeperToolCalls.keeper` 같은 것)는, 그 결과를 `Keeper` 의 하위 필드로 옮길 때 사라진다.
 
-층 2 의 첫 PR 이 115개를 이 두 갈래와 「빼는 필드」로 나눈 표를 PR 본문에 적는다. 간선은 Dashboard 가 읽는 것부터 묶어서 단다.
+**간선 이름.** `keeper` 라는 이름은 `Keeper` 객체를 뜻한다. 이름 문자열은 `…Name` 으로 끝난다.
+
+- 문자열 필드가 이미 다른 이름이면(`McpClient.keeperName`, `Goal.linkedKeeperNames`) 간선을 더하기만 한다. PR 하나다.
+- 문자열 필드가 간선의 이름을 차지하고 있으면 §3.6 의 세 단계다. 1 에서 같은 값의 `keeperName` 을 더하고, 2 에서 읽는 곳을 옮기고, 3 에서 `keeper` 를 간선으로 뒤집는다. 12-09 RFC 의 「먼저 `keeperName` 으로」를 모든 필드에 넓힌 것이다.
+  - 지금 이런 필드: `KeeperToolApproval.keeper`(`schema.graphql:3977`), `KeeperAsk.keeper`(`:2548`), `PatchbayCheckRun.keeper`, `PatchbayWalk.keeper`, `PresetAssignment.keeper`, `WorldMemoryWriter.keeper`, Task 상태 넷의 `assignee`(문자열은 `assigneeName`).
+
+층 2 의 첫 PR 이 115개를 이 두 갈래와 「빼는 필드」로 나눈 표를 PR 본문에 적는다. 표에는 이름을 비워야 하는 필드인지도 적는다. 간선은 Dashboard 가 읽는 것부터 묶어서 단다.
 
 1. Task 상태 넷의 `assignee`, `Goal.linkedKeeperNames`, `GoalActivityObserved.latestKeeperRef`
 2. 그룹: `KeeperGroup.keepers`, `PatchbayGroupMember.name`, `GroupHasMembers.members`. 셋 다 Keeper 이름이고 선언만 있는 Keeper 도 든다(`graphql_patchbay.ml:2128-2156,2993-3016`). 12-09 RFC 열린 질문 5의 답이다
-3. 승인과 질문: `KeeperToolApproval.keeper`(먼저 `keeperName` 으로), `KeeperAsk.keeper`, `McpClient.keeperName`, DashboardGate 넷
+3. 승인과 질문: `KeeperToolApproval.keeper`, `KeeperAsk.keeper`, `McpClient.keeperName`, DashboardGate 넷
 4. 그 밖: Patchbay, Schedule, Candle, WorldMemory, Sandbox, Gate 커넥터, 저장소
 
 간선은 nullable 이다. 이름이 Keeper 가 아닐 수 있고(`assignee`), Keeper 가 지워졌을 수 있다.
@@ -278,20 +289,26 @@ type KeeperRosterPage {
 
 1. **더한다.** 새 필드나 새 타입을 더한다. 옛 것은 그대로 둔다.
 2. **옮긴다.** Dashboard 와 TUI 가 새 것을 읽는다. Dashboard 는 `relay:check` 와 `tsc` 가, TUI 는 ATD 대조 시험이 빠진 곳을 알려 준다.
-3. **지우거나 뒤집는다.** 2 가 운영에 깔린 뒤에 연다.
+3. **지우거나 뒤집는다.** 2 가 병합된 뒤에 연다.
+
+셋으로 나누는 까닭은 뜻을 뒤집는 변경을 검사가 못 잡기 때문이다. `id` 가 도메인 id 에서 전역 id 로 바뀌어도, `keeper` 가 문자열에서 객체로 바뀌어도 Relay 생성 타입은 `string` 이나 새 필드 선택으로만 달라진다. 그래서 2 에서 읽는 곳을 새 이름으로 다 옮기고, 3 을 열 때 옛 이름을 읽는 곳이 없음을 `rg` 와 `relay:check` 로 확인한다.
 
 이 순서를 따르는 변경은 다음과 같다.
 
-- **도메인 id 이름 바꾸기.** Repository, PatchbayPatch, PatchbayGroup, PatchbayCheckRun, WebPushSubscription 과 Node 가 아닌 PatchbayCable, PatchbayUtility, PatchbayWalk 는 `id: String!` 을 도메인 id 로 쓴다.
-  - 1 에서 `repositoryId` 같은 이름의 필드를 더한다.
-  - 3 에서 Node 후보는 `id` 를 전역 id 로 바꾸고 `implements Node` 를 단다. 그 id 를 인자로 받는 mutation 마다, 옛 탭이 보낼 base64 값을 모르는 id 로 거절하는지 시험한다. Node 가 아닌 셋은 `id` 를 지운다.
+- **도메인 id 이름 바꾸기.** 아래 타입은 `id: String!` 을 도메인 id 로 쓴다.
+  - Node 후보: Repository, PatchbayPatch, PatchbayGroup, PatchbayCheckRun, WebPushSubscription.
+  - Node 가 아닌 것: PatchbayCable, PatchbayUtility, PatchbayWalk, PatchbayTemplateGroup(`schema.graphql:5684`), ArtifactCheck(값이 artifact id 라서 `artifact` 간선으로).
+  - Patchbay mutation 결과: PatchAlreadyExists, DeletePatchSuccess, PatchNotFound, DeleteKeeperGroupSuccess, GroupHasMembers, KeeperGroupNotFound. 값은 패치나 그룹의 도메인 id 다.
+  - 1 에서 `repositoryId`·`patchId`·`groupId` 같은 이름의 필드를 더한다.
+  - 3 에서 Node 후보는 `id` 를 전역 id 로 바꾸고 `implements Node` 를 단다. 도메인 id 를 인자로 받는 mutation 마다, 옛 탭이 `id` 에서 읽어 보낼 base64 값을 모르는 id 로 거절하는지 시험한다. 나머지는 `id` 를 지운다.
   - 2 전에 열어 둔 탭은 3 뒤에 `id` 를 화면에 그리면 base64 를 보인다. 다시 읽으면 고쳐진다. 이 변경은 이것을 받아들인다.
 - **`KeeperRosterPage.keepers`**(§3.5).
-- **타입을 나누거나 합치는 것.** ③ 의 `PatchbayPatchDraft`(dock·reseat·template mutation 의 반환 타입), ④ 의 Group(`saveKeeperGroup` 의 반환 타입), ⑤ 의 `LaneRun` union, §3.3 의 투영 합치기.
+- **`keeper: String!` 을 간선으로 뒤집기**(§3.5 의 간선 이름).
+- **타입을 나누거나 합치는 것.** ② 의 `PublishedArtifact`·`PublishedArtifactRevision`, ③ 의 `PatchbayPatchDraft`, ④ 의 Group(`saveKeeperGroup` 의 반환 타입), ⑤ 의 `LaneRun` union, §3.3 의 투영 합치기.
 
-**Patchbay 화면의 store.** Patchbay 화면은 따로 된 Relay Environment 를 쓴다. `getDataID: () => undefined` 라서 id 로 레코드를 합치지 않는다(§1). 그래서 ④ 를 고쳐도 Patchbay 화면에는 효과가 없다. 그 Environment 를 둔 까닭은 PatchbayCable·Utility·Patch·Group 의 `id: String!` 이 패치끼리, 또 패치와 그룹 사이에 겹치는 것이다(`patchbay-environment.ts:7-13`). Patchbay 타입 여섯의 `id` 이름을 바꾼 뒤 그 Environment 를 지운다.
+**Patchbay 화면의 store.** Patchbay 화면은 따로 된 Relay Environment 를 쓴다. `getDataID: () => undefined` 라서 id 로 레코드를 합치지 않는다(§1). 그래서 ④ 를 고쳐도 Patchbay 화면에는 효과가 없다. 그 Environment 를 둔 까닭은 Patchbay 타입의 `id: String!` 이 패치끼리, 또 패치와 그룹 사이에 겹치는 것이다(`patchbay-environment.ts:7-13`). 기본 Environment 에는 `getDataID` 가 없어서 모든 타입을 `id` 로 합친다(`relay-environment.ts:357-360`). 그래서 위 목록의 Patchbay 타입 열셋이 모두 `id` 를 비우고, ③ 의 `PatchbayPatchDraft` 에도 `id` 를 두지 않은 뒤에 그 Environment 를 지운다.
 
-이름을 바꾸는 PR 은 그 타입을 Node 로 올리는 층에 든다. Repository 는 층 3, Patchbay 타입들과 Patchbay Environment 는 층 4, WebPushSubscription 은 층 5 다.
+이름을 바꾸는 PR 은 그 타입을 Node 로 올리는 층에 든다. Repository 는 층 3, WebPushSubscription 은 층 5 다. PatchbayGroup 과 그룹 결과 셋은 ④ 와 함께 층 1 이다. 나머지 Patchbay 타입과 Patchbay Environment 는 층 4 다. ArtifactCheck 은 ② 와 함께 층 1 이다.
 
 ## 4. 대안
 
@@ -308,12 +325,12 @@ type KeeperRosterPage {
 
 | 층 | 하는 일 | 먼저 | 확인 |
 |---|---|---|---|
-| 0 | `node_ref`·`node_type`·`type_of_ref`·`encode`·`decode`, `node_authorize`(Node 줄 여덟 지우기, 간선 9곳, 시험 둘 바꾸기), 모듈의 `authorize_node`·`resolve_node`·타입 만들기 함수, Keeper roster 타입을 entity graph `Schema.fix` 로 옮기기 | | `node_ref` 왕복 시험. 기존 Node 8개의 `node(id:)` 시험과 간선 시험이 그대로 통과한다. SDL 시험(`test/test_graphql_api.ml:108-112`)이 바이트로 같다. 루트 권한과 지금 Node 줄이 다른 곳의 표 |
+| 0 | `node_ref`·`node_type`·`type_of_ref`·`encode`·`decode`, `node_authorize`(Node 줄 여덟 지우기, `Query.node` 권한 줄, 간선 9곳, 시험 둘 바꾸기), 모듈의 타입 단위 검사와 타입 만들기 함수(`{ typ; as_node; load }`), Keeper roster 타입을 entity graph `Schema.fix` 로 옮기기 | | `node_ref` 왕복 시험. 기존 Node 8개의 `node(id:)` 시험과 간선 시험이 그대로 통과한다. SDL 시험(`test/test_graphql_api.ml:108-112`)이 바이트로 같다. 루트 권한과 지금 Node 줄이 다른 곳의 표 |
 | 1 | §3.2 의 ①~⑤, 층 0 표에서 나온 권한 차이. 하나에 PR 하나. 타입을 나누거나 합치는 것은 §3.6 순서 | 0 | 고친 실체마다 두 길로 읽은 값이 같다 |
-| 2 | Keeper: 행 레코드 → `Keeper` Node 와 `KeeperRosterPage` 의 새 필드 → 읽는 곳 옮기기 → 옛 `keepers` 지우기 → `KeeperToolApproval.keeperName` → 간선 묶음 1~4 | 0 | REST 응답 JSON 이 옮기기 전과 바이트로 같다. 세 관측이 union 의 다른 멤버로 온다. 간선마다 지운 Keeper 는 `null`. 진행 중인 턴을 거절하면 실패 멤버, 판정이 없으면 오류 |
-| 3 | Board·콘텐츠 9개, Repository 이름 바꾸기 | 0, 1 | Node 마다 §3.1 의 5 시험 |
-| 4 | Patchbay·Lane·예약·저장소 11개, Patchbay 타입 여섯의 `id` 이름 바꾸기, Patchbay Environment 지우기 | 0, 1 | Node 마다 §3.1 의 5 시험. 합친 Node 는 필드 검사 시험. Patchbay 화면이 기본 Environment 에서 그룹·패치를 같은 레코드로 읽는다 |
-| 5 | Keeper·계정·런타임의 나머지 7개, WebPushSubscription 이름 바꾸기, PersonalKeeper 간선 | 2 | Node 마다 §3.1 의 5 시험 |
+| 2 | Keeper: 행 레코드 → `Keeper` Node 와 `KeeperRosterPage` 의 새 필드 → 읽는 곳 옮기기 → 옛 `keepers` 지우기 → 간선 묶음 1~4. 간선 이름을 비워야 하는 필드는 §3.6 의 세 단계 | 0 | REST 응답 JSON 이 옮기기 전과 바이트로 같다. 세 관측이 union 의 다른 멤버로 온다. 간선마다 지운 Keeper 는 `null`. 진행 중인 턴을 거절하면 실패 멤버, 판정이 없으면 오류 |
+| 3 | Board·콘텐츠 9개, Repository 이름 바꾸기 | 0, 1 | Node 마다 §3.1 의 4 시험 |
+| 4 | Patchbay·Lane·예약·저장소 11개, 층 1 에 들지 않은 Patchbay 타입의 `id` 이름 바꾸기(§3.6), Patchbay Environment 지우기 | 0, 1 | Node 마다 §3.1 의 4 시험. 합친 Node 는 필드 검사 시험. Patchbay 화면이 기본 Environment 에서 그룹·패치를 같은 레코드로 읽는다 |
+| 5 | Keeper·계정·런타임의 나머지 7개, WebPushSubscription 이름 바꾸기, PersonalKeeper 간선 | 2 | Node 마다 §3.1 의 4 시험 |
 | 6 | §6 에서 정한 것 | 그 답 | |
 
 Dashboard 가 새 Node 를 쓰는 일(refetchable fragment, 투영 타입 지우기)은 그 화면을 고치는 PR 이 한다. 이 RFC 의 층은 서버와 스키마, 그리고 §3.6 순서로 바뀌는 필드를 읽는 곳까지다.

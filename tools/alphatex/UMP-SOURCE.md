@@ -252,6 +252,8 @@ bindings (and Pitch7.9 is evaluated by `:practice-evaluate`); internal VST/Sound
 
 The editor supports automatic MIDI2 voice pairing and controller-following edits
 (`:select-voice`, `:voice-shift-*`, `:voice-at-*`, `:voice-duration-*`, `:voice-stretch`, `:remove-voice`),
+which also verify post-edit pairing on that `(source, group, channel, index)` key and refuse edits that
+would overlap another voice or alter voice membership. It also supports
 native message insertion and removal (`:insert-ump*`, `:insert-note-*`, `:insert-expression-*`, `:remove-event`),
 raw practice-take editing (preserving private `0o400` original `.practice` parts), and an embedded
 Type-0 JR/DCTPQ/delta-clock utility editor (`:clocks`, `:clock-value`, `:jr-clock`, `:jr-timestamp`, `:dctpq`,

@@ -6,7 +6,7 @@ import { scaleTicks } from './tick-units.mjs'
 import {
   absoluteUmpPitch, umpAssetSha256, isEmptyUmpOverlay, makeUmpClockWord, umpSourceView,
   editUmpNotes, editUmpExpressions, editUmpClocks, editUmpTimes, editUmpNoteTime,
-  insertUmpEvents, removeUmpEvents, stripUmpClocks, umpVoiceForNote, revoiceUmpNotes, umpOnsetHarmony,
+  insertUmpEvents, removeUmpEvents, stripUmpClocks, umpVoiceForNote, editUmpVoiceTimes, removeUmpVoice, revoiceUmpNotes, umpOnsetHarmony,
 } from './ump-source.mjs'
 
 function parseUInt(text, max, name) {
@@ -214,7 +214,7 @@ export function umpEditorCommand(editor, line) {
       const changes = editor.events.filter(event => memberSet.has(event.id)).map(event => ({
         kind: 'time', id: event.id, hostTime: String(BigInt(event.hostTime) + offset),
       }))
-      return { editor: change(editor, editUmpTimes(editor.packets, current, hash, changes)), voice }
+      return { editor: change(editor, editUmpVoiceTimes(editor.packets, current, hash, voice, changes)), voice }
     }
     case 'voice-at-ticks': case 'voice-at-seconds': case 'voice-at-beats': {
       count(1)
@@ -225,7 +225,7 @@ export function umpEditorCommand(editor, line) {
       const changes = editor.events.filter(event => memberSet.has(event.id)).map(event => ({
         kind: 'time', id: event.id, hostTime: String(BigInt(event.hostTime) + offset),
       }))
-      return { editor: change(editor, editUmpTimes(editor.packets, current, hash, changes)), voice }
+      return { editor: change(editor, editUmpVoiceTimes(editor.packets, current, hash, voice, changes)), voice }
     }
     case 'voice-duration-ticks': case 'voice-duration-seconds': case 'voice-duration-beats': {
       count(1)
@@ -233,14 +233,17 @@ export function umpEditorCommand(editor, line) {
       const duration = durationArgToTicks(command.slice('voice-duration-'.length), args[0])
       const start = BigInt(voice.startHostTime), newEnd = start + duration, oldEnd = BigInt(voice.endHostTime)
       const changes = [{ kind: 'time', id: voice.off.id, hostTime: String(newEnd) }]
-      for (const follower of voice.followers) {
+      for (const follower of voice.postRelease) {
+        changes.push({ kind: 'time', id: follower.id, hostTime: String(newEnd) })
+      }
+      for (const follower of voice.mid) {
         if (follower.hostTime === voice.endHostTime && oldEnd !== start) {
           changes.push({ kind: 'time', id: follower.id, hostTime: String(newEnd) })
         } else if (BigInt(follower.hostTime) > newEnd) {
           throw new Error('New voice duration would precede an existing per-note controller message')
         }
       }
-      return { editor: change(editor, editUmpTimes(editor.packets, current, hash, changes)), voice }
+      return { editor: change(editor, editUmpVoiceTimes(editor.packets, current, hash, voice, changes)), voice }
     }
     case 'voice-stretch': {
       count(1)
@@ -248,12 +251,12 @@ export function umpEditorCommand(editor, line) {
       const changes = editor.events.filter(event => memberSet.has(event.id)).map(event => ({
         kind: 'time', id: event.id, hostTime: String(anchor + scaleTicks(BigInt(event.hostTime) - anchor, args[0])),
       }))
-      return { editor: change(editor, editUmpTimes(editor.packets, current, hash, changes)), voice }
+      return { editor: change(editor, editUmpVoiceTimes(editor.packets, current, hash, voice, changes)), voice }
     }
     case 'remove-voice': {
       count(0, 1)
       const voice = voiceOf(args[0] ?? selected('note'))
-      return { editor: change(editor, removeUmpEvents(editor.packets, current, hash, voice.memberIds)), voice }
+      return { editor: change(editor, removeUmpVoice(editor.packets, current, hash, voice)), voice }
     }
     case 'remove-event': {
       count(0, Number.MAX_SAFE_INTEGER)

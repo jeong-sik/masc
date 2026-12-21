@@ -228,3 +228,61 @@ test('equal-tick ties place inserted NoteOff before original NoteOn, attach post
   ]
   assert.deepEqual(umpOnset(onsetNotes, 'ins-10').map(n => n.id), ['ins-2', 'ins-10'])
 })
+
+test('voice edits fail closed when post-edit pairing would overlap or alter membership on the same key', () => {
+  const sameKey = [
+    packet(0n, 'A', [JZZ.UMP.umpNoteOn(0, 0, 60, 0x8000)]),
+    packet(100n, 'A', [JZZ.UMP.umpNoteOff(0, 0, 60, 0)]),
+    packet(200n, 'A', [JZZ.UMP.umpNoteOn(0, 0, 60, 0x7000)]),
+    packet(300n, 'A', [JZZ.UMP.umpNoteOff(0, 0, 60, 0)]),
+  ]
+  const editor = cmd(newUmpEditor(asset, sameKey, { tempo: 120 }), 'select 0:0')
+  assert.throws(() => cmd(editor, 'voice-shift-ticks 250'), /ambiguous \(overlapping-attack\)|alter MIDI2 voice pairing/)
+  assert.throws(() => cmd(editor, `voice-at-ticks ${origin + 250n}`), /ambiguous \(overlapping-attack\)|alter MIDI2 voice pairing/)
+  assert.throws(() => cmd(editor, 'voice-stretch 3'), /ambiguous \(overlapping-attack\)|alter MIDI2 voice pairing/)
+  assert.throws(() => cmd(editor, 'voice-duration-ticks 250'), /ambiguous \(overlapping-attack\)|alter MIDI2 voice pairing/)
+
+  const moved = cmd(editor, 'voice-shift-ticks 50')
+  const movedAgain = cmd(cmd(moved, 'select-voice 0:0'), 'voice-shift-ticks -20')
+  assert.equal(movedAgain.events.find(e => e.id === '0:0').hostTime, String(origin + 30n))
+  const movedSecond = cmd(cmd(movedAgain, 'select-voice 2:0'), 'voice-shift-ticks 20')
+  assert.equal(movedSecond.events.find(e => e.id === '2:0').hostTime, String(origin + 220n))
+
+  // Extending voice 1 to end at voice 2's start tick must not steal voice 2's pre-attack status 15 message.
+  const stealPreAttack = [
+    packet(0n, 'A', [JZZ.UMP.umpNoteOn(0, 0, 60, 0x8000)]),
+    packet(100n, 'A', [JZZ.UMP.umpNoteOff(0, 0, 60, 0)]),
+    packet(200n, 'A', [JZZ.UMP([0x40, 0xf0, 60, 3, 0, 0, 0, 0]), JZZ.UMP.umpNoteOn(0, 0, 60, 0x7000)]),
+    packet(300n, 'A', [JZZ.UMP.umpNoteOff(0, 0, 60, 0)]),
+  ]
+  const stealEditor = cmd(newUmpEditor(asset, stealPreAttack, { tempo: 120 }), 'select 0:0')
+  assert.throws(() => cmd(stealEditor, 'voice-duration-ticks 200'), /alter MIDI2 voice pairing/)
+})
+
+test('zero-length voice duration keeps pre-attack and mid followers at onset while moving NoteOff and post-release management', () => {
+  const zeroLength = [
+    packet(0n, 'A', [
+      JZZ.UMP.umpPnRPN(0, 0, 60, 3, 1),
+      JZZ.UMP.umpNoteOn(0, 0, 60, 0x8000),
+      JZZ.UMP.umpPnPitchBend(0, 0, 60, 0x80001234),
+      JZZ.UMP.umpNoteOff(0, 0, 60, 0),
+      JZZ.UMP([0x40, 0xf0, 60, 3, 0, 0, 0, 0]),
+    ]),
+  ]
+  const initialVoice = umpVoiceForNote(zeroLength, undefined, hash, '0:2')
+  assert.deepEqual(initialVoice.preAttack.map(e => e.id), ['0:0'])
+  assert.deepEqual(initialVoice.mid.map(e => e.id), ['0:4'])
+  assert.deepEqual(initialVoice.postRelease.map(e => e.id), ['0:8'])
+  assert.deepEqual(initialVoice.memberIds, ['0:0', '0:2', '0:4', '0:6', '0:8'])
+
+  const lengthened = cmd(cmd(newUmpEditor(asset, zeroLength, { tempo: 120 }), 'select 0:2'), 'voice-duration-ticks 500')
+  const byId = new Map(lengthened.events.map(event => [event.id, event.hostTime]))
+  assert.equal(byId.get('0:0'), String(origin))
+  assert.equal(byId.get('0:2'), String(origin))
+  assert.equal(byId.get('0:4'), String(origin))
+  assert.equal(byId.get('0:6'), String(origin + 500n))
+  assert.equal(byId.get('0:8'), String(origin + 500n))
+  const afterVoice = umpVoiceForNote(zeroLength, lengthened.asset.ump, hash, '0:2')
+  assert.deepEqual(afterVoice.memberIds, ['0:0', '0:2', '0:4', '0:6', '0:8'])
+  assert.deepEqual(afterVoice.postRelease.map(e => e.id), ['0:8'])
+})

@@ -660,6 +660,8 @@ export function umpPairVoices(events) {
         on: voice.on,
         off: voice.off,
         preAttack: voice.preAttack,
+        mid: voice.mid,
+        postRelease: [],
         followers: [...voice.preAttack, ...voice.mid],
         memberIds: [...voice.preAttack.map(e => e.id), voice.on.id, ...voice.mid.map(e => e.id), voice.off.id],
         startHostTime: voice.on.hostTime,
@@ -672,6 +674,7 @@ export function umpPairVoices(events) {
       if (voice) voice.mid.push(event)
       else if (event.status === 15 && lastClosed.get(key)?.endHostTime === event.hostTime) {
         const closed = lastClosed.get(key)
+        closed.postRelease.push(event)
         closed.followers.push(event)
         closed.memberIds.push(event.id)
       } else {
@@ -701,6 +704,39 @@ export function umpVoiceForNote(packets, current, midiSha256, noteId) {
   const voice = voices.find(item => item.on.id === noteId)
   if (!voice) throw new Error('Could not pair a complete MIDI2 voice for the selected NoteOn')
   return voice
+}
+
+function verifyVoiceKeyEdit(packets, beforeVoices, nextUmp, midiSha256, voice, { removed = false } = {}) {
+  const afterPaired = umpPairVoices(umpEditedEvents(packets, nextUmp, midiSha256))
+  const scoped = afterPaired.diagnostics.filter(item => item.key === voice.key)
+  if (scoped.length) {
+    throw new Error(`Voice edit would make MIDI2 voice pairing ambiguous (${scoped[0].kind}) on ${voice.source} g${voice.group + 1}/ch${voice.channel + 1} index ${voice.index}`)
+  }
+  const expected = removed ? beforeVoices.filter(item => item.on.id !== voice.on.id) : beforeVoices
+  const afterVoices = afterPaired.voices.filter(item => item.key === voice.key)
+  const afterByOn = new Map(afterVoices.map(item => [item.on.id, item]))
+  const intact = afterVoices.length === expected.length && expected.every(before => {
+    const after = afterByOn.get(before.on.id)
+    return after && after.off.id === before.off.id
+      && after.memberIds.length === before.memberIds.length
+      && after.memberIds.every((id, idx) => id === before.memberIds[idx])
+  })
+  if (!intact) {
+    throw new Error(`Voice edit would alter MIDI2 voice pairing on ${voice.source} g${voice.group + 1}/ch${voice.channel + 1} index ${voice.index}`)
+  }
+  return nextUmp
+}
+
+export function editUmpVoiceTimes(packets, current, midiSha256, voice, changes) {
+  const beforeVoices = umpPairVoices(umpEditedEvents(packets, current, midiSha256)).voices.filter(item => item.key === voice.key)
+  const next = editUmpTimes(packets, current, midiSha256, changes)
+  return verifyVoiceKeyEdit(packets, beforeVoices, next, midiSha256, voice)
+}
+
+export function removeUmpVoice(packets, current, midiSha256, voice) {
+  const beforeVoices = umpPairVoices(umpEditedEvents(packets, current, midiSha256)).voices.filter(item => item.key === voice.key)
+  const next = removeUmpEvents(packets, current, midiSha256, voice.memberIds)
+  return verifyVoiceKeyEdit(packets, beforeVoices, next, midiSha256, voice, { removed: true })
 }
 
 export function editUmpNoteTime(packets, current, midiSha256, onID, offID, start, end) {

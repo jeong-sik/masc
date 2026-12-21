@@ -2,7 +2,30 @@
 // origins and source frame counts never pass through Number. Only derived
 // display/scheduling seconds cross that boundary.
 import { binary } from './exact-time.mjs'
-import { practiceRange } from './practice-source.mjs'
+import { validateRenderClock } from './render-midi-clock.mjs'
+
+export function practiceUnsigned(value, maximum = 0xffffffffffffffffn) {
+  if (typeof value !== 'string' || !/^(0|[1-9][0-9]*)$/.test(value) || BigInt(value) > maximum) throw new Error('Invalid practice host/frame/packet counter')
+  return BigInt(value)
+}
+export function validatePracticeMetadata(value) {
+  validateRenderClock(value?.renderClock)
+  const input = value.input
+  if (input?.kind !== 'midi-input' || input.schemaVersion !== 1 || input.protocol !== 2
+      || typeof input.source?.id !== 'string' || !Number.isInteger(Number(input.source.id))
+      || String(Number(input.source.id)) !== input.source.id || Number(input.source.id) < -2147483648 || Number(input.source.id) > 2147483647
+      || typeof input.source.name !== 'string') throw new Error('Invalid practice MIDI source')
+  const clock = input.clock, output = value.renderClock.clock
+  if (clock?.kind !== 'mach-host-time' || ![clock.numer, clock.denom].every(n => Number.isInteger(n) && n > 0 && n <= 0xffffffff)
+      || BigInt(clock.numer) * BigInt(output.denom) !== BigInt(output.numer) * BigInt(clock.denom)) throw new Error('Practice host timebases disagree')
+  const count = practiceUnsigned(value.packets), frames = practiceUnsigned(value.renderedFrames)
+  if (frames < practiceUnsigned(value.renderClock.anchor.frame)) throw new Error('Practice render total precedes its anchor')
+  if (!value.midiTime || Object.keys(value.midiTime).length !== 2) throw new Error('Invalid practice MIDI bounds')
+  const { first, last } = value.midiTime
+  if ((first === null) !== (last === null) || (count > 0n) !== (first !== null)
+      || first !== null && practiceUnsigned(first) > practiceUnsigned(last)) throw new Error('Practice packet count disagrees with its time bounds')
+  return value
+}
 
 const uint64Max = 0xffffffffffffffffn
 function unsigned(value, name, maximum) {
@@ -38,10 +61,16 @@ function clockOf(assetOrManifest) {
   if (![numer, denom, manifest.sampleRate].every(value => Number.isSafeInteger(value) && value > 0)) throw new Error('Invalid captured timebase or sample rate')
   return { numer: BigInt(numer), denom: BigInt(denom), rate: BigInt(manifest.sampleRate) }
 }
+function practiceBaseOrigin(asset) {
+  const meta = validatePracticeMetadata(asset.metadata)
+  const anchor = practiceUnsigned(meta.renderClock.anchor.hostTime)
+  const first = meta.midiTime.first === null ? anchor : practiceUnsigned(meta.midiTime.first)
+  return first < anchor ? first : anchor
+}
 function sourceOriginOf(asset) {
-  return BigInt(asset?.kind === 'practice'
-    ? practiceRange({ ...asset, ump: undefined }).origin
-    : captureRange({ ...asset, ump: undefined }).origin)
+  return asset?.kind === 'practice'
+    ? practiceBaseOrigin(asset)
+    : BigInt(captureRange({ ...asset, ump: undefined }).origin)
 }
 // Terminal seconds enter as decimal rationals. Quantize once at the native
 // host-clock boundary: nearest whole tick, exact half ties away from zero.

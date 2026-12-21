@@ -616,6 +616,7 @@ val add_reaction_error_reason : add_reaction_error -> string
     of Slack's sentences on its own line under it. *)
 
 val add_reaction :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -646,6 +647,7 @@ type removal_outcome =
       (** Slack answered [no_reaction]: the message did not carry it. *)
 
 val remove_reaction :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->

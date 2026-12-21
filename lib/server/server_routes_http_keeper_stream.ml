@@ -3354,7 +3354,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
             in
             let closed = ref false in
             let delivery, resolve_delivery = Eio.Promise.create () in
-            let observe_reply channel =
+            let observe_reply ?(failed = fun _ -> External_activity.Unconfirmed) channel =
               let observe =
                 External_activity_capture.chat ~base_path ~keeper:keeper_name
                   ?room:(External_activity_capture.room operation_payload.source.surface)
@@ -3372,7 +3372,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                 in
                 observe ?source
                   (External_activity.Reply
-                    (match result with Ok () -> Confirmed | Error _ -> Unconfirmed))
+                    (match result with Ok () -> Confirmed | Error error -> failed error))
             in
             let settle_delivery result =
               (* See terminal delivery race: the first resolver is authoritative. *)
@@ -3472,6 +3472,9 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                     Keeper_chat_slack.adapter_loop
                       ~authorize:(permitted Slack_sender_access.may_post_reply)
                       ~on_visible_reply:(observe_reply
+                        ~failed:(function
+                          | Connector_laws.Nothing_visible -> External_activity.Not_sent
+                          | Possibly_visible -> External_activity.Unconfirmed)
                         (External_activity_capture.post_channel `Slack ~channel_id
                            (Some operation_payload.source.continuation_channel)))
                       ~clock

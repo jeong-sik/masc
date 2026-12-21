@@ -148,6 +148,7 @@ val set_session_status :
     session to [status], optionally setting [title] when creating a session. *)
 
 val rename_session :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   wait:rate_limit_wait ->
@@ -172,6 +173,7 @@ val max_suggested_prompts : int
     [assistant.threads.setSuggestedPrompts] call (4). *)
 
 val set_suggested_prompts :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   wait:rate_limit_wait ->

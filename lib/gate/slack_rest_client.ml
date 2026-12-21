@@ -1011,20 +1011,20 @@ let parse_remove_reaction_response =
 
 (* A second try that finds the message already as asked answers
    [already_reacted] or [no_reaction], so it cannot apply the change twice. *)
-let send_reaction_request ?clock ~timeout_sec ~parse request =
-  match send ?clock ~wait:Wait_once ~timeout_sec request with
+let send_reaction_request ?authorize ?clock ~timeout_sec ~parse request =
+  match send ?authorize ?clock ~wait:Wait_once ~timeout_sec request with
   | Error error -> Error (Transport error)
   | Ok response -> parse response
 
-let add_reaction ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+let add_reaction ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~timestamp ~name () =
   build_add_reaction_request ~token ~channel_id ~timestamp ~name
-  |> send_reaction_request ?clock ~timeout_sec ~parse:parse_add_reaction_response
+  |> send_reaction_request ?authorize ?clock ~timeout_sec ~parse:parse_add_reaction_response
 
-let remove_reaction ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+let remove_reaction ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~timestamp ~name () =
   build_remove_reaction_request ~token ~channel_id ~timestamp ~name
-  |> send_reaction_request ?clock ~timeout_sec ~parse:parse_remove_reaction_response
+  |> send_reaction_request ?authorize ?clock ~timeout_sec ~parse:parse_remove_reaction_response
 
 (* ---- users.conversations ----
    https://docs.slack.dev/reference/methods/users.conversations — the

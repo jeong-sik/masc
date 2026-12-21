@@ -1047,7 +1047,26 @@ let test_withdrawn_delivery_stops_at_the_transport () =
     (stopped (Stream.stop ~authorize ~wait ~token ~channel_id ~ts ~chunks ~blocks:[]
                 ~session_status:Stream.Session_closed ()));
   check bool "approval update" true
-    (withdrawn (R.edit_message ~authorize ~token ~channel_id ~ts ~text:"settled" ()))
+    (withdrawn (R.edit_message ~authorize ~token ~channel_id ~ts ~text:"settled" ()));
+  check bool "ephemeral" true
+    (withdrawn (R.post_ephemeral ~authorize ~token ~channel_id ~user_id:"U1" ~text:"received" ()));
+  check bool "rename" true
+    (stopped (Stream.rename_session ~authorize ~wait ~token ~channel_id ~thread_ts ~title:"Title" ()));
+  check bool "close" true
+    (stopped (Stream.set_session_status ~authorize ~wait ~token ~channel_id ~thread_ts
+                ~status:Stream.Session_closed ()));
+  check bool "home" true
+    (stopped (Stream.set_suggested_prompts ~authorize ~wait ~token ~channel_id
+                ~prompts:[ { Stream.title = "Continue"; message = "Continue working" } ] ()));
+  let name = match R.reaction_name_of_string "eyes" with Ok name -> name | Error why -> fail why in
+  let no_mark = function
+    | Error (R.Transport R.Delivery_withdrawn) -> true
+    | Error _ | Ok _ -> false
+  in
+  check bool "add mark" true
+    (no_mark (R.add_reaction ~authorize ~token ~channel_id ~timestamp:ts ~name ()));
+  check bool "remove mark" true
+    (no_mark (R.remove_reaction ~authorize ~token ~channel_id ~timestamp:ts ~name ()))
 
 let test_a_wait_does_not_extend_authority () =
   let _, pause, tick = clock ~post_takes:1.0 in

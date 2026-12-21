@@ -1262,6 +1262,67 @@ let test_an_error_fails_the_open_cards_and_ends_the_stream () =
        ; Masc.Keeper_chat_events.event_error "Prompt is too long"
        ])
 
+let test_terminal_notice_delivery_evidence () =
+  let module Stream = Slack_chat_stream in
+  let module Rest = Slack_rest_client in
+  let run ~opening ~closing ~settles ~visible ~fallback =
+    let openings = ref 0 and receipts = ref [] in
+    let calls =
+      stream_calls_of_run
+        ~start:(fun ~chunks:_ ->
+          incr openings;
+          if !openings = 1 then Ok () else opening)
+        ~stop:(fun ~ts ~chunks:_ ~blocks:_ -> if String.equal ts "s1" then Ok () else closing)
+        ~on_visible_reply:(fun ~answer result ->
+          receipts := (answer, result) :: !receipts)
+        ~settles
+        (tool_call 0 "Read"
+         @ [ said 1 "Preview "; Masc.Keeper_chat_events.event_error "private detail" ])
+    in
+    check int "the replacement carries the terminal notice" 2 !openings;
+    check bool "one receipt, no answer reference" true (!receipts = [None, visible]);
+    check int "only a known refusal permits a plain retry" fallback
+      (List.length (List.filter (String.starts_with ~prefix:"send: ") calls));
+    check bool "diagnostic stays private" false
+      (List.exists (fun call -> contains call "private detail") calls)
+  in
+  let limited = Stream.Rate_limited { retry_after_sec = Some 1. } in
+  let lost = Rest.Other "lost acknowledgement" in
+  run ~opening:(Ok ()) ~closing:(Error limited)
+    ~settles:(Error (Rest.refusal_of_code "ratelimited")) ~visible:(Ok ()) ~fallback:0;
+  run ~opening:(Ok ()) ~closing:(Error (Stream.Transport lost))
+    ~settles:(Error lost) ~visible:(Ok ()) ~fallback:0;
+  run ~opening:(Error (Stream.Transport lost)) ~closing:(Ok ())
+    ~settles:(Error lost) ~visible:(Error Connector_laws.Possibly_visible) ~fallback:0;
+  run ~opening:(Error limited) ~closing:(Ok ())
+    ~settles:(Ok ()) ~visible:(Ok ()) ~fallback:1
+
+let test_partial_reply_never_looks_unsent () =
+  let run ~reply ~first ~receipt =
+    let attempts = ref 0 and receipts = ref [] in
+    let outcomes =
+      run_adapter
+        ~on_visible_reply:(fun ~answer result -> receipts := (answer, result) :: !receipts)
+        [reply_details reply; run_finished]
+        ~send_plain:(fun ~content:_ -> fail "unexpected plain send")
+        ~send_blocks:(fun ~content:_ ~blocks:_ ->
+          incr attempts;
+          if !attempts = 1 then first else Error Slack_rest_client.Delivery_withdrawn)
+    in
+    check bool "delivery failed" true (match outcomes with [Error _] -> true | _ -> false);
+    check bool "no answer reference, preserve evidence" true (!receipts = [None, Error receipt]);
+    !attempts
+  in
+  check int "withdrawn before sending" 1
+    (run ~reply:"hello" ~first:(Error Slack_rest_client.Delivery_withdrawn)
+       ~receipt:Connector_laws.Nothing_visible);
+  check int "unknown first result" 1
+    (run ~reply:"hello" ~first:(Error (Slack_rest_client.Other "connection ended"))
+       ~receipt:Connector_laws.Possibly_visible);
+  check int "first part visible before withdrawal" 2
+    (run ~reply:(String.make (Slack_limits.markdown_text_chars + 1) 'a')
+       ~first:(Ok ()) ~receipt:Connector_laws.Possibly_visible)
+
 (* The attempt that opened a card is gone, so the card ends as an error. The
    next attempt's answer still ends the stream. *)
 let test_a_restarted_attempt_fails_its_open_cards () =
@@ -3193,6 +3254,10 @@ let () =
             test_a_checkpoint_with_a_post_receipt_keeps_its_status
         ; test_case "an error fails the open cards and ends the stream" `Quick
             test_an_error_fails_the_open_cards_and_ends_the_stream
+        ; test_case "recarried error notices are posted once" `Quick
+            test_terminal_notice_delivery_evidence
+        ; test_case "a receipt distinguishes withdrawal from partial delivery" `Quick
+            test_partial_reply_never_looks_unsent
         ; test_case "a restarted attempt fails its open cards" `Quick
             test_a_restarted_attempt_fails_its_open_cards
         ; test_case "a new run deletes the stale stream" `Quick

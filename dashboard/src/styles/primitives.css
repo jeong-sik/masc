@@ -973,14 +973,19 @@
   font-size: var(--fs-12);
 }
 .markdown-content code {
-  padding: var(--sp-0) var(--sp-1);
-  border-radius: var(--radius-xs);
-  background: var(--bg-3);
   font-size: 0.92em;
   overflow-wrap: anywhere;
 }
+.markdown-content :not(pre) > code {
+  padding: var(--sp-0) var(--sp-1);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-xs);
+  background: var(--bg-2);
+  color: var(--fg-1);
+}
 .markdown-content pre code {
   padding: 0;
+  border: 0;
   background: transparent;
   overflow-wrap: normal;
 }
@@ -998,23 +1003,56 @@
   min-width: 0;
   overflow-x: auto;
   margin: var(--sp-2) 0;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
 }
 .markdown-content table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   margin: var(--sp-2) 0;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+  overflow: hidden;
   font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
 }
 .markdown-content .markdown-table-scroll > table {
   margin: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+}
+.markdown-content thead th {
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  font-weight: 600;
+  border-bottom: 1px solid var(--line-2);
 }
 .markdown-content th,
 .markdown-content td {
-  padding: var(--sp-1) var(--sp-2);
-  border: 1px solid var(--line-1);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--line-1);
   text-align: left;
   overflow-wrap: normal;
   word-break: keep-all;
+}
+.markdown-content th:not(:last-child),
+.markdown-content td:not(:last-child) {
+  border-right: 1px solid var(--line-1);
+}
+.markdown-content tbody tr:nth-child(even) td {
+  background: color-mix(in oklch, var(--bg-2) 45%, var(--bg-1));
+}
+.markdown-content tbody tr:last-child td,
+.markdown-content tbody tr:last-child th {
+  border-bottom: 0;
+}
+.markdown-content tbody tr:hover td {
+  background: var(--bg-2);
 }
 .markdown-content a {
   color: var(--info-fg);

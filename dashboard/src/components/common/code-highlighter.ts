@@ -1,7 +1,7 @@
 /**
  * Pure TypeScript syntax tokenizer mirroring OCaml `Masc_tui_ui.Code_lexer`
- * across all 11 supported languages (`ocaml`, `bash`, `json`, `diff[:lang]`,
- * `yaml`, `toml`, `sql`, `c_like`, `python`, `css`, `markdown`).
+ * across supported languages (`ocaml`, `rocq`, `bash`, `json`, `diff[:lang]`,
+ * `yaml`, `toml`, `sql`, `c_like`, `python`, `css`, `html`, `markdown`).
  *
  * Dynamically imported by `rich-code-preview.ts`, `unified-diff.ts`, and
  * `structured-payload.ts` so the main bundle stays flat.
@@ -9,6 +9,7 @@
 
 export type BaseCodeLanguage =
   | 'ocaml'
+  | 'rocq'
   | 'bash'
   | 'json'
   | 'yaml'
@@ -17,6 +18,7 @@ export type BaseCodeLanguage =
   | 'c_like'
   | 'python'
   | 'css'
+  | 'html'
   | 'markdown'
 
 export type CodeLanguage =
@@ -50,6 +52,31 @@ const OCAML_KEYWORDS = new Set([
   'match', 'method', 'module', 'mutable', 'new', 'nonrec', 'object', 'of',
   'open', 'or', 'private', 'rec', 'sig', 'struct', 'then', 'to', 'true', 'try',
   'type', 'val', 'virtual', 'when', 'while', 'with',
+])
+
+const ROCQ_KEYWORDS = new Set([
+  'Abort', 'Admitted', 'Arguments', 'Axiom', 'Check', 'CoFixpoint', 'CoInductive',
+  'Compute', 'Context', 'Corollary', 'Defined', 'Definition', 'End', 'Example',
+  'Export', 'Fact', 'Fixpoint', 'From', 'Function', 'Goal', 'Hypotheses',
+  'Hypothesis', 'Implicit', 'Import', 'Inductive', 'Instance', 'Lemma', 'Let',
+  'Load', 'Local', 'Ltac', 'Module', 'Notation', 'Parameter', 'Parameters',
+  'Print', 'Program', 'Proof', 'Proposition', 'Qed', 'Record', 'Remark',
+  'Require', 'Reserved', 'Section', 'Show', 'Structure', 'Theorem', 'Typeclasses',
+  'Unset', 'Variable', 'Variables', 'Variant',
+  'as', 'at', 'by', 'cofix', 'else', 'end', 'exists', 'fix', 'for', 'forall',
+  'fun', 'if', 'in', 'let', 'match', 'mod', 'return', 'struct', 'then', 'with',
+  'apply', 'assert', 'assumption', 'auto', 'case', 'cbn', 'cbv', 'change',
+  'clear', 'compute', 'congruence', 'constructor', 'destruct', 'discriminate',
+  'eapply', 'eauto', 'econstructor', 'exact', 'f_equal', 'fold', 'generalize',
+  'hnf', 'induction', 'injection', 'intro', 'intros', 'inversion', 'left',
+  'lia', 'pose', 'red', 'reflexivity', 'remember', 'rename', 'replace', 'revert',
+  'rewrite', 'right', 'ring', 'set', 'simpl', 'specialize', 'split', 'subst',
+  'symmetry', 'transitivity', 'trivial', 'unfold',
+])
+
+const ROCQ_TYPES = new Set([
+  'Prop', 'Set', 'Type', 'nat', 'bool', 'list', 'option', 'unit', 'sum', 'prod',
+  'string', 'positive', 'Z', 'N', 'Q',
 ])
 
 const BASH_KEYWORDS = new Set([
@@ -93,6 +120,11 @@ function parseBaseLanguage(raw: string): BaseCodeLanguage | null {
     case 'mli':
     case 'dune':
       return 'ocaml'
+    case 'rocq':
+    case 'coq':
+    case 'gallina':
+    case 'v':
+      return 'rocq'
     case 'bash':
     case 'sh':
     case 'zsh':
@@ -144,6 +176,11 @@ function parseBaseLanguage(raw: string): BaseCodeLanguage | null {
     case 'css':
     case 'scss':
       return 'css'
+    case 'html':
+    case 'htm':
+    case 'xml':
+    case 'svg':
+      return 'html'
     case 'md':
     case 'markdown':
       return 'markdown'
@@ -268,7 +305,7 @@ function tokenizeJson(source: string): CodeToken[] {
   return out
 }
 
-function tokenizeOcaml(source: string): CodeToken[] {
+function tokenizeMlFamily(source: string, dialect: 'ocaml' | 'rocq'): CodeToken[] {
   const out: CodeToken[] = []
   let i = 0
   while (i < source.length) {
@@ -308,14 +345,91 @@ function tokenizeOcaml(source: string): CodeToken[] {
       while (end < source.length && isIdentPart(source[end]!)) end += 1
       const word = source.slice(i, end)
       let kind: CodeTokenKind = 'plain'
-      if (OCAML_KEYWORDS.has(word)) kind = 'keyword'
-      else if (word[0]! >= 'A' && word[0]! <= 'Z') kind = 'type'
+      if (dialect === 'rocq') {
+        if (ROCQ_KEYWORDS.has(word)) kind = 'keyword'
+        else if (ROCQ_TYPES.has(word) || (word[0]! >= 'A' && word[0]! <= 'Z')) kind = 'type'
+      } else {
+        if (OCAML_KEYWORDS.has(word)) kind = 'keyword'
+        else if (word[0]! >= 'A' && word[0]! <= 'Z') kind = 'type'
+      }
       pushToken(out, word, kind)
       i = end
       continue
     }
     pushToken(out, ch, 'plain')
     i += 1
+  }
+  return out
+}
+
+function isHtmlNameChar(ch: string): boolean {
+  return isIdentStart(ch) || isDigit(ch) || ch === '-' || ch === ':' || ch === '.'
+}
+
+function tokenizeHtml(source: string): CodeToken[] {
+  const out: CodeToken[] = []
+  let i = 0
+  while (i < source.length) {
+    if (source.startsWith('<!--', i)) {
+      const close = source.indexOf('-->', i + 4)
+      const end = close === -1 ? source.length : close + 3
+      pushToken(out, source.slice(i, end), 'comment')
+      i = end
+      continue
+    }
+    if (source[i] === '<') {
+      const next = source[i + 1] ?? ''
+      if (next === '/' || next === '!' || (next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z')) {
+        const prefixLen = next === '/' || next === '!' ? 2 : 1
+        let nameEnd = i + prefixLen
+        while (nameEnd < source.length && isHtmlNameChar(source[nameEnd]!)) nameEnd += 1
+        if (nameEnd > i + prefixLen) {
+          pushToken(out, source.slice(i, i + prefixLen), 'json_punct')
+          pushToken(out, source.slice(i + prefixLen, nameEnd), 'keyword')
+          i = nameEnd
+          while (i < source.length) {
+            const ch = source[i]!
+            if (ch === '>') {
+              pushToken(out, '>', 'json_punct')
+              i += 1
+              break
+            }
+            if (ch === '/' && source[i + 1] === '>') {
+              pushToken(out, '/>', 'json_punct')
+              i += 2
+              break
+            }
+            if (ch === '"' || ch === '\'') {
+              let end = i + 1
+              while (end < source.length && source[end] !== ch) end += 1
+              if (end < source.length) end += 1
+              pushToken(out, source.slice(i, end), 'string')
+              i = end
+              continue
+            }
+            if (ch === '=') {
+              pushToken(out, '=', 'json_punct')
+              i += 1
+              continue
+            }
+            if (isIdentStart(ch) || ch === ':' || ch === '@' || ch === '?') {
+              let attrEnd = i + 1
+              while (attrEnd < source.length && isHtmlNameChar(source[attrEnd]!)) attrEnd += 1
+              pushToken(out, source.slice(i, attrEnd), 'json_key')
+              i = attrEnd
+              continue
+            }
+            pushToken(out, ch, 'plain')
+            i += 1
+          }
+          continue
+        }
+      }
+    }
+    const nextLt = source.indexOf('<', i + 1)
+    const end = nextLt === -1 ? source.length : nextLt
+    pushToken(out, source.slice(i, end), 'plain')
+    i = end
   }
   return out
 }
@@ -455,7 +569,10 @@ function tokenizeBaseLines(normalized: string, lang: BaseCodeLanguage): CodeToke
     case 'json':
       return splitTokensIntoLines(tokenizeJson(normalized))
     case 'ocaml':
-      return splitTokensIntoLines(tokenizeOcaml(normalized))
+    case 'rocq':
+      return splitTokensIntoLines(tokenizeMlFamily(normalized, lang))
+    case 'html':
+      return splitTokensIntoLines(tokenizeHtml(normalized))
     case 'c_like':
     case 'python':
     case 'bash':

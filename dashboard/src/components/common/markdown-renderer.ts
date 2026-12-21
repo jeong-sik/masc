@@ -812,7 +812,7 @@ export function MarkdownContent({
       ? hydrateLinkPreviewSlots(element)
       : undefined
     const restoreFences = !streaming && htmlStr.includes('<pre')
-      ? enhanceRichCode(element)
+      ? enhanceRichCode(element, { document })
       : undefined
     const restoreColors = decorateColorLiterals(element)
     return () => {
@@ -825,7 +825,7 @@ export function MarkdownContent({
       restoreFences?.()
       restoreColors()
     }
-  }, [epoch, htmlStr, openLightbox, streaming])
+  }, [document, epoch, htmlStr, openLightbox, streaming])
   // Apart from the enhancers, so a new rewrite map does not rebuild diagrams;
   // before paint, so no click reaches a link that is not rewritten yet.
   useLayoutEffect(() => {

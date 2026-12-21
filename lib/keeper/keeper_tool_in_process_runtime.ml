@@ -1441,6 +1441,7 @@ let handle_masc_keeper_with_outcome
 ;;
 
 module For_testing = struct
+  let replay_connector_reaction_with_sender = Surface.For_testing.replay_connector_reaction_with_sender
   let discord_live_read_view = Surface.For_testing.discord_live_read_view
   let discord_files_held = Keeper_discord_post_files.held
   let discord_files_promoted = Keeper_discord_post_files.promoted

@@ -1736,7 +1736,7 @@ module Make (Gate : GATE) = struct
      of the conversation in hand, else the only bound one. *)
   let discord_reaction_channel ~meta ?continuation_channel requested =
     let conversation_channel, conversation =
-      match Option.map normalize_discord_continuation_channel continuation_channel with
+      match continuation_channel with
       | Some
           (Keeper_continuation_channel.Discord { channel_id; parent_channel_id; _ }) ->
         ( Some channel_id
@@ -2252,12 +2252,20 @@ module Make (Gate : GATE) = struct
     | Channel_gate_discord_state.Partially_posted _ -> Tool_result.Effect_outcome_unknown
   ;;
 
-  let replay_connector_reaction_with_outcome
+  let discord_react ~authorize ~channel_id ~message_id ~emoji =
+    Channel_gate_discord_state.add_reaction ~authorize ?clock:(Eio_context.get_clock_opt ())
+      ~channel_id ~message_id ~emoji ()
+  ;;
+
+  (* Both entry points capture the conversation's parent before the Gate. A
+     retry must check that same route even if the gateway registry changes. *)
+  let replay_connector_reaction
         ~config
         ~(meta : keeper_meta)
         ?continuation_channel
         ?gate_context
         ?gate_grant
+        ~discord_react
         (reaction : Keeper_surface_reaction.reaction)
     =
     let fail ~class_ ~effect_disposition message =
@@ -2285,14 +2293,12 @@ module Make (Gate : GATE) = struct
        | Error selection_error -> channel_selection_refusal selection_error
        | Ok (_ : string) ->
          (match
-            Channel_gate_discord_state.add_reaction
+            discord_react
               ~authorize:(discord_recipient ~base_path:config.Workspace.base_path
                 ~keeper_name:meta.name ~continuation_channel ~channel_id:requested)
-              ?clock:(Eio_context.get_clock_opt ())
               ~channel_id
               ~message_id
               ~emoji
-              ()
           with
           | Ok () ->
             Keeper_tool_execution.success (Keeper_surface_reaction.result_json reaction)
@@ -2338,6 +2344,21 @@ module Make (Gate : GATE) = struct
                  ("slack reaction failed: " ^ detail))))
   ;;
 
+  let replay_connector_reaction_with_sender
+        ~config ~meta ?continuation_channel ?gate_context ?gate_grant ~discord_react reaction =
+    let continuation_channel = match reaction with
+      | Keeper_surface_reaction.Discord _ ->
+        Option.map normalize_discord_continuation_channel continuation_channel
+      | Keeper_surface_reaction.Slack _ -> continuation_channel
+    in
+    replay_connector_reaction ~config ~meta ?continuation_channel ?gate_context ?gate_grant
+      ~discord_react reaction
+  ;;
+
+  let replay_connector_reaction_with_outcome =
+    replay_connector_reaction_with_sender ~discord_react
+  ;;
+
   let handle_surface_react_with_outcome
         ~config
         ~(meta : keeper_meta)
@@ -2356,6 +2377,7 @@ module Make (Gate : GATE) = struct
     match Keeper_surface_reaction.request_of_args args with
     | Error message -> refuse ~class_:Tool_result.Policy_rejection message
     | Ok (Keeper_surface_reaction.Discord_request { channel_id; message_id; emoji }) ->
+      let continuation_channel = Option.map normalize_discord_continuation_channel continuation_channel in
       (match discord_reaction_channel ~meta ?continuation_channel channel_id with
        | Error selection_error -> channel_selection_refusal selection_error
        | Ok channel_id ->
@@ -2363,7 +2385,7 @@ module Make (Gate : GATE) = struct
           | Error message ->
             refuse ~class_:Tool_result.Policy_rejection ("channel_id: " ^ message)
           | Ok channel_id ->
-            replay_connector_reaction_with_outcome
+            replay_connector_reaction ~discord_react
               ~config
               ~meta
               ?continuation_channel
@@ -2374,7 +2396,7 @@ module Make (Gate : GATE) = struct
       (match slack_reaction_channel ~meta ?continuation_channel channel_id with
        | Error selection_error -> channel_selection_refusal selection_error
        | Ok channel_id ->
-         replay_connector_reaction_with_outcome
+         replay_connector_reaction ~discord_react
            ~config
            ~meta
            ?continuation_channel
@@ -2450,10 +2472,13 @@ module Make (Gate : GATE) = struct
     match discord_thread_start_channel ~meta ?continuation_channel (Some channel_id) with
     | Error selection_error -> channel_selection_refusal selection_error
     | Ok (_ : string) ->
+      let authorize () =
+        discord_recipient ~base_path:config.Workspace.base_path ~keeper_name:meta.name
+          ~continuation_channel ~channel_id ()
+        && not (Channel_gate_discord_state.is_known_thread ~channel_id)
+      in
       (match
-         Channel_gate_discord_state.start_thread
-           ~authorize:(discord_recipient ~base_path:config.Workspace.base_path
-             ~keeper_name:meta.name ~continuation_channel ~channel_id)
+         Channel_gate_discord_state.start_thread ~authorize
            ?clock:(Eio_context.get_clock_opt ())
            ~channel_id:thread.channel_id
            ~message_id:thread.message_id
@@ -3162,6 +3187,8 @@ module Make (Gate : GATE) = struct
   ;;
 
   module For_testing = struct
+    let replay_connector_reaction_with_sender = replay_connector_reaction_with_sender
+
     let discord_live_read_view ~mode data =
       match surface_read_mode_of_args (`Assoc [ "mode", `String mode ]) with
       | Error message -> Error message

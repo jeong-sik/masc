@@ -296,7 +296,7 @@ audience = "api.atlassian.com"
 let with_bundle_tools
       ?(agent_core = false)
       ?(deferred_compositions = false)
-      ?(skills_lines = None)
+      ?skills_lines
       ?(extra_inventory_documents = [])
       ?(skill_names = None)
       ?(current_task_id = None)

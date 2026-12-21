@@ -119,7 +119,13 @@ class RadioWebInputs(unittest.TestCase):
 
     def test_radio_test_imports_are_covered_by_radio_inputs(self) -> None:
         discovered: set[str] = set()
-        for test_rel in ("addons/tests/test_radio_web.py", "addons/tests/test_radio_receiver_version.py"):
+        queue = ["addons/tests/test_radio_web.py", "addons/tests/test_radio_receiver_version.py"]
+        visited: set[str] = set()
+        while queue:
+            test_rel = queue.pop(0)
+            if test_rel in visited:
+                continue
+            visited.add(test_rel)
             tree = ast.parse((ROOT / test_rel).read_text(encoding="utf-8"), filename=test_rel)
             for node in ast.walk(tree):
                 names: list[str] = []
@@ -144,6 +150,8 @@ class RadioWebInputs(unittest.TestCase):
                         candidate = f"{base}/{top}.py"
                         if (ROOT / candidate).is_file():
                             discovered.add(candidate)
+                            if base == "addons/tests" and candidate not in visited:
+                                queue.append(candidate)
         self.assertTrue(discovered, "expected local imports from radio web tests")
         for rel_path in sorted(discovered):
             with self.subTest(path=rel_path):

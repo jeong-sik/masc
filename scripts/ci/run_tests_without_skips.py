@@ -52,15 +52,15 @@ def main(argv: list[str]) -> int:
     allowed = frozenset(args.allow_skip)
     missing = sorted(allowed - {name(test) for test in cases(suite)})
     result = unittest.TextTestRunner(verbosity=2).run(suite)
-    if result.testsRun == 0:
-        print(f"no tests ran in {args.file}", file=sys.stderr)
-        return 1
     refused = [(name(test), reason) for test, reason in result.skipped if name(test) not in allowed]
     for test, reason in refused:
         print(f"skipped without --allow-skip: {test}: {reason}", file=sys.stderr)
     for test in missing:
         print(f"--allow-skip names a test that is not in {args.file}: {test}", file=sys.stderr)
-    return 0 if result.wasSuccessful() and not refused and not missing else 1
+    no_tests = result.testsRun == 0
+    if no_tests and not refused and not result.errors and not result.failures:
+        print(f"no tests ran in {args.file}", file=sys.stderr)
+    return 0 if result.wasSuccessful() and not refused and not missing and not no_tests else 1
 
 
 if __name__ == "__main__":

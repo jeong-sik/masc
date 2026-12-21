@@ -310,8 +310,8 @@ let settle ~root ~path worker outcome =
       Some (terminal_line outcome), Ok ()
     | Ok (Some _ | None) | Error _ -> None, invalid_receipt)
 
-(* One reply is one Discord message. A file upload takes no request timeout,
-   as in the Keeper's post. *)
+(* One request for the whole operator reply. A timeout after dispatch
+   leaves its outcome unknown, so an operator refresh cannot send it again. *)
 let send_once ~clock ~content ~attachments origin =
   match Env_config_discord.bot_token_opt () with
     | None -> Refused Discord_unconfigured
@@ -322,11 +322,11 @@ let send_once ~clock ~content ~attachments origin =
          Discord_rest_client.send_message ~clock ~token ~channel_id
            ~reply_to_message_id ~content ~nonce:(Discord_rest_client.fresh_nonce ()) ()
        | Some (Uploads (first, rest)) ->
-         Discord_rest_client.send_files ~token ~channel_id ~reply_to_message_id
+         Discord_rest_client.send_files ~clock ~token ~channel_id ~reply_to_message_id
            ?content:(if content = "" then None else Some content)
            ~nonce:(Discord_rest_client.fresh_nonce ()) ~files:(first, rest) ()
        | Some (Voice clip) ->
-         Discord_rest_client.send_voice_message ~token ~channel_id
+         Discord_rest_client.send_voice_message ~clock ~token ~channel_id
            ~reply_to_message_id ~clip ())
       |> outcome_of_send
 

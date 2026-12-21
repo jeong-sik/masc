@@ -1294,19 +1294,33 @@ let build_document_request ~token { destination; body } =
   message_request ~token ~channel_id:destination body
 ;;
 
-let post_prepared ?clock ?timeout_sec ~token ~request_kind document =
-  let url, headers, body = build_document_request ~token document in
-  request ?clock ?timeout_sec ~url ~headers ~body ~method_:`POST
-    ~request_id:(next_request_id request_kind) parse_response
+let document_timeout_sec ?timeout_sec document =
+  let seconds =
+    match timeout_sec, document.body with
+    | Some seconds, _ -> seconds
+    | None, Json _ -> Masc_http_client.default_request_timeout_sec
+    | None, Multipart _ -> Env_config_discord.upload_timeout_sec ()
+  in
+  if Float.is_finite seconds && seconds > 0. then Ok seconds
+  else Error (Request_refused "Discord request timeout must be finite and positive")
 ;;
 
-let post_document ?(on_post = ignore) ~authorize ?clock ~token document =
-  with_rate_limit_wait ~authorize ?clock (fun () ->
-    let clock = match document.body with Json _ -> clock | Multipart _ -> None in
-    on_post Connector_laws.Share_unknown;
-    let result = post_prepared ?clock ~token ~request_kind:"document" document in
-    on_post (post_status result);
-    result)
+let post_prepared ?(on_post = ignore) ~clock ?timeout_sec ~token ~request_kind document =
+  let open Result.Syntax in
+  let* timeout_sec = document_timeout_sec ?timeout_sec document in
+  let url, headers, body = build_document_request ~token document in
+  on_post Connector_laws.Share_unknown;
+  let result =
+    request ~clock ~timeout_sec ~url ~headers ~body ~method_:`POST
+      ~request_id:(next_request_id request_kind) parse_response
+  in
+  on_post (post_status result);
+  result
+;;
+
+let post_document ?on_post ~authorize ~clock ~token document =
+  with_rate_limit_wait ~authorize ~clock (fun () ->
+    post_prepared ?on_post ~clock ~token ~request_kind:"document" document)
 ;;
 
 let file_payload ~content ~reply_to_message_id ~allowed_user_mentions ~nonce
@@ -1342,19 +1356,18 @@ let prepare_files ~channel_id ?content ?reply_to_message_id ?(allowed_user_menti
   assemble destination ~payload files
 ;;
 
-let post_prepared_files ?clock ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
-    ~token document =
-  post_prepared ?clock ~timeout_sec ~token ~request_kind:"upload" document
+let post_prepared_files ~clock ?timeout_sec ~token document =
+  post_prepared ~clock ?timeout_sec ~token ~request_kind:"upload" document
 ;;
 
-let send_files ?clock ?timeout_sec
+let send_files ~clock ?timeout_sec
     ~token ~channel_id ?content ?reply_to_message_id
     ?allowed_user_mentions ?nonce ~files () =
   let open Result.Syntax in
   let* document = prepare_files ~channel_id ?content ?reply_to_message_id
     ?allowed_user_mentions ?nonce ~files ()
     |> Result.map_error (fun detail -> Request_refused detail) in
-  post_prepared_files ?clock ?timeout_sec ~token document
+  post_prepared_files ~clock ?timeout_sec ~token document
 
 (* ── Voice message ───────────────────────────────────────────────── *)
 
@@ -1441,10 +1454,9 @@ let prepare_voice_message ~channel_id ?reply_to_message_id clip =
   assemble destination ~payload [voice_clip_upload clip]
 ;;
 
-let send_voice_message ?clock
-    ?(timeout_sec = Masc_http_client.default_request_timeout_sec) ~token
+let send_voice_message ~clock ?timeout_sec ~token
     ~channel_id ?reply_to_message_id ~clip () =
   let open Result.Syntax in
   let* document = prepare_voice_message ~channel_id ?reply_to_message_id clip
     |> Result.map_error (fun detail -> Request_refused detail) in
-  post_prepared ?clock ~timeout_sec ~token ~request_kind:"voice" document
+  post_prepared ~clock ?timeout_sec ~token ~request_kind:"voice" document

@@ -244,6 +244,10 @@ See the [Keeper skill](../skills/discord-keeper/SKILL.md) for examples.
 
 During a reply MASC edits a preview, respecting Discord's
 [rate-limit signals](https://docs.discord.com/developers/topics/rate-limits).
+Slack and Discord read `transport.connector_preview_interval_sec` from
+`runtime.toml` at the start of a reply. This positive interval (shipped
+value `1.0` second) batches live previews. Final answers skip the local
+delay. A provider's requested wait takes precedence.
 Before each write, including a retry after a 429, MASC checks the active
 installation and channel binding. A specific thread binding takes precedence
 over its parent and the server. The delivery record distinguishes
@@ -286,6 +290,15 @@ Adding a filename to a previously stored blob cannot publish that later name.
 Discord voice messages and component documents keep their own naming rules.
 
 ### Discord file output
+
+Set `discord_files.upload_timeout_sec` in `runtime.toml` to a positive
+number of seconds (shipped value `10.0`). The deadline covers one multipart
+Create Message request, including its response. It applies to generated
+files, approved posts, interactive layouts with uploads, voice messages and
+operator replies. Discord may return a rate limit before the deadline.
+Only an explicit rate limit permits the existing bounded retry on eligible
+paths. After a transport timeout the delivery remains unconfirmed.
+Check Discord before trying again.
 
 For ordinary posts, `keeper_surface_post` accepts canonical attachment IDs
 such as the `attachment_id` returned by `keeper_generate_image`. MASC checks
@@ -664,6 +677,9 @@ interrupted execution goes back to the queue, the owner checks it again
 before admitting another turn. A stopped turn restores `active`.
 
 #### Streaming and final replies
+
+Slack uses the [same preview interval](#discord-messages-files-and-controls)
+as Discord. The upload deadline is independent of preview pacing.
 
 For a thread with a known recipient the adapter opens
 [`chat.startStream`](https://docs.slack.dev/reference/methods/chat.startStream/),

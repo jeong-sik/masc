@@ -7,6 +7,7 @@ import { activeWorkspaceId, authSession, resetAuthStateForTests } from '../core/
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../test-support/auth-session'
 import { App, cycleWorkspaceSubtab, focusCurrentSearchInput } from '../app'
 import { resetRouterForTests, currentRoute } from '../routes/router'
+import { useKeyboardListNav } from '../lib/use-keyboard-list-nav'
 import {
   closeCommandPalette,
   closeShortcutHelp,
@@ -16,8 +17,10 @@ import {
   openCommandPalette,
   openShortcutHelp,
   pendingApprovals,
+  pendingAsks,
   resetShellStateForTests,
   shortcutHelpOpen,
+  visibleInboxAsk,
 } from './shell-state'
 import { CommandPalette } from './command-palette'
 import { FastApprovalStrip } from './fast-approval-strip'
@@ -43,6 +46,8 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     })
     submitMock.mockClear()
     pendingApprovals.value = []
+    pendingAsks.value = []
+    visibleInboxAsk.value = null
     closeCommandPalette()
     closeShortcutHelp()
     mobileMoreOpen.value = false
@@ -52,6 +57,8 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     cleanup()
     resetAuthStateForTests()
     pendingApprovals.value = []
+    pendingAsks.value = []
+    visibleInboxAsk.value = null
     closeCommandPalette()
     closeShortcutHelp()
     mobileMoreOpen.value = false
@@ -518,5 +525,75 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     `)
     expect(focusCurrentSearchInput()).toBe(true)
     expect(document.activeElement).toBe(view.getByTestId('shortcut-search'))
+  })
+
+  it('keeps bare j and Korean ㅓ for list navigation when FastApprovalStrip has a pending Ask and jumps on Shift+J / Alt+J', async () => {
+    const ws = activeWorkspaceId.peek()
+    const askId = 'ask-shift-j'
+    resetRouterForTests('/lanes')
+    pendingAsks.value = [
+      {
+        askId,
+        keeper: 'writer',
+        prompt: 'Pick one option?',
+        questionCount: 1,
+        askedAt: 1_700_000_000,
+        workspaceId: ws,
+        pushedToOperator: null,
+        revision: 'r1',
+      },
+    ]
+
+    const items = ['alpha', 'beta', 'gamma'] as const
+    function ListWithStripHarness() {
+      const nav = useKeyboardListNav({ items, initialIndex: 0, listenOnWindow: true })
+      return html`
+        <div>
+          <input data-testid="list-composer" />
+          <${FastApprovalStrip} />
+          <ul ref=${nav.containerRef} role="listbox" aria-label="Items">
+            ${items.map((item, idx) => html`
+              <li key=${item} role="option" ...${nav.getItemProps(idx)}>${item}</li>
+            `)}
+          </ul>
+        </div>
+      `
+    }
+
+    const view = render(html`<${ListWithStripHarness} />`)
+    await act(async () => { await Promise.resolve() })
+    const options = view.getAllByRole('option')
+    expect(options[0]?.getAttribute('data-kbd-active')).toBe('true')
+    expect(view.container.querySelector('.ap-fast-strip--ask .ap-kbd')?.textContent).toBe('Shift+J')
+
+    // Bare j and Korean ㅓ move the list cursor down without jumping to /work/inbox.
+    fireEvent.keyDown(window, { key: 'j', code: 'KeyJ' })
+    expect(currentRoute.peek().path).toBe('/lanes')
+    expect(options[1]?.getAttribute('data-kbd-active')).toBe('true')
+
+    fireEvent.keyDown(window, { key: 'ㅓ', code: 'KeyJ' })
+    expect(currentRoute.peek().path).toBe('/lanes')
+    expect(options[2]?.getAttribute('data-kbd-active')).toBe('true')
+
+    // Shift+J and Korean Shift+ㅓ jump directly to the pending Ask in Inbox.
+    fireEvent.keyDown(window, { key: 'J', code: 'KeyJ', shiftKey: true })
+    expect(currentRoute.peek().path).toBe('/work/inbox/' + askId)
+    expect(currentRoute.peek().entityId).toBe(askId)
+
+    act(() => { resetRouterForTests('/lanes') })
+    fireEvent.keyDown(window, { key: 'ㅓ', code: 'KeyJ', shiftKey: true })
+    expect(currentRoute.peek().path).toBe('/work/inbox/' + askId)
+    expect(currentRoute.peek().entityId).toBe(askId)
+
+    // While typing in an input, Alt+Shift+J is ignored and Alt+J jumps to Inbox.
+    act(() => { resetRouterForTests('/lanes') })
+    const input = view.getByTestId('list-composer')
+    input.focus()
+    fireEvent.keyDown(input, { key: 'Ô', code: 'KeyJ', altKey: true, shiftKey: true })
+    expect(currentRoute.peek().path).toBe('/lanes')
+
+    fireEvent.keyDown(input, { key: '∆', code: 'KeyJ', altKey: true })
+    expect(currentRoute.peek().path).toBe('/work/inbox/' + askId)
+    expect(currentRoute.peek().entityId).toBe(askId)
   })
 })

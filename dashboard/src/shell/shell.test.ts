@@ -404,7 +404,9 @@ describe('Proposal A+ Shell components', () => {
     await act(async () => { pendingAsks.value = [ask] })
     expect(container.querySelector('.ap-fast-strip--ask')).toBeNull()
     await act(async () => { visibleInboxAsk.value = null })
-    fireEvent.keyDown(window, { key: 'j' })
+    fireEvent.keyDown(window, { key: 'j', code: 'KeyJ' })
+    expect(currentRoute.value.entityId).not.toBe(ask.askId)
+    fireEvent.keyDown(window, { key: 'J', code: 'KeyJ', shiftKey: true })
     expect(currentRoute.value.entityId).toBe(ask.askId)
   })
 
@@ -415,7 +417,7 @@ describe('Proposal A+ Shell components', () => {
       render(h(FastApprovalStrip, {}), { container })
     })
     navigate('/observability/pulse')
-    const shortcut = new KeyboardEvent('keydown', { key: 'j', cancelable: true })
+    const shortcut = new KeyboardEvent('keydown', { key: 'J', code: 'KeyJ', shiftKey: true, cancelable: true })
     await act(async () => {
       bumpSessionEpoch()
       pendingAsks.value = []

@@ -202,16 +202,6 @@ rule or test stanza carries is such a failure; it is not read as a stanza withou
 deps. If the preparation build itself fails, the run ends non-zero and every
 alias still runs inside its own budget. A misread can only move compile time
 into or out of the budget, because Dune still evaluates the action.
-To check this runner boundary without an OCaml build, run
-`python3 -m unittest discover -s scripts/ci/tests -p test_targeted_stanza_isolation.py -v`.
-The Test workflow runs it after checkout, before the toolchain is set up.
-Its shell-runner fixture substitutes the build command; it is not a product
-test result. Keep this focused CI self-check separate from product behavior
-suites. The pin step's
-and the dependency install step's choice between asking apt and not asking it
-is checked the same way: run
-`python3 -m unittest discover -s scripts/ci/tests -p test_install_ocaml_deps.py -v`;
-its stub `opam` and `sudo` record the commands and nothing is installed.
 
 Reading a run's own log needs a writable cache directory. `gh run view RUN --log`
 writes under `$HOME/.cache/gh`, so on a lane whose home is read-only it fails with

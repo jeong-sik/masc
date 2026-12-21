@@ -169,92 +169,14 @@ deadline="${MASC_TEST_SUITE_DEADLINE:-5400}"
 suite_total_deadline="${MASC_TEST_SUITE_TOTAL_DEADLINE:-$deadline}"
 tmp="${RUNNER_TEMP:-/tmp}"
 log="$tmp/test-suite.log"
-# Dune's own timing of every process (compile, link, test run). The log says
-# what failed; this says where the step's time went. The trace records dune's
-# whole environment, so only its summary is kept: the workflow uploads
-# $timing and the trace is removed as soon as it has been read.
-trace="$tmp/test-suite-trace.csexp"
-timing="$tmp/test-suite-timing.json"
-
-summarise_trace() {
-  if [ -s "$trace" ]; then
-    python3 "$repo_root/scripts/ci/dune-trace-summary.py" "$trace" --out "$timing" \
-      || echo "[test-suite] the dune trace could not be summarised; no timing is uploaded"
-  fi
-  rm -f "$trace"
-}
 tree_at_deadline="$tmp/test-suite-tree-at-deadline.txt"
 table_at_deadline="$tmp/test-suite-process-table-at-deadline.txt"
 running_at_deadline="$tmp/test-suite-running-at-deadline.txt"
 alcotest_outputs_at_deadline_file="$tmp/test-suite-alcotest-outputs-at-deadline.txt"
 sandbox_root="_build/.sandbox"
-
-# Run 39771196509 (2026-10-22) filled the runner root during the full suite:
-# 86G free after the pre-step cleanup, "No space left on device" at the
-# deadline, and nothing in the surviving log named the consumer. When free
-# space falls past a band edge, record what holds the bytes once per band, so
-# the next full run names its eater instead of guessing.
-# 50G is the early-warning rung: a long run can die of "the hosted runner lost
-# communication" before it ever reaches 30G, and then only this band's line has
-# been recorded. Each band costs two du passes, and only when it is crossed.
-disk_bands="50 30 20 10 5"
-disk_bands_seen=" "
-# Which slice the band lines belong to. A sharded run resets disk_bands_seen per
-# shard and names the shard in every band line: a band crossed in one shard is a
-# different observation from the same band crossed later, and without the reset
-# the first crossing hid every later one.
+# Which slice a deadline or removal line belongs to; a sharded run names
+# its shard.
 shard_tag="single"
-disk_evidence_log="$tmp/test-suite-disk-evidence.log"
-disk_usage() {
-  local budget="$1" depth="$2" rows="$3" result
-  # Walk from _build itself so hidden children (notably .sandbox) are included.
-  # awk consumes the entire sorted input; head could hide a SIGPIPE in pipefail.
-  timeout "$budget" du -xh --max-depth="$depth" "$repo_root/_build" \
-    | sort -rh | awk -v rows="$rows" 'NR <= rows'
-  result=$?
-  if [ "$result" -ne 0 ]; then
-    echo "[test-suite] disk usage depth ${depth} is incomplete (exit ${result}); the listing may be partial"
-  fi
-}
-disk_evidence() {
-  # An annotation line is collected by the runner as it streams, so it survives
-  # even when the job dies before the evidence file can be uploaded.
-  echo "::warning::disk band ${1}G crossed (${shard_tag}): $(df -BG --output=avail / | tail -1) available"
-  echo "[test-suite] free space fell below ${1}G in ${shard_tag}; what holds the bytes:"
-  df -h /
-  echo "[test-suite] largest _build entries (two levels: subtree then its biggest children):"
-  disk_usage 90 1 8
-  disk_usage 120 2 15
-  echo "[test-suite] largest files under _build/default/test (bytes, path), then the file count and byte total:"
-  # awk reads the whole sorted listing, so a closed pipe cannot hide behind pipefail.
-  timeout 120 find "$repo_root/_build/default/test" -type f -printf '%s %p\n' 2>/dev/null \
-    | sort -rn \
-    | awk 'NR <= 20 { print } { count++; total += $1 } END { print "[test-suite] files: " count + 0 ", bytes: " total + 0 }'
-  echo "[test-suite] runner temp:"
-  du -sh "$tmp" || echo "[test-suite] runner temp disk usage is incomplete"
-  ls -lh "$log" "$trace" 2>/dev/null || true
-  echo "[test-suite] /tmp:"
-  du -xsh /tmp || echo "[test-suite] /tmp disk usage is incomplete"
-  if command -v docker >/dev/null 2>&1; then
-    docker system df || echo "[test-suite] docker disk usage is incomplete"
-  fi
-}
-watch_disk() {
-  local avail_gb band
-  avail_gb=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
-  for band in $disk_bands; do
-    case " $disk_bands_seen " in
-      *" $band "*) ;;
-      *)
-        if [ "$avail_gb" -le "$band" ]; then
-          disk_bands_seen="$disk_bands_seen$band "
-          disk_evidence "$band"
-        fi
-        ;;
-    esac
-  done
-}
-
 
 # Dune is supervised here rather than under timeout(1) so that the deadline
 # can list the suites still alive before anything is killed. The log cannot
@@ -270,14 +192,6 @@ run_suite_under_deadline() {
   # Empty until this call starts dune: a shard the run-wide budget skips never
   # sets it, and run_targets must not time that shard from the previous one.
   started=""
-  # Same-runner baseline for the "after the suite" lines below: read before dune
-  # starts, held until the seam check has run so it is not mistaken for a
-  # previous invocation's bytes in the evidence log.
-  local before_suite
-  before_suite="$(
-    df -h / | sed 's/^/[test-suite] disk before the suite: /'
-    timeout 90 du -xsh "$repo_root/_build" 2>&1 | sed 's/^/[test-suite] _build before the suite: /' || true
-  )"
   # A sharded run calls this once per shard and each call would restart the
   # clock; cap this call at what is left of the run-wide budget so the run's
   # total stays bounded and the deadline diagnostics below describe the run,
@@ -296,45 +210,17 @@ run_suite_under_deadline() {
       deadline="$total_left"
     fi
   fi
-  # The deadline below and the "finished in" line after the call measure the
-  # suite, not this baseline: take the start time after the baseline read.
   started=$(date +%s)
   # $alias_target holds one target, or a shard's targets separated by spaces.
   # Dune parses the whole workspace before it builds anything, so one process per
   # shard keeps that cost to one per shard; a process per suite multiplied it by
   # 1843 (a sharded run measured about three minutes per invocation here).
-  opam exec -- dune build --root . --trace-file "$trace" $alias_target >> "$log" 2>&1 &
+  opam exec -- dune build --root . $alias_target >> "$log" 2>&1 &
   local dune_pid=$!
-  local exited disk_watcher_pid disk_watcher_exited
-  local disk_watcher_stopped=false
-  local disk_watcher_tree="$tmp/test-suite-disk-watcher-tree.txt"
-  local now
+  local exited now
   rc=""
   : > "$running_at_deadline"
   : > "$alcotest_outputs_at_deadline_file"
-  # Disk traversal can take minutes. Keep its band state and all diagnostics
-  # in one child so it cannot delay the deadline supervisor or suite verdict.
-  # Band evidence streams to the job log while it is collected, and a copy
-  # stays in the file for the upload step. Run 44801868642 ended as "the
-  # hosted runner lost communication" and run 44814053702 as "No space left
-  # on device", both after the Test step had started: neither reached the
-  # read that used to happen after the wait, so a file-only copy loses
-  # exactly the observation the next run needs to name its eater.
-  # The watcher appends, so a job that runs this wrapper twice would pair two
-  # runs' bands without a seam. Mark the seam so a reader cannot mistake the
-  # second run's first band for the first run's later observation.
-  if [ -s "$disk_evidence_log" ]; then
-    echo "[test-suite] --- another invocation of this wrapper appends below ($(date -u +%FT%TZ)); the lines above came from the run before it ---" >> "$disk_evidence_log"
-  fi
-  printf '%s\n' "$before_suite" | tee -a "$disk_evidence_log"
-  (
-    exec > >(tee -a "$disk_evidence_log") 2>&1
-    while kill -0 "$dune_pid" 2>/dev/null; do
-      watch_disk
-      sleep 5
-    done
-  ) &
-  disk_watcher_pid=$!
   while kill -0 "$dune_pid" 2>/dev/null; do
     now=$(date +%s)
     if [ $(( now - started )) -ge "$deadline" ]; then
@@ -352,19 +238,6 @@ run_suite_under_deadline() {
   done
   wait "$dune_pid"
   exited=$?
-  if kill -0 "$disk_watcher_pid" 2>/dev/null; then
-    process_table | process_tree_of "$disk_watcher_pid" > "$disk_watcher_tree"
-    echo "[test-suite] disk watcher stopped with the suite; unfinished observations may be partial" >> "$disk_evidence_log"
-    terminate_rows "$disk_watcher_tree" 0
-    disk_watcher_stopped=true
-  fi
-  wait "$disk_watcher_pid" 2>/dev/null
-  disk_watcher_exited=$?
-  # The watcher already streamed these lines through tee; re-reading the file
-  # would print them twice.
-  if [ "$disk_watcher_stopped" = false ] && [ "$disk_watcher_exited" -ne 0 ]; then
-    echo "[test-suite] disk watcher failed (exit ${disk_watcher_exited}); disk observations may be incomplete"
-  fi
   [ -n "$rc" ] || rc="$exited"
 }
 
@@ -651,7 +524,6 @@ run_targets() {
 
 shard_count="${SUITE_SHARD_COUNT:-1}"
 shard_index="${SUITE_SHARD_INDEX:-}"
-shard_traces=""
 all_aliases=""
 overall_rc=0
 # One line per shard this invocation ran, printed again at the end: in run
@@ -686,8 +558,7 @@ if [ "$shard_count" -gt 1 ]; then
   if [ "$alias_total" -lt "$shard_count" ]; then
     echo "[test-suite] WARN - ${alias_total} target(s) over ${shard_count} shards; empty shards are skipped"
   fi
-  # Each shard writes its own trace. Its dune output goes into the uploaded log
-  # right after its `===== shard K/N (S target(s)) =====` line (run_targets),
+  # Each shard's dune output goes into the uploaded log right after its `===== shard K/N (S target(s)) =====` line (run_targets),
   # so the log reads in shard order and a failure in shard 2 is still readable
   # after shard 7 ran.
   : > "$log"
@@ -704,11 +575,6 @@ if [ "$shard_count" -gt 1 ]; then
     shard_size="$(printf '%s\n' "$targets" | grep -c . || true)"
     echo "[test-suite] shard ${idx}/${shard_count}: ${shard_size} target(s)"
     shard_tag="shard ${idx}/${shard_count}"
-    # Each shard starts its band state over: the previous shard's crossings were
-    # observed before that shard's executables were removed.
-    disk_bands_seen=" "
-    trace="$tmp/test-suite-trace.shard-${idx}.csexp"
-    shard_traces="$shard_traces $trace"
     if [ "$shard_size" -eq 0 ]; then
       continue
     fi
@@ -718,24 +584,11 @@ if [ "$shard_count" -gt 1 ]; then
     shard_target_words="$(printf '%s\n' "$targets" | tr '\n' ' ' | sed 's/ *$//')"
     run_targets "$shard_target_words" "shard ${idx}/${shard_count} (${shard_size} target(s))"
     # Drop this slice's executables before the next slice links its own: the
-    # disk evidence of the band is already streamed, and the run's log and
-    # trace stay in place. Libraries, module objects and the executables a dune
-    # file names stay, because a later shard's dune still counts them as built.
+    # run's log stays in place. Libraries, module objects and the executables a
+    # dune file names stay, because a later shard's dune still counts them as
+    # built.
     remove_shard_executables
   done
-  # One timing summary for the whole sharded run: the summary parser reads a
-  # stream of records, so the shard traces are concatenated in shard order.
-  # The combined file has its own name: the last shard's trace path is still in
-  # `$trace` here, and reading a file into itself would truncate it.
-  combined_trace="$tmp/test-suite-trace.combined.csexp"
-  : > "$combined_trace"
-  for shard_trace in $shard_traces; do
-    if [ -s "$shard_trace" ]; then
-      cat "$shard_trace" >> "$combined_trace"
-    fi
-  done
-  rm -f "$tmp"/test-suite-trace.shard-*.csexp
-  trace="$combined_trace"
 else
   : > "$log"
   run_targets "$alias_target" "$alias_target"
@@ -746,10 +599,6 @@ if [ -n "$shard_results" ]; then
   echo "[test-suite] shards this invocation ran (exit, time from dune start):"
   printf '%s' "$shard_results" | sed 's/^/  - /'
 fi
-df -h / | sed 's/^/[test-suite] disk after the suite: /' | tee -a "$disk_evidence_log"
-timeout 120 du -xsh "$repo_root/_build" 2>&1 | sed 's/^/[test-suite] _build after the suite: /' | tee -a "$disk_evidence_log" ||
-  echo "[test-suite] _build after the suite: du did not finish inside 120s; the size is unknown, not zero" | tee -a "$disk_evidence_log"
-summarise_trace
 
 if [ "$rc" = 124 ]; then
   # Each shard already reported whether it started and what it observed.

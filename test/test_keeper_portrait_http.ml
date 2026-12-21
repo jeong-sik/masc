@@ -1282,18 +1282,6 @@ beanie = %d
      | Error error -> fail ("unowned item refused for another reason: " ^ Candle_equipment.error_to_string error)
      | Ok _ -> fail "equipped without purchase");
     check string "refusal did not mutate ledger" initial (ledger_bytes ());
-    let read_roster () =
-      Keeper_tool_surface.For_testing.reset_keeper_list_cache ();
-      let observer =
-        Keeper_dispatch_ref.Turn_caller.of_running_turn
-          (require_ok Fun.id
-             (Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "observer" ])))
-      in
-      match !Keeper_dispatch_ref.dispatch ~config ~caller:observer
-        ~publication_recovery_provider:Masc_test_deps.non_runtime_publication_recovery_provider
-        ~name:"masc_keeper_list" ~args:(`Assoc ["detailed", `Bool true]) () with
-      | Some result -> Yojson.Safe.from_string (Tool_result.message result)
-      | None -> fail "public Keeper roster not registered" in
     check int "expected equipment does not authorize an unowned outfit" 409
       (get ~router ~headers:reader (bound_path ~size:"96" expected keeper)).status;
     check string "bound refusal does not equip or append" initial (ledger_bytes ());
@@ -1301,7 +1289,6 @@ beanie = %d
     check int "starting portrait" 200 before.status;
     let before96 = get ~router ~headers:reader (path ~size:"96" keeper) in
     check int "starting 96px portrait" 200 before96.status;
-    let before_roster = read_roster () in
     let credited = get ~router ~headers:operator (item_path keeper) in
     let credited_json = Yojson.Safe.from_string credited.body in
     check (option string) "ready HTTP account is bound to its authoritative Candle revision"
@@ -1476,41 +1463,7 @@ beanie = %d
           && member "health" before = member "health" row
           && member "keepalive_running" before = member "keepalive_running" row)
      | _ -> fail "currency failure hid the healthy Keeper");
-    check string "portrait read does not truncate damaged ledger" corrupt (ledger_bytes ());
-    (match Sys.getenv_opt "RUNNER_TEMP" with
-     | None -> ()
-     | Some root ->
-       (* Only CI artifact export may write under the runner home. The
-          workspace and all product mutations retain the isolation guard. *)
-       Masc_test_deps.with_process_env "MASC_TEST_ALLOW_HOME_BASE_PATH" (Some "1")
-       @@ fun () ->
-       let evidence = Filename.concat root "candle-equipped-portrait" in
-       Fs_compat.mkdir_p evidence;
-       Fs_compat.save_file (Filename.concat evidence "before.png") before.body;
-       Fs_compat.save_file (Filename.concat evidence "equipped.png") after.body;
-       (* Export the face-framed icon renderer alongside the full portrait so
-          evidence consumers can compare like with like. *)
-       let icon equipment =
-         let image = Keeper_portrait_draw.render_icon ~style:(Keeper_portrait_style.of_name keeper)
-             (Keeper_portrait_look.body_of_name keeper) equipment
-             (Option.get (Keeper_portrait_draw.size_of_int 80)) in
-         require_ok Fun.id
-           (Rgb_png.encode_rgba ~width:image.Keeper_portrait_draw.edge
-              ~height:image.Keeper_portrait_draw.edge
-              ~rgba:image.Keeper_portrait_draw.rgba) in
-       Fs_compat.save_file (Filename.concat evidence "before-icon.png") (icon starting);
-       Fs_compat.save_file (Filename.concat evidence "equipped-icon.png") (icon expected);
-       Fs_compat.save_file (Filename.concat evidence "before-roster.json")
-         (Yojson.Safe.pretty_to_string before_roster);
-       Fs_compat.save_file (Filename.concat evidence "equipped-roster.json")
-         (Yojson.Safe.pretty_to_string roster);
-       Fs_compat.save_file (Filename.concat evidence "manifest.json")
-         (Yojson.Safe.pretty_to_string (`Assoc ["keeper",`String keeper;"pixel_size",`Int 160;
-           "before",Keeper_portrait_equipment.to_json starting;
-           "equipped",Keeper_portrait_equipment.to_json expected;
-           "before_etag",`String (header before "etag");"equipped_etag",`String (header after "etag");
-           "build",Build_identity.to_yojson (Build_identity.current ());
-           "scope",`String "real HTTP router fixture after purchase and equip; not live deployment"]))) )
+    check string "portrait read does not truncate damaged ledger" corrupt (ledger_bytes ())
 
 let () =
   run "Keeper portrait HTTP"

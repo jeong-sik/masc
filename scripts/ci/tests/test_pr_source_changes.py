@@ -67,7 +67,7 @@ class RocqInputs(unittest.TestCase):
             "lib/laws.ml",
             "lib/turn_reader/turn_reader_laws.ml.bak",
             "test/test_turn_reader_laws.ml",
-            "scripts/ci/tests/test_shard_deadline.py",
+            "scripts/ci/tests/test_run_tests_without_skips.py",
             "scripts/ci/tests/test_rocq_report.txt",
             "docs/guides/ROCQ-VERIFICATION.md",
             "changelog.d/60490.md",

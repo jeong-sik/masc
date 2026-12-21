@@ -4,8 +4,9 @@
 
 Parses Dune S-expressions directly (following `(include ...)` directives,
 independent of `alias_prebuild_deps.py` so stubbing the prebuild reader never
-affects suite discovery or resolution) so shard enumeration and explicit
-`TARGET_SUITES` resolution agree with Dune's actual declarations:
+affects suite discovery or resolution) so `TARGET_SUITES` resolution and the
+pull-request suite selection (`pr_targeted_suites.py`) agree with Dune's actual
+declarations:
   - Only `(test (name X))` and `(tests (names ...))` stanzas are enumerated for
     OCaml suites — helper `.ml` modules (like `test_operator_control_support.ml`
     or `test_exact_output_catalog_precedence_fixture.ml`) are never emitted.
@@ -14,11 +15,11 @@ affects suite discovery or resolution) so shard enumeration and explicit
     `tools/rtev_trace/<name>`) instead of stripping `<dir>/` or emitting bare
     directory names.
   - Only `runtest-<name>` rules referenced by `(alias (name runtest) (deps ...))`
-    bundles in `test/dune` (and its includes) are enumerated for shard runs,
-    excluding unbundled opt-in/benchmark rules and non-suite helper `.py` files.
+    bundles in `test/dune` (and its includes) are enumerated, excluding
+    unbundled opt-in/benchmark rules and non-suite helper `.py` files.
   - `(enabled_if ...)` predicates using `%{system}` are evaluated against the
-    host platform so shard runs do not pass disabled targets (e.g. macOS-only
-    or Linux-only tests) to `dune build`.
+    given platform so a disabled target (e.g. a macOS-only or Linux-only test)
+    is never selected.
 """
 
 from __future__ import annotations
@@ -208,23 +209,6 @@ def stanza_targets(form: list[Sexp], suite_dir: str) -> list[str]:
     return list(dict.fromkeys(targets))
 
 
-def host_dune_system() -> str:
-    """Return Dune's `%{system}` value for the active host platform."""
-    if sys.platform.startswith("linux"):
-        return "linux"
-    if sys.platform == "darwin":
-        return "macosx"
-    if sys.platform in ("win32", "cygwin"):
-        return "win32"
-    if sys.platform.startswith("freebsd"):
-        return "freebsd"
-    if sys.platform.startswith("openbsd"):
-        return "openbsd"
-    if sys.platform.startswith("netbsd"):
-        return "netbsd"
-    return sys.platform
-
-
 def _expand_dune_atom(atom: str, *, system: str) -> str | None:
     expanded = atom.replace("%{system}", system)
     if "%{" in expanded:
@@ -402,15 +386,6 @@ def enumerate_suite_sources(
     return dict(sorted(suites.items()))
 
 
-def enumerate_suites(
-    repo_root: pathlib.Path,
-    *,
-    system: str,
-) -> list[str]:
-    """Enumerate all runnable suites in deterministic sorted order."""
-    return list(enumerate_suite_sources(repo_root, system=system))
-
-
 def declared_test_names_in_dir(repo_root: pathlib.Path, rel_dir: str) -> set[str]:
     """Return every OCaml test name declared by `(test)`/`(tests)` in `rel_dir/dune`."""
     dune_file = repo_root / rel_dir / "dune"
@@ -521,10 +496,6 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_enum = sub.add_parser("enumerate", help="list all runnable @runtest suites")
-    p_enum.add_argument("--repo-root", default=".", help="repository checkout root")
-    p_enum.add_argument("--system", default=None, help="override Dune %%{system} value")
-
     p_aliases = sub.add_parser("list-runtest-aliases", help="list test/ runtest-* rule suffixes")
     p_aliases.add_argument("--repo-root", default=".", help="repository checkout root")
 
@@ -549,12 +520,6 @@ def main(argv: list[str] | None = None) -> int:
     repo_root = pathlib.Path(args.repo_root).resolve()
 
     try:
-        if args.cmd == "enumerate":
-            system: str = args.system if args.system else host_dune_system()
-            for suite in enumerate_suites(repo_root, system=system):
-                print(suite)
-            return 0
-
         if args.cmd == "list-runtest-aliases":
             for alias in declared_runtest_aliases(repo_root):
                 print(alias)

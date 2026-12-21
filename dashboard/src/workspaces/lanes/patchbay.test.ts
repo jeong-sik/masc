@@ -10123,6 +10123,29 @@ describe('the first Keeper of an empty workspace', () => {
     expect(container.querySelector('[data-testid="pb-keeper-blank"]')).not.toBeNull()
   })
 
+  it('leaves the rack as it was when Escape closes the dialog', async () => {
+    await mount(emptyWorkspace(), true)
+    const root = container.querySelector<HTMLElement>('[data-testid="patchbay-rack-root"]')!
+    await act(async () => { fireEvent.click(container.querySelector<HTMLElement>('[data-testid="pb-fullscreen-toggle"]')!) })
+    expect(root.getAttribute('data-fullscreen')).toBe('true')
+
+    await act(async () => { fireEvent.click(container.querySelector<HTMLElement>('[data-testid="pb-keeper-blank-create"]')!) })
+    await waitFor(() => expect(dialog()).not.toBeNull())
+    await act(async () => { fireEvent.keyDown(dialog()!.querySelector('input')!, { key: 'Escape' }) })
+    expect(dialog()).toBeNull()
+    // The rack's own Escape (leave fullscreen) did not run for the dialog's key.
+    expect(root.getAttribute('data-fullscreen')).toBe('true')
+  })
+
+  it('closes the dialog when the operator can no longer administer the workspace', async () => {
+    await mount(emptyWorkspace(), true)
+    await act(async () => { fireEvent.click(container.querySelector<HTMLElement>('[data-testid="pb-keeper-blank-create"]')!) })
+    await waitFor(() => expect(dialog()).not.toBeNull())
+    await mount(emptyWorkspace(), false)
+    expect(dialog()).toBeNull()
+    expect(container.querySelector('[data-testid="pb-keeper-blank"]')).toBeNull()
+  })
+
   it('offers no place to someone who cannot administer the workspace', async () => {
     await mount(emptyWorkspace(), false)
     expect(container.querySelector('[data-testid="pb-keeper-blank"]')).toBeNull()

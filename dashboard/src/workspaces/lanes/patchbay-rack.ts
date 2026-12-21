@@ -870,6 +870,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // The id of the patch whose new-walk form is open. Opening a stored patch, going back to 보기 and Esc close it.
   const [walkFormFor, setWalkFormFor] = useState<string | null>(null)
   const [keeperCreateOpen, setKeeperCreateOpen] = useState(false)
+  // A created Keeper replaces the slot whose button had the focus, once the rack reads it.
+  const [focusKeepersCard, setFocusKeepersCard] = useState(false)
+  const keepersTitleRef = useRef<HTMLHeadingElement>(null)
   const walkFormOpen = draft !== null && walkFormFor === draft.id
   // The walk laws the last save was refused for, with the draft that was sent. They are about that draft
   // only: once it is edited or another patch is opened, no strip shows them.
@@ -1071,7 +1074,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
     || hasNewPatchInput(newPatchForm)
     || (props.isAdmin && newGroup !== null && hasGroupInput(newGroup))
   useEffect(() => {
-    if (!props.isAdmin) setGroupForm(null)
+    if (props.isAdmin) return
+    setGroupForm(null)
+    setKeeperCreateOpen(false)
   }, [props.isAdmin])
   const keepFormBeforeMove = () => {
     if (!hasFormInput) return false
@@ -1484,7 +1489,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       // A key something nearer the reader already handled, such as the module card's Esc, is not the rack's.
-      if (!isDismissEscape(event) || openPopover !== null) return
+      // The Keeper create dialog closes on its own Escape, so the rack keeps its state while it is open.
+      if (!isDismissEscape(event) || openPopover !== null || keeperCreateOpen) return
       if (presetSheetOpen) {
         // Keep Escape in this layer while the save is pending, including
         // the browser's default cancel action on a held key.
@@ -1530,6 +1536,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     return () => window.removeEventListener('keydown', onKey)
   }, [
     openPopover,
+    keeperCreateOpen,
     practice,
     presetSheetOpen,
     closePresetSheet,
@@ -3519,7 +3526,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // With no Keeper anywhere the rack reads one (a declaration, a group, a cable, the roster), the 개인 Keeper card
   // is not drawn, and the shelf offers a place to make the first one. A snapshot not read yet names no Keeper, so
   // the place waits for it. Making a Keeper writes the workspace's configuration: an operator who administers it.
-  const firstKeeperSlot = props.isAdmin && !viewing && !handoffOnly
+  const firstKeeperSlot = props.isAdmin && !viewing
     && (category === 'all' || category === 'groups')
     && snapshot !== null && !loading && directKeepers.length === 0
   const unusedCard = (keys: readonly string[]) => (unusedOnShelf(rackMode, shelfScope, keys) ? 'true' : 'false')
@@ -3529,6 +3536,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const renderKeepers =
     !handoffOnly && (category === 'all' || category === 'groups')
     && shelfKeepers.length > 0
+  useEffect(() => {
+    if (!focusKeepersCard || !renderKeepers) return
+    keepersTitleRef.current?.focus()
+    setFocusKeepersCard(false)
+  }, [focusKeepersCard, renderKeepers])
   // A card stays open only while its chip is drawn: a member's while the shelves draw its group's card, a Keeper's
   // in no group while the 개인 Keeper card draws it on the shelves. When a refresh, a preview, a hidden module, the
   // category or the view drops the chip, the key is cleared here, so the card does not come back unseen and Esc
@@ -4763,7 +4775,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
               </button>
             `}
           </div>
-          <h2 className="pb-strip-title">${KEEPERS_CARD_TITLE}</h2>
+          <h2 ref=${keepersTitleRef} className="pb-strip-title" tabIndex=${-1}>${KEEPERS_CARD_TITLE}</h2>
           <p className="pb-strip-sub">${viewing ? `이 패치가 부르는 ${directKeepers.filter((k) => k.wired).length}명` : `${directKeepers.length}명 등록`}</p>
           ${wiredShelfKeepers.length > 0 && html`
             <div className="pb-member-list" aria-label="이 패치가 부르는 개인 Keeper">
@@ -6743,7 +6755,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
         <${Suspense} fallback=${null}>
           <${LazyCreateKeeperModal}
             onClose=${() => setKeeperCreateOpen(false)}
-            onCreated=${() => setKeeperCreateOpen(false)}
+            onCreated=${() => {
+              setKeeperCreateOpen(false)
+              setFocusKeepersCard(true)
+            }}
           />
         <//>
       `}

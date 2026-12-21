@@ -3034,8 +3034,10 @@ let process_single_turn ~batch_binding ~user_row_origin ~submission
    still-Running row cannot hide a terminal checkpoint-admission failure. *)
 let operation_execution_of_outcome_with_ref ~failure_outcome_ref ~failure_issue
     ~operation_state ~pending_continuation ~outcome ~delivery =
-  let failed ?outcome_ref ?issue kind detail =
-    Keeper_owner.Operation_failed { kind; detail; issue; outcome_ref } in
+  (* A state read can itself fail after the turn published its terminal.
+     Keep that publication alongside whichever failure the Owner accepts. *)
+  let failed ?outcome_ref kind detail =
+    Keeper_owner.Operation_failed { kind; detail; issue = failure_issue; outcome_ref } in
   match operation_state () with
   | Error detail -> failed Keeper_chat_operation.Store_unavailable detail
   | Ok Keeper_chat_operation.Queued ->
@@ -3047,7 +3049,7 @@ let operation_execution_of_outcome_with_ref ~failure_outcome_ref ~failure_issue
   | Ok (Keeper_chat_operation.Running _) ->
     (match outcome with
      | Some (Failed { kind; detail }) ->
-       failed ?outcome_ref:failure_outcome_ref ?issue:failure_issue (chat_operation_failure_kind_of_queued kind)
+       failed ?outcome_ref:failure_outcome_ref (chat_operation_failure_kind_of_queued kind)
          (queued_turn_failure_kind_to_string kind ^ ": " ^ detail)
      | None -> failed ?outcome_ref:failure_outcome_ref Keeper_chat_operation.Turn_invariant
          "Owner operation returned no terminal turn outcome"

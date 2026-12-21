@@ -664,7 +664,14 @@ let test_request_aliases () =
   let history _ ~now ~days =
     incr history_reads;
     if !history_reads = 1 then
-      Ok (`Assoc ["generated_at", `Float now; "days", `Int days; "points", `List []])
+      Ok
+        { Runtime_provider_usage_history_projection.days
+        ; generated_at = now
+        ; sampling = "latest_provider_report_per_utc_day"
+        ; unreadable_reports = 0
+        ; reported_no_windows = []
+        ; points = []
+        }
     else Error "store unavailable"
   in
   Graphql_runtime_tools_usage.For_testing.with_published_tools_reader (Some tools) @@ fun () ->

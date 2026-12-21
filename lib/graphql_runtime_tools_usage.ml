@@ -23,17 +23,6 @@ let opt_bool key json =
   | Some (`Bool b) -> Some b
   | Some _ | None -> None
 
-let opt_int key json =
-  match member key json with
-  | Some (`Int n) -> Some n
-  | Some _ | None -> None
-
-let opt_finite_float key json =
-  match member key json with
-  | Some (`Float f) when Float.is_finite f -> Some f
-  | Some (`Int n) -> Some (float_of_int n)
-  | Some _ | None -> None
-
 let opt_list key json =
   match member key json with
   | Some (`List xs) -> xs
@@ -60,7 +49,10 @@ let install_published_tools_reader reader =
   Atomic.set published_tools_reader (Some reader)
 
 let provider_usage_history_reader :
-    (Workspace.config -> now:float -> days:int -> (Yojson.Safe.t, string) result)
+    (Workspace.config ->
+    now:float ->
+    days:int ->
+    (Runtime_provider_usage_history_projection.response, string) result)
     option
     Atomic.t =
   Atomic.make None
@@ -472,36 +464,16 @@ let validate_history_days = function
   | Some ((1 | 7 | 14) as d) -> Ok d
   | Some _ -> Error (Gql_field_error.Failed "days must be 1, 7, or 14")
 
-let decode_history_point json =
-  let* hp_scope_id =
-    match opt_nonblank_string "scope_id" json with
-    | Some s -> Ok s
-    | None -> Error "missing scope_id"
-  in
-  let* hp_source =
-    match opt_nonblank_string "source" json with
-    | Some s -> Ok s
-    | None -> Error "missing source"
-  in
-  let* hp_kind =
-    match opt_nonblank_string "kind" json with
-    | Some s -> Ok s
-    | None -> Error "missing kind"
-  in
-  let* hp_observed_at =
-    match opt_finite_float "observed_at" json with
-    | Some f -> Ok f
-    | None -> Error "missing observed_at"
-  in
-  let hp_limit_id = opt_nonblank_string "limit_id" json in
-  let hp_resets_at = opt_finite_float "resets_at" json in
+let history_point_of_projection
+    (point : Runtime_provider_usage_history_projection.display_point) :
+    history_point_view option =
   let base unit =
-    { hp_scope_id
-    ; hp_source
-    ; hp_kind
-    ; hp_limit_id
-    ; hp_observed_at
-    ; hp_resets_at
+    { hp_scope_id = point.scope_id
+    ; hp_source = point.source
+    ; hp_kind = Runtime_provider_usage_history_projection.kind_to_wire point.kind
+    ; hp_limit_id = point.limit_id
+    ; hp_observed_at = point.observed_at
+    ; hp_resets_at = Option.map float_of_int point.resets_at
     ; hp_unit = unit
     ; hp_value = None
     ; hp_limit = None
@@ -511,104 +483,39 @@ let decode_history_point json =
     ; hp_in_use = None
     }
   in
-  match opt_string "unit" json with
-  | Some "fraction" ->
-      let* value =
-        match opt_finite_float "value" json with
-        | Some v -> Ok v
-        | None -> Error "missing fraction value"
-      in
-      Ok { (base Puu_fraction) with hp_value = Some value }
-  | Some "percent" ->
-      let* value =
-        match opt_finite_float "value" json with
-        | Some v -> Ok v
-        | None -> Error "missing percent value"
-      in
-      Ok { (base Puu_percent) with hp_value = Some value }
-  | Some "usd" ->
-      let* value =
-        match opt_finite_float "value" json with
-        | Some v -> Ok v
-        | None -> Error "missing usd value"
-      in
-      let hp_limit = opt_finite_float "limit" json in
-      Ok { (base Puu_usd) with hp_value = Some value; hp_limit }
-  | Some "credit_balance" ->
-      let* currency =
-        match opt_nonblank_string "currency" json with
-        | Some c -> Ok c
-        | None -> Error "missing credit_balance currency"
-      in
-      let* remaining =
-        match opt_finite_float "remaining" json with
-        | Some r -> Ok r
-        | None -> Error "missing credit_balance remaining"
-      in
-      let hp_total = opt_finite_float "total" json in
-      Ok
+  match point.utilization with
+  | Usage.Fraction value -> Some { (base Puu_fraction) with hp_value = Some value }
+  | Usage.Percent value ->
+      Some { (base Puu_percent) with hp_value = Some (float_of_int value) }
+  | Usage.Usd { used; limit } ->
+      Some { (base Puu_usd) with hp_value = Some used; hp_limit = limit }
+  | Usage.Credit_balance { currency; total; remaining } ->
+      Some
         { (base Puu_credit_balance) with
           hp_currency = Some currency
-        ; hp_total
+        ; hp_total = total
         ; hp_remaining = Some remaining
         }
-  | Some "credit_unlimited" -> Ok (base Puu_credit_unlimited)
-  | Some "credit_overage" ->
-      let* in_use =
-        match opt_bool "in_use" json with
-        | Some b -> Ok b
-        | None -> Error "missing credit_overage in_use"
-      in
-      Ok { (base Puu_credit_overage) with hp_in_use = Some in_use }
-  | Some other -> Error ("unsupported unit: " ^ other)
-  | None -> Error "missing unit"
+  | Usage.Credit_unlimited -> Some (base Puu_credit_unlimited)
+  | Usage.Credit_overage { in_use } ->
+      Some { (base Puu_credit_overage) with hp_in_use = Some in_use }
+  | Usage.Credit_retracted -> None
 
-let decode_provider_usage_history_json ~days json =
-  match opt_string "state" json with
-  | Some "unavailable" ->
-      let reason =
-        Option.value ~default:"provider usage history store unavailable"
-          (opt_nonblank_string "reason" json)
-      in
-      History_unavailable reason
-  | Some other ->
-      History_unavailable ("unexpected provider usage history state: " ^ other)
-  | None ->
-      let puh_days = Option.value ~default:days (opt_int "days" json) in
-      let puh_generated_at =
-        Option.value ~default:(Time_compat.now ())
-          (opt_finite_float "generated_at" json)
-      in
-      let puh_sampling =
-        Option.value ~default:"latest_provider_report_per_utc_day"
-          (opt_nonblank_string "sampling" json)
-      in
-      let puh_unreadable_reports =
-        max 0 (Option.value ~default:0 (opt_int "unreadable_reports" json))
-      in
-      let puh_reported_no_windows =
-        opt_list "reported_no_windows" json
-        |> List.filter_map (fun row ->
-               match
-                 opt_nonblank_string "scope_id" row,
-                 opt_finite_float "observed_at" row
-               with
-               | Some rnw_scope_id, Some rnw_observed_at ->
-                   Some { rnw_scope_id; rnw_observed_at }
-               | _ -> None)
-      in
-      let puh_points =
-        opt_list "points" json
-        |> List.filter_map (fun row -> Result.to_option (decode_history_point row))
-      in
-      History_ready
-        { puh_days
-        ; puh_generated_at
-        ; puh_sampling
-        ; puh_unreadable_reports
-        ; puh_reported_no_windows
-        ; puh_points
-        }
+let history_result_of_projection
+    (resp : Runtime_provider_usage_history_projection.response) :
+    provider_usage_history_result =
+  History_ready
+    { puh_days = resp.days
+    ; puh_generated_at = resp.generated_at
+    ; puh_sampling = resp.sampling
+    ; puh_unreadable_reports = max 0 resp.unreadable_reports
+    ; puh_reported_no_windows =
+        List.map
+          (fun (row : Runtime_provider_usage_history_projection.reported_no_windows) ->
+            { rnw_scope_id = row.scope_id; rnw_observed_at = row.observed_at })
+          resp.reported_no_windows
+    ; puh_points = List.filter_map history_point_of_projection resp.points
+    }
 
 (* Use the same row decoder, source/day replacement and display order as the
    server. Only its file cache and diagnostics depend on the server. *)
@@ -670,8 +577,8 @@ module Standalone_history = struct
               ~f:(fun acc (day : Kept.day) file ->
                 if day.starts_at >= since_at then Projection.absorb acc file else acc)
           in
-          Projection.response_json ~days proj
-          |> decode_provider_usage_history_json ~days
+          Projection.project_response ~days proj
+          |> history_result_of_projection
 end
 
 let read_provider_usage_history ~config ~now ~days =
@@ -680,7 +587,7 @@ let read_provider_usage_history ~config ~now ~days =
       match Atomic.get provider_usage_history_reader with
       | Some reader -> (
           match reader config ~now ~days with
-          | Ok json -> decode_provider_usage_history_json ~days json
+          | Ok resp -> history_result_of_projection resp
           | Error reason -> History_unavailable reason)
       | None -> Standalone_history.read ~config ~now ~days)
 

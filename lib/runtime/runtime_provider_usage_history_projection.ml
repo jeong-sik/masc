@@ -4,12 +4,14 @@ open Result.Syntax
 
 let provider_kind_prefix = "provider:"
 
-let kind_json = function
-  | Usage.Five_hour -> `String "five_hour"
-  | Usage.Seven_day -> `String "seven_day"
+let kind_to_wire = function
+  | Usage.Five_hour -> "five_hour"
+  | Usage.Seven_day -> "seven_day"
   | Usage.Duration_minutes minutes ->
-      `String (Printf.sprintf "duration_%dm" (Usage.Positive_minutes.to_int minutes))
-  | Usage.Provider_label label -> `String (provider_kind_prefix ^ label)
+      Printf.sprintf "duration_%dm" (Usage.Positive_minutes.to_int minutes)
+  | Usage.Provider_label label -> provider_kind_prefix ^ label
+
+let kind_json kind = `String (kind_to_wire kind)
 
 (* The stored word back into the kind [kind_json] wrote it for. *)
 let kind_of_stored kind =
@@ -199,16 +201,6 @@ let report_of_item json =
      let* source = string "source" json in
      let* observed_at = number "observed_at" json in
      Ok (scope_id, source, observed_at))
-
-let point_json point =
-  `Assoc
-    ([ "scope_id", `String point.scope_id
-    ; "source", `String point.source
-    ; "kind", kind_json point.kind
-    ; "limit_id", Option.fold ~none:`Null ~some:(fun id -> `String id) point.limit_id
-    ; "observed_at", `Float point.observed_at
-    ; "resets_at", Option.fold ~none:`Null ~some:(fun ts -> `Int ts) point.resets_at
-    ] @ Usage.utilization_fields point.utilization)
 
 type snapshot_state = Reported | Reported_no_windows
 
@@ -613,7 +605,31 @@ let stored_reports t =
     (latest_by_source t)
     { reports = []; unrestorable = 0 }
 
-let empty_reports t daily =
+type reported_no_windows =
+  { scope_id : string
+  ; observed_at : float
+  }
+
+type display_point =
+  { scope_id : string
+  ; source : string
+  ; kind : Usage.window_kind
+  ; limit_id : string option
+  ; observed_at : float
+  ; resets_at : int option
+  ; utilization : Usage.utilization
+  }
+
+type response =
+  { days : int
+  ; generated_at : float
+  ; sampling : string
+  ; unreadable_reports : int
+  ; reported_no_windows : reported_no_windows list
+  ; points : display_point list
+  }
+
+let empty_reports t daily : reported_no_windows list =
   let reported_days =
     Display_day_map.fold
       (fun (day, _) _ days -> Scope_day_set.add day days)
@@ -639,10 +655,9 @@ let empty_reports t daily =
   |> List.sort (fun (s1, t1) (s2, t2) ->
        let c = String.compare s1 s2 in
        if c <> 0 then c else Float.compare t1 t2)
-  |> List.map (fun (scope_id, observed_at) ->
-      `Assoc [ "scope_id", `String scope_id; "observed_at", `Float observed_at ])
+  |> List.map (fun (scope_id, observed_at) -> { scope_id; observed_at })
 
-let response_json ~days t =
+let project_response ~days t =
   let daily = daily_points t in
   let points =
     Display_day_map.fold (fun _ point points -> point :: points) daily []
@@ -660,12 +675,50 @@ let response_json ~days t =
           else
             let c = Option.compare String.compare a.limit_id b.limit_id in
             if c <> 0 then c else Float.compare a.observed_at b.observed_at)
+    |> List.map (fun (point : point) : display_point ->
+         { scope_id = point.scope_id
+         ; source = point.source
+         ; kind = point.kind
+         ; limit_id = point.limit_id
+         ; observed_at = point.observed_at
+         ; resets_at = point.resets_at
+         ; utilization = point.utilization
+         })
   in
+  { days
+  ; generated_at = t.now
+  ; sampling = "latest_provider_report_per_utc_day"
+  ; unreadable_reports = t.unreadable_reports
+  ; reported_no_windows = empty_reports t daily
+  ; points
+  }
+
+let display_point_json (point : display_point) =
   `Assoc
-    [ "days", `Int days
-    ; "generated_at", `Float t.now
-    ; "sampling", `String "latest_provider_report_per_utc_day"
-    ; "unreadable_reports", `Int t.unreadable_reports
-    ; "reported_no_windows", `List (empty_reports t daily)
-    ; "points", `List (List.map point_json points)
+    ([ "scope_id", `String point.scope_id
+    ; "source", `String point.source
+    ; "kind", kind_json point.kind
+    ; "limit_id", Option.fold ~none:`Null ~some:(fun id -> `String id) point.limit_id
+    ; "observed_at", `Float point.observed_at
+    ; "resets_at", Option.fold ~none:`Null ~some:(fun ts -> `Int ts) point.resets_at
+    ] @ Usage.utilization_fields point.utilization)
+
+let response_to_json (r : response) =
+  `Assoc
+    [ "days", `Int r.days
+    ; "generated_at", `Float r.generated_at
+    ; "sampling", `String r.sampling
+    ; "unreadable_reports", `Int r.unreadable_reports
+    ; ( "reported_no_windows"
+      , `List
+          (List.map
+             (fun (row : reported_no_windows) ->
+               `Assoc
+                 [ "scope_id", `String row.scope_id
+                 ; "observed_at", `Float row.observed_at
+                 ])
+             r.reported_no_windows) )
+    ; "points", `List (List.map display_point_json r.points)
     ]
+
+let response_json ~days t = response_to_json (project_response ~days t)

@@ -38,11 +38,14 @@ val install_published_tools_reader :
     from [masc.dashboard] without introducing a library cycle. *)
 
 val install_provider_usage_history_reader :
-  (Workspace.config -> now:float -> days:int -> (Yojson.Safe.t, string) result) ->
+  (Workspace.config ->
+  now:float ->
+  days:int ->
+  (Runtime_provider_usage_history_projection.response, string) result) ->
   unit
-(** Register the live server's [Server_provider_usage_history.read] adapter
-    from [masc.server] so GraphQL shares the same incremental day-file cache
-    and write-failure tracking. *)
+(** Register the live server's typed [Server_provider_usage_history.read_response]
+    adapter from [masc.server] so GraphQL shares the same incremental day-file
+    cache and write-failure tracking without a JSON round-trip. *)
 
 val install_lane_addon_exported_tools_reader :
   (Workspace.config -> string list) -> unit
@@ -64,7 +67,10 @@ module For_testing : sig
     'a
 
   val with_provider_usage_history_reader :
-    (Workspace.config -> now:float -> days:int -> (Yojson.Safe.t, string) result)
+    (Workspace.config ->
+    now:float ->
+    days:int ->
+    (Runtime_provider_usage_history_projection.response, string) result)
     option ->
     (unit -> 'a) ->
     'a

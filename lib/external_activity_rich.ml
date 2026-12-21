@@ -35,7 +35,12 @@ let reference url =
 ;;
 
 let public_block = function
-  | (B.Chart _ | B.Table _) as block -> Some (true, B.block_to_yojson block)
+  | (B.Chart _ | B.Table _ | B.Unordered_list _) as block ->
+    Some (true, B.block_to_yojson block)
+  | Callout { severity; html } ->
+    Some (true, `Assoc (["t", `String "callout"; "text", `String html]
+          @ Json_util.string_field_if_present "severity"
+              (Option.map B.callout_severity_to_string severity)))
   | Text { html } -> Some (false, `Assoc ["t", `String "p"; "text", `String html])
   | Heading { html } -> Some (true, `Assoc ["t", `String "h4"; "text", `String html])
   | Code { source = Some text; cap; _ } ->
@@ -51,7 +56,7 @@ let public_block = function
     Option.map (fun url ->
       true, `Assoc (["t", `String "image"; "url", `String url]
         @ Json_util.string_field_if_present "label" cap)) (reference src)
-  | Code { source = None; _ } | Unordered_list _ | Callout _ | Voice _ | Attach _
+  | Code { source = None; _ } | Voice _ | Attach _
   | Svg _ | Trace _ | Thinking _ | Status _ | Fusion _ -> None
 ;;
 

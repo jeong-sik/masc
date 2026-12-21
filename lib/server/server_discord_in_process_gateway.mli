@@ -109,6 +109,9 @@ module For_testing : sig
 
   val submit_triggered_event :
     ?deliver:(unit -> unit) ->
+    ?current_installation:(unit -> bool) ->
+    ?react:(authorize:(unit -> bool) -> channel_id:string -> message_id:string ->
+            (unit, string) result) ->
     ?models:model_routing ->
     Connector_ingress_lane.t ->
     dispatch_for_delivery:
@@ -117,7 +120,8 @@ module For_testing : sig
     Discord_gateway_client.gateway_event ->
     unit
   (** An event whose message passed the connector policy. [deliver] replaces
-      the admitted reply delivery. *)
+      the admitted reply delivery. [react] replaces just the receipt request.
+      Without [current_installation] no network attempt is authorized. *)
 
   val submit_ambient_event :
     ?deliver:(unit -> unit) ->

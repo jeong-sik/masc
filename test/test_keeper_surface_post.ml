@@ -996,22 +996,22 @@ let test_an_answer_may_mention_its_threads_people_and_the_asker () =
   in
   let ambient_ids =
     Att.slack_attention_user_ids ~channel_id:"C1"
-      [ att_item ~channel_id:"C1" ~actor_id:"U_AMBIENT" ~preview:"cc <@U_INLINE>" ()
-      ; att_item ~authority:Store.Owner ~channel_id:"C1" ~actor_id:"U_OWNER_ATT" ~preview:"" ()
-      ; att_item ~channel_id:"C2" ~actor_id:"U_FOREIGN_ATT" ~preview:"cc <@U_FOREIGN_INL>" ()
+      [ att_item ~channel_id:"C1" ~actor_id:"U1AMBIENT" ~preview:"cc <@U1INLINE>" ()
+      ; att_item ~authority:Store.Owner ~channel_id:"C1" ~actor_id:"U1OWNER" ~preview:"" ()
+      ; att_item ~channel_id:"C2" ~actor_id:"U2FOREIGN" ~preview:"cc <@U2INL>" ()
       ]
   in
   check (list string) "attention extracts speakers and inline mentions for target channel"
-    [ "U_AMBIENT"; "U_INLINE"; "U_OWNER_ATT" ] ambient_ids;
+    [ "U1AMBIENT"; "U1INLINE"; "U1OWNER" ] ambient_ids;
   Fun.protect ~finally:SP.For_testing.clear_observed_slack_channel_users (fun () ->
     SP.For_testing.clear_observed_slack_channel_users ();
     SP.record_observed_slack_channel_users ~keeper_name:"k" ~channel_id:"C1"
-      [ "U_OBS"; "bad-id" ];
+      [ "U1OBS"; "bad-id" ];
     let observed = SP.observed_slack_channel_users ~keeper_name:"k" ~channel_id:"C1" in
     check (list string) "observed store keeps valid user ids per keeper and channel"
-      [ "U_OBS" ] observed;
+      [ "U1OBS" ] observed;
     check (list string) "people of this channel across threads, additional ids, and asker"
-      [ "U_AMBIENT"; "U_ASKER"; "U_HERE"; "U_INLINE"; "U_OBS"; "U_OTHER_THREAD"; "U_OWNER_ATT" ]
+      [ "U1AMBIENT"; "U1INLINE"; "U1OBS"; "U1OWNER"; "U_ASKER"; "U_HERE"; "U_OTHER_THREAD" ]
       (SP.slack_mentionable
          ~additional_user_ids:(ambient_ids @ observed)
          ~channel_id:"C1" ~thread_ts:(Some "T1") ~asker:"U_ASKER"

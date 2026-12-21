@@ -1,0 +1,53 @@
+module Laws = Connector_laws
+
+type provider = Slack | Discord
+type t =
+  { provider : provider
+  ; required : bool
+  ; count : int
+  ; status : string list option Laws.upload_status }
+
+let checked_references provider ~count ids =
+  match provider, ids with
+  | _, [] -> None
+  | Slack, _ :: _ ->
+    let valid id = Result.is_ok (Authz_types.Slack_file_id.of_string id) in
+    if List.length ids = count && List.for_all valid ids
+       && List.length (List.sort_uniq String.compare ids) = count
+    then Some ids
+    else None
+  | Discord, [id] when Discord_wire.Snowflake.is_valid id -> Some ids
+  | Discord, (_ :: _ :: _ | [_]) -> None
+
+let slack ~required ~files:(_, rest) result =
+  let count = 1 + List.length rest in
+  let status =
+    match result with
+    | Ok ids -> Laws.Shared (checked_references Slack ~count ids)
+    | Error (Slack_rest_client.Staging_failed _) -> Laws.Unshared
+    | Error (Sharing_failed error) ->
+      (match Slack_rest_client.send_effect error with
+       | Not_sent | Refused _ -> Laws.Unshared
+       | Maybe_sent -> Laws.Share_unknown)
+  in
+  { provider = Slack; required; count; status }
+
+let discord ~required ~files:(_, rest) result =
+  let count = 1 + List.length rest in
+  let status =
+    match result with
+    | Ok id -> Laws.Shared (checked_references Discord ~count [id])
+    | Error error when Discord_rest_client.rejected_before_effect error -> Laws.Unshared
+    | Error _ -> Laws.Share_unknown
+  in
+  { provider = Discord; required; count; status }
+
+let refused provider ~required =
+  { provider; required; count = 1; status = Laws.Unshared }
+
+let interrupted provider ~required ~files:(_, rest) ~in_flight =
+  { provider; required; count = 1 + List.length rest
+  ; status = Laws.interrupted_upload in_flight }
+
+let evidence t = Laws.upload_effect t.status
+let record prior t = Laws.record_upload t.required prior t.status

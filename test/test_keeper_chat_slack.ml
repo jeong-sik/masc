@@ -2669,7 +2669,7 @@ let test_local_media_delivery () =
        let voice_token = Voice_bridge_core.fresh_audio_token () in
        let audio_file = Filename.concat audio_dir (voice_token ^ ".mp3") in
        Fs_compat.save_file audio_file audio_bytes;
-       let run_with ?base_url ?on_visible_reply ?(send_plain = fun ~content:_ -> Ok ()) ?stream_transport ~upload_files events =
+       let run_with ?base_url ?on_upload ?on_visible_reply ?(send_plain = fun ~content:_ -> Ok ()) ?stream_transport ~upload_files events =
          let sent_blocks = ref [] in
          let outcomes = ref [] in
          let stream = Masc.Keeper_chat_events.create () in
@@ -2679,7 +2679,7 @@ let test_local_media_delivery () =
            ~send_blocks:(fun ~content:_ ~blocks ->
              sent_blocks := blocks @ !sent_blocks;
              Ok ())
-           ~base_path ~upload_files ?stream_transport ?base_url ?on_visible_reply
+           ~base_path ~upload_files ?stream_transport ?base_url ?on_upload ?on_visible_reply
            ~on_send_result:(fun r -> outcomes := r :: !outcomes)
            ();
          (!sent_blocks, List.rev !outcomes)
@@ -2735,8 +2735,24 @@ let test_local_media_delivery () =
            | Some (index, failure) when index = List.length !groups -> Error failure
            | Some _ | None -> accept_files ignore ~on_sharing files
          in
+         let reports = ref [] in
          let _, results = run_with ~upload_files
+             ~on_upload:(fun report -> reports := report :: !reports)
              ~on_visible_reply:(fun ~answer:_ r -> receipts := r :: !receipts) events in
+         let module U = Masc.Connector_upload in
+         check int "one observation per group" (List.length !groups) (List.length !reports);
+         List.iteri (fun i (report : U.t) ->
+           check bool "media-only group is required" true report.required;
+           let count = List.length (List.nth (List.rev !groups) i) in
+           let expected = match fail_at with
+             | Some (n, R.Staging_failed _) when n = i + 1 -> Connector_laws.Unshared
+             | Some (n, R.Sharing_failed _) when n = i + 1 -> Share_unknown
+             | Some _ | None ->
+               Shared (Some (List.init count (fun i -> Printf.sprintf "F%d" (i + 1))))
+           in
+           check int "receipt covers exactly that group" count report.count;
+           check bool "confirmed file ids only" true (report.status = expected))
+           (List.rev !reports);
          check bool "one aggregate receipt" true (!receipts = [expected]);
          check bool "one send result" true
            (match results, fail_at with
@@ -2781,7 +2797,11 @@ let test_local_media_delivery () =
            (!receipts = [None, expected])
        in
        let cancel_at ?stream_transport ?(events = grouped_events) ~batch ~signals expected =
-         let attempts = ref 0 in
+         let attempts = ref 0 and groups = ref [] in
+         let on_upload (report : Masc.Connector_upload.t) =
+           Eio.Fiber.check ();
+           groups := report.status :: !groups
+         in
          interrupt (fun ~notify ~on_visible_reply ->
            let upload_files ~on_sharing files =
              incr attempts;
@@ -2791,8 +2811,18 @@ let test_local_media_delivery () =
                notify ();
                Eio.Fiber.await_cancel ())
            in
-           run_with ?stream_transport ~upload_files ~on_visible_reply events) (Error expected);
-         check int "no subsequent attempt" batch !attempts
+           run_with ?stream_transport ~upload_files ~on_upload ~on_visible_reply events) (Error expected);
+         check int "no subsequent attempt" batch !attempts;
+         let groups = List.rev !groups in
+         let pending = match List.rev signals with
+           | Slack_rest_client.In_flight :: _ -> Connector_laws.Share_unknown
+           | Rejected_429 :: _ | [] -> Unshared in
+         check bool "interrupted group" true (List.nth groups (batch - 1) = pending);
+         check bool "unattempted groups not shared" true
+           (List.for_all ((=) Connector_laws.Unshared) (List.drop batch groups));
+         check bool "completed groups remain confirmed" true
+           (List.for_all (function Connector_laws.Shared (Some _) -> true | _ -> false)
+              (List.take (batch - 1) groups))
        in
        cancel_at ~batch:1 ~signals:[] Connector_laws.Nothing_visible;
        cancel_at ~batch:1 ~signals:[In_flight] Connector_laws.Possibly_visible;

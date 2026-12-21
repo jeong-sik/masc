@@ -2620,6 +2620,7 @@ let run_without_lifecycle
       ~continuation_channel
       ~on_guidance_prepared
       ~on_input_never_sent
+      ~input_started
       ~result_scope
       ~capacity_bytes
       ~unbounded_capacity_bytes
@@ -2728,6 +2729,8 @@ let run_without_lifecycle
     Keeper_native_posture.resolve ~base_path ~keeper_name
       ~posture_source:(Runtime_native_tools.posture_source_of_required required_native_posture)
       native_client
+    |> Keeper_official_client_attempt.before_input
+         ~input_started:!input_started ~on_input_never_sent
   in
   (* Built-in reads do not pass masc: their writers go on the session
      record before the turn runs (RFC a-turn-that-read-others-text-asks-before-acting-outward §3.5).
@@ -2774,9 +2777,9 @@ let run_without_lifecycle
   let before_send =
     Keeper_request_source.before_fork_write input_source on_guidance_prepared
     |> Option.map (fun check () ->
-        match check () with
-        | Ok () -> Ok ()
-        | Error _ as denied -> on_input_never_sent (); denied) in
+        check ()
+        |> Keeper_official_client_attempt.before_input
+             ~input_started:!input_started ~on_input_never_sent) in
   let* () =
     match official_client_continuation with
     | None -> Ok ()
@@ -3567,6 +3570,7 @@ let run_without_lifecycle
         else Host.Whole_input_transmitted transmitted_messages
       in
       let record_input () =
+        input_started := true;
         results.record_delivery transmitted;
         on_transmitted_model_input transmitted in
       let on_prompt_sent = match before_send with
@@ -4444,6 +4448,8 @@ let run
          ; on_input_never_sent
          ; _
          } ->
+       (* Spans local-fit and provider capacity retries of this candidate. *)
+       let input_started = ref false in
        let observe_effect_attempted () =
          Keeper_official_client_attempt.Effect_cell.attempted effect_cell
        in
@@ -4513,6 +4519,7 @@ let run
              ~continuation_channel
              ~on_guidance_prepared
              ~on_input_never_sent
+             ~input_started
              ~result_scope
              ~capacity_bytes
              ~unbounded_capacity_bytes:unbounded_start_capacity_bytes

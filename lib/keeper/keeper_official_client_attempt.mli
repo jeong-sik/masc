@@ -38,6 +38,15 @@ val refused_before_dispatch : Agent_core.Error.t -> outcome
 (** An attempt that ended before the client was reached: no settled session,
     no receipts, and [No_effect_observed]. *)
 
+val before_input
+  :  input_started:bool
+  -> on_input_never_sent:(unit -> unit)
+  -> ('a, 'error) result
+  -> ('a, 'error) result
+(** Report a local admission failure before writing the input. A prior
+    write on this attempt, including on a capacity retry, takes precedence.
+    This judgment depends on the adapter's evidence, never the error text. *)
+
 val dispatch_of_client_result :
   ('a, Agent_core.Error.t) result -> Keeper_attempt_dispatch.t
 (** Classify a client result using its explicit local preparation markers. *)

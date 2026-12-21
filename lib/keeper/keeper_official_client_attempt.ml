@@ -32,6 +32,13 @@ let refused_before_dispatch error =
   }
 ;;
 
+let before_input ~input_started ~on_input_never_sent result =
+  (match result with
+   | Error _ when not input_started -> on_input_never_sent ()
+   | Ok _ | Error _ -> ());
+  result
+;;
+
 (* Whether an official client's attempt error says the binding sent nothing.
    [Attempt_rejected] is itself that witness: the binding refused the
    prepared request before sending it ([Retry.invalid_request_reason]). An

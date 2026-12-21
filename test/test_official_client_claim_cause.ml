@@ -34,7 +34,7 @@ let run_adapter client_kind ~base_path ~keeper_name ~runtime_id ~cli_path =
         ~context_injector:None ~context:None ~event_bus:None
         ~raw_trace:None ~on_event:None
         ~account:(Masc_test_deps.authorized_account config.account_home) ~config () in
-    outcome.result, outcome.settled_session, outcome.effect_disposition
+    outcome, !transmitted_count
   | S.Claude_code ->
     let config : Runtime_execution.claude_code =
       { cli_path; account_home = Masc_test_deps.claude_account (); model = None; timeout_s = 1. } in
@@ -49,7 +49,7 @@ let run_adapter client_kind ~base_path ~keeper_name ~runtime_id ~cli_path =
         ~context_injector:None ~context:None ~event_bus:None
         ~raw_trace:None ~on_event:None
         ~account:(Masc_test_deps.authorized_account config.account_home) ~config () in
-    outcome.result, outcome.settled_session, outcome.effect_disposition
+    outcome, !transmitted_count
   | S.Antigravity ->
     (* History rows keep this kind; no runtime runs the Antigravity CLI. *)
     Alcotest.fail "no runtime produces an Antigravity CLI session"
@@ -108,7 +108,7 @@ let run_adapter client_kind ~base_path ~keeper_name ~runtime_id ~cli_path =
         ~config
         ()
     in
-    outcome.result, outcome.settled_session, outcome.effect_disposition
+    outcome, !transmitted_count
 
 let read_recovery ~base_path ~keeper_name =
   match S.load ~base_path ~keeper_name |> Result.map_error S.read_error_to_string with
@@ -255,7 +255,7 @@ let check_case client_kind label reason () =
           (fun () ->
             (* Inside the scope so with_test_env restores the old env too. *)
             Eio_context.set_env env;
-            let result, settled, _observed_effect =
+            let ({ Keeper_official_client_attempt.result; settled_session = settled; _ }, _) =
               run_adapter client_kind ~base_path ~keeper_name ~runtime_id ~cli_path in
             Alcotest.(check bool) "synthetic failing CLI never settles" true (Option.is_none settled);
             let error = match result with
@@ -274,6 +274,54 @@ let check_case client_kind label reason () =
             Printf.printf "%s/%s => %s\n%!" label
               (S.recovery_failure_to_string (S.Input_rejected reason))
               (Agent_core.Error.to_string error)))))
+
+let check_missing_declaration client_kind label () =
+  let base_path = Filename.temp_dir "official-posture-" "" in
+  Masc_test_deps.with_user_config_dir @@ fun _ ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let keeper_name = "undeclared-" ^ label in
+  let runtime_id = "probe." ^ label in
+  let marker = Filename.concat base_path "invoked" in
+  let cli_path = Filename.concat base_path "client" in
+  write_file cli_path ("#!/bin/sh\n: > " ^ Filename.quote marker ^ "\nexit 97\n");
+  Unix.chmod cli_path 0o700;
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Eio_context.with_test_env ~net:(Eio.Stdenv.net env)
+    ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw @@ fun () ->
+  Eio_context.set_env env;
+  let outcome, transmitted =
+    run_adapter client_kind ~base_path ~keeper_name ~runtime_id ~cli_path in
+  (match outcome.result with
+   | Error (Agent_core.Error.Config
+       (Agent_core.Error.InvalidConfig { field = "keeper.tools.native"; _ })) -> ()
+   | Error error -> Alcotest.fail (Agent_core.Error.to_string error)
+   | Ok _ -> Alcotest.fail "turn ran with no Keeper declaration");
+  Alcotest.(check int) "no input" 0 transmitted;
+  Alcotest.(check bool) "no client process" false (Sys.file_exists marker);
+  Alcotest.(check bool) "no durable claim" true
+    (S.load ~base_path ~keeper_name = Ok None);
+  Alcotest.(check bool) "no effects" true
+    (outcome.effect_disposition = Keeper_provider_attempt_effect.No_effect_observed);
+  Alcotest.(check bool) "adapter refused before dispatch" true
+    (Keeper_official_client_attempt.dispatch_evidence outcome ~finalized:outcome.result
+     = Keeper_attempt_dispatch.Rejected_before_dispatch)
+;;
+
+let check_admission_after_input () =
+  let module A = Keeper_official_client_attempt in
+  let refusal = Agent_core.Error.Config
+      (Agent_core.Error.InvalidConfig {field="keeper.tools.native"; detail="fixture"}) in
+  Eio_main.run @@ fun _ ->
+  let outcome =
+    A.run ~event_bus:None ~keeper_name:"retry-probe"
+      (fun ~result_scope:_ { A.on_input_never_sent; _ } ->
+        let _ = A.before_input ~input_started:false ~on_input_never_sent (Ok ()) in
+        A.before_input ~input_started:true ~on_input_never_sent (Error refusal))
+  in
+  Alcotest.(check bool) "later refusal cannot retract a previous transmission" true
+    (A.dispatch_evidence outcome ~finalized:outcome.result = Keeper_attempt_dispatch.Dispatched)
+;;
 
 let check_codec () =
   let cause = I.Official_client_recovery_required
@@ -442,8 +490,11 @@ let check_remote_fence () =
 
 let () =
   Prompt_registry.set_markdown_dir (Masc_test_deps.source_path "config/prompts");
+  let clients = [ S.Codex, "codex"; S.Claude_code, "claude"; S.Acp, "acp" ] in
   Alcotest.run "official-client claim cause"
     [ "typed contract", [ Alcotest.test_case "strict codec" `Quick check_codec
+                        ; Alcotest.test_case "admission after input" `Quick
+                            check_admission_after_input
                         ; Alcotest.test_case "remote fence stays distinct" `Quick check_remote_fence
                         ; Alcotest.test_case
                             "resolved recovery is not restored by a stale turn"
@@ -453,6 +504,9 @@ let () =
                             "unreadable store preserves the recovery cause"
                             `Quick
                             check_unreadable_store_preserves_recovery_cause ]
+    ; "native admission",
+      List.map (fun (client, label) ->
+        Alcotest.test_case label `Quick (check_missing_declaration client label)) clients
     ; "actual adapters",
       List.concat_map (fun (client_kind, label) ->
         List.map (fun (reason, suffix) ->
@@ -460,7 +514,4 @@ let () =
             (check_case client_kind label reason))
           [ S.Effect_fenced, "effect-fenced"
           ; S.Bootstrap_floor_exceeded, "bootstrap-floor" ])
-        [ S.Codex, "codex"
-        ; S.Claude_code, "claude"
-        ; S.Acp, "acp"
-        ] ]
+        clients ]

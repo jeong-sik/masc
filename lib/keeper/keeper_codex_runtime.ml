@@ -1260,6 +1260,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       Keeper_native_posture.resolve ~base_path ~keeper_name
         ~posture_source:(Runtime_native_tools.posture_source_of_required required_native_posture)
         (Keeper_native_posture.codex config)
+      |> Keeper_official_client_attempt.before_input
+           ~input_started:!turn_start_written ~on_input_never_sent
     in
     (* Built-in reads do not pass masc: their writers go on the session
        record before the turn runs (RFC a-turn-that-read-others-text-asks-before-acting-outward §3.5).

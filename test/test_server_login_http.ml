@@ -2339,8 +2339,8 @@ let a_person_keeps_patches_over_mcp () =
       (owned ~mine:true ~editable:true)
       (as_read writer);
     Alcotest.(check string)
-      "read without use_tool, it is not editable"
-      (owned ~mine:true ~editable:false)
+      "read without use_tool, it is neither mine nor editable, as GraphQL answers"
+      (owned ~mine:false ~editable:false)
       (as_read reader);
     Alcotest.(check string)
       "another person reads it as the first person's"

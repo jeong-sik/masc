@@ -237,7 +237,8 @@ document, the same document the Patchbay screen edits.
 - **A new patch is yours.** `masc_my_patch_save` records you as its owner.
   Its cables wake your own Keepers and the Keepers no person owns. A cable
   to another person's Keeper is saved, and that Keeper does not wake on it.
-  While your account is turned off, no cable of your patches wakes a Keeper. `masc_my_keepers` gives the
+  While your account is turned off, no cable of your patches wakes a Keeper.
+  A service account owns no patch: its new patch is shared. `masc_my_keepers` gives the
   `engine_name` of each of your Keepers, and `keeper:<engine_name>.in.inbox`
   is its inbox.
 - **Saving over a patch keeps whose it is.** You save over your own patches
@@ -247,9 +248,12 @@ document, the same document the Patchbay screen edits.
 - **Everyone reads every patch.** `masc_my_patches` lists each stored patch
   with `authority` (`operator`, `shared` or `owned`), the `owner` and `mine`
   of an owned one, and `editable`: whether a save of it, unchanged, would
-  pass for you. A token without `use_tool` reads every patch as not
-  editable. `refused_patches` lists the stored files that do not parse, by
-  id or file name and reason, without the detail, which can name host paths.
+  pass for you. A token without `use_tool` saves nothing, so it reads
+  `mine` and `editable` as false on every patch, as GraphQL answers.
+  `refused_patches` lists what the server does not read: a file that does
+  not parse, a patch set aside for a cycle or a walk law, and the patches
+  folder when it cannot be read. Each comes by id or file name and reason,
+  without the detail, which can name host paths.
 - **Deleting.** `masc_my_patch_delete` deletes your own patch or a shared
   one. The operator may delete any patch.
 - **Refusals.** A save the patch grammar or the walk laws refuse answers its

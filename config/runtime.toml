@@ -2607,8 +2607,13 @@ args = ["acp"]
 type = "file"
 path = "~/.gemini/antigravity-cli/antigravity-oauth-token"
 
+# Antigravity reports usage by group, without listing the models in it.
+# Declare each exact API name once. Its aliases share that pool, even
+# when the context size differs. A workspace declaration takes precedence
+# over the bundled group for that ID. Leave unverified models unassigned.
 [models.acp-agy-gemini-4-neon-medium]
 api-name = "gemini-4-neon-medium"
+antigravity-quota-pool = "gemini"
 max-context = 1048576
 tools-support = true
 thinking-support = true
@@ -2636,6 +2641,7 @@ supports-image-input = true
 
 [models.acp-agy-gemini-4-neon-high]
 api-name = "gemini-4-neon-high"
+antigravity-quota-pool = "gemini"
 max-context = 1048576
 tools-support = true
 thinking-support = true
@@ -2648,6 +2654,7 @@ supports-image-input = true
 
 [models.acp-agy-gemini-4-carbon-high]
 api-name = "gemini-4-carbon-high"
+antigravity-quota-pool = "gemini"
 max-context = 1048576
 tools-support = true
 thinking-support = true
@@ -2660,6 +2667,7 @@ supports-image-input = true
 
 [models.acp-agy-gemini-4-argon-high]
 api-name = "gemini-4-argon-high"
+antigravity-quota-pool = "gemini"
 max-context = 1048576
 tools-support = true
 thinking-support = true
@@ -2672,6 +2680,7 @@ supports-image-input = true
 
 [models.acp-agy-gemini-4-hydrogen-high]
 api-name = "gemini-4-hydrogen-high"
+antigravity-quota-pool = "gemini"
 max-context = 1048576
 tools-support = true
 thinking-support = true
@@ -2684,6 +2693,7 @@ supports-image-input = true
 
 [models.acp-agy-gemini-4-hydrogen-xhigh]
 api-name = "gemini-4-hydrogen-xhigh"
+antigravity-quota-pool = "gemini"
 max-context = 1048576
 tools-support = true
 thinking-support = true
@@ -2696,6 +2706,7 @@ supports-image-input = true
 
 [models.acp-agy-claude-opus-5-5-thinking]
 api-name = "claude-opus-5-5-high"
+antigravity-quota-pool = "3p"
 max-context = 1000000
 tools-support = true
 thinking-support = true
@@ -2708,6 +2719,7 @@ supports-image-input = true
 
 [models.acp-agy-claude-sonnet-5-5-thinking]
 api-name = "claude-sonnet-5-5-high"
+antigravity-quota-pool = "3p"
 max-context = 1000000
 tools-support = true
 thinking-support = true
@@ -2720,6 +2732,7 @@ supports-image-input = true
 
 [models.acp-agy-gemini-3-8-flash-high]
 api-name = "gemini-3.8-flash-high"
+antigravity-quota-pool = "gemini"
 max-context = 1048576
 tools-support = true
 thinking-support = true

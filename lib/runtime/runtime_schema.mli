@@ -370,6 +370,15 @@ type model_capabilities =
     uncatalogued one it zeroed the wire preset instead. *)
 val model_capabilities_default : model_capabilities
 
+(** The two model groups identified by Antigravity's usage protocol.
+    A CLI default or an unlisted model supplies no group evidence. *)
+module Antigravity_pool : sig
+  type t = Gemini | Third_party [@@deriving show, eq, enumerate]
+
+  val key : string
+  val name : t -> string
+end
+
 type model_spec =
   { id : string
   ; table_id : string
@@ -377,6 +386,10 @@ type model_spec =
         there expands one table into several ids ([base-low], [base-high]);
         each keeps the table's key. Equal to [id] when nothing expanded it. *)
   ; api_name : string
+  ; antigravity_quota_pool : Antigravity_pool.t option
+    (** Effective group for this exact ACP model ID. An explicit workspace
+        declaration applies to all its aliases before the bundled catalog.
+        Only the Antigravity driver uses it. *)
   ; tools_support : bool
   ; max_context : int option
       (** Shared model default, below binding and provider declarations.

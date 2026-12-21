@@ -72,6 +72,7 @@ let runpod_provider =
 let qwen_model =
   { Runtime_schema.id = "qwen"
   ; table_id = "qwen"
+  ; antigravity_quota_pool = None
   ; api_name = "qwen"
   ; tools_support = true
   ; max_context = Some 160000

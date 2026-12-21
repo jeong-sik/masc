@@ -16,3 +16,6 @@ val legacy_model_keys : string list
 val parse_models :
   Otoml.t ->
   (Runtime_schema.model_spec list, parse_error list) result
+(** Aliases of one explicit ACP model share a pool. Conflicting workspace
+    declarations fail the load. Missing declarations inherit only from the
+    exact API name in this build's model catalog. *)

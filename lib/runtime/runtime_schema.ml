@@ -427,12 +427,20 @@ let model_capabilities_default =
   }
 ;;
 
+module Antigravity_pool = struct
+  type t = Gemini | Third_party [@@deriving show, eq, enumerate]
+
+  let key = "antigravity-quota-pool"
+  let name = function Gemini -> "gemini" | Third_party -> "3p"
+end
+
 (** [models.<id>] — capability declaration. A requested model id resolves by
     exact [api_name] equality; there is no longest-prefix matcher. *)
 type model_spec =
   { id : string
   ; table_id : string
   ; api_name : string
+  ; antigravity_quota_pool : Antigravity_pool.t option
   ; tools_support : bool
   ; max_context : int option
       (** Shared model default, below binding and provider declarations.

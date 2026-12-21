@@ -892,14 +892,18 @@ val resolve_assignment :
     the person side-table (never falling back to the host table); non-person
     IDs resolve via host lanes/runtimes. *)
 
-val resolve_assignment_with_bindings :
-  string ->
-  [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
-  * (string -> t option)
-(** Like {!resolve_assignment}, with a lookup over the same publication of
-    runtime.toml. A single prompt can inspect every candidate across a
-    concurrent reload. The lookup still checks the current account zone
-    on each use. *)
+module Routing : sig
+  type snapshot
+
+  val capture : unit -> snapshot
+  val resolve_assignment :
+    snapshot -> string ->
+    [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
+  val get_runtime_by_id : snapshot -> string -> t option
+end
+(** One publication of runtime.toml for a route and all the bindings
+    inspected while shaping its prompt. Account authorization is still
+    checked on each lookup. A deferred walk already has concrete ids. *)
 
 val resolve_assignment_for_keeper :
   keeper_name:string ->

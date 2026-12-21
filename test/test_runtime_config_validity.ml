@@ -6543,16 +6543,21 @@ let test_deferred_budget_is_bound_by_a_later_candidate_window () =
      max-context = 1048576\n\
      \n\
      [models.midwin]\n\
+     temperature = 0.35\n\
      api-name = \"deferred-mid\"\n\
      max-context = 300000\n\
      \n\
      [models.smallwin]\n\
+     temperature = 0.15\n\
      api-name = \"deferred-small\"\n\
      max-context = 203000\n\
      \n\
      [ollama_cloud.bigwin]\n\
      [ollama_cloud.midwin]\n\
      [ollama_cloud.smallwin]\n\
+     \n\
+     [runtime.lanes.\"ollama_cloud.midwin\"]\n\
+     candidates = [\"ollama_cloud.smallwin\"]\n\
      \n\
      [runtime]\n\
      default = \"ollama_cloud.bigwin\"\n"
@@ -6608,8 +6613,8 @@ let test_deferred_budget_is_bound_by_a_later_candidate_window () =
              | Ok execution -> execution.max_context
            in
            check int
-             "the next candidate's own window with no hint"
-             300000
+             "a fresh request uses the same-named lane"
+             203000
              (max_context ~runtime_id:"ollama_cloud.midwin" ~deferred_runtime_lane:None);
            check int
              "the budget is the smallest window of the resumed suffix"
@@ -6617,6 +6622,14 @@ let test_deferred_budget_is_bound_by_a_later_candidate_window () =
              (max_context
                 ~runtime_id:"ollama_cloud.midwin"
                 ~deferred_runtime_lane:(Some hint));
+           (match execution ~runtime_id:"ollama_cloud.midwin"
+                    ~deferred_runtime_lane:(Some hint_with_unknown_later) with
+            | Error error -> fail (Agent_core.Error.to_string error)
+            | Ok execution ->
+              check string "a resumed binding is never reinterpreted as a lane"
+                "ollama_cloud.midwin" execution.max_context_resolution.budget_runtime_id;
+              check (float 0.) "the resumed head sets temperature"
+                0.35 execution.temperature);
            (match execution ~runtime_id:"ollama_cloud.midwin" ~deferred_runtime_lane:(Some hint) with
             | Error error -> fail (Agent_core.Error.to_string error)
             | Ok execution ->
@@ -6687,7 +6700,9 @@ reviewer = "primary"
        | Ok () -> () | Error message -> fail message);
       let saved = Runtime.For_testing.snapshot () in
       let before = Runtime.dashboard_runtime_resolved_snapshot () in
-      let assignment, lookup = Runtime.resolve_assignment_with_bindings "primary" in
+      let routing = Runtime.Routing.capture () in
+      let assignment = Runtime.Routing.resolve_assignment routing "primary" in
+      let lookup = Runtime.Routing.get_runtime_by_id routing in
       let initial_binding = Option.get (lookup "local.a") in
       let check_published snapshot =
         let rows = snapshot.Runtime.rs_runtimes in

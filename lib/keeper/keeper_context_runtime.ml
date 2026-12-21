@@ -199,7 +199,8 @@ let resolve_max_context_resolution_for_runtime_id ~requested_override ~runtime_i
 ;;
 
 type lane_budget =
-  { entry : max_context_resolution
+  { entry_runtime : Runtime_instance.t
+  ; entry : max_context_resolution
   ; limiting : max_context_resolution
   ; unresolved_candidates : string list
   }
@@ -207,11 +208,15 @@ type lane_budget =
 let resolve_lane_budget ~lookup ~requested_override ~entry_runtime_id ~remaining_ids =
   let open Result.Syntax in
   let resolve = resolve_from lookup ~requested_override in
-  let* entry = resolve entry_runtime_id in
+  let* entry_runtime =
+    lookup entry_runtime_id
+    |> Option.to_result ~none:(Runtime_context_window_unavailable { runtime_id = entry_runtime_id })
+  in
+  let* entry = resolve_max_context_resolution_for_runtime ~requested_override entry_runtime in
   let module Seen = Set_util.StringSet in
   let size resolution = resolution.effective_budget in
   let rec walk seen limiting missing = function
-    | [] -> Ok { entry; limiting; unresolved_candidates = List.rev missing }
+    | [] -> Ok { entry_runtime; entry; limiting; unresolved_candidates = List.rev missing }
     | id :: rest when Seen.mem id seen -> walk seen limiting missing rest
     | id :: rest ->
       let seen = Seen.add id seen in
@@ -222,7 +227,9 @@ let resolve_lane_budget ~lookup ~requested_override ~entry_runtime_id ~remaining
          walk seen limiting (id :: missing) rest
        | Error (Invalid_requested_context_override _ as error) -> Error error)
   in
-  walk (Seen.singleton entry_runtime_id) entry [] remaining_ids
+  match remaining_ids with
+  | [] -> Ok { entry_runtime; entry; limiting = entry; unresolved_candidates = [] }
+  | _ :: _ -> walk (Seen.singleton entry_runtime_id) entry [] remaining_ids
 ;;
 
 let route_candidates ?keeper_name route =
@@ -230,8 +237,9 @@ let route_candidates ?keeper_name route =
   let missing runtime_id = Error (Runtime_context_window_unavailable { runtime_id }) in
   if String.equal route "" then missing route
   else
-    let assignment, lookup = Runtime.resolve_assignment_with_bindings route in
-    match assignment with
+    let snapshot = Runtime.Routing.capture () in
+    let lookup = Runtime.Routing.get_runtime_by_id snapshot in
+    match Runtime.Routing.resolve_assignment snapshot route with
     | `Lane lane ->
       (match Runtime_lane.ordered_candidates_for ?keeper_name lane with
        | first :: rest -> Ok (lookup, first, rest)
@@ -256,7 +264,7 @@ let resolve_max_context_resolution_for_keeper_route ~keeper_name ~requested_over
 let context_budget_for_keeper_route ~keeper_name ~requested_override ~route =
   let open Result.Syntax in
   let* lookup, entry_runtime_id, remaining_ids = route_candidates ~keeper_name route in
-  let* { entry; limiting; unresolved_candidates } =
+  let* { entry_runtime = _; entry; limiting; unresolved_candidates } =
     resolve_lane_budget ~lookup ~requested_override ~entry_runtime_id ~remaining_ids
   in
   let missing = `List (List.map (fun id -> `String id) unresolved_candidates) in

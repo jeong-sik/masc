@@ -1906,10 +1906,12 @@ let resolve_assignment (assigned_id : string) =
   resolve_assignment_in (runtime_state ()) assigned_id
 ;;
 
-let resolve_assignment_with_bindings assigned_id =
-  let state = runtime_state () in
-  resolve_assignment_in state assigned_id, get_runtime_by_id_in state
-;;
+module Routing = struct
+  type snapshot = loaded_state
+  let capture = runtime_state
+  let resolve_assignment = resolve_assignment_in
+  let get_runtime_by_id = get_runtime_by_id_in
+end
 
 let resolve_assignment_for_keeper ~keeper_name (assigned_id : string) =
   let state = runtime_state () in

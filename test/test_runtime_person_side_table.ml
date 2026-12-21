@@ -350,7 +350,7 @@ let test_person_side_table () =
               "keeper_dispatch_snapshot preserves candidate across unchanged reload"
               true
               (Runtime.same_keeper_dispatch snap1 snap2);
-            let _, old_lookup = Runtime.resolve_assignment_with_bindings runtime_id_str in
+            let old_lookup = Runtime.Routing.get_runtime_by_id (Runtime.Routing.capture ()) in
             (* Rebinding model max-context issues a fresh candidate_backpressure cell. *)
             write_runtime_toml toml_path ~operator_home ~max_context:500000;
             (match Runtime.init_default_strict ~config_path:toml_path with
@@ -375,8 +375,8 @@ let test_person_side_table () =
             Runtime_candidate_backpressure.note_rate_limit
               ~candidate:rt3.candidate_backpressure ~retry_after:(Some 42.0);
             let old_runtime = Option.get (old_lookup runtime_id_str) in
-            Alcotest.(check bool) "previous turn reads the previous declaration" true
-              (old_runtime.model.max_context = rt2.model.max_context);
+            Alcotest.(check bool) "previous turn keeps its materialized binding" true
+              (old_runtime == rt2);
             (match Runtime.init_default_strict ~config_path:toml_path with
              | Ok () -> ()
              | Error msg -> Alcotest.failf "same binding reload failed: %s" msg);
@@ -612,6 +612,8 @@ default = "metered.selected"
               "uncertain zone get_runtime_by_id fails closed"
               true
               (Option.is_none (Runtime.get_runtime_by_id runtime_id_str));
+            Alcotest.(check bool) "old publication still consults the current account zone" true
+              (Option.is_none (old_lookup runtime_id_str));
             (match Runtime.resolve_assignment runtime_id_str with
              | `Missing -> ()
              | `Lane _ | `Unavailable _ ->

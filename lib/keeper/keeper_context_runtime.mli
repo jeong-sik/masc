@@ -116,7 +116,8 @@ val resolve_max_context_resolution_for_runtime_id
   -> (max_context_resolution, max_context_resolution_error) result
 
 type lane_budget = private
-  { entry : max_context_resolution
+  { entry_runtime : Runtime_instance.t
+  ; entry : max_context_resolution
   ; limiting : max_context_resolution
   ; unresolved_candidates : string list
   }

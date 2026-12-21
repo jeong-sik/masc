@@ -69,44 +69,37 @@ let build_direct_runtime_execution
     Error (Agent_core.Error.Internal "runtime_id must be non-empty")
   else
   let open Result.Syntax in
-  let assignment, lookup = Runtime.resolve_assignment_with_bindings runtime_id in
-  let* assignment =
-    match assignment with
-    | `Unavailable missing ->
-        Error (Runtime_agent_core_runner.runtime_catalog_error_to_core_error
-          ("Capability catalog entry unavailable: " ^ Runtime.missing_catalog_model_to_string missing))
-    | (`Lane _ | `Missing) as assignment -> Ok assignment
-  in
+  let snapshot = Runtime.Routing.capture () in
+  let lookup = Runtime.Routing.get_runtime_by_id snapshot in
   let* entry_runtime_id, remaining_context_ids =
-    match assignment with
-    | `Missing -> Ok (runtime_id, [])
-    | `Lane lane ->
-      let* lane = Keeper_model_choice.for_request ~keeper_name:(Some meta.name) model_choice lane in
-      (match Runtime_lane.ordered_candidates_for ~keeper_name:meta.name lane with
-       | first :: rest -> Ok (first, rest)
-       | [] ->
-         Error (Agent_core.Error.Config (Agent_core.Error.InvalidConfig
-           { field = "runtime_id"
-           ; detail = Printf.sprintf "Runtime lane %s has no candidates" runtime_id
-           })))
-  in
-  (* A deferred walk resumes at [Keeper_turn_driver.resumed_head] and then
-     rotates through the rest of [Keeper_turn_driver.resumed_walk_ids], the
-     walk's own list. The hint belongs to the turn that resumes at that head;
-     a hint for another runtime is a caller mistake, not a list to skip. *)
-  let* remaining_context_ids =
     match deferred_runtime_lane with
-    | None -> Ok remaining_context_ids
-    | Some hint
-      when not (String.equal (Keeper_turn_driver.resumed_head hint) runtime_id) ->
-      Error
-        (Agent_core.Error.Internal
-           (Printf.sprintf
-              "deferred runtime lane resumes at %s but the turn runs %s"
-              (Keeper_turn_driver.resumed_head hint)
-              runtime_id))
     | Some hint ->
-      Ok (remaining_context_ids @ Keeper_turn_driver.resumed_walk_ids hint)
+      (* The driver already fixed the binding order. A lane named after
+         that binding is a different route, even if it is still live. *)
+      (match Keeper_turn_driver.resumed_walk_ids hint with
+       | head :: rest when String.equal head runtime_id -> Ok (head, rest)
+       | head :: _ ->
+         Error
+           (Agent_core.Error.Internal
+              (Printf.sprintf
+                 "deferred runtime lane resumes at %s but the turn runs %s"
+                 head runtime_id))
+       | [] -> Error (Agent_core.Error.Internal "deferred runtime lane has no candidates"))
+    | None ->
+      (match Runtime.Routing.resolve_assignment snapshot runtime_id with
+       | `Missing -> Ok (runtime_id, [])
+       | `Unavailable missing ->
+         Error (Runtime_agent_core_runner.runtime_catalog_error_to_core_error
+           ("Capability catalog entry unavailable: " ^ Runtime.missing_catalog_model_to_string missing))
+       | `Lane lane ->
+         let* lane = Keeper_model_choice.for_request ~keeper_name:(Some meta.name) model_choice lane in
+         (match Runtime_lane.ordered_candidates_for ~keeper_name:meta.name lane with
+          | first :: rest -> Ok (first, rest)
+          | [] ->
+            Error (Agent_core.Error.Config (Agent_core.Error.InvalidConfig
+              { field = "runtime_id"
+              ; detail = Printf.sprintf "Runtime lane %s has no candidates" runtime_id
+              }))))
   in
   let log_pre_dispatch_error ~site detail =
     Log.Keeper.error
@@ -133,7 +126,8 @@ let build_direct_runtime_execution
       (Agent_core.Error.Config
          (Agent_core.Error.InvalidConfig
             { field = "runtime.context_window"; detail }))
-  | Ok { entry = entry_resolution; limiting = max_context_resolution; unresolved_candidates } ->
+  | Ok { entry_runtime; entry = entry_resolution; limiting = max_context_resolution
+       ; unresolved_candidates } ->
     (* #28765: the same prompt travels with the walk. The lane label
        can shadow a binding. Only concrete candidates bound the turn. *)
     List.iter
@@ -159,8 +153,8 @@ let build_direct_runtime_execution
         max_context_resolution
     in
     let temperature =
-      Runtime_inference.resolve_temperature
-        ~runtime_id:entry_runtime_id
+      Runtime_inference.temperature
+        ~declared:entry_runtime.model.temperature
         ~fallback:Keeper_config.keeper_unified_temperature
     in
     Ok

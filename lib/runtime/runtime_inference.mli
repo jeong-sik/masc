@@ -4,6 +4,10 @@ val resolve_reasoning_effort :
     when the model leaves it unset. Official-client runtimes have no other
     declared reasoning control. *)
 
+val temperature : declared:float option -> fallback:(unit -> float) -> float
+(** Sample using a previously resolved binding without re-reading the live
+    runtime selection. A declared zero is a value. *)
+
 val resolve_temperature :
   runtime_id:string -> fallback:(unit -> float) -> float
 (** Use the runtime.toml model override when present; evaluate [fallback] only

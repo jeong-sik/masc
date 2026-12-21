@@ -26,6 +26,10 @@ val in_component :
     child of a File block. [None] for remote media or a URL outside the
     recorded attachment. *)
 
+val merge_references : t -> t -> t option
+(** Combine displays of one upload in the same message, keeping any
+    declared length and content type. [None] if the declarations conflict. *)
+
 type extent = Exact of int | Within_budget
 
 val download : channel_id:string -> t -> (string * extent) option

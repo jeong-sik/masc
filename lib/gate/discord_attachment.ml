@@ -7,15 +7,32 @@ type metadata =
   ; ia_content_type : string option }
 
 type extent = Exact of int | Within_budget
+type source = Listed of string option | Component
 type t =
   { meta : metadata
   ; signed_url : string
-  ; extent : extent option
-  ; caption : string option }
+  ; source : source }
 
 let metadata t = t.meta
-let description t = t.caption
+let description t = match t.source with Listed caption -> caption | Component -> None
 let ( let* ) = Option.bind
+
+let merge_references left right =
+  let combine equal a b =
+    match a, b with
+    | Some x, Some y when not (equal x y) -> None
+    | Some _, _ -> Some a
+    | None, _ -> Some b
+  in
+  let a = left.meta and b = right.meta in
+  if left.source <> right.source || not (String.equal a.ia_id b.ia_id)
+     || not (String.equal a.ia_filename b.ia_filename)
+  then None
+  else
+    let* ia_size = combine Int.equal a.ia_size b.ia_size in
+    let* ia_content_type = combine String.equal a.ia_content_type b.ia_content_type in
+    Some { left with meta = { a with ia_size; ia_content_type } }
+;;
 
 (* A media item can be an external resource. Its attachment ID, channel
    and the path on Discord's CDN must agree before it can name a file. *)
@@ -39,7 +56,12 @@ let filename ~channel_id ~attachment_id url =
 ;;
 
 let download ~channel_id file =
-  let* extent = file.extent in
+  let* extent =
+    match file.meta.ia_size, file.source with
+    | Some n, _ -> Some (Exact n)
+    | None, Component -> Some Within_budget
+    | None, Listed _ -> None
+  in
   let* _name = filename ~channel_id ~attachment_id:file.meta.ia_id file.signed_url in
   Some (file.signed_url, extent)
 ;;
@@ -69,7 +91,7 @@ let listed node =
   let ia_size = present_size node in
   let ia_content_type = W.string "content_type" node in
   Some { meta = { ia_id; ia_filename; ia_size; ia_content_type }; signed_url;
-         extent = Option.map (fun n -> Exact n) ia_size; caption = W.string "description" node }
+         source = Listed (W.string "description" node) }
 ;;
 
 let in_component ~channel_id ?file media =
@@ -86,7 +108,6 @@ let in_component ~channel_id ?file media =
     | Some node when absent "size" node -> Some None
     | Some node -> Option.map Option.some (present_size node)
   in
-  let extent = Option.fold ~none:Within_budget ~some:(fun n -> Exact n) ia_size in
   Some { meta = { ia_id; ia_filename; ia_size; ia_content_type }; signed_url;
-         extent = Some extent; caption = None }
+         source = Component }
 ;;

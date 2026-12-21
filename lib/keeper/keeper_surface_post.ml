@@ -473,35 +473,6 @@ let observed_slack_channel_users ~keeper_name ~channel_id =
       | Some set -> Roster_set.elements set
       | None -> [])
 
-let slack_attention_user_ids ~channel_id events =
-  List.fold_left
-    (fun acc (Keeper_external_attention.Recorded item) ->
-       match item.conversation.surface with
-       | Surface_ref.Slack { channel_id = item_channel; _ }
-         when String.equal item_channel channel_id ->
-         let acc =
-           match item.actor.authority, item.actor.actor_id with
-           | Keeper_chat_store.External, Some id -> add_valid_slack_user acc id
-           | Keeper_chat_store.External, None
-           | (Keeper_chat_store.Owner
-             | Keeper_chat_store.Keeper
-             | Keeper_chat_store.Agent_session), (Some _ | None) ->
-             acc
-         in
-         List.fold_left add_valid_slack_user acc
-           (Slack_wire_text.user_ids item.content_preview)
-       | Surface_ref.Slack _
-       | Surface_ref.Dashboard _
-       | Surface_ref.Discord _
-       | Surface_ref.Webhook _
-       | Surface_ref.Agent
-       | Surface_ref.Broadcast
-       | Surface_ref.Gate _ ->
-         acc)
-    Roster_set.empty
-    events
-  |> Roster_set.elements
-
 let slack_mentionable ?(additional_user_ids = []) ~channel_id ~thread_ts ~asker messages =
   let base =
     roster ~target:(To_slack { channel_id; thread_ts; blocks = None }) messages

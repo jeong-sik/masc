@@ -967,7 +967,7 @@ let test_an_answer_may_mention_its_threads_people_and_the_asker () =
            { team_id = None; channel_id; channel_name = None; thread_ts = Some thread_ts })
   in
   let module Att = Masc.Keeper_external_attention in
-  let att_item ~channel_id ~actor_id ~preview =
+  let att_item ?(authority = Store.External) ~channel_id ~actor_id ~preview () =
     Att.Recorded
       { event_id = "ev-" ^ channel_id ^ "-" ^ actor_id
       ; dedupe_key = "dk-" ^ channel_id ^ "-" ^ actor_id
@@ -983,7 +983,7 @@ let test_an_answer_may_mention_its_threads_people_and_the_asker () =
       ; actor =
           { actor_id = Some actor_id
           ; display_name = None
-          ; authority = Store.External
+          ; authority
           ; account = None
           }
       ; urgency = Att.Ambient
@@ -995,13 +995,14 @@ let test_an_answer_may_mention_its_threads_people_and_the_asker () =
       }
   in
   let ambient_ids =
-    SP.slack_attention_user_ids ~channel_id:"C1"
-      [ att_item ~channel_id:"C1" ~actor_id:"U_AMBIENT" ~preview:"cc <@U_INLINE>"
-      ; att_item ~channel_id:"C2" ~actor_id:"U_FOREIGN_ATT" ~preview:"cc <@U_FOREIGN_INL>"
+    Att.slack_attention_user_ids ~channel_id:"C1"
+      [ att_item ~channel_id:"C1" ~actor_id:"U_AMBIENT" ~preview:"cc <@U_INLINE>" ()
+      ; att_item ~authority:Store.Owner ~channel_id:"C1" ~actor_id:"U_OWNER_ATT" ~preview:"" ()
+      ; att_item ~channel_id:"C2" ~actor_id:"U_FOREIGN_ATT" ~preview:"cc <@U_FOREIGN_INL>" ()
       ]
   in
   check (list string) "attention extracts speakers and inline mentions for target channel"
-    [ "U_AMBIENT"; "U_INLINE" ] ambient_ids;
+    [ "U_AMBIENT"; "U_INLINE"; "U_OWNER_ATT" ] ambient_ids;
   Fun.protect ~finally:SP.For_testing.clear_observed_slack_channel_users (fun () ->
     SP.For_testing.clear_observed_slack_channel_users ();
     SP.record_observed_slack_channel_users ~keeper_name:"k" ~channel_id:"C1"
@@ -1010,7 +1011,7 @@ let test_an_answer_may_mention_its_threads_people_and_the_asker () =
     check (list string) "observed store keeps valid user ids per keeper and channel"
       [ "U_OBS" ] observed;
     check (list string) "people of this channel across threads, additional ids, and asker"
-      [ "U_AMBIENT"; "U_ASKER"; "U_HERE"; "U_INLINE"; "U_OBS"; "U_OTHER_THREAD" ]
+      [ "U_AMBIENT"; "U_ASKER"; "U_HERE"; "U_INLINE"; "U_OBS"; "U_OTHER_THREAD"; "U_OWNER_ATT" ]
       (SP.slack_mentionable
          ~additional_user_ids:(ambient_ids @ observed)
          ~channel_id:"C1" ~thread_ts:(Some "T1") ~asker:"U_ASKER"

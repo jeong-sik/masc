@@ -74,23 +74,8 @@ val validate_user_mentions_against_roster :
     the exact channel roster). Syntactically valid but stale, hallucinated, or
     cross-channel user ids are rejected before any effect. *)
 
-val slack_attention_user_ids :
-  channel_id:string ->
-  Keeper_external_attention.event list ->
-  string list
-(** Valid Slack user ids observed as external speakers or inline [<@U...>] /
-    [<@W...>] mentions in ambient attention events for [channel_id]. *)
-
-val record_observed_slack_channel_users :
-  keeper_name:string ->
-  channel_id:string ->
-  string list ->
-  unit
-(** Record valid Slack user ids observed via [keeper_surface_read] for
-    [(keeper_name, channel_id)] in a bounded process-local cache (FIFO-evicted
-    past 256 [(keeper_name, channel_id)] pairs) so subsequent mentions in the
     same turn or channel can notify them. [Keeper_chat_store] and
-    [Keeper_external_attention] remain durable across restarts. *)
+    the external attention store remain durable across restarts. *)
 
 val observed_slack_channel_users :
   keeper_name:string ->

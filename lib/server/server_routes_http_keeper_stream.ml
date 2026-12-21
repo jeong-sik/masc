@@ -3496,7 +3496,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                       ~mentionable:
                         (Keeper_surface_post.slack_mentionable
                            ~additional_user_ids:
-                             (Keeper_surface_post.slack_attention_user_ids ~channel_id
+                             (Keeper_external_attention.slack_attention_user_ids ~channel_id
                                 (Keeper_external_attention.load_recent_events ~base_path ~keeper_name)
                               @ Keeper_surface_post.observed_slack_channel_users
                                   ~keeper_name ~channel_id)

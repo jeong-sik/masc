@@ -648,6 +648,48 @@ let recorded_item_by_event_id events event_id =
 module String_map = Map.Make (String)
 module String_set = Set.Make (String)
 
+let is_ascii_upper_or_digit = function
+  | 'A' .. 'Z' | '0' .. '9' -> true
+  | _ -> false
+
+let is_valid_slack_user_id value =
+  let length = String.length value in
+  length >= 2
+  && (value.[0] = 'U' || value.[0] = 'W')
+  && String.for_all is_ascii_upper_or_digit value
+
+let add_valid_slack_user acc id =
+  let trimmed = String.trim id in
+  if is_valid_slack_user_id trimmed then String_set.add trimmed acc else acc
+
+let slack_attention_user_ids ~channel_id events =
+  List.fold_left
+    (fun acc (Recorded item) ->
+       match item.conversation.surface with
+       | Surface_ref.Slack { channel_id = item_channel; _ }
+         when String.equal item_channel channel_id ->
+         let acc =
+           match item.actor.authority, item.actor.actor_id with
+           | (Keeper_chat_store.External | Keeper_chat_store.Owner), Some id ->
+             add_valid_slack_user acc id
+           | (Keeper_chat_store.External | Keeper_chat_store.Owner), None
+           | (Keeper_chat_store.Keeper | Keeper_chat_store.Agent_session), (Some _ | None) ->
+             acc
+         in
+         List.fold_left add_valid_slack_user acc
+           (Slack_wire_text.user_ids item.content_preview)
+       | Surface_ref.Slack _
+       | Surface_ref.Dashboard _
+       | Surface_ref.Discord _
+       | Surface_ref.Webhook _
+       | Surface_ref.Agent
+       | Surface_ref.Broadcast
+       | Surface_ref.Gate _ ->
+         acc)
+    String_set.empty
+    events
+  |> String_set.elements
+
 let recorded_items_by_event_ids ~base_path ~keeper_name ~event_ids =
   let open Result.Syntax in
   let* events = load_events_result ~base_path ~keeper_name in

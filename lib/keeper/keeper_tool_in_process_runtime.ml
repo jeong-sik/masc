@@ -3351,7 +3351,7 @@ let surface_post_with_outcome
         let additional_user_ids =
           match target with
           | Keeper_surface_post.To_slack { channel_id; _ } ->
-            Keeper_surface_post.slack_attention_user_ids ~channel_id
+            Keeper_external_attention.slack_attention_user_ids ~channel_id
               (Keeper_external_attention.load_recent_events
                  ~base_path:config.Workspace.base_path ~keeper_name:meta.name)
             @ Keeper_surface_post.observed_slack_channel_users

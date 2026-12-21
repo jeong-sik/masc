@@ -204,6 +204,11 @@ val load_recent_events : base_path:string -> keeper_name:string -> event list
     incomplete final fragment remain visible; malformed rows and store failures
     log a warning and return [[]]. *)
 
+val slack_attention_user_ids : channel_id:string -> event list -> string list
+(** Valid Slack user ids ([U...]/[W...]) observed as human speakers
+    ([External] or [Owner]) or inline [<@U...>] / [<@W...>] mentions in
+    recorded attention events for [channel_id], sorted and deduplicated. *)
+
 type malformed_line_error =
   | Json_syntax_error of string
   | Invalid_payload of string

@@ -18,26 +18,32 @@ type t =
   ; max_entries : int
   ; max_query_bytes : int
   ; schema : Coordinates.schema
+  ; on_problem : problem -> unit
   ; entries : (key, (Report.entry, problem) result) Hashtbl.t
   ; order : key Queue.t  (** oldest first *)
   }
 
-let create ~max_entries ~max_query_bytes schema =
+let create ~max_entries ~max_query_bytes ~on_problem schema =
   { lock = Mutex.create ()
   ; max_entries
   ; max_query_bytes
   ; schema
+  ; on_problem
   ; entries = Hashtbl.create max_entries
   ; order = Queue.create ()
   }
 ;;
 
 let compute t ~operation_name variables document =
-  match Coordinates.collect t.schema variables document with
-  | Error error -> Error (Collect_failed error)
-  | Ok coordinates ->
-    Option.to_result ~none:No_coordinates
-      (Report.entry ~request_operation_name:operation_name ~document ~coordinates)
+  let result =
+    match Coordinates.collect t.schema variables document with
+    | Error error -> Error (Collect_failed error)
+    | Ok coordinates ->
+      Option.to_result ~none:No_coordinates
+        (Report.entry ~request_operation_name:operation_name ~document ~coordinates)
+  in
+  Result.iter_error t.on_problem result;
+  result
 ;;
 
 let keep t key value =
@@ -51,7 +57,6 @@ let keep t key value =
 ;;
 
 let entry t ~query ~operation_name ~variables document =
-  let variables = Coordinates.variables variables in
   if String.length query > t.max_query_bytes
   then compute t ~operation_name variables document
   else (

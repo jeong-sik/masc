@@ -55,17 +55,26 @@ let test_which_requests_count () =
        let config = Workspace_utils.default_config base_path in
        ignore (Workspace.init config ~agent_name:None);
        let caller = Masc_test_deps.operator_caller () in
-       let records = ref [] in
-       Graphql_api.install_usage_sink (fun record -> records := record :: !records);
+       let observations = ref [] in
+       Graphql_api.install_usage_sink (fun observation ->
+         observations := observation :: !observations);
+       let entries = Graphql_api.usage_entries () in
        let ask ?variables_json query =
          ignore
            (Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false ?variables_json
               ~query ())
        in
+       (* The sink only queues; records are made later, as the sending fiber
+          does. *)
        let taken () =
-         let all = List.rev !records in
-         records := [];
-         List.map read all
+         let all = List.rev !observations in
+         observations := [];
+         List.map
+           (fun observation ->
+              match Graphql_api.usage_record entries observation with
+              | Some record -> read record
+              | None -> Alcotest.fail "no record")
+           all
        in
        ask "{ __typename }";
        (match taken () with
@@ -83,10 +92,14 @@ let test_which_requests_count () =
         | [ (_, errors) ] -> Alcotest.(check int) "a coercion failure counts with its error" 1 errors
         | got -> Alcotest.failf "one record for the coercion failure, got %d" (List.length got));
        ask ~variables_json:(`Assoc [ "n", `String "Query" ]) typed;
-       match taken () with
-       | [ (fields, 0) ] ->
-         Alcotest.(check bool) "a set variable gives !" true (List.mem "Query.__type.name!" fields)
-       | got -> Alcotest.failf "one clean record, got %d" (List.length got))
+       (match taken () with
+        | [ (fields, 0) ] ->
+          Alcotest.(check bool) "a set variable gives !" true
+            (List.mem "Query.__type.name!" fields)
+        | got -> Alcotest.failf "one clean record, got %d" (List.length got));
+       Graphql_api.remove_usage_sink ();
+       ask "{ __typename }";
+       Alcotest.(check int) "no sink, no observation" 0 (List.length !observations))
 ;;
 
 let () =

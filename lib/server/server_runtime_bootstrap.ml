@@ -410,7 +410,9 @@ let read_hive_token ~base_path record () =
          "%s is not configured in %s"
          (Install_secret_store.record_name record)
          place)
-  | Install_secret_store.Read_failed { reason; _ } -> Graphql_hive_publisher.No_token reason
+  | Install_secret_store.Read_failed { reason; _ } ->
+    Graphql_hive_publisher.No_token
+      (Printf.sprintf "%s does not read: %s" (Install_secret_store.record_name record) reason)
 ;;
 
 let log_hive_publish_status status =
@@ -502,24 +504,29 @@ let log_hive_usage_mode mode =
   let line = "graphql_hive: usage " ^ Graphql_hive_usage_reporter.mode_to_string mode in
   match mode with
   | Graphql_hive_usage_reporter.Sending -> Log.Server.info "%s" line
+  | Graphql_hive_usage_reporter.Retrying _
   | Graphql_hive_usage_reporter.Rate_limited
+  | Graphql_hive_usage_reporter.Waiting_for_token _
   | Graphql_hive_usage_reporter.Stopped_until_new_record _
   | Graphql_hive_usage_reporter.Stopped_until_restart _ -> Log.Server.warn "%s" line
 ;;
 
-(* RFC the-registry-knows-who-reads-each-field §3.4: with every layer 3 key,
-   requests hand usage records to a bounded buffer and one daemon fiber
-   sends a batch every interval. Without them no buffer exists. When the
-   switch is cancelled the fiber sends once more, unless stopped or after a
-   429, and logs how many records were not sent. *)
+(* RFC the-registry-knows-who-reads-each-field §3.4: with every layer 3 key
+   and a readable hive_usage record, requests queue usage observations in a
+   bounded buffer and one daemon fiber turns them into records and sends a
+   batch every interval. Otherwise no buffer exists. When the switch is
+   cancelled the fiber sends once more, within usage_timeout_seconds in all,
+   unless stopped or after a 429, and logs how many records were not sent.
+   However the fiber ends, the sink goes with it. *)
 let start_graphql_hive_usage ~sw ~clock ~base_path =
   match Graphql_hive_usage_reporter.enabled (Graphql_hive_settings.current ()) with
   | None -> ()
   | Some { endpoint; usage } ->
+    let timeout = float_of_int usage.send_timeout_seconds in
     let post ~headers ~body =
       Masc_http_client.request
         ~clock
-        ~timeout_sec:(float_of_int usage.send_timeout_seconds)
+        ~timeout_sec:timeout
         ~max_body_bytes:Graphql_hive_usage_reporter.max_answer_bytes
         ~method_:`POST
         ~url:endpoint
@@ -527,36 +534,46 @@ let start_graphql_hive_usage ~sw ~clock ~base_path =
         ~body
         ()
     in
-    let reporter =
-      Graphql_hive_usage_reporter.create
-        ~capacity:usage.buffer_records
-        ~read_token:(read_hive_token ~base_path Install_secret_store.Hive_usage)
-        ~same_stamp:same_install_record
-        ~post
-        ~request_id:hive_request_id
-    in
-    Graphql_api.install_usage_sink (Graphql_hive_usage_reporter.add reporter);
-    let interval = float_of_int usage.interval_seconds in
-    let rec send_every_interval () =
-      Eio.Time.sleep clock interval;
-      let before = Graphql_hive_usage_reporter.mode reporter in
-      Graphql_hive_usage_reporter.tick reporter;
-      let after = Graphql_hive_usage_reporter.mode reporter in
-      (* The reporter assigns a new mode only when it changes. *)
-      if not (before == after) then log_hive_usage_mode after;
-      send_every_interval ()
-    in
-    Eio.Fiber.fork_daemon ~sw (fun () ->
-      (try send_every_interval () with
-       | Eio.Cancel.Cancelled _ as cancelled ->
-         let left =
-           Eio.Cancel.protect (fun () -> Graphql_hive_usage_reporter.shutdown reporter)
-         in
-         Log.Server.info "graphql_hive: usage: %d records not sent at shutdown" left;
-         raise cancelled
-       | exn ->
-         Log.Server.error "graphql_hive: usage fiber failed: %s" (Printexc.to_string exn));
-      `Stop_daemon)
+    let entries = Graphql_api.usage_entries () in
+    (match
+       Graphql_hive_usage_reporter.create
+         ~capacity:usage.buffer_records
+         ~prepare:(Graphql_api.usage_record entries)
+         ~read_token:(read_hive_token ~base_path Install_secret_store.Hive_usage)
+         ~same_stamp:same_install_record
+         ~post
+         ~request_id:hive_request_id
+     with
+     | Error reason -> Log.Server.warn "graphql_hive: usage reporting off: %s" reason
+     | Ok reporter ->
+       Graphql_api.install_usage_sink (Graphql_hive_usage_reporter.add reporter);
+       let interval = float_of_int usage.interval_seconds in
+       let rec send_every_interval () =
+         Eio.Time.sleep clock interval;
+         Option.iter log_hive_usage_mode (Graphql_hive_usage_reporter.tick reporter);
+         send_every_interval ()
+       in
+       Eio.Fiber.fork_daemon ~sw (fun () ->
+         (try send_every_interval () with
+          | Eio.Cancel.Cancelled _ as cancelled ->
+            Graphql_api.remove_usage_sink ();
+            Eio.Cancel.protect (fun () ->
+              match
+                Eio.Time.with_timeout clock timeout (fun () ->
+                  Ok (Graphql_hive_usage_reporter.shutdown reporter))
+              with
+              | Ok left -> Log.Server.info "graphql_hive: usage: %d records not sent at shutdown" left
+              | Error `Timeout ->
+                Log.Server.warn
+                  "graphql_hive: usage: the shutdown send ran out of time; %d records not sent"
+                  (Graphql_hive_usage_reporter.buffered reporter));
+            raise cancelled
+          | exn ->
+            Graphql_api.remove_usage_sink ();
+            Log.Server.error
+              "graphql_hive: usage reporting ended, requests no longer queue usage: %s"
+              (Printexc.to_string exn));
+         `Stop_daemon))
 ;;
 
 let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net

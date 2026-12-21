@@ -56,9 +56,15 @@ val record :
 val timestamp_ms : record -> int
 val max_errors_total : int
 
-val record_bytes : record -> int
-(** An upper bound on what the record adds to {!body}: its operation and its
-    map entry, as if no other record shared the entry. *)
+val key : record -> string
+(** Its map entry's key. *)
+
+val operation_bytes : record -> int
+(** What its operation adds to {!body}, measured once when it was made. *)
+
+val entry_bytes : record -> int
+(** What its map entry adds to {!body}: once per key in a body, measured
+    once when the entry was made. *)
 
 val max_report_bytes : int
 (** 15 MB less 64 KiB for the body's own braces and counts: Hive refuses

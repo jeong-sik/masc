@@ -78,8 +78,12 @@ let make ?(capacity = 100) () =
     hive.answer ids
   in
   let reporter =
-    R.create ~capacity ~read_token:(fun () -> hive.token) ~same_stamp:Int.equal ~post
-      ~request_id:(fun () -> "req")
+    match
+      R.create ~capacity ~prepare:Option.some ~read_token:(fun () -> hive.token)
+        ~same_stamp:Int.equal ~post ~request_id:(fun () -> "req")
+    with
+    | Ok reporter -> reporter
+    | Error reason -> Alcotest.fail reason
   in
   hive, reporter
 ;;
@@ -89,13 +93,18 @@ let range a b = List.init (b - a + 1) (fun i -> a + i)
 let ints = Alcotest.(list int)
 let last_sent hive = List.nth hive.sent (List.length hive.sent - 1)
 
-let mode_name reporter =
-  match R.mode reporter with
+let name_of_mode = function
   | R.Sending -> "sending"
+  | R.Retrying (R.No_response _) -> "retrying: no response"
+  | R.Retrying (R.Server_error status) -> Printf.sprintf "retrying: %d" status
   | R.Rate_limited -> "rate limited"
+  | R.Waiting_for_token reason -> "waiting: " ^ reason
   | R.Stopped_until_new_record _ -> "stopped until new record"
   | R.Stopped_until_restart _ -> "stopped until restart"
 ;;
+
+let mode_name reporter = name_of_mode (R.mode reporter)
+let tick reporter = ignore (R.tick reporter)
 
 let is_sending reporter = String.equal (mode_name reporter) "sending"
 
@@ -111,7 +120,7 @@ let test_full_buffer_drops_oldest () =
   let hive, reporter = make ~capacity:3 () in
   add_ids reporter (range 1 5);
   Alcotest.(check int) "buffer full" 2 (R.counts reporter).buffer_full;
-  R.tick reporter;
+  tick reporter;
   Alcotest.check ints "the newest stay" [ 3; 4; 5 ] (last_sent hive);
   check_conserved reporter ~added:5
 ;;
@@ -123,7 +132,7 @@ let test_batch_in_flight_is_not_counted_twice () =
   add_ids reporter (range 1 3);
   hive.answer <- (fun _ -> response 503 "");
   hive.during <- (fun () -> add_ids reporter (range 4 7));
-  R.tick reporter;
+  tick reporter;
   Alcotest.check ints "batch" [ 1; 2; 3 ] (last_sent hive);
   let c = R.counts reporter in
   (* 4..7 in a buffer of 3 drops 4; 1..3 back in front then drops 1, 2, 3. *)
@@ -131,7 +140,7 @@ let test_batch_in_flight_is_not_counted_twice () =
   check_conserved reporter ~added:7;
   hive.during <- ignore;
   hive.answer <- all_taken;
-  R.tick reporter;
+  tick reporter;
   Alcotest.check ints "left" [ 5; 6; 7 ] (last_sent hive)
 ;;
 
@@ -141,16 +150,24 @@ let test_retry_sends_the_same_records () =
        let hive, reporter = make () in
        add_ids reporter [ 1; 2 ];
        hive.answer <- (fun _ -> failing);
-       R.tick reporter;
+       tick reporter;
        Alcotest.(check string) (label ^ ": mode") mode_after (mode_name reporter);
        add_ids reporter [ 3 ];
        hive.answer <- all_taken;
-       R.tick reporter;
+       tick reporter;
        Alcotest.check ints (label ^ ": same records first") [ 1; 2; 3 ] (last_sent hive);
        Alcotest.(check int) (label ^ ": sent") 3 (R.counts reporter).sent;
        Alcotest.(check bool) (label ^ ": sending") true (is_sending reporter))
-    [ "5xx", response 502 "", "sending"
-    ; "no response", Error Masc_http_client.Pool_unavailable, "sending"
+    [ "5xx", response 502 "", "retrying: 502"
+    ; "no response", Error Masc_http_client.Pool_unavailable, "retrying: no response"
+    ; ( "timed out"
+      , Error (Masc_http_client.Request_failed (Masc_http_client.Pool.Timed_out { after_seconds = 1. }))
+      , "retrying: no response" )
+    ; ( "5xx answer over the limit"
+      , Error
+          (Masc_http_client.Request_failed
+             (Masc_http_client.Pool.Body_limit_exceeded { status = 503; limit = 10 }))
+      , "retrying: 503" )
     ; "429", response 429 "", "rate limited"
     ]
 ;;
@@ -162,16 +179,16 @@ let test_refusal_stops_until_the_record_changes () =
        let hive, reporter = make () in
        add_ids reporter [ 1 ];
        hive.answer <- (fun _ -> response status "no");
-       R.tick reporter;
+       tick reporter;
        (match R.mode reporter with
         | R.Stopped_until_new_record { stop = R.Refused { status = s; _ }; stamp = 1 } ->
           Alcotest.(check int) label status s
         | _ -> Alcotest.failf "%s: not stopped" label);
        hive.answer <- all_taken;
-       R.tick reporter;
+       tick reporter;
        Alcotest.(check int) (label ^ ": same record, no send") 1 (List.length hive.sent);
        hive.token <- P.Token { value = "new"; stamp = 2 };
-       R.tick reporter;
+       tick reporter;
        Alcotest.check ints (label ^ ": new record sends") [ 1 ] (last_sent hive);
        Alcotest.(check bool) (label ^ ": sending") true (is_sending reporter))
     [ 400; 401; 403; 404; 302; 418 ]
@@ -183,7 +200,7 @@ let test_too_large_halves () =
   let hive, reporter = make () in
   add_ids reporter (range 1 8);
   hive.answer <- (fun ids -> if List.length ids > 2 then response 413 "" else all_taken ids);
-  R.tick reporter;
+  tick reporter;
   Alcotest.(check (list ints)) "halves"
     [ range 1 8; range 1 4; [ 1; 2 ]; [ 3; 4 ]; range 5 8; [ 5; 6 ]; [ 7; 8 ] ]
     hive.sent;
@@ -197,10 +214,10 @@ let test_too_large_halves () =
       else if List.mem 3 ids
       then response 503 ""
       else all_taken ids);
-  R.tick reporter;
+  tick reporter;
   Alcotest.(check int) "1 and 2 sent" 2 (R.counts reporter).sent;
   hive.answer <- all_taken;
-  R.tick reporter;
+  tick reporter;
   Alcotest.check ints "3..8 back in order" (range 3 8) (last_sent hive);
   check_conserved reporter ~added:8
 ;;
@@ -209,7 +226,7 @@ let test_one_record_too_large_stops () =
   let hive, reporter = make () in
   add_ids reporter [ 1 ];
   hive.answer <- (fun _ -> response 413 "");
-  R.tick reporter;
+  tick reporter;
   (match R.mode reporter with
    | R.Stopped_until_new_record { stop = R.Refused { status = 413; _ }; _ } -> ()
    | _ -> Alcotest.fail "one record at 413 stops");
@@ -221,13 +238,13 @@ let test_rejected_count_and_continue () =
   let hive, reporter = make () in
   add_ids reporter [ 1; 2; 3 ];
   hive.answer <- (fun _ -> counted ~accepted:2 ~rejected:1);
-  R.tick reporter;
+  tick reporter;
   let c = R.counts reporter in
   Alcotest.(check (pair int int)) "sent, rejected" (2, 1) (c.sent, c.hive_rejected);
   Alcotest.(check bool) "still sending" true (is_sending reporter);
   add_ids reporter [ 4 ];
   hive.answer <- all_taken;
-  R.tick reporter;
+  tick reporter;
   Alcotest.check ints "next batch" [ 4 ] (last_sent hive)
 ;;
 
@@ -237,7 +254,7 @@ let test_unknown_result_stops_for_good () =
        let hive, reporter = make () in
        add_ids reporter [ 1; 2 ];
        hive.answer <- (fun _ -> response 200 body);
-       R.tick reporter;
+       tick reporter;
        Alcotest.(check int) (label ^ ": unknown") 2 (R.counts reporter).result_unknown;
        Alcotest.(check int) (label ^ ": not kept") 0 (R.buffered reporter);
        Alcotest.(check string) (label ^ ": stopped for good") "stopped until restart"
@@ -245,7 +262,7 @@ let test_unknown_result_stops_for_good () =
        add_ids reporter [ 3 ];
        hive.token <- P.Token { value = "new"; stamp = 2 };
        hive.answer <- all_taken;
-       R.tick reporter;
+       tick reporter;
        Alcotest.(check int) (label ^ ": no more requests") 1 (List.length hive.sent);
        check_conserved reporter ~added:3)
     [ "sum differs", {|{"id":"r","operations":{"accepted":1,"rejected":0}}|}
@@ -260,11 +277,11 @@ let test_send_that_raises_returns_the_batch () =
   add_ids reporter [ 1; 2 ];
   hive.during <- (fun () -> failwith "cancelled");
   (match R.tick reporter with
-   | () -> Alcotest.fail "the exception is kept"
+   | Some _ | None -> Alcotest.fail "the exception is kept"
    | exception Failure _ -> ());
   Alcotest.(check int) "back in the buffer" 2 (R.buffered reporter);
   hive.during <- ignore;
-  R.tick reporter;
+  tick reporter;
   Alcotest.(check (list ints)) "sent again next" [ [ 1; 2 ]; [ 1; 2 ] ] hive.sent;
   Alcotest.(check int) "then sent" 2 (R.counts reporter).sent
 ;;
@@ -277,31 +294,160 @@ let test_shutdown () =
   let hive, reporter = make () in
   add_ids reporter [ 1 ];
   hive.answer <- (fun _ -> response 429 "");
-  R.tick reporter;
+  tick reporter;
   add_ids reporter [ 2 ];
   Alcotest.(check int) "after 429: no send, two left" 2 (R.shutdown reporter);
   Alcotest.(check int) "one request" 1 (List.length hive.sent);
   let hive, reporter = make () in
   add_ids reporter [ 1 ];
   hive.answer <- (fun _ -> response 401 "");
-  R.tick reporter;
+  tick reporter;
   Alcotest.(check int) "stopped: no send" 1 (R.shutdown reporter);
   Alcotest.(check int) "one request (stopped)" 1 (List.length hive.sent)
 ;;
 
-let test_no_token_waits () =
+(* RFC §3.4 "켜기": without a hive_usage record at start there is no
+   buffer, and the reason says which record. *)
+let test_no_record_no_buffer () =
+  match
+    R.create ~capacity:10 ~prepare:Option.some
+      ~read_token:(fun () -> P.No_token "hive_usage is not configured in the store")
+      ~same_stamp:Int.equal
+      ~post:(fun ~headers:_ ~body:_ -> Alcotest.fail "no request")
+      ~request_id:(fun () -> "req")
+  with
+  | Ok _ -> Alcotest.fail "a buffer without the record"
+  | Error reason ->
+    Alcotest.(check string) "reason" "hive_usage is not configured in the store" reason
+;;
+
+(* A record that stops reading after start: the reason is kept, nothing is
+   sent, and the log hears each change once. *)
+let test_record_gone_waits () =
   let hive, reporter = make () in
-  hive.token <- P.No_token "hive_usage is not configured";
   add_ids reporter [ 1 ];
-  R.tick reporter;
+  hive.token <- P.No_token "hive_usage does not read: denied";
+  Alcotest.(check (option string)) "into waiting"
+    (Some "waiting: hive_usage does not read: denied")
+    (Option.map name_of_mode (R.tick reporter));
+  Alcotest.(check (option string)) "still waiting: no line" None
+    (Option.map name_of_mode (R.tick reporter));
   Alcotest.(check int) "no request" 0 (List.length hive.sent);
   hive.token <- P.Token { value = "secret"; stamp = 1 };
-  R.tick reporter;
+  Alcotest.(check (option string)) "out of waiting" (Some "sending")
+    (Option.map name_of_mode (R.tick reporter));
   Alcotest.check ints "sent" [ 1 ] (last_sent hive)
 ;;
 
+(* A failing send is a typed mode; the log hears the way in and the way out,
+   not every retry. *)
+let test_failure_transitions_are_reported_once () =
+  let hive, reporter = make () in
+  let step ids answer =
+    add_ids reporter ids;
+    hive.answer <- (fun _ -> answer);
+    Option.map name_of_mode (R.tick reporter)
+  in
+  Alcotest.(check (option string)) "into retrying" (Some "retrying: 503")
+    (step [ 1 ] (response 503 ""));
+  Alcotest.(check (option string)) "retrying again" None (step [] (response 502 ""));
+  Alcotest.(check (option string)) "out" (Some "sending")
+    (step [] (counted ~accepted:1 ~rejected:0));
+  Alcotest.(check (option string)) "stop" (Some "stopped until new record")
+    (step [ 2 ] (response 401 ""));
+  hive.token <- P.Token { value = "new"; stamp = 2 };
+  Alcotest.(check (option string)) "a new record refused again is a new line"
+    (Some "stopped until new record") (step [] (response 401 ""))
+;;
+
+(* What the HTTP client gives instead of a response is judged like the
+   status it saw. *)
+let test_client_failures () =
+  let over status =
+    Error
+      (Masc_http_client.Request_failed
+         (Masc_http_client.Pool.Body_limit_exceeded { status; limit = 65536 }))
+  in
+  let run answer =
+    let hive, reporter = make () in
+    add_ids reporter [ 1; 2 ];
+    hive.answer <- (fun _ -> answer);
+    tick reporter;
+    let first = mode_name reporter in
+    hive.answer <- all_taken;
+    tick reporter;
+    let same_record = List.length hive.sent in
+    hive.token <- P.Token { value = "new"; stamp = 2 };
+    tick reporter;
+    hive, reporter, first, same_record
+  in
+  let hive, reporter, _, _ = run (over 200) in
+  Alcotest.(check string) "200 too large: stopped for good" "stopped until restart"
+    (mode_name reporter);
+  Alcotest.(check int) "result unknown" 2 (R.counts reporter).result_unknown;
+  Alcotest.(check int) "not sent again" 1 (List.length hive.sent);
+  let hive, reporter, first, same_record = run (over 400) in
+  Alcotest.(check string) "400 too large: stopped" "stopped until new record" first;
+  Alcotest.(check int) "400 too large: no send on the same record" 1 same_record;
+  Alcotest.(check int) "400 too large: kept, sent after a new record" 2 (List.length hive.sent);
+  Alcotest.(check int) "then taken" 2 (R.counts reporter).sent;
+  let hive, reporter, first, same_record =
+    run
+      (Error
+         (Masc_http_client.Request_failed
+            (Masc_http_client.Pool.Invalid_request Masc_http_client.Pool.No_resolved_addresses)))
+  in
+  Alcotest.(check string) "refused by the client: stopped" "stopped until new record" first;
+  Alcotest.(check int) "refused by the client: no send on the same record" 1 same_record;
+  Alcotest.(check int) "refused by the client: sent after a new record" 2 (List.length hive.sent);
+  Alcotest.(check int) "then taken (client)" 2 (R.counts reporter).sent
+;;
+
+(* A map entry counts once per batch: 30 records sharing a 1 MB entry fit
+   one report. *)
+let test_shared_entry_counts_once () =
+  let hive, reporter = make () in
+  let entry =
+    match
+      Report.entry ~request_operation_name:None ~document
+        ~coordinates:
+          (List.init 100 (fun i -> Printf.sprintf "Query.f%d_%s" i (String.make 10_000 'x')))
+    with
+    | Some entry -> entry
+    | None -> Alcotest.fail "entry"
+  in
+  List.iter
+    (fun id ->
+       R.add reporter
+         (Report.record entry ~timestamp_ms:id ~duration_ns:1 ~errors_total:0 ~client:None))
+    (range 1 30);
+  tick reporter;
+  Alcotest.check ints "one batch" (range 1 30) (last_sent hive)
+;;
+
+(* An item [prepare] turns into nothing leaves the buffer. *)
+let test_prepare_none () =
+  let sent = ref 0 in
+  match
+    R.create ~capacity:10
+      ~prepare:(fun id -> if id = 2 then None else Some (record id))
+      ~read_token:(fun () -> P.Token { value = "secret"; stamp = 1 })
+      ~same_stamp:Int.equal
+      ~post:(fun ~headers:_ ~body ->
+        sent := List.length (ids_of_body body);
+        counted ~accepted:!sent ~rejected:0)
+      ~request_id:(fun () -> "req")
+  with
+  | Error reason -> Alcotest.fail reason
+  | Ok reporter ->
+    List.iter (R.add reporter) [ 1; 2; 3 ];
+    ignore (R.tick reporter);
+    Alcotest.(check int) "two sent" 2 !sent;
+    Alcotest.(check int) "none left" 0 (R.buffered reporter)
+;;
+
 (* A batch stays under Hive's 15 MB: the sender cuts it before it would
-   need a 413. Each record here holds about 1 MB of coordinates. *)
+   need a 413. Each record here has its own map entry of about 1 MB. *)
 let test_batch_stays_under_the_report_limit () =
   let hive, reporter = make () in
   let big id =
@@ -309,11 +455,12 @@ let test_batch_stays_under_the_report_limit () =
       (Option.map
          (fun entry -> Report.record entry ~timestamp_ms:id ~duration_ns:1 ~errors_total:0 ~client:None)
          (Report.entry ~request_operation_name:None ~document
-            ~coordinates:(List.init 100 (fun i -> Printf.sprintf "Query.f%d_%s" i (String.make 10_000 'x')))))
+            ~coordinates:
+              (List.init 100 (fun i -> Printf.sprintf "Query.f%d_%d_%s" id i (String.make 10_000 'x')))))
   in
   List.iter (fun id -> R.add reporter (big id)) (range 1 20);
-  R.tick reporter;
-  R.tick reporter;
+  tick reporter;
+  tick reporter;
   match hive.sent with
   | [ first; second ] ->
     Alcotest.(check bool) "cut into two batches in order" true
@@ -394,12 +541,17 @@ let test_entry_cache () =
       ; "String", Graphql_hive_coordinates.Scalar
       ]
   in
-  let cache = Graphql_hive_usage_entries.create ~max_entries:2 ~max_query_bytes:64 schema in
+  let problems = ref 0 in
+  let cache =
+    Graphql_hive_usage_entries.create ~max_entries:2 ~max_query_bytes:64
+      ~on_problem:(fun _ -> incr problems) schema
+  in
   let ask ?(variables = []) query =
     match Graphql_parser.parse query with
     | Error message -> Alcotest.fail message
     | Ok document ->
-      Graphql_hive_usage_entries.entry cache ~query ~operation_name:None ~variables document
+      Graphql_hive_usage_entries.entry cache ~query ~operation_name:None
+        ~variables:(Graphql_hive_coordinates.variables variables) document
   in
   let fields result =
     match result with
@@ -424,7 +576,16 @@ let test_entry_cache () =
   Alcotest.(check int) "bounded" 2 (Graphql_hive_usage_entries.cached cache);
   let long = "{ ping " ^ String.make 64 ' ' ^ "}" in
   ignore (fields (ask long));
-  Alcotest.(check int) "a long query is not kept" 2 (Graphql_hive_usage_entries.cached cache)
+  Alcotest.(check int) "a long query is not kept" 2 (Graphql_hive_usage_entries.cached cache);
+  (* A failure is heard when it is computed, not when it is found again. *)
+  let failed () =
+    match ask "{ nope }" with
+    | Error (Graphql_hive_usage_entries.Collect_failed _) -> ()
+    | Error Graphql_hive_usage_entries.No_coordinates | Ok _ -> Alcotest.fail "collect fails"
+  in
+  failed ();
+  failed ();
+  Alcotest.(check int) "one problem heard" 1 !problems
 ;;
 
 (* The request path only calls [add]. While a send is out, [add] on a full
@@ -437,7 +598,7 @@ let test_add_does_not_wait_on_a_send () =
     (fun () ->
       add_ids reporter (range 3 6);
       added_during_send := R.buffered reporter);
-  R.tick reporter;
+  tick reporter;
   Alcotest.(check int) "batch out, buffer full" 4 !added_during_send;
   Alcotest.(check int) "dropped as buffer full" 2 (R.counts reporter).buffer_full
 ;;
@@ -544,7 +705,13 @@ let () =
             test_unknown_result_stops_for_good
         ; Alcotest.test_case "a send that raises returns the batch" `Quick
             test_send_that_raises_returns_the_batch
-        ; Alcotest.test_case "no token waits" `Quick test_no_token_waits
+        ; Alcotest.test_case "no record at start, no buffer" `Quick test_no_record_no_buffer
+        ; Alcotest.test_case "a record gone after start waits" `Quick test_record_gone_waits
+        ; Alcotest.test_case "failures are logged on the way in and out" `Quick
+            test_failure_transitions_are_reported_once
+        ; Alcotest.test_case "client failures are judged by status" `Quick test_client_failures
+        ; Alcotest.test_case "a shared entry counts once" `Quick test_shared_entry_counts_once
+        ; Alcotest.test_case "prepare gives nothing" `Quick test_prepare_none
         ; Alcotest.test_case "shutdown sends once unless stopped or after 429" `Quick test_shutdown
         ; Alcotest.test_case "a batch stays under the report limit" `Quick
             test_batch_stays_under_the_report_limit

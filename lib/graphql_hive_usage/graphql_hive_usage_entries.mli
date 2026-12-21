@@ -14,19 +14,24 @@ val problem_to_string : problem -> string
 type t
 
 val create :
-  max_entries:int -> max_query_bytes:int -> Graphql_hive_coordinates.schema -> t
+  max_entries:int ->
+  max_query_bytes:int ->
+  on_problem:(problem -> unit) ->
+  Graphql_hive_coordinates.schema ->
+  t
 (** At most [max_entries] keys; the oldest key goes first. A query longer
-    than [max_query_bytes] is counted every time and not kept. *)
+    than [max_query_bytes] is counted every time and not kept.
+    [on_problem] hears each problem when it is computed, not when a kept
+    one is found again. *)
 
 val entry :
   t ->
   query:string ->
   operation_name:string option ->
-  variables:(string * Yojson.Safe.t) list ->
+  variables:Graphql_hive_coordinates.variables ->
   Graphql_parser.document ->
   (Graphql_hive_usage_report.entry, problem) result
-(** [document] is [query] parsed; [variables] are the request's, before
-    coercion. *)
+(** [document] is [query] parsed. *)
 
 val cached : t -> int
 (** How many keys are kept. *)

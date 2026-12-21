@@ -173,7 +173,7 @@ let test_a_create_boot_would_refuse_is_refused () =
     let refused name changes =
       Alcotest.(check int)
         (name ^ ": refused as invalid")
-        400
+        422
         (status_of (create ~changes ~config ~caller ~dry_run:false name));
       Alcotest.(check string) (name ^ ": no owner") "none" (owner_label fx name);
       Alcotest.(check bool) (name ^ ": no file") false (definition_exists ~config name)

@@ -329,7 +329,8 @@ enum BoardSortOrder {
   DISCUSSED
 }
 
-type BoardSubBoard {
+type BoardSubBoard implements Node {
+  id: ID!
   subBoardId: String!
   slug: String!
   name: String!

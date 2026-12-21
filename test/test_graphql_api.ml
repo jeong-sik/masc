@@ -49,6 +49,11 @@ let id_or_fail label = function
   | Error (err : Authz_id.error) ->
       Alcotest.failf "%s: %s" label (Authz_id.error_to_string err)
 
+let board_id_or_fail = function
+  | Ok id -> id
+  | Error error ->
+      Alcotest.failf "fixture Board id: %s" (Masc.Board.show_board_error error)
+
 let rec mkdir_p path =
   if path = "" || path = "/" || path = "." then ()
   else if Sys.file_exists path then ()
@@ -73,11 +78,12 @@ let read_schema_file () =
    operator. *)
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
     ?read_cache_stats ?keeper_costs ?runtime_probe ?tool_series ?models_metrics
-    ?allow_mutations ?reads_keeper ?variables_json ?operation_name query =
+    ?allow_mutations ?reads_keeper ?board_reader ?variables_json
+    ?operation_name query =
   let response =
     Graphql_api.handle_query ~config ~caller ?read_cache_stats ?keeper_costs
       ?runtime_probe ?tool_series ?models_metrics ?allow_mutations
-      ?reads_keeper ?variables_json ?operation_name ~query ()
+      ?reads_keeper ?board_reader ?variables_json ?operation_name ~query ()
   in
   (match response.status with
    | `OK -> ()
@@ -6682,6 +6688,26 @@ let gql_list = function
   | other ->
       Alcotest.failf "expected JSON list, got %s" (Yojson.Safe.to_string other)
 
+(* The Board store is one per process. A test that reads it opens it on its
+   own base path and drops it afterwards. *)
+let with_board ~base_path f =
+  let drop () =
+    Masc.Board.reset_global_for_test ();
+    Masc.Board_dispatch.reset_for_test ()
+  in
+  Masc_test_deps.with_workspace base_path @@ fun () ->
+  drop ();
+  Fun.protect ~finally:drop @@ fun () ->
+  match
+    Masc.Board_dispatch.init_jsonl ~base_path
+      ~recipient_lookup:Masc.Recipient_lookup.unavailable ()
+  with
+  | Ok () -> f ()
+  | Error
+      ( Masc.Board_dispatch.Workspace_mismatch _
+      | Masc.Board_dispatch.Workspace_binding_refused _ ) ->
+      Alcotest.fail "the Board refused the test's base path"
+
 let make_admin_caller ~narrowing () : Auth_gate.authenticated =
   { (make_worker_caller ~narrowing ()) with Auth_gate.role = Masc_domain.Admin }
 
@@ -6690,11 +6716,13 @@ let make_admin_caller ~narrowing () : Auth_gate.authenticated =
    in is let in, and a missing object is null without an error. A caller it
    refuses gets the root's Forbidden message, for an object that exists and
    for one that does not. An id that names no Node object is null for every
-   caller. Every request carries a Keeper read judge that reads every Keeper,
-   so KeeperToolApproval's null comes from its load, not from a missing
-   judge. *)
+   caller. Every request carries a Keeper read judge that reads every Keeper
+   and a Board reader that reads every post, so the null of a
+   KeeperToolApproval or a Board object comes from its load, not from a
+   missing judge or reader. *)
 let test_node_answers_like_its_root () =
-  with_workspace @@ fun ~base_path:_ ~config ->
+  with_workspace @@ fun ~base_path ~config ->
+  with_board ~base_path @@ fun () ->
   write_test_tasks config
     [ make_test_task ~id:"root-parity-task" ~title:"Root parity"
         ~created_at:"2026-01-01T00:00:00Z" Masc_domain.Todo
@@ -6712,6 +6740,8 @@ let test_node_answers_like_its_root () =
         "{ keeperToolApprovals { __typename } }"
     | Graphql_node_ref.Wiki_page_node ->
         {|{ wikiPages(slugs: ["no-such-page"]) { __typename } }|}
+    | Graphql_node_ref.Board_sub_board_node ->
+        "{ boardSubBoards { __typename } }"
   in
   let missing_ref = function
     | Graphql_node_ref.Goal_node -> Graphql_node_ref.Goal "no-such-goal"
@@ -6729,6 +6759,11 @@ let test_node_answers_like_its_root () =
         Graphql_node_ref.Keeper_tool_approval "no-such-approval"
     | Graphql_node_ref.Wiki_page_node ->
         Graphql_node_ref.Wiki_page "no-such-page"
+    | Graphql_node_ref.Board_sub_board_node ->
+        Graphql_node_ref.Board
+          (Graphql_node_ref.Sub_board
+             (board_id_or_fail
+                (Masc.Board.Sub_board_id.of_string "no-such-sub-board")))
   in
   let errors_of json =
     match gql_member "errors" json with `Null -> [] | errors -> gql_list errors
@@ -6746,7 +6781,8 @@ let test_node_answers_like_its_root () =
       (errors_of json)
   in
   let run ?variables_json caller query =
-    exec_ok ~config ~caller ~reads_keeper:(Fun.const true) ?variables_json
+    exec_ok ~config ~caller ~reads_keeper:(Fun.const true)
+      ~board_reader:Masc_board_handlers.Board_access.Operator ?variables_json
       query
   in
   let error_messages json =

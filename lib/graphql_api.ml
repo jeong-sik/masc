@@ -1779,6 +1779,7 @@ let node_root_field = function
   | Graphql_node_ref.Goal_verification_review_run_node -> "goalVerificationRuns"
   | Graphql_node_ref.Keeper_tool_approval_node -> "keeperToolApprovals"
   | Graphql_node_ref.Wiki_page_node -> "wikiPages"
+  | Graphql_node_ref.Board_sub_board_node -> "boardSubBoards"
 
 (* The type check of a Node type whose read context is the request itself:
    the permission row of its root field. *)
@@ -15547,27 +15548,44 @@ let web_push_query_fields, web_push_mutation_fields =
           ; caller = live.caller.Auth_gate.principal
           })
 
-let board_query_fields =
-  Graphql_board.make_fields ~authorize:(fun ctx ~field ->
-    match authorize_entry ctx ~parent:"Query" ~field with
-    | Error msg -> Error msg
-    | Ok live ->
-        if not (Auth_gate.is_human_member live.caller) then
-          Error
-            (Gql_field_error.Forbidden
-               "member access requires an active workspace member")
-        else
-          match live.board_reader with
-          | None -> Error (Gql_field_error.Failed "Board reader is not configured")
-          | Some reader ->
-              Ok
-                { Graphql_board.base_path = live.workspace_config.base_path
-                ; reader
-                ; actor =
-                    Some
-                      (Auth_gate.actor_of_principal
-                         live.caller.Auth_gate.principal)
-                })
+(* The check of a Board root field: its permission row, then the active
+   workspace member, then the Board reader. A Board Node takes the check of
+   its root (RFC every-entity-is-a-node §3.1 point 2). *)
+let authorize_board ctx ~field =
+  match authorize_entry ctx ~parent:"Query" ~field with
+  | Error msg -> Error msg
+  | Ok live ->
+      if not (Auth_gate.is_human_member live.caller) then
+        Error
+          (Gql_field_error.Forbidden
+             "member access requires an active workspace member")
+      else
+        match live.board_reader with
+        | None -> Error (Gql_field_error.Failed "Board reader is not configured")
+        | Some reader ->
+            Ok
+              { Graphql_board.base_path = live.workspace_config.base_path
+              ; reader
+              ; actor =
+                  Some
+                    (Auth_gate.actor_of_principal
+                       live.caller.Auth_gate.principal)
+              }
+
+let board_bundle = Graphql_board.make_bundle ~authorize:authorize_board
+
+let make_board_node_entry node_type ~load typ =
+  {
+    typ;
+    as_node = Schema.add_type node_typ typ;
+    authorize =
+      (fun ctx -> authorize_board ctx ~field:(node_root_field node_type));
+    load;
+  }
+
+let board_sub_board_node =
+  make_board_node_entry Graphql_node_ref.Board_sub_board_node
+    ~load:Graphql_board.load_sub_board board_bundle.sub_board_typ
 
 let gate_query_fields =
   Graphql_gate.make_fields ~authorize:(fun ctx ~parent ~field ->
@@ -15754,6 +15772,8 @@ let refetch_node ctx = function
   | Graphql_node_ref.Keeper_tool_approval approval_id ->
       answer_node ctx keeper_tool_approval_node approval_id
   | Graphql_node_ref.Wiki_page slug -> answer_node ctx wiki_page_node slug
+  | Graphql_node_ref.Board (Graphql_node_ref.Sub_board sub_board_id) ->
+      answer_node ctx board_sub_board_node sub_board_id
 
 let execution =
   Graphql_execution.create ~introspection:Introspection_only
@@ -17334,7 +17354,7 @@ let execution =
       ; shared_storage_field
       ]
     @ storage_candidate_fields
-    @ board_query_fields
+    @ board_bundle.query_fields
     @ gate_query_fields
     @ published_artifacts_query_fields
     @ dashboard_gate_fields

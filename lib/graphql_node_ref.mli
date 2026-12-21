@@ -16,6 +16,7 @@ type node_type =
   | Goal_verification_review_run_node
   | Keeper_tool_approval_node
   | Wiki_page_node
+  | Board_sub_board_node
 [@@deriving enumerate]
 
 val type_name : node_type -> string
@@ -40,6 +41,9 @@ module Keeper_group_ref : sig
       ["ungrouped"] apart from the Keepers that declare no group. *)
 end
 
+(** One Board object that implements [Node]. *)
+type board = Sub_board of Board_types.Sub_board_id.t
+
 (** One object that implements [Node]: its type and its domain id.
     [node(id:)] matches on this type, so a new constructor needs its refetch
     branch before it compiles. *)
@@ -52,6 +56,7 @@ type node_ref =
   | Goal_verification_review_run of string
   | Keeper_tool_approval of string
   | Wiki_page of string
+  | Board of board
 
 val type_of_ref : node_ref -> node_type
 
@@ -67,8 +72,10 @@ val decode : string -> node_ref option
     is everything after that [':']: it may hold [':'] and ['/'], and nothing in
     it is unescaped. An empty field is refused. A [KeeperGroup] field is
     ["ungrouped"] or ["named:<name>"] with a non-empty name; any other field
-    is refused. An id whose Base64 is not the one {!encode} writes, such as
-    unused padding bits that are set, is refused. *)
+    is refused. A [BoardSubBoard] field is an id
+    {!Board_types.Sub_board_id.of_string} accepts. An id whose Base64 is not
+    the one {!encode} writes, such as unused padding bits that are set, is
+    refused. *)
 
 (** What a Node type's [load] answers for one domain id, after the type's
     [authorize] admitted the caller. [node(id:)] answers [Found] with the

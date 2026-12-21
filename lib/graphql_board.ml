@@ -82,6 +82,11 @@ type signal_page = {
   sp_signal_scan_truncated : bool;
 }
 
+type 'ctx bundle = {
+  query_fields : ('ctx, unit) Schema.field list;
+  sub_board_typ : ('ctx, Board.sub_board option) Schema.typ;
+}
+
 type hearth_filter_resolution =
   | Filter_none
   | Filter_hearth of string
@@ -287,7 +292,31 @@ let resolve_hearth_filter ~reader ~hearth ~sub_board :
           | Board.Recipient_lookup_failed _ ) ->
           Ok Filter_empty_sub_board)
 
-let make_fields ~authorize =
+(* [boardSubBoards] and the [BoardSubBoard] Node read the same list, so both
+   give a sub-board the same post count and name the same failure. *)
+let read_sub_boards (auth : authorized) =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Board_dispatch.list_sub_boards ~reader:auth.reader ())
+  |> Result.map_error Board_tool_format.board_error_to_string
+
+(* The list is searched by id alone. [Board_dispatch.get_sub_board] also takes
+   a slug, and an id made from a slug would be a second id of one
+   sub-board. *)
+let load_sub_board auth sub_board_id =
+  let wanted = Board.Sub_board_id.to_string sub_board_id in
+  match read_sub_boards auth with
+  | Error detail -> Graphql_node_ref.Failed detail
+  | Ok sub_boards -> (
+      match
+        List.find_opt
+          (fun (sb : Board.sub_board) ->
+            String.equal wanted (Board.Sub_board_id.to_string sb.id))
+          sub_boards
+      with
+      | Some sub_board -> Graphql_node_ref.Found sub_board
+      | None -> Graphql_node_ref.Hidden)
+
+let make_bundle ~authorize =
   let sub_board_access_typ =
     Schema.enum "BoardSubBoardAccess"
       ~values:
@@ -952,7 +981,12 @@ let make_fields ~authorize =
   let sub_board_typ =
     Schema.obj "BoardSubBoard"
       ~fields:
-        [ Schema.field "subBoardId"
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.guid)
+            ~args:Arg.[]
+            ~resolve:(fun _ (sb : Board.sub_board) ->
+              Graphql_node_ref.(encode (Board (Sub_board sb.id))))
+        ; Schema.field "subBoardId"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (sb : Board.sub_board) ->
@@ -1082,15 +1116,9 @@ let make_fields ~authorize =
         match authorize info.Schema.ctx ~field:"boardSubBoards" with
         | Error msg -> Error msg
         | Ok auth -> (
-            match
-              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                  Board_dispatch.list_sub_boards ~reader:auth.reader ())
-            with
+            match read_sub_boards auth with
             | Ok sub_boards -> Ok (sub_boards_as_ready sub_boards)
-            | Error err ->
-                Ok
-                  (sub_boards_as_unavailable
-                     (Board_tool_format.board_error_to_string err))))
+            | Error detail -> Ok (sub_boards_as_unavailable detail)))
   in
   let board_post_field =
     Schema.io_field "boardPost"
@@ -1478,4 +1506,8 @@ let make_fields ~authorize =
                 | Ok (Filter_hearth h) ->
                     Ok (build_page ~effective_hearth:(Some h))))
   in
-  [ board_sub_boards_field; board_post_field; board_posts_field ]
+  {
+    query_fields =
+      [ board_sub_boards_field; board_post_field; board_posts_field ];
+    sub_board_typ;
+  }

@@ -388,15 +388,35 @@ Section Calls.
   Qed.
 
   Definition combine (left right : list node) :=
-    if subsumes left right then left else union_rev left right [].
+    if subsumes left right then left
+    else if subsumes right left then right
+    else union_rev left right [].
 
-  Lemma combine_union : forall left right, combine left right = union left right.
+  Lemma union_absorbed :
+    forall left right, subsumes left right = true -> union left right = left.
   Proof.
-    intros left right. unfold combine. rewrite union_rev_exact. destruct (subsumes left right) eqn:H; [|reflexivity].
-    revert right H. induction left as [|x xs IH]; intros [|y ys] H;
+    induction left as [|x xs IH]; intros [|y ys] H;
       cbn [subsumes union] in *; try reflexivity; try discriminate.
     destruct (Nat.ltb (local_index x) (local_index y)); [discriminate|].
     destruct (Nat.ltb (local_index y) (local_index x)); f_equal; apply IH; assumption.
+  Qed.
+
+  Lemma empty_left : forall right, combine [] right = right.
+  Proof. intros [|x xs]; reflexivity. Qed.
+
+  (** Only postings selected from the same ordered history can be
+      interchanged. A bare index does not identify an arbitrary node. *)
+  Lemma combine_filters :
+    forall prior p q, ordered prior ->
+      combine (filter p prior) (filter q prior) = filter (fun x => p x || q x) prior.
+  Proof.
+    intros prior p q Ho. unfold combine.
+    destruct (subsumes (filter p prior) (filter q prior)) eqn:H.
+    - rewrite <- union_filters by assumption. symmetry. apply union_absorbed. assumption.
+    - destruct (subsumes (filter q prior) (filter p prior)) eqn:Hrev.
+      + rewrite <- (union_absorbed _ _ Hrev), union_filters by assumption.
+        apply filter_ext. intro x. apply orb_comm.
+      + rewrite union_rev_exact, union_filters by assumption. reflexivity.
   Qed.
 
   Definition add_posting (table : index) (acc : list node) (key : nat) :=
@@ -438,7 +458,7 @@ Section Calls.
     ordered prior -> selected prior a -> selected prior b -> selected prior (combine a b).
   Proof.
     intros prior a b Ho [p ->] [q ->].
-    rewrite combine_union, union_filters by assumption. eexists. reflexivity.
+    rewrite combine_filters by assumption. eexists. reflexivity.
   Qed.
 
   Lemma combine_assoc : forall prior a b c,
@@ -446,7 +466,7 @@ Section Calls.
     combine (combine a b) c = combine a (combine b c).
   Proof.
     intros prior a b c Ho [p ->] [q ->] [r ->].
-    rewrite !combine_union, !union_filters by assumption.
+    rewrite !combine_filters by assumption.
     apply filter_ext. intro x. symmetry. apply orb_assoc.
   Qed.
 
@@ -462,12 +482,12 @@ Section Calls.
     - split; [constructor; [assumption|constructor]|reflexivity].
     - destruct previous as [|x xs].
       + split; [constructor; assumption|].
-        intros acc _. cbn [carry drain]. rewrite (combine_union [] (combine run acc)). reflexivity.
+        intros acc _. cbn [carry drain]. rewrite empty_left. reflexivity.
       + specialize (IH _ (selected_combine _ _ _ Ho Hprevious Hrun)) as [Hcarry Heq].
         split.
         * constructor; [apply selected_empty|assumption].
         * intros acc Hacc. cbn [carry drain].
-          rewrite (combine_union [] acc). cbn [union].
+          rewrite empty_left.
           rewrite Heq, (combine_assoc prior) by assumption. reflexivity.
   Qed.
 
@@ -487,7 +507,7 @@ Section Calls.
       intros acc Hacc. rewrite IH by (apply (selected_combine _ _ _ Ho Hrun Hacc)).
       rewrite (combine_assoc prior) by assumption.
       destruct Hrun as [p ->], Hacc as [q ->], Htail as [r ->].
-      rewrite !combine_union, !union_filters by assumption.
+      rewrite !combine_filters by assumption.
       apply filter_ext. intro x. destruct (p x), (q x); reflexivity.
   Qed.
 
@@ -503,7 +523,7 @@ Section Calls.
       cbn [fold_left]. unfold enqueue at 2. unfold add_posting at 2.
       assert (Hsel : selected prior (Slots.get [] key 0 table)) by (rewrite Hv; eexists; reflexivity).
       destruct (Slots.get [] key 0 table) as [|x xs].
-      - rewrite (combine_union [] _). apply IH. assumption.
+      - rewrite empty_left. apply IH. assumption.
       - destruct (carry_exact _ _ _ Ho Hlevels Hsel) as [Hcarry Hdrain].
         rewrite IH, Hdrain by auto using selected_empty.
         replace (combine (x :: xs) []) with (x :: xs) by reflexivity.
@@ -523,7 +543,7 @@ Section Calls.
     { induction keys as [|key rest IH]; intro selected.
       - cbn [fold_left existsb]. apply filter_ext. intro x. rewrite orb_false_r. reflexivity.
       - cbn [fold_left existsb]. unfold add_posting at 2.
-        rewrite combine_union, Hvalid, union_filters, IH by assumption.
+        rewrite Hvalid, combine_filters, IH by assumption.
         apply filter_ext. intro x. destruct (selected x), (carries (publish x) key); reflexivity. }
     specialize (H (fun _ => false)). rewrite filter_false in H. exact H.
   Qed.
@@ -1022,27 +1042,36 @@ Module Resource.
       | (_, []) :: _ | [] => false
       end.
 
-    (** An isolated pair has no reusable search. A common primary writer
-        already hits the first comparison for every pair. Both use the
-        direct planner, which still checks every edge. *)
+    (** One call needs no search. With a single claim on either side of
+        a pair, the direct comparison is already linear in claim count.
+        Two calls may still each have an arbitrary number of claims. *)
+    Definition single_claim (scopes : list R) :=
+      match scopes with [] | [_] => true | _ :: _ :: _ => false end.
+
+    Definition linear_pair {A : Type} (calls : list (A * list R)) :=
+      match calls with
+      | [x; y] => single_claim (snd x) || single_claim (snd y)
+      | [] | [_] | _ :: _ :: _ :: _ => false
+      end.
+
     Definition group {A : Type} (calls : list (A * list R)) : scoped_group A R :=
       match calls with
-      | [] | [_] | [_; _] => build_scoped_group conflict calls
-      | _ :: _ :: _ :: _ =>
+      | [] | [_] => build_scoped_group conflict calls
+      | _ :: _ :: _ =>
           if forallb (fun c => readers (snd c)) calls then
             let planned := read_nodes 0 [] calls in
             {| nodes := planned; batch_sizes := compute_batch_sizes planned |}
-          else if common_writer calls then build_scoped_group conflict calls
+          else if linear_pair calls || common_writer calls then build_scoped_group conflict calls
           else build_indexed_group conflict publish request calls
       end.
 
     Theorem group_exact : sound_identity -> forall A (calls : list (A * list R)),
       group calls = build_scoped_group conflict calls.
     Proof.
-      intros H A [|x [|y [|z rest]]]; try reflexivity.
+      intros H A [|x [|y rest]]; try reflexivity.
       unfold group. destruct (forallb _ _) eqn:Hreads.
       - rewrite read_nodes_exact by (assumption || constructor). reflexivity.
-      - destruct (common_writer _); [reflexivity|].
+      - destruct (linear_pair _ || common_writer _); [reflexivity|].
         apply indexed_group_exact. exact (keys_cover_conflicts H).
     Qed.
   End Model.

@@ -182,6 +182,13 @@ let test_resource_plan () =
     in
     let read = Read, 0, [] and write = Write, 0, [] in
     edges [ [ read ]; [ write ] ] [ []; [ 0 ] ];
+    edges [ [ read; Read, 1, [] ]; [ Read, 2, [ 0 ]; read ] ] [ []; [] ];
+    edges [ [ read; Write, 1, [] ]; [ Write, 2, []; Read, 3, [ 1 ] ] ] [ []; [ 0 ] ];
+    edges [ [ read; Write, 1, [] ]; [ Write, 2, []; Read, 3, [] ] ] [ []; [] ];
+    List.iter (fun last ->
+      edges [ [ Write, 1, []; Write, 2, [] ]; [ Write, 1, [] ]; last ]
+        [ []; [ 0 ]; [ 0; 1 ] ])
+      [ [ Read, 1, []; Read, 2, [] ]; [ Read, 2, []; Read, 1, [] ] ];
     edges [ []; [ read ]; [ Read, 1, [ 0 ]; read ] ] [ []; []; [] ];
     edges [ [ read ]; [ read; write ]; [ read ] ] [ []; [ 0 ]; [ 1 ] ];
     edges [ [ write ]; [ write; read ]; [ write ] ] [ []; [ 0 ]; [ 0; 1 ] ];

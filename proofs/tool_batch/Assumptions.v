@@ -17,7 +17,7 @@ Print Assumptions build_nodes_rev_exact.
 Print Assumptions scoped_group_refines_spec.
 Print Assumptions collect_edges_fold.
 Print Assumptions Posting.union_rev_exact.
-Print Assumptions Posting.combine_union.
+Print Assumptions Posting.combine_filters.
 Print Assumptions Posting.record_valid.
 Print Assumptions Posting.combine_assoc.
 Print Assumptions Posting.carry_exact.

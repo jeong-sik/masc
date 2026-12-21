@@ -10,6 +10,7 @@ import { pushShellToast } from '../../shell/shell-state'
 import { DiscordPolicyPreview, SlackPolicyPreview } from './connector-previews'
 import {
   formatTriggerPolicy,
+  invalidStoredDiscordUser,
   isKnownTriggerPolicy,
   parseTriggerPolicy,
   type TriggerPolicyMode,
@@ -83,7 +84,7 @@ const DISCORD_COPY: ConnectorPolicyCopy = {
     },
     {
       mode: 'mention_only',
-      title: '@멘션했을 때만 응답',
+      title: '@멘션 또는 알림이 가는 답글',
       description: '스레드에서도 멘션 또는 봇의 글에 알림을 보내는 답글이 필요합니다.',
     },
     {
@@ -93,8 +94,8 @@ const DISCORD_COPY: ConnectorPolicyCopy = {
     },
     {
       mode: 'user_only',
-      title: '지정한 한 사람에게만 응답',
-      description: '이 ID가 보낸 글만 받습니다. 다른 사람이 멘션해도 답하지 않습니다.',
+      title: '지정한 사용자의 글에 바로 응답',
+      description: '이 ID로 보낸 글이면 멘션 없이도 응답합니다. 다른 사용자의 멘션은 조건에 맞지 않습니다.',
     },
   ],
 }
@@ -117,7 +118,7 @@ export function ConnectorPolicyEditor({
   const [syncedPolicy, setSyncedPolicy] = useState(currentPolicy)
   const parsedCurrent = parseTriggerPolicy(syncedPolicy)
   const knownCurrent = isKnownTriggerPolicy(syncedPolicy)
-  const trimmedCurrent = syncedPolicy.trim()
+  const invalidStoredUser = connector === 'discord' && invalidStoredDiscordUser(syncedPolicy)
 
   const [mode, setMode] = useState<TriggerPolicyMode>(parsedCurrent.mode)
   const [userId, setUserId] = useState<string>(parsedCurrent.userId)
@@ -138,9 +139,8 @@ export function ConnectorPolicyEditor({
 
   const formattedDraft = formatTriggerPolicy(mode, userId)
   const invalidDiscordId = connector === 'discord' && mode === 'user_only' && !isDiscordSnowflake(userId.trim())
-  const isDirty = formattedDraft === null
-    ? true
-    : !knownCurrent || formattedDraft !== trimmedCurrent
+  // A normalized draft can correct a malformed stored ID in one save.
+  const isDirty = formattedDraft !== syncedPolicy
   const hasLocalEdits = formattedDraft !== formatTriggerPolicy(parsedCurrent.mode, parsedCurrent.userId)
 
   const lastSyncedRef = useRef<{
@@ -174,7 +174,7 @@ export function ConnectorPolicyEditor({
       setSaving(false)
     } else {
       const pending = pendingSaveRef.current
-      if (pending && currentPolicy.trim() === pending.value) pending.observed = true
+      if (pending && currentPolicy === pending.value) pending.observed = true
       if (hasLocalEdits) return
     }
 
@@ -252,16 +252,22 @@ export function ConnectorPolicyEditor({
         <span className="conn-muted">${copy.liveHint}</span>
       </div>
 
-      ${trimmedCurrent !== '' && !knownCurrent && html`
+      ${invalidStoredUser && html`
+        <div role="alert" className="ap-error" data-testid="connector-policy-invalid-stored-user">
+          저장된 Discord 사용자 ID가 올바르지 않아 현재 응답 조건에 맞는 사용자가 없습니다.
+          ${canAdmin && '아래 사용자 ID를 확인하고 저장하세요.'}
+        </div>
+      `}
+      ${!invalidStoredUser && syncedPolicy !== '' && !knownCurrent && html`
         <div role="status" className="conn-muted" data-testid="connector-policy-unknown-notice">
-          현재 서버에 기본 목록 외 정책(<code className="mono">${trimmedCurrent}</code>)이 설정되어 있습니다.
+          현재 서버에 기본 목록 외 정책(<code className="mono">${syncedPolicy}</code>)이 설정되어 있습니다.
         </div>
       `}
 
       <p className="conn-muted" data-testid="connector-policy-access">
         ${connector === 'slack'
           ? 'Keeper마다 Slack 앱 하나를 연결합니다. 주인과 초대 코드로 등록한 손님에게만 답합니다. 응답 조건을 바꿔도 손님의 도구 권한은 그대로입니다.'
-          : '이 설정은 메시지에 답할 조건만 정합니다. 서버나 채널에서 따로 지정한 조건이 우선하며, 사용자에게 관리 권한을 부여하지 않습니다.'}
+          : '연결된 서버와 채널에서 바로 응답할 조건입니다. 연결별 조건이 우선하며, 별도 조건이 없는 연결된 DM에서는 사람이 쓴 글마다 응답합니다. 조건에 맞지 않는 글은 연결별로 맥락만 기억하거나, 필요하면 깨어나거나, 무시합니다. 관리 권한은 바뀌지 않습니다.'}
       </p>
       <div className="policy-split">
         <div className="policy-stack" role="radiogroup" aria-label=${copy.radioGroupLabel}>

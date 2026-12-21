@@ -19,6 +19,7 @@ import {
   sessionEpoch,
 } from '../../core/auth'
 import { apiGet, type ApiError } from '../../core/transport'
+import { isDiscordSnowflake } from '../../lib/discord-wire'
 import type { Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 
@@ -30,6 +31,12 @@ export interface ParsedTriggerPolicy {
 }
 
 const USER_ONLY_PREFIX = 'user_only:'
+
+// Validate the exact suffix Discord compares to the author, before parsing a
+// normalized draft. A stored policy can be readable but match no user.
+export function invalidStoredDiscordUser(raw: string): boolean {
+  return raw.startsWith(USER_ONLY_PREFIX) && !isDiscordSnowflake(raw.slice(USER_ONLY_PREFIX.length))
+}
 
 export function isKnownTriggerPolicy(raw: string | null | undefined): boolean {
   const trimmed = (raw ?? '').trim()
@@ -48,8 +55,7 @@ export function parseTriggerPolicy(raw: string | null | undefined): ParsedTrigge
   if (trimmed === 'mention_only') return { mode: 'mention_only', userId: '' }
   if (trimmed === 'all') return { mode: 'all', userId: '' }
   if (trimmed.startsWith(USER_ONLY_PREFIX)) {
-    const userId = trimmed.slice(USER_ONLY_PREFIX.length).trim()
-    if (userId.length > 0) return { mode: 'user_only', userId }
+    return { mode: 'user_only', userId: trimmed.slice(USER_ONLY_PREFIX.length).trim() }
   }
   return { mode: 'mention_or_thread', userId: '' }
 }

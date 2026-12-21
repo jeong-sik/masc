@@ -317,6 +317,33 @@ class StationOperationalKnobsTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(voice_buffer, "AESGCM", object()):
                 self.assertEqual(buf._next("main"), (queued["id"], "next.mp3"))
 
+    def test_runtime_tts_local_mastering_timeout_does_not_cooldown_runtime(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mp3 = (b"\xff\xfb\x90\xc0" + bytes(413)) * 3
+            synth = VoiceSynthesizer(
+                root / "audio",
+                dialogue_model=DialogueModel.RUNTIME,
+                runtime_tts=True,
+                base_path=root,
+            )
+            self.assertEqual(synth._runtime_cooldown_until, 0.0)
+            timeout_exc = subprocess.TimeoutExpired(cmd=["ffmpeg"], timeout=55)
+            with (
+                patch.object(VoiceSynthesizer, "_resolve_runtime_tts_bin", return_value="/bin/true"),
+                patch.object(
+                    voice.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess(["/bin/true"], 0, mp3, b""),
+                ),
+                patch.object(VoiceSynthesizer, "_master_audio_bytes", side_effect=timeout_exc),
+            ):
+                ok = synth._synth_runtime_tts_sync(
+                    "guest", "안녕하세요.", root / "audio" / "out.mp3", encode_timeout_seconds=55
+                )
+            self.assertFalse(ok)
+            self.assertEqual(synth._runtime_cooldown_until, 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

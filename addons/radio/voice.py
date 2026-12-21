@@ -825,17 +825,19 @@ class VoiceSynthesizer:
                 return False
             if self.dialogue_model is not None and not spot_kind:
                 _mp3_frame_duration(proc.stdout, fixed=False)
-            _atomic_write_mp3(
-                dest,
-                self._master_audio_bytes(
-                    proc.stdout, ".mp3", timing=timing, spot_kind=spot_kind, spot_mood=spot_mood,
-                    encode_timeout_seconds=encode_timeout_seconds,
-                ),
-            )
-            return True
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
             LOG.warning("MASC runtime TTS failed: %s", exc)
             self._runtime_cooldown_until = time.time() + 60.0
+            return False
+        try:
+            mastered = self._master_audio_bytes(
+                proc.stdout, ".mp3", timing=timing, spot_kind=spot_kind, spot_mood=spot_mood,
+                encode_timeout_seconds=encode_timeout_seconds,
+            )
+            _atomic_write_mp3(dest, mastered)
+            return True
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            LOG.warning("MASC runtime TTS local mastering/write failed (%s): %s", type(exc).__name__, exc)
             return False
 
     def _synth_supertonic_sync(

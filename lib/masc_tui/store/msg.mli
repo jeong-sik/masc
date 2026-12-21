@@ -85,7 +85,7 @@ type http_reply =
   | Reply_auth_integrations of
       (Wire_account.person_integrations_snapshot, http_error) result
   | Reply_setup_account_verify of {
-      provider_account_id : string;
+      request : Account_store.verification_request;
       result : (Wire_account.account_verify_response, http_error) result;
     }
   | Reply_ma_setup_account_key_register of {

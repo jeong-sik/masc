@@ -79,8 +79,25 @@ let test_failure () =
     { runtime_id; code = "no_runtime"; message = "no runtime"; detail = None })) `Null)
 ;;
 
+let test_key_changes () =
+  let remove = Account.decode_key_remove_response ~provider_account_id:"mine" in
+  let replace = Account.decode_key_replace_response ~provider_account_id:"mine" in
+  let account id = "provider_account_id", `String id in
+  let changed id = `Assoc [account id; "old_keys_removed", `Bool false] in
+  check bool "removed account" true (Result.is_ok (remove (`Assoc [account "mine"])));
+  check bool "another removal" true (Result.is_error (remove (`Assoc [account "theirs"])));
+  check bool "ambiguous receipt" true
+    (Result.is_error (remove (`Assoc [account "mine"; account "theirs"])));
+  check bool "a replacement is not a removal" true (Result.is_error (remove (changed "mine")));
+  check bool "another replacement" true (Result.is_error (replace (changed "theirs")));
+  match replace (changed "mine") with
+  | Ok update -> check bool "cleanup still pending" false update.old_keys_removed
+  | Error detail -> fail detail
+;;
+
 let () =
   run "account verification"
     ["receipt", [test_case "only the checked runtime can be recorded" `Quick test_record;
-                 test_case "a failed check carries no private detail" `Quick test_failure]]
+                 test_case "a failed check carries no private detail" `Quick test_failure;
+                 test_case "key changes belong to this account" `Quick test_key_changes]]
 ;;

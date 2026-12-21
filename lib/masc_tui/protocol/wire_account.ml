@@ -376,19 +376,18 @@ let decode_key_register_response json =
   in
   Ok { provider_account_id; kind }
 
-let decode_key_replace_response json =
-  let* obj = require_object ~context:"PUT /api/v1/setup/accounts/key/:id" json in
+let checked_key_entry ~provider_account_id ~fields json =
+  let* () = require_exact_object_fields "key account" ("provider_account_id" :: fields) json in
+  let* id = required_nonblank_string json "provider_account_id" in
+  if String.equal (String.trim provider_account_id) id then Ok id
+  else Error "key account reply belongs to another account"
+
+let decode_key_replace_response ~provider_account_id json =
   let* provider_account_id =
-    required_nonblank_string obj "provider_account_id"
-  in
-  let* old_keys_removed = required_bool_field obj "old_keys_removed" in
+    checked_key_entry ~provider_account_id ~fields:["old_keys_removed"] json in
+  let* old_keys_removed = required_bool_field json "old_keys_removed" in
   Ok { provider_account_id; old_keys_removed }
 
-let decode_key_remove_response json =
-  let* obj =
-    require_object ~context:"DELETE /api/v1/setup/accounts/key/:id" json
-  in
-  let* provider_account_id =
-    required_nonblank_string obj "provider_account_id"
-  in
+let decode_key_remove_response ~provider_account_id json =
+  let* provider_account_id = checked_key_entry ~provider_account_id ~fields:[] json in
   Ok { provider_account_id }

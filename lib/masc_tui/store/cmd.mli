@@ -312,10 +312,7 @@ type post_request =
       integration_id : string;
       key : string;
     }
-  | Post_setup_account_verify of {
-      provider_account_id : string;
-      model : string;
-    }
+  | Post_setup_account_verify of Account_store.verification_request
   | Post_setup_account_removal_preview of {
       request_id : int;
       scope_id : string;  (** the operator account the preview is for *)

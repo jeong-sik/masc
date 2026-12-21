@@ -46,6 +46,14 @@ type removal_phase =
 
 type operator_removal = { removal_scope_id : string; removal_phase : removal_phase }
 
+type verification_request = private {
+  subject : Wire_account.provider_account;
+  model : string;
+  request_id : int;
+}
+
+type verification
+
 type t = {
   token_source : token_source;
   token_editor : token_editor;
@@ -53,7 +61,8 @@ type t = {
   provider_accounts : Wire_account.provider_accounts_snapshot Observed.t;
   integrations : Wire_account.person_integrations_snapshot Observed.t;
   own_provider_forbidden : string option;
-  last_verification : (string * Wire_account.account_verify_response) option;
+  verification : verification option;
+  verification_sequence : int;
   cursor : cursor option;
       (** [None] is the first visible row. A row that is gone from the list
           also reads as the first visible row. *)
@@ -95,8 +104,21 @@ val apply_integrations :
 
 val mark_own_provider_forbidden : at:Clock.Mono.t -> reason:string -> t -> t
 
-val apply_verification :
-  provider_account_id:string -> Wire_account.account_verify_response -> t -> t
+val begin_verification :
+  provider_account_id:string -> integration_id:string -> model:string ->
+  t -> (verification_request * t) option
+(** Start only for the account on which the form opened. The request
+    generation stays local and travels back with the HTTP reply. *)
+
+val finish_verification :
+  verification_request -> Wire_account.account_verify_response option ->
+  t -> t option
+(** Consume the current reply once. A failed exchange clears the pending
+    request. An obsolete reply returns [None] and must not update the UI. *)
+
+val invalidate_verification : provider_account_id:string -> t -> t
+val last_verification :
+  t -> (string * Wire_account.account_verify_response) option
 
 val purge_own_provider_data : t -> t
 (** Drop cached MA own-provider snapshots, verification receipts, and forbidden

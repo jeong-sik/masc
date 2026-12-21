@@ -410,7 +410,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
               next_line ()
           | Some _ | None -> ());
           (* Last verification result if present *)
-          (match model.account.last_verification with
+          (match Account_store.last_verification model.account with
           | Some (acc_id, resp) when line_ok () ->
               let module Check = Wire_account.Verification in
               let clean text =
@@ -442,7 +442,8 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                 | None | Some _ -> clean resp.selected_model
               in
               let line =
-                Printf.sprintf "%s · %s [%s] · %s · %s"
+                Printf.sprintf "%s · %s · %s [%s] · %s · %s"
+                  (Say.resolve lang (Say.make ~ko:"최근 검증" ~en:"Last check"))
                   (clean acc_id) (Check.status_name resp) checks model_id detail
               in
               ignore

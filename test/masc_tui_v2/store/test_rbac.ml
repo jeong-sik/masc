@@ -1300,6 +1300,90 @@ let test_operator_account_dropped_by_a_refresh () =
   Alcotest.(check bool) "[Esc] closes the overlay" false
     (Option.equal Nav.equal_overlay escaped.nav.overlay (Some Nav.Account))
 
+let test_provider_verification_lifetime () =
+  let open Alcotest in
+  let own : Wire_account.provider_account =
+    { provider_account_id = "mine"; integration_id = "provider";
+      kind = Provider_key Key_readable; blocked = None }
+  in
+  let runtime : Wire_account.provider_runtime =
+    { runtime_id = "mine.model"; provider_account_id = "mine"; model = Runtime_model "model" }
+  in
+  let roster accounts = Msg.Reply_auth_provider_accounts
+      (Ok { provider_accounts = accounts; runtimes = [runtime] }) in
+  let reply (m : Model.t) reply =
+    Update.step ~now:t1 m (Msg.Http_reply { epoch = m.epoch; reply }) in
+  let base, _ = Update.step ~now:t0 (Model.initial ~auth_session:Rbac.admin_session ())
+      (Msg.Key_event (char_key "@")) in
+  let base, _ = reply base (roster [own]) in
+  let submit (m : Model.t) =
+    let form, _ = Update.step ~now:t1 m (Msg.Key_event (char_key "v")) in
+    let sent, cmds = Update.step ~now:t1 form (Msg.Key_event (key_of Keymap.Input.Enter)) in
+    match List.find_map (function
+        | Cmd.Http_post { req = (Cmd.Post_setup_account_verify request as req); _ } ->
+            Some (request, Cmd.post_request_body req)
+        | _ -> None) cmds with
+    | None -> fail "no verification request"
+    | Some (request, body) ->
+        check bool "local generation stays off the wire" true
+          (body = Wire_account.encode_account_verify ~provider_account_id:"mine" ~model:"model");
+        request, sent
+  in
+  let answer =
+    let json = Yojson.Safe.from_string {|
+      {"verification":{"schema":"masc.runtime_verification.v1","runtime_id":"mine.model",
+       "model":"model","observed_model":"served","status":"verified",
+       "checks":{"response":true,"tool_called":true,"tool_roundtrip":true},"failure":null},
+       "runtime":{"runtime_id":"mine.model","record":"existing"}}
+    |} in
+    match Wire_account.decode_account_verify_response ~provider_account_id:"mine" ~model:"model" json with
+    | Ok answer -> answer
+    | Error detail -> fail detail
+  in
+  let success request = Msg.Reply_setup_account_verify { request; result = Ok answer } in
+  let denied = Msg.Http_error { status = 403; body = "denied"; api_error = None } in
+  let rotation provider_account_id = Msg.Reply_ma_setup_account_key_replace
+      { provider_account_id; result = Ok { provider_account_id; old_keys_removed = false } } in
+  let removal = Msg.Reply_ma_setup_account_key_remove
+      { provider_account_id = "mine"; result = Ok { provider_account_id = "mine" } } in
+  let has_result (m : Model.t) =
+    Option.is_some (Account_store.last_verification m.account) in
+  let ignored (before : Model.t) result =
+    let after, commands = reply before result in
+    check bool "obsolete receipt changes no state" true
+      (after.account == before.account && after.toast == before.toast
+       && after.incidents == before.incidents && commands = [])
+  in
+  let first, pending = submit base in
+  let checked, _ = reply pending (success first) in
+  check bool "current receipt kept" true (has_result checked);
+  ignored checked (success first);
+  let other, _ = reply checked (rotation "someone-else") in
+  check bool "another account keeps this receipt" true (has_result other);
+  let unchanged, _ = reply other (roster [own]) in
+  check bool "same account in the list" true (has_result unchanged);
+  List.iter (fun change ->
+      let cleared, _ = reply checked change in
+      check bool "account no longer the same" false (has_result cleared);
+      let invalidated, _ = reply pending change in
+      ignored invalidated (success first))
+    [ rotation "mine"; removal; Msg.Reply_auth_provider_accounts (Error denied);
+      roster []; roster [{own with integration_id = "other"}];
+      roster [{own with blocked = Some Replacement_start_given_up}];
+      roster [{own with kind = Provider_key Key_missing}] ];
+  let later, current = submit pending in
+  ignored current (success first);
+  let settled, _ = reply current (success later) in
+  check bool "only the current request settles" true (has_result settled);
+  ignored settled (Msg.Reply_setup_account_verify { request = first; result = Error denied });
+  let again, pending = submit settled in
+  let refused, _ = reply pending
+      (Msg.Reply_setup_account_verify { request = again; result = Error denied }) in
+  check bool "a refused verification drops own-provider data" true
+    (Option.is_some refused.account.own_provider_forbidden && not (has_result refused));
+  ignored refused (success again)
+;;
+
 let test_operator_account_key_in_account_overlay () =
   let enter = key_of Keymap.Input.Enter in
   let form_open (m : Model.t) =
@@ -2081,6 +2165,8 @@ let () =
             test_operator_accounts_in_account_overlay;
           Alcotest.test_case "operator account dropped by a refresh" `Quick
             test_operator_account_dropped_by_a_refresh;
+          Alcotest.test_case "account verification follows current requests and key changes" `Quick
+            test_provider_verification_lifetime;
           Alcotest.test_case "operator account key from the account overlay" `Quick
             test_operator_account_key_in_account_overlay;
           Alcotest.test_case "operator account login from the account overlay" `Quick

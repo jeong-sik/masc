@@ -170,6 +170,6 @@ val encode_login_cancel : unit -> Yojson.Safe.t
 val decode_key_register_response :
   Yojson.Safe.t -> (key_register_response, string) result
 val decode_key_replace_response :
-  Yojson.Safe.t -> (key_replace_response, string) result
+  provider_account_id:string -> Yojson.Safe.t -> (key_replace_response, string) result
 val decode_key_remove_response :
-  Yojson.Safe.t -> (key_remove_response, string) result
+  provider_account_id:string -> Yojson.Safe.t -> (key_remove_response, string) result

@@ -569,53 +569,57 @@ let apply_http_reply ~now (m : Model.t) reply =
           })
         ~source:(Health.Source_runtime "integrations")
         ~ko:"연동 목록 조회" ~en:"Integrations fetch" err
-  | Msg.Reply_setup_account_verify { provider_account_id; result = Ok resp } ->
-      let account =
-        Account_store.apply_verification ~provider_account_id resp m.account
-      in
-      let module Check = Wire_account.Verification in
-      let level, toast =
-        match resp.outcome with
-        | Check.Recorded _ ->
-            ( Model.Toast_success
-            , Say.make
-                ~ko:(Printf.sprintf "%s 검증 완료 (%s)" provider_account_id resp.runtime_id)
-                ~en:(Printf.sprintf "Verified %s (%s)" provider_account_id resp.runtime_id) )
-        | Check.Refused { code; message } ->
-            let reason = Chat_transcript.scrub_secrets_in_text message |> Text_util.sanitize_single_line in
-            let code = Check.code_name code in
-            ( Model.Toast_warning
-            , Say.make
-                ~ko:(Printf.sprintf "%s 검증 실패 · %s (%s)" provider_account_id reason code)
-                ~en:(Printf.sprintf "Check failed for %s · %s (%s)" provider_account_id reason code) )
-      in
-      ( Model.with_toast ~now ~level toast { m with account }
-      , [
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_provider_accounts };
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
-        ] )
-  | Msg.Reply_setup_account_verify
-      { provider_account_id; result = Error (Msg.Http_error { status = 403; _ } as err) } ->
-      handle_ma_own_provider_forbidden ~now
-        ~source:(Health.Source_runtime "provider_verify")
-        ~context:
-          (Say.make
-             ~ko:("프로바이더 검증: " ^ provider_account_id)
-             ~en:("Verify provider account: " ^ provider_account_id))
-        ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
-        err m
-  | Msg.Reply_setup_account_verify { provider_account_id; result = Error err } ->
-      let next, cmds =
-        record_http_incident ~now ~source:(Health.Source_runtime "provider_verify")
-          ~context:
-            (Say.make
-               ~ko:("프로바이더 검증: " ^ provider_account_id)
-               ~en:("Verify provider account: " ^ provider_account_id))
-          err m
-      in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
-      , cmds )
+  | Msg.Reply_setup_account_verify { request; result } -> (
+      match Account_store.finish_verification request (Result.to_option result) m.account with
+      | None -> m, []
+      | Some account ->
+        let m = { m with account } in
+        let provider_account_id = request.subject.provider_account_id in
+        match result with
+        | Ok resp ->
+            let module Check = Wire_account.Verification in
+            let level, toast =
+              match resp.outcome with
+              | Check.Recorded _ ->
+                  ( Model.Toast_success
+                  , Say.make
+                      ~ko:(Printf.sprintf "%s 검증 완료 (%s)" provider_account_id resp.runtime_id)
+                      ~en:(Printf.sprintf "Verified %s (%s)" provider_account_id resp.runtime_id) )
+              | Check.Refused { code; message } ->
+                  let reason = Chat_transcript.scrub_secrets_in_text message |> Text_util.sanitize_single_line in
+                  let code = Check.code_name code in
+                  ( Model.Toast_warning
+                  , Say.make
+                      ~ko:(Printf.sprintf "%s 검증 실패 · %s (%s)" provider_account_id reason code)
+                      ~en:(Printf.sprintf "Check failed for %s · %s (%s)" provider_account_id reason code) )
+            in
+            ( Model.with_toast ~now ~level toast m
+            , [
+                Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_provider_accounts };
+                Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
+              ] )
+        | Error (Msg.Http_error { status = 403; _ } as err) ->
+            handle_ma_own_provider_forbidden ~now
+              ~source:(Health.Source_runtime "provider_verify")
+              ~context:
+                (Say.make
+                   ~ko:("프로바이더 검증: " ^ provider_account_id)
+                   ~en:("Verify provider account: " ^ provider_account_id))
+              ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
+              err m
+        | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _
+                 | Msg.Workspace_mismatch _) as err) ->
+            let next, cmds =
+              record_http_incident ~now ~source:(Health.Source_runtime "provider_verify")
+                ~context:
+                  (Say.make
+                     ~ko:("프로바이더 검증: " ^ provider_account_id)
+                     ~en:("Verify provider account: " ^ provider_account_id))
+                err m
+            in
+            ( Model.with_toast ~now ~level:Model.Toast_error
+                (Msg.http_error_summary err) next
+            , cmds ))
   | Msg.Reply_ma_setup_account_key_register { integration_id; result = Ok resp } ->
       let next =
         Model.with_toast ~now ~level:Model.Toast_success
@@ -675,8 +679,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       let level =
         if resp.old_keys_removed then Model.Toast_success else Model.Toast_warning
       in
-      let _ = provider_account_id in
-      ( Model.with_toast ~now ~level toast m
+      let account = Account_store.invalidate_verification ~provider_account_id m.account in
+      ( Model.with_toast ~now ~level toast { m with account }
       , [
           Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_provider_accounts };
           Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
@@ -710,13 +714,13 @@ let apply_http_reply ~now (m : Model.t) reply =
           (Msg.http_error_summary err) next
       , cmds @ refresh_cmds )
   | Msg.Reply_ma_setup_account_key_remove { provider_account_id; result = Ok resp } ->
-      let _ = provider_account_id in
+      let account = Account_store.invalidate_verification ~provider_account_id m.account in
       let next =
         Model.with_toast ~now ~level:Model.Toast_success
           (Say.make
              ~ko:("API 키 계정 삭제됨: " ^ resp.provider_account_id)
              ~en:("Key account removed: " ^ resp.provider_account_id))
-          m
+          { m with account }
       in
       ( next
       , [

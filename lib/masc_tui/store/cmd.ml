@@ -295,10 +295,7 @@ type post_request =
       integration_id : string;
       key : string;
     }
-  | Post_setup_account_verify of {
-      provider_account_id : string;
-      model : string;
-    }
+  | Post_setup_account_verify of Account_store.verification_request
   | Post_setup_account_removal_preview of {
       request_id : int;
       scope_id : string;  (** the operator account the preview is for *)
@@ -1259,8 +1256,8 @@ let post_request_body = function
         ~secret:key ~source_revision ?expected_scope_id ()
   | Post_ma_setup_account_key { integration_id; key } ->
       Wire_account.encode_key_register ~integration_id ~key
-  | Post_setup_account_verify { provider_account_id; model } ->
-      Wire_account.encode_account_verify ~provider_account_id ~model
+  | Post_setup_account_verify { subject; model; _ } ->
+      Wire_account.encode_account_verify ~provider_account_id:subject.provider_account_id ~model
   | Post_setup_account_removal_preview { integration_id; _ } ->
       Wire_runtime.encode_account_removal_preview ~integration_id
   | Post_setup_account_remove { integration_id; revision; _ } ->

@@ -2074,7 +2074,8 @@ let submit_inline_modal ~now (m : Model.t) =
                       (Say.make
                          ~ko:("개인 API 키 교체 중: " ^ provider_account_id)
                          ~en:("Rotating personal API key for " ^ provider_account_id))
-                    m
+                    { m with account =
+                        Account_store.invalidate_verification ~provider_account_id m.account }
                 , [
                     Cmd.Http_put
                       {
@@ -2099,7 +2100,8 @@ let submit_inline_modal ~now (m : Model.t) =
                       (Say.make
                          ~ko:("개인 API 키 계정 삭제 중: " ^ provider_account_id)
                          ~en:("Removing personal key account: " ^ provider_account_id))
-                    m
+                    { m with account =
+                        Account_store.invalidate_verification ~provider_account_id m.account }
                 , [
                     Cmd.Http_delete
                       {
@@ -2108,33 +2110,32 @@ let submit_inline_modal ~now (m : Model.t) =
                           Cmd.Delete_ma_setup_account_key { provider_account_id };
                       };
                   ] )
-          | Nav.Ma_provider_verify_form { provider_account_id; _ } ->
+          | Nav.Ma_provider_verify_form { provider_account_id; integration_id } ->
               let model =
                 String.trim
                   (Model.modal_field_value ~key:"ma_verify_model" modal)
               in
               if String.equal model "" then
                 set_modal_error "Model name is required"
-              else
-                ( close_with_inflight_toast
-                    ~msg:
-                      (Say.make
-                         ~ko:
-                           (Printf.sprintf "프로바이더 검증 요청 중 (%s · %s)..."
-                              provider_account_id model)
-                         ~en:
-                           (Printf.sprintf "Verifying provider account (%s · %s)..."
-                              provider_account_id model))
-                    m
-                , [
-                    Cmd.Http_post
-                      {
-                        epoch = m.epoch;
-                        req =
-                          Cmd.Post_setup_account_verify
-                            { provider_account_id; model };
-                      };
-                  ] )
+              else (
+                match Account_store.begin_verification
+                        ~provider_account_id ~integration_id ~model m.account with
+                | None -> set_modal_error "The provider account changed or is unavailable"
+                | Some (request, account) ->
+                    ( close_with_inflight_toast
+                        ~msg:
+                          (Say.make
+                             ~ko:
+                               (Printf.sprintf "프로바이더 검증 요청 중 (%s · %s)..."
+                                  provider_account_id model)
+                             ~en:
+                               (Printf.sprintf "Verifying provider account (%s · %s)..."
+                                  provider_account_id model))
+                        { m with account }
+                    , [
+                        Cmd.Http_post
+                          { epoch = m.epoch; req = Cmd.Post_setup_account_verify request };
+                      ] ))
           | Nav.Ma_keeper_create_form -> (
               let raw_id = Model.modal_field_value ~key:"ma_keeper_id" modal in
               match Wire_personal_keepers.validate_keeper_id raw_id with

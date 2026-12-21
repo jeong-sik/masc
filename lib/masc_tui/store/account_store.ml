@@ -36,6 +36,16 @@ type removal_phase =
 
 type operator_removal = { removal_scope_id : string; removal_phase : removal_phase }
 
+type verification_request = {
+  subject : Wire_account.provider_account;
+  model : string;
+  request_id : int;
+}
+
+type verification =
+  | Checking of verification_request
+  | Checked of verification_request * Wire_account.account_verify_response
+
 type t = {
   token_source : token_source;
   token_editor : token_editor;
@@ -43,7 +53,8 @@ type t = {
   provider_accounts : Wire_account.provider_accounts_snapshot Observed.t;
   integrations : Wire_account.person_integrations_snapshot Observed.t;
   own_provider_forbidden : string option;
-  last_verification : (string * Wire_account.account_verify_response) option;
+  verification : verification option;
+  verification_sequence : int;
   cursor : cursor option;
   scroll_offset : int;
   operator_removal_sequence : int;
@@ -58,7 +69,8 @@ let empty =
     provider_accounts = Observed.unreported;
     integrations = Observed.unreported;
     own_provider_forbidden = None;
-    last_verification = None;
+    verification = None;
+    verification_sequence = 0;
     cursor = None;
     scroll_offset = 0;
     operator_removal_sequence = 0;
@@ -189,13 +201,51 @@ let integrations_list t =
   | Some snap -> snap.integrations
   | None -> []
 
+let begin_verification ~provider_account_id ~integration_id ~model t =
+  let eligible (account : Wire_account.provider_account) =
+    String.equal account.provider_account_id provider_account_id
+    && String.equal account.integration_id integration_id
+    && Option.is_none account.blocked
+  in
+  List.find_opt eligible (accounts_list t)
+  |> Option.map (fun subject ->
+         let request_id = t.verification_sequence + 1 in
+         let request = { subject; model; request_id } in
+         request,
+         { t with verification = Some (Checking request); verification_sequence = request_id })
+
+let finish_verification request receipt t =
+  match t.verification with
+  | Some (Checking current) when current = request ->
+      let verification = Option.map (fun result -> Checked (current, result)) receipt in
+      Some { t with verification }
+  | None | Some (Checking _ | Checked _) -> None
+
+let last_verification t =
+  match t.verification with
+  | Some (Checked (request, receipt)) ->
+      Some (request.subject.provider_account_id, receipt)
+  | None | Some (Checking _) -> None
+
+let keep_verification keep t =
+  match t.verification with
+  | Some (Checking request | Checked (request, _)) when not (keep request.subject) ->
+      { t with verification = None }
+  | None | Some (Checking _ | Checked _) -> t
+
+let invalidate_verification ~provider_account_id =
+  keep_verification (fun subject ->
+      not (String.equal subject.provider_account_id provider_account_id))
+
 let apply_provider_accounts ~observed_at (snap : Wire_account.provider_accounts_snapshot) t =
-  {
-    t with
-    provider_accounts =
-      Observed.settle (Observed.answer ~observed_at snap) t.provider_accounts;
-    own_provider_forbidden = None;
-  }
+  let t =
+    { t with
+      provider_accounts =
+        Observed.settle (Observed.answer ~observed_at snap) t.provider_accounts;
+      own_provider_forbidden = None }
+  in
+  (* A provider id can survive an integration, method or key state change. *)
+  keep_verification (fun subject -> List.mem subject (accounts_list t)) t
 
 let apply_integrations ~observed_at (snap : Wire_account.person_integrations_snapshot) t =
   {
@@ -210,10 +260,8 @@ let mark_own_provider_forbidden ~at ~reason t =
     provider_accounts = Observed.failed ~reason ~retryable:false ~at;
     integrations = Observed.failed ~reason ~retryable:false ~at;
     own_provider_forbidden = Some reason;
+    verification = None;
   }
-
-let apply_verification ~provider_account_id resp t =
-  { t with last_verification = Some (provider_account_id, resp) }
 
 let purge_own_provider_data t =
   {
@@ -221,7 +269,7 @@ let purge_own_provider_data t =
     provider_accounts = Observed.unreported;
     integrations = Observed.unreported;
     own_provider_forbidden = None;
-    last_verification = None;
+    verification = None;
     cursor = None;
     scroll_offset = 0;
     operator_removal = None;

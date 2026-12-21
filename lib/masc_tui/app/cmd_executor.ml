@@ -3326,13 +3326,15 @@ let execute_post t ~epoch req =
             Some
               (Msg.Reply_ma_setup_account_key_register
                  { integration_id; result })
-        | Cmd.Post_setup_account_verify { provider_account_id; model } ->
+        | Cmd.Post_setup_account_verify request ->
+            let provider_account_id = request.subject.provider_account_id in
+            let model = request.model in
             let result =
               post_and_decode t ~path ~body
                 ~decode:(Wire_account.decode_account_verify_response ~provider_account_id ~model)
             in
             Some
-              (Msg.Reply_setup_account_verify { provider_account_id; result })
+              (Msg.Reply_setup_account_verify { request; result })
         | Cmd.Post_setup_login_cancel { owner; login_id } ->
             let result = post_ack t ~path ~body in
             Some (Msg.Reply_setup_login_cancel { owner; login_id; result })
@@ -4191,7 +4193,7 @@ let execute_put t ~epoch req =
               | Error err -> Error (msg_error_of_http err)
               | Ok raw ->
                   decode_raw_json t
-                    ~decode:Wire_account.decode_key_replace_response raw
+                    ~decode:(Wire_account.decode_key_replace_response ~provider_account_id) raw
             with
             | r -> r
             | exception (Eio.Cancel.Cancelled _ as ex) -> raise ex
@@ -4254,7 +4256,7 @@ let execute_delete t ~epoch req =
               | Error err -> Error (msg_error_of_http err)
               | Ok raw ->
                   decode_raw_json t
-                    ~decode:Wire_account.decode_key_remove_response raw
+                    ~decode:(Wire_account.decode_key_remove_response ~provider_account_id) raw
             with
             | r -> r
             | exception (Eio.Cancel.Cancelled _ as ex) -> raise ex

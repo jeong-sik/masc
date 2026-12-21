@@ -3365,7 +3365,32 @@ let record_exact_output_commit ~path ~runtimes ~turned_off_ids ~previous_view (r
 let config_commit_observer : (runtime_config_path:string -> unit) Atomic.t =
   Atomic.make (fun ~runtime_config_path:_ -> ())
 
+let extra_config_commit_observers : (runtime_config_path:string -> unit) list Atomic.t =
+  Atomic.make []
+
 let install_config_commit_observer observer = Atomic.set config_commit_observer observer
+
+let add_config_commit_observer observer =
+  let rec loop () =
+    let current = Atomic.get extra_config_commit_observers in
+    if not (Atomic.compare_and_set extra_config_commit_observers current (observer :: current))
+    then loop ()
+  in
+  loop ()
+;;
+
+let notify_config_commit_observers ~runtime_config_path =
+  let run observer =
+    try observer ~runtime_config_path with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | exn ->
+      Log.Server.warn
+        "runtime config commit observer failed: %s"
+        (Printexc.to_string exn)
+  in
+  run (Atomic.get config_commit_observer);
+  List.iter run (Atomic.get extra_config_commit_observers)
+;;
 
 let commit_config_text_locked_attempt
     ?(replace_file = Fs_compat.save_file_atomic_strict_staged)
@@ -3474,7 +3499,7 @@ let commit_config_text_locked ?replace_file ~runtime_config_path content =
   Fun.protect
     ~finally:(fun () ->
       forget_config_observation_cache runtime_config_path;
-      (Atomic.get config_commit_observer) ~runtime_config_path)
+      notify_config_commit_observers ~runtime_config_path)
     (fun () -> commit_config_text_locked_attempt ?replace_file ~runtime_config_path content)
 ;;
 
@@ -3720,6 +3745,7 @@ module For_testing = struct
     { loaded_state : loaded_state
     ; person_side_table : person_side_table_snapshot
     ; credential_refusals : Runtime_credential_refusal.For_testing.snapshot
+    ; extra_config_commit_observers : (runtime_config_path:string -> unit) list
     }
   (* TEL-OK: this module only exposes pure state and validation test helpers. *)
 
@@ -3727,12 +3753,14 @@ module For_testing = struct
     { loaded_state = runtime_state ()
     ; person_side_table = snapshot_person_side_table ()
     ; credential_refusals = Runtime_credential_refusal.For_testing.snapshot ()
+    ; extra_config_commit_observers = Atomic.get extra_config_commit_observers
     }
   ;;
 
   let restore snapshot =
     restore_person_side_table snapshot.person_side_table;
     Runtime_credential_refusal.For_testing.restore snapshot.credential_refusals;
+    Atomic.set extra_config_commit_observers snapshot.extra_config_commit_observers;
     publish_loaded_state snapshot.loaded_state
   ;;
   let with_config_lock_observed_with_release_failure ~release_failure ~runtime_config_path action =

@@ -63,10 +63,27 @@ type runtime =
           atomic drain. The timer flag cannot outlive or forget its work. *)
   ; retry_interval_sec : float
   ; in_flight : review_key list Atomic.t
+  ; stalled_awaiting_slot : bool Atomic.t
   ; review_slots : Eio.Semaphore.t
   }
 
 let active_runtime : runtime option Atomic.t = Atomic.make None
+let verifier_lane_blocked_slots_cell : string list option Atomic.t = Atomic.make None
+
+let verifier_lane_blocked_slots () = Atomic.get verifier_lane_blocked_slots_cell
+
+let set_verifier_lane_blocked slot_ids =
+  let normalized =
+    match slot_ids with
+    | None | Some [] -> None
+    | Some ids -> Some (List.sort_uniq String.compare ids)
+  in
+  let previous = Atomic.exchange verifier_lane_blocked_slots_cell normalized in
+  if previous <> normalized then Runtime_candidate_backpressure.notify_rest_recorded ()
+;;
+
+let clear_verifier_lane_blocked () = set_verifier_lane_blocked None
+let set_verifier_lane_blocked_for_testing = set_verifier_lane_blocked
 let shared_review_slots = Eio.Semaphore.make 4
 let with_review_slot run =
   Eio.Semaphore.acquire shared_review_slots;
@@ -1247,7 +1264,101 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                   | Corrupt_original detail -> Verifier_review_worker.Original_corrupt detail) in
               Ok (attempt,original)
             in
+            let is_lane_blocking_error error =
+              match Keeper_provider_refusal.of_core_error error with
+              | Some (Keeper_provider_refusal.Key_refused _) -> true
+              | Some (Keeper_provider_refusal.Account_busy _ | Keeper_provider_refusal.Spawn_refused _) ->
+                false
+              | None ->
+                (match error with
+                 | Agent_core.Error.Config cfg ->
+                   (match cfg with
+                    | Agent_core.Error.InvalidConfig { field; _ } ->
+                      not (String.equal field "verifier.runtime")
+                    | Agent_core.Error.MissingEnvVar _
+                    | Agent_core.Error.UnsupportedProvider _
+                    | Agent_core.Error.CredentialUnavailable _
+                    | Agent_core.Error.SensitiveValueInConfig _ -> true)
+                 | Agent_core.Error.Api
+                     ( Llm_provider.Retry.AuthError _
+                     | Llm_provider.Retry.AuthorizationError _
+                     | Llm_provider.Retry.PaymentRequired _
+                     | Llm_provider.Retry.NotFound _
+                     | Llm_provider.Retry.Overloaded _
+                     | Llm_provider.Retry.ServerError _
+                     | Llm_provider.Retry.NetworkError _
+                     | Llm_provider.Retry.Connect_failed _
+                     | Llm_provider.Retry.Timeout _
+                     | Llm_provider.Retry.RateLimited { retry_after = Some _; _ } )
+                 | Agent_core.Error.Provider
+                     ( Llm_provider.Error.AuthError _
+                     | Llm_provider.Error.AuthorizationError _
+                     | Llm_provider.Error.HardQuota _
+                     | Llm_provider.Error.CapacityExhausted _
+                     | Llm_provider.Error.ProviderUnavailable _
+                     | Llm_provider.Error.NotFound _
+                     | Llm_provider.Error.ServerError _
+                     | Llm_provider.Error.NetworkError _
+                     | Llm_provider.Error.Connect_failed _
+                     | Llm_provider.Error.Timeout _
+                     | Llm_provider.Error.InvalidConfig _
+                     | Llm_provider.Error.RateLimit { retry_after = Some _; _ } ) -> true
+                 | Agent_core.Error.Internal_carried _ ->
+                   (match Keeper_internal_error.carried_masc_internal_error error with
+                    | Some (Keeper_internal_error.Provider_paths_waiting _) -> true
+                    | Some
+                        ( Keeper_internal_error.Official_client_recovery_required _
+                        | Keeper_internal_error.Runtime_exhausted _
+                        | Keeper_internal_error.Resumable_cli_session _
+                        | Keeper_internal_error.Accept_rejected _
+                        | Keeper_internal_error.Internal_unhandled_exception _
+                        | Keeper_internal_error.Internal_bridge_exception _
+                        | Keeper_internal_error.Internal_contract_rejected _
+                        | Keeper_internal_error.Incomplete_tool_transcript _
+                        | Keeper_internal_error.Terminal_effect_failed _
+                        | Keeper_internal_error.Provider_attempt_effect_fenced _
+                        | Keeper_internal_error.Tool_correction_lost _
+                        | Keeper_internal_error.Host_stopped_turn _
+                        | Keeper_internal_error.Runtime_connection_closed _
+                        | Keeper_internal_error.Receipt_persistence_failed _
+                        | Keeper_internal_error.Gate_replay_repair_required _ )
+                    | None -> false)
+                 | Agent_core.Error.Api
+                     ( Llm_provider.Retry.RateLimited { retry_after = None; _ }
+                     | Llm_provider.Retry.ContextOverflow _
+                     | Llm_provider.Retry.InputCapacity _
+                     | Llm_provider.Retry.InvalidRequest _ )
+                 | Agent_core.Error.Provider
+                     ( Llm_provider.Error.RateLimit { retry_after = None; _ }
+                     | Llm_provider.Error.InvalidRequest _
+                     | Llm_provider.Error.ParseError _
+                     | Llm_provider.Error.UnknownVariant _
+                     | Llm_provider.Error.EmptyCompletion _
+                     | Llm_provider.Error.ProviderTerminal _
+                     | Llm_provider.Error.ProviderReportedError _
+                     | Llm_provider.Error.ProviderWireError _ )
+                 | Agent_core.Error.Agent _
+                 | Agent_core.Error.Mcp _
+                 | Agent_core.Error.Serialization _
+                 | Agent_core.Error.Io _
+                 | Agent_core.Error.Orchestration _
+                 | Agent_core.Error.Media _
+                 | Agent_core.Error.Internal _ -> false)
+            in
             let run_once () =
+              let saw_reply = ref false in
+              let saw_non_lane_failure = ref false in
+              let failed_slots = ref [] in
+              let on_execution = function
+                | Task.Anti_rationalization.Reply_received _ ->
+                  saw_reply := true;
+                  clear_verifier_lane_blocked ()
+                | Task.Anti_rationalization.Admission_refused -> ()
+                | Task.Anti_rationalization.Attempt_failed { runtime_id; error; _ } ->
+                  if is_lane_blocking_error error
+                  then failed_slots := runtime_id :: !failed_slots
+                  else saw_non_lane_failure := true
+              in
               let* attempt,original = prepare_attempt () in
               let* reviewed_original,result =
               with_original_publication_guard ~store:owner_store ~verification_id ~attempt
@@ -1269,6 +1380,7 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                 ~prepare_notes:(fun result -> review_notes ~request:prepared.request
                   ~evidence_access:prepared.evidence_access ~unread_images:prepared.unread_images ~result ~authority)
                 ~on_tool_result
+                ~on_execution
                 ~sw:(Some runtime.sw)
                 ~store:owner_store
                 ~verification_id
@@ -1278,7 +1390,14 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                 ~base_path:runtime.config.base_path ~prepare_authority
                 ~provider_rest:Verification_retry.provider_rest
                 ())
-              in Ok (attempt,reviewed_original,result)
+              in
+              (match result.Task.Anti_rationalization.verdict, result.gate with
+               | Some _, _ -> clear_verifier_lane_blocked ()
+               | None, Task.Anti_rationalization.Evaluator_unavailable
+                 when (not !saw_reply) && (not !saw_non_lane_failure) && !failed_slots <> [] ->
+                 set_verifier_lane_blocked (Some !failed_slots)
+               | None, (Evaluator_unavailable | Structured_tool | Invalid_verdict) -> ());
+              Ok (attempt,reviewed_original,result)
             in
             (* An attempt refused before dispatch because
                its lookup authority or answer format moved is asked again once
@@ -1388,6 +1507,14 @@ let process_task_once ?(registry=Verification_run_registry.global ())
 let request_sweep (runtime : runtime) =
   Atomic.set runtime.sweep_pending true;
   Eio.Condition.broadcast runtime.wake
+;;
+
+let request_active_sweep () =
+  match Atomic.get active_runtime with
+  | Some runtime ->
+    request_sweep runtime;
+    true
+  | None -> false
 ;;
 
 let request_review (runtime : runtime) key =
@@ -1514,8 +1641,23 @@ let process_task (runtime : runtime) (task : Masc_domain.task) ~assignee ~verifi
         (fun () -> process_task_once runtime task ~assignee ~verification_id)
     in
     match outcome with
-    | Committed | Superseded_by _ -> ()
+    | Committed ->
+      if Atomic.compare_and_set runtime.stalled_awaiting_slot true false
+      then request_sweep runtime
+    | Superseded_by _ -> ()
     | Stalled cause ->
+      (match cause with
+       | Not_reviewed { retryable_runtimes = _ :: _; _ } ->
+         Atomic.set runtime.stalled_awaiting_slot true
+       | Not_reviewed { retryable_runtimes = []; _ }
+         when Option.is_some (verifier_lane_blocked_slots ()) ->
+         Atomic.set runtime.stalled_awaiting_slot true
+       | Not_reviewed { retryable_runtimes = []; _ }
+       | Infrastructure_unavailable _
+       | Commit_failed _
+       | Raised _
+       | Execution_pending _
+       | Execution_repair_required _ -> ());
       (* A key requests a retry whenever one candidate's failure passes with
          time, and a provider rest dates that retry at the rest's end rather
          than stopping it. A key that requests none had only failures time
@@ -1763,6 +1905,7 @@ let make_runtime ~sw ~clock ~(config:Workspace_utils_backend_setup.config) =
     ; retry_pending = Atomic.make None
     ; retry_interval_sec = Env_config.Timeouts.maintenance_pulse_interval_sec ()
     ; in_flight = Atomic.make []
+    ; stalled_awaiting_slot = Atomic.make false
     ; review_slots = shared_review_slots
     }
 
@@ -1797,10 +1940,12 @@ let start ~sw ~clock ~(config : Workspace_utils_backend_setup.config) =
     let previous_rejection_hook =
       Atomic.get Workspace_hooks.rejection_delivery_requested_fn
     in
+    clear_verifier_lane_blocked ();
     install_callback runtime;
     Eio.Switch.on_release sw (fun () ->
       if Atomic.compare_and_set active_runtime owner None
       then (
+        clear_verifier_lane_blocked ();
         Atomic.set Workspace_hooks.verification_submitted_fn previous_submitted_hook;
         Atomic.set Workspace_hooks.rejection_delivery_requested_fn previous_rejection_hook));
     Eio.Fiber.fork_daemon ~sw (fun () -> run runtime)

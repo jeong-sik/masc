@@ -1501,7 +1501,14 @@ let mark_owner_state_ready () =
       Error
         (Readiness_publication_failed { observed_phase = observed.phase })
 
+let completion_authority_config_observer_installed = Atomic.make false
+
 let start_completion_authority ~sw ~clock (state : Mcp_server.server_state) =
+  if Atomic.compare_and_set completion_authority_config_observer_installed false true
+  then
+    Runtime.add_config_commit_observer (fun ~runtime_config_path:_ ->
+      Completion_authority_agent.clear_verifier_lane_blocked ();
+      ignore (Completion_authority_agent.request_active_sweep ()));
   Completion_authority_agent.start
     ~sw
     ~clock

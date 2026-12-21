@@ -35,6 +35,7 @@ val recovery_failure_of_client_error :
 val run :
   ?continuation_channel:Keeper_continuation_channel.t ->
   ?on_guidance_prepared:(unit -> (unit,Agent_core.Error.t) result) ->
+  ?on_official_execution_ready:(unit -> (unit,Agent_core.Error.t) result) ->
   input_source:Keeper_request_source.t ->
   media_store:Agent_core.History.media_store ->
   ?argument_source:Keeper_official_client_host.argument_source ->

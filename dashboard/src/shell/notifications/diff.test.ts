@@ -389,4 +389,35 @@ describe('NotificationDiffer · runtime alerts', () => {
     differ.reset()
     expect(read(differ, 'inst-1', [account], OBSERVED + 5).map((seed) => seed.id)).toEqual(before.map((seed) => seed.id))
   })
+
+  it('tracks verifier_lane_blocked alerts with and without a stated release', () => {
+    const differ = new NotificationDiffer()
+    const blocked: RuntimeAlertRow = {
+      kind: 'verifier_lane_blocked',
+      laneId: 'verifier_exact',
+      slotIds: ['claude.a', 'openai.b'],
+      releaseAt: null,
+      releaseRuntimeId: null,
+    }
+    read(differ, 'inst-1', [])
+    const raised = read(differ, 'inst-1', [blocked], OBSERVED + 1)
+    expect(raised).toHaveLength(1)
+    expect(raised[0]).toMatchObject({
+      id: `runtime:raised:inst-1:verifier_lane:verifier_exact:${OBSERVED + 1}`,
+      title: '판정 레인 막힘 · verifier_exact',
+      href: '/observability/model-lanes',
+    })
+    expect(raised[0]!.body).toContain('claude.a, openai.b')
+    expect(raised[0]!.body).toContain('자격·한도')
+    const withRelease: RuntimeAlertRow = {
+      ...blocked,
+      releaseAt: Date.parse('2026-12-22T09:00:00Z'),
+      releaseRuntimeId: 'claude.a',
+    }
+    expect(read(differ, 'inst-1', [withRelease], OBSERVED + 2)).toEqual([])
+    const openWithRelease = read(differ, 'inst-2', [withRelease], OBSERVED + 3)
+    expect(openWithRelease[0]!.body).toContain('먼저 풀리는 후보: claude.a')
+    const cleared = read(differ, 'inst-2', [], OBSERVED + 4)
+    expect(cleared.map((seed) => seed.title)).toEqual(['판정 레인 알림 풀림 · verifier_exact'])
+  })
 })

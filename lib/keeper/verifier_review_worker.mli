@@ -44,6 +44,7 @@ val run_attempt :
     (Lane_addon_request_receipt.receipt, string) result) ->
   ?on_verdict:(Task.Anti_rationalization.review_result -> unit) ->
   ?on_tool_result:(input:Yojson.Safe.t -> Tool_result.result -> unit) ->
+  ?on_execution:(Task.Anti_rationalization.execution_observation -> unit) ->
   ?sw:Eio.Switch.t option ->
   store:Verifier_review_owner.store -> verification_id:string -> attempt:int ->
   installation_id:string -> package_id:string ->
@@ -110,6 +111,7 @@ module For_testing : sig
     (Lane_addon_request_receipt.receipt, string) result) ->
   ?on_verdict:(Task.Anti_rationalization.review_result -> unit) ->
   ?on_tool_result:(input:Yojson.Safe.t -> Tool_result.result -> unit) ->
+  ?on_execution:(Task.Anti_rationalization.execution_observation -> unit) ->
   ?sw:Eio.Switch.t option ->
   store:Verifier_review_owner.store -> verification_id:string -> attempt:int ->
   installation_id:string -> package_id:string ->

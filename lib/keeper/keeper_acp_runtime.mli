@@ -46,6 +46,7 @@ val publish_accepted_history :
 val run :
   ?continuation_channel:Keeper_continuation_channel.t ->
   ?on_guidance_prepared:(unit -> (unit, Agent_core.Error.t) result) ->
+  ?on_official_execution_ready:(unit -> (unit, Agent_core.Error.t) result) ->
   input_limit:Llm_provider.Input_budget.t ->
   (* The declared [max-context] of the runtime this attempt runs on
      ({!Keeper_turn_driver_try_provider.input_limit_of_runtime}). *)

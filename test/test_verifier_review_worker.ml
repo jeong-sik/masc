@@ -1740,6 +1740,69 @@ let test_operator_reconciliation_refuses_unavailable_observer_and_lock_contentio
                Alcotest.fail "in-flight review did not refuse reconciliation with LockContention");
             release_once ()))))
 
+let test_request_active_sweep_tracks_active_runtime () =
+  with_workspace_runtime (fun config _store clock ->
+    Alcotest.(check bool) "request_active_sweep returns false when offline" false
+      (Masc.Completion_authority_agent.request_active_sweep ());
+    Eio.Switch.run (fun sw ->
+      Masc.Completion_authority_agent.start ~sw ~clock ~config;
+      Alcotest.(check bool) "request_active_sweep wakes active runtime" true
+        (Masc.Completion_authority_agent.request_active_sweep ()));
+    Alcotest.(check bool) "request_active_sweep returns false after switch release" false
+      (Masc.Completion_authority_agent.request_active_sweep ()))
+
+let test_before_dispatch_auth_failure_records_no_official_session () =
+  with_workspace_runtime (fun config store clock ->
+    Eio.Switch.run (fun sw ->
+      let task = prepare_domain config in
+      let output =
+        `Assoc
+          [ "completion_note", `String "signed-out official client fixture"
+          ; "evidence_refs", `List []
+          ; "required_artifacts", `List []
+          ; ( "submitted_evidence"
+            , `List
+                [ Store.submitted_evidence_item_to_yojson
+                    (Store.Evidence_note "fixture evidence") ] )
+          ]
+      in
+      ignore (get (Verification.create_request ~base_path:config.base_path ~task_id
+        ~worker:producer ~request_id:verification_id ~criteria:[] ~output ()));
+      let path = Filename.concat (Workspace_core.masc_dir config) "before-dispatch-auth-runs.jsonl" in
+      let registry = R.replay path in
+      with_reviewer
+        (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime ~candidate_kind:_ ~prompt:_
+             ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
+             ~attempt_continuation:_ ~on_runtime_attempt_error () ->
+          let err =
+            Agent_core.Error.Provider
+              (Llm_provider.Error.AuthError
+                 { provider = "claude_code"; detail = "not signed in" })
+          in
+          on_runtime_attempt_error
+            ~runtime_id:evaluator_runtime
+            ~attempt:1
+            ~dispatch:Runtime_attempt_dispatch.Rejected_before_dispatch
+            err;
+          Error err)
+        (fun () ->
+          match Host.process_original_once ~registry ~config ~sw ~clock ~task
+                  ~assignee:producer ~verification_id with
+          | Ok () -> Alcotest.fail "signed-out refusal unexpectedly committed"
+          | Error _ ->
+            (match R.get (R.replay path) ~verification_id with
+             | Some { status = R.Completed { outcome = R.Execution_repair_required _; _ }; _ } ->
+               Alcotest.fail "pre-dispatch auth failure must not require original reconciliation"
+             | Some { status = R.Completed { outcome = R.Not_reviewed _; _ }; _ } -> ()
+             | Some _ | None -> Alcotest.fail "expected Not_reviewed outcome for auth failure");
+            let attempt0 =
+              loaded (O.load_retained ~store ~verification_id ~attempt:0
+                ~installation_id:host_installation ~package_id:host_package)
+            in
+            Alcotest.(check bool) "no Official_session Waiting event recorded" false
+              (List.exists (function P.Execution_observed (P.Waiting _) -> true | _ -> false)
+                 (P.events (O.progress attempt0))))))
+
 let () =
   let prompts = Filename.concat (Masc_test_deps.find_project_root ()) "config/prompts" in
   Prompt_registry.set_markdown_dir prompts;
@@ -1779,4 +1842,6 @@ let () =
     Alcotest.test_case "missing actual observer facts refuse before domain mutation" `Quick test_missing_observer_refuses_before_domain_mutation;
     Alcotest.test_case "operator reconciliation unblocks repair-required awaiting_verification task" `Quick test_operator_reconciliation_unblocks_repair_required_task;
     Alcotest.test_case "operator reconciliation refuses non-repair and judged phases" `Quick test_operator_reconciliation_refuses_non_repair_phases;
-    Alcotest.test_case "operator reconciliation refuses unavailable observer and lock contention" `Quick test_operator_reconciliation_refuses_unavailable_observer_and_lock_contention]]
+    Alcotest.test_case "operator reconciliation refuses unavailable observer and lock contention" `Quick test_operator_reconciliation_refuses_unavailable_observer_and_lock_contention;
+    Alcotest.test_case "request_active_sweep tracks active completion authority lifetime" `Quick test_request_active_sweep_tracks_active_runtime;
+    Alcotest.test_case "pre-dispatch auth failure records no official session repair" `Quick test_before_dispatch_auth_failure_records_no_official_session]]

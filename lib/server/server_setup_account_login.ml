@@ -372,6 +372,11 @@ let start ~owner ~base_path ~body request reqd =
               raise exn in
           (match !receipt.status, completed with
            | Receipt.Complete _, _ ->
+             (match owner with
+              | Operator _ ->
+                Completion_authority_agent.clear_verifier_lane_blocked ();
+                ignore (Completion_authority_agent.request_active_sweep ())
+              | Person _ -> ());
              Log.Server.info "Setup login %s completed" (Session.id session);
              send "complete" (Receipt.to_json !receipt)
            | (Running | Failed | Cancelled | Interrupted), outcome ->

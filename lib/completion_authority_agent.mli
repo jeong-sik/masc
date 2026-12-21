@@ -15,6 +15,25 @@ val start :
     application-owned reviewer. Cancellation while queued owns no slot. *)
 val with_review_slot : (unit -> 'a) -> 'a
 
+val request_active_sweep : unit -> bool
+(** Wake the running completion authority for a [Whole_backlog] sweep (for
+    example after a runtime.toml commit or operator CLI login repairs a
+    [verifier_exact] slot). Returns [true] when an active runtime received the
+    wake, [false] otherwise. *)
+
+val verifier_lane_blocked_slots : unit -> string list option
+(** [Some slot_ids] when the most recent [verifier_exact] completion review
+    exhausted every attempted slot without receiving a reply or encountering a
+    task-structural error, and no subsequent reply, verdict, config commit, or
+    operator login has cleared it. *)
+
+val clear_verifier_lane_blocked : unit -> unit
+(** Clear {!verifier_lane_blocked_slots} and notify the runtime rest observer
+    if the state changed. *)
+
+val set_verifier_lane_blocked_for_testing : string list option -> unit
+(** Set {!verifier_lane_blocked_slots} directly for unit tests. *)
+
 type operator_reconciliation_result =
   { task_id : string
   ; verification_id : string

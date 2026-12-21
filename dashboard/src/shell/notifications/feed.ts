@@ -248,6 +248,33 @@ function decodeRuntimeAlert(raw: unknown): RuntimeAlertRow {
       keepers,
     }
   }
+  if (raw.kind === 'verifier_lane_blocked') {
+    const slotIds = raw.slot_ids
+    const releaseAtRaw = raw.release_at
+    const releaseRuntimeIdRaw = raw.release_runtime_id
+    const releaseAtValid =
+      releaseAtRaw === null || (typeof releaseAtRaw === 'number' && Number.isFinite(releaseAtRaw))
+    const releaseRuntimeValid =
+      releaseRuntimeIdRaw === null || (typeof releaseRuntimeIdRaw === 'string' && releaseRuntimeIdRaw !== '')
+    const releasePaired = (releaseAtRaw === null) === (releaseRuntimeIdRaw === null)
+    if (
+      typeof raw.lane_id !== 'string'
+      || raw.lane_id === ''
+      || !isNames(slotIds)
+      || !releaseAtValid
+      || !releaseRuntimeValid
+      || !releasePaired
+    ) {
+      throw new Error('a verifier lane alert is unreadable')
+    }
+    return {
+      kind: 'verifier_lane_blocked',
+      laneId: raw.lane_id,
+      slotIds,
+      releaseAt: releaseAtRaw === null ? null : Math.round(releaseAtRaw * 1000),
+      releaseRuntimeId: releaseRuntimeIdRaw,
+    }
+  }
   throw new Error('a runtime alert names a kind this dashboard does not know')
 }
 

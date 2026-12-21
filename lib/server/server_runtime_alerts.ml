@@ -15,6 +15,12 @@ type alert =
       ; release_runtime_id : string
       ; keepers : string list
       }
+  | Verifier_lane_blocked of
+      { lane_id : string
+      ; slot_ids : string list
+      ; release_at : float option
+      ; release_runtime_id : string option
+      }
 
 let account_cause (account : Runtime_accounts_view.account) =
   match account.runtime_ids with
@@ -32,8 +38,8 @@ let account_cause (account : Runtime_accounts_view.account) =
 (* By scope id, and each account's runtimes by id: the accounts view starts
    with the default runtime's account and, within an account, with the default
    runtime, so a list that moved with the default would read as changed. *)
-let account_alerts ~now =
-  (Runtime_accounts_view.load ~now).accounts
+let account_alerts ~accounts ~now:_ =
+  accounts
   |> List.filter_map (fun (account : Runtime_accounts_view.account) ->
     Option.map (fun cause -> account, cause) (account_cause account))
   |> List.sort
@@ -152,10 +158,94 @@ let assignment_alerts ~config ~now =
            (every_candidate_resting ~now runtime_ids)))
 ;;
 
+let earliest_release entries =
+  List.fold_left
+    (fun earliest candidate ->
+       match earliest, candidate with
+       | Some ((_ : string), at), Some ((_ : string), until)
+         when Float.compare at until <= 0 -> earliest
+       | (Some _ | None), Some pair -> Some pair
+       | (Some _ | None), None -> earliest)
+    None
+    entries
+;;
+
+let slot_block_release ~accounts ~now runtime_id =
+  match stated_rest ~now runtime_id with
+  | Some until -> Some (Some (runtime_id, until))
+  | None ->
+    let scope_opt = Runtime.quota_scope_of_runtime_id runtime_id in
+    let quota_block =
+      match scope_opt with
+      | None -> None
+      | Some scope ->
+        (match Runtime_quota_window.spent ~scope ~now with
+         | Some { rest = Reset_stated until; _ } -> Some (Some (runtime_id, until))
+         | Some { rest = Observed_until _; _ } -> Some None
+         | None -> None)
+    in
+    (match quota_block with
+     | Some _ as block -> block
+     | None ->
+       let scope_id_opt = Option.map Runtime_quota_window.scope_id scope_opt in
+       let account_blocked =
+         List.exists
+           (fun (account : Runtime_accounts_view.account) ->
+              let matches =
+                List.mem runtime_id account.runtime_ids
+                || (match scope_id_opt with
+                    | Some sid -> String.equal sid account.scope_id
+                    | None -> false)
+              in
+              matches && Option.is_some (account_cause account))
+           accounts
+       in
+       if account_blocked then Some None else None)
+;;
+
+let verifier_lane_alerts ~accounts ~now =
+  let lane_id = Standalone_lane.to_id Standalone_lane.Verifier in
+  match Runtime.verifier_exact_lane_resolution () with
+  | Error (_ : string) -> []
+  | Ok { admitted_slots = []; slot_rejections = [] } -> []
+  | Ok { admitted_slots = []; slot_rejections = (_ :: _ as rejections) } ->
+    let slot_ids =
+      rejections
+      |> List.map (fun (r : Runtime.verifier_slot_rejection) -> r.slot_id)
+      |> List.sort_uniq String.compare
+    in
+    [ Verifier_lane_blocked { lane_id; slot_ids; release_at = None; release_runtime_id = None } ]
+  | Ok { admitted_slots = (_ :: _ as admitted); slot_rejections = _ } ->
+    let slot_ids =
+      admitted |> List.map fst |> List.sort_uniq String.compare
+    in
+    let states = List.map (slot_block_release ~accounts ~now) slot_ids in
+    let all_standing_blocked = List.for_all Option.is_some states in
+    let observed_exhausted =
+      Option.is_some (Completion_authority_agent.verifier_lane_blocked_slots ())
+    in
+    if all_standing_blocked || observed_exhausted
+    then (
+      let release =
+        if all_standing_blocked
+        then
+          earliest_release (List.filter_map Fun.id states)
+        else None
+      in
+      let release_runtime_id, release_at =
+        match release with
+        | Some (id, at) -> Some id, Some at
+        | None -> None, None
+      in
+      [ Verifier_lane_blocked { lane_id; slot_ids; release_at; release_runtime_id } ])
+    else []
+;;
+
 let current ~config ~now =
   let open Result.Syntax in
   let+ assignments = assignment_alerts ~config ~now in
-  account_alerts ~now @ assignments
+  let accounts = (Runtime_accounts_view.load ~now).accounts in
+  account_alerts ~accounts ~now @ assignments @ verifier_lane_alerts ~accounts ~now
 
 let equal_account_cause a b =
   match a, b with
@@ -178,8 +268,14 @@ let equal a b =
     && Float.equal a.release_at b.release_at
     && String.equal a.release_runtime_id b.release_runtime_id
     && List.equal String.equal a.keepers b.keepers
-  | Account_needs_person _, No_callable_candidate _
-  | No_callable_candidate _, Account_needs_person _ -> false
+  | Verifier_lane_blocked a, Verifier_lane_blocked b ->
+    String.equal a.lane_id b.lane_id
+    && List.equal String.equal a.slot_ids b.slot_ids
+    && Option.equal Float.equal a.release_at b.release_at
+    && Option.equal String.equal a.release_runtime_id b.release_runtime_id
+  | Account_needs_person _, (No_callable_candidate _ | Verifier_lane_blocked _)
+  | No_callable_candidate _, (Account_needs_person _ | Verifier_lane_blocked _)
+  | Verifier_lane_blocked _, (Account_needs_person _ | No_callable_candidate _) -> false
 ;;
 
 let account_cause_to_wire = function
@@ -204,6 +300,15 @@ let alert_json = function
       ; "release_runtime_id", `String release_runtime_id
       ; "keepers", `List (List.map (fun keeper -> `String keeper) keepers)
       ]
+  | Verifier_lane_blocked { lane_id; slot_ids; release_at; release_runtime_id } ->
+    `Assoc
+      [ "kind", `String "verifier_lane_blocked"
+      ; "lane_id", `String lane_id
+      ; "slot_ids", `List (List.map (fun slot_id -> `String slot_id) slot_ids)
+      ; "release_at", Option.fold ~none:`Null ~some:(fun at -> `Float at) release_at
+      ; ( "release_runtime_id"
+        , Option.fold ~none:`Null ~some:(fun id -> `String id) release_runtime_id )
+      ]
 ;;
 
 let to_json ~instance_id alerts =
@@ -220,6 +325,7 @@ type change =
 type subject =
   | Account of string
   | Assignment of string
+  | Verifier_lane of string
 
 let subject = function
   | Account_needs_person
@@ -231,12 +337,22 @@ let subject = function
       ; release_runtime_id = (_ : string)
       ; keepers = (_ : string list)
       } -> Assignment assignment_id
+  | Verifier_lane_blocked
+      { lane_id
+      ; slot_ids = (_ : string list)
+      ; release_at = (_ : float option)
+      ; release_runtime_id = (_ : string option)
+      } -> Verifier_lane lane_id
 ;;
 
 let same_subject left right =
   match subject left, subject right with
-  | Account left, Account right | Assignment left, Assignment right -> String.equal left right
-  | Account _, Assignment _ | Assignment _, Account _ -> false
+  | Account left, Account right
+  | Assignment left, Assignment right
+  | Verifier_lane left, Verifier_lane right -> String.equal left right
+  | Account _, (Assignment _ | Verifier_lane _)
+  | Assignment _, (Account _ | Verifier_lane _)
+  | Verifier_lane _, (Account _ | Assignment _) -> false
 ;;
 
 let changes ~before ~after =
@@ -249,6 +365,7 @@ let headline alert =
   match subject alert with
   | Account (_ : string) -> "An account needs a person"
   | Assignment (_ : string) -> "No candidate can be called"
+  | Verifier_lane (_ : string) -> "Verification lane is blocked"
 ;;
 
 let cause_text = function
@@ -277,6 +394,12 @@ let subject_text = function
       ; release_runtime_id = (_ : string)
       ; keepers = (_ : string list)
       } -> assignment_id
+  | Verifier_lane_blocked
+      { lane_id
+      ; slot_ids = (_ : string list)
+      ; release_at = (_ : float option)
+      ; release_runtime_id = (_ : string option)
+      } -> lane_id
 ;;
 
 let describe = function
@@ -285,6 +408,14 @@ let describe = function
   | No_callable_candidate { assignment_id; release_at; release_runtime_id; keepers } ->
     Printf.sprintf "%s (%s): every candidate rests; %s is back at %s" assignment_id
       (name_list keepers) release_runtime_id (clock_text release_at)
+  | Verifier_lane_blocked { lane_id; slot_ids; release_at; release_runtime_id } ->
+    (match release_at, release_runtime_id with
+     | Some at, Some id ->
+       Printf.sprintf "%s (%s): every slot is blocked; %s is back at %s" lane_id
+         (name_list slot_ids) id (clock_text at)
+     | (Some _ | None), None | None, Some _ ->
+       Printf.sprintf "%s (%s): every slot is blocked; check credentials or quotas" lane_id
+         (name_list slot_ids))
 ;;
 
 (* One notice slot per subject, so the notice that an alert cleared takes the
@@ -294,6 +425,7 @@ let group alert =
     match subject alert with
     | Account scope_id -> "account\000" ^ scope_id
     | Assignment assignment_id -> "assignment\000" ^ assignment_id
+    | Verifier_lane lane_id -> "verifier_lane\000" ^ lane_id
   in
   "masc-runtime-" ^ Digest.to_hex (Digest.string tag)
 ;;
@@ -303,7 +435,7 @@ let group alert =
 let dashboard_path alert =
   match subject alert with
   | Account (_ : string) -> "/observability/quotas"
-  | Assignment (_ : string) -> "/observability/model-lanes"
+  | Assignment (_ : string) | Verifier_lane (_ : string) -> "/observability/model-lanes"
 ;;
 
 let tell_operator = function

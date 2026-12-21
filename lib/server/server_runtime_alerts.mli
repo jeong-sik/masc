@@ -34,6 +34,17 @@ type alert =
       (** 제안 2 나: every candidate an operator Keeper's walk on this
           assignment holds, spare candidates included, rests until a time its
           provider stated, so the walk calls nothing. *)
+  | Verifier_lane_blocked of
+      { lane_id : string
+      ; slot_ids : string list  (** declared or admitted slots, sorted *)
+      ; release_at : float option
+            (** Unix seconds: the earliest stated release when one is known *)
+      ; release_runtime_id : string option
+      }
+      (** Every slot on the [verifier_exact] completion-review lane is rejected
+          at admission, resting/exhausted, or holding an unreadable/refused
+          account, or the most recent review walk exhausted every attempted
+          slot without a reply. *)
 
 (** The list cannot be read: the authorization zone cannot say which running
     Keepers are the operator's, so which assignments their walks hold is

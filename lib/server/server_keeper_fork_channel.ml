@@ -45,12 +45,14 @@ let discord_failure (error : Discord.send_error) =
   | Rest_error _ | Partially_posted _ -> Runner.Unconfirmed detail
 ;;
 
-let check_discord_binding ~keeper ~parent (address : D.address) =
-  match Discord.resolve_keeper_for_recorded_channel_result ~channel_id:address.channel
-          ~parent_channel_id:parent ~guild_id:(Some address.workspace) with
-  | Ok (Some binding) when String.equal binding.keeper_name keeper -> Ok ()
-  | Ok (Some _ | None) -> Error "the Discord channel no longer belongs to this Keeper"
-  | Error why -> Error (Discord.binding_lookup_error_to_string why)
+let authorize_discord ~base_path ~keeper ~parent (address : D.address) ~check:reservation () =
+  let current () =
+    Discord.current_recipient ~base_path ~keeper_name:keeper ~channel_id:address.channel
+      ~parent_channel_id:parent ~guild_id:(Some address.workspace)
+  in
+  let binding () = check (current ()) "the Discord channel no longer belongs to this Keeper" in
+  (* The workspace or channel may have changed while the journal was read. *)
+  Result.is_ok (reservation ~binding) && current ()
 ;;
 
 (* Check the journal after the Keeper's profile and channel binding, so
@@ -76,7 +78,7 @@ let send_once ~check ~binding send =
 
 (* Slack can still be loading its app files. Wait for the token before the
    intent is durable, where a stop ends the wait. *)
-let sender ~clock ~keeper ~continuation_channel (address : D.address) wire =
+let sender ~clock ~base_path ~keeper ~continuation_channel (address : D.address) wire =
   let channel_id = address.channel in
   match address.route with
   | Slack { root; _ } ->
@@ -91,9 +93,7 @@ let sender ~clock ~keeper ~continuation_channel (address : D.address) wire =
       |> Result.map_error slack_failure)
   | Discord { parent; _ } ->
     Ok (fun ~check ->
-      let authorize () =
-        Result.is_ok (check ~binding:(fun () -> check_discord_binding ~keeper ~parent address))
-      in
+      let authorize = authorize_discord ~base_path ~keeper ~parent address ~check in
       Discord.send_message ~authorize ~clock ~channel_id ~content:wire
         ~reply_to_message_id:address.message ()
       |> Result.map_error discord_failure)
@@ -159,7 +159,7 @@ let settled reactions (row : Store.row) =
 
 let channel ~sw ~clock ~base_path : Keeper_fork_service.channel =
   let reactions = Reactions.start ~sw ~clock in
-  { reply = reply ~sender:(sender ~clock) ~base_path; settled = settled reactions }
+  { reply = reply ~sender:(sender ~clock ~base_path) ~base_path; settled = settled reactions }
 ;;
 
 module For_testing = struct
@@ -167,6 +167,7 @@ module For_testing = struct
   let slack_failure = slack_failure
   let discord_failure = discord_failure
   let authorize_slack = authorize_slack
+  let authorize_discord = authorize_discord
 
   let reply ~base_path ~send =
     reply ~base_path ~sender:(fun ~keeper:_ ~continuation_channel:_ address wire ->

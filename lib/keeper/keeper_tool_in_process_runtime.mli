@@ -603,6 +603,22 @@ module For_testing : sig
     connector_post_replay ->
     Keeper_tool_execution.t
 
+  val replay_connector_reaction_with_sender :
+    config:Workspace.config ->
+    meta:keeper_meta ->
+    ?continuation_channel:Keeper_continuation_channel.t ->
+    ?gate_context:(unit -> Keeper_gate.causal_context) ->
+    ?gate_grant:Keeper_gate.cycle_grant ->
+    discord_react:(authorize:(unit -> bool) ->
+                   channel_id:Discord_rest_client.snowflake ->
+                   message_id:Discord_rest_client.snowflake ->
+                   emoji:Discord_rest_client.reaction_emoji ->
+                   (unit, Channel_gate_discord_state.send_error) result) ->
+    Keeper_surface_reaction.reaction ->
+    Keeper_tool_execution.t
+  (** Replay through the Gate with the Discord request replaced. The sender
+      receives the same per-attempt authorization as the REST client. *)
+
   val replay_connector_slack_session_with_exec :
     config:Workspace.config ->
     meta:keeper_meta ->

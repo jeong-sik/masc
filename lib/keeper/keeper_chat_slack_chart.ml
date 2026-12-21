@@ -191,6 +191,7 @@ type open_fence =
 type split =
   { text : string
   ; visuals : Yojson.Safe.t list
+  ; visual_fallback : string
   }
 
 let note reason = Printf.sprintf "\n\n_Slack did not draw this chart: %s._" reason
@@ -202,21 +203,25 @@ let table_chars = 20_000
 let max_columns = 20
 let max_body_rows = 200
 
-let data_table ~remaining (table : Blocks.table_block) =
+let row_chars =
+  List.fold_left (fun count cell -> count + utf_16_units (Blocks.table_cell_text cell)) 0
+;;
+
+let valid_table (table : Blocks.table_block) =
   let columns = List.length table.head in
   let valid_row row =
     List.length row = columns &&
     List.for_all (fun cell -> String.trim (Blocks.table_cell_text cell) <> "") row
   in
-  let rows = table.head :: table.rows in
-  if columns = 0 || columns > max_columns || table.rows = []
-     || List.compare_length_with table.rows max_body_rows > 0
-     || not (List.for_all valid_row rows) then None
+  columns > 0 && columns <= max_columns && table.rows <> []
+  && valid_row table.head && List.for_all valid_row table.rows
+;;
+
+let data_table ~remaining (table : Blocks.table_block) =
+  if not (valid_table table) || List.compare_length_with table.rows max_body_rows > 0 then None
   else
-    let chars =
-      List.fold_left (List.fold_left (fun count cell ->
-        count + utf_16_units (Blocks.table_cell_text cell))) 0 rows
-    in
+    let rows = table.head :: table.rows in
+    let chars = List.fold_left (fun total row -> total + row_chars row) 0 rows in
     if chars > remaining then None
     else
       let cell value =
@@ -229,7 +234,52 @@ let data_table ~remaining (table : Blocks.table_block) =
                ; "rows", `List (List.map (fun row -> `List (List.map cell row)) rows) ])
 ;;
 
+(* Cmarkit tables have exactly one physical line per row. Reuse those
+   lines verbatim, including escapes, code spans and separator alignment. *)
+let table_pages ~fallback_chars ~fallback_limit ~source (table : Blocks.table_block) =
+  if not (valid_table table) then None
+  else
+    match String.split_on_char '\n' (String.map (function '\r' -> '\n' | c -> c) source)
+          |> List.filter (fun line -> line <> "") with
+    | head :: separator :: lines when List.compare_lengths lines table.rows = 0 ->
+      let heading = head ^ "\n" ^ separator in
+      let cells_left = table_chars - row_chars table.head in
+      let text_left = fallback_limit - fallback_chars heading in
+      let page rev = String.concat "\n" (heading :: List.rev rev) in
+      let rec pack pages rev count cells text = function
+        | [] -> Some (if pages = [] then [source] else List.rev (page rev :: pages))
+        | (line, row) :: rest as pending ->
+          let cell_cost = row_chars row and text_cost = 1 + fallback_chars line in
+          if count < max_body_rows && cell_cost <= cells && text_cost <= text then
+            pack pages (line :: rev) (count + 1) (cells - cell_cost) (text - text_cost) rest
+          else if count = 0 then None
+          else pack (page rev :: pages) [] 0 cells_left text_left pending
+      in
+      pack [] [] 0 cells_left text_left (List.combine lines table.rows)
+    | _ -> None
+;;
+
 type audience = Message | Notification
+
+(* A partial row is a paragraph to Cmarkit until its closing pipe arrives.
+   Complete a possible last row for the parser only. A table spanning those
+   extra bytes is still open, including the preceding rows it could change.
+   This also lets the parser rule out pipes in code, lists and paragraphs. *)
+let preview_spans source =
+  let length = String.length source in
+  let rec line_start pos =
+    if pos = 0 || source.[pos - 1] = '\n' || source.[pos - 1] = '\r' then pos
+    else line_start (pos - 1)
+  in
+  let rec possible_row pos =
+    if pos = length then true
+    else match source.[pos] with
+      | ' ' | '\t' -> possible_row (pos + 1)
+      | '|' -> true
+      | _ -> false
+  in
+  Blocks.visual_spans (if possible_row (line_start length) then source ^ "||" else source)
+;;
 
 let drawn ~audience ~block_budget ~open_fence source =
   let text = Buffer.create (String.length source) in
@@ -246,9 +296,7 @@ let drawn ~audience ~block_budget ~open_fence source =
     | Blocks.Open_chart { first } :: _ ->
       copy cursor (match open_fence with Hold -> first | Keep -> String.length source);
       List.rev rev
-    | Blocks.Pipe_table { first; _ } :: _ when open_fence = Hold ->
-      (* A new row can change a table's shape. An append-only stream
-         cannot take back a header that later becomes part of a table. *)
+    | Blocks.Pipe_table { first; stop; _ } :: _ when stop > String.length source ->
       copy cursor first;
       List.rev rev
     | Blocks.Pipe_table { first; stop; table } :: rest ->
@@ -260,7 +308,8 @@ let drawn ~audience ~block_budget ~open_fence source =
        | None -> walk cursor slots remaining charts rev rest
        | Some (remaining, block) ->
          copy cursor first;
-         walk (past_line_breaks stop) (slots - 1) remaining charts (("", block) :: rev) rest)
+         let fallback = String.sub source first (stop - first) in
+         walk (past_line_breaks stop) (slots - 1) remaining charts ((fallback, block) :: rev) rest)
     | Blocks.Closed_chart { first; stop; _ } :: _
       when open_fence = Hold && stop >= String.length source ->
       copy cursor first;
@@ -284,15 +333,14 @@ let drawn ~audience ~block_budget ~open_fence source =
          Buffer.add_string text (note reason);
          walk stop slots remaining charts rev rest)
   in
-  let visuals =
-    walk 0 block_budget table_chars 0 [] (Blocks.visual_spans source)
-  in
+  let spans = match open_fence with Hold -> preview_spans source | Keep -> Blocks.visual_spans source in
+  let visuals = walk 0 block_budget table_chars 0 [] spans in
   Buffer.contents text, visuals
 ;;
 
 let split ?(block_budget = Tool_shard_types.max_rich_blocks) ~open_fence source =
   let text, visuals = drawn ~audience:Message ~block_budget ~open_fence source in
-  { text; visuals = List.map snd visuals }
+  { text; visuals = List.map snd visuals; visual_fallback = String.concat "\n\n" (List.map fst visuals) }
 ;;
 
 let fallback_text source =

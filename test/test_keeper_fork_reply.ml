@@ -164,7 +164,7 @@ let failures () =
   let discord error = nothing_posted (Channel.discord_failure error) in
   check "no Discord token" (discord Channel_gate_discord_state.Missing_token);
   List.iter (fun error -> check "Discord refused the post" (discord (Rest_error error)))
-    Discord_rest_client.[ Discord_api {request_id="r"; http_status=403; code=50013}
+    Discord_rest_client.[ Delivery_withdrawn; Discord_api {request_id="r"; http_status=403; code=50013}
                         ; Rate_limited {request_id="r"; retry_after_sec=1.} ];
   List.iter (fun error -> check "Discord may have posted" (not (discord (Rest_error error))))
     Discord_rest_client.[ Network "reset"; Http_status {request_id="r"; code=500; body_bytes=0}

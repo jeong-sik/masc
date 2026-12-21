@@ -125,6 +125,7 @@ module Make (Gate : GATE) = struct
   let discord_rest_error (error : Discord_rest_client.error) =
     let code =
       match error with
+      | Delivery_withdrawn -> Tool_args.Permission_denied
       | Network _ -> Tool_args.External_service_unavailable
       | Rate_limited _ -> Tool_args.Rate_limited
       | Http_status { code = status; _ }
@@ -1103,6 +1104,17 @@ module Make (Gate : GATE) = struct
        | Some (_, Keeper_ask.Withdrawn_because _) ->
          Error (Printf.sprintf "question %s was withdrawn before its post was approved; nothing was posted" ask_id))
 
+  let discord_recipient ~base_path ~keeper_name ~continuation_channel ~channel_id () =
+    match continuation_channel with
+    | Some (Keeper_continuation_channel.Discord route)
+      when String.equal channel_id route.channel_id ->
+      Channel_gate_discord_state.current_recipient ~base_path ~keeper_name ~channel_id
+        ~parent_channel_id:route.parent_channel_id ~guild_id:route.guild_id
+    | Some (Discord _ | Slack _ | Dashboard _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _)
+    | None ->
+      Channel_gate_discord_state.current_post_target ~base_path ~keeper_name ~channel_id
+  ;;
+
   let discord_question_valid ~base_path ~keeper_name ~ask_id ~channel_id ~reply_to_message_id ~input =
     let open Result.Syntax in
     let* ask = open_question ~base_path ~keeper_name ~ask_id in
@@ -1110,10 +1122,10 @@ module Make (Gate : GATE) = struct
       match ask.continuation with
       | Discord route when String.equal route.channel_id channel_id
                            && route.reply_to_message_id = reply_to_message_id ->
-        (match Channel_gate_discord_state.resolve_keeper_for_recorded_channel_result
-                 ~channel_id ~parent_channel_id:route.parent_channel_id ~guild_id:route.guild_id with
-         | Ok (Some binding) when String.equal binding.keeper_name keeper_name -> Ok ()
-         | Ok (Some _ | None) | Error _ -> Error "the Discord question channel is no longer bound")
+        if Channel_gate_discord_state.current_recipient ~base_path ~keeper_name
+             ~channel_id ~parent_channel_id:route.parent_channel_id ~guild_id:route.guild_id
+        then Ok ()
+        else Error "the Discord question channel is no longer bound"
       | Discord _ | Dashboard _ | Slack _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
         Error "the approved question belongs to a different Discord conversation"
     in
@@ -1364,25 +1376,33 @@ module Make (Gate : GATE) = struct
         sending ~stopped:(fun () -> ignore (record_unfinished () : (unit, string) result))
         @@ fun () ->
         let content = wire_content and attachments = wire_attachments in
+        let authorize =
+          match replay with
+          | Replay_discord_post _ ->
+            discord_recipient ~base_path:config.Workspace.base_path ~keeper_name:meta.name
+              ~continuation_channel ~channel_id
+          | Replay_discord_ask_post _ -> (fun () -> Result.is_ok (still_wanted ()))
+          | Replay_slack_post _ | Replay_native_post _ -> (fun () -> false)
+        in
         match discord_send, attachments, question with
         | Some send, _, _ ->
           send ~channel_id ~content ~reply_to_message_id ~mention_user_ids ~attachments ~on_posted
         | None, None, Some (_, question) ->
-          Channel_gate_discord_state.send_question ?clock:(Eio_context.get_clock_opt ())
+          Channel_gate_discord_state.send_question ~authorize ?clock:(Eio_context.get_clock_opt ())
             ~channel_id ?reply_to_message_id question
           |> Result.map_error (fun error -> Channel_gate_discord_state.Send_failed error)
         | None, None, None ->
-          Channel_gate_discord_state.send_message
+          Channel_gate_discord_state.send_message ~authorize
             ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
             ?reply_to_message_id ~mention_user_ids ~on_posted ()
           |> Result.map_error (fun error -> Channel_gate_discord_state.Send_failed error)
         | None, Some (Channel_gate_discord_state.Uploads (first, rest)), _ ->
-          Channel_gate_discord_state.send_files
+          Channel_gate_discord_state.send_files ~authorize
             ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
             ?reply_to_message_id ~mention_user_ids ~on_posted ~files:(first, rest) ()
           |> Result.map_error (fun error -> Channel_gate_discord_state.Send_failed error)
         | None, Some (Channel_gate_discord_state.Voice clip), _ ->
-          Channel_gate_discord_state.send_voice_message
+          Channel_gate_discord_state.send_voice_message ~authorize
             ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
             ?reply_to_message_id ~mention_user_ids ~on_posted ~clip ()
       in
@@ -2315,6 +2335,8 @@ module Make (Gate : GATE) = struct
        | Ok (_ : string) ->
          (match
             Channel_gate_discord_state.add_reaction
+              ~authorize:(discord_recipient ~base_path:config.Workspace.base_path
+                ~keeper_name:meta.name ~continuation_channel ~channel_id:requested)
               ?clock:(Eio_context.get_clock_opt ())
               ~channel_id
               ~message_id
@@ -2467,6 +2489,8 @@ module Make (Gate : GATE) = struct
     | Ok (_ : string) ->
       (match
          Channel_gate_discord_state.start_thread
+           ~authorize:(discord_recipient ~base_path:config.Workspace.base_path
+             ~keeper_name:meta.name ~continuation_channel ~channel_id)
            ?clock:(Eio_context.get_clock_opt ())
            ~channel_id:thread.channel_id
            ~message_id:thread.message_id

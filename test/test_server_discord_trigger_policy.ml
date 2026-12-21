@@ -863,7 +863,7 @@ let test_interrupted_model_control_lookup () =
   let rows = [row ~trigger:Mention_only (Channel channel_id)] in
   with_bound_luna ~rows @@ fun ~base_dir ingress ->
   let replies = ref [] in
-  let post ~channel_id:_ ~reply_to_message_id ~content =
+  let post ~authorize:_ ~channel_id:_ ~reply_to_message_id ~content =
     check bool "a posted reply has a body" true (String.trim content <> "");
     replies := reply_to_message_id :: !replies;
     Ok ("8" ^ reply_to_message_id)
@@ -901,7 +901,7 @@ let test_model_control_admission () =
     with_bound_luna ~rows @@ fun ~base_dir ingress ->
     let turns = ref [] and receipts = ref [] in
     let drain () = drain_luna ingress in
-    let post ~channel_id:_ ~reply_to_message_id ~content =
+    let post ~authorize:_ ~channel_id:_ ~reply_to_message_id ~content =
       if reply_to_message_id = "1104" then (
         check bool "send an admission notice" true (String.trim content <> "");
         check bool "internal cause stays private" false (String.contains content '#'));
@@ -1160,7 +1160,7 @@ let test_triggered_retries_with_model_routing () =
         ~capture:(fun ~keeper_name:_ () -> true)
         ~available:(fun ~keeper_name:_ -> fail "a retry opened a menu")
     ; select = (fun ~model_choice:_ ~delivery:_ -> fail "a retry selected a model")
-    ; post = (fun ~channel_id:_ ~reply_to_message_id:_ ~content:_ -> fail "unexpected reply")
+    ; post = (fun ~authorize:_ ~channel_id:_ ~reply_to_message_id:_ ~content:_ -> fail "unexpected reply")
     }
   in
   let retry ~first ~again ~body ~files ~fork =

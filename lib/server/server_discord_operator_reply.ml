@@ -157,16 +157,8 @@ let observe_origin ~(config : Workspace.config) (request : request) =
 (* [guild_id] is the observed row's server, so a server binding answers. The
    receipt does not keep it: only a fresh observation is checked and sent. *)
 let binding_allows ~(config : Workspace.config) ~keeper_name ~guild_id origin =
-  let same_workspace =
-    try String.equal (Unix.realpath config.base_path) (Unix.realpath (Env_config_core.base_path ()))
-    with Unix.Unix_error _ -> false
-  in
-  same_workspace
-  && match Channel_gate_discord_state.resolve_keeper_for_recorded_channel_result
-             ~channel_id:origin.channel_id ~parent_channel_id:origin.parent_channel_id
-             ~guild_id with
-     | Ok (Some binding) -> String.equal binding.keeper_name keeper_name
-     | Ok None | Error _ -> false
+  Channel_gate_discord_state.current_recipient ~base_path:config.base_path ~keeper_name
+    ~channel_id:origin.channel_id ~parent_channel_id:origin.parent_channel_id ~guild_id
 
 let field name value = name, `String value
 let line fields = Yojson.Safe.to_string (`Assoc fields) ^ "\n"
@@ -299,6 +291,7 @@ let public_receipt operation_id { admission; outcome } =
 
 let outcome_of_send = function
   | Ok id when canonical_snowflake id -> Delivered id
+  | Error Discord_rest_client.Delivery_withdrawn -> Refused Binding_changed
   | Error error when Discord_rest_client.rejected_before_effect error ->
     Refused Discord_rejected
   | Ok _

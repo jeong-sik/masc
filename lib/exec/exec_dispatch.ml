@@ -291,9 +291,20 @@ let redirect_target_output plan attachments outcome =
       deliver_capture attachments.stderr_to result.stderr
     with
     | Error message, _ | _, Error message ->
-      if timed_out result.status then
-        { result with stderr = result.stderr ^ "\n" ^ message; output_files = None }
-      else unsupported_redirect_result message
+      if not (timed_out result.status) then unsupported_redirect_result message
+      else
+        (* A redirected stream may already have reached its file. Its
+           original bytes must not also enter the result or a callback. *)
+        let keep destination bytes = if holds_a_sink destination then "" else bytes in
+        let visible = apply_redirect_plan plan
+            { result with stdout = keep attachments.stdout_to result.stdout
+            ; stderr = keep attachments.stderr_to result.stderr
+            ; output_files = None }
+        in
+        let stderr =
+          if visible.stderr = "" then message else visible.stderr ^ "\n" ^ message
+        in
+        { visible with stderr }
     | Ok stdout, Ok stderr ->
       apply_redirect_plan plan { result with output_files = None; stdout; stderr }
 ;;

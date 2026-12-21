@@ -431,6 +431,35 @@ let test_sandboxed_stage_writes_a_resolved_target () =
     Alcotest.(check string) "they are in the file" "from the container" (read_file out))
 ;;
 
+let test_redirect_error_keeps_deadline_and_does_not_replay () =
+  with_runtime @@ fun () ->
+  let failure = E.Sandbox_target.Runner_deadline Timeout_origin.Command in
+  let runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~argv:_ ~env:_ ~cwd:_ =
+    E.Sandbox_target.Transport_failed
+      { failure; reason = "deadline"; stdout = "written"; stderr = "diagnostic"
+      ; output_files = None }
+  in
+  let output = path "deadline-output" in
+  let redirect fd path =
+    E.Redirect_scope.File {fd; target = host_target path; mode = Write}
+  in
+  let s =
+    simple ~sandbox:(E.Sandbox_target.docker ~image:"fixture" ~runner ())
+      ~redirects:[redirect 1 output; redirect 2 temp_dir] "cat" []
+  in
+  let observed = Buffer.create 16 in
+  let result = E.Exec_dispatch.dispatch_observed
+    ~on_output_chunk:(function `Stdout text -> Buffer.add_string observed text | `Stderr _ -> ())
+    (E.Shell_ir.Simple s)
+  in
+  remove_if_present output;
+  Alcotest.(check bool) "original deadline" true
+    (result.status = E.Exec_dispatch.Transport_failure failure);
+  Alcotest.(check string) "no replay in the result" "" result.stdout;
+  Alcotest.(check string) "no replay to the consumer" "" (Buffer.contents observed);
+  Alcotest.(check bool) "redirect diagnostic" true (result.stderr <> "")
+;;
+
 let test_sandboxed_missing_stdin_redirect_fails_closed () =
   with_runtime (fun () ->
     let missing = path "does-not-exist-stdin.txt" in
@@ -473,6 +502,8 @@ let () =
             "sandboxed_stage_writes_a_resolved_target"
             `Quick
             test_sandboxed_stage_writes_a_resolved_target
+        ; Alcotest.test_case "redirect failure preserves deadline without replay" `Quick
+            test_redirect_error_keeps_deadline_and_does_not_replay
         ; Alcotest.test_case "stdout_lands_on_disk" `Quick test_stdout_lands_on_disk
         ; Alcotest.test_case "append_adds_to_the_file" `Quick test_append_adds_to_the_file
         ; Alcotest.test_case

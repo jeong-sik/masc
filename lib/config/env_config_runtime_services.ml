@@ -89,6 +89,26 @@ module Maintenance = struct
     get_int
       ~default:(Shipped_runtime_toml.int jsonl_retention_days_toml_key)
       jsonl_retention_days_env
+
+  let runtime_manifest_retention_days_env = "MASC_RUNTIME_MANIFEST_RETENTION_DAYS"
+  let runtime_manifest_retention_days_toml_key = "maintenance.runtime_manifest_retention_days"
+
+  let runtime_manifest_retention_days () =
+    let default =
+      let days = Shipped_runtime_toml.int runtime_manifest_retention_days_toml_key in
+      if days > 0 then Prune_after_days days else Retain_forever
+    in
+    get_retention_days ~default runtime_manifest_retention_days_env
+end
+
+(** {1 Telemetry} *)
+
+module Telemetry = struct
+  let max_bytes_env = "MASC_TELEMETRY_MAX_BYTES"
+  let max_bytes_toml_key = "metrics.telemetry_max_bytes"
+
+  let max_bytes () =
+    get_int ~default:(Shipped_runtime_toml.int max_bytes_toml_key) max_bytes_env
 end
 
 (** {1 Schedule Runner Configuration} *)
@@ -165,6 +185,26 @@ module Operator = struct
       cache_background_revalidate_env
 
   let cache_background_revalidate = cache_background_revalidate_live ()
+
+  let refresh_interval_env = "MASC_OPERATOR_REFRESH_INTERVAL_S"
+  let refresh_interval_toml_key = "operator.refresh_interval_sec"
+  let refresh_interval_min_sec = 10.0
+  let refresh_interval_max_sec = 600.0
+
+  let refresh_interval_sec () =
+    get_float_clamped
+      ~default:(Shipped_runtime_toml.float refresh_interval_toml_key)
+      ~min_v:refresh_interval_min_sec
+      ~max_v:refresh_interval_max_sec
+      refresh_interval_env
+
+  let keeper_list_cache_ttl_env = "MASC_KEEPER_LIST_CACHE_TTL_S"
+  let keeper_list_cache_ttl_toml_key = "operator.keeper_list_cache_ttl_sec"
+
+  let keeper_list_cache_ttl_sec () =
+    get_float_nonneg
+      ~default:(Shipped_runtime_toml.float keeper_list_cache_ttl_toml_key)
+      keeper_list_cache_ttl_env
 end
 
 (** {1 Host pressure} *)

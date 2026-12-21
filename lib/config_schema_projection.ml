@@ -57,7 +57,8 @@ let category_of_registry_category : Registry.category -> config_category = funct
   | Registry.Memory | Registry.Web_search | Registry.Board -> Cat_memory_knowledge
   | Registry.Media | Registry.Voice -> Cat_economy_connectors
   | Registry.Diagnostics | Registry.Supervisor | Registry.Metrics | Registry.Otel
-  | Registry.Dashboard | Registry.Maintenance | Registry.Operator ->
+  | Registry.Dashboard | Registry.Maintenance | Registry.Operator
+  | Registry.Shutdown ->
     Cat_observability_ops
 ;;
 

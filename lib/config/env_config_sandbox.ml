@@ -47,14 +47,23 @@ module Hardening = struct
   let tmpfs_mount () =
     Printf.sprintf "/tmp:rw,nosuid,nodev,noexec,size=%s" (tmpfs_size ())
 
+  let seccomp_profile_env = "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE"
+  let seccomp_profile_toml_key = "sandbox.seccomp_profile"
+
   let seccomp_profile () =
-    get_string ~default:"" "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE"
+    get_string ~default:(Shipped_runtime_toml.string seccomp_profile_toml_key) seccomp_profile_env
+
+  let require_rootless_env = "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS"
+  let require_rootless_toml_key = "sandbox.require_rootless"
 
   let require_rootless () =
-    get_bool ~default:false "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS"
+    get_bool ~default:(Shipped_runtime_toml.bool require_rootless_toml_key) require_rootless_env
+
+  let require_userns_env = "MASC_KEEPER_SANDBOX_REQUIRE_USERNS"
+  let require_userns_toml_key = "sandbox.require_userns"
 
   let require_userns () =
-    get_bool ~default:false "MASC_KEEPER_SANDBOX_REQUIRE_USERNS"
+    get_bool ~default:(Shipped_runtime_toml.bool require_userns_toml_key) require_userns_env
 end
 
 (* --------------------------------------------------------------- *)
@@ -361,8 +370,11 @@ end
 (* --------------------------------------------------------------- *)
 
 module Preflight = struct
+  let enabled_env = "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED"
+  let enabled_toml_key = "sandbox.preflight_enabled"
+
   let enabled () =
-    get_bool ~default:true "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED"
+    get_bool ~default:(Shipped_runtime_toml.bool enabled_toml_key) enabled_env
 
   let ssh_ttl_sec_env = "MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC"
   let ssh_ttl_sec_toml_key = "sandbox.ssh_preflight_ttl_sec"

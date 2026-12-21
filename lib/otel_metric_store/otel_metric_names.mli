@@ -101,12 +101,6 @@ val metric_tool_keeper_cache_cas_conflicts : string
     under load. No labels — only one shared atomic in the module. *)
 val metric_file_lock_table_cas_retries : string
 
-(** Counter for [keeper_tool_surface.cache_ttl_seconds] env-var parse fallback events.
-    Increments when the operator-supplied env var is present but unparseable
-    or out-of-range, and the helper falls back to its default. Labels:
-    [env_var, reason] with reason in [invalid_float | negative_or_nan]. *)
-val metric_tool_keeper_cache_ttl_parse_failures : string
-
 (** Total board signals that did not produce a wake decision for a
     running keeper ([masc_keeper_board_signal_no_wake_total]).
     Increments per (keeper, kind, audience) when typed-audience routing

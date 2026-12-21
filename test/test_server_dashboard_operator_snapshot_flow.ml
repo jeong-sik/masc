@@ -179,7 +179,7 @@ let test_actual_partial_retry_after_quiet_file_repair () =
     advance_when_registered ();
     let recovered = frame_after frames partial ready in
     check (float 0.0) "repair is read at the existing failure-only interval"
-      (now +. Server_dashboard_http_core_operator.operator_refresh_interval_s) (Eio.Time.now clock);
+      (now +. Server_dashboard_http_core_operator.operator_refresh_interval_s ()) (Eio.Time.now clock);
     check bool "recovery carries the producer's complete read outcome" true
       Yojson.Safe.Util.(recovered |> member "projection_diagnostics" |> member "read_completeness" = `String "complete");
     Eio.Fiber.yield ();
@@ -475,7 +475,7 @@ let test_actual_context_tail_failure_retries_after_quiet_raw_repair () =
       advance_when_registered ();
       let recovered = frame_after frames failed ready in
       check (float 0.0) "context recovery uses the existing failure-only interval"
-        (now +. Server_dashboard_http_core_operator.operator_refresh_interval_s) (Eio.Time.now clock);
+        (now +. Server_dashboard_http_core_operator.operator_refresh_interval_s ()) (Eio.Time.now clock);
       check bool "the repaired actual read is complete" true
         Yojson.Safe.Util.(recovered |> member "projection_diagnostics" |> member "read_completeness" = `String "complete");
       check int "the original same-trace measurement reaches canonical output" 18_000

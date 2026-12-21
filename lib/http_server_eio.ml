@@ -439,22 +439,7 @@ end
 (** Request helpers *)
 module Request = struct
   (** Read request body - loops until EOF (httpun requires repeated schedule_read) *)
-  let default_max_body_bytes = 20 * 1024 * 1024
-
-  let parse_positive_int value =
-    match int_of_string_opt value with
-    | Some v when v > 0 -> Some v
-    | _ -> None
-
-  let max_body_bytes =
-    let from_env name =
-      match Sys.getenv_opt name with
-      | Some v -> parse_positive_int v
-      | None -> None
-    in
-    match from_env "MASC_MAX_BODY_BYTES" with
-    | Some v -> v
-    | None -> default_max_body_bytes
+  let max_body_bytes () = Env_config_runtime.Transport.max_body_bytes ()
 
   let respond_error reqd status body =
     let headers =
@@ -486,7 +471,7 @@ module Request = struct
 
   let read_body_async reqd callback =
     read_body_async_with_limit reqd
-      ~max_bytes:max_body_bytes
+      ~max_bytes:(max_body_bytes ())
       ~on_body:callback
       ~on_error:(function
         | Too_large max_bytes -> respond_too_large reqd max_bytes

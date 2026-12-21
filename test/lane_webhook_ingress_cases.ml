@@ -67,7 +67,7 @@ let with_transport ~protocol ~clock ~router use =
           Eio.Flow.copy_string (Printf.sprintf
             "%s %s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n%sContent-Length: %d\r\n\r\n%s"
             meth path host port fields (String.length body) body) flow;
-          let reader = Eio.Buf_read.of_flow ~max_size:H.Request.max_body_bytes flow in
+          let reader = Eio.Buf_read.of_flow ~max_size:(H.Request.max_body_bytes ()) flow in
           let status = int_of_string (List.nth (String.split_on_char ' ' (Eio.Buf_read.line reader)) 1) in
           let rec read_headers size = match Eio.Buf_read.line reader with
             | "" -> (match size with Some n -> n | None -> fail "webhook response lacks a content length")

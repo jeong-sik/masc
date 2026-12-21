@@ -825,6 +825,21 @@ let load_and_apply_document ~base_path =
       Atomic.set last_applied_at (Some (Time_compat.now ()));
       Ok count)
 
+let ignored_file_owned_env_warnings ?(env_lookup = Sys.getenv_opt) () =
+  List.filter_map
+    (fun (row : Keeper_runtime_setting_registry.setting) ->
+       match row.exposure with
+       | Keeper_runtime_setting_registry.Toml_only toml_key ->
+         (match env_lookup row.env_name with
+          | Some raw
+            when not (String.equal (String.trim raw) "")
+                 && not (Config_boot_overrides.written_by_this_process row.env_name raw) ->
+            Some (row.env_name, toml_key)
+          | Some _ | None -> None)
+       | Keeper_runtime_setting_registry.Toml_and_env _
+       | Keeper_runtime_setting_registry.Env_only -> None)
+    Keeper_runtime_setting_registry.all
+
 let load_and_apply ~base_path : (int, load_failure) result =
   (* First, so the validation below and every later read of these names leave
      the process environment out. *)
@@ -847,5 +862,12 @@ let load_and_apply ~base_path : (int, load_failure) result =
      before. *)
   (match result with
    | Result.Error _ -> Config_boot_overrides.declare_file_owned []
-   | Ok _ -> ());
+   | Ok _ ->
+     List.iter
+       (fun (env_name, toml_key) ->
+          Log.Keeper.warn
+            "runtime.toml owns %s; ignoring process environment %s (move this setting to runtime.toml)"
+            toml_key
+            env_name)
+       (ignored_file_owned_env_warnings ()));
   result

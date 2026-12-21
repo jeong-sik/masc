@@ -231,6 +231,20 @@ module Voice = struct
          audio_test_tone_timeout_env)
 end
 
+let positive_int ~env_name ~toml_key =
+  let value = get_int ~default:(Shipped_runtime_toml.int toml_key) env_name in
+  if value > 0
+  then value
+  else
+    raise
+      (Config_error
+         (Printf.sprintf
+            "invalid config %s (%s)=%d (expected positive int)"
+            env_name
+            toml_key
+            value))
+;;
+
 (** {1 Transport Configuration} *)
 
 module Transport = struct
@@ -420,6 +434,92 @@ module Transport = struct
     match Env_config_core.masc_host_opt () with
     | Some host -> host
     | None -> Shipped_runtime_toml.string host_toml_key
+  ;;
+
+  let max_body_bytes_env = "MASC_MAX_BODY_BYTES"
+  let max_body_bytes_toml_key = "transport.max_body_bytes"
+
+  let max_body_bytes () =
+    positive_int ~env_name:max_body_bytes_env ~toml_key:max_body_bytes_toml_key
+  ;;
+
+  let ws_max_inbound_frame_bytes_env = "MASC_WS_MAX_INBOUND_FRAME_BYTES"
+  let ws_max_inbound_frame_bytes_toml_key = "transport.ws_max_inbound_frame_bytes"
+
+  let ws_max_inbound_frame_bytes () =
+    get_int_nonneg
+      ~default:(Shipped_runtime_toml.int ws_max_inbound_frame_bytes_toml_key)
+      ws_max_inbound_frame_bytes_env
+  ;;
+
+  let ws_max_inbound_message_bytes_env = "MASC_WS_MAX_INBOUND_MESSAGE_BYTES"
+  let ws_max_inbound_message_bytes_toml_key = "transport.ws_max_inbound_message_bytes"
+
+  let ws_max_inbound_message_bytes () =
+    get_int_nonneg
+      ~default:(Shipped_runtime_toml.int ws_max_inbound_message_bytes_toml_key)
+      ws_max_inbound_message_bytes_env
+  ;;
+end
+
+(** {1 Attachments} *)
+
+module Attachments = struct
+  let max_bytes_env = "MASC_ATTACHMENT_MAX_BYTES"
+  let max_bytes_toml_key = "attachments.max_bytes"
+
+  let max_bytes () =
+    positive_int ~env_name:max_bytes_env ~toml_key:max_bytes_toml_key
+  ;;
+
+  let max_video_bytes_env = "MASC_ATTACHMENT_MAX_VIDEO_BYTES"
+  let max_video_bytes_toml_key = "attachments.max_video_bytes"
+
+  let max_video_bytes () =
+    positive_int ~env_name:max_video_bytes_env ~toml_key:max_video_bytes_toml_key
+  ;;
+end
+
+(** {1 Shutdown} *)
+
+module Shutdown = struct
+  let positive_float ~env_name ~toml_key =
+    let value = get_float ~default:(Shipped_runtime_toml.float toml_key) env_name in
+    if Float.is_finite value && value > 0.0
+    then value
+    else
+      raise
+        (Config_error
+           (Printf.sprintf
+              "invalid config %s (%s)=%g (expected positive finite float)"
+              env_name
+              toml_key
+              value))
+  ;;
+
+  let notify_delay_sec_env = "MASC_SHUTDOWN_NOTIFY_DELAY"
+  let notify_delay_sec_toml_key = "shutdown.notify_delay_sec"
+
+  let notify_delay_sec () =
+    get_float_nonneg
+      ~default:(Shipped_runtime_toml.float notify_delay_sec_toml_key)
+      notify_delay_sec_env
+  ;;
+
+  let cleanup_timeout_sec_env = "MASC_SHUTDOWN_CLEANUP_TIMEOUT"
+  let cleanup_timeout_sec_toml_key = "shutdown.cleanup_timeout_sec"
+
+  let cleanup_timeout_sec () =
+    get_float_nonneg
+      ~default:(Shipped_runtime_toml.float cleanup_timeout_sec_toml_key)
+      cleanup_timeout_sec_env
+  ;;
+
+  let force_timeout_sec_env = "MASC_SHUTDOWN_FORCE_TIMEOUT"
+  let force_timeout_sec_toml_key = "shutdown.force_timeout_sec"
+
+  let force_timeout_sec () =
+    positive_float ~env_name:force_timeout_sec_env ~toml_key:force_timeout_sec_toml_key
   ;;
 end
 

@@ -1,13 +1,7 @@
 (** Shared Operator read diagnostics and failure-only retry cadence. *)
 
-open Dashboard_http_helpers
-
-let operator_refresh_interval_s =
-  float_of_env_default
-    "MASC_OPERATOR_REFRESH_INTERVAL_S"
-    ~default:60.0
-    ~min_v:10.0
-    ~max_v:600.0
+let operator_refresh_interval_s () =
+  Env_config_runtime_services.Operator.refresh_interval_sec ()
 ;;
 
 let operator_snapshot_extra () =

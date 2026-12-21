@@ -29,7 +29,8 @@ type config_error =
 
 val config_error_to_string : config_error -> string
 val config_from_env_result : unit -> (config, config_error) result
-(** Read and validate the shutdown duration environment variables. A present
+(** Read and validate the shutdown durations from the process environment,
+    boot-loaded TOML overrides, or shipped [config/runtime.toml]. A present
     malformed, non-finite, or out-of-range value is an explicit error; it is
     never replaced with a default. *)
 

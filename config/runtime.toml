@@ -148,6 +148,10 @@ max_rotated = 1
 # oldest completed day files first; 0 keeps everything. Read when the store
 # opens.
 store_max_bytes = 0
+# Bytes the date-sharded telemetry JSONL store aims to stay under, pruning the
+# oldest completed day files first while keeping the current day file; 0 (or
+# negative) disables byte-cap pruning.
+telemetry_max_bytes = 52428800
 
 [memory_os]
 # Rendered bytes of a Keeper's current facts past which a commit asks the
@@ -194,6 +198,12 @@ max_bytes = 10485760
 # Keeper can commit on its own. It is above generated_media.max_bytes because
 # these are build outputs.
 max_bytes = 67108864
+
+[attachments]
+# Maximum non-video attachment payload size in bytes, at least 1 (20 MiB).
+max_bytes = 20971520
+# Maximum video attachment payload size in bytes, at least 1 (50 MiB).
+max_video_bytes = 52428800
 
 [slack_guests]
 # A Keeper answers a Slack guest in a guest walk that keeps no session. masc
@@ -268,6 +278,16 @@ ssh_preflight_read_ttl_sec = 300
 # Free space an SSH endpoint's remote root needs, in KiB, 0 or more. 1048576
 # is 1 GiB.
 ssh_preflight_disk_free_min_kib = 1048576
+# Optional path to a seccomp JSON profile for hardened Keeper containers.
+# Blank disables custom seccomp enforcement.
+seccomp_profile = ""
+# Fail closed unless Docker reports rootless mode support.
+require_rootless = false
+# Fail closed unless Docker reports userns support.
+require_userns = false
+# Master switch for keeper_up and diagnostics sandbox preflight checks.
+# MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED in the environment comes first.
+preflight_enabled = true
 
 [official_clients]
 # The permission profile a Muse Code host that MASC starts runs under. The
@@ -315,6 +335,9 @@ full_health_critical_failure_threshold = 5
 # is derived as four times this interval. MASC_SCHEDULE_RUNNER_INTERVAL_SEC
 # in the environment comes first.
 schedule_runner_interval_sec = 15.0
+# Days of Keeper runtime manifest JSONL trace files kept, 0 or more; 0 keeps
+# everything forever, and 1 or more prunes files older than that many days.
+runtime_manifest_retention_days = 0
 
 # Operator snapshot cache.
 [operator]
@@ -339,6 +362,11 @@ gc_space_overhead = 100
 # request, at least 1. MASC_WORKSPACE_FILE_MAX_READ_BYTES in the environment
 # comes first.
 workspace_file_max_read_bytes = 1048576
+# Failure-only retry cadence for operator snapshot and digest loops, in
+# seconds, from 10 to 600.
+refresh_interval_sec = 60.0
+# TTL in seconds for the Keeper list cache, 0 or more; 0 disables reuse.
+keeper_list_cache_ttl_sec = 2.0
 
 # Host fd pressure poller.
 [host_pressure]
@@ -483,6 +511,16 @@ tcp_listen_backlog = 128
 # Largest inbound connector message the channel gate admits, in bytes, at
 # least 1. MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH in the environment comes first.
 channel_gate_max_content_bytes = 262144
+# Maximum HTTP request body size accepted by the server, in bytes, at least 1
+# (20 MiB). Oversized requests respond with 413 Payload Too Large.
+max_body_bytes = 20971520
+# Maximum inbound WebSocket frame payload size before closing with code 1009,
+# in bytes, 0 or more; 0 disables the frame-size gate (1 MiB).
+ws_max_inbound_frame_bytes = 1048576
+# Maximum accumulated inbound WebSocket message payload size across fragments
+# before closing with code 1009, in bytes, 0 or more; 0 disables the
+# message-size gate (2 MiB).
+ws_max_inbound_message_bytes = 2097152
 
 # MCP HTTP sessions.
 [session]
@@ -493,6 +531,17 @@ max_age_sec = 3600.0
 # that reconnects keeps its Mcp-Session-Id. Agent runs often pause longer than
 # 5 minutes (long tool calls, CI waits, builds). At least 0.
 sse_grace_period_sec = 3600.0
+
+[shutdown]
+# Seconds between the SSE shutdown notice and running cleanup hooks, at least
+# 0. MASC_SHUTDOWN_NOTIFY_DELAY in the environment comes first.
+notify_delay_sec = 0.2
+# Seconds allowed for shutdown cleanup hooks, at least 0.
+# MASC_SHUTDOWN_CLEANUP_TIMEOUT in the environment comes first.
+cleanup_timeout_sec = 3.0
+# Total seconds before forced process exit during shutdown, above 0.
+# MASC_SHUTDOWN_FORCE_TIMEOUT in the environment comes first.
+force_timeout_sec = 10.0
 
 # Voice bridge timeouts. They are not under [voice]: a [voice] table, even one
 # that holds only these keys, replaces the standalone voice config file.
@@ -1802,6 +1851,13 @@ enabled = true
 
 [imessage]
 enabled = true
+# Optional hot-reloadable keys read by Env_config_imessage and projected by
+# Config_schema_projection (apply immediately without restarting):
+# reply_mode = "self-chat"    # "self-chat" (default when blank) or "source-chat"
+# poll_interval_sec = 2.0     # chat.db poll interval in seconds [0.5, 300.0]
+# chat_db_path = ""           # blank uses $HOME/Library/Messages/chat.db
+# self_chat_guid = ""         # blank auto-resolves note-to-self from chat.db
+# cursor_path = ""            # optional override for durable ROWID cursor JSON
 
 [one_password]
 # A Keeper secret scope may name 1Password references in its refs.toml

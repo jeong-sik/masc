@@ -18,12 +18,10 @@ let websocket_guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 let sec_websocket_accept key = Base64.encode_string (sha1 (key ^ websocket_guid))
 
 let max_inbound_frame_bytes () =
-  Env_config_core.get_int_nonneg ~default:1048576
-    "MASC_WS_MAX_INBOUND_FRAME_BYTES"
+  Env_config_runtime.Transport.ws_max_inbound_frame_bytes ()
 
 let max_inbound_message_bytes () =
-  Env_config_core.get_int_nonneg ~default:2097152
-    "MASC_WS_MAX_INBOUND_MESSAGE_BYTES"
+  Env_config_runtime.Transport.ws_max_inbound_message_bytes ()
 
 (* RFC 6455 §4.2.1 scrutiny after the shared request-entry authority gate: the
    request must be a GET with [Upgrade: websocket], a [Connection] list

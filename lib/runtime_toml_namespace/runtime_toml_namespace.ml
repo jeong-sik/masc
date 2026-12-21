@@ -35,6 +35,7 @@ type t =
   | Vision
   | Generated_media
   | Peer_artifact
+  | Attachments
   | Maintenance
   | Operator
   | Host_pressure
@@ -45,6 +46,7 @@ type t =
   | Dashboard
   | Lane_addons
   | Session
+  | Shutdown
   | Voice_bridge
   | Board
   | Process_memory_log
@@ -94,6 +96,7 @@ let key = function
   | Vision -> "vision"
   | Generated_media -> "generated_media"
   | Peer_artifact -> "peer_artifact"
+  | Attachments -> "attachments"
   | Maintenance -> "maintenance"
   | Operator -> "operator"
   | Host_pressure -> "host_pressure"
@@ -104,6 +107,7 @@ let key = function
   | Dashboard -> "dashboard"
   | Lane_addons -> "lane_addons"
   | Session -> "session"
+  | Shutdown -> "shutdown"
   | Voice_bridge -> "voice_bridge"
   | Board -> "board"
   | Process_memory_log -> "process_memory_log"

@@ -212,6 +212,71 @@ module Transport : sig
       applied, then the shipped config/runtime.toml. A server takes its bind
       address before that file is applied, so
       [Server_bootstrap_http.resolve_host] reads the workspace's key itself. *)
+
+  val max_body_bytes_env : string
+  val max_body_bytes_toml_key : string
+
+  val max_body_bytes : unit -> int
+  (** [transport.max_body_bytes]: maximum HTTP request body size in bytes,
+      strictly positive. Raises {!Env_config_core.Config_error} on non-positive
+      or malformed values. *)
+
+  val ws_max_inbound_frame_bytes_env : string
+  val ws_max_inbound_frame_bytes_toml_key : string
+
+  val ws_max_inbound_frame_bytes : unit -> int
+  (** [transport.ws_max_inbound_frame_bytes]: maximum inbound WebSocket frame
+      payload size in bytes; [0] disables the gate. *)
+
+  val ws_max_inbound_message_bytes_env : string
+  val ws_max_inbound_message_bytes_toml_key : string
+
+  val ws_max_inbound_message_bytes : unit -> int
+  (** [transport.ws_max_inbound_message_bytes]: maximum accumulated inbound
+      WebSocket message payload size in bytes; [0] disables the gate. *)
+end
+
+(** {1 Attachments} *)
+
+module Attachments : sig
+  val max_bytes_env : string
+  val max_bytes_toml_key : string
+
+  val max_bytes : unit -> int
+  (** [attachments.max_bytes]: maximum non-video attachment payload size in
+      bytes, strictly positive. *)
+
+  val max_video_bytes_env : string
+  val max_video_bytes_toml_key : string
+
+  val max_video_bytes : unit -> int
+  (** [attachments.max_video_bytes]: maximum video attachment payload size in
+      bytes, strictly positive. *)
+end
+
+(** {1 Shutdown} *)
+
+module Shutdown : sig
+  val notify_delay_sec_env : string
+  val notify_delay_sec_toml_key : string
+
+  val notify_delay_sec : unit -> float
+  (** [shutdown.notify_delay_sec]: delay after the SSE shutdown notice before
+      cleanup hooks run, non-negative. *)
+
+  val cleanup_timeout_sec_env : string
+  val cleanup_timeout_sec_toml_key : string
+
+  val cleanup_timeout_sec : unit -> float
+  (** [shutdown.cleanup_timeout_sec]: timeout for shutdown cleanup hooks,
+      non-negative. *)
+
+  val force_timeout_sec_env : string
+  val force_timeout_sec_toml_key : string
+
+  val force_timeout_sec : unit -> float
+  (** [shutdown.force_timeout_sec]: total shutdown deadline before forced exit,
+      strictly positive. *)
 end
 
 (** {1 Board persistence} *)

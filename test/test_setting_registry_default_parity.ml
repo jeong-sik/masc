@@ -52,7 +52,8 @@ let shown_only_while_another_row_is_on = [ Env_config_runtime.Otel.endpoint_env 
    file its reader falls back to. The row names its own key there instead of
    restating a number, and with nothing set its reader returns what the row
    advertises, so a reader whose own fallback leaves the file's value fails
-   here. The test process supplies no environment or boot override. *)
+   here. The test process supplies no boot override, and clears the sandbox
+   preflight override exported by test/dune below. *)
 let test_every_shipped_default_is_what_its_reader_returns () =
   let shipped =
     List.filter_map
@@ -63,16 +64,28 @@ let test_every_shipped_default_is_what_its_reader_returns () =
       Registry.all
   in
   check bool "some rows take their default from the shipped file" true (shipped <> []);
-  List.iter
-    (fun ((row : Registry.setting), key) ->
-       check
-         (option string)
-         (row.env_name ^ " names its own key in the shipped file")
-         (Some key)
-         (Registry.toml_key_opt row);
-       if not (List.exists (String.equal row.env_name) shown_only_while_another_row_is_on)
-       then check_display row.env_name ~owner:(Registry.effective_value row))
-    shipped
+  let preflight_env = Env_config_sandbox.Preflight.enabled_env in
+  let previous_preflight_env = Sys.getenv_opt preflight_env in
+  (* test/dune exports MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED=false for
+     sandbox-less unit tests. Setting it to "" makes Env_config_core.get_bool_opt
+     treat it as unset so this test observes the shipped runtime.toml default. *)
+  Fun.protect
+    ~finally:(fun () ->
+      match previous_preflight_env with
+      | Some value -> Unix.putenv preflight_env value
+      | None -> Unix.unsetenv preflight_env)
+    (fun () ->
+      Unix.putenv preflight_env "";
+      List.iter
+        (fun ((row : Registry.setting), key) ->
+           check
+             (option string)
+             (row.env_name ^ " names its own key in the shipped file")
+             (Some key)
+             (Registry.toml_key_opt row);
+           if not (List.exists (String.equal row.env_name) shown_only_while_another_row_is_on)
+           then check_display row.env_name ~owner:(Registry.effective_value row))
+        shipped)
 ;;
 
 let () =

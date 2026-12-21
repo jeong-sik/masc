@@ -298,7 +298,7 @@ let test_actual_partial_retry_after_quiet_repair () =
   with_runtime (fun ~env ~sw ~clock ~mock_clock ~state ~scope ->
     let event_type, state_field, sequence_field, retry_interval =
       "operator_digest", "digest_observation_state", "digest_publication_sequence",
-      Server_dashboard_http_core_operator.operator_refresh_interval_s in
+      Server_dashboard_http_core_operator.operator_refresh_interval_s () in
     let read ?(private_actor = false) () =
       let suffix = if private_actor then "?agent_name=partial-reader" else "" in
       match Server_dashboard_http_core_operator_digest_http.operator_digest_http_json
@@ -391,7 +391,7 @@ let test_actual_no_result_error_keeps_default_http_quiet () =
   with_runtime (fun ~env ~sw ~clock ~mock_clock ~state ~scope ->
     let event_type, state_field, sequence_field, retry_interval =
       "operator_digest", "digest_observation_state", "digest_publication_sequence",
-      Server_dashboard_http_core_operator.operator_refresh_interval_s in
+      Server_dashboard_http_core_operator.operator_refresh_interval_s () in
     let no_observation () = not (Owner.has_observation (Owner.owner_for_scope ~state scope)) in
     let has_terminal_answer () = Owner.has_terminal_answer (Owner.owner_for_scope ~state scope) in
     let publication () = (Owner.publication (Owner.owner_for_scope ~state scope)).json in

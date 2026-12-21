@@ -119,21 +119,9 @@ let update_tool_usage stats_by_tool ~tool_name ~success ~timestamp =
 let telemetry_store_cache : (string, Dated_jsonl.t) Hashtbl.t = Hashtbl.create 4
 let telemetry_store_cache_mu = Eio.Mutex.create ()
 
-let telemetry_max_bytes_env = "MASC_TELEMETRY_MAX_BYTES"
-let default_telemetry_max_bytes = 52_428_800
-
-let positive_int_env_with_default key ~default =
-  match Sys.getenv_opt key with
-  | None -> Some default
-  | Some raw ->
-    (match int_of_string_opt (String.trim raw) with
-     | Some value when value > 0 -> Some value
-     | Some _ -> None
-     | None -> Some default)
-
 let telemetry_max_bytes () =
-  positive_int_env_with_default telemetry_max_bytes_env
-    ~default:default_telemetry_max_bytes
+  let value = Env_config_runtime_services.Telemetry.max_bytes () in
+  if value > 0 then Some value else None
 
 let get_telemetry_store config : Dated_jsonl.t =
   let location =

@@ -346,12 +346,10 @@ end
     [`Payload_too_large] before the handler is invoked. *)
 module Request : sig
 
-  (** Effective max body size, resolved at module-load time
-      from [MASC_MAX_BODY_BYTES], falling back to
-      [default_max_body_bytes].  Restart required for env
-      changes.  Both transports read bodies under this ceiling
-      ({!Http_reqd.read_body}). *)
-  val max_body_bytes : int
+  (** Effective max body size, reading {!Env_config_runtime.Transport.max_body_bytes}
+      (TOML [transport.max_body_bytes] with shipped default 20 MiB). Both
+      transports read bodies under this ceiling ({!Http_reqd.read_body}). *)
+  val max_body_bytes : unit -> int
 
   (** [too_large_body max_bytes] is the text of the 413 answer given to a
       body over [max_bytes], on either transport. *)

@@ -711,12 +711,12 @@ let ensure_keeper_sandbox_runtime_optional ?timeout_sec () =
         then
           Error
             "sandbox runtime requires Docker rootless mode (set \
-             MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS=false to disable this check)"
+             sandbox.require_rootless = false in runtime.toml to disable this check)"
         else if require_userns && not (has "userns")
         then
           Error
             "sandbox runtime requires Docker userns support (set \
-             MASC_KEEPER_SANDBOX_REQUIRE_USERNS=false to disable this check)"
+             sandbox.require_userns = false in runtime.toml to disable this check)"
         else Ok seccomp_args)
 ;;
 

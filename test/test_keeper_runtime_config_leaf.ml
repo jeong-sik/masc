@@ -158,6 +158,58 @@ let test_web_search_credentials_are_registered_env_only () =
         (List.mem "Tool_misc_web_search" row.consumers))
 ;;
 
+let test_ignored_file_owned_env_warnings () =
+  let set_pair_lookup = function
+    | "MASC_MAX_BODY_BYTES" -> Some "1024"
+    | "MASC_ATTACHMENT_MAX_BYTES" -> Some "2048"
+    | _ -> None
+  in
+  check (list (pair string string)) "set Toml_only vars are reported in registry order"
+    [ "MASC_ATTACHMENT_MAX_BYTES", "attachments.max_bytes"
+    ; "MASC_MAX_BODY_BYTES", "transport.max_body_bytes"
+    ]
+    (K.ignored_file_owned_env_warnings ~env_lookup:set_pair_lookup ());
+  check (list (pair string string)) "unset vars produce no warnings"
+    []
+    (K.ignored_file_owned_env_warnings ~env_lookup:empty_env ());
+  let blank_lookup = function
+    | "MASC_MAX_BODY_BYTES" -> Some "   "
+    | "MASC_ATTACHMENT_MAX_BYTES" -> Some ""
+    | _ -> None
+  in
+  check (list (pair string string)) "blank Toml_only vars produce no warnings"
+    []
+    (K.ignored_file_owned_env_warnings ~env_lookup:blank_lookup ());
+  let toml_and_env_lookup = function
+    | "MASC_SHUTDOWN_CLEANUP_TIMEOUT" -> Some "5"
+    | _ -> None
+  in
+  check (list (pair string string)) "Toml_and_env vars produce no warnings"
+    []
+    (K.ignored_file_owned_env_warnings ~env_lookup:toml_and_env_lookup ())
+;;
+
+let test_shutdown_cleanup_timeout_allows_zero () =
+  (match K.validate_source_text "[shutdown]\ncleanup_timeout_sec = 0.0\n" with
+   | Error detail -> failf "shutdown.cleanup_timeout_sec = 0.0 failed to parse: %s" detail
+   | Ok report ->
+     check int "shutdown.cleanup_timeout_sec = 0.0 has zero issues" 0
+       (List.length report.K.issues));
+  let env_name = Env_config_runtime.Shutdown.cleanup_timeout_sec_env in
+  let previous = Sys.getenv_opt env_name in
+  Fun.protect
+    ~finally:(fun () ->
+      Config_boot_overrides.reset_for_tests ();
+      match previous with
+      | Some value -> Unix.putenv env_name value
+      | None -> Unix.unsetenv env_name)
+    (fun () ->
+       Config_boot_overrides.reset_for_tests ();
+       Unix.putenv env_name "0";
+       check (float 0.0) "MASC_SHUTDOWN_CLEANUP_TIMEOUT=0 returns 0.0" 0.0
+         (Env_config_runtime.Shutdown.cleanup_timeout_sec ()))
+;;
+
 let () =
   run
     "Keeper_runtime_config"
@@ -176,6 +228,10 @@ let () =
             test_h2_listener_capacity_maps_from_toml
         ; test_case "invalid H2 capacity fails startup" `Quick
             test_h2_listener_capacity_rejects_invalid_values
+        ; test_case "ignored file-owned env vars produce warnings" `Quick
+            test_ignored_file_owned_env_warnings
+        ; test_case "shutdown cleanup timeout allows zero" `Quick
+            test_shutdown_cleanup_timeout_allows_zero
         ] )
     ; ( "setting_registry"
       , [ test_case "TOML rows have consumer proof" `Quick

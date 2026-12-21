@@ -193,7 +193,7 @@ let handle ~parse ~target_keeper ~run engine _actor request reqd =
       let allowed target = Option.fold ~none:true
         ~some:(fun keeper -> Access.can_read_keeper_private ~state caller ~keeper) (target_keeper target) in
       Http_server_eio.Request.read_body_async_with_limit reqd
-        ~max_bytes:Http_server_eio.Request.max_body_bytes
+        ~max_bytes:(Http_server_eio.Request.max_body_bytes ())
         ~on_error:(function
           | Too_large _ -> fail `Payload_too_large "request too large"
           | Internal _ -> fail `Bad_request "request body unavailable")

@@ -72,7 +72,17 @@ val load_and_apply : base_path:string -> (int, load_failure) result
     The file is judged by {!validate_doc} before any of its values is stored,
     so a file that fails leaves the boot override store as it was: a blank
     [autonomous.wake_prompt] is a [Validate] failure that names the key, not
-    an exception on every autonomous turn. *)
+    an exception on every autonomous turn.
+
+    After a successful load, emits a startup warning for each pair returned by
+    {!ignored_file_owned_env_warnings}. *)
+
+val ignored_file_owned_env_warnings :
+  ?env_lookup:(string -> string option) -> unit -> (string * string) list
+(** [(env_name, toml_key)] in registry order for every
+    {!Keeper_runtime_setting_registry.Toml_only} row whose [env_name] is set in
+    [env_lookup] (default {!Sys.getenv_opt}) to a non-blank value that was not
+    written by this process via {!Config_boot_overrides.put_process_env}. *)
 
 val workspace_string :
   base_path:string -> string -> (string option, load_failure) result

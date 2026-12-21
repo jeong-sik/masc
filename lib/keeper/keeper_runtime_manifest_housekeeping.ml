@@ -9,14 +9,10 @@ include Keeper_runtime_manifest_types
    Retention pruning
    ═══════════════════════════════════════════════════════════════════════════════ *)
 
-(* Opt-in: unset keeps everything. A malformed value now means the same here
-   as in every other store (#27110). *)
+(* Opt-in: unset or 0 keeps everything. A malformed value now means the same
+   here as in every other store (#27110). *)
 let retention_days () =
-  match
-    Env_config_core.get_retention_days
-      ~default:Env_config_core.Retain_forever
-      "MASC_RUNTIME_MANIFEST_RETENTION_DAYS"
-  with
+  match Env_config_runtime_services.Maintenance.runtime_manifest_retention_days () with
   | Env_config_core.Retain_forever -> None
   | Env_config_core.Prune_after_days days -> Some days
 

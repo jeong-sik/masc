@@ -45,18 +45,30 @@ module Hardening : sig
   val tmpfs_mount : unit -> string
   (** Derived: ["/tmp:rw,nosuid,nodev,noexec,size=<tmpfs_size>"]. *)
 
+  val seccomp_profile_env : string
+  val seccomp_profile_toml_key : string
+
   val seccomp_profile : unit -> string
   (** Path to seccomp JSON profile.  Empty string disables seccomp
       enforcement.
-      Env: [MASC_KEEPER_SANDBOX_SECCOMP_PROFILE].  Default: ["" ]. *)
+      [runtime.toml] [sandbox.seccomp_profile]; the default is in the
+      runtime.toml this build carries. *)
+
+  val require_rootless_env : string
+  val require_rootless_toml_key : string
 
   val require_rootless : unit -> bool
   (** Fail closed unless Docker reports rootless mode support.
-      Env: [MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS].  Default: [false]. *)
+      [runtime.toml] [sandbox.require_rootless]; the default is in the
+      runtime.toml this build carries. *)
+
+  val require_userns_env : string
+  val require_userns_toml_key : string
 
   val require_userns : unit -> bool
   (** Fail closed unless Docker reports userns support.
-      Env: [MASC_KEEPER_SANDBOX_REQUIRE_USERNS].  Default: [false]. *)
+      [runtime.toml] [sandbox.require_userns]; the default is in the
+      runtime.toml this build carries. *)
 end
 
 (** {1 Runtime — image and execution mode} *)
@@ -206,9 +218,14 @@ end
 
 (** {1 Preflight — runtime feasibility check} *)
 module Preflight : sig
+  val enabled_env : string
+  val enabled_toml_key : string
+
   val enabled : unit -> bool
   (** Master switch for keeper_up / diagnostics preflight.
-      Env: [MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED].  Default: [true]. *)
+      Env: [MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED], then [runtime.toml]
+      [sandbox.preflight_enabled]; the default is in the runtime.toml this
+      build carries. *)
 
   (** The three SSH readiness values below are [runtime.toml] settings under
       [[sandbox]], named [ssh_preflight_*]. Their defaults are in the

@@ -146,6 +146,122 @@ let () = test "shutdown config rejects malformed present values" (fun () ->
       assert (waited_pid = child_pid);
       assert (status = Unix.WEXITED 0))
 
+let () = test "shutdown config accepts zero cleanup timeout" (fun () ->
+  match Unix.fork () with
+  | 0 ->
+      Unix.putenv "MASC_SHUTDOWN_NOTIFY_DELAY" "0.2";
+      Unix.putenv "MASC_SHUTDOWN_CLEANUP_TIMEOUT" "0";
+      Unix.putenv "MASC_SHUTDOWN_FORCE_TIMEOUT" "10";
+      (match Shutdown.config_from_env_result () with
+       | Ok cfg
+         when Float.equal cfg.Shutdown.notify_delay_s 0.2
+              && Float.equal cfg.Shutdown.cleanup_timeout_s 0.0
+              && Float.equal cfg.Shutdown.force_timeout_s 10.0 ->
+           Unix._exit 0
+       | _ -> Unix._exit 27)
+  | child_pid ->
+      let waited_pid, status = waitpid_no_intr child_pid in
+      assert (waited_pid = child_pid);
+      assert (status = Unix.WEXITED 0))
+
+let with_shutdown_runtime_toml toml f =
+  let base_path = Filename.temp_dir "masc-shutdown-toml" "" in
+  let rec mkdir_p dir =
+    if not (Sys.file_exists dir) then (
+      mkdir_p (Filename.dirname dir);
+      Unix.mkdir dir 0o755)
+  in
+  let rec remove_tree path =
+    if Sys.file_exists path then
+      if Sys.is_directory path then (
+        Array.iter
+          (fun name -> remove_tree (Filename.concat path name))
+          (Sys.readdir path);
+        Unix.rmdir path)
+      else
+        Sys.remove path
+  in
+  let toml_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  Fun.protect
+    ~finally:(fun () -> remove_tree base_path)
+    (fun () ->
+      mkdir_p (Filename.dirname toml_path);
+      Out_channel.with_open_bin toml_path (fun oc -> output_string oc toml);
+      f base_path)
+
+let clear_shutdown_env_and_boot_store () =
+  Unix.unsetenv Env_config_runtime.Shutdown.notify_delay_sec_env;
+  Unix.unsetenv Env_config_runtime.Shutdown.cleanup_timeout_sec_env;
+  Unix.unsetenv Env_config_runtime.Shutdown.force_timeout_sec_env;
+  Config_boot_overrides.reset_for_tests ()
+
+let () = test "shutdown config reads runtime.toml without env vars" (fun () ->
+  let toml =
+    "[shutdown]\n\
+     notify_delay_sec = 0.75\n\
+     cleanup_timeout_sec = 30.0\n\
+     force_timeout_sec = 45.0\n"
+  in
+  with_shutdown_runtime_toml toml (fun base_path ->
+    match Unix.fork () with
+    | 0 ->
+        clear_shutdown_env_and_boot_store ();
+        (match Keeper_runtime_config.load_and_apply ~base_path with
+         | Error failure ->
+             Printf.eprintf "load_and_apply failed: %s\n%!"
+               (Keeper_runtime_config.load_failure_to_string failure);
+             Unix._exit 28
+         | Ok _ ->
+             (match Shutdown.config_from_env_result () with
+              | Ok cfg ->
+                  if Float.equal cfg.Shutdown.notify_delay_s 0.75
+                     && Float.equal cfg.Shutdown.cleanup_timeout_s 30.0
+                     && Float.equal cfg.Shutdown.force_timeout_s 45.0
+                  then Unix._exit 0
+                  else Unix._exit 29
+              | Error error ->
+                  Printf.eprintf "unexpected shutdown config error: %s\n%!"
+                    (Shutdown.config_error_to_string error);
+                  Unix._exit 30))
+    | child_pid ->
+        let waited_pid, status = waitpid_no_intr child_pid in
+        assert (waited_pid = child_pid);
+        assert (status = Unix.WEXITED 0)))
+
+let () = test "shutdown config lets env override runtime.toml" (fun () ->
+  let toml =
+    "[shutdown]\n\
+     notify_delay_sec = 0.75\n\
+     cleanup_timeout_sec = 30.0\n\
+     force_timeout_sec = 45.0\n"
+  in
+  with_shutdown_runtime_toml toml (fun base_path ->
+    match Unix.fork () with
+    | 0 ->
+        clear_shutdown_env_and_boot_store ();
+        Unix.putenv Env_config_runtime.Shutdown.cleanup_timeout_sec_env "0";
+        (match Keeper_runtime_config.load_and_apply ~base_path with
+         | Error failure ->
+             Printf.eprintf "load_and_apply failed: %s\n%!"
+               (Keeper_runtime_config.load_failure_to_string failure);
+             Unix._exit 31
+         | Ok _ ->
+             (match Shutdown.config_from_env_result () with
+              | Ok cfg ->
+                  if Float.equal cfg.Shutdown.notify_delay_s 0.75
+                     && Float.equal cfg.Shutdown.cleanup_timeout_s 0.0
+                     && Float.equal cfg.Shutdown.force_timeout_s 45.0
+                  then Unix._exit 0
+                  else Unix._exit 32
+              | Error error ->
+                  Printf.eprintf "unexpected shutdown config error: %s\n%!"
+                    (Shutdown.config_error_to_string error);
+                  Unix._exit 33))
+    | child_pid ->
+        let waited_pid, status = waitpid_no_intr child_pid in
+        assert (waited_pid = child_pid);
+        assert (status = Unix.WEXITED 0)))
+
 let () = test "watchdog start failure terminates fail-closed" (fun () ->
   match Unix.fork () with
   | 0 ->

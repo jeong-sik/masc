@@ -17,7 +17,7 @@
     typed event ADT and the convenience emitters / readers only.
 
     The date-split telemetry store is size-capped:
-    [MASC_TELEMETRY_MAX_BYTES] defaults to 52428800. A positive value
+    TOML [metrics.telemetry_max_bytes] defaults to 52428800. A positive value
     overrides; a non-positive value disables the cap. The cap prunes oldest
     completed day-files while preserving the current day-file. The server's
     prune pass removes day files by age ({!Dated_jsonl.prune_listed_stores_bound}). *)

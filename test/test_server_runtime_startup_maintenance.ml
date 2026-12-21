@@ -1164,7 +1164,7 @@ let test_sweep_stale_current_tasks_preserves_concurrent_set_current_task () =
                   Atomic.set claim_succeeded true;
                   if not (Atomic.get stop)
                   then (
-                    Thread.yield ();
+                    Unix.sleepf 0.001;
                     loop ()))
            in
            loop ()
@@ -1218,6 +1218,96 @@ let test_sweep_stale_current_tasks_preserves_concurrent_set_current_task () =
     "concurrent claim pointer preserved after sweep"
     (Some "task-fresh-1")
     (Masc.Task.Planning_eio.get_current_task config ~agent_name:"concurrent-claimer")
+
+let test_sweep_stale_current_tasks_handles_concurrent_atomic_backlog_replace () =
+  let base_path = fresh_dir "masc_current_tasks_atomic_backlog" in
+  let masc_root = Common.masc_dir_from_base_path ~base_path in
+  let ct_dir = Filename.concat masc_root Common.current_tasks_dirname in
+  Fs_compat.mkdir_p ct_dir;
+  let done_task =
+    make_task_fixture ~id:"task-done-0"
+      ~status:
+        (Masc_domain.Done
+           { assignee = "atomic-writer"
+           ; completed_at = "2026-01-01T00:00:00Z"
+           ; notes = None
+           })
+  in
+  let active_task =
+    make_task_fixture ~id:"task-active-1"
+      ~status:
+        (Masc_domain.Claimed
+           { assignee = "atomic-writer"; claimed_at = "2026-01-01T00:01:00Z" })
+  in
+  let tasks = [ done_task; active_task ] in
+  (match save_backlog_atomic_result ~masc_root tasks with
+   | Ok () -> ()
+   | Error msg -> Alcotest.fail ("failed to seed backlog.json: " ^ msg));
+  let stale_paths =
+    List.init 10 (fun i -> Filename.concat ct_dir (Printf.sprintf "cafe%060x" i))
+  in
+  let seed_stale_pointers () =
+    List.iter (fun path -> Fs_compat.save_file path "task-done-0\n") stale_paths
+  in
+  seed_stale_pointers ();
+  let stop = Atomic.make false in
+  let writes_completed = Atomic.make 0 in
+  let writer_error = Atomic.make None in
+  let writer =
+    Thread.create
+      (fun () ->
+         try
+           let rec loop () =
+             match save_backlog_atomic_result ~masc_root tasks with
+             | Error msg -> Atomic.set writer_error (Some msg)
+             | Ok () ->
+               ignore (Atomic.fetch_and_add writes_completed 1);
+               if not (Atomic.get stop)
+               then (
+                 Thread.yield ();
+                 loop ())
+           in
+           loop ()
+         with
+         | Eio.Cancel.Cancelled _ as exn -> raise exn
+         | exn -> Atomic.set writer_error (Some (Printexc.to_string exn)))
+      ()
+  in
+  let sweep_failure =
+    Fun.protect
+      ~finally:(fun () ->
+        Atomic.set stop true;
+        Thread.join writer)
+      (fun () ->
+         let rec run_sweeps iter =
+           if iter > 25
+           then None
+           else (
+             seed_stale_pointers ();
+             let report = SM.sweep_stale_current_tasks ~base_path in
+             if report.skipped_backlog_unavailable
+             then
+               Some
+                 "unexpected skipped_backlog_unavailable during concurrent \
+                  atomic backlog replace"
+             else if report.failed <> 0
+             then Some (Printf.sprintf "unexpected sweep failures: %d" report.failed)
+             else run_sweeps (iter + 1))
+         in
+         try run_sweeps 1 with
+         | Eio.Cancel.Cancelled _ as exn -> raise exn
+         | exn -> Some (Printexc.to_string exn))
+  in
+  (match Atomic.get writer_error with
+   | None -> ()
+   | Some msg -> Alcotest.fail ("concurrent atomic backlog writer failed: " ^ msg));
+  (match sweep_failure with
+   | None -> ()
+   | Some msg -> Alcotest.fail msg);
+  Alcotest.(check bool)
+    "writer completed at least one atomic backlog rewrite"
+    true
+    (Atomic.get writes_completed > 0)
 
 let test_sweep_stale_current_tasks_aborts_on_mid_sweep_change () =
   (* Part A: [with_pointer_lock] serializes a concurrent [set_current_task]
@@ -1963,6 +2053,8 @@ let () =
             test_sweep_stale_current_tasks_fail_closed_and_terminal_cleanup;
           Alcotest.test_case "stale current_tasks sweep preserves concurrent Planning_eio.set_current_task writes" `Quick
             test_sweep_stale_current_tasks_preserves_concurrent_set_current_task;
+          Alcotest.test_case "stale current_tasks sweep handles concurrent atomic backlog.json rewrites" `Quick
+            test_sweep_stale_current_tasks_handles_concurrent_atomic_backlog_replace;
           Alcotest.test_case "stale current_tasks sweep aborts unlink when pointer or backlog changes mid-sweep" `Quick
             test_sweep_stale_current_tasks_aborts_on_mid_sweep_change;
           Alcotest.test_case "stale temp orphans respect live pids, age barrier, and symlinks" `Quick

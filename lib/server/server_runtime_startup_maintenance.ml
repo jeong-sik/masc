@@ -1134,33 +1134,78 @@ let same_regular_file_identity a b =
   && Float.equal a.ctime b.ctime
 ;;
 
+let max_atomic_replace_retries = 16 ;;
+
 let read_regular_owned_file_with_identity_nofollow ~expected_uid path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> `Absent
-  | exception Unix.Unix_error _ -> `Failed
-  | stat ->
-    (match stat.Unix.st_kind with
-     | Unix.S_REG when stat.Unix.st_uid = expected_uid ->
-       (try
-          let fd =
-            Unix.openfile path [ Unix.O_RDONLY; Unix.O_NONBLOCK; Unix.O_CLOEXEC ] 0
-          in
-          let ch = Unix.in_channel_of_descr fd in
-          Fun.protect
-            ~finally:(fun () -> close_in_noerr ch)
-            (fun () ->
-               let fstat = Unix.fstat fd in
-               if fstat.Unix.st_kind <> Unix.S_REG
-                  || fstat.Unix.st_uid <> expected_uid
-                  || fstat.Unix.st_dev <> stat.Unix.st_dev
-                  || fstat.Unix.st_ino <> stat.Unix.st_ino
-               then `Skipped_non_regular_or_unowned
-               else `Ok (identity_of_stat fstat, In_channel.input_all ch))
-        with
-        | Unix.Unix_error (Unix.ENOENT, _, _) -> `Absent
-        | Unix.Unix_error _ | Sys_error _ | End_of_file -> `Failed)
-     | Unix.S_REG | Unix.S_DIR | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK
-     | Unix.S_FIFO | Unix.S_SOCK -> `Skipped_non_regular_or_unowned)
+  let rec attempt n =
+    match Unix.lstat path with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> `Absent
+    | exception Unix.Unix_error _ -> `Failed
+    | stat1 ->
+      (match stat1.Unix.st_kind with
+       | Unix.S_REG when stat1.Unix.st_uid = expected_uid ->
+         let outcome =
+           match
+             Unix.openfile path [ Unix.O_RDONLY; Unix.O_NONBLOCK; Unix.O_CLOEXEC ] 0
+           with
+           | exception Unix.Unix_error (Unix.ENOENT, _, _) -> `Absent
+           | exception Unix.Unix_error _ -> `Failed
+           | fd ->
+             let ch =
+               try Unix.in_channel_of_descr fd with
+               | exn ->
+                 let backtrace = Printexc.get_raw_backtrace () in
+                 (try Unix.close fd with
+                  | Unix.Unix_error _ -> ());
+                 Printexc.raise_with_backtrace exn backtrace
+             in
+             Fun.protect
+               ~finally:(fun () -> close_in_noerr ch)
+               (fun () ->
+                  try
+                    let fstat = Unix.fstat fd in
+                    match fstat.Unix.st_kind with
+                    | Unix.S_REG when fstat.Unix.st_uid = expected_uid ->
+                      if fstat.Unix.st_dev = stat1.Unix.st_dev
+                         && fstat.Unix.st_ino = stat1.Unix.st_ino
+                      then `Ok (identity_of_stat fstat, In_channel.input_all ch)
+                      else (
+                        match Unix.lstat path with
+                        | exception Unix.Unix_error (Unix.ENOENT, _, _) -> `Absent
+                        | exception Unix.Unix_error _ -> `Failed
+                        | stat2 ->
+                          (match stat2.Unix.st_kind with
+                           | Unix.S_REG when stat2.Unix.st_uid = expected_uid ->
+                             if stat2.Unix.st_dev = fstat.Unix.st_dev
+                                && stat2.Unix.st_ino = fstat.Unix.st_ino
+                             then
+                               `Ok (identity_of_stat fstat, In_channel.input_all ch)
+                             else `Retry_atomic_replace
+                           | Unix.S_REG | Unix.S_DIR | Unix.S_LNK | Unix.S_CHR
+                           | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
+                             `Skipped_non_regular_or_unowned))
+                    | Unix.S_REG | Unix.S_DIR | Unix.S_LNK | Unix.S_CHR
+                    | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
+                      `Skipped_non_regular_or_unowned
+                  with
+                  | Unix.Unix_error (Unix.ENOENT, _, _) -> `Absent
+                  | Unix.Unix_error _ | Sys_error _ | End_of_file -> `Failed)
+         in
+         (match outcome with
+          | `Retry_atomic_replace ->
+            if n >= max_atomic_replace_retries
+            then `Failed
+            else (
+              Thread.yield ();
+              attempt (n + 1))
+          | `Absent -> `Absent
+          | `Skipped_non_regular_or_unowned -> `Skipped_non_regular_or_unowned
+          | `Failed -> `Failed
+          | `Ok v -> `Ok v)
+       | Unix.S_REG | Unix.S_DIR | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK
+       | Unix.S_FIFO | Unix.S_SOCK -> `Skipped_non_regular_or_unowned)
+  in
+  attempt 0
 ;;
 
 let read_active_backlog_task_ids ~expected_uid backlog_path =

@@ -54,6 +54,9 @@ let record ~request_operation_name ~document ~coordinates ~timestamp_ms ~duratio
 
 let timestamp_ms record = record.timestamp_ms
 
+(* The JSON Schema's maximum for execution.errorsTotal. *)
+let max_errors_total = 65535
+
 let entry_json entry : Yojson.Safe.t =
   `Assoc
     [ "operation", `String entry.operation
@@ -74,7 +77,7 @@ let operation_json record : Yojson.Safe.t =
        , `Assoc
            [ "ok", `Bool (record.errors_total = 0)
            ; "duration", `Int record.duration_ns
-           ; "errorsTotal", `Int record.errors_total
+           ; "errorsTotal", `Int (Int.min record.errors_total max_errors_total)
            ] )
      ]
      @ Option.fold record.client ~none:[] ~some:(fun client ->

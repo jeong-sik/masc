@@ -3,17 +3,32 @@
     have one owner shared by single commands, redirects and pipelines. *)
 
 val child_exit_grace_seconds : float
-(** Existing TERM grace shared with the foreground process-group manager. *)
+(** Existing TERM grace shared with the foreground process-group manager. Also
+    how long a run whose children have all exited by its deadline has left to
+    be read. *)
 
 (** How far one run has come. *)
 type phase =
   | Spawning
+  | Launching of unit Eio.Promise.t
+      (** A launch was asked for and has not answered here. The child may
+          already run, or have ended. The promise resolves once the phase says
+          what came of the launch. *)
   | Running of { all_exited : unit -> bool }
       (** Every child is started. [all_exited] asks the kernel, so it can be
           true while their output and exit statuses are still unread. *)
 
 val running : _ Eio.Process.t list -> phase
 val timeout_origin : phase -> Timeout_origin.t
+
+val launch : ?phase_ref:phase ref -> launched:('proc -> phase) -> (unit -> 'proc) -> 'proc
+(** [launch ~phase_ref ~launched spawn] is [spawn ()]. The phase is [Launching]
+    until it answers and [launched proc] from then on. A launch that raises
+    leaves it [Spawning]. *)
+
+val launch_alone :
+  ?phase_ref:phase ref -> (unit -> 'a Eio.Process.t) -> 'a Eio.Process.t
+(** {!launch} for a run of one child, which is [running] once launched. *)
 
 val unix_status_of_eio_status : Eio.Process.exit_status -> Unix.process_status
 

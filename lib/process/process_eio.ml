@@ -152,7 +152,7 @@ let check_budget = function
    long ago and their output is in the pipes. So the deadline asks [finished]
    before it ends the run, and a finished run gets the grace to be read. The
    grace is bounded because a descendant that left the process group can hold
-   a pipe open. *)
+   a pipe open. A run still unread when it ends is a timeout. *)
 let with_explicit_timeout_exn clock budget ~finished f =
   match budget with
   | None -> f ()
@@ -527,12 +527,18 @@ let spawn_streaming_child ~sw mgr ?cwd ?env argv =
    classifies setup refusals and timeouts, never permission to retry. *)
 let in_spawn_phase phase_ref =
   match !phase_ref with
-  | Eio_process_capture.Spawning -> true
+  | Eio_process_capture.Spawning | Eio_process_capture.Launching _ -> true
   | Eio_process_capture.Running _ -> false
 
-let finished phase_ref () =
+(* A launch in progress cannot be cancelled, so ending the run there waits for
+   its answer anyway. Asking after the answer therefore costs no time, and the
+   child may have run to its end while this process stood still. *)
+let rec finished phase_ref () =
   match !phase_ref with
   | Eio_process_capture.Spawning -> false
+  | Eio_process_capture.Launching answered ->
+    Eio.Promise.await answered;
+    finished phase_ref ()
   | Eio_process_capture.Running { all_exited } -> all_exited ()
 
 type stdio_refusal =
@@ -1133,15 +1139,15 @@ let run_argv_with_redirects_observed ?timeout_sec ?env ?cwd ~stdin ~stdout ~stde
            check_budget budget;
            let unix_status =
              let proc =
-               Eio.Process.spawn ~sw
-                 (Posix_spawn_process_mgr.foreground_mgr ~clock:clk
-                    ~grace_seconds:child_exit_grace_seconds) ~cwd:effective_cwd ?env
-                 ~stdin:(Eio_process_capture.child_input ~sw stdin_source)
-                 ~stdout:out.child_flow
-                 ~stderr:err.child_flow
-                 argv
+               Eio_process_capture.launch_alone ~phase_ref (fun () ->
+                 Eio.Process.spawn ~sw
+                   (Posix_spawn_process_mgr.foreground_mgr ~clock:clk
+                      ~grace_seconds:child_exit_grace_seconds) ~cwd:effective_cwd ?env
+                   ~stdin:(Eio_process_capture.child_input ~sw stdin_source)
+                   ~stdout:out.child_flow
+                   ~stderr:err.child_flow
+                   argv)
              in
-             phase_ref := Eio_process_capture.running [ proc ];
              (* The child owns its ends now; keeping them open here would hold
                 a pipe from ever reaching EOF. *)
              Eio.Flow.close out.child_flow;
@@ -1317,19 +1323,27 @@ let run_pipeline_observed ?timeout_sec ?(report_silent_timeout = true)
                  sink_flow ~fallback:(snd stderr_pairs.(idx)) stage.stderr
                in
                check_budget budget;
-               let proc =
-                 Eio.Process.spawn
-                   ~sw
-                   manager
-                   ~cwd:(effective_cwd default_cwd stage.cwd)
-                   ?env:stage.env
-                   ~stdin:(Eio_process_capture.child_input ~sw stdin)
-                   ~stdout
-                   ~stderr
-                   stage.argv
-               in
-               launched := proc :: !launched);
-           phase_ref := Eio_process_capture.running !launched;
+               ignore
+                 (Eio_process_capture.launch
+                    ~phase_ref
+                    ~launched:(fun proc ->
+                      launched := proc :: !launched;
+                      (* A pipeline short of a stage has not finished,
+                         whatever its first stages did. *)
+                      if idx = stage_count - 1
+                      then Eio_process_capture.running !launched
+                      else Eio_process_capture.Spawning)
+                    (fun () ->
+                       Eio.Process.spawn
+                         ~sw
+                         manager
+                         ~cwd:(effective_cwd default_cwd stage.cwd)
+                         ?env:stage.env
+                         ~stdin:(Eio_process_capture.child_input ~sw stdin)
+                         ~stdout
+                         ~stderr
+                         stage.argv)
+                  : _ Eio.Process.t));
            List.iter Eio.Flow.close !opened_files;
            Eio.Flow.close final_stdout_w;
            Array.iter

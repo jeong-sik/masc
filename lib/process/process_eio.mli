@@ -77,7 +77,8 @@ val timed_out_status : Unix.process_status
 val child_exit_grace_seconds : float
 (** How long a child has between SIGTERM and SIGKILL when this module stops
     it, whether because its call timed out, its caller raised, or the switch
-    it runs under was cancelled.
+    it runs under was cancelled. A run whose children have all exited by its
+    [?timeout_sec] has the same time left to be read.
 
     When the owning switch is cancelled, cleanup preserves the full grace
     even if the child closes its output pipes early or both outputs are
@@ -140,10 +141,11 @@ val reset_spawn_guard_for_testing : unit -> unit
     A non-finite or non-positive explicit value raises [Invalid_argument]
     before spawning a child.
 
-    The boundary ends a run whose children still run. When this process sees it
-    late and every child has exited by then, the run gets
-    {!child_exit_grace_seconds} more to be read, and its own statuses and
-    output are the result. *)
+    The boundary ends a run whose children still run. If every child has exited
+    by then, the run gets up to {!child_exit_grace_seconds} more to be read. A
+    run read in that time reports its children's own statuses and output. One
+    that is not, for example because a descendant still holds an output pipe,
+    is reported as timed out. *)
 
 (** Run command with explicit argv (no shell). Safe from injection.
     @param timeout_sec Optional explicit wall-clock timeout. Absent means unbounded.

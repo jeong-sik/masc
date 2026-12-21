@@ -1041,6 +1041,73 @@ let test_a_deadline_seen_late_asks_whether_the_child_ended () =
   check string "with what it wrote" "first" stdout
 ;;
 
+(* This process stands still from before the launch has answered: the child
+   starts, writes and ends meanwhile. The deadline is what the event loop runs
+   first afterwards, ahead of the answer, so it has to wait for the answer
+   before it can ask about the child. *)
+let test_a_deadline_seen_during_the_launch_waits_for_its_answer () =
+  let module P = Process_eio in
+  let budget = 1. in
+  let exited (completion, stdout, _) =
+    status_to_string (P.status_of_completion completion), stdout
+  in
+  let stage argv = P.plumbed_stage ~argv ~env:None ~cwd:None in
+  List.iter
+    (fun (label, start) ->
+       let started = Filename.temp_file "held-launch-" "" in
+       Sys.remove started;
+       Fun.protect ~finally:(fun () -> if Sys.file_exists started then Sys.remove started)
+       @@ fun () ->
+       with_runtime_reset @@ fun () ->
+       let deadline = Unix.gettimeofday () +. budget in
+       let left () = deadline -. Unix.gettimeofday () in
+       (* Nothing here runs during [held]. A child that has not started by its
+          end was not asked for yet, so the run gets a turn to ask. *)
+       let rec held tries =
+         Sys.file_exists started || (tries > 0 && (Unix.sleepf 0.01; held (tries - 1)))
+       in
+       let rec stand_still () =
+         if left () > 0. && not (held 5)
+         then (Eio.Fiber.yield (); stand_still ())
+         else Unix.sleepf (Float.max 0. (left ()) +. 0.1)
+       in
+       let script =
+         Printf.sprintf ": > %s; printf done; exit 3" (Filename.quote started)
+       in
+       let result, () =
+         Eio.Fiber.pair (fun () -> start [ "/bin/sh"; "-c"; script ]) stand_still
+       in
+       check bool (label ^ ": the child was started") true (Sys.file_exists started);
+       check (pair string string) (label ^ ": its own exit and output") ("exited 3", "done") result)
+    [ ( "stdout only"
+      , fun argv ->
+          (* This runner answers with one text and no status. *)
+          let text = P.run_argv ~timeout_sec:budget argv in
+          if contains text "timeout" then "timed out", text else "exited 3", text )
+    ; ( "both streams"
+      , fun argv ->
+          let status, stdout, _ = P.run_argv_with_status_split ~timeout_sec:budget argv in
+          status_to_string status, stdout )
+    ; ( "stdin held open"
+      , fun argv ->
+          let status, stdout, _ =
+            P.run_argv_with_stdin_held_open_and_status_split ~timeout_sec:budget
+              ~stdin_content:"" argv
+          in
+          status_to_string status, stdout )
+    ; ( "redirects"
+      , fun argv ->
+          P.run_argv_with_redirects_observed ~timeout_sec:budget ~stdin:Plumbed
+            ~stdout:Captured ~stderr:Captured argv
+          |> Result.get_ok |> exited )
+    ; ( "last stage of a pipeline"
+      , fun argv ->
+          P.run_pipeline_observed ~timeout_sec:budget
+            ~first:(stage [ "/bin/sh"; "-c"; ":" ]) [ stage argv ]
+          |> Result.get_ok |> exited )
+    ]
+;;
+
 let test_timeout_log_keeps_subsecond_precision () =
   Eio_main.run @@ fun env ->
   let proc_mgr = Eio.Stdenv.process_mgr env in
@@ -2587,6 +2654,8 @@ let () =
             test_timeout_log_keeps_subsecond_precision;
           test_case "a deadline seen late asks whether the child ended" `Quick
             test_a_deadline_seen_late_asks_whether_the_child_ended;
+          test_case "a deadline seen during the launch waits for its answer" `Quick
+            test_a_deadline_seen_during_the_launch_waits_for_its_answer;
           test_case "timeout-returns-the-partial-stdout" `Quick
             test_timeout_returns_the_partial_stdout;
           test_case "timeout-without-output-stays-bare" `Quick

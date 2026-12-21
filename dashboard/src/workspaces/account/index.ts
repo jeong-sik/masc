@@ -10,7 +10,11 @@
  */
 
 import { html } from '../../lib/html'
-import { WORKSPACE_NAV_BY_ID } from '../../routes/router'
+import { SegmentedControl } from '../../components/primitives/segmented-control'
+import { NAV_ACCESS_COPY, currentUiLang, resolveCopy } from '../../lib/copy'
+import { ACCOUNT_SUBROUTES, WORKSPACE_NAV_BY_ID, isRouteLockedForSession, isSubtabActive } from '../../routes/router'
+import { ShellIcon } from '../../shell/icons'
+import '../../shell/shell-ux.css'
 import { type ReactElement, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import {
   authSession,
@@ -34,7 +38,57 @@ import { ProviderAccountsTab } from './provider-accounts-tab'
 import { SlackLinksTab } from './slack-links-tab'
 import { ROUTE } from '../../routes/paths'
 
-const accountTabs = WORKSPACE_NAV_BY_ID.account.subtabs
+const accountGroups = WORKSPACE_NAV_BY_ID.account.subtabs
+
+function AccountL2Bar({
+  activeTab,
+  session,
+  onNavigate,
+}: {
+  readonly activeTab: string
+  readonly session: Extract<AuthSession, { readonly kind: 'signed_in' }>
+  readonly onNavigate: (path: string) => void
+}): ReactElement | null {
+  const lang = currentUiLang()
+  const group = accountGroups.find((tab) => isSubtabActive(tab, activeTab))
+  const segmentIds = group?.activeSubroutes ?? []
+  if (segmentIds.length <= 1) return null
+  if (group?.access === 'admin' && session.role !== 'admin') return null
+
+  const options = segmentIds
+    .map((id) => ACCOUNT_SUBROUTES.find((item) => item.id === id))
+    .filter((item): item is NonNullable<typeof item> => item !== undefined)
+    .map((item) => {
+      const locked = isRouteLockedForSession(item.access, session)
+      const reason = resolveCopy(item.access === 'admin' ? NAV_ACCESS_COPY.adminOnly : NAV_ACCESS_COPY.memberOnly, lang)
+      const label = resolveCopy(item.labelCopy, lang)
+      return {
+        value: item.id,
+        label,
+        disabled: locked,
+        icon: locked
+          ? html`<span className="ap-l2-seg-lock" aria-hidden="true"><${ShellIcon} name="lock" size=${11} /></span>`
+          : undefined,
+        title: locked ? `${label} (${reason})` : undefined,
+        testId: `account-l2-${item.id}`,
+      }
+    })
+
+  return html`
+    <div className="ap-l2-bar" data-testid="account-l2-bar">
+      <${SegmentedControl}
+        ariaLabel=${group?.labelCopy ? resolveCopy(group.labelCopy, lang) : group?.label ?? 'Account'}
+        value=${activeTab}
+        options=${options}
+        onChange=${(nextId: string) => {
+          const target = ACCOUNT_SUBROUTES.find((item) => item.id === nextId)
+          if (!target || isRouteLockedForSession(target.access, authSession.peek())) return
+          onNavigate(target.path)
+        }}
+      />
+    </div>
+  `
+}
 
 function SignInGate({
   session,
@@ -162,7 +216,8 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
   const session = authSession.value
   const epoch = sessionEpoch.value
   const activeTab = props.subroute || 'profile'
-  const activeSection = accountTabs.find(tab => tab.id === activeTab)
+  const activeSection = ACCOUNT_SUBROUTES.find(tab => tab.id === activeTab)
+  const lang = currentUiLang()
 
   return html`
     <div className="ap-workspace ap-account-workspace" data-testid="account-workspace">
@@ -215,13 +270,14 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
         const isMember = canAccessMemberWorkspace(session)
         const isAdminTab = activeSection?.access === 'admin'
         return html`
+          <${AccountL2Bar} activeTab=${activeTab} session=${session} onNavigate=${props.onNavigate} />
           <div className="ap-tab-body">
           ${isAdminTab && !isAdmin
             ? html`
                 <section className="ap-card" role="status" data-testid="account-admin-locked">
                   <h2 className="ap-card-title">관리자 전용 영역</h2>
                   <p className="ap-muted">
-                    현재 역할(<code className="mono">${session.role}</code>)은 <strong>${activeSection.label}</strong> 관리 권한이 없습니다.
+                    현재 역할(<code className="mono">${session.role}</code>)은 <strong>${resolveCopy(activeSection.labelCopy, lang)}</strong> 관리 권한이 없습니다.
                     권한 없는 API 요청은 전송하지 않습니다.
                   </p>
                   <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.accountProfile)}>

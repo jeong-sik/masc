@@ -23,7 +23,7 @@ import {
   resourceCache,
   type AuthSession,
 } from '../../core'
-import { resetRouterForTests } from '../../routes/router'
+import { OBSERVABILITY_SUBROUTES, WORKSPACE_NAV_BY_ID, resetRouterForTests } from '../../routes/router'
 import { buildPaletteCommands } from '../../shell/command-palette'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { TopBar } from '../../shell/top-bar'
@@ -341,26 +341,30 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
           expect(container.querySelector('[data-testid="ma-keeper-operator-only-tab"]')).not.toBeNull()
         })
         const mobileTabs = [...container.querySelectorAll('.kp-tabs [role="tab"]')].map((el) => el.textContent?.trim())
-        expect(mobileTabs).toEqual(['Chat', 'Memory', 'Portrait & Candle', 'Work & Sandbox', 'Files', 'Config', 'Prompt'])
+        expect(mobileTabs).toEqual(['대화', '기억', '작업공간', '초상화 · 캔들', '설정'])
         expect(container.textContent ?? '').not.toMatch(JARGON_RE)
         expect(calledUrls.some((u) => u.startsWith('/api/v1/keepers/'))).toBe(false)
       }
 
-      // TopBar on /keepers/k-alpha/chat shows all unified entity tabs
+      // TopBar on /keepers/k-alpha/chat shows all 5 grouped Keeper L1 tabs
       resetRouterForTests('/keepers/k-alpha/chat')
       await act(async () => {
         render(html`<${TopBar} />`, { container })
       })
       const keeperSubtabs = [...container.querySelectorAll('.ap-subtab')].map((el) => el.getAttribute('data-subtab'))
-      expect(keeperSubtabs).toEqual(['chat', 'memory', 'portrait-candle', 'work-sandbox', 'files', 'config', 'prompt'])
+      expect(keeperSubtabs).toEqual(['chat', 'memory', 'workspace', 'portrait-candle', 'settings'])
 
-      // TopBar on /runtime/tools and CommandPalette expose unified /runtime/prompts route
+      // TopBar on /runtime/tools shows the 4 grouped Observability L1 tabs while OBSERVABILITY_SUBROUTES & CommandPalette expose unified /runtime/prompts
       resetRouterForTests('/runtime/tools')
       await act(async () => {
         render(html`<${TopBar} />`, { container })
       })
       const runtimeSubtabs = [...container.querySelectorAll('.ap-subtab')].map((el) => el.getAttribute('data-subtab'))
-      expect(runtimeSubtabs).toContain('prompts')
+      expect(runtimeSubtabs).toEqual(['pulse', 'quotas', 'model-lanes', 'sandboxes'])
+      expect(OBSERVABILITY_SUBROUTES.some((s) => s.id === 'prompts')).toBe(true)
+      const runtimeGroup = WORKSPACE_NAV_BY_ID.observability.subtabs.find((t) => t.id === 'model-lanes')
+      expect(runtimeGroup?.activeSubroutes).toContain('prompts')
+      expect(runtimeGroup?.activeSubroutes).toContain('config')
       expect(buildPaletteCommands(maSession).some((c) => c.id === 'route:obs-prompts')).toBe(true)
     },
   )

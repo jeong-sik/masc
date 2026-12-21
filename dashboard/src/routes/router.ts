@@ -19,6 +19,14 @@ import {
 import type { ViewProvenance } from '../core/observer'
 import type { WorkspaceId } from '../workspaces/types'
 import {
+  KEEPER_GROUP_COPY,
+  NAV_L2_SEGMENT_COPY,
+  NAV_SUBTAB_COPY,
+  NAV_TRUNK_COPY,
+  NAV_TRUNK_SHORT_COPY,
+  type BilingualCopy,
+} from '../lib/copy'
+import {
   CONNECTOR_VIEW, connectorTimelinePath,
   entityPath,
   KEEPER_ENTITY_TABS,
@@ -38,8 +46,10 @@ export type RouteAccess = 'public' | 'member' | 'admin'
 export interface L1SubTab {
   readonly id: string
   readonly label: string
+  readonly labelCopy?: BilingualCopy
   readonly path: string
   readonly access: RouteAccess
+  readonly activeSubroutes?: readonly string[]
   readonly supportsTimeWindow?: boolean
   readonly defaultProvenance?: Exclude<ViewProvenance, 'STREAM_GAP'>
 }
@@ -47,7 +57,9 @@ export interface L1SubTab {
 export interface WorkspaceNavDef {
   readonly id: WorkspaceId
   readonly label: string
+  readonly labelCopy?: BilingualCopy
   readonly shortLabel: string
+  readonly shortLabelCopy?: BilingualCopy
   readonly trunkKey?: '1' | '2' | '3' | '4' | '5'
   readonly shortcut?: string
   readonly section: 'trunk' | 'footer'
@@ -121,16 +133,101 @@ export const KEEPER_ENTITY_TAB_LABELS: Readonly<Record<KeeperEntityTab, string>>
   prompt: 'Prompt',
 })
 
+export type KeeperNavGroupId = 'chat' | 'memory' | 'workspace' | 'portrait-candle' | 'settings'
+
+export interface KeeperNavGroupDef {
+  readonly id: KeeperNavGroupId
+  readonly label: string
+  readonly labelCopy: BilingualCopy
+  readonly defaultTab: KeeperEntityTab
+  readonly tabs: readonly KeeperEntityTab[]
+}
+
+/**
+ * Grouped Keeper Detail L1 navigation (7 entity tabs → 5 groups).
+ * `KEEPER_ENTITY_TABS` stays intact as the 7-tuple URL resolution SSOT.
+ */
+export const KEEPER_NAV_GROUPS: readonly KeeperNavGroupDef[] = Object.freeze([
+  { id: 'chat', label: '대화', labelCopy: KEEPER_GROUP_COPY.chat, defaultTab: 'chat', tabs: ['chat'] },
+  { id: 'memory', label: '기억', labelCopy: KEEPER_GROUP_COPY.memory, defaultTab: 'memory', tabs: ['memory'] },
+  { id: 'workspace', label: '작업공간', labelCopy: KEEPER_GROUP_COPY.workspace, defaultTab: 'work-sandbox', tabs: ['work-sandbox', 'files'] },
+  { id: 'portrait-candle', label: '초상화 · 캔들', labelCopy: KEEPER_GROUP_COPY['portrait-candle'], defaultTab: 'portrait-candle', tabs: ['portrait-candle'] },
+  { id: 'settings', label: '설정', labelCopy: KEEPER_GROUP_COPY.settings, defaultTab: 'config', tabs: ['config', 'prompt'] },
+])
+
+export function keeperNavGroupOf(tab: KeeperEntityTab): KeeperNavGroupDef {
+  return KEEPER_NAV_GROUPS.find((group) => group.tabs.includes(tab)) ?? KEEPER_NAV_GROUPS[0]!
+}
+
+export interface SubrouteMeta {
+  readonly id: string
+  readonly label: string
+  readonly labelCopy: BilingualCopy
+  readonly path: string
+  readonly access: RouteAccess
+  readonly supportsTimeWindow?: boolean
+  readonly defaultProvenance: Exclude<ViewProvenance, 'STREAM_GAP'>
+}
+
+/** Per-subroute RBAC & provenance SSOT for Observability (independent of grouped L1 tabs). */
+export const OBSERVABILITY_SUBROUTES: readonly SubrouteMeta[] = Object.freeze([
+  { id: 'pulse', label: 'Pulse', labelCopy: NAV_SUBTAB_COPY.pulse, path: ROUTE.pulse, access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
+  { id: 'quotas', label: '한도 · 실행', labelCopy: NAV_L2_SEGMENT_COPY.quotas, path: ROUTE.runtimeQuotas, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+  { id: 'efficiency', label: '비용 · 캐시', labelCopy: NAV_L2_SEGMENT_COPY.efficiency, path: ROUTE.runtimeEfficiency, access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
+  { id: 'model-lanes', label: '모델 라우팅', labelCopy: NAV_L2_SEGMENT_COPY['model-lanes'], path: ROUTE.runtimeLanes, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+  { id: 'tools', label: '도구 · 연동', labelCopy: NAV_L2_SEGMENT_COPY.tools, path: ROUTE.runtimeTools, access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
+  { id: 'prompts', label: '프롬프트', labelCopy: NAV_L2_SEGMENT_COPY.prompts, path: ROUTE.runtimePrompts, access: 'member', defaultProvenance: 'SYNCED' },
+  { id: 'config', label: '설정 원문', labelCopy: NAV_L2_SEGMENT_COPY.config, path: ROUTE.runtimeConfig, access: 'admin', defaultProvenance: 'SYNCED' },
+  { id: 'sandboxes', label: '샌드박스', labelCopy: NAV_L2_SEGMENT_COPY.sandboxes, path: ROUTE.infraSandboxes, access: 'admin', defaultProvenance: 'SYNCED' },
+  { id: 'repos', label: '저장소', labelCopy: NAV_L2_SEGMENT_COPY.repos, path: ROUTE.infraRepos, access: 'member', defaultProvenance: 'SNAPSHOT' },
+  { id: 'logs', label: '활동 로그', labelCopy: NAV_L2_SEGMENT_COPY.logs, path: ROUTE.infraLogs, access: 'admin', defaultProvenance: 'LIVE SSE' },
+])
+
+/** Per-subroute RBAC & provenance SSOT for Account (independent of grouped L1 tabs). */
+export const ACCOUNT_SUBROUTES: readonly SubrouteMeta[] = Object.freeze([
+  { id: 'profile', label: '프로필 · 화면', labelCopy: NAV_L2_SEGMENT_COPY.profile, path: ROUTE.accountProfile, access: 'public', defaultProvenance: 'SYNCED' },
+  { id: 'pats', label: '액세스 토큰', labelCopy: NAV_L2_SEGMENT_COPY.pats, path: ROUTE.accountPats, access: 'member', defaultProvenance: 'SYNCED' },
+  { id: 'providers', label: '제공자 계정', labelCopy: NAV_L2_SEGMENT_COPY.providers, path: ROUTE.accountProviders, access: 'member', defaultProvenance: 'SYNCED' },
+  { id: 'slack', label: 'Slack', labelCopy: NAV_L2_SEGMENT_COPY.slack, path: ROUTE.accountSlack, access: 'public', defaultProvenance: 'SYNCED' },
+  { id: 'members', label: '구성원', labelCopy: NAV_L2_SEGMENT_COPY.members, path: ROUTE.accountMembers, access: 'admin', defaultProvenance: 'SYNCED' },
+  { id: 'permission-sets', label: '권한 묶음', labelCopy: NAV_L2_SEGMENT_COPY['permission-sets'], path: ROUTE.accountPermissionSets, access: 'admin', defaultProvenance: 'SYNCED' },
+  { id: 'invites', label: '초대', labelCopy: NAV_L2_SEGMENT_COPY.invites, path: ROUTE.accountInvites, access: 'admin', defaultProvenance: 'SYNCED' },
+  { id: 'allowlist', label: '허용 목록', labelCopy: NAV_L2_SEGMENT_COPY.allowlist, path: ROUTE.accountAllowlist, access: 'admin', defaultProvenance: 'SYNCED' },
+  { id: 'changes', label: '활동 기록', labelCopy: NAV_L2_SEGMENT_COPY.changes, path: ROUTE.accountChanges, access: 'admin', defaultProvenance: 'SYNCED' },
+])
+
+export function isSubtabActive(tab: L1SubTab, subroute: string): boolean {
+  return tab.activeSubroutes ? tab.activeSubroutes.includes(subroute) : tab.id === subroute
+}
+
+/**
+ * Resolves the target path when a user clicks or cycles to an L1 subtab.
+ * Non-Admin members entering Observability's `Infra` group land on `Repos`
+ * (member-accessible) instead of admin-gated `Sandboxes`.
+ */
+export function resolveSubtabTargetPath(
+  workspace: WorkspaceId,
+  tab: L1SubTab,
+  session: AuthSession,
+): string {
+  if (workspace === 'observability' && tab.id === 'sandboxes' && isRouteLockedForSession('admin', session)) {
+    return ROUTE.infraRepos
+  }
+  return tab.path
+}
+
 /**
  * Navigation Manifest:
  * 5 L0 Trunks (`1 Lanes`, `2 Work`, `3 Keepers`, `4 Knowledge`, `5 Observability`)
- * + 2 Rail Footer Anchors (`Settings`, `Account`), each with its L1 sub-tabs.
+ * + 2 Rail Footer Anchors (`Settings`, `Account`), each with grouped L1 sub-tabs.
  */
 export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
   {
     id: 'lanes',
     label: 'Lanes',
+    labelCopy: NAV_TRUNK_COPY.lanes,
     shortLabel: 'Lanes',
+    shortLabelCopy: NAV_TRUNK_SHORT_COPY.lanes,
     trunkKey: '1',
     shortcut: '1',
     section: 'trunk',
@@ -138,14 +235,16 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     access: 'member',
     defaultProvenance: 'LIVE SSE',
     subtabs: [
-      { id: 'workflows', label: 'Workflows', path: ROUTE.lanes, access: 'member', defaultProvenance: 'LIVE SSE' },
-      { id: 'addons', label: 'Add-ons', path: ROUTE.lanesAddons, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+      { id: 'workflows', label: 'Workflows', labelCopy: NAV_SUBTAB_COPY.workflows, path: ROUTE.lanes, access: 'member', defaultProvenance: 'LIVE SSE' },
+      { id: 'addons', label: 'Add-ons', labelCopy: NAV_SUBTAB_COPY.addons, path: ROUTE.lanesAddons, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
     ],
   },
   {
     id: 'work',
     label: 'Work',
+    labelCopy: NAV_TRUNK_COPY.work,
     shortLabel: 'Work',
+    shortLabelCopy: NAV_TRUNK_SHORT_COPY.work,
     trunkKey: '2',
     shortcut: '2',
     section: 'trunk',
@@ -153,17 +252,19 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     access: 'member',
     defaultProvenance: 'SYNCED',
     subtabs: [
-      { id: 'goals', label: 'Goals', path: ROUTE.workGoals, access: 'member', defaultProvenance: 'SYNCED' },
-      { id: 'tasks', label: 'Tasks', path: ROUTE.workTasks, access: 'member', defaultProvenance: 'SYNCED' },
-      { id: 'schedules', label: '예약', path: ROUTE.workSchedules, access: 'member', defaultProvenance: 'SYNCED' },
-      { id: 'inbox', label: 'Inbox', path: ROUTE.workInbox, access: 'member', defaultProvenance: 'LIVE SSE' },
-      { id: 'candle', label: 'Candle', path: ROUTE.workCandle, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+      { id: 'goals', label: 'Goals', labelCopy: NAV_SUBTAB_COPY.goals, path: ROUTE.workGoals, access: 'member', defaultProvenance: 'SYNCED' },
+      { id: 'tasks', label: 'Tasks', labelCopy: NAV_SUBTAB_COPY.tasks, path: ROUTE.workTasks, access: 'member', defaultProvenance: 'SYNCED' },
+      { id: 'schedules', label: '예약', labelCopy: NAV_SUBTAB_COPY.schedules, path: ROUTE.workSchedules, access: 'member', defaultProvenance: 'SYNCED' },
+      { id: 'inbox', label: 'Inbox', labelCopy: NAV_SUBTAB_COPY.inbox, path: ROUTE.workInbox, access: 'member', defaultProvenance: 'LIVE SSE' },
+      { id: 'candle', label: 'Candle', labelCopy: NAV_SUBTAB_COPY.candle, path: ROUTE.workCandle, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
     ],
   },
   {
     id: 'keepers',
     label: 'Keepers',
+    labelCopy: NAV_TRUNK_COPY.keepers,
     shortLabel: 'Keep',
+    shortLabelCopy: NAV_TRUNK_SHORT_COPY.keepers,
     trunkKey: '3',
     shortcut: '3',
     section: 'trunk',
@@ -175,7 +276,9 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
   {
     id: 'knowledge',
     label: 'Knowledge',
+    labelCopy: NAV_TRUNK_COPY.knowledge,
     shortLabel: 'Know',
+    shortLabelCopy: NAV_TRUNK_SHORT_COPY.knowledge,
     trunkKey: '4',
     shortcut: '4',
     section: 'trunk',
@@ -183,16 +286,18 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     access: 'member',
     defaultProvenance: 'SYNCED',
     subtabs: [
-      { id: 'board', label: 'Board', path: ROUTE.knowledgeBoard, access: 'member', defaultProvenance: 'SYNCED' },
-      { id: 'wiki', label: 'Wiki', path: ROUTE.knowledgeWiki, access: 'member', defaultProvenance: 'SYNCED' },
-      { id: 'artifacts', label: 'Artifacts', path: ROUTE.knowledgeArtifacts, access: 'member', defaultProvenance: 'SNAPSHOT' },
-      { id: 'memory', label: 'Memory', path: ROUTE.knowledgeMemory, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+      { id: 'board', label: 'Board', labelCopy: NAV_SUBTAB_COPY.board, path: ROUTE.knowledgeBoard, access: 'member', defaultProvenance: 'SYNCED' },
+      { id: 'wiki', label: 'Wiki', labelCopy: NAV_SUBTAB_COPY.wiki, path: ROUTE.knowledgeWiki, access: 'member', defaultProvenance: 'SYNCED' },
+      { id: 'artifacts', label: 'Artifacts', labelCopy: NAV_SUBTAB_COPY.artifacts, path: ROUTE.knowledgeArtifacts, access: 'member', defaultProvenance: 'SNAPSHOT' },
+      { id: 'memory', label: 'Memory', labelCopy: NAV_SUBTAB_COPY.memory, path: ROUTE.knowledgeMemory, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
     ],
   },
   {
     id: 'observability',
     label: 'Observability',
+    labelCopy: NAV_TRUNK_COPY.observability,
     shortLabel: 'Obs',
+    shortLabelCopy: NAV_TRUNK_SHORT_COPY.observability,
     trunkKey: '5',
     shortcut: '5',
     section: 'trunk',
@@ -201,22 +306,18 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     supportsTimeWindow: true,
     defaultProvenance: 'LIVE SSE',
     subtabs: [
-      { id: 'pulse', label: 'Pulse', path: ROUTE.pulse, access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
-      { id: 'quotas', label: 'Quotas', path: ROUTE.runtimeQuotas, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
-      { id: 'efficiency', label: 'Efficiency', path: ROUTE.runtimeEfficiency, access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
-      { id: 'model-lanes', label: 'Model Routing', path: ROUTE.runtimeLanes, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
-      { id: 'tools', label: 'Tools', path: ROUTE.runtimeTools, access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
-      { id: 'prompts', label: 'Prompts', path: ROUTE.runtimePrompts, access: 'member', defaultProvenance: 'SYNCED' },
-      { id: 'config', label: 'Config', path: ROUTE.runtimeConfig, access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
-      { id: 'sandboxes', label: 'Sandboxes', path: ROUTE.infraSandboxes, access: 'admin', defaultProvenance: 'SYNCED' },
-      { id: 'repos', label: 'Repos', path: ROUTE.infraRepos, access: 'member', defaultProvenance: 'SNAPSHOT' },
-      { id: 'logs', label: 'Logs', path: ROUTE.infraLogs, access: 'admin', defaultProvenance: 'LIVE SSE' },
+      { id: 'pulse', label: 'Pulse', labelCopy: NAV_SUBTAB_COPY.pulse, path: ROUTE.pulse, access: 'member', activeSubroutes: ['pulse'], supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
+      { id: 'quotas', label: '사용량 · 한도', labelCopy: NAV_SUBTAB_COPY.quotas, path: ROUTE.runtimeQuotas, access: 'member', activeSubroutes: ['quotas', 'efficiency'], supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+      { id: 'model-lanes', label: '런타임', labelCopy: NAV_SUBTAB_COPY['model-lanes'], path: ROUTE.runtimeLanes, access: 'member', activeSubroutes: ['model-lanes', 'tools', 'prompts', 'config'], supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+      { id: 'sandboxes', label: '인프라', labelCopy: NAV_SUBTAB_COPY.sandboxes, path: ROUTE.infraSandboxes, access: 'member', activeSubroutes: ['sandboxes', 'repos', 'logs'], defaultProvenance: 'SYNCED' },
     ],
   },
   {
     id: 'settings',
     label: 'Settings',
+    labelCopy: NAV_TRUNK_COPY.settings,
     shortLabel: 'Set',
+    shortLabelCopy: NAV_TRUNK_SHORT_COPY.settings,
     shortcut: ',',
     section: 'footer',
     defaultPath: ROUTE.settings,
@@ -227,21 +328,16 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
   {
     id: 'account',
     label: 'Account',
+    labelCopy: NAV_TRUNK_COPY.account,
     shortLabel: 'Acct',
+    shortLabelCopy: NAV_TRUNK_SHORT_COPY.account,
     section: 'footer',
     defaultPath: ROUTE.account,
     access: 'public',
     defaultProvenance: 'SYNCED',
     subtabs: [
-      { id: 'profile', label: 'Profile', path: ROUTE.accountProfile, access: 'public', defaultProvenance: 'SYNCED' },
-      { id: 'pats', label: 'Tokens', path: ROUTE.accountPats, access: 'member', defaultProvenance: 'SYNCED' },
-      { id: 'providers', label: '제공자 계정', path: ROUTE.accountProviders, access: 'member', defaultProvenance: 'SYNCED' },
-      { id: 'slack', label: 'Slack', path: ROUTE.accountSlack, access: 'public', defaultProvenance: 'SYNCED' },
-      { id: 'members', label: 'Members', path: ROUTE.accountMembers, access: 'admin', defaultProvenance: 'SYNCED' },
-      { id: 'permission-sets', label: 'Permission Sets', path: ROUTE.accountPermissionSets, access: 'admin', defaultProvenance: 'SYNCED' },
-      { id: 'invites', label: 'Invites', path: ROUTE.accountInvites, access: 'admin', defaultProvenance: 'SYNCED' },
-      { id: 'allowlist', label: 'Allowlist', path: ROUTE.accountAllowlist, access: 'admin', defaultProvenance: 'SYNCED' },
-      { id: 'changes', label: '활동 기록', path: ROUTE.accountChanges, access: 'admin', defaultProvenance: 'SYNCED' },
+      { id: 'profile', label: '내 계정', labelCopy: NAV_SUBTAB_COPY['account-profile'], path: ROUTE.accountProfile, access: 'public', activeSubroutes: ['profile', 'pats', 'providers', 'slack'], defaultProvenance: 'SYNCED' },
+      { id: 'members', label: '접근 관리', labelCopy: NAV_SUBTAB_COPY['account-members'], path: ROUTE.accountMembers, access: 'admin', activeSubroutes: ['members', 'permission-sets', 'invites', 'allowlist', 'changes'], defaultProvenance: 'SYNCED' },
     ],
   },
 ])
@@ -280,7 +376,7 @@ export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   { id: 'obs-model-lanes', workspace: 'observability', subroute: 'model-lanes', path: ROUTE.runtimeLanes, label: 'Model Routing · 페일오버', keywords: ['lane', 'model lane', 'routing', 'failover', 'exact', 'model', '모델 레인', 'provider', '라우팅', '레인', '모델', '장애 조치'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'obs-tools', workspace: 'observability', subroute: 'tools', path: ROUTE.runtimeTools, label: 'Tools · 도구와 연동', keywords: ['tool', 'skill', 'connector', 'discord', 'slack', '도구', 'mcp', 'oauth', 'skills', 'connectors', '스킬', '커넥터'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
   { id: 'obs-prompts', workspace: 'observability', subroute: 'prompts', path: ROUTE.runtimePrompts, label: 'Prompts', keywords: ['prompt', 'world', 'worldview', 'preset', 'override', '프롬프트', '세계관', '프리셋', '공유'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
-  { id: 'obs-config', workspace: 'observability', subroute: 'config', path: ROUTE.runtimeConfig, label: 'Config · 런타임 편집', keywords: ['provider', 'model', 'config', 'toml', '런타임', '설정', '실시간', 'parameters', 'runtime.toml'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+  { id: 'obs-config', workspace: 'observability', subroute: 'config', path: ROUTE.runtimeConfig, label: 'Config · 런타임 편집', keywords: ['provider', 'model', 'config', 'toml', '런타임', '설정', '실시간', 'parameters', 'runtime.toml', '실시간 파라미터'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'obs-sandboxes', workspace: 'observability', subroute: 'sandboxes', path: ROUTE.infraSandboxes, label: 'Sandboxes', keywords: ['sandbox', 'microvm', 'ssh', 'docker', '샌드박스'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'obs-repos', workspace: 'observability', subroute: 'repos', path: ROUTE.infraRepos, label: 'Repos', keywords: ['repo', 'git', 'diff', '저장소', 'repositories', '24h'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SNAPSHOT' },
   { id: 'obs-logs', workspace: 'observability', subroute: 'logs', path: ROUTE.infraLogs, label: 'Logs', keywords: ['log', 'logs', 'stream', '로그', 'live', 'sse'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
@@ -510,7 +606,7 @@ export function resolveRoute(rawInput: string): ResolvedRoute {
   }
 
   if (head === 'observability') {
-    const valid = WORKSPACE_NAV_BY_ID.observability.subtabs
+    const valid = OBSERVABILITY_SUBROUTES
     const requested = (segments[1] ?? 'pulse').toLowerCase()
     const tab = valid.find((t) => t.id === requested) ?? valid[0]!
     if (tab.id === 'quotas') {
@@ -571,7 +667,7 @@ export function resolveRoute(rawInput: string): ResolvedRoute {
   }
 
   if (head === 'account') {
-    const valid = WORKSPACE_NAV_BY_ID.account.subtabs
+    const valid = ACCOUNT_SUBROUTES
     const requested = (segments[1] ?? 'profile').toLowerCase()
     const tab = valid.find((t) => t.id === requested) ?? valid[0]!
     return {

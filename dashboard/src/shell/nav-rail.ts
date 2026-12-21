@@ -16,6 +16,7 @@ import type {
   KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import { authSession, canAccessMemberWorkspace } from '../core/auth'
+import { NAV_ACCESS_COPY, currentUiLang, resolveCopy, type UiLang } from '../lib/copy'
 import { focusNavigationControl } from '../lib/keyboard'
 import {
   FOOTER_NAV,
@@ -50,14 +51,16 @@ function renderNavItem(
   badgeText: string | null,
   badgeLabel: string | null,
   locked: boolean,
+  lang: UiLang,
 ): ReactElement {
   const badge = item.id === 'work' ? badgeText : null
-  const lockReason = item.access === 'admin' ? '관리자 전용' : '멤버 전용'
+  const label = item.labelCopy ? resolveCopy(item.labelCopy, lang) : item.label
+  const lockReason = resolveCopy(item.access === 'admin' ? NAV_ACCESS_COPY.adminOnly : NAV_ACCESS_COPY.memberOnly, lang)
   const baseTooltip = locked
-    ? `${item.label} (${lockReason})`
+    ? `${label} (${lockReason})`
     : item.shortcut
-      ? `${item.label} [${item.shortcut}]`
-      : item.label
+      ? `${label} [${item.shortcut}]`
+      : label
   const tooltip = !locked && badge !== null && badgeLabel
     ? `${baseTooltip} · ${badgeLabel}`
     : baseTooltip
@@ -88,7 +91,7 @@ function renderNavItem(
         <${ShellIcon} name=${iconForWorkspace(item.id)} size=${16} />
       </span>
       ${expanded && html`
-        <span className="ap-rail-label">${item.label}</span>
+        <span className="ap-rail-label">${label}</span>
       `}
       ${locked && html`
         <span className="ap-rail-lock" aria-label=${lockReason} title=${lockReason}>
@@ -103,7 +106,7 @@ function renderNavItem(
         >${badge}</span>
       `}
       ${expanded && !locked && badge === null && item.shortcut && html`
-        <kbd className="ap-rail-kbd">${item.shortcut}</kbd>
+        <kbd className="ap-rail-kbd" aria-hidden="true">${item.shortcut}</kbd>
       `}
     </a>
   `
@@ -113,6 +116,7 @@ export function NavRail(): ReactElement {
   const expanded = railExpanded.value
   const route = currentRoute.value
   const session = authSession.value
+  const lang = currentUiLang()
   const timelineActive = canAccessMemberWorkspace(session) && isKeeperTimeline(route)
   const pending = inboxPendingCount.value
   const pendingUnchecked = canAccessMemberWorkspace(session) && inboxUncheckedSources.value.length > 0
@@ -168,6 +172,7 @@ export function NavRail(): ReactElement {
             workBadge,
             workBadgeLabel,
             isRouteLockedForSession(item.access, session),
+            lang,
           )
           if (item.id !== 'keepers' || !canAccessMemberWorkspace(session)) return [link]
           return [link, html`
@@ -185,7 +190,7 @@ export function NavRail(): ReactElement {
           const isLocked = isActive
             ? isRouteLockedForSession(route.access, session)
             : isRouteLockedForSession(item.access, session)
-          return renderNavItem(item, isActive, expanded, null, null, isLocked)
+          return renderNavItem(item, isActive, expanded, null, null, isLocked, lang)
         })}
       </div>
     </nav>

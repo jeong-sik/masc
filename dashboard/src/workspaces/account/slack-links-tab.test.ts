@@ -7,7 +7,7 @@ import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { routed } from '../../test-support/routed-screen'
 import { ROUTE } from '../../routes/paths'
-import { resolveRoute, ROUTE_MANIFEST, WORKSPACE_NAV } from '../../routes/router'
+import { ACCOUNT_SUBROUTES, resolveRoute, ROUTE_MANIFEST, WORKSPACE_NAV } from '../../routes/router'
 import { buildPaletteCommands } from '../../shell/command-palette'
 import { AccountWorkspace } from './index'
 import { SLACK_LINK_CODE_PATH, SLACK_LINK_START_PATH, SLACK_LINK_UNLINK_PATH, SLACK_LINKS_PATH } from './slack-links-wire'
@@ -97,11 +97,12 @@ describe('Account → Slack (SlackLinksTab)', () => {
     expect(ROUTE.accountSlack).toBe('/account/slack')
     expect(resolveRoute(ROUTE.accountSlack)).toMatchObject({ workspace: 'account', subroute: 'slack', access: 'public' })
     const account = WORKSPACE_NAV.find(workspace => workspace.id === 'account')!
-    expect(account.subtabs.find(tab => tab.id === 'slack')).toMatchObject({
+    expect(ACCOUNT_SUBROUTES.find(tab => tab.id === 'slack')).toMatchObject({
       label: 'Slack',
       path: '/account/slack',
       access: 'public',
     })
+    expect(account.subtabs.find(tab => tab.id === 'profile')?.activeSubroutes).toContain('slack')
     expect(ROUTE_MANIFEST.find(entry => entry.id === 'account-slack')).toMatchObject({
       workspace: 'account',
       subroute: 'slack',

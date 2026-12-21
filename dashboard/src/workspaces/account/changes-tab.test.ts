@@ -7,7 +7,7 @@ import { resetShellStateForTests, viewportWidth } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { routed } from '../../test-support/routed-screen'
 import { ROUTE } from '../../routes/paths'
-import { resolveRoute, ROUTE_MANIFEST, WORKSPACE_NAV } from '../../routes/router'
+import { ACCOUNT_SUBROUTES, resolveRoute, ROUTE_MANIFEST, WORKSPACE_NAV } from '../../routes/router'
 import { buildPaletteCommands } from '../../shell/command-palette'
 import { AccountWorkspace } from './index'
 import { allKindsPage, LOCAL_OPERATOR_AUTHOR, wireEntry, wirePage } from './changes.test-fixture'
@@ -301,11 +301,12 @@ describe('Account → Activity Log registration', () => {
     expect(resolved.access).toBe('admin')
 
     const account = WORKSPACE_NAV.find((workspace) => workspace.id === 'account')!
-    expect(account.subtabs.find((tab) => tab.id === 'changes')).toMatchObject({
+    expect(ACCOUNT_SUBROUTES.find((tab) => tab.id === 'changes')).toMatchObject({
       label: '활동 기록',
       path: '/account/changes',
       access: 'admin',
     })
+    expect(account.subtabs.find((tab) => tab.id === 'members')?.activeSubroutes).toContain('changes')
     expect(ROUTE_MANIFEST.find((entry) => entry.id === 'account-changes')).toMatchObject({
       workspace: 'account',
       subroute: 'changes',

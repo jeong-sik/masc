@@ -69,6 +69,108 @@ export const WORKSPACE_COPY = Object.freeze({
 
 export type WorkspaceCopyKey = keyof typeof WORKSPACE_COPY
 
+/**
+ * Dashboard L0 trunk & footer anchor labels (`ko` | `en`).
+ * Domain proper nouns (`Lanes`, `Work`, `Keepers`, `Knowledge`, `Pulse`,
+ * `Task`, `Goal`, `Board`, `Wiki`, `Add-on`, `Candle`, `Inbox`, `Slack`)
+ * follow `SPEC.md` §7.1.1 & §7.4.
+ */
+export const NAV_TRUNK_COPY = Object.freeze({
+  lanes: { ko: 'Lanes', en: 'Lanes' },
+  work: { ko: 'Work', en: 'Work' },
+  keepers: { ko: 'Keepers', en: 'Keepers' },
+  knowledge: { ko: 'Knowledge', en: 'Knowledge' },
+  observability: { ko: '관측', en: 'Observability' },
+  settings: { ko: '설정', en: 'Settings' },
+  account: { ko: '계정', en: 'Account' },
+} as const satisfies Record<string, BilingualCopy>)
+
+export const NAV_TRUNK_SHORT_COPY = Object.freeze({
+  lanes: { ko: 'Lanes', en: 'Lanes' },
+  work: { ko: 'Work', en: 'Work' },
+  keepers: { ko: '키퍼', en: 'Keepers' },
+  knowledge: { ko: '지식', en: 'Knowledge' },
+  observability: { ko: '관측', en: 'Obs' },
+  settings: { ko: '설정', en: 'Set' },
+  account: { ko: '계정', en: 'Acct' },
+} as const satisfies Record<string, BilingualCopy>)
+
+/** Grouped L1 TopBar subtab labels (`Observability` 10→4, `Account` 9→2). */
+export const NAV_SUBTAB_COPY = Object.freeze({
+  workflows: { ko: 'Workflows', en: 'Workflows' },
+  addons: { ko: 'Add-on', en: 'Add-ons' },
+  goals: { ko: 'Goal', en: 'Goals' },
+  tasks: { ko: 'Task', en: 'Tasks' },
+  schedules: { ko: '예약', en: 'Schedules' },
+  inbox: { ko: 'Inbox', en: 'Inbox' },
+  candle: { ko: 'Candle', en: 'Candle' },
+  board: { ko: 'Board', en: 'Board' },
+  wiki: { ko: 'Wiki', en: 'Wiki' },
+  artifacts: { ko: '산출물', en: 'Artifacts' },
+  memory: { ko: '기억', en: 'Memory' },
+  pulse: { ko: 'Pulse', en: 'Pulse' },
+  quotas: { ko: '사용량 · 한도', en: 'Usage & Quotas' },
+  'model-lanes': { ko: '런타임', en: 'Runtime' },
+  sandboxes: { ko: '인프라', en: 'Infra' },
+  'account-profile': { ko: '내 계정', en: 'My Account' },
+  'account-members': { ko: '접근 관리', en: 'Access Control' },
+} as const satisfies Record<string, BilingualCopy>)
+
+/** L2 `<SegmentedControl>` labels inside Observability & Account grouped tabs. */
+export const NAV_L2_SEGMENT_COPY = Object.freeze({
+  quotas: { ko: '한도 · 실행', en: 'Limits & Live' },
+  efficiency: { ko: '비용 · 캐시', en: 'Cost & Cache' },
+  'model-lanes': { ko: '모델 라우팅', en: 'Model Routing' },
+  tools: { ko: '도구 · 연동', en: 'Tools & Integrations' },
+  prompts: { ko: '프롬프트', en: 'Prompts' },
+  config: { ko: '설정 원문', en: 'Runtime Config' },
+  sandboxes: { ko: '샌드박스', en: 'Sandboxes' },
+  repos: { ko: '저장소', en: 'Repos' },
+  logs: { ko: '활동 로그', en: 'Activity Logs' },
+  profile: { ko: '프로필 · 화면', en: 'Profile & UI' },
+  pats: { ko: '액세스 토큰', en: 'Access Tokens' },
+  providers: { ko: '제공자 계정', en: 'Provider Accounts' },
+  slack: { ko: 'Slack', en: 'Slack' },
+  members: { ko: '구성원', en: 'Members' },
+  'permission-sets': { ko: '권한 묶음', en: 'Permission Sets' },
+  invites: { ko: '초대', en: 'Invites' },
+  allowlist: { ko: '허용 목록', en: 'Allowlist' },
+  changes: { ko: '활동 기록', en: 'Activity Log' },
+} as const satisfies Record<string, BilingualCopy>)
+
+/** Grouped Keeper Detail L1 tabs (7→5). */
+export const KEEPER_GROUP_COPY = Object.freeze({
+  chat: { ko: '대화', en: 'Chat' },
+  memory: { ko: '기억', en: 'Memory' },
+  workspace: { ko: '작업공간', en: 'Workspace' },
+  'portrait-candle': { ko: '초상화 · 캔들', en: 'Portrait & Candle' },
+  settings: { ko: '설정', en: 'Settings' },
+} as const satisfies Record<string, BilingualCopy>)
+
+export type KeeperGroupCopyKey = keyof typeof KEEPER_GROUP_COPY
+
+/** Keeper Detail L2 `<SegmentedControl>` labels under `작업공간` and `설정`. */
+export const KEEPER_SEGMENT_COPY = Object.freeze({
+  'work-sandbox': { ko: '작업 · 샌드박스', en: 'Work & Sandbox' },
+  files: { ko: '파일', en: 'Files' },
+  config: { ko: '런타임 설정', en: 'Runtime Config' },
+  prompt: { ko: '프롬프트', en: 'Prompt' },
+  connections: { ko: '외부 연결 · 시크릿', en: 'Connections & Secrets' },
+} as const satisfies Record<string, BilingualCopy>)
+
+export const NAV_ACCESS_COPY = Object.freeze({
+  adminOnly: { ko: '관리자 전용', en: 'Admin only' },
+  memberOnly: { ko: '멤버 전용', en: 'Member only' },
+  selectTab: { ko: '탭 선택', en: 'Select tab' },
+  subtabsSuffix: { ko: '하위 탭', en: 'subtabs' },
+  keeperDetailTabs: { ko: 'Keeper 상세 탭', en: 'Keeper detail tabs' },
+  keeperDetailView: { ko: 'Keeper 상세 보기', en: 'Keeper detail view' },
+  accountSection: { ko: '계정 섹션', en: 'Account section' },
+  observabilitySection: { ko: '관측 섹션', en: 'Observability section' },
+  keeperList: { ko: 'Keeper 목록', en: 'Keeper list' },
+  connectorTimeline: { ko: '커넥터 타임라인', en: 'Connector Timeline' },
+} as const satisfies Record<string, BilingualCopy>)
+
 export const SETTINGS_CATEGORY_COPY = Object.freeze({
   general: { ko: '일반 · 화면 · 관측', en: 'General, UI & Monitoring' },
   providers: { ko: '프로바이더 · 모델', en: 'Providers & Models' },

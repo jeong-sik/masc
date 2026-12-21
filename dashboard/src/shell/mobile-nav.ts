@@ -15,6 +15,7 @@ import {
 } from 'react'
 import { useFocusScope } from '../../design-system/headless-react/use-focus-scope'
 import { authSession, canAccessMemberWorkspace } from '../core/auth'
+import { currentUiLang, resolveCopy } from '../lib/copy'
 import { focusNavigationControl } from '../lib/keyboard'
 import {
   WORKSPACE_NAV_BY_ID,
@@ -46,6 +47,7 @@ const MOBILE_MORE_WORKSPACES: readonly WorkspaceId[] = ['observability', 'settin
 export function MobileNav(): ReactElement {
   const route = currentRoute.value
   const session = authSession.value
+  const lang = currentUiLang()
   const moreOpen = mobileMoreOpen.value
   const pending = inboxPendingCount.value
   const pendingUnchecked = canAccessMemberWorkspace(session) && inboxUncheckedSources.value.length > 0
@@ -125,7 +127,7 @@ export function MobileNav(): ReactElement {
                 }}
               >
                 <${ShellIcon} name=${id as ShellIconName} size=${16} />
-                <span>${def.label}</span>
+                <span>${def.labelCopy ? resolveCopy(def.labelCopy, lang) : def.label}</span>
                 ${locked && html`<${ShellIcon} name="lock" size=${12} />`}
               </button>
             `
@@ -178,7 +180,7 @@ export function MobileNav(): ReactElement {
             href=${`#${path}`}
             className=${`ap-mobile-tab ap-touch-target${active ? ' is-active' : ''}`}
             aria-current=${active ? 'page' : undefined}
-            aria-label=${badge !== null ? `${def.label} (${workBadgeLabel})` : undefined}
+            aria-label=${badge !== null ? `${def.labelCopy ? resolveCopy(def.labelCopy, lang) : def.label} (${workBadgeLabel})` : undefined}
             data-mobile-nav-id=${id}
             onClick=${(event: ReactMouseEvent) => {
               if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -188,7 +190,7 @@ export function MobileNav(): ReactElement {
             }}
           >
             <${ShellIcon} name=${id as ShellIconName} size=${18} />
-            <span>${def.shortLabel}</span>
+            <span>${def.shortLabelCopy ? resolveCopy(def.shortLabelCopy, lang) : def.shortLabel}</span>
             ${badge !== null && html`
               <span className="ap-mobile-count tnum" aria-hidden="true" title=${workBadgeLabel}>${badge}</span>
             `}

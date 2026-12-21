@@ -11,6 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import MULTI_CHANNEL_TOML, _kst_ts
 import test_radio_reserve
+from clock_model import Head
 from clock_state import world
 from models import SegmentKind, SegmentStatus, TrackSource
 from script_desk import Verdict
@@ -456,6 +457,19 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.now += 0.01
         self.assertIsNone(self.observe().world.occurrence)
 
+    def test_checking_for_a_notice_does_not_take_a_rotation_turn(self):
+        self.use(timed_minutes=[30])
+        self.now = _kst_ts(16, 30)
+        self.reel()
+        station = self.config.station
+        self.air._idle_since[self.member.id] = self.now
+        with patch("station_breaks.secrets.choice", wraps=secrets.choice) as draw:
+            self.assertIsNone(self.air._waiting_for_notice(self.member, self.now))
+            self.assertFalse(self.air.breaks.notice_order)
+            self.campaign()
+            self.assertFalse(self.air._notice_due(self.member, station, self.now))
+        draw.assert_not_called()
+
     def test_observing_recoverable_material_neither_repairs_the_cache_nor_draws_a_clip(self):
         self.use(timed_minutes=[30])
         self.now = _kst_ts(16, 30)
@@ -470,15 +484,19 @@ class TimedNotices(test_radio_reserve.ReserveStation):
             clips.append(StationClip(kind, kind, f"station-{digest}.mp3", duration, lead, Rotation(kind, minute=minute)))
         reel = self.air.breaks = StationBreaks(self.store.audio_dir, clips, masters=masters)
         before = set(self.store.audio_dir.iterdir())
+        key = self.air._programme_key(self.member, self.now)
+        queued = self.store.enqueue_segment(kind=SegmentKind.SPOT, speaker="station", now=self.now,
+                                            programme_key=key, duration=9, audio_file=clips[1].filename)
         with patch("station_breaks.secrets.choice", wraps=secrets.choice) as draw:
             observed = self.observe()
+        self.assertIs(observed.world.head, Head.READY)
         self.assertTrue(observed.world.occurrence.paid)
         self.assertEqual(observed.world.song, 50)
         self.assertEqual(set(self.store.audio_dir.iterdir()), before)
         self.assertEqual(reel.recent, {})
         draw.assert_not_called()
         # The playout path can still recover the master and start the booked spot.
-        key = self.air._programme_key(self.member, self.now)
+        self.store.finish_segment(queued["id"], SegmentStatus.CANCELLED, self.now)
         end = self.member.current_show(self.now, self.config.station.tz())[2]
         started = self.air._start_station_break(self.member, self.config.station, self.now, key, end)
         self.assertEqual(started["audio_file"], clips[1].filename)

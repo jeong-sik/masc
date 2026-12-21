@@ -475,17 +475,20 @@ class MusicReserve:
         window = self._opening(air, ch, now, booking=True)
         if not window or not window.question:
             return None
-        return self.due_spot(air, ch, now, remaining)
+        return air.breaks.choose_spot(ch.id, self._spots(air, ch, now, remaining))
 
     @staticmethod
-    def due_spot(air, ch, now, remaining):
+    def _spots(air, ch, now, remaining):
         st = air.config.station
-        spots = air.breaks.due_spots(
+        return air.breaks.due_spots(
             ch.id, remaining=remaining, now=now, tz=st.tz(), window=st.timed_window_seconds,
             last_slot=air.store.last_station_slot(ch.id),
             recent=air.store.recent_timed_starts(ch.id, now - st.timed_rest_seconds),
         )
-        return air.breaks.choose_spot(ch.id, spots)
+
+    def has_due_spot(self, air, ch, now, remaining, *, observe=False):
+        supply = air.breaks.can_supply if observe else air.breaks.available
+        return any(supply(c.filename) for c in self._spots(air, ch, now, remaining))
 
     @staticmethod
     def _fits(air, ch, now, duration, deadline):
@@ -503,7 +506,7 @@ class MusicReserve:
             recent_timed=air.store.recent_timed_starts(ch.id, now - st.timed_rest_seconds),
         )
 
-    def expired(self, air, ch, seg, now):
+    def expired(self, air, ch, seg, now, *, observe=False):
         # The intro and the music can be separated by a late tick or a reboot.
         # Persist the original cutoff with the intro. Never start a partial song.
         row = air.store.db.execute("""
@@ -519,7 +522,7 @@ class MusicReserve:
             st = air.config.station
             timed = air.breaks.next_timed_at(ch.id, now, st.tz(), st.timed_window_seconds)
             if (timed is not None and now + seg["duration"] + AIR_TICK_SECONDS > timed
-                    or self.due_spot(air, ch, now, row[0] - now)):
+                    or self.has_due_spot(air, ch, now, row[0] - now, observe=observe)):
                 return True
         return (not self._fits(air, ch, now, seg["duration"], row[0])
                 or seg["track_id"] in self._station_tracks(air)

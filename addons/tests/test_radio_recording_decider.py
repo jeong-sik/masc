@@ -1,0 +1,194 @@
+"""Tests for RecordingDecider stdio protocol and wire contract."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
+
+from recording_decider import (
+    RecordingDecider,
+    decode_plan_response,
+    decode_select_response,
+    names_line,
+    same_names,
+)
+
+EXPECTED_NAMES_LINE = (
+    '{"names":{"op":["plan","select"],'
+    '"reference":["source","artist","title","channel","duration_s","isrc"],'
+    '"candidate":["id","artist","title","duration_s","isrc","playable"],'
+    '"source":["apple_music","spotify","youtube","soundcloud","local","vault"],'
+    '"edition":["live","unplugged","cover","karaoke","remix","acoustic","instrumental","tempo_shifted"],'
+    '"tier":["tier_isrc","tier_1","tier_swapped","tier_2"],'
+    '"artist_evidence":["primary_artist","cross_script_channel_alias","swapped_youtube_credit"],'
+    '"title_evidence":["isrc_verified","exact_normalized","core_title","bilingual_inner",'
+    '"extended_tail_exact","extended_tail_edition_core"],'
+    '"rejection":["derivative_only_reference","unmeasured_reference_duration","excluded_candidate",'
+    '"not_playable","unmeasured_candidate_duration","isrc_mismatch","duration_exceeded",'
+    '"edition_incompatible","artist_mismatch","title_mismatch"]}}'
+)
+
+REF = {
+    "source": "youtube",
+    "artist": "IU",
+    "title": "Palette",
+    "channel": "IU - Topic",
+    "duration_s": 217,
+    "isrc": None,
+}
+
+CAND = {
+    "id": "1440857781",
+    "artist": "IU",
+    "title": "Palette",
+    "duration_s": 217,
+    "isrc": "KRA381700001",
+    "playable": True,
+}
+
+
+class RecordingContractTests(unittest.TestCase):
+    def test_names_line_exact_byte_for_byte(self):
+        self.assertEqual(names_line(), EXPECTED_NAMES_LINE)
+        self.assertTrue(same_names(EXPECTED_NAMES_LINE))
+        self.assertFalse(same_names(EXPECTED_NAMES_LINE.replace('"vault"', '"other"')))
+        self.assertFalse(same_names("not json"))
+
+    def test_decode_responses_strictly(self):
+        plan = decode_plan_response(json.dumps({
+            "plan": {
+                "effective_artist": "IU",
+                "effective_title": "Palette",
+                "channel_alias": None,
+                "swapped_credit": None,
+                "queries": ["IU Palette"],
+                "us_bridge_query": "IU Palette",
+            }
+        }))
+        self.assertIsNotNone(plan)
+        self.assertEqual(plan["plan"]["queries"], ["IU Palette"])
+        self.assertEqual(
+            decode_plan_response('{"rejected":"derivative_only_reference"}'),
+            {"rejected": "derivative_only_reference"},
+        )
+        self.assertIsNone(decode_plan_response('{"rejected":"unknown_reason"}'))
+        self.assertIsNone(decode_plan_response('{"plan":{"effective_artist":"IU"}}'))
+
+        match_obj = {
+            "id": "1440857781",
+            "tier": "tier_1",
+            "rank": 0,
+            "duration_delta_s": 0,
+            "artist_evidence": "primary_artist",
+            "title_evidence": "exact_normalized",
+            "isrc": "KRA381700001",
+        }
+        sel = decode_select_response(json.dumps({
+            "winner": match_obj,
+            "evaluations": [{"id": "1440857781", "accepted": match_obj}],
+        }))
+        self.assertEqual(sel["winner"]["id"], "1440857781")
+        self.assertIsNone(decode_select_response(json.dumps({
+            "winner": {**match_obj, "tier": "tier_9"},
+            "evaluations": [],
+        })))
+
+
+class RecordingDeciderProcessTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+
+    def program(self, body: str) -> str:
+        path = self.dir / f"rec-{len(list(self.dir.iterdir()))}"
+        path.write_text(f"#!{sys.executable}\nimport json, sys\nNAMES = {EXPECTED_NAMES_LINE!r}\n{body}\n")
+        path.chmod(0o700)
+        return str(path)
+
+    async def test_plan_select_roundtrip_and_close(self):
+        script = self.program("""
+print(NAMES, flush=True)
+for raw in sys.stdin:
+    req = json.loads(raw)
+    if req["op"] == "plan":
+        print(json.dumps({"plan": {
+            "effective_artist": req["reference"]["artist"],
+            "effective_title": req["reference"]["title"],
+            "channel_alias": None,
+            "swapped_credit": None,
+            "queries": [req["reference"]["artist"] + " " + req["reference"]["title"]],
+            "us_bridge_query": req["reference"]["artist"] + " " + req["reference"]["title"],
+        }}), flush=True)
+    elif req["op"] == "select":
+        c = req["candidates"][0]
+        m = {
+            "id": c["id"], "tier": "tier_1", "rank": 0, "duration_delta_s": 0,
+            "artist_evidence": "primary_artist", "title_evidence": "exact_normalized", "isrc": c["isrc"],
+        }
+        print(json.dumps({"winner": m, "evaluations": [{"id": c["id"], "accepted": m}]}), flush=True)
+""")
+        decider = RecordingDecider(script)
+        self.addAsyncCleanup(decider.close)
+        plan = await decider.plan(REF)
+        self.assertEqual(plan["plan"]["queries"], ["IU Palette"])
+        sel = await decider.select(REF, [CAND], excluded_ids=[], preferred_isrc=None)
+        self.assertEqual(sel["winner"]["id"], "1440857781")
+        await decider.close()
+        self.assertIsNone(await decider.plan(REF))
+
+    async def test_missing_binary_refuses_permanently_without_retry(self):
+        decider = RecordingDecider(str(self.dir / "does-not-exist"))
+        self.addAsyncCleanup(decider.close)
+        self.assertIsNone(await decider.plan(REF))
+        self.assertEqual(decider.refused, "not_runnable")
+        self.assertIsNone(await decider.plan(REF))
+
+    async def test_mismatched_greeting_refuses_permanently(self):
+        script = self.program('print(NAMES.replace("vault", "other"), flush=True)\n')
+        decider = RecordingDecider(script)
+        self.addAsyncCleanup(decider.close)
+        self.assertIsNone(await decider.plan(REF))
+        self.assertEqual(decider.refused, "other_names")
+
+    async def test_malformed_response_and_crash_recover_cleanly(self):
+        marker = self.dir / "crashed"
+        script = self.program(f"""
+import pathlib
+print(NAMES, flush=True)
+marker = pathlib.Path({str(marker)!r})
+for raw in sys.stdin:
+    if not marker.exists():
+        marker.write_text("1")
+        print("{{bad json", flush=True)
+        sys.exit(1)
+    print(json.dumps({{"rejected": "derivative_only_reference"}}), flush=True)
+""")
+        decider = RecordingDecider(script)
+        self.addAsyncCleanup(decider.close)
+        self.assertIsNone(await decider.plan(REF))
+        # Second call hits EOF from the exited child and triggers replacement; third succeeds.
+        self.assertIsNone(await decider.plan(REF))
+        recovered = await decider.plan(REF)
+        self.assertEqual(recovered, {"rejected": "derivative_only_reference"})
+
+    async def test_invalid_utf8_reply_fails_closed(self):
+        script = self.program("""
+print(NAMES, flush=True)
+for _raw in sys.stdin:
+    sys.stdout.buffer.write(b'{"rejected":"\\xff"}\\n')
+    sys.stdout.buffer.flush()
+""")
+        decider = RecordingDecider(script)
+        self.addAsyncCleanup(decider.close)
+        self.assertIsNone(await decider.plan(REF))
+
+
+if __name__ == "__main__":
+    unittest.main()

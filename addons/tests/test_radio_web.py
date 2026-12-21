@@ -2795,6 +2795,90 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(last["next_before_id"])
         self.assertEqual((await self.client.get("/scripts?before_id=b")).status, 400)
 
+    async def test_station_reports_country_and_on_air_apple_song_validation(self):
+        r_st = await self.client.get("/station?ch=main")
+        self.assertEqual(r_st.status, 200)
+        st_data = await r_st.json()
+        self.assertEqual(st_data["station"]["country"], "KR")
+
+        # Missing/invalid segment, storefront, or exclude -> 400
+        for query in (
+            "/on-air/apple-song?ch=main",
+            f"/on-air/apple-song?ch=main&segment={'x' * 129}",
+            "/on-air/apple-song?ch=main&segment=seg-1&storefront=USA",
+            "/on-air/apple-song?ch=main&segment=seg-1&exclude=not-an-id",
+            "/on-air/apple-song?ch=unknown&segment=seg-1",
+        ):
+            with self.subTest(query=query):
+                resp = await self.client.get(query)
+                self.assertEqual(resp.status, 400)
+
+        # Inactive segment returns active: False with zero upstream resolver calls
+        with patch.object(self.search, "resolve_apple_song_for_storefront_async") as mock_resolve:
+            resp = await self.client.get("/on-air/apple-song?ch=main&segment=stale-seg&storefront=kr")
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(
+                await resp.json(),
+                {"apple_song": None, "seconds": None, "storefront": "kr", "active": False},
+            )
+            mock_resolve.assert_not_called()
+
+    async def test_on_air_apple_song_returns_linked_or_resolved_and_rate_limits(self):
+        self.store.upsert_track(
+            track_id="apple:1440857781",
+            source=TrackSource.APPLE_MUSIC,
+            artist="Ryuichi Sakamoto",
+            title="Merry Christmas Mr. Lawrence",
+            seconds=240,
+            isrc="JPB108300001",
+        )
+        self.store.link_recordings(
+            "isrc:JPB108300001",
+            [self.track["id"], "apple:1440857781"],
+            isrc="JPB108300001",
+        )
+        seg = self.store.enqueue_segment(
+            channel="main", kind=SegmentKind.TRACK, track_id=self.track["id"], duration=240.0, now=self.now,
+        )
+        self.store.set_mode(PlaybackMode.LIVE)
+        await self.air.tick(self.now)
+
+        # Same storefront as station returns linked Apple Music recording immediately without upstream lookup
+        with patch.object(self.search, "resolve_apple_song_for_storefront_async") as mock_resolve:
+            r_linked = await self.client.get(f"/on-air/apple-song?ch=main&segment={seg['id']}&storefront=KR")
+            self.assertEqual(r_linked.status, 200)
+            self.assertEqual(
+                await r_linked.json(),
+                {"apple_song": "1440857781", "seconds": 240, "storefront": "kr", "active": True},
+            )
+            mock_resolve.assert_not_called()
+
+        # Different storefront or excluded ID invokes resolver with isrc_hint
+        async def fake_resolve(_track, *, country, isrc_hint=None, exclude_song_id=None):
+            self.assertEqual(country, "JP")
+            self.assertEqual(isrc_hint, "JPB108300001")
+            self.assertEqual(exclude_song_id, "1440857781")
+            return {"apple_song": "99887766", "seconds": 241, "storefront": "jp"}
+
+        with patch.object(self.search, "resolve_apple_song_for_storefront_async", side_effect=fake_resolve):
+            r_res = await self.client.get(
+                f"/on-air/apple-song?ch=main&segment={seg['id']}&storefront=jp&exclude=1440857781"
+            )
+            self.assertEqual(r_res.status, 200)
+            self.assertEqual(
+                await r_res.json(),
+                {"apple_song": "99887766", "seconds": 241, "storefront": "jp", "active": True},
+            )
+
+        # Rate limit (30/min per IP)
+        seen_429 = False
+        for _ in range(35):
+            r_lim = await self.client.get("/on-air/apple-song?ch=main&segment=stale")
+            if r_lim.status == 429:
+                seen_429 = True
+                break
+        self.assertTrue(seen_429)
+
 
 class RadioScriptHistoryStoreTests(unittest.TestCase):
     def setUp(self):

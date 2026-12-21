@@ -1446,6 +1446,267 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(alts[0]["isrc"], ISRC)
                 self.assertEqual(alts[0]["apple_song"], APPLE_ID)
 
+    async def test_storefront_apple_song_cache_coalescing_exclude_and_us_bridge(self):
+        track = self.store.upsert_track(
+            track_id="SFBRIDGE001", source=TrackSource.YOUTUBE,
+            artist="Henry Mancini", title='Henry Mancini "Moon River" (Official Visualizer)',
+            seconds=164, channel="Henry Mancini Official",
+        )
+        # Ensure we test Python fallback path deterministically even if binary exists on PATH
+        search = TrackSearcher(
+            self.store,
+            yt_dlp="yt-dlp",
+            allow_youtube=True,
+            allow_live_network=True,
+            apple_token_file=self.apple_file,
+            apple_origin="https://radio.example.org",
+            recording_decider=None,
+        )
+        search._recording_decider = None
+
+        calls: list[str] = []
+
+        def fake_apple_get(url):
+            calls.append(url)
+            if "/v1/catalog/kr/search" in url:
+                return {"results": {"songs": {"data": []}}}
+            if "/v1/catalog/us/search" in url:
+                return {"results": {"songs": {"data": [{
+                    "id": "999000111",
+                    "attributes": {
+                        "artistName": "Henry Mancini",
+                        "name": "Moon River",
+                        "durationInMillis": 163000,
+                        "isrc": "USRC18904293",
+                    },
+                }]}}}
+            if "/v1/catalog/kr/songs?filter%5Bisrc%5D=USRC18904293" in url:
+                return {"data": [{
+                    "id": "306677750",
+                    "attributes": {
+                        "artistName": "헨리 맨시니",
+                        "name": "Moon River",
+                        "durationInMillis": 163000,
+                        "isrc": "USRC18904293",
+                    },
+                }]}
+            return {"data": []}
+
+        # Storefront-aware Apple URL generated when item lacks attributes.url
+        parsed_kr = TrackSearcher._parse_apple_song_item({
+            "id": "306677750",
+            "attributes": {"artistName": "헨리 맨시니", "name": "Moon River", "durationInMillis": 163000},
+        }, "kr")
+        self.assertEqual(parsed_kr["url"], "https://music.apple.com/kr/song/306677750")
+
+        with patch.object(search, "_apple_get_json_sync", side_effect=fake_apple_get):
+            # Single-flight coalescing: two concurrent calls trigger one upstream wave
+            r1, r2 = await asyncio.gather(
+                search.resolve_apple_song_for_storefront_async(track, country="KR"),
+                search.resolve_apple_song_for_storefront_async(track, country="KR"),
+            )
+            self.assertEqual(r1, {"apple_song": "306677750", "seconds": 163, "storefront": "kr"})
+            self.assertEqual(r2, r1)
+            first_count = len(calls)
+            self.assertGreater(first_count, 0)
+
+            # Cached hit triggers zero extra calls
+            r3 = await search.resolve_apple_song_for_storefront_async(track, country="KR")
+            self.assertEqual(r3, r1)
+            self.assertEqual(len(calls), first_count)
+
+            # Excluding the only KR ID yields None (separate cache key, no SQLite mutation)
+            r_excl = await search.resolve_apple_song_for_storefront_async(
+                track, country="KR", exclude_song_id="306677750"
+            )
+            self.assertIsNone(r_excl)
+            self.assertIsNone(self.store.get_track("apple:306677750"))
+
+        # _verify_apple_lookup_sync uses storefront returned by iTunes lookup
+        def fake_itunes_get(url, timeout=6.0):
+            return {
+                "results": [{
+                    "wrapperType": "track",
+                    "trackId": "1440857781",
+                    "artistName": "Artist",
+                    "trackName": "Song",
+                    "trackTimeMillis": 200000,
+                }]
+            }
+
+        with (
+            patch.object(search, "has_apple_credentials", return_value=False),
+            patch("search._http_get_json_sync", side_effect=fake_itunes_get),
+        ):
+            jp = search._verify_apple_lookup_sync("1440857781", "JP")
+            self.assertEqual(jp["url"], "https://music.apple.com/jp/song/1440857781")
+
+    async def test_storefront_apple_song_uses_recording_decider_when_available(self):
+        track = self.store.upsert_track(
+            track_id="DECIDER0001", source=TrackSource.YOUTUBE,
+            artist="IU", title="Palette", seconds=217, channel="IU - Topic",
+        )
+
+        class FakeDecider:
+            def __init__(self):
+                self.plan_calls = 0
+                self.select_calls = 0
+                self.closed = False
+
+            async def plan(self, _ref):
+                self.plan_calls += 1
+                return {"plan": {
+                    "effective_artist": "IU",
+                    "effective_title": "Palette",
+                    "channel_alias": None,
+                    "swapped_credit": None,
+                    "queries": ["IU Palette"],
+                    "us_bridge_query": None,
+                }}
+
+            async def select(self, _ref, candidates, *, excluded_ids=(), preferred_isrc=None):
+                self.select_calls += 1
+                assert "111" not in [c["id"] for c in candidates]
+                assert list(excluded_ids) == ["111"]
+                m = {
+                    "id": "222", "tier": "tier_1", "rank": 0, "duration_delta_s": 0,
+                    "artist_evidence": "primary_artist", "title_evidence": "exact_normalized", "isrc": None,
+                }
+                return {"winner": m, "evaluations": [{"id": "222", "accepted": m}]}
+
+            async def close(self):
+                self.closed = True
+
+        decider = FakeDecider()
+        search = TrackSearcher(
+            self.store,
+            allow_youtube=False,
+            allow_live_network=True,
+            apple_token_file=self.apple_file,
+            apple_origin="https://radio.example.org",
+            recording_decider=decider,
+        )
+        rows = [
+            {"apple_song": "111", "artist": "IU", "title": "Palette", "seconds": 217, "isrc": None, "duration_measured": True},
+            {"apple_song": "222", "artist": "IU", "title": "Palette", "seconds": 217, "isrc": None, "duration_measured": True},
+        ]
+        with patch.object(search, "_search_apple_catalog_sync", return_value=rows):
+            res = await search.resolve_apple_song_for_storefront_async(track, country="KR", exclude_song_id="111")
+        self.assertEqual(res, {"apple_song": "222", "seconds": 217, "storefront": "kr"})
+        self.assertEqual(decider.plan_calls, 1)
+        self.assertEqual(decider.select_calls, 1)
+        await search.cancel_background_tasks()
+        self.assertTrue(decider.closed)
+
+    async def test_storefront_apple_song_unmeasured_and_isrc_error_not_cached(self):
+        search = TrackSearcher(
+            self.store,
+            allow_youtube=False,
+            allow_live_network=True,
+            apple_token_file=self.apple_file,
+            apple_origin="https://radio.example.org",
+            recording_decider=None,
+        )
+        search._recording_decider = None
+
+        # P2-2: Unmeasured track with placeholder duration must NOT match via Step 1 ISRC.
+        unmeasured = self.store.upsert_track(
+            track_id="spotify:track:1111111111111111111111", source=TrackSource.SPOTIFY,
+            artist="Artist", title="Song", seconds=210, isrc="KRA382400099",
+        )
+        search._unmeasured_ids.add(unmeasured["id"])
+        with patch.object(search, "_lookup_apple_by_isrc_checked_sync") as mock_isrc:
+            self.assertIsNone(await search.resolve_apple_song_for_storefront_async(unmeasured, country="KR"))
+            mock_isrc.assert_not_called()
+
+        # P2-1 (Step 1): transient HTTP/network error in ISRC lookup must NOT cache negative miss.
+        err_track = self.store.upsert_track(
+            track_id="spotify:track:2222222222222222222222", source=TrackSource.SPOTIFY,
+            artist="Artist", title="TransientSong", seconds=200, isrc="KRA382400088",
+        )
+        isrc_calls = 0
+
+        def fake_isrc_then_ok(_isrc, _cc, *, exact_storefront=False):
+            nonlocal isrc_calls
+            isrc_calls += 1
+            if isrc_calls == 1:
+                return None
+            return [{"apple_song": "556677", "seconds": 200, "isrc": "KRA382400088", "duration_measured": True}]
+
+        with (
+            patch.object(search, "_lookup_apple_by_isrc_checked_sync", side_effect=fake_isrc_then_ok),
+            patch.object(search, "_search_apple_catalog_sync", return_value=[]),
+        ):
+            self.assertIsNone(await search.resolve_apple_song_for_storefront_async(err_track, country="KR"))
+            hit = await search.resolve_apple_song_for_storefront_async(err_track, country="KR")
+            self.assertEqual(hit, {"apple_song": "556677", "seconds": 200, "storefront": "kr"})
+            self.assertEqual(isrc_calls, 2)
+
+        # P2-1 (Step 3): transient error on US->KR ISRC bridge must NOT cache negative miss.
+        bridge_track = self.store.upsert_track(
+            track_id="BRGERR00001", source=TrackSource.YOUTUBE,
+            artist="BridgeErr", title="Song", seconds=180, channel="BridgeErr Official",
+        )
+        bridge_calls = 0
+
+        def fake_bridge_isrc(_isrc, _cc, *, exact_storefront=False):
+            nonlocal bridge_calls
+            bridge_calls += 1
+            if bridge_calls == 1:
+                return None
+            return [{"apple_song": "889900", "seconds": 180, "isrc": "USBRG0000001", "duration_measured": True}]
+
+        def fake_search_bridge(_q, _lim, cc, *, exact_storefront=False):
+            if cc.upper() == "US":
+                return [{"apple_song": "999000", "artist": "BridgeErr", "title": "Song", "seconds": 180, "isrc": "USBRG0000001", "duration_measured": True}]
+            return []
+
+        with (
+            patch.object(search, "_search_apple_catalog_sync", side_effect=fake_search_bridge),
+            patch.object(search, "_lookup_apple_by_isrc_checked_sync", side_effect=fake_bridge_isrc),
+        ):
+            self.assertIsNone(await search.resolve_apple_song_for_storefront_async(bridge_track, country="KR"))
+            hit2 = await search.resolve_apple_song_for_storefront_async(bridge_track, country="KR")
+            self.assertEqual(hit2, {"apple_song": "889900", "seconds": 180, "storefront": "kr"})
+            self.assertEqual(bridge_calls, 2)
+
+    async def test_storefront_apple_song_falls_through_on_decider_select_none(self):
+        track = self.store.upsert_track(
+            track_id="FALLTHRU001", source=TrackSource.YOUTUBE,
+            artist="IU", title="Palette", seconds=217, channel="IU - Topic",
+        )
+
+        class DropSelectDecider:
+            async def plan(self, _ref):
+                return {"plan": {
+                    "effective_artist": "IU",
+                    "effective_title": "Palette",
+                    "channel_alias": None,
+                    "swapped_credit": None,
+                    "queries": ["IU Palette", "IU Palette Fallback"],
+                    "us_bridge_query": None,
+                }}
+
+            async def select(self, _ref, _cands, **_kw):
+                return None
+
+            async def close(self):
+                pass
+
+        search = TrackSearcher(
+            self.store,
+            allow_youtube=False,
+            allow_live_network=True,
+            apple_token_file=self.apple_file,
+            apple_origin="https://radio.example.org",
+            recording_decider=DropSelectDecider(),
+        )
+        rows = [{"apple_song": "222", "artist": "IU", "title": "Palette", "seconds": 217, "isrc": None, "duration_measured": True}]
+        with patch.object(search, "_search_apple_catalog_sync", return_value=rows) as mock_search:
+            res = await search.resolve_apple_song_for_storefront_async(track, country="KR")
+        self.assertEqual(res, {"apple_song": "222", "seconds": 217, "storefront": "kr"})
+        self.assertEqual(mock_search.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

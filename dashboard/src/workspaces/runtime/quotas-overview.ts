@@ -380,6 +380,76 @@ function ObservedTag(props: { readonly observed: RowObservation; readonly nowUni
   return html`<span style=${{ whiteSpace: 'nowrap' }} title=${title}>${`· ${text}`}</span>`
 }
 
+const RAW_WINDOW_LABELS: Readonly<Record<string, string>> = {
+  seven_day_overage_included: '7일 추가 한도',
+  five_hour_overage_included: '5시간 추가 한도',
+  monthly: '월간',
+  weekly: '주간',
+  daily: '일간',
+  'free model requests, daily': '무료 모델 일간 요청',
+  '1 x unit 5': '단위 한도 (1×5)',
+}
+
+function humanWindowDisplayLabel(rawLabel: string): string {
+  const direct = RAW_WINDOW_LABELS[rawLabel]
+  if (direct !== undefined) return direct
+  const parenIdx = rawLabel.indexOf(' (')
+  if (parenIdx > 0 && rawLabel.endsWith(')')) {
+    const mapped = RAW_WINDOW_LABELS[rawLabel.slice(0, parenIdx)]
+    if (mapped !== undefined) return `${mapped}${rawLabel.slice(parenIdx)}`
+  }
+  return rawLabel
+}
+
+const PLAN_PROVIDER_PREFIXES: Readonly<Record<string, string>> = {
+  claude_max: 'max',
+  claude_team: 'team',
+  claude_pro: 'pro',
+  claude_enterprise: 'enterprise',
+  chatgpt_plus: 'plus',
+  chatgpt_pro: 'pro',
+  chatgpt_team: 'team',
+}
+
+function normalizePlanPart(part: string): string {
+  const direct = PLAN_PROVIDER_PREFIXES[part]
+  if (direct !== undefined) return direct
+  const hashIdx = part.indexOf(' #')
+  if (hashIdx > 0) {
+    const mapped = PLAN_PROVIDER_PREFIXES[part.slice(0, hashIdx)]
+    if (mapped !== undefined) return `${mapped}${part.slice(hashIdx)}`
+  }
+  return part
+}
+
+function splitAccountDisplayLabel(rawLabel: string): {
+  readonly primary: string
+  readonly planSuffix: string | null
+} {
+  const sep = rawLabel.indexOf(' · ')
+  if (sep <= 0) return { primary: rawLabel, planSuffix: null }
+  const primary = rawLabel.slice(0, sep)
+  const suffix = rawLabel.slice(sep + 3)
+  const parts = suffix.split(' · ')
+  if (primary.includes('@') || parts.some((part) => part in PLAN_PROVIDER_PREFIXES)) {
+    return { primary, planSuffix: parts.map(normalizePlanPart).join(' · ') }
+  }
+  return { primary: rawLabel, planSuffix: null }
+}
+
+function rowCurrentObservation(
+  summaryObserved: RowObservation | null,
+  chips: readonly AccountWindowChip[],
+): RowObservation | null {
+  if (summaryObserved !== null) return summaryObserved
+  const currentChips = chips.filter((chip) => chip.kind !== 'reset_elapsed')
+  if (currentChips.length === 0) return null
+  return {
+    at: Math.min(...currentChips.map((chip) => chip.observedAt)),
+    lastBeforeReset: false,
+  }
+}
+
 function windowAllowance(chip: Extract<AccountWindowChip, { kind: 'gating_pct' }>): string {
   const remaining = formatRemainingPct(chip.remainingPct)
   return chip.blockedByGroup ? `${remaining} (그룹 대기)` : remaining
@@ -389,8 +459,14 @@ function WindowChipView(props: {
   readonly chip: AccountWindowChip
   readonly accountUsable: boolean
   readonly nowUnix: number
+  readonly rowObservedClock?: string | null
 }) {
   const { chip, accountUsable, nowUnix } = props
+  const displayLabel = humanWindowDisplayLabel(chip.label)
+  const titleLabel = displayLabel !== chip.label ? `${displayLabel} (${chip.label})` : chip.label
+  const obs: RowObservation = { at: chip.observedAt, lastBeforeReset: chip.kind === 'reset_elapsed' }
+  const obsText = observationText(obs, nowUnix)
+  const showInlineObserved = obs.lastBeforeReset || props.rowObservedClock == null || obsText.text !== props.rowObservedClock
   switch (chip.kind) {
     case 'gating_pct': {
       const pctText = windowAllowance(chip)
@@ -400,22 +476,23 @@ function WindowChipView(props: {
       const reason = chip.blockedByGroup
         ? ' · 같은 모델 그룹의 다른 한도 소진'
         : dimmed ? ' · 계정 대기 중' : ''
-      const fullTitle = `${chip.label} ${formatRemainingPct(chip.remainingPct)} 남음${chip.resetsAt !== null ? ` (${formatLocalReleaseTime(chip.resetsAt, nowUnix) ?? resetText(chip.resetsAt, nowUnix)})` : ''}${reason}`
+      const fullTitle = `${titleLabel} ${formatRemainingPct(chip.remainingPct)} 남음${chip.resetsAt !== null ? ` (${formatLocalReleaseTime(chip.resetsAt, nowUnix) ?? resetText(chip.resetsAt, nowUnix)})` : ''}${reason} · ${obsText.title}`
       return html`
         <span className=${`qo-wchip ${dimmed ? 'qo-wchip-dim' : ''} ${chip.spent ? 'qo-wchip-spent' : ''}`} title=${fullTitle}>
-          <span className="qo-limit-window" title=${chip.label}>${chip.label}</span>
+          <span className="qo-limit-window" title=${chip.label}>${displayLabel}</span>
           <span className="qo-mini-meter" aria-hidden="true">
             <span className=${`qo-meter-fill ${tone}`} style=${{ width: `${chip.remainingPct}%` }}></span>
           </span>
-          <span className="mono tnum"><span style=${{ whiteSpace: 'nowrap' }}>${pctText}${resetHint}</span>${' '}<${ObservedTag} observed=${{ at: chip.observedAt, lastBeforeReset: false }} nowUnix=${nowUnix} /></span>
+          <span className="mono tnum"><span style=${{ whiteSpace: 'nowrap' }}>${pctText}${resetHint}</span>${showInlineObserved && html`${' '}<${ObservedTag} observed=${obs} nowUnix=${nowUnix} />`}</span>
         </span>
       `
     }
     case 'reset_elapsed':
       return html`
-        <span className="qo-wchip qo-wchip-dim" title=${`${chip.label} · ${chip.text}`}>
-          <span className="qo-limit-window" title=${chip.label}>${chip.label}</span>
-          <span>${chip.text}${' '}<${ObservedTag} observed=${{ at: chip.observedAt, lastBeforeReset: true }} nowUnix=${nowUnix} /></span>
+        <span className="qo-wchip qo-wchip-dim" title=${`${titleLabel} · ${chip.text} · ${obsText.title}`}>
+          <span className="qo-limit-window" title=${chip.label}>${displayLabel}</span>
+          <span className="qo-wsep" aria-hidden="true">·</span>
+          <span>${chip.text}${' '}<${ObservedTag} observed=${obs} nowUnix=${nowUnix} /></span>
         </span>
       `
     case 'credit_or_note': {
@@ -429,14 +506,16 @@ function WindowChipView(props: {
         : meter === undefined || waiting ? 'qo-wchip-dim' : spent ? 'qo-wchip-spent' : ''
       const reason = waiting ? ' · 계정 대기 중' : ''
       return html`
-        <span className=${`qo-wchip ${look}`} title=${`${chip.label} · ${chip.text}${reason}`}>
-          <span className="qo-limit-window" title=${chip.label}>${chip.label}</span>
-          ${meter && html`
-            <span className="qo-mini-meter" aria-hidden="true">
-              <span className=${`qo-meter-fill ${waiting ? 'qo-meter-idle' : meterToneClass(meter.remainingPct, !spent)}`} style=${{ width: `${meter.remainingPct}%` }}></span>
-            </span>
-          `}
-          <span className=${chip.isCredit || meter ? 'mono tnum' : ''}>${chip.text}${resetHint}${' '}<${ObservedTag} observed=${{ at: chip.observedAt, lastBeforeReset: false }} nowUnix=${nowUnix} /></span>
+        <span className=${`qo-wchip ${look}`} title=${`${titleLabel} · ${chip.text}${reason} · ${obsText.title}`}>
+          <span className="qo-limit-window" title=${chip.label}>${displayLabel}</span>
+          ${meter
+            ? html`
+                <span className="qo-mini-meter" aria-hidden="true">
+                  <span className=${`qo-meter-fill ${waiting ? 'qo-meter-idle' : meterToneClass(meter.remainingPct, !spent)}`} style=${{ width: `${meter.remainingPct}%` }}></span>
+                </span>
+              `
+            : html`<span className="qo-wsep" aria-hidden="true">·</span>`}
+          <span className=${chip.isCredit || meter ? 'mono tnum' : ''}>${chip.text}${resetHint}${showInlineObserved && html`${' '}<${ObservedTag} observed=${obs} nowUnix=${nowUnix} />`}</span>
         </span>
       `
     }
@@ -468,6 +547,21 @@ function SingleAccountPoolRow(props: {
       : acc.status === 'reset_ready'
         ? (acc.windows.length > 1 ? acc.windows : [])
         : acc.windows.filter((w) => w.kind === 'gating_pct' || isMeteredChip(w))
+  const rowObs = rowCurrentObservation(acc.summaryObserved, extraWindows)
+  const rowObsText = rowObs !== null ? observationText(rowObs, nowUnix) : null
+  const rowObservedClock = rowObs !== null && !rowObs.lastBeforeReset && rowObsText !== null ? rowObsText.text : null
+  const hasInlineNoteSummary = acc.windows.some(
+    (w) => !isMeteredChip(w) && (w.kind === 'credit_or_note' || w.kind === 'reset_elapsed'),
+  )
+  const replaceNoteOnlyFallback =
+    acc.status === 'note_only' && acc.effectiveRemainingPct === null && !hasInlineNoteSummary
+  const meteredExtraCount = replaceNoteOnlyFallback ? extraWindows.filter(isMeteredChip).length : 0
+  const textSummary = replaceNoteOnlyFallback
+    ? meteredExtraCount > 0
+      ? `차단 여부 미확인 · ${meteredExtraCount}개 창`
+      : '한도 수치 미보고'
+    : pool.primarySummary
+  const isCreditText = !replaceNoteOnlyFallback && (acc.status === 'credit' || acc.windows.some((w) => w.kind === 'credit_or_note' && w.isCredit))
 
   return html`
     <div
@@ -497,7 +591,7 @@ function SingleAccountPoolRow(props: {
           ${acc.effectiveRemainingPct !== null
             ? html`
                 ${acc.bottleneckLabel !== null && html`
-                  <span className="qo-limit-window" title=${acc.bottleneckLabel}>${acc.bottleneckLabel}</span>
+                  <span className="qo-limit-window" title=${acc.bottleneckLabel}>${humanWindowDisplayLabel(acc.bottleneckLabel)}</span>
                 `}
                 <span className="qo-meter" aria-hidden="true">
                   <span
@@ -508,7 +602,7 @@ function SingleAccountPoolRow(props: {
                 <span className="qo-limit-left mono tnum">${formatRemainingPct(acc.effectiveRemainingPct)} 남음</span>
               `
             : html`
-                <span className=${`qo-provider-text ${acc.status === 'credit' || acc.windows.some((w) => w.kind === 'credit_or_note' && w.isCredit) ? 'mono tnum' : ''}`}>${pool.primarySummary}</span>
+                <span className=${`qo-provider-text ${replaceNoteOnlyFallback ? 'qo-provider-text-muted' : ''} ${isCreditText ? 'mono tnum' : ''}`}>${textSummary}</span>
               `}
         </div>
 
@@ -517,9 +611,9 @@ function SingleAccountPoolRow(props: {
           title=${formatLocalReleaseTime(pool.timingResetAt, nowUnix) ?? ''}
         >
           ${pool.timingLabel}
-          ${acc.summaryObserved !== null && html`
-            <span style=${{ display: 'block' }} title=${observationText(acc.summaryObserved, nowUnix).title}>
-              ${observationText(acc.summaryObserved, nowUnix).text}
+          ${rowObsText !== null && html`
+            <span style=${{ display: 'block' }} title=${rowObsText.title}>
+              ${rowObsText.text}
             </span>
           `}
         </span>
@@ -533,6 +627,7 @@ function SingleAccountPoolRow(props: {
               chip=${chip}
               accountUsable=${acc.isUsable}
               nowUnix=${nowUnix}
+              rowObservedClock=${rowObservedClock}
             />
           `)}
         </div>
@@ -631,6 +726,10 @@ function MultiAccountPoolRow(props: {
           ${pool.accounts.map((acc) => {
             const targetReset = acc.isUsable ? acc.bottleneckResetAt : acc.soonestRecoveryAt
             const resetPrefix = acc.isUsable ? '리셋' : '복구'
+            const { primary, planSuffix } = splitAccountDisplayLabel(acc.label)
+            const acctObs = rowCurrentObservation(null, acc.windows)
+            const acctObsText = acctObs !== null ? observationText(acctObs, nowUnix) : null
+            const rowObservedClock = acctObsText?.text ?? null
             return html`
               <div className=${`qo-acct-item ${!acc.isUsable ? 'qo-acct-item-down' : ''}`} role="listitem" key=${acc.scopeId}>
                 <div className="qo-acct-ident">
@@ -638,12 +737,14 @@ function MultiAccountPoolRow(props: {
                     type="button"
                     className="qo-account"
                     data-testid=${`qo-account-${acc.scopeId}`}
+                    title=${acc.label}
                     onClick=${() => onOpenAccount(acc.scopeId)}
                   >
-                    ${acc.label}
+                    <span className="qo-acct-primary">${primary}</span>
+                    ${planSuffix !== null && html`<span className="sr-only">${' · '}</span><span className="qo-acct-plan">${planSuffix}</span>`}
                   </button>
-                  <span className=${`qo-pill qo-pill-sm ${pillClassForAccount(acc)}`}>${acc.statusLabel}</span>
                 </div>
+                <span className=${`qo-pill qo-pill-sm ${pillClassForAccount(acc)}`}>${acc.statusLabel}</span>
                 <div className="qo-acct-windows">
                   ${acc.windows.length > 0
                     ? acc.windows.map((chip, idx) => html`
@@ -652,6 +753,7 @@ function MultiAccountPoolRow(props: {
                           chip=${chip}
                           accountUsable=${acc.isUsable}
                           nowUnix=${nowUnix}
+                          rowObservedClock=${rowObservedClock}
                         />
                       `)
                     : html`<span className="qo-note">${acc.summaryText}</span>`}
@@ -662,6 +764,9 @@ function MultiAccountPoolRow(props: {
                     <span className="qo-limit-reset" title=${formatLocalReleaseTime(targetReset, nowUnix) ?? ''}>
                       ${resetPrefix} ${resetText(targetReset, nowUnix)}
                     </span>
+                  `}
+                  ${acctObsText !== null && html`
+                    <span className="qo-obs-clock" title=${acctObsText.title}>${acctObsText.text}</span>
                   `}
                   <button type="button" className="qo-table-toggle" onClick=${() => onOpenAccount(acc.scopeId)}>
                     상세
@@ -708,11 +813,13 @@ function accountTableColumns(nowUnix: number): readonly DataTableColumn<FlatAcco
       header: '창 요약',
       accessor: (r) =>
         r.account.windows
-          .map((w) =>
-            w.kind === 'gating_pct'
-              ? `${w.label} ${windowAllowance(w)}`
-              : `${w.label} ${w.text}`,
-          )
+          .map((w) => {
+            const displayLabel = humanWindowDisplayLabel(w.label)
+            const label = displayLabel !== w.label ? `${displayLabel} (${w.label})` : w.label
+            return w.kind === 'gating_pct'
+              ? `${label} ${windowAllowance(w)}`
+              : `${label} ${w.text}`
+          })
           .join(' · ') || '—',
     },
     {

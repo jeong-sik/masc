@@ -22,10 +22,10 @@ val scope_room : coverage:gate_coverage -> now:float -> recorded list -> scope_r
 (** A refusal inferred from a complete report requires coverage of all
     alternatives. An unknown reset stays unknown. *)
 
-val latest_spent_reset :
-  now:float -> applies:(recorded -> bool) -> scope_state -> float option
-(** A known model can be held by any of its applicable limits with a
-    stated reset still ahead. Other undated windows do not shorten it. *)
+val pool_reset :
+  now:float -> usage:scope_state -> Runtime_schema.Antigravity_pool.t -> float option
+(** The latest dated reset of a spent window of the selected model pool.
+    A missing or undated window cannot erase another window's reset. *)
 
 module Refusal : sig
   type t =

@@ -428,7 +428,29 @@ let test_shim_refusal_is_not_a_child_exit () =
     check string "the result reports uncertainty" "unknown" (field "status" payload |> text "outcome");
     check (list string) "the stream reports the same observation" ["unknown"]
       (List.map (text "outcome") !recorded))
-    ["shim-refused-missing"; "shim-refused-invalid"; "shim-refused-recorded"]
+    ["shim-refused-missing"; "shim-refused-invalid"]
+
+(* The shim's receipt says it stopped before the program started (a missing
+   working directory, most often). The Keeper reads the reason and goes on with
+   its turn instead of being told the command may have run. *)
+let test_recorded_shim_refusal_proves_nothing_ran () =
+  with_workspace ~response_kind:"shim-refused-recorded" @@ fun _execute requests run _base_path ->
+  with_stream_end @@ fun recorded ->
+  let result = run ~always_allow:true ["echo"; "first"] in
+  check int "one request reached the shim" 1 (List.length (requests ()));
+  check bool "a refusal before start is pre-effect" true
+    (match result.disposition, result.failure_effect_disposition with
+     | Tool_result.Failed Tool_result.Policy_rejection, Tool_result.Proven_pre_effect -> true
+     | (Tool_result.Completed _ | Deferred _ | Failed _), _ -> false);
+  check bool "it does not end the turn" false
+    (Keeper_tool_failure_boundary.ends_turn Keeper_tool_descriptor.Tool_execute
+       result.failure_effect_disposition);
+  check bool "the Keeper reads the shim's reason" true
+    (String_util.contains_substring result.raw_output "nothing ran: fixture shim refusal");
+  let payload = match result.data with Some data -> data | None -> fail "missing typed data" in
+  check string "the result says refused" "refused" (field "status" payload |> text "outcome");
+  check (list string) "the stream reports the same observation" ["refused"]
+    (List.map (text "outcome") !recorded)
 
 let () =
   if Array.length Sys.argv > 1 && String.equal Sys.argv.(1) "--ssh-receipt-stub"
@@ -444,4 +466,5 @@ let () =
       test_case "unsent request is pre-effect" `Quick test_unsent_request_is_proven_pre_effect;
       test_case "transport loss remains unknown without replay" `Quick test_transport_loss_is_unknown_without_replay;
       test_case "shim refusal never becomes a child exit" `Quick test_shim_refusal_is_not_a_child_exit;
+      test_case "recorded shim refusal proves nothing ran" `Quick test_recorded_shim_refusal_proves_nothing_ran;
       test_case "lost transport and output persistence retain uncertainty" `Quick test_unknown_effect_survives_output_persistence_failure]]

@@ -1846,18 +1846,33 @@ class TrackSearcher:
         candidates: list[dict],
         *,
         ref_raw_title: str = "",
+        ref_isrc: str | None = None,
         preferred_isrc: str | None = None,
         alt_artist: str = "",
+        tiers: tuple[int, ...] = (1, 2),
     ) -> dict | None:
+        norm_ref_isrc = normalize_isrc(ref_isrc)
+        norm_pref_isrc = normalize_isrc(preferred_isrc)
+        isrc_hits: list[tuple[int, int, dict]] = []
         tier1: list[tuple[int, int, int, dict]] = []
         tier2: list[tuple[int, int, int, dict]] = []
-        for cand in candidates:
+        for idx, cand in enumerate(candidates):
             if cand.get("duration_measured") is False:
                 continue
-            if preferred_isrc and cand.get("isrc") == preferred_isrc and _duration_close(
+            cand_isrc = normalize_isrc(cand.get("isrc"))
+            if norm_ref_isrc and cand_isrc and cand_isrc != norm_ref_isrc:
+                continue
+            if norm_ref_isrc and cand_isrc == norm_ref_isrc:
+                if _duration_close(ref_sec, cand.get("seconds"), max_delta=ISRC_MAX_DELTA_SECONDS):
+                    delta = abs(int(cand["seconds"]) - int(ref_sec))
+                    isrc_hits.append((delta, idx, cand))
+                continue
+            if norm_pref_isrc and cand_isrc == norm_pref_isrc and _duration_close(
                 ref_sec, cand.get("seconds"), max_delta=ISRC_MAX_DELTA_SECONDS
             ):
-                return cand
+                delta = abs(int(cand["seconds"]) - int(ref_sec))
+                isrc_hits.append((delta, idx, cand))
+                continue
             tier_info = TrackSearcher._match_tier_rank(
                 ref_artist, ref_title, ref_sec,
                 cand["artist"], cand["title"], cand.get("seconds"),
@@ -1874,10 +1889,15 @@ class TrackSearcher:
             if tier_info is None:
                 continue
             tier, title_rank = tier_info
-            has_isrc = 0 if cand.get("isrc") else 1
+            if tier not in tiers:
+                continue
+            has_isrc = 0 if cand_isrc else 1
             delta = abs(int(cand["seconds"]) - int(ref_sec))
             entry = (title_rank, has_isrc, delta, cand)
             (tier1 if tier == 1 else tier2).append(entry)
+        if isrc_hits and 1 in tiers:
+            isrc_hits.sort(key=lambda item: (item[0], item[1]))
+            return isrc_hits[0][2]
         matched = tier1 or tier2
         if not matched:
             return None
@@ -1892,17 +1912,26 @@ class TrackSearcher:
         candidates: list[dict],
         *,
         ref_raw_title: str = "",
+        ref_isrc: str | None = None,
     ) -> dict | None:
         if not swapped_artist or not swapped_title:
             return None
         if _norm_key(swapped_artist) == _norm_key(swapped_title):
             return None
+        norm_ref_isrc = normalize_isrc(ref_isrc)
         best: list[tuple[int, int, dict]] = []
         ref_full = f"{swapped_title} {ref_raw_title}"
         for cand in candidates:
             if cand.get("duration_measured") is False:
                 continue
             cand_sec = cand.get("seconds")
+            cand_isrc = normalize_isrc(cand.get("isrc"))
+            if norm_ref_isrc and cand_isrc and cand_isrc != norm_ref_isrc:
+                continue
+            if norm_ref_isrc and cand_isrc == norm_ref_isrc and not _duration_close(
+                ref_sec, cand_sec, max_delta=ISRC_MAX_DELTA_SECONDS
+            ):
+                continue
             if not _duration_close(ref_sec, cand_sec, max_delta=YOUTUBE_CATALOG_MAX_DELTA_SECONDS):
                 continue
             if not _editions_compatible(ref_full, cand["title"]):
@@ -2155,32 +2184,40 @@ class TrackSearcher:
 
         py_plan = self._plan_catalog_search(track)
 
-        def _py_select_primary(candidates: list[dict], *, preferred_isrc: str | None = None) -> dict | None:
+        def _py_select_primary(
+            candidates: list[dict],
+            *,
+            preferred_isrc: str | None = None,
+            tiers: tuple[int, ...] = (1, 2),
+        ) -> dict | None:
             if py_plan is None:
                 return None
             found = self._pick_catalog_match(
                 py_plan["artist_q"], py_plan["raw_title"], ref_sec, candidates,
-                ref_raw_title=py_plan["raw_title"], preferred_isrc=preferred_isrc,
-                alt_artist=py_plan["channel_alias"],
+                ref_raw_title=py_plan["raw_title"], ref_isrc=isrc, preferred_isrc=preferred_isrc,
+                alt_artist=py_plan["channel_alias"], tiers=tiers,
             )
             if found is None and py_plan["effective_title"] and py_plan["effective_title"] != py_plan["raw_title"]:
                 found = self._pick_catalog_match(
                     py_plan["artist_q"], py_plan["effective_title"], ref_sec, candidates,
-                    ref_raw_title=py_plan["raw_title"], preferred_isrc=preferred_isrc,
-                    alt_artist=py_plan["channel_alias"],
+                    ref_raw_title=py_plan["raw_title"], ref_isrc=isrc, preferred_isrc=preferred_isrc,
+                    alt_artist=py_plan["channel_alias"], tiers=tiers,
                 )
             return found
 
         def _py_select_any(candidates: list[dict]) -> dict | None:
             if py_plan is None:
                 return None
-            found = _py_select_primary(candidates, preferred_isrc=isrc)
+            # Match Rocq tier order: Tier_isrc < Tier_1 < Tier_swapped < Tier_2.
+            found = _py_select_primary(candidates, preferred_isrc=isrc, tiers=(1,))
             if (found is None and not py_plan["is_topic"]
                     and py_plan["swapped_artist"] and py_plan["swapped_title"]):
                 found = self._pick_swapped_catalog_match(
                     py_plan["swapped_artist"], py_plan["swapped_title"], ref_sec, candidates,
-                    ref_raw_title=py_plan["raw_title"],
+                    ref_raw_title=py_plan["raw_title"], ref_isrc=isrc,
                 )
+            if found is None:
+                found = _py_select_primary(candidates, preferred_isrc=isrc, tiers=(2,))
             return found
 
         # Decide query plan via RecordingDecider when available; fall back cleanly on None.
@@ -2240,7 +2277,7 @@ class TrackSearcher:
                             return picked, True
                     continue
                 decider_active = False
-            found = _py_select_primary(eligible, preferred_isrc=isrc)
+            found = _py_select_primary(eligible, preferred_isrc=isrc, tiers=(1,))
             if found is not None:
                 picked = _pack(found)
                 if picked is not None:
@@ -2516,33 +2553,42 @@ class TrackSearcher:
                     "playable": cand.get("duration_measured") is not False,
                 }
 
-            def _match_primary(candidates: list[dict], *, preferred_isrc: str | None = None) -> dict | None:
+            def _match_primary(
+                candidates: list[dict],
+                *,
+                preferred_isrc: str | None = None,
+                tiers: tuple[int, ...] = (1, 2),
+            ) -> dict | None:
                 plan = _get_py_plan()
                 if plan is None:
                     return None
                 found = self._pick_catalog_match(
                     plan["artist_q"], plan["raw_title"], int(track["seconds"]), candidates,
-                    ref_raw_title=plan["raw_title"], preferred_isrc=preferred_isrc,
-                    alt_artist=plan["channel_alias"],
+                    ref_raw_title=plan["raw_title"], ref_isrc=isrc, preferred_isrc=preferred_isrc,
+                    alt_artist=plan["channel_alias"], tiers=tiers,
                 )
                 if found is None and plan["effective_title"] and plan["effective_title"] != plan["raw_title"]:
                     found = self._pick_catalog_match(
                         plan["artist_q"], plan["effective_title"], int(track["seconds"]), candidates,
-                        ref_raw_title=plan["raw_title"], preferred_isrc=preferred_isrc,
-                        alt_artist=plan["channel_alias"],
+                        ref_raw_title=plan["raw_title"], ref_isrc=isrc, preferred_isrc=preferred_isrc,
+                        alt_artist=plan["channel_alias"], tiers=tiers,
                     )
                 return found
 
             def _py_select_any(candidates: list[dict], *, preferred_isrc: str | None = None) -> dict | None:
-                found = _match_primary(candidates, preferred_isrc=preferred_isrc)
+                # Match Rocq tier order: Tier_isrc < Tier_1 < Tier_swapped < Tier_2.
+                found = _match_primary(candidates, preferred_isrc=preferred_isrc, tiers=(1,))
                 if found is None:
                     plan = _get_py_plan()
                     if (plan is not None and not plan["is_topic"]
                             and plan["swapped_artist"] and plan["swapped_title"]):
                         found = self._pick_swapped_catalog_match(
                             plan["swapped_artist"], plan["swapped_title"],
-                            int(track["seconds"]), candidates, ref_raw_title=plan["raw_title"],
+                            int(track["seconds"]), candidates,
+                            ref_raw_title=plan["raw_title"], ref_isrc=isrc,
                         )
+                if found is None:
+                    found = _match_primary(candidates, preferred_isrc=preferred_isrc, tiers=(2,))
                 return found
 
             def _ingest_batch(rows: list[dict], pool: list[dict], by_id: dict[str, dict]) -> list[dict]:
@@ -2639,9 +2685,9 @@ class TrackSearcher:
                                         apple_match = picked
                             else:
                                 decider_active = False
-                                apple_match = _match_primary(apple_res, preferred_isrc=isrc)
+                                apple_match = _match_primary(apple_res, preferred_isrc=isrc, tiers=(1,))
                     else:
-                        apple_match = _match_primary(apple_res, preferred_isrc=isrc)
+                        apple_match = _match_primary(apple_res, preferred_isrc=isrc, tiers=(1,))
                 if isinstance(spotify_res, Exception):
                     had_error = True
                 elif isinstance(spotify_res, list) and spotify_match is None:
@@ -2663,9 +2709,9 @@ class TrackSearcher:
                                         spotify_match = picked
                             else:
                                 decider_active = False
-                                spotify_match = _match_primary(spotify_res, preferred_isrc=preferred)
+                                spotify_match = _match_primary(spotify_res, preferred_isrc=preferred, tiers=(1,))
                     else:
-                        spotify_match = _match_primary(spotify_res, preferred_isrc=preferred)
+                        spotify_match = _match_primary(spotify_res, preferred_isrc=preferred, tiers=(1,))
 
             if apple_match is None and apple_pool:
                 if decider_active and decider is not None:

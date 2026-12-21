@@ -159,7 +159,7 @@ class Request:
         return {"served": self.served, "world": self.world.as_json()}
 
     def line(self) -> str:
-        return json.dumps(self.as_json(), separators=(",", ":"))
+        return json.dumps(self.as_json(), separators=(",", ":"), allow_nan=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -219,7 +219,7 @@ class Observation:
 
 
 def log_line(event: dict[str, object]) -> bytes:
-    return (json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    return (json.dumps(event, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
 
 
 def names() -> dict[str, list[str]]:
@@ -237,7 +237,7 @@ def names() -> dict[str, list[str]]:
 
 
 def names_line() -> str:
-    return json.dumps({"names": names()}, separators=(",", ":"))
+    return json.dumps({"names": names()}, separators=(",", ":"), allow_nan=False)
 
 
 def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:

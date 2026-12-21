@@ -97,7 +97,8 @@ val binding_for_provider
 
 val provider_model_rows : string -> (Yojson.Safe.t, string) result
 (** Catalog rows served by one named provider, for the setup wizard's named
-    catalog sources: id, label, declared context, accepted reasoning efforts
+    catalog sources: id, [model_key] for rendering, label, declared context,
+    accepted reasoning efforts
     with a default rung, and capabilities resolved against the provider's own
     wire kind. Image input carries only an explicit row or inherited base
     declaration; absent metadata stays null. Scoped rows shadow permitted bare rows with the same whole id.

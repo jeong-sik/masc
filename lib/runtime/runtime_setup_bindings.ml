@@ -69,3 +69,15 @@ let installed_acp_model_rows ~client =
   | [] -> Error "No ACP setup models are declared for this client."
   | _ :: _ as rows -> Ok (`List rows)
 ;;
+
+let model_slug model_id =
+  let buf = Buffer.create (String.length model_id) in
+  let pending_dash = ref false in
+  String.iter (function
+    | ('a' .. 'z' | 'A' .. 'Z' | '0' .. '9') as c ->
+      if !pending_dash then Buffer.add_char buf '-';
+      pending_dash := false;
+      Buffer.add_char buf (Char.lowercase_ascii c)
+    | _ -> pending_dash := Buffer.length buf > 0) model_id;
+  Buffer.contents buf
+;;

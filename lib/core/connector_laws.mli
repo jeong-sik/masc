@@ -277,3 +277,6 @@ val interrupted_upload : bool -> 'a1 upload_status
 
 val record_upload :
   bool -> reply_receipt -> 'a1 upload_status -> reply_receipt
+
+val record_upload_visibility :
+  effect_evidence -> 'a1 upload_status -> effect_evidence

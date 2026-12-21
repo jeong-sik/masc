@@ -275,8 +275,11 @@ val adapter_loop :
     ({!Keeper_chat_reply_draft.answer_turn}); a failed or partial send, a
     status, a rich message alone and an error notice carry [None].
     A supplementary file failure leaves the received text and its [answer]
-    intact. A media-only answer requires every batch. An interruption during
-    sharing publishes one failure with the evidence accumulated so far.
+    intact. If Slack refuses the text after a file was shared or may have
+    been shared, the conversation receipt is [Error Possibly_visible] with
+    [answer = None]. Replaying the turn could duplicate the file. A media-only
+    answer requires every batch. An interruption during sharing publishes one
+    failure with the evidence accumulated so far.
     [on_send_result] is invoked exactly once for the terminal
     [Run_finished]/[Event_error] delivery. Once Slack has confirmed a
     complete answer including its blocks and files, failure to delete a

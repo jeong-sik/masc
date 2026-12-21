@@ -49,5 +49,5 @@ let interrupted provider ~required ~files:(_, rest) ~in_flight =
   { provider; required; count = 1 + List.length rest
   ; status = Laws.interrupted_upload in_flight }
 
-let evidence t = Laws.upload_effect t.status
 let record prior t = Laws.record_upload t.required prior t.status
+let record_visibility prior t = Laws.record_upload_visibility prior t.status

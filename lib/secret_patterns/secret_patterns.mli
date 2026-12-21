@@ -15,6 +15,12 @@ val redact_text : string -> string
     A value of no known shape is not found here: an exact value is masked
     where it is registered ([Keeper_secret_redaction]). *)
 
+val redact_url_query_secrets : string -> string
+(** Replace values of sensitive URL query parameters ([?api_key=...],
+    [&token=...], [&signature=...], etc.) with [\[REDACTED\]], preserving the
+    parameter name and delimiter. Returns the input unchanged when it contains
+    no query delimiters ([?] or [&]). *)
+
 val redact_structural_values : ?replacement:string -> string -> string
 (** Replace structural secret values only (PEM private-key blocks, URL
     userinfo, and word-bounded API/token prefixes) using [replacement]

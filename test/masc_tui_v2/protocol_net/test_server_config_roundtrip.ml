@@ -83,14 +83,10 @@ let test_config_schema_server_to_tui_roundtrip () =
           code_reviewer = \"lane.review\"\n\
           [runtime.lanes.primary]\n\
           members = [\"local.sample\"]\n\
-          [routing]\n\
-          strategy = \"priority\"\n\
-          [assignment]\n\
-          fallback_lane = \"lane.primary\"\n\
-          [cascade]\n\
-          max_hops = 3\n\
-          [failover]\n\
-          cooldown_sec = 30\n\
+          [fusion.presets.main]\n\
+          seats = [\"local.sample\"]\n\
+          [graphql_hive]\n\
+          target = \"org/proj/prod\"\n\
           [providers.openrouter]\n\
           endpoint = \"https://openrouter.ai/api/v1\"\n\
           api_key = \"%s\"\n\
@@ -191,11 +187,24 @@ let test_config_schema_server_to_tui_roundtrip () =
            [ "runtime.default"
            ; "runtime.assignments.code_reviewer"
            ; "runtime.lanes.primary.members"
-           ; "routing.strategy"
-           ; "assignment.fallback_lane"
-           ; "cascade.max_hops"
-           ; "failover.cooldown_sec"
+           ; "fusion.presets.main.seats"
            ];
+         let obs_sec =
+           match
+             List.find_opt
+               (fun (s : Wc.schema_section) ->
+                  String.equal s.id "observability_ops"
+                  && s.category = Wc.Cat_general_ui)
+               decoded.sections
+           with
+           | Some s -> s
+           | None -> Alcotest.fail "expected observability_ops (Cat_general_ui) section"
+         in
+         let obs_keys = List.map (fun (f : Wc.schema_field) -> f.full_key) obs_sec.fields in
+         Alcotest.(check bool)
+           "observability_ops contains graphql_hive.target"
+           true
+           (List.mem "graphql_hive.target" obs_keys);
          let secret_decoded =
            List.filter (fun (f : Wc.schema_field) -> f.secret) all_decoded_fields
          in

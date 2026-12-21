@@ -988,6 +988,57 @@ let cut_before_straddling_match ~prev_ended_word text cut =
 let redact_text_mapped text = redact_pieces (copied_text text)
 let redact_text text = render_pieces (redact_text_mapped text)
 
+let url_query_secret_re =
+  let secret_param =
+    Re.alt
+      [ Re.str "api_key"
+      ; Re.str "api-key"
+      ; Re.str "apikey"
+      ; Re.str "access_key"
+      ; Re.str "access-key"
+      ; Re.str "access_token"
+      ; Re.str "access-token"
+      ; Re.str "auth_token"
+      ; Re.str "auth-token"
+      ; Re.str "refresh_token"
+      ; Re.str "refresh-token"
+      ; Re.str "id_token"
+      ; Re.str "id-token"
+      ; Re.str "session_token"
+      ; Re.str "session-token"
+      ; Re.str "session_id"
+      ; Re.str "session-id"
+      ; Re.str "bearer_token"
+      ; Re.str "bearer-token"
+      ; Re.str "signature"
+      ; Re.str "password"
+      ; Re.str "passwd"
+      ; Re.str "secret"
+      ; Re.str "session"
+      ; Re.str "token"
+      ; Re.str "auth"
+      ; Re.str "hmac"
+      ; Re.str "sig"
+      ; Re.str "key"
+      ]
+  in
+  Re.compile
+    (Re.seq
+       [ Re.group (Re.seq [ Re.set "?&"; Re.no_case secret_param; Re.char '=' ])
+       ; Re.rep1 (Re.compl [ Re.set "&# \t\r\n\"'" ])
+       ])
+;;
+
+let redact_url_query_secrets (text : string) : string =
+  if not (String.contains text '?') && not (String.contains text '&')
+  then text
+  else
+    Re.replace
+      url_query_secret_re
+      ~f:(fun g -> Re.Group.get g 1 ^ "[REDACTED]")
+      text
+;;
+
 let redact_structural_values ?(replacement = "[REDACTED]") text =
   let pieces = copied_text text in
   let pieces = replace_matches ~replacement pem_private_key_re pieces in

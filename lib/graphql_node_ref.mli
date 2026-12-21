@@ -91,3 +91,16 @@ type 'a loaded =
           message. *)
   | Failed of string
       (** The store could not be read. The message names what failed. *)
+
+(** What [node(id:)] or an edge that points at one object answers: [Found] is
+    the object, [Hidden] is [None], [Forbidden] and [Failed] are field errors
+    with their message. *)
+val answer_one : 'a loaded -> ('a option, Gql_field_error.t) result
+
+(** What a list or connection edge answers: [load] runs on each item in
+    order. [Found] objects stay in that order. [Hidden] and [Forbidden] items
+    are left out, as the root's list leaves them out. The first [Failed] item
+    fails the field with its message, and [load] runs on no later item: an
+    object the store could not read is not dropped without a word. *)
+val answer_each :
+  ('item -> 'a loaded) -> 'item list -> ('a list, Gql_field_error.t) result

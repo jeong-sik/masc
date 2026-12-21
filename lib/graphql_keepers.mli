@@ -13,7 +13,17 @@ type authorized =
   ; observer_instance_id : string
   }
 
+type 'ctx roster_page_typ
+(** The [KeeperRosterPage] type and the roster types under it. *)
+
+val make_roster_page_typ : unit -> 'ctx roster_page_typ
+(** Builds the roster types. The entity graph's [Schema.fix] calls it once
+    (RFC every-entity-is-a-node §3.1 point 3). It takes no [recurse] and no
+    Node accessors yet: layer 2 gives it both when Keeper becomes a Node and
+    its first edges need them. *)
+
 val make_fields :
+  roster_page_typ:'ctx roster_page_typ ->
   authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->
   ('ctx, unit) Gql_field_error.Schema.field list
 (** Builds the [Query.keepers] and [Query.keeperTurns] fields once with the

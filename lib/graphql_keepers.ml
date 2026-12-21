@@ -1088,8 +1088,9 @@ let read_keeper_turns ~(auth : authorized) ~preparation_details_for =
 (* GraphQL schema builders (polymorphic in ['ctx])                           *)
 (* ------------------------------------------------------------------------- *)
 
-let make_fields ~authorize =
-  (* -- Query.keepers types -- *)
+type 'ctx roster_page_typ = ('ctx, roster_page option) Schema.typ
+
+let make_roster_page_typ () =
   let ownership_kind_enum =
     Schema.enum "KeeperOwnershipKind"
       ~values:
@@ -1834,6 +1835,9 @@ let make_fields ~authorize =
             ~resolve:(fun _ (p : roster_page) -> p.rp_candle_decay)
         ]
   in
+  roster_page_typ
+
+let make_fields ~roster_page_typ ~authorize =
   (* -- Query.keeperTurns types -- *)
   let turn_lane_enum =
     Schema.enum "KeeperTurnLane"

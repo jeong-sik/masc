@@ -6431,7 +6431,89 @@ let test_cross_entity_edges_and_per_request_memoization () =
     ; "verification_runs"
     ; "goal_verification_runs"
     ; "keeper_groups"
-    ]
+    ];
+  (* An edge whose store read raises fails the field with the detail the
+     root of the edge's type names, as node(id:) does. *)
+  let failure label = Failure (label ^ " store down") in
+  let raising_resp =
+    Graphql_api.For_testing.with_memo_load_observer
+      (fun label ->
+        match label with
+        | "verification_runs" | "keeper_groups" -> raise (failure label)
+        | _ -> ())
+      (fun () ->
+        exec_ok ~config
+          (Printf.sprintf
+             {|{
+                 goalNode: node(id: %S) {
+                   ... on Goal {
+                     tasks {
+                       lifecycle {
+                         ... on TaskAwaitingVerification {
+                           verificationRun { __typename }
+                         }
+                       }
+                     }
+                   }
+                 }
+                 mcpClients { clients { name keeperGroup { id } } }
+               }|}
+             gid))
+  in
+  Alcotest.(check (list string)) "each failed edge names its store's failure"
+    (List.sort_uniq String.compare
+       [ Printexc.to_string (failure "verification_runs")
+       ; Printexc.to_string (failure "keeper_groups")
+       ])
+    (raising_resp |> member "errors" |> to_list
+     |> List.map (fun e -> e |> member "message" |> to_string)
+     |> List.sort_uniq String.compare);
+  let raising_clients =
+    raising_resp |> member "data" |> member "mcpClients" |> member "clients"
+    |> to_list
+  in
+  Alcotest.(check (list string)) "the clients still list" [ "eg-client"; "eg-plain-client" ]
+    (List.sort String.compare
+       (List.filter_map
+          (fun c ->
+            match c |> member "name" |> to_string with
+            | ("eg-client" | "eg-plain-client") as name -> Some name
+            | _ -> None)
+          raising_clients));
+  (* A run whose Task the archive pass moved out of the backlog reaches that
+     Task, as node(id:) does. *)
+  ok_or_fail "archive a task"
+    (Workspace_task_id.append_archive_tasks config
+       [ make_test_task ~id:"eg-task-archived" ~title:"Archived task"
+           ~created_at:"2026-01-01T00:00:03Z"
+           (Masc_domain.Done
+              { assignee = "eg-keeper"
+              ; completed_at = "2026-01-02T00:00:00Z"
+              ; notes = None
+              })
+       ]);
+  Vrr.register_running vreg ~verification_id:"eg-vr-archived"
+    ~task_id:"eg-task-archived" ~producer:"eg-keeper"
+    ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
+    ~authority_actor:"verifier-3" ~started_at:1700001003.0;
+  let archived_resp =
+    exec_ok ~config
+      (Printf.sprintf
+         {|{
+             run: node(id: %S) { ... on VerificationRun { task { taskId } } }
+             task: node(id: %S) { ... on Task { taskId } }
+           }|}
+         Graphql_node_ref.(encode (Verification_run "eg-vr-archived"))
+         Graphql_node_ref.(encode (Task "eg-task-archived")))
+  in
+  let archived_data = archived_resp |> member "data" in
+  Alcotest.(check (option string)) "node(id:) finds the archived Task"
+    (Some "eg-task-archived")
+    (archived_data |> member "task" |> member "taskId" |> to_string_option);
+  Alcotest.(check (option string)) "VerificationRun.task finds it too"
+    (Some "eg-task-archived")
+    (archived_data |> member "run" |> member "task" |> member "taskId"
+     |> to_string_option)
 
 let test_entity_edge_resolution_budget_caps_cyclic_expansion () =
   let open Yojson.Safe.Util in

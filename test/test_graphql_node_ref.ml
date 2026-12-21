@@ -152,6 +152,53 @@ let test_keeper_group_field_is_the_group_id () =
     ; (None, "ungrouped")
     ]
 
+(* An answer as text, so a check names the case that differs. *)
+let show_answer show = function
+  | Ok values -> "Ok " ^ show values
+  | Error (Gql_field_error.Forbidden reason) -> "Forbidden " ^ reason
+  | Error (Gql_field_error.Failed detail) -> "Failed " ^ detail
+  | Error (Gql_field_error.Keeper_roster_unavailable detail) ->
+      "Keeper_roster_unavailable " ^ detail
+
+let test_answer_one_maps_each_case () =
+  let open Graphql_node_ref in
+  let show = function None -> "null" | Some n -> string_of_int n in
+  List.iter
+    (fun (label, loaded, expected) ->
+      Alcotest.(check string) label expected
+        (show_answer show (answer_one loaded)))
+    [ ("Found is the object", Found 7, "Ok 7")
+    ; ("Hidden is null", Hidden, "Ok null")
+    ; ("Forbidden is a Forbidden error", Forbidden "no", "Forbidden no")
+    ; ("Failed is a Failed error", Failed "down", "Failed down")
+    ]
+
+let test_answer_each_keeps_found_and_stops_at_failed () =
+  let open Graphql_node_ref in
+  let show values = String.concat "," (List.map string_of_int values) in
+  let loaded_of = function
+    | 0 -> Hidden
+    | n when n < 0 -> Forbidden "no"
+    | n when n >= 100 -> Failed (Printf.sprintf "item %d" n)
+    | n -> Found (n * 10)
+  in
+  let loads = ref [] in
+  let load n =
+    loads := n :: !loads;
+    loaded_of n
+  in
+  Alcotest.(check string) "Hidden and Forbidden items are left out, in order"
+    "Ok 10,30,40"
+    (show_answer show (answer_each load [ 1; 0; 3; -2; 4 ]));
+  loads := [];
+  Alcotest.(check string) "the first Failed item fails the field"
+    "Failed item 100"
+    (show_answer show (answer_each load [ 1; 100; 2; 200 ]));
+  Alcotest.(check (list int)) "no item after the failed one is loaded"
+    [ 1; 100 ] (List.rev !loads);
+  Alcotest.(check string) "no items is an empty list" "Ok "
+    (show_answer show (answer_each load []))
+
 let () =
   Alcotest.run "graphql_node_ref"
     [ ( "global id"
@@ -169,5 +216,11 @@ let () =
             test_decode_refuses_other_text
         ; Alcotest.test_case "the KeeperGroup field is its groupId" `Quick
             test_keeper_group_field_is_the_group_id
+        ] )
+    ; ( "answers"
+      , [ Alcotest.test_case "answer_one maps each case" `Quick
+            test_answer_one_maps_each_case
+        ; Alcotest.test_case "answer_each keeps Found and stops at Failed"
+            `Quick test_answer_each_keeps_found_and_stops_at_failed
         ] )
     ]

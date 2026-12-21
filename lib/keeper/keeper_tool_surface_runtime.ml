@@ -1100,41 +1100,47 @@ module Make (Gate : GATE) = struct
   let question_still_open ~base_path ~keeper_name ~ask_id =
     open_question ~base_path ~keeper_name ~ask_id |> Result.map ignore
 
-  let slack_question ~redaction (ask : Keeper_ask.ask) =
+  (* Dashboard text still reveals the question. Only a current owner can
+     receive it, even when native controls cannot represent the question or
+     the Person Keeper cannot wake on a Slack answer. *)
+  let slack_question ~redaction ~app_team_id ~channel_id ~thread_ts (ask : Keeper_ask.ask) =
     match ask.continuation with
-    | Slack { sender_team_id; user_id; _ } ->
+    | Slack { sender_team_id; user_id; _ }
+      when Keeper_ask_slack_message.same_conversation ~app_team_id ~channel_id ~thread_ts
+             ask.continuation ->
       let { Slack_sender_access.decision; operator_keeper } =
         Slack_sender_access.decide_presser (Runtime_account_access.keeper_access_environment ())
           ~keeper:ask.keeper_name ~sender_team_id ~sender_user_id:user_id
       in
-      if operator_keeper && Connector_laws.may_answer (SlackActor (Slack_sender_access.role decision))
-      then Keeper_ask_slack_message.interactive ~redaction ask
-      else None
-    | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ -> None
+      if not (Connector_laws.may_answer (SlackActor (Slack_sender_access.role decision))) then
+        Error ("Slack question owner check failed: " ^ Slack_sender_access.decision_code decision)
+      else
+        (match if operator_keeper then Keeper_ask_slack_message.interactive ~redaction ask else None with
+         | Some message -> Ok message
+         | None ->
+           let text = Keeper_secret_redaction.redact_text redaction (Keeper_ask_slack_message.text ask) in
+           Ok (text, Keeper_chat_slack.message_blocks_of_text ~mention_user_ids:[] text))
+    | Slack _ | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
+      Error "the Slack question no longer matches the app's workspace or conversation"
 
   (* Recheck the coordinates, open question and exact approved controls after a
-     wait. Recompute only to compare. Never replace the approved request. *)
-  let slack_question_valid ~base_path ~keeper_name ~ask_id ~channel_id ~thread_ts ~content ~blocks =
+     wait. Use the token from the same app snapshot as the workspace check. *)
+  let slack_question_token ~base_path ~keeper_name ~ask_id ~channel_id ~thread_ts ~content ~blocks =
     match ask_id with
-    | None -> Ok ()
+    | None -> Ok None
     | Some ask_id ->
       let open Result.Syntax in
       let* ask = open_question ~base_path ~keeper_name ~ask_id in
       let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
-      let fallback () =
-        let text = Keeper_secret_redaction.redact_text redaction (Keeper_ask_slack_message.text ask) in
-        text, Keeper_chat_slack.message_blocks_of_text ~mention_user_ids:[] text
-      in
-      let expected_text, expected_blocks =
-        match slack_question ~redaction ask with Some pair -> pair | None -> fallback ()
-      in
-      let same_route = match ask.continuation with
-        | Slack route -> String.equal channel_id route.channel_id && thread_ts = route.thread_ts
-        | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ -> false
-      in
-      if same_route && String.equal expected_text content && List.equal Yojson.Safe.equal expected_blocks blocks
-      then Ok ()
-      else Error "the approved Slack question no longer matches its conversation or controls"
+      (match Slack_apps.open_keeper_bot ~keeper_name with
+       | None -> Error "the Keeper's Slack app is unavailable for this question"
+       | Some (bot, token) ->
+         let* expected_text, expected_blocks =
+           slack_question ~redaction ~app_team_id:bot.team_id ~channel_id ~thread_ts ask
+         in
+         if String.equal expected_text content && List.equal Yojson.Safe.equal expected_blocks blocks
+         then Ok (Some token)
+         else Error "the approved Slack question no longer matches its text or controls")
 
   let replay_connector_post_with_senders
         ~config
@@ -1440,15 +1446,16 @@ module Make (Gate : GATE) = struct
       let slack_reach = Channel_gate_slack_state.of_keeper ~keeper_name:meta.name in
       (match
          let open Result.Syntax in
-         let* () = slack_question_valid ~base_path:config.Workspace.base_path
-           ~keeper_name:meta.name ~ask_id ~channel_id ~thread_ts ~content ~blocks in
-         Keeper_surface_post.resolve_target
+         let* _target = Keeper_surface_post.resolve_target
            ~surface:Keeper_surface_post.slack_label
            ~channel_id:(Some channel_id)
            ?continuation_channel
            ?requested_thread_ts:thread_ts
            ~slack_reach
            ()
+         in
+         slack_question_token ~base_path:config.Workspace.base_path
+           ~keeper_name:meta.name ~ask_id ~channel_id ~thread_ts ~content ~blocks
        with
        | Error message ->
          observe Not_sent;
@@ -1456,7 +1463,7 @@ module Make (Gate : GATE) = struct
            ~class_:Tool_result.Workflow_rejection
            ~effect_disposition:Tool_result.Proven_pre_effect
            (Keeper_surface_post.error_json message)
-       | Ok (_ : Keeper_surface_post.post_target) ->
+       | Ok question_token ->
             (match slack_files_prepare ~base_path:config.Workspace.base_path files with
              | Error detail ->
                observe Not_sent;
@@ -1471,21 +1478,15 @@ module Make (Gate : GATE) = struct
                  sending ~stopped:(fun () -> observe Unconfirmed) @@ fun () ->
                  match prepared_files with
                  | [] ->
-                   (match slack_send with
-                    | Some send ->
-                      Ok
-                        (Result.map (fun () -> None)
-                           (send ~thread_ts ~channel:channel_id ~content ~blocks
-                              ~mention_user_ids))
-                    | None when Option.is_some ask_id ->
-                      Result.map
-                        (fun token ->
-                           Keeper_chat_slack.post_message_with_blocks_ts
-                             ?clock:(Eio_context.get_clock_opt ()) ?thread_ts ~token
-                             ~channel:channel_id ~content ~blocks ()
-                           |> Result.map Option.some)
-                        (validated_token ())
-                    | None ->
+                   (match slack_send, question_token with
+                    | Some send, _ ->
+                      Ok (send ~thread_ts ~channel:channel_id ~content ~blocks ~mention_user_ids)
+                    | None, Some token ->
+                      Ok (Keeper_chat_slack.post_message_with_blocks_ts
+                            ?clock:(Eio_context.get_clock_opt ()) ?thread_ts ~token
+                            ~channel:channel_id ~content ~blocks ()
+                          |> Result.map Option.some)
+                    | None, None ->
                       Result.map
                         (fun token ->
                            Keeper_chat_slack.send_message_with_blocks
@@ -2953,19 +2954,21 @@ module Make (Gate : GATE) = struct
         |> Keeper_tool_execution.with_surface_post_receipt target)
            | Keeper_surface_post.To_slack { channel_id; thread_ts; blocks } ->
         (match
-           slack_files_promoted ~base_path:config.Workspace.base_path slack_files
+           let open Result.Syntax in
+           let* () = slack_files_promoted ~base_path:config.Workspace.base_path slack_files in
+           match ask, slack_reach with
+           | Some ask, Channel_gate_slack_state.Through_own_app { team_id } ->
+             slack_question ~redaction ~app_team_id:team_id ~channel_id ~thread_ts ask
+           | Some _, Unreachable reason -> Error (Slack_app.unreachable_to_string reason)
+           | None, _ ->
+             Ok (safe_content, slack_post_blocks ~mention_user_ids ~content:safe_content slack_files blocks)
          with
          | Error message ->
            fail
              ~class_:Tool_result.Policy_rejection
              ~effect_disposition:Tool_result.Proven_pre_effect
              (Keeper_surface_post.error_json message)
-         | Ok () ->
-           let safe_content, slack_blocks =
-             match Option.bind ask (slack_question ~redaction) with
-             | Some message -> message
-             | None -> safe_content, slack_post_blocks ~mention_user_ids ~content:safe_content slack_files blocks
-           in
+         | Ok (safe_content, slack_blocks) ->
            let input =
              connector_post_gate_input
                ~connector:surface
@@ -3022,6 +3025,7 @@ module Make (Gate : GATE) = struct
           ~meta
           ?turn_ref
           ?continuation_channel
+          ?gate_grant
           ?discord_send
           ?slack_send
           ?slack_files_send
@@ -3032,6 +3036,7 @@ module Make (Gate : GATE) = struct
         ~meta
         ?turn_ref
         ?continuation_channel
+        ?gate_grant
         ?discord_send
         ?slack_send
         ?slack_files_send

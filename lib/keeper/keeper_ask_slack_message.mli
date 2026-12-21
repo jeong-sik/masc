@@ -22,3 +22,9 @@ val outcome_json : Keeper_tool_execution.t -> Yojson.Safe.t
 (** What the asking Keeper is told about the post: [posted],
     [waiting_for_approval], [not_posted], or [unconfirmed] when the send may or
     may not have reached Slack. The question is on record in every case. *)
+
+val same_conversation :
+  app_team_id:string -> channel_id:string -> thread_ts:string option ->
+  Keeper_continuation_channel.t -> bool
+(** A question and its answer both belong to the recorded DM or channel
+    in the app's workspace. The writer can belong to a different workspace. *)

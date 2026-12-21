@@ -81,3 +81,12 @@ let outcome_json (execution : Keeper_tool_execution.t) =
       | Tool_result.Proven_pre_effect -> outcome "not_posted" detail
       | Tool_result.Proven_post_effect -> outcome "posted" detail
       | Tool_result.Effect_outcome_unknown -> outcome "unconfirmed" detail)
+
+let same_conversation ~app_team_id ~channel_id ~thread_ts = function
+  | Keeper_continuation_channel.Slack route ->
+    String.equal route.channel_id channel_id && route.thread_ts = thread_ts
+    && (match route.direct_messages_team_id with
+        | Some dm_team -> String.equal dm_team app_team_id
+        | None -> route.team_id = Some app_team_id)
+  | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Keeper _ | Gate _ | Unrouted _ -> false
+;;

@@ -24,6 +24,7 @@ let addition_status : Addition.error -> Httpun.Status.t = function
   | Addition.Model_slug_collision _
   | Addition.Invalid_selection _
   | Addition.Provider_not_http _ -> `Bad_request
+  | Addition.Catalog_changed _
   | Addition.Provider_already_declared _
   | Addition.Provider_not_declared _
   | Addition.Provider_disabled _
@@ -88,7 +89,7 @@ let models ~base_path request reqd =
          ; "declared", `Bool declared
          ; "declared_models", `List (List.map (fun id -> `String id) declared_models)
          ; "account_availability_verified", `Bool false
-         ; "models", `List (List.map model_json catalog)
+         ; "models", `List (List.map model_json (Addition.models catalog))
          ])
   in
   match answer with
@@ -236,15 +237,15 @@ let add state ~actor ~body request reqd =
       else Ok ()
     in
     let* () =
-      Addition.validate_selection ~provider_id ~catalog requested
+      Addition.validate_selection ~catalog requested
       |> Result.map_error (fun error -> addition_status error, Addition.error_message error)
     in
-    Ok (provider_id, secret, requested, catalog)
+    Ok (secret, requested, catalog)
   in
   match prepared with
   | Error (status, message) ->
     Server_setup_account_addition.refuse ~status ~request reqd message
-  | Ok (provider_id, secret, requested, catalog) ->
+  | Ok (secret, requested, catalog) ->
     (match Runtime_setup_credentials.save ~secret () with
      | Error error ->
        Server_setup_account_addition.refuse
@@ -257,7 +258,6 @@ let add state ~actor ~body request reqd =
          Eio.Switch.on_release sw (fun () -> Runtime_setup_credentials.remove_uncommitted pending);
          match
            Addition.make_new_provider
-             ~provider_id
              ~credential_path:(Runtime_setup_credentials.reference_path pending)
              ~catalog
              requested
@@ -287,7 +287,7 @@ let add_models state ~actor ~body request reqd =
       Addition.catalog_models ~provider_id
       |> Result.map_error (fun error -> addition_status error, Addition.error_message error)
     in
-    Addition.make_additional_models ~provider_id ~catalog requested
+    Addition.make_additional_models ~catalog requested
     |> Result.map_error (fun error -> addition_status error, Addition.error_message error)
   in
   match prepared with

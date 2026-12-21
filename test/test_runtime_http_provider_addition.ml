@@ -36,7 +36,8 @@ let openai_catalog () =
 ;;
 
 let test_catalog_models_filters_api_key_providers () =
-  let display_name, models = openai_catalog () in
+  let display_name, catalog = openai_catalog () in
+  let models = A.models catalog in
   Alcotest.(check string) "openai has friendly display name" "OpenAI" display_name;
   Alcotest.(check bool) "openai offers at least one tool-capable model" true (models <> []);
   List.iter
@@ -68,7 +69,6 @@ let test_new_provider_and_additional_models () =
   let first =
     match
       A.make_new_provider
-        ~provider_id:"openai"
         ~credential_path:"/srv/credentials/openai-api-key"
         ~catalog
         [ "gpt-5.5"; "gpt-4o" ]
@@ -116,7 +116,7 @@ let test_new_provider_and_additional_models () =
    | Error error -> Alcotest.failf "unexpected duplicate error: %s" (A.error_message error)
    | Ok _ -> Alcotest.fail "duplicate new provider must be refused");
   let more =
-    match A.make_additional_models ~provider_id:"openai" ~catalog [ "gpt-4o-mini" ] with
+    match A.make_additional_models ~catalog [ "gpt-4o-mini" ] with
     | Ok addition -> addition
     | Error error -> Alcotest.fail (A.error_message error)
   in
@@ -136,7 +136,7 @@ let test_new_provider_and_additional_models () =
     [ "gpt-5.5"; "gpt-4o"; "gpt-4o-mini" ]
     (A.declared_model_api_names expanded ~provider_id:"openai");
   let repeated =
-    match A.make_additional_models ~provider_id:"openai" ~catalog [ "gpt-4o" ] with
+    match A.make_additional_models ~catalog [ "gpt-4o" ] with
     | Ok addition -> addition
     | Error error -> Alcotest.fail (A.error_message error)
   in
@@ -216,45 +216,72 @@ request-path = "/responses"
 let test_slug_and_collision_checks () =
   Alcotest.(check string) "model slug normalizes punctuation" "openai-gpt-5-5" (A.model_slug "OpenAI/gpt-5.5");
   let _display_name, catalog = openai_catalog () in
-  let synth =
-    [ { A.id = "foo/bar"
-      ; label = "foo/bar"
-      ; max_context = 128000
-      ; default_reasoning_effort = None
-      ; supports_tools = true
-      ; supports_image_input = None
-      ; supports_streaming = true
-      }
-    ; { A.id = "foo.bar"
-      ; label = "foo.bar"
-      ; max_context = 128000
-      ; default_reasoning_effort = None
-      ; supports_tools = true
-      ; supports_image_input = None
-      ; supports_streaming = true
-      }
-    ]
-  in
-  (match A.make_additional_models ~provider_id:"openai" ~catalog:synth [ "foo/bar"; "foo.bar" ] with
+  (match A.make_additional_models ~catalog [ "foo/bar"; "foo.bar" ] with
    | Error (A.Model_slug_collision ("foo/bar", "foo.bar")) -> ()
    | Error error -> Alcotest.failf "unexpected collision error: %s" (A.error_message error)
    | Ok _ -> Alcotest.fail "colliding slugs must be refused");
-  (match A.validate_selection ~provider_id:"openai" ~catalog [] with
+  (match A.validate_selection ~catalog [] with
    | Error A.No_models -> ()
    | Error error -> Alcotest.failf "unexpected empty validate error: %s" (A.error_message error)
    | Ok () -> Alcotest.fail "empty validate_selection must be refused");
-  (match A.validate_selection ~provider_id:"openai" ~catalog [ "gpt-5.5"; "gpt-5.5" ] with
+  (match A.validate_selection ~catalog [ "gpt-5.5"; "gpt-5.5" ] with
    | Error (A.Repeated_model "gpt-5.5") -> ()
    | Error error -> Alcotest.failf "unexpected duplicate validate error: %s" (A.error_message error)
    | Ok () -> Alcotest.fail "duplicate validate_selection must be refused");
-  (match A.validate_selection ~provider_id:"openai" ~catalog [ "no-such-model" ] with
+  (match A.validate_selection ~catalog [ "no-such-model" ] with
    | Error (A.Unknown_model "no-such-model") -> ()
    | Error error -> Alcotest.failf "unexpected unknown validate error: %s" (A.error_message error)
    | Ok () -> Alcotest.fail "unknown validate_selection must be refused");
-  match A.make_additional_models ~provider_id:"openai" ~catalog [] with
+  match A.make_additional_models ~catalog [] with
   | Error A.No_models -> ()
   | Error error -> Alcotest.failf "unexpected empty error: %s" (A.error_message error)
   | Ok _ -> Alcotest.fail "empty model list must be refused"
+;;
+
+let test_catalog_replacement () =
+  let module Snapshot = Llm_provider.Catalog_snapshot in
+  let original = Snapshot.current () in
+  Fun.protect ~finally:(fun () -> Snapshot.publish original) (fun () ->
+    let _, catalog = openai_catalog () in
+    let selection = [ "gpt-5.5" ] in
+    let addition = A.make_additional_models ~catalog selection |> Result.get_ok in
+    let replacement =
+      Llm_provider.Model_catalog.of_toml_string ~source:"replacement" {|
+[[providers]]
+id = "openai"
+kind = "openai_compat"
+base_url = "https://other.invalid/v1"
+request_path = "/responses"
+auth = "api-key"
+capabilities_base = "openai_chat"
+
+[[models]]
+model_id = "changed-model"
+provider_name = "openai"
+base = "openai_chat_extended"
+max_context_tokens = 8192
+supports_tools = true
+supports_native_streaming = true
+|} |> Result.get_ok
+    in
+    Snapshot.publish
+      (Snapshot.of_catalogs ~models:(Some replacement) ~providers:None |> Result.get_ok);
+    let changed label = function
+      | Error (A.Catalog_changed "openai") -> ()
+      | Error error -> Alcotest.failf "%s: %s" label (A.error_message error)
+      | Ok _ -> Alcotest.failf "%s retained a selection across publications" label
+    in
+    changed "preflight" (A.validate_selection ~catalog selection);
+    changed "new provider"
+      (A.make_new_provider ~catalog ~credential_path:"/private/test" selection);
+    changed "additional models" (A.make_additional_models ~catalog selection);
+    changed "append" (A.append addition existing);
+    let _, active = openai_catalog () in
+    Alcotest.(check (list string)) "rows come from the active surface"
+      [ "changed-model" ] (List.map (fun (row : A.model) -> row.id) (A.models active));
+    match A.validate_selection ~catalog:active [ "changed-model" ] with
+    | Ok () -> ()
+    | Error error -> Alcotest.fail (A.error_message error))
 ;;
 
 let () =
@@ -265,6 +292,10 @@ let () =
             "catalog models filters API-key providers"
             `Quick
             test_catalog_models_filters_api_key_providers
+        ; Alcotest.test_case
+            "replacement invalidates earlier selections and supplies the next rows"
+            `Quick
+            test_catalog_replacement
         ; Alcotest.test_case
             "new provider and additional models round-trip through TOML"
             `Quick

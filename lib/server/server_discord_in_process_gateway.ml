@@ -796,6 +796,8 @@ type model_routing =
       (string, State.send_error) result
   }
 
+type reply_purpose = Ordinary_turn | Model_control of (string -> unit)
+
 let post_reply ~channel_id ~reply_to_message_id ~content =
   State.send_message ?clock:(Eio_context.get_clock_opt ()) ~channel_id
     ~content ~reply_to_message_id ()
@@ -916,17 +918,17 @@ let accept_message_create
     in
     (* Menu drafts and controls must never become Keeper input or attention.
        Only the confirmed question follows the ordinary admission boundary. *)
-    let submit ~dispatch ~content ~text =
+    let submit purpose ~dispatch ~content ~text =
       let (_ : string option) =
         record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id ~conversation
           ~message_id ~author_id ~author_name ~display_name ~content ~text ~attachments
           ~mentions_bot ~author_is_user_message ~route:"triggered" ~urgency
       in
-      Some (Channel_gate.handle_inbound ~dispatch { msg with content }, ignore)
+      Some (Channel_gate.handle_inbound ~dispatch { msg with content }, purpose)
     in
     let local content posted =
       Some (Ok { Channel_gate.keeper_name; content; structured = None;
-                 turn_stats = None; message_request = None }, posted)
+                 turn_stats = None; message_request = None }, Model_control posted)
     in
     let outcome =
       match
@@ -936,14 +938,23 @@ let accept_message_create
           ~attachments:(List.map (fun attachment_id ->
             Keeper_chat_operation_payload.Discord_image { attachment_id }) image_ids)
       with
-      | Error detail -> Some (Error (Channel_gate.Internal detail), ignore)
+      | Error detail -> Some (Error (Channel_gate.Internal detail), Ordinary_turn)
       | Ok delivery ->
-        let ordinary () = submit ~dispatch:(dispatch_for_delivery delivery) ~content ~text in
+        let ordinary () =
+          submit Ordinary_turn ~dispatch:(dispatch_for_delivery delivery) ~content ~text
+        in
         match models with
         | None -> ordinary ()
         | Some { menu; select; post = _ } ->
           match Channel_gate.validate msg with
-          | Error err -> Some (Error (Channel_gate.Validation err), ignore)
+          | Error err ->
+            let purpose =
+              if author_is_user_message && Model_menu.reserved menu ~bot:bot_user_id
+                   ~reply_message:message_reference_message_id raw_content
+              then Model_control (Model_menu.notice_posted menu)
+              else Ordinary_turn
+            in
+            Some (Error (Channel_gate.Validation err), purpose)
           | Ok () ->
             let origin : Model_menu.origin =
               { guild = guild_id; channel = channel_id; keeper = keeper_name
@@ -956,53 +967,51 @@ let accept_message_create
                     ~has_attachments:(attachments <> []) ~render raw_content with
             | Ordinary -> ordinary ()
             | Ignore -> None
-            | Notice content -> local content ignore
+            | Notice content -> local content (Model_menu.notice_posted menu)
             | Menu { content; posted } -> local content posted
             | Confirmed { question; question_message_id; choice } ->
               let model_choice : Keeper_chat_operation_payload.discord_selection =
                 { question_message_id; preferred = choice }
               in
-              submit ~dispatch:(select ~model_choice ~delivery)
+              submit (Model_control (Model_menu.notice_posted menu))
+                ~dispatch:(select ~model_choice ~delivery)
                 ~content:question ~text:question
     in
     let post = match models with Some routing -> routing.post | None -> post_reply in
     match outcome with
     | None -> None
-    | Some (outcome, posted) -> Some (fun () ->
+    | Some (outcome, purpose) -> Some (fun () ->
+     let posted id = match purpose with
+       | Ordinary_turn -> ()
+       | Model_control receipt -> receipt id
+     in
      match outcome with
      | Error gate_err ->
+       let notify content =
+         match post ~channel_id ~content ~reply_to_message_id:message_id with
+         | Ok id ->
+           posted id;
+           Discord_observability.record_reply Discord_observability.Reply_send_ok
+         | Error e ->
+           Discord_observability.record_reply Discord_observability.Reply_send_failed;
+           Log.Server.error "discord send failure notice failed (channel=%s): %s"
+             channel_id (Format.asprintf "%a" State.pp_send_error e)
+       in
        (match gate_err with
         | Channel_gate.Dispatch_unavailable ->
-          let notice =
-            Printf.sprintf "⚠️ `%s` 오프라인" keeper_name
-          in
-          (match post ~channel_id ~content:notice ~reply_to_message_id:message_id with
-           | Ok _ ->
-             Discord_observability.record_inbound_dispatch
-               Discord_observability.Dispatch_unavailable;
-             Discord_observability.record_reply
-               Discord_observability.Reply_send_ok
-           | Error e ->
-             Discord_observability.record_inbound_dispatch
-               Discord_observability.Dispatch_unavailable;
-             Discord_observability.record_reply
-               Discord_observability.Reply_send_failed;
-             Log.Server.error
-               "discord send unavailable notice failed (channel=%s): %s"
-               channel_id
-               (Format.asprintf "%a" State.pp_send_error e));
-         Log.Server.info
-           "discord inbound -> keeper unavailable, notice sent (channel=%s keeper=%s)"
-           channel_id keeper_name
-        | Channel_gate.Validation _
-        | Channel_gate.Keeper_error _
-        | Channel_gate.Internal _ ->
-          Discord_observability.record_inbound_dispatch
-            Discord_observability.Gate_error;
-          Log.Server.warn
-            "discord inbound -> keeper failed (channel=%s keeper=%s): %s"
-            channel_id keeper_name
-            (Channel_gate.gate_error_to_string gate_err))
+          Discord_observability.record_inbound_dispatch Discord_observability.Dispatch_unavailable;
+          notify (Printf.sprintf "⚠️ `%s` 오프라인" keeper_name)
+        | Channel_gate.Validation _ | Channel_gate.Keeper_error _ | Channel_gate.Internal _ ->
+          Discord_observability.record_inbound_dispatch Discord_observability.Gate_error;
+          Log.Server.warn "discord inbound -> keeper failed (channel=%s keeper=%s): %s"
+            channel_id keeper_name (Channel_gate.gate_error_to_string gate_err);
+          (* Never re-arm a consumed menu on an ambiguous owner result. *)
+          match purpose, gate_err with
+          | Ordinary_turn, _ | Model_control _, Dispatch_unavailable -> ()
+          | Model_control _, Validation _ ->
+            notify "질문을 접수하지 못했어요. 내용을 확인하고 `/모델`로 다시 시작하세요."
+          | Model_control _, (Keeper_error _ | Internal _) ->
+            notify "질문이 접수됐는지 확인할 수 없어요. 중복 실행을 피하려면 다시 보내기 전에 운영자에게 이 답글을 보여 주세요.")
      | Ok { message_request = Some request; _ } ->
        (* The queue took the message and [content] only says so; the turn posts
           its answer when it runs. The sender's message is marked instead. *)

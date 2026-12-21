@@ -31,6 +31,10 @@ val reserved :
 (** Recognize a control or a reply to a menu before the passive/wake split.
     This never authorizes it or opens a turn. *)
 
+val notice_posted : t -> string -> unit
+(** A reply to a correction or a failure notice remains a control. Its
+    receipt can never authorize a selection. *)
+
 val handle :
   t -> origin:origin -> author_is_user_message:bool -> message_id:string ->
   reply_channel:string option -> reply_author:string option ->

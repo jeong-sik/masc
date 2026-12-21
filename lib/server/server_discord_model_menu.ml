@@ -106,6 +106,12 @@ let reserved t ~bot ~reply_message text =
   | Other -> menu_reply t reply_message
 ;;
 
+let remember t id =
+  if id <> "" then t.posted_ids <- id :: List.take (cache_capacity - 1) t.posted_ids
+;;
+
+let notice_posted t id = under_lock t (fun _ -> remember t id)
+
 let menu_text ~question candidates =
   let title = "이번 질문에 어떤 모델을 먼저 쓸까요?\n**1**  자동 선택 (추천)" in
   let example =
@@ -158,7 +164,7 @@ let ask t origin question_message_id question =
           under_lock t (fun _ ->
             if id <> "" && Option.is_none prompt.sent then begin
               prompt.sent <- Some id;
-              t.posted_ids <- id :: List.take (cache_capacity - 1) t.posted_ids
+              remember t id
             end)
         in
         Menu { content; posted })
@@ -212,10 +218,10 @@ let handle t ~origin ~author_is_user_message ~message_id ~reply_channel ~reply_a
       end)
   in
   match command ~bot:origin.bot text with
-  | Other when menu_reply t reply_message -> invalid
-  | Other -> Ordinary
-  | (Ask _ | Select _)
+  | Other when not (menu_reply t reply_message) -> Ordinary
+  | (Other | Ask _ | Select _)
     when not author_is_user_message || Option.is_none origin.bot || duplicate () -> Ignore
+  | Other -> invalid
   | (Ask _ | Select _) when has_attachments -> text_only
   | Ask args -> ask t origin message_id (if args = "" then "" else render args)
   | Select args ->

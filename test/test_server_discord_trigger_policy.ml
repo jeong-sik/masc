@@ -843,7 +843,7 @@ let test_model_control_admission () =
     | Ok event -> event
     | Error detail -> fail detail
   in
-  let test unmentioned =
+  let test ~reject unmentioned =
     let rows = [row ~trigger:Mention_only ~unmentioned (Channel channel_id)] in
     with_bound_luna ~rows @@ fun ~base_dir ingress ->
     let turns = ref [] and receipts = ref [] in
@@ -860,7 +860,10 @@ let test_model_control_admission () =
         ~available:(fun ~keeper_name ->
           Keeper_model_choice.For_testing.options ~keeper_name ~name_of:Option.some
             (Runtime_lane.make ~id:"writing" ["red"; "blue"])) in
-    let post ~channel_id:_ ~reply_to_message_id ~content:_ =
+    let post ~channel_id:_ ~reply_to_message_id ~content =
+      if reply_to_message_id = "1104" then (
+        check bool "send an admission notice" true (String.trim content <> "");
+        check bool "internal cause stays private" false (String.contains content '#'));
       receipts := reply_to_message_id :: !receipts;
       Ok ("8" ^ reply_to_message_id)
     in
@@ -874,7 +877,8 @@ let test_model_control_admission () =
       check (option string) "confirmation owns delivery" (Some "1104") delivery.external_message_id;
       check string "original message owns quoted context" "1101" model_choice.question_message_id;
       turns := (content, Option.map Keeper_model_choice.label model_choice.preferred) :: !turns;
-      Gate_protocol.Reply { content = ""; structured = None; stats = None; message_request = None }
+      if reject then Gate_protocol.Keeper_error_result "#internal"
+      else Gate_protocol.Reply { content = ""; structured = None; stats = None; message_request = None }
     in
     let models : G.model_routing = {menu; select; post} in
     let dispatch_for_delivery _ = fail "a menu message reached ordinary chat" in
@@ -895,13 +899,24 @@ let test_model_control_admission () =
     triggered (event ~reply "1104" "/선택 3");
     ambient (event ~reply ~ping:false "1105" "3");
     triggered (event ~reply "1106" "3");
+    drain ();
+    check (list string) "tell the sender once if admission was uncertain"
+      (if reject then ["1104"] else []) (List.filter (String.equal "1104") !receipts);
+    let correction = "81106" in
+    ambient (event ~reply:correction ~ping:false "1107" "2");
+    triggered (event ~reply:correction "1108" "2");
+    triggered (event ~reply:correction "1108" "2");
+    if reject then triggered (event ~reply:"81104" "1109" "1");
     fun () ->
+      check (list string) "a repeated correction is not answered twice"
+        ["1108"] (List.filter (String.equal "1108") !receipts);
       check (list (pair string (option string))) "one question, one preferred model"
         ["sky", Some "blue"] !turns;
       check (list string) "only the submitted question was recorded" ["1104"]
         (recorded_message_ids ~base_dir)
   in
-  List.iter test [Channel_gate_discord_binding.Passive; Wake]
+  List.iter (fun stance -> test ~reject:false stance; test ~reject:true stance)
+    [Channel_gate_discord_binding.Passive; Wake]
 ;;
 
 let test_row_stance_decides_an_unmentioned_message () =

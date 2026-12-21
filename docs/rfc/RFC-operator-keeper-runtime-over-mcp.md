@@ -63,7 +63,9 @@ related: ["keeper-events-reach-their-readers"]
 - 거절한다:
   - 사람 Keeper 이름. `Operator_admin` 은 사람 Keeper 에 늘 거짓이다.
   - 주인이 Admin 이 아닌 PAT, 두 효과 중 하나라도 없는 PAT.
-- Keeper 턴 도구 표면(`lib/keeper/keeper_tool_descriptor.ml`)에는 넣지 않는다. 운영자 Keeper 의 턴은 모든 운영자 Keeper 에 `Operator_admin` 이 참이다(`Keeper_access.check_operator_turn`, `lib/keeper_access.ml:193`). 넣으면 어느 운영자 Keeper 든 자기와 다른 운영자 Keeper 를 다른 유료 계정으로 옮길 수 있다. 계정을 고르는 일은 운영자가 한다.
+- Keeper 모델에는 내보내지 않는다. 운영자 Keeper 의 턴은 모든 운영자 Keeper 에 `Operator_admin` 이 참이다(`Keeper_access.check_operator_turn`, `lib/keeper_access.ml:193`). 모델이 부를 수 있으면 어느 운영자 Keeper 든 자기와 다른 운영자 Keeper 를 다른 유료 계정으로 옮길 수 있다. 계정을 고르는 일은 운영자가 한다.
+  - descriptor 는 형제 도구(`masc_keeper_up`)처럼 `Operator_only` 로 둔다. Keeper 표면의 모든 도구에 descriptor 하나를 요구하는 무결성 시험이 있고, `Operator_only` 는 모델에 이름을 주지 않는다.
+  - Keeper 턴 디스패처(`Keeper_dispatch_ref`)는 이 도구 이름을 받으면 정책 거절을 돌려준다.
 - 다른 후보와 버린 이유:
   - 새 PAT 효과(`manage_runtime_assignment`): 발급, 문서, 시험할 곳이 늘어난다. 운영자 PAT 는 이미 운영자 Keeper 를 모두 다룬다.
   - 대시보드만 쓰기: 운영자가 MCP 길을 원했다. 12-11 Slack bind 도구(#58428)를 닫은 결정과 다르다. 그 도구는 CanAdmin 이라 아무도 부를 수 없었다.
@@ -107,7 +109,7 @@ related: ["keeper-events-reach-their-readers"]
   - `manage_operator_keeper` 가 없는 PAT, scope 가 `All` 인 PAT, 주인이 Admin 이 아닌 PAT: 거절.
   - 사람 Keeper 이름: 거절. 판정 시험용 대역(`Test_operator_access`)은 모든 이름을 운영자 Keeper 로 보므로, 사람 Keeper 가 있는 계정 구역을 만든다.
   - `name` 이 빠진 호출: 거절.
-  - Keeper 턴 도구 표면에 도구가 없다.
+  - Keeper 모델에 도구 이름이 나가지 않고, Keeper 턴이 부르면 거절된다.
 - 쓰기는 임시 runtime.toml 로 본다.
   - 그 Keeper 줄만 바뀌고 다른 줄은 그대로다.
   - 같은 값이면 `applied = false` 이고 파일 revision 이 그대로다.

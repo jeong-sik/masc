@@ -1979,6 +1979,23 @@ let test_keeper_dispatch_ref_reaches_every_keeper_descriptor () =
         "Keeper_dispatch_ref.dispatch returned None for %d keeper descriptor(s): %s"
         (List.length unreachable)
         (String.concat ", " unreachable);
+    (* RFC operator-keeper-runtime-over-mcp D1: a Keeper turn reaches the
+       runtime assignment tool only to be refused. *)
+    (match
+       !Keeper_dispatch_ref.dispatch
+          ~config
+          ~caller
+          ~publication_recovery_provider:publication_recovery.provider
+          ~name:"masc_keeper_runtime_assign"
+          ~args:(`Assoc [ "name", `String agent_name; "runtime_id", `String "openai.gpt" ])
+          ()
+     with
+     | Some result ->
+       Alcotest.(check bool)
+         "a Keeper turn is refused masc_keeper_runtime_assign"
+         false
+         (Tool_result.is_success result)
+     | None -> Alcotest.fail "masc_keeper_runtime_assign has no Keeper-turn answer");
     let surface_ctx : _ Keeper_tool_surface.context =
       { config
       ; agent_name

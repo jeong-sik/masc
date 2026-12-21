@@ -934,8 +934,19 @@ let () =
            operator Keeper's turn passes Operator_admin on every operator
            Keeper, so a turn could move any of them onto another paid account.
            Its descriptor is Operator_only, so the model is never offered it;
-           a turn that names it anyway gets nothing here. *)
-        | Keeper_tool_name.Keeper_runtime_assign -> None
+           a turn that names it anyway is refused before anything is read. *)
+        | Keeper_tool_name.Keeper_runtime_assign ->
+          Some
+            (tool_result_error_data
+               ~tool_name:name
+               ~effect_disposition:Tool_result.Proven_pre_effect
+               ~class_:Tool_result.Policy_rejection
+               (`Assoc
+                  [ ( "error"
+                    , `String
+                        "masc_keeper_runtime_assign is for an operator's MCP client; a \
+                         Keeper turn cannot change runtime assignments" )
+                  ]))
         | Keeper_tool_name.Keeper_audit ->
           Some
             (tool_result_with_tool_name

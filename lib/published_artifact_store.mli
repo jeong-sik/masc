@@ -23,6 +23,15 @@ val publish : base_path:string -> author:string -> Published_artifact.request ->
     revision's reference, JSON null clears it and a string sets it. Creation
     treats omitted and null references as absent. *)
 val list : base_path:string -> (listing, error) result
+type latest_listing =
+  { latest_revisions : (string * Published_artifact.revision) list
+  ; latest_diagnostics : (string * string) list
+  }
+val list_latest : base_path:string -> (latest_listing, error) result
+(** The inventory and diagnostics of [list], typed: each artifact's id and
+    latest revision, in [list]'s order. The revision keeps the body preview
+    its record stores, which [list] clears. This is a metadata read; it does
+    not read revision bodies. *)
 val list_with_authors : base_path:string -> (listing, error) result
 (** The same latest-publication inventory and diagnostics as [list], with an
     [authors] array containing all distinct authors recorded in each artifact's

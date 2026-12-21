@@ -156,7 +156,6 @@
 (include stanzas/test_keeper_patch_walk_tools.inc)
 (include stanzas/test_patchbay_walk_host.inc)
 (include stanzas/test_keeper_slack_guest_inbox.inc)
-(include stanzas/test_server_slack_guest_runner.inc)
 (include stanzas/test_server_slack_sender_gate.inc)
 (include stanzas/test_slack_template.inc)
 (include stanzas/test_slack_template_catalog.inc)

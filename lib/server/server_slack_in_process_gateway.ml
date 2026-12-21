@@ -805,30 +805,6 @@ let accept_inbound ~(app : gateway_app) ~bot_user_id ~fork_offer ~context_cache
    The turn's later states replace it (Server_slack_turn_reactions). *)
 let receipt_reaction = Server_slack_turn_reactions.reaction Server_slack_turn_reactions.Received
 
-type reply_failure =
-  | Reply_app_unreachable of Slack_app.token_error
-  | Reply_not_sent of Slack_rest_client.error
-
-let reply_failure_to_string = function
-  | Reply_app_unreachable error -> Slack_app.token_error_to_string error
-  | Reply_not_sent error -> Format.asprintf "slack rest error: %a" Slack_rest_client.pp_error error
-
-(* The bot token of the Keeper's own app: a Keeper whose app is gone or not
-   open has none, and nothing else stands in for it. *)
-let send_reply ~keeper_name ~clock ~channel_id ~thread_ts ~text =
-  match Slack_apps.bot_token_for ~keeper_name with
-  | Error error -> Error (Reply_app_unreachable error)
-  | Ok token ->
-    Slack_rest_client.send_message ~clock ~token ~channel_id ~text ~thread_ts ()
-    |> Result.map_error (fun error -> Reply_not_sent error)
-
-let send_ephemeral ~keeper_name ~clock ~channel_id ~user_id ~thread_ts ~text =
-  match Slack_apps.bot_token_for ~keeper_name with
-  | Error error -> Error (Reply_app_unreachable error)
-  | Ok token ->
-    Slack_rest_client.post_ephemeral ~clock ~token ~channel_id ~user_id ?thread_ts ~text ()
-    |> Result.map_error (fun error -> Reply_not_sent error)
-
 (* The receipt runs on the ingress lane, so the Owner may claim the turn
    before 👀 lands, and the turn's own projection then finds no 👀 to take
    off (Server_slack_turn_reactions). The Owner answers this read in the
@@ -1404,16 +1380,8 @@ let tell_sender ~ingress ~post_ephemeral ~keeper_name ~channel_id ~thread_ts ~ev
       keeper_name event_id (Connector_ingress_lane.submit_error_to_string error)
 
 (* ---------------------------------------------------------------- *)
-(* Slack guests: where the gate judges them (RFC                     *)
-(* a-slack-guest-speaks-in-the-keepers-chat-queue §3.1) and what the  *)
-(* guest walk runner posts with (RFC a-keeper-answers-its-slack-guests) *)
+(* Slack guests (RFC a-slack-guest-speaks-in-the-keepers-chat-queue)  *)
 (* ---------------------------------------------------------------- *)
-
-type guest_runner =
-  | Not_running
-  | Running of (engine_name:string -> unit)
-
-let guest_runner : guest_runner Atomic.t = Atomic.make Not_running
 
 (* Where a message was written, for a guest grant of a channel.
 

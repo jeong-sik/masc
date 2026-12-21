@@ -2246,14 +2246,6 @@ let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
           boot_stage "discord_gateway.begin";
           Server_discord_in_process_gateway.start ~sw ~env ~clock ~state;
           boot_stage "discord_gateway.end")
-      ; slack_guest_runner = (fun () ->
-          (* A stage of its own before the gateway: its first guest message
-             wakes the runner (RFC a-keeper-answers-its-slack-guests §3.2),
-             and a runner that fails to start does not keep the gateway
-             from starting. *)
-          boot_stage "slack_guest_runner.begin";
-          Server_slack_guest_runner.start ~sw ~env ~state;
-          boot_stage "slack_guest_runner.end")
       ; slack_gateway = (fun () ->
           boot_stage "slack_gateway.begin";
           Server_slack_in_process_gateway.start ~sw ~env ~state;

@@ -114,6 +114,12 @@ let save_over ~base_path ~trusted who ~patch_id ~toml ~replaces =
     in
     R.json R.Ok_200 [ "patch", patch ]
   | Store.Save_validation_failure reason -> error R.Bad_request_400 reason
+  | Store.Save_jack_refused reason ->
+    error
+      R.Bad_request_400
+      (reason
+       ^ ". masc_my_patch_jacks lists the jacks a cable may name, and says which of them \
+          something sends on.")
   | Store.Save_walk_law_failure refusals ->
     error
       R.Bad_request_400
@@ -167,35 +173,83 @@ let delete ~base_path who ~patch_id =
       (Store.storage_failure_reason ~via:"masc_my_patch_delete" ~caller ~outcome:`Deleted failure)
 ;;
 
-(* A jack as a cable names it. [produced] says something sends on an out
-   jack outside a patch; [operator_only] says only a patch with operator
-   authority saves a cable into an in jack. *)
-let out_jack_json (view : Offered.out_jack_view) =
+(* A jack as a cable names it, or its port alone. [produced] says something
+   sends on an out jack outside a patch; [operator_only] says only a patch
+   with operator authority saves a cable from the out jack or into the in
+   jack. *)
+let out_row (key, text) (view : Offered.out_jack_view) =
   `Assoc
-    [ "jack", `String (Patchbay_first_class.out_jack_to_string view.Offered.jack)
+    [ key, `String text
     ; "produced", `Bool view.Offered.produced
+    ; "operator_only", `Bool (Offered.out_jack_operator_only view.Offered.jack)
     ]
 ;;
 
-let in_jack_json (view : In_jacks.in_jack_view) =
-  `Assoc
-    [ "jack", `String (Patchbay_first_class.in_jack_to_string view.In_jacks.in_jack)
-    ; "operator_only", `Bool view.In_jacks.operator_only
-    ]
-;;
-
-let in_jack_form_json form =
-  `Assoc
-    [ "form", `String (In_jacks.in_jack_form_to_string form)
-    ; "operator_only", `Bool (In_jacks.in_jack_form_operator_only form)
-    ]
+let in_row (key, text) ~operator_only =
+  `Assoc [ key, `String text; "operator_only", `Bool operator_only ]
 ;;
 
 let jacks_fields (jacks : In_jacks.jacks) =
-  [ "out_jacks", `List (List.map out_jack_json jacks.In_jacks.out_jacks)
-  ; "in_jacks", `List (List.map in_jack_json jacks.In_jacks.in_jacks)
-  ; "in_jack_forms", `List (List.map in_jack_form_json jacks.In_jacks.in_jack_forms)
+  [ ( "out_jacks"
+    , `List
+        (List.map
+           (fun (view : Offered.out_jack_view) ->
+              out_row ("jack", Patchbay_first_class.out_jack_to_string view.Offered.jack) view)
+           jacks.In_jacks.out_jacks) )
+  ; ( "in_jacks"
+    , `List
+        (List.map
+           (fun (view : In_jacks.in_jack_view) ->
+              in_row
+                ("jack", Patchbay_first_class.in_jack_to_string view.In_jacks.in_jack)
+                ~operator_only:view.In_jacks.operator_only)
+           jacks.In_jacks.in_jacks) )
+  ; ( "in_jack_forms"
+    , `List
+        (List.map
+           (fun form ->
+              in_row
+                ("form", In_jacks.in_jack_form_to_string form)
+                ~operator_only:(In_jacks.in_jack_form_operator_only form))
+           jacks.In_jacks.in_jack_forms) )
   ]
+;;
+
+let addresses_json modules =
+  `List (List.map (fun target -> `String (Patchbay_first_class.module_addr_to_string target)) modules)
+;;
+
+(* The modules with the same ports, and the ports once for all of them. *)
+let module_group_json (group : In_jacks.module_group) =
+  let jacks = group.In_jacks.jacks_of_first in
+  `Assoc
+    [ "addresses", addresses_json group.In_jacks.modules
+    ; ( "out_ports"
+      , `List
+          (List.map
+             (fun (view : Offered.out_jack_view) ->
+                out_row
+                  ("port", In_jacks.out_port_to_string view.Offered.jack.Patchbay_first_class.port)
+                  view)
+             jacks.In_jacks.out_jacks) )
+    ; ( "in_ports"
+      , `List
+          (List.map
+             (fun (view : In_jacks.in_jack_view) ->
+                in_row
+                  ( "port"
+                  , In_jacks.in_port_to_string view.In_jacks.in_jack.Patchbay_first_class.port )
+                  ~operator_only:view.In_jacks.operator_only)
+             jacks.In_jacks.in_jacks) )
+    ; ( "in_port_forms"
+      , `List
+          (List.map
+             (fun form ->
+                in_row
+                  ("form", In_jacks.in_port_form_to_string form)
+                  ~operator_only:(In_jacks.in_jack_form_operator_only form))
+             jacks.In_jacks.in_jack_forms) )
+    ]
 ;;
 
 (* A group file the reading refused, as [refused_json] shows a patch. *)
@@ -224,25 +278,33 @@ let refused_addon_json (refused : Offered.refused_addon) =
 let jacks ~base_path who ~module_ =
   let config = Workspace.default_config base_path in
   let access = Patchbay_caller.read_access who in
-  (* The reading GraphQL [patchbay] makes for the same access. *)
+  (* The reading GraphQL [patchbay] makes for the same caller. *)
   let offer () =
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () -> Offered.load ~config ~access)
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+        Offered.load ~config ~access ~reader:(Keeper_access.Caller who))
   in
   match module_ with
   | None ->
     let offer = offer () in
     R.json
       R.Ok_200
-      (jacks_fields (In_jacks.jacks_except_tools offer)
-       @ [ "tools", `List (List.map (fun name -> `String name) (In_jacks.tool_names offer))
-         ; ( "refused_groups"
-           , `List
-               (List.map
-                  refused_group_json
-                  (Offered.refused_groups ~config_root:(Store.config_root_of config) offer.Offered.group_scan)) )
-         ; ( "refused_addons"
-           , `List (List.map refused_addon_json (Offered.refused_addons ~access offer.Offered.addon_config)) )
-         ])
+      [ "modules", `List (List.map module_group_json (In_jacks.module_groups offer))
+      ; "finished_goals", addresses_json (In_jacks.finished_goals offer)
+      ; "addons", addresses_json (In_jacks.addon_modules offer)
+      ; "tools", `List (List.map (fun name -> `String name) (In_jacks.tool_names offer))
+      ; ( "unread_stores"
+        , `List
+            (List.map
+               (fun store -> `String (Offered.unread_store_to_string store))
+               offer.Offered.unread_stores) )
+      ; ( "refused_groups"
+        , `List
+            (List.map
+               refused_group_json
+               (Offered.refused_groups ~config_root:(Store.config_root_of config) offer.Offered.group_scan)) )
+      ; ( "refused_addons"
+        , `List (List.map refused_addon_json (Offered.refused_addons ~access offer.Offered.addon_config)) )
+      ]
   | Some raw ->
     (match Patchbay_first_class.parse_module_addr raw with
      | Error reason -> error R.Bad_request_400 reason
@@ -253,6 +315,7 @@ let jacks ~base_path who ~module_ =
           error
             R.Not_found_404
             (Printf.sprintf
-               "module '%s' offers no jack outside a patch; the answer without module lists the files the server does not read"
+               "the server offers you no module '%s'. masc_my_patch_jacks without module lists \
+                the modules it offers you, and what it could not read."
                (Patchbay_first_class.module_addr_to_string target))))
 ;;

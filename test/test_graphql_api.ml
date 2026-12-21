@@ -11010,8 +11010,10 @@ let test_patchbay_out_jacks_produced () =
   let module Offered = Masc.Patchbay_offered_jacks in
   let module In_jacks = Masc.Patchbay_offered_in_jacks in
   let offer =
+    let caller = Masc_test_deps.operator_caller () in
     Offered.load ~config
-      ~access:(Masc.Patchbay_caller.read_access (Masc_test_deps.operator_caller ()))
+      ~access:(Masc.Patchbay_caller.read_access caller)
+      ~reader:(Masc.Keeper_access.Caller caller)
   in
   Alcotest.(check (list (pair string bool)))
     "the snapshot's out jacks are the offer's, in order"
@@ -11022,23 +11024,28 @@ let test_patchbay_out_jacks_produced () =
     (List.map
        (fun row -> (gql_string (gql_member "jack" row), gql_bool (gql_member "produced" row)))
        out_jacks);
-  let every = In_jacks.jacks_except_tools offer in
-  let in_jacks =
+  let jacks_at address =
+    match Patchbay_first_class.parse_module_addr address with
+    | Error reason -> Alcotest.fail reason
+    | Ok target -> (
+        match In_jacks.jacks_at offer target with
+        | Some jacks -> jacks
+        | None -> Alcotest.failf "%s is not offered" address)
+  in
+  let in_jacks address =
     List.map
       (fun (view : In_jacks.in_jack_view) ->
         (Patchbay_first_class.in_jack_to_string view.in_jack, view.operator_only))
-      every.In_jacks.in_jacks
+      (jacks_at address).In_jacks.in_jacks
   in
-  Alcotest.(check (option bool))
-    "a Keeper's inbox is an in jack anyone wires" (Some false)
-    (List.assoc_opt "keeper:alice.in.inbox" in_jacks);
-  Alcotest.(check (option bool))
-    "a Keeper's guest reply is an in jack only the operator wires" (Some true)
-    (List.assoc_opt "keeper:alice.in.guest_reply" in_jacks);
+  Alcotest.(check (list (pair string bool)))
+    "a Keeper takes an event from anyone, and a guest reply only from the operator"
+    [ ("keeper:alice.in.inbox", false); ("keeper:alice.in.guest_reply", true) ]
+    (in_jacks "keeper:alice");
   Alcotest.(check (option bool))
     "a group's dispatch is an in jack" (Some false)
-    (List.assoc_opt "group:reviewers.in.dispatch_one" in_jacks);
-  match every.In_jacks.in_jack_forms with
+    (List.assoc_opt "group:reviewers.in.dispatch_one" (in_jacks "group:reviewers"));
+  match (jacks_at "group:reviewers").In_jacks.in_jack_forms with
   | [ form ] ->
       let text = In_jacks.in_jack_form_to_string form in
       Alcotest.(check string)

@@ -47,6 +47,16 @@ type tool_port_view = {
   tool_out_jacks : out_jack_view list;
 }
 
+(** A module outside a patch that is neither a tool nor an add-on. *)
+type module_port_view = {
+  module_addr : Patchbay_first_class.module_addr;
+  finished : bool;
+      (** A completed or dropped Goal. Its jacks send nothing more unless the
+          Goal is reopened, which sends on [out.executing] again. [false] for
+          every other module. *)
+  module_out_jacks : out_jack_view list;
+}
+
 type addon_port_view = {
   run_id : string;
   installation_id : string;
@@ -79,6 +89,12 @@ val offered_out_jack_view :
     is in. [utilities] are those of the patch the jack is in; a jack outside
     a patch names none. *)
 
+val out_jack_operator_only : Patchbay_first_class.out_jack -> bool
+(** Only a patch with operator authority saves a cable from it. The walk laws
+    let [out.guest_message] go only to a walk's [in.run]
+    ({!Patchbay_walks}), and only such a patch names that port
+    ({!Patchbay_first_class.requires_operator_authority_in_port}). *)
+
 val rings_outside_patch :
   installed:Patchbay_jack_rings.installed_addon list ->
   Patchbay_first_class.out_jack ->
@@ -90,7 +106,8 @@ val offered_out_jacks_of_owner :
   Patchbay_first_class.module_addr ->
   out_jack_view list
 (** The jacks of a module that is not a tool or an add-on: each port of a
-    domain, Keeper, group, goal or fusion the grammar takes at [owner]. *)
+    domain, Keeper, group, goal, fusion, sub-board or schedule the grammar
+    takes at [owner]. *)
 
 val load_available_tools :
   rings:(Patchbay_first_class.out_jack -> bool) ->
@@ -148,6 +165,24 @@ val fusion_profiles :
   (Fusion_policy.t, string) result -> Patchbay_first_class.slug list
 (** The profile addresses of an enabled policy's presets. *)
 
+val patchbay_schedules :
+  Workspace_utils.config ->
+  reader:Keeper_access.caller ->
+  (string list, Schedule_store.read_error) result
+(** The ids of the schedules a cable may start from, sorted: [reader] may read
+    the schedule, it has not ended, and each time it is due it sends a tick to
+    [out.tick] ([Keeper_wake_to_patchbay]). *)
+
+(** A store {!load} reads modules from and could not read, so [modules] lacks
+    what the store holds. *)
+type unread_store =
+  | Goals
+  | Schedules
+  | Sub_boards
+
+val unread_store_to_string : unread_store -> string
+(** ["goals"], ["schedules"] or ["sub_boards"]. *)
+
 (** One reading of what the offer is built from, and the offer. *)
 type t = {
   addon_config : Lane_addon_config.snapshot;
@@ -158,23 +193,30 @@ type t = {
   group_scan : Keeper_group_config.directory_scan;
   groups : Keeper_group_config.t list;
       (** The groups of [group_scan] that read, in its order. *)
-  goals : Goal_store.goal list;  (** [[]] when the Goal store cannot be read. *)
+  goals : Goal_store.goal list;
+      (** [[]] when the Goal store cannot be read; [unread_stores] says so. *)
   fusion_policy : (Fusion_policy.t, string) result;
-  modules : Patchbay_first_class.module_addr list;
-      (** The modules outside a patch that are not tools or add-ons: the
-          tasks, goals, verifier and board domains, the Fusion profiles, the
-          configured Keepers, the groups that read and each goal. *)
+  unread_stores : unread_store list;
+  modules : module_port_view list;
+      (** The tasks, goals, verifier and board domains, the Fusion profiles,
+          the configured Keepers, the groups that read, each goal, each
+          sub-board and the {!patchbay_schedules} of the reader. *)
   tools : tool_port_view list;
   addons : addon_port_view list;
   out_jacks : out_jack_view list;
       (** The jacks of [modules], then of [tools], then of [addons]. *)
 }
 
-val load : config:Workspace_utils.config -> access:Lane_addon_sources.access -> t
+val load :
+  config:Workspace_utils.config ->
+  access:Lane_addon_sources.access ->
+  reader:Keeper_access.caller ->
+  t
 (** Reads the add-on declarations, the Keeper profiles, the groups, the Goal
-    store and, for the operator, the Fusion policy, once each, and offers
-    their jacks. The add-ons, and so their jacks and tools, are those
-    [access] may see. *)
+    store, the sub-boards, the schedules and, for the operator, the Fusion
+    policy, once each, and offers their jacks. The add-ons, and so their jacks
+    and tools, are those [access] may see; the schedules are those [reader]
+    may read. *)
 
 (** A file the reading refused, by its id or file name. [detail] can name
     host paths. *)

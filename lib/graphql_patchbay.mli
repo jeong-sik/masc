@@ -10,11 +10,12 @@
       pass stopped, as a ledger that could not be read or a pass that raised,
       or why the file cannot be read; [null] while the producer reads on)
     - [<config_root>/lane-addons/*.toml] (declarative read-only; never starts
-      workers), the MCP tool names, the Keeper profiles and the goals via
-      {!Patchbay_offered_jacks.load}, which names the jacks outside a patch.
-      The person's MCP tool [masc_my_patch_jacks] offers the same out jacks
-      and refused group and add-on files for the same access; an Admin's
-      browser reads as the operator, a PAT never does.
+      workers), the MCP tool names, the Keeper profiles, the goals, the
+      sub-boards and the schedules via {!Patchbay_offered_jacks.load}, which
+      names the jacks outside a patch. The person's MCP tool
+      [masc_my_patch_jacks] offers the same out jacks and refused group and
+      add-on files for the same access and reader; an Admin's browser reads
+      as the operator, a PAT never does.
 
     Every GraphQL enum exposed here is a payload-free closed sum annotated with
     [[@@deriving enumerate]] because [graphql] 0.14.0 compares enum values by
@@ -63,7 +64,10 @@ val unknown_group_identities_message : string list -> string
 
 val make_fields :
   authorize_read:
-    ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result) ->
+    ('ctx ->
+    ( Workspace_utils.config * Lane_addon_sources.access * Keeper_access.caller,
+      Gql_field_error.t )
+    result) ->
   authorize_patch_write:
     ('ctx ->
     ( Workspace_utils.config * Patchbay_toml.caller * Lane_addon_sources.access,

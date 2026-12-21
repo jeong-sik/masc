@@ -42,8 +42,9 @@ id = "new-task"
 from = "domain:tasks.out.task_created"
 to = "keeper:alpha.in.inbox"
 
-Each cable goes from the jack that sends to the jack that receives. The \
-patch is on at once; enabled = false under [patch] stores it turned off."""
+Each cable goes from the jack that sends to the jack that receives; \
+masc_my_patch_jacks lists the jacks you may name. The patch is on at \
+once; enabled = false under [patch] stores it turned off."""
 
 [[params]]
 name = "create_only"

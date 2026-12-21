@@ -38,7 +38,7 @@ let must_parse ?id toml =
 let refused label toml =
   match parse toml with
   | Error (T.Invalid_schema (_ : string)) -> ()
-  | Error ((T.Invalid_toml _ | T.Invalid_graph _) as err) ->
+  | Error ((T.Invalid_toml _ | T.Unknown_jack _ | T.Invalid_graph _) as err) ->
       Alcotest.failf "%s: refused as %s" label (T.parse_error_to_string err)
   | Ok (_ : T.patch_doc) -> Alcotest.failf "%s: read" label
 

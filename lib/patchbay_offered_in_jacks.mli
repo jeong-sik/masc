@@ -1,5 +1,5 @@
-(** The in jacks a reader may wire outside any patch, and the jacks of one
-    module or of every module but the tools, from one
+(** The in jacks a reader may wire outside any patch, the jacks of one module,
+    and the ports of every module but the tools and the add-ons, from one
     {!Patchbay_offered_jacks.load}.
 
     The person's MCP tool [masc_my_patch_jacks] ({!Server_person_patches})
@@ -23,6 +23,13 @@ type in_jack_form =
 val in_jack_form_to_string : in_jack_form -> string
 (** The form as a cable names it, with [<k>] for the number, e.g.
     ["group:review.in.quorum:<k>"]. *)
+
+(** A jack is written as its module, a dot and its port. These write the
+    port: ["out.turn_closed"], ["in.inbox"], ["in.quorum:<k>"]. *)
+
+val out_port_to_string : Patchbay_first_class.out_port -> string
+val in_port_to_string : Patchbay_first_class.in_port -> string
+val in_port_form_to_string : in_jack_form -> string
 
 val in_jack_form_operator_only : in_jack_form -> bool
 
@@ -53,27 +60,43 @@ val kind_of_in_port : Patchbay_first_class.in_port -> in_port_kind
     skip it: what the offer does with a kind is a match with no wildcard
     either. *)
 
-(** The jacks a cable may name at one module, or at many. *)
+(** The jacks a cable may name at one module. *)
 type jacks = {
   out_jacks : Patchbay_offered_jacks.out_jack_view list;
   in_jacks : in_jack_view list;
-      (** Every in jack that takes no number. For a module, the ports without
-          a parameter the grammar takes there, with no utility and no walk
+      (** Every in jack that takes no number: the ports without a parameter
+          the grammar takes at the module, with no utility and no walk
           declared, in {!Patchbay_first_class.compare_in_port} order. An
           add-on's [refresh] and [act:<action>] are not asked: they are its
           [addon_in_jacks], after its other ports. *)
   in_jack_forms : in_jack_form list;
-      (** The modules that take a quorum, as forms. *)
+      (** The quorum of a module that takes one, as a form. *)
 }
 
-val jacks_except_tools : Patchbay_offered_jacks.t -> jacks
-(** The jacks of [modules] and of the add-ons, in that order. A tool module
-    has no in jack and at most four out jacks, so a reader asks for one tool
-    by name ({!jacks_at}); {!tool_names} lists them. An add-on that is
-    turned off is listed with its jacks too. *)
+(** Modules with the same ports: a jack of one is a jack of each other, with
+    the other module in its place. *)
+type module_group = {
+  modules : Patchbay_first_class.module_addr list;  (** At least one. *)
+  jacks_of_first : jacks;
+}
+
+val module_groups : Patchbay_offered_jacks.t -> module_group list
+(** The [modules] of the reading but the finished Goals, each in one group. A
+    group per kind of module, as the grammar takes the same ports at every
+    module of a kind: another Keeper adds an address to a group and no port.
+    In the order of the reading, a group where its first module is. *)
+
+val finished_goals : Patchbay_offered_jacks.t -> Patchbay_first_class.module_addr list
+(** The Goals among [modules] that are completed or dropped. A cable from one
+    sends nothing more unless the Goal is reopened, so a reader is told of
+    them apart. *)
+
+val addon_modules : Patchbay_offered_jacks.t -> Patchbay_first_class.module_addr list
+(** The add-ons, a turned off one too. Each has its own ports ({!jacks_at}). *)
 
 val tool_names : Patchbay_offered_jacks.t -> string list
-(** The tools of [tools], by name. *)
+(** The tools of [tools], by name. A tool module has no in jack and at most
+    four out jacks ({!jacks_at}). *)
 
 val jacks_at :
   Patchbay_offered_jacks.t -> Patchbay_first_class.module_addr -> jacks option

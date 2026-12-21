@@ -5,22 +5,35 @@ description = """
 List the jacks a cable may name outside a patch, as your token may read \
 them. An Admin's Patchbay screen reads as the operator and shows more, \
 such as Fusion profiles and add-ons only the operator sees. The answer \
-is JSON. out_jacks lists the jacks a cable's from may name, each with \
-jack and produced, true when something sends on it. in_jacks lists the \
-jacks a module takes, for a cable's to, each with jack and \
-operator_only, true when only an operator's patch may name it. A save \
-still checks the cable as a whole: route_owner needs a task the event \
-points at, and a schedule's output goes only to a Keeper's inbox. \
-in_jack_forms lists the in ports that take a number, each with form and \
-operator_only: in group:<id>.in.quorum:<k>, write in place of <k> how \
-many members of the group get the event, at least 1. An add-on's jacks \
-are listed while it is turned off too. Without module, the lists hold \
-every module but the tools, tools holds the name of each tool, and \
+is JSON.
+
+Without module, modules holds groups of modules that have the same \
+ports: addresses lists the modules of a group, and its ports are given \
+once. A jack is an address, a dot and a port of its group: keeper:alpha \
+and in.inbox make keeper:alpha.in.inbox. out_ports are for a cable's \
+from, each with port, produced, true when something sends on it, and \
+operator_only, true when only an operator's patch may name it. in_ports \
+are for a cable's to, each with port and operator_only. in_port_forms \
+are in ports that take a number, each with form and operator_only: in \
+in.quorum:<k>, write in place of <k> how many members of the group get \
+the event, at least 1.
+
+finished_goals and addons hold the addresses of the other modules, and \
+tools the names of the tools; the module of a tool is tool:<name>. A \
+finished Goal has the ports of domain:goals and sends nothing more \
+unless it is reopened. unread_stores names what the server could not \
+read (goals, schedules, sub_boards), so its modules are missing here. \
 refused_groups and refused_addons list the group and add-on files the \
-server does not read, each with group or addon and reason. With module, \
-the lists hold that module alone; a tool:<name> has only out jacks. A \
-module address that does not parse, or a module you are offered no jack \
-of, is an error."""
+server does not read, each with group or addon and reason.
+
+With module, out_jacks, in_jacks and in_jack_forms hold the jacks of \
+that module alone, each written in full. A tool has only out jacks, and \
+an add-on's jacks are listed while it is turned off too.
+
+A save still checks the cable as a whole: route_owner needs a task the \
+event points at, and a schedule's output goes only to a Keeper's inbox. \
+A module address that does not parse, or a module the server does not \
+offer you, is an error."""
 defer_loading = true
 
 [[params]]
@@ -30,4 +43,4 @@ required = false
 min_length = 1
 description = """
 A module address, such as keeper:<engine_name>, group:<id> or \
-tool:<name>. Leave it out for every module but the tools."""
+tool:<name>. Leave it out to list the modules and their ports."""

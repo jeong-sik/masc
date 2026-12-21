@@ -15358,7 +15358,10 @@ let patchbay_query_fields, patchbay_mutation_fields =
   Graphql_patchbay.make_fields
     ~authorize_read:(fun ctx ->
       Result.map
-        (fun live -> (live.workspace_config, patchbay_read_access_of_live live))
+        (fun live ->
+          ( live.workspace_config,
+            patchbay_read_access_of_live live,
+            Keeper_access.Caller live.caller ))
         (authorize_entry ctx ~parent:"Query" ~field:"patchbay"))
     ~authorize_patch_write:(fun ctx ->
       Result.map

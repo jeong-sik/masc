@@ -221,8 +221,7 @@ let test_seat_is_refused_when_a_port_does_not_fit () =
     Patchbay_reseat.reseat ~seat:(addr "keeper:coordinator")
       ~occupant:(addr "group:builders") doc
   with
-  | Error (Patchbay_reseat.Result_not_a_patch (Patchbay_toml.Invalid_schema reason))
-    ->
+  | Error (Patchbay_reseat.Result_not_a_patch (Patchbay_toml.Unknown_jack reason)) ->
       (* The parser's own reason, as it gave it: the cable ends at a port a
          group does not have. *)
       Alcotest.(check bool)
@@ -230,8 +229,9 @@ let test_seat_is_refused_when_a_port_does_not_fit () =
         (contains ~needle:"in.inbox" reason)
   | Error
       (Patchbay_reseat.Result_not_a_patch
-         ((Patchbay_toml.Invalid_toml _ | Patchbay_toml.Invalid_graph _) as error))
-    ->
+         (( Patchbay_toml.Invalid_toml _
+          | Patchbay_toml.Invalid_schema _
+          | Patchbay_toml.Invalid_graph _ ) as error)) ->
       Alcotest.failf "refused for another reason: %s"
         (Patchbay_toml.parse_error_to_string error)
   | Error (Patchbay_reseat.Seat_not_on_patch _) ->

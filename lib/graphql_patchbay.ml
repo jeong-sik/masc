@@ -1485,12 +1485,13 @@ let with_lane_cover_generator_for_test (gen : lane_cover_generator) f =
     f
 
 let load_snapshot ~(config : Workspace_utils.config)
-    ~(access : Lane_addon_sources.access) : snapshot_view =
+    ~(access : Lane_addon_sources.access) ~reader : snapshot_view =
   let base_path = config.base_path in
   let config_root = Patch_store.config_root_of config in
-  (* The add-ons, Keepers, groups, goals and Fusion policy the offered jacks
-     are named from, read once for the whole snapshot. *)
-  let offer = Offered_jacks.load ~config ~access in
+  (* The add-ons, Keepers, groups, goals, sub-boards, schedules and Fusion
+     policy the offered jacks are named from, read once for the whole
+     snapshot. *)
+  let offer = Offered_jacks.load ~config ~access ~reader in
   let installed = offer.installed in
   let goal_producer = Patchbay_goal_producer.stopped ~config in
   let passages = load_passages ~config in
@@ -1836,7 +1837,8 @@ let save_patch ~(config : Workspace_utils.config)
     if create_only then Patch_store.Nothing else Patch_store.Whatever_is_stored
   in
   match Patch_store.save ~config ~caller ~replaces ~id ~toml with
-  | Patch_store.Save_validation_failure reason ->
+  | Patch_store.Save_validation_failure reason
+  | Patch_store.Save_jack_refused reason ->
       Save_patch_validation_failure reason
   | Patch_store.Save_walk_law_failure refusals ->
       Save_patch_walk_law_failure refusals
@@ -2042,26 +2044,6 @@ let reseat_draft ~(config : Workspace_utils.config)
 let enabled_patches (patches : Patchbay_toml.patch_doc list) =
   List.filter (fun (patch : Patchbay_toml.patch_doc) -> patch.enabled) patches
 
-let patchbay_schedules config ~reader =
-  match Schedule_store.read_state_result config with
-  | Error _ -> []
-  | Ok state ->
-      List.filter_map
-        (fun (row : Schedule_domain.schedule_request) ->
-          if Schedule_domain.is_terminal row.status then None
-          else
-            match Schedule_payload_projection.delivery_of_payload
-                    (Schedule_domain.payload_to_yojson row.payload) with
-            | Ok Schedule_supported_kinds.Keeper_wake_to_patchbay ->
-                if Tool_schedule.schedule_readable_by ~config ~caller:reader row then
-                  Some row.schedule_id
-                else None
-            | Ok (Schedule_supported_kinds.Keeper_wake_to_queue
-                 | Schedule_supported_kinds.Keeper_wake_to_receipt)
-            | Error _ -> None)
-        state.schedules
-      |> List.sort String.compare
-
 let dock_patch ~(config : Workspace_utils.config)
     ~(access : Lane_addon_sources.access) ~(caller : Patchbay_toml.caller) ~reader
     (drop : Graphql_patchbay_dock.drop) :
@@ -2075,7 +2057,10 @@ let dock_patch ~(config : Workspace_utils.config)
         | Drag_module_template Tpl_schedule ->
             {
               ground.dock_catalog with
-              schedules = patchbay_schedules config ~reader;
+              schedules =
+                (match Offered_jacks.patchbay_schedules config ~reader with
+                 | Ok schedule_ids -> schedule_ids
+                 | Error _ -> []);
             }
         | Drag_module_template
             (Tpl_keeper | Tpl_group | Tpl_goal | Tpl_fusion | Tpl_board
@@ -2603,7 +2588,10 @@ let announce_stored () =
 
 let make_fields (type ctx)
     ~(authorize_read :
-       ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result)
+       ctx ->
+       ( Workspace_utils.config * Lane_addon_sources.access * Keeper_access.caller,
+         Gql_field_error.t )
+       result)
     ~(authorize_patch_write :
        ctx ->
        ( Workspace_utils.config * Patchbay_toml.caller * Lane_addon_sources.access,
@@ -4282,10 +4270,10 @@ let make_fields (type ctx)
       ~resolve:(fun info () ->
         match authorize_read info.ctx with
         | Error msg -> Error msg
-        | Ok (config, access) ->
+        | Ok (config, access, reader) ->
             Ok
               (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                   load_snapshot ~config ~access)))
+                   load_snapshot ~config ~access ~reader)))
   in
   let dock_fields =
     Graphql_patchbay_dock.make_fields ~patch_typ

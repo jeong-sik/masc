@@ -349,11 +349,12 @@ let gate_to_string gate =
 type parse_error =
   | Invalid_toml of string
   | Invalid_schema of string
+  | Unknown_jack of string
   | Invalid_graph of Patchbay_signal.validation_error list
 
 let parse_error_to_string = function
   | Invalid_toml msg -> "invalid_toml: " ^ msg
-  | Invalid_schema msg -> "invalid_schema: " ^ msg
+  | Invalid_schema msg | Unknown_jack msg -> "invalid_schema: " ^ msg
   | Invalid_graph errs ->
       "invalid_graph: "
       ^ (errs |> List.map Patchbay_signal.validation_error_to_string
@@ -478,6 +479,9 @@ let expect_table_array ~ctx = function
 let map_schema_err ~ctx = function
   | Ok v -> Ok v
   | Error msg -> Error (Invalid_schema (Printf.sprintf "%s: %s" ctx msg))
+
+let map_jack_err ~ctx =
+  Result.map_error (fun msg -> Unknown_jack (Printf.sprintf "%s: %s" ctx msg))
 
 let map_layout_err res =
   Result.map_error
@@ -794,10 +798,10 @@ let parse_cable idx entries =
         | _, _, None -> Error (Invalid_schema (ctx ^ ": missing required 'to'"))
         | Some id, Some f_raw, Some t_raw ->
             Result.bind
-              (map_schema_err ~ctx:(ctx ^ ".from") (Patchbay_first_class.parse_out_jack f_raw))
+              (map_jack_err ~ctx:(ctx ^ ".from") (Patchbay_first_class.parse_out_jack f_raw))
               (fun from_jack ->
                 Result.bind
-                  (map_schema_err ~ctx:(ctx ^ ".to") (Patchbay_first_class.parse_in_jack t_raw))
+                  (map_jack_err ~ctx:(ctx ^ ".to") (Patchbay_first_class.parse_in_jack t_raw))
                   (fun to_jack ->
                     let wake_res =
                       match wake_s with
@@ -1425,7 +1429,7 @@ let refused_reason_to_string = function
 
 let refused_reason_of_parse_error = function
   | Invalid_toml _ -> Refused_invalid_toml
-  | Invalid_schema _ -> Refused_invalid_schema
+  | Invalid_schema _ | Unknown_jack _ -> Refused_invalid_schema
   | Invalid_graph _ -> Refused_invalid_graph
 
 type refused_patch = {

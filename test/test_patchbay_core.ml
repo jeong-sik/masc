@@ -1456,6 +1456,15 @@ let test_scan_refuses_persisted_unproduced_jacks () =
            (row.reason = Patchbay_toml.Refused_invalid_schema);
          row.id_or_file) scan.refused_patches)))
 
+(* A cable whose [from] or [to] is no jack of the grammar. *)
+let expect_unknown_jack label toml =
+  match Patchbay_toml.parse_toml ~id:"bad-jack" toml with
+  | Error (Patchbay_toml.Unknown_jack _) -> ()
+  | Error other ->
+      Alcotest.failf "%s: expected Unknown_jack, got %s" label
+        (Patchbay_toml.parse_error_to_string other)
+  | Ok _ -> Alcotest.failf "%s: expected Unknown_jack, got Ok" label
+
 let test_patchbay_toml_strict_rejections () =
   let expect_schema label toml =
     match Patchbay_toml.parse_toml ~id:"p1" toml with
@@ -1526,7 +1535,7 @@ let test_patchbay_toml_strict_rejections () =
         (Patchbay_toml.parse_error_to_string err));
   expect_schema "unknown cable key"
     "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:tasks.out.task_submitted\"\nto = \"keeper:a.in.inbox\"\nbogus = 1\n";
-  expect_schema "bad jack prefix"
+  expect_unknown_jack "bad jack prefix"
     "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"unknown:x.out.all\"\nto = \"keeper:a.in.inbox\"\n";
   expect_schema "unknown wake mode"
     "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:tasks.out.all\"\nto = \"keeper:a.in.inbox\"\nwake = \"later\"\n"
@@ -2009,37 +2018,38 @@ exclude_actor = true
      Patchbay_toml.parse_toml ~id:"bad-tool-target"
        "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:tasks.out.task_submitted\"\nto = \"tool:masc_transition.in.refresh\"\n"
    with
-  | Error (Patchbay_toml.Invalid_schema msg) ->
+  | Error (Patchbay_toml.Unknown_jack msg) ->
       Alcotest.(check string)
         "the refusal names the output-only module"
         "[[cables]][0].to: tool:masc_transition is output-only and has no In jacks"
         msg
   | Error other ->
-      Alcotest.failf "expected Invalid_schema for a tool in jack, got %s"
+      Alcotest.failf "expected Unknown_jack for a tool in jack, got %s"
         (Patchbay_toml.parse_error_to_string other)
   | Ok _ -> Alcotest.fail "expected tool: as to_jack.target to be rejected");
-  let expect_schema label toml =
-    match Patchbay_toml.parse_toml ~id:"bad-schema" toml with
-    | Error (Patchbay_toml.Invalid_schema _) -> ()
-    | Error other ->
-        Alcotest.failf "%s: expected Invalid_schema, got %s" label
-          (Patchbay_toml.parse_error_to_string other)
-    | Ok _ -> Alcotest.failf "%s: expected Invalid_schema, got Ok" label
-  in
-  expect_schema "blank tool name"
+  expect_unknown_jack "blank tool name"
     "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"tool:  .out.called\"\nto = \"addon:run1/wkbl.in.refresh\"\n";
-  expect_schema "invalid tool out port"
+  expect_unknown_jack "invalid tool out port"
     "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"tool:masc_transition.out.task_submitted\"\nto = \"addon:run1/wkbl.in.refresh\"\n";
-  expect_schema "blank addon action_completed"
+  expect_unknown_jack "blank addon action_completed"
     "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"addon:run1/pub.out.action_completed: \"\nto = \"keeper:alice.in.inbox\"\n";
-  expect_schema "blank addon act"
+  expect_unknown_jack "blank addon act"
     "[patch]\nname = \"x\"\noperator_authority = true\n[[cables]]\nid = \"c\"\nfrom = \"tool:masc_transition.out.succeeded\"\nto = \"addon:run1/pub.in.act:\"\n";
-  expect_schema "in.act requires operator_authority = true"
-    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:tasks.out.task_submitted\"\nto = \"addon:run1/pub.in.act:publish_card\"\n";
+  (* The jack is one a cable may name, in a patch with operator authority. *)
+  (match
+     Patchbay_toml.parse_toml ~id:"act-without-authority"
+       "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:tasks.out.task_submitted\"\nto = \"addon:run1/pub.in.act:publish_card\"\n"
+   with
+  | Error (Patchbay_toml.Invalid_schema _) -> ()
+  | Error other ->
+      Alcotest.failf
+        "in.act without operator_authority: expected Invalid_schema, got %s"
+        (Patchbay_toml.parse_error_to_string other)
+  | Ok _ -> Alcotest.fail "in.act requires operator_authority = true");
   (* A tool's name and an add-on's output id hold no '.'. *)
-  expect_schema "tool name with '.'"
+  expect_unknown_jack "tool name with '.'"
     "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"tool:fs.read.out.succeeded\"\nto = \"keeper:alice.in.inbox\"\n";
-  expect_schema "addon output_id with '.'"
+  expect_unknown_jack "addon output_id with '.'"
     "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"addon:run1/pub.out.report.v1\"\nto = \"keeper:alice.in.inbox\"\n";
   (* in.route_owner sends to the owner of a task, so its source has to carry
      a task pointer. *)
@@ -4646,8 +4656,10 @@ let test_saving_holds_guest_cables_to_the_laws () =
         with
         | Error (Patchbay_toml.Invalid_graph errors) ->
             List.map Patchbay_signal.validation_error_to_string errors
-        | Error ((Patchbay_toml.Invalid_toml _ | Patchbay_toml.Invalid_schema _) as other)
-          ->
+        | Error
+            (( Patchbay_toml.Invalid_toml _
+             | Patchbay_toml.Invalid_schema _
+             | Patchbay_toml.Unknown_jack _ ) as other) ->
             Alcotest.failf "%s: %s" line (Patchbay_toml.parse_error_to_string other)
         | Ok (_ : Patchbay_toml.patch_doc) -> Alcotest.failf "%s was read" line
       in
@@ -4804,8 +4816,10 @@ let test_a_patch_with_walks_is_an_operators () =
      Patchbay_toml.parse_toml ~id:"p" ("[patch]\nname = \"x\"\n" ^ guest_walk)
    with
   | Error (Patchbay_toml.Invalid_schema _) -> ()
-  | Error ((Patchbay_toml.Invalid_toml _ | Patchbay_toml.Invalid_graph _) as other)
-    ->
+  | Error
+      (( Patchbay_toml.Invalid_toml _
+       | Patchbay_toml.Unknown_jack _
+       | Patchbay_toml.Invalid_graph _ ) as other) ->
       Alcotest.failf "a walk patch without operator_authority: got %s"
         (Patchbay_toml.parse_error_to_string other)
   | Ok _ -> Alcotest.fail "a walk patch without operator_authority was read");

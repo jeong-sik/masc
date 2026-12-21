@@ -25,7 +25,8 @@ val list :
     gives it: a cable that would deliver nothing is saved, and the answer
     names it. With [expected_revision], the save replaces only the patch at
     that revision. A refusal answers 400 for a document the grammar or the
-    walk laws refuse and for [create_only] with an [expected_revision], 403
+    walk laws refuse, naming [masc_my_patch_jacks] when a jack of it is why,
+    and for [create_only] with an [expected_revision], 403
     for a patch the caller may not write, 409 when [create_only] and the id
     is taken or when the patch is not at [expected_revision], and 500 when
     the disk refused. *)
@@ -45,14 +46,22 @@ val save :
 val delete : base_path:string -> Auth_gate.authenticated -> patch_id:string -> Login_routes.answer
 
 (** The jacks a cable may name outside a patch, as GraphQL [patchbay] offers
-    them to the same access ({!Patchbay_caller.read_access},
+    them to the same caller ({!Patchbay_caller.read_access},
     {!Patchbay_offered_jacks}, {!Patchbay_offered_in_jacks}): each out jack
-    with whether something sends on it, each in jack with whether only a
-    patch with operator authority may name it, and each in port that takes
-    a number as a form. Without [module_], the jacks of every module but the
-    tools, the tools by name, and the group and add-on files the reading
-    refused, by id or file name and reason, as GraphQL lists them for that
-    access, without the detail. With [module_], the jacks of that module. A
-    refusal answers 400 for an address the grammar refuses and 404 for a
-    module the reading does not offer. *)
+    with whether something sends on it, each jack with whether only a patch
+    with operator authority may name it, and each in port that takes a number
+    as a form.
+
+    Without [module_], the modules in groups that have the same ports, with
+    those ports once ({!Patchbay_offered_in_jacks.module_groups}), so another
+    Keeper or Goal adds its address and no port; the finished Goals, the
+    add-ons and the tools by address or name, for [module_] to ask about; the
+    stores the reading could not read
+    ({!Patchbay_offered_jacks.type-unread_store}); and the group and add-on
+    files it refused, by id or file name and reason, as GraphQL lists them
+    for that access, without the detail.
+
+    With [module_], the jacks of that module. A refusal answers 400 for an
+    address the grammar refuses and 404 for a module the reading does not
+    offer. *)
 val jacks : base_path:string -> Auth_gate.authenticated -> module_:string option -> Login_routes.answer

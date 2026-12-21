@@ -69,6 +69,9 @@ type save_outcome =
           trimmed. *)
   | Save_validation_failure of string
       (** The id or the TOML the caller sent is refused. *)
+  | Save_jack_refused of string
+      (** A cable of the TOML names a jack the grammar does not know, or starts
+          from one that nothing rings. *)
   | Save_walk_law_failure of Patchbay_walks.refusal list
       (** The patch is enabled and breaks the walk laws. *)
   | Save_authority_denied of string

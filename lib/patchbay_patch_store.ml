@@ -259,11 +259,20 @@ type replaces =
 type save_outcome =
   | Saved of Patchbay_toml.patch_doc
   | Save_validation_failure of string
+  | Save_jack_refused of string
   | Save_walk_law_failure of Patchbay_walks.refusal list
   | Save_authority_denied of string
   | Save_already_exists of string
   | Save_revision_conflict of string
   | Save_storage_failure of storage_failure
+
+let refused_document (err : Patchbay_toml.parse_error) =
+  let reason = Patchbay_toml.parse_error_to_string err in
+  match err with
+  | Patchbay_toml.Unknown_jack _ -> Save_jack_refused reason
+  | Patchbay_toml.Invalid_toml _ | Patchbay_toml.Invalid_schema _
+  | Patchbay_toml.Invalid_graph _ ->
+      Save_validation_failure reason
 
 (* [replaces] is checked against the file read inside the lock that the write
    takes. The id may have been taken, or the patch saved by someone else,
@@ -319,7 +328,9 @@ let save ~(config : Workspace_utils.config) ~(caller : Patchbay_toml.caller)
                     Error (Save_authority_denied reason)
                 | Ok existing -> (
                     match Patchbay_toml.parse_toml ~id:valid_id toml with
-                    | Error (Patchbay_toml.Invalid_schema _ as err) -> (
+                    | Error
+                        (( Patchbay_toml.Invalid_schema _
+                         | Patchbay_toml.Unknown_jack _ ) as err) -> (
                         match caller with
                         | (Patchbay_toml.Person _ | Patchbay_toml.Service)
                           when toml_declares_operator_parts toml ->
@@ -329,15 +340,11 @@ let save ~(config : Workspace_utils.config) ~(caller : Patchbay_toml.caller)
                                     Patchbay_toml.operator_parts_need_operator))
                         | Patchbay_toml.Person _ | Patchbay_toml.Service
                         | Patchbay_toml.Operator _ ->
-                            Error
-                              (Save_validation_failure
-                                 (Patchbay_toml.parse_error_to_string err)))
+                            Error (refused_document err))
                     | Error
                         (( Patchbay_toml.Invalid_toml _
                          | Patchbay_toml.Invalid_graph _ ) as err) ->
-                        Error
-                          (Save_validation_failure
-                             (Patchbay_toml.parse_error_to_string err))
+                        Error (refused_document err)
                     | Ok candidate -> (
                         match
                           Patchbay_toml.authorize_write ~caller ~existing
@@ -361,7 +368,7 @@ let save ~(config : Workspace_utils.config) ~(caller : Patchbay_toml.caller)
                                 Error (Save_validation_failure reason)
                             | Error (Patchbay_toml.Save_unproduced_cables errs) ->
                                 Error
-                                  (Save_validation_failure
+                                  (Save_jack_refused
                                      (errs
                                      |> List.map
                                           Patchbay_toml.unproduced_cable_to_string

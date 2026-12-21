@@ -49,7 +49,7 @@ to 128 characters of `A-Za-z0-9._:-` is a 400, `Invalid MCP session ID`.
 | `masc_my_keeper_conversation` | Reads what you asked a Keeper and what it answered. | `manage_own_keeper`, `read_state` |
 | `masc_my_keeper_conversation_delete` | Deletes a conversation of yours, and asks Claude Code to purge what it keeps of it. | `manage_own_keeper` |
 | `masc_my_patches` | The Patchbay patches, each with whose it is, whether you may save it, its cables that wake no Keeper, its revision and its TOML. | `read_state` |
-| `masc_my_patch_jacks` | The jacks a cable may name: of every module but the tools, with the tools by name, or of one module. | `read_state` |
+| `masc_my_patch_jacks` | The modules a cable may connect and the ports they have, or the jacks of one module. | `read_state` |
 | `masc_my_patch_save` | Saves a patch. A new one is yours. The answer names its cables that wake no Keeper. | `use_tool` |
 | `masc_my_patch_delete` | Deletes your patch or a shared one. | `use_tool` |
 
@@ -89,9 +89,9 @@ A token with `read_state` calls the tools that need only `read_state`, such as
    ```
 
    The other preset, **Read-Only**, holds `read_state` alone.
-   It calls `masc_whoami`, `masc_my_patches` and the server's tools that
-   need only `read_state`, and the other tools above refuse it. A script that
-   issues a token itself
+   It calls `masc_whoami`, `masc_my_patches`, `masc_my_patch_jacks` and the
+   server's tools that need only `read_state`, and the other tools above
+   refuse it. A script that issues a token itself
    (`POST /api/v1/auth/pats`) sends the labels of `allowed_effects` in
    ascending order; another order is refused.
 
@@ -273,41 +273,54 @@ document, the same document the Patchbay screen edits.
   again or deleted since. Then read it again, make your change in that
   `toml`, and save it with that revision. Without `expected_revision`, a save
   replaces what is stored.
-- **The jacks you can wire.** `masc_my_patch_jacks` lists the jacks a cable
-  may name outside a patch, as your token may read them. Each of
-  `out_jacks` has its `jack`, to put in a cable's `from`, and `produced`:
-  whether something sends on it. Each of `in_jacks` is a jack a module
-  takes, to put in a cable's `to`, with `operator_only`: only an operator's
-  patch may name it, so a save of yours that does is refused.
-  `in_jack_forms` lists the in ports that take a number, such as
-  `group:<id>.in.quorum:<k>`: write the number of group members that get the
-  event in place of `<k>`, at least 1.
+- **The jacks you can wire.** `masc_my_patch_jacks` lists what a cable may
+  name outside a patch, as your token may read it. `modules` holds groups of
+  modules that have the same ports, such as every Keeper. `addresses` names
+  the modules of a group, and its ports are given once, so the answer stays
+  small. A jack is an address, a dot and a port: `keeper:alpha` and
+  `in.inbox` make `keeper:alpha.in.inbox`.
+
+  | In a group | For a cable's | Each has |
+  | --- | --- | --- |
+  | `out_ports` | `from` | `port`, `operator_only`, and `produced`: whether something sends on it. |
+  | `in_ports` | `to` | `port` and `operator_only`. |
+  | `in_port_forms` | `to` | `form` and `operator_only`. The port takes a number: in `in.quorum:<k>`, write how many members of the group get the event in place of `<k>`, at least 1. |
+
+  Only an operator's patch may name a port with `operator_only: true`, so a
+  save of yours that does is refused.
+- **One module at a time.** Give `module`, such as `group:<id>` or
+  `tool:<name>`, and `out_jacks`, `in_jacks` and `in_jack_forms` hold the
+  jacks of that module alone, each written in full. Ask this way for the
+  modules that are in no group: `addons` holds the address of each add-on,
+  which has ports of its own, and `tools` the name of each tool, which has
+  four out jacks. An address the grammar refuses, or a module the server
+  does not offer you, is an error with the reason.
+- **Goals that ended.** `finished_goals` holds the Goals that are completed
+  or dropped. They have the ports of `domain:goals`. One of them sends
+  nothing more unless it is reopened.
 - **What the list does not promise.** A save still checks the cable as a
   whole: `route_owner` needs a task the event points at, and a schedule's
   output goes only to a Keeper's inbox. An add-on's jacks are listed while
   the add-on is turned off too. Utilities and walks are declared inside a
   patch, so no jack of theirs is listed.
 - **What your token reads.** A token never reads as the operator, so it
-  reads no Fusion profile and only the add-ons it may see. An Admin's
-  Patchbay screen reads as the operator and shows more jacks than the
-  Admin's token lists.
-- **One module at a time.** Without `module`, the lists hold every module
-  but the tools, and `tools` holds the name of each tool. A tool has four
-  out jacks, and the server has a few hundred tools, so listing them all
-  would make every answer tens of kilobytes. Give `module`, such as
-  `tool:<name>` or `group:<id>`, and the lists hold that module alone. An
-  address the grammar refuses, or a module you are offered no jack of, is
-  an error with the reason.
-- **Files the server does not read.** Without `module`, `refused_groups`
-  and `refused_addons` list the group and add-on files the server does not
-  read, each with `group` or `addon` and `reason`, without the detail. A group
-  folder that cannot be read is `groups`; an add-on file that names no
-  add-on is shown by its file name. A `group:<id>` listed there offers no
-  jack until its file reads.
+  reads no Fusion profile and only the add-ons it may see. A schedule is
+  listed while it has not ended, when you may read it and its delivery is
+  `patchbay`. An Admin's Patchbay screen reads as the operator and shows
+  more jacks than the Admin's token lists.
+- **What the server could not read.** Without `module`, `unread_stores` names
+  each store the server could not read: `goals`, `schedules` or
+  `sub_boards`. The modules in it are missing from the answer.
+  `refused_groups` and `refused_addons` list the group and add-on files the
+  server does not read, each with `group` or `addon` and `reason`, without
+  the detail. A group folder that cannot be read is `groups`; an add-on file
+  that names no add-on is shown by its file name. A `group:<id>` listed there
+  offers no jack until its file reads.
 - **Deleting.** `masc_my_patch_delete` deletes your own patch or a shared
   one. The operator may delete any patch.
 - **Refusals.** A save the patch grammar or the walk laws refuse answers its
-  reason. `create_only: true` refuses a save when the id is already stored,
+  reason, and names `masc_my_patch_jacks` when a cable's jack is why.
+  `create_only: true` refuses a save when the id is already stored,
   so a new patch does not replace one by accident. It does not go with
   `expected_revision`, which names a patch that is stored. A token is a
   person without `CanAdmin`, so it never saves an operator patch, even an

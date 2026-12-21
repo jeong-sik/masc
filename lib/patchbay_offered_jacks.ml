@@ -41,6 +41,12 @@ type tool_port_view = {
   tool_out_jacks : out_jack_view list;
 }
 
+type module_port_view = {
+  module_addr : Patchbay_first_class.module_addr;
+  finished : bool;
+  module_out_jacks : out_jack_view list;
+}
+
 type addon_port_view = {
   run_id : string;
   installation_id : string;
@@ -76,6 +82,20 @@ let offered_out_jack_view ?utilities ~rings owner port =
           produced = rings jack_val;
         }
   | Error _ -> None
+
+(* [Guest_inbox] is the source of [out.guest_message] alone. The walk laws
+   ([Patchbay_walks]) let it go only to a walk's [in.run]. *)
+let out_jack_operator_only jack =
+  match Patchbay_jack_rings.source jack with
+  | Patchbay_jack_rings.Guest_inbox ->
+      Patchbay_first_class.requires_operator_authority_in_port
+        Patchbay_first_class.In_walk_run
+  | Patchbay_jack_rings.Observer
+  | Patchbay_jack_rings.Utility_output
+  | Patchbay_jack_rings.Addon_output (_ : string)
+  | Patchbay_jack_rings.Addon_action (_ : string)
+  | Patchbay_jack_rings.Addon_any ->
+      false
 
 (* How a jack outside any patch rings, for the add-ons in [installed]. *)
 let rings_outside_patch ~installed =
@@ -116,6 +136,7 @@ let static_out_ports =
     Patchbay_first_class.Out_board_post_published;
     Patchbay_first_class.Out_board_comment_published;
     Patchbay_first_class.Out_board_upvoted;
+    Patchbay_first_class.Out_schedule_tick;
     Patchbay_first_class.Out_tool_called;
     Patchbay_first_class.Out_tool_succeeded;
     Patchbay_first_class.Out_tool_failed;
@@ -434,8 +455,69 @@ let fusion_profiles = function
   | Ok _ | Error _ -> []
 
 (* ------------------------------------------------------------------------- *)
+(* Goals, sub-boards and schedules                                           *)
+(* ------------------------------------------------------------------------- *)
+
+let is_finished (goal : Goal_store.goal) =
+  match goal.phase with
+  | Goal_phase.Completed | Goal_phase.Dropped -> true
+  | Goal_phase.Executing | Goal_phase.Verifying | Goal_phase.Awaiting_confirmation
+  | Goal_phase.Paused (_ : Goal_phase.resumable)
+  | Goal_phase.Blocked (_ : Goal_phase.resumable) ->
+      false
+
+(* The sub-boards [base_path] stores, read from their file as the Board of the
+   server loads them. The store made here is not that Board: no post is read
+   and nothing else uses it. A sub-board says who may post on it and hides
+   its name from no one ([Board.sub_board_access]), so every reader gets the
+   same list. *)
+let sub_board_slugs ~base_path =
+  let store = Board.create_store ~base_path () in
+  Result.map
+    (fun (_ : int) ->
+      List.map
+        (fun (board : Board.sub_board) -> board.slug)
+        (Board.list_sub_boards store))
+    (Board.reload_sub_boards store)
+
+let patchbay_schedules config ~reader =
+  Result.map
+    (fun (state : Schedule_store.state) ->
+      List.filter_map
+        (fun (row : Schedule_domain.schedule_request) ->
+          if Schedule_domain.is_terminal row.status then None
+          else
+            match Schedule_payload_projection.delivery_of_payload
+                    (Schedule_domain.payload_to_yojson row.payload) with
+            | Ok Schedule_supported_kinds.Keeper_wake_to_patchbay ->
+                if Tool_schedule.schedule_readable_by ~config ~caller:reader row then
+                  Some row.schedule_id
+                else None
+            | Ok (Schedule_supported_kinds.Keeper_wake_to_queue
+                 | Schedule_supported_kinds.Keeper_wake_to_receipt)
+            | Error _ -> None)
+        state.schedules
+      |> List.sort String.compare)
+    (Schedule_store.read_state_result config)
+
+(* ------------------------------------------------------------------------- *)
 (* One reading                                                               *)
 (* ------------------------------------------------------------------------- *)
+
+type unread_store =
+  | Goals
+  | Schedules
+  | Sub_boards
+
+let unread_store_to_string = function
+  | Goals -> "goals"
+  | Schedules -> "schedules"
+  | Sub_boards -> "sub_boards"
+
+(* What a store holds, or nothing and the store by name. *)
+let read_or_name store = function
+  | Ok rows -> (rows, [])
+  | Error _ -> ([], [ store ])
 
 type t = {
   addon_config : Lane_addon_config.snapshot;
@@ -446,13 +528,14 @@ type t = {
   groups : Keeper_group_config.t list;
   goals : Goal_store.goal list;
   fusion_policy : (Fusion_policy.t, string) result;
-  modules : Patchbay_first_class.module_addr list;
+  unread_stores : unread_store list;
+  modules : module_port_view list;
   tools : tool_port_view list;
   addons : addon_port_view list;
   out_jacks : out_jack_view list;
 }
 
-let load ~(config : Workspace_utils.config) ~(access : Lane_addon_sources.access) : t =
+let load ~(config : Workspace_utils.config) ~(access : Lane_addon_sources.access) ~reader : t =
   let base_path = config.base_path in
   let config_root = Patch_store.config_root_of config in
   let addon_config = load_addon_config ~base_path ~config_root in
@@ -469,40 +552,56 @@ let load ~(config : Workspace_utils.config) ~(access : Lane_addon_sources.access
       (fun ((_ : Patchbay_first_class.slug), read) -> Result.to_option read)
       group_scan.groups
   in
-  let goals =
-    match Goal_store.list_goals_result config () with
-    | Error _ -> []
-    | Ok goals -> goals
+  let goals, unread_goals = read_or_name Goals (Goal_store.list_goals_result config ()) in
+  let sub_boards, unread_sub_boards = read_or_name Sub_boards (sub_board_slugs ~base_path) in
+  let schedules, unread_schedules =
+    read_or_name Schedules (patchbay_schedules config ~reader)
   in
   let fusion_policy = operator_fusion_policy ~base_path access in
+  let port_view ~finished module_addr =
+    {
+      module_addr;
+      finished;
+      module_out_jacks = offered_out_jacks_of_owner ~rings module_addr;
+    }
+  in
   let modules =
-    [
-      Patchbay_first_class.Mod_tasks;
-      Patchbay_first_class.Mod_goal Patchbay_first_class.All_goals;
-      Patchbay_first_class.Mod_verifier;
-      Patchbay_first_class.Mod_board Patchbay_first_class.All_boards;
-    ]
-    @ List.map (fun slug -> Patchbay_first_class.Mod_fusion slug) (fusion_profiles fusion_policy)
-    @ List.filter_map
-        (fun name ->
-          match Patchbay_first_class.parse_module_addr ("keeper:" ^ name) with
-          | Ok addr -> Some addr
-          | Error _ -> None)
-        configured_keepers
-    @ List.map
-        (fun (g : Keeper_group_config.t) -> Patchbay_first_class.Mod_group g.id)
-        groups
+    List.map (port_view ~finished:false)
+      ([
+         Patchbay_first_class.Mod_tasks;
+         Patchbay_first_class.Mod_goal Patchbay_first_class.All_goals;
+         Patchbay_first_class.Mod_verifier;
+         Patchbay_first_class.Mod_board Patchbay_first_class.All_boards;
+       ]
+      @ List.map (fun slug -> Patchbay_first_class.Mod_fusion slug) (fusion_profiles fusion_policy)
+      @ List.filter_map
+          (fun name ->
+            match Patchbay_first_class.parse_module_addr ("keeper:" ^ name) with
+            | Ok addr -> Some addr
+            | Error _ -> None)
+          configured_keepers
+      @ List.map
+          (fun (g : Keeper_group_config.t) -> Patchbay_first_class.Mod_group g.id)
+          groups)
     @ List.filter_map
         (fun (g : Goal_store.goal) ->
           match Patchbay_first_class.parse_module_addr ("goal:" ^ g.id) with
-          | Ok addr -> Some addr
+          | Ok addr -> Some (port_view ~finished:(is_finished g) addr)
           | Error _ -> None)
         goals
+    @ List.map (port_view ~finished:false)
+        (List.filter_map
+           (fun slug ->
+             match Patchbay_first_class.validate_slug slug with
+             | Ok slug -> Some (Patchbay_first_class.Mod_board (Patchbay_first_class.Sub_board slug))
+             | Error _ -> None)
+           sub_boards
+        @ List.map (fun id -> Patchbay_first_class.Mod_schedule id) schedules)
   in
   let tools = load_available_tools ~rings ~addon_names:(visible_addon_tools visible) in
   let addons = addon_port_views ~rings visible in
   let out_jacks =
-    List.concat_map (offered_out_jacks_of_owner ~rings) modules
+    List.concat_map (fun (m : module_port_view) -> m.module_out_jacks) modules
     @ List.concat_map (fun (t : tool_port_view) -> t.tool_out_jacks) tools
     @ List.concat_map (fun (a : addon_port_view) -> a.addon_out_jacks) addons
   in
@@ -515,6 +614,7 @@ let load ~(config : Workspace_utils.config) ~(access : Lane_addon_sources.access
     groups;
     goals;
     fusion_policy;
+    unread_stores = unread_goals @ unread_schedules @ unread_sub_boards;
     modules;
     tools;
     addons;

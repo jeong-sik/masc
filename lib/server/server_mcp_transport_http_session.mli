@@ -54,6 +54,10 @@ val remember_protocol_version_if_initialize_succeeded :
 val session_owner : string -> string option
 (** The authenticated owner recorded for [session_id], if any. *)
 
+val presence_session_id : string -> string
+(** Backing {!Session.McpSessionStore} key for the [/events/presence] stream
+    associated with a raw transport [session_id] (["presence:" ^ session_id]). *)
+
 val is_known_session : string -> bool
 (** [true] iff the server has previously
     recorded a protocol version for [session_id] (i.e., an

@@ -614,6 +614,10 @@ end
 (* MCP 2025-11-25 Spec: Mcp-Session-Id          *)
 (* ============================================ *)
 
+(* Lock order invariant: [Server_mcp_transport_http_session.lifecycle_mutex]
+   awaits [McpSessionStore] mailbox replies, so [McpSessionStore] handlers must
+   remain leaf transitions and never call back into
+   [Server_mcp_transport_http_session]. *)
 module McpSessionStore = struct
   type mcp_session = {
     id: string;

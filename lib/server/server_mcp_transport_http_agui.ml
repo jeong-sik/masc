@@ -15,8 +15,6 @@ let masc_event_of_delivery (delivery : Sse.delivery) =
 let ag_ui_event_of_masc_event (delivery : Sse.delivery) =
   masc_event_of_delivery delivery |> Ag_ui.event_to_sse ~id:delivery.event_id
 
-let presence_session_id raw_session_id = "presence:" ^ raw_session_id
-
 let handle_ag_ui_events ~deps ~may_read request reqd =
   let origin = deps.get_origin request in
   let session_id = Mcp_session.get_or_generate (get_session_id_any request) in

@@ -23,7 +23,12 @@ let session_registry : registry Atomic.t = Atomic.make empty_registry
 
 (* A stateful request records its profile before dispatch. Keep that admission
    ordered with termination through client/subscription teardown, including
-   when a new initialize uses a previously supplied session ID. *)
+   when a new initialize uses a previously supplied session ID.
+   Lock order: [lifecycle_mutex] -> [Session.McpSessionStore] mailbox.
+   Holding [lifecycle_mutex] across [McpSessionStore.sync_transport_session]
+   orders backing-row creation ahead of [remove_mcp_sessions]'s post-unlock
+   [McpSessionStore.remove], preventing zombie backing rows.
+   [Session.McpSessionStore] must never call back into this module. *)
 let lifecycle_mutex = Eio.Mutex.create ()
 
 let default_base_path () =
@@ -208,6 +213,8 @@ let without_session state session_id =
   ; started=SMap.remove session_id state.started
   ; transports=SMap.remove session_id state.transports }
 
+let presence_session_id raw_session_id = "presence:" ^ raw_session_id
+
 let remove_mcp_sessions select =
   let rec remove () =
     let before = Atomic.get session_registry in
@@ -229,7 +236,7 @@ let remove_mcp_sessions select =
   List.iter
     (fun session_id ->
       ignore (Session.McpSessionStore.remove session_id);
-      ignore (Session.McpSessionStore.remove ("presence:" ^ session_id)))
+      ignore (Session.McpSessionStore.remove (presence_session_id session_id)))
     removed_ids;
   List.length removed_ids
 
@@ -537,7 +544,7 @@ let decode_sessions (json : Yojson.Basic.t) =
                       | _ -> None
                     in
                     let owner =
-                      Option.map String.trim (string_field "owner" fields)
+                      normalize_owner (string_field "owner" fields)
                     in
                     {patch={versions=SMap.add sid v patch.versions;
                      owners=(match owner with None -> patch.owners

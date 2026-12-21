@@ -380,50 +380,77 @@ let handle_unified_post_mcp
                          (Httpun.Response.create ~headers status)
                          err_body
                      in
+                     let stateless_request =
+                       Server_mcp_transport_http.request_uses_stateless_protocol request body
+                     in
+                     let is_stateful_initialize =
+                       not stateless_request
+                       && Server_mcp_transport_http.method_from_body body = Some "initialize"
+                       && (match Server_mcp_transport_http.protocol_version_from_body body with
+                           | Some pv -> not (Mcp_transport_protocol.is_stateless_protocol_version pv)
+                           | None -> true)
+                     in
+                     let provided_sid_opt =
+                       if stateless_request
+                       then None
+                       else Server_mcp_transport_http.get_session_id_any request
+                     in
                      let startup_init_session =
-                       if not (Server_mcp_transport_http.request_uses_stateless_protocol request body)
-                          && Server_mcp_transport_http.method_from_body body = Some "initialize"
-                       then (
-                         match Server_mcp_transport_http.get_session_id_any request with
-                         | None -> Ok (Some (Mcp_session.generate ()))
-                         | Some sid when not (Mcp_session.is_valid sid) ->
-                           respond_startup_error ~status:`Bad_request "Invalid MCP session ID";
-                           Error ()
-                         | Some sid ->
-                           (match
-                              Server_mcp_transport_http.verify_post_session_owner
-                                ~principal ~session_id:sid
-                            with
-                            | Error failure ->
-                              let startup_deps =
-                                mcp_transport_http_deps
-                                  ~admitted:principal
-                                  ~keeper_caller:(Keeper_access.Caller caller)
-                                  ()
-                              in
-                              let protocol_version =
-                                Server_mcp_transport_http.get_protocol_version request
-                              in
-                              Server_mcp_transport_http_respond.respond_mcp_session_forbidden
-                                ?id:(Server_mcp_transport_http.body_jsonrpc_id body)
-                                ~deps:startup_deps
-                                ~endpoint:"POST /mcp"
-                                request
-                                reqd
-                                ~session_id:sid
-                                ~protocol_version
-                                (Server_mcp_transport_http_types.auth_failure_of_masc_error failure);
-                              Error ()
-                            | Ok () ->
-                              (match
-                                 Server_mcp_transport_http.validate_mcp_session_profile
-                                   ~profile:Server_mcp_transport_http.Full sid
-                               with
-                               | Error msg ->
-                                 respond_startup_error ~status:`Conflict msg;
-                                 Error ()
-                               | Ok () -> Ok (Some sid))))
-                       else Ok None
+                       match provided_sid_opt with
+                       | None ->
+                         if is_stateful_initialize
+                         then Ok (Some (Mcp_session.generate ()))
+                         else Ok None
+                       | Some sid when not (Mcp_session.is_valid sid) ->
+                         respond_startup_error ~status:`Bad_request "Invalid MCP session ID";
+                         Error ()
+                       | Some sid ->
+                         (match
+                            Server_mcp_transport_http.verify_post_session_owner
+                              ~principal ~session_id:sid
+                          with
+                          | Error failure ->
+                            let startup_deps =
+                              mcp_transport_http_deps
+                                ~admitted:principal
+                                ~keeper_caller:(Keeper_access.Caller caller)
+                                ()
+                            in
+                            let protocol_version =
+                              Server_mcp_transport_http.get_protocol_version request
+                            in
+                            Server_mcp_transport_http_respond.respond_mcp_session_forbidden
+                              ?id:(Server_mcp_transport_http.body_jsonrpc_id body)
+                              ~deps:startup_deps
+                              ~endpoint:"POST /mcp"
+                              request
+                              reqd
+                              ~session_id:sid
+                              ~protocol_version
+                              (Server_mcp_transport_http_types.auth_failure_of_masc_error failure);
+                            Error ()
+                          | Ok () ->
+                            (match
+                               Server_mcp_transport_http.validate_mcp_session_profile
+                                 ~profile:Server_mcp_transport_http.Full sid
+                             with
+                             | Error msg ->
+                               respond_startup_error ~status:`Conflict msg;
+                               Error ()
+                             | Ok () ->
+                               (match
+                                  Server_mcp_transport_http.validate_session_known
+                                    ~session_was_provided:true
+                                    ~is_known:(Server_mcp_transport_http.is_known_session sid)
+                                    body
+                                with
+                                | Error msg ->
+                                  respond_startup_error ~status:`Not_found msg;
+                                  Error ()
+                                | Ok () ->
+                                  if is_stateful_initialize
+                                  then Ok (Some sid)
+                                  else Ok None)))
                      in
                      match startup_init_session with
                      | Error () -> ()

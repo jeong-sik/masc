@@ -407,7 +407,7 @@ let principal_for ?(role = Masc_domain.Worker) ?(narrowing = Auth.Unnarrowed) ag
 
 let test_session_owner_binding_activity_refresh_and_cleanup () =
   let session_id = "h1-h2-parity-owned-session" in
-  let presence_id = "presence:" ^ session_id in
+  let presence_id = Transport.presence_session_id session_id in
   let owner = principal_for "agent-a" in
   let intruder = principal_for "agent-b" in
   let admin = principal_for ~role:Masc_domain.Admin "admin-c" in

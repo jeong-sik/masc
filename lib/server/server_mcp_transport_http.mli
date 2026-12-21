@@ -69,6 +69,7 @@ val remember_protocol_version_if_initialize_succeeded :
   unit
 
 val session_owner : string -> string option
+val presence_session_id : string -> string
 val verify_post_session_owner :
   principal:Auth.request_principal ->
   session_id:string ->

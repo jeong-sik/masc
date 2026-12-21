@@ -103,6 +103,12 @@ val from_receipt :
     and binding. A continuation must be inside that window. Missing and
     inaccessible ids both yield [Invalid_cursor]. *)
 
+val chat_receipt :
+  id:string -> base_path:string -> readers:owner list -> (Yojson.Safe.t, error) result
+(** One authorized Keeper Slack/Discord row, in the same page format with
+    no continuation. Reject invisible, missing and non-chat IDs alike.
+    Never selects a neighbouring event by label or timestamp. *)
+
 val page :
   base_path:string -> readers:owner list -> before:string option ->
   (Yojson.Safe.t, error) result

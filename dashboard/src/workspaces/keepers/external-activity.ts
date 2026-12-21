@@ -4,7 +4,7 @@ import { isSecretJsonValue } from '../../components/primitives/structured-payloa
 import { isCloudEventProtocol } from '../runtime/webhook-protocols'
 import { parseDisplayJson } from '../../lib/display-json'
 import { isRecord } from '../../lib/type-guards'
-import { decodeReceiptDocument, type ReceiptDocument } from './connector-message-data'
+import { decodeReceiptDocument, receiptLines, type ReceiptDocument } from './connector-message-data'
 import { slackText } from './connector-slack-text'
 import { sanitizeConnectorLabel, sanitizeConnectorText } from './keepers-api'
 
@@ -241,9 +241,16 @@ function decodeFiles(raw: unknown): { readonly files?: readonly ChatFile[] } {
   return { files: raw.map(decodeFile) }
 }
 
-// One line of plain text: the row has room for two wrapped lines, and the
-// conversation keeps the message's own line breaks and formatting.
-function decodeMessage(raw: unknown, service: Channel): ChatMessage {
+type Presentation = 'feed' | 'full'
+
+function displayText(raw: string, service: Channel, presentation: Presentation) {
+  if (presentation === 'full') return receiptLines(raw.replaceAll(colour, ''))
+  const plain = service === 'slack' ? slackText({ text: raw }, false).excerpt ?? raw : raw
+  const line = sanitizeConnectorText(plain.replaceAll(colour, '').replaceAll(/\s+/g, ' ')).trim()
+  return line.replaceAll(invisible, '') ? line : ''
+}
+
+function decodeMessage(raw: unknown, service: Channel, presentation: Presentation): ChatMessage {
   if (!isRecord(raw)) return invalid()
   if (raw.status === 'missing' || raw.status === 'withheld') return { status: raw.status }
   if (raw.status !== 'shown' || typeof raw.text !== 'string' || typeof raw.truncated !== 'boolean') return invalid()
@@ -251,15 +258,12 @@ function decodeMessage(raw: unknown, service: Channel): ChatMessage {
   if (writer !== 'sender' && writer !== 'keeper' && writer !== 'operator') return invalid()
   const name = sender(raw.author)
   const authorId = sender(raw.author_id)
-  const plain = service === 'slack' ? slackText({ text: raw.text }, false).excerpt ?? raw.text : raw.text
-  // A line break is a control character too: turn it into a space first.
-  const line = sanitizeConnectorText(plain.replaceAll(colour, '').replaceAll(/\s+/g, ' ')).trim()
-  const text = line.replaceAll(invisible, '') ? line : ''
+  const text = displayText(raw.text, service, presentation)
   return { status: 'shown', author: name ?? authorId, authorId, text, truncated: raw.truncated, writer,
     ...decodeFiles(raw.attachments), ...decodeReceiptDocument(raw, isActivityId) }
 }
 
-function decodeReceipt(value: unknown): Receipt {
+function decodeReceipt(value: unknown, presentation: Presentation): Receipt {
   if (!isRecord(value)) return invalid()
   const { ts, service, kind, keeper, state, installation, http_status: http } = value
   if (typeof ts !== 'number' || seconds(ts) <= 0) return invalid()
@@ -300,7 +304,7 @@ function decodeReceipt(value: unknown): Receipt {
   if (!isChannel(service)) return invalid()
   if (keeper === null || installation !== null || http !== null) return invalid()
   const chat = { ...base, keeper, service, http, tenantId,
-    ...(value.message === undefined ? {} : { message: decodeMessage(value.message, service) }) }
+    ...(value.message === undefined ? {} : { message: decodeMessage(value.message, service, presentation) }) }
   if ((kind === 'message' || kind === 'ambient') && state === 'received') return { ...chat, kind, state }
   if ((kind === 'post' || kind === 'reply') && (state === 'confirmed' || state === 'not_sent' || state === 'unconfirmed')) {
     return { ...chat, kind, state }
@@ -366,10 +370,12 @@ export interface ActivityPage {
   readonly next: string | null
 }
 
-function decodePage(raw: unknown, schema: string): ActivityPage {
+const historySchema = 'masc.external_activity.v1'
+
+function decodePage(raw: unknown, schema: string, presentation: Presentation = 'feed'): ActivityPage {
   if (!isRecord(raw) || raw.schema !== schema || !Array.isArray(raw.entries)
     || raw.entries.length > ACTIVITY_PAGE_SIZE) return invalid()
-  const entries = raw.entries.map(decodeReceipt)
+  const entries = raw.entries.map(row => decodeReceipt(row, presentation))
   const next = raw.next === null ? null : id(raw.next)
   if (next !== null && next !== entries.at(-1)?.id) return invalid()
   if (new Set(entries.map(row => row.id)).size !== entries.length
@@ -378,7 +384,26 @@ function decodePage(raw: unknown, schema: string): ActivityPage {
 }
 
 export function decodeActivity(raw: unknown): ActivityPage {
-  return decodePage(raw, 'masc.external_activity.v1')
+  return decodePage(raw, historySchema)
+}
+
+type ChatReceipt = Exclude<Receipt, { service: 'webhook' }>
+
+export function decodeFullMessage(raw: unknown, expected: ChatReceipt): string | null {
+  const page = decodePage(raw, historySchema, 'full')
+  const row = page.entries[0]
+  if (page.next !== null || page.entries.length !== 1 || !row
+    || !isTenantChannel(row.service)
+    || row.id !== expected.id || row.ts !== expected.ts || row.keeper !== expected.keeper
+    || row.service !== expected.service || row.tenantId !== expected.tenantId || row.label !== expected.label
+    || row.kind !== expected.kind || expected.message?.status !== 'shown') return invalid()
+  const body = row.message
+  if (body?.status !== 'shown') return null
+  if (body.truncated || body.writer !== expected.message.writer || body.authorId !== expected.message.authorId
+    || body.context?.kind !== expected.message.context?.kind || body.context?.id !== expected.message.context?.id) {
+    return invalid()
+  }
+  return body.text
 }
 
 export function decodeLatest(raw: unknown): readonly Receipt[] {

@@ -32,21 +32,21 @@ export interface ReceiptDocument {
 
 const label = (x: unknown) => typeof x === 'string' ? sanitizeConnectorLabel(x) ?? '' : ''
 // Code indentation and TSV delimiters must survive display and copying.
-const lines = (s: string) => s.replace(/\r\n?/g, '\n').replace(/[^\t\n]+/g, sanitizeConnectorText)
+export const receiptLines = (s: string) => s.replace(/\r\n?/g, '\n').replace(/[^\t\n]+/g, sanitizeConnectorText)
 // Text blocks are escaped on the server. Undo only its single layer and
 // hand React a text node, never a fragment of HTML.
 const entities: Record<string, string> = {
   '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'",
 }
 function plain(s: string) {
-  return lines(s.replace(/&(?:amp|lt|gt|quot|#39);/g, key => entities[key]!))
+  return receiptLines(s.replace(/&(?:amp|lt|gt|quot|#39);/g, key => entities[key]!))
 }
 
 function cell(value: unknown): ReceiptCell | null {
-  if (typeof value === 'string') return { value: lines(value), numeric: false }
+  if (typeof value === 'string') return { value: receiptLines(value), numeric: false }
   if (!isRecord(value) || typeof value.v !== 'string') return null
   return {
-    value: lines(value.v), numeric: value.num === true,
+    value: receiptLines(value.v), numeric: value.num === true,
     ...(value.muted === true && { muted: true as const }),
   }
 }
@@ -111,7 +111,7 @@ function block(value: unknown): ReceiptBlock | null {
     case 'h4':
       return typeof value.text === 'string' ? { t: value.t, text: plain(value.text) } : null
     case 'code':
-      return typeof value.text === 'string' ? { t: 'code', label: label(value.label), text: lines(value.text) } : null
+      return typeof value.text === 'string' ? { t: 'code', label: label(value.label), text: receiptLines(value.text) } : null
     case 'image':
     case 'link': {
       if (typeof value.url !== 'string' || !URL.canParse(value.url)) return null

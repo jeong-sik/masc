@@ -281,6 +281,8 @@ let linked_history () =
     add Installation ("burst-" ^ string_of_int i) 502. (webhook Received)
   done;
   let ordinary = entries (read ~base_path ~readers None) in
+  check bool "an installation is never a chat record" true
+    (A.chat_receipt ~id:(field "id" (List.hd ordinary)) ~base_path ~readers = Error A.Invalid_cursor);
   check bool "the ordinary page only contains Webhooks" true
     (List.for_all (fun row -> field "service" row = "webhook") ordinary);
   let page id before = match from readers id before with
@@ -716,7 +718,8 @@ let chat_messages () =
     A.observe ~base_path ~owner:keeper ~key ~at
       ?source:(Option.map (fun event_id -> A.Attention { event_id }) source)
       (A.Chat { channel = Discord { guild_id = Some guild }; room = Some "general"; interaction = Message }) in
-  record "long" (String.concat "" (List.init 200 (fun _ -> "가")));
+  let long_line = String.concat "" (List.init 200 (fun _ -> "가")) in
+  record "long" (long_line ^ "\n\tend studio.private!");
   record "secret" "  the key is studio.private!  ";
   record "attachment" "";
   record "later" "and later.private!";
@@ -739,6 +742,27 @@ let chat_messages () =
     shown "and [REDACTED]" false; status "withheld"; status "missing"; shown "" false; shown "the key is [REDACTED]" false;
     shown (String.concat "" (List.init 160 (fun _ -> "가"))) true; None ] in
   check bool "each row says what its own record says" true (messages (enrich ()) = expected);
+  let expand readers index =
+    let id = field "id" (List.nth (entries page) index) in
+    External_activity_message.full_message ~base_path ~readers ~id
+  in
+  let full i =
+    match expand [keeper] i with
+    | Error _ -> fail "visible receipt rejected"
+    | Ok exact ->
+      check (option string) "no neighbouring page" None (next exact);
+      match messages exact with
+      | [one] -> one
+      | _ -> fail "expected one message"
+  in
+  check bool "single masked message keeps spacing beyond the preview" true
+    (full 5 = shown (long_line ^ "\n\tend [REDACTED]") false);
+  check bool "different workspace stays withheld" true (full 1 = status "withheld");
+  check bool "missing link is never filled from another record" true (Option.is_none (full 6));
+  List.iter (fun readers ->
+    check bool "ownership checked on every expansion" true
+      (expand readers 5 = Error A.Invalid_cursor))
+    [ []; [other]; [A.Installation] ];
   let without_messages = function
     | `Assoc fields -> `Assoc (List.map (function
         | "entries", `List rows -> "entries", `List (List.map (fun row ->
@@ -761,6 +785,7 @@ let chat_messages () =
   rewrite kept;
   check bool "and is read again" true (messages (enrich ()) = expected);
   Sys.remove log;
+  check bool "expanding a deleted record reads no cached text" true (full 5 = status "missing");
   check bool "a deleted record takes its text with it" true
     (messages (enrich ()) = List.map (Option.map (fun _ -> `Assoc ["status", `String "missing"])) expected)
 
@@ -1019,6 +1044,14 @@ let outgoing_messages () =
     (fun file -> output_string file "later&key");
   let page = read ~base_path ~readers:[keeper] None |> External_activity_message.enrich_page ~base_path in
   let open Yojson.Safe.Util in
+  let full =
+    let id = field "id" (List.hd (entries page)) in
+    External_activity_message.full_message ~base_path ~readers:[keeper] ~id
+    |> Result.get_ok |> entries |> List.hd |> member "message"
+  in
+  check string "one original post" "summary" (full |> member "text" |> to_string);
+  check bool "no duplicate files or blocks on expansion" true
+    (List.for_all (fun name -> member name full = `Null) [ "attachments"; "blocks"; "media" ]);
   let receipts = List.map (member "message") (entries page) in
   let route value = value |> member "context" |> member "id" |> to_string in
   (match receipts with

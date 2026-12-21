@@ -10,7 +10,7 @@ import {
 } from '../../core'
 import { observedValue } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
-import { scrollVlistIndexIntoView } from '../../lib/vlist-scroll'
+import { VirtualList, type VirtualListHandle } from '../../components/primitives/virtual-list'
 import { resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -305,26 +305,31 @@ describe('Logs & KeeperRoster VirtualList keyboard UX', () => {
     expect(onSelectKeeper).toHaveBeenLastCalledWith('keeper-01')
   })
 
-  it('parses translateY offset when scrolling a mid-list virtual row into view', () => {
-    const vlist = document.createElement('div')
-    const inner = document.createElement('div')
-    inner.style.height = '2000px'
-    const row = document.createElement('div')
-    row.className = 'vlist-row'
-    row.setAttribute('data-index', '10')
-    row.style.transform = 'translateY(620px)'
-    inner.appendChild(row)
-    vlist.appendChild(inner)
-    vlist.scrollTop = 0
+  it('exposes scrollToIndex on VirtualListHandle without DOM transform parsing', async () => {
+    const items = Array.from({ length: 40 }, (_, i) => ({ id: `row-${i}`, label: `Row ${i}` }))
+    const navRef: { current: VirtualListHandle | null } = { current: null }
+    const { container } = render(html`
+      <${VirtualList}
+        items=${items}
+        estimateSize=${50}
+        height=${400}
+        navRef=${navRef}
+        getItemKey=${(item: { readonly id: string }) => item.id}
+        renderItem=${(item: { readonly label: string }) => html`<div>${item.label}</div>`}
+      />
+    `)
+    const vlist = container.querySelector('.vlist') as HTMLElement
+    expect(navRef.current).not.toBeNull()
+    expect(vlist.scrollTop).toBe(0)
 
-    scrollVlistIndexIntoView(vlist, 10, 40, 50, 400)
-    expect(vlist.scrollTop).toBe(620 + 50 - 400)
+    await act(() => {
+      navRef.current?.scrollToIndex(20)
+    })
+    expect(vlist.scrollTop).toBeGreaterThan(0)
 
-    scrollVlistIndexIntoView(vlist, 10, 40, 50, 400)
-    expect(vlist.scrollTop).toBe(270)
-
-    vlist.scrollTop = 900
-    scrollVlistIndexIntoView(vlist, 10, 40, 50, 400)
-    expect(vlist.scrollTop).toBe(620)
+    await act(() => {
+      navRef.current?.scrollToIndex(0)
+    })
+    expect(vlist.scrollTop).toBe(0)
   })
 })

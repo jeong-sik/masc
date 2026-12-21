@@ -10,7 +10,6 @@
 
 import { html } from '../../lib/html'
 import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
-import { scrollVlistIndexIntoView } from '../../lib/vlist-scroll'
 import {
   useEffect,
   useEffectEvent,
@@ -683,7 +682,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
         if (nextInst === undefined) return
         event.preventDefault()
         setSelectedId(nextInst.instance_id)
-        scrollVlistIndexIntoView(rootRef.current?.querySelector<HTMLElement>('.vlist'), nextIdx, past.length, 64, 520)
+        pastListRef.current?.scrollToIndex(nextIdx)
         pastListRef.current?.focusIndex(nextIdx)
         return
       }

@@ -110,7 +110,6 @@ import {
 } from './types'
 import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
-import { scrollVlistIndexIntoView } from '../../lib/vlist-scroll'
 
 const KBD_INTERACTIVE_ENTER_SELECTOR =
   'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'
@@ -1960,7 +1959,7 @@ export function BoardTab(props: WorkspaceViewProps) {
             : Math.max(0, Math.min(items.length - 1, currentIdx + action))
       event.preventDefault()
       setKbdCursorIndex(nextIdx)
-      scrollVlistIndexIntoView(boardMasterRef.current?.querySelector<HTMLElement>('.vlist'), nextIdx, items.length, 84, 480)
+      boardListRef.current?.scrollToIndex(nextIdx)
       boardListRef.current?.focusIndex(nextIdx)
     }
     window.addEventListener('keydown', onKeyDown)

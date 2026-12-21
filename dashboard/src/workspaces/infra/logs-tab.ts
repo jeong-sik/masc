@@ -46,6 +46,7 @@ import { formatTimeHms, formatTimestampKo } from '../../lib/format-time'
 import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
 import { isSseResponse, readSse } from '../../lib/sse-reader'
 import { PopoverMenu, StructuredPayloadView, VirtualList } from '../../components/primitives'
+import type { VirtualListHandle } from '../../components/primitives/virtual-list'
 import {
   addToTimeline,
   allViewCut,
@@ -66,7 +67,6 @@ import {
   type WorkspaceViewProps,
 } from './types'
 import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
-import { scrollVlistIndexIntoView } from '../../lib/vlist-scroll'
 import { MergedActivityPanel } from './merged-activity-panel'
 
 type LevelFilter = 'ALL' | TimelineLevel
@@ -284,7 +284,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
     scheduled: false,
   })
   const snapshotAbortRef = useRef<AbortController | null>(null)
-  const logsPanelRef = useRef<HTMLElement | null>(null)
+  const logsListRef = useRef<VirtualListHandle | null>(null)
   const mountedRef = useRef(true)
   useEffect(() => {
     mountedRef.current = true
@@ -557,14 +557,13 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
 
       const currentIdx = selectedEntry ? filtered.findIndex((item) => item.id === selectedEntry.id) : -1
       const inList = event.target instanceof Element && Boolean(event.target.closest('.vlist'))
-      const vlist = logsPanelRef.current?.querySelector<HTMLElement>('.vlist')
       if (event.code === 'KeyJ' || event.key === 'j' || (!inList && event.key === 'ArrowDown')) {
         event.preventDefault()
         const nextIdx = Math.min(filtered.length - 1, currentIdx + 1)
         const nextItem = filtered[nextIdx]
         if (nextItem) {
           setSelectedEntry(nextItem)
-          scrollVlistIndexIntoView(vlist, nextIdx, filtered.length, 34, 460)
+          logsListRef.current?.scrollToIndex(nextIdx)
         }
         return
       }
@@ -574,7 +573,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
         const nextItem = filtered[nextIdx]
         if (nextItem) {
           setSelectedEntry(nextItem)
-          scrollVlistIndexIntoView(vlist, nextIdx, filtered.length, 34, 460)
+          logsListRef.current?.scrollToIndex(nextIdx)
         }
         return
       }
@@ -583,7 +582,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
         const first = filtered[0]
         if (first) {
           setSelectedEntry(first)
-          scrollVlistIndexIntoView(vlist, 0, filtered.length, 34, 460)
+          logsListRef.current?.scrollToIndex(0)
         }
         return
       }
@@ -593,7 +592,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
         const last = filtered[lastIdx]
         if (last) {
           setSelectedEntry(last)
-          scrollVlistIndexIntoView(vlist, lastIdx, filtered.length, 34, 460)
+          logsListRef.current?.scrollToIndex(lastIdx)
         }
         return
       }
@@ -670,7 +669,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
 
       ${canReadLogs && html`<${InstallationRows} epoch=${epoch} />`}
 
-      <section ref=${logsPanelRef} className="v2-logs-panel" style=${{ overflow: 'visible' }}>
+      <section className="v2-logs-panel" style=${{ overflow: 'visible' }}>
         <div
           className="v2-logs-toolbar"
           style=${{ borderTopLeftRadius: 'var(--radius-md)', borderTopRightRadius: 'var(--radius-md)' }}
@@ -779,6 +778,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
           </div>
 
           <${VirtualList}
+            navRef=${logsListRef}
             items=${filtered}
             estimateSize=${34}
             height=${460}

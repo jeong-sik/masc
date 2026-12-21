@@ -66,7 +66,6 @@ import {
 import { formatRelativeTime } from '../../lib/format-time'
 import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
-import { scrollVlistIndexIntoView } from '../../lib/vlist-scroll'
 import { containsWorkspaceMediaRef } from '../../lib/keeper-media'
 
 const KBD_INTERACTIVE_ENTER_SELECTOR =
@@ -581,7 +580,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
             : Math.max(0, Math.min(items.length - 1, currentIdx + action))
       event.preventDefault()
       setKbdCursorIndex(nextIdx)
-      scrollVlistIndexIntoView(artifactsMasterRef.current?.querySelector<HTMLElement>('.vlist'), nextIdx, items.length, 76, 480)
+      artifactsListRef.current?.scrollToIndex(nextIdx)
       artifactsListRef.current?.focusIndex(nextIdx)
     }
     window.addEventListener('keydown', onKeyDown)

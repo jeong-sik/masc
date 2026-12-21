@@ -45,6 +45,8 @@ transactions. An end-to-end property needs a theorem relating those values.
 
 | Decision suites | Witness | Product boundary |
 | --- | --- | --- |
+| `slack_turn_admission`, `outside_text` | [Guest.resumed_writer_visible](slack_turn_admission/Composition.v) | If the host maps a guest writer to the unverified channel speaker, a guest verdict for either Keeper kind gives the turn no principal. Every writer remains visible on resume even if account links changed. |
+| `slack_turn_admission`, `outside_text` | [Guest.approval_bound](slack_turn_admission/Composition.v) | Under that same speaker mapping, only an approval for `Nobody` covering all the recorded writers can apply. |
 | `keeper_cycle`, `keeper_state_machine`, `turn_fsm`, `turn_phase` | [Service.balanced_provider_service](keeper_cycle/Composition.v) | A served provider turn with a balanced tool trace has an owner and an answer. [Service.provider_service](keeper_cycle/Composition.v) also covers a prefix with open calls. |
 | `event_queue_transition`, `keeper_cycle`, `queue_operation` | [Terminal.served_stays_closed](queue_operation/Composition.v) | Each scheduled member of a served batch has a receipt that blocks an ordinary repeat, across any number of archive and checkpoint attempts. An exact operation replay uses its receipt. |
 | `event_queue_transition`, `keeper_cycle`, `queue_operation` | [Terminal.receiving_service_iff](queue_operation/Composition.v) | A fresh schedule ACK needs a chain of local receiving operations. [Terminal.distinct_receivers](queue_operation/Composition.v) rules out reusing one receipt across consecutive returns. A priority change can advance the revision while keeping the admission’s arrival. |

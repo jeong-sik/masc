@@ -95,9 +95,11 @@ type dispatched_effect =
               their own. *)
       operator_authority : bool;
           (** The cable's patch vouched for this Keeper's turn
-              ({!Patchbay_loop_laws.Recipients.admission}): a patch that declares
-              [operator_authority = true] does. When several cables to one
-              Keeper merge into one wake, it is true if any of them vouched. *)
+              ({!Patchbay_loop_laws.Recipients.admission}): an operator patch
+              does, and so does a person's patch at that person's own Keeper.
+              When several cables to one Keeper merge into one wake, it is
+              true if any of them vouched. The queue row keeps it as
+              [pe_receiver_admitted]. *)
     }
   | Withheld_from_keeper of {
       (** This cable's patch is not admitted at [keeper_name]

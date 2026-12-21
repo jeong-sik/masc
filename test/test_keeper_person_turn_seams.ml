@@ -748,30 +748,30 @@ let test_a2_2_person_turn_seams () =
             ~wake_reason:(Some (Keeper_registry.Woken [ Eq.Bootstrap ]))
             ~person_caller:None
             (expect_person ~channel:Channel.Autonomous ~owner:alice.user_id);
-          let patchbay_row ~operator_authority =
+          let patchbay_row ~receiver_admitted =
             Eq.Patchbay_event
               { pe_event_id = "ev-1"
               ; pe_sentence = "Task task-1 was submitted for verification by ana."
               ; pe_operator_summary = None
               ; pe_outcome = None
-              ; pe_receiver_admitted = operator_authority
+              ; pe_receiver_admitted = receiver_admitted
               ; pe_cue = None
               }
           in
           check_walk
-            "autonomous Woken [Patchbay_event of an operator patch] allowed"
+            "autonomous Woken [Patchbay_event a patch vouched for] allowed"
             ~keeper_name:alice.engine_name
             ~turn_kind:Turn_record.Autonomous
             ~wake_reason:
-              (Some (Keeper_registry.Woken [ patchbay_row ~operator_authority:true ]))
+              (Some (Keeper_registry.Woken [ patchbay_row ~receiver_admitted:true ]))
             ~person_caller:None
             (expect_person ~channel:Channel.Autonomous ~owner:alice.user_id);
           check_walk
-            "autonomous Woken [Patchbay_event of any other patch] refused"
+            "autonomous Woken [Patchbay_event no patch vouched for] refused"
             ~keeper_name:alice.engine_name
             ~turn_kind:Turn_record.Autonomous
             ~wake_reason:
-              (Some (Keeper_registry.Woken [ patchbay_row ~operator_authority:false ]))
+              (Some (Keeper_registry.Woken [ patchbay_row ~receiver_admitted:false ]))
             ~person_caller:None
             expect_refused;
           check_walk

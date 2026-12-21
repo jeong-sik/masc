@@ -1307,7 +1307,7 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
             Delivery_refused Await_owner
         | Patchbay_engine.Withheld Patchbay_loop_laws.Recipients.Operator_patch_required ->
             withheld Patchbay_passage.Operator_patch_required
-              "the keeper takes rows only from patches with operator_authority"
+              "the keeper takes rows only from operator patches and its owner's patches"
         | Patchbay_engine.Withheld Patchbay_loop_laws.Recipients.Owner_mismatch ->
             withheld Patchbay_passage.Owner_mismatch
               "the patch belongs to another person than the keeper"

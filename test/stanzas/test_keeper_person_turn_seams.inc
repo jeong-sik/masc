@@ -25,6 +25,7 @@
   masc.masc_tool_blob_store
   masc.masc_types
   masc.patchbay
+  masc.patchbay_stage
   masc.runtime
   masc.server
   sqlite3

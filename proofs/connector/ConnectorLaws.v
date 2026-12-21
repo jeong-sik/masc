@@ -16,6 +16,48 @@ Definition guest_permitted (owner_active : bool) (grant : invitation) : bool :=
   | true, No_code | true, Another_owner_link | true, Held | false, _ => false
   end.
 
+(** An unspent DM invitation precedes the durable grant. A clock rollback
+    cannot redeem it early. Its issuer may still withdraw it. The store
+    serializes these decisions with removal of the entry. *)
+Inductive code_lifetime := Absent_code | Before_issue | Live_code.
+Inductive code_scope := Outside_scope | Same_owner | Receiving_app.
+Inductive code_request := List_code | Withdraw_code | Redeem_code.
+Inductive code_result := Hidden_code | Listed_code | Withdrawn_code | Spent_code.
+
+Definition code_step (state : code_lifetime) (scope : code_scope) (request : code_request)
+  : code_result * code_lifetime :=
+  match state, scope, request with
+  | Live_code, Same_owner, List_code => (Listed_code, state)
+  | (Before_issue | Live_code), Same_owner, Withdraw_code => (Withdrawn_code, Absent_code)
+  | Live_code, Receiving_app, Redeem_code => (Spent_code, Absent_code)
+  | _, _, _ => (Hidden_code, state)
+  end.
+
+Theorem invitation_visible_exact : forall state scope,
+  fst (code_step state scope List_code) = Listed_code <->
+  state = Live_code /\ scope = Same_owner.
+Proof. intros [] []; simpl; intuition discriminate. Qed.
+
+Theorem invitation_withdrawal_exact : forall state scope,
+  fst (code_step state scope Withdraw_code) = Withdrawn_code <->
+  state <> Absent_code /\ scope = Same_owner.
+Proof. intros [] []; simpl; intuition discriminate. Qed.
+
+Theorem invitation_redemption_exact : forall state scope,
+  fst (code_step state scope Redeem_code) = Spent_code <->
+  state = Live_code /\ scope = Receiving_app.
+Proof. intros [] []; simpl; intuition discriminate. Qed.
+
+Theorem invitation_one_use : forall state scope request next_scope next_request,
+  let result := code_step state scope request in
+  fst result = Withdrawn_code \/ fst result = Spent_code ->
+  code_step (snd result) next_scope next_request = (Hidden_code, Absent_code).
+Proof. intros [] [] [] next_scope next_request; simpl; intuition discriminate. Qed.
+
+Theorem foreign_invitation_untouched : forall state request,
+  code_step state Outside_scope request = (Hidden_code, state).
+Proof. intros [] []; reflexivity. Qed.
+
 (** No implicit owner on an unreadable or disabled installation. Only a
     guest turn enters the isolated session. No other owner surface does. *)
 Inductive role := Owner | Code_guest | Outside.

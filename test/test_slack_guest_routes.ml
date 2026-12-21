@@ -13,7 +13,8 @@ let with_routes f =
   F.with_fixture_eio ~operator_keepers:[ operator_keeper ] (fun t ->
     Masc_test_deps.with_workspace t.F.base_path (fun () ->
       F.create_person_keeper t ~owner:t.F.worker_user_id ~keeper_id:"keeper-w" ~engine_name:person_keeper;
-      f t (Server_login_http.slack_guest_routes t.F.login_routes)))
+      let routes = Server_login_http.slack_guest_routes t.F.login_routes in
+      f t { routes with G.codes = Slack_guest_codes.create () }))
 ;;
 
 let request ?(method_ = Q.Unsafe) ?(csrf = true) cookie =
@@ -85,6 +86,57 @@ let list_and_revoke () =
     Alcotest.(check int) "already revoked" 404 (revoke t.admin_session))
 ;;
 
+let pending_withdrawal () =
+  with_routes (fun t routes ->
+    let open Yojson.Safe.Util in
+    let link = registered t in
+    let owner = Some t.admin_session and query = [ "keeper", operator_keeper ] in
+    let issue () =
+      let answer = G.code routes (request owner) ~body:operator_body in
+      Alcotest.(check int) "issued" 200 (code answer);
+      let body = Yojson.Safe.from_string answer.R.body in
+      let id = member "invitation_id" body |> to_string in
+      let secret = member "code" body |> to_string in
+      Alcotest.(check bool) "reference is separate" true (id <> secret);
+      id, secret
+    in
+    let pending () =
+      let answer = G.list routes (read owner) ~query in
+      Alcotest.(check int) "list" 200 (code answer);
+      Alcotest.(check bool) "private list" true
+        (List.mem ("cache-control", "no-store") answer.R.headers);
+      Yojson.Safe.from_string answer.R.body |> member "invitations" |> to_list
+      |> List.map (fun row ->
+           Alcotest.(check bool) "only management metadata" true
+             (List.sort String.compare (keys row) = [ "expires_at_ms"; "invitation_id"; "issued_at_ms" ]);
+           Alcotest.(check bool) "positive lifetime" true
+             (to_int (member "expires_at_ms" row) > to_int (member "issued_at_ms" row));
+           to_string (member "invitation_id" row))
+      |> List.sort String.compare
+    in
+    let withdraw browser invitation_id = code (G.withdraw routes browser ~invitation_id ~query) in
+    let engine_name = Result.get_ok (Authz_types.Engine_name.of_string operator_keeper) in
+    let redeem text = Slack_guest_codes.redeem routes.G.codes ~now:(routes.G.login.R.now ()) ~engine_name text in
+    let a, first = issue () and b, second = issue () in
+    let check = Alcotest.(check int) in
+    check "session" 401 (withdraw (request None) a);
+    check "csrf" 403 (withdraw (request ~csrf:false owner) a);
+    check "other account" 403 (withdraw (request (Some t.worker_session)) a);
+    check "unknown" 404 (withdraw (request owner) "unknown");
+    Alcotest.(check (list string)) "both pending" (List.sort String.compare [ a; b ]) (pending ());
+    check "withdraw only this invitation" 204 (withdraw (request owner) a);
+    check "already withdrawn" 404 (withdraw (request owner) a);
+    Alcotest.(check bool) "withdrawn code is spent" true (Option.is_none (redeem first));
+    Alcotest.(check (list string)) "other invitation survives" [ b ] (pending ());
+    Alcotest.(check bool) "second usable" true (Option.is_some (redeem second));
+    check "already redeemed" 404 (withdraw (request owner) b);
+    Alcotest.(check (list string)) "none pending" [] (pending ());
+    let c, _ = issue () in
+    ignore (Result.get_ok (Authz_slack_link.unlink t.zone ~person:t.admin_user_id link));
+    check "suspended" 403 (withdraw (request owner) c);
+    Alcotest.(check (list string)) "hidden on suspension" [] (pending ()))
+;;
+
 let method_name = function
   | `GET -> "GET"
   | `POST -> "POST"
@@ -101,15 +153,17 @@ let a_person_who_may_change_the_keeper_takes_a_code () =
     let taken cookie body = G.code routes (request (Some cookie)) ~body in
     let keeper_body keeper = Printf.sprintf {|{"keeper":%S}|} keeper in
     let answer = taken t.admin_session (keeper_body operator_keeper) in
-    Alcotest.(check int) ("taken: " ^ answer.R.body) 200 (code answer);
+    Alcotest.(check int) "taken" 200 (code answer);
     Alcotest.(check bool)
       "no cache keeps it"
       true
       (List.mem ("cache-control", "no-store") answer.R.headers);
     let guest_code =
       match Yojson.Safe.from_string answer.R.body with
-      | `Assoc [ ("code", `String guest_code); ("expires_at_ms", `Int (_ : int)) ] -> guest_code
-      | _ -> Alcotest.failf "no code in %S" answer.R.body
+      | `Assoc [ ("code", `String guest_code); ("invitation_id", `String _);
+                 ("issued_at_ms", `Int issued); ("expires_at_ms", `Int expires) ]
+        when expires > issued -> guest_code
+      | _ -> Alcotest.fail "missing invitation reference, lifetime or code"
     in
     let engine_name =
       match Authz_types.Engine_name.of_string operator_keeper with
@@ -140,11 +194,11 @@ let the_route_table () =
     let entries = Http.Router.routes router in
     Alcotest.(check (list string))
       "the paths"
-      [ G.code_path; G.path; G.entry_prefix ]
+      [ G.code_path; G.code_entry_prefix; G.path; G.entry_prefix ]
       (List.sort String.compare (List.map (fun route -> route.Http.Router.path) entries));
     Alcotest.(check (list string))
       "the methods"
-      [ "DELETE"; "GET"; "POST" ]
+      [ "DELETE"; "DELETE"; "GET"; "POST" ]
       (List.sort
          String.compare
          (List.concat_map
@@ -164,6 +218,7 @@ let () =
     [ "guest invitations",
       [ Alcotest.test_case "owner and session" `Quick only_the_registered_owner_issues_codes
       ; Alcotest.test_case "list and revoke" `Quick list_and_revoke
+      ; Alcotest.test_case "list and withdraw unused codes" `Quick pending_withdrawal
       ; Alcotest.test_case "code scope" `Quick a_person_who_may_change_the_keeper_takes_a_code
       ; Alcotest.test_case "no direct grant endpoint" `Quick the_route_table
       ] ]

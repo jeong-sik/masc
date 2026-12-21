@@ -520,11 +520,19 @@ let slack_guest_code t request reqd =
     with_body reqd (fun body -> respond reqd (Slack_guest_routes.code t browser ~body)))
 ;;
 
+let withdraw_slack_invitation t request reqd =
+  with_entry ~prefix:Slack_guest_routes.code_entry_prefix request reqd (fun invitation_id ->
+    with_browser request reqd (fun browser ->
+      with_body reqd (fun (_ : string) ->
+        respond reqd (Slack_guest_routes.withdraw t browser ~invitation_id ~query:(query_of request)))))
+;;
+
 let add_slack_guest_routes t router =
   router
   |> Server_route.get access Slack_guest_routes.path (list_slack_guests t)
   |> Server_route.prefix_delete access Slack_guest_routes.entry_prefix (revoke_slack_guest t)
   |> Server_route.post access Slack_guest_routes.code_path (slack_guest_code t)
+  |> Server_route.prefix_delete access Slack_guest_routes.code_entry_prefix (withdraw_slack_invitation t)
 ;;
 
 (* ---- the pages and the routes of a person (plan, preview scope P3, S1a-3b) ---- *)

@@ -18,6 +18,30 @@ type invitation =
 
 val guest_permitted : bool -> invitation -> bool
 
+type code_lifetime =
+| Absent_code
+| Before_issue
+| Live_code
+
+type code_scope =
+| Outside_scope
+| Same_owner
+| Receiving_app
+
+type code_request =
+| List_code
+| Withdraw_code
+| Redeem_code
+
+type code_result =
+| Hidden_code
+| Listed_code
+| Withdrawn_code
+| Spent_code
+
+val code_step :
+  code_lifetime -> code_scope -> code_request -> code_result * code_lifetime
+
 type role =
 | Owner
 | Code_guest

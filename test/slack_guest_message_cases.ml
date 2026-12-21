@@ -183,7 +183,7 @@ let test_revoked_after_durable_answer () =
     let active = ref true in
     let recheck (_ : Line.received) =
       if !active then Message.Still_admitted
-      else Message.Refused { notice = None; detail = "revoked" }
+      else Message.Refused { notice = Some refusal; detail = "revoked" }
     in
     let checked = ref None in
     let send ~authorize ~keeper_name:_ ~channel_id:_ ~thread_ts:_ ~text:_ =
@@ -192,11 +192,13 @@ let test_revoked_after_durable_answer () =
       active := false;
       let retry = authorize ~app_workspace:team_id in
       checked := Some [ other; first; retry ];
-      Error "withdrawn"
+      Error (Server_slack_in_process_gateway.Reply_not_sent Slack_rest_client.Delivery_withdrawn)
     in
     answer_all env base_path (deps ~send ~recheck rig);
     check (option (list bool)) "workspace and current grant" (Some [ false; true; false ]) !checked;
     check_kinds "no recorded delivery" base_path 1 [ "received"; "claimed"; "answering"; "failed" ];
+    check_failed "withdrawn on recheck" base_path 1 (Line.Executor Line.Executor_failure.Refused_on_recheck);
+    check_posted "only the refusal, once" rig [ ephemeral refusal ];
     check_no_exchange "no exchange" base_path key)
 ;;
 
@@ -207,7 +209,7 @@ let test_a_failed_send_is_failed_and_not_kept () =
     let rig = rig () in
     let send ~authorize:_ ~keeper_name ~channel_id ~thread_ts ~text =
       record rig (Reply { keeper = keeper_name; channel = channel_id; thread = thread_ts; text });
-      Error "chat.postMessage failed"
+      Error (Server_slack_in_process_gateway.Reply_not_sent (Slack_rest_client.Other "missing ts"))
     in
     answer_all env base_path (deps ~send rig);
     check_kinds "rows" base_path 1 [ "received"; "claimed"; "answering"; "failed" ];

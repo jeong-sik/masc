@@ -103,6 +103,76 @@ let test_an_exception_ends_the_message_not_the_drain () =
 (* A start of a new run                                             *)
 (* ---------------------------------------------------------------- *)
 
+let test_start_waits_for_each_app_outside_the_slots () =
+  with_base_path (fun env base_path ->
+    let old_run = Line.Run_id.fresh () in
+    let inbox = inbox base_path in
+    let claim () = (Option.get (ok "claim" (Inbox.claim_next inbox old_run))).claim in
+    receive base_path (message (thread_key (message_ts 1)) 1);
+    receive base_path (message (thread_key (message_ts 2)) 2);
+    ok "acting" (Inbox.mark_acting inbox (claim ()));
+    ignore (claim () : Inbox.claim);
+    let other = "sol" in
+    let theirs = ok "other inbox" (Inbox.load ~base_path ~engine_name:other) in
+    let other_message = message (thread_key ~engine_name:other (message_ts 3)) 3 in
+    ignore (ok "other message" (Inbox.receive theirs other_message) : Inbox.receipt);
+    let rig = rig () in
+    let sent, resolve = Eio.Promise.create () in
+    let send ~authorize ~keeper_name ~channel_id ~thread_ts ~text =
+      let result = recording_send rig ~authorize ~keeper_name ~channel_id ~thread_ts ~text in
+      if String.equal keeper_name other then Eio.Promise.resolve resolve ();
+      result
+    in
+    let recheck (r : Line.received) =
+      match Slack_apps.open_keeper_bot ~keeper_name:r.conversation.engine_name with
+      | None -> Message.Undecided "no verified app"
+      | Some _ -> Message.Still_admitted
+    in
+    Slack_apps.begin_keeper_app_load ();
+    with_runner ~slots:1 env base_path (deps ~recheck ~send rig) (fun runner ->
+      Runner.wake_existing runner;
+      Eio.Fiber.yield ();
+      check_posted "discovery sends nothing" rig [];
+      Slack_apps.set_keeper_apps ~folder_problems:[] [ starting engine_name; starting other ];
+      hello other;
+      Eio.Promise.await sent;
+      check_kinds "notice still owed" base_path 1 [ "received"; "claimed"; "acting" ];
+      check_kinds "no premature release" base_path 2 [ "received"; "claimed" ];
+      hello engine_name);
+    check_failed "acted" base_path 1 Line.Restart_after_acting;
+    check_kinds "answered without a new message" base_path 2
+      [ "received"; "claimed"; "claimed"; "answering"; "answered" ];
+    check_walked "the other Keeper had the slot first" rig [ "guest 3"; "guest 2" ];
+    check_posted "one notice and one answer after verification" rig
+      [ Reply { keeper = other; channel = channel_id; thread = message_ts 3; text = answer_of "guest 3" }
+      ; ephemeral Notice.Cannot_answer
+      ; reply ~thread:(message_ts 2) (answer_of "guest 2")
+      ])
+;;
+
+let test_inactive_app_leaves_a_message_for_registration () =
+  let module Gateway = Server_slack_in_process_gateway in
+  with_base_path (fun env base_path ->
+    receive base_path (message (thread_key (message_ts 1)) 1);
+    let rig = rig () in
+    Env_config_slack.configure_connector Disabled;
+    Slack_apps.begin_keeper_app_load ();
+    answer_all env base_path (deps rig);
+    check_kinds "disabled finished without a claim" base_path 1 [ "received" ];
+    Env_config_slack.configure_connector Enabled;
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    with_runner env base_path (deps rig) (fun runner ->
+      Runner.wake_existing runner;
+      Eio.Fiber.yield ();
+      check_kinds "missing app left the message" base_path 1 [ "received" ];
+      let previous = Atomic.exchange Gateway.guest_runner (Gateway.Running (Runner.wake runner)) in
+      Fun.protect ~finally:(fun () -> Atomic.set Gateway.guest_runner previous) (fun () ->
+        Slack_apps.upsert_keeper_app ~keeper_name:engine_name (snd (starting engine_name));
+        Gateway.For_testing.wake_guest_inbox ~base_path ~keeper_name:engine_name;
+        hello engine_name));
+    check_posted "registration wakes the original message" rig [ reply (answer_of "guest 1") ])
+;;
+
 (* The notice to the acted message raises; the claimed one still runs. *)
 let test_a_start_closes_tells_and_runs_again () =
   with_base_path (fun env base_path ->
@@ -135,7 +205,7 @@ let test_a_start_closes_tells_and_runs_again () =
     let send_ephemeral ~authorize ~keeper_name ~channel_id ~user_id ~thread_ts ~text =
       ignore
         (recording_ephemeral rig ~authorize ~keeper_name ~channel_id ~user_id ~thread_ts ~text
-         : (unit, string) result);
+         : (unit, Server_slack_in_process_gateway.reply_failure) result);
       failwith "ephemeral broke"
     in
     with_runner env base_path (deps ~send_ephemeral rig) Runner.wake_existing;
@@ -225,7 +295,11 @@ let () =
             test_an_exception_ends_the_message_not_the_drain
         ] )
     ; ( "start"
-      , [ test_case
+      , [ test_case "restored claims and notices wait for their own app"
+            `Quick test_start_waits_for_each_app_outside_the_slots
+        ; test_case "disabled and absent apps leave the message for registration"
+            `Quick test_inactive_app_leaves_a_message_for_registration
+        ; test_case
             "a start closes, tells and runs again"
             `Quick
             test_a_start_closes_tells_and_runs_again

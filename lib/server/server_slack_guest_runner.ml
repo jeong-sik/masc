@@ -116,6 +116,11 @@ let sweep t ~engine_name =
    inbox is kept, after every step that can fail, so the lock is never left
    over a half-made entry. *)
 let open_inbox t ~engine_name =
+  (* Startup wakes these drains before the gateway. [on_start] consumes
+     the notices for interrupted walks, and a released claim needs another
+     arrival. Wait for this app before either, outside the shared lock. *)
+  let* _ = Server_slack_delivery_token.await ~keeper_name:engine_name
+    |> Result.map_error Slack_app.token_error_to_string in
   Eio.Mutex.use_ro t.opening (fun () ->
     match Hashtbl.find_opt t.opened engine_name with
     | Some inbox -> Ok (inbox, [])
@@ -256,22 +261,8 @@ let start ~sw ~env ~state =
           ; stopped_at
           ; cleanup
           })
-    ; send =
-        (fun ~authorize ~keeper_name ~channel_id ~thread_ts ~text ->
-          Server_slack_in_process_gateway.send_reply ~authorize ~keeper_name ~clock ~channel_id ~thread_ts
-            ~text
-          |> Result.map_error Server_slack_in_process_gateway.reply_failure_to_string)
-    ; send_ephemeral =
-        (fun ~authorize ~keeper_name ~channel_id ~user_id ~thread_ts ~text ->
-          Server_slack_in_process_gateway.send_ephemeral
-            ~authorize
-            ~keeper_name
-            ~clock
-            ~channel_id
-            ~user_id
-            ~thread_ts
-            ~text
-          |> Result.map_error Server_slack_in_process_gateway.reply_failure_to_string)
+    ; send = Server_slack_in_process_gateway.send_reply ~clock
+    ; send_ephemeral = Server_slack_in_process_gateway.send_ephemeral ~clock
     }
   in
   let t =

@@ -14,5 +14,10 @@
 
 (executable
  (name keeper_knowledge_eval)
- (modules keeper_knowledge_eval keeper_knowledge_judge keeper_knowledge_export)
+ (modules
+  keeper_knowledge_eval
+  keeper_knowledge_judge
+  keeper_knowledge_export
+  keeper_knowledge_units
+  keeper_knowledge_received)
  (libraries masc_test_deps masc keeper_knowledge_lib))

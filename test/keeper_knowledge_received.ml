@@ -1,0 +1,141 @@
+(** The received-memory export of the Keeper knowledge evaluation (RFC
+    a-keeper-keeps-knowledge-until-its-source-ends §5.1): the memory blocks
+    the named turns received, read from the Keeper's prompt captures, which
+    is what the current system gave each probe turn. Each row also names
+    where the current Librarian had read to when the blocks were assembled,
+    which replay keeps. *)
+
+open Masc
+open Keeper_knowledge_json
+open Keeper_knowledge_export
+module String_map = Map.Make (String)
+
+type position =
+  { written_at : float
+  ; offset : int
+  }
+
+(* The positions the commit log names in [log_id], newest first, and how
+   many of its lines do not decode. A line written for another turn log is
+   not a position in this one. *)
+let positions log_path ~log_id =
+  Librarian_log_store.fold log_path ~init:([], 0)
+    ~f:(fun (newest_first, undecodable) (scanned : Librarian_log_store.scanned) ->
+      let here at turn_log offset =
+        if Turn_log.Log_id.equal turn_log log_id
+        then { written_at = at; offset } :: newest_first, undecodable
+        else newest_first, undecodable
+      in
+      match scanned.line with
+      | Ok (Started { at; turn_log; turn_log_offset; _ }) -> here at turn_log turn_log_offset
+      | Ok (Committed { at; turn_log; turn_log_offset; _ }) -> here at turn_log turn_log_offset
+      | Error (_ : Librarian_log_store.undecodable) -> newest_first, undecodable + 1)
+  |> Result.map_error Private_jsonl_scan.error_to_string
+;;
+
+(* When each turn of the current log opened. *)
+let opened_times turns_path =
+  Turn_store.fold turns_path ~init:String_map.empty ~f:(fun times (scanned : Turn_store.scanned) ->
+    match scanned.line with
+    | Ok (Opened { turn_ref; at; _ }) -> String_map.add (Ids.Turn_ref.to_string turn_ref) at times
+    | Ok (Log_started _ | Closed _ | Reset _) | Error (_ : Turn_store.undecodable) -> times)
+  |> Result.map_error Private_jsonl_scan.error_to_string
+;;
+
+(* The last commit-log line written at or before [time]. Every unit before
+   its [offset] was written; a unit read only in part counts as unread.
+   [`Null] when no line is that old, as after the log was compacted: the
+   archive is not read. *)
+let read_to positions time =
+  match List.find_opt (fun { written_at; _ } -> Float.compare written_at time <= 0) positions with
+  | Some { written_at; offset } -> `Assoc [ "offset", `Int offset; "written_at", `Float written_at ]
+  | None -> `Null
+;;
+
+type received =
+  | Captured
+  | Uncaptured
+  | Failed
+
+(* Where the current Librarian had read to, at two bounds: when the turn
+   opened and when its capture was written. The blocks were assembled in
+   between. Replay writes only to the first bound, so the new engine never
+   sees a commit the current system could not have seen (RFC §5.1). *)
+let received_row place ~positions ~opened turn_ref =
+  let id = "turn_ref", `String (Ids.Turn_ref.to_string turn_ref) in
+  match String_map.find_opt (Ids.Turn_ref.to_string turn_ref) opened with
+  | None -> Failed, `Assoc [ id; "error", `String "turn not in the current turn log" ]
+  | Some opened_at ->
+    (match Keeper_prompt_capture.read_turn ~config:place.config ~keeper:place.keeper ~turn_ref with
+     | Ok capture ->
+       let blocks =
+         List.filter_map
+           (fun ({ id; text } : Keeper_prompt_capture.block) ->
+              if is_memory_block id
+              then
+                Some
+                  (`Assoc
+                      [ "id", `String (Prompt_block_id.to_string id)
+                      ; "sha256", `String (sha256_hex text)
+                      ; "text", `String text
+                      ])
+              else None)
+           capture.blocks
+       in
+       ( Captured
+       , `Assoc
+           [ id
+           ; "opened_at", `Float opened_at
+           ; "captured_at", `Float capture.captured_at
+           ; ( "librarian_read_to"
+             , `Assoc
+                 [ "by_open", read_to positions opened_at
+                 ; "by_capture", read_to positions capture.captured_at
+                 ] )
+           ; "blocks", `List blocks
+           ] )
+     | Error (Turn_not_captured _) -> Uncaptured, `Assoc [ id; "captured", `Bool false ]
+     | Error
+         (( Unknown_keeper _
+          | Not_captured
+          | Store_read_failed _
+          | Malformed _
+          | Invalid_artifact_reference _
+          | Artifact_read_failed _
+          | Artifact_missing _
+          | Artifact_length_mismatch _ ) as error) ->
+       Failed, `Assoc [ id; "error", `String (Keeper_prompt_capture.read_error_to_string error) ])
+;;
+
+let received place ~out turn_refs =
+  let* start = log_start place.turns_path in
+  let* opened = opened_times place.turns_path in
+  let* positions, undecodable = positions (commit_log_path place) ~log_id:start.id in
+  let* captured, uncaptured, failed =
+    write_private out (fun channel ->
+      write_row channel
+        (`Assoc
+            [ "schema", `String Keeper_knowledge_contract.received_schema
+            ; "keeper", `String place.keeper
+            ; "log_id", `String (Turn_log.Log_id.to_string start.id)
+            ; "commit_log_undecodable", `Int undecodable
+            ]);
+      List.fold_left
+        (fun (captured, uncaptured, failed) turn_ref ->
+           let kind, row =
+             match Ids.Turn_ref.of_string turn_ref with
+             | Some turn_ref -> received_row place ~positions ~opened turn_ref
+             | None -> Failed, `Assoc [ "turn_ref", `String turn_ref; "error", `String "not a turn ref" ]
+           in
+           write_row channel row;
+           match kind with
+           | Captured -> captured + 1, uncaptured, failed
+           | Uncaptured -> captured, uncaptured + 1, failed
+           | Failed -> captured, uncaptured, failed + 1)
+        (0, 0, 0) turn_refs
+      |> Result.ok)
+  in
+  Ok
+    (Printf.sprintf "turns captured %d, not captured %d, failed %d, undecodable commit lines %d"
+       captured uncaptured failed undecodable)
+;;

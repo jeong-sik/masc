@@ -1,7 +1,8 @@
 (** Command line of the Keeper knowledge evaluation (RFC
     a-keeper-keeps-knowledge-until-its-source-ends §5.1, §5.5).
 
-    [units] and [received] read a live workspace ({!Keeper_knowledge_export}).
+    [units] and [received] read a live workspace ({!Keeper_knowledge_units},
+    {!Keeper_knowledge_received}).
     [calibrate] and [judge] ask the judge model ({!Keeper_knowledge_judge}).
     [score] scores verdicts under the pinned contract
     ({!Keeper_knowledge_score}).
@@ -114,10 +115,10 @@ let () =
     let keeper = need "--keeper" in
     (match
        with_workspace (need "--base-path") (fun config ->
-         Keeper_knowledge_export.units (Keeper_knowledge_export.place ~config ~keeper) ~out)
+         Keeper_knowledge_units.units (Keeper_knowledge_export.place ~config ~keeper) ~out)
      with
-     | Ok (summary, Keeper_knowledge_export.Whole_log) -> print_endline summary
-     | Ok (summary, Keeper_knowledge_export.Stopped_at where) ->
+     | Ok (summary, Keeper_knowledge_units.Whole_log) -> print_endline summary
+     | Ok (summary, Keeper_knowledge_units.Stopped_at where) ->
        print_endline summary;
        prerr_endline ("stopped at " ^ where ^ ": the file holds the units before it");
        exit 3
@@ -127,7 +128,7 @@ let () =
     let keeper = need "--keeper" in
     finish
       (with_workspace (need "--base-path") (fun config ->
-         Keeper_knowledge_export.received (Keeper_knowledge_export.place ~config ~keeper) ~out positional))
+         Keeper_knowledge_received.received (Keeper_knowledge_export.place ~config ~keeper) ~out positional))
   | Calibrate ->
     no_positional ();
     let contract = contract () in

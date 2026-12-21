@@ -68,7 +68,7 @@ type dashboard_tool_usage_row = {
   call_count <json name="callCount"> : int;
   deferred_count <json name="deferredCount"> : int;
   failure_count <json name="failureCount"> : int;
-  p95_ms <json name="p95Ms"> : float;
+  p95_ms <json name="p95Ms"> : float nullable;
 }
 
 type dashboard_tool_named_entry = {

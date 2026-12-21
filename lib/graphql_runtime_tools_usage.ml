@@ -111,29 +111,16 @@ let tool_boundary_name = function
   | Tb_lane_addon_export -> "LANE_ADDON_EXPORT"
 
 let classify_tool_boundary ~addon_tools ~name ~surfaces =
-  if List.exists (String.equal name) addon_tools then Tb_lane_addon_export
+  if Set_util.StringSet.mem name addon_tools then Tb_lane_addon_export
   else if List.exists (String.equal "public_mcp") surfaces then Tb_public_mcp
   else if List.exists (String.equal "spawned_agent_mcp") surfaces then
     Tb_spawned_agent_mcp
   else Tb_internal_core
 
-type tool_distribution_view =
-  { dist_total : int
-  ; dist_public_count : int
-  ; dist_visible : int
-  ; dist_hidden : int
-  }
-
-type catalog_usage_view =
-  { cu_visible_total : int
-  ; cu_visible_called : int
-  ; cu_visible_without_observed_call : int
-  ; cu_hidden_called : int
-  ; cu_outside_catalog_called : int
-  }
-
 type tool_inventory_entry_view =
   { ti_name : string
+  ; ti_backend_tool_name : string
+  ; ti_usage : Tool_unified.measured option
   ; ti_description : string
   ; ti_registered_schema : bool
   ; ti_dispatch_registered : bool
@@ -146,24 +133,6 @@ type tool_inventory_entry_view =
   ; ti_doc_refs : string list
   ; ti_prompt_hints : string list
   ; ti_boundary : tool_boundary
-  }
-
-type tool_usage_row_view =
-  { tu_name : string
-  ; tu_public_names : string list
-  ; tu_call_count : int
-  ; tu_success_count : int
-  ; tu_deferred_count : int
-  ; tu_failure_count : int
-  ; tu_p50_ms : float
-  ; tu_p95_ms : float
-  ; tu_p99_ms : float
-  ; tu_mean_ms : float
-  }
-
-type tool_named_entry_view =
-  { tn_name : string
-  ; tn_public_names : string list
   }
 
 type effective_keeper_tool_view =
@@ -199,15 +168,8 @@ type effective_keeper_surface_view =
 
 type dashboard_tools_ready_view =
   { dt_generated_at : string
-  ; dt_total_calls : int
-  ; dt_distinct_tools_called : int
-  ; dt_registered_count : int
-  ; dt_never_called_count : int
-  ; dt_tool_distribution : tool_distribution_view
-  ; dt_catalog_usage : catalog_usage_view
+  ; dt_usage : Tool_unified.t
   ; dt_tools : tool_inventory_entry_view list
-  ; dt_usage_by_tool : tool_usage_row_view list
-  ; dt_never_called : tool_named_entry_view list
   ; dt_effective_keeper_surface : effective_keeper_surface_view option
   ; dt_volume_gc_summary : string option
   ; dt_keeper_cleanup_summary : string option
@@ -245,70 +207,65 @@ let summary_of_envelope_obj body keys =
   in
   find keys
 
-let decode_inventory_entry json =
-  match opt_nonblank_string "name" json with
-  | None -> None
-  | Some ti_name ->
-      let ti_description = Option.value ~default:"" (opt_string "description" json) in
-      let ti_registered_schema =
-        Option.value ~default:true (opt_bool "registered_schema" json)
-      in
-      let ti_dispatch_registered =
-        Option.value ~default:false (opt_bool "dispatch_registered" json)
-      in
-      let ti_direct_call_allowed = opt_bool "direct_call_allowed" json in
-      let ti_visibility = opt_nonblank_string "visibility" json in
-      let ti_required_permission = opt_nonblank_string "requiredPermission" json in
-      let ti_domain = opt_nonblank_string "domain" json in
-      let ti_family = opt_nonblank_string "family" json in
-      let ti_surfaces = opt_string_list "surfaces" json in
-      let ti_doc_refs = opt_string_list "doc_refs" json in
-      let ti_prompt_hints = opt_string_list "prompt_hints" json in
-      let ti_boundary =
-        classify_tool_boundary ~addon_tools:[] ~name:ti_name
-          ~surfaces:ti_surfaces
-      in
-      Some
-        { ti_name
-        ; ti_description
-        ; ti_registered_schema
-        ; ti_dispatch_registered
-        ; ti_direct_call_allowed
-        ; ti_visibility
-        ; ti_required_permission
-        ; ti_domain
-        ; ti_family
-        ; ti_surfaces
-        ; ti_doc_refs
-        ; ti_prompt_hints
-        ; ti_boundary
-        }
+let distinct_keys context key rows =
+  let rec loop seen = function
+    | [] -> Ok ()
+    | row :: rest ->
+      let name = key row in
+      if Set_util.StringSet.mem name seen then Error ("duplicate " ^ context)
+      else loop (Set_util.StringSet.add name seen) rest
+  in
+  loop Set_util.StringSet.empty rows
 
-let decode_usage_row json =
-  match opt_nonblank_string "name" json with
-  | None -> None
-  | Some tu_name ->
-      Some
-        { tu_name
-        ; tu_public_names = opt_string_list "public_names" json
-        ; tu_call_count = max 0 (Option.value ~default:0 (opt_int "call_count" json))
-        ; tu_success_count =
-            max 0 (Option.value ~default:0 (opt_int "success_count" json))
-        ; tu_deferred_count =
-            max 0 (Option.value ~default:0 (opt_int "deferred_count" json))
-        ; tu_failure_count =
-            max 0 (Option.value ~default:0 (opt_int "failure_count" json))
-        ; tu_p50_ms = Option.value ~default:0.0 (opt_finite_float "p50_ms" json)
-        ; tu_p95_ms = Option.value ~default:0.0 (opt_finite_float "p95_ms" json)
-        ; tu_p99_ms = Option.value ~default:0.0 (opt_finite_float "p99_ms" json)
-        ; tu_mean_ms = Option.value ~default:0.0 (opt_finite_float "mean_ms" json)
-        }
+let unique_object context = function
+  | `Assoc fields -> distinct_keys context fst fields
+  | _ -> Error (context ^ " must be an object")
 
-let decode_named_entry json =
-  match opt_nonblank_string "name" json with
-  | None -> None
-  | Some tn_name ->
-      Some { tn_name; tn_public_names = opt_string_list "public_names" json }
+let decode_inventory_entry report json =
+  let* () = unique_object "tool inventory entry" json in
+  let* ti_name = Json_decode_fields.required_nonempty_string_field json "name" in
+  let* ti_backend_tool_name =
+    Json_decode_fields.required_nonempty_string_field json "backend_tool_name"
+  in
+  let ti_usage =
+    Tool_unified.lookup report ti_backend_tool_name |> Option.map Tool_unified.measurement
+  in
+  let ti_description = Option.value ~default:"" (opt_string "description" json) in
+  let ti_registered_schema =
+    Option.value ~default:true (opt_bool "registered_schema" json)
+  in
+  let ti_dispatch_registered =
+    Option.value ~default:false (opt_bool "dispatch_registered" json)
+  in
+  let ti_direct_call_allowed = opt_bool "direct_call_allowed" json in
+  let ti_visibility = opt_nonblank_string "visibility" json in
+  let ti_required_permission = opt_nonblank_string "requiredPermission" json in
+  let ti_domain = opt_nonblank_string "domain" json in
+  let ti_family = opt_nonblank_string "family" json in
+  let ti_surfaces = opt_string_list "surfaces" json in
+  let ti_doc_refs = opt_string_list "doc_refs" json in
+  let ti_prompt_hints = opt_string_list "prompt_hints" json in
+  let ti_boundary =
+    classify_tool_boundary ~addon_tools:Set_util.StringSet.empty ~name:ti_name
+      ~surfaces:ti_surfaces
+  in
+  Ok
+    { ti_name
+    ; ti_backend_tool_name
+    ; ti_usage
+    ; ti_description
+    ; ti_registered_schema
+    ; ti_dispatch_registered
+    ; ti_direct_call_allowed
+    ; ti_visibility
+    ; ti_required_permission
+    ; ti_domain
+    ; ti_family
+    ; ti_surfaces
+    ; ti_doc_refs
+    ; ti_prompt_hints
+    ; ti_boundary
+    }
 
 let effective_keeper_surface_of_outcome = function
   | Keeper_effective_tool_surface.Unavailable u ->
@@ -358,6 +315,7 @@ let effective_keeper_surface_of_outcome = function
         }
 
 let decode_dashboard_tools_json ~effective_keeper_surface json =
+  let* () = unique_object "tools snapshot" json in
   let generated_at =
     Option.value ~default:(Masc_domain.now_iso ())
       (opt_nonblank_string "generated_at" json)
@@ -367,100 +325,27 @@ let decode_dashboard_tools_json ~effective_keeper_surface json =
     let stale_reason =
       Option.value ~default:"warming" (opt_nonblank_string "stale_reason" json)
     in
-    Tools_warming
+    Ok (Tools_warming
       { dtw_generated_at = generated_at
       ; dtw_stale_reason = stale_reason
       ; dtw_effective_keeper_surface = effective_keeper_surface
-      }
+      })
   else
-    let inv = opt_assoc "tool_inventory" json in
-    let usage = opt_assoc "tool_usage" json in
-    let dt_tools =
-      match inv with
-      | Some obj -> List.filter_map decode_inventory_entry (opt_list "tools" obj)
-      | None -> []
+    let open Json_decode_fields in
+    let* usage = required_object_field json "tool_usage" in
+    let* dt_usage = Tool_unified.of_json usage in
+    let* () =
+      if List.for_all (fun n -> n <= Int32.to_int Int32.max_int)
+           [dt_usage.total_calls; dt_usage.registered_count; dt_usage.distribution.total;
+            dt_usage.distribution.public]
+      then Ok ()
+      else Error "tool usage exceeds the GraphQL Int range"
     in
-    let dt_usage_by_tool =
-      match usage with
-      | Some obj -> List.filter_map decode_usage_row (opt_list "by_tool" obj)
-      | None -> []
-    in
-    let dt_never_called =
-      match usage with
-      | Some obj -> List.filter_map decode_named_entry (opt_list "never_called" obj)
-      | None -> []
-    in
-    let dt_total_calls =
-      match usage with
-      | Some obj -> max 0 (Option.value ~default:0 (opt_int "total_calls" obj))
-      | None -> 0
-    in
-    let dt_distinct_tools_called =
-      match usage with
-      | Some obj ->
-          max 0
-            (Option.value
-               ~default:(List.length dt_usage_by_tool)
-               (opt_int "distinct_tools_called" obj))
-      | None -> List.length dt_usage_by_tool
-    in
-    let dt_registered_count =
-      match usage with
-      | Some obj ->
-          max 0
-            (Option.value ~default:(List.length dt_tools)
-               (opt_int "registered_count" obj))
-      | None -> List.length dt_tools
-    in
-    let dt_never_called_count =
-      match usage with
-      | Some obj ->
-          max 0
-            (Option.value
-               ~default:(List.length dt_never_called)
-               (opt_int "never_called_count" obj))
-      | None -> List.length dt_never_called
-    in
-    let dt_tool_distribution =
-      match Option.bind usage (opt_assoc "tool_distribution") with
-      | Some dist ->
-          { dist_total = max 0 (Option.value ~default:0 (opt_int "total" dist))
-          ; dist_public_count =
-              max 0 (Option.value ~default:0 (opt_int "public" dist))
-          ; dist_visible = max 0 (Option.value ~default:0 (opt_int "visible" dist))
-          ; dist_hidden = max 0 (Option.value ~default:0 (opt_int "hidden" dist))
-          }
-      | None ->
-          { dist_total = List.length dt_tools
-          ; dist_public_count = 0
-          ; dist_visible = List.length dt_tools
-          ; dist_hidden = 0
-          }
-    in
-    let dt_catalog_usage =
-      match Option.bind usage (opt_assoc "catalog_usage") with
-      | Some cu ->
-          { cu_visible_total =
-              max 0 (Option.value ~default:0 (opt_int "visible_total" cu))
-          ; cu_visible_called =
-              max 0 (Option.value ~default:0 (opt_int "visible_called" cu))
-          ; cu_visible_without_observed_call =
-              max 0
-                (Option.value ~default:0
-                   (opt_int "visible_without_observed_call" cu))
-          ; cu_hidden_called =
-              max 0 (Option.value ~default:0 (opt_int "hidden_called" cu))
-          ; cu_outside_catalog_called =
-              max 0 (Option.value ~default:0 (opt_int "outside_catalog_called" cu))
-          }
-      | None ->
-          { cu_visible_total = dt_tool_distribution.dist_visible
-          ; cu_visible_called = 0
-          ; cu_visible_without_observed_call = dt_never_called_count
-          ; cu_hidden_called = 0
-          ; cu_outside_catalog_called = 0
-          }
-    in
+    let* inv = required_object_field json "tool_inventory" in
+    let* () = unique_object "tool inventory" inv in
+    let* tools = required_list_field inv "tools" in
+    let* dt_tools = decode_list "tools" (decode_inventory_entry dt_usage) tools in
+    let* () = distinct_keys "tool name" (fun entry -> entry.ti_name) dt_tools in
     let dt_volume_gc_summary =
       summary_of_envelope_obj json
         [ "sandbox_volume_gc_report"; "volume_gc_periodic" ]
@@ -468,25 +353,20 @@ let decode_dashboard_tools_json ~effective_keeper_surface json =
     let dt_keeper_cleanup_summary =
       summary_of_envelope_obj json [ "keeper_cleanup"; "keeper_cleanup_status" ]
     in
-    Tools_ready
+    Ok (Tools_ready
       { dt_generated_at = generated_at
-      ; dt_total_calls
-      ; dt_distinct_tools_called
-      ; dt_registered_count
-      ; dt_never_called_count
-      ; dt_tool_distribution
-      ; dt_catalog_usage
+      ; dt_usage
       ; dt_tools
-      ; dt_usage_by_tool
-      ; dt_never_called
       ; dt_effective_keeper_surface = effective_keeper_surface
       ; dt_volume_gc_summary
       ; dt_keeper_cleanup_summary
-      }
+      })
 
-(* Physical-identity memoization of the published server tools JSON so warm
-   requests perform zero JSON decoding or allocation beyond the response. *)
-let tools_decode_memo : (Yojson.Safe.t * dashboard_tools_result) option Atomic.t =
+type catalog_read = (dashboard_tools_result, string) result
+
+(* Reuse the immutable publication by physical identity. The per-request
+   Keeper surface and live add-on boundaries are applied after this cache. *)
+let tools_decode_memo : (Yojson.Safe.t * catalog_read) option Atomic.t =
   Atomic.make None
 
 let decode_published_tools_memoized json =
@@ -784,7 +664,7 @@ let read_provider_usage_history ~config ~now ~days =
 
 type request =
   { config : Workspace.config
-  ; catalog : dashboard_tools_result Lazy.t
+  ; catalog : catalog_read Lazy.t
   ; surface : string -> effective_keeper_surface_view
   ; history : int -> provider_usage_history_result
   }
@@ -857,6 +737,7 @@ let apply_tool_boundaries ~config (view : dashboard_tools_ready_view) =
   in
   if addon_tools = [] then view
   else
+    let addon_tools = Set_util.StringSet.of_list addon_tools in
     { view with
       dt_tools =
         List.map
@@ -877,7 +758,10 @@ let read_dashboard_tools ~(auth : authorized) ~keeper =
         let* () = check_keeper_surface_access ~auth ~keeper_name in
         Ok (Some (auth.request.surface keeper_name))
   in
-  let result = Lazy.force auth.request.catalog in
+  let* result =
+    Result.map_error (fun reason -> Gql_field_error.Failed ("invalid tools snapshot: " ^ reason))
+      (Lazy.force auth.request.catalog)
+  in
   match result, surface with
   | Tools_ready view, None ->
       Ok (Tools_ready (apply_tool_boundaries ~config:auth.request.config view))
@@ -1030,19 +914,19 @@ let make_fields (type ctx)
         [ Schema.field "total"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (d : tool_distribution_view) -> d.dist_total)
+            ~resolve:(fun _ (d : Tool_unified.distribution) -> d.total)
         ; Schema.field "publicCount"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (d : tool_distribution_view) -> d.dist_public_count)
+            ~resolve:(fun _ (d : Tool_unified.distribution) -> d.public)
         ; Schema.field "visible"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (d : tool_distribution_view) -> d.dist_visible)
+            ~resolve:(fun _ (d : Tool_unified.distribution) -> d.visible)
         ; Schema.field "hidden"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (d : tool_distribution_view) -> d.dist_hidden)
+            ~resolve:(fun _ (d : Tool_unified.distribution) -> d.total - d.visible)
         ]
   in
   let catalog_usage_typ =
@@ -1051,25 +935,25 @@ let make_fields (type ctx)
         [ Schema.field "visibleTotal"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (c : catalog_usage_view) -> c.cu_visible_total)
+            ~resolve:(fun _ (c : Tool_unified.t) -> c.distribution.visible)
         ; Schema.field "visibleCalled"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (c : catalog_usage_view) -> c.cu_visible_called)
+            ~resolve:(fun _ (c : Tool_unified.t) -> c.coverage.visible_called)
         ; Schema.field "visibleWithoutObservedCall"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (c : catalog_usage_view) ->
-              c.cu_visible_without_observed_call)
+            ~resolve:(fun _ (c : Tool_unified.t) ->
+              List.length c.never_called)
         ; Schema.field "hiddenCalled"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (c : catalog_usage_view) -> c.cu_hidden_called)
+            ~resolve:(fun _ (c : Tool_unified.t) -> c.coverage.hidden_called)
         ; Schema.field "outsideCatalogCalled"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (c : catalog_usage_view) ->
-              c.cu_outside_catalog_called)
+            ~resolve:(fun _ (c : Tool_unified.t) ->
+              c.coverage.outside_catalog_called)
         ]
   in
   let tool_boundary_typ =
@@ -1079,6 +963,48 @@ let make_fields (type ctx)
            (fun v -> Schema.enum_value (tool_boundary_name v) ~value:v)
            all_of_tool_boundary)
   in
+  let usage_row_typ =
+    let timing name (get : Tool_metrics.latency -> float) =
+      Schema.field name ~typ:Schema.float ~args:Arg.[]
+        ~resolve:(fun _ (r : Tool_unified.measured) -> Option.map get r.stats.latency)
+    in
+    Schema.obj "DashboardToolUsageRow"
+      ~fields:
+        [ Schema.field "name"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : Tool_unified.measured) -> r.stats.tool_name)
+        ; Schema.field "publicNames"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : Tool_unified.measured) -> r.public_names)
+        ; Schema.field "callCount"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : Tool_unified.measured) -> r.stats.call_count)
+        ; Schema.field "successCount"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : Tool_unified.measured) -> r.stats.success_count)
+        ; Schema.field "deferredCount"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : Tool_unified.measured) -> r.stats.deferred_count)
+        ; Schema.field "failureCount"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : Tool_unified.measured) -> r.stats.failure_count)
+        ; Schema.field "durationObservedCount"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : Tool_unified.measured) ->
+              Tool_metrics.duration_observed_count r.stats)
+        ; timing "p50Ms" (fun t -> t.p50_ms)
+        ; timing "p95Ms" (fun t -> t.p95_ms)
+        ; timing "p99Ms" (fun t -> t.p99_ms)
+        ; timing "meanMs" (fun t -> t.mean_ms)
+        ]
+  in
   let inventory_entry_typ =
     Schema.obj "DashboardToolInventoryEntry"
       ~fields:
@@ -1086,6 +1012,14 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (e : tool_inventory_entry_view) -> e.ti_name)
+        ; Schema.field "backendToolName"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (e : tool_inventory_entry_view) -> e.ti_backend_tool_name)
+        ; Schema.field "usage"
+            ~typ:usage_row_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (e : tool_inventory_entry_view) -> e.ti_usage)
         ; Schema.field "description"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
@@ -1140,62 +1074,17 @@ let make_fields (type ctx)
             ~resolve:(fun _ (e : tool_inventory_entry_view) -> e.ti_boundary)
         ]
   in
-  let usage_row_typ =
-    Schema.obj "DashboardToolUsageRow"
-      ~fields:
-        [ Schema.field "name"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : tool_usage_row_view) -> r.tu_name)
-        ; Schema.field "publicNames"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : tool_usage_row_view) -> r.tu_public_names)
-        ; Schema.field "callCount"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : tool_usage_row_view) -> r.tu_call_count)
-        ; Schema.field "successCount"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : tool_usage_row_view) -> r.tu_success_count)
-        ; Schema.field "deferredCount"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : tool_usage_row_view) -> r.tu_deferred_count)
-        ; Schema.field "failureCount"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : tool_usage_row_view) -> r.tu_failure_count)
-        ; Schema.field "p50Ms"
-            ~typ:(Schema.non_null Schema.float)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : tool_usage_row_view) -> r.tu_p50_ms)
-        ; Schema.field "p95Ms"
-            ~typ:(Schema.non_null Schema.float)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : tool_usage_row_view) -> r.tu_p95_ms)
-        ; Schema.field "p99Ms"
-            ~typ:(Schema.non_null Schema.float)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : tool_usage_row_view) -> r.tu_p99_ms)
-        ; Schema.field "meanMs"
-            ~typ:(Schema.non_null Schema.float)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : tool_usage_row_view) -> r.tu_mean_ms)
-        ]
-  in
   let named_entry_typ =
     Schema.obj "DashboardToolNamedEntry"
       ~fields:
         [ Schema.field "name"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (n : tool_named_entry_view) -> n.tn_name)
+            ~resolve:(fun _ (n : Tool_unified.named) -> n.name)
         ; Schema.field "publicNames"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
-            ~resolve:(fun _ (n : tool_named_entry_view) -> n.tn_public_names)
+            ~resolve:(fun _ (n : Tool_unified.named) -> n.public_names)
         ]
   in
   let tools_ready_typ =
@@ -1208,32 +1097,32 @@ let make_fields (type ctx)
         ; Schema.field "totalCalls"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_tools_ready_view) -> r.dt_total_calls)
+            ~resolve:(fun _ (r : dashboard_tools_ready_view) -> r.dt_usage.total_calls)
         ; Schema.field "distinctToolsCalled"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
             ~resolve:(fun _ (r : dashboard_tools_ready_view) ->
-              r.dt_distinct_tools_called)
+              List.length r.dt_usage.by_tool)
         ; Schema.field "registeredCount"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
             ~resolve:(fun _ (r : dashboard_tools_ready_view) ->
-              r.dt_registered_count)
+              r.dt_usage.registered_count)
         ; Schema.field "neverCalledCount"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
             ~resolve:(fun _ (r : dashboard_tools_ready_view) ->
-              r.dt_never_called_count)
+              List.length r.dt_usage.never_called)
         ; Schema.field "toolDistribution"
             ~typ:(Schema.non_null tool_distribution_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (r : dashboard_tools_ready_view) ->
-              r.dt_tool_distribution)
+              r.dt_usage.distribution)
         ; Schema.field "catalogUsage"
             ~typ:(Schema.non_null catalog_usage_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (r : dashboard_tools_ready_view) ->
-              r.dt_catalog_usage)
+              r.dt_usage)
         ; Schema.field "tools"
             ~typ:
               (Schema.non_null (Schema.list (Schema.non_null inventory_entry_typ)))
@@ -1243,11 +1132,11 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null usage_row_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (r : dashboard_tools_ready_view) ->
-              r.dt_usage_by_tool)
+              r.dt_usage.by_tool)
         ; Schema.field "neverCalled"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null named_entry_typ)))
             ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_tools_ready_view) -> r.dt_never_called)
+            ~resolve:(fun _ (r : dashboard_tools_ready_view) -> r.dt_usage.never_called)
         ; Schema.field "effectiveKeeperSurface"
             ~typ:effective_surface_typ
             ~args:Arg.[]

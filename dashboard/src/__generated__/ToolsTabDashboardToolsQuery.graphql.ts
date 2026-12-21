@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<91501d40bd9887a022a407ab085c17dc>>
+ * @generated SignedSource<<cb7e6ff43036b534a21ebbf88be28652>>
  * @lightSyntaxTransform
  */
 
@@ -25,7 +25,7 @@ export type ToolsTabDashboardToolsQuery$data = {
       readonly deferredCount: number;
       readonly failureCount: number;
       readonly name: string;
-      readonly p95Ms: number;
+      readonly p95Ms: number | null | undefined;
       readonly publicNames: ReadonlyArray<string>;
     }>;
   } | {

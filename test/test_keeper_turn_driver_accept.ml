@@ -1962,10 +1962,18 @@ let test_55931_rbac_fixture_coexistence () =
       (match Runtime_account_access.authorize_native_for person_req Runtime_native_tools.Native_full with
        | Error (Runtime_account_access.Native_tools_reach_other_homes Runtime_native_tools.Native_full) -> true
        | Ok () | Error _ -> false);
-    (* Creating .masc/accounts flips Operator Keeper Native_full to fail-closed. *)
-    Fs_compat.mkdir_p (Filename.concat (Common.masc_dir_from_base_path ~base_path:fx.base_path) "accounts");
+    (* An empty .masc/accounts holds nothing a CLI could read; a file a
+       person left there flips Operator Keeper Native_full to fail-closed. *)
+    let persons = Filename.concat (Common.masc_dir_from_base_path ~base_path:fx.base_path) "accounts" in
+    Fs_compat.mkdir_p persons;
     Alcotest.(check bool)
-      "Operator Keeper refused Native_full once .masc/accounts exists"
+      "Operator Keeper allowed Native_full beside an empty .masc/accounts"
+      true
+      (Result.is_ok
+         (Runtime_account_access.authorize_native_for op_req Runtime_native_tools.Native_full));
+    Out_channel.with_open_bin (Filename.concat persons "login") (fun (_ : Out_channel.t) -> ());
+    Alcotest.(check bool)
+      "Operator Keeper refused Native_full once a person left a file in .masc/accounts"
       true
       (match Runtime_account_access.authorize_native_for op_req Runtime_native_tools.Native_full with
        | Error (Runtime_account_access.Native_tools_reach_person_homes Runtime_native_tools.Native_full) -> true

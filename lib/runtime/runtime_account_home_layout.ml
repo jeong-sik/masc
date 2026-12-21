@@ -72,12 +72,46 @@ let under_persons ~base_path home =
     (spellings persons)
 ;;
 
-let persons_remain ~base_path =
-  let persons = Filename.concat (Common.masc_dir_from_base_path ~base_path) accounts_dir in
-  match Unix.lstat persons with
-  | (_ : Unix.stats) -> Ok true
+(* Whether [path], read without following a link, is or holds at any depth a
+   name that is not a directory. A name that is gone by the time it is read
+   holds nothing; any other read error is the answer, so a listing cut short
+   never reads as empty. *)
+let rec holds_a_file path =
+  match Unix.lstat path with
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
   | exception Unix.Unix_error (error, _, _) -> Error error
+  | { Unix.st_kind = Unix.S_DIR; _ } -> a_child_holds_a_file path
+  | { Unix.st_kind =
+        Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK
+    ; _
+    } -> Ok true
+
+and a_child_holds_a_file dir =
+  match Unix.opendir dir with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
+  | exception Unix.Unix_error (error, _, _) -> Error error
+  | handle ->
+    let rec next () =
+      match Unix.readdir handle with
+      | exception End_of_file -> Ok false
+      | exception Unix.Unix_error (error, _, _) -> Error error
+      | "." | ".." -> next ()
+      | name ->
+        (match holds_a_file (Filename.concat dir name) with
+         | Ok false -> next ()
+         | (Ok true | Error (_ : Unix.error)) as answer -> answer)
+    in
+    (* A handle that does not close changes no answer already read. *)
+    Fun.protect
+      ~finally:(fun () ->
+        match Unix.closedir handle with
+        | () -> ()
+        | exception Unix.Unix_error (_, _, _) -> ())
+      next
+;;
+
+let persons_remain ~base_path =
+  holds_a_file (Filename.concat (Common.masc_dir_from_base_path ~base_path) accounts_dir)
 ;;
 
 (* The real path of a runtime root: every path under it is spelled from this

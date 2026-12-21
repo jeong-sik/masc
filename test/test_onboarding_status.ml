@@ -305,6 +305,10 @@ let a_workspace_that_asks_for_accounts_is_an_account_installation () =
     (List.mem "person_account_homes" (ids (inspect ())));
   let left_behind = Filename.concat root Runtime_account_home_layout.accounts_dir in
   Unix.mkdir left_behind 0o700;
+  check bool "empty folders of persons, no check" false
+    (List.mem "person_account_homes" (ids (inspect ())));
+  let login = Filename.concat left_behind "login" in
+  Out_channel.with_open_bin login (fun (_ : Out_channel.t) -> ());
   let with_roots = inspect () in
   check bool "runtime roots of persons are reported" true
     (condition Onboarding_status.Person_account_homes with_roots = Onboarding_status.Needs_setup);
@@ -315,6 +319,7 @@ let a_workspace_that_asks_for_accounts_is_an_account_installation () =
     (Runtime_account_access.person_homes_notice (Ok false));
   check bool "and the history still opens" true
     (Onboarding_status.opening with_roots = Onboarding_status.Open_existing_history);
+  Sys.remove login;
   Unix.rmdir left_behind;
   write config old_keys;
   let asked = List.length (calls ()) in

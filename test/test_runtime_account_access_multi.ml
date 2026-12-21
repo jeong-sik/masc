@@ -1385,7 +1385,8 @@ let test_multi_account () =
             Runtime_native_tools.[Native_read; Native_full]);
         (* Native tools (#55931): Person Keeper always refuses Native_read/Native_full
            with Native_tools_reach_other_homes; Operator Keeper refuses with
-           Native_tools_reach_person_homes while .masc/accounts exists. *)
+           Native_tools_reach_person_homes while a person left a file under
+           .masc/accounts, here the config.toml of alice's Codex home. *)
         List.iter
           (fun posture ->
             (match Access.authorize_native_for (turn alice ()) posture with

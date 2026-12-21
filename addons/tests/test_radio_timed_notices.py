@@ -433,6 +433,8 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         song = self.store.enqueue_segment(kind=SegmentKind.TRACK, duration=51, now=self.now, track_id=self.track["id"],
                                           speaker="host-a", programme_key=self.air._programme_key(self.member, self.now))
         self.store.start_segment(song["id"], self.now)
+        # Materialize the presenter's shift before observing a private wait.
+        await self.air.tick()
         if missing:
             intro = self.store.enqueue_segment(kind=SegmentKind.VOICE, duration=missing, speaker="host-a",
                                                programme_key=song["programme_key"], now=self.now,
@@ -481,6 +483,60 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.assertEqual(len(reading.queued), 2)
         self.assertEqual(reading.world.left, 8)
         self.assertIsNone(reading.world.occurrence)
+
+    async def test_private_panel_waits_for_a_permitted_booking_without_a_rotation_draw(self):
+        self.configure(before_panel=True)
+        await self.waiting_panel()
+        reel = self.air.breaks
+        plan = self.air.reserve.plan
+        with patch("station_breaks.secrets.choice", wraps=secrets.choice) as draw:
+            reading = self.observe()
+        draw.assert_not_called()
+        self.assertNotIn(("main", False), reel.recent)
+        self.assertNotIn("main", reel.notice_order)
+        self.assertIs(self.air.reserve.plan, plan)
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["audio_file"], "campaign.mp3")
+        self.assertIs(reading.world.head, Head.NONE)
+        self.assertTrue(reading.asked_ahead)
+
+    async def test_private_panel_without_a_fitting_clip_is_ready_to_air(self):
+        self.configure(before_panel=True)
+        await self.waiting_panel()
+        self.now += 0.01
+        line = self.store.next_queued("main")
+        reading = self.observe()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["id"], line["id"])
+        self.assertIs(reading.world.head, Head.READY)
+        self.assertFalse(reading.asked_ahead)
+
+    async def test_private_panel_releases_the_question_when_booking_permission_is_withdrawn(self):
+        self.configure(before_panel=True)
+        await self.waiting_panel()
+        self.air.reserve._configure()
+        plan = self.air.reserve.plan
+        self.path.unlink()
+        line = self.store.next_queued("main")
+        reading = self.observe()
+        self.assertIs(self.air.reserve.plan, plan)
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["id"], line["id"])
+        self.assertIs(reading.world.head, Head.READY)
+        self.assertFalse(reading.asked_ahead)
+
+    async def test_private_panel_can_use_a_whole_notice_without_a_rotation_draw(self):
+        await self.waiting_panel()
+        self.reel()
+        self.add_clip(StationClip("Promo", "Station", "station-promo.mp3", 9, None, Rotation("promo")))
+        with patch("station_breaks.secrets.choice", wraps=secrets.choice) as draw:
+            reading = self.observe()
+        draw.assert_not_called()
+        self.assertFalse(self.air.breaks.notice_order)
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["audio_file"], "station-promo.mp3")
+        self.assertIs(reading.world.head, Head.NONE)
+        self.assertTrue(reading.asked_ahead)
 
     async def test_observed_panel_lead_already_reserves_the_queued_conversation(self):
         await self.waiting_panel()

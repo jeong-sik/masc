@@ -18,8 +18,9 @@ import tomllib
 from types import MappingProxyType
 from typing import TYPE_CHECKING, NamedTuple
 
+import panel_fill
 from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Regime, Slot, World, action_of
-from models import PlaybackMode, PlayPurpose, ReportUse, SegmentKind, SlotFormat, SegmentStatus
+from models import PanelQueue, PlaybackMode, PlayPurpose, ReportUse, SegmentKind, SlotFormat, SegmentStatus
 from song_rotation import used_in_rotation
 from station_breaks import timed_slot
 from voice import voice_stamp
@@ -197,10 +198,15 @@ def _candidate(air: AirEngine, ch: ChannelConfig, st: StationConfig, key: str | 
     """
     window = None
     if host and key and seg["thread_id"] and not seg["is_panel"]:
-        window = air._panel_window(ch, st, seg, host, key, now, slot_end,
-                                   skipped=skipped, observe=True).seconds or None
-        if window is not None and not air._answer_ready(seg, ch, key, now, now, slot_end, observe=True):
-            return Head.NONE, Panel.NONE, window, True
+        view = PanelQueue(tuple(skipped), observe=True)
+        panel = air._panel_window(ch, st, seg, host, key, now, slot_end, view=view)
+        window = panel.seconds or None
+        if window is not None:
+            # A recorded question can go straight to air when nothing
+            # fits the wait, unless a required reply is still outstanding.
+            if (not air._answer_ready(seg, ch, key, now, now, slot_end, observe=True)
+                    or (panel.wait and panel_fill.can_cover(air, ch, st, now, key, slot_end, seg, panel.wait, view))):
+                return Head.NONE, Panel.NONE, window, True
     if air.skipped_at_cut(seg, ch, key, now, slot_end, slot_start):
         return None
     head = Head.CONTINUES if _continues(air, seg, now) else Head.READY

@@ -43,6 +43,7 @@ type failure =
   | Not_stored of string  (** The attachment store refused the bytes. *)
 
 val reason : failure -> string
+(** Fixed public messages, with file IDs and sizes where applicable. *)
 
 type loaded =
   { files : Keeper_chat_store.attachment list

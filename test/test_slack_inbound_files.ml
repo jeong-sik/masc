@@ -146,6 +146,28 @@ let tiny_mp3 = "ID3\x03\x00\x00\x00\x00\x00\x00spoken words"
 let tiny_mp4 =
   "\x00\x00\x00\x18ftypM4V \x00\x00\x00\x00M4V isom" ^ String.make 16 '\x00'
 
+let test_attachment_names_belong_to_the_message () =
+  with_store @@ fun store ->
+  let _, download =
+    downloads [ url "F1", (tiny_png, Some "image/png"); url "F2", (tiny_png, Some "image/png") ]
+  in
+  let load id name =
+    match (resolve ~download store [file ~name ~mimetype:"image/png" ~url:(url id) id]).files with
+    | [file] -> file
+    | _ -> fail "expected one retained file"
+  in
+  let first = load "F1" "prior.png" in
+  let second = load "F2" "folder/다른이름.png" in
+  check string "deduplicated backing bytes" first.id second.id;
+  check string "the current name is independent of the first upload" "다른이름.png" second.name;
+  let restore = Keeper_chat_attachment.restore ~store ~keeper:"atlas" in
+  check bool "replay keeps the same reference" true (restore second = Ok second);
+  check bool "a different kind cannot be replayed" true
+    (Result.is_error (restore { second with att_type = Attachment_store.Video }));
+  check bool "a different size cannot be replayed" true
+    (Result.is_error (restore { second with size = second.size + 1 }))
+;;
+
 let test_a_sound_and_a_video_are_handed_on () =
   with_store @@ fun store ->
   let requests, download =
@@ -207,6 +229,8 @@ let test_videos_are_read_after_the_other_files () =
       ]
   in
   check (list pair) "nothing failed" [] (failures loaded);
+  check (list string) "the transcript retains upload order" ["clip.mp4"; "photo.png"]
+    (List.map (fun (f : Keeper_chat_store.attachment) -> f.name) loaded.files);
   check (list string) "the picture is downloaded before the video"
     [ url "F2"; url "F1" ]
     (List.rev_map (fun (_, requested, _) -> requested) !requests)
@@ -329,6 +353,15 @@ let test_opaque_bytes_are_judged_before_the_store_keeps_them () =
   check (list pair) "binary bytes are refused by the store" [ "F2", "Not_stored" ]
     (failures loaded)
 
+let test_diagnostics_stay_out_of_file_notices () =
+  let private_detail = "internal-only-path" in
+  List.iter (fun failure ->
+      check bool "only a public reason" false
+        (Astring.String.is_infix ~affix:private_detail (Files.reason failure)))
+    [Files.Token_unavailable private_detail; Files.Details_unavailable private_detail;
+     Files.Download_failed private_detail; Files.Not_stored private_detail]
+;;
+
 let test_no_token_reads_nothing () =
   with_store @@ fun store ->
   let requests, download = downloads [] in
@@ -380,6 +413,7 @@ let () =
             test_an_image_and_a_text_file_are_handed_on
         ; test_case "files the turn does not read are not downloaded" `Quick
             test_files_the_turn_does_not_read_are_not_downloaded
+        ; test_case "replayed file name and metadata" `Quick test_attachment_names_belong_to_the_message
         ; test_case "a sound and a video are handed on" `Quick
             test_a_sound_and_a_video_are_handed_on
         ; test_case "a video reaches the model as a reference" `Quick
@@ -397,6 +431,7 @@ let () =
         ; test_case "a login page is not the file" `Quick test_a_login_page_is_not_the_file
         ; test_case "opaque bytes are judged before the store keeps them" `Quick
             test_opaque_bytes_are_judged_before_the_store_keeps_them
+        ; test_case "file notices omit internal detail" `Quick test_diagnostics_stay_out_of_file_notices
         ; test_case "no token reads nothing" `Quick test_no_token_reads_nothing
         ; test_case "the same bytes twice are handed on once" `Quick
             test_the_same_bytes_twice_are_handed_on_once

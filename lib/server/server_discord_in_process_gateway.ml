@@ -833,24 +833,17 @@ let accept_message_create
       ~(message_reference_message_id : string option)
       ~(referenced_message_author_id : string option) () =
     let keeper_name = resolution.State.keeper_name in
-    let image_ids =
+    let input_files =
       if author_is_user_message then
         attachments
-        |> List.filter_map (fun (attachment : Discord_gateway_state.inbound_attachment) ->
-               match attachment.ia_content_type with
-               | Some media_type when Result.is_ok (Keeper_vision_tool.validate_media_type media_type)
-                 && attachment.ia_id <> "" && attachment.ia_id.[0] <> '0'
-                 && String.for_all Char.Ascii.is_digit attachment.ia_id ->
-                   Some attachment.ia_id
-               | Some _ | None -> None)
-        |> List.sort_uniq String.compare
+        |> List.map (fun (a : Discord_gateway_state.inbound_attachment) -> a.ia_id)
+        |> Keeper_chat_operation_payload.discord_files
       else []
     in
     let render = render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions in
     let text = render raw_content in
     let content =
-      Discord_gateway_state.content_with_attachments_hiding_urls ~hide_urls_for:image_ids
-        ~content:text ~attachments
+      Discord_gateway_state.content_with_attachments ~content:text ~attachments
     in
     let channel_name = resolve_channel_name ~base_dir ~channel_id in
     let parent_channel_id = resolution.parent_channel_id in
@@ -935,8 +928,7 @@ let accept_message_create
         discord_delivery ~conversation ~guild_id ~channel_id ~parent_channel_id
           ~thread_id ~message_id ~author_id ~bot_user_id ~matched_by:resolution.State.matched_by
           ~source_has_attachments:(attachments <> [])
-          ~attachments:(List.map (fun attachment_id ->
-            Keeper_chat_operation_payload.Discord_image { attachment_id }) image_ids)
+          ~attachments:input_files
       with
       | Error detail -> Some (Error (Channel_gate.Internal detail), Ordinary_turn)
       | Ok delivery ->

@@ -23,6 +23,12 @@ type completion =
 type dispatch_result = Unix.process_status execution
 type observed_result = completion execution
 
+let command_status = function
+  | Host_process (Process_eio.Child_status status) | Target_status status -> Some status
+  | Host_process (Process_eio.Deadline_expired _ | Process_eio.Runner_failed)
+  | Spawn_refused _ | Transport_failure _ | Budget_exhausted | Dispatch_failure _ -> None
+;;
+
 let process_status = function
   | Host_process completion -> Process_eio.status_of_completion completion
   | Spawn_refused _ -> Process_eio.status_of_completion Process_eio.Runner_failed
@@ -333,19 +339,17 @@ let emit_stdout_if_captured on_output_chunk stdout =
   | Some on_chunk when stdout <> "" -> on_chunk (`Stdout stdout)
   | Some _ -> ()
 
-let emit_pipeline_stage_result ?(emit_stdout = false) on_output_chunk result =
+let emit_captured_result ?(emit_stdout = false) on_output_chunk result =
   match on_output_chunk with
   | None -> ()
   | Some on_chunk ->
       if emit_stdout && result.stdout <> "" then on_chunk (`Stdout result.stdout);
       if result.stderr <> "" then on_chunk (`Stderr result.stderr)
 
-let status_is_success = function
-  | Unix.WEXITED 0 -> true
-  | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> false
-
 let pipeline_status current stage_status =
-  if status_is_success (process_status stage_status) then current else stage_status
+  match command_status stage_status with
+  | Some (Unix.WEXITED 0) -> current
+  | Some (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) | None -> stage_status
 
 (* --- arg resolution --- *)
 
@@ -478,12 +482,7 @@ let input_origin ~stdin_content declared =
 let host_pipeline_specs ?base_host_env stages =
   let rec loop acc = function
     | [] -> Some (List.rev acc)
-    | Shell_ir.Simple simple :: rest ->
-        (* [dispatch_pipeline_with_timeout] evaluates substitutions before
-           choosing a runner. Only already evaluated argv can be prepared here. *)
-        if Shell_ir.has_command_substitution (Shell_ir.Simple simple)
-        then None
-        else
+    | (simple : Shell_ir.simple) :: rest ->
         (match simple.sandbox with
          | Host ->
              let argv, _env, cwd = process_spec_of_simple simple in
@@ -508,9 +507,6 @@ let host_pipeline_specs ?base_host_env stages =
             host process pipeline; it falls back to per-stage dispatch,
             where the caller answers for it. *)
          | Docker _ | Micro_vm _ | Ssh _ | Delegated _ -> None)
-    (* A stage that is itself a pipeline or a sequence needs a subshell,
-       which this dispatcher does not spawn. *)
-    | (Shell_ir.Pipeline _ | Shell_ir.Sequence _) :: _ -> None
   in
   loop [] stages
 
@@ -520,12 +516,7 @@ let host_pipeline_specs ?base_host_env stages =
 let sandbox_pipeline_specs stages =
   let rec loop pipeline_runner sandbox_target acc = function
     | [] -> Option.map (fun runner -> runner, List.rev acc) pipeline_runner
-    | Shell_ir.Simple simple :: rest ->
-        (* As in [host_pipeline_specs], stage substitutions are evaluated
-           before native runner selection, not by the per-target runner. *)
-        if Shell_ir.has_command_substitution (Shell_ir.Simple simple)
-        then None
-        else
+    | (simple : Shell_ir.simple) :: rest ->
         let same_sandbox_target =
           match sandbox_target with
           | None -> true
@@ -544,9 +535,6 @@ let sandbox_pipeline_specs stages =
              in
              loop (Some pipeline_runner) (Some sandbox_target) (stage :: acc) rest
          | Host | Delegated _ | Docker _ | Micro_vm _ | Ssh _ -> None)
-    (* A stage that is itself a pipeline or a sequence needs a subshell,
-       which this dispatcher does not spawn. *)
-    | (Shell_ir.Pipeline _ | Shell_ir.Sequence _) :: _ -> None
   in
   loop None None [] stages
 
@@ -609,29 +597,17 @@ let read_sandbox_stdin_file ~path =
     | Sys_error msg -> Error (Printf.sprintf "cannot open stdin redirect %s: %s" path msg)
 ;;
 
-let rec dispatch_simple_with_timeout ?base_host_env ?stdin_content ?on_output_chunk
-    ~(timeout : Invocation_timeout.t) (s : Shell_ir.simple) =
-  if Shell_ir.has_variable_expansion (Shell_ir.Simple s) then
-    unsupported_expansion_result ()
-  else
-  let s, subst_stderr =
-    eval_substitutions ?base_host_env ?stdin_content ~timeout s in
-  (* The parent runs in what remains of its budget after its substitutions
-     (a child runs inside what
-     remains of the parent's timeout, and the parent spends only what the
-     children left). *)
-  let on_output_chunk, finish = delivery on_output_chunk ~child_stderr:subst_stderr in
+let run_simple ?base_host_env ?stdin_content ~on_output_chunk ~timeout (s : Shell_ir.simple) =
   let argv, env, cwd = process_spec_of_simple s in
   let timeout_sec = remaining_timeout timeout in
-  let result =
-    match timeout_sec with
-    | Some remaining
-      when (not (Float.is_finite remaining)) || remaining <= 0.0 ->
-      (* The children consumed the budget; [Process_eio] rejects a
-         nonpositive timeout, so the parent answers its own timeout rather
-         than spawning. *)
-      budget_exhausted_result ()
-    | _ -> (
+  match timeout_sec with
+  | Some remaining
+    when (not (Float.is_finite remaining)) || remaining <= 0.0 ->
+    (* The children consumed the budget; [Process_eio] rejects a
+       nonpositive timeout, so the parent answers its own timeout rather
+       than spawning. *)
+    budget_exhausted_result ()
+  | None | Some _ -> (
     match redirect_plan_of_redirects ~cwd s.redirects with
     | Error message -> unsupported_redirect_result message
     | Ok (redirect_plan, attachments) when attaches_a_file attachments -> (
@@ -731,8 +707,44 @@ let rec dispatch_simple_with_timeout ?base_host_env ?stdin_content ?on_output_ch
              ; stderr = Printexc.to_string exn
              }
          | outcome -> apply_redirect_plan redirect_plan (target_result outcome))))
+
+(* Each item can dispatch a command. Stop on the first missing outcome,
+   before preparing any more environment bindings, arguments or stages. *)
+let map_until_interrupted f items =
+  let rec loop acc = function
+    | [] -> Ok (List.rev acc)
+    | item :: rest ->
+      let* value = f item in
+      loop (value :: acc) rest
   in
-  finish result
+  loop [] items
+
+let run_prepared on_output_chunk ~child_stderr run value =
+  match on_output_chunk with
+  | None when child_stderr = "" -> run ~on_output_chunk:None value
+  | None | Some _ ->
+    let stream, finish = delivery on_output_chunk ~child_stderr in
+    finish (run ~on_output_chunk:stream value)
+
+let after_substitutions on_output_chunk prepare run =
+  let diagnostics = Buffer.create 256 in
+  let prepared = prepare diagnostics in
+  let child_stderr = Buffer.contents diagnostics in
+  match prepared with
+  | Error status ->
+    let result = { status; stdout = ""; stderr = child_stderr; output_files = None } in
+    emit_captured_result on_output_chunk result;
+    result
+  | Ok value -> run_prepared on_output_chunk ~child_stderr run value
+
+let rec dispatch_simple_with_timeout ?base_host_env ?stdin_content ?on_output_chunk
+    ~(timeout : Invocation_timeout.t) (s : Shell_ir.simple) =
+  let run = run_simple ?base_host_env ?stdin_content ~timeout in
+  if Shell_ir.has_command_substitution (Shell_ir.Simple s) then
+    after_substitutions on_output_chunk
+      (fun diagnostics -> eval_substitutions ?base_host_env ?stdin_content ~timeout ~diagnostics s)
+      run
+  else run_prepared on_output_chunk ~child_stderr:"" run s
 
 (* Evaluating a substitution is dispatch: [dispatch_with_timeout] handles
    pipelines, sequences and nested substitutions inside the child with
@@ -751,8 +763,7 @@ let rec dispatch_simple_with_timeout ?base_host_env ?stdin_content ?on_output_ch
    rather than fail closed.  A depth counter is new scope and deliberately
    not wired here. *)
 and eval_substitutions ?base_host_env ?stdin_content
-    ~(timeout : Invocation_timeout.t) (s : Shell_ir.simple) : Shell_ir.simple * string =
-  let child_stderr = Buffer.create 256 in
+    ~(timeout : Invocation_timeout.t) ~diagnostics (s : Shell_ir.simple) =
   let rec eval_arg = function
     | Shell_ir.Subst child ->
       (* The child inherits the parent's sandbox target and, absent a cwd of
@@ -766,14 +777,7 @@ and eval_substitutions ?base_host_env ?stdin_content
         match remaining_timeout timeout with
         | Some remaining
           when (not (Float.is_finite remaining)) || remaining <= 0.0 ->
-          (* [Process_eio] refuses a nonpositive timeout, so an exhausted
-             budget is the timeout answer, synthesized rather than run. *)
-          { output_files = None
-          ; status = Budget_exhausted
-          ; stdout = ""
-          ; stderr =
-              "command substitution exhausted the parent's timeout budget"
-          }
+          budget_exhausted_result ()
         | None | Some _ ->
             (* Keep the original budget and epoch together through nested
                substitutions, sequences and pipelines. Passing the checked
@@ -789,17 +793,24 @@ and eval_substitutions ?base_host_env ?stdin_content
               ~timeout
               child
       in
-      Buffer.add_string child_stderr result.stderr;
-      (* The child's exit status decides nothing (bash reads the same); its
-         stdout becomes one argv element, trailing newlines stripped. *)
-      Shell_ir.Lit (strip_trailing_newlines result.stdout, Shell_ir.default_meta)
-    | Shell_ir.Concat parts -> Shell_ir.Concat (List.map eval_arg parts)
-    | (Shell_ir.Lit _ | Shell_ir.Var _) as leaf -> leaf
+      Buffer.add_string diagnostics result.stderr;
+      (* A real nonzero exit still supplies stdout. A transport failure cannot
+         supply a value, even when a prefix arrived before the failure. *)
+      (match command_status result.status with
+       | Some _ -> Ok (Shell_ir.Lit (strip_trailing_newlines result.stdout, Shell_ir.default_meta))
+       | None -> Error result.status)
+    | Shell_ir.Concat parts ->
+      let* parts = map_until_interrupted eval_arg parts in
+      Ok (Shell_ir.Concat parts)
+    | (Shell_ir.Lit _ | Shell_ir.Var _) as leaf -> Ok leaf
   in
-  (* env bindings evaluate before args, in line order. *)
-  let env = List.map (fun (k, v) -> k, eval_arg v) s.Shell_ir.env in
-  let args = List.map eval_arg s.Shell_ir.args in
-  ({ s with Shell_ir.env = env; args }, Buffer.contents child_stderr)
+  let eval_binding (key, arg) =
+    let* arg = eval_arg arg in
+    Ok (key, arg)
+  in
+  let* env = map_until_interrupted eval_binding s.env in
+  let* args = map_until_interrupted eval_arg s.args in
+  Ok { s with Shell_ir.env; args }
 
 (* --- pipeline + entry point (mutually recursive with simple dispatch) --- *)
 
@@ -808,38 +819,35 @@ and eval_substitutions ?base_host_env ?stdin_content
    record action-level telemetry directly. *)
 and dispatch_pipeline_with_timeout ?base_host_env ?stdin_content
     ?on_output_chunk ~(timeout : Invocation_timeout.t) stages =
-  if List.exists Shell_ir.has_variable_expansion stages then
-    unsupported_expansion_result ()
-  else
-  let subst_stderr = Buffer.create 256 in
-  (* A substitution must be evaluated before its stage's argv exists.
-     Evaluating here — ahead of choosing the native runners — keeps a
-     substitution-bearing pipeline on the streaming runners: declining to
-     [host_pipeline_specs] would drop the whole pipeline onto the buffered
-     chain, where a producer that only stops when its reader closes ([yes
-     $(printf x) | head -1]) never stops. The evaluated stage is literal,
-     so the native runners accept it. A [Pipeline]/[Sequence] stage is left
-     as is: it declines the native runners and is rejected if reached by the
-     chain, which does not spawn a subshell. *)
-  let eval_stage (stage : Shell_ir.t) =
-    match stage with
-    | Shell_ir.Simple s when Shell_ir.has_command_substitution stage ->
-        let s, child_stderr =
-          eval_substitutions ?base_host_env ?stdin_content ~timeout s
-        in
-        Buffer.add_string subst_stderr child_stderr;
-        Shell_ir.Simple s
-    | (Shell_ir.Simple _ | Shell_ir.Pipeline _ | Shell_ir.Sequence _) as stage ->
-        stage
+  (* Check the shape before evaluating even one substitution. Every runner
+     receives simple stages with evaluated arguments, including a streaming
+     pipeline whose producer can only stop when the reader closes. *)
+  let stage = function
+    | Shell_ir.Simple simple -> Ok simple
+    | Pipeline _ | Sequence _ ->
+      Error "a pipeline stage that is itself a pipeline or a sequence needs a subshell, which native dispatch does not spawn"
   in
-  let stages = List.map eval_stage stages in
-  (* The pipeline runs in what its substitutions left of the caller's
-     timeout; an exhausted budget answers as the timeout it is, the same
-     rule a simple command follows after its children. The chain keeps the
-     original [timeout]; only the native process runner takes [remaining]. *)
-  let on_output_chunk, finish =
-    delivery on_output_chunk ~child_stderr:(Buffer.contents subst_stderr)
+  let checked = match stages with
+    | [] -> Error "empty pipeline not supported in native dispatch"
+    | [_] -> Error "single-stage pipeline not supported in native dispatch"
+    | _ :: _ :: _ -> map_until_interrupted stage stages
   in
+  match checked with
+  | Error message ->
+    let result = invalid_pipeline message in
+    emit_captured_result on_output_chunk result;
+    result
+  | Ok simples ->
+    let run = run_pipeline ?base_host_env ?stdin_content ~timeout in
+    if not (List.exists Shell_ir.has_command_substitution stages)
+    then run_prepared on_output_chunk ~child_stderr:"" run simples
+    else
+      after_substitutions on_output_chunk
+        (fun diagnostics -> map_until_interrupted
+            (eval_substitutions ?base_host_env ?stdin_content ~timeout ~diagnostics) simples)
+        run
+
+and run_pipeline ?base_host_env ?stdin_content ~timeout ~on_output_chunk stages =
   (* Calling the diagnostics consumer can itself use the last of
      the budget. Read the clock only after control returns. *)
   let remaining = remaining_timeout timeout in
@@ -861,117 +869,99 @@ and dispatch_pipeline_with_timeout ?base_host_env ?stdin_content
               if is_final then on_chunk (`Stdout chunk)
           | `Stderr chunk -> on_chunk (`Stderr chunk))
   in
-  let result =
-    match budget_refusal with
-    | Some refusal -> refusal
-    | None -> (
-    match stages with
-    | [] ->
-        invalid_pipeline "empty pipeline not supported in native dispatch"
-    | [ _ ] ->
-        invalid_pipeline "single-stage pipeline not supported in native dispatch"
-    | _ ->
-        (match host_pipeline_specs ?base_host_env stages with
-         | Some [] -> invalid_pipeline "empty native pipeline"
-         | Some (first :: rest) ->
-             let first = { first with stdin = input_origin ~stdin_content first.stdin } in
+  match budget_refusal with
+  | Some refusal -> refusal
+  | None ->
+    (match host_pipeline_specs ?base_host_env stages with
+     | Some [] -> invalid_pipeline "empty native pipeline"
+     | Some (first :: rest) ->
+         let first = { first with stdin = input_origin ~stdin_content first.stdin } in
+         let on_stdout_chunk, on_stderr_chunk = channels on_output_chunk in
+         (match Process_eio.run_pipeline_observed ?timeout_sec:remaining
+                  ?on_stdout_chunk ?on_stderr_chunk ~first rest with
+          | Ok (completion, stdout, stderr) ->
+            { output_files = None; status = Host_process completion; stdout; stderr }
+          | Error message -> unsupported_redirect_result message)
+     | None -> (
+         match sandbox_pipeline_specs stages with
+         | Some (runner, specs) ->
              let on_stdout_chunk, on_stderr_chunk = channels on_output_chunk in
-             (match Process_eio.run_pipeline_observed ?timeout_sec:remaining
-                      ?on_stdout_chunk ?on_stderr_chunk ~first rest with
-              | Ok (completion, stdout, stderr) ->
-                { output_files = None; status = Host_process completion; stdout; stderr }
-              | Error message -> unsupported_redirect_result message)
-         | None -> (
-             match sandbox_pipeline_specs stages with
-             | Some (runner, specs) ->
-                 let on_stdout_chunk, on_stderr_chunk = channels on_output_chunk in
-                 (match runner ~on_stdout_chunk ~on_stderr_chunk ~stdin_content ~stages:specs with
-                  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-                  | exception exn -> invalid_pipeline (Printexc.to_string exn)
-                  | outcome -> target_result outcome)
-             | None ->
-                 (* A decomposed stage consumes either caller input or
-                    the preceding stage's stdout. Its stderr is accumulated
-                    once. On an observed deadline the current stage becomes
-                    the final producer, even with stages still pending. *)
-                 let errors = Buffer.create 256 in
-                 let rec chain input previous = function
-                   | [] -> invalid_pipeline "empty pipeline"
-                   | (Shell_ir.Pipeline _ | Sequence _) :: _ ->
-                     let message =
-                       "a pipeline stage that is itself a pipeline or a sequence \
-                        needs a subshell, which native dispatch does not spawn"
-                     in
-                     Option.iter (fun send -> send (`Stderr message)) on_output_chunk;
-                     Buffer.add_string errors message;
-                     invalid_pipeline (Buffer.contents errors)
-                   | Shell_ir.Simple simple :: rest ->
-                     let is_final = List.is_empty rest in
-                     let stream = decomposed_stage_callback ~is_final simple on_output_chunk in
-                     let result =
-                       dispatch_simple_with_timeout ?base_host_env ?stdin_content:input
-                         ?on_output_chunk:stream ~timeout simple
-                     in
-                     Buffer.add_string errors result.stderr;
-                     let status =
-                       match previous with
-                       | None -> result.status
-                       | Some prior -> pipeline_status prior result.status
-                     in
-                     let stopped = timed_out result.status in
-                     (match stream with
-                      | None ->
-                        emit_pipeline_stage_result ~emit_stdout:(is_final || stopped)
-                          on_output_chunk result
-                      | Some _ ->
-                        if stopped && not is_final then
-                          emit_stdout_if_captured on_output_chunk result.stdout);
-                     if is_final || stopped then
-                       { output_files = None; status; stdout = result.stdout
-                       ; stderr = Buffer.contents errors }
-                     else chain (Some result.stdout) (Some status) rest
+             (match runner ~on_stdout_chunk ~on_stderr_chunk ~stdin_content ~stages:specs with
+              | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+              | exception exn -> invalid_pipeline (Printexc.to_string exn)
+              | outcome -> target_result outcome)
+         | None ->
+             (* A decomposed stage consumes either caller input or
+                the preceding stage's stdout. Its stderr is accumulated
+                once. On interruption the current stage becomes
+                the final producer, even with stages still pending. *)
+             let errors = Buffer.create 256 in
+             let rec chain input previous = function
+               | [] -> invalid_pipeline "empty pipeline"
+               | simple :: rest ->
+                 let is_final = List.is_empty rest in
+                 let stream = decomposed_stage_callback ~is_final simple on_output_chunk in
+                 let result =
+                   run_prepared stream ~child_stderr:""
+                     (run_simple ?base_host_env ?stdin_content:input ~timeout) simple
                  in
-                 chain stdin_content None stages)))
-  in
-  finish result
+                 Buffer.add_string errors result.stderr;
+                 let status =
+                   match previous with
+                   | None -> result.status
+                   | Some prior -> pipeline_status prior result.status
+                 in
+                 let stopped = Option.is_none (command_status result.status) in
+                 (match stream with
+                  | None ->
+                    emit_captured_result ~emit_stdout:(is_final || stopped)
+                      on_output_chunk result
+                  | Some _ ->
+                    if stopped && not is_final then
+                      emit_stdout_if_captured on_output_chunk result.stdout);
+                 if is_final || stopped then
+                   { output_files = None; status; stdout = result.stdout
+                   ; stderr = Buffer.contents errors }
+                 else chain (Some result.stdout) (Some status) rest
+             in
+             chain stdin_content None stages))
 
-(* [a && b] runs b only when a exited zero, and [a || b] only when it did
-   not, exactly as a shell reads them. Whatever ran last decides, so a run of
-   connectors reads left to right without any precedence of its own. Output
-   from every command that ran is concatenated in the order it ran. *)
+(* Skip connectors left to right, using only a real command status. The
+   first interruption ends the sequence across every connector.
+   Keep a single run's file references intact. If more ran, concatenate
+   once per stream in submission order. *)
 and dispatch_sequence_with_timeout ?base_host_env ?stdin_content ?on_output_chunk
     ~(timeout : Invocation_timeout.t) ~head ~tail () =
   let run ir =
     dispatch_with_timeout ?base_host_env ?stdin_content ?on_output_chunk ~timeout ir
   in
-  let took_the_branch connector (status : Unix.process_status) =
+  let take connector status =
     match connector, status with
-    | Shell_ir.And_if, Unix.WEXITED 0 -> true
-    | Shell_ir.And_if, (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) -> false
-    | Shell_ir.Or_if, Unix.WEXITED 0 -> false
-    | Shell_ir.Or_if, (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) -> true
-    | Shell_ir.Seq, _ -> true
+    | Shell_ir.Seq, _ | And_if, Unix.WEXITED 0 -> true
+    | Or_if, Unix.WEXITED 0 -> false
+    | And_if, (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) -> false
+    | Or_if, (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) -> true
   in
-  let rec step acc = function
-    | [] -> acc
-    | (connector, ir) :: rest ->
-      if not (took_the_branch connector (process_status acc.status))
-      then step acc rest
-      else (
-        let next = run ir in
-        step
-          { output_files = None; status = next.status
-          ; stdout = acc.stdout ^ next.stdout
-          ; stderr = acc.stderr ^ next.stderr
-          }
-          rest)
+  let finish stdout stderr last =
+    match stdout with
+    | [] -> last
+    | _ :: _ ->
+      let join rev bytes = String.concat "" (List.rev (bytes :: rev)) in
+      { status = last.status; output_files = None
+      ; stdout = join stdout last.stdout; stderr = join stderr last.stderr }
   in
-  step (run head) tail
+  let rec step stdout stderr last rest =
+    match rest, command_status last.status with
+    | [], _ | _ :: _, None -> finish stdout stderr last
+    | (connector, ir) :: tail, Some status ->
+      if take connector status
+      then step (last.stdout :: stdout) (last.stderr :: stderr) (run ir) tail
+      else step stdout stderr last tail
+  in
+  step [] [] (run head) tail
 
 and dispatch_with_timeout ?base_host_env ?stdin_content ?on_output_chunk
     ~(timeout : Invocation_timeout.t) (ir : Shell_ir.t) =
-  if Shell_ir.has_variable_expansion ir then unsupported_expansion_result ()
-  else
   match ir with
   | Shell_ir.Simple s ->
     dispatch_simple_with_timeout
@@ -989,15 +979,19 @@ and dispatch_with_timeout ?base_host_env ?stdin_content ?on_output_chunk
 let dispatch_simple ?base_host_env ?timeout_sec ?stdin_content ?on_output_chunk
     ?(started = monotonic_now ()) (s : Shell_ir.simple) =
   let timeout = Invocation_timeout.create ~timeout_sec ~started in
-  dispatch_simple_with_timeout
-    ?base_host_env ?stdin_content ?on_output_chunk ~timeout s
+  (if Shell_ir.has_variable_expansion (Shell_ir.Simple s)
+   then unsupported_expansion_result ()
+   else dispatch_simple_with_timeout
+       ?base_host_env ?stdin_content ?on_output_chunk ~timeout s)
   |> with_process_status
 
 let dispatch_pipeline ?base_host_env ?timeout_sec ?stdin_content ?on_output_chunk
     ?(started = monotonic_now ()) stages =
   let timeout = Invocation_timeout.create ~timeout_sec ~started in
-  dispatch_pipeline_with_timeout
-    ?base_host_env ?stdin_content ?on_output_chunk ~timeout stages
+  (if List.exists Shell_ir.has_variable_expansion stages
+   then unsupported_expansion_result ()
+   else dispatch_pipeline_with_timeout
+       ?base_host_env ?stdin_content ?on_output_chunk ~timeout stages)
   |> with_process_status
 
 let dispatch_observed ?base_host_env ?timeout_sec ?stdin_content ?on_output_chunk ?started

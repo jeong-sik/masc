@@ -19,6 +19,11 @@ type completion =
 type dispatch_result = Unix.process_status execution
 type observed_result = completion execution
 
+val command_status : completion -> Unix.process_status option
+(** Only a completed host or target command has a status for shell control
+    flow. [None] interrupts the dispatch, including a fallback, a buffered
+    pipeline or a command substitution. *)
+
 val process_status : completion -> Unix.process_status
 (** Status projection for callers that consume the Unix convention. *)
 
@@ -83,7 +88,9 @@ val dispatch_observed :
 (** Like {!dispatch}, with the cause of completion still available.
     [Target_status] is a status reported by the injected runner.
     [Transport_failure] retains a failure reported by the transport.
-    Pipelines retain the rightmost failing completion. *)
+    Pipelines retain the rightmost failing completion. A command interrupted
+    without a status cannot supply an argument, input or branch decision to
+    another command. Earlier commands may already have run. *)
 
 val dispatch :
   ?base_host_env:string array ->
@@ -118,8 +125,8 @@ val dispatch_pipeline :
   Shell_ir.t list ->
   dispatch_result
 (** Execute a pipeline of commands, streaming stdout between stages.
-    Handles [Simple] stages natively; nested [Pipeline] stages are
-    rejected with an error.  [?on_output_chunk] is invoked for chunks read
+    Accepts two or more simple stages. A nested pipeline or sequence
+    is rejected before any stage substitutions run.  [?on_output_chunk] is invoked for chunks read
     from the host native pipeline's final stdout and per-stage stderr pipes
     while the pipeline is still running. Guest and SSH pipeline runners
     receive the same callback contract. Decomposed fallback pipeline paths

@@ -38,8 +38,8 @@ from models import (
 )
 from programme_music import Signal
 from reading_clock import (
-    PreparedReading,
     READING_SONG_LOOKBACK_SECONDS,
+    PreparedReading,
     ReadingEnd,
     SongAnnounced,
     SongMissing,
@@ -53,7 +53,13 @@ from reading_clock import (
 )
 from readings import Book
 from song_rotation import expand, original_history
-from station_breaks import PreparedBreak, StationBreaks, StationClip, TimedOpening, timed_slot
+from station_breaks import (
+    PreparedBreak,
+    StationBreaks,
+    StationClip,
+    TimedOpening,
+    timed_slot,
+)
 from voice import voice_stamp
 
 LOG = logging.getLogger("radio.air")

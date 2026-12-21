@@ -175,6 +175,17 @@ let default_env = function
 let timeout_exit_code = 124
 let timed_out_status = Unix.WEXITED timeout_exit_code
 
+type completion =
+  | Child_status of Unix.process_status
+  | Deadline_expired of Timeout_origin.t
+  | Runner_failed
+
+let status_of_completion = function
+  | Child_status status -> status
+  | Deadline_expired _ -> timed_out_status
+  | Runner_failed -> Unix.WEXITED 127
+;;
+
 type exit_reason =
   | Completed of int
   | Timed_out
@@ -629,7 +640,7 @@ let run_unix_stages ~deadline ~timeout_sec ~capture_stderr ~first ~rest =
   let label = String.concat " " (List.map Filename.quote argv) in
   let failed exn stderr =
     log_argv_error ~label exn;
-    Ok (Unix.WEXITED 127, Untruncated_stdout "",
+    Ok (Runner_failed, Untruncated_stdout "",
         process_error_output ~label ~reason:(reason_of_exn_for_output exn) ~stderr ())
   in
   match Capture.run ~deadline ~capture_stderr ~first ~rest with
@@ -647,11 +658,11 @@ let run_unix_stages ~deadline ~timeout_sec ~capture_stderr ~first ~rest =
     let label = Filename.quote program in
     log_argv_error ~label cause;
     let reason = Printf.sprintf "cannot start %s: %s" label (reason_of_exn_for_output cause) in
-    Ok (Unix.WEXITED 127, Untruncated_stdout "", process_error_output ~label ~reason ~stderr ())
+    Ok (Runner_failed, Untruncated_stdout "", process_error_output ~label ~reason ~stderr ())
   | Ok { completion; stdout; stderr } ->
     let stdout = captured_stdout stdout in
     match completion with
-    | Finished statuses -> Ok (pipeline_status statuses, stdout, stderr)
+    | Finished statuses -> Ok (Child_status (pipeline_status statuses), stdout, stderr)
     | Timed_out origin ->
       let stderr =
         match timeout_sec with
@@ -662,7 +673,7 @@ let run_unix_stages ~deadline ~timeout_sec ~capture_stderr ~first ~rest =
             process_error_output ~label ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec) ()
           else stderr
       in
-      Ok (timed_out_status, stdout, stderr)
+      Ok (Deadline_expired origin, stdout, stderr)
 ;;
 
 let unix_deadline timeout_sec =
@@ -712,8 +723,9 @@ let run_stdout ?timeout_sec ?env ?stdin_content argv =
   with_runtime @@ fun runtime ->
   let fallback () =
     match run_unix_argv ~runtime ~capture_stderr:false ?timeout_sec ?env ?stdin_content argv with
-    | Ok (status, stdout, stderr) ->
-      output_for_status ~status ~stdout:(stdout_preview stdout) ~stderr
+    | Ok (completion, stdout, stderr) ->
+      output_for_status ~status:(status_of_completion completion)
+        ~stdout:(stdout_preview stdout) ~stderr
     | Error (refusal, exn) ->
       let label = String.concat " " (List.map Filename.quote argv) in
       log_argv_error ~label exn;
@@ -782,7 +794,7 @@ let run_split ?timeout_sec ?env ?cwd ?stdin_content
     | Eio_only ->
       let message = "Eio process runtime required" in
       unavailable message;
-      Ok (Unix.WEXITED 127, Untruncated_stdout "", message)
+      Ok (Runner_failed, Untruncated_stdout "", message)
     | Allow_unix_fallback ->
       unavailable "Unix fallback provides retained output without authoritative pipe EOF";
       let outcome =
@@ -815,7 +827,7 @@ let run_split ?timeout_sec ?env ?cwd ?stdin_content
           ~phase_ref ~sw proc_mgr ~cwd ?env ?stdin_source ~clock ?output_capture
           ?on_stdout_chunk ?on_stderr_chunk argv stdout_buf stderr_buf
       in
-      Ok (status, captured_stdout stdout_buf, Exec_buffer.render stderr_buf)
+      Ok (Child_status status, captured_stdout stdout_buf, Exec_buffer.render stderr_buf)
     with
     | Explicit_process_timeout timeout_sec ->
       note_explicit_timeout argv ~timeout_sec ~origin:!phase_ref ~label;
@@ -825,7 +837,7 @@ let run_split ?timeout_sec ?env ?cwd ?stdin_content
           process_error_output ~label ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec) ()
         else stderr
       in
-      Ok (timed_out_status, stdout, stderr)
+      Ok (Deadline_expired !phase_ref, stdout, stderr)
     | Eio.Cancel.Cancelled _ as exn -> raise exn
     | Initial_pipe_unavailable cause ->
       log_pipe_fallback ~label cause;
@@ -845,11 +857,15 @@ let run_split ?timeout_sec ?env ?cwd ?stdin_content
             { cwd = Format.asprintf "%a" Eio.Path.pp cwd
             ; error = Eio_cwd_error (Eio.Fs.E error) }
         , exn )
-    | exn -> Ok (Unix.WEXITED 127, Untruncated_stdout "", argv_error_output ~phase_ref ~label exn)
+    | exn -> Ok (Runner_failed, Untruncated_stdout "", argv_error_output ~phase_ref ~label exn)
+;;
+
+let with_status (completion, stdout, stderr) =
+  status_of_completion completion, stdout, stderr
 ;;
 
 let split_tuple argv = function
-  | Ok outcome -> outcome
+  | Ok outcome -> with_status outcome
   | Error ((_, exn) as refusal) ->
     let label = String.concat " " (List.map Filename.quote argv) in
     log_argv_error ~label exn;
@@ -866,10 +882,16 @@ let run_argv_with_status_split ?timeout_sec ?env ?cwd argv =
   run_argv_with_status_split_captured_stdout ?timeout_sec ?env ?cwd argv |> split_preview
 ;;
 
-let run_argv_with_status_split_or_refusal ?timeout_sec ?env ?cwd argv =
-  match run_split ?timeout_sec ?env ?cwd argv with
+let run_argv_observed ?timeout_sec ?env ?cwd ?stdin_content ?fallback_policy
+    ?output_capture ?on_stdout_chunk ?on_stderr_chunk argv =
+  match run_split ?timeout_sec ?env ?cwd ?stdin_content ?fallback_policy
+          ?output_capture ?on_stdout_chunk ?on_stderr_chunk argv with
   | Ok outcome -> Ok (split_preview outcome)
   | Error (refusal, _) -> Error refusal
+;;
+
+let run_argv_with_status_split_or_refusal ?timeout_sec ?env ?cwd argv =
+  Result.map with_status (run_argv_observed ?timeout_sec ?env ?cwd argv)
 ;;
 
 let run_argv_with_stdin_and_status_split ?timeout_sec ?env ?cwd ?fallback_policy

@@ -647,6 +647,41 @@ let test_run_argv_with_status_split_or_refusal_returns_status_when_it_ran () =
     check string "stdout stays separate" "" stdout;
     check bool "stderr is the child's own" true (contains stderr "refused-by-fixture")
 
+let test_completion_provenance () =
+  let observe ?timeout_sec argv =
+    match Process_eio.run_argv_observed ?timeout_sec argv with
+    | Ok output -> output
+    | Error refusal -> fail (Process_eio.spawn_refusal_to_string refusal)
+  in
+  let run () =
+    List.iter (fun code ->
+      let argv = [ "/bin/sh"; "-c"; "printf result; printf detail >&2; exit " ^ string_of_int code ] in
+      let completion, stdout, stderr = observe ~timeout_sec:20. argv in
+      check bool "the child owns this exit code" true
+        (completion = Process_eio.Child_status (Unix.WEXITED code));
+      check bool "the status projection preserves the exit" true
+        (Process_eio.status_of_completion completion = Unix.WEXITED code);
+      check (pair string string) "the two streams survive" ("result", "detail") (stdout, stderr))
+      [0; 124; 127];
+    let ended, _, _ = observe ~timeout_sec:0.1 [ "/bin/sleep"; "10" ] in
+    check bool "a timer actually fired" true
+      (match ended with
+       | Process_eio.Deadline_expired (Timeout_origin.Spawn | Command) -> true
+       | Child_status _ | Runner_failed -> false);
+    check bool "status-only callers keep the timeout convention" true
+      (Process_eio.status_of_completion ended = Process_eio.timed_out_status);
+    check bool "a missing executable is a refusal, even though a program may exit 127" true
+      (Result.is_error (Process_eio.run_argv_observed [missing_program]))
+  in
+  Process_eio.reset_for_testing ();
+  run ();
+  check bool "a missing required runtime cannot produce a child exit" true
+    (match Process_eio.run_argv_observed ~fallback_policy:Eio_only ["/bin/true"] with
+     | Ok (Runner_failed, _, _) -> true
+     | Ok ((Child_status _ | Deadline_expired _), _, _) | Error _ -> false);
+  with_runtime_reset run
+;;
+
 let test_run_argv_with_status_fallback_enforces_timeout () =
   Process_eio.reset_for_testing ();
   let status, _output =
@@ -2337,6 +2372,8 @@ let () =
             "argv-with-status-split-or-refusal-names-missing-program-eio"
             `Quick
             test_run_argv_with_status_split_or_refusal_names_missing_program_eio;
+          test_case "child exits, deadlines, runner failures and spawn refusals stay distinct"
+            `Quick test_completion_provenance;
           test_case "argv-with-status-split-or-refusal-returns-status-when-it-ran"
             `Quick
             test_run_argv_with_status_split_or_refusal_returns_status_when_it_ran;

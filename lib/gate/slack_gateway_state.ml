@@ -50,6 +50,17 @@ type conversation_kind =
   | Group_direct_message
   | App_home_messages
 
+let channel_type_of_conversation_kind = function
+  | Public_channel -> "channel"
+  | Private_channel -> "group"
+  | Direct_message -> "im"
+  | Group_direct_message -> "mpim"
+  | App_home_messages -> "app_home"
+
+let conversation_kind_of_channel_type value =
+  List.find_opt (fun kind -> String.equal value (channel_type_of_conversation_kind kind))
+    [ Public_channel; Private_channel; Direct_message; Group_direct_message; App_home_messages ]
+
 type app_context_entity =
   | Channel_context of { channel_id : string; team_id : string option }
   | Message_context of { channel_id : string; message_ts : string; team_id : string option }
@@ -547,18 +558,6 @@ let text_with_files ~text ~files =
   | [] -> text
   | lines ->
     String.concat "\n" (if String.trim text = "" then lines else text :: lines)
-;;
-
-(* Slack's documented [channel_type] values for message events. A value this
-   list does not name is [None], the same as an absent field: neither says the
-   message is a direct one. *)
-let conversation_kind_of_channel_type = function
-  | "channel" -> Some Public_channel
-  | "group" -> Some Private_channel
-  | "im" -> Some Direct_message
-  | "mpim" -> Some Group_direct_message
-  | "app_home" -> Some App_home_messages
-  | _ -> None
 ;;
 
 type message_authorship =

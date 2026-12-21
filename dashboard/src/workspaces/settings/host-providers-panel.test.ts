@@ -46,6 +46,7 @@ function gqlIntegration(
     setupSupport: opts.setupSupport ?? 'EXISTING_BINDING',
     enabled,
     credentialKind: null,
+    hostLogin: 'UNAVAILABLE',
     configuredRuntimeIds: [],
     apiKeyWritable,
     httpCatalogModelsAvailable: opts.httpCatalogModelsAvailable ?? (enabled && apiKeyWritable),
@@ -108,7 +109,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     })
     return buttons(container).find((b) => b.textContent?.trim() === '+ API 키 등록')!
   }
-  const cliRow = { ...gqlIntegration('codex_cli', 'Codex'), protocol: 'codex-app-server', apiKeyWritable: false }
+  const cliRow = { ...gqlIntegration('codex_cli', 'Codex'), protocol: 'codex-app-server', hostLogin: 'SIGN_IN', apiKeyWritable: false }
 
   it('starts the header key form on a provider the server writes a key into, past a CLI one', async () => {
     const open = await drawWithInventory([cliRow, gqlIntegration('zai', 'ZAI')])
@@ -263,7 +264,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
       if (op === 'SetupInventoryReadQuery') {
         return jsonResponse(gqlSetupInventory([
           gqlIntegration('openai', 'OpenAI'),
-          { ...gqlIntegration('claude-code', 'Claude Code', { setupSupport: 'NEW_CONNECTION' }), protocol: 'claude-code', origin: 'MASC_INTEGRATION', enabled: null, apiKeyWritable: false },
+          { ...gqlIntegration('claude-code', 'Claude Code', { setupSupport: 'NEW_CONNECTION' }), protocol: 'claude-code', origin: 'MASC_INTEGRATION', hostLogin: 'ADD_ACCOUNT', enabled: null, apiKeyWritable: false },
         ]))
       }
       if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-1'))
@@ -339,7 +340,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
       const op = graphqlOp(url)
       if (op === 'SetupInventoryReadQuery') {
         return jsonResponse(gqlSetupInventory([
-          { ...gqlIntegration('codex', 'Codex', { setupSupport: 'NEW_CONNECTION' }), protocol: 'codex-app-server', origin: 'MASC_INTEGRATION', enabled: null, apiKeyWritable: false },
+          { ...gqlIntegration('codex', 'Codex', { setupSupport: 'NEW_CONNECTION' }), protocol: 'codex-app-server', origin: 'MASC_INTEGRATION', hostLogin: 'ADD_ACCOUNT', enabled: null, apiKeyWritable: false },
         ]))
       }
       if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-1'))
@@ -668,7 +669,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
       const op = graphqlOp(url)
       if (op === 'SetupInventoryReadQuery') {
         return jsonResponse(gqlSetupInventory([
-          { ...gqlIntegration('codex', 'Codex', { setupSupport: 'NEW_CONNECTION' }), protocol: 'codex-app-server', origin: 'MASC_INTEGRATION', enabled: null, apiKeyWritable: false },
+          { ...gqlIntegration('codex', 'Codex', { setupSupport: 'NEW_CONNECTION' }), protocol: 'codex-app-server', origin: 'MASC_INTEGRATION', hostLogin: 'ADD_ACCOUNT', enabled: null, apiKeyWritable: false },
         ]))
       }
       if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-cancel-1'))
@@ -815,6 +816,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
             setupSupport: 'NEW_CONNECTION',
             enabled: null,
             credentialKind: null,
+            hostLogin: 'UNAVAILABLE',
             configuredRuntimeIds: [],
             apiKeyWritable: false,
             httpCatalogModelsAvailable: true,
@@ -972,6 +974,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
             setupSupport: 'NEW_CONNECTION',
             enabled: null,
             credentialKind: null,
+            hostLogin: 'UNAVAILABLE',
             configuredRuntimeIds: [],
             apiKeyWritable: false,
             httpCatalogModelsAvailable: false,
@@ -984,6 +987,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
             setupSupport: 'NEW_CONNECTION',
             enabled: null,
             credentialKind: null,
+            hostLogin: 'UNAVAILABLE',
             configuredRuntimeIds: [],
             apiKeyWritable: false,
             httpCatalogModelsAvailable: true,

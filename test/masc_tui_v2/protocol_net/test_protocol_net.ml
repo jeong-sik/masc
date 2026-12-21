@@ -4749,6 +4749,7 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
           "setupSupport": "EXISTING_BINDING",
           "enabled": true,
           "credentialKind": "NONE",
+          "hostLogin": "SIGN_IN",
           "configuredRuntimeIds": ["vibe_acp.devstral-2"]
         }],
         "accountEmails": [
@@ -4763,6 +4764,8 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
   in
   let inv = expect_ok "setup_inventory" (Wire_runtime.decode_setup_inventory inv_json) in
   Alcotest.(check int) "1 setup integration" 1 (List.length inv.integrations);
+  Alcotest.(check bool) "setup inventory carries the host action" true
+    ((List.hd inv.integrations).host_login = SIGN_IN);
   Alcotest.(check (list (pair string string))) "account rows keep email, plan and cause"
     [ ("codex_a", "a@example.com · promax"); ("claude_b", "? environment_credential");
       ("claude_c", "? source_unavailable"); ("claude_d", "? source_unrecognized");

@@ -110,20 +110,18 @@ let ambient_home_refused =
    change. A login through a client row of the inventory, which no provider
    declares, makes a new account. A person always makes a new account. *)
 let account_of owner (config : Runtime_schema.config) ~integration_id client =
-  let declared =
-    List.find_opt (fun (provider : Runtime_schema.provider) ->
-      String.equal provider.id integration_id) config.providers in
-  match owner, client, declared with
-  | (Operator _ | Person _),
-    (Client.Mistral_vibe | Client.Kimi_code | Client.Antigravity_acp), (Some _ | None) ->
-    Ok Client.Host_store
-  | Operator _, (Client.Codex | Client.Claude), Some { Runtime_schema.account_home = Some home; _ } ->
-    Ok (Client.Declared_home home)
-  | Operator _, (Client.Codex | Client.Claude), Some { Runtime_schema.account_home = None; _ } ->
-    Error ambient_home_refused
-  | Operator _, (Client.Codex | Client.Claude), None
-  | Person _, (Client.Codex | Client.Claude), (Some _ | None) ->
-    Ok Client.New_home
+  match owner with
+  | Operator _ ->
+    let declared = Runtime_schema.provider_of_id config integration_id in
+    Client.operator_account ~declared client
+    |> Result.map_error (function
+      | Client.Inherited_home -> ambient_home_refused
+      | Client.Unsupported_connection ->
+        Server_runtime_setup_actions.error_message Unsupported_connection)
+  | Person _ ->
+    match client with
+    | Client.Codex | Client.Claude -> Ok Client.New_home
+    | Client.Mistral_vibe | Client.Kimi_code | Client.Antigravity_acp -> Ok Client.Host_store
 
 (* What a confirmed login leaves behind. An operator's account is published to
    the setup registry, from which setup selects it (except OS-keyring ACP

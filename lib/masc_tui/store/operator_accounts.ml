@@ -72,7 +72,7 @@ let login_target ~(inventory : Wire_runtime.setup_inventory option)
           match
             List.find_opt
               (fun (it : Wire_runtime.setup_integration) ->
-                shares_runtime acct it.configured_runtime_ids)
+                it.host_login = SIGN_IN && shares_runtime acct it.configured_runtime_ids)
               inventory.integrations
           with
           | Some it -> Login_integration it.id

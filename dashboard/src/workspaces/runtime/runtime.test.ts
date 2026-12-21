@@ -5397,6 +5397,7 @@ describe('workspaces/runtime', () => {
                 setupSupport: 'NEW_CONNECTION',
                 enabled: true,
                 credentialKind: 'FILE',
+                hostLogin: 'UNAVAILABLE',
                 configuredRuntimeIds: [],
                 apiKeyWritable: false,
                 httpCatalogModelsAvailable: true,

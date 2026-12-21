@@ -1107,6 +1107,7 @@ let setup_integration ~id ~configured_runtime_ids :
     setup_support = "supported";
     enabled = true;
     credential_kind = None;
+    host_login = SIGN_IN;
     configured_runtime_ids;
   }
 
@@ -1495,20 +1496,29 @@ let test_operator_account_login_in_account_overlay () =
   let is_operator = Wire_runtime.equal_setup_login_owner operator in
   (* [o] on a login account starts the operator's login for the integration
      that configures its runtime, through the admin host route. *)
-  let _, start_cmds = Update.step ~now:t0 m (Msg.Key_event (char_key "o")) in
-  let started =
+  let started model =
+    let _, commands = Update.step ~now:t0 model (Msg.Key_event (char_key "o")) in
     List.filter_map
       (function
         | Cmd.Http_post { req = (Cmd.Post_setup_login_start { owner; integration_id; _ } as req); _ }
           when is_operator owner ->
             Some (integration_id, Cmd.post_request_path req)
         | _ -> None)
-      (Cmd.flatten start_cmds)
+      (Cmd.flatten commands)
   in
   Alcotest.(check (list (pair string string)))
     "[o] starts the operator login for the configuring integration"
     [ ("claude", "/api/v1/setup/host-accounts/login?auth_hints=1") ]
-    started;
+    (started m);
+  List.iter (fun host_login ->
+    let integrations = List.map (fun (row : Wire_runtime.setup_integration) ->
+        { row with host_login }) inventory.integrations in
+    let runtime = Runtime_store.apply_setup_inventory ~observed_at:t0
+        { inventory with integrations } m.runtime in
+    Alcotest.(check (list (pair string string)))
+      "an unrelated store or new-account action cannot reauthenticate this account"
+      [] (started { m with runtime }))
+    [ Setup_inventory_graphql_t.UNAVAILABLE; ADD_ACCOUNT ];
   (* The receipt keeps its owner, so the poll and the cancel use its route. *)
   let receipt status : Wire_runtime.setup_login_receipt =
     {

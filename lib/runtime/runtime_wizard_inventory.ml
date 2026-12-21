@@ -39,6 +39,8 @@ let credential_kind_name = function
   | Credential_none -> "none"
 ;;
 
+type host_login = Add_account | Sign_in | Unavailable [@@deriving enumerate]
+
 (* One row of [integrations]. The typed fields are what a typed reader (the
    GraphQL [setupInventory] field) selects; [detail] is the transport,
    credential-location and prototype fields only the JSON projection sends. *)
@@ -49,6 +51,7 @@ type integration =
   ; choice : Runtime_setup_spec.choice option
   ; command : string option
   ; official_login : bool
+  ; host_login : host_login
   ; origin : integration_origin
   ; configured_runtime_ids : string list
   ; setup_support : setup_support
@@ -74,12 +77,23 @@ let configured_runtime_ids (config : Runtime_schema.config) provider_id =
     then Some (Runtime_schema.binding_key binding) else None)
 ;;
 
-let official_login ~credentials choice =
-  Option.fold ~none:false ~some:(Runtime_setup_spec.supports_official_login ~credentials) choice
+(* The local installer may sign in to an inherited home at the terminal.
+   A remote operator may only use an explicit account or a separate launcher. *)
+let login_options ~declared choice =
+  let module Login = Runtime_setup_login_client in
+  match Option.bind choice Login.of_choice with
+  | None -> false, Unavailable
+  | Some client ->
+    match Login.operator_account ~declared client with
+    | Ok New_home -> true, Add_account
+    | Ok (Declared_home _ | Host_store) -> true, Sign_in
+    | Error Inherited_home -> true, Unavailable
+    | Error Unsupported_connection -> false, Unavailable
 ;;
 
 let make_integration config ~id ~display_name ~protocol ~origin ~supported ~verification_supported
-    ~api_key_writable ~http_catalog_models_available ?enabled ?credentials ?choice ?command detail =
+    ~api_key_writable ~http_catalog_models_available ?declared ?choice ?command detail =
+  let official_login, host_login = login_options ~declared choice in
   let configured = configured_runtime_ids config id in
   let setup_support =
     if not supported then Unsupported
@@ -90,15 +104,15 @@ let make_integration config ~id ~display_name ~protocol ~origin ~supported ~veri
   ; protocol
   ; choice
   ; command
-  ; official_login = official_login ~credentials choice
+  ; official_login
+  ; host_login
   ; origin
   ; configured_runtime_ids = configured
   ; setup_support
   ; verification_supported
-  ; enabled
-  ; credential_kind = (match origin with
-      | Runtime_config -> Some (credential_kind_of credentials)
-      | Agent_core_catalog | Masc_integration -> None)
+  ; enabled = Option.map (fun (p : Runtime_schema.provider) -> p.enabled) declared
+  ; credential_kind = Option.map (fun (p : Runtime_schema.provider) ->
+        credential_kind_of p.credentials) declared
   ; api_key_writable
   ; http_catalog_models_available
   ; detail
@@ -242,8 +256,7 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
         ~verification_supported:true
         ~api_key_writable:(Runtime_setup_credentials.accepts_api_key provider)
         ~http_catalog_models_available
-        ~enabled:provider.enabled
-        ?credentials:provider.credentials
+        ~declared:provider
         ?choice ?command (fields @ credential @ account_fields ~include_credential_references provider.account_home @ http_fields provider)) config.providers
   in
   let occupied = Hashtbl.create (List.length configured + List.length catalog) in
@@ -408,6 +421,7 @@ let to_json ?(include_credential_references=false) (config : Runtime_schema.conf
                | None, None, None -> None in
              let credential = credential_fields ~include_credential_references provider.credentials in
              let choice = Runtime_setup_spec.choice_of_provider provider in
+             let official_login, _ = login_options ~declared:(Some provider) choice in
              Some
                (`Assoc
                    ([ "id", `String (Runtime_schema.binding_key binding)
@@ -415,7 +429,7 @@ let to_json ?(include_credential_references=false) (config : Runtime_schema.conf
                     ; "display_name", `String provider.display_name
                     ; "protocol", `String provider.protocol
                     ; setup_choice choice
-                    ; "official_login", `Bool (official_login ~credentials:provider.credentials choice)
+                    ; "official_login", `Bool official_login
                     ; "model", `String model.api_name
                     ; ( "max_context"
                       , match declared_context with

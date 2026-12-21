@@ -29,6 +29,12 @@ type setup_credential_kind = [
   | NONE <json name="NONE">
 ] <ocaml repr="classic">
 
+type setup_host_login = [
+  | ADD_ACCOUNT <json name="ADD_ACCOUNT">
+  | SIGN_IN <json name="SIGN_IN">
+  | UNAVAILABLE <json name="UNAVAILABLE">
+] <ocaml repr="classic">
+
 type setup_integration = {
   id : string;
   display_name <json name="displayName"> : string;
@@ -37,6 +43,7 @@ type setup_integration = {
   setup_support <json name="setupSupport"> : setup_support;
   enabled : bool nullable;
   credential_kind <json name="credentialKind"> : setup_credential_kind nullable;
+  host_login <json name="hostLogin"> : setup_host_login;
   configured_runtime_ids <json name="configuredRuntimeIds"> : string list;
 }
 

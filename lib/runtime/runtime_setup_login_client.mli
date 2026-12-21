@@ -45,6 +45,16 @@ type account =
       (** An ACP client: the one sign-in the host OS keyring or CLI store
           keeps. *)
 
+val of_choice : Runtime_setup_spec.choice -> client option
+(** The supported sign-in adapter for a setup choice. *)
+
+type operator_refusal = Inherited_home | Unsupported_connection
+
+val operator_account :
+  declared:Runtime_schema.provider option -> client -> (account, operator_refusal) result
+(** Decide where an operator login may write. The setup inventory projects
+    this decision without exposing the selected account's directory. *)
+
 val prepare : account_request:Runtime_account_access.request -> browser:browser ->
   runtime_root:string -> account_id:string -> client:client ->
   account:account -> (t, string) result

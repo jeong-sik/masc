@@ -13556,6 +13556,16 @@ let setup_credential_kind_typ =
            [ Credential_env; Credential_file; Credential_inline;
              Credential_none ])
 
+let setup_host_login_typ =
+  let name = function
+    | Runtime_wizard_inventory.Add_account -> "ADD_ACCOUNT"
+    | Sign_in -> "SIGN_IN"
+    | Unavailable -> "UNAVAILABLE"
+  in
+  Schema.enum "SetupHostLogin"
+    ~values:(List.map (fun v -> Schema.enum_value (name v) ~value:v)
+      Runtime_wizard_inventory.all_of_host_login)
+
 let setup_integration_typ =
   Schema.obj "SetupIntegration"
     ~fields:
@@ -13593,6 +13603,11 @@ let setup_integration_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) ->
             r.credential_kind)
+      ; Schema.field "hostLogin"
+          ~doc:"The sign-in action available to a host operator on this integration."
+          ~typ:(Schema.non_null setup_host_login_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) -> r.host_login)
       ; Schema.field "configuredRuntimeIds"
           ~typ:
             (Schema.non_null (Schema.list (Schema.non_null Schema.string)))

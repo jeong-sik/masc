@@ -1,3 +1,4 @@
+import type { SetupHostLogin } from '../../__generated__/SetupInventoryReadQuery.graphql'
 import { classifyHttpError } from '../../core/transport'
 import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
@@ -367,6 +368,7 @@ export interface SetupIntegration {
   readonly display_name: string
   readonly protocol?: string | null
   readonly origin: SetupIntegrationOrigin
+  readonly host_login: SetupHostLogin
   readonly setup_support: string
   readonly enabled?: boolean
   readonly credential_kind?: string | null

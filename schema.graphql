@@ -7927,6 +7927,12 @@ enum SetupCredentialKind {
   NONE
 }
 
+enum SetupHostLogin {
+  ADD_ACCOUNT
+  SIGN_IN
+  UNAVAILABLE
+}
+
 type SetupIntegration {
   id: String!
   displayName: String!
@@ -7935,6 +7941,7 @@ type SetupIntegration {
   setupSupport: SetupSupport!
   enabled: Boolean
   credentialKind: SetupCredentialKind
+  hostLogin: SetupHostLogin!
   configuredRuntimeIds: [String!]!
   apiKeyWritable: Boolean!
   httpCatalogModelsAvailable: Boolean!

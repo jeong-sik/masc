@@ -589,19 +589,10 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
         let delivery = Keeper_chat_reply_draft.delivery draft in
         let trail = Keeper_chat_tool_trail.fenced !tool_trail in
         let settle_payload = settle_payload ~answer:delivery.answer_turn in
-        let deliver text =
-          match deliver ~message ~nonce ~selected:delivery.selected_response ~text ~trail with
-          | result -> result
-          | exception (Eio.Cancel.Cancelled _ as exn) ->
-            let backtrace = Printexc.get_raw_backtrace () in
-            Eio.Cancel.protect (fun () ->
-              (match delivery.media with
-               | Connector_laws.Omit_media -> ()
-               | Include_media -> ignore (settle_payload ~media_only:false `Withhold));
-              finish_receipt ~answer:delivery.answer_turn);
-            Printexc.raise_with_backtrace exn backtrace
+        let deliver text () =
+          deliver ~message ~nonce ~selected:delivery.selected_response ~text ~trail
         in
-        let text_result, reply_text, media_only =
+        let terminal_step, reply_text, media_only =
           match delivery.projection with
           | Some (Keeper_chat_blocks.Connector_text text) ->
             let content = match delivery.media with
@@ -614,11 +605,23 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
           | Some Keeper_chat_blocks.Connector_no_visible_reply | None ->
             (* Cleanup is operator evidence only. Never reissue a lost
                preview just to delete it after the nonce may have expired. *)
-            let cleanup = match message with
+            let cleanup () = match message with
               | Created { id; _ } -> finally_write (fun () -> delete_message ~message_id:id)
               | Not_requested | Preview_refused | Unanswered _ -> Ok ()
             in
             cleanup, None, true
+        in
+        let text_result =
+          match terminal_step () with
+          | result -> result
+          | exception (Eio.Cancel.Cancelled _ as exn) ->
+            let backtrace = Printexc.get_raw_backtrace () in
+            Eio.Cancel.protect (fun () ->
+              (match delivery.media with
+               | Connector_laws.Omit_media -> ()
+               | Include_media -> ignore (settle_payload ~media_only `Withhold));
+              finish_receipt ~answer:delivery.answer_turn);
+            Printexc.raise_with_backtrace exn backtrace
         in
         let rich_delivery =
           match delivery.media with

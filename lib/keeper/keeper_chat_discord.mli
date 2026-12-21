@@ -97,10 +97,10 @@ val adapter_loop :
     again past the window would create a message only to delete it.
 
     [on_upload] receives one result per file group before [on_visible_reply],
-    after any rate-limit wait. If the selected answer's text fails or is
-    cancelled, its unsent groups are reported as [Unshared] without starting
-    a multipart request. The callback only collects observations and must
-    not suspend.
+    after any rate-limit wait. If the selected answer's text fails or a
+    cancellation interrupts the text or draft cleanup, unsent groups are
+    reported as [Unshared] without starting a multipart request. The callback
+    only collects observations and must not suspend.
     [on_visible_reply] records the visible result of an answer, status,
     rich message or terminal error notice. [Nothing_visible] means every
     required part was refused before it could be sent. An uncertain or partial

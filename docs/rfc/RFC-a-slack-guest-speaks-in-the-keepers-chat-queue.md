@@ -40,6 +40,7 @@ related: ["a-keeper-answers-its-slack-guests", "a-keeper-uses-slack-to-the-full"
   - 첫 규칙은 RFC `a-turn-that-read-others-text-asks-before-acting-outward` 의 패치 `[[outside_text]]` 줄이다. 손님 글이 든 세션이 밖으로 나가는 일 전에 묻는다. 그 줄은 아직 main 에 없다.
   - 손님 턴에 줄 masc 도구를 거르는 규칙은 다음 RFC 로 Patchbay 에 둔다(§4).
 - 손님을 등록할 때 Slack 이름을 읽어 이미 있는 Slack 이름 기록에 적는다. 대시보드 손님 목록이 이름을 보인다.
+- 손님에 대한 기억은 그 손님 몫이다. Discord 에만 있던 사람별 기억(개인 기억)을 Slack 에 연다. 손님 말은 일반 기억의 근거가 되지 않고 그 손님의 개인 기억으로만 남는다(§3.9).
 - 👀⏳✅❌ 는 채팅 operation 의 반응 표시(RFC `a-keeper-uses-slack-to-the-full` E1)가 그대로 단다.
 - 지우는 것: 손님 받은편지함, 손님 대화, 손님 walk, runner, 손님 프롬프트, `[slack_guests]` 설정, 패치베이 손님 잭.
 - 막는 장치는 기본으로 두지 않는다(헌장 `<gates>`). 손님 턴은 주인 턴과 같은 도구를 쓴다. 이 값은 §3.8 에 적는다.
@@ -269,7 +270,7 @@ type person =
 옛 RFC §2.5 가 손님을 턴 밖에 둔 까닭이 그대로 값이 된다. 사용자 결정(12-21)으로 받아들인다.
 
 - 손님 턴은 Keeper 의 대화를 이어받는다. 손님은 주인이 Keeper 와 나눈 일을 물을 수 있고, Keeper 가 말할지는 안내문이 정한다.
-- 손님 말은 Keeper 대화에 남고 Librarian 이 읽는다. 손님 말이 기억이 될 수 있다.
+- 손님 말은 Keeper 대화에 남고 Librarian 이 읽는다. 손님 말에서 나온 사실은 그 손님의 개인 기억이 된다(§3.9). 손님이 알려 준 팀 지식도 Keeper 의 일반 기억이 되지 않는다. 주인이 같은 말을 하면 일반 기억이 된다.
 - 손님 턴은 Keeper 의 도구를 다 쓴다. 손님 walk 는 도구가 없었다.
   - 운영 Keeper 는 masc 도구와 선언한 내장 도구 등급을 쓴다. `Native_full`(Yolo) Keeper 의 내장 도구는 승인 게이트를 거치지 않는다(`runtime_claude_code.mli:62-66`). 그런 Keeper 의 손님은 호스트에서 내장 도구로 일을 시킬 수 있다.
   - 채널 허락은 그 채널에 글을 쓰는 사람 모두를 손님으로 만든다. 사람 허락보다 넓다.
@@ -283,6 +284,29 @@ type person =
 - 옛 사용자 결정 넷이 바뀐다. 손님 도구는 패치가 정한다(12-15), 개인 Keeper 손님은 대화만 한다(12-17), 손님 대화는 스레드마다 따로 저장한다(12-14), 손님 기억은 기본으로 꺼져 있다(12-14).
 - 계정 자리: 손님 턴은 Keeper 의 턴이라 주인 턴과 같은 큐를 쓴다. 손님 말이 많으면 주인 말이 그만큼 기다린다.
 - 되돌리기: `kind="guest"` 줄이 한 번 저장되면 옛 바이너리는 그 줄을 읽지 못한다(`keeper_input_speaker.ml:202`). 그 Keeper 의 턴 목록 읽기가 멈춘다(`keeper_canonical_turn_store.ml:563-570`). L2a 배포 뒤 앞 버전으로 되돌리려면 그 줄을 가진 Keeper 의 대화를 새로 시작해야 한다.
+
+### 3.9 손님에 대한 기억은 그 손님 몫이다
+
+지금 사람별 기억(개인 기억)은 Discord 에만 있다. Slack 은 주인 말도 사람별 기억이 없다.
+- 계정 타입이 `Discord_user` 하나다(`lib/keeper/connector_account_ref.ml:1`).
+- attention 줄의 계정 증명이 문자열 하나다(`discord_original_message_v1`, `keeper_external_attention.ml:175`). 기억 범위를 만드는 곳은 Discord 메시지 id 만 받는다(:215-219).
+- 기억 범위 `Connector_memory_scope` 는 Discord 갈래뿐이다(`connector_memory_scope.mli`). 회상(`route_scope`, `select_direct_operation`, `keeper_connector_memory_recall.ml:9-15`, :109-134)도 Slack 이면 `None` 이다.
+- 손님 말이 Keeper 대화에 들어오면, Librarian 은 손님 말에서 나온 사실을 일반 기억으로만 적을 수 있다. 일반 기억은 모든 턴에서 회상된다. 손님에 대한 사실이 주인 턴과 다른 손님 턴에 나오고, 손님이 한 주장이 Keeper 의 믿음이 된다. 기억(durable truth)이 틀리게 쌓인다.
+
+Discord 모델을 그대로 Slack 에 연다.
+- 계정: `Connector_account_ref` 에 `Slack_user { team_id; user_id }`(JSON `kind="slack_user"`, `version=1`)를 더한다. 팀은 쓴 사람의 팀(`sender_team_id`)이다. Discord 전용 함수(`discord_user_id`, GraphQL `graphql_logs_and_keeper_memory.ml:1488`, :2664, 대시보드 `server_dashboard_http_keeper_memory_personal.ml:46`)는 계정 종류 `match` 로 바꾼다.
+- 계정 증명: 문자열 비교를 닫힌 합 `Discord_original_message | Slack_original_message` 로 바꾼다. 계정 종류와 증명 종류가 다르면 읽을 때 거절한다. Discord 기록 문자열은 지금 값 그대로라 옛 줄이 읽힌다.
+- Slack 게이트웨이는 `admit ()` 이 적는 attention 줄에 `Account_of_original_message (Slack_user …)` 를 적는다. 게이트가 쓴 사람을 판정한 뒤라 증명이 된다. 주변 메시지 줄은 지금처럼 계정 없이 적는다(`server_slack_in_process_gateway.ml:449-455`).
+- 기억 범위: `Connector_memory_scope` 에 `Slack { account; team_id; channel_id }` 를 더한다. 자리는 게이트웨이 팀과 채널이고, DM 은 DM 채널이다.
+  - 스레드는 자리에 넣지 않는다. Slack 은 맨 위 글마다 스레드가 생긴다. 스레드를 자리로 하면 같은 채널의 다음 대화에서 회상되지 않는다. Discord 스레드는 채널 id 가 따로 있어 지금처럼 그 채널이 자리다.
+- 회상: `route_scope` 와 `select_direct_operation` 이 Slack continuation 을 받는다. Slack attention 키(`slack_attention_key`, `server_slack_in_process_gateway.ml:280`)를 `Keeper_external_attention` 으로 옮겨 두 곳이 같이 쓴다.
+- 쓰기: Librarian 은 지금처럼 `Remember_personal` 로 적는다(`librarian_plan.ml:325-342`).
+- 손님 말은 일반 기억의 근거가 되지 않는다.
+  - 지금 규칙: 한 답에서 개인 기억에 쓴 근거는 같은 답의 일반 기억 쓰기에 쓰지 못한다(`Source_reserved_for_personal_memory`, `librarian_plan.ml:487-514`, Rocq `Librarian_question_laws.Personal`).
+  - 바꾸는 것: 말한 사람이 `kind="guest"` 인 대화 단위는 처음부터 이 예약에 넣는다. 그러면 손님 말을 근거로 한 `Add`·`Merge`·`Revise` 는 거절되고, 손님에 대한 사실은 `Remember_personal` 로만 남는다.
+  - L5 전에 확인: `Personal` 정리가 예약 집합이 그 답의 개인 쓰기에서만 나온다고 가정하는지 본다. 가정하면 정리를 「예약된 근거는 일반 쓰기를 받치지 못한다」로 넓힌다.
+- 보이기: 대시보드·GraphQL 의 계정별 개인 기억 화면이 Slack 계정을 보인다. 이름은 Slack 이름 기록(§3.5)에서 읽는다.
+- 주인 Slack 말도 사람별 기억이 생긴다. 주인 말은 예약하지 않으니 일반 기억도 지금처럼 쓴다.
 
 ## 4. 하지 않는 것
 
@@ -309,6 +333,7 @@ native stack 하나로 간다. 맨 위 PR 로 한 번에 병합한다.
 | L2b | 손님 길 지우기(§3.7, 패치베이 잭 제외)와 옛 RFC·안내서·주석 고치기 | `type-check` 통과, 지운 모듈을 부르는 곳 0 |
 | L3 | 패치베이 손님 잭 지우기: Rocq 정리, 추출, GraphQL, 대시보드 | `rocq-proofs`·`dashboard` 검사 통과 |
 | L4 | 등록할 때 이름 적기와 대시보드 목록(§3.5) | 시험 7, 대시보드 스크린샷 |
+| L5 | Slack 사람별 기억과 손님 근거 예약(§3.9) | 시험 15~17, `rocq-proofs` |
 
 L2a 와 L2b 는 같은 스택에서 같이 병합한다. L2a 만 들어가면 손님 길이 닿지 않는 코드로 남는다.
 
@@ -329,6 +354,9 @@ L2a 와 L2b 는 같은 스택에서 같이 병합한다. L2a 만 들어가면 �
 12. 같은 손님의 말 둘은 한 턴으로 묶이고 둘 다 `guest` 다. 주인 말과 손님 말은 한 턴으로 묶이지 않는다.
 13. 개인 Keeper 에 masc 사람 없이 온 Slack 밖 채널(Discord 등) 턴은 지금처럼 거절된다. 운영 Keeper 에서 계정 영역을 읽지 못하면 Slack 턴이 거절된다.
 14. 손님 턴에서 입력 표시, 바깥 글 글쓴이(`slack_writer`), 직접 입력 출처 JSON, 저장되는 말한 사람이 모두 `guest` 이다. 요약의 「지금 하던 일」이 손님 요청을 사람 요청으로 센다.
+15. 손님이 DM 에서 자기 이야기를 하면 Librarian 이 그 손님 계정·DM 채널 범위의 개인 기억으로 적고, 같은 손님의 다음 DM 턴에서 회상된다. 주인 턴과 다른 손님 턴에서는 회상되지 않는다.
+16. 손님 말만, 또는 손님 말과 주인 말을 같이 근거로 든 일반 기억 쓰기는 `Source_reserved_for_personal_memory` 로 거절된다. 주인 말만 근거인 일반 기억은 지금처럼 적힌다.
+17. 옛 Discord 개인 기억 줄과 attention 줄이 그대로 읽힌다. 계정 종류와 증명 종류가 다른 줄은 거절된다.
 
 운영 실측(배포 뒤, PR 본문에 남긴다):
 - 손님 DM 에서 「안녕」: Keeper 가 손님 이름으로 답하고 👀⏳✅ 가 달린다.

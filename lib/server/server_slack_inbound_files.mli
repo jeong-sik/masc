@@ -6,10 +6,10 @@
     app's bot token, stores them, and hands them on the way a dashboard
     upload arrives: images as images, documents and text as documents,
     sounds as audio, and videos as a stored reference. For a HEIC or HEIF
-    picture it reads Slack's preview image, asked for with [files.info]. It
-    asks [files.info] first about a file the event gave no URL for, as a
-    Slack Connect event does, unless the event's type already says the turn
-    will not read it. A file it does not read gets one line saying why. *)
+    picture it reads Slack's preview image. New operations keep file IDs and
+    metadata from the first admission. The turn asks [files.info] for the
+    current private URL or preview of each file it can read. A file it does
+    not read gets one line saying why. *)
 
 type failure =
   | Not_a_slack_turn  (** The operation's continuation is not Slack. *)
@@ -54,7 +54,7 @@ type loaded =
   }
 
 val slack_file_of_object : Slack_file_object.t -> Keeper_chat_operation_payload.slack_file
-(** What an operation keeps of a Slack file object. A blank string, a
+(** Normalize a file object for metadata capture or download. A blank string, a
     negative size and an absent field are [None]. *)
 
 val load

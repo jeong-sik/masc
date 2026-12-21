@@ -1675,6 +1675,37 @@ let test_withheld_uploads_after_text_failure () =
   run ~failure:`In_flight ~expected:Possibly_visible
 ;;
 
+let test_cancelled_draft_cleanup_reports_unsent_media () =
+  let module U = Masc.Connector_upload in
+  with_saved_media @@ fun ~base_path ~store:_ ~save ->
+  let file = save Model_generated "report.txt" "text/plain" "report" in
+  let run media expected =
+    let observations = ref [] in
+    let note event = observations := event :: !observations in
+    let preview = "working " in
+    (match run_adapter ~destination:{ base_path; keeper_name = "atlas" }
+       ~post_message:(fun ~nonce:_ ~content -> note (`Preview content); Ok "draft")
+       ~delete_message:(fun ~message_id ->
+         note (`Delete message_id);
+         raise (Eio.Cancel.Cancelled Exit))
+       ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no final edit")
+       ~send_message:(fun ~content:_ -> fail "preview cannot be the answer")
+       ~prepare_files:(fun ~reply_to_message_id:_ ~files:_ -> fail "withheld multipart request")
+       ~on_upload:(fun (group : U.t) ->
+         note (`Upload (group.provider, group.required, group.count, group.status)))
+       ~on_visible_reply:(fun ~answer result -> note (`Reply (answer, result)))
+       ([reply_started; reply_text preview] @ media @ [media_only_reply; reply_finished]) with
+     | exception Eio.Cancel.Cancelled Exit -> ()
+     | _ -> fail "draft cleanup cancellation did not propagate");
+    check bool "the preview contributes no evidence for the selected reply" true
+      (List.rev !observations = [`Preview preview; `Delete "draft"] @ expected)
+  in
+  run [media_event file]
+    [`Upload (U.Discord, true, 1, Connector_laws.Unshared);
+     `Reply (None, Error Connector_laws.Nothing_visible)];
+  run [] []
+;;
+
 let check_receipt ~expected ~answer ?now ?(post = fun ~nonce:_ ~content:_ -> fail "unexpected preview")
     ?(patch = fun ~message_id:_ ~content:_ -> fail "unexpected edit")
     ?(delete = fun ~message_id:_ -> fail "unexpected delete")
@@ -2425,6 +2456,8 @@ let () =
         ; test_case "tables reserve all figure text" `Quick test_combined_figure_lengths
         ; test_case "upload interruption preserves confirmed groups" `Quick test_discord_upload_interruption
         ; test_case "text failure reports withheld uploads" `Quick test_withheld_uploads_after_text_failure
+        ; test_case "cancelled draft cleanup reports unsent media" `Quick
+            test_cancelled_draft_cleanup_reports_unsent_media
         ; test_case "automatic uploads reuse requests and recheck ownership" `Quick test_upload_groups
         ; test_case "automatic uploads respect encoded bytes" `Quick test_group_upload_bytes
         ; test_case "a refused upload preserves its neighbors" `Quick test_refused_middle_upload

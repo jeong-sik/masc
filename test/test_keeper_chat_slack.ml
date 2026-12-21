@@ -2296,7 +2296,8 @@ let test_local_media_uploads_and_fallback () =
        in
        Fs_compat.mkdir_p audio_dir;
        let audio_bytes = "ID3\x03\x00\x00\x00\x00\x00\x00test-mp3" in
-       Fs_compat.save_file (Filename.concat audio_dir "voice_tok.mp3") audio_bytes;
+       let voice_token = Voice_bridge_core.fresh_audio_token () in
+       Fs_compat.save_file (Filename.concat audio_dir (voice_token ^ ".mp3")) audio_bytes;
        let run_with ?base_url ~upload_file events =
          let sent_blocks = ref [] in
          let outcomes = ref [] in
@@ -2345,7 +2346,7 @@ let test_local_media_uploads_and_fallback () =
                ; caption = None
                }
            ; Masc.Keeper_chat_events.Audio_block
-               { token = "voice_tok"
+               { token = voice_token
                ; mime = "audio/mpeg"
                ; message_text = "Spoken reply"
                ; duration_sec = Some 1.2
@@ -2358,7 +2359,7 @@ let test_local_media_uploads_and_fallback () =
        check (list (triple string string int))
          "local image deduped once and local audio uploaded"
          [ ("chart.png", "image/png", String.length tiny_png)
-         ; ("voice_tok.mp3", "audio/mpeg", String.length audio_bytes)
+         ; ("voice.mp3", "audio/mpeg", String.length audio_bytes)
          ]
          (List.rev !uploads);
        check bool "no fallback image URL block emitted when upload succeeded" false
@@ -2374,7 +2375,7 @@ let test_local_media_uploads_and_fallback () =
            ; Masc.Keeper_chat_events.Image_block
                { url = local_url; caption = Some "Chart" }
            ; Masc.Keeper_chat_events.Audio_block
-               { token = "voice_tok"
+               { token = voice_token
                ; mime = "audio/mpeg"
                ; message_text = "Spoken reply"
                ; duration_sec = None
@@ -2403,8 +2404,8 @@ let test_local_media_uploads_and_fallback () =
            ; Masc.Keeper_chat_events.Run_finished { run_id = "r2b" }
            ]
        in
-       check bool "relative fallback turn still settled text Ok" true
-         (rel_fallback_outcomes = [ Ok () ]);
+       check bool "successful text cannot hide a missing upload without a fallback" true
+         (rel_fallback_outcomes = [ Error (Slack_rest_client.refusal_of_code "missing_scope") ]);
        check bool "relative image_url is never emitted as a Block Kit image" false
          (List.exists (fun b -> contains (json_string b) "\"type\":\"image\"")
             rel_fallback_blocks);

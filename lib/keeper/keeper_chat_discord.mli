@@ -29,6 +29,8 @@ val adapter_loop :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   token:string ->
   channel_id:string ->
+  base_path:string ->
+  keeper_name:string ->
   ?reply_to_message_id:string ->
   events:Keeper_chat_events.t ->
   ?base_url:string ->
@@ -69,10 +71,11 @@ val adapter_loop :
     - [Event_error]: the draft becomes the error notice, or one is posted.
     - The bus closing before [Run_finished] or [Event_error]: the draft is
       deleted, and the settlement is an error naming the missing terminal.
-    - [Link_block], [Image_block], [Audio_block]: once a draft may exist,
-      hold these posts in arrival order until [Run_finished] settles the
-      draft. A slow create-message route cannot strand the preview. A
-      provider pause already received still applies to every write.
+    - [Link_block], [Image_block], [Audio_block], [Attachment_emitted] and
+      generated media are collected per attempt. Only the selected attempt
+      can emit them at [Run_finished]. Model-generated files and voice
+      clips use a multipart upload. The turn reports any failed part,
+      including on an unthreaded channel.
 
     [base_url] is used to build public voice-audio URLs; when omitted the
     configured {!Env_config_core.masc_http_base_url} is used.
@@ -141,6 +144,10 @@ module For_testing : sig
     delete_message:(message_id:string -> (unit, error) result) ->
     send_message:(reply_to_message_id:string option -> content:string -> (unit, error) result) ->
     send_embed:(reply_to_message_id:string option -> Discord_rest_client.embed -> (unit, error) result) ->
+    ?destination:Keeper_chat_discord_media.destination ->
+    ?send_files:(reply_to_message_id:string option ->
+       files:(Discord_rest_client.upload * Discord_rest_client.upload list) ->
+       (unit, error) result) ->
     ?show_activity:(unit -> (unit, error) result) ->
     ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
     ?base_url:string ->

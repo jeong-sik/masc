@@ -854,10 +854,10 @@ let run_split ?timeout_sec ?env ?cwd ?stdin_content
        | Ok (_, stdout, stderr) ->
          notify_buffered on_stdout_chunk (stdout_preview stdout);
          notify_buffered on_stderr_chunk stderr
-       | Error refusal ->
-         Option.iter (fun callback ->
-           Eio_process_capture.invoke_output_chunk_callback callback
-             (refusal_output ~label refusal)) on_stderr_chunk);
+       | Error _ ->
+         (* No child wrote stderr. The boundary projecting the refusal
+            chooses the one diagnostic returned and streamed to its caller. *)
+         ());
       outcome
   in
   match runtime, argv with
@@ -911,15 +911,19 @@ let with_status (completion, stdout, stderr) =
   status_of_completion completion, stdout, stderr
 ;;
 
-let observed_tuple argv = function
+let observed_tuple ?on_stderr_chunk argv = function
   | Ok outcome -> outcome
   | Error ((_, exn) as refusal) ->
     let label = String.concat " " (List.map Filename.quote argv) in
     log_argv_error ~label exn;
-    Runner_failed, Untruncated_stdout "", refusal_output ~label refusal
+    let stderr = refusal_output ~label refusal in
+    notify_buffered on_stderr_chunk stderr;
+    Runner_failed, Untruncated_stdout "", stderr
 ;;
 
-let split_tuple argv result = observed_tuple argv result |> with_status
+let split_tuple ?on_stderr_chunk argv result =
+  observed_tuple ?on_stderr_chunk argv result |> with_status
+;;
 
 let split_preview (status, stdout, stderr) = status, stdout_preview stdout, stderr
 
@@ -947,14 +951,14 @@ let run_argv_with_stdin_and_status_split ?timeout_sec ?env ?cwd ?fallback_policy
     ?output_capture ?on_stdout_chunk ?on_stderr_chunk ~stdin_content argv =
   run_split ?timeout_sec ?env ?cwd ~stdin_content ?fallback_policy
     ?output_capture ?on_stdout_chunk ?on_stderr_chunk argv
-  |> split_tuple argv |> split_preview
+  |> split_tuple ?on_stderr_chunk argv |> split_preview
 ;;
 
 let run_argv_with_status_split_streaming ?timeout_sec ?env ?cwd ?fallback_policy
     ?output_capture ~on_stdout_chunk ~on_stderr_chunk argv =
   run_split ?timeout_sec ?env ?cwd ?fallback_policy ?output_capture
     ~on_stdout_chunk ~on_stderr_chunk argv
-  |> split_tuple argv |> split_preview
+  |> split_tuple ~on_stderr_chunk argv |> split_preview
 ;;
 
 let run_argv_with_stdin_held_open_and_status_split

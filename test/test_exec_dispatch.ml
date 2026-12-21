@@ -30,6 +30,33 @@ let () =
     ];
   Unix.putenv "MASC_TEST_P7_VAR" ""
 
+(* A failed launch has no child stream. Unix fallback and the Eio
+   runner must give the caller the very diagnostic the callback saw. *)
+let test_refusal_diagnostic () =
+  let open Masc_exec in
+  let path = Filename.temp_file "missing-executable" ".bin" in
+  Unix.unlink path;
+  let bin = Exec_program.of_string path |> Result.get_ok in
+  let simple : Shell_ir.simple =
+    { bin; args = []; env = []; cwd = None; redirects = []; sandbox = Sandbox_target.host () }
+  in
+  let chunks = Buffer.create 64 in
+  let on_output_chunk = function
+    | `Stdout _ -> assert false
+    | `Stderr text -> Buffer.add_string chunks text
+  in
+  let result = Exec_dispatch.dispatch_observed ~on_output_chunk (Shell_ir.Simple simple) in
+  (match result.status with
+   | Exec_dispatch.Spawn_refused _ -> ()
+   | _ -> failwith "failed launch lost its refusal");
+  assert (result.stderr <> "" && Buffer.contents chunks = result.stderr)
+;;
+
+let () =
+  test_refusal_diagnostic ();
+  with_eio test_refusal_diagnostic
+;;
+
 (* --- dispatch_simple with real process --- *)
 
 let () =
@@ -235,11 +262,11 @@ let () =
   assert (List.mem (`Stdout "out") !chunks);
   assert (List.mem (`Stderr "err") !chunks)
 
-(* --- decomposed pipeline: streamed final-stage timeout must not re-emit ---
+(* --- decomposed pipeline: streamed final-stage failure must not re-emit ---
 
    Regression for the dangling-else in the decomposed-chain timeout branch:
    the [else] bound to [if not is_final] instead of [if stage_streamed], so a
-   streamed final stage that timed out (exit 124) re-emitted its already
+   streamed final stage that exited 124 re-emitted its already
    streamed stdout through [emit_pipeline_stage_result ~emit_stdout:true].
    Stage 1 carries a redirect to force the decomposed path. *)
 
@@ -260,7 +287,7 @@ let () =
         sandbox = host_sandbox;
       }
   in
-  let timeout_stage =
+  let exit_stage =
     Simple
       {
         bin = sh_bin;
@@ -279,9 +306,9 @@ let () =
   let result =
     Masc_exec.Exec_dispatch.dispatch_pipeline
       ~on_output_chunk:(fun chunk -> chunks := chunk :: !chunks)
-      [ upstream_stage; timeout_stage ]
+      [ upstream_stage; exit_stage ]
   in
-  assert (result.status = Process_eio.timed_out_status);
+  assert (result.status = Unix.WEXITED 124);
   assert (result.stdout = "visible");
   let streamed_stdout =
     List.rev !chunks
@@ -1190,3 +1217,47 @@ let () =
 
 let () =
   Printf.printf "p7_exec_dispatch: all tests passed.\n"
+
+(* An exit number can be a child's own answer even if another component
+   projects a deadline to the same number. Force both execution strategies. *)
+let () =
+  with_eio @@ fun () ->
+  let open Masc_exec.Shell_ir in
+  let module Dispatch = Masc_exec.Exec_dispatch in
+  let stage ?(redirects = []) command =
+    Simple
+      { bin = Masc_exec.Exec_program.of_string "sh" |> Result.get_ok
+      ; args = [ Lit ("-c", default_meta); Lit (command, default_meta) ]
+      ; env = []
+      ; cwd = None
+      ; redirects
+      ; sandbox = Masc_exec.Sandbox_target.host ()
+      }
+  in
+  let merge = Masc_exec.Redirect_scope.Fd_to_fd { src = 2; dst = 1 } in
+  List.iter
+    (fun redirects ->
+       List.iter
+         (fun code ->
+            let first = stage ~redirects (Printf.sprintf "printf before; exit %d" code) in
+            let second = stage "cat; printf after" in
+            let call stages =
+              Dispatch.dispatch_observed ~timeout_sec:10. (Pipeline stages)
+            in
+            let answer = call [first; second] in
+            assert (answer.stdout = "beforeafter");
+            assert (answer.status = Dispatch.Host_process (Process_eio.Child_status (Unix.WEXITED code)));
+            assert (not (Dispatch.timed_out answer.status));
+            let last = call [first; stage "cat; exit 9"] in
+            assert (last.stdout = "before");
+            assert (Dispatch.process_status last.status = Unix.WEXITED 9))
+         [7; 124; 127])
+    [ []; [merge] ];
+  let expired =
+    Dispatch.dispatch_observed ~timeout_sec:1. ~started:(Dispatch.monotonic_now () -. 2.)
+      (stage "printf must-not-run")
+  in
+  assert (expired.status = Dispatch.Budget_exhausted);
+  assert (Dispatch.timed_out expired.status);
+  assert (expired.stdout = "");
+  assert (Dispatch.process_status expired.status = Process_eio.timed_out_status)

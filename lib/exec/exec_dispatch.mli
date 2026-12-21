@@ -1,5 +1,5 @@
-type dispatch_result = {
-  status : Unix.process_status;
+type 'status execution = {
+  status : 'status;
   stdout : string;
   stderr : string;
   output_files : Process_output_capture.files option;
@@ -7,6 +7,27 @@ type dispatch_result = {
 (** File sources survive only when they describe the returned streams.
     A dispatch that combines or redirects streams without producing matching
     files returns [None], never a file belonging to only one input stream. *)
+
+type completion =
+  | Host_process of Process_eio.completion
+  | Spawn_refused of Process_eio.spawn_refusal
+  | Target_status of Unix.process_status
+  | Transport_failure of Sandbox_target.transport_failure
+  | Budget_exhausted
+  | Dispatch_failure of int
+
+type dispatch_result = Unix.process_status execution
+type observed_result = completion execution
+
+val process_status : completion -> Unix.process_status
+(** Status projection for callers that consume the Unix convention. *)
+
+val timed_out : completion -> bool
+(** True only for a deadline observed by this dispatcher, the host runner
+    or the target transport. A numeric status alone has no such meaning. *)
+
+val with_process_status : observed_result -> dispatch_result
+(** Project only the status. All output and file references are retained. *)
 
 val resolve_arg : Shell_ir.arg -> string
 (** Resolve literal pieces without reading the server environment.
@@ -50,6 +71,19 @@ val dispatch_simple :
     element, with no word splitting or glob. The child reads the same
     [stdin_content] as the parent, and its stderr is streamed through
     [?on_output_chunk] before the parent's own. *)
+
+val dispatch_observed :
+  ?base_host_env:string array ->
+  ?timeout_sec:float ->
+  ?stdin_content:string ->
+  ?on_output_chunk:([ `Stdout of string | `Stderr of string ] -> unit) ->
+  ?started:float ->
+  Shell_ir.t ->
+  observed_result
+(** Like {!dispatch}, with the cause of completion still available.
+    [Target_status] is a status reported by the injected runner.
+    [Transport_failure] retains a failure reported by the transport.
+    Pipelines retain the rightmost failing completion. *)
 
 val dispatch :
   ?base_host_env:string array ->

@@ -428,8 +428,9 @@ let test_docker_decomposed_timeout_stdout_is_streamed () =
     match argv, stdin_content with
     | [ "printf"; "slow" ], None ->
         Option.iter (fun f -> f "partial") on_stdout_chunk;
-        Masc_exec.Sandbox_target.Ran
-          { output_files = None; status = Unix.WEXITED 124; stdout = "partial"; stderr = "timeout" }
+        Masc_exec.Sandbox_target.Transport_failed
+          { failure = Payload_timed_out; reason = "deadline reached"
+          ; output_files = None; stdout = "partial"; stderr = "timeout" }
     | _ -> fail "unexpected stage after timeout"
   in
   let docker_sandbox =
@@ -447,6 +448,26 @@ let test_docker_decomposed_timeout_stdout_is_streamed () =
   assert (result.stdout = "partial");
   assert (result.stderr = "timeout");
   assert (String.concat "" (List.rev !stdout_chunks) = "partial")
+
+let test_target_status_alone_does_not_stop_a_pipeline () =
+  let runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content ~argv ~env:_ ~cwd:_ =
+    match argv, stdin_content with
+    | [ "printf"; "early" ], None ->
+      Masc_exec.Sandbox_target.Ran
+        { output_files = None; status = Unix.WEXITED 124; stdout = "partial"; stderr = "" }
+    | [ "cat" ], Some "partial" ->
+      Masc_exec.Sandbox_target.Ran
+        { output_files = None; status = Unix.WEXITED 0; stdout = "delivered"; stderr = "" }
+    | _ -> fail "unexpected dispatch after a numeric status"
+  in
+  let sandbox = Masc_exec.Sandbox_target.docker ~image:"fixture" ~runner () in
+  let open Masc_exec in
+  let result = Exec_dispatch.dispatch_observed
+    (Shell_ir.Pipeline
+       [ Simple (simple ~sandbox "printf" ["early"]); Simple (simple ~sandbox "cat" []) ])
+  in
+  assert (result.status = Exec_dispatch.Target_status (Unix.WEXITED 124));
+  assert (result.stdout = "delivered")
 
 let test_file_sources_follow_the_returned_streams () =
   (* Synthetic producer receipts test dispatch provenance. The Keeper suite
@@ -501,4 +522,5 @@ let () =
   test_docker_simple_runner_callback_exception_is_not_replayed ();
   test_docker_pipeline_runner_captured_output_is_streamed ();
   test_docker_decomposed_timeout_stdout_is_streamed ();
+  test_target_status_alone_does_not_stop_a_pipeline ();
   print_endline "exec_dispatch_docker_streaming: ok"

@@ -5,12 +5,49 @@
    Guest/SSH pipelines stream through the injected pipeline runner.
    Unsupported shapes fall back to deterministic stdout->stdin chaining. *)
 
-type dispatch_result = {
-  status : Unix.process_status;
+type 'status execution = {
+  status : 'status;
   stdout : string;
   stderr : string;
   output_files : Process_output_capture.files option;
 }
+
+type completion =
+  | Host_process of Process_eio.completion
+  | Spawn_refused of Process_eio.spawn_refusal
+  | Target_status of Unix.process_status
+  | Transport_failure of Sandbox_target.transport_failure
+  | Budget_exhausted
+  | Dispatch_failure of int
+
+type dispatch_result = Unix.process_status execution
+type observed_result = completion execution
+
+let process_status = function
+  | Host_process completion -> Process_eio.status_of_completion completion
+  | Spawn_refused _ -> Process_eio.status_of_completion Process_eio.Runner_failed
+  | Target_status status -> status
+  | Transport_failure failure -> Sandbox_target.status_of_transport_failure failure
+  | Budget_exhausted -> Process_eio.timed_out_status
+  | Dispatch_failure code -> Unix.WEXITED code
+;;
+
+let timed_out = function
+  | Host_process (Process_eio.Deadline_expired _)
+  | Transport_failure Sandbox_target.Payload_timed_out
+  | Budget_exhausted -> true
+  | Host_process (Process_eio.Child_status _ | Process_eio.Runner_failed)
+  | Transport_failure Sandbox_target.Lane_unavailable
+  | Target_status _ | Spawn_refused _ | Dispatch_failure _ -> false
+;;
+
+let with_process_status result = { result with status = process_status result.status }
+
+let channels = function
+  | None -> None, None
+  | Some chunk ->
+    Some (fun text -> chunk (`Stdout text)), Some (fun text -> chunk (`Stderr text))
+;;
 
 open Result.Syntax
 
@@ -230,7 +267,7 @@ let apply_redirect_plan plan result =
   { result with stdout; stderr; output_files }
 
 let unsupported_redirect_result message =
-  { output_files = None; status = Unix.WEXITED 1; stdout = ""; stderr = message }
+  { output_files = None; status = Dispatch_failure 1; stdout = ""; stderr = message }
 
 type output_emission =
   { stdout_emitted : bool ref
@@ -261,7 +298,7 @@ let tracked_output_callback on_output_chunk =
    child first, the children ran first — gives each exactly one
    delivery. *)
 let emit_split_stderr_captured_output on_output_chunk emitted ~child_stderr
-    (result : dispatch_result) =
+    (result : observed_result) =
   match on_output_chunk with
   | None -> result
   | Some on_chunk ->
@@ -277,7 +314,7 @@ let emit_split_stderr_captured_output on_output_chunk emitted ~child_stderr
    budget is reported as the timeout it is. *)
 let budget_exhausted_result () =
   { output_files = None
-  ; status = Process_eio.timed_out_status
+  ; status = Budget_exhausted
   ; stdout = ""
   ; stderr = "timeout budget exhausted by command substitutions"
   }
@@ -299,21 +336,13 @@ let status_is_success = function
   | Unix.WEXITED 0 -> true
   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> false
 
-let status_is_timeout status =
-  (* Process_eio decides what a timeout status is; this used to repeat its
-     number (#28651). *)
-  match Process_eio.exit_reason_of_status status with
-  | Process_eio.Timed_out -> true
-  | Process_eio.Completed _ | Process_eio.Signaled _ | Process_eio.Stopped _ ->
-    false
-
 let pipeline_status current stage_status =
-  if status_is_success stage_status then current else stage_status
+  if status_is_success (process_status stage_status) then current else stage_status
 
 (* --- arg resolution --- *)
 
 let unsupported_expansion_result () =
-  { status = Unix.WEXITED 2
+  { status = Dispatch_failure 2
   ; stdout = ""
   ; stderr = "Parameter expansion requires an execution-target environment; use literal arguments or run an explicit script inside the target."
   ; output_files = None
@@ -377,7 +406,7 @@ let process_spec_of_simple (s : Shell_ir.simple) =
   in
   (argv, env, cwd)
 
-let invalid_pipeline stderr = { output_files = None; status = Unix.WEXITED 1; stdout = ""; stderr }
+let invalid_pipeline stderr = { output_files = None; status = Dispatch_failure 1; stdout = ""; stderr }
 
 (* bash strips the trailing newlines (only) from a substitution's output;
    interior newlines survive into the single argv element. *)
@@ -630,13 +659,13 @@ let rec dispatch_simple_with_timeout ?base_host_env ?stdin_content ?on_output_ch
             with
             | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
             | exception exn ->
-              { output_files = None; status = Unix.WEXITED 1; stdout = ""; stderr = Printexc.to_string exn }
+              { output_files = None; status = Dispatch_failure 1; stdout = ""; stderr = Printexc.to_string exn }
             | Sandbox_target.Transport_failed { failure; reason = _; stdout; stderr; output_files = _ } ->
               (* The lane never delivered a command result; surface it with the
                  error already in stderr, so a boxed command is not read as a
                  clean run. A timeout keeps the timeout status. *)
               { output_files = None
-              ; status = Sandbox_target.status_of_transport_failure failure
+              ; status = Transport_failure failure
               ; stdout
               ; stderr
               }
@@ -648,7 +677,7 @@ let rec dispatch_simple_with_timeout ?base_host_env ?stdin_content ?on_output_ch
                | Error message, _ | _, Error message ->
                  unsupported_redirect_result message
                | Ok stdout, Ok stderr ->
-                 apply_redirect_plan redirect_plan { output_files = None; status; stdout; stderr }))
+                 apply_redirect_plan redirect_plan { output_files = None; status = Target_status status; stdout; stderr }))
          | Host ->
         let host_env = resolve_host_env ?base_host_env s.env in
         let stdin_from =
@@ -664,7 +693,7 @@ let rec dispatch_simple_with_timeout ?base_host_env ?stdin_content ?on_output_ch
              | None -> Process_eio.Plumbed)
         in
         (match
-           Process_eio.run_argv_with_redirects
+           Process_eio.run_argv_with_redirects_observed
              ?timeout_sec
              ?env:host_env
              ?cwd
@@ -675,10 +704,10 @@ let rec dispatch_simple_with_timeout ?base_host_env ?stdin_content ?on_output_ch
          with
          | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
          | exception exn ->
-           { output_files = None; status = Unix.WEXITED 1; stdout = ""; stderr = Printexc.to_string exn }
+           { output_files = None; status = Dispatch_failure 1; stdout = ""; stderr = Printexc.to_string exn }
          | Error message -> unsupported_redirect_result message
          | Ok (status, stdout, stderr) ->
-           apply_redirect_plan redirect_plan { output_files = None; status; stdout; stderr })))
+           apply_redirect_plan redirect_plan { output_files = None; status = Host_process status; stdout; stderr })))
     | Ok (redirect_plan, _) -> (
       let child_on_output_chunk =
         if s.redirects = [] then on_output_chunk else None
@@ -686,77 +715,37 @@ let rec dispatch_simple_with_timeout ?base_host_env ?stdin_content ?on_output_ch
       match s.sandbox with
       | Host ->
         let host_env = resolve_host_env ?base_host_env s.env in
-        let run () =
-          match stdin_content with
-          | None ->
-            (match child_on_output_chunk with
-             | None ->
-               Process_eio.run_argv_with_status_split
-                 ?timeout_sec
-                 ?env:host_env
-                 ?cwd
-                 argv
-             | Some on_chunk ->
-               Process_eio.run_argv_with_status_split_streaming
-                 ?timeout_sec
-                 ?env:host_env
-                 ?cwd
-                 ~on_stdout_chunk:(fun chunk -> on_chunk (`Stdout chunk))
-                 ~on_stderr_chunk:(fun chunk -> on_chunk (`Stderr chunk))
-                 argv)
-          | Some stdin_content ->
-            (match child_on_output_chunk with
-             | None ->
-               Process_eio.run_argv_with_stdin_and_status_split
-                 ?timeout_sec
-                 ?env:host_env
-                 ?cwd
-                 ~stdin_content
-                 argv
-             | Some on_chunk ->
-               Process_eio.run_argv_with_stdin_and_status_split
-                 ?timeout_sec
-                 ?env:host_env
-                 ?cwd
-                 ~on_stdout_chunk:(fun chunk -> on_chunk (`Stdout chunk))
-                 ~on_stderr_chunk:(fun chunk -> on_chunk (`Stderr chunk))
-                 ~stdin_content
-                 argv)
-        in
-        (match run () with
+        let on_stdout_chunk, on_stderr_chunk = channels child_on_output_chunk in
+        (match Process_eio.run_argv_observed ?timeout_sec ?env:host_env ?cwd
+                 ?stdin_content ?on_stdout_chunk ?on_stderr_chunk argv with
          | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-         | exception exn ->
-             { output_files = None; status = Unix.WEXITED 1
-             ; stdout = ""
-             ; stderr = Printexc.to_string exn
-             }
-         | status, stdout, stderr ->
-             apply_redirect_plan redirect_plan { output_files = None; status; stdout; stderr })
+         | exception exn -> unsupported_redirect_result (Printexc.to_string exn)
+         | Error refusal ->
+           apply_redirect_plan redirect_plan
+             { output_files = None; status = Spawn_refused refusal; stdout = ""
+             ; stderr = Process_eio.spawn_refusal_to_string refusal }
+         | Ok (completion, stdout, stderr) ->
+           apply_redirect_plan redirect_plan
+             { output_files = None; status = Host_process completion; stdout; stderr })
       | Docker { runner; _ }
       | Micro_vm { runner; _ }
       | Ssh { runner; _ }
       | Delegated { caller = runner } ->
-        let on_stdout_chunk, on_stderr_chunk =
-          match child_on_output_chunk with
-          | None -> None, None
-          | Some on_chunk ->
-              ( Some (fun chunk -> on_chunk (`Stdout chunk))
-              , Some (fun chunk -> on_chunk (`Stderr chunk)) )
-        in
+        let on_stdout_chunk, on_stderr_chunk = channels child_on_output_chunk in
         (match
            runner ~on_stdout_chunk ~on_stderr_chunk ~stdin_content ~argv ~env ~cwd
          with
          | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
          | exception exn ->
-             { output_files = None; status = Unix.WEXITED 1
+             { output_files = None; status = Dispatch_failure 1
              ; stdout = ""
              ; stderr = Printexc.to_string exn
              }
          | Sandbox_target.Ran { status; stdout; stderr; output_files } ->
-             apply_redirect_plan redirect_plan { status; stdout; stderr; output_files }
+             apply_redirect_plan redirect_plan { status = Target_status status; stdout; stderr; output_files }
          | Sandbox_target.Transport_failed { failure; reason = _; stdout; stderr; output_files } ->
              apply_redirect_plan redirect_plan
-               { status = Sandbox_target.status_of_transport_failure failure
+               { status = Transport_failure failure
                ; stdout
                ; stderr
                ; output_files
@@ -800,7 +789,7 @@ and eval_substitutions ?base_host_env ?stdin_content
           (* [Process_eio] refuses a nonpositive timeout, so an exhausted
              budget is the timeout answer, synthesized rather than run. *)
           { output_files = None
-          ; status = Process_eio.timed_out_status
+          ; status = Budget_exhausted
           ; stdout = ""
           ; stderr =
               "command substitution exhausted the parent's timeout budget"
@@ -899,37 +888,23 @@ and dispatch_pipeline_with_timeout ?base_host_env ?stdin_content
         invalid_pipeline "single-stage pipeline not supported in native dispatch"
     | _ ->
         (match host_pipeline_specs ?base_host_env stages with
-         | Some specs ->
-             (match
-                match on_output_chunk with
-                | None ->
-                    Process_eio.run_argv_pipeline_with_status_split
-                      ?timeout_sec:remaining
-                      specs
-                | Some on_chunk ->
-                    Process_eio.run_argv_pipeline_with_status_split
-                      ?timeout_sec:remaining
-                      ~on_stdout_chunk:(fun chunk -> on_chunk (`Stdout chunk))
-                      ~on_stderr_chunk:(fun chunk -> on_chunk (`Stderr chunk))
-                      specs
-              with
-              | Ok (status, stdout, stderr) -> { output_files = None; status; stdout; stderr }
+         | Some [] -> invalid_pipeline "empty native pipeline"
+         | Some (first :: rest) ->
+             let on_stdout_chunk, on_stderr_chunk = channels on_output_chunk in
+             (match Process_eio.run_pipeline_observed ?timeout_sec:remaining
+                      ?on_stdout_chunk ?on_stderr_chunk ~first rest with
+              | Ok (completion, stdout, stderr) ->
+                { output_files = None; status = Host_process completion; stdout; stderr }
               | Error message -> unsupported_redirect_result message)
          | None -> (
              match sandbox_pipeline_specs stages with
              | Some (runner, specs) ->
-                 let on_stdout_chunk, on_stderr_chunk =
-                   match on_output_chunk with
-                   | None -> None, None
-                   | Some on_chunk ->
-                       ( Some (fun chunk -> on_chunk (`Stdout chunk))
-                       , Some (fun chunk -> on_chunk (`Stderr chunk)) )
-                 in
-                 let status, stdout, stderr =
-                   Sandbox_target.status_tuple
-                     (runner ~on_stdout_chunk ~on_stderr_chunk ~stages:specs)
-                 in
-                 { output_files = None; status; stdout; stderr }
+                 let on_stdout_chunk, on_stderr_chunk = channels on_output_chunk in
+                 (match runner ~on_stdout_chunk ~on_stderr_chunk ~stages:specs with
+                  | Sandbox_target.Ran { status; stdout; stderr; output_files = _ } ->
+                    { output_files = None; status = Target_status status; stdout; stderr }
+                  | Sandbox_target.Transport_failed { failure; reason = _; stdout; stderr; output_files = _ } ->
+                    { output_files = None; status = Transport_failure failure; stdout; stderr })
              | None ->
                  let rec chain ~prev_stdout ~status ~stderr = function
                    | [] -> { output_files = None; status; stdout = prev_stdout; stderr }
@@ -951,7 +926,7 @@ and dispatch_pipeline_with_timeout ?base_host_env ?stdin_content
                        in
                        let status = pipeline_status status stage_result.status in
                        let stderr = stderr ^ stage_result.stderr in
-                       if status_is_timeout stage_result.status
+                       if timed_out stage_result.status
                        then (
                          (* OCaml binds [else] to the nearest [if]: without
                             the parentheses the [else] below attached to
@@ -990,7 +965,7 @@ and dispatch_pipeline_with_timeout ?base_host_env ?stdin_content
                            ~stderr
                            rest)
                    | (Pipeline _ | Sequence _) :: _ ->
-                       { output_files = None; status = Unix.WEXITED 1
+                       { output_files = None; status = Dispatch_failure 1
                        ; stdout = ""
                        ; stderr =
                            stderr
@@ -1022,9 +997,9 @@ and dispatch_pipeline_with_timeout ?base_host_env ?stdin_content
                           Option.is_some first_on_output_chunk
                         in
                         let status =
-                          pipeline_status (Unix.WEXITED 0) first_result.status
+                          first_result.status
                         in
-                        if status_is_timeout first_result.status
+                        if timed_out first_result.status
                         then (
                           let () =
                             if first_streamed
@@ -1088,7 +1063,7 @@ and dispatch_sequence_with_timeout ?base_host_env ?stdin_content ?on_output_chun
   let rec step acc = function
     | [] -> acc
     | (connector, ir) :: rest ->
-      if not (took_the_branch connector acc.status)
+      if not (took_the_branch connector (process_status acc.status))
       then step acc rest
       else (
         let next = run ir in
@@ -1124,30 +1099,23 @@ let dispatch_simple ?base_host_env ?timeout_sec ?stdin_content ?on_output_chunk
   let timeout = Invocation_timeout.create ~timeout_sec ~started in
   dispatch_simple_with_timeout
     ?base_host_env ?stdin_content ?on_output_chunk ~timeout s
+  |> with_process_status
 
 let dispatch_pipeline ?base_host_env ?timeout_sec ?stdin_content ?on_output_chunk
     ?(started = monotonic_now ()) stages =
   let timeout = Invocation_timeout.create ~timeout_sec ~started in
   dispatch_pipeline_with_timeout
     ?base_host_env ?stdin_content ?on_output_chunk ~timeout stages
+  |> with_process_status
 
-let dispatch ?base_host_env ?timeout_sec ?stdin_content ?on_output_chunk ?started
+let dispatch_observed ?base_host_env ?timeout_sec ?stdin_content ?on_output_chunk ?started
     (ir : Shell_ir.t) =
   if Shell_ir.has_variable_expansion ir then unsupported_expansion_result ()
   else
-  match ir with
-  | Shell_ir.Simple s ->
-    dispatch_simple
-      ?base_host_env ?timeout_sec ?stdin_content ?on_output_chunk ?started s
-  | Pipeline stages ->
-    dispatch_pipeline
-      ?base_host_env ?timeout_sec ?stdin_content ?on_output_chunk ?started stages
-  | Sequence { head; tail } ->
-    let started =
-      match started with
-      | Some started -> started
-      | None -> monotonic_now ()
-    in
+    let started = match started with Some value -> value | None -> monotonic_now () in
     let timeout = Invocation_timeout.create ~timeout_sec ~started in
-    dispatch_sequence_with_timeout
-      ?base_host_env ?stdin_content ?on_output_chunk ~timeout ~head ~tail ()
+    dispatch_with_timeout ?base_host_env ?stdin_content ?on_output_chunk ~timeout ir
+
+let dispatch ?base_host_env ?timeout_sec ?stdin_content ?on_output_chunk ?started ir =
+  dispatch_observed ?base_host_env ?timeout_sec ?stdin_content ?on_output_chunk ?started ir
+  |> with_process_status

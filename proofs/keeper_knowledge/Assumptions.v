@@ -8,13 +8,14 @@ Print Assumptions empty_inv.
 Print Assumptions valid_inv.
 Print Assumptions run_preserves.
 Print Assumptions answer_preserves.
-Print Assumptions read_advances.
+Print Assumptions answer_all_or_nothing.
 Print Assumptions untouched.
 Print Assumptions named_usable.
 Print Assumptions only_shown_changes.
 Print Assumptions final_stays.
 Print Assumptions run_final_stays.
 Print Assumptions writes_open.
+Print Assumptions writes_within_question.
 Print Assumptions evidence_from_question.
 Print Assumptions core_step.
 Print Assumptions answer_core_kept.

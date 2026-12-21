@@ -335,15 +335,21 @@ rest on facts the extracted functions cannot check:
   Done or Cancelled, a Goal in Completed or Dropped, and a deleted source
   read as `Ended`. A failed read reads as `Unreadable`.
 - The question builder marks each evidence unit with the one actor it was
-  private to, or none. The writer copies that mark onto the item, so the
-  stored item carries its own privacy and the reader asks nothing else.
+  private to, or none, and lists each row once. A question holds one
+  actor's private material at most: `writes_within_question` says a write
+  from such a question is scoped to that actor, and a question with two
+  actors' material writes nothing. The writer copies each mark onto the
+  item's evidence, so the stored item carries its own privacy and the
+  reader asks nothing else.
 - `heard_by` is `Alone_with a` only when `a` is the one person who can see
   the turn.
 - The host renders an item to `kbytes` bytes and gives each new item the
   store's `next_id`. Ids are not reused.
 - One writer applies one answer at a time, and a commit is durable before
   the next question is built. The theorems hold for the states this serial
-  run reaches.
+  run reaches. An answer commits whole or not at all
+  (`answer_all_or_nothing`); a refused answer leaves the read position, so
+  the host asks again.
 - `ranked` comes from a search engine and may name any id, in any order,
   any number of times. `recall` keeps the first occurrence of each id and
   drops unknown ids and items that are not in effect. The search engine
@@ -352,6 +358,10 @@ rest on facts the extracted functions cannot check:
 - The question builder decides what goes into `shown` and `units`.
   `only_shown_changes` and `evidence_from_question` say the writer uses
   nothing outside them, not that the model was shown enough.
+- Callers pass nonnegative integers; nothing in the extraction checks it.
+  `apply_op`, `run` and `resolve` skip the strict checks when called
+  directly, so callers use `commit_answer`, `recall`, `valid` and
+  `in_effect`.
 
 Each writer check is needed. `shown_guard_needed`, `evidence_guard_needed`,
 `active_guard_needed`, `source_guard_needed`, `privacy_guard_needed` and

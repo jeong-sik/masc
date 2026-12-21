@@ -55,8 +55,6 @@ val standing : binding -> bool
 
 val source_live : (int -> source_state) -> binding -> bool
 
-val source_open : (int -> source_state) -> binding -> bool
-
 val in_effect : (int -> source_state) -> item -> bool
 
 val in_core : scope -> item -> bool
@@ -88,8 +86,9 @@ type refusal =
 | Source_unreadable of int
 | No_evidence
 | Evidence_outside_question
-| Evidence_wider_than_scope
-| Source_not_open
+| Wider_than_question
+| Binding_ended
+| Binding_unreadable
 | Core_full
 
 type op =
@@ -125,6 +124,10 @@ val resolve : question -> int -> evidence
 
 val cite : guards -> question -> int list -> cited
 
+val domain : question -> item list -> int list
+
+val within : int list -> scope -> bool
+
 val target :
   guards -> bool -> (int -> source_state) -> question -> item list -> int ->
   usable
@@ -140,6 +143,8 @@ val with_status : status -> item -> item
 val with_evidence : evidence list -> item -> item
 
 val with_text : int -> evidence list -> item -> item
+
+val binding_closed : (int -> source_state) -> binding -> refusal option
 
 val plan_op :
   guards -> (int -> source_state) -> question -> store -> op -> plan

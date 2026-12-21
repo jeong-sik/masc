@@ -34,13 +34,14 @@ Inductive kind :=
 | Lesson
 | Commitment.
 
-(** Who may receive an item. *)
+(** Who may receive an item. [Actor a] is knowledge only [a] may receive:
+    whatever comes from a conversation [a] alone saw lands here. *)
 Inductive scope :=
 | Keeper_wide
 | Actor (who : nat).
 
 (** How long an item can stay in effect. [Until_ends o] names a source the
-    host can read: a Task, a Goal, a file version. *)
+    host can read: a Task or a Goal. *)
 Inductive binding :=
 | Standing
 | Until_ends (source : nat).
@@ -213,8 +214,9 @@ Inductive refusal :=
 | Source_unreadable (x : nat)
 | No_evidence
 | Evidence_outside_question
-| Evidence_wider_than_scope
-| Source_not_open
+| Wider_than_question
+| Binding_ended
+| Binding_unreadable
 | Core_full.
 
 (** The model names evidence by turn-log row. [Revise] keeps an item's scope
@@ -269,6 +271,24 @@ Definition cite (g : guards) (q : question) (ev : list nat) : cited :=
     else Cited (map (resolve q) ev)
   end.
 
+(** The actors whose private material the question holds: the actor of each
+    private unit, and the actor of each shown item scoped to one actor. *)
+Definition domain (q : question) (l : list item) : list nat :=
+  flat_map (fun e => match private_to e with Some a => [a] | None => [] end) (units q)
+  ++ flat_map
+       (fun x =>
+          match find_item x l with
+          | Some i => match kscope i with Actor a => [a] | Keeper_wide => [] end
+          | None => []
+          end)
+       (shown q).
+
+(** A write in a question that holds private material of actor [a] may
+    touch or produce only items scoped to [a]. A question that holds two
+    actors' private material allows no write; the builder keeps them apart. *)
+Definition within (dom : list nat) (s : scope) : bool :=
+  forallb (fun a => scope_eqb s (Actor a)) dom.
+
 (** An item the model may change. [needs_open] is true for operations that
     keep the item's knowledge; retracting or replacing an item is allowed
     whatever its source reads. *)
@@ -281,6 +301,7 @@ Definition target
   | None => Unusable (Unknown x)
   | Some i =>
     if g_active g && negb (is_active i) then Unusable (Not_active x) else
+    if g_privacy g && negb (within (domain q l) (kscope i)) then Unusable Wider_than_question else
     if negb needs_open then Found i else
     match kbind i with
     | Standing => Found i
@@ -321,6 +342,20 @@ Definition with_evidence (es : list evidence) (i : item) : item :=
 Definition with_text (n : nat) (es : list evidence) (i : item) : item :=
   mk_item (kid i) (kkind i) (kscope i) (kbind i) n (kevidence i ++ es) (kstatus i).
 
+(** Why a new item cannot bind to [b] now: the source ended, or it cannot
+    be read. A source that cannot be read may answer later, so the host
+    asks again instead of letting the model drop the write. *)
+Definition binding_closed (src : nat -> source_state) (b : binding) : option refusal :=
+  match b with
+  | Standing => None
+  | Until_ends o =>
+    match src o with
+    | Open => None
+    | Ended => Some Binding_ended
+    | Unreadable => Some Binding_unreadable
+    end
+  end.
+
 Definition plan_op
     (g : guards) (src : nat -> source_state) (q : question) (s : store) (o : op) : plan :=
   match o with
@@ -328,9 +363,11 @@ Definition plan_op
     match cite g q ev with
     | Uncited r => Refuse r
     | Cited es =>
-      if g_privacy g && negb (evidence_fits sc es) then Refuse Evidence_wider_than_scope else
-      if g_source g && negb (source_open src b) then Refuse Source_not_open else
-      Write true (items s ++ [mk_item (next_id s) k sc b n es Active])
+      if g_privacy g && negb (within (domain q (items s)) sc) then Refuse Wider_than_question else
+      match (if g_source g then binding_closed src b else None) with
+      | Some r => Refuse r
+      | None => Write true (items s ++ [mk_item (next_id s) k sc b n es Active])
+      end
     end
   | Confirm x ev =>
     match target g true src q (items s) x with
@@ -338,9 +375,7 @@ Definition plan_op
     | Found i =>
       match cite g q ev with
       | Uncited r => Refuse r
-      | Cited es =>
-        if g_privacy g && negb (evidence_fits (kscope i) es) then Refuse Evidence_wider_than_scope
-        else Write false (update_ids [x] (with_evidence es) (items s))
+      | Cited es => Write false (update_ids [x] (with_evidence es) (items s))
       end
     end
   | Revise x n ev =>
@@ -349,9 +384,7 @@ Definition plan_op
     | Found i =>
       match cite g q ev with
       | Uncited r => Refuse r
-      | Cited es =>
-        if g_privacy g && negb (evidence_fits (kscope i) es) then Refuse Evidence_wider_than_scope
-        else Write false (update_ids [x] (with_text n es) (items s))
+      | Cited es => Write false (update_ids [x] (with_text n es) (items s))
       end
     end
   | Merge xs k sc b n ev =>
@@ -361,12 +394,14 @@ Definition plan_op
       match cite g q ev with
       | Uncited r => Refuse r
       | Cited es =>
-        if g_privacy g && negb (evidence_fits sc (concat (map kevidence found) ++ es))
-        then Refuse Evidence_wider_than_scope else
-        if g_source g && negb (source_open src b) then Refuse Source_not_open else
-        Write true
-          (update_ids xs (with_status (Superseded (next_id s) (answers s))) (items s)
-           ++ [mk_item (next_id s) k sc b n (concat (map kevidence found) ++ es) Active])
+        if g_privacy g && negb (within (domain q (items s)) sc) then Refuse Wider_than_question else
+        match (if g_source g then binding_closed src b else None) with
+        | Some r => Refuse r
+        | None =>
+          Write true
+            (update_ids xs (with_status (Superseded (next_id s) (answers s))) (items s)
+             ++ [mk_item (next_id s) k sc b n (concat (map kevidence found) ++ es) Active])
+        end
       end
     end
   | Retract x =>
@@ -409,13 +444,19 @@ Fixpoint run
     end
   end.
 
-(** One answer is one commit: its operations, one more answer counted, and
-    the read position moved to where the question stopped reading. *)
+(** One answer is one commit, or none. When every operation applies, one
+    more answer is counted and the read position moves to where the
+    question stopped reading. When any is refused, the store and the read
+    position stay as they were and the refusals are returned, so the next
+    question holds the same units. *)
 Definition commit_answer
     (cap : scope -> nat) (src : nat -> source_state) (q : question) (s : store) (ops : list op)
   : store * list (nat * refusal) :=
   let (s', whys) := run strict cap src q 0 s ops in
-  (mk_store (next_id s') (S (answers s)) (Nat.max (read_to s) (upto q)) (items s'), whys).
+  match whys with
+  | [] => (mk_store (next_id s') (S (answers s)) (Nat.max (read_to s) (upto q)) (items s'), [])
+  | _ :: _ => (s, whys)
+  end.
 
 (** The ids an operation changes. *)
 Definition named (o : op) : list nat :=
@@ -537,9 +578,12 @@ Arguments settle : simpl never.
 Arguments update_ids : simpl never.
 Arguments is_active : simpl never.
 Arguments source_open : simpl never.
+Arguments binding_closed : simpl never.
 Arguments evidence_fits : simpl never.
 Arguments grows_past : simpl never.
 Arguments plan_op : simpl never.
+Arguments within : simpl never.
+Arguments domain : simpl never.
 Arguments in_core : simpl never.
 Arguments bucket : simpl never.
 Arguments core_item : simpl never.
@@ -927,6 +971,13 @@ Proof.
   - intros y Hy Hk. apply (H y Hy). rewrite Hk. apply Hs. left. reflexivity.
 Qed.
 
+Lemma binding_closed_none :
+  forall src b, binding_closed src b = None -> source_open src b = true.
+Proof.
+  intros src b H. unfold binding_closed in H. unfold source_open.
+  destruct b as [|o]; [reflexivity|]. destruct (src o); [reflexivity|discriminate|discriminate].
+Qed.
+
 Lemma resolve_in : forall q r, known q r = true -> In (resolve q r) (units q).
 Proof.
   intros q r H. unfold known in H. unfold resolve.
@@ -960,6 +1011,7 @@ Proof.
   destruct (existsb (Nat.eqb x) (shown q)) eqn:S; simpl in H; [|discriminate].
   destruct (find_item x l) as [j|] eqn:F; [|discriminate].
   destruct (is_active j) eqn:A; simpl in H; [|discriminate].
+  destruct (within (domain q l) (kscope j)); simpl in H; [|discriminate].
   apply find_item_some in F. destruct F as [Hj Hk].
   apply existsb_exists in S. destruct S as [y [Hy Hxy]].
   apply Nat.eqb_eq in Hxy. subst y.
@@ -982,6 +1034,7 @@ Proof.
   destruct (g_shown g && negb (existsb (Nat.eqb x) (shown q))); [discriminate|].
   destruct (find_item x l) as [i|]; [|discriminate].
   destruct (g_active g && negb (is_active i)); [discriminate|].
+  destruct (g_privacy g && negb (within (domain q l) (kscope i))); [discriminate|].
   destruct (negb needs); [discriminate|].
   destruct (kbind i) as [|o]; [discriminate|].
   destruct (src o); destruct (g_source g); discriminate.
@@ -1019,6 +1072,102 @@ Proof.
       split; [exact Hs|]. exists j. split; [left; reflexivity | exact Hk].
     + destruct (IH rest eq_refl y Hy) as [Hs [i [Hi Hk]]].
       split; [exact Hs|]. exists i. split; [right; exact Hi | exact Hk].
+Qed.
+
+(** A target the strict writer finds is the item its id names, and its
+    scope fits the question's private material. *)
+Lemma target_private :
+  forall needs src q l x i,
+    target strict needs src q l x = Found i ->
+    find_item x l = Some i /\ within (domain q l) (kscope i) = true.
+Proof.
+  intros needs src q l x i H. unfold target in H. simpl in H.
+  destruct (existsb (Nat.eqb x) (shown q)); simpl in H; [|discriminate].
+  destruct (find_item x l) as [j|] eqn:F; [|discriminate].
+  destruct (is_active j); simpl in H; [|discriminate].
+  destruct (within (domain q l) (kscope j)) eqn:Dm; simpl in H; [|discriminate].
+  assert (j = i).
+  { destruct needs; simpl in H; [|injection H as H; exact H].
+    destruct (kbind j) as [|o]; [injection H as H; exact H|].
+    destruct (src o); try discriminate; injection H as H; exact H. }
+  subst j. split; [reflexivity | exact Dm].
+Qed.
+
+Lemma within_spec : forall dom s a, within dom s = true -> In a dom -> s = Actor a.
+Proof.
+  intros dom s a H Ha. unfold within in H. rewrite forallb_forall in H.
+  apply scope_eqb_spec. exact (H a Ha).
+Qed.
+
+Lemma private_unit_in_domain :
+  forall q l e a, In e (units q) -> private_to e = Some a -> In a (domain q l).
+Proof.
+  intros q l e a He Hp. unfold domain. apply in_or_app. left.
+  apply in_flat_map. exists e. split; [exact He|]. rewrite Hp. left. reflexivity.
+Qed.
+
+Lemma shown_in_domain :
+  forall q l x j a, In x (shown q) -> find_item x l = Some j -> kscope j = Actor a ->
+    In a (domain q l).
+Proof.
+  intros q l x j a Hx F Hs. unfold domain. apply in_or_app. right.
+  apply in_flat_map. exists x. split; [exact Hx|]. rewrite F, Hs. left. reflexivity.
+Qed.
+
+(** Units of the question fit any scope the question's private material
+    allows. *)
+Lemma within_units :
+  forall q l sc es, within (domain q l) sc = true -> (forall e, In e es -> In e (units q)) ->
+    evidence_fits sc es = true.
+Proof.
+  intros q l sc es D H. unfold evidence_fits. apply forallb_forall. intros e He. cbv beta.
+  destruct (private_to e) as [a|] eqn:P; [|reflexivity].
+  change (scope_eqb sc (Actor a) = true). apply scope_eqb_spec.
+  exact (within_spec (domain q l) sc a D (private_unit_in_domain q l e a (H e He) P)).
+Qed.
+
+Lemma evidence_fits_public :
+  forall s ev, evidence_fits Keeper_wide ev = true -> evidence_fits s ev = true.
+Proof.
+  intros s ev H. unfold evidence_fits in *. rewrite forallb_forall in *. intros e He.
+  specialize (H e He). cbv beta in *. destruct (private_to e); [discriminate H | reflexivity].
+Qed.
+
+Lemma gather_private :
+  forall src q l xs found,
+    gather strict src q l xs = Gathered found ->
+    forall i, In i found ->
+      In (kid i) (shown q) /\ find_item (kid i) l = Some i /\ within (domain q l) (kscope i) = true.
+Proof.
+  intros src q l xs. induction xs as [|x r IH]; simpl; intros found H i Hi.
+  - injection H as H. subst found. contradiction.
+  - destruct (target strict false src q l x) as [j|why] eqn:T; [|discriminate].
+    destruct (gather strict src q l r) as [rest|why] eqn:G; [|discriminate].
+    injection H as H. subst found.
+    destruct Hi as [Hi|Hi].
+    + subst i. destruct (target_private false src q l x j T) as [F D].
+      apply target_found in T. destruct T as [Hs [_ [Hk _]]].
+      rewrite Hk. exact (conj Hs (conj F D)).
+    + exact (IH rest eq_refl i Hi).
+Qed.
+
+(** The evidence a merge inherits fits the new scope, when the new scope
+    fits the question's private material. *)
+Lemma merged_evidence_fits :
+  forall q l sc found,
+    active_evidence l -> within (domain q l) sc = true ->
+    (forall j, In j found ->
+       In j l /\ is_active j = true /\ In (kid j) (shown q) /\ find_item (kid j) l = Some j) ->
+    evidence_fits sc (concat (map kevidence found)) = true.
+Proof.
+  intros q l sc found Hev D H. induction found as [|j r IH]; [reflexivity|].
+  simpl. rewrite evidence_fits_app. apply andb_true_intro. split.
+  - destruct (H j (or_introl eq_refl)) as [Hj [Ha [Hs F]]].
+    destruct (Hev j Hj Ha) as [_ Fj].
+    destruct (kscope j) as [|b] eqn:Sj.
+    + apply evidence_fits_public. exact Fj.
+    + rewrite (within_spec _ sc b D (shown_in_domain q l (kid j) j b Hs F Sj)). exact Fj.
+  - apply IH. intros i Hi. apply H. right. exact Hi.
 Qed.
 
 (** A committed operation wrote its plan and kept the answer count and the
@@ -1136,10 +1285,12 @@ Proof.
   destruct o as [k sc b n ev | x ev | x n ev | xs k sc b n ev | x]; unfold plan_op in P.
   - (* Create *)
     destruct (cite strict q ev) as [es|r] eqn:C; [|discriminate].
-    destruct (evidence_fits sc es) eqn:F; simpl in P; [|discriminate].
-    destruct (source_open src b) eqn:So; simpl in P; [|discriminate].
+    destruct (within (domain q (items s)) sc) eqn:D; simpl in P; [|discriminate].
+    destruct (binding_closed src b) as [r'|] eqn:Bc; simpl in P; [discriminate|].
+    pose proof (binding_closed_none src b Bc) as So.
     injection P as Hf Hl. subst fresh l.
-    destruct (cite_cited q ev es C) as [Hne _].
+    destruct (cite_cited q ev es C) as [Hne Hu].
+    pose proof (within_units q (items s) sc es D Hu) as F.
     refine (conj _ (conj _ (conj _ _))).
     + apply snoc_ids_below; [exact Hlt | reflexivity].
     + apply (snoc_nodup _ _ (next_id s)); [exact Hlt | reflexivity | exact Hnd].
@@ -1148,9 +1299,10 @@ Proof.
   - (* Confirm *)
     destruct (target strict true src q (items s) x) as [i|r] eqn:T; [|discriminate].
     destruct (cite strict q ev) as [es|r] eqn:C; [|discriminate].
-    destruct (evidence_fits (kscope i) es) eqn:F; simpl in P; [|discriminate].
-    injection P as Hf Hl. subst fresh l.
-    destruct (cite_cited q ev es C) as [Hne _].
+    simpl in P. injection P as Hf Hl. subst fresh l.
+    destruct (cite_cited q ev es C) as [Hne Hu].
+    destruct (target_private true src q (items s) x i T) as [_ D].
+    pose proof (within_units q (items s) (kscope i) es D Hu) as F.
     apply target_found in T. destruct T as [_ [Hi [Hk [Ha _]]]].
     refine (conj _ (conj _ (conj _ _))).
     + apply update_ids_below; [intro; reflexivity | exact Hlt].
@@ -1167,9 +1319,10 @@ Proof.
   - (* Revise *)
     destruct (target strict true src q (items s) x) as [i|r] eqn:T; [|discriminate].
     destruct (cite strict q ev) as [es|r] eqn:C; [|discriminate].
-    destruct (evidence_fits (kscope i) es) eqn:F; simpl in P; [|discriminate].
-    injection P as Hf Hl. subst fresh l.
-    destruct (cite_cited q ev es C) as [Hne _].
+    simpl in P. injection P as Hf Hl. subst fresh l.
+    destruct (cite_cited q ev es C) as [Hne Hu].
+    destruct (target_private true src q (items s) x i T) as [_ D].
+    pose proof (within_units q (items s) (kscope i) es D Hu) as F.
     apply target_found in T. destruct T as [_ [Hi [Hk [Ha _]]]].
     refine (conj _ (conj _ (conj _ _))).
     + apply update_ids_below; [intro; reflexivity | exact Hlt].
@@ -1186,11 +1339,19 @@ Proof.
   - (* Merge *)
     destruct (gather strict src q (items s) xs) as [found|r] eqn:G; [|discriminate].
     destruct (cite strict q ev) as [es|r] eqn:C; [|discriminate].
-    destruct (evidence_fits sc (concat (map kevidence found) ++ es)) eqn:F;
-      simpl in P; [|discriminate].
-    destruct (source_open src b) eqn:So; simpl in P; [|discriminate].
+    destruct (within (domain q (items s)) sc) eqn:D; simpl in P; [|discriminate].
+    destruct (binding_closed src b) as [r'|] eqn:Bc; simpl in P; [discriminate|].
+    pose proof (binding_closed_none src b Bc) as So.
     injection P as Hf Hl. subst fresh l.
-    destruct (cite_cited q ev es C) as [Hne _].
+    destruct (cite_cited q ev es C) as [Hne Hu].
+    assert (F : evidence_fits sc (concat (map kevidence found) ++ es) = true).
+    { rewrite evidence_fits_app. apply andb_true_intro. split.
+      - apply (merged_evidence_fits q (items s) sc found Hev D).
+        intros j Hj.
+        destruct (gather_found src q (items s) xs found G j Hj) as [Hjl [_ Hja]].
+        destruct (gather_private src q (items s) xs found G j Hj) as [Hjs [Hjf _]].
+        exact (conj Hjl (conj Hja (conj Hjs Hjf))).
+      - exact (within_units q (items s) sc es D Hu). }
     refine (conj _ (conj _ (conj _ _))).
     + apply snoc_ids_below; [|reflexivity].
       apply update_ids_below; [intro; reflexivity | exact Hlt].
@@ -1232,22 +1393,19 @@ Proof.
   destruct o as [k sc b n ev | x ev | x n ev | xs k sc b n ev | x];
     unfold plan_op in P; unfold named in E.
   - destruct (cite g q ev) as [es|r]; [|discriminate].
-    destruct (g_privacy g && negb (evidence_fits sc es)); simpl in P; [discriminate|].
-    destruct (g_source g && negb (source_open src b)); simpl in P; [discriminate|].
+    destruct (g_privacy g && negb (within (domain q (items s)) sc)); simpl in P; [discriminate|].
+    destruct (if g_source g then binding_closed src b else None); simpl in P; [discriminate|].
     injection P as Hf Hl. subst l. apply in_or_app. left. exact Hi.
   - destruct (target g true src q (items s) x) as [j|r]; [|discriminate].
     destruct (cite g q ev) as [es|r]; [|discriminate].
-    destruct (g_privacy g && negb (evidence_fits (kscope j) es)); simpl in P; [discriminate|].
-    injection P as Hf Hl. subst l. apply update_keeps; assumption.
+    simpl in P. injection P as Hf Hl. subst l. apply update_keeps; assumption.
   - destruct (target g true src q (items s) x) as [j|r]; [|discriminate].
     destruct (cite g q ev) as [es|r]; [|discriminate].
-    destruct (g_privacy g && negb (evidence_fits (kscope j) es)); simpl in P; [discriminate|].
-    injection P as Hf Hl. subst l. apply update_keeps; assumption.
+    simpl in P. injection P as Hf Hl. subst l. apply update_keeps; assumption.
   - destruct (gather g src q (items s) xs) as [found|r]; [|discriminate].
     destruct (cite g q ev) as [es|r]; [|discriminate].
-    destruct (g_privacy g && negb (evidence_fits sc (concat (map kevidence found) ++ es)));
-      simpl in P; [discriminate|].
-    destruct (g_source g && negb (source_open src b)); simpl in P; [discriminate|].
+    destruct (g_privacy g && negb (within (domain q (items s)) sc)); simpl in P; [discriminate|].
+    destruct (if g_source g then binding_closed src b else None); simpl in P; [discriminate|].
     injection P as Hf Hl. subst l. apply in_or_app. left. apply update_keeps; assumption.
   - destruct (target g false src q (items s) x) as [j|r]; [|discriminate].
     simpl in P. injection P as Hf Hl. subst l. apply update_keeps; assumption.
@@ -1314,19 +1472,50 @@ Theorem answer_preserves :
 Proof.
   intros cap src q s ops H. unfold commit_answer.
   destruct (run strict cap src q 0 s ops) as [s' whys] eqn:E.
-  pose proof (run_preserves cap src q ops 0 s H) as R. rewrite E in R. exact R.
+  pose proof (run_preserves cap src q ops 0 s H) as R. rewrite E in R.
+  destruct whys; [exact R | exact H].
 Qed.
 
-(** One answer is counted once, and the read position never moves back. *)
-Theorem read_advances :
-  forall cap src q s ops,
-    answers (fst (commit_answer cap src q s ops)) = S (answers s)
-    /\ read_to s <= read_to (fst (commit_answer cap src q s ops))
-    /\ upto q <= read_to (fst (commit_answer cap src q s ops)).
+(** [applies_all g cap src q s ops s']: every operation of [ops] commits in
+    order, from [s] to [s']. *)
+Inductive applies_all (g : guards) (cap : scope -> nat) (src : nat -> source_state) (q : question)
+  : store -> list op -> store -> Prop :=
+| applies_none : forall s, applies_all g cap src q s [] s
+| applies_one : forall s o s1 rest s',
+    apply_op g cap src q s o = Committed s1 ->
+    applies_all g cap src q s1 rest s' -> applies_all g cap src q s (o :: rest) s'.
+
+Lemma run_no_refusal :
+  forall g cap src q ops n s,
+    snd (run g cap src q n s ops) = [] -> applies_all g cap src q s ops (fst (run g cap src q n s ops)).
 Proof.
-  intros cap src q s ops. unfold commit_answer.
-  destruct (run strict cap src q 0 s ops) as [s' whys].
-  simpl. split; [reflexivity|]. split; lia.
+  intros g cap src q ops. induction ops as [|o rest IH]; intros n s H; simpl in *.
+  - constructor.
+  - destruct (apply_op g cap src q s o) as [s1|why] eqn:A.
+    + apply (applies_one g cap src q s o s1 rest _ A). apply IH. exact H.
+    + destruct (run g cap src q (S n) s rest) as [s2 whys] eqn:R. simpl in H. discriminate.
+Qed.
+
+(** An answer applies whole or not at all. When it commits, every
+    operation applied, one more answer is counted and the read position
+    moves forward. When any operation is refused, the store, the answer
+    count and the read position stay, so no unit is used up. *)
+Theorem answer_all_or_nothing :
+  forall cap src q s ops s' whys,
+    commit_answer cap src q s ops = (s', whys) ->
+    (whys = [] /\ answers s' = S (answers s) /\ read_to s <= read_to s' /\ upto q <= read_to s'
+     /\ exists s1, applies_all strict cap src q s ops s1
+                   /\ next_id s' = next_id s1 /\ items s' = items s1)
+    \/ (whys <> [] /\ s' = s).
+Proof.
+  intros cap src q s ops s' whys H. unfold commit_answer in H.
+  destruct (run strict cap src q 0 s ops) as [s1 w] eqn:E.
+  destruct w as [|r rest].
+  - injection H as Hs Hw. subst s' whys. left. simpl.
+    split; [reflexivity|]. split; [reflexivity|]. split; [lia|]. split; [lia|].
+    exists s1. split; [|split; reflexivity].
+    pose proof (run_no_refusal strict cap src q ops 0 s) as R. rewrite E in R. exact (R eq_refl).
+  - injection H as Hs Hw. subst s' whys. right. split; [discriminate | reflexivity].
 Qed.
 
 (** An operation changes only the ids it names; the rest of the store,
@@ -1433,14 +1622,15 @@ Proof.
   destruct (committed_plan strict cap src q s o s' A) as [fresh [P _]].
   destruct o as [k sc b n ev | x ev | x n ev | xs k sc b n ev | x]; unfold plan_op in P.
   - destruct (cite strict q ev) as [es|r]; [|discriminate].
-    destruct (evidence_fits sc es); simpl in P; [|discriminate].
-    destruct (source_open src b) eqn:So; simpl in P; [|discriminate].
+    destruct (within (domain q (items s)) sc); simpl in P; [|discriminate].
+    destruct (binding_closed src b) as [r'|] eqn:Bc; simpl in P; [discriminate|].
+    pose proof (binding_closed_none src b Bc) as So.
     injection P as Hf Hl. rewrite <- Hl in Hi.
     apply in_app_or in Hi. destruct Hi as [Hi|[Hi|[]]]; [contradiction|].
     subst i. exact So.
   - destruct (target strict true src q (items s) x) as [t|r] eqn:T; [|discriminate].
     destruct (cite strict q ev) as [es|r]; [|discriminate].
-    destruct (evidence_fits (kscope t) es); simpl in P; [|discriminate].
+    simpl in P.
     injection P as Hf Hl. rewrite <- Hl in Hi.
     apply target_found in T. destruct T as [_ [Ht [Hk [_ Ho]]]].
     destruct (changed_item [x] _ (items s) i Hi Hn) as [j [Hj [E Hij]]].
@@ -1449,7 +1639,7 @@ Proof.
     exact (Ho eq_refl).
   - destruct (target strict true src q (items s) x) as [t|r] eqn:T; [|discriminate].
     destruct (cite strict q ev) as [es|r]; [|discriminate].
-    destruct (evidence_fits (kscope t) es); simpl in P; [|discriminate].
+    simpl in P.
     injection P as Hf Hl. rewrite <- Hl in Hi.
     apply target_found in T. destruct T as [_ [Ht [Hk [_ Ho]]]].
     destruct (changed_item [x] _ (items s) i Hi Hn) as [j [Hj [E Hij]]].
@@ -1458,8 +1648,9 @@ Proof.
     exact (Ho eq_refl).
   - destruct (gather strict src q (items s) xs) as [found|r]; [|discriminate].
     destruct (cite strict q ev) as [es|r]; [|discriminate].
-    destruct (evidence_fits sc (concat (map kevidence found) ++ es)); simpl in P; [|discriminate].
-    destruct (source_open src b) eqn:So; simpl in P; [|discriminate].
+    destruct (within (domain q (items s)) sc); simpl in P; [|discriminate].
+    destruct (binding_closed src b) as [r'|] eqn:Bc; simpl in P; [discriminate|].
+    pose proof (binding_closed_none src b Bc) as So.
     injection P as Hf Hl. rewrite <- Hl in Hi.
     apply in_app_or in Hi. destruct Hi as [Hi|[Hi|[]]].
     + destruct (changed_item xs _ (items s) i Hi Hn) as [j [_ [_ Hij]]].
@@ -1469,6 +1660,69 @@ Proof.
     simpl in P. injection P as Hf Hl. rewrite <- Hl in Hi.
     destruct (changed_item [x] _ (items s) i Hi Hn) as [j [_ [_ Hij]]].
     subst i. discriminate Ha.
+Qed.
+
+Definition writes_within (g : guards) : Prop :=
+  forall cap src q s o s' i,
+    inv s -> apply_op g cap src q s o = Committed s' ->
+    In i (items s') -> ~ In i (items s) ->
+    within (domain q (items s)) (kscope i) = true.
+
+(** A question that holds private material of actor [a] writes and changes
+    only items scoped to [a], whatever rows the model cites. What [a] saw
+    alone cannot reach an item a shared turn receives. *)
+Theorem writes_within_question : writes_within strict.
+Proof.
+  intros cap src q s o s' i [_ [Hnd _]] A Hi Hn.
+  destruct (committed_plan strict cap src q s o s' A) as [fresh [P _]].
+  destruct o as [k sc b n ev | x ev | x n ev | xs k sc b n ev | x]; unfold plan_op in P.
+  - destruct (cite strict q ev) as [es|r]; [|discriminate].
+    destruct (within (domain q (items s)) sc) eqn:D; simpl in P; [|discriminate].
+    destruct (binding_closed src b); simpl in P; [discriminate|].
+    injection P as Hf Hl. rewrite <- Hl in Hi.
+    apply in_app_or in Hi. destruct Hi as [Hi|[Hi|[]]]; [contradiction|].
+    subst i. exact D.
+  - destruct (target strict true src q (items s) x) as [t|r] eqn:T; [|discriminate].
+    destruct (cite strict q ev) as [es|r]; [|discriminate].
+    simpl in P. injection P as Hf Hl. rewrite <- Hl in Hi.
+    destruct (target_private true src q (items s) x t T) as [_ D].
+    apply target_found in T. destruct T as [_ [Ht [Hk _]]].
+    destruct (changed_item [x] _ (items s) i Hi Hn) as [j [Hj [E Hij]]].
+    apply single_named in E.
+    assert (j = t) by (apply (same_id (items s) j t x); assumption). subst j. subst i.
+    exact D.
+  - destruct (target strict true src q (items s) x) as [t|r] eqn:T; [|discriminate].
+    destruct (cite strict q ev) as [es|r]; [|discriminate].
+    simpl in P. injection P as Hf Hl. rewrite <- Hl in Hi.
+    destruct (target_private true src q (items s) x t T) as [_ D].
+    apply target_found in T. destruct T as [_ [Ht [Hk _]]].
+    destruct (changed_item [x] _ (items s) i Hi Hn) as [j [Hj [E Hij]]].
+    apply single_named in E.
+    assert (j = t) by (apply (same_id (items s) j t x); assumption). subst j. subst i.
+    exact D.
+  - destruct (gather strict src q (items s) xs) as [found|r] eqn:G; [|discriminate].
+    destruct (cite strict q ev) as [es|r]; [|discriminate].
+    destruct (within (domain q (items s)) sc) eqn:D; simpl in P; [|discriminate].
+    destruct (binding_closed src b); simpl in P; [discriminate|].
+    injection P as Hf Hl. rewrite <- Hl in Hi.
+    apply in_app_or in Hi. destruct Hi as [Hi|[Hi|[]]].
+    + destruct (changed_item xs _ (items s) i Hi Hn) as [j [Hj [E Hij]]].
+      subst i.
+      apply existsb_exists in E. destruct E as [y [Hy Hyj]]. apply Nat.eqb_eq in Hyj.
+      destruct (gather_covers src q (items s) xs found G y Hy) as [_ [t [Ht Hkt]]].
+      destruct (gather_private src q (items s) xs found G t Ht) as [_ [Ft Dt]].
+      apply find_item_some in Ft. destruct Ft as [Htl _].
+      assert (j = t) by exact (same_id (items s) j t y Hnd Hj Htl Hyj Hkt). subst t.
+      exact Dt.
+    + subst i. exact D.
+  - destruct (target strict false src q (items s) x) as [t|r] eqn:T; [|discriminate].
+    simpl in P. injection P as Hf Hl. rewrite <- Hl in Hi.
+    destruct (target_private false src q (items s) x t T) as [_ D].
+    apply target_found in T. destruct T as [_ [Ht [Hk _]]].
+    destruct (changed_item [x] _ (items s) i Hi Hn) as [j [Hj [E Hij]]].
+    apply single_named in E.
+    assert (j = t) by (apply (same_id (items s) j t x); assumption). subst j. subst i.
+    exact D.
 Qed.
 
 Definition evidence_traced (g : guards) : Prop :=
@@ -1486,14 +1740,14 @@ Proof.
   destruct (committed_plan strict cap src q s o s' A) as [fresh [P _]].
   destruct o as [k sc b n ev | x ev | x n ev | xs k sc b n ev | x]; unfold plan_op in P.
   - destruct (cite strict q ev) as [es|r] eqn:C; [|discriminate].
-    destruct (evidence_fits sc es); simpl in P; [|discriminate].
-    destruct (source_open src b); simpl in P; [|discriminate].
+    destruct (within (domain q (items s)) sc); simpl in P; [|discriminate].
+    destruct (binding_closed src b); simpl in P; [discriminate|].
     injection P as Hf Hl. rewrite <- Hl in Hi.
     apply in_app_or in Hi. destruct Hi as [Hi|[Hi|[]]]; [contradiction|].
     subst i. left. exact (proj2 (cite_cited q ev es C) e He).
   - destruct (target strict true src q (items s) x) as [t|r]; [|discriminate].
     destruct (cite strict q ev) as [es|r] eqn:C; [|discriminate].
-    destruct (evidence_fits (kscope t) es); simpl in P; [|discriminate].
+    simpl in P.
     injection P as Hf Hl. rewrite <- Hl in Hi.
     destruct (changed_item [x] _ (items s) i Hi Hn) as [j [Hj [_ Hij]]].
     subst i. change (In e (kevidence j ++ es)) in He.
@@ -1502,7 +1756,7 @@ Proof.
     + left. exact (proj2 (cite_cited q ev es C) e He).
   - destruct (target strict true src q (items s) x) as [t|r]; [|discriminate].
     destruct (cite strict q ev) as [es|r] eqn:C; [|discriminate].
-    destruct (evidence_fits (kscope t) es); simpl in P; [|discriminate].
+    simpl in P.
     injection P as Hf Hl. rewrite <- Hl in Hi.
     destruct (changed_item [x] _ (items s) i Hi Hn) as [j [Hj [_ Hij]]].
     subst i. change (In e (kevidence j ++ es)) in He.
@@ -1511,8 +1765,8 @@ Proof.
     + left. exact (proj2 (cite_cited q ev es C) e He).
   - destruct (gather strict src q (items s) xs) as [found|r] eqn:G; [|discriminate].
     destruct (cite strict q ev) as [es|r] eqn:C; [|discriminate].
-    destruct (evidence_fits sc (concat (map kevidence found) ++ es)); simpl in P; [|discriminate].
-    destruct (source_open src b); simpl in P; [|discriminate].
+    destruct (within (domain q (items s)) sc); simpl in P; [|discriminate].
+    destruct (binding_closed src b); simpl in P; [discriminate|].
     injection P as Hf Hl. rewrite <- Hl in Hi.
     apply in_app_or in Hi. destruct Hi as [Hi|[Hi|[]]].
     + destruct (changed_item xs _ (items s) i Hi Hn) as [j [Hj [_ Hij]]].
@@ -1571,7 +1825,8 @@ Theorem answer_core_kept :
 Proof.
   intros cap src q s ops H. unfold commit_answer.
   destruct (run strict cap src q 0 s ops) as [s' whys] eqn:E.
-  pose proof (run_core_kept cap src q ops 0 s H) as R. rewrite E in R. exact R.
+  pose proof (run_core_kept cap src q ops 0 s H) as R. rewrite E in R.
+  destruct whys; [exact R | exact H].
 Qed.
 
 (** A retraction is never refused for capacity, so a full core can always
@@ -1811,9 +2066,21 @@ Definition ex_ended (_ : nat) : source_state := Ended.
 Definition ex_rule : item :=
   mk_item 0 Constraint Keeper_wide Standing 1 [mk_evidence 7 None] Active.
 Definition ex_store : store := mk_store 1 1 0 [ex_rule].
-(** Row 7 is public; row 9 came from a conversation with actor 1 alone. *)
-Definition ex_units : list evidence := [mk_evidence 7 None; mk_evidence 9 (Some 1)].
+(** Row 7 is public. *)
+Definition ex_units : list evidence := [mk_evidence 7 None].
 Definition ex_question : question := mk_question [0] ex_units 5.
+(** The same question with row 9, which came from a conversation with
+    actor 1 alone. *)
+Definition ex_private_question : question :=
+  mk_question [0] (ex_units ++ [mk_evidence 9 (Some 1)]) 5.
+
+(** The empty answer always commits, so the model can move past any
+    question by writing nothing. *)
+Example empty_answer_commits :
+  forall cap src q s,
+    commit_answer cap src q s []
+    = (mk_store (next_id s) (S (answers s)) (Nat.max (read_to s) (upto q)) (items s), []).
+Proof. reflexivity. Qed.
 
 (** Without the shown check, an operation changes an item the model never
     saw. *)
@@ -1847,7 +2114,7 @@ Proof.
     - intros [E|[]]. vm_compute in E. discriminate E.
     - left. reflexivity. }
   destruct C as [C|[j [Hj Hjs]]].
-  - vm_compute in C. destruct C as [C|[C|[]]]; discriminate C.
+  - vm_compute in C. destruct C as [C|[]]. discriminate C.
   - simpl in Hj. destruct Hj as [Hj|[]]. subst j.
     vm_compute in Hjs. destruct Hjs as [Hjs|[]]. discriminate Hjs.
 Qed.
@@ -1891,20 +2158,23 @@ Proof.
   vm_compute in C. discriminate C.
 Qed.
 
-(** Without the privacy check, evidence private to one actor supports an
-    item every turn receives. *)
-Example privacy_guard_needed : ~ keeps_inv (mk_guards true true true true false true).
+(** Without the privacy check, a question that holds row 9 from actor 1
+    writes an item every turn receives. The model cited only the public row
+    7, yet what it wrote may repeat row 9. *)
+Example privacy_guard_needed : ~ writes_within (mk_guards true true true true false true).
 Proof.
   intro H.
-  assert (C : inv (mk_store 2 1 0 [ex_rule; mk_item 1 Lesson Keeper_wide Standing 1
-                                              [mk_evidence 9 (Some 1)] Active])).
-  { apply (H ex_cap ex_open ex_question ex_store (Create Lesson Keeper_wide Standing 1 [9])).
+  assert (C : within (domain ex_private_question (items ex_store))
+                (kscope (mk_item 1 Lesson Keeper_wide Standing 1 [mk_evidence 7 None] Active))
+              = true).
+  { apply (H ex_cap ex_open ex_private_question ex_store (Create Lesson Keeper_wide Standing 1 [7])
+             (mk_store 2 1 0 [ex_rule; mk_item 1 Lesson Keeper_wide Standing 1
+                                         [mk_evidence 7 None] Active])).
     - apply valid_inv. reflexivity.
-    - reflexivity. }
-  destruct C as [_ [_ [_ Hev]]].
-  destruct (Hev (mk_item 1 Lesson Keeper_wide Standing 1 [mk_evidence 9 (Some 1)] Active)
-                (or_intror (or_introl eq_refl)) eq_refl) as [_ F].
-  vm_compute in F. discriminate F.
+    - reflexivity.
+    - right. left. reflexivity.
+    - intros [E|[]]. vm_compute in E. discriminate E. }
+  vm_compute in C. discriminate C.
 Qed.
 
 (** Without the capacity check, the core every turn receives grows past its

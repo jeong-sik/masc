@@ -118,16 +118,6 @@ let source_live src = function
    | Ended -> false
    | Unreadable -> true)
 
-(** val source_open : (int -> source_state) -> binding -> bool **)
-
-let source_open src = function
-| Standing -> true
-| Until_ends o ->
-  (match src o with
-   | Open -> true
-   | Ended -> false
-   | Unreadable -> false)
-
 (** val in_effect : (int -> source_state) -> item -> bool **)
 
 let in_effect src x =
@@ -197,8 +187,9 @@ type refusal =
 | Source_unreadable of int
 | No_evidence
 | Evidence_outside_question
-| Evidence_wider_than_scope
-| Source_not_open
+| Wider_than_question
+| Binding_ended
+| Binding_unreadable
 | Core_full
 
 type op =
@@ -249,6 +240,26 @@ let cite g q ev = match ev with
   then Uncited Evidence_outside_question
   else Cited (Stdlib.List.map (resolve q) ev)
 
+(** val domain : question -> item list -> int list **)
+
+let domain q l =
+  app
+    (flat_map (fun e ->
+      match e.private_to with
+      | Some a -> a :: []
+      | None -> []) q.units)
+    (flat_map (fun x ->
+      match find_item x l with
+      | Some i -> (match i.kscope with
+                   | Keeper_wide -> []
+                   | Actor a -> a :: [])
+      | None -> []) q.shown)
+
+(** val within : int list -> scope -> bool **)
+
+let within dom s =
+  Stdlib.List.for_all (fun a -> scope_eqb s (Actor a)) dom
+
 (** val target :
     guards -> bool -> (int -> source_state) -> question -> item list -> int
     -> usable **)
@@ -260,21 +271,23 @@ let target g needs_open src q l x =
         | Some i ->
           if (&&) g.g_active (negb (is_active i))
           then Unusable (Not_active x)
-          else if negb needs_open
-               then Found i
-               else (match i.kbind with
-                     | Standing -> Found i
-                     | Until_ends o ->
-                       (match src o with
-                        | Open -> Found i
-                        | Ended ->
-                          if g.g_source
-                          then Unusable (Source_ended x)
-                          else Found i
-                        | Unreadable ->
-                          if g.g_source
-                          then Unusable (Source_unreadable x)
-                          else Found i))
+          else if (&&) g.g_privacy (negb (within (domain q l) i.kscope))
+               then Unusable Wider_than_question
+               else if negb needs_open
+                    then Found i
+                    else (match i.kbind with
+                          | Standing -> Found i
+                          | Until_ends o ->
+                            (match src o with
+                             | Open -> Found i
+                             | Ended ->
+                               if g.g_source
+                               then Unusable (Source_ended x)
+                               else Found i
+                             | Unreadable ->
+                               if g.g_source
+                               then Unusable (Source_unreadable x)
+                               else Found i))
         | None -> Unusable (Unknown x))
 
 (** val gather :
@@ -315,6 +328,17 @@ let with_text n es i =
   { kid = i.kid; kkind = i.kkind; kscope = i.kscope; kbind = i.kbind;
     kbytes = n; kevidence = (app i.kevidence es); kstatus = i.kstatus }
 
+(** val binding_closed :
+    (int -> source_state) -> binding -> refusal option **)
+
+let binding_closed src = function
+| Standing -> None
+| Until_ends o ->
+  (match src o with
+   | Open -> None
+   | Ended -> Some Binding_ended
+   | Unreadable -> Some Binding_unreadable)
+
 (** val plan_op :
     guards -> (int -> source_state) -> question -> store -> op -> plan **)
 
@@ -322,33 +346,30 @@ let plan_op g src q s = function
 | Create (k, sc, b, n, ev) ->
   (match cite g q ev with
    | Cited es ->
-     if (&&) g.g_privacy (negb (evidence_fits sc es))
-     then Refuse Evidence_wider_than_scope
-     else if (&&) g.g_source (negb (source_open src b))
-          then Refuse Source_not_open
-          else Write (true,
-                 (app s.items ({ kid = s.next_id; kkind = k; kscope = sc;
-                   kbind = b; kbytes = n; kevidence = es; kstatus =
-                   Active } :: [])))
+     if (&&) g.g_privacy (negb (within (domain q s.items) sc))
+     then Refuse Wider_than_question
+     else (match if g.g_source then binding_closed src b else None with
+           | Some r -> Refuse r
+           | None ->
+             Write (true,
+               (app s.items ({ kid = s.next_id; kkind = k; kscope = sc;
+                 kbind = b; kbytes = n; kevidence = es; kstatus =
+                 Active } :: []))))
    | Uncited r -> Refuse r)
 | Confirm (x, ev) ->
   (match target g true src q s.items x with
-   | Found i ->
+   | Found _ ->
      (match cite g q ev with
       | Cited es ->
-        if (&&) g.g_privacy (negb (evidence_fits i.kscope es))
-        then Refuse Evidence_wider_than_scope
-        else Write (false, (update_ids (x :: []) (with_evidence es) s.items))
+        Write (false, (update_ids (x :: []) (with_evidence es) s.items))
       | Uncited r -> Refuse r)
    | Unusable r -> Refuse r)
 | Revise (x, n, ev) ->
   (match target g true src q s.items x with
-   | Found i ->
+   | Found _ ->
      (match cite g q ev with
       | Cited es ->
-        if (&&) g.g_privacy (negb (evidence_fits i.kscope es))
-        then Refuse Evidence_wider_than_scope
-        else Write (false, (update_ids (x :: []) (with_text n es) s.items))
+        Write (false, (update_ids (x :: []) (with_text n es) s.items))
       | Uncited r -> Refuse r)
    | Unusable r -> Refuse r)
 | Merge (xs, k, sc, b, n, ev) ->
@@ -356,26 +377,22 @@ let plan_op g src q s = function
    | Gathered found ->
      (match cite g q ev with
       | Cited es ->
-        if (&&) g.g_privacy
-             (negb
-               (evidence_fits sc
-                 (app (concat (Stdlib.List.map (fun i -> i.kevidence) found))
-                   es)))
-        then Refuse Evidence_wider_than_scope
-        else if (&&) g.g_source (negb (source_open src b))
-             then Refuse Source_not_open
-             else Write (true,
+        if (&&) g.g_privacy (negb (within (domain q s.items) sc))
+        then Refuse Wider_than_question
+        else (match if g.g_source then binding_closed src b else None with
+              | Some r -> Refuse r
+              | None ->
+                Write (true,
+                  (app
+                    (update_ids xs
+                      (with_status (Superseded (s.next_id, s.answers)))
+                      s.items)
+                    ({ kid = s.next_id; kkind = k; kscope = sc; kbind = b;
+                    kbytes = n; kevidence =
                     (app
-                      (update_ids xs
-                        (with_status (Superseded (s.next_id, s.answers)))
-                        s.items)
-                      ({ kid = s.next_id; kkind = k; kscope = sc; kbind = b;
-                      kbytes = n; kevidence =
-                      (app
-                        (concat
-                          (Stdlib.List.map (fun i -> i.kevidence) found))
-                        es);
-                      kstatus = Active } :: [])))
+                      (concat (Stdlib.List.map (fun i -> i.kevidence) found))
+                      es);
+                    kstatus = Active } :: []))))
       | Uncited r -> Refuse r)
    | Stopped r -> Refuse r)
 | Retract x ->
@@ -423,8 +440,11 @@ let rec run g cap src q n s = function
 
 let commit_answer cap src q s ops =
   let (s', whys) = run strict cap src q 0 s ops in
-  ({ next_id = s'.next_id; answers = (Stdlib.Int.succ s.answers); read_to =
-  (Stdlib.Int.max s.read_to q.upto); items = s'.items }, whys)
+  (match whys with
+   | [] ->
+     ({ next_id = s'.next_id; answers = (Stdlib.Int.succ s.answers);
+       read_to = (Stdlib.Int.max s.read_to q.upto); items = s'.items }, [])
+   | _ :: _ -> (s, whys))
 
 type audience =
 | Shared

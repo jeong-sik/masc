@@ -167,12 +167,19 @@ let path_rest_to_json = function
       ; "runtime_id", `String runtime_id
       ]
   | Path_resting { runtime_id; release_at; release_basis } ->
+    (* Native clients read [release_at] as an optional field: an unknown
+       release time is left out, not written as null. *)
+    let release =
+      match release_at with
+      | Some (at : Finite.t) -> [ "release_at", `Float (at :> float) ]
+      | None -> []
+    in
     `Assoc
-      [ "status", `String Keeper_turn_driver.walk_rest_resting_wire
-      ; "runtime_id", `String runtime_id
-      ; "release_at", float_opt_json release_at
-      ; "release_basis", `String (Keeper_turn_driver.release_basis_to_wire release_basis)
-      ]
+      ([ "status", `String Keeper_turn_driver.walk_rest_resting_wire
+       ; "runtime_id", `String runtime_id
+       ]
+       @ release
+       @ [ "release_basis", `String (Keeper_turn_driver.release_basis_to_wire release_basis) ])
 
 let walk_rest_to_json walk = path_rest_to_json (path_rest_of_walk walk)
 

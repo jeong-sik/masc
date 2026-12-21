@@ -343,8 +343,8 @@ let test_tool_inspector_wrap_fold_and_unreadable_access () =
   let entry : Wire_runtime.tool_catalog_entry =
     {
       name = "masc_extreme_tool";
-      domain = "ops";
-      family = "stress";
+      domain = Some "ops";
+      family = Some "stress";
       surfaces = [ "mcp"; "http"; "cli" ];
       public_names = [ "masc_extreme_tool_public_alias_0123456789" ];
       direct_call_allowed = Some true;

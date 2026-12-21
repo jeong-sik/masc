@@ -4374,48 +4374,51 @@ let render_tools_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         | Some t -> Some t.name
         | None -> None
       in
-      let rows_acc = ref [] in
+      let rows_acc = ref [] and next_row = ref 0 in
       let selected_row_idx = ref None in
-      let push r = rows_acc := r :: !rows_acc in
+      let push r = rows_acc := r :: !rows_acc; incr next_row in
+      let unassigned = Say.resolve lang (Say.make ~ko:"미분류" ~en:"Unassigned") in
       List.iter
         (fun (dg : Runtime_store.tool_domain_group) ->
+          let domain = Option.value dg.domain ~default:unassigned in
           push
             {
-              Table.id = "dom:" ^ dg.domain;
+              Table.id = "dom:" ^ Option.value dg.domain ~default:"";
               cells =
                 [
                   ( "tool"
                   , Table.text_cell ~fg:(Color.of_rgb theme.accent)
                       ~attrs:Attr.bold
                       (Printf.sprintf "%s %s" (Glyph.to_utf8 Glyph.Expand_open)
-                         (String.uppercase_ascii dg.domain)) );
+                         (String.uppercase_ascii domain)) );
                   ( "calls"
                   , Table.text_cell ~fg:(Color.of_rgb theme.text_secondary)
                       (Int.to_string dg.total_calls) );
                 ];
             };
+          let show_families = List.length dg.families > 1 in
           List.iter
             (fun (fg : Runtime_store.tool_family_group) ->
-              if List.length dg.families > 1 then
+              if show_families then
                 push
                   {
-                    Table.id = "fam:" ^ dg.domain ^ ":" ^ fg.family;
+                    Table.id = "fam:" ^ Option.value dg.domain ~default:"" ^ ":"
+                               ^ Option.value fg.family ~default:"";
                     cells =
                       [
                         ( "tool"
                         , Table.text_cell ~fg:(Color.of_rgb theme.text_secondary)
                             ~attrs:Attr.bold
                             (Printf.sprintf "  %s %s (%d)"
-                               (Glyph.to_utf8 Glyph.Tree_tee) fg.family
+                               (Glyph.to_utf8 Glyph.Tree_tee) (Option.value fg.family ~default:unassigned)
                                (List.length fg.tools)) );
                       ];
                   };
               List.iter
                 (fun (t : Wire_runtime.tool_catalog_entry) ->
-                  let row_idx = List.length !rows_acc in
                   (match sel_tool_name with
                    | Some sn when String.equal sn t.name ->
-                       selected_row_idx := Some row_idx
+                       selected_row_idx := Some !next_row
                    | _ -> ());
                   let calls_s =
                     Format_val.format_observed Format_val.Count
@@ -7492,9 +7495,9 @@ let render_inspector
         let badge =
           match entry_opt with
           | Some e ->
-              Some
-                (H.make_badge ~tone:Theme.Status_active
-                   (Printf.sprintf "%s / %s" e.domain e.family))
+              (match List.filter_map Fun.id [e.domain; e.family] with
+               | [] -> None
+               | labels -> Some (H.make_badge ~tone:Theme.Status_active (String.concat " / " labels)))
           | None -> None
         in
         let tool_detail_hotkey =

@@ -291,11 +291,29 @@ let test_selection () =
     (match Tool_usage.detail ~tool:"bash" late.runtime.tool_usage with
      | Observed.Unreported -> true | _ -> false)
 
+let test_declared_domains () =
+  let apply = Runtime_store.apply_tools_dashboard ~observed_at:t0 in
+  let known = List.map (fun d -> Some (Tool_domain.to_wire d)) Tool_domain.all in
+  let groups = known @ [Some "future"; None] in
+  let catalog = Tui_tools_fixture.snapshot ~observed_at:t0
+      (List.mapi (fun i _ -> "masc_board_" ^ string_of_int i, "", 0, 0) groups) in
+  let entries = List.rev (List.map2
+      (fun (e : Wire_runtime.tool_catalog_entry) domain -> {e with domain})
+      catalog.entries groups) in
+  let state = apply {catalog with entries} Runtime_store.empty in
+  let listed = Runtime_store.grouped_tools_catalog state in
+  Alcotest.(check (list (option string))) "declared domains, then unknown and unreported"
+    groups (List.map (fun (g : Runtime_store.tool_domain_group) -> g.domain) listed);
+  let emptied = apply (Tui_tools_fixture.snapshot ~observed_at:t0 []) state in
+  Alcotest.(check bool) "an empty publication replaces the catalog" true
+    (Runtime_store.filtered_tool_catalog_entries emptied = [])
+
 let () =
   let open Alcotest in
   run "tool usage"
     [ "ownership",
-      [ test_case "selected and daily windows" `Quick test_windows
+      [ test_case "catalog follows declared domains" `Quick test_declared_domains
+      ; test_case "selected and daily windows" `Quick test_windows
       ; test_case "the selected tool owns both outcomes" `Quick test_detail
       ; test_case "notice during an active read" `Quick test_notice_while_running
       ; test_case "idle and zero latency" `Quick test_idle_latency

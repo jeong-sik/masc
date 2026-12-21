@@ -13,7 +13,7 @@
 (test
  (name test_tool_usage)
  (modules test_tool_usage)
- (libraries masc_tui_core masc_tui_keymap masc_tui_protocol masc_tui_store masc_tui_ui yojson alcotest))
+ (libraries tui_tools_fixture masc.masc_types masc_tui_core masc_tui_keymap masc_tui_protocol masc_tui_store masc_tui_ui yojson alcotest))
 
 (test
  (name test_store)
@@ -60,6 +60,7 @@
  (name test_keymap_matrix)
  (modules test_keymap_matrix)
  (libraries
+  tui_tools_fixture
   masc.masc_types
   masc_tui_core
   masc_tui_keymap

@@ -790,27 +790,11 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
       media = None;
     }
   in
-  let tools : Wire_runtime.tool_summary list =
-    [
-      {
-        name = "read_file";
-        description = Some "Read file";
-        calls = obs 120;
-        failure_rate_pct = obs 0.0;
-      };
-      {
-        name = "edit_file";
-        description = Some "Edit file";
-        calls = obs 45;
-        failure_rate_pct = obs 2.0;
-      };
-      {
-        name = "run_command";
-        description = Some "Shell exec";
-        calls = obs 30;
-        failure_rate_pct = obs 5.0;
-      };
-    ]
+  let tools =
+    Tui_tools_fixture.snapshot ~observed_at:t0
+      [ "read_file", "Read file", 120, 0
+      ; "edit_file", "Edit file", 45, 1
+      ; "run_command", "Shell exec", 30, 2 ]
   in
   let connectors : Wire_runtime.connector_row list =
     [
@@ -884,8 +868,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
     |> Runtime_store.apply_runtime_resolved ~observed_at:t0 runtime_resolved
     |> Runtime_store.apply_usage_windows ~observed_at:t0
          (usage_windows)
-    |> (fun (rt : Runtime_store.t) ->
-         { rt with tools_catalog = Observed.known ~observed_at:t0 tools })
+    |> Runtime_store.apply_tools_dashboard ~observed_at:t0 tools
     |> Runtime_store.apply_connectors ~observed_at:t0 connectors
   in
   let healthy_metrics : Wire_infra.tool_metrics_24h =

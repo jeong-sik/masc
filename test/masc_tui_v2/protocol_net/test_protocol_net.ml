@@ -11405,14 +11405,6 @@ let test_r2_pr7_closed_sum_decoders () =
     (Option.is_none (Wire_knowledge.board_sort_of_string "bogus"));
 
   (* 5. Wire_runtime closed classifiers *)
-  let dom, fam = Wire_runtime.classify_tool_domain_family "masc_board_post" in
-  Alcotest.(check string) "board tool domain" "board"
-    (Wire_runtime.tool_domain_to_string dom);
-  Alcotest.(check string) "board tool family" "board" fam;
-  Alcotest.(check int) "board rank < system rank" (-1)
-    (Int.compare
-       (Wire_runtime.tool_domain_rank Wire_runtime.Domain_board)
-       (Wire_runtime.tool_domain_rank Wire_runtime.Domain_system));
   (match Wire_runtime.classify_window_provider_label "Weekly" with
   | Wire_runtime.Window_label_weekly -> ()
   | Wire_runtime.Window_label_session
@@ -11505,7 +11497,7 @@ let test_tools_dashboard_access_fields () =
                 ~permission:(`String "CanReadState")
             ; mk_tool ~name:"hidden" ~visibility:(`String "hidden")
                 ~permission:(`String "CanAdmin")
-            ; mk_tool ~name:"nulls" ~visibility:`Null ~permission:`Null
+            ; mk_tool ~name:"masc_board_probe" ~visibility:`Null ~permission:`Null
             ; mk_tool ~name:"unknown" ~visibility:(`String "public")
                 ~permission:(`String "canreadstate")
             ]))
@@ -11535,7 +11527,10 @@ let test_tools_dashboard_access_fields () =
   in
   check_states "listed" ~visibility:"reported" ~permission:"reported";
   check_states "hidden" ~visibility:"reported" ~permission:"reported";
-  check_states "nulls" ~visibility:"not reported" ~permission:"not reported";
+  let unassigned = row "masc_board_probe" in
+  Alcotest.(check bool) "a name prefix cannot supply a missing group" true
+    (unassigned.domain = None && unassigned.family = None);
+  check_states "masc_board_probe" ~visibility:"not reported" ~permission:"not reported";
   check_states "unknown" ~visibility:"unreadable" ~permission:"unreadable";
   Alcotest.(check bool) "default reads as Visibility_default" true
     ((row "listed").visibility

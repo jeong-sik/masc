@@ -1349,26 +1349,41 @@ def source_models(binary, source, timeout, refresh=False, base_path=None):
     return merge_model_suggestions(source, observed, curated), origin
 
 
+def catalog_context(catalog, observations):
+    limits = [n for n in (catalog.get('max_context'), *observations) if positive_integer(n)]
+    return min(limits, default=None)
+
+
+def curated_suggestion(row, observations):
+    # A paginated listing can describe the same model more than once.
+    # Retain every known restriction, regardless of page order.
+    context = catalog_context(row, (item.get('context') for item in observations))
+    model = dict(id=row['id'], label=row.get('label') or row['id'],
+                 context=context, existing=None, catalog=row)
+    for key in ('supports_image_input', 'tools', 'supported_reasoning_efforts', 'default_reasoning_effort'):
+        values = [item[key] for item in observations if key in item]
+        if not values:
+            continue
+        if key in ('supports_image_input', 'tools'):
+            if any(value is not None and type(value) is not bool for value in values):
+                raise SetupError('The endpoint returned an invalid capability for ' + row['id'])
+            declared = [v for v in values if v is not None]
+            model[key] = all(declared) if declared else None
+        elif all(value == values[0] for value in values):
+            model[key] = values[0]
+    return model
+
+
 def merge_model_suggestions(source, observed, curated):
     """Keep catalog and declaration order within each display group."""
     rows = []
     curated_ids = {row['id'] for row in curated}
     if curated:
-        first_observation = {}
+        observations = {}
         for item in observed:
-            first_observation.setdefault(item['id'], item)
-        for row in curated:
-            discovered = first_observation.get(row['id'])
-            context = row.get('max_context')
-            if discovered and positive_integer(discovered.get('context')):
-                context = min(context, discovered['context']) if positive_integer(context) else discovered['context']
-            model = dict(id=row['id'], label=row.get('label') or row['id'],
-                         context=context, existing=None, catalog=row)
-            if discovered is not None:
-                for key in ('supported_reasoning_efforts', 'default_reasoning_effort', 'supports_image_input', 'tools'):
-                    if key in discovered:
-                        model[key] = discovered[key]
-            rows.append(model)
+            if item['id'] in curated_ids:
+                observations.setdefault(item['id'], []).append(item)
+        rows.extend(curated_suggestion(row, observations.get(row['id'], ())) for row in curated)
 
     # An account switch invalidates both membership and effective CLI context.
     choice = source.get('choice')
@@ -1432,9 +1447,8 @@ def named_model_spec(source, model):
                          'select a tool-capable model')
     if not model_text(catalog.get('model_key')) or catalog.get('id') != model['id']:
         raise SetupError('The selected model has no matching key in the installed catalog')
-    context = model.get('context')
     spec = dict(choice=source['choice'], model=model['id'],
-                max_context=context if positive_integer(context) else catalog['max_context'],
+                max_context=catalog_context(catalog, [model.get('context')]),
                 tools=True,
                 streaming=catalog.get('supports_streaming') is True,
                 endpoint=source['endpoint'],
@@ -1567,7 +1581,7 @@ def select_connections(binary, inventory, timeout, credentials=None, base_path=N
         if len(chosen) != 1:
             raise SetupError('choose Configure later alone, or select connections')
         return [], [], {}
-    selected, specs, names = [], [], {}
+    selections, names = {}, {}
     for index in chosen:
         if index == len(sources):
             kind = pick('Server type', ['OpenAI-compatible / vLLM', 'llama.cpp', 'Ollama'])[0]
@@ -1622,13 +1636,13 @@ def select_connections(binary, inventory, timeout, credentials=None, base_path=N
             for model_index in indexes:
                 model = models[model_index]
                 runtime_id, spec = resolve_model_spec(source, model, timeout, binary=binary, base_path=base_path)
-                if runtime_id not in selected:
-                    selected.append(runtime_id)
-                    names[runtime_id] = source['label'] + ' / ' + (model['label'] if is_acp(source['choice']) else model['id'])
-                    if spec:
-                        specs.append(spec)
+                if runtime_id in selections and selections[runtime_id] != spec:
+                    raise SetupError('Different selections resolve to the same runtime ' + runtime_id)
+                selections[runtime_id] = spec
+                display = model['label'] if is_acp(source['choice']) else model['id']
+                names.setdefault(runtime_id, source['label'] + ' / ' + display)
             break
-    return selected, specs, names
+    return list(selections), [spec for spec in selections.values() if spec is not None], names
 
 
 ACCOUNT_LOGIN_CLIENTS = {'codex': 'codex', 'claude_code': 'claude'}

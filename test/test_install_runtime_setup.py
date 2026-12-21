@@ -1164,7 +1164,7 @@ class ModelReleaseSelection(unittest.TestCase):
         release_catalog['models'].extend([release_catalog['models'][0]] * 2)
         self.assertIsNone(SETUP.releases_by_id(source)['exact-recent'])
 
-    def test_merge_preserves_distinct_bindings_and_first_observation(self):
+    def test_merge_preserves_distinct_bindings_and_all_observed_limits(self):
         declared = [dict(id='account.' + model, model='same', max_context=window)
                     for model, window in [('m1', 15), ('m2', 25)]]
         source = dict(choice='openai_compatible', rows=declared)
@@ -1273,6 +1273,41 @@ class NamedCatalogSources(unittest.TestCase):
         merged, = SETUP.merge_model_suggestions(source, [row], [catalog])
         with self.assertRaises(SETUP.SetupError):
             SETUP.named_model_spec(source, merged)
+
+    def test_distinct_answers_cannot_hide_behind_one_native_id(self):
+        source = self.catalog_sources(self.INVENTORY)[0]
+        models = [dict(id=name, label=name) for name in ('vendor/name', 'vendor.name')]
+        def choose(specs):
+            with patch.object(SETUP, 'connection_sources', return_value=[source]), \
+                    patch.object(SETUP, 'pick_connection_sources', return_value=([source], [0])), \
+                    patch.object(SETUP, 'prepare_connection', return_value=source), \
+                    patch.object(SETUP, 'source_models', return_value=(models, 'catalog')), \
+                    patch.object(SETUP, 'pick', return_value=[0, 1]), \
+                    patch.object(SETUP, 'resolve_model_spec', side_effect=[('one', spec) for spec in specs]), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                return SETUP.select_connections('/fixture', {}, 1)
+        with self.assertRaises(SETUP.SetupError):
+            choose(models)
+        self.assertEqual(choose([models[0], models[0]])[:2], (['one'], [models[0]]))
+
+    def test_repeated_endpoint_ids_do_not_depend_on_page_order(self):
+        source = self.catalog_sources(self.INVENTORY)[0]
+        catalog = dict(id='shared', model_key='server-key', max_context=100,
+                       supports_tools=True, supports_image_input=True)
+        observations = [dict(id='shared', context=100, tools=True, supports_image_input=True),
+                        dict(id='shared', context=55, tools=False, supports_image_input=False),
+                        dict(id='shared', context=None, tools=None, supports_image_input=None)]
+        for pages in (observations, observations[::-1]):
+            row, = SETUP.merge_model_suggestions(source, pages, [catalog])
+            self.assertEqual(row['context'], 55)
+            self.assertIs(row['supports_image_input'], False)
+            with self.assertRaises(SETUP.SetupError):
+                SETUP.named_model_spec(source, row)
+            allowed = [dict(item, tools=True) for item in pages]
+            row, = SETUP.merge_model_suggestions(source, allowed, [catalog])
+            spec = SETUP.named_model_spec(source, row)
+            self.assertEqual(spec['max_context'], 55)
+            self.assertIs(spec['supports_image_input'], False)
 
     def test_resolve_rejects_a_served_id_the_catalog_does_not_curate(self):
         source = self.catalog_sources(self.INVENTORY)[0]

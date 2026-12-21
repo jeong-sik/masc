@@ -767,9 +767,8 @@ let same_text_response (a : Keeper_chat_events.text_response)
 (* How the run's last call on its stream went. *)
 type stream_end =
   | Ended_as_asked
-  | Refused of error option
-      (* None of the final payload landed. Preserve any failure to close
-         the stream independently of a previously delivered message. *)
+  | Refused
+      (* None of the final payload landed. The transport tracks closure. *)
   | Failed of error
 
 (* Whether the reply's first piece went out on the stream. *)
@@ -1070,13 +1069,14 @@ let adapter_loop_with_transport
      request. Session status, approval controls and cleanup have their own
      results. A rejected second page cannot retract a first page. *)
   let evidence = ref Connector_laws.No_evidence in
+  let remember current = evidence := Connector_laws.combine_effect !evidence current in
   let observe classify result =
     let current =
       match result with
       | Ok _ -> Connector_laws.Committed
       | Error failure -> classify failure
     in
-    evidence := Connector_laws.combine_effect !evidence current;
+    remember current;
     result
   in
   let observe_post result =
@@ -1085,8 +1085,14 @@ let adapter_loop_with_transport
       | Not_sent | Refused _ -> Connector_laws.No_evidence
       | Maybe_sent -> Uncertain) result
   in
-  let observe_stream result =
-    observe (fun error ->
+  (* Only final text, media and status writes are evidence for the reply.
+     A preview, a card and an empty cleanup do not deliver a later notice. *)
+  let observe_stream ~chunks ~blocks result =
+    let carries_text = List.exists (function
+      | Slack_chat_stream.Markdown_text text -> text <> ""
+      | Task_update _ | Plan_update _ -> false) chunks in
+    if not carries_text && blocks = [] then result
+    else observe (fun error ->
       match stream_refusal error with
       | Ended_by_slack | Method_paused | Applied_nothing | Stop_delivery _ ->
         Connector_laws.No_evidence
@@ -1127,24 +1133,40 @@ let adapter_loop_with_transport
      separately from the visible answer receipt. *)
   let cleanup = ref (Ok ()) in
   let remember_cleanup result = if Result.is_ok !cleanup then cleanup := result in
+  (* Each open message needs its own confirmation. A later successful
+     close or deletion of the same message resolves the earlier failure. *)
+  let unclosed = ref String_map.empty in
+  let closed ts = unclosed := String_map.remove ts !unclosed in
   let settle_delivery = function
-    | Ok () -> on_send_result !cleanup
     | Error _ as failure -> on_send_result failure
+    | Ok () ->
+      (match !cleanup, String_map.choose_opt !unclosed with
+       | Error _ as failed, _ -> on_send_result failed
+       | Ok (), Some (_, error) -> on_send_result (Error error)
+       | Ok (), None -> on_send_result (Ok ()))
   in
   let stream_transport =
     Option.map (fun transport ->
         let start_stream ~chunks =
           with_pause start_pacing (fun () -> transport.start_stream ~chunks)
-          |> observe_stream
         and append_stream ~ts ~chunks =
           with_pause pacing (fun () -> transport.append_stream ~ts ~chunks)
-          |> observe_stream
         and stop_stream ~wait ~ts ~chunks ~blocks ~session_status =
-          with_pause stop_pacing (fun () ->
-            transport.stop_stream ~wait ~ts ~chunks ~blocks ~session_status)
-          |> observe_stream
+          let result =
+            with_pause stop_pacing (fun () ->
+              transport.stop_stream ~wait ~ts ~chunks ~blocks ~session_status)
+          in
+          (match result with
+           | Ok () -> closed ts
+           | Error error ->
+             match stream_refusal error with
+             | Ended_by_slack -> closed ts
+             | Method_paused | Applied_nothing | Stop_delivery _ | Maybe_applied _ ->
+               unclosed := String_map.add ts (error_of_stream error) !unclosed);
+          result
         and delete_stream ~ts =
           let result = transport.delete_stream ~ts in
+          Result.iter (fun () -> closed ts) result;
           remember_cleanup result;
           result
         in
@@ -1916,6 +1938,7 @@ let adapter_loop_with_transport
     match
       transport.stop_stream ~wait:Slack_chat_stream.Wait_once ~ts
         ~chunks:(held @ chunks) ~blocks ~session_status:final_status
+      |> observe_stream ~chunks ~blocks
     with
     | Ok () ->
       stream := Finished;
@@ -1926,8 +1949,8 @@ let adapter_loop_with_transport
       (match stream_refusal error with
        | Ended_by_slack ->
          stream := Finished;
-         Refused None
-       | Method_paused -> Refused (Some (error_of_stream error))
+         Refused
+       | Method_paused -> Refused
        | Applied_nothing ->
          (* What the call carried goes out another way. The stream still
             ends, with its cards as they now are, or it would show streaming
@@ -1939,10 +1962,10 @@ let adapter_loop_with_transport
           | Ok () ->
             stream := Finished;
             stopped_as final_status;
-            Refused None
+            Refused
           | Error error ->
             stream_failed ~call:"chat.stopStream" error;
-            Refused (Some (error_of_stream error)))
+            Refused)
        | Stop_delivery error | Maybe_applied error -> Failed error)
   in
   let post_piece ~mentionable result piece =
@@ -1969,13 +1992,13 @@ let adapter_loop_with_transport
       let chunks = terminal_plan_chunks ~has_plan ~plan_phase ~target_phase in
       (match finish_stream transport ~ts ~card_ids ~chunks ~blocks with
        | Ended_as_asked -> Ok ()
-       | Refused _ -> send_blocks ~content:"" ~blocks
+       | Refused -> send_blocks ~content:"" ~blocks
        | Failed error -> Error error)
     | Some transport, Stopped_by_user { ts; has_plan; plan_phase; text_state = _ } ->
       let chunks = terminal_plan_chunks ~has_plan ~plan_phase ~target_phase in
       (match finish_stream transport ~ts ~card_ids:[] ~chunks ~blocks with
        | Ended_as_asked -> Ok ()
-       | Refused _ -> send_blocks ~content:"" ~blocks
+       | Refused -> send_blocks ~content:"" ~blocks
        | Failed error -> Error error)
     | Some transport, Not_started ->
       (match cards_for_fresh_stream ~also:[] with
@@ -1991,7 +2014,7 @@ let adapter_loop_with_transport
             mark_sent recarried;
             (match finish_stream transport ~ts ~card_ids:[] ~chunks:[] ~blocks with
              | Ended_as_asked -> Ok ()
-             | Refused _ -> send_blocks ~content:"" ~blocks
+             | Refused -> send_blocks ~content:"" ~blocks
              | Failed error -> Error error)
           | Error error ->
             stream_failed ~call:"chat.startStream" error;
@@ -2026,7 +2049,7 @@ let adapter_loop_with_transport
         let block_result =
           match blocks, outcome with
           | [], _ | _ :: _, Ended_as_asked -> Ok ()
-          | _ :: _, Refused _ -> send_blocks ~content:drawn.visual_fallback ~blocks
+          | _ :: _, Refused -> send_blocks ~content:drawn.visual_fallback ~blocks
           | _ :: _, Failed error -> Error error
         in
         if String.equal target_wire "" then Head_sent block_result
@@ -2049,7 +2072,8 @@ let adapter_loop_with_transport
         match start_chunks with
         | [] -> Head_not_sent No_stream
         | _ :: _ ->
-          (match transport.start_stream ~chunks:start_chunks with
+          (match transport.start_stream ~chunks:start_chunks
+                 |> observe_stream ~chunks:start_chunks ~blocks:[] with
           | Ok ts ->
             recarry_card_ids := [];
             mark_sent recarried;
@@ -2087,7 +2111,7 @@ let adapter_loop_with_transport
                ~blocks:(blocks @ head_feedback)
            with
            | Ended_as_asked -> Head_sent (Ok ())
-           | Refused _ -> Head_not_sent After_refusal
+           | Refused -> Head_not_sent After_refusal
            | Failed error -> Head_sent (Error error))
         | Streaming_text { wire; response = _ }
           when String.starts_with ~prefix:wire target_wire ->
@@ -2104,19 +2128,27 @@ let adapter_loop_with_transport
               ~chunks:(plan_chunks @ text_chunks)
               ~blocks:(blocks @ head_feedback)
           in
-          if String.equal suffix "" then finish_after_text outcome
+          let prefix_visible () =
+            if wire <> "" then remember Connector_laws.Committed
+          in
+          if String.equal suffix "" then (
+            prefix_visible ();
+            finish_after_text outcome)
           else
             (match outcome with
              | Ended_as_asked -> Head_sent (Ok ())
-             | Refused _ ->
+             | Refused ->
                (match transport.delete_stream ~ts with
                 | Ok () -> ()
                 | Error error ->
+                  prefix_visible ();
                   Log.Keeper.warn
                     "keeper_chat_slack: chat.delete of partial stream %s failed: %s"
                     ts (Format.asprintf "%a" pp_error error));
                Head_not_sent After_refusal
-             | Failed error -> Head_sent (Error error))
+             | Failed error ->
+               prefix_visible ();
+               Head_sent (Error error))
         | Streaming_text _ | Text_uncertain ->
           discard_stream_for_replacement ();
           deliver_on_fresh_stream transport
@@ -2176,7 +2208,7 @@ let adapter_loop_with_transport
            ~blocks:[]
        with
        | Ended_as_asked -> Ok ()
-       | Refused _ -> send_plain ~content:notice
+       | Refused -> send_plain ~content:notice
        | Failed error -> Error error)
     | Some transport, Stopped_by_user { ts; _ } ->
       (match
@@ -2184,7 +2216,7 @@ let adapter_loop_with_transport
            ~blocks:[]
        with
        | Ended_as_asked -> Ok ()
-       | Refused _ -> send_plain ~content:notice
+       | Refused -> send_plain ~content:notice
        | Failed error -> Error error)
     | Some transport, Not_started ->
       (match cards_for_fresh_stream ~also:[] with
@@ -2195,15 +2227,14 @@ let adapter_loop_with_transport
            :: task_chunks recarried
            @ [ notice_chunk notice ]
          in
-         (match transport.start_stream ~chunks:start_chunks with
+         (match transport.start_stream ~chunks:start_chunks
+                |> observe_stream ~chunks:start_chunks ~blocks:[] with
           | Ok ts ->
             recarry_card_ids := [];
             mark_sent recarried;
             (* startStream already contained the notice. The empty stop is
                cleanup only, even on a 429 or a lost acknowledgement. *)
-            (match finish_stream transport ~ts ~card_ids:[] ~chunks:[] ~blocks:[] with
-             | Ended_as_asked | Refused None -> ()
-             | Refused (Some error) | Failed error -> remember_cleanup (Error error));
+            ignore (finish_stream transport ~ts ~card_ids:[] ~chunks:[] ~blocks:[] : stream_end);
             Ok ()
           | Error error ->
             stream_failed ~call:"chat.startStream" error;
@@ -2356,7 +2387,8 @@ let adapter_loop_with_transport
              | [], true, _ ->
                (* Local media files were already uploaded directly into the
                   thread; remove any empty tool-card stream. *)
-               discard_streams (), true
+               remember_cleanup (discard_streams ());
+               Ok (), true
              | [], false, Some err ->
                (* No visible part reached the channel. Keep the media failure
                   even when an empty stream also needs cleanup. *)

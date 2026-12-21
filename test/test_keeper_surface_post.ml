@@ -1625,6 +1625,21 @@ let test_slack_reaction_goes_through_the_keepers_own_app () =
          | Ok reaction -> reaction
          | Error detail -> fail detail
        in
+       (* The app is live, but this DM has no verified sender team. Both
+          approved operations reach the transport's pre-send check. *)
+       let withdrawn label (result : Masc.Keeper_tool_execution.t) =
+         match result.disposition, result.failure_effect_disposition with
+         | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
+         | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
+           failf "%s was not recorded as unsent: %s" label result.raw_output
+       in
+       withdrawn "reaction"
+         (Masc.Keeper_tool_in_process_runtime.replay_connector_reaction_with_outcome
+            ~config ~meta ~continuation_channel:dm_turn approved);
+       withdrawn "session close"
+         (Masc.Keeper_tool_in_process_runtime.replay_connector_slack_session_with_outcome
+            ~config ~meta ~continuation_channel:dm_turn
+            { channel_id = "D777"; thread_ts = "1712345678.000100"; action = Close });
        Slack_apps.set_keeper_apps ~folder_problems:[] [];
        refused "an approved reaction of a Keeper whose app is gone"
          ~reason:"no Slack app of its own"
@@ -3102,6 +3117,17 @@ let test_slack_session_own_app_routing_and_exec () =
         | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
         | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
           failf "Slack Rejected must fail as Proven_pre_effect: %s" err_res.raw_output);
+       let uncertain =
+         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_slack_session_with_exec
+           ~config ~meta
+           ~exec:(fun ~token:_ _control ->
+             Error (Slack_chat_stream.Transport (Slack_rest_client.Http_status { code = 503; body = "" })))
+           rejected_close
+       in
+       (match uncertain.disposition, uncertain.failure_effect_disposition with
+        | Tool_result.Failed _, Tool_result.Effect_outcome_unknown -> ()
+        | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
+          failf "a 503 leaves the close uncertain: %s" uncertain.raw_output);
        check bool "failed close does not mark session closed" false
          (Masc.Keeper_chat_slack.For_testing.is_session_closed
             ~keeper_name:"alice" ~channel_id:"D888" ~thread_ts:"1712345678.000500");

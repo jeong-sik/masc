@@ -18,8 +18,8 @@
     A link id is drawn here, and drawn again while the snapshot names it, at
     most {!attempts} times.
 
-    {!owner} is the one read a Slack gate rests on: the person a Slack
-    account acts as, in a snapshot the zone could be trusted for. *)
+    {!active_link} and {!owner} read who a Slack account acts as in a
+    snapshot the zone could be trusted for. *)
 
 type error =
   | Id_not_drawn of Authz_id.error  (** [draw] gave a value that is not an id. *)
@@ -99,12 +99,19 @@ type owner_refusal =
 
 val owner_refusal_to_string : owner_refusal -> string
 
-(** The person the Slack account acts as, in the state of one snapshot that
+(** The link id and the person the Slack account acts as, in a snapshot that
     the zone could be trusted for ({!Authz_zone.read}), with the checks of a
     browser session ({!Authz_browser_session.authenticate}): the link is live
     and not held, and its owner is active and not held. A zone whose files
     stopped or disagree gives no such snapshot, so no Slack account acts on
     one. *)
+val active_link
+  :  Authz_zone.trusted
+  -> team_id:Authz_types.Slack_team_id.t
+  -> slack_user_id:Authz_types.Slack_user_id.t
+  -> (Authz_types.Slack_link_id.t * Authz_types.User_id.t, owner_refusal) result
+
+(** The person from {!active_link}, when the caller needs no link id. *)
 val owner
   :  Authz_zone.trusted
   -> team_id:Authz_types.Slack_team_id.t

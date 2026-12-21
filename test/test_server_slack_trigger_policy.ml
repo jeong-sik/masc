@@ -2562,7 +2562,7 @@ let test_tool_approval_authorized_approve_and_deny () =
              ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
                edits := (channel_id, ts, text, blocks) :: !edits;
                Ok ())
-             ~post_ephemeral:(fun ~channel_id ~user_id ?thread_ts ~text () ->
+             ~post_ephemeral:(fun ~authorize:_ ~channel_id ~user_id ?thread_ts ~text () ->
                ephemerals := (channel_id, user_id, thread_ts, text) :: !ephemerals;
                Ok ())
              ingress ~dispatch_for_delivery:unused_approval_dispatch ~clock
@@ -2643,7 +2643,7 @@ let test_tool_approval_bystander_refused_and_requester_still_settles () =
            ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
              edits := (channel_id, ts, text, blocks) :: !edits;
              Ok ())
-           ~post_ephemeral:(fun ~channel_id ~user_id ?thread_ts ~text () ->
+           ~post_ephemeral:(fun ~authorize:_ ~channel_id ~user_id ?thread_ts ~text () ->
              ephemerals := (channel_id, user_id, thread_ts, text) :: !ephemerals;
              Ok ())
            ingress ~dispatch_for_delivery:unused_approval_dispatch ~clock
@@ -2735,7 +2735,7 @@ let test_tool_approval_uses_registered_owner () =
            ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
              edits := (channel_id, ts, text, blocks) :: !edits;
              Ok ())
-           ~post_ephemeral:(fun ~channel_id ~user_id ?thread_ts ~text () ->
+           ~post_ephemeral:(fun ~authorize:_ ~channel_id ~user_id ?thread_ts ~text () ->
              ephemerals := (channel_id, user_id, thread_ts, text) :: !ephemerals;
              Ok ())
            ingress ~dispatch_for_delivery:unused_approval_dispatch ~clock
@@ -2815,7 +2815,7 @@ let test_tool_approval_app_channel_keeper_and_spoof_guards () =
            ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
              edits := (channel_id, ts, text, blocks) :: !edits;
              Ok ())
-           ~post_ephemeral:(fun ~channel_id ~user_id ?thread_ts ~text () ->
+           ~post_ephemeral:(fun ~authorize:_ ~channel_id ~user_id ?thread_ts ~text () ->
              ephemerals := (channel_id, user_id, thread_ts, text) :: !ephemerals;
              Ok ())
            ingress ~dispatch_for_delivery:unused_approval_dispatch ~clock
@@ -2915,7 +2915,7 @@ let test_tool_approval_late_answer_remembered () =
            ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
              edits := (channel_id, ts, text, blocks) :: !edits;
              Ok ())
-           ~post_ephemeral:(fun ~channel_id:_ ~user_id:_ ?thread_ts:_ ~text:_ () ->
+           ~post_ephemeral:(fun ~authorize:_ ~channel_id:_ ~user_id:_ ?thread_ts:_ ~text:_ () ->
              Ok ())
            ingress ~dispatch_for_delivery:unused_approval_dispatch ~clock
            ~base_dir:base

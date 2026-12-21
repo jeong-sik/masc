@@ -64,14 +64,48 @@ let asked ~environment ~keeper_name ~sender_team_id ~place () =
   }
 ;;
 
-let linked_by_code_notice person =
-  "이 Slack 계정을 MASC 사용자 "
-  ^ Authz_types.User_id.to_string person
-  ^ "에 연결했어요. Keeper와 대화하려면 해당 Keeper의 주인 인증 또는 손님 초대가 필요해요."
+type notice =
+  | Information of string
+  | Linked_by_code of { person : Authz_types.User_id.t; link_id : Authz_types.Slack_link_id.t }
+  | Guest_by_code of Authz_types.Slack_guest_grant_id.t
+
+let notice_text = function
+  | Information text -> text
+  | Linked_by_code { person; link_id = _ } ->
+    "이 Slack 계정을 MASC 사용자 "
+    ^ Authz_types.User_id.to_string person
+    ^ "에 연결했어요. Keeper와 대화하려면 해당 Keeper의 주인 인증 또는 손님 초대가 필요해요."
+  | Guest_by_code _ -> "이 Keeper의 손님이 됐어요. 이제 하고 싶은 말을 보내 주세요."
+;;
+
+let notice_current ~keeper_name ~sender_team_id ~user_id = function
+  | Information _ -> true
+  | Linked_by_code { person; link_id } ->
+    let environment = Runtime_account_access.keeper_access_environment () in
+    (match environment, Access.account ~sender_team_id ~sender_user_id:user_id with
+     | Runtime_account_access.Multi_account_zone zone, Some (team_id, slack_user_id) ->
+       (match Authz_zone.read zone with
+        | Error _ -> false
+        | Ok trusted ->
+          (match Authz_slack_link.active_link trusted ~team_id ~slack_user_id with
+           | Ok (id, owner) ->
+             Authz_types.Slack_link_id.equal id link_id && Authz_types.User_id.equal owner person
+           | Error _ -> false))
+     | Runtime_account_access.Multi_account_zone _, None
+     | (Runtime_account_access.No_keeper_access | Test_operator_access), _ -> false)
+  | Guest_by_code grant_id ->
+    let decision =
+      Access.decide (Runtime_account_access.keeper_access_environment ())
+        ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id ~place:Access.Direct_message
+    in
+    (match decision with
+     | Access.Guest { grant; linked = _ } -> Authz_types.Slack_guest_grant_id.equal grant grant_id
+     | Access.Linked_and_allowed _ | Access.Test_operator | Access.Not_linked
+     | Access.Linked_not_allowed _ | Access.Guest_refused _ | Access.Zone_uncertain _
+     | Access.No_access_environment -> false)
 ;;
 
 let code_link_failed_notice = "연결하지 못했어요. masc 대시보드에서 새 코드를 받아 다시 보내 주세요."
-let guest_by_code_notice = "이 Keeper의 손님이 됐어요. 이제 하고 싶은 말을 보내 주세요."
 
 let guest_code_failed_notice =
   "손님이 되지 못했어요. 코드를 준 분에게 새 코드를 받아 다시 보내 주세요."
@@ -282,7 +316,7 @@ let guest_by_code
 
 let code_sent ~tell notice reason =
   tell notice;
-  Turned_away { notice = Some notice; receipt = Ok (Gw.Intentionally_ignored reason) }
+  Turned_away { notice = Some (notice_text notice); receipt = Ok (Gw.Intentionally_ignored reason) }
 ;;
 
 (* What the decision makes of an event that carried no live code: logged,
@@ -290,7 +324,7 @@ let code_sent ~tell notice reason =
 let judged
   : type paths.
     path:paths path
-    -> tell:(string -> unit)
+    -> tell:(notice -> unit)
     -> environment:Runtime_account_access.keeper_access_environment
     -> keeper_name:string
     -> channel_id:string
@@ -329,7 +363,7 @@ let judged
        (path_label path) keeper_name channel_id event_id);
   let verdict = verdict ~path ~asked:(asked ~environment ~keeper_name ~sender_team_id ~place) decision in
   (match verdict with
-   | Turned_away { notice = Some text; receipt = _ } -> tell text
+   | Turned_away { notice = Some text; receipt = _ } -> tell (Information text)
    | Turned_away { notice = None; receipt = _ } | Admitted -> ()
    | Guest_admitted (_ : Authz_types.Slack_guest_grant_id.t) -> ());
   verdict
@@ -340,7 +374,7 @@ let handle_codes
     Runtime_account_access.keeper_access_environment
     -> Access.decision
     -> path:paths path
-    -> tell:(string -> unit)
+    -> tell:(notice -> unit)
     -> keeper_name:string
     -> channel_id:string
     -> event_id:string
@@ -363,7 +397,7 @@ let handle_codes
           (Authz_types.User_id.to_string person)
           (Authz_types.Slack_link_id.to_string link_id)
           event_id;
-        linked_by_code_notice person
+        Linked_by_code { person; link_id }
       | Error error ->
         Log.Server.error
           "Slack account not linked by a spent link code keeper=%s channel=%s user=%s team=%s person=%s event=%s: %s"
@@ -371,7 +405,7 @@ let handle_codes
           (Option.value sender_team_id ~default:"(none)")
           (Authz_types.User_id.to_string person)
           event_id (Authz_slack_link.error_to_string error);
-        code_link_failed_notice
+        Information code_link_failed_notice
     in
     code_sent ~tell notice Gw.Link_code_sent
   | None ->
@@ -387,7 +421,7 @@ let handle_codes
              (Authz_types.User_id.to_string author)
              (Authz_types.Slack_guest_grant_id.to_string grant_id)
              event_id;
-           guest_by_code_notice
+           Guest_by_code grant_id
          | Error error ->
            Log.Server.error
              "Slack guest not granted by a spent guest code keeper=%s channel=%s user=%s team=%s author=%s event=%s: %s"
@@ -395,18 +429,18 @@ let handle_codes
              (Option.value sender_team_id ~default:"(none)")
              (Authz_types.User_id.to_string author)
              event_id (Authz_slack_guest.error_to_string error);
-           guest_code_failed_notice
+           Information guest_code_failed_notice
        in
        code_sent ~tell notice Gw.Guest_code_sent
      | None when Option.fold ~none:false ~some:Slack_account.Link_codes.is_link_code text ->
        (match path with
-        | Turn -> code_sent ~tell code_link_failed_notice Gw.Link_code_sent
+        | Turn -> code_sent ~tell (Information code_link_failed_notice) Gw.Link_code_sent
         | Ambient | Home -> refused ~path ~notice:(fun () -> code_link_failed_notice) Gw.Link_code_sent)
      | None when Option.fold ~none:false ~some:Slack_guest_codes.is_invitation text ->
        (* A spent, wrong-Keeper or misplaced invitation is still a control
           message. Do not write it to a model transcript or ambient history. *)
        (match path with
-        | Turn -> code_sent ~tell guest_code_failed_notice Gw.Guest_code_sent
+        | Turn -> code_sent ~tell (Information guest_code_failed_notice) Gw.Guest_code_sent
         | Ambient | Home -> refused ~path ~notice:(fun () -> guest_code_failed_notice) Gw.Guest_code_sent)
      | None ->
        judged ~path ~tell ~environment ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place decision)

@@ -198,7 +198,8 @@ module For_testing : sig
        blocks:Yojson.Safe.t list ->
        (unit, string) result) ->
     ?post_ephemeral:
-      (channel_id:string ->
+      (authorize:(unit -> bool) ->
+       channel_id:string ->
        user_id:string ->
        ?thread_ts:string ->
        text:string ->
@@ -231,7 +232,8 @@ module For_testing : sig
     ?bot_user_id:string ->
     context_cache:Slack_context_cache.t ->
     ?post_ephemeral:
-      (channel_id:string ->
+      (authorize:(unit -> bool) ->
+       channel_id:string ->
        user_id:string ->
        ?thread_ts:string ->
        text:string ->

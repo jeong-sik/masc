@@ -50,9 +50,9 @@ Proof.
     destruct before; try discriminate closed; inversion move; reflexivity.
 Qed.
 
-(** Apply [writes_open] across an entire answer. An operation can
-    retract or supersede existing knowledge of a closed source. No later
-    operation in that answer can introduce a fresh active item about it. *)
+(** Apply [writes_open] across an entire answer with one source snapshot.
+    A closed source allows retraction. Any active item still bound to it
+    after the answer must already have been present unchanged. *)
 Definition no_new_active (read : nat -> K.source_state) : Prop :=
   forall cap q s ops item,
     K.inv s -> K.kbind item = K.Until_ends source -> K.is_active item = true ->

@@ -144,18 +144,18 @@ module Pacing = struct
   let plan t intent =
     let retry, local =
       match t.resume, t.last, intent with
-      | None, None, _ | None, Some _, Connector_laws.Settle -> 0., 0.
-      | Some _, _, _ | None, Some _, (Preview | Retire) ->
+      | None, None, _ | None, Some _, (Connector_laws.Settle | Retire) -> 0., 0.
+      | Some _, _, _ | None, Some _, Preview ->
         let now = t.now () in
         let local =
           match t.last, intent with
-          | Some last, (Connector_laws.Retire | Preview) -> t.interval -. (now -. last)
-          | None, (Retire | Preview) | (None | Some _), Settle -> 0.
+          | Some last, Connector_laws.Preview -> t.interval -. (now -. last)
+          | None, Preview | (None | Some _), (Retire | Settle) -> 0.
         in
         remaining_at t now, local
     in
     match Connector_laws.pace intent (retry > 0.) (local > 0.) with
     | Write_now -> Send
     | Coalesce -> Merge
-    | Wait_then_write -> Wait (max retry local)
+    | Wait_then_write -> Wait retry
 end

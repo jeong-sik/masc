@@ -638,6 +638,8 @@ type stream_refusal =
   | Ended_by_slack
       (* Slack ends a stream 10 minutes after it starts, however often it was
          appended to. *)
+  | Method_paused
+      (* Slack applied nothing and a smaller payload cannot lift a 429. *)
   | Applied_nothing
       (* Slack refused the call and applied none of it, so what it carried can
          still go out another way. *)
@@ -646,9 +648,9 @@ type stream_refusal =
 
 let stream_refusal = function
   | Slack_chat_stream.Not_in_streaming_state -> Ended_by_slack
+  | Slack_chat_stream.Rate_limited _ -> Method_paused
   | Slack_chat_stream.Stopped_by_user
   | Slack_chat_stream.Streaming_mode_mismatch
-  | Slack_chat_stream.Rate_limited _
   | Slack_chat_stream.Rejected _ -> Applied_nothing
   | (Slack_chat_stream.Server_error _ | Slack_chat_stream.Transport _) as error ->
     Maybe_applied (error_of_stream error)
@@ -1295,28 +1297,52 @@ let adapter_loop_with_transport
     ?base_url
     ?(on_visible_reply = fun ~answer:_ _ -> ()) ?(on_send_result = fun _ -> ()) () =
   let pacing = Pacing.create ?now () in
-  (* NDT-OK: durable approval timestamps are wall time. Only the pacing
-     clock above governs the preview schedule. Tests can inject both. *)
+  let start_pacing = Pacing.create ?now () in
+  let stop_pacing = Pacing.create ?now () in
+  (* NDT-OK: durable approval timestamps use wall time. Tests can inject
+     both the pacing clock and this one. *)
   let now = Option.value now ~default:Unix.gettimeofday in
-  (* Every append shares Slack's pause, including task and plan updates.
-     chat.stopStream and chat.delete have independent method budgets. *)
+  (* Slack limits each method independently across messages. Wait_once
+     already consumed the REST client's retry, so remember any 429 it
+     returned without renewing the deadline on a local refusal. *)
+  let with_pause pacing request =
+    let remaining = Pacing.remaining pacing in
+    if remaining > 0. then
+      Error (Slack_chat_stream.Rate_limited { retry_after_sec = Some remaining })
+    else
+      let result = request () in
+      (match result with
+       | Error (Slack_chat_stream.Rate_limited { retry_after_sec = Some seconds }) ->
+         Pacing.defer pacing ~seconds
+       | Ok _ | Error (Rate_limited { retry_after_sec = None }
+                       | Not_in_streaming_state | Stopped_by_user
+                       | Streaming_mode_mismatch | Rejected _
+                       | Server_error _ | Transport _) -> ());
+      result
+  in
+  (* A replacement can deliver the full answer while the original draft
+     remains on Slack. Keep its deletion failure in the turn's settlement,
+     separately from the visible answer receipt. *)
+  let cleanup = ref (Ok ()) in
+  let settle_delivery = function
+    | Ok () -> on_send_result !cleanup
+    | Error _ as failure -> on_send_result failure
+  in
   let stream_transport =
     Option.map (fun transport ->
-        let append_stream ~ts ~chunks =
-          let remaining = Pacing.remaining pacing in
-          if remaining > 0. then
-            Error (Slack_chat_stream.Rate_limited { retry_after_sec = Some remaining })
-          else
-            match transport.append_stream ~ts ~chunks with
-            | Error (Slack_chat_stream.Rate_limited { retry_after_sec = Some seconds }) as e ->
-              Pacing.defer pacing ~seconds;
-              e
-            | (Ok () | Error (Rate_limited { retry_after_sec = None }
-                              | Not_in_streaming_state | Stopped_by_user
-                              | Streaming_mode_mismatch | Rejected _
-                              | Server_error _ | Transport _)) as result -> result
+        let start_stream ~chunks =
+          with_pause start_pacing (fun () -> transport.start_stream ~chunks)
+        and append_stream ~ts ~chunks =
+          with_pause pacing (fun () -> transport.append_stream ~ts ~chunks)
+        and stop_stream ~wait ~ts ~chunks ~blocks ~session_status =
+          with_pause stop_pacing (fun () ->
+            transport.stop_stream ~wait ~ts ~chunks ~blocks ~session_status)
+        and delete_stream ~ts =
+          let result = transport.delete_stream ~ts in
+          if Result.is_ok !cleanup then cleanup := result;
+          result
         in
-        { transport with append_stream })
+        { start_stream; append_stream; stop_stream; delete_stream })
       stream_transport
   in
   let tool_trail = ref (Keeper_chat_tool_trail.for_channel ()) in
@@ -1791,12 +1817,12 @@ let adapter_loop_with_transport
                  ; plan_phase = st.plan_phase
                  ; text_state = st.text_state
                  }
-           | Error (Slack_chat_stream.Not_in_streaming_state as error) ->
+           | Error ((Slack_chat_stream.Not_in_streaming_state
+                    | Slack_chat_stream.Rate_limited _) as error) ->
              stream_failed ~call:"chat.stopStream" error;
              roll_over ~also:(closed_cards held)
            | Error
                (( Slack_chat_stream.Streaming_mode_mismatch
-                | Slack_chat_stream.Rate_limited _
                 | Slack_chat_stream.Rejected _ ) as error) ->
              (* Slack took none of it: a stop with no card still ends the
                 message, which would show streaming until Slack ends it. *)
@@ -1872,7 +1898,12 @@ let adapter_loop_with_transport
     | None, _ | Some _, (Unavailable | Finished | Stopped_by_user _
                           | Open { text_state = Text_uncertain; _ }) -> ()
     | Some transport, (Not_started | Open { text_state = No_text | Streaming_text _; _ }) ->
-      match Pacing.plan pacing Preview with
+      let method_pacing =
+        match !stream with
+        | Not_started -> start_pacing
+        | Open _ | Finished | Unavailable | Stopped_by_user _ -> pacing
+      in
+      match Pacing.plan method_pacing Preview with
       | Merge | Wait _ -> ()
       | Send ->
       let flushable = without_trailing_space (Keeper_chat_reply_draft.stable_preview !draft) in
@@ -2135,6 +2166,7 @@ let adapter_loop_with_transport
        | Ended_by_slack ->
          stream := Finished;
          Refused
+       | Method_paused -> Refused
        | Applied_nothing ->
          (* What the call carried goes out another way. The stream still
             ends, with its cards as they now are, or it would show streaming
@@ -2273,7 +2305,7 @@ let adapter_loop_with_transport
                Head_sent (Ok ()))
           | Error error ->
             (match stream_refusal error with
-             | Ended_by_slack | Applied_nothing ->
+             | Ended_by_slack | Method_paused | Applied_nothing ->
                stream_failed ~call:"chat.startStream" error;
                Head_not_sent No_stream
              | Maybe_applied error -> Head_sent (Error error)))
@@ -2585,7 +2617,7 @@ let adapter_loop_with_transport
                   without one. The stream messages and their cards go away. *)
                discard_streams (), false)
         in
-        on_send_result result;
+        settle_delivery result;
         (* Only text the channel received in full names the answer; a failed
            or partial send reports its result without it. *)
         (if visible then
@@ -2605,7 +2637,7 @@ let adapter_loop_with_transport
     | Event_error { message } ->
         clear_approval_waits ~outcome_label:"오류로 취소됨" ();
         let result = deliver_notice (Keeper_chat_run_signal.failure_notice message) in
-        on_send_result result;
+        settle_delivery result;
         on_visible_reply ~answer:None result;
         end_activity ();
         Keeper_chat_events.reader_gone events

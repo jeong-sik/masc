@@ -1301,6 +1301,38 @@ let test_fold_range_appended_sees_only_new_rows () =
 (* [range_day_file_paths] names files without opening them, and it must name
    exactly the files [iter_range] would read -- a path it omits is a row an
    incremental caller would never see again. *)
+let test_observed_paths_follow_requested_dates () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let store = Dated_jsonl.open_store (temp_store "dated_jsonl_selected_days") in
+  let root = Dated_jsonl.base_dir store in
+  let put month name =
+    let directory = Filename.concat root month in
+    Fs_compat.mkdir_p directory;
+    Out_channel.with_open_bin (Filename.concat directory name) (fun _ -> ())
+  in
+  put "2024-01" "02.jsonl";
+  put "2024-03" "03.jsonl";
+  put "2024-03" "03.002.jsonl";
+  put "2024-03" "03.001.jsonl";
+  Out_channel.with_open_bin (Filename.concat root "2024-02") (fun _ -> ());
+  let dates = [ "2024-03-03"; "2024-01-01"; "2024-01-02"; "2024-03-03" ] in
+  let paths, listing = Result.get_ok (Dated_jsonl.observe_day_file_paths store ~dates) in
+  let march = [ "03.001.jsonl"; "03.002.jsonl"; "03.jsonl" ] in
+  check (list (list string)) "requested order, empty dates, duplicate dates, rotation"
+    [ march; []; [ "02.jsonl" ]; march ]
+    (List.map (List.map Filename.basename) paths);
+  check bool "matches immediately after reading" true
+    (Dated_jsonl.directory_listing_unchanged listing);
+  put "2024-01" "01.jsonl";
+  check bool "new file invalidates membership" false
+    (Dated_jsonl.directory_listing_unchanged listing);
+  match Dated_jsonl.observe_day_file_paths store ~dates:[ "2024-02-29"; "2024-02-30" ] with
+  | Error (Dated_jsonl.Invalid_date_range _) -> ()
+  | Error error -> fail (Dated_jsonl.read_error_to_string error)
+  | Ok _ -> fail "invalid day must fail before the broken month is consulted"
+;;
+
 let test_range_selects_valid_segments_in_numeric_order () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -2448,6 +2480,8 @@ let () =
           test_case "today range non-empty" `Quick test_read_range;
           test_case "fold_range_appended sees only new rows" `Quick
             test_fold_range_appended_sees_only_new_rows;
+          test_case "selected days share the directory observation" `Quick
+            test_observed_paths_follow_requested_dates;
           test_case "numeric segment selection across leap day" `Quick
             test_range_selects_valid_segments_in_numeric_order;
           test_case "range_day_file_paths matches iter_range" `Quick

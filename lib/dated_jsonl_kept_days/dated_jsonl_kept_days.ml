@@ -45,7 +45,7 @@ type 'a file =
 type selection =
   { base_dir : string
   ; days : day list
-  ; directories : Dated_jsonl.directory_listing list
+  ; directories : Dated_jsonl.directory_listing
   }
 
 type 'a t =
@@ -83,7 +83,7 @@ let read_file ~init ~f ~on_reset ~(previous : 'a file option) path =
 ;;
 
 let names_unchanged selection =
-  List.for_all Dated_jsonl.directory_listing_unchanged selection.directories
+  Dated_jsonl.directory_listing_unchanged selection.directories
 ;;
 
 let same_request store days selection =
@@ -93,60 +93,9 @@ let same_request store days selection =
        selection.days days
 ;;
 
-module Months = Map.Make (String)
-
-(* Request each selected month once. A sparse list of dates must not
-   inspect directories for the intervening months. Layout owns all day
-   and rotation syntax, including the order of numbered segments. *)
-let paths_by_date list_paths days =
-  let open Result.Syntax in
-  let rec group months = function
-    | [] -> Ok months
-    | { date; _ } :: rest ->
-      (match Dated_jsonl.Layout.parse_date date with
-       | None -> Error (Dated_jsonl.Invalid_date_range { since = date; until = date })
-       | Some (month, _) ->
-         let extend = function
-           | None -> Some (date, date)
-           | Some (first, last) ->
-             Some ((if String.compare date first < 0 then date else first),
-                   (if String.compare date last > 0 then date else last))
-         in
-         group (Months.update month extend months) rest)
-  in
-  let* months = group Months.empty days in
-  let by_date = Hashtbl.create (List.length days) in
-  let rec list_months = function
-    | [] -> Ok by_date
-    | (month, (since, until)) :: rest ->
-      let* paths = list_paths ~since ~until in
-      (* Prepend from the newest file so that each day keeps store order. *)
-      List.iter
-        (fun path ->
-          let day = Dated_jsonl.Layout.day_number_of_day_file_name (Filename.basename path) in
-          let date = month ^ "-" ^ day in
-          let others = Option.value (Hashtbl.find_opt by_date date) ~default:[] in
-          Hashtbl.replace by_date date (path :: others))
-        (List.rev paths);
-      list_months rest
-  in
-  list_months (Months.bindings months)
-;;
-
-let selected_files list_paths days =
-  let open Result.Syntax in
-  match days with
-  | [] -> Ok []
-  | [ day ] ->
-    let* paths =
-      list_paths ~since:day.date ~until:day.date
-    in
-    Ok [ day, paths ]
-  | _ :: _ :: _ ->
-    let* by_date = paths_by_date list_paths days in
-    Ok
-      (List.map (fun day ->
-         day, Option.value (Hashtbl.find_opt by_date day.date) ~default:[]) days)
+let selected_files store ~refresh days =
+  let dates = List.map (fun day -> day.date) days in
+  Dated_jsonl.observe_day_file_paths store ~refresh ~dates
 ;;
 
 let previous_files = function
@@ -173,19 +122,13 @@ let read_selection store ~days ~init ~f kept =
       let* acc = over_files day acc paths in
       over_days acc rest
   in
-  let* selected = selected_files (Dated_jsonl.range_day_file_paths_result store) days in
-  over_days [] selected
+  let* paths, _ = selected_files store ~refresh:false days in
+  over_days [] (List.combine days paths)
 ;;
 
 let capture_selection store ~days files =
   let open Result.Syntax in
-  let directories = ref [] in
-  let observe ~since ~until =
-    let* paths, listing = Dated_jsonl.observe_day_file_paths ~refresh:true store ~since ~until in
-    directories := listing :: !directories;
-    Ok paths
-  in
-  let* after = selected_files observe days in
+  let* after, directories = selected_files store ~refresh:true days in
   let base_dir = Dated_jsonl.base_dir store in
   let rec matches index = function
     | [] -> index = Array.length files
@@ -194,8 +137,8 @@ let capture_selection store ~days files =
       && String.equal files.(index).path path
       && matches (index + 1) rest
   in
-  if matches 0 (List.concat_map snd after)
-  then Ok { base_dir; days; directories = !directories }
+  if matches 0 (List.concat after)
+  then Ok { base_dir; days; directories }
   else
     Error
       (Dated_jsonl.Io_error

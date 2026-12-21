@@ -483,10 +483,12 @@ val directory_listing_unchanged : directory_listing -> bool
     about the contents of a named file. *)
 
 val observe_day_file_paths :
-  ?refresh:bool -> t -> since:string -> until:string ->
-  (string list * directory_listing, read_error) result
-(** As {!range_day_file_paths_result}, retaining the listing used to
-    compute the paths. *)
+  ?refresh:bool -> t -> dates:string list ->
+  (string list list * directory_listing, read_error) result
+(** One list of files per requested date, in input order. Within a day
+    the oldest segment comes first. Read the root once and visit only
+    selected months. The returned listing covers exactly those reads.
+    An invalid date fails the request before any file is opened. *)
 
 val range_day_file_paths_result :
   ?refresh:bool -> t -> since:string -> until:string -> (string list, read_error) result

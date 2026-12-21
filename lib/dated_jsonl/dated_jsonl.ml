@@ -1831,21 +1831,54 @@ let directory_listing_unchanged directories =
     directories
 ;;
 
-let fold_range_file_paths_result ?(refresh = false) ?observe t ~since ~until ~init ~f =
+let fold_selected_paths ~refresh ~observe t ~month_in_range ~day_in_range ~init ~f =
   let open Result.Syntax in
+  let list ~missing_is_empty path =
+    let* entries = list_directory_result ~refresh ~missing_is_empty path in
+    (match observe with
+     | None -> ()
+     | Some save -> save (path, missing_is_empty, entries));
+    Ok entries
+  in
+  let rec iter_days acc month month_path = function
+    | [] -> Ok acc
+    | day :: rest ->
+      let* acc = f acc month day (Filename.concat month_path day) in
+      iter_days acc month month_path rest
+  in
+  let rec iter_months acc = function
+    | [] -> Ok acc
+    | (month, year, month_number) :: rest ->
+      let month_path = Filename.concat t.base_dir month in
+      let* days =
+        list ~missing_is_empty:false month_path
+      in
+      let selected_days =
+        selected_day_files ~year ~month:month_number ~include_day:(day_in_range month) days
+      in
+      let* acc = iter_days acc month month_path selected_days in
+      iter_months acc rest
+  in
+  let* entries =
+    list ~missing_is_empty:true t.base_dir
+  in
+  entries
+  |> List.filter_map (fun month ->
+    match year_and_month_of_directory_name month with
+    | Some (year, month_number) when month_in_range month ->
+      Some (month, year, month_number)
+    | Some _ | None -> None)
+  |> List.rev
+  |> iter_months init
+;;
+
+let fold_range_file_paths_result ?(refresh = false) t ~since ~until ~init ~f =
   match parse_date since, parse_date until with
   | None, _ | _, None -> Error (Invalid_date_range { since; until })
   | Some (since_month, since_day), Some (until_month, until_day)
     when String.compare (since_month ^ since_day) (until_month ^ until_day) > 0 ->
     Error (Invalid_date_range { since; until })
   | Some (since_month, since_day), Some (until_month, until_day) ->
-    let list ~missing_is_empty path =
-      let* entries = list_directory_result ~refresh ~missing_is_empty path in
-      (match observe with
-       | None -> ()
-       | Some save -> save (path, missing_is_empty, entries));
-      Ok entries
-    in
     let month_in_range month =
       String.compare month since_month >= 0
       && String.compare month until_month <= 0
@@ -1857,54 +1890,58 @@ let fold_range_file_paths_result ?(refresh = false) ?observe t ~since ~until ~in
          || (String.equal month until_month
              && String.compare day_number until_day > 0))
     in
-    let rec iter_days acc month_path = function
-      | [] -> Ok acc
-      | day :: rest ->
-        let* acc = f acc (Filename.concat month_path day) in
-        iter_days acc month_path rest
-    in
-    let rec iter_months acc = function
-      | [] -> Ok acc
-      | (month, year, month_number) :: rest ->
-        let month_path = Filename.concat t.base_dir month in
-        let* days =
-          list ~missing_is_empty:false month_path
-        in
-        let selected_days =
-          selected_day_files ~year ~month:month_number ~include_day:(day_in_range month) days
-        in
-        let* acc = iter_days acc month_path selected_days in
-        iter_months acc rest
-    in
-    let* entries =
-      list ~missing_is_empty:true t.base_dir
-    in
-    entries
-    |> List.filter_map (fun month ->
-      match year_and_month_of_directory_name month with
-      | Some (year, month_number) when month_in_range month ->
-        Some (month, year, month_number)
-      | Some _ | None -> None)
-    |> List.rev
-    |> iter_months init
+    fold_selected_paths ~refresh ~observe:None t ~month_in_range ~day_in_range
+      ~init ~f:(fun acc _month _name path -> f acc path)
 ;;
 
-let range_paths ?refresh ?observe t ~since ~until =
-  fold_range_file_paths_result ?refresh ?observe t ~since ~until ~init:[]
+let range_day_file_paths_result ?refresh t ~since ~until =
+  fold_range_file_paths_result ?refresh t ~since ~until ~init:[]
     ~f:(fun paths path -> Ok (path :: paths))
   |> Result.map List.rev
 ;;
 
-let range_day_file_paths_result ?refresh t ~since ~until =
-  range_paths ?refresh t ~since ~until
-;;
-
-let observe_day_file_paths ?refresh t ~since ~until =
+(* A sparse selection visits the same layout as a range. Group requests
+   before touching the filesystem so a long history needs a single root
+   listing and one listing of each selected month. *)
+let observe_day_file_paths ?(refresh = false) t ~dates =
   let open Result.Syntax in
-  let directories = ref [] in
-  let observe entry = directories := entry :: !directories in
-  let* paths = range_paths ?refresh ~observe t ~since ~until in
-  Ok (paths, !directories)
+  let months = Hashtbl.create 0 in
+  let rec group keys = function
+    | [] -> Ok (List.rev keys)
+    | date :: rest ->
+      match parse_date date with
+      | None -> Error (Invalid_date_range { since = date; until = date })
+      | Some (month, day) ->
+        let days =
+          match Hashtbl.find_opt months month with
+          | Some days -> days
+          | None ->
+            let days = Hashtbl.create 0 in
+            Hashtbl.add months month days;
+            days
+        in
+        if not (Hashtbl.mem days day) then Hashtbl.add days day (ref []);
+        group ((month, day) :: keys) rest
+  in
+  let* keys = group [] dates in
+  if keys = [] then Ok ([], [])
+  else
+    let directories = ref [] in
+    let observe entry = directories := entry :: !directories in
+    let selected month = Hashtbl.find months month in
+    let* () =
+      fold_selected_paths t ~refresh ~observe:(Some observe)
+        ~month_in_range:(Hashtbl.mem months)
+        ~day_in_range:(fun month -> Hashtbl.mem (selected month))
+        ~init:()
+        ~f:(fun () month name path ->
+          let day = day_number_of_day_file_name name in
+          let files = Hashtbl.find (selected month) day in
+          files := path :: !files;
+          Ok ())
+    in
+    let paths (month, day) = List.rev !(Hashtbl.find (selected month) day) in
+    Ok (List.map paths keys, !directories)
 ;;
 
 let iter_range t ~since ~until f =

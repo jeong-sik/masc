@@ -1163,6 +1163,7 @@ let test_withdrawn_delivery_stops_at_the_transport () =
   check bool "blocks" true (withdrawn (R.post_message_body ~authorize ~token "{}"));
   check bool "initiate upload" true
     (match R.upload_files ~authorize ~token ~channel_id
+             ~on_sharing:(fun _ -> fail "staging cannot share a file")
              ~files:[ { filename = "answer.txt"; title = None
                       ; content_type = "text/plain"; bytes = "reply" } ] () with
      | Error (R.Staging_failed R.Delivery_withdrawn) -> true
@@ -1214,6 +1215,43 @@ let test_a_wait_does_not_extend_authority () =
   check bool "withdrawn before the request" true (withdrawn (try_send ()));
   check int "only the original request left" 1 (List.length !asked)
 
+let test_cancelled_completion_post () =
+  let post_state =
+    testable (fun fmt -> function
+      | R.In_flight -> Format.pp_print_string fmt "in flight"
+      | R.Rejected_429 -> Format.pp_print_string fmt "rejected with 429") ( = )
+  in
+  let run label cancel_at expected =
+    let events = ref [] in
+    let on_post state = events := state :: !events in
+    let cancel stage = if stage = cancel_at then raise (Eio.Cancel.Cancelled Exit) in
+    let _, pause, tick = clock ~post_takes:1.0 in
+    let retry = ref false in
+    let authorize () =
+      cancel (if !retry then `Reauthorize else `Authorize);
+      true
+    in
+    let sleep delay =
+      cancel `Waiting;
+      pause.sleep delay;
+      retry := true
+    in
+    let post ~timeout_sec:_ =
+      cancel (if !retry then `Retry else `First_post);
+      tick ();
+      Ok (answered 429 [ "Retry-After", "2" ])
+    in
+    check_raises label (Eio.Cancel.Cancelled Exit) (fun () ->
+      ignore (R.resend_after_rate_limit ~on_post ~authorize ~wait:R.Wait_once
+                ~pause:(Some { pause with sleep }) ~timeout_sec:10. post));
+    check (list post_state) label expected (List.rev !events)
+  in
+  run "first authorization" `Authorize [];
+  run "first POST" `First_post [R.In_flight];
+  run "waiting after 429" `Waiting [R.In_flight; Rejected_429];
+  run "retry authorization" `Reauthorize [R.In_flight; Rejected_429];
+  run "retry POST" `Retry [R.In_flight; Rejected_429; In_flight]
+
 let test_a_rate_limit_that_fits_waits_once () =
   let waits, pause, tick = clock ~post_takes:1.0 in
   let asked, post =
@@ -1254,6 +1292,8 @@ let () =
     [
       ( "authority", [
           test_case "withdrawn at each transport" `Quick test_withdrawn_delivery_stops_at_the_transport;
+          test_case "cancellation around a completion POST and its retry" `Quick
+            test_cancelled_completion_post;
           test_case "recheck after Retry-After" `Quick test_a_wait_does_not_extend_authority ] );
       ( "add_reaction",
         [

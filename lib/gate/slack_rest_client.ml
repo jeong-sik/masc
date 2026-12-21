@@ -170,19 +170,29 @@ type pause =
   ; sleep : float -> unit
   }
 
-let resend_after_rate_limit ?authorize ~wait ~pause ~timeout_sec post =
+type post_state = In_flight | Rejected_429
+
+let resend_after_rate_limit ?(on_post = fun _ -> ()) ?authorize ~wait ~pause ~timeout_sec post =
+  let rate_limited (response : Masc_http_client.response) =
+    response.status = http_too_many_requests
+  in
   let post ~timeout_sec =
     match authorize with
     | Some allowed when not (allowed ()) -> Error Delivery_withdrawn
-    | Some _ | None -> post ~timeout_sec
+    | Some _ | None ->
+      on_post In_flight;
+      let answer = post ~timeout_sec in
+      (match answer with
+       | Ok response when rate_limited response -> on_post Rejected_429
+       | Ok _ | Error _ -> ());
+      answer
   in
   match pause with
   | None -> post ~timeout_sec
   | Some pause ->
     let started = pause.now () in
     (match post ~timeout_sec with
-     | Ok (response : Masc_http_client.response)
-       when response.status = http_too_many_requests ->
+     | Ok response when rate_limited response ->
        (match wait, retry_after_sec response.headers with
         | Wait_once, Some seconds ->
           (* The second try gets what the first try and the wait left of the
@@ -200,8 +210,8 @@ let resend_after_rate_limit ?authorize ~wait ~pause ~timeout_sec post =
      | (Ok _ | Error _) as answer -> answer)
 ;;
 
-let send ?authorize ?clock ~wait ~timeout_sec (url, headers, body) =
-  resend_after_rate_limit ?authorize ~wait ~timeout_sec
+let send ?on_post ?authorize ?clock ~wait ~timeout_sec (url, headers, body) =
+  resend_after_rate_limit ?on_post ?authorize ~wait ~timeout_sec
     ~pause:
       (Option.map
          (fun clock ->
@@ -212,8 +222,8 @@ let send ?authorize ?clock ~wait ~timeout_sec (url, headers, body) =
        |> Result.map_error (fun failure -> Network failure))
 ;;
 
-let call ?authorize ?(wait = Wait_once) ?clock ~timeout_sec ~parse request =
-  match send ?authorize ?clock ~wait ~timeout_sec request with
+let call ?on_post ?authorize ?(wait = Wait_once) ?clock ~timeout_sec ~parse request =
+  match send ?on_post ?authorize ?clock ~wait ~timeout_sec request with
   | Error _ as error -> error
   | Ok (response : Masc_http_client.response) ->
     parse ~status:response.status ~body:response.body
@@ -1463,7 +1473,7 @@ let run_upload ~channel_id ~files ~reserve ~transfer ~complete =
   | Error err -> Error (Staging_failed err)
   | Ok refs -> Result.map_error (fun err -> Sharing_failed err) (complete refs)
 
-let upload_files ?(on_sharing = fun () -> ()) ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+let upload_files ?on_sharing ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ?thread_ts ?message ~files () =
   let reserve (spec : upload_file_spec) =
     let request = build_get_upload_url_request ~token ~filename:spec.filename
@@ -1481,8 +1491,8 @@ let upload_files ?(on_sharing = fun () -> ()) ?authorize ?clock ?(timeout_sec = 
   in
   let complete files =
     let request = build_complete_upload_request ~token ~files ~channel_id ?thread_ts ?message () in
-    on_sharing ();
-    call ?authorize ?clock ~timeout_sec ~parse:(parse_complete_upload_response ~files) request
+    call ?on_post:on_sharing ?authorize ?clock ~timeout_sec
+      ~parse:(parse_complete_upload_response ~files) request
   in
   run_upload ~channel_id ~files ~reserve ~transfer ~complete
 

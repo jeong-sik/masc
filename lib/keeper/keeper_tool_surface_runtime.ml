@@ -1641,7 +1641,9 @@ module Make (Gate : GATE) = struct
                     | None ->
                       Result.bind (validated_token ()) (fun token ->
                         match Slack_rest_client.upload_files ~authorize:(authorize token)
-                                ~on_sharing:(fun () -> cancelled := Unconfirmed)
+                                ~on_sharing:(function
+                                  | Slack_rest_client.In_flight -> cancelled := Unconfirmed
+                                  | Rejected_429 -> cancelled := Not_sent)
                                 ?clock:(Eio_context.get_clock_opt ())
                                 ~timeout_sec:(Env_config_slack.upload_timeout_sec ())
                                 ~token ~channel_id ?thread_ts ~message ~files:prepared_files () with

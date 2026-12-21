@@ -119,7 +119,12 @@ type pause =
   ; sleep : float -> unit
   }
 
+type post_state = In_flight | Rejected_429
+(** Cancellation may leave an authorized POST unconfirmed. A 429 proves
+    this attempt applied nothing, including while a retry is pending. *)
+
 val resend_after_rate_limit :
+  ?on_post:(post_state -> unit) ->
   ?authorize:(unit -> bool) ->
   wait:rate_limit_wait ->
   pause:pause option ->
@@ -128,11 +133,15 @@ val resend_after_rate_limit :
   (Masc_http_client.response, error) result
 (** [authorize] is checked immediately before each attempt including a
     retry after a pause. A refused attempt never calls [post].
+    [on_post] records [In_flight] after authorization just before each
+    [post], and [Rejected_429] on every 429 before any pause. It must
+    not yield. The returned result settles the call.
     The rule of {!send}, given how to [post]. The second try's time is
     [timeout_sec] less the first try and the wait, and there is no second
     try when nothing is left. Without [pause] it never waits. *)
 
 val send :
+  ?on_post:(post_state -> unit) ->
   ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   wait:rate_limit_wait ->
@@ -878,7 +887,7 @@ val upload_groups :
     candidate, and isolate invalid files from adjacent batches. *)
 
 val upload_files :
-  ?on_sharing:(unit -> unit) ->
+  ?on_sharing:(post_state -> unit) ->
   ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
@@ -892,8 +901,9 @@ val upload_files :
 (** Execute Slack's 3-step upload flow for one or more files and share them
     into [channel_id] (and optional [thread_ts]) in one
     [files.completeUploadExternal] call, with [message] as the text or the
-    blocks of the message that shares them. [on_sharing] records the
-    boundary at which cancellation can no longer rule out publication. *)
+    blocks of the message that shares them. [on_sharing] observes only
+    the completion POST, including its retry, with the [on_post] contract
+    of {!resend_after_rate_limit}. *)
 
 module For_testing : sig
   val run_upload :

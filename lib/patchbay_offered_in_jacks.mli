@@ -47,6 +47,7 @@ type in_port_kind =
   | Kind_addon_act
   | Kind_utility_trigger
   | Kind_walk_run
+  | Kind_guest_turn
   | Kind_guest_reply
 
 val all_of_in_port_kind : in_port_kind list

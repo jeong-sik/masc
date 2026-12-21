@@ -3234,6 +3234,14 @@ let make_fields (type ctx)
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (c : cable_view) -> c.cable_gate)
+          (* The editor writes the patch back from these fields, so an answer
+             cable's reviewer must reach it or a save would drop the review. *)
+        ; Schema.field "review"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : cable_view) ->
+              Option.map Patchbay_first_class.slug_to_string
+                (Patchbay_first_class.guest_review c.from_jack))
         ; Schema.field "lastSubjectKey"
             ~typ:Schema.string
             ~args:Arg.[]

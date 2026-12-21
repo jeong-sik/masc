@@ -304,7 +304,7 @@ Definition admission {U} (same : U -> U -> bool) (standing_of : U -> standing)
   모듈을 고르는 일은 `Patchbay_offered_in_jacks.jacks_at` 이 한다. `module_addr` 값을 `equal_module_addr` 로 견준다.
 - `out_jacks` 는 케이블의 `from` 에 쓰는 잭이다. 줄마다 `jack`, `produced`, `operator_only` 가 있다.
   `produced` 는 패치 밖에서 그 잭으로 무언가 보내는지다.
-  Keeper 의 `out.guest_message` 는 `operator_only` 가 참이다. walk 의 `in.run` 으로만 가고, 그 포트는 운영자 패치만 쓴다.
+  Keeper 의 `out.guest_message` 와 `out.guest_answer` 는 `operator_only` 가 참이다. 같은 Keeper 의 `in.guest_turn` 과 `in.guest_reply` 로만 가고, 그 포트는 운영자 패치만 쓴다.
 - `in_jacks` 는 모듈이 받는 잭이다. 케이블의 `to` 에 쓴다. 스냅샷에는 이 목록이 없어서 새로 만든다.
   패치 밖 모듈마다 매개변수 없는 in 포트를 문법(`validate_in_jack`)에 하나씩 묻는다. 문법이 받는 잭만 남긴다.
   유틸리티와 walk 는 패치 안에서만 선언되므로 묻지 않는다.

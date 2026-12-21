@@ -2788,13 +2788,17 @@ let a_person_reads_the_jacks_over_mcp () =
       "a Keeper's jacks, with what only an operator's patch may name"
       [ {|{"jack":"keeper:alpha.out.turn_closed","produced":true,"operator_only":false}|}
       ; {|{"jack":"keeper:alpha.out.guest_message","produced":true,"operator_only":true}|}
+      ; {|{"jack":"keeper:alpha.out.guest_answer","produced":true,"operator_only":true}|}
       ; {|{"jack":"keeper:alpha.in.inbox","operator_only":false}|}
+      ; {|{"jack":"keeper:alpha.in.guest_turn","operator_only":true}|}
       ; {|{"jack":"keeper:alpha.in.guest_reply","operator_only":true}|}
       ]
       (let alpha = jacks ~module_:"keeper:alpha" () in
        [ row "out_jacks" "keeper:alpha.out.turn_closed" alpha
        ; row "out_jacks" "keeper:alpha.out.guest_message" alpha
+       ; row "out_jacks" "keeper:alpha.out.guest_answer" alpha
        ; row "in_jacks" "keeper:alpha.in.inbox" alpha
+       ; row "in_jacks" "keeper:alpha.in.guest_turn" alpha
        ; row "in_jacks" "keeper:alpha.in.guest_reply" alpha
        ]);
     let group = jacks ~module_:"group:review" () in

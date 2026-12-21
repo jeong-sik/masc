@@ -52,7 +52,8 @@ type not_delivered =
           or a Keeper's declaration could not be read: the group is not
           known to have no member. *)
   | Keeper_owner_unread
-      (** Whose Keeper the receiver is could not be read. Until it can, a
+      (** Whose Keeper the receiver is, or whether the person the cable's
+          patch belongs to is active, could not be read. Until it can, a
           Keeper takes rows only from a patch that declares
           [operator_authority = true], and this cable's patch does not. *)
   | Quorum_short

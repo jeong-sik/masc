@@ -97,7 +97,7 @@ export function undeliveredText(reason: CableUndeliveredReason): string {
     case 'group_members_unread':
       return '그룹 구성원을 읽지 못함'
     case 'keeper_owner_unread':
-      return '누구의 Keeper 인지 읽지 못함'
+      return '누구의 Keeper·패치인지 읽지 못함'
     case 'quorum_short':
       return '받을 구성원이 합동 인원보다 적음'
     case 'gate_unread':

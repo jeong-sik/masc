@@ -316,12 +316,15 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
   (* A patch whose owner is no active person reaches no one; the zone is
      read, so nothing waits. *)
   Alcotest.(check (list bool))
-    "Runtime_account_access.patch_owner_standing: an unknown person and text \
-     that is no user id are inactive"
+    "Runtime_account_access.patch_owner_standing_of: an unknown person and \
+     text that is no user id are inactive"
     [ true; true ]
     (List.map
        (fun owner ->
-         match Runtime_account_access.patch_owner_standing owner with
+         match
+           Runtime_account_access.patch_owner_standing_of
+             (Runtime_account_access.read_once ()) owner
+         with
          | Runtime_account_access.Patch_owner_inactive -> true
          | Runtime_account_access.Patch_owner_active
          | Runtime_account_access.Patch_owner_unread -> false)

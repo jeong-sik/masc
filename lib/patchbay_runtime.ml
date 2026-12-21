@@ -172,37 +172,13 @@ let engine_admits (owner : Runtime_account_access.engine_keeper_admission) =
   | Runtime_account_access.Unregistered_keeper ->
       false
 
-(* One reading of each Keeper's owner for a routing step. Who is a group's
-   member, the engine's answer and the reason the passage record gives for
-   it come from the same reading. *)
-let owner_readings () =
-  let read = Hashtbl.create 8 in
-  fun keeper_name ->
-    match Hashtbl.find_opt read keeper_name with
-    | Some owner -> owner
-    | None ->
-        let owner =
-          Runtime_account_access.engine_keeper_admission keeper_name
-        in
-        Hashtbl.replace read keeper_name owner;
-        owner
-
-(* The standing of each patch owner one routing step asks about, read once,
-   so every cable of the step sees the same answer for an owner. *)
-let owner_standings () =
-  let read = Hashtbl.create 4 in
-  fun owner ->
-    match Hashtbl.find_opt read owner with
-    | Some standing -> standing
-    | None ->
-        let standing : Patchbay_loop_laws.Recipients.standing =
-          match Runtime_account_access.patch_owner_standing owner with
-          | Runtime_account_access.Patch_owner_active -> Patchbay_loop_laws.Recipients.Active
-          | Runtime_account_access.Patch_owner_inactive -> Patchbay_loop_laws.Recipients.Inactive
-          | Runtime_account_access.Patch_owner_unread -> Patchbay_loop_laws.Recipients.Unread_owner
-        in
-        Hashtbl.replace read owner standing;
-        standing
+(* The standing of a patch owner, in the reading its Keepers' owners come
+   from. *)
+let owner_standing_in reading owner : Patchbay_loop_laws.Recipients.standing =
+  match Runtime_account_access.patch_owner_standing_of reading owner with
+  | Runtime_account_access.Patch_owner_active -> Patchbay_loop_laws.Recipients.Active
+  | Runtime_account_access.Patch_owner_inactive -> Patchbay_loop_laws.Recipients.Inactive
+  | Runtime_account_access.Patch_owner_unread -> Patchbay_loop_laws.Recipients.Unread_owner
 
 (* Whether the engine starts [keeper_name] now. While the zone is uncertain
    it starts none, and the Keeper may turn out unowned once the zone can be
@@ -324,7 +300,11 @@ let read_group_members ~owner_of ~base_path ~config_root :
 
 let load_group_members ~base_path ~config_root =
   fst
-    (read_group_members ~owner_of:(owner_readings ()) ~base_path ~config_root)
+    (read_group_members
+       ~owner_of:
+         (Runtime_account_access.engine_keeper_admission_of
+            (Runtime_account_access.read_once ()))
+       ~base_path ~config_root)
 
 (* Only a failed roster scan obscures the entire group. A declaration
    that could not be read is considered separately, after each cable's
@@ -1904,7 +1884,12 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
         run = (fun (_ : Patchbay_engine.dispatched_effect list) -> []);
       }
   | _ :: _ ->
-      let owner_of = owner_readings () in
+      (* One reading of the authorization records for the step: who is a
+         group's member, whose Keeper each one is, the standing of each patch
+         owner and the reason the passage record gives come from the same
+         records. *)
+      let reading = Runtime_account_access.read_once () in
+      let owner_of = Runtime_account_access.engine_keeper_admission_of reading in
       let members, unread =
         read_group_members ~owner_of ~base_path:config.base_path ~config_root
       in
@@ -1929,7 +1914,7 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
           ~owner_of_subject
           ~eval_gate:(gate_reader ~config ~rosters ~members_unread ~group_scan ~unread_members)
           ~receiver:(fun keeper_name -> receiver_of (owner_of keeper_name))
-          ~owner_standing:(owner_standings ())
+          ~owner_standing:(owner_standing_in reading)
           ~unread_members
           ~unread_aliases:unread.aliases
           ~source_unread:(source_unread ~owner_of unread)

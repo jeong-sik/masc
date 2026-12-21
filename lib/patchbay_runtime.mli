@@ -12,8 +12,8 @@
       rows only from a patch with authority over it
       ({!Patchbay_loop_laws.Recipients.admission};
       {!Runtime_account_access.engine_keeper_admission} names whose Keeper
-      it is, {!Runtime_account_access.patch_owner_standing} whether the
-      patch's owner is active). The line says why, as the engine's [held]
+      it is, {!Runtime_account_access.patch_owner_standing_of} whether the
+      patch's owner is active, both from one reading of the records). The line says why, as the engine's [held]
       gives it. While whose Keeper or patch it is cannot be read, the patch
       waits, and the line says the owner was not read. A kept source retries
       unless the Keeper's file is known to be absent.

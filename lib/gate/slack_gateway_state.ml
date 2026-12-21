@@ -87,6 +87,7 @@ type slack_event =
       { channel_id : string
       ; thread_ts : string option
       ; user_id : string
+      ; user_name : string option
       ; text : string
       ; ts : string
       ; bot_id : string option
@@ -673,6 +674,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
            { channel_id
            ; thread_ts
            ; user_id
+           ; user_name = string_field_opt "username" payload
            ; text
            ; ts
            ; bot_id = string_field_opt "bot_id" payload

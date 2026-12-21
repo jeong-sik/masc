@@ -166,10 +166,31 @@ let test_resolve_event_identity_maps_author_names () =
      check string "dedup key untouched" "1786524720.554309" ts;
      check (option string) "author label resolved" (Some "Vincent") user_name
    | _ -> fail "message event mapped to another variant");
-  match G.For_testing.resolve_event_identity event with
-  | Slack_gateway_state.Message_create { user_name; _ } ->
-    check (option string) "no directory keeps the raw absence" None user_name
-  | _ -> fail "message event mapped to another variant"
+  (match G.For_testing.resolve_event_identity event with
+   | Slack_gateway_state.Message_create { user_name; _ } ->
+     check (option string) "no directory keeps the raw absence" None user_name
+   | _ -> fail "message event mapped to another variant");
+  (* A channel's first mention names its writer too (RFC
+     a-slack-guest-speaks-in-the-keepers-chat-queue §3.2). *)
+  let mention =
+    Slack_gateway_state.App_mention
+      { channel_id = "C1"
+      ; thread_ts = None
+      ; user_id = "U09L0RHPW7P"
+      ; user_name = None
+      ; text = "<@UBOT> 확인"
+      ; ts = "1786524720.554310"
+      ; bot_id = None
+      ; files = []
+      ; team_id = None
+      ; sender_team_id = None
+      }
+  in
+  match G.For_testing.resolve_event_identity ~user_directory:directory mention with
+  | Slack_gateway_state.App_mention { user_id; user_name; _ } ->
+    check string "mention identity key untouched" "U09L0RHPW7P" user_id;
+    check (option string) "mention author label resolved" (Some "Vincent") user_name
+  | _ -> fail "mention event mapped to another variant"
 
 let () =
   run "Server_slack_gateway_attention"

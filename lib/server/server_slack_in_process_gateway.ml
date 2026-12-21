@@ -914,8 +914,8 @@ let accept_event ~app ~bot_user_id ~context_cache ~dispatch_for_delivery ~clock
       Slack_observability.Ignored;
     None
   | Gw.App_mention
-      { channel_id; thread_ts; user_id; text; ts; bot_id = None; files; team_id = event_team_id
-      ; sender_team_id } ->
+      { channel_id; thread_ts; user_id; user_name; text; ts; bot_id = None; files
+      ; team_id = event_team_id; sender_team_id } ->
     let written_text = text in
     let text = Gw.text_with_files ~text ~files in
     Slack_observability.record_gateway_event ~route:Slack_observability.Triggered
@@ -923,7 +923,7 @@ let accept_event ~app ~bot_user_id ~context_cache ~dispatch_for_delivery ~clock
     Some
       (accept_inbound ~app ~bot_user_id ~context_cache ~dispatch_for_delivery ~clock
          ~base_dir ~team_id ~event_team_id ~channel_id
-         ~thread_ts ~user_id ~sender_team_id ~user_name:None ~text ~written_text ~files ~ts
+         ~thread_ts ~user_id ~sender_team_id ~user_name ~text ~written_text ~files ~ts
          ~mentions_bot:true
          ~is_app_mention:true
          ~conversation:None ~context_entities:[])
@@ -955,7 +955,10 @@ let resolve_event_identity ?user_directory (ev : Gw.slack_event) =
   | Gw.Message_create ({ user_id; user_name; _ } as message) ->
     Gw.Message_create
       { message with user_name = resolved_user_name ?user_directory ~user_id user_name }
-  | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
+  | Gw.App_mention ({ user_id; user_name; _ } as mention) ->
+    Gw.App_mention
+      { mention with user_name = resolved_user_name ?user_directory ~user_id user_name }
+  | Gw.Reaction_added _ | Gw.Agent_session_stopped _
   | Gw.Feedback_given _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
   | Gw.App_context_changed _ | Gw.Agent_session_title_changed _
   | Gw.Ignored_event _ -> ev
@@ -1037,7 +1040,10 @@ let remember_resolved_names ~base_dir (ev : Gw.slack_event) =
   | Gw.Message_create ({ user_id; user_name; _ } as message) ->
     Gw.Message_create
       { message with user_name = remembered_user_name ~base_dir ~user_id user_name }
-  | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
+  | Gw.App_mention ({ user_id; user_name; _ } as mention) ->
+    Gw.App_mention
+      { mention with user_name = remembered_user_name ~base_dir ~user_id user_name }
+  | Gw.Reaction_added _ | Gw.Agent_session_stopped _
   | Gw.Feedback_given _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
   | Gw.App_context_changed _ | Gw.Agent_session_title_changed _
   | Gw.Ignored_event _ -> ev
@@ -1394,13 +1400,16 @@ let guest_runner : guest_runner Atomic.t = Atomic.make Not_running
 
 (* Where a message was written, for a guest grant of a channel. A direct
    message and the app's Messages tab are both a person's one-to-one
-   conversation with the app, and name no channel a grant could hold. *)
-let guest_place ~app ~conversation ~event_team_id ~gateway_team_id ~channel_id =
+   conversation with the app, and name no channel a grant could hold.
+   A channel is named by the gateway's team, the team its continuation
+   carries ([slack_continuation]): the turn judges the same place when it
+   starts, so a guest the gate admits is a guest there too while the
+   grants stand (RFC a-slack-guest-speaks-in-the-keepers-chat-queue §3.1). *)
+let guest_place ~conversation ~gateway_team_id ~channel_id =
   match conversation with
   | Some (Gw.Direct_message | Gw.App_home_messages) -> Slack_sender_access.Direct_message
   | Some (Gw.Public_channel | Gw.Private_channel | Gw.Group_direct_message) | None ->
-    Slack_sender_access.Channel
-      { team_id = effective_team_id ~app ~event_team_id ~gateway_team_id; channel_id }
+    Slack_sender_access.Channel { team_id = gateway_team_id; channel_id }
 
 (* The [received] row of an admitted guest's message. The event id is the
    one the Keeper's attention record would give the same message, so the
@@ -1585,7 +1594,7 @@ let default_reaction_reads ~(app : gateway_app) ~clock : Server_slack_reaction_t
    of the reaction is kept yet. A read that fails refuses the event, so
    Slack sends it again. *)
 let judge_reaction ~(app : gateway_app) ~team_id ~user_directory ~clock ~base_dir ~conversation
-    ~event_team_id ~(reads : Server_slack_reaction_turn.reads)
+    ~(reads : Server_slack_reaction_turn.reads)
     (reaction : Server_slack_reaction_turn.t) =
   let { Server_slack_reaction_turn.channel_id; message_ts; user_id; emoji = _; event_ts } =
     reaction
@@ -1637,7 +1646,7 @@ let judge_reaction ~(app : gateway_app) ~team_id ~user_directory ~clock ~base_di
             ~keeper_name ~channel_id ~event_id:event_ts ~user_id
             ~sender_team_id:(Some reactor_team_id)
             ~place:
-              (guest_place ~app ~conversation ~event_team_id ~gateway_team_id:team_id ~channel_id)
+              (guest_place ~conversation ~gateway_team_id:team_id ~channel_id)
         with
         | Server_slack_sender_gate.Turned_away { receipt; notice = _ } -> settled receipt
         | Server_slack_sender_gate.Admitted ->
@@ -1757,7 +1766,7 @@ let submit_reaction ~(app : gateway_app) ~team_id ~user_directory ~reads ~dispat
         Eio.Time.with_timeout clock (Env_config_slack.read_before_ack_sec ()) (fun () ->
           Ok
             (judge_reaction ~app ~team_id ~user_directory ~clock ~base_dir ~conversation
-               ~event_team_id ~reads reaction))
+               ~reads reaction))
       with
       | Ok judged -> judged
       | Error `Timeout ->
@@ -1892,7 +1901,7 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
       tell_sender ~ingress ~post_ephemeral ~keeper_name ~channel_id ~thread_ts ~event_id ~user_id
     in
     let place =
-      guest_place ~app ~conversation ~event_team_id ~gateway_team_id:team_id ~channel_id
+      guest_place ~conversation ~gateway_team_id:team_id ~channel_id
     in
     match
       Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Turn ~tell ~keeper_name
@@ -2067,7 +2076,7 @@ let handle_ambient ~(app : gateway_app) ~recover_triggered ?user_directory ?bot_
   (match
      Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Ambient ~tell:ignore ~text:None
        ~keeper_name ~channel_id ~event_id:ts ~user_id ~sender_team_id
-       ~place:(guest_place ~app ~conversation ~event_team_id ~gateway_team_id:team_id ~channel_id)
+       ~place:(guest_place ~conversation ~gateway_team_id:team_id ~channel_id)
    with
    | Server_slack_sender_gate.Turned_away { receipt; notice = _ } -> receipt
    | Server_slack_sender_gate.Admitted ->
@@ -2217,7 +2226,7 @@ let submit_thread_message ~(app : gateway_app) ?deliver ?team_id ?user_directory
         Slack_sender_access.decide
           (Runtime_account_access.keeper_access_environment ())
           ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id
-          ~place:(guest_place ~app ~conversation ~event_team_id ~gateway_team_id:team_id ~channel_id)
+          ~place:(guest_place ~conversation ~gateway_team_id:team_id ~channel_id)
       with
       | Slack_sender_access.Guest { grant; linked = _ } ->
         let* guest_called =

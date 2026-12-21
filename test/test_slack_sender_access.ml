@@ -471,7 +471,28 @@ let an_operator_keeper_s_turn_reads_its_writer () =
     check string "no route" "fleet" (turn_owner operator_keeper);
     grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0STRANGER");
     check string "the stranger, now its guest" "fleet"
+      (turn_owner ~route:(dm_route "U0STRANGER") operator_keeper);
+    (match
+       Authz_slack_guest.revoke t.zone ~author:t.admin_user_id
+         (get (Authz_types.Slack_guest_grant_id.of_string ("grant-" ^ operator_keeper)))
+     with
+     | Ok () -> ()
+     | Error error -> failf "the revoke was refused: %s" (Authz_slack_guest.error_to_string error));
+    check string "the guest's grant revoked before the turn" "refused"
       (turn_owner ~route:(dm_route "U0STRANGER") operator_keeper))
+;;
+
+(* A person Keeper's turn with no masc person and a route that is not
+   Slack's names nobody it could run as. *)
+let a_person_keeper_s_turn_from_another_connector_starts_no_turn () =
+  with_installation (fun t ->
+    ignore (t : F.t);
+    let route =
+      get
+        (Keeper_continuation_channel.discord ~guild_id:(Some "G1") ~channel_id:"C1"
+           ~parent_channel_id:None ~thread_id:None ~user_id:"D0MEMBER1" ())
+    in
+    check string "a Discord route" "refused" (turn_owner ~route person_keeper))
 ;;
 
 (* ---- who wrote: Outside_text_writer on the same zone ---- *)
@@ -1026,6 +1047,8 @@ let () =
         ; test_case "unlinked while queued" `Quick an_unlink_while_the_message_waits_stops_the_turn
         ; test_case "a guest" `Quick a_guest_s_message_starts_no_turn
         ; test_case "an Operator Keeper" `Quick an_operator_keeper_s_turn_reads_its_writer
+        ; test_case "another connector" `Quick
+            a_person_keeper_s_turn_from_another_connector_starts_no_turn
         ] )
     ; ( "writer"
       , [ test_case "a mixed thread" `Quick a_mixed_thread_names_each_writer

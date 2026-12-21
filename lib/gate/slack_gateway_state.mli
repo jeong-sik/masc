@@ -138,6 +138,10 @@ type slack_event =
       { channel_id : string
       ; thread_ts : string option
       ; user_id : string
+      ; user_name : string option
+          (** The writer's name, as on [Message_create]: what the event
+              names, then the user directory and the names written down
+              before. *)
       ; text : string
       ; ts : string
       ; bot_id : string option

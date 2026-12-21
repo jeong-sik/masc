@@ -412,3 +412,10 @@
  (public_name masc-radio-decide)
  (package masc)
  (libraries masc.radio_clock_wire masc.radio_clock_report))
+
+(executable
+ (name masc_radio_recording)
+ (modules masc_radio_recording)
+ (public_name masc-radio-recording)
+ (package masc)
+ (libraries masc.radio_recording masc.radio_recording_wire))

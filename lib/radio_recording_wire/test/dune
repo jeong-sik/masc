@@ -1,0 +1,9 @@
+(test
+ (name test_radio_recording_wire)
+ (deps ../../../bin/masc_radio_recording.exe)
+ (libraries alcotest unix yojson masc.radio_recording_wire))
+
+(env
+ (_
+  (flags
+   (:standard -w -4))))

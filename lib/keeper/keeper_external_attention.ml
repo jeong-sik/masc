@@ -941,7 +941,7 @@ let observe ~search ?slack_activity_team_id ?activity_text ?authored_text ~base_
     let capture channel =
       External_activity_capture.chat ~base_path ~keeper:item.keeper_name
         ?room:(External_activity_capture.room item.conversation.surface) ~key:item.event_id
-        channel ~source:(External_activity.Attention { event_id = item.event_id }) in
+        channel ~source:(External_activity.Attention { event_id = item.event_id }) ~uploads:[] in
     let notify = match activity_channel item with
       | Some channel -> capture channel
       | None -> ignore in

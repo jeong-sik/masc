@@ -7,6 +7,7 @@ type off_reason =
   | Settings_off
   | No_stamped_commit
   | Not_started
+[@@deriving enumerate]
 
 type publish =
   | Off of off_reason
@@ -43,6 +44,7 @@ type settings_state =
   | Absent
   | Refused
   | Configured
+[@@deriving enumerate]
 
 let settings_state = function
   | None -> Not_read
@@ -58,6 +60,7 @@ type retry_kind =
   | Server_error
   | Rate_limited
   | Publish_busy
+[@@deriving enumerate]
 
 let retry_kind : W.retry_reason -> retry_kind * int option = function
   | W.No_response _ -> No_response, None
@@ -74,6 +77,7 @@ type stop_kind =
   | Unreadable_body
   | Answer_too_large
   | Not_sent
+[@@deriving enumerate]
 
 let stop_kind : W.stop_reason -> stop_kind * int option = function
   | W.Refused_status { status; _ } -> Refused_status, Some status
@@ -85,34 +89,49 @@ let stop_kind : W.stop_reason -> stop_kind * int option = function
   | W.Not_sent _ -> Not_sent, None
 ;;
 
-let enum name values =
-  Schema.enum name
-    ~values:(List.map (fun (label, value) -> Schema.enum_value label ~value) values)
+(* Each enum's values come from its derived list and its name function, so
+   a new constructor is a build error until it has a wire name. *)
+let off_reason_name = function
+  | Settings_off -> "SETTINGS"
+  | No_stamped_commit -> "NO_STAMPED_COMMIT"
+  | Not_started -> "NOT_STARTED"
+;;
+
+let settings_state_name = function
+  | Not_read -> "NOT_READ"
+  | Absent -> "ABSENT"
+  | Refused -> "REFUSED"
+  | Configured -> "CONFIGURED"
+;;
+
+let retry_kind_name = function
+  | No_response -> "NO_RESPONSE"
+  | Server_error -> "SERVER_ERROR"
+  | Rate_limited -> "RATE_LIMITED"
+  | Publish_busy -> "PUBLISH_BUSY"
+;;
+
+let stop_kind_name = function
+  | Refused_status -> "REFUSED_STATUS"
+  | Errors_in_body -> "ERRORS_IN_BODY"
+  | Rejected -> "REJECTED"
+  | Unknown_typename -> "UNKNOWN_TYPENAME"
+  | Unreadable_body -> "UNREADABLE_BODY"
+  | Answer_too_large -> "ANSWER_TOO_LARGE"
+  | Not_sent -> "NOT_SENT"
+;;
+
+let enum name name_of all =
+  Schema.enum name ~values:(List.map (fun v -> Schema.enum_value (name_of v) ~value:v) all)
 ;;
 
 let status_type () =
   let req typ = Schema.non_null typ in
   let field name typ resolve = Schema.field name ~typ ~args:[] ~resolve:(fun _ v -> resolve v) in
-  let off_reason_type =
-    enum "GraphqlHivePublishOffReason"
-      [ "SETTINGS", Settings_off; "NO_STAMPED_COMMIT", No_stamped_commit; "NOT_STARTED", Not_started ]
-  in
-  let retry_type =
-    enum "GraphqlHiveRetryReason"
-      [ "NO_RESPONSE", No_response; "SERVER_ERROR", Server_error
-      ; "RATE_LIMITED", Rate_limited; "PUBLISH_BUSY", Publish_busy ]
-  in
-  let stop_type =
-    enum "GraphqlHiveStopReason"
-      [ "REFUSED_STATUS", Refused_status; "ERRORS_IN_BODY", Errors_in_body
-      ; "REJECTED", Rejected; "UNKNOWN_TYPENAME", Unknown_typename
-      ; "UNREADABLE_BODY", Unreadable_body; "ANSWER_TOO_LARGE", Answer_too_large
-      ; "NOT_SENT", Not_sent ]
-  in
-  let settings_type =
-    enum "GraphqlHiveSettingsState"
-      [ "NOT_READ", Not_read; "ABSENT", Absent; "REFUSED", Refused; "CONFIGURED", Configured ]
-  in
+  let off_reason_type = enum "GraphqlHivePublishOffReason" off_reason_name all_of_off_reason in
+  let retry_type = enum "GraphqlHiveRetryReason" retry_kind_name all_of_retry_kind in
+  let stop_type = enum "GraphqlHiveStopReason" stop_kind_name all_of_stop_kind in
+  let settings_type = enum "GraphqlHiveSettingsState" settings_state_name all_of_settings_state in
   let publish_type = Schema.union "GraphqlHivePublish" in
   let as_off =
     Schema.add_type publish_type

@@ -27,9 +27,11 @@ let with_workspace f =
 let query =
   {|{ graphqlHiveStatus { settings target settingsProblems publish { __typename
       ... on GraphqlHivePublishOff { offReason }
-      ... on GraphqlHivePublishStopped { at stopReason httpStatus detail }
-      ... on GraphqlHivePublishRetrying { retryReason httpStatus nextInSeconds }
-      ... on GraphqlHivePublishPublished { initial valid } } } }|}
+      ... on GraphqlHivePublishWaiting { at detail }
+      ... on GraphqlHivePublishSkipped { sdlSha256 }
+      ... on GraphqlHivePublishPublished { at initial valid link pairWriteError }
+      ... on GraphqlHivePublishRetrying { at retryReason httpStatus nextInSeconds detail }
+      ... on GraphqlHivePublishStopped { at stopReason httpStatus detail } } } }|}
 ;;
 
 let exec ~config ~caller =
@@ -75,45 +77,137 @@ let test_worker_is_refused () =
   Alcotest.(check (list string)) "FORBIDDEN" [ "FORBIDDEN" ] codes
 ;;
 
-let test_values_map_one_to_one () =
+module P = Graphql_hive_publisher
+module W = Graphql_hive_schema_publish
+
+(* A missing enum value makes the field null, which GraphQL reports as an
+   error on a non-null field: every read here must come back without one. *)
+let read ~config =
+  let json = exec ~config ~caller:(Masc_test_deps.operator_caller ()) in
+  Alcotest.(check bool) "no GraphQL errors" true
+    (Yojson.Safe.Util.member "errors" json = `Null);
+  json
+;;
+
+let int_opt key json =
+  match Yojson.Safe.Util.member key json with
+  | `Null -> None
+  | `Int n -> Some n
+  | other -> Alcotest.failf "%s: %s" key (Yojson.Safe.to_string other)
+;;
+
+(* Runs before any install in this executable, so the first read is
+   NOT_READ. *)
+let test_every_settings_state () =
   with_workspace
   @@ fun ~config ->
-  let operator = Masc_test_deps.operator_caller () in
+  Alcotest.(check string) "not read" "NOT_READ" (str "settings" (status (read ~config)));
   Graphql_hive_settings.install Graphql_hive_settings.Absent;
-  Graphql_hive_publisher.install_running Graphql_hive_publisher.Not_started;
-  let json = exec ~config ~caller:operator in
-  Alcotest.(check string) "absent" "ABSENT" (str "settings" (status json));
-  Alcotest.(check string) "off by settings" "SETTINGS" (str "offReason" (publish json));
+  Alcotest.(check string) "absent" "ABSENT" (str "settings" (status (read ~config)));
+  Graphql_hive_settings.install
+    (Graphql_hive_settings.of_text "[graphql_hive]\ntarget = \"not-a-uuid\"\n");
+  let refused = status (read ~config) in
+  Alcotest.(check string) "refused" "REFUSED" (str "settings" refused);
+  Alcotest.(check bool) "a problem line" true
+    (Yojson.Safe.Util.(refused |> member "settingsProblems" |> to_list) <> []);
   Graphql_hive_settings.install (Graphql_hive_settings.of_text configured);
-  Graphql_hive_publisher.install_running Graphql_hive_publisher.No_stamped_commit;
-  let json = exec ~config ~caller:operator in
+  let json = read ~config in
   Alcotest.(check string) "configured" "CONFIGURED" (str "settings" (status json));
-  Alcotest.(check string) "target" target (str "target" (status json));
-  Alcotest.(check string) "no commit" "NO_STAMPED_COMMIT" (str "offReason" (publish json));
-  let stopped =
-    Graphql_hive_publisher.Stopped
-      { at = 12.0
-      ; reason =
-          Graphql_hive_schema_publish.Refused_status
-            { status = 401; messages = [ "Invalid token provided" ] }
-      }
+  Alcotest.(check string) "target" target (str "target" (status json))
+;;
+
+let test_every_off_reason () =
+  with_workspace
+  @@ fun ~config ->
+  let off_reason ~settings ~running =
+    Graphql_hive_settings.install settings;
+    P.install_running running;
+    let p = publish (read ~config) in
+    Alcotest.(check string) "off member" "GraphqlHivePublishOff" (str "__typename" p);
+    str "offReason" p
   in
-  Graphql_hive_publisher.install_running
-    (Graphql_hive_publisher.Started (fun () -> Some stopped));
-  let json = exec ~config ~caller:operator in
-  let p = publish json in
-  Alcotest.(check string) "stopped member" "GraphqlHivePublishStopped" (str "__typename" p);
-  Alcotest.(check string) "stop reason" "REFUSED_STATUS" (str "stopReason" p);
-  Alcotest.(check int) "status" 401 Yojson.Safe.Util.(p |> member "httpStatus" |> to_int);
-  Alcotest.(check string) "detail" "HTTP 401: Invalid token provided" (str "detail" p);
-  let published =
-    Graphql_hive_publisher.Published
-      { at = 3.0; initial = false; valid = false; link = None; pair_write_error = None }
+  let on = Graphql_hive_settings.of_text configured in
+  Alcotest.(check string) "settings" "SETTINGS"
+    (off_reason ~settings:Graphql_hive_settings.Absent ~running:P.No_stamped_commit);
+  Alcotest.(check string) "no commit" "NO_STAMPED_COMMIT"
+    (off_reason ~settings:on ~running:P.No_stamped_commit);
+  Alcotest.(check string) "not started" "NOT_STARTED" (off_reason ~settings:on ~running:P.Not_started);
+  Alcotest.(check string) "no first try yet" "NOT_STARTED"
+    (off_reason ~settings:on ~running:(P.Started (fun () -> None)))
+;;
+
+let publish_of_status ~config status =
+  P.install_running (P.Started (fun () -> Some status));
+  publish (read ~config)
+;;
+
+let test_every_publish_member () =
+  with_workspace
+  @@ fun ~config ->
+  Graphql_hive_settings.install (Graphql_hive_settings.of_text configured);
+  let p = publish_of_status ~config (P.Waiting_for_token { at = 1.0; reason = "no token stored" }) in
+  Alcotest.(check string) "waiting" "GraphqlHivePublishWaiting" (str "__typename" p);
+  Alcotest.(check string) "waiting detail" "no token stored" (str "detail" p);
+  let p = publish_of_status ~config (P.Skipped { target; sdl_sha256 = "abc123" }) in
+  Alcotest.(check string) "skipped" "GraphqlHivePublishSkipped" (str "__typename" p);
+  Alcotest.(check string) "sha" "abc123" (str "sdlSha256" p);
+  let p =
+    publish_of_status ~config
+      (P.Published
+         { at = 3.0
+         ; initial = true
+         ; valid = false
+         ; link = Some "https://app.graphql-hive.com/v"
+         ; pair_write_error = Some "disk full"
+         })
   in
-  Graphql_hive_publisher.install_running
-    (Graphql_hive_publisher.Started (fun () -> Some published));
-  let p = publish (exec ~config ~caller:operator) in
-  Alcotest.(check bool) "valid=false" false Yojson.Safe.Util.(p |> member "valid" |> to_bool)
+  let open Yojson.Safe.Util in
+  Alcotest.(check string) "published" "GraphqlHivePublishPublished" (str "__typename" p);
+  Alcotest.(check bool) "initial" true (p |> member "initial" |> to_bool);
+  Alcotest.(check bool) "valid=false" false (p |> member "valid" |> to_bool);
+  Alcotest.(check string) "link" "https://app.graphql-hive.com/v" (str "link" p);
+  Alcotest.(check string) "pair write error" "disk full" (str "pairWriteError" p);
+  List.iter
+    (fun (expected, http, reason) ->
+       let p =
+         publish_of_status ~config (P.Retrying { at = 2.0; reason; next_in_seconds = 300.0 })
+       in
+       Alcotest.(check string) "retrying" "GraphqlHivePublishRetrying" (str "__typename" p);
+       Alcotest.(check string) "retry reason" expected (str "retryReason" p);
+       Alcotest.(check (option int)) (expected ^ " http") http (int_opt "httpStatus" p);
+       Alcotest.(check string) (expected ^ " detail") (W.retry_reason_to_string reason)
+         (str "detail" p))
+    [ "NO_RESPONSE", None, W.No_response Masc_http_client.Pool_unavailable
+    ; "SERVER_ERROR", Some 503, W.Server_error 503
+    ; "RATE_LIMITED", Some 429, W.Rate_limited
+    ; "PUBLISH_BUSY", None, W.Publish_busy "another publish holds the lock"
+    ];
+  List.iter
+    (fun (expected, http, reason) ->
+       let p = publish_of_status ~config (P.Stopped { at = 12.0; reason }) in
+       Alcotest.(check string) "stopped" "GraphqlHivePublishStopped" (str "__typename" p);
+       Alcotest.(check string) "stop reason" expected (str "stopReason" p);
+       Alcotest.(check (option int)) (expected ^ " http") http (int_opt "httpStatus" p);
+       Alcotest.(check string) (expected ^ " detail") (W.stop_reason_to_string reason)
+         (str "detail" p))
+    [ ( "REFUSED_STATUS"
+      , Some 401
+      , W.Refused_status { status = 401; messages = [ "Invalid token provided" ] } )
+    ; "ERRORS_IN_BODY", None, W.Errors_in_body [ "Unexpected error" ]
+    ; "REJECTED", None, W.Rejected (W.Missing_url_error "url required")
+    ; "UNKNOWN_TYPENAME", None, W.Unknown_typename "SchemaPublishSomethingNew"
+    ; "UNREADABLE_BODY", None, W.Unreadable_body
+    ; "ANSWER_TOO_LARGE", Some 200, W.Answer_too_large { status = 200; limit = 262144 }
+    ; "NOT_SENT", None, W.Not_sent Masc_http_client.Pool.No_resolved_addresses
+    ];
+  let p =
+    publish_of_status ~config
+      (P.Stopped
+         { at = 12.0
+         ; reason = W.Refused_status { status = 401; messages = [ "Invalid token provided" ] }
+         })
+  in
+  Alcotest.(check string) "detail" "HTTP 401: Invalid token provided" (str "detail" p)
 ;;
 
 let () =
@@ -121,7 +215,9 @@ let () =
     "graphql_hive_status"
     [ ( "read"
       , [ Alcotest.test_case "a worker is refused" `Quick test_worker_is_refused
-        ; Alcotest.test_case "values map one to one" `Quick test_values_map_one_to_one
+        ; Alcotest.test_case "every settings state" `Quick test_every_settings_state
+        ; Alcotest.test_case "every off reason" `Quick test_every_off_reason
+        ; Alcotest.test_case "every publish member" `Quick test_every_publish_member
         ] )
     ]
 ;;

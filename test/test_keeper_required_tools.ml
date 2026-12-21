@@ -346,7 +346,11 @@ let test_unclosed_native_candidate_skipped_when_accounts_present () =
   let codex_command = Filename.concat root "codex-fixture" in
   write codex_command ("#!/bin/sh\nprintf 'unexpected codex dispatch' > " ^ quoted codex_marker ^ "\nexit 99\n");
   Unix.chmod codex_command 0o755;
-  Fs_compat.mkdir_p (Filename.concat (Common.masc_dir_from_base_path ~base_path:root) "accounts");
+  let persons = Filename.concat (Common.masc_dir_from_base_path ~base_path:root) "accounts" in
+  Fs_compat.mkdir_p persons;
+  (* An empty folder of persons holds nothing a CLI could read; a login a
+     person left there is what keeps native tools off. *)
+  write (Filename.concat persons "login") "";
   let write_profile ~name ?native () =
     let path = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:root name in
     Fs_compat.mkdir_p (Filename.dirname path);

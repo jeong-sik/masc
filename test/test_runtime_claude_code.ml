@@ -299,13 +299,15 @@ let test_selected_account_home_reaches_claude_child () =
 (* What the client reads of a prompt by itself follows the turn
    ([Runtime_claude_code.prompt_notations]). A [Native_none] turn has
    [@path] mentions off; an account a native read is refused to, here an
-   operator's while a runtime root of a person remains, has the commands of
-   the client off too; a [Native_read] turn keeps both. The checks skip
+   operator's while a person left a file under .masc/accounts, has the
+   commands of the client off too; a [Native_read] turn keeps both. The checks
+   skip
    [auth status], which takes no prompt. *)
 let test_prompt_notations_follow_the_turn () =
   let base_path = Filename.temp_dir "masc-claude-notations-" "" in
   let masc_dir = Common.masc_dir_from_base_path ~base_path in
   let accounts = Filename.concat masc_dir Runtime_account_home_layout.accounts_dir in
+  let login = Filename.concat accounts "login" in
   let mentions_off = "[ \"${CLAUDE_CODE_DISABLE_FILE_MENTIONS-}\" = 1 ] || exit 73\n" in
   let mentions_on = "[ -z \"${CLAUDE_CODE_DISABLE_FILE_MENTIONS+x}\" ] || exit 74\n" in
   let commands_off =
@@ -334,6 +336,7 @@ let test_prompt_notations_follow_the_turn () =
   in
   Fun.protect
     ~finally:(fun () ->
+      if Sys.file_exists login then Sys.remove login;
       List.iter
         (fun dir -> if Sys.file_exists dir then Unix.rmdir dir)
         [ accounts; masc_dir; base_path ])
@@ -342,6 +345,8 @@ let test_prompt_notations_follow_the_turn () =
        turn_with ~native:Runtime_native_tools.Native_none [ mentions_off; commands_on ];
        Unix.mkdir masc_dir 0o700;
        Unix.mkdir accounts 0o700;
+       turn_with ~native:Runtime_native_tools.Native_none [ mentions_off; commands_on ];
+       Out_channel.with_open_bin login (fun (_ : Out_channel.t) -> ());
        turn_with ~native:Runtime_native_tools.Native_none [ mentions_off; commands_off ])
 ;;
 

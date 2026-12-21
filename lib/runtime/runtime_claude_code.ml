@@ -707,8 +707,8 @@ let login_environment ~account_home =
    A mention is a read that no MASC tool makes, so a [Native_none] turn
    ("reads go through MASC tools only") starts the client with mentions off,
    and the model gets the path and a note instead. An account a native read
-   is refused to (a person's, or an operator's while runtime roots of persons
-   remain) gets the commands off too. Measured the same day: with
+   is refused to (a person's, or an operator's while persons left files under
+   .masc/accounts) gets the commands off too. Measured the same day: with
    [CLAUDE_CODE_DISABLE_FILE_MENTIONS=1] none of the three paths reached the
    request, and with [--disable-slash-commands] the init frame listed no
    command and [/context] made no request. A client older than 2.1.299 does

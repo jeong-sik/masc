@@ -50,10 +50,12 @@ val under_persons : base_path:string -> string -> bool
     with the name of {!accounts_dir} itself. Directories alone hold nothing a
     CLI could read: a person whose last key or login was removed leaves their
     runtime root and its folders empty, and those do not count. [Ok false]
-    when the name is not there or holds only directories. [Error] when any
-    name on the way could not be read, so a listing cut short is never read
-    as empty; a name gone before it is read is not there. It reads and makes
-    nothing. *)
+    when the name is not there or holds only directories. A name listed and
+    gone before it is opened counts, so a key renamed into place during the
+    walk is not missed. [Error] when any listing or open fails: the listing
+    reports a failed read instead of ending there, so a listing cut short is
+    never read as empty. No link is followed on the way down. It reads and
+    makes nothing. *)
 val persons_remain : base_path:string -> (bool, Unix.error) result
 
 (** The home of [account_id] of [client] under [runtime_root], spelled from the

@@ -49,7 +49,7 @@ let warn_capability_drop ~model_id ~field =
   let key = model_id, field in
   if record_warned_once capability_drop_warned key
   then (
-    (Metrics.get_global ()).on_capability_drop ~model_id ~field;
+    Metrics.deliver (fun () -> (Metrics.get_global ()).on_capability_drop ~model_id ~field);
     Diag.warn
       "backend_openai"
       "dropping request field %s for model %s: capability record reports supports_%s = \
@@ -85,7 +85,7 @@ let warn_output_token_clamp ~model_id ~receipt =
   let key = model_id, field in
   if record_warned_once capability_drop_warned key
   then (
-    (Metrics.get_global ()).on_capability_drop ~model_id ~field;
+    Metrics.deliver (fun () -> (Metrics.get_global ()).on_capability_drop ~model_id ~field);
     let show = function
       | Some n -> string_of_int n
       | None -> "-"

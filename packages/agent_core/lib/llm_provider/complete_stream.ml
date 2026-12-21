@@ -58,7 +58,8 @@ let event_carries_stream_failure = function
 
 let record_streaming_metrics (metrics : Metrics.t) = function
   | Telemetry_event.Streaming_first_chunk { provider; model; ttfrc_ms = Some ttfrc_ms; _ }
-    -> metrics.on_streaming_first_chunk ~provider ~model_id:model ~ttfrc_ms
+    -> Metrics.deliver (fun () ->
+         metrics.on_streaming_first_chunk ~provider ~model_id:model ~ttfrc_ms)
   | Telemetry_event.Streaming_first_chunk { ttfrc_ms = None; _ } -> ()
   | Streaming_summary _
   | Thinking_complete _
@@ -572,7 +573,12 @@ let complete_stream_http
             | Glm_chat -> Http_client.Sse
           in
           let deferred_error_status = ref None in
-          let observe_status = Option.value ~default:metrics.on_http_status on_http_status in
+          let observe_status =
+            match on_http_status with
+            | Some observe -> observe
+            | None -> fun ~provider ~model_id ~status ->
+              Metrics.deliver (fun () -> metrics.on_http_status ~provider ~model_id ~status)
+          in
           let may_retry_status status =
             (allow_cached_fallback && not (status >= 200 && status < 300))
             || (allow_auth_retry && status = 401)
@@ -1022,11 +1028,12 @@ let complete_stream_http
                           sinks still receive the raw sample so aggregate backends
                           can preserve latency counters without re-expanding the
                           public telemetry stream. *)
-                       metrics.on_streaming_chunk
-                         ~provider
-                         ~model_id:model
-                         ~chunk_index:!chunk_counter
-                         ~inter_chunk_ms;
+                       Metrics.deliver (fun () ->
+                         metrics.on_streaming_chunk
+                           ~provider
+                           ~model_id:model
+                           ~chunk_index:!chunk_counter
+                           ~inter_chunk_ms);
                        let seen = !inter_chunk_total_seen in
                        inter_chunk_total_seen := seen + 1;
                        inter_chunk_max

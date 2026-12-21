@@ -75,18 +75,18 @@ let inspect_serialized_request
       (serialize_final_http_request_unadmitted ~stream ~config ~messages ~tools))
 ;;
 
-(* A caller's bound as it arrives: the seconds it declared, which the call
-   resolves once the request is validated and opens there, or a window the
-   caller opened before measuring the request and has been spending from. *)
+(* Validate before any callbacks. A whole-call budget starts at preflight.
+   A wait-only budget starts at admission. An already opened window retains
+   its absolute deadline, including any time spent measuring the request. *)
 type 'clock bound =
   | Declared of float option
   | Opened of 'clock Deadline_window.t
 
-let open_bound ~operation ~parameter ~clock = function
-  | Opened window -> Ok window
+let resolve_bound ~operation ~parameter ~clock = function
+  | Opened window -> Ok (fun () -> window)
   | Declared timeout_s ->
     Http_client.resolve_explicit_deadline ~operation ~parameter ~clock ~timeout_s
-    |> Result.map Deadline_window.open_
+    |> Result.map (fun deadline () -> Deadline_window.open_ deadline)
 ;;
 
 type model_identity = Reported_model | Configured_model_fallback
@@ -119,10 +119,7 @@ let deferred_sync_status (metrics : Metrics.t) =
   let deliver () =
     List.rev (Atomic.exchange pending [])
     |> List.iter (fun (provider, model_id, status) ->
-      try metrics.on_http_status ~provider ~model_id ~status with
-      | exn ->
-        Reserved_exn.reraise_if_reserved exn;
-        Diag.warn "complete" "HTTP status observer failed")
+      Metrics.deliver (fun () -> metrics.on_http_status ~provider ~model_id ~status))
   in
   let run f =
     match f () with
@@ -156,7 +153,7 @@ let start_completion
   let { Llm_transport.config; messages; tools; _ } = request in
   let provider = Provider_registry.provider_name_of_config config in
   let model_id = config.model_id in
-  metrics.on_request_start ~provider ~model_id;
+  Metrics.deliver (fun () -> metrics.on_request_start ~provider ~model_id);
   fun ~latency_ms result ->
     match ensure_nonempty_completion result with
     | Error err ->
@@ -173,7 +170,7 @@ let start_completion
         | Http_client.ProviderFailure { kind; message } ->
           Metrics.Unknown, Http_client.provider_failure_to_string ~kind ~message
       in
-      metrics.on_error ~provider ~model_id ~message ~reason;
+      Metrics.deliver (fun () -> metrics.on_error ~provider ~model_id ~message ~reason);
       Error err
     | Ok response ->
       let response =
@@ -189,7 +186,7 @@ let start_completion
         | Reported_model -> { patched with model = response.model }
         | Configured_model_fallback -> patched
       in
-      metrics.on_request_end ~provider ~model_id ~latency_ms;
+      Metrics.deliver (fun () -> metrics.on_request_end ~provider ~model_id ~latency_ms);
       emit_tool_call_metrics metrics ~provider ~model_id response;
       emit_token_usage_metrics metrics ~provider ~model_id response;
       Ok response
@@ -242,8 +239,8 @@ let complete_prepared_sync
        | Error err -> Error err
        | Ok body_deadline ->
          Result.map
-           (fun call_window -> body_deadline, call_window)
-           (open_bound
+           (fun open_call -> body_deadline, open_call ())
+           (resolve_bound
               ~operation:"Complete.complete"
               ~parameter:"call_timeout_s"
               ~clock
@@ -290,7 +287,7 @@ let complete_prepared_sync
          | Some json ->
            (match Cache.response_of_json json with
             | Some resp ->
-              m.on_cache_hit ~model_id;
+              Metrics.deliver (fun () -> m.on_cache_hit ~model_id);
               (* A hit replays the original call's telemetry, but its
                  latency fields describe a network round trip this call
                  never made. Clear them so latency consumers do not bill
@@ -313,10 +310,10 @@ let complete_prepared_sync
               Some (Ok { resp with Types.telemetry },
                 Prepared_completion_request.admitted_body_request body)
             | None ->
-              m.on_cache_miss ~model_id;
+              Metrics.deliver (fun () -> m.on_cache_miss ~model_id);
               None)
          | None ->
-           m.on_cache_miss ~model_id;
+           Metrics.deliver (fun () -> m.on_cache_miss ~model_id);
            None)
       | _, _, _ -> None
     in
@@ -586,7 +583,7 @@ let complete_prepared_stream
     match validation with
     | Error err -> Error err
     | Ok () ->
-      open_bound
+      resolve_bound
         ~operation:"Complete.complete_stream"
         ~parameter:"admission_timeout_s"
         ~clock
@@ -595,7 +592,7 @@ let complete_prepared_stream
   match preflight with
   | Error err -> preserve_prepared_body ~transport ~admitted_body
       ~unobserved:Completion_outcome.before_serialization (Error err)
-  | Ok admission_window ->
+  | Ok open_admission ->
     let on_event = emit_stream_event on_event in
     let latency_counter_ref = ref None in
     let metrics = request_metrics metrics in
@@ -657,7 +654,10 @@ let complete_prepared_stream
        status wiring, so the sink travels with the request — the same way
        [observe_wire_chunk] does. An HTTP-backed transport reports what it
        observed; a CLI transport ignores the field and stays silent. *)
-    let request = { request with observe_http_status = Some metrics.on_http_status } in
+    let on_http_status ~provider ~model_id ~status =
+      Metrics.deliver (fun () -> metrics.on_http_status ~provider ~model_id ~status)
+    in
+    let request = { request with observe_http_status = Some on_http_status } in
     let dispatch () =
       let latency_counter = start_latency_counter ?clock () in
       latency_counter_ref := Some latency_counter;
@@ -680,7 +680,7 @@ let complete_prepared_stream
           ?capture_id:request.capture_id
           ?request_wire_observer:request.request_wire_observer
           ?admitted_body
-          ~on_http_status:metrics.on_http_status
+          ~on_http_status
           ~latency_counter
           ?on_telemetry
           ~metrics
@@ -699,7 +699,7 @@ let complete_prepared_stream
          the call that is not the stream: a stream's length is its own, and
          nothing here bounds it, but a caller that says how long it will
          queue ends the wait as [Queue] with nothing sent. *)
-      match admission_window with
+      match open_admission () with
       | Deadline_window.Unbounded ->
         Provider_admission.with_admission ~config dispatch
       | Deadline_window.Bounded

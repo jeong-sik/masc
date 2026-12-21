@@ -24,12 +24,13 @@ val error_reason_to_string : error_reason -> string
     model at dispatch, including failures before a status is available.
     A model name alone does not identify its provider.
 
-    [on_http_status] fires once per HTTP response from a provider,
-    regardless of whether the call ultimately succeeds or fails, so
-    operators can plot request volume broken down by
-    [{provider, model, status}]. Network/timeout errors that never
-    produced a status do NOT fire this callback — those still surface
-    through [on_error] as before. *)
+    [on_http_status] records observed statuses supplied by the transport.
+    The built-in HTTP path reports the final exchange after any internal
+    retry. A parse failure can follow a successful HTTP status. A network
+    error before headers supplies no status.
+
+    Hooks run synchronously. Return promptly, especially on the streaming
+    path and when a caller has already opened a whole-call deadline. *)
 type t =
   { on_cache_hit : model_id:string -> unit
   ; on_cache_miss : model_id:string -> unit
@@ -73,6 +74,11 @@ type t =
 
 (** No-op metrics — all callbacks do nothing. *)
 val noop : t
+
+(** Invoke one metric callback. An ordinary exporter failure is diagnostic
+    and cannot replace the result of the observed call or silence its other
+    metrics. Reserved exceptions, including cancellation, propagate. *)
+val deliver : (unit -> unit) -> unit
 
 (** Install a process-wide metrics sink.  When a caller invokes
     {!Complete.complete} (or a wrapper) without passing [~metrics]

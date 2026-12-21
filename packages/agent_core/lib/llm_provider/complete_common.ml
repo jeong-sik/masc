@@ -329,7 +329,7 @@ let tool_use_count (content : Types.content_block list) =
 let emit_tool_call_metrics (metrics : Metrics.t) ~provider ~model_id resp =
   match tool_use_count resp.Types.content with
   | 0 -> ()
-  | count -> metrics.on_tool_calls ~provider ~model_id ~count
+  | count -> Metrics.deliver (fun () -> metrics.on_tool_calls ~provider ~model_id ~count)
 ;;
 
 let emit_token_usage_metrics
@@ -341,11 +341,12 @@ let emit_token_usage_metrics
   match resp.Types.usage with
   | None -> ()
   | Some (usage : Types.api_usage) ->
-    metrics.on_token_usage
-      ~provider
-      ~model_id
-      ~input_tokens:usage.Types.input_tokens
-      ~output_tokens:usage.Types.output_tokens
+    Metrics.deliver (fun () ->
+      metrics.on_token_usage
+        ~provider
+        ~model_id
+        ~input_tokens:usage.Types.input_tokens
+        ~output_tokens:usage.Types.output_tokens)
 ;;
 
 (* The provider-kind sum currently contains only HTTP-backed transports. Keep

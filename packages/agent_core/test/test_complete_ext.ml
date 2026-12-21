@@ -618,6 +618,55 @@ let test_shared_model_provider_outcomes ~stream () =
   verify failed 1 0 0
 ;;
 
+let test_metric_delivery ~stream () =
+  Eio_main.run
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  let config = make_config () in
+  let net = Eio.Stdenv.net env in
+  let messages = [ Types.user_msg "hello" ] in
+  let run metrics response =
+    let transport = transport_of_sync (fun () -> { Llm_transport.response; latency_ms = Some 1 }) in
+    if stream then
+      Complete.complete_stream ~sw ~net ~transport ~config ~messages ~metrics ~on_event:ignore ()
+    else Complete.complete ~sw ~net ~transport ~config ~messages ~metrics ()
+  in
+  let seen = ref [] in
+  let reject event = seen := event :: !seen; failwith "export failed" in
+  let metrics : Metrics.t =
+    { Metrics.noop with
+      on_request_start = (fun ~provider:_ ~model_id:_ -> reject "start")
+    ; on_request_end = (fun ~provider:_ ~model_id:_ ~latency_ms:_ -> reject "end")
+    ; on_error = (fun ~provider:_ ~model_id:_ ~message:_ ~reason:_ -> reject "error")
+    ; on_tool_calls = (fun ~provider:_ ~model_id:_ ~count:_ -> reject "tools")
+    ; on_token_usage =
+        (fun ~provider:_ ~model_id:_ ~input_tokens:_ ~output_tokens:_ -> reject "tokens")
+    }
+  in
+  let content =
+    [ Types.ToolUse { id = "call"; name = "read"; input = `Assoc [] } ]
+  in
+  let ok = Ok (make_response ~content ~usage:(make_usage ()) ()) in
+  let success = run metrics ok in
+  check bool "response preserved" true (Result.is_ok success.result);
+  check bool "provenance preserved" true
+    (success.request_provenance = Completion_outcome.External_unobserved);
+  let err = Http_client.HttpError
+      { code = 429; body = Http_client.Received "busy"; retry_after_header = None } in
+  let failure = run metrics (Error err) in
+  check bool "typed provider failure preserved" true (failure.result = Error err);
+  check (list string) "independent observations"
+    [ "start"; "end"; "tools"; "tokens"; "start"; "error" ] (List.rev !seen);
+  let cancelled = Eio.Cancel.Cancelled (Failure "observer stopped") in
+  let cancelling =
+    { Metrics.noop with
+      on_request_end = (fun ~provider:_ ~model_id:_ ~latency_ms:_ -> raise cancelled) }
+  in
+  check_raises "observer cancellation propagates" cancelled
+    (fun () -> ignore (run cancelling ok))
+;;
+
 let test_stream_preflight_and_cancellation () =
   Eio_main.run
   @@ fun env ->
@@ -940,6 +989,8 @@ let () =
             "provider failure is one shot"
             `Quick
             test_complete_transport_failure_is_one_shot
+        ; test_case "sync metric failures" `Quick (test_metric_delivery ~stream:false)
+        ; test_case "stream metric failures" `Quick (test_metric_delivery ~stream:true)
         ; test_case "stream preflight and cancellation" `Quick
             test_stream_preflight_and_cancellation
         ; test_case "shared model, separate provider outcomes" `Quick

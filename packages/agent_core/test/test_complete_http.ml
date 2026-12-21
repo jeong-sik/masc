@@ -1819,6 +1819,28 @@ let test_sync_status_after_admission ~injected () =
   with Exit -> ()
 ;;
 
+let test_stream_admission_starts_with_wait () =
+  Eio_main.run
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  let clock = Eio_mock.Clock.make () in
+  let config =
+    { (make_openai_config "http://stream-admission.test") with
+      max_concurrent_requests = Some 1 }
+  in
+  let metrics : Metrics.t =
+    { Metrics.noop with
+      on_request_start = (fun ~provider:_ ~model_id:_ -> Eio_mock.Clock.set_time clock 2.) }
+  in
+  let transport = make_transport (Ok (mock_transport_response "immediate")) in
+  let outcome =
+    Complete.complete_stream ~sw ~net:env#net ~clock ~transport ~config ~messages
+      ~metrics ~on_event:ignore ~admission_timeout_s:1. ()
+  in
+  check bool "a free permit has no queue delay" true (Result.is_ok outcome.result)
+;;
+
 let test_custom_transport_explicit_status () =
   Eio_main.run
   @@ fun env ->
@@ -6988,6 +7010,8 @@ let () =
             (test_sync_status_after_admission ~injected:false)
         ; test_case "injected status after permit release" `Quick
             (test_sync_status_after_admission ~injected:true)
+        ; test_case "stream permit budget begins with admission" `Quick
+            test_stream_admission_starts_with_wait
         ; test_case "custom sync status" `Quick test_custom_transport_explicit_status
         ; test_case "global metric callbacks" `Quick test_metrics_global_callbacks
         ; test_case

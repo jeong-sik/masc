@@ -16,8 +16,7 @@ let pp_error fmt = function
   | Delivery_withdrawn -> Slack_rest_client.pp_error fmt Delivery_withdrawn
   | Network failure ->
     Format.fprintf fmt "Network: %s" (Masc_http_client.failure_to_string failure)
-  | Http_status { code; body } ->
-      Format.fprintf fmt "HTTP %d: %s" code body
+  | Http_status { code; _ } -> Format.fprintf fmt "HTTP %d" code
   | Slack_api { error; _ } -> Format.fprintf fmt "Slack API error: %s" error
   | Other msg -> Format.fprintf fmt "Other: %s" msg
 

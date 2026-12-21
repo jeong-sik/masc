@@ -72,6 +72,10 @@ type error =
       (** No Slack verdict: the request failed, the status was not 2xx, or
           the body was not Slack's JSON. *)
 
+val parse_response : Masc_http_client.response -> (Gate_rest_json.t, error) result
+(** A malformed response retains delivery uncertainty. Only an explicit
+    refusal can signal a stopped stream or permit another attempt. *)
+
 val pp_error : Format.formatter -> error -> unit
 
 val keeper_reason : error -> string

@@ -274,7 +274,7 @@ let test_startup_error_is_operator_visible () =
            Yojson.Safe.Util.(status |> member "error" |> to_string)))
 ;;
 
-let slack_message ?(user_id = "U123") ?(user_name = Some "operator") ?(conversation = None) ?(files = [])
+let slack_message ?(user_id = "U123") ?sender_team_id ?(user_name = Some "operator") ?(conversation = None) ?(files = [])
     ?(text = "wake the keeper") ?(figures = []) ~ts () =
   Slack_gateway_state.Message_create
     { channel_id = "C123"
@@ -288,7 +288,7 @@ let slack_message ?(user_id = "U123") ?(user_name = Some "operator") ?(conversat
     ; mentioned_user_ids = []
     ; mentions_bot = true
     ; bot_id = None
-    ; files; conversation; team_id = None; sender_team_id = None; context_entities = []
+    ; files; conversation; team_id = None; sender_team_id; context_entities = []
     }
 ;;
 
@@ -1729,42 +1729,6 @@ let test_a_direct_message_reaches_the_apps_keeper () =
   check (list string) "both direct surfaces have direct attention without a mention"
     [ "direct_message"; "direct_message" ] (attention_urgencies base ~keeper_name:"luna")
 
-(* Review on #58372 (P2), RFC §3.1-3.2: a DM whose ACK was lost comes back
-   through the ambient lane, and [recover_triggered] rebuilds the event. The
-   stored surface names only the channel, so the rebuilt event takes the
-   redelivery's [channel_type] and workspace. The DM is dispatched under its
-   original operation to the app's Keeper, never becomes ambient work, and
-   its attention stays direct. No [auth.test] team is passed. *)
-let test_a_recovered_direct_message_stays_a_direct_message () =
-  with_luna_app @@ fun env sw base ->
-  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
-  let operations = ref [] in
-  let dispatch ~channel ~channel_user_id:_ ~channel_user_name:_
-      ~channel_workspace_id:_ ~keeper_name ~idempotency_key ~metadata:_ ~content:_ =
-    operations := (keeper_name, idempotency_key) :: !operations;
-    queued_receipt ~channel ~keeper_name ~idempotency_key in
-  let clock = Eio.Stdenv.clock env in
-  let ts = "1710000021.000001" in
-  let delivery : Gw.delivery =
-    { envelope_id = Some ("envelope-" ^ ts)
-    ; event = direct_message ~team_id:"T123" ~channel_id:"D777" ~ts () } in
-  let triggered = G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ()) ingress
-    ~dispatch_for_delivery:(fun _ -> dispatch) ~clock ~base_dir:base in
-  (match Slack_socket_client.For_testing.deliver ~admit:triggered ~send_ack:(fun _ -> raise Exit) delivery with
-   | exception Exit -> ()
-   | Ok _ | Error _ -> fail "lost ACK not exercised");
-  let ambient = G.For_testing.submit_ambient_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ingress
-    ~dispatch_for_delivery:(fun _ -> dispatch) ~clock ~base_dir:base in
-  expect_ingress (Slack_socket_client.For_testing.deliver ~admit:ambient ~send_ack:(fun _ -> ()) delivery);
-  check int "the recovered DM is not ambient work" 0 (List.length (pending_queue base));
-  check bool "every dispatch is the original operation of the app's Keeper" true
-    (match !operations with
-     | [] -> false
-     | ((keeper, _) as first) :: rest ->
-       String.equal keeper "luna" && List.for_all (( = ) first) rest);
-  check (list string) "the recovered DM is still direct attention" [ "direct_message" ]
-    (attention_urgencies base ~keeper_name:"luna")
-
 (* RFC a-slack-app-is-one-keepers-agent §3.1 (layer 2b): a turn a DM
    started posts back into that DM with [keeper_surface_post]. Driven from
    [submit_event]: the delivery's continuation is what the turn carries to
@@ -2171,7 +2135,7 @@ let test_app_home_opened_sets_suggested_prompts_best_effort () =
    and the stop cancels it. *)
 let sol_app : G.gateway_app = { G.keeper_name = "sol"; team_id = "T123"; bot_token = "xoxb-sol" }
 
-let with_slack_owners f =
+let with_slack_owner_config f =
   with_temp_base @@ fun () ->
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -2198,7 +2162,10 @@ let with_slack_owners f =
          |> expect_value |> ignore)
     [ "sol"; "luna" ];
   remember_test_channels ~base_dir:base;
-  f env sw base
+  f env sw base config
+
+let with_slack_owners f =
+  with_slack_owner_config (fun env sw base _config -> f env sw base)
 
 (* The continuation and the surface name the same channel and thread: the
    payload refuses a Slack operation whose two differ. *)
@@ -2234,6 +2201,255 @@ let queued_ids base ~keeper_name =
   |> expect_value
   |> List.map (fun (operation : Keeper_chat_operation.t) ->
        Keeper_chat_operation.Operation_id.to_string operation.operation_id)
+
+(* The retry is an ambient event under the actual trigger policy. The
+   Owner compares the full source and input, including the DM workspace,
+   original file and context. A matching operation key alone is insufficient. *)
+let test_a_recovered_direct_message_stays_a_direct_message () =
+  with_slack_owner_config @@ fun env sw base config ->
+  let module Payload = Keeper_chat_operation_payload in
+  let clock = Eio.Stdenv.clock env in
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let context_cache = fresh_context_cache () in
+  let ts = "1710000021.000001" and channel_id = "D777" in
+  let writer = Some "T123" in
+  let set_context channel_id =
+    Slack_context_cache.update context_cache ~keeper_name:"luna" ~team_id:writer ~user_id:"U123"
+      [ Gw.Channel_context { channel_id; team_id = writer } ]
+  in
+  let file =
+    { Gw.if_id = "F0123ABCD"; if_name = Some "guide.pdf"; if_mimetype = Some "application/pdf"
+    ; if_size = Some 40; if_permalink = None; if_access = Some Gw.Visible
+    ; if_url_private = Some "https://files.slack.com/files-pri/T123-F0123ABCD/guide.pdf"
+    ; if_url_private_download = None; if_preview_url = None }
+  in
+  let message ?(user_id = "U123") ?(sender_team_id = writer) ?(team_id = Some "T123")
+      ?conversation ?(files = []) ?(text = "") ?(context_entities = []) () =
+    Gw.Message_create
+      { channel_id; thread_ts = None; user_id; user_name = Some "operator"; text; figures = []; ts
+      ; parent_user_id = None; mentioned_user_ids = []; mentions_bot = false; bot_id = None
+      ; files; conversation; team_id; sender_team_id; context_entities }
+  in
+  let original = message ~conversation:Gw.Direct_message ~files:[file] () in
+  let envelope event : Gw.delivery = { envelope_id = Some "slack-dm"; event } in
+  let dispatch_for_delivery delivery = Gate_keeper_backend.accept_connector ~delivery ~clock ~config in
+  let triggered ~dispatch_for_delivery event =
+    G.For_testing.submit_event ~app:luna_app ~context_cache ~team_id:"T123" ~deliver:ignore ingress
+      ~dispatch_for_delivery ~clock ~base_dir:base event
+  in
+  let ambient ?(app = luna_app) event =
+    G.For_testing.submit_ambient_event ~app ~context_cache ~team_id:"T123" ingress
+      ~dispatch_for_delivery ~clock ~base_dir:base event
+  in
+  let socket = Slack_socket_client.For_testing.deliver in
+  let no_ack _ = fail "ACK before proving the original admission" in
+  let refused ~admit event =
+    match socket ~admit ~send_ack:no_ack (envelope event) with
+    | Error (Gw.Retryable_refusal _) -> ()
+    | Ok _ -> fail "an unproven delivery was acknowledged"
+  in
+  let first = ref None in
+  let interrupt delivery =
+    first := Some delivery;
+    raise Exit
+  in
+  set_context "C111";
+  refused ~admit:(triggered ~dispatch_for_delivery:interrupt) original;
+  check (list string) "attention survived interruption before dispatch" [ "direct_message" ]
+    (attention_urgencies base ~keeper_name:"luna");
+  check bool "reached the dispatch boundary" true (Option.is_some !first);
+  set_context "C222";
+  refused ~admit:(ambient ?app:None) (message ~user_id:"U456" ());
+  refused ~admit:(ambient ?app:None) (message ~sender_team_id:(Some "T456") ());
+  refused ~admit:(ambient ?app:None) (message ~sender_team_id:None ());
+  refused ~admit:(ambient ?app:None) (message ~team_id:(Some "T456") ());
+  refused ~admit:(ambient ~app:{ luna_app with team_id = "T456" }) (message ());
+  refused ~admit:(triggered ~dispatch_for_delivery)
+    (message ~conversation:Gw.Direct_message ~sender_team_id:(Some "T456") ());
+  check (list string) "a different account or workspace cannot finish the turn" []
+    (queued_ids base ~keeper_name:"luna");
+  let policy : Gw.config =
+    { trigger_policy = Mention_or_thread; bot_user_id = Some "UBOT"
+    ; reconnect_waits = { first_wait_sec = 1.; max_wait_sec = 30. } }
+  in
+  let state, _ = Gw.step (Gw.create ~config:policy) ~now_mono:0. Gw.Connect_requested in
+  let state, _ = Gw.step state ~now_mono:0. (Gw.Envelope_received
+      { kind = Hello_env { app_id = None }; envelope_id = None; event = None }) in
+  let retry =
+    let _, effects = Gw.step state ~now_mono:0. (Gw.Envelope_received
+        { kind = Events_api_env; envelope_id = Some "slack-dm"; event = Some (message ()) }) in
+    let ambient = function
+      | Gw.Emit_ambient delivery -> Some delivery
+      | Apps_connections_open | Open_wss _ | Close_wss | Send_ack _ | Emit_event _
+      | Emit_thread_message _ | Schedule_backoff _ | Log _ -> None
+    in
+    match List.filter_map ambient effects with
+    | [ delivery ] -> delivery
+    | [] | _ :: _ -> fail "a retry with no channel_type must exercise ambient recovery"
+  in
+  let admit = ambient ?app:None in
+  (match socket ~admit ~send_ack:(fun _ -> raise Exit) retry with
+   | exception Exit -> ()
+   | Ok _ | Error _ -> fail "lost ACK after durable Owner submission not exercised");
+  let queued () =
+    match Keeper_owner_registry.list_queued_operations ~base_path:base ~keeper_name:"luna"
+        ~after_sequence:None ~limit:2 |> Result.map_error Keeper_owner_registry.command_error_to_string
+        |> expect_value with
+    | [ operation ] -> operation
+    | [] | _ :: _ -> fail "expected exactly one durable Keeper operation"
+  in
+  let operation = queued () in
+  let source = Payload.source_of_json operation.source |> expect_value in
+  let input = match operation.input with
+    | Some json -> Payload.input_of_json json |> expect_value
+    | None -> fail "queued Slack DM has no input"
+  in
+  (match source.continuation_channel with
+   | Keeper_continuation_channel.Slack route ->
+     check (option string) "original DM app workspace" (Some "T123") route.direct_messages_team_id;
+     check (option string) "original writer" writer route.sender_team_id;
+     check (option string) "original message owns the reply thread" (Some ts) route.thread_ts
+   | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
+     fail "lost Slack continuation");
+  check bool "the original file travels without its private URL" true
+    (source.connector_attachments =
+       [ Payload.Slack_file { file_id = file.if_id; name = file.if_name; mimetype = file.if_mimetype
+                            ; size = file.if_size; url = None } ]);
+  check string "file-only body" (Gw.text_with_files ~text:"" ~files:[file]) input.message;
+  check bool "the first viewing context survived the cache change" true
+    (Option.equal Yojson.Safe.equal input.surface_context
+       (Gate_keeper_backend.surface_context_for_metadata ~channel:State.channel
+          ["viewing_context", "channel:C111(team:T123)"]));
+  Slack_context_cache.clear context_cache;
+  expect_ingress (socket ~admit ~send_ack:ignore retry);
+  expect_ingress (admit (message ~text:(String.make (Channel_gate.max_content_length () + 1) 'x') ()));
+  expect_ingress (triggered ~dispatch_for_delivery (message ~conversation:Gw.Direct_message
+    ~context_entities:[Gw.Channel_context { channel_id = "C333"; team_id = writer }] ()));
+  let replay = queued () in
+  check bool "one unchanged admission after ACK loss" true
+    (operation.source = replay.source && operation.input = replay.input
+     && String.equal operation.admission_digest replay.admission_digest);
+  check int "no ambient wake for an admitted DM" 0 (List.length (pending_queue base))
+
+let test_message_and_mention_keep_the_first_admission () =
+  with_luna_app @@ fun env sw base ->
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let seen = ref [] in
+  let dispatch_for_delivery delivery ~channel ~channel_user_id:_ ~channel_user_name:_
+      ~channel_workspace_id:_ ~keeper_name ~idempotency_key ~metadata ~content =
+    seen := (delivery, metadata, content) :: !seen;
+    queued_receipt ~channel ~keeper_name ~idempotency_key
+  in
+  let submit event =
+    G.For_testing.submit_event ~app:luna_app ~context_cache:(fresh_context_cache ())
+      ~team_id:"T123" ~bot_user_id:"UBOT" ~deliver:ignore ingress ~dispatch_for_delivery
+      ~clock:(Eio.Stdenv.clock env) ~base_dir:base event |> expect_ingress
+  in
+  let mention ts = Gw.App_mention
+      { channel_id = "C123"; thread_ts = None; user_id = "U123"; text = "<@UBOT> help"
+      ; figures = []; ts; bot_id = None; files = []; team_id = Some "T123"; sender_team_id = None } in
+  let message ts = slack_message ~ts ~conversation:(Some Gw.Public_channel) () in
+  let check_pair ts first second expected =
+    seen := [];
+    submit (first ts);
+    submit (second ts);
+    match !seen with
+    | [ ((_, metadata, _) as retry); initial ] ->
+      check bool "a second envelope cannot change delivery or metadata" true (initial = retry);
+      check (option string) "the first event determines is_app_mention" (Some expected)
+        (List.assoc_opt "slack.is_app_mention" metadata)
+    | [] | _ :: _ -> fail "the two envelopes were not both admitted"
+  in
+  check_pair "1710000021.000002" message mention "false";
+  check_pair "1710000021.000003" mention message "true"
+
+let test_an_older_file_receipt_is_verified_without_dispatch () =
+  with_slack_owners @@ fun env sw base ->
+  let module Payload = Keeper_chat_operation_payload in
+  let module Attention = Keeper_external_attention in
+  let keeper_name = "luna" and channel_id = "C123" and user_id = "U123" in
+  let team_id = Some "T123" and ts = "1710000021.000004" in
+  let body = "[file] older.pdf" in
+  let template =
+    G.For_testing.record_external_attention ~base_dir:(Filename.concat base "template")
+      ~keeper_name ~team_id ~channel_id ~channel_name:(Some "general") ~thread_ts:None
+      ~ts ~user_id ~user_name:(Some "operator") ~content:body ~mentions_bot:true
+      ~route:"triggered" ~urgency:Attention.Mention |> expect_value
+  in
+  let name = Some "older.pdf" and mimetype = Some "application/pdf" in
+  let old_file = Attention.attachment ~name ~media_type:mimetype ~bytes:None in
+  ignore (Attention.record_original ~base_path:base
+    { template with attachments = Some [old_file] } |> expect_value);
+  let thread_ts = Some ts in
+  let continuation_channel = Keeper_continuation_channel.slack ~sender_team_id:team_id
+      ~team_id ~channel_id ~thread_ts ~user_id |> expect_value in
+  let source = Payload.source_to_json
+      ~submitted_by:(Gate_keeper_backend.agent_name_for_channel_actor ~channel:"slack"
+        ~channel_workspace_id:"T123" ~channel_user_id:user_id)
+      ~thread_id:(Ag_ui.keeper_thread_id keeper_name) ~continuation_channel
+      ~surface:(Surface_ref.Slack { team_id; channel_id; channel_name = Some "general"; thread_ts })
+      ~channel:"slack" ~channel_user_id:user_id ~channel_user_name:"operator" ~channel_workspace_id:"T123"
+      ~conversation_id:(Some template.conversation.conversation_id) ~external_message_id:(Some ts)
+      ~workspace_id:team_id ~extra_mentions:[] ~sender_keeper:None
+      ~user_row_origin:Keeper_chat_store.Needs_append |> expect_value in
+  let source = Payload.with_connector_attachments ~source
+      [Payload.Slack_file { file_id = "F0123ABCD"; name; mimetype; size = None
+                          ; url = Some "https://files.slack.com/files-pri/T123-F0123ABCD/older.pdf" }]
+      |> expect_value in
+  let input = Payload.input_to_json ~message:body ~user_blocks:[] ~turn_instructions:None
+      ~surface_context:None ~attachments:[] in
+  let id = Keeper_fork_dialogue.slack_message_operation ~team:team_id ~channel:channel_id ~message:ts in
+  let operation_id = Keeper_chat_operation.Operation_id.of_string id |> expect_value in
+  Keeper_owner_registry.submit_operation ~base_path:base ~keeper_name ~operation_id ~source ~input
+  |> Result.map_error Keeper_owner_registry.command_error_to_string |> expect_value |> ignore;
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let trigger event = G.For_testing.submit_event ~app:luna_app ~team_id:"T123"
+      ~context_cache:(fresh_context_cache ()) ~deliver:ignore ingress
+      ~dispatch_for_delivery:(fun _ -> fail "a committed file was redispatched")
+      ~clock:(Eio.Stdenv.clock env) ~base_dir:base event in
+  let retry sender_team_id = slack_message ~ts ~sender_team_id ~text:"" () in
+  let ambient = ambient_admit env sw base ~team_id:"T123" in
+  (match ambient (retry "T456") with
+   | Error (Gw.Retryable_refusal _) -> ()
+   | Ok _ -> fail "a changed writer acknowledged a prior operation");
+  expect_ingress (ambient (retry "T123"));
+  expect_ingress (trigger (retry "T123"));
+  check (list string) "a prior file receipt remains the only operation" [ id ] (queued_ids base ~keeper_name)
+
+let test_an_older_ambient_receipt_needs_both_commits () =
+  with_luna_app @@ fun env sw base ->
+  let module Chat = Keeper_chat_store in
+  let keeper_name = "luna" and channel_id = "C123" and user_id = "U123" in
+  let team_id = Some "T123" and ts = "1710000021.000005" in
+  let original = G.For_testing.record_external_attention ~base_dir:base ~keeper_name
+      ~team_id ~channel_id ~channel_name:(Some "general") ~thread_ts:None ~ts ~user_id
+      ~user_name:(Some "operator") ~content:"old admission" ~mentions_bot:false
+      ~route:"ambient" ~urgency:Keeper_external_attention.Ambient |> expect_value in
+  let event_id = original.event_id in
+  let delivery_key = Keeper_chat_delivery_identity.Connector_message
+      (Keeper_chat_delivery_identity.Request_id.of_string event_id |> expect_value) in
+  let ambient = ambient_admit env sw base ~team_id:"T123" in
+  let retry sender_team_id = ambient (slack_message ~ts ~sender_team_id ~text:"" ()) in
+  let refused writer =
+    match retry writer with
+    | Error (Gw.Retryable_refusal _) -> ()
+    | Ok _ -> fail "unproven ambient replay was acknowledged"
+  in
+  refused "T123";
+  ignore (Chat.append_user_message_once ~base_dir:base ~keeper_name ~delivery_key
+      ~content:original.content_preview ~sender_workspace_id:"T123"
+      ~surface:original.conversation.surface ~conversation_id:original.conversation.conversation_id
+      ~external_message_id:ts ~speaker:{ speaker_id = Some user_id; speaker_name = Some "operator"
+                                       ; speaker_authority = Chat.External } () |> expect_value);
+  refused "T123";
+  let channel = Keeper_continuation_channel.slack ~team_id ~channel_id ~thread_ts:None
+      ~user_id ~sender_team_id:None |> expect_value in
+  Server_connector_attention_delivery.deliver ~base_path:base ~keeper_name ~event_id ~channel
+  |> expect_value;
+  refused "T456";
+  expect_ingress (retry "T123");
+  check int "one original chat row" 1 (List.length (Chat.load_all ~base_dir:base ~keeper_name));
+  check int "one original wake" 1 (List.length (pending_queue base))
 
 let test_the_stop_button_stops_only_its_threads_work () =
   with_slack_owners @@ fun env sw base ->
@@ -2525,9 +2741,11 @@ let test_inbound_slack_files_ride_the_operation () =
       ~media_type:(Some "application/pdf") ~bytes:None in
   ignore (Keeper_external_attention.record_original ~base_path:base
       { legacy with attachments = Some [legacy_file] } |> expect_value);
-  replay ~ts [ replacement ];
-  check bool "a legacy file cannot borrow a new ID" true (!observed = Some ([], "older file"));
-  check bool "legacy metadata still rules out a text-only fork" true (!fork_candidate = None);
+  observed := None;
+  (match submit (slack_message ~ts ~files:[replacement] ()) with
+   | Error (Gw.Retryable_refusal _) -> ()
+   | Ok _ -> fail "a row without its original admission cannot authorize a new turn");
+  check bool "an unproven file cannot borrow a new ID or become text-only" true (!observed = None);
   let ts = "1765400100.000102" in
   replay ~ts [ replacement; replacement ];
   match !observed with
@@ -3072,6 +3290,12 @@ let () =
             test_a_direct_message_reaches_the_apps_keeper
         ; test_case "a DM recovered from the ambient lane stays a DM" `Quick
             test_a_recovered_direct_message_stays_a_direct_message
+        ; test_case "message and app_mention keep the original admission" `Quick
+            test_message_and_mention_keep_the_first_admission
+        ; test_case "a previous file receipt is confirmed without dispatch" `Quick
+            test_an_older_file_receipt_is_verified_without_dispatch
+        ; test_case "a previous ambient receipt needs both commits" `Quick
+            test_an_older_ambient_receipt_needs_both_commits
         ; test_case "a DM's turn posts back into its DM" `Quick
             test_a_dms_turn_posts_back_into_its_dm
         ; test_case "a Keeper's own app posts by id and refuses names" `Quick

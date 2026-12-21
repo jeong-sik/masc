@@ -1363,6 +1363,13 @@ val realpath : string -> string
     with no resolvable ancestor is returned reconstructed as-is. *)
 val realpath_lenient : string -> string
 
+(** Whether two spellings name one place: they are the same text, or the same
+    after {!realpath_lenient}. The same text is answered without a look at the
+    disk, so a caller that asks on every event and almost always holds one
+    spelling pays nothing. Two relative spellings are read from the same
+    working directory. *)
+val same_path : string -> string -> bool
+
 (** Create directory recursively. *)
 val mkdir_p : string -> unit
 

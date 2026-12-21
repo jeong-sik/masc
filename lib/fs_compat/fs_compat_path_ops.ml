@@ -348,6 +348,11 @@ let realpath_lenient (path : string) : string =
         List.fold_left Filename.concat resolved_base2 suffix_parts2)
 ;;
 
+let same_path left right =
+  String.equal left right
+  || String.equal (realpath_lenient left) (realpath_lenient right)
+;;
+
 (** Create directory recursively if not exists.
     @raises Sys_error on all I/O failures. Eio.Io is normalized internally. *)
 let mkdir_p (path : string) : unit =

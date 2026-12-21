@@ -54,4 +54,6 @@ val realpath : string -> string
 
 val realpath_lenient : string -> string
 
+val same_path : string -> string -> bool
+
 val mkdir_p : string -> unit

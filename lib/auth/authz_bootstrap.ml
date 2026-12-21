@@ -227,8 +227,7 @@ let outside_installation request ~(store : Store_path.t) ~record_file =
   let path = (store :> string) in
   let invalid problem = Error (External_store_path_invalid { path; problem }) in
   let log_directory = Filename.dirname (Log.path_of_base_path ~base_path:request.base_path) in
-  if same_file path record_file
-     || String.equal (Fs_compat.realpath_lenient path) (Fs_compat.realpath_lenient record_file)
+  if same_file path record_file || Fs_compat.same_path path record_file
   then invalid Is_install_record
   else if
     reaches_directory ~dir:request.base_path path

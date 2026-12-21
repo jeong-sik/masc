@@ -180,12 +180,10 @@ let install ~state ~sw ~clock ~mono_clock ~on_shell_published =
         | Source_change.Projection_commit (Commit.Process topic) ->
           if is_current () then List.iter signal (components_of_topic topic)
         | Projection_commit (Commit.Workspace {base_path = owner; payload}) ->
-          if is_current () && String.equal (Fs_compat.realpath_lenient owner)
-              (Fs_compat.realpath_lenient base_path)
+          if is_current () && Fs_compat.same_path owner base_path
           then if is_current () then List.iter signal (components_of_topic payload.topic)
         | Trajectory_write owner ->
-          if is_current () && String.equal (Fs_compat.realpath_lenient owner.masc_root)
-              (Fs_compat.realpath_lenient (Workspace.masc_dir config))
+          if is_current () && Fs_compat.same_path owner.masc_root (Workspace.masc_dir config)
           then if is_current () then signal Telemetry) in
       let enqueue_commit change = enqueue_source (Source_change.Projection_commit change) in
       let unsubscribe_commits = Commit.subscribe (fun change ->

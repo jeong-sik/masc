@@ -51,6 +51,9 @@ val app_file : base_path:string -> keeper_name:string -> string
 type keeper_start =
   | Not_starting of Slack_app.refusal
   | Starting of { bot_token : string }
+  | Bot_checked of { bot_token : string; bot : Slack_app.bot_identity }
+      (** [auth.test] and [bots.info] have completed for this exact token.
+          There is no socket authority until a matching hello. *)
 
 (** What reading the app folder found beside each Keeper's file (RFC
     a-keeper-has-its-own-slack-app §3.1). *)
@@ -84,6 +87,11 @@ val duplicate_bot_token_owner :
   ?except_keeper:string -> bot_token:string -> unit -> string option
 (** The Keeper, other than [except_keeper], whose started app holds
     [bot_token] in memory. Never returns or logs any token value. *)
+
+val app_claimant : except_keeper:string -> app_id:string -> string option
+(** Before saving, check verified registrations, including a saved bot
+    waiting for its first hello and conflicts retained after closure.
+    A configuration may rotate its own token. *)
 
 val discovery_pending : unit -> bool
 (** [true] while the Slack connector is enabled, {!begin_keeper_app_load}

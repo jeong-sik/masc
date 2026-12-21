@@ -974,6 +974,77 @@ let test_unreadable_original_history_is_not_absence () =
    an app without its bot identity until restart. The call is tried
    again with the reconnect backoff while the failure may pass, and a
    rejected token stops at once. *)
+let test_checked_slack_app_has_one_first_url () =
+  let module Open = Server_slack_open_call in
+  let module Check = Server_slack_app_token_check in
+  let calls = ref [] in
+  let record label = calls := label :: !calls in
+  let observe _ = record "scopes" in
+  let auth : Slack_rest_client.auth_test_ok =
+    { user_id = "U"; team_id = Some "T"; bot_id = Some "B"
+    ; team_name = Some "Workspace"; granted_scopes = Some [ "users:read" ] }
+  in
+  let bots_info ~bot_id =
+    record "bots.info";
+    check string "bot from auth.test" "B" bot_id;
+    Ok { Slack_rest_client.app_id = "A"; name = Some "Keeper" }
+  in
+  let identify auth =
+    Open.identify ~on_scopes:observe ~auth_test:(fun () -> record "auth.test"; Ok auth) ~bots_info
+  in
+  let tokens = { Server_slack_keeper_apps.app_token = "app"; bot_token = "bot" } in
+  let check_with ask_app =
+    let api : Check.slack =
+      { ask_bot = (fun ~bot_token:_ -> identify auth); ask_app }
+    in
+    Check.check api ~keeper_name:"here" tokens
+  in
+  let save () = check_with (fun ~app_token:_ -> record "open"; Ok "first") in
+  let reset () = Slack_apps.set_keeper_apps ~folder_problems:[] [] in
+  reset ();
+  Fun.protect ~finally:reset (fun () ->
+    check bool "no app ID without bot" true (Result.is_error (identify { auth with bot_id = None }));
+    check (list string) "stop at missing bot" [ "auth.test"; "scopes" ] (List.rev !calls);
+    calls := [];
+    check bool "empty team cannot reserve an app" true
+      (Result.is_error (identify { auth with team_id = Some " " }));
+    calls := [];
+    let checked = Result.get_ok (save ()) in
+    let next () =
+      Slack_socket_client.For_testing.next_url (Some checked.opening)
+        ~fetch:(fun () -> record "reconnect"; Ok "later") |> Result.get_ok
+    in
+    check string "use the opening once" "first" (next ());
+    check string "reconnect needs a fresh URL" "later" (next ());
+    check (list string) "each request once"
+      [ "auth.test"; "scopes"; "bots.info"; "open"; "reconnect" ] (List.rev !calls);
+    let bot = checked.bot.identity in
+    let publish () =
+      Slack_apps.upsert_keeper_app ~keeper_name:"other" (Bot_checked { bot_token = "different"; bot })
+    in
+    let expect_conflict = function
+      | Error (Check.Already_assigned "other") -> ()
+      | Ok _ | Error _ -> fail "a second assignment was accepted"
+    in
+    expect_conflict (check_with (fun ~app_token:_ -> publish (); Ok "late"));
+    calls := [];
+    expect_conflict (save ());
+    check (list string) "no socket request with a known duplicate"
+      [ "auth.test"; "scopes"; "bots.info" ] (List.rev !calls);
+    check bool "preparation cannot authorize traffic" false
+      (Slack_apps.connected_for_keeper ~keeper_name:"other");
+    check (option string) "a Keeper can rotate its own token" None
+      (Slack_apps.app_claimant ~except_keeper:"other" ~app_id:"A");
+    let changed = { bot with Slack_app.bot_user_id = "different" } in
+    check bool "hello cannot replace the verified identity" true
+      (Result.is_error (Slack_apps.claim_keeper_hello ~keeper_name:"other" ~bot:changed ~app_id:(Some "A")));
+    publish ();
+    check bool "matching hello" true
+      (Result.is_ok (Slack_apps.claim_keeper_hello ~keeper_name:"other" ~bot ~app_id:(Some "A")));
+    expect_conflict (save ());
+    Slack_apps.remove_keeper_app ~keeper_name:"other";
+    check bool "app released" true (Result.is_ok (save ())))
+
 let test_an_opening_call_retries_only_what_may_pass () =
   let waits : Slack_gateway_state.reconnect_waits =
     { first_wait_sec = 1.0; max_wait_sec = 30.0 }
@@ -3365,6 +3436,8 @@ let () =
         ; test_case "policy change beyond tail window keeps original ambient admission" `Quick test_policy_changed_retry_preserves_original_ambient
         ; test_case "policy change keeps original durable operation" `Quick test_policy_changed_retry_preserves_original_operation
         ; test_case "unknown original route refuses ACK" `Quick test_unknown_original_route_refuses_ack
+        ; test_case "one app assignment and one first URL per save" `Quick
+            test_checked_slack_app_has_one_first_url
         ; test_case "an opening call retries only what may pass" `Quick
             test_an_opening_call_retries_only_what_may_pass
         ; test_case "a Keeper app's event reaches its Keeper from any channel" `Quick

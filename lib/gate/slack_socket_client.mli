@@ -16,7 +16,14 @@ type trigger_policy = Slack_gateway_state.trigger_policy
     a-keeper-has-its-own-slack-app §3.3 step 2). *)
 type identity = { keeper_name : string; bot : Slack_app.bot_identity }
 
+type opening
+(** A single-use Socket Mode URL from [apps.connections.open]. *)
+
+val opening : string -> opening
+(** Wrap the URL for the first connection attempt only. *)
+
 val run :
+  ?initial:opening ->
   sw:Eio.Switch.t ->
   env:Eio_unix.Stdenv.base ->
   identity:identity ->
@@ -101,11 +108,15 @@ val fetch_wss_url :
   unit ->
   (string, Slack_app.slack_call_error) result
 (** [apps.connections.open] asked once with the app-level token: the WSS URL
-    Slack answers, or the typed failure. {!run} asks it before every
-    connection; a caller that only needs to know whether Slack accepts the
-    token may drop the URL, which expires unused. *)
+    Slack answers, or the typed failure. {!run} consumes [initial] once
+    if present and always asks for a fresh URL on reconnect. *)
 
 module For_testing : sig
+  val next_url :
+    opening option ->
+    fetch:(unit -> (string, Slack_app.slack_call_error) result) ->
+    (string, Slack_app.slack_call_error) result
+
   val deliver :
     admit:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
     send_ack:(string -> unit) ->

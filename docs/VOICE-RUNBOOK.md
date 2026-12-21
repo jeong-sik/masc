@@ -87,73 +87,7 @@ downloads page instead of offering a command with nowhere to write. On Linux
 whisper.cpp is built rather than packaged, so its steps are links; `sox` is an
 `apt-get` command on Debian and Ubuntu and a link elsewhere.
 
-### The install journey asks
-
-The journey asks as step 3, between the model connection and the sandbox.
-Walked in a `TERM=dumb` terminal, which is why the options are numbered — a
-real terminal uses arrow keys — answering 9, 1, 5:
-
-```
-3 · Give imp a voice (optional)
-  1) Eddy (한국어(한국)) — ko_KR
-  2) Flo (한국어(한국)) — ko_KR
-  3) Grandma (한국어(한국)) — ko_KR
-  4) Grandpa (한국어(한국)) — ko_KR
-  5) Reed (한국어(한국)) — ko_KR
-  6) Rocko (한국어(한국)) — ko_KR
-  7) Sandy (한국어(한국)) — ko_KR
-  8) Shelley (한국어(한국)) — ko_KR
-  9) Yuna — ko_KR
-  10) Show every voice on this computer (184)
-  11) Stay text only
-
-Let imp hear you too? whisper-cli transcribes locally; the model it reads is 1.6GB.
-  1) Speak to imp as well
-  2) Speaking only for now
-
-Install or start the selected prerequisite
-  1) Install whisper.cpp with Homebrew
-  2) Download the whisper model masc asks for
-  3) Install sox, which masc records with
-  4) Refresh detection
-  5) Back to setup choices
-
-imp can transcribe audio sent to it, but masc records from the microphone with sox's rec, which is not installed. Install sox (masc prerequisite-actions whisper names the command) before speaking into the TUI.
-voice is configured
-```
-
-Nine rows because the terminal says Korean — read from `LC_ALL`,
-`LC_MESSAGES`, `LANG` in that order. An English terminal leads with `en_*`.
-
-Hearing is configured when `whisper-cli` is on `PATH` and the model file is
-where the download step writes it; the step reads that path from the catalog's
-`writes` field rather than from the download's argv. Otherwise the journey
-says `Listening needs both whisper-cli and a model file, so imp will speak but
-not listen` and configures speaking alone. The `sox` line above appears only
-when `rec` is missing.
-
-If the voice listing itself fails, the step prints the listing's own last
-error line and moves on; it does not skip the question silently.
-
-`q` at the voice question prints
-
-```
-setup cancelled; existing connections were preserved
-Continuing without voice. Run masc voice-local-setup to turn it on later.
-```
-
-and the journey goes on to the sandbox with `runtime.toml` untouched. By this
-point the workspace and the model connection are already saved.
-
-The workspace this walk wrote answered:
-
-```
-masc voice-verify --base-path <workspace> --audio utterance.wav
-  macos-say       macos_say     answered: 85908 bytes of audio in "Yuna"
-  whisper-local   whisper_cli   answered: heard 안녕하세요. 오늘 음성 설정을 마쳤습니다.
-```
-
-### Outside the journey
+### Setting it up
 
 ```
 masc init --base-path ~/work
@@ -381,8 +315,8 @@ memory, on an M3 Max whose load average was 25.8 from other work. The wall
 times below are that machine under that load; they say nothing about an M1
 with a cloud model.
 
-**imp does not answer until it has a sandbox.** The journey prepares one at
-step 4. Before that, a message to imp answers
+**imp does not answer until it has a sandbox.** `masc setup` with a sandbox
+flag prepares one. Before that, a message to imp answers
 `Keeper owner not found: imp`, and booting imp with no `docker` on `PATH`
 answers `400`:
 

@@ -137,13 +137,13 @@ val exit_code : result -> int
 
 val initial_runtime_id
   : default_runtime_id:string
-  -> assignments:(string * string) list
   -> lanes:Runtime_lane.t list
-  -> keeper_name:string
   -> string option
-(** Select the first target of the assigned lane, preferring declared lanes over
-    bare runtime IDs exactly as initial routing does. This does not try fallbacks
-    or claim an empty lane has a usable target. Pass materialized lanes. *)
+(** The runtime the workspace default first routes to: the first target of the
+    lane named [default_runtime_id], preferring declared lanes over bare
+    runtime IDs exactly as initial routing does, else [default_runtime_id]
+    itself. This does not try fallbacks or claim an empty lane has a usable
+    target. Pass materialized lanes. *)
 
 (** What ends a verification of an official-client Runtime of this model row
     before any client starts, or [None]: {!verify} asks the model to call a

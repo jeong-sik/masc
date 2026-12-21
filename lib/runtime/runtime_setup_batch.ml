@@ -244,7 +244,7 @@ let stage_validated ~binary ~verify ~selected { runtime_text; specs = _; existin
     match selected with
     | [] -> Error Invalid_selection
     | primary::fallbacks ->
-      let args = ["runtime-default-set";"--base-path";stage;primary;"--setup-lanes";"--setup-imp"]
+      let args = ["runtime-default-set";"--base-path";stage;primary;"--setup-lanes"]
         @ List.concat_map (fun id -> ["--fallback-runtime";id]) fallbacks in
       let* () = validate ~binary args in
       let rec probes limited = function

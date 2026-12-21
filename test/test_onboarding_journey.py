@@ -8,7 +8,6 @@ import pty
 import re
 from pathlib import Path
 import select
-import shlex
 import signal
 import socket
 import subprocess
@@ -57,18 +56,12 @@ class StepByStep(unittest.TestCase):
     quick_plan looks for claude on PATH, so a developer's Mac and a CI runner
     would open these cases on different first screens. They are pinned to a
     computer that has no plan to offer; QuickSetup covers the plan.
-
-    ImpTools covers the optional actions between sandbox selection and launch.
     """
 
     def setUp(self):
         plan = patch.object(SETUP, 'quick_plan', return_value=None)
         plan.start()
         self.addCleanup(plan.stop)
-        for name in ('select_imp_tools', 'show_imp_tools'):
-            stand_in = patch.object(SETUP, name)
-            stand_in.start()
-            self.addCleanup(stand_in.stop)
 
 
 def path_without(command, path):
@@ -311,7 +304,7 @@ class Journey(StepByStep):
     def test_group_session_owner_pause_never_prepares_or_reselects_models(self):
         with patch.object(SETUP, 'select_setup_server', return_value=None) as owner, \
                 patch.object(SETUP, 'select_sandbox') as sandbox, patch.object(SETUP, 'wizard') as models:
-            self.assertEqual(SETUP.sandbox_journey('/owned/masc', '/saved', 9123, refresh_owner=True), 1)
+            self.assertEqual(SETUP.sandbox_journey('/owned/masc', '/saved', 9123, timeout=10, refresh_owner=True), 1)
         owner.assert_called_once_with('/owned/masc', '/saved', 9123, require_new_owner=True)
         sandbox.assert_not_called()
         models.assert_not_called()
@@ -320,16 +313,50 @@ class Journey(StepByStep):
         with patch.object(SETUP, 'wizard') as models, \
                 patch.object(SETUP, 'workspace_check') as workspace, \
                 patch.object(SETUP, 'select_sandbox', return_value=['--sandbox-profile', 'docker']) as sandbox, \
-                patch.object(SETUP, 'open_workspace', return_value=0) as opened, \
+                patch.object(SETUP, 'open_workspace') as opened, \
                 patch.object(SETUP.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as run, \
-                contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(SETUP.sandbox_journey('/owned/masc', '/saved workspace', 9123), 0)
+                contextlib.redirect_stderr(io.StringIO()) as printed:
+            self.assertEqual(SETUP.sandbox_journey('/owned/masc', '/saved workspace', 9123, timeout=10), 0)
         models.assert_not_called()
         workspace.assert_not_called()
         sandbox.assert_called_once_with('/owned/masc', '/saved workspace', port=9123)
-        self.assertEqual(run.call_args.args[0], ['/owned/masc', 'setup', '--base-path', '/saved workspace',
-                                               '--port', '9123', '--no-tui', '--sandbox-profile', 'docker'])
-        opened.assert_called_once_with('/owned/masc', '/saved workspace', 9123)
+        # Setup leaves the server running and opens no browser and no TUI; the
+        # Patchbay opens only after it, through the dashboard's one-time link.
+        self.assertEqual([call.args[0] for call in run.call_args_list], [
+            ['/owned/masc', 'setup', '--base-path', '/saved workspace', '--port', '9123', '--no-browser',
+             '--sandbox-profile', 'docker'],
+            ['/owned/masc', 'dashboard', '--base-path', '/saved workspace', '--port', '9123', '--page', 'patchbay']])
+        opened.assert_not_called()
+        self.assertIn('4 · Open the Patchbay', printed.getvalue())
+
+    def test_a_failed_setup_offers_a_retry_and_opens_nothing(self):
+        codes = iter((1, 1))
+        with patch.object(SETUP, 'select_sandbox', return_value=['--sandbox-profile', 'docker']), \
+                patch.object(SETUP, 'pick', side_effect=[[0], [1]]) as pick, \
+                patch.object(SETUP, 'connect_model') as models, \
+                patch.object(SETUP.subprocess, 'run',
+                             side_effect=lambda *_, **__: subprocess.CompletedProcess([], next(codes))) as run, \
+                contextlib.redirect_stderr(io.StringIO()) as printed:
+            self.assertEqual(SETUP.sandbox_journey('/owned/masc', '/saved', 9123, timeout=10), 1)
+        self.assertEqual([call.args[0][1] for call in run.call_args_list], ['setup', 'setup'])
+        self.assertEqual(pick.call_args.args[1], ['Retry setup', 'Finish later'])
+        models.assert_not_called()
+        self.assertNotIn('4 · Open the Patchbay', printed.getvalue())
+
+    def test_a_failed_model_check_at_the_sandbox_step_goes_back_to_the_model(self):
+        # The sandbox step of an earlier session (--sandbox-step) never checked
+        # the model itself, so setup's own check is the first one.
+        with patch.object(SETUP, 'select_sandbox', return_value=['--sandbox-profile', 'docker']), \
+                patch.object(SETUP, 'pick') as pick, \
+                patch.object(SETUP, 'connect_model', return_value=0) as models, \
+                patch.object(SETUP.subprocess, 'run',
+                             return_value=subprocess.CompletedProcess([], SETUP.SETUP_MODEL_FAILED)) as run, \
+                contextlib.redirect_stderr(io.StringIO()) as printed:
+            self.assertEqual(SETUP.sandbox_journey('/owned/masc', '/saved', 9123, timeout=10), 0)
+        self.assertEqual([call.args[0][1] for call in run.call_args_list], ['setup'])
+        models.assert_called_once_with('/owned/masc', '/saved', 9123, 10)
+        pick.assert_not_called()
+        self.assertIn('did not pass the check', printed.getvalue())
 
     def test_finished_group_session_exits_old_parent_without_repreparation(self):
         result = subprocess.CompletedProcess([], 0, json.dumps(dict(
@@ -419,36 +446,21 @@ class Journey(StepByStep):
     def test_sandbox_selection_uses_native_backend_arguments(self):
         catalog = dict(schema='masc.sandbox_readiness.v1', candidates=[dict(
             id='apple_container', state='service_ready', reason='service only', advanced=False,
-            recommended=True, setup_args=['--sandbox-profile', 'microvm', '--microvm-backend', 'apple_container'],
-            capabilities=dict(network_modes=['none', 'inherit', 'policy']))])
+            recommended=True, setup_args=['--sandbox-profile', 'microvm', '--microvm-backend', 'apple_container'])])
         response = subprocess.CompletedProcess([], 0, json.dumps(catalog), '')
-        with patch.object(SETUP.subprocess, 'run', return_value=response), \
-                patch.object(SETUP, 'pick', return_value=[0]):
+        with patch.object(SETUP.subprocess, 'run', return_value=response) as run, \
+                patch.object(SETUP, 'pick', return_value=[0]) as pick:
             self.assertEqual(SETUP.select_sandbox('/bin/masc', '/workspace'), [
-                '--sandbox-profile', 'microvm', '--microvm-backend', 'apple_container', '--network-mode', 'inherit'])
-
-    def test_existing_network_policy_is_preserved_unless_explicitly_changed(self):
-        for mode in ('none', 'policy', 'inherit'):
-            catalog = dict(schema='masc.sandbox_readiness.v1', configured_selection=dict(
-                backend='apple_container', network_mode=mode), candidates=[dict(
-                id='apple_container', state='service_ready', reason='service only', advanced=False,
-                recommended=True, setup_args=['--sandbox-profile','microvm','--microvm-backend','apple_container'],
-                capabilities=dict(network_modes=['none','inherit','policy']))])
-            response = subprocess.CompletedProcess([], 0, json.dumps(catalog), '')
-            with self.subTest(mode=mode), patch.object(SETUP.subprocess, 'run', return_value=response), \
-                    patch.object(SETUP, 'pick', return_value=[0]), contextlib.redirect_stderr(io.StringIO()):
-                result = SETUP.select_sandbox('/bin/masc', '/workspace')
-                self.assertNotIn('--network-mode', result)
-        # Open Advanced, select the same backend, explicitly select offline.
-        with patch.object(SETUP.subprocess, 'run', return_value=response), \
-                patch.object(SETUP, 'pick', side_effect=[[2], [0], [2]]), contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(SETUP.select_sandbox('/bin/masc', '/workspace')[-2:], ['--network-mode','none'])
+                '--sandbox-profile', 'microvm', '--microvm-backend', 'apple_container'])
+        # The catalog reads this computer, never a workspace.
+        self.assertEqual(run.call_args.args[0], ['/bin/masc', 'sandbox-catalog'])
+        self.assertEqual(pick.call_count, 1)
+        self.assertEqual(pick.call_args.args[0], '3 · Prepare a sandbox')
 
     def test_unavailable_sandbox_never_selects_host_or_another_backend(self):
         catalog = dict(schema='masc.sandbox_readiness.v1', candidates=[dict(
             id='docker', state='missing_prerequisite', reason='Docker is missing', advanced=False,
-            recommended=False, setup_args=['--sandbox-profile', 'docker'],
-            capabilities=dict(network_modes=['none', 'inherit']))])
+            recommended=False, setup_args=['--sandbox-profile', 'docker'])])
         response = subprocess.CompletedProcess([], 0, json.dumps(catalog), '')
         with patch.object(SETUP.subprocess, 'run', return_value=response), \
                 patch.object(SETUP, 'prerequisite_menu', return_value=False) as prerequisites, \
@@ -456,47 +468,29 @@ class Journey(StepByStep):
             self.assertIsNone(SETUP.select_sandbox('/bin/masc', '/workspace'))
         prerequisites.assert_called_once_with('/bin/masc', 'docker', base_path='/workspace', port=8945)
 
-    def test_configuration_error_shows_kind_and_detail(self):
-        catalog = dict(schema='masc.sandbox_readiness.v1', configured_selection=None,
-            configuration_error=dict(kind='declaration_unreadable', detail='/workspace/.masc/config/keepers/imp.toml: Permission denied'),
-            candidates=[dict(id='docker', state='service_ready', reason='', advanced=False, recommended=True,
-                setup_args=['--sandbox-profile', 'docker'], capabilities=dict(network_modes=['none', 'inherit']))])
-        response = subprocess.CompletedProcess([], 0, json.dumps(catalog), '')
-        with patch.object(SETUP.subprocess, 'run', return_value=response), \
-                patch.object(SETUP, 'pick', return_value=[0]), contextlib.redirect_stderr(io.StringIO()) as output:
-            SETUP.select_sandbox('/bin/masc', '/workspace')
-        self.assertIn('declaration_unreadable: /workspace/.masc/config/keepers/imp.toml: Permission denied', output.getvalue())
-
     @unittest.skipUnless(BINARY, 'requires the CI-built native executable')
-    def test_native_sandbox_catalog_distinguishes_missing_and_broken_declarations(self):
+    def test_native_sandbox_catalog_reads_this_computer_only(self):
         with tempfile.TemporaryDirectory() as home:
-            base = Path(home, 'workspace')
-            keepers = base / '.masc/config/keepers'
-            keepers.mkdir(parents=True)
-            declaration = keepers / 'imp.toml'
             empty_bin = Path(home, 'empty-bin')
             empty_bin.mkdir()
             env = dict(os.environ, HOME=home, XDG_CONFIG_HOME=home, PATH=str(empty_bin))
-
-            def catalog():
-                result = subprocess.run([BINARY, 'sandbox-catalog', '--base-path', str(base)],
-                                        env=env, capture_output=True, text=True, timeout=30)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                return json.loads(result.stdout)
-
-            missing = catalog()
-            self.assertIsNone(missing['configured_selection'])
-            self.assertIsNone(missing['configuration_error'])
-            declaration.write_text('[keeper\nbroken')
-            self.assertEqual(catalog()['configuration_error']['kind'], 'declaration_invalid')
-            declaration.unlink()
-            declaration.symlink_to('missing-target.toml')
-            self.assertEqual(catalog()['configuration_error']['kind'], 'declaration_unreadable')
+            result = subprocess.run([BINARY, 'sandbox-catalog'], env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            catalog = json.loads(result.stdout)
+            self.assertEqual(catalog['schema'], 'masc.sandbox_readiness.v1')
+            self.assertNotIn('configured_selection', catalog)
+            self.assertNotIn('configuration_error', catalog)
+            for row in catalog['candidates']:
+                self.assertNotIn('configured', row)
+            # A workspace is not an input any more.
+            refused = subprocess.run([BINARY, 'sandbox-catalog', '--base-path', home],
+                                     env=env, capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(refused.returncode, 0)
 
     def test_only_the_selected_document_tools_run_and_return_to_the_sandbox(self):
         catalog = dict(schema='masc.sandbox_readiness.v1', candidates=[dict(
             id='docker', state='service_ready', reason='', advanced=False, recommended=True,
-            setup_args=['--sandbox-profile', 'docker'], capabilities=dict(network_modes=['inherit']))])
+            setup_args=['--sandbox-profile', 'docker'])])
         response = subprocess.CompletedProcess([], 0, json.dumps(catalog), '')
         for label, dependency in (
             ('PDF document inspection', 'pdf-tools'), ('Presentation tools', 'presentation-tools'),
@@ -514,10 +508,9 @@ class Journey(StepByStep):
                     contextlib.redirect_stderr(io.StringIO()):
                 result = SETUP.select_sandbox('/owned/masc', '/workspace')
             install.assert_called_once_with('/owned/masc', dependency, base_path='/workspace', port=8945)
-            self.assertEqual(run.call_args_list[0].args[0],
-                             ['/owned/masc', 'sandbox-catalog', '--base-path', '/workspace'])
+            self.assertEqual(run.call_args_list[0].args[0], ['/owned/masc', 'sandbox-catalog'])
             self.assertEqual(run.call_count, 1)
-            self.assertEqual(result, ['--sandbox-profile', 'docker', '--network-mode', 'inherit'])
+            self.assertEqual(result, ['--sandbox-profile', 'docker'])
 
     def test_readiness_is_parsed_into_a_closed_answer(self):
         self.assertTrue(SETUP.decode_pdf_tools_readiness(pdf_readiness(True)).available)
@@ -885,17 +878,19 @@ class Journey(StepByStep):
                     patch.object(SETUP, 'workspace_port', return_value=9876), \
                     patch.object(SETUP, 'wizard', return_value=dict(readiness='verified')), \
                     patch.object(SETUP, 'select_sandbox', return_value=[]), \
-                    patch.object(SETUP, 'select_local_voice'), \
-                    patch.object(SETUP, 'open_workspace', return_value=0) as opened, \
+                    patch.object(SETUP, 'open_workspace') as opened, \
                     patch.object(SETUP.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as run, \
-                    contextlib.redirect_stderr(io.StringIO()):
+                    contextlib.redirect_stderr(io.StringIO()) as printed:
                 self.assertEqual(SETUP.journey('/bin/masc', None, 9876, 10), 0)
             self.assertEqual(picker.call_args.args[1][0], 'Use ' + base)
             preflight.assert_called_once_with('/bin/masc', base)
             self.assertEqual([call.args[0] for call in run.call_args_list], [
                 ['/bin/masc', 'init', '--base-path', base, '--record-default'],
-                ['/bin/masc', 'setup', '--base-path', base, '--port', '9876', '--no-tui']])
-            opened.assert_called_once_with('/bin/masc', base, 9876)
+                ['/bin/masc', 'setup', '--base-path', base, '--port', '9876', '--no-browser'],
+                ['/bin/masc', 'dashboard', '--base-path', base, '--port', '9876', '--page', 'patchbay']])
+            opened.assert_not_called()
+            for step in ('1 · Your workspace', '2 · Connect a model', '4 · Open the Patchbay'):
+                self.assertIn(step, picker.call_args_list[0].args[0] + printed.getvalue())
             self.assertFalse(Path(base).exists())  # renderer did not mutate workspace
 
     def test_persisted_history_resumes_without_model_reselection(self):
@@ -996,7 +991,7 @@ class Journey(StepByStep):
                 contextlib.redirect_stderr(io.StringIO()) as printed:
             self.assertEqual(SETUP.journey('/bin/masc', None, None, 10), 0)
         self.assertEqual([call.args for call in doctor.call_args_list], [('/bin/masc', None), ('/bin/masc', default)])
-        plan.assert_called_once_with('/bin/masc', default)
+        plan.assert_called_once_with('/bin/masc')
         self.assertEqual(picker.call_args.args[1][0], 'Use ' + default)
         self.assertIn('Welcome', printed.getvalue())
 
@@ -1051,14 +1046,14 @@ class Journey(StepByStep):
         with patch.object(SETUP, 'onboarding_status', return_value=refused) as doctor, \
                 patch.object(SETUP, 'sandbox_journey') as sandbox, \
                 contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(SETUP.sandbox_step('/bin/masc', '/broken', 19400), 1)
+            self.assertEqual(SETUP.sandbox_step('/bin/masc', '/broken', 19400, 10), 1)
         doctor.assert_called_once_with('/bin/masc', '/broken')
         sandbox.assert_not_called()
         with patch.object(SETUP, 'onboarding_status', return_value=observation('/saved')) as doctor, \
                 patch.object(SETUP, 'sandbox_journey', return_value=7) as sandbox:
-            self.assertEqual(SETUP.sandbox_step('/bin/masc', '/saved', 9123), 7)
+            self.assertEqual(SETUP.sandbox_step('/bin/masc', '/saved', 9123, 10), 7)
         doctor.assert_called_once_with('/bin/masc', '/saved')
-        sandbox.assert_called_once_with('/bin/masc', '/saved', 9123, refresh_owner=True)
+        sandbox.assert_called_once_with('/bin/masc', '/saved', 9123, timeout=10, refresh_owner=True)
 
     REFUSED_CONFIG = ('Multi_account needs a config.json that decodes: '
                       'auth_config_of_yojson: unknown field "enabled" (google, github, slack)')
@@ -1337,13 +1332,16 @@ class Journey(StepByStep):
                 self.assertEqual([path.name for path in declared.parent.iterdir()], ['runtime.toml'])
                 self.assertEqual(declared.read_text(), operators)
 
-    def test_declaration_alone_never_skips_first_preparation(self):
-        state = observation('/workspace', [('workspace', 'satisfied'), ('keeper_declaration', 'satisfied')])
+    def test_a_workspace_without_a_model_never_skips_first_preparation(self):
+        state = observation('/workspace', [('workspace', 'satisfied'), ('runtime_configuration', 'needs_setup')])
         with patch.object(SETUP, 'onboarding_status', return_value=state), \
-                patch.object(SETUP, 'pick', return_value=[2]), \
+                patch.object(SETUP, 'pick', return_value=[2]) as picker, \
                 patch.object(SETUP, 'workspace_port', return_value=8945), \
+                patch.object(SETUP, 'native_setup') as setup, \
                 patch.object(SETUP, 'open_workspace') as opened, contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(SETUP.journey('/bin/masc', None, 8945, 10, resume=True), 0)
+        self.assertEqual(picker.call_args.args[0], '1 · Your workspace')
+        setup.assert_not_called()
         opened.assert_not_called()
 
     def test_failed_preparation_does_not_open_tui_or_repeat_model_selection(self):
@@ -1354,13 +1352,14 @@ class Journey(StepByStep):
                 patch.object(SETUP, 'select_setup_server', return_value=8945), \
                 patch.object(SETUP, 'wizard', return_value=dict(readiness='verified')) as models, \
                 patch.object(SETUP, 'select_sandbox', return_value=[]), \
-                patch.object(SETUP, 'select_local_voice'), \
                 patch.object(SETUP, 'open_workspace') as opened, \
-                patch.object(SETUP.subprocess, 'run', side_effect=[subprocess.CompletedProcess([], 0), subprocess.CompletedProcess([], 1)]), \
+                patch.object(SETUP.subprocess, 'run', side_effect=[subprocess.CompletedProcess([], 0), subprocess.CompletedProcess([], 1)]) as run, \
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(SETUP.journey('/bin/masc', None, 8945, 10), 1)
         models.assert_called_once()
         opened.assert_not_called()
+        # init and setup ran; the dashboard did not.
+        self.assertEqual([call.args[0][1] for call in run.call_args_list], ['init', 'setup'])
 
     def test_official_login_retains_selected_models_and_reverifies(self):
         spec = dict(choice='claude_code', command='/owned/claude', model='account-model',
@@ -1400,1182 +1399,99 @@ def completed(stdout='', code=0):
     return subprocess.CompletedProcess([], code, stdout=stdout)
 
 
-VOICES = json.dumps(dict(voices=[
-    dict(id='Albert', name='Albert', language='en_US'),
-    dict(id='Yuna', name='Yuna', language='ko_KR'),
-    dict(id='Eddy (\ud55c\uad6d\uc5b4(\ud55c\uad6d))', name='Eddy (\ud55c\uad6d\uc5b4(\ud55c\uad6d))', language='ko_KR'),
-]))
+class VerifyThenPatchbay(unittest.TestCase):
+    """A workspace with a model and no Keeper history, opened by bare `masc`.
 
-WHISPER_ACTIONS = json.dumps(dict(schema='masc.prerequisite_actions.v1', actions=[
-    dict(id='whisper_cli_brew_install', label='Install whisper.cpp with Homebrew', detail='', source_url='',
-         requires_admin=False, completion='recheck_required',
-         effect=dict(kind='run_commands', argv_steps=[['brew', 'install', 'whisper-cpp']])),
-    dict(id='whisper_model_download', label='Download the whisper model masc asks for', detail='', source_url='',
-         requires_admin=False, completion='recheck_required',
-         writes='/home/.cache/whisper/ggml-large-v3-turbo.bin',
-         effect=dict(kind='run_commands', argv_steps=[
-             ['curl', '-fL', '--create-dirs', '-o', '/home/.cache/whisper/ggml-large-v3-turbo.bin.part',
-              'https://example/model'],
-             ['mv', '/home/.cache/whisper/ggml-large-v3-turbo.bin.part',
-              '/home/.cache/whisper/ggml-large-v3-turbo.bin']])),
-]))
-
-
-def korean_terminal():
-    # All three, because the reader's locale is the first of them that is set
-    # and a shell that exports LC_ALL would otherwise decide this test.
-    return patch.dict(os.environ,
-                      {'LC_ALL': 'ko_KR.UTF-8', 'LC_MESSAGES': 'ko_KR.UTF-8', 'LANG': 'ko_KR.UTF-8'},
-                      clear=False)
-
-
-class LocalVoice(StepByStep):
-    """The voice question the journey asks before the sandbox.
-
-    Speaking needs nothing downloaded -- say is in the base system -- so the
-    step exists to pick a name from a list rather than to install anything.
-    A name is picked rather than typed because say does not fail on one it
-    does not have: it exits 0 speaking in another voice, and the reader hears
-    a different voice with no error anywhere.
+    Nothing is asked: setup checks the saved model and the Patchbay opens.
+    A model that fails the check sends the journey to step 2 in the same
+    workspace, and any other failure offers a retry.
     """
 
-    def test_a_voice_is_saved_by_the_name_the_listing_printed(self):
-        with patch.object(SETUP, 'pick', side_effect=[[1], [1], [1]]) as picker, \
+    STATE = observation('/workspace', [('workspace', 'satisfied'), ('runtime_configuration', 'satisfied'),
+                                       ('keeper_persistence', 'needs_setup')], opening='verify_then_patchbay')
+    SETUP_ARGV = ['/bin/masc', 'setup', '--base-path', '/workspace', '--port', '8945', '--no-browser']
+    PATCHBAY_ARGV = ['/bin/masc', 'dashboard', '--base-path', '/workspace', '--port', '8945', '--page', 'patchbay']
+
+    def walk(self, codes, picks=(), readiness='deferred'):
+        with patch.object(SETUP, 'onboarding_status', return_value=self.STATE), \
+                patch.object(SETUP, 'workspace_port', return_value=8945) as connection, \
+                patch.object(SETUP, 'select_setup_server', return_value=8945) as owner, \
+                patch.object(SETUP, 'pick', side_effect=[[choice] for choice in picks]) as picker, \
+                patch.object(SETUP, 'workspace_check') as preflight, \
+                patch.object(SETUP, 'wizard', return_value=dict(readiness=readiness)) as models, \
+                patch.object(SETUP, 'sandbox_journey', return_value=0) as sandbox, \
+                patch.object(SETUP, 'open_workspace') as opened, \
                 patch.object(SETUP.subprocess, 'run',
-                             side_effect=[completed(VOICES), completed()]) as run, \
-                korean_terminal(), \
-                contextlib.redirect_stderr(io.StringIO()):
-            SETUP.select_local_voice('/bin/masc', '/workspace', 9876)
-        # ko_KR first because the terminal says Korean, and the parenthesised
-        # name is kept whole: dropping the parenthesis selects another
-        # language's voice of the same name.
-        self.assertEqual(picker.call_args_list[1].args[1][:2],
-                         ['Yuna \u2014 ko_KR', 'Eddy (\ud55c\uad6d\uc5b4(\ud55c\uad6d)) \u2014 ko_KR'])
-        self.assertEqual(run.call_args_list[-1].args[0],
-                         ['/bin/masc', 'voice-local-setup', '--base-path', '/workspace', '--port', '9876',
-                          '--voice', 'Eddy (\ud55c\uad6d\uc5b4(\ud55c\uad6d))'])
-
-    def test_skipping_voice_setup_starts_no_voice_command(self):
-        with patch.object(SETUP, 'pick', return_value=[0]) as picker, \
-                patch.object(SETUP.subprocess, 'run', side_effect=[completed(VOICES)]) as run, \
-                korean_terminal(), \
-                contextlib.redirect_stderr(io.StringIO()):
-            SETUP.select_local_voice('/bin/masc', '/workspace', 9876)
-        run.assert_not_called()
-        picker.assert_called_once_with('3 · Give imp a voice (optional)',
-                                       ['Skip voice setup', 'Choose a local voice'])
-
-    def test_an_empty_voice_list_continues_to_the_sandbox(self):
-        with patch.object(SETUP, 'pick', return_value=[1]) as picker, \
-                patch.object(SETUP.subprocess, 'run', return_value=completed('{"voices": []}')) as run, \
+                             side_effect=[subprocess.CompletedProcess([], code) for code in codes]) as run, \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.select_local_voice('/bin/masc', '/workspace', 9876)
-        self.assertIn('No local voices are available', printed.getvalue())
-        self.assertEqual(picker.call_count, 1)
-        self.assertEqual(run.call_count, 1)
+            code = SETUP.journey('/bin/masc', None, 8945, 10, resume=True)
+        connection.assert_called_once_with('/bin/masc', '/workspace', 8945)
+        owner.assert_called_once_with('/bin/masc', '/workspace', 8945, resume_existing=True)
+        preflight.assert_not_called()
+        opened.assert_not_called()
+        return dict(code=code, argvs=[call.args[0] for call in run.call_args_list], picker=picker,
+                    models=models, sandbox=sandbox, printed=printed.getvalue())
 
-    def test_unreadable_voice_lists_continue_to_the_sandbox(self):
-        for listing in (completed('null'), completed('{"voices": [{}]}'), OSError('cannot run masc')):
-            with self.subTest(listing=listing), \
-                    patch.object(SETUP, 'pick', return_value=[1]) as picker, \
-                    patch.object(SETUP.subprocess, 'run', side_effect=[listing]) as run, \
-                    contextlib.redirect_stderr(io.StringIO()) as printed:
-                SETUP.select_local_voice('/bin/masc', '/workspace', 9876)
-            self.assertIn('Continuing with sandbox setup', printed.getvalue())
-            self.assertEqual(picker.call_count, 1)
-            self.assertEqual(run.call_count, 1)
+    def test_nothing_is_asked_and_the_patchbay_opens_after_setup(self):
+        walked = self.walk([0, 0])
+        self.assertEqual(walked['code'], 0)
+        self.assertEqual(walked['argvs'], [self.SETUP_ARGV, self.PATCHBAY_ARGV])
+        walked['picker'].assert_not_called()
+        walked['models'].assert_not_called()
+        self.assertNotIn('Welcome', walked['printed'])
 
-    def test_hearing_names_the_file_the_download_wrote(self):
-        # The path is read from the action that writes it, so the section
-        # cannot name a file the download put somewhere else.
-        with patch.object(SETUP.subprocess, 'run', side_effect=[completed(WHISPER_ACTIONS)]):
-            self.assertEqual(SETUP.whisper_model_path('/bin/masc'),
-                             '/home/.cache/whisper/ggml-large-v3-turbo.bin')
+    def test_the_exit_status_is_the_dashboard_s(self):
+        self.assertEqual(self.walk([0, 1])['code'], 1)
 
-    @unittest.skipUnless(BINARY, 'requires the CI-built native executable')
-    def test_the_real_catalog_names_the_final_model_file(self):
-        # The fixture above is a copy of the catalog, and a copy can drift: the
-        # download moved to a .part beside the final path while the fixture kept
-        # the old argv, and this function returned the .part for every real
-        # computer with the tests green. So the real binary's catalog is read.
-        with tempfile.TemporaryDirectory() as home:
-            with patch.dict(os.environ, HOME=home):
-                path = SETUP.whisper_model_path(BINARY)
-        self.assertIsNotNone(path)
-        self.assertEqual(Path(path).name, 'ggml-large-v3-turbo.bin')
-        self.assertTrue(path.startswith(home), path)
+    def test_a_model_that_fails_its_check_goes_to_step_2_in_the_same_workspace(self):
+        walked = self.walk([SETUP.SETUP_MODEL_FAILED])
+        self.assertEqual(walked['code'], 0)
+        self.assertEqual(walked['argvs'], [self.SETUP_ARGV])
+        walked['picker'].assert_not_called()
+        walked['models'].assert_called_once_with('/bin/masc', '/workspace', 10, quick_model=None)
+        self.assertIn('saved model did not pass', walked['printed'])
+        self.assertIn('2 · Connect a model', walked['printed'])
+        # A model that passes on the screens goes on to the sandbox.
+        walked = self.walk([SETUP.SETUP_MODEL_FAILED], readiness='verified')
+        walked['sandbox'].assert_called_once_with('/bin/masc', '/workspace', 8945, timeout=10, quick_backend=None)
 
-    def test_a_model_that_is_not_there_leaves_speaking_on(self):
-        # Saying nothing about the model is not the same as saying nothing at
-        # all: a keeper that speaks and does not listen is the better half of
-        # the feature, and refusing the whole write would lose it.
-        with patch.object(SETUP, 'pick', side_effect=[[1], [0], [0]]), \
-                patch.object(SETUP, 'prerequisite_menu', return_value=False), \
-                patch.object(SETUP, 'whisper_model_path', return_value='/nowhere/ggml.bin'), \
-                patch.object(SETUP.subprocess, 'run',
-                             side_effect=[completed(VOICES), completed()]) as run, \
-                korean_terminal(), \
-                contextlib.redirect_stderr(io.StringIO()):
-            SETUP.select_local_voice('/bin/masc', '/workspace', 9876)
-        self.assertEqual(run.call_args_list[-1].args[0],
-                         ['/bin/masc', 'voice-local-setup', '--base-path', '/workspace', '--port', '9876',
-                          '--voice', 'Yuna'])
+    def test_any_other_failure_offers_a_retry(self):
+        walked = self.walk([1, 0, 0], picks=[0])
+        self.assertEqual(walked['code'], 0)
+        self.assertEqual(walked['argvs'], [self.SETUP_ARGV, self.SETUP_ARGV, self.PATCHBAY_ARGV])
+        self.assertEqual(walked['picker'].call_args.args[1], ['Retry setup', 'Finish later'])
+        walked['models'].assert_not_called()
+        walked = self.walk([1], picks=[1])
+        self.assertEqual(walked['code'], 1)
+        self.assertEqual(walked['argvs'], [self.SETUP_ARGV])
+        walked['models'].assert_not_called()
 
-    def test_listening_requires_both_cli_and_a_regular_model_file(self):
-        with tempfile.TemporaryDirectory() as directory:
-            model = Path(directory) / 'ggml.bin'
-            model.write_bytes(b'model fixture')
-            for executable, model_path, expected in (
-                    (None, str(model), False),
-                    ('/fixture/whisper-cli', directory, False),
-                    ('/fixture/whisper-cli', str(model), True)):
-                with self.subTest(executable=executable, model=model_path), \
-                        patch.object(SETUP, 'pick', side_effect=[[1], [0], [0]]), \
-                        patch.object(SETUP, 'prerequisite_menu', return_value=False), \
-                        patch.object(SETUP, 'whisper_model_path', return_value=model_path), \
-                        patch.object(SETUP.shutil, 'which', return_value=executable), \
-                        patch.object(SETUP.subprocess, 'run',
-                                     side_effect=[completed(VOICES), completed()]) as run, \
-                        korean_terminal(), \
-                        contextlib.redirect_stderr(io.StringIO()):
-                    SETUP.select_local_voice('/bin/masc', '/workspace', 9876)
-                    arguments = run.call_args_list[-1].args[0]
-                    self.assertIn('--voice', arguments)
-                    self.assertEqual('--model' in arguments, expected)
-                    if expected:
-                        self.assertEqual(arguments[-2:], ['--model', str(model)])
-
-    def test_the_listing_is_asked_about_the_workspace_being_set_up(self):
-        with patch.object(SETUP, 'pick', side_effect=[[1], [3]]), \
-                patch.object(SETUP.subprocess, 'run',
-                             side_effect=[completed(VOICES)]) as run, \
-                korean_terminal(), \
-                contextlib.redirect_stderr(io.StringIO()):
-            SETUP.select_local_voice('/bin/masc', '/workspace', 9876)
-        self.assertEqual(run.call_count, 1)
-        self.assertEqual(run.call_args.args[0], ['/bin/masc', 'voice-local-setup', '--base-path',
-                                               '/workspace', '--list-voices'])
-
-    def test_a_listing_that_fails_says_why_instead_of_skipping_silently(self):
-        # Measured: with no workspace to resolve the listing exits 1 with its
-        # reason as the last stderr line. An empty list used to skip the voice
-        # question without a word.
-        failed = subprocess.CompletedProcess(
-            [], 1, stdout='',
-            stderr='[2026-09-13] [INFO] [MCP] Tag registry initialized\n'
-                   '[2026-09-13] [ERROR] [Backend] No MASC workspace is chosen.\n')
-        with patch.object(SETUP, 'pick', return_value=[1]) as picker, \
-                patch.object(SETUP.subprocess, 'run', side_effect=[failed]) as run, \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.select_local_voice('/bin/masc', '/workspace', 9876)
-        self.assertIn('Could not list the voices on this computer', printed.getvalue())
-        self.assertIn('No MASC workspace is chosen', printed.getvalue())
-        self.assertNotIn('Tag registry', printed.getvalue())
-        self.assertEqual(picker.call_count, 1)
-        self.assertEqual(run.call_count, 1)
-
-    def test_hearing_without_a_recorder_is_configured_and_says_so(self):
-        # Transcribing needs whisper-cli and a model; recording from the
-        # microphone needs sox's rec as well. A reader who installed the first
-        # two and left sox still gets hearing configured -- a device posting
-        # audio needs nothing more -- and is told what the TUI will lack.
-        with tempfile.TemporaryDirectory() as directory:
-            model = Path(directory) / 'ggml.bin'
-            model.write_bytes(b'model fixture')
-            for recorder, warned in ((None, True), ('/fixture/rec', False)):
-                which = {'whisper-cli': '/fixture/whisper-cli', 'rec': recorder}
-                with self.subTest(recorder=recorder), \
-                        patch.object(SETUP, 'pick', side_effect=[[1], [0], [0]]), \
-                        patch.object(SETUP, 'prerequisite_menu', return_value=False), \
-                        patch.object(SETUP, 'whisper_model_path', return_value=str(model)), \
-                        patch.object(SETUP.shutil, 'which', side_effect=which.get), \
-                        patch.object(SETUP.subprocess, 'run',
-                                     side_effect=[completed(VOICES), completed()]) as run, \
-                        korean_terminal(), \
-                        contextlib.redirect_stderr(io.StringIO()) as printed:
-                    SETUP.select_local_voice('/bin/masc', '/workspace', 9876)
-                    self.assertEqual(run.call_args_list[-1].args[0][-2:], ['--model', str(model)])
-                    self.assertEqual("sox's rec" in printed.getvalue(), warned)
-
-    def test_cancelling_the_voice_question_does_not_cancel_setup(self):
-        # An optional step cannot fail the thing it is optional to. By the time
-        # this runs the workspace and the model are saved and the sandbox step
-        # is still ahead, so `q` here means "not this", not "abandon setup".
-        with patch.object(SETUP, 'pick', side_effect=SETUP.SetupError('setup cancelled')), \
-                patch.object(SETUP.subprocess, 'run') as run, \
-                korean_terminal(), \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.select_local_voice('/bin/masc', '/workspace', 9876)
-        self.assertIn('Continuing with sandbox setup', printed.getvalue())
-        run.assert_not_called()
-
-    def test_the_journey_passes_the_selected_port_to_voice_before_the_sandbox(self):
-        # A reader who leaves at the sandbox step still leaves with a keeper
-        # that can speak.
-        order = []
-        with patch.object(SETUP, 'onboarding_status', return_value=observation('/workspace')), \
-                patch.object(SETUP, 'pick', return_value=[0]), \
-                patch.object(SETUP, 'workspace_check', return_value=dict(base_path='/workspace')), \
-                patch.object(SETUP, 'workspace_port', return_value=8945), \
-                patch.object(SETUP, 'select_setup_server', return_value=9876), \
-                patch.object(SETUP, 'wizard', return_value=dict(readiness='verified')), \
-                patch.object(SETUP, 'select_local_voice', side_effect=lambda *_: order.append('voice')) as voice, \
-                patch.object(SETUP, 'select_sandbox', side_effect=lambda *a, **k: order.append('sandbox')), \
-                patch.object(SETUP.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)), \
-                contextlib.redirect_stderr(io.StringIO()):
-            SETUP.journey('/bin/masc', None, 8945, 10)
-        self.assertEqual(order, ['voice', 'sandbox'])
-        voice.assert_called_once_with('/bin/masc', '/workspace', 9876)
+    def test_the_doctor_may_name_this_opening(self):
+        response = subprocess.CompletedProcess([], 0, json.dumps(self.STATE), '')
+        with patch.object(SETUP.subprocess, 'run', return_value=response):
+            self.assertEqual(SETUP.onboarding_status('/bin/masc')['opening'], 'verify_then_patchbay')
 
 
-def browser_readiness(program, ready=True):
-    """The wire shape MASC sends for ego-browser."""
-    row = (dict(command=program, status='started', path='/opt/tools/' + program, output=program + ' 1.0')
-           if ready else dict(command=program, status='missing'))
-    return dict(schema='masc.browser_tools_readiness.v1', program=program,
-                status='tools_available' if ready else 'unavailable',
-                scope='current_process_environment', checks=[row], lane='not_checked')
+class PickWithNothingMarked(unittest.TestCase):
+    """`pick` with several rows allowed, the real one, in both of its input modes.
 
-
-def browser_receipt(program, status, readiness, ready=None, **extra):
-    receipt = dict(schema='masc.prerequisite_action_result.v1', status=status, readiness=readiness, **extra)
-    if ready is not None:
-        receipt['dependency_readiness'] = browser_readiness(program, ready)
-    return json.dumps(receipt)
-
-
-SETUP_ARGV = ['/bin/masc', 'browser-lane-setup', '--mode', 'ego', '--base-path', '/workspace']
-
-
-class BrowserToolReadiness(unittest.TestCase):
-    """Reading what MASC says about ego-browser.
-
-    The decoder is the one place the wire words are read, so a shape the
-    binary stops sending fails here instead of reading as "not installed".
+    With nothing marked it answers the row under the cursor: the connection
+    pickers cannot act on "nothing".
     """
 
-    def test_the_wire_shape_is_read(self):
-        found = SETUP.decode_browser_tools_readiness(browser_readiness('ego-browser'), 'ego-browser')
-        self.assertEqual((found.available, found.path), (True, '/opt/tools/ego-browser'))
-        absent = SETUP.decode_browser_tools_readiness(browser_readiness('ego-browser', ready=False), 'ego-browser')
-        self.assertEqual((absent.available, absent.path), (False, None))
-
-    def test_a_shape_that_drifted_is_refused_rather_than_read_as_missing(self):
-        def drifted(change, program='ego-browser', ready=True):
-            value = browser_readiness(program, ready)
-            change(value)
-            return value
-        cases = {
-            'another program': lambda v: v.update(program='pdf-tools'),
-            'unknown schema': lambda v: v.update(schema='masc.browser_tools_readiness.v2'),
-            'a lane already checked': lambda v: v.update(lane='checked'),
-            'another scope': lambda v: v.update(scope='workspace'),
-            'unknown status': lambda v: v.update(status='ok'),
-            'two checks': lambda v: v['checks'].append(dict(v['checks'][0])),
-            'started but unavailable': lambda v: v.update(status='unavailable'),
-            'available but missing': lambda v: v['checks'][0].update(status='missing'),
-            'a relative path': lambda v: v['checks'][0].update(path='bin/ego-browser'),
-            'no path': lambda v: v['checks'][0].pop('path'),
-        }
-        for name, change in cases.items():
-            with self.subTest(name):
-                with self.assertRaises(SETUP.SetupError):
-                    SETUP.decode_browser_tools_readiness(drifted(change), 'ego-browser')
-        with self.assertRaises(SETUP.SetupError):
-            SETUP.decode_browser_tools_readiness(None, 'ego-browser')
-
-    def execute(self, program, receipt, code=0):
-        with patch.object(SETUP.subprocess, 'run', return_value=completed(receipt, code)), \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            return SETUP.execute_prerequisite('/bin/masc', program, program + '_brew_install'), printed.getvalue()
-
-    def test_an_install_that_left_a_program_that_starts_is_completed(self):
-        state, printed = self.execute('ego-browser', browser_receipt(
-            'ego-browser', 'commands_completed', 'tools_available', ready=True))
-        self.assertEqual(state, 'commands_completed')
-        self.assertIn('ego-browser is installed and starts', printed)
-
-    def test_an_install_that_left_nothing_that_starts_is_not_completed(self):
-        # A receipt that claims success next to a recheck that says otherwise is
-        # a contradiction the screen must not report as an install.
-        with self.assertRaises(SETUP.SetupError):
-            self.execute('ego-browser', browser_receipt('ego-browser', 'commands_completed', 'unavailable', ready=False))
-        with self.assertRaises(SETUP.SetupError):
-            self.execute('ego-browser', browser_receipt('ego-browser', 'commands_completed', 'tools_available', ready=False))
-
-    def test_a_completed_install_that_was_never_rechecked_is_not_completed(self):
-        # The binary always rechecks a browser install. A receipt that does not
-        # carry one is a shape that drifted, and "installed and starts" must not
-        # be printed for it (the PDF check already refuses the same input).
-        with self.assertRaises(SETUP.SetupError):
-            self.execute('ego-browser', browser_receipt('ego-browser', 'commands_completed', 'not_checked'))
-
-    def test_a_receipt_whose_two_fields_disagree_is_unreadable_whatever_its_status(self):
-        # The status check above catches a completed install; a failed one
-        # carries no such claim, so only the comparison of the two fields can.
-        with self.assertRaises(SETUP.SetupError):
-            self.execute('ego-browser', browser_receipt('ego-browser', 'failed', 'tools_available', ready=False,
-                                                    reason='brew exited 1'), code=1)
-
-    def test_a_failed_install_says_why_in_the_reason_it_carries(self):
-        for readiness, ready in (('unavailable', False), ('not_checked', None)):
-            with self.subTest(readiness=readiness):
-                state, printed = self.execute('ego-browser', browser_receipt(
-                    'ego-browser', 'failed', readiness, ready=ready, reason='brew exited 1'), code=1)
-                self.assertEqual(state, 'failed')
-                self.assertIn('brew exited 1', printed)
-
-    def test_an_official_page_install_waits_for_the_reader(self):
-        state, printed = self.execute('ego-browser', browser_receipt(
-            'ego-browser', 'external_step_pending', 'not_checked'))
-        self.assertEqual(state, 'external_step_pending')
-        self.assertIn('Complete the vendor installation window', printed)
-
-
-GH_TOKEN_FIXTURE = 'gho_fixturefixturefixturefixturefixture0000'
-
-
-def gh_status(*accounts):
-    """What `gh auth status --json hosts` prints. It never carries the token."""
-    return json.dumps(dict(hosts={'github.com': list(accounts)} if accounts else {}))
-
-
-def gh_account(login='octo', state='success', active=True, source='keyring', scopes='gist, read:org, repo, workflow'):
-    return dict(state=state, active=active, host='github.com', login=login, tokenSource=source,
-                scopes=scopes, gitProtocol='https')
-
-
-class ImpTools(unittest.TestCase):
-    """The tools checklist: one screen after the sandbox that starts marked.
-
-    Nothing runs until the reader confirms it, and a quick setup runs nothing.
-    The login on this computer is pinned to none unless a case says otherwise,
-    so a developer's own gh does not decide the rows.
-    """
-
-    def setUp(self):
-        zai = patch.object(SETUP, 'zai_row', return_value=None)
-        zai.start()
-        self.addCleanup(zai.stop)
-
-    def test_the_ego_row_is_listed_without_a_browser_probe(self):
-        with patch.object(SETUP.subprocess, 'run', side_effect=AssertionError('unexpected subprocess')):
-            rows = SETUP.imp_tool_rows('/work space')
-        self.assertEqual([row.key for row in rows], ['ego', 'github', 'web-search', 'searxng'])
-        self.assertEqual(rows[0].command,
-                         "masc browser-lane-setup --mode ego --base-path '/work space'")
-
-    def test_the_checklist_starts_marked_and_may_come_back_with_nothing(self):
-        replies = [completed()]
-        with patch.object(SETUP.subprocess, 'run', side_effect=replies) as run, \
-                patch.object(SETUP, 'pick', return_value=[0]) as picker, \
-                contextlib.redirect_stderr(io.StringIO()):
-            confirmed = SETUP.select_imp_tools('/bin/masc', '/workspace', 8945)
-        self.assertEqual([row.key for row in confirmed], ['ego'])
-        title, labels = picker.call_args.args[:2]
-        self.assertTrue(title.startswith('5 ·'))
-        self.assertEqual(len(labels), 4)
-        # Only the recommended rows start marked: the GitHub login and the web
-        # search check. The ego lite route is a thing to choose.
-        recommended = [i for i, label in enumerate(labels)
-                       if any(word in label for word in ('GitHub', 'Web search'))]
-        self.assertEqual(len(recommended), 2)
-        self.assertEqual(picker.call_args.kwargs, dict(multiple=True, defaults=recommended, allow_empty=True))
-        self.assertEqual(run.call_args.args[0], SETUP_ARGV)
-
-    def test_unmarking_every_row_confirms_nothing_and_runs_nothing(self):
-        with patch.object(SETUP.subprocess, 'run', side_effect=AssertionError('unexpected subprocess')) as run, \
-                patch.object(SETUP, 'pick', return_value=[]), \
-                contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(SETUP.select_imp_tools('/bin/masc', '/workspace'), ())
-        run.assert_not_called()
-
-    def test_only_the_marked_rows_are_confirmed_and_the_github_one_waits_for_imp(self):
-        # The GitHub login needs imp, which `masc setup` has not created yet:
-        # confirming it runs nothing here.
-        with patch.object(SETUP.subprocess, 'run', side_effect=AssertionError('unexpected subprocess')) as run, \
-                patch.object(SETUP, 'pick', return_value=[1]), \
-                contextlib.redirect_stderr(io.StringIO()):
-            confirmed = SETUP.select_imp_tools('/bin/masc', '/workspace')
-        self.assertEqual([row.key for row in confirmed], ['github'])
-        run.assert_not_called()
-
-    # The web search row. Found by what its label says: where it stands in the
-    # list is the screen's business, and these cases are about what it does.
-    WEB_SEARCH_ARGV = ['/bin/masc', 'web-search-setup', '--base-path', '/workspace']
-
-    @staticmethod
-    def marking(*words):
-        """A `pick` that marks the rows whose label has any of [words]."""
-        return lambda title, labels, **kw: [i for i, label in enumerate(labels) if any(w in label for w in words)]
-
-    def test_the_web_search_row_starts_marked_and_names_a_command_that_writes_nothing(self):
-        with patch.object(SETUP.subprocess, 'run', side_effect=AssertionError('unexpected subprocess')):
-            rows = {row.key: row for row in SETUP.imp_tool_rows('/work space')}
-        row = rows['web-search']
-        self.assertTrue(row.checked)
-        self.assertEqual(row.command, "masc web-search-setup --base-path '/work space'")
-        # No option that writes: only --base-path, so the command stays a look.
-        self.assertNotIn('--searxng-url', row.command)
-        self.assertNotIn('--provider', row.command)
-        # Early in the label: a narrow picker cuts the end of a line, and a row
-        # that starts marked must not read as one that writes.
-        self.assertIn('writes nothing', row.label[:40])
-
-    def test_a_marked_web_search_row_runs_the_command_with_only_the_base_path(self):
-        replies = [completed()]
-        with patch.object(SETUP.subprocess, 'run', side_effect=replies) as run, \
-                patch.object(SETUP, 'pick', side_effect=self.marking('Web search')), \
-                contextlib.redirect_stderr(io.StringIO()):
-            confirmed = SETUP.select_imp_tools('/bin/masc', '/workspace')
-        self.assertEqual([row.key for row in confirmed], ['web-search'])
-        self.assertEqual(run.call_args_list[-1].args[0], self.WEB_SEARCH_ARGV)
-
-    def test_a_check_that_succeeds_says_nothing_more_and_shows_the_commands_output(self):
-        buffer = io.StringIO()
-        with patch.object(SETUP.subprocess, 'run', return_value=completed()) as run, \
-                contextlib.redirect_stderr(buffer):
-            SETUP.check_web_search('/bin/masc', '/workspace')
-        self.assertEqual(buffer.getvalue(), '')
-        # The command's table goes where the wizard's own lines go.
-        self.assertIs(run.call_args.kwargs['stdout'], buffer)
-
-    def test_an_unmarked_web_search_row_runs_nothing(self):
-        # Only the GitHub row is marked, which waits for imp: nothing runs here.
-        github_only = lambda title, labels, **kw: [i for i, label in enumerate(labels) if 'GitHub' in label]
-        with patch.object(SETUP.subprocess, 'run', side_effect=AssertionError('unexpected subprocess')) as run, \
-                patch.object(SETUP, 'pick', side_effect=github_only), \
-                contextlib.redirect_stderr(io.StringIO()):
-            confirmed = SETUP.select_imp_tools('/bin/masc', '/workspace')
-        self.assertEqual([row.key for row in confirmed], ['github'])
-        self.assertNotIn('web-search-setup', [call.args[0][1] for call in run.call_args_list])
-
-    def test_a_refused_web_search_check_does_not_end_setup_and_says_how_to_look_again(self):
-        replies = [completed('', 1)]
-        with patch.object(SETUP.subprocess, 'run', side_effect=replies), \
-                patch.object(SETUP, 'pick', side_effect=self.marking('Web search')), \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            confirmed = SETUP.select_imp_tools('/bin/masc', '/workspace')
-        self.assertEqual([row.key for row in confirmed], ['web-search'])
-        self.assertIn('Web search was not checked. Run masc web-search-setup --base-path /workspace to look again.',
-                      printed.getvalue())
-
-    def test_a_binary_that_cannot_start_the_check_does_not_end_setup(self):
-        replies = [OSError('exec format error')]
-        with patch.object(SETUP.subprocess, 'run', side_effect=replies), \
-                patch.object(SETUP, 'pick', side_effect=self.marking('Web search')), \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            confirmed = SETUP.select_imp_tools('/bin/masc', '/workspace')
-        self.assertEqual([row.key for row in confirmed], ['web-search'])
-        self.assertIn('exec format error', printed.getvalue())
-        self.assertIn('Web search was not checked', printed.getvalue())
-
-    def test_the_web_search_row_does_not_hold_back_the_browser_rows(self):
-        # Confirmed together, the check runs and then the browser command does:
-        # the check is a look and cannot take the write down with it.
-        replies = [completed('', 1)] + [completed()]
-        with patch.object(SETUP.subprocess, 'run', side_effect=replies) as run, \
-                patch.object(SETUP, 'pick', side_effect=self.marking('ego lite', 'Web search')), \
-                contextlib.redirect_stderr(io.StringIO()):
-            confirmed = SETUP.select_imp_tools('/bin/masc', '/workspace')
-        self.assertEqual([row.key for row in confirmed], ['ego', 'web-search'])
-        self.assertEqual(run.call_args_list[-1].args[0], SETUP_ARGV)
-
-    def test_the_quick_setup_lists_the_web_search_row_marked_and_runs_nothing_of_it(self):
-        with patch.object(SETUP.subprocess, 'run', side_effect=AssertionError('unexpected subprocess')) as run, \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.show_imp_tools('/workspace')
-        self.assertRegex(printed.getvalue(), r'\[x\] Web search')
-        self.assertIn('masc web-search-setup --base-path /workspace', printed.getvalue())
-        self.assertNotIn('web-search-setup', [call.args[0][1] for call in run.call_args_list])
-
-    def test_a_cancelled_checklist_names_the_web_search_command_for_later(self):
-        with patch.object(SETUP.subprocess, 'run', side_effect=AssertionError('unexpected subprocess')) as run, \
-                patch.object(SETUP, 'pick', side_effect=SETUP.SetupError('setup cancelled')), \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.select_imp_tools('/bin/masc', '/workspace')
-        self.assertIn('masc web-search-setup --base-path /workspace', printed.getvalue())
-        self.assertNotIn('web-search-setup', [call.args[0][1] for call in run.call_args_list])
-
-    def test_a_cancel_continues_without_the_tools(self):
-        with patch.object(SETUP.subprocess, 'run', side_effect=AssertionError('unexpected subprocess')) as run, \
-                patch.object(SETUP, 'pick', side_effect=SETUP.SetupError('setup cancelled')), \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            self.assertEqual(SETUP.select_imp_tools('/bin/masc', '/workspace'), ())
-        self.assertIn('Continuing without them', printed.getvalue())
-        self.assertIn('masc keeper-github login --keeper imp', printed.getvalue())
-        self.assertNotIn('browser-lane-setup', [call.args[0][1] for call in run.call_args_list])
-
-    def test_a_browser_step_that_raises_keeps_the_github_login_the_reader_confirmed(self):
-        # Ctrl-C in the install menu raises a SetupError. The GitHub row was
-        # marked and is still the reader's answer.
-        replies = [completed('', 1)]
-        with patch.object(SETUP.subprocess, 'run', side_effect=replies), \
-                patch.object(SETUP, 'pick', side_effect=[[0, 1], [1]]), \
-                patch.object(SETUP, 'prerequisite_menu', side_effect=SETUP.SetupError('setup cancelled')), \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            confirmed = SETUP.select_imp_tools('/bin/masc', '/workspace')
-        self.assertEqual([row.key for row in confirmed], ['ego', 'github'])
-        self.assertIn("imp's browser was not set up", printed.getvalue())
-
-    def test_a_missing_program_is_installed_through_the_menu_and_checked_again(self):
-        replies = [completed('', 1), completed()]
-        with patch.object(SETUP.subprocess, 'run', side_effect=replies) as run, \
-                patch.object(SETUP, 'pick', return_value=[1]), \
-                patch.object(SETUP, 'prerequisite_menu', return_value=True) as menu, \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.prepare_browser_lane('/bin/masc', '/workspace', ('ego',))
-        menu.assert_called_once_with('/bin/masc', 'ego-browser', base_path='/workspace')
-        self.assertEqual([call.args[0] for call in run.call_args_list], [SETUP_ARGV, SETUP_ARGV])
-
-    def test_leaving_the_install_menu_writes_nothing_and_says_what_to_run(self):
-        replies = [completed('', 1)]
-        with patch.object(SETUP.subprocess, 'run', side_effect=replies) as run, \
-                patch.object(SETUP, 'pick', return_value=[1]), \
-                patch.object(SETUP, 'prerequisite_menu', return_value=False), \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.prepare_browser_lane('/bin/masc', '/workspace', ('ego',))
-        self.assertEqual(len(run.call_args_list), 1)
-        self.assertIn('Run masc browser-lane-setup --mode ego --base-path /workspace', printed.getvalue())
-
-    def test_a_refused_write_does_not_end_setup_and_asks_nothing_about_the_server(self):
-        with patch.object(SETUP.subprocess, 'run', side_effect=[completed('', 1)]) as run, \
-                patch.object(SETUP, 'pick', return_value=[0]), \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.prepare_browser_lane('/bin/masc', '/workspace', ('ego',), 8945)
-        self.assertIn("imp's browser could not be set up", printed.getvalue())
-        self.assertNotIn('setup-server', [call.args[0][1] for call in run.call_args_list])
-
-    def test_a_quick_setup_lists_the_rows_and_runs_nothing(self):
-        with patch.object(SETUP.subprocess, 'run', side_effect=AssertionError('unexpected subprocess')) as run, \
-                patch.object(SETUP, 'pick') as picker, \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.show_imp_tools('/workspace')
-        picker.assert_not_called()
-        run.assert_not_called()
-        self.assertIn("5 · imp's tools", printed.getvalue())
-        self.assertIn('masc browser-lane-setup --mode ego --base-path /workspace', printed.getvalue())
-        self.assertIn('masc keeper-github login --keeper imp', printed.getvalue())
-
-# An address a workspace already saved, other than the one the wizard proposes,
-# so a case shows which of the two the wizard used.
-SAVED_URL = 'http://127.0.0.1:9191'
-
-
-def searxng_readiness(docker=True, container='absent', endpoint=None, url=None, **extra):
-    """What `masc prerequisite-actions searxng` prints under dependency_readiness.
-
-    Without [url] the workspace names no address, so nothing was asked and the
-    endpoint is null. An address that was given and not answered is unreachable.
-    """
-    if url is not None and endpoint is None:
-        endpoint = 'unreachable'
-    value = dict(schema='masc.searxng_readiness.v2', status='ready' if endpoint == 'answers' else 'unavailable',
-                 docker='ready' if docker else 'unavailable', container=container, docker_status=None,
-                 setting='web_search.searxng_url', url=url, endpoint=endpoint)
-    value.update(extra)
-    return value
-
-
-# A stopped container on the saved address is started. An absent one is made.
-SEARXNG_ACTIONS = dict(absent='searxng_docker_run', stopped='searxng_docker_start_existing')
-
-
-# The addresses the binary starts SearXNG on: http on 127.0.0.0/8 with its port
-# written out. test_sandbox_prerequisites checks the binary's own reading.
-STARTABLE_URL = re.compile(r'(?i)http://127(\.[0-9]{1,3}){3}:[0-9]+/?')  # no path
-
-
-def searxng_catalog(**state):
-    """The catalog: the one action that fits the container, none when it is
-    running, and none at all without a saved address of this computer to start
-    it on."""
-    readiness = searxng_readiness(**state)
-    startable = readiness['url'] is not None and STARTABLE_URL.fullmatch(readiness['url'])
-    action_id = (SEARXNG_ACTIONS.get(readiness['container'])
-                 if startable and not readiness.get('container_binding_issue') else None)
-    # What the binary prints: the run effect names its settings file, the start
-    # of a stopped container writes nothing and names none.
-    if action_id == 'searxng_docker_run':
-        effect = dict(kind='run_searxng', settings_file='/workspace/.masc/searxng/settings.yml',
-                      argv_steps=[['docker', 'pull', 'fixture'], ['docker', 'run', 'fixture']])
-        writes = '/workspace/.masc/searxng/settings.yml'
-    else:
-        effect = dict(kind='start_existing_searxng', argv_steps=[['docker', 'start', 'masc-searxng']])
-        writes = None
-    actions = [] if action_id is None else [dict(
-        id=action_id, label='Run SearXNG in a Docker container', detail='Starts a container.',
-        source_url='https://docs.searxng.org/admin/installation-docker.html', requires_admin=False,
-        effect=effect, completion='recheck_required', writes=writes)]
-    return json.dumps(dict(schema='masc.prerequisite_actions.v1', actions=actions, dependency_readiness=readiness))
-
-
-def searxng_receipt(status, **state):
-    # A start ran, so an address was saved: the receipt looked there.
-    state.setdefault('url', SETUP.SEARXNG_PROPOSED_URL)
-    readiness = searxng_readiness(**state)
-    return json.dumps(dict(schema='masc.prerequisite_action_result.v1', status=status,
-                           readiness='tools_available' if readiness['endpoint'] == 'answers' else 'unavailable',
-                           dependency_readiness=readiness))
-
-
-class SearxngReadinessDecoding(unittest.TestCase):
-    """A readiness the wizard reads is one it can act on, so every field is checked."""
-
-    def test_an_answering_instance_is_available_and_carries_its_address(self):
-        value = SETUP.decode_searxng_readiness(searxng_readiness(container='running', endpoint='answers',
-                                                                 url=SAVED_URL))
-        self.assertTrue(value.available)
-        self.assertEqual((value.docker, value.container, value.url), (True, 'running', SAVED_URL))
-
-    def test_saved_http_scheme_is_case_insensitive(self):
-        url = 'HtTp://127.0.0.1:8888'
-        value = SETUP.decode_searxng_readiness(searxng_readiness(endpoint='answers', url=url))
-        self.assertTrue(value.available)
-        self.assertEqual(value.url, url)
-
-    def test_no_saved_address_is_read_as_nothing_asked(self):
-        value = SETUP.decode_searxng_readiness(searxng_readiness(container='running'))
-        self.assertEqual((value.url, value.endpoint, value.available), (None, None, False))
-
-    def test_an_address_and_what_answered_there_come_together(self):
-        for what, value in (('an answer without an address', searxng_readiness(endpoint='answers', status='ready')),
-                            ('an address without an answer', dict(searxng_readiness(url=SAVED_URL), endpoint=None))):
-            with self.subTest(what=what), self.assertRaises(SETUP.SetupError):
-                SETUP.decode_searxng_readiness(value)
-
-    def test_every_container_word_the_binary_can_say_is_read(self):
-        for container in ('absent', 'stopped', 'running', 'paused', 'restarting', 'unusable'):
-            with self.subTest(container=container):
-                extra = dict(docker_status='dead') if container == 'unusable' else {}
-                value = SETUP.decode_searxng_readiness(searxng_readiness(container=container, **extra))
-                self.assertEqual(value.container, container)
-
-    def test_dockers_own_word_for_an_unusable_container_is_kept(self):
-        value = SETUP.decode_searxng_readiness(searxng_readiness(container='unusable', docker_status='dead'))
-        self.assertEqual(value.docker_status, 'dead')
-        with self.assertRaises(SETUP.SetupError):
-            SETUP.decode_searxng_readiness(searxng_readiness(container='unusable', docker_status=7))
-
-    def test_a_running_container_that_does_not_answer_is_not_available(self):
-        for endpoint in ('refuses_json', 'unreachable'):
-            with self.subTest(endpoint=endpoint):
-                value = SETUP.decode_searxng_readiness(searxng_readiness(container='running', endpoint=endpoint,
-                                                                         url=SAVED_URL))
-                self.assertFalse(value.available)
-
-    def test_every_field_that_drifted_is_refused(self):
-        drifted = dict(schema='masc.searxng_readiness.v1', status='maybe', docker='unknown', container='sleeping',
-                       endpoint='slow', url='127.0.0.1:8888')
-        for field, value in drifted.items():
-            with self.subTest(field=field):
-                with self.assertRaises(SETUP.SetupError):
-                    SETUP.decode_searxng_readiness(dict(searxng_readiness(), **{field: value}))
-        for field in ('schema', 'status', 'docker', 'container', 'endpoint', 'url'):
-            with self.subTest(missing=field):
-                broken = searxng_readiness()
-                del broken[field]
-                with self.assertRaises(SETUP.SetupError):
-                    SETUP.decode_searxng_readiness(broken)
-        for value in (None, [], 'ready'):
-            with self.subTest(value=value), self.assertRaises(SETUP.SetupError):
-                SETUP.decode_searxng_readiness(value)
-
-    def test_a_readiness_the_binary_never_prints_is_refused(self):
-        # Fields that each read fine and cannot be true together. The binary
-        # asks Docker about the container only when Docker answers, and keeps
-        # Docker's own word only for an unusable container.
-        for what, value in (
-                ('a container beside a Docker that is down', searxng_readiness(docker=False, container='running')),
-                ('an unusable container without Docker\'s word', searxng_readiness(container='unusable')),
-                ('Docker\'s word on a running container', searxng_readiness(container='running', docker_status='dead')),
-                ('an empty word for an unusable container', searxng_readiness(container='unusable', docker_status=''))):
-            with self.subTest(what=what), self.assertRaises(SETUP.SetupError):
-                SETUP.decode_searxng_readiness(value)
-
-    def test_an_address_that_could_move_the_cursor_or_split_a_command_is_refused(self):
-        for url in ('http://127.0.0.1:8888/\x1b[31m', 'http://127.0.0.1:8888 && rm', 'http://', 'ftp://127.0.0.1',
-                    'http://127.0.0.1:8888\n'):
-            with self.subTest(url=url), self.assertRaises(SETUP.SetupError):
-                SETUP.decode_searxng_readiness(searxng_readiness(url=url))
-
-    def test_a_status_that_disagrees_with_the_endpoint_is_refused(self):
-        # `ready` is the one word a caller may act on, so it is not taken
-        # without the answer that justifies it.
-        with self.assertRaises(SETUP.SetupError):
-            SETUP.decode_searxng_readiness(searxng_readiness(endpoint='unreachable', status='ready', url=SAVED_URL))
-        with self.assertRaises(SETUP.SetupError):
-            SETUP.decode_searxng_readiness(searxng_readiness(endpoint='answers', status='unavailable', url=SAVED_URL))
-
-
-class SearchChoices(unittest.TestCase):
-    """The z.ai and SearXNG rows: a choice of where web search goes, unmarked.
-
-    Listing the choices has no Docker effect. SearXNG only asks for Docker
-    options when the reader chooses to set up a local container.
-    """
-
-    ARGV_ZAI = ['/bin/masc', 'web-search-setup', '--provider', 'zai', '--base-path', '/workspace']
-    ARGV_URL = ['/bin/masc', 'web-search-setup', '--searxng-url-if-unset', SETUP.SEARXNG_PROPOSED_URL,
-                '--base-path', '/workspace']
-    ARGV_START = ['/bin/masc', 'prerequisite-actions', 'searxng', '--execute', 'searxng_docker_run',
-                  '--base-path', '/workspace']
-    ARGV_LOOK = ['/bin/masc', 'prerequisite-actions', 'searxng', '--base-path', '/workspace']
-    ARGV_CHECK = ['/bin/masc', 'web-search-setup', '--check-searxng', '--base-path', '/workspace']
-    KEY = 'zai-fixture-key-0000000000000000'
-
-    def setUp(self):
-        # The wizard's own environment: no key unless a case sets one.
-        self.environment = patch.dict(os.environ, {}, clear=False)
-        self.environment.start()
-        self.addCleanup(self.environment.stop)
-        os.environ.pop(SETUP.ZAI_KEY_VARIABLE, None)
-
-    @staticmethod
-    def marking(*words):
-        return lambda title, labels, **kw: [i for i, label in enumerate(labels) if any(w in label for w in words)]
-
-    def rows(self):
-        with patch.object(SETUP.subprocess, 'run') as run:
-            rows = {row.key: row for row in SETUP.imp_tool_rows('/workspace')}
-        run.assert_not_called()
-        return rows
-
-    # The z.ai row.
-
-    def test_no_key_means_no_z_ai_row(self):
-        for value in (None, '', '   '):
-            with self.subTest(value=value):
-                if value is None:
-                    os.environ.pop(SETUP.ZAI_KEY_VARIABLE, None)
-                else:
-                    os.environ[SETUP.ZAI_KEY_VARIABLE] = value
-                rows = self.rows()
-                self.assertNotIn('zai', rows)
-
-    def test_a_key_in_the_environment_offers_the_row_unmarked_and_never_carries_the_key(self):
-        os.environ[SETUP.ZAI_KEY_VARIABLE] = self.KEY
-        rows = self.rows()
-        row = rows['zai']
-        self.assertFalse(row.checked)
-        self.assertEqual(row.command, "masc web-search-setup --provider zai --base-path /workspace")
-        self.assertIn('GLM Coding Plan', row.label)
-        for sentence in ('search allowance', 'tried first'):
-            self.assertIn(sentence, row.label + row.notice)
-        self.assertNotIn(self.KEY, row.label + row.notice + row.command)
-
-    def test_the_z_ai_row_is_run_with_the_provider_option_and_nothing_else(self):
-        os.environ[SETUP.ZAI_KEY_VARIABLE] = self.KEY
-        replies = [completed()]
-        with patch.object(SETUP.subprocess, 'run', side_effect=replies) as run, \
-                patch.object(SETUP, 'pick', side_effect=self.marking('z.ai')), \
-                contextlib.redirect_stderr(io.StringIO()):
-            confirmed = SETUP.select_imp_tools('/bin/masc', '/workspace')
-        self.assertEqual([row.key for row in confirmed], ['zai'])
-        self.assertEqual(run.call_args_list[-1].args[0], self.ARGV_ZAI)
-        # The key reaches the command only as the environment variable it
-        # already is, never as an argument that `ps` would show.
-        self.assertNotIn(self.KEY, ' '.join(run.call_args_list[-1].args[0]))
-
-    def test_an_unmarked_z_ai_row_runs_nothing(self):
-        os.environ[SETUP.ZAI_KEY_VARIABLE] = self.KEY
-        with patch.object(SETUP.subprocess, 'run') as run, \
-                patch.object(SETUP, 'pick', return_value=[]), contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(SETUP.select_imp_tools('/bin/masc', '/workspace'), ())
-        run.assert_not_called()
-
-    def test_a_refused_choice_does_not_end_setup_and_names_the_command(self):
-        os.environ[SETUP.ZAI_KEY_VARIABLE] = self.KEY
-        replies = [completed('', 1)]
-        with patch.object(SETUP.subprocess, 'run', side_effect=replies), \
-                patch.object(SETUP, 'pick', side_effect=self.marking('z.ai')), \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            confirmed = SETUP.select_imp_tools('/bin/masc', '/workspace')
-        self.assertEqual([row.key for row in confirmed], ['zai'])
-        self.assertIn('z.ai was not chosen', printed.getvalue())
-        self.assertIn('masc web-search-setup --provider zai --base-path /workspace', printed.getvalue())
-
-    def test_a_command_that_cannot_start_is_a_refusal_and_not_a_crash(self):
-        with patch.object(SETUP.subprocess, 'run', side_effect=OSError('no such file')), \
-                contextlib.redirect_stderr(io.StringIO()):
-            self.assertFalse(SETUP.run_web_search_setup('/bin/masc', '/workspace', ['--provider', 'zai']))
-
-    # The SearXNG row.
-
-    def test_the_url_option_is_offered_without_inspecting_docker(self):
-        row = self.rows()['searxng']
-        self.assertFalse(row.checked)
-        self.assertEqual(shlex.split(row.command),
-                         ['masc', 'web-search-setup', '--searxng-url', '<url>', '--base-path', '/workspace'])
-
-    def test_the_url_route_saves_and_checks_without_requesting_a_docker_plan(self):
-        url = 'https://search.example/searxng'
-        port = ['--port', '19003']
-        confirmed, argvs, printed = self.run_marked([completed(), self.connection_receipt(url)], 'SearXNG',
-                                                   route=0, url=url, port=19003)
-        self.assertEqual([row.key for row in confirmed], ['searxng'])
-        self.assertEqual(argvs, [
-            ['/bin/masc', 'web-search-setup', '--searxng-url', url, '--base-path', '/workspace'] + port,
-            self.ARGV_CHECK + port,
-        ])
-        self.assertIn('SearXNG answers JSON searches at ' + url, printed)
-
-    def test_checking_the_saved_url_reports_its_http_failure_without_writing(self):
-        url = 'https://search.example/searxng'
-        _, argvs, printed = self.run_marked([self.connection_receipt(url, 'refuses_json')], 'SearXNG', route=0)
-        self.assertEqual(argvs, [self.ARGV_CHECK])
-        self.assertIn('did not return JSON search results at ' + url, printed)
-
-    def test_a_reachable_instance_reports_unavailable_engines(self):
-        url = 'https://search.example/searxng'
-        _, argvs, printed = self.run_marked([self.connection_receipt(url, 'engines_unavailable')], 'SearXNG',
-                                            route=0)
-        self.assertEqual(argvs, [self.ARGV_CHECK])
-        self.assertIn('its search engines were unavailable', printed)
-
-    def test_cancelling_the_route_continues_without_search_subprocesses(self):
-        with patch.object(SETUP.subprocess, 'run') as run, \
-                patch.object(SETUP, 'pick', side_effect=[[3], SETUP.SetupError('cancelled')]), \
-                contextlib.redirect_stderr(io.StringIO()):
-            SETUP.select_imp_tools('/bin/masc', '/workspace')
-        run.assert_not_called()
-
-    def test_the_rows_follow_the_checked_ones_in_a_fixed_order(self):
-        os.environ[SETUP.ZAI_KEY_VARIABLE] = self.KEY
-        rows = self.rows()
-        self.assertEqual(list(rows), ['ego', 'github', 'web-search', 'zai', 'searxng'])
-        self.assertEqual([row.checked for row in rows.values()], [False, True, True, False, False])
-
-    # Running the SearXNG row.
-
-    def run_marked(self, replies, *words, route=1, url='', port=None):
-        with patch.object(SETUP.subprocess, 'run', side_effect=replies) as run, \
-                patch.object(SETUP, 'pick', side_effect=lambda title, labels, **kw:
-                             [route] if title == 'Connect SearXNG' else self.marking(*words)(title, labels, **kw)), \
-                patch.object(SETUP, 'ask_text', return_value=url), \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            confirmed = SETUP.select_imp_tools('/bin/masc', '/workspace', port)
-        return confirmed, [call.args[0] for call in run.call_args_list], printed.getvalue()
-
-    @staticmethod
-    def connection_receipt(url, endpoint='answers'):
-        return completed(json.dumps(dict(schema='masc.searxng_connection.v1', url=url, endpoint=endpoint)))
-
-    # The look after the save: the same container, now with an address to start it on.
-    SAVED_ABSENT = searxng_catalog(docker=True, container='absent', url=SETUP.SEARXNG_PROPOSED_URL)
-
-    @staticmethod
-    def address_receipt(status='saved', address=SETUP.SEARXNG_PROPOSED_URL):
-        return completed(json.dumps(dict(schema='masc.searxng_initial_address.v1',
-                                         status=status, url=address)))
-
-    def test_an_unset_address_is_saved_before_the_start_and_the_start_follows_it(self):
-        absent = completed(searxng_catalog(docker=True, container='absent'))
-        replies = [absent, self.address_receipt(), completed(self.SAVED_ABSENT),
-                   completed(searxng_receipt('commands_completed', container='running', endpoint='answers'))]
-        confirmed, argvs, printed = self.run_marked(replies, 'SearXNG')
-        self.assertEqual([row.key for row in confirmed], ['searxng'])
-        # The catalog after consent, save, updated catalog, and start.
-        self.assertEqual(argvs, [self.ARGV_LOOK, self.ARGV_URL, self.ARGV_LOOK, self.ARGV_START])
-
-    def test_the_selected_server_port_overrides_the_terminal_for_web_search(self):
-        absent = completed(searxng_catalog(docker=True, container='absent'))
-        started = completed(searxng_receipt('commands_completed', container='running', endpoint='answers'))
-        replies = [completed(), absent, self.address_receipt(), completed(self.SAVED_ABSENT),
-                   started, completed()]
-        port = ['--port', '19003']
-        with patch.dict(os.environ, {'MASC_HTTP_PORT': '19001', SETUP.ZAI_KEY_VARIABLE: self.KEY}):
-            confirmed, argvs, _ = self.run_marked(replies, 'z.ai', 'SearXNG', 'Web search', port=19003)
-        self.assertEqual(argvs, [self.ARGV_ZAI + port, self.ARGV_LOOK, self.ARGV_URL + port,
-                                 self.ARGV_LOOK, self.ARGV_START,
-                                 ['/bin/masc', 'web-search-setup', '--base-path', '/workspace'] + port])
-        self.assertEqual(shlex.split(confirmed[-1].command)[-2:], port)
-
-    def test_a_binding_mismatch_after_the_save_is_reported_without_starting(self):
-        stopped = completed(searxng_catalog(docker=True, container='stopped'))
-        issue = 'The container publishes 127.0.0.1:9191 but the saved address uses port 8888.'
-        mismatch = completed(searxng_catalog(docker=True, container='stopped', url=SETUP.SEARXNG_PROPOSED_URL,
-                                              container_binding_issue=issue))
-        _, argvs, printed = self.run_marked([stopped, self.address_receipt(), mismatch],
-                                            'SearXNG')
-        self.assertEqual(argvs, [self.ARGV_LOOK, self.ARGV_URL, self.ARGV_LOOK])
-        self.assertIn(issue, printed)
-
-    def test_the_suggested_address_does_not_take_the_selected_server_port(self):
-        absent = completed(searxng_catalog(docker=True, container='absent'))
-        port = SETUP.urlsplit(SETUP.SEARXNG_PROPOSED_URL).port
-        with patch.object(SETUP.subprocess, 'run', side_effect=[absent]) as run, \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.start_searxng('/bin/masc', '/workspace', port)
-        self.assertEqual([call.args[0] for call in run.call_args_list], [self.ARGV_LOOK])
-        self.assertIn('save an address on a separate port', printed.getvalue())
-
-    def test_a_failed_start_keeps_the_saved_address_and_says_how_to_remove_it(self):
-        absent = completed(searxng_catalog(docker=True, container='absent'))
-        failed = dict(schema='masc.prerequisite_action_result.v1', status='failed', readiness='unavailable',
-                      reason='docker exited 125',
-                      dependency_readiness=searxng_readiness(url=SETUP.SEARXNG_PROPOSED_URL))
-        replies = [absent, self.address_receipt(), completed(self.SAVED_ABSENT),
-                   completed(json.dumps(failed), 1)]
-        _, argvs, printed = self.run_marked(replies, 'SearXNG')
-        self.assertEqual(argvs, [self.ARGV_LOOK, self.ARGV_URL, self.ARGV_LOOK, self.ARGV_START])
-        self.assertIn('docker exited 125', printed)
-        # The container may exist now, so the action it was built with may not
-        # be offered any more: the retry names where to look, not that id.
-        self.assertIn('SearXNG did not come up', printed)
-        self.assertIn('masc prerequisite-actions searxng --base-path /workspace', printed)
-        self.assertIn('docker logs masc-searxng', printed)
-        self.assertNotIn('--execute', printed)
-        self.assertIn('masc web-search-setup --unset searxng-url --base-path /workspace', printed)
-
-    def test_a_start_that_says_completed_but_does_not_answer_is_unreadable(self):
-        # A receipt that claims a finished start while the endpoint is silent
-        # is unreadable, not a success.
-        absent = completed(searxng_catalog(docker=True, container='absent'))
-        lying = completed(searxng_receipt('commands_completed', container='running', endpoint='unreachable'))
-        _, argvs, printed = self.run_marked(
-            [absent, self.address_receipt(), completed(self.SAVED_ABSENT), lying], 'SearXNG')
-        self.assertEqual(argvs[-1], self.ARGV_START)
-        self.assertIn('Could not tell whether SearXNG started', printed)
-        self.assertIn('--unset searxng-url', printed)
-
-    def test_a_container_that_answers_once_its_address_is_saved_is_not_started_again(self):
-        running = completed(searxng_catalog(docker=True, container='running'))
-        answers = completed(searxng_catalog(docker=True, container='running', endpoint='answers',
-                                            url=SETUP.SEARXNG_PROPOSED_URL))
-        _, argvs, printed = self.run_marked([running, self.address_receipt(), answers], 'SearXNG')
-        self.assertEqual(argvs, [self.ARGV_LOOK, self.ARGV_URL, self.ARGV_LOOK])
-        self.assertNotIn('--unset', printed)
-
-    def test_an_answering_address_is_not_started_again(self):
-        answers = completed(searxng_catalog(docker=True, container='running', endpoint='answers', url=SAVED_URL))
-        _, argvs, _ = self.run_marked([answers], 'SearXNG')
-        self.assertEqual(argvs, [self.ARGV_LOOK])
-
-    def test_an_address_saved_between_the_look_and_write_is_kept_and_looked_up(self):
-        absent = completed(searxng_catalog(docker=True, container='absent'))
-        kept = self.address_receipt('already_configured', SAVED_URL)
-        answers = completed(searxng_catalog(docker=True, container='running', endpoint='answers', url=SAVED_URL))
-        _, argvs, printed = self.run_marked([absent, kept, answers], 'SearXNG')
-        self.assertEqual(argvs, [self.ARGV_LOOK, self.ARGV_URL, self.ARGV_LOOK])
-        self.assertIn('Kept the SearXNG address already set at ' + SAVED_URL, printed)
-        self.assertIn('SearXNG answers JSON searches at ' + SAVED_URL, printed)
-        self.assertNotIn('--unset', printed)
-
-    def test_an_address_that_changed_again_after_the_save_has_no_removal_hint(self):
-        absent = completed(searxng_catalog(docker=True, container='absent'))
-        elsewhere = completed(searxng_catalog(docker=True, url='https://search.example'))
-        _, argvs, printed = self.run_marked(
-            [absent, self.address_receipt(), elsewhere], 'SearXNG')
-        self.assertEqual(argvs, [self.ARGV_LOOK, self.ARGV_URL, self.ARGV_LOOK])
-        self.assertIn('SearXNG was not started', printed)
-        self.assertNotIn('--unset', printed)
-
-    def test_an_address_that_could_not_be_saved_starts_nothing_and_is_named_with_its_command(self):
-        absent = completed(searxng_catalog(docker=True, container='absent'))
-        _, argvs, printed = self.run_marked([absent, completed('', 1)], 'SearXNG')
-        self.assertEqual(argvs, [self.ARGV_LOOK, self.ARGV_URL])
-        self.assertIn('masc web-search-setup --searxng-url-if-unset http://127.0.0.1:8888 --base-path /workspace',
-                      printed)
-
-    def test_nothing_to_start_is_said_and_writes_nothing(self):
-        # Docker is only detected once the local option is chosen.
-        gone = completed(searxng_catalog(docker=False, container='absent'))
-        _, argvs, printed = self.run_marked([gone], 'SearXNG')
-        self.assertEqual(argvs, [self.ARGV_LOOK])
-        self.assertIn('SearXNG was not started', printed)
-        self.assertNotIn('--unset', printed)
-
-    def test_the_choices_run_before_the_check_so_the_check_shows_their_order(self):
-        os.environ[SETUP.ZAI_KEY_VARIABLE] = self.KEY
-        absent = completed(searxng_catalog(docker=True, container='absent'))
-        started = completed(searxng_receipt('commands_completed', container='running', endpoint='answers'))
-        replies = [completed(), absent, self.address_receipt(), completed(self.SAVED_ABSENT),
-                   started, completed()]
-        _, argvs, _ = self.run_marked(replies, 'z.ai', 'SearXNG', 'Web search')
-        written = [argv[2:] for argv in argvs if argv[1:2] == ['web-search-setup']]
-        self.assertEqual(written, [['--provider', 'zai', '--base-path', '/workspace'],
-                                   self.ARGV_URL[2:],
-                                   ['--base-path', '/workspace']])
-
-    # What a binary that answers in a shape nobody wrote must not do.
-
-    def test_a_catalog_or_receipt_that_is_not_an_object_does_not_end_setup(self):
-        for shape in ('[]', 'null', '"text"', '3'):
-            with self.subTest(shape=shape):
-                _, calls, printed = self.run_marked([completed(shape)], 'SearXNG')
-                self.assertEqual(calls, [self.ARGV_LOOK])
-                self.assertIn('Could not tell whether SearXNG started', printed)
-                absent = completed(searxng_catalog(docker=True, container='absent', url=SAVED_URL))
-                with patch.object(SETUP.subprocess, 'run', side_effect=[absent, completed(shape)]), \
-                        contextlib.redirect_stderr(io.StringIO()) as printed:
-                    SETUP.start_searxng('/bin/masc', '/workspace')
-                self.assertIn('Could not tell whether SearXNG started', printed.getvalue())
-
-    def test_an_action_id_with_a_control_character_is_not_offered_or_printed(self):
-        broken = json.loads(searxng_catalog(docker=True, container='absent', url=SAVED_URL))
-        broken['actions'][0]['id'] = 'searxng_docker_run\x1b[31m'
-        _, calls, printed = self.run_marked([completed(json.dumps(broken))], 'SearXNG')
-        self.assertEqual(calls, [self.ARGV_LOOK])
-        self.assertNotIn('\x1b', printed)
-
-    # Commands the reader copies: a workspace path with spaces and quotes.
-
-    AWKWARD = "/work space/it's $HOME"
-
-    def test_every_printed_command_survives_a_path_with_spaces_and_quotes(self):
-        os.environ[SETUP.ZAI_KEY_VARIABLE] = self.KEY
-        rows = {row.key: row for row in SETUP.imp_tool_rows(self.AWKWARD)}
-        self.assertEqual(shlex.split(rows['zai'].command),
-                         ['masc', 'web-search-setup', '--provider', 'zai', '--base-path', self.AWKWARD])
-        self.assertEqual(shlex.split(rows['searxng'].command),
-                         ['masc', 'web-search-setup', '--searxng-url', '<url>', '--base-path', self.AWKWARD])
-        self.assertEqual(shlex.split(SETUP.searxng_look_command(self.AWKWARD)),
-                         ['masc', 'prerequisite-actions', 'searxng', '--base-path', self.AWKWARD])
-        self.assertEqual(shlex.split(SETUP.searxng_unset_command(self.AWKWARD)),
-                         ['masc', 'web-search-setup', '--unset', 'searxng-url', '--base-path', self.AWKWARD])
-
-    def test_a_workspace_path_with_an_escape_never_reaches_the_screen_raw(self):
-        # The path is the reader's own, but it is printed inside commands that
-        # shlex.quote makes safe for a shell and not for a terminal.
-        base = '/work/\x1b[31mred'
-        os.environ[SETUP.ZAI_KEY_VARIABLE] = self.KEY
-        absent = completed(searxng_catalog(docker=True, container='absent'))
-        saved = completed(searxng_catalog(docker=True, container='absent', url=SETUP.SEARXNG_PROPOSED_URL))
-        failed = dict(schema='masc.prerequisite_action_result.v1', status='failed', readiness='unavailable',
-                      reason='docker exited 125',
-                      dependency_readiness=searxng_readiness(url=SETUP.SEARXNG_PROPOSED_URL))
-        with patch.object(SETUP.subprocess, 'run',
-                          side_effect=[absent, self.address_receipt(), saved, completed(json.dumps(failed), 1)]), \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.start_searxng('/bin/masc', base)
-        with patch.object(SETUP.subprocess, 'run', return_value=completed('', 1)), \
-                contextlib.redirect_stderr(io.StringIO()) as chosen:
-            SETUP.choose_zai('/bin/masc', base)
-        with patch.object(SETUP.subprocess, 'run', side_effect=[absent, completed('', 1)]), \
-                contextlib.redirect_stderr(io.StringIO()) as unsaved:
-            SETUP.start_searxng('/bin/masc', base)
-        for what, text in (('the retry after a start', printed.getvalue()), ('the z.ai retry', chosen.getvalue()),
-                           ('the unsaved address', unsaved.getvalue())):
-            with self.subTest(what=what):
-                self.assertNotIn('\x1b', text)
-                self.assertIn('red', text)
-
-    # What the consent text has to say, and where.
-
-    def test_both_notices_say_what_they_write_and_that_an_explicit_order_outranks_them(self):
-        os.environ[SETUP.ZAI_KEY_VARIABLE] = self.KEY
-        rows = self.rows()
-        for key, written in (('zai', 'replacing a provider set there'),
-                             ('searxng', 'saves the address in web_search.searxng_url')):
-            with self.subTest(row=key):
-                self.assertIn(written, rows[key].notice)
-                self.assertIn('web_search.provider_order is set it decides the order', rows[key].notice)
-        self.assertIn('server runs in an environment that sees ZAI_API_KEY', rows['zai'].notice)
-
-    def test_an_unmarked_searxng_row_starts_nothing_and_writes_nothing(self):
-        with patch.object(SETUP.subprocess, 'run') as run, \
-                patch.object(SETUP, 'pick', return_value=[]), contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(SETUP.select_imp_tools('/bin/masc', '/workspace'), ())
-        run.assert_not_called()
-
-    # What the receipt of the start has to say before the wizard believes it.
-
-    def receipt(self, body, code=0):
-        with patch.object(SETUP.subprocess, 'run', return_value=completed(json.dumps(body), code)):
-            return SETUP.execute_prerequisite('/bin/masc', 'searxng', 'searxng_docker_run',
-                                              ['--base-path', '/workspace'], '/workspace')
-
-    def test_a_receipt_whose_word_and_detail_disagree_is_unreadable_whatever_its_status(self):
-        # A failed receipt carries no claim of success, so only the comparison
-        # of the two fields can catch a word that says "available" over an
-        # endpoint that did not answer, or the other way round.
-        for word, endpoint in (('tools_available', 'unreachable'), ('unavailable', 'answers')):
-            with self.subTest(word=word, endpoint=endpoint):
-                body = dict(schema='masc.prerequisite_action_result.v1', status='failed', readiness=word,
-                            reason='docker exited 1',
-                            dependency_readiness=searxng_readiness(container='running', endpoint=endpoint,
-                                                                   url=SAVED_URL))
-                with self.assertRaises(SETUP.SetupError):
-                    self.receipt(body, 1)
-
-    def test_a_finished_start_that_was_not_looked_at_again_is_unreadable(self):
-        body = dict(schema='masc.prerequisite_action_result.v1', status='commands_completed', readiness='not_checked')
-        with self.assertRaises(SETUP.SetupError):
-            self.receipt(body)
-
-    def test_a_failed_start_that_was_not_looked_at_again_is_a_failure_with_its_reason(self):
-        body = dict(schema='masc.prerequisite_action_result.v1', status='failed', readiness='not_checked',
-                    reason='docker exited 125')
-        with contextlib.redirect_stderr(io.StringIO()) as printed:
-            self.assertEqual(self.receipt(body, 1), 'failed')
-        self.assertIn('docker exited 125', printed.getvalue())
-
-    def test_a_saved_address_is_the_one_started_and_none_is_written(self):
-        # The proposal fills an unset key only: an address the workspace
-        # already names is never replaced by the wizard's own.
-        absent = completed(searxng_catalog(docker=True, container='absent', url=SAVED_URL))
-        started = completed(searxng_receipt('commands_completed', container='running', endpoint='answers',
-                                            url=SAVED_URL))
-        _, argvs, printed = self.run_marked([absent, started], 'SearXNG')
-        self.assertEqual(argvs, [self.ARGV_LOOK, self.ARGV_START])
-        self.assertNotIn('web-search-setup', ' '.join(' '.join(argv) for argv in argvs))
-
-    # A quick setup lists and runs nothing.
-
-    def test_a_quick_setup_lists_both_unmarked_with_their_commands_and_runs_nothing_of_them(self):
-        os.environ[SETUP.ZAI_KEY_VARIABLE] = self.KEY
-        with patch.object(SETUP.subprocess, 'run') as run, \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.show_imp_tools('/workspace')
-        text = printed.getvalue()
-        run.assert_not_called()
-        self.assertRegex(text, r'\[ \] z\.ai web search through your GLM Coding Plan key')
-        self.assertRegex(text, r'\[ \] SearXNG')
-        self.assertIn('masc web-search-setup --provider zai --base-path /workspace', text)
-        self.assertIn("masc web-search-setup --searxng-url '<url>' --base-path /workspace", text)
-        self.assertNotIn(self.KEY, text)
-
-
-class PickAllowingNothing(unittest.TestCase):
-    """`pick` with allow_empty, the real one, in both of its input modes.
-
-    Without the flag a multiple pick answers the row under the cursor when
-    nothing is marked. A consent screen cannot use that: the reader who
-    unmarked every row has said no.
-    """
-
-    def numbered(self, answer, **options):
-        with patch.object(sys, 'stdin', io.StringIO(answer)), contextlib.redirect_stderr(io.StringIO()) as printed:
-            return SETUP.pick('Title', ['first', 'second'], multiple=True, **options), printed.getvalue()
-
-    def test_numbered_enter_keeps_the_marked_rows_and_shows_the_marks(self):
-        chosen, printed = self.numbered('\n', defaults=[0, 1], allow_empty=True)
-        self.assertEqual(chosen, [0, 1])
-        self.assertIn('[x] first', printed)
-        self.assertIn('0 skips all', printed)
-
-    def test_numbered_zero_skips_all(self):
-        self.assertEqual(self.numbered('0\n', defaults=[0, 1], allow_empty=True)[0], [])
-
-    def test_numbered_enter_with_nothing_marked_confirms_nothing(self):
-        self.assertEqual(self.numbered('\n', allow_empty=True)[0], [])
-
-    def test_numbered_numbers_choose_the_named_rows(self):
-        self.assertEqual(self.numbered('2\n', defaults=[0, 1], allow_empty=True)[0], [1])
-
-    def test_without_the_flag_nothing_marked_still_answers_the_first_row_and_shows_no_marks(self):
-        chosen, printed = self.numbered('\n')
+    def test_numbered_enter_answers_the_first_row_and_shows_no_marks(self):
+        with patch.object(sys, 'stdin', io.StringIO('\n')), contextlib.redirect_stderr(io.StringIO()) as printed:
+            chosen = SETUP.pick('Title', ['first', 'second'], multiple=True)
         self.assertEqual(chosen, [0])
-        self.assertNotIn('[x]', printed)
-        self.assertNotIn('[ ]', printed)
+        self.assertNotIn('[x]', printed.getvalue())
+        self.assertNotIn('[ ]', printed.getvalue())
 
-    def terminal(self, keys, options):
+    def terminal(self, keys):
         driver = ("import importlib.util, sys\n"
                   "spec = importlib.util.spec_from_file_location('setup', sys.argv[1])\n"
                   "module = importlib.util.module_from_spec(spec)\n"
                   "spec.loader.exec_module(module)\n"
-                  "chosen = module.pick('Title', ['first', 'second'], multiple=True, " + options + ")\n"
+                  "chosen = module.pick('Title', ['first', 'second'], multiple=True)\n"
                   "print('RESULT', chosen, file=sys.stderr, flush=True)\n")
         pid, fd = pty.fork()
         if pid == 0:
@@ -2617,624 +1533,8 @@ class PickAllowingNothing(unittest.TestCase):
 
     SPACE, DOWN, ENTER = b' ', b'\x1b[B', b'\r'
 
-    def test_a_terminal_that_unmarks_every_row_gets_nothing_back(self):
-        # The screen says "0 selected" and Enter must agree with it. This is the
-        # keystroke sequence an independent review used to confirm a row the
-        # reader had unmarked.
-        result = self.terminal([self.SPACE, self.DOWN, self.SPACE, self.ENTER], 'defaults=[0, 1], allow_empty=True')
-        self.assertEqual(result, '[]')
-
-    def test_a_terminal_that_leaves_the_marks_gets_them_back(self):
-        self.assertEqual(self.terminal([self.ENTER], 'defaults=[0, 1], allow_empty=True'), '[0, 1]')
-
-    def test_without_the_flag_a_terminal_that_unmarks_every_row_gets_the_row_under_the_cursor(self):
-        # What the flag exists to avoid, kept so the default stays what the
-        # connection pickers rely on.
-        result = self.terminal([self.SPACE, self.DOWN, self.SPACE, self.ENTER], 'defaults=[0, 1]')
-        self.assertEqual(result, '[1]')
-
-
-class EgoRoute(unittest.TestCase):
-    """The ego lite row (RFC-browser-live-ego section 7).
-
-    It starts unmarked and is written by
-    `masc browser-lane-setup --mode ego`.
-    """
-
-    def test_the_row_is_unmarked_with_its_native_command(self):
-        row = SETUP.ego_row('/work space')
-        self.assertFalse(row.checked)
-        self.assertEqual(row.command, "masc browser-lane-setup --mode ego --base-path '/work space'")
-        self.assertIn('cookies of your ego lite profile', row.notice)
-
-    def test_marking_ego_calls_the_native_writer_once_with_the_selected_port(self):
-        replies = [completed()]
-        ego = lambda *a, **k: [index for index, label in enumerate(a[1]) if 'ego lite' in label]
-        with patch.dict(os.environ, {'MASC_HTTP_PORT': '19001'}), \
-                patch.object(SETUP.subprocess, 'run', side_effect=replies) as run, \
-                patch.object(SETUP, 'pick', side_effect=ego), \
-                contextlib.redirect_stderr(io.StringIO()):
-            confirmed = SETUP.select_imp_tools('/bin/masc', '/workspace', 19003)
-        self.assertEqual([row.key for row in confirmed], ['ego'])
-        run.assert_called_once()
-        self.assertEqual(run.call_args.args[0], SETUP_ARGV)
-        self.assertEqual(run.call_args.kwargs['env']['MASC_HTTP_PORT'], '19003')
-        self.assertEqual(shlex.split(confirmed[0].command),
-                         ['MASC_HTTP_PORT=19003', 'masc'] + SETUP_ARGV[1:])
-
-class HostGithubLoginProbe(unittest.TestCase):
-    """What `gh auth status --json hosts` says, read into a login worth offering."""
-
-    def probe(self, output, which='/usr/bin/gh', code=0):
-        with patch.object(SETUP.shutil, 'which', return_value=which), \
-                patch.object(SETUP.subprocess, 'run', return_value=completed(output, code)) as run, \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            return SETUP.host_github_login(), run, printed.getvalue()
-
-    def test_an_active_account_github_accepts_is_offered_with_where_its_token_lives(self):
-        login, run, printed = self.probe(gh_status(gh_account('octo', source='keyring', scopes='repo, workflow')))
-        self.assertEqual((login.login, login.source, login.scopes), ('octo', 'keyring', 'repo, workflow'))
-        self.assertEqual(run.call_args.args[0],
-                         ['gh', 'auth', 'status', '--active', '--hostname', 'github.com', '--json', 'hosts'])
-        # A gh that hangs on the network must not hold the wizard.
-        self.assertEqual(run.call_args.kwargs['timeout'], SETUP.GH_PROBE_TIMEOUT_SECONDS)
-        self.assertEqual(printed, '')
-
-    def test_the_active_account_is_chosen_among_several(self):
-        login, _, _ = self.probe(gh_status(gh_account('other', active=False), gh_account('octo')))
-        self.assertEqual(login.login, 'octo')
-
-    def test_no_login_a_refused_token_and_an_inactive_account_offer_nothing(self):
-        cases = {'no host': gh_status(),
-                 'refused token': gh_status(gh_account('', state='error', source='GH_TOKEN')),
-                 'inactive': gh_status(gh_account('octo', active=False)),
-                 'no account name': gh_status(gh_account('')),
-                 # A name next to an error: GitHub named the account and then
-                 # refused the call, so the token is not known to work.
-                 'an error beside a name': gh_status(gh_account('octo', state='error')),
-                 'another state': gh_status(gh_account('octo', state='timeout'))}
-        for name, output in cases.items():
-            with self.subTest(name):
-                login, _, printed = self.probe(output)
-                self.assertIsNone(login)
-                self.assertEqual(printed, '')
-
-    def test_a_computer_without_gh_runs_nothing(self):
-        login, run, _ = self.probe(gh_status(gh_account()), which=None)
-        self.assertIsNone(login)
-        run.assert_not_called()
-
-    def test_output_that_is_not_the_json_says_so(self):
-        # An older gh has no --json: the selected host login cannot be read.
-        for output in ('unknown flag: --json', '[]', json.dumps(dict(hosts=[]))):
-            with self.subTest(output=output):
-                login, _, printed = self.probe(output, code=1)
-                self.assertIsNone(login)
-                self.assertIn("Could not read gh's login", printed)
-
-    def test_a_gh_that_does_not_answer_in_time_is_not_waited_for(self):
-        with patch.object(SETUP.shutil, 'which', return_value='/usr/bin/gh'), \
-                patch.object(SETUP.subprocess, 'run', side_effect=SETUP.subprocess.TimeoutExpired('gh', 20)), \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            self.assertIsNone(SETUP.host_github_login())
-        self.assertIn('did not answer in time', printed.getvalue())
-
-    def test_a_gh_that_cannot_be_started_is_not_a_login_and_does_not_end_setup(self):
-        # A file named gh on PATH that will not run (a broken interpreter line).
-        with patch.object(SETUP.shutil, 'which', return_value='/usr/bin/gh'), \
-                patch.object(SETUP.subprocess, 'run', side_effect=FileNotFoundError('gh')), \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            self.assertIsNone(SETUP.host_github_login())
-        self.assertIn('could not be started', printed.getvalue())
-
-
-class ImpGithubLogin(unittest.TestCase):
-    """The GitHub row and its hand-over, once imp exists."""
-
-    def row(self, login):
-        return SETUP.github_row('/work space', login)
-
-    def test_a_login_on_this_computer_is_offered_and_the_reader_is_told_what_it_means(self):
-        row = self.row(SETUP.HostGithubLogin('octo', 'repo, workflow', 'keyring'))
-        self.assertIn('account octo', row.label)
-        for sentence in ('account octo on github.com', 'token from keyring', 'scopes repo, workflow',
-                         'pushes and opens pull requests as octo', 'workflow files', 'copy of the token',
-                         'other keepers are not given'):
-            self.assertIn(sentence, row.notice)
-        # The account is named, so the token read later is that account's.
-        self.assertEqual(row.command, "gh auth token --hostname github.com --user octo | masc keeper-github "
-                                      "set-token --keeper imp --hostname github.com --base-path '/work space'")
-        # Building the row only reads the account. The token is read at the
-        # moment it is handed over, so nothing token-shaped can be in the text.
-        self.assertNotIn(GH_TOKEN_FIXTURE, row.label + row.notice + row.command)
-        self.assertIsNone(re.search(r'gh[a-z]_|github_pat_', row.label + row.notice + row.command))
-
-    def test_building_the_row_runs_nothing(self):
-        with patch.object(SETUP.subprocess, 'run') as run:
-            self.row(SETUP.HostGithubLogin('octo', 'repo', 'keyring'))
-            self.row(None)
-        run.assert_not_called()
-
-    def test_gh_status_and_account_details_precede_explicit_consent_to_copy(self):
-        shown = []
-        def choose(title, _):
-            shown.append(sys.stderr.getvalue())
-            return [1] if title == 'Connect imp to GitHub' else [2]
-
-        status = completed(gh_status(gh_account('octo', scopes='repo, workflow')))
-        with patch.object(SETUP.shutil, 'which', return_value='/usr/bin/gh'), \
-                patch.object(SETUP.subprocess, 'run', side_effect=[status]) as run, \
-                patch.object(SETUP, 'pick', side_effect=choose), contextlib.redirect_stderr(io.StringIO()):
-            SETUP.finish_imp_tools('/bin/masc', '/workspace', (self.row(None),))
-        self.assertEqual([call.args[0][1:3] for call in run.call_args_list], [['auth', 'status']])
-        self.assertNotIn('account octo', shown[0])
-        self.assertIn('account octo on github.com', shown[1])
-        self.assertIn('copy of the token', shown[1])
-
-    def test_a_device_code_does_not_check_gh_even_when_installed(self):
-        with patch.object(SETUP.shutil, 'which', return_value='/usr/bin/gh'), \
-                patch.object(SETUP.subprocess, 'run', side_effect=[completed()]) as run, \
-                patch.object(SETUP, 'pick', return_value=[0]), contextlib.redirect_stderr(io.StringIO()):
-            SETUP.finish_imp_tools('/bin/masc', '/workspace', (self.row(None),))
-        run.assert_called_once()
-        self.assertEqual(run.call_args.args[0][1:3], ['keeper-github', 'login'])
-
-    def test_without_a_login_the_row_is_the_one_time_code(self):
-        row = self.row(None)
-        self.assertIn('one-time code', row.label)
-        self.assertEqual(row.notice, '')
-        self.assertEqual(row.command, "masc keeper-github login --keeper imp --hostname github.com "
-                                      "--base-path '/work space'")
-
-    def hand_over(self, row, replies):
-        with patch.object(SETUP, 'choose_github_login', return_value=row), \
-                patch.object(SETUP.subprocess, 'run', side_effect=replies) as run, \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.finish_imp_tools('/bin/masc', '/workspace', (row,))
-        return run, printed.getvalue()
-
-    def test_the_token_goes_to_the_command_on_its_standard_input_and_nowhere_else(self):
-        row = self.row(SETUP.HostGithubLogin('octo', 'repo', 'keyring'))
-        run, printed = self.hand_over(row, [completed(GH_TOKEN_FIXTURE + '\n'), completed()])
-        # The account the reader agreed to, not whichever one is active by now.
-        self.assertEqual(run.call_args_list[0].args[0],
-                         ['gh', 'auth', 'token', '--hostname', 'github.com', '--user', 'octo'])
-        self.assertEqual(run.call_args_list[0].kwargs['timeout'], SETUP.GH_PROBE_TIMEOUT_SECONDS)
-        argv = run.call_args_list[1].args[0]
-        self.assertEqual(argv, ['/bin/masc', 'keeper-github', 'set-token', '--keeper', 'imp',
-                                '--hostname', 'github.com', '--base-path', '/workspace'])
-        self.assertEqual(run.call_args_list[1].kwargs['input'], GH_TOKEN_FIXTURE)
-        for call in run.call_args_list:
-            self.assertNotIn(GH_TOKEN_FIXTURE, ' '.join(call.args[0]))
-        self.assertNotIn(GH_TOKEN_FIXTURE, printed)
-
-    def test_a_token_from_the_environment_is_read_without_naming_an_account(self):
-        # `gh auth token --user` finds only a stored login. For GH_TOKEN it
-        # would exit 1 after the reader had agreed and `masc setup` had run.
-        for source in ('GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN'):
-            with self.subTest(source=source):
-                row = self.row(SETUP.HostGithubLogin('octo', 'repo', source))
-                run, _ = self.hand_over(row, [completed(GH_TOKEN_FIXTURE), completed()])
-                self.assertEqual(run.call_args_list[0].args[0], ['gh', 'auth', 'token', '--hostname', 'github.com'])
-                self.assertNotIn('--user', row.command)
-
-    def test_a_stored_login_is_read_for_its_account(self):
-        for source in ('keyring', 'oauth_token', 'hosts.yml'):
-            with self.subTest(source=source):
-                row = self.row(SETUP.HostGithubLogin('octo', 'repo', source))
-                run, _ = self.hand_over(row, [completed(GH_TOKEN_FIXTURE), completed()])
-                self.assertEqual(run.call_args_list[0].args[0],
-                                 ['gh', 'auth', 'token', '--hostname', 'github.com', '--user', 'octo'])
-                self.assertIn('--user octo', row.command)
-
-    def test_the_token_is_not_printed_to_standard_output_either(self):
-        row = self.row(SETUP.HostGithubLogin('octo', 'repo', 'keyring'))
-        with patch.object(SETUP, 'choose_github_login', return_value=row), \
-                patch.object(SETUP.subprocess, 'run', side_effect=[completed(GH_TOKEN_FIXTURE), completed()]), \
-                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
-            SETUP.finish_imp_tools('/bin/masc', '/workspace', (row,))
-        self.assertEqual(out.getvalue(), '')
-
-    def test_without_a_login_the_command_asks_for_a_code_and_the_reader_approves_it(self):
-        run, _ = self.hand_over(self.row(None), [completed()])
-        self.assertEqual(run.call_args_list[0].args[0],
-                         ['/bin/masc', 'keeper-github', 'login', '--keeper', 'imp',
-                          '--hostname', 'github.com', '--base-path', '/workspace'])
-        self.assertNotIn('input', run.call_args_list[0].kwargs)
-
-    def test_a_refused_hand_over_says_what_to_run_and_does_not_end_setup(self):
-        row = self.row(SETUP.HostGithubLogin('octo', 'repo', 'keyring'))
-        _, printed = self.hand_over(row, [completed(GH_TOKEN_FIXTURE), completed('', 1)])
-        self.assertIn("imp's GitHub login was not saved", printed)
-        self.assertIn('masc keeper-github login --keeper imp --hostname github.com --base-path /workspace', printed)
-        self.assertNotIn(GH_TOKEN_FIXTURE, printed)
-
-    def test_a_gh_that_gives_no_token_stops_before_the_command_runs(self):
-        row = self.row(SETUP.HostGithubLogin('octo', 'repo', 'keyring'))
-        run, printed = self.hand_over(row, [completed('', 1)])
-        self.assertEqual(len(run.call_args_list), 1)
-        self.assertIn('gh did not give the GitHub token of octo', printed)
-        self.assertIn("imp's GitHub login was not saved", printed)
-
-    def test_a_gh_that_cannot_be_started_does_not_end_setup(self):
-        row = self.row(SETUP.HostGithubLogin('octo', 'repo', 'keyring'))
-        _, printed = self.hand_over(row, FileNotFoundError('gh'))
-        self.assertIn("imp's GitHub login was not saved", printed)
-
-    def test_only_the_github_row_waits_for_imp(self):
-        browser = SETUP.ToolRow(SETUP.EGO_TOOL, 'browser', 'cmd', checked=False)
-        with patch.object(SETUP.subprocess, 'run') as run:
-            SETUP.finish_imp_tools('/bin/masc', '/workspace', (browser,))
-        run.assert_not_called()
-
-    def test_a_reader_who_leaves_before_imp_exists_is_reminded_of_the_login_they_confirmed(self):
-        github = self.row(SETUP.HostGithubLogin('octo', 'repo', 'keyring'))
-        browser = SETUP.ToolRow(SETUP.EGO_TOOL, 'browser', 'cmd', checked=False)
-        with contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.remind_imp_tools((browser, github))
-        self.assertIn('Once imp is running, run: gh auth token', printed.getvalue())
-        self.assertEqual(printed.getvalue().count('Once imp is running'), 1)
-        with contextlib.redirect_stderr(io.StringIO()) as quiet:
-            SETUP.remind_imp_tools((browser,))
-        self.assertEqual(quiet.getvalue(), '')
-
-
-class ImpToolsInTheJourney(unittest.TestCase):
-    """Where the step sits: after the sandbox, before `masc setup` starts the server.
-
-    The server reads the browser table when it starts, so a table written
-    after `masc setup` would wait for a restart nobody asked for. The GitHub
-    login is the other way round: imp is created by `masc setup`.
-    """
-
-    def walk(self, quick, sandbox, code=0):
-        order = []
-
-        def ran(argv, **_):
-            order.append(argv[1])
-            return subprocess.CompletedProcess([], code)
-        with patch.object(SETUP, 'select_sandbox', side_effect=lambda *a, **k: order.append('sandbox') or sandbox), \
-                patch.object(SETUP, 'select_imp_tools', side_effect=lambda *a: order.append('tools') or ('row',)) as asked, \
-                patch.object(SETUP, 'show_imp_tools', side_effect=lambda *a: order.append('list')), \
-                patch.object(SETUP, 'finish_imp_tools', side_effect=lambda *a: order.append('finish')) as finish, \
-                patch.object(SETUP, 'remind_imp_tools', side_effect=lambda *a: order.append('remind')), \
-                patch.object(SETUP, 'open_workspace', side_effect=lambda *a: order.append('open') or 0), \
-                patch.object(SETUP, 'pick', return_value=[1]), \
-                patch.object(SETUP.subprocess, 'run', side_effect=ran), \
-                contextlib.redirect_stderr(io.StringIO()):
-            SETUP.sandbox_journey('/bin/masc', '/workspace', 8945, quick=quick)
-        return order, finish, asked
-
-    def test_the_checklist_comes_after_the_sandbox_and_before_setup_and_the_login_after_it(self):
-        order, finish, asked = self.walk(quick=False, sandbox=[])
-        self.assertEqual(order, ['sandbox', 'tools', 'setup', 'finish', 'open'])
-        self.assertEqual(finish.call_args.args, ('/bin/masc', '/workspace', ('row',)))
-        # The port is how a running server is recognised after the table is written.
-        self.assertEqual(asked.call_args.args, ('/bin/masc', '/workspace', 8945))
-
-    def test_a_quick_setup_lists_instead_of_asking_and_confirms_nothing(self):
-        order, finish, _ = self.walk(quick=True, sandbox=[])
-        self.assertEqual(order, ['sandbox', 'list', 'setup', 'finish', 'open'])
-        self.assertEqual(finish.call_args.args[2], ())
-
-    def test_leaving_at_the_sandbox_does_not_open_the_step(self):
-        self.assertEqual(self.walk(quick=False, sandbox=None)[0], ['sandbox'])
-
-    def test_a_setup_that_failed_gives_imp_no_login_and_reminds_the_reader_who_leaves(self):
-        # imp is not running yet, so there is nothing to give a login to. The
-        # reader who picks "Finish later" is told what is still to do.
-        order, _, _ = self.walk(quick=False, sandbox=[], code=1)
-        self.assertEqual(order, ['sandbox', 'tools', 'setup', 'remind'])
-
-
-def isolated_environment(root, tools):
-    """Only HOME and PATH, so the operator's shell settings do not reach the
-    commands these tests run."""
-    return {'HOME': str(root / 'home'), 'PATH': str(tools) + os.pathsep + '/usr/bin:/bin'}
-
-
-@unittest.skipUnless(BINARY, 'requires the CI-built native executable')
-class ImpToolsAgainstTheBinary(unittest.TestCase):
-    """The wizard, the catalog and the command agree, as the real binary says them.
-
-    The fixtures above are copies of what the binary prints, and a copy can
-    drift. Here the commands the wizard runs read a real runtime.toml.
-    """
-
-    RUNTIME = ('[providers."deepseek"]\ndisplay-name = "Fixture"\nprotocol = "openai-compatible-http"\n'
-               'endpoint = "https://fixture.invalid/v1"\n[providers."deepseek".credentials]\ntype = "inline"\n'
-               'value = "fixture-key"\n[models.chat]\napi-name = "deepseek-v4-pro"\n["deepseek".chat]\n'
-               '[runtime]\ndefault = "deepseek.chat"\n')
-
-    def workspace(self, root, extra=''):
-        tools = root / 'tools'
-        tools.mkdir()
-        base = root / 'workspace'
-        (base / '.masc/config').mkdir(parents=True)
-        (base / '.masc/config/runtime.toml').write_text(self.RUNTIME + extra)
-        (root / 'home').mkdir()
-        return tools, base
-
-    def run_web_search_check(self, root, base, tools, **extra_environment):
-        with open(root / 'stderr.txt', 'w') as sink, \
-                patch.dict(os.environ, dict(isolated_environment(root, tools), **extra_environment), clear=True), \
-                contextlib.redirect_stderr(sink):
-            SETUP.check_web_search(BINARY, str(base))
-        return (root / 'stderr.txt').read_text()
-
-    def test_the_web_search_check_shows_each_provider_and_writes_nothing(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            tools, base = self.workspace(root)
-            runtime = base / '.masc/config/runtime.toml'
-            before = runtime.read_text()
-            files = sorted(str(path.relative_to(root)) for path in root.rglob('*') if path.name != 'stderr.txt')
-            printed = self.run_web_search_check(root, base, tools)
-            self.assertEqual(runtime.read_text(), before)
-            self.assertEqual(files, sorted(str(path.relative_to(root)) for path in root.rglob('*')
-                                           if path.name != 'stderr.txt'), 'no file appeared')
-        self.assertIn('Web search settings in', printed)
-        self.assertIn('Providers, as this shell and runtime.toml leave them:', printed)
-        # The isolated environment holds no key and this runtime.toml names no
-        # address, so the table names both: a key alone does not reach Tavily.
-        line = next(line for line in printed.splitlines() if line.lstrip().startswith('tavily'))
-        self.assertIn('missing', line)
-        self.assertIn('TAVILY_API_KEY', line)
-        self.assertIn('web_search.tavily_url', line)
-        self.assertNotIn('Web search was not checked', printed)
-
-    def test_a_key_exported_where_the_wizard_runs_is_the_one_the_check_sees(self):
-        # `masc setup` starts the server from this environment, so a key here
-        # is the key the server will have. The address is in runtime.toml, as
-        # `masc init` writes it, so the key is all that differs.
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            tools, base = self.workspace(root, extra='[web_search]\ntavily_url = "https://tavily.fixture.invalid"\n')
-            printed = self.run_web_search_check(root, base, tools, TAVILY_API_KEY='tvly-fixture')
-        line = next(line for line in printed.splitlines() if line.lstrip().startswith('tavily'))
-        self.assertIn('ready', line)
-        self.assertNotIn('tvly-fixture', printed, 'a key is never printed')
-
-    def test_a_workspace_without_a_runtime_toml_is_said_and_the_journey_goes_on(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            tools, base = self.workspace(root)
-            (base / '.masc/config/runtime.toml').unlink()
-            # The command's own refusal goes to its standard error, which is
-            # this process's descriptor 2 and not the redirected sys.stderr.
-            saved = os.dup(2)
-            try:
-                with open(root / 'command-stderr.txt', 'w') as sink:
-                    os.dup2(sink.fileno(), 2)
-                    try:
-                        printed = self.run_web_search_check(root, base, tools)
-                    finally:
-                        os.dup2(saved, 2)
-            finally:
-                os.close(saved)
-            printed += (root / 'command-stderr.txt').read_text()
-        self.assertIn('No masc workspace', printed)
-        self.assertIn('Web search was not checked. Run masc web-search-setup --base-path', printed)
-
-    def test_the_github_hand_over_reaches_the_keeper_lookup_with_the_token_on_standard_input(self):
-        # No imp exists in this scratch workspace, so the command ends at
-        # "not found". It gets there only after its options parsed and the
-        # token came in on standard input: an unknown option stops it at
-        # parsing, and an empty standard input stops it at "token must not be
-        # empty". A real success needs a running server to create the keeper.
-        token = 'gho_fixturefixturefixturefixture9999'
-        status = gh_status(gh_account('octo'))
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            tools = root / 'tools'
-            tools.mkdir()
-            (tools / 'gh').write_text(
-                "#!/bin/sh\ncase \"$*\" in\n"
-                "  'auth status --active --hostname github.com --json hosts') echo '" + status + "';;\n"
-                "  'auth token --hostname github.com --user octo') echo '" + token + "';;\n"
-                "  *) echo \"unexpected: $*\" >&2; exit 2;;\nesac\n")
-            (tools / 'gh').chmod(0o755)
-            (root / 'home').mkdir()
-            base = root / 'workspace'
-            base.mkdir()
-            record, output = root / 'stderr.txt', root / 'stdout.txt'
-            saved, saved_output, saved_input = os.dup(2), os.dup(1), os.dup(0)
-            sink = os.open(str(record), os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
-            sink_output = os.open(str(output), os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
-            nothing = os.open(os.devnull, os.O_RDONLY)
-            try:
-                # The command's own stderr is descriptor 2, which the wizard's
-                # redirect of the Python object does not reach. Its standard
-                # input is empty unless the wizard supplies the token: a missing
-                # token fails this test at once instead of waiting on a terminal.
-                # Standard output is kept too, to see that the token is not on it.
-                os.dup2(sink, 2)
-                os.dup2(sink_output, 1)
-                os.dup2(nothing, 0)
-                with patch.dict(os.environ, isolated_environment(root, tools), clear=True):
-                    login = SETUP.host_github_login()
-                    for offered in (login, None):
-                        choices = [[0]] if offered is None else [[1], [1]]
-                        with patch.object(SETUP, 'pick', side_effect=choices), \
-                                patch.object(SETUP, 'host_github_login', return_value=offered):
-                            SETUP.finish_imp_tools(BINARY, str(base), (SETUP.github_row(str(base)),))
-            finally:
-                # Python buffers what it prints: without this a token printed by
-                # the wizard itself would reach the real descriptor after the
-                # capture was already read.
-                sys.stdout.flush()
-                sys.stderr.flush()
-                os.dup2(saved, 2)
-                os.dup2(saved_output, 1)
-                os.dup2(saved_input, 0)
-                for descriptor in (saved, saved_output, saved_input, sink, sink_output, nothing):
-                    os.close(descriptor)
-            printed, printed_output = record.read_text(), output.read_text()
-        self.assertEqual((login.login, login.source), ('octo', 'keyring'))
-        self.assertEqual(printed.count('keeper "imp" not found'), 2, printed)
-        self.assertEqual(printed.count("imp's GitHub login was not saved"), 2, printed)
-        self.assertNotIn('token must not be empty', printed)
-        self.assertNotIn('unknown option', printed)
-        self.assertNotIn(token, printed + printed_output)
-
-
-@unittest.skipUnless(BINARY, 'requires the CI-built native executable')
-class SearchChoicesAgainstTheBinary(unittest.TestCase):
-    """The wizard's two search choices, as the real binary answers them.
-
-    Docker is a script on PATH that answers `info` and `inspect` as the case
-    says, so the catalog is the binary's own and no container is touched. A
-    case that needs a silent endpoint skips when the saved test address answers.
-    """
-
-    ADDRESS = ('127.0.0.1', 8888)
-
-    def setUp(self):
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
-        self.root = Path(self.directory.name).resolve()
-        self.tools = self.root / 'tools'
-        self.tools.mkdir()
-        self.base = self.root / 'workspace'
-        (self.base / '.masc/config').mkdir(parents=True)
-        (self.base / '.masc/config/runtime.toml').write_text(ImpToolsAgainstTheBinary.RUNTIME)
-        (self.root / 'home').mkdir()
-        self.record = self.root / 'docker-calls.txt'
-
-    def docker(self, info_ok=True, inspect=None, others_ok=True, binding=None):
-        """`inspect` is Docker's lifecycle state, or None for no such container."""
-        lines = ['#!/bin/sh', 'echo "$@" >> ' + shlex.quote(str(self.record)), 'case "$1" in',
-                 '  info) exit ' + ('0' if info_ok else '1') + ' ;;']
-        if inspect is None:
-            lines.append('  inspect) exit 1 ;;')
-        else:
-            host, port = self.ADDRESS if binding is None else binding
-            mapping = [dict(HostIp=host, HostPort=str(port))]
-            container = dict(id='a' * 64, status=inspect, configured=mapping,
-                             published=mapping if inspect == 'running' else None)
-            lines.append("  inspect) printf '%s\\n' " + shlex.quote(json.dumps(container)) + '; exit 0 ;;')
-        lines.append("  *) " + ("exit 0" if others_ok else "echo 'docker: refused' >&2; exit 1") + " ;;")
-        lines.append('esac')
-        script = self.tools / 'docker'
-        script.write_text('\n'.join(lines) + '\n')
-        script.chmod(0o755)
-
-    def environment(self, **extra):
-        return patch.dict(os.environ, dict(isolated_environment(self.root, self.tools), **extra), clear=True)
-
-    def something_answers_at_the_probe_address(self):
-        """A listener that is not SearXNG does not change these cases: the
-        binary reads only a JSON object with `results` as an answer."""
-        import urllib.request
-        url = 'http://%s:%d/search?q=masc&format=json' % self.ADDRESS
-        try:
-            with urllib.request.urlopen(url, timeout=3) as answer:
-                return answer.status == 200 and 'results' in json.loads(answer.read().decode('utf-8', 'replace'))
-        except (OSError, ValueError):
-            return False
-
-    def plan(self):
-        with self.environment():
-            return SETUP.searxng_plan(BINARY, str(self.base))
-
-    def save_address(self):
-        """The address a start publishes on and the look asks, as the wizard saves it."""
-        with (self.base / '.masc/config/runtime.toml').open('a') as runtime:
-            runtime.write('[web_search]\nsearxng_url = "' + SETUP.SEARXNG_PROPOSED_URL + '"\n')
-
-    def test_without_an_address_the_plan_has_no_action_and_asks_no_address(self):
-        self.docker()
-        readiness, action_id = self.plan()
-        self.assertEqual((readiness.url, readiness.endpoint, action_id), (None, None, None))
-        # Docker is still asked: the row is planned from the container.
-        self.assertEqual((readiness.docker, readiness.container), (True, 'absent'))
-
-    def test_the_plan_names_the_action_that_fits_each_container_state(self):
-        self.save_address()
-        for inspect, container, action in ((None, 'absent', 'searxng_docker_run'),
-                                           ('exited', 'stopped', 'searxng_docker_start_existing')):
-            with self.subTest(container=container):
-                self.docker(inspect=inspect)
-                readiness, action_id = self.plan()
-                self.assertTrue(readiness.docker)
-                self.assertEqual(readiness.container, container)
-                self.assertEqual(action_id, action)
-                self.assertEqual(readiness.url, 'http://127.0.0.1:8888')
-
-    def test_a_running_container_has_no_action_to_start(self):
-        self.save_address()
-        self.docker(inspect='running')
-        readiness, action_id = self.plan()
-        self.assertEqual((readiness.docker, readiness.container, action_id), (True, 'running', None))
-
-    def test_execute_rechecks_the_binding_from_the_current_container(self):
-        self.save_address()
-        self.docker(inspect='exited')
-        _, action_id = self.plan()
-        self.assertEqual(action_id, 'searxng_docker_start_existing')
-        self.docker(inspect='exited', binding=('127.0.0.2', 18888))
-        self.record.write_text('')
-        with self.environment():
-            result = subprocess.run(
-                [str(BINARY), 'prerequisite-actions', 'searxng', '--base-path', str(self.base),
-                 '--execute', action_id], capture_output=True, text=True, timeout=10)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('127.0.0.2:18888', result.stderr)
-        self.assertIn('http://127.0.0.1:8888', result.stderr)
-        self.assertEqual([line.split()[0] for line in self.record.read_text().splitlines()],
-                         ['info', 'inspect'])
-
-    def test_docker_that_does_not_answer_is_not_ready(self):
-        self.docker(info_ok=False)
-        readiness, _ = self.plan()
-        self.assertFalse(readiness.docker)
-
-    def test_the_searxng_row_is_offered_without_probing_docker(self):
-        self.docker()
-        with self.environment(**{SETUP.ZAI_KEY_VARIABLE: 'zai-fixture-key'}), contextlib.redirect_stderr(io.StringIO()):
-            rows = {row.key: row for row in SETUP.imp_tool_rows(str(self.base))}
-        self.assertEqual(list(rows), ['ego', 'github', 'web-search', 'zai', 'searxng'])
-        self.assertEqual(shlex.split(rows['searxng'].command),
-                         ['masc', 'web-search-setup', '--searxng-url', '<url>', '--base-path', str(self.base)])
-        self.assertFalse(rows['zai'].checked or rows['searxng'].checked)
-        self.assertFalse(self.record.exists())
-
-    def test_both_choices_are_written_by_options_the_binary_accepts(self):
-        with open(self.root / 'stderr.txt', 'w') as sink, self.environment(), contextlib.redirect_stderr(sink):
-            SETUP.choose_zai(BINARY, str(self.base))
-            self.assertTrue(SETUP.run_web_search_setup(BINARY, str(self.base),
-                                                       ['--searxng-url', 'http://127.0.0.1:8888']))
-        written = (self.base / '.masc/config/runtime.toml').read_text().splitlines()
-        self.assertIn('provider = "zai"', written)
-        self.assertIn('searxng_url = "http://127.0.0.1:8888"', written)
-        self.assertNotIn('was not chosen', (self.root / 'stderr.txt').read_text())
-
-    def test_a_conditional_save_keeps_the_explicit_address_written_after_the_plan(self):
-        self.docker()
-        readiness, _ = self.plan()
-        self.assertIsNone(readiness.url)
-        with self.environment():
-            self.assertTrue(SETUP.run_web_search_setup(BINARY, str(self.base), ['--searxng-url', SAVED_URL]))
-            path = self.base / '.masc/config/runtime.toml'
-            before = path.read_bytes()
-            self.assertEqual(SETUP.initialize_searxng_url(BINARY, str(self.base)), ('already_configured', SAVED_URL))
-            self.assertEqual(path.read_bytes(), before)
-
-    def test_a_start_that_docker_refuses_is_said_and_the_saved_address_is_named(self):
-        if self.something_answers_at_the_probe_address():
-            self.skipTest('something answers on ' + str(self.ADDRESS[1]))
-        self.docker(others_ok=False)
-        with open(self.root / 'stderr.txt', 'w') as sink, self.environment(), contextlib.redirect_stderr(sink):
-            SETUP.start_searxng(BINARY, str(self.base))
-        printed = (self.root / 'stderr.txt').read_text()
-        self.assertIn('SearXNG did not come up', printed)
-        # The address was saved before the start, and the binary started there.
-        self.assertIn('searxng_url = "http://127.0.0.1:8888"',
-                      (self.base / '.masc/config/runtime.toml').read_text().splitlines())
-        self.assertIn('--unset searxng-url', printed)
-        # The pull was tried, so the receipt that came back is one the wizard read.
-        self.assertIn('pull', self.record.read_text())
-        self.assertNotIn('could not return a readable result', printed)
+    def test_a_terminal_that_unmarks_every_row_gets_the_row_under_the_cursor(self):
+        self.assertEqual(self.terminal([self.SPACE, self.SPACE, self.DOWN, self.ENTER]), '[1]')
 
 
 class InvalidWorkspaceDiagnostic(StepByStep):
@@ -3371,8 +1671,7 @@ class FailedSaveReporting(StepByStep):
     def test_usage_limited_save_goes_on_to_the_sandbox_step(self):
         # The model was saved; only its check was declined for the account's
         # usage. That is not the operator finishing later.
-        with patch.object(SETUP, 'select_local_voice'), \
-                patch.object(SETUP, 'sandbox_journey', return_value=0) as sandbox:
+        with patch.object(SETUP, 'sandbox_journey', return_value=0) as sandbox:
             code, errors = self.run_journey(
                 dict(configured=True, readiness='usage_limited', base_path='/workspace'))
         self.assertEqual(code, 0)
@@ -3384,12 +1683,11 @@ APPLE_ARGS = ['--sandbox-profile', 'microvm', '--microvm-backend', 'apple_contai
 
 def sandbox_row(backend, state, reason=''):
     return dict(id=backend, state=state, reason=reason,
-                setup_args=APPLE_ARGS if backend == 'apple_container' else ['--sandbox-profile', 'docker'],
-                capabilities=dict(network_modes=['none', 'inherit']))
+                setup_args=APPLE_ARGS if backend == 'apple_container' else ['--sandbox-profile', 'docker'])
 
 
-def sandbox_catalog_of(*rows, configured=None):
-    return dict(schema='masc.sandbox_readiness.v1', candidates=list(rows), configured_selection=configured)
+def sandbox_catalog_of(*rows):
+    return dict(schema='masc.sandbox_readiness.v1', candidates=list(rows))
 
 
 def actions_of(*ids):
@@ -3580,51 +1878,50 @@ for line in sys.stdin:
 
 
 class QuickSetup(unittest.TestCase):
-    """One screen, then straight through: workspace, Claude Code, text only, sandbox.
+    """One screen, then straight through: workspace, Claude Code, sandbox, Patchbay.
 
-    A fresh Mac asked eleven questions before imp answered (2026-09-15). The
-    plan is offered only where it has a model to go to, and every step that
-    cannot decide on its own hands back to the screen that step already has.
+    A fresh Mac asked eleven questions before its first reply (2026-09-15).
+    The plan is offered only where it has a model to go to, and every step
+    that cannot decide on its own hands back to the screen that step already has.
     """
 
     def test_without_claude_code_there_is_no_plan(self):
         with patch.object(SETUP, 'official_client_path', return_value=None) as located, \
                 patch.object(SETUP, 'sandbox_catalog') as catalog:
-            self.assertIsNone(SETUP.quick_plan('masc', '/workspace'))
+            self.assertIsNone(SETUP.quick_plan('masc'))
         located.assert_called_once_with('masc', 'claude_code', 'claude')
         catalog.assert_not_called()
 
     def test_a_lookup_that_cannot_run_offers_no_plan(self):
         with patch.object(SETUP, 'official_client_path', side_effect=SETUP.SetupError('no masc')), \
                 patch.object(SETUP, 'sandbox_catalog') as catalog:
-            self.assertIsNone(SETUP.quick_plan('masc', '/workspace'))
+            self.assertIsNone(SETUP.quick_plan('masc'))
         catalog.assert_not_called()
 
     def test_the_plan_goes_to_apple_container_wherever_the_host_supports_it(self):
         catalog = sandbox_catalog_of(sandbox_row('apple_container', 'missing_prerequisite'))
         with patch.object(SETUP, 'official_client_path', return_value='/bin/claude'), \
                 patch.object(SETUP.subprocess, 'run', return_value=completed(json.dumps(catalog))) as run:
-            plan = SETUP.quick_plan('masc', '/workspace')
+            plan = SETUP.quick_plan('masc')
         run.assert_called_once()
-        self.assertEqual(run.call_args.args[0],
-                         ['masc', 'sandbox-catalog', '--base-path', '/workspace', '--backend', 'apple_container'])
+        self.assertEqual(run.call_args.args[0], ['masc', 'sandbox-catalog', '--backend', 'apple_container'])
         self.assertEqual(plan, dict(model='claude-sonnet-5-5', sandbox='apple_container', sandbox_ready=False))
 
-    def test_elsewhere_the_plan_takes_a_running_docker_or_leaves_the_sandbox_to_step_4(self):
+    def test_elsewhere_the_plan_takes_a_running_docker_or_leaves_the_sandbox_to_step_3(self):
         unsupported = sandbox_row('apple_container', 'unsupported_host')
         for docker, expected in ((sandbox_row('docker', 'service_ready'), 'docker'),
                                  (sandbox_row('docker', 'probe_failed'), None)):
             with patch.object(SETUP, 'official_client_path', return_value='/bin/claude'), \
                     patch.object(SETUP, 'sandbox_catalog', side_effect=[
                         sandbox_catalog_of(unsupported), sandbox_catalog_of(docker)]) as catalog:
-                self.assertEqual(SETUP.quick_plan('masc', '/workspace')['sandbox'], expected)
+                self.assertEqual(SETUP.quick_plan('masc')['sandbox'], expected)
             self.assertEqual([call.kwargs['backend'] for call in catalog.call_args_list],
                              ['apple_container', 'docker'])
 
     def test_an_unreadable_sandbox_catalog_offers_no_plan(self):
         with patch.object(SETUP, 'official_client_path', return_value='/bin/claude'), \
                 patch.object(SETUP, 'sandbox_catalog', side_effect=SETUP.SetupError('unreadable')):
-            self.assertIsNone(SETUP.quick_plan('masc', '/workspace'))
+            self.assertIsNone(SETUP.quick_plan('masc'))
 
     def journey(self, choices, plan):
         with patch.object(SETUP, 'onboarding_status', return_value=observation()), \
@@ -3634,35 +1931,34 @@ class QuickSetup(unittest.TestCase):
                 patch.object(SETUP, 'workspace_port', return_value=8945), \
                 patch.object(SETUP, 'select_setup_server', return_value=8945), \
                 patch.object(SETUP, 'wizard', return_value=dict(readiness='verified')) as models, \
-                patch.object(SETUP, 'select_local_voice') as voice, \
                 patch.object(SETUP, 'sandbox_journey', return_value=0) as sandbox, \
                 patch.object(SETUP.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)), \
                 contextlib.redirect_stderr(io.StringIO()) as errors:
             code = SETUP.journey('/bin/masc', None, 8945, 10)
-        return code, picker, models, voice, sandbox, errors.getvalue()
+        return code, picker, models, sandbox, errors.getvalue()
 
-    def test_quick_setup_is_one_question_before_imp(self):
+    def test_quick_setup_is_one_question_before_the_patchbay(self):
         plan = dict(model='claude-sonnet-5', sandbox='apple_container', sandbox_ready=False)
-        code, picker, models, voice, sandbox, errors = self.journey([[0]], plan)
+        code, picker, models, sandbox, errors = self.journey([[0]], plan)
         self.assertEqual(code, 0)
         self.assertEqual([call.args[0] for call in picker.call_args_list], ['Quick setup'])
         models.assert_called_once_with('/bin/masc', '/workspace', 10, quick_model='claude-sonnet-5')
-        voice.assert_not_called()
-        sandbox.assert_called_once_with('/bin/masc', '/workspace', 8945, quick_backend='apple_container', quick=True)
+        sandbox.assert_called_once_with('/bin/masc', '/workspace', 8945, timeout=10, quick_backend='apple_container')
         self.assertIn('Claude Code / claude-sonnet-5', errors)
+        self.assertNotIn('Voice', errors)
+        self.assertIn('Patchbay', errors)
 
     def test_choosing_each_step_is_the_journey_as_it_was(self):
         plan = dict(model='claude-sonnet-5', sandbox='apple_container', sandbox_ready=False)
-        code, picker, models, voice, sandbox, _ = self.journey([[1], [0]], plan)
+        code, picker, models, sandbox, _ = self.journey([[1], [0]], plan)
         self.assertEqual(code, 0)
         self.assertEqual([call.args[0] for call in picker.call_args_list], ['Quick setup', '1 \u00b7 Your workspace'])
         models.assert_called_once_with('/bin/masc', '/workspace', 10, quick_model=None)
-        voice.assert_called_once()
-        sandbox.assert_called_once_with('/bin/masc', '/workspace', 8945, quick_backend=None, quick=False)
+        sandbox.assert_called_once_with('/bin/masc', '/workspace', 8945, timeout=10, quick_backend=None)
 
     def test_finishing_later_from_the_plan_writes_nothing(self):
         plan = dict(model='claude-sonnet-5', sandbox=None, sandbox_ready=False)
-        code, picker, models, _, sandbox, _ = self.journey([[2]], plan)
+        code, picker, models, sandbox, _ = self.journey([[2]], plan)
         self.assertEqual(code, 0)
         models.assert_not_called()
         sandbox.assert_not_called()
@@ -3724,7 +2020,7 @@ class QuickSetup(unittest.TestCase):
                 patch.object(SETUP.shutil, 'which', side_effect=which), \
                 patch.object(SETUP, 'execute_prerequisite', return_value=outcome) as execute, \
                 contextlib.redirect_stderr(io.StringIO()):
-            arguments = SETUP.quick_sandbox('/bin/masc', '/workspace', 'apple_container')
+            arguments = SETUP.quick_sandbox('/bin/masc', 'apple_container')
         self.assertTrue(catalog.call_args_list)
         for call in catalog.call_args_list:
             self.assertEqual(call.kwargs, {'backend': 'apple_container'})
@@ -3742,9 +2038,9 @@ class QuickSetup(unittest.TestCase):
             lambda _name: next(installed))
         self.assertEqual(steps, ['apple_container_verified_install', 'apple_container_start',
                                  'apple_container_build_without_rosetta'])
-        self.assertEqual(arguments, APPLE_ARGS + ['--network-mode', 'inherit'])
+        self.assertEqual(arguments, APPLE_ARGS)
 
-    def test_a_failed_step_hands_the_sandbox_back_to_step_4(self):
+    def test_a_failed_step_hands_the_sandbox_back_to_step_3(self):
         arguments, steps = self.quick_sandbox(
             [sandbox_catalog_of(sandbox_row('apple_container', 'missing_prerequisite'))],
             [actions_of('apple_container_verified_install', 'apple_container_start')],
@@ -3752,16 +2048,15 @@ class QuickSetup(unittest.TestCase):
         self.assertIsNone(arguments)
         self.assertEqual(steps, ['apple_container_verified_install'])
 
-    def test_each_action_runs_once_so_a_service_that_never_answers_ends_at_step_4(self):
+    def test_each_action_runs_once_so_a_service_that_never_answers_ends_at_step_3(self):
         stuck = sandbox_catalog_of(sandbox_row('apple_container', 'probe_failed'))
         offered = actions_of('apple_container_verified_install', 'apple_container_start')
         arguments, steps = self.quick_sandbox([stuck] * 3, [offered] * 3, lambda _name: '/usr/local/bin/container')
         self.assertIsNone(arguments)
         self.assertEqual(steps, ['apple_container_start', 'apple_container_verified_install'])
 
-    def test_a_configured_apple_container_keeps_its_network_policy(self):
-        ready = sandbox_catalog_of(sandbox_row('apple_container', 'service_ready'),
-                                   configured=dict(backend='apple_container', network_mode='none'))
+    def test_a_ready_apple_container_is_taken_as_the_catalog_names_it(self):
+        ready = sandbox_catalog_of(sandbox_row('apple_container', 'service_ready'))
         arguments, steps = self.quick_sandbox([ready], [], lambda _name: None)
         self.assertEqual(arguments, APPLE_ARGS)
         self.assertEqual(steps, [])
@@ -3770,7 +2065,7 @@ class QuickSetup(unittest.TestCase):
         with patch.object(SETUP, 'quick_sandbox', return_value=None), \
                 patch.object(SETUP, 'select_sandbox', return_value=None) as screen, \
                 contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(SETUP.sandbox_journey('/bin/masc', '/workspace', 8945, quick_backend='apple_container'), 0)
+            self.assertEqual(SETUP.sandbox_journey('/bin/masc', '/workspace', 8945, timeout=10, quick_backend='apple_container'), 0)
         screen.assert_called_once_with('/bin/masc', '/workspace', port=8945)
 
 

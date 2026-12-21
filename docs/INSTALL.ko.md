@@ -60,8 +60,8 @@ Apple Silicon Mac에서 릴리스를 받아 첫 Keeper 대화를 확인하는 �
 | N+1 | 릴리스 태그와 `SHA256SUMS`를 읽고 번들 런타임 압축 파일의 해시를 검증합니다. 이후 설치에는 번들 Python을 씁니다. | 체크섬 누락·불일치, 압축 해제 실패, Python 기동 실패. Homebrew, Xcode 명령줄 도구, 시스템 Python, opam, OCaml, Node.js는 필요하지 않습니다. |
 | N+2 | 서버·TUI·보조 실행 파일·대시보드를 검증해 배치합니다. 작업 공간을 사전점검하고 기본 설정과 수동 시작 Keeper `imp`를 준비합니다. `masc --version`을 확인한 뒤 설치를 확정합니다. | 필수 배포 파일 누락, 기존 상태를 읽을 수 없음, 설정 쓰기 또는 실행 파일 검사 실패. |
 | N+3 | `masc setup`에서 모델을 고르고 응답과 도구 호출을 확인합니다. 지원하는 CLI 로그인, API 사용 권한, 접속 가능한 로컬 모델 서버 중 하나가 필요합니다. | 인증, 사용량 한도, 서버 연결이나 도구 호출 실패. 설정을 보류해도 설치한 파일은 남습니다. |
-| N+4 | 샌드박스 서비스를 확인하고 이미지를 준비합니다. 작업 공간 서버를 시작하거나 연결한 뒤 로컬 운영자 인증을 준비하고, 모델 설정을 적용하고, `imp`를 시작한 뒤 TUI를 엽니다. | Docker 엔진 미기동, Apple Container 준비 조건 미충족, 이미지 빌드 실패, 포트 충돌. |
-| N+5 | Keeper 채팅에서 첫 답변과 `pwd`·`ls` 결과를 보고, 생성한 Board 글과 Task를 작업 공간 화면에서 찾아봅니다. | 도구 호출이 거부되거나 승인을 기다리면 요청이 멈출 수 있습니다. 완료 검증, 대체 모델 전환, 재시작 뒤 대화 연속성은 각각 해당 동작으로 확인합니다. |
+| N+4 | 샌드박스 서비스를 확인하고 이미지를 준비합니다. 작업 공간 서버를 시작하거나 연결한 뒤 로컬 운영자 인증을 준비하고, 모델 설정을 적용합니다. 서버를 띄워 둔 채 대시보드를 패치베이로 엽니다. | Docker 엔진 미기동, Apple Container 준비 조건 미충족, 이미지 빌드 실패, 포트 충돌. |
+| N+5 | 패치베이에서 첫 Keeper를 만듭니다. 그 Keeper 채팅에서 첫 답변과 `pwd`·`ls` 결과를 보고, 생성한 Board 글과 Task를 작업 공간 화면에서 찾아봅니다. | 도구 호출이 거부되거나 승인을 기다리면 요청이 멈출 수 있습니다. 완료 검증, 대체 모델 전환, 재시작 뒤 대화 연속성은 각각 해당 동작으로 확인합니다. |
 
 ## 플랫폼과 준비물
 
@@ -117,7 +117,7 @@ MASC 호스트에 Poppler의 `pdftotext`와 `pdftoppm`이 있으면 Task·Goal �
 PDF 텍스트와 렌더링된 페이지를 읽을 수 있습니다. Poppler는 호스트 의존성이며
 portable 릴리스 파일에는 포함되지 않습니다.
 
-`masc setup`의 **Prepare imp’s workspace** 화면에서 **PDF document inspection**을
+`masc setup`의 **3 · Prepare a sandbox** 화면에서 **PDF document inspection**을
 선택하세요. 두 명령의 실행 가능 여부를 표시하고, 사용자가 선택하면 설치합니다.
 macOS에서는 기존 Homebrew의
 [`brew install poppler`](https://formulae.brew.sh/formula/poppler)를 사용하고,
@@ -198,7 +198,7 @@ workspace를 제안합니다. 명시한 `--base-path`는 질문 없이 사용하
 체크섬이 없거나 불일치하면 설치를 중단합니다.
 
 `--no-wizard`는 모델 선택을 건너뜁니다. 자동화에서는 `--provider <id>`로
-기존 공급자를 선택합니다. 대화형 마법사는 여러 연결과 모델을 함께 고른 뒤 imp의
+기존 공급자를 선택합니다. 대화형 마법사는 여러 연결과 모델을 함께 고른 뒤 작업 공간의
 기본 연결과 대체 순서를 선택합니다. API 키 값은 저장하지 않고 환경변수 이름만 사용합니다.
 
 ## 첫 설치 마법사
@@ -227,7 +227,7 @@ bash /tmp/masc-install.sh --version "$TAG" \
   --base-path "$HOME/masc-workspace" --wizard
 ```
 
-`masc setup`은 imp의 샌드박스를 준비하기 전에 선택한 모델을 확인합니다.
+`masc setup`은 샌드박스를 준비하기 전에 선택한 모델을 확인합니다.
 `--provider`로 공급자를 지정한 설치는 그 공급자의 연결만 확인합니다.
 `--dry-run`은 선택을 미리 보여 주고, 비대화형 설치에서는
 `MASC_INSTALL_NO_PING=1`로 연결 확인을 생략할 수 있습니다.
@@ -309,10 +309,9 @@ Enter로 선택하거나 다른 위치를 고르세요. 디렉터리는 선택�
 샌드박스 화면은 서비스 상태, 누락된 준비물, 고급 선택지를 보여줍니다. 준비되지
 않은 서비스를 고르면 이 컴퓨터에서 쓸 수 있는 설치·시작 동작을 띄웁니다. 같은
 목록은 `masc prerequisite-actions <서비스>`로도 볼 수 있습니다. 서비스가
-실행 중이어도 이미지 준비와 imp 부팅은 별개입니다. 새 백엔드를 고를 때 빠른
-경로는 게스트 명령에 인터넷 접근을 허용합니다. 현재 설정된 백엔드를 선택하면
-그 네트워크 정책을 유지하고, 고급 설정에서 명시적으로 바꿀 수 있습니다. 게스트
-네트워킹을 끄면 샌드박스 명령에 영향이 있습니다. MASC 모델 연결과 WebFetch는
+실행 중이어도 이미지는 따로 준비해야 합니다. setup은 네트워크 정책을 고르지
+않습니다. 정책은 각 Keeper 파일에 있고, 적지 않으면 그 실행 환경의 기본값을
+씁니다. 게스트 네트워킹을 끄면 샌드박스 명령에 영향이 있습니다. MASC 모델 연결과 WebFetch는
 서버 쪽의 별도 네트워크 제어를 사용합니다.
 
 Apple Container는 이미지를 따로 띄운 VM 안에서 빌드합니다. 이 VM은 설정에
@@ -336,18 +335,22 @@ masc sandbox-catalog --backend apple_container  # Apple Container만 확인
 masc runtime-client-path --client claude-code   # 공식 클라이언트를 어디서 실행할지 JSON으로 확인
 ```
 
-준비 단계는 선택한 백엔드를 사용하고, 선택을 저장하기 전에 검증한 뒤 이 작업
-공간의 서버를 시작하거나 연결합니다. 로컬 운영자 자격증명을 만들고 `imp`를
-시작합니다. 이후 `masc`만 실행하면(`imp`나 다른 Keeper에 저장된 대화 기록이 있을 때)
-모델 선택을 반복하지 않고 바로 저장된 대화를 엽니다. UI는 현재 서버·실행 상태를
+준비 단계는 작업 공간의 기본 모델을 확인하고, 고른 샌드박스를 이 컴퓨터에서 쓸 수
+있는지 본 뒤 `base` 이미지를 만듭니다. 그다음 이 작업 공간의 서버를 시작하거나
+연결합니다. 로컬 운영자 자격증명을 만들고, 서버를 띄워 둔 채 대시보드를 패치베이로
+엽니다. 첫 Keeper는 패치베이에서 만듭니다. 이후 `masc`만 실행하면(Keeper에 저장된
+대화 기록이 있을 때) 모델 선택을 반복하지 않고 바로 저장된 대화를 엽니다. UI는 현재 서버·실행 상태를
 별도로 관찰합니다. 기록이 남아 있다고 해서 현재 계정이나 샌드박스를 쓸 수 있다는 뜻은 아닙니다.
 
 자동화에서는 작업 공간과 선택을 명시적으로 지정합니다. 예를 들어:
 
 ```bash
-masc setup --base-path "$HOME/masc-workspace" --no-tui \
-  --sandbox-profile docker --network-mode inherit
+masc setup --base-path "$HOME/masc-workspace" --no-browser \
+  --sandbox-profile docker
 ```
+
+`--no-browser`를 주면 패치베이를 열지 않고 여는 명령을 출력합니다.
+모델 확인이 실패하면 3으로, 그 밖의 실패는 1로 끝납니다.
 
 setup 여정을 나가도 준비된 서버는 계속 실행됩니다. 다른 작업 공간이 포트를 쓰고
 있으면 `--port 8936`처럼 빈 포트를 지정하세요. 모델 선택은 현재 마법사 세션 안에서
@@ -380,13 +383,10 @@ Task 완료는 별도 절차입니다. Web fetch는 검색 API 키가 필요 없
 
 ### 목소리로 `imp`와 대화하기 (macOS)
 
-setup 여정은 모델 연결과 샌드박스 사이에서 **3 · Give imp a voice (optional)** 를 묻습니다.
-**Skip voice setup**을 선택하면 바로 샌드박스 단계로 넘어갑니다.
-**Choose a local voice**를 선택하면 시스템 음성 목록이 열립니다. 말하기는 모든 Mac에 있는
-`say`를 사용합니다. 듣기는 별도 선택이며 `whisper-cli`, 1.6GB 모델 파일, 마이크 녹음용
-`sox`가 필요합니다. setup에서 셋 다 설치를 안내합니다.
+setup은 목소리를 묻지 않습니다. 말하기는 모든 Mac에 있는 `say`를 사용합니다.
+듣기는 별도 선택이며 `whisper-cli`, 1.6GB 모델 파일, 마이크 녹음용 `sox`가 필요합니다.
 
-여정 밖에서는 `say`가 보여 주는 목록에서 목소리를 고르세요. 목록에 없는 이름은
+`say`가 보여 주는 목록에서 목소리를 고르세요. 목록에 없는 이름은
 거부되고 아무것도 쓰지 않습니다.
 
 ```bash
@@ -419,71 +419,60 @@ imp는 글로 답합니다. 음성 도구를 부를 때만 말하고, 그 클립
 
 MCP 서버만 필요하면 `masc start --base-path "$HOME/masc-workspace"`를 사용하고 [클라이언트 설정](../README.md#mcp-client-setup)을 따르세요.
 
-### `imp`에게 브라우저와 GitHub 로그인 주기
+### Keeper에게 브라우저와 GitHub 로그인 주기
 
-setup 여정은 샌드박스 다음에 **5 · Give imp tools (optional)** 를 묻습니다. 체크 목록 하나이고
-GitHub, 웹 검색 줄은 체크된 채로, ego lite 줄,
-z.ai 줄, SearXNG 줄은 해제된 채로 시작합니다. 확정하기 전에는 아무것도 설치하거나 쓰지 않습니다.
-모든 줄의 체크를 해제하면 아무것도 하지 않고 넘어갑니다(번호로 고르는 화면에서는 `0`을 입력하세요).
+setup은 이 도구들을 묻지 않습니다. 도구마다 명령이 따로 있고, 아래에 적었습니다.
+setup을 마친 뒤 Keeper에게 그 도구가 필요할 때 실행하세요.
 
-- **GitHub.** `masc setup`이 `imp`를 만든 후 일회용 코드를 승인하거나
-  **Use a login from gh**를 선택합니다. 후자를 고르면 현재 로그인한 계정,
-  토큰의 권한과 저장 위치를 보여 주고 공유 동의를 받습니다. `imp`는 그 계정으로
-  push하고 PR을 엽니다. 이 컴퓨터에서 복사한 토큰을 폐기하거나 갱신하면 `imp`의 연결이 끊깁니다.
-- **웹 검색.** `masc web-search-setup --base-path <워크스페이스>` 를 실행합니다. 아무것도 쓰지
+- **GitHub.** `masc keeper-github login --keeper <이름>`은 승인할 일회용 코드를 보여 줍니다.
+  `masc keeper-github set-token --keeper <이름>`은 표준 입력으로 토큰을 받습니다.
+  `gh auth token`의 출력을 넘겨도 됩니다. Keeper는 그 계정으로 push하고 PR을 엽니다.
+  이 컴퓨터에서 복사한 토큰을 폐기하거나 갱신하면 Keeper의 연결이 끊깁니다.
+- **웹 검색.** `masc web-search-setup --base-path <워크스페이스>` 는 아무것도 쓰지
   않고 공급자별 상태, 지금 호출이 쓸 검색 순서, 키가 없는 공급자에 export 해야 하는 변수를 보여
   줍니다. 키를 만들거나 저장하지는 않습니다. 서버는 자기 환경에서 키를 읽습니다. `masc setup` 이
   시작하는 서버는 이 터미널의 환경을 받고, 이미 실행 중인 서버는 가진 환경을 그대로 씁니다. 서버를 시작하는 곳에 키를
   export 한 뒤에 다시 실행하세요. `masc web-search-setup --searxng-url <주소>` 는 다른 실행입니다.
-  `runtime.toml` 의 `[web_search]` 에 씁니다. 바로 아래 두 줄에서 이 설정을 직접 고를 수 있습니다.
-- **z.ai 웹 검색(체크 안 됨).** 설치를 실행하는 곳에 `ZAI_API_KEY` 가 있을 때만 나옵니다. GLM
-  모델도 같은 변수를 읽습니다. 확정하면 `masc web-search-setup --provider zai` 가
-  `web_search.provider = "zai"` 를 씁니다. 거기에 다른 공급자가 적혀 있었다면 바뀝니다. 그러면 z.ai 를
+  `runtime.toml` 의 `[web_search]` 에 씁니다. 바로 아래 두 항목이 이런 쓰기입니다.
+- **z.ai 웹 검색.** 서버는 자기 환경에서 `ZAI_API_KEY` 를 읽고, GLM 모델도 같은 변수를 읽습니다.
+  `masc web-search-setup --provider zai` 는 `web_search.provider = "zai"` 를 씁니다. 거기에 다른 공급자가 적혀 있었다면 바뀝니다. 그러면 z.ai 를
   먼저 시도하고 나머지 공급자는 평소 순서로 시도합니다. `web_search.provider_order` 가 있으면 그
   순서가 우선이라 이 선택은 아무것도 바꾸지 않습니다. 검색할 때마다 그 GLM Coding Plan 의 검색
   한도가 줄어듭니다. 키는 저장하지 않고 서버가 자기 환경에서 읽습니다.
-- **SearXNG(체크 안 됨).** **Use an HTTP(S) URL**을 고르고 JSON 검색이 가능한
-  SearXNG 기본 주소를 저장합니다. 주소를 비운 채 Enter를 누르면 저장된 주소를
-  확인합니다. 설치 마법사는 HTTP 검색 응답을 확인합니다. API 키는 필요 없습니다.
-
-  이 컴퓨터에 새로 띄우려면 **Start a local Docker instance**를 고릅니다.
-  워크스페이스에 주소가 있으면 그 주소를 쓰고, 비어 있으면
-  `http://127.0.0.1:8888`을 제안합니다.
-  [로컬 Docker 작업](ENV-CONTRACT.md#4-websearch-provider-selection-boot_static-seed-request-time-read)을
-  확인하고, 시작한 뒤 JSON 검색이 응답하는지 확인합니다.
+- **SearXNG.** `masc web-search-setup --searxng-url <주소>` 는 JSON 검색이 가능한
+  SearXNG 기본 주소를 저장하고, `--check-searxng` 는 저장된 주소에 HTTP 검색을 보내 확인합니다.
+  API 키는 필요 없습니다. 이 컴퓨터의 Docker에 새로 띄우려면 명령 목록 아래 문단과
+  [로컬 Docker 작업](ENV-CONTRACT.md#4-websearch-provider-selection-boot_static-seed-request-time-read)을 보세요.
 
   주소를 저장하면 SearXNG 는 키가 필요한 공급자보다 먼저 시도하고, `web_search.provider` 로 이름
   붙인 공급자 뒤에 둡니다. `web_search.provider_order` 가 있으면 둘 다 그 순서가 우선입니다.
 
-- **ego lite(체크 안 됨).** 고르면 `masc browser-lane-setup --mode ego`를
-  실행합니다. `[browser.live.ego]`에 저장된 브라우저를 사용하고, 새로 연결할 때는
-  `ego-browser`를 찾습니다. 연결이 실패하면 **Install or update ego lite**를 선택할 수 있습니다.
-  setup 은 브라우저 경로만 쓰고 Space 는 쓰지 않습니다. browser Add-on 이 붙을 Space 는
+- **ego lite.** `masc browser-lane-setup --mode ego` 는 `[browser.live.ego]`에 저장된 브라우저를
+  사용하고, 새로 연결할 때는 `ego-browser`를 찾습니다.
+  브라우저 경로만 쓰고 Space 는 쓰지 않습니다. browser Add-on 이 붙을 Space 는
   `runtime.toml` 에 `[browser.live.ego.space]` 표로 직접 적습니다. 만들거나 이어 열 Space 는
   `name` 과 `profile`(그 Space 가 속한 Profile), 이미 있는 agent Space 는 `agent_space_id`,
   직접 만든 Space 를 Keeper 가 요청할 때 claim 하려면 `operator_space_id` 입니다.
-  적지 않으면 Add-on 이 뜨지 않습니다. `imp` 는
+  적지 않으면 Add-on 이 뜨지 않습니다. Keeper 는
   그 공간의 탭만 보고, 그 안에서 자기가 연 페이지에만 클릭하고 입력합니다. 그 페이지들은 ego lite
-  프로필의 쿠키를 같이 써서, `imp` 가 로그인된 사이트에서 사용자 이름으로 읽고 움직입니다.
-  서버는 시작할 때 이 표를 읽어서, 이미 떠 있는 서버는 다시 시작해야 하고 여정이
+  프로필의 쿠키를 같이 써서, Keeper 가 로그인된 사이트에서 사용자 이름으로 읽고 움직입니다.
+  서버는 시작할 때 이 표를 읽어서, 이미 떠 있는 서버는 다시 시작해야 하고 명령이
   그렇게 알려 줍니다.
 
-빠른 설치는 나중에 사용할 도구와 실행 명령을 보여 줍니다.
-
 ```bash
-# ego lite 줄: ego lite 안의 작업 공간
+# ego lite: ego lite 안의 작업 공간
 masc browser-lane-setup --mode ego --base-path "$HOME/masc-workspace"
-# 웹 검색 줄: 어느 공급자에 키가 있는지(아무것도 쓰지 않음)
+# 웹 검색: 어느 공급자에 키가 있는지(아무것도 쓰지 않음)
 masc web-search-setup --base-path "$HOME/masc-workspace"
-# z.ai 줄: 웹 검색에서 z.ai 를 먼저 시도(서버 환경의 ZAI_API_KEY 를 읽음)
+# z.ai: 웹 검색에서 z.ai 를 먼저 시도(서버 환경의 ZAI_API_KEY 를 읽음)
 masc web-search-setup --provider zai --base-path "$HOME/masc-workspace"
 # 기존 SearXNG 주소를 저장하고 연결을 확인합니다.
 masc web-search-setup --searxng-url https://search.example.com --base-path "$HOME/masc-workspace"
 masc web-search-setup --check-searxng --base-path "$HOME/masc-workspace"
-# GitHub 줄: 고른 gh 로그인을 imp에 공유(토큰은 표준 입력)
-gh auth token | masc keeper-github set-token --keeper imp --base-path "$HOME/masc-workspace"
-# GitHub 줄: 직접 승인하는 일회용 코드
-masc keeper-github login --keeper imp --base-path "$HOME/masc-workspace"
+# GitHub: gh 로그인을 Keeper에 공유(토큰은 표준 입력)
+gh auth token | masc keeper-github set-token --keeper <이름> --base-path "$HOME/masc-workspace"
+# GitHub: 직접 승인하는 일회용 코드
+masc keeper-github login --keeper <이름> --base-path "$HOME/masc-workspace"
 ```
 
 MASC HTTP 포트를 따로 골랐다면 `web-search-setup`에 해당 포트를 `--port`로

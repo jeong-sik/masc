@@ -6484,7 +6484,7 @@ let play_events_sse_binding_revocation_and_expiry () =
           (Play_events.multi_account_binding_active ~binding:(Masc.Auth_gate.Session admin_sid))))))
 ;;
 
-let local_operator_setup_resume_imp_directory_authorization () =
+let local_operator_setup_resume_config_directory_authorization () =
   (* The process has one Board store, and [create_state_eio] binds it to the
      first BasePath it opens. A second root in the same process is refused
      (#47388). Each check below opens its own root and deletes it on the way
@@ -6549,10 +6549,10 @@ let local_operator_setup_resume_imp_directory_authorization () =
                 ~meth:"POST"
                 ~path:"/api/v1/runtime/setup/resume"
                 ~headers:(("Content-Type", "application/json") :: changing ~csrf:admin_csrf ())
-                ~body:{|{"expected_imp_directory":"/tmp/nonexistent-imp-dir"}|}
+                ~body:{|{"expected_config_directory":"/tmp/nonexistent-config-dir"}|}
             in
             Alcotest.(check int)
-              ("OAuth Admin cannot confirm imp directory: " ^ reply.body)
+              ("OAuth Admin cannot confirm the configuration directory: " ^ reply.body)
               403
               reply.status;
             Alcotest.(check bool)
@@ -6713,10 +6713,10 @@ let local_operator_setup_resume_imp_directory_authorization () =
                     ~meth:"POST"
                     ~path:"/api/v1/runtime/setup/resume"
                     ~headers:(("Content-Type", "application/json") :: changing ~csrf:local_csrf ())
-                    ~body:{|{"expected_imp_directory":"/tmp/nonexistent-imp-dir"}|}
+                    ~body:{|{"expected_config_directory":"/tmp/nonexistent-config-dir"}|}
                 in
                 Alcotest.(check int)
-                  ("Local_operator session passes auth check and gets 409 on mismatched imp dir: "
+                  ("Local_operator session passes auth check and gets 409 on a mismatched configuration directory: "
                    ^ mismatch.body)
                   409
                   mismatch.status;
@@ -7220,9 +7220,9 @@ let () =
             `Quick
             play_events_sse_binding_revocation_and_expiry
         ; Alcotest.test_case
-            "local-operator setup resume imp directory authorization and MCP PAT issuance"
+            "local-operator setup resume configuration directory authorization and MCP PAT issuance"
             `Quick
-            local_operator_setup_resume_imp_directory_authorization
+            local_operator_setup_resume_config_directory_authorization
         ; Alcotest.test_case
             "hub Keeper events reach only the people who may read that Keeper"
             `Quick

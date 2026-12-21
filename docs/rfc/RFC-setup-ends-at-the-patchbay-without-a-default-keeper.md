@@ -137,7 +137,8 @@ doctor는 도구 호출을 켠 모델의 연결을 `Needs_verification`으로 �
 `setup_validate_runtime`과 doctor는 `keeper_name` 없이 작업 공간 기본 런타임을 확인한다.
 기본 런타임이 lane이면 지금처럼 lane의 첫 후보를 확인한다.
 도구 호출을 끈 모델이면 지금처럼 거절하고, 문구에서 imp를 뺀다.
-확인이 실패하면 지금처럼 1로 끝나고, 마법사가 모델 단계로 돌아간다.
+확인이 실패하면 3으로 끝난다. 그 밖의 실패는 1이다.
+마법사는 3을 받으면 모델 단계로 돌아간다.
 
 ### 2.3 다시 열 때의 판단
 
@@ -222,7 +223,8 @@ doctor의 샌드박스 확인은 imp 파일 대신 이 컴퓨터의 백엔드를
 
 `expected_imp_directory`는 "setup이 쓴 설정 폴더를 서버가 읽는가"를 imp 파일 위치로 확인했다.
 지금 응답은 `imp_directory_confirmed` 하나만 싣는다.
-앞으로는 서버가 읽는 설정 폴더 경로를 응답에 싣고, setup이 자기가 쓴 폴더와 비교한다.
+앞으로는 setup이 자기가 쓴 설정 폴더(`<base>/.masc/config`)를 보내고, 서버가 자기가 읽는 폴더와 비교한다.
+응답은 `config_directory_confirmed`다. 지역 운영자만 물을 수 있는 제한은 그대로 둔다.
 도커 그룹 세션의 되살리기(`bin/masc_cli_docker_session.ml:68`)도 같은 확인을 쓴다.
 
 ### 2.8 기본 Keeper 파일

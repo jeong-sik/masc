@@ -1,6 +1,5 @@
 open Alcotest
 module S = Masc.Sandbox_readiness
-module N = Keeper_types_profile_sandbox
 let linux = S.Linux S.X64
 let mac = S.Macos {major=26}
 let run_fixture responses argv = match List.assoc_opt argv responses with
@@ -39,7 +38,7 @@ let test_service_not_presence () =
   check bool "no guest execution claimed" true (healthy.guest_verification = S.Not_run)
 let test_catalog_selection_boundary () =
   let rows = [probe mac (docker []) S.Docker; probe mac [] S.Apple_container] in
-  let catalog = S.catalog_json ~host:mac ~configured:None rows in
+  let catalog = S.catalog_json ~host:mac rows in
   let selected_id = Yojson.Safe.Util.member "recommended" catalog |> Yojson.Safe.Util.to_string in
   check bool "serialized recommendation resolves to real backend" true
     (S.backend_of_id selected_id = Some S.Docker);
@@ -60,7 +59,7 @@ let test_catalog_probes_only_the_requested_backend () =
     | None -> failf "unrelated readiness command: %s" (String.concat " " argv)
   in
   let open Yojson.Safe.Util in
-  let catalog = S.inspect ~run ~base_path:None ~backend:(Some S.Apple_container) in
+  let catalog = S.inspect ~run ~backend:(Some S.Apple_container) in
   let candidates = catalog |> member "candidates" |> to_list in
   check (list (pair string string)) "only the requested Apple Container is ready"
     ["apple_container", "service_ready"]
@@ -79,17 +78,15 @@ let test_recommendation () =
   let rows = [probe mac (docker []) S.Docker;
     probe mac apple_ready S.Apple_container] in
   check bool "new supported Mac recommends Apple" true
-    (S.recommend ~host:mac ~configured:None rows = Some S.Apple_container);
-  check bool "existing healthy Docker preserved" true
-    (S.recommend ~host:mac ~configured:(Some S.Docker) rows = Some S.Docker);
+    (S.recommend ~host:mac rows = Some S.Apple_container);
   List.iter (fun host ->
     let rows = List.map (probe host (docker [])) S.all in
     check bool "named platform recommends Docker" true
-      (S.recommend ~host ~configured:None rows = Some S.Docker))
+      (S.recommend ~host rows = Some S.Docker))
     [S.Linux S.Arm64; S.Linux S.X64;
      S.Macos {major=25}];
   check bool "no healthy candidate means no recommendation" true
-    (S.recommend ~host:mac ~configured:None [probe mac [] S.Docker] = None);
+    (S.recommend ~host:mac [probe mac [] S.Docker] = None);
   let msb = probe linux [] S.Microsandbox in
   check bool "msb is unsupported even before executable discovery" true
     (match msb.state with S.Unsupported_capability _ -> true | _ -> false)
@@ -99,184 +96,16 @@ let test_kata_prerequisites () =
     ((probe linux [info] S.Nerdctl_kata).state <> S.Service_ready);
   check bool "Kata host check required" true
     ((probe linux [info; ["kata-runtime";"check";"--no-network-checks"],Ok ""] S.Nerdctl_kata).state = S.Service_ready)
-let contents = "# preserve this comment\n[keeper]\nactivation_mode = \"manual\"\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\nnetwork_mode = \"inherit\"\ninstructions = \"Respond to the operator.\"\n"
-let selected = function Ok value -> value | Error e -> fail e
-let test_staging () =
-  let selection = S.selection_of_contents ~path:"imp.toml" ~contents
-    ~profile:(Some Keeper_sandbox_config.Micro_vm)
-    ~microvm_backend:(Some Masc.Keeper_microvm_backend.Apple_container)
-    ~network_mode:None |> selected in
-  check bool "preserve existing network decision" true (selection.network_mode=N.Network_inherit);
-  let staged = S.stage_contents ~path:"imp.toml" ~contents selection |> selected in
-  check bool "comment preserved" true (String.starts_with ~prefix:"# preserve this comment" staged);
-  let reparsed = S.selection_of_contents ~path:"imp.toml" ~contents:staged
-    ~profile:None ~microvm_backend:None ~network_mode:None |> selected in
-  check bool "backend roundtrip" true (reparsed.backend=S.Apple_container);
-  let invalid = S.selection_of_contents ~path:"imp.toml" ~contents
-    ~profile:None ~microvm_backend:None ~network_mode:(Some N.Network_policy) in
-  check bool "unsupported network rejected before write" true (Result.is_error invalid)
-let test_commit_conflict () =
-  Eio_main.run (fun _ ->
-    let path = Filename.temp_file "masc-sandbox-selection-" ".toml" in
-    Fun.protect ~finally:(fun () -> Sys.remove path; if Sys.file_exists (path ^ ".lock") then Sys.remove (path ^ ".lock"))
-      (fun () ->
-        Out_channel.with_open_text path (fun out -> output_string out contents);
-        let edited = contents ^ "# another editor\n" in
-        Out_channel.with_open_text path (fun out -> output_string out edited);
-        let result = S.commit_staged ~path ~original:contents ~staged:(contents ^ "# setup\n") in
-        check bool "concurrent edit refused" true (Result.is_error result);
-        check string "other editor bytes preserved" edited
-          (In_channel.with_open_text path In_channel.input_all)))
-let microvm_without_backend = "[keeper]\nactivation_mode = \"manual\"\nsandbox_profile = \"microvm\"\nsandbox_image = \"base\"\nnetwork_mode = \"inherit\"\ninstructions = \"Respond to the operator.\"\n"
-(* F107. A microvm declaration that names no backend is refused by the
-   selection itself; on origin/main it silently became Apple Container on
-   macOS 26 arm64 while every other host was refused, so the written TOML on a
-   Mac never showed the choice. The wizard reaches Apple Container only through
-   the catalog row's setup_args, which name the backend outright. *)
-let test_no_host_default_backend () =
-  let implicit = S.selection_of_contents ~path:"imp.toml" ~contents:microvm_without_backend
-    ~profile:None ~microvm_backend:None ~network_mode:None in
-  check bool "unnamed microvm backend refused without a host default" true (Result.is_error implicit);
-  let explicit = S.selection_of_contents ~path:"imp.toml" ~contents:microvm_without_backend
-    ~profile:None ~microvm_backend:(Some Masc.Keeper_microvm_backend.Apple_container) ~network_mode:None |> selected in
-  check bool "named backend accepted" true (explicit.backend = S.Apple_container);
-  let staged = S.stage_contents ~path:"imp.toml" ~contents:microvm_without_backend explicit |> selected in
-  let reparsed = S.selection_of_contents ~path:"imp.toml" ~contents:staged
-    ~profile:None ~microvm_backend:None ~network_mode:None |> selected in
-  check bool "staged TOML names the backend on its own" true (reparsed.backend = S.Apple_container);
-  let catalog = S.catalog_json ~host:mac ~configured:None [probe mac apple_ready S.Apple_container] in
+(* The wizard reaches a microVM backend only through the catalog row's
+   setup_args, which name it outright: setup refuses a microvm profile that
+   names none. *)
+let test_catalog_rows_name_the_backend_for_setup () =
+  let catalog = S.catalog_json ~host:mac [probe mac apple_ready S.Apple_container] in
   let row = Yojson.Safe.Util.member "candidates" catalog |> Yojson.Safe.Util.to_list |> List.hd in
   let setup_args = Yojson.Safe.Util.member "setup_args" row |> Yojson.Safe.Util.to_list
     |> List.map Yojson.Safe.Util.to_string in
   check (list string) "recommended row pre-fills the backend for setup"
     ["--sandbox-profile"; "microvm"; "--microvm-backend"; "apple_container"] setup_args
-let rec mkdir_p dir =
-  if not (Sys.file_exists dir) then (mkdir_p (Filename.dirname dir); Sys.mkdir dir 0o700)
-let with_workspace f =
-  let base_path = Filename.temp_file "masc-sandbox-declaration-" "" in
-  Sys.remove base_path; Sys.mkdir base_path 0o700;
-  let path = S.imp_declaration_path ~base_path in
-  let rec remove_tree entry =
-    match (Unix.lstat entry).Unix.st_kind with
-    | Unix.S_DIR ->
-      Array.iter (fun child -> remove_tree (Filename.concat entry child)) (Sys.readdir entry);
-      Sys.rmdir entry
-    | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
-      Sys.remove entry in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) (fun () -> f ~base_path ~path)
-(* The catalog distinguishes an absent imp declaration from an existing but
-   unreadable one and from a declaration that cannot be selected. *)
-let test_declaration_reasons () =
-  with_workspace (fun ~base_path ~path ->
-    let inspect base_path = S.inspect ~run:(run_fixture []) ~base_path ~backend:None in
-    let check_unconfigured label json =
-      check bool (label ^ " has no selection") true
-        (Yojson.Safe.Util.member "configured_selection" json = `Null);
-      check bool (label ^ " has no configuration error") true
-        (Yojson.Safe.Util.member "configuration_error" json = `Null) in
-    check_unconfigured "no workspace" (inspect None);
-    check bool "missing declaration is absent" true (S.declaration ~base_path = Ok None);
-    check_unconfigured "missing parent directories" (inspect (Some base_path));
-    let parent = Filename.dirname path in
-    mkdir_p (Filename.dirname parent);
-    Out_channel.with_open_text parent (fun out -> output_string out "not a directory");
-    check bool "a non-directory parent is unreadable" true
-      (match S.declaration ~base_path with
-       | Error {kind = S.Declaration_unreadable; _} -> true
-       | Error {kind = S.Declaration_invalid; _} | Ok _ -> false);
-    Sys.remove parent;
-    mkdir_p (Filename.dirname path);
-    check_unconfigured "missing file" (inspect (Some base_path));
-    Unix.symlink "missing-target.toml" path;
-    let unreadable = match S.declaration ~base_path with
-      | Ok _ -> fail "dangling declaration was not reported" | Error error -> error in
-    check bool "dangling declaration is unreadable" true (unreadable.kind = S.Declaration_unreadable);
-    check bool "OS message names the file" true
-      (let open String in length unreadable.detail > length path
-        && starts_with ~prefix:path unreadable.detail);
-    (match S.configuration_error_json unreadable with
-     | `Assoc fields ->
-       check bool "kind serialized" true (List.assoc_opt "kind" fields = Some (`String "declaration_unreadable"));
-       check bool "detail serialized" true (List.assoc_opt "detail" fields = Some (`String unreadable.detail))
-     | _ -> fail "configuration_error is not an object");
-    check bool "catalog exposes the unreadable declaration" true
-      (Yojson.Safe.Util.member "configuration_error" (inspect (Some base_path))
-       = S.configuration_error_json unreadable);
-    Sys.remove path;
-    Sys.mkdir path 0o700;
-    check bool "a directory at the declaration path is unreadable" true
-      (match S.declaration ~base_path with
-       | Error {kind = S.Declaration_unreadable; _} -> true
-       | Error {kind = S.Declaration_invalid; _} | Ok _ -> false);
-    Sys.rmdir path;
-    Out_channel.with_open_text path (fun out -> output_string out "[keeper\nbroken");
-    check bool "malformed TOML is invalid" true
-      (match S.declaration ~base_path with
-       | Error {kind = S.Declaration_invalid; _} -> true
-       | Error {kind = S.Declaration_unreadable; _} | Ok _ -> false);
-    Out_channel.with_open_text path (fun out -> output_string out microvm_without_backend);
-    let invalid = match S.declaration ~base_path with
-      | Ok _ -> fail "backend-less microvm declaration produced a selection" | Error error -> error in
-    check bool "parsed but unselectable is invalid" true (invalid.kind = S.Declaration_invalid);
-    let expected = match S.selection_of_contents ~path ~contents:microvm_without_backend
-        ~profile:None ~microvm_backend:None ~network_mode:None with
-      | Error reason -> reason | Ok _ -> fail "fixture unexpectedly selectable" in
-    check string "detail is the selection reason" expected invalid.detail;
-    check bool "catalog exposes the invalid declaration" true
-      (Yojson.Safe.Util.member "configuration_error" (inspect (Some base_path))
-       = S.configuration_error_json invalid);
-    Out_channel.with_open_text path (fun out -> output_string out contents);
-    Unix.chmod path 0o000;
-    Fun.protect ~finally:(fun () -> Unix.chmod path 0o600) (fun () ->
-      match Unix.access path [Unix.R_OK] with
-      | () -> () (* An elevated process may still read mode 000. *)
-      | exception Unix.Unix_error (Unix.EACCES, _, _) ->
-        check bool "permission denial remains unreadable" true
-          (match S.declaration ~base_path with
-           | Error {kind = S.Declaration_unreadable; _} -> true
-           | Error {kind = S.Declaration_invalid; _} | Ok _ -> false));
-    check bool "readable docker declaration selects" true
-      (match S.declaration ~base_path with Ok (Some selection) -> selection.backend = S.Docker | Ok None | Error _ -> false);
-    let catalog = inspect (Some base_path) in
-    check bool "catalog reports the docker selection" true
-      (Yojson.Safe.Util.member "backend" (Yojson.Safe.Util.member "configured_selection" catalog) = `String "docker");
-    check bool "valid selection has no configuration error" true
-      (Yojson.Safe.Util.member "configuration_error" catalog = `Null))
-(* The doctor reports what boots. A microvm declaration that names no backend
-   takes the host's runtime in boot; [declaration] keeps refusing it because
-   setup makes the operator name one. The two agree on every other file. *)
-let test_boot_declaration_follows_the_host_default () =
-  with_workspace (fun ~base_path ~path ->
-    mkdir_p (Filename.dirname path);
-    Out_channel.with_open_text path (fun out -> output_string out microvm_without_backend);
-    check bool "setup's declaration still refuses the unnamed backend" true
-      (match S.declaration ~base_path with Error {kind = S.Declaration_invalid; _} -> true | _ -> false);
-    (match Masc.Keeper_microvm_backend.default_for_host (), S.boot_declaration ~base_path with
-     | Some Masc.Keeper_microvm_backend.Apple_container, Ok (Some selection) ->
-       check bool "boot's runtime is selected" true (selection.backend = S.Apple_container)
-     | None, Error {kind = S.Declaration_invalid; _} -> ()
-     | None, Error {kind = S.Declaration_unreadable; _} -> fail "the fixture file was readable"
-     | Some _, Error _ -> fail "a host with a runtime refused the unnamed backend"
-     | None, Ok _ -> fail "a host with no runtime selected one"
-     | Some _, Ok _ -> fail "boot's host default is neither Apple Container nor none");
-    let named = "[keeper]\nactivation_mode = \"manual\"\nsandbox_profile = \"microvm\"\nmicrovm_backend = \"nerdctl_kata\"\nsandbox_image = \"base\"\nnetwork_mode = \"inherit\"\ninstructions = \"Respond to the operator.\"\n" in
-    Out_channel.with_open_text path (fun out -> output_string out named);
-    check bool "a named backend is not replaced by the host default" true
-      (match S.boot_declaration ~base_path, S.declaration ~base_path with
-       | Ok (Some boot), Ok (Some setup) -> boot.backend = S.Nerdctl_kata && setup.backend = S.Nerdctl_kata
-       | _ -> false);
-    Out_channel.with_open_text path (fun out -> output_string out contents);
-    check bool "a docker declaration is selected the same way" true
-      (match S.boot_declaration ~base_path with Ok (Some selection) -> selection.backend = S.Docker | Ok None | Error _ -> false);
-    Sys.remove path;
-    check bool "a missing boot declaration is absent" true
-      (S.boot_declaration ~base_path = Ok None))
-(* Apple Container answers as a running service on a Mac without Rosetta, and
-   then cannot start the VM it builds images in: that VM uses Rosetta unless
-   [build] rosetta = false. Measured 2026-09-15 on a colleague's Mac: setup
-   called the service ready and failed while preparing imp's image. The
-   fixture answers only the commands a case names, so a command the probe was
-   not supposed to run reads as missing and fails the case. *)
 let test_an_apple_builder_that_cannot_start_is_not_ready () =
   let asked = ref [] in
   let recording responses argv = asked := argv :: !asked; run_fixture responses argv in
@@ -308,7 +137,7 @@ let test_an_apple_builder_that_cannot_start_is_not_ready () =
   check bool "an absent service is not one either" false
     (S.apple_container_needs_rosetta ~run:(run_fixture [no_rosetta]));
   check bool "a Mac whose builder needs Rosetta is not steered to Apple Container" true
-    (S.recommend ~host:mac ~configured:None
+    (S.recommend ~host:mac
        [probe mac needs_rosetta S.Apple_container; probe mac (docker []) S.Docker] = Some S.Docker)
 
 (* The same service with Rosetta settled but no default kernel configured:
@@ -344,7 +173,7 @@ let test_an_apple_builder_without_a_default_kernel_is_not_ready () =
        ~run:(run_fixture [["container";"list";"-a";"--format";"json"], Error S.Command_failed;
                           no_kernel ~rosetta:false]));
   check bool "a Mac that boots no kernel is not steered to Apple Container" true
-    (S.recommend ~host:mac ~configured:None
+    (S.recommend ~host:mac
        [probe mac [apple_inventory; rosetta_receipt, Ok "package-id: com.apple.pkg.RosettaUpdateAuto\n";
                    no_kernel ~rosetta:false] S.Apple_container;
         probe mac (docker []) S.Docker] = Some S.Docker)
@@ -398,13 +227,9 @@ let () = run "sandbox readiness" ["selection",[
   test_case "catalog selection boundary" `Quick test_catalog_selection_boundary;
   test_case "catalog probes only the requested backend" `Quick test_catalog_probes_only_the_requested_backend;
   test_case "hardening requirements" `Quick test_hardening;
-  test_case "OS recommendation and configured preference" `Quick test_recommendation;
+  test_case "OS recommendation" `Quick test_recommendation;
   test_case "a builder without a default kernel" `Quick test_an_apple_builder_without_a_default_kernel_is_not_ready;
   test_case "Kata prerequisites" `Quick test_kata_prerequisites;
-  test_case "stale setup cannot overwrite newer selection" `Quick test_commit_conflict;
-  test_case "validated staged selection preserves decisions" `Quick test_staging;
-  test_case "no host default for a microvm backend" `Quick test_no_host_default_backend;
-  test_case "declaration errors carry kind and reason" `Quick test_declaration_reasons;
-  test_case "boot declaration follows the host default" `Quick test_boot_declaration_follows_the_host_default;
+  test_case "catalog rows name the backend for setup" `Quick test_catalog_rows_name_the_backend_for_setup;
   test_case "an Apple builder that cannot start is not ready" `Quick
     test_an_apple_builder_that_cannot_start_is_not_ready]]

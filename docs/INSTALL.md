@@ -62,8 +62,8 @@ On an Apple Silicon Mac, follow the release from download to the first Keeper tu
 | N+1 | Resolve the release tag, read `SHA256SUMS`, and verify the bundled runtime archive. Run the bundled Python for the rest of the install. | Missing or mismatched checksums, archive extraction, or Python startup. This path needs no Homebrew, Xcode command-line tools, system Python, opam, OCaml, or Node.js. |
 | N+2 | Verify and stage the server, TUI, companion executables, and dashboard. Check the workspace, seed configuration and the manual-start Keeper `imp`, then check `masc --version` and commit the installation. | Missing release assets, unreadable existing state, or a failed configuration write or executable check. |
 | N+3 | In `masc setup`, select a model connection and check its response and tool call. Use a supported CLI login, API access, or a reachable local model server. | Authentication, usage limits, or a connection or tool-call failure. Choosing to finish later keeps the installed files. |
-| N+4 | Check the sandbox service and prepare its image. Start or connect to the workspace server, establish local operator access, apply the model settings, start `imp`, and open the TUI. | A stopped Docker engine, Apple Container requirements, a failed image build, or an occupied port. |
-| N+5 | In Keeper chat, confirm a reply, the output of `pwd` and `ls`, and a Board post and Task that you can find in the workspace. | A rejected tool call or a pending approval can hold up the first request. Check completion verification, model fallback, and continuity after a restart through their own workflows. |
+| N+4 | Check the sandbox service and prepare its image. Start or connect to the workspace server, establish local operator access, apply the model settings, leave the server running, and open the dashboard on the Patchbay. | A stopped Docker engine, Apple Container requirements, a failed image build, or an occupied port. |
+| N+5 | Create the first Keeper on the Patchbay. In its chat, confirm a reply, the output of `pwd` and `ls`, and a Board post and Task that you can find in the workspace. | A rejected tool call or a pending approval can hold up the first request. Check completion verification, model fallback, and continuity after a restart through their own workflows. |
 
 ## Platforms and prerequisites
 
@@ -121,8 +121,8 @@ Task and Goal verification can inspect PDF text and rendered pages when the MASC
 host has Poppler's `pdftotext` and `pdftoppm`. Poppler is a host dependency; the
 portable release archive does not include it.
 
-Open `masc setup`, then choose **PDF document inspection** in **Prepare imp’s
-workspace**. Setup shows whether both commands can start and offers an explicit
+Open `masc setup`, then choose **PDF document inspection** in **3 · Prepare a
+sandbox**. Setup shows whether both commands can start and offers an explicit
 installation action. On macOS this uses an existing Homebrew installation
 ([`brew install poppler`](https://formulae.brew.sh/formula/poppler)); on Debian and
 Ubuntu it uses `sudo apt-get` to install
@@ -212,8 +212,8 @@ checksum stops the install.
 
 `--no-wizard` skips model selection. `--provider <id>` selects a configured
 provider for automation. The interactive wizard lets you select several
-connections and models, then choose which imp should try first and the fallback
-order. It stores environment variable names for API credentials, never their values.
+connections and models, then choose the workspace's default connection and the
+fallback order. It stores environment variable names for API credentials, never their values.
 
 ## First-install wizard
 
@@ -242,7 +242,7 @@ bash /tmp/masc-install.sh --version "$TAG" \
   --base-path "$HOME/masc-workspace" --wizard
 ```
 
-`masc setup` checks the selected model before preparing imp's sandbox. A
+`masc setup` checks the selected model before preparing the sandbox. A
 scripted install with `--provider` checks connectivity for that provider.
 `--dry-run` previews the selection, and `MASC_INSTALL_NO_PING=1` skips that
 connectivity check on a non-interactive install. `--sandbox` is used with
@@ -335,10 +335,10 @@ Each selected model must complete an actual response and tool check before savin
 The sandbox screen shows service observations, missing prerequisites and advanced
 choices. Choosing a service that is not ready opens the installation and startup
 actions available for this computer; `masc prerequisite-actions <service>` lists
-the same actions as JSON. A running service still needs image preparation and imp boot. The quick
-path permits internet access for guest commands when choosing a new backend.
-Selecting the currently configured backend preserves its network policy; Advanced
-setup can explicitly change it. Disabling guest networking affects sandbox commands.
+the same actions as JSON. A running service still needs image preparation. Setup
+chooses no network policy: it belongs to each Keeper's file, and a Keeper that
+names none takes its sandbox profile's default. Disabling guest networking
+affects sandbox commands.
 MASC model connections and WebFetch use separate server-side network controls.
 
 Apple Container builds images in a VM that uses Rosetta unless its configuration
@@ -361,20 +361,24 @@ masc sandbox-catalog --backend apple_container  # inspect only Apple Container
 masc runtime-client-path --client claude-code   # where an official client runs from, as JSON
 ```
 
-Preparation uses the selected backend, validates it before saving the selection,
-and starts or connects to the server for this workspace. It creates a local
-operator credential and starts `imp`. Later, bare `masc` opens the workspace
-whenever any Keeper has saved history, imp or not, without repeating model
-selection; the UI observes its current server
+Preparation verifies the workspace's default model, checks the chosen sandbox
+on this computer and builds its `base` image, and starts or connects to the
+server for this workspace. It creates a local operator credential, leaves the
+server running, and opens the dashboard on the Patchbay, where you create the
+first Keeper. Later, bare `masc` opens the workspace whenever any Keeper has
+saved history, without repeating model selection; the UI observes its current server
 and execution state separately. A persisted history does not prove that the
 current account or sandbox is usable.
 
 For automation, supply the workspace and selections explicitly. For example:
 
 ```bash
-masc setup --base-path "$HOME/masc-workspace" --no-tui \
-  --sandbox-profile docker --network-mode inherit
+masc setup --base-path "$HOME/masc-workspace" --no-browser \
+  --sandbox-profile docker
 ```
+
+`--no-browser` prints the command that opens the Patchbay instead of opening it.
+Setup exits with 3 when the model check fails and 1 on any other failure.
 
 The prepared server stays running when you leave the setup journey. If another
 workspace occupies the port, choose a free one with `--port 8936`. Model choices
@@ -409,14 +413,12 @@ already signed in. Other ways in, and the errors people meet, are in
 
 ### Talking to `imp` by voice (macOS)
 
-The setup journey offers **3 · Give imp a voice (optional)** between the model
-connection and the sandbox. **Skip voice setup** goes straight to the sandbox
-step. **Choose a local voice** loads the system voices. Speaking uses `say`,
-which every Mac has. Hearing is a separate choice and needs `whisper-cli`, a
-1.6GB model file, and `sox` for the microphone. Setup offers all three.
+Setup does not ask about voice. Speaking uses `say`, which every Mac has.
+Hearing is a separate choice and needs `whisper-cli`, a 1.6GB model file, and
+`sox` for the microphone.
 
-Outside the journey, choose the voice from the list `say` prints. A name that
-is not in that list is refused and nothing is written:
+Choose the voice from the list `say` prints. A name that is not in that list is
+refused and nothing is written:
 
 ```bash
 masc voice-local-setup --base-path "$HOME/masc-workspace" --list-voices
@@ -450,20 +452,17 @@ start, and the TUI does not play it. Nothing plays on this computer while
 
 For an MCP-only server, use `masc start --base-path "$HOME/masc-workspace"` and follow the [client setup](../README.md#mcp-client-setup).
 
-### Giving `imp` a browser and a GitHub login
+### Giving a Keeper a browser and a GitHub login
 
-After the sandbox, the setup journey asks **5 · Give imp tools (optional)**. It is
-one checklist. The GitHub and Web search rows start marked; the ego lite
-row, the z.ai row and the SearXNG row do not.
-Nothing is installed or written until you confirm it. Unmark every row to continue without any of them (on a terminal
-that shows numbers, type `0`).
+Setup does not ask about these tools. Each one is its own command, listed
+below; run it after setup, once a Keeper needs the tool.
 
-- **GitHub.** Once `masc setup` creates `imp`, approve a one-time code or choose
-  **Use a login from gh**. That choice checks the existing login and shows the
-  account, the token's scopes and where it is stored before asking you to share
-  it. `imp` then pushes and opens pull requests as that account. Revoking or
-  refreshing the copied token on this computer disconnects `imp`.
-- **Web search.** Runs `masc web-search-setup --base-path <workspace>`, which
+- **GitHub.** `masc keeper-github login --keeper <name>` shows a one-time code
+  to approve. `masc keeper-github set-token --keeper <name>` reads a token from
+  standard input, such as the output of `gh auth token`. The Keeper then pushes
+  and opens pull requests as that account. Revoking or refreshing the copied
+  token on this computer disconnects the Keeper.
+- **Web search.** `masc web-search-setup --base-path <workspace>`
   writes nothing. It prints each provider's state, the search order a call would
   use now, and the variable to export for a provider that has no key. A key is
   never created or stored: the server reads it from its own environment. The
@@ -471,61 +470,51 @@ that shows numbers, type `0`).
   that is already running keeps the one it has. After exporting a key where the
   server starts, run the command again. `masc web-search-setup --searxng-url
   <url>` is a different run: it writes `[web_search]` into `runtime.toml`.
-  The next two rows are those writes, offered as choices.
-- **z.ai web search (not marked).** Shown only when `ZAI_API_KEY` is set where the
-  setup runs. The GLM models read the same variable. Confirming it runs
-  `masc web-search-setup --provider zai`, which sets `web_search.provider = "zai"`
+  The next two entries are such writes.
+- **z.ai web search.** The server reads `ZAI_API_KEY` from its environment, and
+  the GLM models read the same variable.
+  `masc web-search-setup --provider zai` sets `web_search.provider = "zai"`
   and replaces a provider set there. z.ai is then tried first and the other
   providers follow in their usual order. If `web_search.provider_order` is set,
   it decides the order and the choice changes nothing. Each search spends the
   search allowance of that GLM Coding Plan. The key is not stored: the server
   reads it from its environment.
-- **SearXNG (not marked).** Choose **Use an HTTP(S) URL** to save the base URL
-  of an instance that serves JSON searches. Press Enter with an empty field
-  to check the saved address. Setup verifies the endpoint with an HTTP search.
-  SearXNG uses no API key.
-
-  Choose **Start a local Docker instance** when you want setup to provision
-  one. Setup uses the workspace's saved address or proposes
-  `http://127.0.0.1:8888` if the key is unset. It verifies the JSON endpoint
-  after startup. See the
-  [local Docker actions](ENV-CONTRACT.md#4-websearch-provider-selection-boot_static-seed-request-time-read)
-  for supported addresses and container behavior.
+- **SearXNG.** `masc web-search-setup --searxng-url <url>` saves the base URL
+  of an instance that serves JSON searches, and `--check-searxng` checks the
+  saved address with an HTTP search. SearXNG uses no API key. To start a local
+  instance in Docker, see the paragraph after the commands and the
+  [local Docker actions](ENV-CONTRACT.md#4-websearch-provider-selection-boot_static-seed-request-time-read).
 
   With its address saved, SearXNG is tried before the providers that need a
   key, and behind a provider named in `web_search.provider`. An explicit
   `web_search.provider_order` outranks both.
 
-- **ego lite (not marked).** Selecting this row runs
-  `masc browser-lane-setup --mode ego`. It uses the browser saved in
-  `[browser.live.ego]` or discovers `ego-browser` for a new connection. If
-  setup cannot connect, you can choose **Install or update ego lite**.
-  Setup writes the browser and no Space. Declare the Space the browser Add-on
+- **ego lite.** `masc browser-lane-setup --mode ego` uses the browser saved in
+  `[browser.live.ego]` or discovers `ego-browser` for a new connection.
+  It writes the browser and no Space. Declare the Space the browser Add-on
   serves as the `[browser.live.ego.space]` table in `runtime.toml`, with the
   Profile it lives in (`name` and `profile`), or `agent_space_id` for an existing
   agent Space, or `operator_space_id` for a Space you made, which the Keeper claims
-  when asked. The Add-on does not start until one is declared. `imp` sees only the
+  when asked. The Add-on does not start until one is declared. The Keeper sees only the
   tabs in that space, and clicks and types only on the pages it opened there.
-  Those pages share the cookies of your ego lite profile, so `imp` reads and
+  Those pages share the cookies of your ego lite profile, so the Keeper reads and
   acts as you on the sites you are logged in to. The server reads the table when it starts, so a server that is
-  already running needs a restart, and the journey says so.
-
-Quick setup shows the optional tools and their commands for later.
+  already running needs a restart, and the command says so.
 
 ```bash
-# ego lite row: a task space in your ego lite
+# ego lite: a task space in your ego lite
 masc browser-lane-setup --mode ego --base-path "$HOME/masc-workspace"
-# Web search row: which providers have a key (writes nothing)
+# Web search: which providers have a key (writes nothing)
 masc web-search-setup --base-path "$HOME/masc-workspace"
-# z.ai row: z.ai is tried first for web search (reads ZAI_API_KEY from the server's environment)
+# z.ai: z.ai is tried first for web search (reads ZAI_API_KEY from the server's environment)
 masc web-search-setup --provider zai --base-path "$HOME/masc-workspace"
 # Connect and check an existing SearXNG endpoint
 masc web-search-setup --searxng-url https://search.example.com --base-path "$HOME/masc-workspace"
 masc web-search-setup --check-searxng --base-path "$HOME/masc-workspace"
-# GitHub row: share a chosen gh login with imp (token on standard input)
-gh auth token | masc keeper-github set-token --keeper imp --base-path "$HOME/masc-workspace"
-# GitHub row: a one-time code you approve
-masc keeper-github login --keeper imp --base-path "$HOME/masc-workspace"
+# GitHub: share a gh login with a Keeper (token on standard input)
+gh auth token | masc keeper-github set-token --keeper <name> --base-path "$HOME/masc-workspace"
+# GitHub: a one-time code you approve
+masc keeper-github login --keeper <name> --base-path "$HOME/masc-workspace"
 ```
 
 Pass the workspace server's `--port` to `web-search-setup` if you selected a

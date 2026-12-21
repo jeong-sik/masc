@@ -48,8 +48,8 @@ stage=pathlib.Path(a[2]); config=stage/'.masc/config'
 assert stage!=base
 if a[0]=='runtime-default-set':
     tomllib.loads((config/'runtime.toml').read_text())
-    if len(a)>4: assert a[4:6]==['--setup-lanes','--setup-imp']
-    (base/'selected.json').write_text(json.dumps([a[3]]+a[7::2]))
+    if len(a)>4: assert a[4]=='--setup-lanes'
+    (base/'selected.json').write_text(json.dumps([a[3]]+a[6::2]))
     (base/'stage-path').write_text(str(stage))
     p=config/'runtime.toml'
     p.write_text(p.read_text()+'\n# native lane writer fixture\n')

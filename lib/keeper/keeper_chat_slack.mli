@@ -178,18 +178,17 @@ val adapter_loop :
 (** [adapter_loop ~token ~channel ~events ?base_url ?on_send_result ()]
     blocks on the event stream until [Run_finished] or [Error].
 
-    With [thread_ts] and [recipient] the reply is one Slack stream. The first
-    tool call starts it with a task card; each card turns [complete] or
-    [error] when its call ends, titled by the tool and the one argument it
-    acted on -- a path, a command, a search pattern -- which a channel with
-    readers beyond the keeper's operator should be bound with in mind. The
-    answer closes the stream as a markdown chunk; past Slack's 12,000
-    characters the rest goes in further messages in the thread. A turn
-    without tool calls starts its stream with the answer. Past 50 cards, or
+    With [thread_ts] and [recipient] the reply streams text and task cards.
+    Each card shows the tool name and turns [complete] or [error] when the
+    call ends. Arguments and results stay private. The adapter replaces a
+    stream carrying retired narration. It closes the current stream with
+    the remaining answer text and posts any overflow past Slack's 12,000
+    characters in further messages in the thread. Past 50 cards, or
     once Slack ends the stream 10 minutes after its start, a new stream
     carries the open cards on. When Slack refuses the stream and applies
-    nothing, the answer goes out as a plain message instead, and a refused
-    stop is followed by one that ends the stream with only its cards. A call
+    nothing, the missing answer goes out as a plain message. A stop refused
+    for its content can be retried with only the cards. A rate-limited stop
+    pauses further stops independently of appends and deletions. A call
     Slack may have partly applied is not sent again. A turn that leaves no
     answer deletes every stream message it made. Without [thread_ts] or
     [recipient] there is no stream, and the answer is a plain message.
@@ -246,7 +245,9 @@ val adapter_loop :
     ({!Keeper_chat_reply_draft.answer_turn}); a failed or partial send, a
     status, a rich message alone and an error notice carry [None].
     [on_send_result] is invoked exactly once for the terminal
-    [Run_finished]/[Event_error] delivery. Interim protocol diagnostics are
+    [Run_finished]/[Event_error] delivery. A successful fallback still
+    reports a failed draft deletion here. [on_visible_reply] records the
+    result of the visible fallback itself. Interim protocol diagnostics are
     logged server-side and reflected in task-card state rather than posted as
     plain messages in the channel, and they never settle the callback. A turn
     that finishes with no answer and no blocks to send

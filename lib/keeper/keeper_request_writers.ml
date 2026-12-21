@@ -35,19 +35,32 @@ let section_writers : Layers.source -> Outside_text_writer.identity list = funct
 let block_writers : Prompt_block_id.t -> Outside_text_writer.identity list = function
   (* The installed instructions, the clock, recall's verdict line, the
      composition Skills' names, the meter and the ids of the Goals awaiting
-     proof. The articles inside the System are its own road. *)
+     proof. *)
   | Prompt_block_id.Keeper_instructions | Temporal_summary | Recalled_memory_status
   | Skill_compositions | Meter | Goals_awaiting_proof | Direct_input_source ->
     []
-  (* Goal rows, completion verdicts, articles (an author name, no record),
-     memories, the Librarian's index, an operator note (its author is a name
-     nobody verified) and queue rows that arrived during the turn. *)
-  | Prompt_block_id.Active_goals | Completion_authority | Constitution_amendments
+  (* The articles this block names are ones the System carries, named by
+     {!system_writers} from the articles themselves: the block's frame
+     renders even when it lists none. *)
+  | Prompt_block_id.Constitution_amendments -> []
+  (* Goal rows, completion verdicts, memories, the Librarian's index, an
+     operator note (its author is a name nobody verified) and queue rows that
+     arrived during the turn. *)
+  | Prompt_block_id.Active_goals | Completion_authority
   | Memory_os_recall | Librarian_working_context | Recalled_memory | Operator_note
   | Arrived_stimuli ->
     rows
   (* Named section by section by [of_assembly]. *)
   | Prompt_block_id.Dynamic_context -> rows
+;;
+
+(* An article names its author as a string nobody verified
+   ({!World_constitution_types.t}), so each one is a row without a record.
+   Bytes whose articles are not known may hold any. *)
+let system_writers (system : Keeper_turn_system.t) =
+  match system.carried_articles with
+  | Keeper_turn_system.Articles [] -> []
+  | Keeper_turn_system.Articles (_ :: _) | Keeper_turn_system.Not_known -> rows
 ;;
 
 let has_text text = String.trim text <> ""

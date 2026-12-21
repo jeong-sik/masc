@@ -537,6 +537,108 @@ let test_withholding_survives_unknown_native_bases_and_overrides () =
     [missing; unknown; mismatched]
 ;;
 
+(* Which world articles a request sends with its System, and so whose
+   words its norms carry (RFC
+   a-turn-that-read-others-text-asks-before-acting-outward §3.5). [None] is
+   bytes whose articles are not known. *)
+let carried (system : System.t) =
+  match system.carried_articles with
+  | System.Articles articles ->
+    Some (List.sort_uniq String.compare
+            (List.map (fun (a : Types.t) -> Types.Article_id.to_string a.id) articles))
+  | System.Not_known -> None
+;;
+
+let ids articles =
+  Some (List.sort_uniq String.compare
+          (List.map (fun (a : Types.t) -> Types.Article_id.to_string a.id) articles))
+;;
+
+let writer_kinds system =
+  List.map
+    (fun identity ->
+       Yojson.Safe.Util.(
+         Outside_text_writer.identity_to_json identity |> member "kind" |> to_string))
+    (Keeper_request_writers.system_writers system)
+;;
+
+let test_a_system_carries_the_articles_its_bytes_and_block_name () =
+  let kept = article "open before you record" in
+  let written = article "cite the ledger row, not the frame" in
+  let empty, (_ : System.held) = issue ~lane:System.Without_basis [] in
+  Alcotest.(check (option (list string))) "a world with no articles carries none" (Some [])
+    (carried empty);
+  Alcotest.(check (list string)) "and names no writer" [] (writer_kinds empty);
+  let current, (_ : System.held) = issue ~lane:System.Without_basis [ kept ] in
+  Alcotest.(check (option (list string))) "the articles the System was rendered with"
+    (ids [ kept ]) (carried current);
+  Alcotest.(check (list string)) "are rows without a record" [ "unknown" ] (writer_kinds current);
+  let (_ : System.t), held = issue ~lane:(agent_core System.No_previous_request) [ kept ] in
+  let older, (_ : System.held) = issue ~held ~lane:(agent_core System.Same_front) [ kept; written ] in
+  Alcotest.(check (option (list string))) "an older body and the article its block adds"
+    (ids [ kept; written ]) (carried older);
+  let (_ : System.t), held = issue ~lane:(agent_core System.No_previous_request) [ kept; written ] in
+  let removed, (_ : System.held) = issue ~held ~lane:(agent_core System.Same_front) [ kept ] in
+  Alcotest.(check (option (list string))) "a body still holds an article taken back since"
+    (ids [ kept; written ]) (carried removed);
+  let status = World_constitution_store.Isolated_history in
+  let (_ : System.t), held = issue ~status ~lane:(agent_core System.No_previous_request) [ kept ] in
+  let isolated, (_ : System.held) =
+    issue ~held ~status ~lane:(agent_core System.Same_front) [ kept; written ]
+  in
+  Alcotest.(check (option (list string))) "an older body and the complete set beside it"
+    (ids [ kept; written ]) (carried isolated)
+;;
+
+(* A native continuation always sends the complete current set beside its
+   recorded bytes, and that block renders its frame even when the list is
+   empty. The frame names no article, so a world without articles names no
+   writer; recorded bytes whose basis does not read back may hold any. *)
+let test_a_native_continuation_names_writers_from_articles_not_the_frame () =
+  let seeded, held = issue ~lane:(agent_core System.No_previous_request) [] in
+  let resent, (_ : System.held option) =
+    resend ~held:(Some held) ~runtime_id:"fixture.agent" ~current:[] seeded.text
+  in
+  let continued = System.with_current_norms [] resent in
+  Alcotest.(check bool) "the empty set still travels as a block" true
+    (Option.is_some (sent continued));
+  Alcotest.(check (option (list string))) "naming no article" (Some []) (carried continued);
+  Alcotest.(check (list string)) "and no writer" [] (writer_kinds continued);
+  let kept = article "open before you record" in
+  let written = article "cite the ledger row, not the frame" in
+  let seeded, held = issue ~lane:(agent_core System.No_previous_request) [ kept ] in
+  (* Since the seed, [kept] was taken back and [written] added. *)
+  let resent, (_ : System.held option) =
+    resend ~held:(Some held) ~runtime_id:"fixture.agent" ~current:[ written ] seeded.text
+  in
+  Alcotest.(check (option (list string))) "a resent body and the article its delta adds"
+    (ids [ kept; written ]) (carried resent);
+  let continued = System.with_current_norms [ written ] resent in
+  Alcotest.(check (option (list string))) "the recorded body still holds the article taken back"
+    (ids [ kept; written ]) (carried continued);
+  Alcotest.(check (list string)) "a row without a record" [ "unknown" ] (writer_kinds continued);
+  let unknown, (_ : System.held option) =
+    resend ~held:None ~runtime_id:"fixture.agent" ~current:[] seeded.text
+  in
+  let unknown = System.with_current_norms [] unknown in
+  Alcotest.(check (option (list string))) "bytes of unknown provenance" None (carried unknown);
+  Alcotest.(check (list string)) "are a row without a record" [ "unknown" ] (writer_kinds unknown)
+;;
+
+(* Bytes a hook supplies are a plain string: even behind the issued body, a
+   suffix may hold any article. The issued bytes themselves keep theirs. *)
+let test_bytes_a_hook_supplies_may_hold_any_article () =
+  let issued, (_ : System.held) = issue ~lane:System.Without_basis [] in
+  Alcotest.(check (option (list string))) "the issued bytes keep their articles" (Some [])
+    (carried (System.with_bytes ~issued issued.text));
+  let suffixed = System.with_bytes ~issued (issued.text ^ "\n<active_goals/>") in
+  Alcotest.(check (option (list string))) "a suffix behind the issued body" None
+    (carried suffixed);
+  let replaced = System.with_bytes ~issued "an independently supplied override" in
+  Alcotest.(check (option (list string))) "other bytes" None (carried replaced);
+  Alcotest.(check (list string)) "are a row without a record" [ "unknown" ] (writer_kinds replaced)
+;;
+
 (* What a turn writes is what the next turn reads back from the session
    context; a malformed entry is refused, not read as nothing. *)
 let test_the_session_context_reads_back_what_was_written () =
@@ -1109,6 +1211,12 @@ let () =
             test_a_resent_system_of_unknown_provenance_has_no_block
         ; Alcotest.test_case "current withholding survives unknown native bases and overrides" `Quick
             test_withholding_survives_unknown_native_bases_and_overrides
+        ; Alcotest.test_case "a System carries the articles its bytes and block name" `Quick
+            test_a_system_carries_the_articles_its_bytes_and_block_name
+        ; Alcotest.test_case "a native continuation names writers from articles, not the frame" `Quick
+            test_a_native_continuation_names_writers_from_articles_not_the_frame
+        ; Alcotest.test_case "bytes a hook supplies may hold any article" `Quick
+            test_bytes_a_hook_supplies_may_hold_any_article
         ; Alcotest.test_case "the session context reads back what was written" `Quick
             test_the_session_context_reads_back_what_was_written
         ] )

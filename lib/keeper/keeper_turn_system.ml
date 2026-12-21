@@ -8,10 +8,15 @@ type current_norms =
   | In_text of string
   | Beside_text of string
 
+type carried_articles =
+  | Articles of World_constitution_types.t list
+  | Not_known
+
 type t =
   { text : string
   ; amendments : string option
   ; current_norms : current_norms
+  ; carried_articles : carried_articles
   }
 
 type stored =
@@ -101,20 +106,28 @@ let rendered_current ~status ~current text =
     | World_constitution_store.Isolated_history ->
       In_text (Keeper_prompt.constitution_current_block current)
   in
-  { text; amendments = None; current_norms }
+  { text; amendments = None; current_norms; carried_articles = Articles current }
 ;;
 
 (* A System rendered with a basis whose articles differ from [current].
    Under an isolated move a delta would name a withheld article as taken
-   back, so the complete set replaces it. *)
-let rendered_older ~status ~current text amendments =
+   back, so the complete set replaces it. The body holds [built_with]; the
+   delta adds the articles it names as added, the complete set adds
+   [current]. *)
+let rendered_older ~status ~current ~built_with text
+      (amendments : World_constitution_render.amendments) =
   match status with
   | World_constitution_store.Resolved ->
-    { text; amendments = block (Some amendments); current_norms = Not_carried }
+    { text
+    ; amendments = block (Some amendments)
+    ; current_norms = Not_carried
+    ; carried_articles = Articles (built_with @ amendments.added)
+    }
   | World_constitution_store.Isolated_history ->
     { text
     ; amendments = None
     ; current_norms = Beside_text (Keeper_prompt.constitution_current_block current)
+    ; carried_articles = Articles (built_with @ current)
     }
 ;;
 
@@ -136,7 +149,8 @@ let issue ~held ~lane ~render ~current ~status ~at ~articles_at =
        | From_basis { text; amendments = None; basis } ->
          rendered_current ~status ~current text, { issued = basis.stored; by_runtime }
        | From_basis { text; amendments = Some amendments; basis } ->
-         rendered_older ~status ~current text amendments, { issued = basis.stored; by_runtime }
+         ( rendered_older ~status ~current ~built_with:basis.articles text amendments
+         , { issued = basis.stored; by_runtime } )
        | From_current { text } ->
          let stored = from_current text in
          ( rendered_current ~status ~current text
@@ -144,41 +158,57 @@ let issue ~held ~lane ~render ~current ~status ~at ~articles_at =
 ;;
 
 let resend ~held ~runtime_id ~current ~articles_at recorded =
-  let unknown = { text = recorded; amendments = None; current_norms = Not_carried } in
+  let unknown =
+    { text = recorded; amendments = None; current_norms = Not_carried; carried_articles = Not_known }
+  in
   match held with
   | Some held when String.equal held.issued.system_digest (digest recorded) ->
     let* basis = resolve ~articles_at held.issued in
     Ok
       (match basis with
        | Some basis ->
+         let amendments =
+           World_constitution_render.amendments ~built_with:basis.articles current
+         in
+         let added =
+           Option.fold ~none:[]
+             ~some:(fun (amendments : World_constitution_render.amendments) -> amendments.added)
+             amendments
+         in
          ( { text = recorded
-           ; amendments =
-               block (World_constitution_render.amendments ~built_with:basis.articles current)
+           ; amendments = block amendments
            ; current_norms = Not_carried
+           ; carried_articles = Articles (basis.articles @ added)
            }
          , Some { held with by_runtime = Runtime_map.add runtime_id held.issued held.by_runtime } )
        | None -> unknown, Some held)
   | Some _ | None -> Ok (unknown, held)
 ;;
 
+(* [articles] is the world's current set, which holds every article a delta
+   [issued] carried named as added; dropping the delta loses none. *)
 let with_current_norms articles issued =
   { issued with amendments = None;
-    current_norms = Beside_text (Keeper_prompt.constitution_current_block articles) }
+    current_norms = Beside_text (Keeper_prompt.constitution_current_block articles);
+    carried_articles =
+      (match issued.carried_articles with
+       | Articles rendered -> Articles (rendered @ articles)
+       | Not_known -> Not_known) }
 ;;
 
 let with_bytes ~issued text =
   if String.equal issued.text text then issued
   else
+    let keeps_body =
+      String.length issued.text > 0 && String.starts_with text ~prefix:issued.text
+    in
     { text
-    ; amendments =
-        (if
-         String.length issued.text > 0 && String.starts_with text ~prefix:issued.text
-        then issued.amendments
-        else None)
+    ; amendments = (if keeps_body then issued.amendments else None)
     ; current_norms =
         (match issued.current_norms with
          | Not_carried -> Not_carried
          | In_text block | Beside_text block -> Beside_text block)
+    ; carried_articles = Not_known
     }
 ;;
 

@@ -8,7 +8,7 @@
     compile until it says whose words it carries.
 
     A stored row that does not carry a record of who wrote it (a Goal, a Task,
-    a Board post, a memory, an article, a queue row) is [Unknown_writer]
+    a Board post, a memory, a world article, a queue row) is [Unknown_writer]
     ({!Outside_text_laws.Carried_row} [None]). Text the host writes from its
     own facts (ids, counts, routes, clocks, names an operator configured)
     names no writer. This is not the classification the wire channels use
@@ -21,10 +21,20 @@ val section_writers : Keeper_context_layers.source -> Outside_text_writer.identi
 
 val block_writers : Prompt_block_id.t -> Outside_text_writer.identity list
 (** The writers of one block other than [Dynamic_context], whose sections
-    {!section_writers} names. *)
+    {!section_writers} names. [Constitution_amendments] names none: its
+    articles are counted by {!system_writers}. *)
+
+val system_writers : Keeper_turn_system.t -> Outside_text_writer.identity list
+(** The writers of the world articles a request sends with its System: in
+    the System's [<norms>] and in the norms block beside it
+    ({!Keeper_turn_system.carried_articles}). [Unknown_writer] when it carries
+    an article or when which articles it carries is not known; none when it
+    carries no article. *)
 
 val of_assembly : Keeper_context_assembly.t -> Outside_text_writer.identity list
-(** Everyone whose words the request's blocks carry, each once. A block or
+(** Everyone whose words the request's blocks carry, each once, except the
+    world articles, which {!system_writers} names: a request records both
+    lists. A block or
     section with no text adds none. A [Dynamic_context] block that cannot be
     named section by section ({!Keeper_context_assembly.dynamic_context_sections}
     is [None]) is [Unknown_writer]. *)

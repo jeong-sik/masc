@@ -54,6 +54,18 @@ type current_norms = private
           has it an article write changes the System a request sends
           although [text] stays equal. *)
 
+(** The articles whose text a request sends with a System: rendered into its
+    [<norms>], or named by [amendments] or [current_norms]. *)
+type carried_articles =
+  | Articles of World_constitution_types.t list
+      (** Every article any of the three holds. Empty when none does: a
+          world with no articles renders no [<norms>], and an empty
+          [current_norms] list names no article. *)
+  | Not_known
+      (** Which articles rendered the bytes is not known: a recorded System
+          whose basis does not read back, or bytes a hook supplied. They may
+          hold any article. *)
+
 type t = private
   { text : string  (** The System's bytes. *)
   ; amendments : string option
@@ -61,6 +73,7 @@ type t = private
             [Some] only for a System rendered with articles the world has
             since changed. *)
   ; current_norms : current_norms
+  ; carried_articles : carried_articles
   }
 
 (** The articles a System was rendered with, the ledger position they were
@@ -179,7 +192,7 @@ val with_current_norms : World_constitution_types.t list -> t -> t
 (** Replace ordinary amendments with the complete current article set from
     {!World_constitution_store.load_held}, including an empty set, sent
     {!Beside_text}. The System bytes and basis stay exact. Does not approve
-    any isolated move. *)
+    any isolated move. The articles it names join [carried_articles]. *)
 
 val with_bytes : issued:t -> string -> t
 (** The System a request sends when a hook overrides the bytes {!issue}
@@ -187,7 +200,9 @@ val with_bytes : issued:t -> string -> t
     a prefix (the issued System plus an observation suffix) keep its
     ordinary amendments, since the basis that rendered the body is still
     the one named. Any other bytes carry no ordinary amendments, since
-    which articles rendered them is not known.
+    which articles rendered them is not known. Any bytes other than
+    [issued.text] carry {!Not_known} articles: a suffix is a plain string
+    that may hold any.
     The complete current norms remain true for any System: a set [issued]
     kept {!In_text} travels {!Beside_text} with the new bytes. *)
 

@@ -339,17 +339,19 @@ module Aggregating = struct
             s.retry_total <- increment s.retry_total))
     ; on_token_usage =
         (fun ~provider ~model_id ~input_tokens ~output_tokens ->
-          let input_tokens = Json_util.clamp_non_negative input_tokens in
-          let output_tokens = Json_util.clamp_non_negative output_tokens in
-          deliver (fun () -> agg.hooks.on_token_usage ~provider ~model_id ~input_tokens ~output_tokens);
-          with_state agg (key ~provider ~model_id) (fun s ->
-            s.input_tokens_total
-            <- Json_util.saturating_add_non_negative s.input_tokens_total input_tokens;
-            s.output_tokens_total
-            <- Json_util.saturating_add_non_negative s.output_tokens_total output_tokens))
+          (* Delegation preserves the observation. A negative count must not
+             become an extra zero sample in a downstream histogram. *)
+          deliver (fun () ->
+            agg.hooks.on_token_usage ~provider ~model_id ~input_tokens ~output_tokens);
+          if input_tokens >= 0 || output_tokens >= 0
+          then
+            with_state agg (key ~provider ~model_id) (fun s ->
+              s.input_tokens_total
+              <- Json_util.saturating_add_non_negative s.input_tokens_total input_tokens;
+              s.output_tokens_total
+              <- Json_util.saturating_add_non_negative s.output_tokens_total output_tokens))
     ; on_tool_calls =
         (fun ~provider ~model_id ~count ->
-          let count = Json_util.clamp_non_negative count in
           deliver (fun () -> agg.hooks.on_tool_calls ~provider ~model_id ~count);
           if count > 0
           then

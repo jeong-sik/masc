@@ -43,6 +43,9 @@ type streaming_chunk_observer =
     retry. A parse failure can follow a successful HTTP status. A network
     error before headers supplies no status.
 
+    [on_token_usage] carries the reported counts through aggregation. Zero
+    is a sample. Omit negative counts independently in each direction.
+
     Hooks run synchronously. Return promptly, especially on the streaming
     path and when a caller has already opened a whole-call deadline. *)
 type t =

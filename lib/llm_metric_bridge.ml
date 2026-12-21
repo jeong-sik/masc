@@ -40,11 +40,22 @@ let observe_genai_seconds name ~provider ~model_id seconds =
   observe_seconds name ~labels:(genai_base_labels ~provider ~model_id) seconds
 ;;
 
-let observe_genai_tokens ~provider ~model_id ~token_kind tokens =
-  Otel_metric_store.observe_histogram
-    Otel_genai.Metric_name.client_token_usage
-    ~labels:(genai_token_labels ~provider ~model_id ~token_kind)
-    (float_of_int tokens)
+let measured_count value = value >= 0
+
+let observe_tokens ~provider ~model_id ~labels kind tokens =
+  if measured_count tokens
+  then (
+    let counter =
+      match kind with
+      | Input -> Otel_metric_store.metric_llm_provider_input_tokens
+      | Output -> Otel_metric_store.metric_llm_provider_output_tokens
+    in
+    let delta = Float.of_int tokens in
+    inc_counter counter ~labels ~delta;
+    Otel_metric_store.observe_histogram
+      Otel_genai.Metric_name.client_token_usage
+      ~labels:(genai_token_labels ~provider ~model_id ~token_kind:kind)
+      delta)
 ;;
 
 let add_genai_attrs attrs =
@@ -55,11 +66,11 @@ let add_genai_attrs attrs =
     ()
 ;;
 
-let positive_int_attrs attrs =
+let measured_count_attrs attrs =
   attrs
   |> List.filter_map (fun (key, value_opt) ->
     match value_opt with
-    | Some value when value > 0 -> Some (key, `Int value)
+    | Some value when measured_count value -> Some (key, `Int value)
     | Some _ | None -> None)
 ;;
 
@@ -86,7 +97,7 @@ let emit_usage_details
       ()
   =
   let detail_attrs =
-    positive_int_attrs
+    measured_count_attrs
       [ Otel_genai.Attr_key.gen_ai_usage_input_tokens, input_tokens
       ; Otel_genai.Attr_key.gen_ai_usage_output_tokens, output_tokens
       ; ( Otel_genai.Attr_key.gen_ai_usage_cache_creation_input_tokens
@@ -110,7 +121,6 @@ let emit_usage_details
     let attrs =
       [ Otel_genai.Attr_key.gen_ai_provider_name, `String provider
       ; Otel_genai.Attr_key.gen_ai_request_model, `String model_id
-      ; Otel_genai.Attr_key.gen_ai_response_model, `String model_id
       ]
       @ detail_attrs
       @ finish_attrs
@@ -226,16 +236,8 @@ let emit_retry ~provider ~model_id ~attempt =
 
 let emit_token_usage ~provider ~model_id ~input_tokens ~output_tokens =
   let labels = provider_model_labels ~provider ~model_id in
-  inc_counter
-    Otel_metric_store.metric_llm_provider_input_tokens
-    ~labels
-    ~delta:(float_of_int input_tokens);
-  inc_counter
-    Otel_metric_store.metric_llm_provider_output_tokens
-    ~labels
-    ~delta:(float_of_int output_tokens);
-  observe_genai_tokens ~provider ~model_id ~token_kind:Input input_tokens;
-  observe_genai_tokens ~provider ~model_id ~token_kind:Output output_tokens;
+  observe_tokens ~provider ~model_id ~labels Input input_tokens;
+  observe_tokens ~provider ~model_id ~labels Output output_tokens;
   emit_usage_details ~provider ~model_id ~input_tokens ~output_tokens ()
 ;;
 

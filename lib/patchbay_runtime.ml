@@ -160,7 +160,7 @@ let load_group_table ~config_root =
    the member stays. A patch with operator authority queues its wake as
    before, and the engine refuses the turn it would start, where the refusal
    is seen. Any other patch's event is withheld from every Keeper until the
-   zone can be read ([operator_patch_only]), and the passage record says so.
+   zone can be read ([receiver_of]), and the passage record says so.
    Leaving the member out would drop a broadcast without a trace. *)
 let engine_admits (owner : Runtime_account_access.engine_keeper_admission) =
   match owner with
@@ -898,20 +898,19 @@ let hint_keeper_wake ~base_path ~now ~keeper_name ~event_id = function
             (Keeper_lifecycle_admission.autonomous_denial_to_wire denial)
             event_id)
 
-(* A person's Keeper runs on that person's Runtime, so only a patch an
-   operator vouched for may open its turns. An access state that cannot be
-   read tells no person's Keeper from an operator's, so it restricts every
-   name until it can. *)
-let operator_patch_only (owner : Runtime_account_access.engine_keeper_admission)
-    =
+(* Whose Keeper a name is, for {!Patchbay_loop_laws.Recipients.admission}. A
+   person's Keeper runs on that person's Runtime, so the law admits only a
+   patch with authority over it. An access state that cannot be read tells
+   no person's Keeper from an operator's, so the name waits until it can. *)
+let receiver_of (owner : Runtime_account_access.engine_keeper_admission) =
   match owner with
-  | Runtime_account_access.Active_person_keeper _
-  | Runtime_account_access.Owner_disabled _
-  | Runtime_account_access.Authz_uncertain ->
-      true
   | Runtime_account_access.Registered_operator_keeper
   | Runtime_account_access.Unregistered_keeper ->
-      false
+      Patchbay_loop_laws.Recipients.Open
+  | Runtime_account_access.Active_person_keeper { owner; _ } ->
+      Patchbay_loop_laws.Recipients.Person (Authz_types.User_id.to_string owner)
+  | Runtime_account_access.Owner_disabled _ -> Patchbay_loop_laws.Recipients.Disabled
+  | Runtime_account_access.Authz_uncertain -> Patchbay_loop_laws.Recipients.Unread
 
 (* A Keeper is its declaration. A failed lookup for its name settles
    absence only if the parent can still be searched. The declaration
@@ -1906,18 +1905,12 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
         step ~patches:enabled_patches ~rosters
           ~owner_of_subject
           ~eval_gate:(gate_reader ~config ~rosters ~members_unread ~group_scan ~unread_members)
-          ~operator_patch_only:(fun keeper_name ->
-            operator_patch_only (owner_of keeper_name))
+          ~receiver:(fun keeper_name -> receiver_of (owner_of keeper_name))
           ~unread_members
           ~unread_aliases:unread.aliases
           ~source_unread:(source_unread ~owner_of unread)
           ~group_scan
           ~keeper_absent:(keeper_absent ~config)
-          ~owner_unread:(fun name ->
-            match owner_of name with
-            | Runtime_account_access.Authz_uncertain -> true
-            | Registered_operator_keeper | Active_person_keeper _
-            | Unregistered_keeper | Owner_disabled _ -> false)
           ~prior_delivery:
             (prior_delivery ~config
                ~not_before:(Option.value happened_at ~default:now)

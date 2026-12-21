@@ -516,21 +516,32 @@ type reach =
   | Walk_cables of { patch_id : string; cable_ids : string list }
 
 let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
-    ?(operator_patch_only = fun (_ : string) -> false)
+    ?(receiver = fun (_ : string) -> Patchbay_loop_laws.Recipients.Open)
+    ?(owner_standing = fun (_ : string) -> Patchbay_loop_laws.Recipients.Inactive)
     ?(prior_delivery = fun (_ : string) -> Receipt_absent)
     ?(unread_members = [])
     ?(unread_aliases = [])
     ?(source_unread = fun (_ : Patchbay_first_class.slug) (_ : string) -> false)
-    ?(owner_unread = fun (_ : string) -> false)
     ?(keeper_absent = fun (_ : string) -> false)
     ?(group_scan = fun gid ->
       if List.exists (fun r -> Patchbay_first_class.equal_slug r.group_id gid) rosters
       then Roles.Listed else Roles.Absent)
     ?(goal_links = Patchbay_signal.Goal_links_read)
     (envelope : Patchbay_signal.trigger_envelope) =
-  let can_wake (patch : Patchbay_toml.patch_doc) name =
-    Patchbay_loop_laws.Recipients.allowed patch.operator_authority
-      (fun () -> operator_patch_only name)
+  (* One verdict per patch and Keeper: whether the patch's row reaches the
+     Keeper, waits for a reading, or is withheld, and whether it vouches for
+     the turn. Only an owned patch reads its owner's standing. *)
+  let verdict (patch : Patchbay_toml.patch_doc) name =
+    Patchbay_loop_laws.Recipients.admission String.equal owner_standing
+      (Patchbay_loop_laws.Recipients.unowned patch.operator_authority)
+      (fun () -> receiver name)
+  in
+  let can_wake patch name = Patchbay_loop_laws.Recipients.admitted (verdict patch name) in
+  let awaits patch name = Patchbay_loop_laws.Recipients.awaits (verdict patch name) in
+  let vouched patch name =
+    match verdict patch name with
+    | Patchbay_loop_laws.Recipients.Allow vouched -> vouched
+    | Await | Withhold _ -> false
   in
   let raw_enabled =
     List.filter (fun (p : Patchbay_toml.patch_doc) -> p.enabled) patches
@@ -592,11 +603,11 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
     in
     let scan = group_scan gid in
     let included name = not (cable.exclude_actor && actor = Some name) in
-    let allowed name = can_wake patch name || owner_unread name in
+    let allowed name = can_wake patch name || awaits patch name in
     let hidden = List.filter included (Roles.hidden scan unread_members) in
     let possible =
       List.fold_left (fun names (name, _) ->
-        if owner_unread name then name :: names else names)
+        if awaits patch name then name :: names else names)
         (List.filter allowed hidden) withheld_eligible
     in
     let aliases =
@@ -663,7 +674,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
         enough 1 ~accept:(fun forced ->
           let target = owner_target ~forced patch cable env gid
               (Capacity.source path) candidates true in
-          Roles.viable owner_unread true target)
+          Roles.viable (awaits patch) true target)
     | In_group_quorum required -> enough required
     | In_group_dispatch_one | In_group_broadcast -> enough 1
     | In_keeper_inbox | In_addon_refresh | In_addon_act _
@@ -711,7 +722,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
     match cable.to_jack.target with
     | Patchbay_first_class.Mod_keeper name ->
         Capacity.direct path && Cable.direct (can_wake patch name)
-          (fun () -> owner_unread name) (fun () -> keeper_absent name)
+          (fun () -> awaits patch name) (fun () -> keeper_absent name)
     | Mod_group gid ->
         possible_group path patch cable env gid (group_candidates patch cable gid)
     | Mod_utility utility ->
@@ -751,7 +762,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
           cable_id = cable.id;
           ends = Patchbay_signal.ends_of_cable cable;
           also_via = [];
-          operator_authority = patch.operator_authority;
+          operator_authority = vouched patch keeper_name;
         }
     in
     let withheld_from keeper_name =
@@ -844,7 +855,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
                 | Roles.By_rank -> hand_to_one ())
             | Patchbay_first_class.In_group_broadcast ->
                 let rest =
-                  if List.exists (fun name -> can_wake patch name || owner_unread name) hidden
+                  if List.exists (fun name -> can_wake patch name || awaits patch name) hidden
                   then [retry Membership] else []
                 in
                 (match members, rest with

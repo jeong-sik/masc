@@ -542,11 +542,18 @@ let group_of name =
   | Ok id -> id
   | Error detail -> Alcotest.failf "group id: %s" detail
 
+(* The Keepers [restricted] names belong to a person; the rest are the
+   operator's. A person's Keeper takes rows only from a patch with authority
+   over it. *)
+let person_keepers restricted name =
+  if restricted name then Patchbay_loop_laws.Recipients.Person "person"
+  else Patchbay_loop_laws.Recipients.Open
+
 (* What the engine does with [moment]: the deliveries it makes and the ones
    it keeps back as closing a loop. *)
-let routed ?operator_authority ?operator_patch_only ~rosters cables moment =
+let routed ?operator_authority ?receiver ~rosters cables moment =
   E.step_trigger
-    ?operator_patch_only
+    ?receiver
     ~patches:[ read_patch ?operator_authority cables ]
     ~rosters
     ~owner_of_subject:(fun ~subject_key:(_ : string) -> None)
@@ -611,7 +618,7 @@ let test_one_roster_for_hearing_and_loops () =
 
 let test_blocked_receiver_cannot_close_a_loop () =
   let rosters = [{E.group_id=group_of "g"; members=["alice", E.Member_idle]}] in
-  let operator_patch_only = String.equal "alice" in
+  let receiver = person_keepers (String.equal "alice") in
   let closed keeper_name = P.Keeper_turn_closed {event_id="end";keeper_name} in
   List.iter (fun return_to ->
     let cables = [
@@ -619,12 +626,12 @@ let test_blocked_receiver_cannot_close_a_loop () =
       cable "keeper:bob.out.turn_closed" return_to ] in
     Alcotest.(check (list string)) "a restricted receiver cannot complete the return path"
       ["wake bob via c1"]
-      (routed ~operator_patch_only ~rosters cables (closed "alice"));
+      (routed ~receiver ~rosters cables (closed "alice"));
     Alcotest.(check (list string)) "the reverse row still cannot reach that member"
-      [] (routed ~operator_patch_only ~rosters cables (closed "bob"));
+      [] (routed ~receiver ~rosters cables (closed "bob"));
     Alcotest.(check (list string)) "an operator patch can return and must be held"
       ["kept back from bob via c1"]
-      (routed ~operator_authority:true ~operator_patch_only ~rosters cables (closed "alice")))
+      (routed ~operator_authority:true ~receiver ~rosters cables (closed "alice")))
     ["group:g.in.broadcast";"keeper:alice.in.inbox"]
 
 let test_mixed_authority_return_paths () =
@@ -638,7 +645,7 @@ let test_mixed_authority_return_paths () =
       cable "keeper:bob.out.turn_closed" "group:g.in.quorum:2"] in
     E.step_trigger ~patches:[forward;back] ~rosters
       ~owner_of_subject:(fun ~subject_key:_ -> None) ~eval_gate:(fun ~assuming:_ _ -> E.Gate_opens)
-      ~operator_patch_only:(String.equal restricted) closed
+      ~receiver:(person_keepers (String.equal restricted)) closed
   in
   (match routed_back ~operator_authority:false ~restricted:"guest" with
    | [E.Wake_keeper {keeper_name="bob";patch_id="forward";_}] -> ()

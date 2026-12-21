@@ -109,7 +109,41 @@ val hold : ('a1 -> 'a1 -> bool) -> bool -> 'a1 -> (unit -> 'a1 list) -> bool
 
 module Recipients :
  sig
-  val allowed : bool -> (unit -> bool) -> bool
+  type 'u authority =
+  | Operator
+  | Owned of 'u
+  | Shared
+
+  type standing =
+  | Active
+  | Inactive
+  | Unread_owner
+
+  type 'u receiver =
+  | Open
+  | Person of 'u
+  | Disabled
+  | Unread
+
+  type withhold =
+  | Operator_patch_required
+  | Owner_mismatch
+  | Patch_owner_inactive
+
+  type verdict =
+  | Allow of bool
+  | Await
+  | Withhold of withhold
+
+  val admission :
+    ('a1 -> 'a1 -> bool) -> ('a1 -> standing) -> 'a1 authority -> (unit ->
+    'a1 receiver) -> verdict
+
+  val admitted : verdict -> bool
+
+  val awaits : verdict -> bool
+
+  val unowned : bool -> 'a1 authority
 
   val eligible : ('a1 -> bool) -> ('a1 -> bool) -> 'a1 list -> 'a1 list
 

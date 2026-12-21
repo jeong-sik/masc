@@ -26,7 +26,13 @@ Print Assumptions Composition.Routing.withheld_iff.
 Print Assumptions Composition.Routing.delivered_cannot_return.
 Print Assumptions Composition.Routing.self_wake.
 Print Assumptions Composition.Routing.duplicate_control.
-Print Assumptions Recipients.allowed_iff.
+Print Assumptions Recipients.allow_iff.
+Print Assumptions Recipients.vouched_by_owner.
+Print Assumptions Recipients.await_iff.
+Print Assumptions Recipients.mismatch_iff.
+Print Assumptions Recipients.inactive_owner.
+Print Assumptions Recipients.unowned_iff.
+Print Assumptions Recipients.unowned_vouched.
 Print Assumptions Recipients.targets_iff.
 Print Assumptions Recipients.short.
 Print Assumptions Composition.Routing.live_targets_iff.

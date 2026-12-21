@@ -1741,12 +1741,12 @@ exclude_actor = false
       actor = Some "outsider";
     }
   in
-  let step ?(operator_authority = false) ?operator_patch_only
+  let step ?(operator_authority = false) ?receiver
       ?(owner = fun ~subject_key:(_ : string) -> None) members envelope =
     Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens)
       ~patches:[ patch ~operator_authority ]
       ~rosters:[ { Patchbay_engine.group_id = builders; members } ]
-      ~owner_of_subject:owner ?operator_patch_only envelope
+      ~owner_of_subject:owner ?receiver envelope
   in
   let idle name = (name, Patchbay_engine.Member_idle) in
   let busy name = (name, Patchbay_engine.Member_busy) in
@@ -1794,14 +1794,19 @@ exclude_actor = false
        (step [ idle "b1" ] { (submitted "submit-0") with actor = Some "b1" }));
   (* A member that takes rows only from operator patches is passed over when
      another member can take the event, and named when none can. *)
-  let only_operator name = String.equal name "b1" in
+  (* [b1] is a person's Keeper; it takes rows only from a patch with
+     authority over it. *)
+  let only_operator name =
+    if String.equal name "b1" then Patchbay_loop_laws.Recipients.Person "person"
+    else Patchbay_loop_laws.Recipients.Open
+  in
   Alcotest.(check (list string))
     "the unrestricted member takes it" [ "b2" ]
     (woke_keepers
-       (step ~operator_patch_only:only_operator [ idle "b1"; busy "b2" ]
+       (step ~receiver:only_operator [ idle "b1"; busy "b2" ]
           (submitted "submit-0")));
   (match
-     step ~operator_patch_only:only_operator [ idle "b1" ] (submitted "submit-0")
+     step ~receiver:only_operator [ idle "b1" ] (submitted "submit-0")
    with
    | [ Patchbay_engine.Withheld_from_keeper { keeper_name; _ } ] ->
        Alcotest.(check string) "the member it would have gone to" "b1"
@@ -1811,7 +1816,7 @@ exclude_actor = false
          "only restricted members: expected one Withheld_from_keeper, got %d"
          (List.length effects));
   (match
-     step ~operator_patch_only:only_operator [ idle "b1"; idle "b2" ]
+     step ~receiver:only_operator [ idle "b1"; idle "b2" ]
        { (submitted "submit-0") with actor = Some "b2" }
    with
    | [ Patchbay_engine.Withheld_from_keeper { keeper_name; _ } ] ->
@@ -1841,7 +1846,7 @@ exclude_actor = false
     "the busy owner takes its own event" [ "b2" ]
     (woke_keepers (step ~owner:(owned_by "b2") [ idle "b1"; busy "b2" ] done_));
   (match
-     step ~operator_patch_only:only_operator ~owner:(owned_by "b1")
+     step ~receiver:only_operator ~owner:(owned_by "b1")
        [ idle "b1"; idle "b2" ] done_
    with
    | [ Patchbay_engine.Withheld_from_keeper { keeper_name; cable_id; _ } ] ->
@@ -1855,7 +1860,7 @@ exclude_actor = false
   Alcotest.(check (list string))
     "a patch with operator authority reaches the restricted owner" [ "b1" ]
     (woke_keepers
-       (step ~operator_authority:true ~operator_patch_only:only_operator
+       (step ~operator_authority:true ~receiver:only_operator
           ~owner:(owned_by "b1") [ idle "b1"; idle "b2" ] done_))
 
 let test_engine_route_owner_and_broadcast () =
@@ -3294,7 +3299,9 @@ exclude_actor = false
     Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches:[ patch ]
       ~rosters
       ~owner_of_subject:(fun ~subject_key:_ -> None)
-      ~operator_patch_only:(String.equal "pat")
+      ~receiver:(fun name ->
+          if String.equal name "pat" then Patchbay_loop_laws.Recipients.Person "pat-owner"
+          else Patchbay_loop_laws.Recipients.Open)
       env
   in
   let withheld effects =

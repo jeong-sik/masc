@@ -100,9 +100,13 @@ Proof.
 Qed.
 
 Section Live.
-Context {Keeper : Type}.
-Variable authority : bool.
-Variables restricted actor_is : Keeper -> bool.
+Context {Keeper Person : Type}.
+Variable same_person : Person -> Person -> bool.
+Hypothesis person_identity : forall x y, same_person x y = true <-> x = y.
+Variable standing_of : Person -> L.Recipients.standing.
+Variable authority : L.Recipients.authority Person.
+Variable receiver : Keeper -> L.Recipients.receiver Person.
+Variable actor_is : Keeper -> bool.
 Variable port : L.out_kind.
 Variable wake : L.wake_kind.
 Variable exclude : bool.
@@ -110,7 +114,9 @@ Variable enough : list Keeper -> bool.
 Variable required : nat.
 Hypothesis threshold : forall ys, enough ys = true <-> required <= length ys.
 
-Definition can_receive k := L.Recipients.allowed authority (fun _ => restricted k).
+Definition verdict k :=
+  L.Recipients.admission same_person standing_of authority (fun _ => receiver k).
+Definition can_receive k := L.Recipients.admitted (verdict k).
 Definition turns k :=
   L.continues L.W_Turn (L.hears L.OK_Group port L.FL_None) false
     (L.starts L.IP_Group wake) exclude (actor_is k).
@@ -122,19 +128,40 @@ Definition live_targets g members :=
 
 Theorem live_targets_iff g members k :
   In k (live_targets g members) <->
-  In g groups /\ In k members /\ (authority = true \/ restricted k = false) /\
+  In g groups /\ In k members /\ (exists vouched, verdict k = L.Recipients.Allow vouched) /\
   turns k = true /\ required <= length (L.Recipients.eligible can_receive turns members).
 Proof.
   unfold live_targets. rewrite same_source.
   destruct (at_group g); [|simpl; intuition discriminate].
   rewrite L.Recipients.targets_iff, threshold.
-  unfold can_receive. rewrite L.Recipients.allowed_iff. tauto.
+  assert (Receive : can_receive k = true <->
+                    exists vouched, verdict k = L.Recipients.Allow vouched).
+  { unfold can_receive, L.Recipients.admitted.
+    destruct (verdict k) as [v| |w]; split.
+    - intros _. exists v. reflexivity.
+    - intros _. reflexivity.
+    - intros Bad. discriminate Bad.
+    - intros [v Bad]. discriminate Bad.
+    - intros Bad. discriminate Bad.
+    - intros [v Bad]. discriminate Bad. }
+  rewrite Receive. tauto.
 Qed.
 
+(** In a group, a Keeper that takes rows only from some patches is reached
+    by an operator's patch or by its own person's patch. *)
 Theorem group_authority g members k :
   In k (live_targets g members) ->
-  authority = false -> restricted k = false /\ In g groups.
-Proof. rewrite live_targets_iff. intuition congruence. Qed.
+  In g groups /\
+  (authority = L.Recipients.Operator \/ receiver k = L.Recipients.Open \/
+   exists p, authority = L.Recipients.Owned p /\ receiver k = L.Recipients.Person p /\
+             standing_of p = L.Recipients.Active).
+Proof.
+  rewrite live_targets_iff. intros (Heard&_&[vouched Allowed]&_&_).
+  split; [exact Heard|]. unfold verdict in Allowed.
+  apply L.Recipients.allow_iff in Allowed; [|exact person_identity].
+  destruct Allowed as [[-> _]|[[Reached _]|[p (->&Active&Reached&_)]]];
+    [left; reflexivity|right; left; exact Reached|right; right; eauto].
+Qed.
 End Live.
 
 Section Graph.
@@ -213,13 +240,19 @@ Theorem duplicate_control :
   In tt (map group_of (filter member [false;true])).
 Proof. repeat split; simpl; auto. Qed.
 
-Definition pair (declared : bool) :=
-  live_targets group_of unit_eq member [true] declared (fun b : bool => b)
+(* Keeper [true] belongs to the one person [tt]; Keeper [false] is the
+   operator's. A quorum of two needs both. *)
+Definition pair standing (a : L.Recipients.authority unit) :=
+  live_targets group_of unit_eq member [true] unit_eq (fun _ => standing) a
+    (fun b : bool => if b then L.Recipients.Person tt else L.Recipients.Open)
     (fun _ => false) L.OP_Turn_closed L.WK_Now false
     (fun xs => Nat.leb 2 (length xs)) tt [false;true].
 
 Theorem mixed_control :
-  pair false = [] /\ pair true = [false;true] /\
+  pair L.Recipients.Active L.Recipients.Shared = [] /\
+  pair L.Recipients.Active L.Recipients.Operator = [false;true] /\
+  pair L.Recipients.Active (L.Recipients.Owned tt) = [false;true] /\
+  pair L.Recipients.Inactive (L.Recipients.Owned tt) = [] /\
   groups group_of unit_eq member [true] = [tt].
 Proof. repeat split; reflexivity. Qed.
 End Routing.

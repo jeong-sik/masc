@@ -404,10 +404,76 @@ let hold eqb edge turn walk =
 
 module Recipients =
  struct
-  (** val allowed : bool -> (unit -> bool) -> bool **)
+  type 'u authority =
+  | Operator
+  | Owned of 'u
+  | Shared
 
-  let allowed declared restricted =
-    if declared then true else negb (restricted ())
+  type standing =
+  | Active
+  | Inactive
+  | Unread_owner
+
+  type 'u receiver =
+  | Open
+  | Person of 'u
+  | Disabled
+  | Unread
+
+  type withhold =
+  | Operator_patch_required
+  | Owner_mismatch
+  | Patch_owner_inactive
+
+  type verdict =
+  | Allow of bool
+  | Await
+  | Withhold of withhold
+
+  (** val admission :
+      ('a1 -> 'a1 -> bool) -> ('a1 -> standing) -> 'a1 authority -> (unit ->
+      'a1 receiver) -> verdict **)
+
+  let admission same standing_of a r =
+    match a with
+    | Operator -> Allow true
+    | Owned u ->
+      (match standing_of u with
+       | Active ->
+         (match r () with
+          | Open -> Allow false
+          | Person v ->
+            if same u v then Allow true else Withhold Owner_mismatch
+          | Disabled -> Withhold Operator_patch_required
+          | Unread -> Await)
+       | Inactive -> Withhold Patch_owner_inactive
+       | Unread_owner -> Await)
+    | Shared ->
+      (match r () with
+       | Open -> Allow false
+       | Person _ -> Withhold Operator_patch_required
+       | Disabled -> Withhold Operator_patch_required
+       | Unread -> Await)
+
+  (** val admitted : verdict -> bool **)
+
+  let admitted = function
+  | Allow _ -> true
+  | Await -> false
+  | Withhold _ -> false
+
+  (** val awaits : verdict -> bool **)
+
+  let awaits = function
+  | Allow _ -> false
+  | Await -> true
+  | Withhold _ -> false
+
+  (** val unowned : bool -> 'a1 authority **)
+
+  let unowned = function
+  | true -> Operator
+  | false -> Shared
 
   (** val eligible :
       ('a1 -> bool) -> ('a1 -> bool) -> 'a1 list -> 'a1 list **)
@@ -654,8 +720,8 @@ module Cable =
 
   (** val direct : bool -> (unit -> bool) -> (unit -> bool) -> bool **)
 
-  let direct allowed0 uncertain absent0 =
-    if (||) allowed0 (uncertain ()) then negb (absent0 ()) else false
+  let direct allowed uncertain absent0 =
+    if (||) allowed (uncertain ()) then negb (absent0 ()) else false
  end
 
 module Roles =

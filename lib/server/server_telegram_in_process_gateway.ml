@@ -34,7 +34,7 @@ let accept_update ?base_dir ~claim_root ~resolve ~dispatch_for_delivery ~bot_use
           let conversation_id=Keeper_telegram_coordinates.conversation_id ~bot_user_id ~chat_id:message.chat_id
             ~message_thread_id:message.message_thread_id ~direct_messages_topic_id:message.direct_messages_topic_id in
           let external_message_id=string_of_int message.message_id in
-          let delivery:Gate_keeper_backend.connector_delivery={continuation_channel;fork_candidate=None;
+          let delivery:Gate_keeper_backend.connector_delivery={continuation_channel;fork_candidate=None;authored_content=None;
             surface=Keeper_telegram_coordinates.surface ~bot_user_id ~chat_id:message.chat_id
               ~message_thread_id:message.message_thread_id ~direct_messages_topic_id:message.direct_messages_topic_id ~reply_to_message_id;
             conversation_id=Some conversation_id;external_message_id=Some external_message_id;workspace_id=None; attachments=[]} in

@@ -71,6 +71,13 @@ type decoded_input =
   ; attachments : Keeper_chat_store.attachment list
   }
 
+let mention_policy = function
+  | Surface_ref.Discord _ -> Keeper_chat_store.Supplied_mentions
+  | Surface_ref.Dashboard _ | Surface_ref.Gate _ | Surface_ref.Slack _
+  | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Webhook _ ->
+    Keeper_chat_store.Parse_mentions
+;;
+
 let source_schema = "masc.keeper_chat_operation.source.v5"
 let attachment_source_schema = "masc.keeper_chat_operation.source.v6"
 let choice_source_schema = "masc.keeper_chat_operation.source.v7"

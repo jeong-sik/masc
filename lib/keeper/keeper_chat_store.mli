@@ -271,9 +271,8 @@ type chat_message = Keeper_chat_types.chat_message = {
           reads return them to the dashboard and the terminal UI. [None] on
           rows written before this field and on non-assistant rows. *)
   mentions : Keeper_identity.Keeper_id.t list;
-      (** Mention ids parsed once at append from the
-          persisted user content (plus connector-supplied explicit
-          mentions), unless the writer explicitly selected passive context.
+      (** Mention ids derived from the redacted authored text and explicit
+          connector mentions. Display-only additions are excluded.
           [[]] on passive context, tool/assistant lines, mention-free lines,
           and rows written before this field.  Malformed persisted entries
           are reported as persistence read drops and skipped; the row stays
@@ -619,11 +618,13 @@ val project_user_input :
     inbound user line with no paired assistant turn. Written at delivery time by the inbound
     recorder — the Discord gateway's ambient arm and the gate dispatch
     boundary — so the line lands whether or not a turn starts or
-    replies. Same failure policy as {!append_turn}. *)
+    replies. [authored_content] restricts mention parsing to the author's
+    words before adding display-only material. Same failure policy as {!append_turn}. *)
 val append_user_message :
   base_dir:string ->
   keeper_name:string ->
   content:string ->
+  ?authored_content:string ->
   ?attachments:attachment list ->
   ?surface:Surface_ref.t ->
   ?conversation_id:string ->
@@ -633,8 +634,9 @@ val append_user_message :
   unit ->
   unit
 
-type mention_policy = Parse_mentions | Passive_context
+type mention_policy = Parse_mentions | Supplied_mentions | Passive_context
 (** [Parse_mentions] parses persisted content and includes explicit mentions.
+    [Supplied_mentions] uses only the IDs supplied in [extra_mentions].
     [Passive_context] persists an empty mention list, even for literal @names or
     supplied extra mentions. A row written with disposition [Passive_row] also
     persists an empty mention list, whichever policy is given. An

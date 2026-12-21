@@ -50,6 +50,7 @@ let test_image_output_vocab_roundtrip () =
     ; Cap.In_turn_acp_chunk
     ; Cap.Endpoint_images_api Cap.Openai_images_v1
     ; Cap.Endpoint_images_api Cap.Zai_images_v4
+    ; Cap.Endpoint_images_api Cap.Xai_images_v1
     ; Cap.Endpoint_images_api Cap.Gemini_imagen_predict
     ]
   in
@@ -75,7 +76,7 @@ let test_image_output_vocab_roundtrip () =
         ("dialect roundtrip " ^ s)
         (Some dialect)
         (Cap.images_api_dialect_of_string s))
-    [ Cap.Openai_images_v1; Cap.Zai_images_v4; Cap.Gemini_imagen_predict ];
+    [ Cap.Openai_images_v1; Cap.Zai_images_v4; Cap.Xai_images_v1; Cap.Gemini_imagen_predict ];
   check
     (option dialect_testable)
     "unknown dialect rejected"
@@ -303,6 +304,14 @@ let test_models_toml_image_output_contracts () =
     "zai-image"
     "glm-image"
     (Cap.Endpoint_images_api Cap.Zai_images_v4);
+  check_row
+    "xai-image"
+    "grok-imagine-image-2.0"
+    (Cap.Endpoint_images_api Cap.Xai_images_v1);
+  check_row
+    "xai-image"
+    "grok-imagine-image"
+    (Cap.Endpoint_images_api Cap.Xai_images_v1);
   check_row
     "openrouter-image"
     "google/gemini-3.1-flash-image"
@@ -1197,6 +1206,25 @@ let test_image_gen_dialects_pure () =
     "imagen predict url"
     "https://generativelanguage.googleapis.com/v1beta/models/imagen-4.0-generate-001:predict"
     (Image_gen.request_url ~dialect:Cap.Gemini_imagen_predict ~config:imagen_cfg);
+  let xai_cfg =
+    { openai_cfg with
+      base_url = "https://api.x.ai/v1"
+    ; request_path = "/images/generations"
+    ; model_id = "grok-imagine-image-2.0"
+    }
+  in
+  check
+    string
+    "xai url"
+    "https://api.x.ai/v1/images/generations"
+    (Image_gen.request_url ~dialect:Cap.Xai_images_v1 ~config:xai_cfg);
+  check
+    string
+    "xai blank path on bare origin"
+    "https://api.x.ai/v1/images/generations"
+    (Image_gen.request_url
+       ~dialect:Cap.Xai_images_v1
+       ~config:{ xai_cfg with base_url = "https://api.x.ai"; request_path = "" });
   check
     (option string)
     "infer_image_mime_of_url_opt strips query and fragment"
@@ -1282,6 +1310,35 @@ let test_image_gen_dialects_pure () =
     "gemini_imagen_predict unsupported options"
     [ "quality" ]
     (Image_gen.unsupported_options ~dialect:Cap.Gemini_imagen_predict full_req);
+  check
+    (list string)
+    "xai_images_v1 unsupported options"
+    [ "size"; "quality"; "output_format"; "negative_prompt" ]
+    (Image_gen.unsupported_options ~dialect:Cap.Xai_images_v1 full_req);
+  check
+    bool
+    "negative_prompt rejected on xai_images_v1"
+    true
+    (Result.is_error
+       (Image_gen.build_request_body ~dialect:Cap.Xai_images_v1 ~config:xai_cfg full_req));
+  (* xAI is sent what it takes and asked for base64, never a temporary url. *)
+  let xai_req = { full_req with Image_gen.negative_prompt = None } in
+  (match Image_gen.build_request_body ~dialect:Cap.Xai_images_v1 ~config:xai_cfg xai_req with
+   | Error e -> fail ("xai body: " ^ e)
+   | Ok body ->
+     check
+       string
+       "xai body"
+       {|{"model":"grok-imagine-image-2.0","prompt":"a calm lighthouse","n":2,"aspect_ratio":"16:9","response_format":"b64_json"}|}
+       body);
+  (match
+     Image_gen.parse_response
+       ~dialect:Cap.Xai_images_v1
+       {|{"data":[{"b64_json":"aGVsbG8="}]}|}
+   with
+   | Ok [ { Image_gen.data_bytes = Some "hello"; mime_type = None; remote_url = None; _ } ] -> ()
+   | Ok images -> fail (Printf.sprintf "xai parse: %d unexpected images" (List.length images))
+   | Error e -> fail ("xai parse: " ^ e));
   check
     (list string)
     "in_turn_gemini_modalities unsupported options"

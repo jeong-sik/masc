@@ -180,6 +180,7 @@ type tool_result_media_mode =
 type images_api_dialect =
   | Openai_images_v1
   | Zai_images_v4
+  | Xai_images_v1
   | Gemini_imagen_predict
 [@@deriving show, eq]
 
@@ -960,6 +961,7 @@ let tool_result_media_mode_to_string = function
 let images_api_dialect_table =
   [ "openai_images_v1", Openai_images_v1
   ; "zai_images_v4", Zai_images_v4
+  ; "xai_images_v1", Xai_images_v1
   ; "gemini_imagen_predict", Gemini_imagen_predict
   ]
 ;;
@@ -973,6 +975,7 @@ let images_api_dialect_of_string raw =
 let images_api_dialect_to_string = function
   | Openai_images_v1 -> "openai_images_v1"
   | Zai_images_v4 -> "zai_images_v4"
+  | Xai_images_v1 -> "xai_images_v1"
   | Gemini_imagen_predict -> "gemini_imagen_predict"
 ;;
 
@@ -985,6 +988,7 @@ let image_output_contract_table =
   ; "in_turn_acp_chunk", In_turn_acp_chunk
   ; "openai_images_v1", Endpoint_images_api Openai_images_v1
   ; "zai_images_v4", Endpoint_images_api Zai_images_v4
+  ; "xai_images_v1", Endpoint_images_api Xai_images_v1
   ; "gemini_imagen_predict", Endpoint_images_api Gemini_imagen_predict
   ]
 ;;

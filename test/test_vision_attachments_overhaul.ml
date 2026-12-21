@@ -1425,6 +1425,7 @@ let test_image_siblings_come_from_the_catalog () =
       ; provider "openai_other_port" "openai-compatible-http" "https://api.openai.com:8443/v1"
       ; provider "zai_coding" "openai-compatible-http" "https://api.z.ai/api/coding/paas/v4"
       ; provider "zai_cn" "openai-compatible-http" "https://open.bigmodel.cn/api/paas/v4"
+      ; provider "xai" "openai-compatible-http" "https://api.x.ai/v1"
       ; provider ~kind:"anthropic" "zai_anthropic" "messages-http" "https://api.z.ai/api/anthropic"
       ; provider "gemini" "gemini-http" "https://generativelanguage.googleapis.com/v1beta"
       ; provider
@@ -1444,6 +1445,7 @@ max-context = 1000000
 [openai_other_port.chat]
 [zai_coding.chat]
 [zai_cn.chat]
+[xai.chat]
 [zai_anthropic.chat]
 [gemini.flash]
 [gemini_openai.flash]
@@ -1504,6 +1506,9 @@ max-context = 1000000
   check url_path "the mainland Z.AI endpoint derives glm-image"
     (Some ("/api/paas/v4/images/generations", "zai_images_v4"))
     (endpoint "zai_cn.glm-image");
+  check url_path "an xAI runtime derives Grok Imagine as base64 over the xAI images API"
+    (Some ("/v1/images/generations", "xai_images_v1"))
+    (endpoint "xai.grok-imagine-image-2.0");
   check bool "an Anthropic-wire endpoint on the Z.AI host gets no sibling" false
     (from_runtime "zai_anthropic");
   check bool "a Gemini runtime keeps its in-turn image sibling" true

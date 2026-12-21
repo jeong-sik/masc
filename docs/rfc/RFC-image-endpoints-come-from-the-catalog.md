@@ -146,12 +146,16 @@ sibling_targets(rt):
 | 단계 | 내용 |
 |---|---|
 | 기본 경로 | base 가 `/v1` 로 끝나면 `/images/generations`, 아니면 `/v1/images/generations`(OpenAI 와 같다) |
-| 본문 | `model`, `prompt`, `n`(있을 때), `aspect_ratio`(있을 때), 모델이 지원하는 `quality` 값(있을 때), `response_format = "b64_json"` |
-| 지원하지 않음 | `size`, `output_format`, `negative_prompt` 는 보내지 않고 `ignored_options` 로 돌려준다 |
+| 본문 | `model`, `prompt`, `n`(있을 때), `aspect_ratio`(있을 때), `response_format = "b64_json"` |
+| 지원하지 않음 | `size`, `quality`, `output_format` 는 보내지 않고 `ignored_options` 로 돌려준다. `negative_prompt` 는 `openai_images_v1`·`zai_images_v4` 처럼 거절한다 |
 | 응답 | `parse_openai_or_zai_data` 를 그대로 쓴다. `b64_json` 과 `mime_type` 을 읽는다 |
 
 - `response_format` 을 `b64_json` 으로 고정하는 이유: 기본값 `url` 은 임시 URL 이라 한 번 더 내려받아야 하고, 그 사이에 만료될 수 있다.
-- `quality` 는 `grok-imagine-image-2.0` 에서 `low`, `medium`, `auto` 를 지원한다. 도구는 공급자 공통 인자로 `high` 도 안내하므로, 카탈로그 모델 행이 선언한 품질 값만 보내며, 그 밖의 값은 `ignored_options` 에 기록한다. [공식 이미지 생성 문서](https://docs.x.ai/developers/model-capabilities/images/generation#quality)
+- `quality` 는 보내지 않는다. API 기본값 `auto` 가 답한다.
+  - `grok-imagine-image-2.0` 만 `low`, `medium`, `auto` 를 받는다. [공식 이미지 생성 문서](https://docs.grok.com/developers/model-capabilities/images/generation#quality)
+  - 도구는 공급자 공통 인자로 `high` 도 안내한다. 받지 않는 값은 400 이고, `keeper_generate_image` 는 400 에서 다음 후보로 넘어가지 않고 멈춘다.
+  - 처음 결정은 "카탈로그 모델 행이 선언한 품질 값만 보낸다"였다. 카탈로그에는 품질 값을 적는 칸이 없고, 그 칸을 만들려면 `Capabilities` 까지 바꿔야 한다. 그래서 2단계 PR(2026-12-21)은 품질을 보내지 않는다. 품질 조절이 필요해지면 그 칸을 먼저 만든다.
+- xAI 문서는 2026-12 에 `docs.grok.com` 으로 옮겼고, 예시 주소도 `api.grok.com` 이다. `api.x.ai` 도 같은 키로 같은 모델 목록을 돌려준다(2026-12-21 `/v1/models` 확인). 운영 `[providers.xai]` 와 카탈로그 `xai` 행이 `api.x.ai` 라서 `xai-image` 행도 `api.x.ai` 에 둔다. `api.grok.com` 을 endpoint 로 쓰는 runtime 은 이 sibling 을 얻지 못한다.
 - `n` 의 1–10 범위는 xAI 가 정한 한도다. 넘으면 API 가 거절하고, 그 오류를 그대로 보여 준다.
 - `resolution` 은 `keeper_generate_image` 에 맞는 인자가 없어 보내지 않는다. API 기본값을 쓴다.
 

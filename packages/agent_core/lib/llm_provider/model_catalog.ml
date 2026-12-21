@@ -1145,9 +1145,15 @@ let of_toml_string ~source contents =
 
 let load_file path = parse_catalog ~source:path (fun () -> Otoml.Parser.from_file path)
 
-let load_default () =
-  of_toml_string ~source:"embedded default model catalog" Model_catalog_embedded.contents
+(* The embedded bytes and both indexes are immutable for the life of the
+   binary. Share parsing across direct callers and Catalog_snapshot. A file
+   read and a user publication still have their own lifetimes. *)
+let embedded =
+  Lazy.Mutexed.from_fun (fun () ->
+    of_toml_string ~source:"embedded default model catalog" Model_catalog_embedded.contents)
 ;;
+
+let load_default () = Lazy.Mutexed.force embedded
 
 let lookup t model_id =
   Row_key_map.find_opt (Model_identifiers.Model_id.equality_key model_id) t.bare_rows

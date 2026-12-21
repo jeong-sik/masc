@@ -333,6 +333,9 @@ type post_request =
           (** this start's number from {!Runtime_store.begin_setup_login};
               its stream's messages carry it back *)
       integration_id : string;
+      expected_scope_id : string option;
+          (** Selected runtime account for operator logins. Personal accounts
+              are created from a template and name no operator scope. *)
       terminal_size : (int * int) option;
     }
   | Post_setup_login_input of {

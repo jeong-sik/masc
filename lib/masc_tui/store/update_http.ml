@@ -2796,15 +2796,28 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( Model.with_toast ~now ~level:Model.Toast_error
           (Msg.http_error_summary err) { m with incidents; account }
       , [] )
-  | Msg.Reply_setup_login_receipt { result = Error err; _ } ->
+  | Msg.Reply_setup_login_receipt { owner; origin; result = Error err } ->
       let next, cmds =
         record_http_incident ~now ~source:(Health.Source_runtime "setup_login")
           ~context:(Say.make ~ko:"계정 로그인" ~en:"Account login")
           err m
       in
+      let refresh =
+        match owner, origin, err with
+        | Wire_runtime.Setup_login_operator, Msg.Login_stream _, Msg.Http_error { status = 409; _ } ->
+            [ Cmd.Get_runtime_accounts; Cmd.Get_setup_inventory ]
+            |> List.filter_map (fun req ->
+                if Rbac_policy.can_fetch_get m.auth_session req then
+                  Some (Cmd.Http_get { epoch = m.epoch; req })
+                else None)
+        | Wire_runtime.Setup_login_person, _, _
+        | Wire_runtime.Setup_login_operator, Msg.Login_status _, _
+        | Wire_runtime.Setup_login_operator, Msg.Login_stream _,
+          (Msg.Transport _ | Workspace_mismatch _ | Http_error _ | Decode_error _) -> []
+      in
       ( Model.with_toast ~now ~level:Model.Toast_error
           (Msg.http_error_summary err) next
-      , cmds )
+      , refresh @ cmds )
   | Msg.Reply_runtime_assignment { keeper_name; runtime_id; result = Ok () } ->
       let target_str = Option.value runtime_id ~default:"(default)" in
       let next =

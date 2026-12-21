@@ -8389,6 +8389,7 @@ let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
                      owner = Wire_runtime.Setup_login_person;
                      attempt = _;
                      integration_id = "vibe_acp";
+                     expected_scope_id = None;
                      terminal_size = Some (36, 136);
                    } as request);
                _;
@@ -8419,6 +8420,7 @@ let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
                      owner = Wire_runtime.Setup_login_person;
                      attempt = _;
                      integration_id = "vibe_acp";
+                     expected_scope_id = None;
                      terminal_size = Some (r, c);
                    } as request);
                _;
@@ -8454,6 +8456,7 @@ let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
                      owner = Wire_runtime.Setup_login_person;
                      attempt = _;
                      integration_id = "vibe_acp";
+                     expected_scope_id = None;
                      terminal_size = Some (256, 256);
                    } as request);
                _;
@@ -23675,6 +23678,7 @@ let test_oauth_auto_open_input_and_event_reads () =
             owner = Wire_runtime.Setup_login_person;
             attempt = 1;
             integration_id = "codex_cli";
+            expected_scope_id = None;
             terminal_size = None;
           }));
   let txt_req =

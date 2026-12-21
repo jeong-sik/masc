@@ -1995,6 +1995,7 @@ let submit_inline_modal ~now (m : Model.t) =
                               owner = Wire_runtime.Setup_login_person;
                               attempt;
                               integration_id;
+                              expected_scope_id = None;
                               terminal_size =
                                 Wire_runtime.clamp_setup_login_terminal_size
                                   ~rows:m.viewport.rows ~columns:m.viewport.cols;
@@ -2026,6 +2027,7 @@ let submit_inline_modal ~now (m : Model.t) =
                               owner = Wire_runtime.Setup_login_person;
                               attempt;
                               integration_id;
+                              expected_scope_id = None;
                               terminal_size =
                                 Wire_runtime.clamp_setup_login_terminal_size
                                   ~rows:m.viewport.rows ~columns:m.viewport.cols;

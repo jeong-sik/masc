@@ -1,0 +1,62 @@
+module Index = Runtime_declaration_index
+
+let filter_map (config : Runtime_schema.config) f =
+  let providers =
+    List.filter (fun (p : Runtime_schema.provider) -> p.enabled) config.providers
+    |> Index.make ~key:(fun (p : Runtime_schema.provider) -> p.id)
+  in
+  let models = Index.make ~key:(fun (m : Runtime_schema.model_spec) -> m.id) config.models in
+  List.filter_map
+    (fun (binding : Runtime_schema.binding) ->
+       if not binding.enabled
+       then None
+       else (
+         match Index.find providers binding.provider_id, Index.find models binding.model_id with
+         | Some provider, Some model ->
+           (* Setup edits declarations, not a credential-probing runtime.
+              Preserve the most specific configured window in its form. *)
+           let context =
+             Runtime_context_window.declared ~binding ~provider ~model
+             |> Option.map (fun (scope, tokens) -> tokens, Runtime_context_laws.origin scope false)
+           in
+           f binding provider model ~context ~choice:(Runtime_setup_spec.choice_of_provider provider)
+         | _ -> None))
+    config.bindings
+;;
+
+let acp_model_rows ~client config =
+  let rows =
+    filter_map config (fun binding provider model ~context ~choice ->
+      if provider.api_format <> Runtime_schema.Acp_runtime
+         || Option.bind choice Runtime_setup_spec.official_client <> Some client
+      then None
+      else Option.map (fun (tokens, source) ->
+        let image =
+          Option.bind model.capabilities (fun c -> c.Runtime_schema.supports_image_input)
+        in
+        `Assoc
+          [ "id", `String (Runtime_schema.binding_key binding)
+          ; "api_name", `String model.api_name
+          ; "label", `String (Printf.sprintf "%s (%d tokens)" model.api_name tokens)
+          ; "max_context", `Int tokens
+          ; "max_context_source", `String (Runtime_context_window.source_name source)
+          ; "wizard_default", `Bool binding.wizard_default
+          ; "supports_tools", `Bool model.tools_support
+          ; "supports_streaming", `Bool model.streaming
+          ; "supports_image_input", (match image with None -> `Null | Some b -> `Bool b)
+          ]) context)
+  in
+  `List rows
+;;
+
+let installed_acp_model_rows ~client =
+  let open Result.Syntax in
+  let* document = Shipped_runtime_toml.document () in
+  let* config =
+    Runtime_toml.parse_toml document
+    |> Result.map_error (fun errors ->
+      String.concat "\n" (List.map (fun (e : Runtime_toml.parse_error) ->
+        Printf.sprintf "Installed runtime.toml (%s): %s" e.path e.message) errors))
+  in
+  Ok (acp_model_rows ~client config)
+;;

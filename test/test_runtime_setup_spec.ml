@@ -446,6 +446,68 @@ max-context = 8192
     (Some "mistral_vibe") (find "integrations" "id" "vibe_acp")
 ;;
 
+let test_acp_setup_models () =
+  let config =
+    match Runtime_toml.parse_string {|
+[providers.kimi]
+protocol = "acp"
+driver = "antigravity"
+command = "vibe"
+max-context = 7777
+[providers.other]
+protocol = "acp"
+driver = "kimi_code"
+command = "agy"
+[providers.off]
+protocol = "acp"
+driver = "antigravity"
+command = "agy"
+enabled = false
+[models.wide]
+api-name = "same"
+max-context = 9999
+tools-support = true
+streaming = false
+[models.wide.capabilities]
+supports-image-input = false
+[models.bounded]
+api-name = "same"
+[models.unset]
+api-name = "unknown"
+[kimi.wide]
+wizard-default = true
+[kimi.bounded]
+max-context = 3333
+[kimi.unset]
+enabled = false
+[other.wide]
+[other.unset]
+[off.wide]
+|} with
+    | Ok config -> config
+    | Error errors -> Alcotest.fail (String.concat "\n" (List.map Runtime_toml.show_parse_error errors))
+  in
+  let open Yojson.Safe.Util in
+  let rows client = Runtime_wizard_inventory.acp_model_rows ~client config |> to_list in
+  let fields key rows = List.map (fun row -> member key row) rows in
+  let ids rows = List.map to_string (fields "id" rows) in
+  let selected = rows Antigravity in
+  Alcotest.(check (list string)) "driver and enabled bindings"
+    ["kimi.wide"; "kimi.bounded"] (ids selected);
+  Alcotest.(check (list string)) "same wire model remains selectable twice"
+    ["same"; "same"] (List.map to_string (fields "api_name" selected));
+  Alcotest.(check (list int)) "binding then provider then model"
+    [7777; 3333; 9999] (List.map to_int (fields "max_context" (selected @ rows Kimi_code)));
+  Alcotest.(check (list string)) "no invented context"
+    ["other.wide"] (ids (rows Kimi_code));
+  Alcotest.(check (list (option bool))) "explicit false and unknown stay different"
+    [Some false; None] (List.map to_bool_option (fields "supports_image_input" selected));
+  Alcotest.(check (list bool)) "only declared default"
+    [true; false] (List.map to_bool (fields "wizard_default" selected));
+  Alcotest.(check bool) "declared streaming" false (List.hd selected |> member "supports_streaming" |> to_bool);
+  Alcotest.(check bool) "declared tools" true (List.hd selected |> member "supports_tools" |> to_bool)
+;;
+
 let test_inventory_groups_existing_account_providers () =
   let source = {|
 [providers.first]
@@ -764,6 +826,7 @@ let () = Alcotest.run "native runtime setup spec" ["contract",[
   Alcotest.test_case "HTTP request surface survives setup" `Quick test_http_request_surface;
   Alcotest.test_case "existing and disabled account identity" `Quick test_configured_account_resolution;
   Alcotest.test_case "a declared driver owns setup and login" `Quick test_inventory_identifies_clients_from_their_driver;
+  Alcotest.test_case "ACP setup models preserve binding identity and capability evidence" `Quick test_acp_setup_models;
   Alcotest.test_case "inventory groups existing account providers without renaming" `Quick test_inventory_groups_existing_account_providers;
   Alcotest.test_case "image declaration survives native save" `Quick test_image_declaration_survives_native_save;
   Alcotest.test_case "catalog image declaration provenance survives discovery and save" `Quick test_catalog_image_declarations_survive_discovery_and_save;

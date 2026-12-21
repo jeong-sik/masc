@@ -7,7 +7,6 @@ type destination =
 
 type write =
   | Embed of Discord.embed
-  | Audio_link of string
   | Upload of Discord.upload * Discord.upload list
   | Refused of Discord.error
 
@@ -16,7 +15,7 @@ module Seen = Set.Make (String)
 type t =
   { destination : destination option
   ; base_url : string option
-  ; mutable files : unit Media.batch
+  ; mutable files : Media.batch
   ; mutable seen : Seen.t
   ; mutable writes_rev : write list }
 
@@ -37,34 +36,42 @@ let add_file t item =
   | Error File_count -> queue t (refuse "file count exceeds the Discord message limit")
   | Error Total_bytes -> queue t (refuse "reply files exceed the local byte limit")
 
-let attachment t ~attachment_id ~caption =
+let resolve_file t load =
   match t.destination with
-  | None -> ()
+  | None -> queue t (refuse "reply attachment store unavailable")
   | Some { base_path; keeper_name } ->
-    let title = Option.map Observability_redact.redact_text caption in
-    Option.iter (add_file t) (Media.reply_attachment ~batch:t.files ~base_path ~keeper_name ~title attachment_id)
+    match load ~base_path ~keeper_name with
+    | Media.Ready file -> add_file t file
+    | Excluded -> ()
+    | Unavailable reason -> queue t (refuse reason)
+
+let attachment t ~attachment_id ~caption =
+  let title = Option.map Observability_redact.redact_text caption in
+  resolve_file t (fun ~base_path ~keeper_name ->
+    Media.reply_attachment ~batch:t.files ~base_path ~keeper_name ~title attachment_id)
 
 let safe_url url =
   Keeper_chat_blocks.redacted_http_url_opt
     ~on_drop:(fun _ -> Log.Keeper.warn "keeper_chat_discord: omitted invalid rich URL") url
 
+let remote_image t ~url ~caption =
+  Option.iter (fun url ->
+    once t ("image:" ^ url) (fun () ->
+      let caption = Option.map Observability_redact.redact_text caption in
+      queue t (Embed (Discord.image_embed ~url ~caption))))
+    (safe_url url)
+
 let image t ~url ~caption =
   match Media.extract_local_media_token_from_url ?base_url:t.base_url url with
   | Some attachment_id -> attachment t ~attachment_id ~caption
-  | None ->
-    (match safe_url url with
-     | None -> ()
-     | Some url ->
-       once t ("image:" ^ url) (fun () ->
-         let caption = Option.map Observability_redact.redact_text caption in
-         queue t (Embed (Discord.image_embed ~url ~caption))))
+  | None -> remote_image t ~url ~caption
 
 let generated t ~media_type ~media_ref =
   match Media.extract_local_media_token_from_url ?base_url:t.base_url media_ref with
   | Some attachment_id -> attachment t ~attachment_id ~caption:None
   | None ->
     match Option.map Attachment_store.media_kind_of_mime (Attachment_store.mime_of_string media_type) with
-    | Some Image -> image t ~url:media_ref ~caption:None
+    | Some Image -> remote_image t ~url:media_ref ~caption:None
     | Some (Document | Audio | Video) ->
       Option.iter (fun url ->
         once t ("link:" ^ url) (fun () ->
@@ -72,42 +79,30 @@ let generated t ~media_type ~media_ref =
         (safe_url media_ref)
     | None -> ()
 
-let audio t ~token ~message_text ~duration_sec =
-  let item =
-    Option.bind t.destination (fun { base_path; keeper_name } ->
-      Media.load_local_audio_clip ~batch:t.files ~base_path ~keeper_name ~message_text token)
-  in
-  match item with
-  | Some file -> add_file t file
-  | None ->
-    match Media.public_audio_url ?base_url:t.base_url token with
-    | Some url ->
-      once t ("audio:" ^ token) (fun () ->
-        let duration =
-          match duration_sec with
-          | None -> ""
-          | Some seconds -> Printf.sprintf "%.1fs " seconds
-        in
-        queue t (Audio_link (Printf.sprintf "🔊 %s%s\n%s" duration
-          (Observability_redact.redact_text message_text) url)))
-    | None -> queue t (refuse "voice clip unavailable")
+let audio t ~token ~message_text =
+  resolve_file t (fun ~base_path ~keeper_name ->
+    Media.load_local_audio_clip ~batch:t.files ~base_path ~keeper_name ~message_text token)
 
+(* A reference in Markdown can display an external image. Only the typed
+   events above can read and upload an attachment from the local store. *)
 let embed t (entry : Discord.embed) =
+  let remote url =
+    match Media.extract_local_media_token_from_url ?base_url:t.base_url url with
+    | Some _ -> None
+    | None -> safe_url url
+  in
   match entry.url, entry.image with
-  | None, Some url -> image t ~url ~caption:entry.description
+  | None, Some raw ->
+    Option.iter (fun url -> remote_image t ~url ~caption:entry.description) (remote raw)
   | Some raw, thumbnail ->
     Option.iter (fun url ->
       once t ("link:" ^ url) (fun () ->
-        let image = Option.bind thumbnail (fun thumbnail ->
-          match Media.extract_local_media_token_from_url ?base_url:t.base_url thumbnail with
-          | Some _ -> None
-          | None -> safe_url thumbnail)
-        in
+        let image = Option.bind thumbnail remote in
         queue t (Embed { entry with url = Some url; image })))
-      (safe_url raw)
+      (remote raw)
   | None, None -> queue t (Embed entry)
 
-let upload (item : unit Media.item) =
+let upload (item : Media.item) =
   let description =
     Option.map (fun title -> fst (Discord.split_at_codepoint title ~limit:Discord.upload_description_limit))
       item.title

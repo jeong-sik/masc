@@ -287,6 +287,7 @@ let ready_frame ~session_id ~resume_url ~user_id : S.frame =
       `Assoc
         [ "v", `Int 10
         ; "user", `Assoc [ "id", `String user_id ]
+        ; "application", `Assoc [ "id", `String "555" ]
         ; "guilds", `List []
         ; "session_id", `String session_id
         ; "resume_gateway_url", `String resume_url
@@ -2699,9 +2700,140 @@ let test_same_phase_ignores_sequence_numbers () =
   check bool "another failure reason is another phase" false
     (S.same_phase (S.Failed "first") (S.Failed "second"))
 
+module Question = Discord_question
+
+let question ?(free_text = false) ?(multiple = false) labels =
+  Question.make ~ask_id:"ask1" ~opener:"123" ~body:"배포 범위" ~multiple ~free_text ~labels
+  |> Option.get
+;;
+
+let original_controls post =
+  let open Yojson.Safe.Util in
+  List.tl (Question.components post)
+  |> List.concat_map (fun row -> member "components" row |> to_list)
+;;
+
+let discord_payload ?(actor = "123") ?(bot = "333") ?(kind = 3) post data =
+  `Assoc [ "type", `Int kind; "id", `String "444"; "application_id", `String "555"
+         ; "token", `String "fixture"; "channel_id", `String "888"
+         ; "user", `Assoc [ "id", `String actor ]; "data", data
+         ; "message", `Assoc [ "channel_id", `String "888"; "id", `String "777"
+                              ; "author", `Assoc [ "id", `String bot ]
+                              ; "components", `List (Question.components post) ] ]
+;;
+
+let press ?(values = []) control =
+  let member = Yojson.Safe.Util.member in
+  `Assoc [ "component_type", member "type" control; "custom_id", member "custom_id" control
+         ; "values", `List (List.map (fun s -> `String s) values) ]
+;;
+
+let submission payload =
+  match Question.parse ~bot_user_id:"333" payload with
+  | Some (Defer s) -> s
+  | Some (Refuse | Show_modal _) | None -> fail "a valid click was not deferred"
+;;
+
+let refused_question payload =
+  match Question.parse ~bot_user_id:"333" payload with
+  | Some Refuse -> true
+  | Some (Defer _ | Show_modal _) | None -> false
+;;
+
+let test_question_dispatch () =
+  let m = connected_with_policy ~policy:(S.User_only "999") ~bot_user_id:"333" in
+  let post = question [ "가"; "나" ] in
+  let payload = discord_payload post (press (List.nth (original_controls post) 1)) in
+  let frame = dispatch_frame ~event_name:"INTERACTION_CREATE" ~payload ~seq:12 in
+  let after, effects = S.step m ~now_mono:3.0 (S.Frame_received frame) in
+  (match S.state after with
+   | S.Connected { last_seq = Some 12; _ } -> ()
+   | _ -> fail "interaction must advance the resume sequence");
+  (match effects with
+   | [ S.Respond_to_interaction delivery ] ->
+     check bool "defer update without a callback secret" true
+       (Discord_interaction.initial_body delivery = `Assoc [ "type", `Int 6 ])
+   | _ -> fail "must not wait in message dispatch");
+  let click = submission payload in
+  check bool "original controls" true
+    (Question.matches click ~multiple:false ~free_text:false ~labels:[ "가"; "나" ]);
+  check bool "stale label" false
+    (Question.matches click ~multiple:false ~free_text:false ~labels:[ "가"; "다" ]);
+  check bool "different application" true
+    (Option.is_none (Discord_interaction.receive ~application_id:"222" ~bot_user_id:"333" payload));
+  let fake = discord_payload ~bot:"111" post (press (List.hd (original_controls post))) in
+  check bool "other author" true (refused_question fake)
+;;
+
+let test_question_multi () =
+  let labels = [ "가"; "나"; "다" ] in
+  let post = question ~multiple:true labels in
+  let select values = discord_payload post (press ~values (List.hd (original_controls post))) in
+  let valid values = Question.matches (submission (select values)) ~multiple:true ~free_text:false ~labels in
+  check bool "two choices" true (valid [ "1"; "3" ]);
+  check bool "a repeated choice" false (valid [ "1"; "1" ]);
+  List.iter (fun values ->
+    check bool "invalid selection" true (refused_question (select values)))
+    [ []; [ "4" ]; [ "01" ] ]
+;;
+
+let test_question_text () =
+  let post = question ~free_text:true [] in
+  let click actor = discord_payload ~actor post (press (List.hd (original_controls post))) in
+  let reply payload =
+    Discord_interaction.receive ~application_id:"555" ~bot_user_id:"333" payload
+    |> Option.get |> Discord_interaction.initial_body
+  in
+  let open Yojson.Safe.Util in
+  let rejection = reply (click "124") in
+  check int "private refusal" 64 (rejection |> member "data" |> member "flags" |> to_int);
+  let opened = reply (click "123") in
+  check int "modal first response" 9 (opened |> member "type" |> to_int);
+  let modal = member "data" opened in
+  let label = modal |> member "components" |> to_list |> List.hd in
+  check int "label" 18 (label |> member "type" |> to_int);
+  let input = member "component" label in
+  let fill answer =
+    let component = `Assoc [ "type", member "type" input; "custom_id", member "custom_id" input
+                           ; "value", `String answer ] in
+    discord_payload ~kind:5 post
+      (`Assoc [ "custom_id", member "custom_id" modal
+              ; "components", `List [ `Assoc [ "type", member "type" label; "component", component ] ] ])
+  in
+  check bool "blank submit refused" true (refused_question (fill " "));
+  match (submission (fill "내일")).answer with
+  | Written answer -> check string "text" "내일" answer
+  | _ -> fail "missing modal input"
+;;
+
+let test_v2_components () =
+  let labels = List.init 26 string_of_int in
+  let message = question labels in
+  let fields = Question.fields message in
+  check bool "V2 flag" true (List.assoc "flags" fields = `Int (1 lsl 15));
+  check bool "no legacy content" false (List.mem_assoc "content" fields);
+  check int "all choices" 26 (List.length (original_controls message));
+  List.iter (fun row ->
+    check bool "row capacity" true
+      (Yojson.Safe.Util.(member "components" row |> to_list |> List.length) <= 5))
+    (List.tl (Question.components message));
+  let closed = Question.settled ~body:(Question.body message) ~notice:"저장됨" in
+  check bool "text remains and buttons are gone" true
+    (Yojson.Safe.Util.to_list (List.assoc "components" closed)
+     |> List.for_all (fun x -> Yojson.Safe.Util.member "type" x = `Int 10));
+  check bool "no silent drop for 26 multi choices" true
+    (Option.is_none (Question.make ~ask_id:"ask1" ~opener:"123" ~body:"질문"
+       ~multiple:true ~free_text:false ~labels))
+;;
+
 let () =
   run "discord_gateway_state"
-    [ ( "primitives"
+    [ ( "question controls"
+      , [ test_case "interaction is off the dispatch queue" `Quick test_question_dispatch
+        ; test_case "validated multi select" `Quick test_question_multi
+        ; test_case "label-based modal" `Quick test_question_text
+        ; test_case "component budget and edits" `Quick test_v2_components ] )
+    ; ( "primitives"
       , [ test_case "opcode round-trip" `Quick test_opcode_round_trip
         ; test_case "intents bitmask" `Quick test_intents_bitmask
         ; test_case "presence status strings" `Quick

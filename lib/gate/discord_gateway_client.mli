@@ -95,6 +95,7 @@ val run :
   intents:intent list ->
   trigger_policy:(unit -> trigger_policy) ->
   on_event:(gateway_event -> unit) ->
+  on_interaction:(Discord_interaction.t -> unit) ->
   on_ambient:(gateway_event -> unit) ->
   on_phase_change:(unit -> unit) ->
   unit ->
@@ -164,6 +165,7 @@ module For_testing : sig
     intents:intent list ->
     trigger_policy:(unit -> trigger_policy) ->
     on_event:(gateway_event -> unit) ->
+    on_interaction:(Discord_interaction.t -> unit) ->
     on_ambient:(gateway_event -> unit) ->
     on_phase_change:(unit -> unit) ->
     unit ->

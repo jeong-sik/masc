@@ -314,6 +314,7 @@ type gateway_effect =
   | Send_frame of frame
   | Schedule_heartbeat of { interval_ms : int }
   | Schedule_backoff of { delay_ms : int }
+  | Respond_to_interaction of Discord_interaction.t
   | Emit_event of dispatched_event   (** Surface to caller's on_event. *)
   | Emit_ambient of dispatched_event
       (** Record-only delivery of what the bot did not do itself: a

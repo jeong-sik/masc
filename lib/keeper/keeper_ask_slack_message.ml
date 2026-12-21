@@ -1,43 +1,10 @@
-let choice_line (choice : Keeper_ask.choice) =
-  match choice.description with
-  | None -> "- " ^ choice.label
-  | Some description -> Printf.sprintf "- %s — %s" choice.label description
-
-let question_paragraphs (question : Keeper_ask.question) =
-  let choices =
-    match question.choices with
-    | [] -> []
-    | choices ->
-        let lines = List.map choice_line choices in
-        let lines =
-          match question.mode with
-          | Keeper_ask.Single -> lines
-          | Keeper_ask.Multi -> lines @ [ "- (여러 개를 고를 수 있어요)" ]
-        in
-        [ String.concat "\n" lines ]
-  in
-  (Printf.sprintf "**%s**" question.header :: question.prompt :: choices)
-
-let text (ask : Keeper_ask.ask) =
-  ("질문이 있어요. 대시보드에서 답해 주세요." :: Option.to_list ask.context)
-  @ List.concat_map question_paragraphs ask.questions
-  |> String.concat "\n\n"
+let text = Keeper_ask_prompt.fallback
 
 let interactive ~redaction (ask : Keeper_ask.ask) =
-  match ask.questions with
-  | [ q ] ->
-    let labels = List.map (fun (c : Keeper_ask.choice) -> c.label) q.choices in
-    let redact s = Keeper_secret_redaction.redact_text redaction s |> Observability_redact.redact_text in
-    let body =
-      (Option.to_list ask.context @ question_paragraphs q
-       @ [ "글로 답하려면 대시보드를 열어 주세요." ])
-      |> String.concat "\n\n" |> redact
-    in
-    if List.exists (fun s -> not (String.equal (redact s) s)) labels then None
-    else
-      Slack_ask_choice.blocks ~ask_id:ask.ask_id ~body ~labels ~multiple:(q.mode = Multi)
-      |> Option.map (fun blocks -> body, blocks)
-  | [] | _ :: _ :: _ -> None
+  Option.bind (Keeper_ask_prompt.single ~redaction ask) (fun question ->
+    let body = question.content ^ "\n\n글로 답하려면 대시보드를 열어 주세요." in
+    Slack_ask_choice.blocks ~ask_id:ask.ask_id ~body ~labels:question.labels ~multiple:question.multiple
+    |> Option.map (fun blocks -> body, blocks))
 ;;
 
 let post_args (ask : Keeper_ask.ask) =

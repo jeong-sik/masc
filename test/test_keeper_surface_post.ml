@@ -2493,8 +2493,9 @@ let test_a_stopped_post_leaves_its_trace () =
    that form through its own arguments. *)
 let test_a_question_post_is_masc_s_own () =
   let module R = Masc.Keeper_connector_post_replay in
-  let ask_id = "ask0123456789abcdef" and channel_id = "discord-channel-5" in
-  let reply = "400000000000000001" and content = "질문이 있어요. 대시보드에서 답해 주세요." in
+  let ask_id = "ask0123456789abcdef" and channel_id = "123456789012345678" in
+  let reply = "400000000000000001" and heading = "질문이 있어요. 대시보드에서 답해 주세요." in
+  let content = heading ^ "\n\n**진행**\n\n진행할까요?\n\n- 진행" in
   let input =
     R.discord_ask_post_gate_input ~ask_id ~channel_id ~content ~reply_to_message_id:reply ()
   in
@@ -2512,7 +2513,7 @@ let test_a_question_post_is_masc_s_own () =
   in
   check (option string) "the approval says which question it posts"
     (Some
-       (Printf.sprintf "discord %s reply to %s: %s (question %s)" channel_id reply content ask_id))
+       (Printf.sprintf "discord %s reply to %s: %s (question %s)" channel_id reply heading ask_id))
     (R.connector_post_call_summary replay);
   let changed name value =
     match input with
@@ -2555,6 +2556,8 @@ let test_a_question_post_is_masc_s_own () =
            ~parent_channel_id:None ~thread_id:None ~reply_to_message_id:reply ~user_id:"100001" ()
          |> Result.get_ok
        in
+       Fs_compat.save_file (discord_bindings_file ~base_path)
+         (discord_channel_bindings_json [ channel_id, meta.name ]);
        (* The approved post goes out only while its question is open. *)
        let question =
          match Masc.Keeper_ask.choice ~choice_id:"go" ~label:"진행" () with
@@ -2591,6 +2594,13 @@ let test_a_question_post_is_masc_s_own () =
                 Ok "discord-question-1")
            replay
        in
+       Fs_compat.save_file (discord_bindings_file ~base_path)
+         (discord_channel_bindings_json [ channel_id, "other-keeper" ]);
+       let result = replay_post () in
+       check bool "a held post cannot follow a reassigned binding" true
+         (match result.disposition with Tool_result.Failed _ -> !sent = [] | _ -> false);
+       Fs_compat.save_file (discord_bindings_file ~base_path)
+         (discord_channel_bindings_json [ channel_id, meta.name ]);
        let result = replay_post () in
        (match result.disposition with
         | Tool_result.Completed () -> ()

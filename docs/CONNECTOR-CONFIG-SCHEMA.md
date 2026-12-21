@@ -779,6 +779,34 @@ conflicting coordinates cannot borrow another conversation's content.
 Media is exposed only through verified references. Stored action payloads
 are never rendered as live controls.
 
+#### File delivery on a Keeper reply
+
+A Slack or Discord reply can include `uploads`, an ordered list of file
+groups. The reader must have access to the activity, even if that row has
+no answer text. Older receipts omit the field. Absence carries no count
+or conclusion about delivery. The following Slack example shows two files
+that arrived and one supplementary file awaiting confirmation.
+
+```json
+{
+  "state": "confirmed",
+  "uploads": [
+    { "count": 2, "required": false, "state": "confirmed", "remote_ids": ["F123", "F456"] },
+    { "count": 1, "required": false, "state": "unconfirmed" }
+  ]
+}
+```
+
+Each `count` is the number of files in the group. A group marked
+`required` carries part of the answer, such as the only copy of a table.
+A supplementary group can fail while the answer succeeds. For a confirmed
+group, `remote_ids` may contain a Slack file ID per file or one Discord
+message ID for the entire group. The field is absent if the service did
+not return usable IDs. `not_sent` means that no request shared this group.
+Check `unconfirmed` groups at the destination before resending anything.
+Opening the details displays IDs as text and performs no provider request.
+Pruning the original activity removes the file receipts in the same operation.
+
 ### Reading a long Slack or Discord message
 
 The timeline holds a masked preview and the reference to the original record.

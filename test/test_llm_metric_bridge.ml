@@ -114,11 +114,11 @@ let test_sink_records_agent_core_callbacks () =
   let before_hit = metric Metrics.metric_llm_provider_cache_hits ~labels:model_labels in
   let before_miss = metric Metrics.metric_llm_provider_cache_misses ~labels:model_labels in
   let before_start =
-    metric Metrics.metric_llm_provider_requests_started ~labels:model_labels
+    metric Metrics.metric_llm_provider_requests_started ~labels:provider_model_labels
   in
-  let before_error = metric Metrics.metric_llm_provider_errors ~labels:model_labels in
+  let before_error = metric Metrics.metric_llm_provider_errors ~labels:provider_model_labels in
   let error_reason_labels =
-    [ ("model", model_id); ("error_reason", "unknown") ]
+    provider_model_labels @ [ "error_reason", "unknown" ]
   in
   let before_error_reason =
     metric Metrics.metric_llm_provider_errors_by_reason ~labels:error_reason_labels
@@ -145,9 +145,9 @@ let test_sink_records_agent_core_callbacks () =
   in
   sink.on_cache_hit ~model_id;
   sink.on_cache_miss ~model_id;
-  sink.on_request_start ~model_id;
+  sink.on_request_start ~provider ~model_id;
   sink.on_error
-    ~model_id
+    ~provider ~model_id
     ~message:"ignored-freeform-error"
     ~reason:Llm_provider.Metrics.Unknown;
   sink.on_retry ~provider ~model_id ~attempt:2;
@@ -164,10 +164,10 @@ let test_sink_records_agent_core_callbacks () =
     ~labels:model_labels ~before:before_miss ~delta:1.0;
   check_metric_delta "request start +1"
     Metrics.metric_llm_provider_requests_started
-    ~labels:model_labels ~before:before_start ~delta:1.0;
+    ~labels:provider_model_labels ~before:before_start ~delta:1.0;
   check_metric_delta "error +1"
     Metrics.metric_llm_provider_errors
-    ~labels:model_labels ~before:before_error ~delta:1.0;
+    ~labels:provider_model_labels ~before:before_error ~delta:1.0;
   check_metric_delta "error reason +1"
     Metrics.metric_llm_provider_errors_by_reason
     ~labels:error_reason_labels ~before:before_error_reason ~delta:1.0;
@@ -271,25 +271,22 @@ let test_streaming_invalid_ms_distinguishes_not_finite_from_non_positive () =
     Metrics.metric_llm_provider_streaming_first_chunk_invalid
     ~labels:first_non_positive ~before:before_np ~delta:1.0
 
-let test_request_latency_cache_miss_clamped_counter () =
+let test_request_latency_missing_provider_counter () =
   let model_id =
-    Printf.sprintf "bridge-latency-cache-miss-%d" (Unix.getpid ())
+    Printf.sprintf "bridge-latency-provider-missing-%d" (Unix.getpid ())
   in
   let clamp_labels =
     [ ("provider", "unknown")
     ; ("model", model_id)
-    ; ("reason", "provider_unknown_cache_miss")
+    ; ("reason", "provider_missing")
     ]
   in
   let before =
     metric Metrics.metric_llm_provider_request_latency_clamped
       ~labels:clamp_labels
   in
-  (* Caller omits [?provider] and the cache has no entry for this
-     freshly-minted [model_id] — previously silently fell back to the
-     [unknown] label with no operator signal. *)
   Bridge.emit_request_latency ~model_id ~latency_ms:42 ();
-  check_metric_delta "cache miss provider attribution increments clamp counter"
+  check_metric_delta "missing provider increments clamp counter"
     Metrics.metric_llm_provider_request_latency_clamped
     ~labels:clamp_labels ~before ~delta:1.0
 
@@ -566,14 +563,14 @@ let test_error_records_genai_exception_span_signal () =
   let span_status = ref None in
   let provider = "bridge-genai-error-provider" in
   let model_id = Printf.sprintf "bridge-genai-error-%d" (Unix.getpid ()) in
-  Bridge.emit_http_status ~provider ~model_id ~status:200;
+  Bridge.emit_http_status ~provider:"unrelated" ~model_id ~status:200;
   Otel_spans.with_test_event_emitter ~enabled:true
     ~emit_event:(fun ~name ~attrs -> events := (name, attrs) :: !events)
     ~emit_attrs:(fun ~attrs -> span_attrs := attrs @ !span_attrs)
     ~set_status:(fun status -> span_status := Some status)
     (fun () ->
-      Bridge.emit_error
-        ~model_id
+      (Bridge.make_sink ()).on_error
+        ~provider ~model_id
         ~message:"deadline exceeded after 30s"
         ~reason:Llm_provider.Metrics.Timeout);
   (match !span_status with
@@ -709,29 +706,31 @@ let test_request_latency_positive_ms_does_not_clamp () =
     Metrics.metric_llm_provider_request_latency_clamped
     ~labels ~before ~delta:0.0
 
-let test_request_latency_uses_provider_seen_from_status () =
-  let model_id =
-    Printf.sprintf "bridge-latency-status-provider-%d" (Unix.getpid ())
-  in
-  let provider = "bridge-status-provider" in
-  let labels = [ ("provider", provider); ("model", model_id) ] in
-  let before =
-    metric (Metrics.metric_llm_provider_request_latency ^ "_count") ~labels
-  in
+let test_request_latency_without_provider_stays_unknown () =
+  let model_id = Printf.sprintf "shared-latency-%d" (Unix.getpid ()) in
+  let labels provider = [ "provider", provider; "model", model_id ] in
+  let count = Metrics.metric_llm_provider_request_latency ^ "_count" in
+  let samples provider = metric count ~labels:(labels provider) in
+  let provider = "unrelated" in
+  let known = samples provider and unknown = samples "unknown" in
   Bridge.emit_http_status ~provider ~model_id ~status:200;
   Bridge.emit_request_latency ~model_id ~latency_ms:125 ();
-  check_metric_delta "latency uses provider cached by status"
-    (Metrics.metric_llm_provider_request_latency ^ "_count")
-    ~labels
-    ~before
-    ~delta:1.0
+  check_metric_delta "status from another request is irrelevant"
+    count ~labels:(labels provider) ~before:known ~delta:0.0;
+  check_metric_delta "missing provider stays unknown"
+    count ~labels:(labels "unknown") ~before:unknown ~delta:1.0;
+  let sink = Bridge.make_sink () in
+  let current = samples "current" in
+  sink.on_request_end ~provider:"current" ~model_id ~latency_ms:(Some 33);
+  check_metric_delta "explicit provider owns its latency"
+    count ~labels:(labels "current") ~before:current ~delta:1.0
 
 let test_error_reason_labels_use_typed_reason () =
   let model_id =
     Printf.sprintf "bridge-error-reason-%d" (Unix.getpid ())
   in
   let reason_labels reason =
-    [ ("model", model_id); ("error_reason", reason) ]
+    [ "provider", "unknown"; "model", model_id; "error_reason", reason ]
   in
   let before_timeout =
     metric Metrics.metric_llm_provider_errors_by_reason
@@ -783,8 +782,8 @@ let () =
             `Quick
             test_streaming_invalid_ms_distinguishes_not_finite_from_non_positive;
           Alcotest.test_case
-            "request latency cache miss increments typed clamp reason" `Quick
-            test_request_latency_cache_miss_clamped_counter;
+            "request latency missing provider increments typed clamp reason" `Quick
+            test_request_latency_missing_provider_counter;
           Alcotest.test_case
             "request latency no model_id increments typed clamp reason" `Quick
             test_request_latency_no_model_id_clamped_counter;
@@ -809,8 +808,8 @@ let () =
             test_request_latency_clamps_zero_ms;
           Alcotest.test_case "positive request latency does not clamp" `Quick
             test_request_latency_positive_ms_does_not_clamp;
-          Alcotest.test_case "request latency uses provider seen from status" `Quick
-            test_request_latency_uses_provider_seen_from_status;
+          Alcotest.test_case "request latency without provider stays unknown" `Quick
+            test_request_latency_without_provider_stays_unknown;
           Alcotest.test_case "error reason labels use typed reason" `Quick
             test_error_reason_labels_use_typed_reason;
         ] );

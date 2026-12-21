@@ -10,6 +10,7 @@ val emit_http_status
   -> status:int
   -> unit
 
+(** Missing provider identity stays unknown, regardless of earlier requests. *)
 val emit_request_latency
   :  ?provider:string
   -> model_id:string
@@ -18,6 +19,9 @@ val emit_request_latency
   -> unit
 
 val emit_cache_hit : model_id:string -> unit
+
+(** Compatibility entry point for errors without a provider. Use
+    [(make_sink ()).on_error] to record a known provider. *)
 val emit_error
   :  model_id:string
   -> message:string

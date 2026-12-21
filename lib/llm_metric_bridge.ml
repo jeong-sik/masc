@@ -1,34 +1,11 @@
 module Metrics = Llm_provider.Metrics
 
 let http_status_metric = Otel_metric_store.metric_llm_provider_http_status
-let provider_cache : (string, string) Hashtbl.t = Hashtbl.create 64
-let provider_cache_mu = Stdlib.Mutex.create ()
-
-let with_provider_cache_lock f = Stdlib.Mutex.protect provider_cache_mu f
-;;
-
-let note_provider ~model_id ~provider =
-  if (not (String.equal model_id "")) && not (String.equal provider "") then
-    with_provider_cache_lock (fun () ->
-      Hashtbl.replace provider_cache model_id provider)
-;;
-
-let provider_seen_for_model ~model_id =
-  with_provider_cache_lock (fun () -> Hashtbl.find_opt provider_cache model_id)
-;;
 
 let model_labels ~model_id = [ ("model", model_id) ]
 let provider_model_labels ~provider ~model_id = [ ("provider", provider); ("model", model_id) ]
 
 let genai_operation_name = "chat"
-
-let genai_provider_for_model ~model_id =
-  if String.equal model_id "" then "unknown"
-  else
-    match provider_seen_for_model ~model_id with
-    | Some provider -> provider
-    | None -> "unknown"
-;;
 
 let genai_base_labels ~provider ~model_id =
   [ Otel_genai.Attr_key.gen_ai_operation_name, genai_operation_name
@@ -129,7 +106,6 @@ let emit_usage_details
   match detail_attrs, finish_attrs, request_stream_attrs with
   | [], [], [] -> ()
   | _ ->
-    note_provider ~model_id ~provider;
     let attrs =
       [ Otel_genai.Attr_key.gen_ai_provider_name, `String provider
       ; Otel_genai.Attr_key.gen_ai_request_model, `String model_id
@@ -149,7 +125,6 @@ let emit_usage_details
 ;;
 
 let emit_http_status ~provider ~model_id ~status =
-  note_provider ~model_id ~provider;
   inc_counter
     http_status_metric
     ~labels:
@@ -159,19 +134,7 @@ let emit_http_status ~provider ~model_id ~status =
       ]
 ;;
 
-let provider_for_latency provider_opt ~model_id =
-  match provider_opt with
-  | Some provider when not (String.equal provider "") ->
-    note_provider ~model_id ~provider;
-    provider, None
-  | _ ->
-    if String.equal model_id ""
-    then "unknown", Some "provider_unknown_no_model_id"
-    else (
-      match provider_seen_for_model ~model_id with
-      | Some provider -> provider, None
-      | None -> "unknown", Some "provider_unknown_cache_miss")
-;;
+let unknown_provider = "unknown"
 
 let emit_latency_clamp ~provider ~model_id ~reason =
   inc_counter
@@ -180,10 +143,17 @@ let emit_latency_clamp ~provider ~model_id ~reason =
 ;;
 
 let emit_request_latency ?provider ~model_id ~latency_ms () =
-  let provider, provider_reason = provider_for_latency provider ~model_id in
-  Option.iter
-    (fun reason -> emit_latency_clamp ~provider ~model_id ~reason)
-    provider_reason;
+  let provider =
+    match provider with
+    | Some value when String.trim value <> "" -> value
+    | None | Some _ ->
+      let reason =
+        if String.equal model_id "" then "provider_unknown_no_model_id"
+        else "provider_missing"
+      in
+      emit_latency_clamp ~provider:unknown_provider ~model_id ~reason;
+      unknown_provider
+  in
   let seconds =
     if latency_ms <= 0
     then (
@@ -220,21 +190,19 @@ let emit_cache_miss ~model_id =
     ~labels:(model_labels ~model_id)
 ;;
 
-let emit_request_start ~model_id =
+let emit_request_start ~provider ~model_id =
   inc_counter
     Otel_metric_store.metric_llm_provider_requests_started
-    ~labels:(model_labels ~model_id)
+    ~labels:(provider_model_labels ~provider ~model_id)
 ;;
 
-let emit_error ~model_id ~message ~reason =
+let emit_provider_error ~provider ~model_id ~message ~reason =
   let reason = Metrics.error_reason_to_string reason in
-  let provider = genai_provider_for_model ~model_id in
-  inc_counter
-    Otel_metric_store.metric_llm_provider_errors
-    ~labels:(model_labels ~model_id);
+  let labels = provider_model_labels ~provider ~model_id in
+  inc_counter Otel_metric_store.metric_llm_provider_errors ~labels;
   inc_counter
     Otel_metric_store.metric_llm_provider_errors_by_reason
-    ~labels:[ ("model", model_id); ("error_reason", reason) ];
+    ~labels:(labels @ [ "error_reason", reason ]);
   Otel_spans.record_error
     ~message
     ~error_type:reason
@@ -246,8 +214,9 @@ let emit_error ~model_id ~message ~reason =
     ()
 ;;
 
+let emit_error = emit_provider_error ~provider:unknown_provider
+
 let emit_retry ~provider ~model_id ~attempt =
-  note_provider ~model_id ~provider;
   inc_counter
     Otel_metric_store.metric_llm_provider_retries
     ~labels:
@@ -258,7 +227,6 @@ let emit_retry ~provider ~model_id ~attempt =
 ;;
 
 let emit_token_usage ~provider ~model_id ~input_tokens ~output_tokens =
-  note_provider ~model_id ~provider;
   let labels = provider_model_labels ~provider ~model_id in
   inc_counter
     Otel_metric_store.metric_llm_provider_input_tokens
@@ -274,7 +242,6 @@ let emit_token_usage ~provider ~model_id ~input_tokens ~output_tokens =
 ;;
 
 let emit_tool_calls ~provider ~model_id ~count =
-  note_provider ~model_id ~provider;
   if count > 0 then
     inc_counter
       Otel_metric_store.metric_llm_provider_tool_calls
@@ -298,7 +265,6 @@ let streaming_attrs ~provider ~model_id extra =
 ;;
 
 let emit_streaming_first_chunk ~provider ~model_id ~ttfrc_ms =
-  note_provider ~model_id ~provider;
   match invalid_ms_reason ttfrc_ms with
   | Some reason ->
     inc_counter
@@ -332,7 +298,6 @@ let emit_streaming_first_chunk ~provider ~model_id ~ttfrc_ms =
 ;;
 
 let emit_streaming_chunk ~provider ~model_id ~chunk_index ~inter_chunk_ms =
-  note_provider ~model_id ~provider;
   match invalid_ms_reason inter_chunk_ms with
   | Some reason ->
     inc_counter
@@ -366,11 +331,11 @@ let make_sink () : Metrics.t =
   ; on_cache_miss = emit_cache_miss
   ; on_request_start = emit_request_start
   ; on_request_end =
-      (fun ~model_id ~latency_ms ->
+      (fun ~provider ~model_id ~latency_ms ->
         match latency_ms with
-        | Some latency_ms -> emit_request_latency ~model_id ~latency_ms ()
+        | Some latency_ms -> emit_request_latency ~provider ~model_id ~latency_ms ()
         | None -> ())
-  ; on_error = emit_error
+  ; on_error = emit_provider_error
   ; on_http_status = emit_http_status
   ; on_capability_drop = emit_capability_drop
   ; on_retry = emit_retry

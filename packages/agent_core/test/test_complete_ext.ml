@@ -77,10 +77,10 @@ let metrics_of_probe probe =
   { Metrics.noop with
     on_cache_hit = (fun ~model_id:_ -> probe.cache_hits <- probe.cache_hits + 1)
   ; on_cache_miss = (fun ~model_id:_ -> probe.cache_misses <- probe.cache_misses + 1)
-  ; on_request_start = (fun ~model_id:_ -> probe.starts <- probe.starts + 1)
-  ; on_request_end = (fun ~model_id:_ ~latency_ms:_ -> probe.ends <- probe.ends + 1)
+  ; on_request_start = (fun ~provider:_ ~model_id:_ -> probe.starts <- probe.starts + 1)
+  ; on_request_end = (fun ~provider:_ ~model_id:_ ~latency_ms:_ -> probe.ends <- probe.ends + 1)
   ; on_error =
-      (fun ~model_id:_ ~message ~reason:_ ->
+      (fun ~provider:_ ~model_id:_ ~message ~reason:_ ->
         probe.errors <- message :: probe.errors)
   ; on_http_status =
       (fun ~provider:_ ~model_id:_ ~status -> probe.statuses <- status :: probe.statuses)
@@ -567,6 +567,43 @@ let test_complete_cached_terminal_outcomes () =
     content_free_terminal_stops
 ;;
 
+let test_shared_model_provider_outcomes () =
+  Eio_main.run
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  let agg = Metrics.Aggregating.create () in
+  let metrics = Metrics.Aggregating.to_hooks agg in
+  let model_id = "shared" in
+  let complete kind response =
+    let config = make_config ~kind ~model_id () in
+    let transport = transport_of_sync (fun () ->
+      { Llm_transport.response; latency_ms = Some 7 }) in
+    let result =
+      (Complete.complete ~sw ~net:(Eio.Stdenv.net env) ~transport ~config
+         ~messages:[ Types.user_msg "hello" ] ~metrics ()).Completion_outcome.result
+    in
+    check bool "transport result" (Result.is_ok response) (Result.is_ok result);
+    Provider_registry.provider_name_of_config config
+  in
+  let good = complete Provider_config.OpenAI_compat (Ok (make_response ~usage:(make_usage ()) ())) in
+  let failed = complete Provider_config.Anthropic
+      (Error (Http_client.HttpError
+        { code = 429; body = Http_client.Received "busy"; retry_after_header = None })) in
+  let rows = Metrics.Aggregating.snapshot agg in
+  check int "one entry per provider" 2 (List.length rows);
+  let verify provider errors latency tokens =
+    let row = List.find (fun (s : Metrics.provider_snapshot) ->
+      String.equal s.provider provider && String.equal s.model_id model_id) rows in
+    check int "one attempt" 1 row.request_total;
+    check int "errors" errors row.error_total;
+    check int "measured successful latency" latency row.latency_ms_sum;
+    check int "tokens" tokens row.output_tokens_total
+  in
+  verify good 0 7 7;
+  verify failed 1 0 0
+;;
+
 let test_complete_transport_failure_is_one_shot () =
   Eio_main.run
   @@ fun env ->
@@ -866,6 +903,8 @@ let () =
             "provider failure is one shot"
             `Quick
             test_complete_transport_failure_is_one_shot
+        ; test_case "shared model, separate provider outcomes" `Quick
+            test_shared_model_provider_outcomes
         ; test_case
             "injected sync rejects typed empty"
             `Quick

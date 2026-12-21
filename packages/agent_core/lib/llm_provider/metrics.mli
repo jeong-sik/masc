@@ -20,6 +20,10 @@ val error_reason_to_string : error_reason -> string
 (** Metrics callback interface. All callbacks are optional — provide [noop]
     as a default that does nothing.
 
+    The lifecycle hooks receive the request's provider kind and requested
+    model at dispatch, including failures before a status is available.
+    A model name alone does not identify its provider.
+
     [on_http_status] fires once per HTTP response from a provider,
     regardless of whether the call ultimately succeeds or fails, so
     operators can plot request volume broken down by
@@ -29,9 +33,10 @@ val error_reason_to_string : error_reason -> string
 type t =
   { on_cache_hit : model_id:string -> unit
   ; on_cache_miss : model_id:string -> unit
-  ; on_request_start : model_id:string -> unit
-  ; on_request_end : model_id:string -> latency_ms:int option -> unit
-  ; on_error : model_id:string -> message:string -> reason:error_reason -> unit
+  ; on_request_start : provider:string -> model_id:string -> unit
+  ; on_request_end : provider:string -> model_id:string -> latency_ms:int option -> unit
+  ; on_error :
+      provider:string -> model_id:string -> message:string -> reason:error_reason -> unit
     (** Fired for a failed request. [message] is diagnostic text only; control
         flow and metric labels must use [reason]. *)
   ; on_http_status : provider:string -> model_id:string -> status:int -> unit

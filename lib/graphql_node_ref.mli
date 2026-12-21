@@ -69,3 +69,25 @@ val decode : string -> node_ref option
     ["ungrouped"] or ["named:<name>"] with a non-empty name; any other field
     is refused. An id whose Base64 is not the one {!encode} writes, such as
     unused padding bits that are set, is refused. *)
+
+(** What a Node type's [load] answers for one domain id, after the type's
+    [authorize] admitted the caller. [node(id:)] answers [Found] with the
+    object, [Hidden] with [null], and [Forbidden] and [Failed] with a field
+    error.
+
+    The root field whose check [authorize] makes can answer the same id
+    differently, because it reads another store:
+    - A Task in the archive is [Found]. [tasks] reads only the backlog and
+      leaves it out; [taskInspection] finds it.
+    - A WikiPage whose file cannot be read is [Failed]. [wikiPages] reads the
+      wiki index, which holds only readable pages, and answers [null]. *)
+type 'a loaded =
+  | Found of 'a  (** The object the id names. *)
+  | Hidden
+      (** There is no such object, or the root leaves it out for this
+          reader. *)
+  | Forbidden of string
+      (** The root refuses this object with a [Forbidden] error carrying the
+          message. *)
+  | Failed of string
+      (** The store could not be read. The message names what failed. *)

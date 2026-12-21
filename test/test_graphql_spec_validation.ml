@@ -558,12 +558,14 @@ let test_field_permissions_introspection_coverage () =
         ("Query." ^ field_name ^ " registered in field_permissions")
         true (has_perm "Query" field_name))
     query_fields;
-  List.iter
-    (fun node_name ->
-      Alcotest.(check bool)
-        ("Node." ^ node_name ^ " registered in field_permissions")
-        true (has_perm "Node" node_name))
-    node_types
+  (* [node(id:)] answers only the types [Graphql_node_ref] tags, each by the
+     check of its root field, so every [Node] type in the schema has a tag. *)
+  Alcotest.(check (list string))
+    "every Node type has a node_type tag"
+    (List.sort String.compare node_types)
+    (List.sort String.compare
+       (List.map Masc.Graphql_node_ref.type_name
+          Masc.Graphql_node_ref.all_of_node_type))
 
 (* 5. POST /graphql request JSON envelope checks *)
 let test_handle_request_envelope () =

@@ -95,6 +95,9 @@ type cache_stats_snapshot = Cache_stats_types.cache_stats_snapshot = {
 
 (** Who may enter a field. *)
 type field_gate =
+  | Any_caller
+      (** Every caller the route signed in. [Query.node] uses it: the Node
+          type an id names makes the check its root field makes. *)
   | Holds of Masc_domain.permission
       (** The caller holds the permission ({!Auth_gate.holds}), inheriting role
           permissions, RFC #57350 permission-set narrowing, and PAT
@@ -110,9 +113,9 @@ type field_gate =
           and a service own none, and hold [CanReadState] all the same. *)
 
 val field_permissions : (string * string * field_gate) list
-(** Declarative field- and node-type-level authorization table:
-    [(parent_or_interface_name, field_or_member_name, gate)]. Enforced on the
-    caller every request names. *)
+(** Declarative field-level authorization table:
+    [(parent_name, field_name, gate)]. Enforced on the caller every request
+    names. *)
 
 (** {1 Runtime observables metric coverage} *)
 

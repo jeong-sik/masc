@@ -7,9 +7,9 @@
     person who may send the Keeper a turn reaches it, by a turn or by the
     ambient lane, and only such a person opening the app's Messages tab is
     offered prompts that name the Keeper's work. A guest of the Keeper (RFC
-    a-keeper-answers-its-slack-guests §3.1) reaches it on the turn path
-    only, and not as a turn: the gateway writes the message to the guest
-    inbox. The ambient lane and the Messages tab take no guest. A writer
+    a-slack-guest-speaks-in-the-keepers-chat-queue §3.1) reaches it on the
+    turn path only, as a turn of the Keeper's chat queue. The ambient lane
+    and the Messages tab take no guest. A writer
     turned away on the turn path is told why in an ephemeral only they see;
     on the other paths nothing is told, as nothing there is ever answered.
     Either way nothing of the event is kept and the envelope is ACKed. A
@@ -38,8 +38,9 @@ type _ path =
 type _ verdict =
   | Admitted : _ verdict
   | Guest_admitted : Authz_types.Slack_guest_grant_id.t -> takes_guests verdict
-      (** A guest of the Keeper, by this grant. The message goes to the
-          guest inbox, not to a turn. *)
+      (** A guest of the Keeper, by this grant. The message enters the
+          Keeper's chat queue as an admitted writer's does; no fork takes
+          it. *)
   | Turned_away :
       { notice : string option
             (** The ephemeral for the writer, on the turn path only. A

@@ -90,12 +90,11 @@ type place =
           grant names it. *)
   | Channel of
       { team_id : string option
-            (** The workspace the Events API wrapper names
-                ([payload.team_id]): the one the app was installed in. The
-                [message] and the [app_mention] of one mention name the same
-                one. When the wrapper names none, the gateway's own. Through
-                Slack Connect it is neither the writer's nor always the
-                channel's host. *)
+            (** The workspace the app's gateway connected to: the team its
+                [auth.test] named, which a dashboard channel grant names
+                and a turn's Slack continuation carries. So the gate and the
+                turn start judge one place. Through Slack Connect it is
+                neither the writer's nor always the channel's host. *)
       ; channel_id : string
       }
 

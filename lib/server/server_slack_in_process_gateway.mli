@@ -12,14 +12,13 @@
        the Keeper-scoped connector lane marks the source message with a receipt reaction; the Keeper Owner operation owns the
        eventual turn and connector reply.
        Before it keeps anything, the writer passes the sender gate
-       ({!Server_slack_sender_gate}). A guest of the Keeper
-       (RFC a-keeper-answers-its-slack-guests §3.1, §3.2) is not a turn:
-       the message is written to the Keeper's guest inbox
-       ({!Keeper_slack_guest_inbox}) before the ACK, and the
-       {!guest_runner} is woken. A guest's reply that mentions no bot, in a thread the Keeper
-       has not joined, goes to the guest inbox when a guest called the
-       Keeper in that thread; every other writer's reply there stays
-       ambient, and only a guest's reply reads the guest inbox.
+       ({!Server_slack_sender_gate}). A guest of the Keeper is admitted as
+       its owner is, to the same chat queue, and its turn joins the thread
+       as the owner's does (RFC a-slack-guest-speaks-in-the-keepers-chat-queue
+       §3.1). A fork never takes a guest's message: it waits for the
+       Keeper's turn. A reply that mentions no bot, in a thread the Keeper
+       has not joined, is ambient whoever writes it, and the ambient lane
+       takes no guest.
 
     Ambient parity with the Discord gateway: a human message that
     fails the trigger policy is persisted as durable external attention plus a

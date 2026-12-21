@@ -1,8 +1,9 @@
 (* A Keeper's Slack guests at the gateway (RFC
-   a-keeper-answers-its-slack-guests §3.1, §3.2, §3.5, §3.6), against a real
-   zone ({!Slack_sender_gate_rig}): what is written to the guest inbox, who
-   is told what, which thread replies reach the inbox, and which bot token a
-   guest's answer is posted with. *)
+   a-slack-guest-speaks-in-the-keepers-chat-queue §3.1), against a real zone
+   ({!Slack_sender_gate_rig}): a guest's message is a turn of the Keeper's
+   chat queue as the owner's is, the turn start judges the guest the gate
+   admitted, no fork takes a guest's message, and a thread a guest called is
+   joined for everyone. Also the bot token an answer is posted with. *)
 
 open Alcotest
 open Masc
@@ -32,71 +33,80 @@ let channel_subject ~team ~channel_id =
     }
 ;;
 
-let thread_label = function
-  | Keeper_slack_guest_conversation.Thread root -> "thread " ^ root
-  | Keeper_slack_guest_conversation.Direct_message -> "direct message"
+let slack_route (asked : Rig.asked) =
+  match asked.delivery.continuation_channel with
+  | Keeper_continuation_channel.Slack { channel_id; thread_ts; user_id; _ } ->
+    channel_id, thread_ts, user_id
+  | Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
+  | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
+  | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
+  | Keeper_continuation_channel.Unrouted _ -> fail "not a Slack turn"
 ;;
 
-(* Everything a [received] row holds, in one line. *)
-let row_label (row : Keeper_slack_guest_inbox_line.received) =
-  let key = row.conversation in
-  String.concat " | "
-    [ key.engine_name
-    ; key.team_id
-    ; key.channel_id
-    ; thread_label key.thread
-    ; Authz_types.Slack_team_id.to_string key.sender.team
-    ; Authz_types.Slack_user_id.to_string key.sender.user
-    ; Authz_types.Slack_guest_grant_id.to_string row.grant_id
-    ; row.text
-    ; Keeper_slack_guest_inbox_line.Ts.to_string row.ts
-    ]
+(* Who wrote a queued turn, where, and what. Oldest first. *)
+let turns (rig : Rig.t) =
+  List.rev_map
+    (fun (asked : Rig.asked) ->
+      let channel_id, (_ : string option), user_id = slack_route asked in
+      String.concat " | " [ channel_id; user_id; asked.content ])
+    !(rig.asked)
 ;;
 
-let rows (rig : Rig.t) = List.map row_label (rig.guest_rows ())
-
-let threads (rig : Rig.t) =
-  List.map
-    (fun (row : Keeper_slack_guest_inbox_line.received) -> thread_label row.conversation.thread)
-    (rig.guest_rows ())
+let writer_label = function
+  | Slack_turn_admission_laws.Allowed (_ : Authz_types.User_id.t) -> "allowed"
+  | Slack_turn_admission_laws.Guest -> "guest"
+  | Slack_turn_admission_laws.Refused -> "refused"
+  | Slack_turn_admission_laws.Zone_unreadable -> "zone unreadable"
+  | Slack_turn_admission_laws.Links_off -> "links off"
+  | Slack_turn_admission_laws.No_environment -> "no environment"
+  | Slack_turn_admission_laws.Not_slack -> "not slack"
 ;;
 
-(* A reply in [root]'s thread that mentions nobody. *)
-let reply (rig : Rig.t) ?(text = "and one more thing") ~root ~user_id ~ts () =
-  Rig.receipt_label
-    (rig.thread (Rig.message ~thread_ts:(Some root) ~mentions_bot:false ~text ~user_id ~ts ()))
+(* What the turn start judges each queued turn's writer to be, from the
+   continuation the gateway wrote. Oldest first. *)
+let judged_at_turn_start (rig : Rig.t) =
+  List.rev_map
+    (fun (asked : Rig.asked) ->
+      writer_label
+        (Keeper_turn_principal.chat_writer ~keeper_name:Rig.keeper
+           (Some asked.delivery.continuation_channel)))
+    !(rig.asked)
+;;
+
+let offered_to_a_fork (rig : Rig.t) =
+  List.rev_map
+    (fun (asked : Rig.asked) -> Option.is_some asked.delivery.fork_candidate)
+    !(rig.asked)
 ;;
 
 (* A guest writes to the Keeper's own app in a direct message: the message
-   is written to the guest inbox, as the conversation of the whole direct
-   message, and Slack is ACKed. Nothing reaches the Keeper's attention
-   record or its queue, and the runner is woken once. *)
-let a_guest_s_direct_message_lands_in_the_guest_inbox () =
+   is a turn of the Keeper's chat queue, kept in its attention record, with
+   the writer named and the receipt mark handed on, as the owner's is. *)
+let a_guest_s_direct_message_is_a_turn () =
   Rig.with_rig @@ fun rig ->
-  let grant = Rig.grant_guest rig guest_subject in
+  let (_ : string) = Rig.grant_guest rig guest_subject in
   let dm =
     Rig.message ~channel_id:"D0GUEST" ~thread_ts:None ~conversation:(Some Gw.Direct_message)
       ~team_id:(Some Rig.team) ~mentions_bot:false ~user_id:guest ~ts:"1710000000.000201" ()
   in
-  check string "acknowledged once written" "durable" (Rig.receipt_label (rig.own_app dm));
+  check string "acknowledged once queued" "durable" (Rig.receipt_label (rig.own_app dm));
   rig.drain ();
-  check (list string) "one row"
-    [ String.concat " | "
-        [ Rig.keeper; Rig.team; "D0GUEST"; "direct message"; Rig.team
-        ; guest; grant; "wake the keeper"; "1710000000.000201" ] ]
-    (rows rig);
-  check (list string) "the runner is woken" [ Rig.keeper ] !(rig.woken);
-  check int "no turn" 0 !(rig.turns);
-  check (pair int int) "nothing in the Keeper's attention or queue" (0, 0) (rig.kept ());
+  check (list string) "one turn" [ "D0GUEST | U0GUEST1 | wake the keeper" ] (turns rig);
+  check (list string) "a guest at the turn start" [ "guest" ] (judged_at_turn_start rig);
+  check int "the receipt mark is handed on" 1 !(rig.marked);
+  check (option string) "the guest is named" (Some (Rig.display_name guest))
+    (rig.remembered guest);
   check (list string) "no notice" [] !(rig.ephemerals)
 ;;
 
-(* The app's Messages tab is the guest's one conversation with the app, as
-   a direct message is: a message in a thread there is not a conversation
-   of its own. *)
-let the_messages_tab_is_one_conversation () =
+(* The app's Messages tab is a direct message at the gate and a channel in
+   the continuation. The turn start finds there the person's grant the gate
+   admitted by, so the writer stays a guest, and a reply in a thread of the
+   tab is a turn of the thread the first one joined. *)
+let the_messages_tab_is_a_guest_s_turn () =
   Rig.with_rig @@ fun rig ->
   let (_ : string) = Rig.grant_guest rig guest_subject in
+  let root = "1710000000.000701" in
   let in_tab ~thread_ts ~ts =
     let submit = if Option.is_some thread_ts then rig.own_app_thread else rig.own_app in
     Rig.receipt_label
@@ -104,91 +114,22 @@ let the_messages_tab_is_one_conversation () =
          (Rig.message ~channel_id:"D0HOME" ~thread_ts ~conversation:(Some Gw.App_home_messages)
             ~team_id:(Some Rig.team) ~mentions_bot:(Option.is_none thread_ts) ~user_id:guest ~ts ()))
   in
-  check string "a message" "durable" (in_tab ~thread_ts:None ~ts:"1710000000.000701");
-  check string "one in a thread" "durable"
-    (in_tab ~thread_ts:(Some "1710000000.000701") ~ts:"1710000000.000702");
-  check (list string) "both in the one conversation" [ "direct message"; "direct message" ]
-    (threads rig)
+  check string "a message" "durable" (in_tab ~thread_ts:None ~ts:root);
+  check string "a reply in its thread" "durable"
+    (in_tab ~thread_ts:(Some root) ~ts:"1710000000.000702");
+  rig.drain ();
+  check int "two turns" 2 (List.length !(rig.asked));
+  check (list string) "both guests at the turn start" [ "guest"; "guest" ] (judged_at_turn_start rig)
 ;;
 
-(* A message without text, such as one that only carries a file, is not
-   written: the guest is told, and Slack is ACKed. *)
-let a_guest_s_message_without_text_is_not_written () =
+(* Slack sends a [message] and an [app_mention] for one mention: both name
+   one operation, as the owner's do. *)
+let both_events_of_a_guest_s_mention_are_one_operation () =
   Rig.with_rig @@ fun rig ->
   let (_ : string) = Rig.grant_guest rig guest_subject in
-  let blank =
-    Rig.message ~channel_id:"D0GUEST" ~thread_ts:None ~conversation:(Some Gw.Direct_message)
-      ~team_id:(Some Rig.team) ~text:" " ~mentions_bot:false ~user_id:guest ~ts:"1710000000.000202" ()
-  in
-  check string "acknowledged" "empty_message" (Rig.receipt_label (rig.own_app blank));
-  rig.drain ();
-  check (list string) "no row" [] (rows rig);
-  check (list string) "nobody woken" [] !(rig.woken);
-  check (list string) "told once, to write"
-    [ Server_slack_guest_notice.text Server_slack_guest_notice.No_text ]
-    !(rig.ephemerals)
-;;
-
-(* With no runner running, a guest's message is still written and ACKed:
-   the row waits for the next runner start. The guest is told, once per
-   row, that the Keeper cannot answer now. A running runner is woken
-   instead, and nobody is told. *)
-let a_guest_s_message_with_no_runner_running_is_kept_and_told () =
-  Rig.with_rig @@ fun rig ->
-  let (_ : string) = Rig.grant_guest rig guest_subject in
-  let mention ~ts = Rig.message ~thread_ts:None ~user_id:guest ~ts () in
-  let running = Atomic.get G.guest_runner in
-  Atomic.set G.guest_runner G.Not_running;
-  let first = mention ~ts:"1710000000.001101" in
-  check string "acknowledged once written" "durable" (Rig.receipt_label (rig.submit first));
-  check string "its second event" "durable" (Rig.receipt_label (rig.submit first));
-  rig.drain ();
-  check int "written" 1 (List.length (rig.guest_rows ()));
-  check (list string) "nobody woken" [] !(rig.woken);
-  check (list string) "told once that the Keeper cannot answer now"
-    [ Server_slack_guest_notice.text Server_slack_guest_notice.Cannot_answer ]
-    !(rig.ephemerals);
-  Atomic.set G.guest_runner running;
-  check string "with a runner running" "durable"
-    (Rig.receipt_label (rig.submit (mention ~ts:"1710000000.001102")));
-  rig.drain ();
-  check int "written too" 2 (List.length (rig.guest_rows ()));
-  check (list string) "the runner is woken" [ Rig.keeper ] !(rig.woken);
-  check int "nobody told again" 1 (List.length !(rig.ephemerals))
-;;
-
-(* A guest's message longer than a connector message may be is dropped as
-   the owner's is: not written, nobody woken, and, as on the owner's turn
-   path, nothing told. *)
-let a_guest_s_message_over_the_limit_is_not_written () =
-  Rig.with_rig @@ fun rig ->
-  let (_ : string) = Rig.grant_guest rig guest_subject in
-  Masc_test_deps.with_process_env "MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH" (Some "32") @@ fun () ->
-  let long ~user_id ~ts =
-    Rig.receipt_label
-      (rig.submit (Rig.message ~thread_ts:None ~text:(String.make 64 'x') ~user_id ~ts ()))
-  in
-  check string "the owner's" "oversized_message" (long ~user_id:"U0ADMIN1" ~ts:"1710000000.000801");
-  check string "the guest's" "oversized_message" (long ~user_id:guest ~ts:"1710000000.000802");
-  rig.drain ();
-  check (list string) "no row" [] (rows rig);
-  check (list string) "nobody woken" [] !(rig.woken);
-  check int "no turn" 0 !(rig.turns);
-  check (list string) "nobody is told" [] !(rig.ephemerals)
-;;
-
-(* Slack sends a [message] and an [app_mention] for one mention, and sends
-   an event again when the ACK was late: one row. Every ACK wakes the
-   runner, since the write or the wake of an earlier one may have failed
-   after its row landed. A channel message opens the conversation of the
-   thread it roots. *)
-let a_guest_s_message_is_written_once () =
-  Rig.with_rig @@ fun rig ->
-  let grant = Rig.grant_guest rig guest_subject in
   let ts = "1710000000.000203" in
-  let mention = Rig.message ~thread_ts:None ~user_id:guest ~ts () in
-  check string "the message" "durable" (Rig.receipt_label (rig.submit mention));
-  check string "sent again" "durable" (Rig.receipt_label (rig.submit mention));
+  check string "the message" "durable"
+    (Rig.receipt_label (rig.submit (Rig.message ~thread_ts:None ~user_id:guest ~ts ())));
   check string "its app_mention" "durable"
     (Rig.receipt_label
        (rig.submit
@@ -197,45 +138,10 @@ let a_guest_s_message_is_written_once () =
              ; text = "wake the keeper"; ts; bot_id = None; files = []; team_id = Some Rig.host_team
              ; sender_team_id = Some Rig.team })));
   rig.drain ();
-  check (list string) "one row"
-    [ String.concat " | "
-        [ Rig.keeper; Rig.host_team; Rig.channel; "thread " ^ ts; Rig.team; guest
-        ; grant; "wake the keeper"; ts ] ]
-    (rows rig);
-  check (list string) "each ACK wakes the runner" [ Rig.keeper; Rig.keeper; Rig.keeper ]
-    !(rig.woken);
-  check int "no turn" 0 !(rig.turns)
-;;
-
-(* Both events of one mention name the workspace of their wrapper, which
-   is not the gateway's own here: whichever is written first, the
-   conversation is the same. *)
-let both_events_of_a_mention_name_one_conversation () =
-  Rig.with_rig @@ fun rig ->
-  let (_ : string) = Rig.grant_guest rig guest_subject in
-  let wrapper = "T0WRAPPER" in
-  let ts = "1710000000.000901" in
-  let decoded event_type extra =
-    match
-      Gw.decode_event ~bot_user_id:(Some "UBOT") ~team_id:(Some wrapper) ~event_type
-        ~payload:
-          (`Assoc
-             ([ "type", `String event_type; "channel", `String Rig.channel
-              ; "user", `String guest; "text", `String "wake the keeper"; "ts", `String ts
-              ; "user_team", `String Rig.team ]
-              @ extra))
-    with
-    | Ok event -> event
-    | Error detail -> fail detail
-  in
-  check string "the app_mention first" "durable"
-    (Rig.receipt_label (rig.submit (decoded "app_mention" [])));
-  check string "then its message" "durable"
-    (Rig.receipt_label (rig.submit (decoded "message" [ "channel_type", `String "channel" ])));
-  check (list string) "one row, in the wrapper's workspace" [ wrapper ]
-    (List.map
-       (fun (row : Keeper_slack_guest_inbox_line.received) -> row.conversation.team_id)
-       (rig.guest_rows ()))
+  check int "one operation" 1
+    (List.length
+       (List.sort_uniq String.compare
+          (List.map (fun (asked : Rig.asked) -> asked.operation_id) !(rig.asked))))
 ;;
 
 (* A grant of a channel lets anyone writing in it in, through the gateway,
@@ -243,7 +149,7 @@ let both_events_of_a_mention_name_one_conversation () =
    same id. *)
 let a_channel_grant_admits_its_channel_and_no_direct_message () =
   Rig.with_rig @@ fun rig ->
-  let in_channel =
+  let (_ : string) =
     Rig.grant_guest ~draw:"grant-channel" rig
       (channel_subject ~team:Rig.host_team ~channel_id:Rig.channel)
   in
@@ -264,85 +170,105 @@ let a_channel_grant_admits_its_channel_and_no_direct_message () =
   check string "the Messages tab" "sender_not_linked"
     (to_app Gw.App_home_messages ~ts:"1710000000.001003");
   rig.drain ();
-  check (list string) "one row, by the channel's grant" [ in_channel ]
-    (List.map
-       (fun (row : Keeper_slack_guest_inbox_line.received) ->
-         Authz_types.Slack_guest_grant_id.to_string row.grant_id)
-       (rig.guest_rows ()));
+  check (list string) "one turn, by the channel's grant" [ "C123 | U0STRANGER | wake the keeper" ]
+    (turns rig);
+  check (list string) "a guest at the turn start" [ "guest" ] (judged_at_turn_start rig);
   check (list string) "both direct writers are told to ask for a guest code"
     [ Rig.told ~by_direct_message:true Access.Not_linked; Rig.told ~by_direct_message:true Access.Not_linked ]
     !(rig.ephemerals)
 ;;
 
-(* A guest calls the Keeper once: their reply in that thread, which
-   mentions nobody, is the next message of the same conversation. A reply
-   in a thread no guest called stays ambient, where no guest is taken. *)
+(* In a Slack Connect channel the event names another workspace than the
+   gateway's. The gate judges the channel in the gateway's team, which the
+   continuation carries, so a grant of the channel there admits the writer
+   and the turn start reads the same guest (RFC
+   a-slack-guest-speaks-in-the-keepers-chat-queue §3.1). *)
+let a_slack_connect_channel_is_judged_in_the_gateway_s_team () =
+  Rig.with_rig @@ fun rig ->
+  let (_ : string) =
+    Rig.grant_guest ~draw:"grant-channel" rig
+      (channel_subject ~team:Rig.host_team ~channel_id:Rig.channel)
+  in
+  check string "the gate, an event naming another workspace" "durable"
+    (Rig.receipt_label
+       (rig.submit
+          (Rig.message ~thread_ts:None ~team_id:(Some "T0CONNECT") ~user_id:"U0STRANGER"
+             ~ts:"1710000000.001101" ())));
+  rig.drain ();
+  check (list string) "the turn start" [ "guest" ] (judged_at_turn_start rig)
+;;
+
+(* A busy Keeper may hand a channel message to a fork. A guest's waits for
+   the Keeper's turn: a fork walk carries no writer, and would answer the
+   guest as the owner. *)
+let no_fork_takes_a_guest_s_message () =
+  Rig.with_rig @@ fun rig ->
+  let (_ : string) = Rig.grant_guest rig guest_subject in
+  let in_channel ~user_id ~ts =
+    Rig.receipt_label
+      (rig.with_bot
+         (Rig.message ~thread_ts:None ~conversation:(Some Gw.Public_channel)
+            ~team_id:(Some Rig.team) ~user_id ~ts ()))
+  in
+  check string "the owner" "durable" (in_channel ~user_id:"U0ADMIN1" ~ts:"1710000000.001201");
+  check string "a guest" "durable" (in_channel ~user_id:guest ~ts:"1710000000.001202");
+  rig.drain ();
+  check (list bool) "only the owner's is offered to a fork" [ true; false ] (offered_to_a_fork rig)
+;;
+
+(* A reply in [root]'s thread that mentions nobody. *)
+let reply (rig : Rig.t) ?(text = "and one more thing") ~root ~user_id ~ts () =
+  Rig.receipt_label
+    (rig.thread (Rig.message ~thread_ts:(Some root) ~mentions_bot:false ~text ~user_id ~ts ()))
+;;
+
+(* A guest's turn joins its thread as the owner's does: the next reply there
+   is judged on the turn path, whoever writes it. The guest's and the
+   owner's replies are turns, and a writer the Keeper does not answer is
+   told so. A reply in a thread nobody called stays ambient, where no guest
+   is taken. *)
 let a_thread_a_guest_called_is_joined () =
   Rig.with_rig @@ fun rig ->
   let (_ : string) = Rig.grant_guest rig guest_subject in
   let root = "1710000000.000301" in
   check string "the call" "durable"
     (Rig.receipt_label (rig.submit (Rig.message ~thread_ts:None ~user_id:guest ~ts:root ())));
-  check string "the reply" "durable" (reply rig ~root ~user_id:guest ~ts:"1710000000.000302" ());
-  check string "a reply where no guest called" "sender_not_linked"
+  check string "the guest's reply" "durable" (reply rig ~root ~user_id:guest ~ts:"1710000000.000302" ());
+  check string "the owner's reply" "durable"
+    (reply rig ~root ~user_id:"U0ADMIN1" ~ts:"1710000000.000303" ());
+  check string "an unlinked bystander" "sender_not_linked"
+    (reply rig ~root ~user_id:"U0STRANGER" ~ts:"1710000000.000304" ());
+  check string "a reply where nobody called" "sender_not_linked"
     (reply rig ~root:"1710000000.000400" ~user_id:guest ~ts:"1710000000.000401" ());
   rig.drain ();
-  check (list string) "both in the thread's conversation" [ "thread " ^ root; "thread " ^ root ]
-    (threads rig);
-  check (list string) "texts" [ "wake the keeper"; "and one more thing" ]
-    (List.map (fun (row : Keeper_slack_guest_inbox_line.received) -> row.text) (rig.guest_rows ()));
-  check int "no turn" 0 !(rig.turns);
-  check (list string) "nobody is told" [] !(rig.ephemerals)
+  check (list (option string)) "three turns in the thread"
+    [ Some root; Some root; Some root ]
+    (List.rev_map
+       (fun (asked : Rig.asked) ->
+         let (_ : string), thread_ts, (_ : string) = slack_route asked in
+         thread_ts)
+       !(rig.asked));
+  check (list string) "the writers at the turn start" [ "guest"; "guest"; "allowed" ]
+    (judged_at_turn_start rig);
+  check (list string) "the bystander is told whom to ask"
+    [ Rig.told ~by_direct_message:false Access.Not_linked ]
+    !(rig.ephemerals)
 ;;
 
-(* A thread a guest called is joined for guests only. Everyone else's reply
-   there keeps the ambient route, silently: an unlinked bystander is not
-   told at each reply to ask for a guest code, a linked person the Keeper
-   refuses is not told either, and the owner's reply wakes the Keeper
-   without a turn. *)
-let a_guest_called_thread_is_ambient_for_everyone_else () =
+(* A guest calls the Keeper by a mention: a channel message that mentions
+   no bot goes to the ambient lane, which takes no guest, and nothing of it
+   is kept. *)
+let a_guest_s_unmentioned_channel_message_is_not_kept () =
   Rig.with_rig @@ fun rig ->
   let (_ : string) = Rig.grant_guest rig guest_subject in
-  let root = "1710000000.000501" in
-  check string "the guest's call" "durable"
-    (Rig.receipt_label (rig.submit (Rig.message ~thread_ts:None ~user_id:guest ~ts:root ())));
-  check string "an unlinked bystander" "sender_not_linked"
-    (reply rig ~root ~user_id:"U0STRANGER" ~ts:"1710000000.000502" ());
-  check string "a linked person the Keeper refuses" "sender_not_allowed"
-    (reply rig ~root ~user_id:"U0MEMBER1" ~ts:"1710000000.000503" ());
-  check string "the owner" "durable" (reply rig ~root ~user_id:"U0ADMIN1" ~ts:"1710000000.000504" ());
+  check string "turned away" "sender_not_linked"
+    (Rig.receipt_label
+       (rig.ambient
+          (Rig.message ~thread_ts:None ~mentions_bot:false ~user_id:guest ~ts:"1710000000.001301" ())));
   rig.drain ();
   check int "no turn" 0 !(rig.turns);
-  check (pair int int) "the owner's reply is sat in on" (1, 1) (rig.kept ());
-  check int "only the guest's call is in the guest inbox" 1 (List.length (rig.guest_rows ()));
+  check (pair int int) "nothing kept" (0, 0) (rig.kept ());
   check (list string) "nobody is told" [] !(rig.ephemerals)
-;;
-
-(* A guest inbox that does not load holds back only a guest's reply: the
-   owner's and a bystander's replies take the ambient route without
-   reading it. *)
-let an_inbox_that_does_not_load_holds_back_only_guests () =
-  Rig.with_rig @@ fun rig ->
-  let (_ : string) = Rig.grant_guest rig guest_subject in
-  let base_path = Env_config_core.base_path () in
-  let path = Keeper_slack_guest_inbox.path ~base_path ~engine_name:Rig.keeper in
-  if Sys.command ("mkdir -p " ^ Filename.quote (Filename.dirname path)) <> 0 then
-    fail "no inbox folder";
-  Out_channel.with_open_gen [ Open_wronly; Open_creat; Open_trunc; Open_binary ] 0o600 path
-    (fun channel -> output_string channel "{\"not\":\"a row\"}\n");
-  let unreadable () =
-    match Keeper_slack_guest_inbox.load ~base_path ~engine_name:Rig.keeper with
-    | Error (_ : Keeper_slack_guest_inbox.error) -> ()
-    | Ok (_ : Keeper_slack_guest_inbox.t) -> fail "the inbox loaded a row it cannot read"
-  in
-  unreadable ();
-  let root = "1710000000.000601" in
-  check string "the owner" "durable" (reply rig ~root ~user_id:"U0ADMIN1" ~ts:"1710000000.000602" ());
-  check string "a bystander" "sender_not_linked"
-    (reply rig ~root ~user_id:"U0STRANGER" ~ts:"1710000000.000603" ());
-  check string "the guest is asked again" "retryable"
-    (reply rig ~root ~user_id:guest ~ts:"1710000000.000604" ());
-  unreadable ()
 ;;
 
 (* ---- the bot token a guest's answer is posted with (§3.6) ---- *)
@@ -410,17 +336,14 @@ let each_app_answers_with_its_own_token () =
 ;;
 
 let cases =
-  [ test_case "a direct message" `Quick a_guest_s_direct_message_lands_in_the_guest_inbox
-  ; test_case "the Messages tab" `Quick the_messages_tab_is_one_conversation
-  ; test_case "no text" `Quick a_guest_s_message_without_text_is_not_written
-  ; test_case "no runner running" `Quick a_guest_s_message_with_no_runner_running_is_kept_and_told
-  ; test_case "over the limit" `Quick a_guest_s_message_over_the_limit_is_not_written
-  ; test_case "written once" `Quick a_guest_s_message_is_written_once
-  ; test_case "one conversation per mention" `Quick both_events_of_a_mention_name_one_conversation
+  [ test_case "a direct message" `Quick a_guest_s_direct_message_is_a_turn
+  ; test_case "the Messages tab" `Quick the_messages_tab_is_a_guest_s_turn
+  ; test_case "one operation per mention" `Quick both_events_of_a_guest_s_mention_are_one_operation
   ; test_case "a channel grant" `Quick a_channel_grant_admits_its_channel_and_no_direct_message
+  ; test_case "a Slack Connect channel" `Quick a_slack_connect_channel_is_judged_in_the_gateway_s_team
+  ; test_case "no fork" `Quick no_fork_takes_a_guest_s_message
   ; test_case "a thread the guest called" `Quick a_thread_a_guest_called_is_joined
-  ; test_case "everyone else in that thread" `Quick a_guest_called_thread_is_ambient_for_everyone_else
-  ; test_case "an inbox that does not load" `Quick an_inbox_that_does_not_load_holds_back_only_guests
+  ; test_case "an unmentioned channel message" `Quick a_guest_s_unmentioned_channel_message_is_not_kept
   ]
 ;;
 

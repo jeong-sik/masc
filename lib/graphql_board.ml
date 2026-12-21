@@ -85,6 +85,7 @@ type signal_page = {
 type 'ctx bundle = {
   query_fields : ('ctx, unit) Schema.field list;
   post_typ : ('ctx, post_row option) Schema.typ;
+  comment_typ : ('ctx, comment_row option) Schema.typ;
   sub_board_typ : ('ctx, Board.sub_board option) Schema.typ;
 }
 
@@ -351,6 +352,23 @@ let single_post_row ~(auth : authorized) ~reactions_for (post : Board.post) =
                post_id)))
     post
 
+(* The thread of [boardPost] and the [BoardComment] Node make their rows
+   here. *)
+let comment_row ~(auth : authorized) ~reactions_for (comment : Board.comment) =
+  let comment_id = Board.Comment_id.to_string comment.id in
+  {
+    cr_comment = comment;
+    cr_current_vote =
+      Server_utils.board_current_vote_for_comment ~reader:auth.reader
+        ~voter:auth.actor ~comment_id
+      |> unwrap_current_vote;
+    cr_reactions =
+      Option.value ~default:[]
+        (reactions_for (Board.Reaction_comment, comment_id));
+    cr_attachments =
+      resolve_attachments ~base_path:auth.base_path comment.attachment_ids;
+  }
+
 (* The lookup refuses posts that were not all read, as [boardPost] does: a
    post missing from them is not known to be absent. *)
 let load_post (auth : authorized) post_id =
@@ -366,6 +384,17 @@ let load_post (auth : authorized) post_id =
             reactions_lookup ~auth [ (Board.Reaction_post, post_id) ]
           in
           Graphql_node_ref.Found (single_post_row ~auth ~reactions_for post))
+
+let load_comment (auth : authorized) comment_id =
+  let comment_id = Board.Comment_id.to_string comment_id in
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      match Board_dispatch.get_comment ~reader:auth.reader ~comment_id with
+      | Error error -> loaded_of_board_error error
+      | Ok comment ->
+          let reactions_for =
+            reactions_lookup ~auth [ (Board.Reaction_comment, comment_id) ]
+          in
+          Graphql_node_ref.Found (comment_row ~auth ~reactions_for comment))
 
 (* [boardSubBoards] and the [BoardSubBoard] Node read the same list, so both
    give a sub-board the same post count and name the same failure. *)
@@ -828,7 +857,12 @@ let make_bundle ~authorize =
   let comment_typ =
     Schema.obj "BoardComment"
       ~fields:
-        [ Schema.field "commentId"
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.guid)
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : comment_row) ->
+              Graphql_node_ref.(encode (Board (Comment r.cr_comment.id))))
+        ; Schema.field "commentId"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (r : comment_row) ->
@@ -1296,36 +1330,13 @@ let make_bundle ~authorize =
                                let post_row =
                                  single_post_row ~auth ~reactions_for post
                                in
-                               let make_comment_row (c : Board.comment) =
-                                 let cid = Board.Comment_id.to_string c.id in
-                                 let current_vote =
-                                   Server_utils.board_current_vote_for_comment
-                                     ~reader:auth.reader ~voter:auth.actor
-                                     ~comment_id:cid
-                                   |> unwrap_current_vote
-                                 in
-                                 let reactions =
-                                   match
-                                     reactions_for (Board.Reaction_comment, cid)
-                                   with
-                                   | Some rows -> rows
-                                   | None -> []
-                                 in
-                                 {
-                                   cr_comment = c;
-                                   cr_current_vote = current_vote;
-                                   cr_reactions = reactions;
-                                   cr_attachments =
-                                     resolve_attachments
-                                       ~base_path:auth.base_path
-                                       c.attachment_ids;
-                                 }
-                               in
                                let context_rows_rev, context_by_id =
                                  List.fold_left
                                    (fun (acc_rows, acc_map) (c : Board.comment) ->
                                      let cid = Board.Comment_id.to_string c.id in
-                                     let row = make_comment_row c in
+                                     let row =
+                                       comment_row ~auth ~reactions_for c
+                                     in
                                      let thread_offset =
                                        match
                                          Comment_id_map.find_opt cid
@@ -1351,7 +1362,8 @@ let make_bundle ~authorize =
                                        Comment_id_map.find_opt cid context_by_id
                                      with
                                      | Some row -> row
-                                     | None -> make_comment_row c)
+                                     | None ->
+                                         comment_row ~auth ~reactions_for c)
                                    page.items
                                in
                                let comment_intake =
@@ -1532,5 +1544,6 @@ let make_bundle ~authorize =
     query_fields =
       [ board_sub_boards_field; board_post_field; board_posts_field ];
     post_typ;
+    comment_typ;
     sub_board_typ;
   }

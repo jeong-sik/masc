@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<4e3816006e3cd37624329e6127261c14>>
+ * @generated SignedSource<<213730f96ad33b2f6bcb58489b24551e>>
  * @lightSyntaxTransform
  */
 
@@ -633,30 +633,33 @@ v27 = {
   "name": "isSignal",
   "storageKey": null
 },
-v28 = [
-  {
-    "alias": null,
-    "args": null,
-    "kind": "ScalarField",
-    "name": "commentId",
-    "storageKey": null
-  },
+v28 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "commentId",
+  "storageKey": null
+},
+v29 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "parentId",
+  "storageKey": null
+},
+v30 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "content",
+  "storageKey": null
+},
+v31 = [
+  (v28/*:: as any*/),
   (v7/*:: as any*/),
-  {
-    "alias": null,
-    "args": null,
-    "kind": "ScalarField",
-    "name": "parentId",
-    "storageKey": null
-  },
+  (v29/*:: as any*/),
   (v8/*:: as any*/),
-  {
-    "alias": null,
-    "args": null,
-    "kind": "ScalarField",
-    "name": "content",
-    "storageKey": null
-  },
+  (v30/*:: as any*/),
   (v20/*:: as any*/),
   (v17/*:: as any*/),
   (v18/*:: as any*/),
@@ -664,17 +667,7 @@ v28 = [
   (v24/*:: as any*/),
   (v15/*:: as any*/)
 ],
-v29 = {
-  "alias": null,
-  "args": null,
-  "concreteType": "BoardComment",
-  "kind": "LinkedField",
-  "name": "comments",
-  "plural": true,
-  "selections": (v28/*:: as any*/),
-  "storageKey": null
-},
-v30 = {
+v32 = {
   "alias": null,
   "args": null,
   "concreteType": "BoardCommentPageInfo",
@@ -713,35 +706,7 @@ v30 = {
   ],
   "storageKey": null
 },
-v31 = {
-  "condition": "includeContext",
-  "kind": "Condition",
-  "passingValue": true,
-  "selections": [
-    {
-      "alias": null,
-      "args": null,
-      "concreteType": "BoardCommentContextItem",
-      "kind": "LinkedField",
-      "name": "commentContext",
-      "plural": true,
-      "selections": [
-        {
-          "alias": null,
-          "args": null,
-          "concreteType": "BoardComment",
-          "kind": "LinkedField",
-          "name": "comment",
-          "plural": false,
-          "selections": (v28/*:: as any*/),
-          "storageKey": null
-        }
-      ],
-      "storageKey": null
-    }
-  ]
-},
-v32 = {
+v33 = {
   "kind": "InlineFragment",
   "selections": [
     (v7/*:: as any*/)
@@ -749,7 +714,7 @@ v32 = {
   "type": "BoardPostNotFound",
   "abstractKey": null
 },
-v33 = [
+v34 = [
   {
     "alias": null,
     "args": null,
@@ -758,18 +723,39 @@ v33 = [
     "storageKey": null
   }
 ],
-v34 = {
+v35 = {
   "kind": "InlineFragment",
-  "selections": (v33/*:: as any*/),
+  "selections": (v34/*:: as any*/),
   "type": "BoardPostInvalidPage",
   "abstractKey": null
 },
-v35 = {
+v36 = {
   "kind": "InlineFragment",
-  "selections": (v33/*:: as any*/),
+  "selections": (v34/*:: as any*/),
   "type": "BoardPostUnavailable",
   "abstractKey": null
-};
+},
+v37 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "id",
+  "storageKey": null
+},
+v38 = [
+  (v28/*:: as any*/),
+  (v7/*:: as any*/),
+  (v29/*:: as any*/),
+  (v8/*:: as any*/),
+  (v30/*:: as any*/),
+  (v20/*:: as any*/),
+  (v17/*:: as any*/),
+  (v18/*:: as any*/),
+  (v22/*:: as any*/),
+  (v24/*:: as any*/),
+  (v15/*:: as any*/),
+  (v37/*:: as any*/)
+];
 return {
   "fragment": {
     "argumentDefinitions": [
@@ -827,16 +813,52 @@ return {
                 ],
                 "storageKey": null
               },
-              (v29/*:: as any*/),
-              (v30/*:: as any*/),
-              (v31/*:: as any*/)
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": "BoardComment",
+                "kind": "LinkedField",
+                "name": "comments",
+                "plural": true,
+                "selections": (v31/*:: as any*/),
+                "storageKey": null
+              },
+              (v32/*:: as any*/),
+              {
+                "condition": "includeContext",
+                "kind": "Condition",
+                "passingValue": true,
+                "selections": [
+                  {
+                    "alias": null,
+                    "args": null,
+                    "concreteType": "BoardCommentContextItem",
+                    "kind": "LinkedField",
+                    "name": "commentContext",
+                    "plural": true,
+                    "selections": [
+                      {
+                        "alias": null,
+                        "args": null,
+                        "concreteType": "BoardComment",
+                        "kind": "LinkedField",
+                        "name": "comment",
+                        "plural": false,
+                        "selections": (v31/*:: as any*/),
+                        "storageKey": null
+                      }
+                    ],
+                    "storageKey": null
+                  }
+                ]
+              }
             ],
             "type": "BoardPostFound",
             "abstractKey": null
           },
-          (v32/*:: as any*/),
-          (v34/*:: as any*/),
-          (v35/*:: as any*/)
+          (v33/*:: as any*/),
+          (v35/*:: as any*/),
+          (v36/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -897,38 +919,68 @@ return {
                   (v25/*:: as any*/),
                   (v26/*:: as any*/),
                   (v27/*:: as any*/),
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
-                    "name": "id",
-                    "storageKey": null
-                  }
+                  (v37/*:: as any*/)
                 ],
                 "storageKey": null
               },
-              (v29/*:: as any*/),
-              (v30/*:: as any*/),
-              (v31/*:: as any*/)
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": "BoardComment",
+                "kind": "LinkedField",
+                "name": "comments",
+                "plural": true,
+                "selections": (v38/*:: as any*/),
+                "storageKey": null
+              },
+              (v32/*:: as any*/),
+              {
+                "condition": "includeContext",
+                "kind": "Condition",
+                "passingValue": true,
+                "selections": [
+                  {
+                    "alias": null,
+                    "args": null,
+                    "concreteType": "BoardCommentContextItem",
+                    "kind": "LinkedField",
+                    "name": "commentContext",
+                    "plural": true,
+                    "selections": [
+                      {
+                        "alias": null,
+                        "args": null,
+                        "concreteType": "BoardComment",
+                        "kind": "LinkedField",
+                        "name": "comment",
+                        "plural": false,
+                        "selections": (v38/*:: as any*/),
+                        "storageKey": null
+                      }
+                    ],
+                    "storageKey": null
+                  }
+                ]
+              }
             ],
             "type": "BoardPostFound",
             "abstractKey": null
           },
-          (v32/*:: as any*/),
-          (v34/*:: as any*/),
-          (v35/*:: as any*/)
+          (v33/*:: as any*/),
+          (v35/*:: as any*/),
+          (v36/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "cb77ee1d95931f8557a495b800a8712e",
+    "cacheID": "ea53e0656ce9df614d502aaeb794ee2c",
     "id": null,
     "metadata": {},
     "name": "BoardTabPostQuery",
     "operationKind": "query",
-    "text": "query BoardTabPostQuery(\n  $id: String!\n  $commentLimit: Int\n  $commentOffset: Int\n  $commentFocus: String\n  $includeContext: Boolean!\n) {\n  boardPost(id: $id, commentLimit: $commentLimit, commentOffset: $commentOffset, commentFocus: $commentFocus) {\n    __typename\n    ... on BoardPostFound {\n      post {\n        postId\n        author\n        title\n        body\n        origin {\n          turnRef\n          source\n        }\n        hearth\n        postKind\n        visibility\n        audience {\n          __typename\n          ... on BoardAudienceTargets {\n            targets\n          }\n          ... on BoardAudienceBroadcast {\n            broadcast\n          }\n          ... on BoardAudienceThreadParticipants {\n            threadParticipants\n          }\n          ... on BoardAudienceDiscoverable {\n            discoverable\n          }\n        }\n        pinned\n        votes\n        currentVote\n        replyCount\n        createdAtIso\n        updatedAtIso\n        reactions {\n          emoji\n          count\n          reacted\n        }\n        supportedReactionEmojis\n        attachments {\n          attachmentId\n          sha256\n          url\n          mimeType\n          kind\n          bytes\n          width\n          height\n          filename\n          origin\n          createdAtUnix\n          retention\n        }\n        metaJson\n        closed {\n          closedBy\n          closedAtIso\n          successorId\n          summary\n        }\n        isSignal\n        id\n      }\n      comments {\n        commentId\n        postId\n        parentId\n        author\n        content\n        createdAtIso\n        votes\n        currentVote\n        reactions {\n          emoji\n          count\n          reacted\n        }\n        attachments {\n          attachmentId\n          sha256\n          url\n          mimeType\n          kind\n          bytes\n          width\n          height\n          filename\n          origin\n          createdAtUnix\n          retention\n        }\n        audience {\n          __typename\n          ... on BoardAudienceTargets {\n            targets\n          }\n          ... on BoardAudienceBroadcast {\n            broadcast\n          }\n          ... on BoardAudienceThreadParticipants {\n            threadParticipants\n          }\n          ... on BoardAudienceDiscoverable {\n            discoverable\n          }\n        }\n      }\n      commentPage {\n        offset\n        returned\n        total\n        nextOffset\n      }\n      commentContext @include(if: $includeContext) {\n        comment {\n          commentId\n          postId\n          parentId\n          author\n          content\n          createdAtIso\n          votes\n          currentVote\n          reactions {\n            emoji\n            count\n            reacted\n          }\n          attachments {\n            attachmentId\n            sha256\n            url\n            mimeType\n            kind\n            bytes\n            width\n            height\n            filename\n            origin\n            createdAtUnix\n            retention\n          }\n          audience {\n            __typename\n            ... on BoardAudienceTargets {\n              targets\n            }\n            ... on BoardAudienceBroadcast {\n              broadcast\n            }\n            ... on BoardAudienceThreadParticipants {\n              threadParticipants\n            }\n            ... on BoardAudienceDiscoverable {\n              discoverable\n            }\n          }\n        }\n      }\n    }\n    ... on BoardPostNotFound {\n      postId\n    }\n    ... on BoardPostInvalidPage {\n      detail\n    }\n    ... on BoardPostUnavailable {\n      detail\n    }\n  }\n}\n"
+    "text": "query BoardTabPostQuery(\n  $id: String!\n  $commentLimit: Int\n  $commentOffset: Int\n  $commentFocus: String\n  $includeContext: Boolean!\n) {\n  boardPost(id: $id, commentLimit: $commentLimit, commentOffset: $commentOffset, commentFocus: $commentFocus) {\n    __typename\n    ... on BoardPostFound {\n      post {\n        postId\n        author\n        title\n        body\n        origin {\n          turnRef\n          source\n        }\n        hearth\n        postKind\n        visibility\n        audience {\n          __typename\n          ... on BoardAudienceTargets {\n            targets\n          }\n          ... on BoardAudienceBroadcast {\n            broadcast\n          }\n          ... on BoardAudienceThreadParticipants {\n            threadParticipants\n          }\n          ... on BoardAudienceDiscoverable {\n            discoverable\n          }\n        }\n        pinned\n        votes\n        currentVote\n        replyCount\n        createdAtIso\n        updatedAtIso\n        reactions {\n          emoji\n          count\n          reacted\n        }\n        supportedReactionEmojis\n        attachments {\n          attachmentId\n          sha256\n          url\n          mimeType\n          kind\n          bytes\n          width\n          height\n          filename\n          origin\n          createdAtUnix\n          retention\n        }\n        metaJson\n        closed {\n          closedBy\n          closedAtIso\n          successorId\n          summary\n        }\n        isSignal\n        id\n      }\n      comments {\n        commentId\n        postId\n        parentId\n        author\n        content\n        createdAtIso\n        votes\n        currentVote\n        reactions {\n          emoji\n          count\n          reacted\n        }\n        attachments {\n          attachmentId\n          sha256\n          url\n          mimeType\n          kind\n          bytes\n          width\n          height\n          filename\n          origin\n          createdAtUnix\n          retention\n        }\n        audience {\n          __typename\n          ... on BoardAudienceTargets {\n            targets\n          }\n          ... on BoardAudienceBroadcast {\n            broadcast\n          }\n          ... on BoardAudienceThreadParticipants {\n            threadParticipants\n          }\n          ... on BoardAudienceDiscoverable {\n            discoverable\n          }\n        }\n        id\n      }\n      commentPage {\n        offset\n        returned\n        total\n        nextOffset\n      }\n      commentContext @include(if: $includeContext) {\n        comment {\n          commentId\n          postId\n          parentId\n          author\n          content\n          createdAtIso\n          votes\n          currentVote\n          reactions {\n            emoji\n            count\n            reacted\n          }\n          attachments {\n            attachmentId\n            sha256\n            url\n            mimeType\n            kind\n            bytes\n            width\n            height\n            filename\n            origin\n            createdAtUnix\n            retention\n          }\n          audience {\n            __typename\n            ... on BoardAudienceTargets {\n              targets\n            }\n            ... on BoardAudienceBroadcast {\n              broadcast\n            }\n            ... on BoardAudienceThreadParticipants {\n              threadParticipants\n            }\n            ... on BoardAudienceDiscoverable {\n              discoverable\n            }\n          }\n          id\n        }\n      }\n    }\n    ... on BoardPostNotFound {\n      postId\n    }\n    ... on BoardPostInvalidPage {\n      detail\n    }\n    ... on BoardPostUnavailable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();

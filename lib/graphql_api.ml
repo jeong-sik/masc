@@ -1779,7 +1779,8 @@ let node_root_field = function
   | Graphql_node_ref.Goal_verification_review_run_node -> "goalVerificationRuns"
   | Graphql_node_ref.Keeper_tool_approval_node -> "keeperToolApprovals"
   | Graphql_node_ref.Wiki_page_node -> "wikiPages"
-  | Graphql_node_ref.Board_post_node -> "boardPost"
+  | Graphql_node_ref.Board_post_node | Graphql_node_ref.Board_comment_node ->
+      "boardPost"
   | Graphql_node_ref.Board_sub_board_node -> "boardSubBoards"
 
 (* The type check of a Node type whose read context is the request itself:
@@ -15588,6 +15589,10 @@ let board_post_node =
   make_board_node_entry Graphql_node_ref.Board_post_node
     ~load:Graphql_board.load_post board_bundle.post_typ
 
+let board_comment_node =
+  make_board_node_entry Graphql_node_ref.Board_comment_node
+    ~load:Graphql_board.load_comment board_bundle.comment_typ
+
 let board_sub_board_node =
   make_board_node_entry Graphql_node_ref.Board_sub_board_node
     ~load:Graphql_board.load_sub_board board_bundle.sub_board_typ
@@ -15779,6 +15784,8 @@ let refetch_node ctx = function
   | Graphql_node_ref.Wiki_page slug -> answer_node ctx wiki_page_node slug
   | Graphql_node_ref.Board (Graphql_node_ref.Post post_id) ->
       answer_node ctx board_post_node post_id
+  | Graphql_node_ref.Board (Graphql_node_ref.Comment comment_id) ->
+      answer_node ctx board_comment_node comment_id
   | Graphql_node_ref.Board (Graphql_node_ref.Sub_board sub_board_id) ->
       answer_node ctx board_sub_board_node sub_board_id
 

@@ -2,7 +2,7 @@
     - [Query.boardSubBoards]
     - [Query.boardPost]
     - [Query.boardPosts]
-    - [Node] resolution for [BoardPost] and [BoardSubBoard]
+    - [Node] resolution for [BoardPost], [BoardComment] and [BoardSubBoard]
 
     Every read enforces {!Masc_board_handlers.Board_access.reader} visibility
     (including [Direct] post privacy) and requires an authorized active human
@@ -21,9 +21,13 @@ type post_row
 (** One post with what the caller's vote, reactions and place in a succession
     chain add to it. *)
 
+type comment_row
+(** One comment with the caller's vote and reactions on it. *)
+
 type 'ctx bundle = {
   query_fields : ('ctx, unit) Gql_field_error.Schema.field list;
   post_typ : ('ctx, post_row option) Gql_field_error.Schema.typ;
+  comment_typ : ('ctx, comment_row option) Gql_field_error.Schema.typ;
   sub_board_typ : ('ctx, Board.sub_board option) Gql_field_error.Schema.typ;
 }
 
@@ -32,6 +36,13 @@ val load_post :
 (** The post [boardPost] gives for this id and reader, without its comments.
     [Hidden] when there is no such post or it is a [Direct] post the reader
     cannot see. [Failed] when the stored posts could not all be read. *)
+
+val load_comment :
+  authorized -> Board_types.Comment_id.t -> comment_row Graphql_node_ref.loaded
+(** The comment [boardPost] gives in its post's thread for this reader.
+    [Hidden] when there is no such comment or the reader cannot see its post.
+    [Failed] for every id when the stored posts or comments could not all be
+    read. *)
 
 val load_sub_board :
   authorized ->

@@ -402,6 +402,12 @@ val read_post_for_evidence : store -> post_id:string -> (post, board_read_error)
 (** Read from an admitted, complete posts source. A source failure cannot
     establish either visibility or the absence of the post. *)
 
+val read_comment_and_post :
+  store -> comment_id:string -> (comment * post, board_read_error) Result.t
+(** A comment with the post it is on, which decides who may read it. Refuses
+    an incomplete posts or comments source with [Read_source_unavailable]
+    before looking the comment up. A comment whose post is gone is
+    [Read_comment_not_found]. *)
 
 (** Look up a post by the originating turn's join key
     ([Ids.Turn_ref.to_string], i.e. ["<trace_id>#<absolute_turn>"]).  Exact

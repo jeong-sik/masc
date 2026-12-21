@@ -716,6 +716,15 @@ let read_post_for_evidence ~reader ~post_id =
 let get_post ~reader ~post_id =
   read_post ~reader ~post_id |> Result.map_error Board.board_error_of_read_error
 
+let get_comment ~reader ~comment_id =
+  match
+    Board.read_comment_and_post (backend ()) ~comment_id
+    |> Result.map_error Board.board_error_of_read_error
+  with
+  | Ok (comment, post) when Board_access.can_read ~reader post -> Ok comment
+  | Ok _ -> Error (Board.Comment_not_found comment_id)
+  | Error _ as error -> error
+
 let find_post_by_run_id_unchecked ~run_id =
   let store = backend () in Board.find_post_by_run_id store ~run_id
 

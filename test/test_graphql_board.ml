@@ -86,6 +86,16 @@ let damage_file ~base_path path_of =
     (fun out -> output_string out "{malformed-row}\n");
   open_board ~base_path
 
+(* [check] runs while only this file is damaged. The Board is whole again
+   afterwards. *)
+let while_damaged ~base_path path_of check =
+  let path = path_of (Board_dispatch.backend ()) in
+  let whole = In_channel.with_open_bin path In_channel.input_all in
+  damage_file ~base_path path_of;
+  check ();
+  Out_channel.with_open_bin path (fun out -> output_string out whole);
+  open_board ~base_path
+
 let with_board_workspace f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -487,16 +497,134 @@ let test_post_node_is_the_listed_post () =
   Alcotest.(check bool) "an unread post is null" true
     (node_of unreadable = `Null)
 
+let comment_node_ref comment_id =
+  match Board.Comment_id.of_string comment_id with
+  | Ok id -> Graphql_node_ref.Board (Graphql_node_ref.Comment id)
+  | Error err -> Alcotest.fail (Board.show_board_error err)
+
+(* Every field of [BoardComment]. *)
+let comment_fields =
+  "id commentId postId parentId author content " ^ audience_fields
+  ^ " createdAt createdAtIso expiresAt votesUp votesDown votes currentVote \
+     reactions { emoji count reacted recentUserIds } supportedReactionEmojis \
+     attachmentIds attachments { attachmentId }"
+
+(* [node(id:)] gives a comment as its post's thread does, and only to a reader
+   of that post (RFC every-entity-is-a-node §3.1 point 4). *)
+let test_comment_node_is_the_thread_comment () =
+  with_board_workspace @@ fun ~base_path ~config ->
+  let open Yojson.Safe.Util in
+  let ok = function
+    | Ok value -> value
+    | Error err -> Alcotest.fail (Board.show_board_error err)
+  in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let operator = Board_access.Operator in
+  let read board_reader id =
+    read_node ~config ~caller:worker ~board_reader ~on:"BoardComment"
+      ~fields:comment_fields (comment_node_ref id)
+  in
+  let direct =
+    create_post ~author:"alice" ~visibility:Board.Direct ~title:"Private"
+      "for @bob only"
+  in
+  let root = add_comment ~reader:operator ~post_id:direct ~author:"bob" "root" in
+  let reply =
+    add_comment ~reader:operator ~post_id:direct ~author:"alice"
+      ~parent_id:root "a reply to @bob"
+  in
+  ignore
+    (ok
+       (Board_dispatch.vote_comment ~reader:operator ~voter:"user-board-1"
+          ~comment_id:reply ~direction:Board.Down)
+      : int);
+  ignore
+    (ok
+       (Board_dispatch.toggle_reaction ~reader:operator
+          ~target_type:Board.Reaction_comment ~target_id:reply
+          ~user_id:"user-board-1" ~emoji:"👍")
+      : Board_dispatch.reaction_write);
+  let thread =
+    read_post_root ~config ~caller:worker ~board_reader:(member_reader "bob")
+      ~fields:(Printf.sprintf "comments { __typename %s }" comment_fields)
+      direct
+    |> member "comments" |> to_list
+  in
+  Alcotest.(check (list string)) "the thread has both comments" [ root; reply ]
+    (List.map (fun row -> row |> member "commentId" |> to_string) thread);
+  List.iter
+    (fun row ->
+      let response = read (member_reader "bob") (row |> member "commentId" |> to_string) in
+      Alcotest.(check (list string)) "no error" [] (error_messages response);
+      Alcotest.(check string) "node gives the thread's row"
+        (Yojson.Safe.to_string row)
+        (Yojson.Safe.to_string (node_of response)))
+    thread;
+  let node = node_of (read (member_reader "bob") reply) in
+  Alcotest.(check string) "the caller's vote" "DOWN"
+    (node |> member "currentVote" |> to_string);
+  Alcotest.(check (list bool)) "the caller's reaction" [ true ]
+    (node |> member "reactions" |> to_list
+    |> List.map (fun r -> r |> member "reacted" |> to_bool));
+  let is_absent label response =
+    Alcotest.(check (list string)) (label ^ ": no error") []
+      (error_messages response);
+    Alcotest.(check bool) (label ^ ": null") true (node_of response = `Null)
+  in
+  is_absent "a comment on a hidden Direct post" (read (member_reader "charlie") reply);
+  let kept = create_post ~title:"Kept" "stays" in
+  let kept_comment = add_comment ~reader:operator ~post_id:kept ~author:"bob" "kept" in
+  (match
+     ok
+       (Board_dispatch.delete_post ~authorization:Board.Operator_deletion
+          ~post_id:direct)
+   with
+   | Board.Durable_deletion -> ()
+   | Board.Deletion_decision_pending detail
+   | Board.Deletion_persistence_pending detail ->
+       Alcotest.fail detail);
+  is_absent "a comment deleted with its post" (read (member_reader "bob") reply);
+  let fails_as_boardPost_does () =
+    let detail =
+      read_post_root ~config ~caller:worker ~board_reader:operator
+        ~fields:"post { id }" kept
+      |> member "detail" |> to_string
+    in
+    List.iter
+      (fun (label, comment_id) ->
+        let response = read operator comment_id in
+        Alcotest.(check (list string))
+          (label ^ ": node names the failure boardPost names")
+          [ detail ] (error_messages response);
+        Alcotest.(check bool) (label ^ ": null") true
+          (node_of response = `Null))
+      [ ("a comment", kept_comment)
+      ; ( "an id that names no comment"
+        , Board.Comment_id.to_string (Board.Comment_id.generate ()) )
+      ]
+  in
+  while_damaged ~base_path Board.persist_path fails_as_boardPost_does;
+  while_damaged ~base_path Board.comments_path fails_as_boardPost_does;
+  Alcotest.(check string) "the comment reads again once both files are whole"
+    "BoardComment"
+    (node_of (read operator kept_comment) |> member "__typename" |> to_string)
+
 (* A Board Node makes the check of its root field, so the callers that root
    refuses get its message for an object that exists. *)
 let test_board_nodes_refuse_whom_their_roots_refuse () =
   with_board_workspace @@ fun ~base_path:_ ~config ->
   let sub_board = create_sub_board ~slug:"general" ~access:Board.Open in
   let post_id = create_post ~title:"Note" "for everyone" in
+  let comment_id =
+    add_comment ~reader:Board_access.Operator ~post_id ~author:"bob" "noted"
+  in
   let nodes =
     [ ( "BoardPost"
       , Printf.sprintf "{ boardPost(id: %S) { __typename } }" post_id
       , post_node_ref post_id )
+    ; ( "BoardComment"
+      , Printf.sprintf "{ boardPost(id: %S) { __typename } }" post_id
+      , comment_node_ref comment_id )
     ; ( "BoardSubBoard"
       , "{ boardSubBoards { __typename } }"
       , Graphql_node_ref.Board (Graphql_node_ref.Sub_board sub_board) )
@@ -1018,6 +1146,8 @@ let () =
             `Quick test_board_post_chain_matches_the_list_for_the_reader
         ; Alcotest.test_case "a BoardPost Node is the listed post" `Quick
             test_post_node_is_the_listed_post
+        ; Alcotest.test_case "a BoardComment Node is the thread's comment" `Quick
+            test_comment_node_is_the_thread_comment
         ; Alcotest.test_case "a BoardSubBoard Node is the listed sub-board" `Quick
             test_sub_board_node_is_the_listed_sub_board
         ] )

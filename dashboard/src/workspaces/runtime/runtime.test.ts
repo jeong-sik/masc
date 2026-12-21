@@ -5938,6 +5938,54 @@ describe('workspaces/runtime', () => {
     },
   )
 
+  const hiveStatusFetch = (hiveReads: string[]) => vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (isRuntimeResolvedGqlUrl(url)) {
+      return jsonResponse(runtimeResolvedGqlBody({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
+    }
+    if (isGraphqlOp(url, 'GraphqlHiveStatusReadQuery')) {
+      hiveReads.push(url)
+      return jsonResponse({ data: { graphqlHiveStatus: {
+        settings: 'CONFIGURED',
+        target: 'hive-target-1',
+        settingsProblems: [],
+        publish: { __typename: 'GraphqlHivePublishRetrying', at: 1_700_000_000, retryReason: 'RATE_LIMITED', httpStatus: 429, nextInSeconds: 30, detail: 'HTTP 429' },
+      } } })
+    }
+    if (isRuntimeAccountsGqlUrl(url)) return jsonResponse(runtimeAccountsGqlBody([]))
+    if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
+    if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
+    if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
+    if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
+    return jsonResponse({})
+  }) as typeof fetch
+
+  it('shows the GraphQL Hive publish on Limits to an Admin with its reason in words', async () => {
+    globalThis.fetch = hiveStatusFetch([])
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" entityTab="limits" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="graphql-hive-publish"]')?.textContent?.trim())
+        .toBe('다시 시도 대기 · 요청이 너무 많음')
+    })
+    const card = container.querySelector('[data-testid="graphql-hive-status"]')?.textContent ?? ''
+    expect(card).toContain('hive-target-1')
+    expect(card).toContain('429')
+    expect(card).toContain('30초 뒤')
+  })
+
+  it('sends no GraphQL Hive read for a member, whose Quotas has the now tab alone', async () => {
+    const hiveReads: string[] = []
+    globalThis.fetch = hiveStatusFetch(hiveReads)
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" entityTab="limits" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="quotas-view-now"]')).not.toBeNull()
+    })
+    await flushUi(25)
+    expect(hiveReads).toEqual([])
+    expect(container.querySelector('[data-testid="graphql-hive-status"]')).toBeNull()
+  })
+
   it('flags a failed refresh of retained gateway spend only while Limits shows it', async () => {
     let reportsGo = true
     let spendDown = false

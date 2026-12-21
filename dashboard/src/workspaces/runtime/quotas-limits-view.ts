@@ -5,6 +5,9 @@
  */
 
 import { html } from '../../lib/html'
+import type { Observed } from '../../core/resource-cache'
+import { GraphqlHiveStatusCard } from './graphql-hive-status-card'
+import type { GraphqlHiveStatus } from './graphql-hive-status-read'
 import { openAccountDrawer, type AccountDrawerContext } from './quotas-account-drawer'
 import { QuotasLimitsOverview, type QuotasOverviewProps } from './quotas-overview'
 import type { EnrichedQuotaScope } from './quota-scope-view'
@@ -12,6 +15,7 @@ import type { EnrichedQuotaScope } from './quota-scope-view'
 export interface QuotasLimitsViewProps extends AccountDrawerContext {
   readonly overview: QuotasOverviewProps
   readonly enrichedScopes: readonly EnrichedQuotaScope[]
+  readonly hive: Observed<GraphqlHiveStatus>
 }
 
 export function QuotasLimitsView(props: QuotasLimitsViewProps) {
@@ -24,6 +28,7 @@ export function QuotasLimitsView(props: QuotasLimitsViewProps) {
           if (item !== undefined) openAccountDrawer(item, props)
         }}
       />
+      <${GraphqlHiveStatusCard} read=${props.hive} />
     </div>
   `
 }

@@ -250,17 +250,19 @@ of 25 MiB includes the JSON and multipart overhead.
 
 ### Discord file output
 
-A Keeper attaches files to a Discord post with `keeper_surface_post`'s
-`attachment_ids`: canonical attachment ids (`att_<64 hex>`), such as the
-`attachment_id` that `keeper_generate_image` returns. The list is part of the
-approved input. Before approval MASC checks that each id is in the attachment
-store; after approval it reads the bytes and uploads them in one
-`multipart/form-data` Create Message request. A post without `components`
-uses the stored file name, or the digest and the extension the bytes prove.
-When the text needs more than one Discord message, the files ride on the last one. Discord shows images
-inline and plays audio in place; MIDI, PDF and other files appear as
-downloads. The per-file size limit depends on the server's boost tier, so
-Discord decides it: an oversized file comes back as a send failure.
+For ordinary posts, `keeper_surface_post` accepts canonical attachment IDs
+such as the `attachment_id` returned by `keeper_generate_image`. MASC checks
+the Keeper's access and sizes the encoded file request from metadata before
+making files durable or asking for approval. After approval MASC reads the
+bytes and builds the actual multipart request before sending any leading
+text. If automatic chart or table files would prevent the upload, the
+original text and explicitly selected files take priority.
+
+The final text chunk carries the files. A reply reference belongs to the
+first chunk. The encoded request must fit 25 MiB. The [per-file allowance](https://docs.discord.com/developers/reference#uploading-files)
+can vary with the server. Discord can still refuse an individual file.
+MASC distinguishes a local refusal, a remote refusal, and a lost confirmation.
+On a partial send, check which chunks were delivered before resubmitting.
 
 With `as_voice_message = true` and one audio id, such as the `attachment_id`
 `keeper_voice_clip` returns without playing it on the host, the bot sends a

@@ -344,6 +344,13 @@ val send_message :
     Must be called inside an Eio context (the underlying REST
     client uses the piaf-backed http pool). *)
 
+val preflight_files :
+  content:string -> ?reply_to_message_id:string -> mention_user_ids:string list ->
+  files:Discord_rest_client.upload_metadata * Discord_rest_client.upload_metadata list ->
+  unit -> (unit, string) result
+(** Compute the same chunk split and file-bearing request as {!send_files}.
+    Refuse an impossible final part before posting a prefix. *)
+
 val send_files :
   authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -357,7 +364,7 @@ val send_files :
   (string, send_error) result
 (** Post [content] with [files] attached. [content] and [mention_user_ids]
     are split as {!send_message} splits them; the last chunk carries the
-    files ({!Discord_rest_client.send_files}) and earlier chunks are plain
+    files ({!Discord_rest_client.prepare_files}) and earlier chunks are plain
     messages, which [on_posted] hears about as in {!send_message}. Returns the
     id of the message that carries the files. A failure
     after an earlier chunk was sent returns [Partially_posted]. [clock] as in

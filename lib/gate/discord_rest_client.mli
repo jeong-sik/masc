@@ -24,6 +24,11 @@ val max_message_request_bytes : int
     including JSON, multipart framing and all files.
     @see <https://docs.discord.com/developers/resources/message#create-message> Create Message *)
 
+val chunks : string -> limit:int -> string Seq.t
+(** Split by Unicode scalars without copying suffixes. Iterate once.
+    Empty text produces no chunks. A nonpositive limit leaves nonempty
+    input whole, as in {!split_at_codepoint}. *)
+
 val split_at_codepoint : string -> limit:int -> string * string
 (** [split_at_codepoint s ~limit] returns [(head, tail)] where [head] is
     a valid-UTF-8 prefix of [s] of at most [limit] Unicode scalar values
@@ -39,6 +44,8 @@ val truncate_to_limit : string -> string
     boundary; failures retain only request correlation, status/code,
     reason, and body byte count. *)
 type error =
+  | Request_refused of string
+    (** The request was invalid or too large before any transport attempt. *)
   | Delivery_withdrawn
     (** The originating app or channel no longer authorizes the next write.
         No HTTP request was attempted for this part. *)
@@ -92,7 +99,7 @@ val fresh_nonce : unit -> nonce
 val pp_error : Format.formatter -> error -> unit
 
 val rejected_before_effect : error -> bool
-(** [true] for a withdrawn write, a 429 or any other 4xx except 408. A transport failure, a 408 or a 5xx leaves the
+(** [true] for a locally refused or withdrawn write, a 429 or any other 4xx except 408. A transport failure, a 408 or a 5xx leaves the
     outcome unknown. *)
 
 val if_authorized :
@@ -448,6 +455,9 @@ val upload_metadata :
 (** The same wire fields as {!upload}, with a nonnegative byte count in
     place of file contents. *)
 
+val metadata_of_upload : upload -> upload_metadata
+(** The exact metadata and byte count of a rendered upload. *)
+
 val preflight_document :
   channel_id:string -> ?reply_to_message_id:string ->
   uploads:(string * upload_metadata) list ->
@@ -456,7 +466,7 @@ val preflight_document :
     the nonce and multipart framing, without reading file contents. *)
 
 type document
-(** One validated Components V2 Create Message request. No token is
+(** One validated Discord Create Message request. No token is
     captured. Repeated attempts reuse its destination, encoded body, nonce
     and multipart boundary. *)
 
@@ -473,6 +483,19 @@ val post_document :
   token:string -> document -> (string, error) result
 (** One JSON or multipart POST. The same request may be retried after an
     explicit rate-limit response, subject to fresh authorization. *)
+
+val preflight_files :
+  ?content:string -> ?reply_to_message_id:string ->
+  ?allowed_user_mentions:string list -> files:upload_metadata * upload_metadata list ->
+  unit -> (unit, string) result
+(** Validate the final file-bearing part from metadata, including framing
+    and a fresh nonce. No body is assembled. *)
+
+val prepare_files :
+  channel_id:string -> ?content:string -> ?reply_to_message_id:string ->
+  ?allowed_user_mentions:string list -> ?nonce:nonce ->
+  files:upload * upload list -> unit -> (document, string) result
+(** Assemble one upload before sending its preceding text. *)
 
 val send_files :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -519,6 +542,15 @@ val voice_clip :
 val voice_clip_upload : voice_clip -> upload
 (** The file a voice message sends: its Ogg stream under Discord's voice
     message file name and media type. *)
+
+val preflight_voice_message :
+  ?reply_to_message_id:string -> voice_clip -> (unit, string) result
+(** Size a transcoded voice message including its waveform, without
+    copying the audio into a second buffer. *)
+
+val prepare_voice_message :
+  channel_id:string -> ?reply_to_message_id:string -> voice_clip -> (document, string) result
+(** Assemble the stand-alone voice message before sending its caption. *)
 
 val send_voice_message :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->

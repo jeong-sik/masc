@@ -292,6 +292,7 @@ let public_receipt operation_id { admission; outcome } =
 let outcome_of_send = function
   | Ok id when canonical_snowflake id -> Delivered id
   | Error Discord_rest_client.Delivery_withdrawn -> Refused Binding_changed
+  | Error (Discord_rest_client.Request_refused _) -> Refused Discord_rejected
   | Error error when Discord_rest_client.rejected_before_effect error ->
     Refused Discord_rejected
   | Ok _
@@ -327,9 +328,18 @@ let send_once ~clock ~content ~attachments origin =
 
 (* The same files the Keeper may post: each readable by the Keeper whose
    conversation is answered, and read before the reply is admitted. *)
-let prepare_files ~base_path ~keeper files =
-  let* () = Keeper_discord_post_files.held ~base_path ~keeper files in
-  Keeper_discord_post_files.prepare ~base_path files
+let prepare_files ~base_path ~reply_to_message_id (request : request) =
+  let files = request.files in
+  let* () = Keeper_discord_post_files.held ~base_path ~keeper:request.keeper_name files in
+  let* () = Keeper_discord_post_files.validate_uploads ~base_path ~content:request.content
+    ~reply_to_message_id ~mention_user_ids:[] files in
+  let* attachments = Keeper_discord_post_files.prepare ~base_path files in
+  let* () = match attachments with
+    | Some (Channel_gate_discord_state.Voice clip) ->
+      Discord_rest_client.preflight_voice_message ~reply_to_message_id clip
+    | Some (Uploads _) | None -> Ok ()
+  in
+  Ok attachments
 
 (* The files a reply uploads, as its conversation row keeps them. *)
 let sent_file_blocks attachments =
@@ -446,14 +456,15 @@ let send_response ~sw ~root ~base_path ~actor ~operator ~resolve_origin ~is_curr
          (* A file that cannot be sent is refused here, so nothing is recorded
             and the operation ID can be sent again. A known operation never
             reaches this: its files are not read twice. *)
-         match prepare_files ~base_path ~keeper:request.keeper_name request.files with
+         match prepare_files ~base_path ~reply_to_message_id:origin.message_id request with
          | Error detail -> error `Bad_request detail
          | Ok attachments ->
          (* The operation digest and history keep the operator's source.
             A single receipt must still correspond to one Discord message. *)
          let wire_content, wire_attachments =
            let content, files =
-             Keeper_discord_post_files.with_figures ~content:request.content attachments in
+             Keeper_discord_post_files.with_figures ~reply_to_message_id:origin.message_id
+               ~content:request.content attachments in
            if String_util.utf8_length content > Discord_rest_client.message_content_limit
            then request.content, attachments else content, files
          in

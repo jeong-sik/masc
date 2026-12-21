@@ -121,6 +121,26 @@ let files () =
   refused (present [ C.file ~url:"https://example.org/a.txt" ])
 ;;
 
+let visible_uploads () =
+  let nodes = json {|[
+    {"type":13,"spoiler":true,"file":{"url":"attachment://file"}},
+    {"type":17,"spoiler":true,"components":[
+      {"type":13,"file":{"url":"attachment://shared"}},
+      {"type":24,"items":[{"label":"hidden","components":[
+        {"type":13,"file":{"url":"attachment://nested"}}]}]}]},
+    {"type":9,"components":[{"type":10,"content":"head"}],
+     "accessory":{"type":11,"spoiler":true,"media":{"url":"attachment://thumb"}}},
+    {"type":12,"items":[
+      {"media":{"url":"attachment://gallery"},"spoiler":true},
+      {"media":{"url":"attachment://shared"},"spoiler":false}]}]|} in
+  let ids = ["file"; "implicit"; "thumb"; "nested"; "gallery"; "shared"] in
+  let doc = ok (make ~ids nodes) in
+  let uploads = List.mapi (fun i id -> id, i) ids in
+  check (list (pair string int)) "keep implicit and shared files once in upload order"
+    ["implicit", 1; "shared", 5] (D.visible_uploads doc uploads);
+  check (list string) "all files still approved" ids (D.attachment_ids doc)
+;;
+
 let placement () =
   let section = json {|{"type":9,"components":[{"type":10,"content":"head"}],
     "accessory":{"type":11,"media":{"url":"attachment://image"}}}|} in
@@ -143,5 +163,6 @@ let () =
       ; test_case "menu entries across groups" `Quick overflow ]
     ; "files",
       [ test_case "approved order, wire names and implicit file displays" `Quick files
+      ; test_case "visible references through nested spoilers" `Quick visible_uploads
       ; test_case "thumbnail and gallery MIME constraints" `Quick placement ] ]
 ;;

@@ -2081,7 +2081,7 @@ let test_approved_components () =
   refuse "file must be approved" (decode (changed (`List [Discord_components.file ~url:"attachment://a"])))
 ;;
 
-let replay_approved_document ~config ~base_path ~meta ~attachment_id =
+let replay_approved_document ~config ~base_path ~meta ~hidden_id ~attachment_id =
   let module Approval = Masc.Keeper_approval_queue in
   let pending = match Approval.list_pending_entries_for_workspace ~base_path with
     | Ok [entry] -> entry
@@ -2106,8 +2106,13 @@ let replay_approved_document ~config ~base_path ~meta ~attachment_id =
     let url, _headers, body = Discord_rest_client.build_document_request ~token:"unused" request in
     check string "gate channel" (Discord_rest_client.api_base ^ "/channels/123456789012345678/messages") url;
     let contains piece = String_util.contains_substring body piece in
-    check bool "gallery uses uploaded filename" true (contains "attachment://file-1.png");
-    check bool "local ID stays local" false (contains attachment_id);
+    check bool "spoiler file delivered" true
+      (contains "attachment://file-1.mid" && contains tiny_midi);
+    check bool "gallery uses uploaded filename" true (contains "attachment://file-2.png");
+    check bool "local IDs stay local" false (contains attachment_id || contains hidden_id);
+    check bool "stored filenames stay local" false
+      (contains "added-while-pending.png" || contains "private.mid");
+    check bool "authored description preserved" true (contains "증가 추세");
     check bool "attached PNG" true (contains tiny_png);
     incr posted;
     Ok "377700000000000001"
@@ -2123,6 +2128,17 @@ let replay_approved_document ~config ~base_path ~meta ~attachment_id =
     (Approval.approved_resolution_state ~base_path ~id = Ok Masc.Keeper_approval_queue_result.Resolution_consumed);
   ignore (post ());
   check int "one grant, one post" 1 !posted;
+  let history = match Store.load_all_result ~base_dir:base_path ~keeper_name:"alice" with
+    | Error _ -> fail "could not read Discord post history"
+    | Ok rows ->
+      List.concat_map (fun (row : Store.chat_message) ->
+        Option.value row.blocks ~default:[]
+        |> List.filter_map (function
+          | Masc.Keeper_chat_blocks.Attach file -> Some (file.name, file.src)
+          | _ -> None)) rows
+  in
+  check (list (pair string (option string))) "history pairs the second upload with its own ID"
+    ["file-2.png", Some (Attachment_store.url_of_id attachment_id)] history;
   let readers = Option.to_list (Masc.External_activity.keeper "alice") in
   let rows = match Masc.External_activity.page ~base_path ~readers ~before:None with
     | Error _ -> fail "could not read post activity"
@@ -2139,8 +2155,12 @@ let replay_approved_document ~config ~base_path ~meta ~attachment_id =
     check bool "display and alt text reach the timeline" true
       (String_util.contains_substring visible "분기 매출"
        && String_util.contains_substring visible "증가 추세");
-    check bool "timeline retains file" true
-      (String_util.contains_substring (Yojson.Safe.to_string message) attachment_id)
+    check (list string) "timeline only shows files with a visible placement" ["file-2.png"]
+      Yojson.Safe.Util.(member "attachments" message |> to_list
+        |> List.map (fun file -> member "name" file |> to_string));
+    let encoded = Yojson.Safe.to_string message in
+    check bool "timeline retains visible file" true (String_util.contains_substring encoded attachment_id);
+    check bool "timeline hides spoiler ID" false (String_util.contains_substring encoded hidden_id)
   | _ -> failf "expected one confirmed post, got %d" (List.length rows)
 ;;
 
@@ -2183,23 +2203,25 @@ let staged_post ~rich () =
         | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
         | Error detail -> fail detail);
        let store = Attachment_store.create ~base_path in
-       let id =
+       let ephemeral = Attachment_store.Ephemeral { keeper = "alice" } in
+       let put ?filename ?(retention = ephemeral) ~declared_mime bytes =
          match
-           Attachment_store.put ~declared_mime:"image/png" ~filename:"cat.png"
+           Attachment_store.put ~declared_mime ?filename ~retention
+             ~max_bytes:Discord_rest_client.max_message_request_bytes
              ~origin:Attachment_store.Model_generated ~created_by:"alice"
-             ~retention:(Attachment_store.Ephemeral { keeper = "alice" })
-             store ~bytes:tiny_png
+             store ~bytes
          with
-         | Ok (meta : Attachment_store.meta) -> meta.id
+         | Ok (meta : Attachment_store.meta) -> meta
          | Error error -> fail (Attachment_store.put_error_to_string error)
        in
-       let post fields =
+       let id = (put ~declared_mime:"image/png" tiny_png).id in
+       let post ?(ids = [id]) fields =
          Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome ~config ~meta
            ~args:
              (`Assoc
                 ([ "surface", `String "discord"
                  ; "content", `String "그림이에요"
-                 ; "attachment_ids", `List [ `String id ]
+                 ; "attachment_ids", `List (List.map (fun id -> `String id) ids)
                  ]
                  @ fields))
            ()
@@ -2210,8 +2232,8 @@ let staged_post ~rich () =
          | Ok None -> fail "the file vanished"
          | Error error -> fail (Attachment_store.get_error_to_string error)
        in
-       let refused label ~reason fields =
-         let result = post fields in
+       let refused ?ids label ~reason fields =
+         let result = post ?ids fields in
          (match result.disposition, result.failure_effect_disposition with
           | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
           | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
@@ -2232,21 +2254,40 @@ let staged_post ~rich () =
        refused "raw button callback" ~reason:"masc_ask"
          [ "components", Yojson.Safe.from_string
            {|[{"type":1,"components":[{"type":2,"style":1,"custom_id":"start"}]}]|} ];
-       let extras = if rich then
+       let stage ids extras =
+         let waiting = post ~ids (("channel_id", `String "123456789012345678") :: extras) in
+         (match waiting.disposition with
+          | Tool_result.Deferred () -> ()
+          | Tool_result.Completed () | Tool_result.Failed _ ->
+            failf "a post that passed every check did not wait at the gate: %s"
+              waiting.raw_output);
+         check bool "a post waiting at the gate holds a durable file" true
+           (retention () = Attachment_store.Durable)
+       in
+       if not rich then stage [id] [] else (
+         (* The raw files fit exactly, leaving no room for JSON or framing. *)
+         let padding = Discord_rest_client.max_message_request_bytes - 2 * String.length tiny_png in
+         let large = put ~retention:Attachment_store.Durable ~declared_mime:"image/png"
+           (tiny_png ^ String.make padding '\000') in
+         refused ~ids:[id; large.id] "oversized presentation" ~reason:"25 MiB"
+           [ "components", `List [Discord_components.display "사진"] ];
+         check bool "oversized document never requested approval" true
+           (Masc.Keeper_approval_queue.list_pending_entries_for_workspace ~base_path = Ok []);
+         let hidden_id = (put ~filename:"private.mid" ~declared_mime:"audio/midi" tiny_midi).id in
+         let file id = Discord_components.file ~url:("attachment://" ^ id) in
+         let hidden = `Assoc [ "type", `Int 17; "spoiler", `Bool true;
+                               "components", `List [file hidden_id; file id] ] in
          let item = `Assoc [ "media", `Assoc [ "url", `String ("attachment://" ^ id) ];
                               "description", `String "증가 추세" ] in
-         [ "components", `List [ Discord_components.display "분기 매출";
-                                 `Assoc [ "type", `Int 12; "items", `List [item] ] ] ]
-         else [] in
-       let waiting = post (("channel_id", `String "123456789012345678") :: extras) in
-       (match waiting.disposition with
-        | Tool_result.Deferred () -> ()
-        | Tool_result.Completed () | Tool_result.Failed _ ->
-          failf "a post that passed every check did not wait at the gate: %s"
-            waiting.raw_output);
-       check bool "a post waiting at the gate holds a durable file" true
-         (retention () = Attachment_store.Durable);
-       if rich then replay_approved_document ~config ~base_path ~meta ~attachment_id:id)
+         stage [hidden_id; id]
+           [ "components", `List [ hidden; Discord_components.display "분기 매출";
+                                   `Assoc [ "type", `Int 12; "items", `List [item] ] ] ];
+         let renamed = put ~retention:Attachment_store.Durable ~filename:"added-while-pending.png"
+           ~declared_mime:"image/png" tiny_png in
+         check string "same approved bytes" id renamed.id;
+         check (option string) "filename added during approval" (Some "added-while-pending.png")
+           renamed.filename;
+         replay_approved_document ~config ~base_path ~meta ~hidden_id ~attachment_id:id))
 
 let test_files_become_durable_only_at_the_gate = staged_post ~rich:false
 

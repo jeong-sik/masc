@@ -788,6 +788,19 @@ let react_with_receipt ~channel_id ~message_id =
   |> Result.map_error (Format.asprintf "%a" State.pp_send_error)
 ;;
 
+type model_routing =
+  { menu : Model_menu.t
+  ; select : model_choice:Keeper_chat_operation_payload.discord_selection ->
+      delivery:Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn
+  ; post : channel_id:string -> reply_to_message_id:string -> content:string ->
+      (string, State.send_error) result
+  }
+
+let post_reply ~channel_id ~reply_to_message_id ~content =
+  State.send_message ?clock:(Eio_context.get_clock_opt ()) ~channel_id
+    ~content ~reply_to_message_id ()
+;;
+
 (* Files, said as references rather than carried as bytes.
 
    Discord gives a url, a name and a size; the bytes live behind that url and
@@ -799,12 +812,6 @@ let react_with_receipt ~channel_id ~message_id =
    Appended to the message the Keeper reads because Discord's own clients show
    a file as part of the message: a caption with a photo under it is one thing
    said, and splitting them here would hide half of it. *)
-type model_routing =
-  { menu : Model_menu.t
-  ; select : model_choice:Keeper_chat_operation_payload.discord_selection ->
-      delivery:Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn
-  }
-
 let accept_message_create
       ~(resolution : State.keeper_binding_resolution)
       ~dispatch_for_delivery ~models
@@ -934,7 +941,7 @@ let accept_message_create
         let ordinary () = submit ~dispatch:(dispatch_for_delivery delivery) ~content ~text in
         match models with
         | None -> ordinary ()
-        | Some { menu; select } ->
+        | Some { menu; select; post = _ } ->
           match Channel_gate.validate msg with
           | Error err -> Some (Error (Channel_gate.Validation err), ignore)
           | Ok () ->
@@ -958,6 +965,7 @@ let accept_message_create
               submit ~dispatch:(select ~model_choice ~delivery)
                 ~content:question ~text:question
     in
+    let post = match models with Some routing -> routing.post | None -> post_reply in
     match outcome with
     | None -> None
     | Some (outcome, posted) -> Some (fun () ->
@@ -968,8 +976,7 @@ let accept_message_create
           let notice =
             Printf.sprintf "⚠️ `%s` 오프라인" keeper_name
           in
-          (match State.send_message ?clock:(Eio_context.get_clock_opt ()) ~channel_id
-                  ~content:notice ~reply_to_message_id:message_id () with
+          (match post ~channel_id ~content:notice ~reply_to_message_id:message_id with
            | Ok _ ->
              Discord_observability.record_inbound_dispatch
                Discord_observability.Dispatch_unavailable;
@@ -1017,8 +1024,7 @@ let accept_message_create
        end
        else
          (match
-            State.send_message ?clock:(Eio_context.get_clock_opt ()) ~channel_id
-              ~content:out.content ~reply_to_message_id:message_id ()
+            post ~channel_id ~content:out.content ~reply_to_message_id:message_id
           with
           | Ok id ->
             posted id;
@@ -1498,10 +1504,10 @@ let submit_ambient_event ?deliver ~models ~passive_owner ingress ~dispatch_for_d
 
 module For_testing = struct
   let receipt_emoji = receipt_emoji
-  let submit_triggered_event ?deliver =
-    submit_triggered_event ?deliver ~models:None ~passive_owner
-  let submit_ambient_event ?deliver =
-    submit_ambient_event ?deliver ~models:None ~passive_owner
+  let submit_triggered_event ?deliver ?models =
+    submit_triggered_event ?deliver ~models ~passive_owner
+  let submit_ambient_event ?deliver ?models =
+    submit_ambient_event ?deliver ~models ~passive_owner
   let discord_channel_directory_entry = discord_channel_directory_entry
   let discord_channel_directory_entries = discord_channel_directory_entries
   let discord_member_directory_page = discord_member_directory_page
@@ -1614,7 +1620,7 @@ let start_supervised_gateway (host : host_runtime) ~token =
           Gate_keeper_backend.accept_connector_with_model
             ~model_choice ~delivery ~clock:host.clock ~config
         in
-        Some { menu; select }
+        Some { menu; select; post = post_reply }
       in
       let dispatch_for_config config delivery =
         Gate_keeper_backend.accept_connector ~delivery ~clock:host.clock ~config

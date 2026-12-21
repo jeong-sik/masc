@@ -4,9 +4,38 @@
 
 ## Manual
 
-**Lane Add-on은 MASC에 기능을 추가하는 플러그인 패키지다.** 패키지의 `lane.toml`은 실행할
-worker와 제공할 기능을 선언한다. 예를 들어 MSX 패키지는 `[world.tools]`로 Keeper가 호출할
-화면 도구를, `[world.skills]`로 찾아 읽을 Skill을, `[world.outputs.screen]`으로 구독할 수 있는
+**Lanes → Add-ons**에서 쓸 플러그인을 고른다. **현재**에는 지금 쓸 수 있는 기능과
+연결이 필요한 항목이 나온다. 같은 이름이 여럿이면 설치 ID와 실행 그룹을 확인한다.
+좁은 화면에서는 목록에서 하나를 누르면 상세가 열린다.
+
+| 하고 싶은 일 | 여는 곳 |
+| --- | --- |
+| 기존 문서를 보거나 새 질문 맡기기 | 질문 작업실의 **찾아보기** 또는 **새로 만들기** |
+| 맡긴 일이 어디까지 왔는지 확인하기 | 질문 작업실의 **진행 상황 → 다시 읽기** |
+| 작업이 다음 담당자에게 가는 경로 보기 | **연결과 설정**에서 담당자를 확인한 뒤 Patchbay 열기 |
+| 설치된 플러그인끼리 주고받는 입력 보기 | 목록에서 **연결도** 선택 |
+| 이전 실행의 오류 확인하기 | **과거 분리·실패 이력**에서 해당 기록 선택 |
+
+### 질문을 맡길 때
+
+질문을 받는 플러그인에만 질문 작업실이 나온다. 문서 목록을 제공하면 먼저
+**찾아보기**로 이미 있는 문서를 찾을 수 있다. 목록이 오래됐다는 안내가 보이면
+최근 문서가 빠졌을 수 있다.
+
+1. **새로 만들기**에서 궁금한 내용을 쓴다. 예시 질문을 넣어도 바로 의뢰하지 않는다.
+2. **의뢰 내용 확인**에서 질문, 외부 모델 비용, 제출과 공개 범위를 읽는다.
+   검수만 맡기는 설치와 결과를 자동 제출하는 설치는 확인 버튼 문구가 다르다.
+3. 표시된 범위에 동의하면 의뢰한다. 확인하는 사이 설정이 바뀌었다면 범위를 다시 읽는다.
+4. **내 질문**에서 해당 작업을, **진행 상황**에서 최근 작업을 확인한다.
+   접수 후 대기는 담당자가 아직 작업을 가져가지 않은 상태다.
+   접수 여부를 확인할 수 없으면 같은 질문을 다시 보내기 전에 기존 작업을 확인한다.
+   실제 게시가 확인된 결과에만 공개 링크가 나온다.
+
+### 플러그인과 실행의 관계
+
+패키지의 `lane.toml`은 실행할 worker와 제공할 기능을 선언한다.
+예를 들어 MSX 패키지는 `[world.tools]`로 Keeper가 호출할 화면 도구를,
+`[world.skills]`로 찾아 읽을 Skill을, `[world.outputs.screen]`으로 구독할 수 있는
 화면 관측 출력을 제공한다. 호스트가 Keeper에게 어떤 도구를 노출할지 결정한다.
 
 연결(Attach)은 패키지를 특정 Workspace의 Run에 연결하고 worker를 시작하는 것이다. Workspace의 설치 선언은
@@ -19,10 +48,10 @@ worker를 교체한 뒤에도 설정과 저장 상태의 소유자를 찾는 데
 
 | 패키지 | 연결 뒤 생기는 것 | 어디서 확인하나 |
 | --- | --- | --- |
-| [Candle Appraiser](../../addons/candle-appraiser/README.md) | 서버가 사용하는 평가 worker와 `grade`, `relation`, `weights` Exact 출력 | **Lane Add-ons**에서 연결 상태, **Work → Candle**에서 호스트의 지급 결과와 잔액 |
-| [MSX Machine](../../addons/msx-machine/README.md) | MSX 머신, `masc_msx_*` 도구, `msx-observe` 등 Skill과 `screen` 출력 | **Check observation**에서 출력, Keeper의 `masc_msx_screen` 호출 결과에서 PNG |
-| [DOS Machine](../../addons/dos-machine/README.md) | DOS 머신, `masc_dos_*` 도구, `dos-play` 등 Skill과 `screen` 출력 | **Check observation**에서 출력, Keeper의 `masc_dos_screen` 호출 결과에서 PNG |
-| [DOS World](../../addons/dos-world/README.md) | 예제용 카운터 머신, `guest` 출력과 선택적 행동 포트 | **Check observation**에서 카운터 관측, 해당 worker의 **Actions**에서 요청과 결과 |
+| [Candle Appraiser](../../addons/candle-appraiser/README.md) | 서버가 사용하는 평가 worker와 `grade`, `relation`, `weights` Exact 출력 | **Lanes → Add-ons**에서 연결 상태, **Work → Candle**에서 호스트의 지급 결과와 잔액 |
+| [MSX Machine](../../addons/msx-machine/README.md) | MSX 머신, `masc_msx_*` 도구, `msx-observe` 등 Skill과 `screen` 출력 | **상태 자세히 보기**에서 출력, Keeper의 `masc_msx_screen` 호출 결과에서 PNG |
+| [DOS Machine](../../addons/dos-machine/README.md) | DOS 머신, `masc_dos_*` 도구, `dos-play` 등 Skill과 `screen` 출력 | **상태 자세히 보기**에서 출력, Keeper의 `masc_dos_screen` 호출 결과에서 PNG |
+| [DOS World](../../addons/dos-world/README.md) | 예제용 카운터 머신, `guest` 출력과 선택적 행동 포트 | **상태 자세히 보기**에서 카운터 관측, 해당 worker의 **작업 실행**에서 요청과 결과 |
 
 ### Keeper 컨텍스트는 어떻게 달라지나
 
@@ -66,62 +95,47 @@ Candle에서는 서버가 운영자 권한으로 평가를 요청하고, 응답�
   `host_process` 패키지가 persistent 상태를 쓰면 호스트가 정한 디렉터리를 `{state_dir}` 인자로 받는다.
   Candle Appraiser와 MSX·DOS Machine은 persistent 패키지 상태를 사용한다. [실행기별 요구사항](lane-addon-toml.md#실행기-선택)
 
-TOML로 바로 설치하려면 [설치 위치와 예제](lane-addon-toml.md#설치-위치와-예제)를 따른다.
-[MSX](../examples/lane-addons/msx-machine.toml)·[DOS 머신](../examples/lane-addons/dos-machine.toml)처럼
-binding schema가 없는 패키지는 Dashboard의 **New TOML**을 쓴다. 선언을 저장하면 서버가
-준비된 실행기로 worker 연결을 시작한다.
+파일로 직접 설치하려면 [설치 위치와 예제](lane-addon-toml.md#설치-위치와-예제)를 따른다.
+[MSX](../examples/lane-addons/msx-machine.toml)와 [DOS 머신](../examples/lane-addons/dos-machine.toml)의 예제도 참고할 수 있다.
 
 ### Dashboard에서 선언 작성
 
-Dashboard의 **Monitoring → Lane Add-ons**에서 **Install package**를 연다. Workspace 폴더의
-패키지 제목·revision·설명을 보고 Choose를 누르면 manifest와 image 상태를 다시 읽는다.
-폴더를 열어 더 깊은 위치로 이동하거나 manifest 경로를 직접 입력할 수 있다.
-잘못된 manifest와 읽기 실패는 빈 목록 대신 오류로 표시한다.
+관리자는 **+ 등록**에서 **서버 내장 패키지**를 고르거나 **파일 경로로 찾기**로
+`lane.toml`을 지정한다. 패키지를 모르면 **패키지 탐색 → 미리보기**에서 설명과 버전을 확인한다.
+이미 등록된 설치 ID가 보이면 기존 플러그인을 먼저 확인한다. 중복 등록하면 같은 이름의
+도구가 겹칠 수 있다.
 
-설치 ID와 Run ID를 입력하고 패키지가 선언한 필드를 채운다. 배열은 Add/Remove로
-편집하며, 중첩 객체도 개별 필드로 입력한다. 선택형 입력과 oneOf 대안은 schema에서
-읽는다. 선택하지 않은 optional 필드는 생략하고 false·0·빈 배열과 구별한다.
-대안을 바꿔도 각 대안에 입력한 값은 현재 페이지 프로세스 안에서 보존한다.
+| 선택 | 어떤 일이 생기나 |
+| --- | --- |
+| **등록 설정** | 설치 ID와 파일 이름이 채워진 등록 화면을 연다. **설정 저장 및 등록**을 누르면 서버가 설정 파일을 쓴다. |
+| **등록 없이 실행** | 미리 본 패키지로 새 worker를 시작한다. 이 실행을 유지할 설정 파일은 만들지 않는다. |
 
-`binding.sources`가 Lane output을 받으면 같은 Run의 관측된 설치와 output port를
-목록에서 고를 수 있다. 현재 적용된 revision과 instance가 일치하는 생산자만 제안하며,
-선택은 다음 관측의 성공을 보장하지 않는다. source_id는 새 입력에 붙일 이름이다.
-다른 source kind와 snapshot 파일 경로·Fusion/Browser 식별자는 패키지가 선언한
-필드로 입력한다. 이 화면이 해당 환경을 만들거나 모든 외부 자원을 검색하지는 않는다.
+**등록 없이 실행**은 미리보기의 `execution_revision`을 `expected_execution_revision`으로
+`POST /api/v1/lane-addons/attach`에 보낸다. 패키지 ID, 버전이나 실행 명령 등 설정이
+바뀌면 서버가 실행을 거절한다. 목록을 새로 읽고 다시 미리 본다. 이 값은 매니페스트의
+실행 설정만 식별한다. 이 필드를 생략하는 클라이언트는 현재 파일의 설정으로 실행한다.
 
-**Prepare TOML draft**는 로컬 원문 초안만 만든다. 기존 원문 초안을 덮어쓰지 않으며,
-Open drafts에서 열린 초안을 전환할 수 있다. 같은 파일 이름의 초안이 있으면 새 이름을
-선택하거나 기존 초안을 연다. **Save TOML**을 눌러야 기존 선언 저장 API로 전송한다.
-서버의 최종 validation과 충돌 검사 결과가 적용되며 저장 성공과 worker 적용 완료는
-별개다. 현재 적용 revision과 정리 상태는 선언 표에서 확인한다.
-
-입력은 화면 이동·컴포넌트 재진입·작업공간 왕복 중 보존되지만 브라우저 재시작 후
-복구되는 저장소는 아니다. 작업공간 연결이 바뀌거나 재확인이 실패하면 새 preview를
-받기 전에는 초안을 만들 수 없다. schema가 바뀌면 새 입력 세트를 열고 기존 값은
-**Retained package inputs**에 보존한다.
-
-로컬 파일 탐색은 서버의 선언 디렉터리 경계를 사용한다.
-조회 시 경로 검사는 동시 filesystem writer를 격리하는 원자적 sandbox가 아니다.
+등록할 때 다른 플러그인의 출력을 받으려면 같은 **실행 그룹**을 지정한다.
+직접 편집하려면 **고급 설정**을 펼친다. TOML을 직접 고치면 위의 입력을 바꿔도
+수정한 원문을 덮어쓰지 않는다. 저장 전에 설치 ID, 파일 이름, 실행 그룹과 입력을 대조한다.
+저장 뒤에는 **현재**에서 해당 설치가 실제로 실행되는지 확인한다.
+[설정 파일 편집](lane-declaration-editor.md) · [입출력 연결](lane-output-composition.md)
 
 ## Management
 
-**Installed packages**에서 설치 ID·패키지·Run·파일 경로를 검색하고, 전체·주의 필요·변경 대기·
-꺼짐·worker 사용 가능 목록을 고른다. TUI에서는 **Runtime → Addons & Browser**에서 인스턴스를
-볼 수 있고, `/addon observe <instance_id>`로 worker를 관측할 수 있다.
+플러그인을 선택하면 무엇을 할 수 있는지와 현재 상태가 먼저 나온다.
+**연결과 설정**에서 사용 여부와 다음 담당자를 확인한다. **고급 연결**에는
+실행 그룹과 입력 편집이 있다. 패키지와 권한에 따라 사용할 수 있는 항목이 달라진다.
 
-**Requested activity**는 파일이 요청한 On/Off다. **Application / worker status**는
-서버의 적용·정리 판정이며 두 값은 다를 수 있다. Off를 요청해도 정리 실패는
-Needs attention이고, 정리가 확인된 `inactive`만 Configured off로 표시한다.
-적용 판정이 없거나 목록이 불완전하면 미확인으로 남긴다. File and revisions에서는
-원문 revision과 worker 입력의 desired/applied revision을 따로 확인한다.
+**고급 설정과 실행 기록**에서 기술적인 세부 사항을 확인한다.
 
-각 설치의 **Edit TOML**과 **On / off**는 해당 파일의 기존 편집 흐름을 연다.
-**Check observation**은 선언 ID·파일·적용 revision·instance·서버 적용 판정이
-모두 일치하는 live worker에만 연결한다. 이전 worker나 retained 이력으로 대신
-연결하지 않는다. 목록을 새로 읽는 중이거나 실패하면 이전 값은 남지만 이 설치 목록의
-Check observation은 Refresh가 성공할 때까지 사용할 수 없다. 아래 worker 상세 표의
-수동 Observe 진단은 별개다. Worker attached는 관측 결과의 성공이나
-실시간 건강 상태를 뜻하지 않는다.
+- **상태 자세히 보기**에서 마지막으로 보고한 값과 시각을 확인한다.
+- **연결 상세와 구독**에서 다른 플러그인으로 보내는 출력과 Keeper에게 전달되는 정보를 확인한다.
+- 작업실의 **제작 관리 명령**은 기존 작업의 배정과 검수를 다룬다.
+  일반적인 새 질문은 작업실에서 확인을 거쳐 보낸다.
+
+TUI에서는 **Runtime → Addons & Browser**에서 인스턴스를 고르고
+`/addon observe <instance_id>`로 새 관측을 요청한다.
 
 ### 패키지 업데이트
 
@@ -132,27 +146,24 @@ Check observation은 Refresh가 성공할 때까지 사용할 수 없다. 아래
 2. 지속 상태를 이어 쓸 설치는 Workspace, 설치 ID, 패키지 ID와 실행기를 유지한다.
    DOS·MSX에서 이어서 플레이하려면 worker 교체 전에 체크포인트를 저장하고 교체 후 복원한다.
    실행기를 바꿀 때는 새 설치를 사용한다. [머신 저장 상태와 이전 절차](machine-addon-state.md)
-3. **Edit TOML**에서 새 manifest 경로를 선택하고 저장한다. 서버가 제공하는 `package` 선언은
-   선택한 서버 빌드의 revision을 따르므로 해당 빌드의 패키지를 준비한다. **File and revisions**에서
-   desired와 applied revision을 확인하고, **Check observation**으로 새 instance의 결과를 확인한다.
-   기존 입출력 연결은 새 manifest의 schema와 output ID를 기준으로 확인한다.
+3. **연결과 설정**에서 TOML을 열어 새 manifest 경로를 지정하고 저장한다.
+   서버 내장 패키지는 서버 빌드에 포함된 버전을 사용한다. 변경 뒤에는 새 인스턴스가 보고하는
+   값과 시각을 확인한다. 기존 연결을 새 manifest의 schema와 output ID에 대조한다.
    [패키지 인터페이스](lane-addon-interface.md) · [출력 연결](lane-output-composition.md)
 
 ### 상태와 인스턴스 확인
 
-**Read current activity**로 현재 파일과 서버 관측을 다시 읽는다. 저장 직후 서버가
-이전 파일 revision을 관측하고 있으면 적용 미확인으로 표시한다.
+저장한 설정을 서버가 읽고 worker를 시작하기까지 시차가 있다. 상세에서 연결 상태를 확인한다.
+더 자세한 진단이 필요하면 `GET /api/v1/lane-addons`에서 설치 ID에 해당하는 선언과
+요청한 revision, 적용한 revision, 실제 인스턴스를 대조한다.
 
 상태는 서버의 `application` 판정이다. `cleaning`은 정리 대기, `inactive`는 정리 확인,
 `starting`은 시작 대기, `applied`는 실행 중인 worker를 뜻한다. 실패·확인 불가와 불완전한
 목록은 완료로 표시하지 않는다. worker ID가 없거나 revision이 같다는 사실만으로
 정리·시작 성공을 추측하지 않는다.
 
-**Workers with this installation ID**를 펼치면 같은 설치 ID의 worker마다 실제 경로,
-instance, incarnation, 설치 revision, 완료된 관측 sequence와 보존된 행 수를 볼 수 있다.
-경로를 바꾼 같은 ID의 기록도 포함하지만, 같은 파일에서 ID를 바꾼 이전 소유자의 전체
-정리 목록은 아니다. On으로 다시 연결하면 새 incarnation의 관측을 확인한다.
-이전 worker의 성공 결과를 새 worker의 결과로 세지 않는다.
+같은 설치 ID라도 다시 켜거나 업데이트하면 실행을 식별하는 `instance_id`와 incarnation이 달라진다.
+현재 실행의 관측 시각을 확인한다. 예전 실행의 기록은 **과거 분리·실패 이력**에서 찾는다.
 
 `live`와 `retained`는 Runtime의 현재 연결 기록과 보존된 binding을 구분한다.
 `live` 자체가 worker 프로세스의 생존을 증명하지는 않는다. retained worker에는 새 Action·Observe를
@@ -214,35 +225,16 @@ Mac에서 **청취 링크 받기 → 청취 페이지 열기**를 사용한다. 
 
 ### 설정을 보존하며 켜고 끄기
 
-선언 표의 **On / off**를 열면 현재 파일을 읽고 활동 초안을 보여준다.
-스위치를 바꾼 뒤 **Save activity**를 눌러야 저장한다. Off는 선언 파일과 관측 기록을
-보존하며 worker 정리를 요청한다. On은 같은 선언을 다시 reconcile 대상으로 만든다.
+설정을 유지하고 잠시 중지하려면 **연결과 설정 → 끄기**를 선택한다.
+다시 쓰려면 같은 곳에서 **켜기**를 선택한다. 저장한 설정과 서버가 마지막으로 확인한
+실행 상태는 다를 수 있다. 새로고침한 뒤 대상과 상태를 확인한다.
 
-활동 초안은 원문 편집기의 초안과 독립적이다. 저장은 현재 파일의 root `enabled`
-값만 바꾸며 binding·manifest·주석을 보존한다. 다른 저장과 충돌하면 **Reapply activity
-only**로 활동 값만 최신 파일에 다시 적용한 뒤 저장한다. 파일이 다른 설치 ID를
-가리키거나 잘못된 선언이면 원문부터 고친다.
+| 하려는 일 | 선택 | 설정 파일 |
+| --- | --- | --- |
+| 나중에 그대로 다시 쓰기 | **끄기** | 유지 |
+| 등록된 플러그인의 현재 실행 교체 | **다시 시작과 등록 해제**에서 다시 시작 | 유지 |
+| 설치 자체를 제거하기 | **등록 해제**에서 대상 확인 후 삭제 | 삭제 |
+| 등록 없이 실행한 worker 중지 | **워커 종료 → 지금 종료** | 없음 |
 
-화면 이동·작업공간 왕복 중 초안은 보존된다. 저장 응답이 유실되거나 durability가
-미확정이면 **Read current activity**로 파일과 목록을 다시 읽고, 다시 적용하거나
-초안을 버린다. 같은 값이 이미 파일에 있으면 재저장하지 않는다. 브라우저 재시작 후
-초안 복구는 제공하지 않는다.
-
-파일 설정과 마지막 inventory 관측, 저장 응답을 구분해 표시한다. Off 저장 성공은
-worker 정리 완료가 아니다. 현재 설정 읽기는 한 번의 재조회이며, 제출 revision을
-완료까지 지속 추적하는 기능은 별도 후속 작업이다.
-
-활동 저장이 끝날 때는 현재 마운트된 목록에 갱신을 알린다. 저장 중 화면을 나갔다
-돌아와도 새 화면이 저장 완료를 받아 목록을 다시 읽으며, 이 갱신이 선택·폼을 초기화하지 않는다.
-
-### 목록 새로고침과 Slice 조회
-
-**Refresh**는 설치 상태와 최신 관측 목록을 다시 읽는다. **Slice**는 입력한 범위의
-관측을 고정해서 보여준다. 두 요청은 동시에 진행할 수 있으며, 활동 저장 뒤 자동
-새로고침도 진행 중인 Slice를 취소하지 않는다. **Clear slice**는 Slice 조회와 고정된
-결과만 지우고 최신 목록으로 돌아간다. 진행 중인 목록 조회는 계속된다.
-
-각 조회의 진행 상태와 오류는 별도로 표시한다. Slice 성공으로 목록 조회 실패가
-사라지지 않으며 그 반대도 같다. 실패한 조회는 해당 버튼으로 다시 시도한다.
-이전 데이터가 있으면 유지하고, 첫 조회부터 실패한 경우에는 데이터가 없음을 표시한다.
-작업공간 전환이나 화면 이탈은 두 조회를 취소하며 이전 작업공간의 늦은 결과를 표시하지 않는다.
+다시 시작하거나 종료하기 전에는 진행 중인 작업과 결과 전송을 확인한다.
+최신 연결을 확인하지 못했거나 같은 이름의 worker가 여럿이면 대상이 맞는지 먼저 확인한다.

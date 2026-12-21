@@ -7,6 +7,7 @@ const manifestPath = '/w/.masc/packages/workspace-curator-0.1.7/lane.toml'
 function preview(bindingSchema: unknown) {
   return {
     manifest_path: manifestPath,
+    execution_revision: 'preview-version',
     package: { id: 'workspace-curator', title: 'Workspace curator', revision: '0.1.7', binding_schema: bindingSchema },
     execution: { kind: 'container', image_name: 'masc-lane-workspace-curator:0.1.7', image: { state: 'available', digest: 'sha256:x' } },
   }
@@ -40,7 +41,8 @@ describe('decodePackagePreview', () => {
     const schema = { type: 'object', required: ['sources'] }
     expect(decodePackagePreview(preview(schema))).toEqual({
       manifest_path: manifestPath,
-      package: { title: 'Workspace curator', binding_schema: schema },
+      execution_revision: 'preview-version',
+      package: { id: 'workspace-curator', revision: '0.1.7', title: 'Workspace curator', binding_schema: schema },
       execution: { kind: 'container', imageIssue: null },
     })
   })

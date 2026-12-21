@@ -203,15 +203,20 @@ describe('the Add-on questions read', () => {
     expect(view.container.querySelectorAll('.rack-module')).toHaveLength(2)
 
     // KeyJ / KeyK steps across visible rack modules using event.code (IME-safe).
+    const docs = view.container.querySelector<HTMLButtonElement>('[data-module-id="docs-lane"]')!
+    const music = view.container.querySelector<HTMLButtonElement>('[data-module-id="music-lane"]')!
+    docs.focus()
     await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyJ', key: 'ㅓ', bubbles: true, cancelable: true }))
+      docs.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyJ', key: 'ㅓ', bubbles: true, cancelable: true }))
     })
+    expect(document.activeElement).toBe(music)
     expect(view.container.querySelector('[data-module-id="music-lane"]')?.getAttribute('aria-pressed')).toBe('true')
     expect(view.container.querySelector('[data-module-id="music-lane"]')?.getAttribute('data-kbd-cursor')).toBe('true')
 
     await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyK', key: 'ㅏ', bubbles: true, cancelable: true }))
+      music.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyK', key: 'ㅏ', bubbles: true, cancelable: true }))
     })
+    expect(document.activeElement).toBe(docs)
     expect(view.container.querySelector('[data-module-id="docs-lane"]')?.getAttribute('aria-pressed')).toBe('true')
   })
 })

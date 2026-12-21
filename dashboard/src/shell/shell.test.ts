@@ -1664,8 +1664,11 @@ describe('Proposal A+ Shell components', () => {
       expect(container.querySelector('[data-testid="addon-instance-menu"]')).not.toBeNull()
     })
     const menu = container.querySelector('[data-testid="addon-instance-menu"]')!
-    // Rendered as a dedicated secondary bar below <header class="ap-topbar"> so Runtime subtabs keep full width.
+    // Category shortcuts stay collapsed until explicitly opened.
     expect(container.querySelector('header.ap-topbar [data-testid="addon-instance-menu"]')).toBeNull()
+    expect(menu.hasAttribute('open')).toBe(false)
+    fireEvent.click(menu.querySelector('summary')!)
+    expect(menu.hasAttribute('open')).toBe(true)
     // Category order follows the server enum (memory_judgment, browser, …); unclassified packages come last.
     expect(Array.from(menu.querySelectorAll('[data-addon-category]')).map((g) => g.getAttribute('data-addon-category')))
       .toEqual(['memory_judgment', 'browser', 'uncategorized'])
@@ -1673,11 +1676,24 @@ describe('Proposal A+ Shell components', () => {
     const librarian = menu.querySelector('[data-subtab="addon:librarian"]') as HTMLAnchorElement
     expect(librarian.getAttribute('href')).toBe('#/lanes/addons/librarian')
     expect(librarian.getAttribute('data-addon-instance')).toBe('worker-a')
-    expect(librarian.querySelector('.is-live')).not.toBeNull()
+    // A declaration with no matching serving worker cannot claim the plugin is running.
+    expect(librarian.querySelector('.is-live')).toBeNull()
+    const leaked = vi.fn()
+    window.addEventListener('keydown', leaked)
+    try {
+      fireEvent.keyDown(librarian, { code: 'KeyJ' })
+      fireEvent.keyDown(librarian, { code: 'KeyK' })
+      expect(leaked).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('keydown', leaked)
+    }
     const plain = menu.querySelector('[data-subtab="addon:plain"]') as HTMLAnchorElement
     expect(plain.querySelector('.is-live')).toBeNull()
     // No entry is current until an installation address is open.
     expect(menu.querySelector('[aria-current="page"]')).toBeNull()
+    fireEvent.keyDown(librarian, { key: 'Escape' })
+    expect(menu.hasAttribute('open')).toBe(false)
+    expect(document.activeElement).toBe(menu.querySelector('summary'))
 
     // Opening the address (including legacy /runtime/addons/* alias) marks that entry current.
     navigate('/runtime/addons/librarian')

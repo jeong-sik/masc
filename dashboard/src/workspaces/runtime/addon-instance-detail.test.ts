@@ -1,6 +1,6 @@
 import { formatTimestampKo } from '../../lib/format-time'
 import { html } from '../../lib/html'
-import { render } from '@testing-library/react'
+import { fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   actionSchemaOf,
@@ -111,5 +111,35 @@ describe('action form', () => {
     const run = [...el.querySelectorAll('button')].find((b) => b.textContent === '액션 실행')!
     run.click()
     expect(onSubmit).toHaveBeenCalledWith({ kind: 'export' })
+  })
+
+  it('supplies only required constants, sends raw enum values and prevents a second pending request', async () => {
+    const operation = { type: 'object', required: ['kind', 'then'], properties: {
+      kind: { const: 'then' }, then: { enum: ['next', 'design', 'stop'] }, ruleset: { enum: ['basic'] },
+    } }
+    let settle!: () => void
+    const pending = new Promise<void>(resolve => { settle = resolve })
+    const onSubmit = vi.fn(() => pending)
+    const el = mount(html`<${LaneAddonActionForm} addon="trpg-table" schema=${operation} onSubmit=${onSubmit} onInvalid=${vi.fn()} />`)
+    expect(el.querySelector('[name="kind"]')).toBeNull()
+    expect(el.querySelector('[name="ruleset"]')).toBeTruthy()
+    fireEvent.change(el.querySelector('[name="then"]')!, { target: { value: '1' } })
+    const submit = el.querySelector<HTMLButtonElement>('.btn-primary')!
+    fireEvent.click(submit)
+    fireEvent.click(submit)
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(onSubmit).toHaveBeenCalledWith({ kind: 'then', then: 'design' })
+    expect(submit.disabled).toBe(true)
+    settle()
+    await waitFor(() => expect(submit.disabled).toBe(false))
+  })
+
+  it('does not submit an unavailable target through the advanced input', () => {
+    const onSubmit = vi.fn()
+    const el = mount(html`<${LaneAddonActionForm} unavailable="읽기 전용" schema=${schema} onSubmit=${onSubmit} onInvalid=${vi.fn()} />`)
+    fireEvent.click(el.querySelector('details button')!)
+    fireEvent.input(el.querySelector('textarea')!, { target: { value: '{"kind":"export"}' } })
+    fireEvent.click(el.querySelector('.btn-primary')!)
+    expect(onSubmit).not.toHaveBeenCalled()
   })
 })

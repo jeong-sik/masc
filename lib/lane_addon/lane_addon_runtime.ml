@@ -5871,7 +5871,7 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
   let effective_keeper_caller = resolve_effective_keeper_caller ~access keeper_caller in
   let* args = request_result (object_ json) in
   let allowed = match operation with
-    | Attach -> ["manifest_path"; "run_id"; "binding"]
+    | Attach -> ["manifest_path"; "run_id"; "binding"; "expected_execution_revision"]
     | Inspect -> ["instance_id"]
     | Observe | Detach | Restart | Retain -> ["instance_id"]
     | Slice -> ["run_id"; "lane_id"; "since"; "until"]
@@ -6074,6 +6074,16 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
               | Lane_addon_manifest.Invalid_manifest detail -> Request_rejected detail
               | Io_failure detail -> Runtime_failed detail)) in
       let* () = request_result (authorize_execution ~access:source_access package) in
+      (* A catalog path can name a different package by the time the
+         operator accepts its preview. Compare against the loaded value
+         used below. Clients attaching by path alone still opt into latest. *)
+      let* () = match List.assoc_opt "expected_execution_revision" args with
+        | None -> Ok ()
+        | Some _ ->
+            let* revision = request_result (text args "expected_execution_revision") in
+            if String.equal (Lane_addon_types.execution_package_revision package) revision
+            then Ok ()
+            else Error (Request_rejected "Package changed since preview. Refresh the catalog and preview it again.") in
       let* () = request_result (Lane_addon_sources.validate binding) in
       let* () = request_result (match package.binding_schema with
         | None -> Ok ()

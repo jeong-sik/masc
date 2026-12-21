@@ -300,6 +300,24 @@ let with_fixture ?acquire ?observe_step ?(msx_worker=false) f =
                       (fun ~invoke:_ ~detach -> run (); detach ())
                   else run ())))))))
 
+let test_attach_uses_the_previewed_package () = with_fixture (fun _ _ config dir _ ->
+  let path = manifest dir "good" in
+  let attach_expected expected =
+    dispatch config Runtime.Attach ["manifest_path", `String path; "run_id", `String "world";
+      "expected_execution_revision", expected; "binding", `Assoc ["sources", `List []]] in
+  let package = Lane_addon_manifest.load ~path
+    |> Result.map_error Lane_addon_manifest.error_to_string |> unwrap in
+  let preview p = `String (Types.execution_package_revision p) in
+  let instances () = member "instances" (inspect config) in
+  let before = instances () in
+  List.iter (fun expected ->
+      check bool "stale or malformed preview rejected" true (Result.is_error (attach_expected expected));
+      check bool "no instance started" true (Yojson.Safe.equal before (instances ())))
+    [preview { package with id = "changed" }; preview { package with revision = "old" };
+     preview { package with command = ["other"] }; `Null; `String ""];
+  let id = unwrap (attach_expected (preview package)) |> text "instance_id" in
+  detach config id)
+
 (* An Attach leaves one LaneAddon line whether it attaches or is refused, so
    an operator can find either in the system log later. *)
 let test_attach_and_its_refusal_are_logged () = with_fixture (fun _ _ config dir _ ->
@@ -2853,6 +2871,7 @@ exclude_actor = false
   detach config instance_id)
 
 let () = run "Lane Add-on runtime" ["optional extension", [
+  test_case "Attach matches the previewed identity" `Quick test_attach_uses_the_previewed_package;
   test_case "Attach and its refusal are logged" `Quick test_attach_and_its_refusal_are_logged;
   test_case "a declared read keeps the last observation" `Quick test_a_declared_read_keeps_the_last_observation;
   test_case "a call that ends after its Detach writes no record" `Quick

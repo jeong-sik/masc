@@ -261,7 +261,7 @@ describe('Add-ons browser connections', () => {
     await screen.findByRole('button', { name: 'Open Tabs 읽기' })
     fireEvent.click(button())
     const result = await screen.findByText(tab.title)
-    fireEvent.click(screen.getByRole('button', { name: 'Detach' }))
+    fireEvent.click(screen.getByRole('button', { name: '등록 해제' }))
     expect(screen.getByTestId('addon-detach-confirm')).toBeTruthy()
     rackUnavailable = true
     await act(async () => { await readLaneAddons('manual') })
@@ -310,11 +310,15 @@ describe('Add-ons browser connections', () => {
   })
 
   it('follows the same menu link again after a rack pick, without reading any tabs', async () => {
+    rack = { ...rack, instances: rack.instances.map(item => ({ ...item, stopping: false })) }
     resetRouterForTests(entityPath(ROUTE.lanesAddons, 'browser'))
     render(html`<${TopBar} />`)
     open('browser')
     await screen.findByRole('button', { name: 'Open Tabs 읽기' })
-    const link = within(screen.getByTestId('addon-instance-menu')).getByRole('link', { name: /Browser/ })
+    const links = screen.getByTestId('addon-instance-menu')
+    fireEvent.click(links.querySelector('summary')!)
+    const link = within(links).getByRole('link', { name: /Browser/ })
+    expect(link.querySelector('.is-live')).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /Green/ }))
     rack = browserRack(2)
     await act(async () => { await readLaneAddons('manual') })
@@ -363,6 +367,7 @@ describe('Add-ons browser connections', () => {
     render(html`<${TopBar} />`)
     open('browser')
     const menu = await screen.findByTestId('addon-instance-menu')
+    fireEvent.click(menu.querySelector('summary')!)
     const link = within(menu).getByRole('link', { name: /Browser/ })
     const record = (id: string) => document.querySelector<HTMLButtonElement>(`button[data-instance-id="${id}"]`)!
     await vi.waitFor(() => expect(record('target')?.getAttribute('aria-pressed')).toBe('true'))

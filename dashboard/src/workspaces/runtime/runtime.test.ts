@@ -2107,7 +2107,7 @@ describe('workspaces/runtime', () => {
     await act(() => button('Music Studio 열기')!.click())
     // No declaration holds the worker, so its address is its own addon_id.
     expect(navigate).toHaveBeenCalledWith('/lanes/addons/music-studio/studio')
-    await act(() => button('Detach')!.click())
+    await act(() => button('지금 종료')!.click())
     await vi.waitFor(() => expect(button('Music Studio 열기')).toBeUndefined())
     expect(detached).toBe(true)
   })
@@ -2764,7 +2764,7 @@ describe('workspaces/runtime', () => {
     expect(container.querySelector('[data-testid="addon-module-pending-run"]')).toBeNull()
     server.declaration = { text: 'id = "documents"\nrun_id = "elsewhere"\n', revision: 'ahead' }
     const openDeclaration = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="addon-declaration"] button'))
-      .find((entry) => entry.textContent?.trim() === '열기')!
+      .find((entry) => entry.textContent?.trim() === 'TOML 열기')!
     await act(() => openDeclaration.click())
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-module-pending-run"]')?.textContent).toContain('elsewhere'))
     expect(facts().querySelector('form[data-subscribe-output]')).toBeNull()
@@ -2935,7 +2935,7 @@ describe('workspaces/runtime', () => {
     expect(button('TOML 닫기').getAttribute('aria-expanded')).toBe('true')
     expect(saves).toHaveLength(0)
     await pick('other')
-    expect(card().querySelector('h3')?.textContent).toBe('선언 파일')
+    expect(card().querySelector('h3')?.textContent).toBe('플러그인 사용 설정')
     expect(card().textContent).not.toContain('alerts')
   })
 
@@ -2945,7 +2945,7 @@ describe('workspaces/runtime', () => {
       const { card, button, server, saves, power } = await mountDeclarationCard(declarationOn, false, { settings: true })
       server.installationId = id
       server.text = 'id = "other"\nenabled = true\n'
-      await act(() => button('열기').click())
+      await act(() => button('TOML 열기').click())
       await vi.waitFor(() => expect(card().querySelector('[role="alert"]')?.textContent).toContain('설치'))
       expect(card().querySelector('textarea')).toBeNull()
       await act(() => power().click())
@@ -2973,7 +2973,7 @@ describe('workspaces/runtime', () => {
     await act(() => power().click())
     await vi.waitFor(() => expect(power().disabled).toBe(false))
     expect(saves).toHaveLength(0)
-    await act(() => button('열기').click())
+    await act(() => button('TOML 열기').click())
     await vi.waitFor(() => expect(card().querySelector('textarea')?.value).toBe(server.text))
   })
 
@@ -3015,7 +3015,7 @@ describe('workspaces/runtime', () => {
       const { card, button, server, reads } = await mountDeclarationCard(declarationOn)
       await vi.waitFor(() => expect(card().textContent).toContain('quiz'))
       server.readHold = new Promise<void>(resolve => { release = resolve })
-      await act(() => button('열기').click())
+      await act(() => button('TOML 열기').click())
       await vi.waitFor(() => expect(reads).toHaveLength(2))
       server.installationId = 'replacement'
       server.text = 'id = "replacement"\n'
@@ -3036,7 +3036,7 @@ describe('workspaces/runtime', () => {
     try {
       const { card, button, server, saves } = await mountDeclarationCard(declarationOn, false, { settings: true })
       if (id === undefined) server.installationId = undefined
-      await act(() => button('열기').click())
+      await act(() => button('TOML 열기').click())
       await vi.waitFor(() => expect(card().querySelector('textarea')).not.toBeNull())
       const field = card().querySelector('textarea')!
       field.value = 'id = "renamed"\n'
@@ -3286,7 +3286,7 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => expect(run().querySelector('.mono')?.textContent).toBe('rA'))
     let releaseSource = () => {}
     files.sourceHeld = new Promise<void>((resolve) => { releaseSource = resolve })
-    const open = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="addon-declaration"] button')).find((entry) => entry.textContent?.trim() === '열기')!
+    const open = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="addon-declaration"] button')).find((entry) => entry.textContent?.trim() === 'TOML 열기')!
     await act(() => open.click())
     files.readerRun = 'rZ'
     await pick('reader')
@@ -3328,7 +3328,7 @@ describe('workspaces/runtime', () => {
 
   it('saves an edited declaration against the revision it was read at and keeps the draft when the server refuses', async () => {
     const { card, button, power, server, saves, revisionOf } = await mountDeclarationCard(declarationOn)
-    await act(() => button('열기').click())
+    await act(() => button('TOML 열기').click())
     const editor = await vi.waitFor(() => {
       const found = card().querySelector('textarea')
       expect(found?.value).toBe(declarationOn)
@@ -3369,7 +3369,7 @@ describe('workspaces/runtime', () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
     expect(card().querySelector('[role="alert"]')).toBeNull()
     expect(power().textContent?.trim()).toBe('끄기')
-    await act(() => button('열기').click())
+    await act(() => button('TOML 열기').click())
     await vi.waitFor(() => expect(card().querySelector('[role="alert"]')?.textContent).toContain('declaration file is unreadable'))
     expect(card().querySelector('textarea')).toBeNull()
   })
@@ -3729,7 +3729,7 @@ describe('workspaces/runtime', () => {
 
   it('brings the declaration into view once on open and keeps the editing position during input', async () => {
     const { card, saves } = await mountInputs([])
-    const toggle = Array.from(card().querySelectorAll('button')).find(button => button.textContent?.trim() === '열기')!
+    const toggle = Array.from(card().querySelectorAll('button')).find(button => button.textContent?.trim() === 'TOML 열기')!
     const reveal = vi.fn()
     card().scrollIntoView = reveal
     await act(() => { toggle.focus(); toggle.click() })
@@ -3757,7 +3757,7 @@ describe('workspaces/runtime', () => {
     server.readHold = new Promise<void>(resolve => { release = resolve })
     const reveal = vi.fn()
     card().scrollIntoView = reveal
-    const toggle = Array.from(card().querySelectorAll('button')).find(button => button.textContent?.trim() === '열기')!
+    const toggle = Array.from(card().querySelectorAll('button')).find(button => button.textContent?.trim() === 'TOML 열기')!
     const count = reads.length
     await act(() => { toggle.focus(); toggle.click() })
     await vi.waitFor(() => expect(reads.length).toBeGreaterThan(count))
@@ -3774,7 +3774,7 @@ describe('workspaces/runtime', () => {
     const scores = { source_id: 'scores', kind: 'lane_output', installation_id: 'producer', output_id: 'runs', selection: 'latest_completed' }
     const whole = { source_id: 'whole', kind: 'lane_output', installation_id: 'producer', selection: 'latest_completed' }
     const { server, card, removes, saves } = await mountInputs([scores, whole])
-    const open = Array.from(card().querySelectorAll('button')).find((entry) => entry.textContent?.trim() === '열기')!
+    const open = Array.from(card().querySelectorAll('button')).find((entry) => entry.textContent?.trim() === 'TOML 열기')!
     await act(() => open.click())
     await vi.waitFor(() => expect(card().querySelector('textarea[aria-label="선언 TOML"]')).not.toBeNull())
     const text = () => card().querySelector<HTMLTextAreaElement>('textarea[aria-label="선언 TOML"]')!
@@ -4125,10 +4125,14 @@ describe('workspaces/runtime', () => {
     }, { timeout: 3000 })
     expect(missing.textContent).toContain('gone')
     expect(privateCalls).toEqual([])
+    expect(container.querySelector('.la-admin')).toBeNull()
+    expect(container.querySelector('[data-testid="addon-declaration"]')).toBeNull()
+    expect(container.querySelector('.la-schedule')).toBeNull()
     fireEvent.click(container.querySelector('button[data-instance-id="other"]')!)
     await vi.waitFor(() => expect(privateCalls).toEqual([
       { mode: 'describe', instance_id: 'other', expected_incarnation: 'other' },
     ]))
+    expect(container.querySelector('.la-admin')).not.toBeNull()
   })
 
   it('opens retained history for an undeclared retained instance id deep link', async () => {
@@ -4299,11 +4303,13 @@ describe('workspaces/runtime', () => {
   })
 
   it('attaches a previewed package with the binding written in its input, starting again from no sources for each preview, and sends nothing for text that is not a JSON object (#56654)', async () => {
+    await import('./addons-tab')
     const attachBodies: Record<string, unknown>[] = []
     let addonsReads = 0
     const manifestPath = '/w/.masc/packages/workspace-curator-0.1.7/lane.toml'
     const otherManifestPath = '/w/.masc/packages/alternate-curator/lane.toml'
     let delayedAttachment: Promise<Response> | null = null
+    let delayedPreview: Promise<Response> | null = null
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (init?.method === 'POST' && url === '/api/v1/lane-addons/attach') {
@@ -4321,10 +4327,12 @@ describe('workspaces/runtime', () => {
         })
       }
       if (url.startsWith('/api/v1/lane-addons/package-preview')) {
+        if (delayedPreview) return delayedPreview
         const path = new URL(url, 'http://masc.test').searchParams.get('manifest_path')
         return jsonResponse({
           manifest_path: path,
-          package: { title: path === otherManifestPath ? 'Alternate curator' : 'Workspace curator', binding_schema: { type: 'object', required: ['sources'] } },
+          execution_revision: 'previewed-curator',
+          package: { id: 'workspace-curator', revision: '0.1.7', title: path === otherManifestPath ? 'Alternate curator' : 'Workspace curator', binding_schema: { type: 'object', required: ['sources'] } },
           execution: {
             kind: 'container',
             image: path === otherManifestPath
@@ -4373,33 +4381,38 @@ describe('workspaces/runtime', () => {
     ;(await button('패키지 탐색')).click()
     ;(await button('미리보기')).click()
     await write(await bindingInput(), '{"sources": [')
-    ;(await button('Attach')).click()
+    ;(await button('등록 없이 실행')).click()
     await flushUi(30)
     await write(await bindingInput(), '[]')
-    ;(await button('Attach')).click()
+    ;(await button('등록 없이 실행')).click()
     await flushUi(30)
     expect(attachBodies).toEqual([])
 
     await write(await bindingInput(), '{"sources": [], "language": "ko"}')
-    ;(await button('Attach')).click()
+    ;(await button('등록 없이 실행')).click()
     await vi.waitFor(() => expect(attachBodies).toHaveLength(1))
     // A completed Attach closes the preview; the next one opens a fresh preview.
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-attach-binding"]')).toBeNull())
 
     ;(await button('미리보기')).click()
-    ;(await button('Attach')).click()
+    ;(await button('등록 없이 실행')).click()
     await vi.waitFor(() => expect(attachBodies).toHaveLength(2))
+    const expectedPackage = { id: 'workspace-curator', revision: '0.1.7' }
     expect(attachBodies).toEqual([
-      { manifest_path: manifestPath, run_id: 'default', binding: { sources: [], language: 'ko' } },
-      { manifest_path: manifestPath, run_id: 'default', binding: { sources: [] } },
+      { manifest_path: manifestPath, expected_execution_revision: 'previewed-curator', run_id: 'default', binding: { sources: [], language: 'ko' } },
+      { manifest_path: manifestPath, expected_execution_revision: 'previewed-curator', run_id: 'default', binding: { sources: [] } },
     ])
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-attach-binding"]')).toBeNull())
 
     let finishAttachment!: (response: Response) => void
     delayedAttachment = new Promise((resolve) => { finishAttachment = resolve })
     ;(await button('미리보기')).click()
-    ;(await button('Attach')).click()
+    const launch = await button('등록 없이 실행')
+    launch.click()
+    launch.click()
     await vi.waitFor(() => expect(attachBodies).toHaveLength(3))
+    expect(launch.disabled).toBe(true)
+    expect((await bindingInput()).disabled).toBe(true)
 
     ;(await button('미리보기', 1)).click()
     await vi.waitFor(() => expect(container.textContent).toContain('Alternate curator (container)'))
@@ -4412,6 +4425,7 @@ describe('workspaces/runtime', () => {
     expect(matchingRows[0]?.parentElement?.textContent).not.toContain('No such image')
     expect(matchingRows[1]?.parentElement?.textContent).toContain('No such image')
     const otherBinding = '{"sources": [], "language": "en"}'
+    expect((await bindingInput()).disabled).toBe(false)
     await write(await bindingInput(), otherBinding)
 
     const readsBeforeAttachment = addonsReads
@@ -4419,6 +4433,65 @@ describe('workspaces/runtime', () => {
     finishAttachment(jsonResponse({ instance_id: 'i-later' }))
     await vi.waitFor(() => expect(addonsReads).toBeGreaterThan(readsBeforeAttachment))
     expect((await bindingInput()).value).toBe(otherBinding)
+    expect(attachBodies).toHaveLength(3)
+
+    // A new selection retires the old launch and registration targets immediately.
+    let finishPreview!: (response: Response) => void
+    delayedPreview = new Promise(resolve => { finishPreview = resolve })
+    ;(await button('미리보기')).click()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-attach-binding"]')).toBeNull())
+    expect(container.querySelector('[data-testid="addon-preview-create-declaration"]')).toBeNull()
+    finishPreview(jsonResponse({
+      manifest_path: otherManifestPath,
+      execution_revision: 'another-path',
+      package: { ...expectedPackage, title: 'Alternate curator', binding_schema: null },
+      execution: { kind: 'container', image: { state: 'available', digest: 'sha256:fixture' } },
+    }))
+    await vi.waitFor(() => expect(container.textContent).toContain('선택한 패키지와 미리보기가 다릅니다'))
+    expect(container.querySelector('[data-testid="addon-attach-binding"]')).toBeNull()
+    expect(attachBodies).toHaveLength(3)
+
+    delayedPreview = Promise.resolve(jsonResponse({
+      manifest_path: manifestPath,
+      execution_revision: 'updated-curator',
+      package: { ...expectedPackage, revision: '0.1.8', title: 'Updated curator', binding_schema: null },
+      execution: { kind: 'container', image: { state: 'available', digest: 'sha256:fixture' } },
+    }))
+    ;(await button('미리보기')).click()
+    await vi.waitFor(() => expect(container.textContent).toContain('선택한 패키지와 미리보기가 다릅니다'))
+    expect(container.querySelector('[data-testid="addon-attach-binding"]')).toBeNull()
+    delayedPreview = null
+    ;(await button('미리보기')).click()
+    await bindingInput()
+    ;(await button('패키지 탐색')).click()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-attach-binding"]')).toBeNull())
+    // The worker may already have started when only the response goes missing.
+    // The uncertain launch must not leave its old approval ready to fire again.
+    const readsBeforeLoss = addonsReads
+    let loseReply!: (error: Error) => void
+    delayedAttachment = new Promise((_resolve, reject) => { loseReply = reject })
+    ;(await button('미리보기')).click()
+    const launchBeforeLoss = await button('등록 없이 실행')
+    launchBeforeLoss.click()
+    await vi.waitFor(() => expect(attachBodies).toHaveLength(4))
+    loseReply(new TypeError('response lost after dispatch'))
+    await vi.waitFor(() => expect(container.textContent).toContain('실행 결과를 확인하지 못했습니다'))
+    await vi.waitFor(() => expect(addonsReads).toBeGreaterThan(readsBeforeLoss))
+    expect(container.querySelector('[data-testid="addon-attach-binding"]')).toBeNull()
+    launchBeforeLoss.click()
+    expect(attachBodies).toHaveLength(4)
+
+    delayedAttachment = new Promise(resolve => { finishAttachment = resolve })
+    ;(await button('미리보기')).click()
+    ;(await button('등록 없이 실행')).click()
+    await vi.waitFor(() => expect(attachBodies).toHaveLength(5))
+    const history = container.querySelectorAll<HTMLButtonElement>('.la-views button')[2]!
+    history.focus()
+    await act(async () => { fireEvent.click(history) })
+    finishAttachment(jsonResponse({ instance_id: 'i-finished' }))
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-attach-binding"]')).toBeNull())
+    expect(history.getAttribute('aria-pressed')).toBe('true')
+    expect(document.activeElement).toBe(history)
   })
 
   it('lists a package whose pinned image the engine cannot confirm apart from installed packages with its reason before any preview, and keeps Attach off for it (#57273)', async () => {
@@ -4448,7 +4521,9 @@ describe('workspaces/runtime', () => {
         const path = new URL(url, 'http://masc.test').searchParams.get('manifest_path')
         return jsonResponse({
           manifest_path: path,
-          package: { title: path === pinnedPath ? 'Output statistics' : 'Ready curator', binding_schema: null },
+          execution_revision: 'image-preview',
+          package: { id: path === pinnedPath ? 'output-statistics' : 'ready-curator', revision: '0.1.0',
+            title: path === pinnedPath ? 'Output statistics' : 'Ready curator', binding_schema: null },
           execution: {
             kind: 'container',
             image: path === pinnedPath
@@ -4496,7 +4571,7 @@ describe('workspaces/runtime', () => {
     // Installed rows come first, so the pinned package owns the second preview button.
     ;(await button('미리보기', 1)).click()
     await vi.waitFor(() => expect(container.textContent).toContain('Output statistics (container)'))
-    const attach = await button('Attach')
+    const attach = await button('등록 없이 실행')
     expect(attach.disabled).toBe(true)
     expect(container.querySelector('[data-testid="addon-attach-image-unverified"]')?.textContent).toContain(reason)
     attach.click()
@@ -4505,7 +4580,7 @@ describe('workspaces/runtime', () => {
     // A package whose image the engine confirmed still offers Attach.
     ;(await button('미리보기', 0)).click()
     await vi.waitFor(() => expect(container.textContent).toContain('Ready curator (container)'))
-    expect((await button('Attach')).disabled).toBe(false)
+    expect((await button('등록 없이 실행')).disabled).toBe(false)
   })
 
   it('paces metric retries by the server floor and increasing local backoff until the account changes', async () => {
@@ -5481,7 +5556,7 @@ describe('workspaces/runtime', () => {
       expect(container.querySelector('[data-testid="addon-ask-admin-locked"]')).not.toBeNull()
     })
     const addonBtns = [...container.querySelectorAll('button')].map((b) => b.textContent?.trim() ?? '')
-    expect(addonBtns.some((t) => t.includes('질문 응답 제출') || t === '연결' || t === '해제' || t.includes('Attach') || t.includes('Detach'))).toBe(false)
+    expect(addonBtns.some((t) => t.includes('질문 응답 제출') || t === '연결' || t === '해제' || t.includes('등록 없이 실행') || t.includes('등록 해제') || t.includes('지금 종료'))).toBe(false)
 
     seenUrls.length = 0
     render(null, { container })

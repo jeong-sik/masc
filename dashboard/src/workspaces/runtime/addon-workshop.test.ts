@@ -366,6 +366,27 @@ it('keeps the active workspace receipt when adding a different target and drops 
   expect(posts).toHaveLength(1)
 })
 
+it('presents a failed check before its upload, including after a receipt is archived', () => {
+  const request: QuestionRequest = { instance_id: 'studio', expected_incarnation: 'studio',
+    request_id: 'unique', action: { kind: 'ask', topic, confirm: 'external_review_and_submit' } }
+  const workshop = { ...progress, headline: 'Upload received', detail: 'Overlapping captions' }
+  const fields = { ...row.fields, status: 'gate-fail', publication: 'uploaded', workshop }
+  const shown = workshopRuns('studio', [{ ...row, fields }])[0]!.progress
+  expect(shown.failed).toBe(true)
+  expect(shown.headline).not.toBe(workshop.headline)
+  expect(shown.detail).toContain(workshop.detail)
+  expect(shown.href).toBeNull()
+  const saved = readReceipt(envelope(request, 'confirmed', { ...fields, stage: 'filed' }), request)
+  expect(saved.state === 'confirmed' && saved.archived).toEqual(shown)
+  const conflict = { ...fields, status: 'review-fail', publication: 'published' }
+  expect(workshopRuns('studio', [{ ...row, fields: conflict }])[0]!.progress.href).toBeNull()
+  const repaired = { ...row, observed_at: 120, fields: { ...row.fields, status: 'ok' } }
+  expect(workshopRuns('studio', [{ ...row, fields }, repaired])).toEqual([])
+  const latest = workshopRuns('studio', [repaired])[0]!.progress
+  expect(latest.failed).toBe(false)
+  expect(latest.href).toBe(progress.public_url)
+})
+
 it('never adopts an unrelated or ambiguous observation or an unconfirmed job link', () => {
   expect(workshopRuns('other', [row])).toEqual([])
   expect(workshopRuns('studio', [row, row])).toEqual([])

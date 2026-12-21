@@ -39,7 +39,7 @@ describe('laneAddonMenuEntries', () => {
     const entries = laneAddonMenuEntries(configuration([
       declaration({ id: 'memory', instance_id: 'worker-1', ui_category: 'memory_judgment', title: 'Librarian' }),
       declaration({ id: 'studio', instance_id: null, ui_category: 'voice_media', title: 'Music Studio' }),
-    ]))
+    ]), new Set(['worker-1']))
     expect(entries).toEqual([
       { installationId: 'memory', instanceId: 'worker-1', title: 'Librarian', uiCategory: 'memory_judgment', enabled: true, live: true },
       { installationId: 'studio', instanceId: null, title: 'Music Studio', uiCategory: 'voice_media', enabled: true, live: false },

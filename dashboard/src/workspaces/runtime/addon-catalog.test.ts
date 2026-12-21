@@ -378,6 +378,17 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     fireEvent.input(runInput, { target: { value: 'bundle-3' } })
     expect(tomlArea.value).toBe(customToml)
 
+    const replace = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    try {
+      fireEvent.click(createFromRow)
+      fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="addon-new-declaration-btn"]')!)
+      expect(replace).toHaveBeenCalledTimes(2)
+      expect(container.querySelector<HTMLTextAreaElement>('[data-testid="addon-create-declaration-toml"]')?.value).toBe(customToml)
+      expect(createBodies).toHaveLength(0)
+    } finally {
+      replace.mockRestore()
+    }
+
     // 409 conflict preserves draft and shows server's exact error message
     await act(async () => { fireEvent.click(submitBtn()) })
     expect(createBodies[0]).toEqual({ mode: 'create', file_name: 'alpha-scorer.toml', source_text: customToml })
@@ -408,8 +419,10 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     })
   })
 
-  it('creates carried package declaration via + 새 선언 even with no catalog open and exits 지난 기록', async () => {
+  it.each([false, true])('follows a new declaration unless the operator moved during the save (moved=%s)', async moved => {
     const createdPath = '/ws/.masc/lane-addons/candle-appraiser.toml'
+    let finish!: () => void
+    const saving = new Promise<void>(resolve => { finish = resolve })
     let declarations: LaneAddonDeclaration[] = []
     const instances: LaneAddonInstanceRow[] = [
       makeInstance({ instance_id: 'inst-past', run_id: 'old-run', runtime_presence: 'retained', title: 'Old worker' }),
@@ -422,6 +435,7 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
       if (init?.method === 'POST' && url === '/api/v1/lane-addons/declaration') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
         createBodies.push(body)
+        await saving
         declarations = [makeDeclaration('candle-appraiser', createdPath, null)]
         return jsonRes({
           document: {
@@ -489,10 +503,16 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     })
     expect(createBodies).toHaveLength(1)
     expect(createBodies[0]?.file_name).toBe('candle-appraiser.toml')
+    if (moved) {
+      fireEvent.click(within(container).getByRole('button', { name: '연결도' }))
+      fireEvent.click(pastBtn)
+    }
+    await act(async () => { finish() })
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-create-declaration-panel"]')).toBeNull())
 
     await vi.waitFor(() => {
       const rackBtn = within(container).getByRole('button', { name: '현재' })
-      expect(rackBtn.getAttribute('aria-pressed')).toBe('true')
+      expect(rackBtn.getAttribute('aria-pressed')).toBe(moved ? 'false' : 'true')
     })
   })
 

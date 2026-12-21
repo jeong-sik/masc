@@ -1,8 +1,9 @@
 /**
  * Quotas · 한도: the GraphQL Hive card under the operator accounts. Hive is one
  * more outgoing connection the operator checks there: whether the server reads
- * its settings, and whether this start sent its schema (graphql-hive-status-read.ts).
- * It only shows; nothing here changes the publish.
+ * its settings, whether this start sent its schema, and how the usage report
+ * stands (graphql-hive-status-read.ts, graphql-hive-usage-lines.ts). It only
+ * shows; nothing here changes the publish or the report.
  */
 
 import { html } from '../../lib/html'
@@ -15,9 +16,10 @@ import type {
   GraphqlHiveStatus,
   GraphqlHiveStopReason,
 } from './graphql-hive-status-read'
+import { graphqlHiveUsageLines, type HiveFact } from './graphql-hive-usage-lines'
 import { formatUnixTime } from './types'
 
-const TITLE = 'GraphQL Hive · 스키마 등록'
+const TITLE = 'GraphQL Hive'
 
 export const GRAPHQL_HIVE_SETTINGS_LABEL: Record<GraphqlHiveSettingsState, string> = {
   not_read: '아직 안 읽음',
@@ -47,11 +49,6 @@ export const GRAPHQL_HIVE_STOP_REASON_LABEL: Record<GraphqlHiveStopReason, strin
   unreadable_body: '읽을 수 없는 응답',
   answer_too_large: '응답이 너무 큼',
   not_sent: '요청을 보내지 못함',
-}
-
-interface HiveFact {
-  readonly label: string
-  readonly value: string
 }
 
 /** What the card says about the publish: one headline, its facts, and the
@@ -132,6 +129,24 @@ function Facts({ facts }: { readonly facts: readonly HiveFact[] }) {
   `
 }
 
+function Usage({ status }: { readonly status: GraphqlHiveStatus }) {
+  const lines = graphqlHiveUsageLines(status.usage)
+  const failure = lines.lastFailure
+  return html`
+    <span className="qo-card-kicker">사용량 보고</span>
+    <p className=${lines.failed ? 'qo-card-sub qo-note-failed' : 'qo-card-sub'} data-testid="graphql-hive-usage">
+      ${lines.headline}
+    </p>
+    ${lines.facts.length > 0 && html`<${Facts} facts=${lines.facts} />`}
+    ${lines.detail !== null && html`<p className="qo-note mono" data-testid="graphql-hive-usage-detail">${lines.detail}</p>`}
+    ${failure !== null && html`
+      <p className="qo-card-sub" data-testid="graphql-hive-usage-failure">${failure.headline}</p>
+      <${Facts} facts=${failure.facts} />
+      <p className="qo-note mono" data-testid="graphql-hive-usage-failure-detail">${failure.detail}</p>
+    `}
+  `
+}
+
 function Body({ status }: { readonly status: GraphqlHiveStatus }) {
   const lines = graphqlHivePublishLines(status.publish)
   const settingsFacts: readonly HiveFact[] = [
@@ -143,11 +158,13 @@ function Body({ status }: { readonly status: GraphqlHiveStatus }) {
     ${status.settingsProblems.map((problem, index) => html`
       <p key=${index} className="qo-note qo-note-failed" data-testid="graphql-hive-settings-problem">${problem}</p>
     `)}
+    <span className="qo-card-kicker">스키마 등록</span>
     <p className=${lines.failed ? 'qo-card-sub qo-note-failed' : 'qo-card-sub'} data-testid="graphql-hive-publish">
       ${lines.headline}
     </p>
     ${lines.facts.length > 0 && html`<${Facts} facts=${lines.facts} />`}
     ${lines.detail !== null && html`<p className="qo-note mono" data-testid="graphql-hive-detail">${lines.detail}</p>`}
+    <${Usage} status=${status} />
   `
 }
 

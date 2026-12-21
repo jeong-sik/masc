@@ -5950,6 +5950,7 @@ describe('workspaces/runtime', () => {
         target: 'hive-target-1',
         settingsProblems: [],
         publish: { __typename: 'GraphqlHivePublishRetrying', at: 1_700_000_000, retryReason: 'RATE_LIMITED', httpStatus: 429, nextInSeconds: 30, detail: 'HTTP 429' },
+        usage: { __typename: 'GraphqlHiveUsageOff', offReason: 'NOT_STARTED' },
       } } })
     }
     if (isRuntimeAccountsGqlUrl(url)) return jsonResponse(runtimeAccountsGqlBody([]))
@@ -5971,6 +5972,8 @@ describe('workspaces/runtime', () => {
     expect(card).toContain('hive-target-1')
     expect(card).toContain('429')
     expect(card).toContain('30초 뒤')
+    expect(container.querySelector('[data-testid="graphql-hive-usage"]')?.textContent?.trim())
+      .toBe('꺼짐 · 아직 시작 전')
   })
 
   it('sends no GraphQL Hive read for a member, whose Quotas has the now tab alone', async () => {

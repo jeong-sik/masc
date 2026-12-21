@@ -26,7 +26,9 @@ function isHiveStatusUrl(url: string): boolean {
   return url.includes('/graphql') && url.includes(OP)
 }
 
-function hiveBody(publish: Record<string, unknown>) {
+const USAGE_OFF = { __typename: 'GraphqlHiveUsageOff', offReason: 'SETTINGS' } as const
+
+function hiveBody(publish: Record<string, unknown>, usage: Record<string, unknown> = USAGE_OFF) {
   return {
     data: {
       graphqlHiveStatus: {
@@ -34,6 +36,7 @@ function hiveBody(publish: Record<string, unknown>) {
         target: 'b7e1c3f0-0000-4000-8000-000000000001',
         settingsProblems: [],
         publish,
+        usage,
       },
     },
   }
@@ -55,10 +58,10 @@ describe('graphql-hive-status-read (Query.graphqlHiveStatus via Relay)', () => {
 
   it('reads Query.graphqlHiveStatus via GET /graphql and maps a stopped publish', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
-    const calls: Array<{ url: string; method: string }> = []
+    const calls: Array<{ url: string; method: string; headers: Headers }> = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      calls.push({ url, method: init?.method ?? 'GET' })
+      calls.push({ url, method: init?.method ?? 'GET', headers: new Headers(init?.headers) })
       if (isHiveStatusUrl(url)) {
         return jsonResponse(hiveBody({
           __typename: 'GraphqlHivePublishStopped',
@@ -85,10 +88,14 @@ describe('graphql-hive-status-read (Query.graphqlHiveStatus via Relay)', () => {
         httpStatus: 401,
         detail: 'HTTP 401: Invalid token provided',
       },
+      usage: { kind: 'off', reason: 'settings' },
     })
     expect(calls).toHaveLength(1)
     expect(calls[0]?.method).toBe('GET')
     expect(calls[0]?.url).toContain(`operationName=${OP}`)
+    // Tests build with no source identity: the name goes, the version does not.
+    expect(calls[0]?.headers.get('x-graphql-client-name')).toBe('masc-dashboard')
+    expect(calls[0]?.headers.has('x-graphql-client-version')).toBe(false)
   })
 
   it('triggers role re-check when Query.graphqlHiveStatus returns GraphQL FORBIDDEN', async () => {
@@ -127,7 +134,7 @@ describe('graphql-hive-status-read (Query.graphqlHiveStatus via Relay)', () => {
   })
 
   it('fails closed on an unknown enum or union member', () => {
-    const base = { settings: 'CONFIGURED', target: null, settingsProblems: [] } as const
+    const base = { settings: 'CONFIGURED', target: null, settingsProblems: [], usage: USAGE_OFF } as const
     const unknownMember = mapGraphqlHiveStatusData({ ...base, publish: { __typename: '%other' } })
     expect(unknownMember.ok).toBe(false)
     if (!unknownMember.ok) expect(unknownMember.error.kind).toBe('decode')
@@ -150,8 +157,18 @@ describe('graphql-hive-status-read (Query.graphqlHiveStatus via Relay)', () => {
       target: null,
       settingsProblems: [],
       publish: { __typename: 'GraphqlHivePublishOff', offReason: 'SETTINGS' },
+      usage: USAGE_OFF,
     })
     expect(unknownSettings.ok).toBe(false)
+
+    // The usage decoder's own refusals are graphql-hive-usage-read.test.ts.
+    const unknownUsage = mapGraphqlHiveStatusData({
+      ...base,
+      publish: { __typename: 'GraphqlHivePublishOff', offReason: 'SETTINGS' },
+      usage: { __typename: '%other' },
+    })
+    expect(unknownUsage.ok).toBe(false)
+    if (!unknownUsage.ok) expect(unknownUsage.error.kind).toBe('decode')
   })
 })
 
@@ -166,6 +183,7 @@ describe('GraphqlHiveStatusCard', () => {
       settings: 'configured',
       target: 'target-1',
       settingsProblems: [],
+      usage: { kind: 'off', reason: 'settings' },
       publish: { kind: 'stopped', at: 1_700_000_000, reason: 'refused_status', httpStatus: 401, detail: 'HTTP 401: Invalid token provided' },
     })} />`)
     const card = cardText(container, 'graphql-hive-status') ?? ''
@@ -181,6 +199,7 @@ describe('GraphqlHiveStatusCard', () => {
       settings: 'refused',
       target: null,
       settingsProblems: ['graphql_hive.target: not a UUID'],
+      usage: { kind: 'off', reason: 'settings' },
       publish: { kind: 'off', reason: 'settings' },
     })} />`)
     expect(cardText(container, 'graphql-hive-status')).toContain('설정 거절됨')
@@ -194,6 +213,7 @@ describe('GraphqlHiveStatusCard', () => {
       settings: 'configured',
       target: 't',
       settingsProblems: [],
+      usage: { kind: 'off', reason: 'settings' },
       publish: { kind: 'published', at: 1_700_000_000, initial: true, valid: false, link: null, pairWriteError: null },
     })} />`)
     expect(cardText(invalid.container, 'graphql-hive-publish')).toBe('등록됨 · Hive 가 유효하지 않다고 봤습니다')
@@ -203,10 +223,43 @@ describe('GraphqlHiveStatusCard', () => {
       settings: 'configured',
       target: 't',
       settingsProblems: [],
+      usage: { kind: 'off', reason: 'settings' },
       publish: { kind: 'retrying', at: 1_700_000_000, reason: 'server_error', httpStatus: 503, nextInSeconds: 60, detail: 'HTTP 503' },
     })} />`)
     expect(cardText(retry.container, 'graphql-hive-publish')).toBe('다시 시도 대기 · Hive 서버 오류')
     expect(cardText(retry.container, 'graphql-hive-status')).toContain('60초 뒤')
+  })
+
+  it('shows the usage report: counts, the oldest unsent record and the stop with its answer', () => {
+    const { container } = render(html`<${GraphqlHiveStatusCard} read=${value({
+      settings: 'configured',
+      target: 't',
+      settingsProblems: [],
+      publish: { kind: 'off', reason: 'settings' },
+      usage: {
+        kind: 'running',
+        startedAt: 1_700_000_000,
+        mode: 'stopped_until_restart',
+        waitingReason: null,
+        sent: 40,
+        bufferFull: 2,
+        hiveRejected: 1,
+        resultUnknown: 3,
+        buffered: 5,
+        oldestUnsentAt: null,
+        lastSuccessAt: 1_700_000_050,
+        lastFailure: { at: 1_700_000_200, reason: 'count_mismatch', httpStatus: 200, detail: '200 counted 1 accepted and 0 rejected for 2 records' },
+      },
+    })} />`)
+    expect(cardText(container, 'graphql-hive-usage')).toBe('멈춤 · 재시작해야 다시 보냄')
+    const card = cardText(container, 'graphql-hive-status') ?? ''
+    expect(card).toContain('보냄40')
+    expect(card).toContain('버퍼 참2')
+    expect(card).toContain('Hive 거절1')
+    expect(card).toContain('결과 모름3')
+    expect(card).toContain('가장 오래된 미전송없음')
+    expect(cardText(container, 'graphql-hive-usage-failure')).toBe('마지막 실패 · 200 응답의 수가 묶음과 다름')
+    expect(cardText(container, 'graphql-hive-usage-failure-detail')).toBe('200 counted 1 accepted and 0 rejected for 2 records')
   })
 
   it('draws nothing for a session that may not read it and an alert when the read failed', () => {

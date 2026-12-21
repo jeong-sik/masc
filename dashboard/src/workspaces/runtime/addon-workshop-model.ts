@@ -44,6 +44,25 @@ export function workshopOffer(schema: Json | null): WorkshopOffer | null {
   }
 }
 
+/** A generic form must never default an external review decision, including
+ * when an older or newer worker advertises an unsupported consent shape. */
+export function carriesReviewConsent(schema: Json | null): boolean {
+  if (!schema) return false
+  if (isJsonRecord(schema.properties)) {
+    const { kind, topic, confirm } = schema.properties
+    if (isJsonRecord(confirm)) {
+      if ([confirm.const, ...(Array.isArray(confirm.enum) ? confirm.enum : [])].some(isReviewScope)) return true
+      if (topic && isJsonRecord(kind) && (kind.const === 'ask' || (Array.isArray(kind.enum) && kind.enum.includes('ask')))) return true
+    }
+  }
+  return [schema.oneOf, schema.anyOf, schema.allOf].some(branches => Array.isArray(branches)
+    && branches.some(branch => isJsonRecord(branch) && carriesReviewConsent(branch)))
+}
+
+export function isReviewScope(value: unknown): boolean {
+  return typeof value === 'string' && value.startsWith('external_review_')
+}
+
 export const costNote = '질문과 검토 자료가 외부 모델로 전달될 수 있고 사용료가 발생할 수 있어요. 정확한 비용은 작업량에 따라 달라요.'
 export function submissionNote(scope: Scope): string {
   return scope === 'external_review_and_submit'
@@ -66,8 +85,25 @@ export interface Progress {
 export interface WorkshopRun {
   readonly id: string
   readonly topic: string
+  readonly scope: Scope | 'conflict' | null
   readonly observedAt: number
   readonly progress: Progress
+}
+
+function reportedScope(fields: Json): WorkshopRun['scope'] {
+  const sent = fields.publication === 'published' || fields.publication === 'uploaded' || fields.publication === 'unconfirmed'
+  if (fields.dry === true) return sent ? 'conflict' : 'external_review_only'
+  if (fields.dry === false || sent) return 'external_review_and_submit'
+  return null // A running question can have no filing yet.
+}
+
+function sameTopic(a: string, b: string) {
+  return a.trim().normalize('NFC') === b.trim().normalize('NFC')
+}
+
+export function matchesQuestion(row: WorkshopRun, request: QuestionRequest) {
+  return sameTopic(row.topic, request.action.topic) &&
+    (row.scope === request.action.confirm || (row.scope === null && row.progress.kind !== 'closed'))
 }
 
 function publicLink(value: unknown): string | null {
@@ -111,7 +147,7 @@ export function workshopRuns(instance: string, rows: readonly Json[]): WorkshopR
       runs.delete(id)
       ambiguous.add(id)
     } else {
-      runs.set(id, { id, topic, observedAt: row.observed_at, progress })
+      runs.set(id, { id, topic, scope: reportedScope(fields), observedAt: row.observed_at, progress })
     }
   }
   return [...runs.values()].sort((a, b) => b.observedAt - a.observedAt)
@@ -146,6 +182,11 @@ export function readReceipt(raw: unknown, request: QuestionRequest): QuestionRec
       raw.action.topic !== request.action.topic || raw.action.confirm !== request.action.confirm) return unverified
   const result = isJsonRecord(raw.result) ? raw.result : null
   const run = line(result?.run)
+  if (result && (raw.state === 'confirmed' || raw.state === 'outcome_unknown')) {
+    const reported = reportedScope(result)
+    if ((reported && reported !== request.action.confirm) ||
+        ('topic' in result && (typeof result.topic !== 'string' || !sameTopic(result.topic, request.action.topic)))) return unverified
+  }
   switch (raw.state) {
     case 'queued': case 'running': return { state: raw.state }
     case 'failed_before_effect': return { state: 'rejected', reason: rejection(result?.refused) }

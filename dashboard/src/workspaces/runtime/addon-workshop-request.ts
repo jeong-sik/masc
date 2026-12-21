@@ -28,19 +28,52 @@ const empty: Questions = { active: null, unresolved: [] }
 // Survive a trip to the wiring editor. Private questions never enter browser
 // storage or the URL. Session changes drop the requests and fence late replies.
 const queries = signal<ReadonlyMap<string, Questions>>(new Map())
+interface Writing {
+  draft: string
+  paused: readonly string[]
+  query: string
+  page: 'library' | 'make' | 'history'
+}
+// Tab-local, like outstanding requests. Authorization is never part of a draft.
+const drafts = new Map<string, Writing>()
 export const workshopEndpoint = signal(resolveWorkspaceUrl(actions))
 sessionEpoch.subscribe(() => {
+  drafts.clear()
   queries.value = new Map()
   workshopEndpoint.value = resolveWorkspaceUrl(actions)
 })
 workspaceTargets.subscribe(() => {
   const next = resolveWorkspaceUrl(actions)
-  if (next !== workshopEndpoint.peek()) queries.value = new Map()
+  if (next !== workshopEndpoint.peek()) {
+    drafts.clear()
+    queries.value = new Map()
+  }
   workshopEndpoint.value = next
 })
 
 function allowed(epoch: number) {
   return isEpochCurrent(epoch) && canAccessMemberWorkspace(authSession.peek())
+}
+
+export function requestKey({ instance, epoch, offer }: QuestionTarget) {
+  return JSON.stringify([epoch, workshopEndpoint.value, instance.instance_id, instance.incarnation, offer.scope])
+}
+
+export function useWriting(target: QuestionTarget) {
+  const key = requestKey(target)
+  const { epoch } = target
+  const base = workshopEndpoint.value
+  const [initial] = useState(() => drafts.get(key))
+  const [draft, setDraft] = useState(initial?.draft ?? '')
+  const [pausedDrafts, setPausedDrafts] = useState<readonly string[]>(initial?.paused ?? [])
+  const [query, setQuery] = useState(initial?.query ?? '')
+  const [page, setPage] = useState<Writing['page']>(initial?.page ?? 'make')
+  useLayoutEffect(() => {
+    if (!allowed(epoch) || base !== resolveWorkspaceUrl(actions)) return
+    if (!draft && !pausedDrafts.length && !query && page === 'make') drafts.delete(key)
+    else drafts.set(key, { draft, paused: pausedDrafts, page, query })
+  }, [key, base, epoch, draft, pausedDrafts, page, query])
+  return { draft, setDraft, pausedDrafts, setPausedDrafts, page, setPage, query, setQuery }
 }
 
 export function useQuestionRequest(target: QuestionTarget) {
@@ -50,7 +83,7 @@ export function useQuestionRequest(target: QuestionTarget) {
   const refresh = useRef(target.refresh)
   const { instance, epoch, offer, enabled } = target
   const base = resolveWorkspaceUrl(actions)
-  const key = JSON.stringify([epoch, base, instance.instance_id, instance.incarnation, offer.scope])
+  const key = requestKey(target)
   const { active: attempt, unresolved } = queries.value.get(key) ?? empty
   const current = () => queries.peek().get(key) ?? empty
   function put(active: Attempt | null, remaining: readonly Attempt[] = current().unresolved) {
@@ -134,9 +167,9 @@ export function useQuestionRequest(target: QuestionTarget) {
     refresh.current()
     setRefreshId(n => n + 1)
   }
-  function clear(ended: boolean) {
+  function clear(ended: boolean, conflict: boolean) {
     if (state === 'sending' || current().active !== attempt) return
-    const keep = !ended && attempt && (state === 'unknown' || state === 'unverified' || state === 'queued' || state === 'running')
+    const keep = !ended && attempt && (conflict || state === 'unknown' || state === 'unverified' || state === 'queued' || state === 'running')
     put(null, keep ? [...unresolved, attempt] : unresolved)
     setReading(false)
   }

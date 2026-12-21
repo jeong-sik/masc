@@ -298,35 +298,45 @@ type active_turn_view =
   ; atv_preview : turn_preview_view option
   }
 
+(* What the waiting read says of one Keeper: its summary, [None] when the
+   census does not name the Keeper, or why the fleet's waiting read failed. *)
+type turn_waiting =
+  (Waiting.keeper_turn_waiting option, Waiting.waiting_row list) result
+
 type turn_ready_entry =
   { tre_keeper_name : string
   ; tre_chat_control_token : string
   ; tre_turn : active_turn_view option
-  ; tre_waiting : Waiting.keeper_turn_waiting option
+  ; tre_waiting : turn_waiting
   }
 
 type turn_unavailable_entry =
   { tue_keeper_name : string
   ; tue_detail : string
-  ; tue_waiting : Waiting.keeper_turn_waiting option
+  ; tue_waiting : turn_waiting
   }
 
 (* The caller may not read this Keeper's turn ([reads_keeper] said no). It
    carries the name alone: nothing read for the turn is in it. *)
 type turn_refused_entry = { trf_keeper_name : string }
 
-type turn_entry =
+(* The turn of a Keeper the caller may read. [Query.keeperTurns] lists these
+   only: it leaves a refused Keeper out. *)
+type readable_turn =
   | Turn_ready of turn_ready_entry
   | Turn_unavailable of turn_unavailable_entry
+
+type turn_entry =
+  | Turn_readable of readable_turn
   | Turn_refused of turn_refused_entry
 
 type turns_snapshot =
   { ts_observer_instance_id : string
-  ; ts_keepers : turn_entry list
+  ; ts_keepers : readable_turn list
   ; ts_waiting_errors : Waiting.waiting_row list
   }
 
-(* The turn of one Keeper as one request reads it ([Keeper.activeTurn]).
+(* The turn of one Keeper as one page or node reads it ([Keeper.activeTurn]).
    [Error] is a field error: no read judge, or an unreadable census. *)
 type turn_reader = Keeper_id.Keeper_name.t -> (turn_entry, string) result
 
@@ -844,36 +854,33 @@ let open_tool_view_of (t : Preview.open_tool) : open_tool_view =
 
 let keeper_read_policy_missing = "Keeper read policy is not configured"
 
-(* The Keepers the census names, each with its waiting summary ([None] when
-   the fleet waiting read failed), and the fleet waiting errors. *)
-type turn_census =
-  { tc_rows : (string * Waiting.keeper_turn_waiting option) list
-  ; tc_waiting_errors : Waiting.waiting_row list
-  }
-
 let read_turn_census ~(auth : authorized) =
-  match auth.read_turn_census auth.config with
-  | Error detail -> Error (Printf.sprintf "keeper name census failed: %s" detail)
-  | Ok (Waiting.Typed_waiting_by_name rows) ->
-      Ok
-        { tc_rows = List.map (fun (name, w) -> (name, Some w)) rows
-        ; tc_waiting_errors = []
-        }
-  | Ok (Waiting.Typed_waiting_unavailable { keeper_names; errors }) ->
-      Ok
-        { tc_rows = List.map (fun name -> (name, None)) keeper_names
-        ; tc_waiting_errors = errors
-        }
+  auth.read_turn_census auth.config
+  |> Result.map_error (Printf.sprintf "keeper name census failed: %s")
+
+let census_names = function
+  | Waiting.Typed_waiting_by_name rows -> List.map fst rows
+  | Waiting.Typed_waiting_unavailable { keeper_names; errors = _ } -> keeper_names
+
+let census_waiting census name : turn_waiting =
+  match census with
+  | Waiting.Typed_waiting_by_name rows -> Ok (List.assoc_opt name rows)
+  | Waiting.Typed_waiting_unavailable { keeper_names = _; errors } -> Error errors
+
+let census_waiting_errors = function
+  | Waiting.Typed_waiting_by_name _ -> []
+  | Waiting.Typed_waiting_unavailable { keeper_names = _; errors } -> errors
 
 (* One Keeper's turn: its owner's turn in flight and chat token, or why the
-   owner cannot be read. *)
-let turn_entry_of ~base_path ~preparation_details_for (keeper_name, waiting_opt) =
+   owner cannot be read. It reads memory only. *)
+let readable_turn_of ~base_path ~preparation_details_for census keeper_name =
+  let waiting = census_waiting census keeper_name in
   match Keeper_owner_registry.get ~base_path ~keeper_name with
   | Error error ->
       Turn_unavailable
         { tue_keeper_name = keeper_name
         ; tue_detail = Keeper_owner_registry.lookup_error_to_string error
-        ; tue_waiting = waiting_opt
+        ; tue_waiting = waiting
         }
   | Ok owner ->
       let turn_opt =
@@ -906,7 +913,7 @@ let turn_entry_of ~base_path ~preparation_details_for (keeper_name, waiting_opt)
         { tre_keeper_name = keeper_name
         ; tre_chat_control_token = Keeper_owner.chat_control_token owner
         ; tre_turn = turn_opt
-        ; tre_waiting = waiting_opt
+        ; tre_waiting = waiting
         }
 
 let read_keeper_turns ~(auth : authorized) ~preparation_details_for =
@@ -917,24 +924,25 @@ let read_keeper_turns ~(auth : authorized) ~preparation_details_for =
         (fun () ->
           Result.map
             (fun census ->
-              let visible =
-                List.filter (fun (keeper, _) -> reads_keeper keeper) census.tc_rows
-              in
               { ts_observer_instance_id = auth.observer_instance_id
               ; ts_keepers =
-                  List.map
-                    (turn_entry_of ~base_path:auth.config.base_path
-                       ~preparation_details_for)
-                    visible
-              ; ts_waiting_errors = census.tc_waiting_errors
+                  census_names census
+                  |> List.filter reads_keeper
+                  |> List.map
+                       (readable_turn_of ~base_path:auth.config.base_path
+                          ~preparation_details_for census)
+              ; ts_waiting_errors = census_waiting_errors census
               })
             (read_turn_census ~auth))
 
-(* The reader of [Keeper.activeTurn] for one request: every Keeper of one
-   page, or the Keeper of one [node(id:)], shares it.
+(* The reader of [Keeper.activeTurn] for one page, whose Keepers share it, or
+   for one [node(id:)]. A request that asks for two pages has two readers.
 
-   The judge comes first, so a refused Keeper reads nothing of its turn. The
-   census is read at most once, when the first readable Keeper's
+   The judge comes first, so a refused Keeper reads nothing of its turn.
+   [Query.keeperTurns] also asks [CanReadState]; the [/graphql] route asks it
+   of every query, so here the judge is the only question left.
+
+   The census is read at most once, when the first readable Keeper's
    [activeTurn] is resolved, and never when no [activeTurn] is selected. It is
    not kept past the request: the roster cache holds
    [Keeper_tool_surface] pages, not this reader, and [node] is not a
@@ -965,11 +973,9 @@ let turn_reader ~(auth : authorized) : turn_reader =
         else
           Result.map
             (fun census ->
-              let waiting = Option.join (List.assoc_opt name census.tc_rows) in
-              Domain_pool_ref.submit_io_or_inline ~name:"Graphql_keepers.active_turn"
-                (fun () ->
-                  turn_entry_of ~base_path:auth.config.base_path
-                    ~preparation_details_for:None (name, waiting)))
+              Turn_readable
+                (readable_turn_of ~base_path:auth.config.base_path
+                   ~preparation_details_for:None census name))
             (Lazy.force census)
 
 (* The Keeper [node(id:)] reads, with its own turn reader. *)
@@ -1711,7 +1717,9 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
                answers for this name: none is installed, as for a Keeper only \
                declared, or its stored metadata names another Keeper. \
                KeeperTurnRefused means the caller may not read this Keeper's \
-               turns. A field error means the turn census could not be read."
+               turns; nobody may until the Keeper is registered, as with a \
+               declaration file added by hand. A field error means the turn \
+               census could not be read."
             ~typ:turn_entry_union
             ~args:Arg.[]
             ~resolve:(fun _ (k : keeper) ->
@@ -2243,10 +2251,33 @@ let make_turn_types () =
               Waiting.next_action_to_string r.next_action)
         ]
   in
+  let waiting_fields waiting_of =
+    [ Schema.field "waiting"
+        ~doc:
+          "null when the waiting read failed, which waitingErrors then \
+           explains, and when the census does not name this Keeper."
+        ~typ:waiting_typ
+        ~args:Arg.[]
+        ~resolve:(fun _ entry ->
+          match waiting_of entry with
+          | Ok waiting -> waiting
+          | Error _ -> None)
+    ; Schema.field "waitingErrors"
+        ~doc:
+          "Why the waiting read failed. The read is one for the whole fleet, \
+           so every Keeper of an answer carries the same errors."
+        ~typ:(Schema.non_null (Schema.list (Schema.non_null waiting_error_typ)))
+        ~args:Arg.[]
+        ~resolve:(fun _ entry ->
+          match waiting_of entry with
+          | Ok _ -> []
+          | Error errors -> errors)
+    ]
+  in
   let turn_ready_typ =
     Schema.obj "KeeperTurnReady"
       ~fields:
-        [ Schema.field "keeperName"
+        ([ Schema.field "keeperName"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (e : turn_ready_entry) -> e.tre_keeper_name)
@@ -2258,16 +2289,13 @@ let make_turn_types () =
             ~typ:active_turn_typ
             ~args:Arg.[]
             ~resolve:(fun _ (e : turn_ready_entry) -> e.tre_turn)
-        ; Schema.field "waiting"
-            ~typ:waiting_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : turn_ready_entry) -> e.tre_waiting)
         ]
+        @ waiting_fields (fun (e : turn_ready_entry) -> e.tre_waiting))
   in
   let turn_unavailable_typ =
     Schema.obj "KeeperTurnUnavailable"
       ~fields:
-        [ Schema.field "keeperName"
+        ([ Schema.field "keeperName"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (e : turn_unavailable_entry) -> e.tue_keeper_name)
@@ -2275,11 +2303,8 @@ let make_turn_types () =
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (e : turn_unavailable_entry) -> e.tue_detail)
-        ; Schema.field "waiting"
-            ~typ:waiting_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : turn_unavailable_entry) -> e.tue_waiting)
         ]
+        @ waiting_fields (fun (e : turn_unavailable_entry) -> e.tue_waiting))
   in
   let turn_refused_typ =
     Schema.obj "KeeperTurnRefused"
@@ -2296,9 +2321,12 @@ let make_turn_types () =
     Schema.add_type turn_entry_union turn_unavailable_typ
   in
   let turn_as_refused = Schema.add_type turn_entry_union turn_refused_typ in
-  let inject_turn_entry = function
+  let inject_readable_turn = function
     | Turn_ready e -> turn_as_ready e
     | Turn_unavailable e -> turn_as_unavailable e
+  in
+  let inject_turn_entry = function
+    | Turn_readable turn -> inject_readable_turn turn
     | Turn_refused e -> turn_as_refused e
   in
   let turns_snapshot_typ =
@@ -2312,7 +2340,7 @@ let make_turn_types () =
             ~typ:(Schema.non_null (Schema.list (Schema.non_null turn_entry_union)))
             ~args:Arg.[]
             ~resolve:(fun _ (s : turns_snapshot) ->
-              List.map inject_turn_entry s.ts_keepers)
+              List.map inject_readable_turn s.ts_keepers)
         ; Schema.field "waitingErrors"
             ~typ:
               (Schema.non_null (Schema.list (Schema.non_null waiting_error_typ)))

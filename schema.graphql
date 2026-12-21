@@ -4411,6 +4411,7 @@ type KeeperTurnReady {
   chatControlToken: String!
   turn: KeeperActiveTurn
   waiting: KeeperTurnWaiting
+  waitingErrors: [KeeperTurnWaitingError!]!
 }
 
 type KeeperTurnRecordRow {
@@ -4459,6 +4460,7 @@ type KeeperTurnUnavailable {
   keeperName: String!
   detail: String!
   waiting: KeeperTurnWaiting
+  waitingErrors: [KeeperTurnWaitingError!]!
 }
 
 type KeeperTurnWaiting {

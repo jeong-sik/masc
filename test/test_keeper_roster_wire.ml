@@ -1200,14 +1200,19 @@ let test_keeper_node_permission_is_the_roster_root () =
 
 (* --- Keeper.activeTurn ---------------------------------------------------- *)
 
+let waiting_error_selection = "{ source waitingOn what wakeProducer nextAction }"
+
 let turn_selection =
   {|__typename
     ... on KeeperTurnReady {
       keeperName chatControlToken
       turn { lane turnRef startedAtUnix interruptToken ownerKey previewObservedThrough }
       waiting { keeperName state waitingCount stateHoldingCount sources { source count }
-        since dueAt waitingHeads { source waitingOn what wakeProducer since dueAt nextAction } } }
-    ... on KeeperTurnUnavailable { keeperName detail waiting { keeperName state waitingCount } }
+        since dueAt waitingHeads { source waitingOn what wakeProducer since dueAt nextAction } }
+      waitingErrors |} ^ waiting_error_selection ^ {| }
+    ... on KeeperTurnUnavailable {
+      keeperName detail waiting { keeperName state waitingCount }
+      waitingErrors |} ^ waiting_error_selection ^ {| }
     ... on KeeperTurnRefused { keeperName }|}
 
 let members_turn_query =
@@ -1224,13 +1229,15 @@ let counting_census calls config =
    load; this suite does not load them, so the waiting census would report the
    reader as unconnected and every waiting summary would be [null]. An empty
    store gives each Keeper its summary, as test_graphql_keepers does. *)
-let with_no_pending_confirms f =
+let with_pending_confirms result f =
   let previous = Atomic.get Workspace_hooks.operator_pending_confirm_read_result_fn in
-  Atomic.set Workspace_hooks.operator_pending_confirm_read_result_fn (fun _ -> Ok []);
+  Atomic.set Workspace_hooks.operator_pending_confirm_read_result_fn (fun _ -> result);
   Fun.protect
     ~finally:(fun () ->
       Atomic.set Workspace_hooks.operator_pending_confirm_read_result_fn previous)
     f
+
+let with_no_pending_confirms f = with_pending_confirms (Ok []) f
 
 let install_owners ~sw config =
   match Keeper_owner_registry.install_from_store ~sw ~operation_runner:None config with
@@ -1289,7 +1296,9 @@ let test_active_turn_is_the_turns_entry () =
            check string (name ^ " outside the census is unavailable")
              "KeeperTurnUnavailable" (typename_of_turn turn);
            check bool (name ^ " outside the census has no waiting summary") true
-             (Yojson.Safe.Util.member "waiting" turn = `Null))
+             (Yojson.Safe.Util.member "waiting" turn = `Null);
+           check bool (name ^ " outside the census is no waiting error") true
+             (Yojson.Safe.Util.member "waitingErrors" turn = `List []))
     turns;
   let turn_of name = List.assoc name turns in
   check string "alpha has an owner" "KeeperTurnReady" (typename_of_turn (turn_of "alpha"));
@@ -1384,6 +1393,69 @@ let test_active_turn_refusal_and_failures () =
     (graphql_json ~config ~fx ~instance ~caller ~keeper_turn_census:failing_census
        members_turn_query);
   check int "a failed census is read once" 1 !calls
+
+(* A waiting read that failed is not an empty wait: an owner in place
+   ([alpha]) and none ([gamma]) both answer no summary and the errors
+   [keeperTurns] gives for the fleet. The turn itself is still read. *)
+let test_active_turn_says_why_waiting_is_missing () =
+  with_workspace ~seed:seed_node_cases @@ fun ~env:_ ~sw ~config ~fx ~instance ~router:_ ->
+  with_pending_confirms (Error "confirm store offline") @@ fun () ->
+  let caller = Masc_test_deps.operator_caller () in
+  install_owners ~sw config;
+  let answer =
+    graphql_json ~config ~fx ~instance ~caller
+      ("{ keepers(fresh: true) { members { name activeTurn { " ^ turn_selection
+       ^ " } } } keeperTurns { waitingErrors " ^ waiting_error_selection ^ " } }")
+  in
+  check (list string) "no field error" [] (error_messages answer);
+  let open Yojson.Safe.Util in
+  let fleet_errors = data_member "keeperTurns" answer |> member "waitingErrors" in
+  check (list string) "the fleet names the store it could not read"
+    [ "operator_pending_confirm_store" ]
+    (fleet_errors |> to_list |> List.map (fun row -> row |> member "waitingOn" |> to_string));
+  let turns = active_turns answer in
+  List.iter
+    (fun (name, typename) ->
+       let turn = List.assoc name turns in
+       check string (name ^ " answers for its owner") typename (typename_of_turn turn);
+       check bool (name ^ " has no waiting summary") true (member "waiting" turn = `Null);
+       check string (name ^ " says why") (Yojson.Safe.to_string fleet_errors)
+         (Yojson.Safe.to_string (member "waitingErrors" turn)))
+    [ "alpha", "KeeperTurnReady"; "gamma", "KeeperTurnUnavailable" ]
+
+(* The judge of the [/graphql] route refuses a Keeper no authorization record
+   names, whoever asks. The fixture registers [alpha]; [gamma] is a
+   declaration file nobody registered, and answers for its missing owner once
+   it is. *)
+let test_active_turn_of_an_unregistered_keeper () =
+  with_workspace @@ fun ~env:_ ~sw ~config ~fx ~instance ~router:_ ->
+  install_owners ~sw config;
+  let turns_for_admin () =
+    let trusted =
+      match Authz_zone.read fx.zone with
+      | Ok snapshot -> snapshot
+      | Error _ -> fail "Authz_zone.read failed"
+    in
+    let caller =
+      session_caller ~trusted ~fx
+        ~access:(Route_access.Permission Masc_domain.CanBroadcast) fx.admin_session
+    in
+    let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+    let reads_keeper keeper =
+      Server_auth_context.can_read_keeper_private ~state caller ~keeper in
+    let page =
+      graphql_json ~config ~fx ~instance ~caller ~reads_keeper:(Some reads_keeper)
+        members_turn_query
+    in
+    check (list string) "no field error" [] (error_messages page);
+    active_turns page
+  in
+  let turn_of name turns = typename_of_turn (List.assoc name turns) in
+  let before = turns_for_admin () in
+  check string "registered alpha" "KeeperTurnReady" (turn_of "alpha" before);
+  check string "unregistered gamma" "KeeperTurnRefused" (turn_of "gamma" before);
+  Masc_test_rbac_fixture.register_operator_keeper fx "gamma";
+  check string "registered gamma" "KeeperTurnUnavailable" (turn_of "gamma" (turns_for_admin ()))
 
 (* The roster page may come from the roster cache; its [activeTurn] is read
    for the request. A Keeper declared after the first read is not on the
@@ -1525,10 +1597,14 @@ let () =
       ; test_case "node refuses and admits as keepers does" `Quick
           test_keeper_node_permission_is_the_roster_root ]
     ; "active turn",
-      [ test_case "activeTurn is the keeperTurns entry, read once per request" `Quick
+      [ test_case "activeTurn is the keeperTurns entry, read once per page" `Quick
           test_active_turn_is_the_turns_entry
       ; test_case "a refusal is a member, no judge or census is an error" `Quick
           test_active_turn_refusal_and_failures
+      ; test_case "a failed waiting read says why on every turn" `Quick
+          test_active_turn_says_why_waiting_is_missing
+      ; test_case "the route's judge refuses a Keeper nobody registered" `Quick
+          test_active_turn_of_an_unregistered_keeper
       ; test_case "activeTurn is read for the request, not the cached page" `Quick
           test_active_turn_is_read_live
       ; test_case "activeTurn follows the owner, not the row" `Quick

@@ -50,6 +50,7 @@ from models import (
     PlayPurpose,
     PlaybackMode,
     ReplyDecision,
+    ReportUse,
     RequestStatus,
     SegmentKind,
     SegmentStatus,
@@ -3437,10 +3438,10 @@ class AirEngine:
         # Desk editions are not part of the static reel. Reading the hint
         # must not request more reporting or synthesize another edition.
         if plan.clip.rotation.kind == "weather":
-            return self.weather.fill(self.store, channel, plan.boundary, None) == plan.clip
+            return self.weather.fill(self.store, channel, plan.boundary, None, use=ReportUse.HINT) == plan.clip
         if plan.clip.rotation.kind == "reserve":
             return self.reserve.hint(self, channel, plan.boundary) == plan.clip
-        return self.traffic.fill(self.store, channel, plan.boundary, None, request=False) == plan.clip
+        return self.traffic.fill(self.store, channel, plan.boundary, None, use=ReportUse.HINT) == plan.clip
 
     # ---- Readings (RFC #59600) ----
 
@@ -4077,9 +4078,21 @@ class AirEngine:
                 and (not self.pickup_holds_floor(ch.id, key, now)
                      or self._late_panel_report(ch, key, now)))
 
-    def _report(self, ch: ChannelConfig, now: float, remaining: float | None):
-        return (self.weather.fill(self.store, ch.id, now, remaining)
-                or self.traffic.fill(self.store, ch.id, now, remaining))
+    def _report(self, ch: ChannelConfig, now: float, remaining: float | None, *,
+                use: ReportUse = ReportUse.PLAYOUT) -> StationClip | None:
+        # Try weather first, then a shorter traffic cut. Preserve the preferred
+        # duration for the model's fit decision even if neither can air now.
+        limit = None if use is ReportUse.OBSERVE else remaining
+        preferred = None
+        for desk in (self.weather, self.traffic):
+            clip = desk.fill(self.store, ch.id, now, limit, use=use)
+            if clip is None:
+                continue
+            if remaining is None or clip.duration <= remaining:
+                return clip
+            if preferred is None and use is ReportUse.OBSERVE:
+                preferred = clip
+        return preferred
 
     def _booking_room(self, ch: ChannelConfig, now: float, slot_end: int, *, queued: bool,
                       skipped: Sequence[str] = ()) -> float | None:

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
-from enum import StrEnum
+from enum import Enum, StrEnum, auto
 import hashlib
 import json
 import logging
@@ -101,6 +101,13 @@ class SegmentKind(StrEnum):
     VOICE = "voice"
     TRACK = "track"
     SPOT = "spot"
+
+
+class ReportUse(Enum):
+    """Only playout requests new reporting. The shadow observes without reconciling desk state."""
+    PLAYOUT = auto()
+    HINT = auto()
+    OBSERVE = auto()
 
 
 class FillSource(StrEnum):

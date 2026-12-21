@@ -26,19 +26,31 @@ type unit_row =
 let unit_of_json row =
   let* index = int_field "index" row in
   let* line = int_field "line" row in
-  let* turn_ref = field "turn_ref" row in
-  let* opened = field "opened_line" row in
+  let* named =
+    let* turn_ref_json = field "turn_ref" row in
+    match turn_ref_json with
+    | `String turn_ref -> Ok (Some turn_ref)
+    | `Null -> Ok None
+    | (_ : Yojson.Safe.t) -> Error (Printf.sprintf "unit %d: turn_ref is not a string or null" index)
+  in
+  let* opened =
+    let* opened_json = field "opened_line" row in
+    match opened_json with
+    | `Int opened -> Ok (Some opened)
+    | `Null -> Ok None
+    | (_ : Yojson.Safe.t) -> Error (Printf.sprintf "unit %d: opened_line is not an offset or null" index)
+  in
   let* turn =
-    match turn_ref, opened with
-    | `String turn_ref, `Int opened -> Ok (Some { opened; named = Some turn_ref })
-    | `Null, `Int opened -> Ok (Some { opened; named = None })
-    | `Null, `Null -> Ok None
-    | (_ : Yojson.Safe.t), (_ : Yojson.Safe.t) ->
+    match named, opened with
+    | named, Some opened -> Ok (Some { opened; named })
+    | None, None -> Ok None
+    | Some (_ : string), None ->
       Error (Printf.sprintf "unit %d: a turn ref without the line its turn opened at" index)
   in
   Ok { index; line; turn }
 ;;
 
+(* Offset 0 is the log's first line, which starts the log and is no unit. *)
 let in_order path units =
   let rec go previous = function
     | [] -> Ok ()
@@ -46,7 +58,7 @@ let in_order path units =
     | unit :: (_ : unit_row list) ->
       Error (Printf.sprintf "%s: unit %d at line %d is not past line %d" path unit.index unit.line previous)
   in
-  go (-1) units
+  go 0 units
 ;;
 
 (* The units file in log order. Each row's index is its place, lines

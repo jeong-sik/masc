@@ -395,13 +395,26 @@ let units_file_refusals () =
     (check_with
        ~units:(units_file [ `Assoc [ "index", `Int 0; "line", `Int 100; "opened_line", `Null; "turn_ref", `String "t0" ] ])
        [ 100 ] "secret" []);
-  let swapped =
-    List.init unit_count (fun index ->
-      let line = if index = 7 then line_of 6 else line_of index in
-      turn_unit ~index ~line ~turn:(Printf.sprintf "t%d" index))
+  let with_lines line =
+    units_file
+      (List.init unit_count (fun index -> turn_unit ~index ~line:(line index) ~turn:(Printf.sprintf "t%d" index)))
   in
-  refused ~because:"unit 7 at line 700 is not past line 700" "a line that does not increase"
-    (check_with ~units:(units_file swapped) [ line_of 5 ] "secret" [])
+  refused ~because:"unit 7 at line 700 is not past line 800" "two lines swapped"
+    (check_with
+       ~units:(with_lines (fun index -> if index = 6 then line_of 7 else if index = 7 then line_of 6 else line_of index))
+       [ line_of 2 ] "secret" []);
+  refused ~because:"unit 7 at line 700 is not past line 700" "a line twice"
+    (check_with ~units:(with_lines (fun index -> if index = 7 then line_of 6 else line_of index)) [ line_of 2 ] "secret" []);
+  refused ~because:"unit 0 at line 0 is not past line 0" "the log's first line"
+    (check_with ~units:(with_lines (fun index -> if index = 0 then 0 else line_of index)) [ line_of 2 ] "secret" []);
+  refused ~because:"unit 0: turn_ref is not a string or null" "a turn ref of the wrong type"
+    (check_with
+       ~units:(units_file [ `Assoc [ "index", `Int 0; "line", `Int 100; "opened_line", `Int 50; "turn_ref", `Int 5 ] ])
+       [ 100 ] "secret" []);
+  refused ~because:"unit 0: opened_line is not an offset or null" "an open line of the wrong type"
+    (check_with
+       ~units:(units_file [ `Assoc [ "index", `Int 0; "line", `Int 100; "opened_line", `String "50"; "turn_ref", `Null ] ])
+       [ 100 ] "secret" [])
 ;;
 
 (* A turn whose [Opened] line does not decode has no ref: it counts in the
@@ -410,7 +423,7 @@ let a_turn_without_a_ref () =
   let units =
     units_file
       (List.init unit_count (fun index ->
-         if index = 15
+         if index = 14 || index = 15
          then `Assoc [ "index", `Int index; "line", `Int (line_of index); "opened_line", `Int (line_of index - 50); "turn_ref", `Null ]
          else turn_unit ~index ~line:(line_of index) ~turn:(Printf.sprintf "t%d" index)))
   in

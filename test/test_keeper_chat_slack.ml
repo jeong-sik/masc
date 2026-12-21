@@ -1369,6 +1369,102 @@ let test_unclosed_stream_keeps_the_visible_receipt () =
       [said 0 "Hello "; reply_details "Hello world."; run_finished] in
   check bool "deletion resolves the close" true (List.mem "delete: s1" removed)
 
+let interrupt_reply ?answer run expected =
+  let receipts = ref [] in
+  let pending, mark = Eio.Promise.create () in
+  let notify () = Eio.Promise.resolve mark () in
+  let on_visible_reply ~answer r =
+    Eio.Fiber.check ();
+    receipts := (answer, r) :: !receipts
+  in
+  (match Eio.Switch.run (fun sw ->
+       Eio.Fiber.fork ~sw (fun () ->
+         ignore (run ~notify ~on_visible_reply);
+         fail "the adapter missed the interruption point");
+       Eio.Promise.await pending;
+       Eio.Switch.fail sw Exit) with
+   | () -> fail "the interrupted turn returned"
+   | exception Exit -> ());
+  check bool "one protected receipt for the interrupted reply" true
+    (!receipts = [answer, expected])
+
+let interrupt_post stage ~notify on_post =
+  let module R = Slack_rest_client in
+  let cancel () =
+    notify ();
+    Eio.Fiber.await_cancel ()
+  in
+  let retry = ref false in
+  let authorize () =
+    if (if !retry then `Reauthorize else `Authorize) = stage then cancel ();
+    true
+  in
+  let sleep _ = if stage = `Wait then cancel (); retry := true in
+  let pause : R.pause = { now = (fun () -> 0.); sleep } in
+  let post ~timeout_sec:_ =
+    if !retry then cancel ();
+    Ok ({ status = 429; headers = [ "Retry-After", "1" ]; body = "{}" }
+        : Masc_http_client.response)
+  in
+  ignore (R.resend_after_rate_limit ~on_post ~authorize
+    ~wait:R.Wait_once ~pause:(Some pause) ~timeout_sec:5. post);
+  fail "expected interruption before an answer"
+
+let test_interrupted_stream_receipt () =
+  Eio_main.run @@ fun _env ->
+  let module E = Masc.Keeper_chat_events in
+  let run ?answer ?(replacement = false) ?(start = Ok "answer") stage body expected =
+    interrupt_reply ?answer (fun ~notify ~on_visible_reply ->
+      let events = E.create () in
+      List.iter (E.publish events)
+        (E.Run_started { run_id = "run-answer"; thread_id = "thread" } :: body);
+      E.close events;
+      (* Interrupt the post after this start. Let the protected close finish. *)
+      let ready = ref (not replacement) and interrupt_next = ref false in
+      let stream_transport =
+        { S.start_stream = (fun ~chunks:_ ->
+            if !ready then (interrupt_next := true; start) else Ok "draft")
+        ; append_stream = (fun ~ts:_ ~chunks:_ -> Ok ())
+        ; stop_stream = (fun ~wait:_ ~ts:_ ~chunks:_ ~blocks:_ ~session_status:_ -> Ok ())
+        ; delete_stream = (fun ~ts:_ -> ready := true; Ok ())
+        }
+      in
+      let begin_post on_post =
+        if !interrupt_next then (
+          interrupt_next := false;
+          interrupt_post stage ~notify on_post)
+        else on_post Slack_rest_client.In_flight
+      in
+      S.adapter_loop ~keeper_name:feedback_keeper ~events ~stream_transport ~begin_post
+        ~send_plain:(fun ~content:_ -> fail "unexpected plain post")
+        ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "unexpected completed post")
+        ~on_visible_reply ()) expected
+  in
+  let done_text = said 0 "Done. " in
+  let draft = tool_call 0 "Read" @ [said 1 "Preview "] in
+  List.iter (fun stage ->
+    run ~answer:answer_turn stage [reply_details "Done."; run_finished] (Ok ());
+    run ~answer:answer_turn stage
+      [done_text; reply_details ~terminal_stream_scope:0 "Done."; run_finished] (Ok ());
+    run ~answer:answer_turn stage [done_text; link_block; reply_details "Done."; run_finished] (Ok ());
+    run ~replacement:true stage (draft @ [E.event_error "private detail"]) (Ok ());
+    run stage [done_text; reply_details "Done. More follows."; run_finished]
+      (Error Connector_laws.Possibly_visible))
+    [`Authorize; `Wait; `Reauthorize; `Retry];
+  run `Authorize [reply_details (String.make (Slack_limits.markdown_text_chars + 1) 'a'); run_finished]
+    (Error Connector_laws.Possibly_visible);
+  run `Wait [done_text; reply_details ~terminal_stream_scope:1 "Done."; run_finished]
+    (Error Connector_laws.Nothing_visible);
+  run `Authorize
+    [E.Text_delta { text = "Done. "; response = Server_text }
+    ; reply_details "Done. More follows."; run_finished]
+    (Error Connector_laws.Nothing_visible);
+  run ~replacement:true `Wait (draft @ [reply_details sales_chart_fence; run_finished])
+    (Error Connector_laws.Nothing_visible);
+  run ~start:(Error (Slack_chat_stream.Transport (Slack_rest_client.Other "lost preview")))
+    `Wait [done_text; link_block; reply_details "Done."; run_finished]
+    (Error Connector_laws.Possibly_visible)
+
 let test_partial_reply_never_looks_unsent () =
   let run ~reply ~first ~receipt =
     let attempts = ref 0 and receipts = ref [] in
@@ -2863,32 +2959,13 @@ let test_local_media_delivery () =
                  ~expected:(Error Connector_laws.Nothing_visible) one_group : string list list);
        ignore (check_grouped ~fail_at:(1, R.Sharing_failed lost)
                  ~expected:(Error Connector_laws.Possibly_visible) one_group : string list list);
-       let interrupt run expected =
-         let receipts = ref [] in
-         let pending, mark = Eio.Promise.create () in
-         let notify () = Eio.Promise.resolve mark () in
-         let on_visible_reply ~answer r =
-           Eio.Fiber.check ();
-           receipts := (answer, r) :: !receipts
-         in
-         (match Eio.Switch.run (fun sw ->
-              Eio.Fiber.fork ~sw (fun () ->
-                ignore (run ~notify ~on_visible_reply);
-                fail "the adapter missed the interruption point");
-              Eio.Promise.await pending;
-              Eio.Switch.fail sw Exit) with
-          | () -> fail "the interrupted turn returned"
-          | exception Exit -> ());
-         check bool "one protected receipt for the interrupted reply" true
-           (!receipts = [None, expected])
-       in
        let cancel_at ?stream_transport ?(events = grouped_events) ~batch ~signals expected =
          let attempts = ref 0 and groups = ref [] in
          let on_upload (report : Masc.Connector_upload.t) =
            Eio.Fiber.check ();
            groups := report.status :: !groups
          in
-         interrupt (fun ~notify ~on_visible_reply ->
+         interrupt_reply (fun ~notify ~on_visible_reply ->
            let upload_files ~on_sharing files =
              incr attempts;
              if !attempts < batch then accept_files ignore ~on_sharing files
@@ -2954,7 +3031,7 @@ let test_local_media_delivery () =
        check int "each unacknowledged append was attempted" 3 !attempted;
        let cancel_cleanup point ~fail_first expected =
          let attempts = ref 0 in
-         interrupt (fun ~notify ~on_visible_reply ->
+         interrupt_reply (fun ~notify ~on_visible_reply ->
            let pause () = notify (); Eio.Fiber.await_cancel () in
            let stream_transport = transport
                ~stop:(fun () -> if point = `Stop then pause () else Ok ())
@@ -3346,7 +3423,7 @@ let test_local_media_delivery () =
        check_wait tool_capture_meta.id false;
        let cancel_after_refusal ?upload_files file ~required expected =
          let reports = ref [] in
-         interrupt (fun ~notify ~on_visible_reply ->
+         interrupt_reply (fun ~notify ~on_visible_reply ->
            let pause () =
              check bool "one unshared file before interruption" true
                (!reports = [Masc.Connector_upload.refused Slack ~required]);
@@ -3378,32 +3455,20 @@ let test_local_media_delivery () =
        (* A later post after file settlement uses the REST client's own
           transitions, including the interval before retry authorization. *)
        let cancel_terminal ?stream_transport ?(preview = []) ?(ready = fun () -> true)
-           ?(attachment = Some meta.id) stage expected =
+           ?(attachment = Some meta.id) ?(on_terminal_post = fun () -> ())
+           ?set_activity_status stage expected =
          let reports = ref [] and cancelled = ref false in
-         interrupt (fun ~notify ~on_visible_reply ->
+         interrupt_reply (fun ~notify ~on_visible_reply ->
            let begin_post on_post =
-             if (!reports = [] && Option.is_some attachment) || !cancelled || not (ready ()) then on_post R.In_flight
+             let preview_post = !reports = [] && Option.is_some attachment in
+             let on_post state =
+               if not preview_post && state = R.In_flight then on_terminal_post ();
+               on_post state
+             in
+             if preview_post || !cancelled || not (ready ()) then on_post R.In_flight
              else (
-               let cancel () =
-                 cancelled := true;
-                 notify ();
-                 Eio.Fiber.await_cancel ()
-               in
-               let retry = ref false in
-               let authorize () =
-                 if (if !retry then `Reauthorize else `Authorize) = stage then cancel ();
-                 true
-               in
-               let sleep _ = if stage = `Wait then cancel (); retry := true in
-               let pause : R.pause = { now = (fun () -> 0.); sleep } in
-               let post ~timeout_sec:_ =
-                 if !retry then cancel ();
-                 Ok ({ status = 429; headers = [ "Retry-After", "1" ]; body = "{}" }
-                     : Masc_http_client.response)
-               in
-               ignore (R.resend_after_rate_limit ~on_post ~authorize
-                 ~wait:R.Wait_once ~pause:(Some pause) ~timeout_sec:5. post);
-               fail "expected interruption before an answer")
+               cancelled := true;
+               interrupt_post stage ~notify on_post)
            in
            let events = E.create () in
            let files = Option.to_list (Option.map made attachment) in
@@ -3412,7 +3477,7 @@ let test_local_media_delivery () =
                [reply_details ~terminal_stream_scope:0 "Done. More follows."; run_finished]);
            E.close events;
            S.adapter_loop ~keeper_name:feedback_keeper ~events ~base_path ?stream_transport
-             ~upload_files:(accept_files ignore) ~begin_post
+             ~upload_files:(accept_files ignore) ~begin_post ?set_activity_status
              ~on_upload:(fun report -> reports := report :: !reports)
              ~send_plain:(fun ~content:_ -> fail "unexpected plain post")
              ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "unexpected completed post")
@@ -3429,8 +3494,14 @@ let test_local_media_delivery () =
        cancel_terminal `Retry Connector_laws.Possibly_visible;
        cancel_terminal ~attachment:None `Retry Connector_laws.Possibly_visible;
        cancel_terminal ~attachment:(Some named) `Wait Connector_laws.Possibly_visible;
+       let stop_posts = ref 0 and statuses = ref [] in
        cancel_terminal ~stream_transport:(transport ()) ~preview:done_text
+         ~on_terminal_post:(fun () -> incr stop_posts)
+         ~set_activity_status:(fun ~status -> statuses := status :: !statuses; Ok ())
          `Wait Connector_laws.Possibly_visible;
+       check int "cleanup respects the pending stopStream Retry-After" 1 !stop_posts;
+       check (list string) "the session can still leave processing"
+         ["processing"; "active"] (List.rev_map session_status_name !statuses);
        let after_delete result expected =
          let deleted = ref false in
          let delete () = deleted := true; result in
@@ -3441,6 +3512,26 @@ let test_local_media_delivery () =
        in
        after_delete (Ok ()) Connector_laws.Nothing_visible;
        after_delete (Error lost) Connector_laws.Possibly_visible;
+       let withheld = ref [] in
+       interrupt_reply (fun ~notify ~on_visible_reply ->
+         let events = E.create () in
+         List.iter (E.publish events)
+           [ started
+           ; E.Tool_approval_requested
+               { tool_call_id = "tc"; approval_id = "ap-upload"; tool_call_name = "keeper_shell"
+               ; args = "{}"; question = "Allow?"; because = "policy" }
+           ; made named; media_only; run_finished ];
+         E.close events;
+         S.adapter_loop ~keeper_name:feedback_keeper ~events ~base_path ~upload_files:no_upload
+           ~send_plain:(fun ~content:_ -> fail "unexpected text")
+           ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "unexpected post")
+           ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ -> Ok "1700000201.000003")
+           ~update_approval:(fun ~ts:_ ~content:_ ~blocks:_ -> notify (); Eio.Fiber.await_cancel ())
+           ~on_upload:(fun group -> withheld := group :: !withheld)
+           ~on_visible_reply ())
+         (Error Connector_laws.Nothing_visible);
+       check bool "a prepared file was not shared during approval cleanup" true
+         (!withheld = [Masc.Connector_upload.refused Slack ~required:true]);
        let missing_voice = E.Audio_block
            { token = Voice_bridge_core.fresh_audio_token (); mime = "audio/mpeg"
            ; message_text = "not stored"; duration_sec = None } in
@@ -3722,6 +3813,40 @@ let test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrup
       ();
     List.rev !updates
   in
+  let interrupt_updates tail expected =
+    let module E = Masc.Keeper_chat_events in
+    let stream = E.create () and posts = ref 0 and receipts = ref [] in
+    let ids = ["pending-a"; "pending-b"] in
+    let registered () = List.exists (fun id ->
+      Option.is_some (Slack_tool_approval.find_prompt ~now:1000. ~approval_id:("ap-" ^ id))) ids in
+    Fun.protect ~finally:(fun () ->
+      List.iter (fun id -> Slack_tool_approval.remove_prompt ~approval_id:("ap-" ^ id)) ids)
+    @@ fun () ->
+    List.iter (E.publish stream)
+      (E.Run_started { run_id = "run-answer"; thread_id = "t" } :: List.map make_req ids @ tail);
+    E.close stream;
+    Eio_main.run @@ fun _ ->
+    check_raises "terminal approval cleanup was interrupted" (Eio.Cancel.Cancelled Exit) (fun () ->
+      S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
+        ~approval_channel_id:"D123" ~now:(fun () -> 1000.)
+        ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ ->
+          incr posts;
+          Ok (Printf.sprintf "1700000201.%06d" !posts))
+        ~send_plain:(fun ~content:_ -> fail "unexpected plain post")
+        ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "unexpected block post")
+        ~update_approval:(fun ~ts:_ ~content:_ ~blocks:_ ->
+          check int "both controls were created" 2 !posts;
+          check bool "both prompts retired before the first update" false (registered ());
+          raise (Eio.Cancel.Cancelled Exit))
+        ~on_visible_reply:(fun ~answer r -> receipts := (answer, r) :: !receipts) ());
+    check bool "no stale control remains" false (registered ());
+    check bool "only terminal replies have receipts" true (!receipts = expected)
+  in
+  let not_sent = [None, Error Connector_laws.Nothing_visible] in
+  interrupt_updates [Masc.Keeper_chat_events.event_error "boom"] not_sent;
+  interrupt_updates [reply_details "Done."; run_finished] not_sent;
+  interrupt_updates [reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply "";
+                     run_finished] [];
   (* 1. Event_error clears open approval message. *)
   let err_updates =
     run_and_count_updates
@@ -4362,6 +4487,8 @@ let () =
             test_discarded_draft_is_not_a_receipt
         ; test_case "an unresolved close does not retract accepted content" `Quick
             test_unclosed_stream_keeps_the_visible_receipt
+        ; test_case "an interrupted stop preserves only acknowledged answer text or notice" `Quick
+            test_interrupted_stream_receipt
         ; test_case "a receipt distinguishes withdrawal from partial delivery" `Quick
             test_partial_reply_never_looks_unsent
         ; test_case "a restarted attempt fails its open cards" `Quick

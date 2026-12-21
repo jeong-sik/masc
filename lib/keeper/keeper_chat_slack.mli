@@ -215,8 +215,10 @@ val adapter_loop :
     carries the open cards on. When Slack refuses the stream and applies
     nothing, the missing answer goes out as a plain message. A stop refused
     for its content can be retried with only the cards. A rate-limited stop
-    pauses further stops independently of appends and deletions. A call
-    Slack may have partly applied is not sent again. A turn that leaves no
+    pauses further stops independently of appends and deletions. If the
+    turn is interrupted during that wait, cleanup skips the stop and
+    settles the session status separately. A call Slack may have partly
+    applied is not sent again. A turn that leaves no
     answer deletes every stream message it made. Without [thread_ts] or
     [recipient] there is no stream, and the answer is a plain message.
 
@@ -282,7 +284,12 @@ val adapter_loop :
     ({!Keeper_chat_reply_draft.answer_turn}); a failed or partial send, a
     status, a rich message alone and an error notice carry [None].
     A supplementary file failure leaves the received text and its [answer]
-    intact. If Slack refuses the text after a file was shared or may have
+    intact. After Slack acknowledges the entire text or notice, interrupting
+    a stop that adds only feedback, supplementary blocks or session cleanup
+    preserves that success. An acknowledged prefix alone still yields
+    [Error Possibly_visible] on interruption unless deleted. A preview from
+    a different terminal response cannot confirm any part of the answer.
+    If Slack refuses the text after a file was shared or may have
     been shared, the conversation receipt is [Error Possibly_visible] with
     [answer = None]. Replaying the turn could duplicate the file. A media-only
     answer requires every batch. An interruption during sharing publishes one

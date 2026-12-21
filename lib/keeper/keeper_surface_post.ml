@@ -62,6 +62,12 @@ let valid_slack_user_id value =
   && (value.[0] = 'U' || value.[0] = 'W')
   && String.for_all is_ascii_upper_or_digit value
 
+let valid_slack_subteam_id value =
+  let length = String.length value in
+  length >= 2
+  && value.[0] = 'S'
+  && String.for_all is_ascii_upper_or_digit value
+
 let valid_slack_channel_id value =
   let value = String.trim value in
   let length = String.length value in
@@ -103,12 +109,17 @@ let user_mentions_of_args ~surface args =
     else (
       match Keeper_continuation_channel.kind_of_channel_word surface with
       | Keeper_continuation_channel.Kind_slack ->
-        (match List.find_opt (fun value -> not (valid_slack_user_id value)) values with
+        (match
+           List.find_opt
+             (fun value ->
+                not (valid_slack_user_id value || valid_slack_subteam_id value))
+             values
+         with
          | None -> Ok values
          | Some value ->
            Error
              (Printf.sprintf
-                "Slack mention_user_ids must be stable U... or W... ids from the participant roster; invalid id %S"
+                "Slack mention_user_ids must be stable U.../W... user ids from the participant roster or S... user-group ids; invalid id %S"
                 value))
       | Keeper_continuation_channel.Kind_discord ->
         (match List.find_opt (fun value -> not (valid_discord_user_id value)) values with
@@ -375,9 +386,9 @@ let message_matches_target target (message : Keeper_chat_store.chat_message) =
     Some (Surface_ref.Discord { channel_id; _ }) ->
     String.equal target_channel channel_id
   | To_slack
-      { channel_id = target_channel; thread_ts = target_thread; blocks = _ },
-    Some (Surface_ref.Slack { channel_id; thread_ts; _ }) ->
-    String.equal target_channel channel_id && target_thread = thread_ts
+      { channel_id = target_channel; thread_ts = _; blocks = _ },
+    Some (Surface_ref.Slack { channel_id; thread_ts = _; _ }) ->
+    String.equal target_channel channel_id
   | To_native _, _ | To_dashboard, _ -> false
   | To_discord _,
     ( None
@@ -411,18 +422,108 @@ let roster ~target messages =
     Roster_set.empty
     messages
 
-let slack_mentionable ~channel_id ~thread_ts ~asker messages =
-  roster ~target:(To_slack { channel_id; thread_ts; blocks = None }) messages
+let add_valid_slack_user acc id =
+  let trimmed = String.trim id in
+  if valid_slack_user_id trimmed then Roster_set.add trimmed acc else acc
+
+let max_observed_channels = 256
+
+let observed_slack_channel_users_mu = Stdlib.Mutex.create ()
+
+let observed_slack_channel_users_tbl : (string * string, Roster_set.t) Hashtbl.t =
+  Hashtbl.create 16
+
+let observed_slack_channel_users_order : (string * string) Queue.t = Queue.create ()
+
+let rec evict_observed_channels () =
+  if Hashtbl.length observed_slack_channel_users_tbl > max_observed_channels then
+    match Queue.take_opt observed_slack_channel_users_order with
+    | None -> ()
+    | Some old_key ->
+      Hashtbl.remove observed_slack_channel_users_tbl old_key;
+      evict_observed_channels ()
+
+let record_observed_slack_channel_users ~keeper_name ~channel_id user_ids =
+  let keeper_name = String.trim keeper_name in
+  let channel_id = String.trim channel_id in
+  if keeper_name <> "" && channel_id <> "" then
+    let valid_ids = List.fold_left add_valid_slack_user Roster_set.empty user_ids in
+    if not (Roster_set.is_empty valid_ids) then
+      Stdlib.Mutex.protect observed_slack_channel_users_mu (fun () ->
+        let key = keeper_name, channel_id in
+        let existing =
+          match Hashtbl.find_opt observed_slack_channel_users_tbl key with
+          | Some set -> set
+          | None ->
+            Queue.add key observed_slack_channel_users_order;
+            Roster_set.empty
+        in
+        Hashtbl.replace
+          observed_slack_channel_users_tbl key
+          (Roster_set.union existing valid_ids);
+        evict_observed_channels ())
+
+let observed_slack_channel_users ~keeper_name ~channel_id =
+  let keeper_name = String.trim keeper_name in
+  let channel_id = String.trim channel_id in
+  if keeper_name = "" || channel_id = "" then []
+  else
+    Stdlib.Mutex.protect observed_slack_channel_users_mu (fun () ->
+      match Hashtbl.find_opt observed_slack_channel_users_tbl (keeper_name, channel_id) with
+      | Some set -> Roster_set.elements set
+      | None -> [])
+
+let slack_attention_user_ids ~channel_id events =
+  List.fold_left
+    (fun acc (Keeper_external_attention.Recorded item) ->
+       match item.conversation.surface with
+       | Surface_ref.Slack { channel_id = item_channel; _ }
+         when String.equal item_channel channel_id ->
+         let acc =
+           match item.actor.authority, item.actor.actor_id with
+           | Keeper_chat_store.External, Some id -> add_valid_slack_user acc id
+           | Keeper_chat_store.External, None
+           | (Keeper_chat_store.Owner
+             | Keeper_chat_store.Keeper
+             | Keeper_chat_store.Agent_session), (Some _ | None) ->
+             acc
+         in
+         List.fold_left add_valid_slack_user acc
+           (Slack_wire_text.user_ids item.content_preview)
+       | Surface_ref.Slack _
+       | Surface_ref.Dashboard _
+       | Surface_ref.Discord _
+       | Surface_ref.Webhook _
+       | Surface_ref.Agent
+       | Surface_ref.Broadcast
+       | Surface_ref.Gate _ ->
+         acc)
+    Roster_set.empty
+    events
+  |> Roster_set.elements
+
+let slack_mentionable ?(additional_user_ids = []) ~channel_id ~thread_ts ~asker messages =
+  let base =
+    roster ~target:(To_slack { channel_id; thread_ts; blocks = None }) messages
+  in
+  List.fold_left add_valid_slack_user base additional_user_ids
   |> Roster_set.add asker
   |> Roster_set.elements
 
-let validate_user_mentions_against_roster ~target ~messages mention_user_ids =
+let validate_user_mentions_against_roster
+    ?(additional_user_ids = []) ~target ~messages mention_user_ids =
   if mention_user_ids = [] then Ok ()
   else
-    let roster = roster ~target messages in
-    let missing =
-      List.filter (fun id -> not (Roster_set.mem id roster)) mention_user_ids
+    let base = roster ~target messages in
+    let is_allowed =
+      match target with
+      | To_slack _ ->
+        let expanded = List.fold_left add_valid_slack_user base additional_user_ids in
+        fun id -> valid_slack_subteam_id id || Roster_set.mem id expanded
+      | To_native _ | To_dashboard | To_discord _ ->
+        fun id -> Roster_set.mem id base
     in
+    let missing = List.filter (fun id -> not (is_allowed id)) mention_user_ids in
     match missing with
     | [] -> Ok ()
     | _ ->
@@ -716,3 +817,10 @@ let ok_json ~surface ?message_id () =
 
 let error_json message =
   Yojson.Safe.to_string (`Assoc [ ("error", `String message) ])
+
+module For_testing = struct
+  let clear_observed_slack_channel_users () =
+    Stdlib.Mutex.protect observed_slack_channel_users_mu (fun () ->
+      Hashtbl.clear observed_slack_channel_users_tbl;
+      Queue.clear observed_slack_channel_users_order)
+end

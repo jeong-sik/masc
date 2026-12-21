@@ -603,6 +603,32 @@ let load_events ~base_path ~keeper_name =
         (read_error_to_string error);
       []
 
+let load_recent_events ~base_path ~keeper_name =
+  let path = attention_path ~base_path ~keeper_name in
+  let open Fs_compat in
+  match read_private_jsonl_tail_locked_result
+          ~include_crossing_row:true path ~max_bytes:dedup_window_bytes with
+  | Private_file_succeeded Private_jsonl_tail.Tail_missing -> []
+  | Private_file_succeeded (Private_jsonl_tail.Tail_present { rows; _ }) ->
+    (match events_of_rows ~path rows with
+     | Ok events -> events
+     | Error error ->
+       Log.Keeper.warn
+         "keeper_external_attention: %s"
+         (read_error_to_string error);
+       [])
+  | Private_file_failed error ->
+    Log.Keeper.warn
+      "keeper_external_attention: %s"
+      (Private_jsonl_tail.error_to_string error);
+    []
+  | Private_file_succeeded_with_cleanup_failure { cleanup_failure; _ }
+  | Private_file_failed_with_cleanup_failure { cleanup_failure; _ } ->
+    Log.Keeper.warn
+      "keeper_external_attention: %s"
+      (private_jsonl_operation_failure_to_string cleanup_failure);
+    []
+
 let recorded_item_by_event_id events event_id =
   List.find_map
     (function

@@ -770,6 +770,43 @@ let test_channel_result_names_no_thread () =
       "see #dev"
       (to_string_j (member "text" (List.hd (to_list (member "data" json)))))
 
+let test_thread_result_exposes_user_names_mentions_and_subteams () =
+  let body =
+    {|{"ok":true,"has_more":false,"messages":[{"ts":"1700000000.000100","user":"U1","text":"hi <@U2> and <!subteam^S01EXR354RF|@fe> <!subteam^BAD>","reactions":[{"name":"eyes","count":1,"users":["U3"]}]},{"ts":"1700000001.000100","bot_id":"B1","user":"U9BOT","text":"bot note"}]}|}
+  in
+  match
+    ( Rest.parse_conversations_replies_response ~status:200 ~body
+    , Slack_ts.of_string "1700000000.000100" )
+  with
+  | Ok page, Ok thread_ts ->
+    let user_name ~user_id =
+      match user_id with
+      | "U1" -> Some "Crystal"
+      | "U2" -> Some "Arin"
+      | _ -> None
+    in
+    let json =
+      `Assoc
+        (TR.result_fields ~channel_id:"C123" ~thread_ts ~writer ~user_name
+           ~channel:(fun ~channel_id:_ -> None) page)
+    in
+    (match to_list (member "data" json) with
+     | [ first; second ] ->
+       check string "human user_name exposed" "Crystal" (to_string_j (member "user_name" first));
+       check string "unlabelled mention falls back to user_name"
+         "hi @Arin and @fe <!subteam^BAD>"
+         (to_string_j (member "text" first));
+       check (list string) "mentioned_user_ids"
+         [ "U2" ] (List.map to_string_j (to_list (member "mentioned_user_ids" first)));
+       check (list string) "subteam_ids keeps valid S... ids only"
+         [ "S01EXR354RF" ] (List.map to_string_j (to_list (member "subteam_ids" first)));
+       check bool "bot message omits user_name" true (member "user_name" second = `Null)
+     | _ -> fail "expected two messages");
+    check (list string) "observed_user_ids collects human authors, reactions, and mentions"
+      [ "U1"; "U3"; "U2" ] (TR.observed_user_ids page)
+  | Error error, _ -> failf "page: %a" Rest.pp_error error
+  | _, Error message -> failf "thread_ts: %s" message
+
 (* mode = "emojis" on Slack: what the Keeper gets of the workspace's list. *)
 let test_emoji_result_lists_names_and_aliases () =
   let emojis : Rest.custom_emoji list =
@@ -872,6 +909,8 @@ let () =
             test_thread_result_fills_writer_workspaces;
           test_case "a channel's page names no thread" `Quick
             test_channel_result_names_no_thread;
+          test_case "a thread's page exposes user_name, mentioned_user_ids, subteam_ids and observed_user_ids" `Quick
+            test_thread_result_exposes_user_names_mentions_and_subteams;
           test_case "a page's writers take in the people who reacted" `Quick
             test_page_writers_take_in_the_people_who_reacted;
           test_case "a lane's writers follow the rows it shows" `Quick

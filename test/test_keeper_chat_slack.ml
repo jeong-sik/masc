@@ -141,6 +141,28 @@ let test_content_blocks_keep_only_mentions_of_mentionable_people () =
     "<@U1> &lt;@U12> &lt;@U1|one> `<@U1>` &lt;!here> &lt;@U1"
     Yojson.Safe.Util.(block |> member "text" |> to_string)
 
+let test_content_blocks_keep_strict_subteam_mentions () =
+  let block =
+    S.content_blocks_of_text ~mentionable:[ "U1" ]
+      "<!subteam^S01EXR354RF> <!subteam^S01EXR354RF|@fe> <!subteam^bad> <!subteam^S1|a b> <!subteam^S1|a&b> <!subteam^S1|a|b> <!here> <!channel> <!everyone>"
+    |> List.hd
+  in
+  check string "only strict subteam tokens stay unescaped"
+    "<!subteam^S01EXR354RF> <!subteam^S01EXR354RF|@fe> &lt;!subteam^bad> &lt;!subteam^S1|a b> &lt;!subteam^S1|a&b> &lt;!subteam^S1|a|b> &lt;!here> &lt;!channel> &lt;!everyone>"
+    Yojson.Safe.Util.(block |> member "text" |> to_string);
+  let suppressed =
+    S.content_blocks_of_text ~allow_subteam:false ~mentionable:[]
+      "<!subteam^S01EXR354RF>"
+    |> List.hd
+  in
+  check string "allow_subteam=false escapes subteam tokens"
+    "&lt;!subteam^S01EXR354RF>"
+    Yojson.Safe.Util.(suppressed |> member "text" |> to_string);
+  check string "markdown_of_text defaults to escaping subteam tokens"
+    "&lt;!subteam^S01EXR354RF>"
+    (Masc.Keeper_chat_slack.markdown_of_text ~mentionable:[]
+       "<!subteam^S01EXR354RF>")
+
 let test_content_blocks_detects_markdown_image () =
   let blocks =
     S.content_blocks_of_text "Hello ![alt text](https://example.com/img.png) world"
@@ -247,18 +269,34 @@ let test_final_message_blocks_merges_text_and_event_blocks () =
 
 let test_message_blocks_render_visible_stable_mentions () =
   let blocks =
-    S.message_blocks_of_text ~mention_user_ids:[ "U060QL6SV1V" ]
-      "**PR report** raw <@U_UNTRUSTED>"
+    S.message_blocks_of_text ~mention_user_ids:[ "U060QL6SV1V"; "S01EXR354RF" ]
+      "**PR report** <@U060QL6SV1V> <!subteam^S01EXR354RF> raw <@U_UNTRUSTED> <!here>"
   in
   check int "mention plus markdown" 2 (List.length blocks);
   let mention = json_string (List.hd blocks) in
-  check bool "Slack wire mention remains visible" true
+  check bool "Slack user mention remains visible" true
     (contains mention "<@U060QL6SV1V>");
+  check bool "Slack subteam mention remains visible" true
+    (contains mention "<!subteam^S01EXR354RF>");
   let markdown = json_string (List.nth blocks 1) in
   check bool "report uses native markdown" true
     (contains markdown "**PR report**");
-  check bool "raw mention syntax is escaped" false
-    (contains markdown "<@U_UNTRUSTED>")
+  check bool "validated inline user mention stays intact" true
+    (contains markdown "<@U060QL6SV1V>");
+  check bool "inline subteam mention stays intact" true
+    (contains markdown "<!subteam^S01EXR354RF>");
+  check bool "raw untrusted mention syntax is escaped" false
+    (contains markdown "<@U_UNTRUSTED>");
+  check bool "broadcast mention is escaped" false
+    (contains markdown "<!here>");
+  let comment =
+    Masc.Keeper_chat_slack.file_comment_text
+      ~mention_user_ids:[ "U060QL6SV1V"; "S01EXR354RF" ]
+      "hi <@U060QL6SV1V> <!subteam^S01EXR354RF> <@U_UNTRUSTED> <!channel>"
+  in
+  check string "file comment keeps validated user and subteam mentions"
+    "<@U060QL6SV1V> <!subteam^S01EXR354RF>\nhi <@U060QL6SV1V> <!subteam^S01EXR354RF> &lt;@U_UNTRUSTED&gt; &lt;!channel&gt;"
+    comment
 
 let feedback_keeper = "slack-keeper"
 
@@ -269,14 +307,14 @@ let reply_details ?(turn_outcome = Masc.Keeper_turn_outcome.Visible_reply) reply
     { reply; turn_outcome; turn_ref = answer_turn; terminal_stream_scope = None }
 
 let run_adapter ?on_visible_reply ?stream_transport ?set_activity_status
-    ?session_closed ?now ?mentionable events ~send_plain ~send_blocks =
+    ?session_closed ?now ?mentionable ?extra_mentionable events ~send_plain ~send_blocks =
   Eio_main.run @@ fun _env ->
   let stream = Masc.Keeper_chat_events.create () in
   List.iter (Masc.Keeper_chat_events.publish stream) events;
   (* The turn closes its bus when it returns; the adapter reads to that close. *)
   Masc.Keeper_chat_events.close stream;
   let outcomes = ref [] in
-  S.adapter_loop ~keeper_name:feedback_keeper ?mentionable ~events:stream ~send_plain ~send_blocks
+  S.adapter_loop ~keeper_name:feedback_keeper ?mentionable ?extra_mentionable ~events:stream ~send_plain ~send_blocks
     ?stream_transport ?set_activity_status ?session_closed ?now
     ?on_visible_reply
     ~on_send_result:(fun result -> outcomes := result :: !outcomes)
@@ -829,12 +867,12 @@ let stream_calls_of_run
     ?(start = fun ~chunks:_ -> Ok ())
     ?(append = fun ~ts:_ -> Ok ())
     ?(stop = fun ~ts:_ ~chunks:_ ~blocks:_ -> Ok ())
-    ?(settles = Ok ()) ?session_closed ?now ?mentionable events =
+    ?(settles = Ok ()) ?session_closed ?now ?mentionable ?extra_mentionable events =
   let calls = ref [] in
   let note call = calls := call :: !calls in
   let started = ref 0 in
   let outcomes =
-    run_adapter ?session_closed ?now ?mentionable
+    run_adapter ?session_closed ?now ?mentionable ?extra_mentionable
       ~stream_transport:
         { S.start_stream =
             (fun ~chunks ->
@@ -962,7 +1000,21 @@ let test_a_streamed_answer_mentions_only_mentionable_people () =
   check (list string) "U1 is mentioned, U2 shows as text, and nothing is sent twice"
     [ "start: text Hi <@U1> and"; "stop s1 active: text  &lt;@U2>. +1 blocks" ]
     (stream_calls_of_run ~mentionable:[ "U1" ]
-       [ said 0 "Hi <@U1> and "; reply_details "Hi <@U1> and <@U2>."; run_finished ])
+       [ said 0 "Hi <@U1> and "; reply_details "Hi <@U1> and <@U2>."; run_finished ]);
+  let observed = ref [] in
+  check (list string) "subteam and mid-turn observed user mentions stay intact"
+    [ "start: plan Working on tools | card tool-0-1 Read in_progress"
+    ; "append s1: card tool-0-1 Read complete"
+    ; "stop s1 active: plan Completed | text Hi <@UREAD> and <!subteam^S01EXR354RF> not &lt;@U2> &lt;!here>. +1 blocks"
+    ]
+    (stream_calls_of_run ~mentionable:[ "U1" ]
+       ~append:(fun ~ts:_ -> observed := [ "UREAD" ]; Ok ())
+       ~extra_mentionable:(fun () -> !observed)
+       [ tool_started 0 "Read"
+       ; tool_result 0 "Read"
+       ; reply_details "Hi <@UREAD> and <!subteam^S01EXR354RF> not <@U2> <!here>."
+       ; run_finished
+       ])
 
 (* Slack takes 12,000 markdown characters in one stream; masc counts them
    in codepoints. *)
@@ -2818,6 +2870,8 @@ let () =
             test_content_blocks_use_native_markdown_for_plain_text
         ; test_case "keeps only mentions of mentionable people" `Quick
             test_content_blocks_keep_only_mentions_of_mentionable_people
+        ; test_case "keeps strict subteam mentions" `Quick
+            test_content_blocks_keep_strict_subteam_mentions
         ; test_case "detects markdown image" `Quick
             test_content_blocks_detects_markdown_image
         ; test_case "detects code fences" `Quick

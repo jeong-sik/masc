@@ -226,11 +226,68 @@ let escaped_angle = "&lt;"
 
 let mention_of_user_id = Printf.sprintf "<@%s>"
 
-(* [text] with [escape] applied to all of it but the people it may mention.
-   [mentionable] holds their Slack user ids. Only the bare [<@ID>] is kept: it
-   has no whitespace, so a live flush never carries half of one. *)
-let escape_keeping_mentions ~mentionable ~escape text =
-  let mentions = List.map mention_of_user_id mentionable in
+let mention_of_slack_id id =
+  if Keeper_surface_post.valid_slack_subteam_id id
+  then Printf.sprintf "<!subteam^%s>" id
+  else mention_of_user_id id
+
+(* Matches a strict Slack user-group wire token [<!subteam^S...>] or
+   [<!subteam^S...|label>] at [pos]. Labels must be non-empty and free of
+   whitespace, controls, [&], [<], and [>] so live word-boundary streaming
+   never splits a mention across chunks and entities cannot smuggle markup. *)
+let subteam_mention_len_at text pos =
+  let prefix = "<!subteam^" in
+  let prefix_len = String.length prefix in
+  let len = String.length text in
+  if pos + prefix_len >= len
+     || not (String.equal (String.sub text pos prefix_len) prefix)
+  then None
+  else
+    let is_id_char = function 'A' .. 'Z' | '0' .. '9' -> true | _ -> false in
+    let is_label_char c =
+      let code = Char.code c in
+      code > 0x20 && code <> 0x7f && c <> '&' && c <> '<' && c <> '>' && c <> '|'
+    in
+    let rec scan_id i =
+      if i >= len then None
+      else if is_id_char text.[i] then scan_id (i + 1)
+      else Some i
+    in
+    let id_start = pos + prefix_len in
+    match scan_id id_start with
+    | None -> None
+    | Some id_end ->
+      let id_len = id_end - id_start in
+      if id_len < 2 || text.[id_start] <> 'S' then None
+      else
+        match text.[id_end] with
+        | '>' -> Some (id_end + 1 - pos)
+        | '|' ->
+          let rec scan_label i =
+            if i >= len then None
+            else if text.[i] = '>' then
+              if i > id_end + 1 then Some (i + 1 - pos) else None
+            else if is_label_char text.[i] then scan_label (i + 1)
+            else None
+          in
+          scan_label (id_end + 1)
+        | _ -> None
+
+(* [text] with [escape] applied to all of it but the people (and, when
+   [allow_subteam] is true, Slack user-group tokens [<!subteam^S...>]) it may
+   mention. [mentionable] holds allowed Slack user ids; non-user ids such as
+   [S...] are excluded from [<@ID>] matching. Only bare [<@ID>] and strict
+   whitespace-free [<!subteam^S...>] tokens are kept, so a live flush never
+   carries half of one. *)
+let escape_keeping_mentions ?(allow_subteam = false) ~mentionable ~escape text =
+  let mentions =
+    List.filter_map
+      (fun id ->
+         if Keeper_surface_post.valid_slack_user_id id
+         then Some (mention_of_user_id id)
+         else None)
+      mentionable
+  in
   let length = String.length text in
   let buffer = Buffer.create length in
   let mention_at pos mention =
@@ -243,27 +300,37 @@ let escape_keeping_mentions ~mentionable ~escape text =
   let rec copy first pos =
     if pos >= length then add_escaped first length
     else
-      match
-        if text.[pos] = '<' then List.find_opt (mention_at pos) mentions else None
-      with
+      let kept_len =
+        if text.[pos] = '<' then
+          match List.find_opt (mention_at pos) mentions with
+          | Some mention -> Some (String.length mention)
+          | None ->
+            if allow_subteam then subteam_mention_len_at text pos else None
+        else None
+      in
+      match kept_len with
       | None -> copy first (pos + 1)
-      | Some mention ->
+      | Some width ->
         add_escaped first pos;
-        Buffer.add_string buffer mention;
-        let next = pos + String.length mention in
+        Buffer.add_string buffer (String.sub text pos width);
+        let next = pos + width in
         copy next next
   in
   copy 0 0;
   Buffer.contents buffer
 
-let markdown_of_text ~mentionable text =
-  redact text |> escape_keeping_mentions ~mentionable ~escape:Slack_wire_text.without_mentions
+let markdown_of_text ?(allow_subteam = false) ~mentionable text =
+  redact text
+  |> escape_keeping_mentions ~allow_subteam ~mentionable
+       ~escape:Slack_wire_text.without_mentions
 
-let markdown_wire ~mentionable text =
-  truncate_to_limit (markdown_of_text ~mentionable text) Slack_limits.markdown_text_chars
+let markdown_wire ?(allow_subteam = false) ~mentionable text =
+  truncate_to_limit
+    (markdown_of_text ~allow_subteam ~mentionable text)
+    Slack_limits.markdown_text_chars
 
-let markdown_block_json ~mentionable text =
-  let text = markdown_wire ~mentionable text in
+let markdown_block_json ?(allow_subteam = false) ~mentionable text =
+  let text = markdown_wire ~allow_subteam ~mentionable text in
   `Assoc [ "type", `String "markdown"; "text", `String text ]
 
 (* An answer that is only charts has no text to stream. *)
@@ -273,7 +340,7 @@ let text_chunks wire =
 let mention_block_json user_ids =
   let text =
     user_ids
-    |> List.map mention_of_user_id
+    |> List.map mention_of_slack_id
     |> String.concat " "
   in
   `Assoc
@@ -342,14 +409,15 @@ let media_blocks_of_text text =
 
 (* The answer's text, then its pictures, then the charts Slack draws
    (RFC a-keeper-uses-slack-to-the-full §3.6 R2). *)
-let content_blocks_of_text ~mentionable text =
+let content_blocks_of_text ?(allow_subteam = true) ~mentionable text =
   if String.trim text = "" then []
   else
     let { Keeper_chat_slack_chart.text = drawn; charts } =
       Keeper_chat_slack_chart.split ~open_fence:Keep text
     in
     let text_blocks =
-      if String.trim drawn = "" then [] else [ markdown_block_json ~mentionable drawn ]
+      if String.trim drawn = "" then []
+      else [ markdown_block_json ~allow_subteam ~mentionable drawn ]
     in
     text_blocks @ media_blocks_of_text text @ charts
 
@@ -359,17 +427,18 @@ let message_blocks_of_text ~mention_user_ids text =
     | [] -> []
     | user_ids -> [ mention_block_json user_ids ]
   in
-  mention_blocks @ content_blocks_of_text ~mentionable:[] text
+  mention_blocks @ content_blocks_of_text ~mentionable:mention_user_ids text
 
 let file_comment_text ~mention_user_ids content =
   let text =
     redact content
-    |> escape_keeping_mentions ~mentionable:[] ~escape:escape_mrkdwn_text
+    |> escape_keeping_mentions ~allow_subteam:true ~mentionable:mention_user_ids
+         ~escape:escape_mrkdwn_text
   in
   match mention_user_ids with
   | [] -> text
   | user_ids ->
-    (user_ids |> List.map mention_of_user_id |> String.concat " ") ^ "\n" ^ text
+    (user_ids |> List.map mention_of_slack_id |> String.concat " ") ^ "\n" ^ text
 
 let final_message_blocks ~mentionable ~content ~event_blocks =
   content_blocks_of_text ~mentionable content @ event_blocks
@@ -505,13 +574,20 @@ let clear_session_closed ~keeper_name ~channel_id ~thread_ts =
     closed_sessions :=
       Closed_session_map.remove (keeper_name, channel_id, thread_ts) !closed_sessions)
 
+let merge_mentionable base extra =
+  match extra with
+  | [] -> base
+  | _ :: _ -> List.sort_uniq String.compare (base @ extra)
+
 let send_message_with_blocks ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
-    ?thread_ts ?(mention_user_ids = []) ?(mentionable = []) ~token ~channel ~content
-    ~blocks () =
+    ?thread_ts ?(allow_subteam = false) ?(mention_user_ids = []) ?(mentionable = [])
+    ~token ~channel ~content ~blocks () =
+  let effective_mentionable = merge_mentionable mentionable mention_user_ids in
   let fallback_content =
     redact content
-    |> escape_keeping_mentions ~mentionable ~escape:escape_mrkdwn_text
+    |> escape_keeping_mentions ~allow_subteam ~mentionable:effective_mentionable
+         ~escape:escape_mrkdwn_text
     |> fun s -> truncate_to_limit s slack_message_limit
   in
   let content =
@@ -519,7 +595,7 @@ let send_message_with_blocks ?clock
     | [] -> fallback_content
     | user_ids ->
       let mentions =
-        user_ids |> List.map mention_of_user_id |> String.concat " "
+        user_ids |> List.map mention_of_slack_id |> String.concat " "
       in
       truncate_to_limit (mentions ^ "\n" ^ fallback_content) slack_message_limit
   in
@@ -704,7 +780,8 @@ type head_delivery =
 
 (* A notice masc wrote mentions nobody. *)
 let notice_chunk text =
-  Slack_chat_stream.Markdown_text (markdown_wire ~mentionable:[] text)
+  Slack_chat_stream.Markdown_text
+    (markdown_wire ~allow_subteam:false ~mentionable:[] text)
 
 (* The most [markdown_of_text] makes of the byte at [pos]: [<] before [@] or
    [!] becomes [&lt;], unless it opens a mention that is kept as written. *)
@@ -1223,6 +1300,7 @@ let approval_settlement_label = function
 let adapter_loop_with_transport
     ~keeper_name
     ~mentionable
+    ?(extra_mentionable = fun () -> [])
     ~(events : Keeper_chat_events.t)
     ?stream_transport
     ~(send_plain : content:string -> (unit, error) result)
@@ -1248,6 +1326,11 @@ let adapter_loop_with_transport
     | None -> Unavailable
   in
   let stream = ref initial_stream in
+  let stream_mentionable = ref mentionable in
+  let refresh_mentionable_if_idle () =
+    if not (stream_has_markdown !stream) then
+      stream_mentionable := merge_mentionable mentionable (extra_mentionable ())
+  in
   (* The stream messages this run ended before the one it writes to now: past
      50 cards, or when Slack ended one. Newest first. *)
   let earlier_streams = ref [] in
@@ -1793,17 +1876,19 @@ let adapter_loop_with_transport
       let flushable = flushable_prefix preview in
       if String.equal flushable "" then ()
       else
+        let () = refresh_mentionable_if_idle () in
         (* A chart fence streams only once it is whole, and then as a chart
            at the end, not as code. *)
         let candidate_wire =
-          markdown_of_text ~mentionable
+          markdown_of_text ~allow_subteam:true ~mentionable:!stream_mentionable
             (without_trailing_space
                (Keeper_chat_slack_chart.split ~open_fence:Hold flushable).text)
         in
         (* The limit as [reply_pieces] counts it, every mention escaped: text
            past the answer's first piece would not be its prefix. *)
         if String.equal candidate_wire ""
-           || utf8_codepoint_count (markdown_of_text ~mentionable:[] flushable)
+           || utf8_codepoint_count
+                (markdown_of_text ~allow_subteam:false ~mentionable:[] flushable)
               > Slack_limits.markdown_text_chars
         then ()
         else
@@ -2070,7 +2155,7 @@ let adapter_loop_with_transport
          Refused
        | Maybe_applied error -> Failed error)
   in
-  let post_piece result piece =
+  let post_piece ~mentionable result piece =
     match result with
     | Error _ -> result
     | Ok () ->
@@ -2128,8 +2213,12 @@ let adapter_loop_with_transport
     match reply_pieces reply with
     | [] -> deliver_blocks ~blocks:event_blocks
     | head :: rest ->
+      refresh_mentionable_if_idle ();
+      let turn_mentionable = !stream_mentionable in
       let drawn = Keeper_chat_slack_chart.split ~open_fence:Keep head in
-      let target_wire = markdown_wire ~mentionable drawn.text in
+      let target_wire =
+        markdown_wire ~allow_subteam:true ~mentionable:turn_mentionable drawn.text
+      in
       let blocks = media_blocks_of_text head @ drawn.charts @ event_blocks in
       let head_feedback =
         match rest with
@@ -2266,8 +2355,11 @@ let adapter_loop_with_transport
            | Ok () ->
              send_blocks
                ~content:(Keeper_chat_slack_chart.fallback_text last)
-               ~blocks:(content_blocks_of_text ~mentionable last @ kept_feedback))
-        | piece :: more -> post_rest (post_piece result piece) more
+               ~blocks:
+                 (content_blocks_of_text ~mentionable:turn_mentionable last
+                  @ kept_feedback))
+        | piece :: more ->
+          post_rest (post_piece ~mentionable:turn_mentionable result piece) more
       in
       (match head_delivery with
        | Head_sent result -> post_rest result rest
@@ -2280,7 +2372,8 @@ let adapter_loop_with_transport
          post_rest
            (send_blocks ~content:(Keeper_chat_slack_chart.fallback_text head)
               ~blocks:
-                (final_message_blocks ~mentionable ~content:head
+                (final_message_blocks ~mentionable:turn_mentionable
+                   ~content:head
                    ~event_blocks:(event_blocks @ head_feedback)))
            rest)
   in
@@ -2816,7 +2909,11 @@ let make_initial_title_status_sender ?initial_session_title ~send () =
 
 let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
     ?initial_session_title ?(interactive_tool_approval = false) ~keeper_name
-    ~mentionable ~events ?base_path ?base_url ?on_visible_reply ?on_send_result () =
+    ~mentionable ?(extra_mentionable = fun () -> []) ~events ?base_path
+    ?base_url ?on_visible_reply ?on_send_result () =
+  let current_mentionable () =
+    merge_mentionable mentionable (extra_mentionable ())
+  in
   let session_closed, clear_closed =
     match thread_ts with
     | Some thread_ts ->
@@ -2893,12 +2990,14 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
       ~send_plain:(fun ~content ->
         send_message ~clock ?thread_ts ~token ~channel ~content ())
       ~send_blocks:(fun ~content ~blocks ->
-        send_message_with_blocks ~clock ?thread_ts ~mentionable ~token ~channel ~content
+        send_message_with_blocks ~clock ?thread_ts ~allow_subteam:true
+          ~mentionable:(current_mentionable ()) ~token ~channel ~content
           ~blocks ())
       ?post_approval
       ?update_approval
       ?approval_context
-      ~keeper_name ~mentionable ~events ?set_activity_status ~session_closed
+      ~keeper_name ~mentionable ~extra_mentionable ~events ?set_activity_status
+      ~session_closed
       ?base_path ?upload_file ?base_url ?on_visible_reply ?on_send_result ())
 
 module For_testing = struct
@@ -2926,8 +3025,8 @@ module For_testing = struct
   let link_block_json = link_block_json
   let image_block_json = image_block_json
   let audio_block_json = audio_block_json
-  let content_blocks_of_text ?(mentionable = []) text =
-    content_blocks_of_text ~mentionable text
+  let content_blocks_of_text ?(allow_subteam = true) ?(mentionable = []) text =
+    content_blocks_of_text ~allow_subteam ~mentionable text
   let message_blocks_of_text = message_blocks_of_text
   let final_message_blocks = final_message_blocks ~mentionable:[]
   let build_session_status_body = build_session_status_body
@@ -2937,7 +3036,8 @@ module For_testing = struct
   let is_session_closed = is_session_closed
   let clear_session_closed = clear_session_closed
 
-  let adapter_loop ~keeper_name ?(mentionable = []) ~events ?stream_transport ~send_plain
+  let adapter_loop ~keeper_name ?(mentionable = []) ?extra_mentionable ~events
+      ?stream_transport ~send_plain
       ~send_blocks ?post_approval ?update_approval ?approval_channel_id
       ?set_activity_status ?session_closed ?now ?base_path ?upload_file
       ?base_url ?on_visible_reply ?on_send_result () =
@@ -2946,7 +3046,8 @@ module For_testing = struct
         (fun channel_id -> { channel_id; thread_ts = None })
         approval_channel_id
     in
-    adapter_loop_with_transport ~keeper_name ~mentionable ~events ?stream_transport
+    adapter_loop_with_transport ~keeper_name ~mentionable ?extra_mentionable
+      ~events ?stream_transport
       ~send_plain ~send_blocks ?post_approval ?update_approval
       ?approval_context ?set_activity_status ?session_closed ?now ?base_path
       ?upload_file ?base_url ?on_visible_reply ?on_send_result ()

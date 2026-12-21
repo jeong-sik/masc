@@ -64,8 +64,10 @@ type = "array"
 items = { type = "string" }
 max_items = 100
 description = """
-Stable ids from keeper_surface_read participants to visibly mention. Slack \
-requires U.../W... ids; Discord requires decimal user snowflakes. Never \
+Stable ids from keeper_surface_read participants or ambient context to visibly mention. \
+Slack accepts U.../W... channel participant user ids and S... Slack user-group ids \
+(formatted as <!subteam^S...> in a mrkdwn mention block and notification fallback text); \
+Discord requires decimal user snowflakes. Never \
 guess an id from a display name; plain @name text is not an API mention."""
 
 [[params]]

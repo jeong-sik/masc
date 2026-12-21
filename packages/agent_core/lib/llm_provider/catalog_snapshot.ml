@@ -181,9 +181,18 @@ let embedded = Lazy.Mutexed.from_fun (fun () ->
      | Error detail ->
        raise (Invalid_default_catalog (Invalid_provider_declarations detail))))
 
-let published : t option Atomic.t = Atomic.make None
-let publish snapshot = Atomic.set published (Some snapshot)
-let reset () = Atomic.set published None
-let current () = match Atomic.get published with
+(* Publication and selection have different lifetimes. A writer can restore
+   the exact same immutable catalog after another selection has been visible.
+   Keep a fresh identity in the same atomic cell as the selection so a
+   multi-step reader can detect that intervening write. *)
+type publication = { selection : t option; identity : unit ref }
+let publication selection = { selection; identity = ref () }
+let published = Atomic.make (publication None)
+let publish snapshot = Atomic.set published (publication (Some snapshot))
+let reset () = Atomic.set published (publication None)
+let observe () = Atomic.get published
+let is_current observed = observed.identity == (observe ()).identity
+let selection observed = match observed.selection with
   | Some snapshot -> snapshot
   | None -> Lazy.Mutexed.force embedded
+let current () = selection (observe ())

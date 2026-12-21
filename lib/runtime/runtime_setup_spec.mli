@@ -36,7 +36,9 @@ val choice_of_provider : Runtime_schema.provider -> choice option
     [None] for providers that have no web/CLI setup spec (e.g. [messages-cli]). *)
 type error = Invalid_spec of string
 val error_message : error -> string
-val of_json : ?home_dir:string -> Yojson.Safe.t -> (t, error) result
+val of_json :
+  ?home_dir:string -> ?declarations:Llm_provider.Catalog_snapshot.t ->
+  Yojson.Safe.t -> (t, error) result
 (** [home_dir] resolves an explicit current-user [~/] Antigravity reference;
     ordinary HTTP File references must already be absolute. Claude Code,
     Codex and Muse accept an absolute [account_home]. Muse requires this
@@ -48,6 +50,8 @@ val of_json : ?home_dir:string -> Yojson.Safe.t -> (t, error) result
     names a validated endpoint-relative surface; omission uses the protocol default.
     Private installer [existing_provider_id] is only a selection hint until
     [resolve_provider] checks that exact configured provider against the spec.
+    Named HTTP selections retain the supplied declarations (the current
+    publication when omitted) for alias, provider and model resolution.
     Named HTTP catalog selections carry [provider_id], [provider_display_name],
     [model_key] and [provider_declared], with optional [reasoning_effort] and
     [wizard_default]. Their provider/model identity is retained by native

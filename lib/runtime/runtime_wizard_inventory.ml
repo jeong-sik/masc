@@ -1,7 +1,7 @@
 module Index = Runtime_declaration_index
 module Catalog_binding = Agent_core.Provider_runtime_binding
 
-let http_fields provider = match Runtime_adapter.http_protocol_metadata provider with
+let http_fields declarations provider = match Runtime_adapter.http_protocol_metadata ~declarations provider with
   | Error _ -> []
   | Ok (kind, path) -> ["provider_kind", `String (Llm_provider.Provider_config.string_of_provider_kind kind);
                         "request_path", `String path]
@@ -179,9 +179,8 @@ let account_fields ~include_credential_references account_home =
      | Some home when include_credential_references -> ["account_home", `String home]
      | Some _ | None -> [])
 
-let integrations ~include_credential_references (config : Runtime_schema.config) =
+let integrations_from declarations ~include_credential_references (config : Runtime_schema.config) =
   let bindings = bindings_by_provider config in
-  let declarations = Llm_provider.Catalog_snapshot.current () in
   let catalog = Catalog_binding.all_from_declarations declarations in
   let configured =
     List.map (fun (provider : Runtime_schema.provider) ->
@@ -207,7 +206,7 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
         ~api_key_writable:(Runtime_setup_credentials.accepts_api_key provider)
         ~http_catalog_models_available
         ~declared:provider
-        ?choice ?command (fields @ credential @ account_fields ~include_credential_references provider.account_home @ http_fields provider)) config.providers
+        ?choice ?command (fields @ credential @ account_fields ~include_credential_references provider.account_home @ http_fields declarations provider)) config.providers
   in
   let occupied = Hashtbl.create (List.length configured + List.length catalog) in
   let reserve (row : integration) = Hashtbl.replace occupied row.id row in
@@ -283,8 +282,8 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
   configured @ prototypes @ clients
 ;;
 
-let integrations_json ~include_credential_references (config : Runtime_schema.config) =
-  `List (List.map integration_to_json (integrations ~include_credential_references config))
+let integrations ~include_credential_references config =
+  integrations_from (Llm_provider.Catalog_snapshot.current ()) ~include_credential_references config
 ;;
 
 (* Reuse the runtime's selected credential location, never a display name or
@@ -361,6 +360,7 @@ let account_groups_json (config : Runtime_schema.config) =
 ;;
 
 let to_json ?(include_credential_references=false) (config : Runtime_schema.config) =
+  let declarations = Llm_provider.Catalog_snapshot.current () in
   let runtimes =
     Runtime_setup_bindings.filter_map config
       (fun binding provider model ~context:declared_context ~choice ->
@@ -401,7 +401,7 @@ let to_json ?(include_credential_references=false) (config : Runtime_schema.conf
                @ wire
                @ transport
                @ account_fields ~include_credential_references provider.account_home
-               @ http_fields provider
+               @ http_fields declarations provider
                @ credential)))
   in
   `Assoc
@@ -420,7 +420,8 @@ let to_json ?(include_credential_references=false) (config : Runtime_schema.conf
                | None -> [primary] | Some lane -> lane.candidate_ids)))
     ; "model_release_catalog", Model_release_evidence.default_catalog_json ()
     ; "runtimes", `List runtimes
-    ; "integrations", integrations_json ~include_credential_references config
+    ; "integrations", `List (List.map integration_to_json
+        (integrations_from declarations ~include_credential_references config))
     ; "account_groups", account_groups_json config
     ]
 ;;

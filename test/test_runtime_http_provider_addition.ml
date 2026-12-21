@@ -279,9 +279,12 @@ supports_native_streaming = true
     let _, active = openai_catalog () in
     Alcotest.(check (list string)) "rows come from the active surface"
       [ "changed-model" ] (List.map (fun (row : A.model) -> row.id) (A.models active));
-    match A.validate_selection ~catalog:active [ "changed-model" ] with
-    | Ok () -> ()
-    | Error error -> Alcotest.fail (A.error_message error))
+    (match A.validate_selection ~catalog:active [ "changed-model" ] with
+     | Ok () -> ()
+     | Error error -> Alcotest.fail (A.error_message error));
+    Snapshot.publish original;
+    changed "restoring an earlier catalog cannot revive an old operation"
+      (A.append addition existing))
 ;;
 
 let () =

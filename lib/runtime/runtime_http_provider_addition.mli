@@ -56,6 +56,8 @@ val declared_model_api_names : Runtime_schema.config -> provider_id:string -> st
 type t
 
 val provider_id : t -> string
+val check_catalog : t -> (unit, error) result
+(** Classify a concurrent publication when a guarded edit was refused. *)
 
 val validate_selection : catalog:catalog -> string list -> (unit, error) result
 (** Check the selected IDs before storing credentials. A new publication

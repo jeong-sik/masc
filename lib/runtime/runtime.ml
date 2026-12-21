@@ -3386,10 +3386,18 @@ let notify_config_commit_observers ~runtime_config_path =
 ;;
 
 let commit_config_text_locked_attempt
+    ?catalog
     ?(replace_file = Fs_compat.save_file_atomic_strict_staged)
     ~runtime_config_path:path
     content
   =
+  let check_catalog () =
+    match catalog with
+    | Some captured when not (Llm_provider.Catalog_snapshot.is_current captured) ->
+      Error (Config_commit_refused "The model catalog changed during the edit. Read it again.")
+    | None | Some _ -> Ok ()
+  in
+  let* () = check_catalog () in
   let observation = config_observation ~path content in
   let* (loaded : materialized_config), exact_output_lanes, startup_degradation =
     validate_save_text ~config_path:path content
@@ -3420,6 +3428,10 @@ let commit_config_text_locked_attempt
       ~lanes:exact_output_lanes
     |> Result.map_error (fun detail -> Config_commit_refused detail)
   in
+  (* Validation can yield for credential or file I/O. Treat the last
+     freshness check before committing the prepared values as the decision
+     point. A later publication belongs to the next edit. *)
+  let* () = check_catalog () in
   match plan with
   | Commit_without_registry ->
     let exact_output_registry = Exact_output_registry_unpublished in
@@ -3488,16 +3500,20 @@ let commit_config_text_locked_attempt
 
 (* A failed commit can still have replaced the file (an atomic rename that
    lands before a later stage fails), so every attempt is reported. *)
-let commit_config_text_locked ?replace_file ~runtime_config_path content =
+let commit_checked_text_locked ?catalog ?replace_file ~runtime_config_path content =
   Fun.protect
     ~finally:(fun () ->
       forget_config_observation_cache runtime_config_path;
       notify_config_commit_observers ~runtime_config_path)
-    (fun () -> commit_config_text_locked_attempt ?replace_file ~runtime_config_path content)
+    (fun () -> commit_config_text_locked_attempt ?catalog ?replace_file ~runtime_config_path content)
 ;;
 
-let commit_runtime_config_text ?replace_file ~path content =
-  commit_config_text_locked ?replace_file ~runtime_config_path:path content
+let commit_config_text_locked ?replace_file ~runtime_config_path content =
+  commit_checked_text_locked ?replace_file ~runtime_config_path content
+;;
+
+let commit_runtime_config_text ?catalog ?replace_file ~path content =
+  commit_checked_text_locked ?catalog ?replace_file ~runtime_config_path:path content
   |> Result.map_error (function
       | Config_commit_refused detail -> detail
       | Config_commit_write_failed failure -> Fs_compat.atomic_replace_failure_to_string failure)
@@ -3572,7 +3588,8 @@ let edit_config_text ?runtime_config_path edit =
   let* locked =
     with_runtime_config_write_lock path (fun () ->
       let* content = load_file_result path in
-      commit_runtime_config_text ~path (edit content))
+      let catalog = Llm_provider.Catalog_snapshot.observe () in
+      commit_runtime_config_text ~catalog ~path (edit content))
   in
   let* receipt = locked.value in
   Ok (attach_lock_warnings locked.warnings receipt)
@@ -3590,11 +3607,12 @@ let edit_config_text_if_changed ?runtime_config_path edit =
   let* locked =
     with_runtime_config_write_lock path (fun () ->
       let* content = load_file_result path in
+      let catalog = Llm_provider.Catalog_snapshot.observe () in
       let* edited = edit content in
       if String.equal edited content
       then Ok (`Unchanged (config_observation ~path content))
       else
-        Result.map (fun receipt -> `Committed receipt) (commit_runtime_config_text ~path edited))
+        Result.map (fun receipt -> `Committed receipt) (commit_runtime_config_text ~catalog ~path edited))
   in
   let* outcome = locked.value in
   match outcome with
@@ -4068,13 +4086,13 @@ let set_keeper_assignment_if_revision ?runtime_config_path ~keeper_name ~runtime
 module Assignment_for_testing = struct
   let commit_with_replace_file ~replace_file transaction ~runtime_id =
     commit_keeper_assignment_using
-      ~commit_text:(commit_runtime_config_text ~replace_file)
+      ~commit_text:(fun ~path text -> commit_runtime_config_text ~replace_file ~path text)
       transaction ~runtime_id
   ;;
 
   let restore_with_replace_file ~replace_file transaction =
     restore_keeper_assignment_transaction_using
-      ~commit_text:(commit_runtime_config_text ~replace_file)
+      ~commit_text:(fun ~path text -> commit_runtime_config_text ~replace_file ~path text)
       transaction
   ;;
 

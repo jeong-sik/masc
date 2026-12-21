@@ -183,9 +183,14 @@ let commit ~state ~actor ~addition ~on_committed request reqd =
     let message = Addition.error_message error in
     audit_failure message;
     Server_setup_account_addition.refuse ~status:(addition_status error) ~request reqd message
-  | Error message ->
+  | Error detail ->
+    let status, message =
+      match Addition.check_catalog addition with
+      | Ok () -> `Bad_request, detail
+      | Error error -> addition_status error, Addition.error_message error
+    in
     audit_failure message;
-    Server_setup_account_addition.refuse ~status:`Bad_request ~request reqd message
+    Server_setup_account_addition.refuse ~status ~request reqd message
   | Ok receipt ->
     let observation = receipt.Runtime.observation in
     Eio.Cancel.protect (fun () ->

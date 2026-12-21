@@ -604,7 +604,32 @@ let test_named_duplicate_runtime_requires_identical_selection () = fixture (fun 
     Alcotest.(check bool) "the unverified save does not invoke a model" false
       (Sys.file_exists (Filename.concat base "verified.jsonl"))))
 
+let test_edit_across_catalog_publications () =
+  fixture (fun _base runtime _binary _spec original ->
+    let module Snapshot = Llm_provider.Catalog_snapshot in
+    let selected = Snapshot.current () in
+    let replacement = Snapshot.of_catalogs ~models:None ~providers:None |> Result.get_ok in
+    let edit text =
+      Snapshot.publish replacement;
+      Snapshot.publish selected;
+      "# stale catalog selection\n" ^ text
+    in
+    let outcome =
+      Fun.protect ~finally:(fun () -> Snapshot.publish selected) (fun () ->
+        Runtime.edit_config_text ~runtime_config_path:runtime edit)
+    in
+    Alcotest.(check bool) "a catalog change during an edit refuses the commit"
+      true (Result.is_error outcome);
+    Alcotest.(check string) "the previous workspace is intact" original (text runtime);
+    let accepted =
+      Runtime.edit_config_text ~runtime_config_path:runtime (fun text -> "# current selection\n" ^ text)
+    in
+    Alcotest.(check bool) "a fresh edit can commit the same configuration"
+      true (Result.is_ok accepted))
+;;
+
 let () = Alcotest.run "runtime setup batch" ["workspace",[
+  Alcotest.test_case "catalog publication during edit keeps the previous text" `Quick test_edit_across_catalog_publications;
   Alcotest.test_case "repeated named runtime IDs require identical selections" `Quick test_named_duplicate_runtime_requires_identical_selection;
   Alcotest.test_case "named provider cannot collapse different credential selections" `Quick test_named_provider_conflicting_accounts_are_refused;
   Alcotest.test_case "extending a provider preserves its wizard choice" `Quick test_existing_provider_wizard_default_survives_expansion;

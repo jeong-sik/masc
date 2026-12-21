@@ -67,35 +67,29 @@ module FileSystem = struct
            "[DEBUG] backend mutex %s observer failed for op=%s: %s"
            kind op (Printexc.to_string exn))
 
-  (** Wrap a write critical section with acquire/held observers.
-
-      Acquire latency is measured as [now - call_start]; held latency
-      as [now - mutex_acquired].  Observers run after the lock is
-      released, so they cannot extend the critical section even if
-      the underlying Otel_metric_store implementation contends on its own
-      mutex. *)
+  (* Sample elapsed time on a monotonic clock. Cancellation before entry
+     gives a wait observation and no hold observation. Neither observer runs
+     under the stripe mutex. *)
   let with_observed_mutex ~op ~key t f =
     let mutex = stripe_for_key t key in
-    let started = Time_compat.now () in
-    let acquired = ref false in
-    let acquire_seconds = ref 0.0 in
-    let held_seconds = ref 0.0 in
+    let waiting = Monotonic_deadline.start () in
+    let acquired = ref None in
     Fun.protect
       ~finally:(fun () ->
-        if not !acquired then acquire_seconds := Time_compat.now () -. started;
-        notify_mutex_observer ~kind:"acquire" !mutex_acquire_observer
-          ~op ~seconds:!acquire_seconds;
-        notify_mutex_observer ~kind:"held" !mutex_held_observer
-          ~op ~seconds:!held_seconds)
+        let wait, hold =
+          match !acquired with
+          | None -> Monotonic_deadline.elapsed_seconds waiting, None
+          | Some (wait, held) -> wait, Some held
+        in
+        notify_mutex_observer ~kind:"acquire" !mutex_acquire_observer ~op ~seconds:wait;
+        Option.iter (fun seconds ->
+          notify_mutex_observer ~kind:"held" !mutex_held_observer ~op ~seconds) hold)
       (fun () ->
         Eio.Mutex.use_rw ~protect:true mutex (fun () ->
-          let acquired_at = Time_compat.now () in
-          acquired := true;
-          acquire_seconds := acquired_at -. started;
-          Fun.protect
-            ~finally:(fun () ->
-              held_seconds := Time_compat.now () -. acquired_at)
-            f))
+          let wait = Monotonic_deadline.elapsed_seconds waiting in
+          let holding = Monotonic_deadline.start () in
+          Fun.protect ~finally:(fun () ->
+            acquired := Some (wait, Monotonic_deadline.elapsed_seconds holding)) f))
 
   (** Create a new FileSystem backend *)
   let create ~fs ?clock config =
@@ -182,66 +176,10 @@ module FileSystem = struct
   let run_blocking_file_op f =
     Systhread_host.run ~label:"backend-blocking-io" f
 
-  let release_sidecar_lock_fd lock_fd =
-    (try Storage_file_lock.unlock lock_fd with Unix.Unix_error _ -> ());
-    (try Unix.close lock_fd with Unix.Unix_error _ -> ())
-
-  (* Acquire a non-blocking exclusive lock on the [.lock] sidecar without dispatching
-     to [Systhread_host.run] while holding the in-process mutex (avoiding
-     systhread-pool starvation). Contention waits cooperatively via Eio clock. *)
-  let acquire_sidecar_lock_fd ?clock ~lock_path ~open_flags () =
-    let max_attempts = 100 in
-    let rec acquire_loop fd started_at attempts_left =
-      if attempts_left <= 0 then (
-        let elapsed_s = max 0.0 (Time_compat.now () -. started_at) in
-        (try
-           (Atomic.get File_lock_eio.on_lock_attempt_fn)
-             ~caller:"backend_eio"
-             ~retries:max_attempts
-             ~elapsed_s
-             ~outcome:"timeout"
-         with
-         | Eio.Cancel.Cancelled _ as exn -> raise exn
-         | _ -> ());
-        raise
-          (File_lock_eio.Flock_timeout
-             { caller = "backend_eio"; path = lock_path; attempts = max_attempts }))
-      else if Storage_file_lock.try_lock fd Exclusive then (
-        Eio.Fiber.check ();
-        let elapsed_s = max 0.0 (Time_compat.now () -. started_at) in
-        (try
-           (Atomic.get File_lock_eio.on_lock_attempt_fn)
-             ~caller:"backend_eio"
-             ~retries:(max_attempts - attempts_left)
-             ~elapsed_s
-             ~outcome:"acquired"
-         with
-         | Eio.Cancel.Cancelled _ as exn -> raise exn
-         | _ -> ());
-        fd)
-      else (
-        (match clock with
-         | Some c -> Eio.Time.sleep c 0.01
-         | None -> File_lock_eio.wait_after_contention ());
-        acquire_loop fd started_at (attempts_left - 1))
-    in
-    let rec open_no_eintr () =
-      try Unix.openfile lock_path open_flags 0o600 with
-      | Unix.Unix_error (Unix.EINTR, _, _) -> open_no_eintr ()
-    in
-    let fd = open_no_eintr () in
-    let started_at = Time_compat.now () in
-    try acquire_loop fd started_at max_attempts with
-    | exn ->
-      let bt = Printexc.get_raw_backtrace () in
-      release_sidecar_lock_fd fd;
-      Printexc.raise_with_backtrace exn bt
-
   let with_locked_rw_fd ?clock path_str f =
     let canonical_path =
       run_blocking_file_op (fun () -> File_lock_eio.canonical_table_key path_str)
     in
-    let lock_path = File_lock_eio.lock_file_path canonical_path in
     let rec open_data_no_eintr () =
       try
         Unix.openfile canonical_path
@@ -249,19 +187,12 @@ module FileSystem = struct
       with
       | Unix.Unix_error (Unix.EINTR, _, _) -> open_data_no_eintr ()
     in
-    File_lock_eio.with_mutex_canonical canonical_path (fun () ->
-      let lock_fd =
-        acquire_sidecar_lock_fd ?clock ~lock_path
-          ~open_flags:[ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_CLOEXEC ] ()
-      in
-      Fun.protect
-        ~finally:(fun () -> release_sidecar_lock_fd lock_fd)
-        (fun () ->
-          let data_fd = open_data_no_eintr () in
-          Fun.protect
-            ~finally:(fun () ->
-              try Unix.close data_fd with Unix.Unix_error _ -> ())
-            (fun () -> f data_fd)))
+    File_lock_eio.with_lock_canonical_observed ?clock ~caller:"backend_eio" canonical_path
+      (fun () ->
+        let data_fd = open_data_no_eintr () in
+        Fun.protect
+          ~finally:(fun () -> try Unix.close data_fd with Unix.Unix_error _ -> ())
+          (fun () -> f data_fd))
 
   (** Write all bytes to fd, retrying on partial writes and EINTR.
       Raises [Unix.Unix_error] if a zero-length write occurs (disk full). *)

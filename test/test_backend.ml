@@ -172,6 +172,63 @@ let test_redirected_store () =
   Unix.symlink other path;
   Alcotest.(check (list string)) "same spelling, new target" [ "two" ] (keys ())
 
+let with_lock_observation ~after_lock f =
+  let hook = File_lock_eio.on_lock_attempt_fn in
+  let previous = Atomic.get hook in
+  let observe ~caller ~retries:_ ~elapsed_s:_ ~outcome =
+    if String.equal caller "backend_eio" && String.equal outcome "acquired" then after_lock ()
+  in
+  Atomic.set hook observe;
+  Fun.protect ~finally:(fun () -> Atomic.set hook previous) f
+
+let test_update_rejects_sidecar_link () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs:_ ~config db ->
+  let data = Filename.concat config.backend_config.base_path "record" in
+  Store.set db "record" "old" |> require;
+  Unix.symlink data (File_lock_eio.lock_file_path data);
+  let entered = ref false in
+  (match Store.atomic_update db "record" ~f:(fun _ -> entered := true; "new") with
+   | Error (Backend.IOError _) -> ()
+   | _ -> Alcotest.fail "update trusted a symbolic link for coordination");
+  Alcotest.(check bool) "no transform" false !entered;
+  Alcotest.(check string) "unchanged" "old" (require (Store.get db "record"))
+
+let test_update_rechecks_named_lock () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs ~config _ ->
+  let path = File_lock_eio.lock_file_path
+      (Filename.concat config.backend_config.base_path "record") in
+  let original = Unix.openfile path [ Unix.O_CREAT; Unix.O_WRONLY; Unix.O_CLOEXEC ] 0o600 in
+  Fun.protect ~finally:(fun () -> Unix.close original) @@ fun () ->
+  Storage_file_lock.lock original Exclusive;
+  let replaced = ref false in
+  let module Clock = struct
+    type t = unit
+    type time = float
+    let now () = 0.
+    let sleep_until () _ =
+      if !replaced then Alcotest.fail "waited again after the replacement was free";
+      Unix.unlink path;
+      Out_channel.with_open_bin path ignore;
+      Storage_file_lock.unlock original;
+      replaced := true
+  end in
+  let clock = Eio.Resource.T ((), Eio.Time.Pi.clock (module Clock)) in
+  let db = Store.create ~fs ~clock config.backend_config in
+  let admissions = ref 0 in
+  let transform _ =
+    let fd = Unix.openfile path [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0 in
+    Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
+      if Storage_file_lock.try_lock fd Exclusive then "unprotected" else "protected")
+  in
+  let written = with_lock_observation ~after_lock:(fun () -> incr admissions)
+      (fun () -> Store.atomic_update db "record" ~f:transform)
+  in
+  Alcotest.(check bool) "replaced during a real conflict" true !replaced;
+  Alcotest.(check string) "held the replacement during transform" "protected" (require written);
+  Alcotest.(check int) "one admission for the current inode" 1 !admissions
+
 let test_lease_keys () =
   let module Store = Backend.FileSystem in
   with_eio_env @@ fun db ->
@@ -277,11 +334,16 @@ let test_legacy_read_during_append () =
         expect_busy (read ())));
   Alcotest.(check string) "can read after writer closed" "1\n" (require (read ()))
 
-let observe_fs ?(on_read=ignore) ?(input=Fun.id) ?(opened=ignore) fs : Eio.Fs.dir_ty Eio.Path.t =
+let observe_fs ?(on_read=ignore) ?(input=Fun.id) ?(opened=ignore) ?(writing=ignore)
+    fs : Eio.Fs.dir_ty Eio.Path.t =
   let (Eio.Resource.T (dir, ops), prefix) = fs in
   let module Dir = (val Eio.Resource.get ops Eio.Fs.Pi.Dir) in
   let module Observed = struct
     include Dir
+    let open_out dir ~sw ~append ~create path =
+      let flow = Dir.open_out dir ~sw ~append ~create path in
+      writing path;
+      flow
     let open_in dir ~sw path =
       let flow = Dir.open_in dir ~sw (input path) in
       opened path;
@@ -291,7 +353,42 @@ let observe_fs ?(on_read=ignore) ?(input=Fun.id) ?(opened=ignore) fs : Eio.Fs.di
       Dir.read_dir dir path
   end in
   Eio.Resource.T (dir, Eio.Resource.handler
-    [Eio.Resource.H (Eio.Fs.Pi.Dir, (module Observed))]), prefix
+    (Eio.Resource.H (Eio.Fs.Pi.Dir, (module Observed)) :: Eio.Resource.bindings ops)), prefix
+
+let test_cancelled_writer_has_no_hold () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs ~config _ ->
+  let started, signal = Eio.Promise.create () in
+  let finish, release = Eio.Promise.create () in
+  let writing _ =
+    Eio.Promise.resolve signal ();
+    Eio.Promise.await finish
+  in
+  let db = Store.create ~fs:(observe_fs ~writing fs) config.backend_config in
+  let waits, holds = ref [], ref [] in
+  let note samples ~op ~seconds:_ = samples := op :: !samples in
+  let drop ~op:_ ~seconds:_ = () in
+  Store.set_mutex_observers ~acquire:(note waits) ~held:(note holds);
+  Fun.protect ~finally:(fun () -> Store.set_mutex_observers ~acquire:drop ~held:drop) @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  let first = Eio.Fiber.fork_promise ~sw (fun () -> Store.set db "entry" "committed" |> require) in
+  Fun.protect ~finally:(fun () -> Eio.Promise.resolve release ()) (fun () ->
+    Eio.Promise.await started;
+    let context, give_context = Eio.Promise.create () in
+    let waiter = Eio.Fiber.fork_promise ~sw (fun () ->
+      Eio.Cancel.sub @@ fun cancel ->
+      Eio.Promise.resolve give_context cancel;
+      Store.set db "entry" "cancelled" |> require)
+    in
+    Eio.Cancel.cancel (Eio.Promise.await context) Exit;
+    match Eio.Promise.await waiter with
+    | Error (Eio.Cancel.Cancelled _) -> ()
+    | Error exn -> raise exn
+    | Ok () -> Alcotest.fail "cancelled writer published");
+  Eio.Promise.await_exn first;
+  Alcotest.(check (list string)) "both callers waited" [ "set"; "set" ] !waits;
+  Alcotest.(check (list string)) "only the owner held the lock" [ "set" ] !holds;
+  Alcotest.(check string) "only the owner published" "committed" (require (Store.get db "entry"))
 
 let test_cancelled_legacy_read () =
   let module Store = Backend.FileSystem in
@@ -471,10 +568,13 @@ let () =
       Alcotest.test_case "updated records and sidecars" `Quick test_full_read_after_update;
       Alcotest.test_case "directory alias replacement" `Quick test_redirected_store;
       Alcotest.test_case "leases and private fence files" `Quick test_lease_keys;
+      Alcotest.test_case "update refuses sidecar links" `Quick test_update_rejects_sidecar_link;
+      Alcotest.test_case "update locks the current file" `Quick test_update_rechecks_named_lock;
       Alcotest.test_case "internal keys are not payloads" `Quick test_sidecars_are_not_data;
       Alcotest.test_case "config and lease coordination" `Quick test_private_fences;
       Alcotest.test_case "legacy reads respect both process locks" `Quick test_legacy_read_ownership;
       Alcotest.test_case "legacy reads exclude locked appends" `Quick test_legacy_read_during_append;
+      Alcotest.test_case "cancelled writer has no hold observation" `Quick test_cancelled_writer_has_no_hold;
       Alcotest.test_case "cancelled legacy lookup" `Quick test_cancelled_legacy_read;
       Alcotest.test_case "directory descriptors and links" `Quick test_directory_descriptors;
       Alcotest.test_case "narrowing, disappearance and cancellation" `Quick test_directory_changes;

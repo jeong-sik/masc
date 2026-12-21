@@ -14,6 +14,7 @@
   masc.masc_random_id
   masc.config
   masc_process
+  masc.monotonic_deadline
   masc_log
   time_compat
   yojson

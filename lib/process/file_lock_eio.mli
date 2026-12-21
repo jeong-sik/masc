@@ -121,6 +121,12 @@ val with_lock_canonical :
   (unit -> 'a) ->
   'a
 
+val with_lock_canonical_observed :
+  ?clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  caller:string -> string -> (unit -> 'a) -> 'a
+(** As {!with_lock_canonical}, with an explicit caller for lock observations.
+    A replaced sidecar and a busy sidecar consume the same retry budget. *)
+
 (** Cross-context/process transaction lock on the explicit [lock_path]. Eio
     admission is cooperatively cancellable, paced by the retry interval without
     busy-spinning, and unbounded (unlike {!with_lock}'s bounded 200-attempt
@@ -214,14 +220,14 @@ end
 
 (** {1 Observability hook} *)
 
-(** Fires after every {!acquire_flock_retry}, {!acquire_flock_retry_cooperative},
+(** Fires after each descriptor acquisition sequence in {!acquire_flock_retry}, {!with_lock},
     or Eio {!with_durable_lock} / {!with_durable_lock_observed} attempt sequence
     completes — once per lock acquisition invocation, with
     [outcome] = ["acquired"] or ["timeout"].
 
     [retries] is the number of failed lock attempts before the
     final outcome (0 = succeeded on the first attempt).  [elapsed_s]
-    is the wall-clock time spent in the retry loop excluding [openfile].
+    is the monotonic time spent in the retry loop excluding [openfile].
 
     Default no-op.  Wired at startup ([lib/workspace.ml]) to a Otel_metric_store
     counter ([masc_file_lock_retries_total]) and histogram

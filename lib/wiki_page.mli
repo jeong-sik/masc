@@ -86,8 +86,11 @@ val describe_unreadable : string -> frontmatter_error -> string
 (** [describe_unreadable path error] is ["<basename> (<reason>)"], the line
     every wiki surface prints for a page that does not read. *)
 
-val render_page : frontmatter -> updated:Line.t -> body:string -> string
-(** The page file as written: the header, a blank line, then [body]. *)
+val render_page :
+  ?preserve_exact_body:bool -> frontmatter -> updated:Line.t -> body:string -> string
+(** The page file as written: the header, a blank line, then [body].
+    When [preserve_exact_body] is [true] (default [false]), no trailing line
+    feed is appended when [body] lacks one. *)
 
 val page_body : string -> string
 (** The body as the writer sent it: everything after the header, without the

@@ -624,7 +624,14 @@ let execute_tool_eio
                     | (Some (Tool_schemas_misc.Misc_pull_requests), None) ->
                       dispatch ())
                  | Mod_wiki ->
+                   let can_read_artifact_blob =
+                     match lane_access_for_caller caller_identity with
+                     | Lane_addon_sources.Operator_configuration
+                     | Lane_addon_sources.Keeper _ -> true
+                     | Lane_addon_sources.Unauthenticated -> false
+                   in
                    Tool_wiki.dispatch
+                     ~can_read_artifact_blob
                      { Tool_wiki.base_path = config.base_path; agent_name }
                      ~name
                      ~args:coerced_args

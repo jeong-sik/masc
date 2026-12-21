@@ -741,6 +741,275 @@ let test_embed_tool_feedback_and_lint () =
          (String_util.contains_substring (Tool_result.message lint_res) "broken_media_embed"))
 ;;
 
+let read_file_raw path =
+  let ic = open_in_bin path in
+  Fun.protect ~finally:(fun () -> close_in_noerr ic) (fun () ->
+    let len = in_channel_length ic in
+    really_input_string ic len)
+;;
+
+let put_blob dir bytes =
+  let store = Tool_blob_store.create ~base_path:dir in
+  (Tool_blob_store.put_durable store ~bytes ~mime:"application/octet-stream").Tool_output.sha256
+;;
+
+let make_large_markdown ~marker =
+  let prefix = "  \r\n# " ^ marker ^ "\r\n\r\n한국어 본문과 CRLF 줄바꿈을 보존합니다.\r\n" in
+  let chunk = "paragraph " ^ marker ^ " — 정확히 보존되어야 하는 줄입니다.\r\n" in
+  let buf = Buffer.create 72000 in
+  Buffer.add_string buf prefix;
+  while Buffer.length buf < 70000 do
+    Buffer.add_string buf chunk
+  done;
+  Buffer.add_string buf "마지막 줄(끝 개행 없음)";
+  Buffer.contents buf
+;;
+
+let test_wiki_body_artifact_roundtrip_and_rejections () =
+  let dir = test_dir () in
+  Fun.protect
+    ~finally:(fun () -> rm_rf dir)
+    (fun () ->
+       Eio_main.run @@ fun env ->
+       Fs_compat.set_fs (Eio.Stdenv.fs env);
+       let ctx : Lib.Tool_wiki.context = { base_path = dir; agent_name = "alice" } in
+       let body_v1 = make_large_markdown ~marker:"alpha-v1" in
+       let body_v2 = make_large_markdown ~marker:"beta-v2" in
+       let bad_utf8 = "\xff\xfeinvalid-utf8" in
+       let max_page_bytes = 512 * 1024 in
+       let sha_v1 = put_blob dir body_v1 in
+       let sha_v2 = put_blob dir body_v2 in
+       let sha_bad = put_blob dir bad_utf8 in
+       let sha_empty = put_blob dir "" in
+       let sha_oversized = put_blob dir (String.make (max_page_bytes + 1) 'x') in
+       let sha_rendered_overflow = put_blob dir (String.make max_page_bytes 'x') in
+       let missing_sha = String.make 64 'a' in
+       let dispatch ?(can_read_artifact_blob = true) name fields =
+         match
+           Lib.Tool_wiki.dispatch ~can_read_artifact_blob ctx ~name ~args:(`Assoc fields)
+         with
+         | Some r -> r
+         | None -> failf "%s not dispatched" name
+       in
+       let sha256_hex s = Agent_core_sha256.(digest_string s |> to_hex) in
+       let page_file = Lib.Tool_wiki.page_path ~base_path:dir "artifact-page" in
+       let log_file = Filename.concat (Lib.Tool_wiki.wiki_root ~base_path:dir) "log.md" in
+       (* Default dispatch denies body_artifact without leaking blob existence or mutating wiki. *)
+       let unauthorized =
+         dispatch
+           ~can_read_artifact_blob:false
+           "masc_wiki_create"
+           [ "page", `String "artifact-page"
+           ; "title", `String "Artifact Page"
+           ; "summary", `String "Exact summary"
+           ; "source", `String "observation"
+           ; "body_artifact", `String sha_v1
+           ]
+       in
+       check bool "unauthorized body_artifact is refused" false
+         (Tool_result.is_success unauthorized);
+       check bool "unauthorized body_artifact creates no page" false
+         (Sys.file_exists page_file);
+       check bool "unauthorized body_artifact creates no log" false
+         (Sys.file_exists log_file);
+       (* Pre-write rejections leave no page and no log. *)
+       List.iter
+         (fun (label, fields) ->
+            let res = dispatch "masc_wiki_create" fields in
+            check bool label false (Tool_result.is_success res);
+            check bool (label ^ " creates no page") false (Sys.file_exists page_file);
+            check bool (label ^ " creates no log") false (Sys.file_exists log_file))
+         [ ( "create with both body and body_artifact"
+           , [ "page", `String "artifact-page"
+             ; "title", `String "Artifact Page"
+             ; "summary", `String "Exact summary"
+             ; "source", `String "observation"
+             ; "body", `String "inline"
+             ; "body_artifact", `String sha_v1
+             ] )
+         ; ( "create with neither body nor body_artifact"
+           , [ "page", `String "artifact-page"
+             ; "title", `String "Artifact Page"
+             ; "summary", `String "Exact summary"
+             ; "source", `String "observation"
+             ] )
+         ; ( "create with invalid digest"
+           , [ "page", `String "artifact-page"
+             ; "title", `String "Artifact Page"
+             ; "summary", `String "Exact summary"
+             ; "source", `String "observation"
+             ; "body_artifact", `String "not-a-sha"
+             ] )
+         ; ( "create with missing artifact"
+           , [ "page", `String "artifact-page"
+             ; "title", `String "Artifact Page"
+             ; "summary", `String "Exact summary"
+             ; "source", `String "observation"
+             ; "body_artifact", `String missing_sha
+             ] )
+         ; ( "create with invalid utf-8 artifact"
+           , [ "page", `String "artifact-page"
+             ; "title", `String "Artifact Page"
+             ; "summary", `String "Exact summary"
+             ; "source", `String "observation"
+             ; "body_artifact", `String sha_bad
+             ] )
+         ; ( "create with empty body and body_artifact"
+           , [ "page", `String "artifact-page"
+             ; "title", `String "Artifact Page"
+             ; "summary", `String "Exact summary"
+             ; "source", `String "observation"
+             ; "body", `String ""
+             ; "body_artifact", `String sha_v1
+             ] )
+         ; ( "create with non-string body_artifact"
+           , [ "page", `String "artifact-page"
+             ; "title", `String "Artifact Page"
+             ; "summary", `String "Exact summary"
+             ; "source", `String "observation"
+             ; "body_artifact", `Int 123
+             ] )
+         ; ( "create with empty artifact"
+           , [ "page", `String "artifact-page"
+             ; "title", `String "Artifact Page"
+             ; "summary", `String "Exact summary"
+             ; "source", `String "observation"
+             ; "body_artifact", `String sha_empty
+             ] )
+         ; ( "create with oversized artifact"
+           , [ "page", `String "artifact-page"
+             ; "title", `String "Artifact Page"
+             ; "summary", `String "Exact summary"
+             ; "source", `String "observation"
+             ; "body_artifact", `String sha_oversized
+             ] )
+         ; ( "create with oversized rendered page"
+           , [ "page", `String "artifact-page"
+             ; "title", `String "Artifact Page"
+             ; "summary", `String "Exact summary"
+             ; "source", `String "observation"
+             ; "body_artifact", `String sha_rendered_overflow
+             ] )
+         ];
+       (* Oversized rejection does not expose the internal tool_blobs path. *)
+       let oversized_res =
+         dispatch
+           "masc_wiki_create"
+           [ "page", `String "artifact-page"
+           ; "title", `String "Artifact Page"
+           ; "summary", `String "Exact summary"
+           ; "source", `String "observation"
+           ; "body_artifact", `String sha_oversized
+           ]
+       in
+       check bool "oversized error hides tool_blobs path" false
+         (String_util.contains_substring (Tool_result.message oversized_res) "tool_blobs");
+       (* Create from ~70 KB artifact with body: null treated as absent. *)
+       let created =
+         dispatch
+           "masc_wiki_create"
+           [ "page", `String "artifact-page"
+           ; "title", `String "Artifact Page"
+           ; "summary", `String "Exact summary"
+           ; "source", `String "observation"
+           ; "body", `Null
+           ; "body_artifact", `String sha_v1
+           ]
+       in
+       check bool "create from artifact succeeded" true (Tool_result.is_success created);
+       let raw_v1 = read_file_raw page_file in
+       let read_v1 = Lib.Wiki_page.page_body raw_v1 in
+       check int "v1 body byte length matches" (String.length body_v1) (String.length read_v1);
+       check string "v1 body sha256 matches" (sha256_hex body_v1) (sha256_hex read_v1);
+       check bool "v1 preserves lack of trailing LF" false (String.ends_with ~suffix:"\n" read_v1);
+       let log_v1 = read_file_raw log_file in
+       let prefix_v1 = "body_artifact:" ^ String.sub sha_v1 0 8 in
+       check bool "v1 log records artifact prefix" true
+         (String_util.contains_substring log_v1 prefix_v1);
+       (match Lib.Wiki_page.parse_frontmatter raw_v1 with
+        | Error _ -> fail "created page frontmatter must parse"
+        | Ok fm ->
+          check string "frontmatter summary stays clean" "Exact summary"
+            (fm.summary :> string));
+       (* Update from ~70 KB artifact v2. *)
+       let updated =
+         dispatch
+           "masc_wiki_update"
+           [ "page", `String "artifact-page"
+           ; "base_revision", `Int 1
+           ; "note", `String "replace with v2"
+           ; "body_artifact", `String sha_v2
+           ]
+       in
+       check bool "update from artifact succeeded" true (Tool_result.is_success updated);
+       let raw_v2 = read_file_raw page_file in
+       let read_v2 = Lib.Wiki_page.page_body raw_v2 in
+       check int "v2 body byte length matches" (String.length body_v2) (String.length read_v2);
+       check string "v2 body sha256 matches" (sha256_hex body_v2) (sha256_hex read_v2);
+       let log_v2 = read_file_raw log_file in
+       let prefix_v2 = "body_artifact:" ^ String.sub sha_v2 0 8 in
+       check bool "v2 log records artifact prefix" true
+         (String_util.contains_substring log_v2 prefix_v2);
+       (* Failed updates (stale revision, both, neither, bad utf-8) leave page & log unchanged. *)
+       List.iter
+         (fun (label, fields) ->
+            let res = dispatch "masc_wiki_update" fields in
+            check bool label false (Tool_result.is_success res);
+            check string (label ^ " preserves page") raw_v2 (read_file_raw page_file);
+            check string (label ^ " preserves log") log_v2 (read_file_raw log_file))
+         [ ( "update stale revision"
+           , [ "page", `String "artifact-page"
+             ; "base_revision", `Int 1
+             ; "note", `String "stale"
+             ; "body_artifact", `String sha_v1
+             ] )
+         ; ( "update both body and body_artifact"
+           , [ "page", `String "artifact-page"
+             ; "base_revision", `Int 2
+             ; "note", `String "both"
+             ; "body", `String "inline"
+             ; "body_artifact", `String sha_v1
+             ] )
+         ; ( "update neither body nor body_artifact"
+           , [ "page", `String "artifact-page"
+             ; "base_revision", `Int 2
+             ; "note", `String "neither"
+             ] )
+         ; ( "update invalid utf-8 artifact"
+           , [ "page", `String "artifact-page"
+             ; "base_revision", `Int 2
+             ; "note", `String "bad utf8"
+             ; "body_artifact", `String sha_bad
+             ] )
+         ; ( "update oversized rendered page"
+           , [ "page", `String "artifact-page"
+             ; "base_revision", `Int 2
+             ; "note", `String "overflow"
+             ; "body_artifact", `String sha_rendered_overflow
+             ] )
+         ];
+       (* Inline body without trailing LF keeps the default trailing newline behavior. *)
+       let inline_created =
+         dispatch
+           "masc_wiki_create"
+           [ "page", `String "inline-page"
+           ; "title", `String "Inline Page"
+           ; "summary", `String "Inline summary"
+           ; "source", `String "observation"
+           ; "body", `String "inline without trailing newline"
+           ]
+       in
+       check bool "inline create succeeded" true (Tool_result.is_success inline_created);
+       let inline_body =
+         Lib.Tool_wiki.page_path ~base_path:dir "inline-page"
+         |> read_file_raw
+         |> Lib.Wiki_page.page_body
+       in
+       check string "inline body still ends with LF"
+         "inline without trailing newline\n"
+         inline_body)
+;;
+
 let () =
   run
     "wiki_resource_topic"
@@ -749,6 +1018,10 @@ let () =
             "markdown index follows the tool contract"
             `Quick
             test_markdown_index_follows_the_tool_contract
+        ; test_case
+            "body_artifact round-trip preserves exact bytes and rejects bad inputs"
+            `Quick
+            test_wiki_body_artifact_roundtrip_and_rejections
         ; test_case
             "JSON index carries written fields only"
             `Quick

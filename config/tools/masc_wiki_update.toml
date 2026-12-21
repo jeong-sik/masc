@@ -28,9 +28,9 @@ description = "The page's revision when you read it."
 [[params]]
 name = "body"
 type = "string"
-required = true
 description = """
-The whole new page body (markdown). It replaces the old body. Use explicit fenced code language tags \
+The whole new page body (markdown). It replaces the old body. Provide either body or \
+body_artifact, not both. Use explicit fenced code language tags \
 (e.g. rocq, ocaml, html, svg, ts, bash) for code/proof snippets, inline `code` for symbols, and pair \
 stateDiagram-v2 or graph TD mermaid FSM/proof diagrams with a Markdown state-transition or property \
 table (see diagram-in-chat skill). Embed workspace media \
@@ -38,6 +38,14 @@ with ![caption](/api/v1/attachments/att_<sha256>) or ![[media:att_<sha256>|capti
 (legacy /api/v1/media/<sha256> is also accepted), wiki pages with ![[wiki:<slug>|label]], \
 and published artifacts with ![[artifact:<id>|label]]. \
 Always reference workspace media by attachment ID or sha256; never paste raw base64 or data: URIs."""
+
+[[params]]
+name = "body_artifact"
+type = "string"
+description = """
+64-character lowercase hex SHA-256 returned by keeper_artifact_transfer (export). \
+Replaces the page body with the artifact's UTF-8 Markdown bytes verbatim (preserving leading \
+whitespace, CRLF, and absence of a final LF). Provide either body or body_artifact, not both."""
 
 [[params]]
 name = "note"

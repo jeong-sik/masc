@@ -817,6 +817,7 @@ let tool_arguments fixture (schema : Masc_domain.tool_schema) =
              keeps body/content as optional aliases for compatibility. *)
           [ "content" ]
       | "masc_goal_transition" -> [ "note" ]
+      | "masc_wiki_create" | "masc_wiki_update" -> [ "body" ]
       | _ -> []
     in
     List.sort_uniq String.compare (required @ optional)

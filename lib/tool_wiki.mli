@@ -204,13 +204,17 @@ val find_operation : string -> Tool_schemas_wiki.operation option
 (** The operation a registered wiki tool name runs; [None] for any other name. *)
 
 val dispatch :
+  ?can_read_artifact_blob:bool ->
   context ->
   name:string ->
   args:Yojson.Safe.t ->
   Tool_result.result option
-(** [dispatch ctx ~name ~args] routes registered Wiki operations. Returns [None] when
-    [name] is not a registered wiki operation. Filesystem [Sys_error] failures
-    become typed [Runtime_failure] results; cancellation is not intercepted. *)
+(** [dispatch ?can_read_artifact_blob ctx ~name ~args] routes registered Wiki
+    operations. Returns [None] when [name] is not a registered wiki operation.
+    [can_read_artifact_blob] defaults to [false] (fail-closed) and must be
+    [true] only for callers authorized to read workspace [tool_blobs] (Admin or
+    Keeper credentials). Filesystem [Sys_error] failures become typed
+    [Runtime_failure] results; cancellation is not intercepted. *)
 
 (** {1 MCP schemas} *)
 

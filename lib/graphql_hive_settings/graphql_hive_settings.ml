@@ -28,10 +28,13 @@ end
 module Http_url = struct
   type t = string
 
+  (* The token goes in a header, so it travels only over TLS. Plain http
+     is for a registry on this machine: a local Hive or a test server. *)
   let parse text =
     let uri = Uri.of_string text in
     match Uri.scheme uri, Uri.host uri with
-    | Some ("http" | "https"), Some host when String.length host > 0 -> Some text
+    | Some "https", Some host when String.length host > 0 -> Some text
+    | Some "http", Some host when Host_address.is_loopback_host host -> Some text
     | Some _, Some _ | Some _, None | None, Some _ | None, None -> None
   ;;
 
@@ -241,7 +244,7 @@ let problem_line ~feature { key; problem } =
     match problem with
     | Missing -> "is missing"
     | Not_positive_integer -> "is not a positive integer"
-    | Not_http_url -> "is not an http or https URL with a host"
+    | Not_http_url -> "is not an https URL with a host, or an http URL to this machine"
   in
   Printf.sprintf "%s %s; Hive %s is off" (dotted (key_name key)) what feature
 ;;

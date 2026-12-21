@@ -160,9 +160,19 @@ let test_ignored_key_is_listed () =
   Alcotest.(check bool) "features unchanged" true (is_on c.usage)
 ;;
 
-(* A string that is not an http or https URL with a host turns the publish
-   off and names registry_url. *)
+(* registry_url is https, or http to this machine; anything else turns the
+   publish off and names registry_url. *)
 let test_registry_url_shape () =
+  List.iter
+    (fun good ->
+       let lines =
+         List.map
+           (fun (k, v) -> if String.equal k "registry_url" then k, good else k, v)
+           valid_lines
+       in
+       Alcotest.(check bool) (good ^ ": publish on") true
+         (is_on (configured (section lines)).publish))
+    [ {|"http://127.0.0.1:4000/graphql"|}; {|"http://localhost:4000/graphql"|} ];
   List.iter
     (fun bad ->
        let lines =
@@ -173,7 +183,11 @@ let test_registry_url_shape () =
        let c = configured (section lines) in
        Alcotest.(check (list string)) (bad ^ ": names the key") [ "registry_url" ]
          (off_keys c.publish))
-    [ {|"api.graphql-hive.com/graphql"|}; {|"ftp://api.graphql-hive.com/graphql"|}; {|"https://"|} ]
+    [ {|"api.graphql-hive.com/graphql"|}
+    ; {|"ftp://api.graphql-hive.com/graphql"|}
+    ; {|"https://"|}
+    ; {|"http://api.graphql-hive.com/graphql"|}
+    ]
 ;;
 
 let test_current_until_installed () =
@@ -192,7 +206,7 @@ let () =
         ; Alcotest.test_case "one bad key turns off its feature alone" `Quick
             test_one_bad_key_turns_off_its_feature_alone
         ; Alcotest.test_case "every refused key is named" `Quick test_every_refused_key_is_named
-        ; Alcotest.test_case "registry_url must be an http URL" `Quick test_registry_url_shape
+        ; Alcotest.test_case "registry_url is https or loopback http" `Quick test_registry_url_shape
         ; Alcotest.test_case "an unknown key is listed" `Quick test_ignored_key_is_listed
         ] )
     ; "state", [ Alcotest.test_case "read once at start" `Quick test_current_until_installed ]

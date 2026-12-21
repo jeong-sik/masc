@@ -7,6 +7,6 @@
  (name graphql_hive_settings)
  (public_name masc.graphql_hive_settings)
  (wrapped false)
- (libraries otoml uri masc.otoml_strings masc.runtime_toml_namespace)
+ (libraries otoml uri masc.config masc.otoml_strings masc.runtime_toml_namespace)
  (preprocess
   (pps ppx_enumerate)))

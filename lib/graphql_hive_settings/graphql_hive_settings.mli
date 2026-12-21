@@ -21,7 +21,7 @@
     - A table whose [target] is missing or is not a UUID: every feature is off
       ({!Refused}).
     - A feature key that is missing or is not a positive integer (or, for a
-      URL key, not an http or https URL with a host): that feature alone is
+      URL key, not an https URL, or an http URL to a loopback host): that feature alone is
       off, and its state names the key.
 
     The tokens and the CDN key are not here. They are records of the install
@@ -45,7 +45,8 @@ module Http_url : sig
   type t = private string
 
   val parse : string -> t option
-  (** An [http] or [https] URL with a host. *)
+  (** An [https] URL with a host, or an [http] URL whose host is loopback
+      ([localhost], [127.0.0.0/8], [::1]): the token rides in a header. *)
 
   val to_string : t -> string
 end
@@ -67,7 +68,9 @@ val key_name : key -> string
 type problem =
   | Missing
   | Not_positive_integer  (** zero, negative, or not a TOML integer *)
-  | Not_http_url  (** not a string, or not an http or https URL with a host *)
+  | Not_http_url
+      (** not a string, or neither an https URL with a host nor an http URL
+          to a loopback host *)
 
 type key_problem =
   { key : key

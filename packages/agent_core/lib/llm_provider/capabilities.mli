@@ -155,6 +155,7 @@ type vision_input_contract = Capability_profile.vision_input_contract =
 type images_api_dialect = Capability_vocab.images_api_dialect =
   | Openai_images_v1
   | Zai_images_v4
+  | Xai_images_v1
   | Gemini_imagen_predict
 [@@deriving show, eq]
 

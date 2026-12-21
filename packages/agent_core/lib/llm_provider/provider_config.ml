@@ -210,6 +210,8 @@ let unsupported_image_generation_options
       []
       |> add (has_str opts.aspect_ratio) "aspect_ratio"
       |> add has_multi_count "count"
+    | Capabilities.Endpoint_images_api Capabilities.Xai_images_v1 ->
+      [] |> add (has_str opts.size) "size" |> add (has_str opts.quality) "quality"
     | Capabilities.Endpoint_images_api Capabilities.Gemini_imagen_predict ->
       [] |> add (has_str opts.quality) "quality"
     | Capabilities.In_turn_codex_item

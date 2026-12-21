@@ -74,6 +74,16 @@ let unsupported_options ~(dialect : Capabilities.images_api_dialect) (req : requ
       |> add has_multi_count "count"
       |> add (has_str req.output_format) "output_format"
       |> add (has_str req.negative_prompt) "negative_prompt"
+    | Capabilities.Xai_images_v1 ->
+      (* xAI takes no size, output format or negative prompt. Quality is
+         per model (only grok-imagine-image-2.0 takes low/medium/auto) and
+         the catalog declares no quality values yet, so the API default
+         answers; a rejected value would be a 400, which ends the call. *)
+      []
+      |> add (has_str req.size) "size"
+      |> add (has_str req.quality) "quality"
+      |> add (has_str req.output_format) "output_format"
+      |> add (has_str req.negative_prompt) "negative_prompt"
     | Capabilities.Gemini_imagen_predict ->
       [] |> add (has_str req.quality) "quality"
   in
@@ -125,7 +135,7 @@ let ends_with_ci ~suffix s =
 
 let default_images_path ~(dialect : Capabilities.images_api_dialect) ~base =
   match dialect with
-  | Capabilities.Openai_images_v1 ->
+  | Capabilities.Openai_images_v1 | Capabilities.Xai_images_v1 ->
     if ends_with_ci ~suffix:"/v1" base
     then "/images/generations"
     else "/v1/images/generations"
@@ -138,7 +148,7 @@ let default_images_path ~(dialect : Capabilities.images_api_dialect) ~base =
 
 let request_url ~(dialect : Capabilities.images_api_dialect) ~(config : Provider_config.t) =
   match dialect with
-  | Capabilities.Openai_images_v1 | Capabilities.Zai_images_v4 ->
+  | Capabilities.Openai_images_v1 | Capabilities.Zai_images_v4 | Capabilities.Xai_images_v1 ->
     let base = strip_trailing_slash (String.trim config.base_url) in
     let raw_path = String.trim config.request_path in
     let path =
@@ -216,7 +226,8 @@ let validate_request ~(dialect : Capabilities.images_api_dialect) (req : request
     in
     let* () =
       match dialect, non_blank_opt req.negative_prompt with
-      | Capabilities.Gemini_imagen_predict, _ -> Ok ()
+      (* xAI reports a negative prompt in ignored_options instead. *)
+      | (Capabilities.Gemini_imagen_predict | Capabilities.Xai_images_v1), _ -> Ok ()
       | (Capabilities.Openai_images_v1 | Capabilities.Zai_images_v4), None -> Ok ()
       | ((Capabilities.Openai_images_v1 | Capabilities.Zai_images_v4) as d), Some _ ->
         Error
@@ -254,6 +265,18 @@ let build_request_body
           [ "model", `String config.model_id; "prompt", `String prompt ]
           @ (match non_blank_opt req.size with Some s -> [ "size", `String s ] | None -> [])
           @ (match non_blank_opt req.quality with Some q -> [ "quality", `String q ] | None -> [])
+        in
+        `Assoc fields
+      | Capabilities.Xai_images_v1 ->
+        (* b64_json, not the default url: a url is temporary and would need
+           a second download that can find it expired. *)
+        let fields =
+          [ "model", `String config.model_id; "prompt", `String prompt ]
+          @ (match req.count with Some n -> [ "n", `Int n ] | None -> [])
+          @ (match non_blank_opt req.aspect_ratio with
+             | Some ar -> [ "aspect_ratio", `String ar ]
+             | None -> [])
+          @ [ "response_format", `String "b64_json" ]
         in
         `Assoc fields
       | Capabilities.Gemini_imagen_predict ->
@@ -416,6 +439,8 @@ let parse_response ~(dialect : Capabilities.images_api_dialect) (body : string) 
        parse_openai_or_zai_data ~dialect_label:"openai_images_v1" json
      | Capabilities.Zai_images_v4 ->
        parse_openai_or_zai_data ~dialect_label:"zai_images_v4" json
+     | Capabilities.Xai_images_v1 ->
+       parse_openai_or_zai_data ~dialect_label:"xai_images_v1" json
      | Capabilities.Gemini_imagen_predict -> parse_gemini_imagen_predictions json)
 ;;
 

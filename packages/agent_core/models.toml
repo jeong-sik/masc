@@ -2364,6 +2364,18 @@ task = "image_generation"
 image_output = "zai_images_v4"
 
 [[models]]
+model_id = "grok-imagine-image-2.0"
+provider_name = "xai-image"
+task = "image_generation"
+image_output = "xai_images_v1"
+
+[[models]]
+model_id = "grok-imagine-image"
+provider_name = "xai-image"
+task = "image_generation"
+image_output = "xai_images_v1"
+
+[[models]]
 model_id = "gemini-3.1-flash-image"
 provider_name = "gemini-image"
 task = "image_generation"
@@ -2913,6 +2925,18 @@ request_path = "/images/generations"
 auth = "api-key"
 capabilities_base = "glm"
 default_model = "glm-image"
+
+# xAI Grok Imagine. The images API answers on the same origin as the xai
+# chat row, so an xai runtime derives this sibling. grok-imagine-image-2.0 is
+# the model the xAI docs recommend for images (docs.grok.com, 2026-12-21).
+[[providers]]
+id = "xai-image"
+kind = "openai_compat"
+base_url = "https://api.x.ai/v1"
+request_path = "/images/generations"
+auth = "api-key"
+capabilities_base = "openai_chat_extended"
+default_model = "grok-imagine-image-2.0"
 
 [[providers]]
 id = "openai-image"

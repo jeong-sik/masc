@@ -168,6 +168,7 @@ type tool_result_media_mode =
 type images_api_dialect =
   | Openai_images_v1
   | Zai_images_v4
+  | Xai_images_v1
   | Gemini_imagen_predict
 [@@deriving show, eq]
 

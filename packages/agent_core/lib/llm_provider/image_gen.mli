@@ -78,10 +78,11 @@ val dialect_of_config : Provider_config.t -> (Capabilities.images_api_dialect, s
 
 (** Construct the full HTTP endpoint URL for [dialect] and [config]:
     - Explicit non-blank [config.request_path] always wins (leading ['/']
-      normalized) for [Openai_images_v1] / [Zai_images_v4].
+      normalized) for [Openai_images_v1] / [Zai_images_v4] / [Xai_images_v1].
     - When [config.request_path] is blank:
-      - [Openai_images_v1] appends ["/images/generations"] if [base_url]
-        already ends with ["/v1"], otherwise ["/v1/images/generations"].
+      - [Openai_images_v1] and [Xai_images_v1] append ["/images/generations"]
+        if [base_url] already ends with ["/v1"], otherwise
+        ["/v1/images/generations"].
       - [Zai_images_v4] appends ["/images/generations"] if [base_url] already
         ends with ["/api/paas/v4"] or ["/v4"], otherwise
         ["/api/paas/v4/images/generations"].
@@ -95,7 +96,8 @@ val request_url
 (** Pure JSON request body serializer. Fails closed with [Error] on blank
     prompts, non-positive counts, unrecognized [output_format], or a non-blank
     [negative_prompt] targeting a dialect that cannot honor negative prompts
-    ([Openai_images_v1], [Zai_images_v4]). *)
+    ([Openai_images_v1], [Zai_images_v4]). [Xai_images_v1] asks for
+    [b64_json] and reports a negative prompt in [ignored_options] instead. *)
 val build_request_body
   :  dialect:Capabilities.images_api_dialect
   -> config:Provider_config.t

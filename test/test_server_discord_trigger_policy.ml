@@ -561,21 +561,23 @@ let check_delivery_outcome ~content ~message_request ~expected =
          (List.map2 ( -. ) (delivery_counter_values ()) before))
 ;;
 
+let queued_request request_id =
+  { Gate_protocol.request_id
+  ; destination_type = "keeper"
+  ; destination_id = "luna"
+  ; channel = State.channel
+  ; actor_id = Some "U123"
+  ; status = Gate_protocol.Queued
+  ; modalities = [ "text" ]
+  ; transport = Some State.channel
+  ; metadata = []
+  }
+;;
+
 let test_a_taken_message_is_marked_not_answered_with_a_receipt () =
   check_delivery_outcome
     ~content:"luna accepted operation discord-msg-456 (queued)"
-    ~message_request:
-      (Some
-         { Gate_protocol.request_id = "discord-msg-456"
-         ; destination_type = "keeper"
-         ; destination_id = "luna"
-         ; channel = State.channel
-         ; actor_id = Some "U123"
-         ; status = Gate_protocol.Queued
-         ; modalities = [ "text" ]
-         ; transport = Some State.channel
-         ; metadata = []
-         })
+    ~message_request:(Some (queued_request "discord-msg-456"))
     ~expected:
       [ ( Otel_transport_metric_names.metric_discord_inbound_dispatch
         , "receipt_reaction_error" ) ]
@@ -855,6 +857,54 @@ let model_control_fixture () =
         Keeper_model_choice.For_testing.options ~keeper_name ~name_of:Option.some
           (Runtime_lane.make ~id:"writing" ["red"; "blue"])) in
   channel_id, user_id, event, menu
+;;
+
+let test_gateway_restart_with_pending_receipts () =
+  let token = "initial-discord-bot" in
+  with_env "DISCORD_BOT_TOKEN" token @@ fun () ->
+  with_bound_luna @@ fun ~base_dir ingress ->
+  let _, _, _, menu = model_control_fixture () in
+  let attempts = ref [] in
+  let record id authorize =
+    let allowed = authorize () in
+    attempts := (id, allowed) :: !attempts;
+    allowed
+  in
+  let react ~authorize ~channel_id:_ ~message_id =
+    if record message_id authorize then Ok () else Error "withdrawn"
+  in
+  let post ~authorize ~channel_id:_ ~reply_to_message_id ~content:_ =
+    if record reply_to_message_id authorize then Ok "999"
+    else Error (State.Rest_error Discord_rest_client.Delivery_withdrawn)
+  in
+  let select ~model_choice:_ ~delivery:_ = fail "unexpected model selection" in
+  let models : G.model_routing = { menu; select; post } in
+  let submit message_id message_request =
+    let dispatch_for_delivery _ ~channel:_ ~channel_user_id:_ ~channel_user_name:_
+        ~channel_workspace_id:_ ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content:_ =
+      Gate_protocol.Reply { content = "reply"; structured = None; stats = None; message_request }
+    in
+    G.For_testing.submit_triggered_event ~models ~react
+      ~current_installation:(fun () -> State.current_installation ~base_path:base_dir ~token)
+      ingress ~base_dir ~dispatch_for_delivery (discord_message ~message_id)
+  in
+  submit "101" (Some (queued_request "first"));
+  submit "102" None;
+  drain_luna ingress;
+  let release, resume = Eio.Promise.create () in
+  (match Connector_ingress_lane.submit ingress
+           ~lane:(Connector_ingress_lane.Keeper_lane "luna")
+           ~event_id:{ source = "test"; opaque_id = "hold" }
+           (fun () -> Eio.Promise.await release) with
+   | Ok () -> ()
+   | Error error -> fail (Connector_ingress_lane.submit_error_to_string error));
+  submit "103" (Some (queued_request "second"));
+  submit "104" None;
+  Unix.putenv "DISCORD_BOT_TOKEN" "replacement-discord-bot";
+  Eio.Promise.resolve resume ();
+  fun () ->
+    check (list (pair string bool)) "only the receiving bot can react or reply"
+      ["101", true; "102", true; "103", false; "104", false] (List.rev !attempts)
 ;;
 
 let test_interrupted_model_control_lookup () =
@@ -2247,6 +2297,8 @@ let () =
             test_a_reply_that_is_the_answer_is_posted
         ; test_case "the receipt mark is the eyes emoji" `Quick
             test_the_receipt_mark_is_the_eyes_emoji
+        ; test_case "gateway replacement withdraws queued reactions and posts" `Quick
+            test_gateway_restart_with_pending_receipts
         ] )
     ; ( "directory projection"
       , [ test_case "named channels" `Quick

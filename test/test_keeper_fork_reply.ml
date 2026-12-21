@@ -140,6 +140,38 @@ let slack_retry () =
     Authz_slack_link.unlink fixture.zone ~person:fixture.admin_user_id link |> Result.get_ok)
 ;;
 
+let discord_workspace base_path =
+  let module State = Channel_gate_discord_state in
+  let module Rest = Discord_rest_client in
+  let room = discord_room () in
+  let channel_id = room.channel and actor_name = "test" in
+  let install () =
+    State.bind ~channel_id ~keeper_name:keeper ~actor_name |> Result.get_ok |> ignore
+  in
+  let attempt journal =
+    let check ~binding = Result.bind (binding ()) journal in
+    let authorize = Channel.authorize_discord ~base_path ~keeper ~parent:None room ~check in
+    Rest.with_rate_limit_wait ~authorize (fun () -> Ok "posted")
+  in
+  Masc_test_deps.with_workspace base_path @@ fun () ->
+  install ();
+  check "the reservation and channel still agree" (attempt (fun () -> Ok ()) = Ok "posted");
+  check "a stopped reservation cannot send"
+    (attempt (fun () -> Error "stopped") = Error Rest.Delivery_withdrawn);
+  let other = Filename.concat base_path "other" in
+  Fs_compat.mkdir_p other;
+  Masc_test_deps.with_workspace other (fun () ->
+    install ();
+    check "another workspace with the same Keeper and channel cannot send for this fork"
+      (attempt (fun () -> Ok ()) = Error Rest.Delivery_withdrawn));
+  let withdraw () =
+    State.unbind ~channel_id ~actor_name |> Result.get_ok |> ignore;
+    Ok ()
+  in
+  check "the channel was withdrawn during the journal read"
+    (attempt withdraw = Error Rest.Delivery_withdrawn)
+;;
+
 let failures () =
   let nothing_posted = function
     | Runner.Not_applied _ -> true
@@ -177,5 +209,7 @@ let () =
                ; Alcotest.test_case "the room that the fork reads" `Quick (with_base room)
                ; Alcotest.test_case "one message, secrets removed" `Quick (with_base compose)
                ; Alcotest.test_case "Slack retry checks the same app and owner" `Quick slack_retry
+               ; Alcotest.test_case "Discord checks the fork workspace and route" `Quick
+                   (with_base discord_workspace)
                ; Alcotest.test_case "what a failed send proves" `Quick failures ] ]
 ;;

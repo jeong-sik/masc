@@ -1027,7 +1027,7 @@ let post_reply ~authorize ~channel_id ~reply_to_message_id ~content =
    said, and splitting them here would hide half of it. *)
 let accept_message_create
       ~(resolution : State.keeper_binding_resolution)
-      ~dispatch_for_delivery ~control ~post
+      ~dispatch_for_delivery ~control ~current_installation ~post ~react
       ~(channel_id : string) ~(message_id : string)
       ~(guild_id : string option)
       ~base_dir
@@ -1045,9 +1045,12 @@ let accept_message_create
       ~(message_reference_message_id : string option)
       ~(referenced_message_author_id : string option) () =
     let keeper_name = resolution.State.keeper_name in
+    (* The host's ingress lane survives gateway restarts. After the binding
+       read, both replies and receipts must still belong to this gateway. *)
     let authorize () =
       State.current_recipient ~base_path:base_dir ~keeper_name ~channel_id
         ~guild_id ~parent_channel_id:resolution.parent_channel_id
+      && current_installation ()
     in
     let post = post ~authorize in
     let render = render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions in
@@ -1252,7 +1255,7 @@ let accept_message_create
      | Ok { message_request = Some request; _ } ->
        (* The queue took the message and [content] only says so; the turn posts
           its answer when it runs. The sender's message is marked instead. *)
-       (match react_with_receipt ~authorize ~channel_id ~message_id with
+       (match react ~authorize ~channel_id ~message_id with
         | Ok () ->
           Discord_observability.record_inbound_dispatch
             Discord_observability.Receipt_reacted
@@ -1588,7 +1591,8 @@ let submit_ingress ingress ~lane ~event_id run =
 (* A message resolves its binding once, guild included, and that one answer
    decides the turn, the record or the drop. [passed_connector_policy] is the
    state machine's verdict; it also counts a message no row answers for. *)
-let submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owner ~base_dir
+let submit_message ?deliver ?(react = react_with_receipt) ~current_installation
+      ~models ingress ~dispatch_for_delivery ~passive_owner ~base_dir
       ~passed_connector_policy (ev : Gw.gateway_event) =
   match ev with
   | Gw.Message_create
@@ -1654,7 +1658,8 @@ let submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owne
        then (
          let post = match models with Some routing -> routing.post | None -> post_reply in
          match
-           accept_message_create ~resolution ~dispatch_for_delivery ~control ~post ~channel_id
+           accept_message_create ~resolution ~dispatch_for_delivery ~control
+             ~current_installation ~post ~react ~channel_id
              ~message_id ~author_id ~guild_id ~base_dir ~author_name
              ~guild_nickname ~rich_content ~raw_content ~resolved_mentions ~bot_user_id
              ~attachments ~mentions_bot ~explicit_mentions_bot
@@ -1866,22 +1871,26 @@ let replay_pending_passive ~base_dir =
       keepers
 ;;
 
-let submit_triggered_event ?deliver ~models ~passive_owner ingress ~dispatch_for_delivery ~base_dir ev =
-  submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owner ~base_dir
+let submit_triggered_event ?deliver ?react ~current_installation ~models ~passive_owner
+      ingress ~dispatch_for_delivery ~base_dir ev =
+  submit_message ?deliver ?react ~current_installation ~models ingress
+    ~dispatch_for_delivery ~passive_owner ~base_dir
     ~passed_connector_policy:true ev
 ;;
 
-let submit_ambient_event ?deliver ~models ~passive_owner ingress ~dispatch_for_delivery ~base_dir ev =
-  submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owner ~base_dir
+let submit_ambient_event ?deliver ~current_installation ~models ~passive_owner
+      ingress ~dispatch_for_delivery ~base_dir ev =
+  submit_message ?deliver ~current_installation ~models ingress
+    ~dispatch_for_delivery ~passive_owner ~base_dir
     ~passed_connector_policy:false ev
 ;;
 
 module For_testing = struct
   let receipt_emoji = receipt_emoji
-  let submit_triggered_event ?deliver ?models =
-    submit_triggered_event ?deliver ~models ~passive_owner
+  let submit_triggered_event ?deliver ?(current_installation = fun () -> false) ?react ?models =
+    submit_triggered_event ?deliver ?react ~current_installation ~models ~passive_owner
   let submit_ambient_event ?deliver ?models =
-    submit_ambient_event ?deliver ~models ~passive_owner
+    submit_ambient_event ?deliver ~current_installation:(fun () -> false) ~models ~passive_owner
   let discord_channel_directory_entry = discord_channel_directory_entry
   let discord_channel_directory_entries = discord_channel_directory_entries
   let discord_member_directory_page = discord_member_directory_page
@@ -2049,11 +2058,10 @@ let start_supervised_gateway (host : host_runtime) ~token =
           Gate_keeper_backend.accept_connector_with_model
             ~model_choice ~delivery ~clock:host.clock ~config
         in
-        let post ~authorize =
-          post_reply ~authorize:(fun () ->
-            authorize () && State.current_installation ~base_path:config.Workspace.base_path ~token)
-        in
-        Some { menu; select; post }
+        Some { menu; select; post = post_reply }
+      in
+      let current_installation config () =
+        State.current_installation ~base_path:config.Workspace.base_path ~token
       in
       let dispatch_for_config config delivery =
         Gate_keeper_backend.accept_connector ~delivery ~clock:host.clock ~config
@@ -2126,6 +2134,7 @@ let start_supervised_gateway (host : host_runtime) ~token =
                           ~on_event:(fun ev ->
                             let config = Mcp_server.workspace_config host.state in
                             submit_triggered_event
+                              ~current_installation:(current_installation config)
                               ~models:(models_for_config config)
                               ~passive_owner ingress
                               ~dispatch_for_delivery:(dispatch_for_config config)
@@ -2143,6 +2152,7 @@ let start_supervised_gateway (host : host_runtime) ~token =
                           ~on_ambient:(fun ev ->
                             let config = Mcp_server.workspace_config host.state in
                             submit_ambient_event
+                              ~current_installation:(current_installation config)
                               ~models:(models_for_config config)
                               ~passive_owner ingress
                               ~dispatch_for_delivery:(dispatch_for_config config)

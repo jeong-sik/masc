@@ -1309,7 +1309,11 @@ def select_native_account(source):
     # An omitted account-home already uses this effective native default.
     # Re-selecting it must retain the existing model bindings and settings.
     if account_home != default:
-        source['credential_replaced'] = True
+        # A new subscription home cannot inherit the original provider's
+        # API key file, environment variable or sign-in decision.
+        source.update(credential_replaced=True, credential_kind='none',
+                      credential_file=None, api_key_env='')
+        source.pop('official_login', None)
     return source
 
 
@@ -1691,8 +1695,13 @@ def resolve_model_spec(source, model, timeout, binary=None, base_path=None):
     if CHOICES[choice][1] is None:
         spec.update(endpoint=source['endpoint'])
         spec.update({key: source[key] for key in ('api_key_env', 'credential_file', 'provider_kind', 'request_path') if source.get(key)})
-    elif source['command']:
-        spec['command'] = source['command']
+    else:
+        if source['command']:
+            spec['command'] = source['command']
+        if source.get('credential_file'):
+            if choice != 'antigravity_acp':
+                raise SetupError('This client requires its declared file account. Select an existing tool-enabled model.')
+            spec['credential_file'] = source['credential_file']
     if source.get('account_home') and choice in ('claude_code', 'codex'):
         spec['account_home'] = source['account_home']
     if source.get('origin') == 'runtime_config' and not source.get('credential_replaced'):
@@ -1805,6 +1814,26 @@ def account_login_command(binary, client, command, account_home):
             '--account-home', account_home]
 
 
+def selected_login_available(row, inventory):
+    # A new binding on a file-backed provider must still identify exactly the
+    # location for which the installed client declared sign-in support.
+    if row.get('credential_file') and 'choice' in row:
+        provider_id = row.get('existing_provider_id')
+        selected = [item for item in inventory.get('integrations', [])
+                    if provider_id and item['id'] == provider_id
+                    and inventory_choice(item) == row['choice']
+                    and item.get('command') == row.get('command')
+                    and item.get('credential_file') == row['credential_file']]
+        if len(selected) != 1:
+            return False
+        row = selected[0]
+    if row.get('account_configured') and not row.get('account_home'):
+        return False
+    if row.get('credential_kind', 'none') != 'none' or row.get('credential_file'):
+        return bool(row.get('credential_file')) and row.get('official_login') is True
+    return row.get('official_login', True) is True
+
+
 def login_command(binary, runtime_id, specs, inventory, base_path=None):
     spec = next((spec for spec in specs if render(spec, binary, base_path=base_path)[0] == runtime_id), None)
     if spec:
@@ -1815,6 +1844,8 @@ def login_command(binary, runtime_id, specs, inventory, base_path=None):
         if row is None:
             return None
         choice, command = inventory_choice(row), row.get('command')
+    if not selected_login_available(row, inventory):
+        return None
     if choice in ('mistral_vibe', 'kimi_acp', 'antigravity_acp') and command:
         acp_args = {'mistral_vibe': ['--setup'], 'kimi_acp': ['login'], 'antigravity_acp': []}[choice]
         return [command] + acp_args

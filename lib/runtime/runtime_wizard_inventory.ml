@@ -48,6 +48,7 @@ type integration =
   ; protocol : string option
   ; choice : Runtime_setup_spec.choice option
   ; command : string option
+  ; official_login : bool
   ; origin : integration_origin
   ; configured_runtime_ids : string list
   ; setup_support : setup_support
@@ -73,8 +74,12 @@ let configured_runtime_ids (config : Runtime_schema.config) provider_id =
     then Some (Runtime_schema.binding_key binding) else None)
 ;;
 
+let official_login ~credentials choice =
+  Option.fold ~none:false ~some:(Runtime_setup_spec.supports_official_login ~credentials) choice
+;;
+
 let make_integration config ~id ~display_name ~protocol ~origin ~supported ~verification_supported
-    ~api_key_writable ~http_catalog_models_available ?enabled ?credential_kind ?choice ?command detail =
+    ~api_key_writable ~http_catalog_models_available ?enabled ?credentials ?choice ?command detail =
   let configured = configured_runtime_ids config id in
   let setup_support =
     if not supported then Unsupported
@@ -85,12 +90,15 @@ let make_integration config ~id ~display_name ~protocol ~origin ~supported ~veri
   ; protocol
   ; choice
   ; command
+  ; official_login = official_login ~credentials choice
   ; origin
   ; configured_runtime_ids = configured
   ; setup_support
   ; verification_supported
   ; enabled
-  ; credential_kind
+  ; credential_kind = (match origin with
+      | Runtime_config -> Some (credential_kind_of credentials)
+      | Agent_core_catalog | Masc_integration -> None)
   ; api_key_writable
   ; http_catalog_models_available
   ; detail
@@ -111,6 +119,7 @@ let integration_to_json (row : integration) =
     ([ "id", `String row.id
      ; "display_name", `String row.display_name
      ; "protocol", (match row.protocol with Some value -> `String value | None -> `Null)
+     ; "official_login", `Bool row.official_login
      ; "origin", `String (integration_origin_name row.origin)
      ; "configured_runtime_ids", `List (List.map (fun id -> `String id) row.configured_runtime_ids)
      ; "setup_support", setup_support_json row.setup_support
@@ -234,7 +243,7 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
         ~api_key_writable:(Runtime_setup_credentials.accepts_api_key provider)
         ~http_catalog_models_available
         ~enabled:provider.enabled
-        ~credential_kind:(credential_kind_of provider.credentials)
+        ?credentials:provider.credentials
         ?choice ?command (fields @ credential @ account_fields ~include_credential_references provider.account_home @ http_fields provider)) config.providers
   in
   let occupied = Hashtbl.create (List.length configured + List.length catalog) in
@@ -283,7 +292,7 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
     match Hashtbl.find_opt occupied id, choice, command with
     | None, _, _ -> Some id
     | Some row, Some selected, Some _
-      when row.choice <> choice || selected = Codex || selected = Claude_code ->
+      when not row.official_login || row.choice <> choice || selected = Codex || selected = Claude_code ->
       Some (fresh_id selected)
     | Some _, _, _ -> None
   in
@@ -398,13 +407,15 @@ let to_json ?(include_credential_references=false) (config : Runtime_schema.conf
                | None, None, Some tokens -> Some (tokens, Runtime_instance.Override)
                | None, None, None -> None in
              let credential = credential_fields ~include_credential_references provider.credentials in
+             let choice = Runtime_setup_spec.choice_of_provider provider in
              Some
                (`Assoc
                    ([ "id", `String (Runtime_schema.binding_key binding)
                     ; "provider_id", `String provider.id
                     ; "display_name", `String provider.display_name
                     ; "protocol", `String provider.protocol
-                    ; setup_choice (Runtime_setup_spec.choice_of_provider provider)
+                    ; setup_choice choice
+                    ; "official_login", `Bool (official_login ~credentials:provider.credentials choice)
                     ; "model", `String model.api_name
                     ; ( "max_context"
                       , match declared_context with

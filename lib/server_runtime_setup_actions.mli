@@ -22,12 +22,15 @@ type login_target = {
     references; [spawn_path] is that command resolved to the executable the
     login process spawns. *)
 val login_target_of_config : Runtime_schema.config -> integration_id:string -> (login_target, error) result
-(** Resolve the official client and executable from a runtime.toml already
-    read with {!config}. [spawn_path] is resolved in the server working
+(** Resolve the operator's official client and executable from a runtime.toml
+    already read with {!config}. Reject credential locations this sign-in
+    cannot update. [spawn_path] is resolved in the server working
     directory, before the login process moves to the account home. *)
 val login_declaration_of_config : Runtime_schema.config -> integration_id:string ->
   (Runtime_setup_login_client.client * string, error) result
-(** The configured client and command spelling, before executable lookup. *)
+(** The configured client and command spelling, before executable lookup.
+    Personal accounts can use the declaration as their own template.
+    Use {!login_target_of_config} for operator sign-in. *)
 val client_row_of_config : Runtime_schema.config -> Runtime_setup_login_client.native -> string option
 (** The id of the setup inventory row a login makes a new account of the
     client through: a Codex or Claude Code row that no provider of runtime.toml

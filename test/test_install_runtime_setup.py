@@ -967,6 +967,26 @@ class SelectedNativeAccounts(unittest.TestCase):
                 self.assertTrue(changed['credential_replaced'])
                 self.assertEqual(source['account_home'], str(configured))
 
+    def test_switching_from_claude_key_file_drops_only_the_previous_credential(self):
+        with tempfile.TemporaryDirectory() as home:
+            alternate = str(Path(home) / 'alternate')
+            source = dict(choice='claude_code', command='claude', account_home=home,
+                          credential_kind='file', credential_file='/fixture/initial/key',
+                          label='Claude', origin='runtime_config', provider_id='existing')
+            with patch.object(SETUP, 'pick', return_value=[1]), \
+                 patch.object(SETUP, 'ask_text', return_value=alternate):
+                changed = SETUP.select_native_account(source)
+            with patch.object(SETUP, 'render', return_value=('new.other', '')):
+                model = dict(id='other', context=8192)
+                _, spec = SETUP.resolve_model_spec(changed, model, 1)
+                self.assertEqual(spec['account_home'], alternate)
+                self.assertNotIn('credential_file', spec)
+                self.assertNotIn('existing_provider_id', spec)
+                with self.assertRaises(SETUP.SetupError):
+                    SETUP.resolve_model_spec(source, model, 1)
+                self.assertEqual(SETUP.resolve_model_spec(source, dict(model, existing=dict(
+                    id='existing.current', tools=True)), 1), ('existing.current', None))
+
     def test_new_account_requires_explicit_selection(self):
         with tempfile.TemporaryDirectory() as home:
             with patch.dict(os.environ, {'HOME': home, 'CODEX_HOME': ''}), patch.object(SETUP, 'pick', return_value=[0]) as pick:
@@ -2288,6 +2308,32 @@ class AcpAndGeminiWizardFlows(unittest.TestCase):
         self.assertEqual(SETUP.login_command('/fixture', row['id'], [], inventory), ['vibe'])
         row.pop('setup_choice')
         self.assertIsNone(SETUP.login_command('/fixture', row['id'], [], inventory))
+
+    def test_selected_credential_survives_adding_a_model_without_host_login(self):
+        credential = '/fixture/selected/account'
+        row = dict(id='art.first', provider_id='art', display_name='Design', protocol='acp',
+                   command='/opt/clients/agy', credential_kind='file', credential_file=credential,
+                   setup_choice='antigravity_acp', official_login=False, model='first', tools=True, max_context=8192)
+        integration = dict(row, id='art', origin='runtime_config', setup_support='existing_binding')
+        inventory = dict(runtimes=[row], integrations=[integration])
+        with patch.object(SETUP, 'official_client_path', return_value=None):
+            source = SETUP.connection_sources('/fixture', inventory)[0]
+        with patch.object(SETUP, 'render', return_value=('art.second', '')):
+            runtime_id, spec = SETUP.resolve_model_spec(source, dict(id='second', context=8192), 1, binary='/fixture')
+            self.assertEqual(spec.get('credential_file'), credential)
+            self.assertEqual(spec['existing_provider_id'], 'art')
+            self.assertIsNone(SETUP.login_command('/fixture', row['id'], [], inventory))
+            self.assertIsNone(SETUP.login_command('/fixture', runtime_id, [spec], inventory))
+            row.pop('credential_file')
+            self.assertIsNone(SETUP.login_command('/fixture', row['id'], [], inventory))
+            integration['official_login'] = True
+            integration['credential_file'] = '/fixture/changed'
+            self.assertIsNone(SETUP.login_command('/fixture', runtime_id, [spec], inventory))
+            integration['credential_file'] = credential
+            self.assertTrue(SETUP.selected_login_available(spec, inventory))
+            integration.pop('official_login')
+            self.assertFalse(SETUP.selected_login_available(spec, inventory))
+        self.assertFalse(SETUP.selected_login_available(dict(account_configured=True), inventory))
 
     def test_acp_prepare_connection_skips_native_account_selection(self):
         for choice, cmd in [

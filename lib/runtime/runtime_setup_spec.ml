@@ -97,11 +97,37 @@ let valid_endpoint value =
     && Uri.userinfo uri = None && Uri.query uri = [] && Uri.fragment uri = None
     && (match Uri.port uri with None -> true | Some port -> port >= 1 && port <= 65535)
   with Invalid_argument _ -> false
-(* Match pathlib's lexical POSIX File spelling without resolving symlinks or
-   reading a credential. Parent traversal remains explicit, as in the input. *)
+(* A trailing slash, dot or parent requires a directory. Reject it before
+   removing interior separators and dots. Keep a leading // and every
+   interior parent component: no filesystem lookups or symlink guessing. *)
 let reference_path path =
-  let prefix = if String.starts_with ~prefix:"//" path && not (String.starts_with ~prefix:"///" path) then "//" else "/" in
-  prefix ^ String.concat "/" (List.filter (fun part -> part <> "" && part <> ".") (String.split_on_char '/' path))
+  if Filename.is_relative path || String.ends_with ~suffix:"/" path
+     || List.mem (Filename.basename path) [ "."; ".." ]
+  then None
+  else
+    let prefix =
+      if String.starts_with ~prefix:"//" path && not (String.starts_with ~prefix:"///" path)
+      then "//" else "/"
+    in
+    let parts = String.split_on_char '/' path |> List.filter (fun p -> p <> "" && p <> ".") in
+    Some (prefix ^ String.concat "/" parts)
+
+let same_reference left right =
+  match reference_path left, reference_path right with
+  | Some a, Some b -> String.equal a b
+  | None, _ | Some _, None -> false
+
+let supports_official_login ~credentials choice =
+  match official_client choice, credentials with
+  | None, _ -> false
+  | Some _, None -> true
+  | Some client, Some (Runtime_schema.File path) ->
+    client = Runtime_official_cli_install.Antigravity
+    && (match Sys.getenv_opt "HOME" with
+        | None -> false
+        | Some home -> same_reference path (Runtime_acp_profile.antigravity_host_credential ~home))
+  | Some _, Some (Runtime_schema.Env _ | Runtime_schema.Inline _) -> false
+
 (* The operator's endpoint is one AGENT_CORE has no provider row for, so the
    deployment has to name the dialect itself; [protocol] only names the request
    shape. Same spellings as the catalog's own [kind]. *)
@@ -242,7 +268,10 @@ let of_json ?home_dir = function
       let* env = optional fields "api_key_env" in
       let* file = if List.mem_assoc "credential_file" fields then required fields "credential_file" |> Result.map Option.some else Ok None in
       let* credential = match file,env with
-        | Some path,None when not (Filename.is_relative path) -> Ok (Some (File_reference (reference_path path)))
+        | Some path,None ->
+          (match reference_path path with
+           | Some path -> Ok (Some (File_reference path))
+           | None -> invalid "credential reference")
         | None,Some name when env_name name -> Ok (Some (Env_reference name))
         | None,None -> Ok None | _ -> invalid "credential reference" in
       let* kind = optional fields "provider_kind" in
@@ -306,9 +335,10 @@ let of_json ?home_dir = function
               let* path = required fields "credential_file" in
               let path = match home_dir with
                 | Some home when String.starts_with ~prefix:"~/" path -> Filename.concat home (String.sub path 2 (String.length path - 2))
-                | Some home when path = "~" -> home | _ -> path in
-              let* () = if Filename.is_relative path then invalid "credential_file" else Ok () in
-              Ok (Some (reference_path path))
+                | Some _ | None -> path in
+              (match reference_path path with
+               | Some _ as path -> Ok path
+               | None -> invalid "credential_file")
             else Ok None
           in
           Ok oauth
@@ -397,7 +427,7 @@ let connection_matches spec (provider : Runtime_schema.provider) =
   let credential_matches expected = match expected, provider.credentials with
     | None, None -> true
     | Some (Env_reference name), Some (Runtime_schema.Env configured) -> name=configured
-    | Some (File_reference path), Some (Runtime_schema.File configured) -> path=configured
+    | Some (File_reference path), Some (Runtime_schema.File configured) -> same_reference path configured
     | None, Some (Runtime_schema.Env _ | Runtime_schema.File _ | Runtime_schema.Inline _)
     | Some (Env_reference _), (None | Some (Runtime_schema.File _ | Runtime_schema.Inline _))
     | Some (File_reference _), (None | Some (Runtime_schema.Env _ | Runtime_schema.Inline _))

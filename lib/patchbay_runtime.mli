@@ -121,7 +121,7 @@ val undelivered_cables :
   undelivered_cable list
 (** The cables of the patch into a Keeper's inbox that would deliver nothing
     with the patch enabled, in its order. Each is asked what a routing pass
-    asks: {!Patchbay_engine.admission} over [reading], then whether the
+    asks: {!Patchbay_toml.admission} over [reading], then whether the
     Keeper has a definition. A definition that cannot be looked up is not
     known to be missing: a pass tries that row again, and the cable is not
     listed. A cable into any other jack, a group's included, is not asked. *)
@@ -349,6 +349,13 @@ type guest_message_path =
       (** No enabled patch wires [keeper:<k>.out.guest_message], so the Keeper
           takes no guest message. A patch file that was not read or was
           refused is no enabled patch. *)
+  | Guest_path_closed of {
+      patch_id : string;
+      reason : Patchbay_passage.not_delivered;
+    }
+      (** The patch that wires it does not vouch for the Keeper now
+          ({!Patchbay_toml.admission}), so the Keeper takes no guest message
+          through it. *)
 
 val follow_guest_message :
   config:Workspace.config ->
@@ -362,9 +369,20 @@ val follow_guest_message :
     caller opens the turn on it or does not.
 
     [arrived] is the operations whose messages open this turn. Each adds one
-    line to the passage record of the cable. A turn that goes on after a wait
-    passes none, since its messages went through when it opened. With no cable
-    there is nothing to write a line on. *)
+    line to the passage record of the cable, and a closed path's line says
+    why. A turn that goes on after a wait passes none, since its messages went
+    through when it opened. With no cable there is nothing to write a line
+    on. *)
+
+val keeper_receiver : string -> string Patchbay_loop_laws.Recipients.receiver
+(** Whose Keeper the name is, for a patch that is being saved
+    ({!Patchbay_toml.authorize_write}). Each call reads the accounts. *)
+
+val keeper_receiver_in :
+  Runtime_account_access.reading ->
+  string ->
+  string Patchbay_loop_laws.Recipients.receiver
+(** {!keeper_receiver} over one reading of the accounts. *)
 
 val offer_webhook_sources : config:Workspace.config -> unit
 (** Routes the webhook deliveries the ingress store holds, oldest first, on a

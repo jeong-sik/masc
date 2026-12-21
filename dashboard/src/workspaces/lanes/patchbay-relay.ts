@@ -1064,6 +1064,7 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
     description: p.description,
     enabled: p.enabled,
     operatorAuthority: p.authority.__typename === 'PatchbayOperatorPatch',
+    owned: p.authority.__typename === 'PatchbayOwnedPatch',
     archetype: mapLaneArchetype(p.archetype),
     cover: p.cover ?? null,
     mounted: [...p.mounted],

@@ -11240,19 +11240,23 @@ let test_patchbay_out_jacks_produced () =
   let in_jacks address =
     List.map
       (fun (view : In_jacks.in_jack_view) ->
-        (Patchbay_first_class.in_jack_to_string view.in_jack, view.operator_only))
+        ( Patchbay_first_class.in_jack_to_string view.in_jack,
+          match view.authority with
+          | Patchbay_first_class.Any_patch -> "any patch"
+          | Patchbay_first_class.Vouching_patch -> "a patch that vouches for the Keeper"
+          | Patchbay_first_class.Operator_patch -> "an operator's patch" ))
       (jacks_at address).In_jacks.in_jacks
   in
-  Alcotest.(check (list (pair string bool)))
-    "a Keeper takes an event from anyone, and its guest path only from the operator"
+  Alcotest.(check (list (pair string string)))
+    "a Keeper takes an event from anyone, and its guest path from a patch that vouches for it"
     [
-      ("keeper:alice.in.inbox", false);
-      ("keeper:alice.in.guest_turn", true);
-      ("keeper:alice.in.guest_reply", true);
+      ("keeper:alice.in.inbox", "any patch");
+      ("keeper:alice.in.guest_turn", "a patch that vouches for the Keeper");
+      ("keeper:alice.in.guest_reply", "a patch that vouches for the Keeper");
     ]
     (in_jacks "keeper:alice");
-  Alcotest.(check (option bool))
-    "a group's dispatch is an in jack" (Some false)
+  Alcotest.(check (option string))
+    "a group's dispatch is an in jack" (Some "any patch")
     (List.assoc_opt "group:reviewers.in.dispatch_one" (in_jacks "group:reviewers"));
   match (jacks_at "group:reviewers").In_jacks.in_jack_forms with
   | [ form ] ->

@@ -10,6 +10,7 @@ import {
   parseOutJack,
   patchRequiresOperatorAuthority,
   portLabelOn,
+  renderPatchToml,
   shortJackLabel,
   type PatchbayCable,
 } from './patchbay-model'
@@ -165,6 +166,14 @@ describe('patchRequiresOperatorAuthority', () => {
     expect(patchRequiresOperatorAuthority({ operatorAuthority: false, cables: [cable('c-1', outJack(keeper, 'task_created'), run)] })).toBe(true)
     expect(patchRequiresOperatorAuthority({ operatorAuthority: false, cables: [cable('c-1', guestMessage, guestTurn)] })).toBe(true)
     expect(patchRequiresOperatorAuthority({ operatorAuthority: false, cables: [cable('c-1', guestAnswer, guestReply)] })).toBe(true)
+  })
+
+  // A person who turns their own guest path off saves the patch: written as an operator's, the server refuses it.
+  it('leaves a guest path in a person\'s own patch theirs, and a walk an operator\'s', () => {
+    const path = [cable('c-1', guestMessage, guestTurn), cable('c-2', guestAnswer, guestReply)]
+    expect(patchRequiresOperatorAuthority({ operatorAuthority: false, owned: true, cables: path })).toBe(false)
+    expect(renderPatchToml({ ...createEmptyPatch('guests'), owned: true, cables: path })).toContain('operator_authority = false')
+    expect(patchRequiresOperatorAuthority({ operatorAuthority: false, owned: true, cables: [cable('c-1', guestMessage, run)] })).toBe(true)
   })
 })
 

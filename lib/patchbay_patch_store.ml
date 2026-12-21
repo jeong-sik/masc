@@ -123,7 +123,7 @@ let load_patch_one ~config_root ~id :
   | File_absent -> Ok None
   | File_read_error msg -> Error (Patch_io_error msg)
   | File_contents content -> (
-      match Patchbay_toml.parse_toml ~id content with
+      match Patchbay_toml.parse_stored ~id content with
       | Ok doc -> Ok (Some doc)
       | Error err -> Error (Patch_parse_error err))
 
@@ -347,8 +347,9 @@ let save ~(config : Workspace_utils.config) ~(caller : Patchbay_toml.caller)
                         Error (refused_document err)
                     | Ok candidate -> (
                         match
-                          Patchbay_toml.authorize_write ~caller ~existing
-                            ~candidate
+                          Patchbay_toml.authorize_write
+                            ~receiver:Patchbay_runtime.keeper_receiver ~caller
+                            ~existing ~candidate
                         with
                         | Error auth_err ->
                             Error
@@ -362,7 +363,9 @@ let save ~(config : Workspace_utils.config) ~(caller : Patchbay_toml.caller)
                                 ~existing
                                 ~group_members:
                                   (group_members_now ~config ~config_root)
-                                ~is_operator_keeper candidate)
+                                ~is_operator_keeper
+                                ~receiver:Patchbay_runtime.keeper_receiver
+                                candidate)
                             with
                             | Error (Patchbay_toml.Save_rejected reason) ->
                                 Error (Save_validation_failure reason)

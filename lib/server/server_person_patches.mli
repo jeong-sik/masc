@@ -49,7 +49,8 @@ val delete : base_path:string -> Auth_gate.authenticated -> patch_id:string -> L
     them to the same caller ({!Patchbay_caller.read_access},
     {!Patchbay_offered_jacks}, {!Patchbay_offered_in_jacks}): each out jack
     with whether something sends on it, each jack with whether only a patch
-    with operator authority may name it, and each in port that takes a number
+    with operator authority may name it and whether a person's patch may name
+    it only at that person's own Keeper, and each in port that takes a number
     as a form.
 
     Without [module_], the modules in groups that have the same ports, with

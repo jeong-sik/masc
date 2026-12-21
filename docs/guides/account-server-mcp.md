@@ -310,12 +310,16 @@ document, the same document the Patchbay screen edits.
 
   | In a group | For a cable's | Each has |
   | --- | --- | --- |
-  | `out_ports` | `from` | `port`, `operator_only`, and `produced`: whether something sends on it. |
-  | `in_ports` | `to` | `port` and `operator_only`. |
-  | `in_port_forms` | `to` | `form` and `operator_only`. The port takes a number: in `in.quorum:<k>`, write how many members of the group get the event in place of `<k>`, at least 1. |
+  | `out_ports` | `from` | `port`, `operator_only`, `own_keeper_only`, and `produced`: whether something sends on it. |
+  | `in_ports` | `to` | `port`, `operator_only` and `own_keeper_only`. |
+  | `in_port_forms` | `to` | `form`, `operator_only` and `own_keeper_only`. The port takes a number: in `in.quorum:<k>`, write how many members of the group get the event in place of `<k>`, at least 1. |
 
   Only an operator's patch may name a port with `operator_only: true`, so a
-  save of yours that does is refused.
+  save of yours that does is refused. Your patch may name a port with
+  `own_keeper_only: true` only at a Keeper of yours. Those ports are the
+  path of a Keeper's Slack guests: a patch wires `out.guest_message` to
+  `in.guest_turn` and `out.guest_answer`, with `review = ""`, to
+  `in.guest_reply`, both at the same Keeper.
 - **One module at a time.** Give `module`, such as `group:<id>` or
   `tool:<name>`, and `out_jacks`, `in_jacks` and `in_jack_forms` hold the
   jacks of that module alone, each written in full. Ask this way for the

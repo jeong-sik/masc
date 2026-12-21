@@ -6,7 +6,10 @@
 
 (** Why a guest's turn does not open. *)
 type refusal =
-  | No_guest_path  (** No enabled patch carries the Keeper's guest messages. *)
+  | No_guest_path of string
+      (** No enabled patch carries the Keeper's guest messages, or the one that
+          does is not open now. The text is for the operator's log: what to
+          turn on, or the patch and why. *)
   | Continuation_unread of string
       (** Whether the turn goes on after a wait could not be read. *)
 
@@ -31,7 +34,3 @@ val open_turn :
 val no_guest_path_notice : string
 (** What the guest is told when there is [No_guest_path]: fixed text that says
     nothing of the patches. *)
-
-val no_guest_path_detail : string
-(** The detail the operation fails with then. It is for the operator's log
-    and names what to turn on. *)

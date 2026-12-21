@@ -3369,11 +3369,10 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
          Server_slack_guest_path.open_turn ~config:(Mcp_server.workspace_config state)
            ~keeper_name ~chat_writer ~pending_continuation batch_members
        with
-       | Error Server_slack_guest_path.No_guest_path ->
+       | Error (Server_slack_guest_path.No_guest_path detail) ->
          Server_slack_turn_reactions.tell turn_reactions ~keeper_name operation
            Server_slack_guest_path.no_guest_path_notice;
-         failed Keeper_chat_operation.Invalid_input
-           Server_slack_guest_path.no_guest_path_detail
+         failed Keeper_chat_operation.Invalid_input detail
        | Error (Server_slack_guest_path.Continuation_unread detail) ->
          failed Keeper_chat_operation.Store_unavailable detail
        | Ok () ->

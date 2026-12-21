@@ -2785,13 +2785,13 @@ let a_person_reads_the_jacks_over_mcp () =
            (made_of_ports address))
       addresses;
     Alcotest.(check (list string))
-      "a Keeper's jacks, with what only an operator's patch may name"
-      [ {|{"jack":"keeper:alpha.out.turn_closed","produced":true,"operator_only":false}|}
-      ; {|{"jack":"keeper:alpha.out.guest_message","produced":true,"operator_only":true}|}
-      ; {|{"jack":"keeper:alpha.out.guest_answer","produced":true,"operator_only":true}|}
-      ; {|{"jack":"keeper:alpha.in.inbox","operator_only":false}|}
-      ; {|{"jack":"keeper:alpha.in.guest_turn","operator_only":true}|}
-      ; {|{"jack":"keeper:alpha.in.guest_reply","operator_only":true}|}
+      "a Keeper's jacks, with whose patch may name each"
+      [ {|{"jack":"keeper:alpha.out.turn_closed","produced":true,"operator_only":false,"own_keeper_only":false}|}
+      ; {|{"jack":"keeper:alpha.out.guest_message","produced":true,"operator_only":false,"own_keeper_only":true}|}
+      ; {|{"jack":"keeper:alpha.out.guest_answer","produced":true,"operator_only":false,"own_keeper_only":true}|}
+      ; {|{"jack":"keeper:alpha.in.inbox","operator_only":false,"own_keeper_only":false}|}
+      ; {|{"jack":"keeper:alpha.in.guest_turn","operator_only":false,"own_keeper_only":true}|}
+      ; {|{"jack":"keeper:alpha.in.guest_reply","operator_only":false,"own_keeper_only":true}|}
       ]
       (let alpha = jacks ~module_:"keeper:alpha" () in
        [ row "out_jacks" "keeper:alpha.out.turn_closed" alpha
@@ -2957,8 +2957,8 @@ let the_jack_list_names_goals_sub_boards_and_schedules () =
         (List.map with_ports_of [ "goal:goal-open"; "board:releases"; digest ]);
       Alcotest.(check (list string))
         "a schedule's ports"
-        [ {|{"port":"out.tick","produced":true,"operator_only":false}|}
-        ; {|{"port":"out.all","produced":true,"operator_only":false}|}
+        [ {|{"port":"out.tick","produced":true,"operator_only":false,"own_keeper_only":false}|}
+        ; {|{"port":"out.all","produced":true,"operator_only":false,"own_keeper_only":false}|}
         ]
         (List.map Yojson.Safe.to_string (U.to_list (U.member "out_ports" (group_of every digest))));
       Alcotest.(check (pair (list string) (list string)))

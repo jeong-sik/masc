@@ -552,6 +552,7 @@
 - RFC image-endpoints-come-from-the-catalog is Accepted: the OpenAI image sibling follows the catalog default `gpt-image-2.6-sunburst`, Gemini and Glm image siblings also come from the catalog, and an OpenAI endpoint without a path gets `/v1/images/generations` (#61433).
 - RFC a-persons-patch-reaches-their-own-keepers reads a patch owner's standing in a layer below the one that writes owners, so a person's new patch never stops reaching their Keeper between merges; the GraphQL `authority` field is an interface with `editable` (#61449).
 - RFC a-keeper-keeps-knowledge-until-its-source-ends (Draft): Keeper long-term memory keeps only reusable knowledge, an item bound to a Task or Goal leaves turns when that source ends and returns if a Goal reopens, and the writer question carries new units, the core and related items instead of the whole memory. An answer commits whole or not at all, so a refused answer keeps its units, a question that holds one person's private conversation writes only items scoped to that person and leaves every turn heard by others unchanged, and only a retraction ignores whether an item's source is still open. The new Rocq suite `keeper_knowledge` proves the writer's six checks and what a turn receives (#61458).
+- The Keeper branch RFC's L2 grants occupancy only to reply posts (`Scoped` by conversation) and memory writes (`Ordered`); `Execute`, the browser and attached service tools stay `Whole` (#60899).
 
 ### Internal
 

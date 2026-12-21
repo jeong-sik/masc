@@ -10,6 +10,9 @@
 #
 # 손님 길의 케이블에는 조건(when)과 gate 를 두지 않아요.
 # 손님 말과 답을 나르는 쪽은 엔진이 아니라 masc 라서, 적힌 조건이 지켜지지 않아요.
+#
+# 답 케이블의 review 는 답을 먼저 볼 walk 의 이름이에요. "" 는 검토 없이 바로 보낸다는 뜻이에요.
+# 이 줄이 없으면 패치를 읽지 않아요.
 
 [patch]
 name = "Slack 손님 길"
@@ -26,3 +29,4 @@ to = "keeper:host.in.guest_turn"
 id = "guest-answer-to-reply"
 from = "keeper:host.out.guest_answer"
 to = "keeper:host.in.guest_reply"
+review = ""

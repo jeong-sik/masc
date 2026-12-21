@@ -1437,8 +1437,12 @@ export function renderPatchToml(patch: PatchbayPatch): string {
     lines.push(`wake = ${quoteTomlString(wakeModeToToml(cable.wake))}`)
     lines.push(`when = ${quoteTomlString(cable.whenFilter.trim() || 'any')}`)
     lines.push(`exclude_actor = ${cable.excludeActor ? 'true' : 'false'}`)
-    // A guest answer cable saved without this line sends its answers unreviewed.
-    if (cable.review !== undefined && cable.review !== null) lines.push(`review = ${quoteTomlString(cable.review)}`)
+    // A guest answer cable says who reviews it, "" for no one; the server refuses one that does not say. A name
+    // left on any other cable is written too, so the server refuses it instead of the save dropping it.
+    const reviewer = cable.review ?? null
+    if (reviewer !== null || parseOutJack(cable.fromJack)?.port.kind === 'guest_answer') {
+      lines.push(`review = ${quoteTomlString(reviewer ?? '')}`)
+    }
     if (cable.gate !== null && cable.gate.trim().length > 0) {
       lines.push(`gate = ${quoteTomlString(cable.gate.trim())}`)
     }

@@ -1384,6 +1384,25 @@ let test_a_guest_path_is_wired_on_the_stages () =
     (cable_strings both);
   Alcotest.(check bool) "the patch stays an operator patch" true
     both.operator_authority;
+  (* A reviewer on the answer cable does not make room for a second cable
+     between the same two jacks. *)
+  let reviewed =
+    List.map
+      (fun (cable : BL.cable_edge) ->
+        match FC.with_guest_review cable.from_jack (slug_exn "check") with
+        | Ok from_jack -> { cable with from_jack }
+        | Error (_ : string) -> cable)
+      both.cables
+  in
+  (match
+     SD.evaluate_target_compatibility
+       ~ctx:(empty_ctx ~operator_authority:true ~cables:reviewed ())
+       ~subject:(SD.Drag_cable_from_jack (out_exn "keeper:a.out.guest_answer"))
+       (SD.Snap_in_jack (in_exn "keeper:a.in.guest_reply"))
+   with
+  | Error (SD.Refuse_duplicate_cable _) -> ()
+  | Error reason -> Alcotest.fail (SD.refusal_reason_to_string reason)
+  | Ok () -> Alcotest.fail "a second cable joined a reviewed answer cable's jacks");
   (* Jack to jack, as the TOML names them. *)
   let jack_to_jack ctx =
     SD.evaluate_target_compatibility ~ctx

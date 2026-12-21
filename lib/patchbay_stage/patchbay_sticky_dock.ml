@@ -421,12 +421,17 @@ let has_directed_path ~(cables : BL.cable_edge list) ~start ~goal =
     done;
     !found
 
+(* A drawn cable names no reviewer, so the ports are compared as written: a
+   reviewed answer cable is already the cable between its two jacks. *)
 let cable_exists (cables : BL.cable_edge list) (from_j : FC.out_jack)
     (to_j : FC.in_jack) =
+  let from_port = FC.port_as_written from_j.FC.port in
   List.exists
     (fun (c : BL.cable_edge) ->
       FC.equal_module_addr c.BL.from_jack.FC.owner from_j.FC.owner
-      && FC.equal_out_port c.BL.from_jack.FC.port from_j.FC.port
+      && FC.equal_out_port
+           (FC.port_as_written c.BL.from_jack.FC.port)
+           from_port
       && FC.equal_module_addr c.BL.to_jack.FC.target to_j.FC.target
       && FC.equal_in_port c.BL.to_jack.FC.port to_j.FC.port)
     cables

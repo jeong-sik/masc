@@ -797,10 +797,37 @@ let parse_cable idx entries =
             Error (Invalid_schema (ctx ^ ": missing required 'from'"))
         | _, _, None -> Error (Invalid_schema (ctx ^ ": missing required 'to'"))
         | Some id, Some f_raw, Some t_raw ->
-            let reviewed from_jack =
-              match review_s with
-              | None -> Ok from_jack
-              | Some r_raw ->
+            (* An answer cable says who reviews it, [""] for no one. A page
+               that does not know the key leaves it out, and the cable without
+               its reviewer is a legal straight one: read as "no one", that
+               save would send reviewed answers unreviewed. *)
+            let reviewed (from_jack : Patchbay_first_class.out_jack) =
+              match
+                ( Patchbay_first_class.guest_source_of_port from_jack.port,
+                  review_s )
+              with
+              | ( Some
+                    (Patchbay_first_class.Guest_answer_source
+                      (_ : Patchbay_first_class.slug option)),
+                  None ) ->
+                  Error
+                    (Invalid_schema
+                       (ctx
+                      ^ ": a cable from out.guest_answer must say who reviews \
+                         the answer: 'review' is a walk id of this patch, or \
+                         \"\" for no one"))
+              | ( Some
+                    (Patchbay_first_class.Guest_answer_source
+                      (_ : Patchbay_first_class.slug option)),
+                  Some "" )
+              | (Some Patchbay_first_class.Guest_message_source | None), None ->
+                  Ok from_jack
+              | ( ( Some
+                      ( Patchbay_first_class.Guest_answer_source
+                          (_ : Patchbay_first_class.slug option)
+                      | Patchbay_first_class.Guest_message_source )
+                  | None ),
+                  Some r_raw ) ->
                   Result.bind
                     (map_schema_err ~ctx:(ctx ^ ".review")
                        (Patchbay_first_class.validate_slug r_raw))
@@ -1294,12 +1321,16 @@ let to_toml_string (doc : patch_doc) =
            (quote_toml_string (Patchbay_first_class.wake_mode_to_string cable.wake))
            (quote_toml_string (filter_to_string cable.filter))
            cable.exclude_actor);
-      Option.iter
-        (fun review ->
+      (match
+         Patchbay_first_class.guest_source_of_port cable.from_jack.port
+       with
+      | Some (Patchbay_first_class.Guest_answer_source review) ->
           Buffer.add_string buf
             (Printf.sprintf "review = %s\n"
-               (quote_toml_string (Patchbay_first_class.slug_to_string review))))
-        (Patchbay_first_class.guest_review cable.from_jack);
+               (quote_toml_string
+                  (Option.fold ~none:""
+                     ~some:Patchbay_first_class.slug_to_string review)))
+      | Some Patchbay_first_class.Guest_message_source | None -> ());
       match cable.gate with
       | None -> ()
       | Some cond ->

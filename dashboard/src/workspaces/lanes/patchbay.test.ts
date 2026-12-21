@@ -688,8 +688,8 @@ describe('patchbay-model', () => {
     expect(renderPatchToml({ ...patch, walks: [] })).not.toContain('[[walks]]')
   })
 
-  // As `Patchbay_toml.render`: an answer cable saved without its reviewer would send answers unreviewed.
-  it('writes back the reviewer a guest answer cable names', () => {
+  // As `Patchbay_toml.to_toml_string`: the server refuses an answer cable that does not say who reviews it.
+  it('writes who reviews a guest answer cable, and nothing of it on another cable', () => {
     const answer = {
       id: 'guest-out', fromJack: 'keeper:imp.out.guest_answer', toJack: 'keeper:imp.in.guest_reply',
       wake: 'NOW' as const, whenFilter: 'any', excludeActor: false, gate: null,
@@ -707,8 +707,10 @@ describe('patchbay-model', () => {
       'review = "check"',
     ].join('\n'))
     for (const unreviewed of [answer, { ...answer, review: null }]) {
-      expect(renderPatchToml({ ...patch, cables: [unreviewed] })).not.toContain('review =')
+      expect(renderPatchToml({ ...patch, cables: [unreviewed] })).toContain('review = ""')
     }
+    const message = { ...answer, fromJack: 'keeper:imp.out.guest_message', toJack: 'keeper:imp.in.guest_turn' }
+    expect(renderPatchToml({ ...patch, cables: [message] })).not.toContain('review =')
   })
 
   it('derives concise plain-Korean flow summary chips collapsing 1-to-1 GATE passthroughs', () => {
@@ -1358,7 +1360,8 @@ describe('PatchbayRack DOM integration', () => {
     await act(async () => { fireEvent.change(review(), { target: { value: '' } }) })
 
     await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
-    expect(saved[0]!.toml).not.toContain('review =')
+    expect(saved[0]!.toml).toContain('review = ""')
+    expect(saved[0]!.toml).not.toContain('review = "guest-answer-check"')
     expect(saved[0]!.toml).toContain('from = "keeper:imp.out.guest_answer"')
   })
 

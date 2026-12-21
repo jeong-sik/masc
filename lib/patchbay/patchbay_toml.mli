@@ -106,6 +106,8 @@ val parse_toml : id:string -> string -> (patch_doc, parse_error) result
       placed [walk:<id>] card only for a walk the patch declares;
     - jack strings as {!Patchbay_first_class.parse_out_jack} and
       {!Patchbay_first_class.parse_in_jack} read them;
+    - [review] on every cable from [out.guest_answer] and on no other: the id
+      of the walk that reviews the answer, or [""] for no one;
     - {!needs_operator_authority} requires [operator_authority = true];
     - static graph validity via {!Patchbay_signal.validate_graph}. *)
 

@@ -4613,10 +4613,11 @@ let test_saving_holds_the_guest_path_to_its_laws () =
   let asks =
     cable "asks" "keeper:imp.out.guest_message" "keeper:imp.in.guest_turn"
   in
-  let replies =
+  let reviewed_by reviewer =
     cable "replies" "keeper:imp.out.guest_answer" "keeper:imp.in.guest_reply"
+    ^ Printf.sprintf "review = %S\n" reviewer
   in
-  let reviewed_by reviewer = replies ^ Printf.sprintf "review = %S\n" reviewer in
+  let replies = reviewed_by "" in
   let of_guests ?(keeper = "imp") ?(patch = "guests") rule =
     Printf.sprintf "keeper:%s in patch '%s': %s" keeper patch rule
   in
@@ -4681,7 +4682,8 @@ let test_saving_holds_the_guest_path_to_its_laws () =
     ^ cable "says" "keeper:imp.out.turn_closed" "keeper:imp.in.guest_turn");
   check_save "a guest answer into an inbox" [ answer_elsewhere ]
     (asks
-    ^ cable "replies" "keeper:imp.out.guest_answer" "keeper:imp.in.inbox");
+    ^ cable "replies" "keeper:imp.out.guest_answer" "keeper:imp.in.inbox"
+    ^ "review = \"\"\n");
   check_save "something other than a guest answer into the guest reply"
     [ reply_other_input ]
     (asks ^ replies
@@ -4714,7 +4716,8 @@ let test_saving_holds_the_guest_path_to_its_laws () =
   check_save "two cables from the guest answer jack" [ answer_twice () ]
     (asks ^ replies
     ^ cable "replies-again" "keeper:imp.out.guest_answer"
-        "keeper:imp.in.guest_reply");
+        "keeper:imp.in.guest_reply"
+    ^ "review = \"\"\n");
   check_save "the guest message half alone" [ unpaired ] asks;
   check_save "the guest answer half alone" [ unpaired ] replies;
   (* Across enabled patches a Keeper's guests have one path, and the later
@@ -4756,8 +4759,8 @@ let test_saving_holds_the_guest_path_to_its_laws () =
     "a filter" true
     (List.mem refused (conditional "when = \"verdict:approved\"\n"))
 
-(* A cable names a reviewer only from out.guest_answer, once, by a walk id,
-   and the patch writes the reviewer back where it read it. *)
+(* A cable from out.guest_answer says who reviews the answer, by a walk id or
+   "" for no one, and no other cable does. The patch writes back what it read. *)
 let test_a_guest_answer_cable_names_its_reviewer () =
   let head = "[patch]\nname = \"guests\"\noperator_authority = true\n" in
   let answer lines =
@@ -4816,6 +4819,24 @@ let test_a_guest_answer_cable_names_its_reviewer () =
   Alcotest.(check bool)
     "the reviewer is written back" true
     (must_parse_patch ~id:"guests" (Patchbay_toml.to_toml_string doc) = doc);
+  let straight = must_parse_patch ~id:"guests" (head ^ answer "review = \"\"\n") in
+  Alcotest.(check (list (option string)))
+    "an empty reviewer is no reviewer" [ None ]
+    (List.map
+       (fun (cable : Patchbay_signal.cable) ->
+         Option.map Patchbay_first_class.slug_to_string
+           (Patchbay_first_class.guest_review cable.from_jack))
+       straight.cables);
+  Alcotest.(check bool)
+    "a cable without a reviewer is written so that it reads back" true
+    (must_parse_patch ~id:"guests" (Patchbay_toml.to_toml_string straight)
+    = straight);
+  (* A dashboard page opened before the key existed saves the cable without
+     it. Read as "no one", that save would drop the reviewer in silence. *)
+  refused "an answer cable that does not say who reviews it"
+    "[[cables]][0]: a cable from out.guest_answer must say who reviews the \
+     answer: 'review' is a walk id of this patch, or \"\" for no one"
+    (answer "");
   refused "a reviewer on a guest message cable"
     "[[cables]][0].review: review names a walk only on a cable from \
      out.guest_answer, not out.guest_message"

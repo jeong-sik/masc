@@ -46,12 +46,14 @@ let entry_in apps keeper_name =
   | Some entry -> entry
   | None -> not_started
 
-(* [f] runs again when another writer changed the table first, so every
-   caller below passes a pure [f]. Returns the table [f] replaced. *)
-let rec update f =
+(* A failed CAS retries a pure transition. Only the result belonging to the
+   committed snapshot is returned, even if several sockets claim at once. *)
+let rec transition f =
   let current = Atomic.get table in
-  let next = f current in
-  if Atomic.compare_and_set table current next then current else update f
+  let next, result = f current in
+  if Atomic.compare_and_set table current next then result else transition f
+
+let update f = transition (fun current -> f current, current)
 
 let app_changed = Eio.Condition.create ()
 
@@ -173,84 +175,93 @@ let close_in keepers ~keeper_name reason =
     with_state keepers ~keeper_name ~bot_token (Slack_app.Closed reason)
   | Some (With_app { state = Slack_app.Closed _; _ } | Without_app _) | None -> keepers
 
-(* Open Keeper apps, other than [except], whose verified app id is
-   [app_id]. *)
-let open_keepers_with_app_id ~except keepers ~app_id =
+(* Preserve a verified ID on a conflict until the slot is explicitly
+   replaced or removed. Closing the sockets must not release that ID. *)
+let other_claim keepers ~except ~app_id =
+  let open Connector_laws in
   Name_map.fold
-    (fun keeper_name slot found ->
-       match slot with
-       | With_app { state = Slack_app.Open { bot; connected = _ }; _ }
-         when String.equal bot.Slack_app.bot_app_id app_id && not (String.equal keeper_name except) ->
-         keeper_name :: found
-       | With_app { state = Slack_app.Open _ | Slack_app.Verifying | Slack_app.Closed _; _ }
-       | Without_app _ ->
-         found)
-    keepers []
+    (fun name slot found ->
+       if String.equal name except then found
+       else
+         match slot with
+         | With_app { state = Slack_app.Open { bot; _ }; _ }
+           when String.equal bot.Slack_app.bot_app_id app_id -> Open_peer name
+         | With_app { state = Slack_app.Closed reason; _ } ->
+           (match reason with
+            | Slack_app.Identity (Slack_app.Same_app_as { app_id = held; _ }) ->
+              (match found with
+               | Open_peer _ | Conflicting_peer _ -> found
+               | Free_app -> if String.equal held app_id then Conflicting_peer name else found)
+            | Slack_app.Identity (Slack_app.Hello_without_app_id | Slack_app.App_id_mismatch)
+            | Slack_app.Gateway_unavailable | Slack_app.Rejected _ -> found)
+         | With_app { state = Slack_app.Verifying | Slack_app.Open _; _ }
+         | Without_app _ -> found)
+    keepers Free_app
 
-(* RFC §3.3 step 4–5, in order: no app id, the bot token's app differs, the
-   same app is already open. Two Keeper apps on one app both close. *)
-let keeper_hello_verdict current ~keeper_name ~(bot : Slack_app.bot_identity) ~app_id =
+let same_bot (a : Slack_app.bot_identity) (b : Slack_app.bot_identity) =
+  String.equal a.bot_app_id b.bot_app_id &&
+  String.equal a.bot_user_id b.bot_user_id &&
+  String.equal a.team_id b.team_id
+
+let keeper_hello_verdict current ~keeper_name ~previous ~(bot : Slack_app.bot_identity) ~app_id =
+  let open Connector_laws in
   match app_id with
-  | None -> Error Slack_app.Hello_without_app_id, []
-  | Some app_id when not (String.equal app_id bot.bot_app_id) -> Error Slack_app.App_id_mismatch, []
-  | Some app_id -> (
-    match open_keepers_with_app_id ~except:keeper_name current.keepers ~app_id with
-    | other :: _ as same_keepers ->
-      Error (Slack_app.Same_app_as { keeper_name = other }), same_keepers
-    | [] -> Ok (), [])
+  | None | Some "" -> settle_hello No_socket_app Free_app
+  | Some id when not (String.equal id bot.bot_app_id)
+                 || Option.exists (fun old -> not (same_bot old bot)) previous ->
+    settle_hello Wrong_socket_app Free_app
+  | Some id ->
+    settle_hello Verified_socket_app (other_claim current.keepers ~except:keeper_name ~app_id:id)
 
-let fail_app_in apps ~keeper_name reason =
-  Name_map.add keeper_name
-    { (entry_in apps keeper_name) with connection = Slack_gateway_state.Failed reason }
-    apps
+let set_phase apps keeper_name connection =
+  Name_map.add keeper_name { (entry_in apps keeper_name) with connection } apps
+
+let refuse_identity current ~keeper_name rejection =
+  let reason = Slack_app.Identity rejection in
+  { current with
+    apps = set_phase current.apps keeper_name (Slack_gateway_state.Failed reason)
+  ; keepers = close_in current.keepers ~keeper_name reason
+  }
 
 let claim_keeper_hello ~keeper_name ~bot ~app_id =
-  let verdict = ref (Ok ()) in
-  let previous =
-    update (fun current ->
-      match Name_map.find_opt keeper_name current.keepers with
-      | Some (With_app { state = Slack_app.Closed (Slack_app.Identity rejection); _ }) ->
-        verdict := Error rejection;
-        current
-      | Some (With_app { state = Slack_app.Closed (Slack_app.Rejected _ | Slack_app.Gateway_unavailable); _ } | Without_app _)
-      | None ->
-        verdict := Ok ();
-        current
-      | Some (With_app { state = Slack_app.Verifying | Slack_app.Open _; bot_token }) -> (
-        match keeper_hello_verdict current ~keeper_name ~bot ~app_id with
-        | Ok (), _ ->
-          verdict := Ok ();
-          let apps =
-            Name_map.add keeper_name
-              { (entry_in current.apps keeper_name) with connection = Slack_gateway_state.Connected }
-              current.apps
-          in
-          { current with
-            apps
-          ; keepers =
-              with_state current.keepers ~keeper_name ~bot_token
-                (Slack_app.Open { bot; connected = true })
-          }
-        | Error rejection, also_closed ->
-          verdict := Error rejection;
-          let this_reason = Slack_app.Identity rejection in
-          let other_reason = Slack_app.Identity (Slack_app.Same_app_as { keeper_name }) in
-          let keepers =
-            List.fold_left
-              (fun keepers other -> close_in keepers ~keeper_name:other other_reason)
-              (close_in current.keepers ~keeper_name this_reason)
-              also_closed
-          in
-          let apps =
-            List.fold_left
-              (fun apps other -> fail_app_in apps ~keeper_name:other other_reason)
-              (fail_app_in current.apps ~keeper_name this_reason)
-              also_closed
-          in
-          { current with apps; keepers }))
+  let claim current ~previous ~bot_token =
+    let refuse current reason =
+      refuse_identity current ~keeper_name reason, Error reason
+    in
+    match keeper_hello_verdict current ~keeper_name ~previous ~bot ~app_id with
+    | Connector_laws.Reject_absent -> refuse current Slack_app.Hello_without_app_id
+    | Reject_wrong -> refuse current Slack_app.App_id_mismatch
+    | Open_here ->
+      { current with
+        apps = set_phase current.apps keeper_name Slack_gateway_state.Connected
+      ; keepers =
+          with_state current.keepers ~keeper_name ~bot_token
+            (Slack_app.Open { bot; connected = true })
+      }, Ok ()
+    | Close_both other ->
+      let conflict keeper_name = Slack_app.Same_app_as { keeper_name; app_id = bot.bot_app_id } in
+      let both = refuse_identity current ~keeper_name:other (conflict keeper_name) in
+      refuse both (conflict other)
+    | Stay_closed other ->
+      refuse current (Slack_app.Same_app_as { keeper_name = other; app_id = bot.bot_app_id })
   in
-  if not (Atomic.get table == previous) then announce ();
-  !verdict
+  let changed, result =
+    transition (fun current ->
+      let next, result =
+        match Name_map.find_opt keeper_name current.keepers with
+        | Some (With_app { state = Slack_app.Closed (Slack_app.Identity reason); _ }) ->
+          current, Error reason
+        | Some (With_app { state = Slack_app.Closed (Slack_app.Rejected _ | Slack_app.Gateway_unavailable); _ }
+               | Without_app _) | None -> current, Ok ()
+        | Some (With_app { state = Slack_app.Verifying; bot_token }) ->
+          claim current ~previous:None ~bot_token
+        | Some (With_app { state = Slack_app.Open { bot = old; _ }; bot_token }) ->
+          claim current ~previous:(Some old) ~bot_token
+      in
+      next, (current != next, result))
+  in
+  if changed then announce ();
+  result
 
 let closed_by_other ~keeper_name =
   match Name_map.find_opt keeper_name (Atomic.get table).keepers with
@@ -457,20 +468,22 @@ let follow_connection keepers ~keeper_name (next : Slack_gateway_state.connectio
       keepers)
 
 let set_connection ~keeper_name next =
-  let previous =
-    update (fun current ->
-      { current with
-        apps =
-          Name_map.add keeper_name
-            { (entry_in current.apps keeper_name) with connection = next }
-            current.apps
-      ; keepers = follow_connection current.keepers ~keeper_name next
-      })
+  let changed =
+    transition (fun current ->
+      (* A socket may publish its own observations after another socket has
+         closed it. Neither the public snapshot nor the slot may reopen. *)
+      match Name_map.find_opt keeper_name current.keepers with
+      | Some (With_app { state = Slack_app.Closed _; _ }) -> current, false
+      | Some (With_app { state = Slack_app.Verifying | Slack_app.Open _; _ } | Without_app _)
+      | None ->
+        let keepers = follow_connection current.keepers ~keeper_name next in
+        let changed =
+          keepers != current.keepers
+          || not (Slack_gateway_state.same_phase (entry_in current.apps keeper_name).connection next)
+        in
+        { current with apps = set_phase current.apps keeper_name next; keepers }, changed)
   in
-  if
-    (not (Slack_gateway_state.same_phase (entry_in previous.apps keeper_name).connection next))
-    || not (previous.keepers == (Atomic.get table).keepers)
-  then announce ()
+  if changed then announce ()
 
 let update_entry ~keeper_name f =
   let previous =

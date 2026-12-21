@@ -101,8 +101,9 @@ val claim_keeper_hello :
   (unit, Slack_app.identity_rejection) result
 (** A Keeper app received [hello] naming [app_id]. In one update, in order:
     no app id is [Hello_without_app_id]; an app id other than
-    [bot.bot_app_id] is [App_id_mismatch]; another open Keeper app's app id
-    is [Same_app_as] that app, and that app closes too. A rejection closes
+    [bot.bot_app_id] is [App_id_mismatch]; an app ID claimed by another
+    Keeper is [Same_app_as]. Both are closed until reconfigured. A third
+    claimant cannot use a conflict to become the sole open app. A rejection closes
     this app; otherwise it is [Open { bot; connected = true }]. An app
     another app already closed returns that reason. An entry that is
     [Not_started], [Closed (Rejected _ | Gateway_unavailable)] or missing is

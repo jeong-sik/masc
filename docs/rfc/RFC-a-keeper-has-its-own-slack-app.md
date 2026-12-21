@@ -158,7 +158,7 @@ and slack_api_error = private  (* 갈래와 이름은 늘 slack_api_error_of_str
 (** hello 의 앱 id 로 걸린 것만 담는다. 상태 기계 입력 [Identity_rejected] 가 싣는다. *)
 and identity_rejection =
   | App_id_mismatch  (** 앱 수준 토큰과 봇 토큰이 다른 앱이다 *)
-  | Same_app_as of { keeper_name : string }  (** 그 Keeper 의 앱이 같은 앱 id 로 열려 있다 *)
+  | Same_app_as of { keeper_name : string; app_id : string }  (** 다른 Keeper와 겹친 앱 ID를 보관한다 *)
   | Hello_without_app_id  (** hello 에 connection_info.app_id 가 없다 *)
 
 and bot_identity = {
@@ -200,7 +200,7 @@ Keeper 앱을 여는 순서
 4. I/O 층이 `hello` 의 앱 id 를 앱 표와 견준다. 상태 기계는 다른 앱을 모르므로 견주지 않는다. 견주는 것은 셋이고, 순서대로 한다. 앞에서 걸리면 뒤는 하지 않는다.
    - 첫째: `hello` 에 앱 id 가 없으면 `Hello_without_app_id` 로 닫는다. 확인하지 못한 앱으로 받지 않는다. 층 0 에서는 늘 있었다.
    - 둘째: 2의 앱 id 와 다르면 `App_id_mismatch` 다. 그 앱만 닫는다. 두 Keeper 앱의 토큰을 엇갈려 적었거나, 다른 앱에서 새로 발급한 토큰을 적은 경우다.
-   - 셋째: 다른 열린 앱의 앱 id 와 같으면 `Same_app_as _` 다.
+   - 셋째: 다른 Keeper가 열었거나 충돌로 닫힌 설정과 앱 ID가 같으면 `Same_app_as _` 다. 충돌한 설정은 교체하거나 제거할 때까지 확인한 앱 ID를 유지한다. 세 번째 연결도 거절하며 이미 닫힌 소켓의 실패 원인을 바꾸지 않는다.
 5. 셋째에서 걸리면 겹친 두 Keeper 앱을 둘 다 닫는다.
 6. 닫는 법
    - 상태 기계에 입력 `Identity_rejected of identity_rejection` 을 넣는다. `Awaiting_hello`, `Connected`, `Reconnect_pending` 에서 받는다. 상태 기계는 `Failed` 로 가고 `Close_wss` 를 낸다. 앱 상태는 `Closed (Identity _)` 다.

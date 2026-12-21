@@ -63,7 +63,7 @@ let connector_post_gate_input ~connector ~channel_id ~content ~mention_user_ids
    input with it was made by masc's question path. *)
 let ask_id_field = Field.ask_id
 
-let discord_ask_post_gate_input ~ask_id ~channel_id ~content ?reply_to_message_id () =
+let discord_ask_post_gate_input ~ask_id ~channel_id ~content ?reply_to_message_id ?question () =
   `Assoc
     ([ Field.connector, `String Keeper_surface_post.discord_label
      ; Field.channel_id, `String channel_id
@@ -71,7 +71,8 @@ let discord_ask_post_gate_input ~ask_id ~channel_id ~content ?reply_to_message_i
      ; Field.mention_user_ids, `List []
      ]
      @ reply_fields reply_to_message_id
-     @ [ Field.ask_id, `String ask_id ])
+     @ [ Field.ask_id, `String ask_id ]
+     @ (match question with None -> [] | Some q -> Discord_question.fields q))
 ;;
 
 type connector_post_replay =
@@ -247,11 +248,21 @@ let connector_post_replay_of_gate_input input =
           reject_unknown
             ~allowed:
               [ Field.connector; Field.channel_id; Field.content; Field.mention_user_ids
-              ; Field.reply_to_message_id; Field.ask_id
+              ; Field.reply_to_message_id; Field.ask_id; "components"; "flags"
               ]
             fields
         in
         let* ask_id = required_string Field.ask_id fields in
+        let* () =
+          (* Only allow the two fields together. The sender compares the
+             entire approval to the open record before sending. *)
+          match List.filter (fun (name, _) -> name = "components" || name = "flags") fields
+                |> List.sort (fun (a, _) (b, _) -> String.compare a b) with
+          | [] -> Ok ()
+          | [ "components", `List (_ :: _); "flags", `Int flags ]
+            when flags = Discord_question.components_v2 -> Ok ()
+          | _ -> Error "invalid approved Discord question components"
+        in
         let* () =
           match mention_user_ids with
           | [] -> Ok ()

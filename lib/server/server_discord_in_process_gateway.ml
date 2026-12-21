@@ -1610,6 +1610,39 @@ let ensure_ingress (host : host_runtime) =
     ingress
 ;;
 
+(* This runs on the socket switch, outside both the dispatch FIFO and the
+   Keeper lane. Acknowledge first, then consult the live binding and log. *)
+let respond_to_interaction ~clock ~token ~base_path interaction =
+  let module Answer = Keeper_ask_interaction in
+  match Discord_interaction.acknowledge ~clock interaction with
+  | Complete -> ()
+  | Unconfirmed -> Log.Discord.warn "Discord question acknowledgement unconfirmed"
+  | Deferred submission ->
+    let channel_id = submission.channel_id in
+    let outcome =
+      match State.resolve_keeper_for_channel_result ~channel_id ~guild_id:submission.guild_id with
+      | Error error ->
+        log_binding_lookup_failure ~channel_id error;
+        Answer.Retry
+      | Ok None -> Answer.Not_this_message
+      | Ok (Some binding) ->
+        Answer.discord ~base_path ~keeper_name:binding.keeper_name ~now:(Eio.Time.now clock) submission
+    in
+    let notice = Answer.notice outcome in
+    let notify () =
+      if not (Discord_interaction.notify ~clock interaction ~text:notice)
+      then Log.Discord.warn "Discord question notice failed"
+    in
+    if Answer.closed outcome then (
+      match Discord_rest_client.settle_question ~clock ~token ~channel_id
+              ~message_id:submission.message_id ~body:submission.body ~notice with
+      | Ok () -> ()
+      | Error _ ->
+        Log.Discord.warn "Discord question settled but message edit failed";
+        notify ())
+    else notify ()
+;;
+
 let start_supervised_gateway (host : host_runtime) ~token =
   if Option.is_some (Eio.Switch.get_error host.sw) then ()
   else begin
@@ -1698,6 +1731,9 @@ let start_supervised_gateway (host : host_runtime) ~token =
                           ~trigger_policy:current_trigger_policy
                           ~on_phase_change:(fun () ->
                             Gate_connector_announce.changed ~connector_id:State.connector_id)
+                          ~on_interaction:(fun interaction ->
+                            let config = Mcp_server.workspace_config host.state in
+                            respond_to_interaction ~clock:host.clock ~token ~base_path:config.base_path interaction)
                           ~on_event:(fun ev ->
                             let config = Mcp_server.workspace_config host.state in
                             submit_triggered_event

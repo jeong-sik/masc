@@ -982,7 +982,7 @@ let test_a_question_asked_in_discord_goes_to_that_channel_through_the_gate () =
     fail ("the post does not wait for an operator: " ^ Yojson.Safe.to_string outcome);
   check bool "and for which approval" true (member "approval_id" outcome <> `Null);
   check bool "the Slack field stays out" true (member "slack_post" result = `Null);
-  let text = "질문이 있어요. 대시보드에서 답해 주세요.\n\n**deploy**\n\nDeploy now?\n\n- yes\n- no" in
+  let text = "**deploy**\n\nDeploy now?\n\n- yes\n- no" in
   (match pending_posts ~base_path with
    | [ input ] ->
      check string "to the conversation that asked" discord_channel_id
@@ -990,6 +990,8 @@ let test_a_question_asked_in_discord_goes_to_that_channel_through_the_gate () =
      check string "as a reply to the message that led to it" discord_message
        (input |> member "reply_to_message_id" |> to_string);
      check string "the question as it was recorded" text (input |> member "content" |> to_string);
+     check int "Components V2 in the reviewed request" Discord_question.components_v2 (member "flags" input |> to_int);
+     check bool "buttons accompany the question" true (List.length (member "components" input |> to_list) > 1);
      check string "marked as that question's post" ask_id (input |> member "ask_id" |> to_string);
      check bool "naming no one" true (input |> member "mention_user_ids" = `List []);
      (match Keeper_connector_post_replay.connector_post_replay_of_gate_input input with
@@ -1006,6 +1008,47 @@ let test_a_question_asked_in_discord_goes_to_that_channel_through_the_gate () =
    | inputs -> fail (Printf.sprintf "expected one held post, got %d" (List.length inputs)));
   check int "the question is open meanwhile" 1
     (Keeper_ask_store.open_ask_count ~base_path ~keeper_name:"alpha")
+;;
+
+let test_discord_click_has_one_author_and_one_answer () =
+  with_persistence @@ fun config ensure_keeper ->
+  let keeper_name = "alpha" in
+  ensure_keeper keeper_name;
+  ignore (Masc_test_deps.init_unified_tool_registry ());
+  let base_path = config.Workspace.base_path in
+  holding_every_post config @@ fun () ->
+  with_discord_binding config @@ fun () ->
+  let ask_id = ask_in_turn ~config ~keeper_name ~continuation_channel:(discord_conversation ())
+    ~turn_kind:Turn_record.Direct () in
+  let input = List.hd (pending_posts ~base_path) in
+  let field = Yojson.Safe.Util.member in
+  let items = Yojson.Safe.Util.to_list in
+  let components = field "components" input in
+  let button = List.nth (items components) 1 |> field "components" |> items |> List.hd in
+  let message_id = "7777" in
+  let submit ?(guild = "523456789012345678") actor =
+    let payload = `Assoc [
+      "type", `Int 3; "guild_id", `String guild; "channel_id", `String discord_channel_id
+    ; "member", `Assoc [ "user", `Assoc [ "id", `String actor ] ]
+    ; "data", `Assoc [ "component_type", field "type" button; "custom_id", field "custom_id" button ]
+    ; "message", `Assoc [ "id", `String message_id; "channel_id", `String discord_channel_id
+                        ; "author", `Assoc [ "id", `String "333" ]; "components", components ] ] in
+    match Discord_question.parse ~bot_user_id:"333" payload with
+    | Some (Defer s) -> Keeper_ask_interaction.discord ~base_path ~keeper_name ~now:200. s
+    | _ -> fail "message not recognized"
+  in
+  check bool "unposted" true (submit discord_asker = Not_this_message);
+  Keeper_ask_store.remember_delivery ~base_path ~keeper_name ~ask_id ~message_id |> Result.get_ok;
+  check bool "not the opener" true (submit "999" = Not_authorized);
+  check bool "different guild" true (submit ~guild:"999" discord_asker = Not_this_message);
+  check int "no premature pointer" 0 (List.length (pending_asks ~base_path ~keeper_name));
+  check bool "accepted" true (submit discord_asker = Recorded);
+  check bool "repeat" true (submit discord_asker = Already_answered);
+  check int "canonical pointer" 1 (List.length (pending_asks ~base_path ~keeper_name));
+  match Keeper_ask_store.settled ~base_path ~keeper_name ~ask_id with
+  | Some (Answered_by { responder; _ }) ->
+    check (option string) "opener" (Some discord_asker) responder.actor_id
+  | _ -> fail "no canonical answer"
 ;;
 
 let test_a_question_discord_cannot_show_is_still_recorded () =
@@ -1703,6 +1746,8 @@ let () =
             test_a_woken_turn_asks_in_discord_for_no_one
         ; test_case "a question asked in Discord goes to that channel through the Gate" `Quick
             test_a_question_asked_in_discord_goes_to_that_channel_through_the_gate
+        ; test_case "Discord binds a click to a post and its opening user" `Quick
+            test_discord_click_has_one_author_and_one_answer
         ; test_case "a question Discord cannot show is still recorded" `Quick
             test_a_question_discord_cannot_show_is_still_recorded
         ; test_case "the message shows the whole question" `Quick

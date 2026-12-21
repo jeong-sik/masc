@@ -48,6 +48,9 @@ type error =
   | Other of { request_id : string; reason : string; body_bytes : int }
     (** A response whose body or shape was not usable. *)
 
+val api_base : string
+val user_agent : string
+
 type snowflake
 (** Validated Discord identifier: a non-empty decimal string. *)
 
@@ -123,6 +126,16 @@ val send_message :
     Works for guild text channels, DM channels, and threads.
 
     @raise nothing — failures are surfaced as typed {!error}. *)
+
+val post_question :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  token:string -> channel_id:string -> ?reply_to_message_id:string ->
+  Discord_question.t -> (string, error) result
+
+val settle_question :
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> token:string ->
+  channel_id:string -> message_id:string -> body:string -> notice:string ->
+  (unit, error) result
 
 val edit_message :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->

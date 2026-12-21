@@ -119,6 +119,8 @@ the grid. `:grid 0.25` sets a quarter-beat grid.
 :lane-add wave Bass
 :lane-add midi Keys
 :lane 2
+:lane-gain 0.5
+:lane-gain 2 -6dB
 :region-lane 2
 :asset asset-1
 :select region-1
@@ -160,6 +162,21 @@ late anchor; a final incomplete cycle ends at the consumed frame horizon.
 This is nominal clock alignment, not physical latency or drift compensation.
 The source keeps its original speed and captured tempo; project tempo changes
 placement, so choose matching musical positions when combining its backing.
+
+Use `:practice-evaluate [PASS|all] [ASSET] [WINDOW_BEATS]` to compare a raw
+practice take against its captured phrase track on timing and pitch under the
+same nominal clock (default window `1/2` beat, decimals or fractions accepted).
+Per-note results distinguish `exact`, `intonation-offset` (Pitch7.9 cents),
+`wrong-pitch`, `missed`, and `extra`, with exact rational tick deltas and
+millisecond summary statistics (`meanSignedOnsetMs`, `meanAbsOnsetMs`,
+`maxAbsOnsetMs`) and no synthetic letter grades.
+
+`:lane-gain [LANE] GAIN_OR_DB` sets per-lane linear gain in `0..4` (or decibels
+such as `-6dB`, `0dB`, `+6dB`). Unity gain omits `lane.gain` in saved JSON.
+Audio, SoundFont, VST, WAV export, and split captured audio lanes honor lane
+gain; external wire MIDI and raw UMP note lanes refuse non-unity gain rather
+than ignoring it. Split a paired capture with `:split-take` to scale its audio
+component separately.
 `x`/Delete removes a region, `d` duplicates at the cursor, `m`/`o` toggles lane
 mute/solo, and `u`/`y` undoes/redoes document edits. `:lane-remove` retains sources.
 `:title`, `:tempo`, `:meter`, `:lane-name` and `:region-name` edit their named fields.

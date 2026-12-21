@@ -572,7 +572,10 @@ def mix(request):
             audio = resources.enter_context(AudioFile(source))
             if audio.samplerate != sample_rate or audio.num_channels != 2 or audio.frames != part.get("frames"):
                 raise ValueError("rendered instance PCM clock differs from its receipt")
-            sources.append((audio, part["frame_origin"]))
+            raw_gain = part.get("gain", 1.0)
+            if isinstance(raw_gain, bool) or not isinstance(raw_gain, (int, float)) or not math.isfinite(raw_gain) or not 0.0 <= raw_gain <= 4.0:
+                raise ValueError("invalid rendered instance gain")
+            sources.append((audio, part["frame_origin"], float(raw_gain)))
         stage_fd, stage_name = tempfile.mkstemp(prefix=".vst-mix-", suffix=".wav", dir=output_path.parent)
         os.close(stage_fd)
         peak, rendered = 0.0, 0
@@ -581,7 +584,7 @@ def mix(request):
                 while rendered < frames:
                     count = min(sample_rate, frames - rendered)
                     block = np.zeros((2, count), dtype=np.float32)
-                    for audio, origin in sources:
+                    for audio, origin, gain in sources:
                         first, end = max(rendered, origin), min(rendered + count, origin + audio.frames)
                         if first >= end:
                             continue
@@ -589,6 +592,8 @@ def mix(request):
                         samples = audio.read(end - first)
                         if samples.shape != (2, end - first) or not np.isfinite(samples).all():
                             raise ValueError("rendered instance contains invalid audio samples")
+                        if gain != 1.0:
+                            samples = samples * np.float32(gain)
                         block[:, first - rendered:end - rendered] += samples
                     if not np.isfinite(block).all():
                         raise ValueError("arrangement mix exceeds the finite PCM range")

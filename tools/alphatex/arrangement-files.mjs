@@ -4,6 +4,7 @@ import { readCaptureFiles, readCapture, jsonLines } from './session-data.mjs'
 import { capturePaths, captureMatches, inspectCaptureAsset } from './captured-source-files.mjs'
 import { practicePartNames, practiceRange, practiceRegionTime } from './practice-source.mjs'
 import { practicePasses } from './practice-passes.mjs'
+import { evaluatePracticeTake } from './practice-evaluation.mjs'
 import { practiceMidi } from './practice-midi.mjs'
 import { captureMidi } from './capture-midi.mjs'
 import { extractUmpRegion } from './ump-region-midi.mjs'
@@ -199,6 +200,23 @@ export async function inspectPracticePasses(project, assetID, pass, { sourceRoot
     const result = practicePasses(asset, context.backing, pass)
     signal?.throwIfAborted()
     return { asset: assetID, ...result }
+  } finally { await rm(snapshot.directory, { recursive: true, force: true }) }
+}
+export async function evaluateArrangementPractice(project, assetID, { pass, windowBeats, sourceRoot, directory = tmpdir(), signal } = {}) {
+  const snapshot = await prepareArrangementPractice(project, assetID, { sourceRoot, directory, signal })
+  try {
+    const asset = project.assets.find(asset => asset.id === assetID), values = {}
+    for (const role of ['context', 'events']) {
+      const bytes = await readFile(join(snapshot.directory, practicePartNames[role]), { signal })
+      if (createHash('sha256').update(bytes).digest('hex') !== asset.parts[role].sha256) {
+        throw new Error('Practice content changed during evaluation')
+      }
+      values[role] = bytes.toString('utf8')
+    }
+    const packets = values.events.trim() ? values.events.trimEnd().split('\n').map(line => JSON.parse(line).packet) : []
+    const result = evaluatePracticeTake(asset, JSON.parse(values.context), packets, { pass, windowBeats })
+    signal?.throwIfAborted()
+    return result
   } finally { await rm(snapshot.directory, { recursive: true, force: true }) }
 }
 export async function importPracticeMidi(project, assetID, { sourceRoot, directory = tmpdir(), signal, cut, nativeExecutable } = {}) {

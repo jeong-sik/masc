@@ -2,7 +2,7 @@ import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
 import { createReadStream } from 'node:fs'
 import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import { arrangementPlaybackSchedule } from './arrangement.mjs'
+import { arrangementPlaybackSchedule, laneGain } from './arrangement.mjs'
 import { arrangementLoop } from './arrangement-loop.mjs'
 import { arrangementSoundAssets, arrangementPlaybackRequest, prepareArrangementWave, prepareArrangementMidi,
   prepareArrangementMixed, prepareArrangementAudio, prepareArrangementCaptureRegions } from './arrangement-playback.mjs'
@@ -73,9 +73,11 @@ export async function prepareSoundSources(project, { route, sourceRoot, director
     }
     const clock = asset.kind === 'practice' ? practiceAudioClock(asset, clip.offset, clip.extent, clip.sourceDivisor)
       : sourceAudioClock(midiSourcePattern(asset.source, { pattern: clip.pattern }), clip.offset, clip.extent)
+    const gain = laneGain(project.lanes.find(lane => lane.id === clip.lane))
     regions.push({ id: clip.id, asset: render.id, startSeconds: project.playbackLoop
       ? clip.position / project.ppq * 60 / project.tempo : clip.startSeconds,
     sourceClock: clock, repeat: clip.repeat,
+    ...(gain === 1 ? {} : { gain }),
     ...(project.playbackLoop ? { projectTick: clip.position } : {}) })
   }
   signal?.throwIfAborted()

@@ -12,6 +12,7 @@
  */
 
 import { html } from '../../lib/html'
+import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { fetchKeeperRosterNamesGql } from '../../api/keeper-roster-names'
@@ -24,6 +25,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
   type SyntheticEvent,
@@ -139,6 +141,22 @@ import {
 import { followReads, noticeNamesFor } from '../../core/observer-notice'
 
 type ToolsSubSection = 'catalog' | 'quality' | 'skills' | 'connectors' | 'oauth' | 'clients'
+
+const KBD_NAV_CONTAINER_SELECTOR =
+  '[role="tablist"], [role="toolbar"], [role="menu"], [role="listbox"], [role="radiogroup"]'
+const KBD_INTERACTIVE_ENTER_SELECTOR =
+  'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'
+
+function shouldIgnoreListShortcut(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented || isImeComposing(event)) return true
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return true
+  if (isEditableTarget(event.target)) return true
+  if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) {
+    return true
+  }
+  if (event.target instanceof Element && event.target.closest(KBD_NAV_CONTAINER_SELECTOR)) return true
+  return false
+}
 
 const GATE_CONNECTORS_KEY = 'runtime:gate-connectors'
 
@@ -695,6 +713,10 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
   }, [openConnectors])
   const [search, setSearch] = useState('')
   const [boundaryFilter, setBoundaryFilter] = useState<'ALL' | ToolBoundary>('ALL')
+  const [selectedToolName, setSelectedToolName] = useState<string | null>(null)
+  const sortedToolRowsRef = useRef<readonly DashboardToolRow[]>([])
+  const lastToolRowsRef = useRef<readonly DashboardToolRow[] | null>(null)
+  const pendingScrollToolNameRef = useRef<string | null>(null)
   const [banner, setBanner] = useState<{ kind: 'err'; text: string } | null>(null)
 
   // Skills editor state
@@ -1071,6 +1093,23 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
       || t.backend.toLowerCase().includes(q) || t.description?.toLowerCase().includes(q))
   }, [decodedCatalog, search, boundaryFilter])
 
+  if (lastToolRowsRef.current !== toolRows) {
+    lastToolRowsRef.current = toolRows
+    sortedToolRowsRef.current = toolRows
+  }
+
+  const handleSortedToolRowsChange = useCallback((rows: readonly DashboardToolRow[]) => {
+    sortedToolRowsRef.current = rows
+  }, [])
+
+  const openToolInspector = useCallback((row: DashboardToolRow) => {
+    onInspect({
+      title: '도구 관측과 설명',
+      kind: 'tool-description',
+      render: () => html`<${ToolObservation} name=${row.name} backend=${row.backend} />`,
+    })
+  }, [onInspect])
+
   const boundaryCounts = useMemo(() => {
     const counts = new Map<ToolBoundary, number>()
     for (const { boundary } of decodedCatalog.rows) counts.set(boundary, (counts.get(boundary) ?? 0) + 1)
@@ -1098,12 +1137,16 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
       id: 'desc',
       header: '상세',
       width: '14%',
-      cell: ({ name, backend }) => html`
-        <button type="button" className="btn-ghost btn-compact" aria-label=${`${name} 관측과 설명`} onClick=${() => onInspect({
-          title: '도구 관측과 설명',
-          kind: 'tool-description',
-          render: () => html`<${ToolObservation} name=${name} backend=${backend} />`,
-        })}>상세</button>
+      cell: (row) => html`
+        <button
+          type="button"
+          className="btn-ghost btn-compact"
+          aria-label=${`${row.name} 관측과 설명`}
+          onClick=${() => {
+            setSelectedToolName(row.name)
+            openToolInspector(row)
+          }}
+        >상세</button>
       `,
     },
     {
@@ -1133,7 +1176,7 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
       observed: (r) => toObservedNumber(r.p95_ms, true),
       formatValue: (v) => formatMs(Number(v)),
     },
-  ], [onInspect])
+  ], [openToolInspector])
 
   const catalogFamilies = useMemo(() => {
     const counts = new Map<string, number>()
@@ -1390,6 +1433,109 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   useShortcutSearchTarget(rootRef)
 
+  useEffect(() => {
+    if (selectedToolName !== null && !toolRows.some((r) => r.name === selectedToolName)) {
+      setSelectedToolName(null)
+      pendingScrollToolNameRef.current = null
+    }
+  }, [toolRows, selectedToolName])
+
+  useEffect(() => {
+    if (section !== 'catalog' || selectedToolName === null || pendingScrollToolNameRef.current !== selectedToolName) return
+    const scrollSelected = () => {
+      const rowEl = rootRef.current?.querySelector<HTMLTableRowElement>('tbody tr[data-selected="true"]')
+      if (!rowEl) return false
+      pendingScrollToolNameRef.current = null
+      rowEl.scrollIntoView?.({ block: 'nearest' })
+      return true
+    }
+    if (scrollSelected()) return
+    const frameId = window.requestAnimationFrame(() => {
+      if (pendingScrollToolNameRef.current !== selectedToolName) return
+      scrollSelected()
+    })
+    return () => window.cancelAnimationFrame(frameId)
+  }, [section, selectedToolName])
+
+  useEffect(() => {
+    if (section !== 'catalog') return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (shouldIgnoreListShortcut(event)) return
+      const rows = sortedToolRowsRef.current
+      if (rows.length === 0) return
+      if (event.key === 'Enter') {
+        if (selectedToolName === null) return
+        if (event.target instanceof Element && event.target.closest(KBD_INTERACTIVE_ENTER_SELECTOR)) return
+        const selectedRow = rows.find((r) => r.name === selectedToolName)
+        if (!selectedRow) return
+        event.preventDefault()
+        openToolInspector(selectedRow)
+        return
+      }
+      const inVlist = event.target instanceof Element && Boolean(event.target.closest('.vlist'))
+      const currentIdx = selectedToolName === null
+        ? -1
+        : rows.findIndex((r) => r.name === selectedToolName)
+      let nextIdx: number | null = null
+      if (event.code === 'KeyJ' || event.key === 'j' || (!inVlist && event.key === 'ArrowDown')) {
+        nextIdx = currentIdx < 0 ? 0 : Math.min(rows.length - 1, currentIdx + 1)
+      } else if (event.code === 'KeyK' || event.key === 'k' || (!inVlist && event.key === 'ArrowUp')) {
+        nextIdx = currentIdx <= 0 ? 0 : currentIdx - 1
+      } else if (event.key === 'Home') {
+        nextIdx = 0
+      } else if (event.key === 'End') {
+        nextIdx = rows.length - 1
+      }
+      if (nextIdx === null) return
+      const next = rows[nextIdx]
+      if (!next) return
+      event.preventDefault()
+      if (next.name === selectedToolName) {
+        const rowEl = rootRef.current?.querySelector<HTMLTableRowElement>('tbody tr[data-selected="true"]')
+        rowEl?.scrollIntoView?.({ block: 'nearest' })
+        return
+      }
+      pendingScrollToolNameRef.current = next.name
+      setSelectedToolName(next.name)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [section, selectedToolName, openToolInspector])
+
+  useEffect(() => {
+    if (section !== 'skills' || !canReadMember || !canAdminTools || skillsList.length === 0) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (shouldIgnoreListShortcut(event)) return
+      const currentKey = selectedSkill ? skillKey(selectedSkill) : ''
+      const currentIdx = currentKey
+        ? skillsList.findIndex((s) => skillKey(s) === currentKey)
+        : -1
+      let nextIdx: number | null = null
+      if (event.code === 'KeyJ' || event.key === 'j' || event.key === 'ArrowDown') {
+        nextIdx = currentIdx < 0 ? 0 : Math.min(skillsList.length - 1, currentIdx + 1)
+      } else if (event.code === 'KeyK' || event.key === 'k' || event.key === 'ArrowUp') {
+        nextIdx = currentIdx <= 0 ? 0 : currentIdx - 1
+      } else if (event.key === 'Home') {
+        nextIdx = 0
+      } else if (event.key === 'End') {
+        nextIdx = skillsList.length - 1
+      }
+      if (nextIdx === null) return
+      const nextSkill = skillsList[nextIdx]
+      if (!nextSkill) return
+      event.preventDefault()
+      const nextKey = skillKey(nextSkill)
+      const buttons = rootRef.current?.querySelectorAll<HTMLButtonElement>('button[data-skill-key]')
+      const targetBtn = buttons ? Array.from(buttons).find((btn) => btn.dataset.skillKey === nextKey) : undefined
+      targetBtn?.scrollIntoView?.({ block: 'nearest' })
+      if (nextKey !== currentKey) {
+        void handleOpenSkill(nextSkill)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [section, canReadMember, canAdminTools, skillsList, selectedSkill])
+
   return html`
     <div ref=${rootRef} className="ov" data-testid="runtime-tools-tab">
       <header className="ov-head">
@@ -1484,14 +1630,38 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
               placeholder="도구 이름, 실행 도구, 설명 검색…"
               value=${search}
               onInput=${(e: SyntheticEvent) => setSearch((e.target as HTMLInputElement).value)}
-              style=${{ flex: '0 1 320px', minWidth: '200px', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+              onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
+                if (!isDismissEscape(e)) return
+                if (search !== '') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  setSearch('')
+                } else if (boundaryFilter !== 'ALL') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  setBoundaryFilter('ALL')
+                } else {
+                  e.currentTarget.blur()
+                }
+              }}
+              style=${{
+                flex: '0 1 320px',
+                minWidth: '200px',
+                minHeight: 'var(--btn-h, 32px)',
+                padding: 'var(--sp-1) var(--sp-2)',
+                fontSize: 'var(--fs-12)',
+                background: 'var(--input-bg)',
+                border: '1px solid var(--input-border)',
+                borderRadius: 'var(--field-radius, var(--radius-md))',
+              }}
             />
-            <div role="group" aria-label="도구 경계 필터" style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
+            <div role="group" aria-label="도구 경계 필터" style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)', alignItems: 'center' }}>
               <button
                 type="button"
                 data-testid="tool-boundary-filter-ALL"
                 aria-pressed=${boundaryFilter === 'ALL' ? 'true' : 'false'}
                 className=${boundaryFilter === 'ALL' ? 'btn-primary btn-compact' : 'btn-ghost btn-compact'}
+                style=${{ minHeight: 'var(--btn-h, 32px)' }}
                 onClick=${() => setBoundaryFilter('ALL')}
               >
                 전체 (${decodedCatalog.rows.length})
@@ -1503,12 +1673,24 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
                   data-testid=${`tool-boundary-filter-${b}`}
                   aria-pressed=${boundaryFilter === b ? 'true' : 'false'}
                   className=${boundaryFilter === b ? 'btn-primary btn-compact' : 'btn-ghost btn-compact'}
+                  style=${{ minHeight: 'var(--btn-h, 32px)' }}
                   onClick=${() => setBoundaryFilter(b)}
                 >
                   ${toolBoundaryLabel(b)} (${boundaryCounts.get(b) ?? 0})
                 </button>
               `)}
             </div>
+            ${(search.trim() !== '' || boundaryFilter !== 'ALL') && html`
+              <span
+                className="mono tnum"
+                data-testid="tools-catalog-match-count"
+                role="status"
+                aria-live="polite"
+                style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}
+              >
+                ${toolRows.length} / ${decodedCatalog.rows.length}
+              </span>
+            `}
           </div>
           ${catalogFamilies.length > 0 && html`
             <details className="ap-disclosure" data-testid="tools-catalog-secondary-details">
@@ -1530,6 +1712,12 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
             data=${toolRows}
             columns=${toolColumns}
             getRowId=${(r: DashboardToolRow) => r.name}
+            selectedRowId=${selectedToolName}
+            onSortedRowsChange=${handleSortedToolRowsChange}
+            onRowClick=${(row: DashboardToolRow) => {
+              setSelectedToolName(row.name)
+              openToolInspector(row)
+            }}
             virtualizeThreshold=${30}
             maxHeight=${400}
             caption="도구 카탈로그"
@@ -1574,6 +1762,7 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
                 : skillsList.map((s) => html`
                   <button
                     key=${`${s.identity.source_id}:${s.identity.package_id}:${s.identity.name}`}
+                    data-skill-key=${skillKey(s)}
                     type="button"
                     className="btn-ghost"
                     disabled=${!canAdminTools}

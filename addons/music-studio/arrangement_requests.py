@@ -7,7 +7,7 @@ import sqlite3
 from uuid import uuid4
 
 from keeper_access import PAGE_SIZE, enable_wal
-from protocol import encode_output
+from protocol import InvalidInput, decode_json, encode_output
 
 
 def confirmed(result):
@@ -72,7 +72,7 @@ class ArrangementRequests:
                 if kind == "list_arrangements":
                     return self.page(db, fields["project_id"], fields.get("offset", 0))
                 return self.dispatch(db, kind, fields, keeper)
-        except (OSError, sqlite3.Error, json.JSONDecodeError):
+        except (OSError, sqlite3.Error, json.JSONDecodeError, InvalidInput):
             status = "failed_before_effect" if readonly else "outcome_unknown"
             return rejected("unavailable", "Read the arrangement before retrying. Its store is unavailable.", status)
 
@@ -88,7 +88,7 @@ class ArrangementRequests:
         byte_count = 0
         for document, in db.execute("SELECT document FROM requests WHERE project = ? ORDER BY seq DESC LIMIT ? OFFSET ?",
                                     (project, PAGE_SIZE, offset)):
-            summary = json.loads(document)
+            summary = decode_json(document)
             summary.pop("notes", None)
             size = len(encode_output(summary).encode())
             if items and byte_count + size > self.record_bytes:
@@ -101,7 +101,7 @@ class ArrangementRequests:
     def dispatch(self, db, kind, fields, keeper):
         key = (fields["project_id"], fields["request_id"])
         row = db.execute("SELECT draft_part_id, document FROM requests WHERE project = ? AND id = ?", key).fetchone()
-        record = json.loads(row[1]) if row else None
+        record = decode_json(row[1]) if row else None
         if kind == "request_arrangement":
             if ("part_id" in fields) == ("track_index" in fields):
                 return rejected("invalid", "Choose a MIDI part or an audio track as the source")
@@ -162,7 +162,7 @@ class ArrangementRequests:
                 self.update(db, key, record)
                 db.commit()
                 db.execute("BEGIN IMMEDIATE")
-                record = json.loads(db.execute("SELECT document FROM requests WHERE project = ? AND id = ?", key).fetchone()[0])
+                record = decode_json(db.execute("SELECT document FROM requests WHERE project = ? AND id = ?", key).fetchone()[0])
                 if record["state"] == "applied":
                     return confirmed(record)
                 if record["state"] != "applying":

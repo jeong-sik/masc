@@ -146,12 +146,20 @@ class StudioDiagnostics:
             return rows
 
 
+def _reject_nonfinite(token: str):
+    raise ValueError(f"Non-finite JSON constant: {token}")
+
+
+def _decode_json_strict(raw: str):
+    return json.loads(raw, parse_constant=_reject_nonfinite)
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2 or not Path(sys.argv[1]).is_absolute():
         sys.exit("An absolute Music Studio project root is required")
     os.umask(0o077)
     try:
-        StudioDiagnostics(sys.argv[1]).record(json.load(sys.stdin))
+        StudioDiagnostics(sys.argv[1]).record(_decode_json_strict(sys.stdin.read()))
     except ValueError:
         print("Invalid Music Studio diagnostic", file=sys.stderr)
         sys.exit(2)

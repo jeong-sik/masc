@@ -977,14 +977,14 @@ class RadioStore:
             try:
                 cb()
             except Exception:
-                pass
+                LOG.warning("Signal listener callback failed", exc_info=True)
 
     def close(self):
         for cb in reversed(self._close_callbacks):
             try:
                 cb()
             except Exception:
-                pass
+                LOG.warning("Store close callback failed", exc_info=True)
         self._close_callbacks.clear()
         self.db.close()
 

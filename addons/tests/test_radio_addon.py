@@ -449,6 +449,49 @@ class StoreAndVoiceSecurityTests(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_signal_listener_and_close_callbacks_log_exceptions_and_continue(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = RadioStore(Path(tmp) / "state")
+            events = []
+
+            def failing_listener():
+                raise RuntimeError("boom-listener")
+
+            def healthy_listener():
+                events.append("listener")
+
+            def failing_close():
+                raise RuntimeError("boom-close")
+
+            def healthy_close():
+                events.append("close")
+
+            store.register_signal_listener(failing_listener)
+            store.register_signal_listener(healthy_listener)
+            with self.assertLogs("radio.store", level="WARNING") as listener_logs:
+                store._notify_signal_listeners()
+            self.assertEqual(events, ["listener"])
+            self.assertTrue(
+                any(
+                    "Signal listener callback failed" in msg and "RuntimeError: boom-listener" in msg
+                    for msg in listener_logs.output
+                ),
+                listener_logs.output,
+            )
+
+            store.register_close(healthy_close)
+            store.register_close(failing_close)
+            with self.assertLogs("radio.store", level="WARNING") as close_logs:
+                store.close()
+            self.assertEqual(events, ["listener", "close"])
+            self.assertTrue(
+                any(
+                    "Store close callback failed" in msg and "RuntimeError: boom-close" in msg
+                    for msg in close_logs.output
+                ),
+                close_logs.output,
+            )
+
     def test_retire_expired_audio_never_deletes_active_segments(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = RadioStore(Path(tmp) / "state")

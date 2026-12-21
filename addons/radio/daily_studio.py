@@ -57,9 +57,16 @@ class Edition:
         return datetime.fromtimestamp(self.start, self.station.tz()).date().isoformat()
 
 
+def _reject_nonfinite(token: str):
+    raise ValueError(f"Non-finite JSON constant: {token}")
+
+
 def enabled(home: Path) -> bool:
     try:
-        doc = json.loads(read_private_file(home / CONFIG, max_bytes=1024, secret=True))
+        doc = json.loads(
+            read_private_file(home / CONFIG, max_bytes=1024, secret=True),
+            parse_constant=_reject_nonfinite,
+        )
     except FileNotFoundError:
         return False
     return (isinstance(doc, dict) and set(doc) == {"version", "enabled"} and type(doc["version"]) is int
@@ -67,9 +74,10 @@ def enabled(home: Path) -> bool:
 
 
 @contextmanager
-def reader(database: Path, *, timeout=1):
+def reader(database: Path, *, timeout=5.0):
     with closing(sqlite3.connect(database.absolute().as_uri() + "?mode=ro", uri=True, timeout=timeout)) as db:
         db.row_factory = sqlite3.Row
+        db.execute(f"PRAGMA busy_timeout={max(1, int(timeout * 1000))}")
         db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
         yield db

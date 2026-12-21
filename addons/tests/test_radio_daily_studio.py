@@ -880,3 +880,63 @@ class DailyTests(NewsDeskCase):
             edition = await daily_studio.capture(self.air, ts)
             self.assertEqual(edition.end - edition.start, hours * 3600)
             self.assertEqual(day, edition.day)
+
+    def test_enabled_rejects_nonfinite_json_constants(self):
+        for token in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(token=token):
+                self.config.write_text(f'{{"version":1,"enabled":true,"extra":{token}}}')
+                self.config.chmod(0o600)
+                with self.assertRaisesRegex(ValueError, f"Non-finite JSON constant: {token}"):
+                    daily_studio.enabled(self.root)
+
+    def test_reader_defaults_timeout_and_sets_busy_timeout_before_query_only(self):
+        import inspect
+        import sqlite3
+
+        sig = inspect.signature(daily_studio.reader)
+        self.assertEqual(sig.parameters["timeout"].default, 5.0)
+        executed = []
+        real_connect = sqlite3.connect
+
+        class RecordingConnection:
+            def __init__(self, conn):
+                self._conn = conn
+
+            def execute(self, sql, *args):
+                executed.append(sql)
+                return self._conn.execute(sql, *args)
+
+            def __getattr__(self, name):
+                return getattr(self._conn, name)
+
+            def __setattr__(self, name, value):
+                if name == "_conn":
+                    super().__setattr__(name, value)
+                else:
+                    setattr(self._conn, name, value)
+
+        with patch.object(
+            daily_studio.sqlite3,
+            "connect",
+            side_effect=lambda *args, **kwargs: RecordingConnection(real_connect(*args, **kwargs)),
+        ):
+            with daily_studio.reader(self.store.db_path) as db:
+                self.assertEqual(db.execute("PRAGMA busy_timeout").fetchone()[0], 5000)
+                self.assertEqual(db.execute("PRAGMA query_only").fetchone()[0], 1)
+        self.assertEqual(
+            executed[:3],
+            ["PRAGMA busy_timeout=5000", "PRAGMA query_only=ON", "BEGIN"],
+        )
+        executed.clear()
+        with patch.object(
+            daily_studio.sqlite3,
+            "connect",
+            side_effect=lambda *args, **kwargs: RecordingConnection(real_connect(*args, **kwargs)),
+        ):
+            with daily_studio.reader(self.store.db_path, timeout=0) as db:
+                self.assertEqual(db.execute("PRAGMA busy_timeout").fetchone()[0], 1)
+                self.assertEqual(db.execute("PRAGMA query_only").fetchone()[0], 1)
+        self.assertEqual(
+            executed[:3],
+            ["PRAGMA busy_timeout=1", "PRAGMA query_only=ON", "BEGIN"],
+        )

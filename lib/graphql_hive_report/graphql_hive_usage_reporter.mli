@@ -2,8 +2,10 @@
     bounded buffer of usage records in memory and the fiber that sends them
     to Hive.
 
-    - {b Collect.} {!add} never waits on the network. A full buffer drops
-      its oldest record and counts it as "buffer full".
+    - {b Collect.} {!add} only queues what a request gives; it never waits
+      on the network or computes. A full buffer drops its oldest record and
+      counts it as "buffer full". Each interval first turns the queued items
+      into records with [prepare], outside the lock.
     - {b Send.} Every interval one batch of the oldest records, at most
       {!Graphql_hive_usage_report.max_report_bytes}, goes out.
     - {b 200} with [{id, operations: {accepted, rejected}}] summing to the
@@ -13,7 +15,8 @@
     - {b No response, 5xx, 429}: the batch returns to the front of the
       buffer and goes again next interval; a return that overflows drops the
       oldest and counts them as "buffer full". After 429 the shutdown does
-      not send.
+      not send. An answer over {!max_answer_bytes} is judged by its status:
+      a 200 is "result unknown", other statuses as below.
     - {b 413}: the batch is halved, front half first; when a half fails, every
       unsent half returns in order. 413 for one record stops.
     - {b Anything else} stops with the batch returned. Every interval the
@@ -33,11 +36,23 @@ val max_answer_bytes : int
 (** The most of Hive's answer body read: a 200 is a few counts, a 400 a list
     of schema errors. *)
 
+(** Why the last batch goes again next interval. *)
+type retry =
+  | No_response of Masc_http_client.failure
+      (** No pool, no connection, no answer in time, or a broken exchange. *)
+  | Server_error of int
+
 type stop =
   | Refused of
       { status : int
       ; body : string  (** cut *)
       }
+  | Answer_too_large of
+      { status : int
+      ; limit : int
+      }
+  | Not_sent of Masc_http_client.failure
+      (** The HTTP client refused the request before sending it. *)
   | Unreadable_answer of
       { body : string
       ; reason : string
@@ -50,7 +65,10 @@ type stop =
 
 type 'stamp mode =
   | Sending
+  | Retrying of retry
   | Rate_limited  (** 429 at the last send *)
+  | Waiting_for_token of string
+      (** The [hive_usage] record stopped reading after start; why. *)
   | Stopped_until_new_record of
       { stamp : 'stamp
       ; stop : stop
@@ -64,10 +82,11 @@ type counts =
   ; result_unknown : int
   }
 
-type 'stamp t
+type ('item, 'stamp) t
 
 val create :
   capacity:int ->
+  prepare:('item -> Graphql_hive_usage_report.record option) ->
   read_token:(unit -> 'stamp Graphql_hive_publisher.token) ->
   same_stamp:('stamp -> 'stamp -> bool) ->
   post:
@@ -75,24 +94,29 @@ val create :
      body:string ->
      (Masc_http_client.response, Masc_http_client.failure) result) ->
   request_id:(unit -> string) ->
-  'stamp t
-(** [capacity] bounds the buffer; the batch being sent is outside it. *)
+  (('item, 'stamp) t, string) result
+(** Reads the token once: without a [hive_usage] record there is no buffer,
+    and the error says why. [capacity] bounds the buffer; the batch being
+    sent and the items being prepared are outside it. [prepare] gives
+    [None] for an item that makes no record. *)
 
-val add : 'stamp t -> Graphql_hive_usage_report.record -> unit
+val add : ('item, 'stamp) t -> 'item -> unit
 
-val tick : 'stamp t -> unit
-(** One interval: read the record, then send at most one batch (with its
-    halves after a 413). If the send raises, the unsent records return to
-    the buffer first. *)
+val tick : ('item, 'stamp) t -> 'stamp mode option
+(** One interval: prepare, read the record, then send at most one batch
+    (with its halves after a 413). If the send raises, the unsent records
+    return to the buffer first. [Some mode] when the mode changed kind, or
+    a stop came back after a new record: one log line per change, not per
+    retry. *)
 
-val shutdown : 'stamp t -> int
-(** Sends one batch unless stopped or after a 429, and returns how many
-    records were not sent. *)
+val shutdown : ('item, 'stamp) t -> int
+(** Sends one batch unless stopped, after a 429 or without a token, and
+    returns how many records were not sent. *)
 
-val mode : 'stamp t -> 'stamp mode
-val counts : 'stamp t -> counts
-val buffered : 'stamp t -> int
-(** Records waiting, the batch being sent included. *)
+val mode : ('item, 'stamp) t -> 'stamp mode
+val counts : ('item, 'stamp) t -> counts
+val buffered : ('item, 'stamp) t -> int
+(** Items and records waiting, the batch being sent included. *)
 
 val mode_to_string : 'stamp mode -> string
 (** For the log; never holds the token. *)

@@ -8,10 +8,12 @@ type entry =
   ; operation : string
   ; operation_name : string
   ; fields : string list
+  ; entry_bytes : int
   }
 
 type record =
   { entry : entry
+  ; operation_bytes : int
   ; timestamp_ms : int
   ; duration_ns : int
   ; errors_total : int
@@ -34,6 +36,41 @@ let first_operation_name (document : Graphql_parser.document) =
 (* The normalized text, names and coordinates hold no newline, so joining
    them with one keeps distinct entries distinct. SHA-1 hex, the form of the
    reference key. *)
+let entry_json ~operation ~operation_name ~fields : Yojson.Safe.t =
+  `Assoc
+    [ "operation", `String operation
+    ; "operationName", `String operation_name
+    ; "fields", `List (List.map (fun field -> `String field) fields)
+    ]
+;;
+
+(* The JSON Schema's maximum for execution.errorsTotal. *)
+let max_errors_total = 65535
+
+let client_json { name; version } : Yojson.Safe.t =
+  `Assoc [ "name", `String name; "version", `String version ]
+;;
+
+let operation_json ~key ~timestamp_ms ~duration_ns ~errors_total ~client : Yojson.Safe.t =
+  `Assoc
+    ([ "operationMapKey", `String key
+     ; "timestamp", `Int timestamp_ms
+     ; ( "execution"
+       , `Assoc
+           [ "ok", `Bool (errors_total = 0)
+           ; "duration", `Int duration_ns
+           ; "errorsTotal", `Int (Int.min errors_total max_errors_total)
+           ] )
+     ]
+     @ Option.fold client ~none:[] ~some:(fun client ->
+       [ "metadata", `Assoc [ "client", client_json client ] ]))
+;;
+
+(* Two quotes, a colon and a comma around a map key; one comma after an
+   operation. *)
+let map_key_separator_bytes = 4
+let operation_separator_bytes = 1
+
 let map_key ~operation ~operation_name ~fields =
   Digestif.SHA1.(to_hex (digest_string (String.concat "\n" (operation :: operation_name :: fields))))
 ;;
@@ -48,55 +85,29 @@ let entry ~request_operation_name ~document ~coordinates =
   | [] -> None
   | fields ->
     let operation = Graphql_hive_normalize.document document in
-    Some { key = map_key ~operation ~operation_name ~fields; operation; operation_name; fields }
+    let key = map_key ~operation ~operation_name ~fields in
+    let entry_bytes =
+      String.length key + map_key_separator_bytes
+      + String.length (Yojson.Safe.to_string (entry_json ~operation ~operation_name ~fields))
+    in
+    Some { key; operation; operation_name; fields; entry_bytes }
 ;;
 
 let record entry ~timestamp_ms ~duration_ns ~errors_total ~client =
-  { entry; timestamp_ms; duration_ns; errors_total; client }
+  let operation_bytes =
+    operation_separator_bytes
+    + String.length
+        (Yojson.Safe.to_string
+           (operation_json ~key:entry.key ~timestamp_ms ~duration_ns ~errors_total ~client))
+  in
+  { entry; operation_bytes; timestamp_ms; duration_ns; errors_total; client }
 ;;
+
+let key record = record.entry.key
+let operation_bytes record = record.operation_bytes
+let entry_bytes record = record.entry.entry_bytes
 
 let timestamp_ms record = record.timestamp_ms
-
-(* The JSON Schema's maximum for execution.errorsTotal. *)
-let max_errors_total = 65535
-
-let entry_json entry : Yojson.Safe.t =
-  `Assoc
-    [ "operation", `String entry.operation
-    ; "operationName", `String entry.operation_name
-    ; "fields", `List (List.map (fun field -> `String field) entry.fields)
-    ]
-;;
-
-let client_json { name; version } : Yojson.Safe.t =
-  `Assoc [ "name", `String name; "version", `String version ]
-;;
-
-let operation_json record : Yojson.Safe.t =
-  `Assoc
-    ([ "operationMapKey", `String record.entry.key
-     ; "timestamp", `Int record.timestamp_ms
-     ; ( "execution"
-       , `Assoc
-           [ "ok", `Bool (record.errors_total = 0)
-           ; "duration", `Int record.duration_ns
-           ; "errorsTotal", `Int (Int.min record.errors_total max_errors_total)
-           ] )
-     ]
-     @ Option.fold record.client ~none:[] ~some:(fun client ->
-       [ "metadata", `Assoc [ "client", client_json client ] ]))
-;;
-
-(* Two quotes, a colon and a comma around the key, for both the operation
-   and the map entry. *)
-let separator_bytes = 8
-
-let record_bytes record =
-  String.length (Yojson.Safe.to_string (operation_json record))
-  + String.length (Yojson.Safe.to_string (entry_json record.entry))
-  + String.length record.entry.key
-  + separator_bytes
-;;
 
 let max_report_bytes = (15 * 1000 * 1000) - (64 * 1024)
 
@@ -109,7 +120,9 @@ let body records =
          let key = record.entry.key in
          if String_set.mem key seen
          then seen, map
-         else String_set.add key seen, (key, entry_json record.entry) :: map)
+         else (
+           let { operation; operation_name; fields; key = _; entry_bytes = _ } = record.entry in
+           String_set.add key seen, (key, entry_json ~operation ~operation_name ~fields) :: map))
       (String_set.empty, [])
       records
   in
@@ -117,7 +130,13 @@ let body records =
     (`Assoc
         [ "size", `Int (List.length records)
         ; "map", `Assoc (List.rev map)
-        ; "operations", `List (List.map operation_json records)
+        ; ( "operations"
+          , `List
+              (List.map
+                 (fun r ->
+                   operation_json ~key:r.entry.key ~timestamp_ms:r.timestamp_ms
+                     ~duration_ns:r.duration_ns ~errors_total:r.errors_total ~client:r.client)
+                 records) )
         ])
 ;;
 

@@ -17929,26 +17929,47 @@ let error_http_response status message : http_response =
 
 (* RFC the-registry-knows-who-reads-each-field §3.4: layer 3 usage. The
    server installs a sink only when layer 3 is on; without one a request does
-   no usage work. The entry cache takes the document validation cache's
-   bounds, as the RFC fixes them. *)
-type usage_sink = {
-  usage_entries : Graphql_hive_usage_entries.t;
-  usage_add : Graphql_hive_usage_report.record -> unit;
+   no usage work. A request only hands over what it already holds; the
+   sending fiber counts coordinates later through [usage_record]. *)
+type usage_observation = {
+  usage_query : string;
+  usage_operation_name : string option;
+  usage_variables : Graphql_hive_coordinates.variables;
+  usage_document : Graphql_parser.document;
+  usage_timestamp_ms : int;
+  usage_duration_ns : int;
+  usage_errors_total : int;
 }
 
-let usage_sink : usage_sink option Atomic.t = Atomic.make None
+let usage_sink : (usage_observation -> unit) option Atomic.t = Atomic.make None
+let install_usage_sink add = Atomic.set usage_sink (Some add)
+let remove_usage_sink () = Atomic.set usage_sink None
 
-let install_usage_sink add =
-  Atomic.set usage_sink
-    (Some
-       {
-         usage_entries =
-           Graphql_hive_usage_entries.create
-             ~max_entries:validated_doc_cache_max_entries
-             ~max_query_bytes:validated_doc_cache_max_query_bytes
-             (Graphql_schema_meta.coordinate_schema schema_meta);
-         usage_add = add;
-       })
+(* The entry cache takes the document validation cache's bounds, as the RFC
+   fixes them. A problem is logged when it is computed, not on each hit. *)
+let usage_entries () =
+  Graphql_hive_usage_entries.create
+    ~max_entries:validated_doc_cache_max_entries
+    ~max_query_bytes:validated_doc_cache_max_query_bytes
+    ~on_problem:(fun problem ->
+      Log.Server.warn "graphql_hive: usage not recorded: %s"
+        (Graphql_hive_usage_entries.problem_to_string problem))
+    (Graphql_schema_meta.coordinate_schema schema_meta)
+
+let usage_record entries observation =
+  match
+    Graphql_hive_usage_entries.entry entries ~query:observation.usage_query
+      ~operation_name:observation.usage_operation_name
+      ~variables:observation.usage_variables observation.usage_document
+  with
+  | Ok entry ->
+      Some
+        (Graphql_hive_usage_report.record entry
+           ~timestamp_ms:observation.usage_timestamp_ms
+           ~duration_ns:observation.usage_duration_ns
+           ~errors_total:observation.usage_errors_total ~client:None)
+  | Error (Graphql_hive_usage_entries.Collect_failed _ | Graphql_hive_usage_entries.No_coordinates) ->
+      None
 
 (* [has_errors] decides; the count comes from the body when it has a list. *)
 let response_errors_total (response : http_response) =
@@ -17970,20 +17991,17 @@ let ms_per_second = 1000.
 let observe_usage ~started ~query ~operation_name ~raw_vars doc response =
   match Atomic.get usage_sink with
   | None -> ()
-  | Some sink -> (
-      let duration_ns = Int64.to_int (Mtime.Span.to_uint64_ns (Mtime_clock.count started)) in
-      let timestamp_ms = Float.to_int (Time_compat.now () *. ms_per_second) in
-      match
-        Graphql_hive_usage_entries.entry sink.usage_entries ~query ~operation_name
-          ~variables:raw_vars doc
-      with
-      | Ok entry ->
-          sink.usage_add
-            (Graphql_hive_usage_report.record entry ~timestamp_ms ~duration_ns
-               ~errors_total:(response_errors_total response) ~client:None)
-      | Error problem ->
-          Log.Server.warn "graphql_hive: usage not recorded: %s"
-            (Graphql_hive_usage_entries.problem_to_string problem))
+  | Some add ->
+      add
+        {
+          usage_query = query;
+          usage_operation_name = operation_name;
+          usage_variables = Graphql_hive_coordinates.variables raw_vars;
+          usage_document = doc;
+          usage_timestamp_ms = Float.to_int (Time_compat.now () *. ms_per_second);
+          usage_duration_ns = Int64.to_int (Mtime.Span.to_uint64_ns (Mtime_clock.count started));
+          usage_errors_total = response_errors_total response;
+        }
 
 let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
     ?tool_series ?models_metrics ?reads_keeper

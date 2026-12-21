@@ -254,6 +254,10 @@ let test_ephemeral_file_of_another_keeper () =
 
 let test_stored_origin () =
   with_root (fun base_dir ->
+    let thread_surface =
+      Surface_ref.Discord { guild_id = Some "42"; channel_id = "110"; channel_name = None;
+                            parent_channel_id = Some "100"; thread_id = Some "110" }
+    in
     let persist channel_id parent_channel_id thread_id speaker_authority =
       let surface =
         Surface_ref.Discord { guild_id = Some "42"; channel_id; channel_name = None;
@@ -261,7 +265,7 @@ let test_stored_origin () =
       in
       let speaker = Keeper_chat_store.{ speaker_authority; speaker_id = Some "43"; speaker_name = Some "same" } in
       Keeper_chat_store.append_user_message ~base_dir ~keeper_name:keeper ~content:"incoming"
-        ~surface ~external_message_id:"220" ~speaker ()
+        ~surface ~conversation_id:("discord:42:" ^ channel_id) ~external_message_id:"220" ~speaker ()
     in
     persist "110" (Some "100") (Some "110") External;
     persist "111" (Some "100") (Some "999") External;
@@ -275,7 +279,14 @@ let test_stored_origin () =
       List.filter_map (fun (row : Keeper_chat_store.chat_message) -> Reply.origin_from_chat ~chat_id:row.id row) rows
     in
     check (list (triple string string (option string))) "one verified reply route"
-      ["110", "220", Some "100"] origins)
+      ["110", "220", Some "100"] origins;
+    (* A reply to a thread message is written into that thread's conversation,
+       not its parent channel's. *)
+    match List.filter_map (fun (row : Keeper_chat_store.chat_message) -> Reply.reply_place ~chat_id:row.id row) rows with
+    | [ surface, conversation_id ] ->
+      check bool "the thread's own surface" true (Surface_ref.equal thread_surface surface);
+      check (option string) "the thread's conversation" (Some "discord:42:110") conversation_id
+    | places -> failf "expected one reply place, found %d" (List.length places))
 
 let test_cancelled_switch_returns_503_without_stranding_sending () =
   with_root (fun root ->
@@ -373,7 +384,14 @@ let test_delivered_reply_joins_the_conversation () =
           | Some { delivery_key = Operator_reply id; transcript_slot = Terminal_result } ->
             String.equal (Request_id.to_string id) reply_operation
           | Some _ | None -> false));
-       check bool "it opens no turn" true (Option.is_none row.turn_ref)
+       check bool "it opens no turn" true (Option.is_none row.turn_ref);
+       check bool "in the answered thread" true
+         (Option.fold ~none:false
+            ~some:(Surface_ref.equal
+                     (Surface_ref.Discord
+                        { guild_id = None; channel_id = "110"; channel_name = None
+                        ; parent_channel_id = Some "100"; thread_id = Some "110" }))
+            row.surface)
      | rows -> failf "expected the one reply row, found %d" (List.length rows));
     let refused ~channel_id:_ ~message_id:_ ~content:_ ~attachments:_ =
       Error (Discord_rest_client.Http_status { request_id = "refused"; code = 403; body_bytes = 0 })

@@ -577,6 +577,11 @@ let handle_status ~state ~actor request reqd =
     status_response ~root:(Workspace.masc_dir config) ~actor json)
 
 module For_testing = struct
+  let reply_place ~chat_id row =
+    Option.map
+      (fun (_origin, _guild_id, (place : place)) -> place.surface, place.conversation_id)
+      (origin_from_chat ~chat_id row)
+
   let origin_from_chat ~chat_id row =
     Option.map
       (fun (origin, _guild_id, _place) ->

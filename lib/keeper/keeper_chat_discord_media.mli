@@ -34,4 +34,8 @@ val has_files : t -> bool
 val pending : t -> pending option
 (** Count the withheld payload without reading or sending any file. *)
 
+val project : t -> string -> string
+(** Replace supported figures with their accessible message text and
+    queue their files in this attempt. Invoke once at settlement. *)
+
 val finish : t -> write list

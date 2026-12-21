@@ -184,11 +184,8 @@ let test_rich_embeds_includes_code_and_mermaid () =
   check bool "mermaid body" true
     (contains mermaid_json "```mermaid\\nflowchart TD\\nA-->B\\n```")
 
-(* 1,500 Hangul syllables are 4,500 bytes, past the 3,800-byte source budget,
-   and the kept 3,799 bytes are not a multiple of 3. The byte cut split a
-   syllable, the body was not valid UTF-8, and Discord refused the embed. *)
 let test_rich_embeds_cut_long_hangul_between_characters () =
-  let hangul = String.concat "" (List.init 1_500 (fun _ -> "\xea\xb0\x80")) in
+  let hangul = String.concat "" (List.init Discord_rest_client.embed_description_limit (fun _ -> "가")) in
   let embeds =
     D.rich_embeds_of_text
       ("```ocaml\n" ^ hangul ^ "\n```\n```mermaid\n" ^ hangul ^ "\n```")
@@ -201,6 +198,8 @@ let test_rich_embeds_cut_long_hangul_between_characters () =
        | Some description ->
          check bool (embed.title ^ " decodes as UTF-8") true
            (String_util.is_valid_utf8 description);
+         check int (embed.title ^ " uses the description budget")
+           Discord_rest_client.embed_description_limit (String_util.utf8_length description);
          check bool (embed.title ^ " marks the cut") true
            (contains description "\xe2\x80\xa6\n```"))
     embeds

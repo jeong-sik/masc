@@ -244,6 +244,14 @@ type chart_block = {
   y_max : float option;
 }
 
+val chart_categories : chart_block -> string list
+(** The horizontal labels, numbered from one if omitted. *)
+
+val pie_slices : chart_block -> (string * float) list
+(** One series with several points gives one slice per point. Otherwise
+    each series contributes the sum of its positive points. Empty and
+    nonpositive slices are omitted. *)
+
 type chat_block =
   | Text of text_block
   | Heading of text_block

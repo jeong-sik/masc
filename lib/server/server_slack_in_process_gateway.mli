@@ -130,6 +130,7 @@ type reply_failure =
 val reply_failure_to_string : reply_failure -> string
 
 val send_reply :
+  authorize:(app_workspace:string -> bool) ->
   keeper_name:string ->
   clock:_ Eio.Time.clock ->
   channel_id:string ->
@@ -142,6 +143,7 @@ val send_reply :
     §3.6) that app received the message and is a member of that channel. *)
 
 val send_ephemeral :
+  authorize:(app_workspace:string -> bool) ->
   keeper_name:string ->
   clock:_ Eio.Time.clock ->
   channel_id:string ->

@@ -35,7 +35,7 @@ let failure_of ~token (error : Slack_app.slack_call_error) =
   match error with
   | Slack_api (Auth_rejected _ | Missing_scope | Unknown _) -> Refused { token; error }
   | Slack_api (Transient _)
-  | Network _ | Rate_limited | Server_error _ | Http_status _ | Malformed_response _ ->
+  | Call_withdrawn | Network _ | Rate_limited | Server_error _ | Http_status _ | Malformed_response _ ->
     No_answer { token; error }
 ;;
 
@@ -65,7 +65,7 @@ let token_label = function
 let detail : Slack_app.slack_call_error -> string = function
   | Http_status { code; body = _ } -> Printf.sprintf "HTTP %d" code
   | Malformed_response (_ : string) -> "unreadable answer"
-  | (Network _ | Rate_limited | Server_error _ | Slack_api _) as error ->
+  | (Call_withdrawn | Network _ | Rate_limited | Server_error _ | Slack_api _) as error ->
     Slack_app.call_error_to_string error
 ;;
 

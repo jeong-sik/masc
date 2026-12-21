@@ -257,13 +257,14 @@ let start ~sw ~env ~state =
           ; cleanup
           })
     ; send =
-        (fun ~keeper_name ~channel_id ~thread_ts ~text ->
-          Server_slack_in_process_gateway.send_reply ~keeper_name ~clock ~channel_id ~thread_ts
+        (fun ~authorize ~keeper_name ~channel_id ~thread_ts ~text ->
+          Server_slack_in_process_gateway.send_reply ~authorize ~keeper_name ~clock ~channel_id ~thread_ts
             ~text
           |> Result.map_error Server_slack_in_process_gateway.reply_failure_to_string)
     ; send_ephemeral =
-        (fun ~keeper_name ~channel_id ~user_id ~thread_ts ~text ->
+        (fun ~authorize ~keeper_name ~channel_id ~user_id ~thread_ts ~text ->
           Server_slack_in_process_gateway.send_ephemeral
+            ~authorize
             ~keeper_name
             ~clock
             ~channel_id

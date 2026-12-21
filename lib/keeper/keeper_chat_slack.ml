@@ -1,6 +1,7 @@
 (** Keeper_chat_slack — Slack delivery adapter for keeper chat events. *)
 
 type error = Slack_rest_client.error =
+  | Delivery_withdrawn
   | Network of Masc_http_client.failure
   | Http_status of { code : int; body : string }
   | Slack_api of
@@ -12,6 +13,7 @@ type error = Slack_rest_client.error =
 
 (* One line, code only: log lines and delivery records read this. *)
 let pp_error fmt = function
+  | Delivery_withdrawn -> Slack_rest_client.pp_error fmt Delivery_withdrawn
   | Network failure ->
     Format.fprintf fmt "Network: %s" (Masc_http_client.failure_to_string failure)
   | Http_status { code; body } ->
@@ -32,7 +34,7 @@ let keeper_reason = function
         [ "Slack says part of the call may have been applied." ]
     in
     String.concat "\n" ((Format.asprintf "%a" pp_error error :: messages) @ outcome_line)
-  | (Network _ | Http_status _ | Other _) as error -> Format.asprintf "%a" pp_error error
+  | (Delivery_withdrawn | Network _ | Http_status _ | Other _) as error -> Format.asprintf "%a" pp_error error
 
 (* [Other] carries two facts the wire type does not separate: a non-JSON
    response (nothing proven) and [ok=true] with no [ts] (the message was
@@ -505,10 +507,10 @@ let error_of_stream = function
   | Slack_chat_stream.Rejected { error; messages } ->
     Slack_rest_client.refusal_of_code ~messages error
 
-let set_session_status ?clock
+let set_session_status ?authorize ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ?title ~token ~channel ~thread_ts ~status () =
-  Slack_chat_stream.set_session_status ?clock ~timeout_sec
+  Slack_chat_stream.set_session_status ?authorize ?clock ~timeout_sec
     ~wait:Slack_chat_stream.Return_at_once ~token ~channel_id:channel
     ~thread_ts ?title ~status ()
   |> Result.map_error error_of_stream
@@ -591,7 +593,7 @@ let build_message_body
   let blocks = limit_blocks_for_slack blocks in
   message_body_json ~channel ~content ~blocks ?thread_ts ()
 
-let send_message_with_blocks ?clock
+let send_message_with_blocks ?authorize ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ?thread_ts ?allow_subteam ?mention_user_ids ?mentionable
     ~token ~channel ~content ~blocks () =
@@ -599,23 +601,23 @@ let send_message_with_blocks ?clock
     build_message_body ?thread_ts ?allow_subteam ?mention_user_ids ?mentionable
       ~channel ~content ~blocks ()
   in
-  match Slack_rest_client.post_message_body ?clock ~timeout_sec ~token body_json with
+  match Slack_rest_client.post_message_body ?authorize ?clock ~timeout_sec ~token body_json with
   | Ok ts -> Ok ts
   | Error error ->
       Log.Keeper.warn "keeper_chat_slack: post failed: %s"
         (Format.asprintf "%a" pp_error error);
       Error error
 
-let send_message ?clock ?timeout_sec ?thread_ts ~token ~channel ~content () =
-  send_message_with_blocks ?clock ?timeout_sec ?thread_ts
+let send_message ?authorize ?clock ?timeout_sec ?thread_ts ~token ~channel ~content () =
+  send_message_with_blocks ?authorize ?clock ?timeout_sec ?thread_ts
     ~token ~channel ~content ~blocks:[] ()
   |> Result.map ignore
 
-let post_message_with_blocks_ts ?wait ?clock
+let post_message_with_blocks_ts ?authorize ?wait ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ?thread_ts ~token ~channel ~content ~blocks () =
   let body_json = build_message_body ~channel ~content ~blocks ?thread_ts () in
-  match Slack_rest_client.post_message_body ?wait ?clock ~timeout_sec ~token body_json with
+  match Slack_rest_client.post_message_body ?authorize ?wait ?clock ~timeout_sec ~token body_json with
   | Ok (Some ts) -> Ok ts
   | Ok None ->
       Log.Keeper.warn "keeper_chat_slack: approval prompt ok=true missing ts";
@@ -625,20 +627,20 @@ let post_message_with_blocks_ts ?wait ?clock
         (Format.asprintf "%a" pp_error error);
       Error error
 
-let edit_message_with_blocks ?clock
+let edit_message_with_blocks ?authorize ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~token ~channel ~ts ~content ~blocks () =
   let content =
     redact content |> fun s -> truncate_to_limit s slack_status_limit
   in
   let blocks = limit_blocks_for_slack blocks in
-  Slack_rest_client.edit_message ?clock ~timeout_sec ~token ~channel_id:channel
+  Slack_rest_client.edit_message ?authorize ?clock ~timeout_sec ~token ~channel_id:channel
     ~ts ~text:content ~blocks ()
 
-let delete_message ?clock
+let delete_message ?authorize ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~token ~channel ~message_id () =
-  Slack_rest_client.delete_message ?clock ~timeout_sec ~token ~channel_id:channel
+  Slack_rest_client.delete_message ?authorize ?clock ~timeout_sec ~token ~channel_id:channel
     ~ts:message_id ()
 
 (* ── Adapter loop ────────────────────────────────────────────────── *)
@@ -2623,7 +2625,7 @@ let make_initial_title_status_sender ?initial_session_title ~send () =
     in
     send ?title ~status ()
 
-let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
+let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
     ?initial_session_title ?(interactive_tool_approval = fun () -> false) ~keeper_name
     ~mentionable ?(extra_mentionable = fun () -> []) ~events ?base_path
     ?base_url ?on_visible_reply ?on_send_result () =
@@ -2644,7 +2646,7 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
     | Some _ ->
       Some
         (fun ~filename ~title ~content_type ~bytes ->
-           Slack_rest_client.upload_file ~clock
+           Slack_rest_client.upload_file ~authorize ~clock
              ~timeout_sec:(Env_config_slack.upload_timeout_sec ()) ~token
              ~channel_id:channel ?thread_ts ?title ~content_type ~filename ~bytes ())
   in
@@ -2654,7 +2656,7 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
         Some
           (make_initial_title_status_sender ?initial_session_title
              ~send:(fun ?title ~status () ->
-               set_session_status ~clock ~token ~channel ~thread_ts ?title ~status ())
+               set_session_status ~authorize ~clock ~token ~channel ~thread_ts ?title ~status ())
              ())
     | None ->
         Log.Keeper.debug
@@ -2668,18 +2670,18 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
         { start_stream =
             (fun ~chunks ->
               let task_display_mode = task_display_mode_of_chunks chunks in
-              Slack_chat_stream.start ~clock ~wait:Slack_chat_stream.Wait_once ~token
+              Slack_chat_stream.start ~authorize ~clock ~wait:Slack_chat_stream.Wait_once ~token
                 ~channel_id:channel ~thread_ts ~recipient ?task_display_mode ~chunks ())
         ; append_stream =
             (fun ~ts ~chunks ->
-              Slack_chat_stream.append ~clock ~wait:Slack_chat_stream.Return_at_once
+              Slack_chat_stream.append ~authorize ~clock ~wait:Slack_chat_stream.Return_at_once
                 ~token ~channel_id:channel ~ts ~chunks ())
         ; stop_stream =
             (fun ~wait ~ts ~chunks ~blocks ~session_status ->
-              Slack_chat_stream.stop ~clock ~wait ~token ~channel_id:channel ~ts
+              Slack_chat_stream.stop ~authorize ~clock ~wait ~token ~channel_id:channel ~ts
                 ~chunks ~blocks:(limit_blocks_for_slack blocks) ~session_status ())
         ; delete_stream =
-            (fun ~ts -> delete_message ~clock ~token ~channel ~message_id:ts ())
+            (fun ~ts -> delete_message ~authorize ~clock ~token ~channel ~message_id:ts ())
         }
     | None, _ | Some _, None ->
       (* Slack streams only as a reply in a thread, and a channel stream
@@ -2691,18 +2693,18 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
   let post_approval () =
     if interactive_tool_approval () then
       Some (fun ~wait ~content ~blocks ->
-        post_message_with_blocks_ts ~wait ~clock ?thread_ts ~token ~channel ~content ~blocks ())
+        post_message_with_blocks_ts ~authorize:interactive_tool_approval ~wait ~clock ?thread_ts ~token ~channel ~content ~blocks ())
     else None
   in
   let update_approval ~ts ~content ~blocks =
-    edit_message_with_blocks ~clock ~token ~channel ~ts ~content ~blocks ()
+    edit_message_with_blocks ~authorize:interactive_tool_approval ~clock ~token ~channel ~ts ~content ~blocks ()
   in
   Fun.protect ~finally:clear_closed (fun () ->
     adapter_loop_with_transport ?stream_transport
       ~send_plain:(fun ~content ->
-        send_message ~clock ?thread_ts ~token ~channel ~content ())
+        send_message ~authorize ~clock ?thread_ts ~token ~channel ~content ())
       ~send_blocks:(fun ~content ~blocks ->
-        send_message_with_blocks ~clock ?thread_ts ~allow_subteam:true
+        send_message_with_blocks ~authorize ~clock ?thread_ts ~allow_subteam:true
           ~mentionable:(current_mentionable ()) ~token ~channel ~content
           ~blocks () |> Result.map ignore)
       ~post_approval ~update_approval ~approval_context:{ channel_id = channel; thread_ts }

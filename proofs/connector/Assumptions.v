@@ -25,3 +25,8 @@ Print Assumptions effects_associate.
 Print Assumptions no_uncertainty_loss.
 Print Assumptions issue_coverage.
 Print Assumptions private_owner_only.
+Print Assumptions stopped_app_cannot_post.
+Print Assumptions answer_authority.
+Print Assumptions isolated_authority.
+Print Assumptions prompt_authority.
+Print Assumptions no_authority_after_revocation.

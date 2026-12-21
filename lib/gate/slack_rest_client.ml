@@ -18,6 +18,7 @@ type refusal_outcome =
   | May_have_applied
 
 type error =
+  | Delivery_withdrawn
   | Network of Masc_http_client.failure
   | Http_status of { code : int; body : string }
   | Slack_api of
@@ -28,6 +29,7 @@ type error =
   | Other of string
 
 let pp_error fmt = function
+  | Delivery_withdrawn -> Format.pp_print_string fmt "Slack delivery no longer authorized"
   | Network failure ->
     Format.fprintf fmt "network: %s" (Masc_http_client.failure_to_string failure)
   | Http_status { code; body } -> Format.fprintf fmt "http %d: %s" code body
@@ -116,6 +118,7 @@ type send_effect =
   | Refused of { code : string }
 
 let send_effect = function
+  | Delivery_withdrawn -> Not_sent
   | Network failure ->
     (match Masc_http_client.reach_of_failure failure with
      | Masc_http_client.Not_sent -> Not_sent
@@ -148,7 +151,12 @@ type pause =
   ; sleep : float -> unit
   }
 
-let resend_after_rate_limit ~wait ~pause ~timeout_sec post =
+let resend_after_rate_limit ?authorize ~wait ~pause ~timeout_sec post =
+  let post ~timeout_sec =
+    match authorize with
+    | Some allowed when not (allowed ()) -> Error Delivery_withdrawn
+    | Some _ | None -> post ~timeout_sec
+  in
   match pause with
   | None -> post ~timeout_sec
   | Some pause ->
@@ -173,20 +181,20 @@ let resend_after_rate_limit ~wait ~pause ~timeout_sec post =
      | (Ok _ | Error _) as answer -> answer)
 ;;
 
-let send ?clock ~wait ~timeout_sec (url, headers, body) =
-  resend_after_rate_limit ~wait ~timeout_sec
+let send ?authorize ?clock ~wait ~timeout_sec (url, headers, body) =
+  resend_after_rate_limit ?authorize ~wait ~timeout_sec
     ~pause:
       (Option.map
          (fun clock ->
             { now = (fun () -> Eio.Time.now clock); sleep = Eio.Time.sleep clock })
          clock)
     (fun ~timeout_sec ->
-       Masc_http_client.request ?clock ~timeout_sec ~method_:`POST ~url ~headers ~body ())
-  |> Result.map_error (fun failure -> Network failure)
+       Masc_http_client.request ?clock ~timeout_sec ~method_:`POST ~url ~headers ~body ()
+       |> Result.map_error (fun failure -> Network failure))
 ;;
 
-let call ?(wait = Wait_once) ?clock ~timeout_sec ~parse request =
-  match send ?clock ~wait ~timeout_sec request with
+let call ?authorize ?(wait = Wait_once) ?clock ~timeout_sec ~parse request =
+  match send ?authorize ?clock ~wait ~timeout_sec request with
   | Error _ as error -> error
   | Ok (response : Masc_http_client.response) ->
     parse ~status:response.status ~body:response.body
@@ -246,12 +254,12 @@ let parse_post_response ~status ~body =
   if status < 200 || status >= 300 then Error (Http_status { code = status; body })
   else parse_post_json_response ~body
 
-let send_message ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+let send_message ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~text ?thread_ts () =
   let (url, headers, body) =
     build_post_message_request ~token ~channel_id ~text ?thread_ts ()
   in
-  call ?clock ~timeout_sec ~parse:parse_post_response (url, headers, body)
+  call ?authorize ?clock ~timeout_sec ~parse:parse_post_response (url, headers, body)
 
 let build_edit_message_request ~token ~channel_id ~ts ~text ?blocks () =
   let url = Slack_web_method.(url Chat_update) in
@@ -301,26 +309,26 @@ let parse_post_body_response ~status ~body =
        | Some false -> Error (refusal_of_answer json)
        | None -> Error (Other "missing ok in response"))
 
-let post_message_body ?wait ?clock ?(timeout_sec = default_http_timeout_sec) ~token body =
+let post_message_body ?authorize ?wait ?clock ?(timeout_sec = default_http_timeout_sec) ~token body =
   let headers = ("Content-Type", "application/json") :: auth_headers ~token in
-  call ?wait ?clock ~timeout_sec ~parse:parse_post_body_response
+  call ?authorize ?wait ?clock ~timeout_sec ~parse:parse_post_body_response
     (Slack_web_method.(url Chat_post_message), headers, body)
 
-let delete_message ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~channel_id
+let delete_message ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~channel_id
     ~ts () =
   let headers = ("Content-Type", "application/json") :: auth_headers ~token in
   let body =
     Yojson.Safe.to_string (`Assoc [ ("channel", `String channel_id); ("ts", `String ts) ])
   in
-  call ?clock ~timeout_sec ~parse:parse_ok_unit_response
+  call ?authorize ?clock ~timeout_sec ~parse:parse_ok_unit_response
     (Slack_web_method.(url Chat_delete), headers, body)
 
-let edit_message ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+let edit_message ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~ts ~text ?blocks () =
   let (url, headers, body) =
     build_edit_message_request ~token ~channel_id ~ts ~text ?blocks ()
   in
-  call ?clock ~timeout_sec ~parse:parse_edit_message_response (url, headers, body)
+  call ?authorize ?clock ~timeout_sec ~parse:parse_edit_message_response (url, headers, body)
 
 let build_post_ephemeral_request ~token ~channel_id ~user_id ~text ?thread_ts () =
   let url = Slack_web_method.(url Chat_post_ephemeral) in
@@ -342,12 +350,12 @@ let build_post_ephemeral_request ~token ~channel_id ~user_id ~text ?thread_ts ()
 let parse_post_ephemeral_response ~status ~body =
   parse_ok_unit_response ~status ~body
 
-let post_ephemeral ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+let post_ephemeral ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~user_id ~text ?thread_ts () =
   let (url, headers, body) =
     build_post_ephemeral_request ~token ~channel_id ~user_id ~text ?thread_ts ()
   in
-  call ?clock ~timeout_sec ~parse:parse_post_ephemeral_response (url, headers, body)
+  call ?authorize ?clock ~timeout_sec ~parse:parse_post_ephemeral_response (url, headers, body)
 
 (* auth.test — resolve the bot's own identity. [user_id] gates inbound mention
    detection ([Slack_gateway_state.parse_envelope ~bot_user_id]) and [team_id]
@@ -625,9 +633,9 @@ let parse_files_info_response ~file_id ~status ~body =
              | None -> Error (Other "ok=true but missing file.id")))
        | Some false | None -> Error (refusal_of_answer json))
 
-let files_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~file_id () =
+let files_info ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~file_id () =
   let (url, headers, body) = build_files_info_request ~token ~file_id in
-  call ?clock ~timeout_sec ~parse:(parse_files_info_response ~file_id) (url, headers, body)
+  call ?authorize ?clock ~timeout_sec ~parse:(parse_files_info_response ~file_id) (url, headers, body)
 
 let users_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~user_id
     () =
@@ -1261,7 +1269,7 @@ let normalize_content_type raw =
   let trimmed = String.lowercase_ascii (String.trim bare) in
   if String.equal trimmed "" then None else Some trimmed
 
-let download_private_file ?clock ?(timeout_sec = default_http_timeout_sec)
+let download_private_file ?authorize ?clock ?(timeout_sec = default_http_timeout_sec)
     ~token ~url ~max_bytes () =
   if max_bytes <= 0 then Error (Other "max_bytes must be positive")
   else
@@ -1289,6 +1297,8 @@ let download_private_file ?clock ?(timeout_sec = default_http_timeout_sec)
         in
         match hop_timeout with
         | Error _ as err -> err
+        | Ok _ when not (Option.fold ~none:true ~some:(fun check -> check ()) authorize) ->
+          Error Delivery_withdrawn
         | Ok hop_timeout_sec ->
           (match
              Masc_http_client.request ?clock ~timeout_sec:hop_timeout_sec
@@ -1521,7 +1531,7 @@ let validate_upload_spec (spec : upload_file_spec) =
     | Ok _ -> Ok ()
     | Error reason -> Error (Other ("invalid content_type: " ^ reason))
 
-let upload_files ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+let upload_files ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ?thread_ts ?message ~files () =
   if String.equal (String.trim channel_id) "" then
     Error (Other "Slack file upload requires a non-empty channel_id")
@@ -1545,7 +1555,7 @@ let upload_files ?clock ?(timeout_sec = default_http_timeout_sec) ~token
             ~length:(String.length spec.bytes)
         in
         Result.bind
-          (call ?clock ~timeout_sec ~parse:parse_get_upload_url_response
+          (call ?authorize ?clock ~timeout_sec ~parse:parse_get_upload_url_response
              (url, headers, body))
           (fun { upload_url; file_id } ->
              Result.bind
@@ -1555,7 +1565,7 @@ let upload_files ?clock ?(timeout_sec = default_http_timeout_sec) ~token
                   (* The upload URL is not the Web API, whose rule that a
                      429 applied nothing covers a second try, so a refused
                      upload is not sent again. *)
-                  match send ?clock ~wait:Return_at_once ~timeout_sec request with
+                  match send ?authorize ?clock ~wait:Return_at_once ~timeout_sec request with
                   | Error _ as error -> error
                   | Ok (response : Masc_http_client.response) ->
                     if response.status < 200 || response.status >= 300 then
@@ -1573,14 +1583,14 @@ let upload_files ?clock ?(timeout_sec = default_http_timeout_sec) ~token
           build_complete_upload_request ~token ~files:completed ~channel_id
             ?thread_ts ?message ()
         in
-        call ?clock ~timeout_sec ~parse:parse_complete_upload_response
+        call ?authorize ?clock ~timeout_sec ~parse:parse_complete_upload_response
           (url, headers, body)))
 
-let upload_file ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+let upload_file ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ?thread_ts ?message ?title
     ?(content_type = "application/octet-stream") ~filename ~bytes () =
   Result.bind
-    (upload_files ?clock ~timeout_sec ~token ~channel_id ?thread_ts
+    (upload_files ?authorize ?clock ~timeout_sec ~token ~channel_id ?thread_ts
        ?message
        ~files:[ { filename; title; content_type; bytes } ]
        ())

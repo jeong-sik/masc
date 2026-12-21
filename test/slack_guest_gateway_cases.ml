@@ -381,7 +381,7 @@ let each_app_answers_with_its_own_token () =
   let token () = token_label (Slack_apps.bot_token_for ~keeper_name:Rig.keeper) in
   let posted () =
     match
-      G.send_reply ~keeper_name:Rig.keeper ~clock:(Eio.Stdenv.clock env) ~channel_id:Rig.channel
+      G.send_reply ~authorize:(fun ~app_workspace:_ -> true) ~keeper_name:Rig.keeper ~clock:(Eio.Stdenv.clock env) ~channel_id:Rig.channel
         ~thread_ts:"1710000000.000001" ~text:"an answer"
     with
     | Error (G.Reply_app_unreachable error) -> "unreachable: " ^ token_label (Error error)

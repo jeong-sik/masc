@@ -6,7 +6,7 @@
     now ({!Slack_sender_access.decide} under the access the process
     published). Only the exact original invitation still admits a guest. What
     it turns away is refused with the gate's own notice
-    ({!Server_slack_sender_gate.verdict}). An uncertain zone, and a process
+    ({!Server_slack_sender_gate.verdict}). An unavailable Keeper app, an uncertain zone, and a process
     that published no access, are {!Server_slack_guest_message.Undecided}:
     nothing could be judged now. *)
 val recheck : Keeper_slack_guest_inbox_line.received -> Server_slack_guest_message.recheck

@@ -96,15 +96,18 @@ type deps =
   ; walk :
       host:host -> key:Conversation.key -> guest:Conversation.turn -> walk_id:string -> walk_run
   ; send :
-      keeper_name:string
+      authorize:(app_workspace:string -> bool)
+      -> keeper_name:string
       -> channel_id:string
       -> thread_ts:string
       -> text:string
       -> (string, string) result
-        (** Posts to the thread for everyone in it: the [ts] of the posted
+        (** Calls [authorize] after the durable answering record and again
+            before each network attempt. Posts to the thread for everyone in it: the [ts] of the posted
             message, or why it was not sent. *)
   ; send_ephemeral :
-      keeper_name:string
+      authorize:(app_workspace:string -> bool)
+      -> keeper_name:string
       -> channel_id:string
       -> user_id:string
       -> thread_ts:string option

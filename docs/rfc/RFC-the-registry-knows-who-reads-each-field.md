@@ -240,7 +240,7 @@ cdn_missing_entries = 1024
   - 마지막 실패는 시각, 닫힌 enum 까닭, HTTP 상태, 서버가 자른 응답 글이다. 다시 보내기·429·멈춤 상태에서는 그 상태를 만든 응답이다. 멈춘 동안에는 보내지 않아서다. 그래서 멈춘 까닭은 마지막 실패로 읽는다.
 - 주소는 `https://app.graphql-hive.com/usage/<target UUID>`, 헤더는 `X-Usage-API-Version: 2` 와 `X-Request-Id` 다. 2026-12-21 에 Hive usage 문서(Usage Report JSON Schema / Specification)에서 읽었다. 3b 가 2026-12-22 에 다시 읽었다(`the-guild.dev/graphql/hive/docs/api-reference/usage-reports`). 맵 항목의 `fields` 는 하나 이상이어야 하고, `metadata.client` 는 `name` 과 `version` 이 둘 다 있어야 한다. 좌표가 없는 기록은 만들지 않는다. 문서 검증을 지난 operation 은 필드를 하나 이상 고른다.
 
-**Dashboard 와 TUI.** 요청 헤더로 이름과 버전을 보낸다. 버전은 source identity 다. Dashboard 는 지금 자기 identity 를 모른다(§1). 그래서 3b 가 빌드를 시작할 때 읽은 identity 를 JS 코드에 넣는다. 빌드 중에 source 가 바뀌면 빌드 표시 파일은 `null` 을 적지만 JS 값은 그대로 남는다(`dashboard/vite.config.ts:164-168`). 그래서 이 값은 헤더에만 쓴다. 문서 id 의 버전 칸과 묶음 안 문서 찾기에는 쓰지 않는다(§3.5). 값이 없으면 버전 헤더를 보내지 않는다.
+**Dashboard 와 TUI.** 요청 헤더 `x-graphql-client-name` 과 `x-graphql-client-version` 으로 이름과 버전을 보낸다. 이름은 Dashboard 가 `masc-dashboard`, TUI 가 `masc-tui` 다. 버전은 source identity 다. Dashboard 는 지금 자기 identity 를 모른다(§1). 그래서 3b 가 빌드를 시작할 때 읽은 identity 를 JS 코드에 넣는다. `vite build` 가 설정을 읽을 때 identity 를 한 번 읽어 상수 `__MASC_SOURCE_IDENTITY__` 로 정의하고, 같은 값을 빌드 표시 파일과 비교한다. `vite serve` 와 시험에서는 상수가 `null` 이다. 빌드 중에 source 가 바뀌면 빌드 표시 파일은 `null` 을 적지만 JS 값은 그대로 남는다(`dashboard/vite.config.ts:163-176`). 그래서 이 값은 헤더에만 쓴다. 문서 id 의 버전 칸과 묶음 안 문서 찾기에는 쓰지 않는다(§3.5). 값이 없으면 버전 헤더를 보내지 않고, 서버는 그 요청의 기록에 client 를 넣지 않는다. TUI 는 바이너리에 박힌 source identity(`Source_identity.current`)를 쓴다.
 
 ### 3.5 4층: Dashboard 는 문서 대신 id 를 보낸다
 

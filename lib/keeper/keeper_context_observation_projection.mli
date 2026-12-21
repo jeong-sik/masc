@@ -19,7 +19,7 @@ val missing_context_fields :
     diagnostic writes (the closed reason set listed at {!context_fields}). *)
 type unobserved = {
   provenance : context_provenance;
-  estimated_ratio : float option;
+  estimated_ratio : Finite_float.t option;
   reason : string;
   usage_scope : string option;
   raw_input_tokens : int option;

@@ -166,7 +166,7 @@ let short_page ?observer_instance ?candle ?offset ~config (request : list_reques
         ; short_rows =
             List.filter_map (keeper_short_list_row ~runtime_class:"keeper" config) names
         }
-    ; total; limit = request.limit; truncated; window = None; name = None
+    ; total; limit = request.limit; truncated
     }
   in
   let key = list_cache_key ?observer_instance ~config ~limit:request.limit ~detailed:false () in
@@ -182,9 +182,8 @@ let named_page ?candle ?offset ~config (request : list_request) named persisted_
     listed_names ~config ~named:(Some named) ~with_declarations:true persisted_names
   in
   { page =
-      { body = { listed = names; rows = whole_rows ~config ~declarations names }
-      ; total = List.length names; limit = request.limit; truncated = false; window = None
-      ; name = Some named
+      { body = { name = named; listed = names; rows = whole_rows ~config ~declarations names }
+      ; total = List.length names; limit = request.limit; truncated = false
       }
   ; portrait = portrait_reader ?candle ~config ()
   ; cache_bypassed = cache_bypassed ~offset request
@@ -197,19 +196,20 @@ let detailed_page ?observer_instance ?candle ?offset ~config (request : list_req
     let all_names, declarations =
       listed_names ~config ~named:request.named ~with_declarations:true persisted_names
     in
-    let names, total, truncated, window =
+    let names, total, truncated, scope =
       match request.named, observer_instance with
-      | Some _, (Some _ | None) -> all_names, List.length all_names, false, None
+      | Some named, (Some _ | None) ->
+          all_names, List.length all_names, false, Keeper_roster_row.Detailed_named named
       | None, Some _ ->
           let page = Keeper_roster_page.select ~offset ~limit:request.limit all_names in
-          page.names, page.total, page.truncated, page.window
+          page.names, page.total, page.truncated, Detailed_listed page.window
       | None, None ->
           let names, total, truncated = first_names ~limit:request.limit all_names in
-          names, total, truncated, None
+          names, total, truncated, Detailed_listed None
     in
     Keeper_roster_row.detailed
-      { body = whole_rows ~config ~declarations names
-      ; total; limit = request.limit; truncated; window; name = request.named
+      { body = { scope; listed_rows = whole_rows ~config ~declarations names }
+      ; total; limit = request.limit; truncated
       }
   in
   let key = list_cache_key ?observer_instance ~config ~limit:request.limit ~detailed:true () in

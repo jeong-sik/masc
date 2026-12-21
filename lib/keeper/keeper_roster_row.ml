@@ -98,8 +98,18 @@ type short_body = {
 }
 
 type named_body = {
+  name : Keeper_id.Keeper_name.t;
   listed : string list;
   rows : row list;
+}
+
+type detailed_scope =
+  | Detailed_named of Keeper_id.Keeper_name.t
+  | Detailed_listed of Keeper_roster_page.window option
+
+type detailed_body = {
+  scope : detailed_scope;
+  listed_rows : row list;
 }
 
 type 'body page = {
@@ -107,8 +117,6 @@ type 'body page = {
   total : int;
   limit : int;
   truncated : bool;
-  window : Keeper_roster_page.window option;
-  name : Keeper_id.Keeper_name.t option;
 }
 
 let unreadable_terminal_reason = "effective_meta_read_failed"
@@ -290,16 +298,13 @@ let with_portrait ~portrait row =
     (("portrait", Keeper_portrait_equipment.reading_to_json (portrait (row_name row)))
      :: row_fields row)
 
-let page_json ~cache_bypassed page body =
-  let listing =
-    [ "total", `Int page.total; "limit", `Int page.limit; "truncated", `Bool page.truncated ]
-    @ Option.fold ~none:[] ~some:Keeper_roster_page.window_fields page.window
-    @
-    match page.name with
-    | None -> []
-    | Some name -> [ "name", `String (Keeper_id.Keeper_name.to_string name) ]
+(* [scope] is the window fields of a listed page, or the name of a named one. *)
+let page_json ?(scope = []) ~cache_bypassed page body =
+  let fields =
+    body
+    @ [ "total", `Int page.total; "limit", `Int page.limit; "truncated", `Bool page.truncated ]
+    @ scope
   in
-  let fields = body @ listing in
   `Assoc (if cache_bypassed then ("projection_cache_bypassed", `Bool true) :: fields else fields)
 
 let names_json names = `List (List.map (fun name -> `String name) names)
@@ -311,8 +316,10 @@ let short_page_to_json ~cache_bypassed (page : short_body page) =
     ; "items", `List (List.map short_row_to_json page.body.short_rows)
     ]
 
+let name_field name = [ "name", `String (Keeper_id.Keeper_name.to_string name) ]
+
 let named_page_to_json ~portrait ~cache_bypassed (page : named_body page) =
-  page_json ~cache_bypassed page
+  page_json ~scope:(name_field page.body.name) ~cache_bypassed page
     [ "count", `Int (List.length page.body.listed)
     ; "keepers", names_json page.body.listed
     ; "items", `List (List.map (with_portrait ~portrait) page.body.rows)
@@ -323,17 +330,22 @@ let named_page_to_json ~portrait ~cache_bypassed (page : named_body page) =
    written once, beside the page they come from; a response only puts the
    portrait in front of each. *)
 type detailed = {
-  page : row list page;
+  page : detailed_body page;
   written : (string * (string * Yojson.Safe.t) list) list;
 }
 
 let detailed page =
-  { page; written = List.map (fun row -> row_name row, row_fields row) page.body }
+  { page; written = List.map (fun row -> row_name row, row_fields row) page.body.listed_rows }
 
 let page_of_detailed detailed = detailed.page
 
 let detailed_page_to_json ~portrait ~cache_bypassed { page; written } =
-  page_json ~cache_bypassed page
+  let scope =
+    match page.body.scope with
+    | Detailed_named name -> name_field name
+    | Detailed_listed window -> Option.fold ~none:[] ~some:Keeper_roster_page.window_fields window
+  in
+  page_json ~scope ~cache_bypassed page
     [ "count", `Int (List.length written)
     ; ( "keepers"
       , `List

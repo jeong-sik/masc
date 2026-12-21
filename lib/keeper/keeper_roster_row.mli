@@ -121,15 +121,26 @@ type short_row =
 (** The three answer shapes are three page types. A list without [detailed]
     answers a [short_body page]; a list without [detailed] that names a
     Keeper answers a [named_body page], that Keeper's whole row beside the
-    listed names; a detailed list answers a [row list page]. *)
+    listed names; a detailed list answers a [detailed_body page], which
+    names one Keeper or carries an observer's window. *)
 type short_body = {
   names : string list;
   short_rows : short_row list;
 }
 
 type named_body = {
+  name : Keeper_id.Keeper_name.t;
   listed : string list;
   rows : row list;
+}
+
+type detailed_scope =
+  | Detailed_named of Keeper_id.Keeper_name.t
+  | Detailed_listed of Keeper_roster_page.window option
+
+type detailed_body = {
+  scope : detailed_scope;
+  listed_rows : row list;
 }
 
 type 'body page = {
@@ -137,8 +148,6 @@ type 'body page = {
   total : int;  (** Names before [limit] applied. *)
   limit : int;
   truncated : bool;
-  window : Keeper_roster_page.window option;
-  name : Keeper_id.Keeper_name.t option;
 }
 
 val row_name : row -> string
@@ -177,8 +186,8 @@ val named_page_to_json :
     so a cache hit writes no row again; only the response's portraits are new. *)
 type detailed
 
-val detailed : row list page -> detailed
-val page_of_detailed : detailed -> row list page
+val detailed : detailed_body page -> detailed
+val page_of_detailed : detailed -> detailed_body page
 
 val detailed_page_to_json :
   portrait:(string -> Keeper_portrait_equipment.reading) ->

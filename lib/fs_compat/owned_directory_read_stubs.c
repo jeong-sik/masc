@@ -72,7 +72,12 @@ CAMLprim value caml_masc_owned_entry_open(value v_parent, value v_name)
   CAMLreturn(Val_int(result));
 }
 
-struct inventory_name { char *name; struct inventory_name *next; };
+enum entry_kind { ENTRY_REGULAR, ENTRY_DIRECTORY, ENTRY_INSPECT };
+struct inventory_name {
+  struct inventory_name *next;
+  enum entry_kind kind;
+  char name[];
+};
 
 /* Regular descriptors only; the open boundary rejects other kinds. Copy into
    stable native storage while the runtime lock is released. Never seek the
@@ -101,10 +106,11 @@ CAMLprim value caml_masc_owned_reader_pread(value v_fd, value v_offset, value v_
 
 /* A duplicated descriptor owns the DIR stream, so closedir cannot close the
    caller's descriptor used for fstat and chain validation. */
-CAMLprim value caml_masc_owned_directory_names(value v_fd)
+static value read_directory_entries(value v_fd, int typed,
+                                    value regular, value dir, value inspect)
 {
-  CAMLparam1(v_fd);
-  CAMLlocal3(result, cell, name);
+  CAMLparam4(v_fd, regular, dir, inspect);
+  CAMLlocal4(result, cell, name, entry_value);
   struct inventory_name *names = NULL;
   int saved_errno = 0;
   caml_enter_blocking_section();
@@ -121,10 +127,19 @@ CAMLprim value caml_masc_owned_directory_names(value v_fd)
       errno = 0;
       struct dirent *entry = readdir(directory);
       if (entry == NULL) { saved_errno = errno; break; }
-      struct inventory_name *item = malloc(sizeof *item);
+      if (typed && (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."))) continue;
+      size_t length = strlen(entry->d_name);
+      if (length > SIZE_MAX - sizeof(struct inventory_name) - 1) {
+        saved_errno = EOVERFLOW; break;
+      }
+      struct inventory_name *item = malloc(sizeof *item + length + 1);
       if (item == NULL) { saved_errno = ENOMEM; break; }
-      item->name = strdup(entry->d_name);
-      if (item->name == NULL) { free(item); saved_errno = ENOMEM; break; }
+      item->kind = ENTRY_INSPECT;
+#if defined(DT_REG) && defined(DT_DIR)
+      if (entry->d_type == DT_REG) item->kind = ENTRY_REGULAR;
+      if (entry->d_type == DT_DIR) item->kind = ENTRY_DIRECTORY;
+#endif
+      memcpy(item->name, entry->d_name, length + 1);
       item->next = names;
       names = item;
     }
@@ -134,7 +149,7 @@ CAMLprim value caml_masc_owned_directory_names(value v_fd)
   if (saved_errno != 0) {
     while (names != NULL) {
       struct inventory_name *next = names->next;
-      free(names->name); free(names); names = next;
+      free(names); names = next;
     }
     errno = saved_errno; uerror("readdir", Nothing);
   }
@@ -142,10 +157,28 @@ CAMLprim value caml_masc_owned_directory_names(value v_fd)
   while (names != NULL) {
     struct inventory_name *next = names->next;
     name = caml_copy_string(names->name);
-    free(names->name); free(names); names = next;
+    if (typed) {
+      entry_value = caml_alloc(2, 0);
+      Store_field(entry_value, 0, name);
+      Store_field(entry_value, 1, names->kind == ENTRY_REGULAR ? regular :
+                                  names->kind == ENTRY_DIRECTORY ? dir : inspect);
+    } else {
+      entry_value = name;
+    }
+    free(names); names = next;
     cell = caml_alloc(2, 0);
-    Store_field(cell, 0, name); Store_field(cell, 1, result);
+    Store_field(cell, 0, entry_value); Store_field(cell, 1, result);
     result = cell;
   }
   CAMLreturn(result);
+}
+
+CAMLprim value caml_masc_owned_directory_names(value v_fd)
+{
+  return read_directory_entries(v_fd, 0, Val_unit, Val_unit, Val_unit);
+}
+
+CAMLprim value caml_masc_directory_entries(value v_fd, value regular, value dir, value inspect)
+{
+  return read_directory_entries(v_fd, 1, regular, dir, inspect);
 }

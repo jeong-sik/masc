@@ -225,6 +225,10 @@ let test_directory_changes () =
   let cancel = ref false in
   let module Observed = struct
     include Dir
+    (* A filesystem can support [read_dir] without opening directories as
+       input files. Exercise the portable branch independently of the host. *)
+    let open_in dir ~sw _path =
+      Dir.open_in dir ~sw (Filename.concat root "unavailable-input")
     let read_dir dir path =
       if !cancel then raise (Eio.Cancel.Cancelled Exit);
       if String.equal path disappearing then Unix.rmdir disappearing;

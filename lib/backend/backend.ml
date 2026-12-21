@@ -483,25 +483,31 @@ module FileSystem = struct
         Eio.Path.(t.fs / relative), stem, last
 
   let rec collect_keys ~stem ~last dir acc =
-    match Eio.Path.read_dir dir with
+    match Directory_entries.read dir with
     | exception Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) ->
         (* A directory disappeared after [kind]. Keep its siblings. *)
         acc
-    | names ->
+    | entries ->
         List.fold_left
-          (fun acc name ->
+          (fun acc (name, kind) ->
             if not (String.starts_with ~prefix:last name) then acc
             else
-              let child = Eio.Path.(dir / name) in
-              match Eio.Path.kind ~follow:true child with
-              | `Directory -> collect_keys ~stem:(stem ^ name ^ ":") ~last:"" child acc
+              let observed =
+                match kind with
+                | Directory_entries.Regular -> `Regular_file
+                | Directory -> `Directory
+                | Inspect -> Eio.Path.kind ~follow:true Eio.Path.(dir / name)
+              in
+              match observed with
               | `Regular_file ->
                   let key = stem ^ name in
                   (match Key.classify key with
                    | Payload | Lease -> key :: acc
                    | Staging | Sidecar | Fence -> acc)
+              | `Directory ->
+                  collect_keys ~stem:(stem ^ name ^ ":") ~last:"" Eio.Path.(dir / name) acc
               | _ -> acc)
-          acc names
+          acc entries
 
   (* Neither a partial scan nor a successful write tells us the complete
      set of keys. Other handles and atomic updates may also change the store.

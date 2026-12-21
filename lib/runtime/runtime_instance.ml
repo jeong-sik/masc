@@ -616,12 +616,9 @@ let quota_scope_of_runtime (rt : t) : Runtime_quota_window.scope =
 (* Each quota scope the runtimes draw on, once, in first-appearance order:
    rows that share a credential share one scope. *)
 let distinct_quota_scopes (runtimes : t list) : Runtime_quota_window.scope list =
-  List.fold_left
-    (fun scopes (rt : t) ->
-       if List.exists (Runtime_quota_window.scope_equal rt.quota_scope) scopes
-       then scopes
-       else scopes @ [ rt.quota_scope ])
-    []
+  Runtime_declaration_index.first_per_scope
+    ~scope:quota_scope_of_runtime
+    ~select:(fun rt -> Some (quota_scope_of_runtime rt))
     runtimes
 ;;
 

@@ -483,6 +483,25 @@ max-context = 500000
     [["first";"first_wide"];["second"]] (List.map (fun group -> ids group "integration_ids") groups);
   Alcotest.check (Alcotest.list (Alcotest.list Alcotest.string)) "both context variants retain their original runtime IDs"
     [["first.luna";"first_wide.luna_wide"];["second.luna"]] (List.map (fun group -> ids group "runtime_ids") groups);
+  let interleaved =
+    match config.bindings with
+    | [first; wide; second] ->
+      let disabled = { first with model_id = wide.model_id; enabled = false } in
+      {config with bindings = [wide; second; disabled; first]}
+    | _ -> Alcotest.fail "expected three bindings"
+  in
+  let reordered = Runtime_wizard_inventory.to_json interleaved in
+  Alcotest.check (Alcotest.list (Alcotest.list Alcotest.string))
+    "account membership follows binding declarations even across provider groups"
+    [["first_wide.luna_wide";"first.luna_wide";"first.luna"];["second.luna"]]
+    (reordered |> member "account_groups" |> to_list |> List.map (fun row -> ids row "runtime_ids"));
+  let integration = reordered |> member "integrations" |> to_list
+    |> List.find (fun row -> row |> member "id" |> to_string = "first") in
+  Alcotest.check (Alcotest.list Alcotest.string) "declared integrations include disabled rows"
+    ["first.luna_wide";"first.luna"] (ids integration "configured_runtime_ids");
+  Alcotest.check (Alcotest.list Alcotest.string) "selection only offers enabled rows"
+    ["first_wide.luna_wide";"second.luna";"first.luna"]
+    (reordered |> member "runtimes" |> to_list |> List.map (fun row -> row |> member "id" |> to_string));
   Alcotest.check Alcotest.int "public inventory retains all runtime rows" 3
     (json |> member "runtimes" |> to_list |> List.length);
   Alcotest.check (Alcotest.list Alcotest.int) "public runtime variants retain context" [272000;500000;272000]

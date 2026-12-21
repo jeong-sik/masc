@@ -76,18 +76,13 @@ let how_of_runtime (rt : Runtime_instance.t) =
 (* One runtime per account: every runtime of a quota scope shares the
    account, so reading it once answers for all of them. *)
 let readable_scopes () =
-  List.fold_left
-    (fun acc (rt : Runtime_instance.t) ->
-      let scope = Runtime_instance.quota_scope_of_runtime rt in
-      if List.exists (fun r -> Runtime_quota_window.scope_equal r.scope scope) acc
-      then acc
-      else (
-        match how_of_runtime rt with
-        | Some how -> { scope; how } :: acc
-        | None -> acc))
-    []
+  Runtime_declaration_index.first_per_scope
+    ~scope:Runtime_instance.quota_scope_of_runtime
+    ~select:(fun rt ->
+      Option.map
+        (fun how -> { scope = Runtime_instance.quota_scope_of_runtime rt; how })
+        (how_of_runtime rt))
     (Runtime.get_runtimes ())
-  |> List.rev
 ;;
 
 (* The windows reach the operator projection on every read, stamped with the

@@ -252,6 +252,20 @@ The one-message budget includes the first display and any implicit files.
 The [Create Message limit](https://docs.discord.com/developers/resources/message#create-message)
 of 25 MiB includes the JSON and multipart overhead.
 
+### File approval on Slack and Discord
+
+On an ordinary `keeper_surface_post` with files, MASC binds the approved
+file order, IDs, redacted names, sizes and MIME types to the Gate request.
+The host writes `upload_metadata`. A tool caller cannot supply it. Delivery
+checks the stored bytes and attributes. Slack uses the approved name for both
+the filename and title. The connector timeline shows the name used for
+delivery.
+
+An unnamed upload gets a positional name such as `file-1.png`. The same rule
+applies when reopening an earlier approval that contains only attachment IDs.
+Adding a filename to a previously stored blob cannot publish that later name.
+Discord voice messages and component documents keep their own naming rules.
+
 ### Discord file output
 
 For ordinary posts, `keeper_surface_post` accepts canonical attachment IDs

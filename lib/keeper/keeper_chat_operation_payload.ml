@@ -33,6 +33,11 @@ type connector_attachment =
   | Discord_image of { attachment_id : string }
   | Slack_file of slack_file
 
+type discord_selection =
+  { question_message_id : string
+  ; preferred : Keeper_model_choice.t option
+  }
+
 type decoded_source =
   { submitted_by : string
   ; thread_id : string
@@ -46,7 +51,7 @@ type decoded_source =
   ; external_message_id : string option
   ; workspace_id : string option
   ; connector_attachments : connector_attachment list
-  ; model_choice : Keeper_model_choice.t option
+  ; model_choice : discord_selection option
   ; extra_mentions : Keeper_identity.Keeper_id.t list
   ; sender_keeper : Keeper_identity.Keeper_id.t option
   ; user_row_origin : Keeper_chat_store.user_row_origin
@@ -616,7 +621,7 @@ let source_of_json json =
         ] @ match extension with
             | `Plain -> []
             | `Attachments -> [ "connector_attachments" ]
-            | `Choice -> [ "model_choice" ])
+            | `Choice -> [ "model_choice"; "question_message_id" ])
       json
   in
   let* submitted_by = string_field ~context fields "submitted_by" in
@@ -729,12 +734,17 @@ let source_of_json json =
     match extension with
     | `Plain | `Attachments -> Ok None
     | `Choice ->
+      let* question_message_id = string_field ~context fields "question_message_id" in
       (match continuation_channel, external_message_id with
        | Keeper_continuation_channel.Discord { reply_to_message_id; _ }, Some id
          when reply_to_message_id = Some id
-              && canonical_discord_id id && canonical_discord_id channel_user_id ->
-         Keeper_model_choice.of_json (List.assoc "model_choice" fields)
-         |> Result.map Option.some
+              && canonical_discord_id id && canonical_discord_id channel_user_id
+              && canonical_discord_id question_message_id && question_message_id <> id ->
+         let* preferred = match List.assoc "model_choice" fields with
+           | `Null -> Ok None
+           | value -> Keeper_model_choice.of_json value |> Result.map Option.some
+         in
+         Ok (Some { question_message_id; preferred })
        | Discord _, _
        | (Telegram _ | Slack _ | Imessage _ | Gate _ | Dashboard _ | Keeper _ | Unrouted _), _ ->
          Error "A model choice requires an identified Discord request")
@@ -761,12 +771,19 @@ let source_of_json json =
     }
 ;;
 
-let with_model_choice ~source choice =
+let discord_context_message_id source =
+  match source.model_choice with
+  | Some selection -> Some selection.question_message_id
+  | None -> source.external_message_id
+;;
+
+let with_model_choice ~source { question_message_id; preferred } =
   match source with
   | `Assoc fields when List.assoc_opt "schema" fields = Some (`String source_schema) ->
     let encoded =
       `Assoc (("schema", `String choice_source_schema)
-              :: ("model_choice", Keeper_model_choice.to_json choice)
+              :: ("question_message_id", `String question_message_id)
+              :: ("model_choice", Option.fold ~none:`Null ~some:Keeper_model_choice.to_json preferred)
               :: List.remove_assoc "schema" fields)
     in
     Result.map (fun _ -> encoded) (source_of_json encoded)

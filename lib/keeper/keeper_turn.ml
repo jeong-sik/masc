@@ -678,7 +678,7 @@ let run_keeper_invocation_turn_admitted_inner
       (* The preference is scoped to this original direct input. A saved
          operation's continuation always owns the path it resumes on. *)
       let model_choice = match native_resume, direct_resume with
-        | None, None -> source.model_choice
+        | None, None -> Option.bind source.model_choice (fun choice -> choice.preferred)
         | Some _, _ | None, Some _ -> None
       in
       (* The recent conversation is read once here, so the lines the prompt

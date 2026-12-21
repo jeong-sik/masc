@@ -33,6 +33,14 @@ type connector_attachment =
   | Discord_image of { attachment_id : string }
   | Slack_file of slack_file
 
+type discord_selection =
+  { question_message_id : string
+    (** Where to read the original message's mentions and quoted post.
+        The confirmation message owns delivery and idempotency. *)
+  ; preferred : Keeper_model_choice.t option
+    (** [None] means the person explicitly chose automatic routing. *)
+  }
+
 type decoded_source =
   { submitted_by : string
   ; thread_id : string
@@ -46,7 +54,7 @@ type decoded_source =
   ; external_message_id : string option
   ; workspace_id : string option
   ; connector_attachments : connector_attachment list
-  ; model_choice : Keeper_model_choice.t option
+  ; model_choice : discord_selection option
       (** A connector's verified choice for this operation only. It cannot
           override account authorization, a saved continuation or a later
           change to the Keeper's assignment. *)
@@ -162,8 +170,11 @@ val with_connector_attachments :
     attachments retain their existing wire version. *)
 
 val with_model_choice :
-  source:Yojson.Safe.t -> Keeper_model_choice.t -> (Yojson.Safe.t, string) result
+  source:Yojson.Safe.t -> discord_selection -> (Yojson.Safe.t, string) result
 (** Preserve the verified text request's choice on its durable source. *)
+
+val discord_context_message_id : decoded_source -> string option
+(** For a confirmed menu read the original message's quote, never the menu. *)
 
 val source_of_json : Yojson.Safe.t -> (decoded_source, string) result
 val input_of_json : Yojson.Safe.t -> (decoded_input, string) result

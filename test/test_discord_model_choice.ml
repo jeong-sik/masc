@@ -202,20 +202,31 @@ let plain ~external_id =
 
 let test_durable_message () =
   let source = plain ~external_id:"11" in
-  let selected = Payload.with_model_choice ~source blue |> require in
+  let selection : Payload.discord_selection = { question_message_id = "10"; preferred = Some blue } in
+  let selected = Payload.with_model_choice ~source selection |> require in
+  let automatic = Payload.with_model_choice ~source { selection with preferred = None } |> require in
   let decoded = selected |> Operation.canonical_json |> Result.get_ok |> Payload.source_of_json |> require in
-  check bool "the original preference survives the store" true (decoded.model_choice = Some blue);
+  check bool "the original preference survives the store" true (decoded.model_choice = Some selection);
+  List.iter (fun source ->
+    let source = Payload.source_of_json source |> require in
+    check (option string) "quote the original question" (Some "10") (Payload.discord_context_message_id source);
+    check (option string) "respond to the confirmation" (Some "11") source.external_message_id)
+    [selected; automatic];
+  check (option string) "ordinary context" (Some "11")
+    (Payload.discord_context_message_id (require (Payload.source_of_json source)));
   check bool "plain messages carry no preference" true
     ((require (Payload.source_of_json source)).model_choice = None);
   check bool "different continuation" true
-    (Result.is_error (Payload.with_model_choice ~source:(plain ~external_id:"12") blue));
+    (Result.is_error (Payload.with_model_choice ~source:(plain ~external_id:"12") selection));
+  check bool "never load the confirmation as question context" true
+    (Result.is_error (Payload.with_model_choice ~source { selection with question_message_id = "11" }));
   check bool "cannot override an earlier selection" true
-    (Result.is_error (Payload.with_model_choice ~source:selected blue));
+    (Result.is_error (Payload.with_model_choice ~source:selected selection));
   let photo = Payload.with_connector_attachments ~source [Discord_image {attachment_id="94"}] |> require in
   check bool "image sources keep their existing version" true
     ((require (Payload.source_of_json photo)).model_choice = None);
   check bool "no attachment and model mix" true
-    (Result.is_error (Payload.with_model_choice ~source:photo blue));
+    (Result.is_error (Payload.with_model_choice ~source:photo selection));
   let fields = Yojson.Safe.Util.to_assoc (Choice.to_json blue) in
   check bool "duplicate fields cannot shadow the original model" true
     (Result.is_error (Choice.of_json (`Assoc (("model", `String "other") :: fields))));
@@ -232,6 +243,7 @@ let test_durable_message () =
     Option.is_some (require (Keeper_chat_operation_batch.select first [first; queued source "two"]))
   in
   check bool "plain requests still coalesce" true (can_batch source);
+  check bool "automatic confirmations stay isolated" false (can_batch automatic);
   check bool "each explicit preference is isolated" false (can_batch selected)
 ;;
 

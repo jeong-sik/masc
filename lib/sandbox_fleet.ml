@@ -157,7 +157,7 @@ let read_profile snapshot keeper_name =
 let build ~base_path ~probe ~endpoints ?apple_inventory ?tool_series ?(volume_gc_report = `Null) () =
   let snapshot = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
   let keeper_names =
-    Keeper_types_profile.snapshot_configured_keeper_names snapshot
+    (Keeper_types_profile.snapshot_configured_keeper_names snapshot :> string list)
   in
   let shim_parity = check_shim_parity ~base_path in
   let shim_mismatch_flag =

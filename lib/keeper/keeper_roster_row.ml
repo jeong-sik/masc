@@ -26,7 +26,7 @@ let turn_pulse_of_pulse (pulse : Keeper_turn_pulse.pulse) =
     (Finite_float.of_float pulse.known_since)
 
 type short = {
-  name : string;
+  name : Keeper_id.Keeper_name.t;
   status : string;
   phase : string;
   health : string;
@@ -46,6 +46,7 @@ type failure_streak = {
 
 type ready = {
   runtime_class : string;
+  name : Keeper_id.Keeper_name.t;
   meta : Keeper_meta_contract.keeper_meta;
   runtime_id : string;
   group : string option;
@@ -76,7 +77,7 @@ type unreadable_cause =
 
 type unreadable = {
   runtime_class : string;
-  name : string;
+  name : Keeper_id.Keeper_name.t;
   keepalive_running : bool;
   cause : unreadable_cause;
   group : Keeper_declared_roster.group;
@@ -93,13 +94,13 @@ type short_row =
   | Short_unreadable of unreadable
 
 type short_body = {
-  names : string list;
+  names : Keeper_id.Keeper_name.t list;
   short_rows : short_row list;
 }
 
 type named_body = {
   name : Keeper_id.Keeper_name.t;
-  listed : string list;
+  listed : Keeper_id.Keeper_name.t list;
   rows : row list;
 }
 
@@ -131,10 +132,11 @@ let unreadable_message (unreadable : unreadable) =
   match unreadable.cause with
   | Meta_unreadable detail -> detail
   | Stored_name_differs stored ->
-    Printf.sprintf "stored meta names %s, listed as %s" (quoted stored) (quoted unreadable.name)
+    Printf.sprintf "stored meta names %s, listed as %s" (quoted stored)
+      (quoted (Keeper_id.Keeper_name.to_string unreadable.name))
 
 let row_name = function
-  | Ready (ready : ready) -> ready.meta.name
+  | Ready (ready : ready) -> ready.name
   | Declared (declared : Keeper_declared_roster.t) -> declared.name
   | Unreadable (unreadable : unreadable) -> unreadable.name
 
@@ -187,7 +189,7 @@ let walk_rest_to_json walk = path_rest_to_json (path_rest_of_walk walk)
 
 let short_to_json (short : short) =
   `Assoc
-    [ "name", `String short.name
+    [ "name", `String (Keeper_id.Keeper_name.to_string short.name)
     ; "status", `String short.status
     ; "phase", `String short.phase
     ; "health", `String short.health
@@ -205,7 +207,7 @@ let ready_fields (ready : ready) =
     | None -> `Null, `Null
   in
   [ "runtime_class", `String ready.runtime_class
-  ; "name", `String meta.name
+  ; "name", `String (Keeper_id.Keeper_name.to_string ready.name)
   ; "group", Json_util.string_opt_to_json ready.group
   ; "meta", brief_meta_to_json meta
   ; "status", `String ready.status
@@ -265,11 +267,11 @@ let unreadable_fields (unreadable : unreadable) =
   in
   [ "status", `String "error"
   ; "runtime_class", `String unreadable.runtime_class
-  ; "name", `String unreadable.name
+  ; "name", `String (Keeper_id.Keeper_name.to_string unreadable.name)
   ; "keepalive_running", `Bool unreadable.keepalive_running
   ; ( "effective_meta_error"
     , `Assoc
-        [ "keeper", `String unreadable.name
+        [ "keeper", `String (Keeper_id.Keeper_name.to_string unreadable.name)
         ; "message", `String (unreadable_message unreadable)
         ; "terminal_reason", `String unreadable_terminal_reason
         ; "severity", `String unreadable_severity
@@ -295,7 +297,9 @@ let short_row_to_json = function
    none, so a short answer never reads equipment. *)
 let with_portrait ~portrait row =
   `Assoc
-    (("portrait", Keeper_portrait_equipment.reading_to_json (portrait (row_name row)))
+    (("portrait"
+     , Keeper_portrait_equipment.reading_to_json
+         (portrait (Keeper_id.Keeper_name.to_string (row_name row))))
      :: row_fields row)
 
 (* [scope] is the window fields of a listed page, or the name of a named one. *)
@@ -307,7 +311,8 @@ let page_json ?(scope = []) ~cache_bypassed page body =
   in
   `Assoc (if cache_bypassed then ("projection_cache_bypassed", `Bool true) :: fields else fields)
 
-let names_json names = `List (List.map (fun name -> `String name) names)
+let names_json names =
+  `List (List.map (fun name -> `String (Keeper_id.Keeper_name.to_string name)) names)
 
 let short_page_to_json ~cache_bypassed (page : short_body page) =
   page_json ~cache_bypassed page
@@ -331,7 +336,7 @@ let named_page_to_json ~portrait ~cache_bypassed (page : named_body page) =
    portrait in front of each. *)
 type detailed = {
   page : detailed_body page;
-  written : (string * (string * Yojson.Safe.t) list) list;
+  written : (Keeper_id.Keeper_name.t * (string * Yojson.Safe.t) list) list;
 }
 
 let detailed page =
@@ -352,7 +357,9 @@ let detailed_page_to_json ~portrait ~cache_bypassed { page; written } =
           (List.map
              (fun (name, fields) ->
                 `Assoc
-                  (("portrait", Keeper_portrait_equipment.reading_to_json (portrait name))
+                  (( "portrait"
+                   , Keeper_portrait_equipment.reading_to_json
+                       (portrait (Keeper_id.Keeper_name.to_string name)) )
                    :: fields))
              written) )
     ]

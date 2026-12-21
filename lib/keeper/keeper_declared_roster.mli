@@ -6,9 +6,11 @@ type requirement = Runtime_check_required | Sandbox_check_required | Declaration
     not parse, so no group can be read from it. *)
 type group = Group_unread | Group_declared of string option
 
-type t = { name : string; group : group; requirements : requirement list }
+type t = { name : Keeper_id.Keeper_name.t; group : group; requirements : requirement list }
 
 val missing : base_path:string -> persisted_names:string list -> t list
+(** The configured Keepers whose names are not in [persisted_names]. A
+    declaration file whose name is not a Keeper name declares none. *)
 
 val group_fields : group -> (string * Yojson.Safe.t) list
 (** No ["group"] key for [Group_unread]; the declared group or [null]

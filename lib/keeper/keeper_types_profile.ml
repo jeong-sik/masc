@@ -244,7 +244,7 @@ type declaration_index =
 
 type keeper_profile_snapshot =
   { base_path : string
-  ; configured_names : string list
+  ; configured_names : Keeper_id.Keeper_name.t list
   ; file_names : File_names.t
   ; declarations : declaration_index
   }
@@ -279,8 +279,10 @@ let index_keeper_profile_declarations declarations =
   let collect firsts (path, discovery) =
     let file_name = Filename.remove_extension (Filename.basename path) in
     match discovery with
+    | Not_a_keeper _ -> firsts
     | Invalid { error; _ } -> claim firsts file_name path (Error error)
     | Loaded { keeper_name; defaults } ->
+      let keeper_name = (keeper_name :> string) in
       let result = keeper_declaration_of_profile ~toml_path:path ~file_name keeper_name defaults in
       let firsts = claim firsts file_name path result in
       (* A different declared identity is always refused by
@@ -656,8 +658,8 @@ let read_profile_snapshot_from_paths ~after_read ~base_path ~keepers_dir toml_pa
       { base_path
       ; configured_names =
           declarations
-          |> List.map (fun (_, discovery) -> keeper_toml_discovery_name discovery)
-          |> List.sort_uniq String.compare
+          |> List.filter_map (fun (_, discovery) -> keeper_toml_discovery_name discovery)
+          |> List.sort_uniq Keeper_id.Keeper_name.compare
       ; file_names =
           List.fold_left (fun names (path, _) ->
             File_names.add (Filename.remove_extension (Filename.basename path)) names)

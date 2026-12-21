@@ -18,7 +18,7 @@ type window =
   }
 
 type t =
-  { names : string list
+  { names : Keeper_id.Keeper_name.t list
   ; total : int
   ; truncated : bool
   ; window : window option
@@ -39,7 +39,8 @@ let select ~offset ~limit all_names =
       Some
         { offset = start
         ; roster_revision =
-            digest (`List (List.map (fun name -> `String name) all_names))
+            digest
+              (`List (List.map (fun name -> `String (Keeper_id.Keeper_name.to_string name)) all_names))
         ; next_offset = (if truncated then Some next else None)
         }
   in

@@ -217,7 +217,7 @@ let keeper_unreadable_row ?persisted_meta ?profile_group ~runtime_class config n
     match persisted_meta with
     | Some meta -> meta
     | None ->
-        (match read_meta config name with
+        (match read_meta config (Keeper_id.Keeper_name.to_string name) with
          | Ok (Some meta) -> Some meta
          | Ok None | Error _ -> None)
   in
@@ -227,7 +227,7 @@ let keeper_unreadable_row ?persisted_meta ?profile_group ~runtime_class config n
     match persisted with
     | Some (_ : keeper_meta) ->
         Keeper_status_runtime.keepalive_running_of_phase
-          (Keeper_registry.get_phase ~base_path:config.Workspace.base_path name)
+          (Keeper_registry.get_phase ~base_path:config.Workspace.base_path (Keeper_id.Keeper_name.to_string name))
     | None -> false
   in
   let group : Keeper_declared_roster.group =
@@ -349,7 +349,7 @@ type runtime_reading = {
   short : Keeper_roster_row.short;
 }
 
-let read_runtime ~now config (meta : keeper_meta) ~path_rest =
+let read_runtime ~now config ~name (meta : keeper_meta) ~path_rest =
   let registry_entry = Keeper_registry.get ~base_path:config.Workspace.base_path meta.name in
   let registry_phase = Option.map (fun entry -> entry.Keeper_registry.phase) registry_entry in
   let lifecycle = Option.map Keeper_registry.Lifecycle_reading.of_entry registry_entry in
@@ -383,17 +383,17 @@ let read_runtime ~now config (meta : keeper_meta) ~path_rest =
   { registry_entry
   ; lifecycle
   ; diagnostic
-  ; short = { name = meta.name; status; phase; health; paused = meta.paused; path_rest }
+  ; short = { name; status; phase; health; paused = meta.paused; path_rest }
   }
 
 let listed_path_rest ~now ~runtime_id (meta : keeper_meta) () =
   runtime_path_rest ~keeper_name:meta.name ~now runtime_id
 
-let ready_row ~runtime_class ~now config (meta : keeper_meta) ~group
+let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
   : Keeper_roster_row.ready =
   let runtime_id = Keeper_meta_contract.runtime_id_of_meta meta in
   let { registry_entry; lifecycle; diagnostic; short } =
-    read_runtime ~now config meta ~path_rest:(listed_path_rest ~now ~runtime_id meta)
+    read_runtime ~now config ~name meta ~path_rest:(listed_path_rest ~now ~runtime_id meta)
   in
   let registry_phase = Option.map (fun entry -> entry.Keeper_registry.phase) registry_entry in
   (* A turn or fiber cause leads; a failing workspace heartbeat shows
@@ -516,6 +516,7 @@ let ready_row ~runtime_class ~now config (meta : keeper_meta) ~group
       .reading
   in
   { runtime_class
+  ; name
   ; meta
   ; runtime_id
   ; group = Option.join group
@@ -538,7 +539,7 @@ let ready_row ~runtime_class ~now config (meta : keeper_meta) ~group
   }
 
 let keeper_short_list_row ~runtime_class config name : Keeper_roster_row.short_row option =
-  match read_effective config name with
+  match read_effective config (Keeper_id.Keeper_name.to_string name) with
   | Effective_absent -> None
   | Effective_unreadable { cause; persisted; group } ->
       Some
@@ -550,11 +551,12 @@ let keeper_short_list_row ~runtime_class config name : Keeper_roster_row.short_r
       let runtime_id = Keeper_meta_contract.runtime_id_of_meta meta in
       Some
         (Short_ready
-           (read_runtime ~now config meta ~path_rest:(listed_path_rest ~now ~runtime_id meta))
+           (read_runtime ~now config ~name meta
+              ~path_rest:(listed_path_rest ~now ~runtime_id meta))
              .short)
 
 let keeper_detail_list_row ~runtime_class config name : Keeper_roster_row.row option =
-  match read_effective config name with
+  match read_effective config (Keeper_id.Keeper_name.to_string name) with
   | Effective_absent -> None
   | Effective_unreadable { cause; persisted; group } ->
       Some
@@ -562,19 +564,21 @@ let keeper_detail_list_row ~runtime_class config name : Keeper_roster_row.row op
            (keeper_unreadable_row ~persisted_meta:persisted ?profile_group:group
               ~runtime_class config name cause))
   | Effective_ready { meta; group } ->
-      Some (Ready (ready_row ~runtime_class ~now:(Time_compat.now ()) config meta ~group))
+      Some (Ready (ready_row ~runtime_class ~now:(Time_compat.now ()) config ~name meta ~group))
 
 (* Registration can end after the queue was sampled for this name. *)
 let keeper_delegate_row config name rest : Keeper_roster_row.short option =
-  match read_effective config name with
+  match read_effective config (Keeper_id.Keeper_name.to_string name) with
   | Effective_absent | Effective_unreadable _ -> None
   | Effective_ready { meta; group = _ } ->
       let { registry_entry; short; _ } =
-        read_runtime ~now:(Time_compat.now ()) config meta ~path_rest:(fun () -> rest)
+        read_runtime ~now:(Time_compat.now ()) config ~name meta ~path_rest:(fun () -> rest)
       in
       Option.map (fun _ -> short) registry_entry
 
+(* A name that is not a Keeper name has no row. *)
 let keeper_row_json ~request ~runtime_class config name =
+  Option.bind (Result.to_option (Keeper_id.Keeper_name.of_string name)) @@ fun name ->
   match request with
   | List_row Roster_row ->
       Option.map Keeper_roster_row.short_row_to_json

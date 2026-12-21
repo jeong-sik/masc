@@ -69,61 +69,55 @@ let compute_bundle_sha256 ~format_version ~world_id ~title
     sorted_assets;
   Checkpoint_header.sha256_hex (Buffer.contents buf)
 
+let validate_bundle_shape ~world_id ~title ~has_assets =
+  if String.trim world_id = "" then Error "world_id must not be empty"
+  else if String.trim title = "" then Error "title must not be empty"
+  else if not has_assets then
+    Error "world_bundle must contain at least one externalized asset"
+  else Ok ()
+
+let add_asset_path seen path =
+  if String_map.mem path seen then
+    Error (Printf.sprintf "duplicate logical_path %S in world_bundle" path)
+  else Ok (String_map.add path () seen)
+
 let export_world_bundle ~world_id ~title ~raw_assets =
+  let ( let* ) = Result.bind in
   let world_id = String.trim world_id in
   let title = String.trim title in
-  if String.length world_id = 0 then Error "world_id must not be empty"
-  else if String.length title = 0 then Error "title must not be empty"
-  else if raw_assets = [] then
-    Error "world_bundle must contain at least one externalized asset"
-  else
-    let rec build seen acc = function
-      | [] -> Ok (List.rev acc)
-      | (raw_path, kind, content) :: rest ->
-          (match validate_logical_path raw_path with
-           | Error _ as err -> err
-           | Ok logical_path ->
-               if String_map.mem logical_path seen then
-                 Error
-                   (Printf.sprintf
-                      "duplicate logical_path %S in world_bundle"
-                      logical_path)
-               else
-                 let asset =
-                   {
-                     logical_path;
-                     kind;
-                     sha256 = Checkpoint_header.sha256_hex content;
-                     content;
-                   }
-                 in
-                 build
-                   (String_map.add logical_path true seen)
-                   (asset :: acc)
-                   rest)
-    in
-    match build String_map.empty [] raw_assets with
-    | Error _ as err -> err
-    | Ok built ->
-        let sorted =
-          List.sort
-            (fun a b -> String.compare a.logical_path b.logical_path)
-            built
+  let* () = validate_bundle_shape ~world_id ~title ~has_assets:(raw_assets <> []) in
+  let rec build seen acc = function
+    | [] -> Ok (List.rev acc)
+    | (raw_path, kind, content) :: rest ->
+        let* logical_path = validate_logical_path raw_path in
+        let* seen = add_asset_path seen logical_path in
+        let asset =
+          { logical_path; kind; sha256 = Checkpoint_header.sha256_hex content; content }
         in
-        let bundle_sha256 =
-          compute_bundle_sha256
-            ~format_version:current_format_version
-            ~world_id
-            ~title
-            sorted
-        in
-        Ok
-          {
-            format_version = current_format_version;
-            world_id;
-            title;
-            bundle_sha256;
-            assets = sorted;
+        build seen (asset :: acc) rest
+  in
+  match build String_map.empty [] raw_assets with
+  | Error _ as err -> err
+  | Ok built ->
+      let sorted =
+        List.sort
+          (fun a b -> String.compare a.logical_path b.logical_path)
+          built
+      in
+      let bundle_sha256 =
+        compute_bundle_sha256
+          ~format_version:current_format_version
+          ~world_id
+          ~title
+          sorted
+      in
+      Ok
+        {
+          format_version = current_format_version;
+          world_id;
+          title;
+          bundle_sha256;
+          assets = sorted;
           }
 
 let asset_to_yojson (a : bundle_asset) : Yojson.Safe.t =
@@ -196,13 +190,15 @@ let import_bundle_json raw_json =
           | Some (`List xs) -> Ok xs
           | Some _ | None -> Error "field \"assets\" must be a list"
         in
-        let rec parse_all acc = function
+        let* () = validate_bundle_shape ~world_id ~title ~has_assets:(raw_list <> []) in
+        let rec parse_all seen acc = function
           | [] -> Ok (List.rev acc)
           | item :: rest ->
               let* a = decode_asset item in
-              parse_all (a :: acc) rest
+              let* seen = add_asset_path seen a.logical_path in
+              parse_all seen (a :: acc) rest
         in
-        let* assets = parse_all [] raw_list in
+        let* assets = parse_all String_map.empty [] raw_list in
         let sorted =
           List.sort
             (fun a b -> String.compare a.logical_path b.logical_path)

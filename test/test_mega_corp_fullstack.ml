@@ -854,6 +854,25 @@ let test_exchange_mcp_rbac_and_world_pack () =
     2
     (List.length sync_ops)
 
+let test_world_pack_import_shape () =
+  let open World_pack in
+  let bundle =
+    unwrap_ok "export valid fixture"
+      (export_world_bundle ~world_id:"demo" ~title:"Demo"
+         ~raw_assets:[ ("prompt.md", Asset_prompt_markdown, "hello") ])
+  in
+  let reject expected invalid =
+    match import_bundle_json (encode_bundle_json invalid) with
+    | Ok _ -> Alcotest.fail ("expected rejection: " ^ expected)
+    | Error actual -> Alcotest.(check string) "validation error" expected actual
+  in
+  reject "world_id must not be empty" { bundle with world_id = " " };
+  reject "title must not be empty" { bundle with title = "" };
+  reject "world_bundle must contain at least one externalized asset"
+    { bundle with assets = [] };
+  reject "duplicate logical_path \"prompt.md\" in world_bundle"
+    { bundle with assets = bundle.assets @ bundle.assets }
+
 let () =
   Alcotest.run
     "mega_corp_fullstack"
@@ -899,5 +918,7 @@ let () =
             "MCP stock exchange, RBAC projection, efficiency telemetry, worldview bundle"
             `Quick
             test_exchange_mcp_rbac_and_world_pack;
+          Alcotest.test_case
+            "World Pack rejects invalid import structure" `Quick test_world_pack_import_shape;
         ] );
     ]

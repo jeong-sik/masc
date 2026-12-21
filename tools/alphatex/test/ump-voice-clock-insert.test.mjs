@@ -179,6 +179,19 @@ test('embedded JR/DCTPQ/delta-clock editor edits, inserts, resets and strips clo
   // insert-clock rejects non-decimal integer syntax just like setClock.
   assert.throws(() => cmd(stripped, 'insert-clock jr-clock A 10000000000000000000 0x10'), /Invalid/)
   assert.throws(() => cmd(stripped, 'insert-clock jr-clock A 10000000000000000000 1e2'), /Invalid/)
+  // insert-clock enforces per-kind max bounds via umpClockMax and rejects prototype/unknown kinds.
+  for (const kind of ['jr-clock', 'jr-timestamp', 'dctpq']) {
+    const ok = cmd(stripped, `insert-clock ${kind} A 10000000000000000000 65535`)
+    assert.equal(ok.clocks[0].kind, kind)
+    assert.equal(ok.clocks[0].value, 65535)
+    assert.throws(() => cmd(stripped, `insert-clock ${kind} A 10000000000000000000 65536`), /Invalid/)
+  }
+  const okDelta = cmd(stripped, 'insert-clock delta-clock A 10000000000000000000 1048575')
+  assert.equal(okDelta.clocks[0].value, 1048575)
+  assert.throws(() => cmd(stripped, 'insert-clock delta-clock A 10000000000000000000 1048576'), /Invalid/)
+  assert.throws(() => cmd(stripped, 'insert-clock toString A 10000000000000000000 0'), /Unknown embedded clock/)
+  assert.throws(() => cmd(stripped, 'insert-clock constructor A 10000000000000000000 0'), /Unknown embedded clock/)
+  assert.throws(() => cmd(stripped, 'insert-clock bogus A 10000000000000000000 0'), /Unknown embedded clock/)
 })
 
 test('equal-tick ties place inserted NoteOff before original NoteOn, attach post-NoteOff management, keep BigInt ins-IDs, and preserve inserted provenance on retime', () => {

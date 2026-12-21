@@ -1,5 +1,15 @@
 import { isDeepStrictEqual } from 'node:util'
-import { gcd, fraction } from './exact-time.mjs'
+import {
+  fraction,
+  reduceRational as reduce,
+  addRational as add,
+  subRational as sub,
+  cmpRational as cmp,
+  absRational as absR,
+  floorDiv,
+  rationalToNumber as toNumber,
+  rationalToFraction as toRational,
+} from './exact-time.mjs'
 import { phraseBacking } from './phrase-backing.mjs'
 import { practicePasses } from './practice-passes.mjs'
 import { practiceRange } from './practice-source.mjs'
@@ -7,22 +17,6 @@ import { nominalMidiFrame } from './render-midi-clock.mjs'
 import { validateProject } from './sequencer-project.mjs'
 import { unpackMidi } from './session-data.mjs'
 import { umpAttackFields } from './ump-source.mjs'
-
-const reduce = (n, d) => {
-  if (d < 0n) { n = -n; d = -d }
-  const g = gcd(n, d)
-  return [n / g, d / g]
-}
-const add = ([a, b], [c, d]) => reduce(a * d + c * b, b * d)
-const sub = ([a, b], [c, d]) => reduce(a * d - c * b, b * d)
-const cmp = ([a, b], [c, d]) => a * d < c * b ? -1 : a * d > c * b ? 1 : 0
-const absR = ([n, d]) => [n < 0n ? -n : n, d]
-const floorDiv = (n, d) => {
-  const q = n / d, r = n % d
-  return q - (r < 0n ? 1n : 0n)
-}
-const toNumber = ([n, d]) => Number(n / d) + Number(n % d) / Number(d)
-const toRational = ([n, d]) => ({ numerator: String(n), denominator: String(d) })
 
 export function parseEvaluationWindowBeats(text = '1/2') {
   if (typeof text !== 'string' || !text.trim()) throw new Error('Use a positive evaluation window in beats (decimal or fraction)')

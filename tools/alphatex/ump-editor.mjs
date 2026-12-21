@@ -4,13 +4,39 @@ import { practiceRange } from './practice-source.mjs'
 import { binary } from './exact-time.mjs'
 import { scaleTicks } from './tick-units.mjs'
 import {
-  absoluteUmpPitch, umpAssetSha256, isEmptyUmpOverlay, makeUmpClockWord, umpSourceView,
+  absoluteUmpPitch, umpAssetSha256, isEmptyUmpOverlay, makeUmpClockWord, umpClockMax, umpSourceView,
   editUmpNotes, editUmpExpressions, editUmpClocks, editUmpTimes, editUmpNoteTime,
   insertUmpEvents, removeUmpEvents, stripUmpClocks, umpVoiceForNote, editUmpVoiceTimes, removeUmpVoice, revoiceUmpNotes, umpOnsetHarmony,
 } from './ump-source.mjs'
 
+const TIME_COMMAND_MODE = Object.freeze(Object.assign(Object.create(null), {
+  'shift-events-ticks': 'ticks',
+  'shift-events-seconds': 'seconds',
+  'shift-events-beats': 'beats',
+  'voice-shift-ticks': 'ticks',
+  'voice-shift-seconds': 'seconds',
+  'voice-shift-beats': 'beats',
+  'voice-at-ticks': 'ticks',
+  'voice-at-seconds': 'seconds',
+  'voice-at-beats': 'beats',
+  'voice-duration-ticks': 'ticks',
+  'voice-duration-seconds': 'seconds',
+  'voice-duration-beats': 'beats',
+  'insert-ump': 'ticks',
+  'insert-ump-seconds': 'seconds',
+  'insert-ump-beats': 'beats',
+  'insert-note-ticks': 'ticks',
+  'insert-note-seconds': 'seconds',
+  'insert-note-beats': 'beats',
+  'insert-expression-ticks': 'ticks',
+  'insert-expression-seconds': 'seconds',
+  'insert-expression-beats': 'beats',
+}))
+
 function parseUInt(text, max, name) {
-  if (typeof text !== 'string' || !/^(0|[1-9][0-9]*)$/.test(text)) throw new Error(`Invalid ${name}`)
+  if (!Number.isSafeInteger(max) || typeof text !== 'string' || !/^(0|[1-9][0-9]*)$/.test(text)) {
+    throw new Error(`Invalid ${name}`)
+  }
   const value = Number(text)
   if (!Number.isSafeInteger(value) || value < 0 || value > max) throw new Error(`Invalid ${name}`)
   return value
@@ -188,8 +214,7 @@ export function umpEditorCommand(editor, line) {
       group().map(event => ({ kind: 'reset', id: event.id })))) }
     case 'shift-events-ticks': case 'shift-events-seconds': case 'shift-events-beats': {
       count(1)
-      const mode = command.slice('shift-events-'.length)
-      const offset = deltaArgToTicks(mode, args[0])
+      const offset = deltaArgToTicks(TIME_COMMAND_MODE[command], args[0])
       return { editor: timeGroup(tick => tick + offset) }
     }
     case 'stretch-events': {
@@ -209,7 +234,7 @@ export function umpEditorCommand(editor, line) {
     case 'voice-shift-ticks': case 'voice-shift-seconds': case 'voice-shift-beats': {
       count(1)
       const voice = voiceOf()
-      const offset = deltaArgToTicks(command.slice('voice-shift-'.length), args[0])
+      const offset = deltaArgToTicks(TIME_COMMAND_MODE[command], args[0])
       const memberSet = new Set(voice.memberIds)
       const changes = editor.events.filter(event => memberSet.has(event.id)).map(event => ({
         kind: 'time', id: event.id, hostTime: String(BigInt(event.hostTime) + offset),
@@ -219,7 +244,7 @@ export function umpEditorCommand(editor, line) {
     case 'voice-at-ticks': case 'voice-at-seconds': case 'voice-at-beats': {
       count(1)
       const voice = voiceOf()
-      const target = BigInt(timeArgToHost(command.slice('voice-at-'.length), args[0]))
+      const target = BigInt(timeArgToHost(TIME_COMMAND_MODE[command], args[0]))
       const offset = target - BigInt(voice.startHostTime)
       const memberSet = new Set(voice.memberIds)
       const changes = editor.events.filter(event => memberSet.has(event.id)).map(event => ({
@@ -230,7 +255,7 @@ export function umpEditorCommand(editor, line) {
     case 'voice-duration-ticks': case 'voice-duration-seconds': case 'voice-duration-beats': {
       count(1)
       const voice = voiceOf()
-      const duration = durationArgToTicks(command.slice('voice-duration-'.length), args[0])
+      const duration = durationArgToTicks(TIME_COMMAND_MODE[command], args[0])
       const start = BigInt(voice.startHostTime), newEnd = start + duration, oldEnd = BigInt(voice.endHostTime)
       const changes = [{ kind: 'time', id: voice.off.id, hostTime: String(newEnd) }]
       for (const follower of voice.postRelease) {
@@ -265,14 +290,14 @@ export function umpEditorCommand(editor, line) {
     }
     case 'insert-ump': case 'insert-ump-seconds': case 'insert-ump-beats': {
       count(3, 6)
-      const mode = command === 'insert-ump' ? 'ticks' : command.slice('insert-ump-'.length)
+      const mode = TIME_COMMAND_MODE[command]
       const source = requireInsertSource(args[0]), hostTime = timeArgToHost(mode, args[1]), words = args.slice(2).map(parseWord)
       const { ump, ids } = insertUmpEvents(editor.packets, current, hash, [{ hostTime, source, words }])
       return { editor: change(editor, ump, { selection: { kind: 'event', id: ids[0] } }), inserted: ids }
     }
     case 'insert-note-ticks': case 'insert-note-seconds': case 'insert-note-beats': {
       count(8)
-      const mode = command.slice('insert-note-'.length)
+      const mode = TIME_COMMAND_MODE[command]
       const source = requireInsertSource(args[0]), groupIndex = parseOneBased(args[1], 'group'), channelIndex = parseOneBased(args[2], 'channel')
       const index = parseUInt(args[3], 127, 'note index'), pitch = absoluteUmpPitch(args[4])
       const velocity = parseUInt(args[5], 65535, 'velocity')
@@ -285,7 +310,7 @@ export function umpEditorCommand(editor, line) {
     }
     case 'insert-expression-ticks': case 'insert-expression-seconds': case 'insert-expression-beats': {
       count(7, 8)
-      const mode = command.slice('insert-expression-'.length)
+      const mode = TIME_COMMAND_MODE[command]
       const source = requireInsertSource(args[0]), groupIndex = parseOneBased(args[1], 'group'), channelIndex = parseOneBased(args[2], 'channel')
       const index = parseUInt(args[3], 127, 'note index'), kind = args[4]
       const expectedArgs = (kind === 'rpn' || kind === 'nrpn') ? 8 : 7
@@ -326,7 +351,8 @@ export function umpEditorCommand(editor, line) {
     case 'reset-clock': count(0); return { editor: change(editor, editUmpClocks(editor.packets, current, hash, [{ kind: 'reset', id: selected('clock') }])) }
     case 'insert-clock': {
       count(4)
-      const kind = args[0], source = requireInsertSource(args[1]), hostTime = String(parseUnsignedTicks(args[2])), value = parseUInt(args[3], 0xfffff, 'clock value')
+      const kind = args[0], source = requireInsertSource(args[1]), hostTime = String(parseUnsignedTicks(args[2]))
+      const value = parseUInt(args[3], umpClockMax(kind), `${kind} value`)
       const words = makeUmpClockWord(kind, value)
       const { ump, ids } = insertUmpEvents(editor.packets, current, hash, [{ hostTime, source, words }])
       return { editor: change(editor, ump, { selection: { kind: 'clock', id: ids[0] } }), inserted: ids }

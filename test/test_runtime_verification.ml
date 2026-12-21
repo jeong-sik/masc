@@ -101,6 +101,37 @@ let test_readiness_evidence () =
       [None; Some "observed-model"; Some " "]) verdicts
 ;;
 
+let test_report_fields () =
+  let mutate json f = `Assoc (f (Yojson.Safe.Util.to_assoc json)) in
+  let replace key value json =
+    mutate json (fun fields -> (key, value) :: List.remove_assoc key fields) in
+  let check_report report =
+    let json = Verify.report_to_json report in
+    let reject changed =
+      check bool (Yojson.Safe.to_string changed) true (Result.is_error (Verify.of_json changed)) in
+    let variants put value =
+      check bool "field order has no effect" true (Verify.of_json (put (mutate value List.rev)) = Ok report);
+      reject (put (mutate value (fun fields -> ("extra", `Null) :: fields)));
+      List.iter (fun ((key, _) as field) ->
+        reject (put (mutate value (fun fields -> field :: fields)));
+        reject (put (mutate value (List.remove_assoc key))))
+        (Yojson.Safe.Util.to_assoc value)
+    in
+    variants Fun.id json;
+    List.iter (fun key ->
+      match Yojson.Safe.Util.member key json with
+      | `Null -> ()
+      | value -> variants (fun v -> replace key v json) value)
+      ["checks"; "failure"]
+  in
+  check_report (Verify.Measured (measure (fun tool ~prompt:_ ->
+    let output = tool.Runtime_official_client_tool.call ~call_id:"check" (`Assoc []) in
+    Ok (observation output.content))));
+  check_report (Verify.Measured (measure (fun _ ~prompt:_ -> Error Verify.Timed_out)));
+  check_report (Verify.Unmeasured
+    { runtime_id = "unknown"; code = "not_configured"; message = "not configured"; detail = None })
+;;
+
 let test_no_tool_cannot_claim_success () =
   let result = measure (fun _ ~prompt:_ -> Ok (observation reply)) in
   check int "even correct-looking reply without call fails" 1 (Verify.exit_code result);
@@ -1654,6 +1685,7 @@ let () =
             test_claude_verification_tells_a_spent_window_from_a_throttle
         ; test_case "default lane selects initial target" `Quick test_default_lane_selects_initial_target
         ; test_case "reports accept only evidence the verifier produces" `Quick test_readiness_evidence
+        ; test_case "report fields are exact and unambiguous" `Quick test_report_fields
         ; test_case "only the final response can identify the model" `Quick test_final_response_identity
         ; test_case "actual tool-result roundtrip" `Quick test_roundtrip
         ; test_case "no tool cannot claim ready" `Quick test_no_tool_cannot_claim_success

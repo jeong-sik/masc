@@ -161,39 +161,23 @@ let unfinished_run_reason (stop_reason : Runtime_agent.stop_reason) =
       request.Agent_core.Error.question
 ;;
 
-let schema = Contract.schema
-let unavailable_status = Contract.status_name Contract.Unavailable
 let status_of_failure failure = Contract.status (Option.map failure_tag failure)
 
+module Wire = Runtime_verification_wire
+
 let json ~with_detail result =
-  `Assoc
-    [ "schema", `String schema
-    ; "runtime_id", `String result.runtime_id
-    ; "model", `String result.selected_model
-    ; ( "observed_model"
-      , match result.observed_model with
-        | None -> `Null
-        | Some model -> `String model )
-    ; "status", `String (Contract.status_name (status_of_failure result.failure))
-    ; ( "checks"
-      , `Assoc
-          [ "response", `Bool result.response
-          ; "tool_called", `Bool result.tool_called
-          ; "tool_roundtrip", `Bool result.tool_roundtrip
-          ] )
-    ; ( "failure"
-      , match result.failure with
-        | None -> `Null
-        | Some failure ->
-          `Assoc
-            [ "code", `String (failure_code failure)
-            ; "message", `String (failure_message failure)
-            ; ( "detail"
-              , match with_detail, failure_detail failure with
-                | false, (None | Some _) | true, None -> `Null
-                | true, Some detail -> `String detail )
-            ] )
-    ]
+  let failure = Option.map (fun failure : Contract.code Wire.problem ->
+    { code = failure_tag failure
+    ; message = failure_message failure
+    ; detail = if with_detail then failure_detail failure else None }) result.failure in
+  Wire.to_json (Wire.Measured
+    { runtime_id = result.runtime_id
+    ; selected_model = result.selected_model
+    ; observed_model = result.observed_model
+    ; response = result.response
+    ; tool_called = result.tool_called
+    ; tool_roundtrip = result.tool_roundtrip
+    ; failure })
 ;;
 
 let to_json = json ~with_detail:true
@@ -213,28 +197,7 @@ type report =
 let unavailable_exit_code = Contract.exit_code Contract.Unavailable
 
 let unavailable_to_json { runtime_id; code; message; detail } =
-  `Assoc
-    [ "schema", `String schema
-    ; "runtime_id", `String runtime_id
-    ; "model", `Null
-    ; "observed_model", `Null
-    ; "status", `String unavailable_status
-    ; ( "checks"
-      , `Assoc
-          [ "response", `Bool false
-          ; "tool_called", `Bool false
-          ; "tool_roundtrip", `Bool false
-          ] )
-    ; ( "failure"
-      , `Assoc
-          [ "code", `String code
-          ; "message", `String message
-          ; ( "detail"
-            , match detail with
-              | None -> `Null
-              | Some d -> `String d )
-          ] )
-    ]
+  Wire.to_json (Wire.Unmeasured { runtime_id; failure = { code; message; detail } })
 ;;
 
 let exit_code result = Contract.exit_code (status_of_failure result.failure)
@@ -253,165 +216,62 @@ let report_exit_code = function
    account must arrive with one, and a code that carries none must arrive
    without, so a document cannot claim a detail the producer never wrote. *)
 let failure_of_code ~code ~detail =
-  match Contract.find_code code, detail with
-  | Some Contract.Missing_credential, Some detail -> Ok (Unavailable (Missing_credential detail))
-  | Some Contract.Invalid_credential, Some detail -> Ok (Unavailable (Invalid_credential detail))
-  | Some Contract.Unsupported_runtime, None -> Ok (Unavailable Unsupported_runtime)
-  | Some Contract.Tools_not_declared, None -> Ok (Unavailable Tools_not_declared)
-  | Some Contract.Invalid_configuration, Some detail -> Ok (Unavailable (Invalid_configuration detail))
-  | Some Contract.Client_not_authenticated, Some detail ->
+  match (code : Contract.code), detail with
+  | Contract.Missing_credential, Some detail -> Ok (Unavailable (Missing_credential detail))
+  | Contract.Invalid_credential, Some detail -> Ok (Unavailable (Invalid_credential detail))
+  | Contract.Unsupported_runtime, None -> Ok (Unavailable Unsupported_runtime)
+  | Contract.Tools_not_declared, None -> Ok (Unavailable Tools_not_declared)
+  | Contract.Invalid_configuration, Some detail -> Ok (Unavailable (Invalid_configuration detail))
+  | Contract.Client_not_authenticated, Some detail ->
     Ok (Unavailable (Client_not_authenticated detail))
-  | Some Contract.Client_not_started, Some detail -> Ok (Unavailable (Client_not_started detail))
-  | Some Contract.Account_not_authorized, Some detail -> Ok (Unavailable (Account_not_authorized detail))
-  | Some Contract.Rate_limited, Some detail -> Ok (Rate_limited detail)
-  | Some Contract.Quota_exhausted, Some detail -> Ok (Quota_exhausted detail)
-  | Some Contract.Provider_overloaded, Some detail -> Ok (Provider_overloaded detail)
-  | Some Contract.Provider_auth_refused, Some detail -> Ok (Provider_auth_refused detail)
-  | Some Contract.Key_refused, Some detail -> Ok (Key_refused detail)
-  | Some Contract.Provider_unreachable, Some detail -> Ok (Provider_unreachable detail)
-  | Some Contract.Model_not_found, Some detail -> Ok (Model_not_found detail)
-  | Some Contract.Provider_rejected, Some detail -> Ok (Provider_rejected detail)
-  | Some Contract.Timed_out, None -> Ok Timed_out
-  | Some Contract.Tool_not_called, None -> Ok Tool_not_called
-  | Some Contract.Tool_result_not_consumed, None -> Ok Tool_result_not_consumed
-  | Some Contract.Empty_response, None -> Ok Empty_response
-  | Some Contract.Model_unreported, None -> Ok Model_unreported
-  | Some (Missing_credential | Invalid_credential | Invalid_configuration
+  | Contract.Client_not_started, Some detail -> Ok (Unavailable (Client_not_started detail))
+  | Contract.Account_not_authorized, Some detail -> Ok (Unavailable (Account_not_authorized detail))
+  | Contract.Rate_limited, Some detail -> Ok (Rate_limited detail)
+  | Contract.Quota_exhausted, Some detail -> Ok (Quota_exhausted detail)
+  | Contract.Provider_overloaded, Some detail -> Ok (Provider_overloaded detail)
+  | Contract.Provider_auth_refused, Some detail -> Ok (Provider_auth_refused detail)
+  | Contract.Key_refused, Some detail -> Ok (Key_refused detail)
+  | Contract.Provider_unreachable, Some detail -> Ok (Provider_unreachable detail)
+  | Contract.Model_not_found, Some detail -> Ok (Model_not_found detail)
+  | Contract.Provider_rejected, Some detail -> Ok (Provider_rejected detail)
+  | Contract.Timed_out, None -> Ok Timed_out
+  | Contract.Tool_not_called, None -> Ok Tool_not_called
+  | Contract.Tool_result_not_consumed, None -> Ok Tool_result_not_consumed
+  | Contract.Empty_response, None -> Ok Empty_response
+  | Contract.Model_unreported, None -> Ok Model_unreported
+  | (Missing_credential | Invalid_credential | Invalid_configuration
          | Client_not_authenticated | Client_not_started | Account_not_authorized
          | Rate_limited | Quota_exhausted | Provider_overloaded | Provider_auth_refused
          | Key_refused | Provider_unreachable | Model_not_found | Provider_rejected), None ->
-    Error (Printf.sprintf "failure code %S arrived without its detail" code)
-  | Some (Unsupported_runtime | Tools_not_declared | Timed_out | Tool_not_called
+    Error (Printf.sprintf "failure code %S arrived without its detail" (Contract.code_name code))
+  | (Unsupported_runtime | Tools_not_declared | Timed_out | Tool_not_called
          | Tool_result_not_consumed | Empty_response | Model_unreported), Some _ ->
-    Error (Printf.sprintf "failure code %S carries no detail" code)
-  | None, (None | Some _) -> Error (Printf.sprintf "unknown failure code %S" code)
+    Error (Printf.sprintf "failure code %S carries no detail" (Contract.code_name code))
 ;;
 
 open Result.Syntax
 
 let of_json json =
-  let object_fields ~name = function
-    | `Assoc fields ->
-      let rec unique = function
-        | [] -> true
-        | (key, _) :: rest -> (not (List.mem_assoc key rest)) && unique rest
-      in
-      if unique fields then Ok fields else Error (name ^ " repeats a key")
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Tuple _
-    | `Variant _ -> Error (name ^ " is not an object")
-  in
-  let exact_keys ~name expected fields =
-    let actual = List.sort String.compare (List.map fst fields) in
-    if actual = List.sort String.compare expected
-    then Ok ()
-    else
-      Error
-        (Printf.sprintf
-           "%s has keys %s, expected %s"
-           name
-           (String.concat "," actual)
-           (String.concat "," expected))
-  in
-  let string ~name = function
-    | `String value -> Ok value
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Tuple _ | `Variant _
-    | `Assoc _ -> Error (name ^ " is not a string")
-  in
-  let string_or_null ~name = function
-    | `Null -> Ok None
-    | `String value -> Ok (Some value)
-    | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Tuple _ | `Variant _ | `Assoc _ ->
-      Error (name ^ " is neither a string nor null")
-  in
-  let bool ~name = function
-    | `Bool value -> Ok value
-    | `Null | `String _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Tuple _ | `Variant _
-    | `Assoc _ -> Error (name ^ " is not a boolean")
-  in
-  let* fields = object_fields ~name:"report" json in
-  let* () =
-    exact_keys
-      ~name:"report"
-      [ "schema"; "runtime_id"; "model"; "observed_model"; "status"; "checks"; "failure" ]
-      fields
-  in
-  let field key = List.assoc key fields in
-  let* found_schema = string ~name:"schema" (field "schema") in
-  let* () =
-    if String.equal found_schema schema
-    then Ok ()
-    else Error (Printf.sprintf "schema %S is not %S" found_schema schema)
-  in
-  let* runtime_id = string ~name:"runtime_id" (field "runtime_id") in
-  let* () = if String.trim runtime_id = "" then Error "runtime_id is empty" else Ok () in
-  let* selected_model = string_or_null ~name:"model" (field "model") in
-  let* observed_model = string_or_null ~name:"observed_model" (field "observed_model") in
-  let* status = string ~name:"status" (field "status") in
-  let* checks = object_fields ~name:"checks" (field "checks") in
-  let* () = exact_keys ~name:"checks" [ "response"; "tool_called"; "tool_roundtrip" ] checks in
-  let* response = bool ~name:"checks.response" (List.assoc "response" checks) in
-  let* tool_called = bool ~name:"checks.tool_called" (List.assoc "tool_called" checks) in
-  let* tool_roundtrip =
-    bool ~name:"checks.tool_roundtrip" (List.assoc "tool_roundtrip" checks)
-  in
-  let* failure =
-    match field "failure" with
-    | `Null -> Ok None
-    | ( `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Tuple _
-      | `Variant _ | `Assoc _ ) as other ->
-      let* failure = object_fields ~name:"failure" other in
-      let* () = exact_keys ~name:"failure" [ "code"; "message"; "detail" ] failure in
-      let* code = string ~name:"failure.code" (List.assoc "code" failure) in
-      let* message = string ~name:"failure.message" (List.assoc "message" failure) in
-      let* detail = string_or_null ~name:"failure.detail" (List.assoc "detail" failure) in
-      Ok (Some (code, message, detail))
-  in
-  match selected_model, failure with
-  | Some selected_model, (None | Some _) ->
+  let* report = Wire.of_json json in
+  match report with
+  | Wire.Unmeasured { runtime_id; failure = { code; message; detail } } ->
+    Ok (Unmeasured { runtime_id; code; message; detail })
+  | Wire.Measured m ->
     let* failure =
-      match failure with
+      match m.failure with
       | None -> Ok None
-      | Some (code, _, detail) ->
+      | Some { code; detail; message = _ } ->
         let* failure = failure_of_code ~code ~detail in
         Ok (Some failure)
     in
-    let tag = Option.map failure_tag failure in
-    let derived = Contract.status_name (Contract.status tag) in
-    let* () =
-      if String.equal status derived
-      then Ok ()
-      else Error (Printf.sprintf "status %S disagrees with the failure (%s)" status derived)
-    in
-    let* () =
-      if String.trim selected_model = "" then Error "the selected model is empty"
-      else if Contract.agrees tag ~response ~observed_model ~tool_called ~tool_roundtrip
-      then Ok ()
-      else Error "the model observation and checks disagree with the verdict"
-    in
-    Ok
-      (Measured
-         { runtime_id
-         ; selected_model
-         ; observed_model
-         ; response
-         ; tool_called
-         ; tool_roundtrip
-         ; failure
-         })
-  | None, None -> Error "a report without a model must carry a failure"
-  | None, Some (code, message, detail) ->
-    let* () =
-      if String.equal status unavailable_status
-      then Ok ()
-      else Error (Printf.sprintf "status %S on a report without a model" status)
-    in
-    let* () =
-      match observed_model, response, tool_called, tool_roundtrip with
-      | None, false, false, false -> Ok ()
-      | (None | Some _), (true | false), (true | false), (true | false) ->
-        Error "a report without a model claims an observation or a check"
-    in
-    Ok (Unmeasured { runtime_id; code; message; detail })
+    Ok (Measured
+      { runtime_id = m.runtime_id
+      ; selected_model = m.selected_model
+      ; observed_model = m.observed_model
+      ; response = m.response
+      ; tool_called = m.tool_called
+      ; tool_roundtrip = m.tool_roundtrip
+      ; failure })
 ;;
 
 let input_schema =

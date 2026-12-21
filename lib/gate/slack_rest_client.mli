@@ -431,6 +431,7 @@ type history_message = {
   bot_id : string option;    (** Present for app/bot authors. *)
   subtype : string option;   (** Present for message_changed, joins, … *)
   thread_ts : string option; (** Present when this is a thread reply. *)
+  (** Authored text plus the labelled values from any native table or chart. *)
   text : string;
 }
 

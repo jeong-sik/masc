@@ -1627,6 +1627,12 @@ module Make (Gate : GATE) = struct
                            ~thread_ts
                            ()
                        in
+                       let stored_blocks =
+                         match Slack_block_text.document blocks with
+                         | "" -> Keeper_chat_blocks.with_sent_files content sent
+                         | document ->
+                           Some (Keeper_chat_blocks.parse_text_to_blocks document @ sent)
+                       in
                        Keeper_chat_store.append_assistant_message_result
                          ~base_dir:config.Workspace.base_path
                          ~keeper_name:meta.name
@@ -1634,7 +1640,7 @@ module Make (Gate : GATE) = struct
                          ~surface
                          ?conversation_id
                          ?turn_ref
-                         ?blocks:(Keeper_chat_blocks.with_sent_files content sent)
+                         ?blocks:stored_blocks
                          ())
                    with
                    | Error detail ->

@@ -143,8 +143,17 @@ let check_budget = function
    passed is a finished run, not a timeout: [Eio.Time.with_timeout_exn]
    keeps whichever arm finished first and would have reported the run as
    timed out with its output in hand. The run's result stands whenever it
-   has one; the timeout ends only a run that has not finished. *)
-let with_explicit_timeout_exn clock budget f =
+   has one; the timeout ends only a run that has not finished.
+
+   A run whose children have all exited has finished too, read or not. The
+   event loop runs a due timer before it looks at any descriptor. When this
+   whole process was held up past the deadline, by a collector pause or a host
+   that gave it no CPU, the timer is seen first although the children ended
+   long ago and their output is in the pipes. So the deadline asks [finished]
+   before it ends the run, and a finished run gets the grace to be read. The
+   grace is bounded because a descendant that left the process group can hold
+   a pipe open. *)
+let with_explicit_timeout_exn clock budget ~finished f =
   match budget with
   | None -> f ()
   | Some { seconds; deadline } ->
@@ -155,6 +164,7 @@ let with_explicit_timeout_exn clock budget f =
          (fun () -> `Finished (f ()))
          ~watcher:(fun () ->
            Eio.Time.sleep clock remaining;
+           if finished () then Eio.Time.sleep clock Eio_process_capture.child_exit_grace_seconds;
            `Expired)
      with
      | `Finished result -> result
@@ -276,9 +286,9 @@ let log_pipe_fallback ~label exn =
    [Eio.Process.Child_error] is raised by [run]/[parse_out] after the child
    exits, never by [spawn].
    Nothing of this module's own runs a [failwith] inside that window: between
-   the [try] and the [phase_ref := Command] flip in [Eio_process_capture.spawn_and_drain_both]
+   the [try] and the change to [Running] in [Eio_process_capture.spawn_and_drain_both]
    the only calls are [Eio.Process.pipe] twice and [Eio.Process.spawn], so a
-   [Failure] seen in the [Spawn] phase is eio's child report and nothing else.
+   [Failure] seen while [Spawning] is eio's child report and nothing else.
 
    Unix fallback ([Unix_foreground_process], shared posix_spawn stubs):
    - with [posix_spawnp] (macOS, glibc) every failure is
@@ -517,8 +527,13 @@ let spawn_streaming_child ~sw mgr ?cwd ?env argv =
    classifies setup refusals and timeouts, never permission to retry. *)
 let in_spawn_phase phase_ref =
   match !phase_ref with
-  | Timeout_origin.Spawn -> true
-  | Timeout_origin.Command -> false
+  | Eio_process_capture.Spawning -> true
+  | Eio_process_capture.Running _ -> false
+
+let finished phase_ref () =
+  match !phase_ref with
+  | Eio_process_capture.Spawning -> false
+  | Eio_process_capture.Running { all_exited } -> all_exited ()
 
 type stdio_refusal =
   | Runtime_unavailable of string
@@ -552,7 +567,7 @@ let with_stdio ?context ?env ?cwd ~on_stderr_chunk ~on_stdout_tail argv callback
          ~argv ?env ?cwd ();
        with_spawn_guard (fun () ->
          let cwd = effective_cwd runtime.cwd_default cwd in
-         let phase_ref = ref Timeout_origin.Spawn in
+         let phase_ref = ref Eio_process_capture.Spawning in
          try
            Ok (Eio.Switch.run (fun sw ->
              Eio_process_capture.with_stdio ~phase_ref ~sw runtime.proc_mgr
@@ -583,7 +598,7 @@ let fallback_cwd ~runtime ~budget cwd =
   | Some runtime ->
     (* Resolving an Eio directory is still cancellable preparation. The
        remaining deadline follows it into the synchronous Unix runner. *)
-    with_explicit_timeout_exn runtime.clock budget @@ fun () ->
+    with_explicit_timeout_exn runtime.clock budget ~finished:(fun () -> false) @@ fun () ->
     let path = effective_cwd runtime.cwd_default cwd in
     let resolved =
       match Eio.Path.with_open_dir path (fun _ -> Eio.Path.native_exn path) with
@@ -786,10 +801,10 @@ let run_stdout ?timeout_sec ?env ?stdin_content argv =
     let buf = create_capture () in
     let label = String.concat " " (List.map Filename.quote argv) in
     let stdin_source = Option.map Eio.Flow.string_source stdin_content in
-    let phase_ref = ref Timeout_origin.Spawn in
+    let phase_ref = ref Eio_process_capture.Spawning in
     try
       Eio.Switch.run @@ fun sw ->
-      with_explicit_timeout_exn clock budget @@ fun () ->
+      with_explicit_timeout_exn clock budget ~finished:(finished phase_ref) @@ fun () ->
       let status =
         Eio_process_capture.spawn_and_drain_stdout ~pipe:(pipe_for_policy budget Allow_unix_fallback)
           ~phase_ref ~sw proc_mgr ~cwd:cwd_default ?env ?stdin_source ~clock argv buf
@@ -797,7 +812,7 @@ let run_stdout ?timeout_sec ?env ?stdin_content argv =
       output_for_status ~status ~stdout:(Exec_buffer.render buf) ~stderr:""
     with
     | Explicit_process_timeout timeout_sec ->
-      note_explicit_timeout argv ~timeout_sec ~origin:!phase_ref ~label;
+      note_explicit_timeout argv ~timeout_sec ~origin:(Eio_process_capture.timeout_origin !phase_ref) ~label;
       timeout_text ~label ~timeout_sec ~partial_stdout:(Exec_buffer.render buf)
     | Eio.Cancel.Cancelled _ as exn -> raise exn
     | Initial_pipe_unavailable cause ->
@@ -867,11 +882,11 @@ let run_split ?timeout_sec ?env ?cwd ?stdin_content
     let cwd = effective_cwd cwd_default cwd in
     let stdout_buf = create_capture () and stderr_buf = create_capture () in
     let stdin_source = Option.map Eio.Flow.string_source stdin_content in
-    let phase_ref = ref Timeout_origin.Spawn in
+    let phase_ref = ref Eio_process_capture.Spawning in
     try
       Eio.Switch.run @@ fun sw ->
       let status =
-        with_explicit_timeout_exn clock budget @@ fun () ->
+        with_explicit_timeout_exn clock budget ~finished:(finished phase_ref) @@ fun () ->
         Eio_process_capture.spawn_and_drain_both ~pipe:(pipe_for_policy budget fallback_policy)
           ~phase_ref ~sw proc_mgr ~cwd ?env ?stdin_source ~clock ?output_capture
           ?on_stdout_chunk ?on_stderr_chunk argv stdout_buf stderr_buf
@@ -879,12 +894,12 @@ let run_split ?timeout_sec ?env ?cwd ?stdin_content
       Ok (Child_status status, captured_stdout stdout_buf, Exec_buffer.render stderr_buf)
     with
     | Explicit_process_timeout timeout_sec ->
-      note_explicit_timeout argv ~timeout_sec ~origin:!phase_ref ~label;
+      note_explicit_timeout argv ~timeout_sec ~origin:(Eio_process_capture.timeout_origin !phase_ref) ~label;
       let stdout = captured_stdout stdout_buf and stderr = Exec_buffer.render stderr_buf in
       let stderr =
         timeout_stderr ~label ~timeout_sec ~stdout:(stdout_preview stdout) ~stderr
       in
-      Ok (Deadline_expired !phase_ref, stdout, stderr)
+      Ok (Deadline_expired (Eio_process_capture.timeout_origin !phase_ref), stdout, stderr)
     | Eio.Cancel.Cancelled _ as exn -> raise exn
     | Initial_pipe_unavailable cause ->
       log_pipe_fallback ~label cause;
@@ -991,12 +1006,12 @@ let run_argv_with_stdin_held_open_and_status_split
       let stdout_buf = create_capture () in
       let stderr_buf = create_capture () in
       let label = String.concat " " (List.map Filename.quote argv) in
-      let phase_ref = ref Timeout_origin.Spawn in
+      let phase_ref = ref Eio_process_capture.Spawning in
       try
         Eio.Switch.run (fun sw ->
           let unix_status =
             let budget = start_budget timeout_sec in
-            with_explicit_timeout_exn clk budget (fun () ->
+            with_explicit_timeout_exn clk budget ~finished:(finished phase_ref) (fun () ->
               Eio_process_capture.spawn_and_drain_both_with_stdin_held_open
                 ~pipe:(pipe_for_policy budget Eio_only) ~phase_ref ~sw pm ~cwd:effective_cwd ?env ~stdin_content
                 ~clock:clk argv ?on_stdout_chunk ?on_stderr_chunk stdout_buf
@@ -1005,7 +1020,7 @@ let run_argv_with_stdin_held_open_and_status_split
           unix_status, Exec_buffer.render stdout_buf, Exec_buffer.render stderr_buf)
       with
       | Explicit_process_timeout timeout_sec ->
-        note_explicit_timeout argv ~timeout_sec ~origin:!phase_ref ~label;
+        note_explicit_timeout argv ~timeout_sec ~origin:(Eio_process_capture.timeout_origin !phase_ref) ~label;
         let stdout = Exec_buffer.render stdout_buf in
         let stderr = Exec_buffer.render stderr_buf in
         let stderr = timeout_stderr ~label ~timeout_sec ~stdout ~stderr in
@@ -1096,12 +1111,12 @@ let run_argv_with_redirects_observed ?timeout_sec ?env ?cwd ~stdin ~stdout ~stde
     | Some { proc_mgr = pm; clock = clk; cwd_default = fs } ->
       let effective_cwd = effective_cwd fs cwd in
       let label = String.concat " " (List.map Filename.quote argv) in
-      let phase_ref = ref Timeout_origin.Spawn in
+      let phase_ref = ref Eio_process_capture.Spawning in
       let stdout_buf = create_capture () and stderr_buf = create_capture () in
       (try
          Eio.Switch.run (fun sw ->
            let budget = start_budget timeout_sec in
-           with_explicit_timeout_exn clk budget @@ fun () ->
+           with_explicit_timeout_exn clk budget ~finished:(finished phase_ref) @@ fun () ->
            let open Result.Syntax in
            let* stdin_source =
              match stdin with
@@ -1126,7 +1141,7 @@ let run_argv_with_redirects_observed ?timeout_sec ?env ?cwd ~stdin ~stdout ~stde
                  ~stderr:err.child_flow
                  argv
              in
-             phase_ref := Timeout_origin.Command;
+             phase_ref := Eio_process_capture.running [ proc ];
              (* The child owns its ends now; keeping them open here would hold
                 a pipe from ever reaching EOF. *)
              Eio.Flow.close out.child_flow;
@@ -1150,7 +1165,7 @@ let run_argv_with_redirects_observed ?timeout_sec ?env ?cwd ~stdin ~stdout ~stde
            Ok (Child_status unix_status, Exec_buffer.render stdout_buf, Exec_buffer.render stderr_buf))
        with
        | Explicit_process_timeout timeout_sec ->
-         note_explicit_timeout argv ~timeout_sec ~origin:!phase_ref ~label;
+         note_explicit_timeout argv ~timeout_sec ~origin:(Eio_process_capture.timeout_origin !phase_ref) ~label;
          let stdout = Exec_buffer.render stdout_buf in
          let stderr =
            match stderr with
@@ -1158,7 +1173,7 @@ let run_argv_with_redirects_observed ?timeout_sec ?env ?cwd ~stdin ~stdout ~stde
            | Captured ->
              timeout_stderr ~label ~timeout_sec ~stdout ~stderr:(Exec_buffer.render stderr_buf)
          in
-         Ok (Deadline_expired !phase_ref, stdout, stderr)
+         Ok (Deadline_expired (Eio_process_capture.timeout_origin !phase_ref), stdout, stderr)
        | Eio.Cancel.Cancelled _ as exn -> raise exn
        | exn -> Error (Printf.sprintf "%s: %s" label (Printexc.to_string exn))))
 ;;
@@ -1228,14 +1243,14 @@ let run_pipeline_observed ?timeout_sec ?(report_silent_timeout = true)
       |> List.map Exec_buffer.render
       |> String.concat ""
     in
-    let phase_ref = ref Timeout_origin.Spawn in
+    let phase_ref = ref Eio_process_capture.Spawning in
     (try
        Eio.Switch.run (fun sw ->
          (* Keep ownership on the outer switch. The deadline cancels
             setup and drains, leaving reapers alive for a partial launch. *)
          let launched = ref [] in
          try
-           with_explicit_timeout_exn clk budget @@ fun () ->
+           with_explicit_timeout_exn clk budget ~finished:(finished phase_ref) @@ fun () ->
            let allocate = pipe_for_policy budget Allow_unix_fallback in
            let final_stdout_r, final_stdout_w = allocate ~sw pm in
            let pipe _ = allocate ~sw pm in
@@ -1314,7 +1329,7 @@ let run_pipeline_observed ?timeout_sec ?(report_silent_timeout = true)
                    stage.argv
                in
                launched := proc :: !launched);
-           phase_ref := Timeout_origin.Command;
+           phase_ref := Eio_process_capture.running !launched;
            List.iter Eio.Flow.close !opened_files;
            Eio.Flow.close final_stdout_w;
            Array.iter
@@ -1355,7 +1370,7 @@ let run_pipeline_observed ?timeout_sec ?(report_silent_timeout = true)
      | Explicit_process_timeout timeout_sec ->
          note_explicit_timeout
            first.argv
-           ~timeout_sec ~origin:!phase_ref ~label;
+           ~timeout_sec ~origin:(Eio_process_capture.timeout_origin !phase_ref) ~label;
          let stdout = Exec_buffer.render stdout_buf in
          let stderr =
            if List.exists (fun stage ->
@@ -1363,7 +1378,7 @@ let run_pipeline_observed ?timeout_sec ?(report_silent_timeout = true)
            then timeout_stderr ~label ~timeout_sec ~stdout ~stderr:(stderr_contents ())
            else ""
          in
-         Ok (Deadline_expired !phase_ref, stdout, stderr)
+         Ok (Deadline_expired (Eio_process_capture.timeout_origin !phase_ref), stdout, stderr)
      | Eio.Cancel.Cancelled _ as exn -> raise exn
      | Initial_pipe_unavailable cause ->
          log_pipe_fallback ~label cause;

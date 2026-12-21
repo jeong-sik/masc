@@ -138,7 +138,12 @@ val reset_spawn_guard_for_testing : unit -> unit
 (** Every [?timeout_sec] below is an explicit caller boundary. When omitted,
     process execution is unbounded but remains subject to Eio cancellation.
     A non-finite or non-positive explicit value raises [Invalid_argument]
-    before spawning a child. *)
+    before spawning a child.
+
+    The boundary ends a run whose children still run. When this process sees it
+    late and every child has exited by then, the run gets
+    {!child_exit_grace_seconds} more to be read, and its own statuses and
+    output are the result. *)
 
 (** Run command with explicit argv (no shell). Safe from injection.
     @param timeout_sec Optional explicit wall-clock timeout. Absent means unbounded.

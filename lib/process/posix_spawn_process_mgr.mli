@@ -40,6 +40,12 @@ val original_start : _ Eio.Process.t -> string option
     child's birth could not be observed. It must not authorize a fresh lookup
     as a replacement for the original identity. *)
 
+val has_exited : _ Eio.Process.t -> bool
+(** Whether the child has exited, asked of the kernel now. It is true before
+    {!Eio.Process.await} can return, because the reaper learns of the exit only
+    when its fiber runs. [false] for a child of another manager, or one whose
+    state cannot be read. *)
+
 val foreground_mgr :
   clock:_ Eio.Time.clock -> grace_seconds:float ->
   Eio_unix.Process.mgr_ty Eio.Resource.t

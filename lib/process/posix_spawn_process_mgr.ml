@@ -62,6 +62,21 @@ let signal t signal =
   Eio.Condition.broadcast Eio_unix.Process.sigchld
 ;;
 
+(* Read from the kernel, so it is true from the moment the child exits, before
+   the reaper's fiber has had a turn. [Reaping] gives the PID back, so from
+   there on the phase answers. A child whose state cannot be read counts as
+   running. *)
+let has_exited t =
+  locked t (fun () ->
+    Promise.is_resolved t.exit_status
+    ||
+    match t.group with
+    | Some { phase = Reaping; _ } -> true
+    | Some { phase = Running | Terminating _ | Killed; _ } | None ->
+      (try exited_without_reaping t.pid with
+       | Unix.Unix_error _ -> false))
+;;
+
 let reap t set_exit_status =
   let rec waitpid_nohang () =
     try Unix.waitpid [ WNOHANG ] t.pid with
@@ -227,6 +242,7 @@ end
 
 type (_, _, _) Eio.Resource.pi +=
   | Original_start : ('t, 't -> string option, [> `Process ]) Eio.Resource.pi
+  | Has_exited : ('t, 't -> bool, [> `Process ]) Eio.Resource.pi
 
 let original_start (Eio.Resource.T (proc, handler)) =
   match Eio.Resource.get_opt handler Original_start with
@@ -237,6 +253,7 @@ let original_start (Eio.Resource.T (proc, handler)) =
 let process =
   let handler = Eio.Resource.handler
       (Eio.Resource.H (Original_start, (fun t -> t.started)) ::
+       Eio.Resource.H (Has_exited, has_exited) ::
        Eio.Resource.bindings (Eio.Process.Pi.process (module Process_impl))) in
   fun proc -> Eio.Resource.T (proc, handler)
 ;;
@@ -249,6 +266,12 @@ let apply_blocking (fd : Unix.file_descr) (mode : Eio_unix.Private.Fork_action.b
   | `Blocking -> Unix.clear_nonblock fd
   | `Nonblocking -> Unix.set_nonblock fd
   | `Preserve_blocking -> ()
+;;
+
+let has_exited (Eio.Resource.T (proc, handler)) =
+  match Eio.Resource.get_opt handler Has_exited with
+  | Some read -> read proc
+  | None -> false
 ;;
 
 module Impl = struct

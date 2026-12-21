@@ -44,6 +44,19 @@ let is_downstream_pipe_closed =
   | Eio.Io (Eio.Exn.X (Eio_unix.Unix_error (code, _, _)), _) -> is_epipe code
   | _ -> false
 
+type phase =
+  | Spawning
+  | Running of { all_exited : unit -> bool }
+
+let running procs =
+  Running { all_exited = (fun () -> List.for_all Posix_spawn_process_mgr.has_exited procs) }
+;;
+
+let timeout_origin = function
+  | Spawning -> Timeout_origin.Spawn
+  | Running _ -> Timeout_origin.Command
+;;
+
 let unix_status_of_eio_status = function
   | `Exited n -> Unix.WEXITED n
   | `Signaled n -> Unix.WSIGNALED n
@@ -303,7 +316,7 @@ let with_stdio ~phase_ref ~sw pm ~cwd ?env ~clock
       (Posix_spawn_process_mgr.foreground_mgr ~clock
          ~grace_seconds:child_exit_grace_seconds)
       ~cwd ?env ~stdin:stdin_r ~stdout:stdout_w ~stderr:stderr_w argv in
-  phase_ref := Timeout_origin.Command;
+  phase_ref := running [ proc ];
   let status = ref None in
   (* The I/O scope finishes before the process scope. On ordinary callback
      failure this closes stdin and reaps while the process owner is still
@@ -364,7 +377,7 @@ let spawn_and_drain_stdout ?(pipe = Eio.Process.pipe) ?phase_ref ~sw pm ~cwd ?en
   (* spawn returned — any further timeout is attributable to the
      child, not to process creation.  Callers thread [phase_ref] so the
      timeout branches can label the metric accordingly. *)
-  Option.iter (fun r -> r := Timeout_origin.Command) phase_ref;
+  Option.iter (fun r -> r := running [ proc ]) phase_ref;
   Eio.Flow.close stdout_w;
   let status = ref None in
   (* The finalizer closes pipe FDs and cancellation-protects the complete
@@ -395,7 +408,7 @@ let spawn_and_drain_both ?(pipe = Eio.Process.pipe) ?phase_ref ?output_capture ~
       ~stderr:stderr_w
       argv
   in
-  Option.iter (fun r -> r := Timeout_origin.Command) phase_ref;
+  Option.iter (fun r -> r := running [ proc ]) phase_ref;
   Eio.Flow.close stdout_w;
   Eio.Flow.close stderr_w;
   let status = ref None in
@@ -452,7 +465,7 @@ let spawn_and_drain_both_with_stdin_held_open
       (Posix_spawn_process_mgr.foreground_mgr ~clock ~grace_seconds:child_exit_grace_seconds) ~cwd ?env ~stdin:stdin_r ~stdout:stdout_w
       ~stderr:stderr_w argv
   in
-  Option.iter (fun r -> r := Timeout_origin.Command) phase_ref;
+  Option.iter (fun r -> r := running [ proc ]) phase_ref;
   Eio.Flow.close stdin_r;
   Eio.Flow.close stdout_w;
   Eio.Flow.close stderr_w;

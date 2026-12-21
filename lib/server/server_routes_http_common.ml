@@ -346,15 +346,163 @@ let handle_unified_post_mcp
              if not engine_ready then (
                match profile, person_installation with
                | Server_mcp_transport_http.Full, Some inst ->
+                 let principal = principal_of_auth_gate_caller caller in
                  Http.Request.read_body_async_with_limit
                    reqd
                    ~max_bytes:Server_person_mcp.max_message_bytes
                    ~on_body:(fun body ->
-                     let person_caller =
-                       { Server_person_mcp.trusted; now_ms = now_ms_val; gate = gate_req }
+                     let respond_startup_error ~status message =
+                       let startup_deps =
+                         mcp_transport_http_deps
+                           ~admitted:principal
+                           ~keeper_caller:(Keeper_access.Caller caller)
+                           ()
+                       in
+                       let protocol_version =
+                         Server_mcp_transport_http.get_protocol_version request
+                       in
+                       let err_body =
+                         Mcp_error_code.jsonrpc_error_body
+                           Mcp_error_code.Invalid_request
+                           ~message
+                         |> Server_mcp_transport_http_session.correlate_error_body_to_request
+                              ~request_body:body
+                       in
+                       let headers =
+                         Httpun.Headers.of_list
+                           (("content-length", string_of_int (String.length err_body))
+                            :: Server_mcp_transport_http_headers.sessionless_json_headers
+                                 ~cors_headers:(startup_deps.cors_headers (startup_deps.get_origin request))
+                                 protocol_version)
+                       in
+                       Http_reqd.respond_with_string
+                         reqd
+                         (Httpun.Response.create ~headers status)
+                         err_body
                      in
-                     reply_person_mcp inst reqd
-                       (Server_person_mcp.answer inst person_caller request ~body))
+                     let stateless_request =
+                       Server_mcp_transport_http.request_uses_stateless_protocol request body
+                     in
+                     let is_stateful_initialize =
+                       not stateless_request
+                       && Server_mcp_transport_http.method_from_body body = Some "initialize"
+                       && (match Server_mcp_transport_http.protocol_version_from_body body with
+                           | Some pv -> not (Mcp_transport_protocol.is_stateless_protocol_version pv)
+                           | None -> true)
+                     in
+                     let provided_sid_opt =
+                       if stateless_request
+                       then None
+                       else Server_mcp_transport_http.get_session_id_any request
+                     in
+                     let startup_init_session =
+                       match provided_sid_opt with
+                       | None ->
+                         if is_stateful_initialize
+                         then Ok (Some (Mcp_session.generate ()))
+                         else Ok None
+                       | Some sid when not (Mcp_session.is_valid sid) ->
+                         respond_startup_error ~status:`Bad_request "Invalid MCP session ID";
+                         Error ()
+                       | Some sid ->
+                         (match
+                            Server_mcp_transport_http.verify_post_session_owner
+                              ~principal ~session_id:sid
+                          with
+                          | Error failure ->
+                            let startup_deps =
+                              mcp_transport_http_deps
+                                ~admitted:principal
+                                ~keeper_caller:(Keeper_access.Caller caller)
+                                ()
+                            in
+                            let protocol_version =
+                              Server_mcp_transport_http.get_protocol_version request
+                            in
+                            Server_mcp_transport_http_respond.respond_mcp_session_forbidden
+                              ?id:(Server_mcp_transport_http.body_jsonrpc_id body)
+                              ~deps:startup_deps
+                              ~endpoint:"POST /mcp"
+                              request
+                              reqd
+                              ~session_id:sid
+                              ~protocol_version
+                              (Server_mcp_transport_http_types.auth_failure_of_masc_error failure);
+                            Error ()
+                          | Ok () ->
+                            (match
+                               Server_mcp_transport_http.validate_mcp_session_profile
+                                 ~profile:Server_mcp_transport_http.Full sid
+                             with
+                             | Error msg ->
+                               respond_startup_error ~status:`Conflict msg;
+                               Error ()
+                             | Ok () ->
+                               (match
+                                  Server_mcp_transport_http.validate_session_known
+                                    ~session_was_provided:true
+                                    ~is_known:(Server_mcp_transport_http.is_known_session sid)
+                                    body
+                                with
+                                | Error msg ->
+                                  respond_startup_error ~status:`Not_found msg;
+                                  Error ()
+                                | Ok () ->
+                                  if is_stateful_initialize
+                                  then Ok (Some sid)
+                                  else Ok None)))
+                     in
+                     match startup_init_session with
+                     | Error () -> ()
+                     | Ok session_id_opt ->
+                       let person_caller =
+                         { Server_person_mcp.trusted; now_ms = now_ms_val; gate = gate_req }
+                       in
+                       let reply =
+                         match Server_person_mcp.answer inst person_caller request ~body, session_id_opt with
+                         | (Server_person_mcp.Listen _ as listen), (Some _ | None) -> listen
+                         | (Server_person_mcp.Answer _ as answer), None -> answer
+                         | Server_person_mcp.Answer ({ Server_person_mcp.status; headers; body = resp_body } as ans) as answer,
+                           Some session_id ->
+                           if status = `OK then
+                             (match
+                                try Some (Yojson.Safe.from_string resp_body)
+                                with Yojson.Json_error _ -> None
+                              with
+                              | None -> answer
+                              | Some response_json ->
+                                Server_mcp_transport_http.remember_protocol_version_if_initialize_succeeded
+                                  ~owner:principal.Auth.agent_name
+                                  session_id
+                                  ~request_body:body
+                                  ~response_json;
+                                if Server_mcp_transport_http.is_known_session session_id then begin
+                                  Server_mcp_transport_http.remember_mcp_profile
+                                    session_id
+                                    Server_mcp_transport_http.Full;
+                                  let pv =
+                                    Server_mcp_transport_http.get_protocol_version_for_session
+                                      ~session_id request
+                                  in
+                                  let existing_headers =
+                                    List.filter
+                                      (fun (k, _) ->
+                                        let lk = String.lowercase_ascii k in
+                                        not (String.equal lk "mcp-session-id"
+                                             || String.equal lk "mcp-protocol-version"))
+                                      headers
+                                  in
+                                  Server_person_mcp.Answer
+                                    { ans with
+                                      headers =
+                                        existing_headers
+                                        @ Server_mcp_transport_http.mcp_headers session_id pv
+                                    }
+                                end
+                                else answer)
+                           else answer
+                       in
+                       reply_person_mcp inst reqd reply)
                    ~on_error:(function
                      | Http.Request.Too_large max_bytes ->
                        Http.Response.text

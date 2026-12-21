@@ -191,6 +191,12 @@ module McpSessionStore : sig
       Does not update activity when returning an existing session. *)
   val get_or_create : id:string -> ?agent_name:string -> unit -> mcp_session
 
+  (** Synchronize a backing SSE session with an active transport session:
+      creates [id] when absent, or refreshes [last_activity] (monotonic max)
+      and fills an unbound [agent_name] when present. *)
+  val sync_transport_session :
+    id:string -> ?agent_name:string -> last_activity:float -> unit -> mcp_session
+
   (** Serialize an MCP session to JSON. *)
   val to_json : mcp_session -> Yojson.Safe.t
 

@@ -57,6 +57,19 @@ let test_roundtrip () = with_temp_base @@ fun base_path ->
   Session.load_sessions_from_file ~base_path ();
   check_original sid
 
+let test_owner_roundtrip () = with_temp_base @@ fun base_path ->
+  let sid = "persist-owner-roundtrip-session" in
+  with_sessions [sid] @@ fun () ->
+  Session.remember_protocol_version ~owner:"owner-a" sid Session.mcp_protocol_version_default;
+  Session.remember_mcp_profile sid Server_mcp_transport_http_types.Full;
+  save ~base_path ();
+  Session.forget_mcp_session sid;
+  check (option string) "owner cleared after forget" None (Session.session_owner sid);
+  Session.load_sessions_from_file ~base_path ();
+  check bool "restored session is known" true (Session.is_known_session sid);
+  check (option string) "restored session keeps its owner" (Some "owner-a")
+    (Session.session_owner sid)
+
 let test_concurrent_writers_leave_existing_fifo () = with_temp_base @@ fun base_path ->
   let first = "persist-concurrent-original" and peer = "persist-concurrent-peer" in
   with_sessions [first;peer] @@ fun () ->
@@ -588,6 +601,7 @@ let () =
        test_case "native registration and real snapshots retain coherent session fields" `Quick
          test_registration_and_actual_snapshot_coherence;
        test_case "save/forget/load retains original session and profile" `Quick test_roundtrip;
+       test_case "save/forget/load retains session owner" `Quick test_owner_roundtrip;
        test_case "concurrent regular outputs leave a preexisting FIFO untouched" `Quick
          test_concurrent_writers_leave_existing_fifo;
        test_case "cancelled caller cannot admit or apply a regular snapshot" `Quick

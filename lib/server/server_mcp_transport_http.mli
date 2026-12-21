@@ -26,7 +26,7 @@ type auth_failure = Server_mcp_transport_http_types.auth_failure =
   ; auth_error_code : string option
   }
 
-type deps = {
+type deps = Server_mcp_transport_http_types.deps = {
   get_origin : Httpun.Request.t -> string;
   cors_headers : string -> (string * string) list;
   auth_token_from_request : Httpun.Request.t -> string option;
@@ -38,22 +38,46 @@ type deps = {
   keeper_caller : Keeper_access.caller option;
 }
 
+val respond_mcp_session_forbidden :
+  ?id:Yojson.Safe.t ->
+  deps:deps ->
+  endpoint:string ->
+  Httpun.Request.t ->
+  Http_reqd.t ->
+  session_id:string ->
+  protocol_version:string ->
+  auth_failure ->
+  unit
+
 val mcp_protocol_versions : string list
 val mcp_protocol_version_default : string
 val default_base_path : unit -> string
 val is_valid_protocol_version : string -> bool
 val remember_protocol_version :
   ?otel_transport_context:Otel_dispatch_hook.transport_context ->
+  ?owner:string ->
   string ->
   string ->
   unit
 
 val remember_protocol_version_if_initialize_succeeded :
   ?otel_transport_context:Otel_dispatch_hook.transport_context ->
+  ?owner:string ->
   string ->
   request_body:string ->
   response_json:Yojson.Safe.t ->
   unit
+
+val session_owner : string -> string option
+val presence_session_id : string -> string
+val verify_post_session_owner :
+  principal:Auth.request_principal ->
+  session_id:string ->
+  (unit, Masc_domain.masc_error) result
+val verify_delete_session_owner :
+  principal:Auth.request_principal ->
+  session_id:string ->
+  (unit, Masc_domain.masc_error) result
 
 val remember_mcp_profile :
   ?otel_transport_context:Otel_dispatch_hook.transport_context ->

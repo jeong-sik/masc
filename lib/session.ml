@@ -614,6 +614,10 @@ end
 (* MCP 2025-11-25 Spec: Mcp-Session-Id          *)
 (* ============================================ *)
 
+(* Lock order invariant: [Server_mcp_transport_http_session.lifecycle_mutex]
+   awaits [McpSessionStore] mailbox replies, so [McpSessionStore] handlers must
+   remain leaf transitions and never call back into
+   [Server_mcp_transport_http_session]. *)
 module McpSessionStore = struct
   type mcp_session = {
     id: string;
@@ -630,6 +634,7 @@ module McpSessionStore = struct
     | Get of string * float * mcp_session option resolver
     | Peek of string * mcp_session option resolver
     | Get_or_create of string * string option * float * mcp_session resolver
+    | Sync_transport_session of string * string option * float * mcp_session resolver
     | Cleanup_stale of float * float * int resolver
     | List_all of mcp_session list resolver
     | Remove of string * bool resolver
@@ -696,6 +701,35 @@ module McpSessionStore = struct
              Eio.Promise.resolve_ok p session;
              AgentMap.add id session state)
 
+    | Sync_transport_session (id, agent_name, last_activity, p) ->
+        (match AgentMap.find_opt id state with
+         | Some session ->
+             let updated_agent =
+               match session.agent_name, agent_name with
+               | Some _, (Some _ | None) -> session.agent_name
+               | None, Some _ -> agent_name
+               | None, None -> None
+             in
+             let session' =
+               { session with
+                 last_activity = Float.max session.last_activity last_activity
+               ; agent_name = updated_agent
+               }
+             in
+             Eio.Promise.resolve_ok p session';
+             AgentMap.add id session' state
+         | None ->
+             let session = {
+               id;
+               created_at = last_activity;
+               last_activity;
+               agent_name;
+               metadata = [];
+               request_count = 0;
+             } in
+             Eio.Promise.resolve_ok p session;
+             AgentMap.add id session state)
+
     | Cleanup_stale (now, max_age_val, p) ->
         let state', stale_count =
           AgentMap.fold (fun id session (acc_state, acc_count) ->
@@ -720,7 +754,8 @@ module McpSessionStore = struct
 
   let reject_msg exn = function
     | Generate_id reply -> Eio.Promise.resolve_error reply exn
-    | Create (_, _, reply) | Get_or_create (_, _, _, reply) -> Eio.Promise.resolve_error reply exn
+    | Create (_, _, reply) | Get_or_create (_, _, _, reply)
+    | Sync_transport_session (_, _, _, reply) -> Eio.Promise.resolve_error reply exn
     | Get (_, _, reply) | Peek (_, reply) -> Eio.Promise.resolve_error reply exn
     | Cleanup_stale (_, _, reply) -> Eio.Promise.resolve_error reply exn
     | List_all reply -> Eio.Promise.resolve_error reply exn
@@ -778,6 +813,16 @@ module McpSessionStore = struct
                    request_count = 0;
                  } in
                  Eio.Promise.resolve_ok u session
+               | Sync_transport_session (id, agent_name, last_activity, u) ->
+                 let session = {
+                   id;
+                   created_at = last_activity;
+                   last_activity;
+                   agent_name;
+                   metadata = [];
+                   request_count = 0;
+                 } in
+                 Eio.Promise.resolve_ok u session
                | Cleanup_stale (_, _, u) -> Eio.Promise.resolve_ok u 0
                | List_all u -> Eio.Promise.resolve_ok u []
                | Remove (_, u) -> Eio.Promise.resolve_ok u false
@@ -814,6 +859,11 @@ module McpSessionStore = struct
   let get_or_create ~id ?agent_name () =
     let p, r = Eio.Promise.create () in
     dispatch (Get_or_create (id, agent_name, Time_compat.now (), r));
+    await_exn_if_needed p
+
+  let sync_transport_session ~id ?agent_name ~last_activity () =
+    let p, r = Eio.Promise.create () in
+    dispatch (Sync_transport_session (id, agent_name, last_activity, r));
     await_exn_if_needed p
 
   let cleanup_stale () =

@@ -1492,12 +1492,15 @@ let a_pat_acts_until_it_is_revoked () =
       (whoami router (fresh_browser ()) ~headers:bearer ()))
 ;;
 
-(* The MCP endpoint of a person (plan S1b-1a): an MCP client posts JSON-RPC
-   messages with the person's PAT and gets one JSON answer for each. The
-   endpoint judges the credential of every request, so it gives no session id,
-   and a revoked PAT is refused on the next request. A browser session acts
-   there under the rules of every route that changes something: the same
-   origin and the CSRF token. *)
+(* The MCP endpoint of a person on unified POST /mcp (plan S1b-1a): an MCP
+   client posts JSON-RPC messages with the person's PAT and gets one JSON
+   answer for each. Auth_gate judges the credential on every request, so a
+   revoked PAT is refused on the next request; stateful initialize during
+   startup issues and binds an Mcp-Session-Id owned by that principal so the
+   client can carry the session across engine readiness, while per-request
+   2026-07-28 calls issue no session id. A browser session acts there under
+   the rules of every route that changes something: the same origin and the
+   CSRF token. *)
 let mcp_headers = [ "Content-Type", "application/json"; "Accept", "application/json, text/event-stream" ]
 
 let mcp ?(headers = []) browser router body =
@@ -1597,7 +1600,23 @@ let a_person_calls_mcp () =
       "tools, whose list changes when the engine is ready"
       {|{"tools":{"listChanged":true}}|}
       (Yojson.Safe.to_string (at [ "result"; "capabilities" ] initialized));
-    Alcotest.(check (list string)) "no session id" [] (all "mcp-session-id" initialized);
+    let startup_sid =
+      match all "mcp-session-id" initialized with
+      | [ sid ] -> sid
+      | [] | _ :: _ :: _ ->
+        Alcotest.failf "expected one startup mcp-session-id in %S" initialized.body
+    in
+    Fun.protect
+      ~finally:(fun () -> Server_mcp_transport_http.forget_mcp_session startup_sid)
+      (fun () ->
+        Alcotest.(check bool)
+          "startup initialize issues a valid session id"
+          true
+          (Mcp_session.is_valid startup_sid);
+        Alcotest.(check (option string))
+          "startup initialize binds session owner to the caller"
+          (Some (Server_auth_context.actor_of_principal (Principal.Human (user_of t admin))))
+          (Server_mcp_transport_http.session_owner startup_sid));
     let notified = as_pat {|{"jsonrpc":"2.0","method":"notifications/initialized"}|} in
     Alcotest.(check (pair int string)) "a notification" (202, "") (notified.status, notified.body);
     (* The tools. *)
@@ -1702,6 +1721,7 @@ let a_person_calls_mcp () =
     let per_request = as_pat ~headers:(routing "tools/call") (stateless ~id:8 ()) in
     Alcotest.(check int) ("a per-request revision: " ^ per_request.body) 200 per_request.status;
     Alcotest.(check (list string)) "names the revision back" [ revision ] (all "mcp-protocol-version" per_request);
+    Alcotest.(check (list string)) "a per-request revision issues no session id" [] (all "mcp-session-id" per_request);
     Alcotest.(check string)
       "and calls the tool"
       "200 admin human by pat"
@@ -5404,6 +5424,7 @@ let unified_rbac_d1_d2_d3_d4_matrix () =
           let worker1_csrf = csrf_of t worker1 in
           let worker2 = fresh_browser () in
           Alcotest.(check int) "Worker2 joins" 200 (sign_in t worker2 ~user_id:803).status;
+          let worker2_csrf = csrf_of t worker2 in
           (* Issue an Admin PAT (Read_state + Use_tool) — MUST NEVER hold CanAdmin. *)
           let admin_pat_reply =
             send
@@ -5593,6 +5614,76 @@ let unified_rbac_d1_d2_d3_d4_matrix () =
             "unified masc_whoami returns Worker principal"
             true
             (contains ~sub:(User_id.to_string (user_of t worker1)) worker_whoami.body);
+          (* Cross-principal POST/DELETE on worker1's Mcp-Session-Id are denied 403
+             without leaking the victim session id in headers or Set-Cookie. *)
+          let worker1_sid =
+            match all "mcp-session-id" worker_init with
+            | [ sid ] -> sid
+            | [] | _ :: _ :: _ -> Alcotest.fail "expected worker1 mcp-session-id"
+          in
+          let worker2_spoof_headers =
+            mcp_accept @ changing ~csrf:worker2_csrf () @ [ "Mcp-Session-Id", worker1_sid ]
+          in
+          let spoof_post =
+            send
+              worker2
+              router
+              ~meth:"POST"
+              ~path:"/mcp"
+              ~headers:worker2_spoof_headers
+              ~body:(rpc ~id:99 "tools/list")
+          in
+          Alcotest.(check int)
+            ("Worker2 POST /mcp with Worker1 session denied 403: " ^ spoof_post.body)
+            403
+            spoof_post.status;
+          Alcotest.(check bool)
+            "spoof POST 403 does not echo victim Mcp-Session-Id header"
+            true
+            (all "mcp-session-id" spoof_post = []);
+          Alcotest.(check bool)
+            "spoof POST 403 does not set victim mcp-session-id cookie"
+            false
+            (List.exists
+               (fun cookie -> contains ~sub:"mcp-session-id=" cookie)
+               (all "set-cookie" spoof_post));
+          let spoof_delete =
+            send
+              worker2
+              router
+              ~meth:"DELETE"
+              ~path:"/mcp"
+              ~headers:worker2_spoof_headers
+          in
+          Alcotest.(check int)
+            ("Worker2 DELETE /mcp with Worker1 session denied 403: " ^ spoof_delete.body)
+            403
+            spoof_delete.status;
+          Alcotest.(check bool)
+            "spoof DELETE 403 does not echo victim Mcp-Session-Id header"
+            true
+            (all "mcp-session-id" spoof_delete = []);
+          Alcotest.(check bool)
+            "spoof DELETE 403 does not set victim mcp-session-id cookie"
+            false
+            (List.exists
+               (fun cookie -> contains ~sub:"mcp-session-id=" cookie)
+               (all "set-cookie" spoof_delete));
+          let worker1_after_spoof =
+            send_async
+              ~clock
+              worker1
+              router
+              ~meth:"POST"
+              ~path:"/mcp"
+              ~headers:worker_mcp_session_headers
+              ~body:(rpc ~id:100 "tools/list")
+              ()
+          in
+          Alcotest.(check int)
+            ("Worker1 session survives spoof attempts: " ^ worker1_after_spoof.body)
+            200
+            worker1_after_spoof.status;
           (* Admin PAT is DENIED 403 on POST /mcp/operator; Admin Session is ADMITTED. *)
           Alcotest.(check int)
             "Admin PAT denied 403 on POST /mcp/operator"
@@ -5750,6 +5841,278 @@ let unified_rbac_d1_d2_d3_d4_matrix () =
             "Worker2 DENIED 403 on Worker1 Person Keeper sandbox telemetry"
             403
             (send worker2 router ~meth:"GET" ~path:("/api/v1/infra/sandboxes/" ^ person_keeper)).status))))
+;;
+
+(* End-to-end startup -> ready handoff for unified POST /mcp (#61175):
+   - Stateful initialize while not engine_ready issues and binds Mcp-Session-Id.
+   - Owner continues using it before and after engine_ready without re-initializing.
+   - Cross-principal POST/DELETE are denied 403 without leaking session id or Set-Cookie.
+   - Unknown valid Mcp-Session-Id on non-handshake startup POST returns 404.
+   - Owner DELETE returns 204 and clears ownership. *)
+let startup_mcp_initialize_session_handoff_to_ready_engine () =
+  with_installation (fun t ->
+    let previous_fs = Fs_compat.get_fs_opt () in
+    Fun.protect
+      ~finally:(fun () ->
+        match previous_fs with
+        | Some fs -> Fs_compat.set_fs fs
+        | None -> Fs_compat.clear_fs ())
+    @@ fun () ->
+    Fs_compat.set_fs (Eio.Stdenv.fs t.env);
+    Masc_test_deps.with_workspace t.base
+    @@ fun () ->
+    Fun.protect ~finally:Masc.Board.reset_global_for_test
+    @@ fun () ->
+    Fun.protect ~finally:Masc.Board_dispatch.reset_for_test
+    @@ fun () ->
+    Masc.Board.reset_global_for_test ();
+    Masc.Board_dispatch.reset_for_test ();
+    Eio.Switch.run (fun sw ->
+      let clock = Eio.Stdenv.clock t.env in
+      let mono_clock = Eio.Stdenv.mono_clock t.env in
+      let net = Eio.Stdenv.net t.env in
+      let proc_mgr = Eio.Stdenv.process_mgr t.env in
+      let fs = Eio.Stdenv.fs t.env in
+      Eio_context.with_test_env ~net ~clock ~mono_clock ~sw (fun () ->
+        let state =
+          Masc.Mcp_server_eio.create_state_eio
+            ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~base_path:t.base
+        in
+        ignore (Masc.Workspace.init (Masc.Mcp_server.workspace_config state) ~agent_name:None);
+        with_unified_router ~t ~sw (fun router ->
+          let admin = fresh_browser () in
+          Alcotest.(check int)
+            "Admin signs in"
+            200
+            (sign_in ~fields:[ "invite", admin_token ] t admin ~user_id:901).status;
+          let admin_csrf = csrf_of t admin in
+          let (_ : string) =
+            registration_of (register t admin ~csrf:admin_csrf {|{"provider":"github","user_id":902}|})
+          in
+          let (_ : string) =
+            registration_of (register t admin ~csrf:admin_csrf {|{"provider":"github","user_id":903}|})
+          in
+          let worker1 = fresh_browser () in
+          Alcotest.(check int) "Worker1 joins" 200 (sign_in t worker1 ~user_id:902).status;
+          let worker1_csrf = csrf_of t worker1 in
+          let worker2 = fresh_browser () in
+          Alcotest.(check int) "Worker2 joins" 200 (sign_in t worker2 ~user_id:903).status;
+          let worker2_csrf = csrf_of t worker2 in
+          let worker1_bearer =
+            [ "Authorization"
+            , "Bearer " ^ pat_with router worker1 ~csrf:worker1_csrf {|["read_state","use_tool"]|}
+            ]
+          in
+          let worker2_bearer =
+            [ "Authorization"
+            , "Bearer " ^ pat_with router worker2 ~csrf:worker2_csrf {|["read_state","use_tool"]|}
+            ]
+          in
+          let init_body =
+            rpc
+              ~id:1
+              "initialize"
+              ~params:
+                (`Assoc
+                   [ "protocolVersion", `String "2025-06-18"
+                   ; "capabilities", `Assoc []
+                   ; "clientInfo", `Assoc [ "name", `String "startup-handoff"; "version", `String "1" ]
+                   ])
+          in
+          let no_session_cookie_leak reply =
+            List.exists
+              (fun cookie -> contains ~sub:"mcp-session-id=" cookie)
+              (all "set-cookie" reply)
+          in
+          let startup_init =
+            mcp ~headers:worker1_bearer (fresh_browser ()) router init_body
+          in
+          Alcotest.(check int) ("startup initialize: " ^ startup_init.body) 200 startup_init.status;
+          let startup_sid =
+            match all "mcp-session-id" startup_init with
+            | [ sid ] -> sid
+            | [] | _ :: _ :: _ ->
+              Alcotest.failf "expected one startup mcp-session-id in %S" startup_init.body
+          in
+          Fun.protect
+            ~finally:(fun () -> Server_mcp_transport_http.forget_mcp_session startup_sid)
+            (fun () ->
+              let worker1_owner =
+                Server_auth_context.actor_of_principal (Principal.Human (user_of t worker1))
+              in
+              Alcotest.(check (option string))
+                "startup initialize binds session owner"
+                (Some worker1_owner)
+                (Server_mcp_transport_http.session_owner startup_sid);
+              let worker1_session_headers =
+                worker1_bearer @ [ "Mcp-Session-Id", startup_sid ]
+              in
+              let worker2_spoof_headers =
+                worker2_bearer @ [ "Mcp-Session-Id", startup_sid ]
+              in
+              let notified =
+                mcp
+                  ~headers:worker1_session_headers
+                  (fresh_browser ())
+                  router
+                  {|{"jsonrpc":"2.0","method":"notifications/initialized"}|}
+              in
+              Alcotest.(check (pair int string))
+                "startup notifications/initialized"
+                (202, "")
+                (notified.status, notified.body);
+              let startup_list =
+                mcp
+                  ~headers:worker1_session_headers
+                  (fresh_browser ())
+                  router
+                  (rpc ~id:2 "tools/list")
+              in
+              Alcotest.(check int)
+                ("startup owner tools/list: " ^ startup_list.body)
+                200
+                startup_list.status;
+              let startup_spoof =
+                mcp
+                  ~headers:worker2_spoof_headers
+                  (fresh_browser ())
+                  router
+                  (rpc ~id:3 "tools/list")
+              in
+              Alcotest.(check int)
+                ("startup cross-principal POST 403: " ^ startup_spoof.body)
+                403
+                startup_spoof.status;
+              Alcotest.(check (list string))
+                "startup spoof 403 does not echo victim Mcp-Session-Id"
+                []
+                (all "mcp-session-id" startup_spoof);
+              Alcotest.(check bool)
+                "startup spoof 403 does not set victim mcp-session-id cookie"
+                false
+                (no_session_cookie_leak startup_spoof);
+              let unknown_sid = Mcp_session.generate () in
+              let startup_unknown =
+                mcp
+                  ~headers:(worker1_bearer @ [ "Mcp-Session-Id", unknown_sid ])
+                  (fresh_browser ())
+                  router
+                  (rpc ~id:4 "tools/list")
+              in
+              Alcotest.(check int)
+                ("startup unknown Mcp-Session-Id returns 404: " ^ startup_unknown.body)
+                404
+                startup_unknown.status;
+              (* Transition the same router to engine_ready = true. *)
+              Server_auth.publish_server_state state;
+              Masc.Server_startup_state.For_testing.restore
+                { (Masc.Server_startup_state.snapshot ()) with
+                  state_ready = true
+                ; phase = Masc.Server_startup_state.Ready
+                };
+              let ready_list =
+                send_async
+                  ~clock
+                  (fresh_browser ())
+                  router
+                  ~meth:"POST"
+                  ~path:"/mcp"
+                  ~headers:(mcp_headers @ worker1_session_headers)
+                  ~body:(rpc ~id:5 "tools/list")
+                  ()
+              in
+              Alcotest.(check int)
+                ("ready tools/list reuses startup session: " ^ ready_list.body)
+                200
+                ready_list.status;
+              Alcotest.(check bool)
+                "ready tools/list includes masc_whoami"
+                true
+                (contains ~sub:"\"masc_whoami\"" ready_list.body);
+              Alcotest.(check bool)
+                "ready tools/list includes masc_my_keepers"
+                true
+                (contains ~sub:"\"masc_my_keepers\"" ready_list.body);
+              Alcotest.(check bool)
+                "ready tools/list includes masc_status"
+                true
+                (contains ~sub:"\"masc_status\"" ready_list.body);
+              let ready_whoami =
+                send_async
+                  ~clock
+                  (fresh_browser ())
+                  router
+                  ~meth:"POST"
+                  ~path:"/mcp"
+                  ~headers:(mcp_headers @ worker1_session_headers)
+                  ~body:(call_whoami ~id:6 ())
+                  ()
+              in
+              Alcotest.(check int)
+                ("ready tools/call masc_whoami: " ^ ready_whoami.body)
+                200
+                ready_whoami.status;
+              Alcotest.(check bool)
+                "ready masc_whoami returns Worker1 principal"
+                true
+                (contains ~sub:(User_id.to_string (user_of t worker1)) ready_whoami.body);
+              let ready_spoof_post =
+                send
+                  (fresh_browser ())
+                  router
+                  ~meth:"POST"
+                  ~path:"/mcp"
+                  ~headers:(mcp_headers @ worker2_spoof_headers)
+                  ~body:(rpc ~id:7 "tools/list")
+              in
+              Alcotest.(check int)
+                ("ready cross-principal POST 403: " ^ ready_spoof_post.body)
+                403
+                ready_spoof_post.status;
+              Alcotest.(check (list string))
+                "ready spoof POST 403 does not echo victim Mcp-Session-Id"
+                []
+                (all "mcp-session-id" ready_spoof_post);
+              Alcotest.(check bool)
+                "ready spoof POST 403 does not set victim mcp-session-id cookie"
+                false
+                (no_session_cookie_leak ready_spoof_post);
+              let ready_spoof_delete =
+                send
+                  (fresh_browser ())
+                  router
+                  ~meth:"DELETE"
+                  ~path:"/mcp"
+                  ~headers:(mcp_headers @ worker2_spoof_headers)
+              in
+              Alcotest.(check int)
+                ("ready cross-principal DELETE 403: " ^ ready_spoof_delete.body)
+                403
+                ready_spoof_delete.status;
+              Alcotest.(check (list string))
+                "ready spoof DELETE 403 does not echo victim Mcp-Session-Id"
+                []
+                (all "mcp-session-id" ready_spoof_delete);
+              Alcotest.(check bool)
+                "ready spoof DELETE 403 does not set victim mcp-session-id cookie"
+                false
+                (no_session_cookie_leak ready_spoof_delete);
+              let owner_delete =
+                send
+                  (fresh_browser ())
+                  router
+                  ~meth:"DELETE"
+                  ~path:"/mcp"
+                  ~headers:(mcp_headers @ worker1_session_headers)
+              in
+              Alcotest.(check int)
+                ("owner DELETE /mcp returns 204: " ^ owner_delete.body)
+                204
+                owner_delete.status;
+              Alcotest.(check (option string))
+                "owner DELETE clears session owner"
+                None
+                (Server_mcp_transport_http.session_owner startup_sid))))))
 ;;
 
 (* Regression for Play SSE (/api/v1/play/events) binding re-validation and expiry:
@@ -6803,6 +7166,10 @@ let () =
             "unified RBAC D1/D2/D3/D4 and #55931 Keeper subpath privacy matrix"
             `Quick
             unified_rbac_d1_d2_d3_d4_matrix
+        ; Alcotest.test_case
+            "startup MCP initialize hands off owned session to ready engine"
+            `Quick
+            startup_mcp_initialize_session_handoff_to_ready_engine
         ; Alcotest.test_case
             "play events SSE re-validates and expires Session, PAT, Service, and Player bindings"
             `Quick

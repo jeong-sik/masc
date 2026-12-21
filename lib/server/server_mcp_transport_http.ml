@@ -222,8 +222,49 @@ let body_with_canonical_http_actor ~(principal : Auth.request_principal) body_st
 (* Auth-reject metric/log endpoint labels. Built on [profile_label]
    so the label vocabulary cannot drift from the session module's
    profile naming. *)
+let post_endpoint_label profile = "POST " ^ profile_label profile
 let get_endpoint_label profile = "GET " ^ profile_label profile
 let delete_endpoint_label profile = "DELETE " ^ profile_label profile
+
+let resolved_session_owner session_id =
+  match Server_mcp_transport_http_session.session_owner session_id with
+  | Some _ as owner -> owner
+  | None ->
+      (match Session.McpSessionStore.peek session_id with
+       | Some { Session.McpSessionStore.agent_name = Some _ as owner; _ } -> owner
+       | Some { Session.McpSessionStore.agent_name = None; _ } | None -> None)
+
+let verify_post_session_owner ~(principal : Auth.request_principal) ~session_id =
+  match resolved_session_owner session_id with
+  | None -> Ok ()
+  | Some owner_agent ->
+      let { Auth.agent_name = caller_agent; _ } = principal in
+      if String.equal caller_agent owner_agent then Ok ()
+      else
+        Error
+          (Masc_domain.Auth
+             (Masc_domain.Auth_error.Forbidden
+                { agent = caller_agent
+                ; action = "use MCP session owned by " ^ owner_agent
+                }))
+
+let verify_delete_session_owner ~(principal : Auth.request_principal) ~session_id =
+  match resolved_session_owner session_id with
+  | None -> Ok ()
+  | Some owner_agent ->
+    let { Auth.agent_name = caller_agent; role; narrowing; _ } = principal in
+    if String.equal caller_agent owner_agent
+    then Ok ()
+    else (
+      match Auth.check_permission ~role ~narrowing ~permission:Masc_domain.CanAdmin with
+      | Auth.Permission_allowed -> Ok ()
+      | Auth.Permission_outside_role | Auth.Permission_outside_set _ ->
+        Error
+          (Masc_domain.Auth
+             (Masc_domain.Auth_error.Forbidden
+                { agent = caller_agent
+                ; action = "delete MCP session owned by " ^ owner_agent
+                })))
 
 (* The OpenTelemetry transport of the connection a request came on. *)
 let transport_context_of_reqd reqd =
@@ -276,6 +317,25 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
   let principal = deps.principal in
   let open Result.Syntax in
   ignore (
+    let* () =
+      match session_id_opt with
+      | None -> Ok ()
+      | Some _ ->
+          (match verify_post_session_owner ~principal ~session_id with
+           | Ok () -> Ok ()
+           | Error failure ->
+               Http.Request.read_body_async reqd (fun request_body ->
+                 respond_mcp_session_forbidden
+                   ?id:(body_jsonrpc_id request_body)
+                   ~deps
+                   ~endpoint:(post_endpoint_label profile)
+                   request
+                   reqd
+                   ~session_id
+                   ~protocol_version
+                   (Server_mcp_transport_http_types.auth_failure_of_masc_error failure));
+               Error ())
+    in
     let* () =
       match validate_mcp_session_profile ~profile session_id with
       | Ok () -> Ok ()
@@ -448,6 +508,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                               in
                               remember_protocol_version_if_initialize_succeeded
                                 ~otel_transport_context
+                                ~owner:principal.Auth.agent_name
                                 session_id
                                 ~request_body:body_str
                                 ~response_json;
@@ -735,13 +796,6 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
         | `Agent_stream, _, _ -> None
       in
       let otel_transport_context = transport_context_of_reqd reqd in
-      (match standalone_observer_instance with
-       | Some _ -> ()
-       | None ->
-           ignore
-             (Server_mcp_transport_http_session.admit_mcp_profile
-                ~otel_transport_context session_id profile
-                (fun ~session_is_known -> if session_is_known then Ok () else Error ())));
       (* Reconnect cooldown is checked inside registration after
          validate_registration confirms the session exists and belongs to the
          admitted credential, so unknown session ids return 404 without
@@ -891,6 +945,11 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
               cleanup_previous ();
               respond_not_ready ~deps request reqd
            | Ok (client, previous) ->
+              (match standalone_observer_instance with
+               | Some _ -> ()
+               | None ->
+                   Server_mcp_transport_http_session.remember_mcp_profile
+                     ~otel_transport_context session_id profile);
               with_play_presence previous client (fun () ->
               let client_id = client.id in
               let event_stream = client.event_stream in
@@ -1064,23 +1123,6 @@ let handle_get_mcp ~deps ~may_read ?(profile = Full) ?(sse_kind = `Agent_stream)
       serve
         (Error { message = "the seat endpoint offers no server stream"; auth_error_code = None })
 
-let verify_delete_session_owner ~(principal : Auth.request_principal) ~session_id =
-  match Session.McpSessionStore.peek session_id with
-  | None -> Ok ()
-  | Some { agent_name = None; _ } -> Ok ()
-  | Some { agent_name = Some owner_agent; _ } ->
-    let { Auth.agent_name = caller_agent; role; _ } = principal in
-    if String.equal caller_agent owner_agent
-       || Masc_domain.has_permission role Masc_domain.CanAdmin
-    then Ok ()
-    else
-      Error
-        (Masc_domain.Auth
-           (Masc_domain.Auth_error.Forbidden
-              { agent = caller_agent
-              ; action = "delete MCP session owned by " ^ owner_agent
-              }))
-
 let handle_delete_mcp ~deps ?(profile = Full) request reqd =
   if not (deps.is_ready ()) then
     respond_not_ready ~deps request reqd
@@ -1107,6 +1149,18 @@ let handle_delete_mcp ~deps ?(profile = Full) request reqd =
   (
       match requested_session_id with
       | Some session_id -> (
+          match verify_delete_session_owner ~principal ~session_id with
+          | Error failure ->
+            let protocol_version = get_protocol_version request in
+            respond_mcp_session_forbidden
+              ~deps
+              ~endpoint:(delete_endpoint_label profile)
+              request
+              reqd
+              ~session_id
+              ~protocol_version
+              (Server_mcp_transport_http_types.auth_failure_of_masc_error failure)
+          | Ok () -> (
           match validate_mcp_session_delete_profile ~profile session_id with
           | Error msg ->
               let headers =
@@ -1132,21 +1186,7 @@ let handle_delete_mcp ~deps ?(profile = Full) request reqd =
                     Httpun.Response.create ~headers `Bad_request
                   in
                   Http_reqd.respond_with_string reqd response body
-              | Ok () -> (
-               match verify_delete_session_owner ~principal ~session_id with
-               | Error failure ->
-                 let protocol_version =
-                   get_protocol_version_for_session ~session_id request
-                 in
-                 respond_mcp_auth_error
-                   ~deps
-                   ~endpoint:(delete_endpoint_label profile)
-                   request
-                   reqd
-                   ~session_id
-                   ~protocol_version
-                   (Server_mcp_transport_http_types.auth_failure_of_masc_error failure)
-               | Ok () ->
+              | Ok () ->
                let protocol_version = get_protocol_version request in
                let sse_active_before_stop = is_active_sse_session session_id in
                stop_sse_session session_id;

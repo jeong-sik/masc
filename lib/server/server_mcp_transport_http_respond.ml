@@ -123,6 +123,38 @@ let respond_mcp_auth_error ~(deps : Server_mcp_transport_http_types.deps)
     ~code:Mcp_error_code.Auth_error ~deps request reqd
     ~session_id ~protocol_version failure.message
 
+let respond_mcp_session_forbidden ?id
+    ~(deps : Server_mcp_transport_http_types.deps) ~endpoint request reqd
+    ~session_id ~protocol_version
+    (failure : Server_mcp_transport_http_types.auth_failure) =
+  record_mcp_auth_reject ~endpoint
+    ~claimed_agent:(Server_auth.agent_from_request request)
+    ~token_presented:(Option.is_some (deps.auth_token_from_request request))
+    ~session_id:(Some session_id) failure;
+  let origin = deps.get_origin request in
+  let id_for_body = Option.value ~default:`Null id in
+  let data =
+    Option.map
+      (fun code -> `Assoc [ ("auth_error_code", `String code) ])
+      failure.auth_error_code
+  in
+  let body =
+    Yojson.Safe.to_string
+      (error_body ~id:id_for_body ?data
+         ~code:Mcp_error_code.Insufficient_scope failure.message)
+  in
+  let headers =
+    Httpun.Headers.of_list
+      (("content-length", string_of_int (String.length body))
+       :: Server_mcp_transport_http_headers.sessionless_json_headers
+            ~cors_headers:(deps.cors_headers origin) protocol_version)
+  in
+  let response =
+    Httpun.Response.create ~headers
+      (Mcp_error_code.to_http_status Mcp_error_code.Insufficient_scope)
+  in
+  Http_reqd.respond_with_string reqd response body
+
 (* [respond_not_ready] is intentionally retained outside
    [respond_mcp_error]: it runs before [json_headers] / [session_id]
    are available. Widening [respond_mcp_error] to the pre-runtime case

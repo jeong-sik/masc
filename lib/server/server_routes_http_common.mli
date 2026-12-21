@@ -97,7 +97,16 @@ val handle_post_mcp :
     {!Auth_gate.decide} before reading the body, routes [masc_whoami] and
     [masc_my_*] to {!Server_person_mcp} when [person_installation] is supplied,
     gates workspace [tools/call] via [Route_access.Tool], and merges personal
-    tools into [tools/list] for active human non-player callers. *)
+    tools into [tools/list] for active human non-player callers.
+
+    While the engine is starting ([not engine_ready]), {!Auth_gate.decide}
+    still judges every request's credential; stateful [initialize] mints and
+    binds an [Mcp-Session-Id] to the authenticated principal so the client can
+    carry the session across readiness without re-initializing, and any
+    non-stateless startup request supplying [Mcp-Session-Id] enforces format
+    ([400]), owner ([403]), profile ([409]), and known-session ([404] on
+    non-handshake methods) checks. Per-request stateless revisions issue no
+    session ID. *)
 val handle_unified_post_mcp :
   ?person_installation:Server_person_mcp.installation ->
   ?zone_override:(Authz_zone.t * (unit -> int)) ->

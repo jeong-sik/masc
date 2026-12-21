@@ -66,6 +66,9 @@ val stats_for : string -> tool_stats option
     [record], [replace_samples], or [clear] changes the metrics. *)
 val all_stats : unit -> tool_stats list
 
+val duration_observed_count : tool_stats -> int
+(** Number of calls contributing to all four latency statistics. *)
+
 val fields : tool_stats -> (string * Yojson.Safe.t) list
 (** Counts and timings for a single observation. Callers supply the name
     under the key belonging to their protocol. [duration_observed_count]

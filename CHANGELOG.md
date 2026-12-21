@@ -1,5 +1,694 @@
 ## [Unreleased]
 
+## [0.88.0] - 2026-12-21
+
+### Upgrade notes
+
+- A Grok or Vibe Keeper in the read posture is now refused a native read or search unless every path the call names, in `locations` or its input's path keys, is absolute and resolves inside the Keeper's folder or a `skills-dirs` folder; a call that names no path is refused (#60848).
+- A `skills-dirs` folder inside `<base-path>/.masc` or the user's MASC config directory, or one holding either of them, now stops the Keeper's ACP turn with a configuration error before the host starts (#60848).
+- Before a TRPG campaign opens with `pictures`, bind a `[runtime.addon_exact_lanes.trpg-table.draw]` slot in `runtime.toml`, and reinstall with `--update-existing` so the declaration runs two model outputs at once (`max_exact_in_flight = 2`) (#60893).
+- The server makes `.masc/keeper_input_marker.key` (mode 0600) at the first chat turn and keeps it. A malformed file stops chat turns as store unavailable until the operator removes it; after a new key, an operation paused at a Gate or checkpoint names a new mark (#60923).
+- Users of the generated `Tool_batch_laws` module should call
+  `build_scoped_group` to obtain nodes and waves. The extraction drops the
+  intermediate helpers `predecessor_nodes`, `make_node` and `build_nodes_acc`
+  along with the generated list helpers `map`, `fold_left`, `existsb` and
+  `filter` (#60970).
+- `config/runtime.toml` removes the legacy Codex seed `[models.*]` tables (`codex-gpt-5-5`, `codex-gpt-5-6`, `codex-gpt-5-6-luna`, `codex-gpt-5-6-sol`, `codex-gpt-5-6-terra`, `codex-gpt-6-1-sol`, `codex-gpt-6-1-terra`, `codex-gpt-6-astra`, `codex-gpt-6-luna`, `codex-gpt-6-sol`) and their `model_sets.codex` effort expansions, adds `codex-gpt-6-2-sol` (500K) and `codex-gpt-6-3-astra-{low,medium,high}` (272K), moves `[codex_subscription]` `wizard-default` from `codex-gpt-5-6` to `codex-gpt-6-2-sol`, and updates `[runtime.lanes.reviewer-failover]` from `codex_subscription.codex-gpt-6-1-sol-high` to `codex_subscription.codex-gpt-6-3-astra-high` (#61117).
+- Existing workspace `.masc/config/runtime.toml` files are not overwritten at boot (`Server_runtime_config_root_bootstrap`): saved `codex-app-server` bindings that still name removed models are neither remapped nor rejected because `Runtime.missing_runtime_model_capabilities` exempts official-client runtimes from `Model_catalog` presence checks and `Runtime_instance.resolve_max_context_of_runtime` uses the TOML-declared `max-context` (binding, then provider, then model), passing `api-name` to the Codex CLI (or the matching `model/list` row's `model` when `reasoning_effort` is set). Replacing `runtime.toml` with the new seed while retaining assignments or lanes pointing to removed `codex_subscription.*` IDs fails closed in `Runtime.validate_config_text` (#61117).
+- Removing the 19 bare OpenAI rows (`gpt-4`, `gpt-4.1`, `gpt-4o`, `gpt-4o-mini`, `gpt-5`, `gpt-5.2`, `gpt-5.3-codex`, `gpt-5.3-codex-spark`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.5`, `gpt-5.6`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-6-astra`, `gpt-6-luna`, `gpt-6-sol`, `gpt-6.1-sol`, `gpt-mini`) does not affect declared HTTP providers or anonymous `OpenAI_compat` endpoints because `Model_catalog.serves_bare_row` never serves bare OpenAI rows to them; provider-qualified `openai` (`gpt-4o`, `gpt-4o-mini`, `gpt-5.4`, `gpt-5.5`), `openai-responses`, and `openrouter` HTTP rows remain intact. Removing the 7 media rows (`gpt-image-1`, `cogview-4-250304`, `gemini-2.5-flash-image`, `imagen-3.0-generate-002`, `google/gemini-2.5-flash-image`, `tts-1`, `gemini-3.1-flash-tts-preview`) does not trigger `startup_degradation` or `deployment_preflight_helper` refusal because all 6 built-in media providers (`zai-image`, `openai-image`, `gemini-image`, `openrouter-image`, `openai-speech`, `gemini-speech`) declare a preset `capabilities_base` and fall back to `Provider_preset`, losing only row-specific metadata (such as `image_output` contract on the 5 image rows, or `supports_multimodal_inputs = false` / `supports_image_input = false` on `tts-1`). Only providers with `capabilities_base = "models_only"` or no preset yield `No_catalog_answer`, where `degrade_loaded_for_missing_catalog` degrades unreferenced/assignment-only runtimes and fails closed if no active runtime remains or if `[runtime].default`, `[runtime.media]`, or a `[runtime.lanes.*]` candidate references a missing runtime (#61117).
+- A build older than this release does not know the `operator_reply` delivery key. After a rollback, a Keeper whose history holds an operator reply refuses every later delivery. Roll back only to a build that has the key (#61407).
+- A Vertex Gemini binding no longer derives image siblings; declare an image-output binding and name it in `[runtime.media] image_generator` (#61447).
+- The Imagen sibling now carries provider id `gemini-imagen`, and the label `<provider>.gpt-image-2` no longer resolves; the OpenAI image sibling is `<provider>.gpt-image-2.6-sunburst` (#61447).
+
+### Added
+
+- A Keeper's Slack post can carry custom `blocks` together with
+  `attachment_ids`: the files and blocks are shared as one message, with the
+  mentions and `content` as the first blocks, and a post over 50 blocks in all
+  is refused before any file is uploaded (#60882).
+- A TRPG campaign opened with `pictures` asks a model for a picture of each scene and of its epilogue, as shapes on a 160 by 90 grid kept in the campaign's log; draw requests set `"unconfigured": "refuse"` so an unconfigured, disabled, or slotless `draw` lane refuses immediately into `picture_refused` with the configuration reason while temporary slot holds still wait, and `trpg/table` projects `picture_last_refused` alongside `picture_open` (#60893).
+- The TRPG watch screen draws each scene's picture above its lines, says when one is still being drawn, and shows why one was refused; a replay shows a picture that came after its scene (#60896).
+- A Keeper secret scope may name values by 1Password reference in
+  `refs.toml` (`[env] NAME = "op://vault/item/field"`). With
+  `one_password.op` and `one_password.service_account_token_file` set, the
+  server reads each reference once at start with `op read`, keeps the value in
+  memory and never writes it under `.masc`; a reference that fails or was added
+  after start refuses the Keepers that need it, and the token never reaches a
+  Keeper (#60907).
+- A question a Keeper asks from a turn that started in a Discord conversation returns to that conversation: masc posts the question there as text (through the Gate when the binding holds posts), records who started the turn, and an answer given on the dashboard wakes the Keeper in that conversation, where the answering operator is told who reads what follows. A Discord conversation now takes a turn of its own, as a Slack thread does. Buttons in Discord are not part of this change (#60909).
+- Add the Horizon N foundation for the corporation farm, including a typed lock hierarchy, five-lane salience queue, integer-based exchange, and TOML charter loader. (#61009)
+- Add Horizon N+1 tenancy, checkpoint header, and core signal primitives, plus tenant-aware RemoteSSH bootstrap installation. (#61020)
+- Add read-only GraphQL queries `mergedActivityConnection` and `keeperForksFleet`, plus authoritative `DashboardToolInventoryEntry.boundary` classification backed by live Lane Add-on exports (`Operator_admin` gating on Fork/Walk, fail-closed `authz_state` checks, and `*:window_truncated` markers for bounded upstream windows). (#61024)
+- Add the Relay-backed Total Connector and Merged Activity Log panel under Infra Activity & Logs (`?mode=merged`) with source filtering that preserves unfiltered tab counts, degraded/truncation notices, cursor pagination, and route-query synchronization. (#61025)
+- Add authoritative `DashboardToolBoundary` badges and filter pills in the Runtime Tools Catalog, plus the fleet-wide `KeeperForksFleetStrip` overview mounted in Runtime Lanes with per-Keeper jump links. (#61026)
+- RemoteSSH Keeper endpoints can select tenant-specific shims and workspace paths. Host-global endpoints reject Keeper names that match reserved tenant or corporation directory names without regard to ASCII case. (#61029)
+- Add a bitemporal graph for querying knowledge by validity time and observation time. (#61041)
+- Add a common lazy-schema descriptor for five tool morphisms. (#61042)
+- Add a Studio tab in the terminal Knowledge workspace for editing sequencer steps and alphaTex takes. (#61043)
+- Add 6 strict integer `[station]` settings in Radio `StationConfig` (`handover_seconds`, `voice_lookahead_seconds`, `tts_http_timeout_seconds`, `dialogue_first_audio_timeout_seconds`, `ffmpeg_encode_timeout_seconds`, `local_tts_timeout_seconds`) with default-preserving revision hashes and event-loop `VoiceTimeouts` snapshotting (#61114).
+- Support `suggested_client_efforts` in `Model_catalog` and expose `api_name` and `reasoning_effort` in `Runtime_client_models`, `Runtime_setup_spec`, `GET /api/v1/setup/host-accounts/models/codex`, and `masc runtime-model-list codex` so Codex account addition offers `gpt-6.2-sol` (500K) and `gpt-6.3-astra-{low,medium,high}` (272K) with `api-name = "gpt-6.3-astra"` and separate `reasoning-effort`; add bare `gpt-6.2-sol` (500K) and bare `gpt-6.3-astra` (272K, `supports_audio_input = true`, `suggested_client_efforts = ["low", "medium", "high"]`), `openai-responses`/`gpt-6.3-astra` (1.05M, `suggested_clients = ["codex"]`), `openai-image`/`gpt-image-2.6-flare`, `openai-image`/`gpt-image-2.6-sunburst`, and `gemini-speech`/`gemini-3.8-flash-tts` to `packages/agent_core/models.toml`, and add `gpt-6.2-sol`, `gpt-6.2-astra`, and `gpt-6.3-astra` to `config/model-releases.json` (#61117).
+- 대시보드 Webhook 설정에서 현재 설치 실행의 호스트 수신·전달 영수증을 조회할 수 있습니다. (#61118)
+- Add `Lane_addon_retained_gc` with fail-closed transitive reachability garbage collection across flat and sharded `evidence/` and `sequences/` records (requiring concurrent writers excluded; `in_flight_grace_sec` default `300.0`, `lstat`/`fstat` identity verification, symlink/special-file/multi-hardlink/wrong-uid refusal across live and retained areas, Phases 1–3 failing closed before deletion, and empty 2-hex shard pruning) plus `prune_unclaimed_native_state` taking `claimed_owners:Lane_addon_worker_state.owner list` matched via `Lane_addon_worker_state.native_entry_name` (#61120).
+- Add `Dos_addon_worker.create ?(capture_sound = true)` and `masc-dos-addon-worker --no-sound` to disable retaining/emitting PC-speaker `.wav` sound observations (`Sound.off`, draining samples via `Some 0`; core audio synthesis continues) (#61120).
+- Dashboard: add IME-safe `isNonEditableKeyCode`, reusable `useKeyboardListNav` hook, single-SSOT `shortcut-registry.ts`, lazy accessible `?` Shortcut Help Modal (context group highlighted first, live filter, `Esc`/`?` focus restore), TopBar `[?]` button, Command Palette entry, and global `[`/`]`/`/`/`?` accelerators (#61135)
+- Decode closed `value_state` and optional `shipped_value` in `Wire_config` (strictly rejecting missing or unknown `value_state` values and raw secrets in `shipped_value`), add bilingual `Say.Settings` focus-filter labels, and default TUI Settings and Keeper Config to `Changed_and_active` mode with an `Alt+M` toggle to `All_incl_defaults`, `/` search across folded defaults, header counts, and per-category changed-count badges omitting `0` (#61142).
+- Reorder `?` Help in the TUI so Current Screen Actions (`Cat_actions`) renders first in both two-column and narrow single-column layouts, add an `Alt+M` Settings toggle entry to contextual help, and support live case-insensitive filtering across `keys`, `desc`, and `slash_twin` with `/` focus, direct Korean/ASCII typing, match count display, scroll preservation on arrows/page keys, and two-step `Esc` clear-then-close (#61143).
+- Sort Keepers fleet groups by operational urgency (`Fleet_store.roster_priority_rank` and `Fleet_store.sort_roster_keepers`) across `grouped_keepers`, `companies_nav_rows`, `filtered_keepers`, `visual_row_for_selection`, `move_selection`, and `Screen_keepers`, suppress zero-value historical `trail` and compact `spark` columns via `Screen_keepers.roster_columns_for`, and apply RFC D5 progressive disclosure to TUI Sandboxes via `Screen_infra.sandbox_summary_layout` and `Screen_infra.sandbox_table_columns_for` so empty secondary/unbound groups collapse to a single quiet line while storage alerts lead (#61145).
+- Radio 애드온에 서버 기반 다중 제공자 정본 녹음 연결 엔진(`recording_links`, `recording_resolutions`, `tracks.isrc/album/release_year`)을 추가했습니다. Apple Music Catalog API(`Origin` + `Authorization: Bearer`), Spotify Web API(`external_ids.isrc`), YouTube 공식/Topic(`yt-dlp` 구조화 메타데이터)을 판본 제외 및 실측 5초 이내 검증으로 연결하고, `radio_search` 통합 그룹핑·`/on-air` 비차단 백그라운드 조회 및 `alternatives_ready` 알림·부팅/큐 프리워밍을 지원하며, 수동 `same_recording` 필드와 `same_recording.py`/`same_recording_report.py`를 제거했습니다. 또한 `CSP_WITH_APPLE`에 `https://*.mzstatic.com`(`connect-src`)과 `worker-src 'self' blob:`을 추가하고 `public_track`에 `isrc`를 노출했습니다 (#61149).
+- Radio 웹 수신기에 인탭 스크롤 플로팅 도크(`.is-docked`, `#yt-stage` `320x200` 유지로 iframe 재로드 방지 및 세그먼트별 닫기 버튼)와 항상 위 미니 플레이어(Document Picture-in-Picture API 및 `/dial.css` 연결 무인라인 CSP 준수, `ownerDocument.defaultView` 기반 가시성 확인, 미지원 브라우저용 `/?mini=1&ch=` 팝업 폴백 및 기존 탭 중지)를 추가했습니다 (#61151).
+- 대시보드 `1 Lanes`(`목록`·`Add-ons`)에 IME-안전 `/` 빠른 필터(`Escape` 초기화·포커스 해제, 일치 카운터, 필터 시 접힘 해제), `KeyJ`/`KeyK`·`Enter` 키보드 탐색, Keeper 카드 본문 클릭 진입(중첩 `!` 오류 버튼·채팅 버튼·텍스트 선택 보존), 및 Add-on 랙 모듈 단계 이동을 추가하고, `SPEC.md` §7.5 기준에 맞춰 `lanes-keeper-section.ts`·`lanes-flows-view.ts`·`addons-tab.ts`·`addon-schedules-card.ts`의 비격식 문구를 `~니다`·`~세요` 어미로 통일했습니다 (#61167).
+- Focus TUI Runtime Prompts & Live Params on missing, drifted, and overridden entries by default with `[MISS]`/`[DRIFT]`/`[OVR]`/`[DEF]` badges, graceful fallback when no overrides exist, full default search, and `Alt+M` toggle preserving selection (#61171).
+- `Infra > Sandboxes`에 `/` 단축키 기반 한 줄 필터 바(`Escape` 지우기/포커스 해제, 일치 건수 표시, 모바일 `44px` 터치 영역, `data-mobile` 스코프 스타일)와 `MicroVM`·`Docker` 표의 비정상·경고 행 우선 정렬을 추가했습니다 (#61174).
+- `Runtime > Prompts > 프리셋`에 `/` 필터 바와 IME 안전한 `KeyJ`/`KeyK` 행 탐색(`PresetDetail` 즉시 로드)을 추가했습니다 (#61174).
+- 모델 라우팅(Failover) 화면에 시스템·미디어·페일오버 레인·Exact 레인·명시/누락 Keeper 배정을 한눈에 보여 주는 통합 라우팅 정보 표를 추가하고, 동시 요청 슬롯 표 및 프로브 목록 가독성을 정비합니다 (#61181)
+- Added `Runtime_http_provider_addition`, `SetupIntegration.httpCatalogModelsAvailable` (in `Runtime_wizard_inventory`, `schema.graphql`, and `Graphql_api`), and Admin setup routes (`GET /api/v1/setup/host-providers/models/<provider_id>`, `POST /api/v1/setup/host-providers/add`, and `POST /api/v1/setup/host-providers/models`) so operators can onboard undeclared HTTP API-key catalog providers (such as OpenAI and Ollama Cloud) with selected tool-capable models in one atomic `runtime.toml` update and append additional catalog models to matching enabled HTTP providers without touching credentials or logging raw secrets (#61252).
+- Add Radio24 catalog normalization v3 with 1:1 Python/JS parity across `addons/radio/search.py` and `addons/radio/site/player.js`: `"oficial"` artist noise, mono/stereo version qualifiers, `『...』` quotes with iterative artist-part prefix stripping, pure-noise right-hand title recovery, Tier-1-only YouTube channel aliases, and Apple `US -> target storefront` ISRC bridging (#61275).
+- Lane Add-ons can send ordered images with user messages to image-capable Exact runtimes (#61291).
+- Local and release installs can refresh a user-registered Add-on in the selected workspace (#61292).
+- The dashboard lets users review a question, cost and submission scope before sending it and follow the original request (#61293).
+- `Observability > Model Routing` (`RoutingOverviewTable`) now supports `/` shortcut search targeting with IME-safe `Escape` clearing, a one-click `주의 · 페일오버` quick filter with a stable count and active match counter (`displayed / total`), and IME-safe `j`/`k`/`ArrowDown`/`ArrowUp` plus single-fire `Enter` row navigation styled with canonical selection and focus tokens (#61306).
+- Add the Candle corporate exchange RPC dispatcher (#61311).
+- Project corporation farm views by caller role and corporation (#61312).
+- Add World Pack bundle validation and the dry-wit catalog (#61313).
+- Wire corporation farm and World Pack HTTP routes (#61314).
+- Add Rocq and HTML/XML/SVG syntax highlighting (including `diff:rocq`), raise the document-mode code block fold threshold to 48 lines / 4096 bytes with a bottom expand bar while keeping chat at 12 lines / 1024 bytes, align Pele diagram theme variables and fonts with the diagram surface, and polish Markdown inline code, tables, and the Wiki reading panel (#61317).
+- `Dashboard > Quotas > 지금 & 사용량` (`NowAccountStandings` and `TokensSection`) now supports `/` shortcut search targeting with IME-safe step-clearing `Escape` (query → `오류 있음` → blur), live match counters, auto-unfolding of matching folded standing groups (`뒤로 밀림` / `성공 기록 없음` / `lane에 안 넣은 계정`) that remain foldable while filtering and restore pre-search state on clear, single-owner runtime disclosure expansion (`openAccountKeys`) preserved across filtering with scoped `런타임 모두 펼치기` / `런타임 모두 접기`, IME-safe `j`/`k`/`ArrowDown`/`ArrowUp`/`Home`/`End` row navigation, and `오류 있음 (N)` runtime token filtering across both the ranked list (including folded `나머지 N개` entries) and the `런타임별 토큰` table with `44px` mobile touch targets (#61320).
+- Add `/` shortcut-focus search inputs, match counts, clear-then-blur `Escape` handling, and `Home`/`End` keyboard navigation across the Work Schedules, Inbox (open queue and 24h Decisions), Tasks, and Goals tabs (#61336).
+- Pick a Keeper's preferred model for one text question in Discord. Mention the bot with `/model`, then reply to its list with `/choose` and a number. Practice the Korean commands in the Discord settings (#61339).
+- Add server-authoritative `GET /on-air/apple-song`, emit `station.country` in `GET /station`, and add the `recording_decider.py` client matching `masc-radio-recording` with strict UTF-8 handling and transient ISRC error non-caching (#61340).
+- Added Escape clear-then-blur, Home/End navigation, a `주의 · 이슈 (N)` quick-filter button that surfaces attention-needed fragments, and a visible keyboard cursor outline to Dashboard Prompts, plus ArrowDown/ArrowUp/Home/End navigation to Presets and Escape clear-then-blur plus Home/End navigation to Repos (#61343).
+- Keepers roster, Personal Keepers roster, and Keeper Memory search now support `/` focus (`data-shortcut-search="true"`), `Escape` clear-then-blur, live filter match counts (`visible / total`), and IME-safe `j`/`k`/`Home`/`End` navigation (plus `ArrowDown`/`ArrowUp` outside list containers) (#61345).
+- Add Rocq-proved radio recording decision laws (`proofs/radio_recording`), cross-suite composition with `radio_clock` and `shadow_comparison`, and extracted `lib/radio_recording_laws` using O(1) `Init.Nat.sub` subtraction (#61349).
+- Add pure OCaml 5.5 `lib/radio_recording` normalization and matching authority delegating all decision logic to Rocq-proved `Radio_recording_laws` (#61350).
+- Add `lib/radio_recording_wire` and `bin/masc_radio_recording.ml` implementing the strict 861-byte `names_line` stdio protocol matching `addons/radio/recording_decider.py` (#61351).
+- Add `--recording` to `scripts/install-radio.py` and `addons/radio/worker.py`, and report `"recording_decider"` status on `GET /health` (#61363).
+- `masc_wiki_create` and `masc_wiki_update` now accept optional `body_artifact` (SHA-256 hex digest) with Admin/Keeper credential gating (fail-closed default in `Tool_wiki.dispatch`), strict `body` XOR `body_artifact` validation, bounded UTF-8 artifact resolution with sanitized errors, byte-exact body persistence (preserving leading whitespace, CRLF, and absent trailing LF), and `[body_artifact:<first8>]` logging in `log.md` while keeping frontmatter `summary` clean (#61380, #58365).
+- `masc dashboard --page patchbay` prints a sign-in link that opens the Patchbay after sign-in (`/auth/local?page=patchbay#<code>`). The link page reads only `home` or `patchbay`; any other value gets a 400 page with no sign-in (#61386).
+- The server reads the GraphQL Hive settings at start. Three Hive secrets
+  (`hive_registry`, `hive_usage`, `hive_cdn`) live in the new install store
+  `<base-path>/.masc/install-secrets/`, each as an owner-only file or a
+  1Password reference in its `refs.toml` `[records]`; no environment variable
+  is read. `[graphql_hive]` in `runtime.toml` takes the target as a UUID and
+  per-feature keys with no defaults: a missing or invalid key turns off only
+  that feature and names the key. Nothing is sent to Hive yet (#61397).
+- A reply an operator sends from the dashboard to a Keeper's Discord conversation is now written into that Keeper's conversation once it is delivered: one assistant row under the new `operator_reply` delivery key, spoken by the Owner and naming the operator as `dashboard_sender`. The connector timeline shows its text, the activity message gains `writer` (`sender`, `keeper` or `operator`), and the Keeper reads the row as an `assistant/operator` line, not as its own words (#61407).
+- RFC `a-slack-guest-speaks-in-the-keepers-chat-queue`: a Slack guest's mention or trigger-policy message enters the Keeper chat queue as an ordinary Keeper turn with a `Guest` speaker kind and a `Nobody` principal; turn admission is one Rocq-proved total judgment per Keeper kind, read once at turn preparation, which also refuses an operator Keeper's Slack turn when the speaker's link or grant is gone or the account zone cannot be read; the gate judges a channel guest grant with the gateway team the turn start uses; guest names are recorded at registration in the Slack name store; the guest walk, inbox, runner, prompt, `[slack_guests]` and patchbay guest jacks are scheduled for deletion (#61412).
+- Rocq suite `slack_turn_admission` judges whether a direct chat-routed Keeper turn runs and as whom, one total judgment per Keeper kind over the writer the access judgment reads at turn start (a person Keeper runs as the allowed person, an operator Keeper as itself), extracted to `lib/keeper/slack_turn_admission_laws`; six theorems pin which cells differ from today's tables. Nothing calls it yet (#61425).
+- The server publishes its own GraphQL schema to the Hive registry once per
+  start, after the engine is ready, with the commit stamped in the binary.
+  It needs `[graphql_hive]` `target`, `publish_retry_seconds`, `registry_url`
+  (https, or http to this machine) and `publish_timeout_seconds`, plus the
+  `hive_registry` install-store record; without any of them publishing stays
+  off and the log names what is missing. A published (target, schema) pair is
+  not sent again. Network errors, timeouts, 5xx, 429 and Hive's retry answer
+  are retried each period; 401, 403, 400, 404, GraphQL errors, an error
+  result or an unknown answer stop publishing until the `hive_registry`
+  record changes. Status shows in the server log only for now (#61431).
+- The patchbay passage record names two more reasons a row was held at a Keeper, `owner_mismatch` and `patch_owner_inactive`, as the GraphQL enum values `OWNER_MISMATCH` and `PATCH_OWNER_INACTIVE`; routing reads the account records once per event to judge whose Keeper and whose patch it is (#61453).
+- A patch a person saves records them as its owner: only they edit it, the operator may delete it but not edit it, and its rows reach that person's own Keeper with authority there, so they open turns on it (#61454).
+- When a workspace has no Keeper, the Patchbay's 그룹 · Keeper shelf shows an
+  empty slot. Its `+ Keeper 만들기` button opens the same create dialog as the
+  Keepers page. Only an operator who can administer the workspace sees it (#61459).
+- Keepers can make a voice clip to send with `keeper_voice_clip`: it renders through the HTTP speech endpoints and keeps the clip as an attachment for `keeper_surface_post` `as_voice_message`, without playing it on the host; `keeper_voice_speak` keeps playing out loud for the operator at the host (#61461).
+- Operators can read the Hive schema publish status: `Query.graphqlHiveStatus`
+  (admin only) returns the settings state, the target, settings errors and
+  the publish state (off, waiting, skipped, published including Hive's
+  `valid=false`, retrying, stopped) with a closed reason, the HTTP status and
+  the server-truncated Hive text. It never carries the token. The dashboard
+  shows it as a card under the operator accounts in Runtime → Quotas →
+  limits (#61477).
+
+### Changed
+
+- Keeper chat cards, the boxes inside them and the composer field show no border: a card is set off by its own fill (card-bg tokens, one direction on the light theme too), an inner box and the field by a tint of the ink, and a tone that was only a border colour is a 3px line on the leading edge. The 1px border stays as a transparent token that the high-contrast themes colour and forced-colours mode draws (#60862).
+- Shared ghost buttons show no outline on every screen: every button border token stays transparent (the high-contrast themes colour them), a ghost button is a tint of the ink, a ghost button that is on lays the focus colour, tone buttons (including deny/danger and connector-health check buttons) show their tone as a fill, and pressed states on kst-btn, kp-toggle-btn, media-lightbox, dpv-btn and hem-btn share the pressed token (#60863).
+- Shared empty input controls (.ap-select, .ap-textarea, .ap-input) take the field tokens (field-bg, field-bg-hover, field-radius) and a dedicated 1px input-edge-border token meeting WCAG 1.4.11 >= 3:1 sRGB contrast against bg-0, bg-1 and bg-2 in both default dark (38% fg-1) and light (48% fg-1) themes, with line-2 in both high-contrast themes (#60863).
+- Control corner radii move to tokens: buttons 6px -> 10px (button-radius), shared inputs/selects/textareas 4px -> 10px (field-radius) (#60863).
+- Dashboard: Keeper screen chips (queue labels, Files tab shared label, turn cache chip, prompt tab badges) draw from the one chip; the prompt tab's filter pills become ghost buttons with `aria-pressed`, and icon marks and the turn option drop their chip names (#60876)
+- Dashboard: shell counts (expanded rail, subtabs, overflow tabs), account badges and the approval strip label draw from the one chip; a count over a nav icon (collapsed rail, phone tab bar) stays a small borderless mark (#60878)
+- Dashboard: top-bar buttons take the shared ghost button shape (no border, tone fills that keep their tone on hover), and a top-bar status that takes no click is a chip (#60888)
+- The TRPG screen no longer draws a theme's motif in the place of the picture, and the suggested `draw` output share is 32768 tokens (#60896).
+- Dashboard: shared chips (attachment, webhook, settings, appearance preview and sandbox sync labels) draw from the one chip definition, and groups and toggle buttons that carried chip names take state or button names (#60897)
+- Dashboard: a Keeper badge in a list is one chip drawn from the chip tokens with its avatar fitted to it, and an Inbox detail heading shows the Keeper as a portrait beside the name with no chip box (#60902)
+- Dashboard: Lanes and Patchbay chips (status, preset, lock, unsaved, walkthrough and webhook labels) draw from the one chip definition, and the Patchbay buttons and labels that carried chip names take button or label names (#60908)
+- Dashboard: Knowledge chips (badges, sync status, document format, code preview and embed labels) draw from the one chip definition, and its filter, tab and reaction buttons are the shared ghost button, so a chosen Knowledge tab now shows (#60910)
+- Dashboard: an upright phone leaves out the Keeper chat's waiting strip when the status chip already counts the same rows, as a phone on its side did; the conversation gains 45px at 428 wide (#60920)
+- Dashboard: a phone opens a Keeper's chat from anywhere on its Lanes card, and the card loses the row that held only the chat button, 48px each (#60921)
+- Dashboard: a phone's Lanes head keeps its title for screen readers and refreshes with an icon, so it fits in one row: 68px instead of 124 at 428 wide (#60922)
+- Every line the host writes into a Keeper's user message (connector guidance lines, input tags, quoted lines) now opens with a mark, `§` and the first 12 hex digits of HMAC-SHA256 over the turn's head operation id with a host key. The Admitted Request Source names it as `input_marker`, so a line a writer shapes like a tag or a quote is not read as the host's. A channel or thread name stays on its own line whatever line break it carries (#60923).
+- The dashboard Inbox keeps its counts and its empty line while a background re-read is out, and shows — only once the re-read is late or the value went stale while the Inbox was closed. A viewer without Inbox access no longer sees All Open 0, and a linked item that is gone keeps its notice through a re-read (#60925)
+- On a phone, the dashboard Inbox draws its Refresh button as an icon, as the other Work lists do, so the filter row shows more of its filters (#60926)
+- On a phone, an Inbox item opens without the list's filter row above it, shows the decision's progress and result at its top, and splits its decision buttons evenly across the row (#60927)
+- On a phone, a Keeper or Add-on ask's choice with a description is taken by a tap anywhere on its card, and the card reads as one row instead of a pill inside a box (#60928)
+- On a phone, the Inbox Channel Gate's "remember the rule" checkbox row is 44 px high, so a thumb reaches it (#60929)
+- On a phone, an ask's choices without descriptions are listed as full-width rows like those with one, instead of chips on one line (#60930)
+- On a phone, the Tasks, Goals and Inbox lists no longer paint their first row as picked when no item is open (#60933)
+- On a phone, the Board, Wiki and Artifacts lists no longer paint their first row as picked when no item is open, like the Work lists (#60934)
+- On a phone, the Keep list no longer paints the Keeper picked for the wide layout as open (#60935)
+- On a phone, an opened tool group in Keeper chat lists its calls as rows parted by a hairline instead of a box per call (#60936)
+- On a phone, a reply's own "tool runs" fold in Keeper chat lists its calls as rows too, like an opened tool group (#60937)
+- On a phone, a row in an opened tool fold of Keeper chat names the tool without the "도구 · " prefix the fold's title already gives, leaving more room for the input preview (#60938)
+- The Work Goals tab and the Inbox read their lists again on the server's
+  `goals`, `backlog`, `verification_requests`, `tool_approval_waits`,
+  `keeper_asks`, `gate_queue`, `gate_policy`, `scheduled_automation` and
+  `keeper_queue` notices. The Inbox schedule failures follow the schedule
+  notices. An Inbox Channel Gate row still shows that it changed the moment
+  its approval queue event arrives (#60939).
+- A tool section in Keeper chat says its size once: a whole result no longer adds a second size chip beside the size badge, and a folded section's preview ends in a chevron instead of repeating "펼치기" (#60941)
+- On a phone, the list or detail pane that holds the focus no longer draws a focus-colored border and top line, so opening a row no longer frames the whole page; wide screens keep the mark (#60942)
+- A Task's detail shows its id and title first and puts the connector timeline button beside the status badge, as the Goal detail does (#60943)
+- Deleting a Board post asks once before it deletes: the first press of 삭제 opens a confirmation with 취소 and 삭제 확인, since the deletion cannot be undone (#60944)
+- Deleting a Task asks once before it deletes, as a Board post's delete does; both confirmations put the focus back on the delete button when cancelled (#60945)
+- A Keeper reply whose thinking the provider withheld no longer draws an empty "추론 (Thinking)" fold that only said the thinking was redacted; a reply with some thinking text shows the text alone (#60946)
+- On a phone, each Pulse card puts its icon and chevron on the label's line instead of a line of their own, so the strip of three cards is 62 to 108 px shorter (#60947)
+- The appearance panel's title reads "화면 테마 · 글꼴 · 밀도" instead of ending in "(OKLCH SSOT)", and the line repeating every setting as `preset=… · accent=…`, the preview's size readout and the "5 OKLCH + System" mark are gone; each control still shows its own value (#60948)
+- Board list rows no longer carry the "Keeper 턴" / "Keeper 작성" origin badge, which nearly every post had and which cut the author's name on the row's single line; the open post still shows it with the turn it came from (#60949)
+- A tool card's one-line preview, and the folded Args and Result lines, read a JSON payload as "name value" fields (`command ls -l …`) instead of the start of its JSON (`{ "command": "ls -l …`); text and JSON that does not parse stay as they were (#60950)
+- Schedules say how they repeat in words read from the typed rule ("30분마다", "매일 10:30 Asia/Seoul") instead of the server summary ("every 1800s", "one_shot") in the schedules list, the schedule detail, the Add-on schedules card and the Keeper schedules card; a one-shot shows no repeat (#60952)
+- On a phone, an answered or withdrawn Keeper Ask in the connector timeline folds behind a 44 px disclosure row instead of a 21 px line (#60953)
+- Relay connections encode cursors only for the edges they return. Offset and keyset pages use the same page bounds and reject noncanonical Base64 cursors (#60954).
+- GraphQL reserves the Connection suffix for paginated objects. Update external fragments and generated clients to use KeeperIdentityAttachment and GateConnectorConnectionState. Fields and enum values are unchanged (#60955).
+- On a phone, a Work list card ends at its last row instead of filling the page: an empty Inbox is one line, and a short search result no longer sits atop an empty panel; the Inbox list scrolls with its pane upright as it did on its side (#60963)
+- The Keeper gift windows, the Candle tab on a Keeper's portrait and the Work
+  Candle tab read the Candle ledger again on the server's `candle_ledger`
+  notice, and the shopkeeper receipts on the `candle_shop_receipts` notice. A
+  receipt index update no longer rereads the gift windows (#60967).
+- Tool batches check terminal isolation before preparing resources and execute a single verified plan. A cancelled turn cannot start a serial call (#60969).
+- The TRPG Add-on carries the same ending from a round through narration, log validation and scoring. Existing ending names in messages and saved logs stay the same (#60974).
+- Exact failover now removes passed positions in one scan on an advance and retains the untouched suffix. Repeated declarations keep their own positions (#60987).
+- Exact walks stop resolving seat sources on the first available seat or explicit refusal. All-busy walks retain grouped admission and cancellation (#60988).
+- Make HITL tool approval wait durable with no wall-clock timeout by default (`keeper.hitl.tool_approval_timeout_sec = 0.0`), make GraphQL/TUI `timeoutSec` nullable, and update Dashboard waiting labels (#60999).
+- Shard Lane Add-on `evidence/` and `sequences/` storage by 2-hex prefix with automatic on-access atomic `rename` promotion and `Lane_addon_store.migrate_flat_retained_files` batch migration (verifying owned directory chains, single-link regular files, and SHA-256 digests before promoting or deduplicating), add `includeRetained` filtering to `Query.laneAddons`, and replace opaque permission text with factual Korean status summaries (#61000).
+- Migrate Dashboard Lane Add-on reads to Relay (`Query.laneAddons(includeRetained: false)` by default with lazy retained history toggle), add Korean `[interface].presentation` metadata to shipped add-on manifests, and polish instance detail cards (#61001).
+- Lane Add-on hooks reuse their checked declarations, reject invalid descriptions before publication and preserve the original branch choices on replay (#61005).
+- Guest probes no longer load the Keeper registry to render an exit code. The unused OCaml entry point `Keeper_sandbox_exec_failure.record_docker_failure` was removed. Operations that own an error can record it with `Keeper_registry_error_recording` (#61017).
+- Replace mixed English-Korean operator labels across non-colliding Dashboard views (installation logs, runtime observables fallback, pulse quotas lane note, schedule editor/status, webhook/patchbay cards and timeline filters) with consistent Korean terminology (#61022).
+- Browser uploads read each file through one confined open, enforce the file limit at staging and report failed writes before handoff (#61049).
+- Index Keeper declarations once per configuration read, retaining duplicate and alias diagnostics in file order (#61056).
+- GraphQL queries now execute only the selected root fields after full validation, retaining the full schema for introspection and writes (#61064).
+- Built-in tool declarations now specify a domain that is checked at startup (#61107).
+- The catalog reports the backend and declared domain for each built-in and projected name, using one publication for route and permission information (#61108).
+- Promote 16 env-only operational settings across `[transport]`, `[metrics]`, `[attachments]`, `[maintenance]`, `[sandbox]`, `[shutdown]`, and `[operator]` into `config/runtime.toml`, `Runtime_toml_namespace`, typed readers, and `Keeper_runtime_setting_registry` (#61111).
+- The 12 newly file-owned (`Toml_only`) settings no longer read process environment overrides; move them to `runtime.toml`: `MASC_MAX_BODY_BYTES` -> `transport.max_body_bytes`, `MASC_WS_MAX_INBOUND_FRAME_BYTES` -> `transport.ws_max_inbound_frame_bytes`, `MASC_WS_MAX_INBOUND_MESSAGE_BYTES` -> `transport.ws_max_inbound_message_bytes`, `MASC_TELEMETRY_MAX_BYTES` -> `metrics.telemetry_max_bytes`, `MASC_ATTACHMENT_MAX_BYTES` -> `attachments.max_bytes`, `MASC_ATTACHMENT_MAX_VIDEO_BYTES` -> `attachments.max_video_bytes`, `MASC_RUNTIME_MANIFEST_RETENTION_DAYS` -> `maintenance.runtime_manifest_retention_days`, `MASC_OPERATOR_REFRESH_INTERVAL_S` -> `operator.refresh_interval_sec`, `MASC_KEEPER_LIST_CACHE_TTL_S` -> `operator.keeper_list_cache_ttl_sec`, `MASC_KEEPER_SANDBOX_SECCOMP_PROFILE` -> `sandbox.seccomp_profile`, `MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS` -> `sandbox.require_rootless`, `MASC_KEEPER_SANDBOX_REQUIRE_USERNS` -> `sandbox.require_userns` (#61111).
+- Emit a startup `WARN` log (`Keeper_runtime_config.ignored_file_owned_env_warnings`) whenever any `Toml_only` setting still has a non-blank process environment variable set (excluding values written by this process); for example, keeping `MASC_MAX_BODY_BYTES=52428800` without updating `config/runtime.toml` logs a startup `WARN` and falls back to the shipped default `20971520` until moved to `transport.max_body_bytes` (#61111).
+- Keep `shutdown.cleanup_timeout_sec` / `MASC_SHUTDOWN_CLEANUP_TIMEOUT` non-negative (`>= 0.0`, matching `main`) across `Shutdown.config_from_env_result`, `Env_config_runtime.Shutdown.cleanup_timeout_sec`, and the registry range (#61111).
+- Route `Keeper_tool_surface_ops.keeper_list_cache_ttl_s` through `Env_config_runtime_services.Operator.keeper_list_cache_ttl_sec` so invalid values fail strictly via the typed reader instead of falling back to the default (#61111).
+- Extract `maintenance.terminal_schedule_retention_days` (default `7`, `Toml_only`, minimum `1`) and `web_search.searxng_image` (`Toml_only`, non-empty) into `config/runtime.toml` and read the image from TOML in `scripts/searxng-local.sh` (#61112).
+- Retire redundant env overrides for 7 file-owned runtime settings with zero setters across the repository, moving them from `Toml_and_env` to `Toml_only`: `MASC_EXECUTOR_DOMAIN_COUNT` -> `operator.executor_domain_count`, `MASC_WORKSPACE_FILE_MAX_READ_BYTES` -> `operator.workspace_file_max_read_bytes`, `MASC_RATE_LIMIT_CLEANUP_INTERVAL_SEC` -> `transport.rate_limit_cleanup_interval_sec`, `MASC_RATE_LIMIT_ENTRY_MAX_AGE_SEC` -> `transport.rate_limit_entry_max_age_sec`, `MASC_FULL_HEALTH_REFRESH_TIMEOUT_SEC` -> `maintenance.full_health_refresh_timeout_sec`, `MASC_FULL_HEALTH_CRITICAL_FAILURE_THRESHOLD` -> `maintenance.full_health_critical_failure_threshold`, `MASC_SCHEDULE_RUNNER_INTERVAL_SEC` -> `maintenance.schedule_runner_interval_sec` (#61113).
+- Because these rows are now `Toml_only`, the startup `WARN` added in #61111 (`Keeper_runtime_config.ignored_file_owned_env_warnings`) warns if any of them is still set to a non-blank value in the process environment; for example, keeping `MASC_WORKSPACE_FILE_MAX_READ_BYTES=2097152` without updating `config/runtime.toml` logs a startup `WARN` and falls back to the shipped default `1048576` until moved to `operator.workspace_file_max_read_bytes` (#61113).
+- Update `openrouter-image` (`google/gemini-3.1-flash-image`) and `gemini-speech` (`gemini-3.8-flash-tts`) catalog `default_model` entries, `Runtime_agent` derived sibling image targets (`gpt-image-2`, `gemini-3.1-flash-image`, `imagen-4.0-generate-001`, `google/gemini-3.1-flash-image`), and the `reviewer-failover` example in `docs/operations/reviewer-quota-recovery.md` (#61117).
+- Dashboard: group Observability (10→4), Account (9→2), and Keeper Detail (7→5) L1 navigation with compact L2 `<SegmentedControl>` bars, reactive bilingual (`ko` | `en`) labels, `/observability/config` kept as the admin-only 4th L2 segment under `Observability > 런타임`, and preserved per-subroute RBAC (#61134)
+- Dashboard Settings: embed `RuntimeConfigTab` under `고급 · TOML / 실시간 파라미터` (`section=toml|params`), fold `optional_unset` slots behind a searchable `선택 항목 추가 (N개)` disclosure, and hide raw mono `full_key` dot-paths behind tooltips/copy buttons unless `키 경로 표시` is toggled or a dot-key query is searched (#61137)
+- Dashboard Keepers: split Keeper Config into `런타임 설정` vs `외부 연결 · 시크릿` (`section=connections|oauth|slack-bot`) with progressive disclosure folding untouched defaults under `기본값 그대로인 설정 N개 펼치기`, add desktop Roster Collapse / 집중 모드 (`Alt+B`, `masc:keeper-roster-collapsed:v1`), and tighten desktop `KeeperHeader` spacing (#61138)
+- Dashboard Timeline, Logs, and Work: default Connector Timeline to a compact 1-line header on desktop (`[f]`/`KeyF` toggle persisted, active filter chips visible), raise batch 12→40 with auto-grow, add sticky `.ct-day` headers with `Alt+ArrowUp`/`Alt+ArrowDown` jumping, add `data-shortcut-search="true"` on search inputs, and wire IME-safe `KeyJ`/`KeyK`/`ArrowDown`/`ArrowUp`/`Enter` keyboard navigation in `ConnectorTimeline`, `LogsTab`, `TasksTab`, `GoalsTab`, `SchedulesTab`, and `InboxTab` (#61139)
+- 대시보드 Pulse에 조치 필요 요약 바를 추가하고 오류 상세의 원시 진단 토큰을 `<details>` 안으로 접었으며 실패 시각을 사람 친화 형식으로 표시하고 모바일 터치 타깃 하한(44px)을 보강했습니다. (#61146)
+- 대시보드 Knowledge(`Board`·`Wiki`·`Artifacts`·`Memory`)와 Runtime/Infra(`Tools`·`Prompts`·`Repos`)의 검색 입력에 `data-shortcut-search`를 연결하고 IME 안전 `KeyJ`/`KeyK`/`Enter` 목록 탐색 및 Memory 링크 복사 문체를 정리했습니다. (#61147)
+- Read the same measured or unavailable sandbox tool observation from REST, GraphQL, the dashboard and TUI, with failures counted among settled calls (#61160).
+- Share one Relay tool series between the Runtime tabs and fetch only the plotted counts for each bucket (#61161).
+- Show Keeper sandbox call outcomes, attribution gaps, failure classes and latency with sub-millisecond precision (#61164).
+- Add a `/` filter bar with match counts and `Escape` clear/blur, IME-safe physical `KeyJ`/`KeyK` row navigation (`Enter` toggles member access details on Members), 44px mobile touch targets, and formal Korean copy across the allowed Dashboard Account tabs (#61172).
+- `Presets`, `Tool Quality`, `Quotas` 화면의 구어체 문구(`~어요`/`~해요`)를 `SPEC.md` §7.5 격식체(`~니다`/`~세요`/명사형)로 통일했습니다 (`runtime.test.ts`와 겹치는 `quotas-tokens.ts:269` 1줄 제외) (#61174).
+- 런타임 · 할당량 화면(Quotas · 지금, 계정 상세 드로어, 토큰 순위)의 상태 톤, 모델/제공사/컨텍스트 위계, 자격 증명·최근 실패 사유 표시, 영향 대상 칩 그룹을 정비합니다 (#61180)
+- Board OCaml callers now use Board_vote_key.target and Board.karma_event.target in place of separate kind and ID fields. Stored keys and JSON retain their existing formats (#61184).
+- Board expiry now selects dependent comments in bounded passes and shares vote and reaction removal with explicit deletion (#61185).
+- Group Candle payout evidence by Goal while preserving the order of first obligations and the exact verifier run of each retry (#61192).
+- Keep validated Goal histories with each Candle ledger read and reuse them when admitting appended rows (#61193).
+- Read only the relevant Goal history for candidate and payout decisions while retaining full-ledger balance checks at settlement (#61194).
+- Index prepared and open Goals per Candle pass without reordering appraisals or releasing rejected work on ordinary pulses (#61195).
+- Read the Task observations, Keeper decisions and backlog fence from the same durable Candle candidate row (#61196).
+- Reuse pending payouts when candidate preparation and appraisal read the same Candle ledger contents (#61197).
+- Route synchronous and streamed model requests through one admission and narrowing loop with a shared attempt budget (#61199).
+- Resolve accumulated and periodically observed metric names from one index while preserving ownership across refreshes (#61206).
+- Stream radio scheduling checks in play order and fetch recordings together for the requested page (#61222).
+- Locate the last caller in newest-first validated history while preserving the source position of every message (#61226).
+- Report reproduced radio clock decisions, reasons and source lines with masc-radio-decide --report LOG and optional --json (#61238).
+- Radio matches a YouTube upload to its Apple Music recording after removing channel suffixes (`- Topic`, `Official …`, `VEVO`), reading bracketed artist aliases, and dropping an artist name repeated at the start of the title (#61247).
+- Replaced the free-text provider input and misplaced `CLI OAuth 로그인 시작` button in `Settings → 프로바이더 · 모델` (`HostKeyForm`) with a grouped HTTP provider selector (`rotate_key`, `connect_new`, `add_models`) driven by `SetupIntegration.httpCatalogModelsAvailable` and an inline tool-capable catalog model picker, cleared entered secrets when switching providers, preserved `add_models` across catalog-backed declared providers, updated `HostProviderRows` to show `API 키`/`모델 추가` or `API 키로 연결` for HTTP providers and `계정 추가`/`CLI OAuth` only for CLI/ACP providers, removed `CLI OAuth 로그인 시작` from `PersonalKeyForm`, and added canonical `.ap-badge` scope cues and cross-navigation links distinguishing server-wide `runtime.toml` providers from personal BYOK accounts in `Account → 제공자 계정` (#61253).
+- Validate the published tool report and distinguish an idle backend from an unknown observation (#61261).
+- Expose the executing backend and its observation on each GraphQL tool, with nullable latencies and a measured sample count (#61262).
+- Humanize `2 Work > Candle` policy, pricing, half-life, diagnostic, and equipped-slot labels while preserving raw wire values in `title`, update Candle headings to formal Korean, de-noise zero-count diagnostic badges to `wk-badge--idle`, and add `/` leaderboard search (with `Escape` clear), IME-safe `j`/`k`/`ArrowDown`/`ArrowUp`/`Enter` row navigation to `portrait-candle`, and `Enter`-to-submit Goal Candle ID lookup (#61273).
+- Humanize cache entry states and panel headings, add cache entry and Keeper table filters, and wire keyboard row navigation on the Efficiency tab. (#61285)
+- The Add-ons view groups tasks, wiring and diagnostics and checks the previewed execution settings before launching a worker (#61295).
+- Move `FastApprovalStrip`'s global Inbox jump shortcut from bare `j` to `Shift+J` (`Alt+J` while typing), update all four `<kbd>Shift+J</kbd>` badges (hiding `headGoalConfirm`'s badge on mobile), register `approval-jump`, and widen `list-jk` shortcut help highlighting across all six workspaces so bare `j` / Korean `ㅓ` list navigation stays usable while HITL items are pending. (#61307)
+- Localize all 15 `TUI Work > Candle` ledger event badges and details, balance card badge, KPI 1 active-keeper subtitle, policy labels (`decay_enabled` / `decay_off` / `fixed`), Company Leaderboard counts, and Top Keepers turn counts across Korean and English modes, keeping Korean event badges within 9 display columns (#61321).
+- Localize remaining hardcoded English labels across the TUI Work (`due`, gate status bar and modes, judge lane unavailable), Knowledge (wiki lint badges and memory action error statuses), and Infra (private home tag, SSH reachability/probe labels, PR reader/failure/undecodable indicators) screens for KO/EN bilingual display (#61337).
+- Remove duplicated browser catalog search and regex heuristics from `addons/radio/site/player.js` (-609 lines) and delegate Apple Music resolution to `/on-air/apple-song` using the station country SSOT (#61341).
+- Localized the remaining hardcoded English labels, status notices, 403 banners, runtime/turn prefixes, and conversation list/hairline headers in the TUI Personal Keepers screen (`screen_personal_keepers.ml`) for bilingual KO/EN rendering via `Say.resolve`, with display-width-aware continuation indentation for wrapped user turns (#61344).
+- Localize remaining hardcoded English labels across the TUI Queue/Context/Schedules drawer (`overlay_queue_context.ml`), System/Auth/Viewport gate overlay (`overlay_system_gate.ml`), and Keeper Context Inspector (`keeper_context_view.ml`) for KO/EN bilingual display while preserving every `~en` string verbatim (#61353).
+- Unified Korean UI prose across 10 Account and Keepers source modules (148 lines, 162 clause endings) from casual polite endings (`~요`/`~죠`) to formal register (`~습니다`/`~했습니다`/`~입니다`/`~세요`) per `dashboard/design-system/SPEC.md` §7.5, updating matching assertions in 8 test files (#61354).
+- Add `selectedKey` auto-scroll and `rangeExtractor` pinning to `VirtualList` and wire it across Work Tasks, Goals, Schedules, and Inbox without yanking manual scroll on item refreshes; align desktop toolbar `.btn-compact`, chips, search inputs, and `.kp-input` / `.rt-routing-search` to the `32px` control height and `--field-radius`; move Work Inbox search into a dedicated full-width row below the toolbar on mobile (`374×44px` on `390×844` with `0px` overflow) that hides in mobile detail view; localize Inbox's 7 filter chips and `24시간 결정` heading to Korean; and formalize the remaining casual `~어요` strings in `inbox-tab.ts` to `~니다` (#61355).
+- Share exact observed percentile ranks across live and stored tool timings and locate both ranks without a full sort per group (#61357).
+- A Keeper created from the dashboard boots on its first start: the create dialog asks for the sandbox profile and, depending on it, the image, microVM runtime or remote SSH endpoint, and the server refuses a create that boot would refuse, in boot's own words (#61361).
+- Delegate YouTube bundle resolution in `addons/radio/search.py` to `masc-radio-recording`, use `_lookup_apple_by_isrc_checked_sync` for transient error tracking, expose `has_recording_decider()`, and align `_editions_compatible` with the Rocq transitive equivalence laws (#61362).
+- Formalized remaining Korean UI prose across 41 Dashboard source files (241 lines) from casual polite endings (`~요`/`~죠`) to formal register (`~습니다`/`~되었습니다`/`~입니다`/`~세요`/`~하시겠습니까`) per `dashboard/design-system/SPEC.md` §7.5, updating matching assertions in 16 test files (#61367).
+- Added explicit keyboard scroll-into-view (`dashboard/src/lib/vlist-scroll.ts`) across Logs, KeeperRoster, and Add-ons past-instance VirtualLists (`j`/`k`/`ArrowDown`/`ArrowUp`/`Home`/`End` with modal/editable/IME/composite-widget guards), added 2-step IME-safe `Escape` and `--field-radius` on Logs search, localized Logs table headers (`시각 / 종류 / 레벨 / 모듈 / 메시지`), and formalized remaining casual Korean endings (`~요`) in `logs-tab.ts` and `addons-tab.ts` (#61368).
+- Aligned the `Observability > Tools` catalog search input and boundary filter buttons on a uniform `32px` horizontal rail (`min-height: var(--btn-h, 32px)`, `--field-radius`), added IME-safe 3-step `Escape` dismissal (clear query, reset boundary filter, blur) with a live match count badge (`tools-catalog-match-count`), added sorted-order `DataTable` keyboard navigation (`j`/`k`/`Arrow`/`Home`/`End`/`Enter` opening the tool inspector drawer), and added admin-only keyboard navigation (`j`/`k`/`Arrow`/`Home`/`End`) to the `Skills` list with `<textarea>` guards (#61369).
+- Resolve Antigravity quota groups from the installed and workspace binding declarations, preserving independent host waits across a group edit (#61372).
+- Added `!inVlist`-guarded `Home`/`End`/`ArrowUp`/`ArrowDown` plus `j`/`k` navigation, explicit `scrollVlistIndexIntoView` calls, `selectedKey` wiring, and `.vlist`-contained `relatedTarget` focus guards across `Knowledge` `Board`, `Artifacts`, and `Wiki` VirtualLists (`board-tab.ts`, `artifacts-tab.ts`, `wiki-tab.ts`), added IME-safe 2-step `Escape` dismissal (clear then blur) on `게시판 검색`, `아티팩트 검색`, `Wiki 검색` (also clearing active search results), and `Claim 검색` (`memory-tab.ts`), and added popover-safe `Escape` clearing on `world-memory-scope.ts` and `memory-atlas-index.ts` that clears only when non-empty and bubbles when empty (#61384).
+- Added IME-safe 2-step `Escape` dismissal to the `Connector Timeline` primary search input and popover-safe 2-step `Escape` to `필터 내 검색` (updating the document `Escape` listener to `isDismissEscape` so React root delegation does not close the panel on clear or bypass `keyCode === 229`), wired `VirtualList` `selectedKey` in `Logs`, `KeeperRoster`, and `Add-ons` past instances with `.vlist`-scoped roving-focus selection sync (`relatedTarget` guard so focus entering from search does not hijack selection), and converted two casual Korean prose strings (`patchbay-model.ts`, `work-materials.ts`) to formal `~니다` endings (#61385).
+- Converted all 27 remaining casual Korean `~요` UI prose strings across 16 Dashboard source files (`dashboard-gate-read.ts`, `keeper-diagnostics.ts`, `server-boot.ts`, `keeper-config-tab.ts`, `keeper-config-value.ts`, `keeper-header.ts`, `keeper-provider-input-parts.ts`, `unified-doc-editor.ts`, `patchbay-stage-view.ts`, `addon-media-feedback.ts`, `addon-radio-studio.ts`, `addon-radio-voices.ts`, `machine-spectator.ts`, `probe-status-view.ts`, `running-lane-runs-view.ts`, `connector-slack-section.ts`) to formal `~습니다`/`~입니다`/`~십니까` endings per `dashboard/design-system/SPEC.md` §7.5 (achieving zero remaining casual UI prose or banmal endings in `dashboard/src`), updated matching test assertions (`create-keeper-modal.test.ts`, `keeper-files.test.ts`, `keeper-prompt-tab.test.ts`), and guarded Atlas Index `Escape` dismissal in `memory-graph-view.ts` with `isDismissEscape` with an IME regression test in `memory-graph-view.test.ts` (#61388).
+- Offer account creation, host sign-in and API key editing according to the server decision in Settings and the TUI (#61392).
+- A `refs.toml` entry that is not a 1Password reference is refused with the
+  table, key and file name only; the error no longer repeats the value (#61397).
+- Preserve completion evidence through redirects and connect native pipeline stages with one indexed pass (#61399).
+- Allocate process previews on demand and copy the head once when rendering truncated output (#61401).
+- A Keeper's Slack post may mention a member of the target channel who has not spoken where the Keeper saw them: `keeper_surface_post` asks `conversations.members` about the `mention_user_ids` its roster lacks, and still rejects ids outside the channel or when the members cannot be read (#61405).
+- GraphQL global ids are built from one typed reference per Node type
+  instead of hand-joined strings; every id the server returns is unchanged.
+  `node(id:)` now resolves only the canonical Base64 form of an id, so a
+  hand-made id that differs only in its padding bits returns `null` (#61406).
+- The connector timeline shows `운영자` and the text of an operator's Discord reply, and a chat row that never recorded where its text lives says `본문을 남기지 않은 기록` instead of showing nothing. The Keeper chat tab labels the reply `Operator 답장 · <keeper> 계정` and offers no `답변의 근거` button on it (#61408).
+- `masc setup` no longer creates or boots a default Keeper. It checks the
+  workspace's default model, prepares a sandbox image only when
+  `--sandbox-profile` is given, leaves the workspace server running and opens
+  the dashboard on the Patchbay, where the first Keeper is made. A failed model
+  check exits 3; other failures exit 1. `--no-browser` prints the
+  `masc dashboard --page patchbay` command instead of opening it (#61410).
+- `masc doctor --json` reports the opening `verify_then_patchbay` for a
+  workspace with a saved model and no Keeper history, and the action
+  `create_first_keeper` replaces `start_imp`. Its sandbox check probes this
+  computer's backends instead of reading a Keeper file (#61410).
+- `masc sandbox-catalog` reads only this computer: it takes no `--base-path`
+  and no longer reports `configured_selection`, `configuration_error` or a
+  per-row `configured` (#61410).
+- The setup wizard has four steps: workspace, model, sandbox, Patchbay. A
+  workspace with a saved model and no Keeper opens with no questions (#61410).
+- Change the Slack guest RFC so an answer or notice the guest is owed stays in the inbox until it reaches Slack: a proven-unsent word is sent again at the maintenance pulse, an unsure one is found by its message metadata, and the inbox rows take a hard cut (#61411).
+- `test.yml` has two modes: an empty `suite` runs every suite, named suites
+  run only those. Media tools, presentation inputs and pnpm are prepared on
+  every run instead of being keyed by `MASC_TEST_*` marker variables, which
+  are removed. The Codex CLI is installed only on runs that name suites, at
+  the version in `test/codex_asks_first/codex-cli-version`; the two real-Codex
+  suites run only against that version and otherwise skip with a reason
+  (#61426).
+- `node(id:)` checks each Node type with the permission of that type's root
+  field and reads the object as found, hidden, forbidden or failed. An id
+  that does not decode is `null` for every caller (a caller without
+  permission used to get FORBIDDEN); a refusal reads the same whether the
+  object exists or not; a failed read is a GraphQL error. The
+  `verificationRuns` and `keeperGroups` roots no longer turn a cancellation
+  into "unavailable" (#61441).
+- Keeper image generation finds same-account image models in the model catalog instead of a fixed list, offering a catalog row only on the runtime's HTTPS origin and over a wire the row declares (#61447).
+- GraphQL `PatchbayPatch.operatorAuthority` is replaced by `authority: PatchbayPatchAuthority!`, an interface with `editable` for the reader, implemented by `PatchbayOperatorPatch`, `PatchbayOwnedPatch { owner, mine }` and `PatchbaySharedPatch`; a draft reads with the authority its save would store (#61455).
+- A fresh workspace declares no Keeper: `masc init` and the server's config
+  root seed no longer write `keepers/imp.toml`. Create the first Keeper on the
+  Patchbay. A workspace that already has `imp` keeps it (#61463).
+- The install guide and README walk through creating the first Keeper on the
+  Patchbay instead of talking to `imp`: the create dialog's fields for each
+  sandbox backend, the cable that brings work without a chat message, and
+  `masc-tui` for the terminal (#61464).
+- GraphQL edges that point at Node objects read them through the same
+  per-type permission check and closed load as `node(id:)`: a list edge drops
+  objects its caller may not see, and a failed read is a GraphQL error for the
+  whole field. `VerificationRun.task` now finds an archived Task, as
+  `node(id:)` and `taskInspection` do, and reports an unreadable backlog or a
+  malformed id as an error instead of `null`.
+  `TaskAwaitingVerification.verificationRun` and `McpClient.keeperGroup`
+  report a store failure as a field error (#61475).
+
+### Removed
+
+- The unused .btn-lg button size, whose corners overrode button-radius (#60863).
+- Remove the 19 legacy bare OpenAI rows and 7 legacy image/TTS rows listed in Upgrade notes from `packages/agent_core/models.toml`, drop `suggested_clients = ["codex"]` from 3 bare `gpt-oss` rows (`gpt-oss:20b`, `gpt-oss-120b`, `gpt-oss:120b`) and 6 `openai-responses` rows (`gpt-5.6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6.2-astra`) while keeping `suggested_clients = ["codex"]` on `openai-responses` `gpt-6.2-sol` and `gpt-6.3-astra`, and remove `gpt-5.6-sol`, `gpt-5.6-terra`, and `gpt-5.6-luna` from `config/model-releases.json` (#61117).
+- `masc setup --no-tui` and `--network-mode`, `masc runtime-default-set
+  --setup-imp`, and the wizard's voice and Keeper tools steps (#61410).
+- Leader-selected CI is gone: `leader-ci.yml`, the `ci.yml` it alone called,
+  the approved-selection scripts and their guide, and the `candidate_*`
+  inputs. `test.yml` no longer uploads evidence artifacts, runs checker
+  self-tests, records dune traces or watches the disk, and its
+  `eio_backend`, `suite_timeout_sec` and `minimal` inputs are removed (a
+  suite's limit is 600 seconds). The constitution no longer says the bottom
+  stacked PR builds only Core (#61426).
+- `config/keepers-default/`, the shipped default Keeper declaration (#61463).
+
+### Fixed
+
+- On both Linux and macOS, when a Yolo Codex Keeper's install subfolder lies strictly inside a refused folder (such as a standalone install under `~/.codex`), the full profile carves that subfolder out by denying its spine siblings (and Codex runtime state entries when the refused folder is a Codex home) instead of emitting a `"read"` child under a `"deny"` parent that Linux `bwrap` masks. An executable lying directly inside a refused folder is refused with `Invalid_config` before spawning rather than reopening the refused folder. `Workspace_utils.find_git_root` also requires `.git/HEAD` when `.git` is a directory so `bwrap`'s empty `/tmp/.git` placeholder does not hijack scratch directories under `/tmp` (#60847).
+- MASC no longer allows every native read an ACP host asks about in the read posture whatever its path; the workspace's `.masc` and other files outside the Keeper's folders stay unread (#60848).
+- A Slack file comment escapes `<@...>` and `<!...>` written in `content`, so
+  only `mention_user_ids` that passed the roster check mention anyone (#60882).
+- Verification pages keep runs with equal start times reachable when the cursor row leaves the snapshot. The connections order tied runs by descending ID. Refresh the first page after updating (#60956).
+- Tools and Keepers show whether a connector can deliver messages, including live connections that cannot deliver. Discord settings distinguish an open gateway from a connector warning (#60960).
+- Restore compilation of the Keeper settings registry while keeping the secret reference read timeout above zero and at most 20 seconds (#60964).
+- The 1Password reference read timeout setting uses the one-bound float range
+  form, so the server builds again after #60907 and #60914 merged (#60965).
+- The Lanes patch list hears when a Keeper's queue can no longer be read, or
+  can be read again: the cable line watch announces the patchbay then, so the
+  list's unread-queue warning appears and clears without waiting for another
+  change (#60966).
+- A scoped tool waiting for another call leaves capacity for independent calls. Cancelling before dispatch still releases prepared resources (#60968).
+- Keeper edits preserve sibling fields and comments inside inline and dotted TOML. Creation and editing retain exact floating-point values and reject invalid paths before writing (#60979).
+- When a person Keeper repair adds restrictive tool defaults, the complete repair is checked against the original manifest before publication (#60980).
+- Keeper updates now report a revision conflict if another writer changes, creates or removes the manifest during preflight. Metadata for another Keeper is refused before publication (#60981).
+- Keeper paths and Quotas now name the quota scope when its deadline ties a rate limit. The wake still observes earlier expirations (#60991).
+- The runtime REST document and GraphQL render a single typed view per read. Default rows reuse the listing, and later answers cannot mix old and new evidence on one row. OCaml admission_json now accepts a captured Runtime_admission.t (#60993).
+- Record runtime account standing on Claude `Billing_error` and `Oauth_org_not_allowed` across all non-401 statuses (while keeping `401` as `Credential_refused` / `AuthError`), HTTP 400/402/403/422/429 structured quota refusals, and OpenAI `credit_balance_exhausted` so exhausted accounts rest and fail over cleanly (#60995).
+- Deterministically settle stale working-context pockets when live pending queues are empty, downgrade pure readership-withholding recall/publication logs from `WARN` to `DEBUG`, and binary-search single-row curator neighbor prefixes on `Exceeds_frame` (#60996).
+- Admit sibling paths inside a Keeper's own host sandbox root for `Host` and `Docker` targets during `Execute` path checks, project Docker container-coordinate paths under the Keeper's container root to its host root before host symlink resolution and existence checks, clarify `keeper_tool_search` boundary ownership for missing tools, and report observed hex lengths on malformed image/attachment handles (#60997).
+- Lane Add-ons now check declared bounds before publishing a tool and compare Exact answers using the host’s integer precision (#61003).
+- Exact checks sibling constraints and oneOf overlap on new and retained consumer answers, including dialect-specific tuples and wide integer limits (#61004).
+- Registered calls keep their selected tag, input schema and implementation through argument preparation (#61010).
+- MCP dispatch now runs the selected hooks and completion observers together even when registrations change during a call (#61011).
+- Tool declarations publish their route and catalog policy together, preserving the catalog permission (#61012).
+- Patchbay and the tool metrics endpoint refresh when a registration changes without changing the tool count (#61013).
+- Keeper direct and tag calls honor MCP session requirements both at selection and before execution (#61014).
+- Add an optional `pe_operator_summary` field on `Keeper_event_queue.patchbay_event` populated via an exhaustive closed-sum Korean formatter in `Patchbay_runtime` so waiting-inventory rows show natural Korean summaries while keeping English Keeper prompt sentences intact (#61021).
+- Reject `tenants` and `corps` as host-global RemoteSSH Keeper names before bootstrap so they cannot collide with reserved workspace trees. (#61028)
+- Targeted CI now follows direct module references in declared sibling test executables and reads quoted Dune arguments consistently (#61030).
+- Docker command and pipeline recovery checks the container before dispatch so a later exit cannot replay completed work (#61033).
+- Read checks paths and source ownership in the selected tenant workspace before SSH preflight and preserves the cause of setup failures (#61034).
+- Subprocess runners can switch from Eio to Unix during initial pipe allocation without replaying a command after launch (#61035).
+- A foreground command retains its working directory and process runtime across an in-flight configuration change (#61036).
+- Unix pipelines start connected stages together and preserve literal input, full intermediate bytes and a shared deadline (#61037).
+- TUI 설정 화면이 실수 설정의 안쪽 끝을 지켜요. `connect-timeout-s = 0` 이나 `compaction-keep-ratio = 1.0` 처럼 끝에 올라선 값은 직접 입력하면 거절되고, 한 칸씩 올리고 내리다 그 끝에 닿으면 이유를 토스트로 보여 줘요. 전에는 TUI 가 이런 값을 받았고, 저장할 때 서버가 거절했어요 (#61040)
+- Docker file reads release their temporary bytes after use and refuse incomplete binary output (#61046).
+- File search now keeps warnings out of matches and preserves diagnostics for accepted command errors across sandbox backends (#61048).
+- Search and confined reads distinguish accepted guest exits from Docker failing to launch the command (#61050).
+- Keeper records command output using the foreground turn’s frozen network or the new background owner’s network (#61054).
+- Share one sandbox observation across REST and GraphQL, reject invalid profile declarations and keep guest presence tied to its measured backend (#61058).
+- Keep named SSH assignments visible with a distinct catalog-unavailable reason when the endpoint settings cannot be read (#61060).
+- Restore the generated GraphQL type order after the activity and tool additions so the checked-in schema matches server output (#61063).
+- Merged activity now uses Relay PageInfo and opaque cursors, accepts existing v1 anchors, respects zero-size pages and rejects negative sizes. External fragments on MergedActivityPageInfo must move to PageInfo (#61065).
+- The activity log now separates Relay pages by source, Keeper and search, cancels old requests and removes prior rows when access is refused (#61067).
+- Activity pages now show same-second system logs in descending sequence order while preserving the ordering of older cursors (#61068).
+- Sandbox requests in the TUI distinguish a pending probe, a missing Keeper and a failed request, and reject a response for the wrong Keeper (#61071).
+- The TUI indexes each sandbox inventory once and reopens a missing detail when the Keeper first appears (#61072).
+- Keepers and Infra keep the most recent sandbox measurements when list and detail requests complete out of order (#61073).
+- Sandbox inspection uses the selected Keeper’s activity and the same data for scrolling and viewing. Tool charts include cancellations and unclassified failures (#61074).
+- An older server without fleet telemetry now shows only declared sandbox profiles until measurements arrive (#61075).
+- The TUI coalesces repeated roster reads, refreshes changed sandbox declarations and keeps external activity out of the Keeper history (#61076).
+- The TUI tracks authorized refresh requests even when the selected row disappears and shows guest presence, sockets, SSH reachability and Docker declarations separately (#61077).
+- Classify active `.masc/` root stores in `Server_tool_blob_scope` (including `exact-lane-run-payloads-v7`, `keeper_chat_events`, `keeper_turn_events`, `logs`, `memory-scenes`, `playground`, `board_deletion.jsonl`, and active SQLite/state entries) so `tool_blob_sweep` is no longer blocked by them (#61080).
+- Move `masc_checkpoint_purge` default backup output outside `.masc/` under `<base-path>/artifacts/checkpoint-purge-backups/` so CLI purges do not leave unclassified directories inside the runtime root (#61080).
+- Remove `.toml.lock`, `.vision/`, `.memory-epoch.json`, `.librarian-range-commit.json`, `.turn-boundaries.jsonl`, `.rejected-*` quarantine files, and remaining per-keeper `.lock` sidecars during Keeper configuration removal and dashboard purge (#61080).
+- Create runtime temp files, append files, sidecar lockfiles, backend/log/addon directories, and newly initialized `world_memory.db`, `.compaction.db`, and `.canonical-turns.db` SQLite databases with owner-private `0o600`/`0o700` modes instead of `0o644`/`0o666`/`0o755`/`0o777` (#61081).
+- Extend `sweep_stale_durable_locks` to prune unheld orphan `locks/agents/<target>.fence` files and orphan `locks/runs/<id>` lock files/empty directories when the target entity and companion lease record are absent (#61081).
+- Break the Board attention `Settled`/`Pending` mutual pin by coordinating partition receipt and consumed-candidate pruning under `entry.mutation_mutex`, protecting `Consumed` rows behind lingering `Settled` receipts and releasing matching `Settled` receipts for re-recorded `Pending` candidates on fully decoded ledgers while keeping `Judged`, `Judgment_failed`, `Blocked`, and unreadable/rejected ledgers fail-closed (#61082).
+- Accept case-insensitive `localhost` mapped to `127.0.0.1` in `Sandbox_prerequisites.searxng_address_of_url` so `web_search.searxng_url = "http://localhost:8888"` passes preflight and port-collision checks (#61082).
+- Remove the duplicate second `Unix.fsync` pair from startup original-request body reads in `Lane_addon_store`, and remove empty scope directories non-recursively (`Unix.rmdir`) in `remove_settled_body` and `tool_request_body_inventory_all` while preserving staged `.atomic_*` directories (#61083).
+- Pre-create `tool-metrics.sqlite3` and `.memory_fts.db` with `O_CREAT | O_EXCL` mode `0o600`, enable `PRAGMA auto_vacuum = INCREMENTAL` on new databases, run bounded `incremental_vacuum` and `wal_checkpoint(PASSIVE)` (plus `PRAGMA optimize` for tool metrics) after pruning/full FTS rebuilds, and schedule 24-hour maintenance pruning in `Tool_metrics_persist` (#61083).
+- Metric readers report an unusable database path and keep a missing database distinct from a read error (#61086).
+- Tool history reads and writes follow the database selected by the workspace even after a directory link changes (#61087).
+- Tool series cache entries are validated on their owning SQLite reader without opening database or WAL files outside SQLite (#61088).
+- World Memory reloads on independent commits and reports incomplete history and missing schemas consistently (#61089).
+- REST, GraphQL and mounted tool series use the same stored observations and exact window boundaries (#61090).
+- Keeper recall and MCP resources report an unreadable World store and both workspace memory readers respect the declared search bound (#61091).
+- Invalid facts and promotion batches leave the file-backed Curator in place and malformed events fail before opening World Memory (#61093).
+- Separate local FFmpeg mastering and disk-write failures from remote ElevenLabs cooldown tracking in both `DialogueModel.TURBO` and `DialogueModel.FLASH` synthesis paths (`EXT-P1-7`), preserving original `TimeoutExpired`/`SubprocessError` exceptions under `strict=True` (#61095).
+- Add safe release retention GC (`--keep-releases`, default `3`) and stale `.radio.previous` cleanup to `scripts/install-radio.py` after successful promotion, preserving active declarations, symlink targets, and owner boundaries (`EXT-P1-2`) (#61095).
+- Add batched online compaction (`Run_registry_core.live_compaction_result` / `Exact_lane_run_registry.compact_retained_log`) so live `completed_retention` evictions compact `exact-lane-runs-v7.jsonl` atomically at mode `0o600` without losing running registrations or verified retired pairs, while refusing volatile or damaged logs (`CORE-P1-08`) (#61096).
+- Reject Board post and comment self-votes with `Validation_error` in `Board_voting.vote` and `Board_voting.vote_comment` after `Board_target_admission.capture` and again inside the publish closure, while preserving replay-time karma filtering for historical rows (`CORE-P2-17`) (#61096).
+- Use `Fs_compat.update_existing_private_file_durable_locked_result` in `Lane_addon_document_owner.revoke` and `complete` so revoking an unowned declaration returns `Ok ()` without creating `declaration-owners/` or 0-byte `<id>.jsonl` files (`EXT-P2-4`) (#61097).
+- Skip hidden dot-prefixed entries and discover `lane.host.toml` when `lane.toml` is absent in `Lane_addon_catalog`, preserving sorted folder-name ordering and avoiding masking broken `lane.toml` manifests (`EXT-P2-2`) (#61097).
+- Register `Managed_asset_sync.Themes` and `Config_dir_resolver.themes_dir` so server startup seeds the 14 built-in `config/themes/*.toml` assets and replaces obsolete pre-manifest base16 theme files while preserving post-sync operator edits (`CORE-P1-11`) (#61097).
+- Keep daily, selected and per-tool reports separate and order live and queried values by observation time (#61099).
+- Require the same totals, latency and failure counts in tool usage queries and live updates (#61100).
+- Refresh the visible tool report after a notice and copy its selected period with y (#61101).
+- Exclude idle intervals from latency statistics while keeping zero call counts and measured zero latency (#61102).
+- Separate local FFmpeg mastering and atomic MP3 write from the runtime TTS cooldown handler in `addons/radio/voice.py` so local mastering timeouts no longer trigger a 60s runtime TTS provider cooldown (#61114).
+- Declare dashboard readings for browser connection state and DOS and MSX machine load state in their shipped Add-on manifests (#61116).
+- Reset pending PCM samples in `Dos_lane` when `install_sound_keep` receives a non-positive limit (`keep <= 0`) so disabled sound observation retention does not buffer audio unboundedly (#61120).
+- Validate `(st_dev, st_ino)` in `Telemetry_unified.trajectory_file_summary` before cache hit or incremental resume (incrementing `metric_telemetry_cache_rescans` on mismatch), bump `trajectory-summary-cache.json` to `{"version": 2, "rows": [...]}`, prune deleted paths on load/save, and persist atomically with `0o600` permissions (#61121).
+- Prune deleted paths on load/save in `Dated_jsonl` count caches, preserve valid unvisited sibling rows during `save_count_cache` (ignoring corrupt disk cache JSONL on save while in-memory rows win on matching path), and persist atomically with `0o600` permissions (#61121).
+- Reject `NaN`, `Infinity`, and `-Infinity` in `addons/protocol.py` (`decode_json`) and reject non-finite or overflowing numeric values in `addons/music-studio/server.py` (`checked`) (#61122).
+- Isolate `OSError` per stream and enforce bounded `wait(timeout=3.0)` with `kill()` fallback in `Worker.close()` (`addons/music-studio/server.py`) (#61122).
+- Pre-create Music Studio SQLite stores with `0o600` and `O_NOFOLLOW | O_NONBLOCK`, enable `WAL`, `synchronous=NORMAL`, `foreign_keys=ON`, and `busy_timeout=5000` (with cold-start `SQLITE_BUSY`/`SQLITE_LOCKED` retry), add `timeout=5.0`/`busy_timeout=5000` on `?mode=ro` readers, and guard `arrangement_requests.py` `stat`/`connect` against `FileNotFoundError` TOCTOU (#61122).
+- Replaying a tool metric no longer attaches a caller or failure class to an earlier event, and malformed writes are rejected atomically (#61125).
+- Tool, Keeper turn and request latencies use a monotonic timer and keep epoch timestamps for scheduling and event times (#61126).
+- Tool validation reports the measured duration and records when an input was rejected before execution, including DOS and MSX workers (#61127).
+- Keeper events, observers and counters now use the same result, including the internal name and failure class of a rejected invocation (#61128).
+- Prune `.log`, `.log.<n>`, `.jsonl`, and `.jsonl.<n>` files recursively under `logs/` (bounded to depth 4 via fd-relative traversal, removing owner-owned empty child directories while preserving `logs/` itself), and add atomic duplicate-refusing registration helpers (`Run_registry_core.Make.register_if_absent` / `register_if_absent_with_delta` and `Verification_run_registry.register_running_if_absent`) without altering existing retry or historical replay behavior (#61131).
+- Enable `PRAGMA auto_vacuum=INCREMENTAL` on newly created Keeper compaction SQLite databases, add non-destructive `Keeper_compaction.maintain` (setting `PRAGMA synchronous=NORMAL` and running `PRAGMA optimize`, bounded `PRAGMA incremental_vacuum` when `auto_vacuum = INCREMENTAL`, and `PRAGMA wal_checkpoint(PASSIVE)` off-domain without creating absent databases or deleting historical epochs, anchors, or archived atoms), and wire a best-effort per-keeper pass into the 24h maintenance loop in `Server_bootstrap_maintenance` (#61132).
+- Enable `PRAGMA auto_vacuum=INCREMENTAL` on newly created external-activity and webhook-ingress SQLite databases, add `External_activity.prune` and `Lane_webhook_ingress_store.prune_settled` (preserving pending `accepted = 0` webhook observations and recently redelivered rows, deleting in foreign-key child-before-parent order, and running bounded `PRAGMA incremental_vacuum(64)` when `auto_vacuum = INCREMENTAL`), and schedule both in the 24h maintenance pass (#61133).
+- Radio 웹 수신기에서 탭 가림(`document.visibilityState === "hidden"`)이나 스크롤(`frameVisible === false`)만으로 YouTube 재생을 자작곡(`station_fallback`)으로 전환하지 않고 `offscreen` 상태로 대기한 뒤 화면 복귀 시 즉시 원곡으로 복귀하도록 수정했습니다. 또한 `Automatic` 모드에서 연결된 Apple Music·Spotify(Soloist)를 YouTube보다 우선 재생하고, 페이지 진입 시 기존 MusicKit 인증을 즉시 복원해 `#apple-connect-btn` 상태를 동기화하며, 재생 중 Apple Music 연결 핸드오프와 브라우저 스토어프론트 카탈로그 폴백(`filter[isrc]` 및 5초 이내 스튜디오 메타데이터)을 추가했습니다 (#61150).
+- Retain only the newest 32 regular `snap-*.toml` config patch backup snapshots after a successful commit (skipping symlinks, directories, special files, and unrelated entries) and reject negative `sync_interval` values in `repositories.toml` while preserving `0` (#61154).
+- Enable `PRAGMA auto_vacuum=INCREMENTAL` for fresh World Memory and Keeper fork SQLite databases, create and backfill `idx_world_edges_to_fact`, `idx_world_edges_created_seq`, and `idx_world_facts_updated_seq` on World Memory, add non-destructive `Keeper_fork_store.maintain`, and invoke it best-effort from `Keeper_fork_runner` on each maintenance pulse (#61155).
+- Add exponential retry backoff (15s to 300s, reset on success), sanitized single-line error details, and explicit `asyncio.CancelledError` propagation to the Radio `weather_loop` (#61156).
+- Isolate official-client MCP HTTP bridge sessions by `Mcp-Session-Id` so concurrent per-call handshakes (such as parallel `masc_lane_evidence` webhook reads on Mistral Vibe ACP) no longer clobber a shared session phase with HTTP 400 (`mcp_http_error`), and retire named sessions on `DELETE` with `204 No Content` (answering `404 Not Found` afterwards) while keeping the headerless fallback session (#61158).
+- Keep missing, unreadable and omitted sandbox tool observations distinct from measured idle traffic and mark caller attribution gaps (#61159).
+- Keep newer tool observations through late reads, discard rejected metric frames and clear live indicators when a stream stops (#61162).
+- Bind main `/mcp` HTTP sessions to their authenticated owner across `Server_mcp_transport_http_session`, `Session.McpSessionStore`, and persisted snapshots; reject cross-principal `POST`/`DELETE` requests with HTTP `403` (`-32007`) without echoing `Mcp-Session-Id` or `Set-Cookie`, enforce `Auth.check_permission ~permission:CanAdmin` on cross-principal `DELETE` (respecting permission-set narrowing), refresh `McpSessionStore.last_activity` on known-session SSE reconnects, delete `session_id` and `presence_session_id session_id` backing rows on forget using the shared prefix helper, normalize whitespace-only persisted owners to `None`, move `GET /mcp` profile recording after registration succeeds, register/emit `Mcp-Session-Id` on stateful startup `Server_person_mcp` `initialize` handoffs (with `400`/`403`/`409`/`404` checks on any supplied `Mcp-Session-Id` during startup; per-request stateless revisions issue no session id), and document the one-way `lifecycle_mutex` -> `McpSessionStore` lock order (#61175).
+- Resolve quota-redispatched non-bottom native stack PR numbers passed via `--pr` in `scripts/review/approval-merge-sweep.py` using the mapped `main`-targeted stack root for readiness filtering while starting `scripts/review/approval-auto-merge.py` with the original requested `DISPATCH_PR` and `DISPATCH_STACK` so worker admission rejects post-mapping stack membership drift; record `target_resolution` (`selected`, `not_ready`, or `unmapped` with `reason`) in the sweep report (#61176).
+- Answer pinned official-client MCP tool calls arriving while `Keeper_acp_runtime`'s `turn_slot` is unbound (such as parallel per-call requests during the Gate-pause cancel window) with `{"execution":"not_started","reason":"turn_closed"}` (`isError: true`) instead of JSON-RPC `-32602`, reserve them as `Serial` while unbound to prevent turn-boundary mode races, and defer `Runtime_official_client_mcp_http.begin_turn` until right before `turn_slot` is bound (#61177).
+- The radio mini player stays above other windows in Safari and Chromium through system picture-in-picture, without stopping playback in the opening tab, and more aired tracks link to their Apple Music recording (#61179).
+- Board vote signals now identify the author and content observed at commit, and public events recheck visibility after hooks run (#61187).
+- Board vote reads now observe the thread and direction together and run audience callbacks outside the store locks (#61188).
+- Observe Candle payout passes and held Goal appraisals directly so a slow retained Add-on reply can finish the original test obligation (#61190).
+- Preserve the issued request and its transport evidence when narrowing fails after a provider refusal (#61200).
+- Deliver a held first delta even when the preceding stream header listener fails so visible progress prevents an unsafe retry (#61201).
+- Recheck serving evidence at serialization and token admission so expired model bindings cannot issue a completion (#61202).
+- Keep a failed diagnostic sink from interrupting model output and expose its sampled failure count through GraphQL (#61203).
+- Publish runtime metric samples together, retire departed subscriber rows and preserve process counters and complete histogram families (#61205).
+- Report invalid context at its original history position after spent groups leave the request and keep the evidence of each retained row (#61212).
+- Report an unsupported reasoning block at its original position even when earlier blocks are omitted, and keep the native phase of each surviving occurrence (#61215).
+- Count only recorded answers towards each channel's radio clock comparison span and reject ambiguous input (#61217).
+- Record deadline crossings that change the explanation of a station choice without writing every countdown tick (#61218).
+- Reject contradictory segment starts, cuts and between-tick changes in the radio clock report (#61219).
+- Remember missing clock records during a log outage and write the gap before accepting more evidence (#61220).
+- Observe the complete radio queue in one read snapshot even when the first playable item falls beyond the first page (#61221).
+- Observe the panel answer deadline after the station retires previous programme items (#61223).
+- Measure radio decision time from submission and discard interrupted exchanges before another channel can reuse their pipe (#61229).
+- Give the radio clock a single greeting and retirement task so simultaneous starts and shutdowns cannot publish an obsolete decider (#61230).
+- Record an interrupted radio tick as a gap and clear its observation baseline before playout can be mistaken for a tool action (#61231).
+- Check observed station materials, segment kinds and queue starts against the package’s shared clock catalog (#61236).
+- Exclude stale model decisions from each channel’s observation span and keep unfinished appends out of its answers (#61237).
+- Derive the station action, category and material from the same play instead of rereading it for each field (#61240).
+- `scripts/radio-ctl.py status` reads Lane Add-on listings larger than 2 MiB; the response limit is 32 MiB (#61246).
+- Prevent status pill clipping on `#/observability/quotas/limits`, align account rows into a 4-column grid with stacked email and plan labels, humanize raw provider window labels (preserving raw identifiers in tooltips), replace duplicate `[가용] 가용` fallback summaries on note-only pools, deduplicate repeated row-level observation clocks, and migrate mobile rules to `data-mobile="true"` with 44px touch targets (#61251).
+- Add a `ts` column and covering index `tool_metric_callers_caller_ts(caller, ts DESC, record_id DESC)` via an idempotent v0-to-v1 migration so caller-filtered recency queries avoid `TEMP B-TREE`, and upgrade post-prune WAL checkpoint maintenance from `PASSIVE` to `TRUNCATE` (#61255).
+- Sweep retired keepers' unheld `board_attention_partitions/*.jsonl.lock` files under the same fail-closed declared-keeper guard as `board_attention_candidates/*.jsonl.lock`, and reject missing or blank `status`, `assignee`, `verification_id`, and `cancelled_by` fields in `task_status_of_yojson` (#61256).
+- Enforce `allow_nan=False` and non-finite constant rejection across `addons/trpg-table/` and `addons/signal-triggers/` JSON encode/decode paths (#61257).
+- Count tool outcomes independently from valid timings and distinguish an unmeasured latency from a measured zero (#61260).
+- Follow backend changes and access updates in the dashboard tool inspector and show how many calls have a measured duration (#61263).
+- Use declared domains to group TUI tools and keep unknown and undeclared tools visible (#61264).
+- Use the published backend observation for each TUI tool and count shared aliases once per group (#61265).
+- Keep tool series and Keeper access results with their current owner when reads overlap or the roster changes (#61267).
+- Reject an overflowing tool time series before any bucket or caller changes and let valid filtered reads continue (#61270).
+- Report a failed pool observation when combining Keeper metrics would overflow, preserving individual Keeper measurements (#61271).
+- Skip unclosed native-tool candidates (such as `Codex_app_server`) before dispatch in `Keeper_turn_driver.run_named` and before posture resolution in `Keeper_effective_tool_surface.resolve` when the workspace refuses native reads and the Keeper profile leaves `keeper.tools.native` unset or declares `"none"`, letting the lane walk fail over to closed candidates while preserving explicit `"read"`/`"full"` and undeclared-keeper errors (#61274).
+- Prevent karaoke `mr` detection from matching `"Mr."` and period-less `"Mr"` song titles (`Please Mr. Postman`, `Me & Mr Jones`) while keeping MR karaoke tags rejected (#61275).
+- Enforce `exact_storefront=True` on YouTube-branch Apple catalog/ISRC calls and strict `isrc` matching in `player.js` so unverified US song IDs are not committed into non-US bundles (#61275).
+- Eliminate O(n^2) regex backtracking (`_DASH_QUALIFIER_RE`, `_LIVE_DASH_TAIL_RE`, `_FEAT_TAIL_RE`, `_TRAILING_PAREN_RE`, `_ARTIST_SPLIT_RE`) and remove the `(?<=\s)x(?=\s)` lookbehind in `player.js` for Safari < 16.4 compatibility (#61275).
+- Read the admitted native posture, sandbox and MCP servers from one Keeper profile per resolution, including ACP checks for program-defined turns (#61277).
+- Record local client admission failures before any turn input as rejected before dispatch (#61278).
+- Let an eligible alternative serve an unsent turn when the original client cannot disable native tools, while keeping Gate continuations on their admitted client (#61279).
+- Distinguish client-specific refusals from prohibited tool settings and retain provider waits observed during earlier checks in the execution receipt (#61280).
+- Recheck host runtime ownership before an official client uses native tools and give account isolation guidance that preserves personal logins (#61281).
+- Check the original host caller and runtime owner again before every ACP attempt, including after a context or local capacity refusal (#61282).
+- Prune unreferenced `<64-hex>.json` cursor files from `.masc/lane-addons/subscriptions/` after a committed subscription save, preserving active and hidden foreign-Keeper rows as well as non-cursor files (#61287).
+- Enforce `0o755` directory and `0o644` file permissions on carried package installs even under restrictive umasks, and fail-closed prune superseded carried package revision folders (including read-only `0o555` trees) while protecting current carried packages, `manifest_path` declarations, and non-`Detached` bindings (#61288).
+- Sweep unheld target-absent `verifications/*.json.lock` files during startup lock cleanup even when `.masc/locks/` is absent, and remove the retired `.masc/current_task` file plus stale `.masc/current_tasks/<64-hex>` pointers fail-closed against the primary `tasks/backlog.json` (#61289).
+- Log interim `Agent_core_stream_protocol_error` diagnostics (`sse_timeout`, `sse_stream_incomplete`) server-side instead of posting raw protocol lines to Slack or Discord channels (#61297).
+- Allow channel-wide Slack `<@U...>`/`<@W...>` user mentions across threads, ambient attention, and live `keeper_surface_read` observations, preserve strict `<!subteam^S...>` user-group mentions, and return author display names with mentioned user/subteam ids from Slack surface reads (#61298).
+- Merge live untouched disk rows when saving the trajectory summary cache while pruning deleted files, and validate optional `mtime`/`ctime` stamps on restored exact-size hits so same-size rewrites trigger a rescan (#61302).
+- Remove residual per-Keeper `keeper_chat_events`, `keeper_turn_events`, `keeper-exchange`, and `keeper-volume-repairs` directories and unheld private JSONL `.jsonl.lock` sidecars for `keeper_chat`, `keeper_ask`, and `external_attention` during Keeper purge without affecting dotted sibling names (#61303).
+- Reject non-finite JSON constants in Music Studio arrangement storage, `studio_diagnostics.py` CLI input, and Radio `daily_studio.enabled()`; raise `daily_studio.reader()` default timeout to 5.0 s and configure `PRAGMA busy_timeout` before `PRAGMA query_only=ON`; log Radio store listener and close callback exceptions with tracebacks instead of silencing them (#61304).
+- Preserve the actionable `keeper.tools.native` refusal on sole or final unclosed CLI candidates in host workspaces (while still skipping when a callable fallback exists, including deferred resumed walks), add owner-scoped `Keeper_effective_tool_surface` side-table isolation tests, and allow vision CLI failover past pre-dispatch `Invalid_config` refusals for Codex and Claude Code (#61310).
+- Improve dark-mode SVG text contrast in HTML artifacts using presentation-attribute-safe cascade defaults and idempotent dark-theme near-black fill rescue, treat inheritance-only CSS declarations as theme-eligible while keeping concrete author palettes color-preserving on a light iframe backdrop, and refine inline code, `<pre>`, table, `.masc-diagram`, and `.masc-code-block` styling (#61316).
+- Classify Muse ACP `-32602` `inputTooLarge` refusals as `Signal_context_overflow` in `vendor_errors.toml` so `Keeper_acp_runtime` can record `Bootstrap_floor_exceeded` and shrink carried history (#61322).
+- Raise the ACP stdout NDJSON frame ceiling from 16 MiB to 64 MiB and surface oversized frames with an explicit byte-ceiling message instead of raw `Buffer_limit_exceeded` (#61323).
+- Keepers skip an Antigravity model group with a reported quota reset still ahead and keep unsent requests eligible to resume. Other groups on the same account stay available (#61325).
+- Check timed spots against recoverable media without rebuilding the playback cache or drawing a clip while observing the clock (#61326).
+- Reserve the surviving radio queue and the actual panel handover before offering a timed spot to the clock (#61327).
+- Show a fitting traffic report when the preferred weather report runs past the deadline without changing either report desk (#61328).
+- Check notice availability without changing station rotation history or repairing a queued recording during a forecast (#61329).
+- Keep a reviewed answer pending when an unavailable recording and its paired song leave enough time for the question (#61330).
+- Distinguish questions held by available station material from questions ready to air and preserve the effect of a cancelled invitation (#61331).
+- Include campaigns that use individual minute schedules and share real local openings between playout and planning across clock changes (#61332).
+- Release expired request reservations with their cancelled songs and stop counting a withdrawn panel question as the next deadline (#61333).
+- A workspace whose `.masc/accounts` holds only empty folders, as a person's removed key leaves it, no longer refuses the Operator Keeper turns that use a CLI's native tools; a login, key file or link a person left there still refuses them, and a folder that cannot be read refuses them too (#61335).
+- `focusCurrentSearchInput()` now reuses `shortcut-search.ts`'s `focusShortcutSearchInput()` and `isDisabledOrHiddenSearchTarget()` so `/` skips disabled or hidden search inputs inside collapsed ancestors (such as the `Alt+B`-collapsed Keeper roster) and focuses `.kp-mem-search` instead (#61345).
+- Show accepted Lane Add-on results in the dashboard and notify Patchbay while other Exact requests are still running. Workers that can call a model during observation continue to read the results together (#61365).
+- `scripts/review/stack-scope.py` (`membership`) refuses native stacks whose `stack.base.ref` is neither `main` nor `release/*` when no open same-repository parent pull request outside the stack has that branch as its head, preventing merges into orphaned branches left behind after a parent PR squash-merges (#61366, #60574).
+- `approval-auto-merge.py` stops without merging and disarms stale auto-merge reservations on such orphaned stacks while keeping the existing hold for stacks targeting still-open parent PRs (#61366).
+- Documented the `stack.base.ref` preflight check in `docs/guides/NATIVE-GITHUB-STACKS.md` and added regression tests in `scripts/review/test_approval_auto_merge.py` and `scripts/review/test_approval_merge_sweep.py` (#61366).
+- Keep positive balances and the last unit of an integer allowance available in provider reports and restored history (#61370).
+- Show and enforce the same model reset across Keeper, Exact and account views while leaving sibling groups available (#61373).
+- Retain the retry and recovery decision of a sent turn when a later candidate waits before dispatch (#61374).
+- Wake a waiting Keeper or direct operation when an eligible path in the original walk recovers and credit the runtime that released it (#61375).
+- Refresh standing, alerts and the next expiry when a live or restored report changes one model group (#61376).
+- Wake the affected Exact CLI lanes when their model recovers or their binding changes, including saves that keep the prior HTTP catalog (#61377).
+- Classify non-retryable `InvalidRequest` (HTTP 400/422, excluding retryable `Json_parse_error` and `Refusal_body_not_received`), `PaymentRequired` (HTTP 402), and `NotFound` (HTTP 404) under `Provider_runtime_failure Request_rejected` so unrecovered turns produce `(Disp_operator_action_required, Reason_provider_runtime_error)` and appear as `blocked` on Pulse instead of silently retrying; `Llm_provider.Error.HardQuota` stays `Persistent` because it carries a provider-stated reset wait (#61381, #59904).
+- Unify `Keeper_status_bridge.attention_of_surface` (`attention_fields_json`, `operator_control_snapshot`, `operator_digest`) with `Keeper_status_bridge_blocker.attention_of_blocker` (`attention.state`) via shared `effective_fault_surface` and `attention_of_surface_reading` helpers so `needs_attention` and `attention.state` share one source of truth on active Keepers (#61381, #59904).
+- Extend `scripts/ci/pr_targeted_suites.py` with a single-pass, directory/wrapper-aware reverse-caller BFS fallback for uncovered changed OCaml modules so indirect callers (such as `lib/board/board_voting.ml` via `Masc_board_handlers.Board_dispatch` / `Board_votes`) are selected automatically without cross-library false positives, broken-symlink crashes, or expansion of directly covered modules (#61382, #60958).
+- Narrow `RADIO_TEST_FIXTURES` in `scripts/ci/pr_source_changes.py` to the three explicit fixture files, rename `ROCQ_CHECK_DEFINITIONS` to `CHECK_DEFINITIONS`, and include `addons/tests/test_radio_addon.py` and `addons/tests/stdio_fixture.py` in `RADIO_READ` to match `addons/tests/test_radio_web.py`'s transitive imports (#61383, #60671).
+- Fail `scripts/ci/run_tests_without_skips.py` when `result.testsRun == 0` while keeping skip/missing diagnostics, and add zero-test coverage to `scripts/ci/tests/test_run_tests_without_skips.py` (#61383, #60671).
+- Tighten `keeper_skill` body assertions and add bundle-level tests for `Not_model_invocable`, `Invalid_definition`, and `Missing_configured_skill` rows in `test/test_keeper_tool_bundle_classifiable.ml`; narrow `keeper_skill_update`'s description to reflect best-effort audits on all matching calls with previous-body backup and update receipts only on changes (#61383, #60671).
+- Choose an official setup client from the declared ACP driver and share launch defaults with the runtime (#61389).
+- Keep built-in client launchers available when existing accounts and external catalog entries use their names (#61390).
+- Keep a selected Antigravity file when adding a model and offer sign-in only for locations the client updates (#61391).
+- Use the resolved official executable and its sign-in arguments in setup and share executable lookups across accounts in each list (#61393).
+- Refuse a login from an operator account row when the configured credential location changed and refresh the account list (#61394).
+- Surface `verifier_lane_blocked` runtime alerts when all `verifier_exact` completion-review slots are rejected, standing-blocked, or observed exhausted, classify auth/config failures as `Producer_must_act` and `local_resource_exhaustion` as `Reviews_again`, log slot-local and lane retryability separately, wake `Completion_authority_agent` on runtime config commits, operator CLI logins, and recovered review commits, and defer `Waiting Official_session` binding until pre-turn checks succeed (#61396).
+- Distinguish a child returning 124 or 127 from an expired process deadline or a runner failure (#61398).
+- Include pipeline setup and Unix fallback in a command’s deadline and reap launched stages concurrently (#61400).
+- Retain captured stdout and stderr when the deadline interrupts a redirected command or its streaming callback (#61402).
+- Check the command deadline before opening files, requesting further pipes or switching process backends (#61403).
+- Keep whether a failed Slack send left as a typed fact: a connect failure, a held-back connect and HTTP 429 are now proven not sent, so the owner chat path and the fork channel report them as not applied instead of maybe posted, and Slack codes that refuse the request itself are told apart from the rest (#61416).
+- Resolve runtime context caps consistently for setup, configured models and Keeper requests (#61419).
+- Report the binding limiting a Keeper prompt and honor the actual resumed walk across configuration changes (#61421).
+- Preserve ordinary program exits 124 and 127 and stop pipelines on observed deadlines (#61434).
+- Feed caller input to the first stage and deliver substitution diagnostics once before parent output (#61435).
+- Forward binary input through injected pipeline runners and Docker process pipes (#61436).
+- Keep a Docker runner deadline separate from an endpoint timeout or an ordinary exit (#61437).
+- Write verified sandbox output bytes to file redirects and publish only the streams left for the caller (#61438).
+- An OpenAI provider configured with a bare `https://api.openai.com` endpoint sends image requests to `/v1/images/generations` instead of a 404 path (#61447).
+- The Keeper create dialog no longer opens unstyled when the Keepers page has
+  not been visited in the session: it loads its own stylesheet (#61459).
+
+### Performance
+
+- Tool planning collects ordered conflicts and the wave index in one scan
+  of earlier calls per node, without copying the entire prefix (#60970).
+
+### Documentation
+
+- The Rocq guide now links the authoritative suite registry, distinguishes live consumers from model comparisons and documents current TRPG and radio checks (#60976).
+- Document SVG text legibility rules and formal proof, binary relation, FSM, and paired table/code conventions in `html-artifact-design`, `diagram-in-chat`, and `keeper_artifact_publish` / `masc_wiki_create` / `masc_wiki_update` tool descriptions (#61318).
+- The README opens with autonomous workflows: a Patchbay diagram of events patched to Keepers and groups, and two screenshots of the Patchbay practice mode (#61346).
+- New RFC: setup ends on the Patchbay without creating a default Keeper. It verifies the workspace default model, prepares the sandbox image and leaves the server running; the first Keeper is created from the dashboard (#61348).
+- New RFC: every remaining masc entity becomes a Relay `Node` (28 types), in layers that first make each entity read the same on every path, then give each Node type its root's permission check. It replaces the 12-09 Keeper-as-Node RFC (#61360).
+- New RFC: connect masc GraphQL to a GraphQL Hive Cloud target. The server publishes its own schema, reports field usage from an in-memory buffer, and serves Relay persisted documents from the bundle first and the Hive CDN second; PRs that change `schema.graphql` run a non-required `hive schema:check` (#61379).
+- RFC image-endpoints-come-from-the-catalog is Accepted: the OpenAI image sibling follows the catalog default `gpt-image-2.6-sunburst`, Gemini and Glm image siblings also come from the catalog, and an OpenAI endpoint without a path gets `/v1/images/generations` (#61433).
+- RFC a-persons-patch-reaches-their-own-keepers reads a patch owner's standing in a layer below the one that writes owners, so a person's new patch never stops reaching their Keeper between merges; the GraphQL `authority` field is an interface with `editable` (#61449).
+- RFC a-keeper-keeps-knowledge-until-its-source-ends (Draft): Keeper long-term memory keeps only reusable knowledge, an item bound to a Task or Goal leaves turns when that source ends and returns if a Goal reopens, and the writer question carries new units, the core and related items instead of the whole memory. An answer commits whole or not at all, so a refused answer keeps its units, a question that holds one person's private conversation writes only items scoped to that person and leaves every turn heard by others unchanged, and only a retraction ignores whether an item's source is still open. The new Rocq suite `keeper_knowledge` proves the writer's six checks and what a turn receives (#61458).
+- The Keeper branch RFC's L2 grants occupancy only to reply posts (`Scoped` by conversation) and memory writes (`Ordered`); `Execute`, the browser and attached service tools stay `Whole` (#60899).
+
+### Internal
+
+- `Slack_rest_client.upload_files` takes the message that shares the files as
+  `?message:upload_message`, either a comment or at least one block, since
+  Slack drops blocks sent beside a comment (#60880).
+- The TRPG Add-on's Rocq campaign model takes a scene's picture while a campaign plays and after it ended, and a picture leaves every state as it was; the comparison test feeds it (#60889).
+- Keeper 설정 목록의 실수 범위는 한 끝에 경계 하나(`Inclusive` 나 `Exclusive`)만 둬요. 아래 끝을 빼는 줄은 `float_above` 로 선언해요. 받는 값과 라벨은 그대로이고, `keeper_setting_schema` 의 실수 범위에 늘 `null` 인 `max_exclusive` 키가 더해졌어요 (#60914)
+- `masc.signal_triggers` now reads and writes what the signal-triggers
+  bridge's stream listeners speak, in OCaml, with no caller yet:
+  WebSocket frames and a connection's messages, MQTT 3.1.1 packets with
+  the subscriber's CONNACK, SUBACK and PUBLISH checks and its topic
+  filters (`Signal_mqtt_topic`), Server-Sent
+  Events with their line framing, and the audio tone detector (Goertzel
+  power, DTMF and level peaks). Bytes come in through one pull reader
+  that answers a value, the bytes it still needs, a typed refusal, or
+  that the caller's offset is outside the bytes. Sockets, timers and
+  audio capture stay with the caller. Golden vectors from the Python
+  bridge test it (#60924).
+- Where the OCaml differs from the Python on purpose:
+  - JSON and SSE `retry`: a payload that holds a number past a float or
+    a lone surrogate is text. An SSE `retry` value of more than 4,300
+    digits sets the delay, where Python's `int()` refused it and the
+    chunk's events were lost.
+  - SSE `id`: the field becomes the last event id when its event is
+    dispatched, as the WHATWG event stream rules say. Python set it on
+    the `id` line, so an id whose event never ended was already the last
+    one. An empty `id` is no id: the event's id is null where Python
+    kept `""`. Once its event is dispatched, the last event id is none,
+    and neither sends a `Last-Event-ID`. A new connection's decoder
+    drops the event the last one cut, its id included.
+  - WebSocket: a text message that is not UTF-8 is a violation (RFC 6455
+    8.1), where Python put U+FFFD in place of the bad bytes. A close
+    frame with a one-byte body, a close code outside 1000 to 1003, 1007
+    to 1014 and 3000 to 4999, or a close reason that is not UTF-8 is a
+    violation too, where Python answered the close with an empty close.
+    On each violation, and on a frame the decoder refuses, the listener
+    sends a close frame with a status before it ends the connection (RFC
+    6455 7.1.7): 1007 for text or a close reason that is not UTF-8, 1009
+    for a frame or message past the limit, 1002 otherwise. Python sent
+    `8800` for a bad close frame and nothing for the others. A lone
+    continuation frame, a control frame past 125 bytes, a text frame
+    that is not UTF-8 and a close body a peer must fail on are refused
+    when written.
+  - MQTT: a client id or user name that holds U+0000 is refused when
+    written. A subscription filter that is not UTF-8 or is past 65,535
+    bytes is refused as a filter. The subscriber ends the connection on
+    a CONNACK with flags in its first byte or in the reserved
+    acknowledge bits, a CONNACK with Session Present after its
+    clean-session CONNECT, a SUBACK that grants more than the QoS 0 it
+    asked for, a PUBLISH above QoS 0 (before its packet id is read), a
+    QoS 0 PUBLISH with DUP set, a packet of a reserved type or of a type
+    only a client sends, and a packet whose fixed header is not its
+    type's: flags 0010 for PUBREL and 0000 for the rest, PUBLISH aside,
+    and a body of 2 bytes for CONNACK, PUBACK, PUBREC, PUBREL, PUBCOMP
+    and UNSUBACK and of none for PINGRESP. Python acknowledged a QoS 1
+    PUBLISH, took a QoS 2 one, and went on after the others. A PUBLISH
+    is written at QoS 0 only, the QoS `send_mqtt` used.
+  - Tone detector: one with nothing to detect, one whose 0.1-second
+    frame is under 4 bytes, one whose target is not between 0 and half
+    the sample rate, and one whose peak is above 0 dBFS are refused when
+    made; Python's watcher refused to start on the short frame, and
+    built the others, which never fired on that part. One with DTMF at
+    3,266 Hz or less is refused too: the samples cannot hold 1633 Hz, so
+    keys A to D are lost or read as another key of their row. Python
+    built it, and above 2,954 Hz its other twelve keys worked. (#60924)
+- A service declaration under `config/identity/` can declare REST reads in an optional `[rest]` table: the base URL of its API, the entry of the Keeper's secrets that holds the key, the header, and the reads with their parameters. The table is read and checked when the declaration loads, and a broken one fails the declaration with the field named. No shipped declaration has one yet, and nothing sends a request with it until the tool of #60900 lands (#60932).
+- The two HTTP clients of this repository, the connection pool and the Linux app's network library, write down that they follow no redirect. Nothing changes now: the value is the HTTP library's default too. A caller that sends a credential in a request header, as the REST read of #60900 will, is not sent to another address by the client if that default changes (#60940).
+- The required `changes` check runs the radio web tests in a venv holding the
+  production radio packages (aiohttp, cryptography), pinned by hash in
+  `addons/tests/radio_ci_requirements.txt`, so the HTTP tests of the station and
+  the public receiver run there. The step fails when a test skips, except one
+  test, named in the workflow, that needs ffmpeg (#60959).
+- Run changed OCaml suites and suites that directly reference changed modules as an optional PR check, with a warning for OCaml paths outside its selection scope. (#60961)
+- The single-reply proof now requires the fork store to accept the send result. A separate proof shows why a confirmed journal entry with a mismatched token is refused (#60973).
+- Patchbay group address proofs now account for a Keeper update that retains, sets or clears a group (#60975).
+- Keeper creation, repair and reconfiguration share a typed patch. OCaml callers now use Keeper_manifest_patch and its Keep, Store and Clear cases. The Keeper tool wire format is unchanged (#60978).
+- Keeper walks use the extracted stable order with one classification per candidate occurrence (#60989).
+- Quota, rate and failed-attempt inputs use the same typed projections in Keeper, Exact and Quotas. Existing JSON failure names are preserved (#60990).
+- Unchanged candidate observations use an atomic read. Only expiry publishes a pruned value. OCaml callers of display_evidence now capture observe_at once and pass the result to release_evidence (#60992).
+- A Slack reaction turn no longer quotes the reacted message inside the reacting person's input. It says only which emoji went on which message; the Keeper reads the thread when it needs the text, and that read records each writer (#61007).
+- A dashboard chat turn adds the writers of the recent conversation it shows to its session record before it runs, and shows the same lines it recorded: each user line's writer, and `{Unknown}` for a Fusion conclusion the host wrote into the Keeper's lane. The Keeper's own lines and tool names add none (#61008).
+- Gates, owned jobs, sandboxes and document inspections now use one formatter for stored process exit labels (#61016).
+- Command and Read errors use the same Docker status formatting while binary reads report only byte length and digest (#61018).
+- The guest survival fixture runs provider commands in a smaller executable while preserving independent Keeper process steps (#61031).
+- Synchronous process capture listens for child exits on macOS and Linux while retaining polling when the system cannot provide notifications (#61038).
+- Exact stdout reads keep one block in memory and spill only to an unlinked file, respecting the process file-size limit (#61045).
+- MicroVM inventory and work-volume reads share the exact stdout capture used by sandbox reads (#61047).
+- Use the verified sandbox network setting to identify which command output belongs to the workspace (#61052).
+- Connect the proved sandbox network decision to the writer record that survives compaction in the same session (#61053).
+- Separate the typed sandbox inventory from GraphQL and keep report objects intact until selection (#61057).
+- Use one ATD model and decoder for TUI fleet and Keeper sandbox reads while keeping their queries and variables separate (#61059).
+- Share edge, PageInfo and count field definitions across recursive Task connections, Task history and merged activity (#61066).
+- Sandbox snapshots use the tool series caller summaries and combine disjoint SSH observations without estimating pooled percentiles (#61085).
+- Read embedded tool definitions once for schema loading, help, titles, shell commands and path parameters (#61106).
+- Tool_unified now exposes a single retained report with backend lookup, replacing the OCaml tool_info functions that mixed separate counters (#61124).
+- Exercise the dashboard chart through its generated Relay operation and authenticated observer stream at desktop and phone widths (#61163).
+- Resolve tool summaries on time buckets, rankings, totals and sandbox callers from the same GraphQL field definitions (#61165).
+- 가격 시험이 `price-input = nan` 도 거절되는지 확인해요. otoml 은 TOML `nan` 을 NaN 으로 읽어서 #60913 의 유한 검사가 이미 거절해요. #60913·#61040 에 「0.0 으로 읽혀 무료가 된다」고 적은 것은 잘못이었어요 (#61170)
+- Exercise workspace refusals and check the authenticated author and peer votes independently through Board HTTP writes (#61183).
+- Post and comment votes now use the same admission, write-ahead and score transition logic (#61186).
+- Check Candle Goal confirmation, contention and recovery after the worker consumes its wake, including an independent startup pass (#61191).
+- Share the Agent and pipeline request strategy and test the actual response and stream events against their originating transport (#61204).
+- Validate inline Chat replay in content order and remap original block occurrences without repeated scans (#61208).
+- Read fragmented inline tags and replay carrier positions with one advancing cursor while preserving interleaved tools (#61209).
+- Check Responses group boundaries without allocating discarded partitions and preserve the exact refusal reason (#61210).
+- Keep the validated scalar carrier with its history row through continuity and projection checks (#61211).
+- Use one caller boundary for Keeper recall, retained results, checkpoint restoration and provider replay (#61213).
+- Project intact history from checked replay carriers while preserving canonical metadata order and unrelated entries (#61214).
+- Derive the replay position relative to a caller through the extracted decision shared by admission and projection (#61225).
+- Prove when an accepted prompt binding is still the open exchange boundary and which replay obligations follow from it (#61227).
+- Use another author's post for the MCP tool matrix vote test. (#61233)
+- Require a recorded model answer to reproduce before deriving any agreement or explanation (#61234).
+- Extract the station clock’s ordered difference rules from Rocq and derive deadline overruns from candidate lengths (#61235).
+- Use the native station log reader and the extracted clock for all offline comparison verdicts (#61239).
+- Use the exact submitted request in station logs and replay Python-produced records in the native protocol suite (#61241).
+- Split a direct turn's context into one section per piece (task, host observations, recent conversation, host notes, turn instructions) so the next layer can name each piece's writer; unchanged pieces are no longer resent on resume (#61243).
+- Record in the session record, before each request, who wrote the context sections and blocks it carries; rows without a writer record are `{Unknown}`, and a request or autonomous turn whose writers cannot be recorded does not run (#61244).
+- Use a single disposition and exact percentile rank calculation for retained and live tool observations (#61259).
+- Use one grouped tool catalog for TUI rows, selection and scroll anchors (#61266).
+- Share unchanged inventory between dashboard publications and join each one to its current backend observations (#61268).
+- Resolve an official client's native tool policy through the same owner for execution and the Keeper tool surface (#61276).
+- Record the writers of the charter articles a request carries in its system prompt, counting the articles themselves instead of the rendered norms block; a world with no articles records none, and bytes whose articles are not known record `{Unknown}` (#61300).
+- Prove percentile positions for observed calls and the routing of both positions through a partition (#61356).
+- Keep tool duration totals in float fields and specialize group lookups while retaining checked additions and deterministic ordering (#61358).
+- Reduce provider reports by limit and model group once using shared rules for account and refusal decisions (#61371).
+- Decide whether a patch's row reaches a Keeper with one proved admission law; routing is unchanged (#61413).
+- Prove that the Lane host defers a queued action through intermediate publications and offers it before a repeat walk (#61414).
+- Exercise an installed Lane queue across two parallel reviews, a repeated request and a pending walk (#61417).
+- Publish an ordered lookup index alongside the loaded runtime declarations and lane assignments (#61420).
+- Group declared bindings and provider usage by account without repeated full-list scans (#61422).
+- Connect both Slack guest admission decisions to the principal, writer and grant checks on resume (#61442).
+- Verify when a resumed guest turn asks before an outward action and which recorded writers cannot approve (#61443).
+- Exercise the standing of linked and unlinked channel guests against a saved Keeper session (#61444).
+- The Keeper queue row's patchbay bool is named `pe_receiver_admitted` in OCaml, since a person's own patch at their own Keeper sets it as well as an operator patch; the stored key stays `operator_authority`, and a scenario test follows a person's patch to their Keeper's queue and turn (#61476).
+
 ## [0.87.0] - 2026-12-19
 
 ### Upgrade notes

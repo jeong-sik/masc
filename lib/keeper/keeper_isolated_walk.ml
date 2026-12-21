@@ -258,14 +258,12 @@ type acquisition_error =
   | Not_created of string * string
   | Unresolved of removal_error
 
-let acquire ~after_create workspace =
+let acquire workspace =
   Eio.Fiber.check ();
   Eio.Cancel.protect (fun () ->
     match make_walk_base workspace with
     | Error (path, detail) -> Error (Not_created (path, detail))
-    | Ok () ->
-      after_create ();
-      resolve_walk_base workspace |> Result.map_error (fun e -> Unresolved e))
+    | Ok () -> resolve_walk_base workspace |> Result.map_error (fun e -> Unresolved e))
 ;;
 
 let remove_walk_base resolved =
@@ -277,8 +275,8 @@ let remove_walk_base resolved =
   | exception Sys_error detail -> Error (Walk_base_left { path; detail })
 ;;
 
-(* Config folders first, so a base left behind still names them for
-   {!sweep_leftovers}. *)
+(* Config folders first, so a base left behind still names them for its
+   root's startup sweep. *)
 let remove_walk_files ~config_dir resolved =
   match remove_config_folders ~config_dir resolved with
   | Error (first, rest) -> Error (Config_folders_left (first, rest))
@@ -302,11 +300,6 @@ let evicted evict =
     Error (Eviction_failed (Close_raised (Printexc.to_string exn)))
 ;;
 
-let clean_up_with ~evict ~config_dir resolved =
-  Eio.Cancel.protect (fun () ->
-    Result.bind (evicted evict) (fun () -> remove_walk_files ~config_dir resolved))
-;;
-
 (* A completion review's temporary root has no walk base, but its official
    client makes the same private folders, named for the root, and an ACP host
    of the review stays pooled under the review's own name after the turn. The
@@ -321,15 +314,15 @@ let release_review_folders ~config_dir ~keeper_name ~canonical_base =
 ;;
 
 let clean_up ~config_dir ~keeper_name resolved =
-  clean_up_with
-    ~evict:(fun () -> Keeper_acp_runtime.evict_keeper ~keeper_name)
-    ~config_dir
-    resolved
+  Eio.Cancel.protect (fun () ->
+    Result.bind
+      (evicted (fun () -> Keeper_acp_runtime.evict_keeper ~keeper_name))
+      (fun () -> remove_walk_files ~config_dir resolved))
 ;;
 
-let with_workspace ~after_create ~config_dir kind workspace use =
+let with_workspace ~config_dir kind workspace use =
   let keeper_name = throwaway_keeper_name kind workspace in
-  match acquire ~after_create workspace with
+  match acquire workspace with
   | Error _ as error -> Eio.Fiber.check (); error
   | Ok resolved ->
     let cleanup () = clean_up ~config_dir ~keeper_name resolved in
@@ -346,12 +339,4 @@ let with_workspace ~after_create ~config_dir kind workspace use =
        | Error failure -> left (cleanup_failure_to_string failure)
        | exception error -> left (Printexc.to_string error));
       Printexc.raise_with_backtrace exn backtrace
-;;
-
-module For_testing = struct
-  let with_workspace = with_workspace
-end
-
-let with_workspace ~config_dir kind workspace use =
-  with_workspace ~after_create:ignore ~config_dir kind workspace use
 ;;

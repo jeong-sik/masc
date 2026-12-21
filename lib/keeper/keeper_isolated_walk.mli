@@ -71,19 +71,8 @@ val remove_walk_files :
 (** For startup recovery under exclusive workspace ownership, after any
     previous server and its workers have exited. *)
 
-val clean_up_with :
-  evict:(unit -> Runtime_acp_client.close_outcome) -> config_dir:string option ->
-  resolved_walk_base -> (unit, cleanup_failure) result
-
 val with_workspace :
   config_dir:string option -> kind -> walk_base -> (resolved_walk_base -> 'a) ->
   ('a * (unit, cleanup_failure) result, acquisition_error) result
 (** Protect creation and resolution together. Cancellation, including one
     during acquisition, cleans the workspace before leaving the caller. *)
-
-module For_testing : sig
-  val with_workspace :
-    after_create:(unit -> unit) -> config_dir:string option -> kind -> walk_base ->
-    (resolved_walk_base -> 'a) ->
-    ('a * (unit, cleanup_failure) result, acquisition_error) result
-end

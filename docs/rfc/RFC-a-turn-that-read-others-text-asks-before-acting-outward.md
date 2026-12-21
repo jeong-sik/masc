@@ -205,7 +205,7 @@ type standing =
   - 열쇠는 Keeper 의 trace id(`meta.runtime.trace_id`)다. Keeper 를 만들 때 한 번 정해진다(`lib/keeper/keeper_input_birth.mli`). 두 런타임의 checkpoint 가 이 값을 세션 id 로 쓰고, 세션 폴더 이름도 이 값이다.
   - 공식 클라이언트의 제공자 세션 id(`lib/keeper/keeper_official_client_session_store.mli:14-17`)는 열쇠가 아니다. 도구 목록이 바뀌거나 복구에 실패하면 새 제공자 세션이 같은 기록을 이어 받아 시작한다.
   - 개인 Keeper 의 미리보기 대화(`masc_my_keeper_turn`)는 masc 도구를 부르지 않아 기록이 없다. 그 길이 엔진으로 옮겨 가면(RFC a-persons-keeper-runs-on-the-engine) 엔진 Keeper 의 열쇠를 쓴다.
-  - 세션이 없는 입력(Slack 손님, 패치 walk, fork 스냅숏, 완료 검토, `Keeper_request_source.sessionless`)은 trace 도 폴더도 없다. 그 턴의 기록은 턴 안에서만 산다.
+  - 세션이 없는 입력(패치 walk, fork 스냅숏, 완료 검토, `Keeper_request_source.sessionless`)은 trace 도 폴더도 없다. 그 턴의 기록은 턴 안에서만 산다.
   - agent_core checkpoint 에는 세션 단위 칸이 없다(`packages/agent_core/lib/checkpoint.mli:17-24`). 메시지 메타데이터는 메시지와 함께 지워진다.
   - 공식 클라이언트는 대화 기록을 제공자 쪽에 둔다. Keeper 쪽 저장소는 두 런타임에 같은 자리를 준다.
   - 새 저장소라 옛 형식이 없다.

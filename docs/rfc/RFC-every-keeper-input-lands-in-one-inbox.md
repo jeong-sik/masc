@@ -29,7 +29,7 @@ Agent Core 런타임이면 「4 chat request(s) are queued」 한 줄을 받는�
 
 ## 0. 요약
 
-- **[사실]** 입력을 적는 곳이 다섯이다. 채팅 작업 표(SQLite), 이벤트 큐 파일(JSON + 변경 기록), 멘션 기록 줄의 읽은 위치(meta), 운영자 메모 칸, Slack 손님 입력함(jsonl)이다(§2.1).
+- **[사실]** 입력을 적는 곳이 넷이다. 채팅 작업 표(SQLite), 이벤트 큐 파일(JSON + 변경 기록), 멘션 기록 줄의 읽은 위치(meta), 운영자 메모 칸이다(§2.1).
 - **[사실]** 같은 멘션 메시지가 이벤트 큐 행과 대화 기록 행 둘로 남고, 끝남을 따로 적는다. 자율 턴이 입력 요청으로 끝나면 한쪽만 끝나서, 다음 턴은 본문 없는 알림으로 깨어난다(§3.1).
 - **[사실]** 도는 턴에 운영자 메시지 본문은 어느 런타임에도 들어가지 않는다. Agent Core 는 개수 한 줄, 나머지 셋은 아무것도 없다. 예약·멘션 알림은 모든 런타임에서 줄로 보인다(§3.2).
 - **[사실]** TUI·대시보드 메시지는 묶이고, Slack 최상위·DM·Discord·Telegram 메시지는 절대 묶이지 않는다. `/btw` 는 앞뒤 묶음을 끊는다(§3.3).
@@ -70,7 +70,7 @@ Agent Core 런타임이면 「4 chat request(s) are queued」 한 줄을 받는�
 
 ## 2. 지금 모양
 
-### 2.1 입력을 적는 곳이 다섯이다
+### 2.1 입력을 적는 곳이 넷이다
 
 | 적는 곳 | 저장 | 담는 것 | 「끝남」을 적는 때 |
 |---|---|---|---|
@@ -78,7 +78,6 @@ Agent Core 런타임이면 「4 chat request(s) are queued」 한 줄을 받는�
 | 이벤트 큐 | `event-queue-v19.json` + 변경 기록 jsonl (`keeper_event_queue_persistence.mli:1-19`) | 예약, 패치베이, 보드, 멘션 알림, 도구 결과, 완료 알림 등 (`keeper_event_queue.mli`) | 자율 턴 결과에 따라. `Completed` 만 모두, `Checkpointed` 는 일부, 나머지는 남김 (`keeper_cycle_laws.ml:447-455`) |
 | 멘션 기록 줄 | 대화 기록 행 + `meta.runtime.message_scope_ack_id` (`keeper_meta_contract.ml:87`) | 이 Keeper 를 부른 broadcast, scope 줄 | 자율 턴 성공 경로. `InputRequired` 에서도 넘김 (`keeper_unified_turn_success.ml:43-58`) |
 | 운영자 메모 | 칸 하나, 덮어씀 (`keeper_operator_note.mli:1-20`) | 운영자의 한 턴짜리 문장 | 프롬프트를 조립할 때 (`keeper_run_tools_hooks.ml:930`) |
-| Slack 손님 입력함 | `slack-guests/inbox.jsonl` (`keeper_slack_guest_inbox.mli:1-19`) | 손님이 보낸 글 | 손님 걸음이 답하거나 놓을 때 |
 
 - 보드 글, 연결 서비스 알림, Ask 답, 도구 결과, 예약은 각 도메인 저장소에 있다. 이벤트 큐 행은 그것을 가리키거나 일부를 복사한다.
 - `semantic_executions` 는 이미 두 줄의 실행을 모두 담는다. 실행 범위가 `direct_operation` 과 `autonomous_admission` 이다(`keeper_execution_scope_id.mli:4-5`).

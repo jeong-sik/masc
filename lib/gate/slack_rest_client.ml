@@ -71,10 +71,10 @@ let response_messages json =
 let refusal_of_code ?(messages = []) code =
   Slack_api { error = code; messages; outcome = refusal_outcome_of_code code }
 
-(* Slack identifiers and error codes are opaque. In particular, never
-   normalize a padded value into another identifier or a retry instruction. *)
+(* Keep the set of identifiers and codes open. Only trust visible ASCII
+   tokens as evidence, never strip or repair padding into a retry instruction. *)
 let wire_value value =
-  value <> "" && String.for_all (fun c -> c > ' ' && c <> '\127') value
+  value <> "" && String.for_all (fun c -> c >= '!' && c <= '~') value
 
 let refusal_of_answer json =
   match Gate_rest_json.bool_field "ok" json, Gate_rest_json.string_field "error" json with
@@ -540,7 +540,7 @@ let custom_emoji_of_field (emoji_name, value) =
     Ok { emoji_name; alias_of = Some (String.sub value start (String.length value - start)) }
   | `String _ -> Ok { emoji_name; alias_of = None }
   | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null ->
-    Error (Other (Printf.sprintf "ok=true but emoji %S is neither an image nor an alias" emoji_name))
+    Error (Other "ok=true but emoji entry is neither an image nor an alias")
 
 let parse_emoji_list_response ~status ~body =
   let* json = parse_web_response ~status ~body in
@@ -1413,9 +1413,7 @@ let validate_upload_spec (spec : upload_file_spec) =
   if String.equal (String.trim spec.filename) "" then
     Error (Other "Slack file upload requires a non-empty filename")
   else if String.length spec.bytes = 0 then
-    Error
-      (Other
-         (Printf.sprintf "Slack file upload %S must not be empty" spec.filename))
+    Error (Other "Slack file upload must not be empty")
   else
     match validate_upload_content_type spec.content_type with
     | Ok _ -> Ok ()

@@ -76,3 +76,27 @@ type refresh =
 | Clear_text
 
 val retire : bool -> bool -> refresh
+
+type reason =
+| Timeout
+| Conversation_full
+| Input_limit
+| Busy
+| Interrupted
+| Unavailable
+| No_answer
+| Unspecified
+
+type effect_evidence =
+| No_evidence
+| Uncertain
+| Committed
+
+type issue =
+| Explain of reason
+| Check_effect
+| Already_done
+
+val notice : reason -> effect_evidence -> issue
+
+val combine_effect : effect_evidence -> effect_evidence -> effect_evidence

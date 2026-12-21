@@ -1,5 +1,3 @@
-open Dashboard_http_keeper_types
-
 (* What one turn row says about a value the runtime may or may not report.
    [Unreported] is the row's explicit [null]: the runtime gave no value
    (subscription runtimes give no cost; some give no usage). [Unread] is a

@@ -1,0 +1,109 @@
+# A small schema for the hand-made cases in synthetic-cases.mjs. It has what
+# the masc schema lacks: unions, interfaces a fragment can narrow to, custom
+# scalars, nested and recursive input objects, list-of-list arguments,
+# directives with arguments, and a default value on an input field.
+
+schema {
+  query: Query
+  mutation: Mutation
+}
+
+scalar JSON
+scalar DateTime
+
+directive @trace(level: Int, label: String) on QUERY | MUTATION | FIELD | FRAGMENT_SPREAD | INLINE_FRAGMENT | FRAGMENT_DEFINITION
+directive @tag(name: String) on QUERY | MUTATION | FIELD | FRAGMENT_SPREAD | INLINE_FRAGMENT | FRAGMENT_DEFINITION
+
+enum Status {
+  ACTIVE
+  PAUSED
+  DONE
+}
+
+enum Order {
+  ASC
+  DESC
+}
+
+enum Color {
+  RED
+  GREEN
+}
+
+enum Mood {
+  HAPPY
+  SAD
+}
+
+interface Node {
+  id: ID!
+}
+
+interface Named {
+  name: String!
+  mood: Mood
+}
+
+type User implements Node & Named {
+  id: ID!
+  name: String!
+  mood: Mood
+  status: Status!
+  friends(first: Int, after: String, order: Order = ASC): [User!]!
+  posts(filter: PostFilter): [Post!]!
+}
+
+type Post implements Node {
+  id: ID!
+  title: String!
+  tags: [String!]!
+  author: User!
+  color: Color
+}
+
+type Bot implements Named {
+  name: String!
+  mood: Mood
+  model: String
+}
+
+union SearchResult = User | Post | Bot
+
+input Range {
+  from: Int
+  to: Int
+}
+
+input PostFilter {
+  status: Status
+  tags: [String!]
+  range: Range
+  colors: [Color!]
+  nested: PostFilter
+  meta: JSON
+}
+
+input NewPost {
+  title: String!
+  tags: [String!]!
+  filter: PostFilter
+  color: Color = RED
+}
+
+type Query {
+  node(id: ID!): Node
+  nodes(ids: [ID!]!): [Node]!
+  user(id: ID!): User
+  search(text: String!, limit: Int = 10, kinds: [String!]): [SearchResult!]!
+  posts(filter: PostFilter, order: Order, first: Int): [Post!]!
+  many(filters: [PostFilter!]): [Post!]!
+  echo(json: JSON, strictJson: JSON!, at: DateTime): JSON
+  status: Status!
+  ping: Boolean
+  matrix(rows: [[Int!]!]): [[Int]]
+}
+
+type Mutation {
+  createPost(input: NewPost!): Post!
+  setStatus(id: ID!, status: Status!): User
+}

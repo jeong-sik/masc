@@ -1,0 +1,1144 @@
+{
+"reference": {"package":"@graphql-hive/core","version":"0.24.0","graphql":"16.15.0"},
+"schema": {"data":{"__schema":{"queryType":{"name":"Query","kind":"OBJECT"},"mutationType":{"name":"Mutation","kind":"OBJECT"},"types":[{"kind":"SCALAR","name":"JSON"},{"kind":"SCALAR","name":"DateTime"},{"kind":"ENUM","name":"Status","enumValues":[{"name":"ACTIVE"},{"name":"PAUSED"},{"name":"DONE"}]},{"kind":"ENUM","name":"Order","enumValues":[{"name":"ASC"},{"name":"DESC"}]},{"kind":"ENUM","name":"Color","enumValues":[{"name":"RED"},{"name":"GREEN"}]},{"kind":"ENUM","name":"Mood","enumValues":[{"name":"HAPPY"},{"name":"SAD"}]},{"kind":"INTERFACE","name":"Node","fields":[{"name":"id","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"ID","kind":"SCALAR"}}}],"interfaces":[],"possibleTypes":[{"kind":"OBJECT","name":"User"},{"kind":"OBJECT","name":"Post"}]},{"kind":"SCALAR","name":"ID"},{"kind":"INTERFACE","name":"Named","fields":[{"name":"name","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"String","kind":"SCALAR"}}},{"name":"mood","args":[],"type":{"kind":"ENUM","name":"Mood"}}],"interfaces":[],"possibleTypes":[{"kind":"OBJECT","name":"User"},{"kind":"OBJECT","name":"Bot"}]},{"kind":"SCALAR","name":"String"},{"kind":"OBJECT","name":"User","fields":[{"name":"id","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"ID","kind":"SCALAR"}}},{"name":"name","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"String","kind":"SCALAR"}}},{"name":"mood","args":[],"type":{"kind":"ENUM","name":"Mood"}},{"name":"status","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"Status","kind":"ENUM"}}},{"name":"friends","args":[{"name":"first","type":{"kind":"SCALAR","name":"Int"}},{"name":"after","type":{"kind":"SCALAR","name":"String"}},{"name":"order","type":{"kind":"ENUM","name":"Order"},"defaultValue":"ASC"}],"type":{"kind":"NON_NULL","ofType":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"User","kind":"OBJECT"}}}}},{"name":"posts","args":[{"name":"filter","type":{"kind":"INPUT_OBJECT","name":"PostFilter"}}],"type":{"kind":"NON_NULL","ofType":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"Post","kind":"OBJECT"}}}}}],"interfaces":[{"kind":"INTERFACE","name":"Node"},{"kind":"INTERFACE","name":"Named"}]},{"kind":"SCALAR","name":"Int"},{"kind":"OBJECT","name":"Post","fields":[{"name":"id","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"ID","kind":"SCALAR"}}},{"name":"title","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"String","kind":"SCALAR"}}},{"name":"tags","args":[],"type":{"kind":"NON_NULL","ofType":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"String","kind":"SCALAR"}}}}},{"name":"author","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"User","kind":"OBJECT"}}},{"name":"color","args":[],"type":{"kind":"ENUM","name":"Color"}}],"interfaces":[{"kind":"INTERFACE","name":"Node"}]},{"kind":"OBJECT","name":"Bot","fields":[{"name":"name","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"String","kind":"SCALAR"}}},{"name":"mood","args":[],"type":{"kind":"ENUM","name":"Mood"}},{"name":"model","args":[],"type":{"kind":"SCALAR","name":"String"}}],"interfaces":[{"kind":"INTERFACE","name":"Named"}]},{"kind":"UNION","name":"SearchResult","possibleTypes":[{"kind":"OBJECT","name":"User"},{"kind":"OBJECT","name":"Post"},{"kind":"OBJECT","name":"Bot"}]},{"kind":"INPUT_OBJECT","name":"Range","inputFields":[{"name":"from","type":{"kind":"SCALAR","name":"Int"}},{"name":"to","type":{"kind":"SCALAR","name":"Int"}}]},{"kind":"INPUT_OBJECT","name":"PostFilter","inputFields":[{"name":"status","type":{"kind":"ENUM","name":"Status"}},{"name":"tags","type":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"String","kind":"SCALAR"}}}},{"name":"range","type":{"kind":"INPUT_OBJECT","name":"Range"}},{"name":"colors","type":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"Color","kind":"ENUM"}}}},{"name":"nested","type":{"kind":"INPUT_OBJECT","name":"PostFilter"}},{"name":"meta","type":{"kind":"SCALAR","name":"JSON"}}]},{"kind":"INPUT_OBJECT","name":"NewPost","inputFields":[{"name":"title","type":{"kind":"NON_NULL","ofType":{"name":"String","kind":"SCALAR"}}},{"name":"tags","type":{"kind":"NON_NULL","ofType":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"String","kind":"SCALAR"}}}}},{"name":"filter","type":{"kind":"INPUT_OBJECT","name":"PostFilter"}},{"name":"color","type":{"kind":"ENUM","name":"Color"},"defaultValue":"RED"}]},{"kind":"OBJECT","name":"Query","fields":[{"name":"node","args":[{"name":"id","type":{"kind":"NON_NULL","ofType":{"name":"ID","kind":"SCALAR"}}}],"type":{"kind":"INTERFACE","name":"Node"}},{"name":"nodes","args":[{"name":"ids","type":{"kind":"NON_NULL","ofType":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"ID","kind":"SCALAR"}}}}}],"type":{"kind":"NON_NULL","ofType":{"kind":"LIST","ofType":{"name":"Node","kind":"INTERFACE"}}}},{"name":"user","args":[{"name":"id","type":{"kind":"NON_NULL","ofType":{"name":"ID","kind":"SCALAR"}}}],"type":{"kind":"OBJECT","name":"User"}},{"name":"search","args":[{"name":"text","type":{"kind":"NON_NULL","ofType":{"name":"String","kind":"SCALAR"}}},{"name":"limit","type":{"kind":"SCALAR","name":"Int"},"defaultValue":"10"},{"name":"kinds","type":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"String","kind":"SCALAR"}}}}],"type":{"kind":"NON_NULL","ofType":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"SearchResult","kind":"UNION"}}}}},{"name":"posts","args":[{"name":"filter","type":{"kind":"INPUT_OBJECT","name":"PostFilter"}},{"name":"order","type":{"kind":"ENUM","name":"Order"}},{"name":"first","type":{"kind":"SCALAR","name":"Int"}}],"type":{"kind":"NON_NULL","ofType":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"Post","kind":"OBJECT"}}}}},{"name":"many","args":[{"name":"filters","type":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"PostFilter","kind":"INPUT_OBJECT"}}}}],"type":{"kind":"NON_NULL","ofType":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"Post","kind":"OBJECT"}}}}},{"name":"echo","args":[{"name":"json","type":{"kind":"SCALAR","name":"JSON"}},{"name":"strictJson","type":{"kind":"NON_NULL","ofType":{"name":"JSON","kind":"SCALAR"}}},{"name":"at","type":{"kind":"SCALAR","name":"DateTime"}}],"type":{"kind":"SCALAR","name":"JSON"}},{"name":"status","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"Status","kind":"ENUM"}}},{"name":"ping","args":[],"type":{"kind":"SCALAR","name":"Boolean"}},{"name":"matrix","args":[{"name":"rows","type":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"Int","kind":"SCALAR"}}}}}}],"type":{"kind":"LIST","ofType":{"kind":"LIST","ofType":{"name":"Int","kind":"SCALAR"}}}}],"interfaces":[]},{"kind":"SCALAR","name":"Boolean"},{"kind":"OBJECT","name":"Mutation","fields":[{"name":"createPost","args":[{"name":"input","type":{"kind":"NON_NULL","ofType":{"name":"NewPost","kind":"INPUT_OBJECT"}}}],"type":{"kind":"NON_NULL","ofType":{"name":"Post","kind":"OBJECT"}}},{"name":"setStatus","args":[{"name":"id","type":{"kind":"NON_NULL","ofType":{"name":"ID","kind":"SCALAR"}}},{"name":"status","type":{"kind":"NON_NULL","ofType":{"name":"Status","kind":"ENUM"}}}],"type":{"kind":"OBJECT","name":"User"}}],"interfaces":[]},{"kind":"OBJECT","name":"__Schema","fields":[{"name":"description","args":[],"type":{"kind":"SCALAR","name":"String"}},{"name":"types","args":[],"type":{"kind":"NON_NULL","ofType":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"__Type","kind":"OBJECT"}}}}},{"name":"queryType","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"__Type","kind":"OBJECT"}}},{"name":"mutationType","args":[],"type":{"kind":"OBJECT","name":"__Type"}},{"name":"subscriptionType","args":[],"type":{"kind":"OBJECT","name":"__Type"}},{"name":"directives","args":[{"name":"includeDeprecated","type":{"kind":"NON_NULL","ofType":{"name":"Boolean","kind":"SCALAR"}},"defaultValue":"false"}],"type":{"kind":"NON_NULL","ofType":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"__Directive","kind":"OBJECT"}}}}}],"interfaces":[]},{"kind":"OBJECT","name":"__Type","fields":[{"name":"kind","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"__TypeKind","kind":"ENUM"}}},{"name":"name","args":[],"type":{"kind":"SCALAR","name":"String"}},{"name":"description","args":[],"type":{"kind":"SCALAR","name":"String"}},{"name":"specifiedByURL","args":[],"type":{"kind":"SCALAR","name":"String"}},{"name":"fields","args":[{"name":"includeDeprecated","type":{"kind":"SCALAR","name":"Boolean"},"defaultValue":"false"}],"type":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"__Field","kind":"OBJECT"}}}},{"name":"interfaces","args":[],"type":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"__Type","kind":"OBJECT"}}}},{"name":"possibleTypes","args":[],"type":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"__Type","kind":"OBJECT"}}}},{"name":"enumValues","args":[{"name":"includeDeprecated","type":{"kind":"SCALAR","name":"Boolean"},"defaultValue":"false"}],"type":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"__EnumValue","kind":"OBJECT"}}}},{"name":"inputFields","args":[{"name":"includeDeprecated","type":{"kind":"SCALAR","name":"Boolean"},"defaultValue":"false"}],"type":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"__InputValue","kind":"OBJECT"}}}},{"name":"ofType","args":[],"type":{"kind":"OBJECT","name":"__Type"}},{"name":"isOneOf","args":[],"type":{"kind":"SCALAR","name":"Boolean"}}],"interfaces":[]},{"kind":"ENUM","name":"__TypeKind","enumValues":[{"name":"SCALAR"},{"name":"OBJECT"},{"name":"INTERFACE"},{"name":"UNION"},{"name":"ENUM"},{"name":"INPUT_OBJECT"},{"name":"LIST"},{"name":"NON_NULL"}]},{"kind":"OBJECT","name":"__Field","fields":[{"name":"name","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"String","kind":"SCALAR"}}},{"name":"description","args":[],"type":{"kind":"SCALAR","name":"String"}},{"name":"args","args":[{"name":"includeDeprecated","type":{"kind":"SCALAR","name":"Boolean"},"defaultValue":"false"}],"type":{"kind":"NON_NULL","ofType":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"__InputValue","kind":"OBJECT"}}}}},{"name":"type","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"__Type","kind":"OBJECT"}}},{"name":"isDeprecated","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"Boolean","kind":"SCALAR"}}},{"name":"deprecationReason","args":[],"type":{"kind":"SCALAR","name":"String"}}],"interfaces":[]},{"kind":"OBJECT","name":"__InputValue","fields":[{"name":"name","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"String","kind":"SCALAR"}}},{"name":"description","args":[],"type":{"kind":"SCALAR","name":"String"}},{"name":"type","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"__Type","kind":"OBJECT"}}},{"name":"defaultValue","args":[],"type":{"kind":"SCALAR","name":"String"}},{"name":"isDeprecated","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"Boolean","kind":"SCALAR"}}},{"name":"deprecationReason","args":[],"type":{"kind":"SCALAR","name":"String"}}],"interfaces":[]},{"kind":"OBJECT","name":"__EnumValue","fields":[{"name":"name","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"String","kind":"SCALAR"}}},{"name":"description","args":[],"type":{"kind":"SCALAR","name":"String"}},{"name":"isDeprecated","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"Boolean","kind":"SCALAR"}}},{"name":"deprecationReason","args":[],"type":{"kind":"SCALAR","name":"String"}}],"interfaces":[]},{"kind":"OBJECT","name":"__Directive","fields":[{"name":"name","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"String","kind":"SCALAR"}}},{"name":"description","args":[],"type":{"kind":"SCALAR","name":"String"}},{"name":"isRepeatable","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"Boolean","kind":"SCALAR"}}},{"name":"locations","args":[],"type":{"kind":"NON_NULL","ofType":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"__DirectiveLocation","kind":"ENUM"}}}}},{"name":"args","args":[{"name":"includeDeprecated","type":{"kind":"SCALAR","name":"Boolean"},"defaultValue":"false"}],"type":{"kind":"NON_NULL","ofType":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"__InputValue","kind":"OBJECT"}}}}},{"name":"isDeprecated","args":[],"type":{"kind":"NON_NULL","ofType":{"name":"Boolean","kind":"SCALAR"}}},{"name":"deprecationReason","args":[],"type":{"kind":"SCALAR","name":"String"}}],"interfaces":[]},{"kind":"ENUM","name":"__DirectiveLocation","enumValues":[{"name":"QUERY"},{"name":"MUTATION"},{"name":"SUBSCRIPTION"},{"name":"FIELD"},{"name":"FRAGMENT_DEFINITION"},{"name":"FRAGMENT_SPREAD"},{"name":"INLINE_FRAGMENT"},{"name":"VARIABLE_DEFINITION"},{"name":"SCHEMA"},{"name":"SCALAR"},{"name":"OBJECT"},{"name":"FIELD_DEFINITION"},{"name":"ARGUMENT_DEFINITION"},{"name":"INTERFACE"},{"name":"UNION"},{"name":"ENUM"},{"name":"ENUM_VALUE"},{"name":"INPUT_OBJECT"},{"name":"INPUT_FIELD_DEFINITION"},{"name":"DIRECTIVE_DEFINITION"}]}]}}},
+"documents": [
+{
+  "name": "shorthand_and_output_enum",
+  "document": "{ ping status }",
+  "normalized": "{ping status}",
+  "runs": [
+    {
+      "variables": null,
+      "coordinates": [
+        "Query.ping",
+        "Query.status",
+        "Status.ACTIVE",
+        "Status.DONE",
+        "Status.PAUSED"
+      ]
+    }
+  ]
+},
+{
+  "name": "aliases_and_selection_order",
+  "document": "query Q {\n      b: user(id: \"2\") { name }\n      a: user(id: \"1\") { mood id }\n      ping\n    }",
+  "normalized": "query Q{ping user(id:\"\"){name}user(id:\"\"){id mood}}",
+  "runs": [
+    {
+      "variables": null,
+      "coordinates": [
+        "ID",
+        "Mood.HAPPY",
+        "Mood.SAD",
+        "Query.ping",
+        "Query.user",
+        "Query.user.id",
+        "Query.user.id!",
+        "User.id",
+        "User.mood",
+        "User.name"
+      ]
+    }
+  ]
+},
+{
+  "name": "duplicate_fields_and_typename",
+  "document": "{ user(id: \"1\") { name name: name n2: name __typename } }",
+  "normalized": "{user(id:\"\"){__typename name name name}}",
+  "runs": [
+    {
+      "variables": null,
+      "coordinates": [
+        "ID",
+        "Query.user",
+        "Query.user.id",
+        "Query.user.id!",
+        "User.__typename",
+        "User.name"
+      ]
+    }
+  ]
+},
+{
+  "name": "fragments_before_operations",
+  "document": "query Q {\n      user(id: 1) { ...UserBits ... on Named { name } }\n    }\n    fragment UserBits on User { friends(first: 3, order: DESC) { id } id }",
+  "normalized": "fragment UserBits on User{friends(first:0 order:DESC){id}id}query Q{user(id:0){...UserBits ...on Named{name}}}",
+  "runs": [
+    {
+      "variables": null,
+      "coordinates": [
+        "ID",
+        "Int",
+        "Named.name",
+        "Order.DESC",
+        "Query.user",
+        "Query.user.id",
+        "Query.user.id!",
+        "User.friends",
+        "User.friends.first",
+        "User.friends.first!",
+        "User.friends.order",
+        "User.friends.order!",
+        "User.id"
+      ]
+    }
+  ]
+},
+{
+  "name": "union_inline_fragments",
+  "document": "{\n      search(text: \"x\") {\n        __typename\n        ... on User { name }\n        ... on Post { title tags }\n        ... on Bot { model mood }\n      }\n    }",
+  "normalized": "{search(text:\"\"){__typename ...on User{name}...on Post{tags title}...on Bot{model mood}}}",
+  "runs": [
+    {
+      "variables": null,
+      "coordinates": [
+        "Bot.model",
+        "Bot.mood",
+        "Mood.HAPPY",
+        "Mood.SAD",
+        "Post.tags",
+        "Post.title",
+        "Query.search",
+        "Query.search.text",
+        "Query.search.text!",
+        "SearchResult.__typename",
+        "String",
+        "User.name"
+      ]
+    }
+  ]
+},
+{
+  "name": "inline_fragments_without_type",
+  "document": "{ user(id: \"1\") { ... @include(if: true) { name } ... { id } } }",
+  "normalized": "{user(id:\"\"){...@include(if:true){name}...{id}}}",
+  "runs": [
+    {
+      "variables": null,
+      "coordinates": [
+        "ID",
+        "Query.user",
+        "Query.user.id",
+        "Query.user.id!",
+        "User.id",
+        "User.name"
+      ]
+    }
+  ]
+},
+{
+  "name": "node_with_interface_fragment",
+  "document": "query N($id: ID!) {\n      node(id: $id) { id ... on User { status } ... on Named { mood } }\n    }",
+  "normalized": "query N($id:ID!){node(id:$id){id ...on User{status}...on Named{mood}}}",
+  "runs": [
+    {
+      "variables": {
+        "id": "u1"
+      },
+      "coordinates": [
+        "ID",
+        "Mood.HAPPY",
+        "Mood.SAD",
+        "Named.mood",
+        "Node.id",
+        "Query.node",
+        "Query.node.id",
+        "Query.node.id!",
+        "Status.ACTIVE",
+        "Status.DONE",
+        "Status.PAUSED",
+        "User.status"
+      ]
+    },
+    {
+      "variables": {
+        "id": null
+      },
+      "coordinates": [
+        "ID",
+        "Mood.HAPPY",
+        "Mood.SAD",
+        "Named.mood",
+        "Node.id",
+        "Query.node",
+        "Query.node.id",
+        "Status.ACTIVE",
+        "Status.DONE",
+        "Status.PAUSED",
+        "User.status"
+      ]
+    },
+    {
+      "variables": {},
+      "coordinates": [
+        "ID",
+        "Mood.HAPPY",
+        "Mood.SAD",
+        "Named.mood",
+        "Node.id",
+        "Query.node",
+        "Query.node.id",
+        "Status.ACTIVE",
+        "Status.DONE",
+        "Status.PAUSED",
+        "User.status"
+      ]
+    },
+    {
+      "variables": null,
+      "coordinates": [
+        "ID",
+        "Mood.HAPPY",
+        "Mood.SAD",
+        "Named.mood",
+        "Node.id",
+        "Query.node",
+        "Query.node.id",
+        "Status.ACTIVE",
+        "Status.DONE",
+        "Status.PAUSED",
+        "User.status"
+      ]
+    }
+  ]
+},
+{
+  "name": "input_object_variables",
+  "document": "query P($order: Order, $filter: PostFilter) {\n      posts(filter: $filter, order: $order) { id }\n    }",
+  "normalized": "query P($filter:PostFilter$order:Order){posts(filter:$filter order:$order){id}}",
+  "runs": [
+    {
+      "variables": {
+        "order": "ASC",
+        "filter": {
+          "status": "ACTIVE"
+        }
+      },
+      "coordinates": [
+        "Color.GREEN",
+        "Color.RED",
+        "Int",
+        "JSON",
+        "Order.ASC",
+        "Order.DESC",
+        "Post.id",
+        "PostFilter.colors",
+        "PostFilter.meta",
+        "PostFilter.nested",
+        "PostFilter.range",
+        "PostFilter.status",
+        "PostFilter.tags",
+        "Query.posts",
+        "Query.posts.filter",
+        "Query.posts.filter!",
+        "Query.posts.order",
+        "Query.posts.order!",
+        "Range.from",
+        "Range.to",
+        "Status.ACTIVE",
+        "Status.DONE",
+        "Status.PAUSED",
+        "String"
+      ]
+    },
+    {
+      "variables": {
+        "order": "ASC"
+      },
+      "coordinates": [
+        "Color.GREEN",
+        "Color.RED",
+        "Int",
+        "JSON",
+        "Order.ASC",
+        "Order.DESC",
+        "Post.id",
+        "PostFilter.colors",
+        "PostFilter.meta",
+        "PostFilter.nested",
+        "PostFilter.range",
+        "PostFilter.status",
+        "PostFilter.tags",
+        "Query.posts",
+        "Query.posts.filter",
+        "Query.posts.order",
+        "Query.posts.order!",
+        "Range.from",
+        "Range.to",
+        "Status.ACTIVE",
+        "Status.DONE",
+        "Status.PAUSED",
+        "String"
+      ]
+    },
+    {
+      "variables": {
+        "filter": false
+      },
+      "coordinates": [
+        "Color.GREEN",
+        "Color.RED",
+        "Int",
+        "JSON",
+        "Order.ASC",
+        "Order.DESC",
+        "Post.id",
+        "PostFilter.colors",
+        "PostFilter.meta",
+        "PostFilter.nested",
+        "PostFilter.range",
+        "PostFilter.status",
+        "PostFilter.tags",
+        "Query.posts",
+        "Query.posts.filter",
+        "Query.posts.filter!",
+        "Query.posts.order",
+        "Range.from",
+        "Range.to",
+        "Status.ACTIVE",
+        "Status.DONE",
+        "Status.PAUSED",
+        "String"
+      ]
+    },
+    {
+      "variables": {
+        "order": null,
+        "filter": null
+      },
+      "coordinates": [
+        "Color.GREEN",
+        "Color.RED",
+        "Int",
+        "JSON",
+        "Order.ASC",
+        "Order.DESC",
+        "Post.id",
+        "PostFilter.colors",
+        "PostFilter.meta",
+        "PostFilter.nested",
+        "PostFilter.range",
+        "PostFilter.status",
+        "PostFilter.tags",
+        "Query.posts",
+        "Query.posts.filter",
+        "Query.posts.order",
+        "Range.from",
+        "Range.to",
+        "Status.ACTIVE",
+        "Status.DONE",
+        "Status.PAUSED",
+        "String"
+      ]
+    },
+    {
+      "variables": null,
+      "coordinates": [
+        "Color.GREEN",
+        "Color.RED",
+        "Int",
+        "JSON",
+        "Order.ASC",
+        "Order.DESC",
+        "Post.id",
+        "PostFilter.colors",
+        "PostFilter.meta",
+        "PostFilter.nested",
+        "PostFilter.range",
+        "PostFilter.status",
+        "PostFilter.tags",
+        "Query.posts",
+        "Query.posts.filter",
+        "Query.posts.order",
+        "Range.from",
+        "Range.to",
+        "Status.ACTIVE",
+        "Status.DONE",
+        "Status.PAUSED",
+        "String"
+      ]
+    }
+  ]
+},
+{
+  "name": "input_object_literal",
+  "document": "{\n      posts(filter: { status: ACTIVE, tags: [\"a\", \"b\"], range: { from: 1 }, nested: { status: null } }) { id }\n    }",
+  "normalized": "{posts(filter:{status:ACTIVE tags:[\"\" \"\"]range:{from:0}nested:{status:null}}){id}}",
+  "runs": [
+    {
+      "variables": null,
+      "coordinates": [
+        "Int",
+        "Post.id",
+        "PostFilter.nested",
+        "PostFilter.nested!",
+        "PostFilter.range",
+        "PostFilter.range!",
+        "PostFilter.status",
+        "PostFilter.status!",
+        "PostFilter.tags",
+        "PostFilter.tags!",
+        "Query.posts",
+        "Query.posts.filter",
+        "Query.posts.filter!",
+        "Range.from",
+        "Range.from!",
+        "Status.ACTIVE",
+        "Status.DONE",
+        "Status.PAUSED",
+        "String"
+      ]
+    }
+  ]
+},
+{
+  "name": "nested_input_object_literal",
+  "document": "{ posts(filter: { nested: { nested: { tags: [\"x\"], meta: { k: 1 } } } }) { id } }",
+  "normalized": "{posts(filter:{nested:{nested:{tags:[\"\"]meta:{k:0}}}}){id}}",
+  "runs": [
+    {
+      "variables": null,
+      "coordinates": [
+        "JSON",
+        "Post.id",
+        "PostFilter.meta",
+        "PostFilter.meta!",
+        "PostFilter.nested",
+        "PostFilter.nested!",
+        "PostFilter.tags",
+        "PostFilter.tags!",
+        "Query.posts",
+        "Query.posts.filter",
+        "Query.posts.filter!",
+        "String"
+      ]
+    }
+  ]
+},
+{
+  "name": "list_literals",
+  "document": "{\n      nodes(ids: [\"1\", \"2\"]) { id }\n      matrix(rows: [[1, 2], [3]])\n      search(text: \"t\", kinds: [\"a\"]) { __typename }\n    }",
+  "normalized": "{matrix(rows:[[0 0][0]])nodes(ids:[\"\" \"\"]){id}search(kinds:[\"\"]text:\"\"){__typename}}",
+  "runs": [
+    {
+      "variables": null,
+      "coordinates": [
+        "ID",
+        "Int",
+        "Node.id",
+        "Query.matrix",
+        "Query.matrix.rows",
+        "Query.matrix.rows!",
+        "Query.nodes",
+        "Query.nodes.ids",
+        "Query.nodes.ids!",
+        "Query.search",
+        "Query.search.kinds",
+        "Query.search.kinds!",
+        "Query.search.text",
+        "Query.search.text!",
+        "SearchResult.__typename",
+        "String"
+      ]
+    }
+  ]
+},
+{
+  "name": "enum_literals_in_lists_and_objects",
+  "document": "{ posts(order: DESC, filter: { colors: [RED] }) { color } }",
+  "normalized": "{posts(filter:{colors:[RED]}order:DESC){color}}",
+  "runs": [
+    {
+      "variables": null,
+      "coordinates": [
+        "Color.GREEN",
+        "Color.RED",
+        "Order.DESC",
+        "Post.color",
+        "PostFilter.colors",
+        "PostFilter.colors!",
+        "Query.posts",
+        "Query.posts.filter",
+        "Query.posts.filter!",
+        "Query.posts.order",
+        "Query.posts.order!"
+      ]
+    }
+  ]
+},
+{
+  "name": "list_of_variables",
+  "document": "query L($b: ID!, $a: ID!) {\n      nodes(ids: [$a, $b]) { id }\n    }",
+  "normalized": "query L($a:ID!$b:ID!){nodes(ids:[$a$b]){id}}",
+  "runs": [
+    {
+      "variables": {
+        "a": "1",
+        "b": "2"
+      },
+      "coordinates": [
+        "ID",
+        "Node.id",
+        "Query.nodes",
+        "Query.nodes.ids",
+        "Query.nodes.ids!"
+      ]
+    },
+    {
+      "variables": {
+        "a": "1"
+      },
+      "coordinates": [
+        "ID",
+        "Node.id",
+        "Query.nodes",
+        "Query.nodes.ids",
+        "Query.nodes.ids!"
+      ]
+    },
+    {
+      "variables": {
+        "a": null,
+        "b": null
+      },
+      "coordinates": [
+        "ID",
+        "Node.id",
+        "Query.nodes",
+        "Query.nodes.ids",
+        "Query.nodes.ids!"
+      ]
+    },
+    {
+      "variables": null,
+      "coordinates": [
+        "ID",
+        "Node.id",
+        "Query.nodes",
+        "Query.nodes.ids",
+        "Query.nodes.ids!"
+      ]
+    }
+  ]
+},
+{
+  "name": "variables_inside_an_object",
+  "document": "query V($s: Status, $t: [String!]) {\n      posts(filter: { status: $s, tags: $t }) { id }\n    }",
+  "normalized": "query V($s:Status$t:[String!]){posts(filter:{status:$s tags:$t}){id}}",
+  "runs": [
+    {
+      "variables": {
+        "s": "ACTIVE",
+        "t": []
+      },
+      "coordinates": [
+        "Post.id",
+        "PostFilter.status",
+        "PostFilter.status!",
+        "PostFilter.tags",
+        "PostFilter.tags!",
+        "Query.posts",
+        "Query.posts.filter",
+        "Query.posts.filter!",
+        "Status.ACTIVE",
+        "Status.DONE",
+        "Status.PAUSED",
+        "String"
+      ]
+    },
+    {
+      "variables": {
+        "t": [
+          "x"
+        ]
+      },
+      "coordinates": [
+        "Post.id",
+        "PostFilter.status",
+        "PostFilter.tags",
+        "PostFilter.tags!",
+        "Query.posts",
+        "Query.posts.filter",
+        "Query.posts.filter!",
+        "Status.ACTIVE",
+        "Status.DONE",
+        "Status.PAUSED",
+        "String"
+      ]
+    },
+    {
+      "variables": {
+        "s": 0,
+        "t": null
+      },
+      "coordinates": [
+        "Post.id",
+        "PostFilter.status",
+        "PostFilter.status!",
+        "PostFilter.tags",
+        "Query.posts",
+        "Query.posts.filter",
+        "Query.posts.filter!",
+        "Status.ACTIVE",
+        "Status.DONE",
+        "Status.PAUSED",
+        "String"
+      ]
+    },
+    {
+      "variables": null,
+      "coordinates": [
+        "Post.id",
+        "PostFilter.status",
+        "PostFilter.tags",
+        "Query.posts",
+        "Query.posts.filter",
+        "Query.posts.filter!",
+        "Status.ACTIVE",
+        "Status.DONE",
+        "Status.PAUSED",
+        "String"
+      ]
+    }
+  ]
+},
+{
+  "name": "null_arguments",
+  "document": "{\n      posts(filter: null, order: null) { id }\n      user(id: \"1\") { friends(first: null, order: ASC) { id } }\n    }",
+  "normalized": "{posts(filter:null order:null){id}user(id:\"\"){friends(first:null order:ASC){id}}}",
+  "runs": [
+    {
+      "variables": null,
+      "coordinates": [
+        "Color.GREEN",
+        "Color.RED",
+        "ID",
+        "Int",
+        "JSON",
+        "Order.ASC",
+        "Order.DESC",
+        "Post.id",
+        "PostFilter.colors",
+        "PostFilter.meta",
+        "PostFilter.nested",
+        "PostFilter.range",
+        "PostFilter.status",
+        "PostFilter.tags",
+        "Query.posts",
+        "Query.posts.filter",
+        "Query.posts.order",
+        "Query.user",
+        "Query.user.id",
+        "Query.user.id!",
+        "Range.from",
+        "Range.to",
+        "Status.ACTIVE",
+        "Status.DONE",
+        "Status.PAUSED",
+        "String",
+        "User.friends",
+        "User.friends.first",
+        "User.friends.order",
+        "User.friends.order!",
+        "User.id"
+      ]
+    }
+  ]
+},
+{
+  "name": "single_object_for_a_list_argument",
+  "document": "{ many(filters: { status: ACTIVE }) { id } }",
+  "normalized": "{many(filters:{status:ACTIVE}){id}}",
+  "runs": [
+    {
+      "variables": null,
+      "coordinates": [
+        "Post.id",
+        "PostFilter.status",
+        "PostFilter.status!",
+        "Query.many",
+        "Query.many.filters",
+        "Query.many.filters!",
+        "Status.ACTIVE"
+      ]
+    }
+  ]
+},
+{
+  "name": "directives_and_their_order",
+  "document": "query D($skip: Boolean!, $inc: Boolean = true) @trace(level: 2, label: \"op\") @tag(name: \"t\") {\n      ping @trace(label: \"f\", level: 1) @skip(if: $skip) @include(if: $inc)\n      user(id: \"1\") @include(if: true) {\n        ... on User @tag(name: \"x\") @skip(if: false) { name }\n        ...F @skip(if: false) @include(if: $inc)\n      }\n    }\n    fragment F on User @trace(level: 3) @tag(name: \"frag\") { id }",
+  "normalized": "fragment F on User@tag(name:\"\")@trace(level:0){id}query D($inc:Boolean=true$skip:Boolean!)@trace(label:\"\" level:0)@tag(name:\"\"){ping@trace(label:\"\" level:0)@skip(if:$skip)@include(if:$inc)user(id:\"\")@include(if:true){...F@include(if:$inc)@skip(if:false)...on User@skip(if:false)@tag(name:\"\"){name}}}",
+  "runs": [
+    {
+      "variables": {
+        "skip": false,
+        "inc": true
+      },
+      "coordinates": [
+        "Boolean",
+        "ID",
+        "Query.ping",
+        "Query.user",
+        "Query.user.id",
+        "Query.user.id!",
+        "User.id",
+        "User.name"
+      ]
+    },
+    {
+      "variables": {
+        "skip": false
+      },
+      "coordinates": [
+        "Boolean",
+        "ID",
+        "Query.ping",
+        "Query.user",
+        "Query.user.id",
+        "Query.user.id!",
+        "User.id",
+        "User.name"
+      ]
+    },
+    {
+      "variables": null,
+      "coordinates": [
+        "Boolean",
+        "ID",
+        "Query.ping",
+        "Query.user",
+        "Query.user.id",
+        "Query.user.id!",
+        "User.id",
+        "User.name"
+      ]
+    }
+  ]
+},
+{
+  "name": "mutation_with_input_variable",
+  "document": "mutation M($input: NewPost!) {\n      createPost(input: $input) { id }\n      setStatus(id: \"1\", status: PAUSED) { id }\n    }",
+  "normalized": "mutation M($input:NewPost!){createPost(input:$input){id}setStatus(id:\"\" status:PAUSED){id}}",
+  "runs": [
+    {
+      "variables": {
+        "input": {
+          "title": "t",
+          "tags": []
+        }
+      },
+      "coordinates": [
+        "Color.GREEN",
+        "Color.RED",
+        "ID",
+        "Int",
+        "JSON",
+        "Mutation.createPost",
+        "Mutation.createPost.input",
+        "Mutation.createPost.input!",
+        "Mutation.setStatus",
+        "Mutation.setStatus.id",
+        "Mutation.setStatus.id!",
+        "Mutation.setStatus.status",
+        "Mutation.setStatus.status!",
+        "NewPost.color",
+        "NewPost.filter",
+        "NewPost.tags",
+        "NewPost.title",
+        "Post.id",
+        "PostFilter.colors",
+        "PostFilter.meta",
+        "PostFilter.nested",
+        "PostFilter.range",
+        "PostFilter.status",
+        "PostFilter.tags",
+        "Range.from",
+        "Range.to",
+        "Status.ACTIVE",
+        "Status.DONE",
+        "Status.PAUSED",
+        "String",
+        "User.id"
+      ]
+    },
+    {
+      "variables": {
+        "input": null
+      },
+      "coordinates": [
+        "Color.GREEN",
+        "Color.RED",
+        "ID",
+        "Int",
+        "JSON",
+        "Mutation.createPost",
+        "Mutation.createPost.input",
+        "Mutation.setStatus",
+        "Mutation.setStatus.id",
+        "Mutation.setStatus.id!",
+        "Mutation.setStatus.status",
+        "Mutation.setStatus.status!",
+        "NewPost.color",
+        "NewPost.filter",
+        "NewPost.tags",
+        "NewPost.title",
+        "Post.id",
+        "PostFilter.colors",
+        "PostFilter.meta",
+        "PostFilter.nested",
+        "PostFilter.range",
+        "PostFilter.status",
+        "PostFilter.tags",
+        "Range.from",
+        "Range.to",
+        "Status.ACTIVE",
+        "Status.DONE",
+        "Status.PAUSED",
+        "String",
+        "User.id"
+      ]
+    },
+    {
+      "variables": null,
+      "coordinates": [
+        "Color.GREEN",
+        "Color.RED",
+        "ID",
+        "Int",
+        "JSON",
+        "Mutation.createPost",
+        "Mutation.createPost.input",
+        "Mutation.setStatus",
+        "Mutation.setStatus.id",
+        "Mutation.setStatus.id!",
+        "Mutation.setStatus.status",
+        "Mutation.setStatus.status!",
+        "NewPost.color",
+        "NewPost.filter",
+        "NewPost.tags",
+        "NewPost.title",
+        "Post.id",
+        "PostFilter.colors",
+        "PostFilter.meta",
+        "PostFilter.nested",
+        "PostFilter.range",
+        "PostFilter.status",
+        "PostFilter.tags",
+        "Range.from",
+        "Range.to",
+        "Status.ACTIVE",
+        "Status.DONE",
+        "Status.PAUSED",
+        "String",
+        "User.id"
+      ]
+    }
+  ]
+},
+{
+  "name": "mutation_with_input_literal",
+  "document": "mutation {\n      createPost(input: { title: \"t\", tags: [], color: GREEN, filter: { range: { from: 1, to: 2 } } }) { id author { name } }\n    }",
+  "normalized": "mutation{createPost(input:{title:\"\" tags:[]color:GREEN filter:{range:{from:0 to:0}}}){author{name}id}}",
+  "runs": [
+    {
+      "variables": null,
+      "coordinates": [
+        "Color.GREEN",
+        "Int",
+        "Mutation.createPost",
+        "Mutation.createPost.input",
+        "Mutation.createPost.input!",
+        "NewPost.color",
+        "NewPost.color!",
+        "NewPost.filter",
+        "NewPost.filter!",
+        "NewPost.tags",
+        "NewPost.tags!",
+        "NewPost.title",
+        "NewPost.title!",
+        "Post.author",
+        "Post.id",
+        "PostFilter.range",
+        "PostFilter.range!",
+        "Range.from",
+        "Range.from!",
+        "Range.to",
+        "Range.to!",
+        "String",
+        "User.name"
+      ]
+    }
+  ]
+},
+{
+  "name": "custom_scalar_literals",
+  "document": "{ echo(json: { a: 1, b: [1, { c: 2 }] }, strictJson: \"x\", at: \"2020-01-01\") }",
+  "normalized": "{echo(at:\"\" json:{a:0 b:[0{c:0}]}strictJson:\"\")}",
+  "runs": [
+    {
+      "variables": null,
+      "coordinates": [
+        "DateTime",
+        "JSON",
+        "Query.echo",
+        "Query.echo.at",
+        "Query.echo.at!",
+        "Query.echo.json",
+        "Query.echo.json!",
+        "Query.echo.strictJson",
+        "Query.echo.strictJson!"
+      ]
+    }
+  ]
+},
+{
+  "name": "empty_list_and_object",
+  "document": "{ posts(filter: { tags: [] }) { id } echo(json: {}, strictJson: []) }",
+  "normalized": "{echo(json:{}strictJson:[])posts(filter:{tags:[]}){id}}",
+  "runs": [
+    {
+      "variables": null,
+      "coordinates": [
+        "Post.id",
+        "PostFilter.tags",
+        "PostFilter.tags!",
+        "Query.echo",
+        "Query.echo.json",
+        "Query.echo.json!",
+        "Query.echo.strictJson",
+        "Query.echo.strictJson!",
+        "Query.posts",
+        "Query.posts.filter",
+        "Query.posts.filter!"
+      ]
+    }
+  ]
+},
+{
+  "name": "strings_and_numbers_are_hidden",
+  "document": "{\n      search(text: \"\"\"block\nstring\"\"\", limit: -3) { __typename }\n      echo(json: 1.5e3, strictJson: \"x\\n\\t\\\"q\\\" é\")\n      matrix(rows: [[-1]])\n    }",
+  "normalized": "{echo(json:0 strictJson:\"\")matrix(rows:[[0]])search(limit:0 text:\"\"){__typename}}",
+  "runs": [
+    {
+      "variables": null,
+      "coordinates": [
+        "Int",
+        "JSON",
+        "Query.echo",
+        "Query.echo.json",
+        "Query.echo.json!",
+        "Query.echo.strictJson",
+        "Query.echo.strictJson!",
+        "Query.matrix",
+        "Query.matrix.rows",
+        "Query.matrix.rows!",
+        "Query.search",
+        "Query.search.limit",
+        "Query.search.limit!",
+        "Query.search.text",
+        "Query.search.text!",
+        "SearchResult.__typename",
+        "String"
+      ]
+    }
+  ]
+},
+{
+  "name": "variable_default_values",
+  "document": "query Def($n: Int = 5, $o: Order = DESC, $f: PostFilter = { status: ACTIVE, range: { from: 1 } }) {\n      posts(filter: $f, order: $o, first: $n) { id }\n    }",
+  "normalized": "query Def($f:PostFilter={status:ACTIVE range:{from:0}}$n:Int=0$o:Order=DESC){posts(filter:$f first:$n order:$o){id}}",
+  "runs": [
+    {
+      "variables": {
+        "n": 1
+      },
+      "coordinates": [
+        "Color.GREEN",
+        "Color.RED",
+        "Int",
+        "JSON",
+        "Order.ASC",
+        "Order.DESC",
+        "Post.id",
+        "PostFilter.colors",
+        "PostFilter.meta",
+        "PostFilter.nested",
+        "PostFilter.range",
+        "PostFilter.range!",
+        "PostFilter.status",
+        "PostFilter.status!",
+        "PostFilter.tags",
+        "Query.posts",
+        "Query.posts.filter",
+        "Query.posts.first",
+        "Query.posts.first!",
+        "Query.posts.order",
+        "Range.from",
+        "Range.from!",
+        "Range.to",
+        "Status.ACTIVE",
+        "Status.DONE",
+        "Status.PAUSED",
+        "String"
+      ]
+    },
+    {
+      "variables": null,
+      "coordinates": [
+        "Color.GREEN",
+        "Color.RED",
+        "Int",
+        "JSON",
+        "Order.ASC",
+        "Order.DESC",
+        "Post.id",
+        "PostFilter.colors",
+        "PostFilter.meta",
+        "PostFilter.nested",
+        "PostFilter.range",
+        "PostFilter.range!",
+        "PostFilter.status",
+        "PostFilter.status!",
+        "PostFilter.tags",
+        "Query.posts",
+        "Query.posts.filter",
+        "Query.posts.first",
+        "Query.posts.order",
+        "Range.from",
+        "Range.from!",
+        "Range.to",
+        "Status.ACTIVE",
+        "Status.DONE",
+        "Status.PAUSED",
+        "String"
+      ]
+    }
+  ]
+},
+{
+  "name": "two_named_operations",
+  "document": "query B { status }\n    query A { ping user(id: \"1\") { name } }",
+  "normalized": "query A{ping user(id:\"\"){name}}query B{status}",
+  "runs": [
+    {
+      "variables": null,
+      "coordinates": [
+        "ID",
+        "Query.ping",
+        "Query.status",
+        "Query.user",
+        "Query.user.id",
+        "Query.user.id!",
+        "Status.ACTIVE",
+        "Status.DONE",
+        "Status.PAUSED",
+        "User.name"
+      ]
+    }
+  ]
+},
+{
+  "name": "anonymous_operation_with_variables",
+  "document": "query ($id: ID!, $first: Int) {\n      user(id: $id) { friends(first: $first, after: \"c\") { name } }\n    }",
+  "normalized": "query($first:Int$id:ID!){user(id:$id){friends(after:\"\" first:$first){name}}}",
+  "runs": [
+    {
+      "variables": {
+        "id": "1",
+        "first": 2
+      },
+      "coordinates": [
+        "ID",
+        "Int",
+        "Query.user",
+        "Query.user.id",
+        "Query.user.id!",
+        "String",
+        "User.friends",
+        "User.friends.after",
+        "User.friends.after!",
+        "User.friends.first",
+        "User.friends.first!",
+        "User.name"
+      ]
+    },
+    {
+      "variables": {
+        "id": "1"
+      },
+      "coordinates": [
+        "ID",
+        "Int",
+        "Query.user",
+        "Query.user.id",
+        "Query.user.id!",
+        "String",
+        "User.friends",
+        "User.friends.after",
+        "User.friends.after!",
+        "User.friends.first",
+        "User.name"
+      ]
+    },
+    {
+      "variables": null,
+      "coordinates": [
+        "ID",
+        "Int",
+        "Query.user",
+        "Query.user.id",
+        "String",
+        "User.friends",
+        "User.friends.after",
+        "User.friends.after!",
+        "User.friends.first",
+        "User.name"
+      ]
+    }
+  ]
+},
+{
+  "name": "introspection",
+  "document": "{\n      __typename\n      __schema { queryType { name } types { kind } }\n      __type(name: \"User\") { name enumValues { name } }\n    }",
+  "normalized": "{__schema{queryType{name}types{kind}}__type(name:\"\"){enumValues{name}name}__typename}",
+  "runs": [
+    {
+      "variables": null,
+      "coordinates": [
+        "Query.__schema",
+        "Query.__type",
+        "Query.__type.name",
+        "Query.__type.name!",
+        "Query.__typename",
+        "String",
+        "__EnumValue.name",
+        "__Schema.queryType",
+        "__Schema.types",
+        "__Type.enumValues",
+        "__Type.kind",
+        "__Type.name",
+        "__TypeKind.ENUM",
+        "__TypeKind.INPUT_OBJECT",
+        "__TypeKind.INTERFACE",
+        "__TypeKind.LIST",
+        "__TypeKind.NON_NULL",
+        "__TypeKind.OBJECT",
+        "__TypeKind.SCALAR",
+        "__TypeKind.UNION"
+      ]
+    }
+  ]
+},
+{
+  "name": "object_literal_for_a_non_null_custom_scalar",
+  "document": "{ echo(strictJson: { a: 1 }) }",
+  "normalized": "{echo(strictJson:{a:0})}",
+  "runs": [
+    {
+      "variables": null,
+      "error": "Expected an Input type, got nothing"
+    }
+  ]
+}
+]
+}

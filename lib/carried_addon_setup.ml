@@ -173,7 +173,7 @@ let collapse_lexical path =
          | ".." ->
            (match acc with
             | top :: rest when not (String.equal top "..") -> rest
-            | _ -> if is_abs then acc else ".." :: acc)
+            | [] | _ :: _ -> if is_abs then acc else ".." :: acc)
          | seg -> seg :: acc)
       []
       parts
@@ -288,28 +288,35 @@ let collect_manifest_protected ~base_path =
                     | Some fields ->
                       (match List.assoc_opt "manifest_path" fields with
                        | None -> loop dirs prefixes rest
-                       | Some (Otoml.TomlString raw_path) when String.trim raw_path <> "" ->
-                         let resolved =
-                           if Filename.is_relative raw_path
-                           then Filename.concat decl_dir raw_path
-                           else raw_path
-                         in
-                         let collapsed = collapse_lexical resolved in
-                         let real_dir =
-                           match realpath_opt resolved with
-                           | Some r -> [ Filename.dirname r ]
-                           | None -> []
-                         in
-                         let dirs =
-                           with_realpath (Filename.dirname resolved)
-                           @ with_realpath (Filename.dirname collapsed)
-                           @ real_dir @ dirs
-                         in
-                         let prefixes =
-                           with_realpath resolved @ with_realpath collapsed @ prefixes
-                         in
-                         loop dirs prefixes rest
-                       | Some _ -> None)))
+                       | Some (Otoml.TomlString raw_path) ->
+                         if String.trim raw_path = "" then None
+                         else (
+                           let resolved =
+                             if Filename.is_relative raw_path
+                             then Filename.concat decl_dir raw_path
+                             else raw_path
+                           in
+                           let collapsed = collapse_lexical resolved in
+                           let real_dir =
+                             match realpath_opt resolved with
+                             | Some r -> [ Filename.dirname r ]
+                             | None -> []
+                           in
+                           let dirs =
+                             with_realpath (Filename.dirname resolved)
+                             @ with_realpath (Filename.dirname collapsed)
+                             @ real_dir @ dirs
+                           in
+                           let prefixes =
+                             with_realpath resolved @ with_realpath collapsed @ prefixes
+                           in
+                           loop dirs prefixes rest)
+                       | Some
+                           ( Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
+                           | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
+                           | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ | Otoml.TomlArray _
+                           | Otoml.TomlTable _ | Otoml.TomlInlineTable _
+                           | Otoml.TomlTableArray _ ) -> None)))
           in
           loop [] [] (Array.to_list entries))
      | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> None)

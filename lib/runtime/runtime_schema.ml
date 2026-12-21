@@ -841,9 +841,8 @@ let exec_ssh_endpoint_note (cfg : config) (name : string) : string option =
   List.assoc_opt name cfg.exec_ssh_endpoint_notes
 ;;
 
-(** Runtime id derived from a binding: ["provider.model"]. Single source of id
-    derivation, shared by {!Runtime_instance.id_of_binding} and any caller indexing
-    runtimes by id. *)
+(** Project a declaration through the same ID constructor as the setup
+    writer and account verification clients. *)
 let binding_key (b : binding) : string =
-  Printf.sprintf "%s.%s" b.provider_id b.model_id
+  Runtime_binding_key.make ~provider_id:b.provider_id ~model_id:b.model_id
 ;;

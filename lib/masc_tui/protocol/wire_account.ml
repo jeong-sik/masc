@@ -15,36 +15,6 @@ let require_object ~context = function
   | `Assoc _ as obj -> Ok obj
   | bad -> field_type_error context "an object" bad
 
-let required_object_field json key =
-  let* value = required_member json key in
-  match value with
-  | `Assoc _ as obj -> Ok obj
-  | bad -> field_type_error key "an object" bad
-
-let required_nullable_object_field json key =
-  let* value = required_member json key in
-  match value with
-  | `Null -> Ok None
-  | `Assoc _ as obj -> Ok (Some obj)
-  | bad -> field_type_error key "an object or null" bad
-
-let required_bool_field json key =
-  let* value = required_member json key in
-  match value with
-  | `Bool b -> Ok b
-  | bad -> field_type_error key "a boolean" bad
-
-let required_nullable_nonblank_string json key =
-  let* value = required_member json key in
-  match value with
-  | `Null -> Ok None
-  | `String s ->
-      let trimmed = String.trim s in
-      if String.equal trimmed "" then
-        Error (Printf.sprintf "field %S must not be blank" key)
-      else Ok (Some trimmed)
-  | bad -> field_type_error key "a string or null" bad
-
 (* ---- Provider Accounts & Runtimes ---- *)
 
 type provider_key_state =
@@ -353,68 +323,8 @@ let decode_person_integrations_snapshot json =
 
 (* ---- Verification ([POST /api/v1/setup/accounts/verify]) ---- *)
 
-type verification_status =
-  | Verify_verified
-  | Verify_failed
-  | Verify_unavailable
-
-let verification_status_to_string = function
-  | Verify_verified -> "verified"
-  | Verify_failed -> "failed"
-  | Verify_unavailable -> "unavailable"
-
-let verification_status_of_string = function
-  | "verified" -> Ok Verify_verified
-  | "failed" -> Ok Verify_failed
-  | "unavailable" -> Ok Verify_unavailable
-  | other -> Error (Printf.sprintf "unknown verification status %S" other)
-
-type verification_checks = {
-  response : bool;
-  tool_called : bool;
-  tool_roundtrip : bool;
-}
-
-type verification_failure = {
-  code : string;
-  message : string;
-  detail : string option;
-}
-
-type verification_result = {
-  schema : string;
-  runtime_id : string;
-  model : string option;
-  observed_model : string option;
-  status : verification_status;
-  checks : verification_checks;
-  failure : verification_failure option;
-}
-
-type runtime_record_outcome =
-  | Runtime_made
-  | Runtime_existing
-
-let runtime_record_outcome_to_string = function
-  | Runtime_made -> "made"
-  | Runtime_existing -> "existing"
-
-let runtime_record_outcome_of_string = function
-  | "made" -> Ok Runtime_made
-  | "existing" -> Ok Runtime_existing
-  | other -> Error (Printf.sprintf "unknown runtime record outcome %S" other)
-
-type verified_runtime = {
-  runtime_id : string;
-  record : runtime_record_outcome;
-}
-
-type account_verify_response = {
-  verification : verification_result;
-  runtime : verified_runtime option;
-}
-
-let expected_verification_schema = "masc.runtime_verification.v1"
+module Verification = Runtime_verification_account
+type account_verify_response = Verification.t
 
 let encode_account_verify ~provider_account_id ~model =
   `Assoc
@@ -423,62 +333,9 @@ let encode_account_verify ~provider_account_id ~model =
       ("model", `String (String.trim model));
     ]
 
-let decode_account_verify_response json =
-  let* obj = require_object ~context:setup_accounts_verify_path json in
-  let* vobj = required_object_field obj "verification" in
-  let* schema = required_nonblank_string vobj "schema" in
-  let* () =
-    if String.equal schema expected_verification_schema then Ok ()
-    else
-      Error
-        (Printf.sprintf "unexpected verification schema %S (expected %S)" schema
-           expected_verification_schema)
-  in
-  let* runtime_id = required_nonblank_string vobj "runtime_id" in
-  let* model = required_nullable_nonblank_string vobj "model" in
-  let* observed_model =
-    required_nullable_nonblank_string vobj "observed_model"
-  in
-  let* status_raw = required_nonblank_string vobj "status" in
-  let* status = verification_status_of_string status_raw in
-  let* checks_obj = required_object_field vobj "checks" in
-  let* response = required_bool_field checks_obj "response" in
-  let* tool_called = required_bool_field checks_obj "tool_called" in
-  let* tool_roundtrip = required_bool_field checks_obj "tool_roundtrip" in
-  let* failure_obj = required_nullable_object_field vobj "failure" in
-  let* failure =
-    match failure_obj with
-    | None -> Ok None
-    | Some fobj ->
-        let* code = required_nonblank_string fobj "code" in
-        let* message = required_nonblank_string fobj "message" in
-        let* detail = required_nullable_nonblank_string fobj "detail" in
-        Ok (Some { code; message; detail })
-  in
-  let* runtime_obj = required_nullable_object_field obj "runtime" in
-  let* runtime =
-    match runtime_obj with
-    | None -> Ok None
-    | Some robj ->
-        let* rt_id = required_nonblank_string robj "runtime_id" in
-        let* rec_raw = required_nonblank_string robj "record" in
-        let* record = runtime_record_outcome_of_string rec_raw in
-        Ok (Some { runtime_id = rt_id; record })
-  in
-  Ok
-    {
-      verification =
-        {
-          schema;
-          runtime_id;
-          model;
-          observed_model;
-          status;
-          checks = { response; tool_called; tool_roundtrip };
-          failure;
-        };
-      runtime;
-    }
+let decode_account_verify_response ~provider_account_id ~model =
+  Verification.of_json ~provider_account_id:(String.trim provider_account_id)
+    ~model:(String.trim model)
 
 (* ---- Key Account Registration, Replacement & Removal ---- *)
 

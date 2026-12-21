@@ -3326,10 +3326,10 @@ let execute_post t ~epoch req =
             Some
               (Msg.Reply_ma_setup_account_key_register
                  { integration_id; result })
-        | Cmd.Post_setup_account_verify { provider_account_id; _ } ->
+        | Cmd.Post_setup_account_verify { provider_account_id; model } ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_account.decode_account_verify_response
+                ~decode:(Wire_account.decode_account_verify_response ~provider_account_id ~model)
             in
             Some
               (Msg.Reply_setup_account_verify { provider_account_id; result })

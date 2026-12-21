@@ -671,9 +671,7 @@ let person_runtime in_call person ~base_path ~binding =
     |> Result.map_error (fun _ -> Refused (`Bad_request, "This model makes no valid Runtime id.")) in
   Ok { provider_account_id = id; runtime_id; runtime }
 
-type recorded = Made | Existing
-
-let recorded_label = function Made -> "made" | Existing -> "existing"
+module Verification = Runtime_verification_account
 
 let runtime_failure = "The Runtime of this account could not be recorded."
 
@@ -691,12 +689,12 @@ let record_runtime person { provider_account_id; runtime_id; runtime = _ } =
   match Authz_runtime_state.find state.Authz_state.runtimes runtime_id with
   | Some { Authz_runtime_state.owner; provider_account_id = account; self_grant = _; self_effects = _ }
     when Authz_types.User_id.equal owner person.user_id
-         && Authz_types.Provider_account_id.equal account provider_account_id -> Ok Existing
+         && Authz_types.Provider_account_id.equal account provider_account_id -> Ok Verification.Existing
   | Some _ -> Error (`Conflict, "Another account has a Runtime of this id.")
   | None ->
     (match Authz_runtime.make person.zone ~user_id:person.user_id ~provider_account_id ~runtime_id
              ~self_effects:verified_runtime_effects ~draw:Auth.generate_token with
-     | Ok (_ : Authz_types.Grant_id.t) -> Ok Made
+     | Ok (_ : Authz_types.Grant_id.t) -> Ok Verification.Made
      | Error error ->
        Log.Server.warn "Runtime %s was not recorded: %s"
          (Authz_types.Runtime_id.to_string runtime_id) (Authz_runtime.error_detail error);
@@ -760,8 +758,7 @@ let verify ~person ~base_path ~body request reqd =
         | Some _ -> Ok `Null
         | None ->
           let* recorded = record_runtime person prepared |> uncoded in
-          Ok (`Assoc [ "runtime_id", `String (Authz_types.Runtime_id.to_string prepared.runtime_id);
-                       "record", `String (recorded_label recorded) ]) in
+          Ok (Verification.recorded_json ~runtime_id:(Authz_types.Runtime_id.to_string prepared.runtime_id) recorded) in
       Ok (`Assoc [ "verification", Runtime_verification.to_member_json result; "runtime", runtime ])) in
   match answer with
   | Error (status, message, code) -> respond ?code ~status ~request reqd message

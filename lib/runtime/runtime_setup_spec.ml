@@ -692,7 +692,7 @@ let render ?include_provider ?(include_model=true) ?wizard_default spec =
   let model_key = match spec.named_provider with
     | None -> model_stem ^ "_" ^ answers_hash (model_hash_input spec)
     | Some named -> provider ^ "-" ^ named.model_key in
-  let runtime_id = provider ^ "." ^ model_key in
+  let runtime_id = Runtime_binding_key.make ~provider_id:provider ~model_id:model_key in
   let display_name = match spec.named_provider with None -> provider | Some named -> named.display_name in
   let fields = ["display-name",`String display_name;"protocol",`String (protocol spec.choice)] in
   let transport_fields,credential = match spec.transport with

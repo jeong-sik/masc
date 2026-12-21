@@ -573,24 +573,21 @@ let apply_http_reply ~now (m : Model.t) reply =
       let account =
         Account_store.apply_verification ~provider_account_id resp m.account
       in
-      let v = resp.verification in
+      let module Check = Wire_account.Verification in
       let level, toast =
-        match v.status with
-        | Wire_account.Verify_verified ->
+        match resp.outcome with
+        | Check.Recorded _ ->
             ( Model.Toast_success
             , Say.make
-                ~ko:(Printf.sprintf "검증 완료: %s (%s)" provider_account_id v.runtime_id)
-                ~en:(Printf.sprintf "Verified: %s (%s)" provider_account_id v.runtime_id) )
-        | Wire_account.Verify_failed | Wire_account.Verify_unavailable ->
-            let reason =
-              match v.failure with
-              | Some f -> Printf.sprintf "%s: %s" f.code f.message
-              | None -> Wire_account.verification_status_to_string v.status
-            in
+                ~ko:(Printf.sprintf "%s 검증 완료 (%s)" provider_account_id resp.runtime_id)
+                ~en:(Printf.sprintf "Verified %s (%s)" provider_account_id resp.runtime_id) )
+        | Check.Refused { code; message } ->
+            let reason = Chat_transcript.scrub_secrets_in_text message |> Text_util.sanitize_single_line in
+            let code = Check.code_name code in
             ( Model.Toast_warning
             , Say.make
-                ~ko:(Printf.sprintf "검증 실패 (%s): %s" provider_account_id reason)
-                ~en:(Printf.sprintf "Verification failed (%s): %s" provider_account_id reason) )
+                ~ko:(Printf.sprintf "%s 검증 실패 · %s (%s)" provider_account_id reason code)
+                ~en:(Printf.sprintf "Check failed for %s · %s (%s)" provider_account_id reason code) )
       in
       ( Model.with_toast ~now ~level toast { m with account }
       , [

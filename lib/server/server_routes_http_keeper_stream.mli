@@ -599,7 +599,7 @@ module For_testing : sig
 
   type operation_wire_projection_mode =
     | Adapter_projects
-    | On_publish_projects
+    | Recorder_projects
     | No_observer_projection
   val operation_wire_projection_mode_of_channel :
     Keeper_continuation_channel.t -> operation_wire_projection_mode

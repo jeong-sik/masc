@@ -1080,7 +1080,7 @@ let gate_channel () =
 let test_projection_mode_covers_every_continuation_channel () =
   let mode_name = function
     | Stream.For_testing.Adapter_projects -> "adapter"
-    | Stream.For_testing.On_publish_projects -> "on_publish"
+    | Stream.For_testing.Recorder_projects -> "recorder"
     | Stream.For_testing.No_observer_projection -> "none"
   in
   let check_mode label expected channel =
@@ -1089,11 +1089,11 @@ let test_projection_mode_covers_every_continuation_channel () =
   in
   check_mode "dashboard" Adapter_projects (dashboard_channel ());
   check_mode "gate" Adapter_projects (gate_channel ());
-  check_mode "discord" On_publish_projects (discord_channel ());
-  check_mode "slack" On_publish_projects (slack_channel ());
-  check_mode "telegram" On_publish_projects (telegram_channel ());
-  check_mode "imessage" On_publish_projects (imessage_channel ());
-  check_mode "keeper" On_publish_projects (keeper_channel ());
+  check_mode "discord" Recorder_projects (discord_channel ());
+  check_mode "slack" Recorder_projects (slack_channel ());
+  check_mode "telegram" Recorder_projects (telegram_channel ());
+  check_mode "imessage" Recorder_projects (imessage_channel ());
+  check_mode "keeper" Recorder_projects (keeper_channel ());
   check_mode "unrouted" No_observer_projection
     (Keeper_continuation_channel.unrouted "missing route")
 
@@ -1305,6 +1305,50 @@ let test_a_rerun_after_a_cut_turn_closes_its_items_live () =
     check (list string) "a fold read after turn 2 began appending gives the same state"
       [ "TEXT_MESSAGE_END"; "TOOL_CALL_END"; "masc.KEEPER_TURN_STARTED" ] turn_two_start
 
+(* What gathers behind one slow append becomes frames all at once, and an
+   observer's queue holds [Sse.stream_capacity] of them. An observer that takes
+   what it is given stays connected through a batch larger than that. *)
+let test_a_large_batch_leaves_a_reading_observer_connected () =
+  with_bus_workspace @@ fun ~sw ~base_path ->
+  let operation_id = "op-large-batch" in
+  let op_id = Keeper_chat_operation.Operation_id.of_string operation_id |> ok_or_fail in
+  let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id () in
+  let session_id = "observer-of-a-large-batch" in
+  let (_ : Masc.Session.McpSessionStore.mcp_session) =
+    Masc.Session.McpSessionStore.get_or_create ~id:session_id ()
+  in
+  let queue =
+    match
+      Sse.register ~kind:Sse.Observer ~may_read:(fun _ -> true) ~on_disconnect:ignore
+        ~credential:(Masc_test_deps.sse_credential "large-batch-observer") session_id
+        ~last_event_id:0
+    with
+    | Ok (_, queue) -> queue
+    | Error error -> fail (Sse.registration_error_to_string error)
+  in
+  Fun.protect ~finally:(fun () -> Sse.unregister session_id) @@ fun () ->
+  let taken = ref 0 in
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    let rec take () =
+      let (_ : Sse.delivery) = Sse.take_delivery queue in
+      incr taken;
+      take ()
+    in
+    take ());
+  let events =
+    Stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
+      ~continuation_channel:(discord_channel ()) ~first_seq:0
+      ~journals:[ op_id, journal ] ()
+  in
+  Events.reader_gone events;
+  let pieces = 2 * Sse.stream_capacity in
+  for _ = 1 to pieces do
+    Events.publish events (Events.Text_delta { text = "x"; response = Events.Server_text })
+  done;
+  Events.close events;
+  check bool "the observer is still connected" true (Sse.exists session_id);
+  check bool "it took a frame for every piece" true (!taken >= pieces)
+
 let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
   with_bus_workspace @@ fun ~sw ~base_path ->
   let keeper_name = "connector-live" in
@@ -1488,11 +1532,11 @@ let test_connector_bus_projects_batch_members_and_settles_interruption () =
       (List.length (error_entries (read_journal ~base_path ~keeper_name ~operation_id:op_id))))
     [ op_a_str; op_b_str ]
 
-let test_dashboard_and_unrouted_buses_skip_on_publish_projection () =
+let test_dashboard_and_unrouted_buses_skip_the_recorder_projection () =
   with_bus_workspace @@ fun ~sw ~base_path ->
-  let keeper_name = "no-on-publish" in
+  let keeper_name = "no-recorder-projection" in
   let sse_received = ref [] in
-  let sub_id = "test-no-on-publish-observer" in
+  let sub_id = "test-no-recorder-projection-observer" in
   Sse.subscribe_external ~may_read:(fun _ -> true) ~id:sub_id
     ~callback:(fun ev -> sse_received := ev :: !sse_received) ();
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external sub_id) @@ fun () ->
@@ -1509,7 +1553,7 @@ let test_dashboard_and_unrouted_buses_skip_on_publish_projection () =
     Events.publish events (Events.Run_started { run_id = "r"; thread_id = "keeper:" ^ keeper_name });
     Events.publish events (Events.Text_delta { text = "hello"; response = Events.Server_text });
     Events.close events;
-    check int (label ^ " emits no on_publish observer frames") 0
+    check int (label ^ " emits no observer frames from the recorder") 0
       (List.length (observer_op_events ~keeper_name !sse_received));
     check int (label ^ " still journals every event") 2
       (List.length (read_journal ~base_path ~keeper_name ~operation_id:op_str)))
@@ -1619,10 +1663,12 @@ let () =
             test_projection_mode_covers_every_continuation_channel
         ; test_case "connector bus streams live observer events and redacts secrets" `Quick
             test_connector_bus_streams_live_observer_events_and_redacts_secrets
+        ; test_case "a large batch leaves a reading observer connected" `Quick
+            test_a_large_batch_leaves_a_reading_observer_connected
         ; test_case "connector bus projects batch members and settles interruption" `Quick
             test_connector_bus_projects_batch_members_and_settles_interruption
-        ; test_case "dashboard, gate, and unrouted buses skip on_publish projection" `Quick
-            test_dashboard_and_unrouted_buses_skip_on_publish_projection
+        ; test_case "dashboard, gate, and unrouted buses skip the recorder projection" `Quick
+            test_dashboard_and_unrouted_buses_skip_the_recorder_projection
         ; test_case "connector bus masks internal event error detail" `Quick
             test_connector_bus_masks_internal_event_error_detail
         ; test_case "connector delivery failure ends the run after the turn finished" `Quick

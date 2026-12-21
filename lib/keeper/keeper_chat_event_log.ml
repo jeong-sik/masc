@@ -997,18 +997,25 @@ let event_floats_are_finite = function
   | Tool_context_block _ -> true
 ;;
 
+(* An event whose line cannot be built is an [Error] too, so it costs its own
+   line and not the batch it came in. *)
 let line_of_entry ?operation_settlement journal ({ seq; ts; event } as entry) =
   if (not (float_is_finite ts)) || not (event_floats_are_finite event)
   then
     Error (Printf.sprintf
       "refusing to journal non-finite float path=%s seq=%d" journal.path seq)
-  else
-    let fields = journaled_event_fields entry in
-    let envelope = match operation_settlement with
-      | Some settlement ->
-          `Assoc (fields @ ["operation_settlement", operation_settlement_to_json settlement])
-      | None -> `Assoc fields in
-    Ok (Yojson.Safe.to_string envelope ^ "\n")
+  else (
+    match
+      let fields = journaled_event_fields entry in
+      let envelope = match operation_settlement with
+        | Some settlement ->
+            `Assoc (fields @ ["operation_settlement", operation_settlement_to_json settlement])
+        | None -> `Assoc fields in
+      Yojson.Safe.to_string envelope ^ "\n"
+    with
+    | line -> Ok line
+    | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
+    | exception exn -> Error (Printexc.to_string exn))
 ;;
 
 (* One file transaction, whether [lines] is one line or many. The result covers

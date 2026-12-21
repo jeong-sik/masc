@@ -325,7 +325,8 @@ type keeper_chat_event =
 (** {1 Stream operations} *)
 
 val bus_capacity : int
-(** Events the bus buffers before [publish] suspends the publisher. *)
+(** Events the bus holds for a reader that is behind. A full bus suspends the
+    hand-over of the next event ({!publish}). *)
 
 type t
 (** Bounded per-turn event stream plus its optional recorder. One publisher
@@ -387,7 +388,8 @@ type published =
 
     [sw] owns the fiber that calls [record] behind the publisher. It must
     outlive the last {!publish} of a turn that is not interrupted. Once it is
-    off, the publisher calls [record] itself. *)
+    off, what is queued waits for the next event {!publish} does not queue, or
+    for {!close}, and the publisher calls [record] itself. *)
 type recorder =
   { sw : Eio.Switch.t
   ; record : published list -> unit
@@ -408,13 +410,15 @@ val create :
 (** [publish t event] adds [event] to the stream, after the recorder (if any)
     has it.
 
-    With a recorder, a piece of a block the provider is still writing (a text,
-    thinking or tool-argument delta) is queued and this call returns: the
-    publisher is the fiber that reads the provider's stream, and it must not
-    wait for the disk between pieces. Pieces published while a batch is being
-    recorded make up the next batch. Any other event returns only once it and
-    every event before it are recorded and handed to the reader, so what
-    follows a boundary can rely on the journal up to it.
+    With a recorder, an event that comes once per chunk of something still
+    being written is queued and this call returns: a text, thinking or
+    tool-argument delta, a native tool's progress, or the usage so far of a
+    response that has not stopped. The publisher is the fiber that reads the
+    provider's stream, and it must not wait for the disk between chunks. What
+    is queued while a batch is being recorded makes up the next batch. Any
+    other event returns only once it and every event before it are recorded
+    and handed to the reader, so what follows a boundary can rely on the
+    journal up to it.
 
     A full stream suspends the hand-over until a reader frees a slot (Eio
     backpressure), and the publisher with it at the next event that waits.

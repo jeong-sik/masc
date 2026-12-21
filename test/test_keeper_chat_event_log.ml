@@ -500,16 +500,20 @@ let test_journal_append_is_fail_open () =
            ()
        in
        let since_seq = (Log.Ring.bounds ()).total - 1 in
-       append_event journal ~seq:0 ~ts:1_762_300_000.0
-         (E.Text_delta { text = "dropped"; response = Server_text });
-       let errors = Log.Ring.recent ~module_filter:"Keeper" ~since_seq () in
-       Alcotest.(check bool) "append failure reaches the Keeper error log" true
-         (List.exists
-            (fun (entry : Log.Ring.entry) ->
-              entry.level = Log.Error
-              && String.starts_with ~prefix:"keeper_chat_event_log: journal append failed "
-                   entry.message)
-            errors))
+       let dropped seq =
+         { L.seq; ts = 1_762_300_000.0; event = E.Text_delta { text = "dropped"; response = Server_text } }
+       in
+       L.append_batch journal [ dropped 0; dropped 1 ];
+       let errors =
+         List.filter
+           (fun (entry : Log.Ring.entry) ->
+             entry.level = Log.Error
+             && String.starts_with ~prefix:"keeper_chat_event_log: journal append failed "
+                  entry.message)
+           (Log.Ring.recent ~module_filter:"Keeper" ~since_seq ())
+       in
+       Alcotest.(check int) "the Keeper error log names every event the batch lost" 2
+         (List.length errors))
 
 
 let test_journal_skips_non_finite_floats () =
@@ -925,6 +929,23 @@ let test_recorder_receives_monotonic_seq () =
    | Masc.Keeper_chat_events.Next (E.Text_delta {text="a"; response=Server_text}) -> ()
    | _ -> Alcotest.fail "first subscribed event mismatch")
 
+(* What a provider can send once per chunk: text, the output of a native tool
+   that is running, the usage of a response that has not stopped. *)
+let sent_once_per_chunk =
+  [ piece "0"
+  ; piece "1"
+  ; E.Native_tool_progress
+      ( { occurrence = { stream_scope = 0; provider_message_id = None; block_index = 1 }
+        ; tool_call_id = Some "native-1"
+        ; tool_call_name = Some "shell"
+        }
+      , Runtime_native_tools.Output_observed { byte_count = 64 } )
+  ; E.Agent_core_stream_message_delta
+      { content_generation = 0; stream_scope = 0; stop_reason = None; usage = None }
+  ; piece "2"
+  ]
+;;
+
 (* The publisher is the fiber that reads the provider's stream. A piece it
    publishes while the journal is still writing must not hold it, and the
    pieces that gather meanwhile are one append. *)
@@ -938,7 +959,7 @@ let test_pieces_do_not_wait_for_the_journal () =
     keep batch
   in
   let bus = Masc.Keeper_chat_events.create ~recorder:{ sw; record } () in
-  List.iter (Masc.Keeper_chat_events.publish bus) (List.init 5 (fun i -> piece (string_of_int i)));
+  List.iter (Masc.Keeper_chat_events.publish bus) sent_once_per_chunk;
   Alcotest.(check (list (list int)))
     "every publish returned with the first append still running" []
     (seqs_of_batches (batches ()));
@@ -951,13 +972,13 @@ let test_pieces_do_not_wait_for_the_journal () =
     "a boundary returns once it and every piece before it are recorded"
     [ [ 0 ]; [ 1; 2; 3; 4; 5 ] ]
     (seqs_of_batches (batches ()));
-  let rec texts acc =
+  let rec read acc =
     match Masc.Keeper_chat_events.take_nonblocking bus with
-    | Some (E.Text_delta { text; _ }) -> texts (text :: acc)
-    | Some _ -> texts acc
+    | Some event -> read (event :: acc)
     | None -> List.rev acc
   in
-  Alcotest.(check (list string)) "the reader gets them in order" [ "0"; "1"; "2"; "3"; "4" ] (texts [])
+  Alcotest.(check bool) "the reader gets them in order" true
+    (read [] = sent_once_per_chunk @ [ E.Text_message_end ])
 
 (* An interrupt takes the turn's switch down while pieces are being recorded.
    The turn still publishes how it ended, and nothing published is missing
@@ -980,7 +1001,7 @@ let test_an_interrupted_turn_records_everything_it_published () =
        Eio.Cancel.protect (fun () ->
          Masc.Keeper_chat_events.publish bus (piece "after the interrupt");
          Masc.Keeper_chat_events.publish bus (E.Event_error { message = "interrupted" });
-         Masc.Keeper_chat_events.publish bus (piece "no fiber left to record this");
+         Masc.Keeper_chat_events.publish bus (piece "for the close to record");
          Masc.Keeper_chat_events.close bus))
    with
    | () -> Alcotest.fail "the switch reports the interrupt"

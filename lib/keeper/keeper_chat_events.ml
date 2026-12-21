@@ -432,7 +432,9 @@ let create ?(first_seq = 0) ?(now = Time_compat.now) ?recorder () =
   }
 ;;
 
-(* A piece of a block the provider is still writing. The publisher goes on
+(* What arrives once per chunk while something is still being written: a piece
+   of an open block, more output from a native tool that is running, or the
+   usage so far of a response that has not stopped. The publisher goes on
    without waiting for its journal line, because the fiber that publishes it is
    the one that reads the provider's stream: waiting left the stream unread for
    one file append per piece. On 2026-12-21, on an overloaded host, that took
@@ -440,15 +442,18 @@ let create ?(first_seq = 0) ?(now = Time_compat.now) ?recorder () =
    connections that lagged.
 
    Every other event waits for its own line and all lines before it. A block's
-   stop, a response's end and the turn's terminal event are such events, so no
-   boundary is announced over a piece the journal does not hold yet. *)
-let is_piece_of_open_block = function
+   stop, a response's stop reason and the turn's terminal event are such
+   events, so no boundary is announced over a piece the journal does not hold
+   yet. *)
+let comes_once_per_chunk = function
   | Text_delta _
   | Agent_core_thinking_delta _
   | Agent_core_thinking_snapshot _
   | Agent_core_thinking_signature_delta _
   | Tool_call_args _
-  | Tool_call_args_snapshot _ -> true
+  | Tool_call_args_snapshot _
+  | Native_tool_progress _
+  | Agent_core_stream_message_delta { stop_reason = None; _ } -> true
   | Run_started _
   | Batch_bound _
   | Text_message_start _
@@ -462,7 +467,7 @@ let is_piece_of_open_block = function
   | Provider_retry_observed _
   | Agent_core_runtime_attempt_started _
   | Agent_core_stream_message_start _
-  | Agent_core_stream_message_delta _
+  | Agent_core_stream_message_delta { stop_reason = Some _; _ }
   | Agent_core_stream_message_stop _
   | Agent_core_stream_ping
   | Agent_core_content_block_start _
@@ -475,7 +480,6 @@ let is_piece_of_open_block = function
   | Tool_call_end _
   | Native_tool_start _
   | Native_tool_end _
-  | Native_tool_progress _
   | Tool_approval_requested _
   | Tool_approval_settled _
   | Tool_result_ready _
@@ -531,14 +535,12 @@ let settle_waiting t recorder =
         done))
 ;;
 
+(* An interrupted turn's switch takes no new fiber. A piece published after
+   that stays in [waiting] until the event that says how the turn ended, or
+   {!close}, records it. *)
 let settle_behind t recorder =
   if not t.settling
-  then (
-    match Eio.Switch.get_error recorder.sw with
-    | None -> Eio.Fiber.fork ~sw:recorder.sw (fun () -> settle_waiting t recorder)
-    (* An interrupted turn's switch takes no new fiber, and the turn still
-       publishes how it ended. *)
-    | Some _ -> settle_waiting t recorder)
+  then Eio.Fiber.fork ~sw:recorder.sw (fun () -> settle_waiting t recorder)
 ;;
 
 (* Returns once nothing waits and nothing is being settled. The one publisher
@@ -578,7 +580,7 @@ let publish_with_sequence t event =
    | None -> deliver t published
    | Some recorder ->
      Queue.add published t.waiting;
-     if is_piece_of_open_block event
+     if comes_once_per_chunk event
      then settle_behind t recorder
      else settle_all t recorder);
   seq

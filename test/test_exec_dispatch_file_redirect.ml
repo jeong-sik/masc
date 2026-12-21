@@ -460,7 +460,7 @@ let test_redirect_error_keeps_deadline_and_does_not_replay () =
   Alcotest.(check bool) "redirect diagnostic" true (result.stderr <> "")
 ;;
 
-let with_captured_redirect f =
+let with_captured_redirect ?(stderr = "report") f =
   with_runtime (fun () ->
     let module Capture = Process_output_capture in
     let dir = Filename.temp_dir ~temp_dir "captured-" "" in
@@ -473,7 +473,7 @@ let with_captured_redirect f =
     let (), files =
       Capture.with_capture ~capture_dir:dir (fun capture ->
         Capture.append capture ~stream:Stdout bytes;
-        Capture.append capture ~stream:Stderr "report";
+        Capture.append capture ~stream:Stderr stderr;
         Capture.end_of_stream capture ~stream:Stdout;
         Capture.end_of_stream capture ~stream:Stderr)
     in
@@ -481,7 +481,7 @@ let with_captured_redirect f =
       let runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~argv:_ ~env:_ ~cwd:_ =
         E.Sandbox_target.Ran
           { output_files = Some files; status = Unix.WEXITED 0
-          ; stdout = "preview"; stderr = "report" }
+          ; stdout = "preview"; stderr }
       in
       let sink fd path = E.Redirect_scope.File {fd; target = host_target path; mode} in
       let redirects = sink 1 output :: (if both then [sink 2 diagnostic] else []) in
@@ -521,6 +521,16 @@ let test_redirect_checks_both_streams_before_writing () =
     ; Capture.Complete_file {path; byte_length = byte_length + 1} ]
 ;;
 
+let test_aliases_are_truncated_before_either_transfer () =
+  with_captured_redirect ~stderr:"" @@ fun ~run ~files:_ ~output ~diagnostic ~bytes ->
+  write_file output "old";
+  Unix.link output diagnostic;
+  let result = run ~both:true () in
+  Alcotest.(check bool) "two writes completed" true (exited_zero result);
+  Alcotest.(check bool) "empty diagnostic did not erase stdout" true
+    (read_file diagnostic = bytes)
+;;
+
 let test_redirect_cannot_overwrite_a_capture () =
   with_captured_redirect @@ fun ~run ~files ~output ~diagnostic:_ ~bytes:_ ->
   let source = match files.Process_output_capture.stderr with
@@ -552,12 +562,14 @@ let test_unavailable_runner_leaves_destination_alone () =
 (* Run under Bash's one-KiB soft limit in a child only. An unchecked write
    beyond it could signal the entire process. *)
 let redirect_limit_probe out =
-  let invoke mode stdout =
+  let invoke ?(path = out) ?also mode stdout =
     let runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~argv:_ ~env:_ ~cwd:_ =
-      E.Sandbox_target.Ran { status = Unix.WEXITED 0; stdout; stderr = ""; output_files = None }
+      E.Sandbox_target.Ran { status = Unix.WEXITED 0; stdout; stderr = "d"; output_files = None }
     in
+    let sink fd path = E.Redirect_scope.File {fd; target=host_target path; mode} in
+    let redirects = sink 1 path :: (match also with None -> [] | Some target -> [sink 2 target]) in
     dispatch (simple ~sandbox:(E.Sandbox_target.docker ~image:"fixture" ~runner ())
-        ~redirects:[E.Redirect_scope.File {fd=1; target=host_target out; mode}] "cat" [])
+        ~redirects "cat" [])
   in
   let open E.Redirect_scope in
   let full = "x" ^ String.make 1023 'a' in
@@ -566,12 +578,28 @@ let redirect_limit_probe out =
      && not (exited_zero (invoke Append "b"))
      && not (exited_zero (invoke Write (full ^ "c")))
      && read_file out = full
-  then exit 0 else exit 1
+  then (
+    let alias = out ^ ".second" in
+    Unix.link out alias;
+    let almost = String.make 1023 'a' in
+    write_file out almost;
+    if exited_zero (invoke ~also:alias Append "1") || read_file out <> almost then exit 2;
+    let first, second = Eio_main.run (fun _ ->
+      Eio.Fiber.pair
+        (fun () -> exited_zero (invoke Append "1"))
+        (fun () -> exited_zero (invoke ~path:alias Append "2")))
+    in
+    if first = second || read_file out <> almost ^ (if first then "1" else "2")
+    then exit 3
+    else exit 0)
+  else exit 1
 ;;
 
 let test_redirect_respects_inherited_limit () =
   let out = Filename.temp_file ~temp_dir "extent-" "" in
-  Fun.protect ~finally:(fun () -> remove_if_present out) @@ fun () ->
+  Fun.protect ~finally:(fun () ->
+    remove_if_present out;
+    remove_if_present (out ^ ".second")) @@ fun () ->
   let argv = [| "bash"; "-c"
               ; {|set +o posix && builtin ulimit -S -f 1 && exec "$1" --redirect-size-probe "$2"|}
               ; "probe"; Unix.realpath Sys.executable_name; out |] in
@@ -640,6 +668,8 @@ let () =
             test_unavailable_runner_leaves_destination_alone
         ; Alcotest.test_case "redirect respects the process file size limit" `Quick
             test_redirect_respects_inherited_limit
+        ; Alcotest.test_case "same file truncated before transfers" `Quick
+            test_aliases_are_truncated_before_either_transfer
         ; Alcotest.test_case "stdout_lands_on_disk" `Quick test_stdout_lands_on_disk
         ; Alcotest.test_case "append_adds_to_the_file" `Quick test_append_adds_to_the_file
         ; Alcotest.test_case

@@ -1,0 +1,262 @@
+type short = {
+  name : string;
+  status : string;
+  phase : string;
+  health : string;
+  paused : bool;
+  path_rest : Keeper_turn_driver.walk_rest;
+}
+
+type last_failure = {
+  cause : string;
+  at_unix : float option;
+}
+
+type failure_streak = {
+  count : int;
+  since : float option;
+}
+
+type ready = {
+  runtime_class : string;
+  meta : Keeper_meta_contract.keeper_meta;
+  runtime_id : string;
+  group : string option;
+  status : string;
+  phase : string;
+  health : string;
+  next_action : string option;
+  last_failure : last_failure option;
+  runtime_blocker_summary : string option;
+  runtime_blocker_signature : string option;
+  attention : Keeper_status_bridge_blocker.attention;
+  runtime_lane : Keeper_execution_receipt.runtime_lane_observation option;
+  path_rest : Keeper_turn_driver.walk_rest;
+  disposition :
+    (Keeper_execution_receipt.operator_disposition_kind
+    * Keeper_execution_receipt.operator_disposition_reason)
+    option;
+  failing_since : float option;
+  turn_failure_streak : failure_streak option;
+  recent_turns : Keeper_turn_pulse.pulse option;
+  keepalive_running : bool;
+  context : Keeper_context_observation_projection.reading;
+}
+
+type unreadable = {
+  runtime_class : string;
+  name : string;
+  keepalive_running : bool;
+  error : string;
+  group : Keeper_declared_roster.group;
+  persisted : Keeper_meta_contract.keeper_meta option;
+}
+
+type row =
+  | Ready of ready
+  | Declared of Keeper_declared_roster.t
+  | Unreadable of unreadable
+
+type short_row =
+  | Short_ready of short
+  | Short_unreadable of unreadable
+
+type body =
+  | Short_roster of { names : string list; rows : short_row list }
+  | Named_detail of { names : string list; rows : row list }
+  | Detailed of row list
+
+type page = {
+  body : body;
+  total : int;
+  limit : int;
+  truncated : bool;
+  window : Keeper_roster_page.window option;
+  name : Keeper_id.Keeper_name.t option;
+}
+
+let unreadable_terminal_reason = "effective_meta_read_failed"
+let unreadable_severity = "error"
+let unreadable_next_action = "fix_keeper_toml_or_keeper_instructions"
+
+let row_name = function
+  | Ready (ready : ready) -> ready.meta.name
+  | Declared (declared : Keeper_declared_roster.t) -> declared.name
+  | Unreadable (unreadable : unreadable) -> unreadable.name
+
+let brief_meta_to_json (meta : Keeper_meta_contract.keeper_meta) =
+  `Assoc
+    [ "name", `String meta.name
+    ; "trace_id", `String (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+    ; "created_at", `String meta.created_at
+    ; "updated_at", `String meta.updated_at
+      (* The sandbox the keeper is declared to run in. On the roster because
+         that is where an operator compares keepers: reading it one keeper at
+         a time means opening a detail pane per row, and the question is
+         almost always about the fleet rather than about one of them. *)
+    ; ( "sandbox_profile"
+      , `String
+          (Keeper_types_profile_sandbox.sandbox_profile_to_string
+             meta.sandbox_profile) )
+    ]
+
+(* [release_at] is when the walk releases. It can differ from a time a
+   provider stated: a later path the walk promotes can release first, and a
+   path holding a rate limit and a quota window releases at the later of the
+   two. [release_basis] is who set that time on the path that owns it. *)
+let walk_rest_to_json = function
+  | Keeper_turn_driver.Walk_head_serving { runtime_id } ->
+    `Assoc
+      [ "status", `String Keeper_turn_driver.walk_rest_serving_wire
+      ; "runtime_id", `String runtime_id
+      ]
+  | Keeper_turn_driver.Walk_waits_until { release_at; release_basis; resting_runtime_id } ->
+    `Assoc
+      [ "status", `String Keeper_turn_driver.walk_rest_resting_wire
+      ; "runtime_id", `String resting_runtime_id
+      ; "release_at", `Float release_at
+      ; "release_basis", `String (Keeper_turn_driver.release_basis_to_wire release_basis)
+      ]
+
+let short_to_json (short : short) =
+  `Assoc
+    [ "name", `String short.name
+    ; "status", `String short.status
+    ; "phase", `String short.phase
+    ; "health", `String short.health
+    ; "paused", `Bool short.paused
+    ; "runtime_path_rest", walk_rest_to_json short.path_rest
+    ]
+
+let float_opt_json = function
+  | Some value -> `Float value
+  | None -> `Null
+
+let ready_fields (ready : ready) =
+  let meta = ready.meta in
+  let operator_disposition, operator_disposition_reason =
+    match ready.disposition with
+    | Some (kind, reason) ->
+      ( `String (Keeper_execution_receipt.operator_disposition_kind_to_string kind)
+      , `String (Keeper_execution_receipt.operator_disposition_reason_to_string reason) )
+    | None -> `Null, `Null
+  in
+  [ "runtime_class", `String ready.runtime_class
+  ; "name", `String meta.name
+  ; "group", Json_util.string_opt_to_json ready.group
+  ; "meta", brief_meta_to_json meta
+  ; "status", `String ready.status
+  ; "phase", `String ready.phase
+  ; "health", `String ready.health
+  ; "paused", `Bool meta.paused
+  ; "next_action", Json_util.string_opt_to_json ready.next_action
+  ; ( "last_failure"
+    , match ready.last_failure with
+      | Some { cause; at_unix } ->
+        `Assoc [ "cause", `String cause; "at_unix", float_opt_json at_unix ]
+      | None -> `Null )
+  ; "runtime_blocker_summary", Json_util.string_opt_to_json ready.runtime_blocker_summary
+  ; ( "runtime_blocker_signature"
+    , Json_util.string_opt_to_json ready.runtime_blocker_signature )
+  ; "attention", Keeper_status_bridge_blocker.attention_to_yojson ready.attention
+  ; ( "runtime_lane_observation"
+    , match ready.runtime_lane with
+      | Some observation ->
+        Keeper_execution_receipt.runtime_lane_observation_to_yojson observation
+      | None -> `Null )
+  ; "runtime_path_rest", walk_rest_to_json ready.path_rest
+  ; "operator_disposition", operator_disposition
+  ; "operator_disposition_reason", operator_disposition_reason
+  ; "failing_since", float_opt_json ready.failing_since
+  ; ( "turn_failure_streak"
+    , match ready.turn_failure_streak with
+      | Some { count; since } ->
+        `Assoc [ "count", `Int count; "since", float_opt_json since ]
+      | None -> `Null )
+  ; ( "recent_turns"
+    , match ready.recent_turns with
+      | Some pulse -> Keeper_turn_pulse.pulse_to_json pulse
+      | None -> `Null )
+  ; "keepalive_running", `Bool ready.keepalive_running
+  ; "activation_mode", Keeper_activation_mode.to_yojson meta.activation_mode
+  ; "runtime_id", `String ready.runtime_id
+  ; "created_at", `String meta.created_at
+  ; "updated_at", `String meta.updated_at
+  ]
+  @ Keeper_context_observation_projection.fields_of_reading ready.context
+
+(* The row an unreadable metadata file publishes carries the error status of
+   a tool error envelope ({!Tool_args.error_assoc}). *)
+let unreadable_fields (unreadable : unreadable) =
+  let persisted_fields =
+    match unreadable.persisted with
+    | Some meta ->
+      [ "meta", brief_meta_to_json meta
+      ; "created_at", `String meta.created_at
+      ; "updated_at", `String meta.updated_at
+      ; "activation_mode", Keeper_activation_mode.to_yojson meta.activation_mode
+      ]
+    | None -> [ "meta", `Null; "created_at", `Null; "updated_at", `Null ]
+  in
+  [ "status", `String "error"
+  ; "runtime_class", `String unreadable.runtime_class
+  ; "name", `String unreadable.name
+  ; "keepalive_running", `Bool unreadable.keepalive_running
+  ; ( "effective_meta_error"
+    , `Assoc
+        [ "keeper", `String unreadable.name
+        ; "message", `String unreadable.error
+        ; "terminal_reason", `String unreadable_terminal_reason
+        ; "severity", `String unreadable_severity
+        ; "operator_action_required", `Bool true
+        ; "next_action", `String unreadable_next_action
+        ] )
+  ]
+  @ Keeper_declared_roster.group_fields unreadable.group
+  @ persisted_fields
+
+let row_fields = function
+  | Ready ready -> ready_fields ready
+  | Declared declared -> Keeper_declared_roster.fields declared
+  | Unreadable unreadable -> unreadable_fields unreadable
+
+let row_to_json row = `Assoc (row_fields row)
+
+let short_row_to_json = function
+  | Short_ready short -> short_to_json short
+  | Short_unreadable unreadable -> `Assoc (unreadable_fields unreadable)
+
+let page_to_json ~portrait ~cache_bypassed page =
+  (* A whole row leads with the Keeper's portrait; a short roster row carries
+     none, so its answer never reads equipment. *)
+  let with_portrait row =
+    `Assoc
+      (("portrait", Keeper_portrait_equipment.reading_to_json (portrait (row_name row)))
+       :: row_fields row)
+  in
+  let listing =
+    [ "total", `Int page.total; "limit", `Int page.limit; "truncated", `Bool page.truncated ]
+    @ Option.fold ~none:[] ~some:Keeper_roster_page.window_fields page.window
+    @
+    match page.name with
+    | None -> []
+    | Some name -> [ "name", `String (Keeper_id.Keeper_name.to_string name) ]
+  in
+  let names_json names = `List (List.map (fun name -> `String name) names) in
+  let body =
+    match page.body with
+    | Short_roster { names; rows } ->
+      [ "count", `Int (List.length names)
+      ; "keepers", names_json names
+      ; "items", `List (List.map short_row_to_json rows)
+      ]
+    | Named_detail { names; rows } ->
+      [ "count", `Int (List.length names)
+      ; "keepers", names_json names
+      ; "items", `List (List.map with_portrait rows)
+      ]
+    | Detailed rows ->
+      [ "count", `Int (List.length rows); "keepers", `List (List.map with_portrait rows) ]
+  in
+  let fields = body @ listing in
+  `Assoc (if cache_bypassed then ("projection_cache_bypassed", `Bool true) :: fields else fields)

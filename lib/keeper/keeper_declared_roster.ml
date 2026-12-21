@@ -50,21 +50,26 @@ let group_fields = function
   | Group_unread -> []
   | Group_declared group -> [ "group", Json_util.string_opt_to_json group ]
 
-let to_json row =
-  `Assoc
-    ([ "name", `String row.name
-    ; "runtime_class", `String "keeper"
-    ; "status", `String "unbooted"
-    ; "phase", `String (Keeper_state_machine.phase_to_string Keeper_state_machine.Offline)
-    ; "registered", `Bool false
-    ; "keepalive_running", `Bool false
-    ; declaration_only_key, `Bool true
-      (* Never started, so nothing has failed: the verdict every runtime row
-         carries says the same here. *)
-    ; ( "attention"
-      , Keeper_status_bridge_blocker.attention_to_yojson
-          Keeper_status_bridge_blocker.Attention_clear )
-    ; "preparation_requirements", `List (List.map (fun requirement ->
-        `String (requirement_code requirement)) row.requirements)
-    ]
-    @ group_fields row.group)
+let runtime_class = "keeper"
+let status = "unbooted"
+let phase = Keeper_state_machine.Offline
+
+(* Never started, so nothing has failed: the verdict every runtime row
+   carries says the same here. *)
+let attention = Keeper_status_bridge_blocker.Attention_clear
+
+let fields row =
+  [ "name", `String row.name
+  ; "runtime_class", `String runtime_class
+  ; "status", `String status
+  ; "phase", `String (Keeper_state_machine.phase_to_string phase)
+  ; "registered", `Bool false
+  ; "keepalive_running", `Bool false
+  ; declaration_only_key, `Bool true
+  ; "attention", Keeper_status_bridge_blocker.attention_to_yojson attention
+  ; "preparation_requirements", `List (List.map (fun requirement ->
+      `String (requirement_code requirement)) row.requirements)
+  ]
+  @ group_fields row.group
+
+let to_json row = `Assoc (fields row)

@@ -182,14 +182,17 @@ let slot_to_json { starts_at; tally = { ok; rested; failed }; causes } =
     ]
 ;;
 
+let pulse_to_json pulse =
+  `Assoc
+    [ "known_since", `Float pulse.known_since
+    ; "slots", `List (List.map slot_to_json pulse.slots)
+    ]
+;;
+
 let recent_turns_json ~base_path ~keeper_name =
   match get ~base_path ~keeper_name with
   | None -> `Null
-  | Some pulse ->
-    `Assoc
-      [ "known_since", `Float pulse.known_since
-      ; "slots", `List (List.map slot_to_json pulse.slots)
-      ]
+  | Some pulse -> pulse_to_json pulse
 ;;
 
 let seed ~base_path ~keeper_name pulse =

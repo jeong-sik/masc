@@ -9,10 +9,21 @@ open Keeper_types_profile
 
 include Keeper_tool_surface_ops
 
+type list_error =
+  | List_rejected of string
+  | Roster_unavailable of string
+
+type list_answer = {
+  page : Keeper_roster_row.page;
+  portrait : string -> Keeper_portrait_equipment.reading;
+  cache_bypassed : bool;
+}
+
 (* ctx-free body for keeper_dispatch_ref path.  Uses
    [Workspace.config] only (no Eio fields), letting Keeper_tool_surface register
    masc_keeper_list with [Keeper_dispatch_ref] at module load. *)
-let keeper_list_body ?observer_instance ?candle ?offset ~(config : Workspace.config) args : tool_result =
+let keeper_list_page ?observer_instance ?candle ?offset ~(config : Workspace.config) args
+  : (list_answer, list_error) result =
   let fresh =
     match args with
     | `Assoc fields ->
@@ -38,8 +49,7 @@ let keeper_list_body ?observer_instance ?candle ?offset ~(config : Workspace.con
     | _ -> Ok None
   in
   match fresh, named with
-  | Error detail, _ | Ok _, Error detail ->
-      tool_result_error ~class_:Tool_result.Policy_rejection detail
+  | Error detail, _ | Ok _, Error detail -> Error (List_rejected detail)
   | Ok fresh, Ok named ->
   (* A narrowed answer is read for a change that just happened, so it never
      comes from the list cache and never replaces it. *)
@@ -55,7 +65,7 @@ let keeper_list_body ?observer_instance ?candle ?offset ~(config : Workspace.con
     | exn -> Error (Printexc.to_string exn)
   in
   match persisted_names_result with
-  | Error detail -> tool_result_error ~class_:Tool_result.Runtime_failure detail
+  | Error detail -> Error (Roster_unavailable detail)
   | Ok persisted_names ->
   let limit = max 0 (get_int args "limit" 50) in
   let detailed = get_bool args "detailed" false in
@@ -72,7 +82,7 @@ let keeper_list_body ?observer_instance ?candle ?offset ~(config : Workspace.con
     | None -> path_key
     | Some instance -> instance ^ "\000" ^ path_key
   in
-  let compute () =
+  let compute () : Keeper_roster_row.page =
         let registry_names =
           Keeper_registry.all ~base_path:config.base_path ()
           |> List.map (fun (entry : Keeper_registry.registry_entry) -> entry.name)
@@ -124,63 +134,45 @@ let keeper_list_body ?observer_instance ?candle ?offset ~(config : Workspace.con
            behind masc#29077, where a 129-keeper workspace answered 50 and the
            operational keepers, sorting after ~90 benchmark ones, all fell off
            the end. *)
-        let names, total, truncated, page_fields =
+        let names, total, truncated, window =
           match named with
-          | Some _ -> all_names, List.length all_names, false, []
+          | Some _ -> all_names, List.length all_names, false, None
           | None when detailed && Option.is_some observer_instance ->
               let page = Keeper_roster_page.select ~offset ~limit all_names in
-              page.names, page.total, page.truncated, page.fields
+              page.names, page.total, page.truncated, page.window
           | None ->
               let total = List.length all_names in
-              take limit all_names, total, limit < total, []
+              take limit all_names, total, limit < total, None
         in
-        let rows =
-          names
-          |> List.filter_map (fun name ->
+        (* [truncated] answers "are there names after this page". A whole-row
+           page can hold fewer rows than names when a listed name has no
+           metadata: such a name has nothing to put in a row. *)
+        let rows () =
+          List.filter_map
+            (fun name ->
                match declaration_of name with
-               | Some declaration -> Some (Keeper_declared_roster.to_json declaration)
-               | None ->
-                 keeper_list_row_json_of_shape ~shape:row_shape ~runtime_class:"keeper"
-                   config name)
+               | Some declaration -> Some (Keeper_roster_row.Declared declaration)
+               | None -> keeper_detail_list_row ~runtime_class:"keeper" config name)
+            names
         in
-        (* [truncated] answers "are there names after this page". [count]
-           can still be below [min total limit] in the detailed shape when a
-           listed name has no readable metadata and
-           [keeper_list_row_json_of_shape] yields no row. *)
-        let listing =
-          [
-            ("total", `Int total);
-            ("limit", `Int limit);
-            ("truncated", `Bool truncated);
-          ]
-          @ page_fields
-          @ match named with
-            | None -> []
-            | Some named ->
-                [ ("name", `String (Keeper_id.Keeper_name.to_string named)) ]
+        let body : Keeper_roster_row.body =
+          match detailed, named with
+          | false, None ->
+              Short_roster
+                { names
+                ; rows =
+                    List.filter_map
+                      (keeper_short_list_row ~runtime_class:"keeper" config)
+                      names
+                }
+          | false, Some _ -> Named_detail { names; rows = rows () }
+          | true, (None | Some _) -> Detailed (rows ())
         in
-        let json =
-          if not detailed then
-            `Assoc
-              ([
-                 ("count", `Int (List.length names));
-                 ("keepers", `List (List.map (fun name -> `String name) names));
-                 ("items", `List rows);
-               ]
-              @ listing)
-          else
-            `Assoc
-              ([
-                 ("count", `Int (List.length rows));
-                 ("keepers", `List rows);
-               ]
-              @ listing)
-        in
-        json
+        { body; total; limit; truncated; window; name = named }
   in
-  let data =
+  let page =
     if cache_bypassed then compute ()
-    else cached_json_by_key keeper_list_cache ~key:cache_key
+    else cached_by_key keeper_list_cache ~key:cache_key
       ~ttl_s:(keeper_list_cache_ttl_s ()) compute
   in
   (* Equipment bypasses the metadata TTL; one immutable ledger read serves
@@ -191,29 +183,24 @@ let keeper_list_body ?observer_instance ?candle ?offset ~(config : Workspace.con
     | Some observation -> Candle_observe.equipment (Lazy.force observation)
     | None -> Candle_equipment.reader ~now:Time_compat.now ~base_path:config.base_path ())
   in
-  let row = function
-    | `Assoc fields as json ->
-      let portrait = match Json_util.assoc_string_opt "name" json with
-        | Some keeper -> (match (Lazy.force equipment) ~keeper with
-            | Ok value -> Keeper_portrait_equipment.Ready value
-            | Error reason -> Keeper_portrait_equipment.Unavailable reason)
-        | None -> Keeper_portrait_equipment.Unavailable "Keeper name unavailable" in
-      `Assoc (("portrait", Keeper_portrait_equipment.reading_to_json portrait)
-        :: List.remove_assoc "candle_account_revision"
-          (List.remove_assoc "candle_balance_milli" (List.remove_assoc "portrait" fields)))
-    | json -> json in
-  let data = match row_shape, data with
-    | Roster_row, _ -> data
-    | Detail_row, `Assoc fields -> `Assoc (List.map (fun (key, value) ->
-        if key = (if detailed then "keepers" else "items") then
-          match value with `List rows -> key, `List (List.map row rows) | value -> key, value
-        else key, value) fields)
-    | Detail_row, json -> json in
-  let data = match cache_bypassed, data with
-    | true, `Assoc fields ->
-        `Assoc (("projection_cache_bypassed", `Bool true) :: fields)
-    | false, _ | true, _ -> data in
-  tool_result_ok_data data
+  let portrait keeper =
+    match (Lazy.force equipment) ~keeper with
+    | Ok value -> Keeper_portrait_equipment.Ready value
+    | Error reason -> Keeper_portrait_equipment.Unavailable reason
+  in
+  Ok { page; portrait; cache_bypassed }
+
+let keeper_list_body ?observer_instance ?candle ?offset ~(config : Workspace.config) args : tool_result =
+  match keeper_list_page ?observer_instance ?candle ?offset ~config args with
+  | Error (List_rejected detail) ->
+      tool_result_error ~class_:Tool_result.Policy_rejection detail
+  | Error (Roster_unavailable detail) ->
+      tool_result_error ~class_:Tool_result.Runtime_failure detail
+  | Ok { page; portrait; cache_bypassed } ->
+      tool_result_ok_data (Keeper_roster_row.page_to_json ~portrait ~cache_bypassed page)
+
+let observer_page ?candle ?offset ~instance ~config args =
+  keeper_list_page ~observer_instance:instance ?candle ?offset ~config args
 
 let observer_list ?candle ?offset ~instance ~config args =
   keeper_list_body ~observer_instance:instance ?candle ?offset ~config args

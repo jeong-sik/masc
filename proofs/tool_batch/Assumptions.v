@@ -49,6 +49,8 @@ Print Assumptions create_values_preserved.
 Print Assumptions Composition.non_executable_response_has_no_plan.
 Print Assumptions Composition.executable_response_uses_batch_plan.
 Print Assumptions Resource.keys_cover_conflicts.
+Print Assumptions Resource.read_pair.
+Print Assumptions Resource.read_nodes_exact.
 Print Assumptions Resource.group_exact.
 Print Assumptions partition_batches_ext.
 Print Assumptions plan_resources_exact.

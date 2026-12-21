@@ -405,6 +405,16 @@ module Resource =
               else conflicts_with equal r (parents left)
     else false
 
+  (** val read_nodes :
+      int -> ('a1, 'a2) scoped_node list -> ('a1 * 'a2 list) list -> ('a1,
+      'a2) scoped_node list **)
+
+  let rec read_nodes next visited = function
+  | [] -> Stdlib.List.rev visited
+  | current :: rest ->
+    read_nodes (Stdlib.Int.succ next)
+      ((make_node_rev (fun _ _ -> false) next current []) :: visited) rest
+
   (** val conflict : ('a1, 'a2) model -> 'a1 -> 'a1 -> bool **)
 
   let conflict m =
@@ -441,11 +451,53 @@ module Resource =
     | Read -> probe m Write x
     | Write -> Stdlib.List.append (probe m Write x) (probe m Read x)
 
+  (** val readers : ('a1, 'a2) model -> 'a1 list -> bool **)
+
+  let readers m claims =
+    Stdlib.List.for_all (fun x -> Stdlib.not (m.writes x)) claims
+
+  (** val same_primary_writer :
+      ('a1, 'a2) model -> 'a1 -> ('a3 * 'a1 list) -> bool **)
+
+  let same_primary_writer m first call =
+    match snd call with
+    | [] -> false
+    | primary :: _ ->
+      (&&) (m.writes primary) (m.same (m.occupied first) (m.occupied primary))
+
+  (** val common_writer :
+      ('a1, 'a2) model -> ('a3 * 'a1 list) list -> bool **)
+
+  let common_writer m = function
+  | [] -> false
+  | p :: rest ->
+    let (_, l) = p in
+    (match l with
+     | [] -> false
+     | primary :: _ ->
+       (&&) (m.writes primary)
+         (Stdlib.List.for_all (same_primary_writer m primary) rest))
+
   (** val group :
       ('a1, 'a2) model -> ('a3 * 'a1 list) list -> ('a3, 'a1) scoped_group **)
 
-  let group m calls =
-    build_indexed_group (conflict m) (publish m) (request m) calls
+  let group m calls = match calls with
+  | [] -> build_scoped_group (conflict m) calls
+  | _ :: l ->
+    (match l with
+     | [] -> build_scoped_group (conflict m) calls
+     | _ :: l0 ->
+       (match l0 with
+        | [] -> build_scoped_group (conflict m) calls
+        | _ :: _ ->
+          if Stdlib.List.for_all (fun c -> readers m (snd c)) calls
+          then let planned = read_nodes 0 [] calls in
+               { nodes = planned; batch_sizes =
+               (compute_batch_sizes planned) }
+          else if common_writer m calls
+               then build_scoped_group (conflict m) calls
+               else build_indexed_group (conflict m) (publish m) (request m)
+                      calls))
  end
 
 (** val take_scoped :

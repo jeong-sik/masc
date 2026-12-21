@@ -162,6 +162,24 @@ let test_resource_plan () =
        check (list (pair int int)) "one wave per longest chain"
          [ 0, 2; 1, 1; 2, 1; 3, 1 ] group.batch_sizes
      | _ -> fail "lost scoped calls");
+    let edges claims expected =
+      let calls = List.map Option.some claims in
+      let decision = Ordinary_calls calls in
+      match run decision with
+      | Plan_admitted [ Scoped_batch group ] as plan ->
+        check (list (list int)) "complete conflict relation" expected
+          (List.map (fun node -> node.predecessors) group.nodes);
+        check bool "full plan agrees with the pairwise rule" true
+          (plan_admission (Resource.conflict m) scopes mode decision = plan)
+      | _ -> fail "expected a single scoped region"
+    in
+    let read = Read, 0, [] and write = Write, 0, [] in
+    edges [ [ read ]; [ write ] ] [ []; [ 0 ] ];
+    edges [ []; [ read ]; [ Read, 1, [ 0 ]; read ] ] [ []; []; [] ];
+    edges [ [ read ]; [ read; write ]; [ read ] ] [ []; [ 0 ]; [ 1 ] ];
+    edges [ [ write ]; [ write; read ]; [ write ] ] [ []; [ 0 ]; [ 0; 1 ] ];
+    edges [ [ write ]; [ Write, 1, [ 0 ] ]; [ Write, 2, [ 0 ] ] ]
+      [ []; [ 0 ]; [ 0 ] ];
     let mixed = calls @ (None :: calls) in
     List.iter (fun admission ->
       let direct = plan_admission (Resource.conflict m) scopes mode admission in

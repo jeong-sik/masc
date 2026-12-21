@@ -21,12 +21,25 @@ Theorem percent_values :
   percent P50 = 50 /\ percent P90 = 90 /\ percent P95 = 95 /\ percent P99 = 99.
 Proof. repeat split. Qed.
 
-Definition position (p : percentile) (last bias : nat) : nat :=
+(** Every public rule supplies its own bounded offset. The extracted
+    function cannot receive an arbitrary integer as a rounding bias. *)
+Inductive rule := Rounded | Nearest_rank | Linear.
+Definition bias p method :=
+  match method with
+  | Rounded => half
+  | Nearest_rank => Init.Nat.sub (percent p) 1
+  | Linear => 0
+  end.
+
+Lemma bias_bound p method : bias p method < 100.
+Proof. destruct method, p; compute; lia. Qed.
+
+Definition position (p : percentile) (last : nat) (method : rule) : nat :=
   Init.Nat.div last scale * percent p +
-  Init.Nat.div (Init.Nat.modulo last scale * percent p + bias) scale.
+  Init.Nat.div (Init.Nat.modulo last scale * percent p + bias p method) scale.
 
 (** Nearest position on the closed interval of sample indices, ties up. *)
-Definition rounded p last := position p last half.
+Definition rounded p last := position p last Rounded.
 Definition rank (p : percentile) (population : nat) : option nat :=
   match population with
   | O => None
@@ -35,7 +48,7 @@ Definition rank (p : percentile) (population : nat) : option nat :=
 
 (** The empirical CDF uses the first sample covering p percent of the
     population. Its zero-based index is floor((p * n - 1) / 100). *)
-Definition coverage p last := position p last (Init.Nat.sub (percent p) 1).
+Definition coverage p last := position p last Nearest_rank.
 Definition nearest_rank (p : percentile) (population : nat) : option nat :=
   match population with
   | O => None
@@ -49,7 +62,7 @@ Definition fraction p last :=
 Definition linear_rank (p : percentile) (population : nat) : option (nat * nat) :=
   match population with
   | O => None
-  | S last => Some (position p last 0, fraction p last)
+  | S last => Some (position p last Linear, fraction p last)
   end.
 
 Lemma hundred_division n :
@@ -60,30 +73,30 @@ Proof.
   - apply Nat.mod_upper_bound. discriminate.
 Qed.
 
-Theorem position_spec p last bias :
-  100 * position p last bias <= last * percent p + bias <
-  100 * position p last bias + 100.
+Theorem position_spec p last method :
+  100 * position p last method <= last * percent p + bias p method <
+  100 * position p last method + 100.
 Proof.
   pose proof (hundred_division last).
-  pose proof (hundred_division (last mod 100 * percent p + bias)).
+  pose proof (hundred_division (last mod 100 * percent p + bias p method)).
   unfold position. fold PeanoNat.Nat.div PeanoNat.Nat.modulo. change scale with 100.
   destruct p; unfold percent, scale, half, ten in *; lia.
 Qed.
 
-Theorem position_bound p last bias :
-  bias < 100 -> position p last bias <= last.
+Theorem position_bound p last method :
+  position p last method <= last.
 Proof.
-  pose proof (position_spec p last bias).
+  pose proof (position_spec p last method). pose proof (bias_bound p method).
   destruct p; unfold percent, scale, half, ten in *; lia.
 Qed.
 
-Theorem position_fits_machine p last bias bound :
-  bias < 100 -> 100 * 100 <= bound -> S last <= bound ->
+Theorem position_fits_machine p last method bound :
+  100 * 100 <= bound -> S last <= bound ->
   last / 100 * percent p <= bound /\
-  last mod 100 * percent p + bias <= bound /\
-  position p last bias <= bound.
+  last mod 100 * percent p + bias p method <= bound /\
+  position p last method <= bound.
 Proof.
-  intro H. pose proof (position_bound p last bias H).
+  pose proof (position_bound p last method). pose proof (bias_bound p method).
   pose proof (hundred_division last).
   destruct p; unfold percent, scale, half, ten in *; lia.
 Qed.
@@ -91,13 +104,13 @@ Qed.
 Theorem coverage_bracket p last :
   100 * coverage p last < S last * percent p <= 100 * S (coverage p last).
 Proof.
-  unfold coverage. pose proof (position_spec p last (percent p - 1)).
+  unfold coverage. pose proof (position_spec p last Nearest_rank). cbn [bias] in *.
   destruct p; unfold percent, scale, half, ten in *; lia.
 Qed.
 
 Theorem coverage_in_range p last : coverage p last <= last.
 Proof.
-  apply position_bound. destruct p; compute; lia.
+  apply position_bound.
 Qed.
 
 Theorem nearest_rank_spec p n r :
@@ -127,12 +140,12 @@ Proof.
 Qed.
 
 Theorem linear_position p last :
-  last * percent p = 100 * position p last 0 + fraction p last /\
+  last * percent p = 100 * position p last Linear + fraction p last /\
   fraction p last < 100.
 Proof.
   pose proof (hundred_division last).
   pose proof (hundred_division (last mod 100 * percent p)).
-  unfold position, fraction. fold PeanoNat.Nat.div PeanoNat.Nat.modulo.
+  unfold position, fraction. cbn [bias]. fold PeanoNat.Nat.div PeanoNat.Nat.modulo.
   change scale with 100. rewrite Nat.add_0_r.
   destruct p; unfold percent, scale, half, ten in *; lia.
 Qed.
@@ -144,7 +157,7 @@ Proof.
   destruct n as [|last].
   - cbn [linear_rank]. split. discriminate. lia.
   - cbn [linear_rank]. rewrite Nat.sub_1_r. cbn [Nat.pred].
-    pose proof (position_bound p last 0 ltac:(lia)).
+    pose proof (position_bound p last Linear).
     pose proof (linear_position p last).
     split.
     + intro Hpos. injection Hpos. lia.
@@ -160,14 +173,14 @@ Qed.
 Theorem nearest p last :
   100 * rounded p last <= last * percent p + 50 <
   100 * rounded p last + 100.
-Proof. apply position_spec. Qed.
+Proof. exact (position_spec p last Rounded). Qed.
 
 Theorem ties_up p last k :
   last * percent p = 100 * k + 50 -> rounded p last = S k.
 Proof. pose proof (nearest p last). lia. Qed.
 
 Theorem rounded_in_range p last : rounded p last <= last.
-Proof. apply position_bound. compute; lia. Qed.
+Proof. apply position_bound. Qed.
 
 Theorem rank_none p n : rank p n = None <-> n = 0.
 Proof. destruct n; cbn [rank]; split; congruence. Qed.
@@ -202,7 +215,7 @@ Theorem fits_machine p last bound :
   last / 100 * percent p <= bound /\
   last mod 100 * percent p + 50 <= bound /\
   rounded p last <= bound.
-Proof. apply position_fits_machine. compute; lia. Qed.
+Proof. exact (position_fits_machine p last Rounded bound). Qed.
 
 Inductive targets := Lower | Upper | Split.
 Definition route (first second cut : nat) : targets :=

@@ -13,6 +13,15 @@ val half : int
 
 val percent : percentile -> int
 
+type rule =
+| Rounded
+| Nearest_rank
+| Linear
+
+val bias : percentile -> rule -> int
+
+val position : percentile -> int -> rule -> int
+
 val rounded : percentile -> int -> int
 
 val rank : percentile -> int -> int option

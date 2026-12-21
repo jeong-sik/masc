@@ -39,11 +39,8 @@ let sorted_reference lags =
   let xs = Array.of_list lags in
   Array.sort Float.compare xs;
   let n = Array.length xs in
-  let at p =
-    let rank = int_of_float (Float.ceil (p *. Float.of_int n)) in
-    xs.(Int.max 0 (Int.min (n - 1) (rank - 1)))
-  in
-  at 0.50, at 0.95, at 0.99, xs.(n - 1)
+  let at p = xs.(((p * n) + 99) / 100 - 1) in
+  at 50, at 95, at 99, xs.(n - 1)
 ;;
 
 (* Sample sets shaped like a ring can hold: sizes around the ranks' rounding
@@ -67,8 +64,7 @@ let reference_cases () =
     ; List.rev (List.sort Float.compare lags)
     ]
   in
-  (* The probe never records nan, but both ways order by [Float.compare], which
-     puts nan below every number, so they must agree on it too. *)
+  (* Invalid inputs must not shift ranks or count as samples. *)
   let with_nan n =
     random_lags n ~distinct:1000
     |> List.mapi (fun i x -> if i mod 7 = 0 then Float.nan else x)
@@ -94,11 +90,12 @@ let from_offset shape offset =
   List.init n (fun i -> shape.((i + offset) mod n))
 ;;
 
-(* Both shapes from every offset in the default window. Some offsets keep an
-   extreme value at the middle index, where each selection round takes its
-   pivot from, so the selection spends its rounds and sorts what is left. *)
+(* Compare every rotation in the default window, plus a much larger
+   rise and fall that crosses the physical ring boundary. *)
 let smooth_cases () =
-  let n = 600 in
+  let n = Scheduler_lag.default_window in
+  let large_window = 60_000 in
+  from_offset (rise_and_fall large_window) ((large_window / 2) + 1) ::
   List.concat_map
     (fun shape -> List.init n (from_offset shape))
     [ rise_and_fall n; two_climbs n ]
@@ -110,6 +107,8 @@ let test_percentiles_match_a_full_sort () =
        let n = List.length lags in
        let t = Scheduler_lag.create ~interval_s:0.1 ~window:n () in
        record_all t lags;
+       let lags = List.filter (fun x -> Float.is_finite x && x >= 0.) lags in
+       let n = List.length lags in
        let p50, p95, p99, largest = sorted_reference lags in
        let ms seconds = seconds *. 1000.0 in
        match Scheduler_lag.summarize t with
@@ -118,6 +117,7 @@ let test_percentiles_match_a_full_sort () =
          let exact label expected actual =
            check (float 0.0) (Printf.sprintf "case %d (n=%d) %s" case n label) expected actual
          in
+         check int "valid samples" n s.samples;
          exact "p50" (ms p50) s.p50_ms;
          exact "p95" (ms p95) s.p95_ms;
          exact "p99" (ms p99) s.p99_ms;
@@ -128,47 +128,29 @@ let test_percentiles_match_a_full_sort () =
     (reference_cases () @ smooth_cases ())
 ;;
 
-(* How many sorts of its samples a summary may cost. A selection that spent
-   its rounds sorts only what is left, so a ring that keeps an extreme at the
-   middle index costs about one sort; a round per sample would cost dozens of
-   sorts at [large_window]. *)
-let summary_cost_in_sorts = 10.0
-let large_window = 60_000
-
-let test_a_smooth_rise_and_fall_costs_about_one_sort () =
-  Eio_main.run
-  @@ fun env ->
-  let clock = Eio.Stdenv.clock env in
-  (* Recording started just past the top, so the samples fall to the bottom
-     at the middle index and climb back. *)
-  let lags = from_offset (rise_and_fall large_window) ((large_window / 2) + 1) in
-  let t = Scheduler_lag.create ~interval_s:0.1 ~window:large_window () in
-  record_all t lags;
-  (* The fastest of three runs: a loaded runner only ever adds time. *)
-  let fastest_of_three run =
-    let once () =
-      let started = Eio.Time.now clock in
-      run ();
-      Eio.Time.now clock -. started
-    in
-    Float.min (once ()) (Float.min (once ()) (once ()))
+let test_valid_measurements_keep_their_place () =
+  let t = Scheduler_lag.create ~window:4 () in
+  let invalid = [ Float.nan; Float.infinity; Float.neg_infinity ] in
+  let inject () =
+    record_all t (-1. :: Float.max_float :: invalid);
+    List.iter (Scheduler_lag.For_testing.record_lag_ms t) invalid
   in
-  let sort_s =
-    fastest_of_three (fun () -> Array.sort Float.compare (Array.of_list lags))
-  in
-  let summary_s =
-    fastest_of_three (fun () ->
-      ignore (Scheduler_lag.summarize t : Scheduler_lag.summary option))
-  in
-  check
-    bool
-    (Printf.sprintf
-       "summary %.1f ms within %.0f sorts of %.1f ms"
-       (summary_s *. 1000.0)
-       summary_cost_in_sorts
-       (sort_s *. 1000.0))
-    true
-    (summary_s <= summary_cost_in_sorts *. sort_s)
+  inject ();
+  check bool "unavailable lags leave the ring empty" true
+    (Option.is_none (Scheduler_lag.summarize t));
+  record_all t [ 0.; 0.050; 0.200; 1.0 ];
+  inject ();
+  let lag = Scheduler_lag.compute_lag_percentiles t in
+  check int "invalid measurements do not evict samples" 4 lag.samples;
+  check (float 0.) "zero participates in ranks" 50. lag.p50_ms;
+  check int "strictly above 50 ms" 2 lag.over_50ms_count;
+  check int "strictly above 200 ms" 1 lag.over_200ms_count;
+  check int "one second counts as a stall" 1 lag.stalls;
+  record_all t [ 0.004; 0.003; 0.002; 0.001; 0.000; 1.5; 1.2; 2.; 0.01 ];
+  inject ();
+  let lag = Scheduler_lag.compute_lag_percentiles t in
+  check (float 0.) "median after multiple wraps" 1200. lag.p50_ms;
+  check int "stalls after multiple wraps" 3 lag.stalls
 ;;
 
 (* [/health] reports the two domains side by side, so a sample of one must
@@ -201,14 +183,52 @@ let test_empty_ring_has_no_percentiles () =
 ;;
 
 let test_invalid_shape_is_refused () =
-  check_raises
-    "zero interval"
-    (Invalid_argument "Scheduler_lag.create: interval_s must be positive")
-    (fun () -> ignore (Scheduler_lag.create ~interval_s:0.0 ()));
+  List.iter
+    (fun interval_s ->
+      check_raises
+        "interval and reported shape must be finite and positive"
+        (Invalid_argument "Scheduler_lag.create: interval_s must give a positive monotonic span")
+        (fun () -> ignore (Scheduler_lag.create ~interval_s ())))
+    [ 0.; 0.5e-9; -0.1; Float.nan; Float.infinity; Float.neg_infinity; Float.max_float ];
   check_raises
     "zero window"
     (Invalid_argument "Scheduler_lag.create: window must be positive")
     (fun () -> ignore (Scheduler_lag.create ~window:0 ()))
+;;
+
+(* Reading the clock itself costs a millisecond. Only the time after
+   the deadline passed to [sleep_until] belongs to the measurement. *)
+let test_probe_measures_from_the_scheduled_deadline () =
+  Eio_main.run @@ fun _ ->
+  let module Clock = struct
+    type t = unit
+    type time = Mtime.t
+    let next = ref Mtime.min_stamp
+    let overshoots = ref [ 0L; 50_000_000L; 200_000_000L; 1_000_000_000L ]
+    let advance at ns =
+      next := Option.get (Mtime.add_span at (Mtime.Span.of_uint64_ns ns))
+    let now () =
+      let at = !next in
+      advance at 1_000_000L;
+      at
+    let sleep_until () deadline =
+      match !overshoots with
+      | [] -> raise Exit
+      | ns :: rest ->
+        advance deadline ns;
+        overshoots := rest
+  end in
+  let mono_clock = Eio.Resource.T ((), Eio.Time.Pi.clock (module Clock)) in
+  let t = Scheduler_lag.create ~interval_s:0.1 () in
+  Eio.Switch.run (fun sw -> Scheduler_lag.start ~sw ~mono_clock t);
+  let lag = Scheduler_lag.compute_lag_percentiles t in
+  check int "one sample per completed sleep" 4 lag.samples;
+  check (float 0.) "median excludes pre-sleep work" 50. lag.p50_ms;
+  check int "over 50 ms" 2 lag.over_50ms_count;
+  check int "over 200 ms" 1 lag.over_200ms_count;
+  check int "stalls" 1 lag.stalls;
+  check bool "clock termination is visible" true
+    (has_field (Scheduler_lag.to_fields t) "probe" (`String "stopped"))
 ;;
 
 (* The probe records on a real scheduler, says [running] while it does, and
@@ -288,16 +308,14 @@ let () =
       , [ test_case "percentiles" `Quick test_percentiles_over_recorded_samples
         ; test_case "window" `Quick test_ring_keeps_only_the_window
         ; test_case "same ranks as a full sort" `Quick test_percentiles_match_a_full_sort
-        ; test_case
-            "a smooth rise and fall costs about one sort"
-            `Quick
-            test_a_smooth_rise_and_fall_costs_about_one_sort
+        ; test_case "valid measurements survive" `Quick test_valid_measurements_keep_their_place
         ; test_case "empty" `Quick test_empty_ring_has_no_percentiles
         ; test_case "the serving ring is apart from the main one" `Quick test_serving_ring_is_apart_from_the_main_one
         ; test_case "shape" `Quick test_invalid_shape_is_refused
         ] )
     ; ( "probe"
-      , [ test_case "live" `Quick test_live_probe_records_then_reports_cancelled
+      , [ test_case "actual sleep deadline" `Quick test_probe_measures_from_the_scheduled_deadline
+        ; test_case "live" `Quick test_live_probe_records_then_reports_cancelled
         ; test_case "lag percentiles and to_fields" `Quick
             test_lag_percentiles_and_to_fields
         ] )

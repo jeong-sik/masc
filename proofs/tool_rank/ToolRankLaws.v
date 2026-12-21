@@ -330,3 +330,67 @@ Theorem subranges_decrease start cut stop :
   start < cut -> cut < stop ->
   cut - start < stop - start /\ stop - cut < stop - start.
 Proof. lia. Qed.
+
+(** The three empirical cutoffs stay ordered even when ranks coincide. *)
+Theorem observed_cutoffs last :
+  coverage P50 last <= coverage P95 last /\
+  coverage P95 last <= coverage P99 last /\
+  coverage P99 last <= last.
+Proof.
+  pose proof (coverage_ordered last).
+  pose proof (coverage_in_range P99 last).
+  lia.
+Qed.
+
+Inductive triple_targets := All_lower | All_upper | Pair_lower | Pair_upper.
+
+Definition route_three (i j k cut : nat) : triple_targets :=
+  match route i k cut with
+  | Lower => All_lower
+  | Upper => All_upper
+  | Split => if Init.Nat.ltb j cut then Pair_lower else Pair_upper
+  end.
+
+Theorem route_three_bounds start i j k cut stop :
+  start <= i -> i <= j -> j <= k -> k < stop ->
+  start < cut -> cut < stop ->
+  match route_three i j k cut with
+  | All_lower => start <= i /\ k < cut
+  | All_upper => cut <= i /\ k < stop
+  | Pair_lower => start <= i /\ j < cut /\ cut <= k < stop
+  | Pair_upper => start <= i < cut /\ cut <= j /\ k < stop
+  end.
+Proof.
+  intros Hi Hij Hjk Hk Hstart Hstop.
+  pose proof (route_bounds start i k cut stop Hi (Nat.le_trans _ _ _ Hij Hjk)
+                Hk Hstart Hstop).
+  unfold route_three. destruct (route i k cut); try assumption.
+  fold PeanoNat.Nat.ltb. destruct (j <? cut) eqn:J.
+  - apply Nat.ltb_lt in J. lia.
+  - apply Nat.ltb_ge in J. lia.
+Qed.
+
+Theorem three_positions_preserved {A : Type} (left right : list A) i j k :
+  i <= j -> j <= k ->
+  let cut := length left in
+  let lower := nth_error left in
+  let upper := fun n => nth_error right (n - cut) in
+  let both := nth_error (left ++ right) in
+  match route_three i j k cut with
+  | All_lower => (lower i, lower j, lower k)
+  | All_upper => (upper i, upper j, upper k)
+  | Pair_lower => (lower i, lower j, upper k)
+  | Pair_upper => (lower i, upper j, upper k)
+  end = (both i, both j, both k).
+Proof.
+  intros Hij Hjk. cbv zeta. unfold route_three, route; fold PeanoNat.Nat.ltb.
+  destruct (k <? length left) eqn:K.
+  - apply Nat.ltb_lt in K. rewrite !nth_error_app1 by lia. reflexivity.
+  - apply Nat.ltb_ge in K. destruct (i <? length left) eqn:I.
+    + apply Nat.ltb_lt in I. destruct (j <? length left) eqn:J.
+      * apply Nat.ltb_lt in J.
+        rewrite !nth_error_app1 by lia. rewrite nth_error_app2 by lia. reflexivity.
+      * apply Nat.ltb_ge in J.
+        rewrite nth_error_app1 by lia. rewrite !nth_error_app2 by lia. reflexivity.
+    + apply Nat.ltb_ge in I. rewrite !nth_error_app2 by lia. reflexivity.
+Qed.

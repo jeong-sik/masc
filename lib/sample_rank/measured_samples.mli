@@ -2,7 +2,10 @@
     writer per collection. Concurrent readers can use separate workspaces
     after the writer finishes. *)
 type t
-val create : unit -> t
+val create : ?capacity:int -> unit -> t
+(** [capacity] hints at a known population size. Storage is allocated
+    only after observing a third distinct value and can grow later. *)
+
 val length : t -> int
 
 val valid : float -> bool
@@ -35,3 +38,9 @@ val percentile_in_place : rule -> Tool_rank_laws.percentile -> t -> float option
 val summary_in_place : rule -> tail:Tool_rank_laws.percentile -> t -> summary option
 (** Select the median, tail and maximum under the same ownership rules.
     Both operations preserve all observations and accept subsequent writes. *)
+
+type nearest_ranks = { p50 : float; p95 : float; p99 : float; max_value : float }
+
+val nearest_ranks_in_place : t -> nearest_ranks option
+(** Empirical distribution cutoffs and maximum over one population.
+    Requires exclusive access as for {!summary_in_place}. *)

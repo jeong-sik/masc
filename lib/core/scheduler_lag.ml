@@ -8,11 +8,11 @@ type probe_state =
   | Cancelled
 
 type t =
-  { interval_s : float
+  { interval : Mtime.span
   ; slots : float Atomic.t array
-  ; (* Samples recorded so far. The slot for sample [n] is [n mod window]. The
-       single writer stores the slot before advancing the cursor, so a reader
-       that trusts the cursor never reads a slot the writer has not filled. *)
+  ; (* Before the ring fills, the cursor is the number of recorded samples.
+       Once full, it is the capacity plus the next slot to overwrite. The
+       single writer publishes the slot before advancing the cursor. *)
     cursor : int Atomic.t
   ; state : probe_state Atomic.t
   }
@@ -23,11 +23,20 @@ let over_50ms_threshold_s = 0.050
 let over_200ms_threshold_s = 0.200
 let stall_threshold_s = 1.0
 
+let milliseconds_per_second = 1000.0
+let nanoseconds_per_second = 1e9
+let seconds span = Mtime.Span.to_float_ns span /. nanoseconds_per_second
+let max_lag_s = seconds Mtime.Span.max_span
+
 let create ?(interval_s = default_interval_s) ?(window = default_window) () =
-  if interval_s <= 0.0
-  then invalid_arg "Scheduler_lag.create: interval_s must be positive";
+  let interval =
+    match Mtime.Span.of_float_ns (interval_s *. nanoseconds_per_second) with
+    | Some span when not (Mtime.Span.equal span Mtime.Span.zero) -> span
+    | Some _ | None ->
+      invalid_arg "Scheduler_lag.create: interval_s must give a positive monotonic span"
+  in
   if window <= 0 then invalid_arg "Scheduler_lag.create: window must be positive";
-  { interval_s
+  { interval
   ; slots = Array.init window (fun _ -> Atomic.make 0.0)
   ; cursor = Atomic.make 0
   ; state = Atomic.make Not_started
@@ -36,29 +45,26 @@ let create ?(interval_s = default_interval_s) ?(window = default_window) () =
 
 let global = create ()
 let serving = create ()
-let milliseconds_per_second = 1000.0
-let nanoseconds_per_second = 1e9
 
 let record t ~lag_s =
-  let n = Atomic.get t.cursor in
-  Atomic.set t.slots.(n mod Array.length t.slots) lag_s;
-  Atomic.incr t.cursor
+  if Measured_samples.valid lag_s && lag_s <= max_lag_s
+  then (
+    let n = Atomic.get t.cursor in
+    let capacity = Array.length t.slots in
+    let slot = if n < capacity then n else n - capacity in
+    Atomic.set t.slots.(slot) lag_s;
+    Atomic.set t.cursor (if n + 1 = 2 * capacity then capacity else n + 1))
 ;;
 
 let record_lag_ms t lag_ms =
-  record t ~lag_s:(Float.max 0.0 lag_ms /. milliseconds_per_second)
+  if Float.is_finite lag_ms
+  then record t ~lag_s:(Float.max 0.0 lag_ms /. milliseconds_per_second)
 ;;
 
 module For_testing = struct
   let record = record
   let record_lag_ms = record_lag_ms
 end
-
-let samples t =
-  let recorded = Atomic.get t.cursor in
-  let count = Int.min recorded (Array.length t.slots) in
-  Array.init count (fun i -> Atomic.get t.slots.(i))
-;;
 
 type summary =
   { samples : int
@@ -69,117 +75,6 @@ type summary =
   ; mean_ms : float
   ; stalls : int
   }
-
-(* Nearest rank: the index an ascending sort of [n] samples would give the
-   smallest value such that [p] of the samples are at or below it. *)
-let nearest_rank_index n p =
-  let rank = int_of_float (Float.ceil (p *. Float.of_int n)) in
-  Int.max 0 (Int.min (n - 1) (rank - 1))
-;;
-
-(* Each round of [select] partitions a slice around the value at its middle
-   index and keeps the side that holds the rank. A ring whose order keeps an
-   extreme value at the middle index -- a lag that falls and rises within the
-   window -- sheds a sample or two per round, so a selection would cost a
-   round per sample. A selection therefore gets two rounds per halving of its
-   slice and sorts the slice it is left with once they are spent: at worst it
-   costs those rounds and one sort. *)
-let rounds_per_halving = 2
-
-(* The fewest halvings that bring [m] samples down to one. *)
-let halvings_to_one m =
-  let rec count halvings =
-    if 1 lsl halvings >= m then halvings else count (halvings + 1)
-  in
-  count 0
-;;
-
-(* [select xs lo hi k] puts at [xs.(k)] a value equal, by [Float.compare], to
-   the one an ascending sort would put there, and leaves every value in
-   [lo, k) at or below it and every value in (k, hi] at or above it. It
-   reorders only [xs.(lo..hi)], which must contain [k]. *)
-let rec select_within xs lo hi k ~rounds =
-  if lo < hi
-  then
-    if rounds = 0
-    then Array.stable_sort_sub Float.compare xs lo (hi - lo + 1)
-    else begin
-      let pivot = xs.(lo + ((hi - lo) / 2)) in
-      let i = ref lo in
-      let j = ref hi in
-      while !i <= !j do
-        while Float.compare xs.(!i) pivot < 0 do
-          incr i
-        done;
-        while Float.compare xs.(!j) pivot > 0 do
-          decr j
-        done;
-        if !i <= !j
-        then begin
-          let v = xs.(!i) in
-          xs.(!i) <- xs.(!j);
-          xs.(!j) <- v;
-          incr i;
-          decr j
-        end
-      done;
-      (* Every index between [!j] and [!i] holds the pivot, already in place. *)
-      let rounds = rounds - 1 in
-      if k <= !j
-      then select_within xs lo !j k ~rounds
-      else if k >= !i
-      then select_within xs !i hi k ~rounds
-    end
-;;
-
-let select xs lo hi k =
-  select_within xs lo hi k ~rounds:(rounds_per_halving * halvings_to_one (hi - lo + 1))
-;;
-
-let summarize_samples xs =
-  let n = Array.length xs in
-  if n = 0
-  then None
-  else begin
-    let ms seconds = seconds *. milliseconds_per_second in
-    let sum = Array.fold_left ( +. ) 0.0 xs in
-    let stalls =
-      Array.fold_left
-        (fun acc x -> if x >= stall_threshold_s then acc + 1 else acc)
-        0
-        xs
-    in
-    let largest =
-      Array.fold_left
-        (fun acc x -> if Float.compare x acc > 0 then x else acc)
-        xs.(0)
-        xs
-    in
-    (* The three ranks ascend, and after each selection every sample above
-       the chosen index is at or above the chosen value, so the next rank is
-       looked for only there. Only [xs], the copy [samples] made, is
-       reordered. *)
-    let at_rank ~above p =
-      let k = nearest_rank_index n p in
-      select xs above (n - 1) k;
-      k, xs.(k)
-    in
-    let k50, p50 = at_rank ~above:0 0.50 in
-    let k95, p95 = at_rank ~above:k50 0.95 in
-    let _, p99 = at_rank ~above:k95 0.99 in
-    Some
-      { samples = n
-      ; p50_ms = ms p50
-      ; p95_ms = ms p95
-      ; p99_ms = ms p99
-      ; max_ms = ms largest
-      ; mean_ms = ms (sum /. Float.of_int n)
-      ; stalls
-      }
-  end
-;;
-
-let summarize t = summarize_samples (samples t)
 
 type lag_percentiles =
   { samples : int
@@ -194,22 +89,21 @@ type lag_percentiles =
   }
 
 let compute_lag_percentiles t =
-  (* [summarize_samples] reorders [xs] in place via [select]; threshold counts
-     only inspect element values, and are computed first on the fresh copy. *)
-  let xs = samples t in
-  let over_50ms_count =
-    Array.fold_left
-      (fun acc s -> if s > over_50ms_threshold_s then acc + 1 else acc)
-      0
-      xs
-  in
-  let over_200ms_count =
-    Array.fold_left
-      (fun acc s -> if s > over_200ms_threshold_s then acc + 1 else acc)
-      0
-      xs
-  in
-  match summarize_samples xs with
+  let samples = Int.min (Atomic.get t.cursor) (Array.length t.slots) in
+  let lags = Measured_samples.create ~capacity:samples () in
+  let sum = ref 0. and stalls = ref 0 in
+  let over_50ms_count = ref 0 and over_200ms_count = ref 0 in
+  (* Read each atomic exactly once. The same values feed the distribution,
+     counts and sum, even if the writer wraps during this read. *)
+  for i = 0 to samples - 1 do
+    let seconds = Atomic.get t.slots.(i) in
+    Measured_samples.add lags seconds;
+    sum := !sum +. seconds;
+    if seconds > over_50ms_threshold_s then incr over_50ms_count;
+    if seconds > over_200ms_threshold_s then incr over_200ms_count;
+    if seconds >= stall_threshold_s then incr stalls
+  done;
+  match Measured_samples.nearest_ranks_in_place lags with
   | None ->
     { samples = 0
     ; p50_ms = 0.0
@@ -221,17 +115,33 @@ let compute_lag_percentiles t =
     ; over_50ms_count = 0
     ; over_200ms_count = 0
     }
-  | Some s ->
-    { samples = s.samples
-    ; p50_ms = s.p50_ms
-    ; p95_ms = s.p95_ms
-    ; p99_ms = s.p99_ms
-    ; max_ms = s.max_ms
-    ; mean_ms = s.mean_ms
-    ; stalls = s.stalls
-    ; over_50ms_count
-    ; over_200ms_count
+  | Some ranks ->
+    let ms seconds = seconds *. milliseconds_per_second in
+    { samples
+    ; p50_ms = ms ranks.p50
+    ; p95_ms = ms ranks.p95
+    ; p99_ms = ms ranks.p99
+    ; max_ms = ms ranks.max_value
+    ; mean_ms = ms (!sum /. Float.of_int samples)
+    ; stalls = !stalls
+    ; over_50ms_count = !over_50ms_count
+    ; over_200ms_count = !over_200ms_count
     }
+;;
+
+let summarize t =
+  let s = compute_lag_percentiles t in
+  if s.samples = 0 then None
+  else
+    Some
+      { samples = s.samples
+      ; p50_ms = s.p50_ms
+      ; p95_ms = s.p95_ms
+      ; p99_ms = s.p99_ms
+      ; max_ms = s.max_ms
+      ; mean_ms = s.mean_ms
+      ; stalls = s.stalls
+      }
 ;;
 
 let lag_percentiles_to_yojson (lag : lag_percentiles) : Yojson.Safe.t =
@@ -267,9 +177,10 @@ let to_fields t : (string * Yojson.Safe.t) list =
         | Stopped reason -> [ "stopped_reason", `String reason ]
         | Not_started | Running | Cancelled -> [])
   in
+  let interval_s = seconds t.interval in
   let shape =
-    [ "interval_ms", `Float (t.interval_s *. milliseconds_per_second)
-    ; "window_s", `Float (t.interval_s *. Float.of_int (Array.length t.slots))
+    [ "interval_ms", `Float (interval_s *. milliseconds_per_second)
+    ; "window_s", `Float (interval_s *. Float.of_int (Array.length t.slots))
     ; "stall_threshold_ms", `Float (stall_threshold_s *. milliseconds_per_second)
     ]
   in
@@ -283,12 +194,18 @@ let start ~sw ~(mono_clock : _ Eio.Time.Mono.t) t =
     Eio.Fiber.fork ~sw (fun () ->
       let rec loop () =
         let before = Eio.Time.Mono.now mono_clock in
-        Eio.Time.Mono.sleep mono_clock t.interval_s;
-        let after = Eio.Time.Mono.now mono_clock in
-        let elapsed_s =
-          Mtime.Span.to_float_ns (Mtime.span before after) /. nanoseconds_per_second
+        let deadline =
+          match Mtime.add_span before t.interval with
+          | Some deadline -> deadline
+          | None -> invalid_arg "Scheduler_lag.start: monotonic deadline out of range"
         in
-        record t ~lag_s:(Float.max 0.0 (elapsed_s -. t.interval_s));
+        Eio.Time.Mono.sleep_until mono_clock deadline;
+        let after = Eio.Time.Mono.now mono_clock in
+        let lag_s =
+          if Mtime.is_earlier after ~than:deadline then 0.
+          else seconds (Mtime.span deadline after)
+        in
+        record t ~lag_s;
         loop ()
       in
       try loop () with

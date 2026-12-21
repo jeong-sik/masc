@@ -51,6 +51,7 @@
   file_version_cache
   single_flight)
  (libraries
+  masc.sample_rank
   (re_export masc_string_util)
   shared_types
   yojson

@@ -103,6 +103,18 @@ type tool_domain_group = {
   total_calls : catalog_calls;
 }
 
+type tool_selection = {
+  entry : Wire_runtime.tool_catalog_entry;
+  header_row : int;
+  item_row : int;
+}
+
+type tool_catalog = {
+  groups : tool_domain_group list;
+  count : int;
+  selected : tool_selection option;
+}
+
 (* The picture the screen route last answered for a machine view (#49804).
    The stream announces frames; the picture is read after each announcement. *)
 type machine_screen =
@@ -2358,8 +2370,7 @@ let catalog_calls entries =
   else if reported = String_set.cardinal seen then Observed_calls sum
   else Partial_calls sum
 
-let grouped_tools_catalog t : tool_domain_group list =
-  let entries = filtered_tool_catalog_entries t in
+let group_tools entries : tool_domain_group list =
   let dom_tbl : (string option, Wire_runtime.tool_catalog_entry list) Hashtbl.t =
     Hashtbl.create (List.length Tool_domain.all)
   in
@@ -2372,10 +2383,13 @@ let grouped_tools_catalog t : tool_domain_group list =
     entries;
   let cmp_tool (a : Wire_runtime.tool_catalog_entry)
       (b : Wire_runtime.tool_catalog_entry) =
-    let calls (row : Wire_runtime.tool_catalog_entry) =
-      Option.map (fun (stats : Wire_runtime.tool_observation) -> stats.calls) row.observation
+    let c =
+      match a.observation, b.observation with
+      | Some left, Some right -> Int.compare right.calls left.calls
+      | Some _, None -> -1
+      | None, Some _ -> 1
+      | None, None -> 0
     in
-    let c = Option.compare Int.compare (calls b) (calls a) in
     if c <> 0 then c else String.compare a.name b.name
   in
   Hashtbl.fold
@@ -2406,14 +2420,40 @@ let grouped_tools_catalog t : tool_domain_group list =
   |> List.sort (fun (a : tool_domain_group) (b : tool_domain_group) ->
          compare_domains a.domain b.domain)
 
-let tools_catalog_display_entries t =
-  grouped_tools_catalog t
-  |> List.concat_map (fun (d : tool_domain_group) ->
-         List.concat_map (fun (f : tool_family_group) -> f.tools) d.families)
+let locate_tool ~index groups =
+  let rec domain header remaining = function
+    | [] -> None
+    | (group : tool_domain_group) :: rest ->
+      let has_families = List.length group.families > 1 in
+      let rec family cursor remaining first = function
+        | [] -> domain cursor remaining rest
+        | (group : tool_family_group) :: more ->
+          let count = List.length group.tools in
+          let start = if has_families then cursor + 1 else cursor in
+          if remaining >= count then family (start + count) (remaining - count) false more
+          else
+            let item_row = start + remaining in
+            let header_row =
+              if remaining > 0 then item_row else if first then header else cursor
+            in
+            Option.map (fun entry -> { entry; header_row; item_row })
+              (List.nth_opt group.tools remaining)
+      in
+      family (header + 1) remaining true group.families
+  in
+  domain 0 index groups
+
+let tool_catalog_at t index =
+  let entries = filtered_tool_catalog_entries t in
+  let count = List.length entries in
+  let groups = group_tools entries in
+  let selected = locate_tool ~index:(clamp_index count index) groups in
+  { groups; count; selected }
+
+let tool_catalog t = tool_catalog_at t t.tools_catalog_selected_index
 
 let selected_tool_catalog_entry t =
-  let xs = tools_catalog_display_entries t in
-  List.nth_opt xs (clamp_index (List.length xs) t.tools_catalog_selected_index)
+  Option.map (fun selected -> selected.entry) (tool_catalog t).selected
 
 let mcp_client_read_failures t =
   match Observed.to_option t.mcp_clients with
@@ -2857,32 +2897,7 @@ let visual_row_for_selection t ~selected_index =
             else walk (vis_row + 1 + slot_n) (idx + 1) rest
       in
       walk 0 0 lanes
-  | Nav.Runtime_tools_usage ->
-      let groups = grouped_tools_catalog t in
-      let rec walk_dom vis_row item_idx = function
-        | [] -> (selected_index, selected_index)
-        | (d : tool_domain_group) :: d_rest ->
-            let has_fam_hdr = List.length d.families > 1 in
-            let rec walk_fam vr ii first_in_dom = function
-              | [] -> walk_dom vr ii d_rest
-              | (f : tool_family_group) :: f_rest ->
-                  let n = List.length f.tools in
-                  let fam_hdr = vr in
-                  let first_item_row = if has_fam_hdr then vr + 1 else vr in
-                  if selected_index < ii + n then
-                    let offset = selected_index - ii in
-                    let row = first_item_row + offset in
-                    let hdr =
-                      if offset = 0 then
-                        if first_in_dom then fam_hdr - 1 else fam_hdr
-                      else row
-                    in
-                    (max 0 hdr, row)
-                  else walk_fam (first_item_row + n) (ii + n) false f_rest
-            in
-            walk_fam (vis_row + 1) item_idx true d.families
-      in
-      walk_dom 0 0 groups
+  | Nav.Runtime_tools_usage
   | Nav.Runtime_quotas_credits
   | Nav.Runtime_connectors
   | Nav.Runtime_addons_browser ->
@@ -2977,13 +2992,13 @@ let move_selection ?now_unix ?(pane_index = 0) ?viewport_rows ?max_detail_scroll
           in
           { t with scroll_offset }
       | Tools_catalog_tree ->
-          let len = List.length (tools_catalog_display_entries t) in
-          let tools_catalog_selected_index =
-            clamp_index len (t.tools_catalog_selected_index + delta)
-          in
+          let index = t.tools_catalog_selected_index + delta in
+          let catalog = tool_catalog_at t index in
+          let tools_catalog_selected_index = clamp_index catalog.count index in
           let header_row, vis_row =
-            visual_row_for_selection t
-              ~selected_index:tools_catalog_selected_index
+            match catalog.selected with
+            | Some item -> item.header_row, item.item_row
+            | None -> 0, 0
           in
           let tools_catalog_scroll_offset =
             adjust_grouped_scroll ?viewport_rows

@@ -301,7 +301,7 @@ let test_declared_domains () =
       (fun (e : Wire_runtime.tool_catalog_entry) domain -> {e with domain})
       catalog.entries groups) in
   let state = apply {catalog with entries} Runtime_store.empty in
-  let listed = Runtime_store.grouped_tools_catalog state in
+  let listed = (Runtime_store.tool_catalog state).groups in
   Alcotest.(check (list (option string))) "declared domains, then unknown and unreported"
     groups (List.map (fun (g : Runtime_store.tool_domain_group) -> g.domain) listed);
   let emptied = apply (Tui_tools_fixture.snapshot ~observed_at:t0 []) state in
@@ -316,7 +316,7 @@ let test_alias_totals () =
   let grouped ?(query = "") entries =
     let state = Runtime_store.apply_tools_dashboard ~observed_at:t0
         {snapshot with entries} {Runtime_store.empty with filter_query = query} in
-    let group = List.hd (Runtime_store.grouped_tools_catalog state) in
+    let group = List.hd ((Runtime_store.tool_catalog state).groups) in
     group.total_calls, List.length (Runtime_store.filtered_tool_catalog_entries state)
   in
   let open Runtime_store in
@@ -331,12 +331,32 @@ let test_alias_totals () =
   Alcotest.(check bool) "unobserved group" true
     (grouped [hidden] = (Unreported_calls, 1))
 
+let test_tool_selection () =
+  let catalog = Tui_tools_fixture.snapshot ~observed_at:t0
+      [ "one", "", 1, 0; "two", "", 3, 1; "three", "", 7, 1 ] in
+  let entries = List.map (fun (row : Wire_runtime.tool_catalog_entry) ->
+    if row.name = "three" then {row with domain = Some "files"}
+    else {row with domain = Some "work"; family = Some "tasks"}) catalog.entries in
+  let state = Runtime_store.apply_tools_dashboard ~observed_at:t0 {catalog with entries}
+      {Runtime_store.empty with active_tab = Nav.Runtime_tools_usage;
+       tools_subview = Runtime_store.Tools_catalog_tree} in
+  let name s = Option.map (fun (row : Wire_runtime.tool_catalog_entry) -> row.name)
+      (Runtime_store.selected_tool_catalog_entry s) in
+  let next = Runtime_store.move_selection ~delta:1 state in
+  Alcotest.(check (option string)) "select in group" (Some "one") (name next);
+  Alcotest.(check (option string)) "move to the next domain" (Some "three")
+    (name (Runtime_store.move_selection ~delta:1 next));
+  Alcotest.(check (option string)) "clamp to a filtered result" (Some "two")
+    (name {next with filter_query = "two"});
+  Alcotest.(check (option string)) "no matching tool" None (name {next with filter_query = "other"})
+
 let () =
   let open Alcotest in
   run "tool usage"
     [ "ownership",
       [ test_case "catalog follows declared domains" `Quick test_declared_domains
       ; test_case "backend totals preserve aliases and omissions" `Quick test_alias_totals
+      ; test_case "catalog selection follows grouping and filtering" `Quick test_tool_selection
       ; test_case "selected and daily windows" `Quick test_windows
       ; test_case "the selected tool owns both outcomes" `Quick test_detail
       ; test_case "notice during an active read" `Quick test_notice_while_running

@@ -616,15 +616,12 @@ val project_user_input :
 (** [append_user_message ~base_dir ~keeper_name ~content ?attachments
     ?surface ?conversation_id ?external_message_id ?speaker ()] appends one
     inbound user line with no paired assistant turn. Written at delivery time by the inbound
-    recorder — the Discord gateway's ambient arm and the gate dispatch
-    boundary — so the line lands whether or not a turn starts or
-    replies. [authored_content] restricts mention parsing to the author's
-    words before adding display-only material. Same failure policy as {!append_turn}. *)
+    recorder. Same failure policy as {!append_turn}. Connector gateways
+    use {!append_user_message_once} for rows with a delivery key. *)
 val append_user_message :
   base_dir:string ->
   keeper_name:string ->
   content:string ->
-  ?authored_content:string ->
   ?attachments:attachment list ->
   ?surface:Surface_ref.t ->
   ?conversation_id:string ->
@@ -655,7 +652,7 @@ type user_row_delivery = Keeper_chat_store_provenance_index.user_row_delivery =
   (** The row is the accepted user row of this delivery. *)
   | No_accepted_delivery
   (** The row has no provenance: its writer records no delivery, as for an
-      ambient connector message. A user row in any other slot poisons its
+      older ambient connector message. A user row in any other slot poisons its
       key instead. *)
 
 type user_row = Keeper_chat_store_provenance_index.user_row =

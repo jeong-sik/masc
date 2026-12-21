@@ -6996,7 +6996,8 @@ let test_connector_submit_uses_owner_operation_idempotency () =
        let delivery : Gate_keeper_backend.connector_delivery =
          { continuation_channel = continuation
          ; fork_candidate = None
-         ; mention_source = Gate_keeper_backend.Authored_text "hello @teammate"
+         ; mention_source = Gate_keeper_backend.Recorded_mentions
+             (Keeper_lane_mentions.mention_ids_of_content "hello @teammate")
          ; surface =
              Surface_ref.Discord
                { guild_id = Some "guild-1"

@@ -1339,6 +1339,7 @@ let () =
    Keeper blocked on Pulse instead of retrying silently. When another lane is
    scheduled, the fallback disposition still wins. *)
 let () =
+  let module Blocker = Masc.Keeper_status_bridge_blocker in
   let code = "api_error_invalid_request" in
   check_class code "rejected provider request";
   let err = failure_of code in
@@ -1375,7 +1376,19 @@ let () =
   let deferred = { receipt with degraded_retry_deferred = Some deferred_lane } in
   check
     "invalid request with degraded retry defers to next runtime"
-    (R.operator_disposition deferred = (R.Disp_fail_open_next_runtime, R.Reason_degraded_retry))
+    (R.operator_disposition deferred = (R.Disp_fail_open_next_runtime, R.Reason_degraded_retry));
+  List.iter
+    (fun (label, reason) ->
+       let retryable_err =
+         Agent_core.Error.Api (Agent_core.Retry.InvalidRequest { message = label; reason })
+       in
+       let r = { receipt with terminal_reason = Tr.Failed retryable_err } in
+       check
+         (label ^ " stays retry_later")
+         (R.operator_disposition r = (R.Disp_retry_later, R.Reason_provider_runtime_error)))
+    [ "json_parse_error", Agent_core.Retry.Json_parse_error
+    ; "refusal_body_not_received", Agent_core.Retry.Refusal_body_not_received
+    ]
 ;;
 
 let () =

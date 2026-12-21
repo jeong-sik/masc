@@ -277,8 +277,15 @@ let failure_class_of_api_error (err : Agent_core.Error.api_error) =
   | Agent_core.Retry.Connect_failed _
   | Agent_core.Retry.Timeout _ -> Provider_runtime_failure Transient
   | Agent_core.Retry.PaymentRequired _
-  | Agent_core.Retry.InvalidRequest _
   | Agent_core.Retry.NotFound _ -> Provider_runtime_failure Request_rejected
+  | Agent_core.Retry.InvalidRequest { reason; _ } ->
+    (match reason with
+     | Agent_core.Retry.Json_parse_error
+     | Agent_core.Retry.Refusal_body_not_received -> Provider_runtime_failure Persistent
+     | Agent_core.Retry.Attempt_rejected
+     | Agent_core.Retry.Request_body_refused_by_provider _
+     | Agent_core.Retry.Unknown_invalid_request
+     | Agent_core.Retry.Unclassified_status _ -> Provider_runtime_failure Request_rejected)
   | Agent_core.Retry.RateLimited _
   | Agent_core.Retry.Overloaded _
   | Agent_core.Retry.ServerError _

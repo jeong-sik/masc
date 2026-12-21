@@ -15,6 +15,7 @@ from clock_state import world
 from models import SegmentKind, SegmentStatus, TrackSource
 from script_desk import Verdict
 from station_breaks import Rotation, StationBreaks, StationClip
+from store import RadioStore
 
 STEP_SECONDS = 5
 
@@ -338,9 +339,122 @@ class TimedNotices(test_radio_reserve.ReserveStation):
                 self.use(timed_minutes=value)
 
 
-    def campaign(self):
-        spot = StationClip("Campaign", "C", "campaign.mp3", 9, None, Rotation("campaign", minute=30))
+    def campaign(self, minute=30):
+        spot = StationClip("Campaign", "C", "campaign.mp3", 9, None, Rotation("campaign", minute=minute))
         self.add_clip(spot)
+
+    def observe(self):
+        return world(self.air, self.member, self.config.station, self.now, None, None)
+
+    def test_observed_booking_leaves_the_queue_its_airtime_in_the_same_snapshot(self):
+        self.use(timed_minutes=[59])
+        self.now = _kst_ts(23, 59) + 46
+        self.reel()
+        self.campaign(minute=59)
+        first = self.store.enqueue_segment(kind=SegmentKind.TRACK, duration=5, now=self.now, track_id=self.track["id"])
+        writer = RadioStore(self.home / "state")
+        self.addCleanup(writer.close)
+        order = self.store._ordered_queue
+
+        def add_line(*args, **kwargs):
+            writer.enqueue_segment(kind=SegmentKind.TRACK, duration=1, track_id=self.track["id"], now=self.now)
+            return order(*args, **kwargs)
+
+        # An exact fit before the concurrent insert. One second short afterwards.
+        with patch.object(self.store, "_ordered_queue", side_effect=add_line):
+            reading = self.observe()
+        self.assertEqual(reading.queued, {first["id"]})
+        self.assertTrue(reading.world.occurrence.paid)
+        self.assertIsNone(self.observe().world.occurrence)
+        self.add_clip(StationClip("ID", "ID", "station-brief.mp3", 8, None, Rotation("bumper")))
+        self.assertFalse(self.observe().world.occurrence.paid)
+        self.now += 0.01
+        self.assertIsNone(self.observe().world.occurrence)
+
+    def missing_voice_before_cut(self):
+        self.use(timed_minutes=[59])
+        self.now = _kst_ts(23, 59) + 46
+        self.reel()
+        self.campaign(minute=59)
+        return self.store.enqueue_segment(kind=SegmentKind.VOICE, duration=6, speaker="host-a",
+                                          programme_key=self.air._programme_key(self.member, self.now),
+                                          text="안녕", audio_file="unavailable.mp3", now=self.now)
+
+    async def test_observed_booking_matches_playout_after_discarding_the_only_line(self):
+        missing = self.missing_voice_before_cut()
+        reading = self.observe()
+        self.assertEqual(reading.queued, {missing["id"]})
+        self.assertEqual(self.store.get_segment(missing["id"])["status"], SegmentStatus.QUEUED)
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(missing["id"])["status"], SegmentStatus.FAILED)
+        self.assertEqual(self.store.current_segment()["audio_file"], "campaign.mp3")
+        self.assertTrue(reading.world.occurrence.paid)
+
+    def test_observed_booking_reserves_the_surviving_queue_after_a_missing_line(self):
+        missing = self.missing_voice_before_cut()
+        song = self.store.enqueue_segment(kind=SegmentKind.TRACK, duration=5, now=self.now, track_id=self.track["id"])
+        reading = self.observe()
+        self.assertEqual(reading.queued, {missing["id"], song["id"]})
+        self.assertTrue(reading.world.occurrence.paid)
+        self.now += 0.01
+        self.assertIsNone(self.observe().world.occurrence)
+
+    def test_observed_window_counts_the_first_start_even_with_no_rest(self):
+        self.use(timed_minutes=[30], timed_rest_seconds=0)
+        self.now = _kst_ts(16, 30)
+        self.reel()
+        self.campaign()
+        play = self.store.enqueue_segment(kind=SegmentKind.SPOT, speaker="station", duration=10,
+                                          audio_file="station-ad.mp3", now=self.now)
+        self.store.record_station_play(self.store.start_segment(play["id"], self.now), "ad", self.now - 3600, None)
+        self.assertEqual(self.observe().served, self.now)
+
+    def test_observed_rest_ends_exactly_at_the_configured_second(self):
+        self.use(timed_minutes=[30], timed_rest_seconds=3600)
+        self.now = _kst_ts(16, 30)
+        self.reel()
+        self.campaign()
+        previous = self.now - 3600
+        play = self.store.enqueue_segment(kind=SegmentKind.SPOT, speaker="station", duration=9,
+                                          audio_file="campaign.mp3", now=previous)
+        self.store.record_station_play(self.store.start_segment(play["id"], previous + 1), "campaign", previous, None)
+        self.store.finish_segment(play["id"], now=previous + 10)
+        self.assertFalse(self.observe().world.occurrence.paid)
+        self.now += 1
+        self.assertTrue(self.observe().world.occurrence.paid)
+
+    async def waiting_panel(self, *, missing=False):
+        self.use(timed_minutes=[30], panel_buffer_seconds=60, panel_ask_timeout_seconds=900)
+        self.reel()
+        self.campaign()
+        self.now = _kst_ts(16, 30)
+        song = self.store.enqueue_segment(kind=SegmentKind.TRACK, duration=51, now=self.now, track_id=self.track["id"],
+                                          speaker="host-a", programme_key=self.air._programme_key(self.member, self.now))
+        self.store.start_segment(song["id"], self.now)
+        if missing:
+            self.store.enqueue_segment(kind=SegmentKind.VOICE, duration=6, speaker="host-a",
+                                       programme_key=song["programme_key"], now=self.now,
+                                       text="안녕", audio_file="unavailable.mp3")
+        self.air.prepare_panel = True
+        await self.air.speak(actor="host-a", text="파도가 왜 그렇게 들릴까요?", ask_guest="guest-c", consent=True)
+        self.now += 51
+        self.store.finish_segment(song["id"], now=self.now)
+
+    async def test_observed_panel_deadline_survives_a_lost_recording(self):
+        await self.waiting_panel(missing=True)
+        self.now += 0.01
+        reading = self.observe()
+        self.assertEqual(len(reading.queued), 2)
+        self.assertEqual(reading.world.left, 8)
+        self.assertIsNone(reading.world.occurrence)
+
+    async def test_observed_panel_lead_already_reserves_the_queued_conversation(self):
+        await self.waiting_panel()
+        reading = self.observe()
+        self.assertEqual(reading.world.left, 9)
+        self.assertTrue(reading.world.occurrence.paid)
+        self.now += 0.01
+        self.assertIsNone(self.observe().world.occurrence)
 
     def test_observing_recoverable_material_neither_repairs_the_cache_nor_draws_a_clip(self):
         self.use(timed_minutes=[30])
@@ -357,7 +471,7 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         reel = self.air.breaks = StationBreaks(self.store.audio_dir, clips, masters=masters)
         before = set(self.store.audio_dir.iterdir())
         with patch("station_breaks.secrets.choice", wraps=secrets.choice) as draw:
-            observed = world(self.air, self.member, self.config.station, self.now, None, None)
+            observed = self.observe()
         self.assertTrue(observed.world.occurrence.paid)
         self.assertEqual(observed.world.song, 50)
         self.assertEqual(set(self.store.audio_dir.iterdir()), before)

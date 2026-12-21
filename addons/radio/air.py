@@ -2312,7 +2312,7 @@ class AirEngine:
         return None
 
     def _panel_window(self, ch: ChannelConfig, st: StationConfig, first: dict, host: str,
-                      key: str, now: float, end: int) -> _PanelWindow:
+                      key: str, now: float, end: int, *, skipped: Sequence[str] = ()) -> _PanelWindow:
         """Bound the time available before the exchange has to start."""
         if (not (st.panel_buffer_seconds or st.panel_followup_seconds)
                 or not self.prepare_panel or not self.breaks
@@ -2333,7 +2333,7 @@ class AirEngine:
         if (not budget or elapsed >= max(budget, st.panel_review_seconds)
                 or (ch.shows and end - now <= st.handover_seconds)):
             return _PanelWindow()
-        queue = self.store.queued_ownership(ch.id)
+        queue = self.store.queued_ownership(ch.id, excluding=skipped)
         ordinary = budget - elapsed
         if not followup and st.panel_idle_seconds:
             expired = (self.store.get_meta(f"panel_idle_expired:{ch.id}") or "").split()
@@ -2359,7 +2359,7 @@ class AirEngine:
             left = max(left, st.panel_review_seconds - elapsed)
         if left <= 0:
             return _PanelWindow()
-        voice_seconds = self.store.reserved_seconds(ch.id)
+        voice_seconds = self.store.reserved_seconds(ch.id, excluding=skipped)
         reserved = voice_seconds + (len(queue) + 1) * AIR_TICK_SECONDS
         if ch.shows:
             left = min(left, end - now - reserved, end - now - st.handover_seconds)
@@ -4081,6 +4081,14 @@ class AirEngine:
         return (self.weather.fill(self.store, ch.id, now, remaining)
                 or self.traffic.fill(self.store, ch.id, now, remaining))
 
+    def _booking_room(self, ch: ChannelConfig, now: float, slot_end: int, *, queued: bool,
+                      skipped: Sequence[str] = ()) -> float | None:
+        """A timed spot may use only the part of a programme not promised to queued material."""
+        if not ch.shows:
+            return None
+        left = slot_end - now
+        return left - self.store.reserved_seconds(ch.id, excluding=skipped) if queued else left
+
     def _select_station_break(self, reel: StationBreaks, ch: ChannelConfig, st: StationConfig,
                               now: float, slot_end: int, queued: dict | None, *,
                               programme: str, pending_request: bool, timed_only: bool = False,
@@ -4108,7 +4116,7 @@ class AirEngine:
                       and reel.select(ch.id, music=False, remaining=left, now=now, tz=tz, preferred=preferred,
                                       recent_notices=None, for_start=for_start) is not None)
         if not pickup and not pending_request and not (queued and self.store.has_queued_news(ch.id)):
-            space = left - self.store.reserved_seconds(ch.id) if left is not None and queued else left
+            space = self._booking_room(ch, now, slot_end, queued=bool(queued))
             last_slot = self.store.last_station_slot(ch.id)
             recent = self.store.recent_timed_starts(ch.id, now - st.timed_rest_seconds)
             spots = reel.due_spots(ch.id, remaining=space, now=now, tz=tz, window=st.timed_window_seconds,

@@ -203,6 +203,8 @@ let read_published_artifact ~(auth : authorized) ~artifact_id ~revision
                   (Doc_unavailable
                      "Authentication required unless external sharing is \
                       enabled for this artifact.")
+            (* [`Allowed] carries a revision picked out of [revisions], so the
+               list is not empty here. The type does not say so. *)
             | Ok (`Allowed (_, { Published_artifact.revisions = []; _ }, _, _))
               ->
                 Ok

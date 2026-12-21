@@ -181,9 +181,9 @@ let tiny_png =
 (* One stored file. The default is a durable upload, as
    [POST /api/v1/attachments] stores it. *)
 let store_png ?(retention = Attachment_store.Durable) ?(bytes = tiny_png)
-    ?max_bytes ~base_path () =
+    ?max_bytes ?(filename = "cat.png") ~base_path () =
   match
-    Attachment_store.put ?max_bytes ~declared_mime:"image/png" ~filename:"cat.png"
+    Attachment_store.put ?max_bytes ~declared_mime:"image/png" ~filename
       ~origin:Attachment_store.User_upload ~created_by:"operator" ~retention
       (Attachment_store.create ~base_path) ~bytes
   with
@@ -244,6 +244,28 @@ let test_files_reply () =
         (submit_json ~sw ~root ~send body |> state 200));
     check (list (pair string (list string))) "one send, with the file"
       [ "", [ "cat.png" ] ] !sent)
+
+let test_operator_filename_redaction () =
+  with_root (fun root ->
+    let value = "orchard-fixture" in
+    check (result unit string) "project a synthetic value" (Ok ())
+      (Keeper_secret_projection.set_env_entry ~base_path:root ~keeper_name:keeper
+         ~scope:Keeper_secret ~name:"REPORT_CODE" ~value);
+    let stored = store_png ~base_path:root ~filename:("report-" ^ value ^ ".png") () in
+    let sent = ref None in
+    let send ~channel_id:_ ~message_id:_ ~content:_ ~attachments =
+      (match (attachments : Channel_gate_discord_state.post_attachments option) with
+       | Some (Uploads (file, [])) -> sent := Some (Discord_rest_client.upload_filename file)
+       | _ -> fail "expected one operator upload");
+      Ok "330"
+    in
+    let body = reply_with [ text_field "content" ""; attachment_ids [stored.id] ] in
+    Eio.Switch.run (fun sw -> check_status 202 (submit_json ~sw ~root ~send body));
+    check (option string) "Discord gets the masked name" (Some "report-[REDACTED].png") !sent;
+    match Keeper_chat_store.load_all_result ~base_dir:root ~keeper_name:keeper with
+    | Ok [ { blocks = Some [ Attach file ]; _ } ] ->
+      check (option string) "history keeps the same name" !sent (Some file.name)
+    | Ok _ | Error _ -> fail "expected a single recorded upload")
 
 let test_inline_table_at_upload_limit () =
   let module R = Discord_rest_client in
@@ -529,6 +551,8 @@ let () =
       ; test_case "binding changes before dispatch" `Quick test_rebinding_before_dispatch
       ; test_case "invalid text and forged route" `Quick test_invalid_payload
       ; test_case "a file reply is one send" `Quick test_files_reply
+      ; test_case "a reply masks the Keeper's projected value in filenames" `Quick
+          test_operator_filename_redaction
       ; test_case "inline table fits only as source beside the upload" `Quick
           test_inline_table_at_upload_limit
       ; test_case "a refused file records nothing" `Quick test_refused_files_record_nothing

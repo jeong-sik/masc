@@ -2,20 +2,10 @@
    send. The Keeper's post tool and the operator's reply both use it. *)
 
 let discord_upload_of_attachment ~approved ~index store id =
-  match
-    Attachment_store.get_meta store ~id, Attachment_store.get_bytes store ~id
-  with
-  | Error error, _ | _, Error error ->
-    Error
-      (Printf.sprintf "attachment %s: %s" id
-         (Attachment_store.get_error_to_string error))
-  | Ok None, _ | _, Ok None ->
-    Error (Printf.sprintf "attachment %s is not in the attachment store" id)
-  | Ok (Some (meta : Attachment_store.meta)), Ok (Some bytes) ->
-    let open Result.Syntax in
-    let* filename = Keeper_post_uploads.filename approved ~index meta in
-    Discord_rest_client.upload ~filename ~media_type:meta.mime_type bytes
-    |> Result.map_error (Printf.sprintf "attachment %s: %s" id)
+  let open Result.Syntax in
+  let* file = Keeper_post_uploads.load approved ~index store ~id in
+  Discord_rest_client.upload ~filename:file.filename ~media_type:file.mime_type file.bytes
+  |> Result.map_error (Printf.sprintf "attachment %s: %s" id)
 
 let map_files f (first, rest) =
   let open Result.Syntax in
@@ -106,10 +96,6 @@ let with_figures ?reply_to_message_id ?(mention_user_ids = []) ~content attachme
   | Some (Channel.Uploads (first, rest)) -> combine (first :: rest)
   | None -> combine []
 ;;
-
-let attachment_ids = function
-  | Keeper_surface_post.Files (first, rest) -> first :: rest
-  | Text_only | Voice_message _ -> []
 
 let sent_files = function
   | Channel_gate_discord_state.Uploads (first, rest) -> first :: rest

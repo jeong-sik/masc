@@ -334,8 +334,13 @@ let send_once ~clock ~content ~attachments origin =
 let prepare_files ~base_path ~reply_to_message_id (request : request) =
   let files = request.files in
   let* () = Keeper_discord_post_files.held ~base_path ~keeper:request.keeper_name files in
-  let* approved = Keeper_post_uploads.capture ~base_path ~redact:Observability_redact.redact_text
-    (Keeper_post_uploads.discord_ids files) in
+  let* approved =
+    match Keeper_post_uploads.discord_ids files with
+    | [] -> Ok Keeper_post_uploads.positional
+    | ids ->
+      let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name:request.keeper_name in
+      Keeper_post_uploads.capture ~base_path ~redact:(Keeper_secret_redaction.redact_text redaction) ids
+  in
   let* () = Keeper_discord_post_files.validate_uploads ~approved ~base_path ~content:request.content
     ~reply_to_message_id ~mention_user_ids:[] files in
   let* attachments = Keeper_discord_post_files.prepare ~approved ~base_path files in
@@ -479,7 +484,7 @@ let send_response ~sw ~root ~base_path ~actor ~operator ~resolve_origin ~is_curr
            { operator; content = request.content
            ; blocks =
                Keeper_chat_blocks.with_sent_files
-                 ~attachment_ids:(Keeper_discord_post_files.attachment_ids request.files) request.content
+                 ~attachment_ids:(Keeper_post_uploads.discord_ids request.files) request.content
                  (Option.fold ~none:[] ~some:sent_file_blocks wire_attachments) }
          in
          let admission =

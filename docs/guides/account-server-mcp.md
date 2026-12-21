@@ -300,7 +300,7 @@ document, the same document the Patchbay screen edits.
   an error with the reason.
 - **Files the server does not read.** Without `module`, `refused_groups`
   and `refused_addons` list the group and add-on files the server does not
-  read, each with `id_or_file` and `reason`, without the detail. A group
+  read, each with `group` or `addon` and `reason`, without the detail. A group
   folder that cannot be read is `groups`; an add-on file that names no
   add-on is shown by its file name. A `group:<id>` listed there offers no
   jack until its file reads.

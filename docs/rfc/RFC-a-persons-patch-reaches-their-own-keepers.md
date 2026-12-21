@@ -284,7 +284,7 @@ Definition admission {U} (same : U -> U -> bool) (standing_of : U -> standing)
 - `module` 이 없으면 도구를 뺀 모듈의 잭을 준다. 도구는 `tools` 에 이름만 준다.
   도구의 잭은 `module` 에 `tool:<이름>` 을 넣어 하나씩 묻는다.
 - `module` 이 없는 답에는 `refused_groups`·`refused_addons` 도 있다. 서버가 읽지 못한 그룹·Add-on 파일이다.
-  줄마다 `id_or_file` 과 `reason` 만 준다. `refused_patches` 처럼 detail 은 뺀다.
+  줄마다 `group`(Add-on 은 `addon`)과 `reason` 만 준다. `refused_patches` 의 `patch` 와 같은 꼴이고 detail 은 뺀다.
   폴더를 못 읽으면 `groups` 로 적는다. id 가 없는 Add-on 은 호스트 경로 대신 파일 이름으로 적는다.
   GraphQL 과 같은 함수(`Patchbay_offered_jacks.refused_groups`·`refused_addons`)로 고른다.
   그래서 깨진 `group:x` 와 없는 `group:x` 를 가를 수 있다.

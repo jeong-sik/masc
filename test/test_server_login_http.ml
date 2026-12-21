@@ -2592,7 +2592,7 @@ let a_person_reads_the_jacks_over_mcp () =
       (row ~key:"form" "in_jack_forms" "group:review.in.quorum:<k>" every);
     Alcotest.(check (pair string string))
       "the group file that does not read, and no add-on file"
-      ({|[{"id_or_file":"broken","reason":"invalid_toml"}]|}, "[]")
+      ({|[{"group":"broken","reason":"invalid_toml"}]|}, "[]")
       ( Yojson.Safe.to_string (U.member "refused_groups" every)
       , Yojson.Safe.to_string (U.member "refused_addons" every) );
     Alcotest.(check (list string))

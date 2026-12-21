@@ -17,10 +17,10 @@ many members of the group get the event, at least 1. An add-on's jacks \
 are listed while it is turned off too. Without module, the lists hold \
 every module but the tools, tools holds the name of each tool, and \
 refused_groups and refused_addons list the group and add-on files the \
-server does not read, each with id_or_file and reason. With module, the \
-lists hold that module alone; a tool:<name> has only out jacks. A module \
-address that does not parse, or a module you are offered no jack of, is \
-an error."""
+server does not read, each with group or addon and reason. With module, \
+the lists hold that module alone; a tool:<name> has only out jacks. A \
+module address that does not parse, or a module you are offered no jack \
+of, is an error."""
 defer_loading = true
 
 [[params]]

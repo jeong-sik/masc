@@ -201,7 +201,7 @@ let jacks_fields (jacks : In_jacks.jacks) =
 (* A group file the reading refused, as [refused_json] shows a patch. *)
 let refused_group_json (refused : Offered.refused_file) =
   `Assoc
-    [ "id_or_file", `String (refused_name ~dir:"groups" refused.Offered.reason refused.Offered.id_or_file)
+    [ "group", `String (refused_name ~dir:"groups" refused.Offered.reason refused.Offered.id_or_file)
     ; "reason", `String (T.refused_reason_to_string refused.Offered.reason)
     ]
 ;;
@@ -210,13 +210,13 @@ let refused_group_json (refused : Offered.refused_file) =
    the host path. No detail is given, since a detail can name host paths. *)
 let refused_addon_json (refused : Offered.refused_addon) =
   let issue = refused.Offered.addon_issue in
-  let id_or_file =
+  let addon =
     match issue.Lane_addon_config.id with
     | Some id -> id
     | None -> Filename.basename issue.Lane_addon_config.source_path
   in
   `Assoc
-    [ "id_or_file", `String id_or_file
+    [ "addon", `String addon
     ; "reason", `String (T.refused_reason_to_string refused.Offered.addon_reason)
     ]
 ;;

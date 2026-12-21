@@ -246,6 +246,40 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(check).not.toHaveBeenCalled()
   })
 
+  it('shows a missing supplemental file on the confirmed answer and its issue link', async () => {
+    authSession.value = makeSignedInSession()
+    const reply = { ...record, kind: 'reply', state: 'confirmed', uploads: [
+      { count: 2, state: 'confirmed', required: true, remote_ids: ['598'] },
+      { count: 1, state: 'not_sent', required: false },
+    ] }
+    const older = { ...record, id: 'b'.repeat(64), ts: 400, kind: 'post', state: 'not_sent' }
+    wireChecks(async () => jsonResponse({}, 404), () => latest([reply, older]))
+    const view = render(html`<${ConnectorsPanel} connector="discord" />`)
+    const panel = await view.findByRole('region', { name: 'Discord 수발신' })
+    await waitFor(() => expect(panel.querySelectorAll('time')).toHaveLength(2))
+    for (const slot of ['outbound', 'issue']) {
+      const link = panel.querySelector(`[data-slot="${slot}"] a`)
+      expect(link?.getAttribute('href')).toBe('#/keepers?view=connectors&receipt=' + reply.id)
+      expect(link?.textContent).toContain('답변 확인 · 첨부 누락')
+      expect(link?.getAttribute('aria-label')).toContain('첨부 누락')
+    }
+  })
+
+  it('keeps a prior unconfirmed file visible beside a successful upload of a different kind', async () => {
+    authSession.value = makeSignedInSession()
+    const sent = { ...record, kind: 'reply', state: 'confirmed',
+      uploads: [{ count: 1, state: 'confirmed', required: true }] }
+    const pending = { ...record, id: 'b'.repeat(64), ts: 400, kind: 'post', state: 'confirmed',
+      uploads: [{ count: 2, state: 'unconfirmed', required: false }] }
+    wireChecks(async () => jsonResponse({}, 404), () => latest([sent, pending]))
+    const view = render(html`<${ConnectorsPanel} connector="discord" />`)
+    const panel = await view.findByRole('region', { name: 'Discord 수발신' })
+    await waitFor(() => expect(panel.querySelectorAll('time')).toHaveLength(2))
+    expect(panel.querySelector('[data-slot="outbound"] a')?.getAttribute('href')).toContain(sent.id)
+    expect(panel.querySelector('[data-slot="issue"] a')?.getAttribute('href')).toContain(pending.id)
+    expect(panel.querySelector('[data-slot="issue"] a')?.textContent).toContain('본문 확인 · 첨부 미확인')
+  })
+
   it('retries activity on refresh even when connector status remains unavailable', async () => {
     authSession.value = makeSignedInSession()
     const records = vi.fn(() => latest([record])).mockImplementationOnce(() => jsonResponse({}, 503))

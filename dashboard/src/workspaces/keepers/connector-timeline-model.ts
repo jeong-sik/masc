@@ -9,7 +9,7 @@ import { argumentScopes, callScopes, connectionAccountScope, receiptScopes, type
 import { serviceName } from './connector-model'
 import { isSlackPost } from './connector-slack-text'
 import { connectorOperation, connectorTemplate } from './connector-results'
-import { ACTIVITY_DETAIL_LABELS, providerAliases, providers, receiptActions, receiptLabel, receiptStatus, type Receipt } from './external-activity'
+import { ACTIVITY_DETAIL_LABELS, providerAliases, providers, receiptActions, receiptDelivery, receiptLabel, receiptStatus, type Receipt } from './external-activity'
 import type { KeeperRosterItem, KeeperToolCallEntry } from './types'
 
 export interface TimelineSource extends Pick<KeeperRosterItem, 'name' | 'ownership'> {
@@ -54,7 +54,6 @@ export interface TimelineCall {
   readonly search: string
 }
 
-export { receiptStatus }
 
 export interface TimelineReceipt {
   readonly flow: 'in' | 'out'
@@ -155,21 +154,6 @@ function timestamp(row: TimelineRow) {
 
 export type Flow = TimelineRow['flow']
 
-export function receiptHeadline(receipt: Receipt): string {
-  if ((receipt.kind === 'reply' || receipt.kind === 'post') && receipt.uploadsUnreadable) {
-    const status = receipt.state === 'confirmed'
-      ? receipt.kind === 'post' ? '본문 확인' : '답변 확인'
-      : receiptLabel(receipt)
-    return status + ' · 첨부 기록을 읽지 못했습니다'
-  }
-  if ((receipt.kind === 'reply' || receipt.kind === 'post') && receipt.state === 'confirmed' && receipt.uploads) {
-    const { unconfirmed, not_sent: notSent } = receipt.uploads.counts
-    if (unconfirmed) return '답변 확인 · 첨부 미확인'
-    if (notSent) return '답변 확인 · 첨부 누락'
-  }
-  return receiptLabel(receipt)
-}
-
 export function receiptRow(receipt: Receipt): TimelineReceipt {
   const { ts, keeper, kind, service, state, label, http } = receipt
   const providerLabel = providers[service]
@@ -180,25 +164,21 @@ export function receiptRow(receipt: Receipt): TimelineReceipt {
   const githubEvent = receipt.kind === 'webhook_in' ? receipt.delivery?.githubEvent : undefined
   const message = service !== 'webhook' && receipt.message?.status === 'shown' ? receipt.message : undefined
   const detailLabel = service === 'webhook' && receipt.detail ? ACTIVITY_DETAIL_LABELS[receipt.detail] : ''
-  const evidence = kind === 'reply' || kind === 'post' ? receipt : undefined
-  const uploads = evidence?.uploads
-  const uncertain = state === 'unconfirmed' || uploads?.counts.unconfirmed
-    || (evidence?.uploadsUnreadable && state === 'confirmed')
-  const missing = state === 'not_sent' || state === 'rejected' || uploads?.counts.not_sent
+  const { uploads, headline, outcome, hasFileIssues } = receiptDelivery(receipt)
   const search = [providerLabel, providerAliases[service], event && 'CloudEvents', event?.type, event?.source,
     githubEvent && 'GitHub', githubEvent, keeper ?? '공용 워크스페이스', label, operation, message?.author,
     message?.writer === 'operator' ? '운영자 operator' : undefined, message?.text,
     ...(message?.files ?? []).map(file => file.name),
     ...(message ? receiptDocumentSearch(message) : []),
-    ...(uploads ? ['첨부', receiptHeadline(receipt), ...uploads.groups.flatMap(group =>
-      [receiptStatus[group.state], ...(group.state === 'confirmed' ? group.remoteIds ?? [] : [])])] : evidence?.uploadsUnreadable ? [receiptHeadline(receipt)] : []),
+    ...(uploads ? ['첨부', headline, ...uploads.groups.flatMap(group =>
+      [receiptStatus[group.state], ...(group.state === 'confirmed' ? group.remoteIds ?? [] : [])])] : hasFileIssues ? [headline] : []),
     receiptLabel(receipt), detailLabel, direction === 'in' ? '수신 inbound' : '발신 outbound',
     service === 'webhook' ? receipt.installation : receipt.tenantId, http === null ? '' : 'HTTP ' + http]
   return {
     id: 'receipt:' + receipt.id, receipt, ts, flow: direction, instant, day: calendarDay(instant),
     scopes: receiptScopes(receipt),
     connection: { providerId: service, providerLabel }, operation, search: normalizeActivity(search.join(' ')),
-    outcome: uncertain ? 'unsettled' : missing ? 'failed' : 'succeeded',
+    outcome,
   }
 }
 

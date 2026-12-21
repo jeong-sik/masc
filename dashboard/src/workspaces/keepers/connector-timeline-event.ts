@@ -9,9 +9,9 @@ import type { IdentityConnectionState } from './keeper-identity-connections'
 import { DecisionPanel } from './connector-decision-panel'
 import { outcomes } from './connector-timeline-labels'
 import type { DecisionControls } from './connector-decision-read'
-import { ACTIVITY_DETAIL_LABELS, type ChatFile, type ChatMessage } from './external-activity'
+import { ACTIVITY_DETAIL_LABELS, receiptDelivery, type ChatFile, type ChatMessage } from './external-activity'
 import { formatBytes } from '../knowledge/types'
-import { receiptHeadline, rowKeeper, type TimelineCall, type TimelineFilters, type TimelineOutcome, type TimelineRow } from './connector-timeline-model'
+import { rowKeeper, type TimelineCall, type TimelineFilters, type TimelineOutcome, type TimelineRow } from './connector-timeline-model'
 import { WebhookReceiptRow, type useDeliverySummaries } from './connector-webhook-receipt'
 import { scopeIcons, scopeName } from './connector-timeline-facets'
 import { UploadDetails } from './connector-upload-details'
@@ -139,7 +139,7 @@ function MessageLine({ message, sender, compact, open, toggle }: {
 }
 
 export function eventStatus(row: TimelineRow) {
-  if (row.flow === 'in' || row.flow === 'out') return receiptHeadline(row.receipt)
+  if (row.flow === 'in' || row.flow === 'out') return receiptDelivery(row.receipt).headline
   if (row.flow === 'patch') return row.status
   return row.flow === 'decision' || row.flow === 'change' ? outcomes[row.outcome] : '호출 ' + outcomes[row.outcome]
 }

@@ -6074,6 +6074,18 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
               | Lane_addon_manifest.Invalid_manifest detail -> Request_rejected detail
               | Io_failure detail -> Runtime_failed detail)) in
       let* () = request_result (authorize_execution ~access:source_access package) in
+      (* A catalog path can name a different package by the time the
+         operator accepts its preview. Compare against the loaded value
+         used below. Clients attaching by path alone still opt into latest. *)
+      let* () = match List.assoc_opt "expected_package" args with
+        | None -> Ok ()
+        | Some expected ->
+            let* fields = request_result (object_ expected) in
+            let* id = request_result (text fields "id") in
+            let* revision = request_result (text fields "revision") in
+            if String.equal package.id id && String.equal package.revision revision
+            then Ok ()
+            else Error (Request_rejected "Package changed since preview. Refresh the catalog and preview it again.") in
       let* () = request_result (Lane_addon_sources.validate binding) in
       let* () = request_result (match package.binding_schema with
         | None -> Ok ()

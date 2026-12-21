@@ -87,15 +87,17 @@ type runtime_observation =
   { candidate : Runtime_candidate_backpressure.candidate
   ; quota_scope : Runtime_quota_window.scope
   ; window : int option
-      (** The window the runtime's exact requests are admitted against:
+      (** For a CLI binding, its declared input context. For an HTTP
+          target, the window the runtime's exact requests are admitted against:
           {!Llm_provider.Input_budget.resolve_context_limit} of its provider
           configuration when the target was frozen. A reader keys a slot by
           the window of the same publication its target came from. [None]
           when that configuration has no positive window, so every request
           to it is refused before it is sent. *)
   }
-(** Frozen alongside a target derived from the same materialized runtime.
-    Full replacement catalog targets carry no runtime observation. *)
+(** Frozen for live CLI bindings and HTTP targets derived from their
+    materialized runtime. Full replacement catalog targets carry no
+    runtime observation. *)
 
 type selected_slot =
   { slot_id : string
@@ -141,7 +143,14 @@ val subscribe_lane_changes : lane_id:string -> (unit -> unit) -> (unit -> unit)
     Credential changes are observed only for slots with runtime observations
     in a successful publication. Standalone overlay targets without a runtime
     observation, environment changes or refresh outside publication, and an
-    external provider recovering are not events from this subscription. *)
+    external provider recovering without a usage report are not events
+    from this subscription. A model-specific change in an accepted usage
+    report wakes active CLI lanes of that account and pool. *)
+
+val notify_model_changes :
+  scope:Runtime_quota_window.scope -> pools:Runtime_schema.Antigravity_pool.t list -> unit
+(** Notify the consumers whose current CLI slots use a changed pool.
+    Call after publication, without holding the usage lock. *)
 
 val publish
   :  ?runtime_observations:(string * runtime_observation) list

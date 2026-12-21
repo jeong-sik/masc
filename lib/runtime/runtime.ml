@@ -1347,29 +1347,31 @@ let load_exact_output_resolver_snapshot catalog =
 ;;
 
 let exact_output_runtime_observations ~origin runtimes =
-  match origin with
-  | Replacement_catalog_targets _ -> []
-  | Runtime_binding_targets ->
-    let previous = (Atomic.get loaded_state_ref).runtimes in
-    List.filter_map (fun (runtime : t) ->
+  let previous = (Atomic.get loaded_state_ref).runtimes in
+  List.filter_map (fun (runtime : t) ->
+    let observe window =
       let runtime = preserve_candidate previous runtime in
-      match runtime.execution with
-      | Runtime_execution.Agent_core sealed ->
-        (* The window an exact request is admitted against: Agent-Core's
-           input budget reads it from this configuration and no other. *)
-        let window =
-          match
-            Llm_provider.Input_budget.resolve_context_limit
-              (Runtime_account_access.api_declaration sealed)
-          with
-          | Ok window -> Some window
-          | Error (_ : Llm_provider.Input_budget.error) -> None
-        in
-        Some (runtime.id, Runtime_exact_output_registry.{
-          candidate = runtime.candidate_backpressure; quota_scope = runtime.quota_scope
-        ; window })
-      | Runtime_execution.Codex_app_server _ | Runtime_execution.Claude_code _
-      | Runtime_execution.Acp _ -> None) runtimes
+      Some (runtime.id, Runtime_exact_output_registry.{
+        candidate = runtime.candidate_backpressure; quota_scope = runtime.quota_scope; window })
+    in
+    match runtime.execution, origin with
+    | Runtime_execution.Agent_core _, Replacement_catalog_targets _ -> None
+    | Runtime_execution.Agent_core sealed, Runtime_binding_targets ->
+      (* An HTTP slot uses the input budget of its admitted target. *)
+      let window =
+        match
+          Llm_provider.Input_budget.resolve_context_limit
+            (Runtime_account_access.api_declaration sealed)
+        with
+        | Ok window -> Some window
+        | Error (_ : Llm_provider.Input_budget.error) -> None
+      in
+      observe window
+    | (Codex_app_server _ | Claude_code _ | Acp _), _ ->
+      (* A CLI slot always names a materialized runtime, including when
+         an external catalog replaces the HTTP targets. *)
+      observe (Option.map fst (Runtime_instance.resolve_max_context_of_runtime runtime)))
+    runtimes
 ;;
 
 let publish_exact_output_registry ?runtime_observations ?required_lane_ids ?excused_lane_ids ~cli_runtime_ids ~lanes resolver_snapshot =
@@ -2107,7 +2109,8 @@ let same_keeper_dispatch left right =
          String.equal left_id right_id
          (* Catalog publication preserves this cell only for an unchanged
             resolved dispatch binding, including its credential identity. *)
-         && Option.equal ( == ) left_cell right_cell)
+         && Option.equal Runtime_candidate_backpressure.same_published_candidate
+              left_cell right_cell)
        left.candidates right.candidates
 ;;
 

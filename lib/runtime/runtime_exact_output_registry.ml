@@ -67,8 +67,16 @@ type runtime_observation =
   ; window : int option
   }
 
+let index_observations rows =
+  (* Preserve the first entry in the caller's lookup order. *)
+  List.fold_left
+    (fun index (id, observation) ->
+       if String_map.mem id index then index else String_map.add id observation index)
+    String_map.empty rows
+;;
+
 type t =
-  { runtime_observations : (string * runtime_observation) list
+  { runtime_observations : runtime_observation String_map.t
   ; resolver_snapshot : Exact_output.resolver_snapshot
   ; declared_lanes : Runtime_schema.exact_output_lane_decl list
   ; exact_output_lanes : admitted_lane list
@@ -178,6 +186,13 @@ let subscribe_lane_changes ~lane_id wake =
     lane_subscriptions := List.filter (fun current -> current != subscription) !lane_subscriptions)
 ;;
 
+let admitted_lane registry lane_id =
+  List.find_opt
+    (fun (lane : admitted_lane) ->
+       String.equal (Runtime_schema.exact_lane_key lane.owner) lane_id)
+    registry.exact_output_lanes
+;;
+
 let lane_publication registry lane_id =
   match registry with
   | None -> None, []
@@ -186,23 +201,39 @@ let lane_publication registry lane_id =
         (fun (lane : Runtime_schema.exact_output_lane_decl) ->
            String.equal (Runtime_schema.exact_lane_key lane.owner) lane_id)
         registry.declared_lanes in
-    let targets = match List.find_opt
-        (fun (lane : admitted_lane) ->
-           String.equal (Runtime_schema.exact_lane_key lane.owner) lane_id)
-        registry.exact_output_lanes with
+    let observation id = String_map.find_opt id registry.runtime_observations in
+    let target = function
+      | Admitted_cli id -> id, None, observation id
+      | Admitted_http (slot : admitted_slot) ->
+        let fingerprint =
+          Exact_output.make_flow_candidate ~id:slot.slot_id ~admitted_target:slot.admitted_target
+          |> Result.map (fun (candidate : Exact_output.flow_candidate) ->
+            Exact_output.target_identity_fingerprint
+              (Exact_output.flow_candidate_identity candidate).target_identity)
+        in
+        slot.slot_id, Some fingerprint, observation slot.slot_id
+    in
+    let targets =
+      match admitted_lane registry lane_id with
       | None -> []
-      | Some lane -> List.filter_map (function
-          | Admitted_cli (_ : string) -> None
-          | Admitted_http (slot : admitted_slot) ->
-          let binding = List.assoc_opt slot.slot_id registry.runtime_observations
-            |> Option.map (fun (observation : runtime_observation) -> observation.candidate) in
-          Some (slot.slot_id,
-          (Exact_output.make_flow_candidate ~id:slot.slot_id ~admitted_target:slot.admitted_target
-           |> Result.map (fun (candidate : Exact_output.flow_candidate) ->
-             Exact_output.target_identity_fingerprint
-               (Exact_output.flow_candidate_identity candidate).target_identity)),
-          binding)) lane.slots in
+      | Some lane -> List.map target lane.slots
+    in
     declaration, targets
+;;
+
+let same_slot (before_id, before_target, before) (after_id, after_target, after) =
+  let same_observation (a : runtime_observation) (b : runtime_observation) =
+    let same =
+      match before_target with
+      | None -> Runtime_candidate_backpressure.same_published_candidate
+      | Some _ -> Runtime_candidate_backpressure.same_candidate_binding
+    in
+    same a.candidate b.candidate
+    && Runtime_quota_window.scope_equal a.quota_scope b.quota_scope
+    && Option.equal Int.equal a.window b.window
+  in
+  String.equal before_id after_id && before_target = after_target
+  && Option.equal same_observation before after
 ;;
 
 (* Capture subscribers with the committed transition under the publication
@@ -216,13 +247,7 @@ let changed_subscribers ~previous ~current =
       | None, None -> true
       | Some before, Some after -> Runtime_schema.equal_exact_output_lane_decl before after
       | None, Some _ | Some _, None -> false in
-    let same_targets = List.equal
-        (fun (before_id, before_target, before_binding)
-             (after_id, after_target, after_binding) ->
-          String.equal before_id after_id && before_target = after_target
-          && Option.equal Runtime_candidate_backpressure.same_candidate_binding
-               before_binding after_binding)
-        before_targets after_targets in
+    let same_targets = List.equal same_slot before_targets after_targets in
     not same_declaration || not same_targets) !lane_subscriptions
 ;;
 
@@ -236,6 +261,32 @@ let notify_lane_changes subscriptions =
     try subscription.wake () with
     | exn -> Log.Misc.warn "exact-output lane publication subscriber failed lane=%s: %s"
         subscription.lane_id (Printexc.to_string exn)) subscriptions
+;;
+
+let notify_model_changes ~scope ~pools =
+  let affected registry = function
+    | Admitted_http _ -> false
+    | Admitted_cli id ->
+      match String_map.find_opt id registry.runtime_observations with
+      | None -> false
+      | Some observation ->
+        Runtime_quota_window.scope_equal scope observation.quota_scope
+        && Option.exists
+             (fun pool -> List.exists (Runtime_schema.Antigravity_pool.equal pool) pools)
+             (Runtime_candidate_backpressure.antigravity_pool observation.candidate)
+  in
+  let interested registry subscription =
+    match admitted_lane registry subscription.lane_id with
+    | Some lane when lane.enabled -> List.exists (affected registry) lane.slots
+    | Some _ | None -> false
+  in
+  let subscribers =
+    Mutex.protect publication_mutex (fun () ->
+      match Atomic.get published with
+      | None -> []
+      | Some registry -> List.filter (interested registry) !lane_subscriptions)
+  in
+  notify_lane_changes subscribers
 ;;
 
 open Result.Syntax
@@ -453,7 +504,7 @@ let publish ?(runtime_observations = []) ?(required_lane_ids = []) ?(addon_serve
       admit_publication ~required_lane_ids ~addon_served_lane_ids ~excused_lane_ids ~cli_runtime_ids ~lanes resolver_snapshot
     in
     let registry =
-      { runtime_observations
+      { runtime_observations = index_observations runtime_observations
       ; resolver_snapshot
       ; declared_lanes = lanes
       ; exact_output_lanes
@@ -521,7 +572,7 @@ let prepare_replacement ~runtime_observations ~cli_runtime_ids ~lanes ~excused_l
       { base
       ; candidate =
           Some
-            { runtime_observations
+            { runtime_observations = index_observations runtime_observations
             ; resolver_snapshot
             ; declared_lanes = lanes
             ; exact_output_lanes
@@ -713,7 +764,7 @@ let resolve_lane registry ~lane_id =
              in
              Http
                ({ slot_id = slot.slot_id; admitted_target;
-                  runtime_observation = List.assoc_opt slot.slot_id registry.runtime_observations }
+                  runtime_observation = String_map.find_opt slot.slot_id registry.runtime_observations }
                 : selected_slot)
       in
       Ok { slots = List.map slot_of lane.slots }

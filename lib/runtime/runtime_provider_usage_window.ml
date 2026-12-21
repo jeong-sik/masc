@@ -1637,7 +1637,8 @@ let publish_limits ~scope ~now ~origin ~source ~before after =
      | Spent_without_reset, `Live ->
        Runtime_quota_window.note_read_without_reset_at ~now ~scope
      | Spent_without_reset, `Restore | (No_gating_window | Room_left), _ ->
-       if changed <> [] then Runtime_candidate_backpressure.notify_rest_recorded ())
+       if changed <> [] then Runtime_candidate_backpressure.notify_rest_recorded ());
+    if changed <> [] then Runtime_exact_output_registry.notify_model_changes ~scope ~pools:changed
 ;;
 
 let is_person_scope scope =

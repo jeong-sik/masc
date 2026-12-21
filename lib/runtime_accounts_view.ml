@@ -22,16 +22,12 @@ type t =
   ; accounts : account list
   }
 
-(* Configured runtimes grouped by quota scope, in first-appearance order: rows
-   sharing a credential share one account and so one set of windows. Each
-   provider keeps its display name beside its id: the id is the table key a
-   join needs, the name is what the operator wrote to read. *)
+(* One account: the scope its runtimes spend, and those runtimes. None of them
+   is configured for an account that only reported usage. *)
 type group =
   { scope : Runtime_quota_window.scope
   ; source : Runtime_quota_window.source
-  ; named : provider_ref list
-  ; states : Runtime_credential_state.t list
-  ; members : string list
+  ; runtimes : Runtime_instance.t list
   }
 
 (* The accounts read lists the operator's accounts, each with where its
@@ -47,98 +43,92 @@ let operator_source scope =
     | Person_api_key_of (_ : Authz_types.Provider_account_id.t) -> None
 ;;
 
-(* The default runtime is grouped too; a provider and a runtime id join a
-   group once, so neither is counted twice. *)
-let groups_of (runtimes : Runtime_instance.t list) : group list =
-  let add groups (rt : Runtime_instance.t) =
+(* Runtimes that share a scope share one account and so one set of windows.
+   Scopes and runtimes both keep first-appearance order. The default runtime
+   is listed twice, so a runtime id joins once. *)
+let by_scope (runtimes : Runtime_instance.t list) =
+  let join groups (rt : Runtime_instance.t) =
     let scope = Runtime_instance.quota_scope_of_runtime rt in
-    match operator_source scope with
-    | None -> groups
-    | Some source ->
-      let provider : Runtime_schema.provider = rt.provider in
-      let state = Runtime_credential_state.of_runtime rt in
-      let entry =
-        { id = provider.Runtime_schema.id
-        ; display_name = provider.Runtime_schema.display_name
-        }
-      in
-      (match
-         List.find_opt (fun known -> Runtime_quota_window.scope_equal known.scope scope) groups
-       with
-       | Some _ ->
-         List.map
-           (fun known ->
-              if Runtime_quota_window.scope_equal known.scope scope
-              then
-                { known with
-                  named =
-                    (if List.exists (fun (p : provider_ref) -> String.equal p.id entry.id) known.named
-                     then known.named
-                     else known.named @ [ entry ])
-                ; states = state :: known.states
-                ; members =
-                    (if List.mem rt.id known.members then known.members
-                     else known.members @ [ rt.id ])
-                }
-              else known)
-           groups
-       | None ->
-         groups @ [ { scope; source; named = [ entry ]; states = [ state ]; members = [ rt.id ] } ])
+    let is_rt (known : Runtime_instance.t) = String.equal known.id rt.id in
+    let rec into = function
+      | [] -> [ scope, [ rt ] ]
+      | (known, members) :: rest when Runtime_quota_window.scope_equal known scope ->
+        (known, if List.exists is_rt members then members else members @ [ rt ]) :: rest
+      | other :: rest -> other :: into rest
+    in
+    into groups
   in
-  let configured = List.fold_left add [] runtimes in
-  let unconfigured =
-    List.filter
-      (fun scope ->
-         not (List.exists (fun known -> Runtime_quota_window.scope_equal known.scope scope) configured))
-      (Usage.recorded_scopes ())
+  List.fold_left join [] runtimes
+;;
+
+(* Every configured scope, then any scope that reported and is no longer
+   configured. {!operator_source} reads real paths, so it is asked once for an
+   account and not once for each of its runtimes. *)
+let groups_of (runtimes : Runtime_instance.t list) : group list =
+  let configured = by_scope runtimes in
+  let is_configured scope =
+    List.exists (fun (known, _) -> Runtime_quota_window.scope_equal known scope) configured
+  in
+  let reported_only =
+    Usage.recorded_scopes ()
+    |> List.filter (fun scope -> not (is_configured scope))
     |> List.sort (fun a b ->
       String.compare (Runtime_quota_window.scope_to_string a) (Runtime_quota_window.scope_to_string b))
+    |> List.map (fun scope -> scope, [])
   in
-  configured
-  @ List.filter_map
-      (fun scope ->
-         Option.map
-           (fun source -> { scope; source; named = []; states = []; members = [] })
-           (operator_source scope))
-      unconfigured
+  List.filter_map
+    (fun (scope, runtimes) ->
+       Option.map (fun source -> { scope; source; runtimes }) (operator_source scope))
+    (configured @ reported_only)
+;;
+
+(* Each provider keeps its display name beside its id: the id is the table key
+   a join needs, the name is what the operator wrote to read. *)
+let providers_of (runtimes : Runtime_instance.t list) : provider_ref list =
+  List.fold_left
+    (fun named (rt : Runtime_instance.t) ->
+       let provider : Runtime_schema.provider = rt.provider in
+       if List.exists (fun (known : provider_ref) -> String.equal known.id provider.id) named
+       then named
+       else named @ [ { id = provider.id; display_name = provider.display_name } ])
+    [] runtimes
 ;;
 
 (* The account's standing from its runtimes' standings in this read, all read
    against the same account facts and rest. A scope with no runtime left (only
    recorded windows) has none. *)
-let standing_of ~now ~(runtimes : Runtime_instance.t list) (group : group)
-  =
+let standing_of ~now ~credential_state (group : group) =
   let reading =
     Runtime_standing.read_scope ~now
-      ~key_missing:(Runtime_credential_state.key_missing (Runtime_credential_state.best group.states))
+      ~key_missing:(Runtime_credential_state.key_missing credential_state)
       ~scope:group.scope
   in
   let standings =
-    List.filter_map
-      (fun id ->
-         Option.map
-           (fun (rt : Runtime_instance.t) ->
-              fst
-                (Runtime_standing.runtime ~now
-                   ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec reading
-                   rt.candidate_backpressure))
-           (List.find_opt (fun (rt : Runtime_instance.t) -> String.equal rt.id id) runtimes))
-      group.members
+    List.map
+      (fun (rt : Runtime_instance.t) ->
+         fst
+           (Runtime_standing.runtime ~now
+              ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec reading
+              rt.candidate_backpressure))
+      group.runtimes
   in
   Runtime_standing.account ~now reading standings, Runtime_standing.usage reading
 ;;
 
 (* A model's standing and the usage rows it is derived from belong to
    the same provider report, even when a fresh read arrives mid-response. *)
-let account_of ~now ~runtimes index (group : group) : account =
-  let standing, usage = standing_of ~now ~runtimes group in
+let account_of ~now index (group : group) : account =
+  let credential_state =
+    Runtime_credential_state.best (List.map Runtime_credential_state.of_runtime group.runtimes)
+  in
+  let standing, usage = standing_of ~now ~credential_state group in
   { label = Printf.sprintf "account:%d" (index + 1)
   ; scope_id = Runtime_quota_window.scope_id group.scope
   ; scope = group.scope
   ; credential_source = group.source
-  ; runtime_ids = group.members
-  ; credential_state = Runtime_credential_state.best group.states
-  ; providers = group.named
+  ; runtime_ids = List.map (fun (rt : Runtime_instance.t) -> rt.id) group.runtimes
+  ; credential_state
+  ; providers = providers_of group.runtimes
   ; usage
   ; standing
   }
@@ -147,7 +137,5 @@ let account_of ~now ~runtimes index (group : group) : account =
 let load ~now : t =
   let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
   let runtimes = Option.to_list snapshot.rs_default_runtime @ snapshot.rs_runtimes in
-  { since = Usage.recording_since
-  ; accounts = List.mapi (account_of ~now ~runtimes) (groups_of runtimes)
-  }
+  { since = Usage.recording_since; accounts = List.mapi (account_of ~now) (groups_of runtimes) }
 ;;

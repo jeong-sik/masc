@@ -245,3 +245,19 @@ module Exact :
 
   val all_resting : ('a1 -> bool) -> 'a1 list -> bool
  end
+
+module ModelPool :
+ sig
+  type purpose =
+  | Display
+  | Admission
+
+  val active : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> 'a1 option
+
+  val project :
+    ('a1 -> 'a1 -> bool) -> purpose -> 'a1 -> 'a1 scope_rest option -> 'a1
+    option -> 'a1 scope_rest option
+
+  val next :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> 'a1 option -> 'a1 option
+ end

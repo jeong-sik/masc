@@ -36,7 +36,7 @@ val path_release :
 val next_path_change :
   now:float -> scope:Runtime_quota_window.scope ->
   candidate:Runtime_candidate_backpressure.candidate -> float option
-(** Earliest future expiry across the quota window, provider wait and
+(** Earliest future expiry across the scope and model windows, provider wait and
     local throttle. This may precede {!path_release}. *)
 
 val order :
@@ -60,8 +60,8 @@ val stated_until :
   candidate_backpressure_of:('a -> Runtime_candidate_backpressure.candidate option) ->
   'a -> float option
 (** The time the provider stated for the candidate, while that time is still
-    ahead of [now]: the reset of its quota scope, or the end of its own usable
-    Retry-After, whichever is later. [None] for a rest MASC chose (an undated
+    ahead of [now]. The latest account or model reset and the candidate's
+    own usable Retry-After all have to pass. [None] for a rest MASC chose (an undated
     quota observation, a rate limit without a usable Retry-After), for a
     failed-attempt mark, and for a candidate whose projections are missing.
     {!order_exact} holds a candidate back on this value, and a Keeper walk

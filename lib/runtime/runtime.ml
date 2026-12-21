@@ -896,17 +896,19 @@ let same_dispatch_binding left right =
 ;;
 
 let preserve_candidate previous (runtime : t) =
-    match List.find_opt (fun (old : t) ->
-      String.equal old.id runtime.id
-      && Runtime_schema.equal_provider old.provider runtime.provider
-      && Runtime_schema.equal_model_spec old.model runtime.model
-      && same_dispatch_binding old.binding runtime.binding
-      && Runtime_execution.same_account_selection old.execution runtime.execution
-      && Runtime_candidate_backpressure.same_candidate_binding
-           old.candidate_backpressure runtime.candidate_backpressure) previous with
-    | Some old -> { runtime with candidate_backpressure = old.candidate_backpressure }
-    | None -> runtime
-
+  match List.find_opt (fun (old : t) ->
+    String.equal old.id runtime.id
+    && Runtime_schema.equal_provider old.provider runtime.provider
+    && Runtime_schema.equal_model_spec old.model runtime.model
+    && same_dispatch_binding old.binding runtime.binding
+    && Runtime_execution.same_account_selection old.execution runtime.execution) previous with
+  | None -> runtime
+  | Some old ->
+    let candidate_backpressure =
+      Runtime_candidate_backpressure.preserve_observation
+        ~previous:old.candidate_backpressure ~current:runtime.candidate_backpressure
+    in
+    { runtime with candidate_backpressure }
 ;;
 
 type person_runtime_entry =

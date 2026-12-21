@@ -105,3 +105,11 @@ Print Assumptions Composition.Curator.rest_exact.
 Print Assumptions Composition.Curator.every_position.
 Print Assumptions Composition.Curator.veto_local.
 Print Assumptions Composition.Curator.singleton_mutant.
+
+Print Assumptions ModelPool.elapsed.
+Print Assumptions ModelPool.visible.
+Print Assumptions ModelPool.provider_hold.
+Print Assumptions ModelPool.callable.
+Print Assumptions ModelPool.before_next.
+Print Assumptions Composition.Dated.local_rest_and_model_reset.
+Print Assumptions Composition.Dated.model_only_hold.

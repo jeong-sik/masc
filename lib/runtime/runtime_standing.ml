@@ -8,7 +8,8 @@ module Window = Runtime_quota_window
 type standing = float L.standing
 
 type scope_reading =
-  { facts : L.account_facts
+  { usage : Runtime_provider_usage_window.scope_state
+  ; facts : L.account_facts
   ; rest : float L.scope_rest option
   ; quota_rest : Window.spent option
   ; credential_refused_at : float option
@@ -47,7 +48,10 @@ let read_scope ~now ~key_missing ~scope =
     ; af_every_request_refused = every_request_refused
     }
   in
-  { facts; rest; quota_rest = spent; credential_refused_at }
+  let usage = Runtime_provider_usage_window.state ~scope in
+  { facts; rest; quota_rest = spent; credential_refused_at; usage }
+
+let usage reading = reading.usage
 
 let cell_of backpressure answered =
   let success =
@@ -57,14 +61,16 @@ let cell_of backpressure answered =
   in
   Runtime_candidate_backpressure_state.to_law_cell ?success backpressure
 
-let decide ~now ~rest_sec { facts; rest; _ } backpressure answered =
+let decide ~now ~rest_sec { facts; rest; usage; _ } candidate backpressure answered =
+  let reset = Runtime_acp_admission.reset_in ~now ~usage candidate in
+  let rest = L.ModelPool.project lt Display now rest reset in
   L.runtime_standing lt (rate_rest_end ~rest_sec) now facts rest
     (cell_of backpressure answered)
 
 let runtime ~now ~rest_sec scope candidate =
   let observation = Backpressure.observe_at ~now ~candidate in
   let backpressure, answered = Backpressure.release_evidence ~rest_sec observation in
-  decide ~now ~rest_sec scope backpressure answered, answered
+  decide ~now ~rest_sec scope candidate backpressure answered, answered
 
 type runtime_reading =
   { standing : standing
@@ -91,7 +97,7 @@ let reader ~now ~rest_sec =
     in
     let observation = Backpressure.observe_at ~now ~candidate in
     let pressure, last_answered = Backpressure.release_evidence ~rest_sec observation in
-    { standing = decide ~now ~rest_sec reading pressure last_answered
+    { standing = decide ~now ~rest_sec reading candidate pressure last_answered
     ; last_answered
     ; rate_limit = Backpressure.raw_rate observation
     ; failed_attempt = pressure.failed_attempt
@@ -104,7 +110,10 @@ let account ~now { facts; rest; _ } standings = L.account_standing lt now facts 
 let next_change ~now ~rest_sec ~scope candidate =
   let rest = Window.standing_at ~scope ~now in
   let backpressure, answered = Backpressure.standing_evidence ~now ~candidate in
-  L.next_change lt (rate_rest_end ~rest_sec) now rest (cell_of backpressure answered)
+  let previous =
+    L.next_change lt (rate_rest_end ~rest_sec) now rest (cell_of backpressure answered)
+  in
+  L.ModelPool.next lt now previous (Runtime_acp_admission.reset_at ~now ~scope candidate)
 
 let state_to_wire : L.state -> string = function
   | L.Blocked_account -> "blocked_account"

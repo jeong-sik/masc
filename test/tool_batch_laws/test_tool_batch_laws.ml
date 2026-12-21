@@ -112,6 +112,25 @@ let test_indexed_graph () =
     ~publish:(fun n -> [ n + 1 ]) ~request:keys calls
 ;;
 
+let test_fan_in () =
+  let earlier = [ 3; 1; 4; 2; 6; 5; 7; 8; 9; 10; 11 ] in
+  let inputs = List.map (fun n -> n, [ n ]) earlier in
+  let keys n = [ n ] in
+  let indices = List.mapi (fun i _ -> i) earlier in
+  let check_join requested =
+    let group = build_indexed_group Int.equal keys keys (inputs @ [ 0, requested ]) in
+    match List.rev group.nodes with
+    | [] -> fail "join is missing"
+    | join :: _ ->
+      check (list int) "join waits for each producer once" indices join.predecessors;
+      check (list (pair int int)) "join has its own wave"
+        [ 0, List.length earlier; 1, 1 ] group.batch_sizes
+  in
+  check_join earlier;
+  check_join (List.rev earlier);
+  check_join (0 :: List.rev_append earlier earlier)
+;;
+
 let test_empty_scoped_group_has_no_wave () =
   let group = build_scoped_group conflict [] in
   check int "empty scoped group has no nodes" 0 (List.length group.nodes);
@@ -184,6 +203,7 @@ let () =
     [ "extracted-laws",
       [ test_case "effective_limit" `Quick test_effective_limit
       ; test_case "empty_scoped_group_has_no_wave" `Quick test_empty_scoped_group_has_no_wave
+      ; test_case "many incoming claims share one join" `Quick test_fan_in
       ; test_case "index candidates preserve exact edges" `Quick test_indexed_graph
       ; test_case "ordered asymmetric conflicts" `Quick test_ordered_asymmetric_conflicts
       ; test_case "scoped_group_dag_and_offsets" `Quick test_scoped_group_dag_and_offsets

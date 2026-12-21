@@ -402,17 +402,124 @@ Section Calls.
   Definition add_posting (table : index) (acc : list node) (key : nat) :=
     combine (Slots.get [] key 0 table) acc.
 
+  (** Each nonempty level holds the union of a power of two postings.
+      Carry across occupied levels, then drain from small to large. A key
+      visiting the oldest predecessor last cannot force every intermediate
+      union to copy the entire prefix. An empty list is a vacant level. *)
+  Fixpoint carry (run : list node) (levels : list (list node)) :=
+    match levels with
+    | [] => [run]
+    | [] :: rest => run :: rest
+    | previous :: rest => [] :: carry (combine previous run) rest
+    end.
+
+  Definition enqueue (table : index) (levels : list (list node)) (key : nat) :=
+    match Slots.get [] key 0 table with
+    | [] => levels
+    | run => carry run levels
+    end.
+
+  Fixpoint drain (levels : list (list node)) (acc : list node) :=
+    match levels with
+    | [] => acc
+    | run :: rest => drain rest (combine run acc)
+    end.
+
   Definition gather (keys : list nat) (table : index) :=
-    fold_left (add_posting table) keys [].
+    drain (fold_left (enqueue table) keys []) [].
 
   Lemma gather_empty : forall keys, gather keys Slots.Empty = [].
   Proof. unfold gather. induction keys; [reflexivity|assumption]. Qed.
+
+  Definition selected (prior run : list node) :=
+    exists p, run = filter p prior.
+
+  Lemma selected_empty : forall prior, selected prior [].
+  Proof. intro prior. exists (fun _ => false). symmetry. apply filter_false. Qed.
+
+  Lemma selected_combine : forall prior a b,
+    ordered prior -> selected prior a -> selected prior b -> selected prior (combine a b).
+  Proof.
+    intros prior a b Ho [p ->] [q ->].
+    rewrite combine_union, union_filters by assumption. eexists. reflexivity.
+  Qed.
+
+  Lemma combine_assoc : forall prior a b c,
+    ordered prior -> selected prior a -> selected prior b -> selected prior c ->
+    combine (combine a b) c = combine a (combine b c).
+  Proof.
+    intros prior a b c Ho [p ->] [q ->] [r ->].
+    rewrite !combine_union, !union_filters by assumption.
+    apply filter_ext. intro x. symmetry. apply orb_assoc.
+  Qed.
+
+  Lemma carry_exact :
+    forall prior levels run, ordered prior -> Forall (selected prior) levels ->
+    selected prior run ->
+    Forall (selected prior) (carry run levels) /\
+    forall acc, selected prior acc ->
+      drain (carry run levels) acc = drain levels (combine run acc).
+  Proof.
+    intros prior levels run Ho Hlevels. revert run.
+    induction Hlevels as [|previous rest Hprevious Hrest IH]; intros run Hrun.
+    - split; [constructor; [assumption|constructor]|reflexivity].
+    - destruct previous as [|x xs].
+      + split; [constructor; assumption|].
+        intros acc _. cbn [carry drain]. rewrite (combine_union [] (combine run acc)). reflexivity.
+      + specialize (IH _ (selected_combine _ _ _ Ho Hprevious Hrun)) as [Hcarry Heq].
+        split.
+        * constructor; [apply selected_empty|assumption].
+        * intros acc Hacc. cbn [carry drain].
+          rewrite (combine_union [] acc). cbn [union].
+          rewrite Heq, (combine_assoc prior) by assumption. reflexivity.
+  Qed.
+
+  Lemma drain_prefix :
+    forall prior levels, ordered prior -> Forall (selected prior) levels ->
+      selected prior (drain levels []) /\
+      forall acc, selected prior acc ->
+        drain levels acc = combine acc (drain levels []).
+  Proof.
+    intros prior levels Ho Hlevels.
+    induction Hlevels as [|run rest Hrun Hrest [Htail IH]].
+    - split; [apply selected_empty|].
+      intros [|x xs] _. all: reflexivity.
+    - assert (Hunit : combine run [] = run) by (destruct run; reflexivity).
+      cbn [drain]. rewrite Hunit, (IH run Hrun).
+      split; [apply (selected_combine _ _ _ Ho Hrun Htail)|].
+      intros acc Hacc. rewrite IH by (apply (selected_combine _ _ _ Ho Hrun Hacc)).
+      rewrite (combine_assoc prior) by assumption.
+      destruct Hrun as [p ->], Hacc as [q ->], Htail as [r ->].
+      rewrite !combine_union, !union_filters by assumption.
+      apply filter_ext. intro x. destruct (p x), (q x); reflexivity.
+  Qed.
+
+  Lemma gather_fold :
+    forall publish prior table keys, ordered prior -> valid publish prior table ->
+    gather keys table = fold_left (add_posting table) keys [].
+  Proof.
+    intros publish prior table keys Ho Hv.
+    assert (H : forall levels, Forall (selected prior) levels ->
+      drain (fold_left (enqueue table) keys levels) [] =
+      fold_left (add_posting table) keys (drain levels [])).
+    { induction keys as [|key rest IH]; intros levels Hlevels; [reflexivity|].
+      cbn [fold_left]. unfold enqueue at 2. unfold add_posting at 2.
+      assert (Hsel : selected prior (Slots.get [] key 0 table)) by (rewrite Hv; eexists; reflexivity).
+      destruct (Slots.get [] key 0 table) as [|x xs].
+      - rewrite (combine_union [] _). apply IH. assumption.
+      - destruct (carry_exact _ _ _ Ho Hlevels Hsel) as [Hcarry Hdrain].
+        rewrite IH, Hdrain by auto using selected_empty.
+        replace (combine (x :: xs) []) with (x :: xs) by reflexivity.
+        rewrite (proj2 (drain_prefix _ _ Ho Hlevels) _ Hsel). reflexivity. }
+    apply (H [] (Forall_nil _)).
+  Qed.
 
   Theorem gather_exact :
     forall publish prior table keys, ordered prior -> valid publish prior table ->
       gather keys table = filter (fun x => existsb (carries (publish x)) keys) prior.
   Proof.
     intros publish prior table keys Horder Hvalid.
+    rewrite (gather_fold _ _ _ _ Horder Hvalid).
     assert (H : forall selected,
       fold_left (add_posting table) keys (filter selected prior) =
       filter (fun x => selected x || existsb (carries (publish x)) keys) prior).

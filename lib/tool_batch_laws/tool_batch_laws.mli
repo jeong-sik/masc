@@ -85,9 +85,17 @@ module Posting :
     ('a1, 'a2) scoped_node list -> ('a1, 'a2) scoped_node list -> ('a1, 'a2)
     scoped_node list
 
-  val add_posting :
-    ('a1, 'a2) scoped_node list Slots.t -> ('a1, 'a2) scoped_node list -> int
-    -> ('a1, 'a2) scoped_node list
+  val carry :
+    ('a1, 'a2) scoped_node list -> ('a1, 'a2) scoped_node list list -> ('a1,
+    'a2) scoped_node list list
+
+  val enqueue :
+    ('a1, 'a2) scoped_node list Slots.t -> ('a1, 'a2) scoped_node list list
+    -> int -> ('a1, 'a2) scoped_node list list
+
+  val drain :
+    ('a1, 'a2) scoped_node list list -> ('a1, 'a2) scoped_node list -> ('a1,
+    'a2) scoped_node list
 
   val gather :
     int list -> ('a1, 'a2) scoped_node list Slots.t -> ('a1, 'a2) scoped_node

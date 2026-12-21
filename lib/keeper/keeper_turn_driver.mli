@@ -89,7 +89,8 @@ val composed_request_to_string : composed_request -> string
     candidate that produced it. [origin_runtime_id] can differ from the
     candidate the walk ended on: on an exhausted lane a typed context overflow
     observed on an earlier candidate outranks a later recoverable error, and
-    the lane returns that overflow. Reported through
+    the lane returns that overflow. A wait learned during a later check
+    also retains the last transmitted attempt as the failure owner. Reported through
     [on_runtime_lane_terminal_error] on every walk that returns a candidate's
     error; a lane with no candidates returns its own error and reports
     nothing. *)
@@ -108,8 +109,8 @@ type lane_terminal_error =
     (** The candidates the walk ended without calling, each inside the time
         its provider stated (RFC-provider-path-rest 6.1, K5), in walk order.
         They follow the last candidate the walk called, which is
-        [origin_runtime_id] unless an earlier context overflow outranked that
-        candidate's error. Empty when the walk ended for another reason. *)
+        [origin_runtime_id] unless an earlier context overflow or a wait
+        learned after transmission preserved an earlier failure. Empty when the walk ended for another reason. *)
   ; checked_waits : Keeper_runtime_walk_evidence.held list
     (** The walk learned these provider waits while checking candidates
         without sending the turn. In check order, separately from uncalled

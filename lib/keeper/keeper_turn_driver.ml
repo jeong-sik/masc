@@ -1064,10 +1064,17 @@ let read_runtime_usage_after_account_refusal runtime =
 
 (* Only a walk which never sent the input can resume from its original
    checkpoint after a scope check. Checking another candidate can still
-   reveal a wait after dispatch, so the evidence travels separately. *)
+   reveal a wait after dispatch. Retain the last attempt that could have
+   transmitted the input, separately from those later checks. *)
+type delivery_failure =
+  { failed : lane_terminal_error
+  ; recover : unit -> unit
+  }
+
 type turn_dispatch =
   | Turn_not_sent
-  | Turn_may_have_been_sent
+  | Connection_not_opened of delivery_failure
+  | Turn_may_have_been_sent of delivery_failure
 
 type 'candidate attempt_owner =
   { attempted : 'candidate
@@ -1767,7 +1774,7 @@ let attempt_runtime_candidates
          | Some until ->
            { Keeper_runtime_walk_evidence.runtime_id = attempt_runtime_id; until } :: checked_waits_rev
        in
-       let this_candidate ?(held = []) lane_error =
+       let from_attempt ~held ~checked_waits lane_error =
          { origin_runtime_id = attempt_runtime_id
          ; origin_attempt = idx
          ; lane_error
@@ -1775,8 +1782,11 @@ let attempt_runtime_candidates
          ; checkpoint_after
          ; last_composed_request
          ; held
-         ; checked_waits = List.rev checked_waits_rev
+         ; checked_waits
          }
+       in
+       let this_candidate ?(held = []) lane_error =
+         from_attempt ~held ~checked_waits:(List.rev checked_waits_rev) lane_error
        in
        (* A chat operation whose last callable candidate failed goes back to
           that candidate. A turn that saved a checkpoint resumes from it when
@@ -1826,6 +1836,11 @@ let attempt_runtime_candidates
            ; resumed = Not_resumed
            }
        in
+       let earlier_send =
+         match turn_dispatch with
+         | Turn_may_have_been_sent _ -> true
+         | Turn_not_sent | Connection_not_opened _ -> false
+       in
        let defer_to_the_failed_path () =
          match retry_deferral with
          | Some
@@ -1840,7 +1855,7 @@ let attempt_runtime_candidates
                  Resume_operation_checkpoint { operation_id; start = From_runtime_retry }
              ; on_deferred
              }
-           when (not (tool_results_saved ()))
+           when not earlier_send && not (tool_results_saved ())
                 && Keeper_runtime_failure_route.route_connection_not_opened route ->
            defer_same_path ~operation_id ~on_deferred Request_not_sent
          | Some
@@ -1893,28 +1908,37 @@ let attempt_runtime_candidates
          | None -> ()
        in
        let next_turn_dispatch =
-         match turn_dispatch, check_wait with
-         | Turn_may_have_been_sent, (Some _ | None) -> Turn_may_have_been_sent
-         | Turn_not_sent, Some _ -> Turn_not_sent
-         | Turn_not_sent, None ->
-           (match last_composed_request, dispatch with
-            | Scope_probe_only, (Keeper_attempt_dispatch.Dispatched | Rejected_before_dispatch)
-            | (Not_composed | Composed _), Keeper_attempt_dispatch.Rejected_before_dispatch ->
-              turn_dispatch
-            | (Not_composed | Composed _), Keeper_attempt_dispatch.Dispatched ->
-              if Keeper_runtime_failure_route.route_connection_not_opened route
-              then turn_dispatch
-              else Turn_may_have_been_sent)
+         match check_wait, last_composed_request, dispatch with
+         | Some _, _, _
+         | None, Scope_probe_only, _
+         | None, (Not_composed | Composed _), Keeper_attempt_dispatch.Rejected_before_dispatch ->
+           turn_dispatch
+         | None, (Not_composed | Composed _), Keeper_attempt_dispatch.Dispatched ->
+           let delivery =
+             { failed = from_attempt ~held:[] ~checked_waits:[] error
+             ; recover = defer_to_the_failed_path }
+           in
+           if Keeper_runtime_failure_route.route_connection_not_opened route
+           then (if earlier_send then turn_dispatch else Connection_not_opened delivery)
+           else Turn_may_have_been_sent delivery
        in
        (* The lane has no candidate left to call: an overflow seen anywhere
           in the rotation outranks this candidate's error so the failure
           route and blocker report the deterministic capacity bound. Cascade
           telemetry already published each candidate's own error. *)
        let end_on_this_candidate ~held =
-         match observed_overflow with
-         | Some overflow ->
-           lane_terminal { overflow with held; checked_waits = List.rev checked_waits_rev }
-         | None ->
+         let finish attempt =
+           lane_terminal { attempt with held; checked_waits = List.rev checked_waits_rev }
+         in
+         match observed_overflow, turn_dispatch, check_wait with
+         | Some overflow, _, _ -> finish overflow
+         | None, (Turn_may_have_been_sent delivery | Connection_not_opened delivery), Some _ ->
+           (* The check learned about this path alone. Recover once using
+              the earlier attempt's own route, checkpoint and identity. *)
+           delivery.recover ();
+           finish delivery.failed
+         | None, Turn_not_sent, _
+         | None, (Turn_may_have_been_sent _ | Connection_not_opened _), None ->
            let terminal = this_candidate ~held error in
            let release =
              match next_turn_dispatch, callable_rest with
@@ -1923,7 +1947,7 @@ let attempt_runtime_candidates
                     && not (Keeper_runtime_failure_route.route_connection_not_opened route) ->
                release_wait ~checked_waits:terminal.checked_waits ~held
              | Turn_not_sent, ([] | _ :: _)
-             | Turn_may_have_been_sent, ([] | _ :: _) -> None
+             | (Connection_not_opened _ | Turn_may_have_been_sent _), ([] | _ :: _) -> None
            in
            (match release with
             | Some wait ->

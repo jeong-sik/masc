@@ -9269,6 +9269,124 @@ let test_probe_retry_after ?(during_attempt = ignore) ~refusal ~expect_wait () =
   run Driver.Not_composed [other] false
 ;;
 
+(* The second path became unavailable after selection. A check without
+   a dispatch cannot make the earlier, transmitted turn a zero-call wait. *)
+let test_wait_after_dispatch () =
+  let sent = "shared_a.test_model" and waiting = "other.test_model" in
+  let exercise ~probe ~restarts failure =
+    with_quota_lane_rests_reset (fun () ->
+      let before = Unix.gettimeofday () in
+      let release_at = before +. 600. in
+      let deferred = ref [] and terminal = ref None in
+      let restarted = ref 0 in
+      let on_input_restart () = incr restarted; true in
+      let operation_id = Keeper_operation_id.of_string "kmsg-later-wait" |> Result.get_ok in
+      let retry_deferral = collecting_deferral
+        (Driver.Resume_operation_checkpoint
+           { operation_id; start = From_admitted_input { on_input_restart } })
+        deferred
+      in
+      let result =
+        Driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+          ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
+          ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+          ~on_lane_terminal_error:(fun record -> terminal := Some record)
+          ~composed_request_of:(fun ~attempt ->
+            if attempt = 0 then Driver.Composed { transmitted_bytes = 20 }
+            else match probe with
+              | `Preflight -> Driver.Not_composed
+              | `During_check | `Probe_429 -> Driver.Scope_probe_only)
+          ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
+            if String.equal runtime_id sent then attempt_without_effect (Error failure) None
+            else
+              let waiting =
+                Keeper_internal_error.core_error_of_masc_internal_error
+                  (Provider_paths_waiting { runtime_id; release_at })
+              in
+              match probe with
+              | `Preflight -> attempt_rejected_before_dispatch waiting
+              | `During_check -> attempt_without_effect (Error waiting) None
+              | `Probe_429 ->
+                attempt_without_effect (Error (Agent_core.Error.Api
+                  (Agent_core.Retry.RateLimited { retry_after = Some 600.; message = "probe" })))
+                  None)
+          [sent; waiting]
+      in
+      Alcotest.(check bool) "the sent attempt owns the failure" true (result = Error failure);
+      Alcotest.(check int) "do not replay a sent turn" 0 (List.length !deferred);
+      Alcotest.(check int) "only a stalled turn restarts its admitted input" restarts !restarted;
+      match !terminal with
+      | Some { origin_runtime_id; origin_attempt; held = []; last_composed_request;
+               checked_waits = [{runtime_id; until}]; _ } ->
+        Alcotest.(check string) "transmitting owner" sent origin_runtime_id;
+        Alcotest.(check int) "first attempt" 0 origin_attempt;
+        Alcotest.(check bool) "transmission kept" true
+          (last_composed_request = Driver.Composed { transmitted_bytes = 20 });
+        Alcotest.(check string) "later check stays visible" waiting runtime_id;
+        (match probe with
+         | `Preflight | `During_check ->
+           Alcotest.(check (float 0.)) "only this path waits" release_at until
+         | `Probe_429 ->
+           Alcotest.(check bool) "only the probe waited"
+             true (until >= release_at && until <= Unix.gettimeofday () +. 600.))
+      | _ -> Alcotest.fail "missing or unattributed terminal evidence")
+  in
+  List.iter (fun probe ->
+    exercise ~probe ~restarts:0 (Agent_core.Error.Api
+      (Agent_core.Retry.RateLimited { retry_after = Some 5.; message = "rate" }));
+    exercise ~probe ~restarts:0 (Agent_core.Error.Api
+      (Agent_core.Retry.ServerError { status = 503; message = "busy" }));
+    exercise ~probe ~restarts:1 (retryable_network_error "stream went silent"))
+    [`Preflight; `During_check; `Probe_429]
+;;
+
+let test_connection_failure_then_check () =
+  let sent = "shared_a.test_model" and dns = "other.test_model"
+  and waiting = "shared_b.test_model" in
+  let network = Agent_core.Error.Api
+    (Agent_core.Retry.Connect_failed
+       { message = "could not resolve"; kind = Llm_provider.Http_client.Dns_failure }) in
+  let busy = Agent_core.Error.Api
+    (Agent_core.Retry.ServerError { status = 503; message = "busy" }) in
+  let exercise start ids =
+    with_quota_lane_rests_reset (fun () ->
+      let operation_id = Keeper_operation_id.of_string "kmsg-dns-check" |> Result.get_ok in
+      let deferred = ref [] in
+      let retry_deferral =
+        collecting_deferral (Driver.Resume_operation_checkpoint { operation_id; start }) deferred
+      in
+      let result =
+        Driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+          ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
+          ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+          ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
+            if String.equal runtime_id waiting then
+              attempt_rejected_before_dispatch
+                (Keeper_internal_error.core_error_of_masc_internal_error
+                   (Provider_paths_waiting { runtime_id; release_at = Unix.gettimeofday () +. 600. }))
+            else if String.equal runtime_id dns then attempt_without_effect (Error network) None
+            else attempt_without_effect (Error busy) None)
+          ids
+      in
+      result, List.map (fun lane -> lane.Driver.next_runtime_id) !deferred)
+  in
+  let restarts = ref 0 in
+  let initial = Driver.From_admitted_input { on_input_restart = (fun () -> incr restarts; true) } in
+  let answer, resumed = exercise initial [dns; waiting] in
+  Alcotest.(check bool) "DNS failure survives the check" true (answer = Error network);
+  Alcotest.(check int) "input restart exactly once" 1 !restarts;
+  Alcotest.(check (list string)) "no checkpoint on first attempt" [] resumed;
+  let answer, resumed = exercise Driver.From_runtime_retry [dns; waiting] in
+  Alcotest.(check bool) "retry keeps DNS error" true (answer = Error network);
+  Alcotest.(check (list string)) "only the unsent path resumes" [dns] resumed;
+  List.iter (fun ids ->
+    let _, resumed = exercise Driver.From_runtime_retry ids in
+    Alcotest.(check (list string)) "an earlier send prevents unsent retry" [] resumed)
+    [[sent; dns]; [sent; dns; waiting]]
+;;
+
 let test_preflight_limit_keeps_runtime_retry () =
   let primary = "shared_a.test_model" and other = "other.test_model" in
   let check_wait later =
@@ -13070,6 +13188,10 @@ let () =
                (Agent_core.Retry.RateLimited { retry_after = Some 60.; message = "limit" })));
           Alcotest.test_case "a dated preflight refusal keeps an unsent retry" `Quick
             test_preflight_limit_keeps_runtime_retry;
+          Alcotest.test_case "a preflight wait cannot erase a sent turn" `Quick
+            test_wait_after_dispatch;
+          Alcotest.test_case "a closed connection retains its own recovery" `Quick
+            test_connection_failure_then_check;
           Alcotest.test_case "a probe wait can elapse while its failure is reported" `Quick
             test_probe_wait_expires_while_reporting;
           Alcotest.test_case "client admission preserves an earlier scope probe wait" `Quick

@@ -37,10 +37,10 @@ let write path bytes =
 
 let fixture_frame = 4096
 let carried_packages (config : Workspace.config) = Config_dir_resolver.packages_dir ~base_path:config.base_path
-let manifest_with_world world = Printf.sprintf {|id="quiz-package"
+let manifest_with_world ?(acting=false) world = Printf.sprintf {|id="quiz-package"
 revision="1"
 title="Host request fixture"
-contributions=["observe"]
+contributions=%s
 image="fixture/image"
 command=["fixture"]
 [world]
@@ -52,7 +52,7 @@ cpus=0.5
 memory_bytes=67108864
 pids=16
 max_reply_bytes=%d
-|} world fixture_frame
+|} (if acting then {|["observe","act"]|} else {|["observe"]|}) world fixture_frame
 let manifest = manifest_with_world ""
 let author_schema = {|{"type":"object","properties":{"question":{"type":"string"}},"required":["question"],"additionalProperties":false}|}
 let declaration = {|id="quiz"
@@ -125,7 +125,7 @@ let port ?deliver_reply ?(during_delivery=fun _ -> ()) ?(before_listing = fun _ 
     | Some reply -> reply arguments));
 }
 
-let backend ?deliver_reply ?during_delivery ?before_listing ?page ?exported_tool ?reader_observed ?(before_stop = fun () -> ()) worker : Runtime.For_testing.backend = {
+let backend ?action ?deliver_reply ?during_delivery ?before_listing ?page ?exported_tool ?reader_observed ?(before_stop = fun () -> ()) worker : Runtime.For_testing.backend = {
   start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id ~package:_ ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
     let connection : Runtime.For_testing.connection = {browser=None;
         await_exit = (fun () -> Eio.Fiber.await_cancel ());
@@ -147,7 +147,9 @@ let backend ?deliver_reply ?during_delivery ?before_listing ?page ?exported_tool
       operator_schema=(fun () -> None);
       observation_effect=(fun _ -> Lane_addon_call_context.May_change);
       call_operator=(fun ~admit:_ ~arguments:_ -> Error Lane_addon_worker_protocol.Operator_unavailable);
-      action_schema = (fun () -> None); act = (fun ~arguments:_ -> Error "read-only");
+      action_schema = (fun () -> Option.map fst action);
+      act = (fun ~arguments ->
+        match action with None -> Error "read-only" | Some (_, perform) -> perform arguments);
       stop = (fun () -> before_stop (); Ok (Lane_addon_lifecycle.Released
         { engine = Lane_addon_lifecycle.Docker_engine "fixture-engine"; container_id = Some instance_id }));
       resource = Lane_addon_lifecycle.Container_resource instance_id;
@@ -196,7 +198,7 @@ let permit : Exact.execution_authority = fun ~store:_ ~declaration_id:_ ~package
   Ok {Exact.admission_class=Agent_core.Llm_provider.Admission_class.Standard;
       before_dispatch=(fun () -> Ok ()); with_execution=(fun run -> run ()); validate_output=(fun _ -> Ok ())}
 
-let with_installation ?deliver_reply ?during_delivery ?owner_setup ?before_listing ?page ?before_stop ?exported_tool ?reader_observed ?(make_runner = runner) ?(authorize_request = permit) ?(manifest = manifest) ?(declaration = declaration) ?(listing = []) ?(mode = Answer (`Assoc [ "question", `String "Q?" ])) ?(consume = true) f =
+let with_installation ?action ?deliver_reply ?during_delivery ?owner_setup ?before_listing ?page ?before_stop ?exported_tool ?reader_observed ?(make_runner = runner) ?(authorize_request = permit) ?(manifest = manifest) ?(declaration = declaration) ?(listing = []) ?(mode = Answer (`Assoc [ "question", `String "Q?" ])) ?(consume = true) f =
   let root = Filename.temp_dir "lane-host-cycle-" "" |> Unix.realpath in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     let config_root = Filename.concat root ".masc/config" in
@@ -222,7 +224,7 @@ let with_installation ?deliver_reply ?during_delivery ?owner_setup ?before_listi
                 let state = { mode = ref mode; resolutions = ref 0 } in
                 Runtime.register_exact_runner ~authorize_request (make_runner state);
                 let config = Workspace.default_config root in
-                Runtime.For_testing.with_backend (backend ?deliver_reply ?during_delivery ?before_listing ?page ?before_stop ?exported_tool ?reader_observed worker) (fun () ->
+                Runtime.For_testing.with_backend (backend ?action ?deliver_reply ?during_delivery ?before_listing ?page ?before_stop ?exported_tool ?reader_observed worker) (fun () ->
                   let unsubscribe=match owner_setup with None -> (fun () -> ()) | Some setup -> setup clock config in
                   Fun.protect ~finally:unsubscribe (fun () ->
                   ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
@@ -1118,6 +1120,81 @@ let sampling_owner _clock _config =
     Lane_addon_sampling.create ~store ~package ~instance_id ~route:"fixture"
       ~invoke:(fun ~route:_ ~request:_ _ -> Error "unexpected model call") ());
   fun () -> ()
+
+(* Exercise the queue boundary in LaneHostProgress.Composition with an
+   installed package. Queue an action while two requests are open and
+   ask for another walk. The first result can be published only in the
+   ordinary case. Neither walk may dispatch the action twice. *)
+let test_action_before_repeat_walk ~sampling () =
+  let schema = Yojson.Safe.from_string {|
+    {"type":"object","required":["context","request_id","action"],"additionalProperties":false,
+     "properties":{
+       "context":{"type":"object","required":["instance_id","incarnation"],"additionalProperties":false,
+         "properties":{"instance_id":{"type":"string"},"incarnation":{"type":"string"}}},
+       "request_id":{"type":"string"},
+       "action":{"type":"object","properties":{"step":{"type":"integer"}},
+         "required":["step"],"additionalProperties":false}}}|} in
+  let manifest =
+    manifest_with_world ~acting:true "[world.actions]\ntool=\"lane_act\"\n"
+    ^ (if sampling then sampling_interface else "") in
+  let make_runner, ready, release_first, release_second = held_pair () in
+  let events = ref [] in
+  let before_listing requests =
+    (* After delivering results the first walk reads again until no
+       request was delivered on that pass. A new walk starts separately. *)
+    events := `Listing (List.map (text "request_id") requests) :: !events
+  in
+  let perform arguments =
+    events := `Action (text "request_id" arguments) :: !events;
+    Ok { Lane_addon_action.status = Package_confirmed; result = `Assoc []
+       ; output = {rows = []; coverage = []} }
+  in
+  with_installation ~manifest ~before_listing ~action:(schema, perform)
+    ~make_runner ~declaration:side_by_side_declaration ~listing:[exact "a"; exact "b"]
+    ?owner_setup:(if sampling then Some sampling_owner else None)
+    (fun clock config worker state _root ->
+      Eio.Promise.await ready;
+      worker.observe_rows := (fun () -> delivered_rows worker);
+      let instance = List.hd (Runtime.inventory_live ~config).instances in
+      let request_id = "queued-during-walk" in
+      let fields = ["instance_id", `String instance.instance_id; "request_id", `String request_id] in
+      let call operation extra =
+        Runtime.dispatch ~caller:"operator" ~access:Lane_addon_sources.Operator_configuration
+          ~config ~operation (`Assoc (fields @ extra))
+        |> Result.map_error Runtime.error_to_string |> unwrap
+      in
+      let act () =
+        call Runtime.Act ["expected_incarnation", `String instance.incarnation;
+                          "action", `Assoc ["step", `Int 1]]
+      in
+      check string "an admitted action is still queued" "queued" (text "state" (act ()));
+      (* Finishing an action requests a walk too. Establish the older
+         request before releasing either peer, while no action can run. *)
+      let coalesced () =
+        snapshot config |> member "instances" |> Yojson.Safe.Util.to_list
+        |> List.find (fun row -> text "instance_id" row = instance.instance_id)
+        |> member "coalesced_wakes" |> Yojson.Safe.Util.to_int
+      in
+      let before = coalesced () in
+      publish_lane_change ();
+      publish_lane_change ();
+      check bool "a repeat walk is already pending" true (coalesced () > before);
+      Eio.Promise.resolve release_first ();
+      if sampling then (
+        await clock (fun () -> List.length !(worker.delivered) = 1);
+        check int "no per-result sampling" 0 !(worker.observations))
+      else await clock (fun () -> List.length (published_requests config) = 1);
+      check string "the repeated request names the queued receipt" "queued"
+        (text "state" (act ()));
+      check bool "no action while a peer is open" true (!events = [`Listing ["a";"b"]]);
+      Eio.Promise.resolve release_second ();
+      await clock (fun () -> cycles config >= 2);
+      check string "receipt settled in the same worker" "confirmed"
+        (text "state" (call Runtime.Action_status []));
+      check int "the repeat did not re-execute either request" 2 !(state.resolutions);
+      check bool "one call between the two walks" true
+        (List.rev !events =
+           [`Listing ["a";"b"]; `Listing []; `Action request_id; `Listing []]))
 
 let test_sampling_preserves_one_read_across_walks () =
   let make_runner, ready, release_first, release_second = held_pair () in
@@ -2445,6 +2522,10 @@ let () =
             test_requests_of_two_pages_run_side_by_side
         ; test_case "a committed result is visible while a peer is blocked" `Quick
             test_committed_result_precedes_a_blocked_peer
+        ; test_case "a queued action precedes the repeat walk" `Quick
+            (test_action_before_repeat_walk ~sampling:false)
+        ; test_case "a queued action precedes the repeat sampling walk" `Quick
+            (test_action_before_repeat_walk ~sampling:true)
         ; test_case "sampling shares one read across consecutive walks" `Quick
             test_sampling_preserves_one_read_across_walks
         ; test_case "an indirect sampling reader receives only the final refresh" `Quick

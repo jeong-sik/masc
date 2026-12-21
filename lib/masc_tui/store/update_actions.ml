@@ -1030,6 +1030,7 @@ and execute_action ~now (m : Model.t) action =
                       step_artifact_search ~now ~delta:1 m
                   | Nav.Knowledge_wiki
                   | Nav.Knowledge_artifacts
+                  | Nav.Knowledge_studio
                   | Nav.Knowledge_memory ->
                       (m, []))
               | Nav.Work -> (

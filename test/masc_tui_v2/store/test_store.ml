@@ -25246,7 +25246,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
          (Knowledge_store.Window_revs { from_rev = 1; to_rev = 4 }));
 
   (* #17: All 6 keeper tabs map 1:1 in Nav.all_menu_items & Model.active_menu_target *)
-  Alcotest.(check int) "#17: Nav.all_menu_items has 33 items" 33
+  Alcotest.(check int) "#17: Nav.all_menu_items has 34 items" 34
     (List.length Nav.all_menu_items);
   List.iter
     (fun kt ->
@@ -27138,6 +27138,85 @@ let test_music_command () =
   Alcotest.(check bool) "Enter after /m in a typed /music requests the workbench"
     true
     (requests_workbench (cursor_on_word "/music" ~cursor:2))
+
+let test_studio_effects_reach_model_toast () =
+  let m0 =
+    Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40
+      ~lang:Say.Lang_en ()
+  in
+  let m_studio, _ =
+    Update_nav.navigate_menu_target m0 (Nav.Menu_knowledge Nav.Knowledge_studio)
+  in
+  let step_key_ev (m : Model.t) ev =
+    fst (Update.step ~now:t0 m (Msg.Key_event ev))
+  in
+  let step_colon_cmd (m : Model.t) cmd =
+    let m = step_key_ev m (char_key ":") in
+    let m =
+      String.fold_left
+        (fun acc ch -> step_key_ev acc (char_key (String.make 1 ch)))
+        m cmd
+    in
+    step_key_ev m (key Keymap.Input.Enter)
+  in
+  let has_toast_level expected (m : Model.t) =
+    match m.toast with
+    | None -> false
+    | Some (t : Model.toast) -> (
+        match t.level, expected with
+        | Model.Toast_info, Model.Toast_info
+        | Model.Toast_success, Model.Toast_success
+        | Model.Toast_warning, Model.Toast_warning
+        | Model.Toast_error, Model.Toast_error ->
+            true
+        | Model.Toast_info,
+          (Model.Toast_success | Model.Toast_warning | Model.Toast_error)
+        | Model.Toast_success,
+          (Model.Toast_info | Model.Toast_warning | Model.Toast_error)
+        | Model.Toast_warning,
+          (Model.Toast_info | Model.Toast_success | Model.Toast_error)
+        | Model.Toast_error,
+          (Model.Toast_info | Model.Toast_success | Model.Toast_warning) ->
+            false)
+  in
+  let m_perform = step_key_ev { m_studio with toast = None } (char_key "i") in
+  Alcotest.(check bool) "i enters Mode_perform" true
+    (match m_perform.studio.mode with
+     | Tui_studio.Mode_perform -> true
+     | Tui_studio.Mode_normal | Tui_studio.Mode_command _ -> false);
+  Alcotest.(check bool) "i sets an info toast" true
+    (Option.is_some m_perform.toast
+     && has_toast_level Model.Toast_info m_perform);
+  let m_esc =
+    step_key_ev { m_perform with toast = None } (key Keymap.Input.Escape)
+  in
+  Alcotest.(check bool) "Esc returns to Mode_normal" true
+    (match m_esc.studio.mode with
+     | Tui_studio.Mode_normal -> true
+     | Tui_studio.Mode_perform | Tui_studio.Mode_command _ -> false);
+  Alcotest.(check bool) "Esc MIDI all-notes-off emits no toast" true
+    (Option.is_none m_esc.toast);
+  let m_bpm = step_colon_cmd m_esc "bpm 999" in
+  Alcotest.(check int) ":bpm 999 clamps BPM to 300" 300 m_bpm.studio.bpm;
+  Alcotest.(check bool) ":bpm 999 sets an info toast" true
+    (Option.is_some m_bpm.toast && has_toast_level Model.Toast_info m_bpm);
+  let m_commit = step_colon_cmd { m_bpm with toast = None } "commit take1" in
+  Alcotest.(check (list string)) ":commit take1 records take1" [ "take1" ]
+    m_commit.studio.committed_takes;
+  Alcotest.(check bool) ":commit take1 sets a success toast" true
+    (Option.is_some m_commit.toast
+     && has_toast_level Model.Toast_success m_commit);
+  let m_empty = step_colon_cmd { m_commit with toast = None } "commit " in
+  Alcotest.(check (list string)) "empty :commit leaves committed_takes unchanged"
+    [ "take1" ] m_empty.studio.committed_takes;
+  Alcotest.(check bool) "empty :commit sets an info toast" true
+    (Option.is_some m_empty.toast && has_toast_level Model.Toast_info m_empty);
+  let m_dup = step_colon_cmd { m_empty with toast = None } "commit take1" in
+  Alcotest.(check (list string))
+    "duplicate :commit leaves committed_takes unchanged" [ "take1" ]
+    m_dup.studio.committed_takes;
+  Alcotest.(check bool) "duplicate :commit sets an info toast" true
+    (Option.is_some m_dup.toast && has_toast_level Model.Toast_info m_dup)
 
 (* The slash popup ranks commands by the text before the cursor. Enter on it
    used to submit the bare highlighted command, so "/down alpha" with the
@@ -30528,6 +30607,10 @@ let () =
             test_alphatex_fences;
           Alcotest.test_case "unlisted /score opens the newest alphaTex blocks" `Quick
             test_hidden_score_command ] );
+      ( "studio_effects"
+      , [ Alcotest.test_case
+            "Studio key effects reach model.toast and validate :commit" `Quick
+            test_studio_effects_reach_model_toast ] );
       ( "runtime_editor_authority",
         [ Alcotest.test_case "exact skill mutation reference" `Quick test_skill_mutation_reference;
           Alcotest.test_case "preset access recheck" `Quick test_preset_denial_refresh ] );

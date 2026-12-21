@@ -2479,6 +2479,7 @@ let apply_move (m : Model.t) dir =
                       | Nav.Knowledge_wiki, _
                       | Nav.Knowledge_artifacts, _
                       | Nav.Knowledge_board, _
+                      | Nav.Knowledge_studio, _
                       | Nav.Knowledge_memory, _ ->
                           (next0, [])
                     in

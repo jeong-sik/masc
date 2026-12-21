@@ -19,6 +19,7 @@ type knowledge_tab =
   | Knowledge_wiki
   | Knowledge_artifacts
   | Knowledge_memory
+  | Knowledge_studio
 
 type keepers_fleet_mode =
   | Fleet_companies
@@ -277,25 +278,28 @@ let prev_work_tab = function
   | Work_harness -> Work_candle_scorecard
 
 let all_knowledge_tabs =
-  [ Knowledge_board; Knowledge_wiki; Knowledge_artifacts; Knowledge_memory ]
+  [ Knowledge_board; Knowledge_wiki; Knowledge_artifacts; Knowledge_memory; Knowledge_studio ]
 
 let knowledge_tab_label = function
   | Knowledge_board -> Say.make ~ko:"보드" ~en:"Board"
   | Knowledge_wiki -> Say.make ~ko:"위키" ~en:"Wiki"
   | Knowledge_artifacts -> Say.make ~ko:"산출물" ~en:"Artifacts"
   | Knowledge_memory -> Say.make ~ko:"기억" ~en:"Memory"
+  | Knowledge_studio -> Say.make ~ko:"스튜디오" ~en:"Studio"
 
 let next_knowledge_tab = function
   | Knowledge_board -> Knowledge_wiki
   | Knowledge_wiki -> Knowledge_artifacts
   | Knowledge_artifacts -> Knowledge_memory
-  | Knowledge_memory -> Knowledge_board
+  | Knowledge_memory -> Knowledge_studio
+  | Knowledge_studio -> Knowledge_board
 
 let prev_knowledge_tab = function
-  | Knowledge_board -> Knowledge_memory
+  | Knowledge_board -> Knowledge_studio
   | Knowledge_wiki -> Knowledge_board
   | Knowledge_artifacts -> Knowledge_wiki
   | Knowledge_memory -> Knowledge_artifacts
+  | Knowledge_studio -> Knowledge_memory
 
 let all_keepers_fleet_modes =
   [ Fleet_companies; Fleet_attention; Fleet_pulse_wall; Fleet_personal ]
@@ -475,6 +479,7 @@ let knowledge_tab_index = function
   | Knowledge_wiki -> 1
   | Knowledge_artifacts -> 2
   | Knowledge_memory -> 3
+  | Knowledge_studio -> 4
 
 let equal_knowledge_tab a b =
   Int.equal (knowledge_tab_index a) (knowledge_tab_index b)
@@ -1188,6 +1193,12 @@ let all_menu_items =
       label = Say.make ~ko:"도움말" ~en:"Help";
       shortcut = Some "0/?";
     };
+    {
+      section = Sec_knowledge;
+      target = Menu_knowledge Knowledge_studio;
+      label = knowledge_tab_label Knowledge_studio;
+      shortcut = None;
+    };
   ]
 
 let menu_item_index = function
@@ -1202,6 +1213,7 @@ let menu_item_index = function
   | Menu_knowledge Knowledge_wiki -> 8
   | Menu_knowledge Knowledge_artifacts -> 9
   | Menu_knowledge Knowledge_memory -> 10
+  | Menu_knowledge Knowledge_studio -> 33
   | Menu_keepers -> 11
   | Menu_keeper_tab Keeper_chat -> 12
   | Menu_keeper_tab Keeper_trace -> 13

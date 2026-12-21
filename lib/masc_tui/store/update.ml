@@ -409,6 +409,60 @@ let apply_voice_event ~now (m : Model.t) = function
       in
       (next, [])
 
+let studio_key (m : Model.t) (ev : Masc_tui_term.Input_decoder.key_event) =
+  let open Masc_tui_term.Input_decoder in
+  if ev.mods.ctrl || ev.mods.alt || Model.sidebar_has_focus m
+     || (ev.mods.shift && equal_key ev.key Tab)
+     || not (Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_studio)
+     || not (Nav.equal_focus_scope (Model.active_focus_scope m)
+               (Nav.Workspace_focused Nav.Knowledge))
+     || not (Rbac.is_allowed m.auth_session Rbac.Workspace_read)
+  then None
+  else
+    match ev.key with
+    | Char " " -> Some Tui_studio.Key_space
+    | Char text when String.length text = 1 ->
+        Some (Tui_studio.Key_char text.[0])
+    | Escape -> Some Tui_studio.Key_esc
+    | Enter -> Some Tui_studio.Key_enter
+    | Tab -> Some Tui_studio.Key_tab
+    | Backspace -> Some Tui_studio.Key_backspace
+    | Left -> Some Tui_studio.Key_left
+    | Right -> Some Tui_studio.Key_right
+    | Up -> Some Tui_studio.Key_up
+    | Down -> Some Tui_studio.Key_down
+    | Char _ | Delete | Insert | Home | End | Page_up | Page_down | Function _ -> None
+
+let apply_studio_effects ~now (m : Model.t)
+    (effects : Tui_studio.studio_effect list) : Model.t =
+  List.fold_left
+    (fun acc (eff : Tui_studio.studio_effect) ->
+      match eff with
+      | Tui_studio.Eff_status_toast text ->
+          Model.with_toast ~now ~level:Model.Toast_info
+            (Say.make ~ko:text ~en:text) acc
+      | Tui_studio.Eff_commit_take { take_id; alphatex = _ } ->
+          Model.with_toast ~now ~level:Model.Toast_success
+            (Say.make
+               ~ko:(Printf.sprintf "테이크 커밋 완료: %s" take_id)
+               ~en:(Printf.sprintf "Committed take: %s" take_id))
+            acc
+      | Tui_studio.Eff_audition_alphatex _ ->
+          Model.with_toast ~now ~level:Model.Toast_info
+            (Say.make
+               ~ko:"alphaTex 미리듣기 준비됨"
+               ~en:"Auditioning alphaTex score")
+            acc
+      | Tui_studio.Eff_execute_command cmd ->
+          Model.with_toast ~now ~level:Model.Toast_warning
+            (Say.make
+               ~ko:(Printf.sprintf "알 수 없는 Studio 명령: :%s" cmd)
+               ~en:(Printf.sprintf "Unknown Studio command: :%s" cmd))
+            acc
+      | Tui_studio.Eff_midi_trigger _ | Tui_studio.Eff_midi_all_notes_off ->
+          acc)
+    m effects
+
 let step_raw ~now (m : Model.t) = function
   | Msg.Boot ->
       ( { m with auth_session = Rbac.Probing_health; last_auth_recheck_mono = None }
@@ -417,7 +471,12 @@ let step_raw ~now (m : Model.t) = function
           Cmd.Voice_cmd Cmd.Probe_capabilities;
         ] )
   | Msg.Key_event ev ->
-      Update_input.apply_key_event ~now (Model.clear_mouse_selection m) ev
+      let m = Model.clear_mouse_selection m in
+      (match studio_key m ev with
+       | None -> Update_input.apply_key_event ~now m ev
+       | Some key ->
+           let studio, effects = Tui_studio.step_key m.studio key in
+           (apply_studio_effects ~now { m with studio } effects, []))
   | Msg.Paste_text text ->
       Update_input.apply_paste ~now (Model.clear_mouse_selection m) text
   | Msg.Mouse_event ev -> Update_input.apply_mouse ~now m ev

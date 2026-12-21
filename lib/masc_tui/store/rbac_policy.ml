@@ -308,7 +308,7 @@ let route_access_of_work_tab : Nav.work_tab -> Rbac.route_access = function
 
 let route_access_of_knowledge_tab : Nav.knowledge_tab -> Rbac.route_access =
   function
-  | Nav.Knowledge_wiki | Nav.Knowledge_memory -> Rbac.Workspace_read
+  | Nav.Knowledge_wiki | Nav.Knowledge_memory | Nav.Knowledge_studio -> Rbac.Workspace_read
   | Nav.Knowledge_board -> Rbac.Member_read
   | Nav.Knowledge_artifacts -> Rbac.Artifact_catalog_read
 
@@ -689,6 +689,7 @@ let edit_or_export_access (m : Model.t) : Rbac.route_access =
           | Nav.Knowledge_wiki
           | Nav.Knowledge_artifacts
           | Nav.Knowledge_board
+          | Nav.Knowledge_studio
           | Nav.Knowledge_memory ->
               Rbac.Admin_only)
       | Nav.Keepers -> (
@@ -799,7 +800,7 @@ let create_new_access (m : Model.t) : Rbac.route_access =
           | Nav.Knowledge -> (
               match m.knowledge.active_tab with
               | Nav.Knowledge_artifacts -> Rbac.Admin_only
-              | Nav.Knowledge_board | Nav.Knowledge_wiki | Nav.Knowledge_memory
+              | Nav.Knowledge_board | Nav.Knowledge_wiki | Nav.Knowledge_memory | Nav.Knowledge_studio
                 ->
                   Rbac.Workspace_write)
           | Nav.Work -> (
@@ -831,7 +832,7 @@ let context_primary_action_access (m : Model.t) : Rbac.route_access =
       | Nav.Knowledge -> (
           match m.knowledge.active_tab with
           | Nav.Knowledge_artifacts -> Rbac.Admin_only
-          | Nav.Knowledge_board | Nav.Knowledge_wiki | Nav.Knowledge_memory ->
+          | Nav.Knowledge_board | Nav.Knowledge_wiki | Nav.Knowledge_memory | Nav.Knowledge_studio ->
               Rbac.Workspace_write)
       | Nav.Keepers ->
           if Option.is_some (Model.personal_memory_focused m)

@@ -1628,7 +1628,8 @@ let test_knowledge_all_tabs_and_dives () =
                      render_into ~cols ~rows (fun ~cache ~rect g ->
                          Screen_knowledge.render ~model:m_wd ~cache ~rect g)
                    in
-                   assert_grid_invariants ~label:(lbl ^ "/WorldDiff") g_wd))
+                   assert_grid_invariants ~label:(lbl ^ "/WorldDiff") g_wd
+               | Nav.Knowledge_studio -> ()))
             tabs;
           (* Zoomed Knowledge surfaces (Board Post/Comments, Wiki 66/34 Links+Lint, Artifacts) *)
           List.iter
@@ -3538,6 +3539,30 @@ let test_sandbox_d5_progressive_disclosure () =
                    { session = ssh_session; pool = ssh_pool });
             ]))
 
+let test_studio_navigation_renders_workbench () =
+  let initial =
+    Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40
+      ~lang:Say.Lang_en ()
+  in
+  let target = Nav.Menu_knowledge Nav.Knowledge_studio in
+  let model, _ = Update_nav.navigate_menu_target initial target in
+  Alcotest.(check bool) "Studio is the active Knowledge tab" true
+    (Nav.equal_workspace model.nav.workspace Nav.Knowledge
+     && Nav.equal_knowledge_tab model.knowledge.active_tab Nav.Knowledge_studio);
+  let model, commands =
+    Update.step ~now:now_mono model
+      (Msg.Key_event { key = Tab; mods = Input_decoder.no_mods })
+  in
+  Alcotest.(check bool) "Tab reaches the Studio reducer" true
+    (match model.studio.focus with
+     | Tui_studio.Pane_guitar_tab -> true
+     | Tui_studio.Pane_sequencer | Tui_studio.Pane_arrangement -> false);
+  Alcotest.(check int) "changing the Studio pane is local" 0
+    (List.length commands);
+  ignore
+    (render_into ~cols:140 ~rows:40 (fun ~cache ~rect grid ->
+         Screen_knowledge.render ~model ~cache ~rect grid))
+
 let () =
   Alcotest.run "masc_tui_screens_domain"
     [
@@ -3545,6 +3570,8 @@ let () =
       , [
           Alcotest.test_case "4 sub-tabs + 4 dives at 140x40 & 90x28 (KO/EN)"
             `Quick test_knowledge_all_tabs_and_dives;
+          Alcotest.test_case "Studio tab opens the workbench" `Quick
+            test_studio_navigation_renders_workbench;
           Alcotest.test_case "Layer 3: Repos PRs/git drift invariants, undisplayed-pull diff scroll"
             `Quick test_layer3_repos_prs_git_drift;
           Alcotest.test_case

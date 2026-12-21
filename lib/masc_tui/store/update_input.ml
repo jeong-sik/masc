@@ -4232,7 +4232,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                             match m.knowledge.active_tab with
                             | Nav.Knowledge_wiki | Nav.Knowledge_artifacts ->
                                 true
-                            | Nav.Knowledge_board | Nav.Knowledge_memory -> false
+                            | Nav.Knowledge_board | Nav.Knowledge_memory | Nav.Knowledge_studio -> false
                           in
                           let is_ctrl_w =
                             norm.mods.ctrl && (not norm.mods.alt)

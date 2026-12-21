@@ -2737,36 +2737,39 @@ let gql_context_of_rest_fields fields =
 
 let keeper_row name context_fields =
   `Assoc
-    [ "__typename", `String "KeeperRosterReady"
-    ; "name", `String name
-    ; "group", `Null
-    ; "meta", `Assoc [ "sandboxProfile", `String "docker" ]
-    ; "phase", `String "running"
-    ; "health", `String "healthy"
-    ; "paused", `Bool false
-    ; "nextAction", `Null
-    ; "lastFailure", `Null
-    ; "runtimeBlockerSummary", `Null
-    ; "runtimeBlockerSignature", `Null
-    ; "attention", `Assoc [ "state", `String "CLEAR" ]
-    ; "runtimeLaneObservationJson", `Null
-    ; ( "runtimePathRest"
+    [ "name", `String name
+    ; ( "observation"
       , `Assoc
-          [ "status", `String "SERVING"
+          [ "__typename", `String "KeeperRosterReady"
+          ; "group", `Null
+          ; "meta", `Assoc [ "sandboxProfile", `String "docker" ]
+          ; "phase", `String "running"
+          ; "health", `String "healthy"
+          ; "paused", `Bool false
+          ; "nextAction", `Null
+          ; "lastFailure", `Null
+          ; "runtimeBlockerSummary", `Null
+          ; "runtimeBlockerSignature", `Null
+          ; "attention", `Assoc [ "state", `String "CLEAR" ]
+          ; "runtimeLaneObservationJson", `Null
+          ; ( "runtimePathRest"
+            , `Assoc
+                [ "status", `String "SERVING"
+                ; "runtimeId", `String "glm-coding.glm-5-turbo"
+                ; "releaseAt", `Null
+                ; "releaseBasis", `Null
+                ] )
+          ; "operatorDisposition", `Null
+          ; "operatorDispositionReason", `Null
+          ; "failingSince", `Null
+          ; "turnFailureStreak", `Null
+          ; "recentTurns", `Null
+          ; "keepaliveRunning", `Bool true
+          ; "activationMode", `String "autonomous"
           ; "runtimeId", `String "glm-coding.glm-5-turbo"
-          ; "releaseAt", `Null
-          ; "releaseBasis", `Null
+          ; "context", gql_context_of_rest_fields context_fields
+          ; "candleBalanceMilli", `Null
           ] )
-    ; "operatorDisposition", `Null
-    ; "operatorDispositionReason", `Null
-    ; "failingSince", `Null
-    ; "turnFailureStreak", `Null
-    ; "recentTurns", `Null
-    ; "keepaliveRunning", `Bool true
-    ; "activationMode", `String "autonomous"
-    ; "runtimeId", `String "glm-coding.glm-5-turbo"
-    ; "context", gql_context_of_rest_fields context_fields
-    ; "candleBalanceMilli", `Null
     ]
 
 let gql_roster_envelope ?(owner = "owner") ?name ?(truncated = false) ?candle
@@ -2777,7 +2780,7 @@ let gql_roster_envelope ?(owner = "owner") ?name ?(truncated = false) ?candle
           [ ( "keepers"
             , `Assoc
                 [ "observerInstanceId", `String owner
-                ; "keepers", `List rows
+                ; "members", `List rows
                 ; "total", `Int total
                 ; "truncated", `Bool truncated
                 ; "name", (match name with Some n -> `String n | None -> `Null)
@@ -2812,11 +2815,14 @@ let test_keepers_roster_roundtrip () =
       in
       let error_row =
         `Assoc
-          [ "__typename", `String "KeeperRosterUnreadable"
-          ; "name", `String "broken"
-          ; "effectiveMetaError", `Assoc [ "message", `String error_message ]
-          ; "persistedMeta", `Null
-          ; "candleBalanceMilli", `Null
+          [ "name", `String "broken"
+          ; ( "observation"
+            , `Assoc
+                [ "__typename", `String "KeeperRosterUnreadable"
+                ; "effectiveMetaError", `Assoc [ "message", `String error_message ]
+                ; "persistedMeta", `Null
+                ; "candleBalanceMilli", `Null
+                ] )
           ]
       in
       let body =
@@ -2908,10 +2914,13 @@ let test_declared_keepers_roster_roundtrip () =
         |> List.map gql_req_of_rest)
     in
     `Assoc
-      [ "__typename", `String "KeeperRosterDeclared"
-      ; "name", `String name
-      ; "preparationRequirements", `List reqs
-      ; "candleBalanceMilli", `Null
+      [ "name", `String name
+      ; ( "observation"
+        , `Assoc
+            [ "__typename", `String "KeeperRosterDeclared"
+            ; "preparationRequirements", `List reqs
+            ; "candleBalanceMilli", `Null
+            ] )
       ]
   in
   let imp =

@@ -3140,7 +3140,7 @@ let test_roster_replies_survive_an_older_epoch_finishing_last () =
             [ ( "keepers"
               , `Assoc
                   [ "observerInstanceId", `String "obs-1"
-                  ; "keepers", `List []
+                  ; "members", `List []
                   ; "total", `Int total
                   ; "truncated", `Bool false
                   ; "name", `Null

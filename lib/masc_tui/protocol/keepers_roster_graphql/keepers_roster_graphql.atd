@@ -101,20 +101,17 @@ type keeper_effective_meta_error = {
 }
 
 type keeper_roster_declared = {
-  declared_name <json name="name"> : string;
   preparation_requirements <json name="preparationRequirements"> : keeper_preparation_requirement list;
   declared_candle_balance_milli <json name="candleBalanceMilli"> : string nullable;
 }
 
 type keeper_roster_unreadable = {
-  unreadable_name <json name="name"> : string;
   effective_meta_error <json name="effectiveMetaError"> : keeper_effective_meta_error;
   persisted_meta <json name="persistedMeta"> : keeper_brief_meta nullable;
   unreadable_candle_balance_milli <json name="candleBalanceMilli"> : string nullable;
 }
 
 type keeper_roster_ready = {
-  ready_name <json name="name"> : string;
   group : string nullable;
   meta : keeper_brief_meta;
   phase : string;
@@ -145,6 +142,11 @@ type keeper_roster_row = [
   | KeeperRosterUnreadable <json name="KeeperRosterUnreadable"> of keeper_roster_unreadable
 ] <ocaml repr="classic">
 
+type keeper_roster_member = {
+  member_name <json name="name"> : string;
+  observation : keeper_roster_row;
+}
+
 type keeper_candle_off = {
   off_status <json name="status"> : string;
 }
@@ -169,7 +171,7 @@ type keeper_candle_observation = [
 
 type keeper_roster_page = {
   observer_instance_id <json name="observerInstanceId"> : string;
-  keepers : keeper_roster_row list;
+  members : keeper_roster_member list;
   total : int;
   truncated : bool;
   page_name <json name="name"> : string nullable;

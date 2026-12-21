@@ -1677,9 +1677,8 @@ let decode_gql_context_reading ~observed_at
         (Observed.known ~observed_at
            (Context_not_measured { reason; estimated_ratio }))
 
-let decode_gql_keeper_summary ~observed_at
+let decode_gql_keeper_summary ~observed_at ~name
     (row : Keepers_roster_graphql_t.keeper_roster_ready) =
-  let* name = gql_require_nonblank ~field:"name" row.ready_name in
   let group = Option.bind row.group gql_nonblank_opt in
   let* base_health =
     match keeper_health_of_string row.health with
@@ -1747,20 +1746,21 @@ let preparation_requirement_of_gql = function
   | Keepers_roster_graphql_t.Req_sandbox_check -> Sandbox_check_required
   | Keepers_roster_graphql_t.Req_declaration_invalid -> Declaration_invalid
 
-let decode_gql_roster_row ~observed_at = function
+let decode_gql_roster_member ~observed_at
+    (member : Keepers_roster_graphql_t.keeper_roster_member) =
+  let* name = gql_require_nonblank ~field:"name" member.member_name in
+  match member.observation with
   | Keepers_roster_graphql_t.KeeperRosterDeclared d ->
-      let* name = gql_require_nonblank ~field:"name" d.declared_name in
       let requirements =
         List.map preparation_requirement_of_gql d.preparation_requirements
       in
       Ok (Roster_declared { name; requirements })
   | Keepers_roster_graphql_t.KeeperRosterUnreadable u ->
-      let* name = gql_require_nonblank ~field:"name" u.unreadable_name in
       Ok
         (Roster_unreadable
            { name; reason = u.effective_meta_error.error_message })
   | Keepers_roster_graphql_t.KeeperRosterReady r ->
-      let* summary = decode_gql_keeper_summary ~observed_at r in
+      let* summary = decode_gql_keeper_summary ~observed_at ~name r in
       Ok (Roster_keeper summary)
 
 let decode_keepers_roster_root json =
@@ -1777,7 +1777,7 @@ let decode_keepers_roster_root json =
 
 let roster_of_page ~observed_at (page : Keepers_roster_graphql_t.keeper_roster_page) =
   let* rows =
-    decode_list "keepers" (decode_gql_roster_row ~observed_at) page.keepers
+    decode_list "members" (decode_gql_roster_member ~observed_at) page.members
   in
   let keepers =
     List.filter_map
@@ -1992,48 +1992,44 @@ let roster_extras_of_page (page : Keepers_roster_graphql_t.keeper_roster_page) =
   let balances = ref [] in
   let pulses = ref [] in
   let diagnostics = ref [] in
+  let add_balance name milli =
+    Option.iter
+      (fun b -> balances := (name, b) :: !balances)
+      (parse_candle_balance_milli_opt milli)
+  in
+  let add_profile name profile =
+    Option.iter
+      (fun p -> profiles := (name, sandbox_profile_of_string p) :: !profiles)
+      (gql_nonblank_opt profile)
+  in
+  let add name = function
+    | Keepers_roster_graphql_t.KeeperRosterReady r ->
+        add_profile name r.meta.sandbox_profile;
+        add_balance name r.ready_candle_balance_milli;
+        (* A malformed pulse fails [decode_keepers_roster], so it never
+           reaches here in production. *)
+        (match decode_gql_turn_pulse r.recent_turns with
+        | Ok (Some pulse) -> pulses := (name, pulse) :: !pulses
+        | Ok None | Error _ -> ());
+        Option.iter
+          (fun diag -> diagnostics := (name, diag) :: !diagnostics)
+          (extract_gql_keeper_diagnostics r)
+    | Keepers_roster_graphql_t.KeeperRosterDeclared d ->
+        add_balance name d.declared_candle_balance_milli
+    | Keepers_roster_graphql_t.KeeperRosterUnreadable u ->
+        (* An invalid current declaration can still have stored metadata. *)
+        Option.iter
+          (fun (meta : Keepers_roster_graphql_t.keeper_brief_meta) ->
+            add_profile name meta.sandbox_profile)
+          u.persisted_meta;
+        add_balance name u.unreadable_candle_balance_milli
+  in
   List.iter
-    (function
-      | Keepers_roster_graphql_t.KeeperRosterReady r -> (
-          match gql_nonblank_opt r.ready_name with
-          | None -> ()
-          | Some name ->
-              (match gql_nonblank_opt r.meta.sandbox_profile with
-              | Some p -> profiles := (name, sandbox_profile_of_string p) :: !profiles
-              | None -> ());
-              (match parse_candle_balance_milli_opt r.ready_candle_balance_milli with
-              | Some b -> balances := (name, b) :: !balances
-              | None -> ());
-              (* A malformed pulse fails [decode_keepers_roster], so it never
-                 reaches here in production. *)
-              (match decode_gql_turn_pulse r.recent_turns with
-              | Ok (Some pulse) -> pulses := (name, pulse) :: !pulses
-              | Ok None | Error _ -> ());
-              (match extract_gql_keeper_diagnostics r with
-              | Some diag -> diagnostics := (name, diag) :: !diagnostics
-              | None -> ()))
-      | Keepers_roster_graphql_t.KeeperRosterDeclared d -> (
-          match
-            ( gql_nonblank_opt d.declared_name,
-              parse_candle_balance_milli_opt d.declared_candle_balance_milli )
-          with
-          | Some name, Some b -> balances := (name, b) :: !balances
-          | Some _, None | None, (Some _ | None) -> ())
-      | Keepers_roster_graphql_t.KeeperRosterUnreadable u -> (
-          match gql_nonblank_opt u.unreadable_name with
-          | None -> ()
-          | Some name ->
-              (* An invalid current declaration can still have stored metadata. *)
-              (match u.persisted_meta with
-              | Some meta ->
-                  Option.iter
-                    (fun p -> profiles := (name, sandbox_profile_of_string p) :: !profiles)
-                    (gql_nonblank_opt meta.sandbox_profile)
-              | None -> ());
-              Option.iter
-                (fun b -> balances := (name, b) :: !balances)
-                (parse_candle_balance_milli_opt u.unreadable_candle_balance_milli)))
-    page.keepers;
+    (fun (member : Keepers_roster_graphql_t.keeper_roster_member) ->
+      Option.iter
+        (fun name -> add name member.observation)
+        (gql_nonblank_opt member.member_name))
+    page.members;
   Ok
     {
       sandbox_profiles = List.rev !profiles;
@@ -2084,11 +2080,11 @@ let decode_named_roster_row ~keeper ~observer_instance_id ~observed_at json =
   else
     let* candle = decode_gql_candle_observation_opt page.candle in
     let* row =
-      match (page.total, page.keepers) with
+      match (page.total, page.members) with
       | 0, [] -> Ok Not_listed
       | 1, [ item ] -> (
-          let* decoded = decode_gql_roster_row ~observed_at item in
-          match (decoded, item) with
+          let* decoded = decode_gql_roster_member ~observed_at item in
+          match (decoded, item.observation) with
           | Roster_keeper k, Keepers_roster_graphql_t.KeeperRosterReady r
             when String.equal k.name keeper ->
               let* pulse = decode_gql_turn_pulse r.recent_turns in

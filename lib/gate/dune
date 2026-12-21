@@ -40,6 +40,7 @@
   slack_web_method
   slack_ts
   slack_wire_text
+  slack_block_text
   slack_socket_client
   slack_rest_client
   slack_writer_team

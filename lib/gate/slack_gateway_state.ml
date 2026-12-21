@@ -640,6 +640,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
           conversation_kind_of_channel_type
       in
       let context_entities = decode_context_entities payload in
+      let text = Slack_block_text.message ~text payload in
       if String.equal channel_id "" || String.equal ts "" then
         Error "message event missing channel/ts"
       else
@@ -664,7 +665,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
   | "app_mention" ->
     let channel_id = string_field "channel" payload in
     let user_id = string_field "user" payload in
-    let text = string_field "text" payload in
+    let text = Slack_block_text.message ~text:(string_field "text" payload) payload in
     let ts = string_field "ts" payload in
     let thread_ts = string_field_opt "thread_ts" payload in
     if String.equal channel_id "" || String.equal ts "" then

@@ -45,6 +45,12 @@ type account =
       (** An ACP client: the one sign-in the host OS keyring or CLI store
           keeps. *)
 
+val installation : client -> Runtime_official_cli_install.client
+val native_client : native -> client
+val login_arguments : Runtime_official_cli_install.client -> string list
+(** The arguments following the resolved executable for a foreground sign-in.
+    The installer's path lookup and the server login child use these together. *)
+
 val of_choice : Runtime_setup_spec.choice -> client option
 (** The supported sign-in adapter for a setup choice. *)
 

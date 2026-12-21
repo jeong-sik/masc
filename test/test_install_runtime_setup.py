@@ -1119,7 +1119,10 @@ class SelectedNativeAccounts(unittest.TestCase):
                                   ('claude-code', ['claude', 'auth', 'login'])]:
             with self.subTest(protocol=protocol):
                 inventory = dict(runtimes=[dict(id='selected', protocol=protocol, command=command[0])])
-                self.assertEqual(SETUP.login_command('/masc', 'selected', [], inventory), command)
+                resolved = '/vendor/' + command[0]
+                receipt = dict(path=resolved, login_args=command[1:])
+                with patch.object(SETUP, 'official_client_info', return_value=receipt):
+                    self.assertEqual(SETUP.login_command('/masc', 'selected', [], inventory), [resolved, *command[1:]])
 
 
 class ModelReleaseSelection(unittest.TestCase):
@@ -2305,7 +2308,9 @@ class AcpAndGeminiWizardFlows(unittest.TestCase):
         self.assertEqual(choices['kimi_acp'], 'antigravity_acp')
         self.assertEqual(choices['custom'], 'kimi_acp')
         self.assertIsNone(choices['unrecognized'])
-        self.assertEqual(SETUP.login_command('/fixture', row['id'], [], inventory), ['vibe'])
+        with patch.object(SETUP, 'official_client_info', return_value=dict(path='/resolved/vibe', login_args=[])) as lookup:
+            self.assertEqual(SETUP.login_command('/fixture', row['id'], [], inventory), ['/resolved/vibe'])
+            lookup.assert_called_once_with('/fixture', 'antigravity_acp', 'vibe')
         row.pop('setup_choice')
         self.assertIsNone(SETUP.login_command('/fixture', row['id'], [], inventory))
 

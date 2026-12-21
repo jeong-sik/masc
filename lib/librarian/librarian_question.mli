@@ -85,6 +85,11 @@ type made =
   (** No unit holds an item: each one's items are all missing, or it never
       had any. Nothing is asked. *)
 
+(** One unit as the [units:] line shows it, named [u<index + 1>]. The
+    knowledge evaluation (RFC a-keeper-keeps-knowledge-until-its-source-ends
+    §5.5) keeps units in this shape. *)
+val unit_json : int -> Librarian_read_unit.t -> Yojson.Safe.t
+
 (** What a question shows besides its units. *)
 type shows =
   | With_memory of Keeper_memory_os_current_types.t

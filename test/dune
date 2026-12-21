@@ -2699,6 +2699,7 @@
 (include stanzas/test_anti_rationalization_empty_reject.inc)
 (include stanzas/coding_eval_lib.inc)
 (include stanzas/coding_eval_report_cli.inc)
+(include stanzas/keeper_knowledge_eval.inc)
 (include stanzas/replayed_result_age_seed.inc)
 (include stanzas/test_coding_eval_cases.inc)
 (include stanzas/test_dedup_rules.inc)

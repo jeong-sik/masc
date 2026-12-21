@@ -55,6 +55,14 @@ describe('sendDocument', () => {
     expect(sent).toEqual([ID])
   })
 
+  // Relay preloads a query while it renders; a later send would miss that.
+  it('sends the id before it returns', async () => {
+    const { sent, send } = answering(ok('data'))
+    const answer = sendDocument('app~v~h', TEXT.text, send)
+    expect(sent).toEqual([ID])
+    await answer
+  })
+
   it('sends the text after a 400, and its answer is the answer', async () => {
     const { sent, send } = answering(failed(400), ok('data'))
     expect(await sendDocument('app~v~h', TEXT.text, send)).toEqual(ok('data'))

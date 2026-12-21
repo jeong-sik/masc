@@ -43,7 +43,7 @@ Hive 비밀값은 넷이다(토큰 셋, CDN 접근 키). 각 값은 그 값을 �
 | GraphQL 을 부르는 클라이언트 | Dashboard(Relay 21), TUI(ATD 로 만든 query 75개, `lib/masc_tui/protocol/**/*_graphql_query.ml`) | 호출 코드 |
 | Dashboard 문서 | 149개(query 133, mutation 16). 전문 길이 중앙값 541자, 가장 긴 셋은 8,787·6,338·4,512자 | `dashboard/src/**/__generated__/*.graphql.ts` 의 `text` 를 풀어 셈 |
 | Dashboard 전송 | query 는 공백을 줄여 `GET /graphql?query=…` 로 보내고, 주소가 7,500자를 넘으면 POST 로 바꾼다. 가장 긴 query 의 GET 주소가 6,246자라서 지금 POST 로 가는 query 는 없다. mutation 은 POST 다 | `dashboard/src/core/relay-environment.ts:45,62-145,292-295` |
-| 생성물의 전문을 읽는 곳 | Dashboard 파일 9개(시험 8개), OCaml 시험 둘. OCaml 시험 하나는 Dashboard 문서 전부를 서버 검증기에 넣는다. 보낸 전문을 확인하는 Dashboard 시험도 있다(`connector-catalog.test.ts`, `storage-s3-connect.test.ts` 등) | `params.text` 를 `rg` 로 셈, `test/test_graphql_query_limits.ml:360-400`, `test/observer_notice_computed.ml:312-323` |
+| 생성물의 전문을 읽는 곳 | Dashboard 파일 10개(시험 9개), OCaml 시험 둘. OCaml 시험 하나는 Dashboard 문서 전부를 서버 검증기에 넣는다. 보낸 전문을 확인하는 Dashboard 시험도 있다(`connector-catalog.test.ts`, `storage-s3-connect.test.ts` 등) | `params.text` 를 `rg` 로 셈, `test/test_graphql_query_limits.ml:360-400`, `test/observer_notice_computed.ml:312-323` |
 | Dashboard 묶음 | 서버 옆에 깔린 묶음은 `.build-identity.json` 에 source identity(`<commit>/clean` 이나 `<commit>/modified:<digest>`)를 적는다. 그 값은 `null` 일 수 있다. JS 코드는 3b 부터 빌드가 넣은 상수 `__MASC_SOURCE_IDENTITY__` 로 identity 를 안다(§3.4). 설치는 다른 source 의 묶음을 남길 수 있다. unbound 실행은 자산을 요청마다 디스크에서 읽는다 | `dashboard/vite.config.ts:164-176`, `scripts/install-local-build.sh:55-62`, `lib/web_dashboard.ml:222-232` |
 | 개발 Dashboard | `pnpm dev` 는 `/graphql` 을 이 장비의 운영 서버로 보낸다. 빌드 표시 파일은 dev 에서 만들지 않는다 | `dashboard/package.json:11`, `dashboard/vite.config.ts:254-260` |
 | 설치와 재시작 | 체크아웃 설치(`install-local-build.sh`)는 서버를 재시작하지 않는다. 릴리스 설치(`install.sh`)는 미리 빌드한 묶음을 받고 Node·pnpm 을 쓰지 않는다 | `scripts/install-local-build.sh:44-47`, `scripts/install.sh:1161-1162`(묶음은 python helper 로 푼다. 파일에 node·pnpm·npm·npx 가 0건) |
@@ -242,7 +242,7 @@ cdn_missing_entries = 1024
   - 마지막 실패는 시각, 닫힌 enum 까닭, HTTP 상태, 서버가 자른 응답 글이다. 다시 보내기·429·멈춤 상태에서는 그 상태를 만든 응답이다. 멈춘 동안에는 보내지 않아서다. 그래서 멈춘 까닭은 마지막 실패로 읽는다.
 - 주소는 `https://app.graphql-hive.com/usage/<target UUID>`, 헤더는 `X-Usage-API-Version: 2` 와 `X-Request-Id` 다. 2026-12-21 에 Hive usage 문서(Usage Report JSON Schema / Specification)에서 읽었다. 3b 가 2026-12-22 에 다시 읽었다(`the-guild.dev/graphql/hive/docs/api-reference/usage-reports`). 맵 항목의 `fields` 는 하나 이상이어야 하고, `metadata.client` 는 `name` 과 `version` 이 둘 다 있어야 한다. 좌표가 없는 기록은 만들지 않는다. 문서 검증을 지난 operation 은 필드를 하나 이상 고른다.
 
-**Dashboard 와 TUI.** 요청 헤더 `x-graphql-client-name` 과 `x-graphql-client-version` 으로 이름과 버전을 보낸다. 이름은 Dashboard 가 `masc-dashboard`, TUI 가 `masc-tui` 다. 버전은 source identity 다. Dashboard 는 지금 자기 identity 를 모른다(§1). 그래서 3b 가 빌드를 시작할 때 읽은 identity 를 JS 코드에 넣는다. `vite build` 가 설정을 읽을 때 identity 를 한 번 읽어 상수 `__MASC_SOURCE_IDENTITY__` 로 정의하고, 같은 값을 빌드 표시 파일과 비교한다. `vite serve` 와 시험에서는 상수가 `null` 이다. 빌드 중에 source 가 바뀌면 빌드 표시 파일은 `null` 을 적지만 JS 값은 그대로 남는다(`dashboard/vite.config.ts:163-176`). 그래서 이 값은 헤더에만 쓴다. 문서 id 의 버전 칸과 묶음 안 문서 찾기에는 쓰지 않는다(§3.5). 값이 없으면 버전 헤더를 보내지 않고, 서버는 그 요청의 기록에 client 를 넣지 않는다. TUI 는 바이너리에 박힌 source identity(`Source_identity.current`)를 쓴다.
+**Dashboard 와 TUI.** 요청 헤더 `x-graphql-client-name` 과 `x-graphql-client-version` 으로 이름과 버전을 보낸다. 이름은 Dashboard 가 `masc-dashboard`, TUI 가 `masc-tui` 다. 버전은 source identity 다. Dashboard 의 JS 코드는 스스로 identity 를 알 수 없어서, 3b 가 빌드를 시작할 때 읽은 identity 를 넣는다. `vite build` 가 설정을 읽을 때 identity 를 한 번 읽어 상수 `__MASC_SOURCE_IDENTITY__` 로 정의하고, 같은 값을 빌드 표시 파일과 비교한다. `vite serve` 와 시험에서는 상수가 `null` 이다. 빌드 중에 source 가 바뀌면 빌드 표시 파일은 `null` 을 적지만 JS 값은 그대로 남는다(`dashboard/vite.config.ts:163-176`). 그래서 이 값은 헤더에만 쓴다. 문서 id 의 버전 칸과 묶음 안 문서 찾기에는 쓰지 않는다(§3.5). 값이 없으면 버전 헤더를 보내지 않고, 서버는 그 요청의 기록에 client 를 넣지 않는다. TUI 는 바이너리에 박힌 source identity(`Source_identity.current`)를 쓴다.
 
 ### 3.5 4층: Dashboard 는 문서 대신 id 를 보낸다
 
@@ -276,7 +276,7 @@ cdn_missing_entries = 1024
 3. 없으면 Hive CDN 에서 그 버전의 문서를 받는다. 설치 전에 열어 둔 탭이 보낸 것이다. `target` 과 CDN 찾기 키 셋이 다 있고 맞으며, `hive_cdn` 기록이 있을 때만 이 길을 쓴다. 버전 칸이 소문자 hex 64자가 아닌 id 는 이 길을 쓰지 않는다.
    - 버전은 CDN 주소의 한 칸이 된다. hex 라서 그대로 넣는다.
    - 받은 문서의 SHA-256 이 id 의 해시와 같을 때만 쓴다.
-   - 404 는 「없음」이다. 다른 실패(네트워크, timeout, 401, 403, 5xx)는 「잠시 찾지 못함」 오류로 답하고 기억하지 않는다. 마지막 CDN 실패와 그 응답은 Hive 상태에 보인다. `hive_cdn` 은 서버 시작 때 읽어서, 키를 바꾸면 재시작한다.
+   - 404 는 「없음」이다. 다른 실패(네트워크, timeout, 401, 403, 5xx)는 「잠시 찾지 못함」 오류(400)로 답하고 기억하지 않는다. 실행하지 않았고, 탭은 400 뒤에만 전문을 보내기 때문이다. 마지막 CDN 실패와 그 응답은 Hive 상태에 보인다. `hive_cdn` 은 서버 시작 때 읽어서, 키를 바꾸면 재시작한다.
    - 찾은 문서와 「없음」을 메모리에 두되, 둘 다 개수 상한이 있다. 「없음」을 기억해서, 같은 id 로는 CDN 을 다시 부르지 않는다.
    - 같은 id 를 동시에 여럿 받으면 CDN 은 한 번만 부르고, 나머지는 그 결과를 기다린다.
    - timeout 과 두 상한은 `cdn_timeout_seconds`, `cdn_found_entries`, `cdn_missing_entries` 다(§3.1).
@@ -285,6 +285,7 @@ cdn_missing_entries = 1024
 
 - 두 번 보내도 mutation 은 한 번만 실행된다. Dashboard 는 답을 `application/json` 으로 받는다. 이때 서버는 실행하지 않은 요청에만 400 으로 답한다(`server_routes_http_pages.mli` 의 `handle_graphql`). 다른 실패 뒤에는 다시 보내지 않는다.
 - 두 번 가는 요청은 적다. 「찾기」 2 는 버전을 보지 않아서, 내용이 그대로인 문서는 옛 탭의 id 로도 찾는다. 문서 약 150개 가운데 v0.86.0·v0.87.0·v0.88.0 에서 바뀌거나 없어진 문서는 6·5·11개다.
+- 해시 파일이 없는 서버에는 모든 요청이 두 번 간다. 4a 전 버전으로 도는 작업 공간과, 해시 파일을 거절해 `DOCUMENTS_UNAVAILABLE` 로 답하는 서버가 그렇다. 답은 맞고, 그 서버를 올리거나 다시 설치하면 끝난다. 거절을 탭이 기억하게 하지는 않는다.
 - 탭을 저절로 새로 열지 않는다. 쓰던 채팅 초안과 첨부는 탭의 메모리에만 있어서 새로 열면 사라진다(`dashboard/src/workspaces/keepers/keeper-chat-draft.ts`).
 
 **올리기.** 1층이 이 서버의 SDL 을 올렸거나 이미 올린 것을 확인한 뒤(§3.2 의 「같으면 건너뛴다」), 1층의 fiber 가 옆에 깔린 묶음의 해시 파일을 app deployment 로 만들고 활성으로 올린다. 올리기는 1층 fiber 안이라 `Graphql_hive_fiber.run` 을 함께 쓴다. 올리기가 예외로 끝나면 1층 상태가 `Ended` 가 되고 SDL 올리기도 멈춘다(§3.2). 실패하면 1층과 같은 응답 규칙과 `publish_retry_seconds` 주기로 다시 한다. 앱 이름은 `masc-dashboard`, 버전은 그 해시 파일의 묶음 해시(§3.5 「보내기」)다. 활성까지 성공한 target 과 버전의 짝은 기록에 남기고, 짝이 기록에 있으면 건너뛴다. target 을 바꾸면 짝이 달라서 새 target 에 다시 올린다. 만들었지만 활성이 실패한 버전은 기록에 없어서 다음 주기에 다시 한다. 이미 만든 deployment 를 다시 만들 때 Hive 가 무엇을 답하는지는 4b 가 확인하고, 그 답도 닫힌 variant 로 읽는다. 해시 파일이 없는 묶음은 올리지 않는다.

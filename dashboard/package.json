@@ -16,7 +16,7 @@
     "check:unreached": "node scripts/check-unreached-modules.mjs",
     "check:text-sizes": "node scripts/check-text-sizes.mjs",
     "check:phone-media": "node scripts/check-phone-media.mjs",
-    "relay": "relay-compiler --noWatchman && node scripts/persisted-documents.mjs",
+    "relay": "node scripts/persisted-documents.mjs --create && relay-compiler --noWatchman && node scripts/persisted-documents.mjs",
     "relay:check": "relay-compiler --noWatchman --validate && node scripts/persisted-documents.mjs --check",
     "preview": "vite preview",
     "preview:lanes": "tsx fixtures/browser-schedules/export.ts",

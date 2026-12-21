@@ -4,16 +4,18 @@
 // document id up in it.
 //
 // relay-compiler adds a text to the file when it compiles an operation and
-// never takes one out, and its --validate does not read the file. So
-// `pnpm relay` runs this to write the file from the artifacts, and
-// `pnpm relay:check` runs it with --check: it fails when the committed file is
-// not the one the artifacts give.
+// never takes one out, does not start without the file, and its --validate
+// does not read it. So `pnpm relay` runs this twice: with --create before the
+// compiler, for a tree that lost the file, and after it to write the file from
+// the artifacts. `pnpm relay:check` runs it with --check: it fails when the
+// committed file is not the one the artifacts give.
 import { createHash } from 'node:crypto'
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 
 const generated = new URL('../src/__generated__/', import.meta.url)
 const file = new URL('persisted-documents.json', generated)
-// An operation's artifact names its id in this comment; a fragment's has none.
+// Only an operation's artifact has a kind, and it names its id in a comment.
+const OPERATION_KIND = /^ {4}"operationKind": "/m
 const REQUEST_ID = /^\/\/ @relayRequestID ([0-9a-f]{64})$/m
 const REQUEST_TEXT = /^ {4}"text": ("(?:[^"\\]|\\.)*")$/m
 
@@ -22,12 +24,18 @@ function fail(message) {
   process.exit(1)
 }
 
+if (process.argv.includes('--create')) {
+  if (!existsSync(file)) writeFileSync(file, '{}\n')
+  process.exit(0)
+}
+
 const documents = []
 for (const name of readdirSync(generated)) {
   if (!name.endsWith('.graphql.ts')) continue
   const artifact = readFileSync(new URL(name, generated), 'utf8')
+  if (!OPERATION_KIND.test(artifact)) continue
   const id = artifact.match(REQUEST_ID)?.[1]
-  if (id === undefined) continue
+  if (id === undefined) fail(`${name}: the artifact names no request id`)
   const text = artifact.match(REQUEST_TEXT)?.[1]
   if (text === undefined) fail(`${name}: the artifact holds no request text`)
   const document = JSON.parse(text)

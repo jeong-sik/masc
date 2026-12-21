@@ -1,7 +1,7 @@
 import { phraseDocument, importPhraseDocument } from './phrase-arrangement.mjs'
 import { parentPort } from 'node:worker_threads'
 import { dirname } from 'node:path'
-import { importArrangementWave, importArrangementMidi, importArrangementCapture, importCaptureMidi, importArrangementPractice, restorePracticeBacking, inspectPracticePasses, importPracticeMidi, prepareArrangementCapture, readUmpCapture, importUmpVariant, exportUmpCapture, saveArrangement, materializeArrangementAssets } from './arrangement-files.mjs'
+import { importArrangementWave, importArrangementMidi, importArrangementCapture, importCaptureMidi, importArrangementPractice, restorePracticeBacking, inspectPracticePasses, evaluateArrangementPractice, importPracticeMidi, prepareArrangementCapture, readUmpCapture, importUmpVariant, exportUmpCapture, saveArrangement, materializeArrangementAssets } from './arrangement-files.mjs'
 import { prepareArrangementWave, prepareArrangementMidi, prepareArrangementMixed, prepareArrangementAudio, prepareArrangementCaptureRegions, prepareArrangementInstrument } from './arrangement-playback.mjs'
 import { attachRecordedTake } from './arrangement-recording.mjs'
 import { analyzeCalibration } from './audio-calibration.mjs'
@@ -56,6 +56,7 @@ parentPort.on('message', async job => {
         result = await importPracticeMidi(job.project, job.asset, { sourceRoot: job.sourceRoot, directory: job.directory, signal,
           ...(job.kind === 'practice-midi-region' ? { cut: job.cut, nativeExecutable: job.nativeExecutable } : {}) }); break
       case 'practice-passes': case 'practice-pass': result = await inspectPracticePasses(job.project, job.asset, job.pass, { sourceRoot: job.sourceRoot, directory: job.directory, signal }); break
+      case 'practice-evaluate': result = await evaluateArrangementPractice(job.project, job.asset, { pass: job.pass, windowBeats: job.windowBeats, sourceRoot: job.sourceRoot, directory: job.directory, signal }); break
       case 'prepare-mixed': result = await prepareArrangementMixed(job.project, { sourceRoot: job.sourceRoot, directory: job.directory, signal, midiOutput: job.midiOutput, portBindings: job.portBindings }); break
       case 'prepare-midi': result = await prepareArrangementMidi(job.project, { directory: job.directory, signal, midiOutput: job.midiOutput, portBindings: job.portBindings }); break
       case 'prepare-vst': result = await prepareArrangementInstrument(job.project, { sourceRoot: job.sourceRoot, directory: job.directory, signal,

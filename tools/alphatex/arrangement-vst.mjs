@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { join, resolve } from 'node:path'
-import { arrangementPlaybackSchedule } from './arrangement.mjs'
+import { arrangementPlaybackSchedule, laneGain } from './arrangement.mjs'
 import { arrangementLoop, loopMidiRegions } from './arrangement-loop.mjs'
 import { binary, regionEdgeSeconds } from './exact-time.mjs'
 import { midiSourcePattern } from './midi-source.mjs'
@@ -55,9 +55,11 @@ export function arrangementMidiPlan(project, { requireVst = false } = {}) {
       sources.push({ id, duration: performance.seconds, events })
       if (requireVst) sounds.push({ source: id, sound })
     }
+    const gain = laneGain(project.lanes.find(lane => lane.id === clip.lane))
     regions.push({ id: clip.id, source: id, startSeconds: clip.startSeconds,
       sourceStart: clip.sourceStartSeconds, sourceEnd: clip.sourceEndSeconds, repeatCount: clip.repeat,
-      startNanoseconds: clip.startNanoseconds, periodNanoseconds: clip.periodNanoseconds })
+      startNanoseconds: clip.startNanoseconds, periodNanoseconds: clip.periodNanoseconds,
+      ...(gain === 1 ? {} : { gain }) })
   }
   const loop = arrangementLoop(project), selected = loopMidiRegions(regions, loop)
   const used = new Set(selected.map(region => region.source))
@@ -79,7 +81,8 @@ export async function prepareArrangementMidiParts(project, { directory, signal, 
   signal?.throwIfAborted()
   const selected = arrangementMidiPlan(project, { requireVst }), root = resolve(directory)
   const path = join(root, 'vst-midi.json'), output = join(root, 'vst-midi-parts')
-  await writeFile(path, JSON.stringify(selected.plan), { flag: 'wx', mode: 0o600, signal })
+  const transportPlan = { ...selected.plan, regions: selected.plan.regions.map(({ gain, ...region }) => region) }
+  await writeFile(path, JSON.stringify(transportPlan), { flag: 'wx', mode: 0o600, signal })
   signal?.throwIfAborted()
   const child = spawn(executable, ['export-vst', '--file', path, '--output', output], { stdio: ['ignore', 'ignore', 'pipe'] })
   let failure = null, diagnostic = '', cancelled = false
@@ -128,7 +131,7 @@ export async function prepareArrangementMidiParts(project, { directory, signal, 
       throw new Error('Invalid native VST region/port ownership receipt')
     }
     identities.add(identity)
-    return { ...part, sound }
+    return { ...part, sound, ...(region.gain === undefined ? {} : { gain: region.gain }) }
   })
   return { ...selected, parts, path: join(output, 'manifest.json') }
 }
@@ -172,7 +175,7 @@ export async function prepareArrangementVst(project, { directory, signal, execut
           || result.frames !== pcmFrame([part.startSeconds, part.duration, tail], true) - result.frame_origin
           || result.timeline_sha256 !== part.sha256 || result.timeline_event_count !== part.eventCount
           || !Number.isFinite(result.peak) || result.peak < 0) throw new Error('VST instance receipt differs from its admitted region')
-      rendered.push(result)
+      rendered.push(part.gain === undefined ? result : { ...result, gain: part.gain })
       onProgress?.({ kind: 'vst-render', completed: rendered.length, total })
     }
     signal?.throwIfAborted()
@@ -181,7 +184,9 @@ export async function prepareArrangementVst(project, { directory, signal, execut
     const mixed = await wait(run({ operation: 'mix', parts: rendered, output_path: audioPath, sample_rate: sampleRate, frames }))
     if (mixed.output_path !== audioPath || mixed.sample_rate !== sampleRate || mixed.frames !== frames
         || mixed.instances !== rendered.length || !Number.isFinite(mixed.peak) || mixed.peak < 0) throw new Error('VST mix receipt differs from its admitted PCM clock')
-    if (mixed.peak === 0) throw new Error('Selected VST instruments produced silence; check their presets, sample libraries, and licenses')
+    if (mixed.peak === 0 && rendered.some(part => (part.gain ?? 1) > 0)) {
+      throw new Error('Selected VST instruments produced silence; check their presets, sample libraries, and licenses')
+    }
     const metadata = await readWaveMetadata(audioPath, { channels: 2, sampleRate, frames }, { signal })
     const id = randomUUID(), loop = arrangementLoop(project)
     const plan = { schemaVersion: 1, kind: 'wave-arrangement', duration: loop ? loop.duration : frames / sampleRate,

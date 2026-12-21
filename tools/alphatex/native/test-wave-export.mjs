@@ -68,6 +68,30 @@ await render('discrete-channels', plan([discrete], [region('channels', 0, 0, 10,
   assert.equal(receipt.channels, 3)
   for (let channel = 0; channel < 3; channel++) assert.equal(sample(5, channel), [.25, -.5, .75][channel])
 })
+await render('lane-gain-scaling', plan([a], [{ ...region('half', 0, 2, 4), gain: 0.5 }, { ...region('zero', 0, 2, 4), gain: 0 }], 4 / 44100), ({ receipt, sample }) => {
+  assert.equal(receipt.frames, 4)
+  assert.equal(sample(0), 0.25)
+  assert.equal(sample(1), -0.125)
+  assert.equal(sample(2), -0.25)
+  assert.equal(sample(3), 0.0625)
+})
+await render('lane-gain-boost-and-routed', {
+  schemaVersion: 4, kind: 'capture-audio-arrangement', duration: 4 / 44100, assets: [a],
+  regions: [{
+    ...region('boost-routed', 0, 2, 4),
+    gain: 2,
+    component: 'audio',
+    audioChannel: { input: 1, output: 2 },
+    captureClock: { origin: '0', offset: '2', extent: '4', numer: 1000000000, denom: 44100, firstAudioHostTime: '0' },
+  }],
+}, ({ receipt, sample }) => {
+  assert.equal(receipt.channels, 2)
+  assert.equal(sample(0, 0), 0)
+  assert.equal(sample(0, 1), 1)
+  assert.equal(sample(1, 1), -0.5)
+  assert.equal(sample(2, 1), -1)
+  assert.equal(sample(3, 1), 0.25)
+})
 const refused = spawnSync(executable, ['render', '--file', overlap.file, '--output', overlap.output], { encoding: 'utf8' })
 assert.notEqual(refused.status, 0); assert.deepEqual(await readFile(overlap.output), overlap.bytes)
 // Actual immutable document -> verified source snapshot -> native renderer ->
@@ -83,6 +107,13 @@ assert.equal(publishedReceipt.frames, 34)
 const publishedMetadata = await readWaveMetadata(published), publishedBytes = await readFile(published)
 assert.equal(publishedBytes.readFloatLE(publishedMetadata.dataOffset + 22 * 4), .5)
 assert.equal(publishedBytes.readFloatLE(publishedMetadata.dataOffset + 33 * 4), .125)
+const gainedEditor = arrangementCommand(editor, 'lane-gain 0.5').editor
+const gainedDoc = editArrangement(gainedEditor.project, { kind: 'region-change', id: gainedEditor.project.clips[0].id, position: 1 })
+const gainedPath = join(directory, 'published-half.wav')
+await exportArrangementWave(gainedDoc, gainedPath, io)
+const gainedMeta = await readWaveMetadata(gainedPath), gainedBytes = await readFile(gainedPath)
+assert.equal(gainedBytes.readFloatLE(gainedMeta.dataOffset + 22 * 4), .25)
+assert.equal(gainedBytes.readFloatLE(gainedMeta.dataOffset + 33 * 4), .0625)
 assert.deepEqual(document, original)
 await assert.rejects(exportArrangementWave(document, published, io), { code: 'EEXIST' })
 assert.deepEqual(await readFile(published), publishedBytes)

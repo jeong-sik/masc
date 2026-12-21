@@ -1,7 +1,7 @@
 import { verifyPhraseSnapshot } from './phrase-arrangement.mjs'
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
-import { arrangementPlaybackSchedule, newArrangement } from './arrangement.mjs'
+import { arrangementPlaybackSchedule, laneGain, newArrangement } from './arrangement.mjs'
 import { sourceMidiTimeline } from './midi-source-playback.mjs'
 import { importArrangementWave, prepareArrangementCapture, prepareArrangementPractice } from './arrangement-files.mjs'
 import { readWaveMetadata } from './wave-file.mjs'
@@ -22,6 +22,11 @@ function requireRegionTransport(project) {
     throw new Error('Captured and practice regions require paired capture preparation')
   }
   return schedule
+}
+
+const clipGain = (project, clip) => {
+  const gain = laneGain(project.lanes.find(lane => lane.id === clip.lane))
+  return gain === 1 ? {} : { gain }
 }
 
 // One compressed region record retains whole source frames. Preparation owns
@@ -49,7 +54,8 @@ export async function prepareArrangementWave(project, { sourceRoot, directory, s
     }
     const loop = arrangementLoop(project)
     const regions = schedule.map(clip => ({ id: clip.id, asset: clip.asset, startSeconds: clip.startSeconds,
-      offsetFrames: clip.offset, frameCount: clip.extent, repeat: clip.repeat, ...(loop ? { projectTick: clip.position } : {}) }))
+      offsetFrames: clip.offset, frameCount: clip.extent, repeat: clip.repeat, ...(loop ? { projectTick: clip.position } : {}),
+      ...clipGain(project, clip) }))
     const duration = loop ? (project.playbackLoop.end - project.playbackLoop.start) / project.ppq * 60 / project.tempo
       : regions.reduce((end, clip) => Math.max(end, clip.startSeconds
         + clip.frameCount / assets.find(asset => asset.id === clip.asset).sampleRate * clip.repeat), 0)
@@ -73,6 +79,9 @@ export async function prepareArrangementMidi(project, { directory, signal, midiO
   if (!schedule.length) throw new Error('No audible arrangement regions')
   if (schedule.some(clip => project.assets.find(asset => asset.id === clip.asset).kind !== 'midi')) {
     throw new Error('Mixed WAV/MIDI arrangement playback needs the shared-clock transport; mute WAV lanes for MIDI playback')
+  }
+  if (schedule.some(clip => laneGain(project.lanes.find(lane => lane.id === clip.lane)) !== 1)) {
+    throw new Error('Lane gain applies to audio, SoundFont and VST playback; set lane gain to 1 for external wire MIDI outputs')
   }
   if (!Array.isArray(portBindings)) throw new Error('Invalid arrangement MIDI port bindings')
   const sources = [], regions = []
@@ -271,7 +280,8 @@ async function snapshotAudio(project, schedule, { sourceRoot, temporary, signal 
       ...(clip.component ? { component: clip.component } : {}),
       ...(clip.placement?.kind === 'calibrated' ? { calibrationOutput: { id: clip.placement.profile.output.id,
         sampleRate: clip.placement.profile.output.sampleRate, bufferFrames: clip.placement.profile.output.bufferFrames } } : {}),
-      ...(clip.audioChannel ? { audioChannel: { ...clip.audioChannel } } : {}) })
+      ...(clip.audioChannel ? { audioChannel: { ...clip.audioChannel } } : {}),
+      ...clipGain(project, clip) })
   }
   const used = new Set(regions.map(region => region.asset)), duration = schedule.reduce((end, clip) => Math.max(end, clip.endSeconds), 0)
   return { assets: assets.filter(asset => used.has(asset.id)), regions, duration, rawSources }
@@ -341,6 +351,13 @@ export async function prepareArrangementCaptureRegions(project, { sourceRoot, di
     }
     const bindings = [...new Set(sources.flatMap(source => source.timeline.bindings.map(binding => binding.destination)))].map((destination, port) => ({ port, destination }))
     for (const clip of schedule) if (['capture', 'practice'].includes(byID.get(clip.asset).kind) && clip.component !== 'audio') {
+      if (sources.some(source => source.id === clip.asset && source.timeline.packets.length > 0)
+          && laneGain(project.lanes.find(lane => lane.id === clip.lane)) !== 1) {
+        const asset = byID.get(clip.asset)
+        const hint = asset.kind === 'capture' && clip.component === undefined && BigInt(asset.manifest.audioFrames) > 0n
+          ? '; use :split-take to adjust captured audio gain separately' : ''
+        throw new Error(`Lane gain applies to audio, SoundFont and VST playback; set lane gain to 1 for external wire UMP outputs${hint}`)
+      }
       notes.push({ id: clip.id, source: clip.asset, startSeconds: clip.startSeconds, offset: clip.offset, extent: clip.extent, repeatCount: clip.repeat, ...(clip.component ? { component: clip.component } : {}),
       ...(clip.sourceDivisor === undefined ? {} : { sourceDivisor: clip.sourceDivisor }),
       ...(clip.startNanoseconds ? { startNanoseconds: clip.startNanoseconds } : {}) })

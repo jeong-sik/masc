@@ -17,6 +17,20 @@ const integer = (value, name, minimum = 0) => {
 const text = (value, name) => {
   if (typeof value !== 'string' || !value.trim()) throw new Error(`Invalid ${name}`)
 }
+export const MAX_LANE_GAIN = 4
+export function laneGain(lane) {
+  return lane?.gain ?? 1
+}
+export function parseLaneGain(text) {
+  const match = typeof text === 'string' && /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))(dB|db)?$/.exec(text.trim())
+  if (!match) throw new Error('Choose a lane gain between 0 and 4 (or dB up to +12.04dB)')
+  if (!match[2] && match[1].startsWith('-')) throw new Error('Choose a lane gain between 0 and 4 (or dB up to +12.04dB)')
+  const gain = match[2] ? 10 ** (Number(match[1]) / 20) : Number(match[1])
+  if (!Number.isFinite(gain) || gain < 0 || gain > MAX_LANE_GAIN) {
+    throw new Error('Choose a lane gain between 0 and 4 (or dB up to +12.04dB)')
+  }
+  return gain === 0 ? 0 : gain
+}
 export function arrangementID(items, prefix) {
   const used = new Set(items.map(item => item.id))
   let number = 1
@@ -209,6 +223,9 @@ export function validateArrangement(project) {
   for (const lane of project.lanes) {
     text(lane.name, 'lane name')
     if (!['wave', 'midi', 'capture', 'practice'].includes(lane.kind) || typeof lane.muted !== 'boolean' || typeof lane.solo !== 'boolean') throw new Error('Invalid arrangement lane')
+    if (lane.gain !== undefined && (typeof lane.gain !== 'number' || !Number.isFinite(lane.gain) || lane.gain < 0 || lane.gain > MAX_LANE_GAIN)) {
+      throw new Error('Invalid arrangement lane gain')
+    }
   }
   const recordedCycles = new Map(project.assets.filter(asset => asset.selectedTake !== undefined).map(asset => [asset.id, new Set(asset.recording.passes.map(pass => pass.cycle))]))
   for (const clip of project.clips) {
@@ -258,6 +275,15 @@ export function editArrangement(project, edit) {
     case 'lane-name': lane(edit.id).name = edit.name; break
     case 'lane-mute': lane(edit.id).muted = !lane(edit.id).muted; break
     case 'lane-solo': lane(edit.id).solo = !lane(edit.id).solo; break
+    case 'lane-gain': {
+      if (typeof edit.gain !== 'number' || !Number.isFinite(edit.gain) || edit.gain < 0 || edit.gain > MAX_LANE_GAIN) {
+        throw new Error('Invalid arrangement lane gain')
+      }
+      const target = lane(edit.id), gain = edit.gain === 0 ? 0 : edit.gain
+      if (gain === 1) delete target.gain
+      else target.gain = gain
+      break
+    }
     case 'region-add': next.clips.push({ id: arrangementID(next.clips, 'region'), name: edit.name,
       asset: edit.asset, lane: edit.lane, position: edit.position, offset: edit.offset, extent: edit.extent,
       repeat: edit.repeat ?? 1, ...(edit.takeCycle === undefined ? {} : { takeCycle: edit.takeCycle }), ...(edit.pattern === undefined ? {} : { pattern: edit.pattern }),

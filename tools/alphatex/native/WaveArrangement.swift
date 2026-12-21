@@ -109,7 +109,8 @@ struct Region: Decodable {
     var projectTick: Int64? = nil
     var startNanoseconds: ExactNanoseconds? = nil
     var exportStartFrame: Int64? = nil
-    enum CodingKeys: String, CodingKey { case id, asset, startSeconds, offsetFrames, frameCount, captureClock, sourceClock, pulseClock, pulseLoopUnit, component, audioChannel, calibrationOutput, projectTick, startNanoseconds, exportStartFrame; case repetitions = "repeat" }
+    var gain: Float? = nil
+    enum CodingKeys: String, CodingKey { case id, asset, startSeconds, offsetFrames, frameCount, captureClock, sourceClock, pulseClock, pulseLoopUnit, component, audioChannel, calibrationOutput, projectTick, startNanoseconds, exportStartFrame, gain; case repetitions = "repeat" }
     func loopLayout(_ loop: WaveLoopClock, rate: Double) throws -> WaveLoopLayout {
         guard pulseClock == nil else { throw AudioFailure("practice pulse looping is not connected") }
         if let captureClock {
@@ -206,6 +207,11 @@ struct Plan: Decodable {
             if let calibrated = region.calibrationOutput {
                 guard region.component == .audio, region.audioChannel != nil else { throw AudioFailure("calibration requires a routed audio component") }
                 try calibrated.validate(deviceUID: calibrated.id, rate: calibrated.sampleRate, frames: calibrated.bufferFrames)
+            }
+            if let gain = region.gain {
+                guard region.pulseClock == nil, gain.isFinite, gain >= 0, gain <= 4 else {
+                    throw AudioFailure("invalid region gain")
+                }
             }
             let total: AVAudioFramePosition
             if let pulse = region.pulseClock {
@@ -404,15 +410,22 @@ final class Voice {
                 input = scratch; offset = 0
             }
             guard let samples = input.floatChannelData else { throw AudioFailure("WAV decoder is not planar float") }
+            let effectiveGain = span.gain * (region.gain ?? 1)
             for channel in 0..<Int(format.channelCount) {
                 if let selected = region.audioChannel {
                     if channel == Int(selected.output) - 1 {
-                        memcpy(output[channel].advanced(by: Int(written)), samples[Int(selected.input) - 1].advanced(by: offset), Int(count) * MemoryLayout<Float>.size)
+                        if effectiveGain == 1 {
+                            memcpy(output[channel].advanced(by: Int(written)), samples[Int(selected.input) - 1].advanced(by: offset), Int(count) * MemoryLayout<Float>.size)
+                        } else {
+                            for sample in 0..<Int(count) {
+                                output[channel][Int(written) + sample] = samples[Int(selected.input) - 1][offset + sample] * effectiveGain
+                            }
+                        }
                     } else { memset(output[channel].advanced(by: Int(written)), 0, Int(count) * MemoryLayout<Float>.size) }
-                } else if span.gain == 1 {
+                } else if effectiveGain == 1 {
                     memcpy(output[channel].advanced(by: Int(written)), samples[channel].advanced(by: offset), Int(count) * MemoryLayout<Float>.size)
                 } else {
-                    for sample in 0..<Int(count) { output[channel][Int(written) + sample] = samples[channel][offset + sample] * span.gain }
+                    for sample in 0..<Int(count) { output[channel][Int(written) + sample] = samples[channel][offset + sample] * effectiveGain }
                 }
             }
             written += count; cursor += AVAudioFramePosition(count)

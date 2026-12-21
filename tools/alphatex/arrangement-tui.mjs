@@ -48,6 +48,8 @@ const help = [
   ':practice-midi [ASSET] derives the whole performance as MIDI1 / 960 PPQ; :edit-midi edits the variant',
   ':practice-midi-region derives only the selected original practice region, restoring entry notes and pedals',
   ':practice-passes [ASSET] lists original passes; :practice-pass NUMBER [ASSET] places or replaces the selected source region',
+  ':practice-evaluate [PASS|all] [ASSET] [WINDOW_BEATS] compares played notes against the captured phrase track (nominal clock)',
+  ':lane-gain [LANE] GAIN_OR_DB adjusts lane audio gain (0–4 or dB up to +12.04dB); unity omits the field',
   ':practice-region ASSET BEAT OFFSET EXTENT DIVISOR [REPEAT] places an exact fractional host cut',
   ':trim-fraction OFFSET EXTENT DIVISOR edits a practice cut; :trim returns to whole host ticks',
   ':place asset-1 0               full source at quarter-note beat 0',
@@ -941,6 +943,36 @@ export async function viewArrangement({ path, loaded, initialDocument, root = re
         }
         break
       }
+      case 'practice-evaluate': {
+        if (!accepting) return
+        status = 'Evaluating practice take…'; draw()
+        const result = await request({ ...value, project: editor.project, sourceRoot, directory })
+        if (accepting) {
+          const { counts, timing } = result
+          const formatMs = value => {
+            const fixed = value.toFixed(2)
+            if (fixed === '-0.00' || fixed === '0.00') return '0.00ms'
+            return `${value > 0 ? '+' : ''}${fixed}ms`
+          }
+          const lines = [
+            `${result.asset} · track ${result.track} · ${result.tempo} BPM · window ${result.windowBeats} beats (nominal clock)`,
+            `matched ${counts.matched}/${counts.expected} (exact ${counts.exactPitch}, intonation ${counts.intonationOffset}) · wrong-pitch ${counts.wrongPitch} · missed ${counts.missed} · unreached ${counts.unreached} · extra ${counts.extra}`,
+            timing.sampleCount ? `timing: mean ${formatMs(timing.meanSignedOnsetMs)} · abs mean ${timing.meanAbsOnsetMs.toFixed(2)}ms · max abs ${timing.maxAbsOnsetMs.toFixed(2)}ms` : 'timing: no paired notes',
+            '',
+            ...result.passes.flatMap(entry => [
+              `Pass ${entry.pass}${entry.full ? '' : ' (partial)'}: matched ${entry.counts.matched}/${entry.counts.expected} · wrong ${entry.counts.wrongPitch} · missed ${entry.counts.missed} · unreached ${entry.counts.unreached} · extra ${entry.counts.extra}`,
+              ...entry.notes.map(note => note.status === 'missed' || note.status === 'unreached'
+                ? `  ${note.status} ref ${note.referenceId} key ${note.expectedPitch} @${note.expectedTick}`
+                : note.status === 'extra'
+                  ? `  extra key ${note.playedPitch.toFixed(3)} @${note.tickInPass.numerator}/${note.tickInPass.denominator}${note.unclosed ? ' (unclosed)' : ''}`
+                  : `  ${note.pitchMatch} ref ${note.referenceId} exp ${note.expectedPitch} got ${note.playedPitch.toFixed(3)} (${note.centsOffset >= 0 ? '+' : ''}${note.centsOffset.toFixed(1)}c) ${formatMs(note.onsetDeltaMs)} [${note.onsetDeltaTicks.numerator}/${note.onsetDeltaTicks.denominator} ticks]${note.unclosed ? ' (unclosed)' : ''}`),
+            ]),
+          ]
+          status = `Eval ${result.asset}: ${counts.matched}/${counts.expected} matched, ${counts.wrongPitch} wrong, ${counts.missed} missed, ${counts.unreached} unreached, ${counts.extra} extra`
+          statusReader.open('Practice evaluation', lines.join('\n'))
+        }
+        break
+      }
       default: throw new Error('Unknown arrangement effect')
     }
   }
@@ -992,7 +1024,7 @@ export async function viewArrangement({ path, loaded, initialDocument, root = re
             // the user chose before waiting; never reinterpret it on that asset.
             result = result.selection?.kind === 'take-selection'
               ? { editor: arrangementTakeSelected(editor, result.selection) }
-              : ['edit-ump', 'capture-midi', 'capture-midi-region', 'practice-midi-region', 'practice-midi', 'practice-backing', 'practice-pass', 'practice-passes'].includes(result.effect?.kind) ? { editor, effect: result.effect } : arrangementCommand(editor, line)
+              : ['edit-ump', 'capture-midi', 'capture-midi-region', 'practice-midi-region', 'practice-midi', 'practice-backing', 'practice-pass', 'practice-passes', 'practice-evaluate'].includes(result.effect?.kind) ? { editor, effect: result.effect } : arrangementCommand(editor, line)
           }
           adopt(result.editor); if (result.effect) await effect(result.effect); else status = 'Edited'
         })
@@ -1118,7 +1150,7 @@ export async function viewArrangement({ path, loaded, initialDocument, root = re
           if (endTick < left || region.position >= left + width * editor.step) continue
           for (let cell = from; cell < to; cell++) cells[cell] = region.id === editor.region ? '#' : lane.kind === 'capture' ? 'C' : lane.kind === 'wave' ? 'W' : 'M'
         }
-        lines.push(`${lane.id === editor.lane ? '>' : ' '} ${index + start + 1} ${lane.name.slice(0, 12).padEnd(12)} ${lane.muted ? 'm' : '-'}${lane.solo ? 's' : '-'} ${cells.join('')}`)
+        lines.push(`${lane.id === editor.lane ? '>' : ' '} ${index + start + 1} ${lane.name.slice(0, 12).padEnd(12)} ${lane.muted ? 'm' : '-'}${lane.solo ? 's' : '-'}${lane.gain === undefined ? '' : ` g${String(Number(lane.gain.toPrecision(3)))}`} ${cells.join('')}`)
       }
       if (!project.lanes.length) lines.push('Import a source, then Enter or :place to add its first lane and region.')
       lines.push(clip ? `${clip.id} · ${clip.name}${clip.audioChannel ? ` [input ${clip.audioChannel.input} → output ${clip.audioChannel.output}]` : ''}${clip.component ? ` (${clip.component}${clip.placement ? `, ${clip.placement.kind === 'calibrated' ? 'measured' : 'manual'} advance ${Number(clip.placement.advanceNanoseconds.numerator) / Number(clip.placement.advanceNanoseconds.denominator) / 1e6} ms` : ''})` : ''} · beat ${clip.position / project.ppq} · source ${clip.offset}+${clip.extent} ${['capture', 'practice'].includes(project.assets.find(asset => asset.id === clip.asset).kind) ? `host ticks${clip.sourceDivisor === undefined ? '' : ' / ' + clip.sourceDivisor}` : ''} · repeat ${clip.repeat}${clip.pattern === undefined ? '' : ` · pattern ${clip.pattern + 1}`}` : 'Up/Down selects a region on the current lane.')

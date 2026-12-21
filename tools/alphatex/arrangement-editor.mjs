@@ -1,4 +1,5 @@
-import { newArrangement, validateArrangement, editArrangement, arrangementSchedule, arrangementTakes, arrangementID } from './arrangement.mjs'
+import { newArrangement, validateArrangement, editArrangement, arrangementSchedule, arrangementTakes, arrangementID, parseLaneGain } from './arrangement.mjs'
+import { parseEvaluationWindowBeats } from './practice-evaluation.mjs'
 import { isDeepStrictEqual } from 'node:util'
 import { umpVariantAsset } from './ump-source.mjs'
 import { midiSourcePattern } from './midi-source.mjs'
@@ -257,6 +258,27 @@ export function arrangementCommand(editor, line) {
       const region = selectedRegion(editor)
       return { editor, effect: { kind: command, asset, pass: args[0], tick: editor.tick, region: region?.asset === asset ? region.id : null } }
     }
+    case 'practice-evaluate': {
+      count(0, 3)
+      let pass, asset = editor.asset, windowBeats
+      if (args.length === 1) {
+        if (/^[1-9][0-9]*$/.test(args[0])) pass = args[0]
+        else if (args[0] === 'all') pass = undefined
+        else if (/^(0|-[0-9]+|0[0-9]+)$/.test(args[0])) throw new Error('Choose a positive original practice pass number or all')
+        else asset = args[0]
+      } else if (args.length >= 2) {
+        if (args[0] === 'all') pass = undefined
+        else if (/^[1-9][0-9]*$/.test(args[0])) pass = args[0]
+        else throw new Error('Choose a positive original practice pass number or all')
+        asset = args[1]
+        if (args.length === 3) windowBeats = args[2]
+      }
+      if (!editor.project.assets.some(item => item.id === asset && item.kind === 'practice')) {
+        throw new Error('Choose a raw practice take to evaluate')
+      }
+      if (windowBeats !== undefined) parseEvaluationWindowBeats(windowBeats)
+      return { editor, effect: { kind: command, asset, ...(pass === undefined ? {} : { pass }), ...(windowBeats === undefined ? {} : { windowBeats }) } }
+    }
     case 'edit-midi': {
       count(0, 2); const asset = args[0] ?? editor.asset
       if (!editor.project.assets.some(item => item.id === asset && item.kind === 'midi')) throw new Error('Choose a MIDI asset to edit')
@@ -384,6 +406,12 @@ export function arrangementCommand(editor, line) {
     case 'lane-add': count(2, Number.MAX_SAFE_INTEGER); value = { kind: 'lane-add', sourceKind: args[0], name: args.slice(1).join(' ') }; break
     case 'lane-remove': count(0); value = { kind: 'lane-remove', id: laneID(editor) }; break
     case 'lane-name': if (!tail) throw new Error('Choose a lane name'); value = { kind: 'lane-name', id: laneID(editor), name: tail }; break
+    case 'lane-gain':
+      count(1, 2)
+      value = args.length === 1
+        ? { kind: 'lane-gain', id: laneID(editor), gain: parseLaneGain(args[0]) }
+        : { kind: 'lane-gain', id: ordinalLane(args[0]), gain: parseLaneGain(args[1]) }
+      break
     case 'region-name': if (!tail) throw new Error('Choose a region name'); value = { kind: 'region-change', id: regionID(editor), name: tail }; break
     case 'title': if (!tail) throw new Error('Choose a title'); value = { kind: 'title', title: tail }; break
     case 'tempo': count(1); value = { kind: 'tempo', tempo: Number(args[0]) }; break

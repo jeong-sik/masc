@@ -35,6 +35,56 @@ let guest_permitted owner_active grant =
         | Current -> true)
   else false
 
+type code_lifetime =
+| Absent_code
+| Before_issue
+| Live_code
+
+type code_scope =
+| Outside_scope
+| Same_owner
+| Receiving_app
+
+type code_request =
+| List_code
+| Withdraw_code
+| Redeem_code
+
+type code_result =
+| Hidden_code
+| Listed_code
+| Withdrawn_code
+| Spent_code
+
+(** val code_step :
+    code_lifetime -> code_scope -> code_request -> code_result * code_lifetime **)
+
+let code_step state scope request =
+  match state with
+  | Absent_code -> (Hidden_code, state)
+  | Before_issue ->
+    (match scope with
+     | Outside_scope -> (Hidden_code, state)
+     | Same_owner ->
+       (match request with
+        | List_code -> (Hidden_code, state)
+        | Withdraw_code -> (Withdrawn_code, Absent_code)
+        | Redeem_code -> (Hidden_code, state))
+     | Receiving_app -> (Hidden_code, state))
+  | Live_code ->
+    (match scope with
+     | Outside_scope -> (Hidden_code, state)
+     | Same_owner ->
+       (match request with
+        | List_code -> (Listed_code, state)
+        | Withdraw_code -> (Withdrawn_code, Absent_code)
+        | Redeem_code -> (Hidden_code, state))
+     | Receiving_app ->
+       (match request with
+        | List_code -> (Hidden_code, state)
+        | Withdraw_code -> (Hidden_code, state)
+        | Redeem_code -> (Spent_code, Absent_code)))
+
 type role =
 | Owner
 | Code_guest

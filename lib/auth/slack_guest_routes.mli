@@ -1,5 +1,5 @@
 (** Browser sessions with Keeper management rights can read their ownership
-    state. Only the active OAuth owner lists guests, issues invitations and
+    state. Only the active OAuth owner lists guests, issues and withdraws invitations and
     revokes grants. The gateway accepts invitations exclusively in DMs. *)
 type t =
   { login : Login_routes.t
@@ -17,9 +17,20 @@ val entry_prefix : string
 (** ["/api/v1/auth/keepers/slack-guest-codes"]. *)
 val code_path : string
 
+val code_entry_prefix : string
+(** {!code_path} followed by a slash and a public invitation ID. *)
+
+val withdraw :
+  t -> Authz_browser_request.request -> invitation_id:string ->
+  query:(string * string) list -> Login_routes.answer
+(** Withdraw one unused invitation for the signed-in owner. The browser
+    sends an opaque reference and the Keeper name. The one-time code
+    never appears in a route path. *)
+
 (** GET of one Keeper returns [owner] (unregistered, another, suspended or
     active), plus the current registration's code grants, including held
-    revocations. No Slack IDs are disclosed to another manager. *)
+    revocations, and unused invitation references. No Slack IDs or
+    invitation data are disclosed to another manager. *)
 val list
   :  t
   -> Authz_browser_request.request
@@ -41,7 +52,7 @@ val revoke
 (** [body] is [{"keeper": ...}], a string. Gives the person of the session a
     one-time guest code of that Keeper ({!Slack_guest_codes.issue}), to hand
     to a Slack person who then sends it to the Keeper's app by direct
-    message: a 200 [{"code": ..., "expires_at_ms": ...}] that no cache keeps.
+    message: a 200 [{"code": ..., "invitation_id": ..., "issued_at_ms": ..., "expires_at_ms": ...}] that no cache keeps.
     A 400 for a body that does not parse, and a 403 for a Keeper the person
     may not change, whether the Keeper is there or not. *)
 val code : t -> Authz_browser_request.request -> body:string -> Login_routes.answer

@@ -13,14 +13,22 @@ export interface SlackGuestGrant {
   readonly revocationPending: boolean
 }
 
+export interface SlackInvitation {
+  readonly invitationId: string
+  readonly issuedAtMs: number
+  readonly expiresAtMs: number
+}
+
 export interface SlackGuests {
   readonly owner: SlackOwner
   readonly grants: readonly SlackGuestGrant[]
+  readonly invitations: readonly SlackInvitation[]
 }
 
 /** A one-time guest code and the instant it ends, in milliseconds since the epoch. */
 export interface SlackGuestCode {
   readonly code: string
+  readonly invitation?: SlackInvitation
   readonly expiresAtMs: number
 }
 
@@ -60,10 +68,38 @@ function decodeOwner(raw: unknown): SlackOwner {
   }
 }
 
+function instant(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || !Number.isFinite(new Date(raw).getTime())) {
+    throw new Error('Invalid invitation time')
+  }
+  return raw
+}
+
+function decodeInvitation(row: Record<string, unknown>): SlackInvitation {
+  const invitationId = nonEmptyString(row.invitation_id)
+  const issuedAtMs = instant(row.issued_at_ms)
+  const expiresAtMs = instant(row.expires_at_ms)
+  if (!invitationId || invitationId === '.' || invitationId === '..' || issuedAtMs >= expiresAtMs) {
+    throw new Error('Invalid Slack invitation')
+  }
+  return { invitationId, issuedAtMs, expiresAtMs }
+}
+
 export function decodeSlackGuests(raw: unknown): SlackGuests {
   if (!isRecord(raw) || !Array.isArray(raw.grants)) throw new Error('Invalid Slack guests payload')
   const owner = decodeOwner(raw.owner)
-  if (owner.state !== 'active' && raw.grants.length) throw new Error('Missing active owner')
+  // A server predating withdrawal has no invitation list.
+  const pending = raw.invitations === undefined ? [] : raw.invitations
+  if (!Array.isArray(pending)) throw new Error('Invalid pending invitations')
+  if (owner.state !== 'active' && (raw.grants.length || pending.length)) throw new Error('Missing active owner')
+  const references = new Set<string>()
+  const invitations = pending.map((row: unknown) => {
+    if (!isRecord(row) || 'code' in row) throw new Error('Expected an invitation reference')
+    const invitation = decodeInvitation(row)
+    if (references.has(invitation.invitationId)) throw new Error('Duplicate invitation')
+    references.add(invitation.invitationId)
+    return invitation
+  })
   const seen = new Set<string>()
   const grants = raw.grants.map((row: unknown) => {
     if (!isRecord(row)) throw new Error('Invalid Slack invitation')
@@ -74,16 +110,29 @@ export function decodeSlackGuests(raw: unknown): SlackGuests {
     seen.add(grantId)
     return { grantId, ...account(row), revocationPending: row.revocation_pending }
   })
-  return { owner, grants }
+  return { owner, grants, invitations }
 }
 
 export function decodeSlackGuestCode(raw: unknown): SlackGuestCode {
-  const code = isRecord(raw) ? nonEmptyString(raw.code) : null
-  const expiresAtMs = isRecord(raw) ? raw.expires_at_ms : undefined
-  if (!code || typeof expiresAtMs !== 'number' || !Number.isSafeInteger(expiresAtMs)) {
-    throw new Error('The guest code route answered no code and expires_at_ms')
-  }
-  return { code, expiresAtMs }
+  if (!isRecord(raw)) throw new Error('Invalid Slack guest code')
+  const code = nonEmptyString(raw.code)
+  const expiresAtMs = instant(raw.expires_at_ms)
+  if (!code || code === raw.invitation_id) throw new Error('Expected a one-time code')
+  if (!('invitation_id' in raw) && !('issued_at_ms' in raw)) return { code, expiresAtMs }
+  return { code, expiresAtMs, invitation: decodeInvitation(raw) }
+}
+
+export function withdrawSlackInvitation(
+  keeperName: string,
+  invitationId: string,
+  fetchImpl?: typeof fetch,
+): Promise<Result<null, ApiError>> {
+  return apiMutate<null>(
+    'DELETE',
+    `${SLACK_GUEST_CODES_PATH}/${encodeURIComponent(invitationId)}${keeperQuery(keeperName)}`,
+    undefined,
+    { fetchImpl },
+  )
 }
 
 export function listSlackGuests(

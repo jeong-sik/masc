@@ -22,6 +22,7 @@ import {
   Suspense,
   type SyntheticEvent,
   type DragEvent as ReactDragEvent,
+  type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import './wiki-editor.css'
@@ -75,13 +76,14 @@ import {
 } from './types'
 import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
+import { scrollVlistIndexIntoView } from '../../lib/vlist-scroll'
 
 const KBD_INTERACTIVE_ENTER_SELECTOR =
   'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'
 const KBD_NAV_CONTAINER_SELECTOR =
   '[role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], [role="dialog"], dialog[open], [aria-modal="true"]'
 
-function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
+function listNavDelta(event: KeyboardEvent): -1 | 1 | 'home' | 'end' | 'enter' | null {
   if (event.defaultPrevented || isImeComposing(event)) return null
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null
   if (isEditableTarget(event.target)) return null
@@ -89,8 +91,11 @@ function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
     return null
   }
   if (event.target instanceof Element && event.target.closest(KBD_NAV_CONTAINER_SELECTOR)) return null
-  if (event.code === 'KeyJ' || event.key === 'ArrowDown') return 1
-  if (event.code === 'KeyK' || event.key === 'ArrowUp') return -1
+  const inVlist = event.target instanceof Element && Boolean(event.target.closest('.vlist'))
+  if (event.code === 'KeyJ' || event.key === 'j' || (!inVlist && event.key === 'ArrowDown')) return 1
+  if (event.code === 'KeyK' || event.key === 'k' || (!inVlist && event.key === 'ArrowUp')) return -1
+  if (!inVlist && event.key === 'Home') return 'home'
+  if (!inVlist && event.key === 'End') return 'end'
   if (event.key === 'Enter') {
     if (event.target instanceof Element && event.target.closest(KBD_INTERACTIVE_ENTER_SELECTOR)) return null
     return 'enter'
@@ -288,6 +293,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
   const kbdCursorRef = useRef<number | null>(null)
   kbdCursorRef.current = kbdCursorIndex
   const displayedPagesRef = useRef<readonly WikiPageListNode[]>([])
+  const wikiMasterRef = useRef<HTMLDivElement>(null)
   const filterBarRef = useRef<HTMLDivElement>(null)
   const wikiListRef = useRef<VirtualListHandle | null>(null)
   useShortcutSearchTarget(filterBarRef)
@@ -760,11 +766,16 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
         selectWikiTab(page.slug)
         return
       }
-      const nextIdx = currentIdx < 0
+      const nextIdx = action === 'home'
         ? 0
-        : Math.max(0, Math.min(items.length - 1, currentIdx + action))
+        : action === 'end'
+          ? items.length - 1
+          : currentIdx < 0
+            ? 0
+            : Math.max(0, Math.min(items.length - 1, currentIdx + action))
       event.preventDefault()
       setKbdCursorIndex(nextIdx)
+      scrollVlistIndexIntoView(wikiMasterRef.current?.querySelector<HTMLElement>('.vlist'), nextIdx, items.length, 76, 480)
       wikiListRef.current?.focusIndex(nextIdx)
     }
     window.addEventListener('keydown', onKeyDown)
@@ -799,7 +810,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
   // A new page has no row yet: on a phone its + carries the unsaved dot.
   const newPageWaits = mobile && newPageDraft !== null
   const masterPane = html`
-    <div className="kn-pane-col">
+    <div ref=${wikiMasterRef} className="kn-pane-col">
       <div className="kn-pane-head kn-wiki-head">
         <select className="ap-select" aria-label="Wiki 보기" value=${leftView}
           onChange=${(event: SyntheticEvent) => setLeftView((event.currentTarget as HTMLSelectElement).value as WikiLeftView)}>
@@ -875,6 +886,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
               : html`
                   <${VirtualList}
                     navRef=${wikiListRef}
+                    selectedKey=${selectedSlug}
                     scrollParent=${isPhoneOnItsSide.value}
                     items=${displayedPages}
                     estimateSize=${76}
@@ -889,7 +901,11 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
                         className="kn-row-btn"
                         data-selected=${!creatingNew && selectedSlug === p.slug ? 'true' : 'false'}
                         data-kbd-cursor=${index === kbdCursorIndex ? 'true' : undefined}
-                        onFocus=${() => setKbdCursorIndex(index)}
+                        onFocus=${(e: ReactFocusEvent<HTMLButtonElement>) => {
+                          if (e.relatedTarget instanceof HTMLElement && e.currentTarget.closest('.vlist')?.contains(e.relatedTarget)) {
+                            setKbdCursorIndex(index)
+                          }
+                        }}
                         onClick=${() => {
                           setKbdCursorIndex(index)
                           selectWikiTab(p.slug)

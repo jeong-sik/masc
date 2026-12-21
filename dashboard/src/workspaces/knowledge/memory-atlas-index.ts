@@ -1,5 +1,6 @@
 import { html } from '../../lib/html'
-import { useMemo, useState, type SyntheticEvent } from 'react'
+import { useMemo, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
+import { isDismissEscape } from '../../lib/keyboard'
 import type { GraphClusterBox } from './memory-graph-model'
 
 interface AtlasIndexProps {
@@ -37,6 +38,15 @@ export function AtlasIndex({ clusters, onEnter, onShowMap }: AtlasIndexProps) {
             onInput=${(event: SyntheticEvent) => {
               setQuery((event.currentTarget as HTMLInputElement).value)
               setPage(0)
+            }}
+            onKeyDown=${(event: ReactKeyboardEvent<HTMLInputElement>) => {
+              if (!isDismissEscape(event)) return
+              if (query !== '') {
+                event.preventDefault()
+                event.stopPropagation()
+                setQuery('')
+                setPage(0)
+              }
             }}
           />
           <button type="button" className="mg-atlas-index-show-map" onClick=${onShowMap}>전체 관계도</button>

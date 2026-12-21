@@ -1,4 +1,34 @@
 
+type socket_identity =
+| No_socket_app
+| Wrong_socket_app
+| Verified_socket_app
+
+type 'k other_claim =
+| Free_app
+| Open_peer of 'k
+| Conflicting_peer of 'k
+
+type 'k hello_action =
+| Reject_absent
+| Reject_wrong
+| Open_here
+| Close_both of 'k
+| Stay_closed of 'k
+
+(** val settle_hello :
+    socket_identity -> 'a1 other_claim -> 'a1 hello_action **)
+
+let settle_hello seen other =
+  match seen with
+  | No_socket_app -> Reject_absent
+  | Wrong_socket_app -> Reject_wrong
+  | Verified_socket_app ->
+    (match other with
+     | Free_app -> Open_here
+     | Open_peer peer -> Close_both peer
+     | Conflicting_peer peer -> Stay_closed peer)
+
 type binding =
 | Vacant
 | Same_account

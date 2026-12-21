@@ -148,10 +148,12 @@ and patchbay_event = {
   pe_outcome : string option;
   (* What a deliberation concluded, or the reason a check ended with, when
      the event is that end. Not part of the row's identity. *)
-  pe_operator_authority : bool;
-  (* A cable of a patch that declares [operator_authority = true] delivered
-     the row. A person's Keeper opens an autonomous turn for a patchbay row
-     only when this holds. Not part of the row's identity. *)
+  pe_receiver_admitted : bool;
+  (* The patch whose cable delivered the row had authority at this Keeper:
+     an operator patch, or a person's patch at that person's own Keeper. A
+     person's Keeper opens an autonomous turn for a patchbay row only when
+     this holds. The wire key stays [operator_authority]. Not part of the
+     row's identity. *)
   pe_cue : patchbay_cue option;
   (* The add-on output a [steer] cable delivered. A turn that runs when the
      row arrives is shown it at its next tool boundary. [None] for a row any

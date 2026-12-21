@@ -380,7 +380,7 @@ let test_every_kind_of_queue_entry () =
            ; pe_sentence = "a sentence"
            ; pe_operator_summary = None
            ; pe_outcome = None
-           ; pe_operator_authority = false
+           ; pe_receiver_admitted = false
            ; pe_cue = None
            })
       , {|{"kind":"patchbay_event","event":"event-1"}|} )

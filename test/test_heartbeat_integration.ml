@@ -1517,7 +1517,7 @@ let test_fresh_lane_serves_immediate_patchbay_before_warmup () =
     ; pe_sentence = "The add-on live committed output desk."
     ; pe_operator_summary = None
     ; pe_outcome = None
-    ; pe_operator_authority = false
+    ; pe_receiver_admitted = false
     ; pe_cue = None
     }
   in

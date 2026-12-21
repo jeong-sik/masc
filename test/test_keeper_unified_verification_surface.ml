@@ -1031,7 +1031,7 @@ let test_patchbay_event_has_own_prompt_layer () =
     ; pe_sentence = sentence
     ; pe_operator_summary = None
     ; pe_outcome = Some outcome
-    ; pe_operator_authority = false
+    ; pe_receiver_admitted = false
     ; pe_cue = None
     }
   in

@@ -378,7 +378,7 @@ and patchbay_event = {
   pe_sentence : string;
   pe_operator_summary : string option;
   pe_outcome : string option;
-  pe_operator_authority : bool;
+  pe_receiver_admitted : bool;
   pe_cue : patchbay_cue option;
 }
 (** One routed patchbay event as its target Keeper holds it. [pe_event_id] is
@@ -395,11 +395,13 @@ and patchbay_event = {
     it has one. It is [None] for any other event. A model or a check wrote it
     and it can run long, so it is kept apart from the sentence: a list of
     waiting rows shows the sentence alone. It is not part of the identity.
-    [pe_operator_authority] is true when a cable of a patch that declares
-    [operator_authority = true] delivered the row. Only an operator can save
-    such a patch, and a person's Keeper opens an autonomous turn for a
-    patchbay row only when the row carries it. It is not part of the
-    identity.
+    [pe_receiver_admitted] is true when the patch whose cable delivered the
+    row had authority at this Keeper: an operator patch, or a person's patch
+    at that person's own Keeper. The patchbay's admission law decides it
+    ([Patchbay_loop_laws.Recipients.admission]). A person's Keeper opens an
+    autonomous turn for a patchbay row only when the row carries it. The
+    wire key stays [operator_authority]: a renamed key would quarantine every
+    queue that holds such a row. It is not part of the identity.
     [pe_cue] is the add-on output a [steer] cable delivered, and [None] for a
     row any other cable delivered. A turn that runs when the row arrives is
     shown the row at its next tool boundary

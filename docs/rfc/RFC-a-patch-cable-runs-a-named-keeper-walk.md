@@ -50,7 +50,7 @@ Slack 손님 RFC 의 남은 항목(§5 의 5~9)을 설계하다 보니 손님 �
 ### 2.1 케이블이 Keeper 를 깨우는 길
 
 - 엔진은 `Wake_keeper { keeper_name; wake; envelope; patch_id; cable_id; … }` 를 낸다(`patchbay_engine.ml:37-47`).
-- 큐에 들어가는 줄은 `Patchbay_event { pe_event_id; pe_sentence; pe_outcome; pe_operator_authority; pe_cue }` 다(`keeper_event_queue.mli:356-389`). 줄은 케이블 id 를 적지 않는다.
+- 큐에 들어가는 줄은 `Patchbay_event { pe_event_id; pe_sentence; pe_outcome; pe_receiver_admitted; pe_cue }` 다(`keeper_event_queue.mli:356-389`). 줄은 케이블 id 를 적지 않는다.
 - 여러 케이블이 같은 사건을 보내면 `(keeper, event_id)` 로 한 줄이 된다(`patchbay_engine.ml:229-277`).
 - 한 턴은 여러 출처의 줄을 함께 받는다. 한도는 `runtime.toml` 의 `admission_max_events` 다(`keeper_heartbeat_stimulus_intake.ml:923-938, 1041, 1352`). 출처끼리 섞을지 정하는 자리는 있다(`:894-938`).
 

@@ -273,11 +273,11 @@ val run_turn
   -> ?event_bus:Agent_core.Event_bus.t
   -> ?trace_link:string * string
   -> ?continuation_channel:Keeper_continuation_channel.t
-  -> ?chat_writer:Keeper_turn_principal.chat_writer
-       (** The chat writer the server judged when it prepared this turn's
-           input. Without one the turn reads it from [continuation_channel]
-           the first time it needs it. Either way the turn owner and the
-           principal read the same judgment. *)
+  -> chat_writer:Keeper_turn_principal.chat_writer Lazy.t
+       (** Who wrote the turn's chat message, judged once: the value the
+           server read when it prepared a direct turn's input, or a read of
+           [continuation_channel] the turn forces at most once. The turn
+           owner and the principal read this one judgment. *)
   -> ?hitl_resolutions:Keeper_hitl_resolution_batch.t
   -> ?on_gate_inputs_prepared:
        (turn_ref:Ids.Turn_ref.t -> Keeper_gate_replay.model_message -> unit)

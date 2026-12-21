@@ -3128,7 +3128,11 @@ let input_marker_of_operation ~base_path operation_id =
   |> Result.map (fun key -> Keeper_input_marker.of_operation key operation_id)
   |> Result.map_error Keeper_input_marker.error_to_string
 
-let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker ~chat_writer_of members =
+(* [chat_writer] is the head's judgment. A batch holds only members whose
+   sources match but for the message id ([Keeper_chat_operation_batch]),
+   so every member has the head's writer and route, and the head's one
+   read builds every member's speaker. *)
+let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker ~chat_writer members =
   let open Result.Syntax in
   match members with
   | [] | [_] -> Ok None
@@ -3136,7 +3140,6 @@ let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker ~chat_writer_of
       let* included = result in
       let* input = match operation.input with Some input -> Ok input
         | None -> Error "active batch member has no original input" in
-      let* chat_writer = chat_writer_of operation in
       let* decoded = operation_payload_of_json
         ~base_path:base_dir
         ~media_store:(Tool_blob_media_store.of_base_path ~base_path:base_dir)
@@ -3350,17 +3353,12 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
       (match input_marker_of_operation ~base_path operation.operation_id with
        | Error detail -> failed Keeper_chat_operation.Store_unavailable detail
        | Ok input_marker ->
-      (* Who wrote each message is read once for this turn: the head's
-         judgment opens the turn, and a batch member's builds its speaker. *)
+      (* Who wrote the message is read once for this turn, from the head:
+         it opens the turn and builds every member's speaker. *)
       (match operation_chat_writer ~keeper_name operation with
        | Error detail -> failed Keeper_chat_operation.Invalid_input detail
        | Ok chat_writer ->
-      let chat_writer_of (member : Keeper_chat_operation.t) =
-        if Keeper_chat_operation.Operation_id.equal member.operation_id operation.operation_id
-        then Ok chat_writer
-        else operation_chat_writer ~keeper_name member
-      in
-      (match persist_batch_user_rows ~base_dir:(Mcp_server.workspace_config state).base_path ~keeper_name ~input_marker ~chat_writer_of batch_members with
+      (match persist_batch_user_rows ~base_dir:(Mcp_server.workspace_config state).base_path ~keeper_name ~input_marker ~chat_writer batch_members with
        | Error detail -> failed Keeper_chat_operation.Delivery_failed detail
        | Ok batch_inputs ->
       let member_ids = List.map (fun (member : Keeper_chat_operation.t) -> member.operation_id) batch_members in

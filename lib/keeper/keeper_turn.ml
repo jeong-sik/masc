@@ -1014,7 +1014,7 @@ let run_keeper_invocation_turn_admitted_inner
 		                                ~trajectory_acc
                                 ?event_bus
                                 ?continuation_channel
-                                ~chat_writer
+                                ~chat_writer:(Lazy.from_val chat_writer)
                                 ()))
 		            in
                 let run_result = settlement.Keeper_agent_run.result in

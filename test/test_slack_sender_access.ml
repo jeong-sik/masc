@@ -482,6 +482,41 @@ let an_operator_keeper_s_turn_reads_its_writer () =
       (turn_owner ~route:(dm_route "U0STRANGER") operator_keeper))
 ;;
 
+(* An Operator Keeper that cannot read the zone does not know whether the
+   writer is its guest, so it refuses the turn as uncertain. A turn with no
+   chat writer to judge runs as before. *)
+let an_operator_keeper_refuses_a_turn_it_cannot_place () =
+  with_installation (fun t ->
+    ignore (t : F.t);
+    let judged writer =
+      match
+        Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:operator_keeper
+          ~turn_kind:Turn_record.Direct ~wake_reason:(Some Keeper_registry.Chat_request)
+          ~person_caller:None ~chat_writer:(Lazy.from_val writer)
+      with
+      | Ok (Keeper_turn_driver.Fleet_keeper_turn _) -> "fleet"
+      | Ok (_ : Keeper_turn_driver.walk_owner) -> "another walk"
+      | Error error -> Agent_core.Error.to_string error
+    in
+    let uncertain =
+      Agent_core.Error.to_string
+        (Keeper_turn_driver.account_refused
+           (Runtime_account_access.Turn_refused
+              (Authz_keeper_turn.Denied Authz_decision.Authorization_uncertain)))
+    in
+    check string "a zone it cannot read" uncertain (judged Slack_turn_admission_laws.Zone_unreadable);
+    check string "no chat writer" "fleet" (judged Slack_turn_admission_laws.Not_slack);
+    check bool "an Autonomous turn reads no writer" true
+      (match
+         Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:operator_keeper
+           ~turn_kind:Turn_record.Autonomous ~wake_reason:(Some Keeper_registry.Proactive_tick)
+           ~person_caller:None
+           ~chat_writer:(lazy (fail "an Autonomous turn forced the chat writer"))
+       with
+       | Ok (Keeper_turn_driver.Fleet_keeper_turn _) -> true
+       | Ok (_ : Keeper_turn_driver.walk_owner) | Error (_ : Agent_core.Error.t) -> false))
+;;
+
 (* A person Keeper's turn with no masc person and a route that is not
    Slack's names nobody it could run as. *)
 let a_person_keeper_s_turn_from_another_connector_starts_no_turn () =
@@ -1051,6 +1086,7 @@ let () =
         ; test_case "unlinked while queued" `Quick an_unlink_while_the_message_waits_stops_the_turn
         ; test_case "a guest" `Quick a_guest_s_message_starts_no_turn
         ; test_case "an Operator Keeper" `Quick an_operator_keeper_s_turn_reads_its_writer
+        ; test_case "an unreadable zone" `Quick an_operator_keeper_refuses_a_turn_it_cannot_place
         ; test_case "another connector" `Quick
             a_person_keeper_s_turn_from_another_connector_starts_no_turn
         ] )

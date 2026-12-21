@@ -648,7 +648,7 @@ let run_turn
       ?event_bus
       ?trace_link
       ?continuation_channel
-      ?chat_writer
+      ~(chat_writer : Keeper_turn_principal.chat_writer Lazy.t)
       ?hitl_resolutions
       ?on_gate_inputs_prepared
       ?on_gate_deferred
@@ -659,15 +659,6 @@ let run_turn
   Keeper_turn_finish.with_run ~config ~keeper_name:meta.name
     ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id) ~keeper_turn_id
   @@ fun finish ->
-  (* One judgment of the chat writer per turn: the one the server read when
-     it prepared the turn's input, or, for a caller that prepared none, read
-     here the first time the turn owner or the principal asks. *)
-  let chat_writer =
-    match chat_writer with
-    | Some writer -> Lazy.from_val writer
-    | None ->
-      lazy (Keeper_turn_principal.chat_writer ~keeper_name:meta.name continuation_channel)
-  in
   let walk_owner_result =
     match
       resolve_turn_walk_owner

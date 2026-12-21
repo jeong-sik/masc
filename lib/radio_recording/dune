@@ -1,0 +1,7 @@
+(include_subdirs no)
+
+(library
+ (name radio_recording)
+ (public_name masc.radio_recording)
+ (libraries masc.radio_recording_laws uucp uunf)
+ (preprocess (pps ppx_enumerate)))

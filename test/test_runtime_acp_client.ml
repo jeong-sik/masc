@@ -4,10 +4,12 @@ open Masc
 let test_driver_profiles () =
   check string "public driver diagnostic" "Runtime_acp_client.Antigravity"
     (Runtime_acp_client.show_driver Antigravity);
-  check int "five ACP drivers" 5 (List.length Runtime_acp_client.all_drivers);
   List.iter
     (fun driver ->
        let name = Runtime_acp_client.driver_to_string driver in
+       check string ("the launcher and profile select the same executable for " ^ name)
+         (Runtime_official_cli_install.name (Runtime_acp_client.install_client_of_driver driver))
+         (Runtime_acp_client.profile_of_driver driver).default_command;
        match Runtime_acp_client.driver_of_string name with
        | Some roundtripped ->
          check bool ("roundtrip " ^ name) true

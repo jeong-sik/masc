@@ -19,6 +19,11 @@ type choice =
   | Antigravity_acp
 val choice_name : choice -> string
 (** The "choice" spelling [of_json] reads back. *)
+val protocol : choice -> string
+(** Runtime protocol rendered for this selection. *)
+val official_client : choice -> Runtime_official_cli_install.client option
+(** The client whose installation and default command implement this choice.
+    HTTP selections have no client. *)
 val http : choice -> bool
 (** HTTP endpoint connections; the others are product client commands. *)
 val choice_of_provider : Runtime_schema.provider -> choice option

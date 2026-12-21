@@ -190,6 +190,15 @@ let account_fields ~include_credential_references account_home =
      | Some home when include_credential_references -> ["account_home", `String home]
      | Some _ | None -> [])
 
+(* An explicitly unsupported driver stays unsupported even if its
+   command or the operator's account name resembles another client. *)
+let setup_choice choice =
+  "setup_choice",
+  match choice with
+  | Some c -> `String (Runtime_setup_spec.choice_name c)
+  | None -> `Null
+;;
+
 let integrations ~include_credential_references (config : Runtime_schema.config) =
   let catalog = Catalog_binding.all () in
   let configured =
@@ -197,7 +206,8 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
       (* [supported]: [Runtime_setup_spec.choice_of_provider] names a setup
          choice for the provider. A login is narrower: only a choice with an
          official client logs in. *)
-      let supported = Option.is_some (Runtime_setup_spec.choice_of_provider provider) in
+      let choice = Runtime_setup_spec.choice_of_provider provider in
+      let supported = Option.is_some choice in
       let fields =
         match provider.transport with
         | Runtime_schema.Http endpoint -> endpoint_fields endpoint
@@ -216,7 +226,7 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
         ~http_catalog_models_available
         ~enabled:provider.enabled
         ~credential_kind:(credential_kind_of provider.credentials)
-        (fields @ credential @ account_fields ~include_credential_references provider.account_home @ http_fields provider)) config.providers
+        (setup_choice choice :: fields @ credential @ account_fields ~include_credential_references provider.account_home @ http_fields provider)) config.providers
   in
   let declared id =
     List.exists (fun (provider : Runtime_schema.provider) -> String.equal provider.id id)
@@ -240,26 +250,33 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
   in
   (* Product integration identities declare transport only. Actual server model
      identity, capabilities and running context still come from discovery. *)
+  let client id label choice =
+    let fields =
+      match Runtime_setup_spec.official_client choice with
+      | None -> []
+      | Some client -> ["command", `String (Runtime_official_cli_install.name client)]
+    in
+    id, label, Runtime_setup_spec.protocol choice, setup_choice (Some choice) :: fields
+  in
+  let local id label = id, label, Runtime_setup_spec.protocol Openai_compatible, [] in
   let clients =
-    [ "codex", "Codex", "codex-app-server", Some "codex", true
-    ; "claude-code", "Claude Code", "claude-code", Some "claude", true
-    ; "vibe_acp", "Mistral Vibe", "acp", Some "vibe-acp", true
-    ; "kimi_acp", "Kimi Code ACP", "acp", Some "kimi", true
-    ; "antigravity_acp", "Antigravity ACP", "acp", Some "agy", true
-    ; "vertex_gemini", "Vertex AI Gemini", "vertex-gemini", None, true
-    ; "vllm", "vLLM", "openai-compatible-http", None, true
-    ; "rapid-mlx", "RapidMLX", "openai-compatible-http", None, true
-    ; "llama-cpp", "llama.cpp", "openai-compatible-http", None, true
-    ; "unsloth", "Unsloth served weights", "openai-compatible-http", None, true
+    [ client "codex" "Codex" Codex
+    ; client "claude-code" "Claude Code" Claude_code
+    ; client "vibe_acp" "Mistral Vibe" Mistral_vibe
+    ; client "kimi_acp" "Kimi Code ACP" Kimi_acp
+    ; client "antigravity_acp" "Antigravity ACP" Antigravity_acp
+    ; client "vertex_gemini" "Vertex AI Gemini" Vertex_gemini
+    ; local "vllm" "vLLM"
+    ; local "rapid-mlx" "RapidMLX"
+    ; local "llama-cpp" "llama.cpp"
+    ; local "unsloth" "Unsloth served weights"
     ]
-    |> List.filter_map (fun (id, display_name, protocol, command, supported) ->
+    |> List.filter_map (fun (id, display_name, protocol, detail) ->
       if declared id || List.exists (fun (entry : Catalog_binding.t) -> entry.id = id) catalog
       then None else
       Some (make_integration config ~id ~display_name ~protocol:(Some protocol)
-        ~origin:Masc_integration ~supported ~verification_supported:supported
-        ~api_key_writable:false
-        ~http_catalog_models_available:false
-        (match command with None -> [] | Some command -> [ "command", `String command ])))
+        ~origin:Masc_integration ~supported:true ~verification_supported:true
+        ~api_key_writable:false ~http_catalog_models_available:false detail))
   in
   configured @ prototypes @ clients
 ;;
@@ -357,6 +374,7 @@ let to_json ?(include_credential_references=false) (config : Runtime_schema.conf
                     ; "provider_id", `String provider.id
                     ; "display_name", `String provider.display_name
                     ; "protocol", `String provider.protocol
+                    ; setup_choice (Runtime_setup_spec.choice_of_provider provider)
                     ; "model", `String model.api_name
                     ; ( "max_context"
                       , match declared_context with

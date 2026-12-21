@@ -230,12 +230,13 @@ let observe ~mgr ~clock ~cwd ~cli_path ~account_request t = match t.login with
      | Ok Signed_in -> Ok Authenticated
      | Ok (Not_signed_in detail) | Error detail -> Error detail)
   | Acp_keyring { driver; host = _ } ->
-    let install_client, label = match driver with
-      | Runtime_acp_client.Mistral_vibe -> Runtime_official_cli_install.Mistral_vibe, "Mistral Vibe"
-      | Runtime_acp_client.Kimi_code -> Runtime_official_cli_install.Kimi_code, "Kimi Code"
-      | Runtime_acp_client.Antigravity -> Runtime_official_cli_install.Antigravity, "Antigravity"
-      | Runtime_acp_client.Muse_code -> Runtime_official_cli_install.Muse_code, "Muse Code"
-      | Runtime_acp_client.Grok_build -> Runtime_official_cli_install.Grok_build, "Grok Build"
+    let install_client = Runtime_acp_client.install_client_of_driver driver in
+    let label = match driver with
+      | Runtime_acp_client.Mistral_vibe -> "Mistral Vibe"
+      | Runtime_acp_client.Kimi_code -> "Kimi Code"
+      | Runtime_acp_client.Antigravity -> "Antigravity"
+      | Runtime_acp_client.Muse_code -> "Muse Code"
+      | Runtime_acp_client.Grok_build -> "Grok Build"
     in
     let* spawn_path =
       Runtime_official_cli_install.spawn_path install_client ~command:cli_path

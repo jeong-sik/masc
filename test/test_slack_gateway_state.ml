@@ -1948,6 +1948,33 @@ let test_large_single_question () =
       (Option.is_none (Slack_ask_choice.blocks ~ask_id:"a" ~body:"question" ~multiple:false ~labels)))
     [ "101" :: labels; [ "A"; "A" ]; [ String.make 76 'x' ]; [] ]
 
+let test_block_content_never_dispatches_an_action () =
+  let raw = {|{"channel":"C1","ts":"12.01","text":"요약","user":"U1","blocks":[
+    {"type":"data_table","caption":"합계","rows":[
+      [{"type":"raw_text","text":"도시"},{"type":"raw_text","text":"수량"}],
+      [{"type":"raw_text","text":"A|B"},{"type":"raw_number","text":"3,000","value":3000}]]},
+    {"type":"actions","elements":[{"type":"button","text":{"type":"plain_text","text":"선택"},
+     "action_id":"private-action","value":"internal-value"}]}]}|} in
+  let payload = Yojson.Safe.from_string raw in
+  let expected = "요약\n\n합계\n| 도시 | 수량 |\n| --- | --- |\n| A\\|B | 3,000 |" in
+  let decode event_type =
+    match S.decode_event ~bot_user_id:None ~team_id:None ~event_type ~payload with
+    | Ok (S.Message_create m) -> m.text
+    | Ok (S.App_mention m) -> m.text
+    | _ -> fail "the message lost its route"
+  in
+  check string "message body" expected (decode "message");
+  check string "mention body" expected (decode "app_mention");
+  let body = {|{"ok":true,"has_more":false,"messages":[|} ^ raw ^ "]}" in
+  (match Slack_rest_client.parse_channel_messages_response ~status:200 ~body with
+   | Ok { messages = [row]; _ } -> check string "history agrees" expected row.message.text
+   | Error error -> failf "history: %a" Slack_rest_client.pp_error error
+   | Ok _ -> fail "missing history row");
+  let button = Yojson.Safe.from_string
+    {|{"blocks":[{"type":"actions","elements":[{"type":"button","value":"v","text":{"type":"plain_text","text":"activate"}}]}]}|} in
+  check string "a button label is not a message" "" (Slack_block_text.message ~text:"" button)
+;;
+
 let () =
   run "Slack_gateway_state"
     [ "question controls",
@@ -2060,6 +2087,8 @@ let () =
             test_decode_file_without_an_id_is_dropped
         ; test_case "decode unknown file_access is carried" `Quick
             test_decode_unknown_file_access_is_carried
+        ; test_case "Slack figures reach history without action payloads" `Quick
+            test_block_content_never_dispatches_an_action
         ; test_case "message with no files decodes empty" `Quick
             test_message_with_no_files_decodes_empty
         ; test_case "file-only message is not blank" `Quick

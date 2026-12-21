@@ -21,6 +21,12 @@ val enrich_page : base_path:string -> Yojson.Safe.t -> Yojson.Safe.t
       add [attachments], the files sent as [{"name", "media_type", "bytes"}],
       each value [null] where the service gave none; a row without the field
       did not record its files.
+      [context] optionally identifies a thread or conversation using a stable
+      opaque id. [blocks] contains display-only text, labels, tables, charts,
+      code and links. [media] lists canonical attachment references verified
+      against the original message, the Keeper and the live store. All three
+      are reconstructed on read. No trace, action payload, inline bytes,
+      voice playback token or provider download URL is a media reference.
     - [{"status":"missing"}]: the record no longer holds the message, or a
       reply's answer is not written yet.
     - [{"status":"withheld"}]: the record names another Keeper, workspace,

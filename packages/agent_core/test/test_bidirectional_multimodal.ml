@@ -284,7 +284,7 @@ let test_models_toml_image_output_contracts () =
   in
   check_row "gemini-image" "gemini-3.1-flash-image" Cap.In_turn_gemini_modalities;
   check_row
-    "gemini-image"
+    "gemini-imagen"
     "imagen-4.0-generate-001"
     (Cap.Endpoint_images_api Cap.Gemini_imagen_predict);
   check_row

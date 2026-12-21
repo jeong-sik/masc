@@ -458,8 +458,8 @@ supports-image-output = false
   check bool "auto-derives sibling image endpoints from OpenAI & Gemini credentials" true
     (List.length targets >= 2);
   let labels = List.map Runtime_agent.image_generator_target_label targets in
-  check bool "sibling OpenAI image model derived" true
-    (List.exists (fun l -> String_util.contains_substring l "gpt-image-2") labels);
+  check bool "sibling OpenAI image model is the catalog default" true
+    (List.mem "openai.gpt-image-2.6-sunburst" labels);
 
   with_temp_dir "private-generator-selection-" (fun root ->
     let previous = Runtime.For_testing.snapshot () in
@@ -1405,6 +1405,96 @@ supports-image-input = true
   check bool "xyz.ai does NOT derive Z.AI sibling" false
     (List.exists (fun l -> String_util.contains_substring l "xyz_ai") labels)
 
+(* Image siblings are catalog data: the provider row on the runtime's HTTPS
+   origin names the model, and the final request URL keeps the API version
+   even when the runtime endpoint is a bare origin. *)
+let test_image_siblings_come_from_the_catalog () =
+  let credentials name =
+    Printf.sprintf "[providers.%s.credentials]\ntype = \"inline\"\nvalue = \"fixture-%s-key\"\n" name name
+  in
+  let provider name protocol endpoint =
+    Printf.sprintf "[providers.%s]\nprotocol = %S\nendpoint = %S\n%s\n" name protocol endpoint
+      (credentials name)
+  in
+  let toml =
+    String.concat ""
+      [ "[runtime]\ndefault = \"openai_bare.chat\"\n\n"
+      ; provider "openai_bare" "openai-compatible-http" "https://api.openai.com"
+      ; provider "openai_v1" "openai-compatible-http" "https://api.openai.com/v1"
+      ; provider "openai_other_port" "openai-compatible-http" "https://api.openai.com:8443/v1"
+      ; provider "zai_cn" "openai-compatible-http" "https://open.bigmodel.cn/api/paas/v4"
+      ; provider "gemini" "gemini-http" "https://generativelanguage.googleapis.com/v1beta"
+      ; {|[models.chat]
+api-name = "gpt-4o"
+max-context = 128000
+
+[models.flash]
+api-name = "gemini-2.5-flash"
+max-context = 1000000
+
+[openai_bare.chat]
+[openai_v1.chat]
+[openai_other_port.chat]
+[zai_cn.chat]
+[gemini.flash]
+|}
+      ]
+  in
+  let _, runtimes = parse_and_materialize_all toml in
+  let targets =
+    Runtime_agent.image_generator_candidates_of
+      ~runtimes
+      ~media:Runtime_schema.empty_media_overrides
+      ()
+  in
+  let labels = List.map Runtime_agent.image_generator_target_label targets in
+  let endpoint label =
+    List.find_map
+      (function
+        | Runtime_agent.Derived_sibling_images_endpoint
+            { label = found; source_runtime; request_path; dialect; _ }
+          when String.equal found label ->
+          let base_url =
+            match source_runtime.Runtime_instance.execution with
+            | Runtime_execution.Agent_core sealed ->
+              (Runtime_account_access.api_declaration sealed).base_url
+            | Runtime_execution.Codex_app_server _
+            | Runtime_execution.Claude_code _
+            | Runtime_execution.Acp _ -> ""
+          in
+          Some
+            ( Uri.path (Uri.of_string (base_url ^ request_path))
+            , Llm_provider.Capability_vocab.images_api_dialect_to_string dialect )
+        | Runtime_agent.Derived_sibling_images_endpoint _
+        | Runtime_agent.Derived_sibling_in_turn _
+        | Runtime_agent.Runtime_images_endpoint _
+        | Runtime_agent.Runtime_in_turn _ -> None)
+      targets
+  in
+  let url_path = option (pair string string) in
+  check url_path "a bare OpenAI origin keeps /v1 in the image URL"
+    (Some ("/v1/images/generations", "openai_images_v1"))
+    (endpoint "openai_bare.gpt-image-2.6-sunburst");
+  check url_path "an OpenAI /v1 base gets the same image URL"
+    (Some ("/v1/images/generations", "openai_images_v1"))
+    (endpoint "openai_v1.gpt-image-2.6-sunburst");
+  check bool "another port on the catalog host is not that origin" false
+    (List.exists (String.starts_with ~prefix:"openai_other_port.") labels);
+  check url_path "the mainland Z.AI endpoint derives glm-image"
+    (Some ("/api/paas/v4/images/generations", "zai_images_v4"))
+    (endpoint "zai_cn.glm-image");
+  check bool "a Gemini runtime keeps its in-turn image sibling" true
+    (List.exists
+       (function
+         | Runtime_agent.Derived_sibling_in_turn { label; _ } ->
+           String.equal label "gemini.gemini-3.1-flash-image"
+         | Runtime_agent.Derived_sibling_images_endpoint _
+         | Runtime_agent.Runtime_images_endpoint _
+         | Runtime_agent.Runtime_in_turn _ -> false)
+       targets);
+  check bool "a Gemini runtime keeps its Imagen sibling" true
+    (Option.is_some (endpoint "gemini.imagen-4.0-generate-001"))
+
 let test_multi_keeper_identical_ephemeral_capture_isolation () =
   with_temp_dir "multi-keeper-ephem-" @@ fun base_dir ->
   let png_shared = sample_png ^ "shared-frame-bytes" in
@@ -1778,6 +1868,8 @@ let () =
             test_catalog_false_not_overridden_by_acp_probe
         ; test_case "strict vision_reader pin and exact URI host sibling derivation" `Quick
             test_vision_reader_strict_pin_and_exact_uri_host_derivation
+        ; test_case "image siblings come from the catalog" `Quick
+            test_image_siblings_come_from_the_catalog
         ] )
     ; ( "vision_routing"
       , [ test_case "natural vision routing and PreToolUse tool gating" `Quick

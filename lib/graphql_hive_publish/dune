@@ -1,0 +1,14 @@
+(include_subdirs no)
+
+; Layer 1 of RFC the-registry-knows-who-reads-each-field (§3.2): the server
+; publishes its own SDL to the Hive registry once per start. The wire module
+; is pure; the publisher takes its transport, token read and clock as
+; arguments, so tests run it against a scripted Hive without a network.
+(library
+ (name graphql_hive_publish)
+ (public_name masc.graphql_hive_publish)
+ (wrapped false)
+ (flags
+  (:standard -w +4))
+ (libraries digestif unix yojson masc.http_client masc.fs_compat
+  masc.graphql_hive_settings))

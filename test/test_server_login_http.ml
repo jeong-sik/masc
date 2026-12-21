@@ -5861,6 +5861,12 @@ let startup_mcp_initialize_session_handoff_to_ready_engine () =
     Fs_compat.set_fs (Eio.Stdenv.fs t.env);
     Masc_test_deps.with_workspace t.base
     @@ fun () ->
+    Fun.protect ~finally:Masc.Board.reset_global_for_test
+    @@ fun () ->
+    Fun.protect ~finally:Masc.Board_dispatch.reset_for_test
+    @@ fun () ->
+    Masc.Board.reset_global_for_test ();
+    Masc.Board_dispatch.reset_for_test ();
     Eio.Switch.run (fun sw ->
       let clock = Eio.Stdenv.clock t.env in
       let mono_clock = Eio.Stdenv.mono_clock t.env in

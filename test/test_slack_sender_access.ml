@@ -569,16 +569,16 @@ let the_principal_decides_who_stands_where () =
    Exercise the extracted decision under the guest speaker premise used by
    Composition.Guest. This does not enable approval enforcement on a lane. *)
 let guest_rules_read_the_recorded_writers_standing () =
-  with_installation (fun t ->
-    grant t ~author:t.admin_user_id ~keeper:operator_keeper general_subject;
-    let facts =
-      W.read_facts (Runtime_account_access.Multi_account_zone t.zone)
-        ~keeper:operator_keeper ~place:in_general
-    in
-    let fact team user = W.account_fact facts ~team ~user in
-    let equal = Authz_types.User_id.equal in
-    let resumed = L.principal_of (L.Resumed (L.principal_of L.Unverified_channel_person)) in
-    let exercise user ~linked ~standing =
+  let exercise user ~linked ~standing =
+    with_installation (fun t ->
+      grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject user);
+      let facts =
+        W.read_facts (Runtime_account_access.Multi_account_zone t.zone)
+          ~keeper:operator_keeper ~place:in_general
+      in
+      let fact team user = W.account_fact facts ~team ~user in
+      let equal = Authz_types.User_id.equal in
+      let resumed = L.principal_of (L.Resumed (L.principal_of L.Unverified_channel_person)) in
       (match decide t ~keeper:operator_keeper user with
        | A.Guest guest -> check bool "guest link at admission" linked guest.linked
        | other -> failf "expected guest admission, got %s" (code other));
@@ -605,10 +605,10 @@ let guest_rules_read_the_recorded_writers_standing () =
           [{rule_keeper = operator_keeper; rule_writers = [writer]; rule_ask = [L.Hands_off]}]
       in
       asks "guest row" (not linked) (rules L.Guest);
-      asks "linked row" linked (rules L.Linked_person)
-    in
-    exercise "U0STRANGER" ~linked:false ~standing:L.Guest;
-    exercise "U0MEMBER1" ~linked:true ~standing:L.Linked_person)
+      asks "linked row" linked (rules L.Linked_person))
+  in
+  exercise "U0STRANGER" ~linked:false ~standing:L.Guest;
+  exercise "U0MEMBER1" ~linked:true ~standing:L.Linked_person
 ;;
 
 let names_person facts ~user person =

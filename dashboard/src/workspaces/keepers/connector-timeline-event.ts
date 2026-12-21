@@ -14,6 +14,7 @@ import { formatBytes } from '../knowledge/types'
 import { receiptStatus, rowKeeper, type TimelineCall, type TimelineFilters, type TimelineOutcome, type TimelineRow } from './connector-timeline-model'
 import { WebhookReceiptRow, type useDeliverySummaries } from './connector-webhook-receipt'
 import { scopeIcons, scopeName } from './connector-timeline-facets'
+import { MessageSource } from './connector-message-source'
 import { MessageBody } from './connector-message-body'
 import { Clamped } from './connector-clamp'
 
@@ -265,7 +266,8 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
       </div>
       ${receipt && receipt.service !== 'webhook' && html`
         <${MessageLine} message=${receipt.message} sender=${row.flow === 'out' ? keeperLabel : null}
-          compact=${compact} open=${open} toggle=${() => toggle(row.id)} />`}
+          compact=${compact} open=${open} toggle=${() => toggle(row.id)} />
+        <${MessageSource} receipt=${receipt} personal=${personal === true} />`}
       ${row.flow === 'decision' && decisions && (!compact || row.outcome === 'waiting' || open)
         && html`<${DecisionPanel} row=${row.request ?? row} controls=${decisions} />`}
       ${row.flow === 'patch' && !compact && html`

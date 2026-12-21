@@ -629,3 +629,20 @@ restart. Configuration panels provide credential/permission instructions.
 Gateways start with the server, and a Keeper's Slack app can be added,
 replaced or removed while it runs. Connection configuration and actual remote
 connectivity are separate observations.
+
+### Reading a long Slack or Discord message
+
+The timeline holds a masked preview and the reference to the original record.
+On **원문 전체 보기** the dashboard reads `GET /api/v1/external-activity?message_for=<activity-id>`
+or the personal `/api/v1/external-activity/mine` with the same query. Use the
+activity ID, never a provider message ID. This selector takes no pagination
+or other filter. The current session must be able to read that Keeper's private
+record. The server checks the original scope and principal again.
+
+The response is a single `masc.external_activity.v1` page with `next: null`.
+A shown message contains its complete masked text, including line breaks,
+with `truncated: false` and no duplicated media, file list or blocks. Deletion
+leaves `missing`. Inconsistent origin coordinates yield `withheld`. An absent
+or unreadable source can leave the row without a message. A nonexistent,
+unreadable or non-chat activity ID yields the same invalid cursor response.
+Closing and reopening the panel triggers a fresh read.

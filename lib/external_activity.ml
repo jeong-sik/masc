@@ -541,7 +541,8 @@ let gate_identities ~base_path requests =
     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
     | exception _ -> Log.Keeper.warn "Gate service labels unavailable"; []
 
-type view = Receipts of webhook_visibility | Linked of string | Decisions | Latest
+type link = History of string | Single_chat of string
+type view = Receipts of webhook_visibility | Linked of link | Decisions | Latest
 
 let table = function Receipts _ | Linked _ | Latest -> "activity" | Decisions -> "tool_decisions"
 let schema_name = function
@@ -663,7 +664,16 @@ let selection ~schema ~view db scopes =
   match view with
   | Decisions | Latest -> Ok (scopes, ("", []), unbounded)
   | Receipts mode -> Ok (scopes, (webhook_clause mode, []), unbounded)
-  | Linked id ->
+  | Linked (Single_chat id) ->
+      let* key, owner = locate db scopes ~table:(table view) ~columns:""
+          ~where:" AND service IN (?,?)"
+          ~params:[text (fst (origin (Slack { team_id = None })));
+                   text (fst (origin (Discord { guild_id = None })))] id
+          (fun _ key owner -> key, owner) in
+      (match owner with
+       | Installation -> Error Invalid_cursor
+       | Keeper _ -> Ok (Scopes.singleton key owner, (" AND id=?", [text id]), unbounded))
+  | Linked (History id) ->
       let tenant = match schema with V2 -> ",tenant_id" | V1 | V0 -> "" in
       locate db scopes ~table:(table view) ~columns:(",service,installation,label" ^ tenant)
         ~where:"" ~params:[] id (fun st key owner ->
@@ -833,7 +843,9 @@ let read_page ~view ~base_path ~readers ~before =
 
 let page_with_visibility ~webhooks = read_page ~view:(Receipts webhooks)
 let page = page_with_visibility ~webhooks:All
-let from_receipt ~id = read_page ~view:(Linked id)
+let from_receipt ~id = read_page ~view:(Linked (History id))
+let chat_receipt ~id ~base_path ~readers =
+  read_page ~view:(Linked (Single_chat id)) ~base_path ~readers ~before:None
 let settlements = read_page ~view:Decisions
 let latest ~base_path ~readers = read_page ~view:Latest ~base_path ~readers ~before:None
 

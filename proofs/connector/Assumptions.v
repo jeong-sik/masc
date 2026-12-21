@@ -35,3 +35,10 @@ Print Assumptions receipt_authority.
 Print Assumptions suggestions_authority.
 Print Assumptions nothing_visible_exact.
 Print Assumptions preserve_partial.
+Print Assumptions media_only_at_settlement.
+Print Assumptions part_order_irrelevant.
+Print Assumptions partial_cannot_be_erased.
+Print Assumptions no_receipt_without_silence.
+Print Assumptions uniform_receipt.
+Print Assumptions complete_exact.
+Print Assumptions refusal_exact.

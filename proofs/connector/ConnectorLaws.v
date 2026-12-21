@@ -308,3 +308,97 @@ Theorem preserve_partial : forall prior current,
   failure_after prior = Possibly_visible ->
   failure_after (combine_effect prior current) = Possibly_visible.
 Proof. destruct prior, current; simpl; intuition discriminate. Qed.
+
+(** A restarted attempt or a status may leave text on a surface, but it
+    never grants permission to flush the media collected by that attempt. *)
+Inductive turn_outcome :=
+  | Visible_reply | Continuation_checkpoint | Input_restart
+  | Terminal_effect_settled | Awaiting_gate_approval | No_visible_reply.
+Inductive media_disposition := Include_media | Omit_media.
+
+Definition media_for (outcome : turn_outcome) : media_disposition :=
+  match outcome with
+  | Visible_reply | No_visible_reply => Include_media
+  | Continuation_checkpoint | Input_restart | Terminal_effect_settled
+  | Awaiting_gate_approval => Omit_media
+  end.
+
+Theorem media_only_at_settlement : forall outcome,
+  media_for outcome = Include_media <->
+  outcome = Visible_reply \/ outcome = No_visible_reply.
+Proof. destruct outcome; simpl; intuition discriminate. Qed.
+
+(** Accumulate only the parts required for a particular receipt. A failed
+    attachment is required when it holds part of the answer, or the whole
+    reply is media. An optional figure has its own transport diagnosis.
+    No_receipt describes a silent turn. It is never a failed send. *)
+Inductive reply_receipt :=
+  | No_receipt | Reply_complete | Reply_failed (failure : failed_reply).
+
+Definition record_part (prior : reply_receipt) (part : effect_evidence) : reply_receipt :=
+  match prior, part with
+  | No_receipt, Committed | Reply_complete, Committed => Reply_complete
+  | No_receipt, No_evidence | Reply_failed Nothing_visible, No_evidence =>
+    Reply_failed Nothing_visible
+  | _, _ => Reply_failed Possibly_visible
+  end.
+
+Definition receipt_of (parts : list effect_evidence) :=
+  fold_left record_part parts No_receipt.
+
+Theorem part_order_irrelevant : forall prior first second,
+  record_part (record_part prior first) second =
+  record_part (record_part prior second) first.
+Proof. intros [| |[]] [] []; reflexivity. Qed.
+
+Theorem partial_cannot_be_erased : forall parts,
+  fold_left record_part parts (Reply_failed Possibly_visible) =
+  Reply_failed Possibly_visible.
+Proof. induction parts as [|[] rest IH]; simpl; auto. Qed.
+
+Theorem no_receipt_without_silence : forall parts,
+  receipt_of parts = No_receipt <-> parts = [].
+Proof.
+  intros parts. unfold receipt_of.
+  induction parts as [|part rest IH] using rev_ind.
+  - split; reflexivity.
+  - rewrite fold_left_app. simpl. split.
+    + destruct (fold_left record_part rest No_receipt) as [| |[]], part; discriminate.
+    + intros empty. apply app_eq_nil in empty as [_ wrong]. discriminate.
+Qed.
+
+(** A complete delivery and a definite refusal require a uniform sequence
+    of results. Unlike either case, uncertainty survives mixed evidence. *)
+Theorem uniform_receipt : forall expected parts,
+  expected <> Uncertain ->
+  (receipt_of parts = No_receipt \/
+   receipt_of parts = record_part No_receipt expected) <->
+  Forall (fun part => part = expected) parts.
+Proof.
+  intros expected parts known.
+  induction parts as [|part rest IH] using rev_ind.
+  - split; [intros; constructor | intros; left; reflexivity].
+  - replace (receipt_of (rest ++ [part])) with (record_part (receipt_of rest) part)
+      by (unfold receipt_of; rewrite fold_left_app; reflexivity).
+    rewrite Forall_app, Forall_cons_iff, <- IH.
+    assert (base : Forall (fun part => part = expected) []) by constructor.
+    destruct expected, (receipt_of rest) as [| |[]], part; simpl; intuition discriminate.
+Qed.
+
+Theorem complete_exact : forall parts,
+  receipt_of parts = Reply_complete <->
+  parts <> [] /\ Forall (fun part => part = Committed) parts.
+Proof.
+  intros parts. rewrite <- (uniform_receipt Committed) by discriminate.
+  pose proof (no_receipt_without_silence parts).
+  destruct (receipt_of parts) as [| |[]]; simpl; intuition discriminate.
+Qed.
+
+Theorem refusal_exact : forall parts,
+  receipt_of parts = Reply_failed Nothing_visible <->
+  parts <> [] /\ Forall (fun part => part = No_evidence) parts.
+Proof.
+  intros parts. rewrite <- (uniform_receipt No_evidence) by discriminate.
+  pose proof (no_receipt_without_silence parts).
+  destruct (receipt_of parts) as [| |[]]; simpl; intuition discriminate.
+Qed.

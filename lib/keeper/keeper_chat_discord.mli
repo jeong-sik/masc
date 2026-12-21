@@ -38,7 +38,7 @@ val adapter_loop :
   ?reply_to_message_id:string ->
   events:Keeper_chat_events.t ->
   ?base_url:string ->
-  ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, error) result -> unit) ->
+  ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, Connector_laws.failed_reply) result -> unit) ->
   ?on_send_result:((unit, error) result -> unit) ->
   unit ->
   unit
@@ -88,9 +88,11 @@ val adapter_loop :
     draft POST failed without an id leaves a landed draft as it is: asking
     again past the window would create a message only to delete it.
 
-    [on_visible_reply] observes the transport result of an answer, status,
-    rich message or terminal error notice. Intermediate diagnostics, discarded
-    drafts and silent turns have no such result. [answer] is the turn whose
+    [on_visible_reply] records the visible result of an answer, status,
+    rich message or terminal error notice. [Nothing_visible] means every
+    required part was refused before it could be sent. An uncertain or partial
+    write yields [Possibly_visible]. Intermediate diagnostics, discarded drafts
+    and silent turns have no such result. [answer] is the turn whose
     answer text the channel received in full
     ({!Keeper_chat_reply_draft.answer_turn}), including any table body
     moved to a file. An optional embed failure leaves that receipt intact.
@@ -146,7 +148,7 @@ module For_testing : sig
     ?now:(unit -> float) ->
     ?sleep:(float -> unit) ->
     ?fresh_nonce:(unit -> Discord_rest_client.nonce) ->
-    ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, error) result -> unit) ->
+    ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, Connector_laws.failed_reply) result -> unit) ->
     ?on_send_result:((unit, error) result -> unit) ->
     unit ->
     unit

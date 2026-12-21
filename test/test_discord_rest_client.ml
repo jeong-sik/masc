@@ -1,8 +1,5 @@
-(* Discord_rest_client pure helper tests.
-
-   Verifies wire-format contract of build_request and the four
-   response classifications of parse_response. No HTTP round trip;
-   send_message itself is not called here. *)
+(* Discord REST wire format, preflight and response classification.
+   No HTTP pool is installed. Invalid requests must fail before transport. *)
 
 open Alcotest
 module R = Discord_rest_client
@@ -474,6 +471,52 @@ let test_only_proven_refusals_are_safe () =
   check bool "408" false (refused (api 408));
   check bool "502" false (refused (api 502));
   check bool "network" false (refused (R.Network "reset"))
+
+let expect_local_refusal label = function
+  | Error (R.Request_refused _ as error) ->
+    check bool label true (R.rejected_before_effect error)
+  | Error error -> failf "%s expected a local refusal, got %a" label R.pp_error error
+  | Ok _ -> failf "%s unexpectedly succeeded" label
+
+let test_invalid_writes_are_refused_locally () =
+  let token = "test" and channel_id = "123" and content = "hello" in
+  let overflow = "18446744073709551616" in
+  expect_local_refusal "channel"
+    (R.send_message ~token ~channel_id:overflow ~content ());
+  expect_local_refusal "reply"
+    (R.send_message ~token ~channel_id ~content ~reply_to_message_id:"0" ());
+  expect_local_refusal "mention"
+    (R.send_message ~token ~channel_id ~content ~allowed_user_mentions:["42"; "01"] ());
+  expect_local_refusal "edit"
+    (R.edit_message ~token ~channel_id ~message_id:overflow ~content ());
+  expect_local_refusal "delete"
+    (R.delete_message ~token ~channel_id ~message_id:"0" ());
+  expect_local_refusal "typing"
+    (R.trigger_typing ~token ~channel_id:"01" ());
+  expect_local_refusal "embed channel"
+    (R.send_embed_message ~token ~channel_id:overflow ~content ());
+  expect_local_refusal "embed reply"
+    (R.send_embed_message ~token ~channel_id ~content ~reply_to_message_id:"01" ());
+  let embed = R.image_embed ~url:"https://example.com/image.png" ~caption:None in
+  let title = String.make (R.embed_title_limit + 1) 'x' in
+  expect_local_refusal "oversized embed"
+    (R.send_embed_message ~token ~channel_id ~content ~embeds:[{ embed with title }] ())
+
+let test_invalid_questions_are_refused_locally () =
+  let authorize () = fail "invalid question reached the transport authorization check" in
+  let token = "test" and channel_id = "123" and body = "Proceed?" in
+  let question =
+    match Discord_question.make ~ask_id:"ask1" ~opener:"42" ~body
+            ~multiple:false ~free_text:false ~labels:["Yes"; "No"] with
+    | Some question -> question
+    | None -> fail "invalid question fixture"
+  in
+  expect_local_refusal "post question"
+    (R.post_question ~authorize ~token ~channel_id ~reply_to_message_id:"0" question);
+  Eio_main.run @@ fun env ->
+  expect_local_refusal "settle question"
+    (R.settle_question ~authorize ~clock:(Eio.Stdenv.clock env) ~token ~channel_id
+       ~message_id:"01" ~body ~notice:"Answered")
 
 let test_rate_limited_request_is_sent_once_more () =
   Eio_main.run @@ fun env ->
@@ -1231,6 +1274,10 @@ let () =
     ; ( "send outcomes"
       , [ test_case "429 carries retry_after" `Quick test_429_carries_discords_wait
         ; test_case "local withdrawal or a definite HTTP refusal" `Quick test_only_proven_refusals_are_safe
+        ; test_case "invalid write IDs and embeds are refused before transport" `Quick
+            test_invalid_writes_are_refused_locally
+        ; test_case "invalid question IDs are refused before authorization" `Quick
+            test_invalid_questions_are_refused_locally
         ; test_case "header and body rate-limit deadlines" `Quick test_retry_after_header
         ; test_case "a rate-limited request is sent once more" `Quick
             test_rate_limited_request_is_sent_once_more

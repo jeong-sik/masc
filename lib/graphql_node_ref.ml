@@ -119,3 +119,20 @@ type 'a loaded =
   | Hidden
   | Forbidden of string
   | Failed of string
+
+let answer_one = function
+  | Found value -> Ok (Some value)
+  | Hidden -> Ok None
+  | Forbidden reason -> Error (Gql_field_error.Forbidden reason)
+  | Failed detail -> Error (Gql_field_error.Failed detail)
+
+let answer_each load items =
+  let rec keep kept = function
+    | [] -> Ok (List.rev kept)
+    | item :: rest ->
+        (match load item with
+         | Found value -> keep (value :: kept) rest
+         | Hidden | Forbidden _ -> keep kept rest
+         | Failed detail -> Error (Gql_field_error.Failed detail))
+  in
+  keep [] items

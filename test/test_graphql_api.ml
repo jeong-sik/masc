@@ -6431,7 +6431,55 @@ let test_cross_entity_edges_and_per_request_memoization () =
     ; "verification_runs"
     ; "goal_verification_runs"
     ; "keeper_groups"
-    ]
+    ];
+  (* An edge whose store read raises fails the field with the detail the
+     root of the edge's type names, as node(id:) does. *)
+  let failure label = Failure (label ^ " store down") in
+  let raising_resp =
+    Graphql_api.For_testing.with_memo_load_observer
+      (fun label ->
+        match label with
+        | "verification_runs" | "keeper_groups" -> raise (failure label)
+        | _ -> ())
+      (fun () ->
+        exec_ok ~config
+          (Printf.sprintf
+             {|{
+                 goalNode: node(id: %S) {
+                   ... on Goal {
+                     tasks {
+                       lifecycle {
+                         ... on TaskAwaitingVerification {
+                           verificationRun { __typename }
+                         }
+                       }
+                     }
+                   }
+                 }
+                 mcpClients { clients { name keeperGroup { id } } }
+               }|}
+             gid))
+  in
+  Alcotest.(check (list string)) "each failed edge names its store's failure"
+    (List.sort_uniq String.compare
+       [ Printexc.to_string (failure "verification_runs")
+       ; Printexc.to_string (failure "keeper_groups")
+       ])
+    (raising_resp |> member "errors" |> to_list
+     |> List.map (fun e -> e |> member "message" |> to_string)
+     |> List.sort_uniq String.compare);
+  let raising_clients =
+    raising_resp |> member "data" |> member "mcpClients" |> member "clients"
+    |> to_list
+  in
+  Alcotest.(check (list string)) "the clients still list" [ "eg-client"; "eg-plain-client" ]
+    (List.sort String.compare
+       (List.filter_map
+          (fun c ->
+            match c |> member "name" |> to_string with
+            | ("eg-client" | "eg-plain-client") as name -> Some name
+            | _ -> None)
+          raising_clients))
 
 let test_entity_edge_resolution_budget_caps_cyclic_expansion () =
   let open Yojson.Safe.Util in

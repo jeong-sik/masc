@@ -890,6 +890,9 @@ let test_native_isolation_in_run_named () =
     Filename.concat (Common.masc_dir_from_base_path ~base_path)
       Runtime_account_home_layout.accounts_dir in
   Fs_compat.mkdir_p accounts;
+  (* Native tools are refused while a file a person left stays under accounts;
+     an empty folder alone would not refuse them. *)
+  Fs_compat.save_file (Filename.concat accounts "login") "";
   let marker = Filename.concat base_path "unexpected-codex" in
   let command = Filename.concat base_path "client.sh" in
   write_file command ("#!/bin/sh\n: > " ^ Filename.quote marker ^ "\nexit 97\n");

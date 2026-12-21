@@ -3,7 +3,6 @@ module Http = Http_server_eio
 type committed_receipt = {
   actor : string;
   payload_sha256 : string;
-  tool_name : string;
   result_json : Yojson.Safe.t;
 }
 
@@ -151,7 +150,7 @@ let apply_journal_line ~receipts (exch, corps) raw_line =
             Hashtbl.replace
               receipts
               request_id
-              { actor; payload_sha256; tool_name; result_json };
+              { actor; payload_sha256; result_json };
             Ok (exch', track_corp_from_args corps ~tool_name args)
         | Error detail -> Error detail)
   | _ -> Error "corrupt_journal_row: journal line must be a JSON object"
@@ -402,7 +401,6 @@ let add_routes router =
                                                  {
                                                    actor = agent_name;
                                                    payload_sha256;
-                                                   tool_name;
                                                    result_json;
                                                  };
                                                cache.replayed_lines <-

@@ -228,7 +228,14 @@ let test_apps_connections_open_answer () =
     | Error error -> not (A.retryable error)
   in
   check bool "a url opens" true (read 200 {|{"ok":true,"url":"wss://x"}|} = Ok "wss://x");
-  check bool "ok without a url closes" true (closes 200 {|{"ok":true}|});
+  let url = "wss://test.invalid/link/?ticket=a%2Fb%3D&app_id=A" in
+  check bool "a signed query is preserved" true
+    (read 200 (Yojson.Safe.to_string (`Assoc [ "ok", `Bool true; "url", `String url ])) = Ok url);
+  List.iter (fun invalid ->
+    check bool "invalid socket URL" true
+      (closes 200 (Yojson.Safe.to_string (`Assoc [ "ok", `Bool true; "url", `String invalid ]))))
+    [ ""; "wss:///no-host"; "https://test.invalid"; "wss://test.invalid/#bad"; "wss://user@test.invalid" ];
+  check bool "ok without a url closes"  true (closes 200 {|{"ok":true}|});
   check bool "invalid_auth closes" true (closes 200 {|{"ok":false,"error":"invalid_auth"}|});
   check bool "ratelimited retries" false (closes 200 {|{"ok":false,"error":"ratelimited"}|});
   check bool "ok=false without a name closes" true (closes 200 {|{"ok":false}|});

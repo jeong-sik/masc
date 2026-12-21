@@ -168,6 +168,19 @@ type error =
   | Owner_stopping
   | Owner_closed
 
+type operation_stop =
+  | Stopped_operations of { interrupted : bool; cancelled : int }
+  | Stop_unconfirmed of string
+
+type pending_stop =
+  | Decided of operation_stop
+  | After_child of (operation_stop, error) result Eio.Promise.t * unit Eio.Promise.t
+
+type 'a stop_effect =
+  | Performed of 'a
+  | Permission_lost
+  | Permission_uncertain of string
+
 type input_response_error =
   | Response_owner_error of error
   | Response_installation_error of Keeper_input_wait_response.installation_error
@@ -413,6 +426,9 @@ type _ command =
       Operation_id.t -> (Chat_operation.t, error) result command
   | Cancel_queued_operation :
       Operation_id.t -> (Chat_operation.t, error) result command
+  | Stop_matching_operations :
+      { matches : Yojson.Safe.t -> bool; authorize : unit -> (bool, string) result }
+      -> (pending_stop, error) result command
   | Batch_operations : Chat_operation.Operation_id.t -> (Chat_operation.t list, error) result command
   | Claim_next_operation : Keeper_interrupt_token.t option -> (Chat_operation.t option, error) result command
   | Succeed_running_operation :
@@ -809,6 +825,7 @@ let answer : type response. response command -> answer = function
   | Edit_queued_operation _ -> In_its_drain_step
   | Move_queued_operation_to_end _ -> In_its_drain_step
   | Cancel_queued_operation _ -> Possibly_when_the_child_finishes
+  | Stop_matching_operations _ -> In_its_drain_step
   | Batch_operations _ -> In_its_drain_step
   | Claim_next_operation _ -> In_its_drain_step
   | Succeed_running_operation _ -> In_its_drain_step
@@ -823,6 +840,14 @@ let answer : type response. response command -> answer = function
   | Await_idle_after_shutdown -> Possibly_when_the_child_finishes
   | Child_finished _ -> In_its_drain_step
   | Begin_stopping -> Possibly_when_the_child_finishes
+;;
+
+let await_response ~closed response =
+  Watched_work.run
+    (fun () -> Eio.Promise.await response)
+    ~watcher:(fun () ->
+       Eio.Promise.await closed;
+       Error Owner_closed)
 ;;
 
 let request t command =
@@ -841,11 +866,7 @@ let request t command =
            to it. [Fiber.first] kept whichever wake-up was queued first, and a
            closing owner queues its close ahead of the response it settled in
            the same pass. *)
-        Watched_work.run
-          (fun () -> Eio.Promise.await response)
-          ~watcher:(fun () ->
-             Eio.Promise.await t.closed_p;
-             Error Owner_closed))
+        await_response ~closed:t.closed_p response)
   in
   match answer command with
   | In_its_drain_step ->
@@ -1495,6 +1516,25 @@ let log_restart_settlement ~keeper_name ~observations ~interrupted_here =
        (List.length requeued) (List.length failed) unreadable)
 ;;
 
+(* A command can commit before it fails, so its releases are taken
+   whatever it returns. *)
+let finish_operation_command t result =
+  release_committed_checkpoints ~keeper_name:t.keeper_name ~session_root:t.session_root
+    t.operation_store;
+  match result with
+  | Error error -> Error (record_operation_error t error)
+  | Ok value ->
+    (match read_current_projection t t.operation_store ~now:(t.now ()) with
+     | Error error -> Error (record_operation_error t error)
+     | Ok projection ->
+       publish_operation_projection t projection;
+       Keeper_waiting_inventory_broadcast.changed
+         ~base_path:t.base_path
+         ~keeper_name:t.keeper_name
+         ~source:Keeper_waiting_inventory_broadcast.Chat_operation;
+       Ok (value, projection))
+;;
+
 (* A command re-examines the fence before it touches the store, so a
    submission is never refused with a stale detail (msx-retro-mania,
    2026-09-14 16:45 KST). An availability fault is retried here while no
@@ -1504,24 +1544,7 @@ let log_restart_settlement ~keeper_name ~observations ~interrupted_here =
 let run_operation_command t ~label f =
   match recover_operation_availability t with
   | Error error -> Error error
-  | Ok () ->
-    let result = run_operation_store ~label f in
-    (* A command can commit before it fails, so its releases are taken
-       whatever it returns. *)
-    release_committed_checkpoints ~keeper_name:t.keeper_name ~session_root:t.session_root
-      t.operation_store;
-    (match result with
-     | Error error -> Error (record_operation_error t error)
-     | Ok value ->
-       (match read_current_projection t t.operation_store ~now:(t.now ()) with
-        | Error error -> Error (record_operation_error t error)
-        | Ok projection ->
-          publish_operation_projection t projection;
-          Keeper_waiting_inventory_broadcast.changed
-            ~base_path:t.base_path
-            ~keeper_name:t.keeper_name
-            ~source:Keeper_waiting_inventory_broadcast.Chat_operation;
-          Ok (value, projection)))
+  | Ok () -> finish_operation_command t (run_operation_store ~label f)
 ;;
 
 (* A read must not be what discovers a closed handle. [recover_operation_availability]
@@ -1545,6 +1568,73 @@ let run_operation_read t ~label f =
   | Some _ | None ->
     run_operation_store ~label f
     |> Result.map_error (record_operation_error t)
+;;
+
+(* Only the Owner claims or defers work. Read both sides in one drain step
+   so a running execution cannot slip back behind a queue cursor. A frozen
+   batch shares one settlement, including after a retry. *)
+let stop_targets t ~matches =
+  let open Result.Syntax in
+  let* () = recover_operation_availability t in
+  run_operation_read t ~label:"select shared chat executions to stop" (fun () ->
+    let store = t.operation_store in
+    let accepts (operation : Chat_operation.t) = matches operation.source in
+    let shared_target operation_id =
+      let* members = Chat_operation_store.batch_operations store ~operation_id in
+      match members with
+      | [] -> Error (Chat_operation_store.Integrity_error "empty chat execution")
+      | _ :: _ -> Ok (List.for_all accepts members)
+    in
+    let rec collect found = function
+      | [] -> Ok found
+      | (operation : Chat_operation.t) :: rest ->
+        let* target =
+          match operation.batch_membership with
+          | None -> Ok (accepts operation)
+          | Some _ -> shared_target operation.operation_id
+        in
+        collect (if target then operation.operation_id :: found else found) rest
+    in
+    let rec queued after_sequence found =
+      let* page = Chat_operation_store.list_queued store ~after_sequence ~limit:100 in
+      let* found = collect found page in
+      match List.rev page with
+      | [] -> Ok (List.rev found)
+      | last :: _ -> queued (Some last.sequence) found
+    in
+    let* queued = queued None [] in
+    let* inventory = Chat_operation_store.inventory store in
+    match inventory.running_operation_id with
+    | None -> Ok (queued, None)
+    | Some id ->
+      let* target = shared_target id in
+      Ok (queued, if target then Some id else None))
+;;
+
+let stop_effect authorize action =
+  match authorize () with
+  | Ok true -> Result.map (fun result -> Performed result) (action ())
+  | Ok false -> Ok Permission_lost
+  | Error detail -> Ok (Permission_uncertain detail)
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn -> Ok (Permission_uncertain (Printexc.to_string exn))
+;;
+
+let send_interrupt interrupt =
+  try interrupt (); Ok () with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn -> Error (Printexc.to_string exn)
+;;
+
+let signal_interrupt interrupt =
+  match send_interrupt interrupt with
+  | Ok () -> Operation_interrupt_signalled
+  | Error detail -> Operation_interrupt_failed detail
+;;
+
+let invalidate_chat_control t =
+  Atomic.set t.chat_control_token (Random_id.uuid_v7 ());
+  Keeper_turn_broadcast.changed ~keeper_name:t.keeper_name
 ;;
 
 let persist_turn t ~operation_id ~source ~input =
@@ -2040,21 +2130,96 @@ let start_impl
         | Some {lane = (Autonomous | Maintenance); _} -> Permit.Busy in
       Permit.access Keeper_interrupt_token.equal slot caller
     in
-    let cancels_after_child
-      : (Operation_id.t * (Chat_operation.t, error) result Eio.Promise.u) list ref
-      = ref []
+    let cancels_after_child : (unit -> unit) list ref = ref [] in
+    let after_child finish = cancels_after_child := finish :: !cancels_after_child in
+    let commit_cancel operation_id () =
+      Chat_operation_store.cancel_queued t.operation_store ~now:(t.now ()) ~operation_id
     in
     let cancel_queued operation_id =
       let response =
-        run_operation_command t ~label:"cancel queued Keeper chat operation" (fun () ->
-          Chat_operation_store.cancel_queued
-            t.operation_store ~now:(t.now ()) ~operation_id)
+        run_operation_command t ~label:"cancel queued Keeper chat operation" (commit_cancel operation_id)
         |> Result.map fst
       in
       (match response with
        | Ok _ -> project_queued_cancellation t operation_id
        | Error _ -> ());
       response
+    in
+    let stop_queued ~authorize operation_id =
+      (* Check on the store worker, after recovery and worker handoff. A
+         refused check commits nothing and publishes no inventory change. *)
+      let open Result.Syntax in
+      let* () = recover_operation_availability t in
+      match run_operation_store ~label:"stop queued chat execution" (fun () ->
+        stop_effect authorize (commit_cancel operation_id)) with
+      | Ok (Permission_lost | Permission_uncertain _ as refusal) -> Ok refusal
+      | (Ok (Performed _) | Error _) as result ->
+        let* action, _ = finish_operation_command t result in
+        project_queued_cancellation t operation_id;
+        Ok action
+    in
+    let finish_stop ~authorize ~interrupted ~cancelled operation_id =
+      let open Result.Syntax in
+      let* operation = run_operation_read t ~label:"check chat execution after stop" (fun () ->
+        Chat_operation_store.get t.operation_store operation_id) in
+      let stopped cancelled = Stopped_operations { interrupted; cancelled } in
+      match operation with
+      | Some { Chat_operation.state = Queued; _ } ->
+        let* action = stop_queued ~authorize operation_id in
+        Ok (match action with
+          | Performed _ -> stopped (cancelled + 1)
+          | Permission_lost -> stopped cancelled
+          | Permission_uncertain detail -> Stop_unconfirmed detail)
+      | Some { state = Succeeded _ | Failed _ | Cancelled _; _ } -> Ok (stopped cancelled)
+      | Some { state = Running _; _ } | None ->
+        Ok (Stop_unconfirmed "chat execution did not settle after stop")
+    in
+    let await_publisher ~authorize ~interrupted ~cancelled operation_id =
+      let result, resolve = Eio.Promise.create () in
+      after_child (fun () ->
+        Eio.Promise.resolve resolve (finish_stop ~authorize ~interrupted ~cancelled operation_id));
+      After_child (result, t.closed_p)
+    in
+    let stop_matching_operations ~matches ~authorize ~exact_interrupt =
+      let open Result.Syntax in
+      let* queued, running = stop_targets t ~matches in
+      let stopped cancelled = Decided (Stopped_operations { interrupted = false; cancelled }) in
+      let uncertain detail = Decided (Stop_unconfirmed detail) in
+      let publishing id = Option.equal Operation_id.equal !publishing_chat_operation (Some id) in
+      let stop_running cancelled id =
+        let* current = exact_interrupt (Direct_operation id) in
+        match current with
+        | Interrupt_now interrupt when publishing id ->
+          (match stop_effect authorize (fun () -> send_interrupt interrupt) with
+           | Ok (Performed ()) ->
+             invalidate_chat_control t;
+             Ok (await_publisher ~authorize ~interrupted:true ~cancelled id)
+           | Ok Permission_lost -> Ok (stopped cancelled)
+           | Ok (Permission_uncertain detail) | Error detail -> Ok (uncertain detail))
+        | Interrupt_settling when publishing id ->
+          Ok (await_publisher ~authorize ~interrupted:false ~cancelled id)
+        | Interrupt_not_current | Interrupt_maintenance_running
+        | Interrupt_held_by_autonomous_turn | Interrupt_now _ | Interrupt_settling ->
+          Ok (uncertain "running chat execution has no matching publisher")
+      in
+      (* A publishing child can already have committed its deferral. It
+         still owns the slot and is the only possible deferred cancel. *)
+      let rec cancel cancelled deferred = function
+        | [] ->
+          (match running, deferred with
+           | Some id, None -> stop_running cancelled id
+           | None, Some id -> Ok (await_publisher ~authorize ~interrupted:false ~cancelled id)
+           | None, None -> Ok (stopped cancelled)
+           | Some _, Some _ -> Ok (uncertain "conflicting chat execution owners"))
+        | id :: rest when publishing id -> cancel cancelled (Some id) rest
+        | id :: rest ->
+          let* action = stop_queued ~authorize id in
+          match action with
+          | Performed _ -> cancel (cancelled + 1) deferred rest
+          | Permission_lost -> Ok (stopped cancelled)
+          | Permission_uncertain detail -> Ok (uncertain detail)
+      in
+      cancel 0 None queued
     in
     let waits_for_publishing_child operation_id =
       match !publishing_chat_operation with
@@ -2584,10 +2749,7 @@ let start_impl
             | Ok Interrupt_settling -> Operation_settling
             | Ok Interrupt_maintenance_running -> Operation_maintenance_running
             | Ok Interrupt_held_by_autonomous_turn -> Operation_slot_held_by_autonomous_turn
-            | Ok (Interrupt_now interrupt) ->
-              (try interrupt (); Operation_interrupt_signalled with
-               | Eio.Cancel.Cancelled _ as exn -> raise exn
-               | exn -> Operation_interrupt_failed (Printexc.to_string exn))) target
+            | Ok (Interrupt_now interrupt) -> signal_interrupt interrupt) target
         in
         match Eio.Stream.take t.mailbox with
         | Command (Exact_projection, resolve) ->
@@ -3307,18 +3469,14 @@ let start_impl
                  | Interrupt_not_current )
                  as interrupt
                , _ ) ->
-             Atomic.set t.chat_control_token (Random_id.uuid_v7 ());
-             Keeper_turn_broadcast.changed ~keeper_name:t.keeper_name;
+             invalidate_chat_control t;
              let result = match interrupt with
                | Interrupt_not_current -> Pending_admission_paused
                | Interrupt_settling -> Interrupt_result Operation_settling
                | Interrupt_maintenance_running -> Interrupt_result Operation_maintenance_running
                | Interrupt_held_by_autonomous_turn ->
                  Interrupt_result Operation_slot_held_by_autonomous_turn
-               | Interrupt_now interrupt -> Interrupt_result
-                   (try interrupt (); Operation_interrupt_signalled with
-                    | Eio.Cancel.Cancelled _ as exn -> raise exn
-                    | exn -> Operation_interrupt_failed (Printexc.to_string exn)) in
+               | Interrupt_now interrupt -> Interrupt_result (signal_interrupt interrupt) in
              Eio.Promise.resolve resolve (Ok (result, chat_control_token t));
              loop state)
         | Command (Run_next_operation { operation_id; observed; priority_predecessors }, resolve) ->
@@ -3431,9 +3589,15 @@ let start_impl
           loop state
         | Command (Cancel_queued_operation operation_id, resolve) ->
           (match reject_if_stopping state (fun () -> waits_for_publishing_child operation_id) with
-           | Ok true -> cancels_after_child := (operation_id, resolve) :: !cancels_after_child
+           | Ok true -> after_child (fun () -> Eio.Promise.resolve resolve (cancel_queued operation_id))
            | Ok false -> Eio.Promise.resolve resolve (cancel_queued operation_id)
            | Error error -> Eio.Promise.resolve resolve (Error error));
+          loop state
+        | Command (Stop_matching_operations { matches; authorize }, resolve) ->
+          let response = reject_if_shutdown shutdown_operation_id (fun () ->
+            reject_if_stopping state (fun () ->
+              stop_matching_operations ~matches ~authorize ~exact_interrupt)) in
+          Eio.Promise.resolve resolve response;
           loop state
         | Command (Batch_operations operation_id, resolve) ->
           let response = run_operation_read t ~label:"read shared chat execution" (fun () ->
@@ -3730,8 +3894,7 @@ let start_impl
           publishing_chat_operation := None;
           let pending_cancels = List.rev !cancels_after_child in
           cancels_after_child := [];
-          List.iter (fun (operation_id, resolve) ->
-            Eio.Promise.resolve resolve (cancel_queued operation_id)) pending_cancels;
+          List.iter (fun finish -> finish ()) pending_cancels;
           publish_turn_in_flight t None;
           Eio.Promise.resolve resolve result;
           let stopping_waiters = List.rev !(t.stopping_waiters) in
@@ -4010,6 +4173,15 @@ let move_queued_operation_to_end t operation_id =
 ;;
 
 let cancel_queued_operation t operation_id = request t (Cancel_queued_operation operation_id)
+let begin_operation_stop t ~matches ~authorize =
+  request t (Stop_matching_operations { matches; authorize })
+;;
+
+let await_operation_stop = function
+  | Decided result -> Ok result
+  | After_child (response, closed) -> await_response ~closed response
+;;
+
 let batch_operations t operation_id = request t (Batch_operations operation_id)
 let claim_next_operation t = request t (Claim_next_operation None)
 

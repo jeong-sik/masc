@@ -335,6 +335,16 @@ val pause_observed_turn : base_path:string -> keeper_name:string ->
   (Keeper_owner.pause_result * string, command_error) result
 val pause_running_operation : ?expected_control_token:string -> base_path:string -> keeper_name:string ->
   Keeper_chat_operation.Operation_id.t -> (Keeper_owner.pause_result * string, command_error) result
+
+val stop_matching_operations
+  :  base_path:string
+  -> keeper_name:string
+  -> matches:(Yojson.Safe.t -> bool)
+  -> authorize:(unit -> (bool, string) result)
+  -> (Keeper_owner.operation_stop, command_error) result
+(** See {!Keeper_owner.begin_operation_stop}. The lifecycle lock covers
+    admission and interrupt, and is released before waiting for teardown. *)
+
 val run_next_operation : ?priority_predecessors:Keeper_chat_operation.Operation_id.t list ->
   base_path:string -> keeper_name:string ->
   operation_id:Keeper_chat_operation.Operation_id.t ->

@@ -400,8 +400,8 @@ let same_install_record a b =
   | Install_secret_store.One_password _, Install_secret_store.Local _ -> false
 ;;
 
-let read_hive_registry_token ~base_path () =
-  match Install_secret_store.read ~base_path Install_secret_store.Hive_registry with
+let read_hive_token ~base_path record () =
+  match Install_secret_store.read ~base_path record with
   | Install_secret_store.Value { value; source } ->
     Graphql_hive_publisher.Token { value; stamp = source }
   | Install_secret_store.Not_configured { record; place } ->
@@ -471,7 +471,7 @@ let start_graphql_hive_publish ~sw ~clock ~base_path =
            ~sdl:(Graphql_api.sdl ())
            ~commit
            ~author:("masc " ^ Build_version.current)
-           ~read_token:(read_hive_registry_token ~base_path)
+           ~read_token:(read_hive_token ~base_path Install_secret_store.Hive_registry)
            ~same_stamp:same_install_record
            ~post
            ~now:(fun () -> Eio.Time.now clock)
@@ -489,6 +489,74 @@ let start_graphql_hive_publish ~sw ~clock ~base_path =
           | exn ->
             Log.Server.error "graphql_hive: schema publish fiber failed: %s" (Printexc.to_string exn));
          `Stop_daemon))
+;;
+
+(* Hive asks for a UUIDv4 X-Request-Id to find a failed report. *)
+let hive_request_id_bytes = 16
+
+let hive_request_id () =
+  Uuidm.to_string (Uuidm.v4 (Bytes.of_string (Crypto_rng.generate hive_request_id_bytes)))
+;;
+
+let log_hive_usage_mode mode =
+  let line = "graphql_hive: usage " ^ Graphql_hive_usage_reporter.mode_to_string mode in
+  match mode with
+  | Graphql_hive_usage_reporter.Sending -> Log.Server.info "%s" line
+  | Graphql_hive_usage_reporter.Rate_limited
+  | Graphql_hive_usage_reporter.Stopped_until_new_record _
+  | Graphql_hive_usage_reporter.Stopped_until_restart _ -> Log.Server.warn "%s" line
+;;
+
+(* RFC the-registry-knows-who-reads-each-field §3.4: with every layer 3 key,
+   requests hand usage records to a bounded buffer and one daemon fiber
+   sends a batch every interval. Without them no buffer exists. When the
+   switch is cancelled the fiber sends once more, unless stopped or after a
+   429, and logs how many records were not sent. *)
+let start_graphql_hive_usage ~sw ~clock ~base_path =
+  match Graphql_hive_usage_reporter.enabled (Graphql_hive_settings.current ()) with
+  | None -> ()
+  | Some { endpoint; usage } ->
+    let post ~headers ~body =
+      Masc_http_client.request
+        ~clock
+        ~timeout_sec:(float_of_int usage.send_timeout_seconds)
+        ~max_body_bytes:Graphql_hive_usage_reporter.max_answer_bytes
+        ~method_:`POST
+        ~url:endpoint
+        ~headers
+        ~body
+        ()
+    in
+    let reporter =
+      Graphql_hive_usage_reporter.create
+        ~capacity:usage.buffer_records
+        ~read_token:(read_hive_token ~base_path Install_secret_store.Hive_usage)
+        ~same_stamp:same_install_record
+        ~post
+        ~request_id:hive_request_id
+    in
+    Graphql_api.install_usage_sink (Graphql_hive_usage_reporter.add reporter);
+    let interval = float_of_int usage.interval_seconds in
+    let rec send_every_interval () =
+      Eio.Time.sleep clock interval;
+      let before = Graphql_hive_usage_reporter.mode reporter in
+      Graphql_hive_usage_reporter.tick reporter;
+      let after = Graphql_hive_usage_reporter.mode reporter in
+      (* The reporter assigns a new mode only when it changes. *)
+      if not (before == after) then log_hive_usage_mode after;
+      send_every_interval ()
+    in
+    Eio.Fiber.fork_daemon ~sw (fun () ->
+      (try send_every_interval () with
+       | Eio.Cancel.Cancelled _ as cancelled ->
+         let left =
+           Eio.Cancel.protect (fun () -> Graphql_hive_usage_reporter.shutdown reporter)
+         in
+         Log.Server.info "graphql_hive: usage: %d records not sent at shutdown" left;
+         raise cancelled
+       | exn ->
+         Log.Server.error "graphql_hive: usage fiber failed: %s" (Printexc.to_string exn));
+      `Stop_daemon)
 ;;
 
 let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
@@ -2447,6 +2515,10 @@ let run ~sw ~runtime_sw ~env ~address ~port ~judged ?input_base_path ?on_ready
           Atomic.set engine_state (Some state);
           Eio.Promise.resolve resolve_ready state;
           start_graphql_hive_publish
+            ~sw
+            ~clock:(Eio.Stdenv.clock env)
+            ~base_path:runtime_base_path;
+          start_graphql_hive_usage
             ~sw
             ~clock:(Eio.Stdenv.clock env)
             ~base_path:runtime_base_path);

@@ -1,3 +1,4 @@
+import { isDiscordSnowflake } from '../../lib/discord-wire'
 import { authSession, canAccessAdmin } from '../../core/auth'
 import { fetchDashboardShellPaths } from '../../api/dashboard-shell-paths'
 import type { ObserverFrame } from '../../core/observer'
@@ -26,10 +27,12 @@ export interface DiscordReplyAuthority {
   readonly workspace: DiscordReplyWorkspace
 }
 
+const refusalReasons = ['binding_changed', 'discord_unconfigured', 'local_request_refused', 'discord_rejected'] as const
+
 export type DiscordReplyReceipt =
   | { readonly state: 'sending' | 'outcome_unknown' }
   | { readonly state: 'delivered'; readonly messageId: string }
-  | { readonly state: 'refused'; readonly reason: 'binding_changed' | 'discord_unconfigured' | 'discord_rejected' }
+  | { readonly state: 'refused'; readonly reason: (typeof refusalReasons)[number] }
 
 export const DISCORD_REPLY_CONTENT_LIMIT = 2000
 // Discord carries at most ten files on one message.
@@ -80,10 +83,6 @@ function record(raw: unknown): raw is Record<string, unknown> {
   return typeof raw === 'object' && raw !== null && !Array.isArray(raw)
 }
 
-function snowflake(raw: unknown): raw is string {
-  return typeof raw === 'string' && /^[1-9][0-9]*$/.test(raw)
-}
-
 export async function readDiscordOperator(): Promise<DiscordReplyAuthority | null> {
   const session = authSession.peek()
   if (!canAccessAdmin(session) || !('accountId' in session)) return null
@@ -100,12 +99,12 @@ export async function readDiscordOperator(): Promise<DiscordReplyAuthority | nul
 }
 
 export function decodeDiscordReplyOrigin(surface: unknown, messageId: unknown): DiscordReplyOrigin | null {
-  if (!record(surface) || surface.kind !== 'discord' || !snowflake(surface.channel_id) || !snowflake(messageId)) return null
+  if (!record(surface) || surface.kind !== 'discord' || !isDiscordSnowflake(surface.channel_id) || !isDiscordSnowflake(messageId)) return null
   if (surface.server_name != null && typeof surface.server_name !== 'string') return null
   if (surface.channel_name != null && typeof surface.channel_name !== 'string') return null
   const { guild_id: guildId, channel_id: channelId, parent_channel_id: parent, thread_id: thread } = surface
-  if (guildId != null && !snowflake(guildId)) return null
-  if (parent == null ? thread != null : !snowflake(parent) || parent === channelId || thread !== channelId) return null
+  if (guildId != null && !isDiscordSnowflake(guildId)) return null
+  if (parent == null ? thread != null : !isDiscordSnowflake(parent) || parent === channelId || thread !== channelId) return null
   return { guildId: guildId ?? null, channelId, messageId }
 }
 
@@ -124,13 +123,13 @@ function decodeReceipt(raw: unknown, target: DiscordReplyTarget, operationId: st
     case 'outcome_unknown':
       return { state: raw.state }
     case 'delivered':
-      if (snowflake(raw.message_id)) return { state: raw.state, messageId: raw.message_id }
+      if (isDiscordSnowflake(raw.message_id)) return { state: raw.state, messageId: raw.message_id }
       break
-    case 'refused':
-      if (raw.reason === 'binding_changed' || raw.reason === 'discord_unconfigured' || raw.reason === 'discord_rejected') {
-        return { state: raw.state, reason: raw.reason }
-      }
+    case 'refused': {
+      const reason = refusalReasons.find(candidate => candidate === raw.reason)
+      if (reason !== undefined) return { state: raw.state, reason }
       break
+    }
   }
   throw new Error('Discord 전송 결과 형식을 읽을 수 없습니다.')
 }

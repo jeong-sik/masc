@@ -659,7 +659,12 @@ describe('DiscordConnectorSection', () => {
     expect(onMutated).not.toHaveBeenCalled()
   })
   it('builds & copies Agent 7-permission invite URL, blocks search Enter submit, reloads ready directory, and clears stale custom keeper', async () => {
-    expect(buildDiscordInviteUrl('12345')).toBeNull()
+    for (const id of ['', '0', '0123456789012345678', '12345x', '18446744073709551616', '9'.repeat(22)]) {
+      expect(buildDiscordInviteUrl(id)).toBeNull()
+    }
+    for (const id of ['12345', '18446744073709551615']) {
+      expect(buildDiscordInviteUrl(`  ${id}  `)).toContain(`client_id=${id}&`)
+    }
     expect(buildDiscordInviteUrl('123456789012345678')).toBe(
       `https://discord.com/oauth2/authorize?client_id=123456789012345678&scope=bot&permissions=${DISCORD_AGENT_PERMISSIONS_INT}`,
     )

@@ -175,11 +175,15 @@ as `{target_kind, target_id, keeper_name, trigger, unmentioned}` with `trigger`
 null when the row inherits the policy.
 
 The operator configures the Discord application and bot permissions in the developer portal.
+Copy [Discord IDs](https://docs.discord.com/developers/reference#snowflakes) as
+decimal strings. MASC accepts positive IDs in the unsigned 64-bit range with
+no leading zero. Keep the complete ID, including for mentions, replies and
+invitation links.
 
 1. Choose **New Application** in [Discord applications](https://discord.com/developers/applications).
 2. Store the Bot tab token in the dashboard credential file or set `DISCORD_BOT_TOKEN` for the server process.
 3. Enable **Message Content Intent** on the Bot tab to read message content and attachments in ordinary guild messages. Enable **Server Members Intent** for List Guild Members. MASC calls it to refresh member names, and for `keeper_surface_read` `mode=members` without a `query`; without the intent Discord refuses both.
-4. OAuth2 URL Generator → `bot` scope, permissions: Send Messages, Send Messages in Threads, Embed Links, Attach Files, Read Message History, Add Reactions → invite. Without Attach Files, a post that carries files is refused by Discord.
+4. OAuth2 URL Generator → `bot` scope with View Channels, Send Messages, Send Messages in Threads, Embed Links, Attach Files, Read Message History and Add Reactions → invite. Without Attach Files, a post that carries files is refused by Discord.
    When a Keeper's queue takes a message, MASC marks that message with 👀 and posts no receipt text. The mark needs Read Message History and Add Reactions. If Discord refuses it, the message gets no mark: the server logs the refusal and counts it as `receipt_reaction_error`. The Keeper's turn is queued either way. If a bot was invited without these two permissions, grant them to its role in the server or in the channel's permissions.
 5. When changing the process environment, restart the server to load the token. Confirm the bot identity in connector status.
 
@@ -261,7 +265,11 @@ original text and explicitly selected files take priority.
 The final text chunk carries the files. A reply reference belongs to the
 first chunk. The encoded request must fit 25 MiB. The [per-file allowance](https://docs.discord.com/developers/reference#uploading-files)
 can vary with the server. Discord can still refuse an individual file.
-MASC distinguishes a local refusal, a remote refusal, and a lost confirmation.
+For operator replies a request refused during preparation gets HTTP 400
+before admission. An admitted request refused locally has receipt reason
+`local_request_refused`. A rejection from Discord has reason
+`discord_rejected`. A missing or invalid returned ID leaves the outcome
+unknown.
 On a partial send, check which chunks were delivered before resubmitting.
 
 For an automatic reply, generated files and rendered figures can span

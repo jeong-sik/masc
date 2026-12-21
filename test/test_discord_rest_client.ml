@@ -170,12 +170,16 @@ let test_build_typing_request_authorization_uses_bot_scheme () =
      && String.sub ua 0 10 = "DiscordBot")
 
 let test_snowflake_decoder_rejects_non_decimal_ids () =
+  List.iter (fun id ->
+    check string "preserves exact unsigned ID" id (R.snowflake_to_string (sf id)))
+    [ "1"; "9223372036854775808"; "18446744073709551615" ];
   List.iter
     (fun value ->
       match R.snowflake_of_string value with
       | Ok _ -> failf "accepted invalid Discord snowflake %S" value
       | Error _ -> ())
-    [ ""; " 123"; "123 "; "123/456"; "abc" ]
+    [ ""; " 123"; "123 "; "123/456"; "abc"; "0"; "01"; "1_2"; "1\n"; "+3"; "-1"
+    ; "18446744073709551616"; "999999999999999999999" ]
 
 let test_error_rendering_does_not_disclose_response_body () =
   let secret = "gateway secret response" in
@@ -388,7 +392,8 @@ let test_parse_response_2xx_without_snowflake_is_other () =
         (R.rejected_before_effect error)
     | Ok _ -> fail "accepted a response without a valid message id"
     | Error e -> failf "expected Other, got %a" R.pp_error e)
-    [ {|{}|}; {|{"id":123}|}; {|{"id":""}|}; {|{"id":"123x"}|} ]
+    [ {|{}|}; {|{"id":123}|}; {|{"id":""}|}; {|{"id":"123x"}|};
+      {|{"id":"0"}|}; {|{"id":"0123"}|}; {|{"id":"18446744073709551616"}|} ]
 
 let test_parse_response_rejects_duplicate_id () =
   let body = {|{"id":"first","id":"second"}|} in

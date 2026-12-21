@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ObserverFrame } from '../../core/observer'
 import { DiscordReplyPanel } from './discord-reply-panel'
 import { decodeHistoryRow } from './keepers-api'
-import { discordReplyBody, discordVoiceSource, readDiscordOperator, type DiscordReplyTarget } from './discord-reply'
+import { discordReplyBody, discordVoiceSource, readDiscordOperator, requestDiscordReply, type DiscordReplyTarget } from './discord-reply'
 
 const frameListeners = new Set<(frame: ObserverFrame) => void>()
 const reconnectListeners = new Set<() => void>()
@@ -299,6 +299,29 @@ describe('Dashboard Discord reply', () => {
     await act(async () => { answerSend!() })
     await vi.waitFor(() => expect(container.querySelector('a[href$="/400"]')).not.toBeNull())
     expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['0', '01', '18446744073709551616', '0x2', '1.2'])('refuses an invalid Discord message ID %s', async message_id => {
+    const operationId = 'reply-test'
+    server(() => json(receipt(operationId, { state: 'delivered', message_id }), 200))
+    const result = await requestDiscordReply(workspace, target, operationId, { kind: 'status' }, new AbortController().signal)
+    expect(result.ok).toBe(false)
+  })
+
+  it('preserves every digit of the largest Discord message ID', async () => {
+    const operationId = 'reply-test'
+    const messageId = '18446744073709551615'
+    server(() => json(receipt(operationId, { state: 'delivered', message_id: messageId }), 200))
+    const result = await requestDiscordReply(workspace, target, operationId, { kind: 'status' }, new AbortController().signal)
+    expect(result).toEqual({ ok: true, value: { state: 'delivered', messageId } })
+  })
+
+  it.each(['local_request_refused', 'discord_rejected'])('keeps %s in the operator receipt', async reason => {
+    const operationId = 'reply-test'
+    const outcome = { state: 'refused', reason }
+    server(() => json(receipt(operationId, outcome), 200))
+    const result = await requestDiscordReply(workspace, target, operationId, { kind: 'status' }, new AbortController().signal)
+    expect(result).toEqual({ ok: true, value: outcome })
   })
 
   it('builds only the bodies the server takes', () => {

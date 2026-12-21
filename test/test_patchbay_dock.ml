@@ -286,6 +286,32 @@ let test_an_act_cable_asks_an_admin_to_promote_and_refuses_anyone_else () =
   Alcotest.check Alcotest.bool "and the patch is promoted with the cable" true
     (Patchbay_toml.has_operator_authority (stored doc) && List.length doc.cables = 1)
 
+(* An owned patch never becomes an operator's: the dock refuses an operator
+   part on one to an admin as to anyone, and a plain drop keeps the owner. *)
+let test_an_owned_patch_keeps_its_owner_and_offers_no_promotion () =
+  let owned = patch_of "owner = \"alice\"\n" in
+  let act_subject =
+    SD.Drag_cable_from_jack (out_jack "domain:tasks.out.task_submitted")
+  in
+  (match
+     dock ~is_admin:true owned act_subject
+       (SD.Snap_in_jack (in_jack "addon:desk/composer.in.act:compose"))
+   with
+   | Dock.Refused (SD.Refuse_operator_authority_required _) -> ()
+   | Dock.Refused reason ->
+       Alcotest.failf "refused for another reason: %s"
+         (SD.refusal_reason_to_string reason)
+   | Dock.Docked _ | Dock.Needs_answers _ ->
+       Alcotest.fail "an admin was offered to promote an owned patch");
+  let doc =
+    docked
+      (dock owned
+         (SD.Drag_cable_from_jack (out_jack "keeper:scout.out.turn_closed"))
+         (SD.Snap_in_jack (in_jack "keeper:reader.in.inbox")))
+  in
+  Alcotest.(check bool) "a plain drop keeps the owner" true
+    ((stored doc).authority = Patchbay_toml.Owned (Patchbay_toml.Owner.of_string "alice"))
+
 (* The parser asks a patch that declares a walk for operator authority. *)
 let walk_patch =
   patch_of
@@ -350,6 +376,9 @@ let () =
             "an act cable asks an admin to promote and refuses anyone else"
             `Quick
             test_an_act_cable_asks_an_admin_to_promote_and_refuses_anyone_else
+        ; Alcotest.test_case
+            "an owned patch keeps its owner and offers no promotion" `Quick
+            test_an_owned_patch_keeps_its_owner_and_offers_no_promotion
         ; Alcotest.test_case
             "a walk is put on the stages and takes its Keeper's guests" `Quick
             test_a_walk_is_put_on_the_stages_and_takes_its_keepers_guests

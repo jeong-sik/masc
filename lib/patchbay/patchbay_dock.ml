@@ -59,10 +59,15 @@ let cable_edge (cable : Patchbay_signal.cable) : BL.cable_edge =
 let walk_decl (walk : Patchbay_walks.walk) : SD.walk_decl =
   { walk_id = walk.id; host_keeper = walk.keeper }
 
+(* An owned patch never becomes an operator's, so on one the operator gets
+   no operator choices: the dock offers only what the save takes. *)
 let context ~is_admin ~catalog ~peers (doc : Patchbay_toml.patch_doc) :
     SD.patch_context =
   { patch_id = doc.id
-  ; is_admin
+  ; is_admin =
+      (match doc.authority with
+       | Patchbay_toml.Owned _ -> false
+       | Patchbay_toml.Operator_authority | Patchbay_toml.Shared -> is_admin)
   ; operator_authority = Patchbay_toml.has_operator_authority doc
   ; utilities = List.map utility_decl doc.utilities
   ; walks = List.map walk_decl doc.walks

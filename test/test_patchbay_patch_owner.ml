@@ -194,7 +194,10 @@ let test_the_file_names_its_owner () =
         (List.mem "owner = \"alice\"" (lines_of (file "mine")));
       let stored = must_parse ~id:"mine" (file "mine") in
       (match save (T.Person bob) ~existing:(Some stored) mine with
-       | Error (T.Save_rejected (_ : string)) -> ()
+       | Error (T.Save_rejected reason) ->
+           Alcotest.(check string) "bob is refused as another person"
+             (T.auth_error_to_string (T.Owned_by_another "mine"))
+             reason
        | Ok () -> Alcotest.fail "bob wrote over alice's patch"
        | Error (T.Save_unproduced_cables _ | T.Save_walk_refused _ | T.Save_storage_failed _) ->
            Alcotest.fail "bob's save failed for another reason");

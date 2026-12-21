@@ -154,8 +154,9 @@ val authorize_delete :
   (unit, auth_error) result
 (** The [Operator] deletes any patch, another person's too. A [Person]
     deletes their own patch and a [Shared] one; a [Service] a [Shared] one.
-    Neither deletes a patch with operator authority, Fusion seats or
-    {!needs_operator_authority}. *)
+    Neither deletes a [Shared] or operator patch with operator authority,
+    Fusion seats or {!needs_operator_authority}; an owned patch has none of
+    these, since the parser and {!authorize_write} refuse them on one. *)
 
 val patches_dir : config_root:string -> string
 val patch_file_path : config_root:string -> id:string -> string

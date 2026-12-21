@@ -11,6 +11,20 @@ let error_reason_to_string = function
   | Unknown -> "unknown"
 ;;
 
+module Duration = struct
+  type t = float
+  type error = Negative | Not_finite
+
+  let of_ms value : (t, error) result =
+    if not (Float.is_finite value) then Error Not_finite
+    else if value < 0. then Error Negative
+    else Ok value
+  ;;
+
+  let seconds (ms : t) = ms /. 1000.
+  let error_label = function Negative -> "negative" | Not_finite -> "not_finite"
+end
+
 type streaming_chunk_observer =
   provider:string -> model_id:string -> chunk_index:int -> inter_chunk_ms:float -> unit
 
@@ -208,6 +222,11 @@ let write_file_atomic path content =
 
 type aggregate_key = string * string
 
+type duration_totals =
+  { mutable sum_ms : float
+  ; mutable count : int
+  }
+
 type aggregate_state =
   { mutable request_total : int
   ; mutable error_total : int
@@ -217,10 +236,8 @@ type aggregate_state =
   ; mutable tool_call_total : int
   ; mutable latency_ms_sum : int
   ; mutable latency_ms_count : int
-  ; mutable ttfrc_ms_sum : float
-  ; mutable ttfrc_ms_count : int
-  ; mutable inter_chunk_ms_sum : float
-  ; mutable inter_chunk_ms_count : int
+  ; first_chunk : duration_totals
+  ; inter_chunk : duration_totals
   }
 
 let empty_state () : aggregate_state =
@@ -232,10 +249,8 @@ let empty_state () : aggregate_state =
   ; tool_call_total = 0
   ; latency_ms_sum = 0
   ; latency_ms_count = 0
-  ; ttfrc_ms_sum = 0.0
-  ; ttfrc_ms_count = 0
-  ; inter_chunk_ms_sum = 0.0
-  ; inter_chunk_ms_count = 0
+  ; first_chunk = { sum_ms = 0.; count = 0 }
+  ; inter_chunk = { sum_ms = 0.; count = 0 }
   }
 ;;
 
@@ -277,6 +292,18 @@ module Aggregating = struct
       f state)
   ;;
 
+  let increment n = Json_util.saturating_add_non_negative n 1
+
+  let record_interval agg ~provider ~model_id sample select =
+    match Duration.of_ms sample with
+    | Error _ -> ()
+    | Ok ms ->
+      with_state agg (key ~provider ~model_id) (fun state ->
+        let totals = select state in
+        totals.sum_ms <- Float.min Float.max_float (totals.sum_ms +. ms);
+        totals.count <- increment totals.count)
+  ;;
+
   let to_hooks (agg : t) : hooks =
     { on_cache_hit = (fun ~model_id -> deliver (fun () -> agg.hooks.on_cache_hit ~model_id))
     ; on_cache_miss = (fun ~model_id -> deliver (fun () -> agg.hooks.on_cache_miss ~model_id))
@@ -284,22 +311,22 @@ module Aggregating = struct
         (fun ~provider ~model_id ->
           deliver (fun () -> agg.hooks.on_request_start ~provider ~model_id);
           with_state agg (key ~provider ~model_id) (fun s ->
-            s.request_total <- s.request_total + 1))
+            s.request_total <- increment s.request_total))
     ; on_request_end =
         (fun ~provider ~model_id ~latency_ms ->
           deliver (fun () -> agg.hooks.on_request_end ~provider ~model_id ~latency_ms);
           match latency_ms with
-          | Some measured ->
+          | Some measured when measured >= 0 ->
             with_state agg (key ~provider ~model_id) (fun s ->
               s.latency_ms_sum
               <- Json_util.saturating_add_non_negative s.latency_ms_sum measured;
-              s.latency_ms_count <- s.latency_ms_count + 1)
-          | None -> ())
+              s.latency_ms_count <- increment s.latency_ms_count)
+          | Some _ | None -> ())
     ; on_error =
         (fun ~provider ~model_id ~message ~reason ->
           deliver (fun () -> agg.hooks.on_error ~provider ~model_id ~message ~reason);
           with_state agg (key ~provider ~model_id) (fun s ->
-            s.error_total <- s.error_total + 1))
+            s.error_total <- increment s.error_total))
     ; on_http_status =
         (fun ~provider ~model_id ~status ->
           deliver (fun () -> agg.hooks.on_http_status ~provider ~model_id ~status))
@@ -309,7 +336,7 @@ module Aggregating = struct
         (fun ~provider ~model_id ~attempt ->
           deliver (fun () -> agg.hooks.on_retry ~provider ~model_id ~attempt);
           with_state agg (key ~provider ~model_id) (fun s ->
-            s.retry_total <- s.retry_total + 1))
+            s.retry_total <- increment s.retry_total))
     ; on_token_usage =
         (fun ~provider ~model_id ~input_tokens ~output_tokens ->
           let input_tokens = Json_util.clamp_non_negative input_tokens in
@@ -332,15 +359,11 @@ module Aggregating = struct
     ; on_streaming_first_chunk =
         (fun ~provider ~model_id ~ttfrc_ms ->
           deliver (fun () -> agg.hooks.on_streaming_first_chunk ~provider ~model_id ~ttfrc_ms);
-          with_state agg (key ~provider ~model_id) (fun s ->
-            s.ttfrc_ms_sum <- s.ttfrc_ms_sum +. ttfrc_ms;
-            s.ttfrc_ms_count <- s.ttfrc_ms_count + 1))
+          record_interval agg ~provider ~model_id ttfrc_ms (fun s -> s.first_chunk))
     ; on_streaming_chunk =
         (fun ~provider ~model_id ~chunk_index ~inter_chunk_ms ->
           deliver (fun () -> agg.hooks.on_streaming_chunk ~provider ~model_id ~chunk_index ~inter_chunk_ms);
-          with_state agg (key ~provider ~model_id) (fun s ->
-            s.inter_chunk_ms_sum <- s.inter_chunk_ms_sum +. inter_chunk_ms;
-            s.inter_chunk_ms_count <- s.inter_chunk_ms_count + 1))
+          record_interval agg ~provider ~model_id inter_chunk_ms (fun s -> s.inter_chunk))
     }
   ;;
 
@@ -358,10 +381,10 @@ module Aggregating = struct
            ; tool_call_total = s.tool_call_total
            ; latency_ms_sum = s.latency_ms_sum
            ; latency_ms_count = s.latency_ms_count
-           ; ttfrc_ms_sum = s.ttfrc_ms_sum
-           ; ttfrc_ms_count = s.ttfrc_ms_count
-           ; inter_chunk_ms_sum = s.inter_chunk_ms_sum
-           ; inter_chunk_ms_count = s.inter_chunk_ms_count
+           ; ttfrc_ms_sum = s.first_chunk.sum_ms
+           ; ttfrc_ms_count = s.first_chunk.count
+           ; inter_chunk_ms_sum = s.inter_chunk.sum_ms
+           ; inter_chunk_ms_count = s.inter_chunk.count
            }
            :: acc)
         agg.states

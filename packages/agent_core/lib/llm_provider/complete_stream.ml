@@ -544,16 +544,9 @@ let complete_stream_http
             | None -> start_latency_counter ?clock ()
           in
           let ttfrc_ref = ref None in
-          (* Agent Core contract — TTFT (Time To First Token) capture.
-             [first_token_at_ref] fires on the first chunk that carries a
-             non-empty generated delta (text / reasoning / tool-call arg).
-             [first_event_at_ref] fires on the very first SSE
-             event of any kind — used to derive [prefill_ms] when the
-             provider exposes a separable prelude marker
-             (e.g. Anthropic [MessageStart] arrives before the first
-             [ContentBlockDelta]). *)
+          (* The first parsed dispatch and first generated delta are
+             distinct events. Either may lack a usable clock sample. *)
           let first_token_at_ref : float option ref = ref None in
-          let first_event_at_ref : float option ref = ref None in
           (* Wire-timings side channel. Ollama carries prompt_eval_count /
          eval_count and the four duration fields only on the [done:true]
          line; llama-server (OpenAI-compat SSE) carries a [timings] object
@@ -612,7 +605,6 @@ let complete_stream_http
          transport error, SSE wire error) can publish too.
          [summary_published] makes publish_summary idempotent across
          all four paths. *)
-      let first_chunk_seen = ref false in
       let chunk_counter = ref 0 in
       let last_chunk_t = ref None in
       let n_thinking = ref 0 in
@@ -740,15 +732,10 @@ let complete_stream_http
             | Some (p50, p95, pmax) -> Some p50, Some p95, Some pmax
             | None -> None, None, None
           in
-          (* Agent Core contract: compute TTFT from first-token capture
-             (was first-chunk = ttfrc). [prefill_ms] is the gap
-             between any first event and the first token; [None]
-             when they coincide (OpenAI-compat: no separable
-             prelude). *)
           let ttft_ms = !first_token_at_ref in
           let prefill_ms =
-            match !first_event_at_ref, !first_token_at_ref with
-            | Some fe, Some ft when ft > fe -> Some fe
+            match !ttfrc_ref, ttft_ms with
+            | Some first, Some token when token > first -> Some first
             | None, _ | Some _, None | Some _, Some _ -> None
           in
           emit_telemetry
@@ -866,7 +853,7 @@ let complete_stream_http
                 | Some caps -> caps.Capabilities.content_inline_reasoning
                 | None -> Capabilities.No_content_inline_reasoning
               in
-              (* Agent Core contract: first_chunk_seen / chunk_counter / last_chunk_t
+              (* Agent Core contract: chunk_counter / last_chunk_t
                  hoisted out of body_logic so publish_summary on
                  exception paths sees consistent state. *)
               let get_state () =
@@ -891,19 +878,10 @@ let complete_stream_http
                   s
               in
               let dispatch (events, tel_opt) =
-                (* Agent Core contract: capture first-event + first-token
-                   wall-clock offsets. [first_event_at_ref] fires on
-                   ANY first event (prelude or token);
-                   [first_token_at_ref] fires on generated token events,
-                   including hidden reasoning. The two refs together
-                   distinguish prefill from generation latency. *)
                 let elapsed_ms = latency_ms_float latency_counter in
                 if events <> []
                 then (
-                  (match elapsed_ms with
-                   | Some elapsed_ms when Option.is_none !first_event_at_ref ->
-                     first_event_at_ref := Some elapsed_ms
-                   | Some _ | None -> ());
+                  if !chunk_counter = 0 then ttfrc_ref := elapsed_ms;
                   (* Until the first output, a frame means "a delta may be
                      next". After it, a frame that projects nothing the
                      classifier names (a usage-only chunk, a message delta)
@@ -916,8 +894,11 @@ let complete_stream_http
                   | After_first_output _ -> ());
                 let project_event emitted_evt =
                   let first_token = Streaming.sse_event_is_first_token_signal emitted_evt in
-                  if first_token && Option.is_none !first_token_at_ref
-                  then first_token_at_ref := elapsed_ms;
+                  (* An unavailable first-token time must stay unavailable
+                     even if a later token has a valid timestamp. *)
+                  (match !position with
+                   | Before_first_output _ when first_token -> first_token_at_ref := elapsed_ms
+                   | Before_first_output _ | After_first_output _ -> ());
                   let produce = produce ~first_token in
                   emit_stream_event on_event emitted_evt;
                   let kind =
@@ -1002,38 +983,32 @@ let complete_stream_http
                      retries re-ran and re-killed the round). *)
                 if events <> []
                 then
-                  if not !first_chunk_seen
+                  if !chunk_counter = 0
                   then (
-                    first_chunk_seen := true;
-                    (* Reuse the per-dispatch monotonic elapsed sample. This
-                       keeps inter-chunk gaps measured dispatch-to-dispatch
-                       instead of mixing in per-event processing time. *)
-                    let ttfrc_ms = elapsed_ms in
-                    ttfrc_ref := ttfrc_ms;
+                    let ttfrc_ms = !ttfrc_ref in
                     emit_telemetry
                       (Telemetry_event.Streaming_first_chunk
                          { provider; model; ttfrc_ms; requested_at });
                     last_chunk_t := elapsed_ms;
                     chunk_counter := 1)
                   else (
-                    (* [elapsed_ms] is the dispatch-entry sample bound above.
-                       [last_chunk_t] is also a dispatch-entry sample, so
-                       [inter_chunk_ms] is a clean dispatch-to-dispatch gap. *)
-                    (match elapsed_ms, !last_chunk_t with
-                     | Some elapsed_ms, Some last_chunk_t ->
-                       let inter_chunk_ms = elapsed_ms -. last_chunk_t in
-                       (* Agent Core contract: per-chunk [Streaming_chunk_n] publish
-                          removed. Inter-chunk gaps are accumulated for the
-                          percentile reservoir in [Streaming_summary]. Metrics
-                          sinks still receive the raw sample so aggregate backends
-                          can preserve latency counters without re-expanding the
-                          public telemetry stream. *)
-                       Metrics.deliver (fun () ->
-                         metrics.on_streaming_chunk
-                           ~provider
-                           ~model_id:model
-                           ~chunk_index:!chunk_counter
-                           ~inter_chunk_ms);
+                    (* Preserve the raw pair for diagnostics. Only usable
+                       intervals enter the distribution. Missing endpoints
+                       never create a gap across nonadjacent dispatches. *)
+                    let gap =
+                      match elapsed_ms, !last_chunk_t with
+                      | Some now, Some last ->
+                        let inter_chunk_ms = now -. last in
+                        Metrics.deliver (fun () ->
+                          metrics.on_streaming_chunk
+                            ~provider ~model_id:model ~chunk_index:!chunk_counter
+                            ~inter_chunk_ms);
+                        (match Metrics.Duration.of_ms inter_chunk_ms with
+                         | Ok _ -> Some inter_chunk_ms
+                         | Error _ -> None)
+                      | Some _, None | None, _ -> None
+                    in
+                    Option.iter (fun inter_chunk_ms ->
                        let seen = !inter_chunk_total_seen in
                        inter_chunk_total_seen := seen + 1;
                        inter_chunk_max
@@ -1050,7 +1025,7 @@ let complete_stream_http
                            (seen * 2654435761) land (max_inter_chunk_samples - 1)
                          in
                          inter_chunk_samples.(slot) <- inter_chunk_ms)
-                     | Some _, None | None, Some _ | None, None -> ());
+                    ) gap;
                     last_chunk_t := elapsed_ms;
                     incr chunk_counter);
                 match tel_opt with

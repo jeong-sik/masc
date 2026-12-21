@@ -144,7 +144,11 @@ type latency_counter =
       -> latency_counter
 
 let ns_per_ms = 1_000_000.0
-let clamp_latency_ms ms = Float.max 0.0 ms
+let measured_ms value =
+  match Metrics.Duration.of_ms value with
+  | Ok _ -> Some value
+  | Error _ -> None
+;;
 
 let start_monotonic_latency counter =
   try Monotonic_latency (counter ()) with
@@ -181,14 +185,19 @@ let%test "reserved monotonic clock failure propagates" =
 let latency_ms_float = function
   | Unknown_latency -> None
   | Monotonic_latency counter ->
-    Some
-      (clamp_latency_ms (Mtime.Span.to_float_ns (Mtime_clock.count counter) /. ns_per_ms))
+    measured_ms (Mtime.Span.to_float_ns (Mtime_clock.count counter) /. ns_per_ms)
   | Eio_clock_latency { clock; started_s } ->
-    Some (clamp_latency_ms ((Eio.Time.now clock -. started_s) *. 1000.0))
+    measured_ms ((Eio.Time.now clock -. started_s) *. 1000.)
 ;;
 
-let round_latency_ms ms = int_of_float (Float.round ms)
-let latency_ms_int counter = Option.map round_latency_ms (latency_ms_float counter)
+let round_latency_ms ms =
+  let rounded = Float.round ms in
+  (* The negative limit is exactly representable as a float. Converting
+     [Int.max_int] to a float may round up to the excluded endpoint. *)
+  if rounded < -.float_of_int Int.min_int then Some (int_of_float rounded) else None
+;;
+
+let latency_ms_int counter = Option.bind (latency_ms_float counter) round_latency_ms
 
 let has_no_output ({ content; unreadable_tool_uses; _ } : Types.api_response) =
   match content, unreadable_tool_uses with
@@ -228,7 +237,9 @@ let%test "unknown latency counter stays unknown" =
 ;;
 
 let%test "integer latency rounds sub-millisecond samples" =
-  round_latency_ms 0.49 = 0 && round_latency_ms 0.5 = 1 && round_latency_ms 0.9 = 1
+  round_latency_ms 0.49 = Some 0
+  && round_latency_ms 0.5 = Some 1
+  && round_latency_ms 0.9 = Some 1
 ;;
 
 (** Patch {!Types.api_response} telemetry with transport latency and provider

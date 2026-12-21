@@ -202,7 +202,7 @@ let test_streaming_metrics_ignore_invalid_ms () =
   let inter_before =
     metric (Metrics.metric_llm_provider_streaming_inter_chunk ^ "_count") ~labels
   in
-  Bridge.emit_streaming_first_chunk ~provider ~model_id ~ttfrc_ms:0.0;
+  Bridge.emit_streaming_first_chunk ~provider ~model_id ~ttfrc_ms:(-0.5);
   Bridge.emit_streaming_chunk
     ~provider ~model_id ~chunk_index:1 ~inter_chunk_ms:(0.0 /. 0.0);
   check_metric_delta "invalid first chunk ignored"
@@ -217,31 +217,31 @@ let test_streaming_invalid_ms_increments_typed_counter () =
     Printf.sprintf "bridge-streaming-typed-%d" (Unix.getpid ())
   in
   let provider = "bridge-streaming-typed-provider" in
-  let first_non_positive =
-    [ ("provider", provider); ("model", model_id); ("reason", "non_positive") ]
+  let first_negative =
+    [ ("provider", provider); ("model", model_id); ("reason", "negative") ]
   in
   let inter_not_finite =
     [ ("provider", provider); ("model", model_id); ("reason", "not_finite") ]
   in
   let before_first =
     metric Metrics.metric_llm_provider_streaming_first_chunk_invalid
-      ~labels:first_non_positive
+      ~labels:first_negative
   in
   let before_inter =
     metric Metrics.metric_llm_provider_streaming_inter_chunk_invalid
       ~labels:inter_not_finite
   in
-  Bridge.emit_streaming_first_chunk ~provider ~model_id ~ttfrc_ms:0.0;
+  Bridge.emit_streaming_first_chunk ~provider ~model_id ~ttfrc_ms:(-0.5);
   Bridge.emit_streaming_chunk
     ~provider ~model_id ~chunk_index:1 ~inter_chunk_ms:(0.0 /. 0.0);
-  check_metric_delta "streaming first chunk non_positive +1"
+  check_metric_delta "streaming first chunk negative +1"
     Metrics.metric_llm_provider_streaming_first_chunk_invalid
-    ~labels:first_non_positive ~before:before_first ~delta:1.0;
+    ~labels:first_negative ~before:before_first ~delta:1.0;
   check_metric_delta "streaming inter chunk not_finite +1"
     Metrics.metric_llm_provider_streaming_inter_chunk_invalid
     ~labels:inter_not_finite ~before:before_inter ~delta:1.0
 
-let test_streaming_invalid_ms_distinguishes_not_finite_from_non_positive () =
+let test_streaming_invalid_ms_distinguishes_not_finite_from_negative () =
   let model_id =
     Printf.sprintf "bridge-streaming-distinct-%d" (Unix.getpid ())
   in
@@ -249,16 +249,16 @@ let test_streaming_invalid_ms_distinguishes_not_finite_from_non_positive () =
   let first_not_finite =
     [ ("provider", provider); ("model", model_id); ("reason", "not_finite") ]
   in
-  let first_non_positive =
-    [ ("provider", provider); ("model", model_id); ("reason", "non_positive") ]
+  let first_negative =
+    [ ("provider", provider); ("model", model_id); ("reason", "negative") ]
   in
   let before_nf =
     metric Metrics.metric_llm_provider_streaming_first_chunk_invalid
       ~labels:first_not_finite
   in
-  let before_np =
+  let before_negative =
     metric Metrics.metric_llm_provider_streaming_first_chunk_invalid
-      ~labels:first_non_positive
+      ~labels:first_negative
   in
   Bridge.emit_streaming_first_chunk
     ~provider ~model_id ~ttfrc_ms:Float.infinity;
@@ -267,9 +267,29 @@ let test_streaming_invalid_ms_distinguishes_not_finite_from_non_positive () =
   check_metric_delta "infinity routes to not_finite reason"
     Metrics.metric_llm_provider_streaming_first_chunk_invalid
     ~labels:first_not_finite ~before:before_nf ~delta:1.0;
-  check_metric_delta "negative routes to non_positive reason"
+  check_metric_delta "negative routes to negative reason"
     Metrics.metric_llm_provider_streaming_first_chunk_invalid
-    ~labels:first_non_positive ~before:before_np ~delta:1.0
+    ~labels:first_negative ~before:before_negative ~delta:1.0
+
+let test_aggregate_preserves_invalid_interval_signal () =
+  let module Aggregate = Llm_provider.Metrics.Aggregating in
+  let provider = "stream" and model_id = "clock-jump" in
+  let labels = [ "provider", provider; "model", model_id ] in
+  let invalid = Metrics.metric_llm_provider_streaming_inter_chunk_invalid in
+  let duration = Metrics.metric_llm_provider_streaming_inter_chunk in
+  let negative = labels @ [ "reason", "negative" ] in
+  let bad = metric invalid ~labels:negative in
+  let count = metric (duration ^ "_count") ~labels in
+  let before = metric duration ~labels in
+  let agg = Aggregate.create ~inner:(Bridge.make_sink ()) () in
+  let sink = Aggregate.to_hooks agg in
+  sink.on_streaming_chunk ~provider ~model_id ~chunk_index:1 ~inter_chunk_ms:(-1000.);
+  sink.on_streaming_chunk ~provider ~model_id ~chunk_index:2 ~inter_chunk_ms:500.;
+  check_metric_delta "one diagnostic" invalid ~labels:negative ~before:bad ~delta:1.;
+  check_metric_delta "measured count" (duration ^ "_count") ~labels ~before:count ~delta:1.;
+  check_metric_delta "measured seconds" duration ~labels ~before ~delta:0.5;
+  let row = List.hd (Aggregate.snapshot agg) in
+  Alcotest.(check int) "valid local count" 1 row.inter_chunk_ms_count
 
 let test_request_latency_missing_provider_counter () =
   let model_id =
@@ -660,51 +680,47 @@ let test_streaming_callbacks_emit_otel_events () =
     Alcotest.failf "expected two OTel streaming events, got %d"
       (List.length other)
 
-let test_request_latency_clamps_zero_ms () =
-  let model_id =
-    Printf.sprintf "bridge-latency-zero-%d" (Unix.getpid ())
-  in
+let test_measured_zero_is_not_missing () =
+  let model_id = Printf.sprintf "bridge-latency-zero-%d" (Unix.getpid ()) in
   let provider = "bridge-latency-provider" in
-  let labels = [ ("provider", provider); ("model", model_id) ] in
-  let before_sum =
-    metric Metrics.metric_llm_provider_request_latency ~labels
+  let labels = [ "provider", provider; "model", model_id ] in
+  let samples =
+    [ Metrics.metric_llm_provider_request_latency, Otel_genai.Metric_name.client_operation_duration
+    ; Metrics.metric_llm_provider_streaming_first_chunk, Otel_genai.Metric_name.client_operation_time_to_first_chunk
+    ; Metrics.metric_llm_provider_streaming_inter_chunk, Otel_genai.Metric_name.client_operation_time_per_output_chunk ]
+    |> List.concat_map (fun (local, genai) ->
+      [ local, labels; genai, genai_base_labels ~provider ~model_id ])
+    |> List.map (fun (name, labels) ->
+      name, labels, metric name ~labels, metric (name ^ "_count") ~labels)
   in
-  let before_count =
-    metric (Metrics.metric_llm_provider_request_latency ^ "_count") ~labels
-  in
-  let clamped_labels =
-    [ ("provider", provider); ("model", model_id); ("reason", "non_positive_latency_ms") ]
-  in
-  let before_clamped =
-    metric Metrics.metric_llm_provider_request_latency_clamped
-      ~labels:clamped_labels
-  in
-  Bridge.emit_request_latency ~provider ~model_id ~latency_ms:0 ();
-  check_metric_delta "latency sum floors to 1ms"
-    Metrics.metric_llm_provider_request_latency
-    ~labels ~before:before_sum ~delta:0.001;
-  check_metric_delta "latency count +1"
-    (Metrics.metric_llm_provider_request_latency ^ "_count")
-    ~labels ~before:before_count ~delta:1.0;
-  check_metric_delta "latency clamp +1"
-    Metrics.metric_llm_provider_request_latency_clamped
-    ~labels:clamped_labels ~before:before_clamped ~delta:1.0
+  let sink = Bridge.make_sink () in
+  sink.on_request_end ~provider ~model_id ~latency_ms:None;
+  sink.on_request_end ~provider ~model_id ~latency_ms:(Some (-1));
+  sink.on_request_end ~provider ~model_id ~latency_ms:(Some 0);
+  sink.on_streaming_first_chunk ~provider ~model_id ~ttfrc_ms:0.;
+  sink.on_streaming_chunk ~provider ~model_id ~chunk_index:1 ~inter_chunk_ms:0.;
+  List.iter (fun (name, labels, sum, count) ->
+    check_metric_delta (name ^ " keeps zero") name ~labels ~before:sum ~delta:0.;
+    check_metric_delta (name ^ " one measured value")
+      (name ^ "_count") ~labels ~before:count ~delta:1.) samples
 
-let test_request_latency_positive_ms_does_not_clamp () =
+let test_negative_request_latency_is_diagnosed () =
   let model_id =
     Printf.sprintf "bridge-latency-positive-%d" (Unix.getpid ())
   in
   let provider = "bridge-positive-provider" in
   let labels =
-    [ ("provider", provider); ("model", model_id); ("reason", "non_positive_latency_ms") ]
+    [ ("provider", provider); ("model", model_id); ("reason", "negative_latency_ms") ]
   in
   let before =
     metric Metrics.metric_llm_provider_request_latency_clamped ~labels
   in
+  Bridge.emit_request_latency ~provider ~model_id ~latency_ms:(-1) ();
+  Bridge.emit_request_latency ~provider ~model_id ~latency_ms:0 ();
   Bridge.emit_request_latency ~provider ~model_id ~latency_ms:42 ();
-  check_metric_delta "positive latency avoids clamp counter"
+  check_metric_delta "only the negative duration is rejected"
     Metrics.metric_llm_provider_request_latency_clamped
-    ~labels ~before ~delta:0.0
+    ~labels ~before ~delta:1.0
 
 let test_request_latency_without_provider_stays_unknown () =
   let model_id = Printf.sprintf "shared-latency-%d" (Unix.getpid ()) in
@@ -778,9 +794,11 @@ let () =
             "streaming invalid ms increments typed counter" `Quick
             test_streaming_invalid_ms_increments_typed_counter;
           Alcotest.test_case
-            "streaming invalid ms distinguishes not_finite from non_positive"
+            "streaming invalid ms distinguishes not_finite from negative"
             `Quick
-            test_streaming_invalid_ms_distinguishes_not_finite_from_non_positive;
+            test_streaming_invalid_ms_distinguishes_not_finite_from_negative;
+          Alcotest.test_case "raw interval diagnostics" `Quick
+            test_aggregate_preserves_invalid_interval_signal;
           Alcotest.test_case
             "request latency missing provider increments typed clamp reason" `Quick
             test_request_latency_missing_provider_counter;
@@ -804,10 +822,10 @@ let () =
             test_error_records_genai_exception_span_signal;
           Alcotest.test_case "streaming callbacks emit OTel events" `Quick
             test_streaming_callbacks_emit_otel_events;
-          Alcotest.test_case "request latency floors zero ms" `Quick
-            test_request_latency_clamps_zero_ms;
-          Alcotest.test_case "positive request latency does not clamp" `Quick
-            test_request_latency_positive_ms_does_not_clamp;
+          Alcotest.test_case "zero and unavailable durations" `Quick
+            test_measured_zero_is_not_missing;
+          Alcotest.test_case "negative request latency is diagnosed" `Quick
+            test_negative_request_latency_is_diagnosed;
           Alcotest.test_case "request latency without provider stays unknown" `Quick
             test_request_latency_without_provider_stays_unknown;
           Alcotest.test_case "error reason labels use typed reason" `Quick

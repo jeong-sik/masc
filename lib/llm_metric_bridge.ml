@@ -1,4 +1,5 @@
 module Metrics = Llm_provider.Metrics
+module Duration = Metrics.Duration
 
 let http_status_metric = Otel_metric_store.metric_llm_provider_http_status
 
@@ -142,6 +143,11 @@ let emit_latency_clamp ~provider ~model_id ~reason =
     ~labels:[ ("provider", provider); ("model", model_id); ("reason", reason) ]
 ;;
 
+let observe_duration ~provider ~model_id ~local ~genai seconds =
+  observe_seconds local ~labels:(provider_model_labels ~provider ~model_id) seconds;
+  observe_genai_seconds genai ~provider ~model_id seconds
+;;
+
 let emit_request_latency ?provider ~model_id ~latency_ms () =
   let provider =
     match provider with
@@ -154,22 +160,14 @@ let emit_request_latency ?provider ~model_id ~latency_ms () =
       emit_latency_clamp ~provider:unknown_provider ~model_id ~reason;
       unknown_provider
   in
-  let seconds =
-    if latency_ms <= 0
-    then (
-      emit_latency_clamp ~provider ~model_id ~reason:"non_positive_latency_ms";
-      0.001)
-    else float_of_int latency_ms /. 1000.0
-  in
-  observe_seconds
-    Otel_metric_store.metric_llm_provider_request_latency
-    ~labels:(provider_model_labels ~provider ~model_id)
-    seconds;
-  observe_genai_seconds
-    Otel_genai.Metric_name.client_operation_duration
-    ~provider
-    ~model_id
-    seconds
+  match Duration.of_ms (float_of_int latency_ms) with
+  | Error reason ->
+    emit_latency_clamp ~provider ~model_id
+      ~reason:(Duration.error_label reason ^ "_latency_ms")
+  | Ok duration ->
+    observe_duration ~provider ~model_id (Duration.seconds duration)
+      ~local:Otel_metric_store.metric_llm_provider_request_latency
+      ~genai:Otel_genai.Metric_name.client_operation_duration
 ;;
 
 let emit_capability_drop ~model_id ~field =
@@ -249,11 +247,15 @@ let emit_tool_calls ~provider ~model_id ~count =
       ~delta:(float_of_int count)
 ;;
 
-let invalid_ms_reason value =
-  match classify_float value with
-  | FP_nan | FP_infinite -> Some "not_finite"
-  | (FP_normal | FP_subnormal | FP_zero) when value <= 0.0 -> Some "non_positive"
-  | FP_normal | FP_subnormal | FP_zero -> None
+let observe_streaming ~provider ~model_id ~local ~genai ~invalid sample emit =
+  match Duration.of_ms sample with
+  | Error reason ->
+    inc_counter invalid
+      ~labels:[ "provider", provider; "model", model_id; "reason", Duration.error_label reason ]
+  | Ok duration ->
+    let seconds = Duration.seconds duration in
+    observe_duration ~provider ~model_id ~local ~genai seconds;
+    emit seconds
 ;;
 
 let streaming_attrs ~provider ~model_id extra =
@@ -265,64 +267,40 @@ let streaming_attrs ~provider ~model_id extra =
 ;;
 
 let emit_streaming_first_chunk ~provider ~model_id ~ttfrc_ms =
-  match invalid_ms_reason ttfrc_ms with
-  | Some reason ->
-    inc_counter
-      Otel_metric_store.metric_llm_provider_streaming_first_chunk_invalid
-      ~labels:[ ("provider", provider); ("model", model_id); ("reason", reason) ]
-  | None ->
-    observe_seconds
-      Otel_metric_store.metric_llm_provider_streaming_first_chunk
-      ~labels:(provider_model_labels ~provider ~model_id)
-      (ttfrc_ms /. 1000.0);
-    observe_genai_seconds
-      Otel_genai.Metric_name.client_operation_time_to_first_chunk
-      ~provider
-      ~model_id
-      (ttfrc_ms /. 1000.0);
-    add_genai_attrs
-      [ Otel_genai.Attr_key.gen_ai_provider_name, `String provider
-      ; Otel_genai.Attr_key.gen_ai_request_model, `String model_id
-      ; Otel_genai.Attr_key.gen_ai_request_stream, `Bool true
-      ; Otel_genai.Attr_key.gen_ai_response_time_to_first_chunk
-        , `Float (ttfrc_ms /. 1000.0)
-      ];
-    Otel_spans.add_event
-      ~name:"ttfrc.received"
-      ~attrs:
-        (streaming_attrs
-           ~provider
-           ~model_id
-           [ "masc.gen_ai.streaming.ttfrc_ms", `Float ttfrc_ms ])
-      ()
+  observe_streaming ~provider ~model_id
+    ~local:Otel_metric_store.metric_llm_provider_streaming_first_chunk
+    ~genai:Otel_genai.Metric_name.client_operation_time_to_first_chunk
+    ~invalid:Otel_metric_store.metric_llm_provider_streaming_first_chunk_invalid
+    ttfrc_ms (fun seconds ->
+      add_genai_attrs
+        (streaming_attrs ~provider ~model_id
+           [ Otel_genai.Attr_key.gen_ai_response_time_to_first_chunk, `Float seconds ]);
+      Otel_spans.add_event
+        ~name:"ttfrc.received"
+        ~attrs:
+          (streaming_attrs
+             ~provider
+             ~model_id
+             [ "masc.gen_ai.streaming.ttfrc_ms", `Float ttfrc_ms ])
+        ())
 ;;
 
 let emit_streaming_chunk ~provider ~model_id ~chunk_index ~inter_chunk_ms =
-  match invalid_ms_reason inter_chunk_ms with
-  | Some reason ->
-    inc_counter
-      Otel_metric_store.metric_llm_provider_streaming_inter_chunk_invalid
-      ~labels:[ ("provider", provider); ("model", model_id); ("reason", reason) ]
-  | None ->
-    observe_seconds
-      Otel_metric_store.metric_llm_provider_streaming_inter_chunk
-      ~labels:(provider_model_labels ~provider ~model_id)
-      (inter_chunk_ms /. 1000.0);
-    observe_genai_seconds
-      Otel_genai.Metric_name.client_operation_time_per_output_chunk
-      ~provider
-      ~model_id
-      (inter_chunk_ms /. 1000.0);
-    Otel_spans.add_event
-      ~name:"streaming.chunk"
-      ~attrs:
-        (streaming_attrs
-           ~provider
-           ~model_id
-           [ "masc.gen_ai.streaming.chunk_index", `Int chunk_index
-           ; "masc.gen_ai.streaming.inter_chunk_ms", `Float inter_chunk_ms
-           ])
-      ()
+  observe_streaming ~provider ~model_id
+    ~local:Otel_metric_store.metric_llm_provider_streaming_inter_chunk
+    ~genai:Otel_genai.Metric_name.client_operation_time_per_output_chunk
+    ~invalid:Otel_metric_store.metric_llm_provider_streaming_inter_chunk_invalid
+    inter_chunk_ms (fun _ ->
+      Otel_spans.add_event
+        ~name:"streaming.chunk"
+        ~attrs:
+          (streaming_attrs
+             ~provider
+             ~model_id
+             [ "masc.gen_ai.streaming.chunk_index", `Int chunk_index
+             ; "masc.gen_ai.streaming.inter_chunk_ms", `Float inter_chunk_ms
+             ])
+        ())
 ;;
 
 let make_sink () : Metrics.t =

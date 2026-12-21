@@ -409,6 +409,24 @@ let keeper_path_store_paths config keeper_name store =
   | Ask_log -> [ Keeper_ask_store.log_path ~base_path ~keeper_name ]
   | External_attention_log ->
     [ Keeper_external_attention.attention_path ~base_path ~keeper_name ]
+  | Chat_events_dir ->
+    let masc_dir = Common.masc_dir_from_base_path ~base_path in
+    let segment = Workspace_utils_backend_setup.sanitize_namespace_segment keeper_name in
+    [ Filename.concat (Filename.concat masc_dir Keeper_chat_event_log.events_dirname) segment ]
+  | Turn_events_dir ->
+    let masc_dir = Common.masc_dir_from_base_path ~base_path in
+    let segment = Workspace_utils_backend_setup.sanitize_namespace_segment keeper_name in
+    [ Filename.concat (Filename.concat masc_dir Keeper_chat_event_log.turn_events_dirname) segment ]
+  | Host_exchange_dir ->
+    let masc_dir = Common.masc_dir_from_base_path ~base_path in
+    [ Filename.concat (Filename.concat masc_dir Keeper_host_exchange.dirname) keeper_name ]
+  | Volume_repairs_dir ->
+    let masc_dir = Common.masc_dir_from_base_path ~base_path in
+    let digest = Agent_core_sha256.(digest_string keeper_name |> to_hex) in
+    [ Filename.concat
+        (Filename.concat masc_dir Keeper_volume_repair.store_dirname)
+        ("keeper-" ^ digest)
+    ]
 ;;
 
 (* Who the audit record of a revoked tool approval names when a purge revokes
@@ -592,6 +610,70 @@ let unlink_lock_if_unheld ~lock_path ~target_path =
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn -> Error (path_error "systhread unlink lock" lock_path exn)
+;;
+
+let unlink_private_jsonl_lock_if_unheld ~data_path =
+  try
+    Eio_guard.run_in_systhread ~label:"dashboard-delete-unlink-jsonl-lock" (fun () ->
+      match
+        Fs_compat.unlink_private_jsonl_stable_lock_if_unheld
+          ~data_path
+          ~target_absent:(fun () -> path_is_absent_blocking data_path)
+      with
+      | Fs_compat.Private_jsonl_stale_lock_removed -> Ok Path_removed
+      | Fs_compat.Private_jsonl_stale_lock_already_absent -> Ok Path_absent
+      | Fs_compat.Private_jsonl_stale_lock_kept_target_present ->
+        Log.Keeper.debug
+          "[dashboard_purge] kept private jsonl lock because target exists path=%s"
+          data_path;
+        Ok Path_absent
+      | Fs_compat.Private_jsonl_stale_lock_kept_held ->
+        Log.Keeper.debug
+          "[dashboard_purge] kept private jsonl lock because lock is held path=%s"
+          data_path;
+        Ok Path_absent
+      | Fs_compat.Private_jsonl_stale_lock_cleanup_failed detail ->
+        Log.Keeper.warn
+          "[dashboard_purge] private jsonl lock cleanup failed path=%s: %s"
+          data_path
+          detail;
+        Error (Printf.sprintf "unlink private jsonl lock failed for %s: %s" data_path detail))
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn -> Error (path_error "systhread unlink private jsonl lock" data_path exn)
+;;
+
+let rec unlink_private_jsonl_locks_if_unheld = function
+  | [] -> Ok ()
+  | data_path :: rest ->
+    (match unlink_private_jsonl_lock_if_unheld ~data_path with
+     | Error _ as error -> error
+     | Ok outcome ->
+       Log.Misc.debug
+         "[dashboard_purge] private jsonl lock data_path=%s outcome=%s"
+         data_path
+         (match outcome with Path_absent -> "kept_or_absent" | Path_removed -> "removed");
+       unlink_private_jsonl_locks_if_unheld rest)
+;;
+
+let ensure_manifest_lock_dir lock_path =
+  let dir = Filename.dirname lock_path in
+  try
+    Fs_compat.mkdir_p (Filename.dirname dir);
+    Eio_guard.run_in_systhread ~label:"dashboard-delete-ensure-lock-dir" (fun () ->
+      (try Unix.mkdir dir 0o700 with
+       | Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+      match Unix.stat dir with
+      | { Unix.st_kind = Unix.S_DIR; _ } -> Ok ()
+      | { Unix.st_kind =
+            ( Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK
+            | Unix.S_FIFO | Unix.S_SOCK )
+        ; _
+        } ->
+        Error (Printf.sprintf "manifest lock directory is not a directory: %s" dir))
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn -> Error (path_error "ensure manifest lock directory" dir exn)
 ;;
 
 let rec unlink_locks_if_unheld = function
@@ -921,9 +1003,27 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
          | Error _ as error -> error
          | Ok () -> remove rest)
       | Keeper_path_store_artifact store :: rest ->
-        (match remove_paths_strict (keeper_path_store_paths config keeper_name store) with
+        let paths = keeper_path_store_paths config keeper_name store in
+        (match remove_paths_strict paths with
          | Error _ as error -> error
-         | Ok () -> remove rest)
+         | Ok () ->
+           let lock_result =
+             match store with
+             | Ask_log | External_attention_log ->
+               unlink_private_jsonl_locks_if_unheld paths
+             | Tool_usage_file
+             | Memory_digest_file
+             | Memory_search_index
+             | Memory_archive_file
+             | Compaction_store
+             | Chat_events_dir
+             | Turn_events_dir
+             | Host_exchange_dir
+             | Volume_repairs_dir -> Ok ()
+           in
+           (match lock_result with
+            | Error _ as error -> error
+            | Ok () -> remove rest))
       | Keeper_tool_approval_artifact :: rest ->
         (match revoke_tool_approval_override config keeper_name with
          | Error _ as error -> error
@@ -984,25 +1084,34 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
            (match (match artifact with
              | Keeper_configuration_artifact ->
                let lock_path = path ^ File_lock_eio.lock_suffix in
+               (match ensure_manifest_lock_dir lock_path with
+                | Error _ as error -> error
+                | Ok () ->
+                  (match
+                     Runtime.with_manifest_config_lock ~manifest_path:path
+                       ~runtime_config_path:(Config_dir_resolver.runtime_toml_path_for_base_path
+                         ~base_path:config.Workspace.base_path)
+                       (fun () -> remove_path_strict path)
+                   with
+                   | Error _ as error -> error
+                   | Ok outcome ->
+                     (* Notify roster change as soon as the manifest is gone so a
+                        retryable lockfile unlink error never suppresses it. *)
+                     (match outcome with
+                      | Path_removed -> Keeper_row_broadcast.roster_changed ()
+                      | Path_absent -> ());
+                     Result.map (fun _ -> outcome)
+                       (unlink_lock_if_unheld ~lock_path ~target_path:path)))
+             | Keeper_chat_store_artifact ->
                (match
-                  Runtime.with_manifest_config_lock ~manifest_path:path
-                    ~runtime_config_path:(Config_dir_resolver.runtime_toml_path_for_base_path
-                      ~base_path:config.Workspace.base_path)
-                    (fun () -> remove_path_strict path)
+                  Keeper_discord_passive_inbox.purge ~base_path:config.Workspace.base_path
+                    ~keeper_name ~remove_transcript:(fun () ->
+                      Keeper_chat_store.purge_transcript path ~remove:remove_path_strict)
                 with
                 | Error _ as error -> error
                 | Ok outcome ->
-                  (* Notify roster change as soon as the manifest is gone so a
-                     retryable lockfile unlink error never suppresses it. *)
-                  (match outcome with
-                   | Path_removed -> Keeper_row_broadcast.roster_changed ()
-                   | Path_absent -> ());
                   Result.map (fun _ -> outcome)
-                    (unlink_lock_if_unheld ~lock_path ~target_path:path))
-             | Keeper_chat_store_artifact ->
-               Keeper_discord_passive_inbox.purge ~base_path:config.Workspace.base_path
-                 ~keeper_name ~remove_transcript:(fun () ->
-                   Keeper_chat_store.purge_transcript path ~remove:remove_path_strict)
+                    (unlink_private_jsonl_lock_if_unheld ~data_path:path))
              | Keeper_metrics_store_artifact | Keeper_root_logs_artifact
              | Keeper_runtime_directory_artifact | Keeper_memory_current_artifact
              | Keeper_memory_source_current_artifact | Keeper_working_context_recall_artifact

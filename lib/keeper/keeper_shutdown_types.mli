@@ -40,6 +40,10 @@ type keeper_path_store =
   | Compaction_store  (** [<keeper>.compaction.db] and its WAL files. *)
   | Ask_log  (** [keeper_ask/<keeper>.jsonl]: asks and their answers. *)
   | External_attention_log  (** [external_attention/<keeper>.jsonl]. *)
+  | Chat_events_dir  (** [keeper_chat_events/<sanitized_keeper>/]: chat event journals. *)
+  | Turn_events_dir  (** [keeper_turn_events/<sanitized_keeper>/]: autonomous turn journals. *)
+  | Host_exchange_dir  (** [keeper-exchange/<keeper>/]: private host file exchange room. *)
+  | Volume_repairs_dir  (** [keeper-volume-repairs/keeper-<sha256 keeper>/]: volume repair receipts. *)
 
 type dashboard_purge_artifact =
   | Keeper_metrics_store_artifact

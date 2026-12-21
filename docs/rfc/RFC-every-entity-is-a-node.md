@@ -247,7 +247,7 @@ val decode : string -> node_ref option
   - 약점이 있다. 지우고 같은 이름으로 다시 만들면 같은 id 라서, Relay store 가 새 Keeper 를 옛 레코드에 합친다. 합친 레코드는 다시 읽을 때 응답 값으로 덮인다. 지운 Keeper 는 `node(id:)` 가 `null` 이다.
   - Uid 는 `keeperId: String` 필드다. 시작한 Keeper 에만 값이 있다. `McpClient.keeperId` 와 같은 값이라 화면이 두 레코드를 견줄 수 있다.
 - **관측은 셋이다.** 시작함, 선언만 있음, 읽지 못함을 union 으로 가른다.
-- **진행 중인 턴**(`active_turn`, `waiting_summary`)은 `reads_keeper` 판정을 따로 받는다.
+- **진행 중인 턴**은 `reads_keeper` 판정을 따로 받는다. 서버에서는 `Query.keeperTurns` 의 `KeeperTurnReady.turn` 과 `.waiting` 이다. `active_turn`, `waiting_summary` 는 Dashboard 와 TUI 가 목록 행에 붙여 부르는 이름이다.
   - 판정이 거절하면 `null` 이 아니라 읽기 실패 union 멤버로 답한다. `null` 은 「진행 중인 턴이 없다」는 뜻이라서, 가려진 것과 섞으면 안 된다.
   - 판정이 없으면 오류다.
 - **필드를 고른 만큼만 읽는다.** 지금 서버에는 싼 행(`Roster_row`)과 상세 행(`Detail_row`)이 있고, `detailed` 인자가 행 전체의 모양을 정한다. GraphQL 에서는 고른 필드가 읽을 것을 정한다. 이렇게 하려면 부모 RFC §3.7 의 요청 단위 값 공유가 먼저 있어야 한다.
@@ -275,11 +275,12 @@ type Keeper implements Node {
   name: String!
   keeperId: String
   observation: KeeperRosterRow!
+  activeTurn: KeeperTurnEntry    # 진행 중인 턴. reads_keeper 를 따로 받는다
 }
 
 type KeeperRosterPage {
   keepers: [KeeperRosterRow!]!   # 지금 필드. 읽는 곳을 옮긴 뒤 지운다
-  keeperNodes: [Keeper!]!        # 새 필드. 이름은 층 2 가 정한다
+  members: [Keeper!]!            # 새 필드
   …
 }
 ```
@@ -288,6 +289,8 @@ type KeeperRosterPage {
 - `keepers` 를 제자리에서 `[Keeper!]!` 로 바꾸지 않는다. TUI(`keepers_roster_graphql_query.ml`)와 Dashboard(`keepers-api.ts`, `pulse-data.ts`, `keeper-roster-names.ts`)의 query 가 `... on KeeperRosterReady` 로 이 필드를 고르기 때문이다. §3.6 의 순서를 따른다.
 - 행은 서버의 타입 있는 레코드에서 나온다. REST JSON 과 GraphQL 이 그 레코드를 읽는다. `roster_row_of_json` 은 지운다. 모르는 값은 기본값이 아니라 `KeeperRosterUnreadable` 이나 오류다.
 - 권한은 `keepers` 와 같다(`CanBroadcast`). 진행 중인 턴은 위 결정대로 `reads_keeper` 를 따로 받는다.
+  - `activeTurn` 은 `keeperTurns` 의 union 을 그대로 쓰고 `KeeperTurnRefused` 멤버만 더한다. `keeperTurns` 는 거절된 Keeper 를 빼므로 이 멤버를 내지 않는다.
+  - 턴 census 는 한 요청의 페이지 하나나 `node(id:)` 하나가 많아야 한 번 읽는다. `activeTurn` 을 고르지 않으면 읽지 않고, 로스터 캐시에 두지 않는다. 요청 단위 값 공유(부모 RFC §3.7)가 생기면 그리로 옮긴다.
 - `chatControlToken` 은 §6 의 1번이다.
 
 **간선.** 문자열 115개는 두 갈래다.

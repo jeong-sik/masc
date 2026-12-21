@@ -1,0 +1,190 @@
+(** Whether a direct Keeper turn that came from a chat runs, and as whom.
+
+    A direct turn with no dashboard person names at most the chat account
+    that wrote its message. The gateway judged that account when the message
+    arrived, only to decide whether to queue it and which notice to send.
+    When the turn starts, the same account is judged again against the link
+    log and the guest grants as they are then. A link or a grant taken back
+    while the message waited stops the turn. This module is the table from
+    that judgment to the turn's standing.
+
+    Design: docs/rfc/RFC-a-slack-guest-speaks-in-the-keepers-chat-queue.md
+    §3.4.
+
+    The OCaml side reads [writer] from [Slack_sender_access.decision] and the
+    turn's continuation, and maps the verdict to the turn owner. Both maps are
+    exhaustive matches. Each Keeper kind has its own judgment, so a verdict
+    names only what that kind can do: a person Keeper runs as the person the
+    link log allows, and an operator Keeper runs as itself. The person still
+    reaches the account judgment of the turn as before. Whether the Runtime
+    a guest borrows is the owner's own is judged there too, at every account
+    request of the turn, and not here. *)
+
+(** The message's writer, as the access judgment reads it when the turn
+    starts. [P] is a person of the account log.
+
+    - [Allowed p]: the linked person [p], who may run this Keeper.
+    - [Guest]: an account the owner granted guest access.
+    - [Refused]: not linked, linked but not allowed, or a guest whose grant
+      no longer covers the message.
+    - [Zone_unreadable]: the account zone could not be read, so nobody knows
+      whether the writer is allowed or a guest.
+    - [Links_off]: the process runs without account links.
+    - [No_environment]: the process has no access zone, before publication
+      or as a host tool.
+    - [Not_slack]: the turn has no chat continuation, or one that is not a
+      chat this judgment reads. *)
+Inductive writer (P : Type) :=
+  | Allowed (p : P)
+  | Guest
+  | Refused
+  | Zone_unreadable
+  | Links_off
+  | No_environment
+  | Not_slack.
+
+Arguments Allowed {P} p.
+Arguments Guest {P}.
+Arguments Refused {P}.
+Arguments Zone_unreadable {P}.
+Arguments Links_off {P}.
+Arguments No_environment {P}.
+Arguments Not_slack {P}.
+
+Inductive reason :=
+  | Invocation_not_allowed
+  | Authorization_uncertain.
+
+(** [Run r] runs an ordinary turn as [r]: a person for a person Keeper, and
+    nothing more than the Keeper itself for an operator Keeper. *)
+Inductive verdict (R : Type) :=
+  | Run (r : R)
+  | Run_guest_turn
+  | Refuse (why : reason).
+
+Arguments Run {R} r.
+Arguments Run_guest_turn {R}.
+Arguments Refuse {R} why.
+
+Definition judge_person {P : Type} (w : writer P) : verdict P :=
+  match w with
+  | Allowed p => Run p
+  | Guest => Run_guest_turn
+  | Refused => Refuse Invocation_not_allowed
+  | Zone_unreadable => Refuse Authorization_uncertain
+  | Links_off => Refuse Invocation_not_allowed
+  | No_environment => Refuse Authorization_uncertain
+  | Not_slack => Refuse Invocation_not_allowed
+  end.
+
+Definition judge_operator {P : Type} (w : writer P) : verdict unit :=
+  match w with
+  | Allowed _ => Run tt
+  | Guest => Run_guest_turn
+  | Refused => Refuse Invocation_not_allowed
+  | Zone_unreadable => Refuse Authorization_uncertain
+  | Links_off => Run tt
+  | No_environment => Run tt
+  | Not_slack => Run tt
+  end.
+
+(** * The tables this judgment replaces *)
+
+(** A person Keeper's chat turn before guests entered the queue
+    ([person_of_slack_route] in [lib/keeper/keeper_agent_run.ml]). A guest
+    was answered outside the Keeper's turns, so a guest's queued message ran
+    for nobody. *)
+Definition person_keeper_before {P : Type} (w : writer P) : verdict P :=
+  match w with
+  | Allowed p => Run p
+  | Guest => Refuse Invocation_not_allowed
+  | Refused => Refuse Invocation_not_allowed
+  | Zone_unreadable => Refuse Authorization_uncertain
+  | Links_off => Refuse Invocation_not_allowed
+  | No_environment => Refuse Authorization_uncertain
+  | Not_slack => Refuse Invocation_not_allowed
+  end.
+
+(** An operator Keeper's direct turn without a dashboard person ran without
+    reading its writer. *)
+Definition operator_keeper_before {P : Type} (w : writer P) : verdict unit :=
+  match w with
+  | Allowed _ => Run tt
+  | Guest => Run tt
+  | Refused => Run tt
+  | Zone_unreadable => Run tt
+  | Links_off => Run tt
+  | No_environment => Run tt
+  | Not_slack => Run tt
+  end.
+
+(** * What holds *)
+
+(** A writer whose link or grant was taken back while the message waited,
+    or whom the zone cannot place, never opens a turn of either kind. *)
+Theorem a_refused_or_unplaced_writer_never_runs :
+  forall P : Type,
+    judge_person (@Refused P) = Refuse Invocation_not_allowed
+    /\ judge_person (@Zone_unreadable P) = Refuse Authorization_uncertain
+    /\ judge_operator (@Refused P) = Refuse Invocation_not_allowed
+    /\ judge_operator (@Zone_unreadable P) = Refuse Authorization_uncertain.
+Proof.
+  intros P; repeat split.
+Qed.
+
+(** Only a guest runs a guest turn, and a guest runs nothing else. *)
+Theorem a_guest_turn_is_only_for_a_guest :
+  forall (P : Type) (w : writer P),
+    (judge_person w = Run_guest_turn <-> w = Guest)
+    /\ (judge_operator w = Run_guest_turn <-> w = Guest).
+Proof.
+  intros P w; destruct w; simpl; split; split; intro H;
+    solve [ reflexivity | discriminate H ].
+Qed.
+
+(** A person Keeper runs an ordinary turn only as the person the link log
+    allows. A guest, a refused writer and a message from outside the chat
+    never run as anyone. *)
+Theorem a_person_keeper_runs_only_as_the_allowed_person :
+  forall (P : Type) (w : writer P) (p : P),
+    judge_person w = Run p <-> w = Allowed p.
+Proof.
+  intros P w p; destruct w; simpl; split; intro H;
+    solve [ discriminate H | injection H as H; subst; reflexivity ].
+Qed.
+
+(** For a person Keeper the guest is the only change. *)
+Theorem a_person_keeper_changes_only_for_a_guest :
+  forall (P : Type) (w : writer P),
+    judge_person w <> person_keeper_before w <-> w = Guest.
+Proof.
+  intros P w; destruct w; simpl; split; intro H;
+    solve [ reflexivity | discriminate | exfalso; apply H; reflexivity ].
+Qed.
+
+(** An operator Keeper now reads its writer. It changes only for a guest,
+    who gets a guest turn, and for a writer it refuses. A writer it allows,
+    a process without links or an access zone, and a turn from outside the
+    chat run as before. *)
+Theorem an_operator_keeper_changes_only_for_a_guest_or_a_refused_writer :
+  forall (P : Type) (w : writer P),
+    judge_operator w <> operator_keeper_before w
+    <-> w = Guest \/ w = Refused \/ w = Zone_unreadable.
+Proof.
+  intros P w; destruct w; simpl; split; intro H;
+    solve [ discriminate | auto | exfalso; apply H; reflexivity
+          | destruct H as [H | [H | H]]; discriminate H ].
+Qed.
+
+(** A refusal says the authorization is uncertain only when the judgment
+    could not be read. Every other refusal is a writer the Keeper does not
+    take. *)
+Theorem uncertainty_is_only_for_an_unread_judgment :
+  forall (P : Type) (w : writer P),
+    (judge_person w = Refuse Authorization_uncertain
+     <-> w = Zone_unreadable \/ w = No_environment)
+    /\ (judge_operator w = Refuse Authorization_uncertain <-> w = Zone_unreadable).
+Proof.
+  intros P w; destruct w; simpl; split; split; intro H;
+    solve [ auto | discriminate H | destruct H as [H | H]; discriminate H ].
+Qed.

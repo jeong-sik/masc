@@ -11,7 +11,7 @@ export interface ReceiptCell {
 
 export interface ReceiptTable {
   readonly t: 'table'
-  readonly head: readonly string[]
+  readonly head: readonly ReceiptCell[]
   readonly rows: readonly (readonly ReceiptCell[])[]
 }
 
@@ -59,12 +59,12 @@ function cell(value: unknown): ReceiptCell | null {
 
 function table(raw: Record<string, unknown>): ReceiptTable | null {
   if (!Array.isArray(raw.head) || !raw.head.length || !Array.isArray(raw.rows)) return null
-  const head: string[] = []
+  const head: ReceiptCell[] = []
   const rows: ReceiptCell[][] = []
   for (const v of raw.head) {
     const parsed = cell(v)
     if (!parsed) return null
-    head.push(parsed.value)
+    head.push(parsed)
   }
   for (const row of raw.rows) {
     if (!Array.isArray(row) || row.length !== head.length) return null
@@ -175,7 +175,7 @@ export function receiptDocumentSearch(message: ReceiptDocument): string[] {
         for (const item of entry.items) terms.push(item)
         break
       case 'table':
-        terms.push(...entry.head)
+        for (const header of entry.head) terms.push(header.value)
         for (const row of entry.rows) terms.push(row.map(v => v.value).join(' '))
         break
       case 'chart':

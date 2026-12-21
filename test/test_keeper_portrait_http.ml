@@ -1463,7 +1463,7 @@ beanie = %d
           && member "health" before = member "health" row
           && member "keepalive_running" before = member "keepalive_running" row)
      | _ -> fail "currency failure hid the healthy Keeper");
-    check string "portrait read does not truncate damaged ledger" corrupt (ledger_bytes ())
+    check string "portrait read does not truncate damaged ledger" corrupt (ledger_bytes ()))
 
 let () =
   run "Keeper portrait HTTP"

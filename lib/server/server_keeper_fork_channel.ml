@@ -66,11 +66,7 @@ let may_send ~base_path (row : Store.row) ~binding =
   check allowed "the fork reservation is no longer active"
 ;;
 
-let authorize_slack ~keeper ~token continuation_channel () =
-  Slack_apps.permits_delivery ~keeper_name:keeper ~token (fun ~app_workspace ->
-    Slack_sender_access.may_post_reply (Runtime_account_access.keeper_access_environment ())
-      ~keeper ~app_workspace:(Some app_workspace) continuation_channel)
-;;
+let authorize_slack = Slack_sender_access.authorize_reply
 
 let send_once ~check ~binding send =
   match check ~binding with
@@ -145,11 +141,14 @@ let final_mark : Fork.outcome -> Reactions.mark option = function
 
 let settled reactions (row : Store.row) =
   match row.input.source, Fork.Laws.settled row.phase with
-  | Dialogue { address = { route = Slack _; channel; message; _ }; _ }, Some outcome ->
-    Option.iter
-      (Reactions.show reactions ~keeper_name:row.input.keeper
-         { channel_id = channel; message_ts = message })
-      (final_mark outcome)
+  | Dialogue ({ address = { route = Slack _; message; _ }; _ } as dialogue), Some outcome ->
+    let keeper = row.input.keeper in
+    (match final_mark outcome,
+           Keeper_fork_channel.validate ~keeper ~message:row.input.context dialogue with
+     | Some mark, Ok source ->
+       Reactions.target ~message_ts:message source.continuation_channel
+       |> Option.iter (fun target -> Reactions.show reactions ~keeper_name:keeper target mark)
+     | None, _ | Some _, Error _ -> ())
   | Dialogue { address = { route = Slack _; _ }; _ }, None
   | Dialogue { address = { route = Discord _; _ }; _ }, _
   | (Thought _ | Panel _ | Panel_delivery _), _ -> ()

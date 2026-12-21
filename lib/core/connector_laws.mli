@@ -148,5 +148,14 @@ type delivery =
 | Ordinary_answer
 | Isolated_answer of bool
 | Approval_prompt of bool * bool
+| Approval_update of bool
+| Question_receipt
+| Home_suggestions
 
 val permit_delivery : role -> bool -> delivery -> bool
+
+type failed_reply =
+| Nothing_visible
+| Possibly_visible
+
+val failure_after : effect_evidence -> failed_reply

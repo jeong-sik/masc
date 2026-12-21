@@ -285,6 +285,9 @@ type delivery =
 | Ordinary_answer
 | Isolated_answer of bool
 | Approval_prompt of bool * bool
+| Approval_update of bool
+| Question_receipt
+| Home_suggestions
 
 (** val permit_delivery : role -> bool -> delivery -> bool **)
 
@@ -297,5 +300,27 @@ let permit_delivery who current_app what =
            | Isolated_reply -> false
            | Decline -> false)
         | Isolated_answer fresh -> resume_guest who fresh
-        | Approval_prompt (op, dm) -> show_approval who op dm)
+        | Approval_prompt (op, dm) -> show_approval who op dm
+        | Approval_update op ->
+          (match route_for who Management with
+           | Owner_turn -> op
+           | Isolated_reply -> false
+           | Decline -> false)
+        | Question_receipt -> may_answer (SlackActor who)
+        | Home_suggestions ->
+          (match route_for who Observation with
+           | Owner_turn -> true
+           | Isolated_reply -> false
+           | Decline -> false))
   else false
+
+type failed_reply =
+| Nothing_visible
+| Possibly_visible
+
+(** val failure_after : effect_evidence -> failed_reply **)
+
+let failure_after = function
+| No_evidence -> Nothing_visible
+| Uncertain -> Possibly_visible
+| Committed -> Possibly_visible

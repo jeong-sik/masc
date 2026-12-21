@@ -38,10 +38,14 @@ val superseded : mark -> mark list
     ends takes off both [Received] and [Working]. *)
 
 (** Where the reactions go. *)
-type target =
+type target = private
   { channel_id : string
   ; message_ts : string
+  ; route : Keeper_continuation_channel.t
   }
+
+val target : message_ts:string -> Keeper_continuation_channel.t -> target option
+(** Derive the channel and the speaker to recheck from the same Slack source. *)
 
 val target_of_source : Yojson.Safe.t -> target option
 (** [None] for a source that does not decode, that is not a Slack turn, or

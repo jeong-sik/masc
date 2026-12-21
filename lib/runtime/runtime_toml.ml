@@ -616,9 +616,7 @@ let validate_acp_binding_efforts (config : Runtime_schema.config) =
        match Runtime_schema.provider_of_id config binding.provider_id,
              Runtime_schema.model_of_id config binding.model_id with
        | Some { acp = Some options; _ }, Some model ->
-         let effort =
-           match binding.effort with Some _ as bound -> bound | None -> model.reasoning_effort
-         in
+         let effort = Runtime_binding_effort.declared binding model in
          (match Runtime_acp_client.validate_session_effort ~driver:options.driver effort with
           | Ok () -> []
           | Error detail -> error (Runtime_schema.binding_key binding) detail)

@@ -716,6 +716,19 @@ wizard-default = true
     (Runtime_setup_spec.matches_existing_selection
        (parse_setup (named_catalog_spec ~image:true ()))
        seed_like);
+  let bind_effort cfg effort =
+    {cfg with Runtime_schema.bindings =
+       List.map (fun (b : Runtime_schema.binding) -> {b with effort}) cfg.Runtime_schema.bindings}
+  in
+  let matches = Runtime_setup_spec.matches_existing_selection
+    (parse_setup (named_catalog_spec ~image:true ())) in
+  Alcotest.(check bool) "existing selection cannot hide a conflicting binding effort" false
+    (matches (bind_effort seed_like (Some Low)));
+  let unpinned = {seed_like with models =
+    List.map (fun (model : Runtime_schema.model_spec) -> {model with reasoning_effort=None})
+      seed_like.models} in
+  Alcotest.(check bool) "matching effort supplied on the binding is retained" true
+    (matches (bind_effort unpinned (Some High)));
   Alcotest.(check bool) "an existing-provider claim cannot create an absent account" true
     (Result.is_error (Runtime_setup_spec.resolve_provider spec []));
   Alcotest.(check bool) "disabled accounts stay disabled" true

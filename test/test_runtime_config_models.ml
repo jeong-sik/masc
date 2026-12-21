@@ -24,6 +24,7 @@ endpoint = "http://localhost:9000/v1"
 model-set = "family"
 enabled = false
 [beta."shared.name"]
+effort = "low"
 max-context = 16000
 max-tokens = 2048
 [providers.unbound]
@@ -56,6 +57,8 @@ let test_declarations () =
     ((row "alpha").context = Some (Models.Provider,32000));
   expect "disabled declaration stays editable with binding-specific override"
     ((row "beta").context = Some (Models.Binding,16000) && (row "beta").max_tokens = Some 2048);
+  expect "each binding reports its own effort even when the model is shared"
+    ((row "beta").reasoning_effort = Some Llm_provider.Reasoning_effort.Low);
   expect "original shared default is retained" ((row "beta").model_context = Some 64000);
   expect "undeclared output limit stays absent" ((row "alpha").max_tokens = None);
   expect "wire identity and model knobs retained"

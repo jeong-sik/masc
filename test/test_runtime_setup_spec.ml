@@ -446,6 +446,82 @@ max-context = 8192
     (Some "mistral_vibe") (find "integrations" "id" "vibe_acp")
 ;;
 
+let test_catalog_effort_comes_from_matching_declarations () =
+  let open Yojson.Safe.Util in
+  let effort ?(url="https://openrouter.ai/api/v1") declarations =
+    let text = Printf.sprintf {|
+[providers.openrouter]
+protocol = "openai-compatible-http"
+endpoint = "%s"
+[models.first]
+api-name = "deepseek/deepseek-v4-flash"
+reasoning-effort = "high"
+[models.second]
+api-name = "deepseek/deepseek-v4-flash"
+%s
+|} url declarations in
+    let defaults = Runtime_toml.parse_string text |> Result.get_ok in
+    let rows = Runtime_wizard_inventory.provider_model_rows ~defaults "openrouter" |> Result.get_ok in
+    rows |> to_list |> List.find (fun row ->
+      row |> member "id" |> to_string = "deepseek/deepseek-v4-flash")
+    |> member "default_reasoning_effort" |> to_string_option
+  in
+  let check = Alcotest.(check (option string)) in
+  check "no binding means no preferred effort" None (effort "");
+  check "accepted override" (Some "low") (effort "[openrouter.first]\neffort = \"low\"");
+  check "unsupported override" None (effort "[openrouter.first]\neffort = \"ultra\"");
+  check "different endpoint" None (effort ~url:"https://other.invalid/v1" "[openrouter.first]");
+  check "disabled row has no vote" (Some "high")
+    (effort "[openrouter.first]\n[openrouter.second]\nenabled = false");
+  List.iter (fun pair -> check "disagreement in either order" None (effort pair))
+    ["[openrouter.first]\n[openrouter.second]\neffort = \"low\"";
+     "[openrouter.second]\neffort = \"low\"\n[openrouter.first]"]
+;;
+
+let test_installed_model_metadata_survives_publication () =
+  let module Snapshot = Llm_provider.Catalog_snapshot in
+  let open Yojson.Safe.Util in
+  let read () =
+    let rows = Runtime_wizard_inventory.provider_model_rows "openrouter" |> Result.get_ok in
+    rows |> to_list |> List.find (fun r -> r |> member "id" |> to_string = "deepseek/deepseek-v4-flash")
+    |> member "default_reasoning_effort" |> to_string_option
+  in
+  let initial = Snapshot.current () in
+  Fun.protect ~finally:(fun () -> Snapshot.publish initial) (fun () ->
+    let before = read () in
+    let replacement = Llm_provider.Model_catalog.of_toml_string ~source:"other surface" {|
+[[providers]]
+id = "openrouter"
+kind = "openai_compat"
+base_url = "https://openrouter.ai/api/v1"
+request_path = "/responses"
+auth = "api-key"
+capabilities_base = "openai_chat"
+|} |> Result.get_ok in
+    Snapshot.publish (Snapshot.of_catalogs ~models:(Some replacement) ~providers:None |> Result.get_ok);
+    Alcotest.(check bool) "seed actually selected an effort" true (Option.is_some before);
+    Alcotest.(check (option string)) "a publication cannot change the installation"
+      before (read ()))
+;;
+
+let test_explicit_disable_on_default_on_model () =
+  let open Yojson.Safe.Util in
+  let defaults = Runtime_toml.parse_string {|
+[providers.openrouter]
+protocol = "openai-compatible-http"
+endpoint = "https://openrouter.ai/api/v1"
+[models.off]
+api-name = "deepseek/deepseek-v4.1-flash-1017"
+reasoning-effort = "none"
+[openrouter.off]
+|} |> Result.get_ok in
+  let rows = Runtime_wizard_inventory.provider_model_rows ~defaults "openrouter" |> Result.get_ok in
+  let row = rows |> to_list |> List.find (fun r ->
+    r |> member "id" |> to_string = "deepseek/deepseek-v4.1-flash-1017") in
+  Alcotest.(check (option string)) "explicit disable remains distinct from absent effort"
+    (Some "none") (row |> member "default_reasoning_effort" |> to_string_option)
+;;
+
 let test_acp_setup_models () =
   let config =
     match Runtime_toml.parse_string {|
@@ -652,6 +728,22 @@ let parse_rendered rendered =
   match Runtime_toml.parse_string whole with
   | Ok config -> config | Error _ -> Alcotest.fail "native named selection renders invalid runtime TOML"
 
+let test_explicit_no_effort_round_trip () =
+  let input = named_catalog_spec ~provider:"openrouter" ~endpoint:"https://openrouter.ai/api/v1"
+    ~model:"deepseek/deepseek-v4.1-flash-1017" ~model_key:"flash" () in
+  let json = match input with
+    | `Assoc fields -> `Assoc (("reasoning_effort", `String "none") ::
+        List.remove_assoc "reasoning_effort" fields)
+    | _ -> Alcotest.fail "expected a model selection"
+  in
+  let config = parse_setup json |> Runtime_setup_spec.render |> parse_rendered in
+  let model = List.hd config.models in
+  Alcotest.(check (option bool)) "does not request explicit thinking"
+    (Some false) (Runtime_schema.thinking_request model);
+  Alcotest.(check bool) "disable value is still present"
+    true (model.reasoning_effort = Some Llm_provider.Reasoning_effort.None_)
+;;
+
 let test_named_catalog_selection_reaches_native_rendering () =
   List.iter (fun image ->
     let spec = parse_setup (named_catalog_spec ?image ()) in
@@ -716,6 +808,19 @@ wizard-default = true
     (Runtime_setup_spec.matches_existing_selection
        (parse_setup (named_catalog_spec ~image:true ()))
        seed_like);
+  let bind_effort cfg effort =
+    {cfg with Runtime_schema.bindings =
+       List.map (fun (b : Runtime_schema.binding) -> {b with effort}) cfg.Runtime_schema.bindings}
+  in
+  let matches = Runtime_setup_spec.matches_existing_selection
+    (parse_setup (named_catalog_spec ~image:true ())) in
+  Alcotest.(check bool) "existing selection cannot hide a conflicting binding effort" false
+    (matches (bind_effort seed_like (Some Low)));
+  let unpinned = {seed_like with models =
+    List.map (fun (model : Runtime_schema.model_spec) -> {model with reasoning_effort=None})
+      seed_like.models} in
+  Alcotest.(check bool) "matching effort supplied on the binding is retained" true
+    (matches (bind_effort unpinned (Some High)));
   Alcotest.(check bool) "an existing-provider claim cannot create an absent account" true
     (Result.is_error (Runtime_setup_spec.resolve_provider spec []));
   Alcotest.(check bool) "disabled accounts stay disabled" true
@@ -829,6 +934,7 @@ let test_mistral_vibe_setup_spec_and_quota_scope () =
 let () = Alcotest.run "native runtime setup spec" ["contract",[
   Alcotest.test_case "Mistral Vibe 3.1.0 setup spec renders valid ACP TOML and quota scope" `Quick test_mistral_vibe_setup_spec_and_quota_scope;
   Alcotest.test_case "named model membership is exact without restricting custom selections" `Quick test_named_selection_requires_exact_provider_model_membership;
+  Alcotest.test_case "a disabled effort never enables thinking" `Quick test_explicit_no_effort_round_trip;
   Alcotest.test_case "named catalog selection reaches native rendering" `Quick test_named_catalog_selection_reaches_native_rendering;
   Alcotest.test_case "named selection revalidates the configured provider" `Quick test_named_catalog_selection_revalidates_existing_provider;
   Alcotest.test_case "named selection inherits catalog image input" `Quick test_named_catalog_selection_inherits_image_input;
@@ -838,6 +944,9 @@ let () = Alcotest.run "native runtime setup spec" ["contract",[
   Alcotest.test_case "HTTP request surface survives setup" `Quick test_http_request_surface;
   Alcotest.test_case "existing and disabled account identity" `Quick test_configured_account_resolution;
   Alcotest.test_case "a declared driver owns setup and login" `Quick test_inventory_identifies_clients_from_their_driver;
+  Alcotest.test_case "only agreed, accepted defaults suggest an effort" `Quick test_catalog_effort_comes_from_matching_declarations;
+  Alcotest.test_case "installed setup survives a different published path" `Quick test_installed_model_metadata_survives_publication;
+  Alcotest.test_case "default-on can carry an explicit supported disable" `Quick test_explicit_disable_on_default_on_model;
   Alcotest.test_case "ACP setup models preserve binding identity and capability evidence" `Quick test_acp_setup_models;
   Alcotest.test_case "inventory groups existing account providers without renaming" `Quick test_inventory_groups_existing_account_providers;
   Alcotest.test_case "image declaration survives native save" `Quick test_image_declaration_survives_native_save;

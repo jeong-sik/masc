@@ -431,11 +431,13 @@ let request_path_for_http_provider ~(provider : Runtime_schema.provider) ~declar
 
 (* --- Model capability projection --- *)
 
-let http_protocol_metadata provider =
+let http_protocol_metadata ?declarations provider =
   match provider.Runtime_schema.transport with
   | Cli _ -> Error "An HTTP connection is required"
   | Http base_url ->
-    let declarations = Declarations.current () in
+    let declarations =
+      match declarations with Some selected -> selected | None -> Declarations.current ()
+    in
     (match catalog_declaration declarations provider with
      | Error refusal -> Error (catalog_row_refusal_text provider refusal)
      | Ok declaration ->
@@ -1421,19 +1423,13 @@ let http_model_declares_tools
   Ok caps.Llm_provider.Capabilities.supports_tools
 ;;
 
-let apply_binding_effort (binding : Runtime_schema.binding) (spec : Runtime_schema.model_spec) =
-  match binding.effort with
-  | Some _ as reasoning_effort -> { spec with reasoning_effort }
-  | None -> spec
-;;
-
 (* Materialize the exact HTTP binding and its credential authority together. *)
 let materialize_provider_binding_with ~person_account ~construction (cfg : Runtime_schema.config) (binding : Runtime_schema.binding)
     : (provider_materialization, string) result =
   match Runtime_schema.model_of_id cfg binding.model_id with
   | None -> Error (Printf.sprintf "model not found: %s" binding.model_id)
   | Some spec ->
-    let spec = apply_binding_effort binding spec in
+    let spec = Runtime_binding_effort.apply binding spec in
     (match Runtime_schema.provider_of_id cfg binding.provider_id with
      | None -> Error (Printf.sprintf "provider not found: %s" binding.provider_id)
      | Some provider ->
@@ -1790,7 +1786,7 @@ let materialize_execution ~construction (cfg : Runtime_schema.config) (binding :
   match Runtime_schema.model_of_id cfg binding.model_id with
   | None -> Error (Printf.sprintf "model not found: %s" binding.model_id)
   | Some spec ->
-    let spec = apply_binding_effort binding spec in
+    let spec = Runtime_binding_effort.apply binding spec in
     (match Runtime_schema.provider_of_id cfg binding.provider_id with
      | None -> Error (Printf.sprintf "provider not found: %s" binding.provider_id)
      | Some provider ->
@@ -1825,7 +1821,7 @@ let materialize_person_execution
   match Runtime_schema.model_of_id cfg binding.model_id with
   | None -> Error (Printf.sprintf "model not found: %s" binding.model_id)
   | Some spec ->
-    let spec = apply_binding_effort binding spec in
+    let spec = Runtime_binding_effort.apply binding spec in
     (match Runtime_schema.provider_of_id cfg binding.provider_id with
      | None -> Error (Printf.sprintf "provider not found: %s" binding.provider_id)
      | Some provider ->

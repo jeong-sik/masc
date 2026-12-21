@@ -2156,17 +2156,12 @@ let top_p_of_runtime_id (id : string) : float option =
   | None -> None
 ;;
 
-(* The per-model [reasoning-effort] declared in runtime.toml
-   ([models.<id>.reasoning-effort]), or [None] when the runtime is unknown
-   or the model leaves it unset. Mirrors [temperature_of_runtime_id]. *)
+(* A binding may override the effort for one use of a shared model. *)
 let reasoning_effort_of_runtime_id (id : string)
   : Llm_provider.Reasoning_effort.t option
   =
   match get_runtime_by_id id with
-  | Some rt ->
-    (match rt.binding.effort with
-     | Some _ as effort -> effort
-     | None -> rt.model.reasoning_effort)
+  | Some rt -> Runtime_binding_effort.declared rt.binding rt.model
   | None -> None
 ;;
 

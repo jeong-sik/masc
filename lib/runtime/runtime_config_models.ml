@@ -74,7 +74,7 @@ let of_config (config : Runtime_schema.config) =
     | Some provider, Some model ->
         let context = Runtime_context_window.declared ~binding:b ~provider ~model in
         Ok {model=model.id; provider=provider.id; api_name=model.api_name;
-            reasoning_effort=model.reasoning_effort; temperature=model.temperature;
+            reasoning_effort=Runtime_binding_effort.declared b model; temperature=model.temperature;
             context; model_context=model.max_context; max_tokens=b.max_tokens}
     | None, _ | _, None -> Error "projected binding refers to an absent declaration") config.bindings in
   checked (List.map (fun (p : Runtime_schema.provider) -> p.id) config.providers) bindings

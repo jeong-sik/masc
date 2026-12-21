@@ -14,9 +14,10 @@ let error_reason_to_string = function
 type t =
   { on_cache_hit : model_id:string -> unit
   ; on_cache_miss : model_id:string -> unit
-  ; on_request_start : model_id:string -> unit
-  ; on_request_end : model_id:string -> latency_ms:int option -> unit
-  ; on_error : model_id:string -> message:string -> reason:error_reason -> unit
+  ; on_request_start : provider:string -> model_id:string -> unit
+  ; on_request_end : provider:string -> model_id:string -> latency_ms:int option -> unit
+  ; on_error :
+      provider:string -> model_id:string -> message:string -> reason:error_reason -> unit
   ; on_http_status : provider:string -> model_id:string -> status:int -> unit
   ; on_capability_drop : model_id:string -> field:string -> unit
     (** Fired when a request parameter is silently dropped because the
@@ -46,9 +47,9 @@ type t =
 let noop =
   { on_cache_hit = (fun ~model_id:_ -> ())
   ; on_cache_miss = (fun ~model_id:_ -> ())
-  ; on_request_start = (fun ~model_id:_ -> ())
-  ; on_request_end = (fun ~model_id:_ ~latency_ms:_ -> ())
-  ; on_error = (fun ~model_id:_ ~message:_ ~reason:_ -> ())
+  ; on_request_start = (fun ~provider:_ ~model_id:_ -> ())
+  ; on_request_end = (fun ~provider:_ ~model_id:_ ~latency_ms:_ -> ())
+  ; on_error = (fun ~provider:_ ~model_id:_ ~message:_ ~reason:_ -> ())
   ; on_http_status = (fun ~provider:_ ~model_id:_ ~status:_ -> ())
   ; on_capability_drop = (fun ~model_id:_ ~field:_ -> ())
   ; on_retry = (fun ~provider:_ ~model_id:_ ~attempt:_ -> ())
@@ -275,24 +276,24 @@ module Aggregating = struct
     { on_cache_hit = (fun ~model_id -> agg.hooks.on_cache_hit ~model_id)
     ; on_cache_miss = (fun ~model_id -> agg.hooks.on_cache_miss ~model_id)
     ; on_request_start =
-        (fun ~model_id ->
-          agg.hooks.on_request_start ~model_id;
-          with_state agg (key ~provider:"unknown" ~model_id) (fun s ->
+        (fun ~provider ~model_id ->
+          agg.hooks.on_request_start ~provider ~model_id;
+          with_state agg (key ~provider ~model_id) (fun s ->
             s.request_total <- s.request_total + 1))
     ; on_request_end =
-        (fun ~model_id ~latency_ms ->
-          agg.hooks.on_request_end ~model_id ~latency_ms;
+        (fun ~provider ~model_id ~latency_ms ->
+          agg.hooks.on_request_end ~provider ~model_id ~latency_ms;
           match latency_ms with
           | Some measured ->
-            with_state agg (key ~provider:"unknown" ~model_id) (fun s ->
+            with_state agg (key ~provider ~model_id) (fun s ->
               s.latency_ms_sum
               <- Json_util.saturating_add_non_negative s.latency_ms_sum measured;
               s.latency_ms_count <- s.latency_ms_count + 1)
           | None -> ())
     ; on_error =
-        (fun ~model_id ~message ~reason ->
-          agg.hooks.on_error ~model_id ~message ~reason;
-          with_state agg (key ~provider:"unknown" ~model_id) (fun s ->
+        (fun ~provider ~model_id ~message ~reason ->
+          agg.hooks.on_error ~provider ~model_id ~message ~reason;
+          with_state agg (key ~provider ~model_id) (fun s ->
             s.error_total <- s.error_total + 1))
     ; on_http_status =
         (fun ~provider ~model_id ~status ->

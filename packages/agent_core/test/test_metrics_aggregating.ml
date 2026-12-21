@@ -16,12 +16,12 @@ let test_aggregating_create_empty () =
 let test_aggregating_on_request_start () =
   let agg = Agg.create () in
   let hooks = Agg.to_hooks agg in
-  hooks.on_request_start ~model_id:"test-model";
+  hooks.on_request_start ~provider:"openai" ~model_id:"test-model";
   let snap = Agg.snapshot agg in
   check int "one entry" 1 (List.length snap);
   let entry = List.hd snap in
   check int "request_total" 1 entry.M.request_total;
-  check string "provider" "unknown" entry.M.provider;
+  check string "provider" "openai" entry.M.provider;
   check string "model_id" "test-model" entry.M.model_id
 ;;
 
@@ -70,7 +70,7 @@ let test_aggregating_on_tool_calls () =
 let test_aggregating_on_error () =
   let agg = Agg.create () in
   let hooks = Agg.to_hooks agg in
-  hooks.on_error ~model_id:"bad-model" ~message:"timeout" ~reason:M.Timeout;
+  hooks.on_error ~provider:"openai" ~model_id:"bad-model" ~message:"timeout" ~reason:M.Timeout;
   let snap = Agg.snapshot agg in
   let entry = List.hd snap in
   check int "error_total" 1 entry.M.error_total
@@ -79,9 +79,9 @@ let test_aggregating_on_error () =
 let test_aggregating_on_request_end_latency () =
   let agg = Agg.create () in
   let hooks = Agg.to_hooks agg in
-  hooks.on_request_start ~model_id:"lat-model";
-  hooks.on_request_end ~model_id:"lat-model" ~latency_ms:(Some 100);
-  hooks.on_request_end ~model_id:"lat-model" ~latency_ms:(Some 200);
+  hooks.on_request_start ~provider:"openai" ~model_id:"lat-model";
+  hooks.on_request_end ~provider:"openai" ~model_id:"lat-model" ~latency_ms:(Some 100);
+  hooks.on_request_end ~provider:"openai" ~model_id:"lat-model" ~latency_ms:(Some 200);
   let snap = Agg.snapshot agg in
   let entry = List.hd snap in
   check int "latency_ms_sum" 300 entry.M.latency_ms_sum;
@@ -91,8 +91,8 @@ let test_aggregating_on_request_end_latency () =
 let test_aggregating_unknown_latency_does_not_add_sample () =
   let agg = Agg.create () in
   let hooks = Agg.to_hooks agg in
-  hooks.on_request_start ~model_id:"lat-model";
-  hooks.on_request_end ~model_id:"lat-model" ~latency_ms:None;
+  hooks.on_request_start ~provider:"openai" ~model_id:"lat-model";
+  hooks.on_request_end ~provider:"openai" ~model_id:"lat-model" ~latency_ms:None;
   let snap = Agg.snapshot agg in
   let entry = List.hd snap in
   check int "request_total" 1 entry.M.request_total;
@@ -128,8 +128,8 @@ let test_aggregating_on_streaming_latency () =
 let test_aggregating_reset () =
   let agg = Agg.create () in
   let hooks = Agg.to_hooks agg in
-  hooks.on_request_start ~model_id:"x";
-  hooks.on_error ~model_id:"x" ~message:"err" ~reason:M.Unknown;
+  hooks.on_request_start ~provider:"openai" ~model_id:"x";
+  hooks.on_error ~provider:"openai" ~model_id:"x" ~message:"err" ~reason:M.Unknown;
   Agg.reset agg;
   let snap = Agg.snapshot agg in
   check int "empty after reset" 0 (List.length snap)
@@ -175,7 +175,7 @@ let test_aggregating_multiple_providers () =
     ~model_id:"claude"
     ~input_tokens:50
     ~output_tokens:25;
-  hooks.on_request_start ~model_id:"local";
+  hooks.on_request_start ~provider:"openai" ~model_id:"local";
   let snap = Agg.snapshot agg in
   check int "three entries" 3 (List.length snap)
 ;;
@@ -339,12 +339,12 @@ let test_aggregating_inner_delegation () =
   let inner_request_start_called = ref false in
   let inner : M.t =
     { M.noop with
-      on_request_start = (fun ~model_id:_ -> inner_request_start_called := true)
+      on_request_start = (fun ~provider:_ ~model_id:_ -> inner_request_start_called := true)
     }
   in
   let agg = Agg.create ~inner () in
   let hooks = Agg.to_hooks agg in
-  hooks.on_request_start ~model_id:"test";
+  hooks.on_request_start ~provider:"openai" ~model_id:"test";
   check bool "inner on_request_start called" true !inner_request_start_called;
   let snap = Agg.snapshot agg in
   check int "aggregator also counted" 1 (List.length snap)

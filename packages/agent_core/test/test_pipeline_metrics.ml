@@ -124,7 +124,7 @@ let test_sync_dispatches_via_complete_triggers_metrics () =
   let transport = mk_mock_transport transport_calls in
   let metrics : Llm_provider.Metrics.t =
     { Llm_provider.Metrics.noop with
-      on_request_end = (fun ~model_id:_ ~latency_ms:_ -> incr request_end_calls)
+      on_request_end = (fun ~provider:_ ~model_id:_ ~latency_ms:_ -> incr request_end_calls)
     }
   in
   Llm_provider.Metrics.set_global metrics;

@@ -236,7 +236,8 @@ let complete_prepared_sync
      | Some (result, request) ->
        Completion_outcome.cache_reused ~request (ensure_nonempty_completion result)
      | None ->
-       m.on_request_start ~model_id;
+       let provider = Provider_registry.provider_name_of_config config in
+       m.on_request_start ~provider ~model_id;
        let dispatch () =
          match transport with
          | Some t ->
@@ -351,12 +352,12 @@ let complete_prepared_sync
          match result with
          | Ok _ ->
            m.on_http_status
-             ~provider:(Provider_registry.provider_name_of_config config)
+             ~provider
              ~model_id
              ~status:200
          | Error (Http_client.HttpError { code; _ }) ->
            m.on_http_status
-             ~provider:(Provider_registry.provider_name_of_config config)
+             ~provider
              ~model_id
              ~status:code
          | Error (Http_client.NetworkError _ | Http_client.Connect_failed _) | Error (Http_client.TimeoutError _)
@@ -382,17 +383,9 @@ let complete_prepared_sync
           let resp = match model_identity with
             | Reported_model -> {resp with model=reported_model}
             | Configured_model_fallback -> resp in
-          m.on_request_end ~model_id ~latency_ms;
-          emit_tool_call_metrics
-            m
-            ~provider:(Provider_registry.provider_name_of_config config)
-            ~model_id
-            resp;
-          emit_token_usage_metrics
-            m
-            ~provider:(Provider_registry.provider_name_of_config config)
-            ~model_id
-            resp;
+          m.on_request_end ~provider ~model_id ~latency_ms;
+          emit_tool_call_metrics m ~provider ~model_id resp;
+          emit_token_usage_metrics m ~provider ~model_id resp;
           (* Cache store — reuse pre-computed key *)
           (match cache, cache_key with
            | Some c, Some key ->
@@ -428,7 +421,7 @@ let complete_prepared_sync
             | Http_client.ProviderFailure { kind; message } ->
               Http_client.provider_failure_to_string ~kind ~message
           in
-          m.on_error ~model_id ~message:err_str ~reason:metric_error_reason;
+          m.on_error ~provider ~model_id ~message:err_str ~reason:metric_error_reason;
           Error err) transport_outcome)
 ;;
 

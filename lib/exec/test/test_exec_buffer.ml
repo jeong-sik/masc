@@ -1,6 +1,4 @@
-(* Head+tail truncating accumulator: property + golden tests. *)
-
-open Masc_exec
+(* Bounded stream retention and rendering. *)
 
 let check_eq ctx expected actual =
   Alcotest.(check string) ctx expected actual
@@ -153,7 +151,44 @@ let test_add_bytes_oob () =
     Alcotest.fail "oob not rejected"
   with Invalid_argument _ -> ()
 
+(* Compare every intermediate state with an unbounded stream. Tail reads
+   can reach back into the head, straddle it, or lie entirely in the ring. *)
+let test_stream_prefixes () =
+  let source = Bytes.init 45 (fun i -> Char.chr (i + 33)) in
+  let verify b head_cap tail_cap total =
+    let head_len = min total head_cap and tail_len = min total tail_cap in
+    let head = Bytes.sub_string source 0 head_len in
+    let tail = Bytes.sub_string source (total - tail_len) tail_len in
+    let dropped = max 0 (total - head_len - tail_len) in
+    let expected =
+      if dropped = 0 then Bytes.sub_string source 0 total
+      else Printf.sprintf "%s\n...(truncated %d bytes)...\n%s" head dropped tail
+    in
+    if Exec_buffer.total_bytes b <> total || Exec_buffer.bytes_dropped b <> dropped
+       || Exec_buffer.head b <> head || Exec_buffer.tail b <> tail
+       || Exec_buffer.render b <> expected then
+      Alcotest.failf "caps (%d,%d), prefix %d" head_cap tail_cap total
+  in
+  for head_cap = 0 to 12 do
+    for tail_cap = 0 to 12 do
+      for chunk = 1 to Bytes.length source do
+        let b = Exec_buffer.create ~head_cap ~tail_cap in
+        let rec feed off =
+          verify b head_cap tail_cap off;
+          if off < Bytes.length source then (
+            let n = min chunk (Bytes.length source - off) in
+            if off mod 2 = 0 then Exec_buffer.add_bytes b source off n
+            else Exec_buffer.add_string b (Bytes.sub_string source off n);
+            feed (off + n))
+        in
+        feed 0
+      done
+    done
+  done
+;;
+
 let () =
+  test_stream_prefixes ();
   test_small_input_no_truncation ();
   test_boundary_no_separator ();
   test_truncation_separator ();
@@ -167,4 +202,4 @@ let () =
   test_every_cut_renders_valid_utf8 ();
   test_negative_caps_rejected ();
   test_add_bytes_oob ();
-  print_endline "exec_buffer: 13/13 passed"
+  print_endline "Exec_buffer checks passed"

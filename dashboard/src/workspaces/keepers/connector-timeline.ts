@@ -13,7 +13,7 @@ import { ChangeManager } from './connector-change-panel'
 import { flows, outcomes } from './connector-timeline-labels'
 import { ServiceMark, TimelineEvent } from './connector-timeline-event'
 import { repeatedCalls, streamItems, type TurnGroup } from './connector-timeline-turns'
-import { TurnRow } from './connector-timeline-turn'
+import { ConversationRow, TurnRow } from './connector-timeline-turn'
 import { WorkTimeline, useConnectorWork } from './connector-work-view'
 import { ActivitySummaryPanel, periodLabel, type SummaryRange } from './activity-summary'
 import { TimelineColumns, type ColumnMode, type TimeScale, type TimelineAccounts } from './connector-timeline-columns'
@@ -399,7 +399,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const shown = useMemo(() => matching.slice(0, limit), [matching, limit])
   // The one-column list shows a turn's calls behind one line; columns keep
   // every call in its own cell so a column stays a column.
-  const items = useMemo(() => mode === 'stream' ? streamItems(shown) : null, [mode, shown])
+  // A direct receipt link always keeps its target at the top level.
+  const items = useMemo(() => mode === 'stream' ? streamItems(shown, !linked) : null, [mode, shown, linked])
   const repeats = useMemo(() => repeatedCalls(matching), [matching])
   const folded = useMemo(() => new Set(items?.flatMap(item =>
     item.kind === 'turn' && !turnOpen(expanded, item) ? item.rows.map(row => row.id) : []) ?? []), [items, expanded])
@@ -480,7 +481,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         if (mode === 'stream' && items) {
           const entryItem = items[cursorIndex]
           if (!entryItem) return
-          if (entryItem.kind === 'turn') toggleTurn(entryItem)
+          if (entryItem.kind === 'chat') toggleRow(entryItem.id)
+          else if (entryItem.kind === 'turn') toggleTurn(entryItem)
           else if (entryItem.row.flow === 'in') toggleReceipt(entryItem.row.id)
           else toggleRow(entryItem.row.id)
         } else {
@@ -639,7 +641,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               <div
                 data-ct-nav-index=${i}
                 data-kbd-cursor=${cursorIndex === i ? 'true' : undefined}>
-                ${item.kind === 'row' ? renderEvent(item.row) : html`<${TurnRow} group=${item} names=${accounts?.personal}
+                ${item.kind === 'row' ? renderEvent(item.row) : item.kind === 'chat' ? html`
+                  <${ConversationRow} group=${item} open=${expanded.has(item.id)}
+                    toggle=${() => toggleRow(item.id)} render=${renderEvent} />
+                ` : html`<${TurnRow} group=${item} names=${accounts?.personal}
                   repeats=${repeats} open=${turnOpen(expanded, item)} toggle=${() => toggleTurn(item)}>
                   ${item.rows.map(row => renderEvent(row))}
                 <//>`}

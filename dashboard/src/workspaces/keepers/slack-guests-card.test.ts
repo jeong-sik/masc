@@ -249,6 +249,7 @@ describe('who sees the Slack 손님 card in Keeper Config', () => {
     guestServer()
     const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu"
       ownership=${{ kind: 'person', ownerAccountId: 'acct-owner' }} onMutated=${vi.fn()} />`)
+    fireEvent.click(view.getByTestId('keeper-config-mode-connections'))
     await waitFor(() => expect(view.getByTestId('keeper-slack-guests-card')).toBeTruthy())
   })
 
@@ -258,6 +259,7 @@ describe('who sees the Slack 손님 card in Keeper Config', () => {
     guestServer()
     const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu"
       ownership=${{ kind: 'person', ownerAccountId: 'acct-owner' }} onMutated=${vi.fn()} />`)
+    fireEvent.click(view.getByTestId('keeper-config-mode-connections'))
     expect(view.queryByTestId('keeper-slack-guests-card')).toBeNull()
   })
 })

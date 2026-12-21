@@ -23,6 +23,7 @@ import { emptyOAuthClientFields, OAuthClientForm, OAuthConnectButton, useOAuthFo
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { RefreshButton } from '../../components/primitives/refresh-button'
+import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { authSession, canAccessAdmin, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import {
   disconnectKeeperOAuth,
@@ -43,8 +44,8 @@ import {
   type ConfigPatchResult,
   type ConfigSchemaData,
 } from '../../api/config-schema'
-import type { ResolvedRoute } from '../../routes/router'
-import { connectorTimelinePath } from '../../routes/paths'
+import { navigate, type ResolvedRoute } from '../../routes/router'
+import { connectorTimelinePath, keeperPath } from '../../routes/paths'
 import { reloadScopeNotice } from '../settings/types'
 import { useConfigActionFocus } from '../settings/use-config-action-focus'
 import { pushShellToast } from '../../shell/shell-state'
@@ -66,6 +67,14 @@ import type {
   KeeperAttachedProvider,
   KeeperOwnership,
 } from './types'
+
+type KeeperConfigMode = 'runtime' | 'connections'
+const CONNECTIONS_SECTIONS = new Set(['connections', 'oauth', 'slack-bot'])
+
+function configModeOfSection(section: string | undefined): KeeperConfigMode {
+  const raw = section?.trim().toLowerCase()
+  return raw && CONNECTIONS_SECTIONS.has(raw) ? 'connections' : 'runtime'
+}
 
 export interface KeeperConfigTabProps {
   /** The address the Keepers screen is drawn for. */
@@ -98,32 +107,7 @@ function resolveSectionCategoryId(
 
 export function KeeperConfigTab(props: KeeperConfigTabProps) {
   if (isPersonKeeper(props.ownership)) {
-    const canManagePersonWebhooks = canAccessKeeperPrivateContent(props.ownership, authSession.value)
-    return html`
-      <div className="kp-scroll-pane" data-keeper-tab="config">
-        <section className="kp-card" data-testid="keeper-config-person-notice" role="status">
-          <div className="kp-card-head">
-            <h3>Config · ${props.keeperName}</h3>
-          </div>
-          <p className="kp-roster-sub kp-wrap-text">
-            개인 Keeper의 런타임 설정은 소유자가 <strong>My Personal Keepers</strong> 범위에서 관리합니다.
-          </p>
-        </section>
-        ${canManagePersonWebhooks && html`
-          <${KeeperWebhooksCard} key=${props.keeperName} keeperName=${props.keeperName} canManage=${true} />
-          <${SlackGuestsCard} key=${`slack-guests-${props.keeperName}`} keeperName=${props.keeperName} />
-        `}
-        ${canAccessAdmin(authSession.value) && html`
-          <section className="kp-card" aria-label="Slack 전용 봇" data-testid="keeper-config-person-slack-bot">
-            <${KeeperSlackBotSection}
-              key=${`slack-bot-${props.keeperName}`}
-              keeperName=${props.keeperName}
-              routeSection=${props.route.query.section}
-            />
-          </section>
-        `}
-      </div>
-    `
+    return html`<${PersonKeeperConfigTab} key=${props.keeperName} ...${props} />`
   }
   if (!isOperatorKeeper(props.ownership)) {
     return html`
@@ -140,6 +124,74 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
     `
   }
   return html`<${OperatorKeeperConfigTab} key=${props.keeperName} ...${props} />`
+}
+
+function KeeperConfigModeSwitch({
+  keeperName,
+  mode,
+  onChange,
+}: {
+  readonly keeperName: string
+  readonly mode: KeeperConfigMode
+  readonly onChange: (next: KeeperConfigMode) => void
+}) {
+  return html`
+    <div className="kp-config-mode-bar" data-testid="keeper-config-mode-bar">
+      <${SegmentedControl}
+        ariaLabel="Keeper 설정 구역"
+        testId="keeper-config-mode"
+        value=${mode}
+        onChange=${(next: KeeperConfigMode) => {
+          onChange(next)
+          navigate(next === 'connections'
+            ? `${keeperPath(keeperName, 'config')}?section=connections`
+            : keeperPath(keeperName, 'config'))
+        }}
+        options=${[
+          { value: 'runtime', label: '런타임 설정', testId: 'keeper-config-mode-runtime' },
+          { value: 'connections', label: '외부 연결 · 시크릿', testId: 'keeper-config-mode-connections' },
+        ]}
+      />
+    </div>
+  `
+}
+
+function PersonKeeperConfigTab(props: KeeperConfigTabProps) {
+  const routeSection = props.route.query.section
+  const [configMode, setConfigMode] = useState<KeeperConfigMode>(() => configModeOfSection(routeSection))
+  useEffect(() => {
+    setConfigMode(configModeOfSection(routeSection))
+  }, [routeSection])
+  const canManagePersonWebhooks = canAccessKeeperPrivateContent(props.ownership, authSession.value)
+  return html`
+    <div className="kp-scroll-pane" data-keeper-tab="config" data-config-mode=${configMode}>
+      <${KeeperConfigModeSwitch} keeperName=${props.keeperName} mode=${configMode} onChange=${setConfigMode} />
+      ${configMode === 'runtime' ? html`
+        <section className="kp-card" data-testid="keeper-config-person-notice" role="status">
+          <div className="kp-card-head">
+            <h3>Config · ${props.keeperName}</h3>
+          </div>
+          <p className="kp-roster-sub kp-wrap-text">
+            개인 Keeper의 런타임 설정은 소유자가 <strong>My Personal Keepers</strong> 범위에서 관리합니다.
+          </p>
+        </section>
+      ` : html`
+        ${canManagePersonWebhooks && html`
+          <${KeeperWebhooksCard} key=${props.keeperName} keeperName=${props.keeperName} canManage=${true} />
+          <${SlackGuestsCard} key=${`slack-guests-${props.keeperName}`} keeperName=${props.keeperName} />
+        `}
+        ${canAccessAdmin(authSession.value) && html`
+          <section className="kp-card" aria-label="Slack 전용 봇" data-testid="keeper-config-person-slack-bot">
+            <${KeeperSlackBotSection}
+              key=${`slack-bot-${props.keeperName}`}
+              keeperName=${props.keeperName}
+              routeSection=${routeSection}
+            />
+          </section>
+        `}
+      `}
+    </div>
+  `
 }
 
 // A patch reply and the exact changes the request sent.
@@ -199,6 +251,10 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const lastAppliedSectionRef = useRef<string | undefined>(undefined)
   activeKeeperRef.current = keeperName
   const routeSection = props.route.query.section
+  const [configMode, setConfigMode] = useState<KeeperConfigMode>(() => configModeOfSection(routeSection))
+  useEffect(() => {
+    setConfigMode(configModeOfSection(routeSection))
+  }, [routeSection])
   // A schema read picks its category when it answers, by the section of the address the tab is drawn for then.
   const routeSectionRef = useRef(routeSection)
   routeSectionRef.current = routeSection
@@ -419,15 +475,19 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     setActiveOAuthFlow(null)
     setClientDrawer(null)
     lastAppliedSectionRef.current = undefined
-    const tasks: Promise<void>[] = []
-    if (!adminLocked) tasks.push(loadSchema())
-    if (canReadOAuth) tasks.push(loadProviders())
-    if (tasks.length > 0) void Promise.all(tasks)
+    if (!adminLocked) void loadSchema()
     return () => {
       schemaAbortRef.current?.abort()
+    }
+  }, [loadSchema, adminLocked])
+
+  useEffect(() => {
+    if (configMode !== 'connections' || !canReadOAuth) return
+    void loadProviders()
+    return () => {
       providersAbortRef.current?.abort()
     }
-  }, [loadSchema, loadProviders, adminLocked, canReadOAuth])
+  }, [configMode, canReadOAuth, loadProviders])
 
   const allFields = useMemo(
     () => (schema ? schema.categories.flatMap((c) => c.fields) : []),
@@ -541,7 +601,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     html`<${UnifiedDiffView} diffText=${diffText} inline=${true} />`
 
   return html`
-    <div className="kp-scroll-pane" data-keeper-tab="config">
+    <div className="kp-scroll-pane" data-keeper-tab="config" data-config-mode=${configMode}>
+      <${KeeperConfigModeSwitch} keeperName=${keeperName} mode=${configMode} onChange=${setConfigMode} />
+      ${configMode === 'runtime' && html`
       <${KeeperSchedulesCard} key=${keeperName} keeperName=${keeperName} />
       <section className="kp-card kp-config-card" aria-label="Keeper 설정 (TOML)">
         <div className="kp-card-head">
@@ -639,7 +701,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
           </div>
         `}
       </section>
+      `}
 
+      ${configMode === 'connections' && html`
       <!-- Messenger, OAuth Identity, Secrets & Webhooks Section -->
       <div className="kp-grid-2 kp-config-connections">
         ${canReadOAuth && html`
@@ -982,6 +1046,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
           canManage=${canAccessKeeperPrivateContent(ownership, session)}
         />
       </div>
+      `}
     </div>
   `
 }

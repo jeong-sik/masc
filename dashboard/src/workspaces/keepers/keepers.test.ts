@@ -4075,13 +4075,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent(select, new Event('change', { bubbles: true }))
     expect(cfg.container.textContent).toContain('변경 1건')
 
-    fireEvent.click(cfg.getByRole('button', { name: 'GitHub 끄기' }))
+    fireEvent.click(cfg.getByTestId('keeper-config-mode-connections'))
+    fireEvent.click(await cfg.findByRole('button', { name: 'GitHub 끄기' }))
     await waitFor(() =>
       expect(shellToasts.value.some((t) => t.tone === 'success' && t.message.includes('GitHub 비활성화'))).toBe(true),
     )
     expect(cfg.container.querySelector('[role="alert"]')).toBeNull()
-    // Draft change must still be preserved!
-    expect(cfg.container.textContent).toContain('변경 1건')
 
     expect(cfg.queryByRole('button', { name: 'Slack 연결' })).toBeNull()
     fireEvent.click(cfg.getByRole('button', { name: /미연결 서비스/ }))
@@ -4098,13 +4097,16 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(document.activeElement).toBe(client)
     fireEvent.keyDown(client, { key: 'Escape' })
     expect(document.activeElement).toBe(settings)
-    expect(select.value).toBe('autonomous')
     fireEvent.click(cfg.getByRole('button', { name: 'Slack 연결' }))
     await waitFor(() => {
       const link = cfg.getByRole('link', { name: 'OAuth 인증 페이지 열기 ↗' }) as HTMLAnchorElement
       expect(link.href).toBe('https://slack.com/oauth/v2/authorize?client_id=123')
       expect(link.rel).toBe('noopener noreferrer')
     })
+    // Draft change must still be preserved when switching back to runtime config!
+    fireEvent.click(cfg.getByTestId('keeper-config-mode-runtime'))
+    expect(cfg.container.textContent).toContain('변경 1건')
+    expect((cfg.getByLabelText('keeper.activation_mode') as HTMLSelectElement).value).toBe('autonomous')
   })
 
   it('recovers cut-reply stream via /chat/events journal and renders Work & Sandbox tab', async () => {
@@ -6689,6 +6691,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     // 1. KeeperConfigTab skips /api/v1/config/schema and renders admin-locked state for config & secrets, while reading attached-tools read-only
     const cfg = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
     expect(cfg.getByTestId('keeper-config-admin-locked')).toBeTruthy()
+    fireEvent.click(cfg.getByTestId('keeper-config-mode-connections'))
     expect(cfg.getByTestId('keeper-secrets-admin-locked')).toBeTruthy()
     expect(cfg.getByTestId('keeper-oauth-admin-locked')).toBeTruthy()
     expect(cfg.queryByRole('button', { name: '시크릿 저장' })).toBeNull()
@@ -6698,6 +6701,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => {
       expect(seenUrls.some((u) => u.includes('/api/v1/keepers/oauth/attached-tools'))).toBe(true)
     })
+    fireEvent.click(cfg.getByTestId('keeper-config-mode-runtime'))
     cfg.unmount()
 
     // 2. KeeperRoster hides the + Keeper 만들기 button for non-admin worker
@@ -6821,13 +6825,16 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(canFetchPortraitForSession(authSession.value)).toBe(true)
 
     const cfgView = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
+    expect(cfgView.getByTestId('keeper-config-admin-locked')).toBeTruthy()
+    expect(seenUrls.some((u) => u.includes('/api/v1/config/schema'))).toBe(false)
+    fireEvent.click(cfgView.getByTestId('keeper-config-mode-connections'))
     await waitFor(() => {
       expect(seenUrls.some((u) => u.includes('/api/v1/keepers/oauth/attached-tools'))).toBe(true)
     })
-    expect(cfgView.getByTestId('keeper-config-admin-locked')).toBeTruthy()
     expect(cfgView.getByTestId('keeper-secrets-admin-locked')).toBeTruthy()
     expect(cfgView.queryByRole('button', { name: '연결 해제' })).toBeNull()
     expect(seenUrls.some((u) => u.includes('/api/v1/config/schema'))).toBe(false)
+    fireEvent.click(cfgView.getByTestId('keeper-config-mode-runtime'))
     cfgView.unmount()
 
     // KeeperMemoryTab & KeeperHeader & KeeperWorkSandboxTab enforce CanAdmin for Worker

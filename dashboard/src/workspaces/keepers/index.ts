@@ -73,8 +73,28 @@ import { useKeeperChannelBindings } from './keeper-channel-bindings'
 import { connectorTimeline } from './connector-timeline-entry'
 import { useKeeperIdentityConnections } from './keeper-identity-connections'
 import type { KeeperOwnership, KeeperRosterItem } from './types'
+import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import './keepers.css'
+import './keeper-ux.css'
 import { ROUTE, keeperPath } from '../../routes/paths'
+
+const ROSTER_COLLAPSED_STORAGE_KEY = 'masc:keeper-roster-collapsed:v1'
+
+function readRosterCollapsed(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage.getItem(ROSTER_COLLAPSED_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function writeRosterCollapsed(collapsed: boolean): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(ROSTER_COLLAPSED_STORAGE_KEY, collapsed ? '1' : '0')
+    }
+  } catch { /* ignore storage errors */ }
+}
 
 export type KeepersScope = 'operator' | 'personal'
 
@@ -271,6 +291,69 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   const [groupsRevision, setGroupsRevision] = useState(0)
   const [deletionsRevision, setDeletionsRevision] = useState(0)
   const kpRootRef = useRef<HTMLDivElement>(null)
+  const [rosterCollapsed, setRosterCollapsed] = useState<boolean>(() => readRosterCollapsed())
+  const rosterCollapsedRef = useRef(rosterCollapsed)
+  rosterCollapsedRef.current = rosterCollapsed
+  const pendingRosterFocusRef = useRef<'expand' | 'collapse' | null>(null)
+  const toggleRosterCollapsed = useCallback(() => {
+    const next = !rosterCollapsedRef.current
+    const active = document.activeElement
+    const root = kpRootRef.current
+    if (next) {
+      pendingRosterFocusRef.current = (
+        active === document.body
+        || (active instanceof Node && (root?.querySelector('.kp-roster')?.contains(active) ?? false))
+      )
+        ? 'expand'
+        : null
+    } else {
+      pendingRosterFocusRef.current = (
+        active === document.body
+        || (active instanceof Element && active.closest('[data-testid="keeper-roster-expand-btn"]') !== null)
+      )
+        ? 'collapse'
+        : null
+    }
+    rosterCollapsedRef.current = next
+    writeRosterCollapsed(next)
+    setRosterCollapsed(next)
+  }, [])
+  useLayoutEffect(() => {
+    const intent = pendingRosterFocusRef.current
+    if (intent === null) return
+    const root = kpRootRef.current
+    if (intent === 'expand') {
+      if (mobile) {
+        pendingRosterFocusRef.current = null
+        return
+      }
+      if (rosterCollapsed) {
+        pendingRosterFocusRef.current = null
+        const target = root?.querySelector<HTMLElement>('[data-testid="keeper-roster-expand-btn"]')
+          ?? root?.querySelector<HTMLElement>('.kp-stage')
+        target?.focus({ preventScroll: true })
+      }
+    } else if (!rosterCollapsed || mobile) {
+      pendingRosterFocusRef.current = null
+      const target = root?.querySelector<HTMLElement>('[data-testid="keeper-roster-collapse-btn"]')
+        ?? root?.querySelector<HTMLElement>('.kp-roster')
+      target?.focus({ preventScroll: true })
+    }
+  }, [rosterCollapsed, mobile])
+  useEffect(() => {
+    if (mobile || timelineOpen || !isOperatorScope) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isImeComposing(event)) return
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+      if (event.code !== 'KeyB') return
+      if (isEditableTarget(event.target)) return
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      event.preventDefault()
+      toggleRosterCollapsed()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [mobile, timelineOpen, isOperatorScope, toggleRosterCollapsed])
   // Reserve space for the header controls and editor. The splitter, its
   // keyboard steps and the grid must all start at the same visible width.
   const [rosterMax, setRosterMax] = useState(ROSTER_MAX)
@@ -697,6 +780,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
         ref=${kpRootRef}
         className="kp-root"
         data-resizable="true"
+        data-roster-collapsed=${!mobile && rosterCollapsed ? 'true' : undefined}
         style=${{ '--kp-roster-w': `${rosterWidth}px` } as Record<string, string>}
       >
         <${ObservedKeeperRoster}
@@ -711,6 +795,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
           selectedKeeper=${activeKeeper?.name ?? null}
           onSelectKeeper=${handleSelectKeeper}
           onCreatedKeeper=${handleCreatedKeeper}
+          onCollapseRoster=${!mobile ? toggleRosterCollapsed : undefined}
         />
 
         <${SplitHandle}
@@ -731,6 +816,18 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
         ${!activeKeeper
           ? html`
               <div className="kp-scroll-pane">
+                ${!mobile && rosterCollapsed && html`
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm kp-roster-expand-btn"
+                    data-testid="keeper-roster-expand-btn"
+                    aria-label="목록 펼치기 · Keeper 전환 (Alt+B)"
+                    title="목록 펼치기 (Alt+B)"
+                    onClick=${toggleRosterCollapsed}
+                  >
+                    <span>목록 펼치기 · Keeper 전환</span>
+                  </button>
+                `}
                 ${roster.kind === 'value' && rosterReadError === undefined && html`
                   <div className="kp-empty" role="status">
                     ${props.entityId
@@ -753,6 +850,8 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                 onLifecycleMutated=${() => void refreshRoster('manual')}
                 onDeleted=${handleDeletedKeeper}
                 compact=${mobile && activeTab === 'chat'}
+                rosterCollapsed=${!mobile && rosterCollapsed}
+                onToggleRoster=${toggleRosterCollapsed}
               />
 
               <div className="kp-body" id=${panelId} role=${props.entityId ? undefined : 'tabpanel'}

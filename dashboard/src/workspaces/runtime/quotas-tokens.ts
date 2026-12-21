@@ -5,9 +5,18 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent as ReactChangeEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { formatTimestampKo } from '../../lib/format-time'
+import { isDismissEscape } from '../../lib/keyboard'
+import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import type { RuntimeMetrics24hSnapshot } from './quota-scope-view'
 import { readNotice, Section, TableToggle, type OverviewRead } from './quotas-overview-parts'
 import {
@@ -20,6 +29,7 @@ import {
   type RuntimeTokenRow,
 } from './quotas-tokens-model'
 import { formatCompactNumber, formatUsd } from './types'
+import './quotas-tokens.css'
 
 function count(value: number | null): string {
   return value === null ? '보고 없음' : formatCompactNumber(value)
@@ -253,52 +263,116 @@ function TokensBody(props: {
   readonly metrics: Extract<RuntimeMetrics24hSnapshot, { state: 'ready' }>
   readonly formatRuntimeName?: (runtimeId: string) => string
 }) {
+  const bodyRef = useRef<HTMLDivElement | null>(null)
+  useShortcutSearchTarget(bodyRef)
   const [table, setTable] = useState(false)
   const [restOpen, setRestOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [errorsOnly, setErrorsOnly] = useState(false)
   const hours = useMemo(() => hourlyTokens(props.metrics), [props.metrics])
   const ranks = useMemo(() => rankRuntimesByInput(props.metrics.runtimes), [props.metrics])
+  const allRuntimes = useMemo(() => [...ranks.top, ...ranks.rest], [ranks])
+  const errorRuntimeCount = useMemo(() => allRuntimes.filter((r) => r.errors > 0).length, [allRuntimes])
+  const normalizedQuery = query.trim().toLowerCase()
+  const isFiltering = normalizedQuery !== '' || errorsOnly
+  const filteredRuntimes = useMemo(() => {
+    if (!isFiltering) return allRuntimes
+    return allRuntimes.filter((row) => {
+      if (errorsOnly && row.errors <= 0) return false
+      if (normalizedQuery === '') return true
+      const label = props.formatRuntimeName !== undefined ? props.formatRuntimeName(row.runtimeId) : row.runtimeId
+      return row.runtimeId.toLowerCase().includes(normalizedQuery)
+        || label.toLowerCase().includes(normalizedQuery)
+    })
+  }, [allRuntimes, errorsOnly, isFiltering, normalizedQuery, props.formatRuntimeName])
+  const handleSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (!isDismissEscape(event)) return
+    if (query !== '') {
+      event.preventDefault()
+      event.stopPropagation()
+      setQuery('')
+      return
+    }
+    event.currentTarget.blur()
+  }
   const undivided = hours.kind === 'hours' ? hours.hours.reduce((n, hour) => n + hour.undividedRuntimes, 0) : 0
   return html`
-    <div className="qo-legend" aria-label="막대 범례">
-      <span><i className="qo-swatch qo-part-cache" aria-hidden="true"></i>캐시 읽기</span>
-      <span><i className="qo-swatch qo-part-fresh" aria-hidden="true"></i>새 입력</span>
-      <span><i className="qo-swatch qo-part-unsplit" aria-hidden="true"></i>나뉘지 않음 (캐시를 보고하지 않음)</span>
-      <${TableToggle} open=${table} onToggle=${() => setTable(!table)} testId="qo-tokens-table-toggle" />
-    </div>
-    ${hours.kind === 'hours'
-      ? html`<${HourChart} hours=${hours.hours} bucketMinutes=${hours.bucketMinutes} />`
-      : html`<p className="qo-note">이 서버는 시간당 기록을 보내지 않아요.</p>`}
-    ${hours.kind === 'hours' && table && html`
-      <${DataTable}
-        caption="시간당 토큰"
-        data=${hours.hours}
-        getRowId=${(hour: HourTokens) => String(hour.startSec)}
-        columns=${hourColumns(hours.bucketMinutes)}
-        initialSort=${{ id: 'hour', desc: true }}
-      />
-    `}
-    ${undivided > 0 && html`<p className="qo-note">캐시 읽기가 입력보다 많다고 보고해 나누지 못한 기록 ${undivided}건은 나뉘지 않음에 넣었습니다.</p>`}
-    ${hours.kind === 'hours' && hours.outside > 0 && html`<p className="qo-note">창 밖 시간의 기록 ${hours.outside}건은 그리지 않았습니다.</p>`}
-    ${props.metrics.unattributedEntries > 0 && html`<p className="qo-note">런타임을 확인할 수 없는 기록 ${props.metrics.unattributedEntries}건은 런타임별 목록에 없습니다.</p>`}
-    ${ranks.top.length > 0 && html`
-      <div className="qo-ranks" role="list" aria-label="런타임별 입력">
-        ${ranks.top.map((row) => html`<${RuntimeRankRow} key=${row.runtimeId} row=${row} max=${ranks.maxInput} formatRuntimeName=${props.formatRuntimeName} />`)}
-        ${restOpen && ranks.rest.map((row) => html`<${RuntimeRankRow} key=${row.runtimeId} row=${row} max=${ranks.maxInput} formatRuntimeName=${props.formatRuntimeName} />`)}
+    <div className="qo-tokens-body" ref=${bodyRef}>
+      <div className="qo-legend" aria-label="막대 범례">
+        <span><i className="qo-swatch qo-part-cache" aria-hidden="true"></i>캐시 읽기</span>
+        <span><i className="qo-swatch qo-part-fresh" aria-hidden="true"></i>새 입력</span>
+        <span><i className="qo-swatch qo-part-unsplit" aria-hidden="true"></i>나뉘지 않음 (캐시를 보고하지 않음)</span>
+        <${TableToggle} open=${table} onToggle=${() => setTable(!table)} testId="qo-tokens-table-toggle" />
       </div>
-      ${ranks.rest.length > 0 && html`
-        <button type="button" className="qo-table-toggle" aria-expanded=${restOpen} data-testid="qo-runtime-rest"
-          onClick=${() => setRestOpen(!restOpen)}>${restOpen ? '접기' : `나머지 ${ranks.rest.length}개`}</button>
+      ${hours.kind === 'hours'
+        ? html`<${HourChart} hours=${hours.hours} bucketMinutes=${hours.bucketMinutes} />`
+        : html`<p className="qo-note">이 서버는 시간당 기록을 보내지 않아요.</p>`}
+      ${hours.kind === 'hours' && table && html`
+        <${DataTable}
+          caption="시간당 토큰"
+          data=${hours.hours}
+          getRowId=${(hour: HourTokens) => String(hour.startSec)}
+          columns=${hourColumns(hours.bucketMinutes)}
+          initialSort=${{ id: 'hour', desc: true }}
+        />
       `}
-    `}
-    ${table && ranks.top.length > 0 && html`
-      <${DataTable}
-        caption="런타임별 토큰"
-        data=${[...ranks.top, ...ranks.rest]}
-        getRowId=${(row: RuntimeTokenRow) => row.runtimeId}
-        columns=${runtimeColumns(props.formatRuntimeName)}
-        initialSort=${{ id: 'input', desc: true }}
-      />
-    `}
+      ${undivided > 0 && html`<p className="qo-note">캐시 읽기가 입력보다 많다고 보고해 나누지 못한 기록 ${undivided}건은 나뉘지 않음에 넣었습니다.</p>`}
+      ${hours.kind === 'hours' && hours.outside > 0 && html`<p className="qo-note">창 밖 시간의 기록 ${hours.outside}건은 그리지 않았습니다.</p>`}
+      ${props.metrics.unattributedEntries > 0 && html`<p className="qo-note">런타임을 확인할 수 없는 기록 ${props.metrics.unattributedEntries}건은 런타임별 목록에 없습니다.</p>`}
+      ${allRuntimes.length > 0 && html`
+        <div className="qo-tokens-filter" data-testid="qo-tokens-filter">
+          <input
+            type="search"
+            className="ap-input qo-tokens-search"
+            data-shortcut-search="true"
+            data-testid="qo-tokens-search"
+            aria-label="런타임 토큰 검색"
+            placeholder="런타임 · 모델 · 제공자 검색…"
+            value=${query}
+            onChange=${(e: ReactChangeEvent<HTMLInputElement>) => setQuery(e.currentTarget.value)}
+            onKeyDown=${handleSearchKeyDown}
+          />
+          <button
+            type="button"
+            className="btn-ghost btn-compact qo-tokens-err-btn"
+            data-testid="qo-tokens-errors-only"
+            aria-pressed=${errorsOnly}
+            disabled=${errorRuntimeCount === 0 && !errorsOnly}
+            onClick=${() => setErrorsOnly((v) => !v)}
+          >오류 있음 (${errorRuntimeCount})</button>
+          ${isFiltering && html`
+            <span className="qo-note mono tnum" data-testid="qo-tokens-filter-count">${filteredRuntimes.length} / ${allRuntimes.length}</span>
+          `}
+        </div>
+        ${isFiltering
+          ? filteredRuntimes.length > 0
+            ? html`
+                <div className="qo-ranks" role="list" aria-label="런타임별 입력">
+                  ${filteredRuntimes.map((row) => html`<${RuntimeRankRow} key=${row.runtimeId} row=${row} max=${ranks.maxInput} formatRuntimeName=${props.formatRuntimeName} />`)}
+                </div>
+              `
+            : html`<p className="qo-note" data-testid="qo-tokens-empty-filter">검색 조건에 맞는 런타임이 없습니다.</p>`
+          : html`
+              <div className="qo-ranks" role="list" aria-label="런타임별 입력">
+                ${ranks.top.map((row) => html`<${RuntimeRankRow} key=${row.runtimeId} row=${row} max=${ranks.maxInput} formatRuntimeName=${props.formatRuntimeName} />`)}
+                ${restOpen && ranks.rest.map((row) => html`<${RuntimeRankRow} key=${row.runtimeId} row=${row} max=${ranks.maxInput} formatRuntimeName=${props.formatRuntimeName} />`)}
+              </div>
+              ${ranks.rest.length > 0 && html`
+                <button type="button" className="qo-table-toggle" aria-expanded=${restOpen} data-testid="qo-runtime-rest"
+                  onClick=${() => setRestOpen(!restOpen)}>${restOpen ? '접기' : `나머지 ${ranks.rest.length}개`}</button>
+              `}
+            `}
+      `}
+      ${table && allRuntimes.length > 0 && html`
+        <${DataTable}
+          caption="런타임별 토큰"
+          data=${isFiltering ? filteredRuntimes : allRuntimes}
+          getRowId=${(row: RuntimeTokenRow) => row.runtimeId}
+          columns=${runtimeColumns(props.formatRuntimeName)}
+          initialSort=${{ id: 'input', desc: true }}
+        />
+      `}
+    </div>
   `
 }
 

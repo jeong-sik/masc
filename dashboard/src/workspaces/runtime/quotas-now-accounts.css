@@ -22,6 +22,28 @@
 .qo-keeper-line-note:hover,
 .qo-keeper-line-note:focus-visible { text-decoration: underline; }
 
+.qo-now-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.qo-now-search {
+  flex: 1 1 14rem;
+  min-width: 0;
+  max-width: 24rem;
+}
+.qo-now-count {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+  white-space: nowrap;
+}
+.qo-now-expand-btn {
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+
 .qo-now-group { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
 .qo-now-group + .qo-now-group { padding-top: var(--sp-2); border-top: 1px solid var(--line-1); }
 /* The group's state in its colour, as a dot before its word: the word says
@@ -56,9 +78,20 @@ summary.qo-now-group-head { cursor: pointer; }
   /* Centres the lines when the phone floor (shell.css) makes the row taller. */
   align-content: center;
   gap: 2px var(--sp-3);
+  padding: var(--sp-0) var(--sp-1);
+  border-radius: var(--radius-sm);
   cursor: pointer;
   font-size: var(--fs-12);
   list-style: none;
+}
+.qo-now-acct-line:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.qo-now-acct[data-kbd-active="true"] > .qo-now-acct-body > .qo-now-acct-line {
+  background: var(--selection-bg);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--focus-ring);
 }
 /* A flex summary loses the browser's disclosure mark: draw one, so the row
    reads as one that opens to its runtimes. */
@@ -121,6 +154,24 @@ details[open] > .qo-now-acct-line::before { content: '▾'; }
   }
 }
 
+:where(:root:has(.ap-shell[data-mobile="true"])) .qo-now-search {
+  flex: 1 1 100%;
+  max-width: none;
+  min-height: var(--mobile-touch-target-min);
+}
+:where(:root:has(.ap-shell[data-mobile="true"])) .qo-now-expand-btn,
+:where(:root:has(.ap-shell[data-mobile="true"])) .qo-now-acct-line,
+:where(:root:has(.ap-shell[data-mobile="true"])) summary.qo-now-group-head,
+:where(:root:has(.ap-shell[data-mobile="true"])) .qo-now-acct-settings {
+  min-height: var(--mobile-touch-target-min);
+}
+:where(:root:has(.ap-shell[data-mobile="true"])) .qo-now-expand-btn {
+  margin-inline-start: 0;
+}
+:where(:root:has(.ap-shell[data-mobile="true"])) summary.qo-now-group-head {
+  display: flex;
+  align-items: center;
+}
 :where(:root:has(.ap-shell[data-mobile="true"])) .qo-now-acct .qo-now-acct-runtimes > li.rt-info-row {
   flex-direction: column;
   align-items: stretch;

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { html } from '../../lib/html'
-import { act, render } from '@testing-library/react'
+import { act, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ROUTE } from '../../routes/paths'
 import { enrichQuotaScopes } from './quota-scope-view'
@@ -284,5 +284,197 @@ describe('the now tab accounts by standing', () => {
     draw(propsFor([held], [declaredLane([held])], assignments, { accounts: { kind: 'admin_only' } }))
     expect(host.querySelector('[data-testid="qo-keeper-line"]')).toBeNull()
     expect(host.querySelector('[data-testid="qo-now-accounts"]')).toBeNull()
+  })
+
+  it('filters across folded deferred and no-lane groups, auto-opens matching groups, and restores folded state on Escape', () => {
+    const rows = [
+      account('ok', standingOf('verified')),
+      account('later', standingOf('deferred', 'rate', NOW + 600, 'masc')),
+    ]
+    const outside = account('outside', standingOf('verified'))
+    draw(propsFor([...rows, outside], [declaredLane(rows)]))
+
+    const search = host.querySelector<HTMLInputElement>('[data-testid="qo-now-search"]')!
+    const count = () => host.querySelector('[data-testid="qo-now-match-count"]')!.textContent?.trim()
+    expect(count()).toBe('3개 계정')
+    expect(host.querySelector<HTMLDetailsElement>('[data-testid="qo-now-deferred"]')!.open).toBe(false)
+    expect(host.querySelector<HTMLDetailsElement>('[data-testid="qo-now-no-lane"]')!.open).toBe(false)
+
+    // `/` shortcut focuses the search input when not in an editable target.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(search)
+
+    // Searching a folded deferred account auto-opens deferred and omits empty groups.
+    act(() => {
+      fireEvent.change(search, { target: { value: 'later' } })
+    })
+    expect(count()).toBe('1 / 3')
+    expect(host.querySelector<HTMLDetailsElement>('[data-testid="qo-now-deferred"]')!.open).toBe(true)
+    expect(host.querySelector('[data-testid="qo-now-verified"]')).toBeNull()
+    expect(host.querySelector('[data-testid="qo-now-no-lane"]')).toBeNull()
+
+    // Searching the folded no-lane group opens no-lane.
+    act(() => {
+      fireEvent.change(search, { target: { value: 'outside' } })
+    })
+    expect(count()).toBe('1 / 3')
+    expect(host.querySelector<HTMLDetailsElement>('[data-testid="qo-now-no-lane"]')!.open).toBe(true)
+    expect(host.querySelector('[data-testid="qo-now-deferred"]')).toBeNull()
+
+    // Escape clears the query and restores the previous folded state of both groups.
+    act(() => {
+      fireEvent.keyDown(search, { key: 'Escape' })
+    })
+    expect(search.value).toBe('')
+    expect(count()).toBe('3개 계정')
+    expect(host.querySelector<HTMLDetailsElement>('[data-testid="qo-now-deferred"]')!.open).toBe(false)
+    expect(host.querySelector<HTMLDetailsElement>('[data-testid="qo-now-no-lane"]')!.open).toBe(false)
+
+    // Escape on an already empty query blurs the search input.
+    act(() => {
+      fireEvent.keyDown(search, { key: 'Escape' })
+    })
+    expect(document.activeElement).not.toBe(search)
+  })
+
+  it('finds a parent account by child runtime model or id and shows empty filter state on no matches', () => {
+    const ok = account('alpha', standingOf('verified'), {
+      id: 'alpha.claude-sonnet-4-6',
+      model: 'claude-sonnet-4-6',
+      provider: 'anthropic',
+      provider_id: 'alpha',
+    })
+    const other = account('beta', standingOf('verified'), {
+      id: 'beta.gpt-5',
+      model: 'gpt-5',
+      provider: 'openai',
+      provider_id: 'beta',
+    })
+    const rows: Row[] = [
+      { ...ok, scope: { ...ok.scope, runtime_ids: [ok.runtime.id] } },
+      { ...other, scope: { ...other.scope, runtime_ids: [other.runtime.id] } },
+    ]
+    draw(propsFor(rows, [declaredLane(rows)]))
+
+    const search = host.querySelector<HTMLInputElement>('[data-testid="qo-now-search"]')!
+    act(() => {
+      fireEvent.change(search, { target: { value: 'sonnet-4-6' } })
+    })
+    expect(inGroup('verified', 'alpha')).toBe(true)
+    expect(inGroup('verified', 'beta')).toBe(false)
+    expect(host.querySelector('[data-testid="qo-now-match-count"]')!.textContent?.trim()).toBe('1 / 2')
+
+    act(() => {
+      fireEvent.change(search, { target: { value: 'alpha.claude-sonnet' } })
+    })
+    expect(inGroup('verified', 'alpha')).toBe(true)
+
+    act(() => {
+      fireEvent.change(search, { target: { value: 'no-such-runtime' } })
+    })
+    expect(host.querySelector('[data-testid="qo-now-match-count"]')!.textContent?.trim()).toBe('0 / 2')
+    expect(host.querySelector('[data-testid="qo-now-empty-filter"]')?.textContent).toContain('검색 조건에 맞는 계정이 없습니다.')
+  })
+
+  it('toggles all runtime detail disclosures and opens folded groups when expanding all', () => {
+    const rows = [
+      account('ok', standingOf('verified')),
+      account('later', standingOf('deferred', 'rate', NOW + 600, 'masc')),
+    ]
+    draw(propsFor(rows, [declaredLane(rows)]))
+
+    const expandBtn = host.querySelector<HTMLButtonElement>('[data-testid="qo-now-expand-all"]')!
+    const detailEls = () => [...host.querySelectorAll<HTMLDetailsElement>('details.qo-now-acct-body')]
+    expect(expandBtn.textContent).toBe('런타임 모두 펼치기')
+    expect(expandBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(detailEls().every((el) => !el.open)).toBe(true)
+    expect(host.querySelector<HTMLDetailsElement>('[data-testid="qo-now-deferred"]')!.open).toBe(false)
+
+    act(() => {
+      expandBtn.click()
+    })
+    expect(expandBtn.textContent).toBe('런타임 모두 접기')
+    expect(expandBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(host.querySelector<HTMLDetailsElement>('[data-testid="qo-now-deferred"]')!.open).toBe(true)
+    expect(detailEls().every((el) => el.open)).toBe(true)
+
+    // Collapsing a single row individually updates the global toggle state.
+    const firstDetail = detailEls()[0]!
+    act(() => {
+      firstDetail.open = false
+      fireEvent(firstDetail, new Event('toggle'))
+    })
+    expect(expandBtn.textContent).toBe('런타임 모두 펼치기')
+    expect(expandBtn.getAttribute('aria-pressed')).toBe('false')
+
+    // Expanding again opens every row, and clicking once more closes every row.
+    act(() => {
+      expandBtn.click()
+    })
+    expect(detailEls().every((el) => el.open)).toBe(true)
+    act(() => {
+      expandBtn.click()
+    })
+    expect(expandBtn.textContent).toBe('런타임 모두 펼치기')
+    expect(expandBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(detailEls().every((el) => !el.open)).toBe(true)
+  })
+
+  it('steps focus across visible account summaries with IME-safe j/k, skips folded groups, and ignores composing keys', () => {
+    const rows = [
+      account('ok', standingOf('verified')),
+      account('down', standingOf('blocked', 'connection')),
+      account('folded', standingOf('deferred', 'rate', NOW + 600, 'masc')),
+    ]
+    draw(propsFor(rows, [declaredLane(rows)]))
+
+    const summaryOf = (id: string) =>
+      host.querySelector<HTMLElement>(`[data-testid="qo-now-account-${id}"] summary.qo-now-acct-line`)!
+    const acctOf = (id: string) =>
+      host.querySelector<HTMLElement>(`[data-testid="qo-now-account-${id}"]`)!
+
+    // Composing keydowns (isComposing: true or legacy keyCode: 229) are ignored.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', code: 'KeyJ', isComposing: true, bubbles: true, cancelable: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ㅓ', code: 'KeyJ', keyCode: 229, bubbles: true, cancelable: true }))
+    })
+    expect(acctOf('ok').getAttribute('data-kbd-active')).toBeNull()
+
+    // Physical KeyJ with Korean 2-beolsik key 'ㅓ' focuses the first visible summary.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ㅓ', code: 'KeyJ', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(summaryOf('ok'))
+    expect(acctOf('ok').getAttribute('data-kbd-active')).toBe('true')
+
+    // Plain 'j' moves to the second visible summary.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', code: 'KeyJ', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(summaryOf('down'))
+    expect(acctOf('down').getAttribute('data-kbd-active')).toBe('true')
+    expect(acctOf('ok').getAttribute('data-kbd-active')).toBeNull()
+
+    // Another 'j' clamps at the last visible row and skips the folded deferred account.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', code: 'KeyJ', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(summaryOf('down'))
+    expect(acctOf('folded').getAttribute('data-kbd-active')).toBeNull()
+
+    // Physical KeyK with Korean 'ㅏ' moves back to the first visible row.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ㅏ', code: 'KeyK', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(summaryOf('ok'))
+    expect(acctOf('ok').getAttribute('data-kbd-active')).toBe('true')
+
+    // Escape clears the active keyboard highlight.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(acctOf('ok').getAttribute('data-kbd-active')).toBeNull()
   })
 })

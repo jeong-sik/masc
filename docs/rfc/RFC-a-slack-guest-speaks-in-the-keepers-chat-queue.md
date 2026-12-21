@@ -171,7 +171,7 @@ type person =
 
 - 판정하는 턴: masc 사람(`person_caller`)이 없는 `Direct` 턴. 개인 Keeper 는 지금 이 턴을 `person_of_slack_route` 로 판정한다(`keeper_agent_run.ml:490-506`, :544-553). 운영 Keeper 는 지금 판정 없이 돈다(:518-523).
 - 판정하지 않는 턴: 대시보드 사람이 있는 턴(지금처럼 `person_caller` 로 판정), 자율 턴(`Autonomous`). Ask 답을 받은 자율 턴은 물은 대화의 continuation 을 가지지만(`lib/mcp_tool_runtime_ask.ml:119-137`) 지금처럼 돈다.
-- 재개와 승인 뒤 이어 가기, 재시도는 모두 같은 실행기로 다시 들어온다(`server_routes_http_keeper_stream.ml:2238-2240`, :3646). 말한 사람은 operation `source` 에서 다시 만들어지고(`server_routes_http_keeper_stream.ml:2292`, :943-958) 판정도 다시 한다. 그 사이 허락이 취소되면 재개도 거절된다.
+- 재개와 승인 뒤 이어 가기, 재시도는 모두 같은 실행기로 다시 들어온다(`server_routes_http_keeper_stream.ml:2238-2240`, :3646). 말한 사람은 operation `source` 에서 다시 만들어지고(`server_routes_http_keeper_stream.ml:2292`, :943-958) 판정도 다시 한다. 그 사이 허락이 취소되고 다른 허락도 그 채널을 덮지 않으면 재개도 거절된다.
 - 판정은 Keeper 종류마다 Rocq 함수 하나다. 새 suite `proofs/slack_turn_admission/` 에 쓰고 `lib/keeper/slack_turn_admission_laws.{ml,mli}` 로 뽑는다. `proofs/suites.tsv` 에 등록해 `rocq-proofs` 검사가 증명과 추출 일치를 본다.
   - 입력은 판정의 모양 `'p writer` 하나다: `Allowed of 'p | Guest | Refused | Zone_unreadable | Links_off | No_environment | Not_slack`. `Allowed p` 는 링크 기록이 허락한 사람 `p` 다. 개인 Keeper 에서는 주인뿐이다(`Private_mutate` 는 주인만 받는다, `keeper_access.ml:149`).
   - Keeper 종류마다 함수가 따로다. `judge_person : 'p writer -> 'p verdict`, `judge_operator : 'p writer -> unit verdict`.
@@ -329,9 +329,9 @@ L2a·L2b·L3 은 같은 스택에서 같이 병합한다. L2a 만 들어가면 �
 시험(층마다 먼저 실패하는 것을 보고 고친다):
 1. 손님 DM 한 줄이 채팅 operation 이 되고, 그 operation 에 👀 → ⏳ → ✅ 가 차례로 달린다.
 2. 손님 턴 입력 머리줄이 `speaker=guest{…}` 이고 이름이 있다. 채널 첫 멘션(`App_mention`)에도 이름이 있다.
-3. 개인 Keeper 와 운영 Keeper 에서 손님 턴의 주인공이 `Nobody`, 주인 턴의 주인공은 지금과 같다. 손님 턴을 실행기에 다시 넣기(재개·재시도) 전에 허락을 취소하면 거절된다.
+3. 개인 Keeper 와 운영 Keeper 에서 손님 턴의 주인공이 `Nobody`, 주인 턴의 주인공은 지금과 같다. 손님 턴을 실행기에 다시 넣기(재개·재시도) 전에 허락을 취소하고 다른 허락도 그 채널을 덮지 않으면 거절된다. 사람 허락만 취소되고 채널 허락이 그 채널을 덮으면 손님으로 다시 열린다.
 4. 개인 Keeper 손님 턴이 남이 빌려준 런타임이면 `Runtime_lent` 로 거절되고, 도구 계정 읽기도 같은 규칙을 지킨다.
-5. 큐에서 기다리는 사이 허락을 취소하면 운영 Keeper 와 개인 Keeper 모두 그 말로 턴을 열지 않고 ❌ 가 달린다. 계정 없는 설치의 운영 Keeper 턴과 Slack continuation 이 있는 자율 턴은 지금처럼 돈다.
+5. 큐에서 기다리는 사이 허락을 취소하고 다른 허락도 그 채널을 덮지 않으면 운영 Keeper 와 개인 Keeper 모두 그 말로 턴을 열지 않고 ❌ 가 달린다. 사람 허락만 취소되고 채널 허락이 그 채널을 덮으면 손님 턴으로 열린다. 계정 없는 설치의 운영 Keeper 턴과 Slack continuation 이 있는 자율 턴은 지금처럼 돈다.
 6. `Mention_or_thread` 에서 손님이 Keeper 를 부른 스레드의 다음 답글(손님·주인)은 턴이 된다. 멘션 없는 채널 손님 글과 손님 이모지 반응은 턴도 주의 기록도 만들지 않는다.
 7. 손님 코드로 등록하면 이름 기록에 그 사람 이름이 생기고, 목록 경로가 `display_name` 을 보낸다.
 8. 답을 Slack 에 보내지 못한 손님 operation 에 ❌ 가 달린다.

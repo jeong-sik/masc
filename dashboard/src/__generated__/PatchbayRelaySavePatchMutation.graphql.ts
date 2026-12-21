@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<89380bf560fd9df4e9b25113a9ff33e7>>
- * @relayHash 8497ae879a983e09f620ccfee91ca455
+ * @generated SignedSource<<9538cefe5c605ffa33913be3a731055b>>
+ * @relayHash e49d70f426539513232d8076c4e16d4a
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID e8a501cbc5ca778110ef3a79fe316efbf17b9ba753da04146a66093bd150176d
+// @relayRequestID c1655f62cc93cee1c4ad4b4a0040d34e9ade4bf1c9c56760579600489104a0df
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -154,10 +154,17 @@ v13 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
+  "name": "review",
+  "storageKey": null
+},
+v14 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
   "name": "reason",
   "storageKey": null
 },
-v14 = [
+v15 = [
   (v5/*:: as any*/),
   {
     "alias": null,
@@ -422,13 +429,7 @@ v14 = [
         "name": "memory",
         "storageKey": null
       },
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "review",
-        "storageKey": null
-      },
+      (v13/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -485,6 +486,7 @@ v14 = [
         "storageKey": null
       },
       (v10/*:: as any*/),
+      (v13/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -515,7 +517,7 @@ v14 = [
             "name": "undelivered",
             "plural": true,
             "selections": [
-              (v13/*:: as any*/),
+              (v14/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -584,7 +586,7 @@ v14 = [
     "storageKey": null
   }
 ],
-v15 = {
+v16 = {
   "kind": "InlineFragment",
   "selections": [
     (v5/*:: as any*/)
@@ -592,16 +594,16 @@ v15 = {
   "type": "PatchAlreadyExists",
   "abstractKey": null
 },
-v16 = [
-  (v13/*:: as any*/)
+v17 = [
+  (v14/*:: as any*/)
 ],
-v17 = {
+v18 = {
   "kind": "InlineFragment",
-  "selections": (v16/*:: as any*/),
+  "selections": (v17/*:: as any*/),
   "type": "PatchValidationFailure",
   "abstractKey": null
 },
-v18 = {
+v19 = {
   "kind": "InlineFragment",
   "selections": [
     {
@@ -634,15 +636,15 @@ v18 = {
   "type": "PatchWalkLawFailure",
   "abstractKey": null
 },
-v19 = {
+v20 = {
   "kind": "InlineFragment",
-  "selections": (v16/*:: as any*/),
+  "selections": (v17/*:: as any*/),
   "type": "PatchAuthorityDenied",
   "abstractKey": null
 },
-v20 = {
+v21 = {
   "kind": "InlineFragment",
-  "selections": (v16/*:: as any*/),
+  "selections": (v17/*:: as any*/),
   "type": "PatchStorageFailure",
   "abstractKey": null
 };
@@ -680,7 +682,7 @@ return {
                   {
                     "kind": "InlineDataFragmentSpread",
                     "name": "PatchbayRelayPatch_patch",
-                    "selections": (v14/*:: as any*/),
+                    "selections": (v15/*:: as any*/),
                     "args": null,
                     "argumentDefinitions": []
                   }
@@ -691,11 +693,11 @@ return {
             "type": "SavePatchSuccess",
             "abstractKey": null
           },
-          (v15/*:: as any*/),
-          (v17/*:: as any*/),
+          (v16/*:: as any*/),
           (v18/*:: as any*/),
           (v19/*:: as any*/),
-          (v20/*:: as any*/)
+          (v20/*:: as any*/),
+          (v21/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -732,30 +734,30 @@ return {
                 "kind": "LinkedField",
                 "name": "patch",
                 "plural": false,
-                "selections": (v14/*:: as any*/),
+                "selections": (v15/*:: as any*/),
                 "storageKey": null
               }
             ],
             "type": "SavePatchSuccess",
             "abstractKey": null
           },
-          (v15/*:: as any*/),
-          (v17/*:: as any*/),
+          (v16/*:: as any*/),
           (v18/*:: as any*/),
           (v19/*:: as any*/),
-          (v20/*:: as any*/)
+          (v20/*:: as any*/),
+          (v21/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "8497ae879a983e09f620ccfee91ca455",
-    "id": "e8a501cbc5ca778110ef3a79fe316efbf17b9ba753da04146a66093bd150176d",
+    "cacheID": "e49d70f426539513232d8076c4e16d4a",
+    "id": "c1655f62cc93cee1c4ad4b4a0040d34e9ade4bf1c9c56760579600489104a0df",
     "metadata": {},
     "name": "PatchbayRelaySavePatchMutation",
     "operationKind": "mutation",
-    "text": "mutation PatchbayRelaySavePatchMutation(\n  $id: String!\n  $toml: String!\n  $createOnly: Boolean!\n) {\n  savePatch(id: $id, toml: $toml, createOnly: $createOnly) {\n    __typename\n    ... on SavePatchSuccess {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    ... on PatchAlreadyExists {\n      id\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n    ... on PatchWalkLawFailure {\n      refusals {\n        law\n        walk\n        keeper\n      }\n    }\n    ... on PatchAuthorityDenied {\n      reason\n    }\n    ... on PatchStorageFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  name\n  description\n  enabled\n  authority {\n    __typename\n  }\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    fusionPreset\n    fusionMember\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  walks {\n    id\n    keeper\n    tools\n    memory\n    review\n    instructions\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
+    "text": "mutation PatchbayRelaySavePatchMutation(\n  $id: String!\n  $toml: String!\n  $createOnly: Boolean!\n) {\n  savePatch(id: $id, toml: $toml, createOnly: $createOnly) {\n    __typename\n    ... on SavePatchSuccess {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    ... on PatchAlreadyExists {\n      id\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n    ... on PatchWalkLawFailure {\n      refusals {\n        law\n        walk\n        keeper\n      }\n    }\n    ... on PatchAuthorityDenied {\n      reason\n    }\n    ... on PatchStorageFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  name\n  description\n  enabled\n  authority {\n    __typename\n  }\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    fusionPreset\n    fusionMember\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  walks {\n    id\n    keeper\n    tools\n    memory\n    review\n    instructions\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    review\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
   }
 };
 })();

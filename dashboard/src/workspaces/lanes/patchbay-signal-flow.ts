@@ -100,11 +100,17 @@ function downstreamCablesFromTarget(
   if (!crossAsyncBoundaries) return []
   // The answer goes to the guest and opens no turn of the Keeper, so nothing leaves the Keeper because of it.
   if (parsed.port.kind === 'guest_reply') return []
+  // A guest's message rings its jack, not a turn, and only a guest turn answers a guest. A guest turn is still a
+  // turn of the Keeper, so the Keeper's other jacks ring after it (RFC a-slack-guest-speaks-in-the-keepers-chat-queue).
+  const guestTurn = parsed.port.kind === 'guest_turn'
 
   const targetKey = moduleAddrKey(parsed.target)
   return cables.filter((c) => {
     const src = parseOutJack(c.fromJack)
-    return src !== null && moduleAddrKey(src.owner) === targetKey
+    if (src === null || moduleAddrKey(src.owner) !== targetKey) return false
+    if (src.port.kind === 'guest_message') return false
+    if (src.port.kind === 'guest_answer') return guestTurn
+    return true
   })
 }
 

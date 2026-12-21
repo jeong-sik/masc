@@ -899,7 +899,43 @@ let outgoing_messages () =
          status "missing";
          shown "the key is [REDACTED]" ])
     (List.map (fun entry -> Yojson.Safe.to_string (Yojson.Safe.Util.member "message" entry))
-       (entries page))
+       (entries page));
+  let thread channel_id =
+    Surface_ref.Discord { guild_id = Some "G"; channel_id; channel_name = Some "general";
+                          parent_channel_id = Some "C"; thread_id = Some channel_id } in
+  let store = Attachment_store.create ~base_path in
+  let meta =
+    match Attachment_store.put ~declared_mime:"text/plain" ~filename:"details.txt"
+      ~origin:Attachment_store.Model_generated ~created_by:"studio"
+      ~retention:Attachment_store.Durable store ~bytes:"details" with
+    | Ok meta -> meta
+    | Error err -> fail (Attachment_store.put_error_to_string err) in
+  let blocks = Keeper_chat_blocks.with_sent_files ~attachment_ids:[meta.id]
+    "```chart\n{\"title\":\"studio.private!\",\"series\":[{\"label\":\"A\",\"values\":[1,2]}]}\n```\n\n| Name | Count |\n| --- | --- |\n| A | 2 |"
+    [ file "details.txt" meta.mime_type meta.bytes ]
+    |> Option.get in
+  let blocks = Keeper_chat_blocks.Thinking { content = "do-not-share"; redacted = false }
+               :: Keeper_chat_blocks.Svg { svg = "<svg>do-not-show</svg>"; cap = None } :: blocks in
+  let enriched channel_id at =
+    let id = post ~blocks (thread channel_id) "summary" in
+    add id at (A.Posted_message {message_id=id}) (Post Confirmed)
+  in
+  enriched "D1" 8.; enriched "D1" 9.; enriched "D2" 10.;
+  let page = read ~base_path ~readers:[keeper] None |> External_activity_message.enrich_page ~base_path in
+  let open Yojson.Safe.Util in
+  let receipts = List.map (member "message") (entries page) in
+  let route value = value |> member "context" |> member "id" |> to_string in
+  (match receipts with
+   | different :: first :: second :: _ ->
+     check string "same actual thread" (route first) (route second);
+     check bool "same channel label alone cannot join threads" false (route first = route different);
+     check (list string) "structured data only" ["chart";"table"]
+       (member "blocks" first |> to_list |> List.map (fun block -> member "t" block |> to_string));
+     check string "redacted chart" "[REDACTED]" (first |> member "blocks" |> index 0 |> member "title" |> to_string);
+     check string "verified local file" meta.id (first |> member "media" |> index 0 |> member "id" |> to_string);
+     check bool "no private reasoning" false
+       (String_util.contains_substring (Yojson.Safe.to_string first) "do-not-")
+   | _ -> fail "expected three rich messages")
 
 let prune_and_auto_vacuum () =
   in_workspace @@ fun base_path directory ->

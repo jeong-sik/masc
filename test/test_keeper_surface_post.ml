@@ -557,8 +557,8 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        in
        check (list (pair (pair string (option string)) (pair (option int) (option string))))
          "the post row lists the sent files"
-         [ (("cat.png", Some "image/png"), (Some (String.length tiny_png), None))
-         ; (("riff.mid", Some "audio/midi"), (Some (String.length tiny_midi), None))
+         [ (("cat.png", Some "image/png"), (Some (String.length tiny_png), Some (Attachment_store.url_of_id png_id)))
+         ; (("riff.mid", Some "audio/midi"), (Some (String.length tiny_midi), Some (Attachment_store.url_of_id midi_id)))
          ; (("chart-1.png", Some "image/png"), (!chart_bytes, None))
          ]
          (List.map (fun (name, mime, size, src) -> ((name, mime), (size, src))) recorded);

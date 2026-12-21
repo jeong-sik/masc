@@ -113,6 +113,10 @@ let with_figures ~content attachments =
   | None -> combine []
 ;;
 
+let attachment_ids = function
+  | Keeper_surface_post.Files (first, rest) -> first :: rest
+  | Text_only | Voice_message _ -> []
+
 let sent_files = function
   | Channel_gate_discord_state.Uploads (first, rest) -> first :: rest
   | Channel_gate_discord_state.Voice clip -> [ Discord_rest_client.voice_clip_upload clip ]

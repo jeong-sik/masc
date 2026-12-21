@@ -271,6 +271,26 @@ let test_streaming_invalid_ms_distinguishes_not_finite_from_negative () =
     Metrics.metric_llm_provider_streaming_first_chunk_invalid
     ~labels:first_negative ~before:before_negative ~delta:1.0
 
+let test_aggregate_preserves_invalid_interval_signal () =
+  let module Aggregate = Llm_provider.Metrics.Aggregating in
+  let provider = "stream" and model_id = "clock-jump" in
+  let labels = [ "provider", provider; "model", model_id ] in
+  let invalid = Metrics.metric_llm_provider_streaming_inter_chunk_invalid in
+  let duration = Metrics.metric_llm_provider_streaming_inter_chunk in
+  let negative = labels @ [ "reason", "negative" ] in
+  let bad = metric invalid ~labels:negative in
+  let count = metric (duration ^ "_count") ~labels in
+  let before = metric duration ~labels in
+  let agg = Aggregate.create ~inner:(Bridge.make_sink ()) () in
+  let sink = Aggregate.to_hooks agg in
+  sink.on_streaming_chunk ~provider ~model_id ~chunk_index:1 ~inter_chunk_ms:(-1000.);
+  sink.on_streaming_chunk ~provider ~model_id ~chunk_index:2 ~inter_chunk_ms:500.;
+  check_metric_delta "one diagnostic" invalid ~labels:negative ~before:bad ~delta:1.;
+  check_metric_delta "measured count" (duration ^ "_count") ~labels ~before:count ~delta:1.;
+  check_metric_delta "measured seconds" duration ~labels ~before ~delta:0.5;
+  let row = List.hd (Aggregate.snapshot agg) in
+  Alcotest.(check int) "valid local count" 1 row.inter_chunk_ms_count
+
 let test_request_latency_missing_provider_counter () =
   let model_id =
     Printf.sprintf "bridge-latency-provider-missing-%d" (Unix.getpid ())
@@ -777,6 +797,8 @@ let () =
             "streaming invalid ms distinguishes not_finite from negative"
             `Quick
             test_streaming_invalid_ms_distinguishes_not_finite_from_negative;
+          Alcotest.test_case "raw interval diagnostics" `Quick
+            test_aggregate_preserves_invalid_interval_signal;
           Alcotest.test_case
             "request latency missing provider increments typed clamp reason" `Quick
             test_request_latency_missing_provider_counter;

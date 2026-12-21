@@ -75,10 +75,12 @@ type t =
         elapsed time-to-first-response-chunk.
         @since 0.193.12 *)
   ; on_streaming_chunk : streaming_chunk_observer
-    (** Fired for each subsequent parsed streaming response event.
-        [inter_chunk_ms] is monotonic elapsed time since the previous
-        measured parsed event. [chunk_index] is the zero-based index reported by
-        the streaming telemetry event.  @since 0.193.12 *)
+    (** Raw difference between adjacent measured dispatch times. A clock
+        regression can produce a negative value. Diagnostic sinks can report
+        it, while duration aggregates accept only {!Duration.of_ms} samples.
+        Missing timestamps yield no difference. [chunk_index] is the
+        zero-based index of the current dispatch.
+        @since 0.193.12 *)
   }
 
 (** No-op metrics — all callbacks do nothing. *)

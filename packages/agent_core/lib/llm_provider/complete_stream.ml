@@ -992,30 +992,23 @@ let complete_stream_http
                     last_chunk_t := elapsed_ms;
                     chunk_counter := 1)
                   else (
-                    (* Advance the index and previous timestamp even if
-                       this pair cannot supply a valid interval. *)
+                    (* Preserve the raw pair for diagnostics. Only usable
+                       intervals enter the distribution. Missing endpoints
+                       never create a gap across nonadjacent dispatches. *)
                     let gap =
                       match elapsed_ms, !last_chunk_t with
                       | Some now, Some last ->
-                        let ms = now -. last in
-                        (match Metrics.Duration.of_ms ms with
-                         | Ok _ -> Some ms
+                        let inter_chunk_ms = now -. last in
+                        Metrics.deliver (fun () ->
+                          metrics.on_streaming_chunk
+                            ~provider ~model_id:model ~chunk_index:!chunk_counter
+                            ~inter_chunk_ms);
+                        (match Metrics.Duration.of_ms inter_chunk_ms with
+                         | Ok _ -> Some inter_chunk_ms
                          | Error _ -> None)
                       | Some _, None | None, _ -> None
                     in
                     Option.iter (fun inter_chunk_ms ->
-                       (* Agent Core contract: per-chunk [Streaming_chunk_n] publish
-                          removed. Inter-chunk gaps are accumulated for the
-                          percentile reservoir in [Streaming_summary]. Metrics
-                          sinks still receive the raw sample so aggregate backends
-                          can preserve latency counters without re-expanding the
-                          public telemetry stream. *)
-                       Metrics.deliver (fun () ->
-                         metrics.on_streaming_chunk
-                           ~provider
-                           ~model_id:model
-                           ~chunk_index:!chunk_counter
-                           ~inter_chunk_ms);
                        let seen = !inter_chunk_total_seen in
                        inter_chunk_total_seen := seen + 1;
                        inter_chunk_max

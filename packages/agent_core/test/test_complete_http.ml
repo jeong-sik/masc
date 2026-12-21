@@ -4000,11 +4000,13 @@ let test_stream_clock_discontinuity scenario () =
     let on_request () = tick (match scenario with `Missing_first -> 9. | _ -> 12.) in
     let url = start_sse_server ~sw ~net:env#net ~on_request body in
     let samples = ref [] and summary = ref None in
-    let metrics : Metrics.t =
+    let inner : Metrics.t =
       { Metrics.noop with
         on_streaming_chunk = (fun ~provider:_ ~model_id:_ ~chunk_index ~inter_chunk_ms ->
           samples := (chunk_index, inter_chunk_ms) :: !samples) }
     in
+    let aggregate = Metrics.Aggregating.create ~inner () in
+    let metrics = Metrics.Aggregating.to_hooks aggregate in
     let on_event = function
       | Types.Connected -> ()
       | event ->
@@ -4030,16 +4032,20 @@ let test_stream_clock_discontinuity scenario () =
     let response = match outcome.result with Ok value -> value | Error _ -> fail "stream failed" in
     let count, ttft, prefill, p50, p95, maximum = Option.get !summary in
     let interval = option (float 0.) in
+    let row = List.hd (Metrics.Aggregating.snapshot aggregate) in
     (match scenario with
      | `Backwards ->
        check bool "multiple events" true (count > 1);
-       check int "no valid gaps" 0 (List.length !samples);
+       check int "one diagnostic per invalid pair" (count - 1) (List.length !samples);
+       check int "no valid gaps" 0 row.inter_chunk_ms_count;
        check (triple interval interval interval) "no quantiles"
          (None, None, None) (p50, p95, maximum)
      | `Recovery ->
-       check (list (pair int (float 0.))) "gaps resume at the next valid interval"
-         (List.init (count - 2) (fun i -> i + 2, if i = 0 then 500. else 0.))
+       check (list (pair int (float 0.))) "raw intervals include the clock regression"
+         ((1, -1000.) :: List.init (count - 2) (fun i -> i + 2, if i = 0 then 500. else 0.))
          (List.rev !samples);
+       check int "the negative interval does not count" (count - 2) row.inter_chunk_ms_count;
+       check (float 0.) "only valid gaps accumulate" 500. row.inter_chunk_ms_sum;
        check interval "maximum valid gap" (Some 500.) maximum
      | `Missing_first ->
        check string "both deltas" "firstsecond" (Types.text_of_response response);

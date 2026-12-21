@@ -1063,7 +1063,7 @@ let test_runtime_walk_store_to_tui () =
         ~dispatch:Runtime_attempt_dispatch.Dispatched refused
     ; Evidence.observe_failure ~runtime_id:"repeated.runtime" ~attempt:2
         ~dispatch:Runtime_attempt_dispatch.Dispatched limited ] in
-  let earlier = {Evidence.failures;terminal=Evidence.observe_terminal
+  let earlier = {Evidence.failures;terminal=Evidence.observe_terminal ~checked_waits:[]
     ~runtime_id:"repeated.runtime" ~attempt:1 ~held:[] refused} in
   let recovered = {earlier with terminal=Evidence.Terminal_not_observed} in
   let decode json =

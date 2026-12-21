@@ -144,9 +144,8 @@ type operator_disposition_kind =
   (** The turn failed; the Keeper remains live and may retry on a later
       keepalive cycle. A provider failure, an internal error and an accept
       rejection read this kind only with no degraded-retry lane on the
-      receipt. The kind does not read the lane walk inside the turn:
-      [runtime_lane_attempt_count] says how many candidates that walk routed
-      to. *)
+      receipt. For client admission, walk evidence identifies a checked or
+      uncalled alternative on a provider hold. An attempt count alone never suffices. *)
   | Disp_pass_next_model
   | Disp_operator_action_required
   (** The turn is terminal and names a known operator-only repair. No runtime
@@ -174,8 +173,10 @@ type operator_disposition_reason =
   | Reason_config_invalid
   (** A setting the runtime rejected before provider dispatch
       ({!Keeper_terminal_reason.Config_invalid}). Paired with
-      [Disp_operator_action_required]; the operator edits the runtime's toml.
-      The receipt does not claim a fallback that did not happen. *)
+      [Disp_operator_action_required] when no observed alternative can
+      resolve it. A client-local refusal with another candidate on a
+      provider-stated hold uses [Reason_provider_runtime_error] or, with
+      a degraded-retry lane on the receipt, [Reason_degraded_retry]. *)
   | Reason_authorization_refused
   (** The provider refused the request under authorization before the turn
       could proceed ({!Keeper_terminal_reason.Authorization_refused}). Paired

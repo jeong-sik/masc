@@ -15,6 +15,7 @@ type terminal =
       ; attempt : int
       ; failure : Keeper_request_failure.t
       ; held : held list
+      ; checked_waits : held list
       }
 
 type t = { failures : failure list; terminal : terminal }
@@ -31,8 +32,9 @@ let observe_failure ~runtime_id ~attempt ~dispatch error =
   {attempt;runtime_id;dispatch;failure=Keeper_request_failure.of_core_error error;
    api_candidate_fault}
 
-let observe_terminal ~runtime_id ~attempt ~held error =
-  Candidate_terminal {runtime_id;attempt;failure=Keeper_request_failure.of_core_error error;held}
+let observe_terminal ~runtime_id ~attempt ~held ~checked_waits error =
+  Candidate_terminal
+    {runtime_id;attempt;failure=Keeper_request_failure.of_core_error error;held;checked_waits}
 
 module Fault = Llm_provider.Candidate_fault
 
@@ -81,34 +83,31 @@ let failure_fields (value : failure) =
     "api_candidate_fault",(match value.api_candidate_fault with
       | Some fault -> fault_to_json fault | None -> `Null)]
 
-let failure_to_json value = `Assoc (failure_fields value)
-
 let held_to_json ({runtime_id;until} : held) =
   `Assoc ["runtime_id",`String runtime_id;"until",`Float until]
 
-let candidate_terminal_fields ~runtime_id ~attempt ~failure ~held =
-  ["kind",`String "candidate";"runtime_id",`String runtime_id;
-   "attempt",`Int attempt;"failure",Keeper_request_failure.to_yojson failure;
-   "held",`List (List.map held_to_json held)]
-
-let terminal_to_json = function
-  | Terminal_not_observed -> `Assoc ["kind",`String "not_observed"]
-  | Candidate_terminal {runtime_id;attempt;failure;held} ->
-    `Assoc (candidate_terminal_fields ~runtime_id ~attempt ~failure ~held)
-
-let to_yojson {failures;terminal} =
-  `Assoc ["failures",`List (List.map failure_to_json failures);"terminal",terminal_to_json terminal]
-
-let to_observation_yojson {failures;terminal} =
-  let failure_json (value : failure) =
-    `Assoc (("summary",`String (Keeper_request_failure.summary value.failure))
-      ::failure_fields value) in
+let encode ~summaries {failures;terminal} =
+  let describe failure fields =
+    if summaries then ("summary",`String (Keeper_request_failure.summary failure)) :: fields
+    else fields
+  in
+  let failure_json (value : failure) = `Assoc (describe value.failure (failure_fields value)) in
   let terminal_json = match terminal with
-    | Terminal_not_observed -> terminal_to_json terminal
-    | Candidate_terminal {runtime_id;attempt;failure;held} ->
-      `Assoc (candidate_terminal_fields ~runtime_id ~attempt ~failure ~held
-        @ ["summary",`String (Keeper_request_failure.summary failure)]) in
+    | Terminal_not_observed -> `Assoc ["kind",`String "not_observed"]
+    | Candidate_terminal {runtime_id;attempt;failure;held;checked_waits} ->
+      let checked = match checked_waits with
+        | [] -> []
+        | _ :: _ -> ["checked_waits",`List (List.map held_to_json checked_waits)]
+      in
+      `Assoc (describe failure
+        (("kind",`String "candidate") :: ("runtime_id",`String runtime_id) ::
+         ("attempt",`Int attempt) :: ("failure",Keeper_request_failure.to_yojson failure) ::
+         ("held",`List (List.map held_to_json held)) :: checked))
+  in
   `Assoc ["failures",`List (List.map failure_json failures);"terminal",terminal_json]
+
+let to_yojson = encode ~summaries:false
+let to_observation_yojson = encode ~summaries:true
 
 open Result.Syntax
 
@@ -178,7 +177,7 @@ let held_of_json json =
   | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     Error "runtime walk held until must be a finite float"
 
-let held_list_of_json fields = match List.assoc "held" fields with
+let held_list_of_json = function
   | `List values ->
     let rec read acc = function
       | [] -> Ok (List.rev acc)
@@ -187,19 +186,33 @@ let held_list_of_json fields = match List.assoc "held" fields with
   | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
     Error "runtime walk held must be a list"
 
-let terminal_of_json json =
+let terminal_of_json ~summaries json =
   let* fields=object_fields json in
   let* kind=string_field "kind" fields in
   match kind with
   | "not_observed" ->
     let* ()=exact_fields ["kind"] fields in Ok Terminal_not_observed
   | "candidate" ->
-    let* ()=exact_fields ["kind";"runtime_id";"attempt";"failure";"held"] fields in
+    let keys = ["kind";"runtime_id";"attempt";"failure";"held"] in
+    let keys = if summaries then "summary" :: keys else keys in
+    let checked = List.assoc_opt "checked_waits" fields in
+    let* () = exact_fields (if Option.is_some checked then "checked_waits" :: keys else keys) fields in
     let* runtime_id=string_field "runtime_id" fields in
     let* attempt=ordinal fields in
     let* failure=Keeper_request_failure.of_yojson (List.assoc "failure" fields) in
-    let* held=held_list_of_json fields in
-    Ok (Candidate_terminal {runtime_id;attempt;failure;held})
+    let* held = held_list_of_json (List.assoc "held" fields) in
+    let* checked_waits = match checked with
+      | None -> Ok []
+      | Some values -> held_list_of_json values
+    in
+    let* () =
+      if summaries then
+        let* summary = string_field "summary" fields in
+        if String.equal summary (Keeper_request_failure.summary failure) then Ok ()
+        else Error "runtime walk terminal summary disagrees with the source failure"
+      else Ok ()
+    in
+    Ok (Candidate_terminal {runtime_id;attempt;failure;held;checked_waits})
   | _ -> Error "unknown runtime walk terminal kind"
 
 let decode_with ~failure_decoder ~terminal_decoder json =
@@ -216,7 +229,7 @@ let decode_with ~failure_decoder ~terminal_decoder json =
   let* terminal=terminal_decoder (List.assoc "terminal" fields) in
   Ok {failures;terminal}
 
-let of_yojson = decode_with ~failure_decoder:failure_of_json ~terminal_decoder:terminal_of_json
+let of_yojson = decode_with ~failure_decoder:failure_of_json ~terminal_decoder:(terminal_of_json ~summaries:false)
 
 let with_summary ~fields:expected ~decode ~summary json =
   let* fields=object_fields json in
@@ -232,22 +245,6 @@ let observation_failure_of_json =
     ~decode:failure_of_json
     ~summary:(fun (value : failure) -> Keeper_request_failure.summary value.failure)
 
-let observation_terminal_of_json json =
-  let* fields=object_fields json in
-  let* kind=string_field "kind" fields in
-  match kind with
-  | "not_observed" -> terminal_of_json json
-  | "candidate" ->
-    let* ()=exact_fields ["kind";"runtime_id";"attempt";"failure";"held";"summary"] fields in
-    let* summary=string_field "summary" fields in
-    let* terminal=terminal_of_json (`Assoc (List.remove_assoc "summary" fields)) in
-    (match terminal with
-     | Candidate_terminal {failure;_} ->
-       if String.equal summary (Keeper_request_failure.summary failure) then Ok terminal
-       else Error "runtime walk terminal summary disagrees with the source failure"
-     | Terminal_not_observed -> Error "runtime walk terminal is not a candidate")
-  | _ -> Error "unknown runtime walk terminal kind"
-
 let of_observation_yojson =
   decode_with ~failure_decoder:observation_failure_of_json
-    ~terminal_decoder:observation_terminal_of_json
+    ~terminal_decoder:(terminal_of_json ~summaries:true)

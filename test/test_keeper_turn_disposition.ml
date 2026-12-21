@@ -107,6 +107,45 @@ let test_lossy_terminal_wire_never_manufactures_typed_cause () =
            (D.of_wire wire)))
 ;;
 
+let test_native_isolation_diagnosis () =
+  let module Refusal = Keeper_account_refusal in
+  let raw_error = "opaque-config-value" in
+  let diagnose refusal =
+    let core_error = Refusal.core_error refusal in
+    let terminal = Legacy.of_failure ~raw_error core_error in
+    let expected = Refusal.to_string refusal in
+    Alcotest.(check string) "turn uses the safe reason" expected terminal.summary;
+    let reason =
+      Unified_types.registry_failure_reason_of_terminal_reason
+        ~core_error terminal ~raw_error
+        ~terminal_error_origin:(Unified_types.Terminal_error_from
+          { runtime_id = "original.client"; attempt = 3 })
+      |> Option.get
+    in
+    let surface =
+      Status_blocker.runtime_blocker_surface_of_failure_reason
+        ~latest_receipt:(fun () -> Masc.Keeper_execution_receipt.No_receipt)
+        reason
+      |> Option.get
+    in
+    Alcotest.(check bool) "blocker carries the diagnosis" true
+      (String_util.contains_substring (Lazy.force surface.summary) expected);
+    Alcotest.(check bool) "no untrusted text in the blocker" false
+      (String_util.contains_substring (Lazy.force surface.summary) raw_error);
+    reason, terminal.next_action, surface.blocker_class
+  in
+  (match diagnose Refusal.Client_needs_native_tools with
+   | Registry.Provider_runtime_error { runtime_id = Some "original.client"; _ },
+     Some "inspect_runtime_attempts", Status_blocker.Blocked_by_provider_runtime_error -> ()
+   | _ -> Alcotest.fail "one client's limitation was attributed to the entire configuration");
+  match diagnose Refusal.Native_posture_not_permitted with
+  | Registry.Turn_configuration_error { code; field = None; _ },
+    _, Status_blocker.Blocked_by_turn_configuration_error ->
+    Alcotest.(check string) "a requested posture needs a configuration change"
+      (Refusal.to_wire Refusal.Native_posture_not_permitted) code
+  | _ -> Alcotest.fail "a prohibited posture was reported as a provider outage"
+;;
+
 let test_registry_failure_reason_preserves_typed_configuration_error () =
   let classify core_error =
     let raw_error = Agent_core.Error.to_string core_error in
@@ -362,6 +401,8 @@ let () =
             "typed configuration error stays typed"
             `Quick
             test_registry_failure_reason_preserves_typed_configuration_error
+        ; Alcotest.test_case "native isolation separates client from request" `Quick
+            test_native_isolation_diagnosis
         ] )
     ; ( "turn finalization"
       , [ Alcotest.test_case

@@ -98,6 +98,7 @@ type degraded_retry_reason =
   | Server_error
   | Auth_error
   | Deferred_runtime_lane
+  | Provider_release_wait
   | Empty_no_progress
   | Thinking_only_no_progress
   | Truncated_no_progress
@@ -124,11 +125,15 @@ type degraded_retry =
     - API [ServerError] and transient provider [ServerError] → ["server_error"]
     - [AuthError] → ["auth_error"]
 
+    A [Provider_release_wait] requires a carried provider wait and the
+    actual [deferred_to] target of that wait. A serialized diagnostic or
+    a wait on a different runtime does not name the deferred reason.
+
     Production callers label the deferred lane suffix
     ([Keeper_unified_turn], [Keeper_unified_turn_execution],
     [Keeper_agent_run]). *)
 val recoverable_runtime_failure_reason :
-  Agent_core.Error.t -> degraded_retry_reason option
+  ?deferred_to:string -> Agent_core.Error.t -> degraded_retry_reason option
 
 (** The labelled retry a deferred lane stands for: the runtime the lane names
     next, and why the failure that deferred it is continuable. Falls back to

@@ -110,6 +110,10 @@ type lane_terminal_error =
         They follow the last candidate the walk called, which is
         [origin_runtime_id] unless an earlier context overflow outranked that
         candidate's error. Empty when the walk ended for another reason. *)
+  ; checked_waits : Keeper_runtime_walk_evidence.held list
+    (** The walk learned these provider waits while checking candidates
+        without sending the turn. In check order, separately from uncalled
+        candidates and independent of whether this input can be deferred. *)
   }
 
 val deferred_runtime_ids : deferred_runtime_lane -> string list

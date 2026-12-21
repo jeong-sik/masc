@@ -923,8 +923,9 @@ max-context = 400000
   in
   with_model_catalog_content spare_run_catalog @@ fun () ->
   with_runtime_config (toml ()) @@ fun () ->
-  let run ?official_client_continuation ?on_request_execution_ready ~walk_owner ~runtime_id ~expected ~answered () =
-    let errors = ref [] in
+  let run ?official_client_continuation ?on_request_execution_ready ?(held = [])
+        ~walk_owner ~runtime_id ~expected ~answered () =
+    let errors = ref [] and terminal = ref None in
     let before = Exact_output_fixture.post_count server in
     let result =
       Driver.run_named
@@ -939,8 +940,15 @@ max-context = 400000
         ~agent_core_tools:[] ~sw ~net:env#net
         ~on_runtime_attempt_error:(fun ~runtime_id ~attempt ~dispatch error ->
           errors := (runtime_id, attempt, dispatch, error) :: !errors)
+        ~on_runtime_lane_terminal_error:(fun record -> terminal := Some record)
         ()
     in
+    (match !terminal with
+     | Some {origin_runtime_id; origin_attempt = 0; held = observed; _} when not answered ->
+       Alcotest.(check string) "admission refusal origin" runtime_id origin_runtime_id;
+       Alcotest.(check bool) "actual provider holds on the terminal" true (held = observed)
+     | None when answered -> ()
+     | _ -> Alcotest.fail "unexpected admission refusal terminal");
     (match List.rev !errors with
      | [(id, 0, Masc.Keeper_attempt_dispatch.Rejected_before_dispatch, err)]
        when id = runtime_id && Keeper_account_refusal.of_core_error err = Some expected -> ()
@@ -999,6 +1007,14 @@ max-context = 400000
   in
   declare "none";
   run ~walk_owner ~expected ~answered:true ();
+  Fun.protect ~finally:Runtime_quota_window.reset_for_testing (fun () ->
+    let runtime_id = "spare_c.wide_model" in
+    let scope = Runtime.quota_scope_of_runtime_id runtime_id |> Option.get in
+    let until = Unix.gettimeofday () +. spare_run_rest_s in
+    Runtime_quota_window.note_exhausted ~scope ~source:Provider_quota_refused ~resets_at:until;
+    run ~held:[{Keeper_runtime_walk_evidence.runtime_id; until}] ~walk_owner ~expected
+      ~answered:false ();
+    run ~official_client_continuation ~walk_owner ~expected ~answered:false ());
   (* A non-rotating account denial takes precedence over client capability. *)
   let account_home = Filename.concat accounts "fixture/codex" in
   Fs_compat.mkdir_p account_home;
@@ -9317,6 +9333,67 @@ let test_probe_wait_expires_while_reporting () =
     | _ -> Alcotest.fail "an elapsed wait must still leave the checkpoint claimable")
 ;;
 
+let test_client_refusal_after_dated_probe () =
+  let module EC = Masc.Keeper_error_classify in
+  let primary = "other.test_model" and sent = "shared_a.test_model"
+  and other = "shared_b.test_model" in
+  let exercise candidates continuation ~rescheduled =
+    with_quota_lane_rests_reset (fun () ->
+      let attempted = ref [] in
+      let busy = Agent_core.Error.Api
+        (Agent_core.Retry.ServerError { status = 503; message = "down" }) in
+      let quota = Agent_core.Error.Api
+          (Agent_core.Retry.RateLimited { retry_after = Some 60.; message = "limit" }) in
+      let refusal = Keeper_account_refusal.core_error Client_needs_native_tools in
+      let deferred = ref [] and terminal = ref None in
+      let retry_deferral = collecting_deferral continuation deferred in
+      let before = Unix.gettimeofday () in
+      let result =
+        Driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+          ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
+          ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+          ~on_lane_terminal_error:(fun record -> terminal := Some record)
+          ~composed_request_of:(fun ~attempt ->
+            let id = List.nth candidates attempt in
+            if String.equal id sent then Driver.Composed { transmitted_bytes = 20 }
+            else if String.equal id primary then Driver.Scope_probe_only
+            else Driver.Not_composed)
+          ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
+            attempted := runtime_id :: !attempted;
+            if String.equal runtime_id primary then attempt_without_effect (Error quota) None
+            else if String.equal runtime_id sent then attempt_without_effect (Error busy) None
+            else if String.equal runtime_id other then attempt_rejected_before_dispatch refusal
+            else unexpected_candidate runtime_id)
+          candidates
+      in
+      Alcotest.(check (list string)) "the walk attempted each path in order" candidates (List.rev !attempted);
+      Alcotest.(check bool) "keep the final client refusal" true (result = Error refusal);
+      (match !terminal with
+       | Some { origin_runtime_id; held = []; checked_waits = [{runtime_id; until}]; _ } ->
+         Alcotest.(check string) "the terminal client differs from the wait" other origin_runtime_id;
+         Alcotest.(check string) "keep the attempted path" primary runtime_id;
+         Alcotest.(check bool) "the release is exactly the provider's wait after the probe" true
+           (until >= before +. 60. && until <= Unix.gettimeofday () +. 60.)
+       | _ -> Alcotest.fail "a checked path must not be reported as uncalled");
+      match !deferred with
+      | [lane] when rescheduled ->
+        let retry = EC.degraded_retry_of_deferred_lane lane in
+        Alcotest.(check string) "resume on the candidate already probed" primary retry.next_runtime;
+        Alcotest.(check string) "the receipt preserves the wait" Keeper_internal_error.provider_paths_waiting_kind
+          (EC.degraded_retry_reason_to_string retry.fallback_reason)
+      | [] when not rescheduled -> ()
+      | _ -> Alcotest.fail "the wait must not change the input's continuation policy")
+  in
+  let operation_id = Keeper_operation_id.of_string "kmsg-probe-client" |> Result.get_ok in
+  let resume = Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry } in
+  exercise [primary; other] resume ~rescheduled:true;
+  exercise [sent; primary; other] resume ~rescheduled:false;
+  exercise [primary; sent; other] resume ~rescheduled:false;
+  exercise [primary; other] resume_chat_operation ~rescheduled:false;
+  exercise [primary; other] Driver.Restart_cycle ~rescheduled:false
+;;
+
 let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
   let primary = "shared_a.test_model" and sibling = "shared_b.test_model"
   and other = "other.test_model" in
@@ -9808,9 +9885,11 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
            ; failure_release_at
            ; last_composed_request
            ; held
+           ; checked_waits
            ; lane_error = _
            ; checkpoint_after = _
            } ->
+         Alcotest.(check bool) "no checks in an all-held walk" true (checked_waits = []);
          Alcotest.(check string) "terminal origin is earliest candidate"
            "other.test_model" origin_runtime_id;
          Alcotest.(check int) "zero attempts were opened" 0 origin_attempt;
@@ -12966,6 +13045,8 @@ let () =
             test_preflight_limit_keeps_runtime_retry;
           Alcotest.test_case "a probe wait can elapse while its failure is reported" `Quick
             test_probe_wait_expires_while_reporting;
+          Alcotest.test_case "client admission preserves an earlier scope probe wait" `Quick
+            test_client_refusal_after_dated_probe;
           Alcotest.test_case "an unsent final candidate keeps earlier and waiting-rest waits" `Quick
             test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits;
           Alcotest.test_case "K3 stated wait and K4 undated budget fallback (#58306)" `Quick

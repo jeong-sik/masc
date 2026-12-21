@@ -128,6 +128,33 @@ let receipt_operator_disposition receipt_json =
   | Some _, None | None, Some _ | None, None -> None
 ;;
 
+(* A client admission failure alone says nothing about the rest of the
+   assignment. A different candidate can be waiting without a call, or
+   already probed, even when this input cannot be deferred. The walk
+   records both independently of retries. Require the terminal and its
+   actual pre-dispatch failure to agree. The receipt's runtime_id can name
+   the original assignment instead of the failed candidate. *)
+let client_refused_with_held_alternative err (receipt : t) =
+  let module Refusal = Keeper_account_refusal in
+  let open Keeper_runtime_walk_evidence in
+  match Refusal.of_core_error err, receipt.runtime_lane_evidence with
+  | None, _ | Some _, None | Some _, Some { terminal = Terminal_not_observed; _ } -> false
+  | Some refusal, Some { failures; terminal = Candidate_terminal
+      { runtime_id; attempt; failure; held; checked_waits } } ->
+    let cause = Keeper_request_failure.Account_refused refusal in
+    let other (wait : held) = not (String.equal wait.runtime_id runtime_id) in
+    Refusal.candidate_local refusal
+    && failure.cause = cause
+    && (List.exists other held || List.exists other checked_waits)
+    && List.exists
+         (fun (observed : failure) ->
+            observed.attempt = attempt
+            && String.equal observed.runtime_id runtime_id
+            && observed.dispatch = Rejected_before_dispatch
+            && observed.failure.cause = cause)
+         failures
+;;
+
 let operator_disposition (receipt : t)
   : operator_disposition_kind * operator_disposition_reason
   =
@@ -281,12 +308,13 @@ let operator_disposition (receipt : t)
        Disp_effect_review_required, Reason_terminal_effect_failed
      | Keeper_terminal_reason.Runtime_exhausted ->
        Disp_fail_open_next_runtime, Reason_runtime_exhausted
-     (* Two refusals that both stop the turn before dispatch and both need a
-        human, but need different things from that human. They are separate
-        classes, so a third pre-dispatch refusal added later cannot silently
-        inherit either label. *)
      | Keeper_terminal_reason.Config_invalid ->
-       Disp_operator_action_required, Reason_config_invalid
+       if client_refused_with_held_alternative err receipt
+       then (
+         if degraded_retry_on_the_receipt
+         then Disp_fail_open_next_runtime, Reason_degraded_retry
+         else Disp_retry_later, Reason_provider_runtime_error)
+       else Disp_operator_action_required, Reason_config_invalid
      | Keeper_terminal_reason.Authorization_refused ->
        (* The error says the provider refused under authorization and nothing
           more. In September every one of these 852 turns was a usage limit

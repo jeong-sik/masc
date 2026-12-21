@@ -22,7 +22,7 @@ let test_mixed_candidate_failures () =
     0 "missing.binding" (Agent_core.Error.Internal "candidate unavailable") in
   let first=observe 1 "glm.first" refused and last=observe 2 "glm.last" limited in
   let evidence=decode {Evidence.failures=[preflight;first;last];
-    terminal=Evidence.observe_terminal ~runtime_id:"glm.last" ~attempt:2 ~held:[] limited} in
+    terminal=Evidence.observe_terminal ~checked_waits:[] ~runtime_id:"glm.last" ~attempt:2 ~held:[] limited} in
   check (list (pair int string)) "walk order and original candidate ordinals survive"
     [0,"missing.binding";1,"glm.first";2,"glm.last"]
     (List.map (fun (failure:Evidence.failure) -> failure.attempt,failure.runtime_id) evidence.failures);
@@ -43,10 +43,10 @@ let test_mixed_candidate_failures () =
 let test_earlier_terminal_and_repeated_runtime () =
   let first=observe 0 "same.runtime" overflow and last=observe 1 "same.runtime" limited in
   let evidence=decode {Evidence.failures=[first;last];
-    terminal=Evidence.observe_terminal ~runtime_id:"same.runtime" ~attempt:0 ~held:[] overflow} in
+    terminal=Evidence.observe_terminal ~checked_waits:[] ~runtime_id:"same.runtime" ~attempt:0 ~held:[] overflow} in
   check int "repeated runtime ids retain both independent attempts" 2 (List.length evidence.failures);
   match evidence.terminal with
-  | Evidence.Candidate_terminal {runtime_id;attempt;failure;held=_} ->
+  | Evidence.Candidate_terminal {runtime_id;attempt;failure;held=_;checked_waits=_} ->
     check string "terminal origin is the original candidate" "same.runtime" runtime_id;
     check int "terminal points at the earlier attempt, not the list tail" 0 attempt;
     check bool "terminal's own typed error is preserved" true
@@ -60,7 +60,7 @@ let test_successful_fallback_and_unobserved_terminal () =
     (List.length evidence.failures);
   check bool "no terminal callback does not invent a failure origin" true
     (evidence.terminal=Evidence.Terminal_not_observed);
-  let transformed=decode {evidence with terminal=Evidence.observe_terminal
+  let transformed=decode {evidence with terminal=Evidence.observe_terminal ~checked_waits:[]
     ~runtime_id:"first.runtime" ~attempt:0 ~held:[] (Agent_core.Error.Internal "effect settlement unknown")} in
   match transformed.terminal with
   | Evidence.Candidate_terminal {failure;_} ->
@@ -93,7 +93,7 @@ let test_rate_limit_hint_survives_persisted_walk () =
   List.iter (fun (error, provider, retry_after, detail) ->
     let evidence = decode
       { Evidence.failures = [observe 0 "limited.runtime" error]
-      ; terminal = Evidence.observe_terminal ~runtime_id:"limited.runtime" ~attempt:0 ~held:[] error
+      ; terminal = Evidence.observe_terminal ~checked_waits:[] ~runtime_id:"limited.runtime" ~attempt:0 ~held:[] error
       } in
     let check_cause failure =
       match failure.Keeper_request_failure.cause with
@@ -126,7 +126,7 @@ let test_admission_wait_survives_persisted_walk () =
   let waited=observe 0 "queued.runtime" (timeout Llm_provider.Http_client.Queue)
   and slow=observe 1 "slow.runtime" (timeout Llm_provider.Http_client.First_token) in
   let evidence=decode {Evidence.failures=[waited;slow];
-    terminal=Evidence.observe_terminal ~runtime_id:"slow.runtime" ~attempt:1 ~held:[]
+    terminal=Evidence.observe_terminal ~checked_waits:[] ~runtime_id:"slow.runtime" ~attempt:1 ~held:[]
       (timeout Llm_provider.Http_client.First_token)} in
   match evidence.failures with
   | [waited;slow] ->
@@ -146,7 +146,7 @@ let test_unopened_connection_survives_persisted_walk () =
   let unopened=observe 0 "unopened.runtime" refused
   and dropped=observe 1 "dropped.runtime" reset in
   let evidence=decode {Evidence.failures=[unopened;dropped];
-    terminal=Evidence.observe_terminal ~runtime_id:"dropped.runtime" ~attempt:1 ~held:[] reset} in
+    terminal=Evidence.observe_terminal ~checked_waits:[] ~runtime_id:"dropped.runtime" ~attempt:1 ~held:[] reset} in
   match evidence.failures with
   | [unopened;dropped] ->
     check bool "a connection that did not open reads back as not sent" true
@@ -175,7 +175,7 @@ let test_held_candidates_survive_and_are_required () =
     [ {Evidence.runtime_id="second.waits";until=1796628184.};
       {Evidence.runtime_id="third.waits";until=1796915820.5} ] in
   let evidence = {Evidence.failures=[observe 0 "first.runtime" refused; observe 1 "last.runtime" limited];
-    terminal=Evidence.observe_terminal ~runtime_id:"last.runtime" ~attempt:1 ~held limited} in
+    terminal=Evidence.observe_terminal ~checked_waits:[] ~runtime_id:"last.runtime" ~attempt:1 ~held limited} in
   let held_of (decoded : Evidence.t) = match decoded.terminal with
     | Evidence.Candidate_terminal {held;_} ->
       List.map (fun (h : Evidence.held) -> h.runtime_id, h.until) held
@@ -199,7 +199,41 @@ let test_held_candidates_survive_and_are_required () =
   | Error _ -> ()
   | Ok _ -> fail "a candidate terminal without held was read as none held"
 
+let test_checked_waits () =
+  let wait = {Evidence.runtime_id = "checked.model"; until = 1_800_000_000.25} in
+  let refusal = Keeper_account_refusal.core_error Client_needs_native_tools in
+  let evidence checked_waits =
+    { Evidence.failures = [observe 0 wait.runtime_id limited;
+        observe ~dispatch:Rejected_before_dispatch 1 "last.model" refusal]
+    ; terminal = Evidence.observe_terminal ~runtime_id:"last.model" ~attempt:1
+        ~held:[{wait with runtime_id = "uncalled.model"}] ~checked_waits refusal }
+  in
+  let edit f = function
+    | `Assoc fields ->
+      (match List.assoc "terminal" fields with
+       | `Assoc terminal -> `Assoc (("terminal",`Assoc (f terminal)) :: List.remove_assoc "terminal" fields)
+       | _ -> fail "candidate terminal missing")
+    | _ -> fail "walk missing"
+  in
+  let exercise encode read =
+    let original = evidence [wait] in
+    let wire = encode original in
+    check bool "checked and uncalled remain distinct" true (read wire = Ok original);
+    let without = edit (List.remove_assoc "checked_waits") wire in
+    check bool "absence supplies no probe evidence" true (read without = Ok (evidence []));
+    let reject change =
+      check bool "ambiguous or corrupt wait" true (Result.is_error (read (edit change wire)))
+    in
+    reject (fun fields -> ("checked_waits",`List []) :: fields);
+    List.iter
+      (fun bad -> reject (fun fields -> ("checked_waits",bad) :: List.remove_assoc "checked_waits" fields))
+      [`Null; `List [`Assoc ["runtime_id",`String "checked.model"; "until",`Float nan]]]
+  in
+  exercise Evidence.to_yojson Evidence.of_yojson;
+  exercise Evidence.to_observation_yojson Evidence.of_observation_yojson
+
 let () = run "runtime walk receipt evidence" ["candidate facts",[
+  test_case "checked waits are distinct from uncalled candidates" `Quick test_checked_waits;
   test_case "preflight, unclassified request refusal and quota stay distinct" `Quick test_mixed_candidate_failures;
   test_case "earlier terminal origin and repeated runtime identities survive" `Quick test_earlier_terminal_and_repeated_runtime;
   test_case "successful fallback and transformed terminal preserve separate facts" `Quick test_successful_fallback_and_unobserved_terminal;

@@ -306,7 +306,10 @@ let registry_failure_reason_of_terminal_reason
            Keeper_internal_error.fenced_attempt_summary
        with
        | Some summary -> Keeper_types_profile.short_preview summary
-       | None -> Keeper_types_profile.short_preview raw_error)
+       | None ->
+         (match Keeper_account_refusal.of_core_error error with
+          | Some refusal -> Keeper_account_refusal.to_string refusal
+          | None -> Keeper_types_profile.short_preview raw_error))
     | None -> Keeper_types_profile.short_preview raw_error
   in
   let configuration_failure =
@@ -362,7 +365,19 @@ let registry_failure_reason_of_terminal_reason
     | Some (Agent_core.Error.Config (Agent_core.Error.InvalidConfig _))
     | Some (Agent_core.Error.Serialization _)
     | Some (Agent_core.Error.Io _) | Some (Agent_core.Error.Orchestration _ | Agent_core.Error.Media _)
-    | Some (Agent_core.Error.Internal _) | Some (Agent_core.Error.Internal_carried _) -> None
+    | Some (Agent_core.Error.Internal _) -> None
+    | Some (Agent_core.Error.Internal_carried _ as error) ->
+      (* The turn asked for a prohibited posture. A client's own floor
+         alone says nothing about the rest of the lane, so that case
+         retains the failing runtime and stays out of fleet setup alarms. *)
+      Option.bind (Keeper_account_refusal.of_core_error error) (fun refusal ->
+        if Keeper_account_refusal.equal refusal Native_posture_not_permitted then
+          Some (Keeper_registry.Turn_configuration_error
+                  { code = Keeper_account_refusal.to_wire refusal
+                  ; field = None
+                  ; detail
+                  })
+        else None)
   in
   match configuration_failure with
   | Some _ as reason -> reason

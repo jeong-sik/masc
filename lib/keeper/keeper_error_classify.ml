@@ -340,6 +340,7 @@ type degraded_retry_reason =
   | Server_error
   | Auth_error
   | Deferred_runtime_lane
+  | Provider_release_wait
   | Empty_no_progress
   | Thinking_only_no_progress
   | Truncated_no_progress
@@ -354,6 +355,7 @@ let degraded_retry_reason_to_string = function
   | Server_error -> "server_error"
   | Auth_error -> "auth_error"
   | Deferred_runtime_lane -> "deferred_runtime_lane"
+  | Provider_release_wait -> Keeper_internal_error.provider_paths_waiting_kind
   | Empty_no_progress -> "empty_no_progress"
   | Thinking_only_no_progress -> "thinking_only_no_progress"
   | Truncated_no_progress -> "truncated_no_progress"
@@ -373,7 +375,7 @@ type degraded_retry =
   ; fallback_reason : degraded_retry_reason
   }
 
-let recoverable_runtime_failure_reason (err : Agent_core.Error.t) =
+let recoverable_runtime_failure_reason ?deferred_to (err : Agent_core.Error.t) =
   if Keeper_runtime_failure_route.core_error_is_hard_quota err then
     Some Hard_quota
   else
@@ -421,9 +423,12 @@ let recoverable_runtime_failure_reason (err : Agent_core.Error.t) =
        the same answer. *)
     | Some (Keeper_turn_driver.Host_stopped_turn _)
     | Some (Keeper_turn_driver.Receipt_persistence_failed _)
-    | Some (Keeper_turn_driver.Gate_replay_repair_required _)
-    | Some (Keeper_turn_driver.Provider_paths_waiting _) ->
-        None
+    | Some (Keeper_turn_driver.Gate_replay_repair_required _) -> None
+    | Some (Keeper_turn_driver.Provider_paths_waiting { runtime_id; _ }) ->
+        if Option.equal String.equal deferred_to (Some runtime_id)
+           && Option.is_some (Keeper_internal_error.carried_masc_internal_error err)
+        then Some Provider_release_wait
+        else None
     | None ->
         (* Raw provider API errors that are not wrapped in a MASC internal
            error (e.g. single-provider runtimes where AGENT_CORE surfaces the
@@ -520,12 +525,13 @@ let recoverable_runtime_failure_reason (err : Agent_core.Error.t) =
 let degraded_retry_of_deferred_lane
       (lane : Keeper_turn_driver.deferred_runtime_lane)
   =
+  let next_runtime = Keeper_turn_driver.resumed_head lane in
   let fallback_reason =
-    match recoverable_runtime_failure_reason lane.failure with
+    match recoverable_runtime_failure_reason ~deferred_to:next_runtime lane.failure with
     | Some reason -> reason
     | None -> Deferred_runtime_lane
   in
-  { next_runtime = Keeper_turn_driver.resumed_head lane; fallback_reason }
+  { next_runtime; fallback_reason }
 
 (** [true] only for the typed API-side 400 rejection. Rendered provider text
     carries no recovery authority. *)

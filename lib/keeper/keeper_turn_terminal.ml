@@ -91,13 +91,16 @@ let of_failure ~raw_error err =
         (Keeper_turn_disposition.Provider_error
            (Keeper_agent_error.terminal_reason_code_of_core_error_typed err))
     | None ->
-      (* The driver classifier returned None, meaning err is a generic
-         [Agent_core.Error.t] not in the masc_internal_error family.
-         Route through the typed bridge instead of catching [_ ->
-         ...] silently (anti-pattern #2). The bridge matches every
-         [Agent_core.Error.t] variant exhaustively. *)
+      let account = Keeper_account_refusal.of_core_error err in
+      let next_action =
+        if Option.exists Keeper_account_refusal.candidate_local account
+        then Some "inspect_runtime_attempts"
+        else None
+      in
       of_disposition
         ~source:"typed_error"
+        ?summary:(Option.map Keeper_account_refusal.to_string account)
+        ?next_action
         (Keeper_turn_disposition.Provider_error
            (Keeper_agent_error.terminal_reason_code_of_core_error_typed err))
 ;;

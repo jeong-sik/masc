@@ -3806,7 +3806,7 @@ let test_read_window_result_rejects_unreadable_month_and_day_file () =
       Alcotest.fail ("window read did not recover after restore: " ^ detail))
 ;;
 
-let test_dashboard_window_during_rotation () =
+let test_dashboard_window_during_rotation ~again () =
   with_tmp_log (fun () ->
     let log tool =
       Keeper_tool_call_log.log_call
@@ -3829,18 +3829,30 @@ let test_dashboard_window_during_rotation () =
     rotate 1 "masc_tasks";
     (* Open the first segment after selection and rotate the current file
        before it is inspected. Only a new enumeration can see segment 2. *)
-    let before_open () = rotate 2 "masc_status" in
+    let opens = ref 0 in
+    let before_open () =
+      incr opens;
+      if !opens = 1 then rotate 2 "masc_status"
+      else if again && !opens = 2 then rotate 3 "masc_tasks"
+    in
     let sampling = Dashboard_http_tool_quality.select_sampling ~window_hours:1.0 () in
     let result =
       Dated_jsonl.For_testing.with_before_file_open ~path:(segment 1) ~before_open (fun () ->
         Dashboard_http_tool_quality.aggregate_summary sampling)
     in
-    Alcotest.(check bool) "rotation ran before opening" true (Sys.file_exists (segment 2));
-    match result with
-    | Ok summary ->
-        Alcotest.(check int) "all files contribute once" 3
-          summary.Dashboard_http_tool_quality.Summary.total
-    | Error (Keeper_tool_call_log.Index_unavailable detail) -> Alcotest.fail detail)
+    Alcotest.(check int) "one new selection" 2 !opens;
+    let total = function
+      | Ok summary -> summary.Dashboard_http_tool_quality.Summary.total
+      | Error (Keeper_tool_call_log.Index_unavailable detail) -> Alcotest.fail detail
+    in
+    if again then begin
+      (match result with
+       | Error (Keeper_tool_call_log.Index_unavailable _) -> ()
+       | Ok summary -> Alcotest.failf "published a partial window of %d rows" summary.total);
+      Alcotest.(check int) "a later selection sees all four files" 4
+        (total (Dashboard_http_tool_quality.aggregate_summary sampling))
+    end else
+      Alcotest.(check int) "all files contribute once" 3 (total result))
 
 let test_dashboard_aggregate_caches_settled_and_invalidates_on_write_and_fault () =
   with_tmp_log (fun () ->
@@ -4266,7 +4278,9 @@ let () =
         ; eio_test "read_window_result rejects unreadable month dir and day file"
             test_read_window_result_rejects_unreadable_month_and_day_file
         ; eio_test "tool quality window includes both sides of a rotation"
-            test_dashboard_window_during_rotation
+            (test_dashboard_window_during_rotation ~again:false)
+        ; eio_test "discard a tool quality window that rotates again on retry"
+            (test_dashboard_window_during_rotation ~again:true)
         ; eio_test "tool quality aggregate caches settled reads and invalidates on write/fault"
             test_dashboard_aggregate_caches_settled_and_invalidates_on_write_and_fault
         ; eio_test "unchanged warm and cold reads skip SQLite write transactions"

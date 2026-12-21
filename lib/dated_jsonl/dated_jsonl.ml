@@ -32,6 +32,8 @@ type read_operation =
   | List_directory
   | Open_file
   | Read_file
+  | Check_selection
+  | Check_terminator
 
 type layout_entry_kind =
   | Month_directory
@@ -128,6 +130,8 @@ let read_operation_to_string = function
   | List_directory -> "list directory"
   | Open_file -> "open"
   | Read_file -> "read"
+  | Check_selection -> "validate selected files in"
+  | Check_terminator -> "confirm final newline in"
 ;;
 
 let layout_entry_kind_to_string = function
@@ -142,6 +146,13 @@ let non_regular_file_kind_to_string = function
   | Block_device -> "block device"
   | Fifo -> "FIFO"
   | Socket -> "socket"
+;;
+
+let needs_fresh_window = function
+  | Io_error { operation = Check_selection | Check_terminator; _ } -> true
+  | Io_error { operation = Inspect | List_directory | Open_file | Read_file; _ }
+  | Invalid_offset _ | Invalid_date_range _ | Not_a_directory _
+  | Invalid_layout_entry _ | Non_regular_file _ -> false
 ;;
 
 let read_error_to_string = function
@@ -615,12 +626,18 @@ let non_regular_file_kind_of_stats stats =
   | Unix.S_SOCK -> Some Socket
 ;;
 
-let appended_read_changed path =
-  Io_error { operation = Read_file; path;
-             detail = "dated files changed during incremental read" }
+type path_source = Direct | Selected
+
+(* Direct readers have always reported a refused capture as [Read_file].
+   Only a window owner can reselect the affected paths. *)
+let capture_failure source check path detail =
+  let operation = match source with Direct -> Read_file | Selected -> check in
+  Io_error { operation; path; detail }
 ;;
 
-type path_source = Direct | Selected
+let appended_read_changed ?(source = Direct) path =
+  capture_failure source Check_selection path "dated files changed during incremental read"
+;;
 
 (* Once a name has been selected, losing it invalidates the read. The
    caller can enumerate again. An ordinary lookup of a missing path, a
@@ -628,7 +645,7 @@ type path_source = Direct | Selected
    precise operation. *)
 let path_error source operation path error =
   match source with
-  | Selected when error = Unix.ENOENT -> appended_read_changed path
+  | Selected when error = Unix.ENOENT -> appended_read_changed ~source path
   | Direct | Selected ->
       Io_error { operation; path; detail = Unix.error_message error }
 ;;
@@ -679,7 +696,7 @@ let open_checked_input source path =
                  | None when not (same_file_identity opened_stats current_stats) ->
                    let error =
                      match source with
-                     | Selected -> appended_read_changed path
+                     | Selected -> appended_read_changed ~source path
                      | Direct ->
                          Io_error { operation = Inspect; path;
                                     detail = "path identity changed while opening" }
@@ -880,9 +897,11 @@ let recent_entry_of_line ~path ?line_number line =
   recent_entry_of_parsed ~path ?line_number (parse_line line)
 ;;
 
-let entry_of_physical_line ~path line =
-  if line_is_non_empty line then Some (recent_entry_of_line ~path line) else None
+let entry_at_line ~path ?line_number line =
+  if line_is_non_empty line then Some (recent_entry_of_line ~path ?line_number line) else None
 ;;
+
+let entry_of_physical_line ~path line = entry_at_line ~path line
 
 (* One step of a backwards scan: read the bytes that end at [scan_position]
    and return the lines they close, decoded, newest first, with the state for
@@ -1752,6 +1771,14 @@ let iter_all t f =
          days)
     months
 
+let file_open_probe = Atomic.make None
+
+let observe_file_open path =
+  match Atomic.get file_open_probe with
+  | Some (target, notify) when String.equal path target -> notify ()
+  | Some _ | None -> ()
+;;
+
 let iter_json_file_entries_result path f =
   Fs_compat.Input.with_open_result ~path ~open_input:open_regular_input_result
       (fun input ->
@@ -1848,11 +1875,6 @@ let range_day_file_paths_result ?refresh t ~since ~until =
   fold_range_file_paths_result ?refresh t ~since ~until ~init:[]
     ~f:(fun paths path -> Ok (path :: paths))
   |> Result.map List.rev
-;;
-
-let iter_range_entries_result t ~since ~until f =
-  fold_range_file_paths_result t ~since ~until ~init:()
-    ~f:(fun () path -> iter_json_file_entries_result path f)
 ;;
 
 let iter_range t ~since ~until f =
@@ -2430,7 +2452,7 @@ let rec check_append_cursor = function
     | None ->
       if Fs_compat.jsonl_append_only_successor captured current
       then check_append_cursor rest
-      else Error (appended_read_changed path)
+      else Error (appended_read_changed ~source:Selected path)
 ;;
 
 type 'a appended_read =
@@ -2466,14 +2488,16 @@ let append_snapshot_result t ~since ~until =
 (* Consume only the captured extent of an already verified handle. Keep the
    boundary before an incomplete last line, even if the writer appends while
    this read is running. Callback errors are deliberately outside I/O catches. *)
-let fold_captured_entries_result channel ~path ~from ~until ~init ~f =
+let fold_captured_entries_result ?(source = Direct) channel ~path ~from ~until ~init ~f =
+  let next_line = ref 1 in
+  let line_number () = if from = 0 then Some !next_line else None in
   let rec drive acc boundary position fragment =
-    if position >= until then Ok (acc, boundary, fragment)
+    if position >= until then Ok (acc, boundary, fragment, line_number ())
     else
       let chunk = Bytes.create (min 65536 (until - position)) in
       let read =
         match input channel chunk 0 (Bytes.length chunk) with
-        | 0 -> Error (appended_read_changed path)
+        | 0 -> Error (appended_read_changed ~source path)
         | length -> Ok length
         | exception Sys_error detail ->
           Error (Io_error { operation = Read_file; path; detail })
@@ -2505,7 +2529,8 @@ let fold_captured_entries_result channel ~path ~from ~until ~init ~f =
               in
               next_boundary := position + index + 1;
               if String.trim line <> "" then
-                value := f !value (recent_entry_of_line ~path line);
+                value := f !value (recent_entry_of_line ~path ?line_number:(line_number ()) line);
+              incr next_line;
               consume (index + 1)
             end else
               Buffer.add_subbytes fragment chunk start (length - start)
@@ -2526,6 +2551,7 @@ let fold_captured_entries_result channel ~path ~from ~until ~init ~f =
 ;;
 
 let with_captured_input_result path ~captured f =
+  observe_file_open path;
   let open Result.Syntax in
   Fs_compat.Input.with_open_result ~path ~open_input:(open_checked_input Selected) (fun channel ->
     let* opened =
@@ -2539,15 +2565,36 @@ let with_captured_input_result path ~captured f =
     else f channel)
 ;;
 
-let read_captured_file_entries path ~captured ~from ~require_complete_rows ~init ~f =
+type incomplete_tail =
+  | Incomplete_tail_is_error
+  | Incomplete_tail_is_unwritten
+  | Include_final_line
+  | Report_incomplete_line
+
+let finish_line ?(source = Direct) ~incomplete_tail ~path ~line_number fragment =
+  if Buffer.length fragment = 0 then Ok None
+  else
+    match incomplete_tail with
+    | Incomplete_tail_is_error ->
+        Error (capture_failure source Check_terminator path "incomplete trailing JSONL row")
+    | Incomplete_tail_is_unwritten -> Ok None
+    | Include_final_line ->
+        Ok (entry_at_line ~path ?line_number (Buffer.contents fragment))
+    | Report_incomplete_line ->
+        if line_is_non_empty (Buffer.contents fragment) then
+          Ok (Some (Malformed_json { path; line_number; detail = "incomplete trailing JSONL row" }))
+        else Ok None
+;;
+
+let read_captured_file_entries path ~captured ~from ~incomplete_tail ~init ~f =
   let open Result.Syntax in
   with_captured_input_result path ~captured (fun channel ->
-    let* value, boundary, _ =
+    let* value, boundary, fragment, line_number =
       fold_captured_entries_result channel ~path ~from ~until:captured.Unix.st_size ~init ~f
     in
-    if require_complete_rows && boundary <> captured.Unix.st_size then
-      Error (Io_error { operation = Read_file; path; detail = "incomplete trailing JSONL row" })
-    else Ok (value, boundary))
+    let* tail = finish_line ~incomplete_tail ~path ~line_number fragment in
+    let value = match tail with None -> value | Some entry -> f value entry in
+    Ok (value, boundary))
 ;;
 
 let confirm_file_snapshot path ~captured value =
@@ -2560,7 +2607,7 @@ let confirm_file_snapshot path ~captured value =
 let fold_file_snapshot_entries_result path ~captured ~init ~f =
   let open Result.Syntax in
   let* value, _ =
-    read_captured_file_entries path ~captured ~from:0 ~require_complete_rows:true ~init ~f
+    read_captured_file_entries path ~captured ~from:0 ~incomplete_tail:Incomplete_tail_is_error ~init ~f
   in
   confirm_file_snapshot path ~captured value
 ;;
@@ -2586,7 +2633,7 @@ let read_file_snapshot_tail_result ?before path ~captured ~max_lines =
   confirm_file_snapshot path ~captured rows
 ;;
 
-let fold_snapshot_entries_result t ~snapshot_files ~require_complete_rows ~cursor ~init ~f =
+let fold_snapshot_entries_result t ~snapshot_files ~incomplete_tail ~cursor ~init ~f =
   let open Result.Syntax in
   let* snapshot = snapshot_files () in
   let previous = match cursor with Some cursor -> cursor | None -> [] in
@@ -2607,7 +2654,7 @@ let fold_snapshot_entries_result t ~snapshot_files ~require_complete_rows ~curso
         | None -> 0
       in
       let* value, boundary =
-        read_captured_file_entries path ~captured ~from ~require_complete_rows
+        read_captured_file_entries path ~captured ~from ~incomplete_tail
           ~init:acc ~f:(f ~path)
       in
       Ok (value, (path, captured, boundary))
@@ -2633,7 +2680,7 @@ let fold_snapshot_entries_result t ~snapshot_files ~require_complete_rows ~curso
 let fold_range_appended_result t ~since ~until ~cursor ~init ~f =
   fold_snapshot_entries_result t
     ~snapshot_files:(fun () -> append_snapshot_result t ~since ~until)
-    ~require_complete_rows:false ~cursor ~init
+    ~incomplete_tail:Incomplete_tail_is_unwritten ~cursor ~init
     ~f:(fun ~path:_ acc -> function Parsed row -> f acc row | Malformed_json _ -> acc)
 ;;
 
@@ -2645,17 +2692,33 @@ let iter_all_entries_with_path_result t f =
     in
     inspect_snapshot_result (List.rev paths)
   in
-  let* read = fold_snapshot_entries_result t ~snapshot_files ~require_complete_rows:true
+  let* read = fold_snapshot_entries_result t ~snapshot_files ~incomplete_tail:Incomplete_tail_is_error
       ~cursor:None ~init:() ~f:(fun ~path () entry -> f ~path entry) in
   match read with
   | Appended ((), _) -> Ok ()
   | Cursor_invalidated -> Error (appended_read_changed t.base_dir)
 ;;
 
-type incomplete_tail =
-  | Incomplete_tail_is_error
-  | Incomplete_tail_is_unwritten
-  | Include_private_tail
+let iter_selected_range t ~since ~until ~incomplete_tail f =
+  let open Result.Syntax in
+  let snapshot_files () =
+    let* paths = range_day_file_paths_result ~refresh:true t ~since ~until in
+    inspect_snapshot_result paths
+  in
+  let* read = fold_snapshot_entries_result t ~snapshot_files ~incomplete_tail
+      ~cursor:None ~init:() ~f:(fun ~path:_ () entry -> f entry) in
+  match read with
+  | Appended ((), _) -> Ok ()
+  | Cursor_invalidated -> Error (appended_read_changed t.base_dir)
+;;
+
+let iter_range_entries_result t ~since ~until f =
+  iter_selected_range t ~since ~until ~incomplete_tail:Include_final_line f
+;;
+
+let iter_committed_range_entries_result t ~since ~until f =
+  iter_selected_range t ~since ~until ~incomplete_tail:Report_incomplete_line f
+;;
 
 let rec shared_file_lock fd =
   match Unix.lockf fd Unix.F_RLOCK 0 with
@@ -2690,15 +2753,6 @@ let inspect_settled_descriptor path channel =
     Error (Io_error {operation=Inspect;path;detail=Unix.error_message error})
 ;;
 
-let file_open_probe = Atomic.make None
-
-let observe_file_open path =
-  match Atomic.get file_open_probe with
-  | Some (target, notify) as probe when String.equal path target ->
-      if Atomic.compare_and_set file_open_probe probe None then notify ()
-  | Some _ | None -> ()
-;;
-
 let fold_file_appended source path ~incomplete_tail ~cursor ~init ~f =
   let open Result.Syntax in
   let* inspected = inspect_path_result ~source path in
@@ -2725,7 +2779,7 @@ let fold_file_appended source path ~incomplete_tail ~cursor ~init ~f =
   in
   if already_read then
     Ok (Appended ((init, None), previous))
-  else if incomplete_tail <> Include_private_tail && not (previous_matches inspected) then
+  else if incomplete_tail <> Include_final_line && not (previous_matches inspected) then
     Ok Cursor_invalidated
   else
     let () = observe_file_open path in
@@ -2733,8 +2787,8 @@ let fold_file_appended source path ~incomplete_tail ~cursor ~init ~f =
     let open_input path =
       let* channel = open_checked_input source path in
       match incomplete_tail with
-      | Incomplete_tail_is_error | Incomplete_tail_is_unwritten -> Ok channel
-      | Include_private_tail ->
+      | Incomplete_tail_is_error | Incomplete_tail_is_unwritten | Report_incomplete_line -> Ok channel
+      | Include_final_line ->
         (match inspect_settled_descriptor path channel with
          | Ok stats -> captured := stats; Ok channel
          | Error error -> close_in_noerr channel; Error error
@@ -2752,24 +2806,16 @@ let fold_file_appended source path ~incomplete_tail ~cursor ~init ~f =
         | exception Unix.Unix_error (error, _, _) ->
             Error (Io_error {operation=Inspect;path;detail=Unix.error_message error}) in
       if not (Fs_compat.jsonl_append_only_successor captured opened)
-      then Error (appended_read_changed path)
+      then Error (appended_read_changed ~source path)
       else
         let from = match previous with [] -> 0 | (_,_,offset) :: _ -> offset in
-        let* value, boundary, fragment = fold_captured_entries_result channel ~path ~from
+        let* value, boundary, fragment, line_number = fold_captured_entries_result ~source channel ~path ~from
           ~until:captured.Unix.st_size ~init ~f in
-        let* tail =
-          if boundary = captured.Unix.st_size then Ok None
-          else
-            match incomplete_tail with
-            | Incomplete_tail_is_error ->
-              Error (Io_error {operation=Read_file;path;detail="incomplete trailing JSONL row"})
-            | Incomplete_tail_is_unwritten -> Ok None
-            | Include_private_tail -> Ok (entry_of_physical_line ~path (Buffer.contents fragment))
-        in
-        let* after = inspect_path_result ~source:Selected path in
+        let* tail = finish_line ~source ~incomplete_tail ~path ~line_number fragment in
+        let* after = inspect_path_result ~source path in
         if Fs_compat.jsonl_append_only_successor captured after then
           Ok (Appended ((value, tail), [(path,captured,boundary)]))
-        else Error (appended_read_changed path))
+        else Error (appended_read_changed ~source path))
 ;;
 
 let fold_file_without_tail source path ~incomplete_tail ~cursor ~init ~f =
@@ -2792,7 +2838,7 @@ let fold_file_appended_complete_entries_result path =
 ;;
 
 let fold_private_file_appended_entries_result path =
-  fold_file_appended Direct path ~incomplete_tail:Include_private_tail
+  fold_file_appended Direct path ~incomplete_tail:Include_final_line
 ;;
 
 let find_committed_entry_result t select =

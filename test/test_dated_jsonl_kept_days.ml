@@ -162,7 +162,7 @@ let test_rotation_while_folding_an_earlier_file () =
     let complete = [ "1"; "2"; "3" ] in
     (match Kept.refresh store ~days ~init:[] ~f:rotate Kept.empty with
      | Ok _ -> fail "the read must detect the changed list of day files"
-     | Error (Dated_jsonl.Io_error { operation = Dated_jsonl.Read_file; _ }) -> ()
+     | Error (Dated_jsonl.Io_error { operation = Dated_jsonl.Check_selection; _ }) -> ()
      | Error err -> fail (Dated_jsonl.read_error_to_string err));
     check int "the fold is not replayed on failure" 1 !folded_first;
     check (list string) "a new read sees the complete sequence" complete
@@ -185,7 +185,7 @@ let test_earlier_file_replaced_during_fold () =
       collect rows entry
     in
     (match Kept.refresh store ~days ~init:[] ~f:replace Kept.empty with
-     | Error (Dated_jsonl.Io_error { operation = Dated_jsonl.Read_file; _ }) -> ()
+     | Error (Dated_jsonl.Io_error { operation = Dated_jsonl.Check_selection; _ }) -> ()
      | Error err -> fail (Dated_jsonl.read_error_to_string err)
      | Ok _ -> fail "file replacement must invalidate the earlier cursor");
     check (list string) "replacement visible on a new read" [ "4"; "2" ]
@@ -205,7 +205,7 @@ let test_selected_and_direct_errors () =
     in
     operation "direct missing path" Dated_jsonl.Inspect
       (read Dated_jsonl.fold_file_appended_entries_result);
-    operation "missing since selection" Dated_jsonl.Read_file
+    operation "missing since selection" Dated_jsonl.Check_selection
       (read Dated_jsonl.fold_selected_file_appended_entries_result);
     mkdir_p path;
     match read Dated_jsonl.fold_selected_file_appended_entries_result with

@@ -52,7 +52,7 @@ let read_file ~init ~f ~(previous : 'a file option) path =
     | Ok Dated_jsonl.Cursor_invalidated ->
       Error
         (Dated_jsonl.Io_error
-           { operation = Dated_jsonl.Read_file
+           { operation = Dated_jsonl.Check_selection
            ; path
            ; detail = "a read from the start was refused as a moved cursor"
            })
@@ -179,7 +179,7 @@ let refresh store ~days ~init ~f kept =
     else
       Error
         (Dated_jsonl.Io_error
-           { operation = Dated_jsonl.Read_file
+           { operation = Dated_jsonl.Check_selection
            ; path = Dated_jsonl.base_dir store
            ; detail = "selected day files changed during incremental read"
            }))

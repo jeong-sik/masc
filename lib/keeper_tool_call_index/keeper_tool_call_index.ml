@@ -1389,7 +1389,8 @@ let with_index_opt ~before_scan ~store:ledger ~read =
              | exception Unix.Unix_error _ -> Error (Dated_jsonl.read_error_to_string error)
              | (_ : Unix.stats) -> Error (Dated_jsonl.read_error_to_string error))
           | Error
-              (( Dated_jsonl.Io_error { operation = Dated_jsonl.Open_file | Dated_jsonl.Read_file; _ }
+              (( Dated_jsonl.Io_error { operation = Dated_jsonl.Open_file | Dated_jsonl.Read_file
+                                | Dated_jsonl.Check_selection | Dated_jsonl.Check_terminator; _ }
                | Dated_jsonl.Invalid_offset _ | Dated_jsonl.Invalid_date_range _
                | Dated_jsonl.Not_a_directory _ | Dated_jsonl.Invalid_layout_entry _
                | Dated_jsonl.Non_regular_file _ ) as error) ->

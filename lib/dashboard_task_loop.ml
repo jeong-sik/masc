@@ -449,7 +449,7 @@ let read_uncached store ~window_start ~window_end =
   let events = ref [] in
   let unreadable_rows = ref 0 in
   let read =
-    Dated_jsonl.iter_range_entries_result
+    Dated_jsonl.iter_committed_range_entries_result
       store
       ~since:(Jsonl_writer.day_key ~ts:window_start)
       ~until:(Jsonl_writer.day_key ~ts:window_end)
@@ -602,24 +602,10 @@ let read config ~window_start ~window_end =
              base_dir
              { days_dates; kept; events; unreadable_rows; stamps; last_reading };
            Ok last_reading.reading
-         | Error (Dated_jsonl.Io_error { operation = Dated_jsonl.Read_file; _ }) ->
+         | Error error ->
            Stdlib.Mutex.protect task_loop_cache_mu (fun () ->
              Hashtbl.remove task_loop_cache base_dir);
-           read_uncached store ~window_start ~window_end
-         | Error
-             ( Dated_jsonl.Invalid_offset _
-             | Dated_jsonl.Invalid_date_range _
-             | Dated_jsonl.Not_a_directory _
-             | Dated_jsonl.Invalid_layout_entry _
-             | Dated_jsonl.Non_regular_file _
-             | Dated_jsonl.Io_error
-                 { operation =
-                     Dated_jsonl.Inspect
-                     | Dated_jsonl.List_directory
-                     | Dated_jsonl.Open_file
-                 ; _
-                 } ) as error ->
-           Stdlib.Mutex.protect task_loop_cache_mu (fun () ->
-             Hashtbl.remove task_loop_cache base_dir);
-           error)))
+           if Dated_jsonl.needs_fresh_window error then
+             read_uncached store ~window_start ~window_end
+           else Error error)))
 ;;

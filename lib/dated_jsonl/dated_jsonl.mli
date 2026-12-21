@@ -18,6 +18,8 @@ type read_operation =
   | List_directory
   | Open_file
   | Read_file
+  | Check_selection
+  | Check_terminator
 
 type layout_entry_kind =
   | Month_directory
@@ -60,6 +62,10 @@ type recent_entry =
       ; line_number : int option
       ; detail : string
       }
+
+val needs_fresh_window : read_error -> bool
+(** Only an invalidated selection or an unfinished row calls for a new
+    window. Listing, inspection, permission and data I/O errors propagate. *)
 
 val read_error_to_string : read_error -> string
 (** Render a typed storage read failure for operator-facing diagnostics. *)
@@ -577,7 +583,7 @@ val fold_selected_file_appended_entries_result :
   string -> cursor:append_cursor option -> init:'a ->
   f:('a -> recent_entry -> 'a) -> ('a appended_read, read_error) result
 (** As {!fold_file_appended_entries_result}, for a file already selected
-    from a dated store. A missing or replaced selection is a [Read_file]
+    from a dated store. A missing or replaced selection is a [Check_selection]
     failure. The caller may enumerate again with a fresh accumulator. *)
 
 val fold_file_appended_complete_entries_result :
@@ -667,6 +673,12 @@ val iter_range_entries_result :
     returned explicitly. Entries that are not valid dated paths are outside
     the requested range and do not gate the read. Files outside the requested
     day range are not opened. *)
+
+val iter_committed_range_entries_result :
+  t -> since:string -> until:string -> (recent_entry -> unit) -> (unit, read_error) result
+(** Enumerate a fresh window, bounded by the observed lengths. Report an
+    unterminated non-blank tail as [Malformed_json] even if it parses. The
+    caller must discard its accumulator on error. No callback is replayed. *)
 
 val iter_range : t -> since:string -> until:string -> (Yojson.Safe.t -> unit) -> unit
 (** Streaming variant of {!read_range}. Invalid dates iterate zero rows. *)
@@ -790,8 +802,8 @@ end
 module For_testing : sig
   val with_before_file_open :
     path:string -> before_open:(unit -> unit) -> (unit -> 'a) -> 'a
-  (** Run a one-shot observation for this exact file, after measuring its
-      extent and before opening the file for an incremental read. *)
+  (** Observe each open of this exact file after selecting the range
+      and before opening the input for the reader. *)
 
   val with_settled_read_contention : path:string -> contended:(unit -> unit) ->
     acquired:(unit -> unit) -> (unit -> 'a) -> 'a

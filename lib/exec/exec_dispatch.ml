@@ -269,45 +269,31 @@ let apply_redirect_plan plan result =
 let unsupported_redirect_result message =
   { output_files = None; status = Dispatch_failure 1; stdout = ""; stderr = message }
 
-type output_emission =
-  { stdout_emitted : bool ref
-  ; stderr_emitted : bool ref
-  }
-
-let tracked_output_callback on_output_chunk =
-  let emitted = { stdout_emitted = ref false; stderr_emitted = ref false } in
+(* Stream completed substitutions before their parent can write. Only
+   chunks from the parent can suppress its own captured-output fallback.
+   Combining diagnostics also invalidates file references to just the
+   parent's streams. *)
+let delivery on_output_chunk ~child_stderr =
+  let combine result =
+    if child_stderr = "" then result
+    else { result with stderr = child_stderr ^ result.stderr; output_files = None }
+  in
   match on_output_chunk with
-  | None -> None, emitted
-  | Some on_chunk ->
-      let on_chunk = function
-        | `Stdout chunk ->
-            emitted.stdout_emitted := true;
-            on_chunk (`Stdout chunk)
-        | `Stderr chunk ->
-            emitted.stderr_emitted := true;
-            on_chunk (`Stderr chunk)
-      in
-      Some on_chunk, emitted
-
-(* Delivery rule for a run whose stderr is assembled from two sources — a
-   substitution child's diagnostics and the parent's own — while the parent
-   may already have streamed its stderr through [emitted]. The combined
-   [result.stderr] cannot ride a single already-emitted check: once the
-   parent streams, the stderr flag is set and the child part would be
-   suppressed as already delivered. Emitting the two pieces separately —
-   child first, the children ran first — gives each exactly one
-   delivery. *)
-let emit_split_stderr_captured_output on_output_chunk emitted ~child_stderr
-    (result : observed_result) =
-  match on_output_chunk with
-  | None -> result
-  | Some on_chunk ->
-      if (not !(emitted.stdout_emitted)) && result.stdout <> ""
-      then on_chunk (`Stdout result.stdout);
-      if child_stderr <> "" then on_chunk (`Stderr child_stderr);
-      if (not !(emitted.stderr_emitted)) && result.stderr <> ""
-      then on_chunk (`Stderr result.stderr);
-      result
+  | None -> None, combine
+  | Some send ->
+    if child_stderr <> "" then send (`Stderr child_stderr);
+    let out = ref false and err = ref false in
+    let stream chunk =
+      (match chunk with `Stdout _ -> out := true | `Stderr _ -> err := true);
+      send chunk
+    in
+    let finish result =
+      if not !out && result.stdout <> "" then send (`Stdout result.stdout);
+      if not !err && result.stderr <> "" then send (`Stderr result.stderr);
+      combine result
+    in
+    Some stream, finish
+;;
 
 (* The answer when the caller's timeout was spent before a command could
    spawn: [Process_eio] refuses a nonpositive timeout, so the exhausted
@@ -458,6 +444,15 @@ let remaining_timeout timeout =
    would run each stage to completion in turn, which has no backpressure: a
    producer that only stops when its reader closes -- `yes | head -1` -- never
    stops at all. *)
+(* A file or an explicit literal, including the empty string, owns
+   stdin. Caller bytes supply only an otherwise plumbed first stage. *)
+let input_origin ~stdin_content declared =
+  match declared, stdin_content with
+  | Process_eio.Plumbed, Some bytes -> Process_eio.From_string bytes
+  | Process_eio.Plumbed, None
+  | (Process_eio.Read_from _ | Process_eio.From_string _), _ -> declared
+;;
+
 let host_pipeline_specs ?base_host_env stages =
   let rec loop acc = function
     | [] -> Some (List.rev acc)
@@ -604,7 +599,7 @@ let rec dispatch_simple_with_timeout ?base_host_env ?stdin_content ?on_output_ch
      remains of the parent's timeout, and the parent spends only what the
      children left). *)
   let timeout_sec = remaining_timeout timeout in
-  let on_output_chunk, emitted = tracked_output_callback on_output_chunk in
+  let on_output_chunk, finish = delivery on_output_chunk ~child_stderr:subst_stderr in
   let argv, env, cwd = process_spec_of_simple s in
   let result =
     match timeout_sec with
@@ -680,18 +675,7 @@ let rec dispatch_simple_with_timeout ?base_host_env ?stdin_content ?on_output_ch
                  apply_redirect_plan redirect_plan { output_files = None; status = Target_status status; stdout; stderr }))
          | Host ->
         let host_env = resolve_host_env ?base_host_env s.env in
-        let stdin_from =
-          (* A declared redirect wins over the caller's piped-in bytes: a
-             pipeline stage that names its own input is not reading the
-             previous stage. *)
-          match attachments.stdin_from with
-          | Process_eio.Read_from _ as declared -> declared
-          | Process_eio.From_string _ as declared -> declared
-          | Process_eio.Plumbed ->
-            (match stdin_content with
-             | Some content -> Process_eio.From_string content
-             | None -> Process_eio.Plumbed)
-        in
+        let stdin_from = input_origin ~stdin_content attachments.stdin_from in
         (match
            Process_eio.run_argv_with_redirects_observed
              ?timeout_sec
@@ -751,8 +735,7 @@ let rec dispatch_simple_with_timeout ?base_host_env ?stdin_content ?on_output_ch
                ; output_files
                })))
   in
-  emit_split_stderr_captured_output on_output_chunk emitted ~child_stderr:subst_stderr
-    { result with stderr = subst_stderr ^ result.stderr }
+  finish result
 
 (* Evaluating a substitution is dispatch: [dispatch_with_timeout] handles
    pipelines, sequences and nested substitutions inside the child with
@@ -865,7 +848,9 @@ and dispatch_pipeline_with_timeout ?base_host_env ?stdin_content
         Some (budget_exhausted_result ())
     | _ -> None
   in
-  let on_output_chunk, emitted = tracked_output_callback on_output_chunk in
+  let on_output_chunk, finish =
+    delivery on_output_chunk ~child_stderr:(Buffer.contents subst_stderr)
+  in
   let decomposed_stage_callback ~is_final (simple : Shell_ir.simple) on_output_chunk =
     match on_output_chunk with
     | None -> None
@@ -890,6 +875,7 @@ and dispatch_pipeline_with_timeout ?base_host_env ?stdin_content
         (match host_pipeline_specs ?base_host_env stages with
          | Some [] -> invalid_pipeline "empty native pipeline"
          | Some (first :: rest) ->
+             let first = { first with stdin = input_origin ~stdin_content first.stdin } in
              let on_stdout_chunk, on_stderr_chunk = channels on_output_chunk in
              (match Process_eio.run_pipeline_observed ?timeout_sec:remaining
                       ?on_stdout_chunk ?on_stderr_chunk ~first rest with
@@ -906,142 +892,50 @@ and dispatch_pipeline_with_timeout ?base_host_env ?stdin_content
                   | Sandbox_target.Transport_failed { failure; reason = _; stdout; stderr; output_files = _ } ->
                     { output_files = None; status = Transport_failure failure; stdout; stderr })
              | None ->
-                 let rec chain ~prev_stdout ~status ~stderr = function
-                   | [] -> { output_files = None; status; stdout = prev_stdout; stderr }
-                   | Shell_ir.Simple s :: rest ->
-                       let is_final = match rest with [] -> true | _ -> false in
-                       let stage_on_output_chunk =
-                         decomposed_stage_callback ~is_final s on_output_chunk
-                       in
-                       let stage_result =
-                         dispatch_simple_with_timeout
-                           ?base_host_env
-                           ?on_output_chunk:stage_on_output_chunk
-                           ~stdin_content:prev_stdout
-                           ~timeout
-                           s
-                       in
-                       let stage_streamed =
-                         Option.is_some stage_on_output_chunk
-                       in
-                       let status = pipeline_status status stage_result.status in
-                       let stderr = stderr ^ stage_result.stderr in
-                       if timed_out stage_result.status
-                       then (
-                         (* OCaml binds [else] to the nearest [if]: without
-                            the parentheses the [else] below attached to
-                            [if not is_final], so a streamed final-stage
-                            timeout re-emitted output that had already been
-                            streamed live, and a non-streamed (redirected)
-                            stage timeout emitted nothing. *)
-                         let () =
-                           if stage_streamed
-                           then (
-                             if not is_final
-                             then
-                               emit_stdout_if_captured
-                                 on_output_chunk
-                                 stage_result.stdout)
-                           else
-                             emit_pipeline_stage_result
-                               ~emit_stdout:true
-                               on_output_chunk
-                               stage_result
-                         in
-                         { output_files = None; status; stdout = stage_result.stdout; stderr })
-                       else (
-                         let () =
-                           if stage_streamed
-                           then ()
-                           else
-                             emit_pipeline_stage_result
-                               ~emit_stdout:is_final
-                               on_output_chunk
-                               stage_result
-                         in
-                         chain
-                           ~prev_stdout:stage_result.stdout
-                           ~status
-                           ~stderr
-                           rest)
-                   | (Pipeline _ | Sequence _) :: _ ->
-                       { output_files = None; status = Dispatch_failure 1
-                       ; stdout = ""
-                       ; stderr =
-                           stderr
-                           ^ "a pipeline stage that is itself a pipeline or a \
-                              sequence needs a subshell, which native dispatch \
-                              does not spawn"
-                       }
+                 (* A decomposed stage consumes either caller input or
+                    the preceding stage's stdout. Its stderr is accumulated
+                    once. On an observed deadline the current stage becomes
+                    the final producer, even with stages still pending. *)
+                 let errors = Buffer.create 256 in
+                 let rec chain input previous = function
+                   | [] -> invalid_pipeline "empty pipeline"
+                   | (Shell_ir.Pipeline _ | Sequence _) :: _ ->
+                     let message =
+                       "a pipeline stage that is itself a pipeline or a sequence \
+                        needs a subshell, which native dispatch does not spawn"
+                     in
+                     Option.iter (fun send -> send (`Stderr message)) on_output_chunk;
+                     Buffer.add_string errors message;
+                     invalid_pipeline (Buffer.contents errors)
+                   | Shell_ir.Simple simple :: rest ->
+                     let is_final = List.is_empty rest in
+                     let stream = decomposed_stage_callback ~is_final simple on_output_chunk in
+                     let result =
+                       dispatch_simple_with_timeout ?base_host_env ?stdin_content:input
+                         ?on_output_chunk:stream ~timeout simple
+                     in
+                     Buffer.add_string errors result.stderr;
+                     let status =
+                       match previous with
+                       | None -> result.status
+                       | Some prior -> pipeline_status prior result.status
+                     in
+                     let stopped = timed_out result.status in
+                     (match stream with
+                      | None ->
+                        emit_pipeline_stage_result ~emit_stdout:(is_final || stopped)
+                          on_output_chunk result
+                      | Some _ ->
+                        if stopped && not is_final then
+                          emit_stdout_if_captured on_output_chunk result.stdout);
+                     if is_final || stopped then
+                       { output_files = None; status; stdout = result.stdout
+                       ; stderr = Buffer.contents errors }
+                     else chain (Some result.stdout) (Some status) rest
                  in
-                 (match stages with
-                  | [] | [ _ ] ->
-                      invalid_pipeline "invalid pipeline arity in native dispatch"
-                  | first :: rest -> (
-                    match first with
-                    | Shell_ir.Simple s ->
-                        let first_on_output_chunk =
-                          decomposed_stage_callback
-                            ~is_final:false
-                            s
-                            on_output_chunk
-                        in
-                        let first_result =
-                          dispatch_simple_with_timeout
-                            ?base_host_env
-                            ?on_output_chunk:first_on_output_chunk
-                            ~timeout
-                            s
-                        in
-                        let first_streamed =
-                          Option.is_some first_on_output_chunk
-                        in
-                        let status =
-                          first_result.status
-                        in
-                        if timed_out first_result.status
-                        then (
-                          let () =
-                            if first_streamed
-                            then
-                              emit_stdout_if_captured
-                                on_output_chunk
-                                first_result.stdout
-                            else
-                              emit_pipeline_stage_result
-                                ~emit_stdout:true
-                                on_output_chunk
-                                first_result
-                          in
-                          { output_files = None; status
-                          ; stdout = first_result.stdout
-                          ; stderr = first_result.stderr
-                          })
-                        else (
-                          let () =
-                            if first_streamed
-                            then ()
-                            else
-                              emit_pipeline_stage_result
-                                on_output_chunk
-                                first_result
-                          in
-                          chain
-                            ~prev_stdout:first_result.stdout
-                            ~status
-                            ~stderr:first_result.stderr
-                            rest)
-                    | Pipeline _ | Sequence _ ->
-                        invalid_pipeline
-                          "a pipeline stage that is itself a pipeline or a \
-                           sequence needs a subshell, which native dispatch \
-                           does not spawn" )))))
+                 chain stdin_content None stages)))
   in
-  emit_split_stderr_captured_output
-    on_output_chunk
-    emitted
-    ~child_stderr:(Buffer.contents subst_stderr)
-    { result with stderr = Buffer.contents subst_stderr ^ result.stderr }
+  finish result
 
 (* [a && b] runs b only when a exited zero, and [a || b] only when it did
    not, exactly as a shell reads them. Whatever ran last decides, so a run of

@@ -273,6 +273,34 @@ let test_a_stage_redirect_keeps_real_pipes () =
     Alcotest.(check string) "the last stage wrote the file" "line\n" (read_file out))
 ;;
 
+let test_pipeline_input_origin () =
+  with_runtime (fun () ->
+    let open E in
+    let merge = Redirect_scope.Fd_to_fd { src = 2; dst = 1 } in
+    let input = path "pipeline-input.txt" in
+    write_file input "from disk";
+    let file = Redirect_scope.File { fd = 0; target = target input; mode = Read } in
+    let cat redirects = Shell_ir.Simple (simple ~redirects "cat" []) in
+    let run redirects expected =
+      let chunks = Buffer.create 32 in
+      let on_output_chunk = function
+        | `Stdout bytes -> Buffer.add_string chunks bytes
+        | `Stderr _ -> ()
+      in
+      let result = Exec_dispatch.dispatch_pipeline ~stdin_content:"from caller\x00"
+        ~on_output_chunk [cat redirects; cat []; cat []] in
+      Alcotest.(check bool) "pipeline succeeded" true (exited_zero result);
+      Alcotest.(check string) "first stage receives the selected input" expected result.stdout;
+      Alcotest.(check string) "only the final stdout reaches the callback" expected
+        (Buffer.contents chunks)
+    in
+    List.iter (fun rest ->
+        run rest "from caller\x00";
+        run (file :: rest) "from disk";
+        run (Redirect_scope.Literal {bytes = ""} :: rest) "")
+      [ []; [merge] ])
+;;
+
 let test_pipeline_still_pipes_without_a_redirect () =
   with_runtime (fun () ->
     let result =
@@ -451,6 +479,7 @@ let () =
             "stdin_from_dev_null_runs"
             `Quick
             test_stdin_from_dev_null_runs
+        ; Alcotest.test_case "pipeline input precedence" `Quick test_pipeline_input_origin
         ; Alcotest.test_case "stdin_reads_a_real_file" `Quick test_stdin_reads_a_real_file
         ; Alcotest.test_case
             "discard_still_drops_without_touching_a_file"

@@ -340,7 +340,32 @@ let test_child_stderr_reaches_stream_callback () =
     | [ `Stderr text ] -> assert (text <> "")
     | _ -> fail "expected exactly one stderr chunk — the child's diagnostics")
 
+let test_parent_and_substitution_diagnostics () =
+  let open Shell_ir in
+  let child = Simple (simple "sh" ["-c"; "printf child >&2; printf arg"]) in
+  let parent redirects =
+    let base = simple "sh" ["-c"; "printf parent >&2"] in
+    Simple { base with args = base.args @ [Subst child]; redirects }
+  in
+  let merge = Redirect_scope.Fd_to_fd {src = 1; dst = 2} in
+  with_process_env (fun () ->
+    List.iter
+      (fun ir ->
+         let diagnostics = Buffer.create 16 in
+         let on_output_chunk = function
+           | `Stdout _ -> ()
+           | `Stderr bytes -> Buffer.add_string diagnostics bytes
+         in
+         let result = Exec_dispatch.dispatch ~on_output_chunk ir in
+         assert (result.status = Unix.WEXITED 0);
+         assert (result.stderr = "childparent");
+         assert (Buffer.contents diagnostics = result.stderr))
+      [ parent []; parent [merge]
+      ; Pipeline [parent []; Simple (simple "cat" [])]
+      ; Pipeline [parent [merge]; Simple (simple "cat" [])] ])
+
 let () =
+  test_parent_and_substitution_diagnostics ();
   test_substitution_debits_prior_elapsed_time_once ();
   test_roundtrip ();
   test_strips_trailing_newlines ();

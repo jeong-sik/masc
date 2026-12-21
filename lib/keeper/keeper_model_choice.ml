@@ -93,6 +93,18 @@ let apply ~keeper_name choice lane =
   | Some _ | None -> Error stale
 ;;
 
+let for_request ~keeper_name choice lane =
+  let result = match keeper_name, choice with
+    | _, None -> Ok lane
+    | None, Some _ -> Error stale
+    | Some keeper_name, Some choice -> apply ~keeper_name choice lane
+  in
+  Result.map_error
+    (fun detail -> Agent_core.Error.Config
+       (Agent_core.Error.InvalidConfig { field = "model_choice"; detail }))
+    result
+;;
+
 module For_testing = struct
   let options = options
   let prioritize = prioritize

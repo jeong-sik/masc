@@ -18,6 +18,12 @@ val apply :
     the front of this walk. Preserve the order of all other visits, including
     duplicates. Quota, modality and tool admission still run afterwards. *)
 
+val for_request :
+  keeper_name:string option -> t option -> Runtime_lane.t ->
+  (Runtime_lane.t, Agent_core.Error.t) result
+(** A missing preference preserves the lane. A choice without its Keeper
+    or for a changed route is a local refusal. *)
+
 module For_testing : sig
   val options :
     name_of:(string -> string option) -> keeper_name:string -> Runtime_lane.t -> t list

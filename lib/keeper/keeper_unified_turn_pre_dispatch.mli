@@ -37,6 +37,15 @@ val turn_profile_and_meta :
     (#32078). Returning the pair keeps the two halves from drifting apart
     again. *)
 
+val build_direct_runtime_execution
+  :  model_choice:Keeper_model_choice.t option
+  -> meta:Keeper_meta_contract.keeper_meta
+  -> runtime_id:string
+  -> deferred_runtime_lane:Keeper_turn_driver.deferred_runtime_lane option
+  -> (Keeper_turn_runtime_budget.runtime_execution, Agent_core.Error.t) result
+(** Shape a fresh request from the preferred entry while retaining the
+    entire assignment's minimum context size. *)
+
 val build_runtime_execution
   :  meta:Keeper_meta_contract.keeper_meta
   -> runtime_id:string

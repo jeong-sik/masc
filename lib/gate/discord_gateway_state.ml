@@ -74,7 +74,6 @@ type inbound_attachment =
   { ia_id : string
   ; ia_filename : string
   ; ia_size : int
-  ; ia_url : string
   ; ia_content_type : string option
   }
 
@@ -575,28 +574,24 @@ let decode_ready ~payload =
    can be told about, and inventing a name for it would be worse than saying
    nothing. [content_type] is optional in the Attachment object and stays
    absent rather than being guessed from the filename. *)
-let attachment_lines ~hide_urls_for attachments =
+let attachment_lines attachments =
   List.map
     (fun (a : inbound_attachment) ->
-      Printf.sprintf "[file] %s%s%s%s"
+      Printf.sprintf "[file] %s%s%s"
         a.ia_filename
         (if a.ia_size > 0 then
            Printf.sprintf " \xc2\xb7 %d bytes" a.ia_size
          else "")
         (match a.ia_content_type with
          | None -> ""
-         | Some t -> " \xc2\xb7 " ^ t)
-        (if List.mem a.ia_id hide_urls_for then "" else " " ^ a.ia_url))
+         | Some t -> " \xc2\xb7 " ^ t))
     attachments
 
-let content_with_attachments_hiding_urls ~hide_urls_for ~content ~attachments =
-  match attachment_lines ~hide_urls_for attachments with
+let content_with_attachments ~content ~attachments =
+  match attachment_lines attachments with
   | [] -> content
   | lines ->
     String.concat "\n" (if String.trim content = "" then lines else content :: lines)
-
-let content_with_attachments ~content ~attachments =
-  content_with_attachments_hiding_urls ~hide_urls_for:[] ~content ~attachments
 
 let decode_inbound_attachments payload =
   match assoc_opt "attachments" payload with
@@ -608,7 +603,7 @@ let decode_inbound_attachments payload =
           , field_string_opt "filename" item
           , field_string_opt "url" item )
         with
-        | Some ia_id, Some ia_filename, Some ia_url ->
+        | Some ia_id, Some ia_filename, Some _ ->
           Some
             { ia_id
             ; ia_filename
@@ -616,7 +611,6 @@ let decode_inbound_attachments payload =
                 (match assoc_opt "size" item with
                  | Some (`Int n) -> n
                  | Some _ | None -> 0)
-            ; ia_url
             ; ia_content_type = field_string_opt "content_type" item
             }
         | _ -> None)

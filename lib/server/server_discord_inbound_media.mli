@@ -5,12 +5,15 @@ type failure =
   | Original_mismatch
   | Attachment_missing
   | Invalid_attachment
+  | Unsupported_format
+  | Duplicate_file of string
+  | Store_unavailable
   | Byte_budget_exceeded
   | Download_failed
   | Deadline_exceeded
 
 type loaded = {
-  images : Keeper_chat_store.attachment list;
+  files : Keeper_chat_store.attachment list;
   failures : (string * failure) list;
 }
 
@@ -23,11 +26,12 @@ val load :
   Keeper_chat_operation_payload.decoded_source ->
   loaded
 (** Recover the exact attachment IDs from the recorded Discord message under
-    its current Keeper binding. A successful attachment contains verified
-    image bytes. Failures carry an ID and cause suitable for the turn. *)
+    its current Keeper binding. Each success is a durable attachment
+    reference. Failures carry an ID and public reason suitable for the turn. *)
 
 module For_testing : sig
   val resolve :
+    base_path:string ->
     max_bytes:int ->
     is_bound:(unit -> bool) ->
     fetch_original:(unit -> (Yojson.Safe.t, failure) result) ->
@@ -35,6 +39,6 @@ module For_testing : sig
     channel_id:string ->
     message_id:string ->
     author_id:string ->
-    attachment_ids:string list ->
+    requested:(string * Keeper_chat_operation_payload.discord_file_scope) list ->
     loaded
 end

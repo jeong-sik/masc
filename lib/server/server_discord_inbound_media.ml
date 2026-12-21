@@ -1,3 +1,6 @@
+module File = Server_connector_file
+module Payload = Keeper_chat_operation_payload
+
 type failure =
   | Binding_changed
   | Discord_unconfigured
@@ -5,12 +8,15 @@ type failure =
   | Original_mismatch
   | Attachment_missing
   | Invalid_attachment
+  | Unsupported_format
+  | Duplicate_file of string
+  | Store_unavailable
   | Byte_budget_exceeded
   | Download_failed
   | Deadline_exceeded
 
 type loaded = {
-  images : Keeper_chat_store.attachment list;
+  files : Keeper_chat_store.attachment list;
   failures : (string * failure) list;
 }
 
@@ -20,10 +26,13 @@ let reason = function
   | Original_unavailable -> "the original Discord message could not be read"
   | Original_mismatch -> "Discord returned a different message or author"
   | Attachment_missing -> "the attachment is no longer present on the original message"
-  | Invalid_attachment -> "Discord did not return a supported image matching the attachment"
-  | Byte_budget_exceeded -> "the image exceeds the turn's attachment byte budget"
-  | Download_failed -> "Discord could not deliver the image bytes"
-  | Deadline_exceeded -> "the Discord image read timed out"
+  | Invalid_attachment -> "the file did not match its attachment metadata"
+  | Unsupported_format -> "the file format is unsupported or encrypted"
+  | Duplicate_file id -> "the same bytes as " ^ id
+  | Store_unavailable -> "the file could not be stored"
+  | Byte_budget_exceeded -> "the file exceeds the turn's attachment byte budget"
+  | Download_failed -> "Discord could not deliver the file bytes"
+  | Deadline_exceeded -> "the Discord file read timed out"
 
 let field name = function
   | `Assoc fields -> List.assoc_opt name fields
@@ -51,12 +60,17 @@ let attachment_url ~channel_id ~attachment_id url =
   && Uri.userinfo uri = None && Uri.fragment uri = None && exact_path
 ;;
 
-let unavailable attachment_ids failure =
-  { images = []; failures = List.map (fun id -> id, failure) attachment_ids }
-;;
+let unavailable requested failure =
+  { files = []; failures = List.map (fun (id, _) -> id, failure) requested }
 
-let resolve_impl ~persist_bytes ~max_bytes ~is_bound ~fetch_original ~fetch_bytes
-      ~channel_id ~message_id ~author_id ~attachment_ids =
+let storage_failure = function
+  | Attachment_store.Payload_too_large _ -> Byte_budget_exceeded
+  | Unsupported_or_unknown_format _ | Encrypted_document _ | Forbidden_mime _ -> Unsupported_format
+  | Empty_payload | Mime_mismatch _ -> Invalid_attachment
+  | Invalid_keeper_name _ | Store_io_failed _ -> Store_unavailable
+
+let resolve_impl ~store ~budget ~is_bound ~fetch_original ~fetch_bytes
+      ~channel_id ~message_id ~author_id ~requested =
   let open Result.Syntax in
   let original =
     if not (is_bound ()) then Error Binding_changed
@@ -72,9 +86,9 @@ let resolve_impl ~persist_bytes ~max_bytes ~is_bound ~fetch_original ~fetch_byte
         | _ -> Error Original_mismatch
   in
   match original with
-  | Error failure -> unavailable attachment_ids failure
+  | Error failure -> unavailable requested failure
   | Ok attachments ->
-    let download ~budget id =
+    let prepare (id, scope) =
       let* attachment =
         match List.filter (fun a -> string_field "id" a = Some id) attachments with
         | [] -> Error Attachment_missing
@@ -84,71 +98,70 @@ let resolve_impl ~persist_bytes ~max_bytes ~is_bound ~fetch_original ~fetch_byte
       let* name, size, url =
         match string_field "filename" attachment, field "size" attachment, string_field "url" attachment with
         | Some name, Some (`Int size), Some url
-          when name <> "" && size > 0 && attachment_url ~channel_id ~attachment_id:id url ->
+          when String.trim name <> "" && size > 0 && attachment_url ~channel_id ~attachment_id:id url ->
           Ok (name, size, url)
         | _ -> Error Invalid_attachment
       in
-      let* () =
-        if size > budget then Error Byte_budget_exceeded
-        else if not (is_bound ()) then Error Binding_changed
-        else Ok ()
-      in
-      let* bytes = fetch_bytes ~max_bytes:size url in
-      let* mime_type =
-        if String.length bytes <> size then Error Invalid_attachment
-        else Keeper_vision_tool.sniff_image_media_type bytes
-             |> Result.map_error (fun _ -> Invalid_attachment)
-      in
-      let* () =
-        match string_field "content_type" attachment with
-        | None -> Ok ()
-        | Some declared ->
-          (match Keeper_vision_tool.validate_media_type declared with
-           | Ok normalized when String.equal normalized mime_type -> Ok ()
-           | Ok _ | Error _ -> Error Invalid_attachment)
-      in
-      let width, height =
-        match Keeper_image_dimensions.image_dimensions bytes with
-        | None -> None, None
-        | Some (width, height) -> Some width, Some height
-      in
-      match persist_bytes with
-      | Some persist ->
-        persist ~id ~name ~mime_type ~bytes ~width ~height
-        |> Result.map_error (fun _ -> Download_failed)
-      | None ->
-        Ok ({ Keeper_chat_store.id; att_type = Attachment_store.Image; name; size; mime_type;
-              data = Base64.encode_exn bytes; width; height }
-            : Keeper_chat_store.attachment)
+      let declared_mime = string_field "content_type" attachment in
+      let* expected = Option.to_result ~none:Unsupported_format (File.expected declared_mime) in
+      Ok (expected, fun budget ->
+        let* () =
+          if size > File.left_for budget expected then Error Byte_budget_exceeded
+          else if not (is_bound ()) then Error Binding_changed
+          else Ok ()
+        in
+        let* bytes = fetch_bytes ~max_bytes:size url in
+        let* () =
+          if String.length bytes <> size then Error Invalid_attachment
+          else if not (is_bound ()) then Error Binding_changed
+          else Ok ()
+        in
+        let* held = Option.to_result ~none:Unsupported_format (File.observed bytes) in
+        let* () =
+          match scope, held with
+          | Payload.Image_only, (File.Document | Audio | Video) -> Error Invalid_attachment
+          | Image_only, Image | Supported_file, _ -> Ok ()
+        in
+        let max_bytes = File.left_for budget held in
+        if size > max_bytes then Error Byte_budget_exceeded
+        else
+          let* meta =
+            File.store ~store ~created_by:author_id ~max_bytes ?declared_mime ~filename:name bytes
+            |> Result.map_error storage_failure
+          in
+          Ok (Keeper_chat_attachment.of_meta ~name:(Some name) meta))
     in
-    let rec collect budget images failures = function
-      | [] ->
-        if not (is_bound ()) then unavailable attachment_ids Binding_changed
-        else { images = List.rev images; failures = List.rev failures }
-      | id :: rest ->
-        match download ~budget id with
-        | Ok image -> collect (budget - image.size) (image :: images) failures rest
-        | Error failure -> collect budget images ((id, failure) :: failures) rest
+    let jobs =
+      List.map (fun ((id, _) as item) ->
+        match prepare item with
+        | Error reason -> id, File.Document, (fun _ -> Error reason)
+        | Ok (kind, read) -> id, kind, read)
+        requested
     in
-    collect max_bytes [] [] attachment_ids
+    let files, failures =
+      File.collect ~budget ~kind:(fun (_, kind, _) -> kind)
+        ~read:(fun budget (id, _, read) -> id, read budget)
+        ~duplicate:(fun prior -> Duplicate_file prior) jobs
+    in
+    if not (is_bound ()) then unavailable requested Binding_changed
+    else { files; failures }
 ;;
 
 let load ~base_path ~clock ~keeper_name (source : Keeper_chat_operation_payload.decoded_source) =
-  let attachment_ids =
+  let requested =
     List.filter_map
       (function
-        | Keeper_chat_operation_payload.Discord_image { attachment_id } ->
-          Some attachment_id
+        | Payload.Discord_file { attachment_id; scope } -> Some (attachment_id, scope)
         | Keeper_chat_operation_payload.Slack_file _ -> None)
       source.connector_attachments
   in
-  match attachment_ids, source.continuation_channel with
-  | [], _ -> { images = []; failures = [] }
+  match requested, source.continuation_channel with
+  | [], _ -> { files = []; failures = [] }
   | _, Keeper_continuation_channel.Discord
       { guild_id; channel_id; parent_channel_id; reply_to_message_id = Some message_id;
         user_id = author_id; _ } ->
     (match Env_config_discord.bot_token_opt () with
-     | None -> unavailable attachment_ids Discord_unconfigured
+     | None -> unavailable requested Discord_unconfigured
      | Some token ->
        let same_workspace =
          try String.equal (Unix.realpath base_path) (Unix.realpath (Env_config_core.base_path ()))
@@ -185,34 +198,8 @@ let load ~base_path ~clock ~keeper_name (source : Keeper_chat_operation_payload.
             | Ok (Some binding) -> String.equal binding.keeper_name keeper_name
             | Ok None | Error _ -> false
        in
-       let persist_bytes ~id:_ ~name ~mime_type ~bytes ~width ~height =
-         let store = Attachment_store.create ~base_path in
-         match
-           Attachment_store.put
-             ~declared_mime:mime_type
-             ~filename:name
-             ~origin:Attachment_store.Connector_inbound
-             ~created_by:author_id
-             ~retention:Attachment_store.Durable
-             store
-             ~bytes
-         with
-         | Ok meta ->
-           Ok
-             ({ Keeper_chat_store.id = meta.id
-              ; att_type = meta.kind
-              ; name = Option.value meta.filename ~default:name
-              ; size = meta.bytes
-              ; mime_type = meta.mime_type
-              ; data = Attachment_store.url_of_id meta.id
-              ; width = (match meta.width with Some _ as w -> w | None -> width)
-              ; height = (match meta.height with Some _ as h -> h | None -> height)
-              }
-              : Keeper_chat_store.attachment)
-         | Error err -> Error (Attachment_store.put_error_to_string err)
-       in
-       resolve_impl ~persist_bytes:(Some persist_bytes) ~max_bytes:(Keeper_vision_tool.max_image_bytes ())
-         ~is_bound ~fetch_original ~fetch_bytes ~channel_id ~message_id ~author_id ~attachment_ids)
+       resolve_impl ~store:(Attachment_store.create ~base_path) ~budget:(File.full_budget ())
+         ~is_bound ~fetch_original ~fetch_bytes ~channel_id ~message_id ~author_id ~requested)
   (* Only a Discord continuation that names its original message can be read
      back. Every other connector is named so a new one must decide here
      whether its attachments can be read. *)
@@ -224,12 +211,12 @@ let load ~base_path ~clock ~keeper_name (source : Keeper_chat_operation_payload.
        | Keeper_continuation_channel.Gate _
        | Keeper_continuation_channel.Keeper _
        | Keeper_continuation_channel.Unrouted _ ) ->
-    unavailable attachment_ids Original_mismatch
+    unavailable requested Original_mismatch
 ;;
 
 module For_testing = struct
-  let resolve ~max_bytes ~is_bound ~fetch_original ~fetch_bytes
-      ~channel_id ~message_id ~author_id ~attachment_ids =
-    resolve_impl ~persist_bytes:None ~max_bytes ~is_bound ~fetch_original ~fetch_bytes
-      ~channel_id ~message_id ~author_id ~attachment_ids
+  let resolve ~base_path ~max_bytes ~is_bound ~fetch_original ~fetch_bytes
+      ~channel_id ~message_id ~author_id ~requested =
+    resolve_impl ~store:(Attachment_store.create ~base_path) ~budget:(File.capped ~max_bytes)
+      ~is_bound ~fetch_original ~fetch_bytes ~channel_id ~message_id ~author_id ~requested
 end

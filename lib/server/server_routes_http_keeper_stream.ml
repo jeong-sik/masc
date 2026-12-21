@@ -732,10 +732,10 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
     in
     (match row_id with
      | None ->
-       let discord_images, discord_warnings =
+       let discord_files, discord_warnings =
          if not (List.exists
                    (function
-                     | Keeper_chat_operation_payload.Discord_image _ -> true
+                     | Keeper_chat_operation_payload.Discord_file _ -> true
                      | Keeper_chat_operation_payload.Slack_file _ -> false)
                    source.connector_attachments)
          then ([], [])
@@ -745,10 +745,10 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
            in
            let warnings =
              List.map (fun (id, failure) ->
-               Printf.sprintf "[Discord image %s unavailable: %s]" id
+               Printf.sprintf "[Discord file %s unavailable: %s]" id
                  (Server_discord_inbound_media.reason failure)) media.failures
            in
-           (media.images, warnings)
+           (media.files, warnings)
        in
        let slack = Server_slack_inbound_files.load ~base_path ~clock ~keeper_name source in
        let slack_warnings =
@@ -761,7 +761,7 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
        in
        let warnings = discord_warnings @ slack_warnings in
        let message = String.concat "\n" (input.message :: warnings) in
-       Ok (with_files ~message (discord_images @ slack.files), false)
+       Ok (with_files ~message (discord_files @ slack.files), false)
      | Some row_id ->
        Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
          let* captures =
@@ -781,76 +781,48 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
          in
          let blob_store = Tool_blob_store.create ~base_path in
          let att_store = Attachment_store.create ~base_path in
-         let admitted_count = List.length source.connector_attachments in
-         let has_discord_in_source =
-           List.exists
-             (function
-               | Keeper_chat_operation_payload.Discord_image _ -> true
-               | Keeper_chat_operation_payload.Slack_file _ -> false)
-             source.connector_attachments
+         let attachments = Option.value row.attachments ~default:[] in
+         let* () =
+           if List.length attachments <= List.length source.connector_attachments then Ok ()
+           else Error "Accepted file count exceeds the original operation"
          in
          let rec rehydrate acc = function
            | [] -> Ok (List.rev acc)
-           | (image : Keeper_chat_store.attachment) :: rest ->
-             let trimmed_id = String.trim image.id in
-             if Result.is_ok (Attachment_store.parse_id trimmed_id) then (
-               (* A Slack file gets its store ID when the turn first reads it,
-                  so the operation names only Slack's file IDs. The row, found
-                  as this message's user row above, is the record of what that
-                  read kept; the count still bounds it. *)
-               if List.length acc >= admitted_count
-               then
-                 Error
-                   (if has_discord_in_source then
-                      "Accepted Discord image count exceeds original operation"
-                    else
-                      "Accepted Slack file count exceeds original operation")
-               else
-                 let* readable =
-                   Attachment_store.can_keeper_read att_store ~keeper:keeper_name
-                     ~id_or_sha256:trimmed_id
-                   |> Result.map_error Attachment_store.get_error_to_string
-                 in
-                 if not readable then
-                   Error "Accepted connector image is not readable by this keeper"
-                 else
-                   match Attachment_store.get_meta att_store ~id:trimmed_id with
-                   | Ok (Some { kind = Attachment_store.Video; id; _ }) ->
-                     (* Never base64-inline raw video binaries into LLM prompts; keep the URL ref. *)
-                     rehydrate ({ image with data = Attachment_store.url_of_id id } :: acc) rest
-                   | Ok (Some { kind = Attachment_store.Image | Attachment_store.Audio | Attachment_store.Document; _ }) ->
-                     (match Attachment_store.get_bytes att_store ~id:trimmed_id with
-                      | Ok (Some raw_bytes) ->
-                        rehydrate ({ image with data = Base64.encode_string raw_bytes } :: acc) rest
-                      | Ok None -> Error "Accepted connector image payload is missing"
-                      | Error err -> Error (Attachment_store.get_error_to_string err))
-                   | Ok None -> Error "Accepted connector image payload is missing"
-                   | Error err -> Error (Attachment_store.get_error_to_string err)
+           | (file : Keeper_chat_store.attachment) :: rest ->
+             if Result.is_ok (Attachment_store.parse_id file.id) then (
+               let* restored =
+                 Keeper_chat_attachment.restore ~store:att_store ~keeper:keeper_name file
+               in
+               rehydrate (restored :: acc) rest
              ) else (
+               (* Before the attachment store, Discord images used their
+                  platform ID plus a retained Tool_blob. No other type can
+                  be satisfied from this legacy representation. *)
                let* () =
-                 if List.exists (function
-                      | Keeper_chat_operation_payload.Discord_image { attachment_id } ->
-                        String.equal attachment_id image.id
-                      | Keeper_chat_operation_payload.Slack_file _ -> false)
+                 if file.att_type = Attachment_store.Image
+                    && List.exists (function
+                      | Keeper_chat_operation_payload.Discord_file { attachment_id; scope = Image_only } ->
+                        String.equal attachment_id file.id
+                      | Discord_file { scope = Supported_file; _ } | Slack_file _ -> false)
                       source.connector_attachments
-                 then Ok () else Error "Accepted Discord image was not admitted on the original operation"
+                 then Ok () else Error "The Discord image was not admitted by the original operation"
                in
                let* reference =
-                 match Tool_output.decode_from_agent_core image.data with
+                 match Tool_output.decode_from_agent_core file.data with
                  | Tool_output.Decoded reference -> Ok reference
                  | Tool_output.Not_marker | Tool_output.Invalid_marker _ ->
-                   Error "Accepted Discord image has no retained payload reference"
+                   Error "Accepted Discord file has no retained payload reference"
                in
                let* bytes =
                  Tool_blob_store.fetch_bounded blob_store ~sha256:reference.sha256 ~max_bytes:reference.bytes
                  |> Result.map_error Tool_blob_store.fetch_error_to_string
                in
                match bytes with
-               | Some data -> rehydrate ({ image with data } :: acc) rest
-               | None -> Error "Accepted Discord image payload is missing")
+               | Some data -> rehydrate ({ file with data } :: acc) rest
+               | None -> Error "Accepted Discord file payload is missing")
          in
-         let* images = rehydrate [] (Option.value row.attachments ~default:[]) in
-         Ok (with_files ~message:row.content images, true)))
+         let* files = rehydrate [] attachments in
+         Ok (with_files ~message:row.content files, true)))
 ;;
 
 (* A passive quote counts as read once the ledger holds its operation as
@@ -889,7 +861,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
       connector_input ~base_path ~clock ~keeper_name ~operation_id source input
       |> Result.map_error (fun detail -> Operation_media_store_unavailable detail)
     | None when source.connector_attachments = [] -> Ok (input, false)
-    | None -> Error (Operation_input_invalid "Connector images require an individual operation")
+    | None -> Error (Operation_input_invalid "Connector files require an individual operation")
   in
   let source =
     if accepted_user_exists then

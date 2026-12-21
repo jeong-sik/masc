@@ -43,10 +43,13 @@ let run_codex ~process_mgr ~stdin args =
 ;;
 
 (* Read once before any case, so a missing Codex stops the run before it
-   writes anything. *)
+   writes anything. Calibration and verdicts must name the same build. *)
 let codex_version ~process_mgr =
   match run_codex ~process_mgr ~stdin:"" [ "--version" ] with
-  | Exited { stdout } -> Ok (String.trim stdout)
+  | Exited { stdout } ->
+    (match String.trim stdout with
+     | "" -> Error "codex --version printed nothing"
+     | version -> Ok version)
   | Failed_run detail -> Error detail
 ;;
 
@@ -75,6 +78,9 @@ let ask ~process_mgr judge ~blocks ~question ~knowledge =
       ; "-c"; "model_reasoning_effort=" ^ judge.contract.reasoning_effort
       ; "--ignore-user-config"
       ; "--ignore-rules"
+      (* The work folder may lie in a git checkout. Without this, Codex
+         reads the AGENTS.md files from that checkout's root down. *)
+      ; "-c"; "project_doc_max_bytes=0"
       ; "--sandbox"; "read-only"
       ; "--skip-git-repo-check"
       ; "--ephemeral"
@@ -102,7 +108,9 @@ let ask ~process_mgr judge ~blocks ~question ~knowledge =
 
 (* The work folder holds the judge's answers, which quote private blocks.
    It sits next to the output, in the operator's private folder, and goes
-   when the run ends; a folder left by an interrupted run stays there. *)
+   when the run ends, whatever ends it; a folder left by a killed run stays
+   there. A folder that cannot be removed does not undo complete verdicts:
+   the summary names it. *)
 let with_judge ~contract ~out f =
   let dir = out ^ ".work" in
   match Sys.mkdir dir 0o700 with
@@ -125,7 +133,7 @@ let with_judge ~contract ~out f =
       | () -> files
       | exception Sys_error detail -> files @ [ detail ]
     in
-    let result =
+    let run () =
       match
         write_private (schema_path judge) (fun channel ->
           output_string channel (Yojson.Safe.to_string contract.answer_schema);
@@ -134,10 +142,19 @@ let with_judge ~contract ~out f =
       | Error detail -> Error detail
       | Ok () -> f judge
     in
-    (match result, cleanup () with
-     | result, [] -> result
-     | Ok summary, left -> Error (summary ^ "; the work folder stays: " ^ String.concat "; " left)
-     | Error detail, left -> Error (detail ^ "; the work folder stays: " ^ String.concat "; " left))
+    let left = function
+      | [] -> ""
+      | details -> "; the work folder stays: " ^ String.concat "; " details
+    in
+    (match run () with
+     | Ok summary -> Ok (summary ^ left (cleanup ()))
+     | Error detail -> Error (detail ^ left (cleanup ()))
+     | exception exn ->
+       let backtrace = Printexc.get_raw_backtrace () in
+       (match cleanup () with
+        | [] -> ()
+        | details -> prerr_endline ("the work folder stays: " ^ String.concat "; " details));
+       Printexc.raise_with_backtrace exn backtrace)
 ;;
 
 let header contract ~schema ~codex_version inputs =
@@ -158,36 +175,35 @@ let count_answers said =
        said)
 ;;
 
-(* Rows are written as the judge answers, so the count grows on disk. A
-   failure removes the file: no partial verdicts stay to be scored. *)
-let judge_probes ~process_mgr ~contract ~probes ~received ~out =
+(* Everything the score will check before a statement can count is checked
+   here first, so no paid call goes to a file that cannot be scored. Rows
+   are written as the judge answers, so the count grows on disk. A failure
+   removes the file: no partial verdicts stay to be scored. *)
+let judge_probes ~process_mgr ~contract ~probes ~units ~received ~out =
   let* probes_sha256, probes = read_probes probes in
+  let* units_sha256, units = read_units units in
+  let* () = check_evidence contract units probes in
   let* received_sha256, turns = read_received received in
+  let* cases = all (List.map (fun probe -> Result.map (fun blocks -> probe, blocks) (captured_blocks turns probe)) probes) in
   let* codex_version = codex_version ~process_mgr in
   with_judge ~contract ~out
   @@ fun judge ->
   write_private out (fun channel ->
     write_row channel
       (header contract ~schema:verdicts_schema ~codex_version
-         [ "probes_sha256", probes_sha256; "received_sha256", received_sha256 ]);
+         [ "probes_sha256", probes_sha256; "units_sha256", units_sha256; "received_sha256", received_sha256 ]);
     let said =
       List.concat_map
-        (fun probe ->
+        (fun (probe, blocks) ->
            List.map
              (fun (part, knowledge, (_ : expect)) ->
-                let said =
-                  match List.assoc_opt probe.turn_ref turns with
-                  | Some (Captured blocks) -> ask ~process_mgr judge ~blocks ~question:probe.question ~knowledge
-                  | Some Not_captured -> No_answer "turn not captured"
-                  | Some (Failed detail) -> No_answer ("turn not read: " ^ detail)
-                  | None -> No_answer "turn not in the received file"
-                in
+                let said = ask ~process_mgr judge ~blocks ~question:probe.question ~knowledge in
                 write_row channel
                   (`Assoc ([ "id", `String probe.id; "part", `String (part_name part) ] @ said_json said));
                 flush channel;
                 said)
              (statements probe))
-        probes
+        cases
     in
     Ok (Printf.sprintf "verdicts %d, answered %d" (List.length said) (count_answers said)))
 ;;

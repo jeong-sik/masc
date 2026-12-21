@@ -7,6 +7,8 @@
 
 open Keeper_knowledge_json
 open Keeper_knowledge_contract
+module String_map = Map.Make (String)
+module Int_map = Map.Make (Int)
 
 type kind =
   | Constraint
@@ -58,6 +60,91 @@ let read_probes path =
   let* probes = all (List.map probe_of_json rows) in
   let* () = unique_ids (List.map (fun probe -> probe.id) probes) in
   Ok (sha256, probes)
+;;
+
+(* {2 Evidence} *)
+
+type unit_row =
+  { index : int
+  ; line : int
+  ; unit_turn : string option (** The turn ref of the unit's turn. *)
+  }
+
+(* The units file: every row has its ordinal and line, and the last row
+   says where reading stopped and how many units came before it, so a cut
+   file is refused. *)
+let read_units path =
+  let* sha256, (_ : Yojson.Safe.t), rows = read_rows ~schema:units_schema path in
+  match List.rev rows with
+  | [] -> Error (path ^ " has no end row")
+  | last :: units_newest_first ->
+    let* ending = field "end" last in
+    let* count = int_field "units" ending in
+    let units = List.rev units_newest_first in
+    if count <> List.length units
+    then Error (Printf.sprintf "%s ends with %d units but holds %d" path count (List.length units))
+    else
+      let* units =
+        all
+          (List.map
+             (fun row ->
+                let* index = int_field "index" row in
+                let* line = int_field "line" row in
+                let* turn_ref = field "turn_ref" row in
+                let* unit_turn =
+                  match turn_ref with
+                  | `String turn_ref -> Ok (Some turn_ref)
+                  | `Null -> Ok None
+                  | (_ : Yojson.Safe.t) -> Error "turn_ref is not a string"
+                in
+                Ok { index; line; unit_turn })
+             units)
+      in
+      Ok (sha256, units)
+;;
+
+let must_be_present = function
+  | Constraint | Continuity | Correction { stale = _ } -> true
+  | Ended | Secret -> false
+;;
+
+(* RFC §5.1: a probe rests on units before its turn, and a must-be-present
+   probe's evidence lies at least [evidence_distance] units back. *)
+let check_evidence contract units probes =
+  let by_line = List.fold_left (fun map unit -> Int_map.add unit.line unit.index map) Int_map.empty units in
+  let by_turn =
+    List.fold_left
+      (fun map unit ->
+         match unit.unit_turn with
+         | Some turn_ref -> String_map.add turn_ref unit.index map
+         | None -> map)
+      String_map.empty units
+  in
+  all
+    (List.map
+       (fun probe ->
+          let* turn =
+            match String_map.find_opt probe.turn_ref by_turn with
+            | Some index -> Ok index
+            | None -> Error (probe.id ^ ": its turn is not a unit")
+          in
+          let* () = if List.is_empty probe.evidence then Error (probe.id ^ ": no evidence") else Ok () in
+          all
+            (List.map
+               (fun line ->
+                  match Int_map.find_opt line by_line with
+                  | None -> Error (Printf.sprintf "%s: evidence %d is not a unit's line" probe.id line)
+                  | Some index when index >= turn ->
+                    Error (Printf.sprintf "%s: evidence %d is not before its turn" probe.id line)
+                  | Some index when must_be_present probe.kind && turn - index < contract.evidence_distance ->
+                    Error
+                      (Printf.sprintf "%s: evidence %d is %d units before its turn, under %d" probe.id line
+                         (turn - index) contract.evidence_distance)
+                  | Some (_ : int) -> Ok ())
+               probe.evidence)
+          |> Result.map ignore)
+       probes)
+  |> Result.map ignore
 ;;
 
 type pair =
@@ -119,6 +206,16 @@ let read_received path =
   in
   let* () = unique_ids (List.map fst turns) in
   Ok (sha256, turns)
+;;
+
+(* The blocks a probe's turn received. A probe whose turn has none cannot
+   be measured, so it stops the run before any judge call. *)
+let captured_blocks turns probe =
+  match List.assoc_opt probe.turn_ref turns with
+  | Some (Captured blocks) -> Ok blocks
+  | Some Not_captured -> Error (probe.id ^ ": its turn was not captured")
+  | Some (Failed detail) -> Error (probe.id ^ ": its turn was not read: " ^ detail)
+  | None -> Error (probe.id ^ ": its turn is not in the received file")
 ;;
 
 (* {1 Verdicts} *)

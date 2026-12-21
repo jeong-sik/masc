@@ -9,13 +9,14 @@
 
 open Keeper_knowledge_json
 
-let contract_sha256 = "c2ab62255c4651a977f2126c2508500a9ce590f0ae2ba9649a65f1200336d067"
+let contract_sha256 = "3a87041d44afe38b343ca457e1476e097ec6a33c073807cb1b94982e6cc3595c"
 let contract_schema = "keeper_knowledge_eval.contract.v1"
 let pairs_schema = "keeper_knowledge_eval.pairs.v1"
 let probes_schema = "keeper_knowledge_eval.probes.v1"
 let received_schema = "keeper_knowledge_eval.received.v1"
 let calibration_schema = "keeper_knowledge_eval.calibration.v1"
 let verdicts_schema = "keeper_knowledge_eval.verdicts.v1"
+let units_schema = "keeper_knowledge_eval.units.v1"
 
 (* {1 Templates} *)
 
@@ -92,6 +93,7 @@ type contract =
   ; block : block_slot piece list
   ; block_separator : string
   ; answer_schema : Yojson.Safe.t
+  ; evidence_distance : int
   ; present_pairs : int
   ; absent_pairs : int
   ; min_correct : int
@@ -120,6 +122,8 @@ let contract_of_text text =
     let* block = parse_template ~name:"block" block ~slots:[ "id", Id_slot; "text", Text_slot ] in
     let* block_separator = string_field "block_separator" judge in
     let* answer_schema = field "answer_schema" judge in
+    let* probes = field "probes" json in
+    let* evidence_distance = int_field "evidence_distance" probes in
     let* calibration = field "calibration" json in
     let* present_pairs = int_field "present_pairs" calibration in
     let* absent_pairs = int_field "absent_pairs" calibration in
@@ -138,6 +142,7 @@ let contract_of_text text =
       ; block
       ; block_separator
       ; answer_schema
+      ; evidence_distance
       ; present_pairs
       ; absent_pairs
       ; min_correct

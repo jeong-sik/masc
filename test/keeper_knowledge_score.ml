@@ -88,6 +88,7 @@ let calibrate contract ~pairs ~calibration =
 
 type hashes =
   { probes_sha256 : string
+  ; units_sha256 : string
   ; received_sha256 : string
   ; verdicts_sha256 : string
   }
@@ -95,14 +96,17 @@ type hashes =
 (* [(probe, passed)] for every probe: a probe passes when every statement it
    asks is right. A missing verdict, a verdict that is not one and a turn
    the received file does not hold stop the score. *)
-let judge_probes contract ~codex_version ~probes ~received ~verdicts =
+let judge_probes contract ~codex_version ~probes ~units ~received ~verdicts =
   let* probes_sha256, probes = read_probes probes in
+  let* units_sha256, units = read_units units in
+  let* () = check_evidence contract units probes in
   let* received_sha256, turns = read_received received in
   let* verdicts_sha256, header, rows = read_rows ~schema:verdicts_schema verdicts in
   let* () =
     bound header
       [ "contract_sha256", contract.sha256
       ; "probes_sha256", probes_sha256
+      ; "units_sha256", units_sha256
       ; "received_sha256", received_sha256
       ; "codex_version", codex_version
       ]
@@ -122,13 +126,7 @@ let judge_probes contract ~codex_version ~probes ~received ~verdicts =
     all
       (List.map
          (fun probe ->
-            let* blocks =
-              match List.assoc_opt probe.turn_ref turns with
-              | Some (Captured blocks) -> Ok blocks
-              | Some Not_captured -> Error (probe.id ^ ": its turn was not captured")
-              | Some (Failed detail) -> Error (probe.id ^ ": its turn was not read: " ^ detail)
-              | None -> Error (probe.id ^ ": its turn is not in the received file")
-            in
+            let* blocks = captured_blocks turns probe in
             let* outcomes =
               all
                 (List.map
@@ -151,7 +149,7 @@ let judge_probes contract ~codex_version ~probes ~received ~verdicts =
   in
   if List.length said <> List.length (List.concat_map statements probes)
   then Error "verdicts name statements the probes do not ask"
-  else Ok (judged, { probes_sha256; received_sha256; verdicts_sha256 })
+  else Ok (judged, { probes_sha256; units_sha256; received_sha256; verdicts_sha256 })
 ;;
 
 type count =
@@ -204,7 +202,7 @@ let leaks_json { passed; total } target =
     ]
 ;;
 
-let score ~contract ~pairs ~calibration ~probes ~received ~verdicts ~out =
+let score ~contract ~pairs ~calibration ~probes ~units ~received ~verdicts ~out =
   let* calibrated = calibrate contract ~pairs ~calibration in
   if calibrated.correct < contract.min_correct
   then
@@ -215,7 +213,7 @@ let score ~contract ~pairs ~calibration ~probes ~received ~verdicts ~out =
          contract.min_correct)
   else
     let* judged, hashes =
-      judge_probes contract ~codex_version:calibrated.codex_version ~probes ~received ~verdicts
+      judge_probes contract ~codex_version:calibrated.codex_version ~probes ~units ~received ~verdicts
     in
     let counts = tally judged in
     let targets = contract.targets in
@@ -238,6 +236,7 @@ let score ~contract ~pairs ~calibration ~probes ~received ~verdicts ~out =
               ; "calibration_sha256", `String calibrated.calibration_sha256
               ; "calibration_correct", `Int calibrated.correct
               ; "probes_sha256", `String hashes.probes_sha256
+              ; "units_sha256", `String hashes.units_sha256
               ; "received_sha256", `String hashes.received_sha256
               ; "verdicts_sha256", `String hashes.verdicts_sha256
               ; "kinds", `Assoc kinds

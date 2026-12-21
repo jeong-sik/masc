@@ -132,7 +132,9 @@ let write_private path f =
      | exception exn ->
        let backtrace = Printexc.get_raw_backtrace () in
        close_out_noerr channel;
-       let (_ : (_, string) result) = remove "" in
+       (match Sys.remove path with
+        | () -> ()
+        | exception Sys_error removal -> prerr_endline ("the partial file stays: " ^ removal));
        Printexc.raise_with_backtrace exn backtrace)
 ;;
 

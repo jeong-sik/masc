@@ -22,9 +22,9 @@ let usage =
   "keeper_knowledge_eval units --base-path DIR --keeper NAME --out FILE\n\
    keeper_knowledge_eval received --base-path DIR --keeper NAME --out FILE TURN_REF...\n\
    keeper_knowledge_eval calibrate --contract FILE --pairs FILE --out FILE\n\
-   keeper_knowledge_eval judge --contract FILE --probes FILE --received FILE --out FILE\n\
+   keeper_knowledge_eval judge --contract FILE --probes FILE --units FILE --received FILE --out FILE\n\
    keeper_knowledge_eval score --contract FILE --pairs FILE --calibration FILE --probes FILE \
-   --received FILE --verdicts FILE --out FILE"
+   --units FILE --received FILE --verdicts FILE --out FILE"
 ;;
 
 type command =
@@ -83,7 +83,7 @@ let () =
        (Array.of_list ("keeper_knowledge_eval" :: rest))
        (List.map flag
           [ "--base-path"; "--keeper"; "--out"; "--contract"; "--pairs"; "--calibration"; "--probes"
-          ; "--received"; "--verdicts"
+          ; "--units"; "--received"; "--verdicts"
           ])
        (fun arg -> positional := arg :: !positional)
        usage
@@ -139,15 +139,16 @@ let () =
     no_positional ();
     let contract = contract () in
     let probes = need "--probes" in
+    let units = need "--units" in
     let received = need "--received" in
     finish
       (Eio_main.run (fun env ->
          Keeper_knowledge_judge.judge_probes ~process_mgr:(Eio.Stdenv.process_mgr env) ~contract ~probes
-           ~received ~out))
+           ~units ~received ~out))
   | Score ->
     no_positional ();
     let contract = contract () in
     finish
       (Keeper_knowledge_score.score ~contract ~pairs:(need "--pairs") ~calibration:(need "--calibration")
-         ~probes:(need "--probes") ~received:(need "--received") ~verdicts:(need "--verdicts") ~out)
+         ~probes:(need "--probes") ~units:(need "--units") ~received:(need "--received") ~verdicts:(need "--verdicts") ~out)
 ;;

@@ -21,7 +21,6 @@ module Turn_store = Keeper_turn_log_store
 module Int_map = Map.Make (Int)
 module String_map = Map.Make (String)
 
-let units_schema = "keeper_knowledge_eval.units.v1"
 
 type place =
   { config : Workspace.config
@@ -66,6 +65,12 @@ let log_start turns_path =
   | Ok (Some start) -> Ok start
 ;;
 
+let commit_log_path place =
+  Librarian_log_store.path_for_keepers_dir
+    ~keepers_dir:(Config_dir_resolver.keepers_dir_for_base_path ~base_path:place.config.base_path)
+    ~keeper_id:place.keeper
+;;
+
 (* {1 Units} *)
 
 let turn_refs turns_path =
@@ -79,7 +84,8 @@ let turn_refs turns_path =
 (* The line a Librarian holds before it reads anything, the one production
    writes for a new turn log. Reading checks the file's id, offset 0 and the
    covered mark. It does not look at [snapshot] or [revision], which name
-   Memory, and this export reads no Memory. *)
+   Memory, and this export reads no Memory. Used only when the commit log
+   names no position in this turn log. *)
 let started ({ id; at; mark } : Turn_store.start) =
   Librarian_log.Started
     { at
@@ -89,6 +95,24 @@ let started ({ id; at; mark } : Turn_store.start) =
     ; turn_log_offset = 0
     ; covered = mark
     }
+;;
+
+(* The oldest line the commit log keeps for [log_id]. Reading starts there,
+   where the current Librarian started: a line before it, such as a reset
+   an operator passed, is not read again, and units before it are not
+   exported. *)
+let first_line log_path ~log_id =
+  Librarian_log_store.fold log_path ~init:None ~f:(fun first (scanned : Librarian_log_store.scanned) ->
+    match first, scanned.line with
+    | Some _, (Ok (Started _ | Committed _) | Error (_ : Librarian_log_store.undecodable)) -> first
+    | None, Error (_ : Librarian_log_store.undecodable) -> None
+    | None, (Ok (Started { turn_log; _ } | Committed { turn_log; _ }) as line) ->
+      if Turn_log.Log_id.equal turn_log log_id then Result.to_option line else None)
+  |> Result.map_error Private_jsonl_scan.error_to_string
+;;
+
+let offset_of : Librarian_log.line -> int = function
+  | Started { turn_log_offset; _ } | Committed { turn_log_offset; _ } -> turn_log_offset
 ;;
 
 let input_fault_text : Librarian_unit.input_fault -> string = function
@@ -173,8 +197,14 @@ let units place ~out =
   in
   let turns_path = place.turns_path in
   let* start = log_start turns_path in
+  let* first = first_line (commit_log_path place) ~log_id:start.id in
+  let from, line =
+    match first with
+    | Some line -> "commit_log", line
+    | None -> "log_start", started start
+  in
   let* { spans; stop; bytes = _ } =
-    Librarian_unread.read ~turns_path ~until:To_end (started start) |> Result.map_error read_error_text
+    Librarian_unread.read ~turns_path ~until:To_end line |> Result.map_error read_error_text
   in
   (* Read after the units, so every [Opened] they name is in the map. *)
   let* refs = turn_refs turns_path in
@@ -183,23 +213,34 @@ let units place ~out =
     write_private out (fun channel ->
       write_row channel
         (`Assoc
-            [ "schema", `String units_schema
+            [ "schema", `String Keeper_knowledge_contract.units_schema
             ; "keeper", `String place.keeper
             ; "log_id", `String (Turn_log.Log_id.to_string start.id)
-            ; ( "stop"
-              , match stop with
-                | Whole_log -> `String "log_end"
-                | Stopped_at where -> `String where )
+            ; "from", `String from
+            ; "from_offset", `Int (offset_of line)
             ]);
-      List.fold_left
-        (fun (index, tally) span ->
-           let shown, row = unit_row ~stores ~refs index span in
-           write_row channel row;
-           index + 1, count tally shown)
-        (0, { shown = 0; lacking = 0; unreadable = 0; unread = 0 })
-        spans
-      |> snd
-      |> Result.ok)
+      let units, tally =
+        List.fold_left
+          (fun (index, tally) span ->
+             let shown, row = unit_row ~stores ~refs index span in
+             write_row channel row;
+             index + 1, count tally shown)
+          (0, { shown = 0; lacking = 0; unreadable = 0; unread = 0 })
+          spans
+      in
+      (* Written last, so a file cut before it is refused when read. *)
+      write_row channel
+        (`Assoc
+            [ ( "end"
+              , `Assoc
+                  [ "units", `Int units
+                  ; ( "stop"
+                    , match stop with
+                      | Whole_log -> `String "log_end"
+                      | Stopped_at where -> `String where )
+                  ] )
+            ]);
+      Ok tally)
   in
   Ok
     ( Printf.sprintf "units %d (%d lack parts), unreadable %d, unread %d" tally.shown tally.lacking
@@ -309,12 +350,7 @@ let received_row place ~positions ~opened turn_ref =
 let received place ~out turn_refs =
   let* start = log_start place.turns_path in
   let* opened = opened_times place.turns_path in
-  let log_path =
-    Librarian_log_store.path_for_keepers_dir
-      ~keepers_dir:(Config_dir_resolver.keepers_dir_for_base_path ~base_path:place.config.base_path)
-      ~keeper_id:place.keeper
-  in
-  let* positions, undecodable = positions log_path ~log_id:start.id in
+  let* positions, undecodable = positions (commit_log_path place) ~log_id:start.id in
   let* captured, uncaptured, failed =
     write_private out (fun channel ->
       write_row channel

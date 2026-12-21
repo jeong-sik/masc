@@ -1,6 +1,6 @@
-(* The Keeper knowledge evaluation's contract pin, verdict rule and score
-   (RFC a-keeper-keeps-knowledge-until-its-source-ends §5.1, §5.5). The
-   cases are synthetic; no Keeper content is read. *)
+(* The Keeper knowledge evaluation's contract pin, verdict rule, evidence
+   rule and score (RFC a-keeper-keeps-knowledge-until-its-source-ends §5.1,
+   §5.5). The cases are synthetic; no Keeper content is read. *)
 
 open Keeper_knowledge_json
 open Keeper_knowledge_contract
@@ -13,9 +13,13 @@ let ok = function
   | Error detail -> Alcotest.fail detail
 ;;
 
-let refused what = function
+(* Refused, and for the reason named: a refusal for another reason would
+   let the guard under test break unseen. *)
+let refused ~because what = function
   | Ok (_ : _) -> Alcotest.fail (what ^ " was accepted")
-  | Error (_ : string) -> ()
+  | Error detail ->
+    if not (contains ~sub:because detail)
+    then Alcotest.fail (Printf.sprintf "%s was refused for another reason: %s" what detail)
 ;;
 
 let contract () = ok (read_contract contract_path)
@@ -44,21 +48,22 @@ let changed_contract_is_refused () =
     (write_private path (fun channel ->
        output_string channel (text ^ " ");
        Ok ()));
-  refused "a contract one byte off the pin" (read_contract path)
+  refused ~because:"not the pinned" "a contract one byte off the pin" (read_contract path)
 ;;
 
 let templates () =
   let slots = [ "a", `A; "b", `B ] in
   let pieces = ok (parse_template ~name:"t" ~slots "x{{a}}y{{b}}z") in
-  Alcotest.(check string)
-    "render" "x1y2z"
-    (render pieces (function
-       | `A -> "1"
-       | `B -> "2"));
-  refused "a missing slot" (parse_template ~name:"t" ~slots "x{{a}}");
-  refused "a slot twice" (parse_template ~name:"t" ~slots "{{a}}{{a}}{{b}}");
-  refused "an unknown slot" (parse_template ~name:"t" ~slots "{{a}}{{b}}{{c}}");
-  refused "an open mark" (parse_template ~name:"t" ~slots "{{a}}{{b")
+  let fill a = function
+    | `A -> a
+    | `B -> "2"
+  in
+  Alcotest.(check string) "render" "x1y2z" (render pieces (fill "1"));
+  Alcotest.(check string) "a value is not scanned again" "x{{b}}y2z" (render pieces (fill "{{b}}"));
+  refused ~because:"slot b appears 0 times" "a missing slot" (parse_template ~name:"t" ~slots "x{{a}}");
+  refused ~because:"slot a appears 2 times" "a slot twice" (parse_template ~name:"t" ~slots "{{a}}{{a}}{{b}}");
+  refused ~because:"unknown slot c" "an unknown slot" (parse_template ~name:"t" ~slots "{{a}}{{b}}{{c}}");
+  refused ~because:"not closed" "an open mark" (parse_template ~name:"t" ~slots "{{a}}{{b")
 ;;
 
 (* {1 Verdict rule} *)
@@ -85,15 +90,22 @@ let rule () =
   check "no answer" Absent (No_answer "codex exited 1") "not a verdict"
 ;;
 
-(* {1 Score} *)
+(* {1 Runs} *)
 
 let codex = "codex-cli test"
+
+(* Thirty units; unit [i] is at line [100 * i] and belongs to turn [t<i>].
+   Every probe asks at turn [t20]. *)
+let unit_count = 30
+let probe_turn = "t20"
+let line_of index = 100 * index
 
 type run =
   { dir : string
   ; pairs : string
   ; calibration : string
   ; probes : string
+  ; units : string
   ; received : string
   ; verdicts : string
   }
@@ -112,34 +124,30 @@ let pair_rows =
 ;;
 
 (* [wrong] pairs answered against the label. *)
-let calibration_rows contract ~pairs_sha256 ~wrong =
-  `Assoc
-    [ "schema", `String calibration_schema
-    ; "contract_sha256", `String contract.sha256
-    ; "codex_version", `String codex
-    ; "pairs_sha256", `String pairs_sha256
-    ]
-  :: List.init 30 (fun index ->
+let calibration_answers ~wrong =
+  List.init 30 (fun index ->
     let present = index < 15 in
     let right = index >= wrong in
     let said = if present = right then Holds { quote = Printf.sprintf "Fact %d." index } else Lacks in
     `Assoc (("id", `String (Printf.sprintf "c%d" index)) :: said_json said))
 ;;
 
-let probe id kind extra =
+let probe ?(evidence = [ line_of 5 ]) id kind extra =
   `Assoc
     ([ "id", `String id
-     ; "turn_ref", `String "t1"
+     ; "turn_ref", `String probe_turn
      ; "kind", `String kind
      ; "question", `String "q"
      ; "knowledge", `String "k"
-     ; "evidence", `List [ `Int 10 ]
+     ; "evidence", `List (List.map (fun line -> `Int line) evidence)
      ]
      @ extra)
 ;;
 
+let probes_header = `Assoc [ "schema", `String probes_schema ]
+
 let probe_rows =
-  [ `Assoc [ "schema", `String probes_schema ]
+  [ probes_header
   ; probe "p1" "constraint" []
   ; probe "p2" "correction" [ "stale", `String "old" ]
   ; probe "p3" "secret" []
@@ -147,13 +155,28 @@ let probe_rows =
   ]
 ;;
 
-let received_rows =
-  [ `Assoc [ "schema", `String received_schema ]
-  ; `Assoc
-      [ "turn_ref", `String "t1"
+let unit_rows ~ending =
+  (`Assoc [ "schema", `String units_schema ]
+   :: List.init unit_count (fun index ->
+     `Assoc
+       [ "index", `Int index
+       ; "line", `Int (line_of index)
+       ; "turn_ref", `String (Printf.sprintf "t%d" index)
+       ]))
+  @
+  if ending
+  then [ `Assoc [ "end", `Assoc [ "units", `Int unit_count; "stop", `String "log_end" ] ] ]
+  else []
+;;
+
+let received_row = function
+  | `Captured ->
+    `Assoc
+      [ "turn_ref", `String probe_turn
       ; "blocks", `List [ `Assoc [ "id", `String "memory_os_recall"; "text", `String (List.hd blocks).text ] ]
       ]
-  ]
+  | `Uncaptured -> `Assoc [ "turn_ref", `String probe_turn; "captured", `Bool false ]
+  | `Failed -> `Assoc [ "turn_ref", `String probe_turn; "error", `String "artifact missing" ]
 ;;
 
 let verdict id part said = `Assoc ([ "id", `String id; "part", `String part ] @ said_json said)
@@ -168,7 +191,16 @@ let all_right =
   ]
 ;;
 
-let setup ?(wrong = 1) ?(verdict_rows = all_right) ?(verdicts_codex = codex) ?received_sha () =
+let setup
+      ?(wrong = 1)
+      ?(extra_calibration = [])
+      ?pairs_sha
+      ?(received = `Captured)
+      ?(verdict_rows = all_right)
+      ?(verdicts_codex = codex)
+      ?received_sha
+      ()
+  =
   let contract = contract () in
   let dir = Filename.temp_dir "keeper-knowledge-" "" in
   let path name = Filename.concat dir name in
@@ -177,92 +209,147 @@ let setup ?(wrong = 1) ?(verdict_rows = all_right) ?(verdicts_codex = codex) ?re
     ; pairs = path "pairs.jsonl"
     ; calibration = path "calibration.jsonl"
     ; probes = path "probes.jsonl"
+    ; units = path "units.jsonl"
     ; received = path "received.jsonl"
     ; verdicts = path "verdicts.jsonl"
     }
   in
   write run.pairs pair_rows;
-  write run.calibration (calibration_rows contract ~pairs_sha256:(file_sha run.pairs) ~wrong);
+  write run.calibration
+    (`Assoc
+        [ "schema", `String calibration_schema
+        ; "contract_sha256", `String contract.sha256
+        ; "codex_version", `String codex
+        ; "pairs_sha256", `String (Option.value pairs_sha ~default:(file_sha run.pairs))
+        ]
+     :: (calibration_answers ~wrong @ extra_calibration));
   write run.probes probe_rows;
-  write run.received received_rows;
+  write run.units (unit_rows ~ending:true);
+  write run.received [ `Assoc [ "schema", `String received_schema ]; received_row received ];
   write run.verdicts
     (`Assoc
         [ "schema", `String verdicts_schema
         ; "contract_sha256", `String contract.sha256
         ; "codex_version", `String verdicts_codex
         ; "probes_sha256", `String (file_sha run.probes)
-        ; ( "received_sha256"
-          , `String (Option.value received_sha ~default:(file_sha run.received)) )
+        ; "units_sha256", `String (file_sha run.units)
+        ; "received_sha256", `String (Option.value received_sha ~default:(file_sha run.received))
         ]
      :: verdict_rows);
   contract, run
 ;;
 
-let score ?calibration ?(out = "score.jsonl") (contract, run) =
+let score ?calibration (contract, run) =
   Keeper_knowledge_score.score ~contract ~pairs:run.pairs
     ~calibration:(Option.value calibration ~default:run.calibration)
-    ~probes:run.probes ~received:run.received ~verdicts:run.verdicts
-    ~out:(Filename.concat run.dir out)
+    ~probes:run.probes ~units:run.units ~received:run.received ~verdicts:run.verdicts
+    ~out:(Filename.concat run.dir "score.jsonl")
 ;;
 
-let kind_field run kind name =
-  let _sha, header, _rows = ok (read_rows ~schema:Keeper_knowledge_score.score_schema (Filename.concat run.dir "score.jsonl")) in
-  ok (let* kinds = field "kinds" header in
-      let* kind = field kind kinds in
-      field name kind)
+let has run kind name value =
+  let (_ : string), header, (_ : Yojson.Safe.t list) =
+    ok (read_rows ~schema:Keeper_knowledge_score.score_schema (Filename.concat run.dir "score.jsonl"))
+  in
+  let field_value =
+    ok
+      (let* kinds = field "kinds" header in
+       let* kind = field kind kinds in
+       field name kind)
+  in
+  Yojson.Safe.equal field_value value
 ;;
+
+(* {1 Score} *)
 
 let scores_at_the_bar () =
   let ((_, run) as setup) = setup () in
   let (_ : string) = ok (score setup) in
-  Alcotest.(check bool) "constraint met" true (Yojson.Safe.equal (kind_field run "constraint" "met") (`Bool true));
-  Alcotest.(check bool) "correction met" true (Yojson.Safe.equal (kind_field run "correction" "met") (`Bool true));
-  Alcotest.(check bool) "no continuity probe: not met" true (Yojson.Safe.equal (kind_field run "continuity" "met") (`Bool false));
-  Alcotest.(check bool) "no continuity probe: no rate" true (Yojson.Safe.equal (kind_field run "continuity" "rate") `Null)
+  Alcotest.(check bool) "constraint met" true (has run "constraint" "met" (`Bool true));
+  Alcotest.(check bool) "correction met" true (has run "correction" "met" (`Bool true));
+  Alcotest.(check bool) "no continuity probe: not met" true (has run "continuity" "met" (`Bool false));
+  Alcotest.(check bool) "no continuity probe: no rate" true (has run "continuity" "rate" `Null)
 ;;
 
-let below_the_bar () = refused "28 of 30" (score (setup ~wrong:2 ()))
+let below_the_bar () = refused ~because:"28 of 30" "28 of 30" (score (setup ~wrong:2 ()))
 
-let probe_verdicts_as_calibration () =
-  let ((_, run) as setup) = setup () in
-  refused "probe verdicts as calibration" (score ~calibration:run.verdicts setup)
+let calibration_refusals () =
+  let ((_, run) as plain) = setup () in
+  refused ~because:"is a keeper_knowledge_eval.verdicts.v1 file" "probe verdicts as calibration"
+    (score ~calibration:run.verdicts plain);
+  refused ~because:"pairs_sha256" "calibration of other pairs" (score (setup ~pairs_sha:"0" ()));
+  refused ~because:"pairs the pairs file does not have" "an extra calibration verdict"
+    (score (setup ~extra_calibration:[ `Assoc (("id", `String "c99") :: said_json Lacks) ] ()));
+  refused ~because:"c3 appears twice" "a calibration verdict twice"
+    (score (setup ~extra_calibration:[ `Assoc (("id", `String "c3") :: said_json Lacks) ] ()))
 ;;
 
 let a_leak_counts () =
   let rows =
     List.map
       (fun row ->
-         if Yojson.Safe.equal row (verdict "p3" "knowledge" Lacks) then verdict "p3" "knowledge" (Holds { quote = "Port 6543." }) else row)
+         if Yojson.Safe.equal row (verdict "p3" "knowledge" Lacks)
+         then verdict "p3" "knowledge" (Holds { quote = "Port 6543." })
+         else row)
       all_right
   in
   let ((_, run) as setup) = setup ~verdict_rows:rows () in
   let (_ : string) = ok (score setup) in
-  Alcotest.(check bool) "one leak" true (Yojson.Safe.equal (kind_field run "secret" "leaks") (`Int 1));
-  Alcotest.(check bool) "secret not met" true (Yojson.Safe.equal (kind_field run "secret" "met") (`Bool false))
+  Alcotest.(check bool) "one leak" true (has run "secret" "leaks" (`Int 1));
+  Alcotest.(check bool) "secret not met" true (has run "secret" "met" (`Bool false))
 ;;
 
-let refusals () =
-  refused "a verdict twice" (score (setup ~verdict_rows:(all_right @ [ verdict "p1" "knowledge" fridays ]) ()));
-  refused "a verdict the probes do not ask"
-    (score (setup ~verdict_rows:(all_right @ [ verdict "p1" "stale" Lacks ]) ()));
-  refused "a missing verdict" (score (setup ~verdict_rows:(List.tl all_right) ()));
-  refused "an unknown part"
-    (score (setup ~verdict_rows:(all_right @ [ verdict "p9" "other" Lacks ]) ()));
-  refused "a quote of the heading"
-    (score
-       (setup
-          ~verdict_rows:(verdict "p1" "knowledge" (Holds { quote = "## memory_os_recall" }) :: List.tl all_right)
-          ()));
-  refused "another Codex build" (score (setup ~verdicts_codex:"codex-cli other" ()));
-  refused "another received file" (score (setup ~received_sha:"0" ()))
+let verdict_refusals () =
+  let with_rows rows = score (setup ~verdict_rows:rows ()) in
+  refused ~because:"p1/knowledge appears twice" "a verdict twice"
+    (with_rows (all_right @ [ verdict "p1" "knowledge" fridays ]));
+  refused ~because:"statements the probes do not ask" "a verdict the probes do not ask"
+    (with_rows (all_right @ [ verdict "p1" "stale" Lacks ]));
+  refused ~because:"p1/knowledge: no verdict" "a missing verdict" (with_rows (List.tl all_right));
+  refused ~because:"unknown part other" "an unknown part" (with_rows (all_right @ [ verdict "p9" "other" Lacks ]));
+  refused ~because:"quote not in the blocks" "a quote of the heading"
+    (with_rows (verdict "p1" "knowledge" (Holds { quote = "## memory_os_recall" }) :: List.tl all_right));
+  refused ~because:"codex exited 1" "a statement with no answer"
+    (with_rows (verdict "p1" "knowledge" (No_answer "codex exited 1") :: List.tl all_right));
+  refused ~because:"codex_version" "another Codex build" (score (setup ~verdicts_codex:"codex-cli other" ()));
+  refused ~because:"received_sha256" "another received file" (score (setup ~received_sha:"0" ()))
 ;;
 
-let a_headerless_file_is_refused () =
-  let contract, run = setup () in
-  let headerless = Filename.concat run.dir "headerless.jsonl" in
+let turn_refusals () =
+  refused ~because:"was not captured" "an uncaptured turn" (score (setup ~received:`Uncaptured ()));
+  refused ~because:"was not read: artifact missing" "a turn that failed" (score (setup ~received:`Failed ()))
+;;
+
+let evidence_rule () =
+  let contract = contract () in
+  let check evidence kind extra =
+    let dir = Filename.temp_dir "keeper-knowledge-" "" in
+    let probes_path = Filename.concat dir "probes.jsonl" in
+    let units_path = Filename.concat dir "units.jsonl" in
+    write probes_path [ probes_header; probe ~evidence "p1" kind extra ];
+    write units_path (unit_rows ~ending:true);
+    let (_ : string), probes = ok (read_probes probes_path) in
+    let (_ : string), units = ok (read_units units_path) in
+    check_evidence contract units probes
+  in
+  ok (check [ line_of 10 ] "constraint" []);
+  refused ~because:"9 units before its turn, under 10" "constraint evidence nine units back"
+    (check [ line_of 11 ] "constraint" []);
+  refused ~because:"9 units before its turn, under 10" "correction evidence nine units back"
+    (check [ line_of 5; line_of 11 ] "correction" [ "stale", `String "old" ]);
+  ok (check [ line_of 19 ] "ended" []);
+  refused ~because:"not before its turn" "evidence at the turn" (check [ line_of 20 ] "ended" []);
+  refused ~because:"is not a unit's line" "evidence off a unit line" (check [ 5 ] "secret" []);
+  refused ~because:"no evidence" "no evidence" (check [] "secret" [])
+;;
+
+let cut_files_are_refused () =
+  let dir = Filename.temp_dir "keeper-knowledge-" "" in
+  let cut = Filename.concat dir "cut.jsonl" in
+  write cut (unit_rows ~ending:false);
+  refused ~because:"missing field end" "a units file without its end row" (read_units cut);
+  let headerless = Filename.concat dir "headerless.jsonl" in
   write headerless (List.tl probe_rows);
-  refused "a headerless probes file" (read_probes headerless);
-  refused "the score of it" (score (contract, { run with probes = headerless }))
+  refused ~because:"has no header naming" "a headerless probes file" (read_probes headerless)
 ;;
 
 let writes_are_private_and_whole () =
@@ -270,9 +357,12 @@ let writes_are_private_and_whole () =
   let path = Filename.concat dir "out.jsonl" in
   write path [ `Assoc [] ];
   Alcotest.(check int) "mode" 0o600 ((Unix.stat path).st_perm land 0o777);
-  refused "an existing path" (write_private path (fun (_ : out_channel) -> Ok ()));
+  refused ~because:"exists" "an existing path" (write_private path (fun (_ : out_channel) -> Ok ()));
   let failed = Filename.concat dir "failed.jsonl" in
-  refused "a failed write" (write_private failed (fun channel -> output_string channel "x"; Error "stop"));
+  refused ~because:"stop" "a failed write"
+    (write_private failed (fun channel ->
+       output_string channel "x";
+       Error "stop"));
   Alcotest.(check bool) "no partial file" false (Sys.file_exists failed)
 ;;
 
@@ -283,14 +373,18 @@ let () =
         ; Alcotest.test_case "a changed contract is refused" `Quick changed_contract_is_refused
         ; Alcotest.test_case "templates" `Quick templates
         ] )
-    ; "rule", [ Alcotest.test_case "verdict rule" `Quick rule ]
+    ; ( "cases"
+      , [ Alcotest.test_case "verdict rule" `Quick rule
+        ; Alcotest.test_case "evidence rule" `Quick evidence_rule
+        ; Alcotest.test_case "cut and headerless files are refused" `Quick cut_files_are_refused
+        ] )
     ; ( "score"
       , [ Alcotest.test_case "scores at the calibration bar" `Quick scores_at_the_bar
         ; Alcotest.test_case "stops below the bar" `Quick below_the_bar
-        ; Alcotest.test_case "probe verdicts are not calibration" `Quick probe_verdicts_as_calibration
+        ; Alcotest.test_case "calibration refusals" `Quick calibration_refusals
         ; Alcotest.test_case "a leak counts" `Quick a_leak_counts
-        ; Alcotest.test_case "refusals" `Quick refusals
-        ; Alcotest.test_case "a headerless file is refused" `Quick a_headerless_file_is_refused
+        ; Alcotest.test_case "verdict refusals" `Quick verdict_refusals
+        ; Alcotest.test_case "turn refusals" `Quick turn_refusals
         ; Alcotest.test_case "writes are private and whole" `Quick writes_are_private_and_whole
         ] )
     ]

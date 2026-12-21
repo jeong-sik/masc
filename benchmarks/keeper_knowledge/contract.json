@@ -23,6 +23,9 @@
       "additionalProperties": false
     }
   },
+  "probes": {
+    "evidence_distance": 10
+  },
   "calibration": {
     "present_pairs": 15,
     "absent_pairs": 15,

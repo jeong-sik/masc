@@ -200,14 +200,20 @@ type stat =
   ; result_bytes_max : int option
   }
 
+(* This record has only floats, so the runtime stores them unboxed.
+   Updating each bucket, caller, tool and overall total needs no float box. *)
+type totals =
+  { mutable sum_ms : float
+  ; mutable long_sum_ms : float
+  }
+
 type accumulator =
   { mutable failed : int
   ; mutable failed_classes : failure_class_counts
   ; mutable failed_unclassified : int
   ; mutable deferred : int
-  ; mutable sum_ms : float
+  ; totals : totals
   ; mutable long_calls : int
-  ; mutable long_sum_ms : float
   ; mutable sized_calls : int
   ; mutable sum_bytes : int
   ; mutable peak_bytes : int
@@ -219,9 +225,8 @@ let new_accumulator () =
   ; failed_classes = no_failure_classes
   ; failed_unclassified = 0
   ; deferred = 0
-  ; sum_ms = 0.0
+  ; totals = { sum_ms = 0.; long_sum_ms = 0. }
   ; long_calls = 0
-  ; long_sum_ms = 0.0
   ; sized_calls = 0
   ; sum_bytes = 0
   ; peak_bytes = 0
@@ -253,11 +258,11 @@ let record accumulator (sample : sample) =
       | Some failure_class ->
         accumulator.failed_classes
         <- count_failure_class accumulator.failed_classes failure_class));
-  accumulator.sum_ms <- accumulator.sum_ms +. sample.duration_ms;
+  accumulator.totals.sum_ms <- accumulator.totals.sum_ms +. sample.duration_ms;
   if sample.duration_ms >= long_call_threshold_ms
   then (
     accumulator.long_calls <- accumulator.long_calls + 1;
-    accumulator.long_sum_ms <- accumulator.long_sum_ms +. sample.duration_ms);
+    accumulator.totals.long_sum_ms <- accumulator.totals.long_sum_ms +. sample.duration_ms);
   (match sample.result_bytes with
    | None -> ()
    | Some bytes ->
@@ -337,12 +342,12 @@ let stat_of_accumulator read accumulator =
     ; failure_classes = accumulator.failed_classes
     ; failure_unclassified_count = accumulator.failed_unclassified
     ; deferred_count = accumulator.deferred
-    ; total_ms = accumulator.sum_ms
+    ; total_ms = accumulator.totals.sum_ms
     ; p50_ms = Some timing.median
     ; p95_ms = Some timing.tail
     ; max_ms = Some timing.maximum
     ; long_count = accumulator.long_calls
-    ; long_total_ms = accumulator.long_sum_ms
+    ; long_total_ms = accumulator.totals.long_sum_ms
     ; result_observed_count = accumulator.sized_calls
     ; result_bytes_total = accumulator.sum_bytes
     ; result_bytes_max =
@@ -350,29 +355,31 @@ let stat_of_accumulator read accumulator =
     }
 ;;
 
+module Groups = Hashtbl.MakeSeeded (String)
+
 type builder =
   { shape : window
   ; slots : accumulator array
-  ; per_tool : (string, accumulator) Hashtbl.t
-  ; per_caller : (string, accumulator) Hashtbl.t
+  ; per_tool : accumulator Groups.t
+  ; per_caller : accumulator Groups.t
   ; overall : accumulator
   }
 
 let builder shape =
   { shape
   ; slots = Array.init shape.bucket_count (fun _ -> new_accumulator ())
-  ; per_tool = Hashtbl.create 64
-  ; per_caller = Hashtbl.create 16
+  ; per_tool = Groups.create 0
+  ; per_caller = Groups.create 0
   ; overall = new_accumulator ()
   }
 ;;
 
 let accumulator_of table name =
-  match Hashtbl.find_opt table name with
+  match Groups.find_opt table name with
   | Some accumulator -> accumulator
   | None ->
     let accumulator = new_accumulator () in
-    Hashtbl.replace table name accumulator;
+    Groups.add table name accumulator;
     accumulator
 ;;
 
@@ -430,7 +437,7 @@ let add builder (sample : sample) =
   else (
     let all = builder.overall in
     let* () =
-      check_totals ~calls:(calls all) ~ms:all.sum_ms ~bytes:all.sum_bytes ~more_calls:1
+      check_totals ~calls:(calls all) ~ms:all.totals.sum_ms ~bytes:all.sum_bytes ~more_calls:1
         ~more_ms:sample.duration_ms ~more_bytes:(Option.value sample.result_bytes ~default:0)
     in
     let slot =
@@ -443,9 +450,9 @@ let add builder (sample : sample) =
     record builder.slots.(slot) sample;
     record builder.overall sample;
     record (accumulator_of builder.per_tool sample.tool_name) sample;
-    Option.iter
-      (fun caller -> record (accumulator_of builder.per_caller caller) sample)
-      sample.caller;
+    (match sample.caller with
+     | Some caller -> record (accumulator_of builder.per_caller caller) sample
+     | None -> ());
     Ok ())
 ;;
 
@@ -486,12 +493,12 @@ let finish ?(max_callers = Some top_caller_limit) builder =
       })
   in
   let longest_first (name_a, (a : accumulator)) (name_b, (b : accumulator)) =
-    match Float.compare b.sum_ms a.sum_ms with
+    match Float.compare b.totals.sum_ms a.totals.sum_ms with
     | 0 -> String.compare name_a name_b
     | order -> order
   in
   let top_by_time =
-    Hashtbl.fold (fun name accumulator rows -> (name, accumulator) :: rows) builder.per_tool []
+    Groups.fold (fun name accumulator rows -> (name, accumulator) :: rows) builder.per_tool []
     |> List.sort longest_first
     |> List.take top_tool_limit
     |> List.map (fun (name, accumulator) ->
@@ -506,7 +513,7 @@ let finish ?(max_callers = Some top_caller_limit) builder =
     | order -> order
   in
   let callers =
-    Hashtbl.fold (fun name accumulator rows -> (name, accumulator) :: rows) builder.per_caller []
+    Groups.fold (fun name accumulator rows -> (name, accumulator) :: rows) builder.per_caller []
   in
   let caller_observed_count =
     List.fold_left (fun sum (_, (accumulator : accumulator)) -> sum + calls accumulator) 0 callers

@@ -101,6 +101,10 @@ let same_candidate_binding left right =
   | ( Resolved_http_binding _ | Http_binding_unavailable _ | Official_client_binding
     | Antigravity_pool_binding _ ), _ -> false
 
+let same_published_candidate left right =
+  left == right
+  || (left.observation == right.observation && same_candidate_binding left right)
+
 let preserve_observation ~previous ~current =
   if same_candidate_binding previous current then previous
   else

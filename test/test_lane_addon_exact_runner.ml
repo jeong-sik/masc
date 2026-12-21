@@ -620,6 +620,145 @@ let test_a_lane_whose_every_slot_waits_starts_nothing () =
       check (list string) "the host retains one deferral and no Started attempt"
         [ "every_slot_held" ] (attempt_labels ~store "h1")))
 
+let test_model_pool_wakes_exact ~edit_pool () =
+  let module Usage = Runtime_provider_usage_window in
+  let module Registry = Runtime_exact_output_registry in
+  with_case (fun ~sw:_ ~net:_ ~clock:_ ~base_path ~store ->
+    let oauth name =
+      let path = Filename.concat base_path (name ^ ".json") in
+      Out_channel.with_open_bin path (fun oc ->
+        output_string oc (Masc_test_deps.antigravity_oauth_fixture name));
+      path
+    in
+    let account = oauth "exact-usage" and second = oauth "exact-second" in
+    let config_path = Filename.concat base_path "runtime.toml" in
+    let id = "official.custom" in
+    let configure pool =
+      Out_channel.with_open_bin config_path (fun oc ->
+        Printf.fprintf oc
+          {|[runtime]
+default = "official.custom"
+
+[providers.official]
+protocol = "acp"
+driver = "antigravity"
+command = "/usr/bin/true"
+credentials = {type = "file", path = %S}
+
+[models.custom]
+api-name = "operator-model"
+max-context = 8192
+
+[official.custom]
+max-concurrent = 1
+antigravity-quota-pool = %S
+
+[models.companion]
+api-name = "companion"
+max-context = 8192
+
+[official.companion]
+max-concurrent = 1
+antigravity-quota-pool = "gemini"
+
+[providers.secondary]
+protocol = "acp"
+driver = "antigravity"
+command = "/usr/bin/true"
+credentials = {type = "file", path = %S}
+
+[models.third]
+api-name = "second-account-third-party"
+max-context = 8192
+
+[secondary.third]
+max-concurrent = 1
+antigravity-quota-pool = "3p"
+|} account pool second);
+      match Runtime.init_default ~config_path with
+      | Ok () -> ()
+      | Error detail -> fail detail
+    in
+    let publish_lane () =
+      let origin =
+        if edit_pool then Runtime.Runtime_binding_targets
+        else Runtime.Replacement_catalog_targets { path = config_path }
+      in
+      let runtime_observations =
+        Runtime.exact_output_runtime_observations ~origin (Runtime.get_runtimes ()) in
+      let lane key runtime : Runtime_schema.exact_output_lane_decl =
+        { owner = Option.get (Runtime_schema.exact_lane_owner_of_key key)
+        ; enabled = true
+        ; slot_ids = [runtime]
+        ; max_output_tokens = Some F.fixture_max_output_tokens
+        ; thinking = None }
+      in
+      let lanes =
+        [lane lane_id id; lane "quiz/review" "official.companion";
+         lane "quiz/translate" "secondary.third"]
+      in
+      match Registry.publish ~runtime_observations ~lanes
+              ~cli_runtime_ids:(List.concat_map (fun (l : Runtime_schema.exact_output_lane_decl) ->
+                l.slot_ids) lanes)
+              (F.resolver_snapshot ~source:base_path []) with
+      | Ok _ -> ()
+      | Error e -> fail (Registry.publication_error_to_string e)
+    in
+    configure "3p";
+    publish_lane ();
+    let scope_of id = Runtime_instance.quota_scope_of_runtime (fixture_runtime id) in
+    let scope = scope_of id in
+    check bool "one account, different pools" true
+      (Runtime_quota_window.scope_equal scope (scope_of "official.companion"));
+    check bool "another account, same pool" false
+      (Runtime_quota_window.scope_equal scope (scope_of "secondary.third"));
+    let now = Time_compat.now () in
+    let until = Float.ceil (now +. 3600.) in
+    let report =
+      let raw = Yojson.Safe.from_string
+        {|{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[
+           {"name":"third","buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":0}]},
+           {"name":"other","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":1}]}
+         ]}}}|} in
+      match Usage.decode_antigravity_usage raw with
+      | Ok report ->
+        { report with windows = List.map
+            (fun (w : Usage.window) -> { w with resets_at = Some (int_of_float until) })
+            report.windows }
+      | Error e -> fail (Usage.decode_error_to_string e)
+    in
+    Usage.record ~scope ~observed_at:now report;
+    let calls = ref [] in
+    let cli_runner : Keeper_lane_cli_oneshot.runner =
+      fun ~runtime ~system_prompt:_ ~output_schema:_ ~prompt:_ ->
+        calls := runtime.id :: !calls;
+        Ok (Yojson.Safe.to_string question)
+    in
+    let runner = Server_lane_addon_exact.For_testing.runner ~base_path ~cli_runner in
+    let run () = run_request ~runner ~base_path ~store "model-wake" in
+    (match run () with
+     | Exact.Not_final (Exact.Lane_unavailable (Exact.Every_slot_held { until = at })) ->
+       check (float 0.) "provider reset" until at
+     | _ -> fail "a model-only wait must hold the exact request");
+    check (list string) "a held call sends nothing" [] !calls;
+    let woken = ref [] in
+    let watch id =
+      Registry.subscribe_lane_changes ~lane_id:id (fun () -> woken := id :: !woken)
+    in
+    let subscriptions = List.map watch [lane_id; "quiz/review"; "quiz/translate"] in
+    Fun.protect ~finally:(fun () -> List.iter (fun stop -> stop ()) subscriptions) (fun () ->
+      publish_lane ();
+      Usage.record ~scope ~observed_at:(now +. 1.) report;
+      check (list string) "same reset and binding preserve the suspension" [] !woken;
+      if edit_pool then (configure "gemini"; publish_lane ())
+      else Usage.record ~scope ~observed_at:(now +. 2.) { report with windows = [] };
+      check (list string) "wake only the matching lane, once" [lane_id] !woken;
+      (match answered_by (run ()) with
+       | Some (_, slot, _) -> check string "resumed with the original slot" id slot
+       | None -> fail "the retained request can now be answered");
+      check (list string) "one client invocation" [id] !calls))
+;;
+
 (* The Candle loop of 2026-11-09: each maintenance pulse read the retained
    appraisal, the read woke the Add-on host, and the host ran the same
    request again through Lane_addon_exact.run (lane_addon_runtime.ml, host
@@ -1570,6 +1709,10 @@ let () =
         ; test_case "an auth refusal is not final" `Quick test_an_auth_refusal_is_not_final
         ; test_case "a slot that may pass keeps the request open" `Quick test_a_slot_that_may_pass_keeps_the_request_open
         ; test_case "a lane whose every slot waits starts nothing" `Quick test_a_lane_whose_every_slot_waits_starts_nothing
+        ; test_case "a changed usage report wakes its held exact slot" `Quick
+            (test_model_pool_wakes_exact ~edit_pool:false)
+        ; test_case "editing a pool wakes the same declared CLI slot" `Quick
+            (test_model_pool_wakes_exact ~edit_pool:true)
         ; test_case "no wake before the reset starts a call" `Quick test_no_wake_before_the_reset_starts_a_call
         ; test_case "a held slot keeps the request open without a call" `Quick
             test_a_held_slot_keeps_the_request_open_without_a_call

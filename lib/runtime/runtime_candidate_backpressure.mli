@@ -65,6 +65,10 @@ val same_candidate_binding : candidate -> candidate -> bool
     identities never establish continuity. Official-client dispatch also
     depends on the caller's provider, account, model and binding checks. *)
 
+val same_published_candidate : candidate -> candidate -> bool
+(** The catalog retained the same observation cell and the same binding.
+    Two wrappers may share the cell across a pool edit. *)
+
 val antigravity_pool : candidate -> Runtime_schema.Antigravity_pool.t option
 (** The declared pool of an explicit model on an authenticated Antigravity
     host. All other candidates lack this source of model-specific limits. *)

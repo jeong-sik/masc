@@ -511,8 +511,9 @@ val load_exact_output_resolver_snapshot :
 val exact_output_runtime_observations :
   origin:exact_output_target_source -> t list ->
   (string * Runtime_exact_output_registry.runtime_observation) list
-(** Observation cells for targets built from these same runtimes. Binding
-    equality preserves existing cells; replacement catalog targets get none. *)
+(** Frozen observations for CLI slots and the HTTP targets built from
+    these runtimes. A replacement catalog's HTTP targets get none.
+    CLI slots still refer to local runtimes with either catalog. *)
 
 val exact_output_cli_runtime_ids : t list -> string list
 (** The runtimes an exact lane calls as CLI slots

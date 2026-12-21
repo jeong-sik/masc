@@ -67,8 +67,16 @@ type runtime_observation =
   ; window : int option
   }
 
+let index_observations rows =
+  (* Preserve the first entry in the caller's lookup order. *)
+  List.fold_left
+    (fun index (id, observation) ->
+       if String_map.mem id index then index else String_map.add id observation index)
+    String_map.empty rows
+;;
+
 type t =
-  { runtime_observations : (string * runtime_observation) list
+  { http_observations : runtime_observation String_map.t
   ; resolver_snapshot : Exact_output.resolver_snapshot
   ; declared_lanes : Runtime_schema.exact_output_lane_decl list
   ; exact_output_lanes : admitted_lane list
@@ -138,9 +146,17 @@ type lane_resolution_error =
   | Exact_lane_off of { lane_id : string; owner : Runtime_schema.exact_lane_owner }
   | No_admitted_lane_slots of { lane_id : string }
 
+(* A retained HTTP resolver can coexist with new CLI bindings. Publish
+   the two together. The reservation compares this whole snapshot, while
+   readers of the same retained registry keep their admitted HTTP handles. *)
+type publication =
+  { registry : t
+  ; cli_observations : runtime_observation String_map.t
+  }
+
 type prepared_replacement =
-  { base : t option
-  ; candidate : t option
+  { base : publication option
+  ; candidate : publication option
   }
 
 type replacement_outcome =
@@ -153,12 +169,12 @@ type ('not_committed, 'committed) replacement_effect =
 
 type reservation =
   { identity : unit ref
-  ; candidate : t option
+  ; candidate : publication option
   }
 
 type reservation_error = Reservation_inactive
 
-let published : t option Atomic.t = Atomic.make None
+let published : publication option Atomic.t = Atomic.make None
 let publication_mutex = Mutex.create ()
 let active_reservation : reservation option ref = ref None
 
@@ -178,31 +194,53 @@ let subscribe_lane_changes ~lane_id wake =
     lane_subscriptions := List.filter (fun current -> current != subscription) !lane_subscriptions)
 ;;
 
+let admitted_lane registry lane_id =
+  List.find_opt
+    (fun (lane : admitted_lane) ->
+       String.equal (Runtime_schema.exact_lane_key lane.owner) lane_id)
+    registry.exact_output_lanes
+;;
+
 let lane_publication registry lane_id =
   match registry with
   | None -> None, []
-  | Some registry ->
+  | Some { registry; cli_observations } ->
     let declaration = List.find_opt
         (fun (lane : Runtime_schema.exact_output_lane_decl) ->
            String.equal (Runtime_schema.exact_lane_key lane.owner) lane_id)
         registry.declared_lanes in
-    let targets = match List.find_opt
-        (fun (lane : admitted_lane) ->
-           String.equal (Runtime_schema.exact_lane_key lane.owner) lane_id)
-        registry.exact_output_lanes with
+    let target = function
+      | Admitted_cli id -> id, None, String_map.find_opt id cli_observations
+      | Admitted_http (slot : admitted_slot) ->
+        let fingerprint =
+          Exact_output.make_flow_candidate ~id:slot.slot_id ~admitted_target:slot.admitted_target
+          |> Result.map (fun (candidate : Exact_output.flow_candidate) ->
+            Exact_output.target_identity_fingerprint
+              (Exact_output.flow_candidate_identity candidate).target_identity)
+        in
+        slot.slot_id, Some fingerprint, String_map.find_opt slot.slot_id registry.http_observations
+    in
+    let targets =
+      match admitted_lane registry lane_id with
       | None -> []
-      | Some lane -> List.filter_map (function
-          | Admitted_cli (_ : string) -> None
-          | Admitted_http (slot : admitted_slot) ->
-          let binding = List.assoc_opt slot.slot_id registry.runtime_observations
-            |> Option.map (fun (observation : runtime_observation) -> observation.candidate) in
-          Some (slot.slot_id,
-          (Exact_output.make_flow_candidate ~id:slot.slot_id ~admitted_target:slot.admitted_target
-           |> Result.map (fun (candidate : Exact_output.flow_candidate) ->
-             Exact_output.target_identity_fingerprint
-               (Exact_output.flow_candidate_identity candidate).target_identity)),
-          binding)) lane.slots in
+      | Some lane -> List.map target lane.slots
+    in
     declaration, targets
+;;
+
+let same_slot (before_id, before_target, before) (after_id, after_target, after) =
+  let same_observation (a : runtime_observation) (b : runtime_observation) =
+    let same =
+      match before_target with
+      | None -> Runtime_candidate_backpressure.same_published_candidate
+      | Some _ -> Runtime_candidate_backpressure.same_candidate_binding
+    in
+    same a.candidate b.candidate
+    && Runtime_quota_window.scope_equal a.quota_scope b.quota_scope
+    && Option.equal Int.equal a.window b.window
+  in
+  String.equal before_id after_id && before_target = after_target
+  && Option.equal same_observation before after
 ;;
 
 (* Capture subscribers with the committed transition under the publication
@@ -216,13 +254,7 @@ let changed_subscribers ~previous ~current =
       | None, None -> true
       | Some before, Some after -> Runtime_schema.equal_exact_output_lane_decl before after
       | None, Some _ | Some _, None -> false in
-    let same_targets = List.equal
-        (fun (before_id, before_target, before_binding)
-             (after_id, after_target, after_binding) ->
-          String.equal before_id after_id && before_target = after_target
-          && Option.equal Runtime_candidate_backpressure.same_candidate_binding
-               before_binding after_binding)
-        before_targets after_targets in
+    let same_targets = List.equal same_slot before_targets after_targets in
     not same_declaration || not same_targets) !lane_subscriptions
 ;;
 
@@ -236,6 +268,32 @@ let notify_lane_changes subscriptions =
     try subscription.wake () with
     | exn -> Log.Misc.warn "exact-output lane publication subscriber failed lane=%s: %s"
         subscription.lane_id (Printexc.to_string exn)) subscriptions
+;;
+
+let notify_model_changes ~scope ~pools =
+  let affected cli_observations = function
+    | Admitted_http _ -> false
+    | Admitted_cli id ->
+      match String_map.find_opt id cli_observations with
+      | None -> false
+      | Some observation ->
+        Runtime_quota_window.scope_equal scope observation.quota_scope
+        && Option.exists
+             (fun pool -> List.exists (Runtime_schema.Antigravity_pool.equal pool) pools)
+             (Runtime_candidate_backpressure.antigravity_pool observation.candidate)
+  in
+  let interested { registry; cli_observations } subscription =
+    match admitted_lane registry subscription.lane_id with
+    | Some lane when lane.enabled -> List.exists (affected cli_observations) lane.slots
+    | Some _ | None -> false
+  in
+  let subscribers =
+    Mutex.protect publication_mutex (fun () ->
+      match Atomic.get published with
+      | None -> []
+      | Some snapshot -> List.filter (interested snapshot) !lane_subscriptions)
+  in
+  notify_lane_changes subscribers
 ;;
 
 open Result.Syntax
@@ -427,8 +485,7 @@ let admit_publication ~required_lane_ids ~addon_served_lane_ids ~excused_lane_id
     | None -> Ok ()
   in
   let* exact_output_lanes, rejected_slots =
-    admit_lanes ~admitted_by_id:String_map.empty
-      ~cli_runtime_ids:(String_set.of_list cli_runtime_ids) resolver_snapshot lanes
+    admit_lanes ~admitted_by_id:String_map.empty ~cli_runtime_ids resolver_snapshot lanes
   in
   let* () =
     validate_required_lanes
@@ -440,8 +497,33 @@ let admit_publication ~required_lane_ids ~addon_served_lane_ids ~excused_lane_id
 ;;
 
 let check_publication ?(required_lane_ids = []) ?(addon_served_lane_ids = []) ?(excused_lane_ids = []) ~cli_runtime_ids ~lanes resolver_snapshot =
-  admit_publication ~required_lane_ids ~addon_served_lane_ids ~excused_lane_ids ~cli_runtime_ids ~lanes resolver_snapshot
+  admit_publication ~required_lane_ids ~addon_served_lane_ids ~excused_lane_ids
+    ~cli_runtime_ids:(String_set.of_list cli_runtime_ids) ~lanes resolver_snapshot
   |> Result.map (fun (_admitted_lanes, rejected_slots) -> rejected_slots)
+;;
+
+let make_publication ~runtime_observations ~required_lane_ids ~addon_served_lane_ids
+    ~excused_lane_ids ~cli_runtime_ids ~lanes resolver_snapshot =
+  let cli_runtime_ids = String_set.of_list cli_runtime_ids in
+  let* exact_output_lanes, rejected_slots =
+    admit_publication ~required_lane_ids ~addon_served_lane_ids ~excused_lane_ids
+      ~cli_runtime_ids ~lanes resolver_snapshot
+  in
+  let cli, http =
+    List.partition (fun (id, _) -> String_set.mem id cli_runtime_ids) runtime_observations
+  in
+  Ok
+    { registry =
+        { http_observations = index_observations http
+        ; resolver_snapshot
+        ; declared_lanes = lanes
+        ; exact_output_lanes
+        ; rejected_slots
+        ; required_lane_ids
+        ; addon_served_lane_ids
+        }
+    ; cli_observations = index_observations cli
+    }
 ;;
 
 let publish ?(runtime_observations = []) ?(required_lane_ids = []) ?(addon_served_lane_ids = []) ?(excused_lane_ids = []) ~cli_runtime_ids ~lanes resolver_snapshot =
@@ -449,22 +531,13 @@ let publish ?(runtime_observations = []) ?(required_lane_ids = []) ?(addon_serve
   match !active_reservation with
   | Some _ -> Error Publication_busy
   | None ->
-    let* exact_output_lanes, rejected_slots =
-      admit_publication ~required_lane_ids ~addon_served_lane_ids ~excused_lane_ids ~cli_runtime_ids ~lanes resolver_snapshot
+    let* snapshot =
+      make_publication ~runtime_observations ~required_lane_ids ~addon_served_lane_ids
+        ~excused_lane_ids ~cli_runtime_ids ~lanes resolver_snapshot
     in
-    let registry =
-      { runtime_observations
-      ; resolver_snapshot
-      ; declared_lanes = lanes
-      ; exact_output_lanes
-      ; rejected_slots
-      ; required_lane_ids
-      ; addon_served_lane_ids
-      }
-    in
-    let previous = Atomic.get published in
-    Atomic.set published (Some registry);
-    Ok (registry, changed_subscribers ~previous ~current:(Some registry))) in
+    let current = Some snapshot in
+    let previous = Atomic.exchange published current in
+    Ok (snapshot.registry, changed_subscribers ~previous ~current)) in
   notify_lane_changes subscriptions;
   Ok registry
 ;;
@@ -485,7 +558,7 @@ let current () =
     Error Publication_busy
   | None ->
     (match Atomic.get published with
-     | Some registry -> Ok registry
+     | Some snapshot -> Ok snapshot.registry
      | None -> Error Registry_not_published)
 ;;
 
@@ -507,35 +580,29 @@ let prepare_replacement ~runtime_observations ~cli_runtime_ids ~lanes ~excused_l
   match base, lanes with
   | None, [] -> Ok { base; candidate = None }
   | None, _ :: _ -> Error Registry_not_published
-  | Some previous, _ ->
+  | Some { registry = previous; _ }, _ ->
     let* resolver_snapshot =
       load_resolver_snapshot ()
       |> Result.map_error (fun error -> Resolver_snapshot_rejected error)
     in
-    let* exact_output_lanes, rejected_slots =
-      admit_publication ~required_lane_ids:previous.required_lane_ids
+    let* snapshot =
+      make_publication ~runtime_observations ~required_lane_ids:previous.required_lane_ids
         ~addon_served_lane_ids:previous.addon_served_lane_ids
         ~excused_lane_ids ~cli_runtime_ids ~lanes resolver_snapshot
     in
-    Ok
-      { base
-      ; candidate =
-          Some
-            { runtime_observations
-            ; resolver_snapshot
-            ; declared_lanes = lanes
-            ; exact_output_lanes
-            ; rejected_slots
-            ; required_lane_ids = previous.required_lane_ids
-            ; addon_served_lane_ids = previous.addon_served_lane_ids
-            }
-      }
+    Ok { base; candidate = Some snapshot }
 ;;
 
-let prepare_retention () =
+let prepare_retention ?cli_observations () =
   match Atomic.get published with
   | None -> None
-  | Some _ as base -> Some { base; candidate = base }
+  | Some snapshot as base ->
+    let candidate =
+      match cli_observations with
+      | None -> base
+      | Some cli -> Some { snapshot with cli_observations = index_observations cli }
+    in
+    Some { base; candidate }
 ;;
 
 let replacement_outcome (prepared : prepared_replacement) =
@@ -544,9 +611,10 @@ let replacement_outcome (prepared : prepared_replacement) =
   | None -> Registry_unpublished
 ;;
 
-let replacement_candidate (prepared : prepared_replacement) = prepared.candidate
+let replacement_candidate (prepared : prepared_replacement) =
+  Option.map (fun snapshot -> snapshot.registry) prepared.candidate
 
-let same_registry_identity left right =
+let same_publication left right =
   match left, right with
   | None, None -> true
   | Some left, Some right -> left == right
@@ -561,7 +629,7 @@ let reserve_replacement prepared =
   | Some _ -> Error Publication_busy
   | None ->
     let actual = Atomic.get published in
-    if same_registry_identity prepared.base actual
+    if same_publication prepared.base actual
     then reserve prepared.candidate
     else
       Error Replacement_base_changed
@@ -713,7 +781,7 @@ let resolve_lane registry ~lane_id =
              in
              Http
                ({ slot_id = slot.slot_id; admitted_target;
-                  runtime_observation = List.assoc_opt slot.slot_id registry.runtime_observations }
+                  runtime_observation = String_map.find_opt slot.slot_id registry.http_observations }
                 : selected_slot)
       in
       Ok { slots = List.map slot_of lane.slots }

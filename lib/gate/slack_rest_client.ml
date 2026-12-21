@@ -307,9 +307,9 @@ let parse_ok_unit_response ~status ~body =
 let parse_edit_message_response ~status ~body =
   parse_ok_unit_response ~status ~body
 
-let post_message_body ?authorize ?wait ?clock ?(timeout_sec = default_http_timeout_sec) ~token body =
+let post_message_body ?on_post ?authorize ?wait ?clock ?(timeout_sec = default_http_timeout_sec) ~token body =
   let headers = ("Content-Type", "application/json") :: auth_headers ~token in
-  call ?authorize ?wait ?clock ~timeout_sec ~parse:parse_post_body_response
+  call ?on_post ?authorize ?wait ?clock ~timeout_sec ~parse:parse_post_body_response
     (Slack_web_method.(url Chat_post_message), headers, body)
 
 let delete_message ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~channel_id

@@ -216,6 +216,7 @@ val edit_message :
     [~blocks:settled_blocks] to replace interactive buttons). *)
 
 val post_message_body :
+  ?on_post:(post_state -> unit) ->
   ?authorize:(unit -> bool) ->
   ?wait:rate_limit_wait ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -226,7 +227,7 @@ val post_message_body :
 (** [chat.postMessage] with a JSON body its caller built, such as the
     Keeper's blocks with a text fallback. [Some ts] names the posted message;
     [None] is a post Slack took without naming it. A missing [ok] is
-    [Other]. [wait] defaults to [Wait_once]. *)
+    [Other]. [wait] defaults to [Wait_once]. [on_post] follows [send]. *)
 
 val delete_message :
   ?authorize:(unit -> bool) ->

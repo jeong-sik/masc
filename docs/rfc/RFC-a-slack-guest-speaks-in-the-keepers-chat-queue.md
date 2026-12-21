@@ -40,7 +40,7 @@ related: ["a-keeper-answers-its-slack-guests", "a-keeper-uses-slack-to-the-full"
   - 첫 규칙은 RFC `a-turn-that-read-others-text-asks-before-acting-outward` 의 패치 `[[outside_text]]` 줄이다. 손님 글이 든 세션이 밖으로 나가는 일 전에 묻는다. 그 줄은 아직 main 에 없다.
   - 손님 턴에 줄 masc 도구를 거르는 규칙은 다음 RFC 로 Patchbay 에 둔다(§4).
 - 손님을 등록할 때 Slack 이름을 읽어 이미 있는 Slack 이름 기록에 적는다. 대시보드 손님 목록이 이름을 보인다.
-- 손님에 대한 기억은 그 손님 몫이다. Discord 에만 있던 사람별 기억(개인 기억)을 Slack 에 연다. 손님 말은 일반 기억의 근거가 되지 않고 그 손님의 개인 기억으로만 남는다(§3.9).
+- 손님 말은 지금 다른 Slack·Discord 사람의 말처럼 Keeper 대화와 일반 기억에 들어간다. Slack 사람별 기억(개인 기억)은 다음 RFC 다(§4).
 - 👀⏳✅❌ 는 채팅 operation 의 반응 표시(RFC `a-keeper-uses-slack-to-the-full` E1)가 그대로 단다.
 - 지우는 것: 손님 받은편지함, 손님 대화, 손님 walk, runner, 손님 프롬프트, `[slack_guests]` 설정, 패치베이 손님 잭.
 - 막는 장치는 기본으로 두지 않는다(헌장 `<gates>`). 손님 턴은 주인 턴과 같은 도구를 쓴다. 이 값은 §3.8 에 적는다.
@@ -138,7 +138,8 @@ type person =
 - 서버가 턴을 준비할 때 한 번 판정한다(§3.4). 판정이 손님 턴이면 `Guest`, 아니면 지금처럼 `External` 이다.
   - 판정은 operation 묶음의 맨 앞 operation 으로 한다. 묶음은 같은 Slack 사람의 말만 모은다(`keeper_chat_operation_batch.ml:12-18`, `channel_user_id` 가 같아야 한다). 그래서 묶음 안의 말은 모두 같은 종류다.
   - 판정은 payload 를 풀기 전에 맨 앞 operation 의 `source` 로 한다. `operation_payload_of_json`(:943-958, 부르는 곳 :3106·:3317)과 `input_speaker_of_request`(:282, :2292)가 그 값을 받는다. 그래서 모델이 읽는 입력 표시, 바깥 글 글쓴이, 직접 입력 출처, 저장되는 말한 사람이 같은 종류다.
-  - 판정 값은 `run_turn` 까지 간다. 값은 닫힌 합 `Not_from_slack | Slack_judged of Slack_turn_admission_laws.result` 이다. `person_of_slack_route`(`keeper_agent_run.ml:490`)와 주인공의 `channel_person`(`keeper_turn_principal.ml:101`)은 다시 판정하지 않고 이 값을 쓴다.
+  - 판정 사실은 `Authz_types.User_id.t Slack_turn_admission_laws.writer` 하나다(§3.4). continuation 에서 만든다. Slack continuation 이 아니면 영역을 읽지 않고 `Not_slack` 이다. 그래서 Slack 턴에 「Slack 이 아님」이 붙는 일이 없다.
+  - 서버가 이 값을 한 번 읽어 `run_turn` 까지 넘긴다. 말한 사람 종류(`Guest` 면 `guest`), 턴 주인(§3.4), 주인공의 `channel_person`(`Allowed p` 면 `p`)이 모두 이 값에서 나온다. `person_of_slack_route`(`keeper_agent_run.ml:490`)와 `channel_person`(`keeper_turn_principal.ml:101`)은 영역을 다시 읽지 않는다. 턴 주인과 주인공이 서로 다른 읽기를 보지 않는다.
   - 「한 번」은 Slack 판정이 한 번이라는 뜻이다. Keeper 등록 판정(`engine_keeper_admission`, `keeper_agent_run.ml:518`)은 지금처럼 따로 읽는다.
 - operation 의 저장 모양(wire)은 바꾸지 않는다. 손님인지는 저장하지 않고 턴을 열 때 판정한다. 큐 줄의 키를 바꾸면 옛 줄 하나로 그 Keeper 큐 전체가 격리된다.
 - `Guest` 를 다루는 곳. 새 갈래는 `_ ->` 로 덮지 않는다.
@@ -161,7 +162,7 @@ type person =
 ### 3.3 손님 턴의 주인공은 Nobody 다
 
 - `Keeper_turn_principal.speaker`(`keeper_turn_principal.ml:28-58`)에서 `Guest _` 는 Keeper 종류와 상관없이 `Laws.Unverified_channel_person` 이다. 주인공은 `Nobody` 다.
-- 개인 Keeper 의 `External _` 은 지금처럼 `Linked_channel_person owner` 다(:39-40). 개인 Keeper 에서 `External` 턴은 판정이 `Allowed_owner` 일 때만 열린다(§3.4 정리 5). 그래서 이 갈래는 지금도 맞고 앞으로도 맞다.
+- 개인 Keeper 의 `External _` 은 지금처럼 `Linked_channel_person owner` 다(:39-40). 개인 Keeper 에서 `External` 턴은 판정이 `Allowed p` 일 때만 열리고, 그 `p` 는 주인이다(§3.4 정리 3). 그래서 이 갈래는 지금도 맞고 앞으로도 맞다.
 - Rocq `outside_text` suite 는 바꾸지 않는다. 바뀌는 것은 OCaml 에서 `speaker` 를 고르는 곳뿐이다.
 - 이 RFC 는 손님 턴을 막지 않는다. 막거나 묻는 규칙은 Patchbay 에 둔다. 지금 설계된 것은 바깥 글 RFC 의 패치 `[[outside_text]]` 줄이다. 쓰기 전에 알 것:
   - 그 줄은 아직 main 에 없다.
@@ -174,39 +175,41 @@ type person =
 - 판정하지 않는 턴: 대시보드 사람이 있는 턴(지금처럼 `person_caller` 로 판정), 자율 턴(`Autonomous`). Ask 답을 받은 자율 턴은 물은 대화의 continuation 을 가지지만(`lib/mcp_tool_runtime_ask.ml:119-137`) 지금처럼 돈다.
 - 재개와 승인 뒤 이어 가기, 재시도는 모두 같은 실행기로 다시 들어온다(`server_routes_http_keeper_stream.ml:2238-2240`, :3646). 말한 사람은 operation `source` 에서 다시 만들어지고(`keeper_turn.ml:965-972`) 판정도 다시 한다. 그 사이 허락이 취소되면 재개도 거절된다.
 - 판정은 Rocq 함수 하나다. 새 suite `proofs/slack_turn_admission/` 에 쓰고 `lib/keeper/slack_turn_admission_laws.{ml,mli}` 로 뽑는다. `proofs/suites.tsv` 에 등록해 `rocq-proofs` 검사가 증명과 추출 일치를 본다.
-  - 입력: 판정의 모양, Keeper 종류(`Person | Operator`), 런타임 주인이 Keeper 주인인지(`bool`, 개인 Keeper 의 손님만 읽는다).
-  - 판정의 모양: `Allowed_owner | Allowed_other | Guest | Refused | Zone_unreadable | Links_off | No_environment | Not_slack`.
-  - 결과: `Run_turn | Run_guest_turn | Refuse of reason`. `reason` 은 `Invocation_not_allowed | Runtime_lent | Authorization_uncertain` 의 닫힌 합이다.
-  - 함수는 모든 입력 쌍에 값을 준다. OCaml 은 continuation 과 `Slack_sender_access.decision` 을 입력 모양으로 바꾸는 일과, 결과를 턴 주인(`walk_owner`)이나 지금의 거절 값으로 바꾸는 일만 한다. 둘 다 `_ ->` 없는 `match` 다.
+  - 입력은 판정의 모양 `'p writer` 하나다: `Allowed of 'p | Guest | Refused | Zone_unreadable | Links_off | No_environment | Not_slack`. `Allowed p` 는 링크 기록이 허락한 사람 `p` 다. 개인 Keeper 에서는 주인뿐이다(`Private_mutate` 는 주인만 받는다, `keeper_access.ml:149`).
+  - Keeper 종류마다 함수가 따로다. `judge_person : 'p writer -> 'p verdict`, `judge_operator : 'p writer -> unit verdict`.
+  - 결과: `'r verdict = Run of 'r | Run_guest_turn | Refuse of reason`. 개인 Keeper 의 `Run p` 는 `p` 로 돈다. 운영 Keeper 는 `Run ()` 이다. `reason` 은 `Invocation_not_allowed | Authorization_uncertain` 의 닫힌 합이다.
+  - 함수가 종류마다 달라서, OCaml 에 「사람 없이 도는 개인 Keeper 턴」 같은 갈래가 생기지 않는다.
+  - 손님이 빌린 런타임이 주인 것인지는 여기서 보지 않는다. 턴의 계정 요청마다 `Runtime_account_access` 가 판정한다(아래 턴 주인). 같은 사실을 두 곳에서 판정하지 않는다.
+  - 함수는 모든 입력에 값을 준다. OCaml 은 continuation 과 `Slack_sender_access.decision` 을 `writer` 로 바꾸는 일과, 결과를 턴 주인(`walk_owner`)이나 지금의 거절 값으로 바꾸는 일만 한다. 둘 다 `_ ->` 없는 `match` 다.
 
 | 지금 값 | 입력 모양 | 개인 Keeper | 운영 Keeper |
 |---|---|---|---|
-| `Linked_and_allowed p`, `p` 가 주인(개인)·Admin(운영) | `Allowed_owner` | `Run_turn`, 지금과 같다 | `Run_turn`, 지금과 같다 |
-| `Linked_and_allowed p`, 개인 Keeper 에서 `p` 가 주인 아님 | `Allowed_other` | `Refuse Invocation_not_allowed`, 지금과 같다 | `Refuse Invocation_not_allowed`. OCaml 은 이 쌍을 만들지 않는다 |
-| `Guest _` | `Guest` | 주인 런타임이면 `Run_guest_turn`, 아니면 `Refuse Runtime_lent` | `Run_guest_turn` |
+| `Linked_and_allowed p` | `Allowed p` | `Run p`, 지금과 같다 | `Run ()`, 지금과 같다 |
+| `Guest _` | `Guest` | `Run_guest_turn` | `Run_guest_turn` |
 | `Not_linked`, `Linked_not_allowed _`, `Guest_refused _` | `Refused` | `Refuse Invocation_not_allowed`, 지금과 같다 | **새로** `Refuse Invocation_not_allowed` |
 | `Zone_uncertain _` | `Zone_unreadable` | `Refuse Authorization_uncertain`, 지금과 같다 | **새로** `Refuse Authorization_uncertain` |
-| `Links_not_in_force` | `Links_off` | `Refuse Invocation_not_allowed`, 지금과 같다 | `Run_turn`, 지금과 같다 |
-| `No_access_environment` | `No_environment` | `Refuse Authorization_uncertain`, 지금과 같다 | `Run_turn`, 지금과 같다 |
-| continuation 이 Slack 이 아니거나 없음 | `Not_slack` | `Refuse Invocation_not_allowed`, 지금과 같다 | `Run_turn`, 지금과 같다 |
+| `Links_not_in_force` | `Links_off` | `Refuse Invocation_not_allowed`, 지금과 같다 | `Run ()`, 지금과 같다 |
+| `No_access_environment` | `No_environment` | `Refuse Authorization_uncertain`, 지금과 같다 | `Run ()`, 지금과 같다 |
+| continuation 이 Slack 이 아니거나 없음 | `Not_slack` | `Refuse Invocation_not_allowed`, 지금과 같다 | `Run ()`, 지금과 같다 |
 
 - 운영 Keeper 의 새 거절 둘
   - `Refused`: 기다리는 사이 허락이나 연결이 풀린 사람.
   - `Zone_unreadable`: 계정 영역을 읽지 못해 말한 사람이 손님인지 모른다. 돌리면 손님 말이 `external` 로 표시되어 §3.8 의 안내문 규칙이 손님을 알아보지 못한다. 그래서 거절한다. 계정이 있는 설치에서 영역 읽기가 실패하는 동안에는 Admin 의 말도 ❌ 로 끝난다.
 - `No_environment` 는 권한 영역이 없는 프로세스다(`runtime_account_access.mli:184-185`, 게시 전이거나 호스트 도구). 거기에는 손님 허락이 없어 손님이 이 값에 닿지 않는다.
-- 증명할 정리
+- 증명할 정리. suite 는 지금 표(`person_keeper_before`, `operator_keeper_before`)도 함께 적고 바뀐 칸을 정리로 못 박는다.
   1. 입력이 `Refused` 나 `Zone_unreadable` 이면 Keeper 종류와 상관없이 `Refuse` 다. 기다리는 사이 허락이 취소된 손님은 턴을 열지 못한다.
-  2. 운영 Keeper 에서 `Allowed_owner`, `Links_off`, `No_environment`, `Not_slack` 은 `Run_turn` 이다. 지금 운영 턴과 같다.
-  3. 개인 Keeper 에서 `Guest` 이고 런타임 주인이 Keeper 주인이 아니면 `Refuse Runtime_lent` 다.
-  4. `Run_guest_turn` 은 입력이 `Guest` 일 때뿐이다. 손님이 아닌 사람이 손님 턴으로 돌지 않는다.
-  5. 개인 Keeper 에서 `Run_turn` 은 입력이 `Allowed_owner` 일 때뿐이다. 주인 아닌 사람, Slack 밖 채널의 말이 주인 턴으로 돌지 않는다.
+  2. `Run_guest_turn` 은 입력이 `Guest` 일 때뿐이고, `Guest` 는 언제나 `Run_guest_turn` 이다. 손님이 아닌 사람이 손님 턴으로 돌지 않는다.
+  3. 개인 Keeper 에서 `Run p` 는 입력이 `Allowed p` 일 때뿐이다. 손님, 거절된 사람, Slack 밖 채널의 말이 주인으로 돌지 않는다.
+  4. 개인 Keeper 의 판정이 지금 표와 다른 칸은 `Guest` 뿐이다.
+  5. 운영 Keeper 의 판정이 지금 표(모두 `Run ()`)와 다른 칸은 `Guest`, `Refused`, `Zone_unreadable` 뿐이다.
+  6. `Refuse Authorization_uncertain` 은 판정을 읽지 못했을 때뿐이다: `Zone_unreadable`, 그리고 개인 Keeper 의 `No_environment`.
 - 결과가 정하는 턴 주인(`Keeper_turn_driver.walk_owner`)
-  - 개인 Keeper `Run_turn`: 지금처럼 `Person_keeper_turn`.
+  - 개인 Keeper `Run p`: 지금처럼 `Person_keeper_turn`, 계정 판정의 부른 사람은 `p` 다.
   - 개인 Keeper `Run_guest_turn`: 새 갈래 `Person_keeper_guest_turn { owner; keeper_id; engine_name }`. `Guest_walk of guest_host` 를 지우고 이 갈래를 둔다.
     - 다른 것은 셋뿐이다. 계정 요청(`account_request`, `keeper_turn_driver.ml:330-346`), 도구 계정 읽기(`reading_account_request`, :388-398), 주인공(§3.3).
     - 계정 요청과 도구 계정 읽기는 `Runtime_account_access.Guest_turn { owner; keeper_id; runtime_id }` 다. 지금 `Guest_walk` 요청과 판정 `decided_guest_walk`(`lib/runtime/runtime_account_access.ml:516-534`)의 이름만 바꾼다. 그래서 도구 계정 읽기도 `Runtime_lent` 규칙을 지킨다.
     - 나머지 `match` 는 모두 `Person_keeper_turn` 과 같은 무리에 둔다. `Guest_walk` 자리를 이름만 바꾸면 틀린다: 턴 주인 판정(`keeper_agent_run.ml:697-706`)이 거절하고, 입력 짝(`walk_input_pairing`, `keeper_turn_driver.ml:2526-2545`)이 Slack 손님 출처만 받는다. 실패 기록(:1372-1383), 이어짐(:2761-2767), `fresh_walk_of`(:307-315), masc 도구, 내장 도구 등급, 예비 lane, 좌석도 `Person_keeper_turn` 을 따른다.
-  - 운영 Keeper `Run_turn`·`Run_guest_turn`: 지금처럼 `Fleet_keeper_turn`. 둘의 차이는 말한 사람 종류(§3.2)뿐이다.
+  - 운영 Keeper `Run ()`·`Run_guest_turn`: 지금처럼 `Fleet_keeper_turn`. 둘의 차이는 말한 사람 종류(§3.2)뿐이다.
 - 거절된 말은 operation 실패라 ❌ 만 달린다. 안내는 없다. 기다리는 사이 연결이 풀린 주인의 말이 지금 받는 대우와 같다.
 - 승인 버튼은 지금처럼 손님이 누르지 못한다(`presser_of_decision`, `server_slack_sender_gate.ml:417-427`). 손님 DM 에 뜬 승인과 `masc_ask` 질문은 주인이 대시보드에서 푼다.
 - Rocq 가 덮는 것은 이 판정뿐이다. 판정 입력을 만드는 배관(게이트웨이, 자리, 이름, 반응)은 §6 의 시험과 운영 실측이 덮는다.
@@ -244,7 +247,7 @@ type person =
 | runner 와 처리 | `lib/server/server_slack_guest_{runner,message,host,patch_walk,notice}.ml(i)`, 기동 단계 `Slack_guest_runner`, 게이트웨이의 `guest_runner`·`guest_received`·`guest_joined_thread`·`receive_guest`·`guest_or_ambient`·`send_reply`·`send_ephemeral` |
 | 프롬프트 | `config/prompts/keeper.slack_guest.md`, `Prompt_names.keeper_slack_guest` |
 | 설정 | `runtime.toml` `[slack_guests]`, `Env_config_keeper.KeeperSlackGuests`, `Runtime_toml_namespace.Slack_guests` |
-| 패치베이 손님 잭 | `Out_guest_message`·`In_guest_reply`, `Patch_walk_laws` 의 손님 법칙과 Rocq 정리(`proofs/patch_walk/PatchWalkLaws.v`, `proofs/patch_walk/Assumptions.v`, `proofs/suites.tsv` 의 patch_walk 정리 수), GraphQL `GUEST_MESSAGE`·`GUEST_REPLY`·`LAW_GUEST_WALK_*`(`graphql_patchbay.ml:580-583`), 대시보드 랙과 `patchbay-walk-law.ts` |
+| 패치베이 손님 잭 | `Out_guest_message`·`In_guest_reply`, `Patch_walk_laws` 의 손님 법칙과 Rocq 정리(`proofs/patch_walk/PatchWalkLaws.v`, `proofs/patch_walk/Assumptions.v`, `proofs/suites.tsv` 의 patch_walk 정리 수), GraphQL `GUEST_MESSAGE`·`GUEST_REPLY` 와 손님 법칙 8개(`graphql_patchbay.ml:558-565`, :578-585, :597-604: `GUEST_MESSAGE_*`, `GUEST_WALK_*`, `GUEST_ANSWER_*`, `REPLY_NOT_FROM_GUEST_WALK`), `schema.graphql` 의 같은 enum 값, 대시보드 랙과 `patchbay-walk-law.ts` |
 | 문서 | 옛 RFC, `docs/guides/slack-keeper-app.ko.md` §7 의 walk 설명, `docs/guides/patchbay-walkthrough.md` 의 손님 잭, `docs/examples/slack-guest-answer-patch.toml`, 용어집과 `RUNTIME-TOML-REFERENCE.md` 의 손님 walk 줄 |
 | 시험 | 위 모듈의 시험과 rig. 게이트 시험은 새 길로 고쳐 쓴다 |
 
@@ -270,7 +273,7 @@ type person =
 옛 RFC §2.5 가 손님을 턴 밖에 둔 까닭이 그대로 값이 된다. 사용자 결정(12-21)으로 받아들인다.
 
 - 손님 턴은 Keeper 의 대화를 이어받는다. 손님은 주인이 Keeper 와 나눈 일을 물을 수 있고, Keeper 가 말할지는 안내문이 정한다.
-- 손님 말은 Keeper 대화에 남고 Librarian 이 읽는다. 손님 말에서 나온 사실은 그 손님의 개인 기억이 된다(§3.9). 손님이 알려 준 팀 지식도 Keeper 의 일반 기억이 되지 않는다. 주인이 같은 말을 하면 일반 기억이 된다.
+- 손님 말은 Keeper 대화에 남고 Librarian 이 읽는다. 손님 말에서 나온 사실은 Keeper 의 일반 기억이 될 수 있고, 다른 사람의 턴에서도 회상된다. 지금 다른 Slack·Discord 사람의 말과 같다. 사람별로 나누는 일은 다음 RFC 다(§4).
 - 손님 턴은 Keeper 의 도구를 다 쓴다. 손님 walk 는 도구가 없었다.
   - 운영 Keeper 는 masc 도구와 선언한 내장 도구 등급을 쓴다. `Native_full`(Yolo) Keeper 의 내장 도구는 승인 게이트를 거치지 않는다(`runtime_claude_code.mli:62-66`). 그런 Keeper 의 손님은 호스트에서 내장 도구로 일을 시킬 수 있다.
   - 채널 허락은 그 채널에 글을 쓰는 사람 모두를 손님으로 만든다. 사람 허락보다 넓다.
@@ -285,29 +288,6 @@ type person =
 - 계정 자리: 손님 턴은 Keeper 의 턴이라 주인 턴과 같은 큐를 쓴다. 손님 말이 많으면 주인 말이 그만큼 기다린다.
 - 되돌리기: `kind="guest"` 줄이 한 번 저장되면 옛 바이너리는 그 줄을 읽지 못한다(`keeper_input_speaker.ml:202`). 그 Keeper 의 턴 목록 읽기가 멈춘다(`keeper_canonical_turn_store.ml:563-570`). L2a 배포 뒤 앞 버전으로 되돌리려면 그 줄을 가진 Keeper 의 대화를 새로 시작해야 한다.
 
-### 3.9 손님에 대한 기억은 그 손님 몫이다
-
-지금 사람별 기억(개인 기억)은 Discord 에만 있다. Slack 은 주인 말도 사람별 기억이 없다.
-- 계정 타입이 `Discord_user` 하나다(`lib/keeper/connector_account_ref.ml:1`).
-- attention 줄의 계정 증명이 문자열 하나다(`discord_original_message_v1`, `keeper_external_attention.ml:175`). 기억 범위를 만드는 곳은 Discord 메시지 id 만 받는다(:215-219).
-- 기억 범위 `Connector_memory_scope` 는 Discord 갈래뿐이다(`connector_memory_scope.mli`). 회상(`route_scope`, `select_direct_operation`, `keeper_connector_memory_recall.ml:9-15`, :109-134)도 Slack 이면 `None` 이다.
-- 손님 말이 Keeper 대화에 들어오면, Librarian 은 손님 말에서 나온 사실을 일반 기억으로만 적을 수 있다. 일반 기억은 모든 턴에서 회상된다. 손님에 대한 사실이 주인 턴과 다른 손님 턴에 나오고, 손님이 한 주장이 Keeper 의 믿음이 된다. 기억(durable truth)이 틀리게 쌓인다.
-
-Discord 모델을 그대로 Slack 에 연다.
-- 계정: `Connector_account_ref` 에 `Slack_user { team_id; user_id }`(JSON `kind="slack_user"`, `version=1`)를 더한다. 팀은 쓴 사람의 팀(`sender_team_id`)이다. Discord 전용 함수(`discord_user_id`, GraphQL `graphql_logs_and_keeper_memory.ml:1488`, :2664, 대시보드 `server_dashboard_http_keeper_memory_personal.ml:46`)는 계정 종류 `match` 로 바꾼다.
-- 계정 증명: 문자열 비교를 닫힌 합 `Discord_original_message | Slack_original_message` 로 바꾼다. 계정 종류와 증명 종류가 다르면 읽을 때 거절한다. Discord 기록 문자열은 지금 값 그대로라 옛 줄이 읽힌다.
-- Slack 게이트웨이는 `admit ()` 이 적는 attention 줄에 `Account_of_original_message (Slack_user …)` 를 적는다. 게이트가 쓴 사람을 판정한 뒤라 증명이 된다. 주변 메시지 줄은 지금처럼 계정 없이 적는다(`server_slack_in_process_gateway.ml:449-455`).
-- 기억 범위: `Connector_memory_scope` 에 `Slack { account; team_id; channel_id }` 를 더한다. 자리는 게이트웨이 팀과 채널이고, DM 은 DM 채널이다.
-  - 스레드는 자리에 넣지 않는다. Slack 은 맨 위 글마다 스레드가 생긴다. 스레드를 자리로 하면 같은 채널의 다음 대화에서 회상되지 않는다. Discord 스레드는 채널 id 가 따로 있어 지금처럼 그 채널이 자리다.
-- 회상: `route_scope` 와 `select_direct_operation` 이 Slack continuation 을 받는다. Slack attention 키(`slack_attention_key`, `server_slack_in_process_gateway.ml:280`)를 `Keeper_external_attention` 으로 옮겨 두 곳이 같이 쓴다.
-- 쓰기: Librarian 은 지금처럼 `Remember_personal` 로 적는다(`librarian_plan.ml:325-342`).
-- 손님 말은 일반 기억의 근거가 되지 않는다.
-  - 지금 규칙: 한 답에서 개인 기억에 쓴 근거는 같은 답의 일반 기억 쓰기에 쓰지 못한다(`Source_reserved_for_personal_memory`, `librarian_plan.ml:487-514`, Rocq `Librarian_question_laws.Personal`).
-  - 바꾸는 것: 말한 사람이 `kind="guest"` 인 대화 단위는 처음부터 이 예약에 넣는다. 그러면 손님 말을 근거로 한 `Add`·`Merge`·`Revise` 는 거절되고, 손님에 대한 사실은 `Remember_personal` 로만 남는다.
-  - L5 전에 확인: `Personal` 정리가 예약 집합이 그 답의 개인 쓰기에서만 나온다고 가정하는지 본다. 가정하면 정리를 「예약된 근거는 일반 쓰기를 받치지 못한다」로 넓힌다.
-- 보이기: 대시보드·GraphQL 의 계정별 개인 기억 화면이 Slack 계정을 보인다. 이름은 Slack 이름 기록(§3.5)에서 읽는다.
-- 주인 Slack 말도 사람별 기억이 생긴다. 주인 말은 예약하지 않으니 일반 기억도 지금처럼 쓴다.
-
 ## 4. 하지 않는 것
 
 - 패치베이 케이블로 손님 말의 길(Keeper 턴, 검토 walk)을 고르는 일. 길이 둘이면 이름, 반응, 멘션 없는 글, 보내기 실패를 길마다 따로 맞춰야 한다. 사용자 결정(12-21): 「분명하게 동작하면 됨」.
@@ -319,6 +299,12 @@ Discord 모델을 그대로 Slack 에 연다.
 - 홈 탭에서 손님에게 추천 질문을 보이는 일.
 - 남아 있는 `slack-guests/` 폴더를 읽는 일. 배포 때 닫히지 않은 손님 말은 답하지 않는다(§6).
 - 대시보드에서 Slack 사람을 이름으로 찾아 허락하는 화면. 지금은 손님 코드와 id 로 허락한다.
+- Slack 사람별 기억(개인 기억). 지금 개인 기억은 Discord 에만 있고, Slack 주인에게도 없다. 다음 RFC 로 둔다. 이 RFC 의 3차 리뷰가 찾은 것이 그 RFC 의 입력이다.
+  - 개인 기억은 Discord 메시지 id 만 받는다(`keeper_memory_os_types.ml:425-429`, :702). 스냅숏은 사실 하나를 못 읽으면 그 Keeper 기억 전체를 못 읽는다(`keeper_memory_os_snapshot_codec.ml:73`). 되돌리기도 같은 이유로 막힌다.
+  - 손님 근거를 개인 기억 예약에 미리 넣으면 예약 집합이 켜진다(`guarded`). 그러면 그 답의 Drop·Molt·Promote 와 working state 갱신까지 거절된다(`librarian_question_laws.ml:215-242`). 손님 근거는 따로 두고 정리를 새로 증명해야 한다.
+  - 예약 단위는 턴 하나다. 주인 턴 중에 온 손님 attention 줄은 주인 단위에 들어간다. 단위가 말한 사람을 알아야 한다.
+  - 근거를 비운 일반 쓰기(`from_units = []`)는 예약 검사를 지나간다(`librarian_answer.ml:293-305`).
+  - Slack continuation 에는 메시지 ts 가 없다. 회상은 operation 의 `external_message_id` 같은 다른 출처를 써야 한다.
 
 ## 5. 순서
 
@@ -327,13 +313,12 @@ native stack 하나로 간다. 맨 위 PR 로 한 번에 병합한다.
 | 층 | 내용 | 확인 |
 |---|---|---|
 | L0 | 이 RFC | 독립 리뷰 P0~P2 없음 |
-| L1 | Rocq suite `slack_turn_admission`(§3.4)과 추출. 아직 부르는 곳은 없다 | `rocq-proofs` 통과, 정리 다섯 |
+| L1 | Rocq suite `slack_turn_admission`(§3.4)과 추출. 아직 부르는 곳은 없다 | `rocq-proofs` 통과, 정리 여섯 |
 | L1b | 말한 사람 `Guest`(§3.2)와 주인공(§3.3), 턴 열기를 L1 함수로 바꾸기, 게이트 채널 자리의 팀(§3.1), `App_mention` 이름, `keeper.md` 덩어리. 손님은 아직 큐에 오지 않는다 | 시험 2·3·9·10·13. 운영 Keeper 의 새 거절 둘(`Refused`, `Zone_unreadable`) 밖의 주인 턴은 지금과 같다 |
 | L2a | 게이트웨이가 손님을 `admit ()` 로, Fork 후보 빼기, 새 턴 주인 갈래와 `Guest_turn` 요청(§3.1, §3.4) | 시험 1·4·5·6·8·11·12 |
 | L2b | 손님 길 지우기(§3.7, 패치베이 잭 제외)와 옛 RFC·안내서·주석 고치기 | `type-check` 통과, 지운 모듈을 부르는 곳 0 |
 | L3 | 패치베이 손님 잭 지우기: Rocq 정리, 추출, GraphQL, 대시보드 | `rocq-proofs`·`dashboard` 검사 통과 |
 | L4 | 등록할 때 이름 적기와 대시보드 목록(§3.5) | 시험 7, 대시보드 스크린샷 |
-| L5 | Slack 사람별 기억과 손님 근거 예약(§3.9) | 시험 15~17, `rocq-proofs` |
 
 L2a 와 L2b 는 같은 스택에서 같이 병합한다. L2a 만 들어가면 손님 길이 닿지 않는 코드로 남는다.
 
@@ -354,9 +339,6 @@ L2a 와 L2b 는 같은 스택에서 같이 병합한다. L2a 만 들어가면 �
 12. 같은 손님의 말 둘은 한 턴으로 묶이고 둘 다 `guest` 다. 주인 말과 손님 말은 한 턴으로 묶이지 않는다.
 13. 개인 Keeper 에 masc 사람 없이 온 Slack 밖 채널(Discord 등) 턴은 지금처럼 거절된다. 운영 Keeper 에서 계정 영역을 읽지 못하면 Slack 턴이 거절된다.
 14. 손님 턴에서 입력 표시, 바깥 글 글쓴이(`slack_writer`), 직접 입력 출처 JSON, 저장되는 말한 사람이 모두 `guest` 이다. 요약의 「지금 하던 일」이 손님 요청을 사람 요청으로 센다.
-15. 손님이 DM 에서 자기 이야기를 하면 Librarian 이 그 손님 계정·DM 채널 범위의 개인 기억으로 적고, 같은 손님의 다음 DM 턴에서 회상된다. 주인 턴과 다른 손님 턴에서는 회상되지 않는다.
-16. 손님 말만, 또는 손님 말과 주인 말을 같이 근거로 든 일반 기억 쓰기는 `Source_reserved_for_personal_memory` 로 거절된다. 주인 말만 근거인 일반 기억은 지금처럼 적힌다.
-17. 옛 Discord 개인 기억 줄과 attention 줄이 그대로 읽힌다. 계정 종류와 증명 종류가 다른 줄은 거절된다.
 
 운영 실측(배포 뒤, PR 본문에 남긴다):
 - 손님 DM 에서 「안녕」: Keeper 가 손님 이름으로 답하고 👀⏳✅ 가 달린다.
@@ -368,4 +350,5 @@ L2a 와 L2b 는 같은 스택에서 같이 병합한다. L2a 만 들어가면 �
 - L2b 를 배포하기 전에 설치한 `runtime.toml` 의 `[slack_guests]` 표를 지운다. 지운 설정 줄의 키는 부팅 검사에서 모르는 키가 되어(`keeper_runtime_setting_registry.ml:257-259`) 남아 있으면 서버가 뜨지 않는다. L2b 는 changelog 의 Fresh-state 항목에 이 일을 적는다.
 - 배포 전에 `<base>/.masc/keepers/*/slack-guests/inbox.jsonl` 에서 닫히지 않은 줄(`received` 뒤에 `answered`·`failed` 가 없는 줄)을 본다. 있으면 그 손님에게 다시 보내 달라고 알린다.
 - 배포 뒤 `<base>/.masc/keepers/*/slack-guests/` 폴더를 지운다. 서버는 더 읽지 않는다.
+- 손님 walk 는 임시 Keeper 이름 `slack-guest-<hex>`(`keeper_isolated_walk.ml:47`)로 공식 클라이언트를 돌렸다. 그 클라이언트가 서버 계정 홈에 남긴 세션 기록도 서버가 더 읽지 않으니 지운다.
 - 손님을 받는 Keeper 의 내장 도구 등급을 본다(§3.8). 채널 허락은 그 채널 사람 모두가 그 도구를 쓰게 한다.

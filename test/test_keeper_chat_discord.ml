@@ -2365,6 +2365,21 @@ let test_connector_delivery_decisions () =
   let blank = server " \t\n" in
   check bool "a whitespace-only server stream cannot own the answer" true
     (Draft.selected_response blank = None && Draft.final blank = None);
+  let unscoped draft reply =
+    Draft.settle draft { Masc.Keeper_chat_events.reply; turn_ref; turn_outcome = O.Visible_reply;
+                         terminal_stream_scope = None } in
+  let adopted = unscoped preview (text ^ "more") in
+  let delivery = Draft.delivery adopted in
+  check bool "the provider prefix is eligible without selecting the response" true
+    (delivery.selected_response = None && delivery.prefix_response = Some (observed 2));
+  List.iter (fun inactive ->
+    check bool "retiring a prefix cannot make it current a second time" true
+      ((Draft.delivery (Draft.append_text inactive ~response:(observed 2) text)).prefix_response = None))
+    [ Draft.attempt_restarted adopted; Draft.tool_call_started adopted
+    ; Draft.append_text adopted ~response:(observed 3) text ];
+  check bool "only complete server replay is eligible" true
+    ((Draft.delivery (unscoped (server text) (text ^ "more"))).prefix_response = None
+     && (Draft.delivery (unscoped (server text) text)).prefix_response = Some Server_text);
   let live = Draft.delivery (server text) in
   check bool "unsettled server text has no media or rating" true
     (live.projection = Some (B.Connector_text text) && live.media = Omit_media

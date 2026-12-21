@@ -412,6 +412,79 @@ Theorem preserve_partial : forall prior current,
   failure_after (combine_effect prior current) = Possibly_visible.
 Proof. destruct prior, current; simpl; intuition discriminate. Qed.
 
+(** An interrupted final write has only three possible observations. A
+    complete answer stays complete during optional feedback and cleanup.
+    Deleting a draft can remove its prefix, never the effects of another
+    write. [A] is the optional answer identity of text or a status. *)
+Inductive pending_reply (A : Type) :=
+| No_pending_reply
+| Awaiting_reply (preview : effect_evidence)
+| Confirmed_reply (answer : A).
+Arguments No_pending_reply {A}.
+Arguments Awaiting_reply {A} _.
+Arguments Confirmed_reply {A} _.
+
+Definition await_reply {A} preview (pending : pending_reply A) :=
+  match pending with
+  | No_pending_reply | Awaiting_reply _ => Awaiting_reply preview
+  | Confirmed_reply _ => pending
+  end.
+
+Definition confirm_reply {A} (answer : A) (pending : pending_reply A) :=
+  match pending with
+  | Awaiting_reply _ => Confirmed_reply answer
+  | No_pending_reply | Confirmed_reply _ => pending
+  end.
+
+Definition retract_preview {A} (pending : pending_reply A) :=
+  match pending with
+  | Awaiting_reply _ => Awaiting_reply No_evidence
+  | No_pending_reply | Confirmed_reply _ => pending
+  end.
+
+Inductive interruption (A : Type) :=
+| Silent | Completed (answer : A) | Incomplete (reason : failed_reply).
+Arguments Silent {A}.
+Arguments Completed {A} _.
+Arguments Incomplete {A} _.
+
+Definition interrupt_reply {A} prior (pending : pending_reply A) :=
+  match pending with
+  | No_pending_reply => Silent
+  | Confirmed_reply answer => Completed answer
+  | Awaiting_reply part => Incomplete (failure_after (combine_effect prior part))
+  end.
+
+Theorem silent_exact {A} prior (pending : pending_reply A) :
+  interrupt_reply prior pending = Silent <-> pending = No_pending_reply.
+Proof. destruct pending; simpl; intuition discriminate. Qed.
+
+Theorem completed_exact {A} prior answer (pending : pending_reply A) :
+  interrupt_reply prior pending = Completed answer <-> pending = Confirmed_reply answer.
+Proof. destruct pending; simpl; intuition congruence. Qed.
+
+Theorem interrupted_unsent_exact {A} prior (pending : pending_reply A) :
+  interrupt_reply prior pending = Incomplete Nothing_visible <->
+  prior = No_evidence /\ pending = Awaiting_reply No_evidence.
+Proof. destruct pending as [|[]|], prior; simpl; intuition discriminate. Qed.
+
+Theorem confirmation_survives_cleanup {A} (answer other : A) prior preview :
+  interrupt_reply prior
+    (confirm_reply other (await_reply preview (retract_preview (Confirmed_reply answer))))
+  = Completed answer.
+Proof. reflexivity. Qed.
+
+Theorem deletion_preserves_other_effects {A} prior preview :
+  @interrupt_reply A prior (retract_preview (Awaiting_reply preview)) =
+    Incomplete (failure_after prior).
+Proof. destruct prior; reflexivity. Qed.
+
+Theorem confirmation_requires_pending {A} (answer : A) prior :
+  interrupt_reply prior (confirm_reply answer No_pending_reply) = Silent /\
+  forall preview, interrupt_reply prior (confirm_reply answer (Awaiting_reply preview)) =
+    Completed answer.
+Proof. split; [reflexivity|intros; reflexivity]. Qed.
+
 (** A restarted attempt or a status may leave text on a surface, but it
     never grants permission to flush the media collected by that attempt. *)
 Inductive turn_outcome :=

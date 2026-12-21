@@ -364,6 +364,47 @@ let failure_after = function
 | Uncertain -> Possibly_visible
 | Committed -> Possibly_visible
 
+type 'a pending_reply =
+| No_pending_reply
+| Awaiting_reply of effect_evidence
+| Confirmed_reply of 'a
+
+(** val await_reply :
+    effect_evidence -> 'a1 pending_reply -> 'a1 pending_reply **)
+
+let await_reply preview pending = match pending with
+| No_pending_reply -> Awaiting_reply preview
+| Awaiting_reply _ -> Awaiting_reply preview
+| Confirmed_reply _ -> pending
+
+(** val confirm_reply : 'a1 -> 'a1 pending_reply -> 'a1 pending_reply **)
+
+let confirm_reply answer0 pending = match pending with
+| No_pending_reply -> pending
+| Awaiting_reply _ -> Confirmed_reply answer0
+| Confirmed_reply _ -> pending
+
+(** val retract_preview : 'a1 pending_reply -> 'a1 pending_reply **)
+
+let retract_preview pending = match pending with
+| No_pending_reply -> pending
+| Awaiting_reply _ -> Awaiting_reply No_evidence
+| Confirmed_reply _ -> pending
+
+type 'a interruption =
+| Silent
+| Completed of 'a
+| Incomplete of failed_reply
+
+(** val interrupt_reply :
+    effect_evidence -> 'a1 pending_reply -> 'a1 interruption **)
+
+let interrupt_reply prior = function
+| No_pending_reply -> Silent
+| Awaiting_reply part ->
+  Incomplete (failure_after (combine_effect prior part))
+| Confirmed_reply answer0 -> Completed answer0
+
 type turn_outcome =
 | Visible_reply
 | Continuation_checkpoint

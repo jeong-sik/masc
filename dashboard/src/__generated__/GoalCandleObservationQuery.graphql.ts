@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<601fa9e564ba37683554da14d0baf644>>
+ * @generated SignedSource<<105168b9bcbd9b696a523385f25df69f>>
+ * @relayHash d90d9de0e2fc59dd95ee5604d2ba2e19
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 924fc62385d329efa76314e41c712adcb63c1f1b09d7e607706efdbc8f110b3f
 
 import { ConcreteRequest } from 'relay-runtime';
 export type CandleConfigurationState = "DISABLED" | "ENABLED" | "OFF" | "%future added value";
@@ -254,12 +257,11 @@ return {
     "selections": (v5/*:: as any*/)
   },
   "params": {
-    "cacheID": "d90d9de0e2fc59dd95ee5604d2ba2e19",
-    "id": null,
+    "id": "924fc62385d329efa76314e41c712adcb63c1f1b09d7e607706efdbc8f110b3f",
     "metadata": {},
     "name": "GoalCandleObservationQuery",
     "operationKind": "query",
-    "text": "query GoalCandleObservationQuery(\n  $goalId: String!\n  $expectedBasePath: String!\n  $expectedMascRoot: String!\n) {\n  goalCandle(goalId: $goalId, expectedBasePath: $expectedBasePath, expectedMascRoot: $expectedMascRoot) {\n    __typename\n    ... on GoalCandleObserved {\n      goalId\n      configuration\n      executionState\n      executionReason\n      observationJson\n      ledger {\n        state\n        unavailableReason\n        payout {\n          state\n          origin\n          requestId\n          verificationRunId\n        }\n      }\n    }\n    ... on GoalCandleWorkspaceMismatch {\n      message\n    }\n    ... on GoalCandleInvalidWorkspace {\n      message\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

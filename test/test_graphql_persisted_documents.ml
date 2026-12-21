@@ -73,6 +73,24 @@ let test_an_id_finds_its_text_whatever_the_version () =
     ; ("a dot in the hash", Documents.app_name ^ "~v~" ^ sha256_hex probe ^ ".")
     ]
 
+(* Relay's id of each operation is the SHA-256 of its text (persistConfig
+   SHA256 in dashboard/package.json), so the committed file is taken whole and
+   holds one text per operation artifact. *)
+let generated_dir = "../dashboard/src/__generated__"
+
+let test_the_committed_file_is_taken () =
+  let read path = In_channel.with_open_bin path In_channel.input_all in
+  let documents = documents_of (read (Filename.concat generated_dir "persisted-documents.json")) in
+  let operations =
+    Sys.readdir generated_dir |> Array.to_list
+    |> List.filter (fun name ->
+           Filename.check_suffix name ".graphql.ts"
+           && List.exists
+                (fun line -> String.starts_with ~prefix:"\"operationKind\"" (String.trim line))
+                (String.split_on_char '\n' (read (Filename.concat generated_dir name))))
+  in
+  Alcotest.(check int) "one text per operation" (List.length operations) (Documents.count documents)
+
 (* --- The server's file, read through Web_dashboard from an unbound tree --- *)
 
 let temp_dir () =
@@ -309,6 +327,7 @@ let () =
       , [ Alcotest.test_case "a file in form is taken" `Quick test_a_file_in_form_is_taken
         ; Alcotest.test_case "one entry out of form refuses the file" `Quick
             test_one_entry_out_of_form_refuses_the_file
+        ; Alcotest.test_case "the committed file is taken" `Quick test_the_committed_file_is_taken
         ] )
     ; ( "id"
       , [ Alcotest.test_case "an id finds its text whatever the version" `Quick

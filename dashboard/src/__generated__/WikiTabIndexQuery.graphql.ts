@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<61de2477f026434618dead6e7f542bed>>
+ * @generated SignedSource<<6d7e85a1f0a3e6a64d2a418d6cd1266b>>
+ * @relayHash 42da2dfd00d4e5a3d3d371cd12b84031
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID ca5a534b7b346d5e6e339e7a448a3b6148af73a53ba4de8b5b724fd4e4540691
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -360,12 +363,11 @@ return {
     ]
   },
   "params": {
-    "cacheID": "42da2dfd00d4e5a3d3d371cd12b84031",
-    "id": null,
+    "id": "ca5a534b7b346d5e6e339e7a448a3b6148af73a53ba4de8b5b724fd4e4540691",
     "metadata": {},
     "name": "WikiTabIndexQuery",
     "operationKind": "query",
-    "text": "query WikiTabIndexQuery(\n  $count: Int = 50\n  $sort: WikiPageSort = UPDATED\n  $tag: String\n  $source: WikiSource\n) {\n  ...WikiPageList_query_4gnfIR\n}\n\nfragment WikiPageList_query_4gnfIR on Query {\n  wikiIndex {\n    pagesTotal\n    pagesReadable\n    pagesUnreadable\n    pages(first: $count, sort: $sort, tag: $tag, source: $source) {\n      totalCount\n      edges {\n        node {\n          id\n          slug\n          title\n          summary\n          source\n          updated\n          revision\n          tags\n          backlinkCount\n          __typename\n        }\n        cursor\n      }\n      pageInfo {\n        endCursor\n        hasNextPage\n      }\n    }\n    tags {\n      tag\n      count\n    }\n    sources {\n      source\n      count\n    }\n    lint {\n      totalFindings\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

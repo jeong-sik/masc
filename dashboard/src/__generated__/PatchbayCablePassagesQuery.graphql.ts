@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<9db6baf79ed3c4897f1490b12be56cd9>>
+ * @generated SignedSource<<7cfdccfff55fe390ddae81ef08ac672f>>
+ * @relayHash fc324798af89e7e660678239e9e90e0e
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 9045910e72ce4bb75c6db974a8c91b3097097b1c7e464d413f93ac3941e7d3bf
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PatchbayPassageOutcome = "ALREADY_HELD" | "DELIVERED" | "UNDELIVERED" | "%future added value";
@@ -271,12 +274,11 @@ return {
     "selections": (v5/*:: as any*/)
   },
   "params": {
-    "cacheID": "fc324798af89e7e660678239e9e90e0e",
-    "id": null,
+    "id": "9045910e72ce4bb75c6db974a8c91b3097097b1c7e464d413f93ac3941e7d3bf",
     "metadata": {},
     "name": "PatchbayCablePassagesQuery",
     "operationKind": "query",
-    "text": "query PatchbayCablePassagesQuery(\n  $patchId: String!\n  $cableId: String!\n  $fromJack: String!\n  $toJack: String!\n  $limit: Int!\n) {\n  patchbayCablePassages(patchId: $patchId, cableId: $cableId, fromJack: $fromJack, toJack: $toJack, limit: $limit) {\n    __typename\n    ... on PatchbayCablePassageLines {\n      total\n      newest {\n        at\n        subjectKey\n        keeperName\n        outcome\n        undelivered\n        refusalDetail\n        inQueue\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n      unreadQueues\n    }\n    ... on PatchbayCablePassageLinesUnreadable {\n      detail\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

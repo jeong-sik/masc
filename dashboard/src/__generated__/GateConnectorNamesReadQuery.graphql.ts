@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<f0b64d42466c9f8ea684efd095ffd904>>
+ * @generated SignedSource<<265fb658745df18d81ebe639438ab414>>
+ * @relayHash d273c9a54b1d7f2cda6fea6c4eefb1ff
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 838eaadc73e287d693a3e0d0901541e3bbfc5d0f20d3251d31356889ac988ca2
 
 import { ConcreteRequest } from 'relay-runtime';
 export type GateConnectorNameScope = "CHANNEL" | "PERSON" | "SERVER" | "%future added value";
@@ -184,12 +187,11 @@ return {
     "selections": (v4/*:: as any*/)
   },
   "params": {
-    "cacheID": "d273c9a54b1d7f2cda6fea6c4eefb1ff",
-    "id": null,
+    "id": "838eaadc73e287d693a3e0d0901541e3bbfc5d0f20d3251d31356889ac988ca2",
     "metadata": {},
     "name": "GateConnectorNamesReadQuery",
     "operationKind": "query",
-    "text": "query GateConnectorNamesReadQuery(\n  $connector: String!\n  $scope: GateConnectorNameScope!\n  $afterId: String\n  $limit: Int\n) {\n  gateConnectorNames(connector: $connector, scope: $scope, afterId: $afterId, limit: $limit) {\n    connectorId\n    scope\n    total\n    hasMore\n    afterId\n    nextAfterId\n    mappings {\n      mappingId: id\n      name\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

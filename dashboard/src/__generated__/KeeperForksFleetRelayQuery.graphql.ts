@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<ba5570be7583fa0da52fb3032413029f>>
+ * @generated SignedSource<<ebc67b15fad28e91a844ea1daf70ef81>>
+ * @relayHash 826f9e84f941be5eec61c75d640999a1
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 44b04c836025300597c0600a53b003a06acf92b7eaa45a0d628e991ef4b69869
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperForkView = "OUTSTANDING" | "RECENT" | "%future added value";
@@ -344,12 +347,11 @@ return {
     "selections": (v3/*:: as any*/)
   },
   "params": {
-    "cacheID": "826f9e84f941be5eec61c75d640999a1",
-    "id": null,
+    "id": "44b04c836025300597c0600a53b003a06acf92b7eaa45a0d628e991ef4b69869",
     "metadata": {},
     "name": "KeeperForksFleetRelayQuery",
     "operationKind": "query",
-    "text": "query KeeperForksFleetRelayQuery(\n  $keeper: String\n  $view: KeeperForkView\n  $limitPerKeeper: Int\n) {\n  keeperForksFleet(keeper: $keeper, view: $view, limitPerKeeper: $limitPerKeeper) {\n    sampledAt\n    totalOccupied\n    totalWaiting\n    totalAwaitingHandoff\n    totalHeldDestinations\n    keepers {\n      keeper\n      journal\n      occupied\n      waiting\n      awaitingSnapshot\n      awaitingHandoff\n      heldDestinations\n      totalOutstanding\n      firstWaitingAt\n      rows {\n        forkId\n        ticket\n        sequence\n        kind\n        phase\n        result\n        taskId\n        installation\n        held\n        createdAt\n        settledAt\n        joinedAt\n        claimCount\n      }\n    }\n    degradedKeepers\n  }\n}\n"
+    "text": null
   }
 };
 })();

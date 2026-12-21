@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<bea42c622d1d10671168473d85d9ac99>>
+ * @generated SignedSource<<04bd9e2d79b91412073c303cdb7f158b>>
+ * @relayHash f61a99fff0d5f2fd6010f5a37507db65
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID ea33bb72aaa9159bc2cc7ab0b77d5a3ca3525a9ec6ef4016e1836968f5c50638
 
 import { ConcreteRequest } from 'relay-runtime';
 export type WebPushDeviceDeleteMutation$variables = {
@@ -60,12 +63,11 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
-    "cacheID": "f61a99fff0d5f2fd6010f5a37507db65",
-    "id": null,
+    "id": "ea33bb72aaa9159bc2cc7ab0b77d5a3ca3525a9ec6ef4016e1836968f5c50638",
     "metadata": {},
     "name": "WebPushDeviceDeleteMutation",
     "operationKind": "mutation",
-    "text": "mutation WebPushDeviceDeleteMutation(\n  $id: String!\n) {\n  deleteWebPushSubscription(id: $id)\n}\n"
+    "text": null
   }
 };
 })();

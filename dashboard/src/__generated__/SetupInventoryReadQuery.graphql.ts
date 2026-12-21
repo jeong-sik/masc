@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<895957b68491fcceafadd051194e0af3>>
+ * @generated SignedSource<<0288c969310aee7791dc19f20cd4370d>>
+ * @relayHash 1193091792952418b3f549eb9f016bd1
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID a04f5277ec7d615767cef7512cecf9ac873bf6767082832f84824a0a9ebd396f
 
 import { ConcreteRequest } from 'relay-runtime';
 export type SetupAccountUnreadCause = "ENVIRONMENT_CREDENTIAL" | "INVALID_EMAIL" | "NOT_REPORTED" | "SOURCE_UNAVAILABLE" | "SOURCE_UNRECOGNIZED" | "%future added value";
@@ -250,12 +253,11 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "1193091792952418b3f549eb9f016bd1",
-    "id": null,
+    "id": "a04f5277ec7d615767cef7512cecf9ac873bf6767082832f84824a0a9ebd396f",
     "metadata": {},
     "name": "SetupInventoryReadQuery",
     "operationKind": "query",
-    "text": "query SetupInventoryReadQuery {\n  setupInventory {\n    defaultRuntimeId\n    integrations {\n      integrationId: id\n      displayName\n      protocol\n      origin\n      setupSupport\n      enabled\n      credentialKind\n      hostLogin\n      configuredRuntimeIds\n      apiKeyWritable\n      httpCatalogModelsAvailable\n    }\n    accountEmails {\n      integrationId\n      account {\n        __typename\n        ... on SetupAccountRead {\n          email\n          plan\n        }\n        ... on SetupAccountNotRead {\n          cause\n        }\n      }\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<887417787979e3b373d9d16ebebdda95>>
+ * @generated SignedSource<<8c9d01ae6d4b5990a4cdb289bd0c15c3>>
+ * @relayHash 56375995d943e42d5729ebabee8968f7
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 448b8f7cc53106534fa474da6bbac9f16dc28c85890de330f95abb92bc09920e
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -354,12 +357,11 @@ return {
     ]
   },
   "params": {
-    "cacheID": "56375995d943e42d5729ebabee8968f7",
-    "id": null,
+    "id": "448b8f7cc53106534fa474da6bbac9f16dc28c85890de330f95abb92bc09920e",
     "metadata": {},
     "name": "PulseGoalsQuery",
     "operationKind": "query",
-    "text": "query PulseGoalsQuery {\n  goals {\n    __typename\n    ... on GoalsSnapshot {\n      pendingApprovalsTotal\n      goals {\n        ...PulseGoalRow_goal\n        id\n      }\n    }\n    ... on ApprovalQueueUnavailable {\n      title\n      operatorDetail\n    }\n    ... on GoalStoreUnavailable {\n      reason\n      field\n      file\n      mirror {\n        status\n        goalCount\n      }\n      resetStep\n    }\n    ... on GoalTaskLinksUnavailable {\n      detail\n    }\n  }\n}\n\nfragment PulseGoalRow_goal on Goal {\n  goalId\n  title\n  phase {\n    kind\n  }\n  updatedAt\n  linkedTaskSummary {\n    total\n    done\n    awaitingVerification\n  }\n  pendingApprovalCount\n  linkedKeeperNames\n}\n"
+    "text": null
   }
 };
 })();

@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<658e82e7842921bbbe98f37a65606f76>>
+ * @generated SignedSource<<fb44c77da2c2c5ac382a3e8a78cf7b12>>
+ * @relayHash 49e3af88b386eb75978dd88d9be9eb3a
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 56dd8d2d254ff6a49dbb7ba0aaf4359d17dd8f399e29381713662dcb6a1451ba
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PatchbayRelayDeleteKeeperGroupMutation$variables = {
@@ -139,12 +142,11 @@ return {
     "selections": (v3/*:: as any*/)
   },
   "params": {
-    "cacheID": "49e3af88b386eb75978dd88d9be9eb3a",
-    "id": null,
+    "id": "56dd8d2d254ff6a49dbb7ba0aaf4359d17dd8f399e29381713662dcb6a1451ba",
     "metadata": {},
     "name": "PatchbayRelayDeleteKeeperGroupMutation",
     "operationKind": "mutation",
-    "text": "mutation PatchbayRelayDeleteKeeperGroupMutation(\n  $id: String!\n) {\n  deleteKeeperGroup(id: $id) {\n    __typename\n    ... on DeleteKeeperGroupSuccess {\n      id\n    }\n    ... on GroupHasMembers {\n      id\n      members\n    }\n    ... on KeeperGroupNotFound {\n      id\n    }\n    ... on KeeperGroupValidationFailure {\n      reason\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

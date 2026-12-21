@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<d1f6985753a4cf36db2085d6062eff1b>>
+ * @generated SignedSource<<52ee26815c0ca01531f2f12eae70a72c>>
+ * @relayHash 3135192b0226ab8afc07c868685a7f6a
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 0a9b7d04460994c9f6acc12352759a3b503c10ac00d3129218ef39d511070c45
 
 import { ConcreteRequest } from 'relay-runtime';
 export type BoardTabHearthsQuery$variables = Record<PropertyKey, never>;
@@ -66,12 +69,11 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "3135192b0226ab8afc07c868685a7f6a",
-    "id": null,
+    "id": "0a9b7d04460994c9f6acc12352759a3b503c10ac00d3129218ef39d511070c45",
     "metadata": {},
     "name": "BoardTabHearthsQuery",
     "operationKind": "query",
-    "text": "query BoardTabHearthsQuery {\n  boardHearths {\n    name\n    count\n  }\n}\n"
+    "text": null
   }
 };
 })();

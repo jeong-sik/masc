@@ -4,8 +4,9 @@ import { remoteMcpPlugin } from './dev/remote-mcp'
 
 export default defineConfig({
   plugins: [dashboardRelayPlugin(), remoteMcpPlugin()],
-  // vite.config.ts defines it from the build's source identity; tests have none.
-  define: { __MASC_SOURCE_IDENTITY__: 'null' },
+  // vite.config.ts defines both from what the build reads; tests have no
+  // source identity and no bundle, so they send document texts.
+  define: { __MASC_SOURCE_IDENTITY__: 'null', __MASC_DASHBOARD_BUNDLE_HASH__: 'null' },
   test: {
     environment: 'happy-dom',
     include: ['src/**/*.test.ts', 'design-system/**/*.test.ts'],

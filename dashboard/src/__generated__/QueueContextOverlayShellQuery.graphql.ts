@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<8deec1c460b806ef5ac41c8603e14b35>>
+ * @generated SignedSource<<205186c44d650d7813bec7b749a46534>>
+ * @relayHash ba3dbcc64db1287dea18e7fc0dd10534
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID f7e27a49400e1d2358a69f761c081bdc59ca01285bef2bc9b6c39c7ef1a78ed5
 
 import { ConcreteRequest } from 'relay-runtime';
 export type QueueContextOverlayShellQuery$variables = Record<PropertyKey, never>;
@@ -87,12 +90,11 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "ba3dbcc64db1287dea18e7fc0dd10534",
-    "id": null,
+    "id": "f7e27a49400e1d2358a69f761c081bdc59ca01285bef2bc9b6c39c7ef1a78ed5",
     "metadata": {},
     "name": "QueueContextOverlayShellQuery",
     "operationKind": "query",
-    "text": "query QueueContextOverlayShellQuery {\n  dashboardShell {\n    counts {\n      keepers\n      tasks\n      agents\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

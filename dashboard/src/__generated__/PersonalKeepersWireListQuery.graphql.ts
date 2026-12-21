@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<5d68333d2b659c5a74033bdc225dcd96>>
+ * @generated SignedSource<<4fde512c8779417fb36ef8b9b1043e79>>
+ * @relayHash 1569a2432454dc4537528d908b6cd435
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 73e3049426825eff236b4af6afe3f73b01b73f7a158e38096bb5edf5e8619cee
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PersonalKeeperReaders = "OWNER_ONLY" | "SHARED_POOL" | "%future added value";
@@ -83,12 +86,11 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "1569a2432454dc4537528d908b6cd435",
-    "id": null,
+    "id": "73e3049426825eff236b4af6afe3f73b01b73f7a158e38096bb5edf5e8619cee",
     "metadata": {},
     "name": "PersonalKeepersWireListQuery",
     "operationKind": "query",
-    "text": "query PersonalKeepersWireListQuery {\n  personalKeepers {\n    keeperId\n    engineName\n    runtimeId\n    readers\n  }\n}\n"
+    "text": null
   }
 };
 })();

@@ -357,57 +357,30 @@ let test_a_fragment_that_spreads_itself_is_refused () =
         true
         (String.starts_with ~prefix:"Cyclic fragment spread" msg)
 
-let generated_dir = "../dashboard/src/__generated__"
+(* Relay writes every query and mutation the Dashboard sends into one file,
+   [{"<SHA-256 of the text>": "<text>", ...}] (persistConfig in
+   dashboard/package.json, RFC the-registry-knows-who-reads-each-field §3.5).
+   Each is named here by its first line, [query Name(] or [mutation Name {]. *)
+let persisted_documents = "../dashboard/src/__generated__/persisted-documents.json"
 
-let contains ~sub s =
-  let n = String.length s and m = String.length sub in
-  let rec at i = i + m <= n && (String.equal (String.sub s i m) sub || at (i + 1)) in
-  at 0
+let first_line text =
+  match String.index_opt text '\n' with
+  | Some i -> String.sub text 0 i
+  | None -> text
 
-(* Relay writes the document of an operation on one line, as a JSON string:
-   [    "text": "query Name {\n  field\n}\n"]. *)
-let text_prefix = "\"text\": "
-
-let operation_text ~name source =
-  let literal =
-    String.split_on_char '\n' source
-    |> List.find_map (fun line ->
-           let line = String.trim line in
-           if String.starts_with ~prefix:text_prefix line then
-             Some
-               (String.sub line (String.length text_prefix)
-                  (String.length line - String.length text_prefix))
-           else None)
-  in
-  match literal with
-  | None -> Alcotest.failf "%s: an operation without a \"text\" line" name
-  | Some literal -> (
-      let literal =
-        if String.ends_with ~suffix:"," literal then
-          String.sub literal 0 (String.length literal - 1)
-        else literal
-      in
-      match Yojson.Safe.from_string literal with
-      | `String text -> text
-      | _ -> Alcotest.failf "%s: \"text\" is not a string" name
-      | exception Yojson.Json_error err ->
-          Alcotest.failf "%s: \"text\" is not JSON: %s" name err)
-
-(* A fragment artifact has no [operationKind]; a query or a mutation always
-   has one, and a missing or unreadable text then fails instead of being
-   skipped. *)
 let dashboard_operations () =
-  Sys.readdir generated_dir |> Array.to_list |> List.sort String.compare
-  |> List.filter (fun name -> Filename.check_suffix name ".graphql.ts")
-  |> List.filter_map (fun name ->
-         let source =
-           In_channel.with_open_bin
-             (Filename.concat generated_dir name)
-             In_channel.input_all
-         in
-         if contains ~sub:"\"operationKind\"" source then
-           Some (name, operation_text ~name source)
-         else None)
+  match Yojson.Safe.from_file persisted_documents with
+  | `Assoc entries ->
+      List.map
+        (fun (hash, text) ->
+          match text with
+          | `String text -> (first_line text, text)
+          | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null ->
+              Alcotest.failf "%s: the text under %s is not a string"
+                persisted_documents hash)
+        entries
+  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
+      Alcotest.failf "%s is not a JSON object" persisted_documents
 
 let test_dashboard_operations_pass_validation () =
   let operations = dashboard_operations () in

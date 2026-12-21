@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<69b2b43ec7850a81ebd790d7263bb88c>>
+ * @generated SignedSource<<bab396fb3f9ede4f260ed9356d9c1e42>>
+ * @relayHash 519094db8ba3d7d78786cbe4cf6d6548
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 82c8a0b393c3305f08057d7985c4c04a05b09173bab1e2728383754a7284972f
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperAttentionState = "BLOCKED" | "CLEAR" | "RETRYING" | "%future added value";
@@ -941,12 +944,11 @@ return {
     "selections": (v15/*:: as any*/)
   },
   "params": {
-    "cacheID": "519094db8ba3d7d78786cbe4cf6d6548",
-    "id": null,
+    "id": "82c8a0b393c3305f08057d7985c4c04a05b09173bab1e2728383754a7284972f",
     "metadata": {},
     "name": "KeepersApiRosterQuery",
     "operationKind": "query",
-    "text": "query KeepersApiRosterQuery(\n  $fresh: Boolean\n  $name: String\n  $offset: Int\n) {\n  keepers(fresh: $fresh, name: $name, offset: $offset) {\n    observerInstanceId\n    total\n    limit\n    truncated\n    offset\n    nextOffset\n    rosterRevision\n    candle {\n      __typename\n      ... on KeeperCandleReady {\n        status\n      }\n      ... on KeeperCandleOff {\n        status\n      }\n      ... on KeeperCandleDisabled {\n        status\n      }\n    }\n    keepers {\n      __typename\n      ... on KeeperRosterReady {\n        name\n        group\n        ownership {\n          kind\n          ownerAccountId\n        }\n        meta {\n          sandboxProfile\n        }\n        status\n        phase\n        health\n        paused\n        keepaliveRunning\n        activationMode\n        runtimeId\n        context {\n          contextRatio\n          contextTokens\n          contextMax\n          provenance\n          estimatedContextRatio\n          metricsUnavailableReason\n        }\n        attention {\n          state\n          summary\n        }\n        runtimeBlockerSummary\n        runtimeBlockerSignature\n        runtimePathRest {\n          status\n          runtimeId\n          releaseAt\n          releaseBasis\n        }\n        operatorDisposition\n        operatorDispositionReason\n        failingSince\n        nextAction\n        runtimeLaneObservationJson\n        lastFailure {\n          cause\n          atUnix\n        }\n        recentTurns {\n          knownSince\n          slots {\n            startsAt\n            ok\n            rested\n            failed\n            scheduled\n            reacted\n            chat\n            own\n            unknown\n          }\n        }\n        portrait {\n          __typename\n          ... on KeeperPortraitReady {\n            equipment {\n              face\n              neck\n              head\n              hand\n              base\n              back\n            }\n          }\n          ... on KeeperPortraitUnavailable {\n            reason\n          }\n        }\n        candleBalanceMilli\n        candleAccountRevision\n      }\n      ... on KeeperRosterDeclared {\n        name\n        group\n        ownership {\n          kind\n          ownerAccountId\n        }\n        status\n        phase\n        keepaliveRunning\n        attention {\n          state\n          summary\n        }\n        preparationRequirements\n        portrait {\n          __typename\n          ... on KeeperPortraitReady {\n            equipment {\n              face\n              neck\n              head\n              hand\n              base\n              back\n            }\n          }\n          ... on KeeperPortraitUnavailable {\n            reason\n          }\n        }\n        candleBalanceMilli\n        candleAccountRevision\n      }\n      ... on KeeperRosterUnreadable {\n        name\n        group\n        ownership {\n          kind\n          ownerAccountId\n        }\n        keepaliveRunning\n        effectiveMetaError {\n          message\n        }\n        persistedMeta {\n          sandboxProfile\n        }\n        persistedActivationMode\n        portrait {\n          __typename\n          ... on KeeperPortraitReady {\n            equipment {\n              face\n              neck\n              head\n              hand\n              base\n              back\n            }\n          }\n          ... on KeeperPortraitUnavailable {\n            reason\n          }\n        }\n        candleBalanceMilli\n        candleAccountRevision\n      }\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

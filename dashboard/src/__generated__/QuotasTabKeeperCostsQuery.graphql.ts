@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<11374dbdbdb8d557fdd734b1c931aa0f>>
+ * @generated SignedSource<<fc4f09a8545677880840858eac150af7>>
+ * @relayHash 21467607d38a72ce15f089b46191e6d5
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID d1e2b8e53bd69c2ce6305a2c210ab72b062c5d6d91c2f67f9b8e3a3bc89d6549
 
 import { ConcreteRequest } from 'relay-runtime';
 export type QuotasTabKeeperCostsQuery$variables = {
@@ -171,12 +174,11 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
-    "cacheID": "21467607d38a72ce15f089b46191e6d5",
-    "id": null,
+    "id": "d1e2b8e53bd69c2ce6305a2c210ab72b062c5d6d91c2f67f9b8e3a3bc89d6549",
     "metadata": {},
     "name": "QuotasTabKeeperCostsQuery",
     "operationKind": "query",
-    "text": "query QuotasTabKeeperCostsQuery(\n  $windowMinutes: Int!\n) {\n  keeperCosts(windowMinutes: $windowMinutes) {\n    windowMinutes\n    generatedAt\n    keepers {\n      keeperName\n      sampleCount\n      totalTokens\n      totalCostUsd\n      tokensSamples {\n        reported\n      }\n      costSamples {\n        reported\n        unreported\n      }\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

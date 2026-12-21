@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<3f548b9aca1db55232255db1c6e837a5>>
+ * @generated SignedSource<<12a6871e76bb095b6165c4dfeb0abd41>>
+ * @relayHash fc3484385fd2e7d3c36db99ddd01006a
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID d3f7b36fe8eab185775f95aa5b09e1ae84f339272d5678988233e81d94fda53a
 
 import { ConcreteRequest } from 'relay-runtime';
 export type dashboardRuntimeDefaultsQuery$variables = Record<PropertyKey, never>;
@@ -188,12 +191,11 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "fc3484385fd2e7d3c36db99ddd01006a",
-    "id": null,
+    "id": "d3f7b36fe8eab185775f95aa5b09e1ae84f339272d5678988233e81d94fda53a",
     "metadata": {},
     "name": "dashboardRuntimeDefaultsQuery",
     "operationKind": "query",
-    "text": "query dashboardRuntimeDefaultsQuery {\n  runtimeDefaults {\n    generatedAt\n    configPath\n    defaultRuntimeId\n    defaultModel\n    defaultMaxContext\n    runtimes {\n      runtimeId\n      provider\n      model\n      maxContext\n      isDefault\n      supportsImageInput\n      supportsImageOutput\n    }\n    media {\n      visionReader\n      imageGenerator\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

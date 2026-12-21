@@ -4,7 +4,8 @@ import gateConnectorNamesArtifact from '../__generated__/GateConnectorNamesReadQ
 import {
   GRAPHQL_GET_URL_LIMIT,
   buildGraphqlGetPath,
-} from '../core/relay-environment'
+} from '../core/graphql-request'
+import { persistedText } from '../test-support/persisted-documents'
 import {
   decodeRelayGateConnectorNamesPage,
   decodeRelayGateConnectors,
@@ -157,8 +158,8 @@ const IMESSAGE_GQL_ROW: GateConnectorsReadQuery$data['gateConnectors'][number] =
 
 describe('api/gate-connectors-read', () => {
   it('selects zero bare id fields and fits well inside the 7,500B GET URL budget', () => {
-    const connectorsText = gateConnectorsArtifact.params.text ?? ''
-    const namesText = gateConnectorNamesArtifact.params.text ?? ''
+    const connectorsText = persistedText(gateConnectorsArtifact)
+    const namesText = persistedText(gateConnectorNamesArtifact)
 
     // Zero bare `id` selections on non-Node types (`targetId: id` and `mappingId: id` only).
     expect(connectorsText).not.toMatch(/^\s*id\s*$/m)
@@ -166,9 +167,13 @@ describe('api/gate-connectors-read', () => {
     expect(connectorsText).toContain('targetId: id')
     expect(namesText).toContain('mappingId: id')
 
-    const connectorsPath = buildGraphqlGetPath(connectorsText, {}, gateConnectorsArtifact.params.name)
+    const connectorsPath = buildGraphqlGetPath(
+      { kind: 'text', text: connectorsText },
+      {},
+      gateConnectorsArtifact.params.name,
+    )
     const namesPath = buildGraphqlGetPath(
-      namesText,
+      { kind: 'text', text: namesText },
       { connector: 'discord', scope: 'CHANNEL', afterId: '100000000000000000', limit: 200 },
       gateConnectorNamesArtifact.params.name,
     )

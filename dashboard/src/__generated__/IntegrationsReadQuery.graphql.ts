@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<0c3acf87de44914284986a21aea74072>>
+ * @generated SignedSource<<64d932e7e351ee008c38ffa9c86a80ad>>
+ * @relayHash e7b2d8ac4e43ee8e73ebd902e1b7cdd9
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID baa9e680f7f1f4002d2853ff71229d2dbd47d7fdf56b61e68cf1a2e1fc23a7c3
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PersonConnectMethod = "KEY" | "LOGIN" | "%future added value";
@@ -141,12 +144,11 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "e7b2d8ac4e43ee8e73ebd902e1b7cdd9",
-    "id": null,
+    "id": "baa9e680f7f1f4002d2853ff71229d2dbd47d7fdf56b61e68cf1a2e1fc23a7c3",
     "metadata": {},
     "name": "IntegrationsReadQuery",
     "operationKind": "query",
-    "text": "query IntegrationsReadQuery {\n  personIntegrations {\n    integrationId\n    displayName\n    connect\n    models\n    calls {\n      __typename\n      ... on PersonIntegrationCallsAllowed {\n        allowed\n      }\n      ... on PersonIntegrationCallsRefused {\n        refusal\n      }\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

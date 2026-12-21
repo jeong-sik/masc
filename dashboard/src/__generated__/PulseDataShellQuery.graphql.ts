@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<002be99e74a49101ac207562aecba311>>
+ * @generated SignedSource<<e2009729d52ac0ca2c6bf1a25394976b>>
+ * @relayHash 38a0a99088aed953b2a3a088664ae50f
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 7a86e19c868aed1e36a5ff3200eb695edefa15f185b287b39ba3a19ff7631ef8
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PulseDataShellQuery$variables = Record<PropertyKey, never>;
@@ -260,12 +263,11 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
-    "cacheID": "38a0a99088aed953b2a3a088664ae50f",
-    "id": null,
+    "id": "7a86e19c868aed1e36a5ff3200eb695edefa15f185b287b39ba3a19ff7631ef8",
     "metadata": {},
     "name": "PulseDataShellQuery",
     "operationKind": "query",
-    "text": "query PulseDataShellQuery {\n  dashboardShell {\n    generatedAt\n    status {\n      project\n      version\n    }\n    counts {\n      agents\n      tasks\n      tasksDone24h\n      keepers\n      configuredKeepers\n      totalRuntimes\n    }\n    scorecard24h {\n      tasksDone24h\n      tasksAwaitingVerification\n      tasksInProgress\n      unansweredRejections\n      oldestUnansweredRejectionAt\n      turns24h\n      verificationsPassed24h\n      verificationsRejected24h\n      goalsCompleted24h\n    }\n    groups {\n      group\n      keeperCount\n      keepers\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

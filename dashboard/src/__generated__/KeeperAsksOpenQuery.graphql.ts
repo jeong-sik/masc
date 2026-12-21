@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<6e10058f2c9ed09146b305baf1732339>>
+ * @generated SignedSource<<2bb6fe6c5f3c04f2157d97bd8120aea2>>
+ * @relayHash 68e5d96377341eb6cf2eb0ca69462b6c
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID fce9b5bc40f1f4727d14e1843eac53f99282d38dd7a0d0199670c00a08d8c994
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperAskMode = "MULTI" | "SINGLE" | "%future added value";
@@ -405,12 +408,11 @@ return {
     ]
   },
   "params": {
-    "cacheID": "68e5d96377341eb6cf2eb0ca69462b6c",
-    "id": null,
+    "id": "fce9b5bc40f1f4727d14e1843eac53f99282d38dd7a0d0199670c00a08d8c994",
     "metadata": {},
     "name": "KeeperAsksOpenQuery",
     "operationKind": "query",
-    "text": "query KeeperAsksOpenQuery {\n  keeperAsks(includeResolved: false) {\n    __typename\n    ... on KeeperAsksList {\n      asks {\n        askId\n        keeper\n        askedAt\n        pushedToOperator\n        context\n        returnsTo\n        questions {\n          questionId\n          header\n          prompt\n          mode\n          freeText {\n            hint\n          }\n          choices {\n            choiceId\n            label\n            description\n          }\n        }\n        resolution {\n          __typename\n          ... on KeeperAskOpen {\n            open\n          }\n          ... on KeeperAskAnswered {\n            answeredAt\n          }\n          ... on KeeperAskWithdrawn {\n            withdrawnAt\n          }\n        }\n        id\n      }\n    }\n    ... on KeeperAsksNotFound {\n      keeperName\n      detail\n    }\n    ... on KeeperAsksUnavailable {\n      detail\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

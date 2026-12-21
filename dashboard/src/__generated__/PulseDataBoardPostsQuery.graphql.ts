@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<bae9e2cfa6f056f7073de6af20f10e23>>
+ * @generated SignedSource<<149f0dfc685c80a9ab9c0ab78d77b626>>
+ * @relayHash fd203dab8b892b074c2fb3d13eab88b1
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID d875008293d8118d87ed099e5c0dc259180e733841110049dda3b2f6dc4deba3
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PulseDataBoardPostsQuery$variables = Record<PropertyKey, never>;
@@ -189,12 +192,11 @@ return {
     ]
   },
   "params": {
-    "cacheID": "fd203dab8b892b074c2fb3d13eab88b1",
-    "id": null,
+    "id": "d875008293d8118d87ed099e5c0dc259180e733841110049dda3b2f6dc4deba3",
     "metadata": {},
     "name": "PulseDataBoardPostsQuery",
     "operationKind": "query",
-    "text": "query PulseDataBoardPostsQuery {\n  boardPosts(sortBy: RECENT, limit: 24, excludeSystem: true) {\n    posts {\n      postId\n      title\n      body\n      author\n      hearth\n      createdAtIso\n      replyCount\n      metaJson\n      id\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<a6d1d26d78e1a8776442845cd94e94c5>>
+ * @generated SignedSource<<050e40681ecae27de0cb2d34e4b71aa0>>
+ * @relayHash 2dd58a9bb7bfb028ccfaa09979e7f996
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID cc63b71b3c6e7933d8522115433f355766cbb5e4f6a3556a391d5b8f4816822b
 
 import { ConcreteRequest } from 'relay-runtime';
 export type DashboardToolBoundary = "INTERNAL_CORE" | "LANE_ADDON_EXPORT" | "PUBLIC_MCP" | "SPAWNED_AGENT_MCP" | "%future added value";
@@ -201,12 +204,11 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "2dd58a9bb7bfb028ccfaa09979e7f996",
-    "id": null,
+    "id": "cc63b71b3c6e7933d8522115433f355766cbb5e4f6a3556a391d5b8f4816822b",
     "metadata": {},
     "name": "ToolsTabDashboardToolsQuery",
     "operationKind": "query",
-    "text": "query ToolsTabDashboardToolsQuery {\n  dashboardTools {\n    __typename\n    ... on DashboardToolsReady {\n      tools {\n        name\n        backendToolName\n        description\n        domain\n        family\n        boundary\n        usage {\n          callCount\n          deferredCount\n          failureCount\n          durationObservedCount\n          p95Ms\n        }\n      }\n    }\n    ... on DashboardToolsWarming {\n      staleReason\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

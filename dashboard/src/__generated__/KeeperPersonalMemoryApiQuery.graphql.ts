@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<93fee87fbe92d67b4bea2be105cd26c4>>
+ * @generated SignedSource<<3b68f2e67aee3998d07f2ce3b10ba862>>
+ * @relayHash b5a7d6d51717ad4ef7c11c7e20db83fb
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID a6a53bc2e772891a08595d32a87582dd1ac488f77ac690a5ec304e4128a5a80a
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperPersonalMemoryApiQuery$variables = {
@@ -288,12 +291,11 @@ return {
     "selections": (v4/*:: as any*/)
   },
   "params": {
-    "cacheID": "b5a7d6d51717ad4ef7c11c7e20db83fb",
-    "id": null,
+    "id": "a6a53bc2e772891a08595d32a87582dd1ac488f77ac690a5ec304e4128a5a80a",
     "metadata": {},
     "name": "KeeperPersonalMemoryApiQuery",
     "operationKind": "query",
-    "text": "query KeeperPersonalMemoryApiQuery(\n  $keeper: String!\n) {\n  keeperPersonalMemory(keeper: $keeper) {\n    __typename\n    ... on KeeperPersonalMemoryAbsent {\n      keeper\n      present\n    }\n    ... on KeeperPersonalMemoryPresent {\n      keeper\n      present\n      revision\n      facts {\n        memoryId\n        account {\n          kind\n          version\n          userId\n        }\n        accountName\n        conversation {\n          kind\n          guildId\n          channelId\n        }\n        serverName\n        channelName\n        claim\n        firstSeen\n        lastSeen\n        evidenceMessageIds\n      }\n    }\n    ... on KeeperPersonalMemoryReadError {\n      keeper\n      readError\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

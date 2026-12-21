@@ -35,15 +35,15 @@ import {
   scheduleForbiddenRoleRecheck,
 } from './auth'
 import { GRAPHQL_CLIENT_HEADERS } from './graphql-client'
+import {
+  buildGraphqlGetPath,
+  documentSource,
+  GRAPHQL_GET_URL_LIMIT,
+  graphqlDocument,
+  graphqlPostBody,
+  type GraphqlDocument,
+} from './graphql-request'
 import { apiGet, apiMutate, type ApiError } from './transport'
-
-/**
- * Maximum encoded GET `/graphql?...` path length before falling back to POST.
- * Over HTTP/1.1 the server reads each request line into `[transport]
- * h1_read_buffer_size` bytes (config/runtime.toml), so this path must fit
- * in it. HTTP/2 does not use that key.
- */
-export const GRAPHQL_GET_URL_LIMIT = 7_500
 
 export class RelayTransportError extends Error {
   readonly apiError: ApiError
@@ -53,96 +53,6 @@ export class RelayTransportError extends Error {
     this.name = 'RelayTransportError'
     this.apiError = apiError
   }
-}
-
-/**
- * Strips `#` line comments and collapses non-semantic whitespace outside both
- * `"..."` quoted strings and `"""..."""` GraphQL block strings so multi-fragment
- * queries stay well within GET URL length limits for weak ETag 304.
- */
-export function compactGraphqlQuery(query: string): string {
-  const out: string[] = []
-  let plain = ''
-  const flushPlain = () => {
-    if (!plain) return
-    out.push(
-      plain
-        .replace(/\s+/g, ' ')
-        .replace(/\s*([{}():,])\s*/g, '$1'),
-    )
-    plain = ''
-  }
-
-  let i = 0
-  const len = query.length
-  while (i < len) {
-    const ch = query[i]
-    // GraphQL line comment (# ... until CR/LF)
-    if (ch === '#') {
-      plain += ' '
-      i += 1
-      while (i < len && query[i] !== '\n' && query[i] !== '\r') i += 1
-      continue
-    }
-    // GraphQL block string literal (""" ... """ with \""" escape)
-    if (ch === '"' && query[i + 1] === '"' && query[i + 2] === '"') {
-      flushPlain()
-      const start = i
-      i += 3
-      while (i < len) {
-        if (query[i] === '\\' && query[i + 1] === '"' && query[i + 2] === '"' && query[i + 3] === '"') {
-          i += 4
-          continue
-        }
-        if (query[i] === '"' && query[i + 1] === '"' && query[i + 2] === '"') {
-          i += 3
-          break
-        }
-        i += 1
-      }
-      out.push(query.slice(start, i))
-      continue
-    }
-    // Single-line string literal ("..." with backslash escapes)
-    if (ch === '"') {
-      flushPlain()
-      const start = i
-      i += 1
-      while (i < len) {
-        if (query[i] === '\\' && i + 1 < len) {
-          i += 2
-          continue
-        }
-        if (query[i] === '"') {
-          i += 1
-          break
-        }
-        i += 1
-      }
-      out.push(query.slice(start, i))
-      continue
-    }
-    plain += ch
-    i += 1
-  }
-  flushPlain()
-  return out.join('').trim()
-}
-
-export function buildGraphqlGetPath(
-  query: string,
-  variables: Variables,
-  operationName?: string | null,
-): string {
-  const params = new URLSearchParams()
-  params.set('query', compactGraphqlQuery(query))
-  if (Object.keys(variables).length > 0) {
-    params.set('variables', JSON.stringify(variables))
-  }
-  if (operationName && operationName.length > 0) {
-    params.set('operationName', operationName)
-  }
-  return `/graphql?${params.toString()}`
 }
 
 function timeoutFromCacheConfig(cacheConfig: CacheConfig): number | undefined {
@@ -265,20 +175,6 @@ function executeGraphqlOperation(
   cacheConfig: CacheConfig,
 ): Observable<GraphQLResponse> {
   return Observable.create((sink) => {
-    const queryText = params.text
-    if (!queryText) {
-      sink.error(
-        new RelayTransportError({
-          kind: 'decode',
-          status: null,
-          code: 'missing_query_text',
-          message: `Relay artifact ${params.name} has no query text.`,
-          retryable: false,
-        }),
-      )
-      return undefined
-    }
-
     // Per-flight AbortController: Relay's fetchQueryDeduped calls this teardown
     // only after every shared subscriber unsubscribes, so one caller aborting
     // never cancels a sibling caller sharing the in-flight request.
@@ -289,30 +185,41 @@ function executeGraphqlOperation(
     const fetchImpl = fetchImplFromCacheConfig(cacheConfig)
     const noStore = noStoreFromCacheConfig(cacheConfig)
     const operationName = params.name || undefined
-
     const isQuery = params.operationKind === 'query'
-    const getPath = isQuery ? buildGraphqlGetPath(queryText, variables, operationName) : null
-    const resolvedGetLength = getPath !== null ? resolveWorkspaceUrl(getPath).length : Number.POSITIVE_INFINITY
-    const useGet = getPath !== null && resolvedGetLength <= GRAPHQL_GET_URL_LIMIT
 
-    const request = useGet
-      ? apiGet<unknown>(getPath, {
-          cache: noStore ? 'no-store' : 'no-cache',
-          headers: GRAPHQL_CLIENT_HEADERS,
-          signal: controller.signal,
-          timeoutMs,
-          fetchImpl,
-        })
-      : apiMutate<unknown>(
-          'POST',
-          '/graphql',
-          {
-            query: queryText,
-            variables,
-            ...(operationName ? { operationName } : {}),
-          },
-          { headers: GRAPHQL_CLIENT_HEADERS, signal: controller.signal, timeoutMs, fetchImpl },
-        )
+    const send = (document: GraphqlDocument) => {
+      const getPath = isQuery ? buildGraphqlGetPath(document, variables, operationName) : null
+      const resolvedGetLength = getPath !== null ? resolveWorkspaceUrl(getPath).length : Number.POSITIVE_INFINITY
+      return getPath !== null && resolvedGetLength <= GRAPHQL_GET_URL_LIMIT
+        ? apiGet<unknown>(getPath, {
+            cache: noStore ? 'no-store' : 'no-cache',
+            headers: GRAPHQL_CLIENT_HEADERS,
+            signal: controller.signal,
+            timeoutMs,
+            fetchImpl,
+          })
+        : apiMutate<unknown>(
+            'POST',
+            '/graphql',
+            graphqlPostBody(document, variables, operationName),
+            { headers: GRAPHQL_CLIENT_HEADERS, signal: controller.signal, timeoutMs, fetchImpl },
+          )
+    }
+
+    // The texts `vite serve` and the tests send load once, so the first
+    // request may be torn down before they arrive: it then sends nothing.
+    const request = documentSource().then((source) => {
+      if (!active) throw controller.signal.reason
+      const document = source.ok ? graphqlDocument(params, source.value) : source
+      if (document.ok) return send(document.value)
+      throw new RelayTransportError({
+        kind: 'decode',
+        status: null,
+        code: 'missing_document',
+        message: document.error,
+        retryable: false,
+      })
+    })
 
     void request.then(
       (result) => {

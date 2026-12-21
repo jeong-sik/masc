@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<674600ec3287f1f81d1a5abb7536198e>>
+ * @generated SignedSource<<b62f988ba53e52bcdd8c5a3382f5fb36>>
+ * @relayHash 3e99cf5014727e8d120cdc6f5ffc9de3
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 80c1c88d585d2c8b4a10e6395000e5d1521c5ad326caeb5085bef7b063a0ac55
 
 import { ConcreteRequest } from 'relay-runtime';
 export type StorageGrantsCandidatesQuery$variables = Record<PropertyKey, never>;
@@ -66,12 +69,11 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "3e99cf5014727e8d120cdc6f5ffc9de3",
-    "id": null,
+    "id": "80c1c88d585d2c8b4a10e6395000e5d1521c5ad326caeb5085bef7b063a0ac55",
     "metadata": {},
     "name": "StorageGrantsCandidatesQuery",
     "operationKind": "query",
-    "text": "query StorageGrantsCandidatesQuery {\n  sharedStorageCandidates {\n    keeperName\n    keeperRevision\n  }\n}\n"
+    "text": null
   }
 };
 })();

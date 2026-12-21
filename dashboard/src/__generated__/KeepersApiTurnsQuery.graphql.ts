@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<bc1a6560e53ec7b95dc39b3952ed41df>>
+ * @generated SignedSource<<7fdeeec0713812389def1ebfbf5a66b5>>
+ * @relayHash 0b3167677433a6c027b80e4f4caf02a9
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 8ad543902fa1e5d7808d8952787634c0762bc6423cb7d09a15f3e57fcfdb3077
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperTurnActivity = "AWAITING_RESPONSE" | "FAILED" | "PREPARING" | "RECEIVING_RESPONSE" | "TOOL_OBSERVED" | "%future added value";
@@ -648,12 +651,11 @@ return {
     "selections": (v10/*:: as any*/)
   },
   "params": {
-    "cacheID": "0b3167677433a6c027b80e4f4caf02a9",
-    "id": null,
+    "id": "8ad543902fa1e5d7808d8952787634c0762bc6423cb7d09a15f3e57fcfdb3077",
     "metadata": {},
     "name": "KeepersApiTurnsQuery",
     "operationKind": "query",
-    "text": "query KeepersApiTurnsQuery {\n  keeperTurns {\n    observerInstanceId\n    waitingErrors {\n      source\n      waitingOn\n      what\n      wakeProducer\n      nextAction\n    }\n    keepers {\n      __typename\n      ... on KeeperTurnReady {\n        keeperName\n        chatControlToken\n        turn {\n          lane\n          turnRef\n          startedAtUnix\n          interruptToken\n          ownerKey\n          previewObservedThrough\n          preview {\n            statusText\n            runtimeId\n            activity\n            openActivities {\n              __typename\n              ... on KeeperTurnOpenResponse {\n                channel\n                prefill {\n                  processedTokens\n                  totalTokens\n                }\n                startedAtUnix\n                sinceUnix\n              }\n              ... on KeeperTurnOpenTool {\n                toolUseId\n                name\n                stage\n                startedAtUnix\n                sinceUnix\n                cohort {\n                  batchIndex\n                  batchSize\n                  concurrent\n                }\n                reach\n              }\n            }\n            textTail\n            lastTool\n            lastFailure\n            updatedAtUnix\n            revision\n            preparation {\n              phase\n              startedAtUnix\n              state\n            }\n            workContext {\n              taskId\n              startReasons\n            }\n          }\n        }\n        waiting {\n          state\n          waitingCount\n          stateHoldingCount\n          sources {\n            source\n            count\n          }\n          dueAt\n          waitingHeads {\n            source\n            what\n            dueAt\n            nextAction\n          }\n        }\n      }\n      ... on KeeperTurnUnavailable {\n        keeperName\n        detail\n        waiting {\n          state\n          waitingCount\n          stateHoldingCount\n          sources {\n            source\n            count\n          }\n          dueAt\n          waitingHeads {\n            source\n            what\n            dueAt\n            nextAction\n          }\n        }\n      }\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

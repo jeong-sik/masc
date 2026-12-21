@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<7c46baee028ac9a2f417007b65af6c12>>
+ * @generated SignedSource<<9ebe1d2bd794fe81f9251b1a5f8c66d8>>
+ * @relayHash 7914cbb97f4004a8af8c946b7c363d0e
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 7c58dcc3583a8680c8a8c32415aa85341de7102373e1f4036673ec101ebe5ea4
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -300,12 +303,11 @@ return {
     ]
   },
   "params": {
-    "cacheID": "7914cbb97f4004a8af8c946b7c363d0e",
-    "id": null,
+    "id": "7c58dcc3583a8680c8a8c32415aa85341de7102373e1f4036673ec101ebe5ea4",
     "metadata": {},
     "name": "TaskHistorySectionNextPageQuery",
     "operationKind": "query",
-    "text": "query TaskHistorySectionNextPageQuery(\n  $id: ID!\n  $count: Int!\n  $cursor: String!\n) {\n  node(id: $id) {\n    __typename\n    ...TaskHistorySectionList_task_1G22uz\n    id\n  }\n}\n\nfragment TaskHistorySectionList_task_1G22uz on Task {\n  id\n  history(first: $count, after: $cursor) {\n    edges {\n      node {\n        source\n        file\n        offset\n        eventJson\n        __typename\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    problem {\n      __typename\n      ... on TaskHistoryInvalidEvent {\n        file\n        offset\n      }\n      ... on TaskHistoryInvalidLayout {\n        entry\n      }\n      ... on TaskHistorySourceChanged {\n        __typename\n      }\n      ... on TaskHistoryUnavailable {\n        __typename\n      }\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

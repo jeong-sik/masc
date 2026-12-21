@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<7b0eb75b1ea42951745ec406130094f8>>
+ * @generated SignedSource<<e89a2f2de34f4b6c5d75fb2325f551b6>>
+ * @relayHash ffddbd838087d416f4f8051ab92143a8
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID a45513492d7e76723671b7f60f9fb853c40b721f2459fa4ff0317e92bfe60fbe
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PromptAuthoringIssueCode = "INVALID_OPERATOR_SURFACE" | "%future added value";
@@ -263,12 +266,11 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
-    "cacheID": "ffddbd838087d416f4f8051ab92143a8",
-    "id": null,
+    "id": "a45513492d7e76723671b7f60f9fb853c40b721f2459fa4ff0317e92bfe60fbe",
     "metadata": {},
     "name": "PromptsTabCatalogQuery",
     "operationKind": "query",
-    "text": "query PromptsTabCatalogQuery {\n  prompts {\n    prompts {\n      key\n      overrideDefaultMoved\n      category\n      operatorSurface\n      authoringIssues {\n        code\n        field\n        value\n        sourceFile\n      }\n      description\n      effective\n      fileValue\n      overrideValue\n      filePath\n      fileExists\n      source\n      hasOverride\n      charCount\n      requiredFile\n      templateVariables\n    }\n    heldBack {\n      key\n      bytes\n      reason\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<f49f49ac71fd54e8b7c6a75712da22d6>>
+ * @generated SignedSource<<273f1b133938c4bcb636d3509bfc6772>>
+ * @relayHash fa759aa35e616e8418b015bf8f78f2a9
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID fd244ac1d9b512963f027b01d154a8d24f5817d52775ba61b778121ff5ac6460
 
 import { ConcreteRequest } from 'relay-runtime';
 export type DashboardGateApprovalQueuePhase = "BLOCKED" | "HUMAN_REQUIRED" | "JUDGING" | "QUEUED" | "%future added value";
@@ -217,12 +220,11 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "fa759aa35e616e8418b015bf8f78f2a9",
-    "id": null,
+    "id": "fd244ac1d9b512963f027b01d154a8d24f5817d52775ba61b778121ff5ac6460",
     "metadata": {},
     "name": "DashboardGateQueueQuery",
     "operationKind": "query",
-    "text": "query DashboardGateQueueQuery {\n  dashboardGate {\n    approvalQueue {\n      __typename\n      ... on DashboardGateApprovalQueueReady {\n        items {\n          approvalId\n          keeperName\n          toolName\n          sequence\n          requestedAt\n          waitingSec\n          phase\n          waitsForPerson\n          pushedToOperator\n        }\n      }\n      ... on DashboardGateApprovalQueueUnavailable {\n        code\n        title\n        operatorDetail\n        severity\n        icon\n      }\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

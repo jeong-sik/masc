@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<9c5c95979872dd4b97c2ee210f103126>>
+ * @generated SignedSource<<69e3506a83748873764e88c6bb3d65f5>>
+ * @relayHash 7d1ef27249d5288465092d1eddc1728b
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID bbcbbf51b1c7cf9db35904c5b2453db07dbddd43b2b88ef9e9ecfb061fdbf65b
 
 import { ConcreteRequest } from 'relay-runtime';
 export type BoardSubBoardAccess = "MEMBERS_ONLY" | "OPEN" | "OWNER_ONLY" | "%future added value";
@@ -200,12 +203,11 @@ return {
     ]
   },
   "params": {
-    "cacheID": "7d1ef27249d5288465092d1eddc1728b",
-    "id": null,
+    "id": "bbcbbf51b1c7cf9db35904c5b2453db07dbddd43b2b88ef9e9ecfb061fdbf65b",
     "metadata": {},
     "name": "BoardTabSubBoardsQuery",
     "operationKind": "query",
-    "text": "query BoardTabSubBoardsQuery {\n  boardSubBoards {\n    __typename\n    ... on BoardSubBoardsReady {\n      subBoards {\n        subBoardId\n        slug\n        name\n        description\n        access\n        postCount\n        id\n      }\n    }\n    ... on BoardSubBoardsUnavailable {\n      detail\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

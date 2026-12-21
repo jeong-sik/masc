@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<c1b16260e3a4e2aece3ad860827879db>>
+ * @generated SignedSource<<d16e74887a3435d5f4668fae8a1c90cc>>
+ * @relayHash 7c7946428b2edd05ae03529d666da91e
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID bae9d399b50b7ea8ad1e610c64cb3658aa954c8014ad7a9320f21a9f0900d241
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperIdentityConnectionState = "OFF" | "ON" | "UNREADABLE" | "%future added value";
@@ -119,12 +122,11 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
-    "cacheID": "7c7946428b2edd05ae03529d666da91e",
-    "id": null,
+    "id": "bae9d399b50b7ea8ad1e610c64cb3658aa954c8014ad7a9320f21a9f0900d241",
     "metadata": {},
     "name": "KeeperIdentityConnectionsQuery",
     "operationKind": "query",
-    "text": "query KeeperIdentityConnectionsQuery(\n  $keepers: [String!]!\n) {\n  keeperIdentityConnections(keepers: $keepers) {\n    keeper\n    connections {\n      providerId\n      providerLabel\n      state\n      detail\n    }\n  }\n}\n"
+    "text": null
   }
 };
 })();

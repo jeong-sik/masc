@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import publishedArtifactDetailArtifact from '../__generated__/PublishedArtifactDetailQuery.graphql'
+import publishedArtifactsListArtifact from '../__generated__/PublishedArtifactsListQuery.graphql'
 import { authSession, registerWorkspaceTargets, resetAuthStateForTests } from '../core/auth'
-import { buildGraphqlGetPath, GRAPHQL_GET_URL_LIMIT, resetRelayEnvironmentForTest } from '../core/relay-environment'
+import { buildGraphqlGetPath, GRAPHQL_GET_URL_LIMIT } from '../core/graphql-request'
+import { resetRelayEnvironmentForTest } from '../core/relay-environment'
 import { Schema } from '../lib/wire-schema'
 import { makeSignedInSession } from '../test-support/auth-session'
+import { persistedText } from '../test-support/persisted-documents'
 import {
   isPublishedArtifactDetailGqlUrl,
   isPublishedArtifactsListGqlUrl,
@@ -22,8 +26,6 @@ import {
   fetchPublishedArtifacts,
   fetchWorkspacePublishedArtifact,
   publishArtifact,
-  publishedArtifactDetailQuery,
-  publishedArtifactsListQuery,
   setPublishedArtifactShared,
 } from './published-artifacts'
 import { fetchArtifactChecks, resolveArtifactCheck, setArtifactCheck } from './published-artifact-checks'
@@ -352,10 +354,11 @@ describe('published artifact native wire contract', () => {
   })
 
   it('keeps Relay GET query URLs well under GRAPHQL_GET_URL_LIMIT', () => {
-    const listText = (publishedArtifactsListQuery as { params: { text: string; name: string } }).params.text
-    const detailText = (publishedArtifactDetailQuery as { params: { text: string; name: string } }).params.text
-    expect(buildGraphqlGetPath(listText, {}, 'PublishedArtifactsListQuery').length).toBeLessThanOrEqual(GRAPHQL_GET_URL_LIMIT)
-    expect(buildGraphqlGetPath(detailText, {
+    const listText = persistedText(publishedArtifactsListArtifact)
+    const detailText = persistedText(publishedArtifactDetailArtifact)
+    expect(buildGraphqlGetPath({ kind: 'text', text: listText }, {}, 'PublishedArtifactsListQuery').length)
+      .toBeLessThanOrEqual(GRAPHQL_GET_URL_LIMIT)
+    expect(buildGraphqlGetPath({ kind: 'text', text: detailText }, {
       artifactId: `artifact-${'a'.repeat(32)}`,
       revision: 1,
       expectedBasePath: '/workspace',

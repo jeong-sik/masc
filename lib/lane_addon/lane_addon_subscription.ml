@@ -123,6 +123,52 @@ let write path bytes =
   Fs_compat.save_file_atomic_strict path bytes
 let key s = Store.digest (Yojson.Safe.to_string (identity_json s))
 let cursor_path config s = Filename.concat (Filename.concat (root config) "subscriptions") (key s ^ ".json")
+let is_cursor_filename name =
+  Filename.check_suffix name ".json"
+  &&
+  let stem = Filename.chop_suffix name ".json" in
+  String.length stem = 64
+  && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) stem
+let prune_unreferenced_cursors config rows =
+  let sub_dir = Filename.concat (root config) "subscriptions" in
+  match Unix.lstat sub_dir with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+  | exception Unix.Unix_error (err, fn, _) ->
+    Log.Misc.warn "Lane subscription cursor GC skipped (%s: %s)" fn (Unix.error_message err)
+  | stat ->
+    (match stat.Unix.st_kind with
+     | Unix.S_DIR ->
+       (match Sys.readdir sub_dir with
+        | exception Sys_error detail ->
+          Log.Misc.warn "Lane subscription cursor GC readdir failed: %s" detail
+        | exception Unix.Unix_error (err, fn, _) ->
+          Log.Misc.warn "Lane subscription cursor GC readdir failed (%s: %s)" fn (Unix.error_message err)
+        | entries ->
+          let active = List.map (fun s -> key s ^ ".json") rows in
+          Array.iter
+            (fun name ->
+               if is_cursor_filename name && not (List.mem name active)
+               then (
+                 let path = Filename.concat sub_dir name in
+                 match Unix.lstat path with
+                 | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+                 | exception Unix.Unix_error (err, fn, _) ->
+                   Log.Misc.warn
+                     "Lane subscription cursor GC lstat failed for %s (%s: %s)"
+                     path fn (Unix.error_message err)
+                 | entry_stat ->
+                   (match entry_stat.Unix.st_kind with
+                    | Unix.S_REG ->
+                      (try Unix.unlink path with
+                       | Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+                       | Unix.Unix_error (err, fn, _) ->
+                         Log.Misc.warn
+                           "Lane subscription cursor GC unlink failed for %s (%s: %s)"
+                           path fn (Unix.error_message err))
+                    | Unix.S_DIR | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
+                      ())))
+            entries)
+     | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> ())
 type cursor_io = {
   replace_cursor_file : string -> string -> (unit, Fs_compat.atomic_replace_failure) result;
   sync_file : Unix.file_descr -> unit;
@@ -614,6 +660,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
           "output_id = " ^ string s.output_id;
           "wake = " ^ (if s.wake then "true" else "false");""]) rows) in
       let* ()=write (config_path config) bytes in
+      prune_unreferenced_cursors config rows;
       Ok (configuration_snapshot ~io ~keeper_caller:effective_caller ~access ~caller config rows (Some (Store.digest bytes)))
   | Read ->
       reader ~scope:Keeper_access_scope.Private_read

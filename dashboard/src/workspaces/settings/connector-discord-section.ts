@@ -35,6 +35,7 @@ import {
 import { formatIsoTime } from '../runtime/types'
 import { ConnectorPolicyEditor } from './connector-policy-editor'
 import { DiscordStancePreview } from './connector-previews'
+import { DiscordModelPractice } from './connector-discord-model-practice'
 import {
   triggerPolicyLabelKo,
   useConnectorAudit,
@@ -1290,6 +1291,10 @@ export function DiscordConnectorSection({
                 `
               })}
             </div>
+          `}
+
+          ${targets.length > 0 && row.bindings?.kind === 'read' && !discordDisabled && html`
+            <${DiscordModelPractice} key=${epoch} botName=${directory?.bot_user_name} />
           `}
 
           ${canAdmin && html`

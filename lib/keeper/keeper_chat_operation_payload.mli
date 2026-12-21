@@ -26,7 +26,7 @@ type slack_file =
   ; name : string option
   ; mimetype : string option
   ; size : int option  (** Bytes. *)
-  ; url : string option  (** [url_private_download], else [url_private]. *)
+  ; url : string option  (** Legacy operation or freshly resolved file. New operations keep only the ID and metadata. *)
   }
 
 type discord_file_scope =

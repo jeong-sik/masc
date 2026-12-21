@@ -56,6 +56,13 @@ export function isUnmodifiedKeyDown(event: KeyEvent): boolean {
     && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
 }
 
+/** True when physical `event.code` matches (e.g. `'KeyJ'`, `'BracketLeft'`)
+ *  on a non-editable target with no modifiers and no active IME composition.
+ *  Allows single-key navigators to work even when macOS Korean 2-beolsik IME is active. */
+export function isNonEditableKeyCode(event: KeyEvent, code: string): boolean {
+  return isUnmodifiedKeyDown(event) && !isEditableTarget(event.target) && event.code === code
+}
+
 type NavigationAxis = 'vertical' | 'horizontal'
 
 export function keyboardNavigationIndex(

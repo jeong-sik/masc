@@ -287,6 +287,8 @@ export const currentShellOverlay = computed<ShellOverlay>(() => {
 })
 export const commandPaletteOpen = signal<boolean>(false)
 export const commandPaletteMounted = signal<boolean>(false)
+export const shortcutHelpOpen = signal<boolean>(false)
+export const shortcutHelpMounted = signal<boolean>(false)
 export const mobileMoreOpen = signal<boolean>(false)
 
 /**
@@ -347,6 +349,7 @@ export function closeActiveOverlay(): void {
 
 export function openCommandPalette(): void {
   batch(() => {
+    shortcutHelpOpen.value = false
     commandPaletteMounted.value = true
     commandPaletteOpen.value = true
   })
@@ -361,6 +364,26 @@ export function toggleCommandPalette(): void {
     closeCommandPalette()
   } else {
     openCommandPalette()
+  }
+}
+
+export function openShortcutHelp(): void {
+  batch(() => {
+    commandPaletteOpen.value = false
+    shortcutHelpMounted.value = true
+    shortcutHelpOpen.value = true
+  })
+}
+
+export function closeShortcutHelp(): void {
+  shortcutHelpOpen.value = false
+}
+
+export function toggleShortcutHelp(): void {
+  if (shortcutHelpOpen.peek()) {
+    closeShortcutHelp()
+  } else {
+    openShortcutHelp()
   }
 }
 
@@ -1926,6 +1949,8 @@ export function resetShellStateForTests(): void {
     activeOverlay.value = null
     commandPaletteOpen.value = false
     commandPaletteMounted.value = false
+    shortcutHelpOpen.value = false
+    shortcutHelpMounted.value = false
     mobileMoreOpen.value = false
     incidentsSignal.value = []
     clearShellNotifications()

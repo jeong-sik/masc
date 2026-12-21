@@ -82,9 +82,11 @@ import {
   openCommandPalette,
   probeBuildConnectionInfo,
   pushShellToast,
+  shortcutHelpOpen,
   toggleIncidentsOverlay,
   toggleNotificationsOverlay,
   toggleQueueContextOverlay,
+  toggleShortcutHelp,
   unreadIncidentCount,
 } from './shell-state'
 import { formatNotificationBadge } from './notifications/model'
@@ -803,6 +805,19 @@ export function TopBar(): ReactElement {
             <${ShellIcon} name="megaphone" size=${13} />
             <span className="ap-top-label">알림</span>
             ${unreadNotif > 0 && html`<span className="ap-top-count tnum" data-testid="notifications-badge">${formatNotificationBadge(unreadNotif)}</span>`}
+          </button>
+
+          <button
+            type="button"
+            className=${`ap-top-btn${shortcutHelpOpen.value ? ' is-active' : ''}`}
+            aria-haspopup="dialog"
+            aria-expanded=${shortcutHelpOpen.value ? 'true' : 'false'}
+            aria-label=${`${resolveCopy(NAV_ACCESS_COPY.shortcutHelp, lang)} (?)`}
+            title=${`${resolveCopy(NAV_ACCESS_COPY.shortcutHelp, lang)} (?)`}
+            data-testid="shortcut-help-trigger"
+            onClick=${toggleShortcutHelp}
+          >
+            <kbd className="ap-kbd">?</kbd>
           </button>
         `}
       </div>

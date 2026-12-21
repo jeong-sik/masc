@@ -604,9 +604,14 @@ let reason_of_exn_for_output = Process_eio_stderr.reason_of_exn_for_output
 
 (* A deadline is reported separately from the streams. Keep the diagnostic
    for a silent run, without replacing any captured bytes. *)
+let timeout_text ~label ~timeout_sec ~partial_stdout =
+  process_error_output ~label ~partial_stdout
+    ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec) ()
+;;
+
 let timeout_stderr ~label ~timeout_sec ~stdout ~stderr =
   if stdout = "" && stderr = "" then
-    process_error_output ~label ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec) ()
+    timeout_text ~label ~timeout_sec ~partial_stdout:""
   else stderr
 ;;
 
@@ -760,11 +765,17 @@ let run_stdout ?timeout_sec ?env ?stdin_content argv =
   with_runtime @@ fun runtime ->
   let budget = start_budget timeout_sec in
   let fallback () =
-    match run_unix_argv ~runtime ~budget ~capture_stderr:false ?env ?stdin_content argv with
-    | Ok (completion, stdout, stderr) ->
+    let result = run_unix_argv ~runtime ~budget ~capture_stderr:false ?env ?stdin_content argv in
+    match result, budget with
+    | Ok (Deadline_expired _, stdout, _), Some { seconds; _ } ->
+      let label = String.concat " " (List.map Filename.quote argv) in
+      timeout_text ~label ~timeout_sec:seconds
+        ~partial_stdout:(stdout_preview stdout)
+    | Ok (((Child_status _ | Runner_failed) as completion), stdout, stderr), _
+    | Ok ((Deadline_expired _ as completion), stdout, stderr), None ->
       output_for_status ~status:(status_of_completion completion)
         ~stdout:(stdout_preview stdout) ~stderr
-    | Error (refusal, exn) ->
+    | Error (refusal, exn), _ ->
       let label = String.concat " " (List.map Filename.quote argv) in
       log_argv_error ~label exn;
       refusal_output ~label (refusal, exn)
@@ -787,8 +798,7 @@ let run_stdout ?timeout_sec ?env ?stdin_content argv =
     with
     | Explicit_process_timeout timeout_sec ->
       note_explicit_timeout argv ~timeout_sec ~origin:!phase_ref ~label;
-      process_error_output ~label ~partial_stdout:(Exec_buffer.render buf)
-        ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec) ()
+      timeout_text ~label ~timeout_sec ~partial_stdout:(Exec_buffer.render buf)
     | Eio.Cancel.Cancelled _ as exn -> raise exn
     | Initial_pipe_unavailable cause ->
       log_pipe_fallback ~label cause;

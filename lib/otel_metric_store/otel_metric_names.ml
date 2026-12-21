@@ -53,7 +53,7 @@ let metric_tool_bind_required_guard =
 let metric_keeper_tool_call_log_queue_dropped =
   Otel_metric_store_core.declare_counter "masc_keeper_tool_call_log_queue_dropped_total"
 
-(* keeper_tool_surface_ops.cached_json_by_key publication conflicts.
+(* keeper_tool_surface_ops.cached_by_key publication conflicts.
    A competing reader's publication reuses the completed result; only an
    explicit invalidation generation forces another computation. This
    counter counts both kinds of conflict, not just recomputations.

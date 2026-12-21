@@ -88,6 +88,9 @@ val failed_in_window : now:float -> pulse -> int
 (** The [failed] turns of the same slots {!turns_in_window} counts: what a
     Pulse fail chip shows for the keeper. *)
 
+val pulse_to_json : pulse -> Yojson.Safe.t
+(** [{known_since, slots}] with one object per slot, newest first. *)
+
 val recent_turns_json : base_path:string -> keeper_name:string -> Yojson.Safe.t
 (** A keeper row's [recent_turns] field: [{known_since, slots}] with one
     object per slot, newest first, or [null] when the keeper has no pulse. The

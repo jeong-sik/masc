@@ -63,7 +63,10 @@ let refused_json (refused : T.refused_patch) =
 ;;
 
 let list ~base_path who =
-  let scan = T.scan_dir ~config_root:(config_root base_path) in
+  let scan =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+        T.scan_dir ~config_root:(config_root base_path))
+  in
   let writer = writer_of who in
   R.json
     R.Ok_200
@@ -75,7 +78,10 @@ let list ~base_path who =
 let save ~base_path who ~patch_id ~toml ~create_only =
   let caller = Patchbay_caller.writer who in
   let config = Workspace.default_config base_path in
-  match Store.save ~config ~caller ~create_only ~id:patch_id ~toml with
+  match
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+        Store.save ~config ~caller ~create_only ~id:patch_id ~toml)
+  with
   | Store.Saved doc ->
     announce_stored ();
     R.json R.Ok_200 [ "patch", patch_json ~writer:(Some caller) doc ]
@@ -96,7 +102,10 @@ let save ~base_path who ~patch_id ~toml ~create_only =
 let delete ~base_path who ~patch_id =
   let caller = Patchbay_caller.writer who in
   let config = Workspace.default_config base_path in
-  match Store.delete ~config ~caller ~id:patch_id with
+  match
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+        Store.delete ~config ~caller ~id:patch_id)
+  with
   | Store.Deleted deleted_id ->
     announce_stored ();
     R.json R.Ok_200 [ "patch_id", `String deleted_id ]

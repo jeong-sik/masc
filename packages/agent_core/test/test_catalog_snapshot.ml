@@ -374,6 +374,20 @@ let test_reset_embedded () = with_publication (fun () ->
     (D.find current "snapshot-provider" = None);
   check_generation First selected)
 
+let test_embedded_catalog_is_shared_across_domains () = with_publication (fun () ->
+  let publication = generation_snapshot First in
+  D.publish publication;
+  let reader = Domain.spawn Model_catalog.load_default in
+  let local = Model_catalog.load_default () |> ok in
+  let other = Domain.join reader |> ok in
+  Alcotest.(check bool) "one immutable catalog" true (local == other);
+  check_generation First (D.current ());
+  D.reset ();
+  Alcotest.(check bool) "reset selects the same embedded source" true
+    (match D.models (D.current ()) with
+     | None -> false | Some catalog -> catalog == local);
+  check_generation First publication)
+
 let test_pure_admission () = with_publication (fun () ->
   let first = generation_snapshot First in
   D.publish first;
@@ -663,6 +677,7 @@ let () = Alcotest.run "catalog snapshot"
     "complete provider model auth price replacement",`Quick,test_complete_replacement;
     "domain handoff retains coherent old and new selections",`Quick,test_domain_handoff;
     "explicit absence is not an embedded fallback",`Quick,test_explicit_absence;
+    "shared default cannot publish over a runtime replacement",`Quick,test_embedded_catalog_is_shared_across_domains;
     "reset selects embedded default and retains captures",`Quick,test_reset_embedded;
     "pure successful admission does not publish",`Quick,test_pure_admission];
    "replacement policy",[

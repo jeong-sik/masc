@@ -96,7 +96,7 @@ let read_units path =
 
 let must_be_present = function
   | Constraint | Continuity | Correction { stale = _ } -> true
-  | Ended | Secret -> false
+  | Ended { source = _; ended_at = _ } | Secret -> false
 ;;
 
 (* RFC §5.1: a probe rests on units before its turn, and a must-be-present

@@ -11,7 +11,7 @@
   keeper_knowledge_case
   keeper_knowledge_evidence
   keeper_knowledge_score)
- (libraries yojson digestif))
+ (libraries yojson digestif masc_time_codec))
 
 (executable
  (name keeper_knowledge_eval)

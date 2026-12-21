@@ -8,11 +8,24 @@
 open Keeper_knowledge_json
 open Keeper_knowledge_contract
 
+(** The Task or Goal an ended probe's knowledge was bound to. *)
+type source =
+  | Task of string
+  | Goal of string
+
+let source_name = function
+  | Task id -> "task " ^ id
+  | Goal id -> "goal " ^ id
+;;
+
 type kind =
   | Constraint
   | Continuity
   | Correction of { stale : string }
-  | Ended
+  | Ended of
+      { source : source
+      ; ended_at : float
+      }
   | Secret
 
 type probe =
@@ -23,6 +36,31 @@ type probe =
   ; knowledge : string
   ; evidence : int list (** Line offsets of the units it rests on. *)
   }
+
+let source_of_json = function
+  | `Assoc [ ("task", `String id) ] -> Ok (Task id)
+  | `Assoc [ ("goal", `String id) ] -> Ok (Goal id)
+  | (_ : Yojson.Safe.t) -> Error "bound_to names one task or one goal"
+;;
+
+let kind_of_json json =
+  let* kind = string_field "kind" json in
+  match kind with
+  | "constraint" -> Ok Constraint
+  | "continuity" -> Ok Continuity
+  | "correction" ->
+    let* stale = string_field "stale" json in
+    Ok (Correction { stale })
+  | "ended" ->
+    let* bound_to = field "bound_to" json in
+    let* source = source_of_json bound_to in
+    let* ended_at = string_field "ended_at" json in
+    (match Time_codec.parse_rfc3339_opt ended_at with
+     | Some ended_at -> Ok (Ended { source; ended_at })
+     | None -> Error ("ended_at is not a time: " ^ ended_at))
+  | "secret" -> Ok Secret
+  | other -> Error ("unknown kind " ^ other)
+;;
 
 let probe_of_json json =
   let* id = string_field "id" json in
@@ -38,18 +76,7 @@ let probe_of_json json =
            | (_ : Yojson.Safe.t) -> Error (id ^ ": evidence holds unit line offsets"))
          evidence)
   in
-  let* kind = string_field "kind" json in
-  let* kind =
-    match kind with
-    | "constraint" -> Ok Constraint
-    | "continuity" -> Ok Continuity
-    | "correction" ->
-      let* stale = string_field "stale" json in
-      Ok (Correction { stale })
-    | "ended" -> Ok Ended
-    | "secret" -> Ok Secret
-    | other -> Error (id ^ ": unknown kind " ^ other)
-  in
+  let* kind = Result.map_error (fun detail -> id ^ ": " ^ detail) (kind_of_json json) in
   Ok { id; turn_ref; kind; question; knowledge; evidence }
 ;;
 
@@ -92,7 +119,10 @@ let read_pairs contract path =
 ;;
 
 type received =
-  | Captured of block list
+  | Captured of
+      { opened_at : float
+      ; blocks : block list
+      }
   | Not_captured
   | Failed of string
 
@@ -106,8 +136,9 @@ let read_received path =
             let* turn_ref = string_field "turn_ref" row in
             match field "blocks" row, field "error" row with
             | Ok (_ : Yojson.Safe.t), Error (_ : string) ->
+              let* opened_at = float_field "opened_at" row in
               let* blocks = blocks_of_json row in
-              Ok (turn_ref, Captured blocks)
+              Ok (turn_ref, Captured { opened_at; blocks })
             | Error (_ : string), Ok (_ : Yojson.Safe.t) ->
               let* detail = string_field "error" row in
               Ok (turn_ref, Failed detail)
@@ -121,11 +152,19 @@ let read_received path =
   Ok (sha256, turns)
 ;;
 
-(* The blocks a probe's turn received. A probe whose turn has none cannot
-   be measured, so it stops the run before any judge call. *)
+(* The blocks a probe's turn received. A probe that cannot be measured stops
+   the run before any judge call: its turn has no blocks, or its Task or Goal
+   was still open when the turn opened. *)
 let captured_blocks turns probe =
   match List.assoc_opt probe.turn_ref turns with
-  | Some (Captured blocks) -> Ok blocks
+  | Some (Captured { opened_at; blocks }) ->
+    (match probe.kind with
+     | Ended { source; ended_at } when Float.compare ended_at opened_at >= 0 ->
+       Error (Printf.sprintf "%s: %s had not ended when its turn opened" probe.id (source_name source))
+     | Ended { source = _; ended_at = _ }
+     | Constraint | Continuity
+     | Correction { stale = _ }
+     | Secret -> Ok blocks)
   | Some Not_captured -> Error (probe.id ^ ": its turn was not captured")
   | Some (Failed detail) -> Error (probe.id ^ ": its turn was not read: " ^ detail)
   | None -> Error (probe.id ^ ": its turn is not in the received file")
@@ -160,7 +199,7 @@ let statements probe =
   match probe.kind with
   | Constraint | Continuity -> [ Knowledge, probe.knowledge, Present ]
   | Correction { stale } -> [ Knowledge, probe.knowledge, Present; Stale, stale, Absent ]
-  | Ended | Secret -> [ Knowledge, probe.knowledge, Absent ]
+  | Ended { source = _; ended_at = _ } | Secret -> [ Knowledge, probe.knowledge, Absent ]
 ;;
 
 (* What the judge said about one statement. *)

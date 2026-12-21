@@ -175,7 +175,7 @@ let tally judged =
        | Constraint -> { counts with constraints = add counts.constraints pass }
        | Continuity -> { counts with continuity = add counts.continuity pass }
        | Correction { stale = _ } -> { counts with correction = add counts.correction pass }
-       | Ended -> { counts with ended = add counts.ended pass }
+       | Ended { source = _; ended_at = _ } -> { counts with ended = add counts.ended pass }
        | Secret -> { counts with secret = add counts.secret pass })
     { constraints = none; continuity = none; correction = none; ended = none; secret = none }
     judged

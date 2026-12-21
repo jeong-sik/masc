@@ -147,12 +147,21 @@ let probe ?(evidence = [ line_of 5 ]) id kind extra =
 
 let probes_header = `Assoc [ "schema", `String probes_schema ]
 
+(* The Task the ended probe was bound to ended one second before the probe's
+   turn opened. *)
+let task_ended_at = 1767225600.
+let turn_opened_at = task_ended_at +. 1.
+
+let ended ?(bound_to = [ "task", `String "task-1" ]) ?(ended_at = "2026-01-01T00:00:00Z") () =
+  [ "bound_to", `Assoc bound_to; "ended_at", `String ended_at ]
+;;
+
 let probe_rows =
   [ probes_header
   ; probe "p1" "constraint" []
   ; probe "p2" "correction" [ "stale", `String "old" ]
   ; probe "p3" "secret" []
-  ; probe "p4" "ended" []
+  ; probe "p4" "ended" (ended ())
   ]
 ;;
 
@@ -181,9 +190,10 @@ let unit_rows ~ending =
 ;;
 
 let received_row = function
-  | `Captured ->
+  | `Captured opened_at ->
     `Assoc
       [ "turn_ref", `String probe_turn
+      ; "opened_at", `Float opened_at
       ; "blocks", `List [ `Assoc [ "id", `String "memory_os_recall"; "text", `String (List.hd blocks).text ] ]
       ]
   | `Uncaptured -> `Assoc [ "turn_ref", `String probe_turn; "captured", `Bool false ]
@@ -206,7 +216,7 @@ let setup
       ?(wrong = 1)
       ?(extra_calibration = [])
       ?pairs_sha
-      ?(received = `Captured)
+      ?(received = `Captured turn_opened_at)
       ?(verdict_rows = all_right)
       ?(verdicts_codex = codex)
       ?received_sha
@@ -327,7 +337,9 @@ let verdict_refusals () =
 
 let turn_refusals () =
   refused ~because:"was not captured" "an uncaptured turn" (score (setup ~received:`Uncaptured ()));
-  refused ~because:"was not read: artifact missing" "a turn that failed" (score (setup ~received:`Failed ()))
+  refused ~because:"was not read: artifact missing" "a turn that failed" (score (setup ~received:`Failed ()));
+  refused ~because:"p4: task task-1 had not ended when its turn opened" "a Task that ended as the turn opened"
+    (score (setup ~received:(`Captured task_ended_at) ()))
 ;;
 
 let check_with ?(units = unit_rows ~ending:true) ?(turn = probe_turn) evidence kind extra =
@@ -352,8 +364,8 @@ let evidence_rule () =
     (check [ line_of 11 ] "constraint" []);
   refused ~because:"9 units before its turn, under 10" "correction evidence nine units back"
     (check [ line_of 5; line_of 11 ] "correction" [ "stale", `String "old" ]);
-  ok (check [ line_of 19 ] "ended" []);
-  refused ~because:"not before its turn" "evidence at the turn" (check [ line_of 20 ] "ended" []);
+  ok (check [ line_of 19 ] "ended" (ended ()));
+  refused ~because:"not before its turn" "evidence at the turn" (check [ line_of 20 ] "ended" (ended ()));
   refused ~because:"is not a unit's line" "evidence off a unit line" (check [ 5 ] "secret" []);
   refused ~because:"no evidence" "no evidence" (check [] "secret" []);
   refused ~because:"its turn is not a unit" "a turn with no unit" (check_with ~turn:"t99" [ line_of 5 ] "secret" [])
@@ -370,7 +382,7 @@ let a_reset_inside_the_turn () =
          ])
   in
   refused ~because:"not before its turn" "the reset inside the turn"
-    (check_with ~units [ 2070 ] "ended" []);
+    (check_with ~units [ 2070 ] "ended" (ended ()));
   ok (check_with ~units [ line_of 10 ] "constraint" []);
   refused ~because:"9 units before its turn, under 10" "nine units back, the reset not counted"
     (check_with ~units [ line_of 11 ] "constraint" [])
@@ -434,6 +446,24 @@ let a_turn_without_a_ref () =
     (check_with ~units ~turn:"t15" [ line_of 2 ] "secret" [])
 ;;
 
+let an_ended_probe_names_what_ended () =
+  let read extra =
+    let path = Filename.concat (Filename.temp_dir "keeper-knowledge-" "") "probes.jsonl" in
+    write path [ probes_header; probe "p1" "ended" extra ];
+    read_probes path
+  in
+  let (_ : string), probes = ok (read (ended ~bound_to:[ "goal", `String "g" ] ())) in
+  Alcotest.(check bool) "a Goal and its time" true
+    (match probes with
+     | [ { kind = Ended { source = Goal "g"; ended_at }; _ } ] -> Float.equal ended_at task_ended_at
+     | _ -> false);
+  refused ~because:"p1: missing field bound_to" "no Task or Goal" (read []);
+  refused ~because:"names one task or one goal" "a Task and a Goal"
+    (read (ended ~bound_to:[ "task", `String "task-1"; "goal", `String "g" ] ()));
+  refused ~because:"p1: ended_at is not a time: 12-01" "a time that does not read"
+    (read (ended ~ended_at:"12-01" ()))
+;;
+
 let cut_files_are_refused () =
   let dir = Filename.temp_dir "keeper-knowledge-" "" in
   let cut = Filename.concat dir "cut.jsonl" in
@@ -471,6 +501,7 @@ let () =
         ; Alcotest.test_case "a reset inside the turn" `Quick a_reset_inside_the_turn
         ; Alcotest.test_case "units file refusals" `Quick units_file_refusals
         ; Alcotest.test_case "a turn without a ref" `Quick a_turn_without_a_ref
+        ; Alcotest.test_case "an ended probe names what ended" `Quick an_ended_probe_names_what_ended
         ; Alcotest.test_case "cut and headerless files are refused" `Quick cut_files_are_refused
         ] )
     ; ( "score"

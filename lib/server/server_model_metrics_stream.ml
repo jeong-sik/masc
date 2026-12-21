@@ -153,14 +153,14 @@ let aggregate_of_reading ~base_path ~(request : request) ~now ~kept reading =
   match kept_answer () with
   | Some answer -> answer
   | None ->
-    (match reading.decision_read, reading.cost_read with
-     | Error _, (Ok _ | Error _) ->
+    (match reading.decision_read with
+     | Error _ ->
        (* The answer is the read error: there is nothing to aggregate. *)
        compute ()
-     | Ok (), Error _ ->
-       (* Not cached, so waiting for another caller's answer finds none. *)
-       on_a_worker ()
-     | Ok (), Ok _ ->
+     | Ok () ->
+       (* An answer whose cost read failed is not kept, so every caller
+          computes its own, still one at a time: a stream per open dashboard
+          would otherwise fill the shared pool at once. *)
        one_aggregation_at_a_time (fun () ->
          match kept_answer () with
          | Some answer -> answer

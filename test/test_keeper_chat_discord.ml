@@ -1048,7 +1048,8 @@ let test_table_upload_is_part_of_answer () =
     match !receipts with
     | [ (has_answer, outcome) ] ->
       check bool "only the full answer names the turn" expected_answer has_answer;
-      check bool "the visible receipt follows the table upload" true (outcome = upload)
+      check bool "the visible receipt follows the table upload" true
+        (outcome = Result.map_error (fun _ -> Connector_laws.Possibly_visible) upload)
     | _ -> fail "expected one visible reply receipt"
   in
   let lost = Error (Rest.Network "private upload detail") in
@@ -1387,6 +1388,102 @@ let tool_ended scope name =
     { occurrence = tool_occurrence scope; tool_call_id = Some (name ^ "-call") }
 
 let run_finished = Masc.Keeper_chat_events.Run_finished { run_id = "run-answer" }
+
+let refused_write =
+  Error (Discord_rest_client.Http_status { request_id = "refused"; code = 403; body_bytes = 0 })
+
+let check_receipt ~expected ~answer ?(post = fun ~nonce:_ ~content:_ -> fail "unexpected preview")
+    ?(patch = fun ~message_id:_ ~content:_ -> fail "unexpected edit")
+    ?(delete = fun ~message_id:_ -> fail "unexpected delete")
+    ?(send = fun ~content:_ -> fail "unexpected message")
+    ?(embed = fun ~reply_to_message_id:_ _ -> fail "unexpected embed") events =
+  let receipts = ref [] in
+  let results =
+    run_adapter ~post_message:post ~edit_message:patch ~delete_message:delete
+      ~send_message:send ~send_embed:embed
+      ~on_visible_reply:(fun ~answer result ->
+        receipts := (Option.is_some answer, result) :: !receipts)
+      (reply_started :: events @ [ reply_finished ])
+  in
+  check bool "the operator sees a delivery problem" true
+    (match results with [Error _] -> true | _ -> false);
+  check bool "visible receipt and answer reference match" true
+    (!receipts = List.map (fun outcome -> answer, outcome) expected)
+
+let test_receipt_distinguishes_refusal_from_lost_confirmations () =
+  let open Connector_laws in
+  let only ~expected result =
+    check_receipt ~answer:false ~expected:[Error expected]
+      ~send:(fun ~content:_ -> result) [reply_details "Ready."]
+  in
+  only ~expected:Nothing_visible refused_write;
+  only ~expected:Nothing_visible
+    (Error (Discord_rest_client.Rate_limited { request_id = "wait"; retry_after_sec = 1. }));
+  only ~expected:Possibly_visible lost_post;
+  only ~expected:Possibly_visible
+    (Error (Discord_rest_client.Http_status { request_id = "timeout"; code = 408; body_bytes = 0 }));
+  let parts = ref 0 in
+  check_receipt ~answer:false ~expected:[Error Possibly_visible]
+    ~send:(fun ~content:_ ->
+      incr parts;
+      if !parts = 1 then Ok () else refused_write)
+    [reply_details (String.make (Discord_rest_client.message_content_limit + 1) 'x')];
+  check int "exactly the two required parts" 2 !parts
+
+let test_receipt_preserves_nonce_and_draft_evidence () =
+  let open Connector_laws in
+  let post ~nonce:_ ~content:_ = Ok "draft" in
+  let patch ~message_id:_ ~content:_ = refused_write in
+  check_receipt ~answer:false ~expected:[Error Possibly_visible] ~post ~patch
+    [reply_text "same "];
+  check_receipt ~answer:false ~expected:[Error Nothing_visible] ~post ~patch
+    [reply_text "earlier "; reply_details "Final."];
+  check_receipt ~answer:false ~expected:[Error Nothing_visible] ~post ~patch
+    [reply_text "earlier "; Masc.Keeper_chat_events.event_error "stopped"];
+  let attempts = ref 0 in
+  check_receipt ~answer:false ~expected:[Error Possibly_visible] ~patch
+    ~post:(fun ~nonce:_ ~content:_ -> incr attempts; if !attempts = 1 then lost_post else Ok "draft")
+    [reply_text "preview "; reply_details "Done."];
+  check int "one nonce recovery" 2 !attempts;
+  let again = ref false in
+  check_receipt ~answer:false ~expected:[Error Possibly_visible]
+    ~post:(fun ~nonce:_ ~content:_ ->
+      if !again then refused_write else (again := true; lost_post))
+    [reply_text "same "]
+
+let test_media_only_and_cleanup_receipts () =
+  let open Connector_laws in
+  let empty = reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply "" in
+  let photo path = Masc.Keeper_chat_events.Image_block
+    { url = "https://example.com/" ^ path ^ ".png"; caption = None } in
+  let post ~nonce:_ ~content:_ = Ok "draft" in
+  let delete ~message_id:_ = refused_write in
+  check_receipt ~answer:false ~expected:[] ~post ~delete
+    [reply_text "earlier "; empty];
+  check_receipt ~answer:false ~expected:[Ok ()] ~post ~delete
+    ~embed:(fun ~reply_to_message_id:_ _ -> Ok ())
+    [reply_text "earlier "; photo "new"; empty];
+  check_receipt ~answer:false ~expected:[Error Nothing_visible]
+    ~embed:(fun ~reply_to_message_id:_ _ -> refused_write)
+    [photo "new"; empty];
+  let writes = ref 0 in
+  check_receipt ~answer:false ~expected:[Error Possibly_visible]
+    ~embed:(fun ~reply_to_message_id:_ _ ->
+      incr writes;
+      if !writes = 1 then refused_write else Ok ())
+    [photo "a"; photo "b"; empty];
+  let audio = Masc.Keeper_chat_events.Audio_block
+    { token = Voice_bridge_core.fresh_audio_token (); mime = "audio/mpeg"
+    ; message_text = "absent"; duration_sec = None } in
+  check_receipt ~answer:false ~expected:[Error Nothing_visible] [audio; empty]
+
+let test_trail_failure_keeps_complete_receipt () =
+  let writes = ref 0 in
+  check_receipt ~answer:true ~expected:[Ok ()]
+    ~send:(fun ~content:_ -> incr writes; if !writes = 1 then Ok () else refused_write)
+    [tool_started 0 "Read"; tool_ended 0 "Read";
+     reply_details (String.make Discord_rest_client.message_content_limit 'x')];
+  check int "the trail is a separate message" 2 !writes
 
 type discord_call =
   | Posted of string
@@ -2139,7 +2236,11 @@ let () =
             test_streaming_single_word_waits_for_final_send
         ] )
     ; ( "final-delivery"
-      , [ test_case "preserves overflow" `Quick
+      , [ test_case "typed multipart receipts" `Quick test_receipt_distinguishes_refusal_from_lost_confirmations
+        ; test_case "draft and nonce evidence" `Quick test_receipt_preserves_nonce_and_draft_evidence
+        ; test_case "media receipts do not depend on cleanup" `Quick test_media_only_and_cleanup_receipts
+        ; test_case "separate trail failure leaves the answer complete" `Quick test_trail_failure_keeps_complete_receipt
+        ; test_case "preserves overflow" `Quick
             test_final_split_preserves_overflow
         ; test_case "redacts before chunking" `Quick
             test_final_split_redacts_before_chunking

@@ -159,3 +159,10 @@ type failed_reply =
 | Possibly_visible
 
 val failure_after : effect_evidence -> failed_reply
+
+type reply_receipt =
+| No_receipt
+| Reply_complete
+| Reply_failed of failed_reply
+
+val record_part : reply_receipt -> effect_evidence -> reply_receipt

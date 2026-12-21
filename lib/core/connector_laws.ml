@@ -324,3 +324,31 @@ let failure_after = function
 | No_evidence -> Nothing_visible
 | Uncertain -> Possibly_visible
 | Committed -> Possibly_visible
+
+type reply_receipt =
+| No_receipt
+| Reply_complete
+| Reply_failed of failed_reply
+
+(** val record_part : reply_receipt -> effect_evidence -> reply_receipt **)
+
+let record_part prior part =
+  match prior with
+  | No_receipt ->
+    (match part with
+     | No_evidence -> Reply_failed Nothing_visible
+     | Uncertain -> Reply_failed Possibly_visible
+     | Committed -> Reply_complete)
+  | Reply_complete ->
+    (match part with
+     | No_evidence -> Reply_failed Possibly_visible
+     | Uncertain -> Reply_failed Possibly_visible
+     | Committed -> Reply_complete)
+  | Reply_failed failure ->
+    (match failure with
+     | Nothing_visible ->
+       (match part with
+        | No_evidence -> Reply_failed Nothing_visible
+        | Uncertain -> Reply_failed Possibly_visible
+        | Committed -> Reply_failed Possibly_visible)
+     | Possibly_visible -> Reply_failed Possibly_visible)

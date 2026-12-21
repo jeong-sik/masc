@@ -92,6 +92,68 @@ let test_identity_and_walk () =
     (Runtime_lane.ordered_candidates_for ~keeper_name (require (apply rotated)))
 ;;
 
+let test_materialized_candidates () =
+  let config assignment = Printf.sprintf {|
+[runtime]
+default = "host.red"
+spare = "reserve"
+[runtime.assignments]
+luna = "%s"
+[runtime.lanes.writing]
+candidates = [ "host.red", "host.blue" ]
+[runtime.lanes.reserve]
+candidates = [ "host.green" ]
+[providers.host]
+display-name = "A private provider"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+[models.red]
+api-name = "red"
+max-context = 200000
+tools-support = true
+streaming = true
+[models.blue]
+api-name = "blue:31b"
+max-context = 200000
+tools-support = true
+streaming = true
+[models.green]
+api-name = "green"
+max-context = 200000
+tools-support = true
+streaming = true
+[host.red]
+is-default = true
+[host.blue]
+[host.green]
+|} assignment in
+  let saved = Runtime.For_testing.snapshot () in
+  let path = Filename.temp_file "model-choice" ".toml" in
+  let load text =
+    Out_channel.with_open_bin path (fun file -> output_string file text);
+    Runtime.init_default ~config_path:path |> require
+  in
+  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved; Sys.remove path) @@ fun () ->
+  load (config "writing");
+  let before = Runtime.keeper_dispatch_snapshot ~keeper_name in
+  let roster = Choice.available ~keeper_name in
+  check (list string) "only assigned models, no spare" ["red"; "blue:31b"] (List.map Choice.label roster);
+  let preferred = List.nth roster 1 in
+  let assigned = match Runtime.resolve_assignment_for_keeper ~keeper_name "writing" with
+    | `Lane lane -> lane
+    | `Missing | `Unavailable _ -> fail "missing test lane"
+  in
+  let changed = Choice.apply ~keeper_name preferred assigned |> require in
+  let walk = Runtime.lane_walk ~keeper_name ~spill:Operator_keeper_spill changed in
+  check (list string) "same fallback set with the preferred head"
+    ["host.blue"; "host.red"; "host.green"] (Runtime_lane.walk_ids walk);
+  check bool "no persistent edit" true
+    (Runtime.same_keeper_dispatch before (Runtime.keeper_dispatch_snapshot ~keeper_name));
+  load (config "host.red");
+  check bool "a queued preference cannot outlive reassignment" true
+    (Result.is_error (Choice.apply ~keeper_name preferred assigned))
+;;
+
 let test_text_and_receipt () =
   let menu, _, _, _ = fixture () in
   let posted, content = ask menu ~render:(fun text -> text ^ "!") in
@@ -249,7 +311,9 @@ let test_durable_message () =
 
 let () =
   run "Discord request model"
-    [ "route", [test_case "move one visit on the assigned lane" `Quick test_identity_and_walk]
+    [ "route",
+      [ test_case "move one visit on the assigned lane" `Quick test_identity_and_walk
+      ; test_case "resolve an operator lane without editing it" `Quick test_materialized_candidates ]
     ; "dialogue",
       [ test_case "a posted menu confirms once" `Quick test_text_and_receipt
       ; test_case "ordinary and malformed messages" `Quick test_ordinary_and_invalid

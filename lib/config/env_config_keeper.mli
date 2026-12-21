@@ -311,41 +311,6 @@ module KeeperAdmissionBounds : sig
   val max_events : unit -> int
 end
 
-(** {1 Slack guest walks} *)
-
-(** What a guest walk carries and how many run at once (RFC
-    a-keeper-answers-its-slack-guests §3.5, §3.6). Each value comes from the
-    runtime file alone: the [*_env_key] names are the keys the boot store
-    keeps the file's values under. *)
-module KeeperSlackGuests : sig
-  val history_exchanges_env_key : string
-  val history_exchanges_toml_key : string
-  val history_bytes_env_key : string
-  val history_bytes_toml_key : string
-  val max_concurrent_walks_env_key : string
-  val max_concurrent_walks_toml_key : string
-
-  (** The smallest value each of the three takes. The registry rows read it,
-      so the loader and the readers cannot disagree on the range. *)
-  val value_floor : int
-
-  (** How many of a guest conversation's newest exchanges one guest walk
-      receives, at least {!value_floor}. An exchange is a guest's message
-      with the Keeper's answer, so the walk receives up to twice as many
-      messages. *)
-  val history_exchanges : unit -> int
-
-  (** How many bytes of a guest conversation's newest exchanges one guest
-      walk receives, counted as the rows on disk, at least {!value_floor}. A
-      guest walk keeps no session, so an input over the provider's limit is
-      refused instead of compacted. *)
-  val history_bytes : unit -> int
-
-  (** How many guest walks run at once in this server, at least
-      {!value_floor}. *)
-  val max_concurrent_walks : unit -> int
-end
-
 (** {1 Patch walks} *)
 
 (** How many patch walks run at once and how long their answers stay (RFC

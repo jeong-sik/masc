@@ -220,25 +220,6 @@ max_bytes = 20971520
 # Maximum video attachment payload size in bytes, at least 1 (50 MiB).
 max_video_bytes = 52428800
 
-[slack_guests]
-# A Keeper answers a Slack guest in a guest walk that keeps no session. masc
-# keeps each Slack thread's conversation and hands the newest of it to the
-# next walk. A row of the conversation is one exchange: a guest's message with
-# the Keeper's answer. history_exchanges is how many of the newest exchanges,
-# at least 1: up to twice as many messages. history_bytes is how many bytes of
-# them, at least 1, counted as the rows of the conversation file.
-# Exchanges leave from the oldest side and an exchange is never cut. A
-# sessionless input over the provider's limit is refused, not compacted, so the
-# byte bound keeps a few long exchanges from failing every later message of
-# the thread.
-history_exchanges = 10
-history_bytes = 32768
-# Guest walks that run at once in this server, at least 1. A guest walk waits
-# for the same account slot as its Keeper's own turns. Where a patch answers the
-# guests, its walk holds the slot here through its review, and waits for a
-# [patch_walks] slot while holding it.
-max_concurrent_walks = 2
-
 [patch_walks]
 # A patch cable runs a walk its patch names: a sessionless model request on the
 # walk's host Keeper's runtime, with the walk's instructions and lookup tools.

@@ -615,56 +615,6 @@ module KeeperAdmissionBounds = struct
   ;;
 end
 
-(** {1 Slack Guest Walks} *)
-
-module KeeperSlackGuests = struct
-  let history_exchanges_env_key = "MASC_SLACK_GUESTS_HISTORY_EXCHANGES"
-  let history_exchanges_toml_key = "slack_guests.history_exchanges"
-  let history_bytes_env_key = "MASC_SLACK_GUESTS_HISTORY_BYTES"
-  let history_bytes_toml_key = "slack_guests.history_bytes"
-  let max_concurrent_walks_env_key = "MASC_SLACK_GUESTS_MAX_CONCURRENT_WALKS"
-  let max_concurrent_walks_toml_key = "slack_guests.max_concurrent_walks"
-  let value_floor = 1
-
-  let at_least_floor ~toml_key env_key =
-    get_int_nonneg ~default:(Shipped_runtime_toml.int toml_key) env_key |> max value_floor
-  ;;
-
-  (** How many of a guest conversation's newest exchanges one guest walk
-      receives as its opening messages (RFC a-keeper-answers-its-slack-guests
-      §3.5). An exchange is a guest's message with the Keeper's answer, so the
-      walk receives up to twice as many messages. At least 1. The default is
-      in the runtime.toml this build carries, under [[slack_guests]].
-
-      @category Limits @ops_class operator *)
-  let history_exchanges () =
-    at_least_floor ~toml_key:history_exchanges_toml_key history_exchanges_env_key
-  ;;
-
-  (** How many bytes of a guest conversation's newest exchanges one guest
-      walk receives, counted as the rows on disk. At least 1. A guest walk
-      keeps no session, so an input over the provider's limit is refused,
-      never compacted: counting exchanges alone would let a few long ones
-      fail every later message of the thread. The default is in the
-      runtime.toml this build carries, under [[slack_guests]].
-
-      @category Limits @ops_class operator *)
-  let history_bytes () =
-    at_least_floor ~toml_key:history_bytes_toml_key history_bytes_env_key
-  ;;
-
-  (** How many guest walks run at once in this server (RFC §3.6). At least 1.
-      A guest walk waits for the same account slot as its Keeper's own turns,
-      first come first served, so this also bounds how many guest walks an
-      owner's turn can find ahead of it. The default is in the runtime.toml
-      this build carries, under [[slack_guests]].
-
-      @category Limits @ops_class operator *)
-  let max_concurrent_walks () =
-    at_least_floor ~toml_key:max_concurrent_walks_toml_key max_concurrent_walks_env_key
-  ;;
-end
-
 (** {1 Patch Walks} *)
 
 module KeeperPatchWalks = struct

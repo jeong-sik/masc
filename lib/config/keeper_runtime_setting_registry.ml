@@ -772,40 +772,6 @@ let all =
       ~category:Turn
       "Maximum durable queue selections admitted into one turn; the rest stay pending for a later turn (#29365)"
   ; shipped_file_setting
-      ~range:(int_range ~min:Env_config_keeper.KeeperSlackGuests.value_floor ())
-      ~effective:
-        (Reader
-           (fun () -> display_int (Env_config_keeper.KeeperSlackGuests.history_exchanges ())))
-      ~env_name:Env_config_keeper.KeeperSlackGuests.history_exchanges_env_key
-      ~toml_key:Env_config_keeper.KeeperSlackGuests.history_exchanges_toml_key
-      ~value_kind:(Integer Number_unit.Count)
-      ~consumers:[ "Slack guest walk runner"; "Keeper_slack_guest_conversation.recent" ]
-      ~category:Turn
-      "Newest exchanges of a Slack guest conversation one guest walk receives"
-  ; shipped_file_setting
-      ~range:(int_range ~min:Env_config_keeper.KeeperSlackGuests.value_floor ())
-      ~effective:
-        (Reader
-           (fun () -> display_int (Env_config_keeper.KeeperSlackGuests.history_bytes ())))
-      ~env_name:Env_config_keeper.KeeperSlackGuests.history_bytes_env_key
-      ~toml_key:Env_config_keeper.KeeperSlackGuests.history_bytes_toml_key
-      ~value_kind:(Integer Number_unit.Bytes)
-      ~consumers:[ "Slack guest walk runner"; "Keeper_slack_guest_conversation.recent" ]
-      ~category:Turn
-      "Bytes of a Slack guest conversation's newest exchanges one guest walk receives"
-  ; shipped_file_setting
-      ~range:(int_range ~min:Env_config_keeper.KeeperSlackGuests.value_floor ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_int (Env_config_keeper.KeeperSlackGuests.max_concurrent_walks ())))
-      ~env_name:Env_config_keeper.KeeperSlackGuests.max_concurrent_walks_env_key
-      ~toml_key:Env_config_keeper.KeeperSlackGuests.max_concurrent_walks_toml_key
-      ~value_kind:(Integer Number_unit.Count)
-      ~consumers:[ "Slack guest walk runner" ]
-      ~category:Turn
-      "Slack guest walks that run at once in this server"
-  ; shipped_file_setting
       ~range:(int_range ~min:Env_config_keeper.KeeperPatchWalks.value_floor ())
       ~effective:
         (Reader (fun () -> display_int (Env_config_keeper.KeeperPatchWalks.max_concurrent ())))

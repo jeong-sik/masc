@@ -52,7 +52,6 @@ type t =
   | Board
   | Process_memory_log
   | Official_clients
-  | Slack_guests
   | Slack_socket
   | Slack_files
   | Slack_events
@@ -115,7 +114,6 @@ let key = function
   | Board -> "board"
   | Process_memory_log -> "process_memory_log"
   | Official_clients -> "official_clients"
-  | Slack_guests -> "slack_guests"
   | Slack_socket -> "slack_socket"
   | Slack_files -> "slack_files"
   | Slack_events -> "slack_events"

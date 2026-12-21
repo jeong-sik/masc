@@ -50,7 +50,9 @@ module Link_codes : sig
       that a request body carried must never reach here. *)
   val issue : store -> now:Ptime.t -> person:Authz_types.User_id.t -> string
 
-  (** Reserved even when expired, already used, or sent by the wrong person. *)
+  (** Detect a full link code anywhere in a message, even when expired,
+      already used or sent by the wrong person. A prefix alone is ordinary
+      text. Only a whole-message match may redeem a code. *)
   val is_link_code : string -> bool
 
   (** A used code: the person who took it, and the account that sent it. *)

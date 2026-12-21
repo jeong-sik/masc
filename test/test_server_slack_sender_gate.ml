@@ -186,8 +186,15 @@ let codes_are_private_in_ambient_messages_and_guest_replies () =
   let root = "1710000000.000601" in
   check string "a guest starts a thread" "durable"
     (Rig.receipt_label (rig.submit (Rig.message ~thread_ts:None ~user_id:guest ~ts:root ())));
-  let send text reason ~ambient_ts ~reply_ts =
-    let text = " " ^ text ^ "\n" in
+  let send text reason ~ambient_ts ~reply_ts ~mention_ts =
+    let text = "코드 " ^ text ^ "\n" in
+    let mention =
+      Gw.App_mention
+        { channel_id = Rig.channel; thread_ts = None; user_id = "U0ADMIN1"
+        ; text = "<@UBOT> " ^ text; ts = mention_ts; bot_id = None; files = []
+        ; team_id = Some Rig.host_team; sender_team_id = Some Rig.team }
+    in
+    check string "app mention containing a code" reason (Rig.receipt_label (rig.submit mention));
     check string "ambient owner message" reason
       (Rig.receipt_label
          (rig.ambient (Rig.message ~thread_ts:None ~user_id:"U0ADMIN1" ~mentions_bot:false
@@ -197,8 +204,10 @@ let codes_are_private_in_ambient_messages_and_guest_replies () =
   in
   let invitation = Guest_code.take_code rig.fixture.admin_user_id in
   let link = Link_code.take_code rig.fixture.player_user_id in
-  send invitation "guest_code_sent" ~ambient_ts:"1710000000.000602" ~reply_ts:"1710000000.000603";
-  send link "link_code_sent" ~ambient_ts:"1710000000.000604" ~reply_ts:"1710000000.000605";
+  send invitation "guest_code_sent" ~ambient_ts:"1710000000.000602" ~reply_ts:"1710000000.000603"
+    ~mention_ts:"1710000000.000606";
+  send link "link_code_sent" ~ambient_ts:"1710000000.000604" ~reply_ts:"1710000000.000605"
+    ~mention_ts:"1710000000.000607";
   rig.drain ();
   check bool "invitation unspent" true (Guest_code.still_live invitation);
   check bool "link unspent" true (Link_code.still_live link);

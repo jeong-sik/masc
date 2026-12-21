@@ -2,9 +2,7 @@
 
 open Authz_types
 
-let code_bytes = 16
-let prefix = "masc-guest-"
-let is_invitation text = String.starts_with ~prefix (String.trim text)
+let is_invitation = Slack_control_code.contains Guest
 let lifetime = Ptime.Span.of_int_s (24 * 60 * 60)
 
 type entry =
@@ -36,7 +34,7 @@ let live ~now entry =
 let swept ~now codes = Code_map.filter (fun (_ : string) entry -> not (expired ~now entry)) codes
 
 let issue store ~now ~owner_link ~author ~engine_name =
-  let code = prefix ^ Random_id.hex ~bytes:code_bytes in
+  let code = Slack_control_code.draw Guest in
   let entry = { author; engine_name; owner_link; issued_at = now } in
   Mutex.protect store.mutex (fun () ->
     store.codes <- Code_map.add code entry (swept ~now store.codes);
